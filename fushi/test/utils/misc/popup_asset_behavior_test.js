@@ -4763,6 +4763,41 @@ async function testConfirmMiningClicksTheRequestedEntry() {
     'confirm must mine the entry the dialog was opened from, not the first one');
 }
 
+async function testOldConfirmationCannotResetNewDraft() {
+  const context = loadPopup();
+  stubMineBridge(context, []);
+  mountEntriesWith(context, ['辞書']);
+  await flush();
+  let resets = 0;
+  context.window.resetSelectedDictionariesForEntry = () => resets++;
+  const original = context.window.flutter_inappwebview.callHandler;
+  context.window.flutter_inappwebview.callHandler = (name, payload) =>
+    name === 'mineEntry' ? Promise.resolve({ankiConnect: true, staleConfirmation: true})
+      : original(name, payload);
+  assert.equal(await context.window.fushiPopupMineEntryByIndex(0, null, 'mine', 'old'), true);
+  assert.equal(resets, 0);
+}
+
+async function testConcurrentAdvancedMineRequests() {
+  const context = loadPopup();
+  const mined = [];
+  stubMineBridge(context, mined);
+  const buttons = mountEntriesWith(context, ['辞書', '事典', '通常']);
+  await flush();
+  const first = context.window.fushiPopupMineEntryByIndex(0, null, 'mine', 'first');
+  assert.equal(context.window.fushiPopupMineEntryByIndex(0, null, 'mine', 'repeat'), false);
+  const second = context.window.fushiPopupMineEntryByIndex(1, {omitAudio: true}, 'mine', 'second');
+  await Promise.all([first, second, buttons[2].onclick()]);
+  assert.equal(mined.length, 3);
+  const byWord = Object.fromEntries(mined.map(p => [p.expression, p]));
+  assert.equal(byWord['辞書'].__fushiConfirmId, 'first');
+  assert.equal(byWord['辞書'].miningOverrides, undefined);
+  assert.equal(byWord['事典'].__fushiConfirmId, 'second');
+  assert.deepEqual(JSON.parse(byWord['事典'].miningOverrides), {omitAudio: true});
+  assert.equal(byWord['通常'].__fushiConfirmId, undefined);
+  assert.equal(byWord['通常'].miningOverrides, undefined);
+}
+
 async function testConfirmMiningReportsMissingEntry() {
   const context = loadPopup();
   const mined = [];
@@ -4807,6 +4842,8 @@ async function testConfirmMiningReportsDisabledButton() {
 
 Promise.all([
   testConfirmMiningClicksTheRequestedEntry(),
+  testConcurrentAdvancedMineRequests(),
+  testOldConfirmationCannotResetNewDraft(),
   testConfirmMiningReportsMissingEntry(),
   testConfirmMiningReportsEmptyPopup(),
   testConfirmMiningReportsDisabledButton(),

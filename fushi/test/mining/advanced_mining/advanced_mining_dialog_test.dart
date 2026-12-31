@@ -724,20 +724,96 @@ void main() {
   });
 
   group('迁移自「调整上下文」的行为', () {
-    testWidgets('BUG-2627：往返未落地前对话框不关、外层锁住', (WidgetTester tester) async {
+    testWidgets('BUG-2627：默认等回点自动关窗，不能重复提交或编辑', (WidgetTester tester) async {
       host.confirmGate = Completer<bool>();
       await open(tester, host.videoPage());
       await tester.tap(find.text(confirmLabel()));
       await tester.pump();
       expect(find.text(t.popup_advanced_mining_title), findsOneWidget);
-      // Esc 在往返途中不放行。
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.tap(find.text(confirmLabel()));
+      await tester.tap(find.text(t.popup_ctx_next_plus));
       await tester.pump();
+      expect(host.confirms, hasLength(1));
+      expect(host.setContextCalls, isEmpty);
       expect(find.text(t.popup_advanced_mining_title), findsOneWidget);
       host.confirmGate!.complete(true);
       await tester.pumpAndSettle();
       expect(find.text(t.popup_advanced_mining_title), findsNothing);
       expect(find.text(t.popup_ctx_confirm_failed), findsNothing);
+    });
+
+    for (final String via in ['×', 'Back', 'Escape', 'swipe']) {
+      testWidgets('提交后 $via 可关窗，资源保留到接管，随后成功且不还原草稿', (
+        WidgetTester tester,
+      ) async {
+        final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+          () => true,
+        );
+        host.handoff = handoff;
+        host.confirmGate = Completer<bool>();
+        await open(
+          tester,
+          host.videoPage(),
+          size: via == 'swipe' ? const Size(390, 844) : const Size(1400, 900),
+        );
+        await tester.tap(find.text(t.popup_ctx_next_plus));
+        await tester.pumpAndSettle();
+        expect(host.nextCount, 2);
+        await tester.tap(find.text(confirmLabel()));
+        await tester.pump();
+        expect(host.confirms, hasLength(1));
+        switch (via) {
+          case '×':
+            await tester.tap(
+              find.byWidgetPredicate(
+                (Widget w) =>
+                    w is FushiIconButtonControl &&
+                    w.tooltip == t.popup_ctx_cancel,
+              ),
+            );
+          case 'Escape':
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          case 'Back':
+            await tester.binding.handlePopRoute();
+          case 'swipe':
+            await tester.fling(
+              find.text(t.popup_advanced_mining_title),
+              const Offset(0, 640),
+              1800,
+            );
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(AdvancedMiningDialog), findsNothing);
+        expect(handoff.detached, isTrue);
+        expect(host.closedCalls, 0);
+        handoff.captured();
+        await tester.pump();
+        expect(host.closedCalls, 1);
+        expect(host.nextCount, 2);
+        host.confirmGate!.complete(true);
+        await tester.pumpAndSettle();
+        expect(host.completed, 1);
+        expect(host.closedCalls, 1);
+        expect(find.text(t.popup_ctx_confirm_failed), findsNothing);
+      });
+    }
+
+    testWidgets('旧请求失败只提示一次，不能关闭下一张的窗口', (WidgetTester tester) async {
+      host.confirmGate = Completer<bool>();
+      await open(tester, host.videoPage());
+      await tester.tap(find.text(confirmLabel()));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      host.confirmGate!.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(AdvancedMiningDialog), findsOneWidget);
+      expect(find.text(t.popup_ctx_confirm_failed), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
     });
 
     testWidgets('BUG-2627：没点到制卡按钮 → 关窗并如实提示', (WidgetTester tester) async {

@@ -32,8 +32,7 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   // 设置页目的地的枚举 id（代码里的固定清单）。
   'lib/src/ops/settings_index.dart#SettingsIndexEntry.destinationId':
       'static settings destination id',
-  '../packages/fushi_server/lib/src/admin/admin_device_backups.dart#_Target.id':
-      'persisted restore point id from the request path, validated by isScheduledRestorePointId',
+  '../packages/fushi_server/lib/src/admin/admin_device_backups.dart#_Target.id': 'persisted restore point id from the request path, validated by isScheduledRestorePointId',
   // 请求里带来的 BT 站点 id（找不到时带进异常）。
   '../packages/fushi_server/lib/src/admin/admin_api.dart#_BtSiteNotFound.id':
       'caller-supplied site id echoed in a not-found error',
@@ -60,6 +59,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       '<section>:<offset> of the sentence in the book text',
   'lib/src/ops/ctl_srs_layout_routes.dart#_LayoutPlan.fieldDescriptions':
       'persistent note type field id',
+  // 「高级制卡」确认的往返：键是一次性随机标识，只在 Dart 与弹窗 WebView 之间走一个来回。
+  'lib/src/pages/implementations/dictionary_popup_webview.dart#DictionaryPopupWebViewState._confirmRequests':
+      'random one-shot token of one confirm round trip, removed when it ends',
   // 跳动数字：一个渲染对象里每个显示字符排好的字形，键就是那个字符。
   'lib/src/utils/components/fushi_counter_text.dart#_RenderCounter._glyphs':
       'single displayed character (glyph painter cache of one render object)',
@@ -106,8 +108,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 通知的已读 / 清除时刻：键是落库并跨设备同步的通知键。
   '../packages/fushi_engine/lib/updates/notice_state_ledger.dart#NoticeStateLedger._stamps':
       'persisted notice key shared across devices',
-  '../packages/fushi_layout/lib/flow.dart#FlFlowReader._cache':
-      'EPUB spine section index assigned by the source book, never a process-issued handle',
+  '../packages/fushi_layout/lib/flow.dart#FlFlowReader._cache': 'EPUB spine section index assigned by the source book, never a process-issued handle',
   'lib/src/reader/font_file_health.dart#FontFileHealth._cache':
       'canonical file path from the font catalog',
   // WebUI 内容页（#5051）：来源归属按 media_sources 的库主键索引。
@@ -306,8 +307,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/sync/interconnect_host_channel.dart#InterconnectHostChannel._pinned':
       'host + pinned certificate fingerprint',
   // 有声书与各 host 的对齐记录：键是 `book:<bookKey>` / `srt:<uid>`，整张表存在偏好里。
-  'lib/src/sync/remote_audiobook_revision.dart#RemoteAudiobookRevisionTable._byKey':
-      'library audiobook key (book:<bookKey> / srt:<uid>), persisted in a preference',
+  'lib/src/sync/remote_audiobook_revision.dart#RemoteAudiobookRevisionTable._byKey': 'library audiobook key (book:<bookKey> / srt:<uid>), persisted in a preference',
   // 本次运行里被拒的 SSH 主机密钥，键是用户配置的服务器地址。
   'lib/src/sync/ssh_connection.dart#_refused':
       'SSH server host:port from user configuration',
@@ -757,8 +757,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'calendar day key',
   'lib/src/pages/shared/library_section_tabs.dart#_FushiSectionTabBarState._tabKeys':
       'tab index (UI layout)',
-  'lib/src/pdf/pdf_page_ocr.dart#PdfPageOcrCache._ready':
-      'page index of the open PDF; bounded OCR result cache, never an operation handle',
+  'lib/src/pdf/pdf_page_ocr.dart#PdfPageOcrCache._ready': 'page index of the open PDF; bounded OCR result cache, never an operation handle',
   'lib/src/platform/mobile/download_keep_alive_hub.dart#DownloadKeepAliveHub._active':
       'download source name holding the keep-alive',
   'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport._pending':
@@ -1026,10 +1025,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'random job id (Random.secure), persisted in job.json',
   // 任务 / 会话建立时的 AI 选择：键是「种类/id」，两种 id 都是引擎发的随机串，不会发给
   // 另一个对象；重启后表空了，再来的调用重新问一遍。
-  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._chosen':
-      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
-  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._latest':
-      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._chosen': 'random job id (HostJobManager) or random session id (HostAssistantSessions)',
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._latest': 'random job id (HostJobManager) or random session id (HostAssistantSessions)',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._cancels':
       'random job id persisted in job.json',
   '../packages/fushi_engine/lib/sync/pairing/fushi_pairing_protocol.dart#FushiPinRateLimiter._records':
@@ -1061,15 +1058,13 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   '../packages/fushi_srs/lib/src/event_store.dart#SrsEventStore.unknown':
       'persistent event id',
   // 查词文档成形时的临时草稿：键是词条 extra 的内容签名，文档建完就丢，不出函数。
-  '../packages/fushi_dictionary/lib/src/lookup/lookup_document.dart#_HeadwordDraft.sourceBySignature':
-      'content signature of an entry extra, scratch state while building a document',
+  '../packages/fushi_dictionary/lib/src/lookup/lookup_document.dart#_HeadwordDraft.sourceBySignature': 'content signature of an entry extra, scratch state while building a document',
   // 只经传递 import 可达的（同上）。
   '../packages/fushi_engine/lib/ai/ai_key_rotation.dart#InMemoryAiKeyHealthStore._records':
       'API key fingerprint',
   '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_toolbox.dart#McpClientToolbox._connections':
       'MCP server config id (persisted setting)',
-  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#_AnthropicStreamAccumulator._partialJson':
-      'content block index from the Anthropic SSE stream, scoped to one response',
+  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#_AnthropicStreamAccumulator._partialJson': 'content block index from the Anthropic SSE stream, scoped to one response',
   '../packages/fushi_engine/lib/epub/epub_book.dart#EpubBook._resources':
       'resource path inside the EPUB',
   '../packages/fushi_engine/lib/leaderboard/leaderboard_sync.dart#_ShelfSyncRun.byKey':
@@ -1297,10 +1292,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'normalized file path of a ledger entry',
   'lib/src/sync/backup_service/restore.part.dart#BackupRestoreService._snapshotRebinders':
       'static table names of the backup snapshot',
-  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._rowsByKey':
-      'natural key (name + collection type) of a remote series; rows stay in the UI / video library, never reach ops',
-  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._rowsById':
-      'session virtual (negative) collection id, resolved only by the in-process video library pages; materialization goes by natural key',
+  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._rowsByKey': 'natural key (name + collection type) of a remote series; rows stay in the UI / video library, never reach ops',
+  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._rowsById': 'session virtual (negative) collection id, resolved only by the in-process video library pages; materialization goes by natural key',
   'lib/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_blur_mask.dart#CladdaghBlurMaskCache._masks':
       'render cache key of a blur mask (size / style), not an id',
   'lib/src/media/music/lyrics/visualizer/modes/fume/fume_blur_mask.dart#FumeBlurMaskCache._masks':
@@ -1334,8 +1327,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
 /// 计数器，同一个声明里新冒出另一种用法（例：防过期回调的代次被拿去拼 id）是新的一处。
 const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 浏览内核回忆率表的缓存钥匙：RWKV 服务换过几次，只用来判缓存失效，不是身份。
-  '../packages/fushi_engine/lib/srs/srs_db_store.dart#SrsDbStore._browseRecallKey:_rwkvAttached(interpolated)':
-      'cache-invalidation key part (RWKV attach count), never leaves the process',
+  '../packages/fushi_engine/lib/srs/srs_db_store.dart#SrsDbStore._browseRecallKey:_rwkvAttached(interpolated)': 'cache-invalidation key part (RWKV attach count), never leaves the process',
   // 搜索代次：只在进程内比较「这次回调是不是过期的」，不进任何回包。
   'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._cancel:_generation(counter)':
       'stale-callback guard, never leaves the process',
@@ -1355,18 +1347,12 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'debug log line counter',
   // 漫画页图诊断窗口的统计量（页数 / 降采样数 / 在飞数）：只拼进内存采样时间轴的
   // `mpg=[…]` 一行，数的是次数，不是给任何对象发的身份。
-  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_pages(interpolated)':
-      'diagnostic window tally (page requests), printed in a memory timeline line',
-  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitted(interpolated)':
-      'diagnostic window tally (downsampled pages), printed in a memory timeline line',
-  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_raw(interpolated)':
-      'diagnostic window tally (pages served raw), printed in a memory timeline line',
-  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_rawNoFit(interpolated)':
-      'diagnostic window tally (raw because no fit was needed), printed in a memory timeline line',
-  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitFailed(interpolated)':
-      'diagnostic window tally (downsample failures), printed in a memory timeline line',
-  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)':
-      'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_pages(interpolated)': 'diagnostic window tally (page requests), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitted(interpolated)': 'diagnostic window tally (downsampled pages), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_raw(interpolated)': 'diagnostic window tally (pages served raw), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_rawNoFit(interpolated)': 'diagnostic window tally (raw because no fit was needed), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitFailed(interpolated)': 'diagnostic window tally (downsample failures), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)': 'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/mihon/mihon_library_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
@@ -1376,8 +1362,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 同步任务板的句柄号：只给界面按它认行，操作层 / 管理 API 都不引用任务板。
   'lib/src/sync/sync_task_board.dart#_SyncTaskBoard.begin:_nextId(id)':
       'UI row handle on the sync task board, not reachable from ops',
-  'lib/src/sync/texthooker_service.dart#TexthookerService.appendLine:_nextId(interpolated)':
-      'line id is <microseconds>-<seq>: time-based, cannot repeat after restart',
+  'lib/src/sync/texthooker_service.dart#TexthookerService.appendLine:_nextId(interpolated)': 'line id is <microseconds>-<seq>: time-based, cannot repeat after restart',
   '../packages/fushi_audio/lib/src/audiobook/favorite_sentence_repository.dart#FavoriteSentence._generateFavoriteId:_idCounter(interpolated)':
       'persisted highlight id is hl_<microseconds>_<seq>: time-based',
   '../packages/fushi_core/lib/src/database/database.dart#generateEpubBookUid:_epubBookUidCounter(interpolated)':
@@ -1413,8 +1398,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   '../packages/fushi_server/lib/src/admin/web_ui.dart#pickPath:seq(value)':
       'stale-reply guard inside the admin page JS, never sent to the server',
   // 只经传递 import 可达的（同上）。
-  '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_session.dart#McpClientSession._message:_nextId(id)':
-      'JSON-RPC request id within one MCP client connection, pairs replies in process',
+  '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_session.dart#McpClientSession._message:_nextId(id)': 'JSON-RPC request id within one MCP client connection, pairs replies in process',
   '../packages/fushi_engine/lib/anki_sync/fushi_anki_sync_client.dart#FushiAnkiSyncClient._call:_nextId(id)':
       'request id pairing replies on one sync connection, in process',
   '../packages/fushi_engine/lib/epub/epub_storage.dart#EpubStorage.nextStagingDirName:_stagingSeq(interpolated)':
@@ -1435,10 +1419,8 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 同一进程的两个 isolate 之间配对回信。
   '../packages/fushi_isolate_reply/lib/fushi_isolate_reply.dart#PendingIsolateReplies.open:_next(id)':
       'request id pairing isolate requests with replies, in process',
-  'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq(interpolated)':
-      'local notice entry id in this client\'s transcript, never sent to the host',
-  'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer.addFile:_nextId(id)':
-      'media slot in the URL of the local AnkiMobile media server, valid while that server runs',
+  'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq(interpolated)': 'local notice entry id in this client\'s transcript, never sent to the host',
+  'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer.addFile:_nextId(id)': 'media slot in the URL of the local AnkiMobile media server, valid while that server runs',
   'lib/src/lookup/gal_ingame_lookup_controller.dart#GalIngameLookupController._terminateCurrentLookup:_sessionRouteEpoch(interpolated)':
       'stale-callback epoch, printed in a debug log line',
   'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._fixSection:_generation(interpolated #2)':
@@ -1493,12 +1475,10 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'in-flight background write id, compared in process',
   'lib/src/mining/tyrano_dom/tyrano_dom_cdp.dart#CdpConnection.send:_nextId(id)':
       'CDP message id within one DevTools connection',
-  'lib/src/pages/implementations/crop_image_dialog_page.dart#_newCropFile:_cropSerial(interpolated)':
-      'temporary crop output file name is <microseconds>_<seq> inside the per-process scratch directory',
+  'lib/src/pages/implementations/crop_image_dialog_page.dart#_newCropFile:_cropSerial(interpolated)': 'temporary crop output file name is <microseconds>_<seq> inside the per-process scratch directory',
   'lib/src/pages/implementations/dictionary_popup_webview.dart#(anonymous):_renderToken(interpolated)':
       'stale-render token, printed in a debug log line',
-  'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex(id)':
-      'index into the fetched library list; the id sent is the server library id',
+  'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex(id)': 'index into the fetched library list; the id sent is the server library id',
   'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockContent:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
   'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockSkeleton:_generation(interpolated)':
@@ -1551,8 +1531,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary file name suffix',
   'lib/src/sync/video_remote_host.dart#VideoRemoteHost._refresh:_serial(interpolated)':
       'remote session id is <microseconds>_<seq>: time-based',
-  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion(id)':
-      'subtitle list version within one remote session (session id is time-based)',
+  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion(id)': 'subtitle list version within one remote session (session id is time-based)',
   'lib/src/utils/misc/windows_speech_worker.dart#WindowsSpeechWorker.request:_nextId(id)':
       'request id pairing replies from the speech worker process of this run',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature.request:_requestSeq(interpolated)':
@@ -1578,25 +1557,20 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'backlog size printed in a debug log line',
   'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart#MangaReaderOcrController._diagApplied:_diagBacklog(interpolated)':
       'backlog size printed in a debug log line',
-  'lib/src/platform/gal_hook_text_overlay_channel.dart#GalHookTextOverlayChannel.flashNotice:_noticeSeq(id)':
-      'tap-callback id pairing the single native flash notice with its Dart handler, in process (the overlay is a local window)',
+  'lib/src/platform/gal_hook_text_overlay_channel.dart#GalHookTextOverlayChannel.flashNotice:_noticeSeq(id)': 'tap-callback id pairing the single native flash notice with its Dart handler, in process (the overlay is a local window)',
 };
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<所在声明>(length id)`，同一个声明里
 /// 第 n 处记 `(length id #n)`；不带字面量原文与集合名）：它是什么。
 const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
   // 导出包清单里系列的序号：写进包文件，包内自洽，不是进程内对象的 id。
-  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#AnthropicWireAdapter.parseToolCalls(length id)':
-      'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
-  '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart#GeminiWireAdapter.parseToolCalls(length id)':
-      'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
-  '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(length id)':
-      'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#AnthropicWireAdapter.parseToolCalls(length id)': 'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart#GeminiWireAdapter.parseToolCalls(length id)': 'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(length id)': 'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
   // 没有 OPF（解析失败又没有书行）时按目录扫出来的章节：id 是它在按文件名排序后的
   // 书脊里的位置，由解压目录内容决定、每次开书按同一顺序重算，不是给进程内对象发的号
   // （86b036aeb7 把这段从阅读器页面搬进引擎的 OpenedEpubBook）。
-  '../packages/fushi_engine/lib/epub/opened_epub_book.dart#OpenedEpubBook._bookFromDirectoryScan(length id)':
-      'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
+  '../packages/fushi_engine/lib/epub/opened_epub_book.dart#OpenedEpubBook._bookFromDirectoryScan(length id)': 'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
   'lib/src/media/novel/online_book/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':

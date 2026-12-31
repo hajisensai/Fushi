@@ -817,6 +817,7 @@ function parseMineResult(reply) {
             // BUG-3652 续：宿主发现发起制卡的弹窗已不在屏上，已自己 toast 过这次失败
             // （MineFailureNotice.settle）。这里就不能再说第二遍。
             hostReported: reply.hostReported === true,
+            staleConfirmation: reply.staleConfirmation === true,
         };
     }
     return { ankiConnect: reply === true, note: null, message: '', duplicate: false };
@@ -3400,7 +3401,12 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
         dictionaryMedia: JSON.stringify([...dictionaryMedia.values()])
     };
     // 「调整句子音频」面板确认后回点「+」时带上用户拖出的起止（见 openCrossAppAudioPanel）。
-    if (miningOverrides) payload.miningOverrides = JSON.stringify(miningOverrides);
+    if (miningOverrides && miningOverrides.__fushiConfirmId != null) {
+        // 只在回到 app 的桥上携带，不写进制卡方案或 Anki 字段。
+        const { __fushiConfirmId, ...choices } = miningOverrides;
+        payload.__fushiConfirmId = __fushiConfirmId;
+        if (Object.keys(choices).length) payload.miningOverrides = JSON.stringify(choices);
+    } else if (miningOverrides) payload.miningOverrides = JSON.stringify(miningOverrides);
     return payload;
 }
 
@@ -9648,6 +9654,7 @@ function createEntryHeader(entry, idx) {
                             lastMinedNote, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
                             miningOverrides);
                         const result = parseMineResult(reply);
+                        if (result.staleConfirmation) return;
                         // A successful update keeps the same note id (handler echoes it)
                         // → stays the editable latest. A failed update drops the latest
                         //   flag back to a plain ✓ (the card is still mined).
@@ -9701,6 +9708,7 @@ function createEntryHeader(entry, idx) {
                                         deck: __fushiSchemeDeckText(__fushiSchemeDeck(scheme)),
                                     } : null);
                             if (action.outcome === 'handled') {
+                                if (action.result.staleConfirmation) return;
                                 // The host applied the chosen action (or the user cancelled,
                                 // in which case it echoes the unchanged mined state). Refresh
                                 // from Anki and update the editable-latest flag.
@@ -9741,6 +9749,8 @@ function createEntryHeader(entry, idx) {
                         expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
                         allowDuplicateThisClick, miningOverrides);
                     const result = parseMineResult(reply);
+                    // 较早请求的回包不能清掉新查词的句子、词典选择或最新笔记。
+                    if (result.staleConfirmation) return;
                     // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
                     // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
                     // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
@@ -9815,6 +9825,8 @@ function createEntryHeader(entry, idx) {
                     // disabled showing '+' with no feedback. Restore it to a clickable
                     // 可制卡 + so the user sees it failed and can retry.
                     console.error('mine button: mineEntry failed', e);
+                    // 原生高级制卡可能已经离开，由原生任务统一报告启动失败。
+                    if (onceOverrides && onceOverrides.__fushiConfirmId != null) return false;
                     // BUG-1908：桥自身 reject（Dart handler 抛 / JS 组包出错）时以前只有
                     // console.error —— 对用户完全静默，与「点了没反应」无法区分。走同一条
                     // 页内提示车道说出来（app 外没有 Flutter toast 可用）。
@@ -10305,7 +10317,7 @@ function fushiMineButtonOfSlot(entry, slot) {
 // DOM 序，与打开对话框时的 entryIndex 同源）的制卡按钮，复用其全部制卡/查重/覆写逻辑。
 // [slot]：回点哪颗制卡按钮（默认一键「+」；绑了方案的按钮给它的槽位名）。
 // [miningOverrides]（可选）：这一笔制卡的覆盖项（「调整句子音频」面板），只随这一次回点交给「+」。
-window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine') {
+window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine', confirmId = null) {
     if (!fushiHasBridge('mineEntry')) return false;
     const root = __fushiRootNode();
     const first = root && root.querySelector('.entry');
@@ -10324,7 +10336,9 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
     // Dart await 到 mineEntry 回执再关窗。三条 `return false` 保持同步（没点到）。
     // 覆盖项只交给这一次调用：处理器在第一个 await 之前就读走并清掉；这里调用后再清一次，
     // 处理器提前返回（单飞守卫等）时也不会留给下一次普通点击。
-    b.__fushiMiningOverridesOnce = miningOverrides || null;
+    // 路由标识只跟随这一次 onclick。普通「+」没有标识，不能借用在途确认的选择。
+    b.__fushiMiningOverridesOnce = confirmId == null ? miningOverrides || null
+        : Object.assign({}, miningOverrides, { __fushiConfirmId: confirmId });
     b.__fushiMineConfirmedOnce = true;
     let result;
     try {
@@ -10333,7 +10347,7 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
         b.__fushiMiningOverridesOnce = null;
         b.__fushiMineConfirmedOnce = false;
     }
-    return Promise.resolve(result).then(() => true);
+    return Promise.resolve(result).then(value => confirmId == null || value !== false);
 };
 
 // 反馈 -K86qlwBg6：「高级制卡」的卡片字段预填。按与 fushiPopupMineEntryByIndex 相同的

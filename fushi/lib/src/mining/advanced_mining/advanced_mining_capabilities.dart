@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Size;
@@ -34,11 +35,10 @@ import 'package:fushi_engine/mining/sentence_audio_source.dart'
 /// 本地 `data:`），由查词弹窗层在交宿主前改写进制卡 fields 的 `audio`。它不进
 /// [MiningRequestOverrides]：那是要上互联 / 扩展 wire 的契约，而单词音频本来就随
 /// fields 的 `audio` 走，没有第二条通道。
-typedef AdvancedMiningConfirm =
-    Future<bool> Function(
-      MiningRequestOverrides overrides, {
-      String? wordAudioUrl,
-    });
+typedef AdvancedMiningConfirm = Future<bool> Function(
+  MiningRequestOverrides overrides, {
+  String? wordAudioUrl,
+});
 
 /// 卡组分区。
 class AdvancedMiningDeckSection {
@@ -83,8 +83,9 @@ class AdvancedMiningField {
 /// 取「这张卡此刻会自动生成的字段值」（字段名 → 值）。[sentence] 是对话框句子分区
 /// 合成的句子（与宿主落卡时 `MiningSentenceDraft.composeText` 同口径）；没有句子分区时
 /// 为 null，宿主用自己的当前句。返回 null = 生成失败（对话框退回空输入框 + 提示）。
-typedef AdvancedMiningFieldPreview =
-    Future<Map<String, String>?> Function(String? sentence);
+typedef AdvancedMiningFieldPreview = Future<Map<String, String>?> Function(
+  String? sentence,
+);
 
 /// 卡片字段分区（反馈 -K86qlwBg6）：对话框里可手改当前笔记类型映射的字段，改了的
 /// 字段经 [MiningRequestOverrides.fieldValues] 只替换这一张卡的对应字段。
@@ -554,6 +555,47 @@ AdvancedMiningSections withSurfaceSentenceSection(
   );
 }
 
+/// 一次开窗独占。窗口可以先走，宿主接管前仍由这次提交保留停靠的 WebView
+/// 和媒体会话。没有显式交接的宿主沿用原来的安全释放时机。
+class AdvancedMiningSubmission {
+  AdvancedMiningSubmission(this.isCurrent);
+
+  final bool Function() isCurrent;
+  final Completer<void> _captured = Completer<void>();
+  // 另一个入口可在交接完毕后立即使用同一个 WebView / 播放器，无须等写卡。
+  Future<void> get readyForNextDialog => _captured.future;
+
+  bool _submitted = false;
+  bool _reserved = false;
+  bool _detached = false;
+  bool get detached => _detached;
+
+  void begin(MiningRequestOverrides overrides) {
+    _submitted = true;
+  }
+
+  /// 例如视频需要先等字幕检测和历史日期，再接管锁帧与缓存副本。
+  /// 自动关窗的信号可能更早到，不能据此销毁会话。
+  void reserveMedia() => _reserved = true;
+
+  void roundTripEnded() {
+    if (!_reserved) captured();
+  }
+
+  void captured() {
+    if (!_captured.isCompleted) _captured.complete();
+  }
+
+  Future<void> releaseAfterDismissal() async {
+    if (!_submitted) {
+      captured();
+      return;
+    }
+    _detached = true;
+    await _captured.future;
+  }
+}
+
 /// 对话框收到的全部输入。
 class AdvancedMiningCapabilities {
   const AdvancedMiningCapabilities({
@@ -562,6 +604,7 @@ class AdvancedMiningCapabilities {
     this.wordAudio,
     required this.sections,
     required this.onConfirm,
+    this.handoff,
     this.expression,
     this.fields,
     this.layout,
@@ -595,4 +638,5 @@ class AdvancedMiningCapabilities {
   final AdvancedMiningWordAudioSection? wordAudio;
   final AdvancedMiningSections sections;
   final AdvancedMiningConfirm onConfirm;
+  final AdvancedMiningSubmission? handoff;
 }

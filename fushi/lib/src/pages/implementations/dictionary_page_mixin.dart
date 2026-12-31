@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
+
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
@@ -42,6 +43,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show
+        AdvancedMineFields,
         MinePopupResult,
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
@@ -85,13 +87,12 @@ const ValueKey<String> kLookupSearchPlaceholderKey = ValueKey<String>(
 /// 要不要把它交给 [DictionaryPageMixin.pushNestedPopup]（反馈 TnKWBi4C-9：查词页 /
 /// 独立查词窗没有书 / 视频的当前句，用它；视频等宿主制卡例句仍取自己的当前句）。返回
 /// 命中的字符数（0 = 无结果）。
-typedef NestedPopupPush =
-    Future<int> Function(
-      String text,
-      Rect selectionRect,
-      List<FushiRubySpan> rubySpans,
-      String contextSentence,
-    );
+typedef NestedPopupPush = Future<int> Function(
+  String text,
+  Rect selectionRect,
+  List<FushiRubySpan> rubySpans,
+  String contextSentence,
+);
 
 /// Non-generic mixin that consolidates the popup stack management, Anki mining,
 /// and audio auto-read logic shared across PopupDictionaryPage
@@ -368,6 +369,8 @@ mixin DictionaryPageMixin {
   /// BUG-1040 从 bool 改成**计数**：制卡动作对话框里还能再叠一层 note viewer 对话框，用
   /// bool 会被内层的 `finally` 提前复位、外层对话框当场被弹窗盖住。计数天然支持嵌套。
   int _popupHidingDialogDepth = 0;
+  int _advancedMiningGeneration = 0;
+  Future<void>? _previousMiningCapture;
 
   /// 是否有「必须盖住查词弹窗」的对话框正开着（[runWithLookupPopupHidden] 期间为真）。
   ///
@@ -503,6 +506,21 @@ mixin DictionaryPageMixin {
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) async {
     if (!mounted) return;
+    // 手动关闭后仍可能在刷新音源或接管锁帧。复用弹窗前只等交接，不等写卡。
+    if (_previousMiningCapture != null) {
+      await _previousMiningCapture;
+      if (!mounted) return;
+    }
+    // 从开窗请求起隔离上一笔，避免准备分区时被旧回包关栈。
+    final int generation = ++_advancedMiningGeneration;
+    final bool Function()? sameLookup = webViewKey.webViewState
+        ?.captureLookupIdentity();
+    final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+      () =>
+          mounted &&
+          generation == _advancedMiningGeneration &&
+          (sameLookup?.call() ?? false),
+    );
     // 本 mixin 没有 State 的 mounted 语义可借（mounted 是抽象成员），按 lint 的要求
     // 用 BuildContext 自己的 mounted 判断跨 await 之后还能不能弹窗。
     final BuildContext dialogContext = context;
@@ -538,13 +556,15 @@ mixin DictionaryPageMixin {
         await buildAdvancedMiningSections(matched: matched),
         sentenceSection?.call(),
       );
-      if (!dialogContext.mounted) {
+      if (!dialogContext.mounted || !handoff.isCurrent()) {
         await sections.onClosed?.call();
         return;
       }
+      _previousMiningCapture = handoff.readyForNextDialog;
       await showAdvancedMiningDialog(
         context: dialogContext,
         capabilities: AdvancedMiningCapabilities(
+          handoff: handoff,
           matched: matched,
           expression: expression.isEmpty ? null : expression,
           deck: deck,
@@ -583,9 +603,8 @@ mixin DictionaryPageMixin {
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
                     slot: slot,
-                    // BUG-2634 第二轮：_onMineEntryImpl 在 await _mineVideoCard
-                    // 之前就把草稿 / cue / 历史快照读完，连当前帧截图的 Future 都
-                    // 在点击当下同步启动，所以提前关窗不会截到别的帧。
+                    handoff: handoff,
+                    // BUG-2634：沿用视频的提前自动关窗，媒体资源另等引擎接管。
                     releaseWhenPayloadConsumed: true,
                     overrides: overrides,
                     wordAudioUrl: wordAudioUrl,
@@ -1166,7 +1185,10 @@ mixin DictionaryPageMixin {
       // 并选择继续后才会被调，请求必须带 allowDuplicate。
       mineNew: () async {
         final res = await onMineEntry(
-          AnkiMiningPayload.withAllowDuplicate(fields),
+          AdvancedMineFields.preserve(
+            fields,
+            AnkiMiningPayload.withAllowDuplicate(fields),
+          ),
         );
         minedNew = res;
         if (!res.accepted) failed = res;

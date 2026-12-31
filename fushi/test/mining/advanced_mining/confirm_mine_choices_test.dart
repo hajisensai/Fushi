@@ -76,11 +76,12 @@ void main() {
     );
     const String owner = 'DictionaryPopupWebViewState';
     final FunctionBody mine = popup.body('mineEntryByIndex', owner: owner);
-    final Block cleanup = nodesOf<TryStatement>(
-      mine,
-    ).map((TryStatement s) => s.finallyBlock).whereType<Block>().single;
-    expect(hasStatement(cleanup, '_confirmMineOverrides = null;'), isTrue);
-    expect(hasStatement(cleanup, '_confirmMineWordAudioUrl = null;'), isTrue);
+    final Block cleanup = nodesOf<TryStatement>(mine)
+        .map((TryStatement s) => s.finallyBlock)
+        .whereType<Block>()
+        .single;
+    // 覆盖项与单词音频都挂在这一笔请求上，删掉请求就一起清空。
+    expect(hasStatement(cleanup, '_confirmRequests.remove(id);'), isTrue);
 
     // 四个桥各自都要经过合并入口，别的 handler 多调一次不能替它们补数。
     final FunctionBody callback = popup.body('_callbackFor', owner: owner);

@@ -25,7 +25,6 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
@@ -82,6 +81,8 @@ Future<void> showAdvancedMiningDialog({
       );
     }
   } finally {
+    // 先让路由消失。BUG-2627：回点与媒体交接结束之前不能拆掉原弹窗。
+    await capabilities.handoff?.releaseAfterDismissal();
     await capabilities.sections.onClosed?.call();
   }
 }
@@ -91,7 +92,7 @@ Future<void> showAdvancedMiningDialog({
 /// 句子部分从原「调整上下文」对话框（`SentenceContextDialog`）演进而来，保留它修过的
 /// 全部行为：确认先落地再关窗、没点到如实提示（BUG-2627）；矮窗整体可滚动不塌
 /// （BUG-922）；标题块与关闭键按各自高度居中（BUG-2033）；按钮折行不截字（BUG-3211）；
-/// 取消时把上下文还原到打开时的快照；编辑态锁住外层控件；往返在路上时不许关；
+/// 取消时把上下文还原到打开时的快照；编辑态锁住外层控件；提交后可关窗但不取消制卡；
 /// 试听在关窗 / 确认时停止。
 class AdvancedMiningDialog extends StatefulWidget {
   const AdvancedMiningDialog({
@@ -133,7 +134,7 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
 
   @override
   void dispose() {
-    if (!_finished) {
+    if (!_finished && !_c.submitted) {
       unawaited(_c.stopPreview());
       unawaited(_c.stopWordAudioPreview());
       unawaited(_c.restoreSentenceSnapshot());
@@ -147,6 +148,11 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
   // ───────────────────────────── 动作 ─────────────────────────────
 
   Future<void> _cancel() async {
+    if (_finished) return;
+    if (_c.submitted) {
+      _closeSubmitted();
+      return;
+    }
     if (_c.busy) return;
     if (_c.editing) {
       _c.cancelEdit();
@@ -164,67 +170,40 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
     Navigator.of(context).pop();
   }
 
-  /// 「制卡到 …」：**先把制卡点下去、确认它落地了，再关窗**。
-  ///
-  /// BUG-2627：制卡是「Dart → 查词弹窗 WebView 的 DOM → 回点那颗制卡按钮」的往返，
-  /// 而那层弹窗**只在本对话框开着的时候才被保护住**（`runWithLookupPopupHidden`）。
-  /// 先 `pop()` 再回点，往返途中任何一条关栈路径都会让回点静默落空：对话框关了、
-  /// 卡没制出来、连一句提示都没有。所以在保护窗口**内**完成往返，期间进 busy
-  /// （禁用一切外层控件，PopScope 也不放行），落地与否都有确定结局。
-  ///
-  /// BUG-2634：往返的终点是**宿主接受了制卡任务**，不是 ffmpeg / Anki 落地——等落地
-  /// 会把对话框锁死几十秒。
+  void _closeSubmitted() {
+    if (!mounted || _finished) return;
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    _finished = true;
+    // 在退出动画中 mounted 仍可为 true。绝不 pop 后来打开的窗口或操作单。
+    if (route.isCurrent) {
+      route.navigator!.pop();
+    } else {
+      route.navigator!.removeRoute(route);
+    }
+  }
+
   Future<void> _confirm() async {
-    if (_c.locked) return;
-    // 制卡走了，试听不该继续响。不 await——制卡不等它。
+    if (_c.locked || _finished) return;
+    final AdvancedMiningSubmission? handoff = widget.capabilities.handoff;
     unawaited(_c.stopPreview());
     unawaited(_c.stopWordAudioPreview());
-    _c.busy = true;
-    bool mined = false;
+    bool started = false;
     try {
-      final MiningRequestOverrides overrides = _c.buildOverrides();
-      // 选了非默认音源时会重新解析一次（互联源 URL 带短时令牌），所以在 busy 里等。
-      final String? wordAudioUrl = await _c.resolveWordAudioUrl();
-      await _applyDefaultDeck();
-      mined = await widget.capabilities.onConfirm(
-        overrides,
-        wordAudioUrl: wordAudioUrl,
-      );
+      started = await _c.submit();
     } catch (e, stack) {
-      // 宿主抛错与「没点到」对用户是同一件事：卡没制出来。照常关窗 + 提示。
       fushiDebugPrint('AdvancedMiningDialog.confirm: $e\n$stack');
-      mined = false;
+    } finally {
+      handoff?.roundTripEnded();
     }
-    if (!mounted) return;
-    _finished = true;
-    _c.busy = false;
-    Navigator.of(context).pop();
-    if (!mined) {
+    // 仅报告没能启动的请求。真正的写卡结果由宿主和 MineFailureNotice 报告。
+    if (!started) {
       FushiToast.show(
         msg: t.popup_ctx_confirm_failed,
         severity: ToastSeverity.warning,
       );
     }
-  }
-
-  /// 勾了「同时设为默认卡组」：先持久化再制卡。失败不挡制卡——这张卡的卡组已经由
-  /// 覆盖项带过去了，默认值没改成只影响以后的一键「+」。
-  Future<void> _applyDefaultDeck() async {
-    final AdvancedMiningDeckSection? deck = _c.deckSection;
-    final Future<void> Function(String)? setDefault = deck?.setDefaultDeck;
-    final String? name = _c.deckName;
-    if (deck == null ||
-        setDefault == null ||
-        !_c.setDeckAsDefault ||
-        name == null ||
-        name == deck.defaultDeckName) {
-      return;
-    }
-    try {
-      await setDefault(name);
-    } catch (e, stack) {
-      fushiDebugPrint('AdvancedMiningDialog.setDefaultDeck: $e\n$stack');
-    }
+    _closeSubmitted();
   }
 
   Future<void> _togglePreview() async {
@@ -291,12 +270,14 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _c,
     builder: (BuildContext context, Widget? _) => PopScope(
-      // Esc / 返回 / 点遮罩都走「取消」：还原句子快照、停试听；往返在路上（busy）
-      // 时一概不放行——一 pop 保护就撤、回点结果也没人接（BUG-2627）；编辑态下先
-      // 退出编辑，而不是连对话框一起关掉、丢掉改到一半的句子。
-      canPop: false,
+      // 取消要还原草稿；提交后只退路由。系统手势直接出栈时同样记住已关闭。
+      canPop: _c.submitted,
       onPopInvokedWithResult: (bool didPop, Object? _) {
-        if (!didPop) unawaited(_cancel());
+        if (didPop) {
+          if (_c.submitted) _finished = true;
+        } else {
+          unawaited(_cancel());
+        }
       },
       child: Focus(
         canRequestFocus: false,
@@ -437,7 +418,9 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
             ),
           FushiIconButtonControl(
             tooltip: t.popup_ctx_cancel,
-            onPressed: _c.locked ? null : () => unawaited(_cancel()),
+            onPressed: _c.locked && !_c.submitted
+                ? null
+                : () => unawaited(_cancel()),
             icon: const FushiIcon(FushiIcons.close, size: 22),
           ),
         ],

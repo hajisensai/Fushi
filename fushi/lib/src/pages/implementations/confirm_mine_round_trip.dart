@@ -44,6 +44,27 @@ class ConfirmMineRoundTrip {
   final Completer<void> _hostEntered = Completer<void>();
   final Completer<void> _payloadConsumed = Completer<void>();
 
+  // 一旦实际发起宿主任务，JS 通道被拆掉不能把已发起的任务说成「没点到」。
+  // 单独 markHostEntered（包括排队覆写的试探）仍只解除超时。
+  bool _dispatched = false;
+  final Completer<void> _finishedWithoutPopup = Completer<void>();
+
+  void markDispatched() {
+    _dispatched = true;
+    markHostEntered();
+  }
+
+  /// 手动离开后由 Dart 宿主收尾，不依赖已经不可见的 JS 文档回传 promise。
+  bool _lostReply = false;
+  bool _finished = false;
+
+  void hostFinished({required bool detached}) {
+    _finished = true;
+    if ((detached || _lostReply) && !_finishedWithoutPopup.isCompleted) {
+      _finishedWithoutPopup.complete();
+    }
+  }
+
   /// 宿主已接手 payload；解除 [preHostTimeout]。重复调用是 no-op。
   void markHostEntered() {
     if (!_hostEntered.isCompleted) _hostEntered.complete();
@@ -62,23 +83,25 @@ class ConfirmMineRoundTrip {
   Future<ConfirmMineOutcome> run(Future<bool> landed) async {
     bool settled = false;
     bool clicked = false;
+    Future<void> settle(bool value) async {
+      // 传输失败不能拆掉仍在使用的媒体，也不能与宿主的真实结果重复报错。
+      if (!value && _dispatched && !_finished) {
+        _lostReply = true;
+        await _finishedWithoutPopup.future;
+      }
+      settled = true;
+      clicked = value || _dispatched;
+    }
+
     final Future<void> landedSettled = landed.then<void>(
-      (bool value) {
-        settled = true;
-        clicked = value;
-      },
-      onError: (Object _, StackTrace __) {
-        settled = true;
-        clicked = false;
-      },
+      settle,
+      onError: (Object _, StackTrace __) => settle(false),
     );
 
     // 第一段：只盖「回点前」。宿主接手或 JS 先落地，两者任一都算桥是活的。
     try {
-      await Future.any<void>(<Future<void>>[
-        _hostEntered.future,
-        landedSettled,
-      ]).timeout(preHostTimeout);
+      await Future.any<void>(<Future<void>>[_hostEntered.future, landedSettled])
+          .timeout(preHostTimeout);
     } on TimeoutException {
       return ConfirmMineOutcome.bridgeTimedOut;
     }
@@ -91,6 +114,7 @@ class ConfirmMineRoundTrip {
     // 第二段：宿主在跑（可能在等用户从操作单里选）。不设上限。
     await Future.any<void>(<Future<void>>[
       _payloadConsumed.future,
+      _finishedWithoutPopup.future,
       landedSettled,
     ]);
     if (settled) {

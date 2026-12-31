@@ -17,9 +17,8 @@ void main() {
   late String corpus;
 
   setUpAll(() {
-    mining = File(
-      'lib/src/pages/implementations/reader_fushi/mining.part.dart',
-    ).readAsStringSync();
+    mining = File('lib/src/pages/implementations/reader_fushi/mining.part.dart')
+        .readAsStringSync();
     corpus = readReaderPageSource();
   });
 
@@ -55,7 +54,9 @@ void main() {
   });
 
   test('写卡两处（CardSourceLink / 裁音频）用同一个值，且带本次偏移', () {
-    final String prepare = bodyOf(mining, '_prepareMiningContext({');
+    final String prepare =
+        bodyOf(mining, '_ReaderMiningInputs _captureMiningInputs(') +
+        bodyOf(mining, '_prepareMiningContext({');
     expect(
       RegExp(
         r'sourceAudioRange = _miningSentenceAudioClip\(\s*'
@@ -106,9 +107,8 @@ void main() {
       reason: '覆盖项必须在首个 await 之前从冻结的 fields 读出',
     );
     expect(
-      RegExp(
-        r'_prepareMiningContext\(\s*repo: repo,\s*overrides: overrides,',
-      ).hasMatch(mine),
+      RegExp(r'_prepareMiningContext\(\s*repo: repo,\s*overrides: overrides,')
+          .hasMatch(mine),
       isTrue,
     );
     final String update = bodyOf(

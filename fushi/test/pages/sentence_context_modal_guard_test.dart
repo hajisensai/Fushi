@@ -73,36 +73,33 @@ void main() {
   });
 
   group('词条「高级制卡」按钮触发原生对话框（原「调整上下文」）', () {
-    test(
-      'popup.js 按钮门控 advancedMiningEnabled，callHandler openAdvancedMining 带 entryIndex+matched+expression+reading',
-      () {
-        final String js = read('assets/popup/popup.js');
-        expect(js.contains('ctx-adjust-button'), isTrue);
-        expect(
-          js.contains('window.advancedMiningEnabled === true'),
-          isTrue,
-          reason: '入口必须由宿主注入的 advancedMiningEnabled 门控',
-        );
-        expect(
-          js.contains("'openAdvancedMining'"),
-          isTrue,
-          reason: '按钮必须 callHandler openAdvancedMining 弹宿主原生对话框',
-        );
-        expect(
-          js.contains(
-            "{ entryIndex: entryDomIndexOf(button), matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))), slot: slot }",
-          ),
-          isTrue,
-          reason:
-              '参数是对象（BUG-1326），带 entryIndex / matched / expression / reading，'
-              '单词音频请求由 wordAudioRequestOf 构造（BUG-5946），选过发音时带上它（JIzK04ifXB）',
-        );
-        // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与回点同源。
-        expect(js.contains(':scope > .entry'), isTrue);
-        // 提示文案用「高级制卡」那份（宿主注入的 i18nCtx.advancedMining）。
-        expect(js.contains('ctxI18n.advancedMining'), isTrue);
-      },
-    );
+    test('popup.js 按钮门控 advancedMiningEnabled，callHandler openAdvancedMining 带 entryIndex+matched+expression+reading', () {
+      final String js = read('assets/popup/popup.js');
+      expect(js.contains('ctx-adjust-button'), isTrue);
+      expect(
+        js.contains('window.advancedMiningEnabled === true'),
+        isTrue,
+        reason: '入口必须由宿主注入的 advancedMiningEnabled 门控',
+      );
+      expect(
+        js.contains("'openAdvancedMining'"),
+        isTrue,
+        reason: '按钮必须 callHandler openAdvancedMining 弹宿主原生对话框',
+      );
+      expect(
+        js.contains(
+          "{ entryIndex: entryDomIndexOf(button), matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))), slot: slot }",
+        ),
+        isTrue,
+        reason:
+            '参数是对象（BUG-1326），带 entryIndex / matched / expression / reading，'
+            '单词音频请求由 wordAudioRequestOf 构造（BUG-5946），选过发音时带上它（JIzK04ifXB）',
+      );
+      // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与回点同源。
+      expect(js.contains(':scope > .entry'), isTrue);
+      // 提示文案用「高级制卡」那份（宿主注入的 i18nCtx.advancedMining）。
+      expect(js.contains('ctxI18n.advancedMining'), isTrue);
+    });
 
     test('popup.js 提供 fushiPopupMineEntryByIndex 供确认制卡精确回点', () {
       final String js = read('assets/popup/popup.js');
@@ -117,51 +114,41 @@ void main() {
   });
 
   group('Dart 侧原生对话框接线', () {
-    test(
-      'webview 注册 openAdvancedMining handler + onOpenAdvancedMining 字段 + mineEntryByIndex',
-      () {
-        final String src = read(
-          'lib/src/pages/implementations/dictionary_popup_webview.dart',
-        );
-        expect(src.contains('PopupBridge.openAdvancedMining => ('), isTrue);
-        expect(
-          src.contains('widget.host.mining?.onOpenAdvancedMining'),
-          isTrue,
-        );
-        expect(
-          src.contains(
-            'final OpenAdvancedMiningCallback? onOpenAdvancedMining;',
-          ),
-          isTrue,
-        );
-        // 确认制卡回点：Dart 精确点第 idx 个词条（复用 mineEntry 全逻辑）。
-        // BUG-2627：必须回传「有没有真的点到」，否则 popup.js 的三条 return false
-        // 与「控制器已没了」一样被整个吞掉，任何关栈竞态都长成「点了没反应」。
-        expect(src.contains('Future<bool> mineEntryByIndex('), isTrue);
-        expect(src.contains('fushiPopupMineEntryByIndex'), isTrue);
-        // 入口门控随宿主回调注入（热槽重发键含它），app 里不再有旧的双入口。
-        expect(
-          src.contains(
-            r'window.advancedMiningEnabled = $advancedMiningEnabled;',
-          ),
-          isTrue,
-        );
-        expect(
-          src.contains('advancedMining: advancedMiningEnabled'),
-          isTrue,
-          reason: 'extrasKey 必须把高级制卡门控算进去，否则热槽 WebView 残留旧值',
-        );
-        expect(
-          src.contains('sentenceContextPreviewEnabled'),
-          isFalse,
-          reason: 'app 内不再注入旧入口门控（只留高级制卡一个入口）',
-        );
-        expect(
-          src.contains('PopupBridge.openSentenceContextModal => false,'),
-          isTrue,
-        );
-      },
-    );
+    test('webview 注册 openAdvancedMining handler + onOpenAdvancedMining 字段 + mineEntryByIndex', () {
+      final String src = read(
+        'lib/src/pages/implementations/dictionary_popup_webview.dart',
+      );
+      expect(src.contains('PopupBridge.openAdvancedMining => ('), isTrue);
+      expect(src.contains('widget.host.mining?.onOpenAdvancedMining'), isTrue);
+      expect(
+        src.contains('final OpenAdvancedMiningCallback? onOpenAdvancedMining;'),
+        isTrue,
+      );
+      // 确认制卡回点：Dart 精确点第 idx 个词条（复用 mineEntry 全逻辑）。
+      // BUG-2627：必须回传「有没有真的点到」，否则 popup.js 的三条 return false
+      // 与「控制器已没了」一样被整个吞掉，任何关栈竞态都长成「点了没反应」。
+      expect(src.contains('Future<bool> mineEntryByIndex('), isTrue);
+      expect(src.contains('fushiPopupMineEntryByIndex'), isTrue);
+      // 入口门控随宿主回调注入（热槽重发键含它），app 里不再有旧的双入口。
+      expect(
+        src.contains(r'window.advancedMiningEnabled = $advancedMiningEnabled;'),
+        isTrue,
+      );
+      expect(
+        src.contains('advancedMining: advancedMiningEnabled'),
+        isTrue,
+        reason: 'extrasKey 必须把高级制卡门控算进去，否则热槽 WebView 残留旧值',
+      );
+      expect(
+        src.contains('sentenceContextPreviewEnabled'),
+        isFalse,
+        reason: 'app 内不再注入旧入口门控（只留高级制卡一个入口）',
+      );
+      expect(
+        src.contains('PopupBridge.openSentenceContextModal => false,'),
+        isTrue,
+      );
+    });
 
     test('layer 透传 onOpenAdvancedMining', () {
       final String src = read(
@@ -187,9 +174,8 @@ void main() {
       );
       // 「+句」草稿门控仍然 AND 上「该表面支持草稿」，不能只剩模块闸。
       expect(
-        RegExp(
-          r'sentenceDraftEnabled\s*=[\s\S]{0,80}?supportsSentenceDraft',
-        ).hasMatch(src),
+        RegExp(r'sentenceDraftEnabled\s*=[\s\S]{0,80}?supportsSentenceDraft')
+            .hasMatch(src),
         isTrue,
         reason: '草稿门控必须仍然 AND 上「该表面支持草稿」，不能只剩模块闸',
       );
@@ -272,8 +258,15 @@ void main() {
 
     test('确认走注入 onConfirm、取消还原快照', () {
       // 覆盖项 + 单词音频选择一起交给 onConfirm（单词音频不进覆盖项 wire）。
-      expect(src.contains('widget.capabilities.onConfirm('), isTrue);
-      expect(src.contains('wordAudioUrl: wordAudioUrl'), isTrue);
+      final String controller = File(
+        'lib/src/mining/advanced_mining/advanced_mining_controller.dart',
+      ).readAsStringSync();
+      expect(src, contains('await _c.submit()'));
+      expect(controller, contains('capabilities.onConfirm,'));
+      expect(
+        controller,
+        contains('confirm(overrides, wordAudioUrl: wordAudioUrl)'),
+      );
       expect(src.contains('restoreSentenceSnapshot()'), isTrue);
     });
   });

@@ -21,7 +21,16 @@ final class MineSettlement {
   final VoidCallback? onAccepted;
 
   /// 制卡发起：此刻的查词身份从这里起固定。
-  PendingMine begin() => PendingMine._(captureOrigin(), onAccepted);
+  ///
+  /// [requestCurrent] 非 null = 请求自己还有比查词更细的身份（「高级制卡」的某一次开窗）：
+  /// 查词还在屏上、但用户已经开了下一次，也按「不在」收尾。
+  PendingMine begin({MineOriginOnScreen? requestCurrent}) {
+    final MineOriginOnScreen origin = captureOrigin();
+    return PendingMine._(
+      requestCurrent == null ? origin : () => origin() && requestCurrent(),
+      onAccepted,
+    );
+  }
 }
 
 /// 一次在途的制卡（[MineSettlement.begin]）。
