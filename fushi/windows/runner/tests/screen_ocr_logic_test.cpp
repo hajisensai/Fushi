@@ -48,6 +48,38 @@ int main() {
     assert(JoinOcrWords({L"“", L"你好", L"”"}) == L"“你好”");
     assert(JoinOcrWords({L"‘", L"中文", L"’"}) == L"‘中文’");
     assert(JoinOcrWords({L"￥", L"千"}) == L"￥千");
+    // 中日文行里的其他符号同样直连：判据是「有没有用空格分词的文字」，不是符号白名单。
+    assert(JoinOcrWords({L"哈利", L"·"}) == L"哈利·");
+    assert(JoinOcrWords({L"·", L"波特"}) == L"·波特");
+    assert(JoinOcrWords({L"哈利", L"·", L"波特"}) == L"哈利·波特");
+    assert(JoinOcrWords({L"よ", L"♪"}) == L"よ♪");
+    assert(JoinOcrWords({L"★", L"新"}) == L"★新");
+    assert(JoinOcrWords({L"①", L"次"}) == L"①次");
+    assert(JoinOcrWords({L"→", L"右"}) == L"→右");
+    assert(JoinOcrWords({L"×", L"印"}) == L"×印");
+    assert(JoinOcrWords({L"第", L"Ⅱ"}) == L"第Ⅱ");
+    assert(JoinOcrWords({L"○", L"学"}) == L"○学");
+    assert(JoinOcrWords({L"♥", L"好"}) == L"♥好");
+    // 两个符号相接：没有贴着用空格分词的文字就直连。
+    assert(JoinOcrWords({L"よ", L"♪", L"♪"}) == L"よ♪♪");
+    assert(JoinOcrWords({L"★", L"★"}) == L"★★");
+    assert(JoinOcrWords({L"“你好”", L"“世界”"}) == L"“你好”“世界”");
+    // 同样的符号挨着用空格分词的文字（含非 ASCII）时留空格，与挨着 ASCII 时一致。
+    assert(JoinOcrWords({L"★", L"new"}) == L"★ new");
+    assert(JoinOcrWords({L"café", L"★"}) == L"café ★");
+    assert(JoinOcrWords({L"→", L"दुनिया"}) == L"→ दुनिया");
+    assert(JoinOcrWords({L"Привет", L"—", L"мир"}) == L"Привет — мир");
+    // NFD 重音以组合附加符结尾，仍是拉丁词。
+    assert(JoinOcrWords({L"cafe\u0301", L"★"}) == L"cafe\u0301 ★");
+    // 引号里是英文、后面接中日文：符号紧邻中日文，直连（与旧规则一致）。
+    assert(JoinOcrWords({L"“Hello”", L"です"}) == L"“Hello”です");
+    // 谚文 / 阿拉伯 / 希伯来 / 希腊与中日文交界留空格。
+    assert(JoinOcrWords({L"한국어", L"の", L"勉強"}) == L"한국어 の勉強");
+    assert(JoinOcrWords({L"سلام", L"世界"}) == L"سلام 世界");
+    assert(JoinOcrWords({L"שלום", L"עולם"}) == L"שלום עולם");
+    assert(JoinOcrWords({L"γειά", L"σου"}) == L"γειά σου");
+    // 泰文不用空格分词，逐词拆开的行拼回去不插空格。
+    assert(JoinOcrWords({L"สวัสดี", L"ครับ"}) == L"สวัสดีครับ");
     // 同批标点在拉丁 / 天城文词界仍保留空格，不粘词。
     assert(JoinOcrWords({L"Wait…", L"what"}) == L"Wait… what");
     assert(JoinOcrWords({L"“Hello”", L"world"}) == L"“Hello” world");
