@@ -36,7 +36,7 @@ import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
-    show AdvancedMiningSentenceSection;
+    show AdvancedMiningSentenceSection, AdvancedMiningSubmission;
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
@@ -179,6 +179,9 @@ const int _kRecentSearchAppleRows = 5;
 
 /// MD3 Expressive 结果卡圆角（extra-large 形状档）。
 const double _kResultCardRadiusMd3 = 28;
+
+/// 按下「制卡」那一刻结果区的例句；[chosen] = 用户在高级制卡里选过 / 改过，直接写进例句。
+typedef _ResultMiningInputs = ({String sentence, bool chosen});
 
 /// The body content for the Dictionary tab in the main menu.
 class HomeDictionaryPage extends BaseTabPage {
@@ -2756,6 +2759,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               onSetSentenceContext: null,
                               onClearSentenceDraft: null,
                               contextCounts: null,
+                              contextLocked: _capturedDraft.locked,
                             ),
                             crossAppAudio: null,
                             input: null,
@@ -2979,16 +2983,30 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 选过前后句 / 改过句子（[_capturedDraft] 非空或有手改）时那就是用户对这张卡的
   /// 明确选择，直接写进例句。
   Map<String, String> _withSourceSentence(Map<String, String> fields) {
-    final String? captured = _capturedMiningSentence;
-    if (captured != null &&
-        (!_capturedDraft.isEmpty || _capturedDraft.hasEdits)) {
-      return <String, String>{...fields, 'sentence': captured};
-    }
-    return withFallbackMiningSentence(
+    final _ResultMiningInputs inputs =
+        AdvancedMineFields.inputsOf<_ResultMiningInputs>(fields) ??
+        _captureResultInputs();
+    return AdvancedMineFields.preserve(
       fields,
-      _resultLookupContext?.sentence ?? '',
+      inputs.chosen
+          ? <String, String>{...fields, 'sentence': inputs.sentence}
+          : withFallbackMiningSentence(fields, inputs.sentence),
     );
   }
+
+  _ResultMiningInputs _captureResultInputs() => (
+    sentence: _resultLookupContext?.sentence ?? '',
+    chosen:
+        _capturedMiningSentence != null &&
+        (!_capturedDraft.isEmpty || _capturedDraft.hasEdits),
+  );
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureResultInputs(),
+      );
 
   /// 源文本条仍是那次应用外请求的文本时，请求带来的抓取上下文；否则 null。
   CapturedSentenceContext? get _activeCapturedContext =>
@@ -2999,6 +3017,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 抓取上下文合成的例句（当前句 + 草稿里选的前后句）；没有抓取上下文时 null。
   String? get _capturedMiningSentence {
     final CapturedSentenceContext? context = _activeCapturedContext;
+    // 锁定的上下文对后面查的每个词都有效，不要求这次查词也带着抓取上下文。
+    if (_capturedDraft.isLocked) return _capturedDraft.composeText('');
     if (context == null || context.current.isEmpty) return null;
     return _capturedDraft.composeText(context.current);
   }
@@ -3007,6 +3027,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 没有句子分区；手输查词没有来源，拍板台 rf--UcsGta 明确不做）。
   AdvancedMiningSentenceSection? _capturedSentenceSection() {
     final CapturedSentenceContext? context = _activeCapturedContext;
+    // 锁着时分区总在：它是解锁的入口。
+    if (_capturedDraft.isLocked) {
+      return capturedContextSentenceSection(
+        draft: _capturedDraft,
+        context: context ?? CapturedSentenceContext.empty,
+      );
+    }
     if (context == null || !context.hasNeighbours) return null;
     return capturedContextSentenceSection(
       draft: _capturedDraft,

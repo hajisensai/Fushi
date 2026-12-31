@@ -7,7 +7,9 @@
 // 场景（失败信息带场景名）：
 //   1. ×、系统返回、Esc、下滑（只有手机底部面板有）关窗，卡照样制成且只有一张；
 //   2. 关窗后 Anki 拒绝 / 断线，仍有失败提示，之后能再制；
-//   3. 第一张没制完就关窗再提交第二张，两张各用各的卡组与前文。
+//   3. 第一张没制完就关窗再提交第二张，两张各用各的卡组与前文；
+//   （4 = 视频宿主，见 advanced_mining_dismiss_video_test.dart）
+//   5. 锁着上下文提交、关窗、解锁再查新词，第一张仍是锁住的那段。
 //
 // 跑法：Windows `.\tool\run_windows_itest.ps1 integration_test/advanced_mining_dismiss_reader_test.dart`；
 // 安卓模拟器 / CI 见 docs/agent/integration-testing.md「在 GitHub 上跑指定的集成测试」。
@@ -260,6 +262,49 @@ void main() {
         expect(b['deckName'], anki.deckName);
         expect(noteField(b, 'Sentence'), contains(_kSentences['学生']));
         expect(noteField(b, 'Sentence'), isNot(contains(previous)));
+      }, cleanUp: cleanUp);
+
+      // ── 5. 锁着上下文提交，关窗后解锁再查新词 ─────────────────────────
+      await log.run('5 锁着提交、关窗、解锁再查新词，第一张仍是锁住的那段', () async {
+        final String previous = _kSentences['猫']!;
+        DictionaryPopupWebViewState popup = await lookUp('犬');
+        await mining.openDialog(popup);
+        await mining.addPreviousSentence(previous);
+        await mining.setContextLocked(true);
+        final FakeAnkiHold first = anki.holdNext('addNote');
+        await mining.confirmInto(first);
+        await mining.dismiss(AdvancedMiningDismissal.escape);
+
+        await mining.openDialog(popup);
+        await mining.setContextLocked(false);
+        await mining.dismiss(AdvancedMiningDismissal.escape);
+        reader.clearDictionaryResult();
+        await tester.pump(const Duration(seconds: 1));
+
+        popup = await lookUp('鳥');
+        await mining.openDialog(popup);
+        expect(
+          mining.showsSentence(previous),
+          isFalse,
+          reason: '解锁后新词不该带着锁过的前文',
+        );
+        await mining.confirm();
+        await mining.dismiss(AdvancedMiningDismissal.escape);
+        expect(anki.notes, isEmpty, reason: '第一张此刻仍没制完');
+        first.release();
+
+        final List<Map<String, Object?>> notes = await mining.landed(2);
+        final Map<String, Object?> a = notes.singleWhere(
+          (Map<String, Object?> n) => noteField(n, 'Expression') == '犬',
+        );
+        final Map<String, Object?> b = notes.singleWhere(
+          (Map<String, Object?> n) => noteField(n, 'Expression') == '鳥',
+        );
+        expect(noteField(a, 'Sentence'), contains(previous));
+        expect(noteField(a, 'Sentence'), contains(_kSentences['犬']));
+        expect(noteField(a, 'Sentence'), isNot(contains(_kSentences['鳥'])));
+        expect(noteField(b, 'Sentence'), contains(_kSentences['鳥']));
+        expect(noteField(b, 'Sentence'), isNot(contains(_kSentences['犬'])));
       }, cleanUp: cleanUp);
 
       log.finish();

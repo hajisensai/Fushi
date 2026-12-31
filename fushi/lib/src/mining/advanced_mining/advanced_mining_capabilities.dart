@@ -188,6 +188,7 @@ class AdvancedMiningSentenceSection {
     this.editSentence,
     this.removeSentence,
     this.draft,
+    this.setLocked,
   });
 
   /// 上面这些回调改的那份草稿。窗口里的调整只归这一次提交：提交后窗口先走时，
@@ -199,6 +200,11 @@ class AdvancedMiningSentenceSection {
   /// （[buildSentenceContextPreview]）。`prev`/`next` 为生效文本（清空文字 = `''`，
   /// 音频保留），`prevOriginal`/`nextOriginal` 逐位给原句；旧宿主可能不给后两者。
   final Future<Map<String, Object?>> Function() fetchPreview;
+
+  /// 锁定 / 解锁当前上下文（[MiningSentenceDraft.lock]，拍板台 gclRWg-hGa）：锁定后后面查的
+  /// 词都用这一段。null = 这个表面没有。锁没锁由预览的 `locked` 给出；预览里没有这个键的
+  /// 宿主（旧版电脑端）不支持，对话框不画开关。
+  final Future<void> Function(bool locked)? setLocked;
 
   /// 整体设置「上 prev 句 / 下 next 句」，返回上下文句总数。
   final Future<int> Function(int prev, int next) setContext;
@@ -563,7 +569,14 @@ AdvancedMiningSections withSurfaceSentenceSection(
 /// 一次开窗独占。窗口可以先走，宿主接管前仍由这次提交保留停靠的 WebView
 /// 和媒体会话。没有显式交接的宿主沿用原来的安全释放时机。
 class AdvancedMiningSubmission {
-  AdvancedMiningSubmission(this.isCurrent);
+  AdvancedMiningSubmission(this.isCurrent, {this.capture});
+
+  /// 宿主在按下「制卡」的那一刻同步冻结自己的制卡输入（句子、上下文、区间……）。弹窗把
+  /// 内容送回来之前隔着查重与取音，其间窗口已经可以关掉：锁定、解锁、换词都会改宿主状态，
+  /// 所以这一笔只认 [inputs]，不回读。null = 宿主没有随查词变化的输入。
+  final Object? Function(MiningRequestOverrides overrides)? capture;
+  Object? _inputs;
+  Object? get inputs => _inputs;
 
   final bool Function() isCurrent;
   final Completer<void> _captured = Completer<void>();
@@ -606,6 +619,7 @@ class AdvancedMiningSubmission {
 
   void begin(MiningRequestOverrides overrides) {
     _submitted = true;
+    _inputs = capture?.call(overrides);
   }
 
   /// 例如视频需要先等字幕检测和历史日期，再接管锁帧与缓存副本。
@@ -628,11 +642,11 @@ class AdvancedMiningSubmission {
     _detached = true;
     await _captured.future;
     // 宿主已经读完这一笔要的句子。卡还在写时草稿不能继续留着它的前后文与手改：
-    // 同一个弹窗里的下一张会把它们一起带走。
+    // 同一个弹窗里的下一张会把它们一起带走。上下文锁着时留给后面的词，只记下解锁时清。
     final MiningSentenceDraft? draft = _draft;
     if (_settled || draft == null || !isCurrent()) return;
     _draftSubmitted = draft.snapshot();
-    draft.restore(_draftBefore!);
+    draft.isLocked ? draft.clear() : draft.restore(_draftBefore!);
     _isolatedRevision = draft.revision;
   }
 }

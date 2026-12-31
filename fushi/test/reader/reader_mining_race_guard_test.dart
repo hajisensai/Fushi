@@ -43,7 +43,8 @@ void main() {
       final String captured = mining.bodyCode('_captureMiningInputs');
       for (final String snapshot in [
         'final String snapshotCueSentence =',
-        'final int? snapshotSentenceOffset = _selection.sentenceOffset',
+        'final int? snapshotSentenceOffset = _mining.draft.isLocked',
+        ': _selection.sentenceOffset;',
       ]) {
         expect(captured, contains(snapshot), reason: snapshot);
       }

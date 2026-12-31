@@ -100,7 +100,7 @@ void main() {
         // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与回点同源。
         expect(js.contains(':scope > .entry'), isTrue);
         // 提示文案用「高级制卡」那份（宿主注入的 i18nCtx.advancedMining）。
-        expect(js.contains('ctxI18n.advancedMining'), isTrue);
+        expect(js.contains('|| labels.advancedMining'), isTrue);
       },
     );
 

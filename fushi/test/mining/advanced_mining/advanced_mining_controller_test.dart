@@ -9,6 +9,7 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_controller.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudioPlaybackRange;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
@@ -174,6 +175,117 @@ void main() {
       handoff.settled(landed: false);
       await handoff.releaseAfterDismissal();
       expect(draft.composeText('句'), '乙\n句');
+    });
+  });
+
+  group('锁定上下文与后台制卡', () {
+    const AudioPlaybackRange lookupA = AudioPlaybackRange(
+      audioFileIndex: 0,
+      startMs: 2000,
+      endMs: 2900,
+    );
+    late MiningSentenceDraft draft;
+    late String lookup;
+    late bool current;
+
+    // 宿主的取句：锁着用锁住的那一段，否则用此刻查的那句。
+    AdvancedMiningSubmission open() {
+      current = true;
+      return AdvancedMiningSubmission(
+        () => current,
+        capture: (MiningRequestOverrides _) => draft.composeText(lookup),
+      )..holdDraft(draft);
+    }
+
+    Future<void> submitAndDismiss(AdvancedMiningSubmission handoff) async {
+      handoff.begin(const MiningRequestOverrides());
+      handoff.captured();
+      await handoff.releaseAfterDismissal();
+    }
+
+    // 窗口里选好前文、锁定，提交后手动关窗。
+    Future<AdvancedMiningSubmission> submitLocked() async {
+      final AdvancedMiningSubmission handoff = open();
+      draft
+        ..setContext(
+          prev: const <MiningDraftSentence>[
+            MiningDraftSentence(sentence: '甲。'),
+          ],
+        )
+        ..lock(MiningDraftSentence(sentence: lookup, audioRange: lookupA));
+      await submitAndDismiss(handoff);
+      return handoff;
+    }
+
+    setUp(() {
+      draft = MiningSentenceDraft();
+      lookup = '乙。';
+    });
+
+    test('锁着提交、关窗、立刻解锁再查新词：第一张仍是锁住的那段', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      draft.unlock();
+      // 查新词：旧的提交不再拥有草稿，宿主清空后从新句起步。
+      current = false;
+      final bool Function() firstOwns = first.isCurrent;
+      lookup = '丙。';
+      draft.clear();
+      expect(firstOwns(), isFalse);
+      final AdvancedMiningSubmission second = open();
+      await submitAndDismiss(second);
+      first.settled(landed: true);
+
+      expect(first.inputs, '甲。\n乙。');
+      expect(second.inputs, '丙。');
+    });
+
+    test('提交后才锁定别的句子：第一张不受影响', () async {
+      final AdvancedMiningSubmission first = open();
+      await submitAndDismiss(first);
+      lookup = '丙。';
+      draft.lock(MiningDraftSentence(sentence: lookup));
+      expect(first.inputs, '乙。');
+      expect(draft.composeText('丁。'), '丙。');
+    });
+
+    test('锁着提交并关窗：锁住的那段留给后面的词，解锁后不再带着它', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      expect(draft.isLocked, isTrue);
+      expect(draft.composeText('丙。'), '甲。\n乙。');
+      first.settled(landed: true);
+      expect(draft.composeText('丙。'), '甲。\n乙。');
+      draft.unlock();
+      expect(draft.composeText('丙。'), '丙。');
+    });
+
+    test('锁着提交没制成：重开解锁后选好的前文还在', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      first.settled(landed: false);
+      draft.unlock();
+      expect(draft.composeText('乙。'), '甲。\n乙。');
+    });
+
+    test('没制成前已经解锁：不把锁过的那段塞回来', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      draft.unlock();
+      first.settled(landed: false);
+      expect(draft.composeText('乙。'), '乙。');
+    });
+
+    test('开窗时锁着更早查词的那段，窗口里解锁再提交：关窗后不把它换回来', () async {
+      draft
+        ..setContext(
+          prev: const <MiningDraftSentence>[
+            MiningDraftSentence(sentence: '旧。'),
+          ],
+        )
+        ..lock(const MiningDraftSentence(sentence: '旧句。'))
+        ..clear();
+      final AdvancedMiningSubmission handoff = open();
+      draft.unlock();
+      await submitAndDismiss(handoff);
+      expect(handoff.inputs, '乙。');
+      expect(draft.composeText('乙。'), '乙。');
     });
   });
 

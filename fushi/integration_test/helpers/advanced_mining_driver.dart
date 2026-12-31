@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_sections.dart'
+    show AdvancedMiningChoiceChip;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebView, DictionaryPopupWebViewState;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -180,6 +182,25 @@ class AdvancedMiningDriver {
   Future<void> addPreviousSentence(String sentence) async {
     await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
     await until(() => showsSentence(sentence), '前文应出现「$sentence」');
+  }
+
+  /// 键盘切换「锁定这段上下文」，等开关变成 [locked]。
+  Future<void> setContextLocked(bool locked) async {
+    final Finder chip = find.descendant(
+      of: dialog,
+      matching: find.byWidgetPredicate(
+        (Widget w) =>
+            w is AdvancedMiningChoiceChip && w.label == t.popup_ctx_lock,
+      ),
+    );
+    bool selected() =>
+        chip.evaluate().isNotEmpty &&
+        tester.widget<AdvancedMiningChoiceChip>(chip).selected;
+    expect(chip, findsOneWidget, reason: '窗口里应有「锁定」');
+    expect(selected(), !locked);
+    expect(await focus.focusWidget(chip), isTrue, reason: '「锁定」应能用键盘聚焦');
+    await focus.activate();
+    await until(() => selected() == locked, '「锁定」应变成 $locked');
   }
 
   bool showsSentence(String sentence) => find

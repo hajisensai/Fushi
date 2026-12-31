@@ -4910,6 +4910,27 @@ $liveConfigJs
   ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
       _mining.draft.contextCounts;
 
+  @override
+  ValueListenable<bool> get sentenceContextLocked => _mining.draft.locked;
+
+  /// 锁定 / 解锁当前上下文。锚点记有声书控制器：锁住的音频区间只对它的那几个文件成立。
+  Future<void> _setSentenceContextLocked(bool locked) async {
+    if (!locked) {
+      _mining.draft.unlock();
+      return;
+    }
+    final String current =
+        appModel.currentMediaSource?.currentSentence.text ?? '';
+    _mining.draft.lock(
+      MiningDraftSentence(
+        sentence: current,
+        rubySpans: _selection.rubyForSentence(current),
+        audioRange: _currentSentenceAudioRange(),
+      ),
+      anchor: _audiobook.controller,
+    );
+  }
+
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见
   /// [_prepareMiningContext]），词偏移取查词时缓存的 [ReaderSelectionController.sentenceOffset]，保证预览
@@ -4981,6 +5002,7 @@ $liveConfigJs
         editSentence: onEditSentenceContextText,
         removeSentence: onRemoveSentenceContext,
         draft: _mining.draft,
+        setLocked: _setSentenceContextLocked,
       ),
       audio: hasAudiobook
           ? AdvancedMiningAudioSection(
@@ -5013,16 +5035,13 @@ $liveConfigJs
 
   @override
   AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
-      _ReaderMiningHandoff(isCurrent, _captureMiningInputs);
+      AdvancedMiningSubmission(isCurrent, capture: _captureMiningInputs);
 
   @override
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) {
     // TODO-644 / BUG-357：经制卡串行队列执行，杜绝快速连制两张卡时两次 prepare→mine
     // 在 extractAudioSegment 的 await 处交错。第二张排队等第一张完成（不丢弃请求）。
-    if (fields is AdvancedMineFields &&
-        fields.handoff is _ReaderMiningHandoff) {
-      fields.handoff.captured();
-    }
+    if (fields is AdvancedMineFields) fields.handoff.captured();
     return _mining.enqueueMining(() => _onMineFromPopupInner(fields));
   }
 
@@ -5033,10 +5052,7 @@ $liveConfigJs
   ) {
     // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
     // 同一组共享成员），避免「连制 + 覆盖」交错。
-    if (fields is AdvancedMineFields &&
-        fields.handoff is _ReaderMiningHandoff) {
-      fields.handoff.captured();
-    }
+    if (fields is AdvancedMineFields) fields.handoff.captured();
     return _mining.enqueueMining(() => _onUpdateFromPopupInner(note, fields));
   }
 

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 
+import 'package:fushi_core/fushi_core.dart' show LocalAudioReferenceKeys;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
@@ -45,13 +46,44 @@ class LocalAudioManager {
     required Directory databaseDirectory,
   }) : _prefsRepo = prefsRepo,
        _databaseDirectory = databaseDirectory,
+       _followsWorkSession = true,
        libraryDirectory = Directory(
          EngineStorageArea.localAudioLibraries.pathUnder(
            databaseDirectory.path,
          ),
        );
 
+  LocalAudioManager._global(LocalAudioManager base)
+    : _prefsRepo = base._prefsRepo,
+      _databaseDirectory = base._databaseDirectory,
+      _followsWorkSession = false,
+      libraryDirectory = base.libraryDirectory;
+
   final PreferencesRepository _prefsRepo;
+
+  /// 读写的是不是「此刻生效」的登记：打开着带配置的作品时 = 那部作品的配置
+  /// （`WorkProfileScope.wordAudioPrefKeys`）。false = 只看激活配置的全局登记（[global]）。
+  final bool _followsWorkSession;
+
+  /// 全局（激活配置）登记的视图：同步收发、按内容删除、启动整理 / 补身份 / 临时引用迁移用它
+  /// ——这些操作与本机此刻打开着哪部作品无关，跟着会话写就会把别的设备推来的库登记进那部
+  /// 作品的配置里。界面与发音链用本对象自己（跟作品走）。
+  ///
+  /// 推给原生侧的永远是此刻生效的那份登记，与从哪个视图改的无关。
+  late final LocalAudioManager global = _followsWorkSession
+      ? LocalAudioManager._global(this)
+      : this;
+
+  /// 登记此刻是否由打开着的作品的配置接管（[global] 恒为 false）。
+  bool get isWorkSessionScoped =>
+      _followsWorkSession &&
+      _prefsRepo.core.isOverlaid(LocalAudioReferenceKeys.libraries);
+
+  /// 按本视图的层读写偏好：[use] 必须是同步的（写入在返回 Future 之前就定下了层）。
+  T _prefs<T>(T Function(PreferencesRepository prefs) use) =>
+      _followsWorkSession
+      ? use(_prefsRepo)
+      : _prefsRepo.withoutWorkScope(() => use(_prefsRepo));
 
   /// support 根（跨进程迁移锁在这里）。
   final Directory _databaseDirectory;
@@ -119,15 +151,14 @@ class LocalAudioManager {
         .toList(),
   );
 
-  List<LocalAudioDbEntry> get entries {
-    final String raw = _prefsRepo.prefOf<String>('local_audio_dbs', '');
+  List<LocalAudioDbEntry> get entries => _prefs(_entriesOf);
+
+  static List<LocalAudioDbEntry> _entriesOf(PreferencesRepository prefs) {
+    final String raw = prefs.prefOf<String>('local_audio_dbs', '');
     if (raw.isEmpty) {
-      final String oldPath = _prefsRepo.prefOf<String>(
-        'local_audio_db_path',
-        '',
-      );
+      final String oldPath = prefs.prefOf<String>('local_audio_db_path', '');
       if (oldPath.isNotEmpty) {
-        final String oldName = _prefsRepo.prefOf<String>(
+        final String oldName = prefs.prefOf<String>(
           'local_audio_db_display_name',
           '',
         );
@@ -177,9 +208,9 @@ class LocalAudioManager {
       final Set<String> detached = removedPaths.difference(
         dbs.map((e) => e.path).toSet(),
       );
-      final Object? sources = _prefsRepo.getPref(
-        'audio_source_configs',
-        defaultValue: null,
+      final Object? sources = _prefs(
+        (PreferencesRepository prefs) =>
+            prefs.getPref('audio_source_configs', defaultValue: null),
       );
       if (sources is List<Object?>) {
         final List<Object?> remaining = <Object?>[
@@ -194,9 +225,10 @@ class LocalAudioManager {
         }
       }
     }
-    await _prefsRepo.setPrefs(updates);
+    await _prefs((PreferencesRepository prefs) => prefs.setPrefs(updates));
+    // 改的可能是全局登记而此刻生效的是作品配置那份：推生效的，不推刚写的。
     await TtsChannel.instance.setLocalAudioDbs(
-      dbs.where((e) => e.enabled).map(_configFor).toList(),
+      _entriesOf(_prefsRepo).where((e) => e.enabled).map(_configFor).toList(),
     );
   }
 
@@ -222,7 +254,9 @@ class LocalAudioManager {
   Future<void> _migrateTemporaryReferencesLocked(
     Directory temporaryDirectory,
   ) async {
-    final Map<String, String> snapshot = _prefsRepo.prefsSnapshot;
+    final Map<String, String> snapshot = _prefs(
+      (PreferencesRepository prefs) => prefs.prefsSnapshot,
+    );
     final Map<String, String?> expectedRaw = <String, String?>{
       for (final String key in <String>[
         'local_audio_dbs',
@@ -232,9 +266,9 @@ class LocalAudioManager {
       ])
         key: snapshot[key],
     };
-    final dynamic storedSources = _prefsRepo.getPref(
-      'audio_source_configs',
-      defaultValue: null,
+    final dynamic storedSources = _prefs<Object?>(
+      (PreferencesRepository prefs) =>
+          prefs.getPref('audio_source_configs', defaultValue: null),
     );
     final String temporaryRoot = path.canonicalize(temporaryDirectory.path);
     final List<LocalAudioDbEntry> current = entries;
@@ -463,9 +497,11 @@ class LocalAudioManager {
       filled = latest
           .where((LocalAudioDbEntry e) => computed.containsKey(e.path))
           .length;
-      await _prefsRepo.setPref(
-        'local_audio_dbs',
-        jsonEncode(latest.map((LocalAudioDbEntry e) => e.toJson()).toList()),
+      await _prefs(
+        (PreferencesRepository prefs) => prefs.setPref(
+          'local_audio_dbs',
+          jsonEncode(latest.map((LocalAudioDbEntry e) => e.toJson()).toList()),
+        ),
       );
     });
     return filled;
@@ -575,8 +611,9 @@ class LocalAudioManager {
     await setEntries(dbs);
   }
 
+  /// 把此刻生效的登记（打开着作品时 = 作品配置那份）绑给原生侧。
   Future<void> bindForNativeHandler() async {
-    final dbs = entries;
+    final List<LocalAudioDbEntry> dbs = _entriesOf(_prefsRepo);
 
     final configs = <LocalAudioDbConfig>[];
     for (final entry in dbs) {

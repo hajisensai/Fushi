@@ -250,6 +250,29 @@ class AdvancedMiningController extends ChangeNotifier {
   bool prevAtMax = false;
   bool nextAtMax = false;
 
+  /// 上下文是否锁定；null = 宿主不支持（没有回调，或旧版电脑端的预览里没有 `locked`）。
+  bool? contextLocked;
+
+  /// 句子卡此刻能不能改：外层控件忙 / 有一句正在编辑，或上下文已锁定（先解锁再改）。
+  bool get sentencesFrozen => locked || (contextLocked ?? false);
+
+  /// 锁定 / 解锁上下文。立即生效、不随「取消」回退：选好、锁住、关掉对话框，接着给别的词
+  /// 制卡，正是它的用法。
+  Future<void> setContextLocked(bool value) async {
+    final Future<void> Function(bool)? setLocked = sentenceSection?.setLocked;
+    if (setLocked == null || contextLocked == null || locked) return;
+    busy = true;
+    try {
+      await setLocked(value);
+      prevAtMax = false;
+      nextAtMax = false;
+      await refreshSentences();
+    } finally {
+      busy = false;
+    }
+    unawaited(refreshAudioWindow());
+  }
+
   /// 卡片上一共几句（含当前句）。
   int get sentenceCount => contextTotal + 1;
 
@@ -289,9 +312,15 @@ class AdvancedMiningController extends ChangeNotifier {
     current = p['current'] as String? ?? '';
     currentOffset = (p['currentOffset'] as num?)?.toInt();
     contextTotal = (p['total'] as num?)?.toInt() ?? (prev.length + next.length);
+    final Object? lockedFlag = p['locked'];
+    contextLocked = section.setLocked != null && lockedFlag is bool
+        ? lockedFlag
+        : null;
     if (initial && !_snapped) {
-      _snapPrev = prev.length;
-      _snapNext = next.length;
+      // 打开时就锁着的那一段不是这次查词选出来的：解锁后「取消」回到只有当前句。
+      final bool own = !(contextLocked ?? false);
+      _snapPrev = own ? prev.length : 0;
+      _snapNext = own ? next.length : 0;
       _snapped = true;
     }
     sentenceLoading = false;
@@ -306,7 +335,7 @@ class AdvancedMiningController extends ChangeNotifier {
     required bool plus,
   }) async {
     final AdvancedMiningSentenceSection? section = sentenceSection;
-    if (section == null || locked) return;
+    if (section == null || sentencesFrozen) return;
     if (!plus && (prevDir ? prev.isEmpty : next.isEmpty)) return;
     if (plus && (prevDir ? prevAtMax : nextAtMax)) return;
     busy = true;
@@ -364,7 +393,7 @@ class AdvancedMiningController extends ChangeNotifier {
   ) async {
     final Future<void> Function(SentenceContextSlot, int, bool)? remove =
         sentenceSection?.removeSentence;
-    if (remove == null || locked) return;
+    if (remove == null || sentencesFrozen) return;
     busy = true;
     try {
       await remove(slot, index, removed);
@@ -385,7 +414,7 @@ class AdvancedMiningController extends ChangeNotifier {
 
   /// 进入某一句的编辑态：把该句当前文本灌进输入框。
   void startEdit(SentenceContextSlot slot, int index, String text) {
-    if (locked) return;
+    if (sentencesFrozen) return;
     _editController?.dispose();
     _editSlot = slot;
     _editIndex = index;
@@ -458,7 +487,7 @@ class AdvancedMiningController extends ChangeNotifier {
   /// 把上下文句数还原到打开时的快照。宿主失败尽力而为（取消照样要关窗）。
   Future<void> restoreSentenceSnapshot() async {
     final AdvancedMiningSentenceSection? section = sentenceSection;
-    if (section == null || !_snapped) return;
+    if (section == null || !_snapped || (contextLocked ?? false)) return;
     try {
       await section.setContext(_snapPrev, _snapNext);
     } catch (e, stack) {
@@ -1487,6 +1516,7 @@ class AdvancedMiningController extends ChangeNotifier {
     _notify();
     if (sentenceSection != null &&
         _snapped &&
+        !(contextLocked ?? false) &&
         (prev.length != _snapPrev || next.length != _snapNext)) {
       busy = true;
       try {

@@ -2224,22 +2224,15 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 冻结点击那一刻的 Anki 字段与锚点 cue 时间窗；之后切到可捕获的内置档逐句重放录音 +
   /// 截帧再落卡（[_runWebMineQueue]）。无锚点 cue（还没查过词 / 无字幕轨）时退回纯字段制卡。
   Future<MinePopupResult> _onWebMineEntry(Map<String, String> fields) async {
-    final VideoPlayerController? controller = _state._controller;
-    final AudioCue? cue = _state._lastLookupCue ?? controller?.currentCue;
+    final _VideoMiningInputs? inputs = _webMiningInputs(fields);
     final VideoBookRow? row = _state._bookRow;
-    if (controller == null || cue == null || row == null) {
+    final ({int startMs, int endMs})? window = inputs?.sentenceWindow;
+    if (inputs == null || window == null || row == null) {
       return _state._mineFieldsOnly(_withLookupSentence(fields));
     }
     // 区间与句子同本机播放器制卡一份实现：草稿合并、首尾留白、字幕延迟、「高级制卡」的起止
     // 偏移、聊天查词用聊天文本（BUG-6490）。
-    final VideoMiningRange range = applyVideoMiningOverrides(
-      _state._resolveVideoMiningRange(controller),
-      MiningRequestOverrides.readFrom(fields),
-    );
-    final ({int startMs, int endMs}) window = _webSentenceWindow(
-      controller,
-      cue,
-    );
+    final VideoMiningRange range = inputs.range;
     final WebVideoMineSnapshot snapshot = _webMineSnapshot(
       row: row,
       fields: fields,
@@ -2252,8 +2245,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       clipStartMs: range.clipStartMs,
       clipEndMs: range.clipEndMs,
     );
-    // 草稿已冻结进快照；popup.js 收到 queued 回包时同步归零上下文角标。
-    _state._miningDraft.clear();
+    // 草稿已冻结进快照；popup.js 收到 queued 回包时同步归零上下文角标。期间已查了别的词的，
+    // 草稿不归这一笔。
+    if (AdvancedMineFields.ownsDraft(fields)) _state._miningDraft.clear();
 
     // YouTube 与浏览器扩展同一条路（[mineWebVideoCueDirectOrQueue]）：按视频 id + 字幕时间窗从
     // 真实视频流裁画面与音频，点下就在后台制卡——不回放，也就没有「回放时没全屏 / 外放声音 /
@@ -2276,37 +2270,21 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   }
 
   /// 被查的那句放进字段（弹窗 payload 从不带句子，只写字段的制卡 / 覆盖要宿主补）。
-  Map<String, String> _withLookupSentence(Map<String, String> fields) {
-    final VideoPlayerController? controller = _state._controller;
-    return withVideoMiningSentence(
-      fields,
-      _state
-          ._videoMiningText(
-            controller,
-            _state._lastLookupCue ?? controller?.currentCue,
-          )
-          .sentence,
-    );
-  }
+  Map<String, String> _withLookupSentence(Map<String, String> fields) =>
+      withVideoMiningSentence(
+        fields,
+        _webMiningInputs(fields)?.sentence ??
+            _state
+                ._videoMiningText(
+                  null,
+                  _state._lockedMiningCue ?? _state._lastLookupCue,
+                )
+                .sentence,
+      );
 
-  /// 制卡句（含草稿里的上下文句）**未留白**的时间窗，播放器轴。
-  ({int startMs, int endMs}) _webSentenceWindow(
-    VideoPlayerController controller,
-    AudioCue cue,
-  ) {
-    final AudioPlaybackRange own = AudioPlaybackRange(
-      audioFileIndex: 0,
-      startMs: cue.startMs,
-      endMs: cue.endMs,
-    );
-    final AudioPlaybackRange merged =
-        _state._miningDraft.composeAudioRange(own) ?? own;
-    final int delayMs = controller.delayMsForCue(cue);
-    return (
-      startMs: miningClipTimeMs(merged.startMs, delayMs),
-      endMs: miningClipTimeMs(merged.endMs, delayMs),
-    );
-  }
+  _VideoMiningInputs? _webMiningInputs(Map<String, String> fields) =>
+      AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields) ??
+      _state._captureMiningInputs(MiningRequestOverrides.readFrom(fields));
 
   /// 点下这一刻冻结：YouTube 直裁失败退回入队时已过了几秒，用户可能换了集 / 换了字幕轨。
   WebVideoMineSnapshot _webMineSnapshot({

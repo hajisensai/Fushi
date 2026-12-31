@@ -20,18 +20,6 @@ typedef _ReaderMiningInputs = ({
   double? sentenceAudioGainDb,
 });
 
-class _ReaderMiningHandoff extends AdvancedMiningSubmission {
-  _ReaderMiningHandoff(super.isCurrent, this.capture);
-  final _ReaderMiningInputs Function(MiningRequestOverrides? overrides) capture;
-  late final _ReaderMiningInputs inputs;
-
-  @override
-  void begin(MiningRequestOverrides overrides) {
-    super.begin(overrides);
-    inputs = capture(overrides);
-  }
-}
-
 extension _ReaderMining on _ReaderFushiPageState {
   _ReaderMiningInputs _captureMiningInputs(MiningRequestOverrides? overrides) {
     final PreferencesRepository prefs = appModel.prefsRepo;
@@ -71,7 +59,10 @@ extension _ReaderMining on _ReaderFushiPageState {
     final String snapshotCueSentence = _mining.draft.isEmpty
         ? appModel.currentMediaSource?.currentCueSentence.text ?? ''
         : sentence;
-    final int? snapshotSentenceOffset = _selection.sentenceOffset;
+    // 锁定上下文时句子是锁住的那一段，查词句里的偏移对不上它：按词去找。
+    final int? snapshotSentenceOffset = _mining.draft.isLocked
+        ? null
+        : _selection.sentenceOffset;
     // 同一条快照纪律：制卡位置读的是选区快照的句范围 / 位置机的可信位置，
     // 两个都会被 await 悬挂期间的第二次查词（或一次翻页）改写，必须在这里定格。
     final int? snapshotCharPosition = _miningCharPosition();
@@ -139,13 +130,9 @@ extension _ReaderMining on _ReaderFushiPageState {
   _ReaderMiningInputs _inputsFor(
     Map<String, String> fields,
     MiningRequestOverrides? overrides,
-  ) {
-    if (fields is AdvancedMineFields) {
-      final AdvancedMiningSubmission handoff = fields.handoff;
-      if (handoff is _ReaderMiningHandoff) return handoff.inputs;
-    }
-    return _captureMiningInputs(overrides);
-  }
+  ) =>
+      AdvancedMineFields.inputsOf<_ReaderMiningInputs>(fields) ??
+      _captureMiningInputs(overrides);
 
   /// 只有队首开始抽取媒体和写卡。新建与覆写使用同一份快照。
   Future<({AnkiMiningContext? context, void Function() cleanup})>
@@ -523,7 +510,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       );
       // TODO-270 F/G：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，
       // 两端在同一事件归零、不漂移）。下一次查词从空草稿重新累积。
-      if (fields is! AdvancedMineFields || fields.handoff.isCurrent()) {
+      if (AdvancedMineFields.ownsDraft(fields)) {
         _mining.draft.clear();
       }
       // TODO-270 D：成功制卡带回笔记句柄（note 非空），让弹窗把这张

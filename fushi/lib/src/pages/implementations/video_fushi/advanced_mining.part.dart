@@ -157,6 +157,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
         editSentence: _editSentenceContextText,
         removeSentence: _removeSentenceContext,
         draft: _miningDraft,
+        setLocked: _setSentenceContextLocked,
       );
 
   /// 网页档的分区：句子照常可改；音频 / 图片制卡时才去视频流里裁或重放录制，对话框里没有
