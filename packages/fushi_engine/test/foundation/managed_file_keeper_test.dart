@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
     show localVideoFileCandidates;
 import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as raw;
 import 'package:test/test.dart';
 
 final ManagedAreaTable _areas = ManagedAreaTable(const <ManagedArea>[
@@ -524,11 +525,11 @@ void main() {
       'UPDATE managed_files SET state_since = ?',
       <Object>[released - 1],
     );
-    await ManagedFileLedger(
-      db,
-      _areas,
-      now: () => released,
-    ).discard(rootRegistry.toStored(p.join(documents, rel)), isDir: true);
+    await ManagedFileLedger(db, _areas, now: () => released).discard(
+      rootRegistry.toStored(p.join(documents, rel)),
+      isDir: true,
+      unchanged: () async => true,
+    );
     await Future<void>.delayed(const Duration(milliseconds: 20));
     await keeper.runPass();
     expect(audio.existsSync(), isFalse);
@@ -658,6 +659,141 @@ void main() {
       expect(await rows(), isEmpty);
     });
 
+    group('决定交回 / 判成孤儿之后、拿到写锁之前目录又变了', () {
+      late _LockHookDatabase hooked;
+
+      setUp(() async {
+        await db.close();
+        db = hooked = _LockHookDatabase();
+        keeper = ManagedFileKeeper(db, now: () => clock);
+        await keeper.runPass(); // 存量核对用掉它自己的那次锁。
+      });
+
+      for (final (String name, String rel) in const <(String, String)>[
+        ('目录里', 'new.mp3'),
+        ('更深的子目录里', 'deep/er/new.mp3'),
+      ]) {
+        test('$name写进了新内容：不登记、不删', () async {
+          hooked.beforeLocks.add(() => write(documents, '$dirRel/$rel'));
+          expect(
+            await discardIntoManagedReclaim(db, dir.path, isDir: true),
+            isTrue,
+            reason: '调用方不能因此自己动手删',
+          );
+          expect(hooked.beforeLocks, isEmpty);
+          await keeper.runPass();
+          expect(file(documents, '$dirRel/$rel').existsSync(), isTrue);
+          expect(sidecar.existsSync(), isTrue);
+          expect(await rows(), isEmpty);
+        });
+      }
+
+      test('只是少了东西（回收器在锁里删的）：照样登记、收走', () async {
+        hooked.beforeLocks.add(() => file(documents, fileRel).delete());
+        await discardIntoManagedReclaim(db, dir.path, isDir: true);
+        await keeper.runPass();
+        expectAllGone();
+      });
+
+      test('交回单个文件，等锁时被同名覆盖：不删', () async {
+        final File target = file(documents, fileRel);
+        hooked.beforeLocks.add(() => target.writeAsString('another recording'));
+        await discardIntoManagedReclaim(db, target.path, isDir: false);
+        await keeper.runPass();
+        expect(target.existsSync(), isTrue);
+      });
+
+      test('对账判成孤儿的目录与图片又被写：这一轮不收', () async {
+        final File cover = await write(support, 'video_covers/lost.jpg');
+        clock = DateTime.now().millisecondsSinceEpoch + 2 * 3600 * 1000;
+        int sweeps = 0;
+        final ManagedFileKeeper later = ManagedFileKeeper(
+          db,
+          now: () => clock,
+          replacedLibraryAt: () async {
+            // 扫描从这里开始；之后第一把锁登记图片，第二把登记目录。
+            if (sweeps++ == 0) {
+              final DateTime at = DateTime.now().add(
+                const Duration(seconds: 5),
+              );
+              hooked.beforeLocks.addAll(<Future<void> Function()?>[
+                () => cover.setLastModified(at),
+                () => write(documents, '$dirRel/deep/new.mp3'),
+              ]);
+            }
+            return null;
+          },
+        );
+        addTearDown(later.stop);
+        expect((await later.reconcile()).orphans, 0);
+        expect(hooked.beforeLocks, isEmpty, reason: '前提：都插在登记之前');
+        expect(cover.existsSync(), isTrue);
+        expect(sidecar.existsSync(), isTrue);
+        expect(await rows(), isEmpty);
+        // 没人再动它们：下一轮照收。
+        expect((await later.reconcile()).orphans, 2);
+        expect(cover.existsSync(), isFalse);
+        expect(dir.existsSync(), isFalse);
+      });
+    });
+
+    group('别的连接正持写锁（文件库、WAL、两条连接）', () {
+      late String path;
+
+      setUp(() async {
+        await db.close();
+        path = p.join(tmp.path, 'fushi.db');
+        db = FushiDatabase.atFile(path);
+        keeper = ManagedFileKeeper(db, now: () => clock);
+        await keeper.runPass();
+      });
+
+      /// 另一条连接拿着写锁，400 ms 后提交。锁已拿到才返回。
+      Future<void> Function() holdWriteLock() {
+        final raw.Database outsider = raw.sqlite3.open(path)
+          ..execute('BEGIN IMMEDIATE');
+        final Future<void> released = Future<void>.delayed(
+          const Duration(milliseconds: 400),
+          () {
+            outsider
+              ..execute('COMMIT')
+              ..close();
+          },
+        );
+        return () => released;
+      }
+
+      test('交回目录：等到锁再入账，不抛 database is locked', () async {
+        final Future<void> Function() released = holdWriteLock();
+        expect(
+          await discardIntoManagedReclaim(db, dir.path, isDir: true),
+          isTrue,
+        );
+        await released();
+        expect(await state(dirRel), 'pending_delete');
+        await keeper.runPass();
+        expectAllGone();
+      });
+
+      test('排空待分类队列、按属主行重建引用：同样等锁', () async {
+        await db.customStatement(
+          'INSERT INTO srt_books (uid, title, audio_root, srt_path, '
+          "imported_at, book_key) VALUES ('s1', 's1', "
+          "'fushi-root://documents/$dirRel', 'fushi-ext:E:/s.srt', 1, '')",
+        );
+        Future<void> Function() released = holdWriteLock();
+        expect(await keeper.ledger.drainIntake(), greaterThan(0));
+        await released();
+        expect(await state(dirRel), 'live');
+
+        await db.customStatement('DELETE FROM managed_file_refs');
+        released = holdWriteLock();
+        await keeper.ledger.syncOwners(ManagedFileOwnerKind.srtBook);
+        await released();
+        expect(await state(dirRel), 'live');
+      });
+    });
+
     test('交回的释放时刻在拿到写锁之后取：等锁期间回收器删子项不算「释放后写过」', () async {
       final _LockHookDatabase hooked = _LockHookDatabase();
       addTearDown(hooked.close);
@@ -669,7 +805,11 @@ void main() {
       );
       await ledger.drainIntake();
       hooked.beforeLocks.add(() async => now = 2000);
-      await ledger.discard(rootRegistry.toStored(dir.path), isDir: true);
+      await ledger.discard(
+        rootRegistry.toStored(dir.path),
+        isDir: true,
+        unchanged: () async => true,
+      );
       expect(
         (await hooked
                 .customSelect('SELECT state_since AS s FROM managed_files')
@@ -1433,9 +1573,11 @@ void main() {
         ]),
         <ManagedFileKey>{key},
       );
-      await keeper.ledger.adoptOrphans(<(ManagedFileKey, String)>[
-        (key, 'audiobooks'),
-      ], isDir: true);
+      await keeper.ledger.adoptOrphans(
+        <(ManagedFileKey, String)>[(key, 'audiobooks')],
+        isDir: true,
+        unchanged: (ManagedFileKey _) async => true,
+      );
       await keeper.runPass();
       expect(audio.existsSync(), isTrue);
     });
