@@ -320,7 +320,7 @@ Future<ManualSyncOutcome> runManualSyncWithFeedback({
       localAudioEntries: ProviderScope.containerOf(
         context,
         listen: false,
-      ).read(localAudioProvider).entries,
+      ).read(localAudioProvider).global.entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       onPostRun: appModel.syncHost.refreshAfterSyncRun,
     ),
@@ -395,7 +395,7 @@ Future<ManualSyncOutcome> runAssetTransferWithFeedback({
       localAudioEntries: ProviderScope.containerOf(
         context,
         listen: false,
-      ).read(localAudioProvider).entries,
+      ).read(localAudioProvider).global.entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       fontSync: appFontSyncLocal(appModel),
       onPostRun: appModel.syncHost.refreshAfterSyncRun,

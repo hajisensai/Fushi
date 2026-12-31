@@ -49,6 +49,7 @@ String comboLeafLabel(String leafId) => switch (leafId) {
   FushiComboNode.appearanceSubtitles =>
     t.profile_combo_leaf_appearance_subtitles,
   FushiComboNode.dictionary => t.profile_combo_leaf_dictionary,
+  FushiComboNode.wordAudio => t.profile_combo_leaf_word_audio,
   FushiComboNode.inputShortcuts => t.profile_combo_leaf_input_shortcuts,
   FushiComboNode.srsLibrary => t.profile_combo_leaf_srs_library,
   FushiComboNode.other => t.profile_combo_leaf_other,

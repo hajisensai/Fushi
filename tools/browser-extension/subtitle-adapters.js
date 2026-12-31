@@ -35,12 +35,36 @@ function netflixVideoEl() {
   return typeof document !== 'undefined' ? document.querySelector('video') : null;
 }
 
-// BUG-676（TODO-1361 ③）：网飞制卡的「视频名」= Anki `{document-title}` 字段。扩展 mineClip 此前
-// 不发 documentTitle → 服务端 buildImmersionRequest 回落成字面「Netflix」(immersion_capture.dart:90)，
-// 卡片视频名全是「Netflix」而非剧名（YouTube 由服务端解析真实标题，故有剧名 → 二者不一致）。
-// 这里从播放器标题栏 [data-uia="video-title"] 抽「系列名 - 集信息」(语言无关)，回落 document.title
-// 去掉尾部「- Netflix」。传 [doc] 便于 node 单测（缺省用全局 document）。
-function netflixDocumentTitle(doc) {
+// ── 卡片 / 统计 / 收藏用的「这是哪个视频」标题 ──
+// Netflix 播放页的 document.title 多数时候只有「Netflix」，而剧名标题栏
+// [data-uia="video-title"] 只在控制条露出时才在 DOM 里（用户悬停字幕查词时它早就收起了）。
+// 只读这两处，卡面来源就剩「Netflix 00:01:20 - 00:01:24」。所以剧名 / 季 / 集以播放器自己的
+// 元数据为准：主世界 netflix-bridge.js 发 {__fushiNf:'meta'}，这里按 /watch/<id> 对号存一份。
+var fushiNetflixMeta = null;
+
+function fushiOnNetflixMeta(msg) {
+  if (!msg || !msg.videoId || typeof msg.title !== 'string' || !msg.title.trim()) return;
+  fushiNetflixMeta = msg;
+}
+
+// 元数据 → 「剧名 - S1:E3 分集名」（季 / 集写法同网飞自己的标题栏）；电影只有片名。
+function netflixMetaTitle(meta) {
+  if (!meta) return '';
+  const title = String(meta.title || '').trim();
+  if (!title) return '';
+  const season = Number.isInteger(meta.season) ? 'S' + meta.season : '';
+  const episode = Number.isInteger(meta.episode) ? 'E' + meta.episode : '';
+  const number = [season, episode].filter(Boolean).join(':');
+  const detail = [number, String(meta.episodeTitle || '').trim()].filter(Boolean).join(' ');
+  return detail ? title + ' - ' + detail : title;
+}
+
+// 网飞这一集的标题：播放器元数据 → 标题栏 DOM → document.title 去掉「Netflix」。都没有回空串
+//（站点名不是剧名，不拿「Netflix」冒充）。传 [doc] / [meta] 便于 node 单测。
+function netflixDocumentTitle(doc, meta) {
+  const known = meta === undefined ? netflixMetaForPage() : meta;
+  const fromMeta = netflixMetaTitle(known);
+  if (fromMeta) return fromMeta;
   const d = doc || (typeof document !== 'undefined' ? document : null);
   if (!d || typeof d.querySelector !== 'function') return '';
   let el = null;
@@ -60,7 +84,56 @@ function netflixDocumentTitle(doc) {
     const whole = String(el.textContent || '').trim();
     if (whole) return whole;
   }
-  return String((d.title) || '').replace(/\s*[-–—|]\s*Netflix\s*$/i, '').trim();
+  return String((d.title) || '').replace(/(^|\s*[-–—|])\s*Netflix\s*$/i, '').trim();
+}
+
+// 只认本页这一集的元数据：换集后桥还没报新的一份时，宁可退回 DOM 也不用上一集的名字。
+function netflixMetaForPage() {
+  if (!fushiNetflixMeta || typeof location === 'undefined') return null;
+  return String(fushiNetflixMeta.videoId) === netflixVideoIdFromPath(location.pathname)
+    ? fushiNetflixMeta : null;
+}
+
+// 本页的标题，制卡 / 学习统计 / 视频收藏 / 手机遥控共用：网飞播放页取上面那份，其余站点就是
+// document.title。
+function fushiPageTitle() {
+  if (typeof document === 'undefined') return '';
+  const isNetflixWatch = typeof location !== 'undefined' &&
+    /(^|\.)netflix\.com$/i.test(String(location.hostname || '')) &&
+    !!netflixVideoIdFromPath(location.pathname);
+  return (isNetflixWatch ? netflixDocumentTitle() : '') || String(document.title || '');
+}
+
+// 隐身窗口：制卡请求与制卡队列都不带这页的标题和网址（卡片会随牌组分享 / 同步出去，队列写在
+// 磁盘上）。读不到（扩展已重载）按隐身处理。
+function fushiIsPrivateWindow() {
+  try {
+    return typeof chrome !== 'undefined' && !!(chrome.extension && chrome.extension.inIncognitoContext);
+  } catch (_) { return true; }
+}
+
+// 卡片来源标题（/api/mine 的 documentTitle）。子 frame（YouTube 聊天栏、about: 对话框）自己没有
+// 标题，用它所在页面的；跨源读不到就没有。制卡一律取这里，不直接读 document.title。
+function fushiCardSourceTitle() {
+  if (fushiIsPrivateWindow()) return '';
+  const own = fushiPageTitle();
+  if (own) return own;
+  try { return String(window.top.document.title || ''); } catch (_) { return ''; }
+}
+
+// 卡片来源网址（/api/mine 的 sourceUrl → 卡面 {url} / {url-plain} / {source-link}）。取地址栏那一页：
+// 子 frame（YouTube 聊天栏等）里查词，来源仍是用户打开的页面；跨源读不到顶层才用本 frame 的。
+// 口径与 app 内浏览器一致：只给 http(s)、去掉 #片段。
+function fushiCardSourceUrl() {
+  if (fushiIsPrivateWindow()) return '';
+  const candidates = [];
+  try { candidates.push(window.top.location.href); } catch (_) { /* 跨源顶层页 */ }
+  try { candidates.push(location.href); } catch (_) { /* no-op */ }
+  for (const raw of candidates) {
+    const href = String(raw || '');
+    if (/^https?:\/\//i.test(href)) return href.split('#')[0];
+  }
+  return '';
 }
 
 
@@ -692,6 +765,12 @@ if (typeof module !== 'undefined' && module.exports) {
     parseTtml,
     parseBilibiliJson,
     netflixDocumentTitle,
+    netflixMetaTitle,
+    fushiOnNetflixMeta,
+    fushiPageTitle,
+    fushiIsPrivateWindow,
+    fushiCardSourceTitle,
+    fushiCardSourceUrl,
     findCueIndexAt,
     pickPrimaryCueTrack,
     fushiMergeAsrSentenceCues,

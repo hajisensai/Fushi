@@ -1316,6 +1316,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onSetSentenceContext,
     this.onClearSentenceDraft,
     this.sentenceContextCounts,
+    this.sentenceContextLocked,
     this.onOpenAdvancedMining,
     this.miningDeckChoice = true,
     this.browseBridge,
@@ -1510,6 +1511,9 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 宿主草稿里前文 / 后文的实际句数，与 [onSetSentenceContext] 同有同无，见
   /// [PopupSentenceBridge.contextCounts]。
   final ValueListenable<SentenceContextCounts>? sentenceContextCounts;
+
+  /// 宿主草稿的上下文锁，见 [PopupSentenceBridge.contextLocked]。
+  final ValueListenable<bool>? sentenceContextLocked;
 
   /// 「高级制卡」：弹窗点某词条「高级制卡」→ 宿主弹 app 原生顶层对话框。透传给 webview；
   /// null 时弹窗不渲染该按钮（宿主只在制卡模块开着时接线）。
@@ -2076,7 +2080,8 @@ class DictionaryPopupLayer extends StatelessWidget {
                 onCopySentence == null &&
                     onAppendSentence == null &&
                     onSetSentenceContext == null &&
-                    onClearSentenceDraft == null
+                    onClearSentenceDraft == null &&
+                    sentenceContextLocked == null
                 ? null
                 : PopupSentenceBridge(
                     onCopySentence: onCopySentence,
@@ -2084,6 +2089,7 @@ class DictionaryPopupLayer extends StatelessWidget {
                     onSetSentenceContext: onSetSentenceContext,
                     onClearSentenceDraft: onClearSentenceDraft,
                     contextCounts: sentenceContextCounts,
+                    contextLocked: sentenceContextLocked,
                   ),
             crossAppAudio: crossAppAudio,
             reading: null,

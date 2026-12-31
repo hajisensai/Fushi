@@ -8,7 +8,7 @@
 //
 // Why (2026-11-29): pre_push_check covered analyze, the affected tests and
 // the JS suites, and nothing said what it left out. #4648 merged with Rust
-// that `tool/rust_format.sh check` rejects; rust-format.yml caught it only on
+// that `tool/rust_format.sh check` rejects; CI caught it only on
 // develop, because no local step ran it and nobody knew that. With this
 // ledger a CI gate is either wired into pre_push_check or listed here with
 // the reason, and fushi/test/tools/pre_push_ci_gate_parity_guard_test.dart
@@ -45,7 +45,7 @@ enum LocalGate {
   /// `bash tool/dart_format.sh check`.
   dartFormat,
 
-  /// `node --test tool/claude_hooks/*.test.mjs`.
+  /// `node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs`.
   claudeHookTests,
 
   /// tool/check_release_policy.ps1.
@@ -191,6 +191,8 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Reuse PR results unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),
+    'Shard reuse unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Push range base unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Release gate unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Extension ABI extractor unit tests': GateCoverage.local(
@@ -208,16 +210,8 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.ciConfigGuardTests,
     ),
   },
-  'dart-format.yml/format': <String, GateCoverage>{
-    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
-    'Flutter pub get': _setup,
-    'Resolve the standalone packages': _setup,
-    'Check dart format': GateCoverage.local(LocalGate.dartFormat),
-  },
-  'rust-format.yml/format': <String, GateCoverage>{
-    'Check rustfmt': GateCoverage.local(LocalGate.rustFormat),
-  },
   'history-guard.yml/no-old-history': <String, GateCoverage>{
+    'Find the range this run has to examine': _setup,
     'Reject pre-rewrite history': GateCoverage.local(LocalGate.oldHistoryGuard),
     'Reject tracked baked-in secrets': GateCoverage.local(
       LocalGate.trackedSecretsGuard,
@@ -225,9 +219,12 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Reject scripts that would truncate a full clone': GateCoverage.local(
       LocalGate.shallowFetchGuard,
     ),
+    'Check rustfmt': GateCoverage.local(LocalGate.rustFormat),
     'Compare regex guard inputs': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
+    'Resolve the standalone packages': _setup,
+    'Check dart format': GateCoverage.local(LocalGate.dartFormat),
     'Regex ledger only grows with the criterion': GateCoverage.local(
       LocalGate.regexLedgerMonotonic,
     ),
@@ -312,6 +309,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/affected-tests': <String, GateCoverage>{
+    'Is this shard already green on the commit': _setup,
     'Flutter pub get': _setup,
     'Resolve the standalone packages': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
@@ -350,8 +348,6 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'took 23 minutes and one mutation case died of MemoryError on the '
       'local Python, a red CI does not have; it joins the local gates once '
       'that guard runs in bounded time and memory',
-  'golden-tests.yml/plan':
-      'selects Windows golden coverage from the live pull request file list',
   'main.yml/plan':
       'decides fast gate vs full suite from the pull request (labels, fork, '
       'changed files); it checks nothing',

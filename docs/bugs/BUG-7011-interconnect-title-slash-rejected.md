@@ -1,4 +1,4 @@
-## BUG-6986 · 书名里有斜杠就传不上互联主机
+## BUG-7011 · 书名里有斜杠就传不上互联主机
 - **报告**：2026-12-12（GitHub #5162 / 反馈 39Tv_85pG7；拍板台 39Tv_85pG7「你定」，2026-12-30：「根本性做完，名字和地址解耦」）
 - **真实性**：✅ 真 bug。客户端把书名 `Uri.encodeComponent` 后当路径段发；服务端 `packages/fushi_engine/lib/sync/fushi_sync_server.dart` 的 `canonicalRequestPath` 先把整条路径 `decodeFull`，名字里的斜杠与路径分隔符混在一起，被 `fushi_sync_server/library.part.dart` 的 `_rejectUnsafeAssetId` 判成 403。同一道闸门用 `contains('..')` 判穿越，`Wait... What` 这类连点书名、视频 id 也一起被拒。
 - **[x] ① 已修复** — 名字与地址分开，唯一实现 `packages/fushi_engine/lib/sync/library_item_address.dart`：名字能当一个路径段的，地址与旧版本逐字节相同；不能的用不透明标识 `~id1.<base64url>`，发之前看 host 的能力位 `liveLibrary.opaqueItemAddress`。host 在解码前把老 client 发来的 `%2F` 换成同一种标识，所以只升级 host 也能收下。穿越判断收成 `_isTraversalId` 一份，按 `..` 段判。

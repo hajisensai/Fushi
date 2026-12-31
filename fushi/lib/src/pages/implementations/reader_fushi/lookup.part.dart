@@ -253,7 +253,16 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // TODO-393 / BUG-缓存串味：每次新查词（换词 / 换句）都从「只制当前句」起步，丢弃
       // 上一个词的「上 N 句 / 下 N 句」上下文选择。热槽 WebView 复用使弹窗 DOM 不重载，
       // 草稿若不在此清空，上一个词攒的上下文会带到下一个词的卡（用户报「弹窗会缓存」）。
-      _mining.draft.clear();
+      // 锁定的上下文留着（MiningSentenceDraft.lock）；只有音频换成了另一本才连锁一起丢，
+      // 否则锁住的区间会去裁别的文件。
+      final Object? lockedAudio = _mining.draft.lockedAnchor;
+      if (lockedAudio != null &&
+          _audiobook.controller != null &&
+          !identical(lockedAudio, _audiobook.controller)) {
+        _mining.draft.reset();
+      } else {
+        _mining.draft.clear();
+      }
 
       _audiobook.pauseForLookup(
         PlaybackHoldReason.lookup,

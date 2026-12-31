@@ -54,7 +54,49 @@ String? _text(
   windowEndMs: end,
 );
 
+/// 一段逐帧招牌字：每帧 40ms，首尾相接。
+List<AudioCue> _signFrames(String text, int startMs, int count) => <AudioCue>[
+  for (int i = 0; i < count; i++)
+    _cue(
+      text,
+      startMs + i * 40,
+      startMs + (i + 1) * 40,
+      markup: SubtitleMarkup(
+        plainText: text,
+        spans: const <SubtitleSpan>[],
+        posFraction: SubtitlePos(i / 100, 0.2),
+        cueStyle: _style,
+        signRun: SubtitleSignRun(
+          head: startMs,
+          startMs: startMs,
+          endMs: startMs + count * 40,
+        ),
+      ),
+    ),
+];
+
 void main() {
+  // 拍板台 es5nO0TAgR：几十帧的招牌字在卡上只写一次。
+  test('逐帧招牌字只算一条，时间取整段', () {
+    final List<AudioCue> cues = <AudioCue>[
+      ..._signFrames('紧拥', 1000, 50),
+      _cue('台词', 1500, 2500),
+    ];
+    expect(_text(cues, start: 1000, end: 3000), '紧拥\n台词');
+    final List<SubtitleCueTiming> timings = subtitleCueTimingsAround(
+      cues: cues,
+      delayMs: 100,
+      windowStartMs: 1000,
+      windowEndMs: 3000,
+    );
+    expect(
+      <(String, int, int)>[
+        for (final SubtitleCueTiming t in timings) (t.text, t.startMs, t.endMs),
+      ],
+      <(String, int, int)>[('紧拥', 1100, 3100), ('台词', 1600, 2600)],
+    );
+  });
+
   group('subtitleStreamTextInWindow', () {
     test('断句错开几百毫秒的译文照样取到；只擦到窗边的邻句不算', () {
       final List<AudioCue> zh = <AudioCue>[

@@ -1402,6 +1402,30 @@ bool _worthLasting(
       _worthOneMore(w, n, front: front, startMs: startMs, extras: extras);
   // Less work is never worth more: what follows is only for what passes.
   if (!worth(world, node, startMs)) return false;
+  // A session's machine is a small one that its jobs would share: its first
+  // cloud machine comes for whatever waits. Not measured against how long the
+  // jobs wait, either: they give up after 10 minutes and come back, and as
+  // none of them would still be there when a machine is, none was ever asked
+  // for (2026-12-31: 116 suites, one slot of 4 cores, 16 machines unasked).
+  if (front == null && !node.sparing && _firstOf(world, node)) {
+    if (_machineOf(world) case final SchedNode here when !here.attended) {
+      return true;
+    }
+  }
+  // Anywhere else it has to earn its start, and may do so by many small jobs
+  // together, though each of them gives up before it is there: more of their
+  // kind come. Only what waits now is counted; what gave up already is not.
+  if (front == null &&
+      _firstOf(world, node) &&
+      _worthOneMore(
+        world,
+        node,
+        startMs: startMs,
+        extras: extras,
+        earns: true,
+      )) {
+    return true;
+  }
   if (!world.jobs.any(
     (SchedJob j) => j.waitLeft != null && j.pending.isNotEmpty,
   )) {
@@ -1450,6 +1474,46 @@ bool _worthLasting(
     fewer = gone;
   }
   return false;
+}
+
+SchedNode? _machineOf(SchedWorld world) =>
+    world.nodes.where((SchedNode n) => n.local).firstOrNull;
+
+/// Whether no cloud machine [node] could stand beside is there or on its way.
+bool _firstOf(SchedWorld world, SchedNode node) => !world.nodes.any(
+  (SchedNode n) =>
+      n.cloud && n.name != node.name && (n.healthy || n.arrivingMs != null),
+);
+
+/// What a machine nobody works on ([SchedNode.attended]) is done with before
+/// a cloud machine is there, on a slot that is free for it now: no reason to
+/// ask for one.
+const int kSchedHereAtOnceMs = 60 * 1000;
+
+/// The jobs of which that is so.
+Set<SchedJob> _overHere(SchedWorld world) {
+  final SchedNode? machine = _machineOf(world);
+  if (machine == null || machine.attended || !machine.healthy) {
+    return const <SchedJob>{};
+  }
+  int free =
+      machine.slots -
+      machine.foreignSlots -
+      world.running
+          .where((SchedRunning r) => r.node == machine.name && !r.light)
+          .length;
+  final Set<SchedJob> out = Set<SchedJob>.identity();
+  for (final SchedJob j in world.jobs) {
+    if (free <= 0) break;
+    if (j.pending.isEmpty) continue;
+    free--;
+    if (j.pendingMs * machine.speed <= kSchedHereAtOnceMs &&
+        _nodeBar(j, machine, now: true) == null &&
+        j.pending.every((SchedUnit u) => _unitBar(j, u, machine) == null)) {
+      out.add(j);
+    }
+  }
+  return out;
 }
 
 /// [world] as if none of the machines on their way had been asked for.
@@ -1501,12 +1565,16 @@ bool schedFallsShort(
 /// too, compile what they run ([_paceOf]): that alone makes none of them slow.
 /// Which machines count is a fact of each unit, not of a provider or even the whole job
 /// (BUG-6880).
+///
+/// The first one comes for anything unless its use is spared; [earns]: it has
+/// to earn its start all the same.
 bool _worthOneMore(
   SchedWorld original,
   SchedNode node, {
   SchedCloudProvider? front,
   required int startMs,
   required SchedWorldExtras extras,
+  bool earns = false,
 }) {
   final SchedCloudDemand world = schedCloudDemand(original, extras: extras);
   final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
@@ -1525,6 +1593,7 @@ bool _worthOneMore(
         n,
   ];
   final Map<SchedJob, List<_CloudLoad>> work = <SchedJob, List<_CloudLoad>>{};
+  final Set<SchedJob> here = _overHere(world);
   for (final SchedJob j in world.jobs) {
     if (j.pending.isEmpty ||
         _nodeBar(j, node, now: true, arriving: !node.healthy) != null) {
@@ -1556,6 +1625,8 @@ bool _worthOneMore(
     if (pending.isEmpty) continue;
     if (front == null &&
         !node.sparing &&
+        !earns &&
+        !here.contains(j) &&
         pending.any(
           (_CloudLoad g) => !kin.any((SchedNode n) => _canTake(j, g.sample, n)),
         )) {
@@ -1700,6 +1771,16 @@ bool _worthOneMore(
           own,
     );
     final int horizon = (start * (1 + own / relieved)).round();
+    final Map<_CloudLoad, int> due = <_CloudLoad, int>{
+      for (final SchedJob j in jobs)
+        for (final _CloudLoad load in work[j]!)
+          load: _dueMs(
+            load.ms,
+            waitedMs: (world.nowUs - j.submittedUs) ~/ 1000,
+            horizon: horizon,
+            start: start,
+          ),
+    };
     for (final (List<_SlotFrom> slots, List<_CloudLoad> eligible) in there) {
       final _MachineBudget budget = _MachineBudget(slots, horizon);
       if (budget.free > 0) {
@@ -1733,9 +1814,28 @@ bool _worthOneMore(
     for (final List<_MachineBudget> places in choices.values) {
       places.add(candidate);
     }
-    if (!_fitsByDeadline(choices)) return true;
+    if (!_fitsByDeadline(choices, due)) return true;
   }
   return false;
+}
+
+/// [ms] of a job that came [waitedMs] ago, as what has to be done of it by
+/// [horizon]: it was to be done that long after it came, not after now, and
+/// what is left of that is a share of the machines so much larger. [start] at
+/// the least, before which none asked for now is there.
+///
+/// With every look counting from now, a queue that never got shorter was
+/// forever done "within a quarter of an hour": 14 jobs waited, some for 20 minutes, on five
+/// machines without a gap between two batches, and eleven were left unasked
+/// (BUG-7008).
+int _dueMs(
+  int ms, {
+  required int waitedMs,
+  required int horizon,
+  required int start,
+}) {
+  final int left = math.max(start, horizon - math.max(0, waitedMs));
+  return left >= horizon ? ms : (ms * (horizon / left)).ceil();
 }
 
 /// What a millisecond of the tests of jobs of [weightsMs] takes [node], what it
@@ -1786,13 +1886,18 @@ double? _sharedSpeed(List<_SlotFrom> slots) {
 /// along alternating paths when two kinds of work need the same machine.
 /// Only aggregates of equivalent units enter this calculation, never paths
 /// or individual tests. Actual indivisible batches are still cut by _Round.
-bool _fitsByDeadline(Map<_CloudLoad, List<_MachineBudget>> choices) {
+///
+/// [due]: what each load comes to that is late already ([_dueMs]).
+bool _fitsByDeadline(
+  Map<_CloudLoad, List<_MachineBudget>> choices,
+  Map<_CloudLoad, int> due,
+) {
   final Set<_MachineBudget> all = choices.values
       .expand((List<_MachineBudget> b) => b)
       .toSet();
   final int needed = choices.keys.fold<int>(
     0,
-    (int ms, _CloudLoad g) => ms + g.ms,
+    (int ms, _CloudLoad g) => ms + due[g]!,
   );
   if (all.fold<int>(0, (int ms, _MachineBudget b) => ms + b.free) < needed) {
     return false;
@@ -1833,7 +1938,7 @@ bool _fitsByDeadline(Map<_CloudLoad, List<_MachineBudget>> choices) {
   }
 
   for (final _CloudLoad load in loads) {
-    int left = load.ms;
+    int left = due[load]!;
     while (left > 0) {
       final int got = assign(load, left, <_MachineBudget>{});
       if (got == 0) return false;
@@ -2078,7 +2183,9 @@ String? _unitBar(
   );
   if (needs != null) return needs;
   if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
-    return 'avoided (failed it there)';
+    final String why =
+        job.avoidWhy[node.name]?[unit.id] ?? 'another one can take it';
+    return 'avoided ($why)';
   }
   return null;
 }
@@ -4120,6 +4227,7 @@ SchedJob _jobWith(
   remoteWhy: j.remoteWhy,
   nodes: j.nodes,
   avoid: j.avoid,
+  avoidWhy: j.avoidWhy,
   memMb: j.memMb,
   capMb: j.capMb,
   memMeasured: j.memMeasured,

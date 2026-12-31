@@ -35,6 +35,7 @@
   "profile_combo_leaf_mining_target": "製卡目標",
   "profile_combo_leaf_other": "其他設定",
   "profile_combo_leaf_srs_library": "複習庫",
+  "profile_combo_leaf_word_audio": "單詞音訊來源",
   "profile_combo_migration_conflict_item": "${language} + ${mediaType}：${items} 現在取自「${mediaProfile}」，不再取自「${languageProfile}」",
   "profile_combo_migration_conflicts_title": "媒體類型現在優先於語言",
   "profile_combo_migration_ignored_item": "「${profile}」綁定的 ${count} ${scope}：${items}",

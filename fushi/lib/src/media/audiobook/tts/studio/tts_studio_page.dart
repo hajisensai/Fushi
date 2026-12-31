@@ -29,6 +29,7 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_reject_split.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -188,7 +189,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   final Set<int> _regenSelected = <int>{};
   String? _regenJobId;
 
-  AudioPlayer? _previewPlayer;
+  ClipAudioPlayer? _previewPlayer;
   StreamSubscription<PlayerState>? _previewSub;
   TtsCancelToken? _previewCancel;
   VoidCallback? _previewUnpin;
@@ -1596,7 +1597,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     _previewUnpin = null;
     await _previewSub?.cancel();
     _previewSub = null;
-    final AudioPlayer? player = _previewPlayer;
+    final ClipAudioPlayer? player = _previewPlayer;
     _previewPlayer = null;
     await player?.dispose();
   }
@@ -1648,7 +1649,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       );
       if (!mounted || cancel.isCancelled) return;
       // 播完才释放（桌面 media_kit 下 play() 发出命令即返回）。
-      final AudioPlayer player = AudioPlayer();
+      final ClipAudioPlayer player = ClipAudioPlayer();
       _previewPlayer = player;
       cache.pin(key);
       _previewUnpin = () => cache.unpin(key);

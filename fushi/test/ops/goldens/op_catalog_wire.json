@@ -178,6 +178,7 @@
     "POST /api/admin/works/:book/combo/restore",
     "POST /api/admin/music/playlists/sort",
     "GET /api/admin/music/playlists/:uid/tracks",
+    "POST /api/admin/music/playlists/import",
     "POST /api/admin/music/playlists",
     "POST /api/admin/music/playlists/:uid/rename",
     "DELETE /api/admin/music/playlists/:uid",
@@ -13124,6 +13125,37 @@
         },
         "required": [
           "uid"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.import": {
+      "describe": {
+        "id": "music.playlist.import",
+        "summary": "Import a playlist snapshot using matching library tracks. Existing playlists are not overwritten. The snapshot does not follow file changes.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/import",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute path of a local .m3u or .m3u8 file on the app device.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path of a local .m3u or .m3u8 file on the app device."
+          }
+        },
+        "required": [
+          "path"
         ]
       },
       "needsConfirmation": false

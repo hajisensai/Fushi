@@ -94,6 +94,23 @@ abstract final class MusicPlaylistOps {
     params: <OpParam>[uid],
   );
 
+  static const OpParam filePath = OpParam.readPath(
+    'path',
+    description:
+        'Absolute path of a local .m3u or .m3u8 file on the app device.',
+    required: true,
+  );
+
+  static const OpSpec importFile = OpSpec(
+    id: 'music.playlist.import',
+    method: 'POST',
+    pattern: '$root/import',
+    summary:
+        'Import a playlist snapshot using matching library tracks. Existing playlists are not overwritten. The snapshot does not follow file changes.',
+    risk: OpRisk.write,
+    params: <OpParam>[filePath],
+  );
+
   static const OpSpec create = OpSpec(
     id: 'music.playlist.create',
     method: 'POST',

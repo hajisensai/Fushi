@@ -70,12 +70,12 @@
 //
 // Items (each one status; the hosted main.yml still runs everything as a
 // reference, it no longer blocks the merge):
-//   format             bash tool/dart_format.sh check (dart-format.yml)
+//   format             bash tool/dart_format.sh check (history-guard.yml)
 //   browser-extension  mirror check + node:test suites (main.yml browser-extension)
 //   analyze            full `flutter analyze` of fushi/ (dist_test --analyze;
 //                      with cloud machines first by top-level directory)
-//   tests              when the hosted run of the commit is a full run (the
-//                      same rule as main.yml plan, [hostedFullReason]): the
+//   tests              when the fast selection cannot judge the commit
+//                      ([hostedFullReason], main.yml plan's pattern): the
 //                      full suite's work units, shared with the hosted
 //                      shards (see "Units" below). Otherwise the fast gate's
 //                      test selection (pre_push_check --list
@@ -172,6 +172,7 @@ import 'sched/sched_remote_cloud.dart'
         schedCloudReadyNodeNames;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
+import 'test_flow/affected_status.dart';
 import 'test_flow/cloud_credit.dart';
 import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
@@ -1241,12 +1242,13 @@ RegExp? _planPattern(String mainWorkflow, String variable) {
   }
 }
 
-/// Why main.yml's plan runs the full suite on this commit, or null when it
-/// runs the fast gate. The same rule, in the same order, as plan's "Decide
-/// fast gate vs full suite" step: not a pull request (`--ref`: the hosted
-/// equivalent is a workflow_dispatch), a base other than develop, a fork PR
-/// (here only: its hosted run may take the fast gate, because it cannot set
-/// `gate`; this run can), the `full-ci` label, an empty or possibly truncated
+/// Why this gate runs the full suite on this commit, or null when the fast
+/// selection is enough. The rule of plan's "Decide fast gate vs full suite"
+/// step (main.yml), with two cases the hosted run leaves to develop because a
+/// merge does not wait for it (2026-12-31), and this one does not: a fork PR,
+/// and a changed file matching [pattern], which the selection cannot judge. In
+/// order: not a pull request (`--ref`: the hosted
+/// equivalent is a workflow_dispatch), a base other than develop, a fork PR, the `full-ci` label, an empty or possibly truncated
 /// change list, or a changed file matching [pattern] (null: the pattern could
 /// not be read -- fail safe, full).
 String? hostedFullReason({
@@ -1267,6 +1269,21 @@ String? hostedFullReason({
   for (final String path in changed) {
     if (pattern.hasMatch(path)) return 'changed $path';
   }
+  return null;
+}
+
+/// Why the hosted run of a pull request is the full one, or null when it is the
+/// fast gate: main.yml's "Decide fast gate vs full suite" itself, without what
+/// [hostedFullReason] adds for this gate. A fork's is never assisted.
+String? hostedUnitsReason({
+  required String? baseRef,
+  required List<String> labels,
+  required List<String> changed,
+}) {
+  if (baseRef != 'develop') return 'base branch is $baseRef';
+  if (labels.contains('full-ci')) return 'full-ci label';
+  if (changed.isEmpty) return 'empty changed-file list';
+  if (changed.length >= 3000) return 'changed-file list may be truncated';
   return null;
 }
 
@@ -1330,6 +1347,17 @@ Set<int> assistCandidates(
   }
   return {total - 1};
 }
+
+/// The shards of the fast gate worth running here: those that wait for a hosted
+/// machine, or all while the libraries they need still do (GitHub makes the
+/// shards only after that).
+Set<int> affectedCandidates(
+  AffectedPlan plan,
+  List<Map<String, dynamic>> checks,
+  String sha,
+) => queuedLibraryJobs(checks, sha).isEmpty
+    ? plan.queued(checks, sha)
+    : <int>{for (int i = 0; i < plan.total; i++) i};
 
 /// A failed request, including malformed or incomplete pagination, is
 /// different from a successful request that found no waiting work.
@@ -2326,7 +2354,21 @@ Future<int> _gate(LocalGateOptions o) async {
       fullReason = 'the hosted run pinned $kUnitTableContext (a full run)';
     }
   }
-  final int? units = fullReason != null && unitsSupported ? unitTotal : null;
+  // Assistance does what the hosted run does, and that one is the fast gate
+  // also for changes this gate runs everything for ([hostedFullReason]).
+  final AffectedPlan? affected =
+      o.assistHosted &&
+          hostedUnitsReason(
+                baseRef: prBase,
+                labels: labels,
+                changed: changed,
+              ) ==
+              null
+      ? AffectedPlan.parse(mainWorkflow)
+      : null;
+  final int? units = affected == null && fullReason != null && unitsSupported
+      ? unitTotal
+      : null;
 
   stdout.writeln(
     'local_gate: ${o.pr != null ? 'PR #${o.pr} ' : '${o.ref} '}$sha '
@@ -2344,7 +2386,7 @@ Future<int> _gate(LocalGateOptions o) async {
   HostedUnitPlan? assistPlan;
   String? assistTable;
   if (o.assistHosted) {
-    if (units == null) {
+    if (units == null && affected == null) {
       stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
       return 1;
     }
@@ -2372,25 +2414,32 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     if (checks == null) return 70;
-    final Set<int> queued = assistCandidates(checks, sha, units);
-    stdout.writeln('LOCAL ASSIST: ${queued.length} eligible unit(s) on $sha');
+    final Set<int> queued = affected != null
+        ? affectedCandidates(affected, checks, sha)
+        : assistCandidates(checks, sha, units!);
+    stdout.writeln(
+      'LOCAL ASSIST: ${queued.length} eligible '
+      '${affected != null ? 'shard(s) of the fast gate' : 'unit(s)'} on $sha',
+    );
     if (queued.isEmpty) return 0;
-    final plan = queuedUnitPlan(checks, o.repo, sha, units);
-    if (plan == null) {
-      stderr.writeln(
-        'LOCAL ASSIST: cannot identify one successful hosted plan',
-      );
-      return 70;
+    if (affected == null) {
+      final plan = queuedUnitPlan(checks, o.repo, sha, units!);
+      if (plan == null) {
+        stderr.writeln(
+          'LOCAL ASSIST: cannot identify one successful hosted plan',
+        );
+        return 70;
+      }
+      assistPlan = plan;
+      assistTable = await hostedPlanTable(o.repo, sha, plan);
+      if (assistTable == null) {
+        stderr.writeln(
+          'LOCAL ASSIST: no verified timing table for run ${plan.run}',
+        );
+        return 70;
+      }
+      stdout.writeln('LOCAL ASSIST: run ${plan.run}, table $assistTable');
     }
-    assistPlan = plan;
-    assistTable = await hostedPlanTable(o.repo, sha, plan);
-    if (assistTable == null) {
-      stderr.writeln(
-        'LOCAL ASSIST: no verified timing table for run ${plan.run}',
-      );
-      return 70;
-    }
-    stdout.writeln('LOCAL ASSIST: run ${plan.run}, table $assistTable');
     if (o.dryRun) return 0;
   }
 
@@ -3068,6 +3117,28 @@ Future<int> _gate(LocalGateOptions o) async {
             );
           }),
           item('tests', (File log) async {
+            if (affected != null) {
+              return _runAffected(
+                o: o,
+                plan: affected,
+                sha: sha,
+                app: app,
+                dart: dart,
+                logs: logs,
+                log: log,
+                runShard: (String tag, List<String> files, File shardLog) =>
+                    runSuites(
+                      item: 'tests',
+                      package: null,
+                      files: files,
+                      reused: const <String, String>{},
+                      reusedReds: const <GateRed>[],
+                      reusedNote: '',
+                      log: shardLog,
+                      tag: tag,
+                    ),
+              );
+            }
             if (units != null) {
               return _runUnits(
                 watchGreen: watchGreen,
@@ -3421,6 +3492,194 @@ List<CommitStatus>? _readStatuses(String repo, String sha) {
   }
 }
 
+/// Whether what cloud machines ran of [tag] may stand for the hosted shard's
+/// result; says why not.
+CloudCredit _assistCredit(String tag, Directory logs, File timings) {
+  final CloudCredit cloud = cloudCredit(
+    Directory('${logs.path}/dist-$tag'),
+    skippedByHosted: readHostedSkips(timings),
+  );
+  if (cloud.why.isNotEmpty) {
+    stdout.writeln(
+      '  [units] $tag: left to GitHub, not counted (a suite the machine '
+      'itself gets wrong belongs in kSchedCloudUnfit):',
+    );
+    for (final String w in cloud.why.take(20)) {
+      stdout.writeln('    $w');
+    }
+  }
+  return cloud;
+}
+
+/// The tests item of assistance on a fast run: the shards of affected-tests
+/// that still wait for a hosted machine, each as the hosted one would run it
+/// (its flags and its partition, [plan]), and a commit status for each that is
+/// wholly green. A red one says nothing: the hosted shard runs it.
+Future<GateVerdict> _runAffected({
+  required LocalGateOptions o,
+  required AffectedPlan plan,
+  required String sha,
+  required String app,
+  required String dart,
+  required Directory logs,
+  required File log,
+  required Future<GateVerdict> Function(
+    String tag,
+    List<String> files,
+    File log,
+  )
+  runShard,
+}) async {
+  Future<String?> gh(List<String> args) async {
+    final ProcessResult r = await runGh(args);
+    log.writeAsStringSync(
+      '\$ gh ${args.join(' ')}\n${r.stdout}${r.stderr}-> exit ${r.exitCode}\n',
+      mode: FileMode.append,
+    );
+    return r.exitCode == 0 ? '${r.stdout}' : null;
+  }
+
+  // The list the hosted run chooses by, asked the same way (main.yml).
+  final String? listed = await gh(<String>[
+    'api',
+    '--paginate',
+    'repos/${o.repo}/pulls/${o.pr}/files?per_page=100',
+    '--jq',
+    '.[] | .filename, (.previous_filename // empty)',
+  ]);
+  if (listed == null || listed.trim().isEmpty) {
+    return const GateVerdict.fail('could not list the changed files');
+  }
+  final File changed = File('${logs.path}/affected-changed.txt')
+    ..writeAsStringSync(listed);
+  final String inputs = plan.inputs(const LineSplitter().convert(listed));
+  final UnitHeadCheck head = UnitHeadCheck(
+    sha,
+    () async => (await gh(<String>[
+      'api',
+      'repos/${o.repo}/pulls/${o.pr}',
+      '--jq',
+      '.head.sha',
+    ]))?.trim(),
+  );
+
+  final Set<int> taken = <int>{};
+  Future<int?> choose() async {
+    if (await head.moved()) return null;
+    final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
+    final List<CommitStatus>? statuses = _readStatuses(o.repo, sha);
+    // Not known: nothing new is begun.
+    if (checks == null || statuses == null) return null;
+    final Set<int> waiting = affectedCandidates(plan, checks, sha);
+    // From the other end than the hosted matrix ([unitClaimOrder]).
+    for (int i = plan.total - 1; i >= 0; i--) {
+      if (waiting.contains(i) &&
+          !plan.green(statuses, i, inputs) &&
+          taken.add(i)) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  // One at a time, so that two workers do not take the same one.
+  Future<int?> turn = Future<int?>.value();
+  Future<int?> next() => turn = turn.then((_) => choose());
+
+  final List<int> green = <int>[];
+  final Map<int, String> not = <int, String>{};
+  Future<void> worker() async {
+    for (int? i = await next(); i != null; i = await next()) {
+      final int index = i;
+      final String tag = 'affected-$index-of-${plan.total}';
+      final _Ran selected = await _run(
+        dart,
+        <String>[
+          'tool/pre_push_check.dart',
+          ...plan.flags,
+          '--list',
+          '--file-shard=$index/${plan.total}',
+          '--files-from=${changed.path}',
+        ],
+        cwd: app,
+        log: log,
+      );
+      final String? wrong = selected.exitCode != 0
+          ? 'pre_push_check --list exit ${selected.exitCode}'
+          : prePushListMismatch(selected.output);
+      final List<String> files = gateRunnableSuites(
+        app,
+        parsePrePushList(selected.output),
+      );
+      if (wrong != null || files.isEmpty) {
+        not[index] = wrong ?? 'no test selected';
+        continue;
+      }
+      stdout.writeln('  [tests] $tag: running ${files.length} suites');
+      final File signal = File('${logs.path}/dist-$tag/$kHostedStartedFile');
+      final GateVerdict v = await whileAssisting(
+        signal: signal,
+        head: head,
+        started: () async {
+          final List<Map<String, dynamic>>? checks = await hostedChecks(
+            o.repo,
+            sha,
+          );
+          return checks != null && plan.begun(checks, sha).contains(index);
+        },
+        run: () => runShard(tag, files, File('${logs.path}/$tag.log')),
+      );
+      stdout.writeln('  [tests] $tag: $v');
+      if (signal.existsSync()) continue; // GitHub has it now.
+      if (!unitWhollyGreen(v, files)) {
+        not[index] = v.summary;
+        continue;
+      }
+      final CloudCredit cloud = _assistCredit(
+        tag,
+        logs,
+        File('$app/$kSuiteTimingsPath'),
+      );
+      if (cloud.why.isNotEmpty) {
+        not[index] = 'not proven';
+        continue;
+      }
+      if (await gh(
+            plan.statusCommand(
+              repo: o.repo,
+              sha: sha,
+              index: index,
+              inputs: inputs,
+              detail: '${cloud.ran ? 'cloud' : 'local'} ${v.summary}',
+            ),
+          ) ==
+          null) {
+        not[index] = 'could not write its status';
+        continue;
+      }
+      green.add(index);
+    }
+  }
+
+  final int width = o.assistCloud
+      ? gateAssistWidth(
+          app,
+          config: heavyOffloadConfig(Platform.environment, _toolApp),
+          heavyDir: heavyStateDir(),
+        )
+      : kLocalGateUnitConcurrency;
+  await Future.wait(<Future<void>>[
+    for (int i = 0; i < width && i < plan.total; i++) worker(),
+  ]);
+  if (head.superseded) {
+    return GateVerdict.fail('PR #${o.pr} moved off $sha');
+  }
+  final String said =
+      'wrote ${green.length} shard(s) of the fast gate green'
+      '${not.isEmpty ? '' : '; left to GitHub: $not'}';
+  return not.isEmpty ? GateVerdict.pass(said) : GateVerdict.fail(said);
+}
+
 /// The tests item on a full run: the units of the full suite, shared with the
 /// hosted shards (see "Units" in the file header).
 ///
@@ -3733,19 +3992,9 @@ Future<GateVerdict> _runUnits({
         // Green is not enough when a cloud machine says so: nothing may have
         // been left out there that GitHub's own shard runs.
         final CloudCredit cloud = o.assistHosted
-            ? cloudCredit(
-                Directory('${logs.path}/dist-$tag'),
-                skippedByHosted: readHostedSkips(timings),
-              )
+            ? _assistCredit(tag, logs, timings)
             : const CloudCredit.none();
         if (cloud.why.isNotEmpty) {
-          stdout.writeln(
-            '  [units] $tag: left to GitHub, not counted (a suite the machine '
-            'itself gets wrong belongs in kSchedCloudUnfit):',
-          );
-          for (final String w in cloud.why.take(20)) {
-            stdout.writeln('    $w');
-          }
           notWhole[i] = v;
           continue;
         }

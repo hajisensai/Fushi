@@ -190,6 +190,14 @@ class AudioCue {
   /// `subtitle_text_override.dart` 沿用原 cue 的标志。
   bool get isEffect => markup?.isEffect ?? false;
 
+  /// 本条是哪一段逐帧招牌字的一帧（[SubtitleMarkup.signRun]）；null = 自成一条。手改过的
+  /// 那一帧文字或时间已和别的帧不同，自成一条。
+  SubtitleSignRun? get signRun => uneditedCue == null ? markup?.signRun : null;
+
+  /// 这一条在画面上从出现到消失的时间：招牌字取整段，其余就是 [startMs] / [endMs]。
+  int get shownStartMs => signRun?.startMs ?? startMs;
+  int get shownEndMs => signRun?.endMs ?? endMs;
+
   File? resolveAudioFile(List<File> audioFiles) {
     if (audioFileIndex < 0 || audioFileIndex >= audioFiles.length) {
       return null;

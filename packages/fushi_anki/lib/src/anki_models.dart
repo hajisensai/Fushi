@@ -1624,6 +1624,8 @@ enum AnkiHandlebar {
   phoneticTranscriptions('{phonetic-transcriptions}'),
   documentTitle('{document-title}'),
   sourceLink('{source-link}'),
+  url('{url}'),
+  urlPlain('{url-plain}'),
   clipTimestamp('{clip-timestamp}'),
   subtitleTimings('{subtitle-timings}'),
   cardImage('{card-image}'),
@@ -1738,7 +1740,7 @@ class AnkiHandlebarRenderer {
       case AnkiHandlebar.popupSelectionText:
         // 选中内容总是如实填入，即使同一段已作为 <mark> 高亮进了释义字段
         // （BUG-4756：此前在 Lapis 下让位成空，SelectionText 字段就丢了选中文字）。
-        return payload.popupSelectionText;
+        return _plain(payload.popupSelectionText);
       case AnkiHandlebar.popupSelectionHtml:
         return popupSelectionHtmlValue(payload);
       case AnkiHandlebar.sentence:
@@ -1766,9 +1768,15 @@ class AnkiHandlebarRenderer {
       case AnkiHandlebar.phoneticTranscriptions:
         return payload.phoneticTranscriptions;
       case AnkiHandlebar.documentTitle:
-        return context.documentTitle ?? '';
+        return _plain(context.documentTitle ?? '');
       case AnkiHandlebar.sourceLink:
         return renderSourceLink(context);
+      case AnkiHandlebar.url:
+        return renderSourceUrl(context);
+      case AnkiHandlebar.urlPlain:
+        return const HtmlEscape(
+          HtmlEscapeMode.element,
+        ).convert(webSourceUrlOf(context.sourceUrl)?.toString() ?? '');
       case AnkiHandlebar.clipTimestamp:
         return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
       case AnkiHandlebar.subtitleTimings:
@@ -1855,6 +1863,17 @@ class AnkiHandlebarRenderer {
     // 17 种界面语言共用一份模板，不能落任何一种自然语言。
     if (title.trim().isEmpty) return source.toHtml();
     return source.toHtml(label: title);
+  }
+
+  /// `{url}`：网页来源的链接，文字就是网址本身（与 Yomitan 同名占位符一致）。没有网页来源
+  /// （书籍、本地视频、隐身窗口）渲染成空串。只要网址不要链接用 `{url-plain}`。
+  static String renderSourceUrl(AnkiMiningContext context) {
+    final Uri? url = webSourceUrlOf(context.sourceUrl);
+    if (url == null) return '';
+    return '<a href="'
+        '${const HtmlEscape(HtmlEscapeMode.attribute).convert(url.toString())}'
+        '">${const HtmlEscape(HtmlEscapeMode.element).convert(url.toString())}'
+        '</a>';
   }
 
   /// [AnkiMiningContext.sourceUrl] 能否作为卡面链接：只认带主机的 http(s) 网址；
@@ -2019,38 +2038,48 @@ class AnkiHandlebarRenderer {
   static String _normalizeDictionaryName(String name) =>
       name.trim().replaceAll(RegExp(r'\s*\[[^\]]+\]\s*$'), '');
 
+  /// 载荷里的纯文本 → 字段 HTML。例句、字幕原文、标题、弹窗选中文字都可能来自网页，按原文
+  /// 写进字段会被 Anki 当成标签执行。只在渲染这一处转义：上游一律传原文，传进来就已经是
+  /// HTML 的值（释义、`sentenceFurigana` / `sentenceReading`、媒体引用）不经过这里。
+  static String _plain(String text) =>
+      const HtmlEscape(HtmlEscapeMode.element).convert(text);
+
   static String _sentenceValue(
     AnkiMiningPayload payload,
     AnkiMiningContext context,
   ) {
-    final matched = payload.matched;
-    if (matched.isEmpty) return context.sentence;
-    final offset = context.sentenceOffset;
-    if (offset != null &&
+    final int? offset = context.sentenceOffset;
+    final bool atOffset =
+        offset != null &&
         offset >= 0 &&
-        offset + matched.length <= context.sentence.length &&
-        context.sentence.substring(offset, offset + matched.length) ==
-            matched) {
-      return '${context.sentence.substring(0, offset)}'
-          '<b>$matched</b>'
-          '${context.sentence.substring(offset + matched.length)}';
-    }
-    return context.sentence.replaceFirst(matched, '<b>$matched</b>');
+        offset <= context.sentence.length &&
+        context.sentence.startsWith(payload.matched, offset);
+    return _boldMatched(
+      context.sentence,
+      payload,
+      at: atOffset ? offset : null,
+    );
   }
 
   static String _cueSentenceValue(
     AnkiMiningPayload payload,
     AnkiMiningContext context,
-  ) {
-    final String text = context.cueSentence ?? context.sentence;
-    return _boldMatched(text, payload);
-  }
+  ) => _boldMatched(context.cueSentence ?? context.sentence, payload);
 
-  /// 把查的词在 [text] 里第一次出现处加粗（字幕原文类占位符共用；词不在文本里时原样）。
-  static String _boldMatched(String text, AnkiMiningPayload payload) {
+  /// 纯文本 [text] → 字段 HTML，查的词加粗：[at] 是它的位置，没给就取第一次出现处；词不在
+  /// 文本里时不加粗。先在原文上定位、再分段转义，词里带 `&` / `<` 也对得上。
+  static String _boldMatched(
+    String text,
+    AnkiMiningPayload payload, {
+    int? at,
+  }) {
     final String matched = payload.matched;
-    if (matched.isEmpty || text.isEmpty) return text;
-    return text.replaceFirst(matched, '<b>$matched</b>');
+    final int start = matched.isEmpty ? -1 : at ?? text.indexOf(matched);
+    if (start < 0) return _plain(text);
+    final int end = start + matched.length;
+    return '${_plain(text.substring(0, start))}'
+        '<b>${_plain(matched)}</b>'
+        '${_plain(text.substring(end))}';
   }
 }
 

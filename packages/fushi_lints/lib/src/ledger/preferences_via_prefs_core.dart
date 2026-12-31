@@ -117,6 +117,18 @@ abstract final class PreferencesViaPrefsCore {
       _migration,
     ),
     Allowance(
+      'packages/fushi_core/lib/src/database/database_row_undo.part.dart',
+      allTables,
+      3,
+      '行撤销：偏好表在 _rowUndoExcluded 里，既不记也不写回；外键父表不会是它',
+    ),
+    Allowance(
+      'packages/fushi_core/lib/src/database/database_row_undo.part.dart',
+      table,
+      1,
+      '只取表名，用来把偏好表排除出行撤销',
+    ),
+    Allowance(
       'packages/fushi_core/lib/src/database/database_statistics.part.dart',
       sql,
       2,

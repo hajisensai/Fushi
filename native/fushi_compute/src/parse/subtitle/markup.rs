@@ -215,6 +215,20 @@ pub struct Markup {
     /// 事件间判定补上；ASS 事件的 `Effect` 列与样式级旋转也在那里并入。字幕列表的
     /// 「显示特效字幕」开关只读这一位，判据只在解析层写。
     pub effect: bool,
+    /// 逐帧招牌字（es5nO0TAgR）：本条是哪一段连续显示的一帧。字幕组把会动的招牌字按帧拆成
+    /// 几十上百条同文、各带 `\pos` 的 Dialogue，画面要逐条画，文字上只是一条。由
+    /// `formats::mark_sign_runs` 按事件间关系填；单条与普通台词为 None。
+    pub sign_run: Option<SignRun>,
+}
+
+/// 一段逐帧招牌字（见 [Markup::sign_run]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignRun {
+    /// 段首在 cue 序列里的下标，同一段的各帧相同。
+    pub head: u32,
+    /// 整段从出现到消失的时间。
+    pub start_ms: i64,
+    pub end_ms: i64,
 }
 
 impl Markup {
@@ -483,6 +497,7 @@ fn parse_markup_inner(
         drawing: drawing_shape,
         drawing_style,
         effect: false,
+        sign_run: None,
     };
     markup.effect = markup.has_effect_tags();
     Ok(markup)
