@@ -7,7 +7,6 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart'
     show
-        EpubBookRow,
         FushiPairedPeerRow,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
