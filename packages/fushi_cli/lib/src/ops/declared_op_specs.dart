@@ -29,6 +29,7 @@ import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_trash_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
@@ -147,6 +148,9 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'SrsDuplicateOps.merge': SrsDuplicateOps.merge,
   'SrsDuplicateOps.dismiss': SrsDuplicateOps.dismiss,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
+  'SrsTrashOps.list': SrsTrashOps.list,
+  'SrsTrashOps.restore': SrsTrashOps.restore,
+  'SrsTrashOps.purge': SrsTrashOps.purge,
   'SrsLookupOps.exposures': SrsLookupOps.exposures,
   'SrsRebuildOps.status': SrsRebuildOps.status,
   'SrsRebuildOps.start': SrsRebuildOps.start,

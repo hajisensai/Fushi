@@ -75,10 +75,11 @@ void main() {
         encodeImageAsJpeg(_png(2000, disc: true), quality: 90)!,
       );
     final MusicHostDiscArt art = MusicHostDiscArt();
-    final String before = (await art.find(
+    final MusicHostDiscImage image = (await art.find(
       albums(<String>['a']),
-    )).found['a']!.stamp;
-    final Uint8List bytes = (await art.read('a'))!;
+    )).found['a']!;
+    final String before = image.stamp;
+    final Uint8List bytes = (await readMusicHostDiscImage(image))!;
     expect(probeImageNative(bytes)!.width, kMusicHostDiscArtLongEdge);
     file.writeAsBytesSync(<int>[1, 2, 3]);
     expect(
@@ -86,7 +87,6 @@ void main() {
       isNot(before),
     );
     file.deleteSync();
-    expect(await art.read('a'), isNull);
-    expect(await art.read('b'), isNull);
+    expect(await readMusicHostDiscImage(image), isNull);
   });
 }

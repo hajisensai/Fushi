@@ -5,6 +5,8 @@ library;
 
 /// 操作层的 id 字段（键：`<文件>#<类名>.<字段名>`）：id 从哪来。
 const Map<String, String> processLocalIdGuardIdSources = <String, String>{
+  'lib/src/ops/tts_cast_submission.dart#TtsCueRow.id':
+      'audio file index + cue start + sentence index of the subtitle',
   'lib/src/ops/ctl_tts_studio_routes.dart#TtsStudioOpsDeps.activePresetId':
       'persisted voice preset id (callback into the preset store)',
   'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
@@ -53,6 +55,26 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._cueLines':
+      'audio file index + cue start + cue text (ttsCueKey)',
+  '../packages/fushi_engine/lib/media/torrent/anti_leech.dart#AntiLeechEngine._peers':
+      'torrent infohash + peer IP',
+  '../packages/fushi_server/lib/src/admin/word_audio_settings.dart#WordAudioSettingsUpdate.localEnabled':
+      'local audio database path (from the settings request)',
+  '../packages/fushi_server/lib/src/word_audio_host.dart#WordAudioOutboundLimiter._sent':
+      'remote host name',
+  '../packages/fushi_server/lib/src/word_audio_host.dart#ServerWordAudio._cache':
+      'audio URL',
+  '../packages/fushi_server/lib/src/word_audio_host.dart#_LookupSession._bytes':
+      'reference used only inside one lookup, never returned to the caller',
+  'lib/src/models/app_updates_host.dart#AppUpdatesHost.notificationHandlers':
+      'static notification payload',
+  'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._playbackPrefReaders':
+      'static preference key',
+  'lib/src/sync/cloud_dictionaries.dart#CloudDictionaries.editions':
+      'dictionary title',
+  'lib/src/sync/cloud_dictionaries.dart#CloudDictionaries._markers':
+      'dictionary title',
   // 选角写回：编一次提交时的对照表，键来自书的正文与角色表。
   'lib/src/ops/tts_cast_submission.dart#TtsCastView.roster':
       'character name in the cast table',
@@ -1472,6 +1494,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
 /// 它数的是什么、为什么不是进程内对象的对外 id。规则写在键里：只为某种用法登记过的
 /// 计数器，同一个声明里新冒出另一种用法（例：防过期回调的代次被拿去拼 id）是新的一处。
 const Map<String, String> processLocalIdGuardCounters = <String, String>{
+  '../packages/fushi_engine/lib/srs/text/srs_xlsx_writer.dart#SrsXlsxWriter._writeRow:_row(interpolated)':
+      'spreadsheet row number written into the sheet XML',
+  '../packages/fushi_engine/lib/srs/text/srs_xlsx_writer.dart#SrsXlsxWriter._writeRow:_row(interpolated #2)':
+      'spreadsheet row number written into a cell reference',
+  '../packages/fushi_engine/lib/srs/text/srs_xlsx_writer.dart#SrsXlsxWriter._endSheet:_row(interpolated)':
+      'last spreadsheet row, end of the filter range',
+  '../packages/fushi_server/lib/src/admin/word_audio_settings.dart#parseWordAudioSettingsUpdate:online(value)':
+      'count of online sources checked against the limit',
   // 浏览内核回忆率表的缓存钥匙：RWKV 服务换过几次，只用来判缓存失效，不是身份。
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#SrsDbStore._browseRecallKey:_rwkvAttached(interpolated)':
       'cache-invalidation key part (RWKV attach count), never leaves the process',

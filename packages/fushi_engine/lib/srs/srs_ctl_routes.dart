@@ -35,7 +35,8 @@ import 'package:fushi_engine/srs/srs_ctl_ops.dart'
         srsDeckOrderOps,
         srsLookupExposuresOp,
         srsModelOps,
-        srsPendingResolveOp;
+        srsPendingResolveOp,
+        srsTrashOps;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_rebuild_ctl.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
@@ -140,6 +141,13 @@ List<CtlRoute> srsCtlRoutes(
     scopeParams: scopeParams,
     availability: availability,
   ).route,
+  for (final FushiOp op in srsTrashOps(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ))
+    op.route,
   srsLookupExposuresOp(
     host,
     idPrefix: idPrefix,

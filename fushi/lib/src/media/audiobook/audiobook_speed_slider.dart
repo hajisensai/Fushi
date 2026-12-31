@@ -33,8 +33,13 @@ class AudiobookSpeedSlider extends StatelessWidget {
   /// 吸附到 0.05× 一档并夹进范围，见 [snapPlaybackSpeed]。
   static double snap(double value) => snapPlaybackSpeed(value);
 
-  /// 读数文案：`1.25x`（两位小数，与普通模式快捷设置标题同一写法）。
-  static String format(double speed) => '${speed.toStringAsFixed(2)}x';
+  /// 读数文案：`1.25x`（两位小数，与普通模式快捷设置标题同一写法）。[relisten] 是重听
+  /// 期间的临时速度（`AudiobookPlayerController.relistenSpeed`），非空时写成
+  /// `1.00x → 1.25x`：此刻按前者播，念完这句回到后者。
+  static String format(double speed, {double? relisten}) {
+    final String selected = '${speed.toStringAsFixed(2)}x';
+    return relisten == null ? selected : '${format(relisten)} → $selected';
+  }
 
   /// 当前倍速。
   final double speed;

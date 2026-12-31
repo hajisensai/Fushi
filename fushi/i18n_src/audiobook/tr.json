@@ -118,7 +118,7 @@
   "audiobook_reference_original": "Orijinal dosyalara referans ver",
   "audiobook_reference_original_desc": "Sesi olduğu yerde tut ve orijinal yolundan çal; dosya taşınır veya silinirse kitap bozulur.",
   "audiobook_relisten_normal_speed": "Normal speed when jumping back",
-  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
+  "audiobook_relisten_normal_speed_hint": "1× üzerinde oynatırken biraz geri gidince vardığınız cümle 1× hızda çalar, sonra kendi hızınıza dönülür. Bu sırada hız düğmesi iki hızı da gösterir",
   "audiobook_relocate": "Dosyayı yeniden konumlandır",
   "audiobook_relocate_count_changed_message": "Bu kitapta ${expected} ses dosyası vardı ve ${picked} tane seçtiniz. Altyazılar dosyalar boyunca art arda ilerler; yalnızca birleştirilen veya bölünen dosyaların toplam süresi aynıysa senkron kalır",
   "audiobook_relocate_count_changed_title": "Farklı sayıda dosya kullanılsın mı?",
