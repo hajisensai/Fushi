@@ -43,6 +43,9 @@ abstract interface class MangaAudioPlayerPort implements Listenable {
   /// 用户选定的倍速（不是重听期间临时的 1×）。
   double get speed;
 
+  /// 正在「往回跳、用原速重听」时的临时速度；不在重听为 null。
+  double? get relistenSpeed;
+
   /// 音量（0.0–2.0，1.0 = 100%）。
   double get volume;
   @startsPlayback
@@ -105,6 +108,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   BestKnownPositionMs get positionMs => _player.positionMs;
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
+  double? get relistenSpeed => _player.relistenSpeed;
   double get volume => _player.volume;
 
   /// 正在播（或停在）的条目。

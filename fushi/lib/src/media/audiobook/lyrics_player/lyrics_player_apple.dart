@@ -1133,6 +1133,7 @@ List<Widget> _appleControlButtons(
       case LyricsControlItem.speed:
         return _SpeedButton(
           speed: data.speed,
+          relistenSpeed: data.relistenSpeed,
           onChanged: callbacks.onSpeedChanged,
           onSpeedPanel: callbacks.onSpeedPanel,
           minExtent: diameter,
@@ -1365,12 +1366,14 @@ class _MoreButton extends StatelessWidget {
 class _SpeedButton extends StatelessWidget {
   const _SpeedButton({
     required this.speed,
+    required this.relistenSpeed,
     required this.onChanged,
     this.onSpeedPanel,
     this.minExtent = 34,
   });
 
   final double speed;
+  final double? relistenSpeed;
   final ValueChanged<double> onChanged;
 
   /// 最小命中边长（新版宽屏方块里放大到 44）。
@@ -1381,7 +1384,7 @@ class _SpeedButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String label = formatLyricsSpeed(speed);
+    final String label = formatLyricsSpeed(speed, relisten: relistenSpeed);
     void open() {
       final ValueChanged<LyricsMenuAnchor>? viaPage = onSpeedPanel;
       if (viaPage != null) {
@@ -1420,15 +1423,20 @@ class _SpeedButton extends StatelessWidget {
                 child: Center(
                   widthFactor: 1,
                   heightFactor: 1,
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: appleColorsOf(context).label,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
+                  // 重听时读数变长（「1.0× → 1.95×」），定宽的方块里缩小而不是裁掉。
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: appleColorsOf(context).label,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
                     ),
                   ),
                 ),

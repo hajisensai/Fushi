@@ -118,7 +118,7 @@
   "audiobook_reference_original": "Referenciar arquivos originais",
   "audiobook_reference_original_desc": "Mantém o áudio onde está e reproduz do caminho original; o livro quebra se o arquivo for movido ou deletado.",
   "audiobook_relisten_normal_speed": "Normal speed when jumping back",
-  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
+  "audiobook_relisten_normal_speed_hint": "Acima de 1×, ao voltar um pouco, a frase em que você cai toca a 1× e depois a sua velocidade retorna. Enquanto isso, o botão mostra as duas velocidades",
   "audiobook_relocate": "Realocar arquivo",
   "audiobook_relocate_count_changed_message": "Este livro tinha ${expected} arquivos de áudio e você escolheu ${picked}. As legendas seguem os arquivos em sequência, então só ficam sincronizadas se os arquivos unidos ou divididos somarem a mesma duração",
   "audiobook_relocate_count_changed_title": "Usar um número diferente de arquivos?",

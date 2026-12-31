@@ -141,6 +141,7 @@ class LyricsPlayerData {
     required this.cover,
     required this.isPlaying,
     required this.speed,
+    this.relistenSpeed,
     required this.lyricsMasked,
     required this.clock,
     this.playbackHeldForLookup = false,
@@ -224,8 +225,11 @@ class LyricsPlayerData {
   /// 的同一判据）。
   bool get playbackActive => isPlaying || playbackHeldForLookup;
 
-  /// 当前倍速。
+  /// 用户选定的倍速。
   final double speed;
+
+  /// 正在「往回跳、用原速重听」时的临时速度；不在重听为 null。倍速按钮把它一起显示。
+  final double? relistenSpeed;
 
   /// 歌词遮罩（听力沉浸模糊，偏好 `lyrics_blur`）是否开着——👁 键的状态。
   final bool lyricsMasked;
