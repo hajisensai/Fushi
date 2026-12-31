@@ -46,13 +46,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5991 条。点号进各自文件。
+> 共 5992 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-7025](bugs/BUG-7025-music-disc-art-visibility.md) | ✅ | ✅ | 互联盘面图：没解锁的设备能取到上锁专辑的扫描图 |
 | [BUG-7024](bugs/BUG-7024-shared-pool-double-wake-and-idle-hold.md) | ✅ | ✅ | 共用云机池：一个号叫两台、空机器被整池占住、占用者认错 |
 | [BUG-7023](bugs/BUG-7023-audiobook-relisten-stuck-at-normal-speed.md) | ✅ | ✅ | 有声书往回跳后一直是 1 倍速，倍速按钮却还显示原来的倍速 |
+| [BUG-7022](bugs/BUG-7022-srs-card-long-press-select-too-slow.md) | ✅ | ✅ | 复习卡里的词典释义长按选不了字（安卓要按住近一秒） |
 | [BUG-7021](bugs/BUG-7021-tyrano-voice-ownership-lost-on-teardown.md) | ✅ | ✅ | TyranoScript 退出瞬间正在取的语音被改按时间猜，可能配错台词 |
 | [BUG-7020](bugs/BUG-7020-sched-session-job-black-box.md) | ✅ | ✅ | 会话作业交给开发机后没有任何消息，跑完的批次也要等整个作业结束才交回 |
 | [BUG-7019](bugs/BUG-7019-linux-absolute-pointer-taken-as-gamepad.md) | ✅ | ✅ | Linux 把虚拟机数位板等绝对坐标指针当成手柄，焦点被「摇杆」不停推走 |
