@@ -604,10 +604,11 @@ class SuiteInputs {
       return <String, ({List<String> all, List<String> dev})>{
         for (final Object? p
             in (j! as Map<String, Object?>)['packages']! as List<Object?>)
-          if (p case {'name': final String name})
+          if (p
+              case final Map<String, Object?> m && {'name': final String name})
             name: (
-              all: list((p! as Map<String, Object?>)['dependencies']),
-              dev: list((p as Map<String, Object?>)['devDependencies']),
+              all: list(m['dependencies']),
+              dev: list(m['devDependencies']),
             ),
       };
     } on Object {

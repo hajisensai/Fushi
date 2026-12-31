@@ -18,6 +18,8 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show VideoNameInfo, parseVideoPath;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
@@ -462,17 +464,25 @@ class _VideoOrganizeCtl {
 
   // ── 作品明细 ────────────────────────────────────────────────────────────
 
+  CtlLibraryLookup get _lookup => CtlLibraryLookup(_db);
+
   Future<List<VideoBookRow>> _membersOf(CtlVideoWorkId id) async {
     switch (id) {
       case CtlVideoBookWorkId(:final String bookUid):
-        final VideoBookRow? row = await _db.getVideoBookByBookUid(bookUid);
+        final VideoBookRow? row = await _lookup.video(bookUid);
         if (row == null) throw CtlFailure.notFound('没有这个视频：$bookUid');
         return <VideoBookRow>[row];
       case CtlVideoCollectionWorkId(:final int collectionId):
-        if (await _db.getMediaCollectionById(collectionId) == null) {
+        if (await _lookup.collection(collectionId) == null) {
           throw CtlFailure.notFound('没有这个合集：$collectionId');
         }
-        return _db.getCollectionVideoBooks(collectionId);
+        final MediaVisibility visibility = await _lookup.visibility();
+        return <VideoBookRow>[
+          for (final VideoBookRow row in await _db.getCollectionVideoBooks(
+            collectionId,
+          ))
+            if (!visibility.hidesVideo(row.bookUid)) row,
+        ];
     }
   }
 
@@ -752,7 +762,7 @@ class _VideoOrganizeCtl {
     }
     final List<VideoBookRow> rows = <VideoBookRow>[];
     final List<String> missing = <String>[];
-    final Map<String, VideoBookRow> found = await _db.videoBooksByUids(uids);
+    final Map<String, VideoBookRow> found = await _lookup.videos(uids);
     for (final String uid in uids) {
       final VideoBookRow? row = found[uid];
       row == null ? missing.add(uid) : rows.add(row);
@@ -838,7 +848,7 @@ class _VideoOrganizeCtl {
   /// 留到下次刮削重新自动链接（与界面同一语义）。
   Future<Object?> pinEpisode(CtlCall call) async {
     final String bookUid = call.params['uid']!;
-    if (await _db.getVideoBookByBookUid(bookUid) == null) {
+    if (await _lookup.video(bookUid) == null) {
       throw CtlFailure.notFound('没有这个视频：$bookUid');
     }
     final bool clear = call.optBool('clear') == true;
@@ -916,11 +926,14 @@ class _VideoOrganizeCtl {
       if (call.optBool('ifFree') == true &&
           occupant != null &&
           occupant != bookUid &&
-          await _db.getVideoBookByBookUid(occupant) != null) {
+          await CtlLibraryLookup.ignoringLock(_db).video(occupant) != null) {
+        // 占着的是上锁（未解锁）的视频时照样不能挤掉它，但不说是哪一个。
+        final bool named = await _lookup.video(occupant) != null;
         throw CtlFailure(
           409,
           kVideoEpisodeOccupiedCode,
-          '${videoEpisodeToken(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
+          '${videoEpisodeToken(season, episode)} 已绑着另一个本机文件'
+          '${named ? '（$occupant）' : ''}，没有改绑',
         );
       }
       // 指定与改绑同一个事务：不留「有指定、没改绑」的半成品。
@@ -966,11 +979,13 @@ class _VideoOrganizeCtl {
     );
     final List<String> roots = await _libraryRoots();
     final List<Map<String, Object?>> out = <Map<String, Object?>>[];
-    final Map<String, VideoBookRow> books = await _db.videoBooksByUids(<String>[
+    final MediaVisibility visibility = await _lookup.visibility();
+    final Map<String, VideoBookRow> books = await _lookup.videos(<String>[
       for (final VideoPlacementFinding f in audit.findings) f.bookUid,
     ]);
     for (final VideoPlacementFinding f in audit.findings) {
       final VideoBookRow? row = books[f.bookUid];
+      if (visibility.hidesVideo(f.bookUid)) continue;
       out.add(<String, Object?>{
         ...f.toJson(),
         if (row != null)
@@ -985,38 +1000,41 @@ class _VideoOrganizeCtl {
       if (call.optBool('detail') == true)
         'works': <Map<String, Object?>>[
           for (final VideoPlacementReview r in audit.reviews)
-            <String, Object?>{
-              'work': r.workId,
-              'title': r.title,
-              if (r.originalTitle != null) 'originalTitle': r.originalTitle,
-              if (r.year != null) 'year': r.year,
-              if (r.baselineMinutes != null)
-                'episodeMinutes': r.baselineMinutes,
-              'seasons': <String, int>{
-                for (final MapEntry<int, int> e in r.regularSeasons.entries)
-                  '${e.key}': e.value,
-              },
-              'localRegularFiles': r.regularLocalFiles,
-              if (r.occupiedRegular.isNotEmpty)
-                'occupied': <String, List<int>>{
-                  for (final MapEntry<int, List<int>> e
-                      in r.occupiedRegular.entries)
+            if (!_hidesWorkId(visibility, r.workId))
+              <String, Object?>{
+                'work': r.workId,
+                'title': r.title,
+                if (r.originalTitle != null) 'originalTitle': r.originalTitle,
+                if (r.year != null) 'year': r.year,
+                if (r.baselineMinutes != null)
+                  'episodeMinutes': r.baselineMinutes,
+                'seasons': <String, int>{
+                  for (final MapEntry<int, int> e in r.regularSeasons.entries)
                     '${e.key}': e.value,
                 },
-              'files': <Map<String, Object?>>[
-                for (final VideoPlacementReviewFile f in r.files)
-                  <String, Object?>{
-                    'uid': f.bookUid,
-                    'title': f.title,
-                    'path': _relative(f.videoPath, roots),
-                    if (f.minutes != null) 'minutes': f.minutes,
-                    if (f.slot != null) 'boundTo': f.slot,
-                    if (f.episodeTitle != null) 'episodeTitle': f.episodeTitle,
-                    if (f.episodeMinutes != null)
-                      'episodeMinutes': f.episodeMinutes,
+                'localRegularFiles': r.regularLocalFiles,
+                if (r.occupiedRegular.isNotEmpty)
+                  'occupied': <String, List<int>>{
+                    for (final MapEntry<int, List<int>> e
+                        in r.occupiedRegular.entries)
+                      '${e.key}': e.value,
                   },
-              ],
-            },
+                'files': <Map<String, Object?>>[
+                  for (final VideoPlacementReviewFile f in r.files)
+                    if (!visibility.hidesVideo(f.bookUid))
+                      <String, Object?>{
+                        'uid': f.bookUid,
+                        'title': f.title,
+                        'path': _relative(f.videoPath, roots),
+                        if (f.minutes != null) 'minutes': f.minutes,
+                        if (f.slot != null) 'boundTo': f.slot,
+                        if (f.episodeTitle != null)
+                          'episodeTitle': f.episodeTitle,
+                        if (f.episodeMinutes != null)
+                          'episodeMinutes': f.episodeMinutes,
+                      },
+                ],
+              },
         ],
       // 只绑在第 0 季但探不出时长的文件：没法判断，不等于没问题。
       if (audit.unknownDuration > 0) 'unknownDuration': audit.unknownDuration,
@@ -1037,9 +1055,14 @@ class _VideoOrganizeCtl {
     final String? type = call.optString('type');
     final String? q = call.optString('q')?.toLowerCase();
     final List<String> roots = await _libraryRoots();
+    final MediaVisibility visibility = await _lookup.visibility();
     final List<(VideoLibraryFile, String)> matched =
         <(VideoLibraryFile, String)>[];
     for (final VideoLibraryFile f in await listVideoLibraryFiles(_db)) {
+      if (visibility.hidesVideo(f.bookUid) ||
+          _hidesWorkId(visibility, f.workId)) {
+        continue;
+      }
       if (work != null && f.workId != work) continue;
       if (unbound && !f.isUnbound) continue;
       if (season != null && !f.slots.any(((int, int) s) => s.$1 == season)) {
@@ -1110,13 +1133,18 @@ class _VideoOrganizeCtl {
       }
       target = VideoRegroupExistingWork(id.collectionId);
     }
+    if (target is VideoRegroupExistingWork &&
+        await _lookup.collection(target.collectionId) == null) {
+      throw CtlFailure.notFound('没有这个合集：${target.collectionId}');
+    }
+    final List<String> items = call.stringList('items');
+    final Map<String, VideoBookRow> known = await _lookup.videos(items);
+    for (final String uid in items) {
+      if (!known.containsKey(uid)) throw CtlFailure.notFound('没有这个视频：$uid');
+    }
     final VideoRegroupResult result;
     try {
-      result = await regroupVideoFiles(
-        _db,
-        bookUids: call.stringList('items'),
-        target: target,
-      );
+      result = await regroupVideoFiles(_db, bookUids: items, target: target);
     } on VideoRegroupRejected catch (e) {
       throw switch (e.code) {
         'unknown_file' ||
@@ -1143,7 +1171,14 @@ class _VideoOrganizeCtl {
     if (items.isEmpty == (work == null)) {
       throw const CtlFailure.badRequest('给 items（视频 uid 列表）或 work（作品 id），二选一');
     }
-    if (work == null) return items;
+    if (work == null) {
+      // 不在库里的点名原本就略过，上锁（未解锁）的同样略过。
+      final Map<String, VideoBookRow> known = await _lookup.videos(items);
+      return <String>[
+        for (final String uid in items)
+          if (known.containsKey(uid)) uid,
+      ];
+    }
     return <String>[
       for (final VideoBookRow row in await _membersOf(
         CtlVideoWorkId.parse(work),
@@ -1151,6 +1186,16 @@ class _VideoOrganizeCtl {
         row.bookUid,
     ];
   }
+
+  /// 作品单元 id（`collection:<id>` / `book:<uid>`）是不是上锁（未解锁）的。
+  static bool _hidesWorkId(MediaVisibility visibility, String workId) =>
+      switch (CtlVideoWorkId.parse(workId)) {
+        CtlVideoBookWorkId(:final String bookUid) => visibility.hidesVideo(
+          bookUid,
+        ),
+        CtlVideoCollectionWorkId(:final int collectionId) =>
+          visibility.hidesCollection(collectionId),
+      };
 
   static VideoOrganizeLayout _layout(CtlCall call) {
     final String raw = call.optString('layout') ?? 'filename';
@@ -1216,7 +1261,7 @@ class _VideoOrganizeCtl {
   /// `video move <bookUid> --dir <相对目录> --name <文件名>`：点名落点。
   Future<Object?> moveFile(CtlCall call) async {
     final String bookUid = call.params['uid']!;
-    if (await _db.getVideoBookByBookUid(bookUid) == null) {
+    if (await _lookup.video(bookUid) == null) {
       throw CtlFailure.notFound('没有这个视频：$bookUid');
     }
     final String? directory = call.optString('directory');

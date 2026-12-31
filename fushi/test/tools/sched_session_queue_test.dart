@@ -95,6 +95,10 @@ void main() {
   late _Client local;
   late SessionQueue queue;
   late SchedPaces paces;
+
+  /// What both ends measure silence by. It stands still but where a test moves
+  /// it, so a machine that takes seconds for one git loses no job by it.
+  Duration clock = Duration.zero;
   final List<String> logs = <String>[];
   final List<SessionJob> started = <SessionJob>[];
   final Map<SessionJob, List<SchedJobEvent>> said =
@@ -106,6 +110,7 @@ void main() {
     logs.add,
     records: Directory('${dir.path}/jobs'),
     leaseKept: leaseKept,
+    clock: () => clock,
   );
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('queue-test-');
@@ -186,6 +191,7 @@ void main() {
         admit: admit,
         renew: renew,
         silent: silent,
+        clock: () => clock,
       ),
       records: Directory('${dir.path}/sent'),
       paces: () => paces,
@@ -739,15 +745,16 @@ void main() {
 
   group('读不到信箱的时间不算没声息', () {
     test('开发机：恢复后先等会话续租', () async {
-      queue = owner(leaseKept: const Duration(seconds: 5));
+      queue = owner(leaseKept: const Duration(seconds: 50));
       await queue.beat();
       start(request());
       await until(() => shared.jobs.isNotEmpty);
       queue.poll(null);
-      await Future<void>.delayed(const Duration(seconds: 7));
+      clock += const Duration(minutes: 2);
       await looks(2);
       expect(shared.jobs.single.cancelled, isFalse);
       // Read, and still nothing: that counts.
+      clock += const Duration(seconds: 51);
       await until(() => shared.jobs.single.cancelled);
     });
 
@@ -756,14 +763,22 @@ void main() {
       final SessionJob a = start(
         request(),
         renew: const Duration(milliseconds: 200),
-        silent: const Duration(seconds: 15),
+        silent: const Duration(seconds: 50),
       );
       await until(
         () => said[a]!.whereType<SchedNote>().any(
           (SchedNote n) => n.text.contains('accepted'),
         ),
       );
-      await cutOff(() => Future<void>.delayed(const Duration(seconds: 17)));
+      await cutOff(() async {
+        await until(
+          () => said[a]!.whereType<SchedNote>().any(
+            (SchedNote n) => n.text.contains('looking again'),
+          ),
+          serving: false,
+        );
+        clock += const Duration(minutes: 2);
+      });
       // It says that it waits before each look: the third time after the
       // break, it has looked at least once and still waits.
       final Set<String> lives = <String>{};
@@ -776,6 +791,7 @@ void main() {
         return lives.length >= 3 || over(a);
       }, serving: false);
       expect(over(a), isFalse);
+      clock += const Duration(seconds: 51);
       await until(() => over(a), serving: false);
       expect('${endOf(a)}', contains('went silent'));
     });
@@ -896,8 +912,12 @@ void main() {
 
     test('开发机没了声息：会话不等满两小时', () async {
       await queue.beat();
-      final SessionJob a = start(request(), silent: const Duration(seconds: 1));
+      final SessionJob a = start(
+        request(),
+        silent: const Duration(seconds: 50),
+      );
       await until(() => shared.jobs.isNotEmpty);
+      clock += const Duration(seconds: 51);
       await until(() => over(a), serving: false);
       expect('${endOf(a)}', contains('went silent'));
     });
@@ -986,21 +1006,40 @@ void main() {
     );
 
     test('再没有会话的声息就停；还在等的一直续着', () async {
-      queue = owner(leaseKept: const Duration(seconds: 3));
+      queue = owner(leaseKept: const Duration(seconds: 50));
       await queue.beat();
       final SessionJob a = start(
         request(),
         renew: const Duration(milliseconds: 500),
+        // The owner says no more here than its first beat.
+        silent: const Duration(minutes: 10),
       );
       await until(() => shared.jobs.isNotEmpty);
-      final Stopwatch wall = Stopwatch()..start();
-      await until(() => wall.elapsed > const Duration(seconds: 6));
+      // Each time most of the lease goes by before the next renewal is read:
+      // together more than twice the lease.
+      String? last;
+      for (int i = 0; i < 4; i++) {
+        await until(() async {
+          final Map<String, String> tips = await box.tips();
+          queue.poll(tips);
+          final String? live = <String?>[
+            for (final MapEntry<String, String> e in tips.entries)
+              if (e.key.endsWith('-live')) e.value,
+          ].singleOrNull;
+          if (live == null || live == last) return false;
+          last = live;
+          return true;
+        }, serving: false);
+        clock += const Duration(seconds: 40);
+      }
+      await looks(1);
       expect(shared.jobs.single.cancelled, isFalse);
       shared.jobs.single.stream.add(const SchedJobDone());
       await until(() => over(a) && !queue.busy);
 
       start(request());
       await until(() => shared.jobs.length == 2);
+      clock += const Duration(seconds: 51);
       await until(() => shared.jobs.last.cancelled);
     });
 

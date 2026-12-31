@@ -80,12 +80,16 @@ void main() {
         ];
       };
       const settings = AnkiSettings(tags: 'Old');
-      expect(await repo.newNoteUserTags(settings, ctx), 'Old');
+      expect(await repo.newNoteTags(settings, ctx), <String>['Old', 'fushi']);
       expect(reads, 0);
       final AnkiSettings enabled = AnkiSettings.fromJson(
         settings.copyWith(includeWorkTags: true).toJson(),
       );
-      expect(await repo.newNoteUserTags(enabled, ctx), 'Old Story::Test_Tag');
+      expect(await repo.newNoteTags(enabled, ctx), <String>[
+        'Old',
+        'Story::Test_Tag',
+        'fushi',
+      ]);
       expect(reads, 1);
     },
   );

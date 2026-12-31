@@ -392,7 +392,7 @@ void main() {
     },
   );
 
-  group('BUG-6949：原盘的虚拟成员路径按背后真实文件算身份', () {
+  group('BUG-6973：原盘的虚拟成员路径按背后真实文件算身份', () {
     test('蓝光分集 / 角度成员与它切自的 .mpls 同一身份，缓存也共用', () async {
       final Directory playlist = await Directory(
         p.join(directory.path, 'Disc', 'BDMV', 'PLAYLIST'),

@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -107,19 +108,21 @@ class CtlVideoWorkTarget extends CtlVideoScrapeTarget {
 /// 作品 id → 计划器作品单元（与库页「重新刮削」同两条定位函数）。
 ///
 /// 合集在计划里可能是 N 个独立作品（BUG-2433）：[allowAmbiguous] 为 false 时不默选第一个
-/// （写身份猜错就写到别的作品上），回 409 并列出成员作品 id。
+/// （写身份猜错就写到别的作品上），回 409 并列出成员作品 id。上锁（未解锁）的作品与不在
+/// 计划里同一句回答。
 Future<VideoPendingScrapeWork> planCtlVideoWork(
   FushiDatabase db,
   CtlVideoWorkId id, {
   bool allowAmbiguous = false,
 }) async {
+  final MediaVisibility visibility = await MediaVisibility.load(db);
   switch (id) {
     case CtlVideoBookWorkId(:final String bookUid):
       final VideoPendingScrapeWork? planned = await planScrapeWorkForVideoBook(
         db,
         bookUid,
       );
-      if (planned == null) {
+      if (planned == null || visibility.hidesVideoScrapeWork(planned.work)) {
         throw CtlFailure.notFound(
           '${id.stableKey} 不在任何本机视频的刮削计划里'
           '（远端流 / 媒体服务器视频、目录分组导入或特典不参与刮削）',
@@ -127,8 +130,12 @@ Future<VideoPendingScrapeWork> planCtlVideoWork(
       }
       return planned;
     case CtlVideoCollectionWorkId(:final int collectionId):
-      final List<VideoPendingScrapeWork> planned =
-          await planScrapeWorksForCollection(db, collectionId);
+      final List<VideoPendingScrapeWork> planned = <VideoPendingScrapeWork>[
+        if (!visibility.hidesCollection(collectionId))
+          for (final VideoPendingScrapeWork w
+              in await planScrapeWorksForCollection(db, collectionId))
+            if (!visibility.hidesVideoScrapeWork(w.work)) w,
+      ];
       if (planned.isEmpty) {
         throw CtlFailure.notFound('${id.stableKey} 不在任何本机视频来源的刮削计划里');
       }

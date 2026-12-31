@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { ALLOWED, checkouts, cloudConfig, codexConfig, deskFor, withSession } from '../cloud_session/session.mjs';
+import { ALLOWED, checkouts, cloudConfig, codexConfig, deskFor, mailboxFailure, mailboxNote, withSession } from '../cloud_session/session.mjs';
 
 import { applySessionEnvironment, sessionFile, sessionWorkers } from '../cloud_session/environment.mjs';
 
@@ -275,6 +275,22 @@ test('只落盘有效触发器，移除旧令牌且不碰旁边的文件，启�
   assert.equal(readFileSync(keep, 'utf8'), 'leave this');
 });
 
+test('信箱读不到：说清原因；云端会话没有权限时给出挂仓库和重跑的做法，不带地址里的凭据', () => {
+  const denied = { status: 128, stderr: "fatal: could not read Username for 'https://github.com': terminal prompts disabled" };
+  assert.equal(mailboxFailure(denied), 'no access');
+  assert.equal(mailboxFailure({ status: 128, stderr: 'remote: Repository not found.' }), 'no access');
+  assert.equal(mailboxFailure({ code: 'ETIMEDOUT', signal: 'SIGTERM', stderr: '' }), 'no answer within 30 s');
+  assert.equal(mailboxFailure({ status: 128, stderr: 'fatal: unable to access: Could not resolve host' }), 'git exited with 128');
+  const box = 'https://user:secret-token@github.com/Me/Box.git';
+  const note = mailboxNote('shared', box, 'no access', { CLAUDE_CODE_REMOTE: 'true' }, '/opt/seed');
+  assert.match(note, /add_repo tool \(owner me, repo box, access push/);
+  assert.match(note, /FUSHI_SESSION_FRESH=1 bash "\/opt\/seed\/tool\/cloud_session\/start\.sh" claude < \/dev\/null/);
+  assert.doesNotMatch(note, /secret-token|\n/);
+  // Attaching a repository helps neither a network failure nor another host.
+  assert.doesNotMatch(mailboxNote('shared', box, 'no answer within 30 s', { CLAUDE_CODE_REMOTE: 'true' }), /add_repo/);
+  assert.doesNotMatch(mailboxNote('codex', box, 'no access', {}), /add_repo/);
+});
+
 test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同一个位置和有效的空 workers 文件', (t) => {
   const dir = temp(t);
   const home = path.join(dir, 'home');
@@ -340,6 +356,7 @@ test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同�
   assert.equal(read(b).desk, desk);
   const noCodex = run({ ...ENV, ...CODEX, FUSHI_CODEX_BOX: 'https://github.com/me/absent.git' });
   assert.equal(noCodex.FUSHI_SESSION_PROVIDERS, 'claude');
+  assert.match(noCodex.FUSHI_SESSION_NOTE, /codex mailbox me\/absent cannot be read .*stay on this machine\.$/);
   assert.equal(read(a).desk, desk);
   assert.ok(!existsSync(b));
   assert.equal(run({ ...CODEX, PATH: path.join(dir, 'no-cli') }).FUSHI_SESSION_PROVIDERS, '',
@@ -540,6 +557,16 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   assert.match(relayed, /Cloud pools: shared\./, diagnostic());
   assert.match(relayed, /Ignored in shared mode.*FUSHI_CLOUD_FIRE_URL/);
   assert.doesNotMatch(relayed, /secret-token|private-trigger/);
+  // A mailbox that is not attached to the session is said in the session, with
+  // what to do about it, and the same script picks it up once it is attached.
+  const unattached = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true',
+    FUSHI_CLOUD_BOX: 'https://github.com/me/absent.git' });
+  assert.match(unattached, /Cloud pools: none \(local only\)\./, diagnostic());
+  assert.match(unattached, /shared mailbox me\/absent cannot be read/);
+  assert.doesNotMatch(unattached, /secret-token|private-trigger/);
+  const again = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true' }, '');
+  assert.match(again, /Cloud pools: shared\./, diagnostic());
+  assert.doesNotMatch(again, /cannot be read/);
   rmSync(dart);
   const failed = JSON.parse(run('start.sh', 'codex', CODEX)).hookSpecificOutput.additionalContext;
   assert.match(failed, /could not activate/);
