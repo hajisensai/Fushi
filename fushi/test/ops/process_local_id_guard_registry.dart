@@ -5,6 +5,8 @@ library;
 
 /// 操作层的 id 字段（键：`<文件>#<类名>.<字段名>`）：id 从哪来。
 const Map<String, String> processLocalIdGuardIdSources = <String, String>{
+  'lib/src/ops/tts_cast_submission.dart#TtsCueRow.id':
+      'audio file index + cue start + sentence index of the subtitle',
   'lib/src/ops/ctl_tts_studio_routes.dart#TtsStudioOpsDeps.activePresetId':
       'persisted voice preset id (callback into the preset store)',
   'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
@@ -53,6 +55,8 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._cueLines':
+      'audio file index + cue start + cue text (ttsCueKey)',
   '../packages/fushi_engine/lib/media/torrent/anti_leech.dart#AntiLeechEngine._peers':
       'torrent infohash + peer IP',
   '../packages/fushi_server/lib/src/admin/word_audio_settings.dart#WordAudioSettingsUpdate.localEnabled':
