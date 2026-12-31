@@ -13,6 +13,7 @@
 /// - 主机侧服务（[SrsRemoteStoreService]）：按操作名分派到当前 profile 的 [SrsDbStore]，写操作按客户端请求 id 幂等。
 ///   远程对端是不可信输入：操作表就是白名单（只开远程复习页面用到的读与复习写），主机替客户端发出的内核命令只限
 ///   策略里标了 `remote` 的那几条（`srs_kernel_op_policy.dart`）；身份 / 绑定 / 导入导出 / 清除 / 同步 / 加解密类命令没有任何入口。
+///   唯一例外是永久删除「已删除的笔记」：另一条端点、逐台授权（[SrsRemoteStoreService.purge]）。
 ///
 /// 路由在 `FushiSyncServer`（srs_remote_store_routes.dart），鉴权由它的 middleware 统一做。
 library;
@@ -34,7 +35,10 @@ import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart'
     show SrsCardNativeFallback, SrsCardNativeFallbackCode;
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
+import 'package:fushi_engine/srs/srs_purge.dart' show kSrsPurgeChunk;
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
+import 'package:fushi_engine/srs/srs_trash.dart'
+    show SrsTrashPurge, srsPurgeTrash;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -85,6 +89,9 @@ class SrsRemoteStoreError implements Exception {
 
   /// 请求体不合契约。
   static const String badRequest = 'bad_request';
+
+  /// 主机主人没有允许这台设备远程永久删除（HTTP 403）。
+  static const String purgeNotGranted = 'purge_not_granted';
 
   /// 不认识的操作名。
   static const String unknownOp = 'unknown_op';
@@ -1270,17 +1277,22 @@ class SrsRemoteStoreService {
     required Future<Uint8List?> Function(String name) readMedia,
     Future<SrsDbStore?> Function(String profileUid)? readProfile,
     Future<List<SrsRemoteServedProfile>> Function()? profiles,
+    Future<bool> Function(String peerToken)? mayPurge,
     int idempotencyCapacity = 256,
   }) : _readStore = readStore,
        _readMedia = readMedia,
        _readProfile = readProfile,
        _profiles = profiles,
+       _mayPurge = mayPurge,
        _capacity = idempotencyCapacity;
 
   final Future<SrsDbStore?> Function() _readStore;
   final Future<Uint8List?> Function(String name) _readMedia;
   final Future<SrsDbStore?> Function(String profileUid)? _readProfile;
   final Future<List<SrsRemoteServedProfile>> Function()? _profiles;
+
+  /// 持这个专属口令的已配对设备此刻有没有远程永久删除的授权；宿主没接 = 谁都不行。
+  final Future<bool> Function(String peerToken)? _mayPurge;
   final int _capacity;
 
   /// 写操作幂等缓存：客户端请求 id → 回包（最近 [_capacity] 次，按插入顺序淘汰）。
@@ -1297,6 +1309,34 @@ class SrsRemoteStoreService {
 
   /// 卡面引用的媒体字节；名字不合法 / 不存在时 null。
   Future<Uint8List?> media(String name) => _readMedia(name);
+
+  /// 持 [peerToken] 的设备此刻能不能 [purge]（界面据此给不给按钮；真正的判定在每次 [purge] 里）。
+  Future<bool> mayPurge(String peerToken) async =>
+      await _mayPurge?.call(peerToken) ?? false;
+
+  /// 替一台设备永久删除「已删除的笔记」（[srsPurgeTrash]：只清还在清单里的，不能恢复）。主机主人没在主机上给它单独
+  /// 打开过授权就 403 [SrsRemoteStoreError.purgeNotGranted]，每次请求现查。
+  ///
+  /// 不走操作表：[SrsCollectionOp] 与内核命令策略（`SrsKernelOpPolicy.remote`）照旧一律不放清除，任何拿着普通凭据的
+  /// 调用方经 [call] 都到不了这里。一次至多 [kSrsPurgeChunk] 条——正好一笔，写进去的那一刻与查授权之间没有别的块。
+  /// 同一请求重发是安全的：已经清掉的不在清单里。安全重建留着的旧库不在这里清（回份数）；独占媒体由主机下次维护时收。
+  Future<SrsTrashPurge> purge({
+    required String peerToken,
+    required String profile,
+    required String collection,
+    required List<String> notes,
+  }) async {
+    if (!await mayPurge(peerToken)) {
+      throw const SrsRemoteStoreError(403, SrsRemoteStoreError.purgeNotGranted);
+    }
+    if (notes.isEmpty || notes.length > kSrsPurgeChunk) {
+      throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
+    }
+    final SrsDbStore store = await _storeOf(profile, collection);
+    return _guarded(
+      () => srsPurgeTrash(store, notes, kept: SrsPurgeKept.leave),
+    );
+  }
 
   /// 执行一次调用。[profile] 是客户端以为的 profile（读操作可为 null = 握手，不核对；写操作必须带，
   /// 主机切了配置时拒绝写入，不靠客户端自觉）；[request] 是写操作的幂等 id。
@@ -1372,51 +1412,13 @@ class SrsRemoteStoreService {
     int? deviceOffsetMin,
     String? collection,
   ) async {
-    final Future<SrsDbStore?> Function(String)? byUid = _readProfile;
-    final SrsDbStore? store = await _open(profile, byUid);
-    if (store == null) {
-      // 点名的 profile 主机不（再）提供了：与「主机切了 profile」同一个错误，客户端重新握手。
-      if (profile != null && byUid != null) {
-        throw const SrsRemoteStoreError(
-          409,
-          SrsRemoteStoreError.profileChanged,
-        );
-      }
-      throw const SrsRemoteStoreError(503, SrsRemoteStoreError.unavailable);
-    }
-    if (profile != null && profile != store.profileUid) {
-      throw const SrsRemoteStoreError(409, SrsRemoteStoreError.profileChanged);
-    }
-    if (collection != null && collection != store.sync2Collection) {
-      throw const SrsRemoteStoreError(409, SrsRemoteStoreError.profileChanged);
-    }
-    final Object? result;
-    try {
-      final _Handler<Object?, Object?> handler = _handlers[spec]!;
-      result = deviceOffsetMin == null
-          ? await handler(store, args)
-          : await store.withDeviceOffset(
-              deviceOffsetMin,
-              () => handler(store, args),
-            );
-    } on SrsRemoteStoreError {
-      rethrow;
-    } on SrsRemoteWireError catch (e) {
-      throw SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest, '$e');
-    } on ArgumentError catch (e) {
-      // 只接 store 的参数校验（找不到 / 越界）。复习内核加载不了抛的是 `NativeLibraryUnavailableError`
-      // （`Error`，不是 `ArgumentError`；开库 / 查符号的 `ArgumentError` 在加载器与绑定层就换掉了），
-      // 不落进这里，原样抛给 host 的总出口。
-      throw SrsRemoteStoreError(400, SrsRemoteStoreError.failed, '$e');
-    } on SrsCoreClosedException catch (e) {
-      // 执行途中主机关了这份库（换库 / 切 profile）：Dart 侧已关与内核报 `CLOSED` 是同一个类型，同一个回包。
-      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
-    } on SrsStoreUnusableException catch (e) {
-      // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
-      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
-    } on StateError catch (e) {
-      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
-    }
+    final SrsDbStore store = await _storeOf(profile, collection);
+    final _Handler<Object?, Object?> handler = _handlers[spec]!;
+    final Object? result = await _guarded(
+      () => deviceOffsetMin == null
+          ? handler(store, args)
+          : store.withDeviceOffset(deviceOffsetMin, () => handler(store, args)),
+    );
     final (int nowMs, SrsTimeSource source) = store.now();
     return <String, Object?>{
       'profile': store.profileUid,
@@ -1444,6 +1446,53 @@ class SrsRemoteStoreService {
           for (final SrsRemoteServedProfile p in await _profiles()) p.toJson(),
         ],
     };
+  }
+
+  /// 现取 [profile]（null = 主机默认）那份库，并核对它此刻绑的集合还是客户端握手时看到的 [collection]（null = 不核对）。
+  Future<SrsDbStore> _storeOf(String? profile, String? collection) async {
+    final Future<SrsDbStore?> Function(String)? byUid = _readProfile;
+    final SrsDbStore? store = await _open(profile, byUid);
+    if (store == null) {
+      // 点名的 profile 主机不（再）提供了：与「主机切了 profile」同一个错误，客户端重新握手。
+      if (profile != null && byUid != null) {
+        throw const SrsRemoteStoreError(
+          409,
+          SrsRemoteStoreError.profileChanged,
+        );
+      }
+      throw const SrsRemoteStoreError(503, SrsRemoteStoreError.unavailable);
+    }
+    if (profile != null && profile != store.profileUid) {
+      throw const SrsRemoteStoreError(409, SrsRemoteStoreError.profileChanged);
+    }
+    if (collection != null && collection != store.sync2Collection) {
+      throw const SrsRemoteStoreError(409, SrsRemoteStoreError.profileChanged);
+    }
+    return store;
+  }
+
+  /// 跑一段对库的调用，把主机上的异常换成给客户端的机读码。
+  static Future<T> _guarded<T>(Future<T> Function() body) async {
+    try {
+      return await body();
+    } on SrsRemoteStoreError {
+      rethrow;
+    } on SrsRemoteWireError catch (e) {
+      throw SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest, '$e');
+    } on ArgumentError catch (e) {
+      // 只接 store 的参数校验（找不到 / 越界）。复习内核加载不了抛的是 `NativeLibraryUnavailableError`
+      // （`Error`，不是 `ArgumentError`；开库 / 查符号的 `ArgumentError` 在加载器与绑定层就换掉了），
+      // 不落进这里，原样抛给 host 的总出口。
+      throw SrsRemoteStoreError(400, SrsRemoteStoreError.failed, '$e');
+    } on SrsCoreClosedException catch (e) {
+      // 执行途中主机关了这份库（换库 / 切 profile）：Dart 侧已关与内核报 `CLOSED` 是同一个类型，同一个回包。
+      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
+    } on SrsStoreUnusableException catch (e) {
+      // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
+      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
+    } on StateError catch (e) {
+      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
+    }
   }
 
   /// 现取这次调用的库：点名的 profile 走 [byUid]，否则默认那份。库在换代途中按 [srsRemoteOpenBlockedError] 回机读码。

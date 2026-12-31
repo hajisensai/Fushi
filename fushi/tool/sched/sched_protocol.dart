@@ -760,6 +760,9 @@ const int kSchedProtocol = 1;
 /// with in release.yml, where this machine may sign them; dist_test
 /// --as-hosted. Message fields unchanged.
 ///
+/// 110: a Linux machine may take app tests (`itest`), each start of the app with
+/// a display and a session bus of its own. Message fields unchanged.
+///
 /// 111: a cloud machine's result counts for a release only where the owner says
 /// that its mailbox is the machines' alone (`boxIsMachinesOnly`), and no
 /// session has a branch there. Message fields unchanged.

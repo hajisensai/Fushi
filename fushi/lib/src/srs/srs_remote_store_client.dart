@@ -11,6 +11,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -21,6 +22,7 @@ import 'package:fushi_engine/srs/srs_edit_history.dart';
 import 'package:fushi_engine/srs/srs_entity_views.dart'
     show kSrsEntityViewsBatchMax;
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
+import 'package:fushi_engine/srs/srs_purge.dart' show kSrsPurgeChunk;
 import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
@@ -30,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/srs/srs_card_media.dart' show srsCardReferencedMedia;
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_engine/srs/srs_trash.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
@@ -104,6 +107,45 @@ class SrsRemoteHostClient extends InterconnectHostClient {
   Future<SrsRemoteHostGeneration?> remoteGeneration() async {
     final Map<Object?, Object?>? declared = await capabilities();
     return declared == null ? null : srsRemoteHostGenerationOf(declared);
+  }
+
+  /// 主机此刻允不允许这台设备 [purgeTrash]。没应答 / 旧主机 / 明文连接 / 没配对 = false。
+  Future<bool> mayPurgeTrash() async {
+    final http.Response? r = await getFromHost(
+      kSrsRemotePurgePath,
+      timeout: const Duration(seconds: 10),
+    );
+    if (r == null) return false;
+    try {
+      final Object? body = jsonDecode(r.body);
+      return body is Map && body['allowed'] == true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// 请主机永久删除「已删除的笔记」（至多 [kSrsPurgeChunk] 条）。
+  Future<SrsTrashPurge> purgeTrash(
+    List<String> notes, {
+    required String profile,
+    required String collection,
+  }) async {
+    final Map<String, dynamic> r = await postJson(
+      kSrsRemotePurgePath,
+      body: srsRemoteCallBody(<String, Object?>{
+        'profile': profile,
+        'col': collection,
+        'notes': notes,
+      }),
+      timeout: const Duration(seconds: 30),
+      authErrorMessage: 'SRS remote purge authentication rejected',
+    );
+    final Object? purged = r['purged'];
+    final Object? kept = r['keptLibraries'];
+    if (purged is! int || kept is! int) {
+      throw const SrsRemoteBadResponse('purge', SrsRemoteWireError('result'));
+    }
+    return (notes: purged, keptLibraries: kept);
   }
 
   /// 一个媒体文件的字节；主机没有时 null。
@@ -852,6 +894,26 @@ class SrsRemoteStore implements SrsCollection {
         limit: limit ?? kSrsNoteViewsMax,
         offset: offset,
       ));
+
+  /// 主机主人给这台设备打开过远程永久删除没有（每次现问，主机上随时可以收回）。
+  Future<bool> mayPurgeTrash() => _client.mayPurgeTrash();
+
+  /// 请主机永久删除 [noteIds]（只清还在「已删除的笔记」里的，不能恢复）；没授权时主机回 `purge_not_granted`。
+  /// 分块发，中途失败时已经清掉的块留着。
+  Future<SrsTrashPurge> purgeTrash(List<String> noteIds) async {
+    int notes = 0;
+    int kept = 0;
+    for (int i = 0; i < noteIds.length; i += kSrsPurgeChunk) {
+      final SrsTrashPurge r = await _client.purgeTrash(
+        noteIds.sublist(i, min(i + kSrsPurgeChunk, noteIds.length)),
+        profile: profileUid,
+        collection: _collection!,
+      );
+      notes += r.notes;
+      kept = r.keptLibraries;
+    }
+    return (notes: notes, keptLibraries: kept);
+  }
 
   @override
   Future<SrsNoteTypeView?> noteType(String id) async =>

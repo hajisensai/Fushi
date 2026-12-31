@@ -36,6 +36,7 @@ String srsRemoteReviewErrorText(InterconnectHostError e) => switch (e.message) {
   SrsRemoteStoreError.profileChanged =>
     t.srs_remote_review_error_profile_changed,
   SrsRemoteStoreError.unavailable => t.srs_remote_review_error_unavailable,
+  SrsRemoteStoreError.purgeNotGranted => t.srs_trash_purge_needs_grant,
   SrsRemoteStoreError.stale => t.srs_remote_review_card_changed,
   SrsRemoteStoreError.badResponse => t.srs_remote_review_error_bad_response,
   SrsRemoteStoreError.upgradeRequired =>

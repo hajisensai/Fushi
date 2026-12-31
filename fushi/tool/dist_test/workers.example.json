@@ -29,7 +29,7 @@
       "slots": 1,
       "scratchDir": "/var/tmp",
       "path": ["$HOME/flutter/bin", "$HOME/.cargo/bin"],
-      "capabilities": []
+      "capabilities": ["itest"]
     },
     {
       "name": "friend-win",

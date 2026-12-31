@@ -1,6 +1,6 @@
 /// 已删除的笔记（拍板 1CJ-08rDtS 选 b）：列出删除了、内容还在的笔记，单条 / 多选 / 全部恢复或永久删除。清单与两种写入的
-/// 规则在 engine `srs_trash.dart`；本页跑在 [SrsCollection] 上，远程复习里看的是主机那份库：能看、能恢复，永久删除不给
-/// （不能恢复的清除只在库所在的那台设备上做）。
+/// 规则在 engine `srs_trash.dart`；本页跑在 [SrsCollection] 上，远程复习里看的是主机那份库：能看、能恢复；永久删除
+/// 要主机主人在主机上单独允许过这台设备（拍板 design-srs-remote-purge），默认不给。
 library;
 
 import 'dart:async';
@@ -21,6 +21,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_kept_libraries.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_remote_store_client.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -56,8 +57,8 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
   SrsDeckTree? _tree;
   String _defaultDeck = '';
 
-  /// 这份库就在本机：才能永久删除。
-  bool _local = false;
+  /// 能不能永久删除：库就在本机，或主机允许过这台设备。
+  bool _canPurge = false;
   final Set<String> _selected = <String>{};
   final SrsBatchUndoStack _undo = SrsBatchUndoStack();
   bool _loading = true;
@@ -83,6 +84,10 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
     try {
       final SrsCollection store = await requireSrsCollection(ref);
       final SrsDeckTree tree = await store.deckTree();
+      final bool canPurge = switch (store) {
+        final SrsRemoteStore remote => await remote.mayPurgeTrash(),
+        _ => store is SrsDbStore,
+      };
       final List<SrsTrashEntry> entries = <SrsTrashEntry>[];
       int total = 0;
       do {
@@ -100,7 +105,7 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
         _total = total;
         _tree = tree;
         _defaultDeck = store.defaultDeckId;
-        _local = store is SrsDbStore;
+        _canPurge = canPurge;
         final Set<String> listed = <String>{
           for (final SrsTrashEntry e in entries) e.noteId,
         };
@@ -197,19 +202,18 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
   /// 永久删除 [ids]（null = 全部，按确认那一刻的清单）：说明后果，确认后做。
   Future<void> _purge(List<String>? ids) async {
     final SrsCollection store = await requireSrsCollection(ref);
-    // 远程复习：界面没有入口；库在这期间换成远程的也不做。
-    if (store is! SrsDbStore) return;
     final List<String> targets = ids ?? await srsTrashIds(store);
     if (targets.isEmpty || !mounted) return;
-    final SrsRetainedCopyInfo? retained = await ref.read(
-      srsRetainedCopyProvider.future,
-    );
+    final SrsRetainedCopyInfo? retained = store is SrsDbStore
+        ? await ref.read(srsRetainedCopyProvider.future)
+        : null;
     if (!mounted) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
       title: t.srs_trash_purge_title(n: targets.length),
       message: <String>[
         t.srs_trash_purge_body,
+        if (store is SrsRemoteStore) t.srs_trash_purge_remote,
         if (retained?.state.present ?? false) t.srs_trash_purge_retained,
       ].join('\n\n'),
       confirmLabel: t.srs_trash_purge,
@@ -217,17 +221,12 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
       destructive: true,
     );
     if (!ok || !mounted) return;
-    final SrsPurgeKept? kept = await askSrsPurgeKept(context, store);
-    if (kept == null || !mounted) return;
-    final Directory? mediaRoot = (await ref.read(
-      srsMediaStoreProvider.future,
-    ))?.root;
-    final SrsTrashPurge r = await srsPurgeTrash(
-      store,
-      targets,
-      kept: kept,
-      mediaRoot: mediaRoot,
-    );
+    final SrsTrashPurge? r = switch (store) {
+      final SrsDbStore local => await _purgeHere(local, targets),
+      final SrsRemoteStore remote => await remote.purgeTrash(targets),
+      _ => null,
+    };
+    if (r == null) return;
     FushiToast.show(
       msg: r.notes == 0
           ? t.srs_browse_nothing_changed
@@ -235,6 +234,19 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
       severity: r.notes == 0 ? ToastSeverity.neutral : ToastSeverity.success,
     );
     noteSrsPurgeKept(r.keptLibraries);
+  }
+
+  /// 清本机这份库；问保留的旧库要不要一起清时取消了 = null。
+  Future<SrsTrashPurge?> _purgeHere(
+    SrsDbStore store,
+    List<String> targets,
+  ) async {
+    final SrsPurgeKept? kept = await askSrsPurgeKept(context, store);
+    if (kept == null || !mounted) return null;
+    final Directory? mediaRoot = (await ref.read(
+      srsMediaStoreProvider.future,
+    ))?.root;
+    return srsPurgeTrash(store, targets, kept: kept, mediaRoot: mediaRoot);
   }
 
   Future<void> _open(SrsTrashEntry e) async {
@@ -270,7 +282,7 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
               ? null
               : () => _act('restore', () => _restore(_selected)),
         ),
-        if (_local)
+        if (_canPurge)
           FushiToolbarItem(
             key: const ValueKey<String>('srs-trash-purge-selected'),
             icon: FushiIcons.delete,
@@ -291,7 +303,7 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
               ? () => setState(_selected.clear)
               : () => _act('selectAll', _selectAll),
         ),
-      if (_local && _entries.isNotEmpty && !selecting)
+      if (_canPurge && _entries.isNotEmpty && !selecting)
         FushiToolbarItem(
           key: const ValueKey<String>('srs-trash-purge-all'),
           icon: FushiIcons.deleteSweep,
@@ -398,7 +410,7 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
               child: FushiInlineNotice(
                 message: <String>[
                   t.srs_trash_intro(days: kSrsMediaRetention.inDays),
-                  if (!_local) t.srs_trash_purge_on_host,
+                  if (!_canPurge) t.srs_trash_purge_needs_grant,
                 ].join(' '),
               ),
             );
