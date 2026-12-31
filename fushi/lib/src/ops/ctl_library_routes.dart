@@ -22,6 +22,7 @@ import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_library_curate_routes.dart';
 import 'package:fushi/src/ops/ctl_library_organize_routes.dart';
@@ -139,6 +140,7 @@ class _LibraryCtlHandlers {
 
   AppModel get _app => _context.appModel;
   FushiDatabase get _db => _app.database;
+  CtlLibraryLookup get _lookup => CtlLibraryLookup(_db);
 
   // ── 门控 ─────────────────────────────────────────────────────────────
 
@@ -168,7 +170,7 @@ class _LibraryCtlHandlers {
   String kindOfKeyNow(CtlCall call) => _kindByCall[call]?.wireName ?? '';
 
   Future<LibraryCtlKind?> _bookKind(String bookKey) async {
-    final EpubBookRow? row = await _db.getEpubBook(bookKey);
+    final EpubBookRow? row = await _lookup.book(bookKey);
     return row == null
         ? null
         : LibraryCtlKind.forBookFormat(BookFormat.parseOrEpub(row.format));
@@ -287,13 +289,24 @@ class _LibraryCtlHandlers {
   Future<List<LibraryCtlEntry>> _withoutLocked(
     List<LibraryCtlEntry> entries,
   ) async {
-    final MediaVisibility visibility = await MediaVisibility.load(_db);
+    final MediaVisibility visibility = await _lookup.visibility();
     if (!visibility.hidesAnything) return entries;
+    // 与按键取作品同一条：正文书与配对的字幕书任一上锁都不列。
+    final Map<String, String> bookKeyOfSrt = <String, String>{
+      if (entries.any(
+        (LibraryCtlEntry e) => e.key.store == LibraryCtlStore.srt,
+      ))
+        for (final SrtBook srt in await SrtBookRepository(_db).listAll())
+          srt.uid: srt.bookKey,
+    };
     return <LibraryCtlEntry>[
       for (final LibraryCtlEntry e in entries)
         if (!switch (e.key.store) {
-          LibraryCtlStore.book => visibility.hidesBook(e.key.id),
-          LibraryCtlStore.srt => visibility.hidesSrtBook(e.key.id),
+          LibraryCtlStore.book => visibility.hidesReading(bookKey: e.key.id),
+          LibraryCtlStore.srt => visibility.hidesReading(
+            bookKey: bookKeyOfSrt[e.key.id],
+            srtUid: e.key.id,
+          ),
           LibraryCtlStore.video => visibility.hidesVideo(e.key.id),
           LibraryCtlStore.game => visibility.hidesGame(e.key.id),
         })
@@ -417,7 +430,9 @@ class _LibraryCtlHandlers {
     recentAt: game.lastPlayedMs > 0 ? game.lastPlayedMs : null,
   );
 
+  /// 没有 / 上锁（未解锁）= null。
   Future<GalgameEntry?> _findGame(String id) async {
+    if ((await _lookup.visibility()).hidesGame(id)) return null;
     for (final GalgameEntry game in await _games()) {
       if (game.id == id) return game;
     }
@@ -428,12 +443,10 @@ class _LibraryCtlHandlers {
     final LibraryCtlKey key = _parseKey(call);
     switch (key.store) {
       case LibraryCtlStore.book:
-        final EpubBookRow? row = await _db.getEpubBook(key.id);
-        if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+        final EpubBookRow row = await _lookup.requireBook(key.id);
         final BookFormat format = BookFormat.parseOrEpub(row.format);
         final LibraryCtlKind kind = LibraryCtlKind.forBookFormat(format);
-        final MediaItem? item = await ReaderFushiSource.instance
-            .mediaItemForBookKey(key.id);
+        final MediaItem? item = await _lookup.bookItem(key.id);
         final SrtBook? srt = (await AudiobookRepository(
           _db,
         ).resolveReaderBook(key.id))?.srtBook;
@@ -462,8 +475,7 @@ class _LibraryCtlHandlers {
             'audiobookKey': '${LibraryCtlStore.srt.prefix}:${srt.uid}',
         };
       case LibraryCtlStore.srt:
-        final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
-        if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+        final SrtBook srt = await _lookup.requireSrt(key.id);
         return <String, Object?>{
           'key': key.wire,
           'kind': LibraryCtlKind.audiobook.wireName,
@@ -484,10 +496,7 @@ class _LibraryCtlHandlers {
           'openable': srt.bookKey.isNotEmpty,
         };
       case LibraryCtlStore.video:
-        final VideoBookRow? row = await VideoBookRepository(
-          _db,
-        ).getByBookUid(key.id);
-        if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
+        final VideoBookRow row = await _lookup.requireVideo(key.id);
         return <String, Object?>{
           ..._videoEntry(row).toJson(),
           // 看完时刻（撤销「标记已看 / 未看」原样恢复用）。
@@ -571,8 +580,7 @@ class _LibraryCtlHandlers {
             decision.scope != DeleteScope.keepLocalOnly)) {
       throw const CtlFailure.badRequest('条件撤销仅支持本机移出书架');
     }
-    final EpubBookRow? row = await _db.getEpubBook(key.id);
-    if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+    final EpubBookRow row = await _lookup.requireBook(key.id);
     if (ifUnread &&
         ReaderFushiSource.instance.hasBookCustomization(
           appModel: _app,
@@ -610,9 +618,7 @@ class _LibraryCtlHandlers {
     LibraryCtlKey key,
     DeleteDecision decision,
   ) async {
-    final SrtBookRepository repo = SrtBookRepository(_db);
-    final SrtBook? book = await repo.findByUid(key.id);
-    if (book == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+    final SrtBook book = await _lookup.requireSrt(key.id);
     // 纯字幕书（bookKey 空）不提供「同时删除统计数据」：它的统计只能按 title 定位，
     // 会连坐同名 EPUB（确认框同样不摆这个勾选框）。
     if (decision.deleteStatistics &&
@@ -652,8 +658,7 @@ class _LibraryCtlHandlers {
     DeleteDecision decision,
   ) async {
     final VideoBookRepository repo = VideoBookRepository(_db);
-    final VideoBookRow? row = await repo.getByBookUid(key.id);
-    if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
+    final VideoBookRow row = await _lookup.requireVideo(key.id);
     final VideoLibraryDeleteResult result;
     try {
       result = await deleteVideoBooksWithDecision(
@@ -739,8 +744,7 @@ class _LibraryCtlHandlers {
       case LibraryCtlStore.book:
         return _openBook(key, key.id, call);
       case LibraryCtlStore.srt:
-        final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
-        if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+        final SrtBook srt = await _lookup.requireSrt(key.id);
         if (srt.bookKey.isEmpty) {
           // 与书架 `_openSrtBook` 同一判据：纯字幕书的 EPUB 还没生成，打不开。
           throw const CtlFailure.rejected('这本字幕书还没有生成可阅读的正文');
@@ -773,8 +777,7 @@ class _LibraryCtlHandlers {
     String bookKey,
     CtlCall call,
   ) async {
-    final MediaItem? item = await ReaderFushiSource.instance
-        .mediaItemForBookKey(bookKey);
+    final MediaItem? item = await _lookup.bookItem(bookKey);
     if (item == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
     final bool isManga =
         item.mediaSourceIdentifier == MangaFushiSource.kUniqueKey;
@@ -856,7 +859,7 @@ class _LibraryCtlHandlers {
     }
     final int? chapterIndex = position.chapterIndex;
     if (chapterIndex != null) {
-      final EpubBookRow? row = await _db.getEpubBook(bookKey);
+      final EpubBookRow? row = await _lookup.book(bookKey);
       final OnlineMangaLibraryEntry? entry = row == null
           ? null
           : OnlineMangaLibraryEntry.tryParse(row.sourceMetadata);
@@ -892,8 +895,7 @@ class _LibraryCtlHandlers {
     String? at,
   ) async {
     final VideoBookRepository repo = VideoBookRepository(_db);
-    final VideoBookRow? row = await repo.getByBookUid(key.id);
-    if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
+    final VideoBookRow row = await _lookup.requireVideo(key.id);
     int? startMs;
     if (at != null) {
       startMs = parseCtlTimestampMs(at);

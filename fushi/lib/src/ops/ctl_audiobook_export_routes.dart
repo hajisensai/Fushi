@@ -57,10 +57,10 @@ import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'
     show mangaImageRelativePath;
 import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
-import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_export_target.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
@@ -70,7 +70,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show readerThemeColorsOf;
-import 'package:fushi/src/storage/storage_entity_identity.dart';
 
 /// 有声书导出的操作实现（声明见 [AudiobookExportOps]）：整本 M4B、整本 SRT、转录结果、句子列表、
 /// 片段视频，以及漫画有声书一句的片段视频。
@@ -302,30 +301,19 @@ class _AudiobookExportCtl {
     if (key == null) {
       throw CtlFailure.badRequest('条目键「$raw」格式不对（见 library ls）');
     }
-    final bool exists;
+    // 先认库里有没有（上锁＝没有，[CtlLibraryLookup]），再判有没有有声书：否则「没有有声书」
+    // 那句话就说出了它在库里。
+    final CtlLibraryLookup lookup = CtlLibraryLookup(_db);
     final AudiobookSessionRecord? record;
     switch (key.store) {
       case LibraryCtlStore.book:
-        exists = await _db.getEpubBook(key.id) != null;
-        record = exists ? await _repo.resolveReaderBook(key.id) : null;
+        await lookup.requireBook(key.id);
+        record = await _repo.resolveReaderBook(key.id);
       case LibraryCtlStore.srt:
+        await lookup.requireSrt(key.id);
         record = await _repo.resolveSrtBook(key.id);
-        exists = record != null;
       default:
         throw const CtlFailure.rejected('有声书只挂在书（book:）或字幕书（srt:）上');
-    }
-    // 上锁（未解锁）的作品与「没有」回同一句话（[MediaVisibility]，与列库同一个口径），且先于
-    // 「没有有声书」判：否则那句话就说出了它在库里。正文书与它配对的字幕书任一上锁都算，换
-    // 一种键的写法绕不过去。
-    final MediaVisibility visibility = await MediaVisibility.load(_db);
-    final String? bookKey = record?.identity.bookKey;
-    final String? srtUid = record?.srtBook?.uid;
-    if (!exists ||
-        (key.store == LibraryCtlStore.book && visibility.hidesBook(key.id)) ||
-        (key.store == LibraryCtlStore.srt && visibility.hidesSrtBook(key.id)) ||
-        (bookKey != null && visibility.hidesBook(bookKey)) ||
-        (srtUid != null && visibility.hidesSrtBook(srtUid))) {
-      throw CtlFailure.notFound('书架里没有 ${key.wire}');
     }
     if (record?.playbackAudiobook == null) {
       throw CtlFailure.notFound('${key.wire} 没有有声书');
@@ -528,7 +516,7 @@ class _AudiobookExportCtl {
     if (tag != null && language == null) {
       throw CtlFailure.badRequest('没有「$tag」的语音模型（用 ja / en / zh 这样的标签）');
     }
-    final MediaVisibility visibility = await MediaVisibility.load(_db);
+    final CtlLibraryLookup lookup = await CtlLibraryLookup(_db).pinned();
     final List<String> audio;
     final CtlFailure missing;
     if (jobId == null) {
@@ -543,19 +531,14 @@ class _AudiobookExportCtl {
       final AudiobookTranscribeJob? job = (await deps.transcribeJobs())
           .where((AudiobookTranscribeJob j) => j.id == jobId)
           .firstOrNull;
-      if (job == null ||
-          <String?>[job.targetBookKey, job.resultKey].nonNulls.any(
-            (String k) => visibility.hidesBook(k) || visibility.hidesSrtBook(k),
-          )) {
+      if (job == null || await lookup.hidesTranscribeJob(job)) {
         throw CtlFailure.notFound('没有这个转录任务：$jobId');
       }
       audio = job.audioPaths;
       missing = CtlFailure.notFound('转录任务 $jobId 没有转完的字幕（音频文件要还在原处）');
     }
     // 上锁的有声书的音频与「没转过」回同一句话。
-    if (await _belongsToLockedBook(audio, visibility)) {
-      throw jobId == null ? missing : CtlFailure.notFound('没有这个转录任务：$jobId');
-    }
+    if (jobId == null && await lookup.hidesFiles(audio)) throw missing;
     for (final String path in audio) {
       if (!await File(path).exists()) throw missing;
     }
@@ -581,31 +564,6 @@ class _AudiobookExportCtl {
       'language': found.language.tag,
       'aligned': source != found.srtPath,
     };
-  }
-
-  /// [audio] 里有没有哪个文件属于一本上锁（未解锁）的有声书 / 字幕书。
-  Future<bool> _belongsToLockedBook(
-    List<String> audio,
-    MediaVisibility visibility,
-  ) async {
-    if (!visibility.hidesAnything) return false;
-    final Set<String> locked = <String>{
-      for (final MapEntry<String, Audiobook> e
-          in (await _repo.buildBookKeyMap()).entries)
-        if (visibility.hidesBook(e.key)) ...?e.value.audioPaths,
-      for (final SrtBook s in await SrtBookRepository(_db).listAll())
-        if (visibility.hidesSrtBook(s.uid) ||
-            (s.textBookKey != null && visibility.hidesBook(s.textBookKey!)))
-          ...?s.audioPaths,
-    };
-    for (final String path in audio) {
-      for (final String other in locked) {
-        if (p.equals(other, path) || await isSameExistingEntity(other, path)) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   /// 正在放的那句在 [cues] 里的下标；放的不是这本书、或停在句间为 null。

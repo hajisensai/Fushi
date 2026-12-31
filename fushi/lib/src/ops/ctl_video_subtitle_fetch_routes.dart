@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfil
 import 'package:fushi_engine/media/video/subtitle/subtitle_work_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 在线字幕（Jimaku / OpenSubtitles / SubDL）的控制通道路由（CLI：`fushi_cli video
@@ -89,6 +90,9 @@ class CtlVideoSubtitleFetchHandlers {
   /// `subtitle-fetch`：与刮削后自动补字幕同一条路。
   Future<Object?> fetch(CtlCall call) async {
     final String bookUid = call.requireString('bookUid');
+    if (await CtlLibraryLookup(database()).video(bookUid) == null) {
+      throw CtlFailure.notFound('视频不存在：$bookUid');
+    }
     final VideoSubtitleBackfillReport? report =
         await backfillLibraryVideoSubtitle(
           database: database(),
@@ -110,7 +114,7 @@ class CtlVideoSubtitleFetchHandlers {
 
   Future<SubtitleBackfillTarget> _target(CtlCall call, String bookUid) async {
     final FushiDatabase db = database();
-    final VideoBookRow? book = await db.getVideoBookByBookUid(bookUid);
+    final VideoBookRow? book = await CtlLibraryLookup(db).video(bookUid);
     if (book == null) throw CtlFailure.notFound('视频不存在：$bookUid');
     final ({SubtitleBackfillTarget? target, String? reason}) built =
         await libraryVideoSubtitleTarget(
@@ -131,8 +135,12 @@ class CtlVideoSubtitleFetchHandlers {
 
   /// `subtitle-search`：列候选与来源失败，不下载。
   Future<Object?> search(CtlCall call) async {
-    final VideoSubtitleBackfillService backfill = _requireService();
     final String bookUid = call.requireString('bookUid');
+    // 先认库里有没有这个视频，再看有没有字幕来源。
+    if (await CtlLibraryLookup(database()).video(bookUid) == null) {
+      throw CtlFailure.notFound('视频不存在：$bookUid');
+    }
+    final VideoSubtitleBackfillService backfill = _requireService();
     final SubtitleBackfillTarget target = await _target(call, bookUid);
     final ProviderBatchResult<VideoSubtitleCandidate> result;
     try {

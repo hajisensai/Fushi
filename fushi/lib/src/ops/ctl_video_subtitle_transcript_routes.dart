@@ -5,6 +5,7 @@
 library;
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
@@ -14,6 +15,8 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.
     show appVideoSubtitleService;
 import 'package:fushi/src/media/video/subtitle/subtitle_transcript_service.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 List<FushiOp> buildVideoSubtitleTranscriptOps(OpContext context) =>
@@ -26,13 +29,30 @@ List<FushiOp> buildVideoSubtitleTranscriptOps(OpContext context) =>
               context.appModel.audiobookTranscribeImportQueue;
           await queue.load();
           for (final AudiobookTranscribeJob job in queue.jobs) {
-            if (job.id == jobId) return job.audioPaths;
+            if (job.id != jobId) continue;
+            return await CtlLibraryLookup(
+                  context.appModel.database,
+                ).hidesTranscribeJob(job)
+                ? null
+                : job.audioPaths;
           }
           return null;
         },
+        isHidden: ctlTranscriptHidden(() => context.appModel.database),
       ),
       gates: context.gates,
     );
+
+/// [SubtitleTranscriptService.isHidden] 的控制通道口径：上锁（未解锁）的作品。
+Future<bool> Function({String? bookUid, List<String> files})
+ctlTranscriptHidden(
+  FushiDatabase Function() database,
+) => ({String? bookUid, List<String> files = const <String>[]}) async {
+  final CtlLibraryLookup lookup = await CtlLibraryLookup(database()).pinned();
+  return bookUid != null &&
+          await lookup.hides(LibraryCtlKey(LibraryCtlStore.video, bookUid)) ||
+      await lookup.hidesFiles(files);
+};
 
 const String _undoField = 'transcriptLines';
 const String _moduleOffMessage = '「视频」与「书架」模块都已关闭（设置 › 功能模块）';
