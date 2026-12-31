@@ -1399,7 +1399,14 @@ final Map<String, String> _released = <String, String>{
   '1/93': _fields90,
   '1/94': _fields90,
   '1/96': _fields96,
+  '1/98': _fields98,
 };
+
+/// `cancel` says which local tasks go on.
+final String _fields98 = _fields96.replaceFirst(
+  'cancel:id;',
+  'cancel:begun,id;',
+);
 
 /// A `lease` may say how it compiles, with how many threads of its own, and what
 /// it is a step of.
@@ -1630,6 +1637,7 @@ void main() {
     // that has to be right when it is dropped (the test below).
     expect(kSchedDelegateOptional, <String, Set<String>>{
       'submit': <String>{'urgent'},
+      'cancel': <String>{'begun'},
     });
     expect(
       kSchedDelegateMessages.intersection(<String>{'lease', 'release'}),

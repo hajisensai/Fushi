@@ -1,0 +1,15 @@
+## BUG-6991 · 几秒的脚本测试按 8 GB 重活订，排队比运行长几百倍
+- **报告**：2026-12-31（用户：「为什么测试之类的没上调度器」；实测一条 83 毫秒的用例排了 284 秒）
+- **真实性**：✅ 真 bug。`fushi/tool/heavy.dart` `_local`：本仓库自己的 `node --test`、`python -m unittest`、`pytest` 归在 `guest` 类，没有自己的账，一律按固定 8192 MB 订、占正式槽。
+  - `heavy_guest.dart` 里「一分钟内跑完的走轻量道」（`kHeavyGuestHotMs`）只对**外部仓库**生效：它按外部仓库的登记和提交取历史，本仓库的命令没有这份登记。
+  - `heavy_history.dart` 另有 20 秒下限：更短的运行不进估计，所以越快的命令越没有依据。
+  - 实测 26 次运行：0～64 秒，排队最长 751 秒。`tool/claude_hooks/` 整份 `node --test` 峰值约 104 MB、9.7 秒，单份 46 MB。
+- **[x] ① 已修复**（第 98 代）
+  - `fushi/tool/test_flow/heavy_workspace_run.dart`：本仓库的脚本测试按「同一条命令、同一个目录」认，取最近五次绿的运行时长中位数，一分钟以内走轻量道；没跑过的也按脚本测试的 2048 MB 订（`kHeavyScriptTestMb`），能和一批正在跑的测试并存。
+  - 历史里存的是摘要，不存命令行，同一条命令在别的 worktree 里也认得出。
+  - 外部项目的 `guest` 路径没有变。
+- **[x] ② 已加自动化测试** — `heavy_workspace_run_test.dart`、`heavy_history_test.dart`，`sched_daemon_test.dart`「a test of scripts runs beside the only slot, on a light lane」。
+- **备注**：
+  - 为什么不送云端：云端机器光准备就要几分钟，这些测试只跑几秒。共用队列拒收它们（`guest snapshot not authorized`）是外部仓库的授权边界，没有放开。
+  - 将来真有跑很久的脚本测试，应当给它登记一种跑在普通仓库快照上的工作类型，不借外部仓库的通道。
+  - Linux 上量不到进程组的内存峰值，所以那里一直用固定的 2048 MB。
