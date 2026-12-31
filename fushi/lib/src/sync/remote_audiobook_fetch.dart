@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
-    show RemoteDownloadCancelled, orRemoteDownloadCancelled;
+    show orRemoteDownloadCancelled;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
@@ -23,7 +23,7 @@ import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 ///   会带着整包再调一次。
 /// - [reuseLocal]：false = 用户点了「重新下载」，本机的文件可能就是坏的，整本重取。
 /// - [fresh]：整包让 host 作废导出缓存。
-/// - [cancelSignal]：完成 = 停下并抛 [RemoteDownloadCancelled]（`.part` 留着），[install] 开始
+/// - [cancelSignal]：完成 = 停下并抛 `RemoteDownloadCancelled`（`.part` 留着），[install] 开始
 ///   之后不再认。
 ///
 /// 返回时 [dest] 是装进去的那份包，由调用方读完再删。
