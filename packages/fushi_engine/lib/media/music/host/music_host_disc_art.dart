@@ -3,6 +3,10 @@
 ///
 /// 文件名认得出的当场就给；认不出、要逐张按内容判的（编号扫图）解码慢，放后台判，先把已经知道的给
 /// 对端并说还没完。结论按文件身份记着，每张图只判一次。
+///
+/// 只记「这个文件是不是盘面」，不记「哪张专辑用哪张图」：图会在同一张专辑的几个版本之间借，
+/// 算出来的归属取决于请求方看得见哪些专辑。读票视图和公开视图共用这一个实例，记下来就会把
+/// 上锁那版的图交给没解锁的设备（BUG-7025）。
 library;
 
 import 'dart:async';
@@ -32,17 +36,13 @@ class MusicHostDiscArt {
   final MusicDiscFaceSampler _sampler;
   final MusicDiscFaceVerdicts _verdicts;
 
-  Map<String, MusicHostDiscImage> _images =
-      const <String, MusicHostDiscImage>{};
   Future<void>? _judging;
 
   /// 正在后台判的那一轮（测试等它判完）。
   Future<void>? get judging => _judging;
 
-  /// 上一次 [find] 认出的图。
-  MusicHostDiscImage? imageOf(String albumUid) => _images[albumUid];
-
-  /// 在 [albums]（专辑 uid → 标题与曲目路径）的目录里找盘面图；目录每次现列。
+  /// 在 [albums]（专辑 uid → 标题与曲目路径，只放请求方看得见的）的目录里找盘面图；
+  /// 目录每次现列。
   Future<({Map<String, MusicHostDiscImage> found, bool pending})> find(
     Map<String, ({String title, List<String> trackPaths})> albums,
   ) async {
@@ -81,13 +81,15 @@ class MusicHostDiscArt {
       found: bestMusicDiscArtByAlbum(roots, (String root) => hits[root]),
       albums: albums,
     );
-    _images = <String, MusicHostDiscImage>{
-      for (final MapEntry<String, String> e in found.entries)
-        if (await musicDiscArtFileStamp(e.value)
-            case final MusicDiscArtFileStamp s)
-          e.key: (path: e.value, stamp: '${s.size}-${s.modifiedMs}'),
-    };
-    return (found: _images, pending: undecided.isNotEmpty);
+    return (
+      found: <String, MusicHostDiscImage>{
+        for (final MapEntry<String, String> e in found.entries)
+          if (await musicDiscArtFileStamp(e.value)
+              case final MusicDiscArtFileStamp s)
+            e.key: (path: e.value, stamp: '${s.size}-${s.modifiedMs}'),
+      },
+      pending: undecided.isNotEmpty,
+    );
   }
 
   Future<void> _judge(List<List<MusicDiscFaceFile>> roots) async {
@@ -103,12 +105,12 @@ class MusicHostDiscArt {
       engineLog.log('MusicHostDiscArt.judge', e, st);
     }
   }
+}
 
-  /// [albumUid] 的盘面图字节；[find] 没认出过 / 文件没了为 null。
-  Future<Uint8List?> read(String albumUid) async {
-    final String? path = _images[albumUid]?.path;
-    return path == null ? null : runIsolateWithRoots(() => _fitted(path));
-  }
+/// [image] 的字节，缩到够画的大小；文件没了为 null。
+Future<Uint8List?> readMusicHostDiscImage(MusicHostDiscImage image) {
+  final String path = image.path;
+  return runIsolateWithRoots(() => _fitted(path));
 }
 
 /// 缩到 [kMusicHostDiscArtLongEdge] 以内；带透明的（抠好的 cdart.png）与本来就小的给原图。
