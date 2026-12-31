@@ -12,6 +12,8 @@
 /// check away.
 library;
 
+import 'affected_status.dart' show kAffectedContextPrefix;
+
 /// A kind of machine the scheduler has. A cloud machine is a [linux] one; the
 /// other two are the maintainer's.
 enum CiMachine { linux, windows, macos }
@@ -82,7 +84,10 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     _linux,
     status: 'unit-tests/<i>-of-<n>',
   ),
-  'main.yml/affected-tests': CiPlacement.ours(_linux, note: _checks),
+  'main.yml/affected-tests': CiPlacement.ours(
+    _linux,
+    status: '${kAffectedContextPrefix}<i>-of-<n>',
+  ),
   'main.yml/merge-permission': CiPlacement.hosted(
     CiHosted.permission,
     '读作者与标签',

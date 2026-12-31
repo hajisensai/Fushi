@@ -70,7 +70,8 @@ void main() {
           'main.yml',
           'affected-tests',
         )['strategy']['matrix']['shard'],
-        [0, 1, 2, 3, 4, 5],
+        // plan 给的是还要跑的片；下面「一片都不漏」实跑那一步。
+        r'${{ fromJSON(needs.plan.outputs.affected_shards) }}',
       );
       // Coverage was never uploaded or read by anything and roughly doubled the
       // PR suite (130-175 min vs 73 min without it). Re-adding it needs a

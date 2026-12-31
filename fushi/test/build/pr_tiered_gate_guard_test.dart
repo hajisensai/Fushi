@@ -532,6 +532,11 @@ void main() {
         .firstWhere(
           (String l) => l.contains('tool/pre_push_check.dart'),
           orElse: () => '',
+        )
+        // 参数只在 workflow 顶上写一次，代跑的一方也读那里。
+        .replaceFirst(
+          r'$AFFECTED_FLAGS',
+          '${(workflowYaml('main.yml')['env'] as YamlMap)['AFFECTED_FLAGS']}',
         );
     for (final String flag in <String>[
       '--gate=0',
