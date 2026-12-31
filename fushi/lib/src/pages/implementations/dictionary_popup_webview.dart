@@ -2275,9 +2275,11 @@ JSON.stringify((function(){
     }
   }
 
-  Future<String> caretEnter() async {
+  Future<String> caretEnter({
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
     final Object? raw = await _controller?.evaluateJavascript(
-      source: ReaderCaretScripts.enterInvocation(),
+      source: ReaderCaretScripts.enterInvocation(landing: landing),
     );
     return ReaderCaretScripts.moveStatus(raw);
   }
@@ -2786,9 +2788,11 @@ JSON.stringify((function(){
     }
   }
 
-  Future<void> caretRefresh() async {
+  Future<void> caretRefresh({
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
     await _controller?.evaluateJavascript(
-      source: ReaderCaretScripts.refreshInvocation(),
+      source: ReaderCaretScripts.refreshInvocation(landing: landing),
     );
   }
 

@@ -708,6 +708,32 @@ window.fushiCaret = {
     }
     return null;
   },
+  // Where the opener wants the caret to start in a dictionary popup (see
+  // enter): the card button of the entry in view, ＋ or — same element — ✓ once
+  // the card exists. Null when the opener keeps the default (first text) or no
+  // card button is on screen (mining off, button hidden, empty result), so the
+  // caller falls back to its normal first stop.
+  _landingStop: function() {
+    if (this.landing !== 'mine') return null;
+    var entry = document.querySelector('.entry-current') ||
+      document.querySelector('.entry');
+    if (!entry) return null;
+    var els = this._interactiveEls();
+    var found = null;
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!entry.contains(e)) continue;
+      var plus = e.matches('.mine-button');
+      if (!plus && (found || !e.matches('.mine-scheme-button'))) continue;
+      // Buttons parked in the "⋯" menu keep their size but are not visible.
+      if (window.getComputedStyle(e).visibility !== 'visible') continue;
+      var rect = this._elRect(e);
+      if (!this._inViewport(rect)) continue;
+      found = { node: null, offset: 0, el: e, rect: rect };
+      if (plus) break;
+    }
+    return found;
+  },
 
   // ── Geometric line move ────────────────────────────────────────────
   _lineMove: function(isNext, vertical) {
@@ -900,11 +926,15 @@ window.fushiCaret = {
     return true;
   },
 
-  enter: function() {
+  // landing: where the caret starts when the content is new — 'mine' = the
+  // popup's card button, anything else = the first text (the default). Whoever
+  // opened the popup decides; the caret never guesses from the input device.
+  enter: function(landing) {
+    this.landing = landing;
     this._ensureRing();
     this._markClickables();
-    var pos = null;
-    if (this._memNode && document.contains(this._memNode) && this._memOffset != null &&
+    var pos = this._landingStop();
+    if (!pos && this._memNode && document.contains(this._memNode) && this._memOffset != null &&
         this._isStop(this._memNode, this._memOffset)) {
       var rr = this._charRect(this._memNode, this._memOffset);
       if (this._inViewport(rr)) pos = { node: this._memNode, offset: this._memOffset, rect: rr };
@@ -961,6 +991,11 @@ window.fushiCaret = {
     var detached = this.el ? !document.contains(this.el)
                            : !document.contains(this.node);
     if (detached) {
+      var landing = this._landingStop();
+      if (landing) {
+        this._place(landing);
+        return { status: 'moved', rect: this._rectJson(landing.rect) };
+      }
       var re = this.reanchor('forward');
       return re.ok ? { status: 'moved', rect: re.rect } : { status: 'blocked' };
     }
@@ -1080,7 +1115,11 @@ window.fushiCaret = {
     return { status: 'moved', rect: this._rectJson(rect) };
   },
 
-  refresh: function() {
+  // landing: same as enter; omitted = keep the current one. Only consulted when
+  // the content under the caret was replaced (a link followed in place), never
+  // for a relayout of the content the caret is still in.
+  refresh: function(landing) {
+    if (landing !== undefined) this.landing = landing;
     if (!this.active) return { ok: false };
     this._markClickables();
     if (this.el && document.contains(this.el)) {
@@ -1090,7 +1129,9 @@ window.fushiCaret = {
       var rect = this._charRect(this.node, this.offset);
       if (this._inViewport(rect)) { this._drawRing(rect); return { ok: true, rect: this._rectJson(rect) }; }
     }
-    var pos = this._firstVisibleStop();
+    var anchor = this.el || this.node;
+    var pos = anchor && !document.contains(anchor) ? this._landingStop() : null;
+    if (!pos) pos = this._firstVisibleStop();
     if (!pos) { this._hideRing(); return { ok: false }; }
     this._place(pos);
     return { ok: true, rect: this._rectJson(pos.rect) };

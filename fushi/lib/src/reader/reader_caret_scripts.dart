@@ -3,6 +3,23 @@ import 'dart:ui';
 
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 
+/// Where the caret starts when a dictionary popup opens under it. The opener
+/// says which: the caret itself does not know what device drives it.
+enum PopupCaretLanding {
+  /// The first text of the result (keyboard, gamepad).
+  text('text'),
+
+  /// The entry's card button: ＋, or the ✓ it turns into once the card exists.
+  /// Falls back to [text] when the popup shows no card button. Used by the
+  /// phone touchpad, where every step costs a drag.
+  mineButton('mine');
+
+  const PopupCaretLanding(this.jsName);
+
+  /// The `landing` argument of `window.fushiCaret.enter` / `refresh`.
+  final String jsName;
+}
+
 /// JavaScript "char caret" for the reader: a single focused character inside the
 /// EPUB DOM that the keyboard/gamepad can step character-by-character, with a
 /// fixed-position focus ring drawn over it. The caret lives in JS because the
@@ -18,13 +35,22 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 /// This Dart class only builds the script and the `evaluateJavascript`
 /// invocation strings, and parses the small JSON status payloads returned by
 /// [moveInvocation] / [reanchorInvocation] / [enterInvocation].
+///
+/// Where the caret starts in a dictionary popup is the opener's choice, see
+/// [PopupCaretLanding].
 class ReaderCaretScripts {
   ReaderCaretScripts._();
 
   /// Activate the caret (restore remembered position if still visible, else the
   /// first visible character). Returns `{ok, rect}`.
-  static String enterInvocation() =>
-      'JSON.stringify(window.fushiCaret.enter())';
+  ///
+  /// A dictionary popup's opener may pass another [landing]; it wins over the
+  /// remembered position.
+  static String enterInvocation({PopupCaretLanding? landing}) =>
+      'JSON.stringify(window.fushiCaret.enter(${_landingArgument(landing)}))';
+
+  static String _landingArgument(PopupCaretLanding? landing) =>
+      landing == null ? '' : "'${landing.jsName}'";
 
   /// Deactivate the caret and hide the ring (keeps the remembered position).
   static String exitInvocation() => 'window.fushiCaret.exit()';
@@ -129,8 +155,9 @@ class ReaderCaretScripts {
   static String longPressInvocation() => 'window.fushiCaret.longPress()';
 
   /// Re-measure the ring after a relayout; re-anchors if the node detached.
-  static String refreshInvocation() =>
-      'JSON.stringify(window.fushiCaret.refresh())';
+  /// A popup re-anchors at [landing] when its content was replaced.
+  static String refreshInvocation({PopupCaretLanding? landing}) =>
+      'JSON.stringify(window.fushiCaret.refresh(${_landingArgument(landing)}))';
 
   /// Configure the ring colour and the chrome insets used for the
   /// "is on the current page" viewport test. [scopeSelector] (a CSS selector)
