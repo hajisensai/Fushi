@@ -18,7 +18,7 @@ void main() {
           '../ci/integration-test.sh',
         ).readAsStringSync();
         final RegExpMatch? drive = RegExp(
-          r'^\s*if "\$FLUTTER" drive ([\s\S]*?)&& grep',
+          r'^\s*if heavy_run "\$FLUTTER" drive ([\s\S]*?)&& grep',
           multiLine: true,
         ).firstMatch(script);
         expect(drive, isNotNull);
