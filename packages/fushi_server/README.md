@@ -516,6 +516,8 @@ fushi_server ctl ai                      # 看记住的决定；route-clear 忘�
 
 选 `agent` 时，补字幕、字幕校对和漫画识别照常出不经 AI 的结果，待判断的项放进 `aiPending`；助手会话与 AI 代发本身就是
 AI，直接拒绝（退出码 1，`ai_route_agent`）。WebUI、已配对设备、定时任务和下载 / 刮削后的后续不受影响；没配 `ai:` 段也不会问。
+`--ai-route-scope all` 这一次也管以前单独定过的功能，单独的决定本身不改。app 里长期记住 `api` 要在窗口里点一次确认，
+服务端没有窗口，照命令给的记。
 `ctl --interconnect` 直连时对端记不住选择，每次都要带 `--ai-route api`。
 
 **`downloads add` 的 .torrent 与文件选择**：`--torrent` 是 http(s) 地址时 CLI 自己下载（走

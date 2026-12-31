@@ -26,6 +26,7 @@ class _Host implements OpAiRouteHost {
 
   @override
   Future<void> remember(AiRouteChoice choice) async {
+    if (refuse case final CtlFailure failure) throw failure;
     choices.add(choice);
     switch (choice.scope) {
       case AiRouteScope.once:
@@ -40,11 +41,11 @@ class _Host implements OpAiRouteHost {
   }
 
   @override
-  bool decidedFor(String feature) => features.containsKey(feature);
-  @override
   void settleFailed(Object error, StackTrace stack) => settleErrors.add(error);
 
   final List<Object> settleErrors = <Object>[];
+
+  CtlFailure? refuse;
 }
 
 void main() {
@@ -195,8 +196,9 @@ void main() {
       (AiRoute.api, AiRoute.agent),
     ]) {
       for (final AiRouteScope scope in AiRouteScope.values) {
+        final bool all = scope == AiRouteScope.all;
         test('f 定过 ${stored.name}，这次答 ${answer.name}（${scope.name}）：'
-            '只填没决定的 g', () async {
+            '${all ? '这次两项都按刚说的，存下的 f 不动' : '只填没决定的 g'}', () async {
           host.features['f'] = stored;
           final CtlRoute r = route(both);
           try {
@@ -218,12 +220,42 @@ void main() {
               'aiRouteScope': scope.name,
             },
           );
-          expect(seen.last, <String, AiRoute>{'f': stored, 'g': answer});
+          expect(seen.last, <String, AiRoute>{
+            'f': all ? answer : stored,
+            'g': answer,
+          });
           expect(host.features['f'], stored);
-          expect(host.choices.single.features, <String>['g']);
+          expect(host.choices.single.features, <String>[if (all) 'f', 'g']);
+          // 下一次不带选择：以前单独定的照旧。
+          if (scope != AiRouteScope.once) {
+            await call(r);
+            expect(seen.last, <String, AiRoute>{'f': stored, 'g': answer});
+          }
         });
       }
     }
+
+    test('全都单独定过用 API，这次说全部自己做：一项都不发请求', () async {
+      host.features.addAll(<String, AiRoute>{
+        'f': AiRoute.api,
+        'g': AiRoute.api,
+      });
+      await call(
+        route(both),
+        body: const <String, Object?>{
+          'aiRoute': 'agent',
+          'aiRouteScope': 'all',
+        },
+      );
+      expect(seen.last, <String, AiRoute>{
+        'f': AiRoute.agent,
+        'g': AiRoute.agent,
+      });
+      expect(host.features, <String, AiRoute>{
+        'f': AiRoute.api,
+        'g': AiRoute.api,
+      });
+    });
 
     test('全都决定过，显式给出的才整次覆盖，且只管这一次', () async {
       host.features.addAll(<String, AiRoute>{
@@ -250,6 +282,32 @@ void main() {
         fails(kAiRouteAgentCode),
       );
       expect(runs, 0);
+    });
+  });
+
+  test('记不下选择（用户没在 app 里同意）：操作不执行', () async {
+    host.refuse = const CtlFailure(422, kAiRouteNotConfirmedCode);
+    await expectLater(
+      call(
+        route(primary),
+        body: const <String, Object?>{'aiRoute': 'api', 'aiRouteScope': 'all'},
+      ),
+      fails(kAiRouteNotConfirmedCode),
+    );
+    expect(runs, 0);
+  });
+
+  test('撤销不受 AI 选择约束，但认得出是谁要撤的；后台任务算 app 自己', () {
+    expect(AiCallContext.caller, CtlCallOrigin.app);
+    AiCallContext(origin: CtlCallOrigin.mcp).run(() {
+      expect(AiCallContext.caller, CtlCallOrigin.mcp);
+      AiCallContext.reverting(() {
+        expect(AiCallContext.current, isNull);
+        expect(AiCallContext.caller, CtlCallOrigin.mcp);
+      });
+      AiCallContext.detached(
+        () => expect(AiCallContext.caller, CtlCallOrigin.app),
+      );
     });
   });
 

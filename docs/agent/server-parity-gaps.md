@@ -596,6 +596,12 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   subtitle transcripts, recognized manga text, online subtitle choice or library organizing, so
   those questions come with an empty `writeBack` and the reason. `video.subtitle.fill` (library-wide
   fill, where the AI ranks online candidates) and `tts.studio.cast.lines.set` are app-only.
+- **Confirming "always use the API"** (`docs/specs/2026-12-30-ai-agent-route-choice-design.md`): the app asks
+  the user in its own window before an external AI can store `api` for later calls. The server has no
+  window to ask in, so `ctl ai route-set api`, `ai route-set api` and `--ai-route api --ai-route-scope
+  feature|all` store it as given (`confirmApi: null` in `server_ai_route.dart`), recorded as not
+  confirmed. Whoever holds `admin_token` or a shell on the server can therefore turn it on. Closing the
+  gap needs a pending request that a signed-in WebUI session approves.
 - **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
   status, unvoiced lines, render / cancel / retry; declarations in
   `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in

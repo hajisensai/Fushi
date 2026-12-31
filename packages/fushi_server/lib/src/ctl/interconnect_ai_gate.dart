@@ -27,6 +27,7 @@ class InterconnectAiGate implements CtlTransport {
   static final AiAgentRouteHost _host = AiAgentRouteHost(
     read: () => const AiAgentRoutes(),
     write: (AiAgentRoutes _) async {},
+    confirmApi: null,
     // 用哪家由对端决定，这边不知道。
     providerOf: (AiFeature _) => null,
     isAiEnabled: () => true,
