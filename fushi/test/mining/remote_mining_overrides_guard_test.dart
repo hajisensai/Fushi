@@ -31,14 +31,16 @@ void main() {
       greaterThanOrEqualTo(3),
       reason: 'YouTube / bilibili / 兜底',
     );
-    for (final String field in <String>[
-      'omitAudio: media.omitAudio',
-      'omitCover: media.omitCover',
-      'coverMosaic: media.coverMosaic',
+    // 转码前判「哪份媒体不必编码」的那一次也要收到这两项选择（BUG-6981）。
+    final int omissions = 'resolveOmittedMiningMedia('.allMatches(body).length;
+    for (final (String field, int expected) in <(String, int)>[
+      ('omitAudio: media.omitAudio', requests + omissions),
+      ('omitCover: media.omitCover', requests + omissions),
+      ('coverMosaic: media.coverMosaic', requests),
     ]) {
       expect(
         field.allMatches(body).length,
-        requests,
+        expected,
         reason: '每一处落卡请求都要带 `$field`（漏一处 = 那条分支不认覆盖项）。',
       );
     }
