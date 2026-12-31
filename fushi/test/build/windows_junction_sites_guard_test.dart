@@ -58,6 +58,9 @@ const Map<String, String> _windows = <String, String>{
 
 /// 只在 macOS / Linux 上跑的位置：那里没有 RedirectionGuard。
 const Map<String, String> _posixOnly = <String, String>{
+  'fushi/tool/test_flow/suite_reads.c':
+      '不建链接：LD_PRELOAD 记录器接管 `symlink` / `symlinkat`，把测试自己建的路径记下来，'
+      '再原样转给 libc；只在 Linux 上编译',
   '.github/scripts/fetch_onnxruntime_nuget.py':
       'Linux 运行器上给 libonnxruntime.so 建 soname 符号链接（`os.symlink`，'
       '只在 Linux 包的分支里）',

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:path/path.dart' as p;
 
+import '../flutter_test_config.dart' as app_defaults;
 import '../helpers/workflow_yaml.dart';
 
 /// BUG-1481 守卫：**发布通道必须按产品族分开**。
@@ -24,7 +25,9 @@ import '../helpers/workflow_yaml.dart';
 /// Hibiki 客户端把那些 URL 编译进了包里，改不动。所以让路的必须是本体。
 ///
 /// 这些用例是「不许退回共用」的硬门：任何一侧改回历史名都会红。
-void main() {
+Future<void> main() => app_defaults.testExecutable(_tests);
+
+void _tests() {
   late Directory repoRoot;
 
   setUpAll(() {

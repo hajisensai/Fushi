@@ -409,9 +409,14 @@ class DistRunVerdict {
     this.recovered = const <RecoveredSuites>[],
     this.filtered = false,
     this.noWorker = const <DistNoWorker>[],
+    this.remembered = const <String, int>{},
   });
 
   final List<DistBatchResult> results;
+
+  /// The [requested] suites not run because an earlier green of theirs holds
+  /// for this tree (suite_results.dart), and the tests that green was of.
+  final Map<String, int> remembered;
   final List<RecoveredSuites> recovered;
 
   /// Placements no worker of the config can run (dist_plan.dart
@@ -443,7 +448,9 @@ class DistRunVerdict {
   late final List<String> notRun = _notRun();
 
   List<String> _notRun() {
-    final Map<String, int> ran = <String, int>{};
+    final Map<String, int> ran = <String, int>{
+      for (final String f in remembered.keys) f: 1,
+    };
     for (final DistBatchResult r in results) {
       for (final String f in r.files) {
         ran[f] = (ran[f] ?? 0) + 1;
@@ -466,7 +473,8 @@ class DistRunVerdict {
     return missing;
   }
 
-  /// [requested] placements that came back in a batch result.
+  /// [requested] placements that came back in a batch result, or are
+  /// [remembered].
   int get suitesRan => requested.length - notRun.length;
 
   List<DistBatchResult> get failedBatches => <DistBatchResult>[
@@ -474,8 +482,22 @@ class DistRunVerdict {
       if (r.failure != null) r,
   ];
 
+  int get testsRemembered =>
+      remembered.values.fold<int>(0, (int n, int tests) => n + tests);
+
+  /// How many of the run come from [remembered], for the end of its verdict
+  /// line; empty when none do.
+  String get rememberedNote => remembered.isEmpty
+      ? ''
+      : '; ${remembered.length} suite(s) from cache ($testsRemembered tests), '
+            '${suitesRan - remembered.length} suite(s) run '
+            '(${testsCompleted - testsRemembered} tests)';
+
   int get testsCompleted => results.fold<int>(
-    recovered.fold<int>(0, (int n, RecoveredSuites part) => n + part.tests),
+    recovered.fold<int>(
+      testsRemembered,
+      (int n, RecoveredSuites part) => n + part.tests,
+    ),
     (int sum, DistBatchResult r) => sum + r.summary.testsCompleted,
   );
 
@@ -546,6 +568,13 @@ String renderDistSummary({
       '- suites ran: ${verdict.suitesRan} of ${verdict.requested.length}',
     )
     ..writeln('- tests completed: ${verdict.testsCompleted}')
+    ..write(
+      verdict.remembered.isEmpty
+          ? ''
+          : '- of these from cache, not run again: '
+                '${verdict.remembered.length} suites, '
+                '${verdict.testsRemembered} tests\n',
+    )
     ..writeln(
       '- verdict: ${verdict.failure == null ? 'PASSED' : 'FAILED - '
                 '${verdict.failure}'}',

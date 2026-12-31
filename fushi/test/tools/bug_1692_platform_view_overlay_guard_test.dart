@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
+import '../flutter_test_config.dart' as app_defaults;
+
 /// BUG-1692 守卫：Apple 平台上「平台视图之上不得压着大块 Flutter 绘制」。
 ///
 /// 根因（macOS engine，`FlutterMutatorView.mm` / `FlutterCompositor.mm`）：
@@ -29,7 +31,9 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 /// 1. 排在平台视图之后的 chrome **各自包 RepaintBoundary**，让忽略区收缩到自身；
 /// 2. 描边这类「天然横跨全域」的 foreground 绘制，改到子节点**之前**绘制
 ///    （[FushiPopupSurface.borderOnForeground] = false）。
-void main() {
+Future<void> main() => app_defaults.testExecutable(_tests);
+
+void _tests() {
   group('BUG-1692 FushiPopupSurface.borderOnForeground', () {
     testWidgets('默认 true —— 与 Material 默认一致，纯 Flutter 子树观感不变', (
       WidgetTester tester,

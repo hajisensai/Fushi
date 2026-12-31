@@ -25,7 +25,7 @@ import '../sched/sched_work.dart';
 import 'dist_plan.dart';
 import 'heavy_budget.dart' show kDartTestBareFlags;
 import 'heavy_commands.dart' show heavyScriptOperand;
-import 'heavy_result_cache.dart' show heavyResultKeyEnvironment;
+import 'heavy_result_cache.dart' show heavyProjectEnvironment;
 
 /// What an offloadable command is ([HeavyOffload.kind], history `kind`).
 enum HeavyOffloadKind { test, analyze, build, native }
@@ -144,9 +144,7 @@ List<String> heavyEnvReadHere(
   Map<String, String> env,
   bool Function(String name) reads,
 ) => <String>[
-  for (final MapEntry<String, String> e in heavyResultKeyEnvironment(
-    env,
-  ).entries)
+  for (final MapEntry<String, String> e in heavyProjectEnvironment(env).entries)
     if (e.value.trim().isNotEmpty && reads(e.key)) e.key,
 ];
 

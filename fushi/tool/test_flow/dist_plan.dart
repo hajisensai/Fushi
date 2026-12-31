@@ -254,6 +254,22 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     // A Mac's stand-in for the compiler it lacks.
     faults: <String>[r'Unable to locate a Java Runtime'],
   ),
+  // The suite of the recorder of reads (suite_reads.sh) builds programs of its
+  // own and lists what a library exports.
+  DistHostExecutable(
+    capability: 'cc',
+    programs: <String>{'cc'},
+    directOnly: true,
+    viaScripts: false,
+    since: 94,
+  ),
+  DistHostExecutable(
+    capability: 'nm',
+    programs: <String>{'nm'},
+    directOnly: true,
+    viaScripts: false,
+    since: 94,
+  ),
   DistHostExecutable(
     capability: 'dbus-daemon',
     programs: <String>{'dbus-daemon'},
