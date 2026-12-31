@@ -1,8 +1,6 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫（TODO-388 / TODO-604 / M3E 46% 暗圆底）：屏幕左 / 右浮动 rail 按钮吃
 /// 「界面大小」+「固定亮前景」，并按设计系统走 [_VideoChromeSkin.sideRailButton]。
@@ -13,35 +11,15 @@ import 'video_fushi_page_source_corpus.dart';
 /// - Cupertino（Apple）保留 [VideoGlassSurface] 透明液态玻璃圆钮 + [_videoControlIconSize]
 ///   + 固定白字形。
 void main() {
-  late String src;
-  late String skinSrc;
+  late DartSource ast;
   setUpAll(() {
-    src = readVideoFushiSource();
-    skinSrc = File(
-      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    ast = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
   });
 
-  String railForBody() {
-    final int start = src.indexOf('Widget _buildVideoSideRailFor(');
-    expect(start, greaterThan(0), reason: '应有 _buildVideoSideRailFor');
-    final int end = src.indexOf('Widget _videoWithSubtitlePanel(', start);
-    expect(end, greaterThan(start));
-    return src.substring(start, end);
-  }
-
-  String skinSection(String classHeader, String methodHeader) {
-    final int cls = skinSrc.indexOf(classHeader);
-    expect(cls, greaterThan(0), reason: '应有 $classHeader');
-    final int start = skinSrc.indexOf(methodHeader, cls);
-    expect(start, greaterThan(cls), reason: '$classHeader 应实现 $methodHeader');
-    final int nextOverride = skinSrc.indexOf('@override', start);
-    final int end = nextOverride > start ? nextOverride : skinSrc.length;
-    return skinSrc.substring(start, end);
-  }
-
   test('_buildVideoSideRailFor 经 _chromeSkin.sideRailButton 分派两套设计系统', () {
-    final String body = railForBody();
+    final String body = ast.declarationCode('_buildVideoSideRailFor');
     expect(
       body.contains('_chromeSkin.sideRailButton('),
       isTrue,
@@ -60,9 +38,9 @@ void main() {
   });
 
   test('M3E sideRailButton 走 _m3eButtonExtent + 46% 暗圆底 + 固定白前景（无彩色选中态）', () {
-    final String m3e = skinSection(
-      'final class _VideoM3eChromeSkin',
-      'Widget sideRailButton(',
+    final String m3e = ast.declarationCode(
+      'sideRailButton',
+      owner: '_VideoM3eChromeSkin',
     );
     expect(
       m3e.contains('s._m3eButtonExtent'),
@@ -86,9 +64,9 @@ void main() {
   test(
     'Cupertino sideRailButton 保持 VideoGlassSurface + _videoControlIconSize + 白前景',
     () {
-      final String apple = skinSection(
-        'final class _VideoAppleChromeSkin',
-        'Widget sideRailButton(',
+      final String apple = ast.declarationCode(
+        'sideRailButton',
+        owner: '_VideoAppleChromeSkin',
       );
       expect(
         apple.contains('VideoGlassSurface('),
