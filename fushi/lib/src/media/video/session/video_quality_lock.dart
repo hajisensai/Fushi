@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeVideoVariant;
 
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart'
-    show kInterruptedStreamReconnectMinProgressMs;
+    show playedPastInterruption;
 
 /// 一档画质能跨流辨认的描述。每次用户选档都是一个新对象：异步路径用 `identical` 判断
 /// 「等待期间用户有没有改主意」，所以不实现值相等。
@@ -148,7 +148,8 @@ final class VideoQualityLock {
     if (mine == theirs) return 0;
     if (mine == null || theirs == null) return double.infinity;
     final int larger = mine > theirs ? mine : theirs;
-    return larger <= 0 ? 0 : (mine - theirs).abs() / larger;
+    final int smaller = mine > theirs ? theirs : mine;
+    return larger <= 0 ? 0 : 1 - smaller / larger;
   }
 
   bool _sameCodecFamily(VideoQualityLock other) {
@@ -205,8 +206,8 @@ final class VideoQualityRung {
 /// 只记确实打开过地址的那一档（[load] 出来的 [LoadedVideoQuality]，本集里存在
 /// `VideoEpisodeState.loadedQuality`），自动档不记。把两类
 /// 失败分开：
-/// - **放着放着断了**：这一档没坏，续播仍用它；没往前播出
-///   [kInterruptedStreamReconnectMinProgressMs] 就在同一处又断，才算续不上。
+/// - **放着放着断了**：这一档没坏，续播仍用它；没越过断的地方
+///   （[playedPastInterruption]）就在同一处又断，才算续不上。
 /// - **根本打不开**：本集从未打开过它，一次就算；打开过的（多半是网络此刻不通）连着两次
 ///   打不开才算。
 ///
@@ -255,8 +256,7 @@ final class LoadedVideoQuality {
       ..openFailures = 0;
     final int? interruptedAt = _record.interruptedAtMs;
     if (interruptedAt != null &&
-        positionMs >=
-            interruptedAt + kInterruptedStreamReconnectMinProgressMs) {
+        playedPastInterruption(fromMs: interruptedAt, toMs: positionMs)) {
       _record.interruptedAtMs = null; // 越过上次断的地方了。
     }
   }
@@ -272,8 +272,9 @@ final class LoadedVideoQuality {
       ..openFailures = 0
       ..interruptedAtMs = positionMs;
     if (interruptedAt != null &&
-        (positionMs - interruptedAt).abs() <
-            kInterruptedStreamReconnectMinProgressMs) {
+        !playedPastInterruption(fromMs: interruptedAt, toMs: positionMs) &&
+        // 往回拖到老远之前再断的，是另一处。
+        !playedPastInterruption(fromMs: positionMs, toMs: interruptedAt)) {
       _record.stuck = true;
     }
   }
