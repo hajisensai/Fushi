@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5981 条。点号进各自文件。
+> 共 5982 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7015](bugs/BUG-7015-anti-leech-state-shared-across-torrents.md) | ✅ | ✅ | 同时下两个种子的正常用户被反吸血误封 |
 | [BUG-7014](bugs/BUG-7014-sched-called-machine-never-came-unexplained.md) | ✅ | ✅ | 叫云机被受理了却一台都没来，日志里查不到原因 |
 | [BUG-7013](bugs/BUG-7013-sched-snapshot-uplink-crowded.md) | ✅ | ✅ | 十几台云机同时等同一条上行，代码谁也传不完 |
 | [BUG-7012](bugs/BUG-7012-sched-never-ran-counted-as-failed.md) | ✅ | ✅ | 测试一次都没在云端开跑，却被记成「每台云机都失败过」 |

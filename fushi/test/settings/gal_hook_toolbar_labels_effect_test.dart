@@ -199,6 +199,7 @@ void main() {
       List<Object?>? originalTooltips;
       for (final bool enabled in <bool>[false, true]) {
         await prefs.setGalHookToolbarLabels(enabled);
+        await prefs.setGalHookTextIdleMode(enabled ? 2 : 1);
         final TexthookerService textService = TexthookerService.test();
         final GalHookSessionController session = GalHookSessionController(
           textService: textService,
@@ -240,6 +241,7 @@ void main() {
           final Map<Object?, Object?> payload =
               show.arguments as Map<Object?, Object?>;
           expect(payload['toolbarLabels'], enabled);
+          expect(payload['captionIdleMode'], enabled ? 2 : 1);
           final List<Object?> labels = (payload['slotLabels'] as List)
               .cast<Object?>();
           final List<Object?> tooltips = (payload['slotTooltips'] as List)
