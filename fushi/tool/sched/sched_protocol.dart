@@ -762,7 +762,11 @@ const int kSchedProtocol = 1;
 ///
 /// 110: a Linux machine may take app tests (`itest`), each start of the app with
 /// a display and a session bus of its own. Message fields unchanged.
-const int kSchedGeneration = 110;
+///
+/// 111: a cloud machine's result counts for a release only where the owner says
+/// that its mailbox is the machines' alone (`boxIsMachinesOnly`), and no
+/// session has a branch there. Message fields unchanged.
+const int kSchedGeneration = 111;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

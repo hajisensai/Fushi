@@ -12,9 +12,14 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_auto_gate.dart';
+import '../../tool/sched/sched_cloud_box.dart'
+    show CloudLeg, cloudAskBranch, cloudBoxBranches, cloudBranch, cloudHasDesk;
 import '../../tool/sched/sched_remote_cloud.dart'
-    show schedCloudAssistNodeNames, schedCloudSigned;
-import '../../tool/test_flow/cloud_credit.dart';
+    show
+        SchedCloudSigned,
+        schedCloudAssistNodeNames,
+        schedCloudSigned,
+        schedCloudSignedNow;
 import '../../tool/test_flow/release_assist.dart';
 import '../../tool/test_flow/unit_status.dart';
 import '../helpers/sdk_dart_executable.dart';
@@ -147,16 +152,20 @@ void main() {
         write('cloud.local.json', <String, Object?>{
           'machines': 2,
           'box': 'https://github.com/me/ci-box.git',
+          'boxIsMachinesOnly': true,
           'fireUrl':
               'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
           'tokenFile': '${tmp.path}/token',
           ...more,
         });
-    void codex() => write('codex.local.json', <String, Object?>{
-      'machines': 1,
-      'box': 'https://github.com/me/codex.git',
-      'env': 'WORKSPACE~asenvcfg_EXAMPLE',
-    });
+    void codex([Map<String, Object?> more = const <String, Object?>{}]) =>
+        write('codex.local.json', <String, Object?>{
+          'machines': 1,
+          'box': 'https://github.com/me/codex.git',
+          'env': 'WORKSPACE~asenvcfg_EXAMPLE',
+          'boxIsMachinesOnly': true,
+          ...more,
+        });
     const Set<String> cloud = <String>{'cloud-1', 'cloud-2'};
 
     setUp(() {
@@ -169,7 +178,7 @@ void main() {
       ]);
     });
 
-    test('信箱与会话的分开：云机收；没配会话信箱也收', () {
+    test('写明了信箱只有云机写、又没与会话合用：云机收', () {
       claude(<String, Object?>{});
       expect(releaseNodes(workers), cloud);
       expect(schedCloudSigned(workers).refused, isNull);
@@ -177,6 +186,52 @@ void main() {
         'sessionBox': 'https://github.com/me/sessions.git',
       });
       expect(releaseNodes(workers), cloud);
+    });
+
+    test('没写明就不收，不管有没有填 sessionBox；两家一样，原因点名缺哪一项', () {
+      for (final Object? said in <Object?>[null, false]) {
+        for (final String? sessions in <String?>[
+          null,
+          'https://github.com/me/sessions.git',
+        ]) {
+          claude(<String, Object?>{
+            'boxIsMachinesOnly': ?said,
+            'sessionBox': ?sessions,
+          });
+          // `?` 只是不覆盖默认值：真要去掉这一项得重写整份。
+          if (said == null) {
+            final File f = File('${tmp.path}/cloud.local.json');
+            f.writeAsStringSync(
+              f.readAsStringSync().replaceFirst(
+                '"boxIsMachinesOnly":true,',
+                '',
+              ),
+            );
+          }
+          expect(releaseNodes(workers), isEmpty, reason: '$said $sessions');
+          expect(
+            schedCloudSigned(workers).refused,
+            allOf(
+              contains('cloud-1, cloud-2'),
+              contains('"boxIsMachinesOnly": true'),
+              contains('cloud.local.json'),
+            ),
+          );
+          expect(schedCloudAssistNodeNames(workers), cloud);
+        }
+      }
+      claude(<String, Object?>{});
+      codex(<String, Object?>{'boxIsMachinesOnly': false});
+      expect(releaseNodes(workers), cloud);
+      expect(
+        schedCloudSigned(workers).refused,
+        allOf(
+          contains('codex-1'),
+          contains('"boxIsMachinesOnly": true'),
+          contains('codex.local.json'),
+          isNot(contains('cloud-1')),
+        ),
+      );
     });
 
     test('同一个信箱，换什么写法都不收；PR 快门照旧认', () {
@@ -212,7 +267,7 @@ void main() {
       for (final String broken in <String>['{', '[]', '{"machines": 0}']) {
         write('cloud.local.json', broken);
         expect(releaseNodes(workers), isEmpty, reason: broken);
-        expect(schedCloudSigned(workers).refused, contains('cannot be read'));
+        expect(schedCloudSigned(workers).refused, contains('cannot be used'));
       }
       claude(<String, Object?>{'sessionBox': ''});
       expect(releaseNodes(workers), isEmpty);
@@ -267,6 +322,100 @@ void main() {
       expect(g.statusLines().join(), isNot(contains(said)));
     });
 
+    group('写明了还要看信箱里有没有会话的分支', () {
+      const String desk = 'd20261231x0a1b2c3d';
+      late String box;
+
+      void git(List<String> args) {
+        final ProcessResult r = Process.runSync('git', <String>[
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.invalid',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ], workingDirectory: box);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+      }
+
+      void branch(String name) => git(<String>['branch', '-f', name, 'main']);
+
+      setUp(() {
+        box = (Directory('${tmp.path}/box')..createSync()).path;
+        git(<String>['init', '-q', '-b', 'main']);
+        git(<String>['commit', '-q', '--allow-empty', '-m', 'x']);
+        branch(cloudBranch(1, CloudLeg.inbox));
+        branch(cloudBranch(1, CloudLeg.outbox));
+      });
+
+      test('云机和开发机自己的分支不算，会话的任何一条都算', () async {
+        claude(<String, Object?>{'box': box});
+        expect((await schedCloudSignedNow(workers)).nodes, cloud);
+        expect((await schedCloudSignedNow(workers)).refused, isNull);
+        for (final String b in <String>[
+          cloudBranch(1, CloudLeg.inbox, desk: desk),
+          cloudAskBranch(desk),
+          'claude/$desk',
+        ]) {
+          branch(b);
+          final SchedCloudSigned now = await releaseNodesNow(workers);
+          expect(now.nodes, isEmpty, reason: b);
+          expect(
+            now.refused,
+            allOf(contains('cloud-1, cloud-2'), contains('session')),
+          );
+          git(<String>['branch', '-D', b]);
+          expect((await releaseNodesNow(workers)).nodes, cloud);
+        }
+        expect(cloudHasDesk(<String>['x$desk', 'claude/d1x2-in']), isFalse);
+      });
+
+      test('查不了信箱：不收，别家的池照旧', () async {
+        claude(<String, Object?>{'box': '${tmp.path}/none'});
+        codex();
+        final SchedCloudSigned now = await schedCloudSignedNow(
+          workers,
+          branches: (String b) async => b.contains('codex')
+              ? <String>['main']
+              : await cloudBoxBranches(b),
+        );
+        expect(now.nodes, <String>{'codex-1'});
+        expect(now.refused, contains('could not be looked at'));
+      });
+
+      test('没写明的不去查', () async {
+        claude(<String, Object?>{'box': box, 'boxIsMachinesOnly': false});
+        final SchedCloudSigned now = await schedCloudSignedNow(
+          workers,
+          branches: (String b) async => fail('looked at $b'),
+        );
+        expect(now.nodes, isEmpty);
+        expect(now.refused, schedCloudSigned(workers).refused);
+      });
+
+      test('--assist-release 开头就查，写明原因，没有别的机器就退出 0', () async {
+        claude(<String, Object?>{'box': box});
+        branch(cloudAskBranch(desk));
+        final Directory cwd = Directory('${tmp.path}/nowhere')..createSync();
+        final ProcessResult r = await Process.run(
+          sdkDartExecutable(),
+          <String>[
+            File('tool/local_gate.dart').absolute.path,
+            '--assist-release',
+          ],
+          workingDirectory: cwd.path,
+          environment: <String, String>{
+            'FUSHI_DIST_CONFIG': workers,
+            'GIT_CEILING_DIRECTORIES': tmp.path,
+          },
+        );
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        expect('${r.stdout}', contains('has branches of a session in it'));
+        expect('${r.stdout}', contains('no machine'));
+      });
+    });
+
     test('一台能信的都没有：不取代码、不问 GitHub、不建工作区，直接退出 0', () async {
       claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
       // 不是 git 仓库：再往下走一步都会出错。
@@ -291,7 +440,7 @@ void main() {
         await autoGateReleaseWaiting(
           AutoGateConfig(checkout: cwd.path, workersConfig: workers),
         ),
-        isNull,
+        (sha: null, cloud: null),
       );
     });
   });
@@ -373,21 +522,25 @@ void main() {
       expect(await on(), isTrue);
     });
 
-    test('日志核对过的绿片签得出、验得过；别的提交、少一个 suite 的不签', () {
+    test('日志核对过的绿片签得出、验得过；别的提交、少一个 suite 的不签', () async {
       final Directory out = Directory('${tmp.path}/dist')..createSync();
       const List<List<String>> shards = <List<String>>[
         <String>['test/a_test.dart'],
         <String>['test/b_test.dart', 'test/c_test.dart'],
       ];
-      void write(List<String> suites, {String? commit}) {
+      void write(
+        List<String> suites, {
+        String? commit,
+        String node = 'cloud-1',
+      }) {
         File('${out.path}/run.log').writeAsStringSync(
           'snapshot ${(commit ?? _sha).substring(0, 12)} (= HEAD); held at '
           'HEAD: \n',
         );
         File('${out.path}/batches.jsonl').writeAsStringSync(
-          '${jsonEncode(<String, Object?>{'batch': 1, 'node': 'cloud-1', 'purpose': 'first', 'paths': suites, 'exitCode': 0, 'outcome': 'ok'})}\n',
+          '${jsonEncode(<String, Object?>{'batch': 1, 'node': node, 'purpose': 'first', 'paths': suites, 'exitCode': 0, 'outcome': 'ok'})}\n',
         );
-        File('${out.path}/batch-1.cloud-1.jsonl').writeAsStringSync(
+        File('${out.path}/batch-1.$node.jsonl').writeAsStringSync(
           <Object?>[
             <String, Object?>{'type': 'start'},
             for (final (int i, String s) in suites.indexed) ...<Object?>[
@@ -421,20 +574,22 @@ void main() {
         'suites': <String, int>{'test/a_test.dart': 1},
       });
       final File pub = File('${tmp.path}/key.pub')..writeAsStringSync(public);
-      ProcessResult sign() {
-        final ({Set<String> passed, int ran, List<String> why}) proof =
-            provenGreen(
-              out,
-              nodes: const <String>{'cloud-1'},
-              skippedByHosted: const <String, Set<String>>{},
-            );
-        expect(proof.why, isEmpty);
-        final File evidence = file('e.json', <String, Object?>{
-          'commit': ranCommit(out, _sha) ? _sha : 'another tree',
-          'exitCode': 0,
-          'ran': proof.ran,
-          'passed': proof.passed.toList(),
-        });
+      Future<(Map<String, Object?>?, String)> told(SchedCloudSigned now) =>
+          releaseEvidence(
+            out,
+            sha: _sha,
+            exitCode: 0,
+            nodes: const <String>{'cloud-1', 'self-linux'},
+            now: () async => now,
+            skippedByHosted: const <String, Set<String>>{},
+          );
+      Future<ProcessResult> sign() async {
+        final (Map<String, Object?>? evidence, String why) = await told((
+          nodes: const <String>{'cloud-1'},
+          refused: null,
+        ));
+        expect(why, isEmpty);
+        final File evidenceFile = file('e.json', evidence);
         return Process.runSync('node', <String>[
           _signer,
           'sign',
@@ -444,13 +599,13 @@ void main() {
           '--table=42',
           '--partition=${partition.path}',
           '--timings=${timings.path}',
-          '--evidence=${evidence.path}',
+          '--evidence=${evidenceFile.path}',
           '--public-key=${pub.path}',
         ], environment: env);
       }
 
       write(shards[1]);
-      final ProcessResult signed = sign();
+      final ProcessResult signed = await sign();
       expect(signed.exitCode, 0, reason: '${signed.stderr}');
       final Map<String, dynamic> status =
           jsonDecode('${signed.stdout}') as Map<String, dynamic>;
@@ -487,11 +642,23 @@ void main() {
       );
 
       write(shards[1], commit: 'cd' * 20);
-      expect(sign().exitCode, isNot(0));
+      expect((await sign()).exitCode, isNot(0));
       write(<String>['test/b_test.dart']);
-      expect(sign().exitCode, isNot(0));
+      expect((await sign()).exitCode, isNot(0));
       write(<String>[...shards[1], ...shards[0]]);
-      expect(sign().exitCode, isNot(0));
+      expect((await sign()).exitCode, isNot(0));
+
+      // 跑的时候会话进了信箱：云机跑的不签，主人自己的机器跑的照签。
+      const SchedCloudSigned came = (
+        nodes: <String>{'self-linux'},
+        refused: 'a session came',
+      );
+      write(shards[1]);
+      final (Map<String, Object?>? none, String why) = await told(came);
+      expect(none, isNull);
+      expect(why, contains('a session came'));
+      write(shards[1], node: 'self-linux');
+      expect((await told(came)).$1, containsPair('commit', _sha));
     });
   });
 

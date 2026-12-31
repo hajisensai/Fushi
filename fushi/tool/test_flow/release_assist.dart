@@ -12,8 +12,10 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import '../sched/sched_remote_cloud.dart' show schedCloudSigned;
+import '../sched/sched_remote_cloud.dart'
+    show SchedCloudSigned, schedCloudSigned, schedCloudSignedNow;
 import '../sched/sched_worker_config.dart';
+import 'cloud_credit.dart' show provenGreen;
 import 'dist_plan.dart' show DistPlatform;
 import 'gh.dart';
 import 'unit_status.dart' show CommitStatus;
@@ -32,28 +34,72 @@ typedef ReleaseRun = ({int id, String sha});
 
 /// The machines whose green a release may rest on, by the workers config
 /// [config]: the owner's own Linux ones, reached by ssh from here, and the
-/// cloud ones whose logs no session can write
-/// (sched_remote_cloud.dart schedCloudSigned). None when the config
-/// cannot be read.
-Set<String> releaseNodes(String? config) {
-  if (config == null) return const <String>{};
+/// cloud ones whose mailbox is only theirs (sched_remote_cloud.dart
+/// schedCloudSigned). None when the config cannot be read.
+Set<String> releaseNodes(String? config) =>
+    _withOwn(config, schedCloudSigned(config)).nodes;
+
+/// [releaseNodes], with the mailboxes looked at now (schedCloudSignedNow).
+/// Asked before a shard is begun and again before it is signed.
+Future<SchedCloudSigned> releaseNodesNow(String? config) async =>
+    _withOwn(config, await schedCloudSignedNow(config));
+
+SchedCloudSigned _withOwn(String? config, SchedCloudSigned cloud) {
+  const Set<String> none = <String>{};
+  if (config == null) return (nodes: none, refused: cloud.refused);
   try {
-    return <String>{
-      for (final DistWorkerConfig w in readDistWorkers(
-        File(config).readAsStringSync(),
-      ))
-        if (w.kind == DistWorkerKind.sshTrusted &&
-            w.platform == DistPlatform.linux)
-          w.name,
-      ...schedCloudSigned(config).nodes,
-    };
+    return (
+      nodes: <String>{
+        for (final DistWorkerConfig w in readDistWorkers(
+          File(config).readAsStringSync(),
+        ))
+          if (w.kind == DistWorkerKind.sshTrusted &&
+              w.platform == DistPlatform.linux)
+            w.name,
+        ...cloud.nodes,
+      },
+      refused: cloud.refused,
+    );
   } on DistConfigError {
-    return const <String>{};
+    return (nodes: none, refused: cloud.refused);
   } on FormatException {
-    return const <String>{};
+    return (nodes: none, refused: cloud.refused);
   } on FileSystemException {
-    return const <String>{};
+    return (nodes: none, refused: cloud.refused);
   }
+}
+
+/// What the signer is told of the green dist_test run of [sha] in [dir], or
+/// null and why it is not to be signed. [now] ([releaseNodesNow]) is asked
+/// here, after the run: a session that came to a mailbox meanwhile may have
+/// written what this machine took for the logs of a cloud one. What the
+/// owner's own machines ran does not depend on it.
+Future<(Map<String, Object?>?, String)> releaseEvidence(
+  Directory dir, {
+  required String sha,
+  required int exitCode,
+  required Set<String> nodes,
+  required Future<SchedCloudSigned> Function() now,
+  required Map<String, Set<String>>? skippedByHosted,
+}) async {
+  final SchedCloudSigned still = await now();
+  final ({Set<String> passed, int ran, List<String> why}) proof = provenGreen(
+    dir,
+    nodes: nodes.intersection(still.nodes),
+    skippedByHosted: skippedByHosted,
+  );
+  if (proof.why.isNotEmpty) {
+    return (null, <String>[?still.refused, ...proof.why.take(5)].join('; '));
+  }
+  return (
+    <String, Object?>{
+      'commit': ranCommit(dir, sha) ? sha : 'another tree',
+      'exitCode': exitCode,
+      'ran': proof.ran,
+      'passed': proof.passed.toList()..sort(),
+    },
+    '',
+  );
 }
 
 /// Whether shards signed by this machine count: [ref] of [root] has a public

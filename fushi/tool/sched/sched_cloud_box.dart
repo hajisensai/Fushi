@@ -111,6 +111,31 @@ String cloudWantedBranch(int machine) => 'claude/cloud-$machine-wanted';
 /// what [CloudBox.sweepDesks] goes by.
 final RegExp kCloudDesk = RegExp(r'^d(\d{8})x[0-9a-f]{8}$');
 
+/// Whether a session has written in the mailbox with [branches]: any of them
+/// is named after a desk ([kCloudDesk]), whatever else is in its name.
+bool cloudHasDesk(Iterable<String> branches) => branches.any(_named.hasMatch);
+final RegExp _named = RegExp(r'(?:^|[/-])d\d{8}x[0-9a-f]{8}(?:[/-]|$)');
+
+/// Every branch of the mailbox [box], as this machine's git reads it now;
+/// throws [CloudBoxError]. For a question about the mailbox itself: one that is
+/// worked with has a [CloudBox].
+Future<List<String>> cloudBoxBranches(
+  String box, {
+  Duration within = const Duration(seconds: 60),
+}) async {
+  final String here = Directory.systemTemp.path;
+  final String out = await CloudBox(
+    repo: here,
+    remote: box,
+    scratch: Directory.systemTemp,
+  ).git(<String>['ls-remote', box, 'refs/heads/*'], at: here, within: within);
+  return <String>[
+    for (final String line in const LineSplitter().convert(out))
+      if (line.split('\t') case [_, final String ref])
+        ref.trim().replaceFirst('refs/heads/', ''),
+  ];
+}
+
 /// The branches of a desk are of no use this long after the day it was made:
 /// a cloud session's machine has long been reclaimed. tool/cloud_session/
 /// makes a session that is still there a new one well before.

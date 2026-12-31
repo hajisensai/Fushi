@@ -29,6 +29,7 @@ import '../../tool/sched/sched_launch.dart'
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
 import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
+import '../../tool/sched/sched_remote_cloud.dart' show SchedCloudSigned;
 import '../../tool/test_flow/local_gate_lock.dart';
 import '../../tool/test_flow/local_gate_conclusion.dart';
 
@@ -137,6 +138,7 @@ class _World {
 
   /// The develop commit whose full run waits, and how often that was asked.
   String? release;
+  SchedCloudSigned? looked;
   int releaseAsked = 0;
 
   String get common => '${tmp.path}/common';
@@ -160,7 +162,7 @@ class _World {
     allowlist: (AutoGateConfig _) async => _allow,
     release: (AutoGateConfig _) async {
       releaseAsked++;
-      return release;
+      return (sha: release, cloud: looked);
     },
     launch: (AutoGateConfig _, AutoGateClaim claim, File _) async {
       started.add(claim);
@@ -1029,6 +1031,21 @@ void main() {
       expect(w.started.last.pr.sha, _sha(901));
       g.configure(const AutoGateConfig.off('test'));
       expect(w.killed, contains(5003));
+    });
+
+    test('what a look at the mailbox said is logged once and stays in the '
+        'status until the next look', () async {
+      const String why = 'the mailbox of cloud-1 has a session in it';
+      final SchedAutoGate g = w.gate()..configure(assist());
+      w.looked = (nodes: const <String>{}, refused: why);
+      await g.debugPoll();
+      w.looked = null;
+      await g.debugPoll();
+      expect(w.logs.where((String l) => l.contains(why)), hasLength(1));
+      expect(g.statusLines().join(), contains(why));
+      w.looked = (nodes: const <String>{'cloud-1'}, refused: null);
+      await g.debugPoll();
+      expect(g.statusLines().join(), isNot(contains(why)));
     });
 
     test('a whole merge gate daemon, or one that retires, runs none', () async {

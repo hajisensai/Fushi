@@ -19,7 +19,7 @@
 - 两边同时要同一个号，只有一边去叫，另一边改叫别的号：谁去叫写在全池共用的 `claude/cloud-<k>-wanted`，推送只在分支没变过时成立，先到信箱的算数，不看各自的时钟。没叫成就让出来，没来的 15 分钟后作废。机器要退出时，任何一个调度器刚派了活都会让它留下。
 - 调度器之间看不到对方的队列。16 台全被占满时，后来的要等前面的空出来，不会互相让位；加急也只在自己的队列里算。
 - 合用的前提是配同一个信箱：开发机 `cloud.local.json` 的 `box` 和 `sessionBox` 都填会话的信箱，它的定时任务也访问这个仓库。能写这个信箱的人就能影响 CI 结果，所以只给本人写权限。
-- **合用后，云机跑绿的不算发包签名。** PR 快门照旧认，发包全量的分片只认主人自己的 Linux 机器，见 [ci.md](ci.md#发包全量的签名分片)。想让云机也算，就让开发机的 `box` 单独用一个信箱。
+- **合用后，云机跑绿的不算发包签名。** PR 快门照旧认，发包全量的分片只认主人自己的 Linux 机器，见 [ci.md](ci.md#发包全量的签名分片)。想让云机也算，就让开发机的 `box` 单独用一个会话访问不到的信箱，并写明 `"boxIsMachinesOnly": true`。
 
 **共用模式：会话把作业交给开发机上的 CI 调度器。** 开发机照常配置机器池，并按[转交说明](#权限与干不了的事)设置 `sessionBox` 和计划任务。会话只需把 `FUSHI_CLOUD_BOX` 设为这个私有转交仓库的 GitHub 地址，确保能读写它。无需在会话中设置 `FUSHI_CODEX_BOX`、`FUSHI_CODEX_ENV`、触发令牌、机器数或本机登录凭据。开发机、会话的 seed 和 Fushi 检出都要包含共享模式代码。启动时发现工作检出太旧（没有 `sched_session_queue.dart`）就不切到共享模式，提示先合并 `develop`，这期间仍用会话自己配的池。会话里另开的旧检出只在会话机器上跑。会话环境不设 `FUSHI_SCHED_SCOPE`：会话机器上用共用还是私有调度器，由每个检出的代码是不是已发布的决定，部署副本 `seed` 也算登记来源（[heavy-lease.md](heavy-lease.md) §3，BUG-6971）。改了调度器的分支自动用私有的，照样能用云机。
 
@@ -151,9 +151,12 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
   "machines": 1,
   "box": "https://github.com/OWNER/fushi-codex-box.git",
   "env": "WORKSPACE~asenvcfg_EXAMPLE",
-  "countForCi": true
+  "countForCi": true,
+  "boxIsMachinesOnly": false
 }
 ```
+
+`boxIsMachinesOnly` 与 `cloud.local.json` 里的同名项意思一样，见[那边的说明](#boxismachinesonly云机跑绿的算不算发包签名)。
 
 - 信箱必须是仅本人可写的独立私有仓库，创建时带 README。只把这个仓库绑定到个人云环境，保留包管理器联网，允许安装工具链和读取公开源码所需的域名，发布后使用完整环境 ID。信箱会收到未提交的源码快照，信箱的写入者可以让机器执行命令。禁止放入发布、签名、CI 状态或本机登录凭据。
 - 调度器进程须能运行已用 ChatGPT 登录的 `codex`：在 PATH 上找，Windows 上 npm 装的只有脚本，会自动取包里的 `codex.exe`。它从临时目录执行 `codex exec --cloud --env … --json --skip-git-repo-check`，关闭 stdin，从 JSONL 的 `thread.started` 取任务编号。日志只记编号和节点。只有信箱心跳确认机器已到，CLI 断线不会直接重派。无人应答的，整家约 20 分钟后换一台再试（与 Claude 同一条规则），失败不妨碍本机和其他节点。
@@ -266,11 +269,24 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
      "machines": 16,
      "box": "https://github.com/<你>/<信箱>.git",
      "fireUrl": "https://api.anthropic.com/v1/claude_code/routines/<任务>/fire",
-     "tokenFile": "D:/fushi-cloud.token"
+     "tokenFile": "D:/fushi-cloud.token",
+     "boxIsMachinesOnly": false
    }
    ```
 
    `machines` 是上限（1～16），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
+
+### `boxIsMachinesOnly`：云机跑绿的算不算发包签名
+
+不写等于 `false`：云机照常干活、照常替 PR 跑快门，只是发包全量的分片不认它们。`cloud.local.json` 和 `codex.local.json` 各写各的。
+
+写 `true` 是主人担保：能写这个 `box` 仓库的，只有这些云机和本机的调度器，没有任何写代码的云端会话能访问它。能写信箱的人可以伪造「测试通过」的日志，发包签名就建立在这些日志上，所以只有真的把会话隔在外面才写。改成 `true` 之前确认：
+
+1. `box` 是单独的私有仓库，不是会话的 `FUSHI_CLOUD_BOX`，也不是 `sessionBox`。
+2. 除了云机用的那个云环境 / 定时任务，没有别的云环境或会话能访问它。
+3. 仓库里没有 `claude/cloud-d<日期>x…` 这种会话分支。有的话说明会话用过它，换一个新仓库，不要只删分支。
+
+写了以后仍会实测，规则见 [ci.md](ci.md#发包全量的签名分片)。不算时，原因在 `dart tool/heavy.dart --status` 里。
 
 ### 为外部仓库准备云端工具链
 

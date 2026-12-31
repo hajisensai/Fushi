@@ -125,7 +125,7 @@ import '../test_flow/shared_jobs.dart' show isSharedCheck;
 import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_launch.dart' show kSchedScopeEnv, schedDartExecutable;
 import 'sched_model.dart' show SchedPriority, kLocalGatePriorityEnv;
-import 'sched_remote_cloud.dart' show schedCloudSigned;
+import 'sched_remote_cloud.dart' show SchedCloudSigned, schedCloudSigned;
 
 /// The workers config key ([AutoGateConfig.read]).
 const String kAutoGateConfigKey = 'autoGate';
@@ -867,8 +867,10 @@ typedef AutoGateLaunchFn =
     );
 
 /// The develop commit whose full run waits for a machine and whose shards this
-/// machine may sign; null: none.
-typedef AutoGateReleaseFn = Future<String?> Function(AutoGateConfig c);
+/// machine may sign (`sha`; null: none), and what looking at the mailboxes for
+/// it said of the cloud machines (`cloud`; null: they were not looked at).
+typedef AutoGateReleaseFn = Future<AutoGateRelease> Function(AutoGateConfig c);
+typedef AutoGateRelease = ({String? sha, SchedCloudSigned? cloud});
 
 /// The git common directory of the checkout, null when it has none.
 typedef AutoGateCommonDirFn = String? Function(String checkout);
@@ -956,6 +958,10 @@ class SchedAutoGate {
   /// being signed looks like there being nothing to sign.
   String? _refused;
 
+  /// The same by the configs alone: what of [_refused] is known without looking
+  /// at a mailbox.
+  String? _refusedByConfig;
+
   AutoGateConfig get config => _config;
 
   /// On: the daemon that owns this must not exit for being idle. Retired:
@@ -1018,11 +1024,15 @@ class SchedAutoGate {
   }
 
   /// Reads [_refused] again and logs it when it is another: cloud.local.json
-  /// may change under one workers config.
-  void _noteRefused(AutoGateConfig c) {
-    final String? now = c.enabled && c.assistOnly
+  /// may change under one workers config. What a look at the mailboxes said
+  /// ([looked]) stands until the next one, or until the configs say otherwise.
+  void _noteRefused(AutoGateConfig c, {SchedCloudSigned? looked}) {
+    final String? config = c.enabled && c.assistOnly
         ? schedCloudSigned(c.workersConfig).refused
         : null;
+    if (looked == null && config == _refusedByConfig && c.assistOnly) return;
+    _refusedByConfig = config;
+    final String? now = looked == null ? config : looked.refused;
     if (now == _refused) return;
     _refused = now;
     if (now != null) log('auto-gate: $now');
@@ -1112,8 +1122,12 @@ class SchedAutoGate {
         plan.start.isEmpty &&
         !_running.values.any((_Run r) => r.claim.release) &&
         idleCapacity()) {
-      final String? sha = await _release(c);
+      final AutoGateRelease release = await _release(c);
       if (!identical(c, _config) || _closed || _retired) return;
+      if (release.cloud case final SchedCloudSigned looked) {
+        _noteRefused(c, looked: looked);
+      }
+      final String? sha = release.sha;
       if (sha != null && _settled(sha) == null) {
         await _start(c, AutoGateClaim.release(sha));
         if (!identical(c, _config) || _closed) return;
@@ -1335,17 +1349,23 @@ Future<List<String>?> autoGateReadAllowlist(AutoGateConfig c) async {
 }
 
 /// [AutoGateReleaseFn]: asks GitHub only when there are machines a release may
-/// rest on and a signature of this one counts. The run itself fetches develop
-/// and asks all of it again.
-Future<String?> autoGateReleaseWaiting(AutoGateConfig c) async =>
-    releaseNodes(c.workersConfig).isNotEmpty &&
-        await releaseSigningOn(
-          c.checkout,
-          'origin/${c.base}',
-          signer: '${c.checkout}/$kReleaseSigner',
-        )
-    ? (await waitingReleaseRun(c.repo, c.base))?.sha
-    : null;
+/// rest on and a signature of this one counts, and looks at the mailboxes only
+/// when a run waits. The run itself fetches develop and asks all of it again.
+Future<AutoGateRelease> autoGateReleaseWaiting(AutoGateConfig c) async {
+  const AutoGateRelease none = (sha: null, cloud: null);
+  if (releaseNodes(c.workersConfig).isEmpty ||
+      !await releaseSigningOn(
+        c.checkout,
+        'origin/${c.base}',
+        signer: '${c.checkout}/$kReleaseSigner',
+      )) {
+    return none;
+  }
+  final ReleaseRun? run = await waitingReleaseRun(c.repo, c.base);
+  if (run == null) return none;
+  final SchedCloudSigned now = await releaseNodesNow(c.workersConfig);
+  return (sha: now.nodes.isEmpty ? null : run.sha, cloud: now);
+}
 
 /// [AutoGateCommonDirFn] over git.
 String? autoGateCommonDir(String checkout) {
