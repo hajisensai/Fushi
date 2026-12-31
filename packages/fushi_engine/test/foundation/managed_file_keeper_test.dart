@@ -538,7 +538,7 @@ void main() {
     expect(await rows(), everyElement(isNot(contains(rel))));
   });
 
-  group('回收器自己动目录里的东西不让待删的目录失效（BUG-6971）', () {
+  group('回收器自己动目录里的东西不让待删的目录失效（BUG-6972）', () {
     const String dirRel = 'audiobooks/0a1b2c3d';
     const String fileRel = '$dirRel/a.mp3';
     late Directory dir;
