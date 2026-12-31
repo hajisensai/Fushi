@@ -29,8 +29,7 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # Every active pull_request run: id, head repository, head branch, workflow path, name.
 #
-# Only runs triggered by pull_request / pull_request_target are touched; pushes (the
-# develop releases) never are. Query by status only and compare branch / repository in
+# Only runs triggered by pull_request / pull_request_target. Query by status only and compare branch / repository in
 # bash: the runs API with branch= returned a stale result set (09-07 data on 09-30), and
 # the fork-controlled branch name then never enters a URL or jq.
 active_pr_runs() {
@@ -105,33 +104,17 @@ delete_caches() {
   echo "Deleted $count cache(s) of closed PRs, freed $((freed / 1024 / 1024)) MB." >> "$summary"
 }
 
-# The open PRs: number, head repository ("?" once a fork is deleted), head branch.
-open_prs() {
-  gh api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
-    --jq '.[] | "\(.number)\t\(.head.repo.full_name // "?")\t\(.head.ref)"'
-}
-
 if [ -n "${CLEANUP_ALL_CLOSED:-}" ]; then
-  # What there is first, the open PRs second: a PR opened in between is in the second
-  # list and has nothing in the first. Each list is its own assignment, so a failed query
-  # ends the script instead of looking like "no open PR".
-  runs="$(active_pr_runs)"
-  prs="$(open_prs)"
-  open_heads="$(cut -f2- <<< "$prs")"
-  leftover=""
-  while IFS=$'\t' read -r id head_repo head_branch rest; do
-    [ -n "${id:-}" ] || continue
-    # A branch NAME is not unique: a PR from another fork's `develop` has it too.
-    if ! grep -qxF -- "$head_repo"$'\t'"$head_branch" <<< "$open_heads"; then
-      leftover+="$id"$'\t'"$head_repo"$'\t'"$head_branch"$'\t'"$rest"$'\n'
-    fi
-  done <<< "$runs"
+  # Which ones is decided in tool/ci_queue.mjs, the same for the maintainer's machine: runs of
+  # closed PRs, of a PR's old head, and of develop pushes that later ones replaced.
+  leftover="$(node "$(dirname "$0")/ci_queue.mjs" stale)"
   cancel_runs "$leftover"
 
   caches="$(gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
     --jq '.actions_caches[] | select(.ref | test("^refs/pull/[0-9]+/merge$")) | "\(.ref | split("/")[2])\t\(.id)\t\(.size_in_bytes)\t\(.key)"')"
-  prs="$(open_prs)"
-  open_numbers="$(cut -f1 <<< "$prs")"
+  # Listed after the caches, for the same reason as in ci_queue.mjs; an assignment of its
+  # own, so a failed query ends the script instead of looking like "no open PR".
+  open_numbers="$(gh api "repos/$REPO/pulls?state=open&per_page=100" --paginate --jq '.[].number')"
   unread=""
   while IFS=$'\t' read -r number rest; do
     [ -n "${number:-}" ] || continue

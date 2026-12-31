@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -9,13 +10,12 @@ import '../helpers/workflow_yaml.dart';
 ///
 /// 主力是各 PR workflow 自己监听 closed、按并发组撤（workflow_queue_policy_guard_test.dart）。这里兜
 /// 它撤不到的：忽略普通 cancel 的 always() job、有冲突时关掉的 PR（GitHub 不发事件）、缓存。
-/// * develop push → `supersede-develop-releases.yml` 的第二步：按现状扫「没有开着的 PR 认领」的 run
-///   与缓存，fork 也覆盖，排队时被后一次取代也不漏；
+/// * develop push → `supersede-develop-releases.yml` 的第二步：按现状扫没人要的 run（判据在
+///   `tool/ci_queue.mjs`，用例在 `tool/ci_queue.test.mjs`）与缓存，fork 也覆盖，被后一次取代也不漏；
 /// * 同仓 PR 未合并就关掉 → `cache-cleanup.yml`（`pull_request: closed`）。
 /// 不用 `pull_request_target`：GitHub 对公开仓库默认拦它。
 ///
 /// 共用脚本 `tool/cleanup_pr_ci.sh` 钉住的边界，任何一条松了要么失效、要么误伤：
-/// * 只取消 `pull_request` / `pull_request_target` 触发的 run，develop 的 push 发布不碰；
 /// * 校验 run 的 `head_repository` 就是这个 PR 的 head 仓库——分支**名**不唯一；
 /// * 只按 status 查询，分支在 bash 里比（runs API 带 `branch=` 回过过期结果集）；
 /// * 普通 cancel 停不下 always() job，等一轮后 force-cancel；取消排在删缓存之前；
@@ -54,17 +54,53 @@ void main() {
 
     /// 跑一遍，返回 (退出码, 发出的写请求)。[prs] 为 null = 列 PR 的接口失败。
     (int, List<String>) sweep({
-      required String runs,
-      required String? prs,
+      required List<List<String>> runs,
+      required List<List<String>>? prs,
       String caches = '',
     }) {
       void write(String name, String text) =>
           File('${tmp.path}/$name').writeAsStringSync(text);
-      write('runs', runs);
+      Map<String, String> repo(String name) => <String, String>{
+        'full_name': name,
+      };
+      write(
+        'runs',
+        jsonEncode(<String, Object?>{
+          'workflow_runs': <Object?>[
+            for (final List<String> r in runs)
+              <String, Object?>{
+                'id': int.parse(r[0]),
+                'status': 'queued',
+                'event': 'pull_request',
+                'head_sha': r[2],
+                'head_repository': repo(r[1]),
+                'head_branch': r[2],
+                'path': r[3],
+                'name': 'W',
+                'created_at': '2026-12-31T00:00:00Z',
+              },
+          ],
+        }),
+      );
       write('caches', caches);
-      if (prs != null) write('prs', prs);
+      if (prs != null) {
+        write(
+          'prs.json',
+          jsonEncode(<Object?>[
+            for (final List<String> p in prs)
+              <String, Object?>{
+                'head': <String, Object?>{
+                  'repo': repo(p[1]),
+                  'ref': p[2],
+                  'sha': p[2],
+                },
+              },
+          ]),
+        );
+        write('prs', prs.map((List<String> p) => '${p[0]}\n').join());
+      }
       write('log', '');
-      // 假 gh 不求值 --jq：夹具直接写成脚本期望的行。
+      // 假 gh 不求值 --jq：bash 那边的夹具直接写成它期望的行，ci_queue.mjs 读的是 JSON。
       write(
         'gh',
         r'''
@@ -73,7 +109,8 @@ d="$(dirname "$0")"
 case "$*" in
   *"-X POST"*|*"-X DELETE"*) echo "$*" >> "$d/log" ;;
   *"status=queued"*) cat "$d/runs" ;;
-  *"status="*) ;;
+  *"status="*) echo '{"workflow_runs":[]}' ;;
+  *"/pulls?state=open"*"page=1") cat "$d/prs.json" ;;
   *"/pulls?state=open"*) cat "$d/prs" ;;
   *"actions/caches?"*) cat "$d/caches" ;;
   *"--jq .status") echo completed ;;
@@ -110,16 +147,24 @@ esac
       );
     }
 
-    const String runs =
-        '1\to/r\tclaude/open\tw.yml\tW\n'
-        '2\to/r\tclaude/merged\tw.yml\tW\n'
-        '3\tfork/r\tclaude/open\tw.yml\tW\n'
-        '4\to/r\tclaude/merged\t.github/workflows/cache-cleanup.yml\tC\n';
+    const List<List<String>> runs = <List<String>>[
+      <String>['1', 'o/r', 'claude/open', 'w.yml'],
+      <String>['2', 'o/r', 'claude/merged', 'w.yml'],
+      <String>['3', 'fork/r', 'claude/open', 'w.yml'],
+      <String>[
+        '4',
+        'o/r',
+        'claude/merged',
+        '.github/workflows/cache-cleanup.yml',
+      ],
+    ];
 
     test('只收没有开着的 PR 认领的：同名分支按仓库分，关闭清理自己不收', () {
       final (int code, List<String> writes) = sweep(
         runs: runs,
-        prs: '10\to/r\tclaude/open\n',
+        prs: const <List<String>>[
+          <String>['10', 'o/r', 'claude/open'],
+        ],
         caches: '10\t100\t5\tkeep\n9\t101\t5\tdrop\n',
       );
       expect(code, 0);

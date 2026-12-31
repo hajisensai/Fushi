@@ -3347,38 +3347,54 @@ void main() {
 
   // 反馈 f-HOLYvC4T：待发卡片的入口在设置深处，有卡没发时首页顶部要提醒；两种首页外壳都接。
   for (final bool shell in <bool>[true, false]) {
-    testWidgets('有卡还没发到 Anki：首页顶部出现提醒，发完消失；放了小组件就不重复（'
-        '${shell ? '重设计外壳' : '旧外壳'}）', (WidgetTester tester) async {
+    final String shellName = shell ? '重设计外壳' : '旧外壳';
+    final Finder notice = find.byKey(
+      const ValueKey<String>('home-pending-cards-notice'),
+    );
+    Future<void> queueCard() => db
+        .into(db.pendingMineQueue)
+        .insert(
+          PendingMineQueueCompanion.insert(
+            id: 'one',
+            expression: '言葉',
+            createdAt: 1,
+          ),
+        );
+
+    testWidgets('有卡还没发到 Anki：首页顶部出现提醒，发完消失（$shellName）', (
+      WidgetTester tester,
+    ) async {
       HomePendingCardsNotice.debugResetDismissed();
       useSize(tester, const Size(1280, 900));
       fushiTheme = shell;
-      final Finder notice = find.byKey(
-        const ValueKey<String>('home-pending-cards-notice'),
-      );
       await tester.pumpWidget(buildApp());
       await pumpDashboard(tester);
       expect(notice, findsNothing);
 
-      Future<void> queue(String id) => db
-          .into(db.pendingMineQueue)
-          .insert(
-            PendingMineQueueCompanion.insert(
-              id: id,
-              expression: '言葉',
-              createdAt: 1,
-            ),
-          );
-      await queue('one');
+      await queueCard();
       await pumpDashboard(tester);
       await pumpDashboard(tester);
       expect(notice, findsOneWidget);
 
+      await db.delete(db.pendingMineQueue).go();
+      await pumpDashboard(tester);
+      await pumpDashboard(tester);
+      expect(notice, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('有卡还没发到 Anki：首页已经放了「待发卡片」小组件就不重复提醒（$shellName）', (
+      WidgetTester tester,
+    ) async {
+      HomePendingCardsNotice.debugResetDismissed();
+      useSize(tester, const Size(1280, 900));
+      fushiTheme = shell;
+      await queueCard();
       await storeHomeLayout(
         wide: const <HomeWidgetItem>[
           HomeWidgetItem(HomeWidgetKind.pendingCards, HomeWidgetSize(2, 1)),
         ],
       );
-      await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(buildApp());
       await pumpDashboard(tester);
       expect(notice, findsNothing);
@@ -3386,13 +3402,6 @@ void main() {
         find.byKey(const ValueKey<String>('home-pending-cards-panel')),
         findsOneWidget,
       );
-
-      await storeHomeLayout();
-      await db.delete(db.pendingMineQueue).go();
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(buildApp());
-      await pumpDashboard(tester);
-      expect(notice, findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
