@@ -1,4 +1,4 @@
-// tests-for-changes: .github/workflows/release.yml tool/release_shard_sign.mjs tool/release_shard_key.pub
+// tests-for-changes: .github/workflows/release.yml tool/release_shard_*
 // 发包全量里，自己的机器跑绿并由主人电脑签了名的单测分片可以不再跑（拍板
 // infra-release-assist-trust = b，docs/agent/ci.md「发包全量的签名分片」）。验签本身的反例在
 // tool/release_shard_sign.test.mjs；这里钉接线：谁的代码在验、用谁的公钥、失败时跑什么。

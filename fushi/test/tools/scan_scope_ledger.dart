@@ -454,6 +454,12 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _toolRuntime,
   ),
+  'fushi/tool/test_flow/shared_jobs.dart': (
+    sites: 1,
+    reason:
+        '列的是运行时给的那份检出里扩展 job 会拿到的文件，模式取自 main.yml 的 sparse-checkout；'
+        '被测时用的是测试自己建的 fixture 仓库',
+  ),
   'fushi/tool/test_flow/suite_inputs.dart': (
     sites: 1,
     reason:

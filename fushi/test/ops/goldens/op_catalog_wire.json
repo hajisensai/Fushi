@@ -98,7 +98,6 @@
     "GET /api/admin/anki/decks",
     "GET /api/admin/anki/models",
     "PUT /api/admin/anki/settings",
-    "POST /api/admin/anki/mine",
     "GET /api/admin/anki/duplicate",
     "POST /api/admin/anki/sync",
     "GET /api/admin/anki/pending",
@@ -108,6 +107,10 @@
     "DELETE /api/admin/anki/pending/:id",
     "GET /api/admin/dictionaries/headwords",
     "GET /api/admin/dictionaries/article",
+    "GET /api/admin/anki/notes",
+    "PUT /api/admin/anki/notes/:noteId",
+    "DELETE /api/admin/anki/notes/:noteId",
+    "POST /api/admin/anki/mine",
     "GET /api/admin/settings",
     "GET /api/admin/settings/:key",
     "PUT /api/admin/settings/:key",
@@ -749,10 +752,12 @@
     "anki.mine": {
       "describe": {
         "id": "anki.mine",
-        "summary": "Create an Anki card for a word; missing reading / glossary is filled from the dictionaries.",
+        "summary": "Create an Anki card for a word, or update the existing one with updateExisting; missing reading / glossary is filled from the dictionaries. Undo removes the new card (or restores the old one) unless it has been edited since.",
         "method": "POST",
         "path": "/api/admin/anki/mine",
-        "risk": "irreversible",
+        "risk": "write",
+        "confirm": true,
+        "undoable": true,
         "params": [
           {
             "name": "word",
@@ -799,6 +804,11 @@
             "name": "allowDuplicate",
             "type": "boolean",
             "description": "Add even if Anki already has this word."
+          },
+          {
+            "name": "updateExisting",
+            "type": "boolean",
+            "description": "If Anki already has exactly one note for this word, overwrite that note instead of adding one (creates a card when there is none; refused when several match: pick one and use anki.note.update)."
           }
         ]
       },
@@ -840,6 +850,10 @@
           "allowDuplicate": {
             "type": "boolean",
             "description": "Add even if Anki already has this word."
+          },
+          "updateExisting": {
+            "type": "boolean",
+            "description": "If Anki already has exactly one note for this word, overwrite that note instead of adding one (creates a card when there is none; refused when several match: pick one and use anki.note.update)."
           }
         },
         "required": [
@@ -861,6 +875,159 @@
         "type": "object",
         "properties": {},
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "anki.note.delete": {
+      "describe": {
+        "id": "anki.note.delete",
+        "summary": "Delete one Anki note with all its cards and their review progress. Cannot be undone.",
+        "method": "DELETE",
+        "path": "/api/admin/anki/notes/:noteId",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "noteId",
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "noteCollection",
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "noteId": {
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine."
+          },
+          "noteCollection": {
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since."
+          }
+        },
+        "required": [
+          "noteId",
+          "noteCollection"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "anki.note.find": {
+      "describe": {
+        "id": "anki.note.find",
+        "summary": "Find the existing Anki notes for a word (same matching as the duplicate check): note id, note type, decks, tags and field values (HTML).",
+        "method": "GET",
+        "path": "/api/admin/anki/notes",
+        "risk": "read",
+        "params": [
+          {
+            "name": "expression",
+            "type": "string",
+            "description": "Word (expression) on the card.",
+            "required": true
+          },
+          {
+            "name": "reading",
+            "type": "string",
+            "description": "Reading, to tell homographs apart."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of notes; default 10, newest first."
+          },
+          {
+            "name": "maxFieldChars",
+            "type": "integer",
+            "description": "Cut each field value to this many characters; default 2000, 0 = whole values. Cut fields are named in truncatedFields: read them whole before rewriting them."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "expression": {
+            "type": "string",
+            "description": "Word (expression) on the card."
+          },
+          "reading": {
+            "type": "string",
+            "description": "Reading, to tell homographs apart."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of notes; default 10, newest first."
+          },
+          "maxFieldChars": {
+            "type": "integer",
+            "description": "Cut each field value to this many characters; default 2000, 0 = whole values. Cut fields are named in truncatedFields: read them whole before rewriting them."
+          }
+        },
+        "required": [
+          "expression"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "anki.note.update": {
+      "describe": {
+        "id": "anki.note.update",
+        "summary": "Change some fields of one existing Anki note, leaving its other fields, tags, deck and review progress alone. Undo restores the old values.",
+        "method": "PUT",
+        "path": "/api/admin/anki/notes/:noteId",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "noteId",
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "noteCollection",
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since.",
+            "required": true
+          },
+          {
+            "name": "fields",
+            "type": "object",
+            "description": "Field values to write {field name: HTML}. Only these fields change; names must exist on the note (see anki.note.find).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "noteId": {
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine."
+          },
+          "noteCollection": {
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since."
+          },
+          "fields": {
+            "type": "object",
+            "description": "Field values to write {field name: HTML}. Only these fields change; names must exist on the note (see anki.note.find)."
+          }
+        },
+        "required": [
+          "noteId",
+          "noteCollection",
+          "fields"
+        ]
       },
       "needsConfirmation": false
     },
