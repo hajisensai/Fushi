@@ -167,7 +167,7 @@ flutter:
       c.write('fushi/test/late.dart', '1');
       c.write(
         'fushi/test/a_test.dart',
-        "@Timeout(Duration(seconds: 2 > 1 ? 30 : 60))\nlibrary;\n"
+        '@Timeout(Duration(seconds: 2 > 1 ? 30 : 60))\nlibrary;\n'
             "import 'late.dart';\nvoid main() {}\n",
       );
       await changes(() => c.write('fushi/test/late.dart', '2'));

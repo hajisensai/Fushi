@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_transcript_service.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
@@ -86,6 +87,7 @@ void main() {
         asrJobsRoot: () async => Directory(p.join(tmp.path, 'asr')),
         audiobookJobAudio: (String id) async =>
             id == 'job1' ? <String>['/a/1.mp3', '/a/2.mp3'] : null,
+        isHidden: ctlTranscriptHidden(() => db),
         imageSubtitlesDirectory: () async =>
             Directory(p.join(tmp.path, 'video_subtitles')),
       ),
@@ -704,6 +706,14 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       'transcriptId': 'graphic-ocr-a-3',
     };
 
+    test('条目上锁：识别稿与没有同一句', () async {
+      addTearDown(MediaLockSession.instance.resetForTest);
+      await db.setMediaLocked(TagHostKind.video, 'a', true);
+      await expectLater(read(byId), failure(404, '没有图形字幕识别稿 graphic-ocr-a-3'));
+      MediaLockSession.instance.unlock();
+      expect((await read(byId))['kind'], 'imageSubtitle');
+    });
+
     test('按 id 或正选着它的条目读；写回只改字、留换行；撤销放回原文', () async {
       final String before = subtitle.readAsStringSync();
       final Map<String, Object?> page = await read(byId);
@@ -1226,6 +1236,28 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       expect(after, contains('第0行。'));
       expect(await undo(record), OpUndoStatus.superseded);
       expect(File(srtPath).readAsStringSync(), after);
+    });
+
+    test('音频属于上锁的视频：按稿 id、条目都与没有同一句', () async {
+      addTearDown(MediaLockSession.instance.resetForTest);
+      final File audio = File(p.join(tmp.path, 'ep01.mkv'));
+      File(p.join(job.path, 'state.json')).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'version': 3,
+          'audioPaths': <String>[audio.path],
+          'modelId': 'm',
+          'finished': true,
+        }),
+      );
+      const Map<String, String> byId = <String, String>{
+        'transcriptId': 'abc123',
+      };
+      expect((await read(byId))['total'], total);
+      await db.setMediaLocked(TagHostKind.video, 'a', true);
+      await expectLater(read(byId), failure(404, '没有已完成的语音转录稿 abc123'));
+      await expectLater(read(), failure(404, startsWith('没有book a')));
+      MediaLockSession.instance.unlock();
+      expect((await read(byId))['total'], total);
     });
 
     test('没转完的任务不认', () async {
