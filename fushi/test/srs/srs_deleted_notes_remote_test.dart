@@ -135,6 +135,8 @@ void main() {
 
     int mounted = 0;
     Future<void> open() async {
+      // 先拆掉上一次的页面：TranslationProvider 带 GlobalKey，直接换会把旧页面的状态搬过来。
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
         ProviderScope(
           key: ValueKey<int>(mounted++),
