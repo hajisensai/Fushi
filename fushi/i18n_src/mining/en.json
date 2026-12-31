@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Web video",
   "mining_immersion_stream_resolve_failed": "Failed to resolve $source video stream; no card created",
   "mining_immersion_sync_video_export_failed": "Synced video mining failed: could not export the recorded clip with synced audio and video; record again or open the video in the app to mine",
+  "mining_immersion_youtube_bot_check": "YouTube asked Fushi to sign in to prove it isn't a bot, so the video stream is unavailable; no card created. Open the video in your browser, play through this line, then generate again",
   "mining_immersion_youtube_network_failed": "YouTube mining failed: Fushi could not reach YouTube video servers to fetch sentence audio (network or proxy issue). Configure a proxy that can reach YouTube in Fushi Settings and try again.\nReason: $reason",
   "mining_still_format_jpg": "JPG (smaller)",
   "mining_still_format_png": "PNG (lossless)",

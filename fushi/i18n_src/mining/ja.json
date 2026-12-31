@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Web 動画",
   "mining_immersion_stream_resolve_failed": "$source の動画ストリーム解析に失敗したため、カードを作成しませんでした",
   "mining_immersion_sync_video_export_failed": "同期動画のカード作成に失敗しました：録画クリップを音ズレなしで書き出せませんでした。録画し直すか、アプリ内で動画を開いて作成してください",
+  "mining_immersion_youtube_bot_check": "YouTube がボットでないことの確認としてログインを求めたため、Fushi は動画ストリームを取得できず、カードを作成しませんでした。ブラウザでこの動画を開き、この行を再生し終えてから、もう一度生成してください",
   "mining_immersion_youtube_network_failed": "YouTube カード作成に失敗しました：YouTube 動画サーバーに接続できず音声を取得できませんでした（ネットワークまたはプロキシの問題）。Fushi の設定で YouTube に接続できるプロキシを設定して再試行してください。\n理由：$reason",
   "mining_still_format_jpg": "JPG（小さい）",
   "mining_still_format_png": "PNG（ロスレス）",

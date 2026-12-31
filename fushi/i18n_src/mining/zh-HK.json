@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "網頁影片",
   "mining_immersion_stream_resolve_failed": "$source 影片串流解析失敗，未製卡",
   "mining_immersion_sync_video_export_failed": "同步影片製卡失敗：錄製片段未能匯出為音畫同步影片；請重新錄製，或在應用程式內開啟影片後製卡",
+  "mining_immersion_youtube_bot_check": "YouTube 要求登入驗證，Fushi 無法取得影片串流，未製卡。請在瀏覽器開啟這部影片，播過這一句後再按生成",
   "mining_immersion_youtube_network_failed": "YouTube 製卡失敗：Fushi 無法連線至 YouTube 影片伺服器以取得句子音訊（網路或代理問題）。請在 Fushi 設定的網路代理中設定可存取 YouTube 的代理後重試。\n原因：$reason",
   "mining_still_format_jpg": "JPG（體積更小）",
   "mining_still_format_png": "PNG（無損）",

@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Video web",
   "mining_immersion_stream_resolve_failed": "Gagal mendapatkan stream video $source; kartu tidak dibuat",
   "mining_immersion_sync_video_export_failed": "Pembuatan kartu video tersinkron gagal: klip rekaman tidak dapat diekspor dengan audio dan video yang sinkron; rekam lagi atau buka video di aplikasi untuk membuat kartu",
+  "mining_immersion_youtube_bot_check": "YouTube meminta login untuk membuktikan Fushi bukan bot, sehingga streaming video tidak tersedia; kartu tidak dibuat. Buka video di browser, putar melewati baris ini, lalu buat lagi",
   "mining_immersion_youtube_network_failed": "Pembuatan kartu dari YouTube gagal: Fushi tidak dapat menjangkau server video YouTube untuk mengambil audio kalimat (masalah jaringan atau proxy). Atur proxy yang dapat mengakses YouTube di Pengaturan Fushi lalu coba lagi.\nAlasan: $reason",
   "mining_still_format_jpg": "JPG (lebih kecil)",
   "mining_still_format_png": "PNG (tanpa kehilangan)",

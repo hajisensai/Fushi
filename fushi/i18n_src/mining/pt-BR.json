@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Vídeo da web",
   "mining_immersion_stream_resolve_failed": "Não foi possível resolver o stream de vídeo de $source; nenhum cartão criado",
   "mining_immersion_sync_video_export_failed": "Falha ao criar cartão com vídeo sincronizado: não foi possível exportar o clipe gravado com áudio e vídeo sincronizados; grave de novo ou abra o vídeo no app para criar o cartão",
+  "mining_immersion_youtube_bot_check": "O YouTube pediu login para provar que o Fushi não é um robô, então o vídeo não pôde ser obtido; nenhum cartão criado. Abra o vídeo no navegador, reproduza até passar desta fala e gere novamente",
   "mining_immersion_youtube_network_failed": "Falha ao criar cartão do YouTube: o Fushi não conseguiu acessar os servidores de vídeo do YouTube para obter o áudio da frase (problema de rede ou proxy). Configure nas configurações do Fushi um proxy que acesse o YouTube e tente novamente.\nMotivo: $reason",
   "mining_still_format_jpg": "JPG (menor)",
   "mining_still_format_png": "PNG (sem perda)",

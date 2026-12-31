@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "فيديو ويب",
   "mining_immersion_stream_resolve_failed": "تعذّر الحصول على بث فيديو $source؛ لم تُنشأ بطاقة",
   "mining_immersion_sync_video_export_failed": "فشل إنشاء بطاقة بفيديو متزامن: تعذّر تصدير المقطع المسجّل بصوت وصورة متزامنين؛ سجّل مرة أخرى أو افتح الفيديو في التطبيق لإنشاء البطاقة",
+  "mining_immersion_youtube_bot_check": "طلب YouTube من Fushi تسجيل الدخول لإثبات أنه ليس روبوتًا، فتعذّر الحصول على بث الفيديو؛ لم تُنشأ بطاقة. افتح الفيديو في المتصفح وشغّله حتى تتجاوز هذه الجملة، ثم أعد الإنشاء",
   "mining_immersion_youtube_network_failed": "فشل إنشاء بطاقة من YouTube: تعذّر على Fushi الوصول إلى خوادم فيديو YouTube لجلب صوت الجملة (مشكلة في الشبكة أو الوكيل). اضبط في إعدادات Fushi وكيلًا يمكنه الوصول إلى YouTube ثم أعد المحاولة.\nالسبب: $reason",
   "mining_still_format_jpg": "JPG (أصغر)",
   "mining_still_format_png": "PNG (بدون فقدان)",

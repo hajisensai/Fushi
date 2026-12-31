@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Video web",
   "mining_immersion_stream_resolve_failed": "Không lấy được luồng video của $source; chưa tạo thẻ",
   "mining_immersion_sync_video_export_failed": "Tạo thẻ video đồng bộ thất bại: không thể xuất đoạn đã ghi với âm thanh và hình ảnh đồng bộ; hãy ghi lại hoặc mở video trong ứng dụng để tạo thẻ",
+  "mining_immersion_youtube_bot_check": "YouTube yêu cầu đăng nhập để chứng minh Fushi không phải bot nên không lấy được luồng video; chưa tạo thẻ. Hãy mở video trong trình duyệt, phát qua câu này rồi tạo lại",
   "mining_immersion_youtube_network_failed": "Tạo thẻ từ YouTube thất bại: Fushi không kết nối được với máy chủ video của YouTube để lấy âm thanh câu (sự cố mạng hoặc proxy). Hãy cấu hình proxy truy cập được YouTube trong Cài đặt Fushi rồi thử lại.\nLý do: $reason",
   "mining_still_format_jpg": "JPG (nhỏ hơn)",
   "mining_still_format_png": "PNG (không mất dữ liệu)",

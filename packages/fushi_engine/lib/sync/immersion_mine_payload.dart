@@ -38,6 +38,7 @@ class ImmersionMinePayload {
     this.cueStartMs,
     this.mineAtMs,
     this.clipCrop,
+    this.pageClip,
   }) : documentTitle = privateSource ? null : documentTitle,
        sourceUrl = privateSource ? null : sourceUrl;
 
@@ -211,6 +212,7 @@ class ImmersionMinePayload {
       cueStartMs: (json['cueStartMs'] as num?)?.round(),
       mineAtMs: (json['mineAtMs'] as num?)?.round(),
       clipCrop: ClipCropFraction.fromJson(json['clipCrop']),
+      pageClip: PageMediaClip.fromJson(json['pageClip']),
     );
   }
 
@@ -218,6 +220,10 @@ class ImmersionMinePayload {
   /// `<video>` 的 contain 几何算出）。tabCapture 录的是整个标签页视口，视频四周的播放器
   /// 黑底一起进了片段；服务端据此在抽动图/静帧时先 crop。null = 不裁（老扩展 / 画面已铺满）。
   final ClipCropFraction? clipCrop;
+
+  /// 浏览器页面播放器自己已经拿到的那几秒音画（YouTube）。有它就不必再向站点取流。
+  /// null = 老扩展，或那一句还没在页面里播过。
+  final PageMediaClip? pageClip;
 
   /// `subtitleTracks` 的解析：两侧文本与 `cueSentence` 同样经表单编码还原
   /// （[_normalizeIncomingText]）。不是对象 / 两侧都空 = null（字幕原文是可选内容，
@@ -370,6 +376,39 @@ String _stripImmersionAudioPaths(String value) => value
     .replaceAll(RegExp(r'[ \t]+\n'), '\n')
     .replaceAll(RegExp(r'\n{2,}'), '\n')
     .trim();
+
+/// 页面播放器缓冲里取出的一段媒体：音轨、画面轨各是一个完整的小文件（初始化段 + 连续分片）。
+/// 两条轨的分片边界不同，时间戳都是视频时间；[mediaStartMs] 是其中最早的一个。
+class PageMediaClip {
+  const PageMediaClip({
+    required this.audio,
+    required this.video,
+    required this.mediaStartMs,
+  });
+
+  final Uint8List audio;
+  final Uint8List video;
+  final int mediaStartMs;
+
+  /// 容错解析：缺任何一份都返回 null（当没带，照旧由服务端取流），不 400 整张卡。
+  static PageMediaClip? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final Uint8List? audio = ImmersionMinePayload._tryDecodeBase64(
+      raw['audioBase64'],
+    );
+    final Uint8List? video = ImmersionMinePayload._tryDecodeBase64(
+      raw['videoBase64'],
+    );
+    final Object? start = raw['mediaStartMs'];
+    if (audio == null || video == null) return null;
+    if (start is! num || !start.isFinite || start < 0) return null;
+    return PageMediaClip(
+      audio: audio,
+      video: video,
+      mediaStartMs: start.round(),
+    );
+  }
+}
 
 /// BUG-2192：捕获帧里可见视频画面的**比例**矩形（各分量 ∈ [0,1]，相对整帧宽/高）。
 ///
