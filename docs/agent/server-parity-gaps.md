@@ -193,13 +193,13 @@ the host routes below, a client cannot see a scanned music library at all.
 
 Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-design.md`. Size: L/XL.
 
-1. Move the scanner stack from `fushi/lib/src/media/music/` into `packages/fushi_engine`:
-   `music_library_scanner.dart`, `disc/music_disc_import.dart` and
-   `metadata/music_scrape_service.dart`. Inject the app-only parts: the
-   `onMusicSourceScanned` callback, paths, and the AcoustID key. Resolve the
-   `theme_song_detector` dependency, which is reached through `music_scrape_service.dart` /
-   `music_video_service.dart`. Keep the analyzer rule `fushi_pure_dart_package_imports`
-   (`packages/fushi_lints`) green: no Flutter, plugins or `package:fushi` in the engine.
+1. Done (2026-12-31, #6013): the scanner stack lives in
+   `packages/fushi_engine/lib/media/music/` (`music_library_scanner.dart`,
+   `disc/music_disc_import.dart`, `metadata/music_scrape_service.dart` and what they need) and
+   `packages/fushi_engine/lib/media/links/theme_song/`. The files left under
+   `fushi/lib/src/media/music/` only inject the app parts: the `onMusicSourceScanned`
+   callback, paths, the bundled AcoustID key and the UI language. The server must inject its
+   own cover directory (`EnginePaths.musicCoversDirectory`) and key when it wires step 2.
 2. Server scan: the server and the app share one scanner, the engine
    `packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart` (E1). Music is
    a kind the engine hands to the host (`LibraryScanHost.delegatedScanner`). Once the music
