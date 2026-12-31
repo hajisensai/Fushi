@@ -11,12 +11,16 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   ///
   /// 注意：视频域**不用**本闸门——视频 id 形如 `video/xxx`，合法地含 `/`，它有自己的
   /// `_extractVideoId` 校验。不要把视频接进来。
-  shelf.Response? _rejectUnsafeAssetId(String id, String label) {
-    if (id.isEmpty) return shelf.Response.notFound('Missing $label');
-    if (id.contains('/') || id.contains('\\') || id.contains('..')) {
-      return shelf.Response.forbidden('Invalid $label');
-    }
-    return null;
+  ///
+  /// [address] 是规范化路径里的地址段（[LibraryItemAddress]），过闸后用
+  /// [LibraryItemAddress.idOf] 取名字。字面写法照旧不许有分隔符；不透明标识里的名字可以有
+  /// （`12/12 第一卷`），但含 `..` 段的一样拒：名字只查库，这一道是纵深防御。
+  shelf.Response? _rejectUnsafeAssetId(String address, String label) {
+    if (address.isEmpty) return shelf.Response.notFound('Missing $label');
+    final bool unsafe = LibraryItemAddress.isOpaque(address)
+        ? hasParentSegment(LibraryItemAddress.idOf(address))
+        : address.contains('/') || _isTraversalId(address);
+    return unsafe ? shelf.Response.forbidden('Invalid $label') : null;
   }
 
   /// 「按名字取 / 存 / 删一个资产包」端点的共同骨架：词典 / 书 / 本地音频 / 有声书
@@ -76,6 +80,9 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           );
         } on StateError {
           return shelf.Response.notFound(notFoundMessage);
+        } on ArgumentError {
+          // 这个域的键不可能长这样（服务层拒收）：是请求的问题，不是 host 故障。
+          return shelf.Response.forbidden('Invalid item address');
         }
         final String etag;
         try {
@@ -150,10 +157,14 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         }
 
       case 'DELETE':
-        await PeerDeleteOperation.receive(
-          request.headers[PeerDeleteOperation.header],
-          delete,
-        );
+        try {
+          await PeerDeleteOperation.receive(
+            request.headers[PeerDeleteOperation.header],
+            delete,
+          );
+        } on ArgumentError {
+          return shelf.Response.forbidden('Invalid item address');
+        }
         return shelf.Response(204);
 
       default:
@@ -345,16 +356,19 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     const String coverSuffix = '/cover';
     if (reqPath.startsWith(bookPrefix) && reqPath.endsWith(coverSuffix)) {
       if (method != 'GET') return shelf.Response(405);
-      final String coverBookId = reqPath.substring(
+      final String coverAddress = reqPath.substring(
         bookPrefix.length,
         reqPath.length - coverSuffix.length,
       );
       final shelf.Response? unsafeCoverBookId = _rejectUnsafeAssetId(
-        coverBookId,
+        coverAddress,
         'book title',
       );
       if (unsafeCoverBookId != null) return unsafeCoverBookId;
-      final File? cover = await _resolveBookCover(svc, coverBookId);
+      final File? cover = await _resolveBookCover(
+        svc,
+        LibraryItemAddress.idOf(coverAddress),
+      );
       if (cover == null) return shelf.Response.notFound('Book cover not found');
       return serveFileWithRange(cover, request);
     }
@@ -364,15 +378,16 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     // 与 video /position 分支对称，但落 host 自己的 reader_positions DB（非 prefs）。
     const String progressSuffix = '/progress';
     if (reqPath.startsWith(bookPrefix) && reqPath.endsWith(progressSuffix)) {
-      final String progressBookKey = reqPath.substring(
+      final String progressAddress = reqPath.substring(
         bookPrefix.length,
         reqPath.length - progressSuffix.length,
       );
       final shelf.Response? unsafeProgressBookKey = _rejectUnsafeAssetId(
-        progressBookKey,
+        progressAddress,
         'book key',
       );
       if (unsafeProgressBookKey != null) return unsafeProgressBookKey;
+      final String progressBookKey = LibraryItemAddress.idOf(progressAddress);
       switch (method) {
         case 'GET':
           final RemoteBookProgress progress = await svc.getBookProgress(
@@ -428,9 +443,10 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       }
     }
 
-    final String bookId = reqPath.substring(bookPrefix.length);
-    final shelf.Response? unsafe = _rejectUnsafeAssetId(bookId, 'book title');
+    final String address = reqPath.substring(bookPrefix.length);
+    final shelf.Response? unsafe = _rejectUnsafeAssetId(address, 'book title');
     if (unsafe != null) return unsafe;
+    final String bookId = LibraryItemAddress.idOf(address);
 
     final PdfBookImportHost? pdfBooks = _libraryModules?.pdfBooks.valueOrNull;
     // 注：`.epub` 扩展名保留 → Content-Type 仍是 application/epub+zip
@@ -513,7 +529,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
               'api',
               'library',
               'books',
-              book.downloadId,
+              LibraryItemAddress.segmentText(book.downloadId),
               'cover',
             ],
             queryParameters: <String, String>{},
@@ -688,14 +704,10 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     }
 
     // reqPath 已在 _handleRequest 经 Uri.decodeFull 解码，此处无需再解码。
-    final String displayName = reqPath.substring(
-      '/api/library/localaudio/'.length,
-    );
-    final shelf.Response? unsafe = _rejectUnsafeAssetId(
-      displayName,
-      'displayName',
-    );
+    final String address = reqPath.substring('/api/library/localaudio/'.length);
+    final shelf.Response? unsafe = _rejectUnsafeAssetId(address, 'displayName');
     if (unsafe != null) return unsafe;
+    final String displayName = LibraryItemAddress.idOf(address);
 
     return _serveAssetPackage(
       request,

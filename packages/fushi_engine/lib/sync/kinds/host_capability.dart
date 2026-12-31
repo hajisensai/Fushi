@@ -92,7 +92,11 @@ enum HostCapability {
 
   /// host 按作品键回刮削元数据（`POST /api/library/metadata/works`）。没有这一位的
   /// host，client 退回按 `since` 拉（见 app 的 `sync_orchestrator/video_metadata.part.dart`）。
-  videoMetadataByKeys('videoMetadataByKeys');
+  videoMetadataByKeys('videoMetadataByKeys'),
+
+  /// host 的库单项端点认不透明标识（`LibraryItemAddress`）。没有这一位的 host 会把标识当成
+  /// 书名照收，client 不发给它。
+  opaqueItemAddress('opaqueItemAddress');
 
   const HostCapability(this.wireKey);
 

@@ -207,6 +207,14 @@ void _assertSafeName(String name) {
   }
 }
 
+/// 校验书名。书名是用户数据，可以含 `/` 与 `\`（`12/12 第一卷`）：它只用来查库，磁盘目录
+/// 取自行里的 `extractDir`。仍拒空名与 `..` 段。
+void _assertBookTitle(String title) {
+  if (title.isEmpty || hasParentSegment(title)) {
+    throw ArgumentError.value(title, 'title', 'unsafe book title');
+  }
+}
+
 /// [path] 指向的文件存在则原样返回，否则 null。async：host 跑在 app 主 isolate 上，路径可能落在网络盘
 /// （rclone / SMB 挂载）上，同步 existsSync 冷目录时会冻结整条 isolate（BUG-3756）。
 Future<String?> _existingFilePathAsync(String? path) async {

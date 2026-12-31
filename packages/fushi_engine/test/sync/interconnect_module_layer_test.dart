@@ -72,7 +72,7 @@ const String _kLegacyCapabilitiesJson =
     'tleDvd":false,"videoClipAudioDiscTitleDvdAngle":false,"videoSubtitle'
     'Backfill":false,"videoGraphicSubtitleTrack":false,"videoMetadataOrde'
     'ring":false,"serviceConfig":false,"sourceShare":false,"pluginRelay":'
-    'false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false},"tls":{"enabled":false},"pairing":{"v'
+    'false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false,"opaqueItemAddress":false},"tls":{"enabled":false},"pairing":{"v'
     '2":true}}';
 
 class _OcrService implements MangaOcrService {

@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/library_item_address.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart'
     show CanonicalJsonManifest;
@@ -1424,6 +1425,19 @@ abstract class _InterconnectSession extends SyncRemote
     );
   }
 
+  /// 按用户起的名字寻址的条目（书名、音频库显示名）在当前 host 上的地址段。
+  ///
+  /// 名字能当一个路径段就用它本身，不问 host。不能的（含斜杠等）要不透明标识，发之前确认
+  /// host 认识：老 host 会把标识当成书名收下，对它只能照旧发 `%2F`，由它拒收。
+  ///
+  /// 在 `_ensureResolved` / `_resolvedForLive` 之前取：取完之后到发出请求之间不再有等待，
+  /// 问的和发的是同一台 host。
+  Future<String> _titleSegment(String title) async =>
+      !LibraryItemAddress.isPlain(title) &&
+          (await hostCapabilities()).has(HostCapability.opaqueItemAddress)
+      ? LibraryItemAddress.encodeOpaque(title)
+      : LibraryItemAddress.plainSegment(title);
+
   // ── 字节传输 ──────────────────────────────────────────────────────
 
   @override
@@ -1995,9 +2009,6 @@ class InterconnectSyncBackend extends _InterconnectSession
 
 String _stripTrailingSlash(String value) =>
     value.endsWith('/') ? value.substring(0, value.length - 1) : value;
-
-String _encodeVideoId(String id) =>
-    id.split('/').map(Uri.encodeComponent).join('/');
 
 /// 推送请求带上本机存在起始时刻（[kPeerPushPresentSinceHeader]）。时刻未知（null）
 /// 就不发——host 按「未报」处理，与旧版 client 同一判据，不编造时刻。

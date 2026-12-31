@@ -218,6 +218,14 @@ bool _isLocalAudioAsset(String name) =>
     name.endsWith(_localAudioAssetSuffix) ||
     name.endsWith(_legacyLocalAudioAssetSuffix);
 
+/// 音频库显示名在云端的资产基名。显示名里的分隔符转义成字面文本（与书的云端文件夹名同一套
+/// [sanitizeTtuFilename]）：它在网盘 / FTP 上会被当成子目录。不含分隔符的名字原样，与旧版本
+/// 传的资产名一致；真名随包内清单走，不从资产名还原。
+String _localAudioAssetBase(String displayName) =>
+    displayName.contains('/') || displayName.contains(r'\')
+    ? sanitizeTtuFilename(displayName)
+    : displayName;
+
 /// 剥掉（新或旧）本地音源包后缀；两种后缀都不匹配时原样返回。
 String _stripLocalAudioAssetSuffix(String name) {
   if (name.endsWith(_localAudioAssetSuffix)) {
@@ -2295,9 +2303,9 @@ class SyncOrchestrator {
       ({LocalAudioDbEntry entry, String? contentId}) l,
       _CloudLocalAudio r,
     ) => isSameLocalAudioLibrary(
-      nameA: l.entry.displayName,
+      nameA: _localAudioAssetBase(l.entry.displayName),
       contentIdA: l.contentId,
-      nameB: r.base,
+      nameB: _localAudioAssetBase(r.base),
       contentIdB: r.contentId,
     );
 
@@ -2373,7 +2381,10 @@ class SyncOrchestrator {
         final _CloudLocalAudio? broken = toRepair[d];
         final String base =
             broken?.base ??
-            uniqueLocalAudioDisplayName(d.displayName, takenBases);
+            uniqueLocalAudioDisplayName(
+              _localAudioAssetBase(d.displayName),
+              takenBases,
+            );
         takenBases.add(base);
         tmp = _tmpFile(_localAudioAssetSuffix);
         await _packages.exportLocalAudioPackage(

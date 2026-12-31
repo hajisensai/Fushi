@@ -26,16 +26,22 @@ void main() {
       1,
       reason: '闸门必须唯一；再出现第二份实现就意味着有人又抄了一遍',
     );
-    // 除闸门自身与视频域的两处专用校验外，不得再有裸的 `..` 判断。
-    final int dotDotChecks = RegExp(
-      r"contains\('\.\.'\)",
-    ).allMatches(src).length;
+    // 穿越判断（`..` 段 / 反斜杠）只有 _isTraversalId 一份，资产闸门与视频 id 的两处校验都
+    // 调它；`contains('..')` 会把 `Wait... What` 这类名字当成穿越，任何地方都不许再写。
     expect(
-      dotDotChecks,
-      3,
-      reason:
-          '预期恰好 3 处：_rejectUnsafeAssetId 自身 + 视频 id 的两处专用校验。'
-          '多出来就是有人在新端点里手抄了穿越判断，请改调 _rejectUnsafeAssetId',
+      RegExp(r'bool _isTraversalId\(').allMatches(src).length,
+      1,
+      reason: '穿越判断必须唯一',
+    );
+    expect(
+      RegExp(r'_isTraversalId\(').allMatches(src).length,
+      4,
+      reason: '定义 1 处 + 资产闸门 1 处 + 视频 id 2 处',
+    );
+    expect(
+      RegExp(r"contains\('\.\.'\)").hasMatch(src),
+      isFalse,
+      reason: '有人在新端点里手抄了穿越判断，请改调 _rejectUnsafeAssetId',
     );
   });
 
