@@ -4059,7 +4059,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                     explicitExit: _exitBookRequested,
                   )) {
                     case ReaderBackStep.closeDictionary:
-                      clearDictionaryResult();
+                      dismissTopPopup();
                       return;
                     case ReaderBackStep.closeVisualizer:
                       _closeLyricsVisualizer();
@@ -5051,6 +5051,12 @@ $liveConfigJs
     if (!mounted) return;
     _releasePopupHead();
 
+    // 逐层关闭到最后一层（dismissTopPopup → _dismissPopupAt(0)）不经
+    // clearDictionaryResult()，在此同口径收尾查词会话选区与锚点句（幂等）。
+    _audiobook.lookupCue = null;
+    _selection.clear();
+    _mining.currentSentenceFavorited = false;
+    appModel.currentMediaSource?.clearCurrentCueSentence();
     // TODO-270 F/G：整条查词浮层栈关闭 = 一次「查词会话」结束，丢弃未制卡的多句
     // 草稿（避免下次查词带着上次没用掉的累积句）。制卡成功已在 onMineFromPopup
     // 清过，这里兜住「攒了几句但没制卡就关掉」的情况。
