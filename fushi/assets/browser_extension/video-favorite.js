@@ -171,7 +171,7 @@
   }
 
   function pageTitle() {
-    try { return String(document.title || ''); } catch (_) { return ''; }
+    try { return String((typeof fushiPageTitle === 'function' ? fushiPageTitle() : document.title) || ''); } catch (_) { return ''; }
   }
 
   // 切换收藏。回 Promise<bool|null>：切换后的状态；null = 没收藏上（已 toast 说明原因）。

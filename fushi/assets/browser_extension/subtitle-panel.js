@@ -1884,7 +1884,7 @@
       volume: Math.max(0, Math.min(100, Math.round(volume * 100))),
       controlRevision: remote.revision,
       site: typeof fushiSite === 'function' ? fushiSite() : 'other',
-      title: (typeof document !== 'undefined' && document.title) || '',
+      title: typeof fushiPageTitle === 'function' ? fushiPageTitle() : ((typeof document !== 'undefined' && document.title) || ''),
     };
   }
   function remoteState(includeCues) {
@@ -1981,7 +1981,7 @@
       ok: true,
       site: typeof fushiSite === 'function' ? fushiSite() : 'other',
       clip: clip,
-      title: (typeof document !== 'undefined' && document.title) || '',
+      title: typeof fushiPageTitle === 'function' ? fushiPageTitle() : ((typeof document !== 'undefined' && document.title) || ''),
     };
     var kind = clip && clip.kind;
     if (kind !== 'youtube' && kind !== 'netflix' && typeof fushiCaptureVideoFrame === 'function') {

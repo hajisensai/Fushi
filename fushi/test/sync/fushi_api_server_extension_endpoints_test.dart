@@ -111,6 +111,7 @@ class _FakeMining implements FushiRemoteMiningService, ExtensionMiningButtons {
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
   }) async {
     plainFields = fields;
     return RemoteMineResult(result: plainResult);

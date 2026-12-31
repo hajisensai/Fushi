@@ -79,7 +79,11 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
       secondary: str(body['secondarySubtitle']),
       cues: SubtitleCueTiming.listFromJson(body['subtitleCues']),
     ),
-    documentTitle: documentTitle,
+    // 页面脚本认得出的标题更准（网飞标签页的标题只有「Netflix」，脚本给剧名 + 集数）；
+    // 无痕页（documentTitle 为 null）照旧什么都不带。
+    documentTitle: documentTitle == null
+        ? null
+        : str(body['documentTitle']) ?? documentTitle,
     sourceUrl: sourceUrl,
     // YouTube 从流里裁画面，不用页面解码帧。
     screenshotBytes: youtubeId == null ? screenshot : null,

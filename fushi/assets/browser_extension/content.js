@@ -1410,6 +1410,8 @@ window.fushiMineContext = function () {
   // `window`（当前句）保持不变：cueStartMs / mineAtMs / {clip-timestamp} 仍指当前句。
   const composed = fushiComposedContext();
   return {
+    // 卡片来源网址：点击那一刻的地址，随队列项冻结（批量生成时早已离开这页）。
+    sourceUrl: typeof fushiCardSourceUrl === 'function' ? fushiCardSourceUrl() : '',
     window: w,
     // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：这里保留主
     // 字幕流，它就是主字幕；取制卡句时间窗内这条流的原文——多句合一时是合成句，否则是当前
@@ -1487,6 +1489,7 @@ window.fushiEnqueue = async function (fields, sentence) {
     youtubeId: youtubeId,
     netflixId: netflixId,
     documentTitle: documentTitle,
+    ...(ctx.sourceUrl ? { sourceUrl: ctx.sourceUrl } : {}),
     // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
     secondarySubtitle: ctx.secondarySubtitle || '',
     primarySubtitle: ctx.primarySubtitle || '',
@@ -1730,6 +1733,7 @@ async function fushiRunNetflixBatch(introGate) {
                 subtitleCues: q.subtitleCues || [],
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
+                ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
                 documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },
               (resp) => {
                 try { if (chrome.runtime.lastError) return resolve(null); } catch (_) { return resolve(null); }

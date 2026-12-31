@@ -10,14 +10,17 @@ import '../support/app_host_test_assembly.dart';
 class _FakeMining implements FushiRemoteMiningService {
   Map<String, String>? lastFields;
   String? lastSentence;
+  AnkiMiningContext? lastContext;
   ImmersionMinePayload? lastImmersion;
   @override
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
   }) async {
     lastFields = fields;
     lastSentence = sentence;
+    lastContext = context;
     return const RemoteMineResult(result: 'success');
   }
 
@@ -129,12 +132,16 @@ void main() {
     final resp = await _post(server.port, '/api/mine', {
       'fields': {'expression': '分かる', 'sentence': 'これは分かる'},
       'sentence': 'これは分かる',
+      'documentTitle': '記事',
+      'sourceUrl': 'https://example.com/a',
     }, 'tok');
     expect(resp.statusCode, 200);
     final out = jsonDecode(await resp.transform(utf8.decoder).join());
     expect(out['result'], 'success');
     expect(mining.lastFields?['expression'], '分かる');
     expect(mining.lastSentence, 'これは分かる');
+    expect(mining.lastContext?.documentTitle, '記事');
+    expect(mining.lastContext?.sourceUrl, 'https://example.com/a');
     await server.stop();
   });
 

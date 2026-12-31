@@ -685,11 +685,13 @@ void main() {
         cueSentence: 's',
         subtitleTracks: const SubtitleTrackTexts(primary: 's'),
         documentTitle: 'T',
+        sourceUrl: 'https://example.com/v',
         clipStartMs: 100,
         clipEndMs: 900,
         cueStartMs: 200,
       );
       expect(p.clipSourceKind, 'bilibili');
+      expect(p.sourceUrl, 'https://example.com/v');
       expect(p.clipSourcePart, 2);
       expect(p.clipSourcePlayurlBody, '{}');
       expect(p.screenshotBytes, <int>[1, 2, 3]);
@@ -706,6 +708,7 @@ void main() {
         cueSentence: 's',
         subtitleTracks: const SubtitleTrackTexts(primary: 's'),
         documentTitle: 'T',
+        sourceUrl: 'https://example.com/v',
         clipStartMs: 100,
         clipEndMs: 900,
         cueStartMs: 200,

@@ -13,7 +13,7 @@
 // 时间结算到最后一条样本，不再把超时等待的空档算进去。
 //
 // 身份：`web:` + fushiVideoKey()（YouTube 'yt-<id>'、Netflix movieId、其它 host+path），
-// 与字幕轨 store 同一把 key。标题用 document.title（app 侧 study_segments.title 快照）。
+// 与字幕轨 store 同一把 key。标题用 fushiPageTitle（网飞是剧名 + 集数，其余站点就是 document.title；app 侧 study_segments.title 快照）。
 //
 // 只追踪「像正片」的 <video>：画面尺寸 ≥ 200×120、时长 ≥ 30s（直播 Infinity 也算）——
 // YouTube 首页的悬停预览、Netflix 的卡片预告片也是 <video>，不能把刷首页算成看片。
@@ -106,7 +106,9 @@
 
   function pageTitle() {
     var t = '';
-    try { t = String(document.title || '').trim(); } catch (_) {}
+    try {
+      t = String((typeof fushiPageTitle === 'function' ? fushiPageTitle() : document.title) || '').trim();
+    } catch (_) {}
     return t.slice(0, 200);
   }
 

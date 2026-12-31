@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Quelllink",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "Seiten-URL (Link)",
+  "handlebar_url_plain": "Seiten-URL (nur Text)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Worthäufigkeiten aggregieren",
   "health_match_summary": "Übereinstimmung $pct%",

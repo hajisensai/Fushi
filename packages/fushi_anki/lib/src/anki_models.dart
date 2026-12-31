@@ -1624,6 +1624,8 @@ enum AnkiHandlebar {
   phoneticTranscriptions('{phonetic-transcriptions}'),
   documentTitle('{document-title}'),
   sourceLink('{source-link}'),
+  url('{url}'),
+  urlPlain('{url-plain}'),
   clipTimestamp('{clip-timestamp}'),
   subtitleTimings('{subtitle-timings}'),
   cardImage('{card-image}'),
@@ -1769,6 +1771,12 @@ class AnkiHandlebarRenderer {
         return context.documentTitle ?? '';
       case AnkiHandlebar.sourceLink:
         return renderSourceLink(context);
+      case AnkiHandlebar.url:
+        return renderSourceUrl(context);
+      case AnkiHandlebar.urlPlain:
+        return const HtmlEscape(
+          HtmlEscapeMode.element,
+        ).convert(webSourceUrlOf(context.sourceUrl)?.toString() ?? '');
       case AnkiHandlebar.clipTimestamp:
         return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
       case AnkiHandlebar.subtitleTimings:
@@ -1855,6 +1863,17 @@ class AnkiHandlebarRenderer {
     // 17 种界面语言共用一份模板，不能落任何一种自然语言。
     if (title.trim().isEmpty) return source.toHtml();
     return source.toHtml(label: title);
+  }
+
+  /// `{url}`：网页来源的链接，文字就是网址本身（与 Yomitan 同名占位符一致）。没有网页来源
+  /// （书籍、本地视频、隐身窗口）渲染成空串。只要网址不要链接用 `{url-plain}`。
+  static String renderSourceUrl(AnkiMiningContext context) {
+    final Uri? url = webSourceUrlOf(context.sourceUrl);
+    if (url == null) return '';
+    return '<a href="'
+        '${const HtmlEscape(HtmlEscapeMode.attribute).convert(url.toString())}'
+        '">${const HtmlEscape(HtmlEscapeMode.element).convert(url.toString())}'
+        '</a>';
   }
 
   /// [AnkiMiningContext.sourceUrl] 能否作为卡面链接：只认带主机的 http(s) 网址；

@@ -383,7 +383,8 @@ for (const url of [
     assert.strictEqual(w.windowObj.__queued, 0, '聊天词不进 YouTube 批量队列');
     const mines = w.sent.filter((m) => m && m.type === 'mine');
     assert.strictEqual(mines.length, 1);
-    assert.deepStrictEqual(Object.keys(mines[0]).sort(), ['documentTitle', 'fields', 'sentence', 'type']);
+    assert.deepStrictEqual(Object.keys(mines[0]).sort(), ['documentTitle', 'fields', 'sentence', 'sourceUrl', 'type']);
+    assert.strictEqual(mines[0].sourceUrl, url);
     assert.strictEqual(mines[0].sentence, '今日の配信も😊たのしい。 最高');
   });
 

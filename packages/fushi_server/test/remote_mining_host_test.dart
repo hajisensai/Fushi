@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
+import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
@@ -61,6 +62,37 @@ void main() {
     expect(jsonDecode(calls.single.raw), containsPair('expression', '食べる'));
     expect(calls.single.context.sentence, 'りんごを食べる');
     expect(mediaWrites, <String>['[{"dictionary":"D","path":"a.svg"}]']);
+  });
+
+  test('普通网页的纯文本卡：页面标题、网址、字幕原文随请求进落卡语境（w64VNcTngq）', () async {
+    await buildRemoteMineResponse(<String, dynamic>{
+      'fields': <String, String>{'expression': '食べる'},
+      'sentence': 'りんごを食べる',
+      'documentTitle': '記事の題',
+      'sourceUrl': 'https://example.com/a?x=1+2&y=%E3%81%82#frag',
+      'subtitleTracks': <String, String>{'primary': 'りんごを食べる'},
+    }, mining: build());
+    final AnkiMiningContext context = calls.single.context;
+    expect(context.sentence, 'りんごを食べる');
+    expect(context.documentTitle, '記事の題');
+    // 片段去掉；网址正文里的 + 与 %xx 不做表单还原。
+    expect(context.sourceUrl, 'https://example.com/a?x=1+2&y=%E3%81%82');
+    expect(context.subtitleTracks?.primary, 'りんごを食べる');
+  });
+
+  test('不是网页地址的来源当没有，不拒绝整张卡', () async {
+    for (final Object bad in <Object>['javascript:alert(1)', 'file:///x', 3]) {
+      final Map<String, dynamic> r = await buildRemoteMineResponse(
+        <String, dynamic>{
+          'fields': <String, String>{'expression': '食べる'},
+          'sentence': '',
+          'sourceUrl': bad,
+        },
+        mining: build(),
+      );
+      expect(r['result'], 'success');
+      expect(calls.last.context.sourceUrl, isNull);
+    }
   });
 
   test('失败带原因；notConfigured / duplicate 只回结果名', () async {

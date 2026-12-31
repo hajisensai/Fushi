@@ -13,6 +13,10 @@ const {
   fushiVideoCropFraction,
   parseBilibiliJson,
   netflixDocumentTitle,
+  netflixMetaTitle,
+  fushiOnNetflixMeta,
+  fushiPageTitle,
+  fushiCardSourceUrl,
   findCueIndexAt,
   pickPrimaryCueTrack,
 } = require('./subtitle-adapters.js');
@@ -238,6 +242,58 @@ test('netflixDocumentTitle falls back to document.title minus Netflix suffix', (
 test('netflixDocumentTitle null/empty doc -> empty string', () => {
   assert.strictEqual(netflixDocumentTitle(null), '');
   assert.strictEqual(netflixDocumentTitle(nfDoc(null, '')), '');
+});
+
+// w64VNcTngq ②：卡面来源只剩「Netflix 00:01:20 - 00:01:24」。
+function withPage(globals, run) {
+  const saved = {};
+  for (const k of Object.keys(globals)) {
+    saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+    Object.defineProperty(globalThis, k, { value: globals[k], configurable: true, writable: true });
+  }
+  try { return run(); } finally {
+    for (const k of Object.keys(globals)) {
+      if (saved[k]) Object.defineProperty(globalThis, k, saved[k]); else delete globalThis[k];
+    }
+  }
+}
+const nfLocation = (id) => ({
+  hostname: 'www.netflix.com', pathname: '/watch/' + id, href: 'https://www.netflix.com/watch/' + id + '?t=1#x',
+});
+
+test('只有站点名的 document.title 不是剧名', () => {
+  assert.strictEqual(netflixDocumentTitle(nfDoc(null, 'Netflix')), '');
+});
+
+test('网飞元数据 → 剧名 / 季 / 集 / 分集名；缺哪项少哪项；电影只有片名', () => {
+  const ep = { title: '呪術廻戦', season: 2, episode: 3, episodeTitle: '懐玉' };
+  assert.strictEqual(netflixMetaTitle(ep), '呪術廻戦 - S2:E3 懐玉');
+  assert.strictEqual(netflixMetaTitle({ ...ep, season: null }), '呪術廻戦 - E3 懐玉');
+  assert.strictEqual(netflixMetaTitle({ title: 'となりのトトロ', season: null, episode: null, episodeTitle: '' }), 'となりのトトロ');
+  assert.strictEqual(netflixMetaTitle(null), '');
+});
+
+test('控制条收起、页面标题只有「Netflix」时用播放器元数据；换集后不沿用上一集', () => {
+  fushiOnNetflixMeta({ videoId: '81', title: 'Show', season: 1, episode: 2, episodeTitle: 'Two' });
+  withPage({ document: nfDoc(null, 'Netflix'), location: nfLocation('81') }, () => {
+    assert.strictEqual(fushiPageTitle(), 'Show - S1:E2 Two');
+  });
+  withPage({ document: nfDoc(nfEl('Show', ['E3'], ''), 'Netflix'), location: nfLocation('82') }, () => {
+    assert.strictEqual(fushiPageTitle(), 'Show - E3');
+  });
+  withPage({ document: nfDoc(null, '記事'), location: { hostname: 'example.com', pathname: '/watch/81' } }, () => {
+    assert.strictEqual(fushiPageTitle(), '記事');
+  });
+});
+
+test('卡片来源网址：去片段；子 frame 用顶层页；跨源 / 非网页 / 隐身窗口的处理', () => {
+  const at = (location, top, chrome) => withPage({ location, window: { top }, chrome: chrome || {} }, fushiCardSourceUrl);
+  assert.strictEqual(at(nfLocation('81'), { location: nfLocation('81') }), 'https://www.netflix.com/watch/81?t=1');
+  assert.strictEqual(at({ href: 'https://chat.example/' }, { location: { href: 'https://page.example/v' } }), 'https://page.example/v');
+  const cross = { get location() { throw new Error('cross-origin'); } };
+  assert.strictEqual(at({ href: 'https://frame.example/' }, cross), 'https://frame.example/');
+  assert.strictEqual(at({ href: 'about:blank' }, cross), '');
+  assert.strictEqual(at({ href: 'https://page.example/' }, cross, { extension: { inIncognitoContext: true } }), '');
 });
 
 // ── asb 移植：stream-bridge 送来的两种新格式 ──

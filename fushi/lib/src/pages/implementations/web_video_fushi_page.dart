@@ -2062,6 +2062,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           subtitleTracks: row.subtitleTracks,
           providedClipWindow: cap.clipWindow,
           documentTitle: title,
+          sourceUrl: row.href,
           source: AnkiMiningSource.video,
           bookTitleTag: _appModel.prefsRepo.autoAddBookNameToTags
               ? BaseAnkiRepository.sanitizeTitleTag(title)

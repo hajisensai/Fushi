@@ -10,6 +10,7 @@ import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart';
+import 'package:fushi/src/web_browser/features/study/web_card_source.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
@@ -845,6 +846,7 @@ class WebBrowserVideoRemote extends ChangeNotifier {
       cueSentence: selection.cueSentence,
       subtitleTracks: range.subtitleTracks,
       documentTitle: session.title,
+      sourceUrl: webBrowserCardSourceOf(session.tab)?.url.toString(),
       clipStartMs: range.clipStartMs,
       clipEndMs: range.clipEndMs,
       cueStartMs: range.stillFrameAtMs,
@@ -874,6 +876,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
   required String cueSentence,
   required SubtitleTrackTexts? subtitleTracks,
   required String documentTitle,
+  required String? sourceUrl,
   required int clipStartMs,
   required int clipEndMs,
   required int cueStartMs,
@@ -915,6 +918,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
       cueSentence: cueSentence,
       subtitleTracks: subtitleTracks,
       documentTitle: title,
+      sourceUrl: sourceUrl,
       youtubeVideoId: id,
       clipStartMs: clipStartMs,
       clipEndMs: clipEndMs,
@@ -934,6 +938,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
     cueSentence: cueSentence,
     subtitleTracks: subtitleTracks,
     documentTitle: title,
+    sourceUrl: sourceUrl,
     screenshotBytes: screenshot,
     cueStartMs: cueStartMs,
     clipStartMs: clipSource ? clipStartMs : null,

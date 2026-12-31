@@ -1109,6 +1109,7 @@ async function fushiMineYoutubeItem(q) {
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
+        ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
         ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle, q.subtitleCues),
         ...fushiMiningButtonBody(q.fields),
         // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
@@ -2116,6 +2117,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...(msg.sourceUrl ? { sourceUrl: msg.sourceUrl } : {}),
             ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
             // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
@@ -2251,6 +2253,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...(msg.sourceUrl ? { sourceUrl: msg.sourceUrl } : {}),
             ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
             ...(clipStudy ? { study: clipStudy } : {}),

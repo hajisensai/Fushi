@@ -10,7 +10,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show MineOutcome, MineResult, MiningRequestOverrides;
+    show AnkiMiningContext, MineOutcome, MineResult, MiningRequestOverrides;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
@@ -91,9 +91,11 @@ abstract interface class FushiRemoteMiningTargetService {
   /// `defaultDeck`：不点名牌组时卡落进的那个牌组全名（老主机不带）。
   Future<Map<String, Object?>> miningTargets();
 
+  /// [context] 同 [FushiRemoteMiningService.mineEntry]。
   Future<RemoteMineLanding> mineEntryTo({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
     RemoteMiningTarget? target,
   });
 

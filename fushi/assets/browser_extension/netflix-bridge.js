@@ -453,8 +453,55 @@
       }
     } catch (_) {}
   }
+  // ── 剧名 / 季 / 集 ──
+  // 页面上读不到可靠的剧名（document.title 常只有「Netflix」，标题栏随控制条一起消失），播放器
+  // API 自带这份元数据（asbplayer 同一取法）。按地址栏的 /watch/<id> 查；那个 id 不是一集（剧集
+  // 主页跳进来）时退回正在播的 movieId。变了才发，接收端晚就绪时随 replayCues 重放。
+  var lastMetaPayload = null;
+  var lastMetaSig = '';
+  function intOrNull(v) {
+    var n = typeof v === 'string' && v ? Number(v) : v;
+    return typeof n === 'number' && isFinite(n) && Math.floor(n) === n ? n : null;
+  }
+  function call(target, method) {
+    try { return target && typeof target[method] === 'function' ? target[method]() : null; } catch (_) { return null; }
+  }
+  function currentVideoMeta(videoId) {
+    var api = null;
+    try { api = window.netflix.appContext.state.playerApp.getAPI(); } catch (_) { api = null; }
+    if (!api || typeof api.getVideoMetadataByVideoId !== 'function') return null;
+    var ids = [videoId, call(nfPlayer(), 'getMovieId')];
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i] === null || ids[i] === undefined || ids[i] === '') continue;
+      var video = null;
+      try { video = call(api.getVideoMetadataByVideoId(ids[i]), 'getCurrentVideo'); } catch (_) { video = null; }
+      var title = call(video, 'getTitle');
+      if (typeof title !== 'string' || !title.trim()) continue;
+      var meta = { __fushiNf: 'meta', videoId: videoId, title: title.trim(), season: null, episode: null, episodeTitle: '' };
+      if (call(video, 'isEpisodic') === true) {
+        var season = call(video, 'getSeason');
+        try { meta.season = intOrNull(season && season._season && season._season.seq); } catch (_) { meta.season = null; }
+        meta.episode = intOrNull(call(video, 'getEpisodeNumber'));
+        var episodeTitle = call(video, 'getEpisodeTitle');
+        meta.episodeTitle = typeof episodeTitle === 'string' ? episodeTitle.trim() : '';
+      }
+      return meta;
+    }
+    return null;
+  }
+  function harvestVideoMeta() {
+    var videoId = currentVideoId();
+    var meta = videoId ? currentVideoMeta(videoId) : null;
+    if (!meta) return;
+    var sig = JSON.stringify(meta);
+    if (sig === lastMetaSig) return;
+    lastMetaSig = sig;
+    lastMetaPayload = meta;
+    postCuesMessage(meta);
+  }
   if (typeof setInterval === 'function') {
     try { setInterval(harvestPlayerState, 2000); } catch (_) {}
+    try { setInterval(harvestVideoMeta, 2000); } catch (_) {}
   }
 
   // 按需取一条还没有地址的轨。串行：同时切两条轨会互相把对方切回去。
@@ -682,6 +729,7 @@
     if (!d) return;
     if (d.__fushiNf === 'replayCues') {
       // content.js（隔离世界）接收端就绪：重放全部已存档 cue，消除注入时序竞态。
+      if (lastMetaPayload) postCuesMessage(lastMetaPayload);
       if (lastTracksPayload) postCuesMessage(lastTracksPayload);
       for (var i = 0; i < cueArchive.length; i++) postCuesMessage(cueArchive[i]);
       return;

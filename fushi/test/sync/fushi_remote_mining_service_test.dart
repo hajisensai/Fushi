@@ -15,6 +15,7 @@ class _FakeMining implements FushiRemoteMiningService {
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
   }) async => const RemoteMineResult(result: 'success');
 
   @override

@@ -326,12 +326,18 @@ class ServerRemoteMiningService
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
-  }) async => (await mineEntryTo(fields: fields, sentence: sentence)).result;
+    AnkiMiningContext? context,
+  }) async => (await mineEntryTo(
+    fields: fields,
+    sentence: sentence,
+    context: context,
+  )).result;
 
   @override
   Future<RemoteMineLanding> mineEntryTo({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
     RemoteMiningTarget? target,
   }) async {
     // 弹窗把外字登记进 fields.dictionaryMedia 并渲染成占位 <img>；先把字节落缓存，
@@ -340,7 +346,7 @@ class ServerRemoteMiningService
     return _mineTo(
       target,
       jsonEncode(fields),
-      AnkiMiningContext(sentence: sentence),
+      context ?? AnkiMiningContext(sentence: sentence),
       'ServerMining.mineEntry',
     );
   }
