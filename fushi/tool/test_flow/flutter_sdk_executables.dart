@@ -1,8 +1,7 @@
 import 'dart:io';
 
-import 'light_client.dart' show selfDart;
-
 import 'flutter_sdk_paths.dart';
+import 'self_program.dart' show selfDart;
 
 /// Locates the `flutter` / `dart` launchers the repo tools spawn.
 ///
