@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:drift/drift.dart' show Value;
@@ -303,7 +304,8 @@ class VideoDownloadSubscriptionService {
   /// （正在检查时到来的调用由补的一轮负责）。
   Future<void> checkNow() {
     if (_disposed || _stopped) return Future<void>.value();
-    return _checks.trigger();
+    // 查的是全部到期订阅，不属于唤醒它的那次调用。
+    return AiCallContext.detached(_checks.trigger);
   }
 
   Future<void> _checkRound() async {

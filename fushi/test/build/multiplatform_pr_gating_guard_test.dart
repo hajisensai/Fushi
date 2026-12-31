@@ -1,4 +1,4 @@
-// tests-for-changes: .github/workflows/** fushi/tool/**/*.dart fushi/integration_test/** fushi/test_driver/** fushi/test/helpers/**
+// tests-for-changes: .github/scripts/server_smoke_status.sh .github/scripts/server_smoke_status_test.sh .github/workflows/** fushi/tool/**/*.dart fushi/integration_test/** fushi/test_driver/** fushi/test/helpers/**
 
 import 'dart:io';
 
@@ -601,6 +601,7 @@ void main() {
       '.github/actions/provide-baked-secrets/action.yml': apps,
       '.github/scripts/verify_torrent_abi.sh': <String>{'macos', 'server'},
       '.github/scripts/check_glibc_baseline.sh': <String>{'server'},
+      '.github/scripts/server_smoke_status.sh': <String>{'server'},
       // 原生库登记表与它的读取实现：每个平台 job 的随包清单 / 缺库语义 / 持久库件名都从它派生。
       'native/crates.json': all,
       'tool/native_crates.py': all,
@@ -1150,6 +1151,7 @@ unzip() {
       // #4998：冒烟判据按 JSON 结构判（jq -e），不按 CLI 的紧凑排版 grep。
       "jq -e '.lookup.dictionary == true'",
       'fushi_server serve --config',
+      'bash .github/scripts/server_smoke_status.sh',
       "jq -e '.downloads.backend == \"embedded\"'",
     ]) {
       expect(server, contains(needle), reason: 'linux-server 丢了：$needle');
@@ -1173,6 +1175,14 @@ unzip() {
     ).readAsStringSync();
     expect(gate, contains('dart analyze'));
     expect(gate, contains('fushi_server --help'));
+  });
+
+  test('Linux server 冒烟：就绪输出 JSON，超时、提前退出、状态请求失败均保留诊断', () {
+    final ProcessResult result = Process.runSync(resolveBash(), <String>[
+      '../.github/scripts/server_smoke_status_test.sh',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    expect(result.stdout, contains('early exit passed'));
   });
 
   test('macOS 包带内置 torrent 引擎 dylib（BUG-2865）', () {

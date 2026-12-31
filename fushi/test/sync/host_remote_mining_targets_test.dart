@@ -147,6 +147,8 @@ void main() {
   late _HostAppModel app;
   late int revisionBumps;
 
+  late List<bool> defaultRepoPreparedCalls;
+
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_host_save_to_');
     addTearDown(() {
@@ -215,7 +217,8 @@ void main() {
     app.srsProfileStoresReader = () => stores;
     revisionBumps = 0;
     // 主机默认那条链（main.dart 里读 hostMiningAnkiRepositoryProvider）：目标是复习时套激活配置的复习。
-    app.hostMiningRepositoryReader = () => app.target == SrsMiningTarget.srs
+    defaultRepoPreparedCalls = <bool>[];
+    BaseAnkiRepository hostDefaultRepo() => app.target == SrsMiningTarget.srs
         ? SrsMiningAnkiRepository(
             license: MiningChainLicense.forTesting,
             inner: anki,
@@ -226,6 +229,14 @@ void main() {
             ),
           )
         : anki;
+    app.hostMiningRepositoryReader = () {
+      defaultRepoPreparedCalls.add(false);
+      return hostDefaultRepo();
+    };
+    app.forwardedMiningRepositoryReader = () {
+      defaultRepoPreparedCalls.add(true);
+      return hostDefaultRepo();
+    };
   });
 
   Future<bool> hasTerm(String uid, String expression, String reading) async {
@@ -666,6 +677,24 @@ void main() {
         'deck': 'Grammar',
       });
       expect(await hasTerm(_uidB, '光', 'ひかり'), isTrue);
+    },
+  );
+
+  test(
+    'mineEntryTo (/api/mine) 走未制备链，mineForwardedTo (/api/mine/forward) 走已制备转发链',
+    () async {
+      defaultRepoPreparedCalls.clear();
+      final FushiRemoteMiningTargetService targeted =
+          service() as FushiRemoteMiningTargetService;
+
+      await targeted.mineEntryTo(fields: _fields('風', 'かぜ'), sentence: '風が吹く。');
+      await targeted.mineForwardedTo(
+        ForwardedMinePayload(
+          rawPayloadJson: jsonEncode(_fields('雲', 'くも')),
+          sentence: '雲が流れる。',
+        ),
+      );
+      expect(defaultRepoPreparedCalls, <bool>[false, true]);
     },
   );
 }

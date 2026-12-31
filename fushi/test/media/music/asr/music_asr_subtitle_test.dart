@@ -11,6 +11,7 @@ import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -640,10 +641,10 @@ void main() {
       await settings.setMusicVocalSeparation('music:source:3', true);
       final PreferencesRepository reloaded = PreferencesRepository(db);
       await reloaded.loadFromDb();
-      expect(reloaded.musicSubtitleVocalSeparation, <String, bool>{
-        'music:track:t1': false,
-        'music:source:3': true,
-      });
+      expect(
+        MusicPreferences(reloaded).musicSubtitleVocalSeparation,
+        <String, bool>{'music:track:t1': false, 'music:source:3': true},
+      );
     });
 
     test('只重跑写法统一：按上次记的识别器（sliding_song）沿用歌曲素材，不随此刻判定换成混音', () async {

@@ -658,6 +658,8 @@ class BrowserExtensionHost {
       // BUG-1718：词典自带 CSS + 用户自定义 CSS 随查词响应按 revision 门控下发，
       // 扩展弹窗才能和 app 内弹窗渲染出同一套词典样式（mdx 词典尤其依赖它）。
       popupDictionaryCssProvider: browserExtensionPopupDictionaryCss,
+      // 词典图片（外字 / 音调 SVG）：扩展弹窗的 <img> 从这里取，与互联 host 同一个引擎命令。
+      dictionaryMediaProvider: FushiDicts.mediaFile,
       // 弹窗尺寸精细化 Phase D：扩展弹窗被拖角调整尺寸后经 bridge 回写的 sink——clamp + 拖即
       // 解锁 + 只写扩展键（下次查词 browserExtensionThemeColors 读新 extensionPopupEffectiveSize
       // 即以新尺寸下发，闭环）。

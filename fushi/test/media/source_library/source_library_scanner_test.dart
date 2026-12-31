@@ -448,19 +448,26 @@ void main() {
       expect(plan.mangaArchives, isEmpty);
     });
 
-    test('包旁同名 .mokuro 归那个 ZIP 容器卷，不再另算一卷', () {
+    test('包旁同名 .mokuro 归那个压缩包卷（含 RAR/CBR/CB7），不再另算一卷', () {
       final String root = p.join('lib');
       final String cbz = p.join(root, 'vol1.cbz');
       final String zip = p.join(root, 'vol2.zip');
       final String rar = p.join(root, 'vol3.rar');
+      final String cb7 = p.join(root, 'vol4.cb7');
+      final String pdf = p.join(root, 'vol5.pdf');
       final ScanPlan plan = planScanFromFileList(<SourceFileEntry>[
         _file(cbz),
         _file(p.join(root, 'vol1.mokuro')),
         _file(zip),
         _file(p.join(root, 'vol2.zip.mokuro')),
-        // 7-Zip 分支不读 sidecar：rar 旁的 mokuro 照旧是独立一卷。
+        // BUG-2018：原生解包分支（RAR/CBR/CB7）同样读旁挂 sidecar。
         _file(rar),
         _file(p.join(root, 'vol3.mokuro')),
+        _file(cb7),
+        _file(p.join(root, 'vol4.cb7.mokuro')),
+        // PDF 栅格化路径不读 sidecar，旁挂 mokuro 照旧独立成卷。
+        _file(pdf),
+        _file(p.join(root, 'vol5.mokuro')),
       ], mangaRootPath: root);
 
       expect(plan.mangaArchives, <ScanMangaArchiveItem>[
@@ -472,10 +479,18 @@ void main() {
           archivePath: zip,
           mokuroSidecarPath: p.join(root, 'vol2.zip.mokuro'),
         ),
-        ScanMangaArchiveItem(archivePath: rar),
+        ScanMangaArchiveItem(
+          archivePath: rar,
+          mokuroSidecarPath: p.join(root, 'vol3.mokuro'),
+        ),
+        ScanMangaArchiveItem(
+          archivePath: cb7,
+          mokuroSidecarPath: p.join(root, 'vol4.cb7.mokuro'),
+        ),
+        ScanMangaArchiveItem(archivePath: pdf),
       ]);
       expect(plan.mangas.map((ScanMangaItem m) => m.mokuroPath), <String>[
-        p.join(root, 'vol3.mokuro'),
+        p.join(root, 'vol5.mokuro'),
       ]);
     });
 
@@ -772,6 +787,10 @@ void main() {
         p.join(tmp.path, 'Drama CD', 'Disc 1', '01.flac'),
       ).writeAsStringSync('fake');
       File(p.join(tmp.path, 'Drama CD', '02.mp3')).writeAsStringSync('fake');
+      // BUG-6425：抓轨清单不应让整张 CD 被当作视频的外挂音轨。
+      File(
+        p.join(tmp.path, 'Drama CD', 'Disc 1', 'CD.m3u'),
+      ).writeAsStringSync('01.flac\n../02.mp3\n');
       final int sid = await db.insertMediaSource(
         MediaSourcesCompanion.insert(
           label: 'Vids',
@@ -1407,14 +1426,86 @@ void main() {
   // Reuses parseM3u8 + VideoLibraryIntake, the same persistence as the manual
   // "playlist" button and the drag-drop importNewPlaylist path.
   group('SourceLibraryScanner.scan video playlist (TODO-1237)', () {
+    late Directory root;
     late Directory tmp;
     setUp(() {
-      tmp = Directory.systemTemp.createTempSync('todo1237_scan_');
+      root = Directory.systemTemp.createTempSync('todo1237_scan_');
+      tmp = Directory(p.join(root.path, 'lists'))..createSync();
     });
     tearDown(() {
       try {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        if (root.existsSync()) root.deleteSync(recursive: true);
       } catch (_) {}
+    });
+
+    // 真文件放到扫描目录外，确保只有清单会把它们带入视频库。
+    void episodes(Directory dir) {
+      for (final String name in <String>['ep1.mp4', 'ep2.mp4']) {
+        File(p.join(dir.path, name)).writeAsStringSync(name);
+      }
+    }
+
+    test('BUG-6425 首导和重扫只新增可用视频，文件恢复后按原名补入', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final VideoBookRepository repo = VideoBookRepository(db);
+      final File list = File(p.join(tmp.path, 'list.m3u8'));
+      final int sid = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'Playlist',
+          mediaKind: 'video',
+          rootPath: tmp.path,
+          createdAt: 1000,
+        ),
+      );
+      final SourceLibraryRow source = (await db.getMediaSourceById(sid))!;
+      Future<void> scan() async {
+        final SourceScanSummary result = await SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        ).scan(source);
+        expect(result.error, isNull);
+      }
+
+      File(p.join(root.path, 'track.FLAC')).writeAsStringSync('audio');
+      list.writeAsStringSync('../missing.mkv\n../track.FLAC\n');
+      await scan();
+      expect(await repo.listAll(), isEmpty);
+      expect(await db.getAllMediaCollections(), isEmpty);
+      expect(await db.getRecentActivityEvents(limit: 10), isEmpty);
+
+      episodes(root);
+      list.writeAsStringSync(
+        '#EXTM3U\n../missing.mkv\n../track.FLAC\n#EXTINF:-1,First\n../ep1.mp4\n',
+      );
+      await scan();
+      final MediaCollectionRow collection =
+          (await db.getAllMediaCollections()).single;
+      final VideoBookRow first = (await repo.listAll()).single;
+      expect(first.title, 'First');
+      Future<List<String>> members() async => (await db.getCollectionItems(
+        collection.id,
+      )).map((MediaCollectionItemRow r) => r.entryKey).toList();
+      expect(await members(), <String>[first.bookUid]);
+
+      list.writeAsStringSync(
+        '../ep1.mp4\n../ep2.mp4\n../missing.mkv\n../track.FLAC\n',
+      );
+      await scan();
+      expect(await members(), <String>[first.bookUid, 'video/ep2']);
+      expect(await repo.listAll(), hasLength(2));
+
+      final File recovered = File(p.join(root.path, 'missing.mkv'));
+      recovered.writeAsStringSync('recovered');
+      await scan();
+      await scan();
+      expect(await members(), <String>[
+        first.bookUid,
+        'video/ep2',
+        'video/missing',
+      ]);
+      expect(await repo.listAll(), hasLength(3));
+      expect(await db.getRecentActivityEvents(limit: 10), hasLength(1));
     });
 
     test('m3u8 manifest imports as N per-episode rows + a playlist collection '
@@ -1424,12 +1515,13 @@ void main() {
       final VideoBookRepository repo = VideoBookRepository(db);
 
       // A 2-episode m3u8; relative paths resolve against the manifest's dir.
+      episodes(root);
       File(p.join(tmp.path, 'series.m3u8')).writeAsStringSync('''
 #EXTM3U
 #EXTINF:-1,Episode 1
-ep1.mp4
+../ep1.mp4
 #EXTINF:-1,Episode 2
-ep2.mp4
+../ep2.mp4
 ''');
 
       final int sid = await db.insertMediaSource(
@@ -1458,7 +1550,7 @@ ep2.mp4
       }
       expect(
         rootRegistry.resolveNullable(byUid['video/ep1']!.videoPath),
-        p.normalize(p.join(tmp.path, 'ep1.mp4')),
+        p.normalize(p.join(root.path, 'ep1.mp4')),
       );
 
       // playlist 合集：type=playlist，名=m3u8 basename，成员按序 = 各集 uid。
@@ -1495,12 +1587,13 @@ ep2.mp4
     test('BUG-1739 已删除的 m3u8 playlist 合集重扫不复活', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
+      episodes(root);
       File(p.join(tmp.path, 'series.m3u8')).writeAsStringSync('''
 #EXTM3U
 #EXTINF:-1,Episode 1
-ep1.mp4
+../ep1.mp4
 #EXTINF:-1,Episode 2
-ep2.mp4
+../ep2.mp4
 ''');
       final int sid = await db.insertMediaSource(
         MediaSourcesCompanion.insert(
@@ -1666,12 +1759,13 @@ Show S01E02.mkv
         addTearDown(db.close);
         final VideoBookRepository repo = VideoBookRepository(db);
 
+        episodes(root);
         File(p.join(tmp.path, 'series.m3u8')).writeAsStringSync('''
 #EXTM3U
 #EXTINF:-1,Episode 1
-ep1.mp4
+../ep1.mp4
 #EXTINF:-1,Episode 2
-ep2.mp4
+../ep2.mp4
 ''');
 
         final int sid = await db.insertMediaSource(
@@ -1727,13 +1821,16 @@ ep2.mp4
         addTearDown(db.close);
         final VideoBookRepository repo = VideoBookRepository(db);
 
+        final Directory original = Directory(p.join(root.path, 'sub_a'))
+          ..createSync();
+        episodes(original);
         final File manifest = File(p.join(tmp.path, 'series.m3u8'));
         manifest.writeAsStringSync('''
 #EXTM3U
 #EXTINF:-1,Episode 1
-sub_a/ep1.mp4
+../sub_a/ep1.mp4
 #EXTINF:-1,Episode 2
-sub_a/ep2.mp4
+../sub_a/ep2.mp4
 ''');
 
         final int sid = await db.insertMediaSource(
@@ -1754,15 +1851,18 @@ sub_a/ep2.mp4
             r.bookUid: rootRegistry.localPathOrEmpty(r.videoPath),
         };
 
+        for (final File file in original.listSync().whereType<File>()) {
+          file.deleteSync();
+        }
         // The user edits the manifest so every episode path differs (here a
         // different subdirectory), changing the resolved first-episode path. The
         // playlist collection identity (its basename-derived name) is unchanged.
         manifest.writeAsStringSync('''
 #EXTM3U
 #EXTINF:-1,Episode 1
-sub_b/ep1.mp4
+../sub_b/ep1.mp4
 #EXTINF:-1,Episode 2
-sub_b/ep2.mp4
+../sub_b/ep2.mp4
 ''');
 
         await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);

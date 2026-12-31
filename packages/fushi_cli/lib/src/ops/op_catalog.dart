@@ -3,6 +3,7 @@ library;
 
 import 'package:fushi_cli/src/ctl_routes.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 谁在调用。决定 [OpParam.userGate] 参数从哪来。
@@ -134,12 +135,13 @@ class OpInvoker {
   /// 调用 [id]。
   ///
   /// [grantedGates]：运行时替用户注入的表态参数（AI 运行时在确认后传入，或可逆
-  /// 操作直接传入全部）。[captureUndo]：可撤销操作执行前抓快照、执行后返回撤销
+  /// 操作直接传入全部）。[origin]：从哪来（见 [CtlCallOrigin]）。[captureUndo]：可撤销操作执行前抓快照、执行后返回撤销
   /// 载荷。
   Future<OpInvocation> invoke(
     String id,
     Map<String, Object?> args, {
     OpCaller caller = OpCaller.user,
+    CtlCallOrigin origin = CtlCallOrigin.app,
     Set<String> grantedGates = const <String>{},
     bool captureUndo = false,
   }) async {
@@ -164,17 +166,25 @@ class OpInvoker {
           : aroundRun(captureAndRun, before);
     }
 
-    final Object? result = await op.runWith(
-      () => call = buildCall(
-        op,
-        args,
-        caller: caller,
-        grantedGates: grantedGates,
-        undoReceipt: undo == null ? null : OpUndoReceipt(),
-      ),
-      ready: _ready(),
-      aroundHandler: undo == null ? null : withUndo,
-    );
+    final Object? result;
+    try {
+      result = await op.runWith(
+        () => call = buildCall(
+          op,
+          args,
+          caller: caller,
+          origin: origin,
+          grantedGates: grantedGates,
+          undoReceipt: undo == null ? null : OpUndoReceipt(),
+        ),
+        ready: _ready(),
+        aroundHandler: undo == null ? null : withUndo,
+      );
+    } on AiRouteUndeclaredFailure catch (failure) {
+      // 处理器跑完了才拦下的：写下的那部分照样能撤销。
+      if (undo == null || !failure.returned) rethrow;
+      throw failure.withUndo(undo.record(call, before, failure.result));
+    }
     return OpInvocation(
       op: op,
       result: result,
@@ -192,6 +202,7 @@ class OpInvoker {
     FushiOp op,
     Map<String, Object?> args, {
     OpCaller caller = OpCaller.user,
+    CtlCallOrigin origin = CtlCallOrigin.app,
     Set<String> grantedGates = const <String>{},
     OpUndoReceipt? undoReceipt,
   }) {
@@ -244,6 +255,7 @@ class OpInvoker {
         params: pathParams,
         body: body,
         fromModel: caller == OpCaller.model,
+        origin: origin,
         undoReceipt: undoReceipt,
       ),
     );

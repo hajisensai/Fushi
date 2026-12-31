@@ -184,6 +184,15 @@ Future<void> _encodePreview(
       'apad[a]',
     );
   }
+  // 录像里查了哪个词、第几毫秒点的（扣掉片头和剪掉的段落），跟着文件走。
+  final Map<String, Object?>? lookup = tl['lookup'] as Map<String, Object?>?;
+  final int lookupAt = (lookup?['atMs'] as int?) ?? 0;
+  int lookupMs = lookupAt - trimStartMs;
+  for (final Object? c in (tl['cuts'] as List<Object?>? ?? <Object?>[])) {
+    final List<Object?> cut = c! as List<Object?>;
+    final int from = math.max(cut[0]! as int, trimStartMs);
+    lookupMs -= math.max(0, math.min(cut[1]! as int, lookupAt) - from);
+  }
   final String outMp4 = '${outDir.path}/$scene.mp4';
   await _ffmpeg(<String>[
     ...args,
@@ -211,6 +220,12 @@ Future<void> _encodePreview(
     ..._kBt709,
     '-r',
     '$fps',
+    if (lookup != null) ...<String>[
+      '-metadata',
+      'comment=${jsonEncode(<String, Object?>{
+        'lookup': <String, Object?>{...lookup, 'atMs': lookupMs},
+      })}',
+    ],
     '-movflags',
     '+faststart',
     outMp4,

@@ -56,7 +56,6 @@ import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_settings_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_navigator.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
-import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -603,42 +602,21 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
         msg: t.audiobook_export_clip_in_progress,
         severity: ToastSeverity.info,
       );
-      final MangaMiningAudioClip? clip = resolveMangaLineAudioClip(
+      final Directory dir = workDir = await createScratchTemp(
+        'fushi_manga_clip_',
+      );
+      final (
+        :MangaAudioClipExportResult result,
+        :String? text,
+      ) = await exportMangaLineClipVideo(
         registration: await loadMangaAudio(_database, bookKey),
         lineIndex: lineIndex,
         lineId: lineId,
         headPadMs: _prefs.miningAudioHeadPadMs,
         tailPadMs: _prefs.miningAudioTailPadMs,
+        pageBytes: (int page) => loadMangaMiningPageBytes(session, page),
+        workDir: dir,
       );
-      if (clip == null || !await File(clip.inputPath).exists()) {
-        ErrorLogService.instance.log(
-          'MangaReadAloud.exportClip',
-          'no rendered audio for line $lineId (index=$lineIndex, '
-              'resolved=${clip != null})',
-          StackTrace.current,
-        );
-        if (_host.readAloudHostAlive) {
-          FushiToast.show(
-            msg: t.audiobook_export_clip_failed,
-            severity: ToastSeverity.error,
-          );
-        }
-        return;
-      }
-      final Uint8List? pageBytes = await loadMangaMiningPageBytes(
-        session,
-        clip.line.page,
-      );
-      workDir = await createScratchTemp('fushi_manga_clip_');
-      final MangaAudioClipExportResult result = pageBytes == null
-          ? const MangaAudioClipExportResult.failure(
-              MangaAudioClipExportFailure.pageImage,
-            )
-          : await synthMangaAudioClipVideo(
-              pageBytes: pageBytes,
-              clip: clip,
-              workDir: workDir,
-            );
       final String? videoPath = result.videoPath;
       if (videoPath == null) {
         if (_host.readAloudHostAlive) {
@@ -655,7 +633,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
           await deliverAudiobookClipVideo(
             videoPath: videoPath,
             fileName: 'manga_clip_${DateTime.now().millisecondsSinceEpoch}.mp4',
-            subject: clip.line.text,
+            subject: text ?? '',
             isDesktop: isDesktop,
           );
       if (_host.readAloudHostAlive) toastAudiobookClipDelivery(delivered);

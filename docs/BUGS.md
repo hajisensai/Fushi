@@ -46,10 +46,27 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5914 条。点号进各自文件。
+> 共 5932 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6967](bugs/BUG-6967-settings-masthead-scroll-progress.md) | ✅ | ✅ | 设置页页头完全收起后仍随滚轮补间重复重建 |
+| [BUG-6966](bugs/BUG-6966-android-popup-see-through-hcpp.md) | ✅ | ✅ | Android 自编包的查词弹窗没有底，词条直接叠在书页上 |
+| [BUG-6965](bugs/BUG-6965-windows-update-concurrent-launcher-installer-race.md) | ✅ | ✅ | Windows 应用内更新缺少单实例互斥：双更新链并发写目录并撞进 DLL 替换空窗（找不到 fbdcdio_paranoia-2.dll） |
+| [BUG-6964](bugs/BUG-6964-paused-read-unit-accounting.md) | ✅ | ✅ | 停表期间翻动后，恢复阅读会重复计数或误扣字数和页数 |
+| [BUG-6963](bugs/BUG-6963-study-clock-millisecond-drift.md) | ✅ | ✅ | 高频阅读事件逐次截掉不足一毫秒，读速随采样频率漂移 |
+| [BUG-6962](bugs/BUG-6962-ankiconnect-https-plain-socket.md) | ✅ | ✅ | AnkiConnect 开启 HTTPS 后连接工厂仍用明文 Socket，导致向 HTTPS 端口发明文 HTTP 报 400 |
+| [BUG-6961](bugs/BUG-6961-manga-webtoon-visible-page-no-text.md) | ✅ | ✅ | 条漫滚进视口的页没有文字层，识别过的气泡点不出字 |
+| [BUG-6960](bugs/BUG-6960-webtoon-touch-scroll-not-native.md) | ✅ | ✅ | 手机端条漫滚动不如原生列表顺滑 |
+| [BUG-6959](bugs/BUG-6959-continuous-page-viewport-gap.md) | ✅ | ✅ | 连续滚动整屏翻动时，相邻可见区间之间漏掉整行 |
+| [BUG-6958](bugs/BUG-6958-extension-sentence-tts-fallback.md) | ✅ | ✅ | 浏览器插件制卡忽略例句 TTS 兜底发音 |
+| [BUG-6957](bugs/BUG-6957-srs-card-frequency-placeholder.md) | 🚧 | 🚧 | 没有词频的词，复习卡上显示「9999999」 |
+| [BUG-6956](bugs/BUG-6956-windows-reader-study-focus.md) | ✅ | ✅ | Windows 阅读时钟误把 WebView2 取得焦点当成切窗 |
+| [BUG-6955](bugs/BUG-6955-fushidicts-multi-path-deinflect-drops-glossaries.md) | ✅ | ✅ | 查词多变形路径同词头先到先得导致主力词典释义被丢弃 |
+| [BUG-6954](bugs/BUG-6954-video-mine-notice-hover.md) | ✅ | ✅ | 悬停视频制卡气泡时撤销按钮上下闪动，撤销后下一张卡停表 |
+| [BUG-6953](bugs/BUG-6953-api-server-missing-dictionary-media-route.md) | ✅ | ✅ | 浏览器扩展连着 app 时，查词弹窗里的词典图片全部取不到 |
+| [BUG-6952](bugs/BUG-6952-video-loop-clock-target.md) | ✅ | ✅ | 视频循环当前句在紧邻字幕交接时反复跳到上一句 |
+| [BUG-6951](bugs/BUG-6951-winfsp-sidecar-validation.md) | ✅ | ✅ | Windows 虚拟盘路径校验报 1005，刮削仍下载无法写入的图片 |
 | [BUG-6948](bugs/BUG-6948-disk-fills-from-reproducible-files.md) | ✅ | ✅ | 可再生产物与被杀的 git 传输把磁盘写满 |
 | [BUG-6946](bugs/BUG-6946-link-music-cover-missing.md) | ✅ | ✅ | 关系网与「同一作品」里的歌曲、专辑不显示封面 |
 | [BUG-6945](bugs/BUG-6945-dart-test-spellings-bypass-scheduler.md) | ✅ | ✅ | Dart 测试换个写法就不进调度器 |
@@ -73,6 +90,7 @@
 | [BUG-6927](bugs/BUG-6927-reader-author-font-size-family-ignores-user-settings.md) | ✅ | ✅ | 书里写死字号 / 字体时，阅读设置落不到正文 |
 | [BUG-6926](bugs/BUG-6926-reader-author-dark-text-unreadable-on-dark-theme.md) | ✅ | ✅ | 深色主题下，书里写死的深色字看不见 |
 | [BUG-6925](bugs/BUG-6925-reader-docked-bar-covers-text.md) | ✅ | ✅ | 阅读器工具栏选「贴边」时，栏盖住正文底部几行 |
+| [BUG-6924](bugs/BUG-6924-video-profile-switch-remaining-startup-prefs.md) | 🚧 | 🚧 | 切换配置后，已打开的视频页有五项设置仍停在开片时的值 |
 | [BUG-6923](bugs/BUG-6923-cloud-push-promisor-lookup.md) | ✅ | ✅ | 推快照给云机前在部分克隆里问「有没有这个提交」，一问一分多钟，被当成推送卡住杀掉 |
 | [BUG-6922](bugs/BUG-6922-develop-guards-red-after-1230-merges.md) | 🚧 | ✅ | 12-30 几次合并后 develop 上 analyze 与四条守卫是红的 |
 | [BUG-6921](bugs/BUG-6921-sched-cloud-not-asked-while-overloaded.md) | ✅ | ✅ | 本机过载、排着一个多小时的测试，云端机器一台也没叫 |
@@ -216,7 +234,7 @@
 | [BUG-6501](bugs/BUG-6501-fushi-dialog-apple-gray.md) | ✅ | ✅ | Fushi 外观的确认框与弹层用了 Apple 系统灰，不跟主题色 |
 | [BUG-6500](bugs/BUG-6500-sched-waits-for-cloud-machine-never-asked.md) | ✅ | ✅ | 两家云端都配置时，本机一直等一台没叫过的 Codex 机器 |
 | [BUG-6499](bugs/BUG-6499-local-machine-takes-offloadable-work.md) | ✅ | ✅ | 能外派的测试压在本机：改了调度器的分支整轮上不了云，`--here` 不用理由就能钉住 |
-| [BUG-6498](bugs/BUG-6498-local-gate-skips-jsdom-tests.md) | 🚧 | 🚧 | 本机合并门的 browser-extension 项不跑 test/js（jsdom），绿了也可能盖过托管的红 |
+| [BUG-6498](bugs/BUG-6498-local-gate-skips-jsdom-tests.md) | ✅ | ✅ | 本机合并门的 browser-extension 项不跑 test/js（jsdom），绿了也可能盖过托管的红 |
 | [BUG-6497](bugs/BUG-6497-wight-win-links-and-python3.md) | ✅ | ✅ | wight-win 上打不开目录链接、没有 python3，两类测试只在这台机器上红 |
 | [BUG-6496](bugs/BUG-6496-cloud-slot-held-by-cancelled-prepare.md) | ✅ | ✅ | 作业取消后云端名额几十分钟不放，一直显示 stopping |
 | [BUG-6494](bugs/BUG-6494-studio-bilingual-line-breaks-flattened.md) | ✅ | ✅ | 字幕工作台认不出每句两行的双语字幕、拆日语会把中文一起留下 |
@@ -236,7 +254,7 @@
 | [BUG-6480](bugs/BUG-6480-video-caret-secondary-first.md) | ✅ | ✅ | 播放中进选词光标先落在副字幕 |
 | [BUG-6479](bugs/BUG-6479-ext-youtube-live-chat-lookup.md) | ✅ | ✅ | 浏览器扩展：YouTube 直播聊天 / 聊天回放里查不了词；弹出式聊天被当成视频页 |
 | [BUG-6478](bugs/BUG-6478-voice-exec-param-needs-user.md) | ✅ | ✅ | AI 助手能悄悄换掉朗读引擎合成时启动的程序 |
-| [BUG-6477](bugs/BUG-6477-ftp-truncated-dictionary-package-not-detected.md) | 🚧 | 🚧 | FTP 上旧版本留下的残缺词典包认不出来，一直不重传 |
+| [BUG-6477](bugs/BUG-6477-ftp-truncated-dictionary-package-not-detected.md) | ✅ | ✅ | FTP 上旧版本留下的残缺词典包认不出来，一直不重传 |
 | [BUG-6476](bugs/BUG-6476-webdav-move-non-ascii-destination.md) | ✅ | ✅ | WebDAV 地址含中日文目录时，旧文件夹改名迁移每次都失败 |
 | [BUG-6475](bugs/BUG-6475-stats-file-deleted-after-reupload.md) | ✅ | ✅ | 导出阅读进度时，按文件名寻址的云端会把刚传的统计文件删掉 |
 | [BUG-6474](bugs/BUG-6474-update-relay-metadata-trusted.md) | ✅ | ✅ | 第三方镜像给的更新信息能让 App 自动安装、并提供提权哈希 |
@@ -288,7 +306,7 @@
 | [BUG-6428](bugs/BUG-6428-source-condition-watch-cancel-in-flight-probe.md) | ✅ | ✅ | 书架状况表取消订阅后，做到一半的重算还会把剩下的书探完 |
 | [BUG-6427](bugs/BUG-6427-sched-config-reload-waits-for-idle.md) | ✅ | ✅ | 调度器忙时改 workers / cloud 配置迟迟不生效 |
 | [BUG-6426](bugs/BUG-6426-disc-reclaimed-row-member-returns.md) | 🚧 | 🚧 | 原盘回收重复行后，成员记录又回到旧合集，留下 0 条目空壳 |
-| [BUG-6425](bugs/BUG-6425-playlist-scan-imports-missing-files.md) | 🚧 | 🚧 | 扫描播放列表清单时，文件已不存在的集和 CD 音轨也照样入库 |
+| [BUG-6425](bugs/BUG-6425-playlist-scan-imports-missing-files.md) | ✅ | ✅ | 扫描播放列表清单时，文件已不存在的集和 CD 音轨也照样入库 |
 | [BUG-6424](bugs/BUG-6424-cloud-worker-no-gcc14.md) | ✅ | ✅ | 自动接活的云端机器没装 g++-14，派去的活全部准备失败 |
 | [BUG-6423](bugs/BUG-6423-fushi-server-install-engine-cascade.md) | 🚧 | 🚧 | fushi_server 测试在托管 CI 偶发大片「installEngine 已经在这个 isolate 里调用过」连锁失败 |
 | [BUG-6422](bugs/BUG-6422-disc-box-partial-episode-playlists.md) | ✅ | ✅ | disc-box-partial-episode-playlists |
@@ -313,13 +331,13 @@
 | [BUG-6403](bugs/BUG-6403-delete-local-file-compares-path-text.md) | 🚧 | 🚧 | 删除条目并勾选「同时删除本地文件」时只比路径文本，会误删经另一条路径入库、还在用的文件 |
 | [BUG-6402](bugs/BUG-6402-dist-worker-unused-caches-chrome-clones.md) | ✅ | ✅ | dist-worker-unused-caches-chrome-clones |
 | [BUG-6401](bugs/BUG-6401-host-collection-manifest-stale-on-external-write.md) | 🚧 | 🚧 | host-collection-manifest-stale-on-external-write |
-| [BUG-6400](bugs/BUG-6400-audiobook-panel-full-rebuild-per-second.md) | 🚧 | 🚧 | audiobook-panel-full-rebuild-per-second |
-| [BUG-6399](bugs/BUG-6399-player-profile-switch-stale-style.md) | 🚧 | 🚧 | player-profile-switch-stale-style |
-| [BUG-6398](bugs/BUG-6398-server-smoke-no-log-on-timeout.md) | 🚧 | 🚧 | server-smoke-no-log-on-timeout |
+| [BUG-6400](bugs/BUG-6400-audiobook-panel-full-rebuild-per-second.md) | ✅ | ✅ | audiobook-panel-full-rebuild-per-second |
+| [BUG-6399](bugs/BUG-6399-player-profile-switch-stale-style.md) | ✅ | ✅ | 切换配置后，已打开的视频页仍显示旧字幕和弹幕样式 |
+| [BUG-6398](bugs/BUG-6398-server-smoke-no-log-on-timeout.md) | ✅ | ✅ | server-smoke-no-log-on-timeout |
 | [BUG-6397](bugs/BUG-6397-anidb-sequel-duplicate-season-one.md) | ✅ | ✅ | anidb-sequel-duplicate-season-one |
 | [BUG-6396](bugs/BUG-6396-windows-engine-abort-while-commit-exhausted.md) | 🚧 | 🚧 | Windows 后台无操作时引擎 abort（系统提交内存几乎耗尽） |
 | [BUG-6395](bugs/BUG-6395-lookup-crash-false-report-on-clean-exit.md) | ✅ | ✅ | 弹窗开着时正常退出，下次启动被误报成查词闪退 |
-| [BUG-6394](bugs/BUG-6394-lyrics-selection-favorite-without-position.md) | 🚧 | 🚧 | lyrics-selection-favorite-without-position |
+| [BUG-6394](bugs/BUG-6394-lyrics-selection-favorite-without-position.md) | ✅ | ✅ | lyrics-selection-favorite-without-position |
 | [BUG-6393](bugs/BUG-6393-ext-page-sentence-non-p-block.md) | ✅ | ✅ | 浏览器扩展：词不在 `<p>` 里（YouTube 标题等）时制卡没有句子 |
 | [BUG-6392](bugs/BUG-6392-popup-tail-render-repeated-style.md) | ✅ | ✅ | 查词弹窗补齐大词条时重复计算样式与排版 |
 | [BUG-6391](bugs/BUG-6391-dict-browse-duplicate-section-keys.md) | ✅ | ✅ | 词典翻阅索引页同名分段共用一个 key，报 Duplicate keys |
@@ -863,10 +881,10 @@
 | [BUG-5827](bugs/BUG-5827-audiobook-card-studio-unreachable.md) | ✅ | ✅ | audiobook-card-studio-unreachable |
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | ✅ | ✅ | audiobook-persist-dir-second-deleter |
-| [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
+| [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | ✅ | ✅ | remote-graphic-subtitle-temp-handjoin |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | ✅ | ✅ | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
-| [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | 🚧 | 🚧 | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
+| [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | ✅ | ✅ | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
 | [BUG-5820](bugs/BUG-5820-b3-server-host-context-scratch-root-unregistered.md) | ✅ | ✅ | integration/batch3 守卫红：fushi_server 的 server_database_host_context.dart 直接取 scratchRootDirectory 未登记 |
 | [BUG-5819](bugs/BUG-5819-b3-integration-stale-guards.md) | 🚧 | 🚧 | b3-integration-stale-guards |
 | [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | ✅ | ✅ | storage-usage-ledger-bytes |
@@ -1513,7 +1531,7 @@
 | [BUG-5126](bugs/BUG-5126-ai-media-link-verdict-cache-full-read.md) | ✅ | ✅ | ai-media-link-verdict-cache-full-read |
 | [BUG-5125](bugs/BUG-5125-web-novel-chapter-fetch-full-reparse.md) | ✅ | ✅ | web-novel-chapter-fetch-full-reparse |
 | [BUG-5124](bugs/BUG-5124-web-novel-merge-entries-overwrite.md) | ✅ | ✅ | web-novel-merge-entries-overwrite |
-| [BUG-5123](bugs/BUG-5123-cli-ui-only-ops-gaps.md) | 🚧 | ✅ | cli-ui-only-ops-gaps |
+| [BUG-5123](bugs/BUG-5123-cli-ui-only-ops-gaps.md) | ✅ | ✅ | cli-ui-only-ops-gaps |
 | [BUG-5122](bugs/BUG-5122-subtitle-glossary-regenerate-overwrites-job.md) | ✅ | ✅ | subtitle-glossary-regenerate-overwrites-job |
 | [BUG-5121](bugs/BUG-5121-stall-test-preemption-noise.md) | ✅ | ✅ | stall-test-preemption-noise |
 | [BUG-5120](bugs/BUG-5120-kavita-evict-rescans-shelf-per-victim.md) | ✅ | ✅ | Kavita 缓存淘汰每删一本扫两遍书架、逐本查用户数据表（O(M·N) 查询） |
@@ -3732,7 +3750,7 @@
 | [BUG-2424](bugs/BUG-2424-reader-cross-chapter-input-discarded.md) | ✅ | ✅ | 换章加载期滚轮输入被丢弃且跨章冷却窗锚在加载完成 |
 | [BUG-2423](bugs/BUG-2423-sync-conflict-title-truncated.md) | ✅ | ✅ | 同步冲突卡片书名单行省略，同系列多条冲突只剩同一前缀无法分辨 |
 | [BUG-2422](bugs/BUG-2422-settings-surface-ladder-flat.md) | ✅ | ✅ | 设置页页面底/导航窗格/卡片三层对比度仅1.05糊成一片（M3阶梯最挤段+全局关阴影） |
-| [BUG-2421](bugs/BUG-2421-favorite-words-cross-device-gaps.md) | 🚧 | 🚧 | 收藏的单词跨端看不到：wire 丢归属 + 云同步绑死统计开关 + 备份按统计表删除 |
+| [BUG-2421](bugs/BUG-2421-favorite-words-cross-device-gaps.md) | ✅ | ✅ | 收藏的单词跨端看不到：wire 丢归属 + 云同步绑死统计开关 + 备份按统计表删除 |
 | [BUG-2420](bugs/BUG-2420-import-dialog-says-epub-for-18-formats.md) | ✅ | 🚧 | 书籍导入 UI 通篇写死 EPUB，实际支持 18 种格式 |
 | [BUG-2419](bugs/BUG-2419-windows-pdf-import-hangs-pdfium-missing.md) | ✅ | ✅ | Windows PDF 导入永久卡在「导入 EPUB…」：pdfium.dll 从未进入安装包 |
 | [BUG-2418](bugs/BUG-2418-popup-dismiss-animation-toggle.md) | ✅ | ✅ | 滑动关闭弹窗的动画只能靠开墨水屏模式关掉，没有独立开关 |
@@ -3920,7 +3938,7 @@
 | [BUG-2188](bugs/BUG-2188-dict-download-failure-reason-swallowed.md) | ✅ | ✅ | 词典下载失败原因被吞：单行标题截断 + 摘要措辞错成导入失败 + 无镜像回退 |
 | [BUG-2187](bugs/BUG-2187-custom-theme-reader-colors-dead.md) | ✅ | ✅ | 自定义主题的正文/背景/选区/链接色在阅读器里永远不生效（key 严格等值 + 读已停写的旧扁平偏好） |
 | [BUG-2170](bugs/BUG-2170-netflix-batch-intro-overlay.md) | ✅ | ✅ | Netflix 批量自动制卡切集后把片头年龄分级 overlay 录进卡片 |
-| [BUG-2169](bugs/BUG-2169-sync-non-drive-transient-no-retry.md) | 🚧 | 🚧 | 非 Google Drive 云后端瞬时网络错误零重试 |
+| [BUG-2169](bugs/BUG-2169-sync-non-drive-transient-no-retry.md) | ✅ | ✅ | 非 Google Drive 云后端瞬时网络错误零重试 |
 | [BUG-2168](bugs/BUG-2168-cf-download-redirects-to-github.md) | ✅ | ✅ | 下载页选 Cloudflare 镜像却被 302 到 GitHub |
 | [BUG-2167](bugs/BUG-2167-windows-exit-abort-gamepads-static-thread.md) | ✅ | ✅ | Windows 每次退出 fail-fast 崩溃 0xc0000409：gamepads 全局对象析构 joinable std::thread |
 | [BUG-2166](bugs/BUG-2166-lookup-popup-border-hidden-by-webview.md) | ✅ | ✅ | 查词浮层四边描边被 WebView 盖住（只剩顶栏和圆角弧可见） |
@@ -4071,7 +4089,7 @@
 | [BUG-2021](bugs/BUG-2021-libtorrent-ci-compile-gate.md) | ✅ | ✅ | libtorrent native 构建在 PR 阶段无编译门（Android 侧从未在 CI 编译过） |
 | [BUG-2020](bugs/BUG-2020-identity-json-path-rebase-unregistered.md) | ✅ | ✅ | 刮削 P1 新增的 identityJson 两列漏登记 kPathRebaseColumns，合入即把 develop 打红 |
 | [BUG-2019](bugs/BUG-2019-sgre-ingame-lookup-provider-admission.md) | ✅ | ✅ | SGRE 游戏内查词命中被原生提供者准入门静默丢弃 |
-| [BUG-2018](bugs/BUG-2018-manga-7z-archive-mokuro-ignored.md) | 🚧 | 🚧 | RAR/CBR/CB7 漫画包内嵌与旁挂 mokuro OCR 不被识别 |
+| [BUG-2018](bugs/BUG-2018-manga-7z-archive-mokuro-ignored.md) | ✅ | ✅ | RAR/CBR/CB7 漫画包内嵌与旁挂 mokuro OCR 不被识别 |
 | [BUG-2017](bugs/BUG-2017-epub-selfclosing-script-empty-plaintext.md) | ✅ | ✅ | EPUB 自闭合 script 标签吞掉正文导致章节纯文本为空、有声书匹配率 0 |
 | [BUG-2016](bugs/BUG-2016-galgame-gate-red-on-develop.md) | ✅ | ✅ | develop 上 galgame 守卫门长期红：engine-support.yaml 缺逗号 + dll_main 行数棘轮被 include 顶破 |
 | [BUG-2015](bugs/BUG-2015-reader-continuous-chapter-scroll.md) | ✅ | ✅ | 连续阅读跨章由惯性误触且整页黑屏跳转 |

@@ -220,6 +220,7 @@ class _FakeSource implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     downloaded.add(title);
     await destination.writeAsBytes(<int>[1]);

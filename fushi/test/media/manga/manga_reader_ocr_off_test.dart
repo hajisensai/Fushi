@@ -19,6 +19,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// 本地模型已就绪；[statusGate] 非空时引擎探测要等它放行（模拟探测期间改设置）。
 /// 整卷识别挂着不出结果，直到订阅被取消。
@@ -127,6 +128,17 @@ class _Host extends Fake implements MangaReaderOcrHost {
       unavailable.add(reason);
   @override
   void ocrPageTextSourcesChanged() {}
+  int recovered = 0;
+  final Map<int, String> overlays = <int, String>{};
+  @override
+  void ocrHostApplyPayload(MokuroPayload payload) => ocrHostPayload = payload;
+  @override
+  void ocrVolumeTextRecovered() => recovered++;
+  @override
+  Set<int> ocrHostLoadedPageIndices() => <int>{0};
+  @override
+  Future<void> ocrHostReplacePageOverlay(int page, MokuroImage image) async =>
+      overlays[page] = image.blocks.single.lines.join();
 }
 
 EpubBookRow _rowAt(String directory) => EpubBookRow(
@@ -239,6 +251,28 @@ void main() {
     await settle();
     expect(registry.running('book'), isNull);
     expect(registry.queuedDirectories('book'), isEmpty);
+  });
+
+  test('识别文字被外部改过：开着的阅读器重读眼前这一卷，别的目录的通知不理', () async {
+    open('off');
+    final String directory = rootRegistry.localPathOrEmpty(
+      host.ocrHostBookRow.extractDir,
+    );
+    File(p.join(directory, 'manga.json')).writeAsStringSync(
+      '{"pages":[{"url":"p1.jpg","width":10,"height":10,"blocks":'
+      '[{"box":[0,0,5,5],"vertical":true,"font_size":4,"lines":["改后"]}]}]}',
+    );
+    registry.notifyTextEdited(p.join(directory, 'other'));
+    await settle();
+    expect(host.recovered, 0);
+
+    registry.notifyTextEdited(directory);
+    await untilReal(() => host.overlays.isNotEmpty, what: '重读后的文字上到页面');
+    expect(host.recovered, 1);
+    expect(host.ocrHostPayload!.images.single.blocks.single.lines, <String>[
+      '改后',
+    ]);
+    expect(host.overlays, <int, String>{0: '改后'});
   });
 
   test('cancelReaderAutomatic 只停阅读器自动排的（含排队的其它章）', () async {

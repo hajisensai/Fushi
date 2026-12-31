@@ -5,6 +5,7 @@
 // 更不会推到 Anki。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -98,6 +99,7 @@ void main() {
       tester,
       provider: null,
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.lapisStyle,
         client: MockClient((http.Request request) async {
           requests += 1;
           return _openAiReply('{}');
@@ -132,6 +134,7 @@ void main() {
       provider: _usableProvider(),
       initialCustomCss: '.card { color: teal; }',
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.lapisStyle,
         client: MockClient(
           (http.Request request) async => _openAiReply(
             '{"explanation":"例句放大加粗",'

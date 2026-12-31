@@ -3,6 +3,7 @@
 // 一直发到整份稿子发完。连续两次就整次停下。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -36,6 +37,7 @@ Map<String, Object?> _body(String content, String stop) => <String, Object?>{
 ) {
   final List<int> sent = <int>[];
   final AiChatClient client = AiChatClient(
+    feature: AiFeature.subtitleProofread,
     rateLimiter: AiRateLimiter(),
     client: MockClient((http.Request request) async {
       final String? reply = replies[sent.length];

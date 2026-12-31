@@ -31,7 +31,6 @@ _rawCopies = <(String, Map<String, int>)>[
       'lib/src/creator/enhancements/pick_image_enhancement.dart': 1,
       'lib/src/feedback/feedback_store.dart': 1,
       'lib/src/media/audiobook/tts/tts_voice_settings_page.dart': 1,
-      'lib/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart': 1,
       'lib/src/media/music/music_lyrics_backdrop_image.dart': 1,
       'lib/src/media/video/video_lua_script_manager.dart': 1,
       'lib/src/media/video/video_shader_manager.dart': 1,
@@ -71,7 +70,7 @@ _rawCopies = <(String, Map<String, int>)>[
     <String, int>{
       'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart': 2,
       'lib/src/media/manga/reader/page/manga_selection_dispatch.dart': 1,
-      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart': 1,
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart': 1,
       'lib/src/pages/implementations/video_fushi/subtitle.part.dart': 1,
       'lib/src/sync/auto_backup/backup_folder_mirror.dart': 2,
       'lib/src/sync/backup_service.dart': 3,

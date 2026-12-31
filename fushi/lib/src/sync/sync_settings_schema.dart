@@ -289,9 +289,30 @@ SettingsDestination buildSyncBackupDestination() {
             value: (SettingsContext ctx) => _syncSettings(ctx).syncStats,
             onChanged: (SettingsContext ctx, bool value) async {
               _syncSettings(ctx).syncStats = value;
+              final SyncRepository repo = SyncRepository(ctx.appModel.database);
+              await repo.setSyncStatsEnabled(value);
+              // 没单独设过的收藏夹开关跟着变，界面上要看得出来。
+              _syncSettings(ctx).syncFavorites = await repo
+                  .isSyncFavoritesEnabled();
+              ctx.refresh();
+            },
+          ),
+          // 云备份通道的收藏夹（BUG-2421）：没单独设过时跟着上面的「同步统计」。互联通道
+          // 另有自己的开关（interconnect.share_favorites），所以只在云通道会跑时显示。
+          SettingsSwitchItem(
+            id: 'sync.favorites',
+            title: t.sync_favorites,
+            subtitle: t.interconnect_share_favorites_hint,
+            icon: FushiIcons.star,
+            visible: (SettingsContext ctx) =>
+                _cloudSyncOn(ctx) &&
+                _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
+            value: (SettingsContext ctx) => _syncSettings(ctx).syncFavorites,
+            onChanged: (SettingsContext ctx, bool value) async {
+              _syncSettings(ctx).syncFavorites = value;
               await SyncRepository(
                 ctx.appModel.database,
-              ).setSyncStatsEnabled(value);
+              ).setSyncFavoritesEnabled(value);
             },
           ),
           // 设备级「同步设置」（反馈 AWp-0BtDDv，默认关）：可移植的偏好设置随云备份与
@@ -1863,6 +1884,7 @@ class _SyncSettingsState {
   /// 复习数据的自动同步（`sync.srs_auto_sync`，默认开，反馈 VNz9dsLeIy）。
   bool srsAutoSync = true;
   bool syncStats = true;
+  bool syncFavorites = true;
   bool syncWebHistory = false;
 
   /// 设备级「同步设置」（`sync.settings`，默认关，AWp-0BtDDv）。
@@ -2023,6 +2045,7 @@ class _SyncSettingsState {
       interconnectAutoSync = await _repo.isInterconnectAutoSyncEnabled();
       srsAutoSync = await _repo.isSrsAutoSyncEnabled();
       syncStats = await _repo.isSyncStatsEnabled();
+      syncFavorites = await _repo.isSyncFavoritesEnabled();
       syncWebHistory = await _repo.isWebHistorySyncEnabled();
       syncPortableSettings = await _repo.isSettingsSyncEnabled();
       backupMergeSettings = await _repo.isBackupMergeSettingsEnabled();

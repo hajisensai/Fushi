@@ -30,6 +30,7 @@ AiChatClient _clientReplying(
   String content, {
   void Function(Map<String, Object?> body)? onRequest,
 }) => AiChatClient(
+  feature: AiFeature.acquire,
   client: MockClient((http.Request request) async {
     onRequest?.call(jsonDecode(request.body) as Map<String, Object?>);
     return http.Response(
@@ -655,6 +656,7 @@ void main() {
     test('调用失败：AiChatFailure 原样抛出', () async {
       await assign();
       final AiChatClient failing = AiChatClient(
+        feature: AiFeature.acquire,
         client: MockClient(
           (http.Request request) async => http.Response('nope', 500),
         ),

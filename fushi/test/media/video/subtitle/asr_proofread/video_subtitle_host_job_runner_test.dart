@@ -738,6 +738,7 @@ void main() {
   test('AI 请求失败：任务以「暂停：AI 请求失败（原因）」结束；识别稿已缓存，重提交不再识别', () async {
     final _Settings settings = _Settings();
     AiChatClient failing({Future<void>? cancelled}) => AiChatClient(
+      feature: AiFeature.subtitleProofread,
       client: MockClient(
         (http.Request request) async => http.Response('{}', 401),
       ),
@@ -835,6 +836,7 @@ void main() {
     );
 
     AiChatClient failing({Future<void>? cancelled}) => AiChatClient(
+      feature: AiFeature.subtitleProofread,
       client: MockClient(
         (http.Request request) async => http.Response('{}', 401),
       ),

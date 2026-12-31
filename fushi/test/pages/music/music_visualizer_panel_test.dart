@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/music/music_side_panel.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
@@ -173,7 +174,9 @@ void main() {
     await tester.tap(toggle);
     await _settle(tester);
     expect(
-      prefs.musicVisualizerTunings[LyricVisualizerMode.cappella.prefValue],
+      MusicPreferences(
+        prefs,
+      ).musicVisualizerTunings[LyricVisualizerMode.cappella.prefValue],
       hasLength(1),
     );
     await tester.pumpWidget(const SizedBox.shrink());

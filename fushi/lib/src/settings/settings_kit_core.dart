@@ -52,8 +52,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadTitle,
         fushiMastheadBadgeExtent,
         fushiMastheadCompact,
-        fushiMastheadProgressOf,
-        kFushiMastheadTrackedOffset;
+        fushiMastheadProgressOf;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleTier;
@@ -1130,9 +1129,16 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
     with StateResourceScope<SettingsFloatingHeader> {
   bool _collapsed = false;
 
-  /// 页头大字形态（重设计外壳，墨水屏除外）下的滚动偏移（封顶
-  /// [kFushiMastheadTrackedOffset]，再往下进度已满、不必逐帧重建）。
+  // 记原始位置：窗口跨过宽窄断点或切换减弱动态效果时，需要按新条件重算。
   double _mastheadOffset = 0;
+  bool _compact = false;
+  bool _motionEnabled = true;
+
+  double _progressAt(double offset) => fushiMastheadProgressOf(
+    compact: _compact,
+    motionEnabled: _motionEnabled,
+    offset: offset,
+  );
 
   /// 上一次 build 是否走了页头大字形态：只有它需要逐帧跟踪偏移，胶囊形态仍只
   /// 认 [_collapsed] 两态。
@@ -1169,13 +1175,13 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
     // （路由转场期间），读 offset 会断言。
     final double offset = controller.positions.first.pixels;
     final bool collapsed = offset > 12;
-    if (collapsed != _collapsed) setState(() => _collapsed = collapsed);
-    if (_masthead) {
-      final double tracked = offset.clamp(0.0, kFushiMastheadTrackedOffset);
-      if (tracked != _mastheadOffset) {
-        setState(() => _mastheadOffset = tracked);
-      }
-    }
+    // 只在视觉进度变化时重建。页头收完之后，滚轮补间仍会产生许多偏移。
+    final bool changed = _masthead
+        ? _progressAt(offset) != _progressAt(_mastheadOffset)
+        : collapsed != _collapsed;
+    _mastheadOffset = offset;
+    _collapsed = collapsed;
+    if (changed) setState(() {});
   }
 
   // 与其它顶部浮动胶囊同一个整体缩放（[kFushiFloatingCapsuleScale]）。
@@ -1193,11 +1199,9 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
   /// 随正文滚动，页名在绘制层按库页的进度曲线缩小、版面同步
   /// 收短；滚到页头下面的正文由壳铺的 [FushiMastheadPanel] 底板遮住。
   Widget _buildMasthead(BuildContext context) {
-    final double p = fushiMastheadProgressOf(
-      compact: fushiMastheadCompact(context),
-      motionEnabled: fushiMotionEnabled(context),
-      offset: _mastheadOffset,
-    );
+    _compact = fushiMastheadCompact(context);
+    _motionEnabled = fushiMotionEnabled(context);
+    final double p = _progressAt(_mastheadOffset);
     final IconData? icon = widget.leadingIcon;
     // 与音乐 / 媒体服务器二级页同一行（[FushiMastheadHeader]）：返回键 + 页名大字
     // + 分类形状徽标 + 平铺动作（放不下才收「⋯」）。不画「当前分组名」小字：
@@ -1676,10 +1680,14 @@ class SettingsModifiedRow extends StatelessWidget {
     required this.onReset,
     required this.child,
     super.key,
+    this.resetTooltip,
   });
 
   final bool modified;
   final VoidCallback onReset;
+
+  /// 行尾按钮的说明；null = 「恢复默认」。
+  final String? resetTooltip;
   final Widget child;
 
   @override
@@ -1737,7 +1745,8 @@ class SettingsModifiedRow extends StatelessWidget {
                                 'settings-reset-default',
                               ),
                               icon: const FushiIcon(FushiIcons.undo),
-                              tooltip: t.settings_reset_to_default,
+                              tooltip:
+                                  resetTooltip ?? t.settings_reset_to_default,
                               onPressed: onReset,
                             ),
                           )
@@ -2412,6 +2421,8 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
       _jumpBarHeight,
     ]);
     double inset() => statusTop + _headerHeight.value + _jumpBarHeight.value;
+    // 缓存只随本次布局存活。页头收缩完后，滚动本身不会改变底板的输入。
+    FushiMastheadPanel? panel;
     return SafeArea(
       top: false,
       bottom: false,
@@ -2450,22 +2461,30 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
                   _liveHeaderHeight,
                   _jumpBarHeight,
                 ]),
-                builder: (BuildContext context, Widget? _) =>
-                    FushiMastheadPanel(
-                      height:
-                          statusTop +
-                          _liveHeaderHeight.value +
-                          _jumpBarHeight.value,
-                      progress:
-                          !widget.bodyConsumesTopPadding ||
-                              !_controller.hasClients
-                          ? 0
-                          : fushiMastheadProgressOf(
-                              compact: fushiMastheadCompact(context),
-                              motionEnabled: fushiMotionEnabled(context),
-                              offset: _controller.positions.first.pixels,
-                            ),
-                    ),
+                builder: (BuildContext context, Widget? _) {
+                  final double height =
+                      statusTop +
+                      _liveHeaderHeight.value +
+                      _jumpBarHeight.value;
+                  final double progress =
+                      !widget.bodyConsumesTopPadding || !_controller.hasClients
+                      ? 0
+                      : fushiMastheadProgressOf(
+                          compact: fushiMastheadCompact(context),
+                          motionEnabled: fushiMotionEnabled(context),
+                          offset: _controller.positions.first.pixels,
+                        );
+                  final FushiMastheadPanel? last = panel;
+                  if (last != null &&
+                      last.height == height &&
+                      last.progress == progress) {
+                    return last;
+                  }
+                  return panel = FushiMastheadPanel(
+                    height: height,
+                    progress: progress,
+                  );
+                },
               ),
             )
           else

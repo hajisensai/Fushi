@@ -126,7 +126,7 @@ Future<String?> showSrsFieldAiFor(
           preview: SrsFieldAiPromptPreview(note: note(), task: action.task),
         ),
     send: (AiSrsFieldPrompt prompt) async {
-      final AiChatClient client = AiChatClient();
+      final AiChatClient client = AiChatClient(feature: AiFeature.srsNoteField);
       try {
         return await sendAiSrsFieldPrompt(
           client: client,

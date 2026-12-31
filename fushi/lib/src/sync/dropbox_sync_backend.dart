@@ -15,6 +15,7 @@ import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -142,22 +143,41 @@ class DropboxSyncBackend extends SyncBackend
 
   // ── HTTP helpers ──────────────────────────────────────────────────
 
-  Future<http.Response> _apiPost(
-    String endpoint,
-    Map<String, dynamic>? body,
-  ) async {
-    final resp = await (await obtainSyncHttpClient()).post(
-      Uri.parse('$_apiBase$endpoint'),
-      headers: bearerJsonHeaders,
-      body: body != null ? jsonEncode(body) : null,
-    );
-    _checkResponse(resp, 'POST $endpoint');
-    return resp;
-  }
+  /// 测试注入：替换普通出站请求瞬时重试的等待与时钟，测试零真实等待（BUG-2169）。
+  @visibleForTesting
+  static SyncRetrySleep? debugRetrySleep;
+
+  @visibleForTesting
+  static DateTime Function()? debugClock;
+
+  @visibleForTesting
+  static int? debugMaxRetryAttempts;
+
+  Future<T> _runOutbound<T>(String context, Future<T> Function() op) =>
+      runSyncOutboundWithRetry<T>(
+        context,
+        op,
+        maxAttempts: debugMaxRetryAttempts ?? kSyncTransientMaxAttempts,
+        sleep: debugRetrySleep,
+      );
+
+  Future<http.Response> _apiPost(String endpoint, Map<String, dynamic>? body) =>
+      _runOutbound('POST $endpoint', () async {
+        final resp = await (await obtainSyncHttpClient()).post(
+          Uri.parse('$_apiBase$endpoint'),
+          headers: bearerJsonHeaders,
+          body: body != null ? jsonEncode(body) : null,
+        );
+        _checkResponse(resp, 'POST $endpoint');
+        return resp;
+      });
 
   void _checkResponse(http.Response resp, String context) {
     if (resp.statusCode == 401) {
       throw SyncAuthError('Authentication expired: $context');
+    }
+    if (resp.statusCode == 404) {
+      throw SyncNotFoundError('Not found: $context');
     }
     if (resp.statusCode == 409) {
       // 409 是所有端点级错误的共用状态码，外层 tag（`path` / `path_lookup`）只说
@@ -166,11 +186,7 @@ class DropboxSyncBackend extends SyncBackend
       final Object? inner = error?[error['.tag']];
       if (inner is Map<String, dynamic>) {
         if (inner['.tag'] == 'not_found') {
-          throw SyncNotFoundError(
-            'Not found: $context',
-            isRetryable: true,
-            statusCode: 409,
-          );
+          throw SyncNotFoundError('Not found: $context', statusCode: 409);
         }
         final Object? conflict = inner['conflict'];
         if (inner['.tag'] == 'conflict' &&
@@ -179,9 +195,28 @@ class DropboxSyncBackend extends SyncBackend
           throw _DropboxFolderExistsError('Folder already exists: $context');
         }
       }
+      if (_isTooManyWriteOperations(resp)) {
+        throw SyncTransientHttpError(
+          '$context failed: HTTP ${resp.statusCode} ${resp.body}',
+          statusCode: resp.statusCode,
+          retryAfter: parseSyncRetryAfter(
+            resp.headers['retry-after'],
+            clock: debugClock,
+          ),
+        );
+      }
       throw SyncBackendError(
         '$context failed: HTTP ${resp.statusCode} ${resp.body}',
-        isRetryable: _isTooManyWriteOperations(resp),
+      );
+    }
+    if (isTransientSyncHttpStatus(resp.statusCode)) {
+      throw SyncTransientHttpError(
+        '$context failed: HTTP ${resp.statusCode} ${resp.body}',
+        statusCode: resp.statusCode,
+        retryAfter: parseSyncRetryAfter(
+          resp.headers['retry-after'],
+          clock: debugClock,
+        ),
       );
     }
     if (resp.statusCode >= 400) {
@@ -392,21 +427,29 @@ class DropboxSyncBackend extends SyncBackend
       return;
     }
     final apiArg = _apiArg(commit);
-    final request = http.StreamedRequest(
-      'POST',
-      Uri.parse('$_contentBase/files/upload'),
-    );
-    request.headers['Authorization'] = 'Bearer $accessToken';
-    request.headers['Content-Type'] = 'application/octet-stream';
-    request.headers['Dropbox-API-Arg'] = apiArg;
-    request.contentLength = fileLength;
-
-    final response = await streamUpload(request, file, fileLength, onProgress);
-    if (response.statusCode != 200) {
-      throw SyncBackendError(
-        'Dropbox upload failed: ${response.statusCode} ${response.body}',
+    await _runOutbound('POST /files/upload $fileName', () async {
+      final request = http.StreamedRequest(
+        'POST',
+        Uri.parse('$_contentBase/files/upload'),
       );
-    }
+      request.headers['Authorization'] = 'Bearer $accessToken';
+      request.headers['Content-Type'] = 'application/octet-stream';
+      request.headers['Dropbox-API-Arg'] = apiArg;
+      request.contentLength = fileLength;
+
+      final response = await streamUpload(
+        request,
+        file,
+        fileLength,
+        onProgress,
+      );
+      if (response.statusCode != 200) {
+        _checkResponse(response, 'Dropbox upload');
+        throw SyncBackendError(
+          'Dropbox upload failed: ${response.statusCode} ${response.body}',
+        );
+      }
+    });
   }
 
   // ── Upload sessions（大文件分块上传） ─────────────────────────────
@@ -691,28 +734,12 @@ class DropboxSyncBackend extends SyncBackend
   /// 服务端给了 `Retry-After`（秒数或 HTTP 日期）就照办（封顶
   /// [_uploadRetryMaxDelay]），否则指数退避。
   static Duration _uploadRetryDelay(int attempt, http.Response? resp) {
-    final String? header = resp?.headers['retry-after']?.trim();
-    if (header != null && header.isNotEmpty) {
-      Duration? hinted;
-      final int? seconds = int.tryParse(header);
-      if (seconds != null) {
-        hinted = Duration(seconds: math.max(0, seconds));
-      } else {
-        try {
-          final Duration until = HttpDate.parse(
-            header,
-          ).difference(DateTime.now());
-          hinted = until.isNegative ? Duration.zero : until;
-        } on HttpException {
-          hinted = null;
-        } on FormatException {
-          hinted = null;
-        }
-      }
-      if (hinted != null) {
-        return hinted > _uploadRetryMaxDelay ? _uploadRetryMaxDelay : hinted;
-      }
-    }
+    final Duration? hinted = parseSyncRetryAfter(
+      resp?.headers['retry-after'],
+      maxDelay: _uploadRetryMaxDelay,
+      clock: debugClock,
+    );
+    if (hinted != null) return hinted;
     return _uploadRetryBaseDelay * (1 << (attempt - 1).clamp(0, 8));
   }
 
@@ -757,26 +784,29 @@ class DropboxSyncBackend extends SyncBackend
     SyncTransferProgress? onProgress,
   }) async {
     final apiArg = _apiArg({'path': fileId});
-    final request = http.Request(
-      'POST',
-      Uri.parse('$_contentBase/files/download'),
-    );
-    request.headers['Authorization'] = 'Bearer $accessToken';
-    request.headers['Dropbox-API-Arg'] = apiArg;
-
-    final streamedResp = await (await obtainSyncHttpClient()).send(request);
-    if (streamedResp.statusCode >= 400) {
-      throw SyncBackendError(
-        'Download failed: HTTP ${streamedResp.statusCode}',
+    await _runOutbound('POST /files/download $fileId', () async {
+      final request = http.Request(
+        'POST',
+        Uri.parse('$_contentBase/files/download'),
       );
-    }
+      request.headers['Authorization'] = 'Bearer $accessToken';
+      request.headers['Dropbox-API-Arg'] = apiArg;
 
-    await writeSyncStreamToFile(
-      source: streamedResp.stream,
-      destination: destination,
-      totalBytes: streamedResp.contentLength,
-      onProgress: onProgress,
-    );
+      final streamedResp = await (await obtainSyncHttpClient()).send(request);
+      if (streamedResp.statusCode >= 400) {
+        final http.Response errResp = await http.Response.fromStream(
+          streamedResp,
+        );
+        _checkResponse(errResp, 'Download $fileId');
+      }
+
+      await writeSyncStreamToFile(
+        source: streamedResp.stream,
+        destination: destination,
+        totalBytes: streamedResp.contentLength,
+        onProgress: onProgress,
+      );
+    });
   }
 
   @override
@@ -888,15 +918,20 @@ class DropboxSyncBackend extends SyncBackend
   }
 
   @override
-  Future<Uint8List?> getBytesAsset(String assetId) =>
-      downloadSyncAssetBytesCapped(
-        http.Request('POST', Uri.parse('$_contentBase/files/download'))
-          ..headers.addAll(_downloadHeaders(assetId)),
-        assetId: assetId,
-        onError: (http.Response resp) => throw SyncBackendError(
+  Future<Uint8List?> getBytesAsset(String assetId) => _runOutbound(
+    'POST /files/download $assetId',
+    () => downloadSyncAssetBytesCapped(
+      http.Request('POST', Uri.parse('$_contentBase/files/download'))
+        ..headers.addAll(_downloadHeaders(assetId)),
+      assetId: assetId,
+      onError: (http.Response resp) {
+        _checkResponse(resp, 'Download $assetId');
+        throw SyncBackendError(
           'Download failed: HTTP ${resp.statusCode} ${resp.body}',
-        ),
-      );
+        );
+      },
+    ),
+  );
 
   @override
   Future<void> putBytesAsset(
@@ -1000,18 +1035,17 @@ class DropboxSyncBackend extends SyncBackend
     'Dropbox-API-Arg': _apiArg({'path': fileId}),
   };
 
-  Future<http.Response> _downloadFile(String fileId) async {
-    final resp = await (await obtainSyncHttpClient()).post(
-      Uri.parse('$_contentBase/files/download'),
-      headers: _downloadHeaders(fileId),
-    );
-    if (resp.statusCode >= 400) {
-      throw SyncBackendError(
-        'Download failed: HTTP ${resp.statusCode} ${resp.body}',
-      );
-    }
-    return resp;
-  }
+  Future<http.Response> _downloadFile(String fileId) =>
+      _runOutbound('POST /files/download $fileId', () async {
+        final resp = await (await obtainSyncHttpClient()).post(
+          Uri.parse('$_contentBase/files/download'),
+          headers: _downloadHeaders(fileId),
+        );
+        if (resp.statusCode >= 400) {
+          _checkResponse(resp, 'Download $fileId');
+        }
+        return resp;
+      });
 
   Future<void> _uploadJsonFile(
     String folderId,
@@ -1034,21 +1068,21 @@ class DropboxSyncBackend extends SyncBackend
       'mute': true,
     });
 
-    final resp = await (await obtainSyncHttpClient()).post(
-      Uri.parse('$_contentBase/files/upload'),
-      headers: {
-        'Authorization': 'Bearer $accessToken',
-        'Dropbox-API-Arg': apiArg,
-        'Content-Type': 'application/octet-stream',
-      },
-      body: bytes,
-    );
-
-    if (resp.statusCode >= 400) {
-      throw SyncBackendError(
-        'Upload failed: HTTP ${resp.statusCode} ${resp.body}',
+    await _runOutbound('POST /files/upload $path', () async {
+      final resp = await (await obtainSyncHttpClient()).post(
+        Uri.parse('$_contentBase/files/upload'),
+        headers: {
+          'Authorization': 'Bearer $accessToken',
+          'Dropbox-API-Arg': apiArg,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: bytes,
       );
-    }
+
+      if (resp.statusCode >= 400) {
+        _checkResponse(resp, 'Upload $path');
+      }
+    });
   }
 
   Future<void> _deleteFile(String path) async {

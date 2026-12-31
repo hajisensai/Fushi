@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 
 ArgParser _parserOf(CtlCommandSpec spec) {
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return parser;
 }
 

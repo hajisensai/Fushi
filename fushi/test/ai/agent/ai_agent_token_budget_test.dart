@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_skills.dart';
@@ -320,6 +321,7 @@ void main() {
       id: 's',
       llm: AiClientAgentLlm(
         clientFactory: ({Future<void>? cancelled}) => AiChatClient(
+          feature: AiFeature.agent,
           rateLimiter: limiter,
           client: upstream,
           cancelled: cancelled,

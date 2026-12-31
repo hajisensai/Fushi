@@ -44,8 +44,8 @@ import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart'
     show HostJobManager;
-import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
+import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show HostDownloadHost;
 import 'package:fushi_server/src/admin/admin_config_write.dart';
@@ -59,6 +59,7 @@ import 'package:fushi_server/src/config/server_config.dart'
     show isRootedServerPath;
 import 'package:fushi_server/src/dictionary_host.dart'
     show ServerDictionaryHost;
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:path/path.dart' as p;
 
@@ -646,6 +647,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 /// [dictionaries]：现取词典宿主，翻阅的两个只读操作（admin_dictionaries.dart 的
 /// [buildServerDictionaryBrowseOps]）一直在目录里；没有词典引擎传 `() => null`（调用回 409）。
 /// [database]：库根里移除过的条目的列出 / 恢复（engine `source_dismissal_ops.dart`）直接读它。
+/// [aiRoute]：给了才带「外部 AI 操作时由谁做」的三个操作。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
   required HostDownloadHost? Function() downloads,
@@ -654,6 +656,7 @@ OpCatalog buildServerAdminOpCatalog(
   required FushiDatabase Function() database,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
+  ServerAiRoute? aiRoute,
 }) {
   final List<FushiOp> ops = <FushiOp>[
     ...buildServerAdminOps(invoke),
@@ -667,6 +670,7 @@ OpCatalog buildServerAdminOpCatalog(
       DownloadOpHost.single(downloads),
     ),
     ...buildHostJobOps(HostJobOpMount.server, HostJobOpHost(jobs: jobs)),
+    if (aiRoute != null) ...aiRoute.ops(),
     if (subscriptions != null)
       ...buildSubscriptionOps(
         SubscriptionOpMount.server,

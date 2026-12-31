@@ -366,7 +366,10 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     Future<void> walk(String dir) async {
       onDirectoryListed?.call(dir, result.length);
       // dir 恒绝对路径：changeDirectory 用绝对路径消除 cwd 漂移。
-      await ftp.changeDirectory(dir);
+      // 被拒时会话停在上一个目录，不看结果会把那个目录的内容当成 [dir] 的。
+      if (!await ftp.changeDirectory(dir)) {
+        throw FileSystemException('FTP folder not found', dir);
+      }
       final List<FTPEntry> entries = await ftp.listDirectoryContent();
       for (final FTPEntry e in entries) {
         final String name = e.name;
@@ -406,8 +409,8 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     final String abs = _absFtp(filePath);
     final String dir = _remoteDirname(abs);
     final String name = _remoteBasename(abs);
-    if (dir.isNotEmpty) {
-      await ftp.changeDirectory(dir);
+    if (dir.isNotEmpty && !await ftp.changeDirectory(dir)) {
+      throw FileSystemException('FTP folder not found', dir);
     }
     final String local = p.join(destDir, name);
     final bool ok = await ftp.downloadFile(name, File(local));

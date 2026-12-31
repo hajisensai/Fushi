@@ -23,10 +23,9 @@ import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_card.dart' show FushiCard;
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiCardTone;
-import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiCard;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';

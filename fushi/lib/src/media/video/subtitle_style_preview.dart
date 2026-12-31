@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/content_text_direction.dart';
@@ -86,6 +88,12 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
   Listenable? _listenable;
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(SystemFontCatalog.ensureCoverage());
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final AppModel appModel =
@@ -96,11 +104,12 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
       final PreferencesRepository prefs = appModel.prefsRepo;
       _prefs = prefs;
       // 偏好落盘（PreferencesRepository 通知）、字幕字体换了（AppModel 通知）、
-      // 滑条拖动中的预览态，三者任一变化都重画。
+      // 滑条拖动中的预览态、本机字体清单到货，任一变化都重画。
       _listenable = Listenable.merge(<Listenable>[
         appModel,
         prefs,
         videoSubtitleStyleDraft,
+        SystemFontCatalog.coverage,
       ]);
     }
   }
@@ -209,7 +218,18 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
       height: kVideoSubtitleLineHeight,
       fontFamily: fontFamily,
       fontFamilyFallback: fallback.isEmpty ? null : fallback,
-      fontWeight: videoSubtitleFontWeight(style.resolveFontWeight(uiScale)),
+      // 与播放页同一判定：日文落到游ゴシック Regular 时常规字重提到 Medium。
+      fontWeight: contentTextWeight(
+        videoSubtitleFontWeight(style.resolveFontWeight(uiScale)),
+        thinYuGothic: contentUsesThinYuGothic(
+          languageTag: 'ja',
+          platform: defaultTargetPlatform,
+          systemFamilies: fallback,
+          coverage: SystemFontCatalog.coverage.value,
+          customFamilies: <String>[?fontFamily],
+          ambientFamily: DefaultTextStyle.of(context).style.fontFamily,
+        ),
+      ),
       shadows: buildSubtitleSoftShadow(
         shadowColor,
         style.resolveShadowThickness(uiScale),

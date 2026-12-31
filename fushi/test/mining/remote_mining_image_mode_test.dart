@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression, FfmpegFailureReporter;
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-2519(2a)：远端制卡的 **YouTube** 路径过去只透传了动图**格式**偏好
@@ -212,33 +213,31 @@ void main() {
       final String src = File(
         'lib/src/mining/immersion_payload_mining.dart',
       ).readAsStringSync();
-      // 沉浸制卡的唯一媒体管线（主机替扩展制卡与 app 内浏览器弹窗制卡共用），注释已掩成空白。
-      final String body = DartSource.library(
-        'lib/src/mining/immersion_payload_mining.dart',
-      ).declarationCode('mineImmersionPayload');
-
-      // 只看 YouTube 段：Netflix 段走 buildImmersionRequest（TODO-2519 的 ②③，
-      // 另有短路问题未解），不该被这条守卫误判。
-      final int netflix = body.indexOf('ImmersionCaptureResult cap =');
+      final FunctionBody body = DartSource(src).body('mineImmersionPayload');
+      final Expression media = variableInitializerIn(body, 'media');
       expect(
-        netflix,
-        greaterThan(0),
-        reason: 'YouTube 段与 Netflix 段的分界锚点失效，请同步更新守卫。',
-      );
-      final String youtube = body.substring(0, netflix);
-
-      expect(
-        youtube,
-        contains('preferred: settings.imageMode'),
-        reason: '偏好必须经覆盖项解析口（resolveVideoMiningMediaChoice）读进 media。',
+        callsNamed(body, 'resolveVideoMiningMediaChoice').single,
+        same(media),
       );
       expect(
-        youtube,
-        contains('imageMode: media.imageMode'),
-        reason:
-            'YouTube 的 ImmersionMiningRequest 必须收 imageMode，否则值对象默认 '
-            'gif → 用户选的「字幕开头截图 / 制卡时截图」在扩展这条链路上恒被吞成'
-            '动图。TODO-2519(2a)。',
+        namedArgumentOf(media, 'preferred')?.toSource(),
+        'settings.imageMode',
+      );
+
+      // 只看 YouTube 走到的请求，不能让后面 B 站 / Netflix 的同名参数代过。
+      final IfStatement youtube = nodesOf<IfStatement>(body).singleWhere(
+        (IfStatement s) =>
+            countExpressions(s.expression, 'payload.youtubeVideoId != null') ==
+            1,
+      );
+      final Expression request = callsNamed(
+        youtube.thenStatement,
+        'ImmersionMiningRequest',
+      ).single;
+      expect(
+        namedArgumentOf(request, 'imageMode')?.toSource(),
+        'media.imageMode',
+        reason: 'YouTube 必须透传图片方式，否则静态帧偏好会退回默认值。TODO-2519(2a)。',
       );
 
       // 媒体偏好由调用方的设置来源给：偏好表逐项读用户偏好，不写死。

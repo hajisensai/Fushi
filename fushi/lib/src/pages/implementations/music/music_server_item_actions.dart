@@ -61,7 +61,7 @@ Future<void> playMusicServerInstantMix(
     return;
   }
   final int? limit = musicServerBitrateLimit(
-    app.prefsRepo.musicServerMaxBitrate,
+    MusicPreferences(app.prefsRepo).musicServerMaxBitrate,
   );
   await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
     for (final MusicServerTrack t in tracks)

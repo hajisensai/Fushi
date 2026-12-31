@@ -5,6 +5,7 @@ library;
 
 import 'package:fushi_cli/src/ctl_routes.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 import 'package:fushi_cli/src/ops/op_catalog.dart';
 
 const String kCtlOpsPath = '/api/admin/ops';
@@ -90,19 +91,27 @@ List<CtlRoute> buildOpCatalogRoutes(
         !op.params.any((OpParam p) => p.userGate && args[p.name] == true)) {
       throw CtlFailure.badRequest('$id 删除后不能恢复，确认请加 --yes（请求体 yes: true）');
     }
-    final OpInvocation result = await inv.invoke(
-      id,
-      args,
-      captureUndo: recordUndo != null && op.undo != null,
-      grantedGates: call.optBool('yes') == true
-          ? <String>{
-              for (final OpParam p in op.params.where(
-                (OpParam p) => p.userGate,
-              ))
-                p.name,
-            }
-          : const <String>{},
-    );
+    final OpInvocation result;
+    try {
+      result = await inv.invoke(
+        id,
+        args,
+        origin: call.origin,
+        captureUndo: recordUndo != null && op.undo != null,
+        grantedGates: call.optBool('yes') == true
+            ? <String>{
+                for (final OpParam p in op.params.where(
+                  (OpParam p) => p.userGate,
+                ))
+                  p.name,
+              }
+            : const <String>{},
+      );
+    } on AiRouteUndeclaredFailure catch (failure) {
+      final OpUndoRecord? undo = failure.undo;
+      if (undo == null || recordUndo == null) rethrow;
+      throw failure.withUndo(undo, actionId: await recordUndo(op, args, undo));
+    }
     final Object data = result.result ?? const <String, Object?>{'ok': true};
     final OpUndoRecord? undo = result.undo;
     if (undo == null || recordUndo == null) return data;

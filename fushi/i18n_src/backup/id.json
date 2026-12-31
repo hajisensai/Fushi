@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "Audio buku audio",
   "backup_category_audiobooks_desc": "Audio buku audio dan penyelarasan",
   "backup_category_books": "Buku",
-  "backup_category_books_desc": "File buku (EPUB dan konten yang diekstrak)",
+  "backup_category_books_desc": "File buku (EPUB dan konten yang diekstrak), kata dan kalimat favorit",
   "backup_category_dictionary": "Kamus",
   "backup_category_dictionary_desc": "Kamus yang diimpor dan filenya",
   "backup_category_fonts": "Font kustom",

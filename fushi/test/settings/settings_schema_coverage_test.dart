@@ -58,6 +58,10 @@ const String _kFloatingBallSceneButtons =
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
+  // 「外部 AI 操作时」：只影响外部 AI 经命令行 / MCP 的调用，页面上看不出效果。决定怎样
+  // 拦下请求由 test/ops/ai_route_choice_routes_test.dart 与 ai_route_guard_test.dart 管，
+  // 界面读写由 test/settings/ai_agent_route_section_test.dart 管。
+  'ai/All features': 'test/ops/ai_route_choice_routes_test.dart',
   // 页眉 / 页脚分区手势（拍板台 JONk4qmF8V）：生效点是阅读器页眉 / 页脚的分区
   // 点按 / 长按，harness 设置页里没有阅读器。偏好编解码（宽松解码、不可绑动作丢弃）、
   // 分区命中（绑了的格子跑动作、没绑的落回整条栏）与「每个可绑动作在执行体里有
@@ -1491,6 +1495,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 复习同步在跑，专项测试咬住「关掉后各自动口不跑、手动与进复习页照跑」。
   'syncBackup/Auto-sync review data': 'test/srs/srs_sync_scheduler_test.dart',
   'syncBackup/Sync statistics': 'test/sync/sync_gating_test.dart',
+  // 关掉后云通道不再收发收藏词 / 收藏句，与「同步统计」互相独立。
+  'syncBackup/Sync favorites':
+      'test/sync/bug_2421_favorite_words_sync_test.dart',
   // 「同步设置」（反馈 AWp-0BtDDv）：写 sync_settings_enabled，生效点是同步一轮里的
   // SyncPhase.settings（读对端快照 → LWW 采纳 → 写本机快照）；harness 里没有同步在跑，
   // 排除清单与两台设备经同一资产存储往返由专项测试咬住。

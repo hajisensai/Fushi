@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:fushi/src/media/async_file_existence_cache.dart';
-import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
@@ -49,9 +48,8 @@ import 'package:fushi_engine/media/collections/book_series_key.dart'
     show BookVolumeOrder, collectionMemberVolumeNumber;
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
-import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart'
-    show SyncTransferProgress, syncTransferFractionOnly;
+    show syncTransferFractionOnly;
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
@@ -118,9 +116,8 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeOverlay,
         FushiSpringReveal;
 import 'package:fushi_core/fushi_core.dart';
-// 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery, Value;
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart'
@@ -228,7 +225,9 @@ import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart';
 import 'package:fushi/src/sync/remote_download_progress_badge.dart';
-import 'package:fushi/src/sync/remote_download_temp_file.dart';
+import 'package:fushi/src/sync/remote_book_download.dart';
+import 'package:fushi/src/sync/remote_video_client.dart'
+    show RemoteDownloadCancelled;
 import 'package:fushi/src/sync/remote_cover_image.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/remote_book_sources.dart';
@@ -238,11 +237,6 @@ import 'package:fushi/src/sync/sync_settings_schema.dart' show syncBackendLabel;
 import 'package:fushi/src/sync/remote_library_cache.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
-import 'package:fushi_engine/sync/manga_sync_package.dart'
-    show hasExportableMangaContent;
-import 'package:fushi_engine/sync/pdf_sync_package.dart'
-    show hasExportablePdfContent;
-import 'package:fushi/src/sync/synced_book_import.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/utils/components/section_deferred_build.dart';
@@ -740,6 +734,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// [_onRemoteBookLanded] 写入，那一轮远端清单回来后摘除。
   final Set<String> _landedRemoteDownloadIds = <String>{};
 
+  /// 上一次看任务表时，正文已落地、还在跑的整书下载任务（见
+  /// [_onRemoteBookDownloadsChanged]）。
+  Set<String> _landedBookTaskIds = const <String>{};
+
   /// 本地卡在所属下载任务还没跑完时叠的进度遮罩；[bookKey] 不在
   /// [_landedBookKeys] 时返回 null（不叠）。
   ///
@@ -990,6 +988,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // 两个实例都订阅。BUG-1181 担心的重复网络由共享 TTL 清单缓存（BUG-1180）吸收，
     // 两个实例命中同一份清单。
     listenTo(homeShellTabNotifier, _onShellTabActivated);
+    listenTo(
+      ref.read(interconnectDownloadManagerProvider),
+      _onRemoteBookDownloadsChanged,
+    );
     // 首页「最近添加」系列合并卡点开 = 请本页打开对应合集（H8）。
     listenTo(shelfCollectionOpenRequest, _onCollectionOpenRequested);
     // Kavita 绑定书：服务器端改了进度时静默对账，采用后刷新书架进度条。

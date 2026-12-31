@@ -151,9 +151,21 @@ class AiMcpToolHost implements McpToolHost {
       final AgentToolResult? unavailable = box.unavailableResultOf(op);
       if (unavailable != null) return _errorOf(unavailable);
       try {
-        box.invoker.buildCall(op, arguments, caller: OpCaller.model);
+        // 「AI 那部分由谁做」也先核对：没决定的不必让用户先点一次同意再被退回来。
+        await op.route.checkAiRoute(
+          box.invoker.buildCall(
+            op,
+            arguments,
+            caller: OpCaller.model,
+            origin: box.origin,
+          ),
+        );
       } on CtlFailure catch (failure) {
-        return McpToolResult.error(failure.code, failure.message);
+        return McpToolResult.error(
+          failure.code,
+          failure.message,
+          failure.details,
+        );
       }
       if (context.cancellation.isCancelled) return _cancelled;
       final AiMcpConfirmOutcome outcome = await confirm(
@@ -213,8 +225,11 @@ class AiMcpToolHost implements McpToolHost {
     'The client cancelled this call; it was not executed.',
   );
 
-  static McpToolResult _errorOf(AgentToolResult result) =>
-      McpToolResult.error(result.errorCode!, result.errorMessage);
+  static McpToolResult _errorOf(AgentToolResult result) => McpToolResult.error(
+    result.errorCode!,
+    result.errorMessage,
+    result.errorDetails,
+  );
 
   Future<McpToolResult> _undo(
     AiAgentToolbox box,

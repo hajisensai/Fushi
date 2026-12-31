@@ -10,6 +10,7 @@
 /// - `read` 的每条查询都带本 profile 的归属条件：别的 profile 名下的 ID 读出来就是「不存在」。
 library;
 
+import 'dart:convert' show jsonDecode;
 import 'dart:isolate' show TransferableTypedData;
 import 'dart:typed_data';
 
@@ -58,10 +59,68 @@ Future<SrsReadResult> srsReadLib(
   Map<String, Object?> args = const <String, Object?>{},
 ]) => _run(core, SrsKernelOp.readLib, <String, Object?>{...args, 'q': q});
 
+/// 一组卡（已去重）各自的复习历史，与 [cards] 同序：内核 `read card_histories` 在一次读快照内取回血统与重放日志。
+///
+/// 日志解码（每条一份 JSON）与历史选取（同步 FFI）和读命令在同一个 worker 里做完，只把结果发回来：几千张卡的
+/// 日志在调用方 isolate 上解码会一次占住它几百毫秒。
+Future<List<SrsCardHistory>> srsReadCardHistories(
+  SrsCore core,
+  String profile,
+  List<String> cards,
+) {
+  const SrsKernelOp op = SrsKernelOp.read;
+  final Map<String, Object?> request = <String, Object?>{
+    'q': 'card_histories',
+    'profile': profile,
+    'cards': cards,
+  };
+  return _traced(
+    op,
+    request,
+    () => SrsCoreWorkers.of(core.libraryPath).run(
+      core.address,
+      _historiesJob(op, request, core.libraryPath),
+      lane: op.policy.lane,
+    ),
+  );
+}
+
 Future<SrsReadResult> _run(
   SrsCore core,
   SrsKernelOp op,
   Map<String, Object?> request,
+) => _traced(op, request, () async {
+  final (
+    Object? json,
+    Map<String, TransferableTypedData> files,
+  ) = await SrsCoreWorkers.of(
+    core.libraryPath,
+  ).run(core.address, _readJob(op, request), lane: op.policy.lane);
+  int bytes = 0;
+  int rows = 0;
+  final Map<String, SrsColumns> tables = <String, SrsColumns>{};
+  for (final MapEntry<String, TransferableTypedData> f in files.entries) {
+    final Uint8List b = f.value.materialize().asUint8List();
+    bytes += b.length;
+    final SrsColumns c = SrsColumns.decode(b);
+    rows += c.rows;
+    tables[f.key] = c;
+  }
+  return (
+    SrsReadResult(
+      json is Map ? json.cast<String, Object?>() : const <String, Object?>{},
+      tables,
+    ),
+    rows: rows,
+    bytes: bytes,
+  );
+});
+
+/// 发一条读命令并记账（[SrsOpLedger] 与两个测试钩子）。
+Future<T> _traced<T>(
+  SrsKernelOp op,
+  Map<String, Object?> request,
+  Future<(T, {int rows, int bytes})> Function() send,
 ) async {
   srsDebugReadCommands++;
   final int token = SrsOpLedger.begin('core:${op.wire}:${request['q']}');
@@ -69,24 +128,10 @@ Future<SrsReadResult> _run(
   int bytes = 0;
   int rows = 0;
   try {
-    final (
-      Object? json,
-      Map<String, TransferableTypedData> files,
-    ) = await SrsCoreWorkers.of(
-      core.libraryPath,
-    ).run(core.address, _readJob(op, request), lane: op.policy.lane);
-    final Map<String, SrsColumns> tables = <String, SrsColumns>{};
-    for (final MapEntry<String, TransferableTypedData> f in files.entries) {
-      final Uint8List b = f.value.materialize().asUint8List();
-      bytes += b.length;
-      final SrsColumns c = SrsColumns.decode(b);
-      rows += c.rows;
-      tables[f.key] = c;
-    }
-    return SrsReadResult(
-      json is Map ? json.cast<String, Object?>() : const <String, Object?>{},
-      tables,
-    );
+    final (T, {int rows, int bytes}) r = await send();
+    bytes = r.bytes;
+    rows = r.rows;
+    return r.$1;
   } finally {
     SrsOpLedger.end(token, bytes: bytes, rows: rows);
     srsDebugReadObserver?.call(
@@ -97,6 +142,61 @@ Future<SrsReadResult> _run(
     );
   }
 }
+
+/// [srsReadCardHistories] 在 worker 里的那一段。顶层函数造闭包：只捕获可发送的值。
+SrsCoreJob<(List<SrsCardHistory>, {int rows, int bytes})> _historiesJob(
+  SrsKernelOp op,
+  Map<String, Object?> request,
+  String? libraryPath,
+) => (SrsCore core) {
+  final SrsSync2Result r = core.sync2(op, request);
+  final Uint8List bytes = r.files
+      .firstWhere(((String, Uint8List) f) => f.$1 == 't')
+      .$2;
+  final SrsColumns c = SrsColumns.decode(bytes);
+  final SrsStringColumn idCol = c.strings('id');
+  final SrsStringColumn cardCol = c.strings('card_id');
+  final SrsStringColumn jsonCol = c.strings('json');
+  final SrsIntColumn stCol = c.ints('st');
+  // 别名归一前的原值日志 ID（native/fushi_fsrs/src/store/gen4/cmd/reads.rs `logs`，BUG-5476）。
+  final SrsStringColumn? oidCol = c.has('oid') ? c.strings('oid') : null;
+  final Map<String, List<SrsReviewLog>> logsByCard =
+      <String, List<SrsReviewLog>>{};
+  final Map<String, int> serverTimes = <String, int>{};
+  final Map<String, String> orderIds = <String, String>{};
+  for (int i = 0; i < c.rows; i++) {
+    final String logId = idCol[i];
+    (logsByCard[cardCol[i]] ??= <SrsReviewLog>[]).add(
+      SrsReviewLog.fromJson(
+        (jsonDecode(jsonCol[i]) as Map).cast<String, Object?>(),
+      ),
+    );
+    final int? st = stCol.at(i);
+    if (st != null) serverTimes[logId] = st;
+    final String? oid = oidCol?.at(i);
+    if (oid != null) orderIds[logId] = oid;
+  }
+  int? serverTimeOf(String logId) => serverTimes[logId];
+  final Object? lineages = (r.json! as Map<Object?, Object?>)['lineages'];
+  return (
+    SrsCardHistory.many(
+      <SrsHistoryInput>[
+        for (final Object? raw in lineages! as List<Object?>)
+          (
+            <SrsReviewLog>[
+              for (final Object? cid in raw! as List<Object?>)
+                ...?logsByCard[cid! as String],
+            ],
+            serverTimeOf,
+          ),
+      ],
+      orderIdOf: (String logId) => orderIds[logId],
+      library: FushiFsrs.load(libraryPath: libraryPath),
+    ),
+    rows: c.rows,
+    bytes: bytes.length,
+  );
+};
 
 /// 在 worker 里跑一条读命令。顶层函数造闭包：只捕获 [request]（见 srs_core_workers.dart「发送」）。
 SrsCoreJob<(Object?, Map<String, TransferableTypedData>)> _readJob(

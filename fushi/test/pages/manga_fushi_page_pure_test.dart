@@ -204,6 +204,17 @@ void main() {
       expect(script, contains('{"0":"$signature","2":"0"}'));
     });
 
+    test('挪窗口：早已挂着的页只留页号，不重发文字层', () {
+      final String script = mangaOcrWindowScript(
+        <int>{0, 1},
+        <MokuroImage>[recognised, recognised],
+        alreadyMounted: <int>{0},
+      );
+      expect(script, contains('window.__mangaSetOcrWindow([0,1], {"1":'));
+      expect(script, contains('{"1":"$signature"}'));
+      expect(script, isNot(contains('"0":')));
+    });
+
     test('窗口外已识别页的文字框签名照写进文档（与挂没挂节点无关）', () {
       final String document = mangaWindowDocument(
         <MokuroImage>[blank, recognised],

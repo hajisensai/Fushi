@@ -56,6 +56,31 @@ void main() {
         ),
       ]);
 
+  test('BUG-6425 回收已删除的视频后，旧清单不能在同一轮又把它导回来', () async {
+    final File drop = File(p.join(libraryRoot.path, 'drop.mkv'))
+      ..writeAsStringSync('drop');
+    File(p.join(libraryRoot.path, 'keep.mkv')).writeAsStringSync('keep');
+    File(
+      p.join(libraryRoot.path, 'favorites.m3u'),
+    ).writeAsStringSync('drop.mkv\nkeep.mkv\n');
+    final VideoBookRepository repo = VideoBookRepository(db);
+    await scan();
+    final int id = (await db.getAllMediaCollections())
+        .where(
+          (MediaCollectionRow c) =>
+              c.collectionType == 'playlist' && c.name == 'favorites',
+        )
+        .single
+        .id;
+    expect(await db.getCollectionItems(id), hasLength(2));
+    drop.deleteSync();
+    for (final int pruned in <int>[1, 0]) {
+      expect((await scan()).videosPruned, pruned);
+      expect((await repo.listAll()).single.bookUid, 'video/keep');
+      expect((await db.getCollectionItems(id)).single.entryKey, 'video/keep');
+    }
+  });
+
   test('删掉视频文件后重扫：回收该行与挂在其上的刮削资料', () async {
     final String keep = p.join(libraryRoot.path, 'keep.mkv');
     final String drop = p.join(libraryRoot.path, 'drop.mkv');

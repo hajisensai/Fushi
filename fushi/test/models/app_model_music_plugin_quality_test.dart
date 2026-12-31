@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -64,9 +65,10 @@ void main() {
   });
 
   test('没单独设过时由服务器码率上限反推（升级后听到的不变）', () async {
-    expect(prefs.musicPluginQualityWire, isNull);
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
+    expect(musicPrefs.musicPluginQualityWire, isNull);
     expect(appModel.musicHost.musicPluginQuality, MusicPluginQuality.lossless);
-    await prefs.setMusicServerMaxBitrate(320);
+    await musicPrefs.setMusicServerMaxBitrate(320);
     expect(appModel.musicHost.musicPluginQuality, MusicPluginQuality.high);
   });
 
@@ -86,7 +88,10 @@ void main() {
 
     await appModel.musicHost.setMusicPluginQuality(MusicPluginQuality.hires);
 
-    expect(prefs.musicPluginQualityWire, MusicPluginQuality.hires.wire);
+    expect(
+      MusicPreferences(prefs).musicPluginQualityWire,
+      MusicPluginQuality.hires.wire,
+    );
     expect(
       appModel.musicHost.musicPluginQualityFor(trackA),
       MusicPluginQuality.hires,
@@ -105,6 +110,9 @@ void main() {
     final PreferencesRepository reread = PreferencesRepository(db);
     await reread.loadFromDb();
     addTearDown(reread.dispose);
-    expect(reread.musicPluginQualityWire, MusicPluginQuality.hires.wire);
+    expect(
+      MusicPreferences(reread).musicPluginQualityWire,
+      MusicPluginQuality.hires.wire,
+    );
   });
 }

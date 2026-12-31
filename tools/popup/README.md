@@ -10,7 +10,9 @@ tools/popup/src/*.js ──▶ fushi/assets/popup/popup.js ──▶ tools/brows
 
 | 模块 | 内容 |
 |---|---|
-| `src/00-core.js` | 渲染、音频、制卡、词典排版、词典翻阅等其余全部 |
+| `src/00-core.js` | 渲染、音频、制卡、词典排版、多栏布局等其余全部 |
+| `src/70-interactions.js` | 滚轮缓动与墨水屏翻页步进、选词与复制、释义内链点击、悬停 / Shift 嵌套查词扫描、滚动条自动显隐 |
+| `src/75-article-browse.js` | 词典翻阅整条阅读呈现（横 / 竖排翻页、手势、锚点定位）与查词结果里的「翻阅」桥 |
 | `src/80-entry-head.js` | 词条头一行、放不下时的收起 / 第二排、「⋯」菜单 |
 | `src/85-mine-menu.js` | 长按 / 右键「＋」的菜单（牌组、制卡方案、高级制卡） |
 | `src/87-settings-panel.js` | 弹窗内整页的「弹窗设置」面板（应用外查词窗、浏览器扩展）与写设置的出口 |

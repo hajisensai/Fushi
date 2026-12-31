@@ -452,10 +452,10 @@ import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderPanelSwitcher, readerSideSheetWidth;
+import 'package:fushi/src/media/video/video_danmaku_controller.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_danmaku_overlay.dart';
 import 'package:fushi/src/media/video/video_backing_render_size.dart';
-import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
@@ -584,6 +584,8 @@ import 'package:fushi/src/media/manga/manga_ocr_provider.dart'
     show createMangaOcrService, mangaOcrModelDownloadsProvider;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
+import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
+    show kSpeechSubtitleFilePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
@@ -592,6 +594,10 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart'
+    show ImageSubtitleTranscript, kImageSubtitleFilePrefix;
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
     show libraryVideoEpisodeBinding;
@@ -602,6 +608,7 @@ import 'package:fushi_asr_subtitles/asr_subtitles.dart'
     show SubtitleSyncDecision, SubtitleSyncDecisionKind;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show probeVideoDurationMs;
+import 'package:fushi/src/media/video/video_top_chrome_follower.dart';
 import 'package:fushi/src/media/video/video_volume_overlays.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
@@ -616,6 +623,8 @@ import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart'
+    show PrefKeysListenable;
 import 'package:fushi/src/profile/book_profile_context.dart'
     show resolveVideoProfileContext;
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -1691,6 +1700,14 @@ abstract class VideoFushiTestHooks {
   /// 页面当前的字幕外观快照。
   VideoSubtitleStyle get debugSubtitleStyle;
 
+  /// 走弹幕加载完成时的同一入口，供切配置测试检查原始数据是否按新规则重筛。
+  void debugSetDanmakuItems(List<VideoDanmakuItem> items);
+
+  /// 不打开原生媒体，只把 [path] 记成当前视频（弹幕按它找同目录 sidecar）。
+  void debugSetCurrentVideoPath(String path);
+  List<VideoDanmakuItem> get debugVisibleDanmakuItems;
+  VideoFitMode get debugVideoFitMode;
+
   /// 走与打开视频同一条路径从库里重填收藏镜像（video-25）。
   Future<void> debugRefreshFavoritedCueCache();
 
@@ -2171,7 +2188,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「按住控制条」：两端 fork 的 `holdVisible` 订阅它，为 true 期间指针离开（桌面：
   /// 盖在控制条上的东西让 media_kit 的 MouseRegion 立刻 onExit）与自动隐藏 Timer 都
   /// 不再收起控制条；放开后控制条按 hover 重新倒计时。唯一写入点 [_syncControlsHold]，
-  /// 由下面两个来源合成：
+  /// 由下面的来源合成：
   /// - [_controlsHoldMenuOpen]：「⋯」溢出菜单开着——菜单路由的 barrier 盖住控制条，
   ///   否则菜单锚定的「⋯」按钮连同整条控制条在菜单弹出的同一帧消失；
   /// - [_controlsHoldJumpPanel]：「跳转记录」面板开着——面板期间控制条保持显示
@@ -2186,6 +2203,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 选集面板最近一次排版的高度（[FushiHeightReporter] 上报），字幕据此抬到面板上方。
   double _episodePanelHeight = 0;
+
+  /// 悬停在跟随顶栏的制卡提示、角标等浮层上，详见 [_holdTopChrome]。
+  final Set<Object> _topChromeHolds = <Object>{};
 
   /// Apple 桌面行内进度条拖动中（[_VideoAppleChrome._appleInlineSeekLaneContent]）：
   /// 那条进度条不在 fork 控制条状态里，拖动期间由这里按住控制条。
@@ -2418,6 +2438,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   VideoSubtitleStyle get debugSubtitleStyle => _subtitleStyle;
+
+  @override
+  void debugSetDanmakuItems(List<VideoDanmakuItem> items) =>
+      _danmakuController.replaceItems(items);
+
+  @override
+  void debugSetCurrentVideoPath(String path) => _currentVideoPath = path;
+
+  @override
+  List<VideoDanmakuItem> get debugVisibleDanmakuItems =>
+      _danmakuController.visibleItems;
+
+  @override
+  VideoFitMode get debugVideoFitMode => _videoFitMode;
 
   @override
   Future<void> debugRefreshFavoritedCueCache() => _refreshFavoritedCueCache();
@@ -2761,18 +2795,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// `{document-title}` 自动带上系列名；作品名标签与 Jimaku 检索种子也读它。
   /// 不影响播放器标题栏（仍是剧集名 [_title]）。
   String? _playlistTitle;
-  List<VideoDanmakuItem> _danmakuItems = const <VideoDanmakuItem>[];
 
-  /// TODO-1376：屏蔽规则过滤后、真正送进 overlay 的弹幕（[_danmakuItems] 为原始全集）。
-  /// 缓存而非每帧重算：overlay ticker 每帧 rebuild，过滤上千条会拖慢。规则或原始集
-  /// 变化时经 [_applyDanmakuItems] / [_setVideoDanmakuBlockRules] 重算一次。
-  List<VideoDanmakuItem> _danmakuVisibleItems = const <VideoDanmakuItem>[];
-
-  /// TODO-1376：弹幕样式（字号/不透明度/速度/显示区域）与屏蔽规则，源自全局偏好。
-  late VideoDanmakuStyle _danmakuStyle = appModel.prefsRepo.videoDanmakuStyle;
-  late VideoDanmakuBlockRules _danmakuBlockRules = parseVideoDanmakuBlockRules(
-    appModel.prefsRepo.videoDanmakuBlockRulesText,
-  );
+  /// 弹幕域独立控制器（#5572 Batch 1）：独立持有原始/过滤弹幕集、样式、屏蔽规则与
+  /// 在途加载代次；显式可空懒建，避免异常早退时在 dispose 里触发未初始化的 prefs 读。
+  VideoDanmakuController? _danmakuControllerField;
+  VideoDanmakuController get _danmakuController =>
+      _danmakuControllerField ??= VideoDanmakuController.forVideoPage(
+        prefs: appModel.prefsRepo,
+        playbackSettings: _playbackSettings,
+      );
 
   /// 库内 part 文件（extension）改状态的入口：扩展不被视作 State 子类实例成员，
   /// 直接调 @protected 的 setState 会报 invalid_use_of_protected_member。由本 State
@@ -4610,6 +4641,33 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 本页（含各 part）新写的偏好读写走这一个口，不各自 `appModel.prefsRepo`（F7 棘轮）。
   PreferencesRepository get _prefs => _appModel.prefsRepo;
 
+  /// 整体切换配置时，生效键可能早在事务提交时就已通知，随后重载的快照差集为空。
+  /// 跟随生效键能同时覆盖全局切换和作品层进出，也不会因无关设置变化而冲掉滑条预览。
+  late final ScopedRelease _playbackPrefsRelease;
+
+  void _onPlaybackPrefsChanged(Set<String> keys) {
+    if (!mounted) return;
+    if (keys.contains('video_subtitle_style')) {
+      _subtitleStyle = VideoSubtitleStyle.decode(_prefs.videoSubtitleStyle);
+    }
+    if (keys.contains('video_fit_mode') &&
+        _videoFitMode != _prefs.videoFitMode) {
+      setState(() => _videoFitMode = _prefs.videoFitMode);
+    }
+    _syncDanmakuPrefs(keys);
+  }
+
+  /// 全屏路由有独立的控件树，窗口侧 setState 到不了它。字幕样式本身由
+  /// [_subtitleStyleNotifier] 局部刷新，这里只订其余直接影响叠层的键。
+  late final Listenable _videoOverlayPrefs =
+      PrefKeysListenable(_prefs.core, const <String>{
+        'video_danmaku_style',
+        'video_danmaku_block_rules',
+        'video_danmaku_max_active',
+        'video_danmaku_enabled',
+        'video_respect_ass_style',
+      });
+
   /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
   /// 成员、网页档会话、流式原盘都在它上面。它就是 [_driver] 持有的那个——后端与 driver
   /// 同一刻换（[_installDriver]），不会错配。
@@ -4849,6 +4907,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     listenTo(_prefs, _onPortraitPrefsChanged);
     _liveChatShowAuthorPref = _prefs.videoLiveChatShowAuthor;
     listenTo(_prefs, _onLiveChatPrefsChanged);
+    final PrefsCore core = _prefs.core;
+    _playbackPrefsRelease = onTeardown(
+      () => core.removeChangeListener(_onPlaybackPrefsChanged),
+    );
+    core.addChangeListener(_onPlaybackPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
     );
@@ -9239,6 +9302,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _frameProbeRelease.release();
     // 没有哪一程起播还是当前的：在途任务的 `isCurrent` 从此恒 false。
     _episodeSlot.close();
+    _danmakuControllerField?.dispose();
+    _danmakuControllerField = null;
     _playlistStillExists.dispose();
     // 播放列表是进程内共享的（换页后的新页接着用），只摘本页的监听。
     _youtubePlaylist?.removeListener(_onYoutubePlaylistChanged);
@@ -9247,6 +9312,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _backgroundMediaSession?.dispose();
     _backgroundMediaSession = null;
     // 反馈 kEFPY4cuKZ：离开这部作品 = 撤掉它的作品级配置覆盖层。
+    _playbackPrefsRelease.release();
     WorkProfileScope.instance.leave(this);
     _playbackRouteMark.dispose();
     _subtitleMaskDraft.dispose();
@@ -11935,6 +12001,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _controlsHoldJumpPanel ||
         _controlsHoldPopoverPress ||
         _episodeListVisible.value ||
+        _topChromeHolds.isNotEmpty ||
         _controlsHoldSeekDrag;
   }
 
@@ -13999,9 +14066,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (mounted) setState(() {});
   }
 
-  /// 切画面缩放/比例模式（TODO-152 子B）：落盘 + setState 重建窗口 Video（fit 换算变化）。
-  /// 全屏路由的 Video 在其 builder 内读 [_videoFitMode] 经 [videoFitModeToBoxFit] 换算，
-  /// 故全屏在栈上时本 setState 不重建它，但下次进全屏/退回窗口都跟随新偏好。
+  /// 窗口 Video 的 fit 变化会经 media_kit 的 videoViewParametersNotifier 通知全屏
+  /// 路由重建。面板手动切换和 [_onPlaybackPrefsChanged] 都只需重建窗口侧。
   Future<void> _setVideoFitMode(VideoFitMode mode) async {
     if (_videoFitMode == mode) return;
     _videoFitMode = mode;
@@ -14633,7 +14699,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       delayMs: () => _delayMs,
       speed: () => _playbackSpeed,
       subtitleStyle: () => _subtitleStyle,
-      danmakuStyle: () => _danmakuStyle,
+      danmakuStyle: () => _danmakuController.style,
       controlLayout: () => _controlLayout,
       customActionBindings: () => _customActionBindings,
       onCustomActionBindingsChanged: _setVideoCustomActionBindings,

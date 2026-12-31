@@ -70,6 +70,7 @@ import 'package:fushi_engine/media/video/strm_file.dart'
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isPlaylistManifestPath;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_batch_work.dart';
@@ -77,6 +78,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_episode_linker.da
 import 'package:fushi_engine/media/video/metadata/video_scrape_identity_policy.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
+import 'package:fushi_cli/fushi_cli.dart' show AiSettlement, withAiSettle;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/metadata/anidb_title_catalog.dart';
@@ -262,6 +264,11 @@ class VideoSourceScrapeCoordinator
   /// [AiVideoIdentityQuery.cacheKey]）。能力键进键：换了提供商 / 模型必须重问。
   final Map<String, AiVideoIdentityDecision> _aiIdentityCache =
       <String, AiVideoIdentityDecision>{};
+
+  /// 外部 AI 事后给的结论（run id → 作品键 → 结论）：那一趟还没收尾时先记在这里，收尾写
+  /// 报告时并进去（[_applyExternalOutcomes]）。
+  final Map<int, Map<String, VideoScrapeAiOutcome>> _externalOutcomes =
+      <int, Map<String, VideoScrapeAiOutcome>>{};
 
   /// 本趟 run 里 AI 已经失败过（网络 / 鉴权 / 超时）时记下 run id：同一趟余下的
   /// 作品跳过 AI，免得每条都等满一次请求超时；下一趟 run 照常再试。
@@ -5603,7 +5610,10 @@ class VideoSourceScrapeCoordinator
 
     final Map<String, VideoMetadataDownloadedAsset> downloads =
         <String, VideoMetadataDownloadedAsset>{};
-    if (settings.writeImages) {
+    final Map<String, SidecarWriteResult> imageDirectoryFailures =
+        <String, SidecarWriteResult>{};
+    if (settings.writeImages &&
+        settings.imagePolicy != SidecarWritePolicy.skip) {
       // 规范库可以保留多张 backdrop 供应用内轮播，但 MoviePilot/Kodi 的
       // sidecar 命名对同一层级和图种只有一个稳定槽位。只把排序后的首选图
       // 写到媒体目录，避免后续候选覆盖首选图或因扩展名不同留下冲突副本。
@@ -5619,6 +5629,24 @@ class VideoSourceScrapeCoordinator
             '${image.seasonNumber ?? 'work'}:'
             '${image.episodeNumber ?? 'work'}:${image.kind.name}';
         if (!plannedImageSlots.add(imageSlot)) continue;
+        if (!downloads.containsKey(image.url)) {
+          // 扩展名未知，但季图片的两个目录、分集无目标的图种都已确定。
+          // 下载期间目录可能离线，每次新下载前重查，只记住失败（BUG-6951）。
+          final Set<String> directories = <String>{
+            for (final VideoSidecarTarget target in targets)
+              for (final String path in target.imagePaths(image.kind))
+                p.dirname(path),
+          };
+          for (final String directory in directories) {
+            if (imageDirectoryFailures.containsKey(directory)) continue;
+            final SidecarWriteResult? failure = await writer.preflightDirectory(
+              directory,
+            );
+            if (failure != null) imageDirectoryFailures[directory] = failure;
+          }
+          if (directories.every(imageDirectoryFailures.containsKey)) continue;
+          cancellationToken.throwIfCancelled();
+        }
         VideoMetadataDownloadedAsset asset;
         try {
           asset = downloads[image.url] ??= await assetDownloader.download(
@@ -5648,6 +5676,7 @@ class VideoSourceScrapeCoordinator
             image.kind,
             extension: asset.extension,
           )) {
+            if (imageDirectoryFailures.containsKey(p.dirname(path))) continue;
             plan(
               path: path,
               bytes: asset.bytes,
@@ -5666,11 +5695,25 @@ class VideoSourceScrapeCoordinator
     final SidecarWriteSummary summary = await writer.writeAll(
       planned.values.map((_PlannedArtifact value) => value.request),
     );
+    // 较早规划的文件在最终校验也失败时，优先报告具体文件，去掉同因的目录错误。
+    if (imageDirectoryFailures.isNotEmpty) {
+      for (final SidecarWriteResult result in summary.results) {
+        if (!result.isFailure) continue;
+        final String directory = p.dirname(result.targetPath);
+        final SidecarWriteResult? failure = imageDirectoryFailures[directory];
+        if (failure != null &&
+            failure.status == result.status &&
+            failure.error.toString() == result.error.toString()) {
+          imageDirectoryFailures.remove(directory);
+        }
+      }
+    }
     int nfoWritten = 0;
     int imagesWritten = 0;
     int protected = 0;
     final Map<String, String> localPathByUrl = <String, String>{};
-    for (final SidecarWriteResult result in summary.results) {
+    for (final SidecarWriteResult result
+        in imageDirectoryFailures.values.followedBy(summary.results)) {
       final _PlannedArtifact? artifact = planned[_pathKey(result.targetPath)];
       final VideoSidecarArtifactContext? context = artifact?.context;
       if (result.didWrite) {
@@ -6007,18 +6050,25 @@ class VideoSourceScrapeCoordinator
     }
     final List<String> titles;
     try {
-      titles = await advisor.suggestSearchTitles(
-        _aiQuery(
-          localWork: localWork,
-          localTitles: localTitles,
-          seasonNumber: seasonNumber,
-          episodeCount: episodeCount,
-          year: year,
-          options: const <VideoSourceScrapeConfirmationCandidate>[],
+      titles = await _askAi(
+        localWork,
+        null,
+        () => advisor.suggestSearchTitles(
+          _aiQuery(
+            localWork: localWork,
+            localTitles: localTitles,
+            seasonNumber: seasonNumber,
+            episodeCount: episodeCount,
+            year: year,
+            options: const <VideoSourceScrapeConfirmationCandidate>[],
+          ),
         ),
       );
     } catch (error) {
-      _recordAiFailure(localWork, warnings, error: error);
+      // 交给外部 AI 判断的已经随 `aiPending` 交出去，不是一次失败。
+      if (!_handedToAgent(error)) {
+        _recordAiFailure(localWork, warnings, error: error);
+      }
       return null;
     }
     final Set<String> known = <String>{
@@ -6065,6 +6115,95 @@ class VideoSourceScrapeCoordinator
       candidates: found,
       reason: notFound.reason,
     );
+  }
+
+  static bool _handedToAgent(Object error) =>
+      error is AiChatFailure && error.handedToAgent;
+
+  /// 问一次 AI。交给外部 AI 时随 `aiPending` 给出是哪部作品、答案写回哪里；它说「不用认」
+  /// 的落成与 AI 没认出来相同的结论。
+  Future<T> _askAi<T>(
+    VideoSourceScrapeWork localWork,
+    AiVideoIdentityQuery? query,
+    Future<T> Function() ask,
+  ) {
+    final int? runId = _activeRunId;
+    return withAiSettle(
+      (Set<String> _, AiSettlement how) async {
+        final String? cacheKey = query == null
+            ? null
+            : _externalCacheKey(query);
+        switch (how) {
+          case AiSettlement.written:
+            break;
+          case AiSettlement.kept:
+            if (cacheKey != null) {
+              _aiIdentityCache[cacheKey] = const AiVideoIdentityDecision(
+                key: null,
+                confidence: 0,
+              );
+            }
+            await _externalOutcome(
+              runId,
+              localWork.stableKey,
+              VideoScrapeAiOutcome.declined,
+            );
+          case AiSettlement.reopened:
+            _aiIdentityCache.remove(cacheKey);
+            await _externalOutcome(
+              runId,
+              localWork.stableKey,
+              VideoScrapeAiOutcome.unavailable,
+            );
+        }
+        return true;
+      },
+      () => aiVideoIdentityAskTarget(
+        workId: localWork.stableKey,
+        title: localWork.title,
+      ).run(ask),
+    );
+  }
+
+  /// 外部 AI 的结论不挂在哪家提供商名下：换成用 API 之后同一问也不再付费。
+  static String _externalCacheKey(AiVideoIdentityQuery query) =>
+      'external-ai${String.fromCharCode(3)}${query.cacheKey}';
+
+  /// 记下外部 AI 对 [runId] 那一趟里一部作品的结论。先记进内存再改库：收尾那次写入不论排在
+  /// 前还是后，总有一边看得到另一边。
+  Future<void> _externalOutcome(
+    int? runId,
+    String workKey,
+    VideoScrapeAiOutcome outcome,
+  ) async {
+    if (runId == null) return;
+    (_externalOutcomes[runId] ??= <String, VideoScrapeAiOutcome>{})[workKey] =
+        outcome;
+    await _applyExternalOutcomes(runId);
+  }
+
+  Future<void> _applyExternalOutcomes(int runId) async {
+    if (!_externalOutcomes.containsKey(runId)) return;
+    await database.transaction(() async {
+      final SourceScrapeReport? report = decodeSourceScrapeReport(
+        (await database.getVideoSourceScrapeRun(runId))?.summaryJson,
+      );
+      // 还没收尾：由收尾那次并进去。
+      if (report == null) return;
+      SourceScrapeReport marked = report;
+      _externalOutcomes
+          .remove(runId)
+          ?.forEach(
+            (String key, VideoScrapeAiOutcome outcome) =>
+                marked = marked.withAiOutcome(key, outcome),
+          );
+      await database.updateVideoSourceScrapeRun(
+        runId,
+        VideoSourceScrapeRunsCompanion(
+          summaryJson: Value<String?>(encodeSourceScrapeReport(marked)),
+        ),
+      );
+    });
   }
 
   AiVideoIdentityQuery _aiQuery({
@@ -6133,13 +6272,18 @@ class VideoSourceScrapeCoordinator
     );
     final String cacheKey =
         '$capability${String.fromCharCode(3)}${query.cacheKey}';
-    AiVideoIdentityDecision? decision = _forceFreshAiIdentity
+    final AiVideoIdentityDecision decision;
+    final AiVideoIdentityDecision? cached = _forceFreshAiIdentity
         ? null
-        : _aiIdentityCache[cacheKey];
-    if (decision == null) {
+        : _aiIdentityCache[cacheKey] ??
+              _aiIdentityCache[_externalCacheKey(query)];
+    if (cached != null) {
+      decision = cached;
+    } else {
       try {
-        decision = await advisor.decide(query);
+        decision = await _askAi(localWork, query, () => advisor.decide(query));
       } catch (error) {
+        if (_handedToAgent(error)) return _AiPick.unavailable;
         _recordAiFailure(localWork, warnings, error: error);
         return _AiPick.failed;
       }
@@ -6149,7 +6293,7 @@ class VideoSourceScrapeCoordinator
         ? -1
         : options.indexWhere(
             (VideoSourceScrapeConfirmationCandidate option) =>
-                videoScrapeAiCandidateKey(option) == decision!.key,
+                videoScrapeAiCandidateKey(option) == decision.key,
           );
     if (index >= 0 && decision.isAutoAcceptable) {
       warnings.add(
@@ -6270,9 +6414,9 @@ class VideoSourceScrapeCoordinator
     required String status,
     required SourceScrapeReport report,
     String? lastError,
-  }) {
+  }) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    return database.finishVideoSourceScrapeRun(
+    await database.finishVideoSourceScrapeRun(
       runId,
       VideoSourceScrapeRunsCompanion(
         status: Value<String>(status),
@@ -6292,6 +6436,7 @@ class VideoSourceScrapeCoordinator
         finishedAt: Value<int?>(now),
       ),
     );
+    await _applyExternalOutcomes(runId);
   }
 
   static String _reportJson(SourceScrapeReport report) =>

@@ -3,6 +3,7 @@
 // complete / completeWithUsage / chat 与互联主机转发同一口径。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -23,6 +24,7 @@ AiProviderConfig _provider(AiWireProtocol protocol) => AiProviderConfig(
 
 AiChatClient _clientReturning(Object? reply) {
   final AiChatClient client = AiChatClient(
+    feature: AiFeature.agent,
     rateLimiter: AiRateLimiter(),
     client: MockClient(
       (http.Request request) async => http.Response(
@@ -264,6 +266,7 @@ void main() {
     int sent = 0;
     Future<AiChatTurn> chat(String json, String stop, {bool closed = true}) {
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) async {
           sent++;
@@ -318,6 +321,7 @@ void main() {
 
     test('主机回空正文 + 截断 → output_limit', () async {
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         relayTransport: _FakeRelay(<String, Object?>{
           'ok': true,
@@ -339,6 +343,7 @@ void main() {
 
     test('主机回工具调用 + 截断 → output_limit', () async {
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         relayTransport: _FakeRelay(<String, Object?>{
           'ok': true,
@@ -362,6 +367,7 @@ void main() {
 
     test('主机那头已判出 output_limit：短码原样带回', () async {
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         relayTransport: _FakeRelay(<String, Object?>{
           'ok': false,
@@ -377,6 +383,7 @@ void main() {
 
     test('主机回空正文 + 正常结束 → empty_response', () async {
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         relayTransport: _FakeRelay(<String, Object?>{
           'ok': true,

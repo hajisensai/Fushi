@@ -8,8 +8,8 @@
 //   · 相邻步单调衔接：end_i − 1 <= start_{i+1} <= end_i + 1（允许边界一字误差）；
 //   · 首页 start == 0（无前导图）；末页 end == total；
 //   · 所有 [start, end) 的并集覆盖 [0, total) 的 >= 99%。
-// 连续模式跑两遍：真实键盘翻屏路径 paginate('forward')（0.9H，参与断言；重叠合法、只查
-// 无缝 + 覆盖）与整视口高 scrollBy（信息性，见几何表注释）。
+// 连续模式走真实翻屏路径 paginate('forward')（重叠合法，检查无缝和覆盖），
+// 另跑整视口高 scrollBy 作对照（信息性，见几何表注释）。
 //
 // 先生成真引擎产物（CI 跑不到真 WebView，本探针本机跑）：
 //   flutter test test/reader/reader_headless_shell_dump_test.dart   # 写引擎到 systemTemp
@@ -71,16 +71,24 @@ const GEOMETRIES = [
  p{margin:0 1em 0 0;}`,
   },
   {
-    // 真实键盘翻屏路径：连续 shell paginate('forward') 滚 0.9×视口高（相邻屏重叠两行）。
+    // 真实键盘翻屏路径：连续 shell paginate('forward')。
     // 断言无缝（start_{i+1} <= end_i + 1）+ 并集全覆盖；重叠合法（不查 >= end_i − 1）。
-    name: 'continuous horizontal (paginate 0.9H)', engine: 'fushi_engine_continuous.html', continuous: true, step: 'paginate',
+    name: 'continuous horizontal (paginate)', engine: 'fushi_engine_continuous.html', continuous: true, step: 'paginate',
     css: `html,body{margin:0;padding:0;}
  body{padding:${PT}px ${PR}px ${PB}px ${PL}px;font-size:22px;line-height:1.8;writing-mode:horizontal-tb;}
  p{margin:0 0 1em 0;}`,
   },
+  // BUG-6959：手机正文首边留白超过视口的 10%。逐屏翻到章末，连一字的缺口也不允许。
+  ...['horizontal-tb', 'vertical-rl'].map(wm => ({
+    name: 'continuous phone ' + wm, engine: 'fushi_engine_continuous.html',
+    width: 393, height: 873, continuous: true, step: 'paginate', fullCoverage: true,
+    css: `html,body{margin:0;padding:0;writing-mode:${wm}}
+body{font-size:22px;line-height:1.45;padding:${wm === 'vertical-rl' ? '24px 64px 20px 32px' : '105px 8px 115px'}}
+p{margin:1em 0;text-indent:1em;overflow-wrap:anywhere}`,
+  })),
   {
     // 整视口高 scrollBy —— **信息性**，不参与退出码。这是离散最坏情况（真实路径里不存在：
-    // 键盘翻屏走 paginate 0.9H、滚轮/触摸的 scroll 采样是 rAF 级密集的）：跨底边的半行在
+    // 键盘翻屏保留重叠、滚轮/触摸的 scroll 采样是 rAF 级密集的）：跨底边的半行在
     // end（rect.bottom <= innerHeight，未完整可见不计）与下一屏 start（caret 探
     // y=paddingTop+2，顶栏 inset 之下）之间两头都不算 → 每步最多漏一行（实测 4410 字
     // 8 步漏 125 字 ≈ 2.8%）。要闭合它只能把 end 判据改成「已开始可见」（rect.top < edge），
@@ -93,19 +101,24 @@ const GEOMETRIES = [
 ];
 
 async function openChapter(geom) {
-  const engine = fs.readFileSync(path.join(os.tmpdir(), geom.engine), 'utf8');
+  const engine = fs.readFileSync(path.join(process.env.FUSHI_READER_SHELL_OUT || os.tmpdir(), geom.engine), 'utf8');
+  const width = geom.width ?? W, height = geom.height ?? H;
   const CONFIG = {
     viewMode: geom.continuous ? 'continuous' : 'paginated', perfTraceEnabled: false,
-    chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
+    chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: width, dartPageHeight: height,
     initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
   };
-  const install = `<script>window.__fushiInstallShell(${JSON.stringify(CONFIG)});\n${progressDetailsSource()}</script>`;
+  // 安装时会读正文计算样式，等 body 存在后再初始化。
+  const install = `<script>document.addEventListener('DOMContentLoaded', () => {
+    window.__fushiInstallShell(${JSON.stringify(CONFIG)});
+    ${progressDetailsSource()}
+  }, {once: true});</script>`;
   // 引擎与安装脚本放 <head>：createWalker 走 document.body 的全部文本节点，脚本正文若在
   // body 里会被数进 totalChars（章总字数虚高、末页 end 跟着虚高）。生产路径引擎经
   // evaluateJavascript 注入、不进 DOM，head 放置与之等价。
   const full = `<!doctype html><html><head><meta charset="utf-8"><style>${geom.css}</style>\n${engine}\n${install}</head><body>${geom.paraCount ? makeParas(geom.paraCount) : paras}</body></html>`;
   const b = await puppeteer.launch({executablePath: CHROME, headless: 'new', args: ['--no-sandbox']});
-  const pg = await b.newPage(); await pg.setViewport({width: W, height: H});
+  const pg = await b.newPage(); await pg.setViewport({width, height});
   await pg.setRequestInterception(true);
   pg.on('request', async q => {
     const u = q.url();
@@ -177,6 +190,7 @@ function check(geom, steps) {
   if (last.end !== total) problems.push(`last end ${last.end} != total ${total}`);
   let n = 0; for (let k = 0; k < total; k++) n += covered[k];
   const ratio = total > 0 ? n / total : 0;
+  if (geom.fullCoverage && n !== total) problems.push(`missing ${total - n} chars`);
   if (ratio < 0.99) (geom.informational ? info : problems).push(`union coverage ${(ratio*100).toFixed(2)}% < 99%`);
   console.log(`${name}: steps=${steps.length} total=${total} coverage=${(ratio*100).toFixed(2)}% ${problems.length ? 'FAIL' : (geom.informational ? 'INFO' : 'OK')}`);
   steps.forEach((s, i) => console.log(`  #${String(i).padStart(3)} start=${String(s.start).padStart(5)} end=${String(s.end).padStart(5)} current=${String(s.current).padStart(5)}${s.atEnd ? ' atEnd' : ''}`));

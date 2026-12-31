@@ -29,6 +29,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
+import 'package:fushi/src/sync/remote_video_client.dart'
+    show RemoteDownloadCancelled;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
@@ -265,18 +267,41 @@ class PinnedPackageDownloadSpec {
 
 /// 在后台 isolate 里跑一次互联包下载（续传 + 整体校验），UI isolate 只收节流后的
 /// 进度。错误原样（同一 isolate group 内对象可直接传回）从返回的 Future 抛出。
+///
+/// [cancelSignal] 完成 = 取消：让 isolate 强关它的 HttpClient（在途的建连 / 等响应头 /
+/// 收包都立即断），本调用抛 [RemoteDownloadCancelled]，`.part` 留着。
 Future<void> runPinnedPackageDownloadInIsolate(
   PinnedPackageDownloadSpec spec, {
   ResumableDownloadProgress? onProgress,
+  Future<void>? cancelSignal,
 }) async {
   final ReceivePort port = ReceivePort();
+  SendPort? control;
+  bool cancelled = false;
   final StreamSubscription<dynamic> sub = port.listen((dynamic msg) {
-    if (msg is List && msg.length == 2) {
+    // isolate 起来后先交回它的控制端口；取消早于这一刻的，此时补发。
+    if (msg is SendPort) {
+      control = msg;
+      if (cancelled) msg.send(null);
+    } else if (msg is List && msg.length == 2 && !cancelled) {
       onProgress?.call(msg[0] as int, msg[1] as int?);
     }
   });
+  if (cancelSignal != null) {
+    unawaited(
+      cancelSignal.then((_) {
+        cancelled = true;
+        control?.send(null);
+      }),
+    );
+  }
   try {
     await _spawnIsolatedDownload(spec, port.sendPort);
+    if (cancelled) throw const RemoteDownloadCancelled();
+  } catch (_) {
+    // 强关连接抛出的是连接层异常；统一翻成取消语义。
+    if (cancelled) throw const RemoteDownloadCancelled();
+    rethrow;
   } finally {
     await sub.cancel();
     port.close();
@@ -304,6 +329,9 @@ Future<void> _isolatedDownloadMain(
   final HttpClient client = route.openClient(
     connectionTimeout: spec.connectionTimeout,
   );
+  final ReceivePort control = ReceivePort()
+    ..listen((_) => client.close(force: true));
+  progress.send(control.sendPort);
   final Stopwatch clock = Stopwatch()..start();
   int lastSentMs = -_progressInterval.inMilliseconds;
   int lastReceived = 0;
@@ -334,6 +362,7 @@ Future<void> _isolatedDownloadMain(
     );
     progress.send(<Object?>[lastReceived, lastTotal]);
   } finally {
+    control.close();
     client.close(force: true);
   }
 }

@@ -9,27 +9,24 @@ void main() {
   group('exported card text follows the audio it carries', () {
     test('reader plan renders cue text and emphasizes the selection', () {
       final String source = File(
-        'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+        'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
       ).readAsStringSync();
       final int exportable = source.indexOf('if (!result.isExportable) return');
       final int emphasis = source.indexOf(
         'audiobookClipSelectionEmphasis(',
         exportable,
       );
-      final int renderCueText = source.indexOf(
-        'text: plan.cueSpans[i].text',
-        emphasis,
-      );
+      final int renderCueText = source.indexOf('text: cueSpans[i].text');
       expect(exportable, greaterThanOrEqualTo(0));
       expect(emphasis, greaterThan(exportable));
-      expect(renderCueText, greaterThan(emphasis));
+      expect(renderCueText, greaterThanOrEqualTo(0));
       expect(
-        source.indexOf('emphasis: i < plan.selectionEmphasis.length', emphasis),
+        source.indexOf('emphasis: i < selectionEmphasis.length', renderCueText),
         greaterThan(renderCueText),
         reason: '逐句帧必须带上选区强调',
       );
       // 动态失败后的静态回退同样显示同一组句段（文本 + 振假名；音频仍是整段 cue 窗口）。
-      expect(source, contains('audiobookClipCardText(dynamicPlan.cueSpans)'));
+      expect(source, contains('audiobookClipCardText(plan.cueSpans)'));
       final int still = source.indexOf('renderAudiobookClipStillViaWebView(');
       expect(still, greaterThanOrEqualTo(0));
       expect(

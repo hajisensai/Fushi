@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:fushi_cli/src/ctl_shelf.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
 import 'package:fushi_cli/src/ctl_routes.dart';
@@ -60,6 +61,7 @@ class CtlServer {
   late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
     routes: () => handler.routes,
     presenter: const _CtlServerPresenter(),
+    origin: CtlCallOrigin.cli,
     ready: () => handler.status().initialised,
   );
 
@@ -135,7 +137,7 @@ class CtlServer {
       }
       return await _dispatcher.handle(request);
     } on CtlFailure catch (failure) {
-      return _error(failure.status, failure.code, message: failure.message);
+      return _json(failure.status, failure.toJson());
     } on Object catch (error) {
       return _error(500, 'internal', message: '$error');
     }
@@ -255,7 +257,7 @@ class _CtlServerPresenter extends CtlShelfPresenter {
     String method,
     String path,
   ) => error is CtlFailure
-      ? CtlServer._error(error.status, error.code, message: error.message)
+      ? CtlServer._json(error.status, error.toJson())
       : CtlServer._error(500, 'internal', message: '$error');
 
   @override

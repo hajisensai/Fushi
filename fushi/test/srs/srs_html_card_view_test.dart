@@ -6,6 +6,8 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +16,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart'
     show srsNativeLookupHitAt;
@@ -430,6 +433,107 @@ void main() {
       return true;
     });
     expect(boldColor, const Color(0xFF5586CD));
+  });
+
+  // Windows 没装 Noto 时日文字形落到游ゴシック Regular（400 笔画极细），自绘卡面要与
+  // Fushi 卡面一样提到 Medium；卡片 CSS 里排在前面的西文字体不影响日文落到哪款字体。
+  group('Windows 日文字重', () {
+    tearDown(SystemFontCatalog.debugReset);
+
+    Future<Map<String, FontWeight?>> weights(
+      WidgetTester tester, {
+      required String cardFont,
+      required bool designSkin,
+      List<String> japaneseFonts = const <String>[],
+      String languageCode = 'ja',
+    }) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        SystemFontCatalog.debugLoaderOverride = () async => SystemFontList(
+          families: <SystemFontFamily>[
+            const SystemFontFamily(family: 'Arial', supportsJapanese: false),
+            const SystemFontFamily(family: 'Segoe UI', supportsJapanese: false),
+            const SystemFontFamily(family: 'Yu Gothic', supportsJapanese: true),
+            for (final String family in japaneseFonts)
+              SystemFontFamily(family: family, supportsJapanese: true),
+          ],
+          namesReliable: true,
+        );
+        final SrsHtmlCard card = srsHtmlCardOf(
+          question: '<div lang="$languageCode">日本語<b>太字</b></div>',
+          answer: '<div>裏</div>',
+          css: '.card { font-family: $cardFont; font-size: 20px; }',
+          languageCode: languageCode,
+        )!;
+        await _pump(
+          tester,
+          source: card.question,
+          answer: false,
+          designSkin: designSkin,
+        );
+        expect(tester.takeException(), isNull);
+        final Map<String, FontWeight?> out = <String, FontWeight?>{};
+        for (final RichText rt in tester.widgetList<RichText>(
+          find.byType(RichText),
+        )) {
+          rt.text.visitChildren((InlineSpan span) {
+            if (span is TextSpan && span.text != null) {
+              out[span.text!] = span.style?.fontWeight;
+            }
+            return true;
+          });
+        }
+        return out;
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }
+
+    for (final bool designSkin in <bool>[true, false]) {
+      testWidgets('designSkin=$designSkin：没装 Noto → 常规 500，粗体不变', (
+        WidgetTester tester,
+      ) async {
+        final Map<String, FontWeight?> w = await weights(
+          tester,
+          cardFont: 'arial',
+          designSkin: designSkin,
+        );
+        expect(w['日本語'], FontWeight.w500, reason: '$w');
+        expect(w['太字'], FontWeight.w700, reason: '$w');
+      });
+
+      testWidgets('designSkin=$designSkin：装了 Noto Sans JP → 保持 400', (
+        WidgetTester tester,
+      ) async {
+        final Map<String, FontWeight?> w = await weights(
+          tester,
+          cardFont: 'arial',
+          designSkin: designSkin,
+          japaneseFonts: <String>['Noto Sans JP'],
+        );
+        expect(w['日本語'], FontWeight.w400, reason: '$w');
+      });
+    }
+
+    testWidgets('英文卡点名的西文字体装着 → 保持卡片字重', (WidgetTester tester) async {
+      final Map<String, FontWeight?> w = await weights(
+        tester,
+        cardFont: 'arial',
+        designSkin: false,
+        languageCode: 'en',
+      );
+      expect(w['日本語'], FontWeight.w400, reason: '$w');
+    });
+
+    testWidgets('卡片自己点名的日文字体装着 → 保持卡片字重', (WidgetTester tester) async {
+      final Map<String, FontWeight?> w = await weights(
+        tester,
+        cardFont: 'Klee One',
+        designSkin: false,
+        japaneseFonts: <String>['Klee One'],
+      );
+      expect(w['日本語'], FontWeight.w400, reason: '$w');
+    });
   });
 
   group('shots', () {

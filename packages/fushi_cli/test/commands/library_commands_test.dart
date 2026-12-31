@@ -21,7 +21,7 @@ CtlRequestSpec _build(
   final CtlCommandSpec spec = _spec(name, group: group);
   final ArgParser parser = ArgParser()
     ..addFlag('help', abbr: 'h', negatable: false);
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

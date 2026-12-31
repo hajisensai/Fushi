@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audio_controller.dart';
@@ -237,7 +238,9 @@ void openMusicPlayerIfPreferred(BuildContext context) {
     context,
     listen: false,
   ).read(preferencesRepositoryProvider);
-  if (prefs.musicPlayOpensPlayer) openMusicPlayerPage(context);
+  if (MusicPreferences(prefs).musicPlayOpensPlayer) {
+    openMusicPlayerPage(context);
+  }
 }
 
 /// 窄屏播放条「更多」菜单的选项。
@@ -610,7 +613,7 @@ class _MusicVolumeButtonState extends ConsumerState<MusicVolumeButton> {
     // 自己订音量：放它的播放条 / 播放页不必为音量变化重建。
     final double saved = ref.watch(
       preferencesRepositoryProvider.select(
-        (PreferencesRepository p) => p.musicVolume,
+        (PreferencesRepository p) => MusicPreferences(p).musicVolume,
       ),
     );
     final double volume = _dragging ?? saved;
@@ -622,7 +625,8 @@ class _MusicVolumeButtonState extends ConsumerState<MusicVolumeButton> {
       menuChildren: <Widget>[
         StatefulBuilder(
           builder: (BuildContext context, StateSetter setInner) {
-            final double v = _dragging ?? appModel.prefsRepo.musicVolume;
+            final double v =
+                _dragging ?? MusicPreferences(appModel.prefsRepo).musicVolume;
             return SizedBox(
               width: 240,
               child: Row(

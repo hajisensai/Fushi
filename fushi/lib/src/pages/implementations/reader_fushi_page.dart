@@ -70,6 +70,7 @@ import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show PopupHeaderButton;
@@ -126,7 +127,6 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_resume_store.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
     show AudiobookSpeedSlider;
-import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
@@ -171,10 +171,8 @@ import 'package:fushi/src/mining/mining_playback_volume_gain.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
-import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
@@ -282,6 +280,7 @@ import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/stats/lyrics_read_unit.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
@@ -772,6 +771,50 @@ typedef ReaderThemeOverrides = ({
   Color? selectionText,
   Color? link,
 });
+
+/// 自定义主题在阅读器四角色上的显式覆盖（BUG-2187）：全部经 AppModel 的
+/// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
+/// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
+ReaderThemeOverrides readerThemeOverridesOf(ThemeNotifier theme) => (
+  bg: theme.activeCustomThemeBackgroundColor,
+  fg: theme.activeCustomThemeFontColor,
+  selection: theme.activeCustomThemeSelectionColor,
+  selectionText: theme.activeCustomThemeSelectionTextColor,
+  link: theme.activeCustomThemeLinkColor,
+);
+
+/// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
+/// preset 命中用手调底色，未命中（light/system/自定义/未来 key）跟随真实
+/// ColorScheme，自定义主题再盖上用户显式指定的角色。
+///
+/// 不依赖阅读器页面，所以「导出片段视频」的命令行路径与页面取同一份颜色。
+ReaderThemeColors readerThemeColorsOf(ThemeNotifier theme) {
+  // 墨水屏：正文 CSS 无视主题 key 一律纯黑白（[ReaderContentStyles.css] 的
+  // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
+  // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
+  // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
+  if (theme.einkMode) {
+    final bool dark = theme.isDarkMode;
+    final ReaderThemeColors themed = resolveReaderThemeColors(
+      themeKey: theme.readerThemeKey,
+      presetMap: kReaderPaperPresets,
+      scheme: theme.buildColorScheme(dark ? Brightness.dark : Brightness.light),
+      customOverrides: readerThemeOverridesOf(theme),
+      audioHighlightOverride: theme.audioHighlightColor,
+    );
+    return einkReaderThemeColors(themed, dark: dark);
+  }
+  return resolveReaderThemeColors(
+    themeKey: theme.readerThemeKey,
+    presetMap: kReaderPaperPresets,
+    scheme: theme.buildColorScheme(
+      theme.isDarkMode ? Brightness.dark : Brightness.light,
+    ),
+    customOverrides: readerThemeOverridesOf(theme),
+    // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
+    audioHighlightOverride: theme.audioHighlightColor,
+  );
+}
 
 /// 把 [overrides] 里非空的角色盖到 [base] 上。
 ///
@@ -1985,6 +2028,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （BUG-1107 / BUG-2206）；账本只计翻走的单元，跳过的从未成为当前单元，结构上
   /// 不需要播种。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
+    isRunning: () => _studyClock.ensure().isRunning,
     onCredit: (List<(int, int)> fresh) =>
         _studyClock.ensure().addChars(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>
@@ -2777,6 +2821,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }());
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    onTeardown(
+      watchReadingClockLifecycle(
+        setStopped: _studyClock.setLifecycleStopped,
+        flushPosition: _syncAndFlushPosition,
+      ),
+    );
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
     _sessionRemoteRelease = onTeardown(
@@ -3776,32 +3826,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _audiobook.controller?.setReaderVisible(
       readerVisibleForLifecycleState(state),
     );
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      // HBK-AUDIT-122: sync lyrics cue position before flushing so backgrounding
-      // in lyrics mode persists the current playback position, not a stale scroll.
-      _syncAndFlushPosition();
-      // BUG-892: 进后台/失焦（桌面切窗 = inactive）时停掉阅读时钟——否则后台挂起、
-      // 熄屏、睡眠期间的墙钟时长会在恢复时被一次性计入（34h 的书 / 单小时 >1h / 凌晨
-      // 幻影阅读）。这就是「切屏自动暂停」：stop() 先结算失焦瞬间的部分窗口（受
-      // kMaxReadingGap 守卫）再封段落库，时长与字数在同一段里一起写穿。
-      // BUG-2209：置生命周期旗再经统一判据停表——后台听书跟随经 _studyClock.ensure
-      // 到达时看到旗子，不会把时钟重新起起来。
-      // BUG-2558：判据里「有声书此刻在播」能豁免这枚旗（媒体中心后台播放 = 在听书
-      // 学习，照常计时），所以这里只管置旗，停不停交给统一判据。
-      // 熄屏 / 挂起但**没在播**的情形与从前完全一致：判据照样停表。
-      _studyClock.setLifecycleStopped(true);
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到
       // 页级 [_focusNode]，导致切窗回来后页级 / 全局快捷键全死，且因是焦点状态而非可
       // 重建对象，只有重启 app 才靠 autofocus 抢回。对齐视频页 [_reclaimVideoFocusIfOwned]
       // 的 resumed 回收范式，把焦点收回正文（门控见 helper，绝不抢对话框 / 查词焦点）。
       _focusOwnership.reclaim(FocusReclaimCause.appResumed);
-      // BUG-892 / BUG-1052: 后台那段间隔靠「时钟停着」丢弃，而不是靠回前台重锚一个
-      // 墙钟基准——后者会连同重锚前那段**真实前台阅读时长**一起抹掉。start() 只重锚
-      // tick 起点并开新段；不存在第二个可被重置的时钟。用户手动暂停 / 面板仍开着时
-      // 不自动续表（统一判据 studyClockMayRun）。
-      _studyClock.setLifecycleStopped(false);
       // BUG-2961：后台听书期间视口这份「音频位置的投影」会丢：WebView 不可见被节流，
       // 跟随滚动没落地；帧被冻结，积压的 post-frame（跨章恢复重锚的提交）到回前台第一
       // 帧才执行，把视口拽回进章那一句。之前只能等下一次 cue 变化才纠正。排在第一帧

@@ -4,6 +4,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, AiPendingLog, AiPendingShelf;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
@@ -178,6 +180,52 @@ class SourceScrapeReport {
           when note.kind == VideoScrapeAiNoteKind.failed)
         note,
   ];
+
+  /// [workKey] 挂起时的 AI 结论改成 [outcome]（外部 AI 事后说「认不出 / 不用认」）；没有这部
+  /// 作品的挂起标记时原样返回。
+  SourceScrapeReport withAiOutcome(
+    String workKey,
+    VideoScrapeAiOutcome outcome,
+  ) {
+    List<SourceScrapeIssue> mark(
+      List<SourceScrapeIssue> issues,
+    ) => <SourceScrapeIssue>[
+      for (final SourceScrapeIssue issue in issues)
+        if (parseVideoScrapePendingNote(issue.message)
+            case final VideoScrapePendingNote note
+            when note.workKeys.length == 1 && note.workKeys.single == workKey)
+          SourceScrapeIssue._decoded(
+            workTitle: issue.workTitle,
+            message: encodeVideoScrapePendingNote(
+              VideoScrapePendingNote(
+                cause: note.cause,
+                aiOutcome: outcome,
+                candidateCount: note.candidateCount,
+                workKeys: note.workKeys,
+                reason: note.reason,
+              ),
+            ),
+            path: issue.path,
+            scopeSourceId: issue.scopeSourceId,
+          )
+        else
+          issue,
+    ];
+    return SourceScrapeReport(
+      sourceIds: sourceIds,
+      totalWorks: totalWorks,
+      succeededWorks: succeededWorks,
+      failedWorks: failedWorks,
+      pendingConfirmations: pendingConfirmations,
+      nfoWritten: nfoWritten,
+      imagesWritten: imagesWritten,
+      protectedArtifacts: protectedArtifacts,
+      unchangedArtifacts: unchangedArtifacts,
+      warnings: mark(warnings),
+      errors: mark(errors),
+      cancelled: cancelled,
+    );
+  }
 
   SourceScrapeReport merge(SourceScrapeReport other) => SourceScrapeReport(
     sourceIds: <int>{...sourceIds, ...other.sourceIds}.toList()..sort(),
@@ -535,6 +583,10 @@ class VideoSourceScrapeManualRequest {
     required this.lookup,
   });
 
+  /// 提交时的调用上下文：排队的请求在上一批的收尾里接棒，执行时要按提交它的那次调用
+  /// 核对「AI 由谁做」，不沿用上一批的。
+  final AiCallContext? aiContext = AiCallContext.current;
+
   final SourceLibraryRow source;
   final String workTitle;
   final String? workStableKey;
@@ -789,6 +841,22 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     return request.completer.future;
   }
 
+  /// 最近几批外部 AI 发起的刮削里交给它判断的作品（用户选了由外部 AI 自己做），旧的在前。
+  /// 批次在后台跑，结论只能从状态操作里取；每批自己有条数与字节上限（[AiPendingLog]）。
+  final AiPendingShelf _aiPending = AiPendingShelf();
+
+  Iterable<AiPendingLog> get aiPending => _aiPending.logs;
+
+  Future<SourceScrapeReport> _keepingAiPending(
+    AiCallContext? context,
+    Future<SourceScrapeReport> Function() run,
+  ) {
+    if (context != null && context.origin.isExternalAi) {
+      _aiPending.keep(context.pending);
+    }
+    return AiCallContext.runIn(context, run);
+  }
+
   /// 队列泵：门空了就取队首执行；门被批次或扫描占着就什么也不做——它们的收尾
   /// 会再调一次本方法接棒。
   void _pumpManualQueue() {
@@ -816,22 +884,26 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     final VideoMetadataLookup? lookup = request.lookup;
     final Future<SourceScrapeReport> future = _runManualRescrape(
       request.source,
-      () => lookup == null
-          ? (_runner as VideoSourceScrapeAiIdentify).identifyWorkWithAi(
-              source: request.source,
-              workTitle: request.workTitle,
-              workStableKey: request.workStableKey,
-              cancellationToken: token,
-              onProgress: _publish,
-            )
-          : (_runner as VideoSourceScrapeManualBinding).rescrapeWorkWithLookup(
-              source: request.source,
-              workTitle: request.workTitle,
-              workStableKey: request.workStableKey,
-              lookup: lookup,
-              cancellationToken: token,
-              onProgress: _publish,
-            ),
+      () => _keepingAiPending(
+        request.aiContext,
+        () => lookup == null
+            ? (_runner as VideoSourceScrapeAiIdentify).identifyWorkWithAi(
+                source: request.source,
+                workTitle: request.workTitle,
+                workStableKey: request.workStableKey,
+                cancellationToken: token,
+                onProgress: _publish,
+              )
+            : (_runner as VideoSourceScrapeManualBinding)
+                  .rescrapeWorkWithLookup(
+                    source: request.source,
+                    workTitle: request.workTitle,
+                    workStableKey: request.workStableKey,
+                    lookup: lookup,
+                    cancellationToken: token,
+                    onProgress: _publish,
+                  ),
+      ),
     );
     _active = future;
     notifyListeners();
@@ -965,12 +1037,15 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     _progress = const VideoSourceScrapeProgress(
       phase: VideoSourceScrapePhase.planning,
     );
-    final Future<SourceScrapeReport> future = _run(
-      sources,
-      token,
-      interactive: interactive,
-      plannedWorksBySource: plannedWorksBySource,
-      runScope: runScope,
+    final Future<SourceScrapeReport> future = _keepingAiPending(
+      AiCallContext.current,
+      () => _run(
+        sources,
+        token,
+        interactive: interactive,
+        plannedWorksBySource: plannedWorksBySource,
+        runScope: runScope,
+      ),
     );
     _active = future;
     // 后台入口依赖 listener 立即展示全局任务按钮；必须在 _active 就绪后通知，

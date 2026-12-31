@@ -20,7 +20,7 @@
 //  ④ 页面不得自己算窗口阈值（`subtract(const Duration(days:` 只许在 StatWindow）；
 //  ⑤ 页面不得持有会话累计器（`_sessionReadingMs` / `_sessionCharsRead` /
 //     `_sessionStartTime`）；
-//  ⑥ 阅读面切屏暂停：三个阅读器 paused/inactive 分支 stop、resumed 分支 start；
+//  ⑥ 阅读面切屏暂停：三个阅读器共用阅读生命周期，真切窗才停表；
 //     视频面 inactive **不**停（用户拍板：视频以播放态为准）；
 //  ⑦ `StudyClock.stop()` 结构性幂等：清引用在第一个 await 之前；
 //  ⑧ 首页每日目标分子与阅读统计页同函数（`studyGoalCharsForDay`，学习域口径）。
@@ -361,42 +361,40 @@ void main() {
     expect(containsCodeLine(manga, '_clock?.addPages(added.pages)'), isTrue);
   });
 
-  test('⑥ 阅读面切屏暂停（paused/inactive stop、resumed start）；视频面 inactive 在播不停', () {
-    for (final String path in <String>[
-      'lib/src/pages/implementations/reader_fushi_page.dart',
-      'lib/src/pages/implementations/reader_pdf_page.dart',
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    ]) {
-      final String body = methodBody(
-        read(path),
-        'void didChangeAppLifecycleState(',
-      );
-      final int inactive = body.indexOf('AppLifecycleState.inactive');
-      final int resumed = body.indexOf('AppLifecycleState.resumed');
-      expect(inactive, greaterThanOrEqualTo(0), reason: path);
-      expect(resumed, greaterThan(inactive), reason: path);
-      final String bg = body.substring(inactive, resumed);
-      final String fg = body.substring(resumed);
-      // 三个阅读面的 start / stop 决策都收敛到统一判据：EPUB 是 BUG-2209 的
-      // studyClockMayRun（生命周期分支只经 ReaderStudyClockController 置旗再按判据对齐）；漫画 / PDF
-      // 自 BUG-3994 起共用 StudyClockRunGate（「生命周期 + 被路由盖住」，回前台时仍被
-      // 盖住就不续表，行为由 study_clock_run_gate_test 钉）。
-      final bool novel = path.endsWith('reader_fushi_page.dart');
+  test('⑥ 三个阅读面共用切窗判定，视频面 inactive 在播不停', () {
+    // 窗口与视图两路信号的时序由 reading_clock_lifecycle_test.dart 覆盖。
+    for (final (String path, String owner, String flush)
+        in <(String, String, String)>[
+          (
+            'lib/src/pages/implementations/reader_fushi_page.dart',
+            '_studyClock',
+            '_syncAndFlushPosition',
+          ),
+          (
+            'lib/src/pages/implementations/reader_pdf_page.dart',
+            '_studyClockGate',
+            '_flushPosition',
+          ),
+          (
+            'lib/src/media/manga/reader/manga_fushi_page.dart',
+            '_study',
+            '_flushPosition',
+          ),
+        ]) {
+      final String page = read(path);
+      final String init = compactCode(methodBody(page, 'void initState('));
       expect(
-        novel
-            ? bg.contains('_studyClock.setLifecycleStopped(true);')
-            : bg.contains('_studyClockGate.setLifecycleStopped(true);') ||
-                  bg.contains('_study.setLifecycleStopped(true);'),
-        isTrue,
-        reason: '$path：失焦 / 进后台必须停表（切屏自动暂停，用户拍板只对阅读面）',
+        init,
+        contains(
+          'onTeardown(watchReadingClockLifecycle('
+          'setStopped:$owner.setLifecycleStopped,flushPosition:$flush,',
+        ),
+        reason: path,
       );
       expect(
-        novel
-            ? fg.contains('_studyClock.setLifecycleStopped(false);')
-            : fg.contains('_studyClockGate.setLifecycleStopped(false);') ||
-                  fg.contains('_study.setLifecycleStopped(false);'),
-        isTrue,
-        reason: '$path：回前台重启（后台段靠停表丢弃，不靠重锚）',
+        compactCode(page),
+        isNot(contains('$owner.setLifecycleStopped(')),
+        reason: '$path 不能再按 Flutter 视图焦点独立覆盖主窗判定',
       );
     }
     final String video = methodBody(

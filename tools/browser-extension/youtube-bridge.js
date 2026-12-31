@@ -306,6 +306,180 @@
     return sorted;
   }
 
+  // 站点转写文稿只在内置网页播放器里、且各路 JSON3 都取空之后才用（见 acquire / fetchLazyTrack）：
+  // 文稿没有词级时间、句尾是估的，抢在后面的来源之前会把好字幕换成差的。
+  //
+  // 429 按请求地址记：同一地址在窗口期内不再打，换一路来源给的地址照常试。
+  var limited = new Map();
+  var transcriptRun = null;
+  // 用每段跳转目标的 videoId 排除 SPA 换片后残留的文稿。优先用带小数的
+  // 跳转时间；面板只给起点时，按下一段起点截断，不虚构词级时间。
+  function transcriptRows(panel, id, duration) {
+    var content = panel && panel.data && panel.data.content;
+    var sections = content && content.sectionListRenderer && content.sectionListRenderer.contents;
+    var cues = [];
+    for (var section of sections || []) {
+      var items = section.itemSectionRenderer && section.itemSectionRenderer.contents;
+      for (var entry of items || []) {
+        var model = entry.macroMarkersPanelItemViewModel;
+        var row = model && model.item && model.item.timelineItemViewModel;
+        var cmd = model && model.onTap && model.onTap.innertubeCommand;
+        var target = cmd && cmd.watchEndpoint;
+        if (!row) continue;
+        for (var item of row.contentItems || []) {
+          var seg = item.transcriptSegmentViewModel;
+          if (!seg) continue;
+          if (!target || target.videoId !== id) return [];
+          var text = String(seg.simpleText || '').trim();
+          var seconds = target.startTimeSeconds == null ? NaN : Number(target.startTimeSeconds);
+          if (!Number.isFinite(seconds)) {
+            var stamp = String(seg.timestamp || row.timestamp || '');
+            if (!/^\d+(?::\d\d){1,2}$/.test(stamp)) return [];
+            seconds = stamp.split(':').reduce(function (n, v) { return n * 60 + Number(v); }, 0);
+          }
+          var start = Math.round(seconds * 1000);
+          if (!text || start < 0) continue;
+          var prev = cues[cues.length - 1];
+          if (prev && start < prev.startMs) return [];
+          if (prev && start === prev.startMs) { prev.text += ' ' + text; continue; }
+          if (prev) prev.endMs = start;
+          cues.push({ startMs: start, endMs: duration > start ? duration : start + 2000, text: text });
+        }
+      }
+    }
+    return cues;
+  }
+
+  // 只用播放器原始名称匹配站点菜单。trackLabel 会自行追加本地化后缀。
+  function transcriptName(track) {
+    return (track.name?.simpleText || track.name?.runs?.map(r => r.text).join('') || '').trim();
+  }
+
+  function sheetContent(command) {
+    return command?.showSheetCommand?.panelLoadingStrategy?.inlineContent?.sheetViewModel?.content;
+  }
+
+  function transcriptMenu(panel) {
+    var button = panel?.data?.header?.engagementPanelTitleHeaderRenderer?.actionButton?.buttonRenderer;
+    var settings = sheetContent(button?.command)?.transcriptSettingsViewModel?.settingsItems;
+    for (var setting of settings || []) {
+      var item = setting.listItemViewModel;
+      var command = item?.rendererContext?.commandContext?.onTap?.innertubeCommand;
+      var list = sheetContent(command)?.listViewModel?.listItems;
+      var selected = item?.selectionText?.content?.trim();
+      if (!list || !selected) continue;
+      var labels = list.map(o => o.listItemViewModel?.title?.content?.trim());
+      var checked = list.filter(o => o.listItemViewModel?.isSelected);
+      if (checked.length === 1 && checked[0].listItemViewModel.title.content.trim() === selected &&
+          labels.every(Boolean) && new Set(labels).size === labels.length) return { selected, labels };
+    }
+    return null;
+  }
+
+  // 切轨只操作本次打开的转写设置，等菜单和正文都切换后才读时间轴。
+  async function switchTranscript(panel, id, menu, name) {
+    var sheet = 'yt-sheet-view-model';
+    var visible = () => Array.from(document.querySelectorAll(sheet)).filter(s => s.offsetHeight);
+    var button = panel.querySelector('#action-button button');
+    if (!button || visible().length || !menu.labels.includes(name)) return false;
+    var before = panel.data.content;
+    button.click();
+    var step = 0;
+    for (var i = 0; i < 45 && videoId() === id; ++i) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (videoId() !== id || !panel.isConnected) return false;
+      var sheets = visible();
+      if (step === 2) {
+        if (!sheets.length && panel.data.content !== before && transcriptMenu(panel)?.selected === name) return true;
+      } else if (sheets.length === 1) {
+        if (step === 0) {
+          var language = sheets[0].querySelector('yt-transcript-settings-view-model yt-list-item-view-model');
+          if (!language || !language.textContent.trim().endsWith(menu.selected)) continue;
+          language.click();
+        } else {
+          var items = Array.from(sheets[0].querySelectorAll('yt-list-view-model > yt-list-item-view-model'));
+          if (items.length !== menu.labels.length || !items.every((el, j) =>
+            el.textContent.trim() === menu.labels[j] && !!el.querySelector('input:checked') === (menu.labels[j] === menu.selected))) continue;
+          items[menu.labels.indexOf(name)].click();
+        }
+        ++step;
+      }
+    }
+    // 菜单结构不匹配时只收起本次打开的转写设置。
+    if (videoId() === id && step < 2 && sheets?.length === 1 &&
+        (sheets[0].querySelector('yt-transcript-settings-view-model') ||
+         Array.from(sheets[0].querySelectorAll('yt-list-view-model > yt-list-item-view-model'))
+           .some(el => el.textContent.trim() === name))) {
+      sheets[0].closest('tp-yt-iron-dropdown')?.close?.();
+    }
+    return false;
+  }
+
+  async function readTranscript(id, response, name) {
+    var restore;
+    var root, panel, opened = false;
+    var selector = 'ytd-engagement-panel-section-list-renderer[target-id="PAmodern_transcript_view"]';
+    var duration = Number(response.videoDetails.lengthSeconds) * 1000;
+    try {
+      for (var i = 0; i < 45 && videoId() === id; ++i) {
+        root = document.querySelector('ytd-watch-flexy[video-id="' + id + '"]');
+        if (root) {
+          var expanded = root.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+          // 部分页面保留隐藏的旧面板，真正的文稿在没有 target-id 的展开面板中。
+          panel = expanded?.querySelector?.('transcript-segment-view-model') ? expanded : root.querySelector(selector);
+          var cues = transcriptRows(panel, id, duration);
+          var menu = name && transcriptMenu(panel);
+          if (cues.length && (!name || menu?.selected === name)) return cues;
+          if (!opened && expanded && expanded !== panel) return [];
+          if (expanded && expanded === panel && menu && cues.length) {
+            restore = menu.selected;
+            if (!await switchTranscript(panel, id, menu, name)) return [];
+            continue;
+          }
+          if (!opened && !expanded) {
+            var button = root.querySelector('ytd-video-description-transcript-section-renderer button');
+            if (button) { opened = true; button.click(); }
+          }
+        }
+        await new Promise(function (resolve) { setTimeout(resolve, 120); });
+      }
+    } catch (_) {
+      return [];
+    } finally {
+      if (restore && videoId() === id && transcriptMenu(panel)?.selected === name) {
+        await switchTranscript(panel, id, transcriptMenu(panel), restore);
+      }
+      if (opened && videoId() === id && panel && panel.getAttribute('visibility') === 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED') {
+        var close = panel.querySelector('#visibility-button button');
+        if (close) close.click();
+      }
+    }
+    return [];
+  }
+
+  function fallbackTranscript(track, id) {
+    var url = new URL(track.url || track.baseUrl, location.href);
+    if (!window.__fushiWebVideoGlue || !/^[\w-]{11}$/.test(id) || videoId() !== id ||
+        location.pathname !== '/watch' || url.searchParams.has('tlang') || !isAsrTrack(track)) return [];
+    var response = currentPlayerResponse(id);
+    var renderer = captionRenderer(response);
+    var tracks = renderer && renderer.captionTracks;
+    var code = trackLanguageCode(track);
+    if (!code || !tracks) return [];
+    var matches = tracks.filter(t => isAsrTrack(t) && trackLanguageCode(t) === code);
+    if (matches.length !== 1) return [];
+    var name = tracks.length > 1 ? transcriptName(matches[0]) : '';
+    if (tracks.length > 1 && (!name || tracks.filter(t => transcriptName(t) === name).length !== 1)) return [];
+    // 同一面板的不同语言请求串行执行，相同请求共享结果。
+    var key = JSON.stringify([id, code, name]);
+    if (!transcriptRun || transcriptRun.key !== key || Date.now() >= transcriptRun.until) {
+      var previous = transcriptRun?.promise || Promise.resolve();
+      var promise = previous.then(() => readTranscript(id, response, name)).catch(() => []);
+      transcriptRun = { key, until: Date.now() + 15000, promise };
+    }
+    return transcriptRun.promise;
+  }
+
   async function fetchTrack(track) {
     var raw = track && (track.url || track.baseUrl);
     if (!raw) return [];
@@ -324,11 +498,32 @@
         url.searchParams.set('c', window.ytcfg.get('INNERTUBE_CLIENT_NAME') || 'WEB');
       }
     } catch (_) {}
+    var key = url.toString();
+    if (window.__fushiWebVideoGlue && Date.now() < (limited.get(key) || 0)) return [];
     try {
-      var jsonResponse = await fetch(url.toString(), { credentials: 'include' });
-      if (!jsonResponse.ok) return [];
-      return finishTrackCues(track, parseJson3(await jsonResponse.json(), isAsrTrack(track)));
-    } catch (_) { return []; }
+      var jsonResponse = await fetch(key, { credentials: 'include' });
+      if (jsonResponse.ok) {
+        return finishTrackCues(track, parseJson3(await jsonResponse.json(), isAsrTrack(track)));
+      }
+      if (jsonResponse.status === 429) {
+        var delay = Number(jsonResponse.headers && jsonResponse.headers.get('retry-after'));
+        limited.set(key, Date.now() + Math.max(60, Number.isFinite(delay) ? delay : 0) * 1000);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  // 三路来源都没取到字幕后的最后手段：给急取的自动字幕轨读站点转写文稿。
+  async function publishTranscripts(id) {
+    var byLabel = pendingTracks.get('yt-' + id);
+    var applied = 0;
+    for (var track of Array.from(byLabel ? byLabel.values() : []).slice(0, EAGER_TRACKS)) {
+      var cues = await fallbackTranscript(track, id);
+      if (!cues.length || id !== videoId()) continue;
+      publish(id, track, cues);
+      applied++;
+    }
+    return applied;
   }
 
   function cacheMessage(key, message) {
@@ -399,8 +594,10 @@
       var byLabel = pendingTracks.get(videoKey);
       var track = byLabel && byLabel.get(lang);
       if (!track) { publishFailed(videoKey, lang, 'unknown track'); return; }
+      var id = videoKey.slice(3);
       var cues = await fetchTrack(track);
-      if (cues.length) publish(videoKey.slice(3), track, cues);
+      if (!cues.length) cues = await fallbackTranscript(track, id);
+      if (cues.length) publish(id, track, cues);
       else publishFailed(videoKey, lang, 'no cues');
     } catch (e) {
       publishFailed(videoKey, lang, String((e && e.message) || e || 'error'));
@@ -458,6 +655,7 @@
         source = responseTracks(id);
         applied = source.tracks.length ? await fetchAndPublish(id, source) : 0;
       }
+      if (!applied) applied = await publishTranscripts(id);
       if (applied) { if (backoff.id === id) resetBackoff(); }
       else noteAcquireFailure(id);
     } catch (_) { noteAcquireFailure(id); }
@@ -477,6 +675,7 @@
 
   document.addEventListener('yt-navigate-finish', function () {
     fetchingFor = '';
+    limited.clear();
     resetBackoff(); // 换视频 = 换账本：上一个视频的失败次数不该拖累新视频的首次取轨
     acquire(true);
   }, true);

@@ -10,7 +10,7 @@ CtlRequestSpec _build(String command, List<String> args) {
       .singleWhere((CtlCommandGroup g) => g.name == 'debug')
       .find(command)!;
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

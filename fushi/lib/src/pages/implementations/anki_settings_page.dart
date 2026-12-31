@@ -1475,10 +1475,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
                 final PreferencesRepository prefs = ref.read(
                   preferencesRepositoryProvider,
                 );
-                return prefs.aiFeatureAssignments.resolve(
-                  AiFeature.lapisStyle,
-                  prefs.aiProviders,
-                );
+                return prefs.resolveAiFeatureProvider(AiFeature.lapisStyle);
               },
             ),
           ),

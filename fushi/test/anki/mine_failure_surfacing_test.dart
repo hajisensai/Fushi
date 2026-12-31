@@ -142,6 +142,7 @@ void main() {
     final Map<String, String> cases = <String, String>{
       AnkiErrorCode.connectionRefused: t.anki_error_connection_refused,
       AnkiErrorCode.connectionTimeout: t.anki_error_connection_timeout,
+      AnkiErrorCode.tlsError: t.anki_error_tls,
       AnkiErrorCode.httpError: t.anki_error_http,
       AnkiErrorCode.connectionUnknown: t.anki_error_connection_unknown,
       AnkiErrorCode.pairedDeviceUnreachable:

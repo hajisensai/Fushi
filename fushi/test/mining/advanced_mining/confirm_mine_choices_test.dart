@@ -1,9 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// 「高级制卡」确认往返回点出来的制卡 fields 在交宿主前的合并（[applyConfirmMineChoices]）：
 /// 单词音频改写 `audio`（null 不改 / 空串不要 / 其余替换），其余调整经
@@ -69,24 +71,44 @@ void main() {
   // 往返状态只活一次往返：finally 不清干净，下一次普通「+」会继续带上次选的音源 /
   // 「不要」/ 覆盖项。State 里的往返无法脱离 WebView 驱动，守住源码契约。
   test('mineEntryByIndex 的 finally 同时清空覆盖项与单词音频', () {
-    final String src = File(
+    final DartSource popup = DartSource.file(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
-    ).readAsStringSync();
-    final int start = src.indexOf('Future<bool> mineEntryByIndex(');
-    expect(start, greaterThan(0));
-    final int fin = src.indexOf('} finally {', start);
-    expect(fin, greaterThan(start));
-    final String finallyBlock = src.substring(fin, src.indexOf('\n  }\n', fin));
-    expect(finallyBlock, contains('_confirmMineOverrides = null;'));
-    expect(finallyBlock, contains('_confirmMineWordAudioUrl = null;'));
-    // 四个制卡桥 handler 都必须经同一个合并入口。
-    expect(
-      RegExp(r'_withConfirmMineOverrides\(').allMatches(src).length,
-      greaterThanOrEqualTo(5),
-      reason:
-          '定义 1 处 + mineEntry / updateEntry / queueOverwrite / '
-          'minedCardAction 四处调用',
     );
-    expect(src, contains('applyConfirmMineChoices('));
+    const String owner = 'DictionaryPopupWebViewState';
+    final FunctionBody mine = popup.body('mineEntryByIndex', owner: owner);
+    final Block cleanup = nodesOf<TryStatement>(
+      mine,
+    ).map((TryStatement s) => s.finallyBlock).whereType<Block>().single;
+    expect(hasStatement(cleanup, '_confirmMineOverrides = null;'), isTrue);
+    expect(hasStatement(cleanup, '_confirmMineWordAudioUrl = null;'), isTrue);
+
+    // 四个桥各自都要经过合并入口，别的 handler 多调一次不能替它们补数。
+    final FunctionBody callback = popup.body('_callbackFor', owner: owner);
+    final List<SwitchExpressionCase> cases = nodesOf<SwitchExpressionCase>(
+      callback,
+    );
+    for (final String handler in const <String>[
+      'mineEntry',
+      'updateEntry',
+      'queueOverwrite',
+      'minedCardAction',
+    ]) {
+      final SwitchExpressionCase branch = cases.singleWhere(
+        (SwitchExpressionCase c) =>
+            c.guardedPattern.pattern.toSource() == 'PopupBridge.$handler',
+      );
+      expect(
+        callsNamed(branch.expression, '_withConfirmMineOverrides'),
+        isNotEmpty,
+        reason: handler,
+      );
+    }
+    expect(
+      callsNamed(
+        popup.body('_withConfirmMineOverrides', owner: owner),
+        'applyConfirmMineChoices',
+      ),
+      isNotEmpty,
+    );
   });
 }

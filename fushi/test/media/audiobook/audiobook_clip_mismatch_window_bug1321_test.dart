@@ -15,6 +15,7 @@ import '../../helpers/source_guard.dart';
 ///    整段 cue 文本 + 逐句高亮（与音频一致），选区以 selectionEmphasis 强调。
 void main() {
   late String part;
+  late String pipeline;
 
   /// 与 audiobook_clip_export_logging_guard_test 同款函数体截取器。
   String fnBody(String src, String signature) {
@@ -53,6 +54,9 @@ void main() {
     part = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
+    pipeline = File(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
   });
 
   test(
@@ -61,7 +65,7 @@ void main() {
       // BUG-1320：构造器改成返回 (plan, range) 记录后签名不再以 `(` 结尾，改用共享
       // methodBody（它会跳过命名参数表）；`_buildAudiobookClipPlan({` 只匹配定义，
       // 调用点是 `_buildAudiobookClipPlan(audioFileCount:`，不会撞。
-      final String body = methodBody(part, '_buildAudiobookClipPlan({');
+      final String body = methodBody(pipeline, 'buildAudiobookClipPlan({');
       final int matchAt = body.indexOf('audiobookClipSelectionEmphasis(');
       expect(matchAt, greaterThanOrEqualTo(0), reason: '选区强调定位必须在计划里算');
       // 选区定位之后不得再出现 return null：不一致绝不丢整段音频窗。
@@ -105,13 +109,16 @@ void main() {
   );
 
   test('plan model carries the selectionEmphasis contract field', () {
-    final int classAt = part.indexOf('class _AudiobookClipDynamicPlan {');
+    final int classAt = pipeline.indexOf('class AudiobookClipPlan {');
     expect(classAt, greaterThanOrEqualTo(0));
-    final String classBody = part.substring(
+    final String classBody = pipeline.substring(
       classAt,
-      part.indexOf(
+      pipeline.indexOf(
         '}',
-        part.indexOf('final List<List<Uint8List>> imagesByCueIndex;', classAt),
+        pipeline.indexOf(
+          'final List<List<Uint8List>> imagesByCueIndex;',
+          classAt,
+        ),
       ),
     );
     expect(
