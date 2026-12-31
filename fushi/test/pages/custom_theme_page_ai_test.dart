@@ -5,6 +5,7 @@
 // 都不写；「撤销 AI 改动」把草稿（含全局音频高亮色）整份拉回生成前。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,6 +197,7 @@ void main() {
       appModel,
       provider: null,
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.customTheme,
         client: MockClient((http.Request request) async {
           requests += 1;
           return _openAiReply('{}');
@@ -221,6 +223,7 @@ void main() {
       appModel,
       provider: _usableProvider(),
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.customTheme,
         client: MockClient(
           (http.Request request) async => _openAiReply(
             '{"explanation":"暖纸配深绿",'
@@ -272,6 +275,7 @@ void main() {
       appModel,
       provider: _usableProvider(),
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.customTheme,
         client: MockClient(
           (http.Request request) async => _openAiReply(
             '{"colors":{"accent":"#2E7D32","audioHighlight":"#40ffeb3b"}}',
@@ -307,6 +311,7 @@ void main() {
       appModel,
       provider: _usableProvider(),
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.customTheme,
         client: MockClient(
           (http.Request request) async => _openAiReply('I cannot do that.'),
         ),

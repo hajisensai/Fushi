@@ -1641,7 +1641,7 @@ void main() {
     });
   });
 
-  group('BUG-6881：Windows 更新并发互斥与在途对账保护', () {
+  group('BUG-6965：Windows 更新并发互斥与在途对账保护', () {
     test('上一轮交接仍在运行（isUpdateInProgress=true）且尚未升级时，reconcile 静默返回 '
         'null、不报 missing_log 也不改写 marker；结束后再对账正常报出', () async {
       final File marker = await _markerFile();

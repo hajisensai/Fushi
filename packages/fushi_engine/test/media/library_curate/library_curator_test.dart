@@ -11,10 +11,24 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        AiCallContext,
+        AiPendingLog,
+        AiRoute,
+        AiWriteBack,
+        CtlCallOrigin,
+        aiPendingAnswered;
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, AiChatMessage;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_media_identity_assistant.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 import 'package:fushi_engine/media/library_curate/library_curator.dart';
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart'
     show CollectionRelationBackfillResult;
@@ -147,6 +161,10 @@ class _FakeFacts implements LibraryCurateFacts {
     organizeSince.add(sinceMs);
     return sinceMs == null ? null : freshEntries;
   }
+
+  @override
+  Future<Set<String>> organizeEntries(CollectionShelfDomain domain) async =>
+      freshEntries;
 
   @override
   Future<int> organizeRequestEstimate(
@@ -422,6 +440,167 @@ void main() {
     expect(run.stages.last.note, isNotNull); // 作品层：分量数。
   });
 
+  group('外部 AI 自己做：交出去的不算做完，写回之后才推进', () {
+    LibraryCurateStageResult stageOf(
+      LibraryCurateRun run,
+      LibraryCurateStage stage,
+    ) =>
+        run.stages.firstWhere((LibraryCurateStageResult s) => s.stage == stage);
+
+    Future<LibraryCurateRun> external(LibraryCurator c) => AiCallContext(
+      origin: CtlCallOrigin.cli,
+      routes: const <String, AiRoute>{
+        'libraryOrganize': AiRoute.agent,
+        'videoIdentify': AiRoute.agent,
+        'mediaLinks': AiRoute.agent,
+      },
+    ).run(() => c.run(trigger: LibraryCurateTrigger.manual));
+
+    test('合集归属：水位不动；写回一项、说一声一项之后不再问，并推进水位', () async {
+      facts.freshEntries = <String>{'book\u00001', 'book\u00002'};
+      final List<Object?> asked = <Object?>[];
+      toolbox.op(LibraryCurateOps.organizeRun, (Map<String, Object?> a) async {
+        if (a['domain'] != 'books') {
+          return <String, Object?>{'status': 'done', 'changes': 0};
+        }
+        final List<OrganizeEntry> entries = <OrganizeEntry>[
+          for (final Object? key
+              in a['entryKeys'] as List? ?? facts.freshEntries.toList())
+            OrganizeEntry(
+              mediaType: '$key'.split('\u0000').first,
+              entryKey: '$key'.split('\u0000').last,
+              tombstoneKey: '$key',
+              item: AiOrganizeItem(title: 'T$key'),
+            ),
+        ];
+        asked.add(<String>[for (final OrganizeEntry e in entries) e.entryKey]);
+        LibraryOrganizeService.askTarget(
+          CollectionShelfDomain.books,
+          OrganizeChunk(
+            entries: entries,
+            collections: const <OrganizeCollectionFact>[],
+          ),
+        ).run(
+          () => aiRequestHandedToAgent(
+            AiFeature.libraryOrganize,
+            const <AiChatMessage>[AiChatMessage.user('{}')],
+          ),
+        );
+        return <String, Object?>{
+          'status': 'handedOver',
+          'changes': 0,
+          'handedOver': <String>[
+            for (final OrganizeEntry e in entries)
+              organizeEntryRef(e.memberKey),
+          ],
+        };
+      });
+      final LibraryCurator c = curator();
+      const LibraryCurateStage books = LibraryCurateStage.organizeBooks;
+
+      final LibraryCurateRun first = await external(c);
+      expect(stageOf(first, books).status, LibraryCurateStageStatus.partial);
+      expect(stageOf(first, books).error, kAiHandedToAgentCode);
+      expect((await store.load()).watermarks[books.wire], isNull);
+
+      // 只写回一项：另一项下一趟还问。
+      // 两项都写了，一项被逐条拒绝（用户钉住）：那一项没有答完。
+      await aiPendingAnswered(
+        const AiWriteBack(
+          op: 'library.changes.apply',
+          args: <String, Object?>{
+            'changes': <Object?>[
+              <String, Object?>{
+                'op': 'move',
+                'items': <String>['book:1', 'book:2'],
+              },
+            ],
+          },
+          result: <String, Object?>{
+            'applied': <Object?>[
+              <String, Object?>{
+                'op': 'move',
+                'items': <String>['book:1'],
+                'itemsSkipped': <Object?>[
+                  <String, Object?>{'ref': 'book:2', 'reason': 'pinned'},
+                ],
+              },
+            ],
+            'skipped': <Object?>[],
+          },
+        ),
+      );
+      final LibraryCurateRun second = await external(c);
+      expect(stageOf(second, books).status, LibraryCurateStageStatus.partial);
+      expect(asked, <Object?>[
+        <String>['1', '2'],
+        <String>['2'],
+      ]);
+
+      // 剩下的保持原样：说一声就算答完，下一趟没有要问的，水位推进。
+      expect(await c.aiPendingLogs.last.done(1), <String>{'book:2'});
+      final LibraryCurateRun third = await external(c);
+      expect(stageOf(third, books).status, LibraryCurateStageStatus.done);
+      expect(asked, hasLength(2));
+      expect((await store.load()).watermarks[books.wire], isNotNull);
+      // 水位已经越过去了：这时撤销「判断完了」收不回来，如实说失败。
+      expect(
+        await c.aiPendingLogs.elementAt(1).reopen(1, const <String>['book:2']),
+        isFalse,
+      );
+    });
+
+    test('关联与音乐：交出去的端点不记进度，水位不动；写回之后推进', () async {
+      bool open = true;
+      final List<Object?> asked = <Object?>[];
+      toolbox
+        ..op(LibraryCurateOps.linksInfer, (Map<String, Object?> a) async {
+          asked.add(a['items']);
+          return <String, Object?>{
+            'applied': 0,
+            'suggested': 0,
+            'requests': 0,
+            'failed': <Object?>[],
+            if (open) 'handedOver': <String>['book:a', 'game:g'],
+          };
+        })
+        ..op(
+          LibraryCurateOps.linksMusic,
+          (Map<String, Object?> a) async => <String, Object?>{
+            'applied': 0,
+            'suggested': 0,
+            'requests': 0,
+            if (open) 'handedOver': <String>['music_album:1'],
+          },
+        );
+      final LibraryCurator c = curator();
+      final LibraryCurateRun first = await external(c);
+      for (final LibraryCurateStage stage in <LibraryCurateStage>[
+        LibraryCurateStage.links,
+        LibraryCurateStage.music,
+      ]) {
+        expect(stageOf(first, stage).status, LibraryCurateStageStatus.partial);
+        expect(stageOf(first, stage).error, kAiHandedToAgentCode);
+        expect((await store.load()).watermarks[stage.wire], isNull);
+      }
+      open = false;
+      final LibraryCurateRun second = await external(c);
+      expect(asked.last, <String>['book:a', 'game:g'], reason: '有结论的不重看');
+      expect(
+        stageOf(second, LibraryCurateStage.links).status,
+        LibraryCurateStageStatus.done,
+      );
+      expect(
+        (await store.load()).watermarks[LibraryCurateStage.links.wire],
+        isNotNull,
+      );
+      expect(
+        (await store.load()).watermarks[LibraryCurateStage.music.wire],
+        isNotNull,
+      );
+    });
+  });
+
   group('视频摆放纠正阶段', () {
     late List<Map<String, Object?>> findings;
     late Set<String> split;
@@ -655,6 +834,86 @@ void main() {
       });
 
       tearDown(() => placementJudge = null);
+
+      test('外部 AI 说「放得对」：记下来，下一趟只问剩下的', () async {
+        final List<Set<String>> asked = <Set<String>>[];
+        placementJudge = (AiVideoPlacementQuery q) async {
+          asked.add(<String>{
+            for (final AiVideoPlacementFile f in q.files) f.path,
+          });
+          if (aiRequestHandedToAgent(
+            AiFeature.videoIdentify,
+            const <AiChatMessage>[AiChatMessage.user('{}')],
+          )) {
+            throw const AiChatFailure(kAiHandedToAgentCode);
+          }
+          return const <AiVideoPlacementAnswer>[];
+        };
+        final LibraryCurator c = curator();
+        Future<LibraryCurateRun> external() => AiCallContext(
+          origin: CtlCallOrigin.cli,
+          routes: const <String, AiRoute>{
+            'libraryOrganize': AiRoute.agent,
+            'videoIdentify': AiRoute.agent,
+            'mediaLinks': AiRoute.agent,
+          },
+        ).run(() => c.run(trigger: LibraryCurateTrigger.manual));
+
+        await external();
+        expect(asked.single, hasLength(4));
+        final AiPendingLog log = c.aiPendingLogs.single;
+        final Map<String, Object?> item =
+            (log.page()['aiPending']! as List<Object?>)
+                .cast<Map<String, Object?>>()
+                .firstWhere(
+                  (Map<String, Object?> i) =>
+                      ((i['input']! as Map)['subject'] as Map)['files'] != null,
+                );
+        expect(
+          await log.done(item['n']! as int, keys: <String>['sp', 'hm']),
+          <String>{'sp', 'hm'},
+        );
+        // 搬动逐条被拒（用户钉住）的不算；本来就在那里的、真搬了的算。
+        await aiPendingAnswered(
+          const AiWriteBack(
+            op: 'video.work.regroup',
+            args: <String, Object?>{
+              'items': <String>['m1', 'e5'],
+            },
+            result: <String, Object?>{
+              'moved': <Object?>[],
+              'skipped': <Object?>[
+                <String, Object?>{'uid': 'm1', 'reason': 'pinned_by_user'},
+                <String, Object?>{'uid': 'e5', 'reason': 'pinned_by_user'},
+              ],
+            },
+          ),
+        );
+        await external();
+        expect(asked.last, <String>{
+          'Beta/Season 00/movie.mkv',
+          'Beta/Season 00/ep05.mkv',
+        });
+        await aiPendingAnswered(
+          const AiWriteBack(
+            op: 'video.work.regroup',
+            args: <String, Object?>{
+              'items': <String>['m1', 'e5'],
+            },
+            result: <String, Object?>{
+              'moved': <Object?>[
+                <String, Object?>{'uid': 'm1', 'to': 'book:m1'},
+              ],
+              'skipped': <Object?>[
+                <String, Object?>{'uid': 'e5', 'reason': 'unchanged'},
+              ],
+            },
+          ),
+        );
+        final int before = asked.length;
+        await external();
+        expect(asked, hasLength(before), reason: '都有结论了');
+      });
 
       test('一部作品问一次：电影拆出认领、正片改绑、特别篇不动、没把握的留待确认', () async {
         final LibraryCurator c = curator();
@@ -1310,6 +1569,150 @@ void main() {
       );
       expect(stageOf(run, LibraryCurateStage.scrapeBooks).pending, 1);
       expect(stageOf(run, LibraryCurateStage.scrapeGames).pending, 1);
+    });
+
+    test('外部 AI 自己做：规则照跑、不算请求，判不出来的进 aiPending', () async {
+      facts.bookUnits = <LibraryCurateBookUnit>[single(vol('k1', 'Eta'))];
+      bookFound['Eta'] = <Map<String, Object?>>[
+        book('1', 'Eta (novel)'),
+        book('2', 'Eta (manga)'),
+      ];
+      mediaAnswer = (AiMediaIdentityQuery q) {
+        // 与 AiChatClient 的出口同一个核对。
+        if (aiRequestHandedToAgent(AiFeature.videoIdentify, <AiChatMessage>[
+          AiChatMessage.user(q.localTitles.single),
+        ])) {
+          throw const AiChatFailure(kAiHandedToAgentCode);
+        }
+        return null;
+      };
+      final LibraryCurator c = curator();
+      final LibraryCurateRun run = await AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{
+          'libraryOrganize': AiRoute.agent,
+          'videoIdentify': AiRoute.agent,
+          'mediaLinks': AiRoute.agent,
+        },
+      ).run(() => c.run(trigger: LibraryCurateTrigger.manual));
+      expect(mediaAsked, hasLength(1));
+      expect(bookWrites, isEmpty);
+      expect(stageOf(run, LibraryCurateStage.scrapeBooks).requests, 0);
+      // 不当成「AI 看过了」：外部 AI 没写回的，下一趟照旧还会轮到。
+      expect(run.pendingItems, isEmpty);
+      // 跑完仍能从状态里取。
+      final Map<String, Object?> item =
+          (c.aiPendingLogs.single.page()['aiPending']! as List<Object?>).single!
+              as Map<String, Object?>;
+      expect(item['feature'], 'videoIdentify');
+      expect('${item['input']}', contains('Eta'));
+      expect(item['writeBack'], isNotEmpty);
+    });
+
+    group('外部 AI 说「判断完了、不用写」= AI 没认出来', () {
+      Future<LibraryCurateRun> external(LibraryCurator c) => AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{
+          'libraryOrganize': AiRoute.agent,
+          'videoIdentify': AiRoute.agent,
+          'mediaLinks': AiRoute.agent,
+        },
+      ).run(() => c.run(trigger: LibraryCurateTrigger.manual));
+
+      late List<String> paid;
+      setUp(() {
+        paid = <String>[];
+        mediaAnswer = (AiMediaIdentityQuery q) {
+          if (aiRequestHandedToAgent(AiFeature.videoIdentify, <AiChatMessage>[
+            AiChatMessage.user(q.localTitles.single),
+          ])) {
+            throw const AiChatFailure(kAiHandedToAgentCode);
+          }
+          paid.add(q.localTitles.single);
+          return null;
+        };
+      });
+
+      test('书与游戏：留待确认；换成用 API 的自动路径不再问；撤销后又会问', () async {
+        facts
+          ..bookUnits = <LibraryCurateBookUnit>[single(vol('k1', 'Eta'))]
+          ..gameUnits = const <LibraryCurateGameUnit>[
+            LibraryCurateGameUnit(id: 'g1', title: 'Delta'),
+          ];
+        bookFound['Eta'] = <Map<String, Object?>>[
+          book('1', 'Eta (novel)'),
+          book('2', 'Eta (manga)'),
+        ];
+        gameFound['g1'] = <Map<String, Object?>>[
+          game('vndb:v1', 'Delta One'),
+          game('vndb:v2', 'Delta Two'),
+        ];
+        final LibraryCurator c = curator();
+        await external(c);
+        final AiPendingLog log = c.aiPendingLogs.single;
+        expect(log.total, 2);
+        for (final int n in <int>[1, 2]) {
+          expect(await log.done(n), hasLength(1));
+        }
+        expect(
+          <String>[
+            for (final LibraryCuratePendingItem p
+                in (await store.load()).runs.last.pendingItems)
+              '${p.kind}|${p.ref}|${p.reason}',
+          ],
+          unorderedEquals(<String>[
+            'book_scrape_pending|book:k1|ambiguous',
+            'game_scrape_pending|game:g1|ambiguous',
+          ]),
+        );
+        facts.stamp = 's2';
+        await c.run(trigger: LibraryCurateTrigger.auto);
+        expect(paid, isEmpty, reason: '已经有结论，不再付费问一遍');
+
+        expect(await log.reopen(1, const <String>['book:k1']), isTrue);
+        facts.stamp = 's3';
+        await c.run(trigger: LibraryCurateTrigger.auto);
+        expect(paid, <String>['Eta']);
+      });
+
+      test('一套书按卷答：写回一卷不算整套完，剩下的说认不出才留待确认', () async {
+        final List<LibraryCurateBookVolume> volumes = <LibraryCurateBookVolume>[
+          vol('k1', 'Iota 1'),
+          vol('k2', 'Iota 2'),
+        ];
+        facts.bookUnits = <LibraryCurateBookUnit>[
+          LibraryCurateBookUnit(
+            id: 'series:1',
+            title: 'Iota',
+            isSeries: true,
+            volumes: volumes,
+          ),
+        ];
+        bookFound['Iota'] = <Map<String, Object?>>[
+          book('1', 'Iota (novel)'),
+          book('2', 'Iota (manga)'),
+        ];
+        final LibraryCurator c = curator();
+        await external(c);
+        final AiPendingLog log = c.aiPendingLogs.single;
+        Future<void> apply(List<String> applied) => aiPendingAnswered(
+          AiWriteBack(
+            op: LibraryCurateOps.bookScrapeApply,
+            args: const <String, Object?>{'key': 'book:k1'},
+            result: <String, Object?>{'applied': applied},
+          ),
+        );
+        await apply(const <String>[]);
+        expect(log.items.single.openKeys, <String>{'book:k1', 'book:k2'});
+        await apply(const <String>['cover']);
+        expect(log.items.single.openKeys, <String>{'book:k2'});
+        expect((await store.load()).runs.last.pendingItems, isEmpty);
+        expect(await log.done(1), <String>{'book:k2'});
+        expect(
+          (await store.load()).runs.last.pendingItems.single.ref,
+          'series:1',
+        );
+      });
     });
 
     test('多候选：AI 高置信写回，低置信留待确认', () async {

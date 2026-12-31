@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -29,6 +30,7 @@ void main() {
   ) {
     final List<Map<String, Object?>> sent = <Map<String, Object?>>[];
     final AiChatClient client = AiChatClient(
+      feature: AiFeature.agent,
       rateLimiter: AiRateLimiter(),
       client: MockClient((http.Request request) async {
         sent.add((jsonDecode(request.body) as Map).cast<String, Object?>());
@@ -687,6 +689,7 @@ void main() {
       test(protocol.name, () async {
         final List<String> raw = <String>[];
         final AiChatClient client = AiChatClient(
+          feature: AiFeature.agent,
           rateLimiter: AiRateLimiter(),
           client: MockClient((http.Request request) async {
             raw.add(request.body);
@@ -717,6 +720,7 @@ void main() {
     test('OpenAI 无工具请求体的固定形状（工具调用改造前的形状 + 流式字段）', () async {
       final List<String> raw = <String>[];
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) async {
           raw.add(request.body);

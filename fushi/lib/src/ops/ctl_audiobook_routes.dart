@@ -593,14 +593,16 @@ class _AudiobookHandlers {
       targetBookKey = bookKey;
       targetTitle = title;
     }
-    final AudiobookTranscribeJob job = await queue.enqueue(
-      audioPaths: audio,
-      contentPath: contentPath,
-      targetBookKey: targetBookKey,
-      title:
-          call.optString('title') ??
-          targetTitle ??
-          audiobookTitleForAudioPaths(audio),
+    final AudiobookTranscribeJob job = await AiCallContext.detached(
+      () => queue.enqueue(
+        audioPaths: audio,
+        contentPath: contentPath,
+        targetBookKey: targetBookKey,
+        title:
+            call.optString('title') ??
+            targetTitle ??
+            audiobookTitleForAudioPaths(audio),
+      ),
     );
     return audiobookCtlJobJson(job);
   }

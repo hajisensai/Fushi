@@ -19,7 +19,7 @@ constexpr DWORD kParentExitTimeoutMs = 120000;
 // the "only waited on the parent PID" blind spot. The .iss [Code]
 // InitializeSetup layer is the primary guard; this is belt-and-suspenders.
 constexpr wchar_t kFushiSingleInstanceMutex[] = L"FushiSingleInstanceMutex";
-// BUG-6881：整条更新交接链的单实例互斥量。同一时刻只允许一个 launcher 活着，
+// BUG-6965：整条更新交接链的单实例互斥量。同一时刻只允许一个 launcher 活着，
 // 防止旧链尚在运行（如杀软扫描 300MB setup.exe 或等待旧进程退出）时又拉起第二份
 // launcher + 第二份安装器并发写 {app}（反馈 T-2jEdoSC8）。
 // 名字与 windows_updater.dart 的 kWindowsUpdateLauncherMutex 逐字一致。
@@ -27,7 +27,7 @@ constexpr wchar_t kUpdateLauncherMutex[] = L"FushiUpdateLauncherMutex";
 // 与 fushi.iss [Setup] SetupMutex 及 windows_updater.dart 的
 // kWindowsSetupInProgressMutex 逐字一致：任一 Inno 安装器存活期间持续持有。
 constexpr wchar_t kSetupInProgressMutex[] = L"FushiSetupInProgressMutex";
-// BUG-4028 / BUG-6881：与 fushi.iss FushiInstallGateMutexName、main.cpp
+// BUG-4028 / BUG-6965：与 fushi.iss FushiInstallGateMutexName、main.cpp
 // kInstallInProgressMutex、windows_updater.dart kWindowsInstallInProgressMutex
 // 逐字一致：安装器替换目录期间持有。
 constexpr wchar_t kInstallInProgressMutex[] = L"FushiInstallInProgressMutex";
@@ -735,7 +735,7 @@ bool NamedMutexExists(const wchar_t* name) {
   return ::GetLastError() == ERROR_ACCESS_DENIED;
 }
 
-// 是否有另一份 Inno 安装器正在运行或替换目录（BUG-6881）。
+// 是否有另一份 Inno 安装器正在运行或替换目录（BUG-6965）。
 bool InstallOrSetupInProgress() {
   return NamedMutexExists(kInstallInProgressMutex) ||
          NamedMutexExists(kSetupInProgressMutex);
@@ -768,7 +768,7 @@ bool WaitForActiveInstallToFinish(const std::wstring& marker_path,
   return true;
 }
 
-// BUG-6881：launcher 自身单实例守卫。持有期间阻止第二份 fushi_update_launcher
+// BUG-6965：launcher 自身单实例守卫。持有期间阻止第二份 fushi_update_launcher
 // 并发覆写 update-handoff.json 或拉起第二份 Inno Setup；若前任已异常退出遗留
 // WAIT_ABANDONED 互斥体，允许本实例接管。
 class LauncherSingleInstanceGuard {
@@ -865,7 +865,7 @@ bool StartApp(const std::wstring& executable) {
 // 安装成功时 [Run] 已经把新版拉起来，互斥体被持有，这里自然什么都不做，不会有双实例。
 void EnsureAppBack(const ParsedArgs& args, DWORD installer_exit_code,
                    bool installer_exit_observed) {
-  // BUG-6881：另一份安装器（SetupMutex / 安装门）还在时绝不拉起 fushi.exe——它静态导入
+  // BUG-6965：另一份安装器（SetupMutex / 安装门）还在时绝不拉起 fushi.exe——它静态导入
   // libmpv-2.dll 与 120+ 个 fbd*.dll，在进 wWinMain 检查 InstallInProgress 之前就会被
   // OS Loader 弹 STATUS_DLL_NOT_FOUND。但也不能就此撒手：那份安装器可能被用户取消，
   // 它的 [Run] 就不会执行，而 app 已经为这次更新退出了。所以等它结束，再照同一个判据
@@ -916,7 +916,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
     return 2;
   }
 
-  // BUG-6881：另一份 launcher 仍在运行 → 立即退出，不写 marker（避免污染在途交接记录）、
+  // BUG-6965：另一份 launcher 仍在运行 → 立即退出，不写 marker（避免污染在途交接记录）、
   // 不拉第二份安装器；把 app 拉回来由在途的那份 launcher 负责。
   // 退出码用 6（与 TODO-600 退役的旧退出码 3 区分）。
   // 只有安装器在途、没有 launcher 在途时不在这里退出：本进程是唯一对「app 回来」负责的
@@ -946,7 +946,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
       {{"launcherMutexReleased", mutex_released ? "true" : "false"},
        {"launcherMutexCheckedAt", JsonString(NowIsoUtc())}});
 
-  // BUG-6881：已有另一份安装器（如手动打开的安装包）在途，或等旧进程退出期间（最长 130s）
+  // BUG-6965：已有另一份安装器（如手动打开的安装包）在途，或等旧进程退出期间（最长 130s）
   // 启动了一份，绝不再拉起第二份安装器。app 已经退出，由 EnsureAppBack 等那份安装器结束
   // 后确认 app 回来（用户取消它时没有别人会拉）。
   if (InstallOrSetupInProgress()) {

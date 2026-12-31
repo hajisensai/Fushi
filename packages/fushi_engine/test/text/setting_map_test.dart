@@ -23,6 +23,43 @@ void main() {
       expect(settings.restoreChecked(masked, '$a、$aa、[[SETTING_B]]'), '川、海、山');
     },
   );
+  test('截断不切开受保护的词；词条首尾空白不算；遮不回去的还原认得出', () {
+    expect(settings.clip('あ海辺い', 2), 'あ');
+    expect(settings.clip('あ海辺い', 3), 'あ海辺');
+    expect(settings.clip('海辺', 1), '');
+    expect(settings.clip('あいう', 2), 'あい');
+    expect(SettingMap.empty.clip('あいう', 2), 'あい');
+    expect(
+      settings.restoreJson(
+        {'tone': 'あい$aa', 'other': 'あい$aa'},
+        maskedSource: aa,
+        original: true,
+        maxChars: const <String, int>{'tone': 3},
+      ),
+      {'tone': 'あい', 'other': 'あい海辺'},
+    );
+    final SettingMap spaced = SettingMap.parse('${header}S\t 海 \t川');
+    expect(
+      spaced.mask(spaced.restore(' [[SETTING_S]] ', original: true).trim()),
+      '[[SETTING_S]]',
+    );
+    expect(
+      settings.restoresCleanly({
+        'a': [aa, '浜$a'],
+      }),
+      isTrue,
+    );
+    // 「海」+「辺」会先命中更长的「海辺」。
+    expect(settings.restoresCleanly('$a辺'), isFalse);
+    expect(
+      settings.maskJson({
+        'a': ['海辺', 1],
+      }),
+      {
+        'a': [aa, 1],
+      },
+    );
+  });
   test('reject missing, duplicated, foreign, broken or unfilled markers', () {
     for (final String out in [
       '',

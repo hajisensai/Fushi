@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -560,6 +561,7 @@ void main() {
     test('AiMediaLinkJudge 只发候选证据、按下标取结论', () async {
       late Map<String, Object?> sent;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           sent = jsonDecode(request.body) as Map<String, Object?>;
           return json(<String, Object?>{

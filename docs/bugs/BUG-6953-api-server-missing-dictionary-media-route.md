@@ -1,0 +1,6 @@
+## BUG-6953 · 浏览器扩展连着 app 时，查词弹窗里的词典图片全部取不到
+- **报告**：2026-12-29（读代码发现；BUG-4394 备注里留的「是否因此取不到词典图另行调查」）
+- **真实性**：✅ 真 bug。扩展把词典图片一律改写成 `GET <host>/api/media/dictionary`（`tools/browser-extension/vendor/dict-media.js` 的 `rewriteDictionaryMediaPath` / `fushiDictMediaEndpoint`、`bridge-shim.js` 的 `getDictAsset`），但它默认连的 app `FushiApiServer`（19633）没有这条路由：`fushi/lib/src/sync/fushi_api_server.dart` 的 `_handleRequest` 对没单独处理的 GET 一律回 405。只有 `FushiSyncServer` 有。
+- **[x] ① 已修复** — 端点正文从 `fushi_sync_server/lookup.part.dart` 挪进两台服务器共用的 `RemoteLookupRoutes.dictionaryMedia`，`FushiApiServer` 在 405 门之前接上 `GET|HEAD /api/media/dictionary`，字节来自同一个 `FushiDicts.mediaFile`。鉴权照旧走网络访问策略 + 密钥中间件；另收由密钥派生的 `fmk1` key（与 `FushiSyncServer` 同一份 `dictionaryMediaKeyFor`），只在这条路由的 GET / HEAD 上有效，并在 `/api/extension/status` 报 `dictionaryMediaKey`，扩展随之不再把密钥原值拼进图片 URL。扩展代码不用改。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/fushi_api_server_dictionary_media_test.dart`（真 server 走 HTTP：取图流程、HEAD、ink、404、401、405、派生 key 的作用域、跨源头）；`fushi/test/models/fushi_api_key_seed_on_enable_test.dart` 加一条生产接线（app 起的 server 报 `fmk1`）。
+- **备注**：没设密钥时不回 `Access-Control-Allow-Origin: *`（`FushiSyncServer` 恒有凭据，照旧回）：外部网页读响应仍按 `fushi_api_cors.dart` 的来源判据拒绝。代价是没设密钥时 `<img>` 能显示，而扩展在网页里用 `fetch` 取的那部分（MDX 词条内的图片、词典脚本）仍取不到；开服务器时会自动生成密钥，默认配置不受影响。

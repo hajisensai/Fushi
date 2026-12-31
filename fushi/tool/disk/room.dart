@@ -1142,8 +1142,9 @@ class DiskRoom {
   /// them (a hard link once). [on]: only on these disks. Empty where there is
   /// no `du`.
   List<({String path, int bytes, String? hint})> takers({Set<String>? on}) {
-    if (Platform.isWindows)
+    if (Platform.isWindows) {
       return const <({String path, int bytes, String? hint})>[];
+    }
     final String home = environment['HOME'] ?? '';
     final Set<String> paths = <String>{
       for (final String o in _objectDirs()) Directory(o).parent.path,

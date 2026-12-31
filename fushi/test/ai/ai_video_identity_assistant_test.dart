@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -250,6 +251,7 @@ void main() {
     test('走 AiChatClient 发 system+user 两条消息，回复经白名单校验', () async {
       late Map<String, Object?> sent;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.videoIdentify,
         client: MockClient((http.Request request) async {
           sent = jsonDecode(request.body) as Map<String, Object?>;
           return http.Response(

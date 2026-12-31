@@ -97,7 +97,7 @@ abstract final class ReaderPositionWriters {
       '漫画阅读器的唯一写口 MangaProgressRecorder._commit（单章作品的会话提交，篇幅 / 读完随同一事务）',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
+      'fushi/lib/src/sync/remote_book_download.dart',
       commitKind,
       1,
       '远程书架下载书后回填对端进度（来源更新才落）',

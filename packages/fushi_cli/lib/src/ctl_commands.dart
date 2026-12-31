@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_cli/src/cli_output.dart'
     show CommandIo, ExitCode, formatJson, irreversibleDeleteRefusal, tr;
+import 'package:fushi_cli/src/ctl_ai_route.dart';
 import 'package:fushi_cli/src/ctl_transport.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
 import 'package:fushi_cli/src/ops/op_routes.dart' show kCtlOpsCallPath;
@@ -359,6 +360,7 @@ class CtlCommandSpec {
     this.write,
     this.follow,
     this.deletion = CtlDeletion.derived,
+    this.aiEndpoints = const <String>[],
   }) : _build = build,
        _render = render,
        assert((op == null) == (call == null)),
@@ -411,6 +413,26 @@ class CtlCommandSpec {
 
   /// 见 [CtlDeletion]。
   final CtlDeletion deletion;
+
+  /// 没引用 [OpSpec] 的命令会打到的、声明了 AI 用途的端点（`METHOD 路径模式`）；引用了的
+  /// 由声明推出，不写。漏写由 `fushi/test/ops/ai_route_guard_test.dart` 判红。
+  final List<String> aiEndpoints;
+
+  /// 这条命令会不会用到 AI：会就自动带 `--ai-route` / `--ai-route-scope`。
+  bool get usesAi => aiEndpoints.isNotEmpty || (op?.aiUses.isNotEmpty ?? false);
+
+  /// [request] 是不是打在会用到 AI 的那个操作上（多请求命令里别的请求不带选择）。
+  bool usesAiOn(CtlRequestSpec request) =>
+      op != null && op!.aiUses.isNotEmpty ||
+      aiEndpoints.any(
+        (String endpoint) => ctlRequestHitsEndpoint(request, endpoint),
+      );
+
+  /// 按这条命令的声明登记它的全部选项。
+  void configureParser(ArgParser parser) {
+    configure?.call(parser);
+    if (usesAi) addAiRouteOptions(parser);
+  }
 
   /// argv → [op] 的路径参数与参数值（只做形状转换；语义校验在服务端）。
   final CtlOpCall Function(CtlCommandContext context)? call;

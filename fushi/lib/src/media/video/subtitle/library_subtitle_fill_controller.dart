@@ -12,6 +12,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, AiPendingLog, AiPendingShelf;
 import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, storedSubtitleSourceOf;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
@@ -104,6 +106,10 @@ class LibrarySubtitleFillController extends ChangeNotifier {
   LibrarySubtitleFillJob? _active;
   LibrarySubtitleFillJob? _last;
 
+  /// 最近几次任务里交给外部 AI 挑字幕的那些集（任务在后台跑，只能从状态里取）。
+  final AiPendingShelf _aiPending = AiPendingShelf();
+  Iterable<AiPendingLog> get aiPending => _aiPending.logs;
+
   LibrarySubtitleFillJob? get active => _active;
 
   /// 最近一次（跑着的或刚结束的）。
@@ -136,6 +142,10 @@ class LibrarySubtitleFillController extends ChangeNotifier {
       bookUid: id,
     )..onCancel = job.cancel;
     _active = job;
+    final AiCallContext? context = AiCallContext.current;
+    if (context != null && context.origin.isExternalAi) {
+      _aiPending.keep(context.pending);
+    }
     notifyListeners();
     unawaited(_run(job, items));
     return job;

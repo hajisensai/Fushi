@@ -8,7 +8,7 @@ CtlCommandGroup _group(String name) =>
 CtlRequestSpec _build(String group, String command, List<String> args) {
   final CtlCommandSpec spec = _group(group).find(command)!;
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

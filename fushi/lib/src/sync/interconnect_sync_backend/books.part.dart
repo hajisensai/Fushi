@@ -31,12 +31,14 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     await _resolvedForLive();
     await downloadContentFile(
       fileId: '$_apiBase/api/library/books/${Uri.encodeComponent(title)}',
       destination: destination,
       onProgress: syncTransferFractionOnly(onProgress),
+      cancelSignal: cancelSignal,
     );
   }
 

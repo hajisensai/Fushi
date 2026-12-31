@@ -102,6 +102,7 @@ import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_ankiconnect.dart';
 import 'package:fushi_server/src/server_paths.dart';
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_srs/fushi_srs.dart'
@@ -658,6 +659,11 @@ class HeadlessHost {
             dictionaries: () => _dictionaries,
             srs: () => _srs,
             subscriptions: () => subscriptions,
+            aiRoute: ServerAiRoute(
+              prefs: prefs,
+              db: db,
+              provider: () => config.ai?.provider(),
+            ),
           ),
         }),
       ),

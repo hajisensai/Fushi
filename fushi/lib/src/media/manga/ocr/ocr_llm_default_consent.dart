@@ -37,8 +37,8 @@ Future<void> ensureMangaAiOcrDefaultDecided(
 
 Future<void> _decide(BuildContext context, AppModel appModel) async {
   if (appModel.prefsRepo.mangaOcrAiMode.isNotEmpty) return;
-  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
-      .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
+  final AiProviderConfig? provider = appModel.prefsRepo
+      .resolveAiFeatureProvider(AiFeature.mangaOcr);
   if (provider == null || !context.mounted) return;
   final String model = provider.model.trim();
   final bool? accepted = await showAppDialog<bool>(

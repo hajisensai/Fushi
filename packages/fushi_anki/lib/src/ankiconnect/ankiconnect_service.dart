@@ -111,7 +111,7 @@ class AnkiConnectService {
   /// no HTTP request exists yet, so only failures raised there receive the
   /// explicit [AnkiConnectPreDeliveryException] marker.
   ///
-  /// BUG-6880: dart:io skips automatic TLS wrapping whenever a custom
+  /// BUG-6962: dart:io skips automatic TLS wrapping whenever a custom
   /// `connectionFactory` is installed for direct `https://` requests, so this
   /// factory must upgrade direct HTTPS connections to [SecureSocket] itself
   /// (keeping proxy connections plain so [HttpClient] can run `CONNECT` +
@@ -1571,7 +1571,7 @@ String _escapeAnkiQuery(String value) => value.replaceAll('"', '\\"');
 /// 取代各处对 SocketException / http.ClientException 的 toString() 透传。
 String classifyAnkiConnectError(Object error) {
   if (error is AnkiConnectPreDeliveryException) {
-    // TLS 握手 / 证书校验失败与「端口没人监听」不是同一件事（BUG-6880）：
+    // TLS 握手 / 证书校验失败与「端口没人监听」不是同一件事（BUG-6962）：
     // 分出 tlsError 避免误报「请确认 Anki 已运行」，也避免把它当临时离线入队。
     if (error.cause is TlsException) {
       return AnkiErrorCode.tlsError;

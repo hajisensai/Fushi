@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi/src/ops/ctl_library_routes.dart'
     show kLibraryCtlImportPath;
 import 'package:fushi/src/ops/op_context.dart';
@@ -132,6 +132,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name':
       _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate': _Change.newWriteRoute,
+  // 外部 AI 写回标注：`lines` 不再必填（可以只给角色或只收尾），缺参数的 400 不再挡在门前。
+  'PUT /api/admin/tts/studio/books/:key/cast/lines': _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate/cancel':
       _Change.newWriteRoute,
   // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
@@ -142,6 +144,12 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/downloads/:id/import-early': _Change.newRoute,
   'GET /api/admin/audiobook-packages/tasks/:id': _Change.newRoute,
   'POST /api/admin/audiobook-packages/tasks/:id/cancel': _Change.newRoute,
+  // 漫画标注交给外部 AI（`MangaAnnotationOps`）：漫画模块门，提交再过存储只读门。
+  // 读识别结果的 `key` 在 query，本用例按库种类给，门照常露出来；改识别结果另要 body 里的
+  // `edits` 等必填参数，本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/library/ocr/blocks': _Change.newRoute,
+  'GET /api/admin/tts/manga/:key/annotation': _Change.newRoute,
+  'POST /api/admin/tts/manga/:key/annotation': _Change.newWriteRoute,
   'GET /api/admin/tts/voice-packs': _Change.newRoute,
   'PUT /api/admin/tts/voice-packs/:id': _Change.newWriteRoute,
   'DELETE /api/admin/tts/voice-packs/:id': _Change.newWriteRoute,
@@ -159,6 +167,26 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 歌单列表的排序与手动次序（拍板台 E6JyQQf6Qy-playlist，`MusicPlaylistOps`）：「音乐」
   // 模块门 + 存储只读门。
   'POST /api/admin/music/playlists/sort': _Change.newWriteRoute,
+  // IPTV 频道列表导入（`VideoIptvOps`）：「视频」模块门 + 存储只读门。取帧封面
+  // （`VideoCoverOps`）必带 uid / atMs，本用例不带、三种状态都回同一个 400，没有条目。
+  'POST /api/admin/video/iptv-import': _Change.newWriteRoute,
+  // 有声书句子列表（BUG-5123 第三批）：「书架」模块门。同批的导出都要 `out`，本用例不带，
+  // 三种状态都回同一个 400，没有条目。
+  'GET /api/admin/library/items/:key/audiobook/cues': _Change.newRoute,
+  // 歌单看曲目 / 删除（BUG-5123 第三批）。新建、改名、加歌、移除、重排的必填参数（`name` /
+  // `tracks` / `entries`）本用例不带，三种状态都回同一个 400，没有条目。
+  'GET /api/admin/music/playlists/:uid/tracks': _Change.newRoute,
+  'DELETE /api/admin/music/playlists/:uid': _Change.newWriteRoute,
+  // 在线搜歌词（同上；选用要 `candidate`，本用例不带、没有条目）。
+  'GET /api/admin/music/tracks/:uid/lyrics/search': _Change.newRoute,
+  // 歌词动画素材包（同上；导入的必填参数本用例不带、没有条目）。
+  'GET /api/admin/music/visualizer/assets': _Change.newRoute,
+  // 字幕稿 / 转录稿读写（外部 AI 路径，`VideoSubtitleTranscriptOps`）：「视频」/「书架」
+  // 模块门。写回必带 `revision` / `lines`，本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/video/subtitle-transcript': _Change.newRoute,
+  // 外部 AI 写歌词动画主题（`MusicLyricsThemeOps`）：读只看「音乐」模块；写另看 AI 模块与只读。
+  'GET /api/admin/music/tracks/:uid/lyrics/theme': _Change.newRoute,
+  'POST /api/admin/music/tracks/:uid/lyrics/theme': _Change.newWriteRoute,
   // 复习库安全重建（拍板 pr5320-ask2，`SrsRebuildOps`）：与其余复习路由同一道模块门。follow / revert /
   // clear 必带 `collection`，本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/srs/rebuild': _Change.newRoute,
@@ -167,6 +195,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/srs/rebuild/discard': _Change.newRoute,
   // 看到没查的词（`SrsLookupOps`）：同一道复习模块门。
   'GET /api/admin/srs/lookup/exposures': _Change.newRoute,
+  // 远端书库列书（`RemoteBookOps`）：「书架」「同步与互联」两道模块门。download 必带 `id`，
+  // 本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/peers/books': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -177,9 +208,12 @@ String? _shapeMismatch(
 ) {
   const String readonlyReply = '422 rejected $kReadonlyDirectMessage';
   bool isModuleOff(Object? reply) =>
-      reply is String &&
-      reply.startsWith('422 rejected ') &&
-      reply != readonlyReply;
+      // 参数带库种类的路由按种类各一句，每一句都要是。
+      reply is Map<String, Object?>
+      ? reply.isNotEmpty && reply.values.every(isModuleOff)
+      : reply is String &&
+            reply.startsWith('422 rejected ') &&
+            reply != readonlyReply;
   switch (change) {
     case _Change.moduleOnHttp:
       if (develop['modulesOff'] != null || develop['both'] != null) {
@@ -349,6 +383,10 @@ CtlCall _callFor(CtlRoute route, String? kind) {
         'kind': null,
         'paths': <String>[p.join(p.rootPrefix(p.current), 'gate', '1.epub')],
       },
+      // 写歌词主题必带读到的 `revision`；给一个，看得到后面的门。
+      if (route.method == MusicLyricsThemeOps.write.method &&
+          route.pattern == MusicLyricsThemeOps.write.pattern)
+        MusicLyricsThemeOps.revision.name: '1',
     },
   );
 }

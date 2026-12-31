@@ -394,7 +394,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 把推送方随书带来的显示名落成 host 本机的 override，last-write-wins
   /// （BUG-1503 + BUG-1502）。
   ///
-  /// 与 client 端下载后的采纳（`_adoptRemoteBookDisplayTitle`）和备份合并
+  /// 与 client 端下载后的采纳（`adoptBookDisplayTitle`）和备份合并
   /// （`BackupMergeEngine._mergeOverrideTitlePrefs`）共用同一条裁决规则：严格更新
   /// 才覆盖、平局保留本机、本机没有该行则无条件采纳。三条通道语义不一致就等于没修。
   ///

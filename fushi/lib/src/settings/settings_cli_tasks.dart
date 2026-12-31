@@ -73,6 +73,7 @@ class SettingsCliTask {
   bool _cancelRequested = false;
   bool _committing = false;
   void Function()? _onCancel;
+  bool Function()? _cancelGate;
   final Completer<void> _done = Completer<void>();
 
   /// 执行体的取消检查点读这个。
@@ -81,13 +82,21 @@ class SettingsCliTask {
   bool get isTerminal => status != SettingsCliTaskStatus.running;
 
   /// 任务能否被取消：执行体登记过 [onCancel]，且还没进提交阶段。
-  bool get cancellable => !isTerminal && !_committing && _onCancel != null;
+  bool get cancellable =>
+      !isTerminal &&
+      !_committing &&
+      _onCancel != null &&
+      (_cancelGate?.call() ?? true);
 
   /// 任务结束（任一终态）时完成。
   Future<void> get whenDone => _done.future;
 
   /// 登记取消动作（取消令牌 / 旗标）；不登记 = 该任务不可取消。
   set onCancel(void Function() cancel) => _onCancel = cancel;
+
+  /// 此刻能不能取消由任务背后的执行者说了算（不可取消的步骤夹在中间、之后又能取消的
+  /// 任务用它；一去不回的提交阶段用 [markCommitting]）。
+  set cancelGate(bool Function() gate) => _cancelGate = gate;
 
   /// 报进度；[phase] 为 null 时保留原阶段。
   void report({String? phase, double? progress}) {

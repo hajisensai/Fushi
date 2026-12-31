@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -1135,6 +1136,7 @@ void main() {
         completerFactory:
             (AiProviderConfig provider, {required Future<void> cancelled}) {
               final AiChatClient client = AiChatClient(
+                feature: AiFeature.subtitleProofread,
                 client: MockClient((http.Request request) {
                   if (!firstSent.isCompleted) firstSent.complete();
                   return Completer<http.Response>().future;

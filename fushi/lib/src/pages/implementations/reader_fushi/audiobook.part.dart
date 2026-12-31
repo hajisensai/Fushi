@@ -1431,9 +1431,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 旧顺序先用 currentSentence 的单句 range 做分类，随后才建多句计划，导致最终传给
     // ffmpeg 的仍是第一句窗口；动态计划又优先拿 cachedSentenceRange，覆盖了跨句选区
     // span，因而退化成「只有第一句声音 + 整段静态高亮」。
-    final ({_AudiobookClipDynamicPlan? plan, AudioPlaybackRange? range})
-    clipPlan = _buildAudiobookClipPlan(audioFileCount: audioFileCount);
-    _AudiobookClipDynamicPlan? dynamicPlan = clipPlan.plan;
+    final ({AudiobookClipPlan? plan, AudioPlaybackRange? range}) clipPlan =
+        _buildAudiobookClipPlan(audioFileCount: audioFileCount);
+    AudiobookClipPlan? dynamicPlan = clipPlan.plan;
     // BUG-1320：多句路径解析出的整段窗口是唯一真相源——**即使它超上限**（此时 plan 为
     // 空、逐句高亮不可用）也必须拿它去分类，分类器会据此判 tooLong 走诚实文案。旧写法
     // 在 plan 为空时一律回落 _currentSentenceAudioRange() 的单句锚，把「太长」洗成
@@ -1636,7 +1636,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 单一真相源：[globalRange] 用 [clipExportGlobalRange]（首句 head-padded ..
   /// 末句尾 padding 放宽到 [kClipExportTailPadMs]，中间句连续不被 tailCap 切），供音频
   /// 裁剪与帧计划共用，避免二者窗口漂移。
-  ({_AudiobookClipDynamicPlan? plan, AudioPlaybackRange? range})
+  ({AudiobookClipPlan? plan, AudioPlaybackRange? range})
   _buildAudiobookClipPlan({required int audioFileCount}) {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return (plan: null, range: null);
@@ -1691,166 +1691,67 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           );
     if (span.isEmpty) return (plan: null, range: null);
 
-    final AudioPlaybackRange? globalRange = clipExportGlobalRange(
-      span: span,
-      allCues: allCues,
-      delayMs: ctrl.delayMs.value,
-    );
-    // TODO-1147（用户回访「高亮迟钝」第二根因·时基不一致）：globalRange 已按 A/V
-    // 偏移平移 +delayMs（cue 在音频里真实出现于 startMs+delayMs），帧计划拿它当
-    // 时间轴；cue 起止必须同步平移，否则逐句高亮整体偏移 delayMs。
     // 画面文本取 EPUB 正文（带振假名），不取 cue.text 听写稿；首尾补到选区边界、cue
     // 之间没被认领的正文并进前一句——选区的字一个不少（resolveClipSegments）。解不出
     // 正文（字幕合成书 / 未匹配 cue）时退回 cue 文本。
     final EpubBook? book = _session.book;
     final int? selectionOffset = resolvedSelection.offset;
     final int? selectionLength = resolvedSelection.length;
-    final List<LyricsCueText>? bookTexts = book == null
-        ? null
-        : _lyrics
-              .cueTextResolverFor(book)
-              .resolveClipSegments(
-                cues: span,
-                selectionSectionIndex: _lookupSectionIndex,
-                selectionNormStart: selectionOffset,
-                selectionNormEnd:
-                    selectionOffset == null || selectionLength == null
-                    ? null
-                    : selectionOffset + selectionLength,
-              );
-    final List<AudiobookClipCueSpan> cueSpans = withAudiobookClipBookText(
-      clipCueSpansWithDelay(span: span, delayMs: ctrl.delayMs.value),
-      bookTexts,
-    );
-
-    final AudiobookClipMultiCueResult result = classifyAudiobookClipMultiCue(
-      selectedText: classifyText,
+    return buildAudiobookClipPlan(
+      span: span,
+      allCues: allCues,
+      delayMs: ctrl.delayMs.value,
       audioFileCount: audioFileCount,
-      globalRange: globalRange,
-      cueSpans: cueSpans,
-    );
-    // BUG-1320：分类不可导出时**不能**一律 `return null` —— 那会把「窗口超上限」
-    // 和「压根没窗口」压成同一个信号，超长选区因此回落单句锚，产出「整段文字的卡片 +
-    // 只有一句声音」或弹出误导的「跨章」提示。[audiobookClipPlanRange] 只在真的没窗口
-    // 时才返回 null；tooLong 的超限窗口原样透出去，由单句分类器复判成诚实的「太长」。
-    final AudioPlaybackRange? planRange = audiobookClipPlanRange(
-      kind: result.kind,
-      globalRange: globalRange,
-    );
-    if (!result.isExportable) return (plan: null, range: planRange);
-
-    // 对齐 cue 是字幕数据，措辞可能与 EPUB 选区不同，cue 也可能宽于选区（粗对齐一个
-    // cue 盖住多句）。BUG-1321：此时**绝不丢计划**——整段音频窗（globalStart/End）是
-    // 选区的真实音频范围，丢掉会退回 currentSentence 单句锚。拍板 GQoBc2cIjq：画面也
-    // 不再降级成只渲选区的静态卡，而是显示整段 cue 文本 + 逐句高亮（与音频一致），
-    // 选区能在 cue 文本里定位到时加强调；定位不到就只是不画强调。
-    final List<AudiobookClipEmphasisRange?> selectionEmphasis =
-        audiobookClipSelectionEmphasis(
-          selectedText: classifyText,
-          cueTexts: <String>[
-            for (final AudiobookClipCueSpan cueSpan in result.cueSpans)
-              cueSpan.text,
-          ],
-        );
-
-    // TODO-1127：把选区里抽取到的插图按归一化文档位置分配到各 cue 段之后。cue 的
-    // normCharStart 从 sasayaki 编码的 textFragmentId 解出（解不出的 cue 传 null，不作
-    // 归属锚点）；`span` 与 result.cueSpans 同序等长（classify 只包一层不可变拷贝），故
-    // 下标对齐。选区无夹图时 _selection.images 为空 → 分配结果全空列表，零差异。
-    final List<int?> cueNormStarts = span
-        .map((AudioCue c) {
-          final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
-            c.textFragmentId,
-          );
-          return (frag != null && frag.normCharStart >= 0)
-              ? frag.normCharStart
-              : null;
-        })
-        .toList(growable: false);
-    final List<List<Uint8List>> imagesByCueIndex = assignClipImagesToCues(
-      cueNormStarts: cueNormStarts,
+      selectedText: classifyText,
+      bookTexts: book == null
+          ? null
+          : _lyrics
+                .cueTextResolverFor(book)
+                .resolveClipSegments(
+                  cues: span,
+                  selectionSectionIndex: _lookupSectionIndex,
+                  selectionNormStart: selectionOffset,
+                  selectionNormEnd:
+                      selectionOffset == null || selectionLength == null
+                      ? null
+                      : selectionOffset + selectionLength,
+                ),
       images: _selection.images,
-    );
-    return (
-      plan: _AudiobookClipDynamicPlan(
-        audioFileIndex: result.audioFileIndex,
-        globalStartMs: result.globalStartMs,
-        globalEndMs: result.globalEndMs,
-        cueSpans: result.cueSpans,
-        selectionEmphasis: selectionEmphasis,
-        imagesByCueIndex: imagesByCueIndex,
-      ),
-      range: planRange,
     );
   }
 
-  /// TODO-945 M2-M5：把已验证的 {文本, 音频文件, 起止 ms} 走完整管线——裁音频片段
-  /// （M2，复用 [extractAudioSegmentViaFfmpeg]）→ 画面离屏渲 PNG（M3，横竖排同一个
-  /// HTML 渲染器 [renderAudiobookClipFramesViaWebView]，振假名照 `<ruby>` 画）→
-  /// 图+音频合成 H.264 .mp4（M4，复用
-  /// [synthAudiobookClipVideoViaFfmpeg]）→ 分享/存盘（M5，桌面 FilePicker / 移动
-  /// Share）。任一步失败各自 toast，绝不崩。临时文件落专属临时根，桌面导出后清理。
+  /// TODO-945 M2-M5：把已验证的 {文本, 音频文件, 起止 ms} 交给公共管线
+  /// [synthAudiobookClip]（裁音频 → 渲画面 → 合成 .mp4，与 `audiobook clip` 操作同一份），
+  /// 再分享 / 存盘（桌面 FilePicker / 移动 Share）。任一步失败都 toast，绝不崩。
   Future<void> _runAudiobookClipPipeline({
     required String text,
     required File inputFile,
     required int audioFileIndex,
     required int startMs,
     required int endMs,
-    _AudiobookClipDynamicPlan? dynamicPlan,
+    AudiobookClipPlan? dynamicPlan,
   }) async {
     _audiobook.beginClipExport();
 
-    File? audioClip;
-    File? imageFile;
-    File? videoFile;
-    Directory? framesDir;
+    String? videoPath;
     final bool isDesktop =
         Platform.isWindows || Platform.isMacOS || Platform.isLinux;
-    // TODO-2357：**全平台 H.264**，无编码器平台分支。移动端 ffmpeg_kit_next_flutter 与
-    // 桌面统一 FFmpeg 同含 libx264（GPL 构建）；此前
-    // 的移动 mpeg4 回退（BUG-1322）规格上限低于本导出的 1080×1920，会静默产出解不了
-    // 的文件，与更早的 mjpeg/.mov（BUG-809）同型失败。两端统一 .mp4 容器（faststart）。
-    // isDesktop 仍用于产物落盘位置与清理策略（桌面存盘 / 移动走系统分享），与编码无关。
-    const String videoExt = 'mp4';
-    // 防重入标志与 try/finally **同域**（BUG-2542）：置位曾在 try 之外，而本方法的
-    // 调用点是 `unawaited(...)`。于是「置位」与「try」之间的 `_readerThemeColors` /
-    // `_settings` 任一抛出，都会变成无人接管的异步
-    // 错误——没有 catch、没有 toast、标志永久为真，此后每次点导出都撞在防重入门上
-    // 「没反应」。这些读取本身仍必须在首个 await 之前（避免跨 await 用 context），
-    // 所以是把它们挪进 try 顶部，而不是把置位推后。
+    // 防重入标志与 try/finally **同域**（BUG-2542）：本方法的调用点是 `unawaited(...)`，
+    // 置位之后、try 之外的任何抛出都会让标志永久为真，此后每次点导出都「没反应」。主题
+    // 与设置的读取仍必须在首个 await 之前（避免跨 await 用 context），所以放在 try 顶部。
     try {
       FushiToast.show(
         msg: t.audiobook_export_clip_in_progress,
         severity: ToastSeverity.info,
       );
-
-      // 渲图前先抓阅读主题色 + 写排方向 + 字号（在 await 前读，避免跨 await 用 context）。
-      final ReaderThemeColors themeColors = _readerThemeColors;
-      final bool vertical =
-          _settings?.writingMode.startsWith('vertical') ?? false;
-      final double baseFontSize = _settings?.fontSize ?? 22;
-      final double lineHeight = _settings?.lineHeight ?? 1.65;
-      final AudiobookClipFurigana furigana = audiobookClipFuriganaFor(
-        _settings?.furiganaMode ?? 'off',
+      final AudiobookClipStyle style = audiobookClipStyleFor(
+        colors: _readerThemeColors,
+        settings: _settings,
+        contentLanguage: _session.contentLanguage,
       );
-
       final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String stamp = DateTime.now().millisecondsSinceEpoch.toString();
-      final String base = p.join(tmpDir.path, 'audiobook_clip_$stamp');
 
-      // M2：裁完整音频片段（AAC/ADTS）。动态多句时裁**整段** [globalStart, globalEnd]
-      // （单一真相源，含 head/放宽的 tail padding）；否则裁单句 range。
-      // 输出 .aac（adts 容器）而非 .m4a：旧捆绑的精简 ffmpeg-min（--disable-everything）
-      // 只编入 adts/gif/mjpeg/image2 muxer，没有 ipod/mov/m4a muxer，写 .m4a 会让
-      // ffmpeg 自动选不存在的 mov muxer → exit -22（EINVAL）。统一 FFmpeg 已含这些 muxer；
-      // adts 作为句子音频的既有容器（兼容 Linux 系统 ffmpeg / 外部 ffmpeg，历史原因）保留。
-      final int clipStartMs = dynamicPlan?.globalStartMs ?? startMs;
-      final int clipEndMs = dynamicPlan?.globalEndMs ?? endMs;
-      // BUG-1320：上限放宽到 300s 后，固定 3 分钟合成超时可能小于片段本身时长。
-      // 超时随片段时长缩放（3 分钟托底 + 1×时长余量），避免长片段被超时误杀。
-      final Duration synthTimeout = Duration(
-        milliseconds: 3 * 60 * 1000 + (clipEndMs - clipStartMs),
-      );
       // 本机书 = 文件路径；流式书 = 服务器地址 + 此刻现取的鉴权头（占位文件不存在）。
       AudiobookTrackInput? audioInput;
       try {
@@ -1862,24 +1763,20 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           stack,
         );
       }
-      final String? clipPath = audioInput == null
-          ? null
-          : await extractAudioSegmentViaFfmpeg(
-              inputPath: audioInput.input,
-              httpHeaders: audioInput.headers,
-              startMs: clipStartMs,
-              endMs: clipEndMs,
-              outputPath: '$base.aac',
-            );
-      if (clipPath == null) {
-        // TODO-1005 / BUG-472：M2 裁音频返回 null 此前只弹 toast、零日志（底层早返回
-        // 也曾静默）。在管线层补一条带完整上下文的 ErrorLogService，连同底层日志一起
-        // 让用户/排障能看到「在哪一步、裁哪段、哪个文件」失败。
+      final AudiobookClipPipelineResult result = await synthAudiobookClip(
+        text: text,
+        input: audioInput,
+        startMs: startMs,
+        endMs: endMs,
+        plan: dynamicPlan,
+        style: style,
+        basePath: p.join(tmpDir.path, 'audiobook_clip_$stamp'),
+      );
+      videoPath = result.videoPath;
+      if (videoPath == null) {
         ErrorLogService.instance.log(
-          'ReaderFushi.exportClip.audioClipFailed',
-          'extractAudioSegmentViaFfmpeg returned null '
-              '(startMs=$clipStartMs, endMs=$clipEndMs, '
-              'durationMs=${clipEndMs - clipStartMs}, input=${inputFile.path})',
+          'ReaderFushi.exportClip.failed',
+          'clip pipeline failed at ${result.failure} (input=${inputFile.path})',
           StackTrace.current,
         );
         if (mounted) {
@@ -1890,153 +1787,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         }
         return;
       }
-      audioClip = File(clipPath);
-
-      // M3：文本离屏渲 PNG（沿用阅读主题 / 写排方向 / 字号 / 振假名显示方式）。
-      // 拍板 GQoBc2cIjq：画面文字与音频同源——有计划时音频裁的是整段 cue 窗口，卡片
-      // （动态逐帧与其失败后的静态回退）都显示同一组 cue 文本；无计划时才用选区文本。
-      final String cardText = dynamicPlan == null
-          ? text
-          : audiobookClipCardText(dynamicPlan.cueSpans);
-      // 画面句段（文本 + 振假名 + 选区强调 + 夹带插图）：动态逐句高亮与它失败后的
-      // 静态卡共用这一份，两条路径画面上的字一模一样。
-      final List<AudiobookClipTextSegment> segments = dynamicPlan == null
-          ? <AudiobookClipTextSegment>[AudiobookClipTextSegment(text: text)]
-          : _audiobookClipSegments(dynamicPlan);
-      final AudiobookClipTextLayout layout = computeClipTextLayout(
-        textLength: cardText.runes.length,
-        baseFontSize: baseFontSize,
-        vertical: vertical,
-        lineHeight: lineHeight,
-        background: themeColors.bg,
-        foreground: themeColors.fg,
-        // TODO-1013：逐句高亮跟随色 = 有声书当前句跟读高亮（sasayaki），与阅读器正文
-        // `::highlight(fushi-sasayaki)` 同一真相源（ReaderThemeColors.sasayaki），
-        // 导出卡片把它当整句背景衬底，复刻「逐句高亮跟随」样式。
-        highlight: themeColors.sentenceAudioHighlight,
-        furigana: furigana,
-        contentLanguage: _session.contentLanguage,
-      );
-
-      videoFile = File('$base.$videoExt');
-
-      // M3/M4：优先动态逐帧高亮跟随（多句序列帧 → image2 合成）；任一步失败回退单句静态。
-      bool dynamicOk = false;
-      if (dynamicPlan != null) {
-        framesDir = Directory('${base}_frames');
-        dynamicOk = await _synthDynamicClipVideo(
-          plan: dynamicPlan,
-          segments: segments,
-          layout: layout,
-          framesDir: framesDir,
-          audioClip: audioClip,
-          videoFile: videoFile,
-          isDesktop: isDesktop,
-          timeout: synthTimeout,
-        );
-        if (!dynamicOk) {
-          // 回退：清掉可能半成的序列帧目录，走单句静态。
-          await _deleteClipFramesDir(framesDir);
-          framesDir = null;
-          ErrorLogService.instance.log(
-            'ReaderFushi.exportClip.dynamicFallback',
-            'dynamic multi-cue clip synth failed, falling back to static '
-                '(cues=${dynamicPlan.cueSpans.length})',
-            StackTrace.current,
-          );
-        }
-      }
-
-      if (!dynamicOk) {
-        // 静态回退：整段句子一张图（不高亮）+ `-loop 1` 单图合成。与动态画面同一份
-        // segments、同一个 HTML 渲染器，文字与振假名不因回退而变。
-        final Uint8List? pngBytes = await renderAudiobookClipStillViaWebView(
-          segments: segments,
-          layout: layout,
-        );
-        if (pngBytes == null) {
-          // TODO-1005 / BUG-472：文本图渲染失败此前只 toast、零日志。
-          ErrorLogService.instance.log(
-            'ReaderFushi.exportClip.textRenderFailed',
-            'renderAudiobookClipStillViaWebView returned null (text="$text")',
-            StackTrace.current,
-          );
-          if (mounted) {
-            FushiToast.show(
-              msg: t.audiobook_export_clip_failed,
-              severity: ToastSeverity.error,
-            );
-          }
-          return;
-        }
-        // BUG-543：旧移动端 ffmpeg-kit min 变体无 png decoder（有 mjpeg decoder），
-        // 旧桌面 ffmpeg-min 同样（统一 FFmpeg 已含 png decoder）。Flutter 只能直出 png/rawRgba，
-        // 故把渲出的 png 帧在 Dart 层重编码为 jpeg 再走 mjpeg 解码（既有输出契约，历史原因保留；
-        // 此前移动端合成 exit 1 / "unspecified size"）。
-        // TODO-1167：静态回退单帧编码同样卸到后台 isolate（UI 线程不被 2MP 解码/编码阻塞）。
-        final Uint8List? jpgBytes = await encodeClipTextFrameAsJpgAsync(
-          pngBytes,
-        );
-        if (jpgBytes == null) {
-          ErrorLogService.instance.log(
-            'ReaderFushi.exportClip.jpgEncodeFailed',
-            'encodeClipTextFrameAsJpgAsync returned null '
-                '(pngLen=${pngBytes.length}, text="$text")',
-            StackTrace.current,
-          );
-          if (mounted) {
-            FushiToast.show(
-              msg: t.audiobook_export_clip_failed,
-              severity: ToastSeverity.error,
-            );
-          }
-          return;
-        }
-        imageFile = File('$base.jpg');
-        await imageFile.writeAsBytes(jpgBytes);
-
-        final AudiobookClipSynthResult synth =
-            await synthAudiobookClipVideoViaFfmpeg(
-              imagePath: imageFile.path,
-              audioPath: audioClip.path,
-              outputPath: videoFile.path,
-              // BUG-2940：时长取裁音频用的同一对毫秒值，不靠 `-shortest`。
-              durationMs: clipEndMs - clipStartMs,
-              width: layout.width,
-              height: layout.height,
-              // TODO-2357：全平台 libx264，色度统一 yuv420p（编码器参数内定）。
-              timeout: synthTimeout,
-            );
-        if (!synth.isSuccess || synth.outputPath == null) {
-          debugPrint(
-            '[ReaderFushi] export-clip synth failed: '
-            '${synth.failure} ${synth.detail ?? ''}',
-          );
-          // TODO-1005 / BUG-472：synth 内部已记 ffmpeg 真因；这里补一条管线级摘要，
-          // 让失败原因（inputMissing / ffmpegUnavailable / ffmpegFailed / outputMissing）
-          // 与上下文一起出现在 in-app 日志页。
-          ErrorLogService.instance.log(
-            'ReaderFushi.exportClip.synthFailed',
-            'video synth failed: ${synth.failure} ${synth.detail ?? ''}',
-            StackTrace.current,
-          );
-          if (mounted) {
-            FushiToast.show(
-              msg: t.audiobook_export_clip_failed,
-              severity: ToastSeverity.error,
-            );
-          }
-          return;
-        }
-      }
-      final String outPath = videoFile.path;
 
       // M5：分享/存盘（与漫画有声书共用 [deliverAudiobookClipVideo]）。桌面（含
       // Linux）走 FilePicker 存盘；移动走系统 Share，面板没呈现时给诚实文案。
       final AudiobookClipDeliveryOutcome delivered =
           await deliverAudiobookClipVideo(
-            videoPath: outPath,
-            fileName: 'audiobook_clip_$stamp.$videoExt',
+            videoPath: videoPath,
+            fileName: 'audiobook_clip_$stamp.mp4',
             subject: text,
             isDesktop: isDesktop,
           );
@@ -2052,192 +1809,12 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       }
     } finally {
       _audiobook.endClipExport();
-      // 清理临时中间文件。桌面端最终视频已 copy 到用户选定路径，可一并清理；移动端
-      // 系统 Share 异步读取 outPath，保留视频文件供其读取，仅清理音频/图中间产物。
-      await _deleteClipTempFile(audioClip);
-      await _deleteClipTempFile(imageFile);
-      // TODO-1115：动态路径的 N 帧 JPEG 序列帧目录一并清理（无论成功/回退/桌面/移动）。
-      await _deleteClipFramesDir(framesDir);
-      if (isDesktop) await _deleteClipTempFile(videoFile);
-    }
-  }
-
-  /// TODO-1115 动态逐帧高亮：按 [plan] 的 cue 列表批量渲「整段文本 + 逐句高亮」序列帧
-  /// 到 [framesDir]，再用 image2 序列帧 + 完整音频合成 [videoFile]。全程成功返回 true；
-  /// 任一步失败返回 false（调用方回退单句静态）。
-  ///
-  /// 每句只渲一次 PNG（去重），后台 isolate 编码为 JPEG 母帧落盘（encodeClipTextFrameAsJpgAsync，
-  /// BUG-543 + TODO-1167），再按帧计划里各 [ClipFrameSpec.frameCount] 从母帧复制成连续帧
-  /// 编号，喂给 image2 demuxer（`frame_%04d.jpg`），从而复刻「逐句高亮跟随」时间轴。
-  Future<bool> _synthDynamicClipVideo({
-    required _AudiobookClipDynamicPlan plan,
-    required List<AudiobookClipTextSegment> segments,
-    required AudiobookClipTextLayout layout,
-    required Directory framesDir,
-    required File audioClip,
-    required File videoFile,
-    required bool isDesktop,
-    required Duration timeout,
-  }) async {
-    // BUG-713（用户回访「导出片段高亮进度慢了」根因·帧量化残差）：逐句高亮切换被帧
-    // 率量化到 Δ=1000/fps 的网格上。clipFramePlan 用帧中心（round）采样后，句起点 S 的
-    // 高亮在视频时刻 round(S/Δ)·Δ 出现，与锁定音频对称误差 ≤Δ/2——12fps 下 Δ≈83ms、
-    // 约一半 cue 的高亮晚最多 42ms（>人眼音画同步阈值 ≈45ms 的边缘，主观「滞后」）。
-    // TODO-1147(floor→早)/TODO-1256(round→对称) 三次改采样都只在 ±Δ 里挪，没动 Δ 本身。
-    // 真正的杠杆是 Δ=1000/fps：母帧按去重的 highlightCueIndex 逐句只渲一次（渲染开销
-    // = O(不同句数)，与 fps 无关，见下方 distinctIndices），提 fps 只多廉价的 JPEG 母帧
-    // 复制 + ffmpeg 帧，不增内存（TODO-1167 流式，任一时刻只驻一帧）。24fps →
-    // Δ≈41.7ms → 最大滞后 ≤20.8ms，两个方向都降到不可感知，从根上消除来回震荡。
-    // BUG-1320：上限放宽到 300s 后按总帧数预算收敛 fps（clipExportFps，≤120s 恒 24）。
-    final int fps = clipExportFps(
-      durationMs: plan.globalEndMs - plan.globalStartMs,
-    );
-    // 帧计划：每帧此刻高亮哪一句（相邻同句合并计数）。
-    final List<AudioCue> planCues = plan.cueSpans
-        .map(
-          (AudiobookClipCueSpan s) => AudioCue()
-            ..bookKey = ''
-            ..chapterHref = ''
-            ..sentenceIndex = 0
-            ..textFragmentId = ''
-            ..text = s.text
-            ..startMs = s.startMs
-            ..endMs = s.endMs
-            ..audioFileIndex = plan.audioFileIndex,
-        )
-        .toList(growable: false);
-    final List<ClipFrameSpec> frames = clipFramePlan(
-      cues: planCues,
-      globalStartMs: plan.globalStartMs,
-      globalEndMs: plan.globalEndMs,
-      fps: fps,
-    );
-    if (frames.isEmpty) return false;
-
-    // 去重要渲的高亮下标（每句只渲一次），再批量离屏渲 PNG。
-    final List<int> distinctIndices = <int>[];
-    for (final ClipFrameSpec spec in frames) {
-      if (!distinctIndices.contains(spec.highlightCueIndex)) {
-        distinctIndices.add(spec.highlightCueIndex);
+      // 桌面端成品已 copy 到用户选定路径，清掉；移动端系统 Share 异步读取原文件，保留。
+      final String? video = videoPath;
+      if (isDesktop && video != null) {
+        await deleteAudiobookClipTemp(File(video));
       }
     }
-    // TODO-1167 流式渲染（安卓 ANR/OOM 根因修复）：原实现先把**全部** N 帧 1080×1920
-    // PNG 攒进 pngs 列表（竖排每帧还叠 8.3MB native 位图）→ native OOM，再在 UI isolate
-    // 同步无 await 逐帧 encodeClipTextFrameAsJpg（2MP 解码+编码）→ 冻死主线程 ANR。
-    // 改为逐帧回调：渲一帧 → 后台 isolate 编码 JPEG → 立刻落盘为「母帧」→ 释放该帧
-    // PNG/JPEG，内存里任一时刻只驻留一帧。母帧按去重的 highlightCueIndex 命名（image2
-    // 只认 frame_%04d.jpg，master_* 不会被序列 demuxer 命中），帧计划展开时再从母帧复制
-    // 成连续编号 frame_%04d.jpg，复刻「逐句高亮跟随」时间轴。横排/竖排同一回调路径同治。
-    //
-    // BUG-543：两端 ffmpeg 都无 png decoder 但有 mjpeg decoder，故母帧统一为 JPEG
-    // （encodeClipTextFrameAsJpgAsync），下游 image2 序列帧契约不变。
-    await framesDir.create(recursive: true);
-    final Map<int, String> masterJpgPathByIndex = <int, String>{};
-    bool frameFailed = false;
-    Future<bool> onFrame(int highlightIndex, Uint8List? png) async {
-      if (png == null) {
-        frameFailed = true;
-        return false; // 任一句渲染失败 → 停止渲染，回退单句静态。
-      }
-      final Uint8List? jpg = await encodeClipTextFrameAsJpgAsync(png);
-      if (jpg == null) {
-        frameFailed = true;
-        return false; // 帧重编码失败 → 回退单句静态。
-      }
-      final String masterPath = p.join(
-        framesDir.path,
-        'master_$highlightIndex.jpg',
-      );
-      await File(masterPath).writeAsBytes(jpg);
-      masterJpgPathByIndex[highlightIndex] = masterPath;
-      return true;
-    }
-
-    // 横排 / 竖排同一个 HTML 渲染器（振假名照阅读器 <ruby> 画）；任一帧为 null 即
-    // onFrame 返回 false，整条动态路径判失败、回退静态卡。
-    await renderAudiobookClipFramesViaWebView(
-      segments: segments,
-      layout: layout,
-      highlightIndices: distinctIndices,
-      onFrame: onFrame,
-    );
-    if (frameFailed) return false;
-
-    // 落盘序列帧：按帧计划从母帧复制成连续编号 frame_0000.jpg, frame_0001.jpg ...
-    int frameNo = 0;
-    for (final ClipFrameSpec spec in frames) {
-      final String? masterPath = masterJpgPathByIndex[spec.highlightCueIndex];
-      if (masterPath == null) return false;
-      final File master = File(masterPath);
-      for (int i = 0; i < spec.frameCount; i++) {
-        final String name = 'frame_${frameNo.toString().padLeft(4, '0')}.jpg';
-        await master.copy(p.join(framesDir.path, name));
-        frameNo += 1;
-      }
-    }
-    if (frameNo == 0) return false;
-
-    // image2 序列帧 + 完整音频 → H.264 .mp4。
-    final AudiobookClipSynthResult synth =
-        await synthAudiobookClipFrameSeqVideoViaFfmpeg(
-          framesDir: framesDir.path,
-          audioPath: audioClip.path,
-          outputPath: videoFile.path,
-          // BUG-2940：帧计划与音频裁剪是同一对毫秒值（见 _runAudiobookClipPipeline）。
-          durationMs: plan.globalEndMs - plan.globalStartMs,
-          width: layout.width,
-          height: layout.height,
-          fps: fps,
-          // TODO-2357：全平台 libx264，帧间压缩把逐句高亮的重复帧
-          // 压到近零；色度统一 yuv420p（编码器内定）。
-          timeout: timeout,
-        );
-    if (!synth.isSuccess || synth.outputPath == null) {
-      debugPrint(
-        '[ReaderFushi] export-clip dynamic synth failed: '
-        '${synth.failure} ${synth.detail ?? ''}',
-      );
-      ErrorLogService.instance.log(
-        'ReaderFushi.exportClip.dynamicSynthFailed',
-        'dynamic seq video synth failed: ${synth.failure} '
-            '${synth.detail ?? ''} (frames=$frameNo)',
-        StackTrace.current,
-      );
-      return false;
-    }
-    return true;
-  }
-
-  /// 动态计划 → 画面句段（与 [_AudiobookClipDynamicPlan.cueSpans] 同下标）。
-  List<AudiobookClipTextSegment> _audiobookClipSegments(
-    _AudiobookClipDynamicPlan plan,
-  ) => <AudiobookClipTextSegment>[
-    for (int i = 0; i < plan.cueSpans.length; i++)
-      AudiobookClipTextSegment(
-        text: plan.cueSpans[i].text,
-        rubies: plan.cueSpans[i].rubies,
-        // TODO-1127：该句后夹带的插图，渲在该句文本之后。
-        images: i < plan.imagesByCueIndex.length
-            ? plan.imagesByCueIndex[i]
-            : const <Uint8List>[],
-        emphasis: i < plan.selectionEmphasis.length
-            ? plan.selectionEmphasis[i]
-            : null,
-      ),
-  ];
-
-  Future<void> _deleteClipTempFile(File? file) async {
-    if (file == null) return;
-    try {
-      if (await file.exists()) await file.delete();
-    } catch (_) {}
-  }
-
-  Future<void> _deleteClipFramesDir(Directory? dir) async {
-    if (dir == null) return;
-    try {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } catch (_) {}
   }
 
   /// 有声书是否已激活（有控制器且本章有 cue）。Space 播放/暂停覆写的统一闸门，
@@ -2398,36 +1975,4 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     );
     unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: event.adoptOnly));
   }
-}
-
-/// TODO-1115：有声书片段视频「多句连读 + 逐句高亮跟随」动态导出计划（纯数据）。
-///
-/// [globalStartMs]/[globalEndMs] 是整段完整音频窗口（首句 head-padded start .. 末句
-/// tail-padded end，含 A/V 偏移），音频裁剪与帧计划共用。[cueSpans] 是有序（升序）
-/// 单文件多句，供逐句高亮渲帧。单句选区时 [cueSpans] 只有一元素，动态路径仍可跑（等价
-/// 单句动态），失败时管线回退单句静态。
-class _AudiobookClipDynamicPlan {
-  const _AudiobookClipDynamicPlan({
-    required this.audioFileIndex,
-    required this.globalStartMs,
-    required this.globalEndMs,
-    required this.cueSpans,
-    this.selectionEmphasis = const <AudiobookClipEmphasisRange?>[],
-    this.imagesByCueIndex = const <List<Uint8List>>[],
-  });
-
-  final int audioFileIndex;
-  final int globalStartMs;
-  final int globalEndMs;
-  final List<AudiobookClipCueSpan> cueSpans;
-
-  /// 拍板 GQoBc2cIjq：与 [cueSpans] 同下标对齐的「用户选区在该句里的强调范围」
-  /// （null = 该句不强调）。卡片恒显示整段 cue 文本（与裁出的音频一致）；cue 文本与
-  /// 选区完全一致或选区定位不到时全为 null。取代 BUG-968/BUG-1321 的「文本一致」
-  /// 降级开关——不一致不再把画面降成只有选区的静态卡。
-  final List<AudiobookClipEmphasisRange?> selectionEmphasis;
-
-  /// TODO-1127：与 [cueSpans] 同下标对齐的「每句后夹带插图」列表（选区里夹在该句之后的
-  /// EPUB 插图字节，已降采样）。绝大多数句子为空列表；空则等价旧行为（只渲文本）。
-  final List<List<Uint8List>> imagesByCueIndex;
 }

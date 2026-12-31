@@ -1,7 +1,7 @@
 /// 整库补字幕（`library_subtitle_fill.dart`）在 app 侧的三个端口：本地 ASR 生成、
 /// 内封图形轨离线 OCR、按 ASR 稿逐句重定时。与设计系统无关（无 UI）。
 ///
-/// 三条都不发 AI 请求：生成关校对；OCR 去掉 AI 重读（[MangaOcrWizardEngines.withoutAiRefinement]），
+/// 这里的三条都不发 AI 请求（在线下载的候选排序不在这里，由下载服务问）：生成关校对；OCR 去掉 AI 重读（[MangaOcrWizardEngines.withoutAiRefinement]），
 /// 也不弹任何确认框（Lens 上传一律拒）——整库任务无人值守，用户拍板「不用 API key」。
 ///
 /// 不碰 AppModel：偏好、字幕服务、OCR 引擎装配都由装配方注入（生产装配在
@@ -17,7 +17,10 @@ import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart';
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource, loadCuesForSource;
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart'
@@ -177,21 +180,25 @@ class AppLibrarySubtitleFillHost implements LibrarySubtitleFillHost {
           );
       throwIfSubtitleCancelled(cancel);
       if (texts == null) throw const SubtitlePipelineCancelled();
-      final String srt = buildGraphicSubtitleSrt(texts);
-      if (srt.isEmpty) {
+      final List<SrtBlock> cues = graphicSubtitleSrtBlocks(texts);
+      if (cues.isEmpty) {
         throw const SubtitleFillStepFailure('OCR recognized no text');
       }
       final Directory dir = await AppPaths.videoSubtitlesDirectory();
-      await dir.create(recursive: true);
       final String key = sha256
           .convert(utf8.encode('${item.bookUid}|${item.videoPath}'))
           .toString()
           .substring(0, 12);
-      final File out = File(
-        p.join(dir.path, 'graphic-ocr-$key-s$trackIndex.$language.srt'),
-      );
-      await out.writeAsString(srt, flush: true);
-      return SubtitleFillProduct(path: out.path);
+      final ImageSubtitleTranscript written =
+          await ImageSubtitleTranscript.create(
+            subtitlesDirectory: dir,
+            id: '$kImageSubtitleFilePrefix$key-s$trackIndex.$language',
+            cues: cues,
+            bookUid: item.bookUid,
+            videoPath: item.videoPath,
+            streamIndex: trackIndex,
+          );
+      return SubtitleFillProduct(path: written.subtitlePath);
     } on GraphicSubtitleOcrUnavailable catch (e) {
       throw SubtitleFillStepFailure('OCR unavailable: ${e.reason.name}');
     } finally {

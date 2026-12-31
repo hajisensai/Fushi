@@ -52,10 +52,7 @@ const int _kAnnotateMaxTokens = 8192;
 /// 选角（标注说话人 / 判定人名指代）用的 AI 提供商（[AiFeature.audiobookCast]）；没配为
 /// null。小说选角标注与人名指代（`ttsCastNameReferentAsk`）只经这一处取。
 AiProviderConfig? resolveTtsCastProvider(AudioProductionHost appModel) =>
-    appModel.prefsRepo.aiFeatureAssignments.resolve(
-      AiFeature.audiobookCast,
-      appModel.prefsRepo.aiProviders,
-    );
+    appModel.prefsRepo.resolveAiFeatureProvider(AiFeature.audiobookCast);
 
 /// 两遍请 LLM 标注 [sections]（空 = 计划里的全部章）里每句的说话人，并入 [bookKey]
 /// 的选角表并落盘；用户手改过的行保留。返回更新后的选角表。
@@ -121,7 +118,7 @@ Future<TtsCast> _annotateTtsCast({
   );
   cast.series = series?.voices;
   seedTtsRosterFromSeries(cast, series);
-  _seedRosterFromLines(cast);
+  seedTtsRosterFromLines(cast);
 
   final Map<int, List<TtsPlanSentence>> bySection =
       <int, List<TtsPlanSentence>>{};
@@ -138,7 +135,10 @@ Future<TtsCast> _annotateTtsCast({
           .toList()
         ..sort();
 
-  final AiChatClient client = AiChatClient(cancelled: cancelled);
+  final AiChatClient client = AiChatClient(
+    feature: AiFeature.audiobookCast,
+    cancelled: cancelled,
+  );
   bool isCancelled = false;
   unawaited(cancelled.then<void>((void _) => isCancelled = true));
   Future<TtsCastReply> ask(String system, String user) async {
@@ -173,7 +173,7 @@ Future<TtsCast> _annotateTtsCast({
       commit: (void Function(TtsCast target) apply) async {
         void edit(TtsCast fresh) {
           seedTtsRosterFromSeries(fresh, series);
-          _seedRosterFromLines(fresh);
+          seedTtsRosterFromLines(fresh);
           apply(fresh);
         }
 
@@ -216,7 +216,7 @@ Future<TtsCast> _annotateTtsCast({
 
 /// 旧版选角表（只有逐句标注、没有角色表）或用户手填的新名字：先补进角色表，
 /// 否则第二遍只能从角色表里选人，这些名字会被打成「不明」。
-void _seedRosterFromLines(TtsCast cast) {
+void seedTtsRosterFromLines(TtsCast cast) {
   final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(cast.roster.values);
   cast.mergeRoster(<TtsCastCharacter>[
     for (final ({String speaker, int count}) s in cast.speakers())

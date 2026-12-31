@@ -2726,7 +2726,7 @@ Future<bool> importRemoteBookFolder({
     // 漫画包可能是新名 `.manga.zip`，也可能是旧版本传的同名 `<title>.epub`，故按
     // **内容**嗅探分流：zip 根含 manga.json = 漫画书目录整树包，走 MangaImporter
     // 的既有两遍式校验落库；否则按 EPUB。与互联通道（host importBookFromFile /
-    // 书架 _importRemoteBookFile）逐字同语义。标题用远端资产名去扩展名
+    // 书架 RemoteBookDownloader）逐字同语义。标题用远端资产名去扩展名
     // （= sanitizeTtuFilename(title)，bookKey 由它派生），不用本地临时文件名
     // （带时间戳，会让每次下载漂成一本新书）。
     final String importedBookKey = (await isMangaPackage(tmp))

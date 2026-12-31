@@ -14,14 +14,20 @@ import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
 /// BUG-1699：书阶段抛出非鉴权异常（per-book catch 只兜每本书的同步体；驱动缓存
-/// 恢复等阶段级代码不在其中）时，流水线不得整轮夭折。[cachedRootFolderId] 是
-/// syncAllBooks 起手 _restoreDriveCache 的第一次后端触点，deterministic。
+/// 恢复等阶段级代码不在其中）时，流水线不得整轮夭折。[restoreCache] 只在
+/// 内存里没有同步根时、由 syncAllBooks 起手的 _restoreDriveCache 调用；更早的「解析同步根」
+/// 阶段也读 [cachedRootFolderId]，在那里抛就到不了书阶段。
 class _BookStageThrowingBackend extends FakeSyncBackend {
   _BookStageThrowingBackend(super.store);
 
   @override
-  String? get cachedRootFolderId =>
-      throw const FileSystemException('boom: book stage failure');
+  String? get cachedRootFolderId => null;
+
+  @override
+  void restoreCache({
+    String? rootFolderId,
+    Map<String, String>? titleToFolderId,
+  }) => throw const FileSystemException('boom: book stage failure');
 }
 
 /// 书阶段第一次后端触点抛 [Error]：程序错误，不是同步失败。
@@ -29,7 +35,13 @@ class _BookStageProgramErrorBackend extends FakeSyncBackend {
   _BookStageProgramErrorBackend(super.store);
 
   @override
-  String? get cachedRootFolderId => throw StateError('bug: book stage');
+  String? get cachedRootFolderId => null;
+
+  @override
+  void restoreCache({
+    String? rootFolderId,
+    Map<String, String>? titleToFolderId,
+  }) => throw StateError('bug: book stage');
 }
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());

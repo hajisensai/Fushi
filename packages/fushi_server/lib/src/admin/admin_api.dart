@@ -41,6 +41,7 @@ import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_device_backups.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_host_proxy.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/admin/pair_link_qr.dart';
 import 'package:fushi_server/src/self_update/server_release.dart';
@@ -75,6 +76,9 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/host_ai_endpoints.dart'
+    show kAdminHostProxyRoot;
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
@@ -115,9 +119,24 @@ class AdminApi {
   /// 词典导入的原生导入器（null = 真原生库）；测试注入假的。
   final DictArchiveImporter? _dictionaryImporter;
 
-  /// HTTP 入口（WebUI、`fushi_server ctl`）：按路由表分发，见 admin_wire.dart。
-  Future<shelf.Response> handle(shelf.Request request) =>
-      _table.handle(request);
+  /// HTTP 入口（WebUI、`fushi_server ctl`）：按路由表分发，见 admin_wire.dart。[origin] 由
+  /// [AdminServer] 按凭据判；整次请求在它的 AI 调用上下文里跑，各路由（含代调）从那里继承。
+  Future<shelf.Response> handle(
+    shelf.Request request, {
+    CtlCallOrigin origin = CtlCallOrigin.app,
+  }) => AiCallContext(origin: origin).run(() => _table.handle(request));
+
+  /// 外部 AI 操作时由谁做：决定的存取与核对。
+  late final ServerAiRoute aiRoute = ServerAiRoute(
+    prefs: ctx.host.prefs,
+    db: ctx.db,
+    provider: () => ctx.config.ai?.provider(),
+  );
+
+  late final AdminHostAiGate _hostAi = AdminHostAiGate(
+    route: aiRoute,
+    jobs: () => ctx.host.jobs,
+  );
 
   /// 进程内入口（远端 AI 助手的 `server.*` 操作、撤销、任务状态读数）：按端点声明
   /// 直接调同一个处理器。见 [AdminInvoke]。
@@ -222,6 +241,8 @@ class AdminApi {
     dictionaries.register(t);
     // 词典翻阅：与 app 控制通道同一份 engine 实现（dictionary_browse_ops.dart）。
     t.engineOps(buildServerDictionaryBrowseOps(() => ctx.host.dictionaries));
+    // 外部 AI 操作时由谁做：与 app 控制通道同一份 engine 实现（ai_route_ops.dart）。
+    t.engineOps(aiRoute.ops());
     libraryContents.register(t);
     // 库根里移除过的条目：与 app 同一份 engine 实现（source_dismissal_ops.dart）。
     t.engineOps(
@@ -540,18 +561,23 @@ class AdminApi {
       path: '/api/$rest',
       query: request.requestedUri.hasQuery ? request.requestedUri.query : null,
     );
-    final Map<String, String> headers = <String, String>{
-      for (final MapEntry<String, String> e in request.headers.entries)
-        if (e.key.toLowerCase() != 'authorization' &&
-            e.key.toLowerCase() != 'cookie')
-          e.key: e.value,
-    };
-    return server.handleInProcess(
-      shelf.Request(
-        request.method,
-        target,
-        headers: headers,
-        body: request.read(),
+    return _hostAi.handle(
+      request,
+      // 点段归一之后的路径，与真正转发的是同一条。
+      admin: target.path.replaceFirst('/api', kAdminHostProxyRoot),
+      origin: AiCallContext.current?.origin ?? CtlCallOrigin.app,
+      forward: (shelf.Request checked) => server.handleInProcess(
+        shelf.Request(
+          checked.method,
+          target,
+          headers: <String, String>{
+            for (final MapEntry<String, String> e in checked.headers.entries)
+              if (e.key.toLowerCase() != 'authorization' &&
+                  e.key.toLowerCase() != 'cookie')
+                e.key: e.value,
+          },
+          body: checked.read(),
+        ),
       ),
     );
   }

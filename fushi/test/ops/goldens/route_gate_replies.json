@@ -54,6 +54,11 @@
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
   },
+  "DELETE /api/admin/music/playlists/:uid": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
   "DELETE /api/admin/subscriptions/:id": {
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
@@ -224,9 +229,33 @@
       "game": "422 rejected 「game」所属模块已在设置里关闭（games）"
     }
   },
+  "GET /api/admin/library/items/:key/audiobook/cues": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
   "GET /api/admin/library/ocr": {
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
     "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "GET /api/admin/library/ocr/blocks": {
+    "modulesOff": {
+      "book": "422 rejected 漫画模块已在设置里关闭",
+      "pdf": "422 rejected 漫画模块已在设置里关闭",
+      "manga": "422 rejected 漫画模块已在设置里关闭",
+      "audiobook": "422 rejected 漫画模块已在设置里关闭",
+      "video": "422 rejected 漫画模块已在设置里关闭",
+      "game": "422 rejected 漫画模块已在设置里关闭",
+      "music": "422 rejected 漫画模块已在设置里关闭"
+    },
+    "both": {
+      "book": "422 rejected 漫画模块已在设置里关闭",
+      "pdf": "422 rejected 漫画模块已在设置里关闭",
+      "manga": "422 rejected 漫画模块已在设置里关闭",
+      "audiobook": "422 rejected 漫画模块已在设置里关闭",
+      "video": "422 rejected 漫画模块已在设置里关闭",
+      "game": "422 rejected 漫画模块已在设置里关闭",
+      "music": "422 rejected 漫画模块已在设置里关闭"
+    }
   },
   "GET /api/admin/link-candidates": {
     "modulesOff": {
@@ -280,6 +309,10 @@
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
+  "GET /api/admin/music/playlists/:uid/tracks": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
   "GET /api/admin/music/plugins": {
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
@@ -299,6 +332,22 @@
   "GET /api/admin/music/tracks/:uid": {
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/tracks/:uid/lyrics/search": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/tracks/:uid/lyrics/theme": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/visualizer/assets": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/peers/books": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
   },
   "GET /api/admin/srs/conflicts": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
@@ -349,6 +398,10 @@
     "both": "422 rejected 漫画模块已在设置里关闭"
   },
   "GET /api/admin/tts/manga/:key": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "GET /api/admin/tts/manga/:key/annotation": {
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
     "both": "422 rejected 漫画模块已在设置里关闭"
   },
@@ -451,6 +504,10 @@
   "GET /api/admin/video/subtitle-glossary": {
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/subtitle-transcript": {
+    "modulesOff": "422 rejected 「视频」与「书架」模块都已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」与「书架」模块都已关闭（设置 › 功能模块）"
   },
   "GET /api/admin/video/works": {
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
@@ -854,6 +911,11 @@
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
+  "POST /api/admin/music/tracks/:uid/lyrics/theme": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
   "POST /api/admin/music/tracks/:uid/scrape": {
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
@@ -944,6 +1006,11 @@
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
     "both": "422 rejected 漫画模块已在设置里关闭"
   },
+  "POST /api/admin/tts/manga/:key/annotation": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
   "POST /api/admin/tts/manga/:key/characters/:name/regenerate": {
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
@@ -1010,6 +1077,11 @@
   "POST /api/admin/video/files/:uid/move": {
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/iptv-import": {
+    "modulesOff": "422 rejected 视频模块已在设置里关闭（video）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 视频模块已在设置里关闭（video）"
   },
   "POST /api/admin/video/jobs/:id/cancel": {
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
@@ -1222,6 +1294,11 @@
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "PUT /api/admin/tts/studio/books/:key/cast/lines": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 书架模块已在设置里关闭"
   },
   "PUT /api/admin/tts/voice-packs/:id": {
     "modulesOff": "422 rejected 书架与漫画模块都已在设置里关闭",

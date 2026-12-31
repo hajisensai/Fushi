@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -203,6 +204,7 @@ void main() {
         (const Duration(seconds: 1), _finish),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -224,6 +226,7 @@ void main() {
         (Duration.zero, _finish),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -248,6 +251,7 @@ void main() {
         (Duration.zero, _finish),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -272,6 +276,7 @@ void main() {
         (Duration.zero, _finish),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -294,6 +299,7 @@ void main() {
         (Duration.zero, _finish),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -316,6 +322,7 @@ void main() {
         ),
       ]);
       final AiChatClient stuckClient = AiChatClient(
+        feature: AiFeature.agent,
         client: stuck.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -340,6 +347,7 @@ void main() {
     fakeAsync((FakeAsync async) {
       final _NeverAnswers hung = _NeverAnswers();
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: hung.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -355,6 +363,7 @@ void main() {
 
       final _NeverAnswers hungList = _NeverAnswers();
       final AiChatClient lister = AiChatClient(
+        feature: AiFeature.agent,
         client: hungList.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -372,6 +381,7 @@ void main() {
 
       final _NeverAnswers cancelled = _NeverAnswers();
       final AiChatClient closing = AiChatClient(
+        feature: AiFeature.agent,
         client: cancelled.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -480,6 +490,7 @@ void main() {
         (Duration.zero, _anthropicEvent('message_stop', <String, Object?>{})),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -506,6 +517,7 @@ void main() {
         for (int i = 0; i < 100; i++) (const Duration(seconds: 5), _delta('x')),
       ]);
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
       );
@@ -538,6 +550,7 @@ void main() {
       ]);
       final Completer<void> cancel = Completer<void>();
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream.client,
         rateLimiter: AiRateLimiter(),
         cancelled: cancel.future,
@@ -577,6 +590,7 @@ void main() {
     fakeAsync((FakeAsync async) {
       final _RecordingRelay relay = _RecordingRelay();
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: MockClient((http.Request request) async {
           fail('relay provider must not call an upstream directly');
         }),

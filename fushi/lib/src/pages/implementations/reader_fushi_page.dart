@@ -127,7 +127,6 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_resume_store.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
     show AudiobookSpeedSlider;
-import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
@@ -172,10 +171,8 @@ import 'package:fushi/src/mining/mining_playback_volume_gain.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
-import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
@@ -774,6 +771,50 @@ typedef ReaderThemeOverrides = ({
   Color? selectionText,
   Color? link,
 });
+
+/// 自定义主题在阅读器四角色上的显式覆盖（BUG-2187）：全部经 AppModel 的
+/// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
+/// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
+ReaderThemeOverrides readerThemeOverridesOf(ThemeNotifier theme) => (
+  bg: theme.activeCustomThemeBackgroundColor,
+  fg: theme.activeCustomThemeFontColor,
+  selection: theme.activeCustomThemeSelectionColor,
+  selectionText: theme.activeCustomThemeSelectionTextColor,
+  link: theme.activeCustomThemeLinkColor,
+);
+
+/// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
+/// preset 命中用手调底色，未命中（light/system/自定义/未来 key）跟随真实
+/// ColorScheme，自定义主题再盖上用户显式指定的角色。
+///
+/// 不依赖阅读器页面，所以「导出片段视频」的命令行路径与页面取同一份颜色。
+ReaderThemeColors readerThemeColorsOf(ThemeNotifier theme) {
+  // 墨水屏：正文 CSS 无视主题 key 一律纯黑白（[ReaderContentStyles.css] 的
+  // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
+  // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
+  // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
+  if (theme.einkMode) {
+    final bool dark = theme.isDarkMode;
+    final ReaderThemeColors themed = resolveReaderThemeColors(
+      themeKey: theme.readerThemeKey,
+      presetMap: kReaderPaperPresets,
+      scheme: theme.buildColorScheme(dark ? Brightness.dark : Brightness.light),
+      customOverrides: readerThemeOverridesOf(theme),
+      audioHighlightOverride: theme.audioHighlightColor,
+    );
+    return einkReaderThemeColors(themed, dark: dark);
+  }
+  return resolveReaderThemeColors(
+    themeKey: theme.readerThemeKey,
+    presetMap: kReaderPaperPresets,
+    scheme: theme.buildColorScheme(
+      theme.isDarkMode ? Brightness.dark : Brightness.light,
+    ),
+    customOverrides: readerThemeOverridesOf(theme),
+    // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
+    audioHighlightOverride: theme.audioHighlightColor,
+  );
+}
 
 /// 把 [overrides] 里非空的角色盖到 [base] 上。
 ///

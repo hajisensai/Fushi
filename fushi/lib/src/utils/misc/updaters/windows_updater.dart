@@ -62,7 +62,7 @@ class WindowsUpdater extends PlatformUpdater {
     )) {
       return true;
     }
-    // BUG-6881：即便线上刚发了更新的构建，只要上一轮更新交接仍在运行，
+    // BUG-6965：即便线上刚发了更新的构建，只要上一轮更新交接仍在运行，
     // 自动安装也必须退避，绝不并发拉起第二条更新链。
     final WindowsUpdateHandoffRecord? pending = await WindowsUpdateHandoff.read(
       marker,
@@ -358,14 +358,14 @@ const String kWindowsUpdateLauncherInstallerSha256Flag = '--installer-sha256';
 
 const String kWindowsUpdateLauncherExecutable = 'fushi_update_launcher.exe';
 
-/// BUG-6881：Windows 自更新链路的三个跨进程命名互斥量，与 `update_launcher.cpp` /
+/// BUG-6965：Windows 自更新链路的三个跨进程命名互斥量，与 `update_launcher.cpp` /
 /// `fushi.iss` / `main.cpp` 逐字一致，由守卫 `windows_installer_launch_gate_guard_test.dart`
 /// 钉住。
 const String kWindowsUpdateLauncherMutex = 'FushiUpdateLauncherMutex';
 const String kWindowsSetupInProgressMutex = 'FushiSetupInProgressMutex';
 const String kWindowsInstallInProgressMutex = 'FushiInstallInProgressMutex';
 
-/// Windows 上是否已有更新交接（launcher / Inno Setup / 目录替换门）正在进行中（BUG-6881）。
+/// Windows 上是否已有更新交接（launcher / Inno Setup / 目录替换门）正在进行中（BUG-6965）。
 ///
 /// 判据合两层：
 /// 1. 跨进程命名互斥量（新版 launcher 与安装器始终持有）；
@@ -684,7 +684,7 @@ class WindowsInstaller {
                 pendingLauncherPid: existingHandoff?.launcherPid,
               );
     if (updateAlreadyRunning) {
-      // BUG-6881：已有更新交接 / 安装器在途，拒绝并发启动第二条链。
+      // BUG-6965：已有更新交接 / 安装器在途，拒绝并发启动第二条链。
       // 刻意不写 marker、不删安装包、不调 _markLaunchFailed：绝不能破坏正在进行中的
       // 那一轮交接记录与安装包。
       ErrorLogService.instance.log(

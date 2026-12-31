@@ -5,11 +5,13 @@ library;
 import 'dart:async';
 import 'dart:collection';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
 /// 路由处理器主动拒绝请求。服务端把它映射成对应状态码 + `{error, message}`。
 class CtlFailure implements Exception {
-  const CtlFailure(this.status, this.code, [this.message]);
+  const CtlFailure(this.status, this.code, [this.message, this.details]);
 
   /// 400：参数缺失或格式不对。
   const CtlFailure.badRequest(String message)
@@ -31,6 +33,16 @@ class CtlFailure implements Exception {
   final int status;
   final String code;
   final String? message;
+
+  /// 给程序读的补充（可 JSON 编码），各调用面原样带出；多数失败没有。
+  final Map<String, Object?>? details;
+
+  /// 线上的错误体：`{error, message?, details?}`。各 HTTP 面共用。
+  Map<String, Object?> toJson() => <String, Object?>{
+    'error': code,
+    if (message != null) 'message': message,
+    if (details != null) 'details': details,
+  };
 
   @override
   String toString() =>
@@ -104,6 +116,7 @@ class CtlCall {
     this.query = const <String, String>{},
     this.body = const <String, Object?>{},
     this.fromModel = false,
+    this.origin = CtlCallOrigin.app,
     this.ignoredParams,
     this.undoReceipt,
   });
@@ -137,6 +150,11 @@ class CtlCall {
   /// CLI / 设置页 / 撤销都是 false。由调用器设置，**不是参数**——模型填不出来，路由
   /// 拿它拦「只许用户亲手做」的写入（带凭据服务的地址、授权开关、凭据本身）。
   final bool fromModel;
+
+  /// 这次调用从哪来（[CtlCallOrigin]），由各入口设置，**不是参数**。只有外部 AI 的调用
+  /// 受「用 API 还是外部 AI 自己做」约束。[CtlCallOrigin.app] 的调用嵌在外部 AI 的调用
+  /// 里时（组合操作），按外层的来源与选择算（见 [CtlRoute.invoke]）。
+  final CtlCallOrigin origin;
 
   /// 路由模式里 `:name` 段匹配到的值（已 URI 解码）。
   final Map<String, String> params;
@@ -378,6 +396,18 @@ class CtlRoute {
   /// 旧路径手写的路由为 null。
   final FushiOp? op;
 
+  /// 这条路由的操作声明；没进操作目录的为 null。旧路径的由描述在组目录时接上。
+  OpSpec? get decl => op?.decl ?? _decl;
+  OpSpec? _decl;
+
+  /// 旧路径的描述挂上来（与可用性、AI 声明同一次、同一种接法）。
+  void bindDecl(OpSpec decl) {
+    if (this.decl != null) {
+      throw StateError('$method $pattern 已经是操作 ${this.decl!.id}');
+    }
+    _decl = decl;
+  }
+
   /// 这条路由此刻能不能用（模块开关 / 合规 / 平台 / 前置条件），不看调用参数——列
   /// 「当前可用的操作」时也用它。null = 恒可用。只声明一次：要么建路由时给，要么由
   /// 挂在它上面的 [FushiOp] 在构造时接上（[bindAvailability]）；[invoke] 在调处理器之前
@@ -406,6 +436,34 @@ class CtlRoute {
   /// 在 [availability] 之后、处理器之前求值。
   CtlCallAvailability? get availabilityFor => _availabilityFor;
   CtlCallAvailability? _availabilityFor;
+
+  /// 这条路由的 AI 声明；null = 声明里不用 AI。
+  OpAiGate? get aiGate => _aiGate;
+  OpAiGate? _aiGate;
+  OpAiRouteHost? _aiHost;
+
+  /// 把操作的 AI 声明接到路由上（与可用性同一种接法：一条路由一份）。
+  void bindAiUses(OpAiGate gate) {
+    if (isRaw) throw StateError('$method $pattern 是原始路由，不能声明 AI 用途');
+    if (_aiGate != null) throw StateError('$method $pattern 已经声明过 AI 用途');
+    _aiGate = gate;
+  }
+
+  /// 接上选择的解析与保存。没接时外部 AI 的调用一律按「没决定」处理，不会漏放。
+  void bindAiRouteHost(OpAiRouteHost host) => _aiHost = host;
+
+  /// 只核对 [call] 的 AI 选择、不保存也不执行：没决定 / 主要工作交给外部 AI 时抛与
+  /// 执行时同一条 [CtlFailure]。MCP 在弹确认之前用它，不为一个注定不执行的调用打扰用户。
+  Future<void> checkAiRoute(CtlCall call) async {
+    final OpAiGate? gate = _aiGate;
+    if (gate == null || !call.origin.isExternalAi) return;
+    await gate.resolve(
+      call,
+      origin: call.origin,
+      host: _aiHost,
+      remember: false,
+    );
+  }
 
   /// 接上的异常翻译，按接上的顺序问。
   final List<CtlFailureTranslator> _translators = <CtlFailureTranslator>[];
@@ -501,9 +559,76 @@ class CtlRoute {
       final OpAvailability? now = _availability?.call();
       if (now != null && !now.isAvailable) throw now.toDirectFailure();
     }
-    Future<Object?> invokeHandler() => aroundHandler == null
+    Future<Object?> body() => aroundHandler == null
         ? _handle(handler, prepared)
         : aroundHandler(() => _handle(handler, prepared));
+
+    Future<Object?> invokeHandler() {
+      final AiCallContext? outer = AiCallContext.current;
+      final bool nested =
+          prepared.origin == CtlCallOrigin.app &&
+          (outer?.origin.isExternalAi ?? false);
+      final CtlCallOrigin origin = nested ? outer!.origin : prepared.origin;
+      if (!origin.isExternalAi) {
+        return AiCallContext(origin: origin).run(body);
+      }
+      return () async {
+        final OpAiGate? gate = _aiGate;
+        final Map<String, AiRoute> inherited = nested
+            ? outer!.routes
+            : const <String, AiRoute>{};
+        final String? id = decl?.id ?? gate?.op;
+        // 没声明 AI 的调用也带上来源：处理器漏了声明却去发请求时，发送处拦得住。
+        final Map<String, AiRoute> routes = gate == null
+            ? inherited
+            : await gate.resolve(
+                prepared,
+                origin: origin,
+                host: _aiHost,
+                inherited: inherited,
+              );
+        final AiCallContext context = nested
+            ? AiCallContext.nested(
+                outer!,
+                op: id,
+                routes: routes,
+                host: _aiHost,
+              )
+            : AiCallContext(
+                origin: origin,
+                op: id,
+                routes: routes,
+                host: _aiHost,
+              );
+        final bool writes = decl?.risk != OpRisk.read;
+        final Object? result = await context.runGuarded(
+          body,
+          writes: writes,
+          sensitiveResult: decl?.sensitiveResult ?? false,
+        );
+        if (id != null &&
+            writes &&
+            !(result is CtlReply && result.status >= 400)) {
+          final Object? data = result is CtlReply ? result.body : result;
+          await aiPendingAnswered(
+            AiWriteBack(
+              op: id,
+              args: <String, Object?>{
+                ...prepared.query,
+                ...prepared.body,
+                ...prepared.params,
+              },
+              result: data is Map
+                  ? data.cast<String, Object?>()
+                  : const <String, Object?>{},
+            ),
+            onSettleError: _aiHost?.settleFailed,
+          );
+        }
+        // 组合操作的内层并在最外层的结果里给，一次调用只给一份。
+        return nested ? result : withAiPending(result, context.pending);
+      }();
+    }
 
     final FutureOr<OpAvailability>? forCall = _availabilityFor?.call(prepared);
     // 要查库才能判的门（按条目所在的库种类定模块）是异步的；其余的同步判完，处理器

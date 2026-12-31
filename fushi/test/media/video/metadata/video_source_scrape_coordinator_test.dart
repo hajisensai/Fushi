@@ -5,7 +5,12 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, AiRoute, CtlCallOrigin;
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, AiChatMessage;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/media_image_user_store.dart';
@@ -1308,7 +1313,7 @@ void main() {
     );
   });
 
-  group('下载前按实际 sidecar 目录预检（BUG-6876）', () {
+  group('下载前按实际 sidecar 目录预检（BUG-6951）', () {
     late _RecordingAssetDownloader downloader;
     late VideoSourceScrapeCoordinator coordinator;
 
@@ -2003,6 +2008,64 @@ void main() {
                 case final VideoScrapeAiIdentityNote note)
               note,
         ];
+
+    test('外部 AI 说「不用认」：运行记录改成 AI 没认出来，同一问不再发给提供商', () async {
+      final SourceLibraryRow source = await _createMovieSource(
+        db,
+        root,
+        provider: VideoMetadataProviderKind.anidb,
+      );
+      int paid = 0;
+      final VideoSourceScrapeCoordinator coordinator = await buildCoordinator(
+        _CatalogConfirmationAniDbProvider(),
+        decider: (AiVideoIdentityQuery query) async {
+          if (aiRequestHandedToAgent(
+            AiFeature.videoIdentify,
+            const <AiChatMessage>[AiChatMessage.user('{}')],
+          )) {
+            throw const AiChatFailure(kAiHandedToAgentCode);
+          }
+          paid++;
+          return null;
+        },
+      );
+      Future<SourceScrapeReport> scrape() => coordinator.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+      final AiCallContext context = AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{'videoIdentify': AiRoute.agent},
+      );
+      VideoScrapeAiOutcome? outcomeOf(SourceScrapeReport report) =>
+          <VideoScrapeAiOutcome?>[
+            for (final SourceScrapeIssue issue in <SourceScrapeIssue>[
+              ...report.warnings,
+              ...report.errors,
+            ])
+              if (parseVideoScrapePendingNote(issue.message)
+                  case final VideoScrapePendingNote note)
+                note.aiOutcome,
+          ].firstOrNull;
+      Future<SourceScrapeReport> stored() async => decodeSourceScrapeReport(
+        (await db.select(db.videoSourceScrapeRuns).get()).last.summaryJson,
+      )!;
+
+      expect(
+        outcomeOf(await context.run(scrape)),
+        isNot(VideoScrapeAiOutcome.declined),
+      );
+      expect(context.pending.total, greaterThan(0));
+      for (final Map<String, Object?> item
+          in (context.pending.page()['aiPending']! as List<Object?>)
+              .cast<Map<String, Object?>>()) {
+        await context.pending.done(item['n']! as int);
+      }
+      expect(outcomeOf(await stored()), VideoScrapeAiOutcome.declined);
+      expect(outcomeOf(await scrape()), VideoScrapeAiOutcome.declined);
+      expect(paid, 0);
+    });
 
     test('高置信判定：不弹人工确认，绑定该候选并在运行记录留 ai:matched 标记', () async {
       final SourceLibraryRow source = await _createMovieSource(

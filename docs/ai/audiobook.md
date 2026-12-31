@@ -73,36 +73,68 @@ fushi_cli voice-pack ls --json
 fushi_cli tts-studio cast book:KEY --json
 ```
 
-标说话人有两种做法，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。**你自己做**时：
+`pendingSections` 是还没标过的章，`characters` 是已知的角色（`fromSeries` 的是同系列别的卷里的人），`narrators` 是各章的第一人称叙述者。
 
-1. 逐章导出全部句子，按原文顺序排列。看返回的 `nextOffset`，不是空的就加 `--offset` 接着取：
+标说话人用下面的命令。它主要靠 AI，第一次会退出码 12：按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户，带上回答再执行。建议先只标要试做的那一章：
+
+```bash
+fushi_cli tts-studio annotate book:KEY --sections 3 --json
+```
+
+**用户选了外部 AI 自己做**（`--ai-route agent`）时，Fushi 不标，由你一章一章做：
+
+1. 导出整章的句子，按原文顺序排列。`nextOffset` 不是空的就加 `--offset` 接着取：
 
    ```bash
    fushi_cli tts-studio cast-lines book:KEY --section 3 --all --limit 500 --json
    ```
 
-2. 连着前后文读完整章，判断每句对白是谁说的。不要只看引号和「某某说」：留意轮流对话、称呼、口癖和上一章的场景。拿不准的写 `unknown`，不要猜。
-3. 只把要改的句子写成 JSON 文件，如 `[{"line": "3:120", "speaker": "角色名"}]`，然后整批写回。旁白写 `narrator`；角色表里还没有的人用 `--new-character` 列出：
+   每句有 `lineId`、`rev`（写回时原样带上）、`text`；`dialogue` 是 `true` 的在引号里，每一句都要给出答案。`[[SETTING_...]]` 是用户遮住的词，照抄，不要改。
 
-   ```bash
-   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --new-character "新角色"
+2. 连着前后文读完整章，判断每句对白是谁说的。不要只看引号和「某某说」：留意轮流对话、称呼、口癖和上一章的场景。拿不准的写 `unknown`，不要猜；引号里其实没人念的（书名、招牌）写 `narrator`。
+3. 写成 JSON 文件，角色和句子放在一起：
+
+   ```json
+   {
+     "characters": [
+       {"op": "add", "name": "角色名", "aliases": ["别名"], "gender": "female", "age": "teen", "desc": "一句话说明性格和说话方式"},
+       {"op": "update", "name": "主角", "pov": true, "self": ["我"], "section": 3},
+       {"op": "merge", "name": "多出来的名字", "into": "角色名"}
+     ],
+     "lines": [
+       {"line": "3:120", "rev": "读到的 rev", "speaker": "角色名", "kind": "shout", "emotion": "anger", "intensity": 70, "tone": "压低声音", "confidence": 0.9, "evidence": "explicit"}
+     ]
+   }
    ```
 
-   有一句认不出就整批不写。可以撤销。
-4. 整卷做完后，再查一遍同一个人有没有写成两个名字，以及 `cast` 里的 `review` 还剩多少。
+   - `characters` 只写有变化的人。`gender`、`age` 不知道就不写；只补空的，不会盖掉已有内容。「我」「僕」这类自称不是名字：这一章是第一人称时，给叙述者写 `pov`、`self`、`section`。
+   - `lines` 里 `line`、`rev`、`speaker` 必填。`speaker` 用角色表里的名字；旁白 `narrator`，不明 `unknown`。
+   - 其余可以不写：`kind` 是 `spoken`、`shout`、`mutter`、`thought`、`monologue`；`emotion` 见 [E](#e-精修说话人头像表情未对齐的句子)，`intensity` 是它的强度 0～100；`beat` 是句后多停几毫秒；`tone` 是一句语气说明，用书的语言；`confidence` 是把握 0～1；`evidence` 是依据：`explicit` 写明了是谁，`anaphoric` 用代词或称呼指到，`implicit` 靠推断。
 
-**走 API** 时用自动标注。`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
+4. 先检查，再写回。整章读完就用 `--finished-sections` 标成已标注，漏标的对白会记成不明，等人复核：
 
-标注会把这些章的正文发给 AI 提供商，可能计费。**先问用户**，同意后才加 `--consent-upload`；建议先标要试做的那一章：
+   ```bash
+   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --annotation --finished-sections 3 --dry-run --json
+   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --annotation --finished-sections 3 --json
+   ```
+
+   - 有一句的行 id、说话人、类型或情绪认不出，整批不写；改对再提交。
+   - `rejected` 是退回的句子，附现在的样子 `current`。`changed_since_read` 要重新看那句再提交，那一章也还没标成已标注；`edited_by_user` 是用户手改过的，保持原样。
+   - `rejectedCharacters` 是没收的角色和原因。
+   - 一定要加 `--annotation`：不加就会当成用户手改，以后不再参与复核和重新标注。
+
+5. 整卷做完后，再查一遍同一个人有没有写成两个名字，以及 `cast` 里的 `review` 还剩多少。
+
+**用户选了 API** 时，还要单独同意发送正文才加 `--consent-upload`。没有指派提供商（`aiAssigned` 是 `false`）时，请用户在「设置 › AI」里给「有声书选角」指派：
 
 ```bash
-fushi_cli tts-studio annotate book:KEY --sections 3 --consent-upload
+fushi_cli tts-studio annotate book:KEY --sections 3 --ai-route api --consent-upload
 fushi_cli tts-studio cast book:KEY --json
 ```
 
 标注在后台跑，反复查 `cast`，等 `annotate.status` 变成 `completed`。`failed` 时看 `annotate.error`；标完的章会保留，再执行一次 `annotate` 只做剩下的。标注期间不能制作，也不能改声音和说话人；要停下用 `tts-studio annotate-cancel`。
 
-自动标注会标错，标完要按上面的办法复核。先看拿不准的句子，单句可以直接改。`narrator` 是旁白，`unknown` 是说话人不明；角色表里没有的新角色要加 `--new-character`：
+两种做法都会标错，标完要复核。先看拿不准的句子，单句可以直接改；角色表里没有的新角色要加 `--new-character`：
 
 ```bash
 fushi_cli tts-studio cast-lines book:KEY --review --json
@@ -116,7 +148,7 @@ fushi_cli tts-studio cast-voice book:KEY "角色名" --voice VOICE_ID
 fushi_cli tts-studio cast-voice book:KEY narrator --voice VOICE_ID
 ```
 
-书属于某个系列时，默认同系列各卷都用这个声音；只改这一本加 `--scope book`。分好后，下面的制作会自动用上，`--voice` 只管没分配声音的部分。合并重复的角色目前只能请用户在 app 的「制作有声书」里做。
+书属于某个系列时，默认同系列各卷都用这个声音；只改这一本加 `--scope book`。分好后，下面的制作会自动用上，`--voice` 只管没分配声音的部分。重复的角色用 `cast-lines-set` 文件里的 `merge` 合并。
 
 **4. 先试做一章**
 
@@ -233,25 +265,40 @@ fushi_cli audiobook-package show "D:\export\novel.fushi-audiobook"
 fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 ```
 
-- 导出时，同名文件会被覆盖。
+- 上面的 `audiobook-package export` 遇到同名文件会直接覆盖。
 - 导入前先 `show`，看会对应到哪本书、替换什么。需要替换时，用户同意后加 `--replace`。
+
+只要音频、字幕或一小段视频时：
+
+```bash
+fushi_cli audiobook export-m4b book:KEY --out "D:\export\novel.m4b"
+fushi_cli audiobook export-srt book:KEY --out "D:\export\novel.srt"
+fushi_cli audiobook export-transcript "D:\audio\01.m4a" "D:\audio\02.m4a" --out "D:\export\novel.srt"
+fushi_cli audiobook cues book:KEY --query "雨"
+fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
+```
+
+- `export-m4b` 报「要重新编码」时，把列出的原因告诉用户，同意后加 `--reencode`（更慢、有损，不动原文件）。
+- `export-srt` 导已挂到书上的字幕。只转录过、还没挂到书上的用 `export-transcript`，给原来那几个音频文件（顺序一致），或 `--job` 加转录任务 id。
+- `clip` 的 `--from` / `--to` 是 `cues` 列出的序号，最长 5 分钟；不给 `--from` 就是正在放的那句。
+- 这几条遇到同名文件会报错，用户同意替换后加 `--overwrite`。书库里登记着的文件不能覆盖。
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
-用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。下面写的是你或子代理自己做的方法。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。**没对齐的句子目前还没有命令行入口**：你先整理好清单（章、原句、改成什么、理由）交给用户。
+下面这些 Fushi 不会请求 AI 提供商，都由你读内容、用命令写回。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。用户要你改定的句子不加 `--annotation`，这样以后自动标注不会再动它们。**没对齐的句子目前还没有命令行入口**：你先整理好清单（章、原句、改成什么、理由）交给用户。
 
-- **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。一章派一个子代理时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
+- **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。分给几个 AI 同时做时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
 - **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。做法见下面。
 - **表情**：微笑、大笑、难过、生气各一张，必须是同一个角色的图。没有合适的图就不加，会一直显示普通头像。
 - **逐句情绪**：决定播放时用哪张表情。`cast-lines` 里的 `emotion` 就是它；要改就在 `cast-lines-set` 的文件里给那句加上，`speaker` 照写：
 
   ```json
-  [{"line": "3:120", "speaker": "角色名", "emotion": "joy"}]
+  [{"line": "3:120", "rev": "读到的 rev", "speaker": "角色名", "emotion": "joy"}]
   ```
 
   - `joy` 显示微笑（念的就是笑声时显示大笑），`sadness` 难过，`anger` 生气。`neutral`、`surprise`、`fear`、`disgust`、`embarrassment`、`tenderness`、`tension` 没有对应的表情，显示普通头像。没标的句子只有「ありがとう」「あはは」这类固定短句会出表情。
-  - **情绪也会改变合成的语气**：下次制作时这句会按它来念。所以按台词真实的情绪标，不要只为了出表情而标；已经做好的音频不变，要重新制作那一章才会听出来。`tone` 是另外的语气说明，这里改不了，和新情绪矛盾时告诉用户。
-  - 不写 `emotion` 就不改，写 `none` 清掉。写回的句子都算用户改过，以后自动标注不会再动。表情不会每句都出，两次之间至少隔 10 秒。
+  - **情绪也会改变合成的语气**：下次制作时这句会按它来念。所以按台词真实的情绪标，不要只为了出表情而标；已经做好的音频不变，要重新制作那一章才会听出来。`tone` 是另外的语气说明，只有加 `--annotation` 才能改，和新情绪矛盾时告诉用户。
+  - 不写 `emotion` 就不改，写 `none` 清掉。这样写回的句子都算用户改过，以后自动标注不会再动。表情不会每句都出，两次之间至少隔 10 秒。
 - **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。报幕归旁白；第二类先用 `audiobook rematch` 重新匹配；剩下的按前后文判断说话人。
 
 **补头像和表情图**
@@ -308,5 +355,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | `voice-pack ls` / `add` / `edit` / `rm` | `tts.voice-pack.list` / `tts.voice-pack.add` / `tts.voice-pack.update` / `tts.voice-pack.delete` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
+| `audiobook export-m4b` / `export-srt` / `export-transcript` | `audiobook.export.m4b` / `audiobook.export.srt` / `audiobook.export.transcript` |
+| `audiobook cues` / `clip` | `audiobook.cues` / `audiobook.export.clip` |
 | `audiobook-package export` / `show` / `import` | `audiobook.package.export` / `audiobook.package.plan` / `audiobook.package.import` |
 | `models status` / `download` | `settings.model.get` / `settings.model.download` |

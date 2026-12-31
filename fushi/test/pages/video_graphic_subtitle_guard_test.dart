@@ -152,7 +152,9 @@ void main() {
       // 边抽边识别：识别出的字实时补进可点字幕。
       'recognizeGraphicSubtitleCuesLive(',
       'controller.setCues(live)',
-      'buildGraphicSubtitleSrt(',
+      'graphicSubtitleSrtBlocks(texts)',
+      // 落盘连同识别记录：外部 AI 按它逐条读写。
+      'ImageSubtitleTranscript.create(',
       // 产物与 ASR 同口径：当外挂文字字幕加载，播放中即可点字查词（本地入口传
       // `_importExternalSubtitle`，远端入口传 `_applyRemoteSubtitle`）。
       'await applyResult(target);',

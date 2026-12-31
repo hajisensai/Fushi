@@ -386,6 +386,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 单本远端书下载的撤销凭据 `<support>/remote_book_undo/<任务>.json`（只留最近几十
+  /// 份小 JSON，`RemoteBookDownloadReceipts`）。
+  remoteBookUndo(
+    id: 'remote_book_undo',
+    root: StorageRootId.support,
+    relativePath: 'remote_book_undo',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
   /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
   /// `localStorage` 才留得住；丢了只是换个端口。
@@ -1306,6 +1316,16 @@ enum AppStorageArea implements StorageArea {
     id: 'manga_upscale_cache',
     root: StorageRootId.appCache,
     relativePath: 'manga_upscale',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 交给外部 AI 标注漫画的页图 `<缓存根>/manga_annotation_pages/<sha1(书键)>`：缩过或把
+  /// 替换词重绘过的那些（`tts.manga.annotation.input`），原样能用的页直接给原文件。
+  mangaAnnotationPageCache(
+    id: 'manga_annotation_page_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'manga_annotation_pages',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

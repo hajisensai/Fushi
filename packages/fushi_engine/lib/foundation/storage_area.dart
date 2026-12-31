@@ -814,6 +814,16 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 内容指纹的本机密钥 `<support>/private-fingerprint.key`（`PrivateFingerprint`）。不进备份
+  /// 与同步；丢了重新生成，以前给出去的指纹作废。
+  privateFingerprintKey(
+    id: 'private_fingerprint_key',
+    root: StorageRootId.support,
+    relativePath: 'private-fingerprint.key',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 词典资源根 `<documents>/dictionaryResources`（每部词典一个子目录，有库行）。
   dictionaryResources(
     id: 'dictionary_resources',

@@ -2,7 +2,7 @@
 // 守卫：给 git 传输（fetch / pull / clone / push 以外的收数据命令）套超时，必须走
 // tool/git_transfer.dart 的 runTransfer，或在结束它之后调 disk/git_leftovers.dart 的
 // sweepEndedTransfer。直接 `timeout 90 git pull` 一类写法被杀时，git 把收到一半的包留在
-// .git/objects/pack/tmp_pack_*、自己不删，每次一份（BUG-6922：六份 11.4 GB）。
+// .git/objects/pack/tmp_pack_*、自己不删，每次一份（BUG-6948：六份 11.4 GB）。
 //
 // 判据按文本：shell / YAML / PowerShell 里同一条命令（续行并成一行）既有 timeout 又有 git
 // 传输；Dart / JS / Python 里以 fetch / pull / clone 为 git 参数的那条语句带限时的词。

@@ -130,7 +130,7 @@ void main() {
     expect(probe, contains('ERROR_ACCESS_DENIED'));
   });
 
-  group('BUG-6881：Windows 更新链端到端单实例互斥与 EnsureAppBack 门控', () {
+  group('BUG-6965：Windows 更新链端到端单实例互斥与 EnsureAppBack 门控', () {
     test('三处互斥量名在 fushi.iss / update_launcher.cpp / main.cpp / Dart 侧逐字一致', () {
       final String? setupFromIss = RegExp(
         r'^SetupMutex=([^\r\n]+)$',

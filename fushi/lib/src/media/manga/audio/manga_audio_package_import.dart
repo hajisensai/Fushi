@@ -573,6 +573,7 @@ Future<void> _importVolume(
         final String? scriptRel = volume.script;
         if (scriptRel != null) {
           final MangaAudioScriptStore store = mangaAudioScriptStoreFor(host);
+          await store.settle(bookKey);
           final File target = store.fileFor(bookKey);
           final File? previous = await target.exists() ? target : null;
           if (previous != null) {

@@ -31,6 +31,7 @@ import 'package:fushi_asr_core/asr_core.dart'
     show DownloadableModelFile, ModelDownloadEvent, ModelFileDownloader;
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart' show findUsableOrtRuntime;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
@@ -50,7 +51,9 @@ import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_server/src/commands/ai_route_commands.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/host_bindings.dart'
     show onnxRuntimeLibraryName;
@@ -69,7 +72,8 @@ ocr screen <image…> [--mode text|page|both] [--repeat n] [--model k]
                                                      截屏识字测速：整帧当文字图 / 走漫画整页管线，打印耗时与识别行
 manga panels <image…> [--ltr]                         分镜检测（默认日漫右→左阅读序）
 manga panel-model [status|pull]                       分镜模型
-（以上都支持 --json；--ai-refine 用配置文件 ai: 段的那一家提供商）''',
+（以上都支持 --json；--ai-refine 用配置文件 ai: 段的那一家提供商。没决定由谁做时不开跑、退出码 12：
+ 带 --ai-route api|agent，或先 fushi_server ai route-set api 一次性选定）''',
   '''
 ocr manga <bookKey> [--pages 1-20,25] [--model k] [--redo] [--ai-refine [--ai-mode low_confidence|all]]
                                                      run local OCR on an imported manga, write results back to the book's manga.json
@@ -78,7 +82,8 @@ ocr screen <image…> [--mode text|page|both] [--repeat n] [--model k]
                                                      screenshot OCR timing: whole frame as a text image / manga full-page pipeline; prints timings and recognized lines
 manga panels <image…> [--ltr]                         panel detection (default: manga right-to-left reading order)
 manga panel-model [status|pull]                       panel model
-(All of the above support --json; --ai-refine uses the provider from the ai: section of the config file)''',
+(All of the above support --json; --ai-refine uses the provider from the ai: section of the config file. Until it is
+ decided who does the AI part it does not start and exits with 12: pass --ai-route api|agent, or decide once with fushi_server ai route-set api)''',
 );
 
 /// 页号选择（1 起、闭区间、逗号分隔：`1-20,25`）→ 0 起的升序去重页下标。
@@ -205,7 +210,9 @@ class OcrCommands extends CliModule {
   @override
   void register(ArgParser parser) {
     final ArgParser ocr = parser.addCommand('ocr');
-    addJsonFlag(ocr.addCommand('manga'))
+    final ArgParser ocrManga = addJsonFlag(ocr.addCommand('manga'));
+    addAiRouteOptions(ocrManga);
+    ocrManga
       ..addOption(
         'pages',
         help: tr(
@@ -674,6 +681,12 @@ class OcrCommands extends CliModule {
       );
     }
     final String bookKey = leaf.rest.single;
+    final AiRouteAnswer? aiRoute;
+    try {
+      aiRoute = parseAiRouteOptions(leaf);
+    } on CtlUsageError catch (e) {
+      return io.usage(e.message, usageLine);
+    }
     return ctx.withRuntime((ServerRuntime rt) async {
       final EpubBookRow? row = await rt.db.getEpubBook(bookKey);
       if (row == null) {
@@ -728,16 +741,31 @@ class OcrCommands extends CliModule {
       }
       MangaAiOcrRefiner? refiner;
       AiProviderConfig? provider;
-      if (leaf['ai-refine'] as bool) {
+      final CommandAiAdmission admission = leaf['ai-refine'] as bool
+          ? await admitCommandAi(
+              rt,
+              io,
+              command: 'ocr manga --ai-refine',
+              feature: AiFeature.mangaOcr,
+              given: aiRoute,
+            )
+          : (context: null, refused: null);
+      final ExitCode? refused = admission.refused;
+      if (refused != null) return refused;
+      final bool handedOver = commandAiHandedOver(
+        admission,
+        AiFeature.mangaOcr,
+      );
+      if (leaf['ai-refine'] as bool && !handedOver) {
         provider = rt.config.ai?.provider();
         if (provider == null) {
           return io.fail(
             kExitUnavailable,
             tr(
               '--ai-refine 需要可用的 AI 提供商：在配置文件里填 ai: 段'
-                  '${rt.config.ai?.problem() == null ? '' : '（当前: ${rt.config.ai!.problem()}）'}，或经 WebUI 设置',
+                  '${rt.config.ai?.problem() == null ? '' : '（当前: ${rt.config.ai!.problem()}）'}，或经 WebUI 设置；也可以加 --ai-route agent 由外部 AI 自己重读',
               '--ai-refine needs a usable AI provider: fill in the ai: section of the config file'
-                  '${rt.config.ai?.problem() == null ? '' : ' (current: ${rt.config.ai!.problem()})'}, or set it up in the WebUI',
+                  '${rt.config.ai?.problem() == null ? '' : ' (current: ${rt.config.ai!.problem()})'}, or set it up in the WebUI; or add --ai-route agent to let the external AI re-read it',
             ),
           );
         }
@@ -784,15 +812,20 @@ class OcrCommands extends CliModule {
         final Set<String> processed = <String>{
           for (final MangaOcrPageFile page in targets) page.relativeUrl,
         };
+        final MangaAiOcrRefiner active = refiner;
         final ({MokuroPayload payload, Map<String, Object?> report}) refined =
-            await _refine(
-              refiner,
-              aiCache!,
-              dir,
-              payload,
-              processed,
-              leaf['ai-mode'] as String,
-              io,
+            await AiCallContext.runGuardedIn(
+              admission.context,
+              writes: false,
+              () => _refine(
+                active,
+                aiCache!,
+                dir,
+                payload,
+                processed,
+                leaf['ai-mode'] as String,
+                io,
+              ),
             );
         payload = refined.payload;
         aiReport = refined.report;
@@ -831,6 +864,12 @@ class OcrCommands extends CliModule {
           'mode': selection == null ? 'volume' : 'pages',
           'mangaJson': mangaJsonPath,
           if (aiReport != null) 'ai': aiReport,
+          if (handedOver)
+            ...aiPendingWhole(
+              (admission.context!
+                    ..handOver(_refinePending(bookKey, mangaJsonPath, targets)))
+                  .pending,
+            ),
         });
       } else {
         io.out.writeln(
@@ -842,10 +881,40 @@ class OcrCommands extends CliModule {
         if (aiReport != null) {
           io.out.writeln(tr('大模型重读: $aiReport', 'LLM re-read: $aiReport'));
         }
+        if (handedOver) {
+          io.out.writeln(
+            tr(
+              '没有发大模型重读：由外部 AI 对照页图核对上面的 manga.json',
+              'No LLM re-read was sent: the external AI checks the manga.json above against the page images',
+            ),
+          );
+        }
       }
       return kExitOk;
     });
   }
+
+  /// 重读交给外部 AI 时的待判断项。服务端没有逐块读写识别文字的操作，`writeBack` 如实为空。
+  static AiPendingItem _refinePending(
+    String bookKey,
+    String mangaJson,
+    List<MangaOcrPageFile> pages,
+  ) => AiPendingItem(
+    feature: AiFeature.mangaOcr.storageKey,
+    question:
+        'Re-read the text blocks against the page images and correct what the '
+        'local OCR got wrong, low-confidence blocks first. The server has no '
+        'operation to write the text back; edit the JSON file directly if you '
+        'can reach it.',
+    input: <String, Object?>{
+      'subject': <String, Object?>{'bookKey': bookKey},
+      'file': mangaJson,
+      'pages': <String>[
+        for (final MangaOcrPageFile page in pages) page.relativeUrl,
+      ],
+    },
+    writeBack: const <Map<String, Object?>>[],
+  );
 
   /// 把识别结果并进书现在的 manga.json（锁外另一进程可能刚把这卷就地更新），返回该写
   /// 的整卷页表与实际并进的页数。识别期间图换过的页（[sources]）不收；一页都没并进

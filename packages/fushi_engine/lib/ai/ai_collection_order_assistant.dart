@@ -235,10 +235,7 @@ List<int> ruleOrderCollectionMembers(
 
 /// 解析「合集排序」当前可用的提供商；null = 未指派 / 已删 / 没配全（不发请求）。
 AiProviderConfig? resolveCollectionOrderAiProvider(AiSettingsSource settings) =>
-    settings.aiFeatureAssignments.resolve(
-      AiFeature.collectionOrder,
-      settings.aiProviders,
-    );
+    settings.resolveAiFeatureProvider(AiFeature.collectionOrder);
 
 String buildAiCollectionOrderSystemPrompt(AiCollectionOrderKind kind) {
   final String task = switch (kind) {

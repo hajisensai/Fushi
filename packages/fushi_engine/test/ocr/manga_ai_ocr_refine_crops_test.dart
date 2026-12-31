@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -69,6 +70,7 @@ void main() {
       DateTime now = DateTime.utc(2026, 10, 13);
       DateTime clock() => now;
       return AiChatClient(
+        feature: AiFeature.mangaOcr,
         clock: clock,
         rateLimiter: AiRateLimiter(
           now: clock,
@@ -592,6 +594,7 @@ void main() {
 
 /// 立即回固定回复，记调用次数与是否被关。
 class _CountingChatClient extends AiChatClient {
+  _CountingChatClient() : super(feature: AiFeature.mangaOcr);
   int calls = 0;
   bool closed = false;
 
@@ -615,7 +618,7 @@ class _CountingChatClient extends AiChatClient {
 
 /// 请求挂起直到 [close]（模拟真实客户端关闭时中止在途请求）。
 class _GatedChatClient extends AiChatClient {
-  _GatedChatClient(this.reply);
+  _GatedChatClient(this.reply) : super(feature: AiFeature.mangaOcr);
 
   final String reply;
   final Completer<void> started = Completer<void>();

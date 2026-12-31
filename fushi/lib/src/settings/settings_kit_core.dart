@@ -1680,10 +1680,14 @@ class SettingsModifiedRow extends StatelessWidget {
     required this.onReset,
     required this.child,
     super.key,
+    this.resetTooltip,
   });
 
   final bool modified;
   final VoidCallback onReset;
+
+  /// 行尾按钮的说明；null = 「恢复默认」。
+  final String? resetTooltip;
   final Widget child;
 
   @override
@@ -1741,7 +1745,8 @@ class SettingsModifiedRow extends StatelessWidget {
                                 'settings-reset-default',
                               ),
                               icon: const FushiIcon(FushiIcons.undo),
-                              tooltip: t.settings_reset_to_default,
+                              tooltip:
+                                  resetTooltip ?? t.settings_reset_to_default,
                               onPressed: onReset,
                             ),
                           )

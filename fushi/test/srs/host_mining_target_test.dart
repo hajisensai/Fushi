@@ -460,7 +460,7 @@ void main() {
     }
   });
 
-  group('例句 TTS 兜底：扩展 /api/mine 生效、/api/mine/forward 不重复合成（BUG-6879）', () {
+  group('例句 TTS 兜底：扩展 /api/mine 生效、/api/mine/forward 不重复合成（BUG-6958）', () {
     test(
       'mineEntry / mineEntryTo 触发例句 TTS 且不叠主窗口打开作品语言；mineForwarded / mineForwardedTo 跳过',
       () async {

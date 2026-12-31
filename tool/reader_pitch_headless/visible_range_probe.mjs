@@ -78,7 +78,7 @@ const GEOMETRIES = [
  body{padding:${PT}px ${PR}px ${PB}px ${PL}px;font-size:22px;line-height:1.8;writing-mode:horizontal-tb;}
  p{margin:0 0 1em 0;}`,
   },
-  // BUG-6879：手机正文首边留白超过视口的 10%。逐屏翻到章末，连一字的缺口也不允许。
+  // BUG-6959：手机正文首边留白超过视口的 10%。逐屏翻到章末，连一字的缺口也不允许。
   ...['horizontal-tb', 'vertical-rl'].map(wm => ({
     name: 'continuous phone ' + wm, engine: 'fushi_engine_continuous.html',
     width: 393, height: 873, continuous: true, step: 'paginate', fullCoverage: true,

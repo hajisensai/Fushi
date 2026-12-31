@@ -1,6 +1,6 @@
 // tests-for-changes: **
 // 守卫：归档类 vendored 文件（tool/vendored_binaries.py LINKED_SUFFIXES）在各检出里是机器缓存的硬链接，
-// 原地写一个就改掉缓存和所有检出（BUG-6922 复核：pack_gradle_dep_cache.py 直接 open("wb")）。
+// 原地写一个就改掉缓存和所有检出（BUG-6948 复核：pack_gradle_dep_cache.py 直接 open("wb")）。
 // 所以每个提到这些文件或其目录的脚本都登记在这里：读它，还是换掉它；换掉的必须走
 // vendored_binaries.replacing（写同目录临时文件再 os.replace）。新脚本提到了、没登记就红。
 //

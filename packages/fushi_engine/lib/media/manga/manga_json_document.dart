@@ -10,6 +10,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -47,6 +48,17 @@ final class MangaJsonPage {
 /// 是不是我们手里那份」。字符串在 isolate 之间传引用不拷贝，也直接当待写内容用。
 String mangaPageSignature(MokuroImage page) =>
     jsonEncode(mangaPageToJson(page));
+
+/// [mangaPageSignature] 的反向：从一页的签名读回那一页。
+MokuroImage mangaPageOfSignature(String signature) =>
+    MangaJsonDocument.scan(utf8.encode('{"pages":[$signature]}')).page(0);
+
+/// 一页内容的短指纹（[mangaPageSignature] 的摘要）：操作把它交给调用方，提交时带回来核对
+/// 「我看的还是这一版」。
+String mangaPageRevision(MokuroImage page) => sha1
+    .convert(utf8.encode(mangaPageSignature(page)))
+    .toString()
+    .substring(0, 16);
 
 /// 一份 `manga.json`（UTF-8 字节）与它的页索引。
 final class MangaJsonDocument {

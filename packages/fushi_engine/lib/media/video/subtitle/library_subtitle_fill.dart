@@ -6,7 +6,8 @@
 /// 1. 已有目标语言字幕（登记的文件 / 同目录 sidecar / 原盘托管文件）或用户显式
 ///    关了字幕 → 不动；
 /// 2. 内封文本轨是目标语言 → 选中这条轨（登记 `embedded:<n>`）；
-/// 3. 在线下载（[VideoSubtitleBackfillService]，身份取刮削结论）；原盘成员下到之后
+/// 3. 在线下载（[VideoSubtitleBackfillService]，身份取刮削结论；指派了「视频搜索」的 AI 时
+///    由它给候选排序）；原盘成员下到之后
 ///    **版本适配**：本地 ASR 转录一遍当参照，把 TV 版字幕逐句重定时到 BD 的时间轴
 ///    （BD 与 TV 版台词大体相同，差在剪辑），命中率不够就判「不是这个版本」改用
 ///    下一档；
@@ -506,7 +507,8 @@ class LibrarySubtitleFill {
   final FushiDatabase database;
   final LibrarySubtitleFillHost host;
 
-  /// 在线下载；null = 没有任何字幕来源（只做内封 / OCR / 生成）。
+  /// 在线下载；null = 没有任何字幕来源（只做内封 / OCR / 生成）。与单集补字幕共用同一套服务，
+  /// 指派了「视频搜索」的 AI 时候选由它先排一遍序。
   final VideoSubtitleBackfillService? backfill;
 
   final String? Function(String seriesKey)? seriesLanguage;

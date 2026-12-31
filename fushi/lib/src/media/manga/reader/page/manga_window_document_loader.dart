@@ -102,7 +102,7 @@ class MangaWindowDocumentLoader {
   /// 连续模式下 JS 报告的视口页；分页模式为 null。它是 OCR 窗口的一半
   /// （[loadedPageIndices]），所以只在同时把窗口推进文档的地方改：窗口就绪收尾
   /// （[_applyReady]）与滚动报告（[followViewport]）。只改这里不推文档，识别结果会以为
-  /// 那些页已经挂着节点，读者却点不到字（BUG-6880）。
+  /// 那些页已经挂着节点，读者却点不到字（BUG-6961）。
   List<int>? _viewportOcrPages;
 
   /// 有文档装载在飞（翻页、卷页预览等这期间不动 DOM）。
@@ -519,7 +519,7 @@ class MangaWindowDocumentLoader {
   /// 条漫滚动报告：视口顶落在 [spreadIndex]、屏上露着 [viewportPages]，OCR 窗口跟过去。
   ///
   /// 顶页没换也要跟：顶上是一张长页时，下面的短切片会在顶页不变的情况下一张张滚进
-  /// 视口，只按顶页换窗的话它们一直没有文字层（BUG-6880）。窗口没变就什么都不发，滚动
+  /// 视口，只按顶页换窗的话它们一直没有文字层（BUG-6961）。窗口没变就什么都不发，滚动
   /// 报告每 120ms 一条，不能条条都重发整窗的 HTML。
   Future<void> followViewport(int spreadIndex, List<int>? viewportPages) =>
       _moveOcrWindow(

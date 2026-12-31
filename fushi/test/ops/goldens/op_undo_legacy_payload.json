@@ -1,4 +1,10 @@
 {
+  "ai.pending.done": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "audiobook.package.import": {
     "empty": "failed",
     "snapshot": "failed",
@@ -359,6 +365,12 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "library.ocr.blocks.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "library.organize.proposal.accept": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -473,6 +485,18 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "music.lyrics.apply": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.lyrics.theme.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "music.player.jump": {
     "empty": "backend",
     "snapshot": "backend",
@@ -503,6 +527,42 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "music.playlist.add-tracks": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.playlist.create": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.playlist.delete": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.playlist.order-tracks": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.playlist.remove-tracks": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.playlist.rename": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "music.playlist.sort": {
     "empty": "backend",
     "snapshot": "backend",
@@ -520,6 +580,12 @@
     "snapshot": "superseded",
     "scoped": "superseded",
     "byId": "superseded"
+  },
+  "music.visualizer.import": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
   },
   "online.episode-download.pause": {
     "empty": "backend",
@@ -611,6 +677,12 @@
     "scoped": "failed",
     "byId": "failed"
   },
+  "peer.book.download": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "peer.host.start": {
     "empty": "backend",
     "snapshot": "backend",
@@ -694,6 +766,18 @@
     "snapshot": "superseded",
     "scoped": "superseded",
     "byId": "superseded"
+  },
+  "settings.ai.route.clear": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.ai.route.set": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
   },
   "settings.item.add": {
     "empty": "superseded",
@@ -869,6 +953,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "srs.model.layout.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "srs.model.styling.update": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -910,6 +1000,12 @@
     "snapshot": "backend",
     "scoped": "backend",
     "byId": "backend"
+  },
+  "tts.manga.annotation.submit": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
   },
   "tts.manga.character.edit": {
     "empty": "backend",
@@ -1037,6 +1133,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "video.cover.frame": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
   "video.discovery.acquire": {
     "empty": "failed",
     "snapshot": "backend",
@@ -1056,6 +1158,12 @@
     "byId": "superseded"
   },
   "video.files.organize": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.iptv.import": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",
@@ -1116,6 +1224,12 @@
     "byId": "backend"
   },
   "video.subtitle.glossary.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.subtitle.transcript.set": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
+import 'package:fushi/src/mining/galgame_text_process.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
@@ -328,6 +329,11 @@ class _GameHost implements GameCtlHost {
       ),
   ];
   String? selectedThread = 't1';
+  GalTextProcessPipeline pipeline = const GalTextProcessPipeline();
+
+  @override
+  Future<void> setTextProcessPipeline(GalTextProcessPipeline next) async =>
+      pipeline = next;
   List<TexthookerLineEntry> lines = <TexthookerLineEntry>[
     TexthookerLineEntry(
       id: 'l1',
@@ -391,6 +397,7 @@ class _GameHost implements GameCtlHost {
     sessionLines: lines,
     attachedExecutable: r'C:\games\a\a.exe',
     attachedMode: attachedMode,
+    textProcessPipeline: pipeline,
   );
 
   @override
@@ -852,6 +859,37 @@ void main() {
       host.selectedThread = 't2';
       expect(await undo('game.thread.select', again), OpUndoStatus.superseded);
       expect(host.selectedThread, 't2');
+    });
+
+    test('game.textproc.set：步骤是对象数组，经目录原样到路由；撤销放回，之后改过 → superseded', () async {
+      const String id = 'game.textproc.set';
+      expect(
+        (catalog[id]!.spec.modelSchema()['properties']!
+            as Map<String, Object?>)['pipeline'],
+        allOf(
+          containsPair('type', 'array'),
+          containsPair('items', <String, Object?>{'type': 'object'}),
+        ),
+      );
+      Future<OpUndoRecord> set() => run(id, <String, Object?>{
+        'pipeline': <Object?>[
+          <String, Object?>{'id': 'a', 'kind': 'filterDigits'},
+        ],
+      });
+      final OpUndoRecord first = await set();
+      expect(host.pipeline.steps.single.kind, GalTextProcessKind.filterDigits);
+      expect(await undo(id, first), OpUndoStatus.done);
+      expect(host.pipeline.steps, isEmpty);
+
+      final OpUndoRecord second = await set();
+      final GalTextProcessPipeline mine = GalTextProcessPipeline.fromJson(
+        <Object?>[
+          <String, Object?>{'id': 'b', 'kind': 'filterLatinLetters'},
+        ],
+      );
+      host.pipeline = mine;
+      expect(await undo(id, second), OpUndoStatus.superseded);
+      expect(host.pipeline, mine);
     });
 
     test('game.window.bind：撤销绑回原窗口', () async {

@@ -229,7 +229,7 @@ void main() {
       'renderers (no Flutter raster, no vertical gate), feeds the JPEG '
       'pipeline', () {
     final String code = File(
-      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
     ).readAsStringSync();
     expect(code.contains('renderAudiobookClipFramesViaWebView'), isTrue);
     expect(code.contains('renderAudiobookClipStillViaWebView'), isTrue);
@@ -248,17 +248,16 @@ void main() {
   // 回 .mov（那是 mjpeg 时代的产物）。
   test('BUG-809/TODO-2357: output container is .mp4, never .mov', () {
     final String code = File(
-      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
     ).readAsStringSync();
-    expect(code.contains("videoExt = 'mp4'"), isTrue);
+    expect(code.contains(r"File('$basePath.mp4')"), isTrue);
     expect(
       code.contains("'mov'"),
       isFalse,
       reason: 'output must be .mp4, never MJPEG/.mov again',
     );
-    expect(code.contains(r"File('$base.$videoExt')"), isTrue);
     expect(
-      code.contains(r"File('$base.mov')"),
+      code.contains(r"File('$basePath.mov')"),
       isFalse,
       reason: 'output container must follow the codec, not hardcode .mov',
     );
@@ -279,15 +278,20 @@ void main() {
       src,
       'Future<void> _runAudiobookClipPipeline({',
     );
+    // 合成在公共管线里，那里连 isDesktop 都不该知道。
+    final String pipeline = File(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    ).readAsStringSync();
+    expect(RegExp(r'\bisDesktop\b|\bPlatform\.is').hasMatch(pipeline), isFalse);
 
     // 编码器开关及其透传必须彻底消失。
     expect(
-      RegExp(r'\buseH264\b').hasMatch(body),
+      RegExp(r'\buseH264\b').hasMatch('$body$pipeline'),
       isFalse,
       reason: 'TODO-2357：编码器平台开关已消除，重新出现即说明分支被加回来了',
     );
     expect(
-      RegExp(r'\bh264\s*:').hasMatch(body),
+      RegExp(r'\bh264\s*:').hasMatch('$body$pipeline'),
       isFalse,
       reason: '合成参数表不再接受 h264 开关，透传实参必须一并删除',
     );

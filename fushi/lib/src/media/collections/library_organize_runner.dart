@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
@@ -271,7 +272,10 @@ _autoRunners =
 /// AI 库管家自动路径开着（`library_curate_auto`，默认关，用户自己打开后）时改由它
 /// 接管：去抖后跑一趟库管家（第一阶段就是这个整理，四个域一起），旧的自动整理不再
 /// 单独跑，两套自动任务不会对同一批新条目重复花钱。
-void scheduleAutomaticLibraryOrganize(CollectionShelfDomain domain) {
+void scheduleAutomaticLibraryOrganize(CollectionShelfDomain domain) =>
+    AiCallContext.detached(() => _scheduleAutomaticOrganize(domain));
+
+void _scheduleAutomaticOrganize(CollectionShelfDomain domain) {
   if (libraryCurateAutoOwnsTriggers()) {
     scheduleAutomaticLibraryCurate();
     return;

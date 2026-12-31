@@ -19,7 +19,6 @@ import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi/src/sync/webdav_sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
