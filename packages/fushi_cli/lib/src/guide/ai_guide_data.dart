@@ -523,7 +523,7 @@ fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
-下面这些 Fushi 不会请求 AI 提供商，都由你读内容、用命令写回。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。用户要你改定的句子不加 `--annotation`，这样以后自动标注不会再动它们。**没对齐的句子目前还没有命令行入口**：你先整理好清单（章、原句、改成什么、理由）交给用户。
+下面这些 Fushi 不会请求 AI 提供商，都由你读内容、用命令写回。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。用户要你改定的句子不加 `--annotation`，这样以后自动标注不会再动它们。没对齐的句子用 `tts-studio cue-lines` 列出、`tts-studio cue-lines-set` 写回，见下面。
 
 - **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。分给几个 AI 同时做时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
 - **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。做法见下面。
@@ -537,7 +537,23 @@ fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
   - `joy` 显示微笑（念的就是笑声时显示大笑），`sadness` 难过，`anger` 生气。`neutral`、`surprise`、`fear`、`disgust`、`embarrassment`、`tenderness`、`tension` 没有对应的表情，显示普通头像。没标的句子只有「ありがとう」「あはは」这类固定短句会出表情。
   - **情绪也会改变合成的语气**：下次制作时这句会按它来念。所以按台词真实的情绪标，不要只为了出表情而标；已经做好的音频不变，要重新制作那一章才会听出来。`tone` 是另外的语气说明，只有加 `--annotation` 才能改，和新情绪矛盾时告诉用户。
   - 不写 `emotion` 就不改，写 `none` 清掉。这样写回的句子都算用户改过，以后自动标注不会再动。表情不会每句都出，两次之间至少隔 10 秒。
-- **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。报幕归旁白；第二类先用 `audiobook rematch` 重新匹配；剩下的按前后文判断说话人。
+- **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。第二类先用 `audiobook rematch` 重新匹配。剩下的列出来，按前后文判断说话人，报幕归旁白 `narrator`：
+
+  ```bash
+  fushi_cli tts-studio cue-lines book:KEY --limit 500 --json
+  fushi_cli tts-studio cue-lines book:KEY --section 3 --all --json
+  fushi_cli tts-studio cue-lines-set book:KEY "D:\cast\cues.json" --dry-run --json
+  fushi_cli tts-studio cue-lines-set book:KEY "D:\cast\cues.json" --json
+  ```
+
+  ```json
+  [{"cue": "0:12340:57", "rev": "读到的 rev", "speaker": "narrator"}]
+  ```
+
+  - `--all` 连对上正文的也列（`aligned` 是 `true`），看前后文用；写回时会跳过它们，它们的说话人用 `cast-lines-set` 改。
+  - `speaker` 用角色表里的名字；还没有的角色加 `--new-character`；写 `null` 清掉。`emotion` 的写法同上。
+  - `rejected` 是退回的：`changed_since_read` 重新读再提交，`aligned` 是重新匹配后已经对上正文了。
+  - 只影响播放时显示的名字、气泡和头像，不影响合成。用户换了一份字幕之后，文字或时间不一样的要重新写。
 
 **补头像和表情图**
 
@@ -586,6 +602,7 @@ fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
 | `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
 | `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
 | `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
+| `tts-studio cue-lines` / `cue-lines-set` | `tts.studio.cast.cues` / `tts.studio.cast.cues.set` |
 | `tts-studio cast-images` | `tts.studio.cast.illustrations` |
 | `tts-studio cast-avatar` / `cast-avatar-rm` | `tts.studio.cast.avatar.set` / `tts.studio.cast.avatar.remove` |
 | `tts-studio cast-mood` / `cast-mood-rm` | `tts.studio.cast.avatar.mood.set` / `tts.studio.cast.avatar.mood.remove` |
