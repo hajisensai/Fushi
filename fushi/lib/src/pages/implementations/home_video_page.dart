@@ -3,7 +3,6 @@ import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:fushi/src/media/music/music_adopt_prompt.dart';
-import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
@@ -3562,7 +3561,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       runScanAskingMusicAdopt(
         context,
         appModel.database,
-        MusicPreferences(ref.read(preferencesRepositoryProvider)),
         () => _scanDroppedFolders(directories),
       );
 

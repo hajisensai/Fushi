@@ -32,7 +32,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/music/music_adopt_prompt.dart';
-import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/alist/alist_api_client.dart';
@@ -1779,7 +1778,6 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }) => runScanAskingMusicAdopt(
     context,
     _db,
-    MusicPreferences(ref.read(preferencesRepositoryProvider)),
     () => _importOneShotFolder(
       path: path,
       bookmark: bookmark,
@@ -2178,7 +2176,6 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }) => runScanAskingMusicAdopt(
     context,
     _db,
-    MusicPreferences(ref.read(preferencesRepositoryProvider)),
     () => _scanSource(row, restoreDissolvedGroups: restoreDissolvedGroups),
   );
 

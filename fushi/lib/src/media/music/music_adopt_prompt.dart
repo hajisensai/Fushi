@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -15,6 +16,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_adopt_offers.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
 import 'package:fushi/src/media/music/music_preferences.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/updates/update_notifier.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAlertDialog, FushiSnackBar;
@@ -36,13 +41,16 @@ typedef MusicAdoptAnswer = ({bool join, bool remember});
 Future<T> runScanAskingMusicAdopt<T>(
   BuildContext context,
   FushiDatabase db,
-  MusicPreferences prefs,
   Future<T> Function() scan,
 ) => MusicAdoptOffers.of(db).scanAsking(
   scan,
   ask: () {
     if (!context.mounted) return false;
-    unawaited(askMusicAdoptOffers(context, db, prefs));
+    final PreferencesRepository prefs = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(preferencesRepositoryProvider);
+    unawaited(askMusicAdoptOffers(context, db, MusicPreferences(prefs)));
     return true;
   },
 );
