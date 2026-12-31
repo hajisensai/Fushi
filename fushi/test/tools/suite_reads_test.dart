@@ -290,6 +290,53 @@ $body
 
   // The compiler of a `dart test` reads the imports, which the key has. It is
   // told by what it is: a word among its arguments anybody's has.
+  // ci/patches/flutter-sdk 0006 (BUG-7019): the test files of a run share one
+  // kernel, and the process is told which of them it runs.
+  test('which suite a flutter_tester of a shared kernel runs', () async {
+    final String tester = '${tmp.path}/flutter_tester';
+    File(
+      program('  close(open("assets/one.txt", O_RDONLY));'),
+    ).renameSync(tester);
+    final Directory shared = Directory('${tmp.path}/shared')..createSync();
+    final Directory alone = Directory('${tmp.path}/alone')..createSync();
+    String of(String name) =>
+        "import 'file://${c.path}/fushi/test/${name}_test.dart' as test;\n";
+    File('${shared.path}/listener.dart').writeAsStringSync(
+      "import 'listener_0.dart' as test_0;\n"
+      "import 'listener_1.dart' as test_1;\n",
+    );
+    File('${shared.path}/listener_0.dart').writeAsStringSync(of('a'));
+    File('${shared.path}/listener_1.dart').writeAsStringSync(of('b'));
+    File('${alone.path}/listener.dart').writeAsStringSync(of('c'));
+
+    Future<Iterable<String>> suites(Directory kernel, String? entry) async {
+      final SuiteReadsRecorder r = (await SuiteReadsRecorder.begin(
+        c.path,
+        dart: false,
+      ))!;
+      final ProcessResult ran = await Process.run(
+        tester,
+        <String>['--non-interactive', '${kernel.path}/listener.dart.dill'],
+        workingDirectory: '${c.path}/fushi',
+        environment: <String, String>{
+          ...r.environment,
+          // This test's own process may be recorded: not a child of it.
+          'FUSHI_READS_LOG': '',
+          'FUSHI_FLUTTER_TEST_ENTRY': ?entry,
+        },
+      );
+      expect(ran.exitCode, 0, reason: '${ran.stderr}');
+      return splitSuiteReads(
+        await r.finish(),
+      ).reads.expand((SuiteReads s) => s.suites);
+    }
+
+    expect((await suites(shared, '0')).single, endsWith('test/a_test.dart'));
+    expect((await suites(shared, '1')).single, endsWith('test/b_test.dart'));
+    // A kernel of one test, started by a suite that has the variable itself.
+    expect((await suites(alone, '1')).single, endsWith('test/c_test.dart'));
+  });
+
   test('only the SDK\'s own frontend_server is left out', () async {
     final String sdk = File(
       sdkDartExecutable(),
