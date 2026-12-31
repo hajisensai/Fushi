@@ -23,6 +23,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_song_ly
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/engine_storage_sandbox.dart';
 import '../../../helpers/fake_ai_text_completer.dart';
 import '../../../helpers/fake_video_subtitle.dart';
 
@@ -54,6 +55,7 @@ class _PrefsBackedSettings implements AppVideoSubtitleSettings {
 }
 
 void main() {
+  useEngineStorageSandbox();
   late FushiDatabase db;
   late PreferencesRepository prefs;
   late Directory tmp;
