@@ -141,6 +141,7 @@ AdvancedMiningSentenceSection capturedContextSentenceSection({
   required MiningSentenceDraft draft,
   required CapturedSentenceContext context,
 }) => AdvancedMiningSentenceSection(
+  draft: draft,
   fetchPreview: () async => buildSentenceContextPreview(
     draft: draft,
     current: context.current,

@@ -1392,6 +1392,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           currentOffset: _lookupCharIndex,
         ),
         setContext: _setMiningContext,
+        draft: _miningDraft,
         editSentence: (SentenceContextSlot slot, int index, String text) async {
           _miningDraft.editSentence(slot: slot, index: index, text: text);
         },

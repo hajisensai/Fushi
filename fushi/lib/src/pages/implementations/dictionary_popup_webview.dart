@@ -1480,10 +1480,12 @@ class DictionaryPopupWebViewState
   }) async {
     final AdvancedMiningSubmission? handoff = request?.handoff;
     request?.trip.markDispatched();
+    bool landed = false;
     try {
       final Future<MinePopupResult> pending = hostCall();
       afterHostEntered?.call();
       final MinePopupResult result = await pending;
+      landed = result.ankiConnect || result.queued;
       final bool stale = handoff != null && !handoff.isCurrent();
       final Map<String, Object?> reply = MineFailureNotice.settle(
         result.toJson(),
@@ -1503,6 +1505,7 @@ class DictionaryPopupWebViewState
     } finally {
       // 中止、异常、用户取消覆写都必须归还保留的资源。
       handoff?.captured();
+      handoff?.settled(landed: landed);
       request?.trip.hostFinished(detached: handoff?.detached ?? false);
     }
   }

@@ -62,6 +62,7 @@ Future<void> showAdvancedMiningDialog({
   required BuildContext context,
   required AdvancedMiningCapabilities capabilities,
 }) async {
+  capabilities.handoff?.holdDraft(capabilities.sections.sentence?.draft);
   try {
     if (MediaQuery.sizeOf(context).width < kFushiSheetWideBreakpoint) {
       await adaptiveModalSheet<void>(
@@ -198,6 +199,7 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
     }
     // 仅报告没能启动的请求。真正的写卡结果由宿主和 MineFailureNotice 报告。
     if (!started) {
+      handoff?.settled(landed: false);
       FushiToast.show(
         msg: t.popup_ctx_confirm_failed,
         severity: ToastSeverity.warning,

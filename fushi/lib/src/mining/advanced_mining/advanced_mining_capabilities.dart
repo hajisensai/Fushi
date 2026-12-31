@@ -187,7 +187,12 @@ class AdvancedMiningSentenceSection {
     required this.setContext,
     this.editSentence,
     this.removeSentence,
+    this.draft,
   });
+
+  /// 上面这些回调改的那份草稿。窗口里的调整只归这一次提交：提交后窗口先走时，
+  /// [AdvancedMiningSubmission] 把草稿换回开窗前的样子。null = 草稿在别的设备上。
+  final MiningSentenceDraft? draft;
 
   /// `{prev:[str], current:str, currentOffset:int?, next:[str], prevRemoved:[bool],
   /// nextRemoved:[bool], prevOriginal:[str], nextOriginal:[str], total:int}`
@@ -570,6 +575,35 @@ class AdvancedMiningSubmission {
   bool _detached = false;
   bool get detached => _detached;
 
+  bool _settled = false;
+  MiningSentenceDraft? _draft;
+  MiningDraftSnapshot? _draftBefore;
+  MiningDraftSnapshot? _draftSubmitted;
+  int? _isolatedRevision;
+
+  /// 开窗时记下 [draft] 的原样（见 [releaseAfterDismissal]）。
+  void holdDraft(MiningSentenceDraft? draft) {
+    _draft = draft;
+    _draftBefore = draft?.snapshot();
+  }
+
+  /// 这一笔有了结局（[landed] = 卡已写进去或已交给后台队列）。没成时把窗口里的句子
+  /// 调整还给草稿，重开就能接着制——除非这期间查了别的词、又开了窗或动过草稿。
+  void settled({required bool landed}) {
+    if (_settled) return;
+    _settled = true;
+    final MiningSentenceDraft? draft = _draft;
+    final MiningDraftSnapshot? submitted = _draftSubmitted;
+    if (landed ||
+        draft == null ||
+        submitted == null ||
+        draft.revision != _isolatedRevision ||
+        !isCurrent()) {
+      return;
+    }
+    draft.restore(submitted);
+  }
+
   void begin(MiningRequestOverrides overrides) {
     _submitted = true;
   }
@@ -593,6 +627,13 @@ class AdvancedMiningSubmission {
     }
     _detached = true;
     await _captured.future;
+    // 宿主已经读完这一笔要的句子。卡还在写时草稿不能继续留着它的前后文与手改：
+    // 同一个弹窗里的下一张会把它们一起带走。
+    final MiningSentenceDraft? draft = _draft;
+    if (_settled || draft == null || !isCurrent()) return;
+    _draftSubmitted = draft.snapshot();
+    draft.restore(_draftBefore!);
+    _isolatedRevision = draft.revision;
   }
 }
 

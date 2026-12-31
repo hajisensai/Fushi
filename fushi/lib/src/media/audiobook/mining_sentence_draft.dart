@@ -74,6 +74,22 @@ class MiningDraftSentence {
   );
 }
 
+/// [MiningSentenceDraft.snapshot] 的结果，不随草稿后续改动变化。
+class MiningDraftSnapshot {
+  MiningDraftSnapshot._(MiningSentenceDraft draft)
+    : _prev = draft._prev,
+      _next = draft._next,
+      _contextEdits = Map<String, String>.of(draft._contextEdits),
+      _removedContext = Set<String>.of(draft._removedContext),
+      _currentEdit = draft._currentEdit;
+
+  final List<MiningDraftSentence> _prev;
+  final List<MiningDraftSentence> _next;
+  final Map<String, String> _contextEdits;
+  final Set<String> _removedContext;
+  final String? _currentEdit;
+}
+
 /// 会话级「查词窗口多句合一制卡」草稿缓冲（TODO-393 句子上下文再设计）。
 ///
 /// 数据模型语义（TODO-393 取代 TODO-382 的「单按钮逐句追加」；TODO-405 弹窗 UI 改➕➖
@@ -115,6 +131,28 @@ class MiningSentenceDraft {
   /// 会连带污染收藏句、落库快照与音频高亮）。
   String? _currentEdit;
 
+  int _revision = 0;
+
+  /// 每改一次草稿加一：据此判断「从那以后有没有人动过」。
+  int get revision => _revision;
+
+  /// 此刻的完整内容（上下文、手改、移除）。
+  MiningDraftSnapshot snapshot() => MiningDraftSnapshot._(this);
+
+  /// 整体换回 [snapshot] 那时的内容。
+  void restore(MiningDraftSnapshot snapshot) {
+    _revision++;
+    _prev = snapshot._prev;
+    _next = snapshot._next;
+    _contextEdits
+      ..clear()
+      ..addAll(snapshot._contextEdits);
+    _removedContext
+      ..clear()
+      ..addAll(snapshot._removedContext);
+    _currentEdit = snapshot._currentEdit;
+  }
+
   /// 当前句的手改文本；null = 没改过。
   String? get currentSentenceEdit => _currentEdit;
 
@@ -149,6 +187,7 @@ class MiningSentenceDraft {
     List<MiningDraftSentence> prev = const <MiningDraftSentence>[],
     List<MiningDraftSentence> next = const <MiningDraftSentence>[],
   }) {
+    _revision++;
     _prev = <MiningDraftSentence>[
       for (final MiningDraftSentence e in prev)
         if (e.sentence.trim().isNotEmpty) _withStoredEdit(e),
@@ -181,6 +220,7 @@ class MiningSentenceDraft {
     required bool removed,
   }) {
     if (slot == SentenceContextSlot.current) return false;
+    _revision++;
     final bool prevDir = slot == SentenceContextSlot.prev;
     final List<MiningDraftSentence> list = prevDir ? _prev : _next;
     if (index < 0 || index >= list.length) return false;
@@ -223,6 +263,7 @@ class MiningSentenceDraft {
     required int index,
     required String text,
   }) {
+    _revision++;
     final String trimmed = text.trim();
     if (slot == SentenceContextSlot.current) {
       _currentEdit = trimmed.isEmpty ? null : trimmed;
@@ -255,6 +296,7 @@ class MiningSentenceDraft {
   /// 清空草稿（制卡成功、换词查询或关闭弹窗栈后调用）。手改文本一并丢弃——
   /// 换了词条/换了句子，上一句的改写没有任何意义。
   void clear() {
+    _revision++;
     _prev = const <MiningDraftSentence>[];
     _next = const <MiningDraftSentence>[];
     _contextEdits.clear();

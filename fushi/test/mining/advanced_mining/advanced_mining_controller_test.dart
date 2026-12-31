@@ -108,6 +108,75 @@ void main() {
     expect(released, isTrue);
   });
 
+  group('提交后先关窗：句子调整只归这一笔', () {
+    late MiningSentenceDraft draft;
+    late bool current;
+    late AdvancedMiningSubmission handoff;
+
+    void pick(String sentence) => draft.setContext(
+      prev: <MiningDraftSentence>[MiningDraftSentence(sentence: sentence)],
+    );
+
+    // 弹窗里原本选了「甲」，窗口里换成「乙」并改了当前句，提交后手动关窗。
+    Future<void> submitAndDismiss() async {
+      pick('甲');
+      handoff.holdDraft(draft);
+      pick('乙');
+      draft.editSentence(
+        slot: SentenceContextSlot.current,
+        index: 0,
+        text: '改过',
+      );
+      handoff.begin(const MiningRequestOverrides());
+      handoff.captured();
+      await handoff.releaseAfterDismissal();
+    }
+
+    setUp(() {
+      draft = MiningSentenceDraft();
+      current = true;
+      handoff = AdvancedMiningSubmission(() => current);
+    });
+
+    test('卡还在写时草稿已回到开窗前，下一张不带这一笔的前后文和手改', () async {
+      await submitAndDismiss();
+      expect(draft.composeText('句'), '甲\n句');
+      expect(draft.hasEdits, isFalse);
+      handoff.settled(landed: true);
+      expect(draft.composeText('句'), '甲\n句');
+    });
+
+    test('没制成：调整还回来，重开能接着制', () async {
+      await submitAndDismiss();
+      handoff.settled(landed: false);
+      expect(draft.composeText('句'), '乙\n改过');
+    });
+
+    test('没制成但草稿已被动过，或又开了窗：不盖掉新的', () async {
+      await submitAndDismiss();
+      pick('丙');
+      handoff.settled(landed: false);
+      expect(draft.composeText('句'), '丙\n句');
+
+      handoff = AdvancedMiningSubmission(() => current);
+      await submitAndDismiss();
+      current = false;
+      handoff.settled(landed: false);
+      expect(draft.composeText('句'), '甲\n句');
+    });
+
+    test('关窗前已有结局：不动草稿', () async {
+      pick('甲');
+      handoff.holdDraft(draft);
+      pick('乙');
+      handoff.begin(const MiningRequestOverrides());
+      handoff.captured();
+      handoff.settled(landed: false);
+      await handoff.releaseAfterDismissal();
+      expect(draft.composeText('句'), '乙\n句');
+    });
+  });
+
   test('什么都不动：覆盖项为空，与一键「+」等价', () async {
     final AdvancedMiningController c = await loaded(
       AdvancedMiningController(host.videoPage()),

@@ -4966,6 +4966,7 @@ $liveConfigJs
         setContext: onSetSentenceContextToDraft,
         editSentence: onEditSentenceContextText,
         removeSentence: onRemoveSentenceContext,
+        draft: _mining.draft,
       ),
       audio: hasAudiobook
           ? AdvancedMiningAudioSection(
