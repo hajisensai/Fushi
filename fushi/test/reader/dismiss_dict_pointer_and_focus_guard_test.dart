@@ -72,7 +72,8 @@ void main() {
     });
 
     test('关词典语义仍在（弹窗可见才逐层关闭顶层），只是搬进了通用执行体', () {
-      // 语义没丢：readerDismissDict 的分支体必须仍然「仅弹窗可见时 dismissTopPopup」。
+      // 语义没丢：readerDismissDict 的分支体必须仍然「仅弹窗可见时逐层关」；
+      // `_caretDismissTopPopup` 转发到 dismissTopPopup 由 universal_back_test 守着。
       final int c = corpus.indexOf('case ShortcutAction.readerDismissDict:');
       expect(
         c,
@@ -90,7 +91,7 @@ void main() {
         reason: '仅在弹窗可见时关，无弹窗不消费',
       );
       expect(
-        branch.contains('dismissTopPopup()'),
+        branch.contains('_caretDismissTopPopup()'),
         isTrue,
         reason: '与键盘 Esc/readerDismissDict 同语义逐层关闭顶层弹窗',
       );
