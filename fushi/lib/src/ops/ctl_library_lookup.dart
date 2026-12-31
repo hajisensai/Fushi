@@ -5,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart'
     show AudiobookTranscribeJob;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show localVideoFileCandidates;
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:path/path.dart' as p;
 

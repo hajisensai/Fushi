@@ -91,6 +91,8 @@ const Map<String, String> _exempt = <String, String>{
   'peer.book.download': 'id 是对端书库的条目，锁由对端判、列表已另过滤',
   'backup.received.export': 'to 是导出路径',
   'online.source.set-pref': 'key 是来源设置项',
+  'ai.pending.done': 'keys 是待办清单里的条目号，不是作品；清单内容同后台任务，待拍板',
+  'video.player.volume': 'volume 是播放音量',
   'people.same': 'other 是人物节点',
   'game.thread.select': 'key 是文本线程键',
   'disc.session.key': 'key 是遥控器按键',
