@@ -539,7 +539,14 @@ void main() {
       expect(launcher, contains('ERROR_CANCELLED'));
       expect(
         launcher,
-        contains('args.elevate_installer ? SingleInstanceMutexHeld()'),
+        // 等过别人的安装器（deferred）时它的 [Run] 可能正在拉起新版，那时才给观察窗口。
+        matches(
+          RegExp(
+            r'if \(args\.elevate_installer && !deferred\s*'
+            r'\? SingleInstanceMutexHeld\(\)\s*'
+            r': WaitForAppAlive\(kAppRelaunchWaitMs\)\)',
+          ),
+        ),
       );
     });
 

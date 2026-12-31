@@ -11,7 +11,7 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
-/// BUG-6880：宿主按「屏上露着哪几页」挂文字层，所以每一种让新页露出来的动作都要报告，
+/// BUG-6961：宿主按「屏上露着哪几页」挂文字层，所以每一种让新页露出来的动作都要报告，
 /// 不只滚动。条漫停在最顶上缩小 / 拉高窗口时 scrollY 一直是 0，没有 scroll 事件。
 ///
 /// 在**真 Chromium** 里加载 [mangaWindowDocument] 的整份条漫文档，钉住：

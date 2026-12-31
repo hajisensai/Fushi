@@ -332,6 +332,7 @@ Future<MangaPackageExportVolume> _planVolume(
   }
 
   final MangaAudioScriptStore scripts = mangaAudioScriptStoreFor(host);
+  await scripts.settle(bookKey);
   final File scriptFile = scripts.fileFor(bookKey);
   final bool hasScript = await scriptFile.exists();
   final MangaAudioScript script = await scripts.load(bookKey);

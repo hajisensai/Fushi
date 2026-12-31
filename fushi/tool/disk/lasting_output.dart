@@ -3,7 +3,7 @@
 // `heavy.dart ... > x.log 2>&1` with the log on a disk with nothing left: the
 // write fails, and dart:io reports that later, as an error of the sink nobody
 // waits for. It ended the process, before the cleanup that would have made room
-// (BUG-6922). Waiting for it instead (`stderr.done.ignore()`) ends the sink: all
+// (BUG-6948). Waiting for it instead (`stderr.done.ignore()`) ends the sink: all
 // that comes after is lost too, the verdict of the run with it.
 //
 // Here what does not fit is lost and nothing else: once there is room again,

@@ -379,7 +379,7 @@ add_test(NAME redirect_row_rules_lookup_test
          COMMAND redirect_row_rules_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
-# BUG-6878（反馈 61jL1CRwc6）：多变形路径命中同一词头时合并各路径存活释义并择优保留主
+# BUG-6955（反馈 61jL1CRwc6）：多变形路径命中同一词头时合并各路径存活释义并择优保留主
 # trace（乗り越えられます / 耐えられない / students / books / 走れ / 行け / 反例 食べれ）。
 add_executable(multi_path_deinflect_merge_test
     "${CMAKE_CURRENT_SOURCE_DIR}/multi_path_deinflect_merge_test.cpp")

@@ -272,7 +272,7 @@ void main() {
     expect(missingParent.status, SidecarWriteStatus.rejectedInvalidTarget);
   });
 
-  group('虚拟卷目录预检与最终校验（BUG-6876）', () {
+  group('虚拟卷目录预检与最终校验（BUG-6951）', () {
     test('只有 Windows 1005 可切换真实路径解析，其他错误保留诊断', () async {
       for (final int code in <int>[5, 53, if (!Platform.isWindows) 1005]) {
         await _withResolutionError(source.path, code, () async {

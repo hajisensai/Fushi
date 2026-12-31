@@ -16,6 +16,8 @@ import 'dart:async';
 
 import 'package:fushi/src/media/audiobook/live_transcript.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
+    show settleAsrTranscript;
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
@@ -91,7 +93,11 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
       job.audioPaths,
       language,
     );
-    if (finished != null) return finished;
+    if (finished != null) {
+      // 上次改字断在中间的先做完，导入时稿子与逐字时间才对得上。
+      await settleAsrTranscript(finished);
+      return finished;
+    }
 
     AsrTranscribePlan plan = await service.plan(
       language: language,

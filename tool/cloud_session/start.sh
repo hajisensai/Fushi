@@ -54,7 +54,7 @@ seed_tool() {
 # The cached disk may predate the last merge. Never update the working repo.
 # Only the newest commit, never with `git pull`: this shallow seed would first
 # download all the history before it, and a pull killed at its time limit left
-# 2 GB behind each time (BUG-6922, fushi/tool/git_transfer.dart).
+# 2 GB behind each time (BUG-6948, fushi/tool/git_transfer.dart).
 if [ -z "${FUSHI_SESSION_FRESH:-}" ]; then
   : > "$log"
   # An update of a full disk fails, and goes on failing: make room first. Only

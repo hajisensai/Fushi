@@ -10,7 +10,8 @@ class SrsModelError implements Exception {
   String toString() => message;
 }
 
-Future<SrsNoteTypeView> _requireModel(SrsDbStore store, String name) async {
+/// 按名字取笔记类型（先精确，再不分大小写）；没有或不唯一抛 [SrsModelError]。
+Future<SrsNoteTypeView> srsRequireModel(SrsDbStore store, String name) async {
   final List<SrsNoteTypeView> types = await store.noteTypes();
   final Iterable<SrsNoteTypeView> exact = types.where(
     (SrsNoteTypeView t) => t.name == name,
@@ -34,7 +35,7 @@ Future<Map<String, Object?>> srsReadModel(
   String name, {
   required bool styling,
 }) async {
-  final SrsNoteTypeView t = await _requireModel(store, name);
+  final SrsNoteTypeView t = await srsRequireModel(store, name);
   if (styling) return <String, Object?>{'css': t.css};
   final Map<String, String> fields = <String, String>{
     for (final SrsFieldDef field in t.fields) field.id: field.name,
@@ -52,6 +53,32 @@ Future<Map<String, Object?>> srsReadModel(
   return templates;
 }
 
+/// 模板两面（存储形态，`{{fld:<id>}}` 引用）能不能渲染；写法有错抛 [SrsModelError]。落库前查，
+/// 坏模板写进去整类卡片都打不开。
+void srsCheckTemplateRenders(
+  SrsNoteTypeView type,
+  SrsTemplateDef template, {
+  required String front,
+  required String back,
+}) {
+  final Map<String, String> names = <String, String>{
+    for (final SrsFieldDef field in type.fields) field.id: field.name,
+  };
+  try {
+    renderAnkiCard(
+      questionTemplate: templateIdsToNames(front, names),
+      answerTemplate: templateIdsToNames(back, names),
+      noteFields: <String, String>{
+        for (final String name in names.values) name: 'value',
+      },
+      cardOrd: type.isCloze ? 0 : template.ord,
+      isCloze: type.isCloze,
+    );
+  } on AnkiTemplateError catch (error) {
+    throw SrsModelError(error.message);
+  }
+}
+
 /// 先验证整个请求，再在读模型时持有的同一写锁内一次写完。只替换传入的面，
 /// 不变更模板身份、序号、字段、卡片或模板执行权限。
 Future<SrsEditUndo> srsUpdateModel(
@@ -64,7 +91,7 @@ Future<SrsEditUndo> srsUpdateModel(
     throw const SrsModelError('model.name is required');
   }
   final (_, SrsEditUndo undo) = await store.undoable(() async {
-    final SrsNoteTypeView type = await _requireModel(store, name);
+    final SrsNoteTypeView type = await srsRequireModel(store, name);
     final List<SrsEditSpec> edits = <SrsEditSpec>[];
     if (styling) {
       final Object? css = model['css'];
@@ -110,22 +137,7 @@ Future<SrsEditUndo> srsUpdateModel(
         final String front = side('Front', tpl.front);
         final String back = side('Back', tpl.back);
         if (front == tpl.front && back == tpl.back) continue;
-        final Map<String, String> names = <String, String>{
-          for (final SrsFieldDef field in type.fields) field.id: field.name,
-        };
-        try {
-          renderAnkiCard(
-            questionTemplate: templateIdsToNames(front, names),
-            answerTemplate: templateIdsToNames(back, names),
-            noteFields: <String, String>{
-              for (final String name in fields.keys) name: 'value',
-            },
-            cardOrd: type.isCloze ? 0 : tpl.ord,
-            isCloze: type.isCloze,
-          );
-        } on AnkiTemplateError catch (error) {
-          throw SrsModelError(error.message);
-        }
+        srsCheckTemplateRenders(type, tpl, front: front, back: back);
         edits.add(
           SrsEditSpec(
             SrsEntityKind.noteType,

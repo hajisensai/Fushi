@@ -189,6 +189,20 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     c.appModel.prefsRepo,
   ).store.activeSelection;
   await _uvVoicedSeed(c);
+  // 夹具 `voicedMode: webtoon`：竖着铺满宽度读，气泡够大，朗读到哪句页面自己滚到哪句。
+  final MangaReaderPreferences readerBefore =
+      c.appModel.prefsRepo.mangaReaderPreferences;
+  final bool webtoon = _uvJson()['voicedMode'] == 'webtoon';
+  if (webtoon) {
+    await c.appModel.prefsRepo.setMangaReaderPreferences(
+      readerBefore.copyWithJson(<String, Object?>{
+        'mode': MangaReadingMode.webtoon.storageKey,
+        'longStripSidePadding': 12,
+        'automaticBackground': false,
+        'background': 'white',
+      }),
+    );
+  }
   // 复核页停在第一句把握低的台词上，改成它真正的说话人。
   final _UvVoicedLine unsure = _uvVoicedFixture().$1.firstWhere(
     (_UvVoicedLine l) => l.speaker != l.finalSpeaker,
@@ -360,9 +374,27 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
       () => audio()?.currentLine != null,
       what: '有声漫画开始播第一句',
     );
-    // 起播（装播放器 + 页首 lead）那段剪掉：点下去紧接着第一句。
-    tl.cut(pressedAt + 250, _sinceStart(rec) - 50);
     cursor.hide();
+    if (webtoon) {
+      // 工具栏先收干净再开口：边念边收，淡出一丢帧顶上就闪一下，还压着正在念的气泡。
+      // 停在第一句刚开始的地方，收完接着念；起播和收工具栏整段剪掉，留一口气的静止画面。
+      await audio()?.pause();
+      await reader.debugEvaluateJavascript(
+        "window.flutter_inappwebview.callHandler('onTapEmpty')",
+      );
+      await _waitFor(
+        tester,
+        () => readAloud.evaluate().isEmpty,
+        timeout: const Duration(seconds: 5),
+        what: '工具栏收起',
+      );
+      await _hold(tester, const Duration(milliseconds: 2200));
+      tl.cut(pressedAt + 250, _sinceStart(rec) - 1200);
+      await audio()?.play();
+    } else {
+      // 起播（装播放器 + 页首 lead）那段剪掉：点下去紧接着第一句。
+      tl.cut(pressedAt + 250, _sinceStart(rec) - 50);
+    }
     final File manifestFile = mangaRenderManifestFile(
       c.appModel,
       _kUvVoicedKey,
@@ -398,6 +430,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     final TtsServices tts = TtsServices.of(c.appModel.prefsRepo);
     await tts.store.savePresets(presetsBefore);
     await tts.store.restoreActiveSelection(activeBefore);
+    await c.appModel.prefsRepo.setMangaReaderPreferences(readerBefore);
     await _hold(tester, const Duration(seconds: 1));
   }
 }

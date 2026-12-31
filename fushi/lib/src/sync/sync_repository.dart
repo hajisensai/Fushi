@@ -2998,6 +2998,13 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    // 外部 AI 操作本机时用到 AI 的部分由谁做：只管这台机器上的 CLI / MCP，与功能映射同口径。
+    PrefKey<String>(
+      'ai_agent_routes',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 卡片字段 AI 的提示词改动 / 变体与「AI 输出语言」：AI 配置一律设备本地（fushi/CLAUDE.md
     // 「AI 配置设备本地，不进备份 / 同步 / Profile」，用户 2026-11-25 拍板），与提供商、功能映射同一口径。
     PrefKey<String>(

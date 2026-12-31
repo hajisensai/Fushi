@@ -9,6 +9,7 @@
 /// 本身也能再撤销。两者都空时删文件。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,6 +56,33 @@ class LyricVisualizerAiThemeRecord {
     updatedAtMs: nowMs,
   );
 
+  /// 与 [other] 是同一份主题（不看写入时刻）。按落盘内容比：颜色存成 8 位十六进制，内存里算出来的
+  /// 那份带小数，直接比会误判成不同。
+  bool sameThemes(LyricVisualizerAiThemeRecord other) =>
+      hasPrevious == other.hasPrevious &&
+      sameCurrent(other) &&
+      _encoded(previous) == _encoded(other.previous);
+
+  /// 内容指纹（不看写入时刻）：外部 AI 读取时拿到，写回时在 [LyricVisualizerAiThemeStore.change]
+  /// 里核对。连上一版一起算：换过又换回来，能撤销到的那份已经不同了。
+  String get revision => sha1
+      .convert(
+        utf8.encode(
+          isEmpty
+              ? ''
+              : '$hasPrevious ${_encoded(current)} ${_encoded(previous)}',
+        ),
+      )
+      .toString()
+      .substring(0, 16);
+
+  /// 正在用的主题与 [other] 的一样。
+  bool sameCurrent(LyricVisualizerAiThemeRecord other) =>
+      _encoded(current) == _encoded(other.current);
+
+  static String _encoded(AiMusicVisualizerTheme? theme) =>
+      jsonEncode(theme?.toJson());
+
   /// 撤销：当前与上一版互换（没有上一版原样返回）。
   LyricVisualizerAiThemeRecord reverted({required int nowMs}) => hasPrevious
       ? LyricVisualizerAiThemeRecord(
@@ -92,10 +120,16 @@ class LyricVisualizerAiThemeRecord {
   }
 }
 
-/// 文件存取。目录可注入（测试用临时目录）。
+/// 文件存取。目录可注入（测试用临时目录）；app 里大家共用 [instance]。
+///
+/// 改主题一律走 [change]：歌词动画的控制器与外部 AI 的写回共用它，读改写排队做，写完经 [changes]
+/// 通知正在显示的那首换上。
 class LyricVisualizerAiThemeStore {
   LyricVisualizerAiThemeStore({Future<Directory> Function()? directory})
     : _directory = directory ?? _defaultDirectory;
+
+  static final LyricVisualizerAiThemeStore instance =
+      LyricVisualizerAiThemeStore();
 
   final Future<Directory> Function() _directory;
 
@@ -125,6 +159,47 @@ class LyricVisualizerAiThemeStore {
     } on FileSystemException {
       return LyricVisualizerAiThemeRecord.empty;
     }
+  }
+
+  final StreamController<({String trackUid, LyricVisualizerAiThemeRecord now})>
+  _changes =
+      StreamController<
+        ({String trackUid, LyricVisualizerAiThemeRecord now})
+      >.broadcast();
+
+  /// 经 [change] 写下的每一次改动。
+  Stream<({String trackUid, LyricVisualizerAiThemeRecord now})> get changes =>
+      _changes.stream;
+
+  Future<void> _tail = Future<void>.value();
+
+  /// 在现有记录上改一次：[next] 返回新记录，原样返回同一个对象 = 不改。返回改前与改后。
+  Future<
+    ({LyricVisualizerAiThemeRecord before, LyricVisualizerAiThemeRecord after})
+  >
+  change(
+    String trackUid,
+    LyricVisualizerAiThemeRecord Function(LyricVisualizerAiThemeRecord current)
+    next,
+  ) {
+    final Future<
+      ({
+        LyricVisualizerAiThemeRecord before,
+        LyricVisualizerAiThemeRecord after,
+      })
+    >
+    result = _tail.then((_) async {
+      final LyricVisualizerAiThemeRecord before = await load(trackUid);
+      final LyricVisualizerAiThemeRecord after = next(before);
+      if (!identical(before, after)) {
+        await save(trackUid, after);
+        _changes.add((trackUid: trackUid, now: after));
+      }
+      return (before: before, after: after);
+    });
+    // 排队只看先后：这次失败由它自己的调用方处理，不带累后面的。
+    _tail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
   }
 
   /// 写入（空记录删文件）。先写临时文件再改名，写到一半退出不留坏文件。

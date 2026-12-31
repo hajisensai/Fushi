@@ -11,7 +11,7 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
-/// BUG-6879：条漫触屏滚动交给浏览器合成线程，捏合仍归页内 JS。
+/// BUG-6960：条漫触屏滚动交给浏览器合成线程，捏合仍归页内 JS。
 ///
 /// 谁在滚、捏合抢不抢得过原生滚动，都由浏览器的输入管线决定，页内合成的 PointerEvent
 /// 走不到那里。所以这里经 DevTools 协议的 `Input.dispatchTouchEvent` 注入**真触摸**，

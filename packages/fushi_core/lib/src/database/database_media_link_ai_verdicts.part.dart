@@ -71,6 +71,22 @@ mixin _FushiDbMediaLinkAiVerdicts on _$FushiDatabase {
     });
   }
 
+  /// 删掉 [pairs] 这几对端点的结论。
+  Future<void> deleteMediaLinkAiVerdicts(
+    Iterable<MediaLinkAiVerdictPair> pairs,
+  ) => batch((Batch b) {
+    for (final MediaLinkAiVerdictPair p in pairs) {
+      b.deleteWhere(
+        mediaLinkAiVerdicts,
+        (MediaLinkAiVerdicts t) =>
+            t.aKind.equals(p.aKind) &
+            t.aKey.equals(p.aKey) &
+            t.bKind.equals(p.bKind) &
+            t.bKey.equals(p.bKey),
+      );
+    }
+  });
+
   /// 清掉裁决时刻早于 [before]（毫秒）的行，返回删掉的行数。
   Future<int> pruneMediaLinkAiVerdicts(int before) =>
       (delete(mediaLinkAiVerdicts)..where(

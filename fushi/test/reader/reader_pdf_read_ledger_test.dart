@@ -78,7 +78,7 @@ void main() {
     expect(pagesCredited, 1, reason: '存档页本会话翻走 → 计一次（与 Hoshi 同）');
   });
 
-  test('BUG-6882：暂停期间回看上一页，续表翻回不多记页数', () {
+  test('BUG-6964：暂停期间回看上一页，续表翻回不多记页数', () {
     onPageChanged(0);
     onPageChanged(1);
     running = false;

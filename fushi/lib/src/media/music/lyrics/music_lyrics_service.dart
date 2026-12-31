@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart';
@@ -214,9 +215,15 @@ bool musicLyricsFormatIsAss(String format) {
 Uint8List? _assRawOf(String format, Uint8List raw) =>
     musicLyricsFormatIsAss(format) && raw.isNotEmpty ? raw : null;
 
+/// 一份歌词（格式 + 原文）的摘要。
+String musicLyricsDigest(String format, Uint8List raw) => sha256
+    .convert(<int>[...utf8.encode(format), 0, ...raw])
+    .toString()
+    .substring(0, 32);
+
 /// 可供用户挑的一份候选（选来源面板）。
 class MusicLyricsCandidate {
-  const MusicLyricsCandidate({
+  MusicLyricsCandidate({
     required this.source,
     required this.label,
     required this.format,
@@ -231,6 +238,11 @@ class MusicLyricsCandidate {
   final String format;
   final Uint8List raw;
   final LyricTimeline timeline;
+
+  /// 候选的无状态标识：来源 + 原文摘要。候选不落库，控制通道的「搜索」与「选用」是两次独立的
+  /// 调用（可能隔着重启），下标和搜索结果次序都不可靠；同一份内容再搜一遍算出来的标识一样，
+  /// 内容变了标识就对不上——选用的一定是当时列出来的那份。
+  late final String id = '$source#${musicLyricsDigest(format, raw)}';
 
   /// 正文的主导书写系统（界面据此标出「日文 / 拉丁字母」，区分原文版与罗马音版）。
   LyricsScript? get script =>
@@ -336,7 +348,8 @@ class MusicLyricsService {
       StreamController<String>.broadcast();
 
   /// [saveGenerated] 写完一首就发它的 trackUid（等着这份转录的纯文本歌词自动对时跑完后
-  /// 再发一次）：歌词页 / 桌面歌词正显示这首时重载（生成任务常在页面关掉之后才结束）。
+  /// 再发一次），控制通道换了一首的歌词来源也发（[notifyChangedOutsideUi]）：歌词页 / 桌面
+  /// 歌词正显示这首时重载（生成任务常在页面关掉之后才结束）。
   Stream<String> get generatedUpdates => _generated.stream;
 
   /// 等转录的纯文本歌词自动对时（[autoSyncWhenGenerated]）：trackUid → 曲目与歌词。只在
@@ -2012,6 +2025,63 @@ class MusicLyricsService {
       wrote.add(tr.trackUid);
     }
     return wrote;
+  }
+
+  /// 这首的歌词在歌词页之外（控制通道选用 / 撤销）换过了：正显示它的界面重载。歌词页自己换
+  /// 来源后自己重载，不走这里。
+  void notifyChangedOutsideUi(String trackUid) => _generated.add(trackUid);
+
+  /// 这首的手动指定（`user` 行）；没有为 null。撤销凭据用它记前态与写下的样子。
+  Future<MusicLyricRow?> userChoice(String trackUid) async {
+    final FushiDatabase? db = _database();
+    if (db == null) return null;
+    return (await _rows(db, trackUid))
+        .where((MusicLyricRow r) => r.source == MusicLyricsSource.user)
+        .firstOrNull;
+  }
+
+  /// 撤销一次 [choose]：手动指定经 [unchanged] 核对（与写入同一事务）仍是那次写下的样子才放回
+  /// [before]（null = 那之前没有手动指定，删行回到自动优先级），否则不动、回 false。
+  ///
+  /// 时间轴缓存不放回（解析器可能升级过，读时按原文重建）；`updated_at` 推进到比现有的大，
+  /// 备份合并按它 LWW，不会把撤掉的那份又合回来。
+  Future<bool> restoreUserChoice(
+    String trackUid, {
+    required ({String format, Uint8List raw, int offsetMs, String quality})?
+    before,
+    required bool Function(MusicLyricRow current) unchanged,
+  }) async {
+    final FushiDatabase? db = _database();
+    if (db == null) return false;
+    return db.transaction(() async {
+      final MusicLyricRow? current = await userChoice(trackUid);
+      if (current == null || !unchanged(current)) return false;
+      if (before == null) {
+        await clearUserEdit(trackUid);
+        return true;
+      }
+      final int now = _now();
+      await (db.update(db.musicLyrics)..where(
+            ($MusicLyricsTable r) =>
+                r.trackUid.equals(trackUid) &
+                r.source.equals(MusicLyricsSource.user),
+          ))
+          .write(
+            MusicLyricsCompanion(
+              format: Value<String>(before.format),
+              raw: Value<Uint8List>(before.raw),
+              timelineCache: const Value<Uint8List?>(null),
+              timelineVersion: const Value<int>(0),
+              offsetMs: Value<int>(before.offsetMs),
+              timingQuality: Value<String>(before.quality),
+              isUserEdited: const Value<bool>(true),
+              updatedAt: Value<int>(
+                now > current.updatedAt ? now : current.updatedAt + 1,
+              ),
+            ),
+          );
+      return true;
+    });
   }
 
   /// 撤销手动指定，回到自动优先级。

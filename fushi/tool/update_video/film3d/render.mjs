@@ -17,13 +17,18 @@ const server = http.createServer((q, r) => {
 }).listen(0, '127.0.0.1');
 await new Promise(r => server.once('listening', r));
 const chrome = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const b = await puppeteer.launch({executablePath: chrome, headless: true, protocolTimeout: 1800000, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--window-size=1920,1080']});
+// 渲染是低优先级后台活，电脑忙时浏览器起得慢，默认的 30 秒会误判成起不来
+const b = await puppeteer.launch({executablePath: chrome, headless: true, timeout: 180000, protocolTimeout: 1800000, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--window-size=1920,1080']});
 try {
   const g = await b.newPage(); let fail; const died = new Promise((_, j) => fail = j); died.catch(() => {});
   g.on('console', m => /error|warn/i.test(m.type()) && console.log(m.text().slice(0, 400)));
   g.on('pageerror', e => fail(new Error('页面报错 ' + String(e.stack || e).slice(0, 600))));
-  await g.goto(`http://127.0.0.1:${server.address().port}/?w=${W}&step=${plan.step}`);
-  await Promise.race([g.waitForFunction('window.ready', {timeout: 90000}), died]);
+  // 几个浏览器同时冷启动时，Chrome 偶尔会把新标签页的第一次载入取消掉（ERR_ABORTED）。这时页面还没跑，重开没有副作用；别的错误照样抛
+  for (let n = 1; ; n++) {
+    try { await g.goto(`http://127.0.0.1:${server.address().port}/?w=${W}&step=${plan.step}`, {timeout: 180000}); break; }
+    catch (e) { if (n === 3 || !String(e.message).includes('ERR_ABORTED')) throw e; console.log(`页面第 ${n} 次载入被浏览器取消，重开`); }
+  }
+  await Promise.race([g.waitForFunction('window.ready', {timeout: 180000}), died]);
   if (mode === 'shot') {
     fs.mkdirSync(path.join(work, 'shots'), {recursive: true});
     for (const t of rest) { const d = await Promise.race([g.evaluate((t, n) => window.shot(t, n), +t, +samples), died]); fs.writeFileSync(path.join(work, 'shots', (+t).toFixed(2).padStart(5, '0') + '.jpg'), Buffer.from(d.split(',')[1], 'base64')); }

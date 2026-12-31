@@ -255,7 +255,7 @@ void main() {
         for (final OpSpec spec in api.endpoints) api.table.routeOf(spec)!,
       ]);
     final Set<CtlRoute> engine = api.table.engineRoutes;
-    // engine 的六批：复习库（srsCtlRoutes）、订阅 / 下载任务 / 宿主任务 / 词典翻阅 / 移除过的条目（跨宿主共用的
+    // engine 的七批：复习库（srsCtlRoutes）、订阅 / 下载任务 / 宿主任务 / 词典翻阅 / 移除过的条目 / AI 由谁做（跨宿主共用的
     // 同一份声明，C3；下载任务的收窄视图 add-with-trackers 只进操作目录、不挂路由）。
     final List<String> sharedPatterns = <String>[
       for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
@@ -272,6 +272,11 @@ void main() {
         DictionaryBrowseOpMount.server.articleGet,
         LibraryRemovedOpMount.server.list,
         LibraryRemovedOpMount.server.restore,
+        AiRouteOpMount.server.list,
+        AiRouteOpMount.server.set,
+        AiRouteOpMount.server.clear,
+        AiRouteOpMount.server.pending,
+        AiRouteOpMount.server.pendingDone,
       ])
         '${spec.method} ${spec.pattern}',
     ];
@@ -292,13 +297,13 @@ void main() {
           enginePatterns,
           contains('${route.method} ${route.pattern}'),
           reason:
-              'engine 入口只收 srsCtlRoutes、订阅 / 下载任务 / 宿主任务 / 词典翻阅 / 移除过的条目那六批',
+              'engine 入口只收 srsCtlRoutes、订阅 / 下载任务 / 宿主任务 / 词典翻阅 / 移除过的条目 / AI 由谁做那七批',
         );
       }
     }
     expect(engine, hasLength(api.srsCtl.routes.length + sharedPatterns.length));
     // engine 入口只有复习库与「共用操作」（engineOps）两处调用；共用操作只登记订阅、
-    // 下载任务、宿主任务、词典翻阅与移除过的条目五批。
+    // 下载任务、宿主任务、词典翻阅、移除过的条目与 AI 由谁做六批。
     Set<String> callersOf(String pattern) => <String>{
       for (final FileSystemEntity f in Directory(
         'lib/src',
@@ -333,6 +338,9 @@ void main() {
       DictionaryBrowseOpMount.server.articleGet,
       LibraryRemovedOpMount.server.list,
       LibraryRemovedOpMount.server.restore,
+      AiRouteOpMount.server.list,
+      AiRouteOpMount.server.set,
+      AiRouteOpMount.server.clear,
     ];
     // 透传命令：路径由用户在命令行上给出。
     const Set<String> passthrough = <String>{'raw', 'host'};

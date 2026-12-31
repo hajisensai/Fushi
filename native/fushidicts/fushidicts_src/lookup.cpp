@@ -267,13 +267,13 @@ bool same_blob(const GlossaryEntry& x, const GlossaryEntry& y) {
 
 // 多条变形路径合并同一 (expression, reading) 的释义时去重：除了同一 blob 之外，还比对
 // 标签与该行自己的 rules，避免同词典里共享正文 blob 但词性/标签不同的两条记录被误合并，
-// 同时 100% 去掉跨路径重复返回的同一条记录（BUG-6878）。
+// 同时 100% 去掉跨路径重复返回的同一条记录（BUG-6955）。
 bool same_glossary_row(const GlossaryEntry& x, const GlossaryEntry& y) {
   return same_blob(x, y) && x.definition_tags == y.definition_tags && x.term_tags == y.term_tags &&
          x.rules == y.rules;
 }
 
-// BUG-6878：同一 (expression, reading) 在同匹配长度下沿多条路径到达时，代表 trace 的择优键。
+// BUG-6955：同一 (expression, reading) 在同匹配长度下沿多条路径到达时，代表 trace 的择优键。
 // 严格弱序（6 元组字典序），按以下优先级比较：
 //   1. pos_verified：精确命中 / 已落地重定向 / 至少 1 条显式词性 glossary 存活 > 纯通配 "*" 存活；
 //   2. more_direct：变形链长（含 unlabeled_redirect）短者优先，再比预处理步数少者；
@@ -309,7 +309,7 @@ bool incoming_trace_wins(const TraceRank& incoming, const TraceRank& held) {
 
 std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int max_results, size_t scan_length,
                                          const LookupOptions& options) const {
-  // 词典注册顺序表：merge_terms 同键择优与下方 dictionary_rank 共用（BUG-6878 / BUG-6174）。
+  // 词典注册顺序表：merge_terms 同键择优与下方 dictionary_rank 共用（BUG-6955 / BUG-6174）。
   std::unordered_map<std::string_view, int> dictionary_index;
   dictionary_index.reserve(query_.term_dicts_.size());
   for (std::size_t i = 0; i < query_.term_dicts_.size(); ++i) {
@@ -619,7 +619,7 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
               const TraceRank incoming_rank =
                   compute_trace_rank(term, query_text, trace, variant.steps, unlabeled_redirect, pos_filtered);
 
-              // BUG-6878：filter_by_pos 逐行筛词性后，同一词头沿不同变形路径会存活不同词典
+              // BUG-6955：filter_by_pos 逐行筛词性后，同一词头沿不同变形路径会存活不同词典
               // 子集（如 乗り越えられます：passive [v5] 只留 "*" / v5 词典，potential or passive
               // [v1] 才带全部主力 v1 词典；students：3sg 只留 "*"，plural 才带名词词典；books：
               // 同一词典的 v / n 两行分属两条路径）。等长命中合并所有有效路径的释义并按

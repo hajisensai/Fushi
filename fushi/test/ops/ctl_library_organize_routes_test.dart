@@ -32,6 +32,7 @@ AiProviderConfig _provider() => AiProviderConfig(
 
 /// 假 AI：把收到的全部条目编成一组。
 AiChatClient _groupEverything() => AiChatClient(
+  feature: AiFeature.libraryOrganize,
   client: MockClient((http.Request request) async {
     final Map<String, Object?> body =
         jsonDecode(request.body) as Map<String, Object?>;

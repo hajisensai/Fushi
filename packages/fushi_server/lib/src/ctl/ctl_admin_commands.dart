@@ -385,6 +385,58 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
     ],
   ),
   const CtlCommandGroup(
+    name: 'ai',
+    summary: '外部 AI 操作时，用到 AI 的部分由谁做',
+    summaryEn: 'Who does the AI part when an external AI operates this server',
+    defaultCommand: 'route-ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'route-ls',
+        summary: '记住的决定与各功能的做法',
+        summaryEn: 'Remembered choices and what each feature does',
+        op: ServerAiRouteOps.list,
+        call: aiRouteListCall,
+        render: renderAiRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'route-set',
+        summary: '记住由谁做：api = 用 API，agent = 外部 AI 自己做；脚本先跑一次就不再问',
+        summaryEn:
+            'Remember it: api = the configured API, agent = the external AI itself; run once and scripts are not asked again',
+        usage: '<api|agent> [--feature f]',
+        op: ServerAiRouteOps.set,
+        call: aiRouteSetCall,
+        render: renderAiRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'route-clear',
+        summary: '忘掉记住的决定，回到每次询问',
+        summaryEn: 'Forget the remembered choice and ask each time again',
+        usage: '[--feature f]',
+        op: ServerAiRouteOps.clear,
+        call: aiRouteClearCall,
+        render: renderAiRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'pending',
+        summary: '续读一次操作交给外部 AI 判断的项（id 与 after 在结果的 aiPendingInfo 里）',
+        summaryEn:
+            'Read on in what an operation left for the external AI to decide (id and after are in aiPendingInfo)',
+        usage: '<id> [--after n] [--limit n]',
+        op: ServerAiRouteOps.pending,
+        call: aiPendingCall,
+      ),
+      CtlCommandSpec(
+        name: 'pending-done',
+        summary: '说一声其中一份判断完了、没有（更多）要写回的',
+        summaryEn: 'Say one question is settled with nothing (more) to write',
+        usage: '<id> <n> [--keys k1,k2]',
+        op: ServerAiRouteOps.pendingDone,
+        call: aiPendingDoneCall,
+      ),
+    ],
+  ),
+  const CtlCommandGroup(
     name: 'resource-indexers',
     summary: '资源索引器',
     summaryEn: 'Resource indexers',

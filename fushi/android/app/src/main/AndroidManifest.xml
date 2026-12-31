@@ -418,7 +418,7 @@
         <!-- 明确关掉 HCPP（Hybrid Composition++，Android 14+ 的 SurfaceControl 平台视图合成）。
              Flutter 工具按 SDK 通道决定它的默认值：stable 关，其余（master / beta，以及从 git
              检出、认不出通道的 SDK）开，并写进构建产物的 manifest；这里的显式值优先于它。
-             · BUG-6881：HCPP 把 Flutter 层里被后一个平台视图盖住的部分裁掉。查词弹窗的面板底由
+             · BUG-6966：HCPP 把 Flutter 层里被后一个平台视图盖住的部分裁掉。查词弹窗的面板底由
                Flutter 画、文字由透明的弹窗 WebView 画，正文又是另一个 WebView，于是弹窗后面的
                底被挖空，词条直接叠在书页上。
              · BUG-535：当年用 EnableSurfaceControl=false 关 SurfaceControl（部分 Android 11 ROM

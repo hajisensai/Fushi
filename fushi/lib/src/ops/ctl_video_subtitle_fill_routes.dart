@@ -133,7 +133,11 @@ class CtlVideoSubtitleFillHandlers {
   Future<Object?> status(CtlCall call) async {
     final LibrarySubtitleFillJob? job = controller().latest;
     if (job == null) throw const CtlFailure.notFound('这次运行里还没有补字幕任务');
-    return <String, Object?>{...job.reportJson(), 'running': job.isRunning};
+    return <String, Object?>{
+      ...job.reportJson(),
+      'running': job.isRunning,
+      ...aiPendingPageOf(controller().aiPending),
+    };
   }
 
   Future<Object?> undo(CtlCall call) async {

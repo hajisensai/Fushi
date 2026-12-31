@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_action_confirmation.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -244,7 +245,8 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
       subtitle: Text(
         <String>[
           if (status.isNotEmpty) status,
-          if (row.confirmation == 'user') t.ai_agent_history_by_user,
+          if (row.confirmation == AiActionConfirmation.user.dbValue)
+            t.ai_agent_history_by_user,
         ].join(' · '),
       ),
       trailing: _undoable(row)

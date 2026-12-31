@@ -19,6 +19,22 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart'
 import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart' show TtsCastSource;
+import 'package:fushi_engine/utils/archive/media_package.dart'
+    show isSafeMediaPackagePath;
+
+/// 日志里的更新 id 或文件名指到了它该在的目录之外：不是这里写的，整份不能照着做。
+class MangaAudioForeignPathException extends FormatException {
+  const MangaAudioForeignPathException(String path)
+    : super('manga audio journal names a foreign file', path);
+}
+
+/// 日志里的音频文件名必须是成品目录内的相对路径，否则抛 [MangaAudioForeignPathException]。
+String checkedMangaAudioFile(String file) => isSafeMediaPackagePath(file)
+    ? file
+    : throw MangaAudioForeignPathException(file);
+
+/// 更新 id 会成为目录名与文件名的一段。
+final RegExp _changeId = RegExp(r'^[A-Za-z0-9_-]+$');
 
 /// 一次换页：[MangaVolumeCarry] 加上这次更新的身份。
 final class MangaAudioPageChange {
@@ -80,6 +96,7 @@ final class MangaAudioPageChange {
       'retired': final Map<Object?, Object?> retired,
       'returned': final Map<Object?, Object?> returned,
     }) {
+      if (!_changeId.hasMatch(id)) throw MangaAudioForeignPathException(id);
       return MangaAudioPageChange(
         id: id,
         pages: MangaPageRelocation.fromJson(pages),
@@ -452,6 +469,7 @@ MangaManifestRelocation relocateMangaManifest(
   String? wantedName(int i) {
     final MangaRenderedLine line = lines[i];
     return newIds[i] != line.lineId &&
+            isSafeMediaPackagePath(line.file) &&
             uses[line.file] == 1 &&
             isMangaRendererFileName(line.file, <String>{line.lineId})
         ? '${newIds[i]}${line.file.substring(line.lineId.length)}'
@@ -483,8 +501,8 @@ MangaManifestRelocation relocateMangaManifest(
       if (manifest.lineExtras[line.lineId] case final Map<String, Object?> e) {
         lineExtras[newIds[i]] = e;
       }
-    } else if (!line.placeholder) {
-      // 占位静音没有声音可留。
+    } else if (!line.placeholder && isSafeMediaPackagePath(line.file)) {
+      // 占位静音没有声音可留；清单引用到成品目录外的（外来清单）不是这里的文件，不拷也不删。
       final String file = mangaFreeFileName(
         p.posix.join(change.id, product.name, p.basename(line.file)),
         takenRetired,

@@ -53,6 +53,7 @@ import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
     show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show kLookupChineseScriptVariantsPrefKey;
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
@@ -3464,6 +3465,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 外部 AI 操作本机时，用到 AI 的部分由谁做（设备本地）；没决定过的是「每次询问」。
+  AiAgentRoutes get aiAgentRoutes =>
+      AiAgentRoutes.fromJson(prefOf<String>('ai_agent_routes', ''));
+
+  Future<void> setAiAgentRoutes(AiAgentRoutes value) async {
+    await setPref('ai_agent_routes', value.toJson());
+    notifyListeners();
+  }
+
   /// [resolveAiFeatureProvider] 的解码缓存，键是两份**原始**偏好串。
   ({
     String? providersRaw,
@@ -3473,8 +3483,7 @@ class PreferencesRepository extends ChangeNotifier
   })?
   _aiResolveCache;
 
-  /// 「[feature] 当前该用哪家 AI」，与
-  /// `aiFeatureAssignments.resolve(feature, aiProviders)` 同义。
+  /// 「[feature] 当前该用哪家 AI」，与 [AiFeatureProviderResolution] 的同名口同义。
   ///
   /// 调用方可能在热路径上反复问，而 [aiProviders] 每读一次都要
   /// 解 JSON + base64。这里以 `ai_providers` / `ai_feature_providers` 的原始串为

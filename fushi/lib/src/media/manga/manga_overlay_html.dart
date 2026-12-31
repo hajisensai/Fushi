@@ -1169,7 +1169,7 @@ String mangaWindowDocument(
       // preventDefault 按 Pointer Events 规范并不阻止滚动。默认值 auto 下，webtoon 的
       // 双指捏合会与原生二指 pan 同时进行（缩放和上下滚动一起发生），滚动一旦接管还会
       // 让浏览器取消指针序列、把捏合状态清掉——这就是「放大缩小跟上下滑动混了」。
-      // 条漫例外（BUG-6879）：未放大时单指滚动交给浏览器的合成线程（跟手、惯性、
+      // 条漫例外（BUG-6960）：未放大时单指滚动交给浏览器的合成线程（跟手、惯性、
       // 高刷都是系统原生的），JS 在主线程 scrollBy 模拟永远追不上原生列表。捏合仍归 JS：
       // 第二指的触摸起点被 preventDefault，浏览器从那一刻起不再滚动（见 _nativeTouchScroll
       // 与「条漫捏合」一节）。放大后两轴平移归 JS，_applyCanvas 给 html 挂 data-js-pan 切回 none。
@@ -3260,7 +3260,7 @@ String _mangaGestureJs({
   var nativePanOwned = false;
   // 这次按下只是刹住正在滑行的条漫：松手不算单击，否则「点一下停住」会顺带翻一屏 / 弹出栏。
   var tapBrakesScroll = false, lastStripScrollAt = -Infinity;
-  // ── 拖动平移 / webtoon 放大态自实现竖滚（BUG-1701、BUG-6879）──
+  // ── 拖动平移 / webtoon 放大态自实现竖滚（BUG-1701、BUG-6960）──
   // - webtoon 未放大：触屏滚动归浏览器（_nativeTouchScroll），这里只管鼠标拖动；
   // - webtoon 放大后：纵向写 window.scrollY（触屏松手带惯性），横向写 PAN_X；
   // - spread：只在放大态平移两轴；未放大时视口内无处可平移，拖动仍是 swipe 翻页。
@@ -4009,7 +4009,7 @@ String _mangaGestureJs({
       if (Object.keys(touchPts).length === 0) pinchGuard = false;
     }
   }, {passive: true});
-  // ── 条漫捏合：不让原生滚动抢（BUG-1701、BUG-6879）──
+  // ── 条漫捏合：不让原生滚动抢（BUG-1701、BUG-6960）──
   // 第二指落下时 preventDefault 触摸起点：浏览器从这一刻到全部抬起都不再滚动，捏合独占。
   // 两指在滚动开始前落下：指针事件还活着，由上面的指针监听做捏合。滚动途中才落下第二指：
   // 指针序列已被取消、新手指也不再派发指针事件，触点改从触摸事件取，走同一套 _beginPinch。
@@ -4328,7 +4328,7 @@ String _mangaGestureJs({
   // offset 用，恢复/定位错一整页）。topPage = 视口顶部所在页的 data-spread，
   // fraction 与 topPage 同源（同一页）。
   // 报告的是「屏上露着哪几页」，宿主按它挂文字层；滚动之外缩放和改窗口尺寸也会让新的页
-  // 露出来，而条漫停在最顶上时那两种都不产生 scroll 事件（BUG-6880）。
+  // 露出来，而条漫停在最顶上时那两种都不产生 scroll 事件（BUG-6961）。
   var _reportedZoom = ZOOM;
   function _reportViewportIfZoomed(){
     if (!IS_WEBTOON || _reportedZoom === ZOOM) return;

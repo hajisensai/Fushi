@@ -905,6 +905,13 @@ void main() {
       expect(out, contains('x=1'));
     });
 
+    test('redactCtlSecrets 抹掉地址里的 用户名:口令@ 与 username 参数', () {
+      final String out = redactCtlSecrets(
+        'http://bob:pw@h/get.php?username=alice&type=m3u',
+      );
+      expect(out, 'http://***@h/get.php?username=***&type=m3u');
+    });
+
     test('peerHostUrlToWire 只报有没有令牌 / 指纹', () {
       final Map<String, Object?> wire = peerHostUrlToWire(
         const FushiClientUrl(

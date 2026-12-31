@@ -14,6 +14,7 @@ import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi/src/ai/ai_lapis_style_assistant.dart';
 import 'package:fushi/src/anki/anki_view_model.dart' show AnkiViewModel;
@@ -277,7 +278,8 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.lapisStyle);
     try {
       final AiLapisStyleSuggestion suggestion = await requestAiLapisStyle(
         client: client,

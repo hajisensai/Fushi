@@ -3,6 +3,7 @@
 // `unsupported_parameter`，此后每个请求都失败，界面只报「服务返回错误（400）」。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -238,6 +239,7 @@ void main() {
     AiChatClient clientReplying(http.Response Function() reply) {
       sent = <Map<String, Object?>>[];
       return AiChatClient(
+        feature: AiFeature.agent,
         client: MockClient((http.Request request) async {
           sent.add(jsonDecode(request.body) as Map<String, Object?>);
           return reply();
@@ -437,8 +439,8 @@ void main() {
   // 的推理与工具在这个接口上不能同用）。报「把推理改为默认」用户照做也没用。
   group('没发推理字段却被点名 → reasoning_conflict', () {
     const String toolsRefused =
-        "Function tools with reasoning_effort are not supported for some-model "
-        "in /v1/chat/completions.";
+        'Function tools with reasoning_effort are not supported for some-model '
+        'in /v1/chat/completions.';
 
     test('归类只看这次发没发推理设置', () {
       final String body = jsonEncode(<String, Object?>{
@@ -465,6 +467,7 @@ void main() {
     test('推理「关闭」且端点认得开关 → reasoning_unsupported', () async {
       final List<Map<String, Object?>> requests = <Map<String, Object?>>[];
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) async {
           requests.add(
@@ -524,6 +527,7 @@ void main() {
         test('$how，推理 ${effort.name} → $code，只发一次', () async {
           final List<Map<String, Object?>> requests = <Map<String, Object?>>[];
           final AiChatClient client = AiChatClient(
+            feature: AiFeature.agent,
             rateLimiter: AiRateLimiter(),
             client: MockClient((http.Request request) async {
               requests.add(

@@ -25,6 +25,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart'
     show kMangaLocalVoicePrefix;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart' show TtsCastSource;
+import 'package:fushi_engine/utils/archive/media_package.dart'
+    show isSafeMediaPackagePath;
 
 /// 退下来的一句：行本身（页号与块下标是**旧版本**里的）与当时的台词文字——旧的 OCR 结果
 /// 已经随那一页换掉了，不留文字就再也看不出这句说的是什么。
@@ -236,7 +238,8 @@ final class MangaRetiredAudio {
         from is! int ||
         product == null ||
         row is! Map ||
-        row['f'] is! String) {
+        row['f'] is! String ||
+        !isSafeMediaPackagePath(row['f']! as String)) {
       return null;
     }
     return MangaRetiredAudio(

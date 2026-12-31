@@ -1,8 +1,11 @@
 import 'package:args/args.dart';
 
+import 'package:fushi_cli/src/commands/json_file_input.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/audiobook_export_commands.dart';
 import 'package:fushi_cli/src/commands/library_commands.dart'
     show libraryItemPath;
+import 'package:fushi_cli/src/ops/specs/manga_ocr_text_ops.dart';
 
 /// 阅读会话遥控、有声书、漫画 OCR 命令组（app 侧路由见
 /// `fushi/lib/src/ops/ctl_reader_routes.dart` /
@@ -44,7 +47,7 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
   ),
   CtlCommandGroup(
     name: 'audiobook',
-    summary: '有声书：挂 / 换音频与字幕、重新匹配、设备端转录任务',
+    summary: '有声书：挂 / 换音频与字幕、重新匹配、设备端转录任务、导出 M4B / SRT / 片段视频',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'attach',
@@ -125,11 +128,12 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
         configure: _configureYes,
         build: _buildJobRemove,
       ),
+      ...audiobookExportCommands,
     ],
   ),
   CtlCommandGroup(
     name: 'ocr',
-    summary: '漫画 OCR：启动、查看进度、取消',
+    summary: '漫画 OCR：启动、查看进度、取消、读取与修订识别出的文字',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'start',
@@ -137,6 +141,7 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         configure: _configureOcrStart,
         build: _buildOcrStart,
+        aiEndpoints: <String>['POST /api/admin/library/ocr'],
         render: _renderOcr,
       ),
       CtlCommandSpec(
@@ -151,6 +156,24 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
         summary: '取消这部漫画的识别（含排队中的）',
         usage: '<key>',
         build: _buildOcrCancel,
+      ),
+      CtlCommandSpec(
+        name: 'blocks',
+        summary: '识别出的文字块：页图、位置、文字、置信度（在线作品要 --chapter）',
+        usage: '<key>',
+        configure: _configureOcrBlocks,
+        op: MangaOcrTextOps.get,
+        call: _callOcrBlocks,
+        render: _renderOcrBlocks,
+      ),
+      CtlCommandSpec(
+        name: 'set-blocks',
+        summary: '按块提交改正后的文字（校验与 AI 重读相同；--dry-run 只检查）',
+        usage: '<key> --file <json>',
+        configure: _configureOcrSetBlocks,
+        op: MangaOcrTextOps.set,
+        call: _callOcrSetBlocks,
+        render: _renderOcrSetBlocks,
       ),
     ],
   ),
@@ -348,7 +371,11 @@ String _renderTask(Object? data) {
   final Object? result = data['result'];
   if (result is Map) {
     out.write(
-      '\n  ${data['kind'] == 'rematch' ? _renderRematchResult(result) : _renderAttachResult(result)}',
+      '\n  ${switch ('${data['kind']}') {
+        'rematch' => _renderRematchResult(result),
+        'attach' => _renderAttachResult(result),
+        _ => renderAudiobookExportResult(result),
+      }}',
     );
   }
   if (data['error'] != null) out.write('\n  错误：${data['error']}');
@@ -554,4 +581,116 @@ String _renderOcr(Object? data) {
     ].join('\n');
   }
   return _ocrLine(data);
+}
+
+// ── OCR 文字块 ──
+
+void _addOcrChapter(ArgParser parser) =>
+    parser.addOption('chapter', help: '在线作品的第几章（阅读顺序，1 起）；本地卷不用给');
+
+void _configureOcrBlocks(ArgParser parser) {
+  _addOcrChapter(parser);
+  parser
+    ..addOption('pages', help: '页码（1 起），如 1-10,15,20-；不给 = 全部')
+    ..addOption(
+      'limit',
+      help:
+          '一次几页（默认 ${MangaOcrTextOps.defaultLimit}，'
+          '最多 ${MangaOcrTextOps.maxLimit}）',
+    );
+}
+
+CtlOpCall _callOcrBlocks(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    MangaOcrTextOps.key.name: c.positional(0, 'key').trim(),
+    MangaOcrTextOps.chapter.name: c.intOptionFor(
+      'chapter',
+      MangaOcrTextOps.chapter,
+    ),
+    MangaOcrTextOps.pages.name: c.option('pages'),
+    MangaOcrTextOps.limit.name: c.intOptionFor('limit', MangaOcrTextOps.limit),
+  },
+);
+
+String _renderOcrBlocks(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final StringBuffer out = StringBuffer('共 ${data['pageCount']} 页');
+  for (final Object? page in data['pages'] as List<Object?>? ?? const []) {
+    if (page is! Map) continue;
+    out.write(
+      '\n第 ${page['page']} 页  ${page['image'] ?? (page['textOnly'] == true ? '（有遮住的词，不给页图）' : '（页图不在）')}',
+    );
+    for (final Object? b in page['blocks'] as List<Object?>? ?? const []) {
+      if (b is! Map) continue;
+      final Object? confidence = b['confidence'];
+      out.write(
+        '\n  [${b['index']}] ${'${b['text']}'.replaceAll('\n', ' / ')}'
+        '${confidence is num ? '  ${confidence.toStringAsFixed(2)}' : ''}',
+      );
+    }
+  }
+  final List<Object?> remaining =
+      data['remaining'] as List<Object?>? ?? const <Object?>[];
+  if (remaining.isNotEmpty) {
+    out.write('\n还有 ${remaining.length} 页没列出（--pages ${remaining.first}-）');
+  }
+  return out.toString();
+}
+
+void _configureOcrSetBlocks(ArgParser parser) {
+  _addOcrChapter(parser);
+  parser
+    ..addOption(
+      'file',
+      valueHelp: 'json 文件',
+      help:
+          '{"pages": [{"page", "revision", "blocks": [{"index", "text"}]}]}，'
+          '或只有 pages 数组（revision 取自 ocr blocks --json）',
+    )
+    ..addFlag('dry-run', negatable: false, help: '只检查，不写入');
+}
+
+CtlOpCall _callOcrSetBlocks(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    MangaOcrTextOps.key.name: c.positional(0, 'key').trim(),
+    MangaOcrTextOps.chapter.name: c.intOptionFor(
+      'chapter',
+      MangaOcrTextOps.chapter,
+    ),
+    ...readJsonFileInput(
+      c.option('file'),
+      option: 'file',
+      listKey: MangaOcrTextOps.editPages.name,
+    ),
+    if (c.flag('dry-run')) MangaOcrTextOps.dryRun.name: true,
+  },
+  recordUndo: !c.flag('dry-run'),
+);
+
+String _renderOcrSetBlocks(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final StringBuffer out = StringBuffer(
+    '${data['dryRun'] == true ? '只检查，会改' : '改了'} ${data['changed']} 块',
+  );
+  for (final Object? page in data['pages'] as List<Object?>? ?? const []) {
+    if (page is! Map) continue;
+    for (final Object? c in page['changed'] as List<Object?>? ?? const []) {
+      if (c is! Map) continue;
+      out.write(
+        '\n第 ${page['page']} 页 [${c['index']}] '
+        '${'${c['before']}'.replaceAll('\n', ' / ')} → '
+        '${'${c['after']}'.replaceAll('\n', ' / ')}',
+      );
+    }
+    for (final Object? r in page['rejected'] as List<Object?>? ?? const []) {
+      if (r is! Map) continue;
+      out.write('\n第 ${page['page']} 页 [${r['index']}] 没采用：${r['reason']}');
+    }
+  }
+  final List<Object?> outdated =
+      data['outdatedAudio'] as List<Object?>? ?? const <Object?>[];
+  if (outdated.isNotEmpty) {
+    out.write('\n${outdated.length} 句已生成的音频还是旧文字，重新生成后才会跟上');
+  }
+  return out.toString();
 }

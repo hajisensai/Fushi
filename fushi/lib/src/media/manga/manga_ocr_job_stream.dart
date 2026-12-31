@@ -14,6 +14,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi/src/media/manga/external_mokuro_runner.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
@@ -118,10 +119,13 @@ MangaOcrBackgroundJob mangaOcrBackgroundJob({
   focus: spec.focus,
   follower: mangaOcrJobFollower(spec),
   title: spec.volumeTitle,
-  resume: () => mangaOcrBackgroundJob(
-    bookKey: bookKey,
-    spec: spec.resumed(),
-    buildEvents: buildEvents,
+  // 续跑仍算发起这个任务的那次调用：大模型重读由谁做不因为在哪里点了继续而变。
+  resume: AiCallContext.bound(
+    () => mangaOcrBackgroundJob(
+      bookKey: bookKey,
+      spec: spec.resumed(),
+      buildEvents: buildEvents,
+    ),
   ),
 );
 

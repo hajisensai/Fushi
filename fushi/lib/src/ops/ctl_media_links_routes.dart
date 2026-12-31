@@ -183,6 +183,29 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
     }, availabilityFor: writesSelf),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/reject', (CtlCall call) async {
       final MediaLinkEndpoint self = await localEndpoint(call);
+      final MediaLinkEndpoint other = otherOf(call);
+      if (call.optString('relation') == null &&
+          !await db().mediaLinkPairExists(self, other)) {
+        await requireInLibrary(other);
+        final int vetoedAt = DateTime.now().millisecondsSinceEpoch;
+        final MediaLinkId? id = await db().vetoMediaLinkPair(
+          self,
+          other,
+          source: MediaLinkSource.ai,
+          at: vetoedAt,
+        );
+        if (id == null) {
+          throw const CtlFailure.badRequest('不能否决条目与它自己的关联');
+        }
+        return <String, Object?>{
+          'writtenAt': vetoedAt,
+          'created': true,
+          'link': <String, Object?>{
+            'id': mediaLinkIdJson(id),
+            'state': MediaLinkState.removed.name,
+          },
+        };
+      }
       final MediaLinkView view = await pickLink(self, call);
       if (view.state != MediaLinkState.suggested) {
         throw const CtlFailure.conflict('已确认的关联不能当建议否决（在详情页长按卡片「移除关联」）');
@@ -291,9 +314,8 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       if (infer == null) {
         throw const CtlFailure.rejected('这个条目没有推断来源，不能查找相关作品');
       }
-      final bool ai =
-          gates.isModuleOn(ModuleId.ai) &&
-          resolveMediaLinkAiProvider(app().prefsRepo) != null;
+      // AI 模块关着时也是 null（`resolveAiFeatureProvider` 里那一处门）。
+      final bool ai = resolveMediaLinkAiProvider(app().prefsRepo) != null;
       final Map<String, MediaLinkRow> before = <String, MediaLinkRow>{
         for (final MediaLinkRow r in await db().mediaLinksForEndpoint(
           self.kind,

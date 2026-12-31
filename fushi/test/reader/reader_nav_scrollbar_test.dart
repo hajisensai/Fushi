@@ -90,18 +90,16 @@ void main() {
   ScrollPosition position(WidgetTester tester, String tab) =>
       tester.widget<FushiScrollbar>(bar(tab)).controller.position;
 
-  RawScrollbarState<RawScrollbar> state(WidgetTester tester, String tab) =>
-      tester.state<RawScrollbarState<RawScrollbar>>(
-        find
-            .descendant(
-              of: bar(tab),
-              matching: find.byWidgetPredicate((Widget w) => w is RawScrollbar),
-            )
-            .first,
-      );
+  ScrollbarPainter painterOf(WidgetTester tester, String tab) => tester
+      .widgetList<CustomPaint>(
+        find.descendant(of: bar(tab), matching: find.byType(CustomPaint)),
+      )
+      .map((CustomPaint p) => p.foregroundPainter)
+      .whereType<ScrollbarPainter>()
+      .first;
 
   double opacity(WidgetTester tester, String tab) =>
-      state(tester, tab).scrollbarPainter.fadeoutOpacityAnimation.value;
+      painterOf(tester, tab).fadeoutOpacityAnimation.value;
 
   for (final bool apple in <bool>[false, true]) {
     testWidgets('长目录：滚动时出现、停下后淡出，手指一拖到底（apple=$apple）', (
@@ -144,7 +142,7 @@ void main() {
     final double rowRight = tester
         .getRect(find.byType(ReaderTocRow).first)
         .right;
-    final ScrollbarPainter painter = state(tester, 'contents').scrollbarPainter;
+    final ScrollbarPainter painter = painterOf(tester, 'contents');
     expect(
       barRight - rowRight,
       greaterThanOrEqualTo(painter.thickness + painter.crossAxisMargin),

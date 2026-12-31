@@ -23,8 +23,11 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiSettlement, AiWriteBack, withAiSettle;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -64,10 +67,7 @@ final Expando<int> _lastVerdictPruneAt = Expando<int>(
 /// 解析「作品图谱裁决」当前可用的提供商；null = 未指派 / 已删 / 没配全（跳过 AI，
 /// 只剩确定性推断）。
 AiProviderConfig? resolveMediaLinkAiProvider(AiSettingsSource settings) =>
-    settings.aiFeatureAssignments.resolve(
-      AiFeature.mediaLinks,
-      settings.aiProviders,
-    );
+    settings.resolveAiFeatureProvider(AiFeature.mediaLinks);
 
 const String kAiMediaLinkSystemPrompt = '''
 You judge pairs of items from one person's media library (anime / video
@@ -302,6 +302,9 @@ class MediaLinkVerdictCache {
 
   int get _notBefore => _now() - kAiMediaLinkVerdictCacheTtl.inMilliseconds;
 
+  /// 外部 AI 的结论不挂在哪个模型名下：换成用 API 之后也不再为同一对付费。
+  static const String _kExternalModel = '\u0000external-ai';
+
   _CacheSlot _slot(MediaLinkCandidate c, String model) {
     final bool aFirst =
         _endpointSortKey(
@@ -354,9 +357,31 @@ class MediaLinkVerdictCache {
             (aKind: r.aKind, aKey: r.aKey, bKind: r.bKind, bKey: r.bKey): r,
         };
     return <MediaLinkVerdict?>[
-      for (final _CacheSlot slot in slots) _read(slot, rows[_pairOf(slot)]),
+      for (final (int i, _CacheSlot slot) in slots.indexed)
+        _read(slot, rows[_pairOf(slot)]) ??
+            _read(_slot(candidates[i], _kExternalModel), rows[_pairOf(slot)]),
     ];
   }
+
+  /// 外部 AI 说 [candidates] 这几对不用建关联。
+  Future<void> storeExternalUnrelated(List<MediaLinkCandidate> candidates) =>
+      store(candidates, <MediaLinkVerdict?>[
+        for (final MediaLinkCandidate _ in candidates)
+          const MediaLinkVerdict(
+            related: false,
+            relation: MediaLinkRelation.sameWork,
+            fromIsOriginal: null,
+            confidence: 1,
+            reason: '',
+          ),
+      ], _kExternalModel);
+
+  /// 忘掉 [candidates] 这几对的结论（撤销「不用建关联」）：下次照样要问。
+  Future<void> forget(List<MediaLinkCandidate> candidates) =>
+      db.deleteMediaLinkAiVerdicts(<MediaLinkAiVerdictPair>[
+        for (final MediaLinkCandidate c in candidates)
+          _pairOf(_slot(c, _kExternalModel)),
+      ]);
 
   static MediaLinkAiVerdictPair _pairOf(_CacheSlot slot) => (
     aKind: slot.a.kind.dbValue,
@@ -437,6 +462,85 @@ class MediaLinkVerdictCache {
 class AiMediaLinkJudge implements MediaLinkJudge {
   AiMediaLinkJudge({required this.client, required this.provider, this.cache});
 
+  /// 这一批各对的端点（提示词里只有序号）与写回操作。
+  static AiAskTarget askTarget(List<MediaLinkCandidate> batch) {
+    String wire(MediaLinkEndpoint e) => '${e.kind.dbValue}:${e.key}';
+    return AiAskTarget(
+      subject: <String, Object?>{
+        'pairs': <Map<String, Object?>>[
+          for (final (int i, MediaLinkCandidate c) in batch.indexed)
+            <String, Object?>{
+              'i': i,
+              'a': wire(c.from.endpoint),
+              'b': wire(c.to.endpoint),
+            },
+        ],
+      },
+      note:
+          'Answer every pair: links.add when related, links.reject when not '
+          '(it is remembered and never asked again).',
+      keys: <String>{for (final MediaLinkCandidate c in batch) _pairKey(c)},
+      // 三个操作都只动点名的这一对，没写成就抛错。
+      answeredBy: (AiWriteBack write) => _linkWrites.contains(write.op)
+          ? <String>[
+              pair('${write.args['endpoint']}', '${write.args['other']}'),
+            ]
+          : const <String>[],
+      writeBack: const <Map<String, Object?>>[
+        <String, Object?>{
+          'op': 'links.add',
+          'args': <String, Object?>{
+            'endpoint': '<a>',
+            'other': '<b>',
+            'relation': '<relation>',
+            'selfIs': '<direction>',
+          },
+        },
+        <String, Object?>{
+          'op': 'links.reject',
+          'args': <String, Object?>{'endpoint': '<a>', 'other': '<b>'},
+        },
+      ],
+    );
+  }
+
+  static const Set<String> _linkWrites = <String>{
+    'links.add',
+    'links.accept',
+    'links.reject',
+  };
+
+  /// 一对条目不分先后：写回时从哪一端说都算答了这一对。
+  static String pair(String a, String b) =>
+      (<String>[a, b]..sort()).join(' | ');
+
+  static String _pairKey(MediaLinkCandidate c) => pair(
+    '${c.from.endpoint.kind.dbValue}:${c.from.endpoint.key}',
+    '${c.to.endpoint.kind.dbValue}:${c.to.endpoint.key}',
+  );
+
+  /// 外部 AI 了结了这一批里的几对。写回的那几对有了行，下次推断自己看得见；说「不用写」的
+  /// 等同判了「不相关」，记进同一份裁决缓存。
+  Future<bool> _settle(
+    List<MediaLinkCandidate> batch,
+    Set<String> keys,
+    AiSettlement how,
+  ) async {
+    final List<MediaLinkCandidate> pairs = <MediaLinkCandidate>[
+      for (final MediaLinkCandidate c in batch)
+        if (keys.contains(_pairKey(c))) c,
+    ];
+    switch (how) {
+      case AiSettlement.written:
+        break;
+      case AiSettlement.kept:
+        await cache?.storeExternalUnrelated(pairs);
+      case AiSettlement.reopened:
+        await cache?.forget(pairs);
+    }
+    return true;
+  }
+
   final AiChatClient client;
   final AiProviderConfig provider;
 
@@ -478,17 +582,26 @@ class AiMediaLinkJudge implements MediaLinkJudge {
         for (final int i in indexes) candidates[i],
       ];
       final String reply;
-      requestCount++;
       try {
-        reply = await client.complete(
-          provider: provider,
-          messages: <AiChatMessage>[
-            AiChatMessage.system(kAiMediaLinkSystemPrompt),
-            AiChatMessage.user(buildAiMediaLinkUserPrompt(batch)),
-          ],
-          maxTokens: aiMediaLinkMaxTokens(batch.length),
+        reply = await withAiSettle(
+          (Set<String> keys, AiSettlement how) => _settle(batch, keys, how),
+          () => askTarget(batch).run(
+            () => client.complete(
+              provider: provider,
+              messages: <AiChatMessage>[
+                AiChatMessage.system(kAiMediaLinkSystemPrompt),
+                AiChatMessage.user(buildAiMediaLinkUserPrompt(batch)),
+              ],
+              maxTokens: aiMediaLinkMaxTokens(batch.length),
+            ),
+          ),
         );
+        requestCount++;
       } on AiChatFailure catch (e) {
+        // 这一批交给外部 AI 判断（已随 `aiPending` 交出去）：等同「没经 AI」，接着出
+        // 下一批的问题。
+        if (e.handedToAgent) continue;
+        requestCount++;
         if (start == 0) rethrow;
         partialFailure = e;
         break;

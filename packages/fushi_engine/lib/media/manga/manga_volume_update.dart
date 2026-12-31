@@ -57,6 +57,13 @@ final class MangaPageRelocation {
          'every old page needs both its new index and its match kind',
        );
 
+  /// 页号、页图与文字框都没动（只有框里的字变了）的 [pageCount] 页。
+  factory MangaPageRelocation.identity(int pageCount) => MangaPageRelocation(
+    newIndexOfOld: <int?>[for (int i = 0; i < pageCount; i++) i],
+    matches: List<MangaPageMatch>.filled(pageCount, MangaPageMatch.same),
+    newPageCount: pageCount,
+  );
+
   /// 下标 = 旧页号；null = 那一页在新版本里没有了。
   final List<int?> newIndexOfOld;
 

@@ -40,7 +40,7 @@ class LibraryCtlTask {
 
   final ProcessLocalId id;
 
-  /// `attach` / `rematch`。
+  /// `attach` / `rematch` / `export_m4b` / `export_clip`。
   final String kind;
 
   /// 条目键（`book:` / `srt:`）。
@@ -57,12 +57,19 @@ class LibraryCtlTask {
   double? progress;
   bool _cancelRequested = false;
   bool _committing = false;
+  void Function()? _onCancel;
   Map<String, Object?>? result;
   String? error;
   final Completer<void> _done = Completer<void>();
 
   /// 底层函数的取消检查点读这个。
   bool get cancelRequested => _cancelRequested;
+
+  /// 取消被接受时调一次（要主动中止的底层：强杀在跑的 ffmpeg）；已经请求过取消就立刻调。
+  void onCancel(void Function() callback) {
+    _onCancel = callback;
+    if (_cancelRequested) callback();
+  }
 
   /// 是否已进入提交阶段（之后不能取消）。
   bool get committing => _committing;
@@ -172,7 +179,10 @@ class LibraryCtlTaskRegistry {
   LibraryCtlCancelOutcome cancel(LibraryCtlTask task) {
     if (task.isTerminal) return LibraryCtlCancelOutcome.finished;
     if (task.committing) return LibraryCtlCancelOutcome.committing;
-    task._cancelRequested = true;
+    if (!task._cancelRequested) {
+      task._cancelRequested = true;
+      task._onCancel?.call();
+    }
     return LibraryCtlCancelOutcome.requested;
   }
 }

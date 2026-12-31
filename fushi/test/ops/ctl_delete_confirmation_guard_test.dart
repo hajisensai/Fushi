@@ -53,7 +53,7 @@ void main() {
       for (final CtlCommandSpec spec in group.commands) {
         if (spec.run != null && spec.runWhen == null) continue;
         final ArgParser parser = ArgParser();
-        spec.configure?.call(parser);
+        spec.configureParser(parser);
         for (final bool confirmed in <bool>[false, true]) {
           for (final CtlRequestSpec request in probeAllCtlRequests(
             spec,

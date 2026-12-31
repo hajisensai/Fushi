@@ -1,3 +1,4 @@
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -41,13 +42,17 @@ MangaOcrRemoteRunner createInterconnectMangaOcrRunner(
 ///
 /// 每次任务开跑时现读偏好（[MangaOcrWizardEngines.aiRefinerFactory]），设置里
 /// 改了档位不必重开阅读器。
+///
+/// 外部 AI 发起、用户选了由它自己重读时也回 null：只留本机识别结果，交给
+/// `library.ocr.blocks.*` 读写。
 MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
+  if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) return null;
   final MangaAiOcrMode mode = MangaAiOcrMode.fromStorageKey(
     appModel.prefsRepo.mangaOcrAiMode,
   );
   if (mode == MangaAiOcrMode.off) return null;
-  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
-      .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
+  final AiProviderConfig? provider = appModel.prefsRepo
+      .resolveAiFeatureProvider(AiFeature.mangaOcr);
   if (provider == null) return null;
   return MangaAiOcrRefiner(provider: provider, mode: mode);
 }
@@ -55,11 +60,7 @@ MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
 /// 「设置 › AI」里给漫画 OCR 解析到了能用的提供商（不看档位）。设置页用它提示
 /// 「档位开了但没人接」。
 bool mangaAiOcrProviderReady(AppModel appModel) =>
-    appModel.prefsRepo.aiFeatureAssignments.resolve(
-      AiFeature.mangaOcr,
-      appModel.prefsRepo.aiProviders,
-    ) !=
-    null;
+    appModel.prefsRepo.resolveAiFeatureProvider(AiFeature.mangaOcr) != null;
 
 /// 生产依赖集的**唯一**装配点。所有入口都必须经此，不得再手抄参数表。
 ///

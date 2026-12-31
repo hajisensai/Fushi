@@ -84,6 +84,7 @@ abstract final class StatFactReads {
     'getEpubBookMetas': '书表瘦投影，书架 / 阅读器共用',
     'getAllGalgames': '游戏库表',
     'hasGalgameSessionsForUndo': '撤销导入时的跨配置引用检查，只返回是否使用过，不向上层交付会话行',
+    'bookStateRows': '下载书的撤销判据：两次取的行逐字比对有没有变过，不返回统计值给调用方汇总',
     'canUndoBookInsert': '书籍导入撤销的事务内保护，对阅读记录只判断有无，不返回或汇总统计行',
     'deleteMediaSource': '移除来源：经 canUndoBookInsert 判断未下载的占位书有没有使用痕迹，不返回或汇总统计行',
     'getGalgameSessionTitles': '已移除游戏的显示名快照',

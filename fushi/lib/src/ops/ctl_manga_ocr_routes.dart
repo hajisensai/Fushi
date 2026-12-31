@@ -1,9 +1,12 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
+import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -96,6 +99,43 @@ Map<String, Object?> mangaOcrCtlJobJson({
   'queued': queuedDirectories.length,
   if (error != null) 'error': '$error',
 };
+
+/// 大模型重读交给外部 AI 时的那一条：识别完再读文字块，拿不准的改掉写回。[chapters] 是
+/// 在线作品这次识别的各章（从 1 起），本地卷为 null。
+AiPendingItem mangaOcrAiPendingItem({
+  required String key,
+  required List<int>? chapters,
+}) {
+  final Map<String, Object?> target = <String, Object?>{
+    'key': key,
+    if (chapters != null) MangaOcrTextOps.chapter.name: '<one of chapters>',
+  };
+  return AiPendingItem(
+    feature: AiFeature.mangaOcr.storageKey,
+    question:
+        'Wait until the OCR job is done, then re-read the low-confidence '
+        'text blocks against the page images and write back the corrected '
+        'text.',
+    input: <String, Object?>{
+      'subject': <String, Object?>{'key': key, 'chapters': ?chapters},
+    },
+    writeBack: <Map<String, Object?>>[
+      <String, Object?>{
+        'op': 'library.ocr.status',
+        'args': <String, Object?>{'key': key},
+      },
+      <String, Object?>{'op': MangaOcrTextOps.get.id, 'args': target},
+      <String, Object?>{
+        'op': MangaOcrTextOps.set.id,
+        'args': <String, Object?>{
+          ...target,
+          MangaOcrTextOps.editPages.name:
+              '<list of {page, revision, blocks: [{index, text}]}>',
+        },
+      },
+    ],
+  );
+}
 
 class _MangaOcrHandlers {
   _MangaOcrHandlers(this._context);
@@ -234,6 +274,25 @@ class _MangaOcrHandlers {
         );
       }
       throw const CtlFailure.rejected('没有可用的 OCR 引擎，见 app 内提示');
+    }
+    if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
+      final bool online =
+          OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) != null;
+      final List<String> units = <String>[
+        for (final MangaOcrTarget unit in mangaOcrUnitTargets(row))
+          unit.mangaJsonPath,
+      ];
+      AiCallContext.current!.handOver(
+        mangaOcrAiPendingItem(
+          key: LibraryCtlKey(LibraryCtlStore.book, row.bookKey).wire,
+          chapters: online
+              ? <int>[
+                  for (final MangaOcrTarget target in targets)
+                    units.indexOf(target.mangaJsonPath) + 1,
+                ]
+              : null,
+        ),
+      );
     }
     return <String, Object?>{
       'queued': queued,

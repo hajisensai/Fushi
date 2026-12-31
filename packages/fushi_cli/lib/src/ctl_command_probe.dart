@@ -158,7 +158,7 @@ List<CtlRequestSpec> probeAllCtlRequests(
 /// 子命令挂选项同一份）。
 CtlRequestSpec? probeDesktopCtlRequest(CtlCommandSpec spec) {
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return probeCtlRequest(spec, parser);
 }
 

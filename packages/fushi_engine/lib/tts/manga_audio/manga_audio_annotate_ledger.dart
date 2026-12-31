@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
 
 /// 失败发生在哪一遍。
@@ -365,6 +367,23 @@ class MangaAnnotationLedger {
   }
 }
 
+/// 演出稿与失败账本一次提交的日志：`<root>/<sha1(bookKey)>.manga-annotation.commit`，平时
+/// 不存在。标注落地、手工编辑与撤销都同时换这两份，断在中间时下次读其中任何一份之前接着做完
+/// （两个店的读写都先经它 [FileSetCommit.settle]）。
+FileSetCommit mangaAnnotationCommit(Directory root, String bookKey) =>
+    FileSetCommit(
+      File(
+        p.join(
+          root.path,
+          '${sha1.convert(utf8.encode(bookKey))}.manga-annotation.commit',
+        ),
+      ),
+      files: <String>[
+        MangaAudioScriptStore(root).fileFor(bookKey).path,
+        MangaAnnotationLedgerStore(root).fileFor(bookKey).path,
+      ],
+    );
+
 /// 每卷一份账本：`<root>/<sha1(bookKey)>.manga-annotate.json`。
 class MangaAnnotationLedgerStore {
   MangaAnnotationLedgerStore(this.root);
@@ -379,6 +398,7 @@ class MangaAnnotationLedgerStore {
   );
 
   Future<MangaAnnotationLedger> load(String bookKey) async {
+    await mangaAnnotationCommit(root, bookKey).settle();
     final File f = fileFor(bookKey);
     if (!await f.exists()) return MangaAnnotationLedger();
     try {
@@ -389,16 +409,16 @@ class MangaAnnotationLedgerStore {
     }
   }
 
-  /// 原子写；账本空了就删文件。
-  Future<void> save(String bookKey, MangaAnnotationLedger ledger) async {
-    final File f = fileFor(bookKey);
-    if (ledger.isEmpty) {
-      if (await f.exists()) await f.delete();
-      return;
-    }
-    await f.parent.create(recursive: true);
-    final File tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(jsonEncode(ledger.toJson()), flush: true);
-    await tmp.rename(f.path);
-  }
+  /// 要写下的一份；账本空了就删文件。
+  FileSetChange changeFor(String bookKey, MangaAnnotationLedger ledger) =>
+      ledger.isEmpty
+      ? FileSetChange(fileFor(bookKey).path, null)
+      : FileSetChange.text(fileFor(bookKey).path, jsonEncode(ledger.toJson()));
+
+  /// 只写账本。与演出稿一起变的走 [MangaAudioScriptStore.save] 的 `ledger`。
+  Future<void> save(String bookKey, MangaAnnotationLedger ledger) =>
+      mangaAnnotationCommit(
+        root,
+        bookKey,
+      ).commit(<FileSetChange>[changeFor(bookKey, ledger)]);
 }

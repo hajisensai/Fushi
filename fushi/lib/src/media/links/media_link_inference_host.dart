@@ -1,3 +1,4 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/mining/galgame_repository.dart'
     show galgameEntryFromRow;
@@ -458,7 +459,9 @@ Future<int> Function()? mediaLinkInferCallback({
     final MalVideoMetadataProvider mal = MalVideoMetadataProvider(
       client: createAppHttpIoClient(),
     );
-    final AiChatClient? aiClient = provider == null ? null : AiChatClient();
+    final AiChatClient? aiClient = provider == null
+        ? null
+        : AiChatClient(feature: AiFeature.mediaLinks);
     try {
       return await runMediaLinkInference(
         db: appModel.database,

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/focus/main_window_focus_gate.dart';
 
-/// 小说、PDF、漫画共用的阅读时钟生命周期输入（BUG-892 / BUG-6878）。
+/// 小说、PDF、漫画共用的阅读时钟生命周期输入（BUG-892 / BUG-6956）。
 ///
 /// Windows 上 WebView2 子窗取得焦点也会让 Flutter 进入 inactive。此后真正切走
 /// 可能没有第二次 inactive，切回也不一定有 resumed，因此必须独立监听主窗。

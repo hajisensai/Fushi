@@ -432,7 +432,7 @@ void main() {
         expect(main, contains('CreateMutexW'));
         // The launcher never CREATES or holds the app's single-instance mutex
         // (that is the Flutter runner's job). It MAY create its own separate
-        // kUpdateLauncherMutex (BUG-6881) to prevent concurrent launchers, and
+        // kUpdateLauncherMutex (BUG-6965) to prevent concurrent launchers, and
         // probe FushiSingleInstanceMutex read-only via OpenMutexW to wait
         // (bounded) for the app mutex to be released after the parent PID exits
         // (TODO-549).

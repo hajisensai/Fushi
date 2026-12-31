@@ -1748,7 +1748,7 @@ void main() {
             zoomPercent: zoomPercent,
           );
 
-      // 真触摸下「谁在滚、捏合抢不抢得过」由 manga_webtoon_native_scroll_test 验（BUG-6879）。
+      // 真触摸下「谁在滚、捏合抢不抢得过」由 manga_webtoon_native_scroll_test 验（BUG-6960）。
       test('分页 touch-action 恒 none；条漫滚动归浏览器、放大后归 JS', () {
         for (final MangaReadingMode mode in MangaReadingMode.values) {
           final String doc = docFor(mode);

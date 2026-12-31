@@ -1066,7 +1066,7 @@ void main() {
     );
   });
 
-  group('BUG-6880: default transport HTTPS / TLS', () {
+  group('BUG-6962: default transport HTTPS / TLS', () {
     late HttpServer tlsServer;
     late String leafCertPem;
     late List<int> rootCertBytes;
