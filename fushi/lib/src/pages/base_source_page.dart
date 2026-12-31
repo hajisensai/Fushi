@@ -1474,6 +1474,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           sentenceContextCounts: sentenceDraftEnabled
               ? sentenceContextCounts
               : null,
+          sentenceContextLocked: cardCreationEnabled
+              ? sentenceContextLocked
+              : null,
           // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
           // 不画在弹窗 WebView 内）；确认制卡回该层 WebView（item.webViewKey）精确点中该
           // 词条的「+」并带上覆盖项。只跟制卡模块走——卡组分区所有表面都有，句子 / 音频 /
@@ -1729,6 +1732,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// true 的表面必须覆写（[PopupSentenceBridge.contextCounts]）。
   @protected
   ValueListenable<SentenceContextCounts>? get sentenceContextCounts => null;
+
+  /// 本表面草稿的上下文锁（[PopupSentenceBridge.contextLocked]）；null = 没有。
+  @protected
+  ValueListenable<bool>? get sentenceContextLocked => null;
 
   /// Niratan「制卡前调整·选择句子上下文」：把当前会话级草稿的真实上下文句
   /// （上 N / 下 N，已按阅读顺序）+ 当前正查句 + 词在当前句里的偏移打包成 JSON-safe

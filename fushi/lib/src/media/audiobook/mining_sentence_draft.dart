@@ -130,6 +130,59 @@ class MiningSentenceDraft {
   /// 会连带污染收藏句、落库快照与音频高亮）。
   String? _currentEdit;
 
+  /// 锁定时钉住的当前句（拍板台 gclRWg-hGa）；null = 没锁。见 [lock]。
+  MiningDraftSentence? _pinnedCurrent;
+  Object? _pinnedAnchor;
+
+  /// 锁定期间宿主要求过清空（换了词 / 卡已落地 / 弹窗关了），解锁时补做。
+  bool _clearOnUnlock = false;
+
+  final ValueNotifier<bool> _locked = ValueNotifier<bool>(false);
+
+  /// 上下文是否锁定。查词弹窗的「高级制卡」按钮据此换成锁形。
+  ValueListenable<bool> get locked => _locked;
+
+  /// 上下文已锁定：之后查的词制卡都用锁住的那一段（前文 + 钉住的当前句 + 后文，连同它们的
+  /// 手改、移除与音频区间），直到 [unlock]。
+  bool get isLocked => _locked.value;
+
+  /// 锁定时宿主给的音画锚点（视频的 cue：调轴与留白按它所属的字幕流算）；没锁为 null。
+  Object? get lockedAnchor => _pinnedAnchor;
+
+  /// 锁定当前上下文：同一段话里连着给几个词制卡时只选一次前后句（拍板台 gclRWg-hGa）。
+  ///
+  /// [current] 是此刻查词所在的那一句（原句 + 音频区间 + 注音），[anchor] 见
+  /// [lockedAnchor]。锁定期间 [clear] 不生效（解锁时补做）、[setContext] / [editSentence] /
+  /// [setSentenceRemoved] 也不生效——锁住的就是用户选好的这一段；`compose*` 忽略调用方
+  /// 传进来的当前句。媒体本身换了（换集 / 换曲）走 [reset]。
+  void lock(MiningDraftSentence current, {Object? anchor}) {
+    if (isLocked) return;
+    _revision++;
+    _pinnedCurrent = current;
+    _pinnedAnchor = anchor;
+    _clearOnUnlock = false;
+    _locked.value = true;
+  }
+
+  /// 解除锁定。锁定期间换过词或已经制过卡的，锁住的那一段随之丢弃（[clear] 补做）；
+  /// 还停在锁定时那次查词的，前后句选择原样留着。
+  void unlock() {
+    if (!isLocked) return;
+    _revision++;
+    final bool drop = _clearOnUnlock;
+    _pinnedCurrent = null;
+    _pinnedAnchor = null;
+    _clearOnUnlock = false;
+    _locked.value = false;
+    if (drop) clear();
+  }
+
+  /// 媒体换了（换集 / 换曲 / 换有声书音频）：锁住的句子与音频区间都属于旧媒体，连锁一起丢。
+  void reset() {
+    unlock();
+    clear();
+  }
+
   final ValueNotifier<SentenceContextCounts> _contextCounts =
       ValueNotifier<SentenceContextCounts>(kNoSentenceContext);
 
@@ -147,6 +200,10 @@ class MiningSentenceDraft {
   /// 是否有任何手改（上下文句或当前句）。移除不算手改（见 [setSentenceRemoved]）。
   bool get hasEdits => _contextEdits.isNotEmpty || _currentEdit != null;
 
+  /// 预览 / 制卡用的当前句原文：锁定时是钉住的那句，否则是 [lookupSentence]。
+  String currentSentenceText(String lookupSentence) =>
+      _pinnedCurrent?.sentence ?? lookupSentence;
+
   /// 当前已选的「上 N 句」（紧挨当前句之前，按阅读顺序：最靠前的句在 [0]）。
   List<MiningDraftSentence> get prevSentences =>
       List<MiningDraftSentence>.unmodifiable(_prev);
@@ -155,8 +212,9 @@ class MiningSentenceDraft {
   List<MiningDraftSentence> get nextSentences =>
       List<MiningDraftSentence>.unmodifiable(_next);
 
-  /// 草稿是否为空（没有选任何上下文句）。
-  bool get isEmpty => _prev.isEmpty && _next.isEmpty;
+  /// 草稿是否为空（没有选任何上下文句，也没有锁定）。锁定时恒为 false：哪怕锁住的只有
+  /// 一句，卡片用的也是它而不是这次查词的句子。
+  bool get isEmpty => !isLocked && _prev.isEmpty && _next.isEmpty;
 
   /// 已选上下文句总条数（上 N + 下 N，含被移除的——它们仍占着「上 N 句」的位置，
   /// 宿主按这个数重解析上下文）。
@@ -175,6 +233,7 @@ class MiningSentenceDraft {
     List<MiningDraftSentence> prev = const <MiningDraftSentence>[],
     List<MiningDraftSentence> next = const <MiningDraftSentence>[],
   }) {
+    if (isLocked) return;
     _revision++;
     _prev = <MiningDraftSentence>[
       for (final MiningDraftSentence e in prev)
@@ -208,7 +267,7 @@ class MiningSentenceDraft {
     required int index,
     required bool removed,
   }) {
-    if (slot == SentenceContextSlot.current) return false;
+    if (isLocked || slot == SentenceContextSlot.current) return false;
     final bool prevDir = slot == SentenceContextSlot.prev;
     final List<MiningDraftSentence> list = prevDir ? _prev : _next;
     if (index < 0 || index >= list.length) return false;
@@ -252,6 +311,7 @@ class MiningSentenceDraft {
     required int index,
     required String text,
   }) {
+    if (isLocked) return false;
     final String trimmed = text.trim();
     if (slot == SentenceContextSlot.current) {
       _revision++;
@@ -284,8 +344,12 @@ class MiningSentenceDraft {
   }
 
   /// 清空草稿（制卡成功、换词查询或关闭弹窗栈后调用）。手改文本一并丢弃——
-  /// 换了词条/换了句子，上一句的改写没有任何意义。
+  /// 换了词条/换了句子，上一句的改写没有任何意义。锁定时留到解锁再清（见 [lock]）。
   void clear() {
+    if (isLocked) {
+      _clearOnUnlock = true;
+      return;
+    }
     _revision++;
     _prev = const <MiningDraftSentence>[];
     _next = const <MiningDraftSentence>[];
@@ -308,8 +372,8 @@ class MiningSentenceDraft {
   ]) sync* {
     yield* _prev.where((MiningDraftSentence e) => !e.removed);
     yield MiningDraftSentence(
-      sentence: currentSentence,
-      rubySpans: spans,
+      sentence: currentSentenceText(currentSentence),
+      rubySpans: _pinnedCurrent?.rubySpans ?? spans,
       editedSentence: _currentEdit,
     );
     yield* _next.where((MiningDraftSentence e) => !e.removed);
@@ -375,7 +439,10 @@ class MiningSentenceDraft {
     return mergeMiningAudioRanges(<AudioPlaybackRange?>[
       for (final MiningDraftSentence entry in _prev)
         if (!entry.removed) entry.audioRange,
-      currentRange,
+      if (_pinnedCurrent case final MiningDraftSentence pinned)
+        pinned.audioRange
+      else
+        currentRange,
       for (final MiningDraftSentence entry in _next)
         if (!entry.removed) entry.audioRange,
     ]);
@@ -391,14 +458,16 @@ class MiningSentenceDraft {
 /// ```
 /// { 'prev': [句...], 'current': '当前句', 'currentOffset': int?, 'next': [句...],
 ///   'prevRemoved': [bool...], 'nextRemoved': [bool...],
-///   'prevOriginal': [句...], 'nextOriginal': [句...], 'total': int }
+///   'prevOriginal': [句...], 'nextOriginal': [句...], 'total': int,
+///   'locked': bool }
 /// ```
 /// `prev`/`next` 仍列出被移除的句子（对话框要画成删除线、给「恢复」入口），
 /// `prevRemoved`/`nextRemoved` 与之逐位对应；`total` 只数会进卡片的句子（清空了
 /// 文字的句子音频仍在卡上，照样计数）。`prev`/`next` 吐的是生效文本（手改过用
 /// 改后的，清空文字为 `''`），`prevOriginal`/`nextOriginal` 逐位给出宿主原句，
 /// 供对话框的「恢复原文」入口用。
-/// 只认 `prev`/`next`/`total` 的旧消费方不受影响。
+/// `locked`：上下文已锁定（[MiningSentenceDraft.lock]），这时 `current` 是锁住的那句、
+/// 不是这次查词的句子。只认 `prev`/`next`/`total` 的旧消费方不受影响。
 /// [currentOffset] 只是给 JS 定位高亮起点用（词的实际表现形由弹窗侧持有），失配时
 /// 弹窗回退到首次出现匹配——与卡片渲染 `_sentenceValue` 同一容错策略。纯函数、可单测。
 Map<String, Object?> buildSentenceContextPreview({
@@ -420,8 +489,9 @@ Map<String, Object?> buildSentenceContextPreview({
   final String? edited = draft.currentSentenceEdit;
   return <String, Object?>{
     'prev': prev,
-    'current': edited ?? current,
-    'currentOffset': edited == null ? currentOffset : null,
+    'current': edited ?? draft.currentSentenceText(current),
+    // 锁定时当前句未必是这次查词的那一句，偏移同样对不上，交给消费方按词去找。
+    'currentOffset': edited == null && !draft.isLocked ? currentOffset : null,
     'next': next,
     'prevRemoved': <bool>[
       for (final MiningDraftSentence e in draft.prevSentences) e.removed,
@@ -436,6 +506,7 @@ Map<String, Object?> buildSentenceContextPreview({
       for (final MiningDraftSentence e in draft.nextSentences) e.sentence,
     ],
     'total': draft.keptLength,
+    'locked': draft.isLocked,
   };
 }
 

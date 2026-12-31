@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show PrefsOverlay, PrefOverlayRevision;
+    show LocalAudioReferenceKeys, PrefOverlayRevision, PrefsOverlay;
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show
         dbSourcePrefKey,
@@ -11,6 +11,8 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
         kReaderSourcePersistedKey,
         kShortcutBindingsPrefShortKey;
 
+import 'package:fushi/src/creator/mining_tts_fallback.dart'
+    show kTtsFallbackSpeedPref;
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preference_keys.dart'
@@ -101,6 +103,7 @@ Map<ComboScope, int> parseWorkProfileSessionLayers(String raw) {
 /// * 主题：[ThemeNotifier.isProfileThemePrefKey]；
 /// * 视频字幕样式：[WorkProfileScope.videoSubtitleStylePrefKeys]；
 /// * 复习制卡目标：[WorkProfileScope.srsMiningPrefKeys]（目标 / 牌组 / 笔记类型 / 字段映射）；
+/// * 单词音频源：[WorkProfileScope.wordAudioPrefKeys]；
 /// * Anki 制卡设置：牌组 / 笔记类型 / 字段映射 / 标签 / 查重范围（[ankiOverrides]）；
 /// * 查词：词典启用 / 顺序过滤（[view] 的 `lookupFilters`）；
 /// * 按配置停放的设备本地键里随作品走的那些（[WorkProfileScope.workParkedDeviceLocalPrefKeys]：
@@ -280,6 +283,20 @@ class WorkProfileScope extends ChangeNotifier
     'srs_mining_field_mappings',
   };
 
+  /// 单词音频源（反馈 AZeE3s35vj，拍板选 a）：来源列表（含旧版纯 URL 列表）、本地发音库登记与 TTS
+  /// 兜底倍速。登记表跟着来源列表一起走——来源列表按路径引用登记表里的库，另一份配置才有的库
+  /// 不在激活配置的登记表里，只换来源列表就把它当成没装。原生侧的库句柄由
+  /// `AppPrefMirror.localAudioNativeLibraryHandle` 跟着会话重绑；同步 / 整理登记表这类与打开着
+  /// 哪部作品无关的操作走 `LocalAudioManager.global`。
+  static const Set<String> wordAudioPrefKeys = <String>{
+    LocalAudioReferenceKeys.sources,
+    'audio_sources',
+    LocalAudioReferenceKeys.libraries,
+    LocalAudioReferenceKeys.legacyPath,
+    'local_audio_db_display_name',
+    kTtsFallbackSpeedPref,
+  };
+
   /// [key]（`preferences` 表键）是否作品级键：会话期间读写都走覆盖层。设备本地键
   /// （[ProfileKeys.isExcludedPref]）从不随配置走，也就从不进覆盖层；阅读器命名空间里
   /// 的应用级键（[appLevelReaderPrefKeys]）随激活配置走、不随作品走。
@@ -294,6 +311,7 @@ class WorkProfileScope extends ChangeNotifier
     if (key == kPopupHeaderButtonsPrefKey) return true;
     return videoSubtitleStylePrefKeys.contains(key) ||
         srsMiningPrefKeys.contains(key) ||
+        wordAudioPrefKeys.contains(key) ||
         ThemeNotifier.isProfileThemePrefKey(key);
   }
 

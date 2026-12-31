@@ -461,6 +461,40 @@ void main() {
       },
     );
 
+    test('a locked context serves every later lookup until unlocked', () async {
+      final String first = await begin('p1');
+      await context(first, 'set', <String, dynamic>{'prev': 1, 'next': 0});
+      final Map<String, Object?> locked = await context(
+        first,
+        'lock',
+        <String, dynamic>{'locked': true},
+      );
+      expect(locked['locked'], isTrue);
+
+      final String second = await begin('p2');
+      await call('mine', <String, dynamic>{
+        'contextId': second,
+        'fields': <String, dynamic>{
+          'rawFields': <String, dynamic>{'expression': '二'},
+        },
+      });
+      final VideoRemoteMineSelection selection = player.minedSelection!;
+      expect(selection.sentence, '零\n一');
+      expect(selection.startMs, 0);
+      expect(selection.endMs, 1900);
+      // The span is measured on the row it was locked at.
+      expect(player.minedCue!.id, 'p1');
+
+      final Map<String, Object?> unlocked = await context(
+        second,
+        'lock',
+        <String, dynamic>{'locked': false},
+      );
+      expect(unlocked['locked'], isFalse);
+      expect(unlocked['prev'], isEmpty);
+      expect(unlocked['current'], '二');
+    });
+
     test('without context the card is the looked-up row', () async {
       final String id = await begin('p2');
       await call('mine', <String, dynamic>{

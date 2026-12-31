@@ -285,6 +285,9 @@ mixin DictionaryPageMixin {
   /// [onSetSentenceContextToDraft] 同有同无（[PopupSentenceBridge.contextCounts]）。
   ValueListenable<SentenceContextCounts>? get sentenceContextCounts => null;
 
+  /// 本表面草稿的上下文锁（[PopupSentenceBridge.contextLocked]）；null = 没有。
+  ValueListenable<bool>? get sentenceContextLocked => null;
+
   /// Niratan「制卡前调整·选择句子上下文」（视频/首页查词车道）：弹窗打开模态时拉取当前
   /// 草稿真实上下文句 + 当前正查句 + 词偏移做预览。默认 null = 不支持（纯查词页无草稿）。
   /// 视频页覆写返回非空闭包（[buildSentenceContextPreview]）。与 reader 车道
@@ -1793,6 +1796,7 @@ mixin DictionaryPageMixin {
             onSetSentenceContext: onSetSentenceContextToDraft,
             onClearSentenceDraft: onClearSentenceDraftToDraft,
             sentenceContextCounts: sentenceContextCounts,
+            sentenceContextLocked: sentenceContextLocked,
             // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
             // 不画在弹窗 WebView 内）；确认制卡回该层 WebView 精确点中该词条的「+」并带上
             // 覆盖项。只跟制卡模块走——纯查词页也有（对话框只有卡组分区）。

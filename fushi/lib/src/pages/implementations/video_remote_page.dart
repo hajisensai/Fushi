@@ -323,6 +323,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _retry?.cancel();
     unawaited(_disconnect(lookupContextId: lookupContext));
     _contextCounts.dispose();
+    _contextLocked.dispose();
     super.dispose();
   }
 
@@ -1178,6 +1179,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         rethrow;
       }
       final String contextId = begun['contextId'].toString();
+      if (mounted) _contextLocked.value = begun['contextLocked'] == true;
       if (serial != _lookupSerial ||
           !mounted ||
           !_foreground ||
@@ -1419,10 +1421,17 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
       _contextCounts;
 
+  /// 电脑上那份上下文有没有锁住：开查词时与每次预览都由电脑报（旧版电脑不报 = 没锁）。
+  final ValueNotifier<bool> _contextLocked = ValueNotifier<bool>(false);
+
+  @override
+  ValueListenable<bool> get sentenceContextLocked => _contextLocked;
+
   void _adoptContextPreview(String contextId, Map<String, Object?> preview) {
     // 等电脑回话期间换了词：那是上一次查词的草稿。
     if (!mounted || contextId != _lookupContextId) return;
     _contextPreview = preview;
+    _contextLocked.value = preview['locked'] == true;
     int count(String key) => (preview[key] as List<Object?>?)?.length ?? 0;
     _contextCounts.value = (prev: count('prev'), next: count('next'));
   }
@@ -1562,6 +1571,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       setContext: onSetSentenceContextToDraft!,
       editSentence: onEditSentenceContextText,
       removeSentence: onRemoveSentenceContext,
+      setLocked: (bool locked) async {
+        await _lookupContext('lock', args: <String, dynamic>{'locked': locked});
+      },
     ),
     onClosed: onStopSentenceAudioPreviewToDraft,
   );
@@ -1596,7 +1608,8 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       // 卡落地后电脑清空了这次查词的草稿。
       if (task['status'] == 'succeeded' && contextId == _lookupContextId) {
         _contextPreview = null;
-        _contextCounts.value = kNoSentenceContext;
+        // 锁定的上下文制完卡还在。
+        if (!_contextLocked.value) _contextCounts.value = kNoSentenceContext;
       }
       return result;
     } catch (e) {

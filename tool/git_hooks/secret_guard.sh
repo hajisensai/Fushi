@@ -13,6 +13,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # someone runs install.sh again, so what else a commit has to pass starts here.
 if [ "${1:-}" = staged ]; then
   bash "$here/sched_generation_guard.sh"
+  bash "$here/dart_format_staged.sh"
 fi
 # python3 first; on Windows `python3` may be the Store stub, so probe each.
 for py in python3 python; do

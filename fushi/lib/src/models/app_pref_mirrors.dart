@@ -57,8 +57,12 @@ enum AppPrefMirror {
   ),
 
   /// 主进程与弹窗进程各按启用顺序持有库槽位。基础偏好整表替换后，
-  /// 即使槽位数不变也要重绑，空配置则清掉上一份句柄。
-  localAudioNativeLibraryHandle('localAudio.nativeLibraryHandle'),
+  /// 即使槽位数不变也要重绑，空配置则清掉上一份句柄。登记表随作品会话走
+  /// （`WorkProfileScope.wordAudioPrefKeys`），打开 / 离开作品同样重绑。
+  localAudioNativeLibraryHandle(
+    'localAudio.nativeLibraryHandle',
+    causes: PrefsSnapshotCause.all,
+  ),
 
   /// 字体随配置走：界面 / 视频字幕 / 游戏文本 / 复习卡面的字体链按新的生效值重新解析
   /// （解析结果没变时是 no-op）；有声书悬浮字幕样式同理。弹窗进程不承载这两样。

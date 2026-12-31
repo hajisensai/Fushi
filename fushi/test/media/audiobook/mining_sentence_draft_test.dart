@@ -970,6 +970,104 @@ void main() {
     });
   });
 
+  group('锁定上下文（拍板台 gclRWg-hGa）', () {
+    AudioPlaybackRange range(int startMs, int endMs) =>
+        AudioPlaybackRange(audioFileIndex: 0, startMs: startMs, endMs: endMs);
+    MiningSentenceDraft picked() => MiningSentenceDraft()
+      ..setContext(
+        prev: <MiningDraftSentence>[
+          MiningDraftSentence(sentence: '甲。', audioRange: range(0, 900)),
+          MiningDraftSentence(sentence: 'えっと。', audioRange: range(1000, 1900)),
+        ],
+      )
+      ..setSentenceRemoved(
+        slot: SentenceContextSlot.prev,
+        index: 1,
+        removed: true,
+      )
+      ..lock(
+        MiningDraftSentence(sentence: '乙。', audioRange: range(2000, 2900)),
+        anchor: 'cue',
+      );
+
+    test('提交后再锁定或解锁，旧任务不得清掉这一版草稿', () {
+      final MiningSentenceDraft draft = MiningSentenceDraft()
+        ..setContext(prev: const [MiningDraftSentence(sentence: '甲。')]);
+      final beforeLock = draft.captureRevision();
+      draft.lock(const MiningDraftSentence(sentence: '乙。'));
+      expect(beforeLock(), isFalse);
+      final whileLocked = draft.captureRevision();
+      draft.setContext();
+      expect(whileLocked(), isTrue);
+      draft.unlock();
+      expect(whileLocked(), isFalse);
+      expect(draft.composeText('丙。'), '甲。\n丙。');
+    });
+
+    test('制卡后、换了词以后，卡片仍是锁住的那一段（文本与音频）', () {
+      final MiningSentenceDraft draft = picked();
+      for (int i = 0; i < 2; i++) {
+        // 落卡成功、下一次查词都会清空草稿；查的是另一句里的词。
+        draft.clear();
+        expect(draft.composeText('丙。'), '甲。\n乙。');
+        final AudioPlaybackRange? audio = draft.composeAudioRange(
+          range(5000, 5900),
+        );
+        expect(audio?.startMs, 0);
+        expect(audio?.endMs, 2900);
+      }
+      expect(draft.isEmpty, isFalse);
+      expect(draft.lockedAnchor, 'cue');
+      final Map<String, Object?> preview = buildSentenceContextPreview(
+        draft: draft,
+        current: '丙。',
+        currentOffset: 0,
+      );
+      expect(preview['locked'], isTrue);
+      expect(preview['current'], '乙。');
+      expect(preview['currentOffset'], isNull);
+    });
+
+    test('锁着时改不动：加减句、手改、移除都不生效', () {
+      final MiningSentenceDraft draft = picked()..setContext();
+      expect(
+        draft.editSentence(slot: SentenceContextSlot.prev, index: 0, text: 'x'),
+        isFalse,
+      );
+      expect(
+        draft.setSentenceRemoved(
+          slot: SentenceContextSlot.prev,
+          index: 1,
+          removed: false,
+        ),
+        isFalse,
+      );
+      expect(draft.composeText('丙。'), '甲。\n乙。');
+    });
+
+    test('解锁：没换过词的留着选择，换过词的回到只有当前句', () {
+      final MiningSentenceDraft same = picked()..unlock();
+      expect(same.composeText('乙。'), '甲。\n乙。');
+
+      final MiningSentenceDraft moved = picked()
+        ..clear()
+        ..unlock();
+      expect(moved.isLocked, isFalse);
+      expect(moved.composeText('丙。'), '丙。');
+      expect(moved.lockedAnchor, isNull);
+    });
+
+    test('只锁当前句也算有上下文；换媒体 reset 连锁一起丢', () {
+      final MiningSentenceDraft draft = MiningSentenceDraft()
+        ..lock(const MiningDraftSentence(sentence: '乙。'));
+      expect(draft.isEmpty, isFalse);
+      draft.reset();
+      expect(draft.isLocked, isFalse);
+      expect(draft.isEmpty, isTrue);
+      expect(draft.composeText('丙。'), '丙。');
+    });
+  });
+
   test('contextCounts 跟着草稿的实际句数走：整体设置、清空各通知一次，没变不通知', () {
     final MiningSentenceDraft draft = MiningSentenceDraft();
     final List<SentenceContextCounts> seen = <SentenceContextCounts>[];

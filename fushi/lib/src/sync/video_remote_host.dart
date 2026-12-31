@@ -499,6 +499,11 @@ final class VideoRemoteHost implements VideoRemoteService {
   VideoRemotePlaybackBinding? _binding;
   String? _identity;
   String _sessionId = '';
+
+  /// The context the phone locked (`lookupContext` action `lock`): later
+  /// lookups of the same phone in the same video reuse this draft until it is
+  /// unlocked.
+  ({String peerId, MiningSentenceDraft draft})? _lockedContext;
   int _serial = 0;
   int _subtitleVersion = 0;
   int _favoriteVersion = 0;
@@ -571,6 +576,7 @@ final class VideoRemoteHost implements VideoRemoteService {
     if (!identical(binding, _binding)) {
       return;
     }
+    _lockedContext = null;
     binding.removeListener(_changed);
     _binding = null;
     _identity = null;
@@ -610,6 +616,7 @@ final class VideoRemoteHost implements VideoRemoteService {
     final List<VideoRemoteCue> next = binding.cues();
     if (identity != _identity) {
       _identity = identity;
+      _lockedContext = null;
       _sessionId = '${_now().microsecondsSinceEpoch}_${++_serial}';
       _lookup = null;
       // A reported failure belongs to the session it was raised in.
@@ -989,7 +996,7 @@ final class VideoRemoteHost implements VideoRemoteService {
       final bool Function() sameDraft = lookup.draft.captureRevision();
       final Future<Map<String, Object?>> work =
           Future<Map<String, Object?>>.sync(
-            () => binding.mine(lookup.cue, fields, selection),
+            () => binding.mine(lookup.mineCue, fields, selection),
           );
       unawaited(
         work.then<void>(
@@ -1225,6 +1232,12 @@ final class VideoRemoteHost implements VideoRemoteService {
               ? handedOver.pausedAtMs
               : (before['positionMs'] as num?)?.toInt(),
           holdsPlayback: pause,
+          draft: switch (_lockedContext) {
+            (peerId: final String owner, draft: final MiningSentenceDraft draft)
+                when owner == peerId && draft.isLocked =>
+              draft..clear(),
+            _ => MiningSentenceDraft(),
+          },
         ),
       );
       try {
@@ -1246,6 +1259,7 @@ final class VideoRemoteHost implements VideoRemoteService {
         'contextId': lookup.id,
         'cue': cue.toJson(),
         'sentence': cue.mineText,
+        'contextLocked': lookup.draft.isLocked,
       };
     }
     if (operation == 'favoriteSet') {
@@ -1446,6 +1460,24 @@ final class VideoRemoteHost implements VideoRemoteService {
         }
       case 'clear':
         draft.clear();
+      case 'lock':
+        final Object? locked = body['locked'];
+        if (locked is! bool) {
+          throw const VideoRemoteException(400, 'invalid_argument');
+        }
+        if (locked) {
+          draft.lock(
+            MiningDraftSentence(
+              sentence: lookup.cue.mineText,
+              audioRange: _cueSpan(lookup.cue),
+            ),
+            anchor: lookup.cue,
+          );
+          _lockedContext = (peerId: lookup.peerId, draft: draft);
+        } else {
+          draft.unlock();
+          _lockedContext = null;
+        }
       case 'previewAudio':
         lookup.previewed = true;
         final VideoRemoteMineSelection selection = _selection(lookup);
@@ -1456,7 +1488,7 @@ final class VideoRemoteHost implements VideoRemoteService {
           played =
               preview != null &&
               selection.endMs > selection.startMs &&
-              await preview(lookup.cue, selection.startMs, selection.endMs);
+              await preview(lookup.mineCue, selection.startMs, selection.endMs);
         } finally {
           _adoptAudition(lookup);
         }
@@ -1484,6 +1516,12 @@ final class VideoRemoteHost implements VideoRemoteService {
     };
   }
 
+  static AudioPlaybackRange _cueSpan(VideoRemoteCue cue) => AudioPlaybackRange(
+    audioFileIndex: 0,
+    startMs: cue.startMs,
+    endMs: cue.endMs,
+  );
+
   /// The desktop page's "N rows before / after" rule
   /// (`_setSentenceContextToDraft`) over the rows the phone lists: the
   /// anchor's own track in time order, replacing the previous selection.
@@ -1502,14 +1540,8 @@ final class VideoRemoteHost implements VideoRemoteService {
       lookup.draft.setContext();
       return;
     }
-    MiningDraftSentence entry(VideoRemoteCue cue) => MiningDraftSentence(
-      sentence: cue.mineText,
-      audioRange: AudioPlaybackRange(
-        audioFileIndex: 0,
-        startMs: cue.startMs,
-        endMs: cue.endMs,
-      ),
-    );
+    MiningDraftSentence entry(VideoRemoteCue cue) =>
+        MiningDraftSentence(sentence: cue.mineText, audioRange: _cueSpan(cue));
     final int prevStart = math.max(0, idx - prevCount);
     final int nextEnd = math.min(rows.length, idx + 1 + nextCount);
     lookup.draft.setContext(
@@ -1527,13 +1559,7 @@ final class VideoRemoteHost implements VideoRemoteService {
   VideoRemoteMineSelection _selection(_RemoteLookup lookup) {
     final VideoRemoteCue cue = lookup.cue;
     final MiningSentenceDraft draft = lookup.draft;
-    final AudioPlaybackRange? range = draft.composeAudioRange(
-      AudioPlaybackRange(
-        audioFileIndex: 0,
-        startMs: cue.startMs,
-        endMs: cue.endMs,
-      ),
-    );
+    final AudioPlaybackRange? range = draft.composeAudioRange(_cueSpan(cue));
     final bool adjusted = !draft.isEmpty || draft.currentSentenceEdit != null;
     final String merged = draft.composeText(cue.mineText);
     return VideoRemoteMineSelection(
@@ -1833,6 +1859,7 @@ final class _RemoteLookup {
     this.controlRevision,
     this.pausedAtMs, {
     required this.holdsPlayback,
+    required this.draft,
   });
   final String id, peerId, sessionId;
   final int subtitleVersion;
@@ -1866,7 +1893,14 @@ final class _RemoteLookup {
   bool previewed = false;
 
   /// This lookup's sentence-context draft (`lookupContext`).
-  final MiningSentenceDraft draft = MiningSentenceDraft();
+  final MiningSentenceDraft draft;
+
+  /// The row a card's span is measured on (its track's delay and padding): the
+  /// row the context was locked at, otherwise the looked-up row.
+  VideoRemoteCue get mineCue => switch (draft.lockedAnchor) {
+    final VideoRemoteCue locked => locked,
+    _ => cue,
+  };
 }
 
 final class _RemoteMineTask {

@@ -4911,6 +4911,27 @@ $liveConfigJs
   ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
       _mining.draft.contextCounts;
 
+  @override
+  ValueListenable<bool> get sentenceContextLocked => _mining.draft.locked;
+
+  /// 锁定 / 解锁当前上下文。锚点记有声书控制器：锁住的音频区间只对它的那几个文件成立。
+  Future<void> _setSentenceContextLocked(bool locked) async {
+    if (!locked) {
+      _mining.draft.unlock();
+      return;
+    }
+    final String current =
+        appModel.currentMediaSource?.currentSentence.text ?? '';
+    _mining.draft.lock(
+      MiningDraftSentence(
+        sentence: current,
+        rubySpans: _selection.rubyForSentence(current),
+        audioRange: _currentSentenceAudioRange(),
+      ),
+      anchor: _audiobook.controller,
+    );
+  }
+
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见
   /// [_prepareMiningContext]），词偏移取查词时缓存的 [ReaderSelectionController.sentenceOffset]，保证预览
@@ -4981,6 +5002,7 @@ $liveConfigJs
         setContext: onSetSentenceContextToDraft,
         editSentence: onEditSentenceContextText,
         removeSentence: onRemoveSentenceContext,
+        setLocked: _setSentenceContextLocked,
       ),
       audio: hasAudiobook
           ? AdvancedMiningAudioSection(

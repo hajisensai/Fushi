@@ -39,7 +39,8 @@ void main() {
     test('await 前快照 cue 句 + 加粗偏移成局部 final', () {
       for (final String snapshot in [
         'final String snapshotCueSentence =',
-        'final int? snapshotSentenceOffset = _selection.sentenceOffset',
+        'final int? snapshotSentenceOffset = _mining.draft.isLocked',
+        ': _selection.sentenceOffset;',
       ]) {
         expect(
           prepared.indexOf(snapshot),

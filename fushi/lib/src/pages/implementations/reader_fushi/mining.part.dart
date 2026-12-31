@@ -67,7 +67,10 @@ extension _ReaderMining on _ReaderFushiPageState {
     final String snapshotCueSentence = _mining.draft.isEmpty
         ? appModel.currentMediaSource?.currentCueSentence.text ?? ''
         : sentence;
-    final int? snapshotSentenceOffset = _selection.sentenceOffset;
+    // 锁定上下文时句子是锁住的那一段，查词句里的偏移对不上它：按词去找。
+    final int? snapshotSentenceOffset = _mining.draft.isLocked
+        ? null
+        : _selection.sentenceOffset;
     // 同一条快照纪律：制卡位置读的是选区快照的句范围 / 位置机的可信位置，
     // 两个都会被 await 悬挂期间的第二次查词（或一次翻页）改写，必须在这里定格。
     final int? snapshotCharPosition = _miningCharPosition();

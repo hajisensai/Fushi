@@ -2756,6 +2756,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               onSetSentenceContext: null,
                               onClearSentenceDraft: null,
                               contextCounts: null,
+                              contextLocked: _capturedDraft.locked,
                             ),
                             crossAppAudio: null,
                             input: null,
@@ -2999,6 +3000,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 抓取上下文合成的例句（当前句 + 草稿里选的前后句）；没有抓取上下文时 null。
   String? get _capturedMiningSentence {
     final CapturedSentenceContext? context = _activeCapturedContext;
+    // 锁定的上下文对后面查的每个词都有效，不要求这次查词也带着抓取上下文。
+    if (_capturedDraft.isLocked) return _capturedDraft.composeText('');
     if (context == null || context.current.isEmpty) return null;
     return _capturedDraft.composeText(context.current);
   }
@@ -3007,6 +3010,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 没有句子分区；手输查词没有来源，拍板台 rf--UcsGta 明确不做）。
   AdvancedMiningSentenceSection? _capturedSentenceSection() {
     final CapturedSentenceContext? context = _activeCapturedContext;
+    // 锁着时分区总在：它是解锁的入口。
+    if (_capturedDraft.isLocked) {
+      return capturedContextSentenceSection(
+        draft: _capturedDraft,
+        context: context ?? CapturedSentenceContext.empty,
+      );
+    }
     if (context == null || !context.hasNeighbours) return null;
     return capturedContextSentenceSection(
       draft: _capturedDraft,

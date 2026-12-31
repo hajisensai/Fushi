@@ -106,7 +106,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     // TODO-393 / BUG-缓存串味：每次新查词都从「只制当前句」起步，丢弃上一个词的
     // 「上 N 句 / 下 N 句」上下文选择。热槽 WebView 复用使弹窗 DOM 不重载，草稿若不
     // 在此清空，上一个词攒的上下文会带到下一个词的卡（用户报「弹窗会缓存」）。
-    _miningDraft.clear();
+    _beginLookupDraft();
     // 制卡要裁「用户正在学的那句」的真实声轨音频。锚定 cue 的来源按查词入口分（BUG-966）：
     // 字幕跳转列表点词查词传 [overrideCue]=被点条目（可能远离播放头，点列表只暂停不 seek），
     // 必须优先用它，否则制卡音频锚到播放位置那句、截出别的句子的声音。主画面字幕 overlay

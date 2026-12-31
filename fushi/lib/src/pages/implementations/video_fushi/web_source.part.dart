@@ -2225,7 +2225,10 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 截帧再落卡（[_runWebMineQueue]）。无锚点 cue（还没查过词 / 无字幕轨）时退回纯字段制卡。
   Future<MinePopupResult> _onWebMineEntry(Map<String, String> fields) async {
     final VideoPlayerController? controller = _state._controller;
-    final AudioCue? cue = _state._lastLookupCue ?? controller?.currentCue;
+    final AudioCue? cue =
+        _state._lockedMiningCue ??
+        _state._lastLookupCue ??
+        controller?.currentCue;
     final VideoBookRow? row = _state._bookRow;
     if (controller == null || cue == null || row == null) {
       return _state._mineFieldsOnly(_withLookupSentence(fields));
@@ -2287,7 +2290,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       _state
           ._videoMiningText(
             controller,
-            _state._lastLookupCue ?? controller?.currentCue,
+            _state._lockedMiningCue ??
+                _state._lastLookupCue ??
+                controller?.currentCue,
           )
           .sentence,
     );
