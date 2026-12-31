@@ -28,6 +28,8 @@ import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/lyrics/music_local_lyrics.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
+import 'package:fushi_engine/media/music/music_disc_art_scan.dart'
+    show musicAlbumTitleKey;
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind, kMusicVideoExtensions, parseAnimeEpisodeMusicVideoRef;
 import 'package:fushi_engine/media/music/server/music_server.dart'
@@ -761,25 +763,9 @@ class EngineMusicLibraryHost {
   /// 「光盘」：从光盘添加的专辑 + 专辑目录里认得出盘面扫描图的专辑。按内容判的图还没判完时
   /// [RemoteMusicDiscs.pending] 为真，判完再问就有了。
   Future<RemoteMusicDiscs> discs() async {
-    final FushiDatabase db = _db;
-    final Set<String> hidden = await _ids(db, _hiddenAlbums);
-    final Set<String> hiddenTracks = await _ids(db, _hiddenTracks);
-    final List<MusicAlbumRow> albums = <MusicAlbumRow>[
-      for (final MusicAlbumRow a in await db.listMusicAlbums())
-        if (!hidden.contains(a.albumUid)) a,
-    ];
-    final Map<String, List<String>> paths = <String, List<String>>{};
-    for (final MusicTrackRow t in await db.listMusicTracks()) {
-      final String? album = t.albumUid;
-      if (album == null || hiddenTracks.contains(t.trackUid)) continue;
-      (paths[album] ??= <String>[]).add(rootRegistry.localPathOrEmpty(t.path));
-    }
+    final List<MusicAlbumRow> albums = await _visibleAlbums();
     final ({Map<String, MusicHostDiscImage> found, bool pending}) art =
-        await _discArt.find(<String, ({String title, List<String> trackPaths})>{
-          for (final MusicAlbumRow a in albums)
-            if (paths[a.albumUid] case final List<String> tracks)
-              a.albumUid: (title: a.title, trackPaths: tracks),
-        });
+        await _findDiscArt(albums, await _db.listMusicTracks());
     return RemoteMusicDiscs(
       items: <RemoteMusicDisc>[
         for (final MusicAlbumRow a in albums)
@@ -795,10 +781,53 @@ class EngineMusicLibraryHost {
 
   /// 专辑的盘面图（长边不超过 [kMusicHostDiscArtLongEdge]）；没有 / 不公开为 null。
   Future<Uint8List?> discArt(String albumUid) async {
-    if (await _hidden(_db, _hiddenAlbums, albumUid)) return null;
-    // host 重启后、或专辑刚认出来时还没列过：现列一次。
-    if (_discArt.imageOf(albumUid) == null) await discs();
-    return _discArt.read(albumUid);
+    final List<MusicAlbumRow> visible = await _visibleAlbums();
+    final String? title = visible
+        .where((MusicAlbumRow a) => a.albumUid == albumUid)
+        .firstOrNull
+        ?.title;
+    if (title == null) return null;
+    // 图只在同名的几个版本之间借（[shareMusicDiscArtAcrossVersions]），认这几张就够。
+    final String key = musicAlbumTitleKey(title);
+    final List<MusicAlbumRow> versions = <MusicAlbumRow>[
+      for (final MusicAlbumRow a in visible)
+        if (a.albumUid == albumUid || musicAlbumTitleKey(a.title) == key) a,
+    ];
+    final MusicHostDiscImage? image =
+        (await _findDiscArt(versions, <MusicTrackRow>[
+          for (final MusicAlbumRow a in versions)
+            ...await _db.listMusicTracks(albumUid: a.albumUid),
+        ])).found[albumUid];
+    return image == null ? null : readMusicHostDiscImage(image);
+  }
+
+  /// 请求方看得见的专辑。
+  Future<List<MusicAlbumRow>> _visibleAlbums() async {
+    final FushiDatabase db = _db;
+    final Set<String> hidden = await _ids(db, _hiddenAlbums);
+    return <MusicAlbumRow>[
+      for (final MusicAlbumRow a in await db.listMusicAlbums())
+        if (!hidden.contains(a.albumUid)) a,
+    ];
+  }
+
+  /// 在 [albums]（都看得见）里找盘面图；[tracks] 里看不见的曲目不算。
+  Future<({Map<String, MusicHostDiscImage> found, bool pending})> _findDiscArt(
+    List<MusicAlbumRow> albums,
+    List<MusicTrackRow> tracks,
+  ) async {
+    final Set<String> hidden = await _ids(_db, _hiddenTracks);
+    final Map<String, List<String>> paths = <String, List<String>>{};
+    for (final MusicTrackRow t in tracks) {
+      final String? album = t.albumUid;
+      if (album == null || hidden.contains(t.trackUid)) continue;
+      (paths[album] ??= <String>[]).add(rootRegistry.localPathOrEmpty(t.path));
+    }
+    return _discArt.find(<String, ({String title, List<String> trackPaths})>{
+      for (final MusicAlbumRow a in albums)
+        if (paths[a.albumUid] case final List<String> own)
+          a.albumUid: (title: a.title, trackPaths: own),
+    });
   }
 
   /// 视频库 bookUid + 集号 → 本机文件（[themeSongFilesOf] 展开播放列表，只留本机路径）。
