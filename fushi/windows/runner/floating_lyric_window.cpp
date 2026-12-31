@@ -71,6 +71,8 @@ constexpr UINT kTopmostGuardIntervalMs = 800;
 // 淡出开始，不在停留期间空转重绘。胶囊走完即停表。
 constexpr UINT_PTR kNoticeTimerId = 4;
 constexpr UINT kNoticeFrameMs = 16;
+// 台词窗收起 / 显示的淡变（SetCaptionIdle），走完即停表。
+constexpr UINT_PTR kCaptionFadeTimerId = 5;
 // 胶囊几何（96-DPI 逻辑 px）：贴正文窗底部居中，左右让出 resize 角。
 constexpr float kNoticeMarginDip = 10.0f;
 constexpr float kNoticeSideInsetDip = 24.0f;
@@ -590,6 +592,9 @@ bool FloatingLyricWindow::Show(HWND owner) {
     visible_ = false;
     return false;
   }
+  if (!visible_) {
+    caption_idle_.OnShown(GetTickCount64());
+  }
   visible_ = true;
   // BUG-2613 — 正文窗压在游戏上：落在它上面的物理左键（点字查词 / 拖动 / 滚动条）
   // 要向注入侧发布 Popup 护盾请求，采样型引擎才不会把这一下当成点游戏推进台词。
@@ -630,6 +635,9 @@ void FloatingLyricWindow::Hide() {
   StopHoverLookupPolling();
   StopToolbarRevealPolling();
   StopTopmostGuard();
+  if (hwnd_ != nullptr) {
+    KillTimer(hwnd_, kCaptionFadeTimerId);
+  }
   // 隐藏期间提示没人看得见，下次显示时也不该冒出一条过期的失败。
   ClearNotice();
   toolbar_revealed_ = false;
@@ -832,6 +840,8 @@ void FloatingLyricWindow::FlashNotice(const std::wstring& text,
   notice_exit_at_ms_ = now + static_cast<ULONGLONG>(notice_enter_ms_) +
                        static_cast<ULONGLONG>(std::max(0, hold_ms));
   notice_rect_valid_ = false;
+  // 提示画在台词窗里：收起着就先把窗亮出来，不然没人看得见这条提示。
+  UpdateCaptionIdle();
   ScheduleNoticeTick(now);
   RequestRender();
 }
@@ -1019,6 +1029,51 @@ void FloatingLyricWindow::SetToolbarAutoHide(bool enabled) {
   // 关掉自动隐藏 = 立刻恒显；打开 = 立刻按当前光标位置判一次，不必等下一拍。
   toolbar_revealed_ = !ToolbarAutoHideActive() || CursorInToolbarRevealZone();
   ApplyToolbarVisibility();
+}
+
+void FloatingLyricWindow::SetCaptionIdle(int mode, int enter_ms, int exit_ms) {
+  caption_idle_.Configure(fushi::CaptionIdleModeFromInt(mode), enter_ms,
+                          exit_ms, GetTickCount64());
+  UpdateCaptionIdle();
+}
+
+void FloatingLyricWindow::UpdateCaptionIdle() {
+  if (!hook_text_mode_ || hwnd_ == nullptr || !visible_) {
+    return;
+  }
+  // 查词卡开着时不能收：卡片指着台词里的那个字，用户还在对照着看。
+  const bool card_open = topmost_ceiling_ && topmost_ceiling_() != nullptr;
+  const bool held = pressed_ || dragging_ || scroll_thumb_dragging_ ||
+                    card_open || !notice_text_.empty();
+  if (!caption_idle_.Update(GetTickCount64(), CursorInToolbarRevealZone(),
+                            held)) {
+    return;
+  }
+  SetTimer(hwnd_, kCaptionFadeTimerId, kNoticeFrameMs, nullptr);
+  RequestRender();
+}
+
+void FloatingLyricWindow::DrawCaptionIdleMarker(float width) {
+  const float w = ScaleForDpi(kTextGripWidthDip);
+  const float h = ScaleForDpi(kTextGripHeightDip);
+  const float x = (width - w) / 2.0f;
+  const float y = ScaleForDpi(kTextGripTopDip);
+  const float edge = std::max(1.0f, ScaleForDpi(1.0f));
+  const auto fill = [&](float grow, uint32_t argb) {
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> marker_brush;
+    render_target_->CreateSolidColorBrush(ColorFromArgb(argb),
+                                          marker_brush.GetAddressOf());
+    if (marker_brush == nullptr) return;
+    const float radius = h / 2.0f + grow;
+    render_target_->FillRoundedRectangle(
+        D2D1::RoundedRect(
+            D2D1::RectF(x - grow, y - grow, x + w + grow, y + h + grow),
+            radius, radius),
+        marker_brush.Get());
+  };
+  // 浅色把手加一圈深色边：游戏画面是亮是暗都看得见。
+  fill(edge, 0x40000000);
+  fill(0.0f, 0x80FFFFFF);
 }
 
 void FloatingLyricWindow::SetToolbarLabels(bool enabled) {
@@ -1753,6 +1808,14 @@ LRESULT FloatingLyricWindow::HandleMessage(HWND hwnd, UINT message,
       }
       if (wparam == kToolbarRevealTimerId) {
         UpdateToolbarReveal();
+        UpdateCaptionIdle();
+        return 0;
+      }
+      if (wparam == kCaptionFadeTimerId) {
+        if (!caption_idle_.Animating(GetTickCount64())) {
+          KillTimer(hwnd, kCaptionFadeTimerId);
+        }
+        RequestRender();
         return 0;
       }
       if (wparam != kHoverLookupTimerId) {
@@ -3040,6 +3103,17 @@ void FloatingLyricWindow::Render() {
   // 提示胶囊最后画，盖在正文与工具条之上。
   DrawNotice(static_cast<float>(width), static_cast<float>(height));
 
+  // 平时收起（SetCaptionIdle）。隐藏到底时把整帧清成 alpha 0、只留把手：分层窗按像素
+  // 判命中，看不见的台词不能还挡着游戏的点击。上面照常排版，滚动行程与点字几何因此一直
+  // 是当前这句的，亮出来那一刻就能点。
+  const float caption_opacity =
+      hook_text_mode_ ? caption_idle_.Opacity(GetTickCount64()) : 1.0f;
+  const bool caption_hidden = caption_opacity <= 0.0f;
+  if (caption_hidden) {
+    render_target_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    DrawCaptionIdleMarker(static_cast<float>(width));
+  }
+
   HRESULT hr = render_target_->EndDraw();
   if (hr == D2DERR_RECREATE_TARGET) {
     DiscardDeviceResources();
@@ -3053,7 +3127,11 @@ void FloatingLyricWindow::Render() {
   POINT dst = {wr.left, wr.top};
   BLENDFUNCTION blend = {};
   blend.BlendOp = AC_SRC_OVER;
-  blend.SourceConstantAlpha = 255;
+  blend.SourceConstantAlpha =
+      caption_hidden
+          ? 255
+          : static_cast<BYTE>(std::lround(
+                std::clamp(caption_opacity, 1.0f / 255.0f, 1.0f) * 255.0f));
   blend.AlphaFormat = AC_SRC_ALPHA;
   UpdateLayeredWindow(hwnd_, screen_dc, &dst, &size, mem_dc, &src, 0, &blend,
                       ULW_ALPHA);

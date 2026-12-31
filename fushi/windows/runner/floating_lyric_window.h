@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "caption_idle_reveal.h"
 #include "hook_toolbar_window.h"
 #include "lyric_continuation_indent.h"
 
@@ -228,6 +229,9 @@ class FloatingLyricWindow {
   // 工具条所在区域才现身。**真隐藏而不是降透明度**——这个窗口盖在游戏上，每一个
   // 还在的像素都是玩家点不到的像素（BUG-951 的原话）。
   void SetToolbarAutoHide(bool enabled);
+  // 平时把整个台词窗收起（|mode| 0 = 一直显示 / 1 = 变淡 / 2 = 隐藏），鼠标移到台词框
+  // 附近再显示（拍板台 JnKf8WFk7T）。|enter_ms| / |exit_ms| 是淡入淡出时长，0 = 直接到位。
+  void SetCaptionIdle(int mode, int enter_ms, int exit_ms);
   // 工具条在图标下方显示简短文字（文案经 hook_toolbar::SetSlotLabels 下发）。
   // 台词窗不够宽放不下带字的一排时自动退回纯图标 + 悬停提示。
   void SetToolbarLabels(bool enabled);
@@ -399,6 +403,14 @@ class FloatingLyricWindow {
   bool ApplyToolbarVisibility();
   void BindToolbarCallbacks();
 
+  // ── 平时收起（见 SetCaptionIdle）──────────────────────────────────────
+  // 按鼠标位置、查词卡、拖动与提示的现状重定台词窗该显示还是收起；变了就开始淡变。
+  // 与工具条揭示共用同一张轮询表和同一个揭示区：收起时整窗像素全透明，收不到任何鼠标
+  // 消息，只能自己去看鼠标在哪。
+  void UpdateCaptionIdle();
+  // 完全隐藏时留在原位的小把手：不留它就没人知道台词窗在哪。
+  void DrawCaptionIdleMarker(float width);
+
   // Runs a toolbar action. Single dispatcher shared by the in-body toolbar
   // (WM_LBUTTONDOWN) and the standalone pass-through toolbar window, so a
   // button behaves identically no matter which window the click landed in.
@@ -546,6 +558,7 @@ class FloatingLyricWindow {
   bool ToolbarLabelsActive(float body_width_px) const;
   // 工具条当前是否处于「已揭示」状态（自动隐藏关时恒 true）。
   bool toolbar_revealed_ = false;
+  fushi::CaptionIdleReveal caption_idle_;
   // 揭示轮询定时器是否已挂。
   bool toolbar_reveal_poll_active_ = false;
   // 置顶守卫定时器是否已挂（BUG-2365）。

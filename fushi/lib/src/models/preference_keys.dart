@@ -367,6 +367,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'gal_hook_text_color',
   'gal_hook_text_corner_radius',
   'gal_hook_text_font_size',
+  'gal_hook_text_idle_mode',
   'gal_hook_text_letter_spacing',
   'gal_hook_text_line_height',
   'gal_hook_text_outline_color',

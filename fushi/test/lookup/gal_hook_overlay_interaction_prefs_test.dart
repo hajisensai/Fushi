@@ -63,6 +63,14 @@ void main() {
       expect(prefs.getPref('gal_hook_lookup_trigger'), 2);
     });
 
+    test('平时收起台词默认关，坏值按关算', () async {
+      expect(prefs.galHookTextIdleMode, 0);
+      await prefs.setPref('gal_hook_text_idle_mode', 9);
+      expect(prefs.galHookTextIdleMode, 0);
+      await prefs.setGalHookTextIdleMode(2);
+      expect(prefs.galHookTextIdleMode, 2);
+    });
+
     test('工具条自动隐藏默认开（用户明确要 luna 那样的行为）', () {
       expect(prefs.galHookToolbarAutoHide, isTrue);
     });
@@ -84,6 +92,7 @@ void main() {
         containsAll(<String>[
           'gal_hook_click_lookup',
           'gal_hook_lookup_trigger',
+          'gal_hook_text_idle_mode',
           'gal_hook_toolbar_auto_hide',
           'gal_hook_passthrough_blocks_mouse',
         ]),
@@ -115,6 +124,7 @@ void main() {
         <String>['setGalHookLookupTrigger(', 'setLookupTrigger('],
         <String>['setGalHookToolbarAutoHide(', 'setToolbarAutoHide('],
         <String>['setGalHookToolbarLabels(', 'setToolbarLabels('],
+        <String>['setGalHookTextIdleMode(', 'setCaptionIdle('],
         <String>[
           'setGalHookPassThroughBlocksMouse(',
           'setPassThroughBlocksMouse(',
@@ -291,6 +301,34 @@ void main() {
       );
     });
 
+    test('平时收起：查词卡开着、正在拖动、有提示时都不能收', () {
+      final String body = methodBody(
+        window,
+        'void FloatingLyricWindow::UpdateCaptionIdle',
+      );
+      for (final String held in <String>[
+        'topmost_ceiling_() != nullptr',
+        'dragging_',
+        'scroll_thumb_dragging_',
+        'notice_text_.empty()',
+        'CursorInToolbarRevealZone()',
+      ]) {
+        expect(body, contains(held));
+      }
+    });
+
+    test('平时收起：隐藏到底时整帧清成全透明，只留把手，点击才穿得过去', () {
+      final String body = methodBody(
+        window,
+        'void FloatingLyricWindow::Render',
+      );
+      final int noticeAt = body.indexOf('DrawNotice(');
+      final int clearAt = body.indexOf('Clear(', noticeAt);
+      expect(noticeAt, isNonNegative);
+      expect(clearAt, greaterThan(noticeAt));
+      expect(body.indexOf('DrawCaptionIdleMarker('), greaterThan(clearAt));
+    });
+
     test('② 切进穿透时先把工具条亮出来（它是唯一的回退入口）', () {
       final String body = methodBody(
         window,
@@ -362,6 +400,7 @@ void main() {
     test('三个 live setter 都接上了', () {
       expect(flutterWindow, contains('"setLookupTrigger"'));
       expect(flutterWindow, contains('"setToolbarAutoHide"'));
+      expect(flutterWindow, contains('"setCaptionIdle"'));
       expect(flutterWindow, contains('"setPassThroughBlocksMouse"'));
     });
 
