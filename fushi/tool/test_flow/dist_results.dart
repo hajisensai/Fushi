@@ -47,9 +47,9 @@ class DistBatchResult {
 
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
   /// worker died) and retries were exhausted -- or its event stream was cut
-  /// on the way ([streamCut]).
+  /// on the way ([streamCut], [suitesUnreported]).
   late final String? infraError =
-      _infraGiven ?? streamCut ?? runAborted ?? testerGone;
+      _infraGiven ?? streamCut ?? runAborted ?? testerGone ?? suitesUnreported;
   final String? _infraGiven;
 
   /// Why the batch is no verdict although nothing failed in it: the runner
@@ -102,6 +102,23 @@ class DistBatchResult {
       ? 'the event stream ended without its done event although the runner '
             'exited 0 (${summary.testsCompleted} test(s) completed, none '
             'failed): the output was cut on the way, no verdict'
+      : null;
+
+  /// Why the batch is no verdict although the runner reported success: it
+  /// exited 0 with a green `done` and no error, yet suites it was given have no
+  /// event at all. A runner says that only when every suite it was given
+  /// passed, so the events of these were lost on the way; which way is not
+  /// known, and neither is a red test (BUG-6969: 4 suites, "which test failed is
+  /// not known ... no green elsewhere clears it", so they were re-run by
+  /// hand). Run once more elsewhere; unreported there too is still not green.
+  /// Any error, or a runner that exited red, is a verdict as before.
+  late final String? suitesUnreported =
+      exitCode == 0 &&
+          summary.success == true &&
+          summary.errors.isEmpty &&
+          missingSuites.isNotEmpty
+      ? '$_missingText although the runner reported success: their output was '
+            'lost on the way, no verdict'
       : null;
 
   /// One summary over every `flutter test` process of the batch (the local
@@ -159,13 +176,13 @@ class DistBatchResult {
       minimumTests: filtered ? 0 : 1,
     );
     if (verdict != null) return verdict;
-    if (missingSuites.isNotEmpty) {
-      return '${missingSuites.length} suite(s) produced no events: '
-          '${missingSuites.take(5).join(', ')}'
-          '${missingSuites.length > 5 ? ', ...' : ''}';
-    }
-    return null;
+    return missingSuites.isEmpty ? null : _missingText;
   }
+
+  String get _missingText =>
+      '${missingSuites.length} suite(s) produced no events: '
+      '${missingSuites.take(5).join(', ')}'
+      '${missingSuites.length > 5 ? ', ...' : ''}';
 }
 
 /// package:test (test_core platform_helpers.dart) when the process that was to
