@@ -194,6 +194,21 @@ ArgParser _buildBaseCtlParser() => ArgParser()
       'anki login: acknowledge the AnkiWeb terms risk',
     ),
   )
+  ..addOption(
+    'address',
+    help: tr(
+      'anki external：你电脑上 AnkiConnect 的地址（如 http://192.168.1.5:8765）',
+      'anki external: AnkiConnect address on your computer (e.g. http://192.168.1.5:8765)',
+    ),
+  )
+  ..addFlag(
+    'with-key',
+    negatable: false,
+    help: tr(
+      'anki external：从 stdin 或 FUSHI_ANKI_CONNECT_KEY 读 AnkiConnect 密钥',
+      'anki external: read the AnkiConnect key from stdin or FUSHI_ANKI_CONNECT_KEY',
+    ),
+  )
   ..addFlag(
     'discard-unsynced',
     negatable: false,
