@@ -7,8 +7,6 @@
 // machines, 22 s there and back, 11 s to the first test, and for each suite
 // 1.25 s besides a third of its CI time. What the policy knows of it is what
 // the daemon would.
-import 'dart:math' as math;
-
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';

@@ -18,7 +18,6 @@ import 'dart:io';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';

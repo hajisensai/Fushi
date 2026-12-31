@@ -130,12 +130,13 @@ class VideoEpisodeState {
   /// 同一集从头再开一程（失败后重试）：带上用户锁定的画质档、本集里哪些档续不上，以及
   /// 上一次探到的 HLS 档位表（重取的流地址没变而探测又失败时按它选档，见
   /// `_bindLockedQuality`；地址变了由 [bindStream] 换掉）。其余从初值起。
-  VideoEpisodeState.retrying(VideoEpisodeState previous)
-    : qualityLock = previous.qualityLock,
-      qualityHealth = previous.qualityHealth,
-      hlsMasterUri = previous.hlsMasterUri,
-      hlsVariants = previous.hlsVariants,
-      selectedHlsVariantIndex = previous.selectedHlsVariantIndex;
+  void retryFrom(VideoEpisodeState previous) {
+    qualityLock = previous.qualityLock;
+    qualityHealth = previous.qualityHealth;
+    hlsMasterUri = previous.hlsMasterUri;
+    hlsVariants = previous.hlsVariants;
+    selectedHlsVariantIndex = previous.selectedHlsVariantIndex;
+  }
 
   /// 后端默认字幕（host 下发）落到本机的路径；null = 这一集没有 / 还没下完。
   String? remoteSubtitlePath;
@@ -728,7 +729,7 @@ class VideoEpisodeSlot {
   /// 旧一程连同它的各类在途任务作废，本集状态换成全新的。
   ///
   /// [sameEpisode]：新一程播的还是旧一程那一集（失败后重试、页面起播入口转到远端起播），
-  /// 本集状态按 [VideoEpisodeState.retrying] 续上（锁定的画质档等）；换集全部换新。
+  /// 本集状态按 [VideoEpisodeState.retryFrom] 续上（锁定的画质档等）；换集全部换新。
   VideoEpisodeSession open(
     EpisodeIdentity identity, {
     required VideoEpisodeExit exit,
@@ -741,12 +742,12 @@ class VideoEpisodeSlot {
       );
     }
     previous?.state.endStreamSwap(opened: false);
+    final VideoEpisodeState state = VideoEpisodeState();
+    if (sameEpisode && previous != null) state.retryFrom(previous.state);
     return _current = VideoEpisodeSession._(
       this,
       identity,
-      sameEpisode && previous != null
-          ? VideoEpisodeState.retrying(previous.state)
-          : VideoEpisodeState(),
+      state,
       _EpisodeContent(),
     );
   }

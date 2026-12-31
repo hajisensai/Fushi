@@ -111,11 +111,11 @@ extension _VideoQuality on _VideoFushiPageState {
         !isYoutubeUrl(client.youtubeCaptionsUrl ?? '')) {
       return;
     }
+    // 偏好在 try 外读：没装载好是装配错误，不能当成「取不到档位表」按自动放。
+    final int? targetHeight = appModel.youtubeQualityTargetHeightOrNull;
     try {
       final YoutubeVariantSet set = await client
-          .youtubeQualityVariants(
-            playbackTargetHeight: appModel.youtubeQualityTargetHeightOrNull,
-          )
+          .youtubeQualityVariants(playbackTargetHeight: targetHeight)
           .timeout(_kLockedQualityLookupTimeout);
       _storeYoutubeVariants(session.state, set);
     } on Object catch (error) {
