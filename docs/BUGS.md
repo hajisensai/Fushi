@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5951 条。点号进各自文件。
+> 共 5954 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6987](bugs/BUG-6987-android-check-download-cut-rebuilt-elsewhere.md) | ✅ | ✅ | 安卓编译检查因下载依赖断网失败，整个在另一台机器从头再编 |
+| [BUG-6986](bugs/BUG-6986-inprocess-json-cli-hijacks-test-stdout.md) | ✅ | ✅ | fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑 |
 | [BUG-6985](bugs/BUG-6985-ctl-favorite-clear-deletes-locked.md) | ✅ | ✅ | AI / 命令行清空收藏句会连上锁作品的一起删掉 |
 | [BUG-6984](bugs/BUG-6984-test-loopback-client-uses-env-proxy.md) | ✅ | ✅ | 设了代理的机器上，接本机假服务器的 https 测试必红 |
 | [BUG-6983](bugs/BUG-6983-ctl-media-lock-bypass.md) | ✅ | ✅ | 控制通道与AI按条目键取书、字幕书、视频时不查媒体锁 |
@@ -58,6 +60,7 @@
 | [BUG-6980](bugs/BUG-6980-manga-volume-order-not-natural.md) | ✅ | ✅ | 漫画导入：卷 / 系列按字典序排，全角数字的页名也排错 |
 | [BUG-6979](bugs/BUG-6979-windows-card-face-webview-blank.md) | 🚧 | 🚧 | Windows 复习卡释义与笔记编辑器释义预览空白，根因未定位 |
 | [BUG-6978](bugs/BUG-6978-auto-reposition-skips-unpositioned.md) | 🚧 | 🚧 | 自动按词频重排只给新制的卡记位置，其余没有位置的新卡一直排在最后 |
+| [BUG-6977](bugs/BUG-6977-gal-kirikiri-direct-card-term-highlight-single-char.md) | ✅ | ✅ | KiriKiri 游戏内查词弹卡后，台词只亮点中的一个字 |
 | [BUG-6976](bugs/BUG-6976-fushi-review-work-tags.md) | ✅ | ✅ | 制到 Fushi 复习的卡没有附加作品的自定义标签 |
 | [BUG-6975](bugs/BUG-6975-linux-popup-mine-reply-lost.md) | ✅ | ✅ | Linux 查词弹窗制卡成功却提示导出失败 |
 | [BUG-6973](bugs/BUG-6973-card-fingerprint-bluray-episode-virtual-path.md) | ✅ | ✅ | card-fingerprint-bluray-episode-virtual-path |

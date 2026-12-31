@@ -240,7 +240,7 @@ String _usageText(ArgParser parser) {
 /// （[runWithJsonStdoutIsolation]）。只有进程入口 `bin/fushi_server.dart` 传 true。
 /// 嵌在别人进程里的调用不行：fd 1 是全进程的，`dart test` 把所有套件跑在同一个
 /// 进程里，改道期间 reporter 的事件会全部落到 stderr，那段时间开始加载的套件就成了
-/// 「没有任何输出」（BUG-6969）。
+/// 「没有任何输出」（BUG-6986）。
 Future<ExitCode> runFushiServerCli(
   List<String> args, {
   bool ownsStdout = false,

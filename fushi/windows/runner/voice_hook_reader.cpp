@@ -1125,11 +1125,14 @@ void HandleLookupPresent(
                               &client_height, &root_client_x,
                               &root_client_y)) {
       // Only retire the old bitmap AFTER the live composition surface is in
-      // place. Dismissing first created a guaranteed blank interval whenever
+      // place. Retiring first created a guaranteed blank interval whenever
       // direct presentation failed and CapturePreview had to recover.
-      const VoiceHookLookupError dismiss = reader.WriteLookupDismiss(meta.seq);
-      if (dismiss != VoiceHookLookupError::kNone) {
-        result->Success(LookupErrorMap(dismiss));
+      // This is not a dismiss: the lookup is open on the direct surface, so
+      // the same frame carries the looked-up term's highlight range.
+      const VoiceHookLookupError handed_off =
+          reader.WriteLookupDirectSurface(meta);
+      if (handed_off != VoiceHookLookupError::kNone) {
+        result->Success(LookupErrorMap(handed_off));
         return;
       }
       result->Success(flutter::EncodableValue(flutter::EncodableMap{
@@ -1214,7 +1217,6 @@ bool HandleLookupCall(const flutter::MethodCall<flutter::EncodableValue>& call,
   if (method != "galLookupSetEnabled" &&
       method != "galLookupSetGeometryAdmission" &&
       method != "galLookupPresent" &&
-      method != "galLookupPresentHighlight" &&
       method != "galLookupDismiss" &&
       method != "galLookupSuspendForCapture" &&
       method != "galLookupInput") {
@@ -1310,27 +1312,6 @@ bool HandleLookupCall(const flutter::MethodCall<flutter::EncodableValue>& call,
     }
     return true;
   }
-  if (method == "galLookupPresentHighlight") {
-    // 悬停只挪高亮：不抓帧、不拷像素。
-    VoiceHookLookupPresent meta;
-    meta.seq = static_cast<uint64_t>(ReadLookupInt(call, "seq"));
-    meta.anchor_x = static_cast<int32_t>(ReadLookupInt(call, "anchorX"));
-    meta.anchor_y = static_cast<int32_t>(ReadLookupInt(call, "anchorY"));
-    meta.highlight_start =
-        static_cast<uint32_t>(ReadLookupInt(call, "highlightStart"));
-    meta.highlight_len =
-        static_cast<uint32_t>(ReadLookupInt(call, "highlightLen"));
-    const VoiceHookLookupError error =
-        VoiceHookReader::Instance().WriteLookupHighlight(meta);
-    if (error != VoiceHookLookupError::kNone) {
-      result->Success(LookupErrorMap(error));
-      return true;
-    }
-    result->Success(flutter::EncodableValue(flutter::EncodableMap{
-        {flutter::EncodableValue("ok"), flutter::EncodableValue(true)}}));
-    return true;
-  }
-
   if (method == "galLookupPresent") {
     HandleLookupPresent(call, std::move(result));
     return true;
@@ -2875,7 +2856,7 @@ VoiceHookLookupWriteResult VoiceHookReader::WriteLookupFrame(
   return out;
 }
 
-VoiceHookLookupError VoiceHookReader::WriteLookupHighlight(
+VoiceHookLookupError VoiceHookReader::WriteLookupDirectSurface(
     const VoiceHookLookupPresent& meta) {
   ReaderState& st = State();
   std::lock_guard<std::mutex> lock(st.mutex);
@@ -2884,12 +2865,7 @@ VoiceHookLookupError VoiceHookReader::WriteLookupHighlight(
   if (gate != VoiceHookLookupError::kNone) {
     return gate;
   }
-  // 只更新高亮：与收卡同构的"无像素帧"，区别只在 flags。
-  //
-  // 为什么值得单开一条路：悬停换一个字，卡片内容一个像素都没变，但普通 present 会
-  // 走完整的「CapturePreview → PNG 编码 → WIC 解码 → 全卡 memcpy」。鼠标划过一行就是
-  // 几十次，真机症状就是"太卡了"。高亮画在游戏自己的图层上、不在卡片位图里，所以这条
-  // 路一个像素都不需要。
+  // 与收卡同构的"无像素帧"，区别只在 flags 与它带着的高亮区间。
   const uint64_t publish_seq = ++st.lookup_publish_seq;
   const uint32_t index =
       static_cast<uint32_t>(publish_seq % h->lookup_frame_count);
@@ -2908,7 +2884,7 @@ VoiceHookLookupError VoiceHookReader::WriteLookupHighlight(
   frame->highlight_len = meta.highlight_len;
   frame->byte_len = 0;
   frame->hit_seq = meta.seq;
-  frame->flags = fushi_voice_hook::kLookupFrameHighlightOnly;
+  frame->flags = fushi_voice_hook::kLookupFrameDirectSurface;
   frame->reserved = 0;
   frame->reserved2 = 0;
   fushi_voice_hook::AtomicStorePreview64(&frame->seq, publish_seq);

@@ -834,27 +834,6 @@ void main() {
       expect(result.directSurface, isTrue);
     });
 
-    test('galLookupPresentHighlight 只带序号/锚点/高亮区间（BUG-2087 直连路径追加帧）', () async {
-      mockRunner((_) => <String, Object?>{});
-      final GalLookupCallResult result =
-          await GalHookTextOverlayChannel.galLookupPresentHighlight(
-            seq: 9,
-            anchorX: 640,
-            anchorY: 570,
-            highlightStart: 10,
-            highlightLen: 4,
-          );
-      expect(calls.single.method, 'galLookupPresentHighlight');
-      expect(calls.single.arguments, <String, Object?>{
-        'seq': 9,
-        'anchorX': 640,
-        'anchorY': 570,
-        'highlightStart': 10,
-        'highlightLen': 4,
-      });
-      expect(result.ok, isTrue);
-    });
-
     // 接线层：纯函数（_resolveRootPlacement / resolveGalRootTopLeft）单测再漂亮，
     // 也证明不了「reveal 报的根卡高度真的走到了 present 的 anchor 上」。下面三条
     // 咬的就是那几行接线：host 上报的 rootHeight 被采信、_drainRecapture 走 placement
@@ -920,21 +899,15 @@ void main() {
         expect(args['cardWidth'], 600);
         expect(args['cardHeight'], 400);
 
-        // BUG-2087：直连 present 成功且高亮区间非空 → 追一张 highlight-only 帧。
-        final MethodCall highlight = calls.firstWhere(
-          (MethodCall call) => call.method == 'galLookupPresentHighlight',
-        );
-        expect(highlight.arguments, <String, Object?>{
-          'seq': 88,
-          'anchorX': 400,
-          'anchorY': 436,
-          'highlightStart': hit.charIndex,
-          'highlightLen': 1,
-        });
+        // 被查整词的区间随 present 一起交给 runner，由同一帧撤旧位图卡并画高亮。分成
+        // 「先撤卡、再补高亮」两帧时，前一帧会清掉游戏侧的命中，后一帧没有字可画，
+        // 整词只亮点中的那一个字。
+        expect(args['highlightStart'], hit.charIndex);
+        expect(args['highlightLen'], 1);
         expect(
-          calls.indexOf(present) < calls.indexOf(highlight),
-          isTrue,
-          reason: 'highlight-only 帧必须跟在 present 之后，不能顶掉卡片那一帧',
+          calls.where((MethodCall call) => call.method != 'galLookupPresent'),
+          isEmpty,
+          reason: '直连 present 之后不得再补发第二张控制帧',
         );
       } finally {
         await controller.stopForTesting();

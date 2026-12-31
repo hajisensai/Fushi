@@ -1252,11 +1252,18 @@ constexpr uint32_t kLookupFrameDismiss = 0x00000001u;
 // 「CapturePreview → PNG 编码 → WIC 解码 → 全卡 memcpy」——鼠标划过一行就是几十次，
 // 真机上直接表现为"太卡了"。高亮本来就画在游戏自己的图层上，不在卡片位图里，所以
 // 这条路不需要任何像素。
+// 当前 host 不投它（直连卡片的整词区间随 kLookupFrameDirectSurface 一起到），位保留。
 constexpr uint32_t kLookupFrameHighlightOnly = 0x00000002u;
 // 制卡截图期间临时隐藏卡片与选词高亮。它不是 dismiss：不推进 Esc/submit fence，也不销毁
 // 当前 route；截图完成后 host 通过一张普通 full frame 恢复。hook 必须等 TJS hide/update 成功且
 // 又经过一次 continuous callback 后，才把本帧 seq 写进 lookup_frame_applied_seq。
 constexpr uint32_t kLookupFrameCaptureSuppress = 0x00000004u;
+// 卡片已经由 host 自己的直连窗口（WebView2 贴在游戏客户区）呈现：hook 收掉残留的位图卡，
+// 并把 highlight_start/len 那段被查整词画上。不带像素，按 submit fence 走。
+//
+// 它不是 dismiss：这笔 submit 的卡此刻正开着。拿 dismiss 充当「撤旧位图」会让注入侧把
+// 命中 entry / hover key 一起清掉，随后的整词高亮没有字形可画，只剩点中的那一个字。
+constexpr uint32_t kLookupFrameDirectSurface = 0x00000008u;
 // hook → host：需要喂给离屏 WebView2 的卡内输入，或由注入侧判定的弹框控制事件。
 struct LookupInputSlot {
   volatile uint64_t seq;  // 单调；**最后**写
