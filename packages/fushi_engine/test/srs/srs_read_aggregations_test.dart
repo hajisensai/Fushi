@@ -401,7 +401,7 @@ void main() {
     // ignore: avoid_print
     print(
       'BENCH($kCards cards × $kReviews logs): histories 占住调用方最长 '
-      'new=${busy}µs old=${legacyBusy}µs',
+      'new=$busyµs old=$legacyBusyµs',
     );
     // 旧路径在同一台机器、同一批数据上就地解码，是它的参照，不写死毫秒数。
     expect(busy, lessThan(legacyBusy ~/ 2));
