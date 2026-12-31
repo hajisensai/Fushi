@@ -299,6 +299,7 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '列的是临时目录里 git init 的 fixture 仓库的钩子目录（安装器报出的路径），不是本仓库',
   ),
+  'fushi/test/tools/sched_takeover_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/shallow_fetch_guard.dart': (
     sites: 1,
     reason: 'git ls-files -s 的工作目录由调用方传入（仓库根），由本文件声明的 ** 覆盖',
@@ -356,7 +357,8 @@ kUnscopedListings = <String, UnscopedListing>{
         'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
-  'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_daemon.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_stats.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_auto_gate.dart': (
     sites: 1,
     reason:
