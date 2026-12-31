@@ -25,26 +25,8 @@ const RUNNER = RUNNER_PATH.replace(/\\/g, '/');
 
 const bare = (word) => word.replace(/^['"]|['"]$/g, '').replace(/\)+$/, '');
 
-/** One step of an edit loop, by the entry's own words: left alone. */
-function isTargeted(entry, verb, args) {
-  if (args.some((a) => entry.targetedOptions.includes(a.split('=')[0]))) return true;
-  const release = args.some((a, i) =>
-    entry.releaseOptions.includes(a) || (a === '--profile' && args[i + 1] === 'release'));
-  if (release) return false;
-  if (entry.devVerbs.includes(verb)) return true;
-  if (!entry.targetedVerbs.includes(verb)) return false;
-  let seenVerb = false;
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i].startsWith('-')) {
-      if (entry.valueOptions.includes(args[i])) i += 1;
-    } else if (seenVerb) {
-      return true;
-    } else {
-      seenVerb = true;
-    }
-  }
-  return false;
-}
+/** One step of an edit loop that compiles nothing, by the entry's own words: left alone. */
+const isTargeted = (entry, args) => args.some((a) => entry.targetedOptions.includes(a.split('=')[0]));
 
 /** Whether [verb] is one of the entry's; one with a `/` is a script, by the end of its path (HeavyCommand.runs). */
 function runsVerb(entry, verb) {
@@ -113,7 +95,7 @@ export function heavyEntry(words) {
     if (!entry.exe.includes(exe)) continue;
     if (entry.firstArg !== null && own[0] !== entry.firstArg) continue;
     if (!runsVerb(entry, verb)) continue;
-    return isTargeted(entry, verb, own) ? null : entry;
+    return isTargeted(entry, own) ? null : entry;
   }
   return dartTest(words) ?? scriptEntry(words[0], own, LIST.scripts);
 }

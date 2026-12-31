@@ -532,6 +532,7 @@ void main() {
     fx.clients.add(holder);
     final SchedLease held = await holder.lease(
       SchedLeaseRequest(
+        compile: heavyCompileForKind(HeavyKind.test),
         kind: HeavyKind.test,
         label: 'holder',
         cwd: fx.tmp.path,
