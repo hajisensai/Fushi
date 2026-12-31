@@ -16,7 +16,8 @@ function loadShim(responder, win) {
   const chrome = {
     runtime: {
       sendMessage: (msg, cb) => {
-        sent.push(plain(msg));
+        // 装载时那条词典媒体配置请求与制卡无关（同 web-video-mine.test.js）。
+        if (msg.type !== 'dictMediaConfig') sent.push(plain(msg));
         const res = responder(msg);
         if (typeof cb === 'function') cb(res);
         return Promise.resolve(res);
@@ -29,7 +30,7 @@ function loadShim(responder, win) {
     fushiMineContext: () => ({ window: null, clip: null, pageSentence: '猫が走る。' }),
     ...win,
   };
-  const ctx = { window, chrome, document: { title: '猫の記事' } };
+  const ctx = { window, chrome, document: { title: '猫の記事', querySelector: () => null } };
   vm.createContext(ctx);
   for (const file of ['subtitle-adapters.js', 'mined-cards.js', 'bridge-shim.js', 'mine-outcome.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), ctx);
