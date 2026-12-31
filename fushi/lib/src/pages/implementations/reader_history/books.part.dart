@@ -2672,6 +2672,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             book: book,
             db: appModel.database,
             repo: repo,
+            stopPlayback: () => appModel.audiobookHost.audiobookSession
+                .stopIfPlayingAny(<String>[book.uid, book.bookKey]),
           ),
         );
     if (outcome == null || !mounted) return;
