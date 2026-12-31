@@ -21,6 +21,10 @@ const String _toolRuntime =
 
 const Map<String, UnscopedListing>
 kUnscopedListings = <String, UnscopedListing>{
+  'fushi/test/sync/auto_backup_controller_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/asr/gpu_runtime_pack_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/build/android_engine_patch_guard_test.dart': (
     sites: 1,
