@@ -265,13 +265,3 @@ export function programWords(segment, options) {
     words = commandWords(segment.slice(at), options).map((w) => ({ ...w, start: w.start + at, end: w.end + at }));
   }
 }
-
-/** [command] with every `heavy.dart` run in it that [wants] it (by heavy.dart's own flags) given [flag]; null: none. */
-export function withHeavyFlag(command, flag, wants, options) {
-  const at = commandsIn(command, options)
-    .map((c) => ({ start: c.start, run: heavyRunIn(command.slice(c.start, c.start + c.words.at(-1).end - c.words[0].start)) }))
-    .filter(({ run }) => run !== null && wants(run.ownArgs))
-    .map(({ start, run }) => start + run.script.end);
-  if (at.length === 0) return null;
-  return at.reduceRight((out, i) => `${out.slice(0, i)} ${flag}${out.slice(i)}`, command);
-}
