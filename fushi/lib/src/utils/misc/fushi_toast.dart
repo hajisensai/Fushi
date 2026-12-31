@@ -43,8 +43,9 @@ abstract final class FushiToast {
     if (overlay != null && Platform.isAndroid) {
       final state = SchedulerBinding.instance.lifecycleState;
       if (state == AppLifecycleState.paused ||
-          state == AppLifecycleState.hidden)
+          state == AppLifecycleState.hidden) {
         return null;
+      }
     }
     return overlay;
   }

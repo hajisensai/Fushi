@@ -173,9 +173,8 @@ void main() {
           ),
           isTrue,
         );
-        // 每一处把 described.message 弹成 toast 的地方，都必须在成功分支里；唯一例外
-        // 是发起制卡的浮窗已经收起（截屏识字框选页，`toastOutcome`）：结果只能由宿主
-        // 说，而且同一个分支的回包必须带 hostReportedKey，让弹窗不再说第二遍。
+        // 浮窗提前收起后，新建和覆写的成功提示交给宿主。只有截屏框选页明确要求
+        // toastOutcome 时才允许宿主直接提示失败，且必须标记回包以免重复。
         int toastCount = 0;
         for (final CompilationUnit unit in ast.units) {
           for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
@@ -188,13 +187,37 @@ void main() {
             }
             toastCount++;
             final List<IfStatement> guards = enclosingThenIfs(call);
-            final Iterable<IfStatement> toastOutcomeIfs = guards.where(
-              (IfStatement s) =>
-                  sameCode(s.expression.toSource(), 'toastOutcome'),
-            );
-            if (toastOutcomeIfs.isNotEmpty) {
+            if (surface.key == 'overlay_bridge_handlers') {
+              final AstNode update = ast.body('_updateEntry');
+              if (nodesOf<MethodInvocation>(update).contains(call)) {
+                expect(
+                  hasStatement(
+                    update,
+                    'final bool success = outcome.result == MineResult.success;',
+                  ),
+                  isTrue,
+                );
+                expect(
+                  guards.any(
+                    (IfStatement s) => sameCode(
+                      s.expression.toSource(),
+                      'success && !PopupMineTask.captureOrigin()()',
+                    ),
+                  ),
+                  isTrue,
+                  reason: '只有覆写成功且原浮窗已收起时才由宿主提示',
+                );
+                continue;
+              }
+              final Iterable<IfStatement> toastGuards = guards.where(
+                (IfStatement s) => sameCode(
+                  s.expression.toSource(),
+                  'toastOutcome || (described.success && !visible())',
+                ),
+              );
+              expect(toastGuards, hasLength(1), reason: '浮窗仍在时不得另弹制卡结果');
               expect(
-                ast.code(toastOutcomeIfs.first.thenStatement),
+                ast.code(toastGuards.single.thenStatement),
                 contains('MineFailureNotice.hostReportedKey: true'),
                 reason:
                     '${surface.key} 的浮窗已收起分支弹了 toast，回包必须标记'

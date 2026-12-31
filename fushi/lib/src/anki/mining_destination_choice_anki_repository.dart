@@ -141,11 +141,11 @@ class MiningDestinationChoiceAnkiRepository extends DelegatingAnkiRepository {
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    final decision =
-        Zone.current[_choiceKey] as ({BaseAnkiRepository? target})?;
-    final BaseAnkiRepository? target = decision == null
-        ? await _chooseDestination()
-        : decision.target;
+    final Object? decision = Zone.current[_choiceKey];
+    final BaseAnkiRepository? target =
+        decision is ({BaseAnkiRepository? target})
+        ? decision.target
+        : await _chooseDestination();
     if (target != null) {
       return target.mineEntry(rawPayloadJson: rawPayloadJson, context: context);
     }

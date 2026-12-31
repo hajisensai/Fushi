@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -10,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show
         AnkiNoteHandle,

@@ -1,7 +1,7 @@
-import 'package:fushi/src/anki/anki_view_model.dart'
-    show ankiRepositoryProvider;
 import 'dart:async';
 
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show ankiRepositoryProvider;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

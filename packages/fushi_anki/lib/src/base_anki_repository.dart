@@ -38,8 +38,10 @@ final class AnkiMiningSettings {
   final AnkiSettings settings;
   static final Object _key = Object();
 
-  static AnkiMiningSettings? get _active =>
-      Zone.current[_key] as AnkiMiningSettings?;
+  static AnkiMiningSettings? get _active {
+    final Object? settings = Zone.current[_key];
+    return settings is AnkiMiningSettings ? settings : null;
+  }
 
   // 各装饰层以自身为键保存本次选择。补发、后续请求离开该作用域后都要重新读取。
   final Map<Object, Object> _options;

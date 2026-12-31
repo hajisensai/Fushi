@@ -3264,7 +3264,12 @@ function constructSingleFrequenciesHtml(frequencies) {
 // HBK-AUDIT-211：以前这里读一份页面全局的「待用覆盖项」，裁剪制卡还在 await 时
 // 别的词条的普通「+」组包也会读到同一份偏移，两张卡都带了裁剪。
 async function buildMinePayload(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, generation) {
-    const selectionHtml = popupSelectionText && popupSelectionText === lastSelection ? lastSelectionHtml : '';
+    // {popup-selection-html} 与 {popup-selection-text} 必须描述同一个选区：只有调用方
+    // 传进来的纯文本正是这次快照的文本时才带上快照的 HTML，否则（调用方显式传空 /
+    // 别的文本）HTML 跟着为空，不会出现两个字段一新一旧。
+    const popupSelectionHtml = popupSelectionText && popupSelectionText === lastSelection
+        ? lastSelectionHtml
+        : '';
     const idx = entryIndex || 0;
     // 与 ♪ 同一个请求（同一词条、同一缓存键），连同用户选过的发音一起在第一个 await 之前
     // 取定：组包途中换了词，下标指向的已是别的词条。下标对应的不是这个词条时（宿主直接
@@ -3296,10 +3301,6 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     // 校验没过）这个标志是 false。
     const glossarySelectionHighlighted = currentSelectionHighlights > 0;
     currentSelectionHighlights = 0;
-    // {popup-selection-html} 与 {popup-selection-text} 必须描述同一个选区：只有调用方
-    // 传进来的纯文本正是这次快照的文本时才带上快照的 HTML，否则（调用方显式传空 /
-    // 别的文本）HTML 跟着为空，不会出现两个字段一新一旧。
-    const popupSelectionHtml = selectionHtml;
     const selectedDictionary = miningDictionaryFor(idx);
     const sourceLanguage = miningSourceLanguage(selectedDictionary, singleGlossaries);
     const glossaryFirst = Object.values(singleGlossaries)[0] || '';

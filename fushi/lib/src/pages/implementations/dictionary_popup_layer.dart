@@ -1,6 +1,3 @@
-import 'package:fushi/src/anki/popup_mining_settings.dart';
-import 'package:fushi/src/mining/popup_mine_task.dart';
-import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
@@ -14,6 +11,9 @@ import 'package:fushi_anki/fushi_anki.dart'
         MiningRequestOverrides;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/anki/popup_mining_settings.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion;

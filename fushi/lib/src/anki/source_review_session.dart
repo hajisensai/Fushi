@@ -1,4 +1,3 @@
-import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
 import 'package:fushi/src/anki/source_review_draft_store.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/anki/source_review_controls.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';

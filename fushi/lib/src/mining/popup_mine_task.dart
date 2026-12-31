@@ -19,7 +19,10 @@ final class PopupMineTask {
   bool _finished = false;
 
   static final Object _key = Object();
-  static PopupMineTask? get _current => Zone.current[_key] as PopupMineTask?;
+  static PopupMineTask? get _current {
+    final Object? task = Zone.current[_key];
+    return task is PopupMineTask ? task : null;
+  }
 
   /// 必须等到宿主持有全部输入，且所有需要用户参与的步骤都已完成。
   static void accept() => _current?._accept();
@@ -49,7 +52,10 @@ final class PopupMineTask {
   }, zoneValues: <Object, Object>{_key: this});
 
   static final Object _bridgeKey = Object();
-  static _MineBridge? get _bridge => Zone.current[_bridgeKey] as _MineBridge?;
+  static _MineBridge? get _bridge {
+    final Object? bridge = Zone.current[_bridgeKey];
+    return bridge is _MineBridge ? bridge : null;
+  }
 
   /// 媒体清单在桥入口冻结。宿主选择在已接管输入后、消费外字之前等待一次。
   /// 延迟启动避免取消请求时留下无人等待的失败 Future。

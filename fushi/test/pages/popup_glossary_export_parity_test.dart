@@ -90,7 +90,7 @@ void main() {
       // BUG-2742: the export box follows Yomitan's algorithm, fed with the real
       // image size measured before the glossary is rendered.
       final int probe = js.indexOf(
-        'currentExportImageSizes = await probeExportImageSizes(idx);',
+        'const imageSizes = await probeExportImageSizes(idx);',
       );
       expect(
         probe,
@@ -99,9 +99,24 @@ void main() {
             '$relative: buildMinePayload must measure real image sizes '
             'before exporting (BUG-2742)',
       );
+      final int check = js.indexOf(
+        'generation !== window._renderGeneration) throw',
+        probe,
+      );
+      final int publish = js.indexOf('currentExportImageSizes = imageSizes;');
       expect(
-        probe < js.indexOf('constructGlossaryFields(idx);'),
-        isTrue,
+        check,
+        greaterThan(probe),
+        reason: '$relative: reject stale lookups after probing',
+      );
+      expect(
+        publish,
+        greaterThan(check),
+        reason: '$relative: only publish sizes for the current lookup',
+      );
+      expect(
+        js.indexOf('constructGlossaryFields(idx);'),
+        greaterThan(publish),
         reason:
             '$relative: image sizes must be measured before the glossary '
             'is rendered (BUG-2742)',

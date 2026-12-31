@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show AwaitExpression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentOf, nodesOf, singleStatement;
 
 /// 源码守卫（TODO-115）：制卡默认标签接线。
 ///
@@ -115,18 +117,27 @@ void main() {
   });
 
   test('mixin 把 dictionarySourceType 映射进 AnkiMiningContext.source', () {
-    final String src = File(
+    final DartSource mixin = DartSource.library(
       'lib/src/pages/implementations/dictionary_page_mixin.dart',
-    ).readAsStringSync();
+    );
+    final String src = mixin.declarationCode('miningSource');
     expect(
       src,
       contains('AnkiMiningSource get miningSource'),
       reason: 'mixin 应把统计来源映射成制卡来源（可被 texthooker 页覆写成 game）',
     );
+    final write = mixin.body('_writePopupNote');
+    final capture = singleStatement(write, 'final source = miningSource;');
     expect(
-      src,
-      contains('source: miningSource'),
-      reason: 'mixin 的 onMineEntry 必须把来源传进 context',
+      capture.end,
+      lessThan(nodesOf<AwaitExpression>(write).first.offset),
+      reason: '等待框选或媒体准备前必须固定本次查词的来源',
+    );
+    final context = callsNamed(write, 'AnkiMiningContext').single;
+    expect(
+      namedArgumentOf(context, 'source')?.toSource(),
+      'source',
+      reason: '新建和覆写必须把已固定的来源传进 context',
     );
     expect(src, contains('AnkiMiningSource.video'));
     expect(src, contains('AnkiMiningSource.book'));
