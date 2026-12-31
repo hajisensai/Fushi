@@ -15,21 +15,19 @@
 /// 同一个信号也交给应用层发请求的客户端（`AiChatClient(cancelled: …)`）：在途的那次
 /// 请求立刻以 `cancelled` 收场，这里不等它自己结束（一次请求的时限按输出上限算，
 /// 长的十几分钟）；两页之间再看一次信号，不发下一页。
+///
+/// 每次请求发什么、回复怎么还原 / 校验 / 落地在 [MangaAnnotateExchange]，外部 AI 来标时
+/// 用的是同一份。
 library;
 
 import 'dart:async';
-import 'dart:convert';
-
-import 'package:fushi_engine/ai/ai_reply_json.dart';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/text/setting_map.dart';
-import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
-import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_exchange.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
@@ -78,10 +76,41 @@ class MangaAnnotateRunSummary {
 
 class MangaAnnotateRunner {
   MangaAnnotateRunner({
-    required this.payload,
-    required this.script,
-    required this.ledger,
-    required this.seriesRoster,
+    required MokuroPayload payload,
+    required MangaAudioScript script,
+    required MangaAnnotationLedger ledger,
+    required Map<String, TtsCastCharacter> seriesRoster,
+    required MangaAnnotateAsk ask,
+    required MangaAnnotateImageLoader imageFor,
+    required String providerId,
+    required String model,
+    required Future<void> Function() checkpoint,
+    required Future<void> cancelled,
+    void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
+    SettingMap settings = SettingMap.empty,
+    List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+    DateTime Function()? clock,
+  }) : this.of(
+         MangaAnnotateExchange(
+           payload: payload,
+           script: script,
+           ledger: ledger,
+           seriesRoster: seriesRoster,
+           settings: settings,
+           substitutions: substitutions,
+         ),
+         ask: ask,
+         imageFor: imageFor,
+         providerId: providerId,
+         model: model,
+         checkpoint: checkpoint,
+         cancelled: cancelled,
+         onProgress: onProgress,
+         clock: clock,
+       );
+
+  MangaAnnotateRunner.of(
+    this.exchange, {
     required this.ask,
     required this.imageFor,
     required this.providerId,
@@ -89,24 +118,20 @@ class MangaAnnotateRunner {
     required this.checkpoint,
     required Future<void> cancelled,
     this.onProgress,
-    this.settings = SettingMap.empty,
-    List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
     DateTime Function()? clock,
-  }) : substitutions = settings.maskingTable(substitutions),
-       _clock = clock ?? DateTime.now {
+  }) : _clock = clock ?? DateTime.now {
     unawaited(cancelled.then<void>((void _) => _cancelled = true));
   }
 
-  final MokuroPayload payload;
-  final MangaAudioScript script;
-  final MangaAnnotationLedger ledger;
+  /// 请求内容与回复落地；角色表（[workingRoster]）也在它手里。
+  final MangaAnnotateExchange exchange;
 
-  /// 系列角色表（`SeriesCastProfile.roster`）；只读，学回系列由调用方做
-  /// （[workingRoster] 是本次运行结束时的完整角色表）。
-  final Map<String, TtsCastCharacter> seriesRoster;
+  MokuroPayload get payload => exchange.payload;
+  MangaAudioScript get script => exchange.script;
+  MangaAnnotationLedger get ledger => exchange.ledger;
 
-  final SettingMap settings;
-  final List<CastTextSubstitution> substitutions;
+  /// 本次运行结束时的完整角色表（学回系列由调用方做）。
+  Map<String, TtsCastCharacter> get workingRoster => exchange.workingRoster;
 
   final MangaAnnotateAsk ask;
   final MangaAnnotateImageLoader imageFor;
@@ -126,96 +151,24 @@ class MangaAnnotateRunner {
   onProgress;
   final DateTime Function() _clock;
 
-  late final Map<String, TtsCastCharacter> workingRoster = mergedMangaRoster(
-    series: seriesRoster,
-    volume: script.roster,
-  );
-
   int get pageCount => payload.images.length;
-
-  /// 一句的台词文本（按 OCR 块拼，手填的 `say` 优先）。
-  String textOf(MangaScriptLine line) {
-    if (line.page < 0 || line.page >= payload.images.length) return '';
-    final String text = resolveMangaLineText(
-      line,
-      payload.images[line.page].blocks,
-    );
-    return line.say != null
-        ? settings.mask(text)
-        : applyCastSubstitutions(text, substitutions);
-  }
 
   void _throwIfCancelled() {
     if (_cancelled) throw const MangaAnnotateAbort('cancelled');
   }
 
-  // 角色、演出指示是结构化增量，不要求复述台词。只有 fix 重写原块，
-  // 必须逐块守恒；落盘恢复原词，渲染端另按当时的表决定显示与朗读。
-  String _restore(String reply, String user, MokuroImage? page) {
-    if (settings.isEmpty) return reply;
-    final Map<String, Object?>? json = decodeAiJsonObject(reply);
-    if (json == null) throw const FormatException('invalid annotation');
-    final Object? lines = json['lines'];
-    if (page != null && lines is List) {
-      for (final Object? line in lines) {
-        if (line is! Map) continue;
-        // say 是手工覆盖，模型只可通过 fix 改文字。
-        line.remove('say');
-        final Object? fixes = line['fix'];
-        if (fixes is! Map) continue;
-        for (final MapEntry<dynamic, dynamic> entry in fixes.entries) {
-          final int? index = int.tryParse(entry.key.toString());
-          if (index == null ||
-              index < 0 ||
-              index >= page.blocks.length ||
-              entry.value is! String) {
-            throw const FormatException('invalid fix');
-          }
-          settings.restoreChecked(
-            applyCastSubstitutions(
-              page.blocks[index].lines.join(),
-              substitutions,
-            ),
-            entry.value as String,
-            original: true,
-          );
-        }
-      }
-    }
-    return jsonEncode(
-      settings.restoreJson(json, maskedSource: user, original: true),
-    );
-  }
-
   /// 发请求；失败转成账本短码。非临时性失败（后面都会一样）记账后由调用方中止。
   Future<({String? reply, String? code, String? detail, bool fatal})> _ask(
-    String system,
-    String user, {
-    MokuroImage? page,
+    MangaAnnotatePrompt prompt, {
     List<AiChatImage> images = const <AiChatImage>[],
   }) async {
     try {
       final String reply = await ask(<AiChatMessage>[
-        AiChatMessage.system(
-          settings.isEmpty ? system : '$system\n${settings.instruction}',
-          cacheable: true,
-        ),
-        AiChatMessage.user(user, images: images),
+        AiChatMessage.system(prompt.system, cacheable: true),
+        AiChatMessage.user(prompt.user, images: images),
       ]);
       _outputLimitStreak.recordReply();
-      return (
-        reply: _restore(reply, user, page),
-        code: null,
-        detail: null,
-        fatal: false,
-      );
-    } on FormatException {
-      return (
-        reply: null,
-        code: MangaAnnotateFailureCode.badOutput,
-        detail: null,
-        fatal: false,
-      );
+      return (reply: reply, code: null, detail: null, fatal: false);
     } on AiChatFailure catch (e) {
       if (e.message == kAiCancelledCode || _cancelled) {
         throw const MangaAnnotateAbort('cancelled');
@@ -276,7 +229,7 @@ class MangaAnnotateRunner {
       final ({bool ok, int rejected}) r = await _pagePass(page);
       (r.ok ? annotated : failed).add(page);
       rejected += r.rejected;
-      _syncRoster();
+      exchange.syncRoster();
       await checkpoint();
       onProgress?.call(MangaAnnotatePhase.pages, i + 1, todo.length);
     }
@@ -292,9 +245,6 @@ class MangaAnnotateRunner {
     );
   }
 
-  /// 本次运行里认识的人全写回本卷角色表（系列的由调用方学）。
-  void _syncRoster() => mergeCastRoster(script.roster, workingRoster.values);
-
   Future<void> _rosterPass() async {
     onProgress?.call(MangaAnnotatePhase.roster, 0, 1);
     _throwIfCancelled();
@@ -306,67 +256,42 @@ class MangaAnnotateRunner {
     final List<AiChatImage> images = <AiChatImage>[];
     final AiChatImage? cover = await imageFor(0);
     if (cover != null) images.add(cover);
-    final List<({int page, MokuroImage image})> withImages =
-        <({int page, MokuroImage image})>[];
+    final List<int> withImages = <int>[];
     for (final int p in rosterPages) {
       final AiChatImage? img = await imageFor(p);
       if (img == null) continue;
       images.add(img);
-      withImages.add((page: p, image: payload.images[p]));
+      withImages.add(p);
     }
     if (withImages.isEmpty) {
       _record(MangaAnnotateStage.roster, -1, MangaAnnotateFailureCode.image);
       await checkpoint();
       return;
     }
-    final CastPromptRoster promptRoster = CastPromptRoster(
-      roster: workingRoster.values,
-      settings: settings,
-      substitutions: substitutions,
+    final MangaAnnotatePrompt prompt = exchange.rosterPrompt(
+      pages: withImages,
+      hasCover: cover != null,
     );
     final ({String? reply, String? code, String? detail, bool fatal}) r =
-        await _ask(
-          kMangaRosterSystemPrompt,
-          buildMangaRosterUserPrompt(
-            roster: workingRoster.values,
-            pages: withImages,
-            hasCover: cover != null,
-            substitutions: substitutions,
-            promptRoster: promptRoster,
-          ),
-          images: images,
-        );
+        await _ask(prompt, images: images);
     if (r.reply == null) {
       _record(MangaAnnotateStage.roster, -1, r.code!, detail: r.detail);
       await checkpoint();
       if (r.fatal) throw MangaAnnotateAbort(r.detail ?? r.code!);
       return;
     }
-    final List<TtsCastCharacter>? found = parseMangaRosterReply(
-      r.reply!,
-      promptRoster: promptRoster,
-    );
-    if (found == null) {
-      _record(
-        MangaAnnotateStage.roster,
-        -1,
-        MangaAnnotateFailureCode.badOutput,
-      );
-    } else {
-      mergeCastRoster(workingRoster, found);
-      _syncRoster();
-      ledger.resolve(MangaAnnotateStage.roster, -1);
+    final MangaRosterLanding landing = exchange.landRoster(prompt, r.reply!);
+    if (landing.code case final String code) {
+      _record(MangaAnnotateStage.roster, -1, code);
     }
     await checkpoint();
     onProgress?.call(MangaAnnotatePhase.roster, 1, 1);
   }
 
   Future<({bool ok, int rejected})> _pagePass(int page) async {
-    final MokuroImage image = payload.images[page];
-    if (image.blocks.isEmpty) {
-      // 没字的页不发请求：时间表按无台词页处理（默认停留）。
-      script.mergeAiPage(page, const <MangaScriptLine>[]);
-      ledger.clearPage(page);
+    if (payload.images[page].blocks.isEmpty) {
+      // 没字的页不发请求。
+      exchange.landBlankPage(page);
       return (ok: true, rejected: 0);
     }
     final AiChatImage? img = await imageFor(page);
@@ -374,26 +299,9 @@ class MangaAnnotateRunner {
       _record(MangaAnnotateStage.page, page, MangaAnnotateFailureCode.image);
       return (ok: false, rejected: 0);
     }
-    final CastPromptRoster promptRoster = CastPromptRoster(
-      roster: workingRoster.values,
-      settings: settings,
-      substitutions: substitutions,
-    );
+    final MangaAnnotatePrompt prompt = exchange.pagePrompt(page);
     final ({String? reply, String? code, String? detail, bool fatal}) r =
-        await _ask(
-          kMangaPageSystemPrompt,
-          buildMangaPageUserPrompt(
-            page: page,
-            pageCount: pageCount,
-            image: image,
-            roster: workingRoster.values,
-            previous: mangaPreviousLines(script, page, textOf),
-            substitutions: substitutions,
-            promptRoster: promptRoster,
-          ),
-          page: image,
-          images: <AiChatImage>[img],
-        );
+        await _ask(prompt, images: <AiChatImage>[img]);
     if (r.reply == null) {
       _record(MangaAnnotateStage.page, page, r.code!, detail: r.detail);
       if (r.fatal) {
@@ -402,39 +310,11 @@ class MangaAnnotateRunner {
       }
       return (ok: false, rejected: 0);
     }
-    final MangaPageAnnotation? parsed = parseMangaPageReply(
-      r.reply!,
-      page: page,
-      blockCount: image.blocks.length,
-      roster: workingRoster,
-      promptRoster: promptRoster,
-    );
-    if (parsed == null) {
-      _record(
-        MangaAnnotateStage.page,
-        page,
-        MangaAnnotateFailureCode.badOutput,
-      );
-      return (ok: false, rejected: 0);
+    final MangaPageLanding landing = exchange.landPage(prompt, page, r.reply!);
+    if (landing.code case final String code) {
+      _record(MangaAnnotateStage.page, page, code, detail: landing.detail);
     }
-    final int rejected = parsed.validation.rejected.length;
-    ledger.setRejected(page, parsed.validation.rejected);
-    if (parsed.allRejected) {
-      _record(
-        MangaAnnotateStage.page,
-        page,
-        MangaAnnotateFailureCode.validation,
-        detail: parsed.validation.rejected.first.reason.name,
-      );
-      return (ok: false, rejected: rejected);
-    }
-    script.mergeAiPage(
-      page,
-      parsed.validation.accepted,
-      directive: parsed.directive,
-    );
-    ledger.resolve(MangaAnnotateStage.page, page);
-    return (ok: true, rejected: rejected);
+    return (ok: landing.landed, rejected: landing.rejectedCount);
   }
 
   /// 整场复核 [scenes]；失败的场记账（按该场第一页）。返回改动的行数。
@@ -444,23 +324,9 @@ class MangaAnnotateRunner {
     for (int i = 0; i < scenes.length; i++) {
       _throwIfCancelled();
       final MangaScene scene = scenes[i];
-      final CastPromptRoster promptRoster = CastPromptRoster(
-        roster: workingRoster.values,
-        settings: settings,
-        substitutions: substitutions,
-      );
+      final MangaAnnotatePrompt prompt = exchange.reviewPrompt(scene);
       final ({String? reply, String? code, String? detail, bool fatal}) r =
-          await _ask(
-            kMangaSceneReviewSystemPrompt,
-            buildMangaSceneReviewUserPrompt(
-              script: script,
-              scene: scene,
-              roster: workingRoster.values,
-              textOf: textOf,
-              substitutions: substitutions,
-              promptRoster: promptRoster,
-            ),
-          );
+          await _ask(prompt);
       if (r.reply == null) {
         _record(
           MangaAnnotateStage.review,
@@ -473,12 +339,8 @@ class MangaAnnotateRunner {
         if (r.fatal) throw MangaAnnotateAbort(r.detail ?? r.code!);
         continue;
       }
-      final List<MangaReviewEdit>? edits = parseMangaSceneReviewReply(
-        r.reply!,
-        roster: workingRoster,
-        promptRoster: promptRoster,
-      );
-      if (edits == null) {
+      final int? landed = exchange.landReview(prompt, scene, r.reply!);
+      if (landed == null) {
         _record(
           MangaAnnotateStage.review,
           scene.first,
@@ -486,8 +348,7 @@ class MangaAnnotateRunner {
           scene: scene,
         );
       } else {
-        changed += applyMangaSceneReview(script, scene, edits);
-        ledger.resolve(MangaAnnotateStage.review, scene.first);
+        changed += landed;
       }
       await checkpoint();
       onProgress?.call(MangaAnnotatePhase.review, i + 1, scenes.length);

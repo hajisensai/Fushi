@@ -89,6 +89,8 @@ void main() {
   test('the worktree lock of a run is taken in one place', () {
     expect(_using(src, 'takeHeavyWorktreeLock('), <String>{
       'tool/test_flow/heavy_job.dart',
+      // No run: it deletes unused products, and only while no run has it.
+      'tool/disk/room.dart',
     }, reason: 'take it through holdHeavyWorktreeForRun');
     // The scoped lock without a run's judge is for the native library swap.
     expect(_using(src, 'withHeavyWorktreeLock('), <String>{

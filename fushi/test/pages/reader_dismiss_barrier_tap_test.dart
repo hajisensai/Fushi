@@ -341,6 +341,17 @@ void main() {
         'via globalToLocal + _selectTextAt', () {
       final String body = reader.declarationCode('onDismissBarrierTap');
       expect(body, contains('void onDismissBarrierTap(Offset globalPos)'));
+      // BUG-6783：全屏歌词动画盖着时歌词 WebView 停在屏外，落点必须先交给动画判，
+      // 不能按屏幕坐标去看不见的页面上取词；取词面此时也为 null（悬停等同一出口）。
+      final int visualizer = body.indexOf('if (_lyrics.visualizerShown) {');
+      expect(visualizer, greaterThan(0));
+      expect(visualizer, lessThan(body.indexOf('_surfaceWebViewKey')));
+      expect(body, contains('_lyrics.visualizerLookup.lookupAt(globalPos)'));
+      final Expression surface = reader.arrowExpression('_surfaceController');
+      expect(surface, isA<ConditionalExpression>());
+      surface as ConditionalExpression;
+      expect(surface.condition.toSource(), '_lyrics.visualizerShown');
+      expect(surface.thenExpression, isA<NullLiteral>());
       // 歌词覆盖层（独立 WebView）在场时用户点的是歌词文档：钥匙走
       // _surfaceWebViewKey（歌词态 → 歌词 WebView，否则 → 正文 _webViewKey）。
       // dart format 可能在 `?.` 前断行，比对时去空白。

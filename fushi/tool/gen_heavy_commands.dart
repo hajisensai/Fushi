@@ -1,5 +1,6 @@
 // Writes what derives from the list of heavy commands
-// (test_flow/heavy_commands.dart):
+// (test_flow/heavy_commands.dart, and test_flow/heavy_dart_test.dart for the
+// other ways to start Dart tests):
 //
 //   dart tool/gen_heavy_commands.dart           (from fushi/)
 //   dart tool/gen_heavy_commands.dart --check   exits 1 when one is stale
@@ -11,7 +12,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'test_flow/heavy_budget.dart' show HeavyKind;
 import 'test_flow/heavy_commands.dart';
+import 'test_flow/heavy_dart_test.dart';
 
 const String kHeavyCommandsJson = 'tool/claude_hooks/heavy_commands.json';
 const String kHeavyCommandsDoc = 'docs/agent/heavy-lease.md';
@@ -29,6 +32,14 @@ String heavyCommandsJson() {
       if (c.hook) c.toJson()],
     'scripts': <Object?>[for (final HeavyScript s in kHeavyScripts)
       if (s.entry == HeavyScriptEntry.inner && s.kind != null) s.toJson()],
+    'known': <String>[for (final HeavyScript s in kHeavyScripts) s.path],
+    'dartTests': heavyDartTestsJson(),
+    'workspace': kHeavyWorkspaceCommands,
+    'projects': kHeavyProjectCommands,
+    'workspaceScripts': kHeavyWorkspaceScripts.toList()..sort(),
+    'clients': kHeavyDartClients.toList()..sort(),
+    'self': <Object?>[for (final HeavyScript s in kHeavyScripts)
+      if (s.entry == HeavyScriptEntry.self) s.toJson()],
     'guests': <Object?>[for (final HeavyGuestRepo g in kHeavyGuestRepos) g.toJson()],
   })}\n';
 }
@@ -57,7 +68,26 @@ String heavyCommandsTable() {
           : '改写进调度器；${alone.join('、')}的不动'} |',
     );
   }
+  for (final HeavyTestForm f in kHeavyTestForms) {
+    out.writeln(
+      '| `${f.exe} ${f.words.join(' ')}` | ${f.kind.name} | 改写进调度器'
+      '${f.isDartTest ? '；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`）' : ''} |',
+    );
+  }
   out
+    ..writeln(
+      '| `dart [run] <文件>$kHeavyTestFileSuffix`（${kHeavyDartClients.where(_namedLikeATest).map((String c) => '`$c`').join('、')} 是工具，不算） '
+      '| ${HeavyKind.test.name} | 改写进调度器；原样执行、不记绿 |',
+    )
+    ..writeln()
+    ..writeln(
+      '上表的命令站在这些后面也认：包装 ${kHeavyWrappers.keys.map((String w) => '`$w`').join('、')}；'
+      '交给 shell 的文本 ${kHeavyShells.entries.map((MapEntry<String, HeavyShell> e) => e.value.text.map((String o) => '`${e.key} $o`').join(' / ')).join('、')}'
+      '（${kHeavyShells.entries.where((MapEntry<String, HeavyShell> e) => e.value.reads).map((MapEntry<String, HeavyShell> e) => '`${e.key}`').join('、')} 还认合写的选项 `-xec`、'
+      'heredoc、`<<<` 和 `echo … |`）；'
+      '以及 `fvm`、命令替换 `\$(…)` 与反引号、PowerShell 的 `(…)` 与 `{…}`。'
+      '`dart` 或测试文件的文件名写在变量里的，运行时展开后再判。',
+    )
     ..writeln()
     ..writeln('| 脚本 | 怎么进调度器 | 说明 |')
     ..writeln('|---|---|---|');
@@ -73,17 +103,48 @@ String heavyCommandsTable() {
   }
   out
     ..writeln()
-    ..writeln('| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |')
+    ..writeln('| 所有项目的本机队列 | 任务（* 为任务名后缀） |')
+    ..writeln('|---|---|');
+  for (final MapEntry<String, List<String>> e
+      in kHeavyWorkspaceCommands.entries) {
+    out.writeln(
+      '| `${e.key}` | ${e.value.isEmpty ? '直接调用' : e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln(
+      '其他检出的本机构建与检查脚本包括 ${kHeavyWorkspaceScripts.map((String s) => '`$s`').join('、')}。',
+    )
+    ..writeln()
+    ..writeln('| 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |')
+    ..writeln('|---|---|');
+  for (final MapEntry<String, List<String>> e
+      in kHeavyProjectCommands.entries) {
+    out.writeln(
+      '| `${e.key}` | ${e.value.isEmpty ? '测试' : e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln('| 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |')
     ..writeln('|---|---|---|');
   for (final HeavyGuestRepo g in kHeavyGuestRepos) {
+    final List<String> commands = <String>[
+      if (g.cargo.isNotEmpty) '`cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）',
+      for (final String s in g.scripts) '`node $s`',
+      for (final String v in g.dart) '`dart $v`',
+      for (final String s in g.npm) '`npm run $s`',
+    ];
     out.writeln(
-      '| ${g.id} | `cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）；'
-      '${g.scripts.map((String s) => '`node $s`').join('、')} | '
+      '| ${g.id} | ${commands.join('、')} | '
       '${g.markers.map((String m) => '`$m`').join('、')} |',
     );
   }
   return out.toString();
 }
+
+bool _namedLikeATest(String file) => file.endsWith(kHeavyTestFileSuffix);
 
 /// [doc] with the table between its marks current.
 String heavyCommandsDoc(String doc) {

@@ -239,7 +239,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    final Finder selectable = find.byType(legacy.SelectableText).first;
+    final Finder selectable = find.textContaining('smoke test');
     expect(selectable, findsOneWidget);
     await tester.longPress(selectable);
     await tester.pumpAndSettle();

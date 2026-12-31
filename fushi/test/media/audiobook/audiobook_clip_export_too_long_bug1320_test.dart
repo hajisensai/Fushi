@@ -213,10 +213,26 @@ void main() {
   });
 
   group('dispatcher wiring keeps the tooLong window (BUG-1320)', () {
+    final DartSource pipeline = DartSource.file(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    );
+
     test(
       '_buildAudiobookClipPlan 用 audiobookClipPlanRange，而不是裸 return null',
       () {
-        final String body = part.bodyCode('_buildAudiobookClipPlan');
+        // 页面只算 span，窗口归公共构造器，且结果必须原样回传。
+        final List<ReturnStatement> built =
+            nodesOf<ReturnStatement>(part.body('_buildAudiobookClipPlan'))
+                .where(
+                  (ReturnStatement r) =>
+                      r.expression?.toSource().startsWith(
+                        'buildAudiobookClipPlan(',
+                      ) ??
+                      false,
+                )
+                .toList();
+        expect(built, hasLength(1));
+        final String body = pipeline.bodyCode('buildAudiobookClipPlan');
         expect(
           containsIdentifierCall(body, 'audiobookClipPlanRange'),
           isTrue,

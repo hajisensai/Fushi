@@ -67,6 +67,7 @@ void main() {
     List<String> args, {
     CtlProcessStarter? starter,
     Map<String, String> extraEnv = const <String, String>{},
+    List<String> installRoots = const <String>[],
   }) => runFushiCli(
     args,
     environment: <String, String>{kCtlDirEnv: stateDir, ...extraEnv},
@@ -74,6 +75,8 @@ void main() {
     // 拿 Windows 路径冒充 linux 会让「CLI 同级目录」这条候选拆错。
     operatingSystem: Platform.operatingSystem,
     cliExecutable: p.join(root.path, 'bin', 'fushi_cli'),
+    // 不接触本机真实安装位置（macOS 的 /Applications 不受环境变量控制）。
+    appInstallRoots: installRoots,
     out: out,
     err: err,
     starter:
@@ -118,6 +121,7 @@ void main() {
       },
       operatingSystem: Platform.operatingSystem,
       cliExecutable: p.join(root.path, 'bin', 'fushi_cli'),
+      appInstallRoots: const <String>[],
       out: out,
       err: err,
       starter: (String exe, List<String> args) async => fail('不应拉起 app：$exe'),
@@ -240,6 +244,47 @@ void main() {
   test('找不到 app → 69', () async {
     expect(await run(<String>['lookup', '猫']), kExitUnavailable);
     expect(err.toString(), contains(kFushiAppEnv));
+  });
+
+  test('已安装的 app 只在注入的安装根里找：默认位置放了假 app 也不碰', () async {
+    // 每个平台默认安装位置的形状都摆一份（HOME / LOCALAPPDATA 指进临时目录）。
+    final Directory home = Directory(p.join(root.path, 'home'));
+    final Map<String, String> env = <String, String>{
+      'HOME': home.path,
+      'LOCALAPPDATA': home.path,
+    };
+    await Directory(
+      p.join(home.path, 'Applications', 'fushi.app'),
+    ).create(recursive: true);
+    await File(p.join(home.path, 'Fushi', 'fushi.exe')).create(recursive: true);
+    expect(await run(<String>['lookup', '猫'], extraEnv: env), kExitUnavailable);
+    expect(err.toString(), contains(kFushiAppEnv));
+
+    // 同一套查找换成注入的安装根就能找到，证明上面不是「查找根本没跑」。
+    final Directory installed = Directory(p.join(root.path, 'installed'));
+    final String app = p.join(
+      installed.path,
+      switch (Platform.operatingSystem) {
+        'windows' => 'fushi.exe',
+        'macos' => 'fushi.app',
+        _ => 'fushi',
+      },
+    );
+    final bool isBundle = app.endsWith('.app');
+    if (isBundle) {
+      await Directory(app).create(recursive: true);
+    } else {
+      await File(app).create(recursive: true);
+    }
+    final List<String> launched = <String>[];
+    await run(
+      <String>['--timeout', '1', 'start'],
+      extraEnv: env,
+      installRoots: <String>[installed.path],
+      starter: (String exe, List<String> args) async =>
+          launched.addAll(<String>[exe, ...args]),
+    );
+    expect(launched, isBundle ? <String>['open', app] : <String>[app]);
   });
 
   test('拉起后一直等不到控制通道 → 超时 75', () async {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
@@ -286,6 +287,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     await _repo.deleteSession(row.id);
@@ -301,8 +303,9 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     await showAddToCollectionDialog(
       context: context,
       database: _appModel.database,
-      mediaType: MediaKind.game,
-      entryKey: game.id,
+      members: <CollectionMemberAddition>[
+        CollectionMemberAddition.of(MediaKind.game, game.id),
+      ],
       defaultNewName: game.displayName,
       isMemberVisible: (String mediaType, String entryKey) =>
           isGameCollectionMemberVisible(
@@ -1621,7 +1624,7 @@ class _GalgameHookStatusCard extends StatelessWidget {
           gameId: game.id,
           exePath: game.exePath,
         );
-        return AnimatedSize(
+        return FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,

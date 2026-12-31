@@ -7,6 +7,8 @@ library;
 const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   'lib/src/ops/ctl_tts_studio_routes.dart#TtsStudioOpsDeps.activePresetId':
       'persisted voice preset id (callback into the preset store)',
+  'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
+      '<section>:<offset> of the sentence in the book text',
   // AI 下载会话的 id：引擎会话表 HostAssistantSessions 发的随机 id。
   'lib/src/ops/ctl_ai_download_session.dart#CtlAiDownloadSessionInfo.id':
       'random session id issued by HostAssistantSessions',
@@ -51,9 +53,29 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 选角写回：编一次提交时的对照表，键来自书的正文与角色表。
+  'lib/src/ops/tts_cast_submission.dart#TtsCastView.roster':
+      'character name in the cast table',
+  'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.bySection':
+      'EPUB spine section index',
+  'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
+      '<section>:<offset> of the sentence in the book text',
+  'lib/src/ops/ctl_srs_layout_routes.dart#_LayoutPlan.fieldDescriptions':
+      'persistent note type field id',
+  // 跳动数字：一个渲染对象里每个显示字符排好的字形，键就是那个字符。
+  'lib/src/utils/components/fushi_counter_text.dart#_RenderCounter._glyphs':
+      'single displayed character (glyph painter cache of one render object)',
+  // 退出诊断：本进程正占着的活动标记文件，键是标记文件路径。
+  'lib/src/diagnostics/previous_exit_log.dart#ActivityBreadcrumb._held':
+      'breadcrumb file path',
+  // 浏览页共用左栏的窄屏横条：每个来源条目的 GlobalKey，用来把选中项滚进视野。
+  'lib/src/utils/components/browse_rail.dart#_RailStripState._keys':
+      'rail item id supplied by the page (source id)',
   // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
       'bookKey of a volume not exported together',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._reactions':
+      'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._sources':
       'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':
@@ -108,6 +130,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // ── 操作层 ──
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
+      'persisted agent conversation id',
+  // 每场对话最近一句定下的「AI 由谁做」：键同上。
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.aiRoutes':
       'persisted agent conversation id',
   // 最近接过的提问 id → 它进的那场对话（认重发）：键是提问方自己取的随机串
   // （`newAgentAskId`），不是本进程发的号。
@@ -167,6 +192,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persisted TTS voice preset id',
   'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceEditorPageState._controllers':
       'form field names of the voice editor',
+  // 每本小说最近一次说话人标注任务：键是 bookKey（一本同时只有一个）。
+  'lib/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart#TtsCastAnnotateTasks._latest':
+      'bookKey of the book',
   // 每卷最近一次标注任务：键是 bookKey（一卷同时只有一个）。
   'lib/src/media/manga/audio/manga_audio_annotate_tasks.dart#MangaAnnotateTasks._latest':
       'bookKey of the volume',
@@ -188,6 +216,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._sections':
+      'spine section number of the book, from the persisted cast line keys',
   'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart#LyricVisualizerAiThemeController._untraced':
       'persistent track uid (database)',
   'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
@@ -342,8 +372,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persisted voice preset id',
   'lib/src/media/manga/audio/manga_drama_track_tasks.dart#MangaDramaTrackTasks._latest':
       'bookKey of the volume',
-  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._rowItems':
-      'discovery feed id',
   'lib/src/media/manga/download/manga_download_page_ledger.dart#MangaDownloadPageLedgerWriter._entries':
       'page index of the chapter',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime._apkCache':
@@ -555,8 +583,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'danmaku comment index',
   'lib/src/media/video/video_danmaku_overlay.dart#_VideoDanmakuOverlayState._texts':
       'danmaku comment index',
-  'lib/src/media/video/video_episode_panel.dart#_VideoEpisodePanelState._railKeys':
-      'season index of the episode panel',
   'lib/src/media/video/video_graphic_subtitle_regions.dart#FfmpegGraphicSubtitleRegionLoader._inflight':
       'media file + track cache key',
   'lib/src/media/video/video_graphic_subtitle_regions.dart#FfmpegGraphicSubtitleRegionLoader._memory':
@@ -643,8 +669,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'dictionary name',
   'lib/src/pages/implementations/dictionary_popup_resource_source.dart#RemoteDictionaryPopupResources._media':
       'media url from the remote dictionary',
-  'lib/src/pages/implementations/discovery/discovery_source_block.dart#DiscoverySourceHues._pending':
-      'discovery source id',
   'lib/src/pages/implementations/example_sentences_dialog_page.dart#_ExampleSentencesDialogPageState._valuesSelected':
       'row index of the dialog',
   'lib/src/pages/implementations/game_statistics_page.dart#_GameStatisticsPageState._byDay':
@@ -847,6 +871,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'upstream origin (scheme + host + port)',
   'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._pinnedClients':
       'upstream origin + pinned certificate',
+  'lib/src/utils/net/native_proxy_stream_resume.dart#RedirectOriginTable._entries':
+      'canonical upstream url',
   'lib/src/utils/net/ffmpeg_relay_route.dart#_routes': 'ffmpeg input url',
   // 页面状态的撤销清单：键是调用方给的槽位键（Symbol / 对象），只在页面状态内换挂用。
   'lib/src/utils/state_resource_scope.dart#StateResourceScope._slots':
@@ -896,6 +922,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'script tag id chosen by the caller',
   '../packages/flutter_inappwebview_linux/lib/src/in_app_webview/in_app_webview_controller.dart#LinuxInAppWebViewController._javaScriptHandlersMap':
       'JavaScript handler name chosen by the caller',
+  // AI 失败短码的查找表：键是枚举里写死的短码。
+  '../packages/fushi_engine/lib/ai/ai_failure_code.dart#AiFailureCode._byCode':
+      'static failure codes declared by the AiFailureCode enum',
   // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号（按名字
   // 反查枚举成员的表由 `values` 推导一次，K5 字段角色登记）。
   '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
@@ -922,6 +951,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 换库租约表：键是规范化的库目录路径，值是本 isolate 持着的租约，不出进程。
   '../packages/fushi_core/lib/src/database/database_swap.dart#_heldLeases':
       'canonicalized database directory path',
+  // 目录指定的季号：键是归一后的目录路径（库里存的那一列）。
+  '../packages/fushi_engine/lib/media/video/metadata/assigned_directory_seasons.dart#AssignedDirectorySeasons._byKey':
+      'directory path',
   // 视频集号映射：键是季号（元数据里的季），值是该季的映射锚点，不是发出去的 id。
   '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart#VideoEpisodeNumbering._anchorsBySeason':
       'season number of the numbering anchors',
@@ -990,6 +1022,16 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'job kind declared by each HostJobRunner',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._jobs':
       'random job id persisted in job.json',
+  // 排队中的任务是谁在什么 AI 选择下启动的：键同上，轮到它跑、取消、删除时移除；不落盘，
+  // 重启时在跑的任务一律读回成失败，要再启动就重新选。
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._callers':
+      'random job id (Random.secure), persisted in job.json',
+  // 任务 / 会话建立时的 AI 选择：键是「种类/id」，两种 id 都是引擎发的随机串，不会发给
+  // 另一个对象；重启后表空了，再来的调用重新问一遍。
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._chosen':
+      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._latest':
+      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._cancels':
       'random job id persisted in job.json',
   '../packages/fushi_engine/lib/sync/pairing/fushi_pairing_protocol.dart#FushiPinRateLimiter._records':
@@ -1068,6 +1110,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'object id from the DVB stream',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/dvb_subtitle_decoder.dart#_DvbState._regions':
       'region id from the DVB stream',
+  '../packages/fushi_engine/lib/asr/asr_transcript_write_lock.dart#AsrTranscriptWriteLock._lanes':
+      'transcript file path',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart#_tsSessions':
       'media file path',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/pgs_subtitle_parser.dart#_PgsState._objects':
@@ -1106,6 +1150,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
       'scrape cache key derived from file names',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._externalOutcomes':
+      'video source scrape run id (database)',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._localeRegistries':
       'metadata language tag',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
@@ -1275,6 +1321,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'form field names of the popup mining scheme editor',
   'lib/src/srs/kanji_stroke_library.dart#KanjiStrokeLibrary._cache':
       'kanji character of a stroke-data cache',
+  // 来源设置弹窗：每个文本项一份输入控制器，键是扩展自己声明的设置项 key。
+  'lib/src/media/manga/mihon/mihon_preferences_dialog.dart#_MihonPreferencesDialogState._texts':
+      'preference key declared by the extension',
+  // 「要登录 / 要验证」的来源：键是来源身份（扩展包 + 来源 id）。
+  'lib/src/media/online/host/online_source_attention.dart#OnlineSourceAttentionBoard._entries':
+      'persistent online source key (extension package + source id)',
   // 值类型是带具名字段的 record、或类型折行写的表：旧的逐行正则看不见，改按语法树后补登。
   '../packages/fushi_core/lib/src/database/collection_content_language.dart#WorkContentLanguages._byEntry':
       'persisted collection member key of a library entry',
@@ -1316,8 +1368,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'endpoint and model of a capability cache',
   'lib/src/diagnostics/interaction_trail.dart#InteractionTrail._downs':
       'framework pointer number of a pressed pointer',
-  'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._sections':
-      'chapter index in the book',
   'lib/src/media/downloads/video_download_pipeline_runtime.dart#VideoDownloadBackendCache._byKind':
       'static backend kind name',
   'lib/src/media/kavita/kavita_api_registry.dart#KavitaApiRegistry._entries':

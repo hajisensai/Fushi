@@ -50,6 +50,13 @@ develop 那条被驱逐，下一个 PR run 就 miss 并在自己的 PR 桶里存
   现下 90～119 s，没命中还要再花 28～62 s 回存。Linux 那条（1.6 GB）几十个 job 共用、命中约 25 s，留着；Windows 本来就不缓存。
 - **develop 会存的，PR 一律只读**：`native-fsrs-gate` 的 rust-cache 带 `save-if`。
   新加缓存先看有没有 develop 生产方，有就照这样写。
+- **每个只读缓存都要有 develop 上的写入者**（BUG-6904）：PR 只读得到自己的桶和 develop 的桶，写入者若只在
+  pull_request 上跑，别的 PR 永远 miss，而步骤照样是绿的。守卫 `fushi/test/build/workflow_cache_develop_writer_guard_test.dart`
+  把每个 `actions/cache/restore` 与带 `save-if` 的 rust-cache 展开成「平台 + path + key」，要求某个 develop push / schedule 会跑的
+  workflow 写同一条。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。
+- **RWKV 权重**（约 13 MB）一律先 `uses: ./.github/actions/rwkv-weights-cache` 再跑 `fetch_model.sh`：key 是 `fetch_model.sh` 的内容哈希，只有
+  `actions-cache-warm.yml` 传 `seed: 'true'` 写缓存，其余只读。权重没有再分发许可，只能放 Actions 缓存，不许进 artifact / release / 仓库
+  （`native/fushi_rwkv/UPSTREAM.md`「小模型权重的许可」）。
 - 上限可以在仓库 Settings › Actions 里调大，超出 10 GB 的部分按占用计费，由所有者决定。先瘦身再调。
 - 这个 10 GB 只管 GitHub。本机与 dist 节点的缓存不受它限制，留得更多：`tool/native_libs.ps1` 每个产物 16 棵源码树、
   测试 kernel seed 12 份、`heavy.dart` 绿结果 30 天；dist 节点空闲磁盘 ≥100 GB 时每个 checkout 留 8 / 12 / 6 份，
@@ -123,12 +130,12 @@ Linux 静态 torrent bridge。规则：
 | 层 | 跑什么 | 什么时候 |
 |---|---|---|
 | 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 点名改动文件的守卫（整条路径，或目录常量拼文件名）+ 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
-| 全量 | `unit-tests` 9 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到（本机门对 fork PR 另外一律跑全量） |
+| 全量 | `unit-tests` 16 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到（本机门对 fork PR 另外一律跑全量） |
 | 合并后 | `release.yml` 的 9 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（PR 上已在同一内容跑绿的部分除外） |
 
 - **合并后不重跑 PR 已跑绿的内容（2026-12-22）**：`release.yml` 的 `suite-timings-pick` 跑 `tool/ci_reuse_pr_results.py`。
   合并提交的 tree 与 PR 头完全相同、PR 头不落后于 develop、且托管 `main.yml` 在那个头上真的跑绿了，就跳过对应部分：
-  PR 跑过全量的跳过 9 片单测与包测试（`full`），静态检查跑绿的跳过 `checks` 里的 analyze / fushi_lints / 独立包 analyze（`analysis`）。
+  PR 跑过全量的跳过全部单测分片与包测试（`full`），静态检查跑绿的跳过 `checks` 里的 analyze / fushi_lints / 独立包 analyze（`analysis`）。
   近 45 次合并里约 25 次 tree 相同；全跳过时一次省约 3.5 小时 runner。任何一条查不到（API 出错、内容不同、快门 PR）都照跑。
 - **要在某条分支上跑全量**：`gh workflow run main.yml --ref <分支>`（结果挂在同一个 head commit 上，PR 页看得到）；或先给 PR 打 `full-ci` 标签再 push（标签在 push 时读，打完标签不会自动重跑）。
 - **快门不是完备的**：只经传递依赖受影响的测试它选不到。回放最近 80 个已合并 PR，按传递 import 闭包选会选中 1400～3000 个测试文件（import 图里有大环），等于全量，所以不做。这类回归在合并后的 `develop` 上由 `release.yml` 暴露，红了按根因修——这正是「批量合并不逐条等 PR CI，合完看 `develop` 尖端」那条规则本来的做法。
@@ -141,7 +148,8 @@ Linux 静态 torrent bridge。规则：
   - 包测试会读 `fushi/android/`、`tool/`、`ci/`，这些路径改动时跑全部包测试；这条 `all_packages` 判据由本机门从同一行读取，托管判全量时本机门也跑全部包。
 - **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建（独立 job），默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml`（合并后 `release.yml`）编，三处都监听 `.cargo/config.toml`。
 - **iOS 发布的两次出包没有合并**：签名那次会按描述文件删 entitlement，缺小组件描述文件时还会摘掉小组件扩展，拿它的归档改成侧载包会改变侧载用户拿到的功能。
-- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`plan` 只读选一次耗时表（优先沿用最早的 `unit-tests/table`），各片按同一快照分区。第 0 片通过后若仍无记录才写入，和本机门并发时只共享同一 digest 的结果；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时 `ci-required` 内的 `units-green` 步骤（无检出，只读状态，分片总数来自矩阵）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
+- **加分片，不在片内并行（2026-12-30）**：瓶颈是测试步骤本身（全量 9 片时每片 20～27 分钟，准备约 2.5 分钟）。单测 9 → 16 片，快门 `affected-tests` 4 → 6 片；包测试按文件数把最大、第二大的包各放一台，其余一台。试过一片同时跑两批：12 片时多数 11～16 分钟，但两个测试进程加编译器用到 20～25 GB（16 GB 内存 + 11 GB 交换），有一片的 runner 失去响应、一片因换页超时，所以撤掉。
+- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`plan` 只读选一次耗时表（优先沿用最早的 `unit-tests/table`），各片按同一快照分区。第 0 片通过后若仍无记录才写入，和本机门并发时只共享同一 digest 的结果；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时 `ci-required` 内的 `units-green` 步骤（无检出，只读状态，分片总数来自矩阵）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-pr)。
 - **Claude 云端机器**：配好后默认替 GitHub 跑排着队的单测分片，由主人的电脑核对事件日志后写单元状态，托管分片随之跳过；手动跑全量只报告（[cloud-units.md](cloud-units.md)）。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）

@@ -874,13 +874,7 @@ class _NetworkNode extends StatelessWidget {
   Widget _cover(BuildContext context) {
     // 与区块同一口径（本机封面文件按库页解码上限缩放）；不经 `media_cover_source`
     // ——那里为书架远端封面依赖 AppModel，会把本页拖进 import 大环。
-    final String? path = entry.coverPath;
-    final ImageProvider? local =
-        mediaKindOfLinkKind(entry.endpoint.kind) == null ||
-            path == null ||
-            path.isEmpty
-        ? null
-        : resizedFileImage(File(path), width: kLocalCoverDecodePixelWidth);
+    final ImageProvider? local = mediaLinkLocalCoverImage(entry);
     final Widget placeholder = ShelfCoverPlaceholder(
       icon: mediaLinkKindIcon(entry.endpoint.kind),
       iconSize: 28,

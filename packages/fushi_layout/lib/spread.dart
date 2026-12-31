@@ -197,7 +197,8 @@ class _FlSpreadViewState extends State<FlSpreadView> {
                       child: CustomPaint(
                         foregroundPainter: _SelectionPainter([
                           for (final pick in widget.picks)
-                            if (pick.matches(v.page)) ...?pick.selection?.rects,
+                            if (pick.matches(v.page) && pick.selection != null)
+                              pick.selection!,
                         ], widget.highlight),
                         child: Stack(
                           fit: StackFit.expand,
@@ -231,20 +232,19 @@ class _FlSpreadViewState extends State<FlSpreadView> {
 }
 
 class _SelectionPainter extends CustomPainter {
-  _SelectionPainter(this.rects, this.color);
-  final List<Rect> rects;
+  _SelectionPainter(this.selections, this.color);
+  final List<FlTextSelection> selections;
   final Color color;
   @override
   void paint(Canvas canvas, Size size) {
-    if (rects.isEmpty) return;
-    final path = Path();
-    for (final rect in rects) {
-      path.addRect(rect);
-    }
+    if (selections.isEmpty) return;
+    final path = selections
+        .map((s) => s.path)
+        .reduce((a, b) => Path.combine(PathOperation.union, a, b));
     canvas.drawPath(path, Paint()..color = color);
   }
 
   @override
   bool shouldRepaint(_SelectionPainter old) =>
-      rects != old.rects || color != old.color;
+      selections != old.selections || color != old.color;
 }

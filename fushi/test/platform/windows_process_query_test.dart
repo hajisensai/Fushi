@@ -7,8 +7,10 @@
 //
 // 只在 Windows 上有意义；其它平台断言「一律返回空/null」这条契约。
 
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
 
@@ -53,6 +55,7 @@ void main() {
         ),
         isNull,
       );
+      expect(windowsNamedMutexExists('FushiNonExistentMutex'), isFalse);
     });
   });
 
@@ -271,6 +274,38 @@ void main() {
         'ProxyEnable',
       );
       expect(proxyEnable, anyOf(isNull, isA<int>()));
+    });
+  }, skip: _skipOffRealWindows);
+
+  group('命名互斥量探测（真实系统）', () {
+    test('不存在与空名返回 false，真创建的互斥量在存活期间返回 true、关闭后返回 false', () {
+      expect(windowsNamedMutexExists(''), isFalse);
+      final String name =
+          'FushiTestNamedMutex_${pid}_${DateTime.now().microsecondsSinceEpoch}';
+      expect(windowsNamedMutexExists(name), isFalse);
+
+      final DynamicLibrary kernel32 = DynamicLibrary.open('kernel32.dll');
+      final int Function(Pointer<Void>, int, Pointer<Utf16>) createMutex =
+          kernel32.lookupFunction<
+            IntPtr Function(Pointer<Void>, Int32, Pointer<Utf16>),
+            int Function(Pointer<Void>, int, Pointer<Utf16>)
+          >('CreateMutexW');
+      final int Function(int) closeHandle = kernel32
+          .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+            'CloseHandle',
+          );
+
+      final Pointer<Utf16> namePtr = name.toNativeUtf16();
+      int handle = 0;
+      try {
+        handle = createMutex(nullptr, 1, namePtr);
+        expect(handle, isNot(0), reason: 'CreateMutexW 必须成功建出测试互斥量');
+        expect(windowsNamedMutexExists(name), isTrue);
+      } finally {
+        if (handle != 0) closeHandle(handle);
+        calloc.free(namePtr);
+      }
+      expect(windowsNamedMutexExists(name), isFalse);
     });
   }, skip: _skipOffRealWindows);
 }

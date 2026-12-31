@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/video/metadata/video_episode_binding_dialog.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -9,13 +10,15 @@ import 'package:fushi_core/fushi_core.dart';
 /// 集级 UserVerified（Shoko）：集卡菜单「手动指定季集」→ 选季 / 集 → 写覆盖表 +
 /// 立刻改绑分集行；再打开可清除。
 void main() {
+  final Set<String> changed = <String>{};
+  setUp(changed.clear);
   Future<(int workId, int seasonId)> seed(FushiDatabase db) async {
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value<String>('f'),
         title: Value<String>('Show 03'),
         videoPath: Value<StoredPath?>(
-          rootRegistry.toStored('D:/Show/Show 03.mkv'),
+          rootRegistry.toStored(p.absolute('Show', 'Show 03.mkv')),
         ),
       ),
     );
@@ -53,7 +56,7 @@ void main() {
     return (workId, seasonId);
   }
 
-  Future<bool?> open(WidgetTester tester, FushiDatabase db, int workId) async {
+  Future<bool?> open(WidgetTester tester, FushiDatabase db, int? workId) async {
     bool? result;
     await tester.pumpWidget(
       MaterialApp(
@@ -66,6 +69,8 @@ void main() {
                   database: db,
                   workId: workId,
                   bookUid: 'f',
+                  onDirectorySeasonChanged: (Set<String> uids) =>
+                      changed.addAll(uids),
                 );
               },
               child: const Text('Open'),
@@ -253,7 +258,112 @@ void main() {
     });
   }
 
-  testWidgets('no scraped seasons → toast, no dialog', (
+  final Finder seasonField = find.byKey(
+    const ValueKey<String>('video-episode-link-directory-season'),
+  );
+  testWidgets('应用到目录只重刮未单独指定的文件，取消目录指定也保留单集指定', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final (int workId, _) = await seed(db);
+    await db.setVideoEpisodeBindingOverride(
+      'f',
+      seasonNumber: 1,
+      episodeNumber: 3,
+    );
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value<String>('other'),
+        title: const Value<String>('Show 04'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored(p.absolute('Show', 'Show 04.mkv')),
+        ),
+      ),
+    );
+
+    await open(tester, db, workId);
+    await tester.ensureVisible(
+      find.text(t.collection_episode_link_directory_apply),
+    );
+    await tester.tap(find.text(t.collection_episode_link_directory_apply));
+    await tester.pumpAndSettle();
+    expect(find.text(t.collection_episode_link_hint), findsNothing);
+    await tester.enterText(seasonField, '61');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.dialog_save));
+    await tester.pumpAndSettle();
+    expect((await db.getVideoDirectorySeasons()).single.seasonNumber, 61);
+    expect(changed, <String>{'other'});
+
+    changed.clear();
+    await open(tester, db, workId);
+    expect(
+      find.text(
+        t.collection_episode_link_directory_current(name: 'Show', number: 61),
+      ),
+      findsOneWidget,
+    );
+    final Finder clear = find.text(t.collection_episode_link_directory_clear);
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(await db.getVideoDirectorySeasons(), isEmpty);
+    expect(changed, <String>{'other'});
+    expect((await db.getVideoEpisodeBindingOverride('f'))?.seasonNumber, 1);
+  });
+
+  testWidgets('未刮出作品时可指定目录，空白与负数不能保存，0 表示特别篇', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value<String>('f'),
+        title: const Value<String>('Show 03'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored(p.absolute('Show', 'Show 03.mkv')),
+        ),
+      ),
+    );
+    await open(tester, db, null);
+    expect(seasonField, findsOneWidget);
+    for (final String invalid in <String>['', '-1']) {
+      await tester.enterText(seasonField, invalid);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.dialog_save), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(await db.getVideoDirectorySeasons(), isEmpty);
+      expect(changed, isEmpty);
+    }
+    await tester.enterText(seasonField, '0');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.dialog_save));
+    await tester.pumpAndSettle();
+    expect((await db.getVideoDirectorySeasons()).single.seasonNumber, 0);
+    expect(changed, <String>{'f'});
+    expect(await db.getVideoEpisodeBindingOverride('f'), isNull);
+  });
+
+  testWidgets('取消单集指定后回到已有目录指定并更新该文件', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final (int workId, _) = await seed(db);
+    await db.setVideoDirectorySeason(
+      rootRegistry.toStored(p.absolute('Show')),
+      seasonNumber: 2,
+    );
+    await db.setVideoEpisodeBindingOverride(
+      'f',
+      seasonNumber: 1,
+      episodeNumber: 3,
+    );
+    await open(tester, db, workId);
+    await tester.tap(find.text(t.collection_episode_link_clear));
+    await tester.pumpAndSettle();
+    expect(await db.getVideoEpisodeBindingOverride('f'), isNull);
+    expect((await db.getVideoDirectorySeasons()).single.seasonNumber, 2);
+    expect(changed, <String>{'f'});
+  });
+
+  testWidgets('network video with no scraped seasons → toast, no dialog', (
     WidgetTester tester,
   ) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -263,7 +373,7 @@ void main() {
         bookUid: Value<String>('f'),
         title: Value<String>('Show 03'),
         videoPath: Value<StoredPath?>(
-          rootRegistry.toStored('D:/Show/Show 03.mkv'),
+          StoredPath.uri('https://example.org/Show/03.mkv'),
         ),
       ),
     );

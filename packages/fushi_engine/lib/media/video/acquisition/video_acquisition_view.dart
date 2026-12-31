@@ -71,6 +71,41 @@ class VideoAcquisitionFranchiseRowView {
   final bool submittable;
 }
 
+/// 这次获取里已经定下来的条件（对话页的「准备下载」面板）。每一项都是状态里已有的
+/// 事实，没定的为 null、面板不列；字面量（压制组 / 分辨率 / 来源名）不翻译，其余
+/// 由渲染的设备按自己的界面语言取文案。
+class VideoAcquisitionSelectionView {
+  const VideoAcquisitionSelectionView({
+    required this.title,
+    this.posterUrl,
+    this.mode,
+    this.season,
+    this.releaseGroup,
+    this.quality,
+    this.subtitleLanguage,
+    this.bytesPerEpisode,
+    this.targetLabel,
+  });
+
+  /// 作品名；整套下载时是系列名。
+  final String title;
+  final String? posterUrl;
+  final VideoAcquisitionMode? mode;
+  final int? season;
+  final String? releaseGroup;
+
+  /// 版本卡的分辨率；还没挑到版本时是用户选的画质档（[VideoAcquisitionQuality]
+  /// 的 storageKey）。
+  final String? quality;
+
+  /// `original` / 语言码 / `none`。
+  final String? subtitleLanguage;
+  final int? bytesPerEpisode;
+
+  /// 放进哪个视频来源；没有问过（只有一个可用来源）时为 null。
+  final String? targetLabel;
+}
+
 /// 对话页需要的一切，且只有这些。
 class VideoAcquisitionView {
   const VideoAcquisitionView({
@@ -80,6 +115,8 @@ class VideoAcquisitionView {
     this.question,
     this.workActions = const <String>[],
     this.workCandidateCategories = const <VideoDiscoveryCategory?>[],
+    this.workCandidatePosters = const <String?>[],
+    this.selection,
     this.alternativeLabels = const <String>[],
     this.franchise = const <VideoAcquisitionFranchiseRowView>[],
     this.failureHint = VideoAcquisitionFailureHint.none,
@@ -95,6 +132,12 @@ class VideoAcquisitionView {
 
   /// 作品候选（按 `work` 问题的选项下标）的类别，页面翻成「剧集 / 动画 / 电影」。
   final List<VideoDiscoveryCategory?> workCandidateCategories;
+
+  /// 作品候选（下标同上）的海报地址；旧 host 不带这一项时为空表。
+  final List<String?> workCandidatePosters;
+
+  /// 已定下的条件；还没选定作品（或旧 host 不带这一项）时为 null。
+  final VideoAcquisitionSelectionView? selection;
 
   /// 候选版本（按 `alt:<i>` 选项下标）的标签。
   final List<String> alternativeLabels;
@@ -116,6 +159,8 @@ class VideoAcquisitionView {
     question: question,
     workActions: workActions,
     workCandidateCategories: workCandidateCategories,
+    workCandidatePosters: workCandidatePosters,
+    selection: selection,
     alternativeLabels: alternativeLabels,
     franchise: franchise,
     failureHint: failureHint ?? this.failureHint,
@@ -138,6 +183,19 @@ class VideoAcquisitionView {
       for (final VideoDiscoveryCategory? category in workCandidateCategories)
         category?.name,
     ],
+    'workCandidatePosters': workCandidatePosters,
+    if (selection case final VideoAcquisitionSelectionView selection)
+      'selection': <String, Object?>{
+        'title': selection.title,
+        'posterUrl': ?selection.posterUrl,
+        'mode': ?selection.mode?.name,
+        'season': ?selection.season,
+        'releaseGroup': ?selection.releaseGroup,
+        'quality': ?selection.quality,
+        'subtitleLanguage': ?selection.subtitleLanguage,
+        'bytesPerEpisode': ?selection.bytesPerEpisode,
+        'targetLabel': ?selection.targetLabel,
+      },
     'alternativeLabels': alternativeLabels,
     'franchise': <Map<String, Object?>>[
       for (final VideoAcquisitionFranchiseRowView row in franchise)
@@ -186,6 +244,11 @@ class VideoAcquisitionView {
         for (final Object? raw in _list(json['workCandidateCategories']))
           _enumByName(VideoDiscoveryCategory.values, raw),
       ],
+      workCandidatePosters: <String?>[
+        for (final Object? raw in _list(json['workCandidatePosters']))
+          raw as String?,
+      ],
+      selection: _selectionFromJson(json['selection']),
       alternativeLabels: <String>[
         for (final Object? label in _list(json['alternativeLabels'])) '$label',
       ],
@@ -265,6 +328,10 @@ VideoAcquisitionView projectVideoAcquisitionView(
     for (final VideoDiscoveryItem item in state.workCandidates)
       item.reference.discoveryCategory,
   ],
+  workCandidatePosters: <String?>[
+    for (final VideoDiscoveryItem item in state.workCandidates) item.posterUrl,
+  ],
+  selection: _projectSelection(state),
   alternativeLabels: <String>[
     for (final VideoResourceVersionGroup group in state.eligibleGroups)
       videoAcquisitionVersionLabel(group),
@@ -295,6 +362,49 @@ VideoAcquisitionView projectVideoAcquisitionView(
   },
 );
 
+/// 已选定作品（或进了整套流程）才有「已定下的条件」；取消后没有。
+VideoAcquisitionSelectionView? _projectSelection(VideoAcquisitionState state) {
+  final VideoDiscoveryItem? item = state.chosenItem;
+  final String? title = state.franchiseName ?? item?.reference.title;
+  if (title == null || state.stage == VideoAcquisitionStage.cancelled) {
+    return null;
+  }
+  final bool franchise = state.franchiseName != null;
+  final VideoResourceVersionGroup? group = franchise ? null : state.plan?.group;
+  final VideoAcquisitionSlots slots = state.slots;
+  return VideoAcquisitionSelectionView(
+    title: title,
+    posterUrl: item?.posterUrl,
+    // 整套里每部各自下载或订阅，没有统一的「怎么下」。
+    mode: franchise ? null : slots.mode,
+    season: franchise ? null : slots.season,
+    releaseGroup: group?.releaseGroup,
+    quality: group?.resolution ?? slots.quality?.storageKey,
+    subtitleLanguage: slots.subtitleLanguage,
+    bytesPerEpisode: group == null ? null : estimatedBytesPerEpisode(group),
+    targetLabel: _targetSourceLabel(state),
+  );
+}
+
+/// 目标来源的名字只在问用户时出现过（状态里存的是 id），从那一问的选项里取。
+String? _targetSourceLabel(VideoAcquisitionState state) {
+  final int? id = state.slots.targetSourceId;
+  if (id == null) return null;
+  for (final VideoAcquisitionMessage message in state.transcript.reversed) {
+    if (message case VideoAcquisitionAssistantMessage(
+      question: VideoAcquisitionQuestion(
+        slot: VideoAcquisitionSlot.targetSource,
+        :final List<VideoAcquisitionOption> options,
+      ),
+    )) {
+      for (final VideoAcquisitionOption option in options) {
+        if (option.id == '$id') return option.label;
+      }
+    }
+  }
+  return null;
+}
+
 // -----------------------------------------------------------------------------
 // JSON 细节
 // -----------------------------------------------------------------------------
@@ -320,6 +430,21 @@ Object? _jsonSafe(Object? value) => switch (value) {
   },
   _ => '$value',
 };
+
+VideoAcquisitionSelectionView? _selectionFromJson(Object? raw) {
+  if (raw is! Map) return null;
+  return VideoAcquisitionSelectionView(
+    title: '${raw['title'] ?? ''}',
+    posterUrl: raw['posterUrl'] as String?,
+    mode: _enumByName(VideoAcquisitionMode.values, raw['mode']),
+    season: (raw['season'] as num?)?.toInt(),
+    releaseGroup: raw['releaseGroup'] as String?,
+    quality: raw['quality'] as String?,
+    subtitleLanguage: raw['subtitleLanguage'] as String?,
+    bytesPerEpisode: (raw['bytesPerEpisode'] as num?)?.toInt(),
+    targetLabel: raw['targetLabel'] as String?,
+  );
+}
 
 Map<String, Object?> _args(Map<String, Object?> args) => <String, Object?>{
   for (final MapEntry<String, Object?> e in args.entries)

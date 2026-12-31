@@ -20,6 +20,7 @@ import 'package:fushi_cli/src/commands/tts_studio_commands.dart';
 import 'package:fushi_cli/src/commands/url_import_commands.dart';
 import 'package:fushi_cli/src/commands/video_commands.dart';
 import 'package:fushi_cli/src/commands/video_discovery_commands.dart';
+import 'package:fushi_cli/src/commands/voice_pack_commands.dart';
 import 'package:fushi_cli/src/commands/web_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 
@@ -39,6 +40,7 @@ const List<CtlCommandGroup> kCtlCommandGroups = <CtlCommandGroup>[
   ...srsCommandGroups,
   ...ttsCommandGroups,
   ...ttsStudioCommandGroups,
+  ...voicePackCommandGroups,
   ...audiobookPackageCommandGroups,
   ...bookMetadataCommandGroups,
   ...mediaLinksCommandGroups,

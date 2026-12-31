@@ -42,6 +42,7 @@ class SchedProbe {
     required this.reachable,
     this.flutterVersion,
     this.paused = false,
+    this.ownPlatformOnly = false,
     this.freeDiskGb,
     this.minFreeDiskGb,
     this.memTotalMb,
@@ -60,6 +61,10 @@ class SchedProbe {
 
   /// The owner paused it (worker_shim pause).
   final bool paused;
+
+  /// Its owner lets it take only what no other platform can do
+  /// (worker_shim limits `OWN_PLATFORM_ONLY`, SchedNode.ownPlatformOnly).
+  final bool ownPlatformOnly;
   final int? freeDiskGb;
   final int? minFreeDiskGb;
 

@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_episode.dart'
     show isBlurayEpisodePath;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
 import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
@@ -123,6 +124,7 @@ Map<int, List<TmdbEpisodeMatchSource>> collectEmptySeasonAnidbSources(
   VideoSourceScrapeWork localWork,
   VideoScrapeHashEvidence evidence,
   Map<String, (int, int)> episodeOverrides,
+  AssignedDirectorySeasons directorySeasons,
   VideoMetadataWork metadata,
   Set<int> slicedSeasons,
 ) {
@@ -141,7 +143,11 @@ Map<int, List<TmdbEpisodeMatchSource>> collectEmptySeasonAnidbSources(
   for (final VideoBookRow member in localWork.members) {
     final AnidbFileIdentity? identity = evidence.identities[member.bookUid];
     final int? epno = anidbIdentityRegularEpisode(identity);
-    final (int, int)? key = localEpisodeKeyFor(member, episodeOverrides)?.key;
+    final (int, int)? key = localEpisodeKeyFor(
+      member,
+      episodeOverrides,
+      directorySeasons,
+    )?.key;
     if (identity == null || epno == null || key == null) continue;
     if (!emptySeasons.contains(key.$1)) continue;
     (result[key.$1] ??= <int, TmdbEpisodeMatchSource>{})[epno] =
@@ -290,12 +296,16 @@ VideoScrapeAnidbLinkSources excludeUserVerifiedAnidbSources(
 /// 把链接落成成员覆盖：有 AniDB 正片/特典身份的成员，卡片 (季, 集) 以链接为准；
 /// 与文件名解出的键不同时记一条说明（Shoko：文件名不参与识别）。落不下来
 /// （`cardKey == null`）的链接只记说明、保留原键。
+///
+/// 所在目录指定了季号的（[directorySeasons]），身份只能在那一季里定集：链到别的季的不采用，记
+/// 一条说明。
 VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
   VideoSourceScrapeWork localWork,
   VideoScrapeHashEvidence evidence,
   Map<int, AnidbTmdbEpisodeLink> links,
   Map<int, AnidbTmdbEpisodeLink> specialLinks,
   Map<String, (int, int)> episodeOverrides,
+  AssignedDirectorySeasons directorySeasons,
   List<SourceScrapeIssue> warnings, {
   Set<String> skipMembers = const <String>{},
 }) {
@@ -324,6 +334,9 @@ VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
     if (identity == null) continue;
     // 用户手动钉死的成员（UserVerified）：主集与其余集都不由自动链接决定。
     if (skipMembers.contains(member.bookUid)) continue;
+    final int? assignedSeason = directorySeasons.seasonOf(member.videoPath);
+    bool isElsewhere((int, int) key) =>
+        assignedSeason != null && key.$1 != assignedSeason;
     // 一文件多集：其余集各自成链、各自落成同一文件的额外绑定（Shoko
     // `CrossRef_File_Episode` 一文件多条）。主集没链上不影响其余集。
     for (final AnidbEpisodeShare share in identity.otherEpisodes) {
@@ -331,10 +344,10 @@ VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
       if (epnoText == null) continue;
       final AnidbTmdbEpisodeLink? extra = linkFor(epnoText);
       final (int, int)? extraKey = extra?.cardKey;
-      if (extra == null || extraKey == null) continue;
+      if (extra == null || extraKey == null || isElsewhere(extraKey)) continue;
       final (int, int)? primaryKey =
           linkFor(identity.episodeNumber)?.cardKey ??
-          localEpisodeKeyFor(member, result)?.key;
+          localEpisodeKeyFor(member, result, directorySeasons)?.key;
       if (extraKey == primaryKey) continue;
       (additional[member.bookUid] ??=
           <(int, int), AnidbEpisodeXref>{})[extraKey] = AnidbEpisodeXref(
@@ -372,6 +385,18 @@ VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
       );
       continue;
     }
+    if (isElsewhere(cardKey)) {
+      warnings.add(
+        SourceScrapeIssue(
+          workTitle: localWork.title,
+          path: rootRegistry.tryResolveNullable(member.videoPath),
+          message:
+              '${p.basename(storedPathNamingText(member.videoPath))}：AniDB 文件身份（集 ${identity.episodeNumber}）'
+              '对应到第 ${cardKey.$1} 季第 ${cardKey.$2} 集，但所在目录由用户指定为第 $assignedSeason 季，按指定处理。',
+        ),
+      );
+      continue;
+    }
     linkedCount++;
     ratings[link.rating] = (ratings[link.rating] ?? 0) + 1;
     xrefs[member.bookUid] = AnidbEpisodeXref(
@@ -379,7 +404,11 @@ VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
       episodeNumber: identity.episodeNumber,
       matchRating: link.rating.name,
     );
-    final (int, int)? current = localEpisodeKeyFor(member, result)?.key;
+    final (int, int)? current = localEpisodeKeyFor(
+      member,
+      result,
+      directorySeasons,
+    )?.key;
     if (current == cardKey) continue;
     corrected++;
     result = <String, (int, int)>{...result, member.bookUid: cardKey};
@@ -460,7 +489,8 @@ String videoEpisodeMatchRatingLabel(TmdbEpisodeMatchRating rating) =>
       TmdbEpisodeMatchRating.none => '无',
     };
 
-/// 按集展开 / 跨盘的原盘剧集作品的集号：`bookUid → (1, 成员序号)`。
+/// 按集展开 / 跨盘的原盘剧集作品的集号：`bookUid → (季, 那一季里的成员序号)`。季号是盘目录指定
+/// 的那一季（[directorySeasons]），没指定的算第 1 季；各季自己从第 1 集数起。
 ///
 /// 只有「全部播放」的剧集盘按 PlayItem 切成各集后，成员路径是 `00001.p03.mpls`——
 /// 文件名里的数字是播放列表号与 PlayItem 序号，不是集号；同一发布的第二张盘更要接着
@@ -472,6 +502,7 @@ String videoEpisodeMatchRatingLabel(TmdbEpisodeMatchRating rating) =>
 /// 原盘成员编号（普通视频照旧按文件名定号，BUG-5391）。
 Map<String, (int, int)> discOrdinalEpisodeOverrides(
   VideoSourceScrapeWork work,
+  AssignedDirectorySeasons directorySeasons,
 ) {
   if (!work.isEpisodic) return const <String, (int, int)>{};
   final List<VideoBookRow> discMembers = <VideoBookRow>[];
@@ -489,8 +520,14 @@ Map<String, (int, int)> discOrdinalEpisodeOverrides(
         isBlurayEpisodePath(rootRegistry.localPathOrEmpty(member.videoPath));
   }
   if (!anyEpisode && roots.length < 2) return const <String, (int, int)>{};
+  final Map<int, int> counted = <int, int>{};
   return <String, (int, int)>{
-    for (int i = 0; i < discMembers.length; i++)
-      discMembers[i].bookUid: (1, i + 1),
+    for (final VideoBookRow member in discMembers)
+      member.bookUid: () {
+        final int season = directorySeasons.seasonOf(member.videoPath) ?? 1;
+        final int ordinal = (counted[season] ?? 0) + 1;
+        counted[season] = ordinal;
+        return (season, ordinal);
+      }(),
   };
 }

@@ -22,8 +22,10 @@ import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/subtitle_rematch.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart'
+    show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -166,6 +168,7 @@ class _AudiobookHandlers {
 
   AppModel get _app => _context.appModel;
   FushiDatabase get _db => _app.database;
+  CtlLibraryLookup get _lookup => CtlLibraryLookup(_db);
 
   LibraryCtlKey _key(CtlCall call) {
     final String raw = call.params['key'] ?? '';
@@ -253,12 +256,12 @@ class _AudiobookHandlers {
     final String bookKey;
     SrtBook? standaloneSrt;
     if (key.store == LibraryCtlStore.srt) {
-      final SrtBook? srt = await srtRepo.findByUid(key.id);
-      if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+      final SrtBook srt = await _lookup.requireSrt(key.id);
       final String? textBookKey = srt.textBookKey;
       if (textBookKey == null) standaloneSrt = srt;
       bookKey = textBookKey ?? '';
     } else {
+      await _lookup.rejectHidden(key);
       // book:<独立字幕书由 cue 生成的正文>（BUG-4197）是那本字幕书，不是一本能另挂
       // 有声书的正文：按身份换算回字幕书，与 srt:<uid> 同一条路径，不给生成正文再造一个
       // `bk:` 身份。
@@ -322,8 +325,7 @@ class _AudiobookHandlers {
       );
     }
 
-    final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null) throw CtlFailure.notFound('书架里没有 book:$bookKey');
+    final EpubBookRow row = await _lookup.requireBook(bookKey);
     if (!BookFormat.parseOrEpub(row.format).supportsAudiobook) {
       throw const CtlFailure.rejected('有声书只支持 EPUB / PDF 书（漫画不能挂音频）');
     }
@@ -439,10 +441,11 @@ class _AudiobookHandlers {
     final LibraryCtlKey key = _key(call);
     String bookKey = key.id;
     if (key.store == LibraryCtlStore.srt) {
-      final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
-      if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+      final SrtBook srt = await _lookup.requireSrt(key.id);
       // 只有绑定正文书的有声书能重新匹配；独立字幕书（含 cue 生成的正文）没有可匹配的正文。
       bookKey = srt.textBookKey ?? '';
+    } else {
+      await _lookup.requireBook(key.id);
     }
     final AudiobookRepository repo = AudiobookRepository(_db);
     // 存在性与 attach 同一读口：只剩配对行的书照样能重新匹配。
@@ -453,7 +456,7 @@ class _AudiobookHandlers {
     if (!SubtitleRematchPolicy.isEligible(ab)) {
       throw const CtlFailure.rejected('SMIL / JSON 对齐自带时间锚点，不需要重新匹配');
     }
-    final EpubBookRow? row = await _db.getEpubBook(bookKey);
+    final EpubBookRow? row = await _lookup.book(bookKey);
     if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
       throw const CtlFailure.rejected('这本有声书没有绑定正文，无法重新匹配');
     }
@@ -593,14 +596,16 @@ class _AudiobookHandlers {
       targetBookKey = bookKey;
       targetTitle = title;
     }
-    final AudiobookTranscribeJob job = await queue.enqueue(
-      audioPaths: audio,
-      contentPath: contentPath,
-      targetBookKey: targetBookKey,
-      title:
-          call.optString('title') ??
-          targetTitle ??
-          audiobookTitleForAudioPaths(audio),
+    final AudiobookTranscribeJob job = await AiCallContext.detached(
+      () => queue.enqueue(
+        audioPaths: audio,
+        contentPath: contentPath,
+        targetBookKey: targetBookKey,
+        title:
+            call.optString('title') ??
+            targetTitle ??
+            audiobookTitleForAudioPaths(audio),
+      ),
     );
     return audiobookCtlJobJson(job);
   }
@@ -616,10 +621,10 @@ class _AudiobookHandlers {
         'into 应为 book:<bookKey> 或 srt:<uid>，收到「$raw」',
       );
     }
+    await _lookup.rejectHidden(key);
     String bookKey = key.id;
     if (key.store == LibraryCtlStore.srt) {
-      final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
-      if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+      final SrtBook srt = await _lookup.requireSrt(key.id);
       // 按身份绑定判（与 attach / rematch 同一判据）：独立字幕书哪怕有 cue 生成的正文
       // （BUG-4197），转录进那本正文也会给同一个书架条目再造一个 `bk:` 身份。
       final String? textBookKey = srt.textBookKey;
@@ -639,8 +644,7 @@ class _AudiobookHandlers {
         '换字幕用 audiobook attach --subtitle',
       );
     }
-    final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null) throw CtlFailure.notFound('书架里没有 book:$bookKey');
+    final EpubBookRow row = await _lookup.requireBook(bookKey);
     if (!BookFormat.parseOrEpub(row.format).supportsAudiobook) {
       throw const CtlFailure.rejected('有声书只支持 EPUB / PDF 书（漫画不能挂音频）');
     }

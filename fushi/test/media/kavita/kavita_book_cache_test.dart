@@ -24,6 +24,8 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/kavita_progress_dto.dart';
+
 const int _now = 1000000;
 
 KavitaBookBinding _binding(
@@ -80,15 +82,19 @@ class _Server {
       if (offline) throw http.ClientException('offline');
       if (r.url.path == '/api/Reader/get-progress') {
         return http.Response(
-          jsonEncode(<String, Object?>{
-            'chapterId': 1,
-            'pageNum': serverPage,
-            if (serverModifiedAt != null)
-              'lastModifiedUtc': DateTime.fromMillisecondsSinceEpoch(
-                serverModifiedAt!,
-                isUtc: true,
-              ).toIso8601String(),
-          }),
+          jsonEncode(
+            kavitaProgressDto(
+              chapterId: 1,
+              pageNum: serverPage,
+              modifiedAt: switch (serverModifiedAt) {
+                final int at => DateTime.fromMillisecondsSinceEpoch(
+                  at,
+                  isUtc: true,
+                ),
+                null => null,
+              },
+            ),
+          ),
           200,
         );
       }

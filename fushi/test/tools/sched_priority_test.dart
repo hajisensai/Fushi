@@ -8,6 +8,10 @@
 // took 80 min of wall time for 33 min of batches, queued behind ordinary
 // dev-session jobs. A priority every caller could ask for would be no
 // priority, so the callers are pinned here rather than left to habit.
+//
+// Urgent work (SchedPriority.urgent) anybody may ask for, with a reason that
+// --status shows and within a share of the machine's time
+// (sched_urgent_test.dart); the gate's class stays the gate's.
 
 import 'dart:io';
 
@@ -60,7 +64,22 @@ void main() {
       'tool/dist_test.dart',
       'tool/local_gate.dart',
       'tool/sched/sched_model.dart',
+      // Reads it only to leave alone what has a class.
+      'tool/test_flow/heavy_urgent.dart',
     ]);
+    expect(
+      RegExp('kSchedPriorityEnv')
+          .allMatches(
+            _codeLines(File('tool/test_flow/heavy_urgent.dart')).join('\n'),
+          )
+          .length,
+      2,
+      reason: 'the import and environment.containsKey(kSchedPriorityEnv)',
+    );
+    expect(
+      _codeLines(File('tool/test_flow/heavy_urgent.dart')).join('\n'),
+      contains('environment.containsKey(kSchedPriorityEnv)'),
+    );
 
     final String gate = _codeLines(File('tool/local_gate.dart')).join('\n');
     // Never the flag: the merge base's own dist_test.dart may predate it
@@ -84,7 +103,7 @@ void main() {
         '      kAssistOutputEnv: args\n'
         "          .singleWhere((a) => a.startsWith('--output-dir='))\n"
         "          .substring('--output-dir='.length),\n"
-        '    if (cloud || options.assistHosted)\n'
+        '    if (cloud || (options.assistHosted && options.assistCloud))\n'
         '      ...gateCloudEnvironment(\n'
         '        options.assistHosted,\n'
         '        schedCloudAssistNodeNames(\n'
@@ -111,7 +130,8 @@ void main() {
 
   test('the class in code is named only where the scheduler judges it', () {
     // heavy.dart and every other entry submit SchedPriority.normal (the
-    // default); only the policy decides what the gate class means. The
+    // default); only the policy decides what the gate class means, and the
+    // daemon what --status calls it. The
     // other two are the merge gate's own class: sched_model.dart
     // localGatePriority (a local_gate.dart run is gate unless lowered) and
     // sched_auto_gate.dart, which starts local_gate.dart for integ/* pull
@@ -123,6 +143,7 @@ void main() {
     ]..sort();
     expect(named, <String>[
       'tool/sched/sched_auto_gate.dart',
+      'tool/sched/sched_daemon.dart',
       'tool/sched/sched_model.dart',
       'tool/sched/sched_policy.dart',
     ]);
@@ -184,6 +205,29 @@ void main() {
       () => parse(<String>['--priority=urgent', 'test/a_test.dart']),
       throwsFormatException,
     );
+  });
+
+  test('dist_test --urgent takes a reason, and no class beside it', () {
+    DistTestOptions parse(List<String> args) =>
+        DistTestOptions.parse(args, dartTests: (String _) => false);
+    final DistTestOptions o = parse(<String>[
+      '--urgent=every test run hangs',
+      'test/a_test.dart',
+    ]);
+    expect(o.urgent, 'every test run hangs');
+    expect(o.priority, SchedPriority.normal);
+    expect(o.priorityStated, isFalse);
+    expect(o.paths, <String>['test/a_test.dart']);
+    expect(parse(<String>['test/a_test.dart']).urgent, isNull);
+    expect(parse(<String>['--priority=normal']).priorityStated, isTrue);
+    for (final List<String> args in <List<String>>[
+      <String>['--urgent'],
+      <String>['--urgent=1'],
+      <String>['--urgent=every test run hangs', '--priority=gate'],
+      <String>['--priority=normal', '--urgent=every test run hangs'],
+    ]) {
+      expect(() => parse(args), throwsFormatException, reason: '$args');
+    }
   });
 
   test('dist_test priority from FUSHI_SCHED_PRIORITY when no flag; the flag '

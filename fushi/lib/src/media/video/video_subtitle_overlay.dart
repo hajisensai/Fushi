@@ -1,6 +1,7 @@
 export 'package:fushi/src/media/video/subtitle_font_names.dart'
     show assFontWeightFromSuffix;
 
+import 'dart:async' show unawaited;
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -35,6 +36,7 @@ import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart'
     show subtitleAuthoredVerticalFraction;
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
@@ -835,12 +837,12 @@ class VideoSubtitleOverlay extends StatefulWidget {
 /// 字形渲染——已删（拍板台 design-sub-generic-chain-windows）。
 @visibleForTesting
 const List<String> kSubtitleCjkFontFallbacks = <String>[
-  'Yu Gothic',
-  'Yu Gothic UI',
   'Hiragino Sans',
   'Hiragino Kaku Gothic ProN',
   'Noto Sans CJK JP',
   'Noto Sans JP',
+  'Yu Gothic',
+  'Yu Gothic UI',
   'Meiryo',
   'MS Gothic',
 ];
@@ -910,6 +912,20 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         : byLanguage;
     return _cjkFallbackChain!;
   }
+
+  /// 没有点名字体（ASS / 用户字幕字体都没有）、字形全由 [_subtitleCjkFallback] 选时的
+  /// 实际字重：日文落到游ゴシック Regular 时常规字重提到 Medium（与卡面、字幕预览同一
+  /// 判定 [contentUsesThinYuGothic]）。
+  FontWeight _chainWeight(FontWeight requested) => contentTextWeight(
+    requested,
+    thinYuGothic: contentUsesThinYuGothic(
+      languageTag: widget.contentLanguage,
+      platform: defaultTargetPlatform,
+      systemFamilies: _subtitleCjkFallback,
+      coverage: SystemFontCatalog.coverage.value,
+      ambientFamily: DefaultTextStyle.of(context).style.fontFamily,
+    ),
+  );
 
   /// 主字幕层的**悬停**显形标志：拥有者是 [MouseRegion] 的 onEnter/onExit（外加
   /// BUG-1068 的「本层活动集为空」兜底复位）。
@@ -1244,6 +1260,9 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 改用系统答案重绘。实例在 initState 取定，撤销摘同一个。
     _systemFallback = SubtitleSystemFontFallback.instance;
     listenTo(_systemFallback.revision, _onSystemFallbackRevision);
+    // 本机字体清单到货：日文是否落到游ゴシック Regular 要重判（[_chainWeight]）。
+    listenTo(SystemFontCatalog.coverage, _onFontCoverage);
+    unawaited(SystemFontCatalog.ensureCoverage());
     _fadeTicker = createTicker((_) {
       // 时钟变了才重建：build 里按最新播放位置重算各 cue 的动画值（值来自 controller，
       // 不在此保存，故空 setState 足矣）。签名在 build 里记下，任何来源的重建都算数。
@@ -1253,6 +1272,10 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   }
 
   late final SubtitleSystemFontFallback _systemFallback;
+
+  void _onFontCoverage() {
+    if (mounted) setState(() {});
+  }
 
   /// 已交给 [_systemFallback] 预取过的 cue（按身份）：轨道列表每次合并都会换新
   /// 列表对象，只为新出现的 cue 取一次文本。
@@ -3701,11 +3724,15 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 字重：真字体的命名面字重（如 `... B` → w700）优先——那正是作者点名的面；其次
     // ASS Bold 语义（BUG-819：Bold=0 恒常规，不吃统一字重防假粗体）；无 cueStyle 才
     // 回退用户统一字重。
-    final FontWeight baseWeight =
+    final FontWeight requestedWeight =
         resolvedBase?.weight ??
         ((respect && cue != null)
             ? ((cue.bold ?? false) ? FontWeight.bold : FontWeight.normal)
             : _fontWeight(widget.fontWeight));
+    // 渲染、行盒与 cell/em 换算都用这一个字重。点名了字体时保持请求值。
+    final FontWeight baseWeight = baseFontFamily == null
+        ? _chainWeight(requestedWeight)
+        : requestedWeight;
     final bool baseItalic = respect && (cue?.italic ?? false);
     // ASS 字号 → em：先按 PlayRes 占比缩放，再按字体 cell/em 系数校准
     // （libass REAL_DIM 语义，见 [_assFontSizeToEm]），最后夹上限。尊重模式完全按作者字号（mpv 平价）：曾有 assUserFontScale 用户倍率通道
@@ -3803,10 +3830,16 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     if (fillOp != null) {
       spanColor = (spanColor ?? baseColor).withValues(alpha: fillOp);
     }
+    // 行内没加粗时的字重：行内 `\fn` 点名了字体就不再由回退链选字形，用请求值。
+    final FontWeight spanBaseWeight = spanFontFamily == null
+        ? baseWeight
+        : requestedWeight;
     final TextStyle merged = base.copyWith(
       fontFamily: spanFontFamily,
       fontStyle: span.italic ? FontStyle.italic : null,
-      fontWeight: resolvedSpan?.weight ?? (span.bold ? FontWeight.bold : null),
+      fontWeight:
+          resolvedSpan?.weight ??
+          (span.bold ? FontWeight.bold : spanBaseWeight),
       color: spanColor,
       // 行内 \fsp 字间距（respect 时）覆盖样式表 Spacing，与字号同源缩放。
       letterSpacing: (respect && span.letterSpacingPx != null)
@@ -3825,7 +3858,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
               _assFontSizeToEm(
                 span.fontSizePx! * assFontScale,
                 spanFontFamily ?? baseFontFamily,
-                span.bold ? FontWeight.bold : baseWeight,
+                span.bold ? FontWeight.bold : spanBaseWeight,
                 span.italic || baseItalic,
               ),
             )

@@ -9,6 +9,10 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_search.dart';
+import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
+    show FushiMastheadHeader;
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show FushiMastheadPanel;
 
 import '../helpers/test_platform_services.dart';
 
@@ -147,6 +151,56 @@ void main() {
           '不该把整页设置行逐帧重建（修复前每帧重建全部行）',
     );
     expect(hostBuilds, 1);
+  });
+
+  testWidgets('页头已收完后继续滚动不重建，反向滚动仍能展开', (WidgetTester tester) async {
+    await pumpPage(tester);
+    await tester.pumpAndSettle();
+    final ScrollController scroll = tester
+        .widget<SettingsFloatingHeader>(find.byType(SettingsFloatingHeader))
+        .scrollController!;
+    FushiMastheadHeader header() =>
+        tester.widget<FushiMastheadHeader>(find.byType(FushiMastheadHeader));
+    FushiMastheadPanel panel() =>
+        tester.widget<FushiMastheadPanel>(find.byType(FushiMastheadPanel));
+
+    Future<void> move(double to) async {
+      scroll.jumpTo(to);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, to);
+      expect(panel().progress, header().progress);
+    }
+
+    await move(160);
+    final FushiMastheadHeader compact = header();
+    final FushiMastheadPanel background = panel();
+    expect(compact.progress, 1);
+    await move(220);
+    expect(header(), same(compact));
+    expect(panel(), same(background));
+
+    // 窄屏从 220 回到 110 仍然全收。改成宽屏后要按实际的 110 重算。
+    await move(110);
+    expect(header(), same(compact));
+    tester.view.physicalSize = const Size(1100, 800);
+    await tester.pumpAndSettle();
+    expect(header().progress, closeTo(110 / 130, 0.001));
+    expect(panel().progress, header().progress);
+    await move(30);
+    expect(header().progress, inExclusiveRange(0, 1));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    expect(header().progress, 0);
+    final FushiMastheadHeader expanded = header();
+    await move(50);
+    expect(header(), same(expanded));
+    await move(90);
+    expect(header().progress, 1);
+    await move(0);
+    expect(header().progress, 0);
   });
 
   testWidgets('滚动跨过分组边界：只刷新跳转条高亮，不重建设置行', (WidgetTester tester) async {

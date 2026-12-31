@@ -280,7 +280,13 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       timing: 'resolve+listing',
       phase: SyncPhase.remoteListing,
       body: (_StageRun s) async =>
-          s.put(_kSyncRootProduct, await _backend.findOrCreateRootFolder()),
+          s.put(_kSyncRootProduct, await switch (_channel) {
+            FileStoreChannel(:final SyncBackend store) => refreshSyncRoot(
+              store,
+              SyncRepository(_db),
+            ),
+            LiveHostChannel() => _backend.findOrCreateRootFolder(),
+          }),
     ),
     // ── 增量同步（TODO-2656）：把 O(书数) 次列举压成一次 ──────────────────
     //

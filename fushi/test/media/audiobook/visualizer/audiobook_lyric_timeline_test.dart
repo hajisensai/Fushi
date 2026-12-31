@@ -6,9 +6,12 @@ import 'package:flutter/widgets.dart' show MemoryImage;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
+    show BookMood;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
     show LyricVisualizerIllustration;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
 
@@ -36,8 +39,8 @@ AudioCue _cue(
   ..endMs = (startMs ?? i * 1000) + 800
   ..audioFileIndex = file;
 
-TtsCastLine _by(String speaker) =>
-    TtsCastLine(speaker: speaker, source: TtsCastSource.llm);
+TtsCastLine _by(String speaker, [CastEmotion? emotion]) =>
+    TtsCastLine(speaker: speaker, source: TtsCastSource.llm, emotion: emotion);
 
 AudiobookLyricTimeline _build(
   List<AudioCue> cues, {
@@ -144,6 +147,64 @@ void main() {
       expect(index.speakerFor(3, 0, 9), isNull);
     });
 
+    test('情绪取自那位说话人重叠最多的那一行', () {
+      final AudiobookSpeakerIndex moods = AudiobookSpeakerIndex.of(
+        TtsCast(
+          annotatedSections: <int>{0},
+          lines: <String, TtsCastLine>{
+            ttsLineKey(0, 0): _by('花子', CastEmotion.anger),
+            ttsLineKey(0, 10): _by('太郎', CastEmotion.sadness),
+            ttsLineKey(0, 14): _by('太郎', CastEmotion.joy),
+            ttsLineKey(0, 30): _by('太郎'),
+            ttsLineKey(1, 5): _by('花子', CastEmotion.joy),
+          },
+        ),
+      );
+      expect(moods.lineFor(0, 0, 10), (
+        speaker: '花子',
+        emotion: CastEmotion.anger,
+      ));
+      expect(moods.lineFor(0, 6, 30), (
+        speaker: '太郎',
+        emotion: CastEmotion.joy,
+      ));
+      expect(moods.lineFor(0, 30, 40), (speaker: '太郎', emotion: null));
+      expect(moods.lineFor(1, 5, 9)!.emotion, CastEmotion.joy);
+      expect(moods.lineFor(1, 6, 9), isNull);
+    });
+
+    test('标注过情绪的句子进时间轴，按行下标；对不上表情的记为 null，没标注的不记', () {
+      final AudiobookLyricTimeline t = _build(
+        <AudioCue>[
+          _cue(0, ''),
+          _cue(1, '「そうだね」', start: 0, end: 10),
+          _cue(2, '「あはは」', start: 10, end: 20),
+          _cue(3, '「え？」', start: 20, end: 30),
+          _cue(4, '「ありがとう」', start: 30, end: 40),
+          _cue(5, '「帰れ」', start: 40, end: 50),
+        ],
+        speakers: AudiobookSpeakerIndex.of(
+          TtsCast(
+            annotatedSections: <int>{0},
+            lines: <String, TtsCastLine>{
+              ttsLineKey(0, 0): _by('花子', CastEmotion.joy),
+              ttsLineKey(0, 10): _by('花子', CastEmotion.joy),
+              ttsLineKey(0, 20): _by('花子', CastEmotion.surprise),
+              ttsLineKey(0, 30): _by('花子'),
+              ttsLineKey(0, 40): _by('花子', CastEmotion.anger),
+            },
+          ),
+        ),
+      );
+      expect(t.cueIndices.first, 1);
+      expect(t.lineMoods, <int, BookMood?>{
+        0: BookMood.smile,
+        1: BookMood.laugh,
+        2: null,
+        4: BookMood.angry,
+      });
+    });
+
     test('角色按全书台词数排', () {
       expect(index.speakers, <String>['太郎', '花子']);
     });
@@ -194,6 +255,96 @@ void main() {
       expect(picked(<String>['花子']), <String>{'花子'});
       expect(picked(<String>['太郎', '花子']), <String>{'太郎', '花子'});
       expect(picked(<String>['次郎']), <String>{'花子'});
+    });
+  });
+
+  group('合声', () {
+    TtsCastCharacter who(String name, [List<String> aliases = const []]) =>
+        TtsCastCharacter(name: name, aliases: aliases);
+    AudiobookLyricTimeline built(
+      String speaker,
+      List<TtsCastCharacter> roster,
+    ) => _build(
+      <AudioCue>[
+        _cue(0, '「お邪魔します」', end: 8),
+        _cue(1, '「うん」', start: 8, end: 12),
+      ],
+      speakers: AudiobookSpeakerIndex.of(
+        TtsCast(
+          annotatedSections: <int>{0},
+          lines: <String, TtsCastLine>{
+            ttsLineKey(0, 0): _by(speaker),
+            ttsLineKey(0, 8): _by('仙台'),
+          },
+          roster: <String, TtsCastCharacter>{
+            for (final TtsCastCharacter c in roster) c.name: c,
+          },
+        ),
+      ),
+    );
+    List<String> members(AudiobookLyricTimeline t) => <String>[
+      for (final int m
+          in t.agentMembers[t.timeline.lines.first.agent] ?? const <int>[])
+        t.timeline.agents[m].name,
+    ];
+
+    test('连起来的名字拆成里面的每个人，没单独开过口的也有编号', () {
+      final List<TtsCastCharacter> roster = <TtsCastCharacter>[
+        who('宮城', <String>['志緒理']),
+        who('仙台'),
+        who('宇都宮舞香'),
+      ];
+      expect(members(built('宮城・仙台', roster)), <String>['宮城', '仙台']);
+      expect(members(built('志緒理+仙台', roster)), <String>['宮城', '仙台']);
+      expect(members(built('仙台・宮城・宇都宮舞香', roster)), <String>[
+        '仙台',
+        '宮城',
+        '宇都宮舞香',
+      ]);
+    });
+
+    test('合声里全是主角才在主角那一侧', () {
+      AudiobookLyricTimeline withLeads(List<String> leads) => _build(
+        <AudioCue>[
+          _cue(0, '「お邪魔します」', end: 8),
+          _cue(1, '「うん」', start: 8, end: 12),
+        ],
+        speakers: AudiobookSpeakerIndex.of(
+          TtsCast(
+            annotatedSections: <int>{0},
+            lines: <String, TtsCastLine>{
+              ttsLineKey(0, 0): _by('宮城・仙台'),
+              ttsLineKey(0, 8): _by('仙台'),
+            },
+            leads: <int, List<String>>{0: leads},
+            roster: <String, TtsCastCharacter>{
+              '宮城': TtsCastCharacter(name: '宮城'),
+              '仙台': TtsCastCharacter(name: '仙台'),
+            },
+          ),
+        ),
+      );
+      Set<String?> right(AudiobookLyricTimeline t) => <String?>{
+        for (final int a in t.leadAgents) t.timeline.agents[a].name,
+      };
+      expect(right(withLeads(<String>['仙台'])), <String>{'仙台'});
+      expect(right(withLeads(<String>['宮城', '仙台'])), <String>{
+        '宮城',
+        '仙台',
+        '宮城・仙台',
+      });
+    });
+
+    test('本来就带「・」的人名、有一段认不出的不拆', () {
+      expect(
+        members(
+          built('ジョン・スミス', <TtsCastCharacter>[
+            who('ジョン・スミス', <String>['ジョン', 'スミス']),
+          ]),
+        ),
+        isEmpty,
+      );
+      expect(members(built('謎の人・仙台', <TtsCastCharacter>[who('仙台')])), isEmpty);
     });
   });
 

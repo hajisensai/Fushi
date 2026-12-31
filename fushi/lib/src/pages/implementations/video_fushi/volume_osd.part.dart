@@ -36,6 +36,10 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     Color? textColor,
   }) {
     if (!mounted) return;
+    assert(() {
+      _debugOsdMessages.add(message);
+      return true;
+    }());
     _osdNotifier.value = _VideoOsdMessage(
       message: message,
       icon: icon,
@@ -127,6 +131,19 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     gap: 8 * _videoUiScale,
   );
 
+  /// 鼠标命中顶栏下面的交互浮层时，恢复被下层 onExit 收起的控制条并按住。
+  /// 各浮层独立释放，旧浮层卸载不能松开新浮层的按住。
+  VoidCallback _holdTopChrome() {
+    final Object owner = Object();
+    _topChromeHolds.add(owner);
+    _syncControlsHold();
+    _pokeControlsVisible();
+    return () {
+      if (!mounted || !_topChromeHolds.remove(owner)) return;
+      _syncControlsHold();
+    };
+  }
+
   /// 跟着顶栏显隐算顶部浮层的上边距：显隐进度与控制条同速过渡
   /// （[_videoControlsTransitionDuration]），浮层随顶栏平滑上下，不跳。[builder] 另拿到显隐
   /// 进度本身（1 = 显示，0 = 收起），要跟着控制栏一起隐藏的浮层用它。
@@ -136,11 +153,11 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     return ValueListenableBuilder<bool>(
       valueListenable: _videoControlsVisible,
       builder: (BuildContext context, bool visible, Widget? _) =>
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: visible ? 1 : 0),
+          VideoTopChromeFollower(
+            visible: visible,
             duration: _videoControlsTransitionDuration,
-            curve: FushiMotion.standard,
-            builder: (BuildContext context, double presence, Widget? _) =>
+            holdControls: _holdTopChrome,
+            builder: (BuildContext context, double presence) =>
                 builder(context, _videoTopChromeInset(presence), presence),
           ),
     );

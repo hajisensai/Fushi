@@ -24,15 +24,9 @@ on:
     paths:
       - 'fushi/**'
       - 'packages/**'
-      # Android 构建真正用到的原生源码：fushidicts 走 build.gradle 的 CMake，
-      # torrent / p2p / fsrs / compute / web_core / rwkv 在本 workflow 里编成 .so 进 jniLibs。
-      - 'native/fushidicts/**'
-      - 'native/fushi_torrent/**'
-      - 'native/fushi_p2p/**'
-      - 'native/fushi_fsrs/**'
-      - 'native/fushi_compute/**'
-      - 'native/fushi_rwkv/**'
-      - 'native/fushi_web_core/**'
+      # 发包门：桌面 / Apple 包只在本 workflow 的 tests 于同一提交全绿后才外发，所以能触发
+      # release-desktop.yml 的路径这里都要有（守卫 release_gate_guard_test.dart 逐条对账）。
+      - 'native/**'
       - 'ci/**'
       - 'third_party/**'
       - 'tool/vendored_binaries.json'
@@ -55,6 +49,26 @@ on:
       - '.github/workflows/release.yml'
       - '.github/workflows/_build-android.yml'
       - '.github/workflows/release-desktop.yml'
+      - '.github/workflows/_build-windows.yml'
+      - '.github/workflows/_build-macos.yml'
+      - '.github/workflows/_build-ios.yml'
+      - '.github/workflows/_build-linux.yml'
+      - '.github/actions/resolve-desktop-channel/**'
+      - '.github/actions/build-libtorrent-windows/**'
+      - '.github/actions/build-mihon-windows/**'
+      - '.github/actions/build-galgame-helper/**'
+      - '.github/actions/build-libtorrent-macos/**'
+      - '.github/actions/build-mihon-macos/**'
+      - '.github/actions/setup-fushi-*/**'
+      - 'tool/release_gate.py'
+      - 'tool/notarize_submit.sh'
+      - 'tool/mihon/**'
+      - 'tool/ffmpeg-unified/**'
+      - 'tool/linux/**'
+      - 'tool/sign_windows_release.ps1'
+      - 'tool/simplysign_connect.ps1'
+      - 'tools/build_magpie_slim.ps1'
+      - 'tools/bundle_7za.ps1'
       - '.github/actions/provide-baked-secrets/**'
       # strings.g.dart 不入库：编 app 前由它生成（生成器 fushi/tool/gen_i18n.dart 在 fushi/** 里）。
       - '.github/actions/gen-i18n/**'
@@ -72,11 +86,11 @@ on:
       - '.cargo/config.toml'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/actions/host-test-libs/**'
+      - '.github/actions/rwkv-weights-cache/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
-      - 'native/crates.json'
       - 'tool/native_crates.py'
       # suite-timings-pick 用它判定这次 push 能不能沿用 PR 的绿结果。
       - 'tool/ci_reuse_pr_results.py'
@@ -100,11 +114,6 @@ on:
       release_name:
         description: 'Optional GitHub Release title.'
         required: false
-      skip_tests:
-        description: 'Fast build: skip the analyze/unit/package test suites and go straight to compile+publish. Only honored on workflow_dispatch (push-triggered debug builds always run the tests).'
-        required: false
-        default: true
-        type: boolean
       build_only:
         description: 'Build the channel artifacts but publish nothing: no GitHub Release, no update manifest. Artifacts stay downloadable from the run page. Use to hand a release candidate out for testing before committing to the publish.'
         required: false
@@ -185,11 +194,10 @@ jobs:
   # dispatch 都停在门口，两条都批准才是完整的一次发版。流程见 docs/agent/release.md
   # 「正式版预构建与审批发布」；守卫 fushi/test/build/release_publish_gate_guard_test.dart。
   publish-android:
-    # 发布前 tests（主应用单测分片 + analyze / 包测试）必须绿：Android 包不在任何检查红着时
-    # 发出去（ci_step_independence 规则 7）。只有手动 dispatch 显式 skip_tests 时 tests 整个
-    # 不跑（result = skipped），那才放行。
+    # 发包前强制门（2026-12-30）：tests（主应用单测分片 + analyze / 包测试）不绿就不发，三个通道、
+    # 手动与自动一样，没有跳过的开关。同一提交已有 release-gate 章时 tests 只跑 checks 一片。
     needs: [build, tests]
-    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')) && (github.event_name == 'release' || needs.build.outputs.publish_managed_release == 'true' || needs.build.outputs.publish_manifest == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' && (github.event_name == 'release' || needs.build.outputs.publish_managed_release == 'true' || needs.build.outputs.publish_manifest == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -611,7 +619,7 @@ jobs:
   # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
   # 这里和下游 job 都不列库名。
   host-test-libs:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
     permissions:
@@ -644,7 +652,7 @@ jobs:
   # suite-timings 产物 id，tests 的每个分片按 id 下载同一份 → 同一分区；没有就全体用入库表。
   # 与 main.yml plan 的「Pick the suite timing table」同一脚本。
   suite-timings-pick:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -684,10 +692,9 @@ jobs:
   # now live here as an INDEPENDENT job. It shares the same trigger as `build`
   # but has NO `needs:` relationship, so it runs in parallel and never delays or
   # blocks the debug-channel APK. A failure still marks the whole workflow run
-  # red (signal preserved on every push, including direct develop pushes that
-  # bypass main.yml's PR gate). The job-level `if` keeps the workflow_dispatch
-  # skip_tests fast-release path: a manual dispatch with skip_tests:true skips
-  # this entire job. Setup mirrors `build` minus the Android/Gradle/keystore bits
+  # red (signal preserved on every push). There is no way to skip it: every
+  # publish of this commit, here and in release-desktop.yml, waits for it (see
+  # release-gate below). Setup mirrors `build` minus the Android/Gradle/keystore bits
   # tests don't need (analyze + Dart-VM unit tests link no native/Android
   # toolchain). The baked-in secret files (`*_secret.dart`) are untracked; the
   # gen-i18n step writes them from their empty templates, and
@@ -698,7 +705,7 @@ jobs:
     # release（manga-panel-detector-onnx-v1、vendor-libmpv、voice-hook-helper…）被手动
     # 发布时不许整套构建、把安装包挂到它们身上。表达式没有正则，只能逐个列 v0..v9；
     # 守卫 fushi/test/build/release_event_app_tag_guard_test.dart 钉住每个 job 都带它。
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
     permissions:
@@ -891,9 +898,6 @@ jobs:
         if-no-files-found: warn
         retention-days: 14
 
-    # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip），与 main.yml 同名两步一致：
-    # 只读 native-rwkv-gate 写的同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh
-    # 一致），未命中时 fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
     # 原本由 checks 的独立包分析准备依赖；分开运行后要在本机解析。
     - name: Resolve standalone packages for tests
       id: standalone
@@ -903,15 +907,13 @@ jobs:
         FUSHI_CI_EFFECT: none
       run: bash tool/pub_get_standalone.sh --enforce-lockfile
 
+    # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip），与 main.yml 同名两步一致。
     - name: Restore RWKV weights cache
       id: rwkv_cache
-      if: ${{ !cancelled() && matrix.part == 'packages' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && matrix.part == 'packages' }}
       env:
         FUSHI_CI_EFFECT: none
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-      with:
-        path: native/fushi_rwkv/model
-        key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
+      uses: ./.github/actions/rwkv-weights-cache
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
       if: ${{ !cancelled() && steps.rwkv_cache.outcome == 'success' && matrix.part == 'packages' }}
@@ -966,6 +968,31 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
+  # 发包门的章（2026-12-30）：合并不再等 CI，改在发包前强制。tests 全绿就给这个提交写
+  # commit status `release-gate`=success；release-desktop.yml（桌面 / iOS / TestFlight）与
+  # 服务端发布（tool/server_release_plan.py）只认它。只写 success：没有章 = 不许发。
+  # 说明见 docs/agent/release.md「发包门」。
+  mark-publishable:
+    needs: [build, tests]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+    - name: Mark this commit as publishable
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: publish
+        GH_TOKEN: ${{ github.token }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+          -f state=success -f context=release-gate \
+          -f "description=release.yml tests all green; packages of this commit may be published" \
+          -f "target_url=$RUN_URL"
+
   # 耗时表续命（fushi/tool/test_flow/suite_timings.dart）：develop 每次 push 的全量把「本轮分片用的表
   # + 本轮 unit-test-events-*」合成新表，传成 suite-timings 产物，下一轮 main.yml plan / 本 workflow 的
   # suite-timings-pick 取最新那份均衡分片。develop 只收 PR、没有机器人提交，所以表不回写仓库；入库表
@@ -973,7 +1000,7 @@ jobs:
   # 均衡、任何一张表都给出覆盖全部 suite 的分区，所以它不拦任何东西、不是发布物（FUSHI_CI_EFFECT none）。
   suite-timings:
     needs: [suite-timings-pick, tests]
-    if: ${{ !cancelled() && needs.suite-timings-pick.outputs.full != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ !cancelled() && needs.suite-timings-pick.outputs.full != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

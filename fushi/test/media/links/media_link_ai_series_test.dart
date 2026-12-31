@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:drift/drift.dart'
     show
         ApplyInterceptor,
@@ -11,6 +12,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
 import 'package:fushi/src/media/links/media_link_inference_host.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
@@ -344,6 +346,97 @@ void main() {
       expect(await db.allMediaLinks(), isEmpty);
     });
 
+    test('交给外部 AI：没结论的什么都不写、列进 handedOver；否决或关联之后不再问', () async {
+      final FushiDatabase db = memDb();
+      int requests = 0;
+      Future<(MediaLinkInferenceOutcome, AiCallContext)> infer() async {
+        final AiCallContext context = AiCallContext(
+          origin: CtlCallOrigin.cli,
+          routes: const <String, AiRoute>{'mediaLinks': AiRoute.agent},
+        );
+        final MediaLinkInferenceOutcome out = await context.run(
+          () => applyMediaLinkCandidates(
+            db: db,
+            candidates: <MediaLinkCandidate>[
+              seriesCandidate(),
+              // 跨媒体标题匹配：没有 AI 时会写成建议，交给外部 AI 时同样要等它。
+              MediaLinkCandidate(
+                from: subject(MediaLinkKind.book, 'b', <String>['K-On!']),
+                to: subject(MediaLinkKind.videoCollection, '1', <String>[
+                  'K-On!',
+                ]),
+                relation: MediaLinkRelation.adaptation,
+                source: kMediaLinkTitleMatchSource,
+                confidence: 0.4,
+                reason: 'Titles overlap',
+              ),
+            ],
+            trigger: MediaLinkInferenceTrigger.manual,
+            judge: AiMediaLinkJudge(
+              provider: provider(),
+              client: AiChatClient(
+                feature: AiFeature.mediaLinks,
+                client: MockClient((http.Request _) async {
+                  requests++;
+                  return chat('{}');
+                }),
+              ),
+            ),
+          ),
+        );
+        return (out, context);
+      }
+
+      final (MediaLinkInferenceOutcome first, AiCallContext asked) =
+          await infer();
+      expect(requests, 0);
+      expect(first.written, 0);
+      expect(first.discarded, 0);
+      expect(first.handedOver, hasLength(2));
+      expect(await db.allMediaLinks(), isEmpty);
+      expect(asked.pending.items.single.keys, hasLength(2));
+
+      // 一对说不相关（直接否决），一对关联上：写回从哪一端说都算。
+      await aiPendingAnswered(
+        const AiWriteBack(
+          op: 'links.reject',
+          args: <String, Object?>{
+            'endpoint': 'video_collection:2',
+            'other': 'video_collection:1',
+          },
+        ),
+      );
+      expect(asked.pending.items.single.openKeys, hasLength(1));
+      await aiPendingAnswered(
+        const AiWriteBack(
+          op: 'links.add',
+          args: <String, Object?>{
+            'endpoint': 'book:b',
+            'other': 'video_collection:1',
+          },
+        ),
+      );
+      expect(asked.pending.isEmpty, isTrue);
+      expect(
+        await db.vetoMediaLinkPair(
+          (kind: MediaLinkKind.videoCollection, key: '2'),
+          (kind: MediaLinkKind.videoCollection, key: '1'),
+          source: MediaLinkSource.ai,
+          at: 5,
+        ),
+        isNotNull,
+      );
+      await db.upsertManualMediaLink(
+        relation: MediaLinkRelation.adaptation,
+        from: (kind: MediaLinkKind.book, key: 'b'),
+        to: (kind: MediaLinkKind.videoCollection, key: '1'),
+      );
+      final (MediaLinkInferenceOutcome second, AiCallContext again) =
+          await infer();
+      expect(second.handedOver, isEmpty);
+      expect(again.pending.isEmpty, isTrue);
+    });
+
     test('续作方向：AI 给了就用；说不清按年份定并生效', () async {
       final FushiDatabase db = memDb();
       final MediaLinkInferenceOutcome out = await applyMediaLinkCandidates(
@@ -607,6 +700,7 @@ void main() {
     test('后面的批次失败：保留前面的结论，不再继续请求；第一批失败照常抛', () async {
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           if (calls > 1) return http.Response('{"error":"bad key"}', 401);
@@ -679,6 +773,7 @@ void main() {
       final FushiDatabase db = memDb();
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           return chat(
@@ -756,10 +851,47 @@ void main() {
       expect(calls, 5, reason: '过期重问');
     });
 
+    test('外部 AI 说「不用写」= 不相关：换成用 API、换模型都不再问；撤销后又会问', () async {
+      final FushiDatabase db = memDb();
+      int calls = 0;
+      final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
+        client: MockClient((http.Request request) async {
+          calls++;
+          return chat('{"v":[{"i":0,"r":"none","c":0.9}]}');
+        }),
+      );
+      addTearDown(client.close);
+      Future<MediaLinkInferenceOutcome> infer() => applyMediaLinkCandidates(
+        db: db,
+        candidates: <MediaLinkCandidate>[pair('Clannad')],
+        trigger: MediaLinkInferenceTrigger.manual,
+        judge: AiMediaLinkJudge(
+          client: client,
+          provider: provider(),
+          cache: MediaLinkVerdictCache(db),
+        ),
+      );
+      final AiCallContext context = AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{'mediaLinks': AiRoute.agent},
+      );
+      expect((await context.run(infer)).handedOver, isNotEmpty);
+      final Set<String> keys = (await context.pending.done(1))!;
+      expect(keys, hasLength(1));
+      final MediaLinkInferenceOutcome settled = await infer();
+      expect(settled.discarded, 1);
+      expect(calls, 0);
+      expect(await context.pending.reopen(1, keys), isTrue);
+      await infer();
+      expect(calls, 1);
+    });
+
     test('不相关的结论也记：第二轮推断零请求、仍然不写', () async {
       final FushiDatabase db = memDb();
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           return chat('{"v":[{"i":0,"r":"none","c":0.9}]}');
@@ -793,6 +925,7 @@ void main() {
       addTearDown(db.close);
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           return chat('{"v":[{"i":0,"r":"none","c":0.9}]}');

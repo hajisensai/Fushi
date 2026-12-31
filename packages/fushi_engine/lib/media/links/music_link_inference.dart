@@ -485,7 +485,11 @@ class MusicLinkBatchWrite {
 
 /// 一批音乐关系推断的结果（库管家编排用）。
 class MusicLinkBatchResult {
-  const MusicLinkBatchResult({required this.writes, required this.discarded});
+  const MusicLinkBatchResult({
+    required this.writes,
+    required this.discarded,
+    this.handedOver = const <(MediaLinkEndpoint, MediaLinkEndpoint)>[],
+  });
 
   static const MusicLinkBatchResult empty = MusicLinkBatchResult(
     writes: <MusicLinkBatchWrite>[],
@@ -496,6 +500,9 @@ class MusicLinkBatchResult {
 
   /// AI 判不相关 / 自动路径下低置信而丢弃的候选数。
   final int discarded;
+
+  /// 交给外部 AI、还没有结论的各对（[MediaLinkInferenceOutcome.handedOver]）。
+  final List<(MediaLinkEndpoint, MediaLinkEndpoint)> handedOver;
 
   Iterable<MusicLinkBatchWrite> get applied => writes.where(
     (MusicLinkBatchWrite w) => w.disposition == MediaLinkDisposition.apply,
@@ -539,6 +546,7 @@ Future<MusicLinkBatchResult> inferMusicMediaLinks({
         MusicLinkBatchWrite(id: id, disposition: MediaLinkDisposition.suggest),
     ]),
     discarded: outcome.discarded,
+    handedOver: outcome.handedOver,
   );
 }
 

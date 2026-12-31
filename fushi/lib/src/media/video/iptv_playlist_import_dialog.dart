@@ -1,8 +1,5 @@
-import 'dart:async' show unawaited;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
@@ -136,16 +133,19 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
     await runImport(
       logTag: 'IptvPlaylistImportDialog.import',
       action: () async {
-        final IptvPlaylistSource source = localFile != null
-            ? await readLocalIptvPlaylist(localFile.path)
-            : await fetchRemoteIptvPlaylist(url);
-        // 与导入同一基址判：远端列表里被解析层拒收的本地条目不算频道。
-        switch (classifyM3uPlaylist(source.content, baseDir: source.baseDir)) {
+        final LoadedIptvPlaylist playlist = await loadIptvPlaylist(
+          url: localFile == null ? url : null,
+          localPath: localFile?.path,
+        );
+        switch (playlist.kind) {
           case M3uPlaylistKind.hlsStream:
             if (!mounted) return;
             closeOwnRoute(
               context,
-              IptvPlaylistIsHlsStream(url: source.url, localFile: localFile),
+              IptvPlaylistIsHlsStream(
+                url: playlist.source.url,
+                localFile: localFile,
+              ),
             );
             return;
           case M3uPlaylistKind.empty:
@@ -159,35 +159,10 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
           case M3uPlaylistKind.channelList:
             break;
         }
-        final List<M3uChannel> channels = parseM3uChannels(
-          content: source.content,
-          baseDir: source.baseDir,
-        );
-        final IptvPlaylistImportResult result = await importIptvChannels(
+        final IptvPlaylistImportResult result = await importLoadedIptvPlaylist(
           db: appModel.database,
           repo: widget.repo,
-          source: source,
-          channels: channels,
-        );
-        final String? firstUid = result.firstBookUid;
-        if (firstUid != null) {
-          await widget.repo.recordVideoImportActivity(
-            bookUid: firstUid,
-            title: source.listName,
-          );
-        }
-        // 台标封面是 best-effort 的后台增强：几百个频道逐个下载不该挡住关窗。
-        // 同一列表再导入时取消上一路还没跑完的台标任务（beginIptvLogoJob）。
-        unawaited(
-          applyIptvChannelLogos(
-            repo: widget.repo,
-            source: source,
-            channels: channels,
-            cancelToken: beginIptvLogoJob(source.sourceKey),
-          ).catchError((Object e) {
-            debugPrint('[iptv-import] channel logos failed: $e');
-            return 0;
-          }),
+          playlist: playlist,
         );
         if (!mounted) return;
         FushiToast.show(

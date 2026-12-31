@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:flutter/rendering.dart' show FlexParentData, RenderFlex;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -2115,7 +2116,7 @@ class _MediaCollectionGridDetailPageState
               ],
             ),
           );
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiMotion.enter,
       alignment: Alignment.topCenter,
@@ -2265,43 +2266,44 @@ class _MediaCollectionGridDetailPageState
               if (!_selected.remove(e.key)) _selected.add(e.key);
             }
           }),
-          actions: <Widget>[
-            FushiIconButton(
-              key: const ValueKey<String>('collection_detail_batch_tag'),
+          onExit: _endSelection,
+          actions: <BatchAction>[
+            BatchAction(
+              key: 'collection_detail_batch_tag',
               icon: FushiIcons.tag,
-              tooltip: t.tag_label,
+              label: t.tag_label,
               enabled: hasSelection,
-              onTap: _batchTag,
+              onPressed: _batchTag,
             ),
-            if (widget.onSetMembersCompleted != null) ...<Widget>[
-              FushiIconButton(
-                key: const ValueKey<String>('collection_detail_batch_read'),
+            if (widget.onSetMembersCompleted != null) ...<BatchAction>[
+              BatchAction(
+                key: 'collection_detail_batch_read',
                 icon: FushiIcons.success,
-                tooltip: t.book_mark_completed_action,
+                label: t.book_mark_completed_action,
                 enabled: hasSelection,
-                onTap: () => _batchSetCompleted(true),
+                onPressed: () => _batchSetCompleted(true),
               ),
-              FushiIconButton(
-                key: const ValueKey<String>('collection_detail_batch_unread'),
+              BatchAction(
+                key: 'collection_detail_batch_unread',
                 icon: FushiIcons.radioUnchecked,
-                tooltip: t.book_mark_uncompleted_action,
+                label: t.book_mark_uncompleted_action,
                 enabled: hasSelection,
-                onTap: () => _batchSetCompleted(false),
+                onPressed: () => _batchSetCompleted(false),
               ),
             ],
-            FushiIconButton(
-              key: const ValueKey<String>('collection_detail_batch_move'),
+            BatchAction(
+              key: 'collection_detail_batch_move',
               icon: FushiIcons.moveFile,
-              tooltip: t.collection_detail_move_to,
+              label: t.collection_detail_move_to,
               enabled: hasSelection,
-              onTap: _batchMove,
+              onPressed: _batchMove,
             ),
-            FushiIconButton(
-              key: const ValueKey<String>('collection_detail_batch_remove'),
+            BatchAction(
+              key: 'collection_detail_batch_remove',
               icon: FushiIcons.removeCircle,
-              tooltip: t.collection_remove_member,
+              label: t.collection_remove_member,
               enabled: hasSelection,
-              onTap: _batchRemove,
+              onPressed: _batchRemove,
             ),
           ],
         ),

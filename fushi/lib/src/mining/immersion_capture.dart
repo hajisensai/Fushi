@@ -186,6 +186,15 @@ ImmersionMiningRequest buildImmersionRequest(
   // 一张 B 站的卡标着 netflix——与该命名的用途正相反。判据取 Netflix 那条路**独有**的两个
   // 字段：录制片段字节、或扩展上报的 netflixVideoId；两者皆无即非 Netflix 来源。
   final bool fromNetflix = immersionPayloadFromNetflix(p);
+  final Uint8List? audio = useCapture ? cap.audioBytes : null;
+  // 普通网页正文手动框选截图（pageOrigin 且无录制片段/音轨）：不是视频来源，不打 video
+  // 标签，也不阻断例句 TTS 兜底。
+  final bool pageRegion =
+      p.pageOrigin &&
+      !fromNetflix &&
+      !coverFromCapture &&
+      audio == null &&
+      p.clipBytes == null;
   final String origin = fromNetflix ? 'netflix' : 'web';
   // BUG-1416：三种封面各自的名字（Anki 按扩展名判 MIME），分开命名——媒体库里一眼看得出
   // 这张卡的封面是哪条路产出的。片段里抽的静态帧跟随 [ImmersionCaptureResult.stillFormat]
@@ -197,7 +206,6 @@ ImmersionMiningRequest buildImmersionRequest(
       : coverFromCapture
       ? '${origin}_frame.${cap.stillFormat.fileExtension}'
       : '${origin}_shot.jpg';
-  final Uint8List? audio = useCapture ? cap.audioBytes : null;
   return ImmersionMiningRequest(
     fields: p.fields,
     mediaSource: null,
@@ -224,7 +232,7 @@ ImmersionMiningRequest buildImmersionRequest(
     // 老版扩展/标题为空时触发。
     documentTitle: p.documentTitle ?? (fromNetflix ? 'Netflix' : 'Web'),
     sourceUrl: p.sourceUrl,
-    source: AnkiMiningSource.video,
+    source: pageRegion ? null : AnkiMiningSource.video,
     imageMode: imageMode,
     providedCoverBytes: cover,
     // 扩展名跟随**实际产出格式**，不是用户所选：编码器缺失时捕获内部已降级 GIF，按所选
@@ -253,6 +261,8 @@ ImmersionMiningRequest buildImmersionRequest(
 /// V16#4：之前本函数的段内时间窗 + GIF 收口偏移参数是无来源死代码（扩展 mineClip 从不发这些偏
 /// 移，Netflix clip 一直回落整段），已删。若将来加入「实时查词捕获」模型（非批量、播放中查词冻结
 /// 帧），届时再重新引入段内句子窗 + GIF 收口到查词交互前的偏移；批量录制路径不适用。
+///
+/// [omitCover] / [omitAudio]：卡片不要的那一份不编码（见 `OmittedMiningMedia`）。
 ///
 /// [format] 是用户的动图格式偏好（`video_mining_animated_format`）。这条链路过去把输出
 /// 硬写成 `clip.gif` 且不传 format，导致扩展制卡恒出 GIF、完全不吃偏好；现在与 app 内
@@ -289,6 +299,8 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
   MiningClipFormat clipFormat = MiningClipFormat.mp4H264,
   ClipStillTarget? stillTarget,
   ClipCropFraction? crop,
+  bool omitCover = false,
+  bool omitAudio = false,
   GifExtractor gifExtractor = extractClipGifViaFfmpeg,
   AudioExtractor audioExtractor = extractAudioSegmentViaFfmpeg,
   ClipFrameExtractor frameExtractor = extractVideoFrameViaFfmpeg,
@@ -354,7 +366,7 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
     final File clip = File('${dir.path}/clip.webm');
     await clip.writeAsBytes(clipBytes, flush: true);
     final int endMs = durationMs > 0 ? durationMs : 6000;
-    if (imageMode == VideoMiningImageMode.videoClip) {
+    if (imageMode == VideoMiningImageMode.videoClip && !omitCover) {
       // 首选格式编不出来按 encodeAttempts 降级；实际格式经 clipFormat 带回给文件名。
       final ClipFormatExport exported = await exportWithClipFormatFallback(
         format: clipFormat,
@@ -391,7 +403,7 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
     // 格式随结果带回，供文件名跟随真实字节。
     String? framePath;
     MiningStillFormat producedStillFormat = MiningStillFormat.jpg;
-    if (stillTarget != null) {
+    if (stillTarget != null && !omitCover) {
       final StillFrameExtraction? still = await extractStillWithFallback(
         format: stillFormat,
         attempt:
@@ -412,7 +424,7 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
       if (still != null) producedStillFormat = still.format;
     }
     // 输出扩展名由每次尝试的格式补（ffmpeg 按扩展名选 muxer），故这里只给不含扩展名的前缀。
-    final AnimatedClipExtraction? animated = stillTarget != null
+    final AnimatedClipExtraction? animated = stillTarget != null || omitCover
         ? null
         : await extractAnimatedClipWithFallback(
             format: format,
@@ -423,14 +435,16 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
             compression: compression,
             extractor: gifs,
           );
-    final String? audioPath = await audioExtractor(
-      inputPath: clip.path,
-      startMs: 0,
-      endMs: endMs,
-      outputPath: '${dir.path}/clip.${compression.audioFormat.extension}',
-      audioChannels: compression.audioChannels,
-      audioBitrate: compression.audioBitrate,
-    );
+    final String? audioPath = omitAudio
+        ? null
+        : await audioExtractor(
+            inputPath: clip.path,
+            startMs: 0,
+            endMs: endMs,
+            outputPath: '${dir.path}/clip.${compression.audioFormat.extension}',
+            audioChannels: compression.audioChannels,
+            audioBitrate: compression.audioBitrate,
+          );
     // 封面字节走同一个通道（[ImmersionCaptureResult.gifBytes]），是不是静态帧由
     // coverIsStill 说明——不为静态帧另开一条并行字段/分支。
     final String? coverPath = framePath ?? animated?.path;

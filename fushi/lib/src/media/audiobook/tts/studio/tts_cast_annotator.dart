@@ -28,6 +28,7 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_changes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_prompt.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -51,10 +52,7 @@ const int _kAnnotateMaxTokens = 8192;
 /// 选角（标注说话人 / 判定人名指代）用的 AI 提供商（[AiFeature.audiobookCast]）；没配为
 /// null。小说选角标注与人名指代（`ttsCastNameReferentAsk`）只经这一处取。
 AiProviderConfig? resolveTtsCastProvider(AudioProductionHost appModel) =>
-    appModel.prefsRepo.aiFeatureAssignments.resolve(
-      AiFeature.audiobookCast,
-      appModel.prefsRepo.aiProviders,
-    );
+    appModel.prefsRepo.resolveAiFeatureProvider(AiFeature.audiobookCast);
 
 /// 两遍请 LLM 标注 [sections]（空 = 计划里的全部章）里每句的说话人，并入 [bookKey]
 /// 的选角表并落盘；用户手改过的行保留。返回更新后的选角表。
@@ -64,6 +62,9 @@ AiProviderConfig? resolveTtsCastProvider(AudioProductionHost appModel) =>
 ///
 /// [cancelled] 完成 = 用户取消：在途的那次请求立刻放弃（不等模型把这一块写完——
 /// 本地模型一块要几分钟），抛 `cancelled`；已落盘的章不丢。
+///
+/// [onChanges] = 每次落盘改了选角表的哪些条目（撤销用）。别处要起标注一律经
+/// `TtsCastAnnotateTasks`，不直接调这里。
 Future<TtsCast> annotateTtsCast({
   required AudioProductionHost appModel,
   required String bookKey,
@@ -73,6 +74,7 @@ Future<TtsCast> annotateTtsCast({
   required void Function(int done, int total) onProgress,
   required Future<void> cancelled,
   void Function(String phase, int done, int total)? onPhase,
+  void Function(List<TtsCastChange> changes)? onChanges,
 }) async {
   try {
     return await runTtsCastAiEdit(
@@ -86,10 +88,11 @@ Future<TtsCast> annotateTtsCast({
         onProgress: onProgress,
         cancelled: cancelled,
         onPhase: onPhase,
+        onChanges: onChanges,
       ),
     );
-  } on TtsCastPackageBusy {
-    throw const TtsCastAnnotateFailure('package_busy');
+  } on TtsCastEditBlocked catch (e) {
+    throw TtsCastAnnotateFailure(e.code);
   }
 }
 
@@ -102,6 +105,7 @@ Future<TtsCast> _annotateTtsCast({
   required void Function(int done, int total) onProgress,
   required Future<void> cancelled,
   required void Function(String phase, int done, int total)? onPhase,
+  required void Function(List<TtsCastChange> changes)? onChanges,
 }) async {
   final AiProviderConfig? provider = resolveTtsCastProvider(appModel);
   if (provider == null) throw const TtsCastAnnotateFailure('no_ai_provider');
@@ -114,7 +118,7 @@ Future<TtsCast> _annotateTtsCast({
   );
   cast.series = series?.voices;
   seedTtsRosterFromSeries(cast, series);
-  _seedRosterFromLines(cast);
+  seedTtsRosterFromLines(cast);
 
   final Map<int, List<TtsPlanSentence>> bySection =
       <int, List<TtsPlanSentence>>{};
@@ -131,7 +135,10 @@ Future<TtsCast> _annotateTtsCast({
           .toList()
         ..sort();
 
-  final AiChatClient client = AiChatClient(cancelled: cancelled);
+  final AiChatClient client = AiChatClient(
+    feature: AiFeature.audiobookCast,
+    cancelled: cancelled,
+  );
   bool isCancelled = false;
   unawaited(cancelled.then<void>((void _) => isCancelled = true));
   Future<TtsCastReply> ask(String system, String user) async {
@@ -164,11 +171,20 @@ Future<TtsCast> _annotateTtsCast({
       substitutions: series?.substitutions ?? const <CastTextSubstitution>[],
       ask: ask,
       commit: (void Function(TtsCast target) apply) async {
-        final TtsCast updated = await store.update(bookKey, (TtsCast fresh) {
+        void edit(TtsCast fresh) {
           seedTtsRosterFromSeries(fresh, series);
-          _seedRosterFromLines(fresh);
+          seedTtsRosterFromLines(fresh);
           apply(fresh);
-        });
+        }
+
+        List<TtsCastChange> changes = const <TtsCastChange>[];
+        final TtsCast updated = await store.update(
+          bookKey,
+          (TtsCast fresh) => onChanges == null
+              ? edit(fresh)
+              : changes = recordTtsCastChanges(fresh, edit),
+        );
+        onChanges?.call(changes);
         updated.series = series?.voices;
         cast = updated;
         return updated;
@@ -200,7 +216,7 @@ Future<TtsCast> _annotateTtsCast({
 
 /// 旧版选角表（只有逐句标注、没有角色表）或用户手填的新名字：先补进角色表，
 /// 否则第二遍只能从角色表里选人，这些名字会被打成「不明」。
-void _seedRosterFromLines(TtsCast cast) {
+void seedTtsRosterFromLines(TtsCast cast) {
   final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(cast.roster.values);
   cast.mergeRoster(<TtsCastCharacter>[
     for (final ({String speaker, int count}) s in cast.speakers())

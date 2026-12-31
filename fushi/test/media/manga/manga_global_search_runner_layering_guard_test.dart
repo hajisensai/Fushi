@@ -40,7 +40,7 @@ bool _isUiImport(String uri) =>
     _hasPrefixBoundary(uri, 'package:flutter/cupertino') ||
     _hasPrefixBoundary(uri, 'package:flutter/widgets');
 
-/// 全源搜索的聚合执行层（`manga_global_search_runner.dart`）不直接依赖 widget 文件。
+/// 全源搜索的聚合执行层（`online_sources_search_runner.dart`）不直接依赖 widget 文件。
 ///
 /// 路线图 #3722 c09 遗留：runner 为认 Cloudflare 挑战与 `OnlineMangaUnavailable`，
 /// 直接 import 了 widget 文件 `mihon_cloudflare_action.dart`（后者又经带登录页依赖的
@@ -50,7 +50,7 @@ bool _isUiImport(String uri) =>
 void main() {
   test('runner 的直接依赖都不带 UI import', () {
     const String runnerPath =
-        'lib/src/media/manga/manga_global_search_runner.dart';
+        'lib/src/media/online/online_sources_search_runner.dart';
     expect(File(runnerPath).existsSync(), isTrue, reason: '须在 fushi/ 下运行');
     final List<String> runnerImports = _importUris(_parseUnit(runnerPath));
     expect(runnerImports.any(_isUiImport), isFalse);

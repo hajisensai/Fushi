@@ -44,6 +44,7 @@ class _Settings implements AiSettingsSource {
 AiChatClient _sequenceClient(List<String> replies, List<String> prompts) {
   int call = 0;
   return AiChatClient(
+    feature: AiFeature.collectionOrder,
     client: MockClient((http.Request request) async {
       final Map<String, Object?> body =
           jsonDecode(request.body) as Map<String, Object?>;
@@ -108,6 +109,7 @@ WebKnowledgePage _page(String text) => WebKnowledgePage(
 
 /// 回固定 [reply]，把每次请求的 user 文本记进 [prompts]。
 AiChatClient _client(String reply, List<String> prompts) => AiChatClient(
+  feature: AiFeature.collectionOrder,
   client: MockClient((http.Request request) async {
     final Map<String, Object?> body =
         jsonDecode(request.body) as Map<String, Object?>;

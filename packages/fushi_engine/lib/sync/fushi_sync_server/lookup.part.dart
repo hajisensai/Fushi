@@ -163,53 +163,6 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     return false;
   }
 
-  /// TODO-1215: GET /api/media/dictionary?dictionary=<name>&path=<rel>&token=<t>[&ink=<rrggbb>]
-  /// -- dictionary gaiji / pitch-accent SVG (etc.) media bytes. The browser
-  /// extension popup rewrites a term's <img src> from the in-app image:// URL
-  /// to this endpoint (a real browser has no image:// handler). Bytes are
-  /// resolved by the injected [_dictionaryMediaProvider] (bridged to
-  /// the FushiDicts.mediaFiles engine command in-app); the MIME reuses the same
-  /// [dictionaryMediaMimeType] as the app scheme handler.
-  Future<shelf.Response> _handleDictionaryMedia(
-    shelf.Request request,
-    FutureOr<Uint8List?> Function(String, String) provider, {
-    required bool headOnly,
-  }) async {
-    final String dictionary = request.url.queryParameters['dictionary'] ?? '';
-    final String path = normalizeDictionaryMediaPath(
-      request.url.queryParameters['path'] ?? '',
-    );
-    if (dictionary.isEmpty || path.isEmpty) {
-      return shelf.Response.notFound('Not found');
-    }
-    final Uint8List? raw = await provider(dictionary, path);
-    if (raw == null || raw.isEmpty) {
-      return shelf.Response.notFound('Not found');
-    }
-    // 与 app 内 image:// 同一个出口：扩展弹窗把 image:// 改写成本端点时带上同一个
-    // ink（拍板台 design-popup-svg-mono-tint），单色 SVG 在这里重涂。
-    final Uint8List bytes = inkDictionaryMedia(
-      raw,
-      path,
-      parseDictionaryMediaInk(
-        request.url.queryParameters[kDictionaryMediaInkParam],
-      ),
-    );
-    final String mime = dictionaryMediaMimeType(path);
-    return shelf.Response.ok(
-      headOnly ? null : bytes,
-      headers: <String, String>{
-        'Content-Type': mime,
-        'Content-Length': '${bytes.length}',
-        // The extension loads the image cross-origin on a real web page (and
-        // may drawImage it onto a canvas for monochrome recolor); allow CORS
-        // so any read-back path never taints the canvas. Media is
-        // non-sensitive and already token-authenticated.
-        'Access-Control-Allow-Origin': '*',
-      },
-    );
-  }
-
   static const int _kMaxStyleNames = 64;
 
   // /api/mine、/api/mine/forward、/api/anki/note-type/*、/api/duplicate、

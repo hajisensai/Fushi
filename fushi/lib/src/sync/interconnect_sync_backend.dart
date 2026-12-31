@@ -49,6 +49,8 @@ import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
     show SourceShareRemote;
+import 'package:fushi_engine/sync/interconnect_p2p.dart'
+    show parseInterconnectP2pUrl;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
@@ -975,10 +977,16 @@ abstract class _InterconnectSession extends SyncRemote
       final String? token = interconnectTokenFor(candidate);
       if (token == null) continue;
       final String baseUrl;
-      try {
-        baseUrl = WebDavOps.normalizeUrl(candidate.url);
-      } on SyncBackendError {
-        continue; // malformed URL — keep looking for a usable handle
+      if (parseInterconnectP2pUrl(candidate.url) != null) {
+        // 只剩隧道地址的 host 同样算「已配置」。暂定地址只用来占位（不拿它拨号），
+        // 记持久的 `p2p://`；转发口由 [_ensureResolved] 选路时才开。
+        baseUrl = candidate.url;
+      } else {
+        try {
+          baseUrl = WebDavOps.normalizeUrl(candidate.url);
+        } on SyncBackendError {
+          continue; // malformed URL — keep looking for a usable handle
+        }
       }
       _bindSession(
         InterconnectHostRef.ofRow(candidate),
@@ -1463,10 +1471,13 @@ abstract class _InterconnectSession extends SyncRemote
 
   /// 把 host 上 [fileId]（绝对 URL：资产、书 / 词典 / 有声书包、视频片段）落到
   /// [destination]，带断点续传与整体校验。各域端点与 [getAsset] 共用这一条下载路径。
+  ///
+  /// [cancelSignal] 完成 = 中止传输并抛 [RemoteDownloadCancelled]（`.part` 留着）。
   Future<void> downloadContentFile({
     required String fileId,
     required File destination,
     SyncTransferProgress? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     // Range 续传（视频 TODO-819 同款范式推广到库包下载：epub/词典/有声书/本地
     // 音频）。host 包端点带 ETag + If-Range（导出缓存保证字节稳定，滑动 TTL）；
@@ -1488,6 +1499,10 @@ abstract class _InterconnectSession extends SyncRemote
     final String? fp = _activeFingerprint;
     final String? token = _activeToken;
     final bool pinned = fp != null && fp.isNotEmpty;
+    bool cancelled = false;
+    if (cancelSignal != null) {
+      unawaited(cancelSignal.then((_) => cancelled = true));
+    }
     try {
       if (base != null &&
           token != null &&
@@ -1506,6 +1521,7 @@ abstract class _InterconnectSession extends SyncRemote
             stallTimeout: InterconnectSyncBackend.downloadStallTimeout,
           ),
           onProgress: progress,
+          cancelSignal: cancelSignal,
         );
         return;
       }
@@ -1515,11 +1531,17 @@ abstract class _InterconnectSession extends SyncRemote
         firstByteTimeout: InterconnectSyncBackend.packageFirstByteTimeout,
         stallTimeout: InterconnectSyncBackend.downloadStallTimeout,
         verifyResponseIntegrity: true,
-        open: (Uri uri, Map<String, String> headers) =>
-            _openPackageGet(uri, headers, context: fileId),
+        open: (Uri uri, Map<String, String> headers) => _openPackageGet(
+          uri,
+          headers,
+          context: fileId,
+          cancelSignal: cancelSignal,
+        ),
         onProgress: progress,
       );
     } catch (e) {
+      // 取消打断的是连接，不是连不上：不报会话失效。
+      if (cancelled) throw const RemoteDownloadCancelled();
       // 后台 isolate 的直连与响应体读取阶段的断流都不经 [_throwChannelFailure]：
       // 连接类失败在这里补报，让会话置脏换路（BUG-1693）。
       if (e is SocketException ||
@@ -1540,13 +1562,23 @@ abstract class _InterconnectSession extends SyncRemote
     Uri uri,
     Map<String, String> headers, {
     required String context,
+    Future<void>? cancelSignal,
   }) async {
-    final ResumableDownloadResponse res = await _openStreamGet(uri, headers);
+    final ResumableDownloadResponse res = await _openStreamGet(
+      uri,
+      headers,
+      abort: cancelSignal,
+    );
     if (res.statusCode >= 400 && res.statusCode != 416) {
       res.stream.listen(null).cancel().ignore();
       _checkStatus(res.statusCode, 'GET $context');
     }
-    return res;
+    if (cancelSignal == null) return res;
+    return ResumableDownloadResponse(
+      statusCode: res.statusCode,
+      headers: res.headers,
+      stream: _VideoEndpoints._cancellableBody(res.stream, cancelSignal),
+    );
   }
 
   /// 丢掉已解析的会话：下一次操作重新选址。调用方在可重试的失败后调它，已选地址刚掉线
@@ -1825,6 +1857,11 @@ abstract class _InterconnectSession extends SyncRemote
   /// 指纹的裸 WebDavOps 会在自签 TLS 握手处失败，把「其实能连」的 host 误报成
   /// 连接失败（TODO-1330 / BUG：测试连接对已配对 https host 恒失败）。指纹非空 →
   /// pinned client（仅接受指纹相等的自签证书）；null → 明文 http 老路径不变。
+  ///
+  /// [url] 是可拨地址：`p2p://` 由调用方先经 [resolveInterconnectTransport] 换成本地
+  /// 转发口。经转发口的请求要先等隧道打洞 / 接上中继，期限取会话选路问一台 host 的
+  /// 那一档（[InterconnectSyncBackend.sessionProbeTimeout]），不用直连的 2 秒——否则
+  /// 真实同步连得上的隧道在这里恒报超时。
   Future<void> testConnection({
     required String url,
     required String token,
@@ -1836,7 +1873,9 @@ abstract class _InterconnectSession extends SyncRemote
         token: token,
         fingerprint: fingerprint,
       ),
-      timeout: InterconnectSyncBackend.probeTimeout,
+      timeout: interconnectPersistedUrl(url).startsWith('p2p://')
+          ? InterconnectSyncBackend.sessionProbeTimeout
+          : InterconnectSyncBackend.probeTimeout,
     );
   }
 }

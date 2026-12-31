@@ -123,8 +123,8 @@ void main() {
     },
   );
 
-  test('lookup popup header no longer carries the clip export button', () {
-    final String header = readerPage.declarationCode('buildPopupAudioControls');
+  test('lookup popup host actions do not carry the clip export', () {
+    final String header = readerPage.declarationCode('_readerPopupHostActions');
     // The movie_creation_outlined export button must be gone from the popup
     // header (it now lives in the selection right-click menu).
     expect(
@@ -132,6 +132,6 @@ void main() {
       isNot(contains('Icons.movie_creation_outlined')),
       reason: 'clip export button must be removed from the lookup popup header',
     );
-    expect(header, isNot(contains('onTap: hasCue ? _exportAudiobookClip')));
+    expect(header, isNot(contains('_exportAudiobookClip')));
   });
 }

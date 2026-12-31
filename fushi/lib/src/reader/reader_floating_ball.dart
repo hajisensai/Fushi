@@ -358,6 +358,8 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
   void _applyMotion() {
     final bool motion = widget.animate && fushiMotionEnabled(context);
     _motion = motion;
+    // 吸附没有时长可走时不留标记：否则下一次位移的零时长 onEnd 会在构建途中触发。
+    if (!motion) _snapping = false;
     _expand.duration = widget.animate
         ? fushiMotionDuration(context, _expandDuration)
         : Duration.zero;

@@ -90,7 +90,7 @@ MokuroSidecarMergeResult mergeMokuroSidecar({
       images: List<MokuroImage>.unmodifiable(merged),
       ocr: const MangaOcrMetadata(
         engine: 'mokuro-sidecar',
-        engineSignature: 'mokuro.moe',
+        engineSignature: 'mokuro-sidecar',
         schemaVersion: 1,
       ),
     ),

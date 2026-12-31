@@ -38,13 +38,14 @@ class GoogleDriveSyncBackend extends SyncBackend
         e.message.toLowerCase().contains('insufficient_scope')) {
       return SyncAuthError(e.message);
     }
-    // 可重试 = 404 陈旧缓存（重解析 ID）∨ 瞬时故障（408/429/5xx，轮内重试一次）。
-    // 二者语义正交：前者让重试重解析 folder ID，后者吸收超时/限流/网关抖动，避免一次
-    // 瞬时超时把整本书 skip 到下一轮（BUG-1023）。507 配额不在瞬时集内，仍 skip。
-    return SyncBackendError(
-      e.message,
-      isRetryable: e.isStaleCacheError || e.isTransientError,
-    );
+    // 404 = 不存在：与其余后端同一类型，调用方据此作废陈旧的文件夹定位符（BUG-2169）。
+    // Drive 的 ID 不可变，重新列举就能拿到新 ID，所以它同时可重试。
+    if (e.isStaleCacheError) {
+      return SyncNotFoundError(e.message, isRetryable: true);
+    }
+    // 瞬时故障（408/429/5xx）轮内重试一次，避免一次超时把整本书 skip 到下一轮
+    // （BUG-1023）。507 配额不在瞬时集内，仍 skip。
+    return SyncBackendError(e.message, isRetryable: e.isTransientError);
   }
 
   Future<T> _wrapErrors<T>(Future<T> Function() fn) async {

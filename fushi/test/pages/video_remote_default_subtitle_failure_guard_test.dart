@@ -1,11 +1,11 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：远端 host **默认字幕下载失败不得把整集判成播放失败**。
 ///
-/// `_loadRemoteEpisode` 的后端默认字幕 apply 分支（原 `else if (urls.subtitleUrl != null)`）此前没有局部
+/// `_loadRemoteStream` 的后端默认字幕 apply 分支（原 `else if (urls.subtitleUrl != null)`）此前没有局部
 /// try/catch，`getRemoteVideoSubtitle` 任何非 2xx（飞牛返回 HTML 登录页、Emby 图形轨
 /// 抽取 500、旧 host 无该端点）都冒到方法外层 catch → `_failed = true`，而视频流本身
 /// 明明能放。同方法里 `embedded:<n>` 重放分支早就是「抽取失败静默落回、不阻断起播」，
@@ -16,120 +16,149 @@ import 'video_fushi_page_source_corpus.dart';
 /// `VideoPlayerController`），本页远端播放测试一律是源码层守卫（与
 /// video_episode_list_push_aside_guard_test 同范式），故这里断言结构而非驱动 widget。
 void main() {
-  late String src;
-  late String branch;
-  setUpAll(() {
-    // 注释掩成空白：分支上方的说明注释本身就写着 `_failed = true` 这段历史，
-    // 只有代码层的断言才算数（等长掩码，下标可直接回原串切片）。
-    src = maskComments(readVideoFushiSource());
-    final int start = src.indexOf(
-      '} else if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.apply) {',
-    );
-    expect(start, greaterThan(-1), reason: '应保留 host 默认字幕分支');
-    // 分支之后紧跟换集守卫 + _applyLoad；切到守卫为止即整个分支体。
-    final int end = src.indexOf(
-      'if (!seq.isCurrent || !mounted) return;',
-      start,
-    );
-    expect(end, greaterThan(start), reason: '分支后应保留换集序号守卫');
-    branch = src.substring(start, end);
-  });
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+  final FunctionBody load = page.body(
+    '_loadRemoteStream',
+    owner: '_VideoFushiPageState',
+  );
+  final IfStatement branch = nodesOf<IfStatement>(load).singleWhere(
+    (node) => sameCode(
+      node.expression.toSource(),
+      'backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.apply',
+    ),
+  );
+  final TryStatement local = nodesOf<TryStatement>(branch.thenStatement).single;
 
   test('默认字幕下载包在局部 try/catch 里，失败只 debugPrint', () {
-    expect(branch.contains('try {'), isTrue, reason: '默认字幕分支应有局部 try');
-    expect(
-      branch.contains('.downloadDefaultSubtitle('),
-      isTrue,
-      reason: '下载调用应在该分支内',
-    );
-    expect(
-      branch.indexOf('.downloadDefaultSubtitle('),
-      greaterThan(branch.indexOf('try {')),
-      reason: '下载调用必须落在 try 块内',
-    );
-    // 全仓兜底已收窄成 `on Exception catch`（0b89b8f942，Error 是 bug 要上抛）；
-    // 字幕下载 / 解析失败都以 Exception 抛出，两种写法都接得住。
-    expect(
-      RegExp(r'\} (?:on Exception )?catch \(\w+\) \{').hasMatch(branch),
-      isTrue,
-      reason: '应有局部 catch 吸收字幕下载异常',
-    );
-    expect(
-      branch.contains('debugPrint('),
-      isTrue,
-      reason: '字幕失败不是吞掉：必须 debugPrint 留痕',
-    );
+    expect(callsNamed(local.body, 'downloadDefaultSubtitle'), hasLength(1));
+    final CatchClause handler = local.catchClauses.single;
+    expect(handler.exceptionType?.toSource(), anyOf(isNull, 'Exception'));
+    expect(handler.exceptionParameter, isNotNull);
+    expect(callsNamed(handler.body, 'debugPrint'), isNotEmpty);
+    expect(nodesOf<ReturnStatement>(handler.body), isEmpty);
+    expect(nodesOf<RethrowExpression>(handler.body), isEmpty);
+    expect(nodesOf<ThrowExpression>(handler.body), isEmpty);
   });
 
-  test('字幕失败不置 _failed，也不设 externalSub / _remoteSubtitlePath', () {
+  test('字幕失败不置 _failed，只有解析成功才记录本集字幕路径', () {
+    expect(hasAssignment(branch, '_failed', 'true'), isFalse);
+    final AssignmentExpression parse = nodesOf<AssignmentExpression>(local.body)
+        .singleWhere(
+          (node) =>
+              node.leftHandSide.toSource() == 'cues' &&
+              node.operator.lexeme == '=' &&
+              node.rightHandSide is AwaitExpression &&
+              callsNamed(
+                node.rightHandSide,
+                '_loadExternalSubtitleCues',
+              ).isNotEmpty,
+        );
     expect(
-      branch.contains('_failed = true'),
-      isFalse,
-      reason: '字幕下载失败 ≠ 播放失败，分支内不得置失败态',
+      parse.offset,
+      greaterThan(callsNamed(local.body, 'downloadDefaultSubtitle').single.end),
     );
-    // 路径赋值必须在 cue 解析成功之后（同在 try 内）：抛在解析处时字幕菜单不能
-    // 显示一个并不存在 / 解析不了的外挂字幕。
-    final int cuesAt = branch.indexOf(
-      'cues = await _loadExternalSubtitleCues(',
-    );
-    final int extAt = branch.indexOf('externalSub = subtitle.path;');
-    // 本集状态（H2 起）经这一程的 `seq.state` 读写：取流在 await 之后才写，写的必须是
-    // 发起这次取流的那一程。写 `_episode`（= 此刻的当前程）在换集后就落到别的集上，
-    // 所以持有者钉成 `seq.state`。
-    final int pathAt =
-        RegExp(
-          r'(?<![A-Za-z0-9_$.])seq\.state\.remoteSubtitlePath\s*=\s*subtitle\.path;',
-        ).firstMatch(branch)?.start ??
-        -1;
-    expect(
-      pathAt,
-      isNonNegative,
-      reason: '默认字幕成功时要记下这一集（seq.state，不是 _episode）的字幕路径',
-    );
-    expect(cuesAt, greaterThan(-1));
-    expect(extAt, greaterThan(cuesAt), reason: 'externalSub 应在 cue 解析成功后才赋值');
-    expect(
-      pathAt,
-      greaterThan(cuesAt),
-      reason: '_remoteSubtitlePath 应在 cue 解析成功后才赋值',
-    );
+    for (final String path in ['externalSub', 'seq.state.remoteSubtitlePath']) {
+      final Statement write = singleStatement(
+        local.body,
+        '$path = subtitle.path;',
+      );
+      expect(write.offset, greaterThan(parse.end));
+      expect(
+        nodesOf<AssignmentExpression>(
+          branch,
+        ).where((node) => node.leftHandSide.toSource() == path),
+        hasLength(1),
+      );
+    }
   });
 
   test('分支之后仍走换集守卫 → _applyLoad 起播（字幕失败视频照放）', () {
-    final int guardAt = src.indexOf(
-      'if (!seq.isCurrent || !mounted) return;',
-      src.indexOf(
-        '} else if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.apply) {',
+    // 走到整个 if / else if 链的头，注释和排版不影响判定。
+    IfStatement chain = branch;
+    while (chain.parent is IfStatement) {
+      chain = chain.parent! as IfStatement;
+    }
+    // 整条链在「同一集断流恢复沿用当前字幕」的 else 里，且是那一支的最后一句（不夹别的
+    // 语句）；起播守卫在它外面，两支共用。
+    expect(statementsAfter(chain), isEmpty);
+    final IfStatement reuse = chain.parent!.parent! as IfStatement;
+    expect(reuse.elseStatement, same(chain.parent));
+    expect(reuse.expression.toSource(), 'reuseCurrentSubtitles');
+    final List<Statement> after = statementsAfter(reuse);
+    expect(
+      sameCode(
+        after.first.toSource(),
+        'if (!seq.isCurrent || !mounted) return;',
+      ),
+      isTrue,
+    );
+    final Expression apply = callsNamed(load, '_applyLoad').single;
+    expect(apply.offset, greaterThan(after.first.end));
+    // 守卫和起播之间只应按锁定的画质档选地址（BUG-6968，要等探测，之后重过一遍守卫）、
+    // 更新集号和分离音轨的回退地址、清掉上一集的字幕选择态。
+    expect(
+      sameCode(
+        after[1].toSource(),
+        'final StreamQualityBinding quality = await _bindLockedQuality(seq, urls, client);',
+      ),
+      isTrue,
+    );
+    expect(
+      sameCode(after[2].toSource(), 'if (!seq.isCurrent || !mounted) return;'),
+      isTrue,
+    );
+    expect(
+      sameCode(
+        after[3].toSource(),
+        'if (!_streamBookEpisodes) _currentEpisode = index;',
+      ),
+      isTrue,
+    );
+    expect(
+      sameCode(
+        after[4].toSource(),
+        'seq.state.separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(urls);',
+      ),
+      isTrue,
+    );
+    // 这次载入要恢复字幕、用户又没抢先占槽：选择态从恢复的结果写起。
+    expect(
+      sameCode(
+        after[5].toSource(),
+        'if (restoring != null && !restoring.primary.yieldsToUser) {'
+        ' seq.state.playerBoundPrimarySource = null;'
+        ' _currentSubtitleSource = null; }',
+      ),
+      isTrue,
+    );
+    expect(callsNamed(after[6], '_applyLoad').single, same(apply));
+    final TryStatement outer = branch.thisOrAncestorOfType<TryStatement>()!;
+    final Block handler = outer.catchClauses.single.body;
+    expect(handler.offset, greaterThan(apply.end));
+    final Expression log = callsNamed(handler, 'debugPrint').single;
+    expect(
+      log.toSource(),
+      contains(
+        r"'[VideoFushiPage] remote episode $index load failed: $e\n$stack'",
       ),
     );
-    // 起播可能包在 `_separatedAudio.runLoad(() => _applyLoad(...))` 里（TODO-1280
-    // 分离音轨按 token 归属），所以只找 `_applyLoad(`，但必须紧跟守卫。
-    final int applyAt = src.indexOf('_applyLoad(', guardAt);
+    final Statement failed = singleStatement(handler, '_failed = true;');
+    expect(failed.offset, greaterThan(log.end));
     expect(
-      applyAt,
-      greaterThan(guardAt),
-      reason: '守卫之后应紧接 _applyLoad，字幕失败不阻断起播',
+      callsNamed(handler.statements.first, 'debugPrint').single,
+      same(log),
+    );
+    expect(callsNamed(handler.statements[1], 'log'), isNotEmpty);
+    final IfStatement current = handler.statements[2] as IfStatement;
+    expect(
+      sameCode(current.expression.toSource(), 'mounted && seq.isCurrent'),
+      isTrue,
     );
     expect(
-      applyAt - guardAt,
-      lessThan(400),
-      reason: '_applyLoad 应紧跟换集守卫，中间不得插入可失败的字幕步骤',
-    );
-    // 流 URL 协商失败仍是真正的播放失败：方法外层 catch 保留 _failed = true。
-    final int outerCatch = src.indexOf(
-      "'[VideoFushiPage] remote episode \$index load failed: \$e\\n\$stack'",
-    );
-    expect(
-      outerCatch,
-      greaterThan(applyAt),
-      reason: '外层 catch 应保留（流 URL / 起播失败仍判失败）',
-    );
-    final int outerFailed = src.indexOf('_failed = true', outerCatch);
-    expect(outerFailed, greaterThan(outerCatch));
-    expect(
-      outerFailed - outerCatch,
-      lessThan(400),
-      reason: '外层 catch 应就近置 _failed = true',
+      singleStatement(current.thenStatement, '_failed = true;'),
+      same(failed),
     );
   });
 }

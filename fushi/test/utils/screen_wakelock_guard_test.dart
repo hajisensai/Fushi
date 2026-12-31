@@ -1,43 +1,50 @@
 // tests-for-changes: fushi/lib/**
-
-import 'dart:io';
+// tests-for-changes: third_party/media_kit_video/lib/**
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
-/// `WakelockPlus.enable/disable/toggle` 的失败全部经返回的 Future 抛出（Linux：
-/// D-Bus `org.freedesktop.ScreenSaver` 不存在时 `ServiceUnknown`）。调用点曾写成
-/// `try { WakelockPlus.enable(); } catch`——catch 接不住 Future 里的错误，Linux 上
-/// 打开阅读器就冒出未处理的异步错误；漫画页则把它和全屏恢复放进同一个 try，wakelock
-/// 一失败全屏就被跳过。现在只允许 `screen_wakelock.dart` 直接碰 WakelockPlus，其余
-/// 一律经永不抛错的 `setScreenWakelock`。
+/// 平台常亮状态只有一个主人：`third_party/media_kit_video/lib/src/utils/wakelock.dart`
+/// 的 `Wakelock`。第二处直接调 `WakelockPlus` 就会互相覆盖，在 Linux 上还会泄漏抑制请求
+/// （插件只记最后一个 cookie）。应用侧也不直接拿 `Wakelock` 实例，一律经
+/// `screen_wakelock.dart` 里带生命周期的入口。行为见 screen_wakelock_test.dart。
 void main() {
-  test('only screen_wakelock.dart talks to WakelockPlus directly', () {
-    final List<String> offenders = <String>[];
-    for (final SourceFile entity in dartSourcesUnder('lib')) {
-      final String normalized = entity.path;
-      if (normalized.endsWith('lib/src/utils/misc/screen_wakelock.dart')) {
-        continue;
-      }
-      final String source = entity.text;
-      if (source.contains('package:wakelock_plus/') ||
-          RegExp(r'\bWakelockPlus\.').hasMatch(source)) {
-        offenders.add(normalized);
-      }
-    }
-    expect(
-      offenders,
-      isEmpty,
-      reason: 'use setScreenWakelock (lib/src/utils/misc/screen_wakelock.dart)',
-    );
+  const String owner =
+      '../third_party/media_kit_video/lib/src/utils/wakelock.dart';
+  const String appEntry = 'lib/src/utils/misc/screen_wakelock.dart';
+
+  test('全仓只有 Wakelock 直接调用 WakelockPlus', () {
+    final List<String> users = <String>[
+      for (final SourceFile file in <SourceFile>[
+        ...dartSourcesUnder('lib'),
+        ...dartSourcesUnder('../third_party/media_kit_video/lib'),
+      ])
+        if (file.masked.contains('package:wakelock_plus/') ||
+            RegExp(r'\bWakelockPlus\.').hasMatch(file.masked))
+          file.path,
+    ];
+    expect(users, <String>[owner]);
   });
 
-  test('setScreenWakelock awaits the platform call inside its try', () {
-    final String helper = File(
-      'lib/src/utils/misc/screen_wakelock.dart',
-    ).readAsStringSync();
-    expect(helper, contains('await WakelockPlus.toggle(enable: enable);'));
-    expect(helper, contains('} catch (e) {'));
+  test('应用只经 screen_wakelock.dart 用 Wakelock', () {
+    final List<String> users = <String>[
+      for (final SourceFile file in dartSourcesUnder('lib'))
+        if (file.masked.contains('package:media_kit_video/wakelock.dart') ||
+            RegExp(r'\bWakelock\(\)').hasMatch(file.masked))
+          file.path,
+    ];
+    expect(users, <String>[appEntry]);
+  });
+
+  test('openMedia 把常亮交给路由，不自己开关', () {
+    final String body = DartSource.library(
+      'lib/src/models/app_model.dart',
+    ).declarationCode('openMedia', owner: 'AppModel');
+    expect(
+      body,
+      contains(RegExp(r'MediaSessionWakelock\.holdUntilClosed\(\s*routeDone,')),
+    );
   });
 }

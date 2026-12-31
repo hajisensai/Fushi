@@ -306,7 +306,7 @@
   "reader_timer_show": "Show reading timer",
   "reader_toolbar_style_docked": "Docked",
   "reader_toolbar_style_floating": "Floating",
-  "reader_toolbar_style_hint": "Floating toolbars hover over the page and hide with a tap; docked bars span the full width.",
+  "reader_toolbar_style_hint": "Floating toolbars hover over the page and hide with a tap; docked bars span the full width and keep the text clear of them.",
   "reader_toolbar_style_title": "Toolbar style",
   "reader_toolbars_hide": "Hide top and bottom bars",
   "reader_toolbars_hide_ball_off": "The in-app floating ball is off, so the bars stay visible",

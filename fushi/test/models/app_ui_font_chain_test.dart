@@ -28,9 +28,13 @@ void main() {
   );
 
   group('显示语言决定链首（BUG-068：界面字形跟 appLocale，不跟日语阅读语言）', () {
-    test('zh-CN 界面 → 简中字体打头，而不是日文字体', () {
+    test('zh-CN 界面 → 简中字体打头，而不是日文字体（Windows 优先 Noto Sans 后兜底雅黑 UI）', () {
       final List<String> windows = chain(locale: 'zh', country: 'CN');
-      expect(windows.first, 'Microsoft YaHei UI');
+      expect(windows.take(3), <String>[
+        'Noto Sans CJK SC',
+        'Noto Sans SC',
+        'Microsoft YaHei UI',
+      ]);
 
       final List<String> android = chain(
         locale: 'zh',
@@ -49,7 +53,11 @@ void main() {
 
     test('zh-HK / zh-TW → 繁体字形，不与简体共用一条链', () {
       // Han 统一码位下繁简字形对读者可见（门/門），共用一条链等于放弃字形正确性。
-      expect(chain(locale: 'zh', country: 'HK').first, 'Microsoft JhengHei UI');
+      expect(chain(locale: 'zh', country: 'HK').take(3), <String>[
+        'Noto Sans CJK TC',
+        'Noto Sans TC',
+        'Microsoft JhengHei UI',
+      ]);
       expect(
         chain(
           locale: 'zh',
@@ -60,18 +68,26 @@ void main() {
       );
       // 显式 script 子标签优先于地区推断。
       expect(
-        chain(locale: 'zh', script: 'Hant', country: 'CN').first,
-        'Microsoft JhengHei UI',
+        chain(locale: 'zh', script: 'Hant', country: 'CN').take(3),
+        <String>['Noto Sans CJK TC', 'Noto Sans TC', 'Microsoft JhengHei UI'],
       );
       expect(
-        chain(locale: 'zh', script: 'Hans', country: 'TW').first,
-        'Microsoft YaHei UI',
+        chain(locale: 'zh', script: 'Hans', country: 'TW').take(3),
+        <String>['Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei UI'],
       );
     });
 
     test('ja / ko 界面各自打头', () {
-      expect(chain(locale: 'ja').first, 'Yu Gothic UI');
-      expect(chain(locale: 'ko').first, 'Malgun Gothic');
+      expect(chain(locale: 'ja').take(3), <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
+        'Yu Gothic UI',
+      ]);
+      expect(chain(locale: 'ko').take(3), <String>[
+        'Noto Sans CJK KR',
+        'Noto Sans KR',
+        'Malgun Gothic',
+      ]);
       expect(
         chain(locale: 'ja', platform: TargetPlatform.iOS).first,
         'Hiragino Sans',
@@ -107,8 +123,12 @@ void main() {
         country: 'CN',
       );
       expect(result.take(3), <String>['My Serif', 'My Gothic', 'My Mincho']);
-      // 用户字体之后才是显示语言的系统字体。
-      expect(result[3], 'Microsoft YaHei UI');
+      // 用户字体之后才是显示语言的系统字体（Windows 优先 Noto Sans 后兜底雅黑 UI）。
+      expect(result.sublist(3, 6), <String>[
+        'Noto Sans CJK SC',
+        'Noto Sans SC',
+        'Microsoft YaHei UI',
+      ]);
     });
 
     test('空白名被跳过，重复项只保留第一次出现的位置', () {
@@ -164,7 +184,11 @@ void main() {
 
     test('日文界面链尾含简中字体（中文书名/界面文案的缺字兜底）', () {
       final List<String> result = chain(locale: 'ja');
-      expect(result.first, 'Yu Gothic UI');
+      expect(result.take(3), <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
+        'Yu Gothic UI',
+      ]);
       expect(result, contains('Microsoft YaHei UI'));
     });
 
@@ -182,10 +206,11 @@ void main() {
       }
     });
 
-    test('每个平台只产出该平台的字体名，不混入别平台的家族', () {
+    test('Windows 优先 Noto Sans 且不混入 Apple 字体；非 Windows 保持原有平台隔离', () {
       final List<String> windows = chain(locale: 'zh', country: 'CN');
       expect(windows, isNot(contains('PingFang SC')));
-      expect(windows, isNot(contains('Noto Sans CJK SC')));
+      expect(windows.first, 'Noto Sans CJK SC');
+      expect(windows, contains('Microsoft YaHei UI'));
 
       final List<String> apple = chain(
         locale: 'zh',
@@ -193,6 +218,7 @@ void main() {
         platform: TargetPlatform.macOS,
       );
       expect(apple, isNot(contains('Microsoft YaHei UI')));
+      expect(apple, isNot(contains('Noto Sans CJK SC')));
       expect(apple, contains('Hiragino Sans'));
 
       final List<String> linux = chain(

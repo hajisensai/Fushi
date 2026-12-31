@@ -26,6 +26,10 @@ void main() {
     final String body = reader.declarationCode('_navigateToChapterAndWait');
     expect(
       body,
+      contains('return await settled && _currentChapter == resolvedChapter;'),
+    );
+    expect(
+      body,
       contains('double progress = 0.0,'),
       reason: '必须能把目标章内分数烘进导航（书签/收藏/字符跳转）',
     );

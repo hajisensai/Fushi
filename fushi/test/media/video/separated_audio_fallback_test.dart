@@ -212,7 +212,7 @@ void main() {
       final int refusedAt = body.indexOf(
         'if (_separatedAudio.separatedAudioRefused) {',
       );
-      final int relayAt = body.indexOf('await relayYoutubeStreamUrl(');
+      final int relayAt = body.indexOf('await _relayYoutubeVariant(');
       final int loadAt = body.indexOf('_separatedAudio.runLoad<void>(');
       final int osdAt = body.indexOf('t.video_quality_switched(');
       expect(refusedAt, greaterThanOrEqualTo(0), reason: '被拒后必须早退');

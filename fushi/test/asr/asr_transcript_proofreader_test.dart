@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,7 +15,9 @@ import 'package:fushi_asr_core/asr_core.dart'
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart'
     show AiChatImage, kAiOutputLimitCode;
+import 'package:fushi_engine/asr/asr_transcript_edit.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
+import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
@@ -672,6 +675,58 @@ void main() {
       expect(File(srtPath).readAsStringSync(), originalSrt);
       expect(File(tokensPath).readAsStringSync(), originalTokens);
       expect(asrTranscriptHasProofreadBackup(srtPath), isTrue);
+    });
+
+    test('写方互斥：校对没写完时「还原原稿」排在后面，外部 AI 的改写直接拒绝', () async {
+      final GatedAiCompleter ai = GatedAiCompleter(_addPeriods);
+      final Future<AsrTranscriptProofreadFileOutcome> proofread =
+          proofreadAsrTranscriptFile(
+            srtPath: srtPath,
+            proofreader: AsrTranscriptProofreader(completer: ai),
+          );
+      await ai.asked;
+      expect(AsrTranscriptWriteLock.isProofreading(srtPath), isTrue);
+      final List<String> order = <String>[];
+      unawaited(proofread.then((_) => order.add('proofread')));
+      final Future<bool> restored = restoreAsrTranscriptOriginal(srtPath)
+        ..then((_) => order.add('restore'));
+      await expectLater(
+        editAsrTranscript(
+          srtPath,
+          plan: (AsrTranscriptContent _) => throw StateError('不该读到现稿'),
+        ),
+        throwsA(isA<AsrTranscriptBusy>()),
+      );
+      ai.release();
+      expect((await proofread).changedCues, 5);
+      expect(await restored, isTrue);
+      expect(order, <String>['proofread', 'restore']);
+      expect(File(srtPath).readAsStringSync(), originalSrt);
+      expect(AsrTranscriptWriteLock.isProofreading(srtPath), isFalse);
+    });
+
+    test('等锁时已取消：轮到也不校对', () async {
+      final Completer<void> gate = Completer<void>();
+      final Future<void> held = AsrTranscriptWriteLock.run(
+        srtPath,
+        () => gate.future,
+      );
+      final SubtitleCancelSource cancel = SubtitleCancelSource();
+      final FakeAiCompleter completer = FakeAiCompleter(_addPeriods);
+      final Future<void> proofread = expectLater(
+        proofreadAsrTranscriptFile(
+          srtPath: srtPath,
+          proofreader: AsrTranscriptProofreader(completer: completer),
+          cancel: cancel,
+        ),
+        throwsA(isA<SubtitlePipelineCancelled>()),
+      );
+      cancel.cancel();
+      gate.complete();
+      await held;
+      await proofread;
+      expect(completer.calls, 0);
+      expect(File(srtPath).readAsStringSync(), originalSrt);
     });
 
     test('SRT 解析容忍 CRLF，格式错误抛 FormatException', () {

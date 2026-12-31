@@ -42,8 +42,15 @@ void main() {
     final String gestures = MangaScript(
       buildDocument(enableMouseTextSelection: enableMouseTextSelection),
     ).statements('LONG_PRESS_MS', "document.addEventListener('pointercancel'");
+    final String pinchSteps = MangaScript(
+      buildDocument(enableMouseTextSelection: enableMouseTextSelection),
+    ).statements('_beginPinch', '_releasePinchFinger');
     return '''
 const assert=require('node:assert/strict');
+var IS_WEBTOON=false, tapBrakesScroll=false, nativePanOwned=false, touchHeld=0;
+var lastStripScrollAt=-Infinity;
+function _nativeTouchScroll(){ return false; }
+function _isTwoFingerTap(){ return false; }
 var ZOOM=1, ZOOM_SENS=1, has=false, panDrag=null, touchPts={}, pinch=null;
 var pinchGuard=false, rightDrag=null, dblArmed=false;
 const listeners={};
@@ -96,6 +103,7 @@ function _end(x,y){ ends.push([x,y]); }
 function _cancelPendingTap(){}
 function _snapPinchZoom(){} function _zoomAbout(){}
 function _startFlick(){} function _releaseVelocity(){ return 0; }
+$pinchSteps
 $gestures
 function ev(type,o){ listeners[type](Object.assign({
   pointerType:'touch', pointerId:1, isPrimary:true, button:0,

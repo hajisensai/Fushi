@@ -14,7 +14,7 @@ import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart'
-    show SubtitleAiUsageTally, kSubtitleAiReplyIncomplete;
+    show SubtitleAiUsageTally;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
     show SubtitleEvidenceTrack, sameSubtitleLanguage;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart'
@@ -178,12 +178,6 @@ class PrefsRepoVideoSubtitleGeneratePrefs
 /// 6Tj3ECtB0Q）后，两条原流程都从这一个面板出发：开着保存 = 生成字幕管线，关着 =
 /// 原「语音识别生成字幕」。
 typedef VideoSubtitleInAppTranscribe = void Function({required bool proofread});
-
-/// AI 失败短码 → 文案（管线自己的 `reply_incomplete` 在通用映射里没有）。
-String videoSubtitleAiFailureText(String code) =>
-    code == kSubtitleAiReplyIncomplete
-    ? t.video_subtitle_ai_error_reply_incomplete
-    : aiFailureText(code);
 
 /// 阶段名（面板与专名表页共用）。歌曲判定归在「拆分」里显示。
 String videoSubtitleStageLabel(VideoSubtitleStage stage) => switch (stage) {
@@ -1745,7 +1739,7 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
     AppVideoSubtitleJobStatus.cancelled => t.video_subtitle_ai_status_cancelled,
     AppVideoSubtitleJobStatus.pausedAiFailure =>
       t.video_subtitle_ai_status_paused(
-        reason: videoSubtitleAiFailureText(job.aiFailure?.reason ?? ''),
+        reason: aiFailureText(job.aiFailure?.reason ?? ''),
       ),
     AppVideoSubtitleJobStatus.glossaryInvalid =>
       job.glossaryFailure?.problem == SubtitleGlossaryProblem.wrongWork

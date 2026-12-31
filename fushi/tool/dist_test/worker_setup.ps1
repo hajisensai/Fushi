@@ -116,6 +116,9 @@ if (-not (Test-Path -LiteralPath $limits)) {
         "MAX_SLOTS=1`n# MAX_CONCURRENCY=4`nMIN_FREE_MEM_MB=4096`nMIN_FREE_DISK_GB=20`n" +
         "# Compile checks (Android / desktop builds whose output never leaves this`n" +
         "# machine); 0 turns them off.`n# ALLOW_BUILD=0`n" +
+        "# 1: only what no other platform can do (tests and compile checks pinned to`n" +
+        "# this one); keeps the disk free on a machine you use yourself.`n" +
+        "# OWN_PLATFORM_ONLY=0`n" +
         "# 1 lets the requester ask the shim to update its own scripts from the`n" +
         "# official repository (github.com/hajisensai/Fushi, develop); 0 never.`n" +
         "AUTO_UPDATE=0`n"

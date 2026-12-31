@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
@@ -13,10 +15,12 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/fake_ai_text_completer.dart';
 import '../helpers/fake_video_subtitle.dart';
+import '../helpers/setting_map_leak.dart';
 
 void main() {
   late FushiDatabase db;
@@ -122,6 +126,37 @@ void main() {
         post(<String, Object?>{'bookUid': 'zzz', 'proofread': false}),
       ),
       failure(404),
+    );
+  });
+
+  test('合集里上锁的成员不处理：只剩它时当作没有可处理的视频', () async {
+    addTearDown(MediaLockSession.instance.resetForTest);
+    final int id = await db.createMediaCollection('c');
+    await db.addToCollection(id, MediaKind.video, 'a');
+    final List<String> seen = <String>[];
+    Future<void> resolve() async {
+      seen
+        ..clear()
+        ..addAll(<String>[
+          for (final AppVideoSubtitleEpisode e
+              in (await service.resolveCollection(
+                id,
+                hides: (await MediaVisibility.load(db)).hidesVideo,
+              )).episodes)
+            ?e.bookUid,
+        ]);
+    }
+
+    await resolve();
+    expect(seen, <String>['a']);
+    await db.setMediaLocked(TagHostKind.video, 'a', true);
+    await resolve();
+    expect(seen, isEmpty);
+    await expectLater(
+      handlers.generate(
+        post(<String, Object?>{'collectionId': id, 'proofread': false}),
+      ),
+      failure(422),
     );
   });
 
@@ -359,6 +394,79 @@ void main() {
     );
     expect(await restore(), isFalse);
     expect(store.rows[key]!.userEditedAt, 40);
+  });
+
+  test('专名表：占位标记放进每个字段，响应与随后读取都不露原词；库里存原词', () async {
+    SettingMap.debugOverride = leakSettingMap();
+    addTearDown(() => SettingMap.debugOverride = SettingMap.empty);
+    await (db.update(
+      db.videoBooks,
+    )..where(($VideoBooksTable t) => t.bookUid.equals('a'))).write(
+      const VideoBooksCompanion(title: Value<String>('あ$kLeakSecret 01')),
+    );
+    Future<Object?> read() => handlers.glossary(
+      const CtlCall(
+        method: 'GET',
+        path: kCtlVideoSubtitleGlossaryPath,
+        query: <String, String>{'bookUid': 'a'},
+      ),
+    );
+    Future<Object?> save(List<Object?> entries) => handlers.setGlossary(
+      CtlCall(
+        method: 'PUT',
+        path: kCtlVideoSubtitleGlossaryPath,
+        body: <String, Object?>{'bookUid': 'a', 'entries': entries},
+      ),
+    );
+    final List<String> leaks = <String>[];
+    for (final (int i, String text) in kLeakTexts.indexed) {
+      for (final String field in <String>[
+        'ja',
+        'reading',
+        'kind',
+        'misrecognitions',
+        'note',
+      ]) {
+        final Map<String, Object?> entry = <String, Object?>{
+          'ja': '唯',
+          field: field == 'misrecognitions' ? <String>[text] : text,
+        };
+        for (final List<Object?> entries in <List<Object?>>[
+          <Object?>[entry],
+          <Object?>[entry, entry],
+        ]) {
+          final String shown = await visibleOf(() => save(entries), jsonEncode);
+          final String after = jsonEncode(await read());
+          if (leakedIn('$shown$after').isNotEmpty) {
+            leaks.add('$field#$i x${entries.length}');
+          }
+        }
+      }
+    }
+    expect(leaks, isEmpty, reason: leaks.join('\n'));
+    // 撤销：操作记录里只有占位标记，落库时还原成原词。
+    await save(<Object?>[
+      <String, Object?>{'ja': kLeakMarker, 'note': 'あ$kLeakMarker'},
+    ]);
+    final Map<String, Object?> old = (await read())! as Map<String, Object?>;
+    final Map<String, Object?> written =
+        (await save(<Object?>[
+              <String, Object?>{'ja': '唯', 'reading': kLeakMarker},
+            ]))!
+            as Map<String, Object?>;
+    expect(leakedIn(jsonEncode(<Object?>[old, written])), isEmpty);
+    Future<bool> undo() => service.restoreGlossaryIfCurrent(
+      workKey: written['workKey']! as String,
+      language: VideoSubtitleLanguage.japanese,
+      expected: SubtitleGlossary.fromJson(written),
+      previous: SubtitleGlossary.fromJson(old),
+    );
+    SettingMap.debugOverride = SettingMap.empty;
+    expect(await undo(), isFalse, reason: '词条删掉后认不出原词，不把占位标记写进库');
+    SettingMap.debugOverride = leakSettingMap();
+    expect(await undo(), isTrue);
+    expect(store.rows.values.single.entries.single.ja, kLeakSecret);
+    expect(store.rows.values.single.entries.single.note, 'あ$kLeakSecret');
   });
 
   test('专名表按 language 分表：zh 读写 `<workKey>:zh`，不碰日语那张；非法值 400', () async {

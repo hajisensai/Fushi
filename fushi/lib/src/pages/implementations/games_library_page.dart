@@ -2474,7 +2474,7 @@ List<DiscoveryDownloadTask> pendingGameDownloads(
 /// 不是**存**出来的：下载完成走既有的入库路径落成真条目；失败的留在块里标「下载
 /// 失败」（在下载页重试 / 清除），取消的自然消失。
 ///
-/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏任务在下载
+/// 只覆盖发现页的 HTTP 直链队列（AList 等）——torrent 通道的游戏任务在下载
 /// 管线表里（`discovery-game`），手动磁力没有可占位的名称+封面。见本条 bug 档的备注。
 ///
 /// 库页下载块逐项列的任务：游戏域里还在队列中（排队 / 下载中 / 等待重试）的，
@@ -2549,32 +2549,37 @@ class GameDownloadsBlock extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              FushiIcon(
-                FushiIcons.downloading,
-                size: 20,
-                color: colors.primary,
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  t.game_library_downloads_title(n: tasks.length),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.titleSmallEmphasized,
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    FushiIcon(
+                      FushiIcons.downloading,
+                      size: 20,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        t.game_library_downloads_title(n: tasks.length),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.titleSmallEmphasized,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FushiIcon(kExternalSourceIcon, size: 14, color: warning),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        t.download_source_external,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.labelSmall.copyWith(color: warning),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-              FushiIcon(kExternalSourceIcon, size: 14, color: warning),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  t.download_source_external,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.labelSmall.copyWith(color: warning),
-                ),
-              ),
-              const Spacer(),
               if (open != null)
                 FushiTextButton(
                   key: const ValueKey<String>('games_downloads_open'),

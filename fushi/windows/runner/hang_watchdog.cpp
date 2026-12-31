@@ -139,7 +139,7 @@ namespace fushi
     // 清理旧 dump 的 std::wstring）放在后面——主线程若正卡在持有堆锁 / CRT 锁的
     // 地方，看门狗线程在这些调用里跟着阻塞也不会丢掉已抓到的 dump。
     // [log_format] 含一个 %llu（毫秒）和一个 %s（dump 路径）。
-    void CaptureHangDump(const wchar_t* log_format, ULONGLONG ms,
+    void CaptureHangDump(WatchdogState& s, const wchar_t* log_format, ULONGLONG ms,
                          const char* glog_prefix)
     {
       wchar_t dump_path[MAX_PATH] = L"";
@@ -161,6 +161,9 @@ namespace fushi
       NativeGlog(std::string(glog_prefix) + std::to_string(ms) + " dump=" +
         (dump_path[0] ? DumpFileName(dump_path) : "(write failed)"));
       PruneOldHangDumps();
+      // 写 dump 的这几秒是监视线程自己在忙，不能让下一圈当成「整个进程没被调度」。
+      s.last_loop_unbiased_ms = UnbiasedNowMs();
+      s.last_loop_wall_ms = GetTickCount64();
     }
 
     // Dart 失联：主线程还在泵消息（窗口消息心跳在途不足 1 s）而 Dart 心跳已静默
@@ -189,7 +192,7 @@ namespace fushi
       s.dart_dumped_this_silence = true;
       s.dart_dumps_taken += 1;
       CaptureHangDump(
-        L"dart heartbeat silent >=%llu ms while main thread pumps; hang dump=%s",
+        s, L"dart heartbeat silent >=%llu ms while main thread pumps; hang dump=%s",
         silent_ms, "dart-silence: ms=");
     }
 
@@ -229,7 +232,7 @@ namespace fushi
       if (IsDebuggerPresent()) return;
       s.dumped_this_stall = true;
       s.dumps_taken += 1;
-      CaptureHangDump(L"main thread unresponsive >=%llu ms; hang dump=%s",
+      CaptureHangDump(s, L"main thread unresponsive >=%llu ms; hang dump=%s",
         pending_ms, "main-thread stall: ongoing ms=");
     }
 
@@ -269,7 +272,7 @@ namespace fushi
                           L"(debugger attached, no dump); force-showing it");
       } else {
         CaptureHangDump(
-          L"startup: main window still hidden %llu ms after creation (Dart "
+          s, L"startup: main window still hidden %llu ms after creation (Dart "
           L"never revealed it); force-showing it; hang dump=%s",
           elapsed_ms, "startup-hidden: ms=");
       }

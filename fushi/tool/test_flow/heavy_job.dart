@@ -465,13 +465,7 @@ Future<HeavyWorktreeLock> takeHeavyWorktreeLock(
         : _tryLock(lockFile);
     if (f != null) {
       _heldWorktrees.add(key);
-      info.writeAsStringSync(
-        jsonEncode(<String, Object>{
-          'pid': pid,
-          'label': label,
-          'startedAt': DateTime.now().millisecondsSinceEpoch,
-        }),
-      );
+      _describeHolder(info, label);
       return HeavyWorktreeLock._(f, key, root);
     }
     if (!told) {
@@ -488,6 +482,29 @@ Future<HeavyWorktreeLock> takeHeavyWorktreeLock(
       );
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+}
+
+/// Says in [info] who holds the lock beside it, for whoever waits. The lock is
+/// the OS's, on an empty file: it is held whether or not this can be written
+/// (on a full disk it cannot, and the cleanup that makes room there needs the
+/// lock, disk/room.dart).
+void _describeHolder(File info, String label) {
+  try {
+    info.writeAsStringSync(
+      jsonEncode(<String, Object>{
+        'pid': pid,
+        'label': label,
+        'startedAt': DateTime.now().millisecondsSinceEpoch,
+      }),
+    );
+  } on FileSystemException {
+    try {
+      // Not the one before, nor half of this one.
+      info.deleteSync();
+    } on FileSystemException {
+      // As little to be done.
+    }
   }
 }
 

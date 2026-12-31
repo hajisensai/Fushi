@@ -3,10 +3,8 @@ part of 'srs_deck_list_page.dart';
 // 复习首页「已配对设备」分区（用户 2026-11-07 拍板方案 A；取代同步菜单里「复习已配对设备的卡组」那两层页面）：
 //
 // - 本机牌组树下面，每台声明了远程复习能力的已配对主机一组：组头是设备名、连接状态与三色计数，点组头展开 /
-//   收起；展开后是这台主机的牌组树，用的就是本机牌组树的行组件 [_DeckRow] 与同一套色块编排
-//   [_srsDeckBandGroups]（设计稿 11-20 #17：以前这里固定走分段卡外壳，成了直角深色条、计数不进药丸、
-//   徽章退成主题紫，和本机行两个样子）。数据源换成主机的牌组快照，色块按牌组名取色、与本机同名牌组同色；
-//   墨水屏两边一起退回分段卡行；
+//   收起；展开后是这台主机的牌组树，用的就是本机牌组树的行组件 [_DeckRow] 与同一张
+//   牌组表 [_SrsDeckTable]，数据源换成主机的牌组快照；墨水屏两边一起退回分段卡行；
 // - 卡组不下载：组里的行跑在 [SrsRemoteCollectionScope] 里，点行 / 播放 / 自定义学习 / 浏览 / 牌组设置压出的
 //   都是本机同一套页面，读写主机的库（见 srs_remote_review_page.dart）；
 // - 主机的数字只在它自己那组里显示，不并进本机的「今日计划」（用户同日拍板不要「另有 N 张在别的设备」那行）；
@@ -602,7 +600,7 @@ class _PairedHostDeckTree {
     required int index,
     required int rowCount,
     RoundedPolygon? badge,
-    _DeckBand? band,
+    bool table = false,
   }) {
     final SrsDeckSummary d = decks[i];
     return FushiTreeReveal(
@@ -628,7 +626,7 @@ class _PairedHostDeckTree {
         canMoveUp: false,
         canMoveDown: false,
         remote: true,
-        band: band,
+        table: table,
       ),
     );
   }
@@ -720,10 +718,10 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
     final Map<String, int> rootIndex = _srsDeckRootIndex(tree.decks);
     final String hostId = tree.hostId;
 
-    // 色块版式（与本机牌组树同一判据）：组头自成一张设备卡，牌组按顶层切成色块排在下面；
+    // 牌组表版式（与本机牌组树同一判据）：组头自成一张设备卡，牌组表排在下面；
     // 墨水屏仍是组头 + 牌组行连成的一组分段卡。
-    final bool bands = shellRedesignActive(context);
-    final int headerCount = bands || !tree.open ? 1 : tree.count;
+    final bool table = shellRedesignActive(context);
+    final int headerCount = table || !tree.open ? 1 : tree.count;
     final List<Widget> rows = <Widget>[];
     if (ref != null) {
       final _PairedDeckActions actions = _PairedDeckActions(
@@ -733,33 +731,32 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
         paired: paired,
       );
       int shown = 0;
-      Widget rowAt(int i, {required int index, _DeckBand? band}) {
+      Widget rowAt(int i, {required int index}) {
         final int? rootAt = rootIndex[tree.decks[i].deck.id];
         return tree.buildRow(
           i,
           paired: paired,
           actions: actions,
           index: index,
-          rowCount: band == null ? tree.count : 1,
+          rowCount: table ? 1 : tree.count,
           badge: rootAt == null ? null : _srsDeckBadgeShape(rootAt),
-          band: band,
+          table: table,
         );
       }
 
-      if (bands) {
-        final List<Widget> groups = _srsDeckBandGroups(
-          context,
-          decks: tree.decks,
-          baseDepth: 0,
-          keyPrefix: 'srs-paired-band-$hostId-',
-          rowAt: rowAt,
-        );
-        for (final Widget g in groups) {
+      if (table) {
+        if (tree.decks.isNotEmpty) {
           rows.add(
             Padding(
-              key: ValueKey<Object?>(('srs-paired-group', g.key)),
-              padding: const EdgeInsets.only(top: kFushiCoverBlockSpacing),
-              child: g,
+              key: ValueKey<String>('srs-paired-decks-$hostId'),
+              padding: const EdgeInsets.only(top: _kSrsHomeCardGap),
+              child: _SrsDeckTable(
+                title: t.srs_home_decks_header,
+                rows: <Widget>[
+                  for (int i = 0; i < tree.decks.length; i++)
+                    rowAt(i, index: i),
+                ],
+              ),
             ),
           );
         }
@@ -789,12 +786,10 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
               if (tree.empty)
                 Padding(
                   key: ValueKey<String>('srs-paired-empty-$hostId'),
-                  padding: EdgeInsets.only(
-                    top: bands ? kFushiCoverBlockSpacing : 0,
-                  ),
+                  padding: EdgeInsets.only(top: table ? _kSrsHomeCardGap : 0),
                   child: FushiGroupedListItem(
-                    index: bands ? 0 : 1,
-                    count: bands ? 1 : tree.count,
+                    index: table ? 0 : 1,
+                    count: table ? 1 : tree.count,
                     child: FushiListItem(
                       density: srsListDensityOf(context),
                       title: Text(t.srs_remote_review_decks_empty),

@@ -402,6 +402,7 @@ class _SteppedRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     fetched.add(title);
     if (!autoFinish) {

@@ -16,15 +16,19 @@ import '../helpers/source_corpus.dart';
 ///
 /// 点按打开菜单、但不该按住即开的 `路径 → 打开菜单的函数` → 理由。
 const Map<String, String> _exempt = <String, String>{
+  'lib/src/pages/implementations/dictionary_popup_webview.dart → showDictionaryPopupMiningTargetMenu':
+      '按钮画在弹窗网页里（词头行 / 「⋯」），这里只是网页点按回传，没有可接手势的 Flutter 控件',
   'lib/src/controls/control_layout_zone_editor_kit.dart → onChipActivate':
       '布局编辑器的按钮块触摸长按是拖动换位，菜单只由点按打开',
-  'lib/src/media/download_tasks/apple/apple_download_task_browser.dart → _appleOnMenu':
+  'lib/src/media/download_tasks/download_task_toolbar.part.dart → _onCommand':
       '选完「⋯」菜单里的一项之后打开的第二层，「⋯」自己已经按住即开',
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showLyricsSpeedPanel':
       '歌词页「⋯」菜单里的一项，选中后才打开面板',
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showLyricsTypographyPanel':
       '歌词页「⋯」菜单里的一项，选中后才打开面板',
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showLyricsAvSyncPanel':
+      '歌词页「⋯」菜单里的一项，选中后才打开面板',
+  'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showAudiobookVolume':
       '歌词页「⋯」菜单里的一项，选中后才打开面板',
 };
 
@@ -151,6 +155,24 @@ class Page {
 }
 '''),
         <String>['Row _open false', 'Row _open true'],
+      );
+    });
+
+    test('把自己的 opensMenu 转给里层控件的，没写 opensMenu 就算漏', () {
+      expect(
+        scan('''
+class Action {
+  final VoidCallback onPressed;
+  final bool opensMenu;
+  Widget toButton() => Inner(onPressed: onPressed, opensMenu: opensMenu);
+}
+class Page {
+  void _open() => showFushiMenu(context: c);
+  Action a() => Action(onPressed: _open);
+  Action b() => Action(onPressed: _open, opensMenu: true);
+}
+'''),
+        <String>['Action _open false', 'Action _open true'],
       );
     });
 

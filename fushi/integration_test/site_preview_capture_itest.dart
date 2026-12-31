@@ -36,6 +36,7 @@ import 'package:fushi/src/asr_host/asr_model_catalog.dart' show AsrModelCatalog;
 import 'package:fushi/src/lookup/sentence_extraction.dart'
     show lookupQueryFromIndex;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/identity/pending_identity_widgets.dart'
     show PendingIdentityBanner;
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
@@ -53,7 +54,11 @@ import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi/src/media/import/pasted_text_book_dialog.dart';
+import 'package:fushi/src/media/links/media_link_entries.dart';
+import 'package:fushi/src/media/links/media_link_opener.dart';
+import 'package:fushi/src/media/links/work_network_viewport.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
+import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
@@ -86,6 +91,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show HomeVideoPage;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_rating_guide.dart'
+    show srsRatingGuideVisibleProvider;
 import 'package:fushi/src/sync/desktop_lookup_service.dart'
     show DesktopLookupService;
 import 'package:fushi/src/pages/implementations/srs_statistics_page.dart'
@@ -107,6 +114,8 @@ import 'package:fushi/src/srs/srs_providers.dart'
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart'
     show SrsReviewPage;
 import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
+import 'package:fushi/src/pages/implementations/work_network_page.dart';
+import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
@@ -115,10 +124,18 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout;
 import 'package:fushi/src/utils/app_ui_scale.dart';
+import 'package:fushi/src/pages/implementations/subtitle_file_name_text.dart'
+    show SubtitleFileNameText;
+import 'package:fushi/src/pages/implementations/subtitle_search_panel.dart'
+    show SubtitleSearchPanel;
+import 'package:fushi/src/pages/implementations/subtitle_version_group_list.dart'
+    show SubtitleVersionGroupList;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show kFushiToolbarOverflowKey;
+import 'package:fushi/src/utils/components/fushi_icon_button.dart'
+    show FushiIconButton;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiPageScaffold;
+    show FushiCard, FushiPageScaffold;
 import 'package:fushi/src/utils/components/library_section_tab.dart'
     show LibrarySectionTab;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -132,7 +149,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_lookup_events.dart' show SrsLookupSource;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
-    show MokuroBlock, MokuroPayload, parseMangaJson;
+    show MokuroPayload, parseMangaJson;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show VideoSubtitleSegmenterMode;
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
@@ -297,7 +314,7 @@ Future<List<(Rect, ui.Image)>> _visibleWebViewPixels(
         (e as StatefulElement).state as DictionaryPopupWebViewState;
     final RenderObject? ro = state.context.findRenderObject();
     if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
-    final Rect rect = ro.localToGlobal(Offset.zero) & ro.size;
+    final Rect rect = _globalRect(ro, Offset.zero & ro.size);
     final Rect visible = rect.intersect(viewport);
     if (visible.isEmpty ||
         visible.width * visible.height < rect.width * rect.height * 0.5) {
@@ -347,6 +364,13 @@ Future<void> _hold(WidgetTester tester, Duration d) async {
 
 // ───────────────────────────── 定位 ─────────────────────────────
 
+/// [box] 里的 [local] 在屏幕上的矩形。两个角都要换算：界面放大时只平移原点，
+/// 框里的偏移和大小就没跟着放大，指针和弹窗会落到旁边的字上。
+Rect _globalRect(RenderBox box, Rect local) => Rect.fromPoints(
+  box.localToGlobal(local.topLeft),
+  box.localToGlobal(local.bottomRight),
+);
+
 /// 文本 [needle] 里第 [index] 个字在屏幕上的矩形（全局逻辑坐标）。
 ///
 /// 字幕这类可点字的文本常拆成逐词 / 逐字的多个段落排版，所以按树序把所有已排版段落
@@ -371,9 +395,7 @@ Rect? _paragraphCharRect(WidgetTester tester, String needle, int index) {
         TextSelection(baseOffset: offset, extentOffset: offset + 1),
       );
       if (boxes.isEmpty) return null;
-      return boxes.first.toRect().shift(
-        paragraphs[i].localToGlobal(Offset.zero),
-      );
+      return _globalRect(paragraphs[i], boxes.first.toRect());
     }
     offset -= texts[i].length;
   }
@@ -717,6 +739,7 @@ Future<void> _recordVideoLookup(
   required String title,
   required Size size,
   int mineEntryIndex = 0,
+  Duration tail = const Duration(milliseconds: 2400),
 }) async {
   final WidgetTester tester = c.tester;
   // sidecar 字幕与视频同名同目录。
@@ -777,15 +800,14 @@ Future<void> _recordVideoLookup(
   await _hold(tester, const Duration(milliseconds: 500));
   tl.playAudio(video.path, fromMs: playFrom);
   await hooks().debugPlay();
-  // 播到目标句出现后再多播 0.9 秒，暂停。
+  // 播到目标句出现后再多播 1.6 秒才暂停，停下马上去点：停着不动的那一下像卡住。
   await _waitFor(
     tester,
-    () => (hooks().debugPositionMs ?? 0) > cueStart + 900,
+    () => (hooks().debugPositionMs ?? 0) > cueStart + 1600,
     what: '播到目标字幕',
   );
   await hooks().debugPause();
   tl.stopAudio();
-  await _hold(tester, const Duration(milliseconds: 500));
 
   final String word = sentence.substring(charIndex, charIndex + length);
   final Rect? wordRect = _paragraphCharRect(tester, word, 0);
@@ -799,6 +821,10 @@ Future<void> _recordVideoLookup(
     tester,
     onDown: () {
       clickAt.start();
+      tl.markLookup(
+        word,
+        Offset(anchor.center.dx / size.width, anchor.center.dy / size.height),
+      );
       return hooks().debugLookupAt(sentence, charIndex, anchor: anchor);
     },
   );
@@ -818,14 +844,21 @@ Future<void> _recordVideoLookup(
     c.anki,
     entryIndex: mineEntryIndex,
   );
-  await _hold(tester, const Duration(milliseconds: 2400));
+  await _hold(tester, tail);
   await c.end(scene, rec, tl, cursor, posterMs: posterMs, outSize: size);
   c.nav.pop();
   await _hold(tester, const Duration(seconds: 1));
 }
 
 /// 阅读 + 有声书：朗读几句、句子高亮，点「わたしたち」→ 弹窗 → + 制卡。
-Future<void> _sceneAudiobook(_Ctx c) async {
+/// 更新视频的 uv-audiobook 只要跟读（[lookup] 为 false）：念完五句就收，不停下来查词。
+Future<void> _sceneAudiobook(
+  _Ctx c, {
+  String scene = 'audiobook',
+  Size size = _kSceneSize,
+  double? fontSize,
+  bool lookup = true,
+}) async {
   final WidgetTester tester = c.tester;
   final Map<String, Object?> book =
       _demoJson()['book']! as Map<String, Object?>;
@@ -901,6 +934,12 @@ Future<void> _sceneAudiobook(_Ctx c) async {
   await repo.saveCues(bookKey: bookKey, cues: audioCues);
   await repo.updateFollowAudio(bookKey: bookKey, value: true);
   await ReaderFushiSource.instance.setReaderWritingMode('vertical-rl');
+  if (fontSize != null) {
+    await ReaderFushiSource.instance.setReaderFontSize(fontSize);
+    // 大字号的更新视频：上下各留一条边，字不顶到屏幕边框。
+    await ReaderFushiSource.instance.setReaderMarginTop(8);
+    await ReaderFushiSource.instance.setReaderMarginBottom(8);
+  }
 
   await openBookViaProductionPath(tester, bookKey);
   await _waitFor(
@@ -920,7 +959,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     timeout: const Duration(seconds: 40),
     what: '有声书控制器挂上',
   );
-  final RecordingWindow window = await _resizeClient(tester, _kSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, size);
   await _hold(tester, const Duration(milliseconds: 1500));
   final Finder webView = find.byKey(const ValueKey<String>('fushi_webview'));
   final Future<dynamic> Function(String)? eval =
@@ -937,11 +976,13 @@ Future<void> _sceneAudiobook(_Ctx c) async {
       (pt['y']! as num).toDouble(),
     ),
   );
-  await _prewarmLookup(
-    tester,
-    'audiobook',
-    () async => clickTarget(await targetPoint()),
-  );
+  if (lookup) {
+    await _prewarmLookup(
+      tester,
+      scene,
+      () async => clickTarget(await targetPoint()),
+    );
+  }
   await ctrl()!.pause();
   await ctrl()!.skipToCueIndex(0);
   await _hold(tester, const Duration(milliseconds: 1500));
@@ -951,13 +992,30 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     SitePreviewTimeline tl,
     SitePreviewCursor cursor,
   ) = await c.begin(
-    'audiobook',
+    scene,
     window,
     const Offset(1100, 600),
   );
-  await _hold(tester, const Duration(milliseconds: 500));
+  if (!lookup) cursor.hide();
+  // 更新视频里屏幕要先飞进来停稳，再开口念。
+  await _hold(tester, Duration(milliseconds: lookup ? 500 : 1500));
   tl.playAudio(audio.path, fromMs: cues.first['startMs']! as int);
   unawaited(ctrl()!.play());
+  if (!lookup) {
+    await _waitFor(
+      tester,
+      () => (ctrl()?.currentCueIdx ?? 0) >= 5,
+      timeout: const Duration(seconds: 40),
+      what: '念完五句',
+    );
+    await ctrl()!.pause();
+    tl.stopAudio();
+    await _hold(tester, const Duration(milliseconds: 500));
+    await c.end(scene, rec, tl, cursor, posterMs: 3000, outSize: size);
+    c.nav.pop();
+    await _hold(tester, const Duration(seconds: 1));
+    return;
+  }
   await _waitFor(
     tester,
     () => (ctrl()?.currentCueIdx ?? 0) > targetCue,
@@ -1212,11 +1270,10 @@ Future<void> _sceneGal(_Ctx c) async {
   final RenderBox pageBox = tester.renderObject<RenderBox>(
     find.byType(_StandInGamePage),
   );
-  final Rect charRect = _StandInGamePage.charRect(
-    geo,
-    index,
-    pageBox.size,
-  ).shift(pageBox.localToGlobal(Offset.zero));
+  final Rect charRect = _globalRect(
+    pageBox,
+    _StandInGamePage.charRect(geo, index, pageBox.size),
+  );
   debugPrint('[site-preview] gal char rect=$charRect page=${pageBox.size}');
   void lookupWord() => lookup.lookup(
     SrsCardLookupRequest(
@@ -1470,7 +1527,12 @@ void main() {
       await launchFushiTestApp();
       expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.themeNotifier.setAppThemeKey('m3-baseline');
+      // 更新视频可以在素材夹具里写 `theme`，让界面和片子同一个主题色。
+      await appModel.themeNotifier.setAppThemeKey(
+        _kUv.isEmpty
+            ? 'm3-baseline'
+            : (_uvJson()['theme'] as String?) ?? 'm3-baseline',
+      );
       await appModel.themeNotifier.setBrightnessMode('light');
       await appModel.prefsRepo.setOnboardingFinished(value: true);
       await appModel.prefsRepo.setOnboardingHomeCardDismissed(value: true);
@@ -1523,6 +1585,26 @@ void main() {
       // 版本更新视频（tool/update_video）：只在点名时录。
       bool uv(String scene) =>
           _kOnly.split(',').map((String s) => s.trim()).contains(scene);
+      // 夹具的 `uiScale`：{场景: 倍数}，用软件自己的「界面缩放」把字放大（手机上看得清），
+      // 不推镜、不裁画面。没写的场景是 1。
+      final Map<String, Object?> uiScale =
+          (_kUv.isEmpty
+              ? null
+              : _uvJson()['uiScale'] as Map<String, Object?>?) ??
+          const <String, Object?>{};
+      Future<bool> take(String scene) async {
+        if (!uv(scene)) return false;
+        // 更新视频里不拍窗口按钮：它们浮在封面和工具栏上，淡入淡出一丢帧就在抽。
+        FushiDesktopTitleBar.setContentFullscreen(
+          owner: _kUvBareWindow,
+          enabled: true,
+        );
+        await appModel.themeNotifier.setAppUiScale(
+          (uiScale[scene] as num?)?.toDouble() ?? 1,
+        );
+        return true;
+      }
+
       if (<String>[
         'uv-yt',
         'uv-manga',
@@ -1537,21 +1619,38 @@ void main() {
           await _uvImportDictionaries(appModel);
         }
       }
-      if (uv('uv-yt')) await _sceneUvYoutube(c);
-      if (uv('uv-home')) await _sceneUvHome(c);
-      if (uv('uv-library')) await _sceneUvLibrary(c);
-      if (uv('uv-apple')) await _sceneUvApple(c);
-      if (uv('uv-manga')) await _sceneUvManga(c);
-      if (uv('uv-paste')) await _sceneUvPaste(c);
-      if (uv('uv-video')) await _sceneUvVideo(c);
-      if (uv('uv-video2')) {
+      if (await take('uv-yt')) await _sceneUvYoutube(c);
+      if (await take('uv-home')) await _sceneUvHome(c);
+      if (await take('uv-library')) await _sceneUvLibrary(c);
+      if (await take('uv-apple')) await _sceneUvApple(c);
+      if (await take('uv-manga')) await _sceneUvManga(c);
+      if (await take('uv-paste')) await _sceneUvPaste(c);
+      if (await take('uv-audiobook')) {
+        await _sceneAudiobook(
+          c,
+          scene: 'uv-audiobook',
+          size: _kUvSceneSize,
+          fontSize:
+              ((_uvJson()['audiobook'] as Map<String, Object?>?)?['fontSize']
+                      as num?)
+                  ?.toDouble(),
+          lookup: false,
+        );
+      }
+      if (await take('uv-video')) await _sceneUvVideo(c);
+      if (await take('uv-video2')) {
         await _sceneUvVideo(c, scene: 'uv-video2', key: 'video2');
       }
-      if (uv('uv-srs-card')) await _sceneUvSrsCard(c);
-      if (uv('uv-lyrics')) await _sceneUvLyrics(c);
-      if (uv('uv-voiced')) await _sceneUvVoiced(c);
-      if (uv('uv-subtitle')) await _sceneUvSubtitle(c);
-      if (uv('uv-srs')) await _sceneUvSrs(c);
+      if (await take('uv-srs-card')) await _sceneUvSrsCard(c);
+      if (await take('uv-lyrics')) await _sceneUvLyrics(c);
+      if (await take('uv-voiced')) await _sceneUvVoiced(c);
+      if (await take('uv-subtitle')) await _sceneUvSubtitle(c);
+      if (await take('uv-subsearch')) await _sceneUvSubsearch(c);
+      if (await take('uv-srs')) await _sceneUvSrs(c);
+      if (await take('uv-srs-home')) await _sceneUvSrsHome(c);
+      // 场景名写字面量：登记守卫（update_video_rig_guard_test）按源码核对派发。
+      if (await take('uv-network')) await _sceneUvNetwork(c, 'uv-network');
+      if (await take('uv-network2')) await _sceneUvNetwork(c, 'uv-network2');
       debugPrint(
         '[site-preview] done notes=${anki.notes.length} errors=${errors.length}',
       );

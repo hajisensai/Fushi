@@ -306,7 +306,7 @@
   "reader_timer_show": "Mostrar cronômetro de leitura",
   "reader_toolbar_style_docked": "Fixa",
   "reader_toolbar_style_floating": "Flutuante",
-  "reader_toolbar_style_hint": "Barras flutuantes pairam sobre a página e somem com um toque; barras fixas ocupam toda a largura.",
+  "reader_toolbar_style_hint": "Barras flutuantes pairam sobre a página e somem com um toque; barras fixas ocupam toda a largura e não cobrem o texto.",
   "reader_toolbar_style_title": "Estilo da barra de ferramentas",
   "reader_toolbars_hide": "Ocultar barras superior e inferior",
   "reader_toolbars_hide_ball_off": "A bola flutuante no app está desligada, então as barras continuam visíveis",

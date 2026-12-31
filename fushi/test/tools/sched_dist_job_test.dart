@@ -26,8 +26,11 @@ import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/local_gate.dart' show GateVerdict, verdictFromReds;
 import '../../tool/test_flow/local_gate_baseline.dart';
+import '../../tool/test_flow/suite_reads.dart' show kSuiteReadsEvent;
+import '../../tool/test_flow/suite_results.dart' show SuiteMemory;
 import '../../tool/test_flow/suite_timings.dart' show kSuiteTimingsPath;
 import '../helpers/real_until.dart';
+import '../helpers/suite_checkout.dart';
 
 // ------------------------------------------------------------ fake client
 
@@ -2079,6 +2082,87 @@ void main() {
       ]);
     });
 
+    // BUG-6969: exit 0 and a green done, not a word of two suites. It went
+    // down as red with no re-run ("which test failed is not known").
+    /// Batch [task] of [ids] on [node], only [told] of its suites reported.
+    void quietBatch(
+      FakeHandle h,
+      String task,
+      String node,
+      List<int> ids, {
+      required int told,
+    }) {
+      h.emit(SchedRemoteStarted(task: task, node: node, slot: 0, units: ids));
+      for (final String l in suiteEvents(<String>[
+        for (final int u in ids.take(told)) h.pathOf(u),
+      ])) {
+        h.emit(SchedRemoteLine(task, l));
+      }
+      h.emit(
+        SchedRemoteDone(
+          task: task,
+          node: node,
+          exitCode: 0,
+          ran: const Duration(seconds: 3),
+        ),
+      );
+    }
+
+    test('a batch that reported success without a word of some suites goes to '
+        'another node by itself (BUG-6969)', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(units.length, 4, reason: 'the whole batch, once more');
+          expect(avoid.values.toSet(), <String>{'self-mac'});
+          h.remoteBatch('r2', 'self-linux', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        quietBatch(h, 'r1', 'self-mac', h.unitIds, told: 2);
+      });
+      expect(await runTest(client, spec()), 0);
+      expect(printed.last, contains('PASSED - 4 of 4'));
+      expect(runLog(), contains('requeued on another node: 2 suite(s)'));
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'ok',
+      ]);
+    });
+
+    test('unreported on the other node too, or a test red there: never green, '
+        'no third run (BUG-6969)', () async {
+      for (final bool red in <bool>[false, true]) {
+        makeRepo();
+        int asked = 0;
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            if (units.isEmpty) return;
+            final List<int> ids = <int>[for (final SchedUnit u in units) u.id];
+            if (++asked > 1) {
+              // The look at whose red it is: nobody can take it.
+              h.emit(SchedUnplaceable(units: ids, why: 'none'));
+              return;
+            }
+            red
+                ? h.remoteBatch(
+                    'r2',
+                    'self-linux',
+                    ids,
+                    red: <String>{h.pathOf(ids.last)},
+                  )
+                : quietBatch(h, 'r2', 'self-linux', ids, told: 2);
+            h.emit(const SchedJobDone());
+          };
+          quietBatch(h, 'r1', 'self-mac', h.unitIds, told: 2);
+        });
+        expect(await runTest(client, spec()), 1);
+        expect(printed.last, contains('FAILED'));
+        if (!red) expect(asked, 1);
+      }
+    });
+
     test('a batch whose runner dies again on its retry has no fair run: red '
         '(not PASSED), retried only once, no suite a "never started" red, '
         'the gate sees every suite without a fair run (BUG-6030)', () async {
@@ -2376,6 +2460,131 @@ void main() {
     });
   });
 
+  group('suites with a green that holds', () {
+    late SuiteCheckout checkout;
+    late Directory store;
+
+    setUp(() {
+      checkout = SuiteCheckout(Directory(repo));
+      makeRepo();
+      store = Directory('${tmp.path}/suites');
+    });
+
+    /// Runs the four suites on a node; the units it was given, by path.
+    Future<({int code, List<String> given, String verdict})> go({
+      Set<String> red = const <String>{},
+      bool record = true,
+      String? snapshotTree,
+      void Function(SuiteMemory m)? then,
+    }) async {
+      final SuiteMemory memory = await checkout.memory(
+        store,
+        package: 'packages/demo',
+      );
+      final List<String> given = <String>[];
+      final FakeClient client = FakeClient((FakeHandle h) {
+        given.addAll(h.request.units.map((SchedUnit u) => u.path));
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          // Green on the other machine: the red was the first one's own.
+          h.remoteBatch('t2', 'm2', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+        };
+        h.remoteBatch(
+          't1',
+          'm1',
+          h.unitIds,
+          red: red,
+          extraLines: <String>[
+            if (record)
+              suiteReadsLine(
+                <String>[
+                  'P\t1\tdocs/note.md\n',
+                  for (final String p in given)
+                    'L\tx\nT\tfile:///n/packages/demo/$p\nR\t1\n',
+                ].join(),
+              ),
+          ],
+        );
+      });
+      printed.clear();
+      final int code = await runSchedTestJob(
+        client,
+        spec(),
+        out: printed.add,
+        err: printed.add,
+        local: FakeLocal(),
+        source: (String root, void Function(String line) log) async =>
+            SchedJobSource(
+              snapshot: SchedSnapshot(
+                repoRoot: root,
+                commit: 'c0ffee0000000000000000000000000000000000',
+                base: 'base',
+                tree: snapshotTree ?? memory.tree,
+              ),
+              flutterVersion: '3.50.0',
+            ),
+        memory: memory,
+      ).timeout(const Duration(seconds: 20));
+      then?.call(memory);
+      memory.remember();
+      return (code: code, given: given, verdict: printed.last);
+    }
+
+    test('are not submitted; the verdict says how many ran', () async {
+      final ({int code, List<String> given, String verdict}) first = await go();
+      expect(first.code, 0);
+      expect(first.given, hasLength(4));
+      expect(first.verdict, isNot(contains('from cache')));
+      expect(runLog(), isNot(contains(kSuiteReadsEvent)));
+
+      checkout.write('packages/demo/test/b_test.dart', '// edited\n');
+      final ({int code, List<String> given, String verdict}) second =
+          await go();
+      expect(second.code, 0);
+      expect(second.given, <String>['test/b_test.dart']);
+      expect(
+        second.verdict,
+        startsWith('DIST TEST VERDICT: PASSED - 4 of 4 suites, 4 tests ran'),
+      );
+      expect(
+        second.verdict,
+        endsWith('; 3 suite(s) from cache (3 tests), 1 suite(s) run (1 tests)'),
+      );
+
+      final ({int code, List<String> given, String verdict}) third = await go();
+      expect(third.code, 0);
+      expect(third.given, isEmpty, reason: 'nothing to submit');
+      expect(third.verdict, contains('PASSED - 4 of 4 suites, 4 tests'));
+      expect(third.verdict, contains('4 suite(s) from cache'));
+
+      checkout.write('docs/note.md', 'every one of them read it');
+      expect((await go()).given, hasLength(4));
+    });
+
+    test('a red one runs again, though another machine had it green', () async {
+      final ({int code, List<String> given, String verdict}) first = await go(
+        red: <String>{'test/a_test.dart'},
+      );
+      expect(first.code, isNot(0));
+      final ({int code, List<String> given, String verdict}) second = await go(
+        red: <String>{'test/a_test.dart'},
+      );
+      expect(second.given, <String>['test/a_test.dart']);
+      expect(second.code, isNot(0));
+      expect(second.verdict, contains('FAILED'));
+      expect(second.verdict, contains('3 suite(s) from cache'));
+    });
+
+    test('nothing is remembered of a run without records, or of a snapshot '
+        'of another tree', () async {
+      await go(record: false);
+      expect((await go(snapshotTree: 'other')).given, hasLength(4));
+      expect((await go()).given, hasLength(4));
+      expect((await go()).given, isEmpty);
+    });
+  });
+
   group('single jobs', () {
     SchedSingleJobSpec single(SchedJobKind kind, SchedWork? work) =>
         SchedSingleJobSpec(
@@ -2552,6 +2761,49 @@ void main() {
         expect(schedWorkNeeds(tests), const <String>{'cargo'});
       });
 
+      test(
+        'a cloud test needs fresh positive evidence for this exact driver',
+        () async {
+          for (final String verb in const <String>[
+            'go-test',
+            'dotnet-test',
+            'cmake-test',
+            'gradle-test',
+            'gradlew-test',
+          ]) {
+            final String profile = verb == 'gradlew-test'
+                ? 'gradle'
+                : verb.split('-').first;
+            final SchedGuestWork work = SchedGuestWork(
+              repo: 'project-$profile-${'a' * 32}',
+              dir: '',
+              verb: verb,
+              args: profile == 'gradle'
+                  ? const <String>['test']
+                  : const <String>[],
+            );
+            expect(
+              await run(work, 0, <String>['::fushi-guest tests:: $verb 2']),
+              (code: 0, here: false),
+            );
+            expect(
+              await run(work, 0, <String>[
+                ran,
+                '::fushi-guest tests:: invalid-test 2',
+                '::fushi-guest tests:: $verb 0',
+                'log ::fushi-guest tests:: $verb 1',
+                '::fushi-guest tests:: $verb 1 cached',
+              ]),
+              (code: 5, here: true),
+            );
+            expect(
+              await run(work, 1, <String>['::fushi-guest tests:: $verb 2']),
+              (code: 5, here: true),
+            );
+          }
+        },
+      );
+
       test('green elsewhere is green, and says it is a Linux green', () async {
         expect(await run(tests, 0, <String>[none, ran]), (
           code: 0,
@@ -2565,6 +2817,86 @@ void main() {
         expect(await run(tests, 0, <String>[none]), (code: 5, here: true));
         expect(printed.join('\n'), contains('no test ran on cloud-1'));
       });
+
+      test(
+        'each guest operation needs its own positive summary on a cloud worker',
+        () async {
+          for (final (String repo, String verb, String passed)
+              in <(String, String, String)>[
+                (
+                  'fushi-subtitles',
+                  'dart-test',
+                  '00:03 +4 ~1: All tests passed!',
+                ),
+                ('fushi-subtitles', 'dart-analyze', 'No issues found!'),
+                ('fushi-moe', 'npm-verify', '# pass 8'),
+                ('fushi-moe', 'npm-verify', 'ℹ pass 8'),
+                ('project-node-${'1' * 32}', 'node-test', '# pass 2'),
+                ('project-npm-${'1' * 32}', 'npm-test', 'ℹ pass 2'),
+                (
+                  'project-flutter-${'1' * 32}',
+                  'flutter-test',
+                  '00:03 +2: All tests passed!',
+                ),
+                (
+                  'project-flutter-${'1' * 32}',
+                  'flutter-analyze',
+                  'No issues found! (ran in 1.3s)',
+                ),
+                (
+                  'project-python-${'1' * 32}',
+                  'python-unittest',
+                  'Ran 1 test in 0.019s',
+                ),
+              ]) {
+            final SchedGuestWork work = SchedGuestWork(
+              repo: repo,
+              dir: '',
+              verb: verb,
+              args: const <String>[],
+            );
+            expect(await run(work, 0, <String>[passed]), (
+              code: 0,
+              here: false,
+            ), reason: verb);
+            expect(
+              await run(work, 0, <String>[
+                ran,
+                '# pass 0',
+                'Ran 0 tests in 0.000s',
+                '00:00 +0: All tests passed!',
+              ]),
+              (code: 5, here: true),
+              reason: verb,
+            );
+            expect(await run(work, 1, <String>[passed]), (
+              code: 5,
+              here: true,
+            ), reason: verb);
+          }
+        },
+      );
+
+      test(
+        'unittest skips are deducted on the attempt that reported them',
+        () async {
+          final SchedGuestWork work = SchedGuestWork(
+            repo: 'project-python-${'a' * 32}',
+            dir: '',
+            verb: 'python-unittest',
+            args: const <String>[],
+          );
+          const String summary = 'Ran 2 tests in 0.009s';
+          expect(await run(work, 0, <String>[summary, 'OK (skipped=2)']), (
+            code: 5,
+            here: true,
+          ));
+          expect(await run(work, 0, <String>[summary, 'OK (skipped=1)']), (
+            code: 0,
+            here: false,
+          ));
+        },
+      );
 
       test('clippy runs no tests', () async {
         const SchedGuestWork clippy = SchedGuestWork(

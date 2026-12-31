@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/ast_receiver.dart';
 import '../helpers/control_dependence_scan.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：图形字幕整轨转文字（`_runGraphicTrackOcr`）在**换视频源**时
@@ -163,29 +163,14 @@ class _LocalFinder extends RecursiveAstVisitor<void> {
 }
 
 void main() {
-  final String src = readVideoFushiSource();
-
-  /// [signature] 所在方法体（到下一个同缩进成员为止的粗切片）。
-  String bodyOf(String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, isNonNegative, reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    expect(end, greaterThan(start));
-    return src.substring(start, end);
-  }
-
-  FunctionBody bodyNamed(String name) {
-    final FunctionBody? body = functionBodyInFiles(videoFushiPageFiles(), name);
-    expect(body, isNotNull, reason: '找不到 $name');
-    return body!;
-  }
+  final DartSource page = DartSource.files(videoFushiPageFiles());
 
   test('本地换片（_applyLoad 换了视频源）取消在途的整轨转文字', () {
-    expect(localSwitchViolation(bodyNamed('_applyLoad')), isNull);
+    expect(localSwitchViolation(page.body('_applyLoad')), isNull);
   });
 
   test('光盘换标题：开新一程处紧跟取消，门与开程完全相同', () {
-    expect(discSwitchViolation(bodyNamed('_onDiscNavigationChanged')), isNull);
+    expect(discSwitchViolation(page.body('_onDiscNavigationChanged')), isNull);
   });
 
   test('远端换集同样取消', () {
@@ -198,32 +183,36 @@ void main() {
     // 方法体的每一层都必须是透明结构，then / else / catch / finally / 循环 / switch /
     // 闭包（延后执行）/ 三元 / && / ?. 任何一层、或调用之前一条能 return / throw 的
     // 兄弟语句，都会让取消变成有条件的，判红。
-    expect(remoteSwitchViolation(bodyNamed('_loadRemoteStream')), isNull);
+    expect(remoteSwitchViolation(page.body('_loadRemoteStream')), isNull);
     // 远端开新一程的入口都把那一程交给 _loadRemoteStream（没有绕开它直接起播的远端开程）。
     expect(
-      containsIdentifierCall(
-        methodBody(src, 'Future<void> _openRemoteEpisode('),
-        '_loadRemoteStream',
+      isBareCall(
+        invocationsNamed(
+          page.body('_openRemoteEpisode'),
+          '_loadRemoteStream',
+        ).single,
       ),
       isTrue,
-      reason: '_openRemoteEpisode 开的新一程必须经 _loadRemoteStream 起播（取消钉在那里）',
     );
-    // 同一集重载经来源 driver 重新取流：远端流 driver 的 reloadStream 进同一个入口。
+    // 同一集重载必须经来源 driver，且远端实现实际回到同一个取消入口。
     expect(
-      methodBody(src, 'Future<bool> _reloadRemoteEpisode('),
-      contains('_driver.reloadStream('),
+      receiverOf(
+        invocationsNamed(
+          page.body('_reloadRemoteEpisode'),
+          'reloadStream',
+        ).single,
+      )?.toSource(),
+      '_driver',
     );
-    final int remoteDriver = src.indexOf(
-      'final class _RemoteStreamPlayerDriver',
+    final FunctionBody reload = page.body(
+      'reloadStream',
+      owner: '_RemoteStreamPlayerDriver',
     );
-    expect(remoteDriver, isNot(-1));
     expect(
-      containsIdentifierCall(
-        methodBody(src.substring(remoteDriver), 'Future<bool> reloadStream('),
-        '_loadRemoteStream',
-      ),
-      isTrue,
-      reason: '远端流的同一集重载必须经 _loadRemoteStream 起播（取消钉在那里）',
+      receiverOf(
+        invocationsNamed(reload, '_loadRemoteStream').single,
+      )?.toSource(),
+      '_state',
     );
   });
 
@@ -315,10 +304,42 @@ void main() {
 
   test('取消信号就是抽轨与逐条识别共用的那一个', () {
     // 本地 / 远端两个入口共用 [_runGraphicTrackOcr]。
-    final String body = bodyOf('Future<void> _runGraphicTrackOcr(');
-    expect(body.contains('cancel: cancel.future'), isTrue);
-    expect(body.contains('!isCurrent() || cancelled()'), isTrue);
-    final String cancel = bodyOf('void _cancelGraphicSubtitleOcr()');
-    expect(cancel.contains('cancel.complete()'), isTrue);
+    final FunctionBody run = page.body('_runGraphicTrackOcr');
+    expect(
+      nodesOf<AssignmentExpression>(
+        run,
+      ).map((AssignmentExpression a) => a.toSource()),
+      contains('_graphicSubtitleOcrCancel = cancel'),
+    );
+    expect(
+      nodesOf<FunctionDeclaration>(
+        run,
+      ).map((FunctionDeclaration f) => f.toSource()),
+      contains('bool cancelled() => cancel.isCompleted;'),
+    );
+    final MethodInvocation extract = invocationsNamed(
+      run,
+      'materializeGraphicSubtitleTrack',
+    ).single;
+    expect(namedArgumentOf(extract, 'cancel')?.toSource(), 'cancel.future');
+
+    final MethodInvocation recognize = invocationsNamed(
+      run,
+      'recognizeGraphicSubtitleCuesLive',
+    ).single;
+    expect(
+      namedArgumentOf(recognize, 'isCancelled')?.toSource(),
+      '() => !isCurrent() || cancelled()',
+    );
+
+    final FunctionBody stop = page.body(_cancel);
+    expect(
+      variableInitializerIn(stop, 'cancel').toSource(),
+      '_graphicSubtitleOcrCancel',
+    );
+    expect(
+      invocationsNamed(stop, 'complete').single.toSource(),
+      'cancel.complete()',
+    );
   });
 }

@@ -19,12 +19,14 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
@@ -776,8 +778,17 @@ class MangaAudioScript {
 
   /// 一句该用的声音：单句指定 → 本卷指派表叠在系列上（见
   /// [CastVoiceAssignment.resolveOver]）；null = 当前朗读声音。
-  String? voiceFor(MangaScriptLine line) =>
-      line.voice ?? voices.resolveOver(line.speaker, line.kind, series);
+  String? voiceFor(MangaScriptLine line) => voiceOver(line, series);
+
+  /// 同 [voiceFor]，系列的指派表由调用方给。
+  String? voiceOver(MangaScriptLine line, CastVoiceAssignment? base) =>
+      line.voice ??
+      voices.resolveOver(
+        line.speaker,
+        line.kind,
+        base,
+        members: castJointMembers(line.speaker, roster),
+      );
 
   /// 「切配置重试」的候选声音（本卷在前、系列在后）。
   List<String> get retryVoices => voices.retryVoicesOver(series);
@@ -1023,21 +1034,28 @@ class MangaAudioScriptStore {
   /// 读盘也不会夹在别人的「写临时文件 → 改名」中间。排队在调用当下同步发生，
   /// 先调用的先执行。[body] 的异常照常抛给调用方，只是不阻断后面排队的读写。
   Future<T> _serialized<T>(
-    File f,
-    Future<T> Function(_ScriptFileState state) body,
+    String bookKey,
+    Future<T> Function(File f, _ScriptFileState state) body,
   ) {
+    final File f = fileFor(bookKey);
     final _ScriptFileState state = _files.putIfAbsent(
       p.normalize(p.absolute(f.path)),
       _ScriptFileState.new,
     );
-    final Future<T> run = state.tail.then((_) => body(state));
+    final Future<T> run = state.tail.then((_) async {
+      await mangaAnnotationCommit(root, bookKey).settle();
+      return body(f, state);
+    });
     state.tail = run.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return run;
   }
 
+  /// 上次和账本一起写、断在中间的接着做完。绕过本店直接看 [fileFor] 在不在之前先调。
+  Future<void> settle(String bookKey) =>
+      mangaAnnotationCommit(root, bookKey).settle();
+
   Future<MangaAudioScript> load(String bookKey) {
-    final File f = fileFor(bookKey);
-    return _serialized(f, (_ScriptFileState state) async {
+    return _serialized(bookKey, (File f, _ScriptFileState state) async {
       MangaAudioScript script;
       if (!await f.exists()) {
         script = MangaAudioScript();
@@ -1060,24 +1078,28 @@ class MangaAudioScriptStore {
   /// （标注任务、ctl 这类自己持有最新稿的写入方用）。界面上的会话（制作台、逐句复核）
   /// 读盘后可能被这些写入方抢先，一律走 [saveIfCurrent]。读盘之后卷换过页号、或页号还没
   /// 换完的，谁都不能写回：抛 [MangaAudioScriptRelocatedException]。
-  Future<void> save(String bookKey, MangaAudioScript script) {
-    final File f = fileFor(bookKey);
-    return _serialized(f, (_ScriptFileState state) {
+  ///
+  /// 给了 [ledger] 时失败账本一起换（[mangaAnnotationCommit]）：不会只写下其中一份。
+  Future<void> save(
+    String bookKey,
+    MangaAudioScript script, {
+    MangaAnnotationLedger? ledger,
+  }) {
+    return _serialized(bookKey, (File f, _ScriptFileState state) {
       final int? loaded = script.storeRevision;
       if (MangaAudioPageUpdates.holdsScript(bookKey) ||
           (loaded != null && loaded < state.relocatedAt)) {
         throw MangaAudioScriptRelocatedException(bookKey);
       }
-      return _write(f, state, script);
+      return _write(bookKey, f, state, script, ledger);
     });
   }
 
   /// 卷换了页号：放上已经按新页号改好的 [relocated]。之前读出去的稿子从此都存不回来
   /// （见 [save]）。
   Future<void> replaceRelocated(String bookKey, MangaAudioScript relocated) {
-    final File f = fileFor(bookKey);
-    return _serialized(f, (_ScriptFileState state) async {
-      await _write(f, state, relocated);
+    return _serialized(bookKey, (File f, _ScriptFileState state) async {
+      await _write(bookKey, f, state, relocated, null);
       state.relocatedAt = state.revision;
     });
   }
@@ -1085,8 +1107,7 @@ class MangaAudioScriptStore {
   /// 导入回滚或撤销：保留备份的原始字节，包括当前版本不认识的字段。
   /// 原来没有稿子时删除；与普通写入一样使已打开的复核会话失效。
   Future<void> restoreBackup(String bookKey, File? backup) {
-    final File target = fileFor(bookKey);
-    return _serialized(target, (_ScriptFileState state) async {
+    return _serialized(bookKey, (File target, _ScriptFileState state) async {
       if (backup == null) {
         if (await target.exists()) await target.delete();
       } else {
@@ -1100,29 +1121,35 @@ class MangaAudioScriptStore {
 
   /// 只有 [script] 读盘（或上次经店存盘）之后本卷没被别处存过才写，返回是否写了。
   /// 拿着旧稿的会话（标注任务刚在后台改过这卷）因此不会把整份旧稿写回去盖掉新结果；
-  /// 调用方拿到 false 应重读最新稿。
-  Future<bool> saveIfCurrent(String bookKey, MangaAudioScript script) {
-    final File f = fileFor(bookKey);
-    return _serialized(f, (_ScriptFileState state) async {
+  /// 调用方拿到 false 应重读最新稿。[ledger] 同 [save]。
+  Future<bool> saveIfCurrent(
+    String bookKey,
+    MangaAudioScript script, {
+    MangaAnnotationLedger? ledger,
+  }) {
+    return _serialized(bookKey, (File f, _ScriptFileState state) async {
       if (MangaAudioPageUpdates.holdsScript(bookKey) ||
           script.storeRevision == null ||
           script.storeRevision != state.revision) {
         return false;
       }
-      await _write(f, state, script);
+      await _write(bookKey, f, state, script, ledger);
       return true;
     });
   }
 
-  static Future<void> _write(
+  Future<void> _write(
+    String bookKey,
     File f,
     _ScriptFileState state,
     MangaAudioScript script,
+    MangaAnnotationLedger? ledger,
   ) async {
-    await f.parent.create(recursive: true);
-    final File tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(script.encode(), flush: true);
-    await tmp.rename(f.path);
+    await mangaAnnotationCommit(root, bookKey).commit(<FileSetChange>[
+      FileSetChange.text(f.path, script.encode()),
+      if (ledger != null)
+        MangaAnnotationLedgerStore(root).changeFor(bookKey, ledger),
+    ]);
     script.storeRevision = ++state.revision;
   }
 }

@@ -366,13 +366,13 @@ void main() {
         ).stageIds,
         contains(SyncStageId.bookContentLive),
       );
-      // 云通道收藏不单独放行聚合（统计开关代管）。
+      // 云通道收藏独立放行聚合（BUG-2421：不再绑死统计开关）。
       expect(
         SyncPlan.sweep(
           channel: SyncChannelSemantics.fileStore,
           enabled: const <SyncToggle>{SyncToggle.favorites},
         ).stageIds,
-        isNot(contains(SyncStageId.aggregateCloud)),
+        contains(SyncStageId.aggregateCloud),
       );
     });
 

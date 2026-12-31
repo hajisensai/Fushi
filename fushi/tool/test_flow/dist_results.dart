@@ -47,9 +47,9 @@ class DistBatchResult {
 
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
   /// worker died) and retries were exhausted -- or its event stream was cut
-  /// on the way ([streamCut]).
+  /// on the way ([streamCut], [suitesUnreported]).
   late final String? infraError =
-      _infraGiven ?? streamCut ?? runAborted ?? testerGone;
+      _infraGiven ?? streamCut ?? runAborted ?? testerGone ?? suitesUnreported;
   final String? _infraGiven;
 
   /// Why the batch is no verdict although nothing failed in it: the runner
@@ -102,6 +102,23 @@ class DistBatchResult {
       ? 'the event stream ended without its done event although the runner '
             'exited 0 (${summary.testsCompleted} test(s) completed, none '
             'failed): the output was cut on the way, no verdict'
+      : null;
+
+  /// Why the batch is no verdict although the runner reported success: it
+  /// exited 0 with a green `done` and no error, yet suites it was given have no
+  /// event at all. A runner says that only when every suite it was given
+  /// passed, so the events of these were lost on the way; which way is not
+  /// known, and neither is a red test (BUG-6969: 4 suites, "which test failed is
+  /// not known ... no green elsewhere clears it", so they were re-run by
+  /// hand). Run once more elsewhere; unreported there too is still not green.
+  /// Any error, or a runner that exited red, is a verdict as before.
+  late final String? suitesUnreported =
+      exitCode == 0 &&
+          summary.success == true &&
+          summary.errors.isEmpty &&
+          missingSuites.isNotEmpty
+      ? '$_missingText although the runner reported success: their output was '
+            'lost on the way, no verdict'
       : null;
 
   /// One summary over every `flutter test` process of the batch (the local
@@ -159,13 +176,13 @@ class DistBatchResult {
       minimumTests: filtered ? 0 : 1,
     );
     if (verdict != null) return verdict;
-    if (missingSuites.isNotEmpty) {
-      return '${missingSuites.length} suite(s) produced no events: '
-          '${missingSuites.take(5).join(', ')}'
-          '${missingSuites.length > 5 ? ', ...' : ''}';
-    }
-    return null;
+    return missingSuites.isEmpty ? null : _missingText;
   }
+
+  String get _missingText =>
+      '${missingSuites.length} suite(s) produced no events: '
+      '${missingSuites.take(5).join(', ')}'
+      '${missingSuites.length > 5 ? ', ...' : ''}';
 }
 
 /// package:test (test_core platform_helpers.dart) when the process that was to
@@ -392,9 +409,14 @@ class DistRunVerdict {
     this.recovered = const <RecoveredSuites>[],
     this.filtered = false,
     this.noWorker = const <DistNoWorker>[],
+    this.remembered = const <String, int>{},
   });
 
   final List<DistBatchResult> results;
+
+  /// The [requested] suites not run because an earlier green of theirs holds
+  /// for this tree (suite_results.dart), and the tests that green was of.
+  final Map<String, int> remembered;
   final List<RecoveredSuites> recovered;
 
   /// Placements no worker of the config can run (dist_plan.dart
@@ -426,7 +448,9 @@ class DistRunVerdict {
   late final List<String> notRun = _notRun();
 
   List<String> _notRun() {
-    final Map<String, int> ran = <String, int>{};
+    final Map<String, int> ran = <String, int>{
+      for (final String f in remembered.keys) f: 1,
+    };
     for (final DistBatchResult r in results) {
       for (final String f in r.files) {
         ran[f] = (ran[f] ?? 0) + 1;
@@ -449,7 +473,8 @@ class DistRunVerdict {
     return missing;
   }
 
-  /// [requested] placements that came back in a batch result.
+  /// [requested] placements that came back in a batch result, or are
+  /// [remembered].
   int get suitesRan => requested.length - notRun.length;
 
   List<DistBatchResult> get failedBatches => <DistBatchResult>[
@@ -457,8 +482,22 @@ class DistRunVerdict {
       if (r.failure != null) r,
   ];
 
+  int get testsRemembered =>
+      remembered.values.fold<int>(0, (int n, int tests) => n + tests);
+
+  /// How many of the run come from [remembered], for the end of its verdict
+  /// line; empty when none do.
+  String get rememberedNote => remembered.isEmpty
+      ? ''
+      : '; ${remembered.length} suite(s) from cache ($testsRemembered tests), '
+            '${suitesRan - remembered.length} suite(s) run '
+            '(${testsCompleted - testsRemembered} tests)';
+
   int get testsCompleted => results.fold<int>(
-    recovered.fold<int>(0, (int n, RecoveredSuites part) => n + part.tests),
+    recovered.fold<int>(
+      testsRemembered,
+      (int n, RecoveredSuites part) => n + part.tests,
+    ),
     (int sum, DistBatchResult r) => sum + r.summary.testsCompleted,
   );
 
@@ -529,6 +568,13 @@ String renderDistSummary({
       '- suites ran: ${verdict.suitesRan} of ${verdict.requested.length}',
     )
     ..writeln('- tests completed: ${verdict.testsCompleted}')
+    ..write(
+      verdict.remembered.isEmpty
+          ? ''
+          : '- of these from cache, not run again: '
+                '${verdict.remembered.length} suites, '
+                '${verdict.testsRemembered} tests\n',
+    )
     ..writeln(
       '- verdict: ${verdict.failure == null ? 'PASSED' : 'FAILED - '
                 '${verdict.failure}'}',

@@ -8,6 +8,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -58,7 +59,6 @@ import '../helpers/memory_prefs.dart';
 DictionaryPopupLayer _layer({
   required VoidCallback onDismiss,
   required bool enableSwipeToClose,
-  Widget? headerWidget,
   VoidCallback? onClose,
   VoidCallback? onBack,
 }) {
@@ -71,7 +71,6 @@ DictionaryPopupLayer _layer({
     onMineEntry: (Map<String, String> _) async => const MinePopupResult(),
     onDuplicateCheck: (String _, String __, _) async => false,
     enableSwipeToClose: enableSwipeToClose,
-    headerWidget: headerWidget,
     onClose: onClose,
     onBack: onBack,
   );
@@ -334,7 +333,7 @@ void main() {
         reason: 'with the switch off the body drag must be inert',
       );
 
-      await tester.tap(find.byIcon(Icons.close));
+      await tester.tap(find.byIcon(FushiIcons.close));
       await tester.pump();
       expect(closed, 1, reason: 'the X button still closes with swipe off');
     },
@@ -350,7 +349,7 @@ void main() {
           _layer(
             onDismiss: () => dismissed++,
             enableSwipeToClose: true,
-            // no header / onClose / onBack -> _buildTopBar returns null
+            // no onClose / onBack / host actions -> the layer draws no controls
           ),
         ),
       );
@@ -375,7 +374,7 @@ void main() {
       _host(_layer(onDismiss: () {}, enableSwipeToClose: true, onClose: () {})),
     );
     await tester.pump();
-    final Finder close = find.byIcon(Icons.close);
+    final Finder close = find.byIcon(FushiIcons.close);
     final Offset before = tester.getTopLeft(close);
 
     final TestGesture gesture = await tester.startGesture(_popupBodyPoint);

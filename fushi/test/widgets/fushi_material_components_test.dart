@@ -24,7 +24,7 @@ void main() {
 
   test('log and editor panels use token typography for monospace text', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
     final DartSource panels = DartSource(source);
     final String logPanel = [
@@ -40,7 +40,7 @@ void main() {
     expect(editorPanel, isNot(contains('fontSize: 12')));
   });
 
-  testWidgets('FushiSelectableChip uses MD3 pill, tonal fill and checkmark', (
+  testWidgets('FushiSelectableChip uses MD3 pill, primary fill and checkmark', (
     WidgetTester tester,
   ) async {
     bool selected = true;
@@ -66,7 +66,9 @@ void main() {
     expect(chip.shape, isA<StadiumBorder>());
     expect(chip.side, BorderSide.none);
     expect(chip.backgroundColor, scheme.surfaceContainerHigh);
-    expect(chip.selectedColor, scheme.secondaryContainer);
+    // 组件重设计 2026-12-30：选中是主题色实底 + 反色字与对勾。
+    expect(chip.selectedColor, scheme.primary);
+    expect(chip.checkmarkColor, scheme.onPrimary);
 
     await tester.tap(find.byType(ChoiceChip));
     expect(selected, isFalse);

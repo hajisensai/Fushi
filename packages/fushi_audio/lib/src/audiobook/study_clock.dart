@@ -44,6 +44,12 @@ bool isContinuousReadingGap(DateTime start, DateTime now) {
   return d > Duration.zero && d <= kMaxReadingGap;
 }
 
+// BUG-6963：按落库时间戳的毫秒边界相减。逐窗截断 Duration 会在每次滚动、
+// 查词和整点拆桶时丢掉零头。同一个边界在前后两窗必须是同一个整数；
+// 空闲和断档的判定仍用原始时间。
+int _wallClockMs(DateTime start, DateTime end) =>
+    end.millisecondsSinceEpoch - start.millisecondsSinceEpoch;
+
 /// 把 [start]..[now] 的时长按小时/天边界拆成 (dateKey, hour, ms) 桶。
 ///
 /// 抽成纯函数便于单测。调用方须先用 [isContinuousReadingGap] 门控，保证输入
@@ -54,12 +60,12 @@ List<(String, int, int)> splitReadingTime(
   DateTime now,
   StatCalendar calendar,
 ) {
-  final int elapsed = now.difference(start).inMilliseconds;
+  final int elapsed = _wallClockMs(start, now);
   if (elapsed <= 0) return const <(String, int, int)>[];
   if (start.hour != now.hour || start.day != now.day) {
     final DateTime boundary = hourBoundaryAfter(start);
-    final int firstMs = boundary.difference(start).inMilliseconds;
-    final int secondMs = now.difference(boundary).inMilliseconds;
+    final int firstMs = _wallClockMs(start, boundary);
+    final int secondMs = elapsed - firstMs;
     return <(String, int, int)>[
       if (firstMs > 0) (calendar.dateKeyOf(start), start.hour, firstMs),
       if (secondMs > 0) (calendar.dateKeyOf(now), now.hour, secondMs),
@@ -68,9 +74,10 @@ List<(String, int, int)> splitReadingTime(
   return <(String, int, int)>[(calendar.dateKeyOf(start), start.hour, elapsed)];
 }
 
-/// [t] 所在小时之后的第一个整点（本地时区）。段边界 / 拆桶共用。
-DateTime hourBoundaryAfter(DateTime t) =>
-    DateTime(t.year, t.month, t.day, t.hour + 1);
+/// [t] 所在小时之后的第一个整点，与输入时钟同一时区。段边界 / 拆桶共用。
+DateTime hourBoundaryAfter(DateTime t) => t.isUtc
+    ? DateTime.utc(t.year, t.month, t.day, t.hour + 1)
+    : DateTime(t.year, t.month, t.day, t.hour + 1);
 
 /// 落库回调：v92 起所有学习时长 / 字数 / 页数只经 [FushiDatabase.upsertStudySegment]
 /// 一个口进 `study_segments`；抽成 typedef 是给纯单测注入 fake。
@@ -382,7 +389,7 @@ class StudyClock {
       );
     }
     final DateTime? end = _creditableEnd(start, now);
-    final int pending = end == null ? 0 : end.difference(start).inMilliseconds;
+    final int pending = end == null ? 0 : _wallClockMs(start, end);
     return (
       durationMs: _sessionDurationMs + (pending > 0 ? pending : 0),
       chars: _sessionChars,
@@ -722,10 +729,11 @@ class StudyClock {
         seg = _openNew(bucketStart, dateKey, hour);
       }
       seg.durationMs += ms;
-      seg.endAt = bucketStart.add(Duration(milliseconds: ms));
+      final DateTime boundary = hourBoundaryAfter(bucketStart);
+      seg.endAt = end.isBefore(boundary) ? end : boundary;
       seg.dirty = true;
       _sessionDurationMs += ms;
-      bucketStart = hourBoundaryAfter(start);
+      bucketStart = boundary;
     }
   }
 

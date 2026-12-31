@@ -197,7 +197,7 @@ class _SyncInlineProgress extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         child,
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,

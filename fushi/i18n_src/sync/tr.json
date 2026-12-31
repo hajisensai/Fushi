@@ -91,6 +91,7 @@
   "sync_error": "Senkronizasyon hatası: $message",
   "sync_exit_warning": "Eşitleme hâlâ sürüyor. Şimdi çıkmak veri kaybına yol açabilir.",
   "sync_exit_warning_title": "Eşitleme Sürüyor",
+  "sync_favorites": "Favorileri eşitle",
   "sync_host": "Sunucu",
   "sync_host_key_changed_body": "$server now presents a different SSH host key. Trust it only if you replaced or reinstalled the server; otherwise someone may be impersonating it to get your password.\n\nTrusted: $trusted\nNew: $offered",
   "sync_host_key_changed_title": "Trust the new host key?",

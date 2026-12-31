@@ -1,82 +1,42 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 
-/// TODO-1110 / BUG-535 source-scan guard: the Android manifest must disable
-/// Flutter's SurfaceControl backend
-/// (`io.flutter.embedding.android.EnableSurfaceControl` = `false`).
+/// BUG-6966 / BUG-535：manifest 必须**明确**关掉 HCPP
+/// （`io.flutter.embedding.android.EnableHcpp` = `false`）。
 ///
-/// Root cause: media_kit_video 1.3.0+ renders Android video through Flutter's
-/// `TextureRegistry.SurfaceProducer` (replacing the old `SurfaceTextureEntry`).
-/// On certain Android 11 ROM/GPU drivers (reported: RMX3085 / realme 8) the
-/// SurfaceControl-backed SurfaceProducer never fires its first
-/// `onSurfaceAvailable` callback. Without that callback the native
-/// `VideoOutput` never publishes a non-zero `wid`
-/// (`VideoOutput.java` `newGlobalObjectRef(surface)`), so
-/// `android_video_controller/real.dart` `widListener` keeps `vo=null`
-/// permanently. libmpv then never builds its GL surface
-/// (`current-vo`/`gpu-api` stay empty, texture id stays null) → video decodes
-/// frames but shows nothing (black screen). See flutter/flutter#156488 /
-/// #162902 for the SurfaceProducer surface-lifecycle issue.
+/// 不写不等于关：Flutter 工具按 SDK 通道给默认值，stable 关、其余通道（含从 git 检出、
+/// 认不出通道的 SDK）开，并把结果写进构建产物。HCPP 下 Flutter 层被后一个平台视图盖住的
+/// 部分会被裁掉，查词弹窗（Flutter 画的面板底 + 透明 WebView）叠在正文 WebView 上时底
+/// 就没了，词条直接压在书页上。它也是引擎现在唯一的 SurfaceControl 开关：BUG-535 当年写的
+/// `EnableSurfaceControl` 已经没有代码读它，留着只会让人以为关着。
 ///
-/// Disabling SurfaceControl makes SurfaceProducer fall back to the classic
-/// ImageReader/SurfaceTexture-backed path whose surface is available
-/// synchronously — the widest-compatibility media rendering route, and a
-/// Flutter-documented backend switch (not a symptom-masking hack). The
-/// recreate-vs-keep-alive decision is a device-side framework behavior we
-/// cannot exercise here, so this guards the *manifest contract*: if the flag
-/// is dropped or flipped back to `true`, the Android no-picture path silently
-/// regresses and this test goes red.
+/// 合成结果只有真机看得见，这里守 manifest 契约。
 void main() {
   // Tests run with CWD = `fushi/`.
-  final File manifestFile = File('android/app/src/main/AndroidManifest.xml');
-
-  test(
-    'manifest disables SurfaceControl backend (EnableSurfaceControl=false)',
-    () {
-      expect(
-        manifestFile.existsSync(),
-        isTrue,
-        reason: 'TODO-1110/BUG-535 fix lives in this manifest',
-      );
-      final String manifest = manifestFile.readAsStringSync();
-
-      // Match the <meta-data> pair regardless of attribute order / whitespace.
-      final RegExp metaData = RegExp(
-        r'<meta-data\b[^>]*?'
-        r'io\.flutter\.embedding\.android\.EnableSurfaceControl'
-        r'[^>]*?android:value="([^"]*)"',
-        dotAll: true,
-      );
-      // Also accept the reverse attribute order (value before name).
-      final RegExp metaDataReversed = RegExp(
-        r'<meta-data\b[^>]*?android:value="([^"]*)"[^>]*?'
-        r'io\.flutter\.embedding\.android\.EnableSurfaceControl',
-        dotAll: true,
-      );
-
-      final RegExpMatch? match =
-          metaData.firstMatch(manifest) ??
-          metaDataReversed.firstMatch(manifest);
-
-      expect(
-        match,
-        isNotNull,
-        reason:
-            'TODO-1110/BUG-535: manifest must declare a '
-            '<meta-data android:name="io.flutter.embedding.android.'
-            'EnableSurfaceControl" .../> entry; without it Android video can '
-            'show no picture (vo=null / texture never created) on ROMs where '
-            'SurfaceProducer.onSurfaceAvailable never fires',
-      );
-      expect(
-        match!.group(1),
-        'false',
-        reason:
-            'TODO-1110/BUG-535: EnableSurfaceControl must be "false" so '
-            'SurfaceProducer falls back to the classic surface path; flipping '
-            'it to "true" re-exposes the RMX3085/Android-11 black-screen bug',
-      );
-    },
+  final XmlDocument manifest = XmlDocument.parse(
+    File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
   );
+
+  /// manifest 里名为 [name] 的 `<meta-data>` 的值，没有为空表。
+  List<String?> metaValues(String name) => <String?>[
+    for (final XmlElement tag in manifest.findAllElements('meta-data'))
+      if (tag.getAttribute('android:name') == name)
+        tag.getAttribute('android:value'),
+  ];
+
+  test('manifest 明确关掉 HCPP', () {
+    expect(metaValues('io.flutter.embedding.android.EnableHcpp'), <String>[
+      'false',
+    ], reason: '缺省时非 stable 通道的 SDK 会把它打开，查词弹窗就没有底');
+  });
+
+  test('不再写引擎已经不读的 EnableSurfaceControl', () {
+    expect(
+      metaValues('io.flutter.embedding.android.EnableSurfaceControl'),
+      isEmpty,
+      reason: '它不起作用，关 SurfaceControl 的是 EnableHcpp',
+    );
+  });
 }

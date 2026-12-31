@@ -33,6 +33,8 @@ CI 上 Mihon runtime 本身按输入哈希存进原生产物持久库（`.github
 
 1. 准备一个空目录 `H`，`FUSHI_MIHON_GRADLE_ONLINE_HOME=H` 跑一次构建脚本（这一次联网解析）。
 2. `python3 tool/mihon/pack_gradle_dep_cache.py H third_party/mihon_build/gradle-ro-dep-cache.tar.gz`
+   （原来那份是机器缓存的硬链接，脚本写新文件再换名，不动缓存和别的检出。本目录的其它归档换新版时也先删再放，
+   或用 `mv` 覆盖，不要 `cp` 覆盖。）
 3. `python3 tool/vendored_binaries.py register --group mihon-build third_party/mihon_build/gradle-ro-dep-cache.tar.gz`
    （换 Gradle 版本时同样 register 新发行包、改两个构建脚本里的 `gradle_version` / `$gradleVersion`
    与 `.gitignore` 行；换 JDK 时 register 新归档、改脚本里的版本与 sha256。）

@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
+import 'package:fushi/src/utils/misc/view_display.dart';
 
 /// 「外观 › 页面背景」子页（2026-10-30）：预设缩略图选择器 + 按预设出现的调节行。
 /// 选「自定义图片」时换成图片 / 竖屏图 / 模糊 / 遮罩浓度 / 从图片取色几行。
@@ -603,7 +604,7 @@ Future<void> pickPageBackdropImage(
 /// 部分桌面环境返回零尺寸）时退回当前窗口的物理尺寸。
 Size pageBackdropDisplaySize(BuildContext context) {
   final ui.FlutterView view = View.of(context);
-  final Size display = view.display.size;
+  final Size display = displaySizeOfView(view);
   if (!display.isEmpty) return display;
   return view.physicalSize;
 }

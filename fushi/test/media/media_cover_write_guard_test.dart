@@ -159,6 +159,16 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'VideoStorage.coversDir），落盘一律经 MediaCoverService.applyCoverBytes，'
         '本文件不裸写。',
   ),
+  'lib/src/media/video/video_cover_swap.dart': (
+    CoverDeriverRole.writesViaService,
+    '可撤销换封面（操作 video.cover.frame）：派生 VideoStorage.coversDir 只为读写 '
+        'CoverMetaStore；写封面走 applyVideoCoverManual / applyCoverFile，唯一的裸 copy 是'
+        '把旧封面备份进 undo_backups/video_cover。',
+  ),
+  'lib/src/media/video/iptv_import_undo.dart': (
+    CoverDeriverRole.derivesPathOnly,
+    'IPTV 导入撤销：派生 VideoStorage.coversDir 只为读 CoverMetaStore 判用户换过封面。',
+  ),
   'lib/src/media/video/scraper/cover_scraper_service.dart': (
     CoverDeriverRole.writesViaService,
     '本地 sidecar 封面复制走 applyCoverFile。',

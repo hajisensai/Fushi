@@ -504,10 +504,14 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
       },
       endpoint: SyncLiveEndpoint('/api/library/aggregate'),
     ),
-    // 云通道统计与收藏同源（一个开关代管两族），浏览历史有自己的设备级开关。
+    // 云通道统计与收藏各自独立开关（BUG-2421），浏览历史有自己的设备级开关。
     fileStore: SyncBound(
       SyncStageId.aggregateCloud,
-      enabledBy: <SyncToggle>{SyncToggle.statistics, SyncToggle.webHistory},
+      enabledBy: <SyncToggle>{
+        SyncToggle.statistics,
+        SyncToggle.favorites,
+        SyncToggle.webHistory,
+      },
     ),
   ),
   SyncKind(

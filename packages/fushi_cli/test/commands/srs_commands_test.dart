@@ -10,7 +10,7 @@ CtlCommandSpec _spec(String command) =>
 CtlRequestSpec _build(String command, List<String> args) {
   final CtlCommandSpec spec = _spec(command);
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 
@@ -42,7 +42,12 @@ void main() {
           .map((CtlCommandSpec spec) => spec.name)
           .toSet()
           .difference(server),
-      <String>{'retained-delete', 'import-mined'},
+      <String>{
+        'retained-delete',
+        'import-mined',
+        'model-layout',
+        'update-model-layout',
+      },
     );
   });
 
@@ -84,6 +89,64 @@ void main() {
     expect(request.body!['id'], SrsModelOps.updateStyling.id);
     expect(
       () => _build('update-model-templates', <String>['[1]']),
+      _usageError(),
+    );
+  });
+  test('model-layout / update-model-layout：写走可撤销入口，试运行不留撤销记录', () {
+    expect(_spec('model-layout').op, same(SrsModelOps.layout));
+    expect(
+      _build('model-layout', <String>['Lapis', '--template', 'Card 1']).query,
+      <String, String>{'modelName': 'Lapis', 'template': 'Card 1'},
+    );
+    const String layout = '{"front":[{"kind":"field","field":"f"}]}';
+    final CtlRequestSpec write = _build('update-model-layout', <String>[
+      'Lapis',
+      '--set-json',
+      layout,
+      '--revision',
+      'r1',
+      '--replace-code',
+    ]);
+    expect(write.path, kCtlOpsCallPath);
+    expect(write.body, <String, Object?>{
+      'id': SrsModelOps.updateLayout.id,
+      'args': <String, Object?>{
+        'modelName': 'Lapis',
+        'revision': 'r1',
+        'layout': <String, Object?>{
+          'front': <Object?>[
+            <String, Object?>{'kind': 'field', 'field': 'f'},
+          ],
+        },
+        'replaceCode': true,
+      },
+    });
+    final CtlRequestSpec dry = _build('update-model-layout', <String>[
+      'Lapis',
+      '--set-json',
+      layout,
+      '--revision',
+      'r1',
+      '--dry-run',
+    ]);
+    expect(dry.path, SrsModelOps.updateLayout.pattern);
+    expect(dry.body!['dryRun'], isTrue);
+    expect(
+      () => _build('update-model-layout', <String>['Lapis']),
+      _usageError(),
+    );
+    expect(
+      () => _build('update-model-layout', <String>[
+        'Lapis',
+        '--set-json',
+        layout,
+      ]),
+      _usageError(),
+      reason: '没带 --revision',
+    );
+    expect(
+      () =>
+          _build('update-model-layout', <String>['Lapis', '--set-json', '[]']),
       _usageError(),
     );
   });

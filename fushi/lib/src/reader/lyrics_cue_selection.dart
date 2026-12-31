@@ -1,4 +1,6 @@
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show ChapterTextMap, MatchableOffset, StudySpan;
 
 /// 歌词文档选区盖住的行（JS `window.__lyricsSelectionRows` 的回传，不可信数据）。
 ///
@@ -9,6 +11,10 @@ class LyricsSelectionRows {
     required this.cues,
     this.leadingGapAfter,
     this.trailingGapAfter,
+    this.prefix,
+    this.suffix,
+    this.leadingGapNeighbor,
+    this.trailingGapNeighbor,
   });
 
   /// 没带该键（正文文档 / 旧 payload）返回 null；带了但一行 cue 都没盖住时 [cues] 为空。
@@ -16,6 +22,12 @@ class LyricsSelectionRows {
     if (raw is! Map) return null;
     final Object? rows = raw['cues'];
     if (rows is! List) return null;
+    // 端点元数据不合规时保留原来的行身份，仍可复制文字、按 cue 播放和导出。
+    final bool hasEdges =
+        raw['prefix'] is String &&
+        raw['suffix'] is String &&
+        raw['leadingGapNeighbor'] is String? &&
+        raw['trailingGapNeighbor'] is String?;
     return LyricsSelectionRows(
       cues: <({int index, String fragmentId})>[
         for (final Object? row in rows)
@@ -29,6 +41,14 @@ class LyricsSelectionRows {
       ],
       leadingGapAfter: (raw['leadingGapAfter'] as num?)?.toInt(),
       trailingGapAfter: (raw['trailingGapAfter'] as num?)?.toInt(),
+      prefix: hasEdges ? raw['prefix'] as String : null,
+      suffix: hasEdges ? raw['suffix'] as String : null,
+      leadingGapNeighbor: hasEdges
+          ? raw['leadingGapNeighbor'] as String?
+          : null,
+      trailingGapNeighbor: hasEdges
+          ? raw['trailingGapNeighbor'] as String?
+          : null,
     );
   }
 
@@ -38,6 +58,14 @@ class LyricsSelectionRows {
   /// 不落在灰显行为 null。
   final int? leadingGapAfter;
   final int? trailingGapAfter;
+
+  /// 首行选区之前、尾行选区之后的实际显示正文，不含读音。null 表示旧 payload。
+  final String? prefix;
+  final String? suffix;
+
+  /// 端点落在灰显行时的外侧邻句。滑动窗口会重编行号，须用 fragment id 复核。
+  final String? leadingGapNeighbor;
+  final String? trailingGapNeighbor;
 }
 
 /// 歌词选区解析到的 cue 与选中文本。
@@ -120,5 +148,90 @@ LyricsCueSelection resolveLyricsCueSelection({
     cues: cues,
     normStart: start,
     normEnd: end,
+  );
+}
+
+/// 收藏 / 批注只存选中的正文。导出用的 [LyricsCueSelection.normStart]、normEnd
+/// 会扩到整句，不能拿它们直接落库。两端先在可匹配坐标里裁去没选中的字，校对
+/// 真实章文本后再经 [ChapterTextMap] 换算到学习单位。无法唯一定位时不猜。
+({int sectionIndex, int offset, int length})? resolveLyricsStudySelection({
+  required LyricsSelectionRows rows,
+  required List<AudioCue> window,
+  required String text,
+  required ChapterTextMap? Function(int section) mapFor,
+  required int Function(AudioCue cue) chapterOf,
+}) {
+  if (rows.prefix == null || rows.suffix == null) return null;
+  final LyricsCueSelection selection = resolveLyricsCueSelection(
+    rows: rows,
+    window: window,
+    text: text,
+  );
+  if (selection.cues.length != rows.cues.length) return null;
+  AudioCue? neighbor(String? id) => id == null || id.isEmpty
+      ? null
+      : window.where((AudioCue c) => c.textFragmentId == id).firstOrNull;
+  final AudioCue? left = neighbor(rows.leadingGapNeighbor);
+  final AudioCue? right = neighbor(rows.trailingGapNeighbor);
+  if ((rows.leadingGapAfter != null) != (left != null) ||
+      (rows.trailingGapAfter != null) != (right != null)) {
+    return null;
+  }
+  final List<AudioCue> anchors = <AudioCue>[?left, ...selection.cues, ?right];
+  if (anchors.isEmpty) return null;
+
+  SubtitleRematchFragment? fragment(AudioCue cue) =>
+      SubtitleRematchCodec.tryDecode(cue.textFragmentId);
+  final int section =
+      fragment(anchors.first)?.sectionIndex ?? chapterOf(anchors.first);
+  if (section < 0) return null;
+  final ChapterTextMap? map = mapFor(section);
+  if (map == null) return null;
+  int? first;
+  int? last;
+  for (final AudioCue cue in anchors) {
+    final SubtitleRematchFragment? f = fragment(cue);
+    if ((f?.sectionIndex ?? chapterOf(cue)) != section) return null;
+    final int start;
+    final int end;
+    if (f != null) {
+      start = f.normCharStart;
+      end = f.normCharEnd;
+    } else {
+      // 独立 SRT / SMIL 没有片段坐标，沿用整句在该章唯一命中的限制。
+      final String needle = AudioTextNormalizer.normalize(cue.text);
+      final List<MatchableOffset> hits = map.matchableOccurrences(needle);
+      if (hits.length != 1) return null;
+      start = hits.single.value;
+      end = start + needle.length;
+    }
+    if (start < 0 ||
+        end <= start ||
+        end > map.matchableLength ||
+        (last != null && start < last)) {
+      return null;
+    }
+    first ??= left == null ? start : end;
+    last = identical(cue, right) ? start : end;
+  }
+  final String before = AudioTextNormalizer.normalize(rows.prefix!);
+  final String inside = AudioTextNormalizer.normalize(text);
+  final String after = AudioTextNormalizer.normalize(rows.suffix!);
+  if (first == null ||
+      last == null ||
+      last <= first ||
+      inside.isEmpty ||
+      map.matchableText.substring(first, last) != before + inside + after) {
+    return null;
+  }
+  final StudySpan? span = map.studySpanOfMatchable(
+    MatchableOffset(first + before.length),
+    MatchableOffset(last - after.length),
+  );
+  if (span == null || span.length <= 0) return null;
+  return (
+    sectionIndex: section,
+    offset: span.offset.value,
+    length: span.length,
   );
 }

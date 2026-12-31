@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,6 +12,17 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression, FfmpegFailureReporter;
 
 class _FakeRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => mappings == null
+      ? null
+      : MiningFieldMappings(store: MiningCardStore.anki, byField: mappings!);
+
+  /// 目标笔记的字段映射；null = 读不到（按「要」处理）。
+  Map<String, String>? mappings;
+
   AnkiMiningContext? minedContext;
   int? updatedNoteId;
 
@@ -188,6 +200,178 @@ void main() {
       expect((res.outcome as MineOutcome).note?.noteId, 77);
     },
   );
+
+  // 反馈 LzfL3Q7xk1：不要图片 / 只要截图时制卡照样很慢。
+  group('没有字段要的媒体不抽', () {
+    Future<
+      ({_FakeRepo repo, List<String> extracted, ImmersionMiningResult res})
+    >
+    mine(
+      Map<String, String>? mappings, {
+      VideoMiningImageMode imageMode = VideoMiningImageMode.gif,
+    }) async {
+      final _FakeRepo repo = _FakeRepo()..mappings = mappings;
+      final List<String> extracted = <String>[];
+      final ImmersionMiningResult res =
+          await ImmersionMiningEngine(
+            gifExtractor:
+                ({
+                  required String inputPath,
+                  required int startMs,
+                  required int endMs,
+                  required String outputPath,
+                  int fps = 8,
+                  int width = 320,
+                  MiningAnimatedFormat format = MiningAnimatedFormat.gif,
+                  bool diagnosticOnly = false,
+                  FfmpegFailureReporter? onFailure,
+                  String? tlsPinSha256,
+                  Map<String, String> httpHeaders = const {},
+                }) async {
+                  extracted.add('gif');
+                  return outputPath;
+                },
+            audioExtractor:
+                ({
+                  required String inputPath,
+                  required int startMs,
+                  required int endMs,
+                  required String outputPath,
+                  int? audioStreamIndex,
+                  int? audioStreamCount,
+                  FfmpegFailureReporter? onFailure,
+                  int audioChannels = 1,
+                  String audioBitrate = '64k',
+                  String? tlsPinSha256,
+                  Map<String, String> httpHeaders = const {},
+                  double? gainDb,
+                }) async {
+                  extracted.add('audio');
+                  return outputPath;
+                },
+            frameExtractor: okFrame,
+          ).mine(
+            ImmersionMiningRequest(
+              source: AnkiMiningSource.video,
+              fields: const {'expression': '走る'},
+              mediaSource: '/fake/video.mp4',
+              clipStartMs: 1000,
+              clipEndMs: 3000,
+              sentence: '走る',
+              imageMode: imageMode,
+            ),
+            compression: MiningMediaCompression.compressed,
+            tempDir: tmp.path,
+            repo: repo,
+          );
+      return (repo: repo, extracted: extracted, res: res);
+    }
+
+    test('没有图片字段 → 只抽句子音频', () async {
+      final result = await mine(const <String, String>{
+        'Audio': '{sentence-audio}',
+      });
+      expect(result.res.aborted, isFalse);
+      expect(result.extracted, <String>['audio']);
+      expect(result.repo.minedContext!.coverPath, isNull);
+    });
+
+    test('没有句子音频字段 → 只抽图片，也不因缺音频中止', () async {
+      final result = await mine(const <String, String>{
+        'Picture': '{card-image}',
+      });
+      expect(result.res.aborted, isFalse);
+      expect(result.extracted, <String>['gif']);
+      expect(result.repo.minedContext!.sentenceAudioPath, isNull);
+    });
+
+    test('两样都没有字段 → 什么都不抽，照常出文字卡', () async {
+      final result = await mine(const <String, String>{
+        'Word': '{expression}',
+      }, imageMode: VideoMiningImageMode.videoClip);
+      expect(result.res.aborted, isFalse);
+      expect(result.extracted, isEmpty);
+    });
+
+    test('没有图片字段、来源又没有音频 → 仍出卡，不当成抽取失败', () async {
+      final _FakeRepo repo = _FakeRepo()
+        ..mappings = const <String, String>{'Word': '{expression}'};
+      final ImmersionMiningResult res =
+          await build(gif: nullGif, audio: nullAudio, frame: nullFrame).mine(
+            ImmersionMiningRequest(
+              source: AnkiMiningSource.video,
+              fields: const {'expression': '走る'},
+              clipStartMs: -1,
+              clipEndMs: -1,
+              providedCoverBytes: Uint8List.fromList(<int>[1, 2, 3]),
+              sentence: '走る',
+              requireAudio: false,
+            ),
+            compression: MiningMediaCompression.compressed,
+            tempDir: tmp.path,
+            repo: repo,
+          );
+      expect(res.aborted, isFalse);
+      expect(repo.minedContext, isNotNull);
+    });
+
+    test('映射读不到 → 照抽', () async {
+      final result = await mine(null);
+      expect(result.extracted, unorderedEquals(<String>['gif', 'audio']));
+    });
+
+    test('一个字段都没配 → 照抽（还没配置，不是不要）', () async {
+      final result = await mine(const <String, String>{});
+      expect(result.extracted, unorderedEquals(<String>['gif', 'audio']));
+    });
+  });
+
+  test('来源指纹与媒体抽取并行，不挡抽取', () async {
+    final Completer<CardSourceLink?> link = Completer<CardSourceLink?>();
+    final Completer<void> audioStarted = Completer<void>();
+    final _FakeRepo repo = _FakeRepo();
+    final Future<ImmersionMiningResult> pending =
+        build(
+          gif: okGif,
+          audio:
+              ({
+                required String inputPath,
+                required int startMs,
+                required int endMs,
+                required String outputPath,
+                int? audioStreamIndex,
+                int? audioStreamCount,
+                FfmpegFailureReporter? onFailure,
+                int audioChannels = 1,
+                String audioBitrate = '64k',
+                String? tlsPinSha256,
+                Map<String, String> httpHeaders = const {},
+                double? gainDb,
+              }) async {
+                audioStarted.complete();
+                return outputPath;
+              },
+          frame: okFrame,
+        ).mine(
+          ImmersionMiningRequest(
+            source: AnkiMiningSource.video,
+            fields: const {'expression': '走る'},
+            mediaSource: '/fake/video.mp4',
+            clipStartMs: 1000,
+            clipEndMs: 3000,
+            sentence: '走る',
+            sourceLinkResolver: () => link.future,
+          ),
+          compression: MiningMediaCompression.compressed,
+          tempDir: tmp.path,
+          repo: repo,
+        );
+    await audioStarted.future.timeout(const Duration(seconds: 10));
+    expect(repo.minedContext, isNull, reason: '指纹没出来之前不落卡');
+    link.complete(null);
+    expect((await pending).aborted, isFalse);
+    expect(repo.minedContext, isNotNull);
+  });
 
   test('failed source fingerprint aborts before creating any note', () async {
     final repo = _FakeRepo();

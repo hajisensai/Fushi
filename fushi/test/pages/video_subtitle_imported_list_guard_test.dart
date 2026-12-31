@@ -316,6 +316,8 @@ void main() {
       ];
       expect(clears, hasLength(3), reason: '本地换源、本机与远端原盘换标题各清一次，远端换集整体重建');
 
+      // 本地：清空必须落在 `clipExportSourceChanged` 那个块里（与枚举缓存同一作用域），
+      // 而不是块外的某处——块外清等于每次 load 都清，同一视频重载也会把刚下的档冲掉。
       final IfStatement localReset =
           nodesOf<IfStatement>(page.body('_applyLoad')).singleWhere(
             (IfStatement s) =>

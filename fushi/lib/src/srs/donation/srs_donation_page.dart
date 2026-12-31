@@ -855,6 +855,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       confirmLabel: t.srs_donation_content_clear_cards,
       cancelLabel: t.cancel,
       destructive: true,
+      nearTrigger: true,
     );
     if (!mounted ||
         !ok ||

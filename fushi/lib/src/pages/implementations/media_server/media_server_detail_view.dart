@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     show ProviderContainer, ProviderScope;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
@@ -44,7 +45,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_error_detail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -138,6 +138,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
   bool _hasMore = false;
   bool _episodesLoading = false;
   bool _episodesLoadingMore = false;
+  bool _episodesMoreFailed = false;
   Object? _episodesError;
 
   /// 本作品的入库状态（[MediaServerSession.library] 为 null 时恒 null）。
@@ -200,7 +201,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter < 400) {
+    if (!_episodesMoreFailed && _scrollController.position.extentAfter < 400) {
       unawaited(_loadMoreEpisodes());
     }
   }
@@ -290,6 +291,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
       _hasMore = false;
       _episodesLoading = true;
       _episodesLoadingMore = false;
+      _episodesMoreFailed = false;
       _episodesError = null;
       _showVersionsOf(null);
     });
@@ -320,7 +322,10 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
   Future<void> _loadMoreEpisodes() async {
     if (_episodesLoading || _episodesLoadingMore || !_hasMore) return;
     final int generation = _generation;
-    setState(() => _episodesLoadingMore = true);
+    setState(() {
+      _episodesLoadingMore = true;
+      _episodesMoreFailed = false;
+    });
     try {
       final MediaServerPage page = await _browser.listEpisodes(
         seriesId: widget.item.id,
@@ -342,7 +347,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
       debugPrint('[media-server] more episodes failed: $e');
       setState(() {
         _episodesLoadingMore = false;
-        _hasMore = false;
+        _episodesMoreFailed = true;
       });
     }
   }
@@ -1140,11 +1145,15 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
           },
         ),
       ),
-      if (_episodesLoadingMore)
+      if (_hasMore || _episodesLoadingMore)
         SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.all(tokens.spacing.card),
-            child: const FushiLoadingView(compact: true),
+          child: FushiLoadMoreFooter(
+            status: FushiLoadMoreStatus.of(
+              hasMore: _hasMore,
+              loading: _episodesLoadingMore,
+              failed: _episodesMoreFailed,
+            ),
+            onLoadMore: () => unawaited(_loadMoreEpisodes()),
           ),
         ),
     ];
@@ -1169,9 +1178,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
     final ImageProvider? thumb = mediaServerCoverImage(
       _browser,
       episode,
-      kind: episode.hasThumb
-          ? MediaServerImageKind.thumb
-          : MediaServerImageKind.primary,
+      kind: episode.playbackImageKind,
     );
     final List<String> meta = <String>[
       if (duration.isNotEmpty) duration,

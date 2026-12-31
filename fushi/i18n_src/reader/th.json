@@ -306,7 +306,7 @@
   "reader_timer_show": "แสดงตัวจับเวลาการอ่าน",
   "reader_toolbar_style_docked": "ติดขอบ",
   "reader_toolbar_style_floating": "ลอย",
-  "reader_toolbar_style_hint": "แถบเครื่องมือแบบลอยจะลอยอยู่เหนือหน้าและซ่อนเมื่อแตะ แถบแบบติดขอบจะยาวเต็มความกว้าง",
+  "reader_toolbar_style_hint": "แถบเครื่องมือแบบลอยจะลอยอยู่เหนือหน้าและซ่อนเมื่อแตะ แถบแบบติดขอบจะยาวเต็มความกว้างและไม่บังข้อความ",
   "reader_toolbar_style_title": "สไตล์แถบเครื่องมือ",
   "reader_toolbars_hide": "ซ่อนแถบบนและแถบล่าง",
   "reader_toolbars_hide_ball_off": "ลูกบอลลอยในแอปปิดอยู่ แถบจึงยังแสดงอยู่",

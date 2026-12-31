@@ -5,7 +5,7 @@ import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 void main() {
@@ -301,7 +301,8 @@ void main() {
   group('video_fushi_page wires chapter markers onto seek bar (TODO-432)', () {
     // 章节刻度层 builder 已搬进 video_fushi/chapter.part.dart（TODO-590 batch8），
     // 读「主壳 + 全部 part」合并语料才能切到 builder 定义体。
-    final String src = readVideoFushiSource();
+    final DartSource page = DartSource.files(videoFushiPageFiles());
+    final String src = page.units.map(page.code).join('\n');
 
     test('controls Stack 挂了 _buildChapterMarkersOverlay 层', () {
       expect(
@@ -317,11 +318,7 @@ void main() {
     });
 
     test('刻度层仅有章节时挂、几何对齐 seek bar、随控制条显隐', () {
-      final int start = src.indexOf('Widget _buildChapterMarkersOverlay(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('Widget _buildChapterSidePanel(', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = page.bodyCode('_buildChapterMarkersOverlay');
       // 仅有章节或 OP / ED 段（作品图谱 L2）时挂，两者都没有折叠成 SizedBox.shrink。
       expect(
         body.contains(
@@ -391,16 +388,12 @@ void main() {
 
     // BUG-1783：两个叠在 controls Stack 上的兄弟层都不许自己吃系统安全区。
     //
-    // 用 methodBody 而不是「下一个方法签名」做切片：两个 builder 在文件里的先后顺序
-    // 一变，手写的结束锚点就会把整段剩余语料吞进 body，负向断言随即失去意义（实测正是
-    // 这样先红的）。methodBody 自己做花括号配对并掩掉注释——后者同样必要：修复本身在
-    // 注释里解释了「原本是 SafeArea、为什么不能用」，裸 contains 会把说明当违规命中。
     test('刻度层与缩略图预览层都走 _videoControlsChromeInsets，不再套 SafeArea', () {
-      for (final (String name, String signature) in <(String, String)>[
-        ('章节刻度层', 'Widget _buildChapterMarkersOverlay('),
-        ('缩略图预览层', 'Widget _buildThumbnailPreviewOverlay('),
+      for (final (String name, String method) in <(String, String)>[
+        ('章节刻度层', '_buildChapterMarkersOverlay'),
+        ('缩略图预览层', '_buildThumbnailPreviewOverlay'),
       ]) {
-        final String body = maskComments(methodBody(src, signature));
+        final String body = page.bodyCode(method);
         expect(
           body.contains('SafeArea'),
           isFalse,

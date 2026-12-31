@@ -50,4 +50,28 @@ void main() {
       reason: 'the off pointer must clear the persisted cues as well',
     );
   });
+
+  test('the choice is saved before waiting for the native player', () {
+    // Leaving the page while the player is still switching must not lose it.
+    for (final String body in <String>[
+      region(
+        'Future<bool> _selectSubtitleSource(',
+        'Future<void> _selectSubtitleOff(',
+      ),
+      region(
+        'Future<void> _selectSubtitleOff(',
+        'Widget _subtitleJumpSidePanel(',
+      ),
+    ]) {
+      final int saved = body.indexOf(
+        'final Future<void> saved = _savePrimarySubtitle(',
+      );
+      final int native = body.indexOf(
+        'await controller.selectSubtitleTrack(SubtitleTrack.no())',
+      );
+      expect(saved, isNonNegative);
+      expect(native, greaterThan(saved));
+      expect(body.indexOf('await saved;'), greaterThan(native));
+    }
+  });
 }

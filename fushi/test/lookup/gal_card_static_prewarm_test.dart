@@ -16,6 +16,7 @@ void main() {
       head: '/* HEAD </script> "q" */',
       tail: '/* TAIL */',
       revision: 42,
+      contentRevision: 42,
       themeVarsJs: '',
     );
     final String script = buildPrewarmStaticScript(settings);

@@ -134,6 +134,7 @@
   "anki_error_permission_permanently_denied": "AnkiDroid 카드 접근 권한이 영구적으로 거부되어 시스템이 더 이상 권한 대화상자를 표시하지 않습니다. 앱 설정을 열어 AnkiDroid 권한을 허용한 다음 다시 시도하세요.",
   "anki_error_sync_signed_out": "먼저 Anki 동기화 서버에 로그인하세요(Anki 설정 › Anki 동기화).",
   "anki_error_sync_unavailable": "이 기기에는 fushi-anki-sync가 없어 Anki에 직접 동기화할 수 없습니다.",
+  "anki_error_tls": "Could not connect to Anki over HTTPS: TLS handshake failed. Check the server certificate and HTTPS configuration.",
   "anki_existing_card_mode": "When the card already exists",
   "anki_existing_card_mode_append": "Add context",
   "anki_existing_card_mode_append_hint": "Writes this sentence, picture and audio into the next empty numbered fields (Sentence2, Picture2, …). Nothing already on the card is changed",

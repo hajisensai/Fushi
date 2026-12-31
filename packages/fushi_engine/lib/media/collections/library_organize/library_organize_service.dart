@@ -1,5 +1,8 @@
 import 'package:drift/drift.dart';
+import 'package:fushi_cli/fushi_cli.dart' show AiWriteBack;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -9,6 +12,8 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart';
+import 'package:fushi_engine/media/library_agent/library_changeset.dart'
+    show LibraryChangeSkip;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 /// 一次整理的结论。
@@ -18,6 +23,10 @@ enum LibraryOrganizeStatus {
 
   /// 没指派提供商 / AI 模块关闭：没发请求，只做了规则那一步。
   noProvider,
+
+  /// 要问 AI 的交给了外部 AI（[LibraryOrganizeResult.handedOver]）：规则那一步做完了，这些
+  /// 条目还没有结论。
+  handedOver,
 
   /// 用户取消：已完成的批次保留。
   cancelled,
@@ -35,6 +44,7 @@ class LibraryOrganizeResult {
     this.error,
     this.touchedCollectionIds = const <int>{},
     this.proposals = 0,
+    this.handedOver = const <String>{},
   });
 
   final LibraryOrganizeStatus status;
@@ -50,6 +60,10 @@ class LibraryOrganizeResult {
   /// 2026-11-24 拍板：动用户合集要用户显式同意）。
   final int proposals;
   final int requests;
+
+  /// 交给外部 AI、还没有结论的条目（`<mediaType>:<entryKey>`，与 `library.map` 的引用
+  /// 相同）。
+  final Set<String> handedOver;
   final String? error;
   final Set<int> touchedCollectionIds;
 }
@@ -71,7 +85,9 @@ class LibraryOrganizeService {
     AiChatClient Function()? clientFactory,
     DateTime Function()? clock,
     Set<String> Function()? allowedRejectedKeys,
-  }) : _clientFactory = clientFactory ?? AiChatClient.new,
+  }) : _clientFactory =
+           clientFactory ??
+           (() => AiChatClient(feature: AiFeature.libraryOrganize)),
        _clock = clock ?? DateTime.now,
        _allowed = allowedRejectedKeys ?? (() => const <String>{});
 
@@ -98,6 +114,69 @@ class LibraryOrganizeService {
     onlyEntryKeys: onlyEntryKeys,
     allowedKeys: _allowed(),
   );
+
+  /// 交给外部 AI 时：问的是哪些条目、答案写回哪里。
+  static AiAskTarget askTarget(
+    CollectionShelfDomain domain,
+    OrganizeChunk chunk,
+  ) => AiAskTarget(
+    subject: <String, Object?>{
+      'domain': domain.name,
+      // 请求里的条目下标与 `C<n>` 只在这一问里有效，写回要用库里的引用。
+      'items': <String, Object?>{
+        for (final (int i, OrganizeEntry e) in chunk.entries.indexed)
+          '$i': organizeEntryRef(e.memberKey),
+      },
+      'collections': <String, Object?>{
+        for (final (int i, OrganizeCollectionFact c)
+            in chunk.collections.indexed)
+          chunk.collectionIdOf(i): 'C${c.id}',
+      },
+    },
+    note:
+        'Item numbers and C<n> in data are local to this question: write '
+        'back with the refs in subject.items / subject.collections. Items '
+        'that should stay as they are: ai.pending.done.',
+    keys: <String>{
+      for (final OrganizeEntry e in chunk.entries)
+        organizeEntryRef(e.memberKey),
+    },
+    answeredBy: _answered,
+    writeBack: <Map<String, Object?>>[
+      <String, Object?>{
+        'op': 'library.map',
+        // library.map 每个库页一个视图，名字与库页域相同。
+        'args': <String, Object?>{'view': domain.name},
+      },
+      const <String, Object?>{
+        'op': 'library.changes.apply',
+        'args': <String, Object?>{
+          'changes': '<list of {op, why, ...} with refs from subject>',
+        },
+      },
+    ],
+  );
+
+  /// 变更集里真正动了的条目，和本来就已经是那样的（`exists`，含整条没有效果的）。被钉住、
+  /// 用户否决过、认不出引用的那些还没有结论。
+  static Iterable<String> _answered(AiWriteBack write) sync* {
+    if (write.op != 'library.changes.apply') return;
+    for (final Map<String, Object?> change in write.rows('applied')) {
+      yield* write.refs(change['items']);
+    }
+    for (final Map<String, Object?> change in <Map<String, Object?>>[
+      ...write.rows('applied'),
+      ...write.rows('skipped'),
+    ]) {
+      final Object? skipped = change['itemsSkipped'];
+      if (skipped is! List) continue;
+      for (final Object? item in skipped) {
+        if (item is Map && item['reason'] == LibraryChangeSkip.exists) {
+          yield '${item['ref']}';
+        }
+      }
+    }
+  }
 
   AiProviderConfig? get provider => resolveLibraryOrganizeAiProvider(settings);
 
@@ -130,6 +209,7 @@ class LibraryOrganizeService {
     int inputTokens = 0;
     int outputTokens = 0;
     final Set<int> touched = <int>{};
+    final Set<String> handedOver = <String>{};
     LibraryOrganizeStatus status = LibraryOrganizeStatus.done;
     String? error;
 
@@ -156,7 +236,8 @@ class LibraryOrganizeService {
             LibraryOrganizeStatus.done => 'done',
             LibraryOrganizeStatus.cancelled => 'cancelled',
             LibraryOrganizeStatus.failed => 'failed',
-            LibraryOrganizeStatus.noProvider => 'skipped',
+            LibraryOrganizeStatus.noProvider ||
+            LibraryOrganizeStatus.handedOver => 'skipped',
           }),
           requestCount: Value<int>(requests),
           inputTokens: Value<int>(inputTokens),
@@ -198,18 +279,29 @@ class LibraryOrganizeService {
             if (chunk == null) continue;
             final AiLibraryOrganizeResponse response;
             try {
-              response = await requestAiLibraryOrganize(
-                client: client,
-                provider: useProvider,
-                request: organizeRequestOf(facts, chunk, nameLanguage),
+              response = await askTarget(domain, chunk).run(
+                () => requestAiLibraryOrganize(
+                  client: client,
+                  provider: useProvider,
+                  request: organizeRequestOf(facts, chunk, nameLanguage),
+                ),
               );
             } on AiChatFailure catch (failure) {
+              // 这一块交给外部 AI 判断（已随 `aiPending` 交出去）：没发请求，也不是失败，
+              // 接着出下一块的问题。
+              if (failure.handedToAgent) {
+                handedOver.addAll(<String>[
+                  for (final OrganizeEntry e in chunk.entries)
+                    organizeEntryRef(e.memberKey),
+                ]);
+                continue;
+              }
+              requests++;
               status = LibraryOrganizeStatus.failed;
               error = failure.message;
               break;
-            } finally {
-              requests++;
             }
+            requests++;
             inputTokens += response.usage?.inputTokens ?? 0;
             outputTokens += response.usage?.outputTokens ?? 0;
             final AiOrganizeReply? reply = response.reply;
@@ -237,6 +329,10 @@ class LibraryOrganizeService {
           }
           if (status == LibraryOrganizeStatus.done) {
             onProgress?.call(plan.length, plan.length);
+            if (handedOver.isNotEmpty) {
+              status = LibraryOrganizeStatus.handedOver;
+              error = kAiHandedToAgentCode;
+            }
           }
         } finally {
           client.close();
@@ -293,6 +389,7 @@ class LibraryOrganizeService {
       requests: requests,
       error: error,
       touchedCollectionIds: touched,
+      handedOver: handedOver,
     );
   }
 
@@ -318,6 +415,10 @@ class LibraryOrganizeService {
     return row?.startedAt;
   }
 }
+
+/// 成员行键（`mediaType NUL entryKey`）→ 操作目录里的条目引用（`<mediaType>:<entryKey>`）。
+String organizeEntryRef(String memberKey) =>
+    memberKey.replaceFirst('\u0000', ':');
 
 /// 规则成组的名字：视频取刮削作品标题，否则取第一条标题的系列主干。
 String _ruleGroupName(List<OrganizeEntry> members) {

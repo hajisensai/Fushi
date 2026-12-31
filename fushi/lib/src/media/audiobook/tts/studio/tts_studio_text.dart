@@ -15,6 +15,7 @@ import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/src/ai/ai_failure_text.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
@@ -45,6 +46,12 @@ String ttsRenderFailureText(String? code, [String? detail]) {
       return t.audiobook_tts_voice_incomplete;
     case 'empty_book':
       return t.audiobook_tts_empty_book;
+    case kTtsCastEditingCode:
+      return t.audiobook_studio_failure_cast_editing;
+    case kTtsCastBackfillingCode:
+      return t.audiobook_studio_failure_cast_backfilling;
+    case kTtsCastPackageBusyCode:
+      return t.audiobook_package_error_busy;
     case 'cache_busy':
       return t.audiobook_studio_failure_cache_busy;
     case 'verify_failed':
@@ -302,7 +309,10 @@ String? ttsCastAnnotateFailureText(TtsCastAnnotateFailure failure) =>
     switch (failure.code) {
       'cancelled' => null,
       'no_ai_provider' => t.audiobook_studio_cast_no_ai,
-      'package_busy' => t.audiobook_package_error_busy,
+      kTtsCastPackageBusyCode => t.audiobook_package_error_busy,
+      kTtsCastEditingCode => t.audiobook_studio_failure_cast_editing,
+      kTtsCastBackfillingCode => t.audiobook_studio_failure_cast_backfilling,
+      kTtsCastRenderQueuedCode => t.audiobook_studio_cast_failure_render_queued,
       // 带上原因（哪一遍、哪章、怎么坏的），原始回复在错误日志（BUG-5466）。
       'bad_output' => t.audiobook_studio_cast_failure_bad_output_reason(
         reason: failure.detail ?? t.audiobook_studio_failure_internal,

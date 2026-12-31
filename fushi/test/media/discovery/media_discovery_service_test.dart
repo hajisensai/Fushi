@@ -395,15 +395,15 @@ void main() {
     ]);
   });
 
-  // 反馈 80S7Esbdec：shinnku 后端是字符级模糊匹配，搜「ユリアリス」会把
+  // 反馈 80S7Esbdec：fuzzy 后端是字符级模糊匹配，搜「ユリアリス」会把
   // 零散命中 リ / ア / ス 的条目原样透传。聚合层统一按相关度重排（不删条目，
   // 折叠交给 UI），所有消费方（发现页 / AI 下载 / ctl）同一口径。
   test('搜索结果在每个分片内按相关度稳定重排，不删条目、不跨源混排', () async {
-    final _FakeSource shinnku = _FakeSource(
-      id: 'shinnku',
+    final _FakeSource fuzzy = _FakeSource(
+      id: 'fuzzy',
       priority: 1,
       capabilities: novelSearch,
-      onSearch: (DiscoveryRequest _) async => _pageOf('shinnku', <String>[
+      onSearch: (DiscoveryRequest _) async => _pageOf('fuzzy', <String>[
         '天文時計のアリア',
         'ユニオリズム',
         'ユリアリス.7z',
@@ -418,7 +418,7 @@ void main() {
           _pageOf('alist', <String>['ユリアリス']),
     );
     final MediaDiscoveryService service = MediaDiscoveryService(
-      sources: <MediaDiscoverySource>[shinnku, alist],
+      sources: <MediaDiscoverySource>[fuzzy, alist],
     );
 
     final DiscoveryAggregateResult result = await service.load(
@@ -458,6 +458,74 @@ void main() {
       'b',
       'a',
     ]);
+  });
+
+  test('loadKinds：几个域一起查，同源同条目只留一份并由 preferKind 定归属', () async {
+    Future<ProviderBatchResult<DiscoveryResultPage>> both(
+      DiscoveryRequest request,
+    ) async =>
+        ProviderBatchResult<DiscoveryResultPage>.success(<DiscoveryResultPage>[
+          DiscoveryResultPage(
+            entries: <DiscoveryEntry>[
+              for (final String title in <String>['Kiki 3', 'Kiki 3.m4b'])
+                DiscoveryResourceItem(
+                  sourceId: 'both',
+                  title: title,
+                  id: title,
+                  kind: request.kind,
+                  payloadKind: DiscoveryPayloadKind.httpFile,
+                ),
+            ],
+            page: 1,
+            hasMore: false,
+          ),
+        ]);
+    final MediaDiscoveryService service = MediaDiscoveryService(
+      sources: <MediaDiscoverySource>[
+        _FakeSource(
+          id: 'novel-only',
+          priority: 2,
+          capabilities: DiscoveryCapabilities(
+            kinds: <DiscoveryMediaKind>{DiscoveryMediaKind.novel},
+          ),
+          onSearch: (_) async => _pageOf('novel-only', <String>['Kiki 9']),
+        ),
+        _FakeSource(
+          id: 'both',
+          priority: 1,
+          capabilities: DiscoveryCapabilities(
+            kinds: <DiscoveryMediaKind>{
+              DiscoveryMediaKind.novel,
+              DiscoveryMediaKind.audiobook,
+            },
+          ),
+          onSearch: both,
+        ),
+      ],
+    );
+    final DiscoveryAggregateResult result = await service.loadKinds(
+      const <DiscoveryMediaKind>[
+        DiscoveryMediaKind.novel,
+        DiscoveryMediaKind.audiobook,
+      ],
+      (DiscoveryMediaKind kind) => DiscoveryRequest(kind: kind, query: 'Kiki'),
+      preferKind: (DiscoveryResourceItem item) => item.title.endsWith('.m4b')
+          ? DiscoveryMediaKind.audiobook
+          : DiscoveryMediaKind.novel,
+    );
+    expect(
+      <(String, DiscoveryMediaKind)>[
+        for (final DiscoveryResourceItem e
+            in result.entries.whereType<DiscoveryResourceItem>())
+          (e.id, e.kind),
+      ],
+      <(String, DiscoveryMediaKind)>[
+        ('Kiki 3', DiscoveryMediaKind.novel),
+        ('Kiki 3.m4b', DiscoveryMediaKind.audiobook),
+        ('Kiki 9', DiscoveryMediaKind.novel),
+      ],
+    );
+    expect(result.failures, isEmpty);
   });
 
   test('close 逐源下发', () {

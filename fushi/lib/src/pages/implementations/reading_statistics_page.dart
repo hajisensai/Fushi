@@ -14,6 +14,7 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
+import 'package:fushi/src/utils/components/fushi_stat_figure.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
@@ -55,7 +56,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -1541,15 +1541,7 @@ class StatMiniTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            value,
-            maxLines: 2,
-            softWrap: true,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.titleMediumEmphasized.tabular.copyWith(
-              color: valueColor,
-            ),
-          ),
+          FushiStatFigure(value, color: valueColor, large: false),
           SizedBox(height: tokens.spacing.gap / 2),
           Text(
             label,
@@ -1594,15 +1586,10 @@ class StatSummaryTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
+          FushiStatFigure(
             value,
-            maxLines: 2,
-            softWrap: true,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: valueColor ?? scheme.onSurface,
-              fontWeight: FontWeight.bold,
-            ),
+            color: valueColor ?? scheme.onSurface,
+            large: false,
           ),
           SizedBox(height: tokens.spacing.gap / 2),
           Text(

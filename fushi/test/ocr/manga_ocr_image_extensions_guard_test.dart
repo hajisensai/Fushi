@@ -3,11 +3,12 @@
 /// 历史：两表各自手写整表，OCR 侧比导入侧少 `.bmp` / `.gif`——导入能收的
 /// bmp 漫画整卷 OCR 时 bmp 页被静默跳过、产物 manga.json 缺页无任何提示。
 /// 现两表统一取漫画页图共享表 `kMangaPageImageExtensions`（media_extensions.dart，
-/// = 图片扩展名基集 + `.avif` + 导入时转 PNG 的 `.tif` / `.tiff`）。
+/// = 图片扩展名基集 + `.avif` + 导入时转 PNG 的 `.tif` / `.tiff` / `.jxl`）。
 library;
 
 import 'package:test/test.dart';
 
+import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
@@ -31,6 +32,21 @@ void main() {
         kMangaOcrImageExtensions,
         containsAll(<String>{'.bmp', '.gif', '.avif'}),
       );
+    });
+
+    test('能导入的页图要么直接能显示，要么导入时转码（反馈 KeGIyJaGBm）', () {
+      const Set<String> displayable = <String>{
+        ...kImageExtensionsBase,
+        '.avif',
+      };
+      for (final String ext in kMangaImageExtensions) {
+        expect(displayable, contains(mangaStoredPageExtension(ext)));
+      }
+      expect(mangaStoredPageExtension('.jxl'), '.png');
+    });
+
+    test('压缩包认页图用同一张表，不另抄一份', () {
+      expect(kBookArchivePageImageExtensions, equals(kMangaImageExtensions));
     });
 
     test('TIFF 导入时转成 PNG 落盘，书目录里不出现 TIFF（反馈 Wn0wo9OTVe）', () {

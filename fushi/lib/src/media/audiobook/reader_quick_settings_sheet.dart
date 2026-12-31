@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/settings/lookup_popup_preview_row.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -61,6 +62,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -641,6 +643,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     }
     _sideSheetTabController?.dispose();
     _navTabController?.dispose();
+    for (final ScrollController controller in _navScrollControllers.values) {
+      controller.dispose();
+    }
     _searchController.dispose();
     _charJumpController.dispose();
     super.dispose();
@@ -799,6 +804,13 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
 
   TabController? _navTabController;
 
+  /// 导航侧板各页自己的滚动位置：滚动条（[FushiScrollbar]）拖的就是它。每页一个——三页
+  /// 都活在同一个 TabBarView 里，切页转场中两页同时在场，共用一个会挂上两个滚动视图。
+  late final Map<_ReaderNavTab, ScrollController> _navScrollControllers =
+      <_ReaderNavTab, ScrollController>{
+        for (final _ReaderNavTab tab in _navTabs) tab: ScrollController(),
+      };
+
   /// 导航侧板「打开即滚到当前章」只做一次（之后由用户自己滚）。
   bool _scrolledToCurrentTocRow = false;
 
@@ -861,11 +873,19 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       left: tokens.spacing.page - tokens.spacing.gap / 2,
       right: tokens.spacing.page - tokens.spacing.gap / 2,
     );
-    Widget page(_ReaderNavTab tab, Widget child) => SingleChildScrollView(
-      key: PageStorageKey<String>('fushi_nav_tab_${tab.name}'),
-      padding: pagePadding,
-      child: FushiEntranceScope(
-        child: FushiStaggeredEntrance(index: 0, child: child),
+    // 滚动时出现、停下后淡出，手指也能拖（几百章的目录一拖到底，反馈 xwKQQxssPi）。拇指
+    // 画在页右边距里（[pagePadding] 比拇指 + 外边距宽），不压行尾的页码。
+    Widget page(_ReaderNavTab tab, Widget child) => FushiScrollbar(
+      key: ValueKey<String>('fushi_nav_scrollbar_${tab.name}'),
+      controller: _navScrollControllers[tab]!,
+      thumbVisibility: false,
+      child: SingleChildScrollView(
+        key: PageStorageKey<String>('fushi_nav_tab_${tab.name}'),
+        controller: _navScrollControllers[tab],
+        padding: pagePadding,
+        child: FushiEntranceScope(
+          child: FushiStaggeredEntrance(index: 0, child: child),
+        ),
       ),
     );
     return LayoutBuilder(
@@ -892,7 +912,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   tokens.spacing.page,
                   tokens.spacing.gap + tokens.spacing.gap / 2,
                 ),
-                child: AnimatedSize(
+                child: FushiAnimatedSize(
                   duration: fushiMotionDuration(context, FushiMotion.medium),
                   curve: FushiMotion.release,
                   alignment: Alignment.topCenter,
@@ -1334,21 +1354,42 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
           // 卸载，切换时整棵内容子树重建，不会复用上一页同位置 Element 的
           // Switch / Segmented 动画副作用。
           for (final ReaderSettingsTab tab in tabs)
-            SingleChildScrollView(
-              key: PageStorageKey<String>('fushi_side_sheet_tab_${tab.id}'),
-              padding: ReaderSideSheet.defaultPadding.copyWith(
-                top: tokens.spacing.gap + tokens.spacing.gap / 2,
-              ),
-              // 内容自成重绘边界：SingleChildScrollView 的子树不是边界，滚动每帧
-              // 都要把整页设置重录一遍；隔开后滚动只平移已录好的层。Android 上
-              // 面板压在 Hybrid Composition 的正文 WebView 之上，每帧 UI 线程省下
-              // 的这段直接决定滚动跟不跟手。
-              child: RepaintBoundary(
-                child: _buildSettingsTabContent(context, tab),
+            _withPinnedPreview(
+              tab,
+              SingleChildScrollView(
+                key: PageStorageKey<String>('fushi_side_sheet_tab_${tab.id}'),
+                padding: ReaderSideSheet.defaultPadding.copyWith(
+                  top: tokens.spacing.gap + tokens.spacing.gap / 2,
+                ),
+                // 内容自成重绘边界：SingleChildScrollView 的子树不是边界，滚动每帧
+                // 都要把整页设置重录一遍；隔开后滚动只平移已录好的层。Android 上
+                // 面板压在 Hybrid Composition 的正文 WebView 之上，每帧 UI 线程省下
+                // 的这段直接决定滚动跟不跟手。
+                child: RepaintBoundary(
+                  child: _buildSettingsTabContent(context, tab),
+                ),
               ),
             ),
         ],
       ),
+    );
+  }
+
+  /// 「查词」页把缩小版弹窗预览钉在页顶：改下面任何一项都看得到弹窗变成什么样，往下滚也不走。
+  Widget _withPinnedPreview(ReaderSettingsTab tab, Widget scroll) {
+    if (tab != ReaderSettingsTab.lookup) return scroll;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        RepaintBoundary(
+          child: buildLookupPopupPreview(
+            _settingsContext(),
+            module: ModuleId.books,
+          ),
+        ),
+        const FushiDividerControl(height: 1),
+        Expanded(child: scroll),
+      ],
     );
   }
 
@@ -1393,6 +1434,16 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 某标签页的 schema 小节（常用展开 / 高级折叠），按设计系统选渲染器。
   Widget _buildReaderTabSchema(ReaderSettingsTab tab) {
     final SettingsContext settingsContext = _settingsContext();
+    // 预览已经钉在页顶（[_withPinnedPreview]），不在滚动的小节里再画一份。
+    final Map<ReaderGroup, List<SettingsItem>> items =
+        <ReaderGroup, List<SettingsItem>>{
+          for (final MapEntry<ReaderGroup, List<SettingsItem>> group
+              in collectReaderItems(settingsContext).entries)
+            group.key: <SettingsItem>[
+              for (final SettingsItem item in group.value)
+                if (item.id != kLookupPopupPreviewItemId) item,
+            ],
+        };
     return _buildSettingsDestinationContent(
       settingsContext,
       SettingsDestination(
@@ -1400,7 +1451,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         title: tab.label,
         icon: FushiIcons.settings,
         sections: buildReaderSettingsSections(
-          collectReaderItems(settingsContext),
+          items,
           tab,
           listeningTab: _settingsTabs.contains(ReaderSettingsTab.listening),
         ),
@@ -2510,7 +2561,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         if (widget.presentation !=
             ReaderQuickSettingsPresentation.sideSheetNavigation)
           ReaderPanelSectionLabel(t.toc_section(n: toc.length)),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.enter,
           alignment: Alignment.topCenter,

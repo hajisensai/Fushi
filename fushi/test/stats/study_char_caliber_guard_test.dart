@@ -247,7 +247,7 @@ void main() {
         // 是展示判据不是学习计数。
         'lib/src/media/panorama/panorama_library.dart': 2,
         // 有声书片段排版：决定字号/换行的文本长度，不进统计。
-        'lib/src/pages/implementations/reader_fushi/audiobook.part.dart': 1,
+        'lib/src/media/audiobook/audiobook_clip_pipeline.dart': 1,
         // 判断是否「逐字 cue」（per-character cue），不是计数。
         'lib/src/media/video/video_subtitle_jump_panel.dart': 1,
         // 从上面那个面板抽出来的共享整句渲染器：字素数是**键盘光标在句内左右移动

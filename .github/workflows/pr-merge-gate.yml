@@ -11,10 +11,11 @@ name: PR merge gate
 # 红，合并前必然看得到。要放行，仓库有写权限的人给这条 PR 打上 `merge-approved`
 # 标签（打标签这个动作本身就是「许可」，且留在 PR 时间线上可追溯）。
 #
-# 合并前真正拦人的是 develop ruleset 唯一的必过项 `gate`（拍板 infra-pr-merge-gate-prt-policy）：
+# 2026-12-30 起 develop 合并没有必过检查，下面的 `gate` 和本 check 都只给合并的人看，不拦合并；
+# 外部 PR 没许可不许合靠根 CLAUDE.md 的规则（拍板 infra-pr-merge-gate-prt-policy）。`gate`：
 # 它的两个写入方——本机门 fushi/tool/local_gate.dart 与 main.yml 的 gate-status job（它 needs 的
 # ci-required 汇总了 merge-permission job）——写 `gate` 之前都按本文件的 ALLOWED_AUTHORS（从 PR 的 base 分支读）与 `merge-approved` 标签判作者，名单外
-# 又没许可就不写，PR 就合不进去。所以白名单的单一真相源仍是下面这一行。
+# 又没许可就不写。所以白名单的单一真相源仍是下面这一行。
 #
 # 本 workflow 自身只是 PR 页上的可见提示，用普通的 `pull_request` 触发：作者与标签都在事件里，
 # 不需要 base 仓库的 token。fork PR 能改自己那份定义，但改不了 `gate`（名单从 base 分支读）。

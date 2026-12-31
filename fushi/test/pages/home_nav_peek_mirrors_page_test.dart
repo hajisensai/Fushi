@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
@@ -16,6 +17,8 @@ import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AdaptiveNavPeekData, AdaptiveNavPeekEntry;
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 // 产品规则（2026-11-22）：侧栏每张速览卡展示的就是点进去那一页的内容。下面四组
 // 守的是 BUG（下载 / 游戏成人向 / 游戏运行中 / 音乐远端正在播放）：速览与页面
@@ -204,25 +207,20 @@ void main() {
         'lib/src/pages/implementations/browse_page.dart',
       );
       expect(browse, contains('nestDownloadTaskSources('));
-      final String peek = _code(
+      final DartSource peek = DartSource.file(
         'lib/src/pages/implementations/home_nav_peek.dart',
       );
-      expect(peek, contains('loadDownloadTaskSnapshot('));
-      // 取数只经按清单问遍各来源的快照（视频任务表也在里面读），速览入口自己不再
-      // 单读视频任务表。
-      expect(peek, contains('collectDownloadTaskSnapshot('));
-      final int start = peek.indexOf(
-        'Future<AdaptiveNavPeekData> _loadDownloads(',
-      );
-      final String loadDownloads = peek.substring(
-        start,
-        peek.indexOf(
-          'Future<List<DownloadTaskEntry>> loadDownloadTaskSnapshot(',
-          start,
+      // 速览必须通过共享快照读取，不得自行查询视频任务表。
+      final FunctionBody downloads = peek.body('_loadDownloads');
+      expect(callsNamed(downloads, 'loadDownloadTaskSnapshot'), isNotEmpty);
+      expect(identifiersIn(downloads), isNot(contains('getVideoDownloadJobs')));
+      expect(
+        callsNamed(
+          peek.body('loadDownloadTaskSnapshot'),
+          'collectDownloadTaskSnapshot',
         ),
+        isNotEmpty,
       );
-      expect(loadDownloads, contains('loadDownloadTaskSnapshot('));
-      expect(loadDownloads, isNot(contains('getVideoDownloadJobs')));
     });
   });
 

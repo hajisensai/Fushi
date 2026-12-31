@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -204,15 +205,22 @@ class _LeaderboardWorkPageState extends ConsumerState<LeaderboardWorkPage> {
                     ),
                     onTap: () => _openUser(r.account.id),
                   ),
-                if (_readers.isEmpty && !_loading)
+                if (_readers.isEmpty && !_loading && _error == null)
                   FushiPlaceholderMessage(
                     icon: FushiIcons.group,
                     message: t.leaderboard_work_no_readers,
                   ),
-                LeaderboardLoadMore(
-                  hasMore: _next != null,
-                  loading: _loading,
-                  onLoadMore: () => unawaited(_load(reset: false)),
+                FushiLoadMoreFooter(
+                  status: FushiLoadMoreStatus.of(
+                    hasMore: _next != null,
+                    loading: _loading,
+                    failed: _error != null,
+                  ),
+                  failedText: _error == null
+                      ? null
+                      : leaderboardErrorText(_error!),
+                  // 下拉刷新失败时游标已清空，没有「下一页」可续：重试从头拉。
+                  onLoadMore: () => unawaited(_load(reset: _next == null)),
                 ),
               ],
             ],

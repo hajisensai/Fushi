@@ -49,7 +49,7 @@ typedef MusicFushiHostTrackOpener =
     Future<({String url, int? startMs, int? endMs})> Function(String path);
 
 /// 进程级装配点：`AppModel` 建音乐会话时装上；未装配时互联 host 曲目放不了（抛
-/// [StateError]，走既有的播放失败路径）。
+/// [MusicPluginStreamUnavailable]，走既有的播放失败路径）。
 MusicFushiHostTrackOpener? musicFushiHostTrackOpener;
 
 bool musicItemResolvesStream(MusicPlayItem? item) {

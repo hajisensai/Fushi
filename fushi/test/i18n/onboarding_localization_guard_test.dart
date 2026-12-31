@@ -311,8 +311,6 @@ CompilationUnit _parseSourceOrCallArg(String source) {
             fullBuf.write(e.value);
           case InterpolationExpression():
             fullBuf.write(e.toSource());
-          default:
-            break;
         }
       }
       return (staticText: staticBuf.toString(), fullText: fullBuf.toString());

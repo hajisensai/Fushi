@@ -434,7 +434,7 @@ class _MonetStageState extends State<_MonetStage>
                   ),
                   // 副字幕字体按全局字幕偏好（跟随歌词 = 主题字体）。
                   trackStyle: v.subtitle.applyFont(
-                    TextStyle(
+                    v.hostFont.style.copyWith(
                       fontWeight: v.theme?.fontWeight ?? FontWeight.w500,
                     ),
                     v.theme,

@@ -93,6 +93,7 @@ class GateDistRun {
     required this.noFairRun,
     required this.leftToCi,
     this.unplaceable = const <String>{},
+    this.unservedCopies = const <String>{},
     this.unretried = const <String>{},
     this.redRuns = const <String, List<GateSuiteRun>>{},
     this.priorReds = const <String, List<GateSuiteRun>>{},
@@ -146,6 +147,12 @@ class GateDistRun {
   /// exists but may not / could not run them): not run, so not comparable.
   final Set<String> unplaceable;
 
+  /// Those of [unplaceable] green on one platform whose copy for another that
+  /// is not Linux no machine was free for. GitHub's own shards run on Linux
+  /// only and never have that copy, so it does not keep a unit that stands
+  /// for one of them from counting (BUG-6900).
+  final Set<String> unservedCopies;
+
   /// Suites with a first run that came to nothing and no fair retry of it:
   /// what fair run they have can be of the other platform they run on (or of a
   /// second copy of that run; not told apart here).
@@ -186,6 +193,10 @@ class GateDistRun {
       // Had a node the first time: none now is no pass.
       ...later.leftToCi.intersection(again).difference(leftToCi),
     },
+    unservedCopies: <String>{
+      ...unservedCopies.difference(again),
+      ...later.unservedCopies,
+    },
     unretried: <String>{...unretried.difference(again), ...later.unretried},
     redRuns: <String, List<GateSuiteRun>>{
       for (final MapEntry<String, List<GateSuiteRun>> e in redRuns.entries)
@@ -218,6 +229,10 @@ final RegExp _leftToCiLine = RegExp(
 final RegExp _unplacedLine = RegExp(
   r'NO WORKER (?:CAN RUN|AVAILABLE): (\S+) needs (.*)$',
   multiLine: true,
+);
+
+final RegExp _busyCopyLine = RegExp(
+  r'NO WORKER AVAILABLE: (\S+) needs (?:macos|windows)[+:]',
 );
 
 /// Reads the output directory [dir] of a dist_test test run; [filtered] as
@@ -360,6 +375,15 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     for (final RegExpMatch m in _unplacedLine.allMatches(text))
       if (!leftToCi.contains(m.group(1))) m.group(1)!,
   };
+  final Set<String> owing = <String>{
+    for (final MapEntry<String, int> e in owed.entries)
+      if (e.value > 0) e.key,
+  };
+  // One that no machine can run at all is no passing shortage.
+  final Set<String> never = <String>{
+    for (final RegExpMatch m in _unplacedLine.allMatches(text))
+      if (m.group(0)!.startsWith('NO WORKER CAN RUN')) m.group(1)!,
+  };
   return GateDistRun(
     suites: suites,
     reruns: reruns,
@@ -367,10 +391,15 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     leftToCi: leftToCi,
     // With a fair run on another platform too: that one is no run of this.
     unplaceable: unplaceable,
-    unretried: <String>{
-      for (final MapEntry<String, int> e in owed.entries)
-        if (e.value > 0) e.key,
+    unservedCopies: <String>{
+      for (final RegExpMatch m in _busyCopyLine.allMatches(text))
+        if (suites[m.group(1)]?.ok == true &&
+            !redRuns.containsKey(m.group(1)) &&
+            !never.contains(m.group(1)) &&
+            !owing.contains(m.group(1)))
+          m.group(1)!,
     },
+    unretried: owing,
     redRuns: redRuns,
     priorReds: priorReds,
   );

@@ -130,6 +130,7 @@ import 'package:fushi_engine/sync/sync_reserved_namespaces.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/video_manifest.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show
@@ -1125,8 +1126,8 @@ class SyncOrchestrator {
   /// 取消会被记成一条阶段错误、流水线接着往下跑。
   void _checkpoint() => cancellation.throwIfCancelled();
 
-  /// 收藏词 / 收藏句是否参与聚合同步。互联通道由「共享收藏夹」开关驱动，与
-  /// [syncStats] 互相独立；云通道两者同源（见 [ChannelSyncFlags.syncFavorites]）。
+  /// 收藏词 / 收藏句是否参与聚合同步（BUG-2421 起云通道与互联通道均与 [syncStats]
+  /// 互相独立，见 [ChannelSyncFlags.syncFavorites]）。
   /// 默认 true：省略该参数的既有调用点行为不变。
   bool get syncFavorites => enabled.contains(SyncToggle.favorites);
 
@@ -2513,7 +2514,6 @@ class SyncOrchestrator {
     final int total = work.length;
     for (int i = 0; i < total; i++) {
       final EpubBookRow book = work[i].book;
-      final SrtBookRow srt = work[i].srt;
       // 安全检查点：上一项已完整落地，这一项还没开始。
       _checkpoint();
       _emit(
@@ -2522,64 +2522,78 @@ class SyncOrchestrator {
         itemTotal: total,
         title: book.title,
       );
-      File? tmp;
       try {
-        final String folderId = await _fileStore.ensureBookFolder(
+        final bool pushed = await withBookFolder(
+          _fileStore,
+          SyncRepository(_db),
           bookTitle: book.title,
           rootFolderId: root,
-        );
-        // 先认新名，再回落 Hibiki 时代的旧名：漏认旧名会把「云上已有有声书」
-        // 判成没有，于是重新上传一份新名资产，同一本书在云上留下两份包。
-        final Set<String>? seen = bookFolderNames?.namesOf(folderId);
-        String assetName = kSyncAudiobookAssetName;
-        if (seen != null &&
-            (seen.contains(kSyncAudiobookAssetName) ||
-                seen.contains(kLegacySyncAudiobookAssetName))) {
-          if (!seen.contains(assetName)) {
-            assetName = kLegacySyncAudiobookAssetName;
-          }
-          if (!await isTruncatedRemotePackage(
-            _backend,
-            assetId: '$folderId/$assetName',
-            remoteBytes: bookFolderNames?.sizeOf(folderId, assetName),
-            storedBytes: await _audiobookAudioBytes(work[i].audiobook),
-          )) {
-            continue;
-          }
-        } else {
-          final AssetEntry? existing =
-              await _backend.findAsset(folderId, kSyncAudiobookAssetName) ??
-              await _backend.findAsset(folderId, kLegacySyncAudiobookAssetName);
-          if (existing != null) continue;
-        }
-
-        tmp = _tmpFile('.fushiaudio');
-        await _packages.exportAudioDatabasePackage(
-          bookKey: book.bookKey,
-          srtBookUid: srt.uid,
-          outputFile: tmp,
-        );
-        await _backend.putAsset(
-          folderId,
-          assetName,
-          tmp,
-          onProgress: (double f, [int? b]) => _emit(
-            SyncPhase.audiobooks,
-            itemIndex: i,
-            itemTotal: total,
-            title: book.title,
-            fileFraction: f,
-            fileBytes: b,
+          op: (String folderId) => _pushAudiobookPackage(
+            work[i],
+            folderId: folderId,
+            bookFolderNames: bookFolderNames,
+            onProgress: (double f, [int? b]) => _emit(
+              SyncPhase.audiobooks,
+              itemIndex: i,
+              itemTotal: total,
+              title: book.title,
+              fileFraction: f,
+              fileBytes: b,
+            ),
           ),
         );
-        bookFolderNames?.noteUploaded(folderId, assetName);
-        report.audiobooksExported++;
+        if (pushed) report.audiobooksExported++;
       } catch (e) {
         _noteDimensionError(report, 'audiobook "${book.title}"', e);
-      } finally {
-        _safeDelete(tmp);
       }
     }
+  }
+
+  /// 把一本有声书包传进书文件夹 [folderId]；远端已有完整的包时不传、返回 false。
+  Future<bool> _pushAudiobookPackage(
+    ({EpubBookRow book, SrtBookRow srt, AudiobookRow audiobook}) item, {
+    required String folderId,
+    required BookFolderListingObservations? bookFolderNames,
+    required SyncTransferProgress onProgress,
+  }) async {
+    // 先认新名，再回落 Hibiki 时代的旧名：漏认旧名会把「云上已有有声书」
+    // 判成没有，于是重新上传一份新名资产，同一本书在云上留下两份包。
+    final Set<String>? seen = bookFolderNames?.namesOf(folderId);
+    String assetName = kSyncAudiobookAssetName;
+    if (seen != null &&
+        (seen.contains(kSyncAudiobookAssetName) ||
+            seen.contains(kLegacySyncAudiobookAssetName))) {
+      if (!seen.contains(assetName)) {
+        assetName = kLegacySyncAudiobookAssetName;
+      }
+      if (!await isTruncatedRemotePackage(
+        _backend,
+        assetId: '$folderId/$assetName',
+        remoteBytes: bookFolderNames?.sizeOf(folderId, assetName),
+        storedBytes: await _audiobookAudioBytes(item.audiobook),
+      )) {
+        return false;
+      }
+    } else {
+      final AssetEntry? existing =
+          await _backend.findAsset(folderId, kSyncAudiobookAssetName) ??
+          await _backend.findAsset(folderId, kLegacySyncAudiobookAssetName);
+      if (existing != null) return false;
+    }
+
+    final File tmp = _tmpFile('.fushiaudio');
+    try {
+      await _packages.exportAudioDatabasePackage(
+        bookKey: item.book.bookKey,
+        srtBookUid: item.srt.uid,
+        outputFile: tmp,
+      );
+      await _backend.putAsset(folderId, assetName, tmp, onProgress: onProgress);
+    } finally {
+      _safeDelete(tmp);
+    }
+    bookFolderNames?.noteUploaded(folderId, assetName);
+    return true;
   }
 
   /// [audiobook] 会原样（不压缩）存进有声书包的音频总字节数。
@@ -2712,7 +2726,7 @@ Future<bool> importRemoteBookFolder({
     // 漫画包可能是新名 `.manga.zip`，也可能是旧版本传的同名 `<title>.epub`，故按
     // **内容**嗅探分流：zip 根含 manga.json = 漫画书目录整树包，走 MangaImporter
     // 的既有两遍式校验落库；否则按 EPUB。与互联通道（host importBookFromFile /
-    // 书架 _importRemoteBookFile）逐字同语义。标题用远端资产名去扩展名
+    // 书架 RemoteBookDownloader）逐字同语义。标题用远端资产名去扩展名
     // （= sanitizeTtuFilename(title)，bookKey 由它派生），不用本地临时文件名
     // （带时间戳，会让每次下载漂成一本新书）。
     final String importedBookKey = (await isMangaPackage(tmp))

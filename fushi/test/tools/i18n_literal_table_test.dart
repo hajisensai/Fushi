@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import '../../tool/gen_i18n.dart' show compactLocaleLiterals;
 import '../../tool/i18n_source.dart' show I18nSource;
+import '../flutter_test_config.dart' as app_defaults;
 import '../helpers/ast_receiver.dart' show receiverOf;
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 
@@ -28,7 +29,9 @@ class _StringsZhCn extends _StringsEn {
 }
 """;
 
-void main() {
+Future<void> main() => app_defaults.testExecutable(_tests);
+
+void _tests() {
   test('share by key, preserving exact escaping, fallback and interpolation', () {
     for (final String nl in <String>['\n', '\r\n']) {
       final String out = compactLocaleLiterals(_source.replaceAll('\n', nl));

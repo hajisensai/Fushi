@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -1145,8 +1147,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// （BUG-3683），本进程（Android `:popup` / 悬浮词典引擎）与主 app 读写同一行。本窗口的
   /// 结果恒来自本机（没有 resourceSource），不需要 in-app 那条「远端结果不显示」的排除。
   ///
-  /// 放在搜索条 / 关闭行上（在横滑区之外，点它不会连带滑动判定），而不是层顶栏：基础层
-  /// 的层顶栏整条不画（BUG-3731）。制卡模块关着时返回 null。
+  /// 放在搜索条 / 关闭行上（在横滑区之外，点它不会连带滑动判定），而不是词头行：基础层
+  /// 不给弹窗宿主控件（BUG-3731），关闭与切换都在这一行。制卡模块关着时返回 null。
   Widget? _buildMiningTargetButton() {
     if (!appModel.moduleVisibility.isEnabled(ModuleId.cardCreation)) {
       return null;
@@ -1239,9 +1241,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
-      onLookupMined: (Map<String, String> fields, MinePopupResult result) {
-        final LookupMinedCard? card = result.lookupMinedCard(fields);
-        if (card != null) _popup.noteLookupMined(entry, card);
+      onLookupMined: () {
+        final DictionaryPopupLookup lookup = _popup.lookupOf(entry);
+        return (Map<String, String> fields, MinePopupResult result) {
+          final LookupMinedCard? card = result.lookupMinedCard(fields);
+          if (card != null) _popup.noteLookupMined(lookup, card);
+        };
       },
       // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
       // BUG-5968），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
@@ -1281,7 +1286,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       onDismiss: isBase ? _close : () => _popAt(index),
       onClose: isBase ? null : () => _popAt(index),
       onBack: null,
-      // 弹窗内原地跳转历史（词头 / 链接 / 汉字点击）：跳过才画 ← →。
+      // 弹窗内原地跳转历史（词头 / 链接 / 汉字点击）：跳过才给返回 / 前进。
       historyNav: entry.hasNavigationHistory
           ? DictionaryPopupHistoryNav(
               canGoBack: entry.canGoBack,
@@ -1296,7 +1301,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 外壳按内容收缩只收裁剪框：WebView 仍按上界高度布局（见 [_buildPositionedCard]）。
       webViewOverflowHeight: webViewOverflowHeight,
       // 按内容测得外壳高度：JS 上报的视口对应的外壳是上界高度 [fullCardHeight]（WebView
-      // 按它布局），差值增减即「顶栏 + 源文本条 + 内容」的总高，不必在 Dart 猜顶栏高度。
+      // 按它布局），差值增减即「源文本条 + 内容」的总高，不必在 Dart 猜各条的高度。
       // 上限 = 上界（设置值并以可用空间封顶）。与 app 内弹窗同一 [resolveAutoFitPopupHeight]。
       onContentMetrics: (double contentHeight, double viewportHeight) {
         if (!mounted || !_popup.entries.contains(entry)) return;
@@ -1356,10 +1361,23 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                   withFallbackMiningSentence(fields, entry.contextSentence),
                   (Map<String, String> edited) => onUpdateEntry(note, edited),
                 ),
+      // 「制卡后行为」听查词那一行（[lookupHostModule]）。伴屏里嵌着的是常驻面板，没有
+      // 弹窗可关，收下后不动它。
+      mineSettlement: MineSettlement(
+        captureOrigin: () => _popup.captureLookupOnScreen(entry),
+        onAccepted: widget.embedded
+            ? null
+            : () {
+                if (!mounted) return;
+                applyAfterMiningPopupAction(
+                  afterMiningPopupAction,
+                  dropPauseMark: dropLookupPauseMark,
+                  closeAll: () => unawaited(_close()),
+                );
+              },
+      ),
       // 反馈 uEnwXmBIR0：应用外查词窗给「编辑例句后制卡」（编辑框就在本窗口弹）。
       preMineSentenceEdit: true,
-      // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
-      isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
       onDuplicateCheck: checkDuplicate,
       onOverwriteTargetNoteId: findOverwriteTargetNote,
       onCopySentence: copySentenceHandlerForLayer(index, _popup),

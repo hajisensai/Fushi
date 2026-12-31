@@ -355,7 +355,7 @@ Alt+滚轮下/上 = 下/上一个词条，鼠标按钮不配默认。
 | `popup_play_audio` | 手柄 Y | 点当前词条的发音按钮（键盘 / 滚轮 / 鼠标键可绑，默认不绑） |
 | `popup_toggle_toc` | T / 手柄 Select（Xbox View / PS Create / Switch −） | 开关总目录（全部词条 × 词典）。弹窗关着时 T 归阅读器 `readerOpenMenu` |
 | `popup_open_find` | Ctrl+F（macOS ⌘F） | 打开内容内搜索，并把键盘焦点交进弹窗 WebView（Windows / Android / macOS 的原生侧与 Linux 的 Flutter 焦点请求都答 `moveFocusIntoWebView`，入口 `webview_keyboard_focus.dart`；iOS 受 WebKit 限制没有，要点一下搜索框，BUG-6225）。弹窗关着时 Ctrl+F 归页面 |
-| `popup_prev_dictionary` / `popup_next_dictionary` | 默认不绑 | 滚到上 / 下一个词典标题，跨词条接续（popup.js `fushiPopupJump`，与弹窗底部跳转按钮排同一个执行体） |
+| `popup_prev_dictionary` / `popup_next_dictionary` | 默认不绑 | 滚到上 / 下一个词典标题，跨词条接续（popup.js `fushiPopupJump`，与弹窗侧边跳转按钮排同一个执行体） |
 | `popup_scroll_top` / `popup_scroll_bottom` | 默认不绑 | 到结果最顶 / 最底；到底会等后续结果加载完 |
 
 **目录 / 搜索键的落点（2026-12-16）**：

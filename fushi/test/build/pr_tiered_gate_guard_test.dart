@@ -434,10 +434,10 @@ void main() {
     );
   });
 
-  test('PR 包测试两组互补，在全局选测后才按同一提交分配', () {
+  test('PR 包测试三组互补，在全局选测后才按同一提交分配', () {
     expect(
       workflowJob('main.yml', 'package-tests')['strategy']['matrix']['group'],
-      <String>['largest', 'rest'],
+      <String>['largest', 'second', 'rest'],
     );
     final String script = job('package-tests');
     expect(script, contains(r'PACKAGE_GROUP: ${{ matrix.group }}'));
@@ -447,7 +447,7 @@ void main() {
       'package-tests',
     ).split("python3 -c '\n").last.split("\n' ").first;
     final List<String> python = resolvePython3();
-    ProcessResult largest(List<String> files) {
+    ProcessResult ranked(List<String> files) {
       final String input = jsonEncode(files.join('\x00'));
       return Process.runSync(python.first, <String>[
         ...python.skip(1),
@@ -465,13 +465,18 @@ void main() {
       'packages/vendor/test/x_test.dart',
       'packages/vendor/test/y_test.dart',
     ];
-    expect(largest(paths).stdout.toString().trim(), 'a');
+    expect(ranked(paths).stdout.toString().trim(), 'a b');
     paths.add('packages/b/test/z_test.dart');
-    expect(largest(paths).stdout.toString().trim(), 'b');
-    expect(largest(<String>[]).exitCode, isNot(0));
+    expect(ranked(paths).stdout.toString().trim(), 'b a');
+    expect(ranked(<String>[]).exitCode, isNot(0));
+    expect(script, contains(r'read -r largest second <<< "$ranked"'));
     expect(
       script,
       contains(r'if [[ "$name" == "$largest" ]]; then group=largest; fi'),
+    );
+    expect(
+      script,
+      contains(r'if [[ "$name" == "$second" ]]; then group=second; fi'),
     );
     final int assigned = script.indexOf(
       r'if [[ "$group" != "$PACKAGE_GROUP" ]]',
@@ -1053,7 +1058,12 @@ void main() {
         job('unit-tests'),
         contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]'));
+      expect(
+        mainWorkflow,
+        contains(
+          'shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]',
+        ),
+      );
     });
 
     test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {

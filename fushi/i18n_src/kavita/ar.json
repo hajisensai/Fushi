@@ -41,6 +41,7 @@
   "kavita_name_hint": "اختياري، الافتراضي هو اسم المضيف",
   "kavita_name_label": "الاسم",
   "kavita_progress_conflict_body": "هذا الجهاز عند القسم ${local}، وخادم Kavita عند القسم ${server}. أيهما تريد الإبقاء عليه؟",
+  "kavita_progress_conflict_paused": "لن تتم مزامنة التقدم مع Kavita هذه المرة. سيُطلب منك الاختيار مجددًا عند الفتح التالي",
   "kavita_progress_conflict_title": "تقدم القراءة مختلف",
   "kavita_progress_conflict_use_local": "الإبقاء على هذا الجهاز",
   "kavita_progress_conflict_use_server": "استخدام Kavita",

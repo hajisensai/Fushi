@@ -50,6 +50,17 @@ abstract final class FushiActionOrigin {
     }
     await result;
   }
+
+  /// [dispatch] 的同步版：回调没有返回值，抛的异常也照常同步抛出。
+  static void run(BuildContext origin, VoidCallback action) {
+    final BuildContext? previous = _current;
+    _current = origin;
+    try {
+      action();
+    } finally {
+      _current = previous;
+    }
+  }
 }
 
 /// 页头动作按钮「展开文字标签」的作用域开关。
@@ -661,7 +672,6 @@ class _FushiIconButtonState extends State<FushiIconButton> {
             enableFeedback: enabled,
             customBorder: shape.copyWith(side: BorderSide.none),
             hoverColor: stateLayer.withValues(alpha: 0.08),
-            highlightColor: stateLayer.withValues(alpha: 0.10),
             focusColor: stateLayer.withValues(alpha: 0.10),
             onTap: _tapHandler,
             onTapDown: widget.onTapDown,

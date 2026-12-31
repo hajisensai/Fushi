@@ -1,3 +1,5 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
@@ -5,6 +7,7 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -56,13 +59,27 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
         final OrganizeTrigger trigger = call.optString('trigger') == 'auto'
             ? OrganizeTrigger.auto
             : OrganizeTrigger.manual;
-        final List<String> entryKeys = call.stringList('entryKeys');
+        // 点名的条目里上锁（未解锁）的当作不在库里：整理器对认不出的键本来就略过。
+        final MediaVisibility visibility = await MediaVisibility.load(
+          database(),
+        );
+        final List<String> entryKeys = <String>[
+          for (final String key in call.stringList('entryKeys'))
+            // 成员行键是 `mediaType NUL entryKey`（[LibraryOrganizeFacts]）。
+            if (!visibility.hidesWork(
+              key: key.substring(key.lastIndexOf('\u0000') + 1),
+            ))
+              key,
+        ];
         if (!rulesOnly && resolveLibraryOrganizeAiProvider(p) == null) {
           throw const CtlFailure.rejected(
             '没有给「AI 整理库」指派提供商（或 AI 模块已关闭）：先在 设置 › 模型 › LLM 里指派',
           );
         }
-        if (!rulesOnly && !p.libraryOrganizeConsented) {
+        // 交给外部 AI 自己做时什么都不发给提供商，不需要「会发送什么」的同意。
+        if (!rulesOnly &&
+            !aiFeatureHandedToAgent(AiFeature.libraryOrganize) &&
+            !p.libraryOrganizeConsented) {
           if (call.optBool('yes') != true) {
             throw const CtlFailure.rejected(
               '会把标题、作者或品牌、年份和视频文件夹名发给 AI 提供商（可能计费）；'
@@ -96,6 +113,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
             'proposals': r.proposals,
             'requests': r.requests,
             if (r.error != null) 'error': r.error,
+            if (r.handedOver.isNotEmpty) 'handedOver': r.handedOver.toList(),
           },
           failed: r.status == LibraryOrganizeStatus.failed && r.changes == 0,
           partial: r.status == LibraryOrganizeStatus.failed,

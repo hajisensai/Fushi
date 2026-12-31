@@ -277,7 +277,7 @@ void main() {
   test('TODO-1380 source guard: context menu anchors come from the tracked '
       'pointer-down position, never from geometry-dependent getters', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
     final String panel = DartSource(source).typeCode('_FushiLogPanelState');
     for (final String banned in <String>[

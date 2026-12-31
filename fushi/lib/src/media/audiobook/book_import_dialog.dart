@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
@@ -1771,7 +1772,7 @@ class ImportMatchOptionsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiMotionScheme motion = context.fushiMotion;
     final Widget? toggle = autoToggle;
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: motion.spatialDefault.duration,
       curve: motion.spatialDefault.curve,
       alignment: Alignment.topCenter,

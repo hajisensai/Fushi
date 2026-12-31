@@ -15,7 +15,6 @@ import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
@@ -23,6 +22,7 @@ import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
 import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
+import 'package:fushi/src/media/online/online_sources_search_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/restricted/online_novel_acquisition_feature.dart';
 import 'package:fushi/src/restricted/online_novel_feature.dart';
@@ -40,9 +40,6 @@ void installOnlineNovelFeature() {
 
 class _LnReaderFeature implements OnlineNovelFeature {
   const _LnReaderFeature();
-
-  @override
-  String get legacyBuiltinStoreUrl => kLnReaderLegacyOfficialStoreUrl;
 
   @override
   OnlineNovelHost createHost({
@@ -125,6 +122,15 @@ class _LnReaderFeature implements OnlineNovelFeature {
                   LnReaderSourceBrowsePage(manager: manager, plugin: plugin),
             ),
           ),
+      onSearchAll: () => Navigator.of(context).push(
+        adaptivePageRoute<void>(
+          context: context,
+          builder: (BuildContext context) => OnlineSourcesSearchPage(
+            keyPrefix: 'novel_global_search',
+            catalogs: () => lnReaderSearchCatalogs(manager),
+          ),
+        ),
+      ),
       onBrowseExtensions: onBrowseExtensions,
     );
   }

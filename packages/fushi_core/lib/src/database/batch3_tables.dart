@@ -165,13 +165,15 @@ class SourceEntries extends Table {
   /// 相对来源根，`/` 分隔；整根是一卷时为 `.`。
   TextColumn get relPath => text()();
 
-  /// `primary` / `sidecar` / `rejected`。
+  /// `primary` / `sidecar` / `rejected` / `duplicate`（就是库里的某一条、但本来源没有认领权）/
+  /// `dismissed`（用户从库里移除了，扫描跳过；各列在这种行上的用法见
+  /// `database_source_dismissals.part.dart`）。
   TextColumn get entryRole => text()();
 
   /// `book` / `manga` / `audiobook` / `video` / `music` / `game`。
   TextColumn get mediaType => text()();
 
-  /// `primary` / `sidecar` 必填：条目的库身份（文本形态）。
+  /// `primary` / `sidecar` / `duplicate` 必填：条目的库身份（文本形态）。
   TextColumn get mediaUid => text().nullable()();
 
   /// 只在 `primary` 上：归组单元全部成员 `(rel, size, mtime)` 的签名。
@@ -183,13 +185,13 @@ class SourceEntries extends Table {
   /// 文件修改时刻（毫秒）。
   IntColumn get mtimeMs => integer().nullable()();
 
-  /// `rejected` 的判定指纹；传输声明 mtime 不可靠时 `primary` 也写。
+  /// `rejected` 的判定指纹；`dismissed` 移除当时的内容指纹；传输声明 mtime 不可靠时 `primary` 也写。
   TextColumn get contentFp => text().nullable()();
 
   /// `present` / `missing`。
   TextColumn get state => text().withDefault(const Constant('present'))();
 
-  /// 首次发现缺失的时刻（毫秒）。
+  /// 首次发现缺失的时刻（毫秒）；`dismissed` 行上是用户移除它的时刻。
   IntColumn get firstMissingAt => integer().nullable()();
 
   /// 最后一次见到它的扫描轮次（对应 `media_sources.last_scan_id`）。

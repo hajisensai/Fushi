@@ -11,7 +11,7 @@ CtlCommandGroup _group(String name) =>
 
 CtlCommandContext _context(CtlCommandSpec spec, List<String> args) {
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return CtlCommandContext(parser.parse(args));
 }
 

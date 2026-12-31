@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show WebMineQueueRow;
@@ -13,6 +15,8 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/mining/video_mine_queue.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -112,6 +116,47 @@ List<CtlRoute> buildVideoPlayerCtlRoutes(OpContext context) {
     ),
   ];
 }
+
+/// 图形字幕的大模型重读交给外部 AI 时的那一条：等任务出识别稿，逐条读、改、写回，再让正在
+/// 放的视频重新加载这份字幕。
+AiPendingItem graphicSubtitleOcrAiPendingItem({
+  required String jobId,
+  required String source,
+}) => AiPendingItem(
+  feature: AiFeature.mangaOcr.storageKey,
+  question:
+      'Wait for this job to finish, then re-read the recognized subtitle '
+      'lines and fix misread characters.',
+  input: <String, Object?>{
+    'subject': <String, Object?>{'jobId': jobId, 'source': source},
+  },
+  writeBack: <Map<String, Object?>>[
+    <String, Object?>{
+      'op': 'video.job.get',
+      'args': <String, Object?>{'id': jobId, 'wait': true},
+    },
+    <String, Object?>{
+      'op': VideoSubtitleTranscriptOps.read.id,
+      'args': <String, Object?>{
+        VideoSubtitleTranscriptOps.transcriptId.name:
+            '<result.transcriptId of the job>',
+      },
+    },
+    <String, Object?>{
+      'op': VideoSubtitleTranscriptOps.write.id,
+      'args': <String, Object?>{
+        VideoSubtitleTranscriptOps.transcriptId.name:
+            '<result.transcriptId of the job>',
+        VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
+        VideoSubtitleTranscriptOps.lines.name: '<list of {id, text, rev}>',
+      },
+    },
+    <String, Object?>{
+      'op': 'video.player.subtitle.select',
+      'args': <String, Object?>{'source': '<result.subtitle of the job>'},
+    },
+  ],
+);
 
 class _VideoPlayerCtl {
   _VideoPlayerCtl(this.context);
@@ -262,6 +307,11 @@ class _VideoPlayerCtl {
         consentUpload: call.optBool('consentUpload') ?? false,
       ),
     );
+    if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
+      AiCallContext.current!.handOver(
+        graphicSubtitleOcrAiPendingItem(jobId: job.id.value, source: source),
+      );
+    }
     return _jobResponse(call, job);
   }
 
@@ -401,11 +451,22 @@ class _VideoPlayerCtl {
   }
 
   /// `bookUid` 缺省取当前视频页正在播的条目。
-  String _queueBook(CtlCall call) {
+  ///
+  /// 点名一个库里没有、也没有留下暂存卡的视频回 404；上锁（未解锁）的同样回答。
+  Future<String> _queueBook(CtlCall call, VideoMineQueue queue) async {
     final String? explicit = call.optString('bookUid');
     final String bookUid;
     if (explicit != null) {
       bookUid = explicit;
+      final CtlLibraryLookup lookup = CtlLibraryLookup(appModel.database);
+      final LibraryCtlKey key = LibraryCtlKey(LibraryCtlStore.video, explicit);
+      if (await lookup.hides(key) ||
+          await lookup.video(explicit) == null &&
+              isCtlVideoMineQueueBook(explicit) &&
+              (await queue.pending(explicit)).isEmpty &&
+              (await queue.failed(explicit)).isEmpty) {
+        throw CtlLibraryLookup.notFound(key);
+      }
     } else {
       final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
       if (remote is! VideoPlayerRemoteControl) {
@@ -430,8 +491,8 @@ class _VideoPlayerCtl {
 
   /// `video mine-queue [--book]`：待写入与写入失败的暂存卡。
   Future<Object?> mineQueue(CtlCall call) async {
-    final String bookUid = _queueBook(call);
     final VideoMineQueue queue = await _queue();
+    final String bookUid = await _queueBook(call, queue);
     final List<WebMineQueueRow> rows = <WebMineQueueRow>[
       ...await queue.pending(bookUid),
       ...await queue.failed(bookUid),
@@ -445,8 +506,8 @@ class _VideoPlayerCtl {
   /// `video mine-send`：全部写入 Anki（待制卡列表「全部写入」同一个 commitAll，
   /// 同一 bookUid 进程内串行）。
   Future<Object?> commitMineQueue(CtlCall call) async {
-    final String bookUid = _queueBook(call);
     final VideoMineQueue queue = await _queue();
+    final String bookUid = await _queueBook(call, queue);
     final BaseAnkiRepository repo = context.ref.read(ankiRepositoryProvider);
     final VideoMineCommitSummary summary = await queue.commitAll(
       bookUid: bookUid,
@@ -477,8 +538,8 @@ class _VideoPlayerCtl {
       throw CtlFailure.badRequest('暂存卡 id 必须是正整数：${call.params['id']}');
     }
     _requireConfirm(call, '丢弃暂存卡');
-    final String bookUid = _queueBook(call);
     final VideoMineQueue queue = await _queue();
+    final String bookUid = await _queueBook(call, queue);
     final List<WebMineQueueRow> rows = <WebMineQueueRow>[
       ...await queue.pending(bookUid),
       ...await queue.failed(bookUid),

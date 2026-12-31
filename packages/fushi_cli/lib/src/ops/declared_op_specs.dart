@@ -1,4 +1,6 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/ai_route_ops.dart';
+import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
@@ -7,8 +9,15 @@ import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
 import 'package:fushi_cli/src/ops/specs/host_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
+import 'package:fushi_cli/src/ops/specs/library_removed_ops.dart';
+import 'package:fushi_cli/src/ops/specs/manga_annotation_ops.dart';
+import 'package:fushi_cli/src/ops/specs/manga_ocr_text_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_theme_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_visualizer_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
+import 'package:fushi_cli/src/ops/specs/remote_book_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
@@ -21,7 +30,11 @@ import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
+import 'package:fushi_cli/src/ops/specs/video_cover_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
+import 'package:fushi_cli/src/ops/specs/video_iptv_ops.dart';
+import 'package:fushi_cli/src/ops/specs/video_subtitle_transcript_ops.dart';
+import 'package:fushi_cli/src/ops/specs/voice_pack_ops.dart';
 import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
 /// `lib/src/ops/specs/` 里声明的**全部** [OpSpec]，按 `类名.成员名` 记。
@@ -33,6 +46,16 @@ import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 /// `admin_endpoints.dart`）不在这里，由 `packages/fushi_server/test/admin_route_table_guard_test.dart`
 /// 按登记后的路由表逐条过同一道 [validateOpSpec]。
 const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
+  'AiRouteOps.list': AiRouteOps.list,
+  'AiRouteOps.set': AiRouteOps.set,
+  'AiRouteOps.clear': AiRouteOps.clear,
+  'AiRouteOps.pending': AiRouteOps.pending,
+  'AiRouteOps.pendingDone': AiRouteOps.pendingDone,
+  'ServerAiRouteOps.list': ServerAiRouteOps.list,
+  'ServerAiRouteOps.set': ServerAiRouteOps.set,
+  'ServerAiRouteOps.clear': ServerAiRouteOps.clear,
+  'ServerAiRouteOps.pending': ServerAiRouteOps.pending,
+  'ServerAiRouteOps.pendingDone': ServerAiRouteOps.pendingDone,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,
@@ -83,7 +106,28 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'LeaderboardOps.recoveryImport': LeaderboardOps.recoveryImport,
   'LibraryArchiveOps.archive': LibraryArchiveOps.archive,
   'LibraryArchiveOps.unarchive': LibraryArchiveOps.unarchive,
+  'LibraryRemovedOps.list': LibraryRemovedOps.list,
+  'LibraryRemovedOps.restore': LibraryRemovedOps.restore,
+  'ServerLibraryRemovedOps.list': ServerLibraryRemovedOps.list,
+  'ServerLibraryRemovedOps.restore': ServerLibraryRemovedOps.restore,
+  'MangaAnnotationOps.input': MangaAnnotationOps.input,
+  'MangaAnnotationOps.submit': MangaAnnotationOps.submit,
+  'MangaOcrTextOps.get': MangaOcrTextOps.get,
+  'MangaOcrTextOps.set': MangaOcrTextOps.set,
+  'MusicLyricsThemeOps.read': MusicLyricsThemeOps.read,
+  'MusicLyricsThemeOps.write': MusicLyricsThemeOps.write,
   'MusicPlaylistOps.setOrder': MusicPlaylistOps.setOrder,
+  'MusicPlaylistOps.listTracks': MusicPlaylistOps.listTracks,
+  'MusicPlaylistOps.create': MusicPlaylistOps.create,
+  'MusicPlaylistOps.rename': MusicPlaylistOps.rename,
+  'MusicPlaylistOps.delete': MusicPlaylistOps.delete,
+  'MusicPlaylistOps.addTracks': MusicPlaylistOps.addTracks,
+  'MusicPlaylistOps.removeTracks': MusicPlaylistOps.removeTracks,
+  'MusicPlaylistOps.orderTracks': MusicPlaylistOps.orderTracks,
+  'MusicLyricsOps.search': MusicLyricsOps.search,
+  'MusicLyricsOps.apply': MusicLyricsOps.apply,
+  'MusicVisualizerOps.assets': MusicVisualizerOps.assets,
+  'MusicVisualizerOps.importImages': MusicVisualizerOps.importImages,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,
   'ProfileComboOps.restore': ProfileComboOps.restore,
@@ -105,6 +149,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'SrsModelOps.styling': SrsModelOps.styling,
   'SrsModelOps.updateTemplates': SrsModelOps.updateTemplates,
   'SrsModelOps.updateStyling': SrsModelOps.updateStyling,
+  'SrsModelOps.layout': SrsModelOps.layout,
+  'SrsModelOps.updateLayout': SrsModelOps.updateLayout,
   'InterconnectRemoteDebugOps.status': InterconnectRemoteDebugOps.status,
   'InterconnectRemoteDebugOps.logs': InterconnectRemoteDebugOps.logs,
   'InterconnectRemoteDebugOps.inbox': InterconnectRemoteDebugOps.inbox,
@@ -115,6 +161,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'AppRemoteDebugOps.hostLogs': AppRemoteDebugOps.hostLogs,
   'AppRemoteDebugOps.peers': AppRemoteDebugOps.peers,
   'AppRemoteDebugOps.peerLogs': AppRemoteDebugOps.peerLogs,
+  'RemoteBookOps.list': RemoteBookOps.list,
+  'RemoteBookOps.download': RemoteBookOps.download,
   'ServerStorageOps.usage': ServerStorageOps.usage,
   'ServerTaskOps.get': ServerTaskOps.get,
   'AppSubscriptionOps.list': AppSubscriptionOps.list,
@@ -149,6 +197,28 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.render': TtsStudioOps.render,
   'TtsStudioOps.cancel': TtsStudioOps.cancel,
   'TtsStudioOps.retry': TtsStudioOps.retry,
+  'TtsStudioOps.cast': TtsStudioOps.cast,
+  'TtsStudioOps.castLines': TtsStudioOps.castLines,
+  'TtsStudioOps.annotate': TtsStudioOps.annotate,
+  'TtsStudioOps.annotateCancel': TtsStudioOps.annotateCancel,
+  'TtsStudioOps.setVoice': TtsStudioOps.setVoice,
+  'TtsStudioOps.setLine': TtsStudioOps.setLine,
+  'TtsStudioOps.setLines': TtsStudioOps.setLines,
+  'TtsStudioOps.illustrations': TtsStudioOps.illustrations,
+  'TtsStudioOps.setAvatar': TtsStudioOps.setAvatar,
+  'TtsStudioOps.removeAvatar': TtsStudioOps.removeAvatar,
+  'TtsStudioOps.setMood': TtsStudioOps.setMood,
+  'TtsStudioOps.removeMood': TtsStudioOps.removeMood,
+  'VoicePackOps.list': VoicePackOps.list,
+  'VoicePackOps.add': VoicePackOps.add,
+  'VoicePackOps.update': VoicePackOps.update,
+  'VoicePackOps.delete': VoicePackOps.delete,
+  'AudiobookExportOps.m4b': AudiobookExportOps.m4b,
+  'AudiobookExportOps.srt': AudiobookExportOps.srt,
+  'AudiobookExportOps.transcript': AudiobookExportOps.transcript,
+  'AudiobookExportOps.cues': AudiobookExportOps.cues,
+  'AudiobookExportOps.clip': AudiobookExportOps.clip,
+  'AudiobookExportOps.mangaClip': AudiobookExportOps.mangaClip,
   'AudiobookPackageOps.export': AudiobookPackageOps.export,
   'AudiobookPackageOps.plan': AudiobookPackageOps.plan,
   'AudiobookPackageOps.importPackage': AudiobookPackageOps.importPackage,
@@ -159,6 +229,10 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VideoDiscoveryOps.search': VideoDiscoveryOps.search,
   'VideoDiscoveryOps.resources': VideoDiscoveryOps.resources,
   'VideoDiscoveryOps.acquire': VideoDiscoveryOps.acquire,
+  'VideoIptvOps.importList': VideoIptvOps.importList,
+  'VideoCoverOps.frame': VideoCoverOps.frame,
+  'VideoSubtitleTranscriptOps.read': VideoSubtitleTranscriptOps.read,
+  'VideoSubtitleTranscriptOps.write': VideoSubtitleTranscriptOps.write,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
   'RestorePointOps.list': RestorePointOps.list,

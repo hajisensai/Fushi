@@ -43,12 +43,19 @@ void main() {
       );
     });
 
-    test('生命周期 paused/inactive 置旗停表、resumed 清旗后经判据续表', () {
+    test('阅读生命周期只经 controller 置旗，再由统一判据决定起停', () {
       final String body = reader.bodyCode('didChangeAppLifecycleState');
-      expect(body, contains('_studyClock.setLifecycleStopped(true);'));
-      expect(body, contains('_studyClock.setLifecycleStopped(false);'));
+      expect(body, isNot(contains('setLifecycleStopped')));
       expect(body, isNot(contains('.start()')));
       expect(body, isNot(contains('.stop()')));
+      expect(
+        compactCode(
+          reader.bodyCode('initState', owner: '_ReaderFushiPageState'),
+        ),
+        contains(
+          'watchReadingClockLifecycle(setStopped:_studyClock.setLifecycleStopped,',
+        ),
+      );
       final String flag = reader.bodyCode('setLifecycleStopped');
       expect(flag, contains('_lifecycleStopped = stopped;'));
       expect(flag, contains('sync();'), reason: '两个分支都经 sync 对齐运行态');

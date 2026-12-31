@@ -91,7 +91,6 @@ const Set<String> _dataOnlyLists = <String>{
   'services.alist_sites.cli.sites',
   'services.audiobookshelf_servers.cli.servers',
   'services.bt_sites.cli.sites',
-  'services.discovery_sources.cli.sources',
   'services.media_server.jellyfin',
   'services.media_server.plex',
   'services.opds_servers.cli.servers',

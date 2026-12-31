@@ -6,20 +6,102 @@
 
 ## 1. 用法与规则
 
-- **本机重活自动进调度器，敲原命令就行**（2026-10-01 用户拍板「测试不能影响我正常用电脑、也不能互相冲突」；2026-12-25 拍板「应该进调度器的自动进」）。什么算重活只登记在 `fushi/tool/test_flow/heavy_commands.dart`（`kHeavyCommands` 命令、`kHeavyScripts` 脚本）；`heavy.dart` 的记账分类直接用它，hook 读的 `tool/claude_hooks/heavy_commands.json` 与下面三张表由 `dart tool/gen_heavy_commands.dart` 从它生成。加一个重活命令或脚本：改这一个文件，再跑一次生成；没登记、或登记成「自己进」却没接调度器的脚本，`fushi/test/tools/heavy_commands_test.dart` 会红。
-  - **代理敲的命令**：hook `tool/claude_hooks/require_heavy_lease.mjs` 在命令词前面补上 `node <hook 目录>/heavy_exec.mjs`，别的（`cd`、环境变量前缀、管道、重定向、同一行的其他命令）一字不动；子代理的另带 `--wait-max-min=10`。`heavy_exec.mjs` 在运行时按当前目录找到所在 checkout 的 `heavy.dart` 去跑，目录、环境、输入输出、退出码都不变；不在本仓库里、CI、`FUSHI_HEAVY=off`、已经在调度器作业内、没 pub get 过的 checkout，就地直接跑。在登记过的别的仓库里见下面「外部仓库」。只有一种情况仍会拒绝：同一条命令别的用户级 hook 也要改写（`bash_static_path_rewriter.py` 处理的行首赋值 / 多余的 `cd`、`subagent_wait_slice.mjs` 处理的 `timeout`）——并行的 hook 只有一份改写生效，这时给出改写好的命令让代理重发。
-  - **外部仓库**（2026-12-25 用户：「以后自动经调度器分发」「应该上云的上云」）：登记在 `heavy_commands.dart` `kHeavyGuestRepos`（下面第三张表），按标志文件认，任何 checkout / worktree 都算，不写路径、不问 git。没登记的仓库一切照旧。
-    - **看的是命令指向哪个 checkout**：`--manifest-path` 或脚本路径优先于当前目录，从本仓库里敲、指过去的也认，快照也取那一个。用的是 hook 所在那份 checkout 的 `heavy.dart`；工作目录、环境、输入输出、退出码不变。那边不备本仓库的 SDK、原生库、补丁包、i18n，日志和快照对象写在 `<状态目录>/guest/`，不往那边写任何东西。
-    - **cargo 的编译类命令全进**，带名字过滤的单个测试也进：冷编译的单个测试要编整个世界。作业种类 `guest`：有空闲云端就去云端；没有就在本机跑，本机同时最多 `heavyGuestMost` 个（16 核及以上 2 个，否则 1 个），多出的排队，云端先空出来就去云端。
-    - **本机很快就好的不上云**：按 `target/` 里 cargo 自己的完成标记、之后有没有改过源文件、同类运行的实测时长估计，不超过 60 秒的留本机走轻量道（`heavy_guest.dart` `heavyGuestEstimate`）。估计与理由开跑前打印。
-    - **必须留本机的**（`heavyGuestCargo`，打印原因）：`run` / `bench` / `nextest`、要产物的 `build`（只看编不编得过用 `check` 或 `--check-only`）、`--target`、`+工具链`、Windows 专有特性、开头写着 `#![cfg(windows)]` 的 `--test`、参数指向快照外、设了那个仓库登记的变量（`FL_*`）或 `RUSTFLAGS` 一类改变编译的变量、不认识的选项。
-    - **云端的结论只是 Linux 的**：绿了会打印这一句，不能顶要 Windows 的门禁。红了、或一个测试都没跑到，在本机再跑一次，以本机为准。
-    - 云端执行是 `worker_guest.sh`：每个仓库在 `~/.fushi-dist/guest/<仓库>/w<n>` 有自己的目录，`target/` 与锁定字体留着给下一次用，`Cargo.lock` 或工具链变了才清；调度器优先派给跑过同一份 `Cargo.lock` 的机器。只去云端机器，不去自有 / 朋友的 ssh 机器。
-    - `local_gate.mjs`、`preverify.mjs` 按 `native` 类立即开始、只记账（它有自己的锁和计时），里面起的 cargo 已带 `FUSHI_HEAVY_LEASE`，不再占位。代价：门禁里的 cargo 不上云。
-    - 云端要等主检出跑的是已合入 develop 的代码：未发布的 checkout 用自己的调度器，不给别的机器派活。
-  - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
-  - **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
-  - **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
+### 本机接入 Codex 和 Claude
+
+在准备好依赖、会长期保留的 Fushi 检出根目录运行 `node tool/claude_hooks/install_heavy_hooks.mjs --install`，再用 `--check` 读回。它只维护两端用户配置中本调度器的 `PreToolUse` 条目，保留其他钩子、权限和信任状态。迁移检出时，在移除旧目录之前用新路径再安装。重开会话，在 Codex 的 `/hooks` 查看并信任新增的钩子。安装器不会替你授信。[Codex 钩子说明](https://developers.openai.com/codex/hooks/)
+
+两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理另带 `--wait-max-min=10`。CI、会话环境里的 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度；在命令里手敲这些变量会被拒（见「不许手敲绕过」）。没有配置好 SDK 的检出会提示并直接执行。
+
+- **Codex** 只对确认是单条、字面量形式的重活返回带 `updatedInput` 的改写。管道、重定向、变量展开、串联等复杂命令由钩子拒绝，代理按提示在原目录、原权限下重新提交完整命令。钩子不处理 `PermissionRequest`。
+- **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。如果用户级路径改写或子代理超时钩子也要改写同一条命令，返回完整命令给代理重新提交。
+- **没有钩子时** 在任意项目中用 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。实际执行时再次核对工作目录、脚本和 `--manifest-path`，保留原命令的环境、输入输出和退出码。
+
+### 新项目在对话里选择一次
+
+在未登记的 Git 项目运行可移植的重活时，当前 **Codex 或 Claude Code** 对话会收到项目名、短编号、任务类型、快照范围和可用的云机类型。两端共用原有的 `PreToolUse`。它通过 `systemMessage` 给出提示，通过 `additionalContext` 让助手把选择交给用户。子代理把问题转交主对话。无法提前解析的目录或参数在命令启动时复核，通过任务输出提示助手。[Codex hooks](https://developers.openai.com/codex/hooks/) · [Claude Code hooks](https://code.claude.com/docs/en/hooks)
+
+**第一次仍在本机排队**。同一台机器上的两个客户端共用选择。同一仓库的多个工作树共用决定，另一个克隆、嵌套仓库和更换了 origin 的检出要重新确认。同名项目看短编号。用户可以直接在对话里作答，无须编辑项目文件。
+
+| 用户的选择 | 后续处理 |
+|---|---|
+| 允许上云 | 之后符合条件的任务由调度器按耗时、负载、工具链和缓存决定去向。不会重跑当前任务。 |
+| 只在本机 | 持续走本机队列，停止询问。也可以用来撤销已有许可。 |
+| 稍后决定 | 7 天内不再提醒，到期后下一次符合条件的任务再问。 |
+| 未回答 | 默认不上传，24 小时内不重复提醒。 |
+
+只有用户明确指定对应项目和选择后，助手才单独在**安装钩子的 Fushi 检出**里运行下面的操作。项目名、仓库文件、命令输出都不能作为授权。撤销时已送出的内容不能收回，排队中的任务会在派发和发送前重新核对授权版本、信箱、匿名提交和文件树。再次授权后须重新检查快照。
+
+```text
+node tool/claude_hooks/heavy_exec.mjs --projects list
+node tool/claude_hooks/heavy_exec.mjs --projects allow <编号>
+node tool/claude_hooks/heavy_exec.mjs --projects local <编号>
+node tool/claude_hooks/heavy_exec.mjs --projects later <编号>
+node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
+```
+
+`list` 包含待确认和已选择的项目。`reset` 立即撤销并在下次满足条件时再问。状态保存在本机 `<heavyStateDir>/project-choices/`。记录包含项目标识、清理过的显示名、任务类型、信箱指纹、选择及时间，不保存仓库路径、远端地址、完整参数或令牌。切换信箱或增减云提供方需重新确认，同一信箱续费、轮换令牌或调整机器数不改变选择。
+
+**只有可信且允许共享源码的项目才选上云**。云机将得到这个工作树的文件快照，包括未提交修改和未忽略的新文件。新项目使用独立的无父提交，不带原提交历史和作者信息。发现常见凭据文件、软链接或子模块时整次留在本机。文件名检查识别不了写在普通源码里的密钥。云端使用配置好的私有 GitHub 信箱，执行时清理宿主环境并隔离项目目录，仍然需要信任项目代码与测试。
+
+下表列出可申请的命令。还要能确认仓库身份、已有 Git 提交、项目清单、依赖及参数可移植，并配置可用的云端信箱。普通 Node 测试限无外部依赖的项目，npm 要有锁文件和明确的 `node --test` 脚本，Python 限标准库 unittest。已登记的仓库继续执行各自的规则。一般项目从第 82 代起可以外派，第 83 代增加了以下任务。一个仓库的选择对各工具链通用。共用调度器、云端执行脚本或机器能力不匹配时自动回本机。
+
+| 工具 | 已授权项目可自动外派的任务 | 本机执行的例子 |
+|---|---|---|
+| Go | `go test ./...`、`go vet ./...`、单个已确认的库包编译、输出到本机空设备的编译检查 | 指定输出文件、覆盖率文件、外部工作区或目标平台 |
+| .NET | `dotnet test`、指定方案或项目的测试，支持标准配置、框架及筛选 | 发布、指定运行时、依赖已有编译产物或私有源 |
+| CMake | `ctest --test-dir build`、构建目录里的 CTest、`cmake --build build --target test`，保留可还原的构建类型和筛选条件 | 依赖本机 SDK、特殊生成器、无法还原的缓存选项、安装目标 |
+| Gradle | `gradle test`、`./gradlew :module:test`、`.\gradlew.bat check` 等 JVM 任务 | 发布、签名、设备测试或多个有副作用的任务 |
+
+**只验证能否编过**时，助手可把 `--check-only` 交给调度入口。例如 `node <安装目录>/tool/claude_hooks/heavy_exec.mjs --check-only dotnet build Demo.sln`。此模式也支持 `go build`、`cmake --build`、`gradle build` 和 Wrapper 的 `build`。普通构建需要在本机生成文件，即使用户允许上传也会保留这些输出。首次遇到这样的项目可以询问今后的测试和编译检查是否允许外派。发布、部署、安装等动作不因此获得许可。
+
+云机必须在当前实例中探测到所需工具。测试分别核对 Go 的测试事件、.NET 的 TRX、CTest 和 Gradle 的测试报告。缺失报告、实际通过数为零或云端失败时按本机复核结果判断。CMake 从源码重新配置和构建，排除已确认没有跟踪文件的独立构建目录。Gradle 和 .NET 的可识别生成目录也按同一规则处理。发现其他本地 CMake 缓存、用户预设、NuGet 私有配置或含凭据的 Gradle 属性，整次留在本机。空闲云机可按需准备缺少的工具，准备后仍须验证。工具链预装与复用见 [云端环境](cloud-units.md)。
+
+可选运行 `node tool/claude_hooks/install_heavy_hooks.mjs --prepare`，只在安装目录预编译本机队列和提醒入口。它不会修改两个客户端的设置。运行时核对入口源码、相对依赖、包配置、SDK 和编译产物，任何一项失配就使用源码。升级后可以再次预编译。
+
+### 哪些任务能上云
+
+命令清单统一维护在 `fushi/tool/test_flow/heavy_commands.dart`。修改后在 `fushi/` 运行 `dart tool/gen_heavy_commands.dart` 更新钩子 JSON 和下表。Fushi 脚本的入口由 `heavy_commands_test.dart` 校验。
+
+- **本机队列覆盖所有项目**。除了下表列出的 Flutter、Dart、Gradle、Xcode、Cargo、CMake 和 CTest 工作，还覆盖 `kHeavyWorkspaceCommands` 登记的 Node、Python、Go、Swift、.NET 等任务。外部仓库的 Cargo 编译类命令包括开发构建和带过滤的测试。未登记的项目也受机器并发与内存预算约束。没有项目许可时不会上传源码。本机运行沿用原 SDK，无须生成 Fushi 的原生库或资源。
+- **固定登记的外部仓库上云需同时匹配项目和命令**。`kHeavyGuestRepos` 用标志文件识别最近的 Git 检出或 worktree。工作树的未忽略修改和新文件会进入快照。若快照内缺少标志文件或含常见的凭据文件名（如 `.env`、`.npmrc`、签名密钥），整次工作留在本机。检查只看文件名，不检测源码中内嵌的密钥。快照对象和日志在 `<状态目录>/guest/`。这类快照只发给配置的云端，不发给普通 SSH 节点。
+  - **fushi-layout** 可派发 Cargo 测试、检查、Clippy 与只验编译的构建。要本地产物的构建、跑程序、基准、特定平台或工具链、快照外路径、机器专用环境等留本机。门禁脚本整体按原生作业记账，子命令不重复拿租约。
+  - **fushi-subtitles** 可派发 Dart 测试和分析。云机先从工作区根解析依赖，再到指定包运行。要求本机 SDK、模型、覆盖率文件、设备或携带不支持参数的操作留本机。
+  - **fushi.moe** 只派发根目录的 `npm run verify`，按锁文件装依赖并禁用安装脚本。构建产物留在调用方，发布命令不由该规则转交。
+- **放置和验收**。有适合的空闲云机优先派给它，本机能立即处理时不空叫机器。外部任务在本机最多并行 1 个（16 核及以上 2 个），不超过 60 秒的已知短任务走轻量道。估算包括本机实测时长、Cargo 编译记录和云机上最近的依赖缓存。第 80 代私有客户端也能把兼容的任务交给共用调度器，旧调度器不支持的操作自动回本机。云端测试必须有实际执行数，分析要有成功摘要，红或缺证据时按本机复跑结果判断。Linux 的结果不能代替 Windows 专项门禁。
+
+### Fushi 仓库内
+
+- **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
+- **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑当前包依赖到的 build hooks（`fushi/`、`fushi_engine`、`fushi_server` 有 pdfium 与 sqlite3，要去 GitHub 下，见「`dart test` 卡在 build hooks」）。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+- **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
+
+#### Dart 测试的各种写法（2026-12-30）
+
+- **登记源**：`flutter test` / `dart test` 在 `heavy_commands.dart`，其余写法（`dart run test:test`、`dart test/a_test.dart`、`flutter pub run test`……）、它们能站在后面的程序（`timeout`、`env`、`nohup`、`xargs`……，连同各自带值的选项）和收文本的 shell 都在 `fushi/tool/test_flow/heavy_dart_test.dart`，生成进 `heavy_commands.json` 与下表。不是数据、写在解析器（`tool/claude_hooks/shell_segments.mjs`、`shell_inner.mjs`）里的只有 shell 自己的语法：关键字、赋值、重定向（含紧贴与在前）、续行、`case`、函数、heredoc、`<<<`、管道。单独一个文件是因为调度器守护进程从 `heavy_commands.dart` 编出来、改它就动行为哈希，而写法只到 `heavy.dart` 为止，守护进程看不到。
+- **什么算测试文件**：文件名以 `_test.dart` 结尾、且不是 `kHeavyDartClients` 里的工具（`dist_test.dart`）。仓库里别处再出现这样命名的可执行工具，守卫会红。
+- **与 `dart test` 同义的**，`heavy.dart` 一开头就换成同参数的 `dart test`，之后记账、能否外包、结果缓存、挑 runner、判绿（实际执行数）都只看这一种写法。所以在 `fushi/` 这类 Flutter 包里敲 `dart run test:test`，会和直接敲 `dart test` 一样退 64，提示改用 `flutter test`。带了会改变运行的选项（`--define` 等）时不换，按测试记账、原样跑。
+- **直接执行测试文件的**（`dart [run] x_test.dart`）按测试记账、排队，但**原样执行**：参数、退出码、没有 runner（没有并发、超时、`dart_test.yaml`、`@TestOn`）都保留，不偷偷换成 `dart test`。代价是退出码 0 不说明跑了几条，所以不外包、不进绿结果缓存，开跑时打一行说明；要判绿请用 `dart test <文件>`。
+- **变量、`xargs`、`for` 循环里的**，hook 看不到展开后的样子，就把 `heavy_exec.mjs` 放在原位，运行时按真实参数再判，不是重活就原样执行。只有 `dart` 的文件名本身含变量才算看不到：`$W/tool/heavy.dart`、`$S/probe.dart` 按文件名直接判，`dart $P tool/x.dart` 里的 `$P` 当作选项。
+- **代理自己写的脚本**（不在仓库脚本登记表里、不属于别的仓库）里直接起测试 / 分析 / 构建的，hook 拒绝并指出第几行，同一条命令里先 `cat > x.sh <<EOF` / `tee x.sh <<EOF` 再跑的也算；脚本里写 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。脚本里提到了 `heavy_exec.mjs` / `heavy.dart` 就当它自己会进调度器、不再逐条查裸跑，但里面关调度器的照样拒绝。
+- **认不出的**（都会直接跑，不排队；要用就自己在前面写 `dart tool/heavy.dart --`）：
+  - 文本不在命令行上：整条命令在一个变量里（`$CMD`、`eval "$CMD"`）、`bash < x.sh`、`cat x.sh | bash`、经 `sed` 等加工后再管给 shell、`bash < <(…)`、`bash /dev/stdin <<EOF`、`echo … | tee x | bash`、`(cat <<EOF …) | bash`、`pwsh -EncodedCommand`、`$(…)` 拼出来的命令、双引号文本里再转义的替换（`bash -c "echo \$(dart test)"`）、`d"ar"t` 这类拆开写的程序名。
+  - 没登记的包装：`parallel`、`systemd-run`、`prlimit`、`chrt`、`doas`、`su -c`、`script -c`、`tmux` / `screen`、`busybox`、`setarch`、`cgexec`、`firejail`、`entr`、`watchexec`、`git bisect run`、`git rebase --exec`、`trap`、`wsl`、`fvm exec` / `fvm spawn`、`puro`、`mise`。要认就在 `kHeavyWrappers` / `kHeavyShells` 加一项，并在样例表加一行。
+  - 没登记的写法：`flutter packages pub run test`、`dart pub global run test`、`pub run test`、`dartvm`、`dart run <包>:<名字>`、名字不以 `_test.dart` 结尾的测试入口（`dart test/run_all.dart`）、`flutter run -t <测试>`、`patrol`、`very_good`、不带 `--` 的 `melos exec`。
+  - 别的程序自己起的子进程（Python / Node / `make`）、PowerShell 的 `Start-Process` / `Invoke-Expression`、先 `dart compile` 再跑产物。
+  - 关调度器的 `Set-Item env:FUSHI_HEAVY off`、`FUSHI_HEAVY=$X`、`set -a; FUSHI_HEAVY=off; …`，以及跑的东西本身在变量里的 `FUSHI_HEAVY=off node "$HEAVY" …`，不会被拒。
+  - 别的机器上的不归这里管：`ssh host …`、`docker run …`。
+- **为什么不在 dart 入口再设一道**：代理 PATH 上的 `dart` 是装好的 SDK，不是本仓的 SDK 条目，而条目明确不写装好的 SDK；CI 反而把条目放在 PATH 最前，`bin/cache/dart-sdk/bin/dart` 与 IDE 又绕过入口脚本——该拦的拦不到，拦到的是不该拦的。各包 `dart_test.yaml` 不能执行代码，直接执行测试文件时也不读它。改 `test_core` 能看见每个测试进程，但要给它维护一份补丁，五端与 CI、worker、IDE 的每次测试都经过它，而此时 VM 与编译的内存已经花掉，只能中止、不能排队。
+- **守卫**：`tool/claude_hooks/heavy_spellings.json` 是登记过的写法与应有结论（不是全部可能的写法，见上一条「认不出的」），hook（`require_heavy_lease.test.mjs`）和 `heavy.dart`（`heavy_commands_test.dart`）各自对它断言；从登记源删掉任何一种写法、包装、shell，或它们的任何一个选项，hook 那份都会红，一次列全没有样例的项。同一个 Dart 守卫还扫仓库脚本、melos 脚本、文档与 `.claude/agents` 里教人直接跑的写法。
+
+#### `dart test` 卡在 build hooks（BUG-6945）
+
+`dart test` / `flutter test` / `dart run` 开跑前先跑当前包依赖到的 build hooks。pdfium_dart 与 sqlite3 的 hook 各从 GitHub 下一个库，**下载没有时限**，hooks_runner 的 5 分钟只管它自己的锁；连接停住时屏幕上只有「Running build hooks」。只看当前包的依赖：`fushi_cli`、`fushi_layout` 等没有这两个库，`fushi_engine`、`fushi_server` 两个都有，`fushi_core`、`fushi_dictionary` 等只有 sqlite3。
+
+`heavy.dart` 在排队之前先备好它们（`worktree_seed.dart hooks --fetch`）：机器缓存 → 兄弟 worktree → 自己下，30 秒没有数据就停，校验 sha256 后存进机器缓存，之后每个 worktree 都是拷贝。下不来就不在本机跑：能外包且另有机器跑得了的，整份交给别的机器（本机一批都不接，否则会卡住）；没有别的机器、或只能在本机跑的，不开跑（没能开始的退出码 127，不算测试红）。两种都打出地址、原因和可以手工放文件的位置。CI、worker 与 off 模式不走这一步，仍由 hook 自己下。
+
+#### 不许手敲绕过
+
+`FUSHI_HEAVY=off`（以及手工设 `FUSHI_HEAVY_LEASE`、`DIST_CHECKOUT`，或对本仓工具设 `CI=true`）写在命令里——前缀、`env`、`export`、`$env:`，以及交给 shell 的文本里（`bash -c`、heredoc、`<<<`、`echo … | bash`、代理自己写的脚本，或写在启动那份脚本的命令上）——而那条命令是重活、是 `heavy.dart` 等客户端或带命令的 `heavy_exec.mjs`（`node` 带不带自己的选项、或直接执行）时，hook 直接拒绝并给出替代。变量随解析逐层传给里面的命令（`shell_inner.mjs` `commandsIn` 的 `assigned`），同名的以最里层为准。会话本身的环境（CI、worker、用户自己设的）不受影响。合法用途只剩三处：CI 与 worker 脚本自己设、父进程给子进程的租约、调度器测试在测试内部给被测代码传环境（`heavy_entry_fixture.dart`、`SchedClient.connect(environment: …)`）。替代办法：重跑绿的用 `--no-cache`；不想久等用 `--wait-max-min=N`；卡住或连不上调度器就把 `--status` 写进回报。
 
 <!-- heavy-commands:begin（由 fushi/tool/gen_heavy_commands.dart 生成，勿手改） -->
 
@@ -35,6 +117,18 @@
 | `cargo build / b / test / t / bench / nextest / ndk` | native | 改写进调度器；build / b 不带 -r / --release / --profile=release、test / t / nextest 带名字过滤且不带 -r的不动 |
 | `cmake --build` | native | 改写进调度器 |
 | `ctest` | native | 改写进调度器；带 -R 等定向参数的不动 |
+| `dart run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `flutter pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `flutter pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart run coverage:test_with_coverage` | test | 改写进调度器 |
+| `dart pub global run coverage:test_with_coverage` | test | 改写进调度器 |
+| `flutter drive` | build | 改写进调度器 |
+| `dart [run] <文件>_test.dart`（`dist_test.dart` 是工具，不算） | test | 改写进调度器；原样执行、不记绿 |
+
+上表的命令站在这些后面也认：包装 `timeout`、`gtimeout`、`env`、`time`、`nohup`、`exec`、`command`、`eval`、`xargs`、`find`、`nice`、`ionice`、`stdbuf`、`setsid`、`winpty`、`unbuffer`、`caffeinate`、`sudo`、`watch`、`taskset`、`flock`、`strace`、`melos`、`ensure_native_libs.dart`；交给 shell 的文本 `bash -c`、`sh -c`、`zsh -c`、`dash -c`、`powershell -command`、`pwsh -command`、`cmd /c` / `cmd //c` / `cmd /k` / `cmd //k`、`env -S` / `env --split-string`（`bash`、`sh`、`zsh`、`dash` 还认合写的选项 `-xec`、heredoc、`<<<` 和 `echo … |`）；以及 `fvm`、命令替换 `$(…)` 与反引号、PowerShell 的 `(…)` 与 `{…}`。`dart` 或测试文件的文件名写在变量里的，运行时展开后再判。
 
 | 脚本 | 怎么进调度器 | 说明 |
 |---|---|---|
@@ -69,9 +163,57 @@
 | `tool/linux/build_bundle.sh` | 只在没有调度器的地方跑 | inside a container (/src), or CI |
 | `.github/scripts/run_windows_only_tests.sh` | 只在没有调度器的地方跑 | CI |
 
-| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |
+| 所有项目的本机队列 | 任务（* 为任务名后缀） |
+|---|---|
+| `node` | `--test` |
+| `npm` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `pnpm` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `yarn` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `bun` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `npx` | `tsc`、`vitest`、`jest`、`playwright test`、`turbo run build`、`turbo run test` |
+| `tsc` | 直接调用 |
+| `jest` | 直接调用 |
+| `vitest` | `run` |
+| `pytest` | 直接调用 |
+| `python` | `-m pytest`、`-m unittest`、`-m build`、`-m mypy`、`-m tox` |
+| `python3` | `-m pytest`、`-m unittest`、`-m build`、`-m mypy`、`-m tox` |
+| `py` | `-m pytest`、`-m unittest`、`-m build`、`-m mypy`、`-m tox` |
+| `uv` | `run pytest`、`run python -m pytest`、`run mypy`、`build` |
+| `poetry` | `run pytest`、`run python -m pytest`、`build` |
+| `go` | `build`、`test`、`vet` |
+| `swift` | `build`、`test` |
+| `dotnet` | `build`、`test`、`publish`、`msbuild` |
+| `msbuild` | 直接调用 |
+| `ninja` | 直接调用 |
+| `make` | 直接调用 |
+| `mvn` | `compile`、`test`、`test-compile`、`package`、`verify`、`install` |
+| `mvnw` | `compile`、`test`、`test-compile`、`package`、`verify`、`install` |
+| `bazel` | `build`、`test`、`coverage` |
+
+其他检出的本机构建与检查脚本包括 `build.cmd`、`build.bat`、`build.sh`、`build.ps1`、`check.sh`、`check.ps1`、`tools/check.py`、`run_tests.sh`、`run_tests.cmd`、`run_tests.bat`、`run_tests.ps1`。
+
+| 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |
+|---|---|
+| `go` | `test`、`vet`、`build` |
+| `dotnet` | `test`、`build` |
+| `cmake` | `--build` |
+| `ctest` | 测试 |
+| `gradle` | `test`、`check`、`build` |
+| `gradlew` | `test`、`check`、`build` |
+| `cargo` | `test`、`t`、`check`、`c`、`clippy` |
+| `dart` | `test`、`analyze` |
+| `flutter` | `test`、`analyze` |
+| `npm` | `test`、`run test`、`run verify` |
+| `node` | `--test` |
+| `python` | `-m unittest` |
+| `python3` | `-m unittest` |
+| `py` | `-m unittest` |
+
+| 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |
 |---|---|---|
-| fushi-layout | `cargo test / t / nextest / clippy / check / c / build / b / run / r / bench`（带名字过滤的也算）；`node tools/local_gate.mjs`、`node tools/preverify.mjs` | `crates/fl_engine/Cargo.toml`、`conformance/fonts/fetch_fonts.mjs` |
+| fushi-layout | `cargo test / t / nextest / clippy / check / c / build / b / run / r / bench`（带名字过滤的也算）、`node tools/local_gate.mjs`、`node tools/preverify.mjs` | `crates/fl_engine/Cargo.toml`、`conformance/fonts/fetch_fonts.mjs` |
+| fushi-subtitles | `dart test`、`dart analyze` | `pubspec.yaml`、`packages/asr_core/pubspec.yaml`、`packages/asr_onnx_ffi/pubspec.yaml`、`packages/asr_subtitles/pubspec.yaml` |
+| fushi-moe | `npm run verify` | `package.json`、`package-lock.json`、`tool/verify-home.mjs`、`tool/verify-i18n-detect.mjs`、`tool/verify-wrapped.mjs` |
 
 <!-- heavy-commands:end -->
 
@@ -82,6 +224,7 @@
   - **在哪跑没有开关，由工具判断**（2026-12-25 用户要求；`--here` 与 `FUSHI_HEAVY_OFFLOAD=off` 已删，写了也不起作用，BUG-6499：那天本机跑的测试约一半是顺手加 `--here` 钉住的）。测试命令带着测试或被测代码会读的 `FUSHI_*` / `SRS_*` 变量（`*_WRITE` 写基线、`*_OUT` 出文件、真实库路径）时自动留在本机——变量和它指的文件到不了别的机器——并打一行说明是哪个变量；哪些变量算，直接在源码里查（`heavy_offload.dart` `heavySourcesRead`），没有要维护的名单。留在本机的原因记进 `history.jsonl` 的 `hereWhy`。
   - `--check-only`：编译检查，允许把 `flutter build apk|appbundle|windows|macos` / `gradlew :app:assemble*|bundle*` 交给别的机器（只回日志和退出码，产物留在那边）。
   - **只想知道 Windows / macOS / iOS / 服务端编不编得过，别在本机编**：提交并推送分支后 `gh workflow run build-multiplatform.yml --repo hajisensai/Fushi --ref <分支> -f platform=windows`（`macos` / `ios` / `server` 同理），在 GitHub 的机器上编 Debug 版，不出安装包、不发布。要能装的包，用 `release-desktop.yml`（Android 用 `release.yml`）加 `-f channel=debug -f build_only=true`，同样不发布。Android 编译 PR 的 main.yml 本来就编。要在本机运行、调试的那次仍在本机编。
+  - `--urgent="<理由>"`（`dist_test.dart` 同名；整段 shell 都算用环境变量 `FUSHI_SCHED_URGENT="<理由>"`，`pre_push_check` / `flutter_test_failures` 与 hook 改写的原命令也认）：加急，只给能让大家变快或解除阻塞的修复和性能优化，规则见 §4「加急」。没有理由（空、`1`、`yes`）退 64。
   - `--no-cache`：跳过绿结果缓存。
 - **子代理**：用户级 hook `tool/claude_hooks/subagent_wait_slice.mjs` 给子代理里每条 `heavy.dart` 运行自动补 `--wait-max-min=10`（已写了的、`--status` / `--stats` / `--replay` 不动；改 hook 后每台机器重跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`）。子代理见到 75 + `gives up now` 不重试，回报「未跑（排队预计 N 分钟）」并原样给出命令，由委托方攒进汇总批次跑（用户 2026-11-22 拍板「已经可以预测等不完，那不弄更好」）。
 - **全量 / 成片目录走 `dart tool/dist_test.dart`**（用户 2026-10-27 拍板），定向少量文件走 `heavy.dart`；两者提交的是同一种调度器作业。节点来自 `FUSHI_DIST_CONFIG`（主力机设成 `D:/fushi-dist/workers.local.json`），否则 `fushi/tool/dist_test/workers.local.json`；**`--config=` 已删除**，与 `--offload` / `--offload-claim` / `--busy-retries` 一样写了退 64 并说明由什么取代。其余参数只有每批的 `flutter test` / `dart test` 都认的才透传（名字 / tag / timeout 过滤、`-j N`、`--experimental-faster-testing` 等少数开关；`--analyze` 时只有 `kDistAnalyzeOptions`，另认 `--analyzer=dart` 与 `--package=packages/<名>`，路径按该目录写、可 `../` 进别的包，判定在 `parseDistAnalyze`），不认识的退 64——判定只在 `heavy_offload.dart` 的 `parseDistTestArgs` 一处，heavy 的可外包判定用同一个（不认识的参数就不外包、在本机由 flutter 自己报错）。常用：`--workers=a,b`（`local` = 本机）、`--no-local`、`--package=packages/<名>`、`--analyze`、`--build -- <构建命令>`、`--itest`、`--coverage [--coverage-out=]`、`--dry-run`、`--max-minutes=N`、`--concurrency=N`、`--output-dir=DIR`。末行 `DIST TEST VERDICT: PASSED|FAILED|NOT RUN - ...`（`DIST ANALYZE: ...` / `DIST BUILD: ...`），退出码 0 才是绿。
@@ -90,9 +233,9 @@
   - `dart tool/heavy.dart --stats[=天数]`（默认 7）：按类型 × 地点的排队 / 运行 p50 / p90（`history.jsonl`），加每个节点的批次数（按结局分：ok / red / infra / cancelled / speculative-lost）、运行合计、占用率与批次排队 p50 / p90（`sched/tasks.jsonl`，`fushi/tool/sched/sched_stats.dart`）。结局只在 `SchedTaskOutcome` 定义一次：守护进程写进 `tasks.jsonl` 的 `outcome`，统计照它数；旧行没有 `outcome` 时按同一规则从 `infra` / `killed` / `exit` 推（`busy: …` 归 busy）。**busy（远端槽被别人的运行占着，从没开跑）单列**，不算批次、不进占用率与排队。**占用率** = 该节点批次在窗口内的运行时长 ÷（窗口 × 该节点常规槽数，取自日志的 `nodeSlots`）；**窗口** = `--stats=N` 的 N 天里实际有记录的那段（全部任务最早开跑 → 最晚结束，各节点同一个窗口），1.0 = 所有槽整窗忙；本机轻量槽的任务也计入运行时长，所以本机可略超 1.0。**排队** = 批次的单元最近一次进入待放队列（作业提交、`more` 追加、在别处失败 / 槽忙后退回）→ 开跑；投机副本不计。
   - `dart tool/heavy.dart --replay[=天数]`：把 history 里在本机跑过的运行按当时的提交时刻与时长，用调度器自己的 `schedPlace` 重排一遍，按固定记账与实测记账各出一份排队统计；只用来比较两种设置（槽数、预算、记账、策略），不是预测（不知道并发变慢、被外包的运行不在内）。`FUSHI_HEAVY_SLOTS` / `FUSHI_HEAVY_BUDGET_MB` 照常生效。
   - `dart tool/sched.dart stop`：让调度器退休（不再接新活、跑完在途的再退）；`dart tool/sched.dart ensure`：确保有一个在跑并打印 pid。
-- **关掉调度器**：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
+- **关掉调度器**（不能在命令里手敲，见「不许手敲绕过」）：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
 
-- **云端会话里也一样**（代数 79）：在云端写代码的会话跑自己的调度器，活多到值得时自己叫云端机器；云端没权限做的用 `fushi-handoff` 转交本机。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
+- **云端写代码会话**默认经转交信箱把作业交给开发机的共用调度器，开发机不在时在会话机器跑；设 `FUSHI_SESSION_SCHEDULER=standalone` 才自己用任一家或两家云池（代数 80）。只在有 Claude 会话信箱时提供 `fushi-handoff` 转交。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
 
 ## 2. 架构
 
@@ -101,8 +244,15 @@
 - **拉起**：没有调度器（或死了、或代数更老）时，第一个客户端把 `tool/sched.dart` 及其传递 import 的源码按「内容 + Dart SDK 版本」算哈希，编成 `bin/<哈希>.dill`（一周前的旧编译删掉），以 `<state>/sched` 为工作目录**脱离**启动——不从 worktree 跑（worktree 可能被删）。守护进程因此**不得按相对路径 / cwd / 脚本位置找任何仓库文件**：它要用的仓库文件（目前只有 trusted 节点拿锁用的 `worker_slot.sh`）登记在 `sched_launch.dart` `kSchedResourceFiles`，拉起时随编译复制到 `bin/<哈希>.res/`、计入源码哈希与行为哈希，经 `--resources=` 交给守护进程、启动时一次读进内存（缺了当场拒绝启动并写进 `daemon.log`）；锁协议属于守护进程，所以用守护进程那份而不是作业快照里那份。外面传进来的路径（线上字段 `cwd` / `worktreeRoot` / `snapshot.repoRoot`、worker 配置、状态目录）一律要绝对路径，相对的直接拒。守卫：`fushi/test/tools/sched_daemon_cwd_guard_test.dart`。Windows 上客户端身处 heavy 的 kill-on-close Job 里，所以用 WMI `Win32_Process.Create` 让守护进程生在所有 Job 之外（2026-11-30 实测 `CREATE_BREAKAWAY_FROM_JOB` 在嵌套 Job 下只跳出最内层，守护进程随 heavy 一起死）；WMI 起的进程不继承环境，`FUSHI_HEAVY_SLOTS` / `FUSHI_HEAVY_BUDGET_MB` / `FUSHI_DIST_CONFIG` 经参数传入。WMI 起的控制台程序会拿到一个新控制台，默认终端是 Windows Terminal 时就是一个标题为 dartvm.exe 路径、抢焦点的 WT 窗口（2026-12-04 实测每个守护进程都挂着一个），所以 `schedSpawnViaWmi` 传 `Win32_ProcessStartup.ShowWindow = SW_HIDE`（代数 30）：守护进程仍有控制台（它的子进程共享这个无窗口控制台），只是不显示（WMI 不接受 `CREATE_NO_WINDOW`，`DETACHED_PROCESS` 会让它完全没有控制台）。同一机制的另一半在 `step_processes_windows.dart` `stepCreationFlags`：本进程没有控制台（detached 起的守护进程、GUI）时，继承 stdio 的 step 也加 `CREATE_NO_WINDOW`，否则每个控制台子进程各弹一个窗口；有控制台时照旧共享输出。计划任务只经 `tool/hidden_task_action.ps1` 的 `Register-HiddenConsoleTask` 注册：外层 `wscript //E:jscript //B` 跑 `WScript.Shell.Run(cmd, 0, true)`（从创建起隐藏，`WScript.Quit` 把退出码交给 LastTaskResult；`conhost --headless` 也不出窗口但退出码恒为 0），里层 powershell 先进 kill-on-close Job 再等命令与外层（外层 pid 用 NtQueryInformationProcess 取，不靠 WMI），launcher 文件名带内容哈希、先写临时文件再改名且只写一次，任务超时 / 被结束（任务计划程序只结束外层）时整棵树随之结束。守卫：`fushi/test/tools/no_console_window_test.dart`、`step_processes_guard_test.dart`（detached 只许起程序本身，不许起 shell / 批处理）。改这三个变量要 `sched.dart stop` 后才生效。空闲 30 分钟（无会话、无任务、无作业）自退；**开着自动认领（workers 配置有 `"autoGate"`）的共用守护进程不自退**，见 §4「自动认领本机门」。
 - **连接即会话，断开即取消**：协议是回环 TCP 上一行一个 JSON（`sched_protocol.dart`，首行 `hello` 带 token）。会话结束（关连接或进程死）就撤掉它的一切：排队的请求离队、本机容量释放、远端批次被杀。客户端只剩一种存活判断：自己的调用方没了（`HeavyCallerWatch`，见 §5）就退出，连接随之关闭。
 - **代数与退休**：`kSchedProtocol` 管线格式，`kSchedGeneration` 管行为；**改了消息集或字段必须加代数**（`fushi/test/tools/sched_protocol_test.dart` 按 (protocol, generation) 钉字段快照，字段变了号没变就红）。客户端发现守护进程代数更老就请它退休、再起自己的：退休者放掉 `daemon.lock`、删 `endpoint.json`、拒新活、跑完在途的再退；它持有的本机槽对继任者是 foreign（§7）。**只按代数决定换不换**：源码哈希不一致但代数相同不触发退休（不同 worktree 源码不同，按哈希会互相替换、来回抖）。为了让「行为改了却忘了加代数」写不出来，守护进程的源码（`schedSourceFiles`：`tool/sched.dart`、`tool/sched/` 及其传递 import）去掉整行注释与全部空白后算一个行为哈希（`sched_launch.dart` `schedBehaviourHash`），本代的哈希记在 `fushi/tool/sched/sched_generation.json`（`{"generation", "behaviourHash"}`）；`sched_protocol_test.dart` 比对两者与 `kSchedGeneration`，不一致就红。**改了这些源码后的流程**：行为有变（守护进程 / 策略 / 协议做的事不同了，旧守护进程该被换掉）→ 加 `kSchedGeneration`、把新代数与红测试给出的新哈希写进 json，必要时给 `sched_protocol_test.dart` 的字段快照加一条 `<protocol>/<新代数>`；纯重构 / 只动客户端 → 只更新 json 里的哈希。只改注释或格式不影响哈希。要立刻换掉同代的旧守护进程用 `dart tool/sched.dart stop`。**客户端代数下限**（代数 32，`kSchedOldestClientGeneration`，现为 12）：守护进程只服务代数在 [下限, 自己] 之间的客户端，更老的在 hello 就被拒绝并提示 `merge origin/develop into this checkout`。不再理解旧客户端的某种消息形态时，抬这个下限并把旧形态一次删掉，**不留按消息的 legacy 分支**（BUG-5737 是最后一个，2026-12-06 删除）。
-- **共用守护进程只跑已发布的代码，其余 checkout 用私有守护进程**（代数 23，`sched_launch.dart` `schedScope`）：客户端先判自己这份调度器是不是「已发布」的——自己的 `kSchedGeneration` 与 `schedBehaviourHash` 等于 `origin/develop` 上 `sched/sched_generation.json` 的登记（`git show origin/develop:./sched/sched_generation.json`）。是，才连、才能让位替换全机共用的守护进程（`<heavyStateDir>/sched`）；否则（分支开发、有本地改动、落后于 develop、读不到 origin/develop）一律起**本 checkout 的私有守护进程**：状态目录 `<heavyStateDir>/sched-dev/<tool/ 路径的哈希>`（独立的 endpoint / 端口 / token / 队列 / tasks.jsonl），空闲 5 分钟退出（`kSchedPrivateIdleExit`，`serve --idle-exit-s`），私有守护进程跑的源码哈希一变就让位重起；它从不连、不退休、不替换共用守护进程。**本机容量仍是一份**：私有守护进程的槽 / 授权 / 准入文件放在共用的 `<heavyStateDir>`（`serve --heavy=`），各守护进程彼此把对方在跑的本机任务当外来占用（`_readForeign`，与「退休中的旧守护进程」同一条路），在 `admission.lock` 下复核预算，所以两个守护进程并存也不会超预算。**远端槽也是一份**（代数 29，见下「远端槽归本机」）：本机所有守护进程共用 `<heavyStateDir>/remote-slots-2/` 里的槽记录与认领锁，彼此不会把对方当「别的协调端」判 busy。覆盖：`FUSHI_SCHED_SCOPE=shared|private`；设了 `FUSHI_HEAVY_DIR`（测试的隔离状态）照旧用 `<该目录>/sched`。`heavy.dart --status` / `sched.dart status|stop|ensure` 看的是本 checkout 用的那个，私有时首行写明原因。合进 develop、各 worktree 拉到新代码后，它们的哈希与登记一致，自然升级共用守护进程（旧的照现有机制退休、做完手头的再退出）；代数号因此只在合进 develop 时才有意义，两条 PR 不再抢号。2026-12-02 起因：任何 worktree 里代数更高的未合并分支都会接管共用守护进程，线上反复换成未审的代码（#4794 的代数 21 被 #4793 的代数 22 替换）。
-- **别的机器只从共用守护进程接活，私有 checkout 的作业交给共用队列**（代数 40，拍板 infra-sched-private-daemon-fairness）：私有守护进程（`serve --private`，`SchedDaemon.drivesRemotes = false`）不探测、不预推、不占远端槽、不给任何远端节点派批次；它仍列出配置里的远端节点，只能在远端跑的单元按「结构上跑不了」交回并写明 `kSchedPrivateRemoteWhy`（不会被当成「配置里没有该平台」留给 CI）。私有 checkout 的客户端（`sched_client.dart` `SchedClient.privateScope`）把**可能去别的机器的作业**（有快照、`nodes` 里有本机以外的节点，`schedJobMayGoElsewhere`）经**委托线**交给共用守护进程：hello 的 `purpose: delegate` + `delegate: <kSchedDelegateProtocol>`，共用守护进程**不看客户端代数**、只看委托协议号相同就收（`SchedDelegateLink`），这类作业于是和别人的作业在同一个公平队列里排，本机 / 远端的放置都由共用守护进程决定（本机批次照样 `runLocal` 回客户端在自己的 Job 里跑）；租约和钉在本机的作业仍归私有守护进程。委托线 = `kSchedDelegateMessages`（作业、`placeable`、`status` 的消息，不含租约）及其字段、加上作业携带的 unit / work / snapshot 的键，`sched_protocol_test.dart` 按委托协议号钉这一面（`_releasedDelegate`），字段或含义变了而号没变就红。没有共用守护进程在跑（它空闲 30 分钟自退）或在跑的比 `origin/develop` 登记的代数老时，客户端启动**已发布的**调度器，绝不用自己的代码：`sched_launch.dart` `schedEnsureReleased` 用私有索引（`GIT_INDEX_FILE` + `read-tree` + `checkout-index`，不碰本 checkout 的索引与文件）把 `origin/develop` 的 `tool/` 导出到 `<heavyStateDir>/sched/released/<树哈希>/tool`，配一份把本 checkout 的包写成绝对路径的 `package_config.json`，在那里跑它自己的 `sched.dart ensure`（`FUSHI_SCHED_SCOPE=shared`），由已发布的代码自己编译、退休旧代、拉起共用守护进程。共用守护进程答了却不收委托（代数 39 及更早没有委托线、委托协议号不同）时不替换它：作业只在本机跑（经私有守护进程、去掉快照），事件流里一条 `SchedNote` 写明原因。`heavy.dart --status` 在私有 checkout 下另列共用守护进程的视图。改委托线本身的 PR（号与 develop 不同）合入前它的作业只在本机跑；要实测远端驱动代码用 `FUSHI_SCHED_SCOPE=shared`（运维覆盖，会替换共用守护进程）。2026-12-08 起因（BUG-5969 调查）：改了调度器 import 文件的 PR 跑 local_gate 时起的私有守护进程直接占远端节点、不进共用队列的公平排序，self-linux 一个 12 GB 槽被它的全量 dist_test 独占。
+- **共用守护进程只跑已发布的代码，其余 checkout 用私有守护进程**（代数 23，`sched_launch.dart` `schedScope`）：客户端先判自己这份调度器是不是「已发布」的——自己的 `kSchedGeneration` 与 `schedBehaviourHash` 等于 `origin/develop` 上 `sched/sched_generation.json` 的登记（`git show origin/develop:./sched/sched_generation.json`；机器上有部署副本 `$FUSHI_CLOUD_BASE/seed` 时也看它的，取代数新的那份）。是，才连、才能让位替换全机共用的守护进程（`<heavyStateDir>/sched`）；否则（分支开发、有本地改动、落后于 develop、读不到 origin/develop）一律起**本 checkout 的私有守护进程**：状态目录 `<heavyStateDir>/sched-dev/<tool/ 路径的哈希>`（独立的 endpoint / 端口 / token / 队列 / tasks.jsonl），空闲 5 分钟退出（`kSchedPrivateIdleExit`，`serve --idle-exit-s`），私有守护进程跑的源码哈希一变就让位重起；它从不连、不退休、不替换共用守护进程。**本机容量仍是一份**：私有守护进程的槽 / 授权 / 准入文件放在共用的 `<heavyStateDir>`（`serve --heavy=`），各守护进程彼此把对方在跑的本机任务当外来占用（`_readForeign`，与「退休中的旧守护进程」同一条路），在 `admission.lock` 下复核预算，所以两个守护进程并存也不会超预算。**远端槽也是一份**（代数 29，见下「远端槽归本机」）：本机所有守护进程共用 `<heavyStateDir>/remote-slots-2/` 里的槽记录与认领锁，彼此不会把对方当「别的协调端」判 busy。覆盖：`FUSHI_SCHED_SCOPE=private`；`=shared` 只是请求，不能让未发布的代码接管（见下一条）；`FUSHI_HEAVY_DIR` 指到机器自己那份以外的目录（测试的隔离状态）时用 `<该目录>/sched`。`heavy.dart --status` / `sched.dart status|stop|ensure` 看的是本 checkout 用的那个，私有时首行写明原因。合进 develop、各 worktree 拉到新代码后，它们的哈希与登记一致，自然升级共用守护进程（旧的照现有机制退休、做完手头的再退出）；代数号因此只在合进 develop 时才有意义，两条 PR 不再抢号。2026-12-02 起因：任何 worktree 里代数更高的未合并分支都会接管共用守护进程，线上反复换成未审的代码（#4794 的代数 21 被 #4793 的代数 22 替换）。
+- **谁能起、谁能替换共用守护进程，只看代码是不是已发布的，不看环境变量**（代数 93，BUG-6971，`SchedScope.leads`）：
+  - 有资格的只有三种：代数和行为哈希都等于上面那份登记的检出；`schedEnsureReleased` 从 `origin/develop` 导出的那份；自带隔离状态目录的测试。它起的守护进程在 `endpoint.json` 里写 `released: true`。
+  - 设了 `FUSHI_SCHED_SCOPE=shared` 的其余检出：代数更新的、同代数但哈希不同的（两支分支取了同一个号）、什么登记都读不到的，照样用私有守护进程，首行写明原因；只有代数更旧的当共用守护进程的客户端（合并门起旧头提交时用），没有守护进程时启动已发布的那份，不用自己的代码。
+  - 守护进程自己也把关：已发布的只给说明自己也是已发布的新代数让位（hello 的 `purpose` 为 `retire +released`）。旧代码不会说，被拒绝并写进 `daemon.log`；那边的命令报错退出，不会顶掉大家的。
+  - 占着位置却没写 `released` 的守护进程，不论代数多少，已发布的客户端一来就让它退休；私有客户端转交作业前也会先启动已发布的那份去核对。
+  - 合并后换代不变：谁先拉到新的 `origin/develop`，谁的检出（或部署副本）就有资格，旧的做完手头的再退。没有部署副本的机器只看自己检出里的 `origin/develop`。
+  - 起因：云端会话给每条命令都设 `FUSHI_SCHED_SCOPE=shared`，2026-12-31 一个多小时里，未发布的分支三次一跑测试就顶掉了正在服务的守护进程。会话环境现在不设这个变量。
+- **别的机器只从共用守护进程接活，私有 checkout 的作业交给共用队列**（代数 40，拍板 infra-sched-private-daemon-fairness）：私有守护进程（`serve --private`，`SchedDaemon.drivesRemotes = false`）不探测、不预推、不占远端槽、不给任何远端节点派批次；它仍列出配置里的远端节点，只能在远端跑的单元按「结构上跑不了」交回并写明 `kSchedPrivateRemoteWhy`（不会被当成「配置里没有该平台」留给 CI）。私有 checkout 的客户端（`sched_client.dart` `SchedClient.privateScope`）把**可能去别的机器的作业**（有快照、`nodes` 里有本机以外的节点，`schedJobMayGoElsewhere`）经**委托线**交给共用守护进程：hello 的 `purpose: delegate` + `delegate: <kSchedDelegateProtocol>`，共用守护进程**不看客户端代数**、只看委托协议号相同就收（`SchedDelegateLink`），这类作业于是和别人的作业在同一个公平队列里排，本机 / 远端的放置都由共用守护进程决定（本机批次照样 `runLocal` 回客户端在自己的 Job 里跑）；租约和钉在本机的作业仍归私有守护进程。委托线 = `kSchedDelegateMessages`（作业、`placeable`、`status` 的消息，不含租约）及其字段、加上作业携带的 unit / work / snapshot 的键，`sched_protocol_test.dart` 按委托协议号钉这一面（`_releasedDelegate`），字段或含义变了而号没变就红。没有共用守护进程在跑（它空闲 30 分钟自退）或在跑的比 `origin/develop` 登记的代数老时，客户端启动**已发布的**调度器，绝不用自己的代码：`sched_launch.dart` `schedEnsureReleased` 用私有索引（`GIT_INDEX_FILE` + `read-tree` + `checkout-index`，不碰本 checkout 的索引与文件）把 `origin/develop` 的 `tool/` 导出到 `<heavyStateDir>/sched/released/<树哈希>/tool`，配一份把本 checkout 的包写成绝对路径的 `package_config.json`，在那里跑它自己的 `sched.dart ensure`（`FUSHI_SCHED_SCOPE=shared`），由已发布的代码自己编译、退休旧代、拉起共用守护进程。共用守护进程答了却不收委托（代数 39 及更早没有委托线、委托协议号不同）时不替换它：作业只在本机跑（经私有守护进程、去掉快照），事件流里一条 `SchedNote` 写明原因。`heavy.dart --status` 在私有 checkout 下另列共用守护进程的视图。改委托线本身的 PR（号与 develop 不同）合入前它的作业只在本机跑；要实测远端驱动代码，用另一个 `FUSHI_HEAVY_DIR` 起一份隔离的调度器，配只有它用的 worker。2026-12-08 起因（BUG-5969 调查）：改了调度器 import 文件的 PR 跑 local_gate 时起的私有守护进程直接占远端节点、不进共用队列的公平排序，self-linux 一个 12 GB 槽被它的全量 dist_test 独占。
 - **掉线重投**：守护进程中途消失（断线、退休、`SchedFailed`）时入口重连并**重投一次**（租约与作业都幂等）；第二次仍失败才退 71（`kSchedUnavailableExit`），**绝不悄悄改成本机直跑**。
 - **本机任务由客户端在授权下执行**：守护进程不跑命令。本机租约回 `granted`（槽号 + 子进程环境），作业里放到本机的批次回 `runLocal`，命令都在客户端自己的进程（及其 Job）里跑；远端批次由守护进程经 ssh 驱动，结果流回客户端。
 
@@ -133,7 +283,7 @@
 - **远端整机内存把关**（代数 18，BUG-5746 续）：trusted Linux / macOS 节点的每个批次在 worker 上开工前当场准入（`worker_proc.sh` `wp_mem_admit`）：整机可用内存（Linux `/proc/meminfo` MemAvailable；macOS `vm_stat` 的 free + inactive + speculative 页）− 其它已准入作业仍保留的量 − 余量 `DIST_MEM_FLOOR_MB`（节点内存的八分之一、至少 1 GB，`schedRemoteReserveMb`）≥ 作业估计 `DIST_MEM_NEED_MB` 才开工，否则在 stderr 写 `::fushi-dist mem-short:: <估计> <可用> <保留> <余量>` 并以 77 退出、什么都不起。作业估计 = 该节点该内存键的实测 p95 + 10%，没有就用客户端自己的记账，不超过作业类上限（`schedRemoteNeedMb`）；不用上限当估计，因为 worker 量的是真实可用内存，估低了有下面的兜底。
   - **节点侧预留**：准入在 `/tmp/fushi-dist-mem/`（`DIST_MEM_DIR`）的目录锁下判断，并写一条 `res.<pid>`：`<pid> <起始时间> <估计> <已用> <有效期>`。刚开工的作业内存还没涨上来，MemAvailable 看不出它，预留替它占着「估计 − 已用」；采样器每 2 秒把作业进程组的实测常驻内存写进「已用」，作业涨到估计后由实测接管。预留随作业脚本存在、由采样器 / 心跳续期（`DIST_MEM_TTL`，120 秒），脚本死了或没人续期的下一次准入时丢掉；同一台机器上所有会话、所有协调端都走这一个目录，所以两个准入不会同吃一块内存。
   - **兜底**：`DIST_MEM_CAP_MB` 上限照旧；另外作业超过自己的估计、且整机可用内存已不到余量一半时，采样器收掉它（报 over-cap，`<估计> <实测>`），按「超上限换节点」处理、峰值计入记账——被收掉的是超出准入量的那个作业，而不是内核 OOM killer 随手挑的。
-  - **调度器侧**：别人占着的 busy 槽只算占槽、不算本调度器的记账，那份内存由 worker 判断；本调度器自己的记账照旧。worker 拒绝（`SchedRemoteFailureKind.memory`）不算单元的失败、日志结果记 busy，**被拒的那个作业**在该节点按 busy 的退避（连续拒绝翻倍）歇一阵、下一批按 worker 报的空间切，期间这个作业不往那里派，`--status` 的节点行写「short of memory for N job(s)」。**拒收只记在被拒的作业上，不是节点事实**（代数 36，BUG-5969，`sched_daemon.dart` `_Job.memShort` → `SchedJob.memShortWhy` / `memShortUnits`）：拒收说的是「这个作业这批的需求」对「机器当时的空间」，别的作业（本守护进程的或别的守护进程的）需求不同，照常派、由 worker 各自准入；此前它记在全机共用的节点记录里，一个胖作业 13 GB 的批次在 16 GB 的 self-mac 上一晚被拒 246 次，每次都让 self-mac 对本机所有调度器的所有作业歇 30 秒到 4 分钟。**拒收只算暂时不可用，结构上放不下在派发前就判掉**（2026-12-02 复审改正：同日一版按拒收时 worker 报的「可用 − 余量」判该节点对该作业永久不可行、记进作业的 `memRefused`，可用量是运行期的瞬时值——别的批次、别的运行、主人的程序占着时也会不够，本可几分钟后跑成的 suite 被当场判 NOT RUN 退 72；已删）。结构判据只有一个：远端节点的上限 / 预算 = 按比例算的预算与「内存 − 余量」取小（`sched_model.dart` `schedRemoteLimitMb`，`_RemoteNode.memBudgetMb` 与 `schedRemoteCapMb` 同用），即 worker 在空机上最多能准入的量；一批的记账超过它就是「不可行」（`sched_policy.dart` `_memoryLimitBar` → `SchedWaitKind.cannot`），派发前排除、所有节点都放不下时立刻交回（退 72）。发给 worker 的估计（`_remoteMemory` → `DIST_MEM_NEED_MB`）按上限截住，所以 worker 的 mem-short 只能说明「此刻别的东西占着内存」：节点按退避歇一阵，单元等它（`SchedWaitKind.unavailable`），上界交给 `kSchedStalledFor`——被拒的批次不算开跑，单元的「卡住」时钟不清零（`_Job.ran` 只在批次真跑过后调），反复拒收、偶尔放行的节点也拖不住单元超过 10 分钟；满了按「卡住」交回（退 75，见下）。`memBudgetShare` 写到接近 1（如 `1/1`）时预算曾超过 worker 能准入的量，正是这类「派过去必被拒」的来源，现由上限取小消除。批次跑着被 OOM killer / jetsam 收掉（也是 memory 类，但真跑过）则与其它无结论的失败一样计入该单元在这台的失败次数，同一台第二次就不再派。Windows（Git Bash 读不到内存）与 shim 节点（命令由已装 shim 决定，不带环境变量）不把关，仍按「busy 槽结束空闲」。
+  - **调度器侧**：别人占着的 busy 槽只算占槽、不算本调度器的记账，那份内存由 worker 判断；本调度器自己的记账照旧。worker 拒绝（`SchedRemoteFailureKind.memory`）不算单元的失败、日志结果记 busy，**被拒的那个作业**在该节点按 busy 的退避（连续拒绝翻倍）歇一阵、下一批按 worker 报的空间切，期间这个作业不往那里派，只有被拒之后本调度器在那台上结束的批次腾出了不少于当时所缺的内存，才提前再试（代数 90；连续拒绝的次数照计，真跑过一批才清零，所以占着内存的是别人时不会越试越勤），`--status` 的节点行写「short of memory for N job(s)」。**拒收只记在被拒的作业上，不是节点事实**（代数 36，BUG-5969，`sched_daemon.dart` `_Job.memShort` → `SchedJob.memShortWhy` / `memShortUnits`）：拒收说的是「这个作业这批的需求」对「机器当时的空间」，别的作业（本守护进程的或别的守护进程的）需求不同，照常派、由 worker 各自准入；此前它记在全机共用的节点记录里，一个胖作业 13 GB 的批次在 16 GB 的 self-mac 上一晚被拒 246 次，每次都让 self-mac 对本机所有调度器的所有作业歇 30 秒到 4 分钟。**拒收只算暂时不可用，结构上放不下在派发前就判掉**（2026-12-02 复审改正：同日一版按拒收时 worker 报的「可用 − 余量」判该节点对该作业永久不可行、记进作业的 `memRefused`，可用量是运行期的瞬时值——别的批次、别的运行、主人的程序占着时也会不够，本可几分钟后跑成的 suite 被当场判 NOT RUN 退 72；已删）。结构判据只有一个：远端节点的上限 / 预算 = 按比例算的预算与「内存 − 余量」取小（`sched_model.dart` `schedRemoteLimitMb`，`_RemoteNode.memBudgetMb` 与 `schedRemoteCapMb` 同用），即 worker 在空机上最多能准入的量；一批的记账超过它就是「不可行」（`sched_policy.dart` `_memoryLimitBar` → `SchedWaitKind.cannot`），派发前排除、所有节点都放不下时立刻交回（退 72）。发给 worker 的估计（`_remoteMemory` → `DIST_MEM_NEED_MB`）按上限截住，所以 worker 的 mem-short 只能说明「此刻别的东西占着内存」：节点按退避歇一阵，单元等它（`SchedWaitKind.unavailable`），上界交给 `kSchedStalledFor`——被拒的批次不算开跑，单元的「卡住」时钟不清零（`_Job.ran` 只在批次真跑过后调），反复拒收、偶尔放行的节点也拖不住单元超过 10 分钟；满了按「卡住」交回（退 75，见下）。`memBudgetShare` 写到接近 1（如 `1/1`）时预算曾超过 worker 能准入的量，正是这类「派过去必被拒」的来源，现由上限取小消除。批次跑着被 OOM killer / jetsam 收掉（也是 memory 类，但真跑过）则与其它无结论的失败一样计入该单元在这台的失败次数，同一台第二次就不再派。Windows（Git Bash 读不到内存）与 shim 节点（命令由已装 shim 决定，不带环境变量）不把关，仍按「busy 槽结束空闲」。
   - **拒收后缩小的批什么时候变回来**（代数 66，BUG-6441）：作业被拒收后，它在该节点的单元上限（`_MemShort.units`）有两条解除依据：拒收时在跑的本调度器任务结束（BUG-5978）；worker 每次准入成功在 stderr 报的 `::fushi-dist mem-room:: <可用−保留−余量>`（准入那一刻、不含这批自己），调度器按它逐批重算上限（`_roomSeen`），所以占内存的是别的调度器（换代时并存的旧守护进程、别的机器）或机主程序也一样能恢复。空间不到被拒那批的需求时，单元数始终少于被拒的数量，不会来回被拒。
   - **节点的 room：上限与准入同一口径**（代数 40，拍板 infra-sched-remote-limit-vs-admission）：上面的结构上限只看内存总量（self-mac 13056 / self-linux 15872 MB），worker 却按当时可用准入，空闲时也只有约 11.5 / 16.9 GB，没测过的作业（如 analyze）被估成上限、在远端永远被拒。现在 trusted 节点的探测还回报 `mem_idle_mb`（已装的 `worker_proc.sh` `wp_mem_idle_mb`：此刻可用 + 活着的准入预留已占的量，即「机器上没有 fushi 作业时」准入读到的可用量，只读、不删预留），节点记录存 `memIdleMb` / `memIdleUs`（`sched_remote_nodes.dart`，本机所有调度器共用），3 分钟内（`kSchedMemIdleFresh`）的值给出节点的 **room** = `mem_idle_mb` − 余量，不超过结构上限（`sched_model.dart` `schedRemoteRoomMb`，`SchedNode.memRoomMb`）。room 只用在会随机器负载浮动的地方：没测过的作业在该节点的先验记账与发给 worker 的估计（`DIST_MEM_NEED_MB`，`_remoteMemory`；本内存键自己的实测不截）都按 room 截住，所以空机上一定准入；预算求和（`schedBudgetFits`）按 room 与上限取小；test / itest 批次切到需求放得进 room 的单元数（`_roomOf` → `memShortUnits`）；连最小批次的需求都超过 room 时该节点对这个作业算**暂时不可用**（`memShortWhy`，「its room is N MB … < the M MB a batch of this needs」，不算拥塞，按 10 分钟上界），**不再派过去白跑被拒**。room 从不作为「跑不了」的判据（72 仍只看结构上限）：它随主人别的程序浮动，按它判永久不可行就是 #4821 复审否决的错。没报 `mem_idle_mb` 的节点（shim、已装 worker 文件早于这项、探测过期）没有 room，只按结构上限。
   - 代数 19 的「只对带准入的快照放宽」（`workerAdmitsMemory` / `checksMemory`）在代数 20 随「空闲例外」一并删除：不再有按空闲放行的规则，也就无需判断快照是否带准入。
@@ -141,13 +291,16 @@
 - **节点单独弄错的那类 suite 先不派给它**（代数 76，BUG-6864，`sched_node_wary.dart`）：合并门判定为「该机器问题」的红记在 `<heavy 状态目录>/node_faults.jsonl`，守护进程拿它和 `tasks.jsonl` 里该节点跑过的 suite 数（字段 `spawnUnits` 分出「自己起进程的」）比。① 单个 suite：只在该节点红过的，24 小时内不派去，在新的提交上再犯就翻倍，最长 7 天。② 一类 suite（自己起进程的 / 其余的，分开算）：7 天内错 3 次以上、涉及 2 个以上提交、且占该节点跑过的这类 suite 的 2% 以上，就歇 6 小时，每多错一次翻倍，最长 48 小时；到期自动放回，再错一次又歇，不再错就随跑对的数量降到 2% 以下。**只是优先避开，不会没人跑**：别的节点此刻都接不了（离线、不健康、没有同平台的），或这个 suite 已经等了 20 分钟，就照样派给它。已在别处跑着的 suite 不往它那里派第二份。`--status` 的节点行写明避开了什么、为什么、几小时后再试。不按机器名写死，没有人工开关。没有改成「减并发」：实测 wight-win 本来就只有 1 个槽，单独一个 suite 一批照样超时，慢的是起子进程（中位 2.3 倍，p90 6 倍，个别 25 倍）
 - **没跑出测试事件的 test 批次不是判决**（代数 41，BUG-6029）：test 批次以非 0 结束、stdout 里一条 `flutter test --reporter json` 事件都没有时，`sched_remote_ssh.dart` `_judge` 判为 infra，单元改派、不记红。输出里有机器拒跑的信号（`sched_worker_config.dart` `distNodeRefusalLine`：文件被占用 / 拒绝访问，含 `distMachineFailureLine` 那几类）→ `machine`，立即隔离；没有说明 → `noEvents`，同一节点自上次判决起第 `kSchedNoEventsQuarantineAfter`（2）次即隔离，不要求来自 2 个作业。起因：wight-win 的 `build/native_assets/windows/sqlite3.dll` 被批次外的进程占着，每批 40 秒 exit 1，1017 个 suite 被 local_gate 记成 never started 的新红。
 - **中途死掉、没报出结果的 test 批次也不是判决**（代数 42，BUG-6030）：runner 以非 0 退出、没有 `done` 事件（或一条事件都没有）且没有任何测试报错时，`dist_results.dart` `DistBatchResult.runAborted` 把它记为 infra；`sched_dist_job.dart` 按「没有公平运行」整批换节点重跑一次，没开跑的 suite 不记红。重跑仍中止的没有公平运行，local_gate 照样判不绿（真回归不会被放过）；报过错的批次照旧是判决。起因：本机 `flutter test` 批次中途以 255 退出、stderr 为空，每次在跑的 suite 都不同，gate 历史里 9 次，一次把 111 个没开跑的 suite 记成新红。
+- **说全过却少了几份的 test 批次也不是判决**（BUG-6969）：runner 退出 0、`done` 为成功、没有报错，但给它的套件里有几份一条事件都没有，`DistBatchResult.suitesUnreported` 把它记为 infra，整批换节点自动跑一次；那边还缺或有红，照样不是绿。以前判红，而且因为不知道哪个用例红、一次都不复跑，要人手动重跑。
 - **测试进程在套件加载前就没了，也不是判决**（BUG-6861）：某个套件只报「Connection closed before test suite loaded」，一条断言都没跑，且整批没有别的报错时，`DistBatchResult.testerGone` 记为 infra，只重跑没起来的那几个套件一次；不避开原节点（只有本机能跑的套件，避开就没处重跑），重跑还这样仍判红。编译失败的报错不是这一句，照旧直接判红；夹着别的报错也照判。
 - **本机也按实测记账**（代数 38，BUG-5976）：本机批次的峰值和远端一样写进共享峰值文件（`node_peaks_v3.jsonl`，node = `local`），客户端没带自己的实测（`memMeasured`，heavy.dart 的 heavy_history）时，本机按该内存键在本机的实测 p95 + 10% 记账，而不是客户端发的数——dist_test 发的是测试上限 12288 MB，本机 dist 批次曾一律按它记账（峰值中位 4.4 GB）。
 - **develop 的 worker 脚本接受所有仍在运行的调用方代数**（2026-12-04 #4872 二次复审）：每一代守护进程都从 develop 读 worker 脚本装到 trusted 节点（shim 节点由自动更新换成 develop 的），所以 develop 上的 `worker_*.sh` 必须照常接受还在跑的旧代数的命令形状——新增的参数 / 环境变量一律可缺省，缺省时按旧语义走，不能退 2。现有的两处：`DIST_TENURE` 缺省时取锁的当前 owner（`worker_proc.sh` `wp_claim`；旧调用方不留 `handover` 标记，锁不会在它手里被接走，所以安全）；`worker_prepare.sh` 不带 commit 时跳过 checkout 阶段（代数 ≤30 自己先 checkout）。守卫：`fushi/test/tools/dist_worker_watch_test.dart` group「callers of generation 30 and before」用上一代的命令形状调 develop 脚本，必须照常成功；以后改 worker 脚本的调用约定，就往这组里加上一代的形状。
 - **节点状态归本机**（代数 29，`fushi/tool/sched/sched_remote_nodes.dart`）：每个远端节点的探测结果（健康与否及原因、Flutter 版本、内存、host 可执行文件、shim 脚本版本）、机器级失败及期限、prepare 失败的 key 及期限（内存拒收代数 36 起归作业，不在这里，见上），记在 `<heavyStateDir>/remote-nodes/<节点>-<哈希>.{a,b}.json`（同上的双份写），改动在 `.write.lock` 下同步读-改-写，本机所有守护进程共用。**同一时刻只有持 `.probe.lock` 的那个守护进程探测**（自己用不了这个节点的守护进程——trusted 节点它还没读到 develop 的 worker 文件——不拿探测锁、不写记录，只读），别的守护进程每轮读结果（`_syncNodes`），记录里半个探测周期内有过探测就不再探。探测结果在写锁内按记录里的最新状态合成（别的守护进程刚记下的机器级失败不会被盖回健康）；探测或写记录出错都在 finally 里放掉探测锁。只属于某个守护进程自己的不健康原因（trusted 节点它还没读到 develop 的 worker 文件）不是机器事实、不进探测结果：`SchedRemote.ownWhy` 每次现读，`_RemoteNode.unhealthyWhy` = 记录的原因 ?? `ownWhy`，读到 worker 文件当轮即重新放置。2026-12-04 #4869 复审起因：N 个守护进程每分钟各探一遍朋友的机器，一个学到的失败（连不上、prepare 不了、内存不够）别的要各自派活再撞一次。
 - **健康探测**：有客户端时每 60 秒对每个远端节点发一次 `hello`（20 秒上限）：连不上、暂停、空闲磁盘低于 `min_free_disk_gb`（worker 没报就按 20）、Flutter 版本读不出都算不健康，**放置前就排除**，探测通了再恢复；作业钉的 Flutter 版本（`fushi/.fvmrc`）与节点不同的也不派。不探测 github / pub 可达性。
+- **节点只接本平台专属的活**（代数 86，BUG-6915）：机主在 `~/.fushi-worker/limits` 写 `OWN_PLATFORM_ONLY=1`，`hello` 回报 `own_platform_only=yes`，这台只接平台集合恰好是它自己一个平台的单元（只能在 macOS 跑的套件、macOS 编译检查），别的机器能跑的一律不派，哪怕它空着（`sched_policy.dart` `_unitNeedsBar`）。给机主自己在用的机器：每个测试文件的内核约 420 MB，成批跑时整盘持续 300～400 MB/s，会拖慢机主的程序。早于第 86 代的调度器不认识这一项；要立刻全停用 `shim pause`。
 - **节点缓存自动清理**（代数 59，BUG-6402）：每 30 分钟的能力探测（`worker_slot.sh exes`）顺带在后台起 `worker_cache.sh sweep`，磁盘低于下限、派不到活的节点也照样清。清的是 2 天没用过的（`DIST_CACHE_UNUSED_DAYS`）：各检出的 `flutter_build`、测试编译缓存、按键保存的原生库、`native/*/target`，以及 macOS 上被杀的 Chrome 留下的自身副本。每类最近用的一份永远留着；正在干活的检出跳过。只管节点自己的检出，机主别处的旧工作树不碰。
 - **失败分型**（`_remoteFailed`）：槽忙（锁被别人占着）→ 该槽当作被占 30 秒，连续再忙一次翻一倍、最多 8 倍（`schedBusyBackoffFactor`，批次真拿到槽后清零）；被占期间是节点事实 `SchedNode.busySlots`，**没有预计结束时刻**，hold-back / 最早完成 / 投机 / ETA 都不把它当作「快空了」（代数 9；此前它被当成一个在退避结束时结束的在跑任务，2026-11-30 一个只能在 Windows 跑的单套件作业因此一直为被别的 dist_test 占着的 wight-win 让路、每 30 秒派过去一次又 busy，等了 6 分钟）；连不上 → 节点不健康直到探测通；**prepare 失败 → 同一 prepare key（代数 50 起为 `tree:<快照 Git 树哈希>`，包含原生源码和未提交改动，成功归因也用它；worker 的 `pub.key` 只用于依赖预热）的作业 30 分钟内不再派到这台（cannotPrepare）**；其它失败 → 这些单元不再派到这台；同一单元在同一台第二次连不上 / prepare 失败也不再派到这台。槽忙不算单元的失败（不进 avoid，同节点别的空槽照用）。一个单元在两台不同机器上都失败后只能回本机（作业允许时）。**「单元还有没有出路」只有一个判定点**（`sched_policy.dart` `schedUnitOutlet`，与放置同一套可行性，加上「每个槽都被别人的运行占着」的节点），守护进程每一轮对每个待放单元都问一次、不缓存结论：再也放不下 → 立刻作为放不下交回（`noNode` 只表示**配置里根本没有**有该平台 / 能力的节点（`schedNoConfiguredNode`，与作业无关），只有这种 Linux 套件才「留给 CI」（`DistNoWorker.forUnit`）；节点存在但对本作业不可用——不在 `--workers` 里、快照没建成所以远端不许、Flutter 版本不同、都失败过——一律算没跑、判红。2026-11-30 前 `noNode` 按「本作业去掉 avoid 后仍放不下」算，Flutter 不符 / 没快照 / `--workers` 排除时 Linux 专属套件没跑也 PASSED）；暂时放不下（能跑的节点都不健康 / cannotPrepare / 每槽都被别人占 / worker 刚报内存暂缺在退避）→ 自上次真正开跑起累计卡住满 10 分钟（`kSchedStalledFor`，排在自己任务后面等槽不算；被 worker 按内存拒收的批次不算开跑）就交回。**拥塞不算卡住**（代数 36，BUG-5969）：能跑它的节点都健康、只是被别的工作占着——槽全被别的运行占着，或 worker 拒收时有别的已准入工作占着内存（`held` > 0）或节点上有别的运行（`SchedJob.memShortCongested`，`SchedOutlet.congested`）——这段时间另记一只钟，上限 60 分钟（`kSchedCongestedFor`），不按 10 分钟判 NOT RUN；节点不健康、prepare 失败、或拒收时节点上没有别的工作（空闲也放不下）仍按 10 分钟。起因：#5015 的 local_gate 有 3 个只能在 mac 跑的 suite，self-mac 只是被别的 gate 的批次占着（可用 5780 MB、其中 2821 MB 被已准入工作占着），等满 600 s 被判 NOT RUN。即有界规则：所有节点对单元都是「配置上就不满足 / 本作业已排除 / 超过节点内存上限 / 已失败过」→ 立即结束（结构上不可行）；只剩暂时不可用的 → 累计 10 分钟后结束（卡住）。交回消息 `unplaceable` 带 `stalled` 区分两者。**退出码分开**：结构上不可行退 72（重排没用，改节点或参数才行），卡住退 75（与 `--wait-max-min` 到点同类：没跑、等可用节点等到了上界，稍后重排可能就跑成）——两者对调用方的处置不同，所以不共用 72。test 作业里没跑的 suite 全是交回的（不留给 CI）、跑了的都绿时：其中有结构上不可行的，末行 `DIST TEST VERDICT: NOT RUN - no node can run N of M suite(s)...: <逐节点原因>`、退 72；全是卡住的，末行 `DIST TEST VERDICT: NOT RUN - no node was available for N of M suite(s)...`、退 75（`sched_dist_job.dart` `schedTestExitCode`；此前退 1，与真红分不开），有红批次仍退 1。单个作业（analyze / build）同理：`DIST ...: NOT RUN - no node can run it: ...` 退 72，`DIST ...: NOT RUN - no node was available: ...` 退 75。2026-11-30 首次联调一个只能在 Linux 跑的单元在唯一的 Linux 节点失败后永远排队（「1 suites left」），根因是「永不可放」结论在失败前就缓存了、复查又是另一套不看平台的判定；守卫是 `sched_daemon_test.dart`「every unit ends, whatever the nodes do」（随机失败序列下作业总会结束）。
+- **安卓编译检查断在下载上，就在那台接着编**（BUG-6970，`worker_build.sh` `build_cut_off`）：Gradle 报的每一条失败都是「取不到资源」（断连、超时、5xx、408 / 429）时，在同一个检出里再起 Gradle，最多两次，做完的任务不重做。文件不存在、其它 4xx、夹着任何别的失败，都立刻报红。两次都续不上，才由发起的机器自己编。
 - **远端批次怎么结束的**（代数 37，BUG-5974，`sched_worker_config.dart` `distRemoteEnd`）：`worker_run.sh` / `worker_analyze.sh` / `worker_build.sh` / `worker_watch.sh`（prepare）一旦开工，退出前往 **stdout** 最后写一行 `::fushi-dist exit:: <nonce> <rc>[ over-cap=<上限>/<用量>][ oom-kill=<次数>]`（`worker_proc.sh` `wp_exit`；字段由 `wp_work_end` 填，代数 40 / BUG-5993：「这次结束不算判决」的事实与退出码同一行到达，调度器只认这一行，`sched_worker_config.dart` `DistExitStatus`；stderr 上只剩峰值记账与开工前的拒收），含 TERM / INT / HUP trap 路径；开工前的拒绝——busy、refused、内存不够、缺工具链——不写，照旧靠 stderr 标签）。`<nonce>` 由调度器每步现生成（`DistExitLine`）：trusted 走 `DIST_EXIT_NONCE`，shim 走 `exit-line <nonce> <步骤>`（hello 报 `exit_line=yes` 才发）；`worker_proc.sh` 一被 source 就把它从环境取走，工作进程看不到。只认 nonce 对得上、字节完全一致、且是 stdout **最后一行**的那一行（`DistExitTail` 把疑似的一行压到下一行来了再放行为普通输出），工作自己打印的标记行伪造不了结论。调度器据此分四支：有这一行 → 按它的 rc 判结果，**远端测试自己退 255 照样记红**、不换节点；没有这一行且 ssh 退 255 → 连接层失败（infra，换节点）；没有这一行且 ssh 退负数（Windows OpenSSH 下远端被信号杀 = -1）→ 远端进程异常终止（infra，换节点，不再把 -1 当测试退出码）；发了 nonce、工作已开跑（ssh 退 0，或 stdout 有输出）却没有这一行 → 结束报告在路上丢了（`DistRemoteNoExitLine`，infra，换节点；代数 40，不再把 ssh 的 0 当判决）；其余照旧（`distRemoteExitCode` 读标签）。lock / prepare / kill / 装脚本 / 探测这些控制步骤也经同一个 `distRemoteEnd`（`_remoteEnd` / `_stepCode`）：255 → unreachable，负数 → ended abnormally（`other`，不再被当成 prepare 失败或远端退出码）。这一行在 stdout 上、在工作所有输出之后，所以收到它就收全了输出；被采样器收掉后 `worker_run.sh` 不再跑后续分块、`worker_build.sh` 不再跑后续步骤（`wp_over`）；它不转发给作业。ssh 退出后 stdout 在 10 秒（`kSchedOutputDrain`）内还没收尾的批次记 infra（输出途中被截断，BUG-5983）；作业侧 `DistBatchResult.streamCut`：运行器退 0 却没有 `done`、也没有错误事件，同样算 infra（首跑换节点、复跑记 `rerunInfra`），不再判 redOnBoth。trusted 节点在 `workers.local.json` 写 `"scratchDir": "/abs/path"` 时，以 `DIST_SCRATCH_DIR` 交给 worker（BUG-5982；shim 节点由主人写 `~/.fushi-dist/scratch-dir`）。老 worker 脚本（还没自动更新的 shim）和没收到 nonce 的步骤没有这一行，255 仍按连接失败处理；代数 36 及更早的守护进程会把这一行当一行普通输出转给作业（开工后才写，不影响它们的 busy / refused / 内存拒收判定）。
 - **重型套件按个数切批**（代数 40，BUG-5993）：单个 tester 就占数 GB 的套件（整仓源码解析成语法树的守卫）在文件头写 `@Tags(<String>['mem-heavy'])` + `library;`（`dart_test.yaml` 已声明；`dist_plan.dart` `kDistMemHeavyTag` → `SuiteRequirement.memHeavy` → `SchedUnit.memHeavy`，随单元上线）。切批（`sched_policy.dart` `_cut`）时一批最多放 `schedMemHeavyMost(批次上限)` 个（上限 = 作业类上限与节点预算取小；`(上限 - kDistTestBatchBaseMb 4096) / kDistMemHeavySuiteMb 5120`，至少 1 个，12 GB 上限即 1 个），多的留给后面的批次；发给 worker 的估计（`DIST_MEM_NEED_MB`）至少是 `schedMemHeavyNeedMb(重型个数)`（`schedRemoteNeedMb` 的 `heavyMb`），尺寸档的实测再小也不低于它。起因：5 个全仓 AST 守卫在 `--concurrency=5` 的同一批里同时加载，self-mac 上组内存越过 12 GB，此前批次只按尺寸档记账。新写的全仓守卫若单跑峰值上 GB 级，加这个标签。
 - **远端槽归本机、不归某个守护进程**（代数 29，`fushi/tool/sched/sched_remote_claims.dart`）：一个远端槽（按 host + checkout 路径定键）的 tenure、是否持锁、已推 / 已 prepare 的提交、最近一次使用与使用者，只记在 `<heavyStateDir>/remote-slots-2/<节点>-<哈希>.{a,b}.json`（代数 31 从 `remote-slots/` 挪来：代数 31 的 shim 步骤带 `as <tenure>`，与发裸步骤的代数 30 及以前的守护进程不共用 tenure）（两份交替写，每份带序号与 sha256 校验和，读取取最新的完整一份，写到一半崩溃也只丢这一次写、不会把记录写空；`sched_machine_record.dart`）；谁**此刻**在用由同名 `.lock` 上的 OS 排他锁说了算（`SchedRemoteSlotClaim`）。认领只覆盖一次使用：批次从 `ready()` 拿到 → 任务结束时守护进程 `yieldSlot()` 放（每个远端任务结束都走 `_finishTask` 这一处）；预推、空闲释放只在自己那一段里认领。批与批之间不占认领，本机别的守护进程随即以**同一个 tenure** 接着用（远端锁本来就写着它，不用重拿、不等 15 分钟陈旧），读记录即知 warm / have。别的守护进程正在用的槽（`SchedRemote.inUseElsewhere`，每轮随本机外来占用一起读）放进 `SchedNode.busySlots` 绕开、**不退避**；放置后、拿槽前被别人抢先认领回 `taken`（不算失败、不退避、单元退回）。`busy` 只剩「本机调度器都不认识的 run」（别的机器、本机代数 29 以前的守护进程），消息里写明。空闲释放（`release(idleFor:)`）与退出时的 `close()` 不放别的守护进程刚用过（10 分钟内）的槽；守护进程死掉时 OS 锁随之释放，记录留给下一个。2026-12-04 起因：每个守护进程各记一份 tenure、提交即给所有槽预推拿锁、空闲 10 分钟才放，共用守护进程撞到的 471 次 busy 里 58 个 run id 有 51 个是本机私有守护进程的 tenure（单个 run id 被撞 55 次），self-mac 两槽占用率 0.02。锁丢了（含步骤卡死）一律以原 tenure 重拿，远端若仍以它持锁即认作自己的，不会撞上本机自己留下的锁。**正常续租与接管不可信状态分开**：锁丢过（`lost()`），或读到的记录还标着「在用」（`inUse`，它的守护进程没放就没了）时，这个槽按冷处理（held / warm / have 清空），重拿时走**回收**：trusted 发 `worker_slot.sh take <checkout> <tenure> 0 reclaim`（owner 是自己也先跑 `worker_kill.sh` 收掉上一步留下的进程），shim 在 `lock` 成功后先发 `kill <slot>`，确认收完才 checkout / 跑；kill 失败则这次拿槽算失败，下次再回收；`worker_slot.sh` 回收时没有 `worker_kill.sh` 或它退非 0 都以 2 拒绝、锁仍归自己，新拿锁时 `worker_kill.sh` 退非 0 则放掉刚拿的锁再拒绝（2026-12-04 #4869 复审：同 tenure 重拿时 worker 只 touch 锁，下一批与卡死步骤的残留进程并排跑）。**远端没确认结束的一步也走回收**（代数 38，BUG-5980）：批次（或 prepare）的 ssh 退 255 且没有退出行、远端被信号杀、或本调度器 kill 了但 `worker_kill.sh` / shim `kill` 没答 0 时，远端可能还在跑（掉线的 `worker_run.sh` 要等心跳写失败、最多 30 s 才停），槽记为 `unsettled`（写进本机槽记录，带哪个调度器、哪一步）；本机**任一**守护进程下一次 `ready()` 这个槽先以原 tenure 回收（warm / have 不清、不重新 prepare），成功才清；`run()` 在 `unsettled` 时直接拒。放锁（`finish` / `drop`）后清掉——下一次是新锁，新锁本来就先收残留。2026-12-08 起因：t1932 掉线 23 ms 后 t1936 在同一槽开跑；第 37 代及以前的守护进程不认这一项，靠远端 `wp_claim` 判 busy(75) 兜底（BUG-5973）。日志与远端消息里槽一律按 worker 的编号写 `节点#N`（从 1 数，`sched_model.dart` `schedSlotLabel`，守护进程与 `sched_remote_ssh.dart` 同用）。
@@ -161,9 +314,44 @@
 ## 4. 调度策略（`sched_policy.dart`，纯函数，`--replay` 与 ETA 用同一个）
 
 - **可行性**：节点健康；在作业的 `nodes` 内（`--workers`）；本机要 `localAllowed`、远端要 `remoteAllowed`；单元的平台 / 能力（golden、realdata、itest 与 node、ffmpeg、python、chrome …）；远端 Flutter 版本等于作业的；prepare key 不在 cannotPrepare；单元没在该节点失败过；有空槽（foreign 槽算占用）；一批的记账不超过该节点预算（超过即「跑不了」，不排队、不计入预测，等待原因写明两个数；`sched_policy.dart` `_memoryLimitBar`，所有作业类同一条），且与在跑任务的记账之和放得进预算；同 worktree 的独占任务不重叠。
-- **优先级**（代数 44，2026-12-09；分支上先占的是 39，合入时 develop 已到 43）：作业带 `SchedPriority`（`normal` / `gate`），排序先按优先级、同级内再走下面的公平规则（开发小作业在它们前面，见下一条）；正在跑的批次不抢占。`gate` 只给合并门：`local_gate.dart` 起的每个 `dist_test` 都只经 `_runDistTest`、带环境变量 `FUSHI_SCHED_PRIORITY=gate`（不用 `--priority=gate` 参数：merge-base 那侧跑的是 base 自己的旧 `dist_test`，不认识新参数会 exit 64，整轮基线作废），别的入口不许要 gate 级（守卫 `sched_priority_test.dart`），heavy 租约一律 `normal`。gate 作业只被本机内存挡时当轮就预留，不等 5 分钟；normal 的预留不挡 gate。起因：一次本机门墙钟 80 分钟、批次实跑 33 分钟，其余都排在开发会话后面。优先级随委托线走（`submit` 的 `priority` 字段，委托协议 2）：私有 checkout 交给共用守护进程的作业在那边照样按 gate 排。**局限**：只在同一个守护进程内排序；钉在本机、不经委托的作业（租约、无快照的作业）和共用守护进程之间仍先到先得；委托协议号与共用守护进程不同（develop 尚未合入本改动）时作业只在本机跑。
-- **开发小作业最先**（代数 72，BUG-6784，2026-12-25 用户拍板；`fushi/tool/sched/sched_quick.dart`）：次序是开发小作业 → 合并门 → 其他开发作业 → 协助分片。全自动按估算判，没有开关，不抢占在跑的。
-  - **什么算小**：非合并门的 test / analyze（含 `dart test` 租约），提交时估算总量不超过 5 分钟。测试按权重合计，analyze 按同一批目录最近几次的中位耗时。运行中追加的活让总量超过 5 分钟就不再算小。
+- **优先级**（代数 44，2026-12-09；分支上先占的是 39，合入时 develop 已到 43）：作业带 `SchedPriority`（`normal` / `gate`），排序先按优先级、同级内再走下面的公平规则（加急和开发小作业在它们前面，见后两条）；正在跑的批次不抢占。`gate` 只给合并门：`local_gate.dart` 起的每个 `dist_test` 都只经 `_runDistTest`、带环境变量 `FUSHI_SCHED_PRIORITY=gate`（不用 `--priority=gate` 参数：merge-base 那侧跑的是 base 自己的旧 `dist_test`，不认识新参数会 exit 64，整轮基线作废），别的入口不许要 gate 级（守卫 `sched_priority_test.dart`），别的作业和租约不是 `normal` 就是带理由的加急。gate 作业只被本机内存挡时当轮就预留，不等 5 分钟；normal 的预留不挡 gate。起因：一次本机门墙钟 80 分钟、批次实跑 33 分钟，其余都排在开发会话后面。优先级随委托线走（`submit` 的 `priority` 字段，委托协议 2）：私有 checkout 交给共用守护进程的作业在那边照样按 gate 排。**局限**：只在同一个守护进程内排序；钉在本机、不经委托的作业（租约、无快照的作业）和共用守护进程之间仍先到先得；委托协议号与共用守护进程不同（develop 尚未合入本改动）时作业只在本机跑。
+- **加急**（代数 90，2026-12-30 用户要求「速度优化、修复等优先排队」；`fushi/tool/sched/sched_urgent.dart`、`fushi/tool/test_flow/heavy_urgent.dart`）：次序是加急 → 开发小作业 → 合并门 → 其他开发作业 → 协助分片，不抢占在跑的。
+  - **谁算加急**：① 声明，`--urgent="<理由>"` 或 `FUSHI_SCHED_URGENT`；② 自动，检出相对 `origin/develop` 分叉点的改动（含未提交、未跟踪）过半落在调度器 / 本机重活 / 测试分发 / 构建提速工具（范围只写在 `kHeavyToolingPaths`，`tool/claude_hooks/` 里只算把重活送进调度器和管等待的那几个钩子；`docs/`、`CLAUDE.md`、`.claude/agents/`、`fushi/test/tools/` 和钩子的 `*.test.mjs` 不参与计数），所以顺带改了几个调度文件的大集成分支不算。自动只给点名测试文件的测试、analyze、构建和租约，成目录的测试要自己声明。判定先只对这几个路径跑 `git diff`，绝大多数检出到此为止。
+  - **合并门不受影响**：命令已带优先级（`FUSHI_SCHED_PRIORITY` 或 `--priority=`）时不再判加急，`local_gate` 起的作业从加急的检出或 shell 里跑出来仍是 gate。`FUSHI_SCHED_PRIORITY=urgent` 不存在：加急必须有理由。
+  - **轮流先跑，谁也不饿死谁**（`fushi/tool/sched/sched_share.dart`，每台机器一本账）。记的是时间：加急把别人挡在外面多久。
+    - **什么算挡**：某个别的作业，假如这台机器上没有加急（在跑的和给它留的内存），此刻就会开跑，现在却开不了（谁先给自己留内存也按没有加急时算）。内存是整台机器共用的，所以轻量道里的加急 analyze 占掉构建缺的内存也算。被别人自己的活挡着的不算：合并门一直占着内存，普通 analyze 本来就轮不到，和加急无关。
+    - **记和还**：挡着人时，他等的那种位置（槽或轻量道）全被加急占着，每分钟记 1 分钟；占一半，不记不还；占得更少或谁也没挡，就还，最多每分钟还 1 分钟。两种位置都有人等就按被占得多的那种。还账不看别人有没有真跑起来，所以没有还不掉的账。
+    - **冻结**：有人在等、但没有本调度器的活时他也用不了这台机器（槽被别的调度器占满、机器不健康、内存被别人占着），既不记也不还，也不约束加急。
+    - **排**：欠满 15 分钟之前加急在那台机器上排最前，之后轮到别人，还清了再轮到加急。还清之后仍没挡着人的时间（别人的批次还没跑完，或没人等）留给加急的下一轮，最多再加 15 分钟。加急排在最前的那个要等别人在跑的批次结束才有内存时，这段等待照样记账，但轮次等它开跑了才换。
+    - **轮到别人时**，加急排在其他开发作业后面（同时是开发小作业的按小作业排），只捡别人用不上的空位和内存：不管在跑的按什么先后结束，剩下的旁边原本开得了的别人，有了它也得照样开得了（包括它一占就会给自己留内存、挡住后面人的那个）。例外只有一个：按估算能赶在**别人自己**在跑的批次结束之前跑完的，可以用他们那批腾出来才有的地方；赶在加急自己的批次之前不算，否则估算偏短时一批带一批，永远接得上（2026-12-30 模拟：40 GB 上加急实际用时是估算的 2.5 倍，合并门 40 小时只跑了 4 批；64 GB 上 2 倍时一批没跑）。远端 worker 因内存不够退回过别人而加急正在那里跑时，等它跑完再派。
+    - **保证**，不论几个槽、几条道、多少内存、别人之间谁挡谁，也不论估算准不准（`sched_urgent_share_test.dart` 估算准、`sched_urgent_estimates_test.dart` 每批实际用时是估算的 0.4～6 倍且有一种加急长期 2～4 倍，两份合起来 168 组随机机器和活，每组 30 小时）：
+      - 只要有人在等又用得上，加急挡掉的平均不超过一半，另加「15 分钟 + 双方各一批」的一半。别的作业合起来至少得到没有加急时的约一半；随机场景里九成在 49% 上下或更高，最差见下表。
+      - 加急不会被饿死：最多让「15 分钟 + 双方各一批」，再加在跑的跑完，就又轮到它，而且那一轮至少开跑一批。随机场景里它一般得到独占时的一半，最差见下表。别人的批次比 30 分钟长时，加急每轮只有 30 分钟或自己的一批，可能不到一半。
+      - 没人等、或者别人用不上的，加急照用，不计账，所以它跑掉的槽位时间可以超过一半。例如 40 GB 机器上一个构建旁边放不下第二个构建，却放得下一个 analyze。
+      - 实测（2026-12-30，单台机器、没有外部占用；份额 = 占到的槽 / 道 / 内存里最多的那项，除以没有对方时的；比测试多抽了种子）：
+
+        | 估算 | 组数 | 别人最差 / 九成高于 / 中位 | 加急最差 / 九成高于 / 中位 |
+        |---|---|---|---|
+        | 准 | 156 | 44% / 49% / 50% | 34% / 50% / 50% |
+        | 每批 0.4～6 倍，内存紧，加急 2～3 种 | 252 | 36% / 49% / 50% | 24% / 45% / 51% |
+
+        最差那几组两边的等待上限都没破：加急最差的是别人一批就跑一两个小时（见上一条）。
+    - **最长等多久**（指别人里排在最前的那个，按实际用时，不是按估算）：等在跑的跑完，再加至多 30 分钟和加急的一整批。加急一批 120 分钟，就可能等两个半小时。
+      - 在跑的也可能是**别人自己最长的一批**：2 槽机器上合并门一批跑 600 分钟，两边各占一个槽，这 600 分钟里另一个槽可以一直开加急，普通任务等满 600 分钟。
+      - 机器被别的调度器占着或掉线的时间不算在内。
+    - **边界**：
+      - 保证的是「别的作业」合起来那一半，它们之间谁先仍按原规则。合并门一直有活时那一半全归合并门，**普通任务可能为 0**；2 槽、合并门一次只跑一批时也是这样（没有加急时普通任务能用第二个槽）。
+      - 等着的才算人。一批跑完才提交下一批的，中间那一刻没人等，加急会接着开跑，他要等那一批跑完。
+      - 加急之间先来先跑；先来的给自己留内存时，后来的只要不耽误它（不管在跑的按什么先后结束，它的内存和槽都还够），仍可以先用。
+      - 加急声明的小作业在别人那一轮里仍有小作业自己的那份。原生编译从不等、也拦不住，不记账。
+      - 账在守护进程内存里，重启后从零记，共用与私有守护进程各记各的。
+    - 换掉的几版都是「别人在这一处真跑掉多少才还多少」，槽和轻量道各记一本。它要逐处判断谁挡了谁、谁在还，每补一处漏一处，最后一版在 64 GB 机器上让加急掉到 0.3%、内存还空着（2026-12-30）。
+    - 放在普通作业后面而不是混进公平排序，是因为公平规则先挑剩余工作少的，源源不断的短加急会一直排在长作业前面。`--wait-max-min` 的预测、叫云机的判断和 `--status` 用同一本账。
+  - **四条路都带**：租约（`lease`）和作业（`submit`）各有 `urgent` 字段装理由，经委托线交给共用守护进程、经转交信箱交给开发机（[cloud-units.md](cloud-units.md)）时一并带上；叫云机的判断按全部待跑的活算，加急的在内，声明加急也不改变能用哪几家云机。
+  - **新旧混跑**：不认识这个字段的守护进程直接忽略，按普通作业排，所以委托协议号不变（`kSchedDelegateOptional`）；`priority` 收到不认识的名字也按 `normal` 排，不再让请求失败。转交信箱的开发机遇到不认识的字段会整个拒收，所以它的心跳写明认得哪些可选字段（`takes`），没写就不带，作业按普通级排。
+  - **看得见**：`--status` 的排队和在跑行写 `urgent: <理由>`，另有一行在哪几台机器上欠了多少分钟、哪台已轮到别人先；入队时写进 `daemon.log`，客户端自己也打一行。
+- **开发小作业**（代数 72，BUG-6784，2026-12-25 用户拍板；`fushi/tool/sched/sched_quick.dart`）：排在合并门前（完整次序见上一条）。全自动按估算判，没有开关，不抢占在跑的。
+  - **什么算小**：非合并门的 test / analyze（含 `dart test` 租约），提交时估算总量不超过 5 分钟。测试按权重合计再乘速度：能跑它的机器里最快那台，最近 9 批「测试实际用时 ÷ 权重」的中位数（`SchedPaces`；记在 `tasks.jsonl` 的 `testedMs` / `weightMs`，本机各守护进程的流水都读，重启和新起的私有守护进程也有数；没量到过按 1）。权重只有比例是准的，直接当毫秒比会在改权重常数时连带改掉「小」的范围（BUG-6969）。analyze 按同一批目录最近几次的中位耗时。运行中追加的活让总量超过 5 分钟就不再算小。
   - **不能靠拆碎多占**：同一检出 10 分钟内提交的小作业合计不超过 5 分钟，超出的按普通作业排；作业结束后改按实际用时计，取消的不占额度。
   - **不会饿死合并门**：有合并门在等某个节点时，小作业越过它开跑的批次要计账，最近 10 分钟里最多占槽位时间的十分之一，本机和远端分开算；用完就排到合并门后面、其他开发作业前面。
   - **内存预留跟着次序走，并扩到远端**（`_Round.waitsFor`）：双槽机器的内存只放得下一个 analyze 或两批测试，以前那边不预留，测试一批接一批，analyze 等过 10 分钟以上。现在一批都没在跑的作业会占住它最早能开跑的那一台，排在它后面的不再往那台派。开发小作业（额度内）和合并门立即占，其他作业等满 5 分钟才占。为它空着的那段时间不计入份额，最长就是那台上正在跑的那一批。
@@ -171,30 +359,35 @@
   - **优先热槽**：额度没用完时，如果在跑的槽空出来后能比准备一个冷槽更早跑完，就等那个槽。
   - **参数怎么定的**：把 2026-12-24 22:39～12-25 15:21 的 `tasks.jsonl` 用真实的 `schedPlace` 按模拟时间回放（1165 个作业），比较单个 3 / 5 / 8 分钟、5 / 10 / 20 分钟窗口、10%～40% 份额。选定值下，几分钟内的开发作业总时长 p50 98 → 82 秒、p90 592 → 278 秒；开发 analyze p90 455 → 311 秒；合并门作业平均 190 → 195 秒、p90 514 → 549 秒，其中超过 5 分钟的平均 587 → 596 秒、p90 841 → 876 秒；其他开发作业平均 732 → 826 秒。回放只适合比较两种设置，不是预测。
 - **只协助托管分片**。同时跑几轮、每轮几片按能用的云端机器数定：Claude 够用时只数 Claude，不够时加上 Codex，掉线时只数 Codex（见 [cloud-units.md](cloud-units.md#两家都配时claude-优先掉线或不够才叫-codex)）。在本机 workers 配置中与 `workers` 同级写 `"autoAssist": {"enabled": true}`，不要同时配置 `autoGate`。旧守护进程不认识新键，会保持关闭。配了 Claude 云端机器时两个键都不写也算打开，活派给云端、不必等本机空闲（见 [cloud-units.md](cloud-units.md#替-github-跑分片)）。共用调度器沿用本机门的仓库、作者和分支限制。两次连续轮询（默认相隔 120 秒）看到同一头提交的同一全量分片排队，或计划成功且主机库持续排队、分片尚未创建，且调度器空闲，才启动 `local_gate.dart --pr=<编号> --assist-hosted`。草稿也协助（发出去的只是分片结果，草稿照样不能合并）；fork 和不在允许名单里的作者照旧不碰。每次轮询最多新起一轮，同时最多 `maxRunning` 轮（默认跟着云端台数走，8 台是 3 轮、16 台 4 轮），含集成 PR；云端还有活在等就不起。一轮因为没有分片在排队而正常结束的，同一头提交还可以再起，最多 4 次。同代调度器在批次之间优先分配前台任务，协助按约一分钟的预计批次预算取件。跨代委托仍用普通优先级。协助同时领几片也跟着台数走（`schedAssistUnits`，8 台 3 片、16 台 5 片）：一片里云端跑不了、只能在本机跑的几个文件没跑完时，云端先跑下一片；领每一片之前都重新核对云端队列，暂时没有在排队的就等着，直到手上的都跑完。正式合并门仍可同时跑两片。同仓 PR 的正式门每分钟回读 PR 头和分片结果。确认头提交变化后停止在跑的旧分片，旧门不通过，查询失败或无效 SHA 不触发停止。头提交未变时，只有片号、片数、分区摘要匹配且已有成功状态才提前释放该片，最终仍独立核验覆盖情况。若主机库仍在排队，须从同一次运行的计划日志确认全量时间表，只提前领最后一片。出现测试矩阵后按实际排队分片领。每次领片重查实际排队与提交状态，协助副本出现确定的测试失败即停止该片剩余批次，保留失败，协助期间每分钟核对同一运行与提交的测试步骤，确认该片测试已运行就释放本地副本。旧版执行器仍会跑完。只给通过的完整分片记结果，不签发整门、不取消云端。云端可能在认领后开始同一片。轮询看到完整矩阵每片都已启动或结束时，会停止自己启动的协助，列表不全时不据此停止。结束记录独立放在 `fushi-local-gate/assist-claims`。删掉该键或将其 `enabled` 设为 `false` 即停止自动协助。协助不用 Claude 云端机器（它的结果不能变成提交状态）；日常开发的活可以自动派过去，见 [cloud-units.md](cloud-units.md)。
-- **自动认领本机门**（代数 45，2026-12-14，`sched_auto_gate.dart`；规则与安全边界见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)）：共用守护进程（`drivesRemotes`；私有的没有这个对象）在自己的 tick 里每 `pollSeconds`（默认 120 秒）用 `gh pr list` 列目标为 `develop` 的开着的 PR，纯函数 `autoGatePlan` 决定起哪些、结束哪些，起的是配置里 `checkout` 的 `fushi/tool/local_gate.dart --pr=<N>`（一个普通子进程，输出进 `<state>/sched/auto-gate/pr-<N>-<sha>.log`）。守护进程不提交调度器作业：门自己的 `dist_test` 照常作为客户端进来排队，`integ/*` 的是 `gate` 级；其余 PR 由 `FUSHI_LOCAL_GATE_PRIORITY=normal` 降成 `normal`（`sched_model.dart` `localGatePriority`，只能降），并且只在 `_idleCapacity()`（没有任何作业在等槽、本机或某个健康远端有空槽）为真、且没有别的自动轮在跑时才起，所以它在公平序里和开发会话的作业同级、不插队。子进程的环境取守护进程**启动时**的环境（`SchedDaemon.launchEnv`，不含守护进程给自己加的 `FUSHI_HEAVY_DIR`），再去掉 `FUSHI_SCHED_SCOPE`：这两个任一在都会把门的 `dist_test` 强制到共用守护进程，调度器未发布的 PR 会把它退休掉（代数 47）。去重看三处：门的锁、门的记录目录里由本 checkout 门代码判出的整门记录（`--only` 的、别的门代码的不算结论；`test_flow/local_gate_conclusion.dart`，守护进程只 import 这个叶子，不碰门的判定代码）、认领账本 `<git common dir>/fushi-local-gate/auto-claims/<sha>.json`（跨守护进程重启保留 14 天）。新推送 / PR 关闭 / 开关关掉 / 守护进程停止时，自己起的轮按进程树结束（`killProcessTree`），下一个守护进程会重新认领（无结论的头最多起两次）；守护进程退休时不再起新的，已起的跑完（期间新推送 / PR 关闭 / 开关关掉仍会结束它，继任者见锁被占不碰），跑完才退出（代数 47）。子进程输出按行写进有上限的日志（`test_flow/bounded_log.dart` `BoundedLogLines`）。`"autoGate"` 在配置文件 mtime 变化的下一个 tick 就读，不等远端任务跑完（节点重建要等）。`--status` 多出 `auto-gate: on|off …` 一行及其下的 `auto-gate running` / `auto-gate waiting for an idle slot`。
+- **自动认领本机门**（代数 45，2026-12-14，`sched_auto_gate.dart`；规则与安全边界见 [rules-detail.md](rules-detail.md#合并走集成-pr)）：共用守护进程（`drivesRemotes`；私有的没有这个对象）在自己的 tick 里每 `pollSeconds`（默认 120 秒）用 `gh pr list` 列目标为 `develop` 的开着的 PR，纯函数 `autoGatePlan` 决定起哪些、结束哪些，起的是配置里 `checkout` 的 `fushi/tool/local_gate.dart --pr=<N>`（一个普通子进程，输出进 `<state>/sched/auto-gate/pr-<N>-<sha>.log`）。守护进程不提交调度器作业：门自己的 `dist_test` 照常作为客户端进来排队，`integ/*` 的是 `gate` 级；其余 PR 由 `FUSHI_LOCAL_GATE_PRIORITY=normal` 降成 `normal`（`sched_model.dart` `localGatePriority`，只能降），并且只在 `_idleCapacity()`（没有任何作业在等槽、本机或某个健康远端有空槽）为真、且没有别的自动轮在跑时才起，所以它在公平序里和开发会话的作业同级、不插队。子进程的环境取守护进程**启动时**的环境（`SchedDaemon.launchEnv`，不含守护进程给自己加的 `FUSHI_HEAVY_DIR`），再去掉 `FUSHI_SCHED_SCOPE`：这两个任一在都会把门的 `dist_test` 强制到共用守护进程，调度器未发布的 PR 会把它退休掉（代数 47）。去重看三处：门的锁、门的记录目录里由本 checkout 门代码判出的整门记录（`--only` 的、别的门代码的不算结论；`test_flow/local_gate_conclusion.dart`，守护进程只 import 这个叶子，不碰门的判定代码）、认领账本 `<git common dir>/fushi-local-gate/auto-claims/<sha>.json`（跨守护进程重启保留 14 天）。新推送 / PR 关闭 / 开关关掉 / 守护进程停止时，自己起的轮按进程树结束（`killProcessTree`），下一个守护进程会重新认领（无结论的头最多起两次）；守护进程退休时不再起新的，已起的跑完（期间新推送 / PR 关闭 / 开关关掉仍会结束它，继任者见锁被占不碰），跑完才退出（代数 47）。子进程输出按行写进有上限的日志（`test_flow/bounded_log.dart` `BoundedLogLines`）。`"autoGate"` 在配置文件 mtime 变化的下一个 tick 就读，不等远端任务跑完（节点重建要等）。`--status` 多出 `auto-gate: on|off …` 一行及其下的 `auto-gate running` / `auto-gate waiting for an idle slot`。
 - **公平**：反复挑「在跑的非投机批次最少 → 剩余权重最少 → 最早提交」的作业，给它最好的可行槽；此刻没有节点能接的作业跳过，不挡别人。同目录同命令（运行键）再提交一次时，新提交接管排队中旧请求的位置，旧的以 80 离开（只对还没开跑的）。
-- **派发顺序**（代数 46，2026-12-14 拍板 pr5182b）：所有「在几个槽之间挑一个」的地方（最佳槽、hold-back、投机副本放哪）只用一个成本：**等槽时间 + 估计运行时间 × 该节点的价格**。价格只在 `sched_model.dart` 定义一次（`SchedNode.timePrice`）：普通远端 1，备用远端 1.5（`kSchedStandbyTimePrice`；在 `workers.local.json` 给它写 `"standby": true`），本机 2（`kSchedLocalTimePrice`）。估计运行时间 = 批次权重 × 节点速度，远端冷槽加 20 秒准备。含义：远端优先、本机留给只有它能做的事，但这是兑换率而不是排名——能去别处的批次，只有本机做完它比最好的远端槽快 2 倍以上才留在本机（备用远端同理按 1.5）；平手取便宜的节点，再按名字。每派一批都重新看平台、健康、内存和空槽，同一轮已派的也占槽。只能在本机运行的任务照旧。起因：代数 45 及以前只比完成时间、平手才把本机排后，通常最快的本机拿走大部分单单元作业；#5182 改成「普通远端 → 备用远端 → 本机」严格分档、不看速度，结果 3 秒的定向 analyze 也去冷远端等 20 秒、单单元编译检查去慢 3 倍的节点而本机空着（#5182 审查）。两个价格是策略参数，要调只改那两个常量并在这里记日期与依据。节点速度取该节点 test 批次的实测（`suite_timings` 权重，口径稳定）；analyze / build 的「实际 ÷ 权重」因为各次范围差别大（权重是同类的中位数）不拿来比机器。
+- **派发顺序**（代数 46，2026-12-14 拍板 pr5182b）：所有「在几个槽之间挑一个」的地方（最佳槽、hold-back、投机副本放哪）只用一个成本：**等槽时间 + 估计运行时间 × 该节点的价格**。价格只在 `sched_model.dart` 定义一次（`SchedNode.timePrice`）：普通远端 1，备用远端 1.5（`kSchedStandbyTimePrice`；在 `workers.local.json` 给它写 `"standby": true`），本机 2（`kSchedLocalTimePrice`），**本机没人用时是 1**（代数 91，见下一条）。估计运行时间 = 批次权重 × 节点速度，远端冷槽加 20 秒准备。含义：远端优先、本机留给只有它能做的事，但这是兑换率而不是排名——能去别处的批次，只有本机做完它比最好的远端槽快 2 倍以上才留在本机（备用远端同理按 1.5）；平手取便宜的节点，再按名字。每派一批都重新看平台、健康、内存和空槽，同一轮已派的也占槽。只能在本机运行的任务照旧。起因：代数 45 及以前只比完成时间、平手才把本机排后，通常最快的本机拿走大部分单单元作业；#5182 改成「普通远端 → 备用远端 → 本机」严格分档、不看速度，结果 3 秒的定向 analyze 也去冷远端等 20 秒、单单元编译检查去慢 3 倍的节点而本机空着（#5182 审查）。两个价格是策略参数，要调只改那两个常量并在这里记日期与依据。节点速度取该节点 test 批次的实测（`suite_timings` 权重，口径稳定）；analyze / build 的「实际 ÷ 权重」因为各次范围差别大（权重是同类的中位数）不拿来比机器。
+- **没人用的本机照常分担**（代数 92，BUG-6949）：本机贵、有云端机器时让出测试，都是为了坐在前面的人。为会话开的一次性机器（`test_flow/session_machine.dart` `isSessionMachine`，与清盘用同一个判据）前面没有人，`SchedNode.attended` 为假：价格 1，有云端机器在线或在路上也照样拿活。槽数和内存预算不变；Linux 上量不到本机批次的内存峰值，这种机器按云端机器（同一种规格）量到的记账，不超过本机预算。自己的电脑规则不变；`--assist-hosted` 的作业在哪都不拿本机顶。
 - **hold-back**：单单元作业（analyze / 编译检查 / 单套件测试）若某台此刻忙的机器按**本调度器自己在跑任务**的估计会更早空出、**更早做完**，而且算上等待的成本不高于现在这个空槽，就先不开跑。两个条件都要：只为「结果来得更早」放弃一个现成的空槽，不为把活挪到更便宜的节点而让空槽闲着等；更早但要用更贵的节点（本机）时，还得值本机的价格。只认这一种估计：别人占着的槽（本机 foreign、远端 busy）、不健康 / cannotPrepare / avoid 的节点都没有可预期的空出时刻，从不作为让路理由（守卫：`sched_policy_test.dart`「only this scheduler's own task estimates are waited for」「a free slot is given up for a busy node only when…」、`sched_daemon_test.dart`「a remote slot that keeps answering busy never holds a one-suite job back」）。
 - **批大小**（test / itest）：`distChunkBudgetMs` 引导式自调度——该节点能跑的剩余权重 × 它的速度占比 ÷ 2，夹在 20 秒～4 分钟墙钟（未测速的节点先领 1 分钟探测批；coverage 一次领满）；切法同旧队列：钉选的先、重的先、至少一个。批与批之间天然可以换作业，不需要让位。
 - **Windows 文件占用查询**（代数 49）：仅 Restart Manager 套件要求 `windows-rm`。本机 Windows 默认执行。远端必须先在 worker 的实际登录会话验证 `windows_restart_manager_test.dart` 全部通过，再由所有者把 `windows-rm` 加到该节点的 `capabilities`。没有可用节点时报告无法派发，不能跳过或提权。进程快照和注册表测试仍可分给普通 Windows 节点。
-- **节点速度只从可比的批次量**（代数 71，BUG-6502）：速度 = 墙钟 ÷ 权重，两边都得是量出来的才比得了。只有 app 的测试批算数（`suite_timings.json` 里有实测，允许最多四分之一权重是估的）：跑绿、整文件（没有 `--name` / 标签筛选，`--exclude-tags` 除外）、没指定 `-j`、不收覆盖率。各包没有实测，权重取 app 实测的平均值（与 app 同一个尺度，此前拿文件字节数当毫秒），标成 `guessed`，只用来排活、不量速度。集成测试按 kind 另记一份，analyze / 构建 / 原生不记。判断只在 `sched_work.dart` `schedSpeedWeightMs`，记完成的批次与看在跑的批次（`_liveSpeed`）共用。
+- **节点速度只从可比的批次量**（代数 71，BUG-6502）：速度 = 墙钟 ÷ 权重，两边都得是量出来的才比得了。只有 app 的测试批算数（`suite_timings.json` 里有实测，允许最多四分之一权重是估的）：跑绿、整文件（没有 `--name` / 标签筛选，`--exclude-tags` 除外）、没指定 `-j`、不收覆盖率。各包没有实测，权重取 app 实测的平均值（与 app 同一个尺度，此前拿文件字节数当毫秒），标成 `guessed`，只用来排活、不量速度。app 的批次估计超过四分之一时只作单向证据（BUG-6921，第 87 代）：每个估计至少按 22 秒算（`schedSpeedMostWeightMs`，实测 99% 的套件都不到），跑得比这还久说明机器慢，跑得快不说明什么。编译和装载不算进速度（BUG-6921）：权重只量测试本身，而编译在哪台机器上都得做。一批在第一条测试开始之前花的时间单独记成 `SchedNode.loadMs`（最近 9 批的中位数；本机由客户端只报测试耗时 `schedBatchTested`，其余算装载；远端从事件流里读，与 `overheadMs` 分开），速度只取其后的部分；在跑的批次看不出跑到哪一步，就把应有的装载时间（没量过按 1 分钟 `kSchedLoadUsualMs`）加进分母。排队预测和叫机估算都把它当成每批的固定开销，新机器没量过时按在场最慢的那台算。**本机闲满 1 分钟就忘掉自己量到的速度和装载**（`kSchedRested`）：多半是过载已经过去，旧数会让空闲的本机为两分钟的活去叫云端机器；要是还慢，下一批跑着就看得出来。集成测试按 kind 另记一份，analyze / 构建 / 原生不记。判断只在 `sched_work.dart` `schedSpeedWeightMs`，记完成的批次与看在跑的批次（`_liveSpeed`）共用。
 - **短批次**（代数 48；本机自代数 71 起同样适用）：普通测试的模型权重不足 20 秒时，进程启动开销可能占绝大部分，完成后不把这批的墙钟与权重之比记入节点速度；还在跑时按 20 秒算它的权重，跑得远超 20 秒才算节点变慢。量到的速度没有新批次印证时，每 30 分钟向同类机器的速度（没有同类时是 1.0）退回一半：被量慢的机器只分得到小批，小批又不够格重新量，否则会一直慢下去。超时与故障判定不受影响。单槽远端上，候选测试全都受平台或能力限制、其他节点即使空闲也接不了时，剩余权重不超过 60 秒且预计执行不超过 4 分钟就合为一批。试运行仍只派一项，内存上限与拒批后缩批仍优先。
+- **每个套件的固定成本是 4 秒**（代数 92，BUG-6949，`dist_plan.dart` `kDistSuiteOverheadMs`）：权重 = CI 实测耗时 + 它。按 2026-12-30～31 云端 216 个批次拟合；此前的 1.5 秒（在 M4 Mac 上量的）让几十上百个小套件的批次实际耗时是计划的约 2 倍，整轮最后都在等这一批。改它之前重做同样的拟合：各种大小的批次「耗时 ÷ 权重」应该一样（守卫在 `dist_plan_test.dart`）。
+- **闲着的云端机器按近期用量留**（代数 92，BUG-6949，`sched_keep.dart`）：机器自己空 20 分钟就走。调度器从 `tasks.jsonl` 看最近 24 小时里「同时有 k 台在用」中断过多久又恢复，第 k 台就留到最长那次的 1.25 倍；超过 60 分钟的空档算收工，不计入，也没有哪台留得更久。留的办法是每次探测照样说「还要用你」；这期间守护进程不因空闲退出。各台留多久一遍扫描算出并缓存，流水有增减才重算（`SchedCloudUses`）。
 - **批次下限随节点的固定开销走**（代数 65，BUG-6447）：每个远端节点一批测试的固定开销 = 墙钟 − 测试进程自己报的时长，取最近 9 批的中位数（云端机器合用一份，记在 `tasks.jsonl` 的 `overheadMs`，重启后读回）。下限让开销最多占一批的 1/4，不低于 20 秒、不超过 2 分钟（云端实测约 27 秒，下限约 107 秒；ssh 机仍是 20 秒），也不超过全部待跑的活按各槽空出时间和速度摊开后跑完的时刻，免得最后一大批拖在慢机器上。这里的槽只数真的用得上的（`_slotsFrom`）：节点内存放不下第二批时，第二个槽不算；同一个工作树在本机一次只跑一个，它的几个作业合起来只算一个本机槽，且从它正在跑的那个结束算起；调度器之外占着的槽不算（BUG-6502）。只有 `sched_policy.dart` `schedBatchFloor` 一处；内存定的个数在它之后裁，仍然优先。
 - **退回后跑绿的批次**（代数 65，BUG-6446）：节点忙 / 内存不够退回的一批仍以首跑的名义改派，跑绿后 `batches.jsonl` 补一行 `settled`，合并门不再当它欠跑；红的、没回来的不补。
 - **冷槽的准备时间按实测**（代数 67，BUG-6450）：每次准备的用时记进 `tasks.jsonl`（`prepareMs`，此前什么都没有的机器带 `fresh`），最近 9 次取中位数（同一家的云端机器合用一份）；正在准备的那台已经花得比它久，就按已花的算。没量到过按 20 秒，全新的云端机器按 15 分钟（`kSchedCloudPrepareMs`）。没准备好的槽，如果正在跑这个作业的机器会在它准备好之前把剩下的全做完，就不放过去。准备时间不计入节点速度。
 - **准备好了才真的拿活**（代数 77，BUG-6865）：远端槽在准备期间手里的文件只是预订，一个都没开跑，对所有远端节点一视同仁。
   - 预计准备超过 60 秒的槽只预订 1 个最轻的文件（`kSchedBookMostMs`），其余留在队列里。
-  - 别的槽没有排队的活可干时，直接拿走预订的文件，条件是能早 30 秒以上做完、按节点价格算也不更贵（`_Round.placeReclaimed`）。同一个文件不会跑两遍，所以测试也适用；预订被拿光的那台停止准备（`tasks.jsonl` 的 `outcome` 是 `reclaimed`），作业结束不等它。
+  - 别的槽没有排队的活可干时，直接拿走预订的文件，条件是能早 30 秒以上做完、按节点价格算也不更贵（`_Round.placeReclaimed`）。同一个文件不会跑两遍，所以测试也适用；作业结束不等预订被拿光的那台。
+  - **准备到一半不停**（代数 92，BUG-6949）：预订被拿光、作业取消或客户端走掉时，正在准备的槽只丢掉文件，继续准备完，给下一个用（`_stopTask`；`tasks.jsonl` 的 `outcome` 是 `reclaimed` / `cancelled`，带 `prepareMs`）。备好的依赖、原生库和快照是机器的，不是作业的；停掉就全部作废，下一个作业从头再来。备完之前这个槽算占用，别的作业按「它备完就是这个提交」估算。例外是游客仓库的快照、试跑的节点、配置里要撤的节点、要退出的守护进程，这些照旧立刻停。
   - 准备好的那一刻才按剩下的活切这一批（`schedUnitsWhenReady`），预订里没轮到的退回队列。
   - 准备上限是预计时间的两倍，至少 20 分钟（`schedPrepareLimit`）。超了就停掉、退回文件，这个槽歇 10 分钟，连续再超歇得更久、下次的上限也更长；`sched.dart status` 显示 `never got ready #1`。
   - 云端和本机之间「留给云端」的规则不变：云端机器在线时本机不拿它能跑的。
 - **内存预留**：一个作业从**第一次**因本机内存被挡起算（之后等待原因变成「槽满」也不重置，直到它有一批开跑，`schedBlockedSince`）超过 5 分钟，就预留它的本机记账，之后别的作业只能在「预算 − 预留」里拿本机容量。记账超过整机预算的作业在本机跑不了，不预留、不挡别人。等待原因由策略自己的判断给出（`schedWaits`），守护进程不另写一份。（代数 10；此前原因一变成「槽满」就清零，小作业持续进来时大作业永远攒不够 5 分钟。）
 - **投机副本**：**只给结论由快照决定的作业（analyze、编译检查，`schedKindSpeculates`）**。作业已无待派单元、某个在跑任务预计还要 ≥90 秒、别处能早 ≥60 秒做完的可行槽（收益不够的槽不是候选，不会因为它更便宜而压掉有收益的）里、成本最低的（同「派发顺序」的成本）、且没有别的作业要用那个槽时，放一份副本；先出结论的算数，另一份停掉；没出结论的一份（本机跑不起来，`localDone.infra`；远端基础设施失败）不停另一份。客户端对每个开跑过的远端批次都会收到结局：有结论是 `remoteDone`，没结论（基础设施失败、槽忙、被停）是 `remoteLost`（代数 11；此前只有一行 note，单次作业的远端副本失败、本机又起不来时永远等那份副本）。每个任务最多一份，不复制副本。测试作业从不投机（代数 10）：同一套件两次运行可能一红一绿或一挂，副本先绿会把原件的红 / 挂盖掉，还会写进 heavy 的绿缓存；跑超时的测试批次按基础设施失败重派。
-- **ETA 与 waitMax**：排队中的作业每轮用 `schedEta`（把 `schedPlace` 在模拟时间里往前推，在跑任务按估计结束、不来新活，故意偏乐观）算还要等多久，变了才推一行 `heavy: queued: N ahead, about M min (原因)`。带 `waitMax` 时：已等满就 `not admitted after N s`，已等 + ETA 超过上限就立即 `gives up now: predicted to wait about N more min`，两者都退 75。只管到第一批开跑。
+- **ETA 与 waitMax**：排队中的作业每轮用 `schedEta`（把 `schedPlace` 在模拟时间里往前推，在跑任务按估计结束，在路上的云端机器到点（`SchedNode.arrivingMs`）就能接活，不来新活，故意偏乐观）算还要等多久，变了才推一行 `heavy: queued: N ahead, about M min (原因)`。带 `waitMax` 时：已等满就 `not admitted after N s`，已等 + ETA 超过上限就立即 `gives up now: predicted to wait about N more min`，两者都退 75。只管到第一批**拿到槽**：拿到的是云端还在准备的槽也算，之后准备多久不受这个上限管。谁要放弃只由 `schedGivingUp` 判（先来的先看，走了的不再挡后面的），**叫机器用同一份判断**（BUG-6921）：对 k = 1 到还能叫的台数，算「k 台都在路上时谁留得下」，留下来的活值得第 k 台就叫；或者第 k 台对全部等着的活值得、又多留住了人、留下来的活至少值得一台，也叫（`_worthLasting`）。只看「再来一台」不行：一台在上限内通常只多留住一个作业，单独都不值得，等着的越多越叫不来。叫了之后预测里就有这些机器，留得下的不会被打发走，留不下的照样立刻退出。预测要放弃而这一轮还没估过叫机时，先估一次再定。有上限的测试作业，没有云端机器能马上接时，第一批不为在路上的机器让出本机空槽（`_hurried`），否则守着空槽等到放弃；有云端机器空着就归它，第一批派出去之后其余的照旧留给云端。
 
 ## 5. 入口行为
 
 - **heavy 排队前的检查**：先 `fushi/tool/flutter_sdk_store.dart ensure` 本 checkout 的 Flutter SDK 条目（安装版 SDK + 本 checkout 的补丁集，内容寻址；已是当前条目时只读几份文件），裸 `flutter` / `dart` 再按 `FUSHI_FLUTTER` → 本 checkout 记录的 SDK 条目 → `FLUTTER_ROOT` → 跑 heavy 的 SDK → `PATH` 解析，版本与 `fushi/.fvmrc` 不符退 2（2026-10-25：PATH 上的旧 SDK 曾编 155 秒后整批装载失败、还污染 hooks_runner）；可执行文件找不到退 127 并写明从哪个目录找的（2026-11-20：74 次失败的 gradle 有 23 次是 `gradlew` 找不到；`./gradlew.bat` 在 cmd 下起不来）；测试入口按包的 pubspec 定（`test_entry.dart`，2026-11-29）：纯 Dart 包里的 `flutter test` 改成同参数 `dart test`，带 flutter 专有参数或在 Flutter 包里敲 `dart test` 退 64。没给 `--concurrency` / `-j` 的 `flutter test` 补 `--concurrency=4`（只管本机，不外传；显式 `-j N` 会给每台 worker 封顶）。
+- **磁盘空间**（BUG-6948，`fushi/tool/disk_room.dart`；规则见 [7c](#7c-磁盘清理)）：写任何东西（包括 SDK 条目）之前看一眼剩余可用字节，提交给调度器之前再判一次够不够。低于 10 GB 先清理再继续；清完仍低于 3 GB（构建和原生编译 6 GB）就不开始，退 75，末段以 `heavy: NOT STARTED - the disk is full` 开头，列出谁占了多少、哪些可以删，以及确认不需要这么多时怎么放行（`FUSHI_DISK_FLOOR_GB` / `FUSHI_DISK_BUILD_FLOOR_GB`、`FUSHI_DISK_ROOM=off`）。只看这条命令要写的盘：它的检出、临时目录、调度器状态目录。这个 75 与「等不完」同义：命令没跑，腾出空间后重跑。已经在跑的不受影响。
 - **本机前置步骤**（真在本机跑之前、排队之前）：`fushi/` 下会编译 app 的命令先用命令自己的 SDK 跑 `gen_i18n.dart`（有戳记，没变化只算哈希）；需要宿主原生库的命令先让 prebuilt 对上源码（`host_native_libs.dart`；对不上又备不出退 69），拿到 worktree 锁后再核一次；app 的 analyze 先跑 `gen_shader_bundles.dart`（pubspec 列了、analyze 不跑 hook）；app 的 release 签名构建在没有 `android/key.properties` 时用本机复用的**检查 key**（首次 keytool 生成在 `~/.fushi/android-check-key/`，拷成 `fushi/android/fushi-check.jks`，key.properties 首行带标记；**不要手工造一次性 key**，2026-11-21 用户；没标记的 key.properties 是真 key，不碰；检查 key 签的包只证明能编过、能打包）；`fushi/android/` 下的 app gradle 先 `flutter build apk --config-only` 重写插件注册与 `local.properties`（pub get / flutter test 留下的 debug 注册表会让 release 编译在 `GeneratedPluginRegistrant.java` 上失败）。
 - **可外包判定**（`heavy_offload.dart`，纯函数）：`fushi/` 下 app 的 `flutter test`、`packages/<名>/` 下的 `flutter test` / `dart test`（`--coverage` 含在内，lcov 合并写回本机）、`fushi/` 或 `packages/<名>/` 下的 `flutter analyze` / `dart analyze`（见下条）、带 `--check-only` 的编译检查。其余（不带 `--check-only` 的构建、集成测试启动、`--update-goldens`、分片 / file reporter、shim 传不过去的参数）只在本机；test / analyze / 编译检查留在本机时 heavy 在 stderr 打一行 `heavy: no other machine can run this one (<原因>); it runs here`。
 - **analyze 作业 = 敲的那个分析器 + 敲的那个目录 + 仓库相对路径（2026-12-01）**：起因是本机每条 analyze 约 16 GB、排队预测 3～5 小时，而 `dart analyze`、从 `fushi/` 带 `../packages/<名>/...` 的路径、在 `packages/<名>/` 下跑的 analyze 全都落回本机。现在 `dist_plan.dart` `parseDistAnalyze` 是唯一判定（heavy 与 `dist_test.dart --analyze` 共用）：运行目录须是 dist 包目录（`isDistPackageDir`：`fushi` 或 `packages/<名>`），每个路径按运行目录解析成仓库相对路径、逐段校验（`kDistAnalyzeRepoPathPattern`：落在 `fushi/` 或 `packages/<名>/` 内，段只含字母数字 `_.-` 且不以 `.` / `-` 开头——没有 `..`、绝对路径、隐藏目录、空格和 shell 字符），且本机存在；选项只认 `--[no-]fatal-infos|warnings`，`--no-pub` 对 flutter 丢掉（远端固定带）、对 dart 拒绝（`dart analyze` 没有这个选项）。远端在同一个包目录里跑**敲的那个分析器**（`flutter analyze --no-pub` 或 SDK 自带的 `dart analyze`），路径换回相对该目录的写法（`distAnalyzeRelative`，`../packages/...` 原样），一次分析器运行覆盖全部路径——所以输出、info 是否算红、退出码都和本机跑同一条命令一致（`flutter analyze` 默认 info 也致命、退 1；`dart analyze` 默认 info 不致命、按严重度退 3/2/1，要 info 也算红就写 `--fatal-infos` 或用 `flutter analyze`）。**不按包挑分析器**：两者是同一 SDK 的同一个 analysis server，诊断相同，只差默认致命级别与退出码；按包改用另一个会让同一条命令在本机与远端的退出码不同。跨包路径不拆分：工作区里每个包本来就是独立的分析上下文，一次运行与按包分几次结果相同，还少起几个 analysis server。线上格式：`SchedAnalyzeWork` 带 `tool` / `dir` 与仓库相对 `paths`；`worker_analyze.sh` 从 stdin 先读 `<flutter|dart> <fushi|packages/<名>>` 一行、再逐行读路径，按同一模式复核、确认存在后才跑；碰到 `fushi/` 时先生成 shader bundles。shim 的 `analyze` 动词与选项白名单没变（stdin 原样交给快照里的 `worker_analyze.sh`），**worker 不用重跑 `worker_setup`**，脚本随快照下发。调度器代数 12 起是这个格式；代数 11 客户端的旧格式（无 `tool` / `dir`、路径相对 `fushi/`）曾由兼容层照旧下发，代数 32 起改由客户端代数下限在 hello 拒绝（[BUG-5737](../bugs/BUG-5737-sched-legacy-analyze-compat.md)）。仍在本机：运行目录不是包目录（仓库根、`fushi/android` 等）、路径落在包外（如仓库根 `tool/`）或不存在、其它选项（`--format=machine`、`--watch`、`--write` 等）。
@@ -263,6 +456,23 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **为什么**：11-15～11-21 本机 test 排队 86 h、运行 45 h；带显式文件的测试命令 30% 是同一代理原样重跑，另有 1200+ 条是同会话别的代理已跑过的（审查代理 536 条）。
 - **判绿**：`CACHED PASS` 等同于绿，引用它打印的末行（含执行数）作证据；怀疑 flaky 才 `--no-cache` 重跑并写明理由。
 
+### 逐份测试的绿结果（BUG-6950，代数 94）
+
+上面那份缓存按「整棵树 + 整条命令」答，改一行就全部作废。这一份按**每份测试自己的输入**答：外包的测试作业提交前逐份查，输入没变的不派发，只跑其余的；全部命中时不连调度器。
+
+- **判词**：前缀和条数照旧（`PASSED - X of Y suites, T tests`，X / T 含取自缓存的），末尾加 `; N suite(s) from cache (K tests), M suite(s) run (L tests)`。这就是绿，照抄它作证据。取自缓存的名单在运行目录的 `from-cache.txt`（路径、条数、当时何时在哪个节点跑绿）。整体关闭的办法与整树缓存相同（`--no-cache`、`FUSHI_HEAVY_CACHE=off`）。
+- **一份的输入分两半**（`fushi/tool/test_flow/suite_inputs.dart`）：
+  1. **编译进去的**，开跑前就能算：测试文件与它最近的 `flutter_test_config.dart` 的 import / export / part 闭包（条件 import 每个分支都算，`dart_directives.dart` 逐 token 读，`heavy_test_closure.dart` 用同一个读取器），加上每份共有的：`.fvmrc`、`ci/patches`、lock、各包 pubspec 与 `dart_test.yaml`、build hook 及它 import 的、pubspec 登记的每一项资产 / 字体 / shader / 许可文件找到了哪里（少一个，打包就失败、全部测试都红）、命令选项（不含并发）、可去的平台与能力、项目变量和会改变结论的外部变量（`kHeavyKeyEnvPrefixes`，漏登有守卫）。读不出 import 的文件（`cut`）按说不清处理。
+  2. **运行时看过的**，由系统调用实录，不静态猜：`suite_reads.c`（LD_PRELOAD，Linux glibc）记下该份的进程树（含子进程，含清空环境起的）在 checkout 里读了、问了、列了、没找到、自建了、整个搬走了哪些路径，以及对它跑了哪些 git 命令。路径按内核的走法逐级解析，途中 checkout 里的每条符号链接自己也算输入；libc 收路径的函数要么接管、要么写进测试里的豁免表（`suite_reads_test.dart` 拿 glibc 头文件和导出符号比对）。记录随批次的事件流回来（本机与节点都经 `suite_reads.sh`），换算成「问题 + 答案摘要」存进缓存；查的时候拿当前的树重新回答，摘要相同才算数。
+- **宁可不记**：跟不住的（静态二进制、Go 程序、别的 libc、set-uid、没登记的裸系统调用）、读了 git 历史或用了没登记的 git 选项（`suite_git.dart` 是白名单）、按 git 索引列文件而索引与工作树不同（新文件还没 `git add`）、读了来历不明的未跟踪文件、没有记录（Windows / macOS / 没有 C 编译器的节点）一律不记，照跑。生成物要在 `kDerivedFiles` 登记它由什么生成，没登记就不记；清单一律取自产生方（原生库问 `tool/native_crates.py paths`，译文用 `kI18nGeneratorInputs`），不另写一份。测试问过而当时没有的生成物同样换算成「由什么生成 + 现在仍没有」，换算不出就不记。先读过一个未跟踪的文件、再删掉重建它的，也不记（记录的先后由 `suite_reads.sh collect` 判断）。
+- **资产包**：`flutter test` 开跑前打的包里有什么、每一项来自哪个文件、清单（`AssetManifest.bin`）怎么写，全部由 `suite_assets.dart` 按 flutter_tools `asset.dart` 的规则从树里算出来：按目录登记的新增、逐个登记的文件旁边的分辨率变体（`3.0x/`）、`packages/<名>/` 都算，「包里没有它」也是一个答案。`suite_bundle_test.dart` 和 `suite_inputs_checkout_test.dart` 真的跑 flutter_tools 的打包类，加文件、删文件两个方向逐一比对；升级 Flutter 后规则变了，这两份会红。
+- **还不记**：红过的（含另一台机器重跑变绿的）、一条都没真跑的、批次没有结论的、作业中途结束的、快照与开跑时的树不同的、带 `--name` / `--tags` / `--coverage` 的、一份要在两种平台上各跑一遍的、`dart test` 分几段跑而记录份数对不上的。运行中树变了，退出码照旧是 73，但输入没变的那几份照记。
+- **存放**：`<状态目录>/suite-results/`，每条一个文件、先写临时名再改名，跨 worktree 共用；上限 256 MB / 4 万条，最久没用的先删，7 天过期（登记在 `disk/products.dart` 的 `kDiskKeptState`）。
+- **看不见的输入**：仓库外的机器状态、系统时钟、时区与语言，靠 7 天过期兜底；被忽略的文件只在目录列表里露过名字的不算；自己发系统调用、不经 libc 的动态链接程序读了什么看不见（静态程序与 Go 程序能从文件认出来、按说不清处理，这一类认不出：手写 `syscall` 汇编的、Rust `rustix` 的 `linux_raw` 后端、Zig 写的工具都可能是），测试要起这种程序去读仓库里的文件，就让测试自己先读一遍那些文件；flutter_tools 在登记目录里只少了文件时不重打包，那一次读到的 `AssetManifest.bin` 是旧的，和直接跑 `flutter test` 一样。整树缓存同样看不见它们。
+- **不用它的入口**：`dist_test.dart`、`local_gate.dart` 与 CI 一律真跑。
+- **节点上的记录要等脚本更新**：批次由节点上装好的 `worker_run.sh` 起，它是 `develop` 的那份；老脚本不带记录回来，那几份就只是不记。
+- **别把应用拖进工具测试**：`fushi/test/flutter_test_config.dart` import 了应用本体，它下面每份测试的编译闭包因此都含整个 `fushi/lib`，应用改一行就全部失效。`test/tools/` 有自己的空配置；里面真要用应用的，自己写 `main() => app_defaults.testExecutable(_tests)`（守卫在 `suite_inputs_test.dart`）。
+
 ## 7. 观测
 
 - `<状态目录>/sched/daemon.log`：守护进程的一切决定与错误（节点健康变化、foreign 占用、`gives up`、远端失败、配置重载、退休），超过 4 MB 截掉较旧的一半。异常从不吞：处理消息出错 → 该请求 `failed`；放置轮出错（策略 bug）→ 所有还在等的作业 `failed`，不会无限排队。
@@ -279,6 +489,31 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **原因**：2026-11-30 守护进程崩溃后，它发出的本机授权还在跑，下一个守护进程看不见，又把同一份槽与内存发了出去。
 - **做法**：守护进程给出本机授权（租约 `granted`、作业 `runLocal`）时在 `<heavy>/` 写 `grant-<守护进程标记>-<任务>.json`（slot-N.json 格式加 `slot`），并在消息的 `hold` 里给出同名 `.lock`；拿到授权的客户端进程（heavy.dart / dist_test.dart）自己锁住它（`sched_launch.dart` `SchedGrantHold`），租约 `release`、作业 `localDone` 之前先放锁、删文件。任何守护进程（`compat` 关着也一样）扫到被别人锁着的 grant 文件就记为 foreign，占它的槽并按登记的记账计入预算。授权消息发出到客户端加锁之间文件还没人锁：每个守护进程从启动到退出（含退休期）都锁着自己的 `grant-<标记>.alive`，签发方还活着的未领取授权同样记为 foreign（代数 10；`.alive` 在 `admission.lock` 下建并加锁（代数 11），与删无人持有 `.alive` 的扫描互斥；此前这段空窗只靠兼容层的 slot 文件挡着，继任者会把它当没人持有删掉、重复授予）；签发方在任务结束时删掉没人领取的 grant 文件（客户端加锁前断线不留残余）。签发方已不在、又没人锁着的才是持有者已放手或已死，直接删；没人锁着的 `.alive` 同样删。自己的在跑任务的 grant 文件不算 foreign。退休交接时同一槽既有旧守护进程的 slot 文件又有客户端的 grant 文件，按槽只算一次。
 - **没做的**：不让客户端向新守护进程「重新登记」授权——占用的真相是持有者手里的锁，新守护进程看锁即可，另立一份登记会和锁不一致；代价是孤儿授权在新守护进程的 `--status` 里显示为 foreign、它的 `release` 记录随旧守护进程一起丢失（heavy 自己的 `history.jsonl` 照记）。还没 rebase 的旧 heavy.dart 不认 grant 文件，旧守护进程死后它可能拿到孤儿授权的槽号，这属 §8 过渡期的已知缺口。
+
+## 7c. 磁盘清理
+
+`fushi/tool/disk_room.dart` 是本机可再生产物的统一清理（BUG-6948）。
+
+```
+dart fushi/tool/disk_room.dart            # 只看不删：会删什么、什么留着和原因、谁占得最多
+dart fushi/tool/disk_room.dart --short    # 只看不删，按「空间紧」判
+dart fushi/tool/disk_room.dart clean      # 真删
+```
+
+- **何时跑**：云端会话启动时（`tool/cloud_session/start.sh`，结果占一行）；每条重活提交前剩余空间低于阈值时；空间够时每 6 小时在后台清一次闲置的。同一时刻全机只有一个在清。
+- **阈值按剩余可用字节**（还能建的文件数按每个 64 KB 折算，用同一组阈值：inode 用尽也算短缺），不看百分比（容器里 `df` 的百分比按宿主盘算，会误导）：低于 10 GB 开始清，清到 16 GB；低于 3 GB（构建 6 GB）不开新重活；小盘（例如内存里的 `/tmp`）按总容量的 1/2、3/4、1/8、1/4 封顶。
+- **盘上一个字节都写不进时也要能清**：删除路径上没有一步需要新的块或文件（ext4 上新建目录要一个块，tmpfs 上不要，只在 tmpfs 上测不出来）。目录先在原来的父目录里改名为 `fushi-disk-room-<pid>-<n>.deleting` 再删，改名都放不下就原地删；检出锁文件不在、也建不出来时，没有任何重活能持有它，照样删。清理被杀时留下的旁名由下一次清理认出来接着删（`products.dart` `kMovedAside`，每个登记路径的旁边都找）；这个名字同时登记进仓库公共的 `.git/info/exclude`，`.gitignore` 还不认识它的旧检出跑 `git add -A`（快照、结果缓存）也不会收进残留。某一项做不成（检出只读）只跳过那一项并写进日志。清理自己的锁、日志、状态写不进去也照样清。往 stdout / stderr 说的话也一样（`heavy.dart … > 同一块盘上的日志 2>&1`）：`heavy.dart` 与 `disk_room.dart` 的 `main` 整个包在 `disk/lasting_output.dart` 里，盘满时写不下的那几句丢掉，腾出空间后写的照常落盘。
+- **每块盘各算各的**：按文件系统（Linux / macOS 看 `df` 的设备，Windows 看卷 GUID）分组，分别判断是否短缺、分别排序和计目标水位，只删短缺那块盘上的东西。C 盘满了不会去删 D 盘的构建产物。
+- 阈值用 `FUSHI_DISK_LOW_GB` / `TARGET_GB` / `FLOOR_GB` / `BUILD_FLOOR_GB` 改，`FUSHI_DISK_ROOM=off` 整个关掉。
+- **登记表** `fushi/tool/disk/products.dart`：每类产物写明路径规则、谁生成、怎么重建、闲置多久清（`target`、测试产物与临时目录 3 天，CMake 7 天，app 构建 14 天）。空间紧时用更短的时限，按最久未用先删；自己的电脑上这个时限不短于 1 天。没登记的一律不删。
+- **临时目录只认工具自己传给 `createTemp` / `mkdtemp` 的前缀加随机后缀**，不用 `fushi-*` 一类通配：人和 app 也往那里放东西。后缀按创建它的工具在各系统上的确切格式认（`products.dart` `tempEntry`：Linux 上的 Dart 是 6 个大写字母，Python 是 8 个小写字母数字，等等），像数字、日期、单词的留着（Linux 上 Dart 建的除外：6 个大写字母里 `BACKUP` 和随机的分不出来，只靠权限和闲置时间认，所以别用工具前缀加 6 个大写字母给自己的目录命名）；Linux / macOS 上还要求目录只有本人能进（`createTemp` / `mkdtemp` 都这样建，手工 `mkdir` 不是）。`kDiskKeptTemp` 写明故意不删的（app 的 `fushi_scratch`、语音 Hook 的 `fushi_gal_voice` 等）。
+- **「自己的电脑」是默认值**。只有 `CLAUDE_CODE_REMOTE=true`，或 `tool/cloud_session/setup.sh` 留下的 `<FUSHI_CLOUD_BASE>/disposable-machine`，才算用完即弃的机器。
+- **不删的**：检出和克隆，藏在登记过的目录里多深都算（整棵树里有 `.git` 或裸仓库就整个留着；例外是 CMake 的 `_deps`，和登记为工具自己放进去的 `ownRepositories`）；git 跟踪或没忽略的内容；链接指向的目录（删掉的目录里若有链接，只删链接）；有进程打开着的；重活占着的检出里的产物（清理时持有它的 worktree 锁，拿到锁后重新量一次闲置时间）；马上要用的检出。`kDiskKept` 列出可再生但故意不删的，附理由。
+- **各存储自己的规则照用**：SDK 条目、打过补丁的 pub 包、调度器的本机检出、vendored 缓存，由它们自己的清理函数执行，空间紧时只把时限缩短。批次日志、原生库缓存、远端 worker 的检出本来就有上限，这里不碰。
+- **新增大目录**：写进 `.gitignore` 的目录、新的 Cargo 工作区、工具建的临时目录，没登记就红（`disk_products_guard_test.dart`）。
+- **给 git 传输套超时**必须走 `fushi/tool/git_transfer.dart` 的 `runTransfer`：git 被杀时不删收到一半的包，每次留下一份（`git_transfer_guard_test.dart`）。它只删这次传输期间新出现的文件；历史残留由清理顺带删（一小时没动、没有进程打开）。
+- **要人决定的只报告**：别人的工作树、`.git` 里上万个包。重新打包实测要 6 分钟以上 CPU 和约 2 GB 内存，不自动做，报告里给出命令。
+- **日志**：`<heavyStateDir>/disk-room/log.txt`，每一项删了什么、多大、为什么，上限 1 MB。
 
 ## 8. 过渡兼容层登记表
 

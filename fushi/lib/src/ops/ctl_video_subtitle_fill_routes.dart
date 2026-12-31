@@ -8,6 +8,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.dart';
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 整库补字幕的控制通道路由（CLI：`fushi_cli video sub-fill`）。
@@ -120,20 +121,31 @@ class CtlVideoSubtitleFillHandlers {
     if (collectionId != null && uids != null) {
       throw const CtlFailure.badRequest('collectionId 与 bookUids 只能给一个');
     }
-    if (uids != null) return uids;
-    if (collectionId == null) return null;
-    final List<MediaCollectionItemRow> items = await database()
-        .getCollectionItems(collectionId);
+    if (uids == null && collectionId == null) return null;
+    // 不在库里的点名原本就略过，上锁（未解锁）的同样略过。
+    final MediaVisibility visibility = await MediaVisibility.load(database());
+    final List<String> named =
+        uids ??
+        <String>[
+          if (!visibility.hidesCollection(collectionId!))
+            for (final MediaCollectionItemRow i
+                in await database().getCollectionItems(collectionId))
+              if (i.mediaType == 'video') i.entryKey,
+        ];
     return <String>[
-      for (final MediaCollectionItemRow i in items)
-        if (i.mediaType == 'video') i.entryKey,
+      for (final String uid in named)
+        if (!visibility.hidesVideo(uid)) uid,
     ];
   }
 
   Future<Object?> status(CtlCall call) async {
     final LibrarySubtitleFillJob? job = controller().latest;
     if (job == null) throw const CtlFailure.notFound('这次运行里还没有补字幕任务');
-    return <String, Object?>{...job.reportJson(), 'running': job.isRunning};
+    return <String, Object?>{
+      ...job.reportJson(),
+      'running': job.isRunning,
+      ...aiPendingPageOf(controller().aiPending),
+    };
   }
 
   Future<Object?> undo(CtlCall call) async {

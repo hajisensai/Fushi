@@ -15,7 +15,7 @@
 //! 调色板图由 Dart 侧先 `convert` 成 uint8，未转正的 EXIF 方向先 `bakeOrientation`
 //! （`copyResize` 自己也这么做），多帧图由 Dart 侧逐帧调用。
 //!
-//! 解码也在本模块（`ffc_image_decode` / `ffc_image_probe`，`image` crate + AVIF 的 `image/avif.rs`，纯 Rust；见文件后段
+//! 解码也在本模块（`ffc_image_decode` / `ffc_image_probe`，`image` crate + AVIF 的 `image/avif.rs`、JPEG XL 的 `image/jxl.rs`，纯 Rust；见文件后段
 //! 「解码 / JPEG 编码」一节）：PNG 等无损格式与旧的 `package:image` 逐字节相同；JPEG 换成
 //! zune-jpeg 后与旧解码有差。2026-10-18 实测：真书漫画页 / 截图 / 封面最大差 1（3.5～5% 的通道值），
 //! 强色度边缘的 4:2:0 图上 `package:image` 自己偏离 libjpeg 更多（样本上差到 67），zune-jpeg 与
@@ -29,6 +29,7 @@ use crate::{guard, status};
 mod avif;
 mod backdrop;
 mod composite;
+mod jxl;
 pub(crate) mod resample;
 // 取主题种子色（Celebi 量化 + Score）：`ffc_image_seed_colors`。
 mod seed_color;
@@ -1556,7 +1557,8 @@ pub unsafe extern "C" fn ffc_image_compose_indexed(
 // 解码 / JPEG 编码。
 //
 // 解码统一走 `image` crate（纯 Rust：JPEG = zune-jpeg、PNG、GIF、WebP、BMP、TIFF、TGA、ICO、
-// PNM），AVIF 例外、走 `image/avif.rs`（HEIF 容器自己解析 + rav1d）。输出一律是行紧排的 uint8：
+// PNM），AVIF 与 JPEG XL 例外：前者走
+// `image/avif.rs`（HEIF 容器自己解析 + rav1d），后者走 `image/jxl.rs`（jxl-oxide）。输出一律是行紧排的 uint8：
 // 有 alpha 的 RGBA，否则 RGB（灰度展开成 RGB，16 位截成 8 位），多帧格式只取首帧。
 // `orient != 0` 时按 EXIF 方向转正（同 `bakeOrientation`）；AVIF 的 clap / irot / imir 是必选
 // 显示变换，不看 `orient` 一律应用。
@@ -1580,6 +1582,8 @@ pub const FORMAT_ICO: u32 = 8;
 pub const FORMAT_PNM: u32 = 9;
 /// AVIF 不经 `image` crate，见 [avif]。
 pub const FORMAT_AVIF: u32 = 10;
+/// JPEG XL 不经 `image` crate，见 [jxl]。
+pub const FORMAT_JXL: u32 = 11;
 
 fn format_code(f: image::ImageFormat) -> Option<u32> {
     use image::ImageFormat as F;
@@ -1625,6 +1629,24 @@ fn decode_image(data: &[u8], orient: bool) -> Result<Decoded, i32> {
             height,
             channels,
             format: FORMAT_AVIF,
+        });
+    }
+    if jxl::is_jxl(data) {
+        let (pixels, width, height, channels) = jxl::decode(data)?;
+        return Ok(Decoded {
+            // 解码出口只有 RGB / RGBA 两种通道数，灰度在这里展开（同 `into_rgb8`）。
+            pixels: match channels {
+                1 => pixels.iter().flat_map(|&v| [v, v, v]).collect(),
+                2 => pixels
+                    .chunks_exact(2)
+                    .flat_map(|p| [p[0], p[0], p[0], p[1]])
+                    .collect(),
+                _ => pixels,
+            },
+            width,
+            height,
+            channels: if channels % 2 == 0 { 4 } else { 3 },
+            format: FORMAT_JXL,
         });
     }
     let (mut decoder, format) = open_decoder(data)?;
@@ -1707,6 +1729,15 @@ pub unsafe extern "C" fn ffc_image_probe(
             return match avif::probe(slice(data, len)) {
                 Ok((w, h)) => {
                     slice_mut(out_meta, 3).copy_from_slice(&[w, h, FORMAT_AVIF]);
+                    status::OK
+                }
+                Err(code) => code,
+            };
+        }
+        if jxl::is_jxl(slice(data, len)) {
+            return match jxl::probe(slice(data, len)) {
+                Ok((w, h)) => {
+                    slice_mut(out_meta, 3).copy_from_slice(&[w, h, FORMAT_JXL]);
                     status::OK
                 }
                 Err(code) => code,
@@ -1866,7 +1897,7 @@ pub unsafe extern "C" fn ffc_image_to_jpeg(
 }
 
 /// 解码（转正 EXIF / TIFF 方向标签）后**无损**编码成 PNG：导入阶段把阅读器 WebView 显示不了的
-/// 页图格式（TIFF——archive.org 老扫描的主流格式）落盘成 PNG。
+/// 页图格式（TIFF——archive.org 老扫描的主流格式、JPEG XL）落盘成 PNG。
 ///
 /// 保留色彩类型以免体积白涨：灰度（含 1 位黑白扫描）→ 8 位灰度 PNG，灰度 + alpha → `La8`，
 /// 彩色 → `Rgb8` / `Rgba8`；16 位 / 浮点一律截成 8 位（WebView 与 OCR 都只按 8 位用）。多页
@@ -1876,6 +1907,10 @@ fn transcode_png(data: &[u8]) -> Result<Vec<u8>, i32> {
     if avif::is_avif(data) {
         let d = decode_image(data, true)?;
         return encode_png(&d.pixels, d.width, d.height, d.channels as usize);
+    }
+    if jxl::is_jxl(data) {
+        let (pixels, w, h, channels) = jxl::decode(data)?;
+        return encode_raw_png(&pixels, w, h, channels);
     }
     let (mut decoder, _) = open_decoder(data)?;
     let orientation = decoder

@@ -155,8 +155,16 @@ void main() {
       reason: 'overlay 必须接上视频页计算的真实几何 reserve，否则回退裸常量 56 被遮',
     );
     // 计算函数由真实控制条 getter 加总（均已 ×_videoUiScale），故随界面缩放。
+    // 选集面板没开时避让高度就是播放条上缘（[_videoBarBottomReserve]）。
+    expect(
+      ast.bodyCode(
+        '_subtitleControlsBottomReserve',
+        owner: '_VideoFushiPageState',
+      ),
+      contains(': _videoBarBottomReserve()'),
+    );
     final String body = ast.bodyCode(
-      '_subtitleControlsBottomReserve',
+      '_videoBarBottomReserve',
       owner: '_VideoFushiPageState',
     );
     expect(

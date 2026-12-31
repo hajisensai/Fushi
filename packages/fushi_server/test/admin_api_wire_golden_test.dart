@@ -644,6 +644,7 @@ void main() {
       () => api.invoke,
       downloads: () => api.ctx.host.downloads,
       jobs: () => api.ctx.host.jobs,
+      database: () => db,
       dictionaries: () => api.ctx.host.dictionaries,
       subscriptions: () => api.ctx.host.subscriptions,
     );

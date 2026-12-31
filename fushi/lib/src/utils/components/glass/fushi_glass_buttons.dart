@@ -1,3 +1,6 @@
+import 'package:fushi/src/utils/components/fushi_busy_swap.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart'
+    show FushiActionOrigin;
 import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -1092,11 +1095,71 @@ Widget _md3MorphButton(
   );
 }
 
+/// 三种文字按钮共用的「进行中」（[FushiTextButton.busy]）。
+Widget _withBusy({
+  required bool? busy,
+  required VoidCallback? onPressed,
+  required Widget? icon,
+  required Widget? label,
+  required Widget? child,
+  required Widget Function(
+    BuildContext context,
+    VoidCallback? onPressed,
+    Widget? icon,
+    Widget? label,
+    Widget? child,
+  )
+  builder,
+}) {
+  Widget build(
+    BuildContext context,
+    VoidCallback? onPressed,
+    Widget? icon,
+    Widget? label,
+    Widget? child,
+  ) => builder(
+    context,
+    onPressed == null ? null : () => FushiActionOrigin.run(context, onPressed),
+    icon,
+    label,
+    child,
+  );
+  if (busy == null) {
+    return Builder(
+      builder: (BuildContext context) =>
+          build(context, onPressed, icon, label, child),
+    );
+  }
+  return FushiBusyGate(
+    busy: busy,
+    builder:
+        (BuildContext context, {required bool shown, required bool blocked}) {
+          Widget? swap(Widget? content) => content == null
+              ? null
+              : FushiBusySwap(busy: shown, child: content);
+          return AbsorbPointer(
+            absorbing: blocked,
+            child: build(
+              context,
+              // 不置灰、不丢焦点，只是点了没反应。
+              blocked ? _ignorePress : onPressed,
+              swap(icon),
+              icon == null ? swap(label) : label,
+              swap(child),
+            ),
+          );
+        },
+  );
+}
+
+void _ignorePress() {}
+
 /// [TextButton] 的设计系统分派版。
 class FushiTextButton extends StatelessWidget {
   const FushiTextButton({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1118,6 +1181,7 @@ class FushiTextButton extends StatelessWidget {
   const FushiTextButton.icon({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1137,6 +1201,10 @@ class FushiTextButton extends StatelessWidget {
        _withIcon = true;
 
   final VoidCallback? onPressed;
+
+  /// 非 null = 会进入「进行中」的按钮：true 时图标位（没有图标就是整个标签）换成
+  /// 转圈，宽高、配色与焦点都不变，这期间点了没有反应（见 [FushiBusyGate]）。
+  final bool? busy;
   final VoidCallback? onLongPress;
   final ValueChanged<bool>? onHover;
   final ValueChanged<bool>? onFocusChange;
@@ -1163,7 +1231,22 @@ class FushiTextButton extends StatelessWidget {
   final bool destructive;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _withBusy(
+    busy: busy,
+    onPressed: onPressed,
+    icon: icon,
+    label: label,
+    child: child,
+    builder: _build,
+  );
+
+  Widget _build(
+    BuildContext context,
+    VoidCallback? onPressed,
+    Widget? icon,
+    Widget? label,
+    Widget? child,
+  ) {
     if (isGlassDesign(context)) {
       return _glassButton(
         context,
@@ -1234,6 +1317,7 @@ class FushiFilledButton extends StatelessWidget {
   const FushiFilledButton({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1255,6 +1339,7 @@ class FushiFilledButton extends StatelessWidget {
   const FushiFilledButton.icon({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1276,6 +1361,7 @@ class FushiFilledButton extends StatelessWidget {
   const FushiFilledButton.tonal({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1297,6 +1383,7 @@ class FushiFilledButton extends StatelessWidget {
   const FushiFilledButton.tonalIcon({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1316,6 +1403,10 @@ class FushiFilledButton extends StatelessWidget {
        _variant = _FilledVariant.tonal;
 
   final VoidCallback? onPressed;
+
+  /// 非 null = 会进入「进行中」的按钮：true 时图标位（没有图标就是整个标签）换成
+  /// 转圈，宽高、配色与焦点都不变，这期间点了没有反应（见 [FushiBusyGate]）。
+  final bool? busy;
   final VoidCallback? onLongPress;
   final ValueChanged<bool>? onHover;
   final ValueChanged<bool>? onFocusChange;
@@ -1343,7 +1434,22 @@ class FushiFilledButton extends StatelessWidget {
   final _FilledVariant _variant;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _withBusy(
+    busy: busy,
+    onPressed: onPressed,
+    icon: icon,
+    label: label,
+    child: child,
+    builder: _build,
+  );
+
+  Widget _build(
+    BuildContext context,
+    VoidCallback? onPressed,
+    Widget? icon,
+    Widget? label,
+    Widget? child,
+  ) {
     final bool tonal = _variant == _FilledVariant.tonal;
     if (isGlassDesign(context)) {
       return _glassButton(
@@ -1372,7 +1478,15 @@ class FushiFilledButton extends StatelessWidget {
       enabled: onPressed != null || onLongPress != null,
       style: style,
       builder: (BuildContext context, ButtonStyle? morphStyle) =>
-          _buildMaterial(tonal, morphStyle, statesController),
+          _buildMaterial(
+            tonal,
+            morphStyle,
+            statesController,
+            onPressed,
+            icon,
+            label,
+            child,
+          ),
     );
   }
 
@@ -1380,6 +1494,10 @@ class FushiFilledButton extends StatelessWidget {
     bool tonal,
     ButtonStyle? style,
     WidgetStatesController? statesController,
+    VoidCallback? onPressed,
+    Widget? icon,
+    Widget? label,
+    Widget? child,
   ) {
     if (_withIcon) {
       return tonal
@@ -1461,6 +1579,7 @@ class FushiOutlinedButton extends StatelessWidget
   const FushiOutlinedButton({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1481,6 +1600,7 @@ class FushiOutlinedButton extends StatelessWidget
   const FushiOutlinedButton.icon({
     super.key,
     required this.onPressed,
+    this.busy,
     this.onLongPress,
     this.onHover,
     this.onFocusChange,
@@ -1499,6 +1619,10 @@ class FushiOutlinedButton extends StatelessWidget
        _withIcon = true;
 
   final VoidCallback? onPressed;
+
+  /// 非 null = 会进入「进行中」的按钮：true 时图标位（没有图标就是整个标签）换成
+  /// 转圈，宽高、配色与焦点都不变，这期间点了没有反应（见 [FushiBusyGate]）。
+  final bool? busy;
   final VoidCallback? onLongPress;
   final ValueChanged<bool>? onHover;
   final ValueChanged<bool>? onFocusChange;
@@ -1534,7 +1658,22 @@ class FushiOutlinedButton extends StatelessWidget
       const StadiumBorder();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _withBusy(
+    busy: busy,
+    onPressed: onPressed,
+    icon: icon,
+    label: label,
+    child: child,
+    builder: _build,
+  );
+
+  Widget _build(
+    BuildContext context,
+    VoidCallback? onPressed,
+    Widget? icon,
+    Widget? label,
+    Widget? child,
+  ) {
     if (isGlassDesign(context)) {
       return _glassButton(
         context,
@@ -2138,9 +2277,10 @@ ButtonStyle _tonalToggleFillStyle(ColorScheme cs) {
     overlayColor: WidgetStateProperty.resolveWith<Color?>((
       Set<WidgetState> states,
     ) {
+      // 按下交回主题：Fushi 的按下反馈是 [FushiElasticPress] 的光。
+      if (states.contains(WidgetState.pressed)) return null;
       final Color fg = foreground(states);
-      if (states.contains(WidgetState.pressed) ||
-          states.contains(WidgetState.focused)) {
+      if (states.contains(WidgetState.focused)) {
         return fg.withValues(alpha: 0.1);
       }
       if (states.contains(WidgetState.hovered)) {

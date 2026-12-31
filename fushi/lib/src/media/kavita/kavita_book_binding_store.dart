@@ -60,29 +60,39 @@ class KavitaBookBindingStore {
   //
   // 「把服务器的页写进本地」与「记成一致的页」分开写，漏掉后一半就会把别的设备后来的
   // 进度认错。所以落库的那几条路都收在这里、顺带记基线，外面拿不到单独的一半。先落库
-  // 再记：中途断掉时两侧同页，下次对账会补记；反过来断掉，本地旧页会被当成本机动过。
+  // 再记、同一个事务：断在中间，「有声书还没跟过来」就丢了。
 
   /// 采用服务器停着的 [page]：写成本地位置并记成一致的页。决定是对着 [decidedAgainst] 做
   /// 的，写入时本地已被别的写者改写就作废，返回 false。
+  ///
+  /// [section] 是这一页在阅读器里落在的章（被并进后一章的单图片章没有自己的页），缺省同
+  /// [page]。[audioBehind] = 有声书还没跟过来（或还没核对过），见
+  /// [KavitaBookBinding.audioBehind]。
   Future<bool> adoptServerPage(
     EpubBookRow row, {
     required int page,
+    int? section,
+    required bool audioBehind,
     required DateTime? serverAt,
     required ReaderPositionRow? decidedAgainst,
-  }) async {
-    final bool written = (await ReaderProgressStore(_db).commit(
-      _serverProgressWrite(
-        bookUid: row.uid,
-        page: page,
-        serverAt: serverAt,
-        decidedAgainst: decidedAgainst,
-      ),
-    )).written;
-    if (written) await _recordSync(row.bookKey, pulled: true, page: page);
-    return written;
-  }
+  }) async => (await ReaderProgressStore(_db).commit(
+    _serverProgressWrite(
+      bookUid: row.uid,
+      page: section ?? page,
+      serverAt: serverAt,
+      decidedAgainst: decidedAgainst,
+    ),
+    alongside: () => _recordSync(
+      row.bookKey,
+      pulled: true,
+      page: page,
+      section: section,
+      audioBehind: audioBehind,
+    ),
+  )).written;
 
   /// 服务器刚被用户在 Fushi 里标成已读 / 未读：本地位置落到对应的 [page]，记成一致的页。
+  /// 有声书还在原来的章，下次开书一起带过去。
   Future<void> landServerMark(
     EpubBookRow row, {
     required int page,
@@ -101,14 +111,17 @@ class KavitaBookBindingStore {
         ),
       );
     }
-    await _recordSync(row.bookKey, pulled: true, page: page);
+    await _recordSync(row.bookKey, pulled: true, page: page, audioBehind: true);
   }
 
   /// 读到两侧都停在 [page]（[KavitaSyncAction.inSync]），或服务器答复收下了本机推的它
-  /// （[pushed]）：本地已经在这一页，只记账。
+  /// （[pushed]）：本地已经在这一页，只记账。[section] 同 [adoptServerPage]；[audioBehind]
+  /// 缺省 = 不动，读到两侧同页说明不了有声书在哪。
   Future<void> confirmAgreed(
     String bookKey,
     int page, {
+    int? section,
+    bool? audioBehind,
     bool pushed = false,
     String? bookScrollId,
   }) => _recordSync(
@@ -116,7 +129,32 @@ class KavitaBookBindingStore {
     pushed: pushed,
     pulled: !pushed,
     page: page,
+    section: section,
+    audioBehind: audioBehind,
     bookScrollId: bookScrollId,
+  );
+
+  /// 有声书安置好了、用户自己从采用的那一章翻走了，或当场选定了：音频再带正文走不用问。
+  Future<void> settleAudio(String bookKey) =>
+      update(bookKey, (KavitaBookBinding b) => b.copyWith(audioBehind: false));
+
+  /// 一致的 [page] 现在显示在第 [section] 章（「图片合并」开关过）。一致的页已经换了就不记。
+  Future<void> noteAgreedSection(
+    String bookKey, {
+    required int page,
+    required int section,
+  }) => update(
+    bookKey,
+    (KavitaBookBinding b) => b.lastPushedPage == page
+        ? b.copyWith(agreedSection: () => section == page ? null : section)
+        : b,
+  );
+
+  /// 马上要把 [page] 发给服务器（[KavitaBookBinding.unansweredPages]）。
+  Future<void> noteSending(String bookKey, int page) => update(
+    bookKey,
+    (KavitaBookBinding b) =>
+        b.copyWith(unansweredPages: <int>{...b.unansweredPages, page}),
   );
 
   /// 记一次进度交换（推 / 拉）后的绑定戳。
@@ -128,6 +166,8 @@ class KavitaBookBindingStore {
     bool pushed = false,
     bool pulled = false,
     required int page,
+    int? section,
+    bool? audioBehind,
     String? bookScrollId,
   }) async {
     final int now = _nowMs();
@@ -138,6 +178,9 @@ class KavitaBookBindingStore {
         lastPulledAt: pulled ? now : null,
         lastPushedPage: page,
         bookScrollId: bookScrollId,
+        agreedSection: () => section == page ? null : section,
+        audioBehind: audioBehind,
+        unansweredPages: const <int>{},
       ),
     );
   }

@@ -237,7 +237,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 收藏/取消收藏当前查词所在的字幕句（视频端，TODO-047 ④）。来源标
   /// [kFavoriteSentenceSourceVideo]、记 [dateKey]=今日键，使其计入视频统计的「收藏语句」
   /// 卡片，并能在收藏夹页按视频来源展示。不恢复 BUG-123 删除的单词 ☆ 按钮——这是
-  /// 句子收藏星标，与书内 [ReaderFushiPage] 的 buildPopupAudioControls 星标同语义。
+  /// 句子收藏星标，与书内 [ReaderFushiPage] 的同名宿主动作同语义。
   Future<void> _toggleFavoriteSentenceForVideo() async {
     final String sentence = _lastLookupSentence;
     if (sentence.isEmpty) {
@@ -386,37 +386,23 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     await controller.skipToCue(cue);
   }
 
-  /// 查词浮层顶栏「复制」：复制当前查词那句的字幕文本。
+  /// 当前查词那句的字幕文本（弹窗「⋯」里的原句与「复制原句」）。
   ///
-  /// 优先复制锚定 cue 的文本（与收藏 / 制卡取的是同一句）；没有 cue 时（无字幕轨、
-  /// 或字幕 gap 中查词）回落到 [_lastLookupSentence]，不至于让按钮变成哑的。
-  /// 返回是否真的写了剪贴板，供顶栏按钮决定要不要切成 ✓（[CopyFeedback]）。
-  bool _copyLookupSentence() {
+  /// 优先取锚定 cue 的文本（与收藏 / 制卡取的是同一句）；没有 cue 时（无字幕轨、或字幕 gap
+  /// 中查词）回落到 [_lastLookupSentence]。
+  String _lookupSentenceText() {
     final AudioCue? cue = _lastLookupCue;
-    final VideoPlayerController? controller = _controller;
-    // 反馈 rLCxUJ-2i4：ASS 把一句拆成几条同时显示的行时，复制整句
+    // 反馈 rLCxUJ-2i4：ASS 把一句拆成几条同时显示的行时，取整句
     // （[simultaneousCueText]，与制卡取句同一判据）。
-    // 聊天查词时锚点字幕只是音画时间窗，要复制的是那条聊天（BUG-6490）。
-    final String text =
-        (_lastLookupOrigin == VideoLookupTextOrigin.subtitle &&
+    // 聊天查词时锚点字幕只是音画时间窗，要的是那条聊天（BUG-6490）。
+    return (_lastLookupOrigin == VideoLookupTextOrigin.subtitle &&
             cue != null &&
             cue.text.trim().isNotEmpty)
         ? simultaneousCueText(
-            controller?.cueStreamOwning(cue) ?? <AudioCue>[cue],
+            _controller?.cueStreamOwning(cue) ?? <AudioCue>[cue],
             cue,
           )
         : _lastLookupSentence.trim();
-    if (text.isEmpty) {
-      _showOsd(t.no_sentence_selected);
-      return false;
-    }
-    Clipboard.setData(ClipboardData(text: text));
-    _showOsd(
-      t.copied_to_clipboard,
-      icon: Icons.copy,
-      severity: ToastSeverity.success,
-    );
-    return true;
   }
 
   /// 从字幕跳转列表面板行内复制某句文本到剪贴板（TODO-152 子A）。不暂停 / 不查词。

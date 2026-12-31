@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show naturalCompare;
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
     show scheduleAutomaticCollectionAiOrder;
 import 'package:fushi_engine/media/import/import_carrier.dart';
@@ -18,7 +20,7 @@ import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
 import 'package:fushi_engine/media/manga/manga_folder_plan.dart'
     show mangaImageDirsClaimedByCarriers;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
-    show MangaOcrPageFile, enumerateMangaPages, naturalCompare;
+    show MangaOcrPageFile, enumerateMangaPages;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 一个目录里「每个文件一卷」的整卷载体文件，按文件名自然序。

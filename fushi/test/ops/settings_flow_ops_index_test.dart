@@ -76,7 +76,6 @@ void main() {
     'appearance.font_catalog.cli.target.body',
     'services.media_server.plex.sign_in',
     'appearance.app_icon.cli.set_custom',
-    'services.discovery_sources.cli.sources',
     'services.opds_servers.cli.servers',
     'services.opds_servers.cli.test',
     'services.alist_sites.cli.sites',

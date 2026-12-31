@@ -216,7 +216,7 @@ TimePickerThemeData fushiM3eTimePickerTheme({
   );
 }
 
-/// 轮播（CarouselView / FushiCarousel）：M3 规格项圆角 corner-extra-large 28、
+/// 轮播（CarouselView）：M3 规格项圆角 corner-extra-large 28、
 /// 项间距 8、无投影；底色 surfaceContainer（图未到时的占位色块）。
 CarouselViewThemeData fushiM3eCarouselTheme({
   required ColorScheme cs,

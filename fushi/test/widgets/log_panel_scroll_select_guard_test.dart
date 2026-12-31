@@ -124,7 +124,7 @@ void main() {
   test('FushiLogPanel source uses ListView.builder + SelectionArea on the '
       'BUG-119-gating scroll controller (no eager full-text render)', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
     final String panel = DartSource(source).typeCode('_FushiLogPanelState');
 
@@ -224,7 +224,7 @@ void main() {
   test('copy-all / share route through full widget.log, not the viewport '
       'selection (no _selectedText), and there is a Copy-All entry', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
     final String panel = DartSource(source).typeCode('_FushiLogPanelState');
 
@@ -460,7 +460,7 @@ void main() {
     '+ ClipRect) so SelectionArea hit-test cannot go out of bounds',
     () {
       final String source = File(
-        'lib/src/utils/components/fushi_material_components.dart',
+        'lib/src/utils/components/fushi_log_and_editor_panels.dart',
       ).readAsStringSync();
       final String panel = DartSource(source).typeCode('_FushiLogPanelState');
       // 行 Text 必须被宽度约束 + 裁切包裹（消除无界单行宽度）。
@@ -586,7 +586,7 @@ void main() {
     'passes animated:true (edge auto-scroll allowed), jumpTo animated:false',
     () {
       final String source = File(
-        'lib/src/utils/components/fushi_material_components.dart',
+        'lib/src/utils/components/fushi_log_and_editor_panels.dart',
       ).readAsStringSync();
       // 判据带 animated 维度。
       expect(

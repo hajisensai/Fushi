@@ -500,7 +500,19 @@ enum FfcBgraEncoding {
 }
 
 /// 解码出的图像格式（与 image.rs 的 `FORMAT_*` 一致）。
-enum FfcImageFormat { jpeg, png, gif, webp, bmp, tiff, tga, ico, pnm, avif }
+enum FfcImageFormat {
+  jpeg,
+  png,
+  gif,
+  webp,
+  bmp,
+  tiff,
+  tga,
+  ico,
+  pnm,
+  avif,
+  jxl,
+}
 
 /// [FushiComputeImage.decode] 的结果：行紧排 uint8，[channels] 为 3（RGB）或 4（RGBA）。
 typedef FfcDecodedImage = ({

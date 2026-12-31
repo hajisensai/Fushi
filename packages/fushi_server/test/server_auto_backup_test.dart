@@ -933,44 +933,49 @@ void main() {
       expect((body['schedule'] as Map)['time'], '03:15');
     });
 
-    test('改计划与改别的设置同时保存：各种先后都两边落地（BUG-6859）', () async {
-      final Random random = Random(6492);
-      for (int round = 0; round < 12; round++) {
-        final String time = '0${round % 10}:30';
-        final List<Future<(int, Map<String, dynamic>)> Function()> writes =
-            <Future<(int, Map<String, dynamic>)> Function()>[
-              () => call('PUT', 'backups/schedule', <String, Object?>{
-                'time': time,
-              }),
-              () => call('PUT', 'settings', <String, Object?>{
-                'deviceName': 'box-$round',
-              }),
-              () => call('PUT', 'backups/schedule', <String, Object?>{
-                'maxTotalGb': round + 1,
-              }),
-              () => call('POST', 'libraries', <String, Object?>{
-                'id': 'lib-$round',
-                'path': p.join(tmp.path, 'lib-$round'),
-              }),
-            ]..shuffle(random);
-        for (final (int code, Map<String, dynamic> body) in await Future.wait(
-          <Future<(int, Map<String, dynamic>)>>[
-            for (final Future<(int, Map<String, dynamic>)> Function() w
-                in writes)
-              w(),
-          ],
-        )) {
-          expect(code, 200, reason: '$body');
-        }
-        final ServerConfig saved = await ServerConfig.load(configFile);
-        for (final ServerConfig c in <ServerConfig>[ctx.config, saved]) {
-          expect(c.backup.time, time, reason: 'round $round');
-          expect(c.backup.maxTotalGb, round + 1, reason: 'round $round');
-          expect(c.deviceName, 'box-$round');
-          expect(c.libraries, hasLength(round + 1));
-        }
-      }
-    });
+    // 每轮一条用例：在 Linux 上每次写配置都要另起几个进程核对属主与权限，12 轮挤在一条里
+    // 会撞上单条用例的时限。
+    final Random random = Random(6492);
+    for (int round = 0; round < 12; round++) {
+      final List<int> order = <int>[0, 1, 2, 3]..shuffle(random);
+      test(
+        '改计划与改别的设置同时保存：先后 ${order.join()}（第 $round 轮），两边都落地（BUG-6859）',
+        () async {
+          final String time = '0${round % 10}:30';
+          final int maxTotalGb = round + 6; // 避开默认的 5，每轮都真写。
+          final List<Future<(int, Map<String, dynamic>)> Function()> writes =
+              <Future<(int, Map<String, dynamic>)> Function()>[
+                () => call('PUT', 'backups/schedule', <String, Object?>{
+                  'time': time,
+                }),
+                () => call('PUT', 'settings', <String, Object?>{
+                  'deviceName': 'box-$round',
+                }),
+                () => call('PUT', 'backups/schedule', <String, Object?>{
+                  'maxTotalGb': maxTotalGb,
+                }),
+                () => call('POST', 'libraries', <String, Object?>{
+                  'id': 'lib-$round',
+                  'path': p.join(tmp.path, 'lib-$round'),
+                }),
+              ];
+          for (final (int code, Map<String, dynamic> body) in await Future.wait(
+            <Future<(int, Map<String, dynamic>)>>[
+              for (final int i in order) writes[i](),
+            ],
+          )) {
+            expect(code, 200, reason: '$body');
+          }
+          final ServerConfig saved = await ServerConfig.load(configFile);
+          for (final ServerConfig c in <ServerConfig>[ctx.config, saved]) {
+            expect(c.backup.time, time);
+            expect(c.backup.maxTotalGb, maxTotalGb);
+            expect(c.deviceName, 'box-$round');
+            expect(c.libraries.single.id, 'lib-$round');
+          }
+        },
+      );
+    }
 
     test(
       'POST run → 202，写出 auto 包（真 createServerBackup），状态记成功；再开 409',

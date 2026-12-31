@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:path/path.dart' as p;
@@ -90,6 +91,54 @@ void main() {
       expect((await SystemFontCatalog.load()).families, hasLength(1));
       expect((await SystemFontCatalog.load()).families, hasLength(1));
       expect(calls, 2);
+    });
+  });
+
+  group('SystemFontCatalog.ensureCoverage', () {
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      SystemFontCatalog.debugReset();
+    });
+
+    test('Windows：族名小写 → 日文覆盖；并发调用只枚举一次，到货通知监听者', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      int calls = 0;
+      SystemFontCatalog.debugLoaderOverride = () async {
+        calls++;
+        return const SystemFontList(
+          families: <SystemFontFamily>[
+            SystemFontFamily(family: 'Yu Gothic', supportsJapanese: true),
+            SystemFontFamily(family: 'Segoe UI', supportsJapanese: false),
+          ],
+          namesReliable: true,
+        );
+      };
+      int notified = 0;
+      void listener() => notified++;
+      SystemFontCatalog.coverage.addListener(listener);
+      await Future.wait(<Future<Object?>>[
+        SystemFontCatalog.ensureCoverage(),
+        SystemFontCatalog.ensureCoverage(),
+      ]);
+      SystemFontCatalog.coverage.removeListener(listener);
+      expect(SystemFontCatalog.coverage.value, <String, bool>{
+        'yu gothic': true,
+        'segoe ui': false,
+      });
+      expect(calls, 1);
+      expect(notified, 1);
+    });
+
+    test('名字不可靠（按文件名推的）或非 Windows：null', () async {
+      SystemFontCatalog.debugLoaderOverride = () async => const SystemFontList(
+        families: <SystemFontFamily>[SystemFontFamily(family: 'yugothm')],
+        namesReliable: false,
+      );
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      expect(await SystemFontCatalog.ensureCoverage(), isNull);
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      expect(await SystemFontCatalog.ensureCoverage(), isNull);
+      expect(SystemFontCatalog.coverage.value, isNull);
     });
   });
 }

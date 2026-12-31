@@ -452,6 +452,66 @@ String buildSubtitleGlossarySources(
   return lines.join('\n');
 }
 
+/// 外部 AI 自己做 S0 时要的资料与本机校验结论（[reviewSubtitleGlossary]）。
+class SubtitleGlossaryReview {
+  const SubtitleGlossaryReview({
+    required this.sources,
+    required this.identitySample,
+    required this.frequentKatakana,
+    required this.conflicts,
+    required this.heardNames,
+    required this.missingNames,
+    required this.identityPassed,
+  });
+
+  /// 资料段（[buildSubtitleGlossarySources]；不含联网查的百科页，外部 AI 自己查）。
+  final String sources;
+
+  /// 识别稿抽样（[subtitleGlossaryIdentitySample]），认作品用、不当写法依据。
+  final List<String> identitySample;
+
+  /// 识别稿里最常听到的片假名词（[mostCommonKatakana]）。
+  final List<String> frequentKatakana;
+
+  /// 矛盾清单（[subtitleGlossaryConflicts]），非空 = 内置 S0 会带着它重做。
+  final List<String> conflicts;
+  final List<String> heardNames;
+  final List<String> missingNames;
+
+  /// 身份校验（[subtitleGlossaryIdentityPasses]）；没有识别稿可比、表是空的时为 null。
+  final bool? identityPassed;
+}
+
+/// 对 [entries] 跑内置 S0 的本机部分，不发任何请求。
+SubtitleGlossaryReview reviewSubtitleGlossary({
+  required SubtitleWorkContext context,
+  required List<SubtitleGlossaryEntry> entries,
+  required List<List<String>> episodeTexts,
+  VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
+}) {
+  final String spoken = <String>[
+    for (final List<String> ep in episodeTexts) ...ep,
+  ].join('\n');
+  final ({List<String> hit, List<String> miss}) coverage = spoken.isEmpty
+      ? (hit: const <String>[], miss: const <String>[])
+      : subtitleGlossaryCoverage(entries, spoken, language: language);
+  return SubtitleGlossaryReview(
+    sources: buildSubtitleGlossarySources(
+      context,
+      const <WebKnowledgePage>[],
+      language: language,
+    ),
+    identitySample: subtitleGlossaryIdentitySample(episodeTexts),
+    frequentKatakana: mostCommonKatakana(spoken, 40),
+    conflicts: subtitleGlossaryConflicts(entries, language: language),
+    heardNames: coverage.hit,
+    missingNames: coverage.miss,
+    identityPassed: spoken.isEmpty || entries.isEmpty
+        ? null
+        : subtitleGlossaryIdentityPasses(entries, spoken, language: language),
+  );
+}
+
 /// 校验没过、带反馈重做后仍没过。
 enum SubtitleGlossaryProblem {
   /// 身份校验：表里的人名几乎都没出现在音频里（多半查成了同名的别的作品）。

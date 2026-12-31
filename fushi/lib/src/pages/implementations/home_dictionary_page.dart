@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
@@ -1645,7 +1646,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ),
           ),
           // 结构恒定：AnimatedSize 一直在，只换里面是「取消」还是零尺寸。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
             alignment: AlignmentDirectional.centerStart,
@@ -1871,7 +1872,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             : const <String>[];
         // 结构恒定：AnimatedSize 一直在，展开 / 收起只换里面的内容。每次展开
         // 新挂一个进场窗口，建议逐项错峰进场。
-        return AnimatedSize(
+        return FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.enter,
           alignment: Alignment.topCenter,
@@ -2684,7 +2685,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               },
                             ),
                             mining: PopupMiningBridge(
-                              isSessionOnScreen: null,
+                              settlement: null,
+                              deckChoice: true,
                               // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
                               // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
                               // 释义点出来的词，源文本那句不是它的语境。
@@ -2767,7 +2769,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                                   ),
                             layout: PopupLayoutBridge(
                               onTapOutside: null,
-                              onScrolledUnderChanged: null,
                               onContentMetrics: null,
                               onRenderError: null,
                               onScrolledToBottom: _allLoaded ? null : _loadMore,
@@ -3662,7 +3663,8 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
             onLinkClick: lookupLinkText,
           ),
           mining: PopupMiningBridge(
-            isSessionOnScreen: null,
+            settlement: null,
+            deckChoice: true,
             onMineEntry: page.onMineEntry,
             onUpdateEntry: page.onUpdateEntry,
             onDuplicateCheck: page.checkDuplicate,
@@ -3690,7 +3692,6 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
           layout: PopupLayoutBridge(
             onTapOutside: null,
             onScrolledToBottom: null,
-            onScrolledUnderChanged: null,
             forwardScrollToHost: false,
             onTopPullReleased: null,
             onRendered: onRendered,

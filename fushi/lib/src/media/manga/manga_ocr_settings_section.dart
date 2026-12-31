@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -443,6 +444,7 @@ class _MangaOcrSettingsSectionState
           ? t.manga_ocr_custom_model_delete_button
           : t.manga_ocr_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     setState(() => _deleting = true);
@@ -1207,13 +1209,8 @@ class _MangaOcrSettingsSectionState
       onPressed: (_deleting || _downloading || _importing)
           ? null
           : _confirmDelete,
-      icon: _deleting
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: FushiCircularProgressIndicator(strokeWidth: 2),
-            )
-          : const FushiIcon(FushiIcons.delete, size: 18),
+      busy: _deleting,
+      icon: const FushiIcon(FushiIcons.delete, size: 18),
       label: Text(t.manga_ocr_delete),
     );
   }
@@ -1752,12 +1749,8 @@ class _MangaOcrSettingsSectionState
   Widget _customDeleteButton(bool busy) => FushiOutlinedButton.icon(
     key: const ValueKey<String>('manga_ocr_custom_model_delete'),
     onPressed: busy ? null : _confirmDelete,
-    icon: _deleting
-        ? const SizedBox.square(
-            dimension: 16,
-            child: FushiCircularProgressIndicator(strokeWidth: 2),
-          )
-        : const FushiIcon(FushiIcons.delete, size: 18),
+    busy: _deleting,
+    icon: const FushiIcon(FushiIcons.delete, size: 18),
     label: Text(t.manga_ocr_custom_model_delete_button),
   );
 
@@ -1932,13 +1925,8 @@ class _MangaOcrSettingsSectionState
           child: FushiFilledButton.tonalIcon(
             key: const ValueKey<String>('manga_ocr_external_detect'),
             onPressed: _probing ? null : _detectExternal,
-            icon: _probing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const FushiIcon(FushiIcons.search, size: 18),
+            busy: _probing,
+            icon: const FushiIcon(FushiIcons.search, size: 18),
             label: Text(t.manga_ocr_external_detect),
           ),
         ),
@@ -2039,7 +2027,7 @@ class _MotionSize extends StatelessWidget {
   Widget build(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: duration,
       curve: curve,
       alignment: alignment,

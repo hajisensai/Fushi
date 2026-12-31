@@ -5,7 +5,9 @@ import 'package:fushi_cli/src/ops/specs/download_ops.dart'
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
     show videoSettingsOpsCommands;
+import 'package:fushi_cli/src/commands/video_cover_commands.dart';
 import 'package:fushi_cli/src/commands/video_discovery_commands.dart';
+import 'package:fushi_cli/src/commands/video_iptv_commands.dart';
 import 'package:fushi_cli/src/commands/video_organize_commands.dart';
 import 'package:fushi_cli/src/commands/video_player_commands.dart';
 import 'package:fushi_cli/src/commands/video_subtitle_commands.dart';
@@ -33,6 +35,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
         usage: '<sourceId|workId>',
         configure: _configureScrape,
         build: _buildScrape,
+        aiEndpoints: <String>['POST /api/admin/video/scrape'],
         render: _renderScrape,
       ),
       CtlCommandSpec(
@@ -79,6 +82,8 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
         render: _renderIdentify,
       ),
       ...videoDiscoveryCommands,
+      ...videoIptvCommands,
+      ...videoCoverCommands,
       ...videoOrganizeCommands,
       ...videoPlayerCommands,
       ...videoSubtitleCommands,

@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
+import 'package:fushi_cli/src/commands/remote_book_commands.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
     show plexLoginCommands, syncCompareCommands;
 
@@ -427,6 +428,7 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         configure: _configureYes,
         build: _peerForget,
       ),
+      ...remoteBookCommands,
     ],
   ),
   CtlCommandGroup(

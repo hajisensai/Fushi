@@ -211,12 +211,10 @@ String _stringLiteralText(StringLiteral lit) => switch (lit) {
           (InterpolationElement e) => switch (e) {
             InterpolationString() => e.value,
             InterpolationExpression() => e.toSource(),
-            _ => '',
           },
         )
         .join(),
   AdjacentStrings() => lit.strings.map(_stringLiteralText).join(),
-  _ => '',
 };
 
 final RegExp _readFunctionName = RegExp(r'^_?[rR]ead[A-Za-z]*$');

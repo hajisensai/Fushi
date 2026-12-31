@@ -187,6 +187,7 @@ class _ListFakeRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     await destination.writeAsBytes(<int>[1]);
   }
@@ -222,6 +223,7 @@ class _GatedFakeRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     onProgress?.call(0.3);
     await completer.future;

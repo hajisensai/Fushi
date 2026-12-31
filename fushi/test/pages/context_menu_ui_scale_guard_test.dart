@@ -311,7 +311,7 @@ void main() {
       // 收进 FushiTextContextMenu（textContextMenuAnchorsInOverlay），所有文本选区
       // 菜单共用；调用点再换算一遍就成了双重换算。
       final String fn = DartSource.file(
-        'lib/src/utils/components/fushi_material_components.dart',
+        'lib/src/utils/components/fushi_log_and_editor_panels.dart',
       ).bodyCode('_buildContextMenu');
       expect(fn, contains('return FushiTextContextMenu('));
       expect(

@@ -17,6 +17,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show subtitleFormatForPath;
@@ -174,7 +175,6 @@ final class VideoSubtitleSourceProvider {
     track: track,
     containerOrdinal: containerOrdinal,
     episodeIndex: _episodeOf(identity),
-    tempDirectory: _sessionDirectory,
   );
 
   // ── 整集音频 ──────────────────────────────────────────────────────────────
@@ -257,7 +257,6 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
   required RemoteVideoEmbeddedSubtitleTrack track,
   required int containerOrdinal,
   required HostEpisodeIndex episodeIndex,
-  required Future<Directory> Function() tempDirectory,
 }) {
   if (client is! RemoteVideoGraphicSubtitleTrackFetch) return null;
   final RemoteVideoGraphicSubtitleTrackFetch fetcher =
@@ -265,20 +264,25 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
   return GraphicSubtitleTimingHostTrack(
     streamIndex: containerOrdinal,
     codec: track.codec,
+    ownsDirectory: true,
     download: () async {
-      final Directory temp = await tempDirectory();
-      final String safeId = videoId.replaceAll(
-        RegExp(r'[^A-Za-z0-9._-]+'),
-        '_',
+      // 每次下载独占一个会话临时目录（BUG-5821 / BUG-5824）：逐句时间表与整轨 OCR
+      // 并发下同一条轨也天然不撞名、不互相截断；失败立即清掉，成功则在最后一个持有者
+      // 放下时连目录一起删。
+      final Directory workDir = await createScratchTemp(
+        'fushi_remote_graphic_',
       );
-      // 每次下载独占一组文件名：逐句时间表与整轨 OCR 可能同时下同一条轨，各自解析完
-      // 即删，共用文件名会互相截断 / 删掉对方的载荷。
-      final String stem = p.join(
-        temp.path,
-        'fushi_remote_graphic_${safeId}_e${episodeIndex.value}_s${track.streamIndex}'
-        '_${DateTime.now().microsecondsSinceEpoch}',
-      );
-      final File payload = File('$stem.bin');
+      Future<void> cleanupDir() async {
+        try {
+          if (await workDir.exists()) {
+            await workDir.delete(recursive: true);
+          }
+        } on FileSystemException {
+          // 删不掉的留给会话回收。
+        }
+      }
+
+      final File payload = File(p.join(workDir.path, 'track.bin'));
       try {
         await fetcher.getRemoteVideoGraphicSubtitleTrack(
           videoId,
@@ -288,11 +292,17 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
         );
       } catch (error) {
         debugPrint('[VideoFushiPage] remote graphic subtitle track: $error');
+        await cleanupDir();
         return null;
       }
-      if (!await payload.exists()) return null;
+      if (!await payload.exists()) {
+        await cleanupDir();
+        return null;
+      }
       // 轨头：VobSub / DVB 的 extradata 不在载荷里；PGS 没有也能解（host 404 即无）。
-      final File header = File('$stem.header.download.json');
+      final File header = File(
+        p.join(workDir.path, 'track.header.download.json'),
+      );
       bool hasHeader = true;
       try {
         await fetcher.getRemoteVideoGraphicSubtitleTrackHeader(

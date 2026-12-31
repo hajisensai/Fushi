@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -180,10 +181,15 @@ void main() {
     await expand(tester);
     expect(byKey('floating_ball_action_lookup'), findsOneWidget);
     expect(byKey('floating_ball_action_clipboard'), findsOneWidget);
-    // 截屏识字只有 Android / iOS 有。
+    // 截屏识字：移动端都有，桌面要有全局查词卡（反馈 3cmHoDVrjN）。
     expect(
       byKey('floating_ball_action_screen_ocr'),
-      Platform.isAndroid || Platform.isIOS ? findsOneWidget : findsNothing,
+      Platform.isAndroid ||
+              Platform.isIOS ||
+              (isDesktopSystemBallPlatform &&
+                  GlobalLookupController.isSupported)
+          ? findsOneWidget
+          : findsNothing,
     );
     // 拍照查词只有 Android / iOS 有（桌面没有相机入口）。
     expect(
@@ -1500,14 +1506,28 @@ void main() {
         target.overlayAvailable = true;
       });
 
+      /// 原生消息的处理链跑在 [WidgetTester.runAsync] 的真实异步区里：对话框关掉后
+      /// 它的后续（切配置）也在那边续上，要让真实时间走一下再 pump。
+      Future<void> settleNativeChain(WidgetTester tester) async {
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pumpAndSettle();
+      }
+
       Future<void> tapAction(
         WidgetTester tester,
         String id, {
         List<double> anchor = const <double>[1800, 900, 1896, 996],
-      }) => fromNative(tester, 'systemBallAction', <String, Object?>{
-        'id': id,
-        'anchor': anchor,
-      });
+      }) async {
+        await fromNative(tester, 'systemBallAction', <String, Object?>{
+          'id': id,
+          'anchor': anchor,
+        });
+        // 截屏识字先等「应用内球已藏起」那一帧再截，截完的识别链在下一轮真实异步里走。
+        if (id == 'screen_ocr') await settleNativeChain(tester);
+      }
 
       void mockClipboard(WidgetTester tester, String text) {
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -1617,16 +1637,6 @@ void main() {
 
       group('切换配置', () {
         late _RecordingProfileViewModel profileVm;
-
-        /// 原生消息的处理链跑在 [WidgetTester.runAsync] 的真实异步区里：对话框关掉后
-        /// 它的后续（切配置）也在那边续上，要让真实时间走一下再 pump。
-        Future<void> settleNativeChain(WidgetTester tester) async {
-          await tester.pumpAndSettle();
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pumpAndSettle();
-        }
 
         List<Override> profileOverrides() {
           final ProfileRepository repo = _TwoProfilesRepository();
@@ -1816,11 +1826,16 @@ void main() {
         final Uint8List png = Uint8List.fromList(<int>[1, 2, 3]);
 
         /// 原生桩：`startScreenOcrCapture` 回 [capture]，其余只记录。
-        void mockCapture(WidgetTester tester, Map<String, Object?> capture) {
+        void mockCapture(
+          WidgetTester tester,
+          Map<String, Object?> capture, {
+          void Function()? onCapture,
+        }) {
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
             FloatingBallChannel.channel,
             (MethodCall call) async {
               calls.add(call);
+              if (call.method == 'startScreenOcrCapture') onCapture?.call();
               return switch (call.method) {
                 'startScreenOcrCapture' => capture,
                 'startSystemBall' => true,
@@ -1880,6 +1895,35 @@ void main() {
             <double>[100, 200, 500, 250],
           ]);
           expect(update['message'], isNull);
+        });
+
+        testWidgets('应用内球的截屏识字：先藏球（连同展开的按钮）再截整块屏，截完放回', (
+          WidgetTester tester,
+        ) async {
+          bool? ballOnScreenAtCapture;
+          target.onRecognize = (Uint8List bytes) async =>
+              const SystemOcrPageResult(
+                lines: <SystemOcrTextLine>[line],
+                imageWidth: 1920,
+                imageHeight: 1080,
+              );
+          mockCapture(tester, <String, Object?>{
+            'png': png,
+            'screen': <double>[0, 0, 1920, 1080],
+          }, onCapture: () => ballOnScreenAtCapture = tester.any(ball()));
+          await pumpHost(tester);
+          await expand(tester);
+          expect(byKey('floating_ball_action_screen_ocr'), findsOneWidget);
+          await tester.tap(byKey('floating_ball_action_screen_ocr'));
+          await settleNativeChain(tester);
+          expect(called('startScreenOcrCapture'), isTrue);
+          expect(ballOnScreenAtCapture, isFalse, reason: '球会被拍进截图');
+          expect(argsOf('startScreenOcrCapture')['anchor'], isNull);
+          expect(target.log, <String>['dismiss', 'recognize']);
+          expect(argsOf('updateScreenOcrOverlay')['lines'], <List<double>>[
+            <double>[100, 200, 500, 250],
+          ]);
+          expect(ball(), findsOneWidget);
         });
 
         testWidgets('默认内容语言没设时截屏识字用日语识别器', (WidgetTester tester) async {
@@ -2700,6 +2744,30 @@ void main() {
       // 原生说不知道（方向未知）：两侧都避让。
       await pushEdge(tester, null);
       expect(ballRect(tester).left, greaterThan(inset - 20));
+    });
+  });
+
+  group('静止态零无变化重建（BUG-5583 / #5589）', () {
+    testWidgets('场景快照未变、无挂起请求清空回 false 时均不再触发额外排帧', (
+      WidgetTester tester,
+    ) async {
+      await pumpHost(tester);
+      await tester.pumpAndSettle();
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+      // 1) 无变化的路由/场景通知不排帧。
+      FloatingBallSceneRegistry.instance.routeChanged();
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      FloatingBallSceneRegistry.instance.notifyListeners();
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+      // 2) pendingOpenLookupPage 置 true 排一次重建，帧后 _flushOpenLookupPage 把它
+      //    清回 false 时不应再触发多余的二次排帧。
+      pendingOpenLookupPage.value = true;
+      expect(SchedulerBinding.instance.hasScheduledFrame, isTrue);
+      await tester.pump();
+      expect(pendingOpenLookupPage.value, isFalse);
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
     });
   });
 }

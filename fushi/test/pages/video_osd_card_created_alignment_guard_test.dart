@@ -75,6 +75,16 @@ void main() {
     final String follow = page.bodyCode('_followTopChrome');
     expect(follow.contains('_videoControlsVisible'), isTrue);
     expect(follow.contains('_videoControlsTransitionDuration'), isTrue);
+    expect(follow, contains('VideoTopChromeFollower('));
+    expect(follow, contains('holdControls: _holdTopChrome'));
+    final String hold = page.bodyCode('_holdTopChrome');
+    expect(hold, contains('_topChromeHolds.add(owner)'));
+    expect(hold, contains('_topChromeHolds.remove(owner)'));
+    expect(hold, contains('_pokeControlsVisible()'));
+    expect(
+      page.bodyCode('_syncControlsHold'),
+      contains('_topChromeHolds.isNotEmpty'),
+    );
     final String inset = page.bodyCode('_videoTopChromeInset');
     expect(inset.contains('noticeTopOffset('), isTrue);
     expect(inset.contains('presence: presence'), isTrue);

@@ -267,7 +267,7 @@ dart run tool/tests_for_changes.dart fushi/windows/runner/x.cpp      # 也可以
 dart run tool/tests_for_changes.dart --base=origin/develop | dart tool/dist_test.dart --files-from=-
 ```
 
-> **推送前不需要跑这两条**：2026-11-24 起开 PR 前不跑全量，全量 `flutter analyze` 只在合并时跑一次（CLAUDE.md「验证」节），守卫与测试交给 PR CI。想在本地先筛一遍时，`dart run tool/pre_push_check.dart`（可选，不是门）已经把它们、本节的目录枚举守卫整批、直接 import 受影响的测试、全量 analyze 与改动包测试合成一条命令，改动为空时直接退出、不会退化成跑全量。2026-11-29 起它还按各 workflow 自己的路径过滤跑 CI 每推必跑的其余门（Rust / Dart format、history / 浅 fetch 守卫、Claude hook 与 `tool/` 的 Python 测试、release policy、fushi_lints 门、leaderboard worker 测试、goldens、被改动的原生库的 quick 测试），跑的就是 workflow 步骤自己的命令行，在步骤自己的目录与环境下跑（步骤带 `if:`、CI 现算的 env 或管道时拒绝硬跑，报「这一步要写专门的门」）；判据不在工具里另抄一份——no-old-history 的规则只在 `tool/history_guard.sh`，workflow 步骤与本机跑的是同一条 `bash tool/history_guard.sh`。哪个 CI 步骤对本机哪一步、哪些只留在 CI 及原因，登记在 `fushi/tool/test_flow/pre_push_ci_gates.dart`：每库一份的 `native-*-gate.yml` 不逐库手列，按 job 形状归类（用 `tool/rust_test.sh <库>` 的步骤 = 本机门，下一个库的 PR 门改成 quick profile 时本机自动接上；库清单只在 `native/crates.json`）。哪些门会跑、按什么顺序跑只在 `fushi/tool/test_flow/pre_push_gate_plan.dart` 一处定（`scheduledGates` / `runGates`，每个门的道、跑法、调度规则都是穷尽 switch，新增一个门不补齐就编不过），`pre_push_check.dart` 没有第二条起步骤的路。workflow 新增 job / 步骤而没登记、命令门的步骤变得本机重现不了、或被调度的门与实际执行的门不相等时，`pre_push_ci_gate_parity_guard_test.dart` 红。这里的手工串法留给只想看某棵树触发面的场合。
+> **推送前不需要跑这两条**：2026-11-24 起开 PR 前不跑全量，全量 `flutter analyze` 由 CI 跑（CLAUDE.md「验证」节），守卫与测试交给 PR CI。想在本地先筛一遍时，`dart run tool/pre_push_check.dart`（可选，不是门）已经把它们、本节的目录枚举守卫整批、直接 import 受影响的测试、全量 analyze 与改动包测试合成一条命令，改动为空时直接退出、不会退化成跑全量。2026-11-29 起它还按各 workflow 自己的路径过滤跑 CI 每推必跑的其余门（Rust / Dart format、history / 浅 fetch 守卫、Claude hook 与 `tool/` 的 Python 测试、release policy、fushi_lints 门、leaderboard worker 测试、goldens、被改动的原生库的 quick 测试），跑的就是 workflow 步骤自己的命令行，在步骤自己的目录与环境下跑（步骤带 `if:`、CI 现算的 env 或管道时拒绝硬跑，报「这一步要写专门的门」）；判据不在工具里另抄一份——no-old-history 的规则只在 `tool/history_guard.sh`，workflow 步骤与本机跑的是同一条 `bash tool/history_guard.sh`。哪个 CI 步骤对本机哪一步、哪些只留在 CI 及原因，登记在 `fushi/tool/test_flow/pre_push_ci_gates.dart`：每库一份的 `native-*-gate.yml` 不逐库手列，按 job 形状归类（用 `tool/rust_test.sh <库>` 的步骤 = 本机门，下一个库的 PR 门改成 quick profile 时本机自动接上；库清单只在 `native/crates.json`）。哪些门会跑、按什么顺序跑只在 `fushi/tool/test_flow/pre_push_gate_plan.dart` 一处定（`scheduledGates` / `runGates`，每个门的道、跑法、调度规则都是穷尽 switch，新增一个门不补齐就编不过），`pre_push_check.dart` 没有第二条起步骤的路。workflow 新增 job / 步骤而没登记、命令门的步骤变得本机重现不了、或被调度的门与实际执行的门不相等时，`pre_push_ci_gate_parity_guard_test.dart` 红。这里的手工串法留给只想看某棵树触发面的场合。
 
 最后那条清单为空时（`--base` 选错、diff 为空）`--files-from=` 直接退 64 报「lists no path」，不会像原先 `$( )` 展开为空那样退化成跑全量、白等十几分钟。
 
@@ -450,7 +450,7 @@ printf '%s\n' "$BODY"   # 先回显逐字确认，再喂给看板 / gh / git
 
 落地范式不变：干净 worktree ff → merge → 解 i18n → analyze → bump。提速点：
 
-- **PR CI 的红在这里收**：开发会话推完即停、不盯 CI（[等待与缓存](#等待与缓存)），所以合并前对每条 PR 跑一次 `gh pr checks <N>` 读现成结论（不 `--watch`）。快门红了就在合并任务里按根因修再合；还在跑的不等，合完看 `develop` 尖端。一次会话处理一批 PR，比每个开发会话各自被 CI 事件唤醒便宜。
+- **已经红的在这里收**：开发会话推完即停、不盯 CI（[等待与缓存](#等待与缓存)），合并前对每条 PR 跑一次 `gh pr checks <N>` 读现成结论（不 `--watch`）。快门红了就在合并任务里按根因修再合；还在跑的不等、直接合，合完的红[自动转回来](rules-detail.md#ci-红了自动转交)。一次会话处理一批 PR，比每个开发会话各自被 CI 事件唤醒便宜。
 
 - 全量 test 在后台跑的**同时**，预解下一个 PR 的冲突和 i18n（流水线化，不是并行 merge）。
 - 多 PR 逐个 **rebase 叠加**，不做旧基底 merge——旧基底 merge 会静默删掉先落地 PR 的文件（并发合并竞态）。
@@ -463,10 +463,10 @@ printf '%s\n' "$BODY"   # 先回显逐字确认，再喂给看板 / gh / git
 
 | 现象 | 实测 | 对策 |
 |---|---|---|
-| **子代理缓存只保 5 分钟**（主会话 1 小时），前台一等超过 5 分钟，下一轮整段上下文重写 | 1752 次失效、重写 1.97 亿 token，98% 紧跟在一次前台阻塞的 Bash 之后，间隔中位数 10.1 分钟 = `timeout 600000` 的上限；其中 `until … sleep` 等待循环 989 次、`heavy flutter test` 315 次 | 子代理不自己等：长命令 `run_in_background` 起一次就结束本轮，`subagent_hold_stop.mjs`（SubagentStop）原地等到命令结束再把退出码和输出路径交还，等待期间只有每 270 秒一次「续等」短轮（系统 600 秒没动静会中断子代理，缓存 5 分钟过期，所以不能一次等更久）。`subagent_wait_slice.mjs` 拒绝子代理的前台轮询与长睡（合计超过 30 秒），并把超过 270 秒的前台 `timeout` 压到 270 秒（到点转后台、不被杀）。两者是用户级 hook，不在仓库的 `.claude/settings.json` 里：每台机器跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`（拷到 `~/.claude/hooks/` 并一起注册，可重复跑），装完新开的会话才生效 |
+| **子代理缓存只保 5 分钟**（主会话 1 小时），前台一等超过 5 分钟，下一轮整段上下文重写 | 1752 次失效、重写 1.97 亿 token，98% 紧跟在一次前台阻塞的 Bash 之后，间隔中位数 10.1 分钟 = `timeout 600000` 的上限；其中 `until … sleep` 等待循环 989 次、`heavy flutter test` 315 次 | 子代理不自己等：长命令 `run_in_background` 起一次就结束本轮，`subagent_hold_stop.mjs`（SubagentStop）原地等到命令结束再把退出码和输出路径交还，等待期间不叫醒它；等满 1 小时才让它看一次命令是否卡死，主会话给它发消息时提前放行（安装时把 `CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS` 从 600 秒调到 65 分钟，否则会被判卡死中断）。等过 5 分钟缓存会过期、下一轮重写上下文，用户 2026-12-25 选了安静：按近三天记录估算，子代理额度约多 4%。`subagent_wait_slice.mjs` 拒绝子代理的前台轮询与长睡（合计超过 30 秒），并把超过 270 秒的前台 `timeout` 压到 270 秒（到点转后台、不被杀）。两者是用户级 hook，不在仓库的 `.claude/settings.json` 里：每台机器跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`（拷到 `~/.claude/hooks/` 并一起注册，可重复跑），装完新开的会话才生效 |
 | 子代理前台轮询自己的日志 | 2026-12-25 统计 36 小时：3436 次、约 185 小时，2867 次是等自己日志里的 `exit=` 行；源头是代理定义教「一片一片地等」，与停轮钩子各说各的 | 定义改成放后台就结束本轮；`subagent_config.test.mjs` 用拒绝轮询的同一个判定扫全部定义，教人轮询就红 |
 | 一轮只发一条调用 | 同一统计：18123 次往返里 52% 只有一条；连着两轮单条之后，下一轮发多条的约 30% | 子代理的 6125 个单条轮里 1296 个（21%）就是上一行的轮询，已由 hook 拒绝。试过「连续单条就注入一句提醒」：6 个对照代理轮数没有差别（5/5/4 对 5/6/5），抽样看相邻单条多数真有先后，没有采用；要再试先做随机对照 |
-| 主会话被 PR 的 CI 事件唤醒 | 966 轮 / 1.35 亿，其中真改了代码的只有 17%；review 评论事件 564 轮里 465 轮只回一句话；另有后台 `wait-ci` 类等待 271 轮 / 0.57 亿 | **开发会话 push + 开 PR 后就结束**：不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视。PR CI 的结论由合并任务在合并前读一次（见「合并流水线」），红了在那里按根因修 |
+| 主会话被 PR 的 CI 事件唤醒 | 966 轮 / 1.35 亿，其中真改了代码的只有 17%；review 评论事件 564 轮里 465 轮只回一句话；另有后台 `wait-ci` 类等待 271 轮 / 0.57 亿 | **开发会话 push + 开 PR 后就结束**：不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视（云端会话例外，要开 Auto-fix）。只在红的时候由后台钩子唤醒一次（主会话空闲 58 分钟内），再晚就登记成反馈（[细则](rules-detail.md#ci-红了自动转交)） |
 | 主会话被后台任务逐个唤醒 | 4670 轮 / 10.3 亿，平均每轮 6 次调用，每次都重读主上下文；10 分钟内连着 ≥3 次的唤醒串占全部唤醒的一半 | 同一批要后台跑的命令合成一条命令、一个日志，只被唤醒一次；≥3 个 Opus 类子任务走一个 Workflow；不带着还在跑的后台任务结束子代理（710 条「子代理在等自己的后台任务」通知，641 条主会话只回了一句话） |
 | 不到 2 分钟的命令也丢后台 | 351 个里 171 个发起后主会话什么都没做，只是把一条前台命令拆成了两轮 | 主会话里预计 <2 分钟、期间没有别的事可推进的命令**前台跑**（主会话缓存保 1 小时，前台等 10 分钟以内不会失效） |
 
@@ -493,7 +493,7 @@ printf '%s\n' "$BODY"   # 先回显逐字确认，再喂给看板 / gh / git
 
 - ❌ 前台跑 bootstrap / 全量 test / gradle 并盯着输出——一律后台，期间推进其它步骤。
 - ❌ 子代理在前台等（`until … sleep`、长 `sleep`、一片一片地等）——放后台、结束本轮，停轮钩子会等。
-- ❌ 开发会话推完 PR 后留下来等 CI、开 Auto-fix / PR 监视——交给合并任务。
+- ❌ 开发会话推完 PR 后留下来等 CI、开 Auto-fix / PR 监视（云端会话的 Auto-fix 除外）——交给合并任务。
 - ❌ 主会话把不到 2 分钟的命令丢后台然后干等通知；几条后台命令各发各的、各唤醒一次。
 - ❌ 集成分支每合完一批就顺手合一次 `develop` 再重跑全量；汇报里写「落后 develop N 个提交」——只在整批 PR 前合一次。
 - ❌ 同一疑点串行试三轮 grep——派一个搜索子代理一次扫完拿结论。

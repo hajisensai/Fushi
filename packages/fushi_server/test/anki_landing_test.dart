@@ -11,6 +11,8 @@ import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/poll_until.dart';
+
 /// 内存里的 helper：本地库 = [local]，服务器 = [server]。
 class _FakeHelper implements FushiAnkiSyncClient {
   @override
@@ -208,7 +210,10 @@ void main() {
     expect(files(), isNot(contains('a1.json')));
 
     // 加卡后会话自己排一次同步。
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pollUntil(
+      () => helper.server.isNotEmpty && session.state.unsynced == 0,
+      reason: '加卡后的那次同步做完',
+    );
     expect(helper.server.single.first, '猫');
     expect(session.state.unsynced, 0);
   });
@@ -342,8 +347,10 @@ void main() {
         username: 'u',
         password: 'p',
       );
+      final int beforeStart = helper.syncs;
       pullingAnki.start();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // 开机补的那一次同步过了才加远端的卡：之后再有同步，只能是定时拉取。
+      await pollUntil(() => helper.syncs > beforeStart, reason: '开机补一次同步');
       final int afterStart = helper.syncs;
 
       helper.remoteAdds.add(<String>['走る', 'run']);
@@ -351,8 +358,7 @@ void main() {
         await helper.isDuplicate(notetype: 'Vocab', firstField: '走る'),
         isFalse,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(helper.syncs, greaterThan(afterStart));
+      await pollUntil(() => helper.syncs > afterStart, reason: '定时拉取同步一次');
       expect(
         await helper.isDuplicate(notetype: 'Vocab', firstField: '走る'),
         isTrue,
@@ -372,8 +378,9 @@ void main() {
         username: 'u',
         password: 'p',
       );
+      final int beforeStart = helper.syncs;
       pullingAnki.start();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pollUntil(() => helper.syncs > beforeStart, reason: '停机前在同步');
       await pullingAnki.stop();
       final int atStop = helper.syncs;
       await Future<void>.delayed(const Duration(milliseconds: 200));

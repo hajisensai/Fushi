@@ -26,8 +26,10 @@ def full_jobs(n=9):
     ]
 
 
-def api(jobs, *, tree="T", behind=0, parents=("B", "H"), head_repo=REPO):
+def api(jobs, *, tree="T", behind=0, parents=("B", "H"), head_repo=REPO, statuses=()):
     def call(path):
+        if "/commits/M/status?" in path:
+            return {"statuses": [{"context": c, "state": s} for c, s in statuses]}
         if path.endswith("git/commits/M"):
             return {"tree": {"sha": "T"}, "parents": [{"sha": p} for p in parents]}
         if path.endswith("git/commits/H"):
@@ -52,6 +54,14 @@ NOTHING = {"full": False, "analysis": False}
 class ReuseTest(unittest.TestCase):
     def test_same_tree_and_full_hosted_run(self):
         self.assertEqual(decide(full_jobs()), {"full": True, "analysis": True})
+
+    def test_a_commit_with_the_release_gate_is_not_tested_again(self):
+        for event in ("push", "workflow_dispatch", "release"):
+            got = decide([], event, statuses=[("release-gate", "success")])
+            self.assertEqual(got, {"full": True, "analysis": True})
+        for other in (("release-gate", "failure"), ("gate", "success")):
+            got = decide([], "workflow_dispatch", statuses=[other])
+            self.assertEqual(got, NOTHING)
 
     def test_fast_gate_proves_only_the_analysis(self):
         jobs = [job("build (combined) / build", r.ANALYSIS_STEPS)]
@@ -90,7 +100,8 @@ class ReuseTest(unittest.TestCase):
         for step in r.ANALYSIS_STEPS:
             self.assertIn(f"- name: {step}\n", android)
         self.assertIn(f"- name: {r.PACKAGE_STEP}\n", main)
-        self.assertIn("group: [largest, rest]\n", main)
+        groups = ", ".join(p.split("(")[1].rstrip(")") for p in r.PACKAGE_JOBS)
+        self.assertIn(f"group: [{groups}]\n", main)
         self.assertIn("""'["analysis","android"]' || '["combined"]'""", main)
         shard = "${{ matrix.shard }}", "${{ strategy.job-total }}"
         self.assertIn("name: unit-tests ({}/{})\n".format(*shard), main)

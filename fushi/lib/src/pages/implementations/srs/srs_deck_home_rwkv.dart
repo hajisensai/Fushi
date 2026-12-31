@@ -16,7 +16,6 @@ class _SrsRwkvNowView extends StatelessWidget {
     required this.now,
     required this.target,
     this.queued,
-    this.poster,
   });
 
   final SrsRwkvNow now;
@@ -28,25 +27,15 @@ class _SrsRwkvNowView extends StatelessWidget {
   /// 准备好时为 null，不写对账说明。
   final int? queued;
 
-  /// 画在海报色块里时的取色（文字配色随块）；null = 普通卡片。
-  final FushiCoverBlockColors? poster;
-
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final SrsStatColors colors = SrsStatColors.of(context);
-    final FushiCoverBlockColors? block = poster;
-    final TextStyle base =
-        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-    final Color muted = block != null
-        ? block.onContainer.withValues(alpha: 0.85)
-        : FushiRoleColors.of(context).secondaryLabel;
-    final TextStyle caption = block != null
-        ? FushiPosterText.caption.on(base).copyWith(color: muted)
-        : context.fushiType.bodySmall.copyWith(color: muted);
+    final TextStyle caption = context.fushiType.bodySmall.copyWith(
+      color: FushiRoleColors.of(context).secondaryLabel,
+    );
     final TextStyle figure = context.fushiType.titleMediumEmphasized.copyWith(
       height: 1,
-      color: block?.onContainer,
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
 
@@ -225,32 +214,17 @@ class _SrsRwkvNowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     if (shellRedesignActive(context)) {
-      final FushiCoverBlockColors colors = fushiPosterColors(
-        context,
-        fushiPosterHue('srs-home-rwkv-now'),
-      );
-      return FushiPosterBlock(
-        watermark: '',
-        colors: colors,
-        hoverEnabled: false,
+      return _SrsHomeCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           spacing: 12,
           children: <Widget>[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FushiPosterChip(
-                colors: colors,
-                icon: FushiIcons.trendingUp,
-                label: t.srs_stats_rwkv_now_title,
-              ),
-            ),
+            _SrsHomeCardHeader(title: t.srs_stats_rwkv_now_title),
             _SrsRwkvNowView(
               now: now,
               target: stats.desiredRetention,
               queued: queued,
-              poster: colors,
             ),
           ],
         ),
@@ -302,10 +276,10 @@ List<Widget> _srsHomeDefaultDueCards(
 List<Widget> _srsHomeDueCards(
   SrsHomeStats stats,
   SrsDeckListData data, {
-  required Widget Function(Key key) forecast,
+  required Widget Function(Key key)? forecast,
   required Widget Function(Key key, SrsRwkvNow now, int? queued) rwkvNow,
 }) => <Widget>[
-  if (stats.showsForecast)
+  if (forecast != null && stats.showsForecast)
     FushiInputMemo(
       key: const ValueKey<String>('srs-home-forecast-memo'),
       inputs: <Object?>[stats.dueFigures],

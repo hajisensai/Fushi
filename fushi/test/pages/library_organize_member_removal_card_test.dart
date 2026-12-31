@@ -103,9 +103,12 @@ void main() {
   Future<void> pressLabel(WidgetTester tester, Finder label) async {
     await tester.ensureVisible(label.first);
     Focus.of(tester.element(label.first)).requestFocus();
-    await tester.pumpAndSettle();
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
+    // 撤销提示的倒计时一直在走，pumpAndSettle 会一口气走到它收起。
+    for (int i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
   }
 
   /// 焦点驱动按下 [target] 里的按钮：聚焦它的文字所在的焦点节点后按 Enter。

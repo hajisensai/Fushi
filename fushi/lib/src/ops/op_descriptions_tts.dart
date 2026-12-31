@@ -1,3 +1,5 @@
+import 'package:fushi/src/ops/ctl_tts_routes.dart'
+    show estimateMangaAnnotateRequests;
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookRepository;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -224,6 +226,11 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'annotate'),
       taskIdOf: annotateTaskId,
+      aiUses: const <OpAiUse>[OpAiUse.primary('mangaAudio')],
+      ai: OpAiRuntime(
+        estimate: (CtlCall call, String feature) =>
+            estimateMangaAnnotateRequests(deps, call),
+      ),
       params: const <OpParam>[
         _keyParam,
         OpParam.stringList(

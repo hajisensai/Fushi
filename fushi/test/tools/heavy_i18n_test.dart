@@ -289,10 +289,18 @@ void main() {
     expect(i18n, contains('return kHeavyCannotStartExit;'));
     final String test = source.bodyCode('_offloadTest');
     expect(
-      test.indexOf('await _localTreeReady()'),
+      test.indexOf('await _localTreeReady(hookDownloads: false)'),
       allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
     );
     expect(test, contains('if (gen != 0) return gen;'));
+    // What the build hooks here cannot download: the job runs elsewhere, with
+    // no batch of it here, or not at all.
+    final int hooks = test.indexOf('await _hookDownloads(_repoRoot)');
+    expect(
+      hooks,
+      allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
+    );
+    expect(test, contains('noLocal: hooks != 0'));
     final String single = source.bodyCode('_single');
     final int here = single.indexOf(
       'runHere: (SchedRunLocal grant, SchedLocalTask task) async {',

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
@@ -7,6 +8,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/subtitle_track_picks.dart';
 
 /// BUG-2648：兼容层 Emby 抽不出的内嵌文本轨，此前交给 libmpv 自绘——字画进画面、
 /// 不可点击查词、字幕列表为空。现在 libmpv 只解码，`sub-text` + `sub-start` /
@@ -150,7 +152,10 @@ void main() {
 
   test('控制器：未 load 时选轨安全返回 false，且不处于回流模式', () async {
     final VideoPlayerController controller = VideoPlayerController();
-    expect(await controller.selectEmbeddedTextTrackViaPlayer(0), isFalse);
+    expect(
+      await controller.selectEmbeddedTextTrackViaPlayer(0, pick: userPick()),
+      isFalse,
+    );
     expect(controller.isPlayerDecodedTextSubtitleActive, isFalse);
     expect(controller.isPlayerRenderedSubtitleActive, isFalse);
   });
@@ -161,6 +166,18 @@ void main() {
     ).readAsStringSync();
     final DartSource controller = DartSource(src);
     String body() => controller.bodyCode('selectEmbeddedTextTrackViaPlayer');
+    test('选轨要带票：调用方必须说明是谁在选（漏给会盖掉用户的选择，BUG-6968）', () {
+      expect(
+        sameCode(
+          (controller.declaration('selectEmbeddedTextTrackViaPlayer')
+                  as MethodDeclaration)
+              .parameters!
+              .toSource(),
+          '(int streamIndex, {required SubtitleTrackPick pick})',
+        ),
+        isTrue,
+      );
+    });
 
     test('每个原生 await 后都重校验 _isCurrentLoad（BUG-344 同款防 UAF）', () {
       final String b = body();
@@ -284,7 +301,10 @@ void main() {
   test('控制器：未 load 时选副轨安全返回 false，且不处于副字幕回流模式', () async {
     final VideoPlayerController controller = VideoPlayerController();
     expect(
-      await controller.selectEmbeddedSecondaryTextTrackViaPlayer(0),
+      await controller.selectEmbeddedSecondaryTextTrackViaPlayer(
+        0,
+        pick: userPick(),
+      ),
       isFalse,
     );
     expect(controller.isSecondaryPlayerDecodedTextSubtitleActive, isFalse);

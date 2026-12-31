@@ -286,7 +286,8 @@ void main() {
 
     test('自动挑轨不写持久化选择', () {
       expect(callsNamed(load, 'setRemoteSubtitleSource'), isEmpty);
-      // libmpv 回落时只记住重放的持久化选择，自动挑中的轨不得被固化。
+      // libmpv 回落时 _showRemoteEmbeddedTrackViaPlayer 只替用户的选择票写记忆：起播
+      // 这一处必须给恢复票，自动挑中的轨不得被固化。
       final Expression fallback = callsNamed(
         load,
         '_showRemoteEmbeddedTrackViaPlayer',
@@ -299,8 +300,8 @@ void main() {
         same(callsNamed(load, '_showRemoteGraphicTrackViaPlayer').single),
       );
       expect(
-        namedArgumentOf(fallback, 'remember')?.toSource(),
-        'persistedSub != null',
+        namedArgumentOf(fallback, 'ticket')?.toSource(),
+        'restoring.primary',
       );
     });
   });

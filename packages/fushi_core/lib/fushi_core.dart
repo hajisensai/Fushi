@@ -104,6 +104,7 @@ export 'src/database/restore_points.dart';
 export 'src/database/profile_media_kind.dart';
 export 'src/database/source_library_kind.dart';
 export 'src/database/music_source_member.dart';
+export 'src/database/source_content_fingerprint.dart';
 export 'src/database/source_entry_rel.dart';
 export 'src/database/stat_source_kind.dart';
 export 'src/database/sync_tombstone_kind.dart';
@@ -134,7 +135,9 @@ export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/language_tag.dart';
 export 'src/utils/latin1_mojibake.dart';
-export 'src/utils/local_file_deletion.dart' hide windowsLiteralPath;
+export 'src/utils/flush_file.dart';
+export 'src/utils/local_file_deletion.dart'
+    hide clearWindowsReadOnly, windowsLiteralPath;
 export 'src/utils/media_title_clean.dart';
 export 'src/utils/media_title_fold.dart';
 export 'src/utils/mime_types.dart';

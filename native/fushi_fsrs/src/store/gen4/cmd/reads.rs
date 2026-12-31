@@ -329,11 +329,14 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
                 r.read_pass(|r| r.config_views(EntKind::NoteType, ids, files))?
             }
             "successors" => single(files, r.successors()?),
+            "history_owners" => single(files, r.read_pass(|r| r.history_owners(req))?),
             "conflict_edits" => single(files, r.conflict_edits(req)?),
             "style_candidates" => single(files, r.style_candidates(req)?),
             "source_note_candidates" => single(files, r.source_note_candidates(req)?),
             "lapis_backfill" => single(files, r.lapis_backfill(req)?),
             "logs" => single(files, r.read_pass(|r| r.logs(req))?),
+            "card_histories" => r.read_pass(|r| r.card_histories(req, files))?,
+            "deck_new_cards" => r.read_pass(|r| r.deck_new_cards(req, files))?,
             "anki_logs_at" => single(files, r.anki_logs_at(req)?),
             "native_logs_near" => single(files, r.native_logs_near(req)?),
             "today_reviews" => r.today_reviews(req)?,
@@ -865,16 +868,34 @@ impl<'t, 'c> Reads<'t, 'c> {
         ids: Option<&Value>,
         files: &mut Files,
     ) -> Result<Value, String> {
-        let (mut ids, canon) = match ids {
+        let (ids, canon) = match ids {
             Some(ids) => canon_ids_echo(&self.ix, ids)?,
             None => (
                 self.all_entities(Some(kind))?.into_iter().collect(),
                 serde_json::Map::new(),
             ),
         };
+        self.push_config_views(kind, ids, TABLE, NOTE_EDITS_TABLE, files)?;
+        Ok(if canon.is_empty() {
+            json!({})
+        } else {
+            json!({ "canon": canon })
+        })
+    }
+
+    /// 把一组配置类实体的视图与修改行分别写进 [files] 的 [views_name] / [edits_name] 两张表
+    /// （[config_views] 与 `deck_new_cards` 共用）。
+    fn push_config_views(
+        &mut self,
+        kind: EntKind,
+        mut ids: Vec<Ref>,
+        views_name: &str,
+        edits_name: &str,
+        files: &mut Files,
+    ) -> Result<(), String> {
         ids.sort_by(|a, b| sql_order(a).cmp(&sql_order(b)));
         let cfg = match kind {
-            EntKind::NoteType => Some(self.ix.cache_config()?.ok_or(
+            EntKind::NoteType if !ids.is_empty() => Some(self.ix.cache_config()?.ok_or(
                 "read note_type_views: this collection has no cache config yet (cache_config_set)",
             )?),
             _ => None,
@@ -907,18 +928,13 @@ impl<'t, 'c> Reads<'t, 'c> {
             }
             views.push(vec![Cell::S(c.text()), Cell::S(canonical(&v)), Cell::I(n)])?;
         }
-        files.push((TABLE.to_owned(), views.encode()));
-        files.push((NOTE_EDITS_TABLE.to_owned(), edits.encode()));
-        Ok(if canon.is_empty() {
-            json!({})
-        } else {
-            json!({ "canon": canon })
-        })
+        files.push((views_name.to_owned(), views.encode()));
+        files.push((edits_name.to_owned(), edits.encode()));
+        Ok(())
     }
 
-    /// `successors`：全部「前身卡 → 后继卡」链接（`entity_id` 规范后继卡, `field_key` = `historyFrom/<规范前身卡>`），
-    /// 去重、按 (后继, 键) 排。只看活着的写入（协议 3 投影里的行）。
-    fn successors(&mut self) -> Result<Vec<u8>, String> {
+    /// 全部活着的「后继卡 → `historyFrom/<前身卡>`」规范链接（[successors] 与 [history_owners] 共用）。
+    fn successor_links(&mut self) -> Result<Vec<(Ref, String)>, String> {
         // 紧凑键 `historyFrom/<UUID>` 的首字节（`gen4::name` 的前缀表）：这一段就是全部 UUID 目标的链接。
         let tag = key_bytes("historyFrom/00000000-0000-0000-0000-000000000000")[0];
         if tag == 0 {
@@ -945,11 +961,126 @@ impl<'t, 'c> Reads<'t, 'c> {
             let (o, b) = sql_order(&c);
             links.insert(((o, b.to_vec()), k, c));
         }
+        Ok(links.into_iter().map(|(_, k, c)| (c, k)).collect())
+    }
+
+    /// `successors`：全部「前身卡 → 后继卡」链接（`entity_id` 规范后继卡, `field_key` = `historyFrom/<规范前身卡>`），
+    /// 去重、按 (后继, 键) 排。只看活着的写入（协议 3 投影里的行）。
+    fn successors(&mut self) -> Result<Vec<u8>, String> {
         let mut out = Table::new(&[("entity_id", KIND_STR), ("field_key", KIND_STR)]);
-        for (_, k, c) in links {
+        for (c, k) in self.successor_links()? {
             out.push(vec![Cell::S(c.text()), Cell::S(k)])?;
         }
         Ok(out.encode())
+    }
+
+    /// `history_owners {cards?}`：前身卡 → 继承它历史的可见卡（`pred`, `heir`）。
+    ///
+    /// - 省略 `cards`（`historyOwnerIndex`）：全库前身归属；前身自己还可见（`hidden = 0`）的排除。
+    /// - 给出 `cards`（`visibleHeirsOf`）：只沿给定卡的后继链接扩，返回血统含给定卡（跳过自身）的最小可见后继。
+    /// 一次读快照内完成（取代 Dart 侧 `successors` + `cards` + 分块 `lineages` + `cards` 多跳往返）。
+    fn history_owners(&mut self, req: &Value) -> Result<Vec<u8>, String> {
+        const PREFIX: &str = "historyFrom/";
+        let mut out_table = Table::new(&[("pred", KIND_STR), ("heir", KIND_STR)]);
+        let filter_cards = list(req, "cards")?;
+        let wanted: Option<HashSet<String>> = match filter_cards {
+            None => None,
+            Some(v) => {
+                let ids: HashSet<String> = canon_ids(&self.ix, v)?
+                    .into_iter()
+                    .map(|r| r.text())
+                    .collect();
+                if ids.is_empty() {
+                    return Ok(out_table.encode());
+                }
+                Some(ids)
+            }
+        };
+        let links = self.successor_links()?;
+        if links.is_empty() {
+            return Ok(out_table.encode());
+        }
+        let candidates: Vec<Ref> = match &wanted {
+            None => {
+                let mut set: BTreeSet<Ref> = BTreeSet::new();
+                for (succ, _) in &links {
+                    set.insert(succ.clone());
+                }
+                set.into_iter().collect()
+            }
+            Some(want) => {
+                let mut by_pred: BTreeMap<&str, Vec<&Ref>> = BTreeMap::new();
+                for (succ, key) in &links {
+                    if let Some(pred) = key.strip_prefix(PREFIX) {
+                        by_pred.entry(pred).or_default().push(succ);
+                    }
+                }
+                let mut seen: BTreeSet<String> = BTreeSet::new();
+                let mut frontier: Vec<String> = want.iter().cloned().collect();
+                while let Some(cur) = frontier.pop() {
+                    if let Some(nexts) = by_pred.get(cur.as_str()) {
+                        for n in nexts {
+                            let nt = n.text();
+                            if seen.insert(nt.clone()) {
+                                frontier.push(nt);
+                            }
+                        }
+                    }
+                }
+                if seen.is_empty() {
+                    return Ok(out_table.encode());
+                }
+                seen.into_iter().map(|s| ref_of(&s)).collect()
+            }
+        };
+        let mut visible = self.visible_card_ids(&candidates)?;
+        if visible.is_empty() {
+            return Ok(out_table.encode());
+        }
+        visible.sort_by(|a, b| crate::ordering::cmp_utf16(a, b));
+        let lineages = super::lineage::lineages_in(&mut self.ix, &visible)?;
+        let mut owners: BTreeMap<String, String> = BTreeMap::new();
+        for (k, lineage) in lineages.iter().enumerate() {
+            for pred in lineage.iter().skip(1) {
+                if wanted.as_ref().is_some_and(|want| !want.contains(pred)) {
+                    continue;
+                }
+                owners
+                    .entry(pred.clone())
+                    .or_insert_with(|| visible[k].clone());
+            }
+        }
+        // `historyOwnerIndex`：前身自己还可见（没被换掉）时它的日志仍归它自己。
+        if wanted.is_none() && !owners.is_empty() {
+            let pred_refs: Vec<Ref> = owners.keys().map(|s| ref_of(s)).collect();
+            for vis in self.visible_card_ids(&pred_refs)? {
+                owners.remove(&vis);
+            }
+        }
+        for (pred, heir) in owners {
+            out_table.push(vec![Cell::S(pred), Cell::S(heir)])?;
+        }
+        Ok(out_table.encode())
+    }
+
+    /// [ids] 里此刻在 `cards` 缓存表中可见（`hidden = 0`）的规范卡 ID。
+    fn visible_card_ids(&self, ids: &[Ref]) -> Result<Vec<String>, String> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut q = Sel::of(self.col);
+        let sub = q.ids(ids);
+        q.push(&format!(
+            "SELECT c.id FROM {sub} AS want CROSS JOIN cards c \
+             ON c.col = ?1 AND c.id = want.v WHERE c.hidden = 0"
+        ));
+        let mut out = Vec::new();
+        q.each(self.t, |r| {
+            let id: Ref = r.get(0).map_err(sql)?;
+            out.push(id.text());
+            Ok(())
+        })?;
+        Ok(out)
     }
 
     /// `conflict_edits {rules, kind?, id?}`：按类判定后**可能有值不同的并发写入**的寄存器上活着的全部写入（`k` 种类,
@@ -1400,9 +1531,18 @@ impl<'t, 'c> Reads<'t, 'c> {
     /// 以前每张都把整个族的 `card_logs` 重读、重放一次（真库 4096 张卡调 6104 次 `card_logs`、56690 次 `log_at`，交回的
     /// 只有 39971 条，BUG-5572）。每个连通分量的重放与只给它一张卡时逐字相同（分量之间没有链接，链尾按分量各自重放）。
     fn logs(&mut self, req: &Value) -> Result<Vec<u8>, String> {
-        let mut cards = canon_ids(&self.ix, need_list(req, "cards")?)?;
+        let cards = canon_ids(&self.ix, need_list(req, "cards")?)?;
+        self.encode_replayed_logs(cards)
+    }
+
+    /// 把一组（规范、已去重）卡的重放后日志编码成 `FCL1` 表（[logs] 与 [card_histories] 共用）。
+    fn encode_replayed_logs(&mut self, mut cards: Vec<Ref>) -> Result<Vec<u8>, String> {
         cards.sort_by(|a, b| sql_order(a).cmp(&sql_order(b)));
-        let mut by_card = self.ix.replayed_logs(&cards.iter().cloned().collect())?;
+        let mut by_card = if cards.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            self.ix.replayed_logs(&cards.iter().cloned().collect())?
+        };
         let mut out = Table::new(&[
             ("id", KIND_STR),
             ("card_id", KIND_STR),
@@ -1411,7 +1551,6 @@ impl<'t, 'c> Reads<'t, 'c> {
             ("oid", KIND_OPT_STR),
         ]);
         for c in cards {
-            // `canon_ids` 已去重：每张卡只取一次。
             for l in by_card.remove(&c.text()).unwrap_or_default() {
                 let (json, id) = row_json(&l.json, &self.profile, "id");
                 out.push(vec![
@@ -1424,6 +1563,151 @@ impl<'t, 'c> Reads<'t, 'c> {
             }
         }
         Ok(out.encode())
+    }
+
+    /// `card_histories {cards}`：一次读快照内同时算完每张卡的血统与整条血统去重后的全部重放日志。
+    ///
+    /// 回包 JSON `{"lineages": [[canon, pred1, ...], ...]}`（与请求 `cards` 同序），`files["t"]` 是与 `logs` 同构的
+    /// 列式日志表。取代 Dart 侧分块 `lineages` + `logs` 的多跳往返，同时保证血统与日志出自同一读快照。
+    fn card_histories(&mut self, req: &Value, files: &mut Files) -> Result<Value, String> {
+        let raw = need_list(req, "cards")?
+            .as_array()
+            .ok_or("read card_histories: cards must be an array")?;
+        let mut cards = Vec::with_capacity(raw.len());
+        for x in raw {
+            cards.push(
+                x.as_str()
+                    .ok_or("read card_histories: cards must be strings")?
+                    .to_owned(),
+            );
+        }
+        let lineages = super::lineage::lineages_in(&mut self.ix, &cards)?;
+        let mut unique: BTreeSet<Ref> = BTreeSet::new();
+        for l in &lineages {
+            for id in l {
+                unique.insert(ref_of(id));
+            }
+        }
+        let table = self.encode_replayed_logs(unique.into_iter().collect())?;
+        files.push((TABLE.to_owned(), table));
+        Ok(json!({ "lineages": lineages }))
+    }
+
+    /// `deck_new_cards {deck, idsOnly?}`：全名为 `deck`（含同名牌组与全部子牌组）的可见新卡聚合查询。
+    ///
+    /// - `idsOnly: true`（`newCardIdsInDeck`）：只回一列 `t.id`（不读笔记、不传牌组树）。
+    /// - 默认（`newCardsInDeck`）：`cards JOIN notes`（过滤 `notes.deleted_at IS NULL`），在 Rust 侧按
+    ///   `compareNewCardOrder`（`new_position` 升序、null 在后，再按 `note_created_at`, UTF-16 `id`）排好，
+    ///   `files["t"]` 带全部 `CARD_COLUMNS` + `note_type_id`，并顺手把涉及到的去重笔记类型视图放进 `files["nt"]` / `files["nte"]`。
+    fn deck_new_cards(&mut self, req: &Value, files: &mut Files) -> Result<Value, String> {
+        let deck_name = need_str(req, "deck")?;
+        let ids_only = flag(req, "idsOnly");
+        let default = super::default_deck(self.t, &self.ix, self.col)?;
+        let tree = super::deck_tree(&mut self.ix, default)?;
+        let mut sub_set: BTreeSet<String> = BTreeSet::new();
+        for id in tree.decks.keys() {
+            if super::writes_intent::full_name(&tree, id) == deck_name {
+                for s in tree.subtree(id) {
+                    sub_set.insert(s);
+                }
+            }
+        }
+        let sub: Vec<Ref> = sub_set.into_iter().map(|s| ref_of(&s)).collect();
+        if ids_only {
+            if sub.is_empty() {
+                files.push((TABLE.to_owned(), Table::new(&[("id", KIND_STR)]).encode()));
+                return Ok(json!({}));
+            }
+            let mut q = Sel::of(self.col);
+            let sub_sql = q.ids(&sub);
+            q.push(&format!(
+                "SELECT c.id FROM {sub_sql} AS want CROSS JOIN cards c \
+                 ON c.col = ?1 AND c.deck_id = want.v \
+                 WHERE c.hidden = 0 AND c.queue = 'new' ORDER BY c.id"
+            ));
+            files.push((TABLE.to_owned(), q.table(self.t, &[("id", KIND_STR)])?));
+            return Ok(json!({}));
+        }
+
+        let mut cols: Vec<(&str, u32)> = bulk::CARD_COLUMNS.to_vec();
+        cols.push(("note_type_id", KIND_STR));
+        if sub.is_empty() {
+            let empty_cols: Vec<bulk::Col> = cols.iter().map(|(_, k)| empty_col(*k)).collect();
+            let names: Vec<&str> = cols.iter().map(|(n, _)| *n).collect();
+            files.push((TABLE.to_owned(), bulk::encode(0, &names, &empty_cols)));
+            self.push_config_views(EntKind::NoteType, Vec::new(), "nt", "nte", files)?;
+            return Ok(json!({}));
+        }
+
+        let mut q = Sel::of(self.col);
+        let sub_sql = q.ids(&sub);
+        let select_list = bulk::CARD_COLUMNS
+            .iter()
+            .map(|(n, _)| format!("c.{n}"))
+            .chain(std::iter::once("n.note_type_id".to_owned()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        q.push(&format!(
+            "SELECT {select_list} FROM {sub_sql} AS want \
+             CROSS JOIN cards c ON c.col = ?1 AND c.deck_id = want.v \
+             JOIN notes n ON n.col = ?1 AND n.id = c.note_id \
+             WHERE c.hidden = 0 AND c.queue = 'new' AND n.deleted_at IS NULL"
+        ));
+        let names: Vec<&str> = cols.iter().map(|(n, _)| *n).collect();
+        let kinds: Vec<u32> = cols.iter().map(|(_, k)| *k).collect();
+        let (rows, data) = bulk::read_cols(self.t.conn(), &q.sql, &q.params(), &kinds)?;
+
+        let idx_of = |name: &str| -> usize {
+            names
+                .iter()
+                .position(|n| *n == name)
+                .expect("deck_new_cards column exists")
+        };
+        let id_col = match &data[idx_of("id")] {
+            bulk::Col::Str(v) => v,
+            _ => unreachable!(),
+        };
+        let created_col = match &data[idx_of("note_created_at")] {
+            bulk::Col::I64(v) => v,
+            _ => unreachable!(),
+        };
+        let pos_col = match &data[idx_of("new_position")] {
+            bulk::Col::OptI64(v) => v,
+            _ => unreachable!(),
+        };
+        let type_col = match &data[idx_of("note_type_id")] {
+            bulk::Col::Str(v) => v,
+            _ => unreachable!(),
+        };
+
+        let mut order: Vec<usize> = (0..rows).collect();
+        order.sort_by(|&a, &b| {
+            (
+                pos_col[a].is_none(),
+                pos_col[a].unwrap_or(0),
+                created_col[a],
+            )
+                .cmp(&(
+                    pos_col[b].is_none(),
+                    pos_col[b].unwrap_or(0),
+                    created_col[b],
+                ))
+                .then_with(|| crate::ordering::cmp_utf16(&id_col[a], &id_col[b]))
+        });
+
+        let type_refs: Vec<Ref> = type_col
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|s| ref_of(s))
+            .collect();
+        let sorted_data: Vec<bulk::Col> = data
+            .into_iter()
+            .map(|col| permute_col(col, &order))
+            .collect();
+        files.push((TABLE.to_owned(), bulk::encode(rows, &names, &sorted_data)));
+        self.push_config_views(EntKind::NoteType, type_refs, "nt", "nte", files)?;
+        Ok(json!({}))
     }
 
     /// `anki_logs_at {at}`：Anki 导入的评分类日志里发生时刻（= Anki revlog id）落在 `at` 的那些，连同日志所在卡（规范）
@@ -2380,4 +2664,26 @@ fn embedded_family(key: &str) -> Option<&str> {
         return None;
     }
     key.get(..key.len().checked_sub(36)?)
+}
+
+fn empty_col(kind: u32) -> bulk::Col {
+    match kind {
+        KIND_I64 => bulk::Col::I64(Vec::new()),
+        bulk::KIND_F64 => bulk::Col::F64(Vec::new()),
+        KIND_OPT_I64 => bulk::Col::OptI64(Vec::new()),
+        bulk::KIND_OPT_F64 => bulk::Col::OptF64(Vec::new()),
+        KIND_STR => bulk::Col::Str(Vec::new()),
+        _ => bulk::Col::OptStr(Vec::new()),
+    }
+}
+
+fn permute_col(col: bulk::Col, order: &[usize]) -> bulk::Col {
+    match col {
+        bulk::Col::I64(v) => bulk::Col::I64(order.iter().map(|&i| v[i]).collect()),
+        bulk::Col::F64(v) => bulk::Col::F64(order.iter().map(|&i| v[i]).collect()),
+        bulk::Col::OptI64(v) => bulk::Col::OptI64(order.iter().map(|&i| v[i]).collect()),
+        bulk::Col::OptF64(v) => bulk::Col::OptF64(order.iter().map(|&i| v[i]).collect()),
+        bulk::Col::Str(v) => bulk::Col::Str(order.iter().map(|&i| v[i].clone()).collect()),
+        bulk::Col::OptStr(v) => bulk::Col::OptStr(order.iter().map(|&i| v[i].clone()).collect()),
+    }
 }

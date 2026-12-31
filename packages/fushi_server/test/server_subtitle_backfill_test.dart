@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart' show JimakuClient;
 import 'package:fushi_engine/media/video/jimaku_subtitle_provider.dart'
     show JimakuVideoSubtitleProvider;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
@@ -26,6 +27,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_net_trust/testing.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -185,6 +187,7 @@ void main() {
   }
 
   VideoScrapedWorkNotice noticeFor(VideoBookRow book) => VideoScrapedWorkNotice(
+    directorySeasons: AssignedDirectorySeasons.none,
     work: VideoSourceScrapeWork(
       source: null,
       title: 'Show',
@@ -390,6 +393,7 @@ void main() {
           apiKey: 'sk-test',
         ),
         aiClientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((http.Request request) {
             asked.complete();
             return Completer<http.Response>().future;
@@ -440,6 +444,7 @@ void main() {
         aiClientFactory: () {
           clients++;
           return AiChatClient(
+            feature: AiFeature.videoSearch,
             client: MockClient((_) async => http.Response('', 500)),
           );
         },
@@ -457,6 +462,7 @@ void main() {
       await backfill(
         ai: ai,
         aiClientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((http.Request request) async {
             aiRequests.add(request.url);
             return http.Response('{"error":"bad request"}', 400);
@@ -514,10 +520,12 @@ class _HungJimaku {
   /// 生产用的那种 client（带关库中止），所有连接都接到本机这台假站上。
   http.Client client() => createAppHttpIoClient(
     connectionTimeout: null,
-    configure: (HttpClient inner) => inner.connectionFactory =
-        (Uri _, String? _, int? _) => stage == 'connect'
-        ? SecureSocket.startConnect(InternetAddress.loopbackIPv4, _mute.port)
-        : Socket.startConnect(InternetAddress.loopbackIPv4, _server.port),
+    configure: (HttpClient inner) => connectOnlyTo(
+      inner,
+      () => stage == 'connect'
+          ? SecureSocket.startConnect(InternetAddress.loopbackIPv4, _mute.port)
+          : Socket.startConnect(InternetAddress.loopbackIPv4, _server.port),
+    ),
   );
 
   Future<void> close() async {

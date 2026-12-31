@@ -46,6 +46,15 @@
 //     --concurrency gets a default of 4; a worktree-exclusive run (a test, a
 //     build) also holds this checkout's worktree lock while it runs.
 //
+// --urgent="<reason>" (or FUSHI_SCHED_URGENT): a repair or a speed-up others
+// wait for goes before every other job, within a share of the machine's time
+// (test_flow/heavy_urgent.dart; a change to these tools says so by itself).
+//
+// `dart run test:test ...`, `dart pub run test ...` and the like become the
+// `dart test ...` they are; a test file run by dart itself (`dart
+// test/a_test.dart`) is booked as a test and run as typed
+// (test_flow/heavy_dart_test.dart).
+//
 // A bare flutter / dart is resolved like the other repo tools (FUSHI_FLUTTER,
 // the checkout's Flutter SDK entry -- built / reused first by
 // flutter_sdk_store.dart --, FLUTTER_ROOT, the SDK running this script, PATH)
@@ -101,9 +110,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'disk/lasting_output.dart' show withLastingOutput;
+import 'disk_room.dart' show HeavyRoom;
 import 'flutter_sdk_store.dart'
     show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
+import 'sched/sched_session_queue.dart' show sessionMailbox;
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
 import 'sched/sched_launch.dart' show schedStateDir;
@@ -111,7 +123,8 @@ import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
-import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedGuestWork, SchedWork;
+import 'sched/sched_work.dart'
+    show SchedAnalyzeWork, SchedGuestWork, SchedTestWork, SchedWork;
 import 'test_flow/bounded_log.dart';
 import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
@@ -123,7 +136,9 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_guest.dart';
 import 'test_flow/heavy_guest_snapshot.dart';
+import 'test_flow/heavy_project_review.dart';
 import 'test_flow/heavy_command_check.dart';
+import 'test_flow/heavy_dart_test.dart';
 import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
@@ -133,22 +148,33 @@ import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
+import 'test_flow/dist_plan.dart' show DistUnit;
+import 'test_flow/suite_inputs.dart' show SuiteInputs, kSuiteEdgesFile;
+import 'test_flow/suite_results.dart';
 import 'test_flow/test_entry.dart';
+import 'worktree_seed/hook_needs.dart';
 
-Future<void> main(List<String> args) async {
-  if (args.contains('--status')) {
+/// Its output may go to a file on a disk that is full, of all runs the one that
+/// makes room there.
+Future<void> main(List<String> args) => withLastingOutput(() => _main(args));
+
+Future<void> _main(List<String> args) async {
+  // Only arguments before the first separator belong to this client.
+  final int sep = args.indexOf('--');
+  final List<String> own = sep == -1 ? args : args.sublist(0, sep);
+  if (own.contains('--status')) {
     exit(await schedPrintStatus(out: stdout.writeln));
   }
-  if (args.isNotEmpty && args.first.startsWith('--stats')) {
-    return _stats(_intArg(args, '--stats=') ?? 7);
+  if (own.isNotEmpty && own.first.startsWith('--stats')) {
+    return _stats(_intArg(own, '--stats=') ?? 7);
   }
-  if (args.isNotEmpty && args.first.startsWith('--replay')) {
-    return _replay(_intArg(args, '--replay=') ?? 7);
+  if (own.isNotEmpty && own.first.startsWith('--replay')) {
+    return _replay(_intArg(own, '--replay=') ?? 7);
   }
-  final int sep = args.indexOf('--');
   if (sep < 0 || sep == args.length - 1) {
     stderr.writeln(
       'usage: dart tool/heavy.dart [options] -- <command...>\n'
@@ -163,19 +189,63 @@ Future<void> main(List<String> args) async {
   // Whether the caller is still there: its console, read now (only a run
   // started with one is watched; test_flow/heavy_job.dart).
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
-  final List<String> own = args.sublist(0, sep);
   // A checkout of another registered repository (heavy_guest.dart), by what
   // the command is about, not by where it was typed. Nothing below that gets
   // a checkout of this repository ready is for it, nor for any other
   // directory that is none of this repository's.
-  final HeavyGuestTarget? guest = heavyGuestTarget(
-    args.sublist(sep + 1),
-    cwd: Directory.current.path,
-  );
-  final String? around = guest == null ? locateCheckoutRoot() : null;
+  // Machine admission alone never grants upload permission. Only the
+  // installed agent runner enables review of an unregistered workspace.
+  final bool workspace = own.contains('--workspace');
+  final List<String> typed = args.sublist(sep + 1);
+  // `dart run test:test x` and the like are `dart test x`: from here on that
+  // is the command, for every decision below (test_flow/heavy_dart_test.dart).
+  // Another project's runs exactly as typed.
+  final List<String> original = workspace
+      ? typed
+      : heavyCanonicalCommand(typed);
+  if (!identical(original, typed)) {
+    stderr.writeln('heavy: `${typed.join(' ')}` is `${original.join(' ')}`');
+  }
+  final HeavyProjectReview? review =
+      workspace && own.contains('--review-project')
+      ? heavyReviewProject(
+          original,
+          cwd: Directory.current.path,
+          environment: Platform.environment,
+          stateDir: heavyStateDir(),
+          workersConfig: heavyOffloadConfig(
+            Platform.environment,
+            File.fromUri(Platform.script).parent.parent.path,
+          ),
+          mayAsk: true,
+          checkOnly: own.contains('--check-only'),
+        )
+      : null;
+  if (review?.notice case final r?) {
+    stderr.writeln('heavy: ${heavyProjectNotice(r)}');
+    // A shell expansion may have hidden the real checkout at PreToolUse.
+    // This message is for the agent reading the tool's output.
+    stderr.writeln(
+      'heavy: 请把这个选择转给当前对话的用户。只有明确选择后才用同一 heavy_exec.mjs '
+      '--projects allow|local|later ${r.code}，不要替用户决定或重跑本次任务。',
+    );
+  }
+  final HeavyGuestTarget? guest = workspace
+      ? review?.approved
+      : heavyGuestTarget(original, cwd: Directory.current.path);
+  final String? around = !workspace && guest == null
+      ? locateCheckoutRoot()
+      : null;
   final String? checkout = around != null && heavyIsOwnCheckout(around)
       ? around
       : null;
+  // Before anything is written: on a disk with nothing left the next step fails
+  // (disk_room.dart).
+  final HeavyRoom? room = HeavyRoom.forRun(
+    checkout: checkout,
+    log: stderr.writeln,
+  );
+  await room?.clear();
   // This checkout's Flutter SDK entry first (flutter_sdk_store.dart: the
   // installed SDK + this checkout's patch set, content-addressed; a no-op
   // when the recorded one is current): a bare flutter / dart below resolves
@@ -187,25 +257,38 @@ Future<void> main(List<String> args) async {
     } on FlutterSdkStoreException catch (e) {
       stderr.writeln('heavy: Flutter SDK entry: ${e.message}');
       exit(kHeavyCannotStartExit);
+    } on FileSystemException {
+      // Of a full disk, say that.
+      final String? full = await room?.refusal(
+        what: heavyRunLabel(original),
+        build: false,
+      );
+      if (full == null) rethrow;
+      stderr.writeln(full);
+      exit(kHeavyHopelessExit);
     }
   }
   final HeavySdkCheck sdk = checkHeavyCommandSdk(
-    args.sublist(sep + 1),
+    original,
     pinned: checkout == null ? null : readPinnedFlutterVersion(checkout),
   );
   if (sdk.error != null) {
     stderr.writeln(sdk.error);
     exit(kHeavySdkMismatchExit);
   }
-  final List<String> asTyped = withDefaultTestConcurrency(sdk.command);
-  final HeavyNeed classified = guest == null
-      ? classifyHeavyCommand(asTyped)
+  final List<String> asTyped = workspace || guest != null
+      ? sdk.command
+      : withDefaultTestConcurrency(sdk.command);
+  final HeavyNeed classified = workspace
+      ? heavyNeedFor(HeavyKind.guest)
+      : guest == null
+      ? heavyNeedOf(asTyped)
       : guest.script != null
       ? kHeavyGuestScriptNeed
       : heavyNeedFor(HeavyKind.guest);
-  final HeavyGuestCargo? cargo = guest == null || guest.script != null
+  final HeavyGuestCommand? operation = guest == null || guest.script != null
       ? null
-      : heavyGuestCargo(
+      : heavyGuestCommand(
           asTyped,
           guest,
           environment: Platform.environment,
@@ -231,6 +314,7 @@ Future<void> main(List<String> args) async {
     environment: Platform.environment,
     isWindows: Platform.isWindows,
     fileExists: (String p) => File(p).existsSync(),
+    resolveWindows: workspace || guest != null,
   );
   if (starts.error != null) {
     stderr.writeln(starts.error);
@@ -240,6 +324,22 @@ Future<void> main(List<String> args) async {
   if (own.any((String arg) => arg.startsWith('--cap-mb=')) &&
       (capOverride == null || capOverride <= 0)) {
     stderr.writeln('heavy: --cap-mb must be a positive integer');
+    exit(kHeavyUsageExit);
+  }
+  // Why it goes before all others, if it does (test_flow/heavy_urgent.dart).
+  // The checkout is asked last, once it is known that something will queue.
+  final String? Function({required bool automatic}) urgentWhy;
+  try {
+    final String? option = heavyUrgentOption(own);
+    urgentWhy = ({required bool automatic}) => heavyUrgentWhy(
+      option: option,
+      environment: Platform.environment,
+      checkout: checkout,
+      automatic: automatic,
+    );
+    urgentWhy(automatic: false);
+  } on FormatException catch (e) {
+    stderr.writeln('heavy: ${e.message}');
     exit(kHeavyUsageExit);
   }
   // What the kind (a test: what it compiles, heavy_budget.dart testBookMb)
@@ -263,12 +363,12 @@ Future<void> main(List<String> args) async {
               FileSystemEntity.typeSync('$cwdHere/$p') !=
               FileSystemEntityType.notFound,
         )
-      : cargo != null
+      : operation != null
       ? SchedGuestWork(
           repo: guest!.repo.id,
           dir: guest.dir,
-          verb: cargo.verb,
-          args: cargo.args,
+          verb: operation.verb,
+          args: operation.args,
         ).memScope
       : null;
   final List<HeavyHistoryEntry> recent = readHeavyHistory(
@@ -307,17 +407,31 @@ Future<void> main(List<String> args) async {
   // A part of a split analyze says which (heavy_analyze_split.dart): in
   // --status and the scheduler's lines they are otherwise all alike.
   final String? part = Platform.environment[kHeavyAnalyzePartEnv];
-  final String label = classified.kind == HeavyKind.analyze
+  final String label = workspace
+      ? heavyWorkspaceLabel(command)
+      : classified.kind == HeavyKind.analyze
       ? heavyAnalyzeLabel(command, part: part)
-      : cargo != null
-      ? heavyGuestLabel(guest!, cargo)
+      : operation != null
+      ? heavyGuestLabel(guest!, operation)
       : heavyRunLabel(command);
-  final ({String key, String tree})? cache = await _resultCacheKey(
-    kind: classified.kind,
-    argv: sdk.command,
-    own: own,
-    checkout: checkout,
-  );
+  // Tests started without the runner the repository knows: exit 0 does not
+  // say that any ran, so a green one is not remembered for the next caller.
+  final bool uncounted = !workspace && heavyDartTestOf(asTyped) != null;
+  if (uncounted && classified.kind == HeavyKind.test) {
+    stderr.writeln(
+      'heavy: running it as typed, without the test runner: its exit code '
+      'does not say how many tests ran (`dart test <file>` / `flutter test '
+      '<file>` do), and a green one is not remembered',
+    );
+  }
+  final ({String key, String tree})? cache = uncounted
+      ? null
+      : await _resultCacheKey(
+          kind: classified.kind,
+          argv: sdk.command,
+          own: own,
+          checkout: checkout,
+        );
   final String? cacheKey = cache?.key;
   if (cacheKey != null) {
     final HeavyCachedResult? hit = readHeavyResult(
@@ -332,13 +446,36 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  // A run that would fill the disk fails halfway, and every other one with it:
+  // do not start without room.
+  final String? full = await room?.refusal(
+    what: label,
+    build: const <HeavyKind>{
+      HeavyKind.build,
+      HeavyKind.native,
+    }.contains(classified.kind),
+  );
+  if (full != null) {
+    stderr.writeln(full);
+    exit(kHeavyHopelessExit);
+  }
+
+  final String? urgent = heavyLeaseSkipReason(Platform.environment) != null
+      ? null
+      : urgentWhy(
+          automatic:
+              classified.kind != HeavyKind.test ||
+              testTargetsOf(asTyped) != null,
+        );
+  if (urgent != null) stderr.writeln('heavy: urgent: $urgent');
   final _Heavy run = _Heavy(
+    urgent: urgent,
     total: total,
     caller: caller,
     own: own,
     checkout: checkout,
     guest: guest,
-    guestCargo: cargo,
+    guestCommand: operation,
     sdkCommand: sdk.command,
     command: command,
     executable: starts.executable,
@@ -374,6 +511,10 @@ Future<void> main(List<String> args) async {
   // this process is ended, closing the Job ends every part with it,
   // instead of leaving them queued and booked as orphans.
   final HeavyOffload? offload = run._offloadPlan();
+  if (cache != null && offload is HeavyOffloadTest) {
+    final int? answered = await run._recall(offload, cache.tree);
+    if (answered != null) exit(answered);
+  }
   final List<String>? parts = await run._analyzeParts(offload);
   run.job = joinHeavyJob(log: (String l) => stderr.writeln(l));
   if (parts != null) {
@@ -385,12 +526,13 @@ Future<void> main(List<String> args) async {
 /// One heavy.dart run.
 class _Heavy {
   _Heavy({
+    required this.urgent,
     required this.total,
     required this.caller,
     required this.own,
     required this.checkout,
     required this.guest,
-    required this.guestCargo,
+    required this.guestCommand,
     required this.sdkCommand,
     required this.command,
     required this.executable,
@@ -413,15 +555,17 @@ class _Heavy {
          argv: sdkCommand,
        );
 
+  /// Why it goes before all others (heavyUrgentWhy); null: it does not.
+  final String? urgent;
   final Stopwatch total;
   final HeavyCallerWatch caller;
   final List<String> own;
   final String? checkout;
 
-  /// Another repository's checkout it is about, and its cargo run there
+  /// Another repository's checkout it is about, and its operation there
   /// (null: a script).
   final HeavyGuestTarget? guest;
-  final HeavyGuestCargo? guestCargo;
+  final HeavyGuestCommand? guestCommand;
 
   /// The command as typed (resolved executable): what other machines get.
   final List<String> sdkCommand;
@@ -465,6 +609,10 @@ class _Heavy {
   /// the tree it ran on is still the one it started on.
   HeavyCachedResult? _green;
 
+  /// The suites of this run that need not run, and what it adds to them; null:
+  /// they all run and nothing is remembered but the whole ([_recall]).
+  SuiteMemory? _memory;
+
   /// This process's Job Object, joined once it is known the run is not
   /// split into parts (main).
   HeavyJob? job;
@@ -493,10 +641,10 @@ class _Heavy {
         final HeavyOffloadAnalyze a => await _single(entry, a),
         final HeavyOffloadBuild b => await _single(entry, b),
         final HeavyOffloadNative n => await _single(entry, n),
-        null when guestCargo != null => await _guest(
+        null when guestCommand != null => await _guest(
           entry,
           guest!,
-          guestCargo!,
+          guestCommand!,
         ),
         null => await _local(entry),
       };
@@ -826,6 +974,19 @@ class _Heavy {
     if (green != null && key != null && heavyMayRemember(t)) {
       writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
     }
+    if (_memory case final SuiteMemory memory) {
+      if (t == HeavyTreeAfterRun.same) {
+        memory.remember();
+      } else if (t == HeavyTreeAfterRun.changed && after != null) {
+        // Each suite whose own inputs are what they were.
+        final SuiteInputs? now = await SuiteInputs.openCheckout(
+          root,
+          after,
+          edgeCache: _suiteEdges,
+        );
+        if (now != null) memory.remember(after: now);
+      }
+    }
     return settled;
   }
 
@@ -833,16 +994,16 @@ class _Heavy {
 
   /// While a scheduler job runs: the caller gone ends it with
   /// [kHeavyCallerGoneExit], Ctrl-C with 130. Leaving closes the
-  /// connection (the scheduler stops the job's batches elsewhere) and the
-  /// Job Object ends the batches here.
+  /// connection (the scheduler stops the job's batches elsewhere), calls off
+  /// what is in a mailbox (step_processes.dart endToolNow), and the Job
+  /// Object ends the batches here.
   ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) _watchJob() {
     void leave(int code, String why) {
       stderr.writeln(why);
       _record(HeavyRanWhere.here, Duration.zero, code);
-      // This job's local batches: their process groups (POSIX) do not die
-      // with this process.
-      endEveryStepProcessNow();
-      exit(code);
+      // This job's local batches too: their process groups (POSIX) do not
+      // die with this process.
+      unawaited(endToolNow(code));
     }
 
     return (
@@ -863,17 +1024,92 @@ class _Heavy {
     );
   }
 
+  File get _suiteEdges => File('${heavyStateDir().path}/$kSuiteEdgesFile');
+
+  /// Asks which suites of [t] have a green that holds on [tree], the working
+  /// tree (test_flow/suite_results.dart); the exit code when all of them do.
+  Future<int?> _recall(HeavyOffloadTest t, String tree) async {
+    if (t.coverageOut != null || !suiteResultsApply(t.flutterArgs)) return null;
+    try {
+      final SuiteInputs? inputs = await SuiteInputs.openCheckout(
+        _repoRoot,
+        tree,
+        edgeCache: _suiteEdges,
+      );
+      if (inputs == null) return null;
+      final SuiteMemory memory = SuiteMemory(
+        inputs: inputs,
+        store: SuiteResultStore(
+          Directory('${heavyStateDir().path}/$kSuiteResultDir'),
+        ),
+        package: t.package,
+        flutterArgs: t.flutterArgs,
+        environment: Platform.environment,
+        log: (String l) => stderr.writeln('heavy: $l'),
+      );
+      final List<DistUnit> units = planSchedTest(
+        _testSpec(t, outputDir: null, noLocal: false),
+      ).units;
+      final Map<String, SuiteGreen> greens = memory.lookUp(units);
+      _memory = memory;
+      if (units.isEmpty || greens.length < units.length) return null;
+      stdout.writeln(rememberedVerdict(greens));
+      _noteCacheHit(
+        label,
+        greens.values.fold<int>(0, (int ms, SuiteGreen g) => ms + g.ms) ~/ 1000,
+      );
+      return kHeavyOkExit;
+    } on SchedPlanError {
+      // The run says it.
+      return null;
+    } on Object catch (e) {
+      stderr.writeln('heavy: every suite runs, none is looked up ($e)');
+      return null;
+    }
+  }
+
+  SchedTestJobSpec _testSpec(
+    HeavyOffloadTest t, {
+    required String? outputDir,
+    required bool noLocal,
+  }) => SchedTestJobSpec(
+    repoRoot: _repoRoot,
+    package: t.package,
+    paths: t.paths.isEmpty ? const <String>['test'] : t.paths,
+    flutterArgs: t.flutterArgs,
+    concurrency: t.concurrency,
+    coverage: t.coverageOut != null,
+    coverageOut: t.coverageOut,
+    remoteAllowed: true,
+    noLocal: noLocal,
+    localBookMb: need.bookedMb,
+    localBookMeasured: bookMeasured,
+    localCapMb: need.capMb,
+    label: label,
+    runKey: runKey,
+    waitMax: waitMax,
+    maxRun: _maxRun,
+    outputDir: outputDir,
+    memScope: remoteTestMemScope,
+    urgent: urgent,
+  );
+
   Future<int> _offloadTest(SchedEntry entry, HeavyOffloadTest t) async {
     // The local batches compile the app against this tree's patched packages
     // and strings.g.dart (_localTreeReady). The native libraries are the
     // local executor's own first step (sched_local_runner.dart prepare).
-    final int gen = await _localTreeReady();
+    final int gen = await _localTreeReady(hookDownloads: false);
     if (gen != 0) return gen;
+    // What the build hooks here cannot download, another machine may have:
+    // the run goes there, and none of it here, where it would hang.
+    final int hooks = await _hookDownloads(_repoRoot);
+    if (hooks != 0 && !await _runsElsewhere(entry, t)) return hooks;
     final String runId = schedRunId();
     final Directory out = Directory('$_repoRoot/.codex-test/dist/$runId');
     stderr.writeln(
       'heavy: submitting this test run to the scheduler as a job other '
-      'machines may share (dist_test.dart ${t.distArgs.join(' ')})',
+      'machines ${hooks == 0 ? 'may share' : 'run; not this one'} '
+      '(dist_test.dart ${t.distArgs.join(' ')})',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -881,44 +1117,64 @@ class _Heavy {
     final int code = await entry.runJob(
       (SchedClient client) => runSchedTestJob(
         client,
-        SchedTestJobSpec(
-          repoRoot: _repoRoot,
-          package: t.package,
-          paths: t.paths.isEmpty ? const <String>['test'] : t.paths,
-          flutterArgs: t.flutterArgs,
-          concurrency: t.concurrency,
-          coverage: t.coverageOut != null,
-          coverageOut: t.coverageOut,
-          remoteAllowed: true,
-          localBookMb: need.bookedMb,
-          localBookMeasured: bookMeasured,
-          localCapMb: need.capMb,
-          label: label,
-          runKey: runKey,
-          waitMax: waitMax,
-          maxRun: _maxRun,
-          outputDir: out.path,
-          memScope: remoteTestMemScope,
-        ),
+        _testSpec(t, outputDir: out.path, noLocal: hooks != 0),
         platforms: distWorkerPlatforms(
           heavyOffloadConfig(Platform.environment, '$_repoRoot/fushi'),
         ),
         faults: File('${heavyStateDir().path}/$kDistNodeFaultsFile'),
+        memory: _memory,
       ),
     );
     w.watch?.cancel();
     await w.ctrlC.cancel();
     final _JobOutcome o = _JobOutcome.read(out, sw.elapsed);
     _record(o.where, o.queued, code, ran: sw.elapsed - o.queued);
-    _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
+    // A green made of other runs' is found suite by suite again, for as long as
+    // each of them holds.
+    if (_memory?.partly != true) {
+      _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
+    }
     return code;
+  }
+
+  /// Whether another machine could run [t] at all, free or not.
+  Future<bool> _runsElsewhere(SchedEntry entry, HeavyOffloadTest t) async {
+    if (entry.off != null) return false;
+    try {
+      final Set<String> nodes = (await entry.client.placeable(
+        SchedPlaceableRequest(
+          kind: SchedJobKind.test,
+          works: <SchedWork>[
+            SchedTestWork(
+              package: t.package,
+              flutterArgs: t.flutterArgs,
+              concurrency: t.concurrency,
+              coverage: t.coverageOut != null,
+              memScope: remoteTestMemScope,
+            ),
+          ],
+          capMb: need.capMb,
+          flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+        ),
+      )).single;
+      stderr.writeln(
+        'heavy: ${nodes.isEmpty ? 'no other machine could run it either' : 'left to the other machines (${(nodes.toList()..sort()).join(', ')})'}',
+      );
+      return nodes.isNotEmpty;
+    } on SchedFailed catch (e) {
+      stderr.writeln('heavy: cannot ask where else it could run ($e)');
+      return false;
+    }
   }
 
   Future<int> _single(SchedEntry entry, HeavyOffload o) async {
     // Native work goes out only to a machine that is free now: none is
     // waited for, not even with the snapshot it would need.
-    if (o is HeavyOffloadNative) {
-      bool free = false;
+    Set<String>? nativeNodes;
+    // Only the owner knows the shared pool's free native slots.
+    if (o is HeavyOffloadNative &&
+        sessionMailbox(Platform.environment['FUSHI_DIST_CONFIG']) == null) {
+      Set<String> free = const <String>{};
       try {
         free = (await entry.client.placeable(
           SchedPlaceableRequest(
@@ -927,11 +1183,14 @@ class _Heavy {
             capMb: need.capMb,
             flutterVersion: readFvmrcFlutterVersion(_repoRoot),
           ),
-        )).single.isNotEmpty;
+        )).single;
       } on SchedFailed catch (e) {
         stderr.writeln('heavy: cannot ask for a cloud machine ($e)');
       }
-      if (!free) return _local(entry);
+      if (free.isEmpty) return _local(entry);
+      // The snapshot takes time. If those cloud slots fill up meanwhile,
+      // fall back here, never expand the job to other SSH workers.
+      nativeNodes = <String>{kSchedLocalNode, ...free};
     }
     stderr.writeln(
       'heavy: submitting this ${o.kind.name} to the scheduler; another '
@@ -963,6 +1222,7 @@ class _Heavy {
             HeavyOffloadTest() => null,
           },
           remoteAllowed: true,
+          nodes: nativeNodes,
           localBookMb: need.bookedMb,
           localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
@@ -974,6 +1234,7 @@ class _Heavy {
               (typical[classified.kind.name] ?? const Duration(minutes: 1))
                   .inMilliseconds,
           outputDir: out.path,
+          urgent: urgent,
         ),
         runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           // Its own watch: the command is killed here, the history written
@@ -1019,19 +1280,19 @@ class _Heavy {
     return code;
   }
 
-  /// cargo of another repository: a job other machines may take, unless this
+  /// Work of another repository: a job other machines may take, unless this
   /// one would be done with it before they have the snapshot.
   Future<int> _guest(
     SchedEntry entry,
     HeavyGuestTarget t,
-    HeavyGuestCargo cargo,
+    HeavyGuestCommand operation,
   ) async {
     if (entry.off != null) return _local(entry);
     final Directory state = Directory('${heavyStateDir().path}/guest');
     final List<HeavyGuestRun> runs = readHeavyGuestRuns(state);
     final ({HeavyGuestHeat heat, int ms}) est = heavyGuestEstimate(
       t,
-      cargo,
+      operation,
       command: command,
       environment: Platform.environment,
       cwd: _cwd,
@@ -1041,21 +1302,21 @@ class _Heavy {
     final SchedGuestWork work = SchedGuestWork(
       repo: t.repo.id,
       dir: t.dir,
-      verb: cargo.verb,
-      args: cargo.args,
+      verb: operation.verb,
+      args: operation.args,
     );
-    String? here = cargo.here;
+    String? here = operation.here;
     if (here == null && hot) {
-      here =
-          'its target/ is warm (${est.heat.name}), about '
-          '${(est.ms / 1000).ceil()} s';
+      final String why = operation.usesCargo
+          ? 'warm target/ (${est.heat.name})'
+          : 'recent runs here';
+      here = '$why, about ${(est.ms / 1000).ceil()} s';
     }
-    if (here == null &&
-        heavyOffloadConfig(
-              Platform.environment,
-              File.fromUri(Platform.script).parent.parent.path,
-            ) ==
-            null) {
+    final String? config = heavyOffloadConfig(
+      Platform.environment,
+      File.fromUri(Platform.script).parent.parent.path,
+    );
+    if (here == null && config == null) {
       here = 'no workers config';
     }
     if (here == null) {
@@ -1065,11 +1326,14 @@ class _Heavy {
         here = e.message;
       }
     }
+    final String project = t.repo.profile == null
+        ? '${t.repo.id} (${t.root})'
+        : t.repo.id;
     stderr.writeln(
       here == null
-          ? 'heavy: ${t.repo.id} (${t.root}): a cloud machine may run this '
+          ? 'heavy: $project: a cloud machine may run this '
                 '(${est.heat.name} here, about ${(est.ms / 60000).ceil()} min)'
-          : 'heavy: ${t.repo.id} (${t.root}): on this machine: $here',
+          : 'heavy: $project: on this machine: $here',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -1095,9 +1359,10 @@ class _Heavy {
           maxRun: _maxRun,
           weightMs: est.ms,
           outputDir: out.path,
+          urgent: urgent,
         ),
         source: (String root, void Function(String line) log) =>
-            heavyGuestSource(root, t.repo, state, log),
+            heavyGuestSource(root, t.repo, state, log, workersConfig: config),
         runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           w.watch?.cancel();
           ranHere = true;
@@ -1117,8 +1382,8 @@ class _Heavy {
               atMs: at,
               repo: t.repo.id,
               root: t.root,
-              build: heavyGuestBuildKey(t, cargo),
-              filtered: cargo.filtered,
+              build: heavyGuestBuildKey(t, operation),
+              filtered: operation.filtered,
               heat: est.heat,
               ms: ran.inMilliseconds,
             ));
@@ -1158,6 +1423,7 @@ class _Heavy {
           worktreeExclusive: need.worktreeExclusive,
           runKey: runKey,
           waitMax: heavyRemainingWait(waitMax, _nativeLockWaited),
+          urgent: urgent,
         ),
         onQueue: (SchedQueued q) {
           final String line =
@@ -1335,7 +1601,10 @@ class _Heavy {
   /// or [kHeavyCannotStartExit]: a failed step's own code is not passed
   /// through, since 1 would read as a red verdict of the command that never
   /// started.
-  Future<int> _localTreeReady() async {
+  ///
+  /// [hookDownloads]: also what the build hooks here download; off for a run
+  /// that other machines may do without them ([_offloadTest]).
+  Future<int> _localTreeReady({bool hookDownloads = true}) async {
     final String? root = checkout;
     if (root == null) return 0;
     if (File('$root/fushi/tool/patched_pub.dart').existsSync()) {
@@ -1348,7 +1617,37 @@ class _Heavy {
         return kHeavyCannotStartExit;
       }
     }
-    return _i18nIfNeeded(root);
+    final int hooks = hookDownloads ? await _hookDownloads(root) : 0;
+    return hooks != 0 ? hooks : _i18nIfNeeded(root);
+  }
+
+  /// The libraries the build hooks in front of a test run download with no
+  /// time limit (worktree_seed/hook_needs.dart), from the machine cache, a
+  /// sibling worktree or the network with one. Before the queue: a stalled
+  /// connection must not hold a memory slot. CI and workers prepare their
+  /// own. 0, or [kHeavyCannotStartExit].
+  Future<int> _hookDownloads(String root) async {
+    if (classified.kind != HeavyKind.test ||
+        !heavyRunsBuildHooks(command) ||
+        heavyLeaseSkipReason(Platform.environment) != null ||
+        missingHookDownloads(root: root, packageDir: _cwd).isEmpty) {
+      return 0;
+    }
+    final int code = await _toStderr(
+      heavyI18nDart(
+        command,
+        checkout: root,
+        fallback: Platform.resolvedExecutable,
+        isWindows: Platform.isWindows,
+      ),
+      hookFetchCommand(root: root, packageDir: _cwd),
+    );
+    if (code == 0) return 0;
+    stderr.writeln(
+      'heavy: not running $label here: its build hooks would wait for the '
+      'download that just failed',
+    );
+    return kHeavyCannotStartExit;
   }
 
   /// strings.g.dart is not tracked, so a checkout / merge since the last run
@@ -1583,7 +1882,9 @@ class _LocalRun {
               ],
             ],
             workingDirectory: via?.cwd,
-            shellOnWindows: true,
+            // Native programs consume argv directly. Only a real Windows
+            // batch file (or a legacy shell command) needs cmd.exe.
+            shellOnWindows: heavyNeedsWindowsShell(argv.first),
             // Through a junction: piped, to write its paths back as this
             // checkout's.
             mode: via == null && tail == null
@@ -1947,12 +2248,11 @@ _TestPlan _testPlan(List<String> command) {
   int? closureFiles;
   if (targets != null) {
     try {
-      // v3: v2 files carry the `dart:ui` pseudo edge of the removed
-      // closure-decides-the-runner rule.
+      // v4: v3 files hold only the first branch of a conditional import.
       closureFiles = testClosureFiles(
         Directory.current.path,
         targets,
-        edgeCache: File('${heavyStateDir().path}/closure-edges-v3.json'),
+        edgeCache: File('${heavyStateDir().path}/closure-edges-v4.json'),
       );
     } on Object catch (e) {
       stderr.writeln(
@@ -1967,7 +2267,11 @@ _TestPlan _testPlan(List<String> command) {
       'the remote nodes and CI',
     );
   }
-  final bool flutter = typedTestRunnerOf(local) != TestRunner.dart;
+  // A test file run by dart itself, or by a tool around `dart test`, is one
+  // VM as `dart test` is.
+  final bool flutter =
+      typedTestRunnerOf(local) != TestRunner.dart &&
+      heavyDartTestOf(local) == null;
   final int concurrency = testConcurrencyOf(command) ?? kDefaultTestConcurrency;
   final int testers = targets == null
       ? concurrency

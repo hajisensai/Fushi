@@ -158,3 +158,10 @@ String readerEngineMarkedSection(String name, String marker) {
   }
   return '$begin${tail.first}$end';
 }
+
+/// 只装 core 与无缝换章模块的跑手用：无缝换章挂章 / 晋升时要用书籍样式协调层，两个模块按
+/// 生产顺序一起装。
+String seamlessModuleScript() => <String>[
+  readerEngineModuleScript('author_styles'),
+  readerEngineModuleScript('part_seamless_chapters'),
+].join('\n');

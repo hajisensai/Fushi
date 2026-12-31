@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/video_quick_settings_harness.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -201,6 +202,9 @@ void main() {
     'source guard: danmaku layer is local-only, non-blocking and under subtitles',
     () {
       final String page = readVideoFushiSource();
+      final String controller = File(
+        'lib/src/media/video/video_danmaku_controller.dart',
+      ).readAsStringSync();
       final String overlay = File(
         'lib/src/media/video/video_danmaku_overlay.dart',
       ).readAsStringSync();
@@ -211,8 +215,9 @@ void main() {
         'lib/src/media/video/video_danmaku_source.dart',
       ).readAsStringSync();
 
-      expect(page, contains('findDanmakuSidecar'));
-      expect(page, contains('loadDanmakuSidecarFile'));
+      expect(controller, contains('findDanmakuSidecar'));
+      expect(controller, contains('loadDanmakuSidecarFile'));
+      expect(page, contains('VideoDanmakuController'));
       expect(page, contains('VideoDanmakuOverlay'));
       expect(overlay, contains('IgnorePointer'));
       expect(
@@ -220,6 +225,7 @@ void main() {
         isNot(contains('dandanplay.com')),
         reason: 'TODO-259/260 只做本地 MVP，不实现在线 Dandanplay endpoint',
       );
+      expect(controller, isNot(contains('dandanplay.com')));
 
       final int danmakuIdx = page.indexOf('VideoDanmakuOverlay(');
       final int subtitleIdx = page.indexOf('VideoSubtitleOverlay(');
@@ -230,7 +236,7 @@ void main() {
         reason: '弹幕应画在可点击字幕下方，字幕/查词路径保持在更上层',
       );
 
-      for (final String src in <String>[overlay, model, source]) {
+      for (final String src in <String>[controller, overlay, model, source]) {
         expect(
           src,
           isNot(contains('AudioCue')),
@@ -278,6 +284,9 @@ void main() {
 
   test('source guard: danmaku style/filter/manual-match wired end to end', () {
     final String page = readVideoFushiSource();
+    final String controller = File(
+      'lib/src/media/video/video_danmaku_controller.dart',
+    ).readAsStringSync();
     final String overlay = File(
       'lib/src/media/video/video_danmaku_overlay.dart',
     ).readAsStringSync();
@@ -285,15 +294,15 @@ void main() {
       'lib/src/media/video/video_danmaku_layout.dart',
     ).readAsStringSync();
 
-    // Overlay consumes the block-filtered list and applies the style.
-    expect(page, contains('items: _danmakuVisibleItems'));
-    expect(page, contains('style: _danmakuStyle'));
+    // Overlay consumes the block-filtered list and applies the style from controller.
+    expect(page, contains('items: _danmakuController.visibleItems'));
+    expect(page, contains('style: _danmakuController.style'));
     expect(overlay, contains('style.opacity'));
     expect(overlay, contains('fontScale'));
     expect(layout, contains('areaFraction'));
     expect(layout, contains('fontScale'));
 
-    // Page wires style preview/commit + block rules + manual match.
+    // Page wires style preview/commit + block rules + manual match to controller.
     expect(page, contains('onDanmakuStylePreview: _previewVideoDanmakuStyle'));
     expect(page, contains('onDanmakuStyleCommit: _setVideoDanmakuStyle'));
     expect(
@@ -302,23 +311,26 @@ void main() {
     );
     expect(page, contains('onManualDanmakuMatch: _openDanmakuManualMatch'));
     expect(page, contains('Future<void> _bindDanmakuEpisode'));
-    expect(page, contains('client.searchEpisodes'));
-    expect(page, contains('filterVideoDanmaku'));
+    expect(controller, contains('client.searchEpisodes'));
+    expect(controller, contains('filterVideoDanmaku'));
   });
 
   test('BUG-1057 source guard: manual bind gates on fetch status before '
       'persisting the episode', () {
-    final String page = readVideoFushiSource();
-    final int start = page.indexOf('Future<void> _bindDanmakuEpisode');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('\n  /// 手动匹配侧栏内容', start);
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
+    final DartSource controllerAst = DartSource.library(
+      'lib/src/media/video/video_danmaku_controller.dart',
+    );
+    final String bindBody = controllerAst.bodyCode(
+      'bindEpisode',
+      owner: 'VideoDanmakuController',
+    );
 
     // 失败必须先于「落 episodeId」返回：此前非 2xx 被吞成空列表，直接走成功分支
     // （面板关闭 + episodeId 落库 + 弹幕为空 + 零提示）。
-    final int gate = body.indexOf('result.status != DandanplayFetchStatus.hit');
-    final int persist = body.indexOf('setDanmakuEpisodeId');
+    final int gate = bindBody.indexOf(
+      'result.status != DandanplayFetchStatus.hit',
+    );
+    final int persist = bindBody.indexOf('writeEpisodeId');
     expect(gate, greaterThanOrEqualTo(0), reason: '手动绑定必须检查拉弹幕的状态，而不是只看是否抛异常');
     expect(
       persist,
@@ -326,35 +338,43 @@ void main() {
       reason: '拉弹幕失败时不得持久化 episodeId，否则下次自动加载会记住一个错的集',
     );
     expect(
-      body.indexOf('return;', gate),
+      bindBody.indexOf('return ', gate),
       lessThan(persist),
       reason: '失败分支必须直接 return，不落库不关面板',
     );
 
+    final DartSource danmakuPartAst = DartSource.library(
+      'lib/src/pages/implementations/video_fushi/danmaku.part.dart',
+    );
+    final String pageBindBody = danmakuPartAst.bodyCode(
+      '_bindDanmakuEpisode',
+      owner: '_VideoDanmaku',
+    );
     // 失败按类型给具体文案，而不是一句笼统的「请稍后重试」。
-    expect(body, contains('t.video_danmaku_manual_network_error'));
-    expect(body, contains('t.video_danmaku_manual_bind_server_error'));
+    expect(pageBindBody, contains('t.video_danmaku_manual_network_error'));
+    expect(pageBindBody, contains('t.video_danmaku_manual_bind_server_error'));
     // 该集有效但 0 条弹幕：绑定生效，但要说清楚。
-    expect(body, contains('t.video_danmaku_manual_bind_empty'));
+    expect(pageBindBody, contains('t.video_danmaku_manual_bind_empty'));
   });
 
   test(
     'BUG-1057 source guard: cached-episode load only re-matches on a genuine '
     'empty hit',
     () {
-      final String page = readVideoFushiSource();
-      final int start = page.indexOf('Future<void> _loadDanmakuForVideo');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('void _clearDanmakuForCurrentVideo', start);
-      expect(end, greaterThan(start));
-      final String body = page.substring(start, end);
+      final DartSource controllerAst = DartSource.library(
+        'lib/src/media/video/video_danmaku_controller.dart',
+      );
+      final String loadBody = controllerAst.bodyCode(
+        '_loadOnline',
+        owner: 'VideoDanmakuController',
+      );
 
       expect(
-        body,
+        loadBody,
         contains('cached.status == DandanplayFetchStatus.hit &&'),
         reason: '记住的集拉失败时不得退回整文件匹配——那只会白算一次 16MiB hash 再失败一遍',
       );
-      expect(body, contains('cached.items.isEmpty'));
+      expect(loadBody, contains('cached.items.isEmpty'));
     },
   );
 }

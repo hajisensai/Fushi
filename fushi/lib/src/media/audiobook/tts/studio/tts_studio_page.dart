@@ -41,6 +41,7 @@ import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/package/audiobook_package_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatar_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
@@ -268,8 +269,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
               asked: done.asked,
             )
           : t.tts_name_referents_failed(code: done.failure!);
-    } on TtsCastPackageBusy {
-      message = t.audiobook_package_error_busy;
+    } on TtsCastEditBlocked catch (e) {
+      message = ttsCastAnnotateFailureText(TtsCastAnnotateFailure(e.code))!;
     } on AiChatFailure catch (e) {
       message = t.tts_name_referents_failed(code: aiFailureText(e.message));
     } on FormatException {
@@ -288,10 +289,16 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     unawaited(_refreshAudioStates());
   }
 
-  bool _annotateCancelled = false;
+  /// 全应用的标注任务表（命令行 / AI 助手起的标注也在里面）。
+  late final TtsCastAnnotateTasks _annotateTasks = ttsCastAnnotateTasksFor(
+    widget.appModel,
+  );
 
-  /// 这一次标注的取消信号：[_cancelAnnotate] 时完成，在途的 AI 请求立刻放弃。
-  Completer<void>? _annotateCancel;
+  /// 本页显示进度的那一次标注；[_ownsAnnotation] = 是本页起的（离开本页时停掉；别处起的
+  /// 照跑）。
+  TtsCastAnnotateTask? _annotateTask;
+  bool _ownsAnnotation = false;
+  bool get _annotateCancelled => _annotateTask?.cancelRequested ?? false;
   int _annotateDone = 0;
   int _annotateTotal = 0;
   String? _annotateFailureCode;
@@ -348,12 +355,19 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         unawaited(_rebuildPlan());
       }),
     );
+    listenTo(_annotateTasks, _adoptRunningAnnotation);
+    ownSubscription(
+      ttsCastExternalEdits.listen((_) {
+        // 标注中的重读由标注收尾做。
+        if (mounted && !_annotating) unawaited(_reloadCast());
+      }),
+    );
     unawaited(_loadBook());
   }
 
   @override
   void dispose() {
-    _cancelAnnotate();
+    if (_ownsAnnotation) _cancelAnnotate();
     _previewCancel?.cancel();
     unawaited(_releasePreview());
     super.dispose();
@@ -410,6 +424,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         _adoptOptions(existing);
       }
     });
+    _adoptRunningAnnotation();
     unawaited(_loadVolumes());
     await _rebuildPlan();
   }
@@ -624,7 +639,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     } on TtsStudioStartRejected catch (e) {
       // 开始按钮已按同一组条件置灰，走到这里是状态在按下前一刻变了（别处排了任务、
       // 声音被删掉……）。
-      FushiToast.show(msg: ttsRenderFailureText(e.code));
+      FushiToast.show(
+        msg: ttsRenderFailureText(e.code == 'rejected' ? e.detail : e.code),
+      );
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -638,20 +655,24 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     final List<int> sections = plan == null
         ? job.sections
         : ttsSectionsOfSentences(plan.sentences, _regenSelected);
-    await _queue.enqueue(
-      bookKey: job.bookKey,
-      title: job.title,
-      presetId: job.presetId,
-      sections: sections,
-      verify: job.verify,
-      regenerate: _regenSelected.toList()..sort(),
-      pausePreset: job.pausePreset,
-      opus: _opus,
-      normalizeLoudness: job.normalizeLoudness,
-      onlineConcurrency: job.onlineConcurrency,
-      sentenceGapMs: job.sentenceGapMs,
-      rateLimitAction: job.rateLimitAction,
-    );
+    try {
+      await _queue.enqueue(
+        bookKey: job.bookKey,
+        title: job.title,
+        presetId: job.presetId,
+        sections: sections,
+        verify: job.verify,
+        regenerate: _regenSelected.toList()..sort(),
+        pausePreset: job.pausePreset,
+        opus: _opus,
+        normalizeLoudness: job.normalizeLoudness,
+        onlineConcurrency: job.onlineConcurrency,
+        sentenceGapMs: job.sentenceGapMs,
+        rateLimitAction: job.rateLimitAction,
+      );
+    } on TtsRenderRejected catch (e) {
+      FushiToast.show(msg: ttsRenderFailureText(e.reason));
+    }
   }
 
   /// 单句重生成 = 换种子重录（设计 §6）：给选中的句写下新种子。支持种子的引擎按新
@@ -770,10 +791,21 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   ).isNotEmpty;
 
   /// 取消正在跑的标注（没有在跑时无事发生）。
-  void _cancelAnnotate() {
-    _annotateCancelled = true;
-    final Completer<void>? cancel = _annotateCancel;
-    if (cancel != null && !cancel.isCompleted) cancel.complete();
+  void _cancelAnnotate() => _annotateTasks.cancel(widget.bookKey);
+
+  /// 别处（命令行 / AI 助手）给本书起了标注：接上它显示进度并锁住手改。按系列跑的标注由
+  /// 系列分组自己显示。
+  void _adoptRunningAnnotation() {
+    final TtsCastAnnotateTask? running = _annotateTasks.runningFor(
+      widget.bookKey,
+    );
+    if (!mounted ||
+        running == null ||
+        _annotating ||
+        (_seriesRun?.running ?? false)) {
+      return;
+    }
+    unawaited(_followAnnotation(running));
   }
 
   Future<void> _annotate({required bool again}) async {
@@ -789,62 +821,67 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       );
       if (!confirmed || !mounted) return;
     }
-    final Completer<void> cancel = _annotateCancel = Completer<void>();
+    try {
+      // 先记下归属再起：任务表通知时 [_adoptRunningAnnotation] 会接上它。
+      _ownsAnnotation = true;
+      _annotateTasks.start(
+        TtsCastAnnotateRequest(
+          bookKey: widget.bookKey,
+          plan: plan,
+          sections: Set<int>.of(_selected),
+          again: again,
+        ),
+      );
+    } on TtsCastEditBlocked catch (e) {
+      _ownsAnnotation = false;
+      setState(() {
+        _annotateFailureCode = e.code;
+        _annotateFailureText = ttsCastAnnotateFailureText(
+          TtsCastAnnotateFailure(e.code),
+        );
+      });
+    }
+  }
+
+  /// 跟着 [task] 显示进度，结束后从盘上取回选角表。
+  Future<void> _followAnnotation(TtsCastAnnotateTask task) async {
+    void onProgress() {
+      if (!mounted) return;
+      setState(() {
+        _annotatePhase = task.phase;
+        _annotateDone = task.done;
+        _annotateTotal = task.total;
+      });
+    }
+
+    _annotateTask = task;
     setState(() {
       _annotating = true;
-      _annotateCancelled = false;
-      _annotateDone = 0;
-      _annotateTotal = 0;
+      _annotatePhase = task.phase;
+      _annotateDone = task.done;
+      _annotateTotal = task.total;
       _annotateFailureCode = null;
       _annotateFailureText = null;
-      _annotatePhase = null;
     });
-    TtsCast? result;
-    try {
-      result = await annotateTtsCast(
-        appModel: widget.appModel,
-        bookKey: widget.bookKey,
-        plan: plan,
-        sections: Set<int>.of(_selected),
-        skipAnnotated: !again,
-        // 报了阶段就按阶段内进度显示；总进度只在没有阶段信息时兜底。
-        onProgress: (int done, int total) {
-          if (!mounted || _annotatePhase != null) return;
-          setState(() {
-            _annotateDone = done;
-            _annotateTotal = total;
-          });
-        },
-        onPhase: (String phase, int done, int total) {
-          if (!mounted) return;
-          setState(() {
-            _annotatePhase = phase;
-            _annotateDone = done;
-            _annotateTotal = total;
-          });
-        },
-        cancelled: cancel.future,
-      );
-    } on TtsCastAnnotateFailure catch (failure) {
+    task.addListener(onProgress);
+    await task.finished;
+    task.removeListener(onProgress);
+    _ownsAnnotation = false;
+    if (task.failure case final TtsCastAnnotateFailure failure) {
       _annotateFailureCode = failure.code;
       _annotateFailureText = ttsCastAnnotateFailureText(failure);
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('TtsStudio.annotate', e, stack);
-      _annotateFailureCode = 'internal';
-      _annotateFailureText = t.audiobook_studio_cast_failed(
-        reason: t.audiobook_studio_failure_internal,
-      );
     }
     // 失败 / 取消时已标完的章已经落盘：从盘上取回，不丢进度。系列角色表也在标注
     // 后学过新角色，一起重读。
     final TtsCastBundle bundle = await _loadCastBundle();
     if (!mounted) return;
     setState(() {
-      _cast = result ?? bundle.cast;
-      _cast.series = bundle.series?.voices;
+      _cast = bundle.cast;
       _series = bundle.series;
       _annotating = false;
     });
+    // 收尾重读期间别处可能又起了一次。
+    _adoptRunningAnnotation();
   }
 
   String _voiceLabel(String? presetId) {
@@ -2045,7 +2082,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           else
             AdaptiveSettingsRow(
               key: const ValueKey<String>('tts-studio-voice-pick'),
-              icon: (descriptor?.capabilities.online ?? false)
+              icon: (descriptor?.isOnline(preset) ?? false)
                   ? FushiIcons.cloud
                   : FushiIcons.devices,
               showIcon: true,
@@ -2081,12 +2118,10 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   }
 
   /// 本机 / 自建声音（非在线服务）的预设。
-  List<TtsVoicePreset> get _localPresets => <TtsVoicePreset>[
-    for (final TtsVoicePreset p in _presets)
-      if (_tts.productionDescriptor(p.providerId)?.category !=
-          TtsProviderCategory.online)
-        p,
-  ];
+  List<TtsVoicePreset> get _localPresets => ttsStudioLocalVoices(
+    presets: _presets,
+    check: (TtsVoicePreset p) => ttsVoiceCheck(_tts, p),
+  );
 
   /// 「改用本机声音」：只列本机声音；一个都没有就去朗读声音页添加。
   Future<void> _pickLocalPreset() async {
@@ -2218,9 +2253,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
                 icon: FushiIcons.stop,
                 showIcon: true,
                 title: t.audiobook_studio_cancel,
-                onTap: _annotateCancelled
-                    ? null
-                    : () => setState(_cancelAnnotate),
+                onTap: _annotateCancelled ? null : _cancelAnnotate,
               )
             else ...<Widget>[
               // 选中的章还有没标的：补标（跳过已标的章）。
@@ -2891,7 +2924,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   }
 
   Widget _startButton(TtsRenderJob? job) {
-    final bool busy = job != null && !job.isTerminal;
+    // AI 正在改选角表时不收制作（`ttsRenderAdmissionCode`）。
+    final bool busy =
+        _annotating || _resolvingReferents || (job != null && !job.isTerminal);
     final bool ready =
         !busy &&
         !_starting &&
@@ -2987,7 +3022,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
             title: t.audiobook_studio_retry,
             // 续跑按章：编码完的章重试时直接跳过，逐句缓存被淘汰也不影响它们。
             subtitle: t.audiobook_studio_retry_resume_hint,
-            onTap: () => unawaited(_queue.retry(job.id)),
+            onTap: () => unawaited(_retryJob(job.id)),
           ),
       ],
     );
@@ -3021,7 +3056,16 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         msg: t.audiobook_studio_disable_delivery_instructions_done,
       );
     }
-    await _queue.retry(job.id);
+    await _retryJob(job.id);
+  }
+
+  /// 重试任务；这本书正被占着（导入 / 导出 / AI 标注）时说明原因。
+  Future<void> _retryJob(String id) async {
+    try {
+      await _queue.retry(id);
+    } on TtsRenderRejected catch (e) {
+      FushiToast.show(msg: ttsRenderFailureText(e.reason));
+    }
   }
 
   void _toggleRegen(int sentence) {
@@ -3111,7 +3155,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       ),
       subtitle: Text(
         '${t.audiobook_studio_heard(text: flag.heard)}'
-        ' · ${(flag.similarity * 100).round()}%',
+        ' · ${(flag.similarity * 100).round()}%'
+        '${flag.tailVocalization ? ' · ${t.audiobook_studio_tail_vocalization}' : ''}',
       ),
       onTap: () => _toggleRegen(flag.sentence),
       trailing: Row(

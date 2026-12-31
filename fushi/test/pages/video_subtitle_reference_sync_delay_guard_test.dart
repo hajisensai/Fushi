@@ -83,7 +83,9 @@ void main() {
     expect(
       sameCode(
         check.toSource(),
-        '_startPrimarySubtitleAlignmentCheck(externalSubtitlePath ?? _currentSubtitleSource)',
+        '_startPrimarySubtitleAlignmentCheck('
+        '(restores?.primary.yieldsToUser ?? false ? null : externalSubtitlePath)'
+        ' ?? _currentSubtitleSource)',
       ),
       isTrue,
     );

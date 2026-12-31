@@ -160,7 +160,10 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
       message: t.audiobook_studio_cast_leads_hint,
       initial: current,
       options: <FushiChoiceOption<String>>[
-        for (final String name in _namedSpeakers)
+        // 合声不是一个人：列里面的每个人。
+        for (final String name in <String>{
+          for (final String s in _namedSpeakers) ..._cast.membersOf(s),
+        })
           FushiChoiceOption<String>(value: name, label: name),
       ],
     );

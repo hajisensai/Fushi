@@ -17,6 +17,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
+    show BookMood;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
@@ -94,8 +96,12 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
+    this.agentMembers = const <int, List<int>>{},
+    this.lineMoods = const <int, BookMood?>{},
+    this.contentFont,
     this.onOpenIllustration,
     this.onLookup,
+    this.lookupLink,
   });
 
   final LyricVisualizerMode mode;
@@ -162,10 +168,22 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 有声书说话人的头像（见 [LyricVisualizerContext.agentImages]）；歌曲没有。
   final Map<int, ImageProvider> agentImages;
+
+  /// 有声书合声的成员（见 [LyricVisualizerContext.agentMembers]）；歌曲没有。
+  final Map<int, List<int>> agentMembers;
+
+  /// 有声书逐句标注的表情（见 [LyricVisualizerContext.lineMoods]）；歌曲没有。
+  final Map<int, BookMood?> lineMoods;
+
+  /// 歌词用的字体（有声书 = 正文字体）；null = 跟界面字体。
+  final LyricVisualizerFont? contentFont;
   final ValueChanged<int>? onOpenIllustration;
 
   /// 点字查词（见 [LyricVisualizerContext.onLookup]）；null = 不查词。
   final ValueChanged<LyricVisualizerTextHit>? onLookup;
+
+  /// 宿主转交落点的通道（见 [LyricVisualizerContext.lookupLink]）。
+  final LyricVisualizerLookupLink? lookupLink;
 
   @override
   State<MusicLyricVisualizerView> createState() =>
@@ -348,6 +366,9 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
   Widget build(BuildContext context) {
     final LyricVisualizerEntry entry = lyricVisualizerEntryOf(widget.mode);
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final TextStyle textStyle = DefaultTextStyle.of(
+      context,
+    ).style.merge(widget.contentFont?.style);
     // 宿主让场景铺满整窗（含桌面顶栏拖动条 / 系统安全区）；浮在场景上的
     // 控件与字幕按安全区内缩，免得压到窗口按钮 / 刘海。
     final EdgeInsets safe = MediaQuery.paddingOf(context);
@@ -362,7 +383,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         timeline != null && timeline.isSynced && timeline.lines.isNotEmpty;
     Widget body;
     if (!hasLyrics) {
-      _schedulePrewarm(null, DefaultTextStyle.of(context).style);
+      _schedulePrewarm(null, textStyle);
       body = _NoSyncedLyrics(
         title: widget.title,
         artist: widget.artist,
@@ -397,15 +418,19 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         illustrations: widget.illustrations,
         lockedIllustrations: widget.lockedIllustrations,
         agentImages: widget.agentImages,
+        agentMembers: widget.agentMembers,
+        lineMoods: widget.lineMoods,
+        hostFont: LyricVisualizerFont.ofStyle(textStyle),
         onOpenIllustration: widget.onOpenIllustration,
         onOpenPicture: widget.interactive ? _openPicture : null,
         onLookup: widget.onLookup == null ? null : _lookup,
+        lookupLink: widget.lookupLink,
       );
       final LyricVisualizerContext c = fresh == _lastContext
           ? _lastContext!
           : fresh;
       _lastContext = c;
-      _schedulePrewarm(c, DefaultTextStyle.of(context).style);
+      _schedulePrewarm(c, textStyle);
       // 背景层（folia 背景独立组合）：样式按参数请求，宿主画在样式下面。
       final LyricVisualizerBackgroundRequest backgroundRequest = entry
           .backgroundFor(tuning);
@@ -454,6 +479,11 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         ],
       );
     }
+    // 用控件排字的样式与字幕继承这里；自己画字的取 [LyricVisualizerContext.font]，同一份。
+    body = DefaultTextStyle.merge(
+      style: widget.contentFont?.style,
+      child: body,
+    );
     if (!widget.interactive) return IgnorePointer(child: body);
     final Widget bar = _HoverBar(
       label: entry.label(),

@@ -5,6 +5,7 @@ import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
+import 'package:fushi_cli/src/ops/specs/library_removed_ops.dart';
 import 'package:fushi_cli/src/commands/reader_commands.dart';
 import 'package:fushi_cli/src/commands/shelf_commands.dart';
 
@@ -98,10 +99,27 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         render: _renderScan,
       ),
       CtlCommandSpec(
+        name: 'removed',
+        summary: '列出从库里移除、文件还在来源文件夹的条目（扫描会跳过它们）',
+        configure: _configureRemoved,
+        op: LibraryRemovedOps.list,
+        call: _callRemoved,
+        render: _renderRemovedItems,
+      ),
+      CtlCommandSpec(
+        name: 'removed-restore',
+        summary: '恢复移除过的条目：下次扫描这个来源时加回库里',
+        usage: '<来源 id> <路径...>',
+        op: LibraryRemovedOps.restore,
+        call: _callRemovedRestore,
+        render: _renderRemovedRestored,
+      ),
+      CtlCommandSpec(
         name: 'organize',
         summary: 'AI 整理库：把该在一起的条目归进合集（直接改库，可用 organize-undo 撤销）',
         configure: _configureOrganize,
         build: _buildOrganize,
+        aiEndpoints: <String>['POST /api/admin/library/organize'],
         render: _renderOrganize,
       ),
       CtlCommandSpec(
@@ -172,6 +190,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
             'AI 库管家：整库跑一趟（合集归属 → 认身份 → 作品关系 → 作品层；直接改库，可用 curate-undo 整趟撤销）',
         configure: _configureCurate,
         build: _buildCurate,
+        aiEndpoints: <String>['POST /api/admin/library/curate'],
         render: _renderCurate,
       ),
       CtlCommandSpec(
@@ -200,6 +219,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         usage: '<kind:key>...',
         configure: _configureCurateLinks,
         build: _buildCurateLinks,
+        aiEndpoints: <String>['POST /api/admin/library/curate/links/infer'],
         render: _renderCurateLinks,
       ),
       CtlCommandSpec(
@@ -207,6 +227,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         summary: '全库推断音乐专辑 / 曲目属于哪部动画或游戏（库管家 ④ 步的音乐部分）',
         configure: _configureCurateMusic,
         build: _buildCurateMusic,
+        aiEndpoints: <String>['POST /api/admin/library/curate/links/music'],
         render: _renderCurateLinks,
       ),
       CtlCommandSpec(
@@ -221,6 +242,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         usage: '<books|games> <ref>',
         configure: _configureCurateRetry,
         build: _buildCurateRetry,
+        aiEndpoints: <String>['POST /api/admin/library/curate/scrape/retry'],
         render: _renderCurateRetry,
       ),
       CtlCommandSpec(
@@ -961,6 +983,56 @@ String _renderScan(Object? data) {
     lines.add(row['error'] == null ? head : '$head（出错：${row['error']}）');
   }
   return lines.isEmpty ? '（没有可扫描的来源）' : lines.join('\n');
+}
+
+// ── removed / removed-restore ──────────────────────────────────────────
+
+void _configureRemoved(ArgParser parser) =>
+    parser.addOption('source', help: '只看这个来源（id 见 library sources）');
+
+CtlOpCall _callRemoved(CtlCommandContext context) {
+  final int? source = context.intOption('source');
+  return CtlOpCall(
+    args: <String, Object?>{
+      if (source != null) LibraryRemovedOps.listSource.name: source,
+    },
+  );
+}
+
+String _renderRemovedItems(Object? data) {
+  if (data is! Map || data['items'] is! List) return renderCtlJson(data);
+  final List<String> lines = <String>[
+    for (final Object? row in data['items'] as List)
+      if (row is Map)
+        '#${row['source']} ${row['sourceName']}  ${row['title']}\n'
+            '    ${((row['entries'] as List?) ?? const <Object?>[]).join('\n    ')}',
+  ];
+  if (data['privateHidden'] case final int hidden) {
+    lines.add('（私密来源里还有 $hidden 条，没有列出）');
+  }
+  return lines.isEmpty ? '（没有移除过的条目）' : lines.join('\n');
+}
+
+CtlOpCall _callRemovedRestore(CtlCommandContext context) {
+  final int source = _sourceId(context);
+  final List<String> paths = context.rest.skip(1).toList(growable: false);
+  if (paths.isEmpty) {
+    throw const CtlUsageError('给出至少一个路径（见 library removed）');
+  }
+  return CtlOpCall(
+    args: <String, Object?>{
+      LibraryRemovedOps.restoreSource.name: source,
+      LibraryRemovedOps.restoreEntries.name: paths,
+    },
+  );
+}
+
+String _renderRemovedRestored(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final int count = (data['restored'] as List?)?.length ?? 0;
+  return count == 0
+      ? '没有可恢复的（路径不在已移除列表里）'
+      : '已恢复 $count 个文件；运行 library scan --source ${data['source']} 加回库里';
 }
 
 // ── source-add / source-rename / source-rm ─────────────────────────────

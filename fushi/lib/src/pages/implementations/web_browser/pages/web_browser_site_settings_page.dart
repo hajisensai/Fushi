@@ -106,6 +106,7 @@ class _WebBrowserSiteSettingsPageState
       icon: FushiIcons.deleteSweep,
       confirmLabel: t.reset,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok) return;
     await widget.settings.clearAll();

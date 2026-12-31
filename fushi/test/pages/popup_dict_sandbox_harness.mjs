@@ -55,17 +55,10 @@ const realHits = () => hits.filter((u) => u !== '/favicon.ico');
 
 async function evalOnServedPage(html, expr) {
   servedPage = html;
-  await driver.evalOnPage('<p>reset</p>', '1');
-  await driver.evalHere(`(location.href = ${JSON.stringify(PAGE_URL)}, 1)`);
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 20));
-    try {
-      if (await driver.evalHere(
-        "location.href.endsWith('/page') && document.readyState === 'complete' && " +
-        "typeof createGlossarySection === 'function'")) break;
-    } catch (_) { /* 导航中，上下文还没换好 */ }
-  }
+  // 每个场景都在同一个地址提供新文档。等本次导航的 load 事件，不能在旧文档里执行断言。
+  await driver.navigate(PAGE_URL);
+  assert.equal(await driver.evalHere('location.href'), PAGE_URL);
+  assert.equal(await driver.evalHere('typeof createGlossarySection'), 'function');
   hits.length = 0;
   return driver.evalHere(expr);
 }

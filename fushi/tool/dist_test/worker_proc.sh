@@ -835,7 +835,7 @@ wp_claim() {
 # Every DIST_ALIVE_EVERY seconds (30), while this script lives, the heartbeat
 # touches the checkout lock and writes one WP_ALIVE line to stderr (the
 # coordinator drops those lines); a write that fails means the ssh session is
-# gone, and this script gets SIGHUP, whose trap ends the work.
+# gone, and this script gets SIGTERM, whose trap ends the work.
 # fd 2 of the loop stays the session on purpose; the loop ends with this
 # script, so it cannot keep the channel open on its own. Its `sleep` must
 # not have the session at all: wp_work_end ends the loop, not the sleep it is
@@ -861,7 +861,10 @@ wp_work_begin() {
       touch -c "$state/lock" 2>/dev/null
       wp_mem_renew
       if ! echo "$WP_ALIVE" >&2 2> /dev/null; then
-        kill -HUP "$main" 2>/dev/null
+        # TERM, not HUP: under a parent that ignores HUP (nohup, a cloud
+        # machine's own runner) the shell cannot trap it, and the work would
+        # go on with nobody waiting for it.
+        kill -TERM "$main" 2>/dev/null
         exit 0
       fi
     done
@@ -889,7 +892,7 @@ wp_stop() {
 }
 
 # Writes the report line $1 to stderr for the coordinator. The session may
-# be gone (the trap of a HUP ends the work through wp_work_end): the write
+# be gone (the trap of the heartbeat's TERM ends the work through wp_work_end): the write
 # then fails quietly instead of SIGPIPE ending the script before its own
 # exit -- every work now reports a line as it ends (a peak or
 # WP_PEAK_NONE), so that would turn every such end into a 141.

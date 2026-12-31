@@ -322,16 +322,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
   }) {
     final SrsVisualCompileContext? ctx = _visualCtx;
     if (ctx == null) return;
-    final String compiled = srsCompileVisualSide(blocks, ctx);
-    // 重编正面保住模板级原生渲染标记（[srsWithTemplateNative]）。
-    if (back) {
-      _back.text = compiled;
-    } else {
-      _front.text = srsWithTemplateNative(
-        compiled,
-        srsTemplateIsNative(_front.text),
-      );
-    }
+    final TextEditingController side = back ? _back : _front;
+    side.text = srsReplaceVisualSide(side.text, blocks, ctx, back: back);
   }
 
   /// 模板级「原生渲染」开关：标记写进正面源码草稿（保存时随模板落库）。
@@ -372,7 +364,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     // 没有可用提供商就一个请求都不发（BUG-2694）。
     if (provider == null) return t.ai_assist_no_provider;
-    final AiChatClient client = AiChatClient();
+    final AiChatClient client = AiChatClient(feature: AiFeature.srsTemplate);
     try {
       final AiSrsTemplateSuggestion s = await requestAiSrsTemplate(
         client: client,
@@ -387,14 +379,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
       if (s.isEmpty) return t.ai_assist_empty;
       // 要替换的一面是代码写的（Anki 导入 / 手写）或在代码页手改过：与「按字段生成」一样
       // 先确认，免得顺手保存就把原模板丢了。
-      bool replacesCode(TextEditingController c) {
-        if (c.text.trim().isEmpty) return false;
-        final SrsVisualSideState state = srsReadVisualSide(c.text, ctx);
-        return !state.isVisual || state.edited;
-      }
-
-      if ((s.front != null && replacesCode(_front)) ||
-          (s.back != null && replacesCode(_back))) {
+      if ((s.front != null && srsSideHoldsCode(_front.text, ctx)) ||
+          (s.back != null && srsSideHoldsCode(_back.text, ctx))) {
         final bool ok = await showFushiConfirmDialog(
           context: context,
           title: t.srs_visual_generate_confirm_title,

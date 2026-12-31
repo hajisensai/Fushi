@@ -1,4 +1,5 @@
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_handlebar_picker.dart';
 import 'package:fushi/src/anki/mining_media_quality_labels.dart'
     show
         miningAudioFormatLabel,
@@ -31,6 +32,10 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart'
         kUntimedSentenceAudioWindowStepMs;
 import 'package:fushi/src/mining/video_online_mining_mode.dart'
     show VideoOnlineMiningMode;
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryRepositoryProvider;
+import 'package:fushi/src/models/dictionary_repository.dart'
+    show DictionaryRepository;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/sync/mine_to_server_gate.dart';
@@ -38,6 +43,7 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiRepository;
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show
         MiningAnimatedFormat,
@@ -445,6 +451,28 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
             c.refresh();
           },
           defaultValue: true,
+        ),
+        // 常驻按钮多到词头行放不下时的去处。
+        SettingsSegmentedItem<bool>(
+          id: 'card_creation.popup_buttons.overflow',
+          title: t.popup_header_overflow,
+          icon: FushiIcons.ankiCard,
+          options: <SettingsSegmentOption<bool>>[
+            SettingsSegmentOption<bool>(
+              value: false,
+              label: t.popup_header_overflow_more,
+            ),
+            SettingsSegmentOption<bool>(
+              value: true,
+              label: t.popup_header_overflow_wrap,
+            ),
+          ],
+          selected: (SettingsContext c) => c.prefs.popupHeaderOverflowWrap,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.prefs.setPopupHeaderOverflowWrap(value);
+            c.refresh();
+          },
+          defaultValue: false,
         ),
         SettingsCustomItem(
           id: 'card_creation.popup_buttons.list',
@@ -927,14 +955,28 @@ Future<PopupMiningSchemeTarget?> _loadPopupMiningSchemeTarget(
   WidgetRef ref,
 ) async {
   if (!await ensureSrsMiningTargetReadable(ref)) return null;
+  final DictionaryRepository dictionaries = ref.read(
+    dictionaryRepositoryProvider,
+  );
+  final AnkiHandlebarSource handlebars = AnkiHandlebarSource(
+    dictionaryNames: <String>[
+      for (final Dictionary d in dictionaries.termDictionaries) d.name,
+    ],
+    frequencyDictionaryNames: <String>[
+      for (final Dictionary d in dictionaries.freqDictionaries) d.name,
+    ],
+  );
   if (ref.read(miningDestinationProvider).landsInLocalReview) {
     final SrsMiningChoices? choices = await ref.read(
       srsMiningChoicesProvider.future,
     );
-    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
+    if (choices != null) {
+      return PopupMiningSchemeTarget.fromSrs(choices, handlebars: handlebars);
+    }
   }
   return PopupMiningSchemeTarget.fromAnki(
     ref.read(ankiViewModelProvider).settings,
+    handlebars: handlebars,
   );
 }
 
@@ -1586,7 +1628,16 @@ final SettingsCliList popupHeaderButtonsCliList = SettingsCliList(
       help: 'true = 点按先打开高级制卡，确认后才制卡',
       required: false,
     ),
-    SettingsCliParam('hidden', help: 'true = 在词条头上隐藏', required: false),
+    SettingsCliParam(
+      'tier',
+      help: 'pinned = 常驻词头行 / more = 收进「⋯」/ hidden = 隐藏',
+      required: false,
+    ),
+    SettingsCliParam(
+      'hidden',
+      help: 'true = 隐藏（等于 tier=hidden），false = 放回「⋯」',
+      required: false,
+    ),
     SettingsCliParam(
       'position',
       help: '移到第几位（0 = 最前，只用于 set）',

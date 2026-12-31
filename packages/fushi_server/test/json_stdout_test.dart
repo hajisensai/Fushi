@@ -11,7 +11,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
-import 'package:fushi_cli/cli_output.dart' show commandChainWantsJson;
+import 'package:fushi_cli/cli_output.dart'
+    show commandChainWantsJson, kExitNoInput;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -57,4 +58,34 @@ void main() {
     expect(r.stderr as String, contains('noise from background isolate'));
     expect(r.stderr as String, contains('noise from root isolate print'));
   }, skip: _posix ? false : 'fd 级隔离只在 POSIX 上做');
+
+  // BUG-6969：fd 1 是全进程的。`dart test` 的全部套件与 reporter 同一个进程，进程内跑
+  // `--json` 命令时改道 fd 1，reporter 的事件就进了 stderr。
+  group('同进程里别处写的 stdout', () {
+    final CompiledDartScript embedded = compiledDartScript(
+      p.join('test', 'support', 'embedded_json_cli.dart'),
+    );
+
+    test('嵌入调用不碰：命令进行中写的一行仍在 stdout', () async {
+      final ProcessResult r = await embedded.run(const <String>[]);
+      expect(r.exitCode, kExitNoInput, reason: '${r.stderr}');
+      expect(
+        const LineSplitter().convert(r.stdout as String).first,
+        'reporter event',
+        reason: 'stderr=${r.stderr}',
+      );
+      expect(r.stderr as String, isNot(contains('reporter event')));
+    });
+
+    test('进程入口独占：那一行改道 stderr，stdout 只剩 JSON', () async {
+      final ProcessResult r = await embedded.run(const <String>['owns']);
+      expect(r.exitCode, kExitNoInput, reason: '${r.stderr}');
+      expect(
+        _decodeWholeStdout(r),
+        containsPair('ok', false),
+        reason: 'stdout=${r.stdout}',
+      );
+      expect(r.stderr as String, contains('reporter event'));
+    }, skip: _posix ? false : 'fd 级隔离只在 POSIX 上做');
+  });
 }

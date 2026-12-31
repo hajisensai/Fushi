@@ -989,11 +989,24 @@ final class FlTextSelection {
     this.backward,
     this.ranges,
     this.rects,
+    this._path,
   );
   final String text;
   final bool ruby, backward;
   final List<({int start, int end})> ranges;
   final List<ui.Rect> rects;
+  final ui.Path? _path;
+
+  /// rects 只适合定位，实际着色需要使用经过变换和祖先裁剪的路径。
+  ui.Path get path {
+    if (_path != null) return ui.Path.from(_path);
+    final p = ui.Path();
+    for (final rect in rects) {
+      p.addRect(rect);
+    }
+    return p;
+  }
+
   static FlTextSelection _read(Object? value, ui.Size size) {
     const error = FormatException('选区回复无效');
     if (value case {
@@ -1043,12 +1056,23 @@ final class FlTextSelection {
           throw error;
         }
       }
+      ui.Path? path;
+      if (value.containsKey('overlay')) {
+        final overlay = value['overlay'];
+        if (overlay is! List) throw error;
+        path = ui.Path.combine(
+          ui.PathOperation.intersect,
+          FlOverlay.selectionPath(overlay),
+          ui.Path()..addRect(ui.Offset.zero & size),
+        );
+      }
       return FlTextSelection._(
         text,
         ruby,
         backward,
         List.unmodifiable(ranges),
         List.unmodifiable(rects),
+        path,
       );
     }
     throw error;

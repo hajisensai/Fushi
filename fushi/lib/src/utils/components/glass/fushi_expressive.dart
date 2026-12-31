@@ -117,9 +117,9 @@ ButtonStyle fushiSelectedTonalIconButtonStyle(
     overlayColor: WidgetStateProperty.resolveWith<Color?>((
       Set<WidgetState> states,
     ) {
-      if (!on(states)) return null;
-      if (states.contains(WidgetState.pressed) ||
-          states.contains(WidgetState.focused)) {
+      // 按下交回主题：Fushi 的按下反馈是 [FushiElasticPress] 的光。
+      if (!on(states) || states.contains(WidgetState.pressed)) return null;
+      if (states.contains(WidgetState.focused)) {
         return cs.onSecondaryContainer.withValues(alpha: 0.10);
       }
       if (states.contains(WidgetState.hovered)) {

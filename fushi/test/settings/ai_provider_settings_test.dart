@@ -41,6 +41,8 @@ import 'package:fushi/src/sync/video_remote_targets.dart'
 import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/ai_agent_route_section.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial, FushiGlassTheme;
@@ -592,6 +594,46 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('选「自定义」才出现强度滑条，选回「默认」收起', (WidgetTester tester) async {
+      await pumpSection(tester);
+      await tapKey(tester, 'ai-provider-add');
+      await tapKey(tester, 'ai-provider-preset-openai');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      await enter(tester, 'ai-provider-0-model', 'gpt-5-mini');
+      final Finder row = find.byKey(
+        const ValueKey<String>('ai-provider-0-reasoning'),
+      );
+      final Finder level = find.byKey(
+        const ValueKey<String>('ai-provider-0-reasoning-level'),
+      );
+      expect(level, findsNothing);
+
+      Future<void> choose(String label) async {
+        final Finder option = find.descendant(
+          of: row,
+          matching: find.text(label),
+        );
+        await tester.ensureVisible(option.first);
+        await tester.tap(option.first);
+        // 设置是攒一会儿再落盘的。
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+
+      await choose(t.ai_provider_reasoning_custom);
+      expect(level, findsOneWidget);
+      expect(
+        prefs.aiProviders.single.reasoningEffort,
+        AiReasoningEffort.medium,
+      );
+      await choose(t.ai_provider_reasoning_default);
+      expect(level, findsNothing);
+      expect(prefs.aiProviders.single.reasoningEffort, AiReasoningEffort.none);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+    });
+
     const InterconnectHostTarget desk = InterconnectHostTarget(
       hostId: 'host-1',
       displayName: 'Desk',
@@ -812,6 +854,7 @@ void main() {
       await pumpSection(
         tester,
         clientFactory: () => AiChatClient(
+          feature: AiFeature.agent,
           client: MockClient((http.Request request) async {
             sent.add(
               (request.headers['authorization'] ?? '').replaceFirst(
@@ -1419,8 +1462,10 @@ void main() {
                 width: 640,
                 child: SingleChildScrollView(
                   child: AiProviderSettingsSection(
-                    clientFactory: () =>
-                        AiChatClient(client: MockClient(handler)),
+                    clientFactory: () => AiChatClient(
+                      feature: AiFeature.agent,
+                      client: MockClient(handler),
+                    ),
                   ),
                 ),
               ),
@@ -1516,6 +1561,20 @@ void main() {
       expect(find.text(t.ai_provider_test_ok), findsOneWidget);
     });
 
+    for (final HostPlatform platform in HostPlatform.values) {
+      testWidgets('「外部 AI 操作时」只在有本机控制通道的桌面出现：${platform.wireName}', (
+        WidgetTester tester,
+      ) async {
+        debugHostPlatformOverride = platform;
+        addTearDown(() => debugHostPlatformOverride = null);
+        await pumpSection(tester);
+        expect(
+          find.byType(AiAgentRouteSection),
+          platform.isDesktop ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
     testWidgets('候选选择器：没拉过先拉，选中即同时改字段显示与落盘', (WidgetTester tester) async {
       await prefs.setAiProviders(<AiProviderConfig>[
         _config(id: 'p1', model: 'gpt-4o-mini'),
@@ -1536,6 +1595,7 @@ void main() {
                 child: SingleChildScrollView(
                   child: AiProviderSettingsSection(
                     clientFactory: () => AiChatClient(
+                      feature: AiFeature.agent,
                       client: MockClient((http.Request request) async {
                         return http.Response(
                           jsonEncode(<String, Object?>{
@@ -1644,6 +1704,7 @@ void main() {
                 child: SingleChildScrollView(
                   child: AiProviderSettingsSection(
                     clientFactory: () => AiChatClient(
+                      feature: AiFeature.agent,
                       client: MockClient((http.Request request) async {
                         return http.Response(
                           jsonEncode(<String, Object?>{
@@ -1736,6 +1797,7 @@ void main() {
 
     AiChatClient clientReturning(Object? body, {int status = 200}) =>
         AiChatClient(
+          feature: AiFeature.agent,
           client: MockClient((http.Request request) async {
             captured = request;
             capturedBody = request.body;
@@ -2114,14 +2176,7 @@ void main() {
 
     test('短码→界面文案的映射不漏项', () {
       for (final String code in <String>[
-        'unauthorized',
-        'rate_limited',
-        'network_error',
-        'bad_response',
-        'empty_response',
-        'output_limit',
-        'provider_not_configured',
-        'reasoning_unsupported',
+        for (final AiFailureCode value in AiFailureCode.values) value.code,
         'http_503',
       ]) {
         final String text = aiFailureText(code);
@@ -2129,6 +2184,11 @@ void main() {
         expect(text, isNot(code), reason: '$code 必须映射到真实文案而不是原样透出');
       }
       expect(aiFailureText('http_503'), contains('503'));
+      expect(
+        aiFailureText(kAiReasoningConflictCode),
+        t.ai_error_reasoning_conflict,
+      );
+      expect(aiFailureText('SomeFutureCode'), 'SomeFutureCode');
     });
   });
 
@@ -2164,23 +2224,6 @@ void main() {
         ).message,
         'http_503',
       );
-    });
-
-    test('每个 relay 短码都有自己的界面文案（不原样把码给用户看）', () {
-      for (final String code in <String>[
-        kAiRelayUnavailable,
-        kAiRelayHostNotPaired,
-        kAiRelayHostUnreachable,
-        kAiRelayCertificateMismatch,
-        kAiRelayAuthRejected,
-        kAiRelayHostUnsupported,
-        kAiRelayDisabled,
-        kAiRelayNoProvider,
-        kAiRelayBadRequest,
-        kAiRelayOperationUnsupported,
-      ]) {
-        expect(aiFailureText(code), isNot(code), reason: code);
-      }
     });
   });
 }

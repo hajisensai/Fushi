@@ -14,6 +14,8 @@ import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/ops/settings_flow_ops.dart';
 import 'package:fushi/src/settings/settings_actions.dart'
     show notifyReaderSettingsChanged;
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show tryParseSettingsCliBool;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -434,7 +436,12 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
     required int depth,
   }) {
     final bool pageVisible =
-        parentVisible && safeVisible(() => page.isVisible(context));
+        parentVisible &&
+        safeVisible(
+          () => depth == 0
+              ? page.isVisible(context)
+              : page.isSubPageVisible(context),
+        );
     // 正文是数据视图的顶层分类：它的流程入口挂在分类之下（子页共用父分类 id，
     // 只认顶层）。
     for (final SettingsItem op
@@ -823,8 +830,11 @@ Future<void> applySettingsIndexValue(
       final List<SettingsSegmentOption<Object>> choices = item.optionsFor(
         context,
       );
+      final bool? legacy = item.fromSwitch == null
+          ? null
+          : tryParseSettingsCliBool(raw);
       final int index = indexOfCtlSettingOption(
-        raw,
+        legacy == null ? raw : ctlSettingOptionToken(item.fromSwitch!(legacy)),
         tokens: <String>[
           for (final SettingsSegmentOption<Object> option in choices)
             ctlSettingOptionToken(option.value),

@@ -7,7 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
@@ -231,8 +231,8 @@ Future<void> _settle(WidgetTester tester, bool Function() until) async {
 bool _present(String key) =>
     find.byKey(ValueKey<String>(key)).evaluate().isNotEmpty;
 
-MediaPosterDetailHero _hero(WidgetTester tester) =>
-    tester.widget<MediaPosterDetailHero>(find.byType(MediaPosterDetailHero));
+BookDetailLayout _hero(WidgetTester tester) =>
+    tester.widget<BookDetailLayout>(find.byType(BookDetailLayout));
 
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
@@ -248,31 +248,35 @@ void main() {
     await tester.pumpWidget(_harness(f, opened: opened));
     await _settle(tester, () => _present('manga-series-rating'));
 
-    final MediaPosterDetailHero hero = _hero(tester);
+    final BookDetailLayout hero = _hero(tester);
     final ImageProvider? backdrop = hero.backdrop;
     expect(backdrop, isA<ResizeImage>());
     final ImageProvider inner = (backdrop! as ResizeImage).imageProvider;
     expect(inner, isA<FileImage>());
     expect((inner as FileImage).file.path, f.backdropPath);
     expect(hero.originalTitle, 'Demon Slayer');
-    expect(hero.summary, '炭治郎为让妹妹变回人类而踏上旅途。');
+    expect(hero.synopsis, '炭治郎为让妹妹变回人类而踏上旅途。');
     expect(find.byKey(const ValueKey<String>('manga-series-rating')), findsOne);
     expect(find.text('2016'), findsOne);
     expect(find.text('Action'), findsOne);
     expect(find.text('Supernatural'), findsOne);
 
-    // 资料区块：作者 / 发行日期 / 评分(人数) / 来源。
+    // 作者与评分写在书名下，资料区块不再重复。
+    expect(find.text('第 1 卷 · 吾峠呼世晴'), findsOne);
     final Finder facts = find.byKey(
       const ValueKey<String>('manga-series-facts'),
     );
-    expect(find.descendant(of: facts, matching: find.text('吾峠呼世晴')), findsOne);
+    expect(
+      find.descendant(of: facts, matching: find.text('吾峠呼世晴')),
+      findsNothing,
+    );
     expect(
       find.descendant(of: facts, matching: find.text('2016-02-15')),
       findsOne,
     );
     expect(
       find.descendant(of: facts, matching: find.textContaining('8.4')),
-      findsOne,
+      findsNothing,
     );
 
     // 来源写显示名（AniList），不是原始 key。
@@ -280,20 +284,16 @@ void main() {
       find.descendant(of: facts, matching: find.text('AniList')),
       findsOne,
     );
-    // 页数并进资料区块；没打开过时不再有只装页数的「卷信息」卡。
+    // 页数在资料区块里。
     expect(
-      find.descendant(
-        of: facts,
-        matching: find.text(t.manga_series_page_count),
-      ),
+      find.descendant(of: facts, matching: find.text(t.book_detail_length)),
       findsOne,
     );
-    expect(find.text(t.manga_series_volume_info), findsNothing);
 
-    // 原有本地卷功能都在：识别本卷 / OCR 设置，与刮削 / 查看条目同一排图标钮。
+    // 原有本地卷功能都在：识别本卷 / OCR 设置，与刮削 / 查看条目同一张动作表。
     expect(_present('manga_series_ocr_volume'), isTrue);
     expect(_present('manga_series_ocr_settings'), isTrue);
-    expect(find.byTooltip('${t.book_detail_source_open} · AniList'), findsOne);
+    expect(find.text('${t.book_detail_source_open} · AniList'), findsOne);
 
     final Finder link = find.byKey(
       const ValueKey<String>('manga-series-source-link'),
@@ -325,7 +325,7 @@ void main() {
     await tester.pumpWidget(_harness(f));
     await _settle(tester, () => _present('manga-series-rating'));
 
-    expect(_hero(tester).summary, '作品简介');
+    expect(_hero(tester).synopsis, '作品简介');
     expect(find.byKey(const ValueKey<String>('manga-series-rating')), findsOne);
     expect(find.text('热血'), findsOne);
   });
@@ -361,40 +361,34 @@ void main() {
     await _settle(
       tester,
       () =>
-          find.byType(MediaPosterDetailHero).evaluate().isNotEmpty &&
-          _hero(tester).summary != null,
+          find.byType(BookDetailLayout).evaluate().isNotEmpty &&
+          _hero(tester).synopsis != null,
     );
 
-    final MediaPosterDetailHero hero = _hero(tester);
-    expect(hero.summary, '作品简介', reason: '选了横幅不该把合集的作品资料挤掉');
+    final BookDetailLayout hero = _hero(tester);
+    expect(hero.synopsis, '作品简介', reason: '选了横幅不该把合集的作品资料挤掉');
     final ImageProvider inner = (hero.backdrop! as ResizeImage).imageProvider;
     expect((inner as FileImage).file.path, f.backdropPath);
   });
 
-  testWidgets('没有刮削资料：作品页不变（封面垫底、无资料区块 / 评分 / 外链）', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('没有刮削资料：不出横幅、资料只剩页数、无评分 / 外链', (WidgetTester tester) async {
     final _Fixture f = await _setUp(tester);
     await tester.pumpWidget(_harness(f));
     await _settle(tester, () => _present('manga_series_open_local'));
     // 让刮削资料的异步读也走完（读空）：等它的收尾那一步答完。
     await _settle(tester, () => f.reads.collectionLookups >= 1);
 
-    final MediaPosterDetailHero hero = _hero(tester);
+    final BookDetailLayout hero = _hero(tester);
     expect(hero.backdrop, isNull);
-    expect(hero.logo, isNull);
     expect(hero.originalTitle, isNull);
-    expect(hero.summary, isNull);
+    expect(hero.synopsis, isNull);
     // 资料区块只剩页数一行（书架侧事实），没有刮削来的发行日期 / 评分 / 来源。
     final Finder facts = find.byKey(
       const ValueKey<String>('manga-series-facts'),
     );
     expect(facts, findsOne);
     expect(
-      find.descendant(
-        of: facts,
-        matching: find.text(t.manga_series_page_count),
-      ),
+      find.descendant(of: facts, matching: find.text(t.book_detail_length)),
       findsOne,
     );
     expect(
@@ -409,6 +403,5 @@ void main() {
     // 书架以外的入口没给刮削回调：不出刮削按钮。
     expect(_present('manga-series-scrape'), isFalse);
     expect(_present('manga_series_ocr_volume'), isTrue);
-    expect(find.text(t.manga_series_volume_info), findsNothing);
   });
 }

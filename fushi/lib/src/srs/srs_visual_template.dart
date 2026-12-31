@@ -640,6 +640,28 @@ SrsVisualSideState srsReadVisualSide(
   );
 }
 
+/// [template] 这一面是不是装着手写的代码（不是可视化做的，或在代码页手改过）：换成新的可视化
+/// 布局会丢掉它，要先问过用户。空白的一面不算。
+bool srsSideHoldsCode(String template, SrsVisualCompileContext ctx) {
+  if (srsStripTemplateNative(template).trim().isEmpty) return false;
+  final SrsVisualSideState state = srsReadVisualSide(template, ctx);
+  return !state.isVisual || state.edited;
+}
+
+/// 把 [template] 这一面换成 [blocks] 编译出来的正文（名字形式）；正面保住模板级原生渲染标记
+/// （[srsWithTemplateNative]，只写在正面）。
+String srsReplaceVisualSide(
+  String template,
+  List<SrsVisualBlock> blocks,
+  SrsVisualCompileContext ctx, {
+  required bool back,
+}) {
+  final String compiled = srsCompileVisualSide(blocks, ctx);
+  return back
+      ? compiled
+      : srsWithTemplateNative(compiled, srsTemplateIsNative(template));
+}
+
 /// 删字段时把可视化的一面里引用它的块去掉并整面重编；这一面不是可视化做的、在代码页手改过
 /// （[SrsVisualSideState.edited]）、或根本没引用它时返回 null（不用改）。[template] 是名字形式
 /// 的正文，[ctx] 仍含要删的字段。

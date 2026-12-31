@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -117,7 +118,7 @@ class _ScrapeFailureViewState extends State<ScrapeFailureView> {
             ),
           ],
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,

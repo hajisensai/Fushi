@@ -43,6 +43,7 @@ const Set<String> _rawWidgetNames = <String>{
 
 /// 共享输入 / 搜索组件的实现文件：在这里包装原始控件是它们的职责。
 const Set<String> _componentFiles = <String>{
+  'lib/src/utils/components/fushi_log_and_editor_panels.dart',
   'lib/src/utils/components/fushi_material_components.dart',
   'lib/src/utils/components/glass/fushi_glass_inputs.dart',
   'lib/src/utils/components/fushi_search.dart',

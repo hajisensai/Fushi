@@ -41,16 +41,18 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SingleChildScrollView(
-            child: MangaChapterList(
-              entry: empty,
-              states: const <String, MangaChapterStateRow>{},
-              newestFirst: true,
-              unreadOnly: false,
-              onChapterTap: (OnlineMangaChapter _) {},
-              languageScope: scope,
-              onSiblingSourceTap: onSiblingSourceTap,
-            ),
+          body: CustomScrollView(
+            slivers: <Widget>[
+              MangaChapterList(
+                entry: empty,
+                states: const <String, MangaChapterStateRow>{},
+                newestFirst: true,
+                unreadOnly: false,
+                onChapterTap: (OnlineMangaChapter _) {},
+                languageScope: scope,
+                onSiblingSourceTap: onSiblingSourceTap,
+              ),
+            ],
           ),
         ),
       ),

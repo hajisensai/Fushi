@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
@@ -38,7 +39,6 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -296,7 +296,8 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.galgameTextProcess);
     try {
       final GalTextProcessPipeline draft = _draftPipeline;
       final AiTextProcessSuggestion suggestion =
@@ -984,13 +985,8 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
               FushiFilledButton.icon(
                 key: const ValueKey<String>('gtp-ai-generate'),
                 onPressed: _aiBusy ? null : () => unawaited(_runAi()),
-                icon: _aiBusy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(Icons.auto_awesome_outlined),
+                busy: _aiBusy,
+                icon: const FushiIcon(Icons.auto_awesome_outlined),
                 label: Text(t.game_text_process_ai_generate),
               ),
               if (widget.savedPromptStoreOf

@@ -91,6 +91,7 @@
   "sync_error": "Kesalahan sinkronisasi: $message",
   "sync_exit_warning": "Sinkronisasi masih berlangsung. Keluar sekarang dapat menyebabkan kehilangan data.",
   "sync_exit_warning_title": "Sinkronisasi Berlangsung",
+  "sync_favorites": "Sinkronkan favorit",
   "sync_host": "Host",
   "sync_host_key_changed_body": "$server now presents a different SSH host key. Trust it only if you replaced or reinstalled the server; otherwise someone may be impersonating it to get your password.\n\nTrusted: $trusted\nNew: $offered",
   "sync_host_key_changed_title": "Trust the new host key?",

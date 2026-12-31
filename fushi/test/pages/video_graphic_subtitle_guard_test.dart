@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -53,10 +54,12 @@ void main() {
   test('控制器有图形轨画面渲染入口 + load 恢复参数', () {
     final String src = read('lib/src/media/video/video_player_controller.dart');
     // 首个位置参数仍是轨序号；可选的 `timingInput` 指定逐句时间表的整轨来源（互联
-    // host 回传的整轨等，缺省按播放源推导）——不许变成必填、也不许丢掉轨序号。
+    // host 回传的整轨等，缺省按播放源推导），不许变成必填、也不许丢掉轨序号。`pick`（谁在
+    // 选、何时让位）必填：漏给就会盖掉用户的选择（BUG-6968）。
     expect(
       RegExp(
         r'Future<bool> selectEmbeddedGraphicTrack\(\s*int streamIndex,\s*\{\s*'
+        r'required SubtitleTrackPick pick,\s*'
         r'GraphicSubtitleTimingInput\? timingInput,\s*\}\)',
       ).hasMatch(src),
       isTrue,
@@ -141,7 +144,9 @@ void main() {
       // 边抽边识别：识别出的字实时补进可点字幕。
       'recognizeGraphicSubtitleCuesLive(',
       'controller.setCues(live)',
-      'buildGraphicSubtitleSrt(',
+      'graphicSubtitleSrtBlocks(texts)',
+      // 落盘连同识别记录：外部 AI 按它逐条读写。
+      'ImageSubtitleTranscript.create(',
       // 产物与 ASR 同口径：当外挂文字字幕加载，播放中即可点字查词（本地入口传
       // `_importExternalSubtitle`，远端入口传 `_applyRemoteSubtitle`）。
       'await applyResult(target);',
@@ -202,6 +207,44 @@ void main() {
       runBody.contains('_applyRemoteSubtitle(controller, target)'),
       isTrue,
     );
+  });
+
+  group('整轨转文字让位给用户', () {
+    final FunctionBody run = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).body('_runGraphicTrackOcr', owner: '_VideoSubtitle');
+
+    test('边识别边补：首次发布的每次等待之后都再问一次用户有没有改选', () {
+      final List<Statement> first = nodesOf<IfStatement>(run)
+          .where((IfStatement s) => s.expression.toSource() == '!livePublished')
+          .map((IfStatement s) => (s.thenStatement as Block).statements)
+          .single;
+      final int publish = first.indexWhere(
+        (Statement s) => s.toSource() == 'controller.setCues(live);',
+      );
+      expect(publish, isNonNegative);
+      final List<int> waits = <int>[
+        for (int i = 0; i < publish; i++)
+          if (nodesOf<AwaitExpression>(first[i]).isNotEmpty) i,
+      ];
+      expect(waits, hasLength(2));
+      for (final int wait in waits) {
+        expect(
+          first[wait + 1].toSource(),
+          'if (!isCurrent() || !userKeepsSource()) return;',
+        );
+      }
+    });
+
+    test('识别完让给了用户：不算落成产物，半截文字由收尾接回图形字幕', () {
+      final IfStatement yielded = nodesOf<IfStatement>(run).singleWhere(
+        (IfStatement s) => s.expression.toSource() == '!userKeepsSource()',
+      );
+      const String done = 'succeeded = true;';
+      expect(yielded.thenStatement.toSource(), isNot(contains(done)));
+      expect(yielded.elseStatement!.toSource(), contains(done));
+      expect(done.allMatches(run.toSource()), hasLength(1));
+    });
   });
 
   test('图形分支在加载遮罩之前 return，不弹遮罩（瞬时切轨）', () {

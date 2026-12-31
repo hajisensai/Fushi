@@ -126,6 +126,34 @@ function fushiDictStorageInExtension(request) {
   return run;
 }
 
+// 弹窗里的「弹窗设置」面板（vendor/popup.js 87-settings-panel）：读写 app 的同一份设置。写入后回包带
+// 新的 theme，content.js 把打开着的弹窗换成新样子。浏览器单独设过字号时，字号这一行读写的是扩展自己
+// 那份（popup-size.js），与 A− / A+、扩展设置页同一处。
+var FUSHI_FONT_SIZE_SETTING = 'lookup.dictionary_font_size';
+async function fushiPopupSettings(request) {
+  var own = typeof fushiPopupFontSizePx === 'number' ? fushiPopupFontSizePx : null;
+  var ask = request;
+  if (own !== null && request && request.op === 'write' && request.id === FUSHI_FONT_SIZE_SETTING) {
+    own = fushiNormalizePopupFontSize(request.value) || own;
+    fushiSetPopupFontSize(own);
+    var stored = {};
+    stored[FUSHI_POPUP_FONT_SIZE_KEY] = own;
+    await chrome.storage.local.set(stored);
+    ask = Object.assign({}, request, { op: 'read' });
+  }
+  var resp = await chrome.runtime.sendMessage({ type: 'popupSettings', request: ask });
+  if (!resp || !resp.ok || !resp.data) return null;
+  if (own !== null && Array.isArray(resp.data.pages)) {
+    resp.data.pages.forEach(function (page) {
+      page.items.forEach(function (item) { if (item.id === FUSHI_FONT_SIZE_SETTING) item.value = own; });
+    });
+  }
+  if (request.op === 'write' && resp.data.theme && typeof window.__fushiOnPopupSettings === 'function') {
+    window.__fushiOnPopupSettings(resp.data);
+  }
+  return resp.data;
+}
+
 async function fushiPlayWordAudioInExtension(url) {
   try {
     var v = window.lookupAudioVolume;
@@ -194,7 +222,10 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
   if (frame && frame.base64) body.screenshotBase64 = frame.base64;
   if (pageOrigin && typeof window.fushiConfirmedRegion === 'function') {
     var region = window.fushiConfirmedRegion();
-    if (region) body.screenshotBase64 = region;
+    if (region) {
+      body.screenshotBase64 = region;
+      body.pageOrigin = true;
+    }
   }
   // 有当前字幕行 → 把时间窗一并带上：服务端据此从原始流裁句子音频/动图
   // （`immediate` 档的站点），没有流解析器时这些字段被忽略，不影响出卡。
@@ -256,7 +287,13 @@ window.flutter_inappwebview = {
                 var ok = !!(resp && resp.ok && resp.data && resp.data.result === 'success');
                 if (resp && resp.status === 409) toast(fushiShimT('mine_button_changed'));
                 else if (dup) toast('✓ ' + fushiShimT('mine_duplicate_exists'));
-                else if (ok) toast('✓ ' + fushiShimT('mine_done'));
+                else if (ok) {
+                  var warn = resp.data && typeof resp.data.message === 'string'
+                    ? resp.data.message.trim() : '';
+                  toast(warn
+                    ? ('✓ ' + fushiShimT('mine_done') + '\n⚠ ' + warn)
+                    : ('✓ ' + fushiShimT('mine_done')));
+                }
                 else toast('✗ ' + fushiShimT('mine_failed'));
                 // 一次性草稿：出卡即清（与入队路 / app 内同事件）。
                 if ((ok || dup) && typeof window.fushiClearSentenceDraft === 'function') {
@@ -509,6 +546,8 @@ window.flutter_inappwebview = {
             return null;
           }
         })();
+      case 'popupSettings':
+        return fushiPopupSettings(args[0]);
       case 'dictStorage':
         return fushiDictStorageInExtension(args[0]);
       // resolveWordAudio 返回可直接播放的 URL（扩展侧是 sync server 的

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
-import 'package:fushi_engine/storage/long_path_tree.dart';
+import 'package:fushi_core/storage/directory_move.dart' show copyTreeToDiskSync;
 import 'package:fushi_engine/utils/process/system_command.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -232,7 +232,8 @@ LegacySupportMigrationOutcome migrateSupportDirTree({
     }
   }
   try {
-    _copyTreeSync(legacy, staging);
+    // 改名就位之后新根就是权威数据：残缺的内容不能带进去。
+    copyTreeToDiskSync(legacy, staging);
     // 观察点：此刻数据全量落在暂存目录，新根**还不存在**。断电停在这里，下次
     // 启动看到的是「新根不存在」→ 重来一遍；若直接往新根增量复制，同一时刻新根
     // 已经非空但残缺，下次启动会被判成「已经搬过」并把残缺永久固化。
@@ -251,20 +252,6 @@ void _deleteQuietly(Directory dir) {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   } catch (_) {
     // 暂存目录清不掉不致命：下一轮再试，真数据不在里面。
-  }
-}
-
-void _copyTreeSync(Directory from, Directory to) {
-  to.createSync(recursive: true);
-  for (final FileSystemEntity entity in listTreeSync(from.path)) {
-    final String rel = p.relative(entity.path, from: from.path);
-    final String dest = p.join(to.path, rel);
-    if (entity is Directory) {
-      Directory(dest).createSync(recursive: true);
-    } else if (entity is File) {
-      Directory(p.dirname(dest)).createSync(recursive: true);
-      entity.copySync(dest);
-    }
   }
 }
 

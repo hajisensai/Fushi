@@ -11,7 +11,9 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/download_task_browser_actions.dart';
 import '../helpers/fake_task_snapshot_source.dart';
+import '../helpers/shortcut_scope.dart';
 
 final class _JobsStore implements VideoDownloadJobsPanelStore {
   final StreamController<List<VideoDownloadJobRow>> controller =
@@ -41,15 +43,17 @@ DownloadTaskEntry _external(String id, String title) => DownloadTaskEntry(
 );
 
 Widget _host(VideoDownloadJobsPanel panel) => TranslationProvider(
-  child: MaterialApp(
-    theme: ThemeData.dark(useMaterial3: true),
-    // MD3 Expressive 波浪进度在确定态（0<value<1）也持续推相位，pumpAndSettle
-    // 永远等不到静止；「减少动态效果」下它退回静止直线，面板行为不受影响。
-    builder: (BuildContext context, Widget? child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(disableAnimations: true),
-      child: child!,
+  child: withShortcutScope(
+    MaterialApp(
+      theme: ThemeData.dark(useMaterial3: true),
+      // MD3 Expressive 波浪进度在确定态（0<value<1）也持续推相位，pumpAndSettle
+      // 永远等不到静止；「减少动态效果」下它退回静止直线，面板行为不受影响。
+      builder: (BuildContext context, Widget? child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: Scaffold(body: panel),
     ),
-    home: Scaffold(body: panel),
   ),
 );
 
@@ -77,7 +81,6 @@ void main() {
         tester,
         VideoDownloadJobsPanel(
           store: store,
-          unified: true,
           additionalTasks: <DownloadTaskEntry>[
             _external('shared-id', 'Stale legacy title'),
             _external('different-id', 'Same game'),
@@ -113,7 +116,6 @@ void main() {
         tester,
         VideoDownloadJobsPanel(
           store: store,
-          unified: true,
           additionalTasks: <DownloadTaskEntry>[_external('http', 'HTTP game')],
         ),
       );
@@ -134,7 +136,6 @@ void main() {
       tester,
       VideoDownloadJobsPanel(
         store: store,
-        unified: true,
         additionalTasks: <DownloadTaskEntry>[_external('http', 'HTTP game')],
       ),
     );
@@ -155,7 +156,7 @@ void main() {
   ) async {
     final _JobsStore store = _JobsStore();
     addTearDown(store.close);
-    await _pump(tester, VideoDownloadJobsPanel(store: store, unified: true));
+    await _pump(tester, VideoDownloadJobsPanel(store: store));
     store.controller.add(<VideoDownloadJobRow>[
       _job(id: 'durable', title: 'Saved game'),
     ]);
@@ -164,7 +165,6 @@ void main() {
       _host(
         VideoDownloadJobsPanel(
           store: store,
-          unified: true,
           additionalTasks: <DownloadTaskEntry>[_external('http', 'HTTP game')],
         ),
       ),
@@ -178,20 +178,15 @@ void main() {
   });
 
   testWidgets(
-    'compact durable cards retain details and safe deletion actions',
+    'durable row: details open on tap, deletion always goes through a confirm',
     (WidgetTester tester) async {
       final _JobsStore store = _JobsStore();
       addTearDown(store.close);
-      final List<String> opened = <String>[];
       final List<(String, bool)> deleted = <(String, bool)>[];
       await _pump(
         tester,
         VideoDownloadJobsPanel(
           store: store,
-          unified: true,
-          onOpenDetails: (VideoDownloadJobRow job) async {
-            opened.add(job.jobId);
-          },
           onDelete:
               (VideoDownloadJobRow job, {required bool deleteFiles}) async {
                 deleted.add((job.jobId, deleteFiles));
@@ -206,29 +201,15 @@ void main() {
         ),
       ]);
       await tester.pumpAndSettle();
-      final Finder details = find.byKey(
-        const ValueKey<String>('video-download-job-details-done'),
+      final Finder panel = find.byKey(
+        const ValueKey<String>('download-task-detail-panel'),
       );
-      final Finder delete = find.byKey(
-        const ValueKey<String>('video-download-job-delete-done'),
-      );
-      expect(details, findsNothing);
-      expect(delete, findsNothing);
-      // 点行里的标题：行中心可能正落在标题旁可点的方式 / 来源标签上（标签
-      // 点按弹说明，不展开行）。
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('download-task-toggle-done')),
-          matching: find.text('Finished game'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(details);
-      await tester.tap(details);
-      await tester.pumpAndSettle();
-      expect(opened, <String>['done']);
-      await tester.ensureVisible(delete);
-      await tester.tap(delete);
+      expect(panel, findsNothing);
+      await openDownloadDetail(tester, 'done');
+      expect(panel, findsOneWidget);
+      // 面板开着时列表那一行仍在、仍可操作。
+      await openDownloadRowMenu(tester, 'done');
+      await tester.tap(downloadRowMenuItem('done', 'delete'));
       await tester.pumpAndSettle();
       expect(
         deleted,
@@ -242,6 +223,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(deleted, <(String, bool)>[('done', false)]);
+      // 任务从库里消失：面板跟着关掉。
+      store.controller.add(const <VideoDownloadJobRow>[]);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -255,7 +240,6 @@ void main() {
       tester,
       VideoDownloadJobsPanel(
         store: store,
-        unified: true,
         snapshotSource: FakeTaskSnapshotSource(
           (Iterable<VideoDownloadJobRow> jobs) async =>
               <String, TorrentSnapshot>{
@@ -312,7 +296,6 @@ void main() {
         tester,
         VideoDownloadJobsPanel(
           store: store,
-          unified: true,
           onCancel: (VideoDownloadJobRow job) async =>
               lifecycleCalls.add('cancel:${job.jobId}'),
           onResume: (List<VideoDownloadJobRow> jobs) async {
@@ -435,7 +418,6 @@ void main() {
       tester,
       VideoDownloadJobsPanel(
         store: store,
-        unified: true,
         onCancel: (VideoDownloadJobRow job) async => cancelled.add(job.jobId),
         onResume: (List<VideoDownloadJobRow> jobs) async {
           lifecycleResumeCalls.add(_ids(jobs));

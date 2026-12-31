@@ -93,8 +93,14 @@ bool _isFileOfVideoPath(Expression? expr) {
   return arg != null && _isVideoPathExpression(arg);
 }
 
-bool _isExistsCall(MethodInvocation call) =>
-    call.methodName.name == 'exists' || call.methodName.name == 'existsSync';
+/// 判「在不在」的调用：`exists` / `stat`（含 Sync）——stat 也是在判存在，对虚拟成员
+/// 路径同样恒为不存在。
+bool _isExistsCall(MethodInvocation call) => const <String>{
+  'exists',
+  'existsSync',
+  'stat',
+  'statSync',
+}.contains(call.methodName.name);
 
 List<String> findBareVideoPathExistsChecks(String source) {
   if (!source.contains('videoPath') && !source.contains('VideoPath')) {
@@ -264,6 +270,11 @@ void main() {
       findBareVideoPathExistsChecks(
         'final File f = File(v.videoPath);\n  if (!await f.exists()) return;',
       ),
+      hasLength(1),
+    );
+    // stat 也是判存在（BUG-6973）。
+    expect(
+      findBareVideoPathExistsChecks('await File(videoPath).stat();'),
       hasLength(1),
     );
     expect(

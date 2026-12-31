@@ -19,8 +19,13 @@ import 'package:fushi_anki/fushi_anki.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/mining/mining_destination.dart'
     show PairedHostDestination;
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
-    show ankiRepositoryChainLabel, ankiRepositoryProvider;
+    show
+        AnkiUiState,
+        ankiRepositoryChainLabel,
+        ankiRepositoryProvider,
+        ankiViewModelProvider;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -29,25 +34,30 @@ import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart'
     show kMinedCardButtonLabelField;
+import 'package:fushi/src/mining/mine_settlement.dart';
+import 'package:fushi/src/mining/popup_mining_decks.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
     show popupMiningSchemeDecksBridgeReply;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
-    show kPopupTocSearchFeatureEnabled;
+    show PopupHeaderButton, kPopupTocSearchFeatureEnabled;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/confirm_mine_round_trip.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
     show
         DictionaryPopupShortcutRouting,
         dictionaryPopupRealmHooks,
         kPopupSearchingPlaceholderResult;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
-import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart'
@@ -84,6 +94,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
+import 'package:fushi/src/profile/profile_view_model.dart'
+    show ProfileUiState, profileViewModelProvider;
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_keyboard_focus.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
@@ -95,15 +107,13 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
 
-/// TODO-426：暂时砍掉查词弹窗的「上 N 句 / 下 N 句」句子上下文选择器（用户要求暂时移除，
-/// 后面想到好方案再弄回来）。整条后端链路（[MiningSentenceDraft]、reader/video 的
-/// `onSetSentenceContextToDraft`、`getSurroundingSentences`、制卡时 `composeText` /
-/// `composeAudioRange` 合并）原样保留，制卡照常工作——草稿恒空时合并退化为「只制当前句」
-/// （`composeText` 单句直接 trim 返回）。这里只切断 UI 入口：弹窗注入的
-/// `window.sentenceDraftEnabled` 在该常量为 false 时恒 false，popup.js 据此不渲染上下文
-/// 选择器与清空按钮（见 popup.js `if (window.sentenceDraftEnabled)`）。
+/// TODO-426：查词弹窗的句子上下文加减句（「⋯」菜单里原句下面的「上 N 句 / 下 N 句」）按用户
+/// 要求暂时移除。这里只切断 UI 入口：为 false 时注入的 `window.sentenceDraftEnabled` 恒 false，
+/// 菜单不画加减句与清空按钮（80-entry-head.js 的 `__fushiMoreHasContext`）。后端链路
+/// （[MiningSentenceDraft]、reader / video 的 `onSetSentenceContextToDraft`、制卡时合并）原样
+/// 保留，草稿恒空时退化为「只制当前句」。
 ///
-/// 将来恢复：把本常量改回 true 即可——回调链、JS 处理器、i18n 注入都还在，零重连。
+/// 恢复：把本常量改成 true，回调链、JS 处理器、i18n 注入都还在。
 const bool kSentenceContextPickerEnabled = false;
 
 /// board-1117：查词弹窗 WebView 在 Flutter 手势竞技场里挂的 [LongPressGestureRecognizer]
@@ -125,12 +135,14 @@ const Duration kPopupNativeSelectLongPressDuration = Duration(
 ///     菜单本身吞 contextmenu；
 ///   - 已制卡的 `.mine-button` 与制卡方案按钮 `.mine-scheme-button`（拍板台 b1JDe8McbS，
 ///     每颗都是同一个 `buildMineButton` 造的）：`bindMinedCardManageTriggers` 只在
-///     `data-mined === '1' && data-mining !== '1'` 时拦截（未制卡 + 不拦，宿主菜单照常），
-///     选择器按同一判据收窄。
+///     `data-mined === '1' && data-mining !== '1'` 时拦截，选择器按同一判据收窄；
+///   - 未制卡的 `.mine-button`：制卡菜单（牌组 / 方案 / 高级制卡）有东西可列时 popup.js 标
+///     `data-mine-menu`，没有就不拦、宿主菜单照常。
 /// popup.js 新增自管右键的元素时同步这里。
 const String kPopupOwnedContextMenuSelector =
     '.audio-button, .fushi-audio-menu, '
     '.mine-button[data-mined="1"]:not([data-mining="1"]), '
+    '.mine-button[data-mine-menu="1"]:not([data-mining="1"]), '
     '.mine-scheme-button[data-mined="1"]:not([data-mining="1"])';
 
 /// 在 WebView 视口 CSS px 坐标 ([dx], [dy]) 处做命中测试的脚本：命中
@@ -373,32 +385,6 @@ class MinePopupResult {
   }
 }
 
-/// 「制卡后行为」（拍板台 8ldy3d8XFA，按模块存，见 [AfterMiningPopupAction]）。
-///
-/// 包住宿主的制卡回调：制卡**落地之后**（[MinePopupResult.accepted]）按 [action] 经
-/// [applyAfterMiningPopupAction] 处理——要关弹窗就（不续播时先 [dropPauseMark] 撤掉
-/// 「因查词暂停」的标记）调 [closeAll] 关栈，续不续播由关栈汇聚点按标记决定。必须等
-/// 结果回来再关，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子上下文要等排到才
-/// 被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，首个 await 之前
-/// 会同步跑完 [mine] 的同步前缀，BUG-2634 依赖的「宿主在首个 await 前读完 payload」
-/// 时序不变。[action] 每次现读，设置改了立即生效。
-Future<MinePopupResult> Function(Map<String, String> fields)
-closePopupAfterAcceptedMine(
-  Future<MinePopupResult> Function(Map<String, String> fields) mine, {
-  required AfterMiningPopupAction Function() action,
-  required VoidCallback dropPauseMark,
-  required VoidCallback closeAll,
-}) => (Map<String, String> fields) async {
-  final MinePopupResult result = await mine(fields);
-  if (!result.accepted) return result;
-  applyAfterMiningPopupAction(
-    action(),
-    dropPauseMark: dropPauseMark,
-    closeAll: closeAll,
-  );
-  return result;
-};
-
 /// TODO-896 症状②：Windows 桌面右键 Flutter 上下文菜单的动作枚举（替代被禁用的
 /// WebView2 原生菜单）。两项：查词（平移自原 WebView2 自定义项）+ 复制（自补，BUG-402）。
 enum _PopupContextMenuAction { search, copy }
@@ -541,6 +527,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     required this.shortcutRouting,
     required this.reading,
     required this.browse,
+    this.chrome,
   });
 
   final PopupMiningBridge? mining;
@@ -555,6 +542,10 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
 
   /// 查词结果里的「在 X 中翻阅」/「本词典还有」；只有能打开翻阅的宿主接。
   final PopupBrowseBridge? browse;
+
+  /// 词头那一行里归宿主的控件（关闭 / 后退 / 弹窗设置 / 收藏句子……）。null = 宿主自己的
+  /// 界面已经有这些（查词页、副屏面板），网页词头行只画词条自己的按钮。
+  final PopupChromeBridge? chrome;
 
   /// 跨应用语音缓存（拍板 design-cross-app-audio-trim-ui）：应用外查词那一刻落下的最近一段
   /// 其他 app 声音（Android `:popup` 查词窗）。非空 = 本表面可能有句子音频可调：注入
@@ -573,6 +564,9 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.updateEntry => mining?.onUpdateEntry != null,
     PopupBridge.duplicateCheck => mining?.onDuplicateCheck != null,
     PopupBridge.miningSchemeDecks => mining?.onMineEntry != null,
+    PopupBridge.popupSettings => true,
+    PopupBridge.miningDecks =>
+      mining?.onMineEntry != null && (mining?.deckChoice ?? false),
     PopupBridge.overwriteTargetNoteId =>
       mining?.onOverwriteTargetNoteId != null,
     PopupBridge.minedCardAction => mining?.onMinedCardAction != null,
@@ -595,7 +589,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.openInBrowse => browse != null,
     PopupBridge.tapOutside => layout?.onTapOutside != null,
     PopupBridge.scrolledToBottom => layout?.onScrolledToBottom != null,
-    PopupBridge.popupScrolledUnder => layout?.onScrolledUnderChanged != null,
+    PopupBridge.popupHostAction => !(chrome?.isEmpty ?? true),
     PopupBridge.popupHostScroll => layout?.forwardScrollToHost ?? false,
     PopupBridge.topPullReleased => layout?.onTopPullReleased != null,
     PopupBridge.popupContentResized => layout?.onContentMetrics != null,
@@ -639,17 +633,22 @@ final class PopupMiningBridge {
   const PopupMiningBridge({
     required this.onMineEntry,
     required this.onUpdateEntry,
-    required this.isSessionOnScreen,
+    required this.settlement,
     required this.onDuplicateCheck,
     required this.onOverwriteTargetNoteId,
     required this.onMinedCardAction,
     required this.onQueueOverwrite,
     required this.onOpenInAnki,
     required this.onOpenAdvancedMining,
+    required this.deckChoice,
   });
 
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
+
+  /// 长按「＋」能不能给这一张另选牌组。卡落在另一台设备上（远端视频）时本机的牌组列表对不上，
+  /// 宿主关掉它。
+  final bool deckChoice;
 
   /// TODO-270 D：覆盖「最新制的那张卡」。[note] 是要覆盖的卡片句柄（popup.js 原样送回的
   /// `noteId` + `noteCollection`），[fields] 是新内容。返回 [MinePopupResult]（成功时带回
@@ -660,11 +659,10 @@ final class PopupMiningBridge {
   )?
   onUpdateEntry;
 
-  /// BUG-3652 续：这一层弹窗此刻是否仍在屏上（宿主模型真值：仍在弹窗栈里且未停驻，
-  /// 见 [DictionaryPopupController.isEntryOnScreen]）。制卡 / 覆写 / 已制卡动作的
-  /// 失败回包回来时据此决定原因由弹窗就地说，还是弹窗已不在、改由宿主 toast（见
-  /// [MineFailureNotice]）。null = 本 WebView 挂载期间一直在屏上（整页嵌入的查词结果区）。
-  final bool Function()? isSessionOnScreen;
+  /// 这一层发起的制卡怎样收尾：记下是哪一次查词发起的（失败原因由弹窗就地说还是宿主
+  /// toast，见 [MineFailureNotice]），以及卡被收下后的「制卡后行为」。每次制卡经 [begin]
+  /// 起头。null = 本 WebView 挂载期间一直在屏上、也没有弹窗可关（整页嵌入的查词结果区）。
+  final MineSettlement? settlement;
 
   /// 查重。[overrides] 非 null = 制卡方案按钮（拍板台 b1JDe8McbS）问「这种卡」制过没有
   /// （卡组 / 笔记类型 / 第一字段按方案算，`BaseAnkiRepository.isDuplicateFor`）。
@@ -719,6 +717,76 @@ final class PopupMiningBridge {
   /// 非空才在 popup 渲染这颗按钮（经 `window.advancedMiningEnabled`）；宿主只在制卡
   /// 模块开着时接线。参数语义见 [OpenAdvancedMiningCallback]。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
+
+  /// 一次制卡请求的起点：此刻就记下发起它的查词（[MineSettlement.begin]），返回的桥上每个
+  /// 会让卡落地的出口都已包好——结果被收下（[MinePopupResult.accepted] /
+  /// [QueuedOverwriteReply.accepted]）且那次查词仍在屏上，才执行「制卡后行为」；取消、
+  /// 失败、重复与「只看不改」都不执行。
+  ///
+  /// 动作只从这里触发，出口之间不会各接各的——此前只有 [onMineEntry] 接了，给已有卡的词
+  /// 再制一张走 [onMinedCardAction]，弹窗就不关（反馈 Pj1CjbIZel）。新增出口字段时构造
+  /// 参数是必填的，编译会要求在这里表态。
+  ///
+  /// 必须在制卡消息一到、首个 await 之前调：覆写要等整张卡落地，这期间用户可能已经关掉
+  /// 弹窗查了下一个词，晚取的身份就是后来那次查词的（BUG-6937）。
+  ///
+  /// 动作必须等结果回来再执行，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子
+  /// 上下文要等排到才被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，
+  /// 首个 await 之前同步跑完宿主回调的同步前缀，BUG-2634 依赖的时序不变。
+  PopupMiningBridge begin() {
+    final PendingMine? pending = settlement?.begin();
+    if (pending == null) return this;
+    Future<MinePopupResult> settle(Future<MinePopupResult> landing) async {
+      final MinePopupResult result = await landing;
+      if (result.accepted) pending.settleAccepted();
+      return result;
+    }
+
+    final Future<MinePopupResult> Function(Map<String, String> fields)? mine =
+        onMineEntry;
+    final Future<MinePopupResult> Function(
+      AnkiNoteHandle note,
+      Map<String, String> fields,
+    )?
+    update = onUpdateEntry;
+    final Future<MinePopupResult> Function(
+      Map<String, String> fields, {
+      bool openChooser,
+    })?
+    cardAction = onMinedCardAction;
+    final Future<QueuedOverwriteReply> Function(Map<String, String> fields)?
+    queueOverwrite = onQueueOverwrite;
+    return PopupMiningBridge(
+      onMineEntry: mine == null
+          ? null
+          : (Map<String, String> fields) => settle(mine(fields)),
+      onUpdateEntry: update == null
+          ? null
+          : (AnkiNoteHandle note, Map<String, String> fields) =>
+                settle(update(note, fields)),
+      onMinedCardAction: cardAction == null
+          ? null
+          : (Map<String, String> fields, {bool openChooser = false}) =>
+                settle(cardAction(fields, openChooser: openChooser)),
+      onQueueOverwrite: queueOverwrite == null
+          ? null
+          : (Map<String, String> fields) async {
+              final QueuedOverwriteReply reply = await queueOverwrite(fields);
+              if (reply.accepted) pending.settleAccepted();
+              return reply;
+            },
+      // 身份已定：之后再问「还在不在」答的都是这一次查词，收下后的动作已在出口里。
+      settlement: MineSettlement(
+        captureOrigin: () => pending.originOnScreen,
+        onAccepted: null,
+      ),
+      onDuplicateCheck: onDuplicateCheck,
+      onOverwriteTargetNoteId: onOverwriteTargetNoteId,
+      onOpenInAnki: onOpenInAnki,
+      onOpenAdvancedMining: onOpenAdvancedMining,
+      deckChoice: deckChoice,
+    );
+  }
 }
 
 /// 收藏与初始状态查询。
@@ -796,7 +864,6 @@ final class PopupLayoutBridge {
   const PopupLayoutBridge({
     required this.onTapOutside,
     required this.onScrolledToBottom,
-    required this.onScrolledUnderChanged,
     required this.forwardScrollToHost,
     required this.onTopPullReleased,
     required this.onRendered,
@@ -806,10 +873,6 @@ final class PopupLayoutBridge {
 
   final VoidCallback? onTapOutside;
   final VoidCallback? onScrolledToBottom;
-
-  /// 正文是否已离开顶部（scrollTop > 0）。宿主据此给顶栏铺 M3「scrolled-under」底色，
-  /// 取代顶栏与正文之间那条常驻硬分隔线。只在跨过 0 时回调一次。
-  final ValueChanged<bool>? onScrolledUnderChanged;
 
   /// BUG-3064：把正文（WebView 文档）的纵向滚动以 Flutter [ScrollNotification]
   /// 冒泡给宿主树。WebView 原生滚动不产生 Flutter 滚动通知，首页外壳的底栏
@@ -962,7 +1025,7 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   final double? visibleViewportHeight;
 
   /// 宿主的悬浮控件（手机查词页下面的底部导航胶囊）盖住本 WebView 底部多高（逻辑像素）。
-  /// 注入 `__fushiSetBottomCover`：结果末尾垫出这一截，底部跳转按钮排与浮层也让开它。
+  /// 注入 `__fushiSetBottomCover`：结果末尾垫出这一截，侧边跳转按钮排与浮层也让开它。
   final double bottomCoverInset;
 
   /// TODO-1065：本弹窗宿主是「app 外 / 悬浮字幕」独立查词窗（popup_main 宿主）时置 true。
@@ -1064,6 +1127,164 @@ class DictionaryPopupWebViewState
             unawaited(_refreshMineStates(expression: change.expression)),
       ),
     );
+    _bindHostChrome();
+    onTeardown(_unbindHostChrome);
+  }
+
+  // ── 打开着的弹窗跟着设置变 ─────────────────────────────────────────
+
+  /// 第一次推结果时才订阅：那之前没有东西要跟着变。随本 State 一起取消。
+  ProviderSubscription<PreferencesRepository>? _preferencesWatch;
+
+  bool _settingsRefreshScheduled = false;
+
+  /// 偏好变了：同一帧里的多次写入合成一次，再看静态段有没有真的换。
+  void _onPreferencesChanged() {
+    if (_settingsRefreshScheduled) return;
+    _settingsRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _settingsRefreshScheduled = false;
+      if (mounted) _applySettingsToOpenResult();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 把变了的设置应用到正在显示的结果：不换查询、不动滚动位置。还没推过结果的（热槽、页面未就绪）
+  /// 不用管，下一次 [_pushResults] 自带最新的静态段。
+  void _applySettingsToOpenResult() {
+    if (_controller == null ||
+        !_ready ||
+        _lastSentStaticRevision == null ||
+        identical(widget.result, kPopupSearchingPlaceholderResult)) {
+      return;
+    }
+    final PopupStaticSettingsJs settings = _buildStaticSettings();
+    if (settings.revision == _lastSentStaticRevision) return;
+    final bool contentChanged =
+        settings.contentRevision != _lastSentContentRevision;
+    final bool themeChanged = settings.themeVarsJs != _lastThemeVarsJs;
+    _controller!.evaluateJavascript(
+      source:
+          '''
+      ${_takeSettingsJs(settings).js}
+      ${themeChanged ? 'window.__fushiRetoneDictColors && window.__fushiRetoneDictColors();' : ''}
+      window.fushiSettingsChanged && window.fushiSettingsChanged($contentChanged);
+    ''',
+    );
+  }
+
+  // ── 词头行里归宿主的控件（[PopupChromeBridge]）──────────────────────
+
+  static const Object _kHostChromeSlot = #hostChrome;
+
+  Listenable? _chromeListenable;
+  final List<ProviderSubscription<Object?>> _miningTargetWatches =
+      <ProviderSubscription<Object?>>[];
+
+  /// 上次推给页面的 `fushiSetHostChrome` 实参（JSON）；文档换代时清空。
+  String? _lastSentChromeJson;
+
+  /// 最近一次点击的按钮矩形（页面坐标），「切换牌组」的菜单从这里展开。
+  Rect _hostActionAnchor = Rect.zero;
+
+  /// 订阅跟着 [PopupChromeBridge] 的声明走：宿主状态变了只重推这一段，不重建 WebView。
+  void _bindHostChrome() {
+    final PopupChromeBridge? chrome = widget.host.chrome;
+    if (!identical(_chromeListenable, chrome?.actionsListenable)) {
+      _chromeListenable = chrome?.actionsListenable;
+      listenTo(_chromeListenable, _pushHostChrome, slot: _kHostChromeSlot);
+    }
+    final bool watch = chrome?.miningTargetSwitch ?? false;
+    if (watch == _miningTargetWatches.isNotEmpty) return;
+    for (final ProviderSubscription<Object?> sub in _miningTargetWatches) {
+      sub.close();
+    }
+    _miningTargetWatches.clear();
+    if (!watch) return;
+    _miningTargetWatches
+      ..add(
+        ref.listenManual<AnkiUiState>(
+          ankiViewModelProvider,
+          (_, _) => _pushHostChrome(),
+        ),
+      )
+      ..add(
+        ref.listenManual<ProfileUiState>(
+          profileViewModelProvider,
+          (_, _) => _pushHostChrome(),
+        ),
+      );
+  }
+
+  void _unbindHostChrome() {
+    releaseSlot(_kHostChromeSlot);
+    _chromeListenable = null;
+    for (final ProviderSubscription<Object?> sub in _miningTargetWatches) {
+      sub.close();
+    }
+    _miningTargetWatches.clear();
+  }
+
+  /// 弹窗自己补的宿主动作：切换制卡目标（配置 / 牌组，用户建议 #fiwDIpFep7）。两个视图模型
+  /// 都是构造后异步装载的，装载完成前列表是空占位，按钮先画成不可点。
+  List<DictionaryPopupHostAction> _ownHostActions() =>
+      !(widget.host.chrome?.miningTargetSwitch ?? false)
+      ? const <DictionaryPopupHostAction>[]
+      : <DictionaryPopupHostAction>[
+          DictionaryPopupHostAction(
+            slot: PopupHeaderButton.miningTarget,
+            glyph: DictionaryPopupHostGlyph.miningTarget,
+            label: t.popup_header_button_mining_target,
+            enabled: dictionaryPopupMiningTargetReady(
+              anki: ref.read(ankiViewModelProvider),
+              profiles: ref.read(profileViewModelProvider),
+            ),
+            onTap: () {
+              final RenderObject? box = context.findRenderObject();
+              if (box is! RenderBox || !box.hasSize) return;
+              final Rect anchor = _hostActionAnchor;
+              unawaited(
+                showDictionaryPopupMiningTargetMenu(
+                  context,
+                  ref,
+                  fushiMenuBoxPosition(box, rect: (_) => anchor),
+                ),
+              );
+            },
+          ),
+        ];
+
+  void _pushHostChrome() {
+    final InAppWebViewController? controller = _controller;
+    if (controller == null || !_ready) return;
+    final String source = _hostChromeJs();
+    if (source.isNotEmpty) controller.evaluateJavascript(source: source);
+  }
+
+  /// 把宿主控件的现状推给页面；和上次推的一样时为空串。
+  String _hostChromeJs() {
+    final PopupChromeBridge? chrome = widget.host.chrome;
+    final String json = jsonEncode(
+      chrome == null || chrome.isEmpty
+          ? null
+          : chrome.toJson(extra: _ownHostActions()),
+    );
+    if (json == _lastSentChromeJson) return '';
+    _lastSentChromeJson = json;
+    return 'window.fushiSetHostChrome && window.fushiSetHostChrome($json);';
+  }
+
+  /// 手柄 / 方向键驱动的词头行焦点（popup.js `fushiPopupHeadNav`）：[command] 是 enter /
+  /// exit / left / right / up / down / activate / back。返回 `'head'`（焦点在这一行或「⋯」
+  /// 菜单里）、`'content'`（交回正文）或 `'blocked'`（没有词头行）。
+  Future<String> headNav(String command) async {
+    final Object? raw = await _controller?.evaluateJavascript(
+      source:
+          'window.fushiPopupHeadNav'
+          ' ? window.fushiPopupHeadNav(${jsonEncode(command)}) : "blocked"',
+    );
+    final String result = '$raw'.replaceAll('"', '');
+    return result == 'head' || result == 'content' ? result : 'blocked';
   }
 
   /// 弹窗右键菜单盖在弹窗 WebView 上：点 WebView 即关（[WebViewMenuDismissBridge]）。
@@ -1154,6 +1375,7 @@ class DictionaryPopupWebViewState
     _entriesPayload = null;
     _lastSentArticle = null;
     _lastSentBridgeJson = null;
+    _lastSentChromeJson = null;
   }
 
   // The plugin creates separate Dart wrappers for onWebViewCreated and load
@@ -1169,30 +1391,36 @@ class DictionaryPopupWebViewState
       _isCurrentPopupController(controller) &&
       _documentGeneration == generation;
 
-  /// BUG-3652 续：制卡 / 覆写发起这一刻记下「是哪个弹窗、哪份文档」，回包时问它还在
-  /// 不在屏上：State 已卸载（弹窗被关 / 页面被导航销毁）、文档已重载、这一层已离栈
-  /// 或停驻（热槽在两次查词之间隐身）都算不在。「同一层里换了词」由 popup.js 按发起
-  /// 按钮是否还在页面上自己判（见 popup.js `reportMineFailure`）。
-  MineOriginOnScreen _captureMineOrigin() {
+  /// 一次制卡 / 覆写请求的起点，桥消息一到就调（先于落盘词典媒体等任何 await）：取本次
+  /// 要走的宿主出口，并记下「是哪个弹窗、哪份文档、哪一次查词」。`onScreen` 在回包时问它
+  /// 还在不在：State 已卸载（弹窗被关 / 页面被导航销毁）、文档已重载、这一层已离栈 / 停驻
+  /// （热槽在两次查词之间隐身）/ 换了词都算不在（BUG-3652 续、BUG-6937）。
+  ({PopupMiningBridge? mining, MineOriginOnScreen onScreen}) _beginMine() {
+    final PopupMiningBridge? mining = widget.host.mining?.begin();
+    final MineOriginOnScreen? lookupOnScreen = mining?.settlement
+        ?.captureOrigin();
     final int generation = _documentGeneration;
     final Object? platform = _controller?.platform;
-    return () =>
-        mounted &&
-        _documentGeneration == generation &&
-        identical(_controller?.platform, platform) &&
-        (widget.host.mining?.isSessionOnScreen?.call() ?? true);
+    return (
+      mining: mining,
+      onScreen: () =>
+          mounted &&
+          _documentGeneration == generation &&
+          identical(_controller?.platform, platform) &&
+          (lookupOnScreen?.call() ?? true),
+    );
   }
 
-  /// 制卡 / 覆写 / 已制卡动作三根桥共用的收尾：发起前记下弹窗身份，交给宿主，回包时
-  /// 经 [MineFailureNotice.settle] 决定失败原因由弹窗就地说还是宿主 toast。
+  /// 制卡 / 覆写 / 已制卡动作三根桥共用的收尾：交给宿主，回包时按发起时的身份 [origin]
+  /// （[_beginMine]）经 [MineFailureNotice.settle] 决定失败原因由弹窗就地说还是宿主 toast。
   ///
   /// [afterHostEntered] 在 [hostCall] 同步前缀跑完之后、首个 await 之前调用（BUG-2634：
   /// 宿主担保在首个 await 前读完草稿时据此提前关「高级制卡」对话框）。
   Future<Map<String, Object?>> _runMineBridge(
     Future<MinePopupResult> Function() hostCall, {
+    required MineOriginOnScreen origin,
     VoidCallback? afterHostEntered,
   }) async {
-    final MineOriginOnScreen origin = _captureMineOrigin();
     final Future<MinePopupResult> pending = hostCall();
     afterHostEntered?.call();
     final MinePopupResult result = await pending;
@@ -1206,7 +1434,7 @@ class DictionaryPopupWebViewState
   @visibleForTesting
   Future<Map<String, Object?>> debugRunMineBridge(
     Future<MinePopupResult> Function() hostCall,
-  ) => _runMineBridge(hostCall);
+  ) => _runMineBridge(hostCall, origin: _beginMine().onScreen);
 
   double? _layoutWidth;
   double? _layoutHeight;
@@ -1375,6 +1603,8 @@ class DictionaryPopupWebViewState
     unawaited(_evaluateCaretBootstrap(controller, generation));
     unawaited(_applyPopupViewportSize());
     _ready = true;
+    // 先于结果：词头行一出来就带着宿主的控件，不先画一行再补按钮。
+    _pushHostChrome();
     unawaited(_pushInstantScrollPreference());
     if (_refreshWhenReady || _lastSearchTerm == null) {
       _pushResults();
@@ -1466,6 +1696,9 @@ class DictionaryPopupWebViewState
   /// 串做全串比较，现在只存 int（builder 侧按输入 memo，同内容 ⇒ 同 revision）。
   /// 页面重载（onLoadStop）时置 null 强制重发（新页面无状态）。
   int? _lastSentStaticRevision;
+
+  /// 与 [_lastSentStaticRevision] 同一次注入的 [PopupStaticSettingsJs.contentRevision]。
+  int? _lastSentContentRevision;
 
   /// 最近一次注入的远端词典样式表（[DictionaryPopupResourceSource.dictionaryStyles]
   /// 的实例身份）。静态段重发会把 `window.dictionaryStyles` 换回本机样式，所以静态段
@@ -1669,7 +1902,7 @@ class DictionaryPopupWebViewState
   /// [_popupZoomFontMin]/[_popupZoomFontMax] / [popupContentZoom] 一致。
   ///
   /// TODO-1353 复诉：步进本体抽成 `window.__fushiPopupZoomStep(dir)`——Ctrl+滚轮与
-  /// 弹窗顶栏 A−/A+ 手动按钮（[zoomFontStep]，触屏没有 Ctrl+滚轮的唯一入口）共用同一
+  /// 「⋯」菜单里的字号 − / ＋（触屏没有 Ctrl+滚轮，这是唯一入口）共用同一
   /// 份夹紧 + 就地 zoom + 持久化路径，杜绝两处步进语义漂移。
   static final String _zoomWheelJs =
       '''
@@ -1752,20 +1985,7 @@ class DictionaryPopupWebViewState
     );
   }
 
-  /// TODO-1353 复诉：弹窗顶栏 A−/A+ 手动字号步进入口（用户复诉 Ctrl+滚轮不可发现，
-  /// 且 Android/iOS 触屏根本没有 Ctrl+滚轮）。直接调用注入的
-  /// `window.__fushiPopupZoomStep`，与 Ctrl+滚轮完全同一条路径：同 [8,72] 夹紧、就地改
-  /// documentElement.style.zoom 即时生效不闪烁、经 `popupZoomFont` 回调持久化到
-  /// `dictionaryFontSize`。WebView 未就绪（controller 为空 / 监听未装）时安全 no-op。
-  void zoomFontStep({required bool zoomIn}) {
-    _controller?.evaluateJavascript(
-      source:
-          'window.__fushiPopupZoomStep'
-          ' && window.__fushiPopupZoomStep(${zoomIn ? 1 : -1});',
-    );
-  }
-
-  /// 开 / 关总目录（全部词条 × 词典）：弹窗顶栏「目录」按钮、快捷键 popupToggleToc
+  /// 开 / 关总目录（全部词条 × 词典）：快捷键 popupToggleToc
   /// （默认 T / 手柄 Select，经分派计划的弹窗覆盖层）与弹窗里词条头的目录按钮同一个入口
   /// `window.fushiPopupToggleToc`。WebView 未就绪时 no-op。
   @override
@@ -1798,35 +2018,6 @@ class DictionaryPopupWebViewState
     }
     await moveKeyboardFocusIntoWebView(controller);
   }
-
-  /// 顶栏 scrolled-under 判据：正文纵向滚动位置是否离开顶部。捕获阶段监听覆盖内层滚动
-  /// 容器（#entries-container 等）；只认纵向主滚动面，横向滚的义项表格不算。状态只在
-  /// 翻转时回报一次，换词重渲染把滚动归零时自然翻回 false。
-  static final String _scrolledUnderJs =
-      '''
-(function(){
-  if(window.__fushiScrolledUnderInstalled) { window.__fushiScrolledUnderCheck && window.__fushiScrolledUnderCheck(); return; }
-  window.__fushiScrolledUnderInstalled=true;
-  var last=null;
-  function top(t){
-    var de=document.documentElement, b=document.body;
-    var st=Math.max(window.scrollY||0, de?de.scrollTop:0, b?b.scrollTop:0);
-    if(t&&t.nodeType===1&&t!==de&&t!==b&&t.scrollHeight>t.clientHeight&&t.id==='entries-container'){
-      st=Math.max(st,t.scrollTop);
-    }
-    return st;
-  }
-  function check(e){
-    var under=top(e&&e.target)>0;
-    if(under===last) return;
-    last=under;
-    try{ window.flutter_inappwebview.callHandler('${PopupBridge.popupScrolledUnder.wireName}', under); }catch(_){}
-  }
-  window.__fushiScrolledUnderCheck=function(){ check(null); };
-  window.addEventListener('scroll',check,{capture:true,passive:true});
-  check(null);
-})();
-''';
 
   static final String _scrollCheckJs =
       '''
@@ -2675,7 +2866,6 @@ JSON.stringify((function(){
         widget.host.supports(bridge) && previous?.supports(bridge) != true;
     return <String>[
       if (install(PopupBridge.scrolledToBottom)) _scrollCheckJs,
-      if (install(PopupBridge.popupScrolledUnder)) _scrolledUnderJs,
       if (install(PopupBridge.popupHostScroll)) kWebViewHostScrollReportJs,
     ].join('\n');
   }
@@ -2706,6 +2896,8 @@ JSON.stringify((function(){
   void didUpdateWidget(DictionaryPopupWebView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final bool rebuildButtons = _syncBridgeCapabilities(oldWidget.host);
+    _bindHostChrome();
+    _pushHostChrome();
     if (rebuildButtons || oldWidget.result != widget.result) {
       _pushResults(forceFull: rebuildButtons);
     } else if (widget.lookupSession != _lastPushedSession &&
@@ -2917,50 +3109,11 @@ JSON.stringify((function(){
     );
   }
 
-  void _pushResults({bool forceFull = false}) {
-    if (_controller == null || !_ready) {
-      _refreshWhenReady = true;
-      return;
-    }
-    _refreshWhenReady = false;
-    // 同一结果更换按钮时，旧的 popupRendered 不能代替本轮重绘的回执。
-    if (forceFull) _lastRenderedResult = null;
-    // load-more 只可能发生在同一会话里；换会话（哪怕同词同结果）一律全量渲染、归零滚动。
-    final bool sameSession = _lastPushedSession == widget.lookupSession;
-    _lastPushedResult = widget.result;
-    _lastPushedPending = widget.lookupPending;
-    _lastPushedSession = widget.lookupSession;
-
-    final int renderToken = ++_renderToken;
-    final bool isLoadMore =
-        !forceFull &&
-        sameSession &&
-        _lastSearchTerm == widget.result.searchTerm &&
-        widget.result.entries.length > _lastEntryCount;
-    _lastSearchTerm = widget.result.searchTerm;
-    _lastEntryCount = widget.result.entries.length;
-
-    // TODO-895: entries / kanji / styles serialization now lives inside the single
-    // source of truth buildPopupSettingsJs (shared with the app-outside window), so
-    // _pushResults no longer pre-builds them here.
-
-    final appModel = ref.read(appProvider);
-    // TODO-895: the SHARED settings body (theme vars + dictionary font + content
-    // zoom + every window.* flag, incl. autoExpandRows) is produced by the
-    // single source of truth in popup_settings_injection.dart — the SAME builder
-    // the app-outside global-lookup window uses (options.globalLookup:false here).
-    // The in-app-only wiring (instant-scroll pref, __fushiResetPopupScroll call,
-    // sentence-context i18n labels, load-more vs scroll-reset beforeRenderJs,
-    // scroll-check) layers around it below. _lastThemeVarsJs still tracks the
-    // in-app theme-vars string for the live theme-switch dedup in
-    // didChangeDependencies.
-    //
-    // BUG-712 ③：静态段与词条段分开注入——静态段变了才重发（热槽 WebView 的
-    // window.* 跨渲染持久，真实词典下重复注入是数十 KB 的纯浪费）；每次查词只发
-    // entries + renderPopup。任何主题/设置/词典集变化都会换 revision → 自动随
-    // 下一次推送重发。BUG-717 ③：比较从 MB 级全串换成 revision 整数（builder 按
-    // 输入 memo，同内容 ⇒ 同实例同 revision），combined 只在真要发时才拼一次。
-    final PopupStaticSettingsJs staticSettings = _buildStaticSettings();
+  /// 这次注入要带上的设置：静态段、远端词典样式、in-app 固定块里变了的那几段，都没变时是空白。
+  /// 取走即记为已注入，调用方必须真的执行它。
+  ({String js, int staticBytes, int extrasBytes}) _takeSettingsJs(
+    PopupStaticSettingsJs staticSettings,
+  ) {
     // 结果来自别的设备时整表换成那台设备的词典样式（见 [_lastSentRemoteStyles]）。
     // 两个来源：宿主注入的资源源（手机遥控 / 游戏串流，整个表面都是对端结果），或
     // 结果自己带的 host 样式（BUG-3612：`AppModel` remote-first 查词——同一个表面
@@ -2976,6 +3129,7 @@ JSON.stringify((function(){
         staticSettings.revision != _lastSentStaticRevision;
     if (staticChanged) {
       _lastSentStaticRevision = staticSettings.revision;
+      _lastSentContentRevision = staticSettings.contentRevision;
     }
     final String staticSettingsJs = staticChanged
         ? staticSettings.combined
@@ -3022,6 +3176,65 @@ JSON.stringify((function(){
             copySentenceHost: widget.host.sentences?.onCopySentence != null,
           )
         : '';
+    // 主题变量段随静态段一起（或已经）在 WebView 里生效；记下它供
+    // didChangeDependencies 的主题热切换去重，不再另拼一份删减版拷贝。
+    _lastThemeVarsJs = staticSettings.themeVarsJs;
+    return (
+      js: '$staticSettingsJs\n$remoteStylesJs\n$inAppExtrasJs',
+      staticBytes: staticSettingsJs.length,
+      extrasBytes: inAppExtrasJs.length,
+    );
+  }
+
+  void _pushResults({bool forceFull = false}) {
+    if (_controller == null || !_ready) {
+      _refreshWhenReady = true;
+      return;
+    }
+    _refreshWhenReady = false;
+    // 同一结果更换按钮时，旧的 popupRendered 不能代替本轮重绘的回执。
+    if (forceFull) _lastRenderedResult = null;
+    // load-more 只可能发生在同一会话里；换会话（哪怕同词同结果）一律全量渲染、归零滚动。
+    final bool sameSession = _lastPushedSession == widget.lookupSession;
+    _lastPushedResult = widget.result;
+    _lastPushedPending = widget.lookupPending;
+    _lastPushedSession = widget.lookupSession;
+
+    final int renderToken = ++_renderToken;
+    final bool isLoadMore =
+        !forceFull &&
+        sameSession &&
+        _lastSearchTerm == widget.result.searchTerm &&
+        widget.result.entries.length > _lastEntryCount;
+    _lastSearchTerm = widget.result.searchTerm;
+    _lastEntryCount = widget.result.entries.length;
+
+    // TODO-895: entries / kanji / styles serialization now lives inside the single
+    // source of truth buildPopupSettingsJs (shared with the app-outside window), so
+    // _pushResults no longer pre-builds them here.
+
+    final appModel = ref.read(appProvider);
+    // TODO-895: the SHARED settings body (theme vars + dictionary font + content
+    // zoom + every window.* flag, incl. autoExpandRows) is produced by the
+    // single source of truth in popup_settings_injection.dart — the SAME builder
+    // the app-outside global-lookup window uses (options.globalLookup:false here).
+    // The in-app-only wiring (instant-scroll pref, __fushiResetPopupScroll call,
+    // sentence-context i18n labels, load-more vs scroll-reset beforeRenderJs,
+    // scroll-check) layers around it below. _lastThemeVarsJs still tracks the
+    // in-app theme-vars string for the live theme-switch dedup in
+    // didChangeDependencies.
+    //
+    // BUG-712 ③：静态段与词条段分开注入——静态段变了才重发（热槽 WebView 的
+    // window.* 跨渲染持久，真实词典下重复注入是数十 KB 的纯浪费）；每次查词只发
+    // entries + renderPopup。任何主题/设置/词典集变化都会换 revision → 自动随
+    // 下一次推送重发。BUG-717 ③：比较从 MB 级全串换成 revision 整数（builder 按
+    // 输入 memo，同内容 ⇒ 同实例同 revision），combined 只在真要发时才拼一次。
+    final ({String js, int staticBytes, int extrasBytes}) settings =
+        _takeSettingsJs(_buildStaticSettings());
+    _preferencesWatch ??= ref.listenManual<PreferencesRepository>(
+      preferencesRepositoryProvider,
+      (_, _) => _onPreferencesChanged(),
+    );
     final bool idle = identical(
       widget.result,
       kPopupSearchingPlaceholderResult,
@@ -3050,9 +3263,6 @@ JSON.stringify((function(){
         idle: idle,
       );
     }
-    // 主题变量段随静态段一起（或已经）在 WebView 里生效；记下它供
-    // didChangeDependencies 的主题热切换去重，不再另拼一份删减版拷贝。
-    _lastThemeVarsJs = staticSettings.themeVarsJs;
     final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll;
 
     // 原地跳转回到历史页：渲染管线在内容够高 / 尾批完成时把滚动位恢复到该页离开时
@@ -3102,9 +3312,7 @@ JSON.stringify((function(){
     _controller!.evaluateJavascript(
       source:
           '''
-      $staticSettingsJs
-      $remoteStylesJs
-      $inAppExtrasJs
+      ${settings.js}
       $articleJs
       $bridgeJs
       $entriesJs
@@ -3123,8 +3331,8 @@ JSON.stringify((function(){
     LookupPerfTrace.current?.mark(
       'push',
       detail:
-          'static=${staticSettingsJs.length}B '
-          'extras=${inAppExtrasJs.length}B '
+          'static=${settings.staticBytes}B '
+          'extras=${settings.extrasBytes}B '
           'entries=$entriesDiag '
           'load-more=$isLoadMore token=$renderToken',
     );
@@ -4057,15 +4265,17 @@ JSON.stringify((function(){
       );
     },
 
-    PopupBridge.popupScrolledUnder => (args) {
+    // 词头行里宿主声明的按钮（关闭 / 后退 / 弹窗设置 / 收藏句子……）被点了。
+    PopupBridge.popupHostAction => (args) {
       return _guardJsBridge<Object?>(
-        'DictPopupWebview.popupScrolledUnder',
+        'DictPopupWebview.popupHostAction',
         null,
         ErrorLogService.instance,
         () {
-          widget.host.layout?.onScrolledUnderChanged?.call(
-            args.isNotEmpty && args.first == true,
-          );
+          final Object? raw = args.isNotEmpty ? args.first : null;
+          if (raw is! Map) return null;
+          _hostActionAnchor = _takeWireRect(args, 0);
+          widget.host.chrome?.run('${raw['action']}', extra: _ownHostActions());
           return null;
         },
       );
@@ -4280,6 +4490,7 @@ JSON.stringify((function(){
         if (args.isNotEmpty &&
             args[0] is Map &&
             widget.host.mining?.onMineEntry != null) {
+          final mine = _beginMine();
           // 「高级制卡」往返的覆盖项在这里同步并进 fields（解析后、交宿主前，
           // 不隔 await），普通点「+」时原样不动。
           final fields = _withConfirmMineOverrides(
@@ -4303,7 +4514,8 @@ JSON.stringify((function(){
           // 让它把刚制的这张标记为「最新可改」第三态。失败原因经
           // MineFailureNotice 恰好说一次（弹窗已不在就改由宿主 toast）。
           return await _runMineBridge(
-            () => widget.host.mining!.onMineEntry!(fields),
+            () => mine.mining!.onMineEntry!(fields),
+            origin: mine.onScreen,
             afterHostEntered: _markConfirmMinePayloadConsumed,
           );
         }
@@ -4340,6 +4552,7 @@ JSON.stringify((function(){
         if (args.isNotEmpty &&
             args[0] is Map &&
             widget.host.mining?.onMinedCardAction != null) {
+          final mine = _beginMine();
           // 覆盖项并进这份 fields：宿主的 mineNew / overwrite 两条分支都从它
           // 出发，用户在操作单里选哪条都带着本次的调整。
           final fields = _withConfirmMineOverrides(
@@ -4375,10 +4588,11 @@ JSON.stringify((function(){
             }
           }
           return await _runMineBridge(
-            () => widget.host.mining!.onMinedCardAction!(
+            () => mine.mining!.onMinedCardAction!(
               fields,
               openChooser: openChooser,
             ),
+            origin: mine.onScreen,
           );
         }
       } on NativeLibraryUnavailableError {
@@ -4402,6 +4616,7 @@ JSON.stringify((function(){
         if (args.isNotEmpty &&
             args[0] is Map &&
             widget.host.mining?.onQueueOverwrite != null) {
+          final mine = _beginMine();
           final fields = _withConfirmMineOverrides(
             Map<String, String>.from(
               (args[0] as Map).map(
@@ -4418,7 +4633,7 @@ JSON.stringify((function(){
           // 路径，那条桥还要读本次往返的覆盖项，提前关窗会把它们清掉。
           _markConfirmMineHostEntered();
           final QueuedOverwriteReply reply =
-              await widget.host.mining!.onQueueOverwrite!(fields);
+              await mine.mining!.onQueueOverwrite!(fields);
           if (reply.accepted) _markConfirmMinePayloadConsumed();
           return reply.toJson();
         }
@@ -4483,6 +4698,7 @@ JSON.stringify((function(){
         if (args.isNotEmpty &&
             args[0] is Map &&
             widget.host.mining?.onUpdateEntry != null) {
+          final mine = _beginMine();
           final data = args[0] as Map;
           final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
           final fieldsRaw = data['fields'];
@@ -4504,7 +4720,8 @@ JSON.stringify((function(){
           // BUG-2634：与 mineEntry 同一条纪律（覆写路径同样在首个 await 之前
           // 读走草稿），同样按宿主的担保决定是提前关窗还是只解除超时。
           return await _runMineBridge(
-            () => widget.host.mining!.onUpdateEntry!(note, fields),
+            () => mine.mining!.onUpdateEntry!(note, fields),
+            origin: mine.onScreen,
             afterHostEntered: _markConfirmMinePayloadConsumed,
           );
         }
@@ -4530,6 +4747,36 @@ JSON.stringify((function(){
           e,
           stack,
         );
+        return null;
+      }
+    },
+
+    // 应用内的「弹窗设置」面板是 Flutter 画的，页面这边只有拖侧边把手要存位置。
+    PopupBridge.popupSettings => (args) async {
+      final Object? request = args.isNotEmpty ? args.first : null;
+      if (request is! Map ||
+          request['op'] != 'write' ||
+          request['id'] != kPopupNavPositionSettingId) {
+        return null;
+      }
+      final Object? value = request['value'];
+      if (value is! num) return null;
+      await ref
+          .read(preferencesRepositoryProvider)
+          .setPopupNavPosition(value.round());
+      return const <String, Object?>{};
+    },
+
+    PopupBridge.miningDecks => (args) async {
+      try {
+        final AppModel app = ref.read(appProvider);
+        return await popupMiningDecksBridgeReply(
+          repository: ref.read(ankiRepositoryProvider),
+          destination: app.miningDestination,
+          srsDestination: app.srsMiningDestination,
+        );
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.miningDecks', e, stack);
         return null;
       }
     },

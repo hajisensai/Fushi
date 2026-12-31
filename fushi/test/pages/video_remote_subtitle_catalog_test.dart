@@ -278,7 +278,10 @@ void main() {
       final ast.FunctionBody open = page.body('_openRemoteEpisode');
       final ast.Expression begin = variableInitializerIn(open, 'session');
       expect(
-        sameCode(begin.toSource(), '_episodeSlot.open(identity, exit: exit)'),
+        sameCode(
+          begin.toSource(),
+          '_episodeSlot.open(identity, exit: exit, sameEpisode: sameEpisode)',
+        ),
         isTrue,
       );
       final ast.Expression play = callsNamed(open, '_loadRemoteStream').single;

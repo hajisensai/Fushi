@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "オーディオブックの音声",
   "backup_category_audiobooks_desc": "オーディオブックの音声とアラインメント",
   "backup_category_books": "書籍の内容",
-  "backup_category_books_desc": "書籍ファイル（EPUB と展開済みコンテンツ）",
+  "backup_category_books_desc": "書籍ファイル（EPUB と展開済みコンテンツ）、お気に入りの単語と文",
   "backup_category_dictionary": "辞書",
   "backup_category_dictionary_desc": "インポートした辞書とそのファイル",
   "backup_category_fonts": "カスタムフォント",

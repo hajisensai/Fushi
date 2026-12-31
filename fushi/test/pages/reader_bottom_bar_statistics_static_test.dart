@@ -153,9 +153,10 @@ void main() {
 
     test('有声书播放条在场时底栏槽位按钮并进它的右端', () {
       final String bar = page.bodyCode('_buildAudiobookBar');
-      expect(bar, contains('trailing: _buildAudiobookBarTrailing(),'));
+      expect(bar, contains('trailing: _buildAudiobookBarTrailing(ctrl),'));
       final String trailing = page.bodyCode('_buildAudiobookBarTrailing');
       expect(trailing, contains('_bottomSlotBarButtons('));
+      expect(trailing, contains('_volumeAction(ctrl, anchor)'));
       final String slots = page.bodyCode('_bottomSlotBarButtons');
       expect(slots, contains('_renderableControlsIn(slot)'));
       expect(slots, contains('_readerControlAction(item, inBottomBar: true)'));
@@ -167,6 +168,7 @@ void main() {
       expect(src, isNot(contains('_isDuplicatedByAudiobookPlayBar')));
       final String floating = page.bodyCode('_buildFloatingBottomChrome');
       expect(floating, contains('omitKeys: _audiobookKeysInBottomSlots(),'));
+      expect(floating, contains('_volumeAction(ctrl, anchor)'));
       expect(
         floating,
         contains(

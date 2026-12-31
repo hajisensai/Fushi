@@ -73,8 +73,8 @@ void main() {
       // 匹配**带类型的完整声明**而不是裸符号名：源码注释里会引用这些符号，裸名
       // 匹配会命中解释性注释而不是真正的语句。
       for (final String risky in <String>[
-        'final AudiobookClipFurigana furigana = audiobookClipFuriganaFor(',
-        'final ReaderThemeColors themeColors = _readerThemeColors;',
+        'final AudiobookClipStyle style = audiobookClipStyleFor(',
+        'colors: _readerThemeColors,',
         'msg: t.audiobook_export_clip_in_progress,',
       ]) {
         final int at = audiobookPart.indexOf(risky, setFlag);

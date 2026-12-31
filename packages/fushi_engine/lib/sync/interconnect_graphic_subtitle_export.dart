@@ -26,6 +26,8 @@ import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_track.d
 import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_input.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart'
     show extractGraphicSubtitleTrack;
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoMemberPresencePath;
 import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
 import 'package:path/path.dart' as p;
 
@@ -92,7 +94,7 @@ class InterconnectGraphicSubtitleExporter {
     required int streamIndex,
     required String codec,
   }) async {
-    final FileStat stat = await File(videoPath).stat();
+    final FileStat stat = await File(videoMemberPresencePath(videoPath)).stat();
     if (stat.type != FileSystemEntityType.file) return null;
     final String key = graphicSubtitleExportCacheKey(
       videoPath: videoPath,

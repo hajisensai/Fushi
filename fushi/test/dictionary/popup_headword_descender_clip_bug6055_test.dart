@@ -7,11 +7,11 @@ import '../helpers/source_guard.dart';
 /// BUG-6138：查词弹窗英文词头（at first glance/sight）的 g / y / p / q 下行部被裁。
 ///
 /// `.expression-scroll` 为长词头横向滚动必须是滚动容器（裁切边界 = padding box），
-/// 词头 line-height 1.2 的行盒底只比基线低约 0.16em，下行部墨迹落在盒外被裁。
+/// 词头行盒底离基线不够时，下行部墨迹落在盒外被裁。
 /// 修法：底部透明 padding 把裁切边界往下挪，等量负 margin 抵掉布局影响。留量按词头字号算，
-/// 字号只有一个来源 `--fushi-headword-size`（`.entry-header` 上声明，M3E / Apple 两层各自改它），
-/// 所以凡给 `.expression` 设字号的规则都必须读这个变量——否则某一层的字号与留量脱节（Apple
-/// 层曾经各写各的 clamp(26px, 7vw, 32px)，留量回落 26px、32px 字号下不足 0.25em）。无头环境
+/// 字号只有一个来源 `--fushi-headword-size`（`.entry-header` 上声明：首个词条、后续词条、
+/// 吸顶收缩各一档，三套外观共用），所以凡给 `.expression` 设字号的规则都必须读这个变量——
+/// 否则字号与留量脱节（Apple 层曾经各写各的 clamp，32px 字号下留量不足 0.25em）。无头环境
 /// 渲染不出字体几何，故守卫规则本身（三镜像一致由 browser_extension_popup_parity_guard_test 另守）。
 void main() {
   const List<String> sheets = <String>[
@@ -36,12 +36,12 @@ void main() {
           .allMatches(source)
           .map((RegExpMatch m) => (m.group(1)!.trim(), m.group(2)!));
 
-  /// 选择器列表里有没有一项的主体（最后一个复合选择器）是 [className]（可带伪类）。
+  /// 选择器列表里有没有一项的主体（最后一个复合选择器）含 [className]（可带别的类 / 伪类）。
   bool targets(String selectorList, String className) => selectorList
       .split(',')
       .any(
         (String selector) => RegExp(
-          '\\.${RegExp.escape(className)}(?::[\\w-]+(?:\\([^)]*\\))?)*\\s*\$',
+          '\\.${RegExp.escape(className)}(?:[.:][\\w-]+(?:\\([^)]*\\))?)*\\s*\$',
         ).hasMatch(selector.trim()),
       );
 
@@ -88,7 +88,7 @@ void main() {
     }
   });
 
-  test('词头字号只在 .entry-header 上声明，基础层与 M3E / Apple 两层都接', () {
+  test('词头字号只在 .entry-header 上声明，吸顶收缩也改同一个变量', () {
     for (final String path in sheets) {
       final String source = maskCssComments(File(path).readAsStringSync());
       expect(
@@ -107,15 +107,11 @@ void main() {
           reason: '$path：`$selector` 在 .entry-header 之外声明词头字号',
         );
       }
-      for (final String layer in <String>['fushi-m3e', 'fushi-apple']) {
-        expect(
-          declaring.where(
-            (String s) => s.contains(layer) && targets(s, 'entry-header'),
-          ),
-          isNotEmpty,
-          reason: '$path：$layer 层没有在 .entry-header 上给出自己的词头字号',
-        );
-      }
+      expect(
+        declaring.where((String s) => s.contains('.is-stuck')),
+        isNotEmpty,
+        reason: '$path：吸顶收缩要改同一个变量，留量才跟着缩',
+      );
       expect(
         declaring.where(
           (String s) => !s.contains('fushi-m3e') && !s.contains('fushi-apple'),

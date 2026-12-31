@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 
 class _RecordingSink implements ExitMarkerSink {
   final List<String> events = <String>[];
@@ -188,7 +189,8 @@ void main() {
   group('真会话标记', () {
     late Directory tmp;
     setUp(() => tmp = Directory.systemTemp.createTempSync('exit_coord_'));
-    tearDown(() {
+    tearDown(() async {
+      await HeldMarkerFile.closeAllForTesting();
       try {
         tmp.deleteSync(recursive: true);
       } on FileSystemException {

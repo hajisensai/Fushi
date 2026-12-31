@@ -17,11 +17,14 @@ void main() {
   final DartSource part = DartSource.file(
     'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
   );
+  final DartSource pipeline = DartSource.file(
+    'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+  );
 
   test(
     'plan builder keeps the plan (and its audio window) on text mismatch',
     () {
-      final FunctionBody body = part.body('_buildAudiobookClipPlan');
+      final FunctionBody body = pipeline.body('buildAudiobookClipPlan');
       final Expression match = callsNamed(
         body,
         'audiobookClipSelectionEmphasis',
@@ -75,7 +78,7 @@ void main() {
   );
 
   test('plan model carries the selectionEmphasis contract field', () {
-    final String classBody = part.typeCode('_AudiobookClipDynamicPlan');
+    final String classBody = pipeline.typeCode('AudiobookClipPlan');
     expect(
       classBody,
       contains('final List<List<Uint8List>> imagesByCueIndex;'),

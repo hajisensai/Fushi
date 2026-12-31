@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../helpers/dart_decl_ast.dart';
@@ -137,43 +136,31 @@ void main() {
     final DartSource reader = DartSource.file(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     );
-    String branch(String condition) => reader.code(
-      nodesOf<IfStatement>(reader.body('didChangeAppLifecycleState'))
-          .singleWhere(
-            (IfStatement s) => sameCode(s.expression.toSource(), condition),
-          )
-          .thenStatement,
-    );
+    final String src = reader.code(reader.unit);
 
-    test('进后台/失焦时停掉阅读时钟', () {
-      final String pausedBranch = branch(
-        'state == AppLifecycleState.paused || state == AppLifecycleState.inactive',
+    test('真失焦和恢复都经统一判据，阅读器不重锚前台时间', () {
+      final String init = compactCode(
+        reader.bodyCode('initState', owner: '_ReaderFushiPageState'),
       );
-      // BUG-2209：不再直接停时钟，改置生命周期旗 + 统一判据同步（controller 的
-      // ensure 在后台到达时看到旗子不会把时钟重新起起来）。
       expect(
-        pausedBranch.contains('_studyClock.setLifecycleStopped(true);'),
-        isTrue,
-        reason: 'BUG-892 / BUG-2209 回归：后台不置停表旗 → 挂起时长被计入 / 后台听书重启时钟',
+        init,
+        contains(
+          'watchReadingClockLifecycle(setStopped:_studyClock.setLifecycleStopped,',
+        ),
       );
-    });
-
-    test('恢复前台时重启时钟（后台段靠「时钟停着」丢弃，不靠重锚墙钟）', () {
-      final String resumedBranch = branch('state == AppLifecycleState.resumed');
-      expect(
-        resumedBranch.contains('_studyClock.setLifecycleStopped(false);'),
-        isTrue,
-        reason: 'BUG-892 / BUG-2209：不清停表旗 → 回前台后时钟永远起不来',
+      final String lifecycle = maskComments(
+        File('lib/src/stats/reading_clock_lifecycle.dart').readAsStringSync(),
       );
-      // BUG-1052：这里曾经是 `_sessionStartTime = DateTime.now()`。那个重锚在丢弃
-      // 后台段的同时，把**重锚前那段还没落库的前台阅读时长**一并抹掉（`_flushReadingStats`
-      // 以 `_sessionCharsRead <= 0` 早退时根本不消费它）。查词频繁 = 失焦/回前台频繁
-      // = 几乎全部时长蒸发。现在后台段由「时钟停着不 tick」天然排除，无需重锚。
-      expect(
-        resumedBranch.contains('_sessionStartTime'),
-        isFalse,
-        reason: 'BUG-1052 回归：resumed 重锚墙钟基准会吃掉未落库的前台阅读时长',
-      );
+      expect(lifecycle, contains('setStopped(true);'));
+      expect(lifecycle, contains('setStopped(false);'));
+      expect(lifecycle, contains('setStopped(next);'));
+      for (final String source in <String>[src, lifecycle]) {
+        expect(
+          source,
+          isNot(contains('_sessionStartTime')),
+          reason: 'BUG-1052 回归：重锚墙钟会吃掉未落库的前台阅读时长',
+        );
+      }
     });
   });
 

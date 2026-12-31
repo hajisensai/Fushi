@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
+import 'package:fushi/src/utils/components/fushi_preview_frame.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -48,7 +50,14 @@ class FushiThemePresetCard extends StatelessWidget {
   static const double _blockSize = 36;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiContentSkinSwitch(
+    material: _swatchCard,
+    apple: (BuildContext context) =>
+        FushiSkinSwitch(material: _previewCard, apple: _swatchCard),
+  );
+
+  /// Apple 与墨水屏：种子色块 + 三色条。
+  Widget _swatchCard(BuildContext context) {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Color onSeed = seed.computeLuminance() > 0.5
@@ -138,6 +147,46 @@ class FushiThemePresetCard extends StatelessWidget {
       ),
     );
   }
+
+  /// Fushi 外观：缩小的真实界面 + 选框（[FushiPreviewFrame]）。
+  Widget _previewCard(BuildContext context) {
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: FushiCard(
+        color: const Color(0x00000000),
+        borderRadius: const BorderRadius.all(
+          Radius.circular(FushiPreviewFrame.radius),
+        ),
+        padding: EdgeInsets.zero,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: SizedBox(
+          width: cellWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiPreviewFrame(
+                selected: selected,
+                child: _MiniInterface(scheme: scheme, overlay: overlay),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: context.fushiType.labelMedium,
+              ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 宽 [maxWidth]、间距 [gap] 的一行里，主题卡在不窄于
@@ -150,4 +199,75 @@ double themePresetCellWidth(double maxWidth, double gap) {
     1 << 10,
   );
   return (maxWidth - gap * (columns - 1)) / columns;
+}
+
+/// 用 [scheme] 画的缩小界面：标题、一张卡片里的两行字、一颗主按钮。
+class _MiniInterface extends StatelessWidget {
+  const _MiniInterface({required this.scheme, this.overlay});
+
+  final ColorScheme scheme;
+
+  /// 叠在主按钮上的小图标（「跟随系统取色」、新建）。
+  final IconData? overlay;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget bar(Color color, double factor, double height) =>
+        FractionallySizedBox(
+          widthFactor: factor,
+          child: SizedBox(
+            height: height,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: color,
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ),
+        );
+    final IconData? mark = overlay;
+    return ColoredBox(
+      color: scheme.surface,
+      child: Padding(
+        padding: const EdgeInsets.all(7),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            bar(scheme.onSurface, 0.55, 5),
+            const SizedBox(height: 5),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: const BorderRadius.all(Radius.circular(6)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    bar(scheme.onSurfaceVariant, 0.9, 3),
+                    const SizedBox(height: 4),
+                    bar(scheme.tertiary, 0.6, 3),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Container(
+              height: 14,
+              alignment: Alignment.center,
+              decoration: ShapeDecoration(
+                color: scheme.primary,
+                shape: const StadiumBorder(),
+              ),
+              child: mark == null
+                  ? null
+                  : FushiIcon(mark, size: 11, color: scheme.onPrimary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

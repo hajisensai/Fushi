@@ -8,8 +8,9 @@
 ///
 /// 规则（与 app 手动「选择漫画文件夹」的语义一致）：
 /// - 扩展名在载体表里的文件（缺省 [kMangaArchiveFileExtensions]）各自是一卷；
-///   包旁精确同名的 `.mokuro`（[mangaArchiveMokuroSidecarPaths]）是那个 ZIP 容器卷
-///   的文字层，划给它，不再另算一卷——否则同一卷会以 mokuro 卷与压缩包卷各入库一次；
+///   包旁精确同名的 `.mokuro`（[mangaArchiveMokuroSidecarPaths]）是那个压缩包卷
+///   （ZIP 容器及 RAR / CBR / CB7，见 BUG-2018）的文字层，划给它，不再另算一卷——
+///   否则同一卷会以 mokuro 卷与压缩包卷各入库一次；
 /// - 根目录直接有页图：根本身是一卷；
 /// - 根目录没有页图：每个含页图的**直接**子目录是一卷，因此选择这些卷的上级目录
 ///   也能批量导入；更深的章节/图片子目录仍归属于这个直接子目录，不会拆成多本；
@@ -40,11 +41,10 @@ import 'dart:io';
 
 import 'package:fushi_engine/media/collections/book_series_key.dart'
     show parseBookVolumeFolderName;
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show naturalCompare;
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart'
-    show
-        kMangaArchiveFileExtensions,
-        kMangaZipContainerExtensions,
-        mangaArchiveMokuroSidecarPaths;
+    show kMangaArchiveFileExtensions, mangaArchiveMokuroSidecarPaths;
 import 'package:fushi_engine/media/manga/manga_importer.dart'
     show kMangaImageExtensions;
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
@@ -114,16 +114,16 @@ class MangaFolderPlan {
   });
 
   /// 应各自作为一卷导入的 `.mokuro` 文件完整路径（含 mokuro 旧版 `.html` manifest，
-  /// 交 `MangaImporter.importFromMokuroPath` 同样能导），按小写字典序。已被某个单文件卷
+  /// 交 `MangaImporter.importFromMokuroPath` 同样能导），按自然序（卷2 < 卷10）。已被某个单文件卷
   /// 认领为 sidecar 的不在其中（见 [mokuroSidecars]）。
   final List<String> mokuroPaths;
 
-  /// 应各自作为一卷导入的纯页图目录（完整路径），按小写字典序；标题惯例取
+  /// 应各自作为一卷导入的纯页图目录（完整路径），按自然序（卷2 < 卷10）；标题惯例取
   /// 目录 basename。已被某个 `.mokuro` 或单文件卷覆盖的目录不在其中。
   final List<String> imageFolders;
 
   /// 应各自作为一卷导入的单文件卷（压缩包 / 纯图 EPUB / 调用方追加的载体），
-  /// 按小写字典序。`.zip` / `.epub` 是否真装着页图要在导入时开包定性。
+  /// 按自然序（卷2 < 卷10）。`.zip` / `.epub` 是否真装着页图要在导入时开包定性。
   final List<String> carrierPaths;
 
   /// 单文件卷 → 它旁边被认领的 `.mokuro` sidecar。本地导入器自己会在包旁找到
@@ -135,7 +135,7 @@ class MangaFolderPlan {
   /// 里的卷：被 `.mokuro` / 单文件卷认领的卷目录由那个载体导入，不在表里。
   final Map<String, MangaSeriesVolume> seriesVolumes;
 
-  /// 下探拆开的系列目录 → 它的卷目录（按小写字典序）。旧版把整个系列目录导成一本，
+  /// 下探拆开的系列目录 → 它的卷目录（按自然序（卷2 < 卷10））。旧版把整个系列目录导成一本，
   /// 重扫时据此认出那本「合订本」并让位（见 `retireFlattenedMangaSeries`）。
   Map<String, List<String>> get seriesVolumeDirs {
     final Map<String, List<String>> out = <String, List<String>>{};
@@ -143,7 +143,7 @@ class MangaFolderPlan {
       (out[e.value.seriesDir] ??= <String>[]).add(e.key);
     }
     for (final List<String> dirs in out.values) {
-      dirs.sort(_compareIgnoreCase);
+      dirs.sort(naturalCompare);
     }
     return out;
   }
@@ -228,7 +228,7 @@ MangaFolderPlan planMangaFolders({
       }
     }
   }
-  carrierPaths.sort(_compareIgnoreCase);
+  carrierPaths.sort(naturalCompare);
   // mokuro 0.1 旧版产物（`<卷名>.html` + `_ocr/<卷名>/`）同样是一卷的 manifest：
   // 不认它，同名页图目录就会被当成一卷没字的纯页图导入，文字层白白丢掉、读的时候
   // 再在设备上跑一遍 OCR。导入器（`importFromMokuroPath`）认得 `.html` 路径。
@@ -239,12 +239,12 @@ MangaFolderPlan planMangaFolders({
     ).where(underRoot.containsOrIs),
   );
 
-  // 包旁 sidecar 划给 ZIP 容器卷。候选路径与导入器找 sidecar 用同一个函数，
-  // 「这里认领了」与「导入器真会读到」才是同一件事。
+  // 包旁 sidecar 划给压缩包卷（ZIP 容器及 RAR / CBR / CB7，BUG-2018；PDF 仍不认领）。
+  // 候选路径与导入器找 sidecar 用同一个函数，「这里认领了」与「导入器真会读到」才是同一件事。
   final Set<String> mokuroSet = allMokuroPaths.toSet();
   final Map<String, String> mokuroSidecars = <String, String>{};
   for (final String carrier in carrierPaths) {
-    if (!kMangaZipContainerExtensions.contains(
+    if (!kMangaArchiveFileExtensions.contains(
       ctx.extension(carrier).toLowerCase(),
     )) {
       continue;
@@ -262,7 +262,7 @@ MangaFolderPlan planMangaFolders({
   final List<String> mokuroPaths = <String>[
     for (final String path in allMokuroPaths)
       if (mokuroSet.contains(path)) path,
-  ]..sort(_compareIgnoreCase);
+  ]..sort(naturalCompare);
 
   final Map<String, MangaSeriesVolume> seriesOf = <String, MangaSeriesVolume>{};
   final List<String> candidates = <String>[];
@@ -285,7 +285,7 @@ MangaFolderPlan planMangaFolders({
         seriesOf.addAll(volumes);
       }
     }
-    candidates.sort(_compareIgnoreCase);
+    candidates.sort(naturalCompare);
   }
   // 下面三处「X 与候选目录是否同一 / 互为祖先后代」都按祖先链查表，不再对每个候选
   // 线性扫一遍全部 `.mokuro` / 页图目录 / 单文件卷：那是 候选数 ×（页图目录数 + 卷数）
@@ -476,6 +476,3 @@ MangaFolderPlan planMangaFoldersInDirectory(Directory root) {
   walk(root);
   return planMangaFolders(rootPath: root.path, filePaths: files);
 }
-
-int _compareIgnoreCase(String a, String b) =>
-    a.toLowerCase().compareTo(b.toLowerCase());

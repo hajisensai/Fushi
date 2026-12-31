@@ -6,6 +6,7 @@ import 'dart:typed_data' show Float64List;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/misc/view_display.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 /// 粗滚轮一档才需要补间；触控板 / 高精度滚轮本来就连续上报小 delta，再套一层动画
@@ -519,10 +520,10 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
   /// 一帧的时长（按 [p] 所在显示器刷新率），作为滑行轨迹的起步提前量。
   static Duration _frameInterval(ScrollPosition p) {
     final BuildContext context = p.context.storageContext;
-    final double hz = context.mounted
-        ? View.maybeOf(context)?.display.refreshRate ?? 60
-        : 60;
-    final double safeHz = hz.isFinite && hz >= 24 ? hz : 60;
+    final double hz = displayRefreshRateOfView(
+      context.mounted ? View.maybeOf(context) : null,
+    );
+    final double safeHz = hz >= 24 ? hz : kFallbackDisplayRefreshRate;
     return Duration(
       microseconds: (Duration.microsecondsPerSecond / safeHz).round(),
     );

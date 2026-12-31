@@ -7,6 +7,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 
 /// 可以指派 AI 提供商的功能。
@@ -258,13 +259,24 @@ class AiFeatureAssignments {
         (feature.followsDefaultProvider ? defaultProviderId : null);
   }
 
+  /// 这次调用里 [feature] 该问谁：[configured] 的那家；外部 AI 发起、用户选了由它自己做时
+  /// 是占位提供商（[kExternalAiPlaceholderProvider]），流程照走到问 AI 那一步、把要问的
+  /// 内容交出去，不发请求。运行时一律用这个；只想知道「配的是哪家」（设置页、说明文字）
+  /// 用 [configured]。
+  AiProviderConfig? resolve(
+    AiFeature feature,
+    Iterable<AiProviderConfig> providers,
+  ) => aiFeatureHandedToAgent(feature)
+      ? kExternalAiPlaceholderProvider
+      : configured(feature, providers);
+
   /// 解析出这个功能**当前真能用**的提供商。
   ///
   /// 三种情况都退化成 null，由调用方统一提示「先去设置里配一家 AI」：
   /// 没指派（也没默认或被显式关掉）、指派的那家已被删掉、指派的那家没配全
   /// （[AiProviderConfig.isUsable]）。显式指派的那家失效时**不**回退到默认——
   /// 用户点名要这一家，静默换一家跑，结果变了也没法解释。
-  AiProviderConfig? resolve(
+  AiProviderConfig? configured(
     AiFeature feature,
     Iterable<AiProviderConfig> providers,
   ) {

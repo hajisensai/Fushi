@@ -125,7 +125,7 @@ void main() {
       generator('release.yml', 'tests')['with']['seed'],
       r"${{ matrix.part == 'checks' }}",
     );
-    for (final String platform in <String>['macos', 'windows']) {
+    for (final String platform in <String>['macos', 'windows', 'ios']) {
       expect(
         generator('release-desktop.yml', platform)['with']['seed'],
         r"${{ inputs.mode == 'release' }}",

@@ -1124,3 +1124,39 @@ The zone is now resolved once at pointer down
 sideways keeps adjusting what it started with. Null = halves.
 
 Guard: `fushi/test/media/video/video_subtitle_browser_gesture_test.dart`.
+
+## Zero-duration controls fade: `VideoControlsMountState`
+
+`video_controls_fade.dart`, `material.dart`, `material_desktop.dart`.
+
+Fushi passes `controlsTransitionDuration: Duration.zero` on e-ink and with
+reduced motion. An implicit animation with a zero duration calls `onEnd`
+synchronously from `didUpdateWidget`, so the upstream `setState(() => mount =
+false)` there ran during build and asserted ("setState() or markNeedsBuild()
+called during build").
+
+Fork: both control States take `mount` / `visible` from one mixin. When the fade
+has no duration, setting `visible = false` drops `mount` in the same `setState`;
+`onEnd` only acts when there is still something mounted.
+
+Guard: `fushi/test/third_party/media_kit_video_zero_duration_fade_test.dart`.
+
+## One owner of the platform wakelock: `Wakelock`
+
+`lib/src/utils/wakelock.dart`, new public entry `lib/wakelock.dart`.
+
+Upstream counts its own instances but calls `WakelockPlus.enable()` on every
+increment, and the host app called `WakelockPlus` on its own next to it. Two
+writers undo each other (pausing a video let the screen sleep under an open
+book), and on Linux every extra enable leaks a `ScreenSaver` inhibitor: the
+plugin has room for one cookie, so the screen never locks again until exit.
+
+Fork: `Wakelock` is the only caller of `WakelockPlus` in the process. Each
+instance is a holder; the platform hears about changes of the combined state
+only, serialized. A failed call is retried when anything changed while it was in
+flight, and a failed release is repeated before the next enable so that its
+cookie is not overwritten. The host app takes its own instances through
+`package:media_kit_video/wakelock.dart`.
+
+Guard: `fushi/test/utils/screen_wakelock_test.dart`,
+`fushi/test/utils/screen_wakelock_guard_test.dart`.

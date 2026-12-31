@@ -4,8 +4,6 @@ import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'
     show
-        EnumDeclaration,
-        EnumConstantDeclaration,
         VariableDeclarationList,
         VariableDeclaration,
         CompilationUnit,
@@ -14,6 +12,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         PrefixExpression,
         PostfixExpression,
         SimpleIdentifier;
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:test/test.dart';
 
 import '../../../helpers/dart_decl_ast.dart';
@@ -205,28 +204,44 @@ void main() {
     final String session = File(
       'lib/src/media/video/session/video_episode_session.dart',
     ).readAsStringSync();
-    final EnumDeclaration tasks =
-        DartSource(session).typeDeclaration('VideoEpisodeTaskKind')
-            as EnumDeclaration;
     final Set<String> kinds = <String>{
-      for (final EnumConstantDeclaration task in tasks.body.constants)
-        task.name.lexeme,
+      for (final VideoEpisodeTaskKind kind in VideoEpisodeTaskKind.values)
+        kind.name,
     };
     expect(kinds, isNotEmpty);
     for (final String kind in kinds) {
       expect(
         RegExp(
-          '_episodeSlot\\.(?:beginTask|currentTask)\\(\\s*VideoEpisodeTaskKind\\.$kind\\b',
+          '(?:_episodeSlot|session)\\.beginTask\\(\\s*VideoEpisodeTaskKind\\.$kind\\b',
         ).hasMatch(all),
         isTrue,
         reason: '$kind 没有开工点：删掉这个枚举项',
       );
     }
-    // 任务票只能由槽位发：没有公开构造函数。
+    // 票只能沿参数传：没有「此刻有效的那一张」的入口，借到的会是别人刚开的（BUG-6968）。
+    for (final String type in <String>[
+      'VideoEpisodeTask',
+      'VideoTrackTicket',
+      'VideoTrackChoice',
+      'VideoTrackRestore',
+      'VideoTrackRestores',
+    ]) {
+      expect(
+        RegExp(
+          '^  $type\\??(?: get)? (?!beginTask\\b|chooseTrack\\b|restoreTracks\\b)[a-z]\\w*(?:\\(| =>)',
+          multiLine: true,
+        ).allMatches(session).map((RegExpMatch m) => m[0]),
+        isEmpty,
+        reason: '会话库里不得有别的成员交出一张 $type',
+      );
+    }
+    // 任务票只能由槽位 / 一程自己发：没有公开构造函数。
     expect(session, contains('VideoEpisodeTask._(this._session, this.kind);'));
     expect(
       session,
-      contains('VideoEpisodeSession._(this._slot, this.identity, this.state);'),
+      contains(
+        'VideoEpisodeSession._(this._slot, this.identity, this.state, this._content);',
+      ),
     );
     expect(session, contains('RemotePlaybackInstance._(this.session'));
   });

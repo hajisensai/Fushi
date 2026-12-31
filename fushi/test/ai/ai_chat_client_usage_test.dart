@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -11,6 +12,7 @@ import 'package:http/testing.dart';
 /// （费用统计要把缺失当「未知」单独计数）；`complete` 委托它、行为不变。
 void main() {
   AiChatClient clientReturning(Object? body) => AiChatClient(
+    feature: AiFeature.agent,
     rateLimiter: AiRateLimiter(),
     client: MockClient(
       (http.Request request) async => http.Response(
@@ -203,6 +205,7 @@ void main() {
 
   test('空正文仍抛 empty_response（与 complete 同一口径）', () async {
     final AiChatClient empty = AiChatClient(
+      feature: AiFeature.agent,
       rateLimiter: AiRateLimiter(),
       client: MockClient(
         (http.Request request) async => http.Response(

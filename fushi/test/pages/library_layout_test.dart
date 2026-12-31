@@ -670,7 +670,7 @@ void main() {
             selectedCount: 1,
             onSelectAll: () {},
             onInvertSelection: () {},
-            actions: const <Widget>[],
+            actions: const <BatchAction>[],
           ),
       ],
     );

@@ -93,7 +93,8 @@ void main() {
   group('summarizeBackupEntries video visibility', () {
     BackupMeta metaWith({int? videoBookCount}) => BackupMeta(
       appVersion: '1.0.0',
-      schemaVersion: 1,
+      // 清单行数只在写它时的规则版本不旧于视频类别时才采信，这里要的是「新备份」。
+      schemaVersion: kFushiDbSchemaVersion,
       createdAt: DateTime(2026, 7, 7),
       bookCount: 0,
       statsCount: 0,

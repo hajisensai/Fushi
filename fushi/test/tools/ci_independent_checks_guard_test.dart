@@ -581,7 +581,7 @@ void main() {
           file: 'release.yml',
           text: mutate(
             'release.yml',
-            "(needs.tests.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')) && ",
+            "needs.tests.result == 'success' && ",
             '',
           ),
         ),
@@ -611,8 +611,7 @@ void main() {
       expect(v, contains(m), reason: '$label\n${v.join('\n')}');
     }
 
-    const String gate =
-        "(needs.tests.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped'))";
+    const String gate = "needs.tests.result == 'success'";
 
     test('N1 / N1b / N2：publish-android 对 tests 的门控放宽 / 恒真 / 删掉', () {
       red(
@@ -844,6 +843,10 @@ void main() {
       );
     });
 
+    // 真 workflow 的发布门没有「跳过测试也放行」的分支；这里人为加上，看守卫认不认得出来。
+    String orSkipped(String proof) =>
+        "(needs.tests.result == 'success' || ($proof && needs.tests.result == 'skipped'))";
+
     test('N14：放行 skipped 的门控项不是上游自身 if 的取反', () {
       red(
         'N14',
@@ -851,21 +854,8 @@ void main() {
           file: 'release.yml',
           text: mutate(
             'release.yml',
-            "(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')",
-            "(github.event.inputs.channel != 'formal' && needs.tests.result == 'skipped')",
-          ),
-        ),
-        contains('证明不了 tests 红了它不跑'),
-      );
-      // 只取上游取反的一半也不行：tests 的 if 是 !(dispatch && skip_tests)。
-      red(
-        'N14b',
-        violationsWith(
-          file: 'release.yml',
-          text: mutate(
-            'release.yml',
-            "(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')",
-            "(github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')",
+            gate,
+            orSkipped("github.event.inputs.channel != 'formal'"),
           ),
         ),
         contains('证明不了 tests 红了它不跑'),
@@ -974,17 +964,11 @@ void main() {
         (String c) => c.startsWith("(github.event_name != 'release'"),
       );
       final String inner = tag.substring(1, tag.length - 1);
-      const String branch =
-          "(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')";
       red(
         'N18',
         violationsWith(
           file: 'release.yml',
-          text: mutate(
-            'release.yml',
-            branch,
-            "((!$inner) && needs.tests.result == 'skipped')",
-          ),
+          text: mutate('release.yml', gate, orSkipped('(!$inner)')),
         ),
         contains('证明不了 tests 红了它不跑'),
       );
@@ -992,11 +976,7 @@ void main() {
       expect(
         violationsWith(
           file: 'release.yml',
-          text: mutate(
-            'release.yml',
-            branch,
-            "(!($inner) && needs.tests.result == 'skipped')",
-          ),
+          text: mutate('release.yml', gate, orSkipped('!($inner)')),
         ),
         isEmpty,
       );

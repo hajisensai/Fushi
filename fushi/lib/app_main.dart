@@ -44,6 +44,7 @@ import 'package:receive_intent/receive_intent.dart' as intents;
 import 'package:stack_trace/stack_trace.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/stale_pointer_guard.dart';
+import 'package:fushi/src/utils/misc/system_overlay_style.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -254,6 +255,10 @@ import 'package:fushi/src/media/library_curate/library_agent_review.dart'
     show registerAppLibraryAgentReviewer;
 import 'package:fushi/src/media/library_curate/library_curate_host.dart'
     show registerAppLibraryCurator;
+import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart'
+    show registerLookupPopupSettingsPanel;
+import 'package:fushi/src/lookup/lookup_popup_settings_service.dart';
+import 'package:fushi/src/pages/implementations/lookup_popup_settings_panel.dart';
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/ctl_library_import.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -362,36 +367,6 @@ AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
 /// 与 Android / iOS / macOS 的入站链接同一个分流口——新增一类链接不必再改这里
 /// （守卫 desktop_incoming_link_routing_guard_test）。
 final List<String> _pendingArgvIncomingLinks = <String>[];
-
-/// Single source of truth for the status/navigation bar overlay style.
-///
-/// Maps an app [brightness] to the matching system bar icon brightness while
-/// keeping both bars transparent + uncontrasted for edge-to-edge layout. Used
-/// both at startup (keyed off the platform brightness, to avoid a white flash
-/// before init) and at runtime via an [AnnotatedRegion] keyed off the live
-/// theme brightness, so the system navigation bar follows in-app theme
-/// switches instead of being frozen at the launch-time platform brightness.
-SystemUiOverlayStyle fushiSystemOverlayStyle(Brightness brightness) {
-  // A dark app surface needs light (bright) bar icons; a light surface needs
-  // dark icons. We set the icon brightnesses *explicitly* rather than reuse
-  // SystemUiOverlayStyle.light/.dark, because both of those presets hardcode
-  // systemNavigationBarIconBrightness: Brightness.light (they assume an opaque
-  // black nav bar). With our transparent edge-to-edge nav bar that would leave
-  // the gesture pill / buttons light on a light theme — invisible, and frozen
-  // across theme switches.
-  final iconBrightness = brightness == Brightness.dark
-      ? Brightness.light
-      : Brightness.dark;
-  return SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: iconBrightness,
-    // iOS: statusBarBrightness is the *background* brightness behind the bar.
-    statusBarBrightness: brightness,
-    systemNavigationBarColor: Colors.transparent,
-    systemNavigationBarIconBrightness: iconBrightness,
-    systemNavigationBarContrastEnforced: false,
-  );
-}
 
 /// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。运行期失败它自己收住，
 /// 程序错误上抛时显窗走兜底（[_FushiReaderAppState._releaseStartupFrame] 的 catch）。
@@ -703,10 +678,7 @@ void runFushiApp([List<String> args = const <String>[]]) {
         }
       });
 
-      /// Ensure wake prevention is disabled if not reverted from entering a
-      /// media source. setScreenWakelock never throws (failures such as a missing
-      /// org.freedesktop.ScreenSaver D-Bus service on Linux are only logged).
-      unawaited(setScreenWakelock(enable: false, source: 'startup'));
+      syncScreenWakelockAtStartup();
       if (Platform.isAndroid || Platform.isIOS) {
         // Home/menu shell: show both system bars. Media pages manage their own
         // immersive mode and restore the home-shell mode when they exit.
@@ -1078,6 +1050,8 @@ Future<void> _initialiseMain(
           container.read(ankiRepositoryProvider);
       appModel.hostMiningRepositoryReader = () =>
           container.read(hostMiningAnkiRepositoryProvider);
+      appModel.forwardedMiningRepositoryReader = () =>
+          container.read(forwardedMiningAnkiRepositoryProvider);
     })
     ..add(() async {
       // BUG-3439：原生 TtsChannelHandler 随 Activity 重建（引擎被保留），新 handler
@@ -1587,6 +1561,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       ),
       buildInProcessInvoker: buildInProcessOpInvoker,
     );
+    // 应用外查词窗与浏览器扩展里的「弹窗设置」面板读写设置都经这里。
+    registerLookupPopupSettingsService();
+    registerLookupPopupSettingsPanel(LookupPopupSettingsPanel.new);
     // AI 库管家：自动路径与设置页经这里拿进程级编排器（它依赖操作上下文，不能由
     // 大环里的 AppModel 直接 import）。
     registerAppLibraryCurator();
@@ -3636,6 +3613,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                             BuildContext context,
                             EditableTextState state,
                           ) => FushiTextContextMenu(
+                            fieldContext: state.context,
                             anchors: state.contextMenuAnchors,
                             buttonItems: <ContextMenuButtonItem>[
                               for (final ContextMenuButtonItem item

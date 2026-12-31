@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/node_runtime.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-1267 guard: keep the browser-extension dictionary popup byte-for-byte in
@@ -25,6 +26,7 @@ import '../helpers/source_guard.dart';
 ///
 /// flutter test cwd is the fushi package root.
 void main() {
+  final NodeTestRuntime runtime = NodeTestRuntime.probe();
   const String appPopup = 'assets/popup';
   const String extAssets = 'assets/browser_extension';
   const String extTools = '../tools/browser-extension';
@@ -236,6 +238,20 @@ void main() {
         );
       }
     });
+
+    test('content.css is what the generator makes of popup.css now', () {
+      final ProcessResult r = Process.runSync(runtime.requireNode(), <String>[
+        '$extTools/scripts/generate-content-css.mjs',
+        '--check',
+      ]);
+      expect(
+        r.exitCode,
+        0,
+        reason:
+            'popup.css or the overlay changed without a run of '
+            'generate-content-css.mjs:\n${r.stdout}\n${r.stderr}',
+      );
+    }, skip: runtime.skipReason);
 
     test('the two extension content.css mirrors are byte-identical', () {
       expect(

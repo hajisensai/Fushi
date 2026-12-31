@@ -171,7 +171,7 @@ void main() {
     ).readAsStringSync();
     final int pauseAt = plan.indexOf('    if pause_debug:');
     final int betaAt = plan.indexOf('beta = _newest_beta(');
-    final int developAt = plan.indexOf('commits/develop');
+    final int developAt = plan.indexOf('head = newest_publishable(');
     expect(pauseAt, greaterThan(0), reason: 'plan_auto 不看 pause_debug');
     expect(
       pauseAt,

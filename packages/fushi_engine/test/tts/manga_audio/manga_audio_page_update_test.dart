@@ -952,7 +952,7 @@ void main() {
         ),
       ),
     );
-    final MangaVolumeCarry carry = carryMangaVolumeState(
+    final MangaVolumeCarry carry = await carryMangaVolumeState(
       oldDir: live.path,
       stagedDir: staged.path,
     );
@@ -1315,5 +1315,230 @@ void main() {
     );
     expect(r.retired.single.file, 'u/external/1.wav');
     expect(r.retiring.single, (from: 'voices/1.wav', to: 'u/external/1.wav'));
+  });
+
+  // 只改文字框里的字（`library.ocr.blocks.set`）：页与框都没动，按内容算的签名却变了。
+  Future<bool> rewriteText(EpubBookRow row, {required bool commit}) =>
+      MangaAudioPageUpdates.guarded(db, row.bookKey, () async {
+        final MokuroPayload before = payloadOf(row);
+        final Map<String, Object?> json =
+            jsonDecode(jsonOf(row).readAsStringSync()) as Map<String, Object?>;
+        final Map<String, Object?> block =
+            (((json['pages']! as List<Object?>)[0]!
+                            as Map<String, Object?>)['blocks']!
+                        as List<Object?>)
+                    .single!
+                as Map<String, Object?>;
+        block['lines'] = <String>['改'];
+        final String after = jsonEncode(json);
+        try {
+          await MangaAudioPageUpdates.beginInPlace(
+            db,
+            bookKey: row.bookKey,
+            pageCount: before.images.length,
+            oldOcrSignature: mangaPayloadOcrSignature(before),
+            newOcrSignature: mangaPayloadOcrSignature(parseMangaJson(after)),
+          );
+          if (commit) jsonOf(row).writeAsStringSync(after);
+        } finally {
+          await MangaAudioPageUpdates.finish(db, row.bookKey);
+        }
+        return commit;
+      });
+
+  test('就地改字：演出稿与成品清单的签名跟着换，台词、声音、cue 一句不动', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2]);
+    final String key = row.bookKey;
+    final List<String> cues = await cuesOf(key);
+    final String old = mangaPayloadOcrSignature(payloadOf(row));
+
+    await rewriteText(row, commit: true);
+
+    final String now = mangaPayloadOcrSignature(payloadOf(row));
+    expect(now, isNot(old));
+    final MangaAudioScript script = await scripts().load(key);
+    expect(script.freshness(now), MangaScriptFreshness.upToDate);
+    expect(script.lines.map((MangaScriptLine l) => l.lineId), <String>[
+      'p0b0',
+      'p1b0',
+    ]);
+    final MangaRenderManifest manifest = (await MangaRenderManifest.load(
+      ownManifest(key),
+    ))!;
+    expect(manifest.engineSignature, now);
+    expect(soundsOf(ownManifest(key), manifest), <String>[
+      '0 p0b0 声1',
+      '1 p1b0 声2',
+    ]);
+    expect(await cuesOf(key), cues);
+    expect((await retiredOf(key)).pages, isEmpty);
+  });
+
+  test('就地改字没写成：日志作废，签名还是旧的，这一卷没被卡住', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2]);
+    final String old = mangaPayloadOcrSignature(payloadOf(row));
+    await rewriteText(row, commit: false);
+    expect(
+      (await scripts().load(row.bookKey)).freshness(old),
+      MangaScriptFreshness.upToDate,
+    );
+    expect(MangaAudioPageUpdates.isBlocked(row.bookKey), isFalse);
+  });
+
+  test('就地改字任何一步断电：重启后照日志做完', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2]);
+    final String key = row.bookKey;
+    MangaAudioPageUpdates.debugOnStep = (String step) async {
+      if (step != 'planned') throw const _PowerCut();
+    };
+    try {
+      await rewriteText(row, commit: true);
+    } on _PowerCut {
+      // 进程没了。
+    }
+    MangaAudioPageUpdates.debugOnStep = null;
+    MangaAudioPageUpdates.debugForgetPending();
+    await MangaAudioPageUpdates.settleAll(db);
+    final String now = mangaPayloadOcrSignature(payloadOf(row));
+    expect(
+      (await scripts().load(key)).freshness(now),
+      MangaScriptFreshness.upToDate,
+    );
+    expect(
+      (await MangaRenderManifest.load(ownManifest(key)))!.engineSignature,
+      now,
+    );
+  });
+
+  test('有引擎签名的卷就地改字：签名不变，不写日志', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2], engine: 'sig');
+    final List<String> steps = <String>[];
+    MangaAudioPageUpdates.debugOnStep = (String step) async => steps.add(step);
+    await rewriteText(row, commit: true);
+    expect(steps, isEmpty);
+    expect(
+      (await scripts().load(row.bookKey)).freshness('sig'),
+      MangaScriptFreshness.upToDate,
+    );
+  });
+
+  group('外来的文件名', () {
+    late File victim;
+    setUp(
+      () => victim = File(p.join(tmp.path, 'home', 'victim.txt'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('mine'),
+    );
+
+    for (final String slot in <String>['rename', 'retire', 'restore']) {
+      for (final bool absolute in <bool>[true, false]) {
+        test('换页日志的 $slot 指到成品目录外（绝对路径 $absolute）：整份作废', () async {
+          final EpubBookRow row = await produce(seeds: <int>[1, 2, 3]);
+          final String key = row.bookKey;
+          MangaAudioPageUpdates.debugOnStep = (String step) async {
+            if (step == 'prepared') throw const _PowerCut();
+          };
+          page('000.png', 9);
+          await SourceLibraryScanner(
+            db,
+            host: _ScanHost(),
+            transcribeAudiobook: null,
+            requestVideoContentFullHash: () {},
+          ).scan((await db.getMediaSourceById(source))!);
+          MangaAudioPageUpdates.debugOnStep = null;
+          final File journal = area(EngineStorageArea.ttsCast)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .singleWhere((File f) => p.basename(f.path) == 'journal.json');
+          final Map<String, Object?> json =
+              jsonDecode(journal.readAsStringSync()) as Map<String, Object?>;
+          expect(json['state'], 'prepared');
+          final Map<String, Object?> audio =
+              (json['files']! as Map<String, Object?>)['audio']!
+                  as Map<String, Object?>;
+          final String out = absolute
+              ? victim.path
+              : p.relative(victim.path, from: ownManifest(key).parent.path);
+          audio[slot] = <Object?>[
+            ...audio[slot]! as List<Object?>,
+            <String>[out, 'stolen.m4a'],
+            <String>['p0b0.m4a', out],
+          ];
+          journal.writeAsStringSync(jsonEncode(json));
+          MangaAudioPageUpdates.debugForgetPending();
+          await MangaAudioPageUpdates.settleAll(db);
+          expect(victim.readAsStringSync(), 'mine');
+          expect(
+            File(
+              p.join(ownManifest(key).parent.path, 'stolen.m4a'),
+            ).existsSync(),
+            isFalse,
+          );
+          expect(journal.existsSync(), isFalse);
+          expect(MangaAudioPageUpdates.isBlocked(key), isFalse);
+        });
+      }
+    }
+
+    test('成品清单里的文件名指到目录外：换页时不拷、不删它', () async {
+      final EpubBookRow row = await produce(seeds: <int>[1, 2, 3]);
+      final File file = ownManifest(row.bookKey);
+      final Map<String, Object?> json =
+          jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      ((json['lines']! as List<Object?>)[1]! as Map<String, Object?>)['f'] = p
+          .relative(victim.path, from: file.parent.path);
+      file.writeAsStringSync(jsonEncode(json));
+      imageFile('002.png').deleteSync();
+      await scan();
+      expect(victim.readAsStringSync(), 'mine');
+      expect(
+        area(EngineStorageArea.mangaAudio)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((File f) => f.readAsStringSync() == 'mine'),
+        isEmpty,
+      );
+    });
+
+    test('演出稿与账本的提交日志指到别处：整份作废', () async {
+      final Directory cast = area(EngineStorageArea.ttsCast);
+      await scripts().save('k', MangaAudioScript());
+      final File script = scripts().fileFor('k');
+      final String before = script.readAsStringSync();
+      final File journal = File(
+        p.join(
+          cast.path,
+          script.uri.pathSegments.last.replaceFirst(
+            RegExp(r'\..*$'),
+            '.manga-annotation.commit',
+          ),
+        ),
+      );
+      for (final String out in <String>[
+        victim.path,
+        p.relative(victim.path, from: cast.path),
+      ]) {
+        journal.writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'version': 1,
+            'files': <Object?>[
+              <String, Object?>{
+                'path': p.basename(script.path),
+                'before': base64Encode(utf8.encode(before)),
+                'after': base64Encode(utf8.encode('{}')),
+              },
+              <String, Object?>{
+                'path': out,
+                'before': base64Encode(utf8.encode('mine')),
+              },
+            ],
+          }),
+        );
+        await scripts().load('k');
+        expect(victim.readAsStringSync(), 'mine');
+        expect(script.readAsStringSync(), before);
+        expect(journal.existsSync(), isFalse);
+      }
+    });
   });
 }

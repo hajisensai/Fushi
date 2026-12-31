@@ -391,6 +391,7 @@ class _FushiWebBrowserHomePageState
       message: site.name,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     await _saveSites(removeWebBrowserSite(_sites, site));
@@ -662,50 +663,57 @@ class _WebBrowserSiteBlock extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  const Spacer(),
-                  if (playerBadge != null)
-                    Flexible(
-                      flex: 4,
-                      child: FushiTooltip(
-                        message: playerBadge,
-                        child: DecoratedBox(
-                          key: ValueKey<String>(
-                            'web-browser-site-player-${site.url}',
-                          ),
-                          decoration: ShapeDecoration(
-                            shape: const StadiumBorder(),
-                            color: colors.onContainer.withValues(alpha: 0.12),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                FushiIcon(
-                                  FushiIcons.playCircle,
-                                  size: 14,
-                                  color: colors.onContainer,
+                  Expanded(
+                    child: playerBadge != null
+                        ? Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            heightFactor: 1,
+                            child: FushiTooltip(
+                              message: playerBadge,
+                              child: DecoratedBox(
+                                key: ValueKey<String>(
+                                  'web-browser-site-player-${site.url}',
                                 ),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    playerBadge,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: FushiPosterText.badge
-                                        .on(base)
-                                        .copyWith(color: colors.onContainer),
+                                decoration: ShapeDecoration(
+                                  shape: const StadiumBorder(),
+                                  color: colors.onContainer.withValues(
+                                    alpha: 0.12,
                                   ),
                                 ),
-                              ],
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      FushiIcon(
+                                        FushiIcons.playCircle,
+                                        size: 14,
+                                        color: colors.onContainer,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          playerBadge,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: FushiPosterText.badge
+                                              .on(base)
+                                              .copyWith(
+                                                color: colors.onContainer,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ),
-                    ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 ],
               ),
               const Spacer(),

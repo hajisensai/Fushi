@@ -22,6 +22,7 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
@@ -2889,7 +2890,8 @@ void main() {
       crumbs = Directory.systemTemp.createTempSync('srs_crumbs_');
       ActivityBreadcrumb.directoryResolver = () => crumbs;
     });
-    tearDown(() {
+    tearDown(() async {
+      await HeldMarkerFile.closeAllForTesting();
       ActivityBreadcrumb.directoryResolver = () =>
           ErrorLogService.instance.appDirectory;
       crumbs.deleteSync(recursive: true);
@@ -2897,6 +2899,10 @@ void main() {
 
     File crumb() =>
         File(p.join(crumbs.path, 'activity_$kSrsSyncActivity.breadcrumb'));
+
+    /// 空白 = 没有面包屑（清除不删文件，见 [HeldMarkerFile]）。
+    bool hasCrumb() =>
+        crumb().existsSync() && crumb().readAsStringSync().trim().isNotEmpty;
 
     test('同一后端排队中的请求合并成一轮，已开跑的不复用', () async {
       final Completer<void> gate = Completer<void>();
@@ -2918,7 +2924,7 @@ void main() {
               SrsLocationKey? locationKey,
             }) async {
               runs++;
-              crumbDuringRun = crumb().existsSync();
+              crumbDuringRun = hasCrumb();
               if (runs == 1) await gate.future;
               return SrsSync2Report();
             },
@@ -2936,7 +2942,7 @@ void main() {
       await Future.wait(<Future<SrsSync2Report>>[first, a, b, c]);
       expect(runs, 2, reason: '排队中的三次触发只跑一轮');
       expect(crumbDuringRun, isTrue, reason: '跑的时候要有活动面包屑');
-      expect(crumb().existsSync(), isFalse, reason: '跑完删掉面包屑');
+      expect(hasCrumb(), isFalse, reason: '跑完清掉面包屑');
       expect(s.roundStatsFor(backend).queued, 0);
       expect(s.roundStatsFor(backend).running, 0);
     });
@@ -2969,7 +2975,7 @@ void main() {
       expect(atStore, contains('stage=start:store '));
       expect(atKey, contains('stage=start:directoryKey '));
       expect(atKey, contains('rss='));
-      expect(crumb().existsSync(), isFalse, reason: '跑完删掉面包屑');
+      expect(hasCrumb(), isFalse, reason: '跑完清掉面包屑');
     });
 
     test(
@@ -3002,7 +3008,7 @@ void main() {
           final SrsSyncProgress? v = srsSyncProgress.value;
           if (v == null) return;
           seen.add(v);
-          if (crumb().existsSync()) crumbsSeen.add(crumb().readAsStringSync());
+          if (hasCrumb()) crumbsSeen.add(crumb().readAsStringSync());
         }
 
         srsSyncProgress.addListener(onProgress);
@@ -3035,7 +3041,7 @@ void main() {
           isTrue,
           reason: '跑的时候要有活动面包屑',
         );
-        expect(crumb().existsSync(), isFalse, reason: '跑完删掉面包屑');
+        expect(hasCrumb(), isFalse, reason: '跑完清掉面包屑');
         expect(srsSyncProgress.value, isNull);
         expect(await store.note(rain), isNotNull, reason: '段确实收进了本机');
       },
@@ -3212,7 +3218,7 @@ void main() {
       );
       expect(s.roundStatsFor(backend).consecutiveFailures, 2);
       expect(s.roundStatsFor(backend).lastFailureAt, isNotNull);
-      expect(crumb().existsSync(), isFalse);
+      expect(hasCrumb(), isFalse);
       await s.syncWithBackend(backend);
       expect(s.roundStatsFor(backend).consecutiveFailures, 0);
     });
@@ -3230,7 +3236,7 @@ void main() {
       expect(recovered.single.source, kActivityCrashRecoveredSource);
       expect(recovered.single.text, contains('srs_sync'));
       expect(recovered.single.text, contains('stage=uploading'));
-      expect(crumb().existsSync(), isFalse);
+      expect(hasCrumb(), isFalse);
     });
   });
 }

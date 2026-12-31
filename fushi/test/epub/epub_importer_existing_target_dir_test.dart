@@ -104,12 +104,12 @@ void main() {
       } catch (_) {}
     });
 
-    test('target missing: plain rename', () {
+    test('target missing: plain rename', () async {
       final String src = p.join(tmp.path, '.tmp-1');
       _seedDir(src, 'fresh.txt');
       final String target = p.join(tmp.path, 'Book');
 
-      final String result = EpubImporter.moveExtractedDirIntoPlace(
+      final String result = await EpubImporter.moveExtractedDirIntoPlace(
         srcDir: Directory(src),
         targetDir: target,
         liveExtractDirs: const <String>[],
@@ -120,38 +120,41 @@ void main() {
       expect(Directory(src).existsSync(), isFalse);
     });
 
-    test('unowned non-empty target: atomically replaced, no .bak leftover', () {
-      final String src = p.join(tmp.path, '.tmp-1');
-      _seedDir(src, 'fresh.txt');
-      final String target = p.join(tmp.path, 'Book');
-      _seedDir(target, 'stale.txt');
+    test(
+      'unowned non-empty target: atomically replaced, no .bak leftover',
+      () async {
+        final String src = p.join(tmp.path, '.tmp-1');
+        _seedDir(src, 'fresh.txt');
+        final String target = p.join(tmp.path, 'Book');
+        _seedDir(target, 'stale.txt');
 
-      final String result = EpubImporter.moveExtractedDirIntoPlace(
-        srcDir: Directory(src),
-        targetDir: target,
-        // A live row pointing elsewhere must not protect this orphan.
-        liveExtractDirs: <String>[p.join(tmp.path, 'OtherBook'), ''],
-      );
+        final String result = await EpubImporter.moveExtractedDirIntoPlace(
+          srcDir: Directory(src),
+          targetDir: target,
+          // A live row pointing elsewhere must not protect this orphan.
+          liveExtractDirs: <String>[p.join(tmp.path, 'OtherBook'), ''],
+        );
 
-      expect(result, target);
-      expect(
-        File(p.join(target, 'fresh.txt')).existsSync(),
-        isTrue,
-        reason: 'fresh download content must win',
-      );
-      expect(
-        File(p.join(target, 'stale.txt')).existsSync(),
-        isFalse,
-        reason: 'orphan leftover content must be gone',
-      );
-      expect(
-        _bakSiblings(target),
-        isEmpty,
-        reason: 'the .bak staging dir must be cleaned up',
-      );
-    });
+        expect(result, target);
+        expect(
+          File(p.join(target, 'fresh.txt')).existsSync(),
+          isTrue,
+          reason: 'fresh download content must win',
+        );
+        expect(
+          File(p.join(target, 'stale.txt')).existsSync(),
+          isFalse,
+          reason: 'orphan leftover content must be gone',
+        );
+        expect(
+          _bakSiblings(target),
+          isEmpty,
+          reason: 'the .bak staging dir must be cleaned up',
+        );
+      },
+    );
 
-    test('interrupted replace rolls the previous dir back', () {
+    test('interrupted replace rolls the previous dir back', () async {
       // Simulate the move failing mid-replace: the source dir vanishes after
       // the existence check (renameSync throws). The pre-existing target must
       // be restored from its .bak, not lost.
@@ -159,8 +162,8 @@ void main() {
       final String target = p.join(tmp.path, 'Book');
       _seedDir(target, 'stale.txt');
 
-      expect(
-        () => EpubImporter.moveExtractedDirIntoPlace(
+      await expectLater(
+        EpubImporter.moveExtractedDirIntoPlace(
           srcDir: Directory(src), // does not exist -> rename throws
           targetDir: target,
           liveExtractDirs: const <String>[],
@@ -180,37 +183,40 @@ void main() {
       );
     });
 
-    test('target owned by a live row: untouched, new book gets ~n sibling', () {
-      final String src = p.join(tmp.path, '.tmp-1');
-      _seedDir(src, 'fresh.txt');
-      final String target = p.join(tmp.path, 'Book');
-      _seedDir(target, 'owned.txt');
+    test(
+      'target owned by a live row: untouched, new book gets ~n sibling',
+      () async {
+        final String src = p.join(tmp.path, '.tmp-1');
+        _seedDir(src, 'fresh.txt');
+        final String target = p.join(tmp.path, 'Book');
+        _seedDir(target, 'owned.txt');
 
-      final String result = EpubImporter.moveExtractedDirIntoPlace(
-        srcDir: Directory(src),
-        targetDir: target,
-        // The extract_dir column is the truth: some live book lives in the
-        // key-named dir (legacy naming) -> never replace it.
-        liveExtractDirs: <String>[target],
-      );
+        final String result = await EpubImporter.moveExtractedDirIntoPlace(
+          srcDir: Directory(src),
+          targetDir: target,
+          // The extract_dir column is the truth: some live book lives in the
+          // key-named dir (legacy naming) -> never replace it.
+          liveExtractDirs: <String>[target],
+        );
 
-      expect(result, '$target~2');
-      expect(
-        File(p.join(target, 'owned.txt')).existsSync(),
-        isTrue,
-        reason: 'a live book directory must never be touched',
-      );
-      expect(File(p.join('$target~2', 'fresh.txt')).existsSync(), isTrue);
-    });
+        expect(result, '$target~2');
+        expect(
+          File(p.join(target, 'owned.txt')).existsSync(),
+          isTrue,
+          reason: 'a live book directory must never be touched',
+        );
+        expect(File(p.join('$target~2', 'fresh.txt')).existsSync(), isTrue);
+      },
+    );
 
-    test('owned target with ~2 already taken falls through to ~3', () {
+    test('owned target with ~2 already taken falls through to ~3', () async {
       final String src = p.join(tmp.path, '.tmp-1');
       _seedDir(src, 'fresh.txt');
       final String target = p.join(tmp.path, 'Book');
       _seedDir(target, 'owned.txt');
       _seedDir('$target~2', 'other.txt');
 
-      final String result = EpubImporter.moveExtractedDirIntoPlace(
+      final String result = await EpubImporter.moveExtractedDirIntoPlace(
         srcDir: Directory(src),
         targetDir: target,
         liveExtractDirs: <String>[target],
@@ -242,14 +248,14 @@ void main() {
 
       test(
         'target missing: recursive copy moves content and deletes source',
-        () {
+        () async {
           final String src = p.join(tmp.path, '.tmp-1');
           _seedDir(src, 'top.txt');
           // A nested subdirectory + file to prove the copy recurses.
           _seedDir(p.join(src, 'OEBPS'), 'chapter.xhtml');
           final String target = p.join(tmp.path, 'Book');
 
-          final String result = EpubImporter.moveExtractedDirIntoPlace(
+          final String result = await EpubImporter.moveExtractedDirIntoPlace(
             srcDir: Directory(src),
             targetDir: target,
             liveExtractDirs: const <String>[],
@@ -271,60 +277,66 @@ void main() {
         },
       );
 
-      test('unowned non-empty target: replaced via copy, no .bak leftover', () {
-        final String src = p.join(tmp.path, '.tmp-1');
-        _seedDir(src, 'fresh.txt');
-        final String target = p.join(tmp.path, 'Book');
-        _seedDir(target, 'stale.txt');
+      test(
+        'unowned non-empty target: replaced via copy, no .bak leftover',
+        () async {
+          final String src = p.join(tmp.path, '.tmp-1');
+          _seedDir(src, 'fresh.txt');
+          final String target = p.join(tmp.path, 'Book');
+          _seedDir(target, 'stale.txt');
 
-        final String result = EpubImporter.moveExtractedDirIntoPlace(
-          srcDir: Directory(src),
-          targetDir: target,
-          liveExtractDirs: <String>[p.join(tmp.path, 'OtherBook'), ''],
-          forceCopyFallback: true,
-        );
+          final String result = await EpubImporter.moveExtractedDirIntoPlace(
+            srcDir: Directory(src),
+            targetDir: target,
+            liveExtractDirs: <String>[p.join(tmp.path, 'OtherBook'), ''],
+            forceCopyFallback: true,
+          );
 
-        expect(result, target);
-        expect(
-          File(p.join(target, 'fresh.txt')).existsSync(),
-          isTrue,
-          reason: 'fresh download content must win',
-        );
-        expect(
-          File(p.join(target, 'stale.txt')).existsSync(),
-          isFalse,
-          reason: 'orphan leftover content must be gone',
-        );
-        expect(Directory(src).existsSync(), isFalse);
-        expect(
-          _bakSiblings(target),
-          isEmpty,
-          reason: 'the .bak staging dir must be cleaned up',
-        );
-      });
+          expect(result, target);
+          expect(
+            File(p.join(target, 'fresh.txt')).existsSync(),
+            isTrue,
+            reason: 'fresh download content must win',
+          );
+          expect(
+            File(p.join(target, 'stale.txt')).existsSync(),
+            isFalse,
+            reason: 'orphan leftover content must be gone',
+          );
+          expect(Directory(src).existsSync(), isFalse);
+          expect(
+            _bakSiblings(target),
+            isEmpty,
+            reason: 'the .bak staging dir must be cleaned up',
+          );
+        },
+      );
 
-      test('target owned by a live row: new book gets ~2 sibling via copy', () {
-        final String src = p.join(tmp.path, '.tmp-1');
-        _seedDir(src, 'fresh.txt');
-        final String target = p.join(tmp.path, 'Book');
-        _seedDir(target, 'owned.txt');
+      test(
+        'target owned by a live row: new book gets ~2 sibling via copy',
+        () async {
+          final String src = p.join(tmp.path, '.tmp-1');
+          _seedDir(src, 'fresh.txt');
+          final String target = p.join(tmp.path, 'Book');
+          _seedDir(target, 'owned.txt');
 
-        final String result = EpubImporter.moveExtractedDirIntoPlace(
-          srcDir: Directory(src),
-          targetDir: target,
-          liveExtractDirs: <String>[target],
-          forceCopyFallback: true,
-        );
+          final String result = await EpubImporter.moveExtractedDirIntoPlace(
+            srcDir: Directory(src),
+            targetDir: target,
+            liveExtractDirs: <String>[target],
+            forceCopyFallback: true,
+          );
 
-        expect(result, '$target~2');
-        expect(
-          File(p.join(target, 'owned.txt')).existsSync(),
-          isTrue,
-          reason: 'a live book directory must never be touched',
-        );
-        expect(File(p.join('$target~2', 'fresh.txt')).existsSync(), isTrue);
-        expect(Directory(src).existsSync(), isFalse);
-      });
+          expect(result, '$target~2');
+          expect(
+            File(p.join(target, 'owned.txt')).existsSync(),
+            isTrue,
+            reason: 'a live book directory must never be touched',
+          );
+          expect(File(p.join('$target~2', 'fresh.txt')).existsSync(), isTrue);
+          expect(Directory(src).existsSync(), isFalse);
+        },
+      );
     },
   );
 

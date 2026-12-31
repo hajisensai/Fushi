@@ -6,6 +6,7 @@
 //    不再混进 empty_response 或把半截正文当回复。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -36,6 +37,7 @@ AiProviderConfig _provider({
 ) {
   final List<Map<String, Object?>> sent = <Map<String, Object?>>[];
   final AiChatClient client = AiChatClient(
+    feature: AiFeature.agent,
     rateLimiter: AiRateLimiter(),
     client: MockClient((http.Request request) async {
       sent.add((jsonDecode(request.body) as Map).cast<String, Object?>());
@@ -327,6 +329,7 @@ void main() {
           bodyBytes: utf8.encode(
             '{"type":"error","error":{"message":"output_config: Extra inputs are not permitted"}}',
           ),
+          sentReasoning: true,
           retryAfterHeader: null,
           now: DateTime(2026),
         ).message,

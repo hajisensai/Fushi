@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <dbghelp.h>
+#include <processsnapshot.h>
 #include <shlobj.h>
 #include <cstdio>
 #include <cwchar>
@@ -19,6 +20,16 @@ namespace fushi
     // 启动时预载的 MiniDumpWriteDump（见 [PreloadMinidumpWriter]）；dbghelp 句柄
     // 故意不释放，进程生命周期内常驻。
     MiniDumpWriteDumpFn g_minidump_write_dump = nullptr;
+
+    // 告诉 dbghelp：传进去的「进程」是一份快照，不是活进程。
+    BOOL CALLBACK ReadFromSnapshot(PVOID, const PMINIDUMP_CALLBACK_INPUT input,
+      PMINIDUMP_CALLBACK_OUTPUT output)
+    {
+      if (input->CallbackType == IsProcessSnapshotCallback) {
+        output->Status = S_FALSE;
+      }
+      return TRUE;
+    }
 
     // 保存安装前的 unhandled exception filter（多半是 Flutter engine 的 crash
     // handler），写完自家 dump 后链回它，不抢占引擎既有上报。
@@ -249,6 +260,19 @@ namespace fushi
       } else {
         pos = AppendTextW(line, pos, cap, L"<not written>");
       }
+      // 出事的是哪份程序：开发构建与安装版共用这个文件，下次启动的那份只认领自己的行
+      // （BUG-6905）。路径含用户名，Dart 侧只拿它比对、不写进报告。必须是最后一个字段
+      // （路径可以带空格）。
+      pos = AppendTextW(line, pos, cap, L" pid=");
+      wchar_t pid[16];
+      pid[AppendDecW(pid, GetCurrentProcessId(), 1)] = L'\0';
+      pos = AppendTextW(line, pos, cap, pid);
+      static wchar_t exe_path[MAX_PATH];
+      const DWORD exe_len = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+      if (exe_len > 0 && exe_len < MAX_PATH) {
+        pos = AppendTextW(line, pos, cap, L" exe=");
+        pos = AppendTextW(line, pos, cap, exe_path);
+      }
       // 行尾 CRLF 用字符数组拼，不写成以反斜杠开头的宽字符串字面量：路径字面量守卫
       // （wgc_capture_logging_guard_test，防 MSVC C4129 吞分隔符）只放行转义的 L"\\。
       static constexpr wchar_t kCrlf[] = {L'\r', L'\n', L'\0'};
@@ -324,6 +348,19 @@ namespace fushi
     fp += AppendW(path + fp, L".dmp");
     path[fp] = L'\0';
 
+    // 只对快照写 dump，不碰活着的自己。对活进程写时 MiniDumpWriteDump 会先挂起其余
+    // 全部线程再分配内存；被挂起的线程里只要有一个正握着进程堆锁，写 dump 的线程就永远
+    // 等不到，整个进程从此冻死（dump 0 字节，看门狗那一行日志也写不出来）。快照是写时
+    // 复制的内存副本 + 各线程当时的上下文，拍完原进程照常跑。拍不出来（多半是可提交内存
+    // 耗尽）就放弃这一份，由调用方照「没写成」记账，不退回活进程那条路。
+    HPSS snapshot = nullptr;
+    if (PssCaptureSnapshot(GetCurrentProcess(),
+          static_cast<PSS_CAPTURE_FLAGS>(PSS_CAPTURE_VA_CLONE |
+            PSS_CAPTURE_THREADS | PSS_CAPTURE_THREAD_CONTEXT),
+          CONTEXT_ALL, &snapshot) != ERROR_SUCCESS) {
+      return false;
+    }
+
     bool written = false;
     // 动态加载 dbghelp（避免对 runner 强加链接依赖；找不到则放弃）。优先用启动时
     // [PreloadMinidumpWriter] 缓存的指针：看门狗要抓的正是「主线程卡死」，若主线程
@@ -374,15 +411,18 @@ namespace fushi
               user_streams.UserStreamArray = &aot_stream;
             }
           }
-          written = write_dump(GetCurrentProcess(), GetCurrentProcessId(), file,
+          MINIDUMP_CALLBACK_INFORMATION callback{};
+          callback.CallbackRoutine = ReadFromSnapshot;
+          written = write_dump(snapshot, GetCurrentProcessId(), file,
             type, exception_pointers ? &mei : nullptr,
             user_streams.UserStreamCount ? &user_streams : nullptr,
-            nullptr) != FALSE;
+            &callback) != FALSE;
           CloseHandle(file);
         }
       }
       if (dbghelp) FreeLibrary(dbghelp);
     }
+    PssFreeSnapshot(GetCurrentProcess(), snapshot);
     if (written && out_path) {
       for (size_t i = 0; i <= fp; ++i) out_path[i] = path[i];
     }

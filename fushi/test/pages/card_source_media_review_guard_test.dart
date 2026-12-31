@@ -479,12 +479,16 @@ void main() {
         '_reviewDeferredChoiceWrites.discard(_ReviewChoiceKind.primarySubtitle);',
       ),
     );
+    // 换行与尾逗号归 dart format 管，比对时去掉。
     expect(
-      body,
+      guard.compactCode(body).replaceAll(',)', ')'),
       contains(
-        'await _subtitleStore.savePrimary(_progressKeyOf(session), null);',
+        guard.compactCode(
+          '_subtitleStore.savePrimary(_progressKeyOf(choice.session), null)',
+        ),
       ),
     );
+    expect(body, contains('await saved;'));
   });
 
   test('BUG-3490 library online items mint fingerprint-less links', () {

@@ -7,6 +7,7 @@ import 'package:fushi_engine/updates/update_manifest_signature.dart';
 import 'package:path/path.dart' as p;
 
 import '../../tool/test_flow/git_bash.dart';
+import '../flutter_test_config.dart' as app_defaults;
 
 /// TODO-781 regression: two platform publish jobs (android / desktop) push the
 /// same update-manifest branch for the SAME release tag. The loser used to
@@ -16,7 +17,9 @@ import '../../tool/test_flow/git_bash.dart';
 /// These guards drive the REAL tool/publish_update_manifest.sh against a
 /// temporary local bare repo (no network, no GitHub) and assert the final
 /// manifest carries every platform's assets.
-void main() {
+Future<void> main() => app_defaults.testExecutable(_tests);
+
+void _tests() {
   late Directory workspace;
   late File script;
 

@@ -41,26 +41,29 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { foregroundWait } from './foreground_wait.mjs';
-import { heavyRunIn, segmentSpans } from './shell_segments.mjs';
+import { withHeavyFlag } from './shell_inner.mjs';
+import { FULL_HOLD_FLAG, HOLD_MS, STALL_ENV } from './subagent_hold_stop.mjs';
 
 const HOOK_FILE = 'subagent_wait_slice.mjs';
 
 const HOLD_FILE = 'subagent_hold_stop.mjs';
 
 /** What --install copies: this hook, the modules it imports and the hook that does the waiting. */
-export const INSTALLED_FILES = [HOOK_FILE, 'foreground_wait.mjs', 'shell_segments.mjs', HOLD_FILE];
+export const INSTALLED_FILES = [
+  HOOK_FILE, 'foreground_wait.mjs', 'shell_inner.mjs', 'shell_segments.mjs', 'heavy_commands.json', HOLD_FILE,
+];
 
-/** What --install registers. The hold waits up to 270 s, so its timeout is above that. */
+/** What --install registers. The hold's timeout (s) is above its longest wait. */
 const REGISTERED = [
   { event: 'PreToolUse', file: HOOK_FILE, matcher: 'Bash|PowerShell', timeout: 10 },
-  { event: 'SubagentStop', file: HOLD_FILE, timeout: 330 },
+  { event: 'SubagentStop', file: HOLD_FILE, args: ` ${FULL_HOLD_FLAG}`, timeout: HOLD_MS / 1000 + 60 },
 ];
 
 /**
- * How often in a row a stop hook may answer "keep going" before Claude Code ends the turn anyway. Its default of 8
- * would let an agent go after 36 minutes of one command.
+ * The least each limit of Claude Code has to be: how often in a row a stop hook may answer "keep going" (default 8), and
+ * how long a subagent may show no progress (default 600 s), which has to outlast the hold and its hook timeout.
  */
-const BLOCK_CAP = ['CLAUDE_CODE_STOP_HOOK_BLOCK_CAP', '1000'];
+const LIMITS = { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: 1000, [STALL_ENV]: HOLD_MS + 5 * 60 * 1000 };
 
 /** Why a waiting call is refused, and what to do instead. */
 export const WAIT_REFUSED =
@@ -82,30 +85,23 @@ const HEAVY_REPORT_FLAGS = /^--(?:status|stats|replay)(?:=|$)/;
  * [command] with every `heavy.dart` run given the subagent wait limit, or
  * null when it has none to give (no such run, every run already sets its
  * own limit, or a `--status` / `--stats` / `--replay` report). A run is a
- * command segment whose command word is `dart` and whose first argument is
- * `.../heavy.dart` (shell_segments.mjs heavyRunIn, the same parse
+ * command, however deep in the line, whose command word is `dart` and whose
+ * first argument is `.../heavy.dart` (shell_inner.mjs, the same parse
  * require_heavy_lease.mjs uses); a mention such as `wc -l a.dart heavy.dart`,
  * `grep -n heavy.dart x` or a heredoc body is not one, and the inserted flag
  * would break it. Each run is judged by its own flags, so a limit set on one
  * run of a chained command does not exempt the others (HBK-AUDIT-234).
  * @param {string} command
+ * @param {{ powershell?: boolean }} [options]
  * @returns {string | null}
  */
-export function withHeavyWaitLimit(command) {
-  /** @type {number[]} */
-  const insertAt = [];
-  for (const segment of segmentSpans(command)) {
-    const run = heavyRunIn(segment.text);
-    if (run === null) continue;
-    if (run.ownArgs.some((a) => a.startsWith('--wait-max-min') || HEAVY_REPORT_FLAGS.test(a))) continue;
-    insertAt.push(segment.start + run.script.end);
-  }
-  if (insertAt.length === 0) return null;
-  let out = command;
-  for (const at of insertAt.reverse()) {
-    out = `${out.slice(0, at)} --wait-max-min=${SUBAGENT_HEAVY_WAIT_MAX_MIN}${out.slice(at)}`;
-  }
-  return out;
+export function withHeavyWaitLimit(command, options) {
+  return withHeavyFlag(
+    command,
+    `--wait-max-min=${SUBAGENT_HEAVY_WAIT_MAX_MIN}`,
+    (own) => !own.some((a) => a.startsWith('--wait-max-min') || HEAVY_REPORT_FLAGS.test(a)),
+    options,
+  );
 }
 
 /**
@@ -125,7 +121,7 @@ export function slicedToolInput(payload) {
   const out = { ...input };
   let changed = false;
   if (typeof input.command === 'string') {
-    const limited = withHeavyWaitLimit(input.command);
+    const limited = withHeavyWaitLimit(input.command, { powershell: payload.tool_name === 'PowerShell' });
     if (limited !== null) {
       out.command = limited;
       changed = true;
@@ -177,7 +173,7 @@ async function main() {
 
 /**
  * Copy [INSTALLED_FILES] to `<home>/.claude/hooks/` and register the hooks ([REGISTERED]) for the user
- * in `<home>/.claude/settings.json`. Idempotent; the previous
+ * in `<home>/.claude/settings.json`, bringing older entries up to date. Idempotent; the previous
  * settings file is kept as a `.bak-subagent-wait-slice` copy.
  * @param {string} homeDir The user's home directory.
  * @returns {string[]} What was done, one line each.
@@ -202,16 +198,23 @@ export function install(homeDir) {
   const settings = JSON.parse(raw.replace(/^﻿/, ''));
   settings.hooks ??= {};
   const added = [];
-  for (const { event, file, matcher, timeout } of REGISTERED) {
+  for (const { event, file, matcher, args = '', timeout } of REGISTERED) {
     const entries = (settings.hooks[event] ??= []);
-    if (entries.some((entry) => (entry?.hooks ?? []).some((hook) => String(hook?.command ?? '').includes(file)))) continue;
-    const command = `node "${path.join(path.dirname(target), file).replace(/\\/g, '/')}"`;
+    const command = `node "${path.join(path.dirname(target), file).replace(/\\/g, '/')}"${args}`;
+    const old = entries.flatMap((entry) => entry?.hooks ?? []).find((hook) => String(hook?.command ?? '').includes(file));
+    if (old) {
+      if (old.command === command && old.timeout === timeout) continue;
+      Object.assign(old, { command, timeout });
+      added.push(`updated: ${command}`);
+      continue;
+    }
     entries.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] });
     added.push(`registered: ${command}`);
   }
-  if (settings.env?.[BLOCK_CAP[0]] === undefined) {
-    settings.env = { ...settings.env, [BLOCK_CAP[0]]: BLOCK_CAP[1] };
-    added.push(`env: ${BLOCK_CAP.join('=')}`);
+  for (const [name, least] of Object.entries(LIMITS)) {
+    if (Number(settings.env?.[name]) >= least) continue;
+    settings.env = { ...settings.env, [name]: String(least) };
+    added.push(`env: ${name}=${least}`);
   }
   if (added.length === 0) {
     done.push('already registered in settings.json');

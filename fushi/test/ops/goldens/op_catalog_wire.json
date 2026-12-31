@@ -82,6 +82,8 @@
     "POST /api/admin/library/agent/changes",
     "POST /api/admin/library/archive",
     "POST /api/admin/library/unarchive",
+    "GET /api/admin/library/removed",
+    "POST /api/admin/library/removed/restore",
     "GET /api/admin/dictionaries",
     "PUT /api/admin/dictionaries/:name",
     "DELETE /api/admin/dictionaries/:name",
@@ -163,6 +165,11 @@
     "GET /api/admin/tasks",
     "GET /api/admin/tasks/:id",
     "POST /api/admin/tasks/:id/cancel",
+    "GET /api/admin/ai/routes",
+    "PUT /api/admin/ai/routes",
+    "POST /api/admin/ai/routes/clear",
+    "GET /api/admin/ai/pending",
+    "POST /api/admin/ai/pending/done",
     "GET /api/admin/profiles/:id/combo",
     "POST /api/admin/profiles/:id/combo/split",
     "POST /api/admin/profiles/:id/combo/restore",
@@ -170,6 +177,21 @@
     "POST /api/admin/works/:book/combo/split",
     "POST /api/admin/works/:book/combo/restore",
     "POST /api/admin/music/playlists/sort",
+    "GET /api/admin/music/playlists/:uid/tracks",
+    "POST /api/admin/music/playlists",
+    "POST /api/admin/music/playlists/:uid/rename",
+    "DELETE /api/admin/music/playlists/:uid",
+    "POST /api/admin/music/playlists/:uid/tracks",
+    "POST /api/admin/music/playlists/:uid/tracks/remove",
+    "POST /api/admin/music/playlists/:uid/tracks/order",
+    "GET /api/admin/music/tracks/:uid/lyrics/search",
+    "POST /api/admin/music/tracks/:uid/lyrics/apply",
+    "GET /api/admin/music/visualizer/assets",
+    "POST /api/admin/music/visualizer/assets",
+    "GET /api/admin/video/subtitle-transcript",
+    "POST /api/admin/video/subtitle-transcript",
+    "GET /api/admin/music/tracks/:uid/lyrics/theme",
+    "POST /api/admin/music/tracks/:uid/lyrics/theme",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -442,6 +464,8 @@
     "POST /api/admin/srs/rebuild/revert",
     "POST /api/admin/srs/rebuild/clear",
     "POST /api/admin/srs/rebuild/discard",
+    "GET /api/admin/srs/model/layout",
+    "POST /api/admin/srs/model/layout",
     "POST /api/admin/srs/import-mined",
     "GET /api/admin/tts/voices",
     "GET /api/admin/tts/manga/:key",
@@ -461,6 +485,10 @@
     "POST /api/admin/tts/manga-packages/import",
     "GET /api/admin/tts/manga-packages/tasks/:id",
     "POST /api/admin/tts/manga-packages/tasks/:id/cancel",
+    "GET /api/admin/tts/manga/:key/annotation",
+    "POST /api/admin/tts/manga/:key/annotation",
+    "GET /api/admin/library/ocr/blocks",
+    "PUT /api/admin/library/ocr/blocks",
     "GET /api/admin/tts/studio/voices",
     "GET /api/admin/tts/studio/books/:key",
     "GET /api/admin/tts/studio/books/:key/status",
@@ -468,6 +496,28 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "GET /api/admin/tts/studio/books/:key/cast",
+    "GET /api/admin/tts/studio/books/:key/cast/lines",
+    "POST /api/admin/tts/studio/books/:key/cast/annotate",
+    "POST /api/admin/tts/studio/books/:key/cast/annotate/cancel",
+    "PUT /api/admin/tts/studio/books/:key/cast/voices/:name",
+    "PUT /api/admin/tts/studio/books/:key/cast/lines/:line",
+    "PUT /api/admin/tts/studio/books/:key/cast/lines",
+    "GET /api/admin/tts/studio/books/:key/cast/illustrations",
+    "POST /api/admin/tts/studio/books/:key/cast/avatars/:name",
+    "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name",
+    "PUT /api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+    "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+    "GET /api/admin/tts/voice-packs",
+    "POST /api/admin/tts/voice-packs",
+    "PUT /api/admin/tts/voice-packs/:id",
+    "DELETE /api/admin/tts/voice-packs/:id",
+    "POST /api/admin/library/items/:key/audiobook/export-m4b",
+    "POST /api/admin/library/items/:key/audiobook/export-srt",
+    "POST /api/admin/library/audiobook/transcript/export-srt",
+    "GET /api/admin/library/items/:key/audiobook/cues",
+    "POST /api/admin/library/items/:key/audiobook/export-clip",
+    "POST /api/admin/tts/manga/:key/export-clip",
     "POST /api/admin/audiobook-packages/export",
     "GET /api/admin/audiobook-packages/plan",
     "POST /api/admin/audiobook-packages/import",
@@ -497,6 +547,8 @@
     "POST /api/admin/disc/session/exit",
     "GET /api/admin/url-import/probe",
     "POST /api/admin/url-import",
+    "POST /api/admin/video/iptv-import",
+    "POST /api/admin/video/cover-frame",
     "POST /api/admin/web/open",
     "GET /api/admin/web/history",
     "POST /api/admin/web/history/clear",
@@ -523,6 +575,8 @@
     "GET /api/admin/debug/remote/host/logs",
     "GET /api/admin/debug/remote/peers",
     "GET /api/admin/debug/remote/peers/:peer/logs",
+    "GET /api/admin/peers/books",
+    "POST /api/admin/peers/books/download",
     "POST /api/admin/ai/agent/ask",
     "GET /api/admin/ai/agent/sessions/:id",
     "POST /api/admin/ai/agent/sessions/:id/answer",
@@ -534,6 +588,108 @@
     "POST /api/admin/ops/call"
   ],
   "ops": {
+    "ai.pending.done": {
+      "describe": {
+        "id": "ai.pending.done",
+        "summary": "Tell Fushi you decided a question of aiPending and there is nothing (more) to write back: it should stay as it is, or none of the candidates fits. Same outcome as the built-in AI not recognizing it: left for the user to confirm and not asked again, not even after switching to the API. Without it the question comes back on the next run.",
+        "method": "POST",
+        "path": "/api/admin/ai/pending/done",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions.",
+            "required": true
+          },
+          {
+            "name": "n",
+            "type": "integer",
+            "description": "The n of the question.",
+            "required": true
+          },
+          {
+            "name": "keys",
+            "type": "stringList",
+            "description": "Only these entries of the question (from `keys`). Omit it when the whole question is settled."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions."
+          },
+          "n": {
+            "type": "integer",
+            "description": "The n of the question."
+          },
+          "keys": {
+            "type": "array",
+            "description": "Only these entries of the question (from `keys`). Omit it when the whole question is settled.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "n"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "ai.pending.list": {
+      "describe": {
+        "id": "ai.pending.list",
+        "summary": "The next page of what an operation left for you to decide (aiPending): total, the prompt of each kind of question once, and the questions still open. Answered ones drop out by themselves when the write-back operation succeeds. Kept in memory only.",
+        "method": "GET",
+        "path": "/api/admin/ai/pending",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions.",
+            "required": true
+          },
+          {
+            "name": "after",
+            "type": "integer",
+            "description": "aiPendingInfo.nextAfter of the previous page."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Questions per page (default 50, at most 200)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions."
+          },
+          "after": {
+            "type": "integer",
+            "description": "aiPendingInfo.nextAfter of the previous page."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Questions per page (default 50, at most 200)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "anki.deck.list": {
       "describe": {
         "id": "anki.deck.list",
@@ -1016,6 +1172,342 @@
         },
         "required": [
           "path"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.cues": {
+      "describe": {
+        "id": "audiobook.cues",
+        "summary": "List the sentences of an audiobook with their index, audio file and times. The index is what audiobook.export.clip takes.",
+        "method": "GET",
+        "path": "/api/admin/library/items/:key/audiobook/cues",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Only sentences containing this text (case-insensitive)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many matching sentences."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "At most this many sentences (default 100, capped at 1000)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "query": {
+            "type": "string",
+            "description": "Only sentences containing this text (case-insensitive)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many matching sentences."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "At most this many sentences (default 100, capped at 1000)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "audiobook.export.clip": {
+      "describe": {
+        "id": "audiobook.export.clip",
+        "summary": "Export sentences of an audiobook as a video clip: the book text with readings in the reader theme, each sentence highlighted while it is spoken. Writes one MP4; the library is not changed. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/library/items/:key/audiobook/export-clip",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "from",
+            "type": "integer",
+            "description": "Index of the first sentence (see audiobook.cues). Omit it for the sentence being played now."
+          },
+          {
+            "name": "to",
+            "type": "integer",
+            "description": "Index of the last sentence, inclusive (default: same as from). All sentences must be in one audio file, 5 minutes at most."
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist."
+          },
+          "from": {
+            "type": "integer",
+            "description": "Index of the first sentence (see audiobook.cues). Omit it for the sentence being played now."
+          },
+          "to": {
+            "type": "integer",
+            "description": "Index of the last sentence, inclusive (default: same as from). All sentences must be in one audio file, 5 minutes at most."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.export.m4b": {
+      "describe": {
+        "id": "audiobook.export.m4b",
+        "summary": "Export a whole audiobook (generated by TTS or imported) as one M4B: chapters from the book, title, author, cover and subtitles embedded. Writes one file; the library is not changed. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/library/items/:key/audiobook/export-m4b",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the M4B file to write (.m4b is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          {
+            "name": "reencode",
+            "type": "boolean",
+            "description": "Allow re-encoding to AAC (slower, lossy; source files are untouched) when the audio files cannot be joined as they are. Without it such a book fails and the error lists the reasons."
+          },
+          {
+            "name": "aacCompatibility",
+            "type": "boolean",
+            "description": "Re-encode Opus / other M4B-legal codecs to AAC for players that only read AAC (needs reencode)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the M4B file to write (.m4b is appended when missing). The folder must exist."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          "reencode": {
+            "type": "boolean",
+            "description": "Allow re-encoding to AAC (slower, lossy; source files are untouched) when the audio files cannot be joined as they are. Without it such a book fails and the error lists the reasons."
+          },
+          "aacCompatibility": {
+            "type": "boolean",
+            "description": "Re-encode Opus / other M4B-legal codecs to AAC for players that only read AAC (needs reencode)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.export.srt": {
+      "describe": {
+        "id": "audiobook.export.srt",
+        "summary": "Export the subtitles of an audiobook (transcribed on this device, generated or imported) as one SRT on a single timeline across all its audio files. Writes one file; the library is not changed.",
+        "method": "POST",
+        "path": "/api/admin/library/items/:key/audiobook/export-srt",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the SRT file to write (.srt is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the SRT file to write (.srt is appended when missing). The folder must exist."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.export.transcript": {
+      "describe": {
+        "id": "audiobook.export.transcript",
+        "summary": "Export a finished transcription that is not attached to any book yet as SRT (the version aligned to the book text when there is one). Writes one file; the library is not changed.",
+        "method": "POST",
+        "path": "/api/admin/library/audiobook/transcript/export-srt",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "job",
+            "type": "string",
+            "description": "Transcription job id (see audiobook jobs); exports the audio files of that job. Give either job or audio."
+          },
+          {
+            "name": "audio",
+            "type": "stringList",
+            "description": "Absolute paths of the transcribed audio files, in the order they were transcribed. Give either audio or job."
+          },
+          {
+            "name": "language",
+            "type": "string",
+            "description": "Speech language tag of the transcript, e.g. ja. Omit it for the most recently finished one."
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the SRT file to write (.srt is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "Transcription job id (see audiobook jobs); exports the audio files of that job. Give either job or audio."
+          },
+          "audio": {
+            "type": "array",
+            "description": "Absolute paths of the transcribed audio files, in the order they were transcribed. Give either audio or job.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": "string",
+            "description": "Speech language tag of the transcript, e.g. ja. Omit it for the most recently finished one."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the SRT file to write (.srt is appended when missing). The folder must exist."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          }
+        },
+        "required": [
+          "out"
         ]
       },
       "needsConfirmation": true
@@ -3429,6 +3921,12 @@
         "method": "POST",
         "path": "/api/admin/ai-download/sessions",
         "risk": "read",
+        "ai": [
+          {
+            "feature": "videoAcquire",
+            "role": "primary"
+          }
+        ],
         "params": [
           {
             "name": "domain",
@@ -3452,6 +3950,25 @@
             "name": "wait",
             "type": "integer",
             "description": "Seconds to wait until the session is idle before answering (searching takes seconds to tens of seconds); default 0."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -3475,6 +3992,23 @@
           "wait": {
             "type": "integer",
             "description": "Seconds to wait until the session is idle before answering (searching takes seconds to tens of seconds); default 0."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -6525,8 +7059,8 @@
         "params": [
           {
             "name": "pipeline",
-            "type": "stringList",
-            "description": "Pipeline steps, same shape as game.textproc.get \"pipeline\".",
+            "type": "objectList",
+            "description": "Pipeline steps in order, same shape as game.textproc.get \"pipeline\"; an empty array clears it.",
             "required": true
           }
         ]
@@ -6536,9 +7070,9 @@
         "properties": {
           "pipeline": {
             "type": "array",
-            "description": "Pipeline steps, same shape as game.textproc.get \"pipeline\".",
+            "description": "Pipeline steps in order, same shape as game.textproc.get \"pipeline\"; an empty array clears it.",
             "items": {
-              "type": "string"
+              "type": "object"
             }
           }
         },
@@ -7875,6 +8409,12 @@
         "path": "/api/admin/library/collections/:id/sort",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "collectionOrder",
+            "role": "primary"
+          }
+        ],
         "params": [
           {
             "name": "id",
@@ -7898,6 +8438,25 @@
             "name": "dryRun",
             "type": "boolean",
             "description": "Preview without saving."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -7920,6 +8479,23 @@
           "dryRun": {
             "type": "boolean",
             "description": "Preview without saving."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -8065,6 +8641,12 @@
         "path": "/api/admin/library/curate/links/infer",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "items",
@@ -8079,6 +8661,25 @@
             "enum": [
               "manual",
               "auto"
+            ]
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
             ]
           }
         ]
@@ -8100,6 +8701,23 @@
               "manual",
               "auto"
             ]
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -8116,6 +8734,12 @@
         "path": "/api/admin/library/curate/links/music",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "trigger",
@@ -8130,6 +8754,25 @@
             "name": "useAi",
             "type": "boolean",
             "description": "false = no LLM verdicts (fingerprint / rules only)."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -8147,6 +8790,23 @@
           "useAi": {
             "type": "boolean",
             "description": "false = no LLM verdicts (fingerprint / rules only)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": []
@@ -8177,6 +8837,20 @@
         "path": "/api/admin/library/curate",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "libraryOrganize",
+            "role": "assist"
+          },
+          {
+            "feature": "videoIdentify",
+            "role": "assist"
+          },
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "full",
@@ -8193,6 +8867,25 @@
             "type": "boolean",
             "description": "User agreed to send library metadata to the AI providers.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -8206,6 +8899,23 @@
           "wait": {
             "type": "boolean",
             "description": "false = start in the background and return the run id at once (poll library.curate.status)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": []
@@ -8247,6 +8957,12 @@
         "path": "/api/admin/library/curate/scrape/retry",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "videoIdentify",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "stage",
@@ -8269,6 +8985,25 @@
             "type": "boolean",
             "description": "User agreed to send library metadata to the AI providers.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -8286,6 +9021,23 @@
           "ref": {
             "type": "string",
             "description": "Item key: collection:<id> / book:<bookKey> for books, game:<id> for games (the ref of the pending item)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -9475,6 +10227,126 @@
       },
       "needsConfirmation": false
     },
+    "library.ocr.blocks.get": {
+      "describe": {
+        "id": "library.ocr.blocks.get",
+        "summary": "Recognized text of a manga volume or downloaded chapter, page by page: local image file, page size and text blocks (0-based index, box in page pixels, vertical, text with \\n between lines, recognizer confidence, whether AI already reread it). `revision` identifies the page content for library.ocr.blocks.set. Protected words appear as placeholders; keep them unchanged. Such pages come without the image (textOnly).",
+        "method": "GET",
+        "path": "/api/admin/library/ocr/blocks",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls).",
+            "required": true
+          },
+          {
+            "name": "chapter",
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          {
+            "name": "pages",
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: every page."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Pages per call (default 20, at most 200). `remaining` lists the page numbers left out."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls)."
+          },
+          "chapter": {
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          "pages": {
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: every page."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Pages per call (default 20, at most 200). `remaining` lists the page numbers left out."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "library.ocr.blocks.set": {
+      "describe": {
+        "id": "library.ocr.blocks.set",
+        "summary": "Correct recognized manga text block by block. Each text passes the same check as an AI reread (not empty, fits the box, not a copy of another block); rejected ones are listed with the reason and keep their old text. Refused while this volume is being recognized. The audio script stays valid; lines whose finished audio no longer matches the text are listed in `outdatedAudio`. Recognizing the volume again overwrites corrections. Undo restores the pages unless they changed since.",
+        "method": "PUT",
+        "path": "/api/admin/library/ocr/blocks",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls).",
+            "required": true
+          },
+          {
+            "name": "chapter",
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          {
+            "name": "pages",
+            "type": "objectList",
+            "description": "One object per page (at most 50): {\"page\": 1-based number, \"revision\": from library.ocr.blocks.get, \"blocks\": [{\"index\": 0-based block index, \"text\": corrected text}]}. Any block can be changed; use \\n to keep line breaks. Blocks not listed stay.",
+            "required": true
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls)."
+          },
+          "chapter": {
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          "pages": {
+            "type": "array",
+            "description": "One object per page (at most 50): {\"page\": 1-based number, \"revision\": from library.ocr.blocks.get, \"blocks\": [{\"index\": 0-based block index, \"text\": corrected text}]}. Any block can be changed; use \\n to keep line breaks. Blocks not listed stay.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key",
+          "pages"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "library.ocr.cancel": {
       "describe": {
         "id": "library.ocr.cancel",
@@ -9512,6 +10384,12 @@
         "method": "POST",
         "path": "/api/admin/library/ocr",
         "risk": "irreversible",
+        "ai": [
+          {
+            "feature": "mangaOcr",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "key",
@@ -9534,6 +10412,25 @@
             "type": "boolean",
             "description": "User agreed to upload pages to Google Lens.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -9551,6 +10448,23 @@
           "engine": {
             "type": "string",
             "description": "Engine preference key for this run (default: user setting)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -9774,6 +10688,12 @@
         "path": "/api/admin/library/organize",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "libraryOrganize",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "domain",
@@ -9811,6 +10731,25 @@
             "type": "boolean",
             "description": "User agreed to send library metadata to the AI provider.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -9845,6 +10784,23 @@
           "rulesOnly": {
             "type": "boolean",
             "description": "Only the free rule-based grouping; sends nothing to the LLM."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -9997,6 +10953,78 @@
           }
         },
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "library.removed.list": {
+      "describe": {
+        "id": "library.removed.list",
+        "summary": "List items the user removed from the library whose files are still in a library source folder. Scans skip them until they are restored. Items in private sources are not listed, only counted.",
+        "method": "GET",
+        "path": "/api/admin/library/removed",
+        "risk": "read",
+        "params": [
+          {
+            "name": "source",
+            "type": "integer",
+            "description": "Only this library source (its `source` id in the result). Omit for all sources."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "integer",
+            "description": "Only this library source (its `source` id in the result). Omit for all sources."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "library.removed.restore": {
+      "describe": {
+        "id": "library.removed.restore",
+        "summary": "Let scans add removed items back to the library. Only clears the \"removed\" mark: scan the source afterwards to import them. Reading progress and other records of the removed entry do not come back. Undo marks them removed again unless they were already re-imported.",
+        "method": "POST",
+        "path": "/api/admin/library/removed/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "source",
+            "type": "integer",
+            "description": "Library source id, as `source` in the removed-item list.",
+            "required": true
+          },
+          {
+            "name": "entries",
+            "type": "stringList",
+            "description": "What to restore: `entries` of the listed items. Give every entry of an item to restore it whole.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "integer",
+            "description": "Library source id, as `source` in the removed-item list."
+          },
+          "entries": {
+            "type": "array",
+            "description": "What to restore: `entries` of the listed items. Give every entry of an item to restore it whole.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "entries"
+        ]
       },
       "needsConfirmation": false
     },
@@ -10723,6 +11751,12 @@
         "path": "/api/admin/links/:endpoint/infer",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "endpoint",
@@ -10730,6 +11764,25 @@
             "description": "Item as <kind>:<local key>; kind is book / audiobook / video_collection / video_episode / game / music_album / music_track (e.g. book:<bookKey>, video_collection:<collection id>, game:<game id>).",
             "required": true,
             "inPath": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -10739,6 +11792,23 @@
           "endpoint": {
             "type": "string",
             "description": "Item as <kind>:<local key>; kind is book / audiobook / video_collection / video_episode / game / music_album / music_track (e.g. book:<bookKey>, video_collection:<collection id>, game:<game id>)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -10800,7 +11870,7 @@
     "links.reject": {
       "describe": {
         "id": "links.reject",
-        "summary": "Mark a suggested link as unrelated (it will not be suggested again).",
+        "summary": "Mark a suggested link as unrelated (it will not be suggested again). Two items with no link at all can be marked too: they are never suggested or sent to an AI again.",
         "method": "POST",
         "path": "/api/admin/links/:endpoint/reject",
         "risk": "write",
@@ -11516,6 +12586,67 @@
       },
       "needsConfirmation": true
     },
+    "music.lyrics.apply": {
+      "describe": {
+        "id": "music.lyrics.apply",
+        "summary": "Use one of the music.lyrics.search candidates as the lyrics of a track, replacing the lyrics chosen for it before. Undo restores the previous choice.",
+        "method": "POST",
+        "path": "/api/admin/music/tracks/:uid/lyrics/apply",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid from music.track.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "candidate",
+            "type": "string",
+            "description": "Candidate id from music.lyrics.search. It names the source and the exact lyrics text, so what gets applied is what was listed.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          {
+            "name": "artist",
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid from music.track.list."
+          },
+          "candidate": {
+            "type": "string",
+            "description": "Candidate id from music.lyrics.search. It names the source and the exact lyrics text, so what gets applied is what was listed."
+          },
+          "title": {
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          "artist": {
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        },
+        "required": [
+          "uid",
+          "candidate"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "music.lyrics.export": {
       "describe": {
         "id": "music.lyrics.export",
@@ -11569,6 +12700,156 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "music.lyrics.search": {
+      "describe": {
+        "id": "music.lyrics.search",
+        "summary": "Search the enabled online lyrics sources (LRCLIB and lyrics plugins) for a library track. Returns candidates with a short preview; nothing is saved.",
+        "method": "GET",
+        "path": "/api/admin/music/tracks/:uid/lyrics/search",
+        "risk": "read",
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid from music.track.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          {
+            "name": "artist",
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid from music.track.list."
+          },
+          "title": {
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          "artist": {
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.lyrics.theme.get": {
+      "describe": {
+        "id": "music.lyrics.theme.get",
+        "summary": "Read the lyrics of a track (the text word colours may use), its current theme for the full-screen lyrics animation (null = colours from the cover) with its `revision`, the allowed values and the contrast limits.",
+        "method": "GET",
+        "path": "/api/admin/music/tracks/:uid/lyrics/theme",
+        "risk": "read",
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid (see `music tracks`).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid (see `music tracks`)."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.lyrics.theme.set": {
+      "describe": {
+        "id": "music.lyrics.theme.set",
+        "summary": "Set the theme of the full-screen lyrics animation for one track. Unreadable colours are replaced and words that are not in the lyrics are dropped; both are listed in the result, together with the new `revision`. Shown at once when the track is on screen.",
+        "method": "POST",
+        "path": "/api/admin/music/tracks/:uid/lyrics/theme",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid (see `music tracks`).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "The `revision` returned by music.lyrics.theme.get. When the theme was generated again, reverted or cleared after that, the write is refused with 409: read again first.",
+            "required": true
+          },
+          {
+            "name": "theme",
+            "type": "object",
+            "description": "Theme in the shape music.lyrics.theme.get returns: {\"light\": {backgroundColor, primaryColor, accentColor, secondaryColor, name, description, wordColors: [{word, color}]}, \"dark\": {same keys}, \"animationIntensity\", \"fontStyle\", \"lyricsIcons\"}. Colours are #rrggbb only; every word must appear in the lyrics. Give this or clear."
+          },
+          {
+            "name": "clear",
+            "type": "boolean",
+            "description": "Go back to the colours taken from the cover."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only validate and return the theme as it would be stored, with the rejected values."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid (see `music tracks`)."
+          },
+          "revision": {
+            "type": "string",
+            "description": "The `revision` returned by music.lyrics.theme.get. When the theme was generated again, reverted or cleared after that, the write is refused with 409: read again first."
+          },
+          "theme": {
+            "type": "object",
+            "description": "Theme in the shape music.lyrics.theme.get returns: {\"light\": {backgroundColor, primaryColor, accentColor, secondaryColor, name, description, wordColors: [{word, color}]}, \"dark\": {same keys}, \"animationIntensity\", \"fontStyle\", \"lyricsIcons\"}. Colours are #rrggbb only; every word must appear in the lyrics. Give this or clear."
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "Go back to the colours taken from the cover."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only validate and return the theme as it would be stored, with the rejected values."
+          }
+        },
+        "required": [
+          "uid",
+          "revision"
+        ]
+      },
+      "needsConfirmation": false
     },
     "music.player.jump": {
       "describe": {
@@ -11726,6 +13007,127 @@
       },
       "needsConfirmation": false
     },
+    "music.playlist.add-tracks": {
+      "describe": {
+        "id": "music.playlist.add-tracks",
+        "summary": "Append library tracks to a local playlist (not a smart one).",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/tracks",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "tracks",
+            "type": "stringList",
+            "description": "Track uids (see music.track.list) to append at the end, in order. A track already in the playlist is added again.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Track uids (see music.track.list) to append at the end, in order. A track already in the playlist is added again.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "tracks"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.create": {
+      "describe": {
+        "id": "music.playlist.create",
+        "summary": "Create a local playlist, optionally with its first tracks.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name.",
+            "required": true
+          },
+          {
+            "name": "tracks",
+            "type": "stringList",
+            "description": "Track uids (see music.track.list) the new playlist starts with, in order. Leave out for an empty playlist."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name."
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Track uids (see music.track.list) the new playlist starts with, in order. Leave out for an empty playlist.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.delete": {
+      "describe": {
+        "id": "music.playlist.delete",
+        "summary": "Delete a local playlist. The tracks stay in the library; undo brings the playlist back with its tracks and their order.",
+        "method": "DELETE",
+        "path": "/api/admin/music/playlists/:uid",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "music.playlist.list": {
       "describe": {
         "id": "music.playlist.list",
@@ -11739,6 +13141,141 @@
         "type": "object",
         "properties": {},
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.order-tracks": {
+      "describe": {
+        "id": "music.playlist.order-tracks",
+        "summary": "Reorder the tracks of a local playlist (not a smart one).",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/tracks/order",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "entries",
+            "type": "stringList",
+            "description": "Entry ids (entryId in music.playlist.tracks) in the wanted order. Entries left out keep their relative order after these.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "entries": {
+            "type": "array",
+            "description": "Entry ids (entryId in music.playlist.tracks) in the wanted order. Entries left out keep their relative order after these.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "entries"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.remove-tracks": {
+      "describe": {
+        "id": "music.playlist.remove-tracks",
+        "summary": "Take entries out of a local playlist (not a smart one). The tracks stay in the library.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/tracks/remove",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "entries",
+            "type": "stringList",
+            "description": "Entry ids (entryId in music.playlist.tracks, not track uids: the same track can be listed twice) to take out of the playlist.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "entries": {
+            "type": "array",
+            "description": "Entry ids (entryId in music.playlist.tracks, not track uids: the same track can be listed twice) to take out of the playlist.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "entries"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.rename": {
+      "describe": {
+        "id": "music.playlist.rename",
+        "summary": "Rename a local playlist.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/rename",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "name": {
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name."
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ]
       },
       "needsConfirmation": false
     },
@@ -11791,6 +13328,37 @@
           }
         },
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.tracks": {
+      "describe": {
+        "id": "music.playlist.tracks",
+        "summary": "Tracks of one local playlist in playlist order, each with the entryId used to remove or reorder it. Tracks this device cannot resolve are left out.",
+        "method": "GET",
+        "path": "/api/admin/music/playlists/:uid/tracks",
+        "risk": "read",
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          }
+        },
+        "required": [
+          "uid"
+        ]
       },
       "needsConfirmation": false
     },
@@ -12249,6 +13817,98 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "music.visualizer.assets": {
+      "describe": {
+        "id": "music.visualizer.assets",
+        "summary": "User image packs of the lyric visualizer styles: each style with its packs and image limit, or the images of one pack.",
+        "method": "GET",
+        "path": "/api/admin/music/visualizer/assets",
+        "risk": "read",
+        "params": [
+          {
+            "name": "style",
+            "type": "string",
+            "description": "Only this style. Leave out for every style that takes images."
+          },
+          {
+            "name": "pack",
+            "type": "string",
+            "description": "List the images of this pack; needs style."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "style": {
+            "type": "string",
+            "description": "Only this style. Leave out for every style that takes images."
+          },
+          "pack": {
+            "type": "string",
+            "description": "List the images of this pack; needs style."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.visualizer.import": {
+      "describe": {
+        "id": "music.visualizer.import",
+        "summary": "Copy local images into a lyric visualizer pack. Existing images are never replaced; all of them are copied or none.",
+        "method": "POST",
+        "path": "/api/admin/music/visualizer/assets",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "style",
+            "type": "string",
+            "description": "Style that takes images, from music.visualizer.assets.",
+            "required": true
+          },
+          {
+            "name": "pack",
+            "type": "string",
+            "description": "Pack name, letters, digits, _ and - only. Created when missing; the pack a style shows is chosen in its settings, \"default\" at first.",
+            "required": true
+          },
+          {
+            "name": "paths",
+            "type": "stringList",
+            "description": "Absolute paths of the images to copy in (png, jpg, jpeg, webp, gif, bmp).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "style": {
+            "type": "string",
+            "description": "Style that takes images, from music.visualizer.assets."
+          },
+          "pack": {
+            "type": "string",
+            "description": "Pack name, letters, digits, _ and - only. Created when missing; the pack a style shows is chosen in its settings, \"default\" at first."
+          },
+          "paths": {
+            "type": "array",
+            "description": "Absolute paths of the images to copy in (png, jpg, jpeg, webp, gif, bmp).",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "style",
+          "pack",
+          "paths"
+        ]
+      },
+      "needsConfirmation": false
     },
     "nav.go": {
       "describe": {
@@ -14134,6 +15794,74 @@
       },
       "needsConfirmation": false
     },
+    "peer.book.download": {
+      "describe": {
+        "id": "peer.book.download",
+        "summary": "Download one book from the connected Fushi peer or the cloud backup library into the local library, together with its audiobook, tags, title and reading progress when the source has them. Refused when this device already has the book. Undo deletes the book it added, unless the book was read or changed afterwards. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/peers/books/download",
+        "risk": "write",
+        "longRunning": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Book id from peer.book.list.",
+            "required": true
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Book id from peer.book.list."
+          },
+          "source": {
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "peer.book.list": {
+      "describe": {
+        "id": "peer.book.list",
+        "summary": "List the books of the connected Fushi peer and of the cloud backup library, with the id peer.book.download takes, whether each can be downloaded, and the local book key when this device already has it. A source that cannot be reached is reported with its error; the others are still listed.",
+        "method": "GET",
+        "path": "/api/admin/peers/books",
+        "risk": "read",
+        "params": [
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
     "peer.client.revoke": {
       "describe": {
         "id": "peer.client.revoke",
@@ -15341,6 +17069,98 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "settings.ai.route.clear": {
+      "describe": {
+        "id": "settings.ai.route.clear",
+        "summary": "Forget the remembered choice of one feature (it follows the choice for every feature again), or all remembered choices when `feature` is omitted (ask each time again).",
+        "method": "POST",
+        "path": "/api/admin/ai/routes/clear",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "feature",
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "settings.ai.route.list": {
+      "describe": {
+        "id": "settings.ai.route.list",
+        "summary": "What the user decided about who does the AI part when an external AI operates Fushi: the choice for every feature (null = ask each time), the features decided separately, and for each feature what would be sent, the provider in use and which operations an external AI uses to do it itself.",
+        "method": "GET",
+        "path": "/api/admin/ai/routes",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "settings.ai.route.set": {
+      "describe": {
+        "id": "settings.ai.route.set",
+        "summary": "Remember who does the AI part when an external AI operates Fushi, for one feature or for all of them (features decided separately keep their own choice). Only when the user said so; never choose for the user. Buttons in Fushi and background tasks are not affected.",
+        "method": "PUT",
+        "path": "/api/admin/ai/routes",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "feature",
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          },
+          {
+            "name": "route",
+            "type": "string",
+            "description": "api = use the AI provider configured in Fushi, agent = the external AI does it itself.",
+            "required": true,
+            "enum": [
+              "api",
+              "agent"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          },
+          "route": {
+            "type": "string",
+            "description": "api = use the AI provider configured in Fushi, agent = the external AI does it itself.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          }
+        },
+        "required": [
+          "route"
         ]
       },
       "needsConfirmation": false
@@ -17594,6 +19414,125 @@
       },
       "needsConfirmation": false
     },
+    "srs.model.layout": {
+      "describe": {
+        "id": "srs.model.layout",
+        "summary": "Read the visual layout (blocks) of review card templates and the field descriptions of the note type. Each side has a state: visual (blocks describe it), edited (built from blocks, then hand-edited: the blocks no longer describe it), code (hand-written HTML, no blocks; see srs.model.templates) or empty. Each template has a `revision` to send back when writing.",
+        "method": "GET",
+        "path": "/api/admin/srs/model/layout",
+        "risk": "read",
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          },
+          {
+            "name": "template",
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          },
+          "template": {
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          }
+        },
+        "required": [
+          "modelName"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.layout.update": {
+      "describe": {
+        "id": "srs.model.layout.update",
+        "summary": "Replace the visual layout of a review card template and / or field descriptions. Rejected values are listed in the result, together with the new `revision`.",
+        "method": "POST",
+        "path": "/api/admin/srs/model/layout",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          },
+          {
+            "name": "template",
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "The `revision` of this template as returned by srs.model.layout. When the template or the field descriptions were edited after that, the write is refused with 409: read again and redo it.",
+            "required": true
+          },
+          {
+            "name": "layout",
+            "type": "object",
+            "description": "New layout, same shape as srs.model.layout: {\"front\": [blocks], \"back\": [blocks], \"fieldDescriptions\": {\"<field id>\": \"text\"}}. A given side is replaced as a whole; leave a key out to keep it. Blocks reference existing fields by id; \"options\" of srs.model.layout lists the allowed values.",
+            "required": true
+          },
+          {
+            "name": "replaceCode",
+            "type": "boolean",
+            "description": "Allow replacing a side whose state is \"code\" or \"edited\": its hand-written HTML is lost. Ask the user first. Without it such a write is refused with 409."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only validate and report what would be written and which values were rejected."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          },
+          "template": {
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          },
+          "revision": {
+            "type": "string",
+            "description": "The `revision` of this template as returned by srs.model.layout. When the template or the field descriptions were edited after that, the write is refused with 409: read again and redo it."
+          },
+          "layout": {
+            "type": "object",
+            "description": "New layout, same shape as srs.model.layout: {\"front\": [blocks], \"back\": [blocks], \"fieldDescriptions\": {\"<field id>\": \"text\"}}. A given side is replaced as a whole; leave a key out to keep it. Blocks reference existing fields by id; \"options\" of srs.model.layout lists the allowed values."
+          },
+          "replaceCode": {
+            "type": "boolean",
+            "description": "Allow replacing a side whose state is \"code\" or \"edited\": its hand-written HTML is lost. Ask the user first. Without it such a write is refused with 409."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only validate and report what would be written and which values were rejected."
+          }
+        },
+        "required": [
+          "modelName",
+          "revision",
+          "layout"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "srs.model.styling": {
       "describe": {
         "id": "srs.model.styling",
@@ -18865,6 +20804,12 @@
         "longRunning": true,
         "confirm": true,
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mangaAudio",
+            "role": "primary"
+          }
+        ],
         "params": [
           {
             "name": "key",
@@ -18888,6 +20833,25 @@
             "type": "boolean",
             "description": "User agreed to upload manga pages to the AI provider (needed once per device).",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -18908,6 +20872,23 @@
           "roster": {
             "type": "boolean",
             "description": "Run the cast-list pass first (default: automatic)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -18946,6 +20927,126 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "tts.manga.annotation.input": {
+      "describe": {
+        "id": "tts.manga.annotation.input",
+        "summary": "Everything an external AI needs to annotate a manga volume for audio: output format and rules (`instructions`), and per page the local image file, the OCR text blocks (0-based index, position, text), the lines annotated so far and the exact request text (`prompt`) the app would send to its AI provider. Protected words appear as placeholders; keep them unchanged. Send the answers back with tts.manga.annotation.submit, together with each page's `revision`.",
+        "method": "GET",
+        "path": "/api/admin/tts/manga/:key/annotation",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "pages",
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: pages with text that are not annotated yet (the whole volume when OCR changed)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Pages per call (default 10, at most 50). `remaining` lists the page numbers left out."
+          },
+          {
+            "name": "roster",
+            "type": "boolean",
+            "description": "Also return the cast-list request (cover and first pages). Default: only while the volume has no annotated page."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only)."
+          },
+          "pages": {
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: pages with text that are not annotated yet (the whole volume when OCR changed)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Pages per call (default 10, at most 50). `remaining` lists the page numbers left out."
+          },
+          "roster": {
+            "type": "boolean",
+            "description": "Also return the cast-list request (cover and first pages). Default: only while the volume has no annotated page."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.manga.annotation.submit": {
+      "describe": {
+        "id": "tts.manga.annotation.submit",
+        "summary": "Submit cast list and / or page annotations of a manga volume made by an external AI. Goes through the same checks as the built-in AI annotation; every dropped line is returned with its reason, and a page whose lines are all dropped is not changed. Refused while the volume is being annotated, exported or imported. When OCR changed since the last annotation, the outdated lines are cleared first (`reset`). Undo restores the script.",
+        "method": "POST",
+        "path": "/api/admin/tts/manga/:key/annotation",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "roster",
+            "type": "object",
+            "description": "Cast list as described in instructions.roster: {\"characters\": [{\"name\", \"aliases\", \"gender\", \"age\", \"desc\"}]}. Merged into the current cast."
+          },
+          {
+            "name": "pages",
+            "type": "objectList",
+            "description": "One object per page: {\"page\": 1-based number, \"revision\": from tts.manga.annotation.input, \"lines\": [...], \"new\"?, \"lead\"?, \"hold\"?}, the last four as described in instructions.page. A submitted page replaces its AI lines; lines edited by the user stay. When the text or the annotation of any submitted page changed after it was read, the whole call is refused with 409: read that page again."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only)."
+          },
+          "roster": {
+            "type": "object",
+            "description": "Cast list as described in instructions.roster: {\"characters\": [{\"name\", \"aliases\", \"gender\", \"age\", \"desc\"}]}. Merged into the current cast."
+          },
+          "pages": {
+            "type": "array",
+            "description": "One object per page: {\"page\": 1-based number, \"revision\": from tts.manga.annotation.input, \"lines\": [...], \"new\"?, \"lead\"?, \"hold\"?}, the last four as described in instructions.page. A submitted page replaces its AI lines; lines edited by the user stay. When the text or the annotation of any submitted page changed after it was read, the whole call is refused with 409: read that page again.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
     },
     "tts.manga.character.edit": {
       "describe": {
@@ -19191,6 +21292,76 @@
           }
         },
         "required": [
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.manga.export.clip": {
+      "describe": {
+        "id": "tts.manga.export.clip",
+        "summary": "Export one voiced manga line as a video clip: the page it is on and its audio. Writes one MP4; the library is not changed. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/tts/manga/:key/export-clip",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Local manga volume key book:<bookKey> (see library ls).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "lineId",
+            "type": "string",
+            "description": "Line id from the performance script (tts page). Omit it for the line the player is on now."
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Local manga volume key book:<bookKey> (see library ls)."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist."
+          },
+          "lineId": {
+            "type": "string",
+            "description": "Line id from the performance script (tts page). Omit it for the line the player is on now."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
           "out"
         ]
       },
@@ -19913,6 +22084,888 @@
       },
       "needsConfirmation": false
     },
+    "tts.studio.cast": {
+      "describe": {
+        "id": "tts.studio.cast",
+        "summary": "Cast of an EPUB book for multi-voice audiobooks: characters (aliases, gender, age, description, line count, voice and whether it comes from the book or its series, portraits with their image file, first volume / chapter and mood images; fromSeries = known from other volumes, no line here yet), the narrator and unknown speakers, who tells each first-person chapter (narrators), annotated chapters, lines worth reviewing, whether an AI provider is assigned and the latest AI annotation task. voice null = the default voice of the render.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.annotate": {
+      "describe": {
+        "id": "tts.studio.cast.annotate",
+        "summary": "Start AI speaker annotation of a book in the background, like Annotate speakers in the Audiobook studio: builds the character list, then assigns every line. Sends the chapter text to the AI provider assigned to audiobook casting (may be billed). Refused while a render of the book is queued or its audiobook package is being imported / exported. Undo stops it and restores the cast from before (until the app restarts).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/annotate",
+        "risk": "write",
+        "longRunning": true,
+        "confirm": true,
+        "undoable": true,
+        "ai": [
+          {
+            "feature": "audiobookCast",
+            "role": "primary"
+          }
+        ],
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "sections",
+            "type": "stringList",
+            "description": "Chapters to annotate: section numbers from tts.studio.book. Omit for every chapter not annotated yet."
+          },
+          {
+            "name": "again",
+            "type": "boolean",
+            "description": "Also redo chapters that are already annotated (lines the user edited are kept)."
+          },
+          {
+            "name": "consentUpload",
+            "type": "boolean",
+            "description": "User agreed to send the text of these chapters to the AI provider assigned to audiobook casting (may be billed).",
+            "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "sections": {
+            "type": "array",
+            "description": "Chapters to annotate: section numbers from tts.studio.book. Omit for every chapter not annotated yet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "again": {
+            "type": "boolean",
+            "description": "Also redo chapters that are already annotated (lines the user edited are kept)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.cast.annotate-cancel": {
+      "describe": {
+        "id": "tts.studio.cast.annotate-cancel",
+        "summary": "Stop the running speaker annotation of a book (chapters already annotated are kept).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/annotate/cancel",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.cast.avatar.mood.remove": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.mood.remove",
+        "summary": "Remove the mood image of a portrait; lines with that mood show the portrait again. Undo puts it back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "mood",
+            "type": "string",
+            "description": "Mood of the image.",
+            "required": true,
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ],
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Mood of the image.",
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ]
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "mood"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.mood.set": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.mood.set",
+        "summary": "Add or replace the mood image of a portrait (smile, laugh, sad, angry): shown instead of the portrait on lines with that mood. Has to show the same character.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "mood",
+            "type": "string",
+            "description": "Mood of the image.",
+            "required": true,
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ],
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          {
+            "name": "illustration",
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          {
+            "name": "crop",
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Mood of the image.",
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ]
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          },
+          "image": {
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          "illustration": {
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          "crop": {
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "mood"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.remove": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.remove",
+        "summary": "Remove a portrait of a character together with its mood images. Undo puts them back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.set": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.set",
+        "summary": "Give a character (or the narrator / unknown speakers) a portrait from a local image or an illustration of the book, shown while the audiobook plays. A character can have several, each used from a given volume and chapter on. Mood images belong to one portrait: a new portrait starts without them.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          {
+            "name": "illustration",
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          {
+            "name": "crop",
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          },
+          {
+            "name": "startVolume",
+            "type": "string",
+            "description": "Volume the portrait is used from: item key book:<bookKey> of a book in the series. Default: the volume of the illustration (scope series), else this book."
+          },
+          {
+            "name": "startSection",
+            "type": "integer",
+            "description": "Chapter of that volume the portrait is used from (section number). Default: the chapter of the illustration, else 0. A portrait that already starts at the same place is replaced."
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Where the portrait goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "image": {
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          "illustration": {
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          "crop": {
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          },
+          "startVolume": {
+            "type": "string",
+            "description": "Volume the portrait is used from: item key book:<bookKey> of a book in the series. Default: the volume of the illustration (scope series), else this book."
+          },
+          "startSection": {
+            "type": "integer",
+            "description": "Chapter of that volume the portrait is used from (section number). Default: the chapter of the illustration, else 0. A portrait that already starts at the same place is replaced."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where the portrait goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.illustrations": {
+      "describe": {
+        "id": "tts.studio.cast.illustrations",
+        "summary": "Illustrations inside a book that can be used as character portraits: number, image file, chapter and pixel size, plus the volumes of its series. Look at the image files to find a face and its crop square.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/illustrations",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.line.set": {
+      "describe": {
+        "id": "tts.studio.cast.line.set",
+        "summary": "Set who speaks one line. The line is marked as user-edited: later annotation keeps it. Used by the next render.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines/:line",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "line",
+            "type": "string",
+            "description": "Line id <section>:<offset> from tts.studio.cast.lines.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "speaker",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true
+          },
+          {
+            "name": "newCharacter",
+            "type": "boolean",
+            "description": "speaker is a new character that is not in the cast yet."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "line": {
+            "type": "string",
+            "description": "Line id <section>:<offset> from tts.studio.cast.lines."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "newCharacter": {
+            "type": "boolean",
+            "description": "speaker is a new character that is not in the cast yet."
+          }
+        },
+        "required": [
+          "key",
+          "line",
+          "speaker"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.lines": {
+      "describe": {
+        "id": "tts.studio.cast.lines",
+        "summary": "Who speaks each line of a book, in reading order: line id (<section>:<offset>), rev (fingerprint of the line, needed by tts.studio.cast.lines.set), text, dialogue (inside quotation marks), speaker, kind, emotion, intensity, beat and acting note (tone) when labelled, whether the user or the AI set it, confidence and whether it is worth reviewing. Words the user masked appear as [[SETTING_...]] markers: keep them as they are.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "section",
+            "type": "integer",
+            "description": "Only this chapter (section number from tts.studio.book)."
+          },
+          {
+            "name": "speaker",
+            "type": "string",
+            "description": "Only lines of this character, or narrator / unknown."
+          },
+          {
+            "name": "review",
+            "type": "boolean",
+            "description": "Only lines worth checking: unknown speaker, low confidence or guessed without any cue."
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Also list plain narration (default: labelled lines and lines with quotation marks)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "section": {
+            "type": "integer",
+            "description": "Only this chapter (section number from tts.studio.book)."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Only lines of this character, or narrator / unknown."
+          },
+          "review": {
+            "type": "boolean",
+            "description": "Only lines worth checking: unknown speaker, low confidence or guessed without any cue."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Also list plain narration (default: labelled lines and lines with quotation marks)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.lines.set": {
+      "describe": {
+        "id": "tts.studio.cast.lines.set",
+        "summary": "Set who speaks many lines at once, and optionally the emotion of each line, after reading the chapter with tts.studio.cast.lines (all = true). No AI provider is called. With annotation, characters and finishedSections it does the whole job of tts.studio.cast.annotate chapter by chapter. An unknown line, speaker, kind or emotion refuses the whole batch; lines changed since they were read are returned in rejected and the rest is written. Without annotation the lines are marked as user-edited: later annotation keeps them. Used by the next render.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "lines",
+            "type": "objectList",
+            "description": "Lines to set: [{\"line\": \"<section>:<offset>\", \"rev\": \"<rev>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. line and rev come from tts.studio.cast.lines; a line changed since then is returned in rejected (changed_since_read) with its current content instead of being overwritten. speaker is a character name or alias, or narrator / unknown. emotion is optional: neutral, joy, sadness, anger, surprise, fear, disgust, embarrassment, tenderness or tension; omit it to keep the current one, none (or null) clears it. It picks the character's expression picture during playback (joy, sadness, anger) and also changes how the line is voiced by the next render. With annotation also accepted: kind (spoken, shout, mutter, thought or monologue), intensity (0-100, of the emotion), beat (extra pause after the line in ms, 0-10000), tone (short acting note in the language of the book), confidence (0-1) and evidence (explicit, anaphoric or implicit); fields left out are cleared."
+          },
+          {
+            "name": "newCharacters",
+            "type": "stringList",
+            "description": "Speakers in lines that are new characters, not in the cast yet."
+          },
+          {
+            "name": "characters",
+            "type": "objectList",
+            "description": "Cast changes applied before lines, checked like those of the built-in annotation: {\"op\": \"add\" or \"update\", \"name\", \"aliases\": [], \"gender\": \"female\" / \"male\", \"age\": \"child\" / \"teen\" / \"adult\" / \"elderly\", \"desc\": one short phrase about persona and way of speaking} fills in what is missing and never overwrites; {\"op\": \"merge\", \"name\", \"into\"} when two names are one person. Use names as the book writes them; words like \"I\" are not names. When a chapter is told in the first person add \"pov\": true, \"self\": [\"<word used for I>\"] and \"section\": <chapter> to the narrator; the narrators of that chapter are replaced by the ones given in this call."
+          },
+          {
+            "name": "annotation",
+            "type": "boolean",
+            "description": "Save lines as AI annotation instead of user edits: unsure ones go to review, a later annotation may replace them, and lines the user edited are left alone (rejected as edited_by_user). Use it when you annotate the book in place of tts.studio.cast.annotate."
+          },
+          {
+            "name": "finishedSections",
+            "type": "stringList",
+            "description": "Chapters now read to the end: they are marked as annotated, lines in quotation marks nobody labelled become unknown (to review) and other unlabelled lines the narrator's. A chapter with a line returned as changed_since_read in this call stays open."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "lines": {
+            "type": "array",
+            "description": "Lines to set: [{\"line\": \"<section>:<offset>\", \"rev\": \"<rev>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. line and rev come from tts.studio.cast.lines; a line changed since then is returned in rejected (changed_since_read) with its current content instead of being overwritten. speaker is a character name or alias, or narrator / unknown. emotion is optional: neutral, joy, sadness, anger, surprise, fear, disgust, embarrassment, tenderness or tension; omit it to keep the current one, none (or null) clears it. It picks the character's expression picture during playback (joy, sadness, anger) and also changes how the line is voiced by the next render. With annotation also accepted: kind (spoken, shout, mutter, thought or monologue), intensity (0-100, of the emotion), beat (extra pause after the line in ms, 0-10000), tone (short acting note in the language of the book), confidence (0-1) and evidence (explicit, anaphoric or implicit); fields left out are cleared.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "newCharacters": {
+            "type": "array",
+            "description": "Speakers in lines that are new characters, not in the cast yet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "characters": {
+            "type": "array",
+            "description": "Cast changes applied before lines, checked like those of the built-in annotation: {\"op\": \"add\" or \"update\", \"name\", \"aliases\": [], \"gender\": \"female\" / \"male\", \"age\": \"child\" / \"teen\" / \"adult\" / \"elderly\", \"desc\": one short phrase about persona and way of speaking} fills in what is missing and never overwrites; {\"op\": \"merge\", \"name\", \"into\"} when two names are one person. Use names as the book writes them; words like \"I\" are not names. When a chapter is told in the first person add \"pov\": true, \"self\": [\"<word used for I>\"] and \"section\": <chapter> to the narrator; the narrators of that chapter are replaced by the ones given in this call.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "annotation": {
+            "type": "boolean",
+            "description": "Save lines as AI annotation instead of user edits: unsure ones go to review, a later annotation may replace them, and lines the user edited are left alone (rejected as edited_by_user). Use it when you annotate the book in place of tts.studio.cast.annotate."
+          },
+          "finishedSections": {
+            "type": "array",
+            "description": "Chapters now read to the end: they are marked as annotated, lines in quotation marks nobody labelled become unknown (to review) and other unlabelled lines the narrator's. A chapter with a line returned as changed_since_read in this call stays open.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.voice.set": {
+      "describe": {
+        "id": "tts.studio.cast.voice.set",
+        "summary": "Choose the voice of a character (or the narrator / unknown speakers) in a book's audiobook. Used by the next render; chapters whose voices changed have to be rendered again.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/voices/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "voice",
+            "type": "string",
+            "description": "Voice id from tts.studio.voices; empty string clears the assignment of that scope.",
+            "required": true
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Where the assignment goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "voice": {
+            "type": "string",
+            "description": "Voice id from tts.studio.voices; empty string clears the assignment of that scope."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where the assignment goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "voice"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "tts.studio.render": {
       "describe": {
         "id": "tts.studio.render",
@@ -20174,6 +23227,245 @@
       },
       "needsConfirmation": false
     },
+    "tts.voice-pack.add": {
+      "describe": {
+        "id": "tts.voice-pack.add",
+        "summary": "Add a voice pack from local reference audio (optionally with a LoRA adapter). Each group becomes a voice for audiobook and manga renders. Files are referenced in place, not copied: they must stay where they are. Undo removes the pack.",
+        "method": "POST",
+        "path": "/api/admin/tts/voice-packs",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "character",
+            "type": "string",
+            "description": "Character name shown in voice lists.",
+            "required": true
+          },
+          {
+            "name": "groups",
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default.",
+            "required": true
+          },
+          {
+            "name": "adapter",
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          {
+            "name": "steps",
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          {
+            "name": "cfgText",
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          {
+            "name": "cfgSpeaker",
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          {
+            "name": "seed",
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "character": {
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          "groups": {
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default."
+          },
+          "adapter": {
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          "cfgText": {
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          "cfgSpeaker": {
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        },
+        "required": [
+          "character",
+          "groups"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.delete": {
+      "describe": {
+        "id": "tts.voice-pack.delete",
+        "summary": "Remove a voice pack from the list. Its audio and adapter files are not deleted. Undo puts it back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/voice-packs/:id",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.list": {
+      "describe": {
+        "id": "tts.voice-pack.list",
+        "summary": "List voice packs: character, reference audio groups, LoRA adapter, sampling, the voice ids they add to the audiobook / manga voice lists and any missing files.",
+        "method": "GET",
+        "path": "/api/admin/tts/voice-packs",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.update": {
+      "describe": {
+        "id": "tts.voice-pack.update",
+        "summary": "Change a voice pack; only the given fields change. Undo restores the previous version.",
+        "method": "PUT",
+        "path": "/api/admin/tts/voice-packs/:id",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "character",
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          {
+            "name": "groups",
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default. Replaces all existing groups."
+          },
+          {
+            "name": "adapter",
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          {
+            "name": "clearAdapter",
+            "type": "boolean",
+            "description": "Stop using a LoRA adapter."
+          },
+          {
+            "name": "steps",
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          {
+            "name": "cfgText",
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          {
+            "name": "cfgSpeaker",
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          {
+            "name": "seed",
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list."
+          },
+          "character": {
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          "groups": {
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default. Replaces all existing groups."
+          },
+          "adapter": {
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          "clearAdapter": {
+            "type": "boolean",
+            "description": "Stop using a LoRA adapter."
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          "cfgText": {
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          "cfgSpeaker": {
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "tts.voices": {
       "describe": {
         "id": "tts.voices",
@@ -20284,6 +23576,48 @@
         },
         "required": [
           "url"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "video.cover.frame": {
+      "describe": {
+        "id": "video.cover.frame",
+        "summary": "Use the frame at `atMs` of a local video as its cover (marked as chosen by hand, so automatic scraping leaves it alone). Streams, playlists and Blu-ray titles have no local file to read (`not_local_video`). Undo puts the previous cover back unless it was changed again.",
+        "method": "POST",
+        "path": "/api/admin/video/cover-frame",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Video uid (the part after `video:` in library ls keys).",
+            "required": true
+          },
+          {
+            "name": "atMs",
+            "type": "integer",
+            "description": "Position in the video, in milliseconds.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Video uid (the part after `video:` in library ls keys)."
+          },
+          "atMs": {
+            "type": "integer",
+            "description": "Position in the video, in milliseconds."
+          }
+        },
+        "required": [
+          "uid",
+          "atMs"
         ]
       },
       "needsConfirmation": false
@@ -20718,6 +24052,44 @@
         "required": []
       },
       "needsConfirmation": false
+    },
+    "video.iptv.import": {
+      "describe": {
+        "id": "video.iptv.import",
+        "summary": "Import an IPTV / M3U channel list from a local file or an http(s) URL into the video library: one item per channel (streamed on open, nothing is downloaded) and one collection per group-title. Re-importing the same list only adds what is missing; channels no longer listed are kept and counted in `missing`. Channel logos are fetched in the background. A single HLS stream is not a channel list (`hls_stream`): use url.import. Undo removes only the channels and collections this import added and nobody has used since.",
+        "method": "POST",
+        "path": "/api/admin/video/iptv-import",
+        "risk": "write",
+        "confirm": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute path of a local .m3u / .m3u8 channel list. Give exactly one of `path` / `url`."
+          },
+          {
+            "name": "url",
+            "type": "string",
+            "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path of a local .m3u / .m3u8 channel list. Give exactly one of `path` / `url`."
+          },
+          "url": {
+            "type": "string",
+            "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": true
     },
     "video.job.cancel": {
       "describe": {
@@ -21337,6 +24709,12 @@
         "path": "/api/admin/video/player/subtitle/ocr",
         "risk": "irreversible",
         "longRunning": true,
+        "ai": [
+          {
+            "feature": "mangaOcr",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "source",
@@ -21366,6 +24744,25 @@
             "type": "boolean",
             "description": "User agreed to upload subtitle images to Google Lens.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -21379,6 +24776,23 @@
           "wait": {
             "type": "boolean",
             "description": "Wait until it finishes before returning."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -21697,6 +25111,12 @@
         "method": "POST",
         "path": "/api/admin/video/scrape",
         "risk": "irreversible",
+        "ai": [
+          {
+            "feature": "videoIdentify",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "target",
@@ -21724,6 +25144,25 @@
             "type": "boolean",
             "description": "User confirmed overwriting external NFO / images.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -21745,6 +25184,23 @@
           "allowOverwrite": {
             "type": "boolean",
             "description": "Also overwrite protected external NFO / image files."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -21914,6 +25370,12 @@
         "path": "/api/admin/video/subtitle-fetch",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "videoSearch",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "bookUid",
@@ -21925,6 +25387,25 @@
             "name": "language",
             "type": "string",
             "description": "Subtitle language code (default: series / global setting)."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -21938,6 +25419,23 @@
           "language": {
             "type": "string",
             "description": "Subtitle language code (default: series / global setting)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -21949,12 +25447,18 @@
     "video.subtitle.fill": {
       "describe": {
         "id": "video.subtitle.fill",
-        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, OCR a matching embedded graphic (PGS) track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, falling back to the ASR transcript when the download is another version), or generate one with on-device ASR. Never calls an AI provider. Returns a job id (video.job.get); undo deletes the written files and restores the previous subtitle selections.",
+        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, rejected when the download is another version), OCR a matching embedded graphic (PGS) track, or generate one with on-device ASR. When an AI provider is assigned to video search it ranks the online candidates; OCR and ASR never use it. Returns a job id (video.job.get; aiPending is in video.subtitle.fill.status); undo deletes the written files and restores the previous subtitle selections.",
         "method": "POST",
         "path": "/api/admin/video/subtitle-fill",
         "risk": "write",
         "longRunning": true,
         "undoable": true,
+        "ai": [
+          {
+            "feature": "videoSearch",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "language",
@@ -22001,6 +25505,25 @@
             "name": "wait",
             "type": "boolean",
             "description": "Wait until it finishes before returning."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -22045,6 +25568,23 @@
           "wait": {
             "type": "boolean",
             "description": "Wait until it finishes before returning."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -22056,7 +25596,7 @@
     "video.subtitle.fill.status": {
       "describe": {
         "id": "video.subtitle.fill.status",
-        "summary": "Progress and per-episode report of the latest library subtitle fill.",
+        "summary": "Progress and per-episode report of the latest library subtitle fill, with aiPending when the user chose the external AI: the candidates it should pick from.",
         "method": "GET",
         "path": "/api/admin/video/subtitle-fill",
         "risk": "read",
@@ -22107,6 +25647,12 @@
         "path": "/api/admin/video/subtitle-gen",
         "risk": "irreversible",
         "longRunning": true,
+        "ai": [
+          {
+            "feature": "subtitleProofread",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "bookUid",
@@ -22183,6 +25729,25 @@
             "type": "boolean",
             "description": "User agreed to send ASR text, existing subtitle lines and video frames to the AI provider.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -22247,6 +25812,23 @@
           "wait": {
             "type": "boolean",
             "description": "Wait until it finishes before returning."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": []
@@ -22256,7 +25838,7 @@
     "video.subtitle.glossary.get": {
       "describe": {
         "id": "video.subtitle.glossary.get",
-        "summary": "Read the name glossary (proper nouns, readings, misrecognitions) used by subtitle generation for a video / collection. Japanese and Mandarin each have their own table.",
+        "summary": "Read the name glossary (proper nouns, readings, misrecognitions) used by subtitle generation for a video / collection. Japanese and Mandarin each have their own table. Also returns what is needed to write the table yourself: `sources` (scraped titles and characters), `identitySample` and `frequentKatakana` (what the recogniser heard; use them to confirm the work, not for spellings) and `checks`.",
         "method": "GET",
         "path": "/api/admin/video/subtitle-glossary",
         "risk": "read",
@@ -22309,7 +25891,7 @@
     "video.subtitle.glossary.set": {
       "describe": {
         "id": "video.subtitle.glossary.set",
-        "summary": "Replace the whole name glossary of a video / collection (per language). Undo writes the previous table back.",
+        "summary": "Replace the whole name glossary of a video / collection (per language). `checks` in the result lists contradictions and names that were never heard; fix those and set the table again. Undo writes the previous table back.",
         "method": "PUT",
         "path": "/api/admin/video/subtitle-glossary",
         "risk": "write",
@@ -22426,6 +26008,202 @@
         },
         "required": [
           "bookUid"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.transcript.get": {
+      "describe": {
+        "id": "video.subtitle.transcript.get",
+        "summary": "Read a subtitle that Fushi generated (video.subtitle.generate with proofread=false), a speech transcript or the text recognized from an image subtitle track (video.player.subtitle.ocr), page by page, to proofread it yourself. Lines carry id, times, text, `rev` (send it back with the edited text), other recognition candidates, `references` (lines of subtitles that came with the video) and `suspects` (spellings that may disagree with the glossary); the first page also has the glossary. For an image subtitle, `video` and `streamIndex` say where the pictures are.",
+        "method": "GET",
+        "path": "/api/admin/video/subtitle-transcript",
+        "risk": "read",
+        "params": [
+          {
+            "name": "bookUid",
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          {
+            "name": "episode",
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          {
+            "name": "language",
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          {
+            "name": "audiobookJobId",
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          {
+            "name": "transcriptId",
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "First line to return (default 0)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 120, at most 400)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "bookUid": {
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          "language": {
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          "audiobookJobId": {
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          "transcriptId": {
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "First line to return (default 0)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 120, at most 400)."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.transcript.set": {
+      "describe": {
+        "id": "video.subtitle.transcript.set",
+        "summary": "Write proofread text back by line id. Only the text changes; the number of lines and their times stay. `rejected` lists lines that were not used and why: `changed_since_read` means someone edited that line after you read it, and gives its current `text` and `rev` to redo it from; the other lines are still written. `changes` gives each written line its new `rev`. Only files Fushi generated and nobody edited outside Fushi since are written. For an audiobook, attach the returned transcript again (library.audiobook.attach) to use the new text; for a video that is playing, select the subtitle again (video.player.subtitle.select).",
+        "method": "POST",
+        "path": "/api/admin/video/subtitle-transcript",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "bookUid",
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          {
+            "name": "episode",
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          {
+            "name": "language",
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          {
+            "name": "audiobookJobId",
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          {
+            "name": "transcriptId",
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "The `revision` returned when the lines were read. It changes only when the transcript is regenerated, not when text is edited: each line's own `rev` covers its text.",
+            "required": true
+          },
+          {
+            "name": "lines",
+            "type": "objectList",
+            "description": "Edited lines [{\"id\": 12, \"text\": \"...\", \"rev\": \"...\"}], `rev` as read; other keys are ignored. Lines left out, or sent back with the text that was read, stay as they are.",
+            "required": true
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check the lines; write nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "bookUid": {
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          "language": {
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          "audiobookJobId": {
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          "transcriptId": {
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          "revision": {
+            "type": "string",
+            "description": "The `revision` returned when the lines were read. It changes only when the transcript is regenerated, not when text is edited: each line's own `rev` covers its text."
+          },
+          "lines": {
+            "type": "array",
+            "description": "Edited lines [{\"id\": 12, \"text\": \"...\", \"rev\": \"...\"}], `rev` as read; other keys are ignored. Lines left out, or sent back with the text that was read, stay as they are.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check the lines; write nothing."
+          }
+        },
+        "required": [
+          "revision",
+          "lines"
         ]
       },
       "needsConfirmation": false

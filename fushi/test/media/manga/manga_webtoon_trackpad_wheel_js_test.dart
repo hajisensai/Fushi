@@ -29,12 +29,19 @@ void main() {
 
   final String wheel = MangaScript(document).webtoonWheel;
 
+  final String exact = section(
+    '  var _scrollResidual = 0;',
+    '  function _programScrollTo(y){',
+  );
+
   String harness(String body) =>
       '''
 const assert=require('node:assert/strict');
 let ZOOM=1, IS_WEBTOON=true, now=0, scrolled=0, panned=[], flickStops=0;
 const performance={now:()=>now};
-const window={scrollBy:(x,y)=>{ assert.equal(x,0); scrolled+=y; }};
+// 与浏览器同口径：scrollBy 的落点取整。
+const window={get scrollY(){ return scrolled; },
+  scrollBy:(x,y)=>{ assert.equal(x,0); scrolled=Math.floor(scrolled+y); }};
 let wheelHandler=null;
 const document={addEventListener:(t,f)=>{ if(t==='wheel') wheelHandler=f; }};
 function _stopFlick(){ flickStops++; }
@@ -47,6 +54,7 @@ function wheel(dy,opts){
   now+=opts.gap===undefined?8:opts.gap;
   return prevented;
 }
+$exact
 $wheel
 $body
 ''';

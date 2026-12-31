@@ -332,6 +332,7 @@ Future<MangaPackageExportVolume> _planVolume(
   }
 
   final MangaAudioScriptStore scripts = mangaAudioScriptStoreFor(host);
+  await scripts.settle(bookKey);
   final File scriptFile = scripts.fileFor(bookKey);
   final bool hasScript = await scriptFile.exists();
   final MangaAudioScript script = await scripts.load(bookKey);
@@ -408,11 +409,7 @@ Future<MangaPackageExportVolume> _planVolume(
   if (hasScript) {
     final SeriesCastProfile? series = await _seriesOf(host, bookKey);
     for (final MangaScriptLine line in script.audibleLines) {
-      final String? voice = script.voices.resolveOver(
-        line.speaker,
-        line.kind,
-        series?.voices,
-      );
+      final String? voice = script.voiceOver(line, series?.voices);
       if (voice != null && voice.isNotEmpty) voices.add(voice);
     }
   }

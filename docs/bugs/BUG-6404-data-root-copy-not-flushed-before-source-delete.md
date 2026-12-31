@@ -1,6 +1,12 @@
 ## BUG-6404 · 跨盘搬数据目录：复制出的文件内容没有强制落盘就删源，紧接着断电可能丢数据
 - **报告**：2026-12-24（审查 #5582 时发现的既有问题，尚无用户报告）
 - **真实性**：✅ 读代码确认，未在真机断电复现。`fushi/lib/src/storage/data_root_migrator.dart:1714` 用 `File.copy` 复制，之后没有对目标文件刷盘；提交新位置后删掉源。删源后、系统回写前断电，目标文件可能不完整而源已不在。
-- **[ ] ① 未修复** — 提交新位置之前，把本次复制的文件内容统一落盘（按批刷，避免几万个小文件逐个等），落盘失败按复制失败处理、不进入删源阶段。
-- **[ ] ② 未加自动化测试** — 注入落盘失败，断言不提交、不删源；断言删源前每个目标都刷过。
-- **备注**：只影响跨盘复制；同盘改名不涉及文件内容。
+- **[x] ① 已修复** — 落盘原语收在 `packages/fushi_core/lib/src/utils/flush_file.dart`：单个文件 `copyFileToDisk`，成批 `FileFlushBatch`（64 个或 256 MB 一批，同时刷），目录项 `syncDirectoriesToDisk`（从不抛错）。整棵树的复制 / 搬移只有一份实现 `packages/fushi_core/lib/storage/directory_move.dart`：`moveDirectoryMerging`（同盘改名，不逐文件刷盘；改不了名才复制）、`copyTreeToDisk`、`copyTreeMerging`、启动期用的 `copyTreeToDiskSync`；两个源文件只差大小写而目标盘放不下两个时抛错，不静默盖掉一份。
+  - 数据目录迁移器仍是自己的整树复制（要逐个校验和报进度），在提交新位置之前刷空本次复制的每个文件，刷不成按复制失败回滚、不删源；回滚复制回旧根的文件也先落盘再删副本。
+  - 改用整树实现的：书目录落位的复制回退（`epub_storage.dart`，EPUB / PDF / 漫画导入与重建共用；未完成标记先落盘、内容落盘后才撤标记、撤掉后才删源）、漫画换新版本时带过去的附属文件（`manga_volume_update.dart`）、下载目录与媒体目录搬家、`legacy_support_dir_migration.dart`、词典发布（`dictionary_import_manager.dart`、服务端 `dict_commands.dart`）、服务端还原换位（`server_restore_swap.dart`）。
+  - 改用单文件 / 成批落盘的：`feedback_store.dart`（含闪退报告并入本机待传区）、`copyFileAtomically` 的全部调用方（上传视频落位、复习库媒体合并）、识别作业产物（`asr_host_job_runner.dart`）、有声漫画退下来 / 放回去的声音（`manga_audio_page_update.dart`）、刮削认领的回滚（`video_work_claim_snapshot.dart`）、`srs_profile_merge.dart`、制卡媒体（`anki_sync_journal.dart`、`anki_local_media.dart`、`video_mine_queue.dart`）、`android_stray_library_merge.dart`、`app_paths.dart`、`import_inbox.dart`、`error_log_service.dart`、`audio_recorder_enhancement.dart`、还原前的主库备份（`restore.part.dart`）、备份导出（`backup.part.dart`）、`picked_video_copies.dart`、`manga_importer.dart`、`video_local_files.dart`。
+  - 只读文件（`File.copy` 会带过去）也能刷。
+- **[x] ② 已加自动化测试** — `data_root_migrator_rollback_fault_test.dart`（第 k 次落盘失败不丢数据；提交前每个复制出的文件都刷过）、`download_root_test.dart`、`android_library_db_witness_test.dart`、`epub_import_dir_ownership_test.dart`（落盘时标记、源、旧书都还在；落盘失败旧书还原；改名落位不刷盘；清扫不碰正在落位的书）、`packages/fushi_core/test/flush_file_test.dart`、`packages/fushi_core/test/storage/directory_move_test.dart`。守卫 `copy_flush_before_delete_guard_test.dart` 逐处登记产品代码里的裸 `File.copy`：多一处就红，要么改用落盘的实现，要么写明为什么断电丢不了唯一的内容。它只核对处数，登记的理由靠人判断；用流自己写的复制（`openRead` → `openWrite`）它看不见。
+- **反馈**：pLp0yZlT3Q
+- **备注**：同盘改名不涉及文件内容，不受影响；从不改名、同盘也复制的路径（闪退报告并入、漫画附属文件）同样有这个问题，已一并修。真实断电没有模拟过。
+- **复核**（2026-12-27，`3a5b24fa2cc`）：`data_root_migrator.dart:1714–1732` 复制后核对长度并记录目标文件信息，未强制写回文件内容。新位置在第 660 行提交，第 738 行进入旧位置清理。第 2703 行刷盘的是迁移日志，不能保证目标文件内容已落盘。未模拟断电。

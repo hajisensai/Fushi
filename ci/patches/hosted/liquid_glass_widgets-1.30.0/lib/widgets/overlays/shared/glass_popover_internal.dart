@@ -34,6 +34,11 @@ class _GlassPopoverState extends State<GlassPopover>
 
   Alignment _morphAlignment = Alignment.topLeft;
 
+  /// Fushi: what [GlassPopover.placement] decided for the current open. Kept
+  /// until the popover closes, so content that changes height does not make it
+  /// jump to another side of the trigger.
+  GlassAnchorPlacement? _placed;
+
   // Mid-flight interruption C0 continuity state (zero when starting from rest).
   Rect? _lastPlatterRect;
   double? _lastPlatterRadius;
@@ -907,6 +912,7 @@ class _GlassPopoverState extends State<GlassPopover>
 
     if (renderBox == null || !renderBox.hasSize) return;
 
+    _placed = null;
     _triggerSize = renderBox.size;
     _triggerBorderRadius = _triggerSize!.shortestSide / 2.0;
     final overlay = Overlay.maybeOf(context);
@@ -985,7 +991,10 @@ class _GlassPopoverState extends State<GlassPopover>
     final double arrowReserve = widget.showArrow
         ? LiquidArrowedRoundedSuperellipse.defaultArrowHeight
         : 0.0;
-    return math.max(0.0, screenHeight - safeTop - safeBottom - arrowReserve);
+    return math.min(
+      _placed?.maxHeight ?? double.infinity,
+      math.max(0.0, screenHeight - safeTop - safeBottom - arrowReserve),
+    );
   }
 
   /// Computes [EdgeInsets] from the platform view padding once so callers
@@ -1034,9 +1043,34 @@ class _GlassPopoverState extends State<GlassPopover>
     );
   }
 
+  /// Fushi: asks [placement] for a side of the trigger and takes the line it
+  /// returns as the trigger from here on, so the resting rect and the morph's
+  /// origin both stay clear of the real one.
+  void _place(GlassAnchorPlacementResolver placement) {
+    final screenSize = MediaQuery.maybeSizeOf(context);
+    if (screenSize == null) return;
+    final insets = _viewInsets();
+    final position = _triggerGlobalPosition;
+    final placed = placement(
+      trigger: position & _triggerSize!,
+      size: Size(widget.popoverWidth, _effectivePopoverHeight(insets)),
+      bounds: (insets + widget.screenPadding)
+          .deflateRect(Offset.zero & screenSize),
+    );
+    _triggerOverlayPosition += placed.edge.topLeft - position;
+    _triggerGlobalPosition = placed.edge.topLeft;
+    _triggerSize = placed.edge.size;
+    _triggerBorderRadius = 0.0;
+    _placed = placed;
+  }
+
   void _updatePositionAndClamping() {
     if (_triggerSize == null) return;
 
+    final placement = widget.placement;
+    if (placement != null && !widget.showArrow && _placed == null) {
+      _place(placement);
+    }
     final position = _triggerGlobalPosition;
     final tw = _triggerSize!.width;
     final th = _triggerSize!.height;
@@ -1072,7 +1106,9 @@ class _GlassPopoverState extends State<GlassPopover>
       context,
       position & _triggerSize!,
     );
-    if ((widget.alignment == null ||
+    if (_placed case final GlassAnchorPlacement placed) {
+      _morphAlignment = placed.alignment;
+    } else if ((widget.alignment == null ||
             widget.alignment == GlassMenuAlignment.none) &&
         stripAlignment != null) {
       // From iPhone Duo's vertical bar strip: towards the content.
@@ -1208,9 +1244,11 @@ class _GlassPopoverState extends State<GlassPopover>
         closeStartProgress: _morphController.closeStartProgress,
         alignX: _morphAlignment.x,
         disableAnimations: _morphController.disableAnimations,
+        morphFromZero: _placed != null,
       );
       return (
-        rect: closedGeo.rect,
+        rect: _placed?.keepClear(closedGeo.rect, triggerCenter) ??
+            closedGeo.rect,
         radius: closedGeo.borderRadius,
         blobADriftX: 0.0,
         blobADriftY: 0.0,
@@ -1238,8 +1276,10 @@ class _GlassPopoverState extends State<GlassPopover>
         targetRadius: widget.popoverBorderRadius,
         progress: sizeProgress,
       );
+      final rect =
+          Rect.fromCenter(center: Offset(cx, cy), width: w, height: h);
       return (
-        rect: Rect.fromCenter(center: Offset(cx, cy), width: w, height: h),
+        rect: _placed?.keepClear(rect, triggerCenter) ?? rect,
         radius: r,
         blobADriftX: 0.0,
         blobADriftY: 0.0,
@@ -1300,8 +1340,9 @@ class _GlassPopoverState extends State<GlassPopover>
       targetRadius: widget.popoverBorderRadius,
       progress: sizeProgress.clamp(0.0, 1.0),
     );
+    final rect = Rect.fromLTWH(blobLeft, blobTop, w, h);
     return (
-      rect: Rect.fromLTWH(blobLeft, blobTop, w, h),
+      rect: _placed?.keepClear(rect, triggerCenter) ?? rect,
       radius: r,
       blobADriftX: blobADriftX,
       blobADriftY: blobADriftY,
@@ -1524,7 +1565,11 @@ class _GlassPopoverState extends State<GlassPopover>
 
         final bool showBlobA;
         final double blobAScale;
-        if (_morphController.isClosing) {
+        if (_placed != null) {
+          // Fushi: the real trigger stays visible, nothing stands in for it.
+          showBlobA = false;
+          blobAScale = 0.0;
+        } else if (_morphController.isClosing) {
           if (!isPremium || !state.isPlatterActive) {
             showBlobA = false;
             blobAScale = 0.0;

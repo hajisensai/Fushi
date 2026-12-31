@@ -13,7 +13,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // 标签族（Chip / ChoiceChip / FilterChip / ActionChip / InputChip）的「设计系统
 // 分派」包装：构造参数与 Material 原控件逐个同名同型（含 `.elevated`），调用点
 // 只改类名。MD3 下构造原控件，外观由全局 chipTheme 统一（全胶囊、高 32、未选中
-// surfaceContainerHigh 无描边、选中 secondaryContainer，FilterChip 带对勾）；
+// 中性灰无描边、选中 primary，FilterChip 带对勾）；
 // Apple 设计系统下渲染 iOS 26 的胶囊标签。
 //
 // 标签是内容层控件，不是玻璃（用户 2026-10-12：「所有组件都要遵循原有的
@@ -370,7 +370,8 @@ Widget fushiChipLeadingCheckSwap(
           FushiIcons.check,
           key: const ValueKey<String>('fushi-chip-leading-check'),
           size: checkSize,
-          color: checkColor,
+          // 没给颜色时跟主题的对勾色走：图标默认色与选中底不配对。
+          color: checkColor ?? ChipTheme.of(context).checkmarkColor,
         )
       : KeyedSubtree(
           key: const ValueKey<String>('fushi-chip-leading-avatar'),
@@ -648,8 +649,8 @@ enum FushiFilterChipTone {
   exclude,
 
   /// 淡色选中：选中是 secondaryContainer 淡色块（两套设计系统一致），不铺满强调色
-  /// ——一排都选中时是一排浅色、不是一排实心（星期选择这类多选）。MD3 本来就是
-  /// 这个口径；Apple 的选中默认铺强调色，这一档换成同一淡色块。
+  /// ——一排都选中时是一排浅色、不是一排实心（星期选择这类多选）。两套设计
+  /// 系统的选中默认都铺强调色，这一档换成同一淡色块。
   soft,
 
   /// 警示筛选（「只看冲突」）：M3E 是 error 色标签 chip（选中铺满 error、未选淡
@@ -797,12 +798,35 @@ class FushiFilterChip extends StatelessWidget {
         (tone == FushiFilterChipTone.alert
             ? Theme.of(context).colorScheme.error
             : null);
-    if (accent == null || isGlassDesign(context) || isEinkTheme(context)) {
-      return _build(context);
+    if (isGlassDesign(context) || isEinkTheme(context)) return _build(context);
+    if (accent == null) {
+      return tone == FushiFilterChipTone.soft
+          ? ChipTheme(
+              data: _softChipTheme(context),
+              child: Builder(builder: _build),
+            )
+          : _build(context);
     }
     return ChipTheme(
       data: fushiAccentChipTheme(context, accent),
       child: Builder(builder: _build),
+    );
+  }
+
+  /// [FushiFilterChipTone.soft]：选中是浅主题色底，不是默认的实心主题色。
+  static ChipThemeData _softChipTheme(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final ChipThemeData base = ChipTheme.of(context);
+    return base.copyWith(
+      selectedColor: cs.secondaryContainer,
+      checkmarkColor: cs.onSecondaryContainer,
+      labelStyle: (base.labelStyle ?? const TextStyle()).copyWith(
+        color: WidgetStateColor.resolveWith(
+          (Set<WidgetState> states) => states.contains(WidgetState.selected)
+              ? cs.onSecondaryContainer
+              : cs.onSurfaceVariant,
+        ),
+      ),
     );
   }
 

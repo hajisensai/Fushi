@@ -278,6 +278,7 @@ void main() {
       () => api.invoke,
       downloads: () => null,
       jobs: () => null,
+      database: () => throw StateError('unused'),
       dictionaries: () => host.dictionaries,
     );
     for (final OpSpec spec in <OpSpec>[

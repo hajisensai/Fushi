@@ -430,6 +430,39 @@ void main() {
     });
   });
 
+  group('readingRestartsOnOpen（读完的书再打开：重读还是接着读）', () {
+    bool restarts(
+      int position, {
+      bool completed = true,
+      int duration = 10,
+      int lastScreenUnits = 1,
+    }) => readingRestartsOnOpen(
+      completed: completed,
+      position: position,
+      duration: duration,
+      lastScreenUnits: lastScreenUnits,
+    );
+
+    test('没标读完：不论停在哪都接着读', () {
+      expect(restarts(0, completed: false), isFalse);
+      expect(restarts(10, completed: false), isFalse);
+    });
+
+    test('读完：停在末尾或没有位置才从头，重读到一半接着读', () {
+      expect(restarts(10), isTrue);
+      expect(restarts(0), isTrue);
+      expect(restarts(0, duration: 0), isTrue);
+      expect(restarts(4), isFalse);
+      expect(restarts(9), isFalse);
+      expect(restarts(9800, duration: 10000), isTrue, reason: '只剩后记');
+    });
+
+    test('漫画双页展开：最后一屏只记到倒数第二页也算末尾', () {
+      expect(restarts(9, lastScreenUnits: 2), isTrue);
+      expect(restarts(8, lastScreenUnits: 2), isFalse);
+    });
+  });
+
   group('shelfReadFraction / shelfReadPercent（卡面进度唯一口径）', () {
     test('标了读完恒为满格，不看阅读位置（手动标完、位置停在 0 的书）', () {
       expect(

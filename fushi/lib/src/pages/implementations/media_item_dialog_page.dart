@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -21,7 +23,8 @@ import 'package:fushi/src/media/types/reader_media_type.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/media_item_edit_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isEinkTheme;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -33,8 +36,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show fushiMenuOverlayLocalPosition;
+    show fushiGlobalRectOf, fushiMenuOverlayLocalPosition;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
@@ -518,10 +522,21 @@ class MediaItemActionsHost extends InheritedWidget {
   const MediaItemActionsHost({
     required this.layout,
     required super.child,
+    this.pointer = true,
     super.key,
   });
 
   final MediaItemActionsLayout layout;
+
+  /// [MediaItemActionsLayout.contextMenu] 是鼠标在指针处点开的；false = 长按卡片（触屏、
+  /// 键盘、手柄）：行高按手指来，二级菜单在面板内下钻。
+  final bool pointer;
+
+  static bool pointerOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<MediaItemActionsHost>()
+          ?.pointer ??
+      true;
 
   static MediaItemActionsLayout layoutOf(BuildContext context) =>
       context
@@ -531,12 +546,14 @@ class MediaItemActionsHost extends InheritedWidget {
 
   @override
   bool updateShouldNotify(MediaItemActionsHost oldWidget) =>
-      oldWidget.layout != layout;
+      oldWidget.layout != layout || oldWidget.pointer != pointer;
 }
 
 /// 全应用唯一的条目菜单入口：书 / 漫画 / 有声书 / 视频 / 游戏 / 合集卡的长按、
 /// 右键与键盘 / 手柄长按确认都走这里。
 ///
+/// * Fushi 外观且知道是哪张卡片（[source]，缺省读 [activeContextMenuSource]）→ 卡片抬起、
+///   周围变糊变暗，菜单摆在卡片旁边；长按与右键同一种；
 /// * [anchor] 非空（鼠标右键的全局坐标）→ 在指针处弹右键菜单；
 /// * 否则窄屏（< [kFushiSheetWideBreakpoint]）→ 底部抽屉；
 /// * 否则 → 居中对话框。
@@ -547,6 +564,7 @@ Future<T?> showMediaItemActions<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   Offset? anchor,
+  RenderRepaintBoundary? source,
 }) {
   // 卡片右键经 [contextMenuInvoker] 同步派发到这里时，按下坐标就在
   // [activeContextMenuAnchor] 里；先 await 再弹的调用方自己在入口处读好传进来。
@@ -557,8 +575,24 @@ Future<T?> showMediaItemActions<T>({
   Widget host(MediaItemActionsLayout layout, Widget child) =>
       LibraryReorderScope(
         onStartReorder: onStartReorder,
-        child: MediaItemActionsHost(layout: layout, child: child),
+        child: MediaItemActionsHost(
+          layout: layout,
+          pointer: globalAnchor != null,
+          child: child,
+        ),
       );
+  final RenderRepaintBoundary? card = source ?? activeContextMenuSource;
+  final PopupRoute<T>? overCard = card == null || !card.attached
+      ? null
+      : _ItemMenuStyle.of(context).routeOverCard<T>(
+          context,
+          card,
+          (BuildContext menuContext) =>
+              host(MediaItemActionsLayout.contextMenu, builder(menuContext)),
+        );
+  if (overCard != null) {
+    return Navigator.of(context, rootNavigator: true).push<T>(overCard);
+  }
   if (globalAnchor != null) {
     final NavigatorState navigator = Navigator.of(context, rootNavigator: true);
     // 锚点留作窗口坐标：由菜单路由在自己所在的 Overlay 里换算
@@ -856,8 +890,16 @@ class MediaItemDialogFrame extends StatelessWidget {
         return resolve(
           (double? aspect) => FushiSkinSwitch(
             apple: (_) => _AppleItemMenu(frame: this, aspect: aspect),
-            material: (_) =>
-                _ItemMenuPanel(frame: this, aspect: aspect, flyout: true),
+            material: (_) => _ItemMenuPanel(
+              frame: this,
+              aspect: aspect,
+              // 旁边放不下二级菜单（手机、窄窗口）时同样在面板内下钻，不压住主菜单。
+              flyout:
+                  MediaItemActionsHost.pointerOf(context) &&
+                  MediaQuery.sizeOf(context).width >=
+                      _ItemMenuPanel.flyoutMinWidth,
+              floating: true,
+            ),
           ),
         );
       case MediaItemActionsLayout.sheet:
@@ -866,7 +908,12 @@ class MediaItemDialogFrame extends StatelessWidget {
           (double? aspect) => SafeArea(
             top: false,
             child: SingleChildScrollView(
-              child: _ItemMenuPanel(frame: this, aspect: aspect, flyout: false),
+              child: _ItemMenuPanel(
+                frame: this,
+                aspect: aspect,
+                flyout: false,
+                floating: false,
+              ),
             ),
           ),
         );
@@ -1676,6 +1723,170 @@ class _MediaItemContextMenuRoute<T> extends FushiAnchoredMenuRoute<T> {
   }
 }
 
+/// 手上有卡片画面时，它的菜单怎么出。Apple 与墨水屏没有单独的出法（返回 null，照常用
+/// 指针处的菜单或面板），Fushi 外观把卡片抬起来（[_LiftedItemMenuStyle]）。
+class _ItemMenuStyle implements FushiSkinStyle {
+  const _ItemMenuStyle();
+
+  static _ItemMenuStyle of(BuildContext context) =>
+      fushiStyleByContentSkin<_ItemMenuStyle>(
+        context,
+        material: () => const _ItemMenuStyle(),
+        apple: () => fushiStyleBySkin<_ItemMenuStyle>(
+          context,
+          material: () => const _LiftedItemMenuStyle(),
+          apple: () => const _ItemMenuStyle(),
+        ),
+      );
+
+  PopupRoute<T>? routeOverCard<T>(
+    BuildContext context,
+    RenderRepaintBoundary card,
+    WidgetBuilder builder,
+  ) => null;
+}
+
+class _LiftedItemMenuStyle extends _ItemMenuStyle {
+  const _LiftedItemMenuStyle();
+
+  @override
+  PopupRoute<T> routeOverCard<T>(
+    BuildContext context,
+    RenderRepaintBoundary card,
+    WidgetBuilder builder,
+  ) => _LiftedItemMenuRoute<T>(
+    source: card,
+    pixelRatio: MediaQuery.devicePixelRatioOf(context),
+    themes: InheritedTheme.capture(
+      from: context,
+      to: Navigator.of(context, rootNavigator: true).context,
+    ),
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    builder: builder,
+  );
+}
+
+/// 长按 / 右键一张卡片（Fushi 外观；mochi 的 MochiContextMenu，Apache-2.0）：卡片的画面抬到
+/// 遮罩上面、弹到 102%，周围变糊变暗，菜单在它旁边，不盖住它。
+class _LiftedItemMenuRoute<T> extends PopupRoute<T> {
+  _LiftedItemMenuRoute({
+    required RenderRepaintBoundary source,
+    required double pixelRatio,
+    required this.themes,
+    required this.barrierLabel,
+    required this.builder,
+  }) : _rect = fushiGlobalRectOf(source),
+       _picture = source.toImageSync(pixelRatio: pixelRatio);
+
+  /// 卡片在窗口坐标里的位置与打开那一刻的画面。
+  final Rect _rect;
+  final ui.Image _picture;
+  final CapturedThemes themes;
+  final WidgetBuilder builder;
+
+  @override
+  final String barrierLabel;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  Duration get transitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.medium);
+
+  @override
+  Duration get reverseTransitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.short);
+
+  @override
+  void dispose() {
+    _picture.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => themes.wrap(
+    Builder(
+      builder: (BuildContext context) {
+        final Rect rect = Rect.fromPoints(
+          fushiMenuOverlayLocalPosition(context, _rect.topLeft),
+          fushiMenuOverlayLocalPosition(context, _rect.bottomRight),
+        );
+        final bool dark = Theme.of(context).brightness == Brightness.dark;
+        final Animation<double> fade = animation.drive(
+          CurveTween(curve: FushiMotion.enter),
+        );
+        return Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: fade,
+                  builder: (BuildContext context, Widget? _) => BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: _blur * fade.value,
+                      sigmaY: _blur * fade.value,
+                      tileMode: TileMode.clamp,
+                    ),
+                    child: ColoredBox(
+                      color: Colors.black.withValues(
+                        alpha: (dark ? 0.5 : 0.3) * fade.value,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fromRect(
+              rect: rect,
+              child: IgnorePointer(
+                child: ScaleTransition(
+                  scale: animation.drive(
+                    Tween<double>(
+                      begin: 0.96,
+                      end: 1.02,
+                    ).chain(CurveTween(curve: FushiMotion.release)),
+                  ),
+                  child: RawImage(image: _picture, fit: BoxFit.fill),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: CustomSingleChildLayout(
+                delegate: FushiMenuPlacementLayout(
+                  trigger: rect.inflate(_lift),
+                  width: _ItemMenuPanel.width,
+                  padding: MediaQuery.paddingOf(context) + _margin,
+                ),
+                child: FadeTransition(
+                  opacity: fade,
+                  child: ScaleTransition(
+                    scale: fade.drive(Tween<double>(begin: 0.92, end: 1)),
+                    child: builder(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  static const double _blur = 11;
+
+  /// 抬起后卡片四边多出来的那一点，菜单从它外面算间距。
+  static const double _lift = 2;
+  static const EdgeInsets _margin = EdgeInsets.all(8);
+}
+
 /// 让菜单的一个角贴在指针上（桌面右键菜单惯例）：横向默认向右展开、右侧放不下
 /// 翻到左侧；纵向默认向下展开、下方放不下翻到上方。两侧都放不下时取空间大的
 /// 一侧，并把菜单限高到那一侧的空间（面板自带滚动）——而不是整块夹到屏幕顶 /
@@ -1745,7 +1956,7 @@ class _MenuDivider extends StatelessWidget {
   }
 }
 
-/// 右键菜单的一行：MD3 行高 40、圆角 12、悬停 / 聚焦铺 secondaryContainer；
+/// 右键菜单的一行：MD3 行高 40（手指点的 48，[_ItemMenuDensity]）、圆角 12、悬停 / 聚焦铺 secondaryContainer；
 /// Apple 走库的菜单行（[fushiGlassMenuRow]）。
 /// 右键菜单里此刻不可用的删除类动作：灰掉、不可点、不进焦点链，第二行写明原因
 /// （[DialogDangerAction.disabledReason]）。两套设计系统共用——灰色语义一致。
@@ -1765,7 +1976,7 @@ class _ContextMenuDisabledRow extends StatelessWidget {
       hint: action.disabledReason,
       excludeSemantics: true,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 40),
+        constraints: BoxConstraints(minHeight: _ItemMenuDensity.rowOf(context)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
@@ -1870,7 +2081,9 @@ class _ContextMenuRow extends StatelessWidget {
         hoverColor: scheme.secondaryContainer,
         focusColor: scheme.secondaryContainer,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
+          constraints: BoxConstraints(
+            minHeight: _ItemMenuDensity.rowOf(context),
+          ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(

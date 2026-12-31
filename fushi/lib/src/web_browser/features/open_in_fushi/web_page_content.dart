@@ -154,7 +154,7 @@ WebPageContentKind? classifyWebPageContent(WebPageContentProbe probe) {
 /// 站点适配判定：随包站点规则（`assets/web_comic/site_rules.json`）认不认这页是漫画页。
 ///
 /// 照 ComicRead 的做法——先问站点适配，认不到才走通用启发式：画廊信息页只有缩略图、
-/// 阅读页一屏一张图还能滚动，这类页面光看 DOM 形状认不出来（拍板台 PWWovB_nw2，hitomi）。
+/// 阅读页一屏一张图还能滚动，这类页面光看 DOM 形状认不出来（拍板台 PWWovB_nw2）。
 abstract interface class WebPageSiteComicDetector {
   /// null = 没有站点规则覆盖 [url]；true / false = 规则的判定。
   Future<bool?> isComicPage(InAppWebViewController controller, Uri url);
@@ -218,7 +218,7 @@ class WebPageContentFeature extends WebBrowserFeature {
   final Map<String, int> _generation = <String, int>{};
 
   /// 每个标签页最近一次被站点规则判成漫画页的地址（去掉 fragment）。同一页只换 fragment
-  /// （hitomi 阅读页翻页 `#1`→`#2`）或切回标签页时直接沿用，不先掉回通用结果再等判定。
+  /// （阅读页翻页 `#1`→`#2`）或切回标签页时直接沿用，不先掉回通用结果再等判定。
   /// 只记「是」：「不是」可能只是页面数据还没到，下次探测要重判。
   final Map<String, String> _siteComicPages = <String, String>{};
   final WebBrowserFeatureNotifier _changed = WebBrowserFeatureNotifier();

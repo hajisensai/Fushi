@@ -42,7 +42,7 @@ void main() {
       );
     });
 
-    test('shinnku 字符级模糊命中的条目一律不相关', () {
+    test('字符级模糊命中的条目一律不相关', () {
       for (final String title in <String>[
         '天文時計のアリア',
         'ユニオリズム',

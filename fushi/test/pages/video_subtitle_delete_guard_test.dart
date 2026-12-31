@@ -234,7 +234,7 @@ void main() {
     expect(
       countExpressions(
         forget,
-        '_subtitleStore.savePrimary(_progressKeyOf(session), null)',
+        '_subtitleStore.savePrimary(_progressKeyOf(choice.session), null)',
       ),
       1,
     );

@@ -8,6 +8,11 @@ library;
 import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/external_video.dart'
+    show normalizeVideoPath;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_episode_linker.dart'
+    show discOrdinalEpisodeOverrides;
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart'
     show AniDbVideoMetadataProvider;
@@ -33,6 +38,7 @@ import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show ParsedMediaName;
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
+import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:path/path.dart' as p;
 
@@ -435,18 +441,39 @@ Map<String, int> videoScrapeIdentifierEpisodeOffsets(
   return offsets;
 }
 
-/// 每个成员从路径解析出的本地 (季, 集) 键，识别词的集号偏移已经套上；解不出集号的成员不在
-/// 表里。偏移越界（≤ 0 或 > 9999）时保留原编号。
+/// 每个成员从路径和目录指定（[directorySeasons]）得出的本地 (季, 集) 键，识别词的集号偏移已经
+/// 套上；解不出集号的成员不在表里。偏移越界（≤ 0 或 > 9999）时保留原编号。
+///
+/// 原盘成员的文件名不带集号，集号是盘内顺序（[discOrdinalEpisodeOverrides]）。盘目录指定过季号
+/// 时它们也在表里，这部作品有哪几季才算得全；没指定过的照旧不在。
 Map<String, LocalEpisodeKey> videoScrapeFileKeys(
   VideoSourceScrapeWork work,
   Map<String, int> offsets,
+  AssignedDirectorySeasons directorySeasons,
 ) {
   final Map<String, LocalEpisodeKey> keys = <String, LocalEpisodeKey>{};
+  final Map<String, (int, int)> discs = discOrdinalEpisodeOverrides(
+    work,
+    directorySeasons,
+  );
+  final Map<String, int> assigned = directorySeasons.seasonsOf(work.members);
+  final bool discsAssigned = discs.keys.any(assigned.containsKey);
   for (final VideoBookRow member in work.members) {
-    final LocalEpisodeKey? key = localEpisodeKeyFor(
-      member,
-      const <String, (int, int)>{},
-    );
+    final (int, int)? disc = discs[member.bookUid];
+    if (disc != null && !discsAssigned) continue;
+    final LocalEpisodeKey? key = disc == null
+        ? localEpisodeKeyFor(
+            member,
+            const <String, (int, int)>{},
+            directorySeasons,
+          )
+        : LocalEpisodeKey(
+            disc.$1,
+            disc.$2,
+            assigned.containsKey(member.bookUid)
+                ? VideoSeasonSource.assignedDirectory
+                : VideoSeasonSource.unspecified,
+          );
     if (key == null) continue;
     final int shifted = key.episode + (offsets[member.bookUid] ?? 0);
     keys[member.bookUid] = shifted > 0 && shifted <= 9999
@@ -454,6 +481,29 @@ Map<String, LocalEpisodeKey> videoScrapeFileKeys(
         : key;
   }
   return keys;
+}
+
+/// 各成员写着的作品名（归一化后），文件名没写的取所在目录名。末尾带裸数字的不算：去掉数字的那
+/// 半截只是解析出来的，不是谁写着的。
+Set<String> videoScrapeFileTitles(VideoSourceScrapeWork work) {
+  final Set<String> titles = <String>{};
+  for (final VideoBookRow member in work.members) {
+    final String path = normalizeVideoPath(
+      storedPathNamingText(member.videoPath),
+    );
+    final ParsedMediaName file = FilenameParser.parse(p.posix.basename(path));
+    if (file.trailingSeason != null) continue;
+    titles.add(
+      TitleNormalizer.normalize(
+        file.title.trim().isEmpty
+            ? FilenameParser.parse(
+                p.posix.basename(p.posix.dirname(path)),
+              ).title
+            : file.title,
+      ),
+    );
+  }
+  return titles..remove('');
 }
 
 /// 判定季号线索用的证据。随刮削推进补全：搜索前只有本地标题与已有绑定，拿到主源资料、
@@ -465,6 +515,7 @@ class VideoSeasonEvidence {
     this.indexedTitles = const <String>{},
     this.held = const <String, VideoHeldSeason>{},
     this.pins = const <String, (int, int)>{},
+    this.fileTitles = const <String>{},
   });
 
   /// 作品就是凭这个名字认出来的。
@@ -481,6 +532,9 @@ class VideoSeasonEvidence {
 
   /// 用户指定了季集的文件 → 指定的 (季, 集)。
   final Map<String, (int, int)> pins;
+
+  /// 这一批文件自己写着的作品名，见 [videoScrapeFileTitles]。
+  final Set<String> fileTitles;
 }
 
 /// 一个文件现在绑在哪一季，以及那次绑定凭的是什么。
@@ -546,6 +600,33 @@ splitVideoBindingsByContent(
     }
   });
   return (current: current, replaced: replaced);
+}
+
+/// 用户给目录指定了季号之后，还能作数的绑定：[assigned] 是 `bookUid → 指定的季`（逐文件指定过
+/// 的不在里面，那个更优先）。绑在别的季上的（`outside`）是指定之前的结论，用户已经说了不对：不
+/// 保护、不沿用评级，这一轮没有新位置也要解开。
+({Map<String, List<ScrapedVideoBinding>> within, Set<VideoBindingSlot> outside})
+splitVideoBindingsByAssignedSeason(
+  Map<String, List<ScrapedVideoBinding>> bindings,
+  Map<String, int> assigned,
+) {
+  if (assigned.isEmpty) {
+    return (within: bindings, outside: const <VideoBindingSlot>{});
+  }
+  final Map<String, List<ScrapedVideoBinding>> within =
+      <String, List<ScrapedVideoBinding>>{};
+  final Set<VideoBindingSlot> outside = <VideoBindingSlot>{};
+  bindings.forEach((String uid, List<ScrapedVideoBinding> rows) {
+    final int? season = assigned[uid];
+    for (final ScrapedVideoBinding row in rows) {
+      if (season == null || row.season == season) {
+        (within[uid] ??= <ScrapedVideoBinding>[]).add(row);
+      } else {
+        outside.add((bookUid: uid, season: row.season, episode: row.episode));
+      }
+    }
+  });
+  return (within: within, outside: outside);
 }
 
 /// 一个文件绑着几集（一文件多集）时，主集之外核对过的那些：`bookUid → 绑定`。[held] 是主集。
@@ -689,8 +770,10 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///
 /// 1. **确定是**：线索从属的名字是这部作品的名字——资料的标题 / 别名（含带季号的
 ///    `Show 2nd Season`）、离线标题索引、作品赖以认出来的本地标题；或主源条目（一条 = 一季）
-///    自己的标题就写着这个季号。末尾裸数字只认资料里的名字。
-/// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`）。从属于年份的「第 N 季」、
+///    自己的标题就写着这个季号。末尾裸数字只认资料的正名（[WorkNames]，下载侧同一份）。
+/// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`），只认主源条目的
+///    正名；正名是别的写法、里面有这个数（`怪獣8号`），而 TMDB 的季表里没有那一季的也是——除非
+///    同一批文件里另有去掉数字的同名作品（`X` 与 `X 2`），那说的是两部；正名对不上就是未定，别名列着哪一种都说明不了（续作的叫法常列在整部剧的别名里）。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
 ///    照样带着它；暂按哪一季由强到弱：
@@ -746,38 +829,68 @@ VideoSeasonJudgement judgeVideoSeasons(
         parsed.title,
     ]),
   }..remove('');
+  final WorkNames names = WorkNames(
+    main: <List<String>>[
+      <String>[?primary?.title, ?primary?.originalTitle],
+    ],
+  );
   final int? entrySeason =
       primary != null && primary.provider != VideoMetadataProviderKind.tmdb
       ? inferredVideoWorkSeason(primary)
       : null;
 
+  // TMDB 的季表随作品详情一次给全；别的主源一个条目一季，说明不了没有哪一季。
+  final Set<int> listed = primary?.provider == VideoMetadataProviderKind.tmdb
+      ? <int>{
+          for (final VideoMetadataSeason season in primary!.seasons)
+            season.seasonNumber,
+        }
+      : const <int>{};
+
+  /// true / false = 核对得出，null = 未定。
+  bool? isSeason(VideoSeasonHint hint) {
+    if (hint.season == 1 || entrySeason == hint.season) return true;
+    if (!hint.marked) {
+      return names.isSeasonNumber(hint.title, hint.season) ??
+          // 正名里就有这个数，资料里又没有那一季，也没有去掉数字的另一部：没有别的可能了。
+          (listed.contains(1) &&
+                  !listed.contains(hint.season) &&
+                  !evidence.fileTitles.contains(
+                    TitleNormalizer.normalize(hint.title),
+                  ) &&
+                  names.mentions(hint.season)
+              ? false
+              : null);
+    }
+    return owners.contains(TitleNormalizer.normalize(hint.title)) ? true : null;
+  }
+
   final Map<String, LocalEpisodeKey> keys = <String, LocalEpisodeKey>{};
   final Map<(String, int), List<String>> undecided =
       <(String, int), List<String>>{};
   fileKeys.forEach((String uid, LocalEpisodeKey key) {
-    final DirectorySeasonHint? hint = key.hint;
-    if (hint == null) {
+    if (key.hint == null) {
       keys[uid] = key;
       return;
     }
-    final String title = TitleNormalizer.normalize(hint.title);
-    if (hint.season == 1 ||
-        entrySeason == hint.season ||
-        (hint.marked
-            ? owners.contains(title)
-            : titles.contains(title) &&
-                  !titles.contains(
-                    TitleNormalizer.normalize('${hint.title} ${hint.season}'),
-                  ))) {
-      keys[uid] = key.confirmHint();
-    } else if (!hint.marked &&
-        titles.contains(
-          TitleNormalizer.normalize('${hint.title} ${hint.season}'),
-        )) {
-      keys[uid] = key.rejectHint();
-    } else {
-      (undecided[(hint.directory, hint.season)] ??= <String>[]).add(uid);
+    VideoSeasonHint? open;
+    for (final VideoSeasonHint hint in key.hints) {
+      switch (isSeason(hint)) {
+        case true:
+          keys[uid] = key.confirmHint(hint);
+          return;
+        case false:
+          continue;
+        case null:
+          open ??= hint;
+      }
     }
+    if (open == null) {
+      keys[uid] = key.rejectHint();
+      return;
+    }
+    keys[uid] = key.keepHint(open);
+    (undecided[(open.written, open.season)] ??= <String>[]).add(uid);
   });
   if (undecided.isEmpty) return (keys: keys, open: const <OpenSeasonGroup>[]);
 
@@ -792,7 +905,11 @@ VideoSeasonJudgement judgeVideoSeasons(
     if (at.$1 == 1) (claims[at.$2] ??= <(String, int)?>{}).add(by);
   }
 
+  final Set<String> pending = <String>{
+    for (final List<String> uids in undecided.values) ...uids,
+  };
   keys.forEach((String uid, LocalEpisodeKey key) {
+    if (pending.contains(uid)) return;
     if (key.season == 1 || evidence.pins.containsKey(uid)) {
       claim(uid, key, null);
     }
@@ -820,7 +937,7 @@ VideoSeasonJudgement judgeVideoSeasons(
       final VideoHeldSeason? held = evidence.held[uid];
       final bool verified = held != null && held.verified;
       if (!verified && voters.contains(uid)) movable.add(uid);
-      keys[uid] = fileKeys[uid]!.leaveUndecided(
+      keys[uid] = keys[uid]!.leaveUndecided(
         verified || clashes == 0
             ? math.max(1, held?.season ?? 1)
             : contested
@@ -835,7 +952,7 @@ VideoSeasonJudgement judgeVideoSeasons(
   return (keys: keys, open: open);
 }
 
-/// 未定的季号线索最后按什么处理的说明，一个目录一条。[boundKeyOf] 给出文件最终绑到的
+/// 未定的季号线索最后按什么处理的说明，一段写着季号的名字（目录名 / 文件名）一条。[boundKeyOf] 给出文件最终绑到的
 /// (季, 集)，没绑上返回 null；[yielded] 是那一集已经被别的文件占了的，同样没绑上；[holding] 是
 /// 占着的那一集另有确定是它的文件、因为先绑上而没动的；[settled] 是绑定已由文件身份 / 用户指定
 /// 决定的文件，不需要说明。[seasonsKnown] 为 false 时这一轮有季没拿到，没有分集可绑只是暂时的。
@@ -856,7 +973,7 @@ List<SourceScrapeIssue> videoSeasonNotes({
     if (key == null || !key.undecided || settled.contains(member.bookUid)) {
       continue;
     }
-    (groups[(key.hint!.directory, key.hint!.season)] ??= <VideoBookRow>[]).add(
+    (groups[(key.hint!.written, key.hint!.season)] ??= <VideoBookRow>[]).add(
       member,
     );
   }
@@ -889,37 +1006,49 @@ List<SourceScrapeIssue> videoSeasonNotes({
           workTitle: work.title,
           path: rootRegistry.tryResolveNullable(group.value.first.videoPath),
           message:
-              '目录「${group.key.$1}」写着第 ${group.key.$2} 季，但核对不出它说的是不是「$title」的季号：'
+              '${group.value.any((VideoBookRow member) => !keys[member.bookUid]!.hint!.fromFileName) ? '目录' : '文件名'}'
+              '「${group.key.$1}」写着第 ${group.key.$2} 季，但核对不出它说的是不是「$title」的季号：'
               '${group.value.length} 个文件$outcome$rivals。不对的话请在分集里手动指定，之后重刮不再改。',
         );
       }(),
   ];
 }
 
-/// [keys] 里与只看路径的结果不同的那些（识别词偏移过、弱线索确认过），折成覆盖表给只认
-/// 覆盖表的下游用。
+/// [keys] 里与只看路径和目录指定的结果不同的那些（识别词偏移过、弱线索确认过），折成覆盖表给
+/// 只认覆盖表的下游用。
 Map<String, (int, int)> videoScrapeFileKeyOverrides(
   VideoSourceScrapeWork work,
   Map<String, LocalEpisodeKey> keys,
+  AssignedDirectorySeasons directorySeasons,
 ) => <String, (int, int)>{
   for (final VideoBookRow member in work.members)
-    if (keys[member.bookUid] case final LocalEpisodeKey key
-        when key.key !=
-            localEpisodeKeyFor(member, const <String, (int, int)>{})?.key)
+    if ((
+          keys[member.bookUid],
+          localEpisodeKeyFor(
+            member,
+            const <String, (int, int)>{},
+            directorySeasons,
+          ),
+        )
+        case (final LocalEpisodeKey key, final LocalEpisodeKey? path)
+        // 线索被推翻的键与只看路径暂按的相同，但它已经有结论。
+        when key.key != path?.key || (path!.undecided && !key.undecided))
       member.bookUid: key.key,
 };
 
-/// 搜索用的季号，取第一个文件的。[tentative] = 来自未定的线索：同名作品里它能帮着挑出有这一季
+/// 搜索用的季号，取第一个文件的：所在目录指定过就是它，否则文件名、目录名。[tentative] = 来自未定的线索：同名作品里它能帮着挑出有这一季
 /// 的那部，但不能因为没有这一季就否掉候选。
 ({int? season, bool tentative}) videoScrapeSearchSeason(
   VideoSourceScrapeWork work,
   VideoNameInfo filename,
   Map<String, LocalEpisodeKey> fileKeys,
+  AssignedDirectorySeasons directorySeasons,
 ) {
-  if (filename.season case final int season) {
+  final VideoBookRow first = work.members.first;
+  if (directorySeasons.seasonOf(first.videoPath) ?? filename.season
+      case final int season) {
     return (season: season, tentative: false);
   }
-  final VideoBookRow first = work.members.first;
   final LocalEpisodeKey? key = fileKeys[first.bookUid];
   if (key != null && key.undecided) {
     return (season: key.hint!.season, tentative: true);
@@ -942,6 +1071,7 @@ int? videoScrapeEntrySeason(
   VideoSourceScrapeWork work,
   VideoNameInfo filename,
   Map<String, LocalEpisodeKey> fileKeys,
+  AssignedDirectorySeasons directorySeasons,
   VideoMetadataWork entry, {
   Map<String, int> locked = const <String, int>{},
 }) {
@@ -959,7 +1089,12 @@ int? videoScrapeEntrySeason(
   final LocalEpisodeKey? first = fileKeys[work.members.first.bookUid];
   return first != null && first.undecided
       ? first.season
-      : videoScrapeSearchSeason(work, filename, fileKeys).season;
+      : videoScrapeSearchSeason(
+          work,
+          filename,
+          fileKeys,
+          directorySeasons,
+        ).season;
 }
 
 /// 补充资料合完之后，核对按文件编号的成员在卡片里有没有那一集，没有的换到真实位置：
@@ -967,7 +1102,10 @@ int? videoScrapeEntrySeason(
 /// 1. 键是 TMDB 编号（按整季集号命名的续作 `Show - 04`）→ 经 [numbering] 换算成卡片编号；
 /// 2. 季号来自目录名、资料里没有这一季，而全部成员都在同一个季号下 → 那个数字不区分季
 ///    （`The 4th Season/`、资料源把几季排成一季），按第 1 季。这一轮有季没拿到
-///    （[seasonsKnown] 为 false）时，资料里没有说明不了什么，不换。
+///    （[seasonsKnown] 为 false）时，资料里没有说明不了什么，不换；
+/// 3. 季号是文件名明写的、TMDB 的季表里却根本没有这一季，而作品的正名里就有这个数字
+///    （`Kaiju No. 8 - S08E01`）→ 旧版本把作品名里的数字当季号改的名，按第 1 季。别的资料源一个
+///    条目一季，卡片上的季号本来就是照文件编的，没有季表可比。
 ///
 /// [fileKeys] 是文件编号（[videoScrapeFileKeys]）；[assigned] 里的成员键已经是卡片编号
 /// （多季折算 / AniDB 链接 / 用户手动），只占位、不动。换过去的位置已有别的成员时也不动。
@@ -991,6 +1129,15 @@ Map<String, (int, int)> resolveCardEpisodeOverrides({
     for (final MapEntry<String, LocalEpisodeKey> entry in fileKeys.entries)
       if (!assigned.containsKey(entry.key)) entry.key: entry.value,
   };
+  final Set<int> listedSeasons = <int>{
+    for (final VideoMetadataSeason season in metadata.seasons)
+      season.seasonNumber,
+  };
+  final WorkNames names = WorkNames(
+    main: <List<String>>[
+      <String>[metadata.title, ?metadata.originalTitle],
+    ],
+  );
   final Set<int> localSeasons = <int>{
     for (final (int season, _) in assigned.values) season,
     for (final LocalEpisodeKey key in open.values) key.season,
@@ -1008,12 +1155,25 @@ Map<String, (int, int)> resolveCardEpisodeOverrides({
   open.forEach((String bookUid, LocalEpisodeKey key) {
     if (card.contains(key.key)) return;
     final (int, int)? projected = numbering?.cardKeyOf(key.season, key.episode);
-    if (projected != null && card.contains(projected)) {
+    if (key.source == VideoSeasonSource.assignedDirectory) {
+      // 用户说的是卡片上的第几季：换算只能换集号，资料里没有这一季也不能挪到别的季。
+      if (projected != null && projected.$1 == key.season) {
+        place(bookUid, projected);
+      }
+    } else if (projected != null && card.contains(projected)) {
       place(bookUid, projected);
     } else if (seasonsKnown &&
         (key.source == VideoSeasonSource.directory || key.undecided) &&
         !seasons.contains(key.season) &&
         localSeasons.length == 1) {
+      place(bookUid, (1, key.episode));
+    } else if (seasonsKnown &&
+        metadata.provider == VideoMetadataProviderKind.tmdb &&
+        key.source == VideoSeasonSource.fileName &&
+        key.season > 1 &&
+        listedSeasons.contains(1) &&
+        !listedSeasons.contains(key.season) &&
+        names.mentions(key.season)) {
       place(bookUid, (1, key.episode));
     }
   });

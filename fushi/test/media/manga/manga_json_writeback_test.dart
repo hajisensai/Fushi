@@ -371,6 +371,10 @@ void main() {
         'patchMangaJsonPages',
       );
       expectLocked(
+        'lib/src/media/manga/library/manga_block_text_store.dart',
+        'patchMangaJsonPages',
+      );
+      expectLocked(
         'lib/src/media/manga/pdf_text_layer_backfill.dart',
         'writeMangaJsonAtomically',
       );

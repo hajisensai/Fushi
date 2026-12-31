@@ -128,8 +128,6 @@ void main() {
     final String addToCollectionBody = history.declarationCode(
       '_addEpubToCollection',
     );
-    // P5：mediaType 走 MediaKind 枚举（落库串仍 'epub'，见 media_kind_test）。
-    expect(addToCollectionBody, contains('mediaType: MediaKind.epub'));
     expect(
       addToCollectionBody,
       contains('resolveEpubBookUid(bookKey) ?? bookKey'),
@@ -139,7 +137,7 @@ void main() {
     );
     expect(
       addToCollectionBody,
-      contains('entryKey: entryKey'),
+      contains('CollectionMemberAddition.of(MediaKind.epub, entryKey)'),
       reason: '落库传换算后的 entryKey（uid）。',
     );
     expect(
@@ -149,8 +147,10 @@ void main() {
     );
     // SRT/有声书卡：entryKey 编码一致（srt → uid）。
     final String addSrtBody = history.declarationCode('_addSrtToCollection');
-    expect(addSrtBody, contains('mediaType: MediaKind.srt'));
-    expect(addSrtBody, contains('entryKey: book.uid'));
+    expect(
+      addSrtBody,
+      contains('CollectionMemberAddition.of(MediaKind.srt, book.uid)'),
+    );
     // 合集详情页渲染路径必须真的把「移出合集」交给构建点（它同时藏掉「加入合集」）。
     final String epubDialog = history.declarationCode('_showEpubItemMenu');
     expect(

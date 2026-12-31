@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show isGameCollectionMemberVisible;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
@@ -68,8 +69,9 @@ void main() {
                 onPressed: () => showAddToCollectionDialog(
                   context: context,
                   database: db,
-                  mediaType: MediaKind.epub,
-                  entryKey: entryKey,
+                  members: <CollectionMemberAddition>[
+                    CollectionMemberAddition.of(MediaKind.epub, entryKey),
+                  ],
                   isMemberVisible: isMemberVisible,
                 ),
                 child: const Text('open'),
@@ -222,6 +224,7 @@ void main() {
             local: local,
             remote: remote,
             scrapedSeasons: const <String, int>{},
+            directorySeasons: VideoEpisodeAssignments.none,
             collectionOfEntry: (String key) =>
                 primary[MediaKind.video.compositeKey(key)],
           ),

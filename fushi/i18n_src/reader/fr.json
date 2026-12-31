@@ -306,7 +306,7 @@
   "reader_timer_show": "Afficher le minuteur de lecture",
   "reader_toolbar_style_docked": "Ancrée",
   "reader_toolbar_style_floating": "Flottante",
-  "reader_toolbar_style_hint": "Les barres d'outils flottantes survolent la page et se masquent d'un toucher ; les barres ancrées occupent toute la largeur.",
+  "reader_toolbar_style_hint": "Les barres d'outils flottantes survolent la page et se masquent d'un toucher ; les barres ancrées occupent toute la largeur sans recouvrir le texte.",
   "reader_toolbar_style_title": "Style de la barre d'outils",
   "reader_toolbars_hide": "Masquer les barres supérieure et inférieure",
   "reader_toolbars_hide_ball_off": "La bulle flottante de l’app est désactivée, les barres restent donc visibles",

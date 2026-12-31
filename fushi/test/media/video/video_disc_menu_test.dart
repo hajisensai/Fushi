@@ -41,6 +41,45 @@ class _Mpv {
 }
 
 void main() {
+  test('only activation of a Blu-ray menu can advance its paused clock', () {
+    VideoDiscNavigationState menu({bool domain = true, bool active = true}) =>
+        VideoDiscNavigationState.parse(
+          snapshot(<String, Object>{
+            'menu-domain': domain,
+            'menu-active': active,
+            'title': 0,
+            'playlist': 3,
+          }),
+        )!;
+    const List<String> enter = <String>['discnav', 'select'];
+    expect(isBlurayMenuActivation(menu(), enter), isTrue);
+    expect(
+      isBlurayMenuActivation(menu(), <String>[
+        'discnav',
+        'mouse-click',
+        '25',
+        '50',
+      ]),
+      isTrue,
+    );
+    expect(isBlurayMenuActivation(menu(domain: false), enter), isFalse);
+    expect(isBlurayMenuActivation(menu(active: false), enter), isFalse);
+    expect(isBlurayMenuActivation(null, enter), isFalse);
+    for (final String action in <String>[
+      'prev',
+      'up',
+      'down',
+      'left',
+      'right',
+      'popup',
+    ]) {
+      expect(
+        isBlurayMenuActivation(menu(), <String>['discnav', action]),
+        isFalse,
+      );
+    }
+  });
+
   group('resolved disc tracks', () {
     test('auto mode still resolves physical audio 2 and PGS subtitle 1', () {
       final Track logical = Track(

@@ -65,8 +65,21 @@ void main() {
       expect(body, contains("case 'favorite':"));
       expect(
         body,
-        contains('selection: data'),
+        contains('selection: taken'),
         reason: '触屏收藏须直接使用实际拖选 payload，不能被扩展后的查词整句替换',
+      );
+      expect(
+        selectionMenuBody(),
+        contains('_menuSelectionFor(data, _currentChapter)'),
+      );
+      expect(
+        selectionMenuBody(),
+        contains('taken = _selection.takeActionBar()'),
+      );
+      expect(selectionMenuBody(), contains('_annotateSelection(taken)'));
+      expect(
+        selectionMenuBody(),
+        contains('_session.uid != null && selection.canAnnotateInActionBar'),
       );
       expect(body, isNot(contains('_fillLookupStateFromSelectionData')));
       expect(
@@ -108,6 +121,8 @@ void main() {
         chrome.body('_showReaderTextContextMenu'),
       );
       expect(favorite, contains('selection: favoriteSelection'));
+      expect(body, contains('_annotateSelection(favoriteSelection)'));
+      expect(body, contains('favoriteSelection?.offset != null'));
       expect(
         favorite,
         isNot(contains('_fillLookupStateFromNativeSelection()')),

@@ -7,6 +7,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/onboarding/recommended_pack_discard.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -75,7 +76,7 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
         // 读到的就是「已收起」），只剩空位弹簧收拢。墨水屏 / 减弱动态效果下时长
         // 归零，瞬间到位。
         final FushiSpringSpec spring = context.fushiMotion.spatialDefault;
-        return AnimatedSize(
+        return FushiAnimatedSize(
           duration: spring.duration,
           curve: spring.curve,
           alignment: Alignment.bottomCenter,

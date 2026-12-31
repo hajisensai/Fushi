@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/image_mosaic.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/mining/sentence_audio_source.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
+import 'package:fushi/src/mining/omitted_mining_media.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
 
 /// 制卡静图格式 → 降采样器的编码枚举（两层各自的词汇，在此处一次性对齐）。
@@ -625,14 +626,30 @@ class ImmersionMiningEngine {
       baseTempDir,
     ).createTemp('immersion_job_');
     try {
+      final OmittedMiningMedia omitted = frozenRequest.sourceReviewMine != null
+          // 回到出处改卡按出处笔记自己的类型渲染，这里不知道是哪一种：只认明确的选择。
+          ? OmittedMiningMedia(
+              cover: frozenRequest.omitCover,
+              audioDeclined: frozenRequest.omitAudio,
+              audioUnmapped: false,
+            )
+          : await resolveOmittedMiningMedia(
+              repo: repo,
+              fields: frozenRequest.fields,
+              omitCover: frozenRequest.omitCover,
+              omitAudio: frozenRequest.omitAudio,
+              updateNote: frozenRequest.updateNote,
+            );
       // 在线视频：播放器在点击当下把这句所在的缓冲落成了本地副本。拿到就对副本抽取
       // （本地 seek，毫秒级），副本抽不出来（中止）再走下面的远端抽取；副本用完即删。
       final CachedMediaSnapshot? snapshot = await pendingSnapshot;
       if (snapshot != null) {
         try {
-          if (await _snapshotAudioUsable(frozenRequest, snapshot)) {
+          if (omitted.audio(inClip: frozenRequest.imageMode.isVideoClip) ||
+              await _snapshotAudioUsable(frozenRequest, snapshot)) {
             final _PreparedCard local = await _mineNow(
               frozenRequest.withCachedSnapshot(snapshot),
+              omitted: omitted,
               compression: compression,
               tempDir: jobDir.path,
               repo: repo,
@@ -652,6 +669,7 @@ class ImmersionMiningEngine {
       await frozenRequest.mediaSourceRouteReady;
       final _PreparedCard card = await _mineNow(
         frozenRequest,
+        omitted: omitted,
         compression: compression,
         tempDir: jobDir.path,
         repo: repo,
@@ -708,12 +726,12 @@ class ImmersionMiningEngine {
   /// libmpv 写副本时可能丢掉大半音频包却照样报成功（mkvmerge 封装的 Opus 等，见
   /// [cachedSnapshotAudioCoversWindow]），对这种副本抽取不会失败，只会抽出 0.2 秒、
   /// 断断续续的句子音频——「抽不出来才回远端」那条兜底接不住它，只能先看内容。
-  /// 不要音频（[ImmersionMiningRequest.omitAudio]）或没有时间窗时不必看。
+  /// 不要音频时调用方不问；没有时间窗时不必看。
   Future<bool> _snapshotAudioUsable(
     ImmersionMiningRequest req,
     CachedMediaSnapshot snapshot,
   ) async {
-    if (req.omitAudio || !req.hasClipWindow) return true;
+    if (!req.hasClipWindow) return true;
     final int startMs = req.clipStartMs - snapshot.zeroMs;
     final int endMs = req.clipEndMs - snapshot.zeroMs;
     final bool covered = await _snapshotAudioCovers(
@@ -764,6 +782,7 @@ class ImmersionMiningEngine {
 
   Future<_PreparedCard> _mineNow(
     ImmersionMiningRequest req, {
+    required OmittedMiningMedia omitted,
     required MiningMediaCompression compression,
     required String tempDir,
     required BaseAnkiRepository repo,
@@ -774,19 +793,13 @@ class ImmersionMiningEngine {
   }) async {
     String? coverPath;
     bool degradedToStill = false;
+    // 来源链接可能要整份读一遍视频文件算指纹：与媒体抽取并行，组卡前才等。
     CardSourceLink? sourceLink = req.sourceLink;
-    try {
-      if (req.sourceLinkResolver != null) {
-        sourceLink = await req.sourceLinkResolver!();
-      }
-    } on Object catch (error) {
-      return _PreparedCard.aborted(
-        ImmersionMiningResult(
-          aborted: true,
-          abortReason: 'Video source identity could not be verified: $error',
-        ),
-      );
-    }
+    final Future<AsyncError?> sourceLinkFailure = _settleFailure(
+      req.sourceLinkResolver?.call().then<void>(
+        (CardSourceLink? link) => sourceLink = link,
+      ),
+    );
     // 同步片段要「可裁的视频 + 句子时间窗」，或外部已给好的片段文件（Netflix 录制）；
     // 两者都没有（无字幕 cue、浏览器只给截图）时按动图模式的阶梯降级（下方 switch 的
     // videoClip 分支），不中止也不声称同步——videoClip 是默认模式，拿不到画面的来源
@@ -813,14 +826,15 @@ class ImmersionMiningEngine {
         : req.imageMode;
     // 不要图片时模式无关紧要，同样不探测模板。
     final VideoMiningImageMode imageMode =
-        req.providedCoverBytes == null && !req.omitCover
+        req.providedCoverBytes == null && !omitted.cover
         ? await resolveTargetMiningImageMode(requestedMode, repo: repo)
         : requestedMode;
     final bool wantsSynchronizedVideo =
-        !req.omitCover &&
+        !omitted.cover &&
         imageMode.isVideoClip &&
         (req.source == AnkiMiningSource.video ||
             req.source == AnkiMiningSource.game);
+    final bool omitAudio = omitted.audio(inClip: wantsSynchronizedVideo);
     // 抽取用的是媒体文件自己的时间轴：缓冲副本的 0 点是播放器轴上的某一刻
     // （[ImmersionMiningRequest.mediaTimeOffsetMs]），远端流 / 本地文件为 0。
     // 卡面的 clip 窗（下方 AnkiMiningContext）仍写播放器轴原值。
@@ -852,7 +866,7 @@ class ImmersionMiningEngine {
     }
 
     // 用户明确不要图片时，外部给好的封面字节也不落盘（下面整条封面阶梯同样跳过）。
-    if (req.providedCoverBytes != null && !req.omitCover) {
+    if (req.providedCoverBytes != null && !omitted.cover) {
       // 外部已经给好封面字节的三条路（gal 窗口抓图、浏览器扩展的 2A 截图、Netflix 片段
       // 抽帧）过去在这里被逐字节写盘：格式是产字节那一侧定的，用户在设置里选的静图格式
       // 对它们完全不生效。这里按偏好归一化一次——**只换编码、不改尺寸**（那些字节大多
@@ -1074,7 +1088,7 @@ class ImmersionMiningEngine {
     // 用户明确不要音频：不启动抽取（省一次 ffmpeg / 远端裁切），下方的无音频中止也
     // 不再适用。videoClip 已在上面降成动图，directSourceAudio 恒假。
     final Future<String?> audioFuture =
-        (req.omitAudio || directSourceAudio
+        (omitAudio || directSourceAudio
                 ? Future<String?>.value(null)
                 : providedVideo
                 ? Future<String?>.value(coverPath)
@@ -1108,7 +1122,7 @@ class ImmersionMiningEngine {
     }
 
     // 用户明确不要图片：整条封面阶梯（含当前帧截图兜底）都不跑。
-    if (coverPath == null && !synchronizedVideo && !req.omitCover) {
+    if (coverPath == null && !synchronizedVideo && !omitted.cover) {
       switch (imageMode) {
         case VideoMiningImageMode.gif:
         // 普通视频的同步模式已在外层分流；保留其他来源既有的动图降级阶梯。
@@ -1224,6 +1238,19 @@ class ImmersionMiningEngine {
       );
     }
 
+    // 媒体与来源都失败时先报来源：视频文件不在了，两样会一起坏。
+    final AsyncError? linkFailure = await sourceLinkFailure;
+    if (linkFailure != null) {
+      return _PreparedCard.aborted(
+        ImmersionMiningResult(
+          aborted: true,
+          abortReason:
+              'Video source identity could not be verified: '
+              '${linkFailure.error}',
+        ),
+      );
+    }
+
     // TODO-1303：无音频中止——需要音频却最终没有音轨（不建无音频卡）。音频来自两条路：
     //   ① 区间抽取路径（[hasRange]，YouTube/本地视频）——抽取失败 → audioPath==null。
     //   ② provided 字节路径（Netflix 录制片段/后台软解，无 range 但有 providedCoverBytes）
@@ -1233,9 +1260,9 @@ class ImmersionMiningEngine {
     // providedCoverBytes==null）不落任一分支 → 不中止，仍出静帧卡（Never break userspace）。
     final bool viaProvidedBytes =
         req.providedCoverBytes != null && !req.hasRange;
-    // 用户明确不要音频（[ImmersionMiningRequest.omitAudio]）时没有「缺」可言。
+    // 不要音频（用户选的，或没有字段要）时没有「缺」可言。
     if (req.requireAudio &&
-        !req.omitAudio &&
+        !omitAudio &&
         audioPath == null &&
         (req.hasRange || viaProvidedBytes)) {
       return _PreparedCard.aborted(
@@ -1250,11 +1277,16 @@ class ImmersionMiningEngine {
     }
     // TODO-1303：空壳卡兜底——既无封面又无音频（截图/GIF/音频全失败），不建卡。这正是
     // 「降级空壳卡仍报成功」的根：任何来源下都不该产出无媒体的卡。
-    // 唯一例外是用户为这张卡把图片和音频**都**明确省略了（高级制卡出纯文本卡）——
-    // 那是用户要的结果，不是降级。只省略其中一项而另一项没产出时照样中止：用户要的
-    // 那份媒体失败了，不能悄悄落一张什么都没有的卡。
+    // 例外一：用户为这张卡把图片和音频**都**明确省略了（高级制卡出纯文本卡）——那是
+    // 用户要的结果，不是降级。只省略其中一项而另一项没产出时照样中止：用户要的那份
+    // 媒体失败了，不能悄悄落一张什么都没有的卡。
+    // 例外二：有一份是因为卡片没有字段放它才没抽的。那张卡本来就不会有它，不能把
+    // 「没抽」当成「抽取失败」来中止。
+    final bool skippedUnmapped =
+        omitted.cover != req.omitCover || omitAudio != req.omitAudio;
     if (coverPath == null &&
         audioPath == null &&
+        !skippedUnmapped &&
         !(req.omitCover && req.omitAudio)) {
       // 封面与音频**都**没出来时，两条链的首个摘要通常是同一个根因（例如 ffmpeg 缺失
       // 会同时打死两条）。取封面优先只是取一个稳定顺序，null 时自动退到音频那条。

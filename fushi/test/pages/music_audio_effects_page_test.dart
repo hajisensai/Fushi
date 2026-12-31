@@ -14,13 +14,16 @@ import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_audio_effects_prefs.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_solid_controls.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_music_host.dart';
@@ -242,7 +245,8 @@ void main() {
         find.byKey(const ValueKey<String>('music-effects-enabled')),
       );
       await settle(tester);
-      expect(prefs.musicEqEnabled, isTrue);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      expect(musicPrefs.musicEqEnabled, isTrue);
 
       await tester.ensureVisible(
         find.byKey(const ValueKey<String>('music-eq-preset-rock')),
@@ -251,9 +255,9 @@ void main() {
         find.byKey(const ValueKey<String>('music-eq-preset-rock')),
       );
       await settle(tester);
-      expect(prefs.musicEqPreset, 'rock');
+      expect(musicPrefs.musicEqPreset, 'rock');
       expect(
-        MusicAudioEffects.parseGains(prefs.musicEqGains),
+        MusicAudioEffects.parseGains(musicPrefs.musicEqGains),
         MusicEqPreset.rock.gainsDb,
       );
       expect(backend.applied?.effects.gainsDb, MusicEqPreset.rock.gainsDb);
@@ -284,8 +288,11 @@ void main() {
       await tester.ensureVisible(fader);
       await tester.drag(fader, const Offset(0, -60));
       await settle(tester);
-      expect(prefs.musicEqPreset, 'custom');
-      final double g1k = MusicAudioEffects.parseGains(prefs.musicEqGains)[5];
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      expect(musicPrefs.musicEqPreset, 'custom');
+      final double g1k = MusicAudioEffects.parseGains(
+        musicPrefs.musicEqGains,
+      )[5];
       expect(g1k, greaterThan(MusicEqPreset.pop.gainsDb![5]));
       expect(backend.applied?.effects.gainsDb[5], g1k);
 
@@ -298,7 +305,7 @@ void main() {
       final MusicAudioEffects after = readMusicAudioEffectsPrefs(prefs);
       expect(after.enabled, isTrue, reason: '复位不动总开关');
       expect(after.isNeutral, isTrue);
-      expect(prefs.musicEqPreset, 'flat');
+      expect(musicPrefs.musicEqPreset, 'flat');
       expect(backend.applied?.effects.isActive, isFalse);
       expect(musicAudioEffectsAf(backend.applied!.effects), isNull);
       expect(
@@ -338,21 +345,22 @@ void main() {
       await g.moveBy(const Offset(0, -30));
       await g.up();
       await settle(tester);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
       final List<double> gains = MusicAudioEffects.parseGains(
-        prefs.musicEqGains,
+        musicPrefs.musicEqGains,
       );
       expect(gains[5], greaterThan(0));
       for (int i = 0; i < gains.length; i++) {
         if (i != 5) expect(gains[i], 0, reason: '只改抓住的那一段');
       }
-      expect(prefs.musicEqPreset, 'custom');
+      expect(musicPrefs.musicEqPreset, 'custom');
 
       await tester.tap(
         find.byKey(const ValueKey<String>('music-eq-preset-vocal')),
       );
       await settle(tester);
       expect(
-        MusicAudioEffects.parseGains(prefs.musicEqGains),
+        MusicAudioEffects.parseGains(musicPrefs.musicEqGains),
         MusicEqPreset.vocal.gainsDb,
       );
     });
@@ -386,7 +394,8 @@ void main() {
           find.byKey(const ValueKey<String>('music-effects-enabled')),
         );
         await settle(tester);
-        expect(prefs.musicEqEnabled, isTrue);
+        final MusicPreferences musicPrefs = MusicPreferences(prefs);
+        expect(musicPrefs.musicEqEnabled, isTrue);
 
         await tester.ensureVisible(
           find.byKey(const ValueKey<String>('music-eq-preset-vocal')),
@@ -395,7 +404,7 @@ void main() {
           find.byKey(const ValueKey<String>('music-eq-preset-vocal')),
         );
         await settle(tester);
-        expect(prefs.musicEqPreset, 'vocal');
+        expect(musicPrefs.musicEqPreset, 'vocal');
         expect(backend.applied?.effects.gainsDb, MusicEqPreset.vocal.gainsDb);
         expect(find.text(t.music_effects_panel_active), findsOneWidget);
 
@@ -415,12 +424,72 @@ void main() {
           find.byKey(const ValueKey<String>('music-effects-reset')),
         );
         await settle(tester);
-        expect(prefs.musicEqPreset, 'flat');
+        expect(musicPrefs.musicEqPreset, 'flat');
         expect(backend.applied?.effects.mono, isFalse);
         expect(backend.applied?.effects.isActive, isFalse);
         expect(find.text(t.music_effects_panel_bitperfect), findsOneWidget);
       });
     }
+  }
+
+  for (final bool apple in <bool>[false, true]) {
+    final String ds = apple ? 'Apple' : 'Fushi';
+    testWidgets('$ds 窄侧栏：推子圆钮不重叠、一样大，读数不折行且贴右', (WidgetTester tester) async {
+      await writeMusicAudioEffectsPrefs(
+        prefs,
+        MusicAudioEffects(
+          enabled: true,
+          gainsDb: List<double>.filled(kMusicEqualizerBandsHz.length, 10.5),
+        ),
+        preset: MusicEqPreset.custom,
+      );
+      final _App app = await makeApp();
+      // 播放页侧栏的内容宽约 324（外加两侧各 16 的边距）。
+      await pump(tester, app, width: 356, apple: apple, panel: true);
+      expect(tester.takeException(), isNull);
+
+      double thumbRadius(Finder fader) {
+        final Finder solid = find.descendant(
+          of: fader,
+          matching: find.byType(FushiSolidSlider),
+        );
+        if (!apple) return tester.widget<FushiSolidSlider>(solid).thumbRadius;
+        return tester
+            .widget<GlassSlider>(
+              find.descendant(of: fader, matching: find.byType(GlassSlider)),
+            )
+            .thumbRadius;
+      }
+
+      final Finder preamp = find.byKey(
+        const ValueKey<String>('music-eq-preamp'),
+      );
+      final double r = thumbRadius(preamp);
+      final Set<double> readoutTops = <double>{};
+      for (final int hz in kMusicEqualizerBandsHz) {
+        final Finder band = find.byKey(ValueKey<String>('music-eq-band-$hz'));
+        expect(thumbRadius(band), closeTo(r, 0.01));
+        // 圆钮横向 = 1.6 r，按住再放大 1.3 倍，仍在自己那一列里。
+        expect(
+          r * 1.6 * 1.3,
+          lessThanOrEqualTo(tester.getSize(band).width + 0.01),
+        );
+        readoutTops.add(tester.getTopLeft(band).dy);
+      }
+      expect(readoutTops, hasLength(1));
+
+      final Finder bass = find.byKey(
+        const ValueKey<String>('music-effects-bass'),
+      );
+      expect(
+        tester
+            .getRect(
+              find.descendant(of: bass, matching: find.text(musicDbLabel(0))),
+            )
+            .right,
+        closeTo(tester.getRect(bass).right, 0.5),
+      );
+    });
   }
 
   testWidgets('托管播放的后端（Apple Music）：页内说明音效不生效', (WidgetTester tester) async {

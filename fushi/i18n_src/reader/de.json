@@ -306,7 +306,7 @@
   "reader_timer_show": "Lesetimer anzeigen",
   "reader_toolbar_style_docked": "Angedockt",
   "reader_toolbar_style_floating": "Schwebend",
-  "reader_toolbar_style_hint": "Schwebende Werkzeugleisten liegen über der Seite und verschwinden per Tippen; angedockte Leisten erstrecken sich über die volle Breite.",
+  "reader_toolbar_style_hint": "Schwebende Werkzeugleisten liegen über der Seite und verschwinden per Tippen; angedockte Leisten erstrecken sich über die volle Breite und verdecken keinen Text.",
   "reader_toolbar_style_title": "Werkzeugleistenstil",
   "reader_toolbars_hide": "Obere und untere Leiste ausblenden",
   "reader_toolbars_hide_ball_off": "Der schwebende Ball in der App ist aus, daher bleiben die Leisten sichtbar",

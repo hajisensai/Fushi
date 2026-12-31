@@ -1,4 +1,4 @@
-// tests-for-changes: tools/browser-extension/** fushi/i18n_src/** fushi/lib/src/models/theme_notifier.dart fushi/lib/src/utils/popup_theme_css.dart
+// tests-for-changes: tools/browser-extension/** test/js/** fushi/i18n_src/** fushi/lib/src/models/theme_notifier.dart fushi/lib/src/utils/popup_theme_css.dart
 // The browser-extension gate result is keyed by what its node processes were
 // seen to read (tool/test_flow/local_gate_reads.dart): a change to any file
 // the run read -- wherever it is -- runs it again, with no input list to keep.
@@ -85,6 +85,11 @@ void main() {
         _key(_with('tools/browser-extension/a.test.js', 'c')),
         isNot(base),
       );
+      // BUG-6498: the JS manifest, suites and fixtures are gate inputs
+      // even if no process from the reusable checks opened them.
+      expect(_key(_plus('test/js/package.json')), isNot(base));
+      expect(_key(_plus('test/js/new.test.mjs')), isNot(base));
+      expect(_key(_plus('test/js/fixtures/case.js')), isNot(base));
       // Nothing the run read.
       expect(_key(_with('fushi/lib/a.dart', 'd')), base);
       expect(_key(_with('docs/x.md', 'e')), base);

@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiPageHeader;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_action_confirmation.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -31,13 +32,16 @@ void main() {
     glassDesign: apple,
   );
 
-  Future<int> seedAction(String sessionId) => db.insertAiAgentAction(
+  Future<int> seedAction(
+    String sessionId, {
+    AiActionConfirmation confirmation = AiActionConfirmation.auto,
+  }) => db.insertAiAgentAction(
     AiAgentActionsCompanion.insert(
       sessionId: sessionId,
       opId: 'library.curate.links.infer',
       argsJson: '{}',
       risk: 'write',
-      confirmation: 'auto',
+      confirmation: confirmation.dbValue,
       resultCode: 'ok',
       undoPayloadJson: const Value<String?>('{}'),
       beforeText: const Value<String?>(null),
@@ -60,6 +64,29 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('只有在 app 里点过同意的才写「经你确认」', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 1200);
+    addTearDown(tester.view.reset);
+    final Map<AiActionConfirmation, int> ids = <AiActionConfirmation, int>{
+      for (final AiActionConfirmation c in AiActionConfirmation.values)
+        c: await seedAction('s1', confirmation: c),
+    };
+    await pumpPage(tester, apple: false);
+    for (final MapEntry<AiActionConfirmation, int> e in ids.entries) {
+      expect(
+        find.descendant(
+          of: find.byKey(
+            ValueKey<String>('ai_agent_history_action_${e.value}'),
+          ),
+          matching: find.textContaining(t.ai_agent_history_by_user),
+        ),
+        e.key == AiActionConfirmation.user ? findsOneWidget : findsNothing,
+        reason: e.key.name,
+      );
+    }
+  });
 
   for (final bool apple in <bool>[false, true]) {
     final String ds = apple ? 'Apple' : 'MD3';

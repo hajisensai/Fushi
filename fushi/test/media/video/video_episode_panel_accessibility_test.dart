@@ -8,7 +8,8 @@ import 'package:fushi/src/utils/components/fading_chrome_gate.dart';
 /// 选集面板的可达性回归（Codex 第五轮审查 HBK-AUDIT-024 / 025）：
 /// - 025：换到别的季浏览 → 关闭 → 重新打开，面板切回当前集所在季时那条轨道是
 ///   新挂载的，必须照样把焦点交给当前集卡（方向键 / 手柄从当前集出发）。
-/// - 024：320 宽 + 系统 200% 文字时，「正在播放」胶囊与标题不能叠在一起。
+/// - 024：320 宽 + 系统 200% 文字时，「正在播放」与标题不能叠在一起，头部（标题 +
+///   季 chip + 按钮）不能溢出。
 void main() {
   const List<VideoEpisodeEntry> episodes = <VideoEpisodeEntry>[
     VideoEpisodeEntry(title: 'Long current episode title', groupKey: 's1'),
@@ -104,7 +105,7 @@ void main() {
       final Rect title = tester.getRect(
         find.descendant(
           of: currentCard(),
-          matching: find.text(episodes.first.title),
+          matching: find.text('1. ${episodes.first.title}'),
         ),
       );
       final Rect nowPlaying = tester.getRect(

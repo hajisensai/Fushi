@@ -2753,6 +2753,13 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
           <String, RegExp>{
             'core.hookspath': RegExp(r'^\$\{repo\.path\}/no-hooks$'),
           },
+      // 临时仓库里的过滤器：测试自己写的 smudge.sh 只 echo / wc / cat，写到第三个文件后
+      // 失败，用来造「git 写到一半」；不碰 Dart。
+      'fushi/test/tools/git_transfer_test.dart': <String, RegExp>{
+        'filter.f.smudge': RegExp(r'^sh \$\{smudge\.path\}$'),
+        'filter.f.clean': RegExp(r'^cat$'),
+        'filter.f.required': RegExp(r'^true$'),
+      },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
       // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。
@@ -4692,6 +4699,8 @@ final RegExp _inertKey = RegExp(
   // 改名检测开关（true / false / copies），只影响 diff 列路径的方式。
   r'|diff\.renames'
   r'|http\.(?:lowspeedlimit|lowspeedtime)|receive\.autogc'
+  // 收到多少个对象以内就地解开而不存成包，只是个数目。
+  r'|fetch\.unpacklimit'
   // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
   // （只认关掉，见 [_inertOnlyAs]）。
   r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'
@@ -4713,11 +4722,13 @@ final RegExp _inertKey = RegExp(
 ///  - `credential.helper` 的值是要执行的助手；空值清空助手列表，什么也不执行。
 ///  - `maintenance.auto`：关掉提交 / 合并后自动起的 `git maintenance run --auto`
 ///    （测试 fixture 用来少起进程）；关掉只会少执行东西，只认 `false`。
+///  - `gc.auto`：松散对象攒到几个就自动整理；`0` 关掉，理由同上，只认 `0`。
 final Map<String, RegExp> _inertOnlyAs = <String, RegExp>{
   'protocol.allow': RegExp(r'^never$'),
   'protocol.ext.allow': RegExp(r'^never$'),
   'credential.helper': RegExp(r'^$'),
   'maintenance.auto': RegExp(r'^false$'),
+  'gc.auto': RegExp(r'^0$'),
 };
 
 /// 引入别的配置文件的键：被引入的文件里能定义驱动 / 别名，扫描看不到。
@@ -7080,6 +7091,17 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
         r"final String hook = '${mailbox()}/hooks"
                 r"/pre-receive';":
             '临时裸仓库的夹具钩子',
+      },
+      // Claude Code 的用户级钩子目录 ~/.claude/hooks，不是 git 的钩子目录。
+      'tool/claude_hooks/ci_red_watch.mjs': <String, String>{
+        'const installedIn = (claudeDir) => path.join(claudeDir, '
+                "'hooks', HOOK_FILE);":
+            'Claude Code 的钩子目录',
+      },
+      'tool/claude_hooks/install_ci_red_sweep.ps1': <String, String>{
+        r'$script = Join-Path $env:USERPROFILE '
+                r"'.claude\hooks\ci_red_watch.mjs'":
+            'Claude Code 的钩子目录',
       },
       // 种子脚本 worktree_seed.dart 的子命令名（把 Dart 构建钩子要下载的东西先拷好），
       // 不是 git 的钩子目录。

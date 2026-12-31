@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -368,7 +369,7 @@ class _StatusBlock extends StatelessWidget {
     // 动画推到终点、在自己的 performLayout 里重新弄脏自己（断言 "RenderAnimatedSize
     // was mutated in its own performLayout"）。没有动画就不套它。
     if (motion.spatialDefault.duration == Duration.zero) return block;
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: motion.spatialDefault.duration,
       curve: motion.spatialDefault.curve,
       alignment: Alignment.topCenter,

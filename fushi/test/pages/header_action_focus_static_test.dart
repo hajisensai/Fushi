@@ -49,19 +49,16 @@ void main() {
       'Widget _buildBatchActionBar()',
     );
 
-    // #3803 起书架批量栏的按钮由共享的 batchActionButtons 按 BatchAction 表构建
-    // （与多选态右键批量菜单共用一份动作定义），按钮组件钉在那个构建函数上。
-    expect(
-      selectionBar,
-      contains('actions: batchActionButtons(context, _batchActions()),'),
-    );
+    // #3803 起书架批量栏的按钮由共享的 BatchActionBar 按 BatchAction 表构建
+    // （与多选态右键批量菜单共用一份动作定义），按钮组件钉在那份实现里。
+    expect(selectionBar, contains('actions: _batchActions(),'));
     expect(selectionBar, isNot(contains('IconButton(')));
 
-    final String builder = DartSource.file(
+    final String shared = File(
       'lib/src/utils/components/batch_action_bar.dart',
-    ).bodyCode('batchActionButtons');
-    expect(builder, contains('FushiIconButton('));
-    expect(builder, isNot(contains(RegExp(r'(?<!Fushi)IconButton\('))));
+    ).readAsStringSync();
+    expect(shared, contains('FushiIconButton('));
+    expect(shared, isNot(contains(RegExp(r'(?<!Fushi)IconButton\('))));
   });
 
   test('home dictionary compact toolbar uses FushiIconButton action', () {

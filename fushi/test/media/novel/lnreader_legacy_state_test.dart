@@ -166,10 +166,7 @@ void main() {
       kLnReaderLegacyStoreMigratedKey: 'yes',
     });
 
-    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(
-      root,
-      legacyBuiltinStoreUrl: legacy,
-    );
+    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(root);
 
     expect(snapshot.stores.map((LnReaderStore s) => s.indexUrl), <String>[
       other,
@@ -299,47 +296,34 @@ void main() {
     expect(snapshot.storage.keys, <String>['ja/site:1']);
   });
 
-  test('旧内置仓库：缺迁移标记且装过它的插件 → 导入成一条普通仓库，排第一', () async {
+  test('旧内置仓库：缺迁移标记时按已装插件的来源地址补成一条普通仓库，排第一', () async {
     await writeState(<String, Object?>{
       'stores': <Object?>[
         <String, Object?>{'indexUrl': other, 'name': 'other'},
       ],
       'installed': <Object?>[installed('syosetu', legacy)],
     });
-    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(
-      root,
-      legacyBuiltinStoreUrl: legacy,
-    );
+    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(root);
     expect(snapshot.stores.map((LnReaderStore s) => s.indexUrl), <String>[
       legacy,
       other,
     ]);
   });
 
-  test('旧内置仓库：已迁移过（用户删掉了）或没装过它的插件 → 不补', () async {
+  test('旧内置仓库：已迁移过（用户删掉了）或来源已在仓库里 → 不补', () async {
     await writeState(<String, Object?>{
       'stores': <Object?>[],
       'installed': <Object?>[installed('syosetu', legacy)],
       kLnReaderLegacyStoreMigratedKey: true,
     });
-    expect(
-      (await readLnReaderLegacyState(
-        root,
-        legacyBuiltinStoreUrl: legacy,
-      )).stores,
-      isEmpty,
-    );
+    expect((await readLnReaderLegacyState(root)).stores, isEmpty);
     await writeState(<String, Object?>{
-      'stores': <Object?>[],
+      'stores': <Object?>[
+        <String, Object?>{'indexUrl': other, 'name': 'other'},
+      ],
       'installed': <Object?>[installed('kakuyomu', other)],
     });
-    expect(
-      (await readLnReaderLegacyState(
-        root,
-        legacyBuiltinStoreUrl: legacy,
-      )).stores,
-      isEmpty,
-    );
+    expect((await readLnReaderLegacyState(root)).stores, hasLength(1));
   });
 
   test('坏 JSON 不拖垮导入：记进 unreadable，其余照导', () async {

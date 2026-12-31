@@ -13,7 +13,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -38,6 +37,7 @@ import 'package:fushi/src/lookup/source_lookup_strip.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show linuxSessionIsX11;
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
@@ -50,6 +50,7 @@ import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart'
     show FloatingLyricLookupNotifier;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -662,15 +663,9 @@ class GlobalLookupController {
     try {
       final double dpr = _devicePixelRatio();
       // 弹窗尺寸精细化：app 外覆盖窗默认跟随 app 内，解锁后用 overlay 自己的键。
-      final LookupSize overlaySize = _clampToPhysicalCap(
-        _effectiveLookupSizeForCurrentRoute(model),
-        model,
-        dpr,
-      );
-      final int w = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
-          .round();
-      final int h = (overlaySize.height * model.themeNotifier.appUiScale * dpr)
-          .round();
+      final Size card = _cardSizeForCurrentRoute(model, dpr);
+      final int w = (card.width * dpr).round();
+      final int h = (card.height * dpr).round();
       await GlobalLookupChannel.prewarmWebView(width: w, height: h);
       glog('start: overlay prewarm requested w=$w h=$h');
     } on Exception catch (e) {
@@ -1603,8 +1598,6 @@ class GlobalLookupController {
     _cursorWorkY = originY;
   }
 
-  /// 把逻辑尺寸夹到 [_physicalCap]。等比缩小而不是各轴独立裁剪：独立裁剪会改变
-  /// 卡片的宽高比，排版跟着变形；等比缩小只是变小。
   /// 当前 route 所属形态的「有效最大宽高」。
   ///
   /// 游戏内查词卡与 app 外覆盖窗是**两个形态**：前者贴在游戏客户区里、不能压住正文，
@@ -1630,22 +1623,28 @@ class GlobalLookupController {
   LookupSize debugEffectiveLookupSizeForCurrentRoute(AppModel model) =>
       _effectiveLookupSizeForCurrentRoute(model);
 
-  LookupSize _clampToPhysicalCap(LookupSize size, AppModel model, double dpr) {
-    // setPhysicalCap belongs to the galCard route. Desktop lookups, including
-    // attached hits, must not inherit a cap left behind by a previous game
-    // card session.
-    final ({int w, int h})? cap =
-        GlobalLookupChannel.currentRoute.source == 'galCard'
-        ? _physicalCap
+  /// 当前 route 的卡把设置里的宽高画成多大（逻辑像素）。真卡的盒子与「弹窗设置」面板里的缩小图都从
+  /// 这里换算。上限与画面只属于 galCard：桌面查词（含附着命中）不能继承上一场游戏留下的上限。
+  LookupPopupSurfaceGeometry _surfaceGeometry(AppModel model, double dpr) {
+    final bool game = GlobalLookupChannel.currentRoute.source == 'galCard';
+    final ({int w, int h})? cap = game ? _physicalCap : null;
+    final ({int w, int h, int x, int y})? work = game
+        ? _physicalLayoutWorkArea
         : null;
-    if (cap == null) return size;
-    final double factor = model.themeNotifier.appUiScale * dpr;
-    if (factor <= 0) return size;
-    final double physW = size.width * factor;
-    final double physH = size.height * factor;
-    if (physW <= cap.w && physH <= cap.h) return size;
-    final double scale = math.min(cap.w / physW, cap.h / physH);
-    return LookupSize(size.width * scale, size.height * scale);
+    return LookupPopupSurfaceGeometry(
+      uiScale: model.themeNotifier.appUiScale,
+      maxCard: cap == null ? null : Size(cap.w / dpr, cap.h / dpr),
+      screen: work == null ? null : Size(work.w / dpr, work.h / dpr),
+    );
+  }
+
+  /// 当前 route 的卡画出来的最大宽高（逻辑像素）。
+  Size _cardSizeForCurrentRoute(AppModel model, double dpr) {
+    final LookupSize setting = _effectiveLookupSizeForCurrentRoute(model);
+    return _surfaceGeometry(
+      model,
+      dpr,
+    ).cardOf(Size(setting.width, setting.height));
   }
 
   /// 制卡 `{sentence}` 兜底：调用方给的句子（UIA 前台句 / 台词行）优先；整段文字查词
@@ -1902,14 +1901,13 @@ class GlobalLookupController {
   /// 查词的调用方声明的 [hostModule]（galgame 台词浮窗 = 游戏、网页视频 = 视频、音乐
   /// 桌面歌词 = 音乐），不属于任何模块的（热键 / 悬浮球 / 截屏识字等）归「查词」行——与
   /// app 内弹窗栈同一判据（[afterMiningPopupModuleFor]）。卡已关 / 换了词就不动（别把
-  /// 后来的查词关掉）。「关闭、不续播」先撤查词暂停标记（音乐桌面歌词的暂停方听
-  /// [FloatingLyricLookupNotifier.lookupPauseDropped]，与 app 内悬浮歌词宿主同一信号），
-  /// 关窗后的 hidden 回调就不续播。
+  /// 后来的查词关掉），由 [MineSettlement] 按发起时的身份统一判。「关闭、不续播」先撤查词
+  /// 暂停标记（音乐桌面歌词的暂停方听 [FloatingLyricLookupNotifier.lookupPauseDropped]，
+  /// 与 app 内悬浮歌词宿主同一信号），关窗后的 hidden 回调就不续播。
   VoidCallback _afterMineAcceptedFor(
     GlobalLookupRoute origin,
     ModuleId? hostModule,
   ) => () {
-    if (!mineOriginOnScreen(origin)) return;
     applyAfterMiningPopupAction(
       ReaderFushiSource.instance.afterMiningPopupAction(
         afterMiningRowFor(origin, hostModule),
@@ -1938,8 +1936,29 @@ class GlobalLookupController {
   /// BUG-3652 续：制卡回包时「发起它的那张卡还在不在」——[origin] 是派发时捕获的
   /// 查词 route；真正关窗（[_onOverlayHidden]）与下一次查词（[_activateRoute]）都会
   /// 作废它，所以「仍是当前 route 且有效」就是这张卡还在屏上。
-  MineOriginOnScreen _mineOriginProbe(GlobalLookupRoute origin) =>
-      () => mineOriginOnScreen(origin);
+  ///
+  /// [card] 是发起它的那张卡（[_lookupEventKeyForMessage]，派发时取）：窗口还在、但那张
+  /// 嵌套卡已被单独关掉，或根卡在同一条 route 里换了词，也算不在——与 app 内弹窗栈按
+  /// 「层 + 查词代次」判同一个口径（BUG-6937）。
+  MineOriginOnScreen _mineOriginProbe(
+    GlobalLookupRoute origin,
+    (int, String)? card,
+  ) =>
+      () => mineOriginOnScreen(origin) && _isLookupCardLive(card);
+
+  bool _isLookupCardLive((int, String)? card) =>
+      card == null ||
+      (card.$1 == _lookupEventEpoch && _layerIndexForFrameId(card.$2) >= 0);
+
+  /// 覆盖窗上一次制卡的收尾。身份在派发这条消息时就取定（[origin] / [card]）。
+  MineSettlement _mineSettlementFor(
+    GlobalLookupRoute origin,
+    (int, String)? card,
+    ModuleId? hostModule,
+  ) => MineSettlement(
+    captureOrigin: () => _mineOriginProbe(origin, card),
+    onAccepted: _afterMineAcceptedFor(origin, hostModule),
+  );
 
   /// [origin]（某次制卡派发时捕获的查词 route）那张卡此刻还在不在屏上，判据同
   /// [_mineOriginProbe]。后台写卡落地时用（pr4413-mine-fail-closed-card）：卡已关
@@ -2109,13 +2128,9 @@ class GlobalLookupController {
       // the window-local origin clamped into the work area (TODO-1231
       // computeRootShellOffset), so a single-frame lookup still reveals exactly
       // at the card size after the bbox trims the bounds — no regression.
-      final LookupSize overlaySize = _clampToPhysicalCap(
-        _effectiveLookupSizeForCurrentRoute(model),
-        model,
-        dpr,
-      );
-      final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
-      final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
+      final Size card = _cardSizeForCurrentRoute(model, dpr);
+      final double cardW = card.width;
+      final double cardH = card.height;
       _layoutBoundsW = cardW * kGlobalLookupLayoutBoundsWidthFactor;
       _layoutBoundsH = cardH * kGlobalLookupLayoutBoundsHeightFactor;
       final int w0 = (_layoutBoundsW * dpr).round();
@@ -2198,7 +2213,7 @@ class GlobalLookupController {
         'anchorSpace=${usePhysicalAnchor ? 'physical' : 'logical'} '
         'dpr=$dpr appUiScale=${model.themeNotifier.appUiScale} '
         'showAt=(${effectiveAnchor == null ? 'cursor' : '$showX,$showY'}) '
-        'cardCss=${overlaySize.width}x${overlaySize.height} '
+        'cardCss=${cardW}x$cardH '
         'cap=(${capW}x$capH @$capX,$capY) '
         'reply=(work=${shown.workWidth}x${shown.workHeight} '
         'origin=${shown.cursorWorkX},${shown.cursorWorkY} '
@@ -2857,8 +2872,12 @@ class GlobalLookupController {
       miningHandler: _currentMiningHandler,
       sentenceAudio: _currentSentenceAudio,
       // BUG-3652 续：本消息在发起它的查词 route 的 zone 里派发；回包时这张卡还在屏上
-      // ⇔ 那条 route 仍是当前 route 且未作废（关窗、换词都会作废它）。
-      isOriginOnScreen: _mineOriginProbe(GlobalLookupChannel.currentRoute),
+      // ⇔ 那条 route 仍是当前 route 且未作废（关窗、换词都会作废它），卡也没被单独关掉。
+      mineSettlement: _mineSettlementFor(
+        GlobalLookupChannel.currentRoute,
+        _lookupEventKeyForMessage(message),
+        _currentHostModule,
+      ),
       // 反馈 uEnwXmBIR0：「编辑例句后制卡」。Windows / macOS 在卡里改（[canTypeInCard]）；
       // Linux 的编辑框借主窗弹。游戏内查词卡（galCard）画在游戏画面里，两样都不给。
       preMineSentenceEditor:
@@ -2869,11 +2888,15 @@ class GlobalLookupController {
       cardTextInput: _cardTextInputAvailable(GlobalLookupChannel.currentRoute)
           ? GlobalLookupChannel.setCardTextInput
           : null,
-      onMineAccepted: _afterMineAcceptedFor(
-        GlobalLookupChannel.currentRoute,
-        _currentHostModule,
-      ),
       onLookupMined: _lookupMinedFor(_lookupEventKeyForMessage(message)),
+      settingsSurface: GlobalLookupChannel.currentRoute.source == 'galCard'
+          ? LookupPopupSettingsSurface.gameCard
+          : LookupPopupSettingsSurface.overlay,
+      settingsGeometry: () => switch (_appModel) {
+        final AppModel model => _surfaceGeometry(model, _devicePixelRatio()),
+        null => null,
+      },
+      onSettingsChanged: () => unawaited(_renderStack()),
     )) {
       return;
     }
@@ -3491,13 +3514,9 @@ class GlobalLookupController {
     // maxWidth/maxHeight are the single card size; children cascade and D2 bbox
     // trims the window down to the real extent.
     final double dpr = _devicePixelRatio();
-    final LookupSize overlaySize = _clampToPhysicalCap(
-      _effectiveLookupSizeForCurrentRoute(model),
-      model,
-      dpr,
-    );
-    final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
-    final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
+    final Size card = _cardSizeForCurrentRoute(model, dpr);
+    final double cardW = card.width;
+    final double cardH = card.height;
     // TODO-893 — screenWidth/screenHeight MUST be the real monitor work area
     // (CSS px), NOT the off-screen measurement canvas (_layoutBounds*). The
     // canvas is only ~2x the card, so computeFrameRect's showBelow (spaceBelow

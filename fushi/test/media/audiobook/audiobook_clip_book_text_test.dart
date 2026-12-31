@@ -290,18 +290,24 @@ void main() {
     final String part = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
     ).readAsStringSync();
+    final String pipeline = File(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    ).readAsStringSync();
 
     test('clip frame text comes from the EPUB via resolveClipSegments', () {
       expect(part, contains('.resolveClipSegments('));
-      expect(part, contains('withAudiobookClipBookText('));
-      expect(part, contains('rubies: plan.cueSpans[i].rubies'));
+      expect(pipeline, contains('withAudiobookClipBookText('));
+      expect(pipeline, contains('rubies: cueSpans[i].rubies'));
     });
 
     test('one HTML renderer for dynamic frames and the static fallback', () {
-      expect(part, contains('renderAudiobookClipFramesViaWebView('));
-      expect(part, contains('renderAudiobookClipStillViaWebView('));
-      expect(part, isNot(contains('renderAudiobookClipTextToPng')));
-      expect(part, isNot(contains('renderAudiobookClipFrames(')));
+      expect(part, contains('synthAudiobookClip('));
+      expect(pipeline, contains('renderAudiobookClipFramesViaWebView('));
+      expect(pipeline, contains('renderAudiobookClipStillViaWebView('));
+      for (final String source in <String>[part, pipeline]) {
+        expect(source, isNot(contains('renderAudiobookClipTextToPng')));
+        expect(source, isNot(contains('renderAudiobookClipFrames(')));
+      }
     });
 
     test('a native selection never falls back to the current sentence', () {

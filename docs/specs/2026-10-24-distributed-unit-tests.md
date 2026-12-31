@@ -159,7 +159,7 @@ dart tool/dist_test.dart --dry-run           # 看哪些 suite 只能在哪跑
 ### 调度：按实测速度动态分块（取代原设计的固定批次）
 
 - 队列里是单个 suite（「放置单元」：同时门控 Windows 与 macOS 的 suite 是两个单元），不预先切批。
-- 每个 suite 的权重 = CI 实测耗时 + 每 suite 固定开销 1.5 s（`kDistSuiteOverheadMs`：一个 `flutter test` 进程逐个编译 suite，这笔开销 CI 表里没有，Mac 上实测约 1.5 s/suite）。权重只决定相对大小。
+- 每个 suite 的权重 = CI 实测耗时 + 每 suite 固定开销（2026-12-31 起按实测拟合为 4 s，原为 1.5 s）（`kDistSuiteOverheadMs`：一个 `flutter test` 进程逐个编译 suite，这笔开销 CI 表里没有，数据与拟合见 heavy-lease.md）。权重只决定相对大小。
 - 每台机器的速度 = 各批「墙钟 / 权重」的指数滑动平均（`DistSpeed`，最新一批权重 0.6）。不用累计平均：队列先发重的、后发小的，小 suite 的固定开销占比高，比值在一轮里会漂（M4 Mac 从 0.26 漂到 0.67），累计平均跟不上，曾让一个「4 分钟」的批跑了 768 s。
 - 机器空闲时现切下一批（`distChunkBudgetMs`，guided self-scheduling）：取它能跑的剩余工作 × 它的速度占在线机器速度和的比例 ÷ 2；按它自己的速度换算，限制在 20 s～4 min 墙钟之间；还没测过速度的机器先领 1 分钟的探测批。快机器领得多，收尾时块自动变小，没有尾批比例之类的常数。
 - 钉选优先：只有部分机器能跑的 suite 先发；同类里重的先发，收尾都是小 suite。

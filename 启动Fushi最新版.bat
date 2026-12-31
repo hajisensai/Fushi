@@ -12,7 +12,7 @@ rem ============================================================
 
 set "REPO=D:\APP\vs_claude_code\fushi"
 set "APP=%REPO%\fushi"
-set "FLUTTER=D:\flutter_sdk\flutter_extracted\flutter\bin\flutter.bat"
+set "FLUTTER=D:\flutter_sdk\flutter_3.50.3\bin\flutter.bat"
 set "EXE=%APP%\build\windows\x64\runner\Release\fushi.exe"
 set "STAMP=%APP%\build\.last_built_commit"
 

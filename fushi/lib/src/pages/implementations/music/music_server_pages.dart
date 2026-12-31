@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAlertDialog;
@@ -28,6 +29,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show musicServerKindStorable;
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -193,7 +195,7 @@ List<MusicPlayItem> musicServerPlayItems(
 }) {
   final AppModel app = ref.read(appProvider);
   final int? limit = musicServerBitrateLimit(
-    app.prefsRepo.musicServerMaxBitrate,
+    MusicPreferences(app.prefsRepo).musicServerMaxBitrate,
   );
   final String? cover = album == null
       ? null
@@ -645,13 +647,25 @@ class _MusicServerBrowsePageState
             ? _albumsErrorView(context)
             : NotificationListener<ScrollNotification>(
                 onNotification: (ScrollNotification n) {
-                  if (n.metrics.extentAfter < 600) unawaited(_loadMore());
+                  if (_error == null && n.metrics.extentAfter < 600) {
+                    unawaited(_loadMore());
+                  }
                   return false;
                 },
                 child: _AlbumGrid(
                   browser: widget.browser,
                   albums: _albums,
                   loading: _loading,
+                  footer: _next == null && !_loading
+                      ? null
+                      : FushiLoadMoreFooter(
+                          status: FushiLoadMoreStatus.of(
+                            hasMore: _next != null,
+                            loading: _loading,
+                            failed: _error != null,
+                          ),
+                          onLoadMore: () => unawaited(_loadMore()),
+                        ),
                   style: _sectionStyle(context, _BrowseSection.albums),
                 ),
               ),
@@ -964,10 +978,14 @@ class _AlbumGrid extends StatelessWidget {
     required this.style,
     this.loading = false,
     this.header,
+    this.footer,
   });
 
   final MusicServerBrowser browser;
   final List<MusicServerAlbum> albums;
+
+  /// 分页续载的页尾。
+  final Widget? footer;
 
   /// 网格上方的一行（艺人页的入库 / 下载按钮）。
   final Widget? header;
@@ -995,6 +1013,7 @@ class _AlbumGrid extends StatelessWidget {
       apple: (BuildContext context) => AppleMusicCollectionView(
         itemCount: albums.length,
         header: header,
+        footer: footer,
         tileBuilder: (BuildContext context, int i) => MusicServerAlbumCard(
           key: keyOf(i),
           browser: browser,
@@ -1021,6 +1040,7 @@ class _AlbumGrid extends StatelessWidget {
             ),
           ),
           header: header,
+          footer: footer,
           headerGap: header == null ? 0 : tokens.spacing.gap,
           gridMaterial: ShelfCoverMaterial.glossyAlbum,
           gridDelegate: musicAlbumGridDelegate,
@@ -2641,12 +2661,24 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
       block: block,
       row: row,
     );
+    final Widget? footer = _next == null && !_loading
+        ? null
+        : FushiLoadMoreFooter(
+            status: FushiLoadMoreStatus.of(
+              hasMore: _next != null,
+              loading: _loading,
+              failed: _error != null,
+            ),
+            onLoadMore: () => unawaited(_loadMore()),
+          );
     final Widget? header = create == null
         ? null
         : Align(alignment: AlignmentDirectional.centerStart, child: create);
     return NotificationListener<ScrollNotification>(
       onNotification: (ScrollNotification n) {
-        if (n.metrics.extentAfter < 600) unawaited(_loadMore());
+        if (_error == null && n.metrics.extentAfter < 600) {
+          unawaited(_loadMore());
+        }
         return false;
       },
       child: FushiSkinSwitch(
@@ -2654,6 +2686,7 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
         apple: (BuildContext context) => AppleMusicCollectionView(
           itemCount: _items.length,
           header: header,
+          footer: footer,
           tileBuilder: (BuildContext context, int i) => card(i),
           rowBuilder: (BuildContext context, int i) => card(i, row: true),
         ),
@@ -2662,6 +2695,7 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
           itemCount: _items.length,
           padding: musicBrowsePagePadding(context),
           header: header,
+          footer: footer,
           headerGap: tokens.spacing.gap,
           gridMaterial: ShelfCoverMaterial.glossyAlbum,
           gridDelegate: musicAlbumGridDelegate,
