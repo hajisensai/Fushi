@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// 查词卡顿（P0-2）：阅读器正文的悬停查词在 JS 里直接 `fushiSelection.selectText`，不再
 /// 经 `onShiftHover → Dart → evaluateJavascript` 绕一圈；一帧最多选一次，宿主回执
@@ -30,14 +31,11 @@ void main() {
       final String source = readReaderSources(
         engine: const <String>['selection'],
       ).replaceAll('\r\n', '\n');
-      final int start = source.indexOf(
-        'window.__fushiInstallHoverLookup = function() {',
+      final String block = methodBody(
+        source,
+        'window.__fushiInstallHoverLookup = function()',
+        lexicon: SourceLexicon.js,
       );
-      const String endMarker = '  }, {passive: true});\n};\n';
-      final int end = source.indexOf(endMarker, start);
-      expect(start, greaterThan(0), reason: 'hover block moved; update test');
-      expect(end, greaterThan(start), reason: 'hover block moved; update test');
-      final String block = source.substring(start, end + endMarker.length);
       expect(block, contains("addEventListener('mousemove'"));
       expect(block, isNot(contains(r'$')), reason: 'block must be plain JS');
 

@@ -5,15 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
-
-/// [source] 里从 [signature] 起到下一个同级成员声明之前的一段。
-String _memberSource(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, isNonNegative, reason: 'missing $signature');
-  final int next = source.indexOf('\n  }\n', start);
-  expect(next, isNonNegative, reason: 'unterminated $signature');
-  return source.substring(start, next);
-}
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('VideoDiscTrackRefreshGate', () {
@@ -99,7 +91,7 @@ void main() {
     ).readAsStringSync();
 
     test('逐次采样只在判据说要刷新时才读轨道', () {
-      final String read = _memberSource(source, 'Future<void> _readDiscMenu(');
+      final String read = DartSource(source).bodyCode('_readDiscMenu');
       final RegExp gated = RegExp(
         r'if \(next\.isTitle &&\s*_discTrackRefreshGate\.shouldRefresh\(\s*'
         r'resolvedGeneration: _discResolvedTracksGeneration,\s*'
@@ -115,10 +107,9 @@ void main() {
     });
 
     test('刷新那一轮：先清脏位再读，并保留确认快照读', () {
-      final String refresh = _memberSource(
+      final String refresh = DartSource(
         source,
-        'Future<bool> _refreshDiscResolvedTracks(',
-      );
+      ).bodyCode('_refreshDiscResolvedTracks');
       final int begin = refresh.indexOf(
         '_discTrackRefreshGate.beginRefresh();',
       );
@@ -151,13 +142,13 @@ void main() {
       );
       expect(observers.hasMatch(source), isTrue);
       for (final String signature in <String>[
-        'void _onDiscTracksChanged(Player player) {',
-        'Future<bool> _sendDiscCommand(List<String> command) async {',
-        'void claimDiscTrackOwnership() {',
-        'void _resetDiscMenu() {',
+        '_onDiscTracksChanged',
+        '_sendDiscCommand',
+        'claimDiscTrackOwnership',
+        '_resetDiscMenu',
       ]) {
         expect(
-          _memberSource(source, signature),
+          DartSource(source).bodyCode(signature),
           contains('_discTrackRefreshGate.markDirty();'),
           reason: signature,
         );

@@ -1,8 +1,11 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:just_audio/just_audio.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-5505（反馈 E--G5mP95S）：Android 上复习卡发音 / 自动播放走共用 just_audio 播放器，
 /// 缺省每次 play() 激活 audio_session = 申请 AUDIOFOCUS_GAIN，后台别家 app 的音乐每读一个词
@@ -21,25 +24,31 @@ void main() {
   });
 
   test('共用播放器按上面的判据构造（不回退成 just_audio 缺省）', () {
-    final String src = File(
+    final DartSource src = DartSource.file(
       'lib/src/utils/misc/desktop_audio_playback.dart',
-    ).readAsStringSync();
-    final List<RegExpMatch> ctors = RegExp(
-      r'AudioPlayer\(([^)]*)\)',
-    ).allMatches(src).toList();
+    );
+    final List<Expression> ctors = callsNamed(src.unit, 'AudioPlayer');
     expect(ctors, isNotEmpty);
-    for (final RegExpMatch m in ctors) {
+    for (final Expression call in ctors) {
+      final Expression? arg = namedArgumentOf(
+        call,
+        'handleAudioSessionActivation',
+      );
       expect(
-        m.group(1),
-        contains('handleAudioSessionActivation: _playerHandlesSession'),
-        reason: m.group(0),
+        arg != null && sameCode(arg.toSource(), '_playerHandlesSession'),
+        isTrue,
+        reason: call.toSource(),
       );
     }
+    final Expression init = src.initializer(
+      '_playerHandlesSession',
+      owner: 'DesktopAudioPlayback',
+    );
     expect(
-      src,
-      contains(
-        'static bool _playerHandlesSession = previewPlayerHandlesAudioSession(',
-      ),
+      init is MethodInvocation &&
+          init.methodName.name == 'previewPlayerHandlesAudioSession',
+      isTrue,
+      reason: init.toSource(),
     );
   });
 

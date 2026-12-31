@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
@@ -106,6 +108,14 @@ void main() {
           'widget.sourceReview?.startMs',
         );
       }
+      expect(
+        namedArgumentNodes(
+          callsNamed(body('_openRemoteEpisode'), '_loadRemoteStream').single,
+          'initialPositionMsOverride',
+        ).single.toSource(),
+        'initialPositionMsOverride',
+        reason: '起点原样转交，不改写成常量',
+      );
       for (final FunctionBody step in [
         init,
         body('_openRemoteEpisode'),
@@ -152,7 +162,9 @@ void main() {
       final ConditionalExpression choice = nodesOf<ConditionalExpression>(
         load,
       ).singleWhere((node) => node.condition.toSource() == 'startHost != null');
-      expect(choice, (position as ConditionalExpression).elseExpression);
+      final ConditionalExpression outer = position as ConditionalExpression;
+      expect(outer.condition.toSource(), '_liveChannel', reason: '只有直播从 0 起播');
+      expect(choice, outer.elseExpression);
       expect(
         sameCode(
           choice.elseExpression.toSource(),

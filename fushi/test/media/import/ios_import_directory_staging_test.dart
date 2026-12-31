@@ -20,6 +20,7 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../helpers/test_platform_services.dart';
 
@@ -240,11 +241,7 @@ void main() {
       final String src = maskComments(
         File('lib/src/media/manga/manga_import_dialog.dart').readAsStringSync(),
       );
-      final int start = src.indexOf('Future<void> _pickFolder()');
-      expect(start, isNonNegative);
-      final int end = src.indexOf('void _clearSelection()', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource(src).bodyCode('_pickFolder');
       expect(body, contains('pickImportDirectory('));
       expect(body, isNot(contains('pickRealDirectoryPath(')));
       expect(body, contains('on DirectoryImportCopyException'));

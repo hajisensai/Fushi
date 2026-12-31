@@ -214,6 +214,78 @@
 < 200 content-type: application/json; charset=utf-8
 {"ok":false}
 
+> DELETE /api/admin/pairing/extensions/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
+> DELETE /api/admin/pairing/extensions/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
 > DELETE /api/admin/libraries/a/b
 < 404 content-type: application/json; charset=utf-8
 {"error":"unknown library a/b"}
@@ -2133,6 +2205,22 @@
 > POST /api/admin/pairing/link
 < 409 content-type: application/json; charset=utf-8
 {"reason":"not_running"}
+
+> POST /api/admin/pairing/extensions {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/pairing/extensions [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/pairing/extensions "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/pairing/extensions
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
 
 > GET /api/admin/status/
 < 404 content-type: application/json; charset=utf-8

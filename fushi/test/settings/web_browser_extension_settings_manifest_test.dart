@@ -29,6 +29,16 @@ void main() {
       for (final MapEntry<String, Object?> e in m(manifest['selects']).entries)
         e.key: m(e.value)['default']! as String,
     });
+    expect(kWebBrowserExtensionSelectOptions, <String, List<String>>{
+      for (final MapEntry<String, Object?> e in m(manifest['selects']).entries)
+        if (m(e.value)['options'] != null)
+          e.key: strings(m(e.value)['options']),
+    });
+    expect(kWebBrowserExtensionSelectLegacyTrue, <String, String>{
+      for (final MapEntry<String, Object?> e in m(manifest['selects']).entries)
+        if (m(e.value)['legacyTrue'] != null)
+          e.key: m(e.value)['legacyTrue']! as String,
+    });
     final Map<String, Object?> style = m(manifest['subtitleStyle']);
     expect(kWebBrowserSubtitleStyleKey, style['key']);
     expect(kWebBrowserSubtitleStyleDefaults, style['defaults']);
@@ -75,6 +85,14 @@ void main() {
   });
 
   test('描述表自洽：下拉缺省在取值表内，快捷键开关缺省 = 非 defaultOff', () {
+    for (final MapEntry<String, List<String>> e
+        in kWebBrowserExtensionSelectOptions.entries) {
+      expect(e.value, contains(kWebBrowserExtensionSelectDefaults[e.key]));
+    }
+    for (final MapEntry<String, String> e
+        in kWebBrowserExtensionSelectLegacyTrue.entries) {
+      expect(kWebBrowserExtensionSelectOptions[e.key], contains(e.value));
+    }
     expect(
       kWebBrowserSeekSecondsOptions,
       contains(kWebBrowserSeekSecondsDefault),

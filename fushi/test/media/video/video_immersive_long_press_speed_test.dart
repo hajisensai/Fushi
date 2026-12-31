@@ -1,9 +1,8 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 
-import '../../helpers/source_guard.dart' show compactCode;
+import '../../helpers/dart_decl_ast.dart';
 
 /// LVLfqlFLVA：沉浸锁定时长按画面仍会临时加速。
 ///
@@ -41,26 +40,23 @@ void main() {
   });
 
   test('接线：长按入口在接管倍速之前按沉浸档位早退', () {
-    final String src = File(
-      'lib/src/pages/implementations/video_fushi/speed.part.dart',
-    ).readAsStringSync();
-    final int start = src.indexOf(
-      'void _handleVideoLongPressStart(LongPressStartDetails details) {',
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
     );
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('void _handleVideoLongPressMoveUpdate', start);
-    final String body = compactCode(src.substring(start, end));
-    final int gate = body.indexOf(
-      compactCode(
-        'if (!videoImmersiveAllowsLongPressSpeed( '
-        'immersiveLocked: _immersiveLocked.value, '
-        'mode: _videoImmersiveMode,',
+
+    final FunctionBody body = page.body('_handleVideoLongPressStart');
+    final IfStatement gate = nodesOf<IfStatement>(body).singleWhere(
+      (IfStatement s) => sameCode(
+        s.expression.toSource(),
+        '!videoImmersiveAllowsLongPressSpeed('
+        'immersiveLocked: _immersiveLocked.value, mode: _videoImmersiveMode)',
       ),
     );
-    final int takeOver = body.indexOf(
-      compactCode('_longPressPreviousSpeed = _playbackSpeed;'),
+    expect(hasStatement(gate.thenStatement, 'return;'), isTrue);
+    final Statement takeOver = singleStatement(
+      body,
+      '_longPressPreviousSpeed = _playbackSpeed;',
     );
-    expect(gate, greaterThanOrEqualTo(0), reason: '入口必须过沉浸档位判据');
-    expect(takeOver, greaterThan(gate), reason: '判据必须先于写恢复位 / 改倍速');
+    expect(takeOver.offset, greaterThan(gate.end), reason: '判据必须先于写恢复位 / 改倍速');
   });
 }

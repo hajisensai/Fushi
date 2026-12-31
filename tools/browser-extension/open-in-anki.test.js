@@ -31,8 +31,11 @@ function loadShim(responder) {
   const windowObj = {};
   const ctx = { window: windowObj, chrome };
   vm.createContext(ctx);
+  // manifest 里与 bridge-shim 同一个 content script 世界的真实模块。
+  windowObj.FUSHI_CONNECTION = require('./connection-diagnostics.js');
+  windowObj.fushiMineOutcome = require('./mine-outcome.js').fushiMineOutcome;
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), ctx);
-  return { call: windowObj.flutter_inappwebview.callHandler, sent };
+  return { call: windowObj.flutter_inappwebview.callHandler, sent, windowObj };
 }
 
 for (const outcome of ['opened', 'noMatch', 'failed']) {
@@ -61,6 +64,19 @@ test('bridge-shim openInAnki：绝不回 null（null 专指宿主没接这根桥
     const { call } = loadShim(responder);
     assert.strictEqual(await call('openInAnki', { expression: '猫', reading: '' }), 'failed');
   }
+});
+
+test('bridge-shim openInAnki：连的是 fushi_server → 说清服务端上没有 Anki 可开；连 app 不多弹提示', async () => {
+  const run = async (connection) => {
+    const toasts = [];
+    const { call, windowObj } = loadShim((msg) => (msg.type === 'openInAnki'
+      ? { ok: true, status: 200, data: { outcome: 'failed' }, connection } : null));
+    windowObj.fushiToast = (text) => toasts.push(text);
+    assert.strictEqual(await call('openInAnki', { expression: '猫', reading: '' }), 'failed');
+    return toasts;
+  };
+  assert.deepStrictEqual(await run({ state: 'connected', hostKind: 'server', target: 'server' }), ['⚠ open_in_anki_server']);
+  assert.deepStrictEqual(await run({ state: 'connected', hostKind: null, target: 'auto' }), []);
 });
 
 // ── background.js（转发到 server）────────────────────────────────────────
@@ -109,6 +125,9 @@ function loadBackground(serverReply) {
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   };
   sandbox.self = sandbox;
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'),
       sandbox, { filename: 'background.js' });
   return {
@@ -142,8 +161,9 @@ test('background openInAnki：server 非 2xx → ok:false、data:null（shim 据
   const responses = bg.send({ type: 'openInAnki', expression: '猫', reading: '' });
   await flush();
   assert.strictEqual(responses.length, 1);
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(responses[0])),
-    { ok: false, status: 404, data: null });
+  const { connection, ...reply } = JSON.parse(JSON.stringify(responses[0]));
+  assert.deepStrictEqual(reply, { ok: false, status: 404, data: null });
+  assert.strictEqual(connection.target, 'auto');
 });
 
 // ── 另外两个弹窗宿主：Side Panel 与嵌套弹窗 host ─────────────────────────────

@@ -6,21 +6,20 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
-import '../../helpers/source_guard.dart';
+import 'manga_script.dart';
 
-String _jsFunctions(String document, List<String> names) => names
-    .map(
-      (String name) =>
-          methodBody(document, 'function $name(', lexicon: SourceLexicon.js),
-    )
-    .join('\n');
-
-String _wideFunctions(String document) {
-  final String ratio = RegExp(
-    r'var WIDE_PAGE_RATIO = [0-9.]+;',
-  ).firstMatch(document)!.group(0)!;
-  return '$ratio\n${_jsFunctions(document, ['_pageDisplayBox', '_pageIsWide', '_currentPageIsWide', '_currentPageSplits'])}';
+String _jsFunctions(String document, List<String> names) {
+  final MangaScript js = MangaScript(document);
+  return names.map(js.statements).join('\n');
 }
+
+String _wideFunctions(String document) => _jsFunctions(document, [
+  'WIDE_PAGE_RATIO',
+  '_pageDisplayBox',
+  '_pageIsWide',
+  '_currentPageIsWide',
+  '_currentPageSplits',
+]);
 
 void main() {
   final String document = mangaWindowDocument(
@@ -58,33 +57,23 @@ void main() {
     }
   }
 
-  String section(String start, String end) => document.substring(
-    document.indexOf(start),
-    document.indexOf(end, document.indexOf(start)),
-  );
+  final MangaScript gestures = MangaScript(document);
 
   /// `_layoutSource` 末尾调 `_refitPage`（按显示尺寸取图，BUG-4658）：抽生成文档里
   /// 真实的取图段（`FIT_IMAGES` … `_scheduleRefit`）一起跑。
-  String fitSection(String doc) => doc.substring(
-    doc.indexOf('  var FIT_IMAGES = '),
-    doc.indexOf('  function _layoutSource(page){'),
-  );
+  String fitSection(String doc) => MangaScript(doc).fit;
 
   test('generated gesture script parses as executable JavaScript', () async {
-    final String script = section('(function(){', '</script>');
+    final String script = gestures.script;
     await runJs('new Function(${_jsString(script)});');
   });
 
   test(
     'crop and rotation share bitmap and OCR coordinates and invert for capture',
     () async {
-      final String layout = section(
-        '  function _layoutSource(page){',
-        '  function _inspectSource(page){',
-      );
-      final String inverse = section(
-        '  window.__mangaViewportToPageRect = function',
-        '  _applyCanvas();\n  // ── spread',
+      final String layout = gestures.layout;
+      final String inverse = gestures.statements(
+        'window.__mangaViewportToPageRect',
       );
       await runJs('''
 const assert=require('node:assert/strict');
@@ -119,9 +108,9 @@ assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
   test(
     'pixel crop ignores uniform margins and preserves blank pages',
     () async {
-      final String inspect = section(
-        '  function _layoutSource(page){',
-        '  var _pagesLaidOut = false;',
+      final String inspect = gestures.statements(
+        '_layoutSource',
+        '_updateAutomaticBackground',
       );
       await runJs('''
 const assert=require('node:assert/strict');
@@ -173,11 +162,7 @@ assert.equal(source.style.width,'1000px');
         inlineSelectionJs: '',
         readerPreferences: const MangaReaderPreferences(),
       );
-      final int start = webtoon.indexOf('  function _layoutSource(page){');
-      final String layout = webtoon.substring(
-        start,
-        webtoon.indexOf('  function _inspectSource(page){', start),
-      );
+      final String layout = MangaScript(webtoon).layout;
       await runJs('''
 const assert=require('node:assert/strict');
 function mk(prev, gap){
@@ -232,11 +217,7 @@ assert.ok(Math.abs(sy*3001-parseFloat(first.style.height))<1e-6);
           readerPreferences: const MangaReaderPreferences(),
           spreadGutterPx: gutter,
         );
-        final int start = doc.indexOf('  function _layoutSource(page){');
-        return doc.substring(
-          start,
-          doc.indexOf('  function _inspectSource(page){', start),
-        );
+        return MangaScript(doc).layout;
       }
 
       String gutterFlag(double gutter) {
@@ -327,8 +308,9 @@ assert.equal(g.outer.style.marginInlineStart,'');
           showPageGaps: showPageGaps,
         ),
       );
-      final int start = doc.indexOf('.manga-page{width:');
-      return doc.substring(start, doc.indexOf('}', start));
+      return RegExp(
+        r'\.manga-page\s*\{\s*width:[^{}]*\}',
+      ).firstMatch(doc)!.group(0)!;
     }
 
     // 「条漫」：showPageGaps 默认开也不能留缝（BUG-3749 的满屏黑线）。
@@ -358,13 +340,9 @@ assert.equal(g.outer.style.marginInlineStart,'');
         spreadDirection: 'ltr',
         inlineSelectionJs: '',
       );
-      final int start = webtoon.indexOf(
-        '  function _releaseVelocity(drag, upT){',
-      );
-      final String velocity = webtoon.substring(
-        start,
-        webtoon.indexOf('  function _startFlick(vy){', start),
-      );
+      final String velocity = MangaScript(
+        webtoon,
+      ).statements('_releaseVelocity');
       await runJs('''
 const assert=require('node:assert/strict');
 $velocity
@@ -396,11 +374,9 @@ assert.equal(_releaseVelocity(drag,180),0);
           splitWidePages: true,
         );
         final String half = _jsFunctions(splitDocument, ['_applyPageHalf']);
-        final String turn = methodBody(
+        final String turn = MangaScript(
           splitDocument,
-          'window.__mangaTurnWithinPage = function',
-          lexicon: SourceLexicon.js,
-        );
+        ).statements('window.__mangaTurnWithinPage');
         final String wide = _wideFunctions(splitDocument);
         await runJs('''
 const assert=require('node:assert/strict');
@@ -445,7 +421,10 @@ assert.equal(page.style.clipPath,'${direction == 'rtl' ? 'inset(0 50% 0 0)' : 'i
       contains("image.addEventListener('error'"),
       reason: '失败要打标记，否则整章不重开这页就一直白着',
     );
-    final String retry = section('  var RETRY_SERIAL = 0;', '  // 摆位是「重投影」');
+    final String retry = gestures.statements(
+      'RETRY_SERIAL',
+      '_retryFailedPageAt',
+    );
     await runJs('''
 function el(attrs){
   return {
@@ -484,11 +463,11 @@ check(img.src === 'https://fushi.local/img/a.png?v=3&retry=2', 'second retry kee
   });
 
   test('失败页上左右翻页热区照常翻页，只有中央重试符号触发重取', () async {
-    final String retry = section('  var RETRY_SERIAL = 0;', '  // 摆位是「重投影」');
-    final String tap = section(
-      '  var TAP_ZONE_PAGING = ',
-      '  function _end(x, y){',
+    final String retry = gestures.statements(
+      'RETRY_SERIAL',
+      '_retryFailedPageAt',
     );
+    final String tap = gestures.tap;
     await runJs('''
 function el(attrs){
   return {

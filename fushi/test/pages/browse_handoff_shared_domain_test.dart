@@ -1,8 +1,11 @@
 import 'dart:io';
 
-import 'package:fushi/src/pages/implementations/browse_navigation.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/browse/browse_domain.dart';
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// PR #1735 / 2026-12-25 重设计：发现与在线源（来源 / 扩展）共用一份内容域
 /// （`BrowseSelection.domain`）。二级越界横滑接力时若按「往后首段 / 往前末段」改这份
@@ -47,25 +50,25 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/browse_page.dart',
     ).readAsStringSync();
-    final int start = source.indexOf('void _handOffFrom(BrowseTab from');
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 _handOffFrom');
-    final int end = source.indexOf('\n  }\n', start);
-    final String body = source.substring(start, end);
-
-    final int decision = body.indexOf(
-      'browseHandOffRealignsSections(from, _controllerTabs[target])',
+    final FunctionBody body = DartSource(source).body('_handOffFrom');
+    final IfStatement decision = nodesOf<IfStatement>(body).singleWhere(
+      (IfStatement branch) => sameCode(
+        branch.expression.toSource(),
+        '!browseHandOffRealignsSections(from, _controllerTabs[target])',
+      ),
     );
-    final int setState = body.indexOf('setState(');
-    expect(decision, greaterThanOrEqualTo(0), reason: '接力必须经决策函数');
-    expect(setState, greaterThan(decision), reason: '决策必须在改二级状态之前');
-
-    final String earlyReturn = body.substring(decision, setState);
     expect(
-      earlyReturn.contains('controller.animateTo(target);') &&
-          earlyReturn.contains('return;'),
+      decision.thenStatement.end,
+      lessThan(callsNamed(body, 'setState').first.offset),
+      reason: '决策必须在改二级状态之前',
+    );
+    expect(
+      sameCode(
+        decision.thenStatement.toSource(),
+        '{ controller.animateTo(target); return; }',
+      ),
       isTrue,
       reason: '不落端的分支只切顶层页签并返回，不得碰共享内容域',
     );
-    expect(earlyReturn.contains('_selection'), isFalse);
   });
 }

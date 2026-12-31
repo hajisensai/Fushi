@@ -1146,8 +1146,11 @@ void main() {
     expect(musicLyricsLookupTerm(hit), 'ように ');
   });
 
-  testWidgets('全屏动画点字查词；Esc 先关弹窗、再退出动画', (WidgetTester tester) async {
+  testWidgets('全屏动画点字查词；Esc 逐层关弹窗并续播、再退出动画', (WidgetTester tester) async {
     await pumpPage(tester);
+    await app.musicHost.musicSession.engine.play();
+    await tester.pump();
+    backend.log.clear();
     await tester.tap(
       find.byKey(const ValueKey<String>('music_lyrics_visualizer')),
     );
@@ -1175,10 +1178,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(app.searches, isNotEmpty);
     expect(app.searches.last, startsWith('沈むように'));
+    List<String> playback() =>
+        backend.log.where((String l) => l == 'play' || l == 'pause').toList();
+    expect(playback(), <String>['pause'], reason: '查词时按设置暂停');
+
+    // 弹窗开着时在动画里点另一个字：换词原地复用，不当成「关查词」续播。
+    v.onLookup!(
+      LyricVisualizerTextHit(
+        timelineIndex: row,
+        text: '沈むように',
+        charIndex: 2,
+        globalRect: const Rect.fromLTWH(340, 200, 20, 20),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(playback(), <String>['pause'], reason: '换词期间保持暂停');
 
     v.onExit();
     await tester.pump(const Duration(milliseconds: 500));
     expect(view, findsOneWidget, reason: '先关查词弹窗');
+    expect(playback(), <String>['pause', 'play'], reason: '最后一层关掉即续播');
     tester.widget<MusicLyricVisualizerView>(view).onExit();
     await tester.pump(const Duration(milliseconds: 500));
     expect(view, findsNothing);

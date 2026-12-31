@@ -236,6 +236,9 @@ window.__fushiIsSkippable = function(c) {
   if (c >= 0x30 && c <= 0x39) return false;
   if (c >= 0x41 && c <= 0x5A) return false;
   if (c >= 0x61 && c <= 0x7A) return false;
+  if (c >= 0x0900 && c <= 0x0963) return false;
+  if (c >= 0x0966 && c <= 0x096F) return false;
+  if (c >= 0x0971 && c <= 0x097F) return false;
   if (c === 0x3005 || c === 0x3006 || c === 0x3007) return false;
   if (c >= 0x3041 && c <= 0x3096) return false;
   if (c >= 0x309D && c <= 0x309F) return false;

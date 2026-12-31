@@ -68,10 +68,33 @@ class ExitFlushRegistry {
   @visibleForTesting
   int get deferredCount => _deferred.length;
 
+  /// **已经发起**、发起方不等的写：让退出路径等它结束，原样返回 [write]（错误仍归
+  /// 发起方处理，这里只看它何时结束）。结束即自动摘掉。
+  ///
+  /// 与 [defer] 的差别是写发生的时刻：[defer] 把写推迟到退出才做，只适合「再也没有别人
+  /// 会碰那一行」的兜底；日常离开（换集 / 返回 / 换页）必须**当场写**——推迟到退出的旧值
+  /// 会盖掉用户之后写进去的新值，中途崩溃则整段丢失（BUG-2251）。当场写又没人等，退出时
+  /// 会与关库赛跑，所以经这里登记。
+  Future<T> track<T>(Future<T> write) {
+    late final Future<void> settled;
+    settled = write
+        .then<void>((T _) {}, onError: (Object _) {})
+        .whenComplete(() => _inFlight.remove(settled));
+    _inFlight.add(settled);
+    return write;
+  }
+
+  /// 见 [track]。
+  final Set<Future<void>> _inFlight = <Future<void>>{};
+
+  @visibleForTesting
+  int get inFlightCount => _inFlight.length;
+
   @visibleForTesting
   void clear() {
     _callbacks.clear();
     _deferred.clear();
+    _inFlight.clear();
   }
 
   /// 退出路径调用：并发跑完所有登记的 flush 回调，每个有 [perCallbackTimeout]
@@ -85,6 +108,7 @@ class ExitFlushRegistry {
   /// 回调做“保留式 flush”，真正退出时再清空。
   /// [defer] 的一次性写无论 [clearCallbacks] 与否都跑完即清：它们属于已销毁的页面，
   /// 不存在「页面随后恢复继续持有」这回事（Android 退后台再回前台也不该重跑）。
+  /// [track] 登记的在途写同样等到结束，各有 [perCallbackTimeout] 上限。
   Future<void> flushAll({bool clearCallbacks = true}) async {
     final List<ExitFlushCallback> snapshot = _callbacks.toList(growable: false);
     if (clearCallbacks) {
@@ -92,9 +116,11 @@ class ExitFlushRegistry {
     }
     final List<ExitFlushCallback> deferred = _deferred.toList(growable: false);
     _deferred.clear();
+    final List<Future<void>> inFlight = _inFlight.toList(growable: false);
     await Future.wait(<Future<void>>[
       for (final ExitFlushCallback callback in snapshot) _runGuarded(callback),
       for (final ExitFlushCallback write in deferred) _runGuarded(write),
+      for (final Future<void> write in inFlight) _runGuarded(() => write),
     ]);
   }
 

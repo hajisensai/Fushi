@@ -674,10 +674,8 @@ bool _forwardsToSuper(AstNode? call) {
 String _callName(AstNode? call) {
   switch (call) {
     case InstanceCreationExpression():
-      final ConstructorName c = call.constructorName;
-      final String type = c.type.name.lexeme;
-      final SimpleIdentifier? ctor = c.name;
-      return ctor == null ? type : '$type.${ctor.name}';
+      final (:String type, :String? constructor) = constructedNameOf(call);
+      return constructor == null ? type : '$type.$constructor';
     case MethodInvocation():
       final Expression? target = receiverOf(call);
       final String head = target == null ? '' : _dottedName(target);
@@ -1610,21 +1608,29 @@ bool _isHandGate(ConditionalExpression c, Set<String> shadowed) {
 
 bool _isDurationLiteral(Expression v) {
   if (v is InstanceCreationExpression) {
-    return v.constructorName.type.name.lexeme == 'Duration' &&
-        v.constructorName.name == null;
+    return constructedNameOf(v) == (type: 'Duration', constructor: null);
   }
   return v is MethodInvocation &&
       isBareCall(v) &&
       v.methodName.name == 'Duration';
 }
 
-final RegExp _partOfDirective = RegExp(r"^part of '([^']+)';", multiLine: true);
-
 /// [path]（`/` 分隔）所属库的主文件：part 文件取 `part of` 指向的文件，其余是自己。
 String libraryOf(String path, String raw) {
-  final RegExpMatch? partOf = _partOfDirective.firstMatch(raw);
-  if (partOf == null) return path;
-  return Uri.parse(
-    '${path.substring(0, path.lastIndexOf('/'))}/',
-  ).resolve(partOf.group(1)!).toString();
+  if (!raw.contains('part of')) return path;
+  final CompilationUnit unit = parseString(
+    content: raw.replaceAll('\r\n', '\n'),
+    throwIfDiagnostics: false,
+  ).unit;
+  for (final Directive d in unit.directives) {
+    if (d is PartOfDirective) {
+      final String? uri = d.uri?.stringValue;
+      if (uri != null) {
+        final int slash = path.lastIndexOf('/');
+        final String base = slash < 0 ? '' : '${path.substring(0, slash)}/';
+        return Uri.parse(base).resolve(uri).toString();
+      }
+    }
+  }
+  return path;
 }

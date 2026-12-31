@@ -12,6 +12,8 @@ library;
 
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/metadata/music_dlsite_scraper.dart'
+    show defaultMusicAlbumsMayAutoShare;
 import 'package:fushi_engine/media/music/music_plugin_identity.dart'
     show parseMusicPluginTrackPath;
 import 'package:fushi_engine/privacy/media_lock.dart' show MediaLockSnapshot;
@@ -89,11 +91,9 @@ final class MusicTrackPrivacy {
   /// 临时授权的曲目不留痕，其余都可以。写播放历史 / 断点这类只关心留痕的地方用。
   static bool pathMayLeaveTrace(String path) => !isTransientMusicPath(path);
 
-  /// 整张专辑能不能自动交给外部服务（按专辑 / 整库识别的地方用）。
+  /// 整张专辑能不能自动交给外部服务（按专辑 / 整库识别的地方用）。判据只在引擎写一份，
+  /// 无头服务端刮削与 app 用同一条。
   static Future<bool Function(String? albumUid)> albumsMayAutoShare(
     FushiDatabase db,
-  ) async {
-    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
-    return (String? albumUid) => !locked.contains(albumUid);
-  }
+  ) => defaultMusicAlbumsMayAutoShare(db);
 }

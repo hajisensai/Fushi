@@ -17,7 +17,8 @@ import 'package:fushi/src/media/video/web_video_series_collection.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
+
 import '../../helpers/web_video_controller_source.dart';
 
 FushiDatabase _memoryDb() {
@@ -238,43 +239,25 @@ void main() {
   });
 
   group('播放页接线（源码守卫）', () {
-    final String source = maskComments(readWebVideoControllerSource());
-
-    String body(String signature) {
-      final int start = source.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: signature);
-      final int next = source.indexOf('\n  void ', start + signature.length);
-      final int nextFuture = source.indexOf(
-        '\n  Future<',
-        start + signature.length,
-      );
-      final List<int> ends = <int>[
-        if (next >= 0) next,
-        if (nextFuture >= 0) nextFuture,
-      ];
-      return source.substring(
-        start,
-        ends.isEmpty ? source.length : ends.reduce((a, b) => a < b ? a : b),
-      );
-    }
+    final DartSource source = DartSource(readWebVideoControllerSource());
 
     test('metadata 到达时收编（顺带回填本修复前散着的集）', () {
       expect(
-        body('void _onWebNetflixMetadata('),
+        source.declarationCode('_onWebNetflixMetadata'),
         contains('_linkWebSeries(meta)'),
       );
     });
 
     test('新一集落书后，已有 metadata 就收编这一集', () {
       expect(
-        body('Future<void> _bindWebEpisode('),
+        source.declarationCode('_bindWebEpisode'),
         contains('_linkWebSeries(boundMeta)'),
       );
     });
 
     test('收编走共享实现', () {
       expect(
-        body('Future<void> _linkWebSeries('),
+        source.declarationCode('_linkWebSeries'),
         contains('linkWebVideoSeriesEpisodes(appModel.database, meta)'),
       );
     });

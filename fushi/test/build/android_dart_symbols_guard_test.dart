@@ -14,6 +14,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/dart_decl_ast.dart';
 
 import '../helpers/workflow_yaml.dart';
 
@@ -186,12 +188,13 @@ void main() {
       final String build = File(
         '${root.path}/packages/flutter_tools/lib/src/base/build.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int android = build.indexOf(
-        '} else if (targetingAndroidPlatform) {',
+      final DartSource sdk = DartSource(build);
+      final IfStatement android = nodesOf<IfStatement>(sdk.unit).singleWhere(
+        (IfStatement branch) =>
+            branch.expression.toSource() == 'targetingAndroidPlatform' &&
+            branch.parent is IfStatement,
       );
-      expect(android, isNonNegative);
-      final int end = build.indexOf('} else {', android);
-      final String branch = build.substring(android, end);
+      final String branch = sdk.code(android.thenStatement);
       expect(branch, contains('stripAfterBuild = false;'));
       expect(branch, isNot(contains("'--strip'")));
     });

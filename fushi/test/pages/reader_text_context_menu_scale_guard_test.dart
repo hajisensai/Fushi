@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -16,13 +17,9 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 「菜单随界面大小缩放」这个诉求本身没变，只是由画布负责，代码写常量即可。
 /// 真行为断言（线性而非平方）见 test/pages/context_menu_ui_scale_guard_test.dart。
 void main() {
-  String functionSource(String source, String start, String end) {
-    final int startIndex = source.indexOf(start);
-    expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
-    final int endIndex = source.indexOf(end, startIndex + start.length);
-    expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-    return source.substring(startIndex, endIndex);
-  }
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
 
   test(
     'reader text context menu (search/copy/export) scales with reader chrome',
@@ -35,10 +32,8 @@ void main() {
           'Future<void> _showReaderTextContextMenu(Offset globalPosition)',
         ),
       );
-      final String menu = functionSource(
-        source,
-        'Future<void> _showReaderTextContextMenu(Offset globalPosition)',
-        'Future<void> _exportAudiobookClipFromSelection()',
+      final String menu = readerPage.declarationCode(
+        '_showReaderTextContextMenu',
       );
 
       // #5064（上下文菜单统一）起锚点换算与菜单容器都收进 [showFushiContextMenu]：
@@ -82,11 +77,7 @@ void main() {
     expect(source, contains('HitTestBehavior.translucent'));
 
     // Mobile keeps the native ContextMenu and now also carries an export item.
-    final String webViewBuild = functionSource(
-      source,
-      'Widget _buildWebView()',
-      'Future<void> _onChapterLoadComplete(',
-    );
+    final String webViewBuild = readerPage.declarationCode('_buildWebView');
     expect(webViewBuild, contains('title: t.search'));
     expect(webViewBuild, contains('title: t.audiobook_export_clip'));
     expect(webViewBuild, contains('_exportAudiobookClipFromSelection()'));
@@ -101,15 +92,11 @@ void main() {
         source,
         contains('Future<void> _exportAudiobookClipFromSelection()'),
       );
-      final String selectionStateHelper = functionSource(
-        source,
-        'Future<ReaderSelectionData?> _fillLookupStateFromNativeSelection()',
-        'Future<void> _exportAudiobookClipFromSelection()',
+      final String selectionStateHelper = readerPage.declarationCode(
+        '_fillLookupStateFromNativeSelection',
       );
-      final String resolver = functionSource(
-        source,
-        'Future<void> _exportAudiobookClipFromSelection()',
-        'Future<void> _showReaderImageActions(String imgUrl)',
+      final String resolver = readerPage.declarationCode(
+        '_exportAudiobookClipFromSelection',
       );
 
       // Resolves the native selection -> sentence cue range via the shared JS
@@ -137,13 +124,7 @@ void main() {
   );
 
   test('lookup popup host actions do not carry the clip export', () {
-    final String source = readReaderPageSource();
-
-    final String header = functionSource(
-      source,
-      'List<DictionaryPopupHostAction> _readerPopupHostActions()',
-      '// ── Helpers ',
-    );
+    final String header = readerPage.declarationCode('_readerPopupHostActions');
     // The movie_creation_outlined export button must be gone from the popup
     // header (it now lives in the selection right-click menu).
     expect(

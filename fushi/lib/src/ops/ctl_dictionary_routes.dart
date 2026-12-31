@@ -212,7 +212,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.get('/api/admin/dictionaries/recommended', (CtlCall call) async {
       final AppModel model = app();
-      final _RecommendedCatalog view = _recommendedCatalog(model, call);
+      final CtlRecommendedCatalog view = _recommendedCatalog(model, call);
       return <String, Object?>{
         'learning': view.learning,
         'gloss': view.gloss,
@@ -233,7 +233,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.post('/api/admin/dictionaries/install', (CtlCall call) async {
       final AppModel model = app();
-      final _RecommendedCatalog view = _recommendedCatalog(model, call);
+      final CtlRecommendedCatalog view = _recommendedCatalog(model, call);
       final List<String> keys = call.stringList('names');
       final bool useDefaults = call.optBool('defaults') ?? false;
       if (keys.isEmpty && !useDefaults) {
@@ -1002,8 +1002,9 @@ class _CtlDictionaryUpdateJobs {
 // ── 小工具 ────────────────────────────────────────────────────────────────
 
 /// 推荐词典目录视图：学习语言 / 释义语言 + 目录 + 默认勾选下标（词典页弹窗同口径）。
-class _RecommendedCatalog {
-  const _RecommendedCatalog({
+@visibleForTesting
+class CtlRecommendedCatalog {
+  const CtlRecommendedCatalog({
     required this.learning,
     required this.gloss,
     required this.catalog,
@@ -1016,12 +1017,21 @@ class _RecommendedCatalog {
   final Set<int> defaults;
 }
 
-_RecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) {
-  final String learning = call.optString('learning') ?? 'ja';
+/// 解析推荐词典目录请求（与词典页弹窗共用 [DictionaryDownloader.initialLearningLanguage]）。
+@visibleForTesting
+CtlRecommendedCatalog ctlRecommendedCatalog({
+  required String? requestedLearning,
+  required String? requestedGloss,
+  required String defaultContentLanguage,
+  required String appLanguageCode,
+}) {
+  final String learning =
+      requestedLearning ??
+      DictionaryDownloader.initialLearningLanguage(defaultContentLanguage);
   // 释义语言缺省取界面语言，不在支持表里退回英语（与词典页弹窗一致）。
-  String gloss = call.optString('gloss') ?? model.appLocale.languageCode;
+  String gloss = requestedGloss ?? appLanguageCode;
   if (!DictionaryDownloader.availableLanguages.containsKey(gloss)) {
-    if (call.optString('gloss') != null) {
+    if (requestedGloss != null) {
       throw CtlFailure.badRequest('不支持的释义语言：$gloss');
     }
     gloss = 'en';
@@ -1040,13 +1050,21 @@ _RecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) {
         glossLang: gloss,
         workingCatalog: catalog,
       );
-  return _RecommendedCatalog(
+  return CtlRecommendedCatalog(
     learning: learning,
     gloss: gloss,
     catalog: catalog,
     defaults: defaults,
   );
 }
+
+CtlRecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) =>
+    ctlRecommendedCatalog(
+      requestedLearning: call.optString('learning'),
+      requestedGloss: call.optString('gloss'),
+      defaultContentLanguage: model.defaultContentLanguage,
+      appLanguageCode: model.appLocale.languageCode,
+    );
 
 PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) =>
     pendingQueueLayerOf(repo) ??

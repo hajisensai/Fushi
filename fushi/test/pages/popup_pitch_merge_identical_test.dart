@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2122：音高区里同一个音调型被多本词典各占一行。
 ///
 /// 用户报告（官网首页 demo 弹窗查「ギター」）：音高区连出五行一模一样的
@@ -82,13 +84,10 @@ void main() {
       final String js = file.readAsStringSync();
 
       // 合并 helper 必须存在，且判据是整份 payload（三者全等），不是只看位置。
-      final int helper = js.indexOf(
+      final String helper = methodBody(
+        js,
         'function mergeIdenticalPitchGroups(groups)',
-      );
-      expect(
-        helper,
-        greaterThanOrEqualTo(0),
-        reason: 'the pitch merge helper must exist',
+        lexicon: SourceLexicon.js,
       );
       for (final String field in <String>[
         'group.pitchPositions || []',
@@ -96,8 +95,8 @@ void main() {
         'group.transcriptions || []',
       ]) {
         expect(
-          js.indexOf(field, helper),
-          greaterThan(helper),
+          helper,
+          contains(field),
           reason:
               'the merge key must cover $field — merging on a partial '
               'payload would fuse dictionaries that disagree',
@@ -146,19 +145,17 @@ void main() {
         reason: 'groups must be rendered in one place after the dedup branch',
       );
       expect(
-        js.substring(dedup, render),
-        isNot(contains('pitchContainer.appendChild(createPitchGroup(')),
+        js.indexOf('pitchContainer.appendChild(createPitchGroup(', dedup),
+        anyOf(-1, greaterThanOrEqualTo(render)),
         reason:
             'the dedup branch must collect groups instead of appending '
             'rows directly',
       );
 
       // 合并键必须排序后再比：同一音调型的两本词典给的位置顺序可能不同。
-      final int helperKey = js.indexOf(
-        'function mergeIdenticalPitchGroups(groups)',
-      );
+
       expect(
-        js.substring(helperKey, helperKey + 700),
+        helper,
         contains('.sort((a, b) => a - b)'),
         reason: '不排序会把 [1,0] 与 [0,1] 判成不同型，漏合',
       );
@@ -166,22 +163,17 @@ void main() {
       // createPitchGroup 吃来源列表：每本来源一枚药丸（BUG-2122，来源名单不能丢），
       // 合并行（≥2 本）再加一枚「N 本辞典」计数药丸，来源药丸默认收起、悬停看
       // title、点击展开——一排五枚药丸读起来仍像重复（用户 2026-09-30 要求）。
-      final int group = js.indexOf(
+      final String groupBody = methodBody(
+        js,
         'function createPitchGroup(pitchData, reading)',
+        lexicon: SourceLexicon.js,
       );
-      expect(group, greaterThanOrEqualTo(0));
       expect(
-        js.indexOf(
+        groupBody,
+        contains(
           'const dictionaries = pitchData.dictionaries || [pitchData.dictionary];',
-          group,
         ),
-        greaterThan(group),
-        reason:
-            'createPitchGroup must accept a dictionary LIST (single-source '
-            'groups degrade to a one-element list)',
       );
-      final int groupEnd = js.indexOf('\nfunction ', group + 1);
-      final String groupBody = js.substring(group, groupEnd);
       // 钉不变式而不是写法：标签文本过一层显示名投影（__fushiDictDisplayName），
       // 但**必须逐来源**——写死成 pitchData.dictionary / dictionaries[0] 就退回
       // 「只剩第一本」。
@@ -191,9 +183,10 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: 'each source must render a .pitch-dict-label pill',
       );
-      final String pillLine = groupBody.substring(
-        pill,
-        groupBody.indexOf('\n', pill),
+      final String pillLine = balancedBlockFrom(
+        groupBody,
+        groupBody.lastIndexOf('{', pill),
+        lexicon: SourceLexicon.js,
       );
       expect(
         pillLine,
@@ -236,9 +229,7 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '.pitch-group rule must exist',
       );
-      final int end = css.indexOf('}', rule);
-      expect(end, greaterThan(rule));
-      final String body = css.substring(rule, end);
+      final String body = balancedBlockFrom(css, rule);
       expect(
         body,
         contains('flex-wrap: wrap'),

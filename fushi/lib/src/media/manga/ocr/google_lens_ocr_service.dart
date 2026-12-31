@@ -186,11 +186,12 @@ class GoogleLensMangaOcrService implements GoogleLensMangaOcrRunner {
     required String relativeUrl,
     required String language,
   }) async {
+    final String normalizedLanguage = normalizeLensLanguage(language);
     final Uint8List request = GoogleLensProtocol.makeRequest(
       imageData: prepared.data,
       width: prepared.width,
       height: prepared.height,
-      language: language,
+      language: normalizedLanguage,
     );
     final Uint8List response = await _transport.post(request);
     final List<GoogleLensParagraph> paragraphs;
@@ -198,7 +199,7 @@ class GoogleLensMangaOcrService implements GoogleLensMangaOcrRunner {
       // 归一化坐标与 rotation 都是相对**送检图**的，宽高比必须取 prepared 尺寸。
       paragraphs = GoogleLensProtocol.decodeResponse(
         response,
-        language: language,
+        language: normalizedLanguage,
         imageWidth: prepared.width,
         imageHeight: prepared.height,
       );

@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/magpie_scaling_channel.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Magpie 缩放状态监听的源码守卫。
 ///
 /// native 侧只在 Windows 运行且需要真实的 Magpie 进程广播，CI（Linux）和普通单测宿主
@@ -106,13 +108,15 @@ void main() {
         'void FlutterWindow::NotifyMagpieScalingChanged(',
       );
       expect(idx, greaterThan(0));
-      final int end = source.indexOf('InvokeMethod(', idx);
-      expect(end, greaterThan(idx));
+      final String notify = methodBody(
+        source,
+        'void FlutterWindow::NotifyMagpieScalingChanged(',
+      );
+      final int invoke = notify.indexOf('InvokeMethod(');
+      expect(invoke, isNonNegative);
       expect(
-        source
-            .substring(idx, end)
-            .contains('if (!flutter_controller_ || !magpie_channel_)'),
-        isTrue,
+        notify.indexOf('if (!flutter_controller_ || !magpie_channel_)'),
+        inInclusiveRange(0, invoke - 1),
         reason: '引擎先被拆、窗口还在收广播时，只判 channel 非空会踩已销毁的 messenger',
       );
     });
@@ -137,9 +141,7 @@ void main() {
         'if (magpie_scaling_message_ != 0 && message ==',
       );
       expect(idx, greaterThanOrEqualTo(0), reason: '缺少运行时消息号匹配分支');
-      final int braceEnd = source.indexOf('}', idx);
-      expect(braceEnd, greaterThan(idx));
-      final String branch = source.substring(idx, braceEnd);
+      final String branch = balancedBlockFrom(maskComments(source), idx);
       expect(
         branch.contains('return'),
         isFalse,

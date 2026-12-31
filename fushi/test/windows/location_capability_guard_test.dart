@@ -26,6 +26,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// vendored 的 permission_handler_windows 插件源码（相对 `fushi/` 的测试 cwd）。
 const String _vendoredPluginPath =
     '../third_party/permission_handler_windows/windows/'
@@ -36,17 +38,6 @@ const String _rootPubspecPath = '../pubspec.yaml';
 
 /// runner 自有的原生覆盖窗（app 外查词浮窗 + 剪贴板面板共用这份实现）。
 const String _runnerOverlayPath = 'windows/runner/global_lookup_window.cpp';
-
-/// 取出顶层函数 [signature] 的函数体源码（到下一个顶层 `}` 为止）。
-/// 在 main() 顶层调用，故不能用 expect（那是 OutsideTestException），直接抛。
-String _topLevelBody(String src, String signature, String path) {
-  final int start = src.indexOf(signature);
-  if (start < 0) {
-    throw StateError('$path 里必须有 `$signature`（守卫依赖它作为锚点）');
-  }
-  final int end = src.indexOf('\n}', start + signature.length);
-  return src.substring(start, end == -1 ? src.length : end);
-}
 
 void main() {
   late String plugin;
@@ -113,10 +104,9 @@ void main() {
     });
 
     test('唯一读 LocationStatus 的地方按需创建', () {
-      final String reader = _topLevelBody(
+      final String reader = methodBody(
         plugin,
         'void PermissionHandlerWindowsPlugin::IsLocationServiceEnabled(',
-        _vendoredPluginPath,
       );
       expect(
         reader.contains('EnsureGeolocator()'),
@@ -145,10 +135,9 @@ void main() {
 
   group('② 原生浮窗拒绝网页发起的权限请求', () {
     test('ConfigureWebView 装了 PermissionRequested 门并 DENY', () {
-      final String configure = _topLevelBody(
+      final String configure = methodBody(
         overlay,
         'void GlobalLookupWindow::ConfigureWebView()',
-        _runnerOverlayPath,
       );
       expect(
         configure.contains('add_PermissionRequested'),

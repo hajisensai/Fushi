@@ -12,7 +12,9 @@
 // guard_test.dart 覆盖，这里只针对 in-app 真值 assets/popup/*。
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 void main() {
   // flutter test 的 cwd 是 fushi 包根。
@@ -23,15 +25,6 @@ void main() {
     js = File('assets/popup/popup.js').readAsStringSync();
     css = File('assets/popup/popup.css').readAsStringSync();
   });
-
-  // 切出某个顶层 `function name(` 到下一个顶层 `\nfunction ` 之间的本体，避免正则
-  // 贪婪跨越到别处的 `.title =`（如 imageContainer.title —— 那是词典内容，不在范围）。
-  String funcBody(String src, String header) {
-    final int start = src.indexOf(header);
-    expect(start, greaterThanOrEqualTo(0), reason: '$header 应存在');
-    final int end = src.indexOf('\nfunction ', start + 1);
-    return src.substring(start, end < 0 ? src.length : end);
-  }
 
   group('BUG-842 内联动作按钮不再依赖原生 title 提示', () {
     test('存在 DOM 提示助手 setInlineButtonTip，且会移除 title 并挂 .fushi-btn-tip', () {
@@ -47,10 +40,12 @@ void main() {
       );
       // 关键：助手必须显式去掉原生 title（否则离屏 WebView2 上仍会飞）。
       expect(
-        RegExp(
-          r"function setInlineButtonTip\([\s\S]*?removeAttribute\('title'\)",
-        ).hasMatch(js),
-        isTrue,
+        methodBody(
+          js,
+          'function setInlineButtonTip(',
+          lexicon: SourceLexicon.js,
+        ),
+        contains("removeAttribute('title')"),
         reason: 'setInlineButtonTip 必须 removeAttribute(title)',
       );
       // 提示元素用 .fushi-btn-tip（DOM 内，随纹理合成）。
@@ -80,9 +75,10 @@ void main() {
         reason: '「调整上下文」按钮改走 DOM 提示',
       );
       // 「清空已加句子」按钮的 refresh 不得再设 button.title，改走 setInlineButtonTip。
-      final String refreshBody = funcBody(
+      final String refreshBody = methodBody(
         js,
         'function refreshClearDraftButton(',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(r'\btitle\s*=').hasMatch(refreshBody),
@@ -110,10 +106,11 @@ void main() {
     });
 
     test('无音频反馈 showNoAudioHint 不再设原生 title（本就有自绘 .audio-hint）', () {
-      final int start = js.indexOf('function showNoAudioHint(');
-      expect(start, greaterThanOrEqualTo(0), reason: 'showNoAudioHint 应存在');
-      final int end = js.indexOf('\nfunction ', start + 1);
-      final String body = js.substring(start, end < 0 ? js.length : end);
+      final String body = methodBody(
+        js,
+        'function showNoAudioHint(',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         RegExp(r'\bbutton\.title\s*=').hasMatch(body),
         isFalse,

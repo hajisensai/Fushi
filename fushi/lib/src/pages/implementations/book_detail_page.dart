@@ -141,6 +141,7 @@ class BookDetailPage extends StatefulWidget {
     this.onRescanSource,
     this.onShowSource,
     this.changes = const <Stream<void>>[],
+    this.shelfChanges,
     this.launchLink,
     super.key,
   });
@@ -149,7 +150,7 @@ class BookDetailPage extends StatefulWidget {
   final Future<ItemScrapeDetail> Function() loadDetail;
   final Future<void> Function() onOpen;
 
-  /// 有声书 / 追踪 / 管理；每次构建现取（导入有声书后要换成「更换」）。
+  /// 有声书 / 追踪 / 管理；每次构建现取（导入有声书后换成「更换」，见 [shelfChanges]）。
   final BookDetailShelfActions Function()? shelfActions;
   final Future<BookDetailExtras> Function()? loadExtras;
 
@@ -179,6 +180,10 @@ class BookDetailPage extends StatefulWidget {
   /// 任何一条流发事件就重读。
   final List<Stream<void>> changes;
 
+  /// 书架侧状态换了新值（书单 / 字幕书单 / 读完集重载完）：重取 [snapshot] 与
+  /// [shelfActions]。[changes] 是写库那一刻发的，早于书架重载，只用来重读库。
+  final Listenable? shelfChanges;
+
   /// 「查看条目」打开外链（测试接缝；null = 系统浏览器）。
   final Future<void> Function(Uri uri)? launchLink;
 
@@ -207,6 +212,9 @@ class _BookDetailPageState extends State<BookDetailPage>
     });
     for (final Stream<void> change in widget.changes) {
       ownSubscription(change.listen((_) => unawaited(_reload())));
+    }
+    if (widget.shelfChanges case final Listenable shelf) {
+      listenTo(shelf, () => setState(() {}));
     }
   }
 

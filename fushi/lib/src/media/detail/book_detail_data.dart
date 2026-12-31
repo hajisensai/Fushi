@@ -16,6 +16,7 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/detail/book_detail_source.dart';
+import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart'
     show mangaHasAudio;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -417,23 +418,28 @@ Future<List<BookSeriesVolume>> _loadSeries(
       if (m.uid == row.uid || !visibility.hidesBook(m.bookKey)) m.uid: m,
   };
   final ReaderProgressStore progress = ReaderProgressStore(db);
+  final bool manga = BookFormat.parseOrEpub(row.format) == BookFormat.manga;
   final List<BookSeriesVolume> out = <BookSeriesVolume>[];
   for (final String uid in uids) {
     final EpubBookMeta? m = metas[uid];
     // 小说与漫画混在一个合集里时只列同一种：「第 N 卷」要能接着读。
     if (m == null ||
-        (BookFormat.parseOrEpub(m.format) == BookFormat.manga) !=
-            (BookFormat.parseOrEpub(row.format) == BookFormat.manga)) {
+        (BookFormat.parseOrEpub(m.format) == BookFormat.manga) != manga) {
       continue;
     }
     final EpubBookShelfRow? shelf = (await db.getEpubBookShelfRows(
       bookKey: m.bookKey,
     )).firstOrNull;
+    // 改名是覆盖层，不写 `epub_books.title`：卷名、卷号都从显示名取，与页头一致。
+    final String shown = displayTitleForBook(
+      bookKey: m.bookKey,
+      rawTitle: m.title,
+    );
     out.add(
       BookSeriesVolume(
         bookKey: m.bookKey,
-        title: m.title,
-        volume: parseBookSeriesKey(m.title)?.volume,
+        title: shown,
+        volume: parseBookSeriesKey(shown)?.volume,
         state: m.completedAt != null
             ? BookTocState.read
             : await progress.findByBookUid(uid) != null
@@ -477,11 +483,12 @@ Future<BookReadPages?> _loadReadPages(EpubBookRow row, int readCount) async {
 }
 
 /// 书名拆成大标题 / 卷号 / 版本标签：「〇〇 24【特典版】」→ 〇〇、24、特典版。
-/// 认不出卷号就整个书名当大标题，只摘掉【】。
+/// 认不出卷号就整个书名当大标题，只摘掉【】。前面没有书名主干的【…】是书名自己的
+/// （「【推しの子】 1」），原样留下。
 ({String title, num? volume, List<String> editions}) splitBookDetailTitle(
   String raw,
 ) {
-  final RegExp brackets = RegExp(r'【([^】]*)】');
+  final RegExp brackets = RegExp(r'(?<=\S\s*)【([^】]*)】');
   final List<String> editions = <String>[
     for (final RegExpMatch m in brackets.allMatches(raw))
       if (m.group(1)!.trim().isNotEmpty) m.group(1)!.trim(),
@@ -490,9 +497,6 @@ Future<BookReadPages?> _loadReadPages(EpubBookRow row, int readCount) async {
       .replaceAll(brackets, ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
-  if (bare.isEmpty) {
-    return (title: raw.trim(), volume: null, editions: const <String>[]);
-  }
   final num? volume = parseBookSeriesKey(bare)?.volume;
   final String name = deriveSeriesDefaultName(<String>[bare], fallback: bare);
   return volume == null || name == bare

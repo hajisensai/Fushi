@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1303 源码扫描守卫（不依赖真浏览器）：浏览器扩展 content.js 的
 /// `fushiClassifyMineResp` 必须读取服务端回带的诊断（`message`/`detail`）并在末尾弹
 /// toast 显因，且把「卡建了但音频落空」的部分成功（success + message）与真成功区分。
@@ -43,13 +45,11 @@ void main() {
         // 判据：HTTP/网络失败分支（`!resp || !resp.ok || !resp.data` 到读 resp.data 之间）里
         // 原因取自 fushiMineHttpFailureReason，且 notice 是 '✗ ' + 该原因。不钉内联写法——
         // EMI05fe8RJ 把原因先存进局部变量，同时记进 reason（失败分组显示）。
-        final int httpIdx = outcome.indexOf(
+        final String httpBranch = methodBody(
+          outcome,
           'if (!resp || !resp.ok || !resp.data)',
+          lexicon: SourceLexicon.js,
         );
-        final int dataIdx = outcome.indexOf('const d = resp.data;', httpIdx);
-        expect(httpIdx, greaterThanOrEqualTo(0), reason: '$root 缺 HTTP 失败分支');
-        expect(dataIdx, greaterThan(httpIdx), reason: '$root 缺 HTTP 失败分支终点');
-        final String httpBranch = outcome.substring(httpIdx, dataIdx);
         final RegExpMatch? whyDecl = RegExp(
           r'const (\w+) = fushiMineHttpFailureReason\(resp, t\);',
         ).firstMatch(httpBranch);

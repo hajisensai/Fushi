@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-3602（应用内悬浮球不显示）/ BUG-3603（应用外截屏查词点了没反应）。
 ///
 /// 截屏 OCR 的宿主 Activity（`ScreenCaptureRequestActivity`）被 ROM 静默拦下
@@ -20,20 +22,13 @@ const String _dir = 'android/app/src/main/java/app/fushi/reader';
 String _read(String name) =>
     File('$_dir/$name').readAsStringSync().replaceAll('\r\n', '\n');
 
-/// 从 [signature] 开始到方法结束（4 空格缩进的 `}`）的方法体。
-String _method(String src, String signature) {
-  final int start = src.indexOf(signature);
-  expect(start, isNot(-1), reason: '找不到 $signature');
-  return src.substring(start, src.indexOf('\n    }\n', start));
-}
-
 void main() {
   final String request = _read('ScreenCaptureRequestActivity.java');
   final String channel = _read('FloatingBallChannel.java');
   final String mainActivity = _read('MainActivity.java');
 
   test('发起登记一笔，宿主 Activity onCreate 销账（任何分支之前）', () {
-    final String launch = _method(request, 'static boolean launch(');
+    final String launch = methodBody(request, 'static boolean launch(');
     // 登记必须在把 Intent 交给系统之前，否则同步起来的 onCreate 先销账、后登记，
     // 下一次就会被误判成「被丢弃」。
     expect(
@@ -43,7 +38,7 @@ void main() {
         lessThan(launch.indexOf('BackgroundActivityLauncher.start(')),
       ),
     );
-    final String onCreate = _method(
+    final String onCreate = methodBody(
       request,
       'protected void onCreate(@Nullable Bundle savedInstanceState) {',
     );
@@ -57,7 +52,7 @@ void main() {
   });
 
   test('上一次发起被丢弃：下一次发起给出原因提示', () {
-    final String launch = _method(request, 'static boolean launch(');
+    final String launch = methodBody(request, 'static boolean launch(');
     expect(launch, contains('LATCH.takeDroppedLaunch(flowActive)'));
     expect(launch, contains('LABEL_LAUNCH_BLOCKED'));
     expect(launch, contains('Toast.makeText('));
@@ -75,12 +70,12 @@ void main() {
   });
 
   test('回到前台：被丢弃的发起按结束收尾，没送达的回调补发', () {
-    final String onResume = _method(
+    final String onResume = methodBody(
       mainActivity,
       'protected void onResume() {',
     );
     expect(onResume, contains('FloatingBallChannel.onHostResumed();'));
-    final String hostResumed = _method(
+    final String hostResumed = methodBody(
       channel,
       'static void onHostResumed() {',
     );
@@ -89,7 +84,7 @@ void main() {
       contains('ScreenCaptureRequestActivity.onHostAppResumed();'),
     );
     expect(hostResumed, contains('LATCH.takeUndelivered(channel != null)'));
-    final String appResumed = _method(
+    final String appResumed = methodBody(
       request,
       'static void onHostAppResumed() {',
     );
@@ -103,7 +98,7 @@ void main() {
       service,
       isNot(contains('FloatingBallChannel.notifyScreenOcrFinished();')),
     );
-    final String finish = _method(request, 'static void onFlowFinished() {');
+    final String finish = methodBody(request, 'static void onFlowFinished() {');
     final int release = finish.indexOf('flowActive = false;');
     expect(release, isNonNegative);
     expect(
@@ -118,7 +113,7 @@ void main() {
 
   test('同一批画面的多次通知必须先拿到新帧再替换', () {
     final String service = _read('ScreenOcrService.java');
-    final String reader = _method(
+    final String reader = methodBody(
       service,
       'private ImageReader newImageReader()',
     );
@@ -130,18 +125,18 @@ void main() {
     );
     expect(reader, isNot(contains('frames.clear()')));
     expect(
-      _method(service, 'private void finishCapture()'),
+      methodBody(service, 'private void finishCapture()'),
       contains('frames.current()'),
     );
   });
 
   test('screenOcrFinished 送不出去时不丢（记成未送达）', () {
-    final String notify = _method(
+    final String notify = methodBody(
       channel,
       'static void notifyScreenOcrFinished() {',
     );
     expect(notify, contains('LATCH.finish(channel != null)'));
-    final String deliver = _method(
+    final String deliver = methodBody(
       channel,
       'private static void deliverScreenOcrFinished() {',
     );

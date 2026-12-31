@@ -226,12 +226,10 @@ class VideoScrapeRuntime {
         <SourceLibraryRow, List<VideoSourceScrapeWork>>{};
     for (final VideoPendingScrapeWork planned
         in await planScrapeWorksForVideoBooks(database, bookUids)) {
-      final VideoMetadataLookup? lookup = await store.confirmedLookup(
+      final VideoMetadataLookup? lookup = await store.reusableLookup(
         planned.work,
       );
-      // 退役资料源的旧身份不能拿去请求，按没认出过处理。
-      if (lookup != null &&
-          kSelectableVideoMetadataProviders.contains(lookup.provider)) {
+      if (lookup != null) {
         identified.add((planned, lookup));
       } else {
         (unidentified[planned.source] ??= <VideoSourceScrapeWork>[]).add(
@@ -243,54 +241,47 @@ class VideoScrapeRuntime {
         in unidentified.entries) {
       await VideoSourceMetadataIndexer(
         database,
-      ).rebuildUnidentified(entry.key, entry.value);
+      ).rebuildUnidentified(entry.key, entry.value, changedBooks: bookUids);
     }
     if (unidentified.isNotEmpty) _onLibraryChanged?.call();
 
     final VideoSourceScrapeTaskController controller = this.controller;
-    final List<bool> done = await Future.wait(<Future<bool>>[
+    final List<bool> updated = await Future.wait(<Future<bool>>[
       for (final (VideoPendingScrapeWork planned, VideoMetadataLookup lookup)
           in identified)
-        _succeeded(
+        _updated(
           controller.rescrapeWorkWithLookup(
             source: planned.source,
             workTitle: planned.work.title,
             workStableKey: planned.work.stableKey,
             lookup: lookup,
           ),
+          (SourceScrapeReport report) =>
+              report.failedWorks == 0 && report.pendingConfirmations == 0,
+        ),
+      if (unidentified.isNotEmpty)
+        // 本地资料已经按新季号重建，再试一次仍没认出来不算失败，出了错才算。
+        _updated(
+          controller.enqueueWorkSubsets(unidentified),
+          (SourceScrapeReport report) => report.faultedWorks == 0,
         ),
     ]);
-    if (unidentified.isEmpty) return done.every((bool ok) => ok);
-    // 批次不排队：别的批次、来源扫描占着门时等它们让出来。
-    await _whenIdle(controller);
-    if (!identical(controller, _controller)) return false;
-    return await _succeeded(controller.scrapeWorkSubsets(unidentified)) &&
-        done.every((bool ok) => ok);
+    return updated.every((bool ok) => ok);
   }
 
-  Future<bool> _succeeded(Future<SourceScrapeReport> task) async {
+  /// 单部作品的失败记在报告里、不抛出，所以结果要按 [succeeded] 看报告。用户取消的不算失败。
+  Future<bool> _updated(
+    Future<SourceScrapeReport> task,
+    bool Function(SourceScrapeReport report) succeeded,
+  ) async {
     try {
-      await observe(task);
-      return true;
+      final SourceScrapeReport report = await observe(task);
+      return report.cancelled || succeeded(report);
     } on VideoSourceScrapeCancelled {
       return true;
     } on Object {
       return false;
     }
-  }
-
-  /// [controller] 空闲、或已被换掉 / 关停（[shutdown]）时完成。
-  static Future<void> _whenIdle(VideoSourceScrapeTaskController controller) {
-    if (!controller.isBusy) return Future<void>.value();
-    final Completer<void> idle = Completer<void>();
-    late final VoidCallback listener;
-    listener = () {
-      if (controller.isBusy) return;
-      controller.removeListener(listener);
-      idle.complete();
-    };
-    controller.addListener(listener);
-    return idle.future;
   }
 
   /// Widget dispose 不能 await；先标记中断并让在途 Future 到下一取消边界，再关闭

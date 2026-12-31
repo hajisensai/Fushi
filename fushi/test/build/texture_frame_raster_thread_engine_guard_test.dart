@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Windows 引擎补丁 `engine-texture-frame-raster-thread.patch` 的源码守卫（BUG-5200）。
 ///
 /// 原版 `FlutterWindowsTextureRegistrar::MarkTextureFrameAvailable` 把每个外部纹理新帧先
@@ -35,10 +37,10 @@ void main() {
   });
 
   test('只改 embedder 的 mark 入口与 Windows 纹理注册器（含单测）', () {
-    final List<String> files = RegExp(
-      r'^\+\+\+ b/(.+)$',
-      multiLine: true,
-    ).allMatches(_read(patchPath)).map((RegExpMatch m) => m.group(1)!).toList();
+    final List<String> files = <String>[
+      for (final String line in _read(patchPath).split('\n'))
+        if (line.startsWith('+++ b/')) line.substring('+++ b/'.length),
+    ];
     expect(files, <String>[
       'engine/src/flutter/shell/platform/embedder/embedder.cc',
       'engine/src/flutter/shell/platform/embedder/embedder.h',
@@ -53,10 +55,9 @@ void main() {
 
   test('Windows 注册器的 mark 不再 post 到平台线程', () {
     final String patch = _read(patchPath);
-    final String mark = _between(
+    final String mark = _patchedBody(
       patch,
       ' bool FlutterWindowsTextureRegistrar::MarkTextureFrameAvailable(',
-      '+}',
     );
     expect(
       mark,
@@ -81,11 +82,11 @@ void main() {
 
   test('raster 线程上：先取走待标记集合并清 scheduled，再 mark、再重画上一棵树', () {
     final String patch = _read(patchPath);
-    final String impl = _between(
+    final String impl = _patchedBody(
       patch,
       '+bool EmbedderEngine::MarkTextureFrameAvailableOnRasterThread(',
-      '+  return true;\n+}',
     );
+    expect(impl, endsWith('+  return true;\n+}'));
     // 生产方线程：入集合；已有排队的重画就不再排（合并）。
     final int push = impl.indexOf('state->marked.push_back(texture);');
     final int coalesce = impl.indexOf('if (state->scheduled) {');
@@ -155,12 +156,21 @@ void main() {
   });
 }
 
-String _between(String text, String start, String end) {
-  final int from = text.indexOf(start);
-  expect(from, greaterThanOrEqualTo(0), reason: start);
-  final int to = text.indexOf(end, from);
-  expect(to, greaterThan(from), reason: end);
-  return text.substring(from, to);
+String _patchedBody(String patch, String signature) {
+  final List<String> lines = patch.split('\n');
+  final int start = lines.indexWhere(
+    (String line) => line.startsWith(signature),
+  );
+  expect(start, isNonNegative, reason: signature);
+  final String hunk = lines
+      .skip(start)
+      .takeWhile(
+        (String line) =>
+            !line.startsWith('@@') && !line.startsWith('diff --git '),
+      )
+      .where((String line) => !line.startsWith('-'))
+      .join('\n');
+  return balancedBlockFrom(hunk, 0, what: signature);
 }
 
 String _fushiDir() {

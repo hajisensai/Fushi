@@ -14,6 +14,9 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
 
+import '../helpers/source_guard.dart';
+import '../helpers/windows_open_file_semantics.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -2076,6 +2079,212 @@ void main() {
     final List<String> debug = await crashesOf(r'D:\my wt\Debug\fushi.exe');
     expect(debug.single, contains('pid=3360'));
     expect(summary.readAsStringSync(), isEmpty);
+  });
+
+  group('Windows：几份程序共用诊断目录时各认各的（BUG-6905）', () {
+    useWindowsOpenFileSemantics(prefix: 'session_marker');
+
+    const String installed = r'D:\Fushi\fushi.exe';
+    const String dev = r'D:\my wt\Debug\fushi.exe';
+
+    File marker(String exe) =>
+        File('${tmp.path}/${windowsSessionMarkerFileName(exe)}');
+
+    Future<void> seedSession(
+      File file, {
+      required int pid,
+      int startedAt = 1000,
+      bool clean = false,
+    }) async {
+      final SessionMarker m = SessionMarker(file, pid: pid, version: 'unknown')
+        ..start(nowMs: startedAt)
+        ..recordInitialised()
+        ..recordLifecycle('resumed', nowMs: startedAt + 1);
+      if (clean) m.markCleanExit(nowMs: startedAt + 2);
+      // 死掉的进程不持有句柄（开着时 Windows 上改不了名）。
+      await HeldMarkerFile.closeAllForTesting();
+    }
+
+    File sessionEndIn(String root) {
+      final Directory dir = Directory(root)..createSync(recursive: true);
+      return File('${dir.path}\\session_end.log');
+    }
+
+    File sessionEnd() => sessionEndIn('${tmp.path}\\Fushi\\crashdumps');
+
+    Future<List<ExitReportEntry>> launch(
+      String exe, {
+      String? errorEvents,
+      String? testRoot,
+    }) => PreviousExitLog.collect(
+      diagnosticsDir: tmp,
+      version: 'unknown',
+      isAndroid: false,
+      isWindows: true,
+      isMacOS: false,
+      isIOS: false,
+      localAppData: tmp.path,
+      testRoot: testRoot,
+      windowsEventQuery: (String _) async => errorEvents,
+      windowsExePath: exe,
+    );
+
+    List<PreviousExitKind> kindsOf(List<ExitReportEntry> entries) =>
+        <PreviousExitKind>[for (final ExitReportEntry e in entries) ?e.kind];
+
+    test('别的程序没正常退出，不算到自己头上；正主下次启动仍读得到', () async {
+      await seedSession(marker(installed), pid: 77, clean: true);
+      // 之后开发构建在前台崩溃，Windows 错误报告也按它的 pid 记了一条。
+      await seedSession(marker(dev), pid: 3360, startedAt: 5000);
+      const String wer =
+          "<Event><System><EventID>1000</EventID><TimeCreated SystemTime='t'/>"
+          "</System><EventData><Data Name='ProcessId'>0xd20</Data>"
+          "<Data Name='ExceptionCode'>c0000005</Data></EventData></Event>";
+
+      expect(kindsOf(await launch(installed, errorEvents: wer)), isEmpty);
+
+      final List<ExitReportEntry> own = await launch(dev, errorEvents: wer);
+      expect(kindsOf(own), <PreviousExitKind>[
+        PreviousExitKind.unexpected,
+        PreviousExitKind.nativeCrash,
+      ]);
+      expect(own.first.text, contains('pid=3360'));
+    });
+
+    test('同一份程序的路径写法不同（大小写 / 正斜杠）仍是同一份标记', () async {
+      await seedSession(marker(r'd:/fushi/FUSHI.exe'), pid: 77);
+      expect(kindsOf(await launch(installed)), <PreviousExitKind>[
+        PreviousExitKind.unexpected,
+      ]);
+    });
+
+    test('旧版共用的 session_marker.json 只被认领一次，认领后就没了', () async {
+      final File legacy = File('${tmp.path}/session_marker.json');
+      await seedSession(legacy, pid: 77);
+
+      final List<ExitReportEntry> first = await launch(installed);
+      expect(kindsOf(first), <PreviousExitKind>[PreviousExitKind.unexpected]);
+      expect(first.single.text, contains('pid=77'));
+      expect(legacy.existsSync(), isFalse);
+
+      expect(kindsOf(await launch(dev)), isEmpty);
+    });
+
+    test('自己已有标记时不碰旧版还在写的 session_marker.json', () async {
+      await seedSession(marker(installed), pid: 77, clean: true);
+      final File legacy = File('${tmp.path}/session_marker.json');
+      await seedSession(legacy, pid: 3360);
+      final String before = legacy.readAsStringSync();
+
+      expect(kindsOf(await launch(installed)), isEmpty);
+      expect(legacy.readAsStringSync(), before);
+    });
+
+    test('关机时几份程序都开着：各自认领自己的会话结束记录', () async {
+      await seedSession(marker(installed), pid: 77);
+      await seedSession(marker(dev), pid: 3360);
+      final File log = sessionEnd()
+        ..writeAsStringSync(
+          'pid=77 lparam=0x0 at=9000\r\npid=3360 lparam=0x0 at=9001\r\n',
+        );
+
+      expect(
+        kindsOf(await launch(dev)),
+        contains(PreviousExitKind.systemSessionEnd),
+      );
+      expect(log.readAsStringSync(), contains('pid=77 '));
+      expect(log.readAsStringSync(), isNot(contains('pid=3360 ')));
+
+      expect(
+        kindsOf(await launch(installed)),
+        contains(PreviousExitKind.systemSessionEnd),
+      );
+      expect(log.readAsStringSync(), isEmpty);
+    });
+
+    test('会话结束记录的 pid 不是自己的：原样留着，正主随后认领', () async {
+      await seedSession(marker(installed), pid: 77);
+      await seedSession(marker(dev), pid: 3360);
+      // 旧版 runner 的格式：只有一行、不带时刻、没有行尾。
+      final File log = sessionEnd()..writeAsStringSync('pid=77 lparam=0x0');
+
+      expect(
+        kindsOf(await launch(dev)),
+        isNot(contains(PreviousExitKind.systemSessionEnd)),
+      );
+      expect(log.readAsStringSync(), 'pid=77 lparam=0x0');
+      expect(
+        kindsOf(await launch(installed)),
+        contains(PreviousExitKind.systemSessionEnd),
+      );
+      expect(log.readAsStringSync(), isEmpty);
+    });
+
+    test('pid 被复用：早于上次会话启动的会话结束记录不算数', () async {
+      const int startedAt = 1700000000000;
+      await seedSession(marker(installed), pid: 77, startedAt: startedAt);
+      final File log = sessionEnd()
+        ..writeAsStringSync('pid=77 lparam=0x0 at=${startedAt - 1}\r\n');
+      expect(
+        kindsOf(await launch(installed)),
+        isNot(contains(PreviousExitKind.systemSessionEnd)),
+      );
+
+      // 旧格式没带时刻：按文件修改时间算。
+      await seedSession(marker(installed), pid: 77, startedAt: startedAt);
+      log
+        ..writeAsStringSync('pid=77 lparam=0x0')
+        ..setLastModifiedSync(
+          DateTime.fromMillisecondsSinceEpoch(startedAt - 60000),
+        );
+      expect(
+        kindsOf(await launch(installed)),
+        isNot(contains(PreviousExitKind.systemSessionEnd)),
+      );
+    });
+
+    test('设了测试根：只读测试根下的证据，不碰安装版在 LOCALAPPDATA 的', () async {
+      final String root = '${tmp.path}/testroot';
+      await seedSession(marker(dev), pid: 3360);
+      const String line = 'pid=3360 lparam=0x0 at=9000\r\n';
+      const String crash =
+          'time=x code=0xc0000005 at=foo.dll+0x1 dump=a.dmp pid=3360\r\n';
+      final File shared = sessionEnd()..writeAsStringSync(line);
+      final File isolated = sessionEndIn('$root\\logs\\native\\crashdumps')
+        ..writeAsStringSync(line);
+      final File sharedCrash = File(
+        '${tmp.path}\\Fushi\\crashdumps\\crash_summary.log',
+      )..writeAsStringSync(crash);
+      final File isolatedCrash = File(
+        '$root\\logs\\native\\crashdumps\\crash_summary.log',
+      )..writeAsStringSync(crash);
+
+      final List<ExitReportEntry> entries = await launch(dev, testRoot: root);
+      expect(
+        kindsOf(entries),
+        containsAll(<PreviousExitKind>[
+          PreviousExitKind.systemSessionEnd,
+          PreviousExitKind.nativeCrash,
+        ]),
+      );
+      expect(isolated.readAsStringSync(), isEmpty);
+      expect(isolatedCrash.readAsStringSync(), isEmpty);
+      expect(shared.readAsStringSync(), line);
+      expect(sharedCrash.readAsStringSync(), crash);
+    });
+
+    test('runner 写会话结束记录是追加一行，格式与读取端一致', () {
+      final String body = maskComments(
+        methodBody(
+          File('windows/runner/crash_dump.cpp').readAsStringSync(),
+          'void RecordSessionEnd(LPARAM lparam)',
+        ),
+      );
+      expect(body, contains(r'"pid=%lu lparam=0x%llx at=%llu\r\n"'));
+      expect(body, contains('FILE_APPEND_DATA'));
+      expect(body, contains('FILE_SHARE_READ | FILE_SHARE_WRITE'));
+      expect(body, contains('OPEN_ALWAYS'));
+    });
   });
 
   test('macOS：.ips 摘要（异常、崩溃线程帧）+ 只取本进程、只取新的', () async {

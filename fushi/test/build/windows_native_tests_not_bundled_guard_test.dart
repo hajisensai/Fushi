@@ -115,8 +115,10 @@ void main() {
     expect(start, greaterThanOrEqualTo(0));
     expect(end, greaterThan(start));
     final bool hasDirective = src
-        .substring(start, end)
         .split('\n')
+        .skipWhile((String line) => line.trim() != '[InstallDelete]')
+        .skip(1)
+        .takeWhile((String line) => !RegExp(r'^\[[A-Za-z]').hasMatch(line))
         .map((String line) => line.trim())
         .any(
           (String line) =>

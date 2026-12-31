@@ -4,8 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
+import 'package:html/parser.dart' as html;
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart';
 
 /// BUG-4007 R2：播放态同步不能挂在「当前句落在已载窗口里」上。
 ///
@@ -34,14 +37,6 @@ String _doc() => LyricsModeHtml.generate(
   accentColor: '#3366cc',
   fontSize: 24,
 );
-
-String _section(String source, String start, String end) {
-  final int from = source.indexOf(start);
-  if (from < 0) throw StateError('找不到 $start');
-  final int to = source.indexOf(end, from + start.length);
-  if (to < 0) throw StateError('找不到 $end');
-  return source.substring(from, to);
-}
 
 /// 生成文档里真实的浏览态 / 回中计时 / 播放态代码，跑在最小桩上（假计时器、
 /// 记录 onLyricsBrowse 调用），再执行 Dart 真实下发的同步脚本。
@@ -128,16 +123,29 @@ void main() {
 
   test('play state reaches the JS resume timer while the cue is outside the '
       'window', () async {
-    final String doc = _doc();
-    final String browseJs = _section(
-      doc,
-      'var _lyBrowsing = false, _lyResumeTimer = 0, _lyPlaying = false;',
-      "window.addEventListener('wheel'",
+    final String script = html
+        .parse(_doc())
+        .querySelectorAll('script')
+        .map((e) => e.text)
+        .join('\n');
+    final String browseJs = balancedBlockFrom(
+      script,
+      anchorIndex(
+        script,
+        'var _lyBrowsing = false, _lyResumeTimer = 0, _lyPlaying = false;',
+        lexicon: SourceLexicon.js,
+      ),
+      openSearchFrom: anchorIndex(
+        script,
+        'function _lyResume(',
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
     );
-    final String playingJs = _section(
-      doc,
-      'window.__lyricsSetPlaying = function(playing) {',
-      '// 覆盖层主题热更',
+    final String playingJs = methodBody(
+      script,
+      'window.__lyricsSetPlaying = function(playing)',
+      lexicon: SourceLexicon.js,
     );
     final String resumeOnPlay = LyricsModeHtml.overlaySyncScript(
       playing: true,
@@ -179,12 +187,9 @@ console.log('PLAY_OK');
 
   test('reader sync sends play state through the shared script on every '
       'non-reload exit', () {
-    final String source = readReaderPageSource();
-    final String sync = _section(
-      source,
-      '  void _syncLyricsOverlayCue(',
-      '  /// BUG-3777 R2：回前台',
-    );
+    final String sync = DartSource.files(
+      readerFushiPageFiles(),
+    ).bodyCode('_syncLyricsOverlayCue');
     // 播放态只经 overlaySyncScript 下发，不在这里手拼（手拼就会有出口漏掉它）。
     expect(sync, isNot(contains('__lyricsSetPlaying')));
     expect(sync, isNot(contains('__lyricsSetCue')));

@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show IfStatement, Block, ReturnStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 应用外宿主（桌面全局查词窗 / 游戏内查词卡片）的大结果词条取回——in-app 弹窗
 /// P1-B 在裸 WebView2 上的同一做法。
@@ -197,14 +201,22 @@ void main() {
     });
 
     test('取回失败回退到字面量并重渲', () {
-      final int start = controller.indexOf(
-        'if (bridge == PopupBridge.popupEntriesFetchFailed) {',
+      final DartSource page = DartSource.file(
+        'lib/src/lookup/global_lookup_controller.dart',
       );
-      expect(start, isNonNegative);
-      final String body = controller.substring(
-        start,
-        controller.indexOf('return;', start),
+      final IfStatement failure =
+          nodesOf<IfStatement>(page.body('_onJsMessage')).singleWhere(
+            (IfStatement node) => sameCode(
+              node.expression.toSource(),
+              'bridge == PopupBridge.popupEntriesFetchFailed',
+            ),
+          );
+      final Block branch = failure.thenStatement as Block;
+      expect(
+        nodesOf<ReturnStatement>(branch).single,
+        same(branch.statements.last),
       );
+      final String body = page.code(branch);
       expect(body, contains('failedStore.fetchUnavailable = true'));
       expect(body, contains('_entriesStoreFor('), reason: '只回退取回失败的那个宿主');
       expect(body, contains('unawaited(_renderStack())'));

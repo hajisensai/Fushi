@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/utils/misc/held_marker_file.dart';
 
+import '../helpers/windows_open_file_semantics.dart';
+
 /// BUG-4076：Windows 上 `__fastfail` / 堆损坏 / 栈溢出 / 卡死被结束都不经
 /// `SetUnhandledExceptionFilter`，`crash_summary.log` 为空，报告只剩「停在前台时没了」。
 /// 下次启动按 pid 从事件日志读 Windows 错误报告补上原生证据。
@@ -64,6 +66,8 @@ void main() {
   });
 
   group('collect（Windows）', () {
+    useWindowsOpenFileSemantics(prefix: 'session_marker');
+
     late Directory tmp;
     setUp(() => tmp = Directory.systemTemp.createTempSync('prev_exit_wer_'));
     tearDown(() async {
@@ -77,7 +81,7 @@ void main() {
 
     const int deadPid = 4242;
 
-    void seedUncleanSession({bool clean = false}) {
+    Future<void> seedUncleanSession({bool clean = false}) async {
       final SessionMarker m = SessionMarker(
         File('${tmp.path}${Platform.pathSeparator}session_marker.json'),
         pid: deadPid,
@@ -85,6 +89,8 @@ void main() {
       )..start(nowMs: 1);
       m.recordLifecycle('resumed', nowMs: 2);
       if (clean) m.markCleanExit(nowMs: 3);
+      // 死掉的进程不持有句柄（开着时 Windows 上改不了名）。
+      await HeldMarkerFile.closeAllForTesting();
     }
 
     Future<List<ExitReportEntry>> collectWith(
@@ -109,7 +115,7 @@ void main() {
     test(
       '同 pid 的 Application Error 1000 → nativeCrash，带异常码 / 模块+偏移，路径脱敏',
       () async {
-        seedUncleanSession();
+        await seedUncleanSession();
         final List<String> asked = <String>[];
         final List<ExitReportEntry> entries = await collectWith(
           crashEvent(pidHex: '0x${deadPid.toRadixString(16)}'),
@@ -137,7 +143,7 @@ void main() {
     );
 
     test('Application Hang 1002 → anr（卡死后被结束）', () async {
-      seedUncleanSession();
+      await seedUncleanSession();
       final List<ExitReportEntry> entries = await collectWith(
         hangEvent(pidHex: '0x${deadPid.toRadixString(16)}'),
         <String>[],
@@ -159,7 +165,7 @@ void main() {
     });
 
     test('pid 对不上（别的 fushi 进程）不算证据，仍判「疑似闪退」', () async {
-      seedUncleanSession();
+      await seedUncleanSession();
       final List<ExitReportEntry> entries = await collectWith(
         crashEvent(pidHex: '0x1'),
         <String>[],
@@ -177,7 +183,7 @@ void main() {
     });
 
     test('上次正常退出不查事件日志', () async {
-      seedUncleanSession(clean: true);
+      await seedUncleanSession(clean: true);
       final List<String> asked = <String>[];
       await collectWith(crashEvent(pidHex: '0x1092'), asked);
       expect(asked, isEmpty);

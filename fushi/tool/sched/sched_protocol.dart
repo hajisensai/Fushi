@@ -685,7 +685,7 @@ const int kSchedProtocol = 1;
 /// unchanged.
 ///
 /// 96: compiling takes threads of this machine, one number for all of it
-/// (sched_compile.dart, BUG-6983): native work waits for one instead of starting
+/// (sched_compile.dart, BUG-6993): native work waits for one instead of starting
 /// whatever runs, and books its memory next to other compiles. A `lease` says
 /// how it compiles (`compile`), with how many cargos at once (`threads`), and
 /// whose step it is (`parent`); a grant's environment names the scheduler
@@ -695,7 +695,17 @@ const int kSchedProtocol = 1;
 /// it does not wait for a thread and nothing waits for it to end
 /// (heavy_budget.dart heavyCompileUnsaid). Older daemons on the machine start
 /// native work as they did: what it books is seen, its threads are not.
-const int kSchedGeneration = 96;
+/// 97: a coding session's own pool may ask for its first machine for any work
+/// (sched_remote_cloud.dart _cloudMode, BUG-6992): `sparing` is what its config
+/// says, no longer always on. Message fields unchanged.
+///
+/// 98: a guest command's own machine is not held to what its reproduction
+/// elsewhere needs (sched_policy.dart _unitNeedsBar). A copy of the native
+/// libraries to another mailbox never puts back older ones
+/// (CloudBox.copyFrom), and an outage of the cloud keeps one reason for as
+/// long as it lasts (SchedCloudMissed). More names of credential files stay
+/// out of a guest's snapshot. Message fields unchanged.
+const int kSchedGeneration = 98;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

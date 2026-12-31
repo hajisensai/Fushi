@@ -186,7 +186,7 @@ void main() {
       expect(guardIdx, lessThan(injectIdx), reason: '守卫必须在注入之前，放在后面等于没有');
 
       // 光有判断不够，必须真的短路掉后续注入。窗口只能是 if 块**自身**（花括号
-      // 配对）：早先写成 `body.substring(guardIdx, injectIdx)` 时，窗口里混进了
+      // 配对）：早先按注入点划窗口时，窗口里混进了
       // 歌词分支自己的 `return;`，把「删掉守卫的 return」这个变异放了过去（实测
       // 假绿）。
       final String guardBlock = methodBody(body, 'if (_spreadDocumentLoaded)');
@@ -232,13 +232,11 @@ void main() {
         contains('lyricsController.loadData('),
         reason: '歌词文档必须装进歌词覆盖层 WebView，而不是正文 WebView',
       );
-      final int lyricsStop = source.indexOf(
-        'onLoadStop: (InAppWebViewController controller, WebUri? url) async {',
+      final DartSource lyrics = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       );
-      expect(lyricsStop, greaterThan(0), reason: '歌词 WebView 的 onLoadStop 不见了');
-      final String lyricsStopBody = source.substring(
-        lyricsStop,
-        source.indexOf('onReceivedError:', lyricsStop),
+      final String lyricsStopBody = lyrics.code(
+        lyrics.namedArgument('onLoadStop'),
       );
       expect(
         lyricsStopBody,

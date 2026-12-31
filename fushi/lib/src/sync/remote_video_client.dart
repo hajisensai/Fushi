@@ -111,6 +111,20 @@ class RemoteDownloadCancelled implements Exception {
   String toString() => 'RemoteDownloadCancelled: $message';
 }
 
+/// 等 [work]，[cancelSignal] 先完成就不等了、抛 [RemoteDownloadCancelled]。
+///
+/// 给下载前后那些自己不认取消的步骤用（算哈希、等 host 答复）：[work] 不会被打断，只是
+/// 没人再等它，结果与错误都丢掉，所以它不能是「写入库」这类做了就要算数的事。
+Future<T> orRemoteDownloadCancelled<T>(
+  Future<T> work,
+  Future<void>? cancelSignal,
+) => cancelSignal == null
+    ? work
+    : Future.any(<Future<T>>[
+        work,
+        cancelSignal.then<T>((_) => throw const RemoteDownloadCancelled()),
+      ]);
+
 /// 来源自己说清了原因的取流失败（如音乐插件回答「需要会员」）：播放页失败态原样显示
 /// [message]，不再按异常文本去猜「网络 / 不可用」。[message] 已是给用户看的文字。
 class RemoteVideoStreamRefusedException implements Exception {

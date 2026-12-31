@@ -39,6 +39,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
@@ -54,7 +55,7 @@ final RegExp _sharedReply = RegExp(
   r'(?<![A-Za-z0-9_$])(?:(?:IsolateReply|IsolateSoleReply|IsolateFailure)\s*\.\s*send\w*|runIsolateJob)\s*[<(]',
 );
 
-/// spawn 原语的名字（不论是否调用：`show spawnOwnedIsolate` 也命中，[_classify] 只数调用）。
+/// spawn 原语的名字（快路径预筛，[_classify] 按语法树只认调用）。
 final RegExp _spawn = RegExp(
   r'(?<![A-Za-z0-9_$.])(?:Isolate\s*\.\s*spawn|spawnOwnedIsolate)\b',
 );
@@ -80,43 +81,35 @@ const Set<String> _keywords = <String>{
 /// 一个 spawn 点：库、入口函数名（闭包入口为 null）、所在文件。
 typedef _SpawnPoint = ({String library, String? entry, String file});
 
-/// [afterSpawn] 处（原语名之后）是不是一次调用：跳过类型实参后紧跟 `(`。`show spawnOwnedIsolate;`、
-/// tear-off 这类不是 spawn 点。
-bool _isCallAt(String masked, int afterSpawn) {
-  int i = _skipTypeArguments(masked, afterSpawn);
-  while (i < masked.length && masked[i].trim().isEmpty) {
-    i++;
+/// [call] 是否是一次 `Isolate.spawn(...)` / `spawnOwnedIsolate(...)` 调用。
+bool _isSpawnCall(MethodInvocation call) {
+  final String name = call.methodName.name;
+  if (name == 'spawnOwnedIsolate') return isBareCall(call);
+  if (name == 'spawn') {
+    return switch (receiverOf(call)) {
+      SimpleIdentifier(name: 'Isolate') => true,
+      _ => false,
+    };
   }
-  return i < masked.length && masked[i] == '(';
+  return false;
 }
 
-int _skipTypeArguments(String masked, int from) {
-  int i = from;
-  while (i < masked.length && masked[i].trim().isEmpty) {
-    i++;
-  }
-  if (i < masked.length && masked[i] == '<') {
-    int depth = 0;
-    for (; i < masked.length; i++) {
-      if (masked[i] == '<') depth++;
-      if (masked[i] == '>') {
-        depth--;
-        if (depth == 0) return i + 1;
-      }
-    }
-  }
-  return i;
-}
-
-/// `Isolate.spawn<T>(entry, …)` / `spawnOwnedIsolate<T>(entry, …)` 的入口：跳过类型实参、取第一个
-/// 实参；`Cls.method` 取末段。第一个实参不是具名函数的引用（闭包、调用表达式）返回 null。
-String? _entryAt(String masked, int afterSpawn) {
-  final int i = _skipTypeArguments(masked, afterSpawn);
-  final Match? m = RegExp(
-    r'\s*\(\s*([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*(<[^()]*>)?\s*[,)]',
-  ).matchAsPrefix(masked, i);
-  if (m == null) return null;
-  return m[1]!.split('.').last.trim();
+/// `Isolate.spawn<T>(entry, …)` / `spawnOwnedIsolate<T>(entry, …)` 的入口名：取第一个
+/// 位置实参；`Cls.method` 取末段；泛型函数引用 `fn<T>` 剥开取函数本身。不是具名函数
+/// 引用（闭包、调用表达式）返回 null。
+String? _entryNameOf(MethodInvocation call) {
+  final NodeList<Argument> args = call.argumentList.arguments;
+  if (args.isEmpty) return null;
+  final Argument first = args.first;
+  if (first is NamedArgument) return null;
+  Expression expr = first.argumentExpression;
+  if (expr is FunctionReference) expr = expr.function;
+  return switch (expr) {
+    SimpleIdentifier(:final String name) => name,
+    PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+    PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+    _ => null,
+  };
 }
 
 /// 从 [entry] 出发沿 [library] 的函数体能不能走到共享回信。[bodyOf] 在库的各文件里找函数体。
@@ -155,10 +148,10 @@ bool _reachesSharedReply(String entry, String? Function(String name) bodyOf) {
   final List<_SpawnPoint> all = <_SpawnPoint>[];
   final List<_SpawnPoint> offenders = <_SpawnPoint>[];
   for (final MapEntry<String, String> f in files.entries) {
-    final String masked = maskCommentsAndStrings(f.value);
-    for (final RegExpMatch m in _spawn.allMatches(masked)) {
-      if (!_isCallAt(masked, m.end)) continue;
-      final String? entry = _entryAt(masked, m.end);
+    final CompilationUnit unit = DartSource(f.value).unit;
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+      if (!_isSpawnCall(call)) continue;
+      final String? entry = _entryNameOf(call);
       final _SpawnPoint point = (library: library, entry: entry, file: f.key);
       all.add(point);
       if (entry == null || !_reachesSharedReply(entry, bodyOf)) {
@@ -320,6 +313,18 @@ bool _mentionsAny(String type, Set<String> names) => RegExp(
   r'[A-Za-z0-9_$]+',
 ).allMatches(type).any((Match m) => names.contains(m[0]));
 
+String? _partOfUri(CompilationUnit unit) {
+  for (final Directive d in unit.directives) {
+    if (d is PartOfDirective) return d.uri?.stringValue;
+  }
+  return null;
+}
+
+List<String> _partUris(CompilationUnit unit) => <String>[
+  for (final Directive d in unit.directives)
+    if (d is PartDirective && d.uri.stringValue != null) d.uri.stringValue!,
+];
+
 void main() {
   test('判据自检：按 spawn 点判，同库第二个入口手写信封也红；经 helper 转手的不红', () {
     const String lib = 'packages/demo/lib/demo.dart';
@@ -409,24 +414,16 @@ class _Worker {
       );
     }
 
-    final RegExp partOf = RegExp(
-      r'''^\s*part\s+of\s+['"]([^'"]+)['"]''',
-      multiLine: true,
-    );
-    final RegExp part = RegExp(
-      r'''^\s*part\s+['"]([^'"]+)['"]''',
-      multiLine: true,
-    );
     // 起了 isolate 的库 → 它的全部文件（库本身 + part）。
     final Map<String, Map<String, String>> libraries =
         <String, Map<String, String>>{};
     for (final MapEntry<String, String> e in sources.entries) {
       final String masked = maskCommentsAndStrings(e.value);
       if (!_spawn.hasMatch(masked)) continue;
-      final RegExpMatch? owner = partOf.firstMatch(maskComments(e.value));
+      final String? owner = _partOfUri(DartSource(e.value).unit);
       final String library = owner == null
           ? e.key
-          : p.posix.normalize(p.posix.join(p.posix.dirname(e.key), owner[1]!));
+          : p.posix.normalize(p.posix.join(p.posix.dirname(e.key), owner));
       final String? librarySource = sources[library];
       expect(
         librarySource,
@@ -437,11 +434,9 @@ class _Worker {
         final Map<String, String> files = <String, String>{
           library: librarySource!,
         };
-        for (final RegExpMatch m in part.allMatches(
-          maskComments(librarySource),
-        )) {
+        for (final String uri in _partUris(DartSource(librarySource).unit)) {
           final String file = p.posix.normalize(
-            p.posix.join(p.posix.dirname(library), m[1]!),
+            p.posix.join(p.posix.dirname(library), uri),
           );
           final String? src = sources[file];
           if (src != null) files[file] = src;

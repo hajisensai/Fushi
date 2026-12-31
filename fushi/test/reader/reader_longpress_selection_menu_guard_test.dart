@@ -9,6 +9,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// BUG-624 / TODO-1317：手机「长按没有选择了，变成长按选择文字查词了」回归守卫。
@@ -22,13 +24,6 @@ import '../helpers/reader_engine_sources.dart';
 ///
 /// 真机触屏 WebView 才能跑真手势 + 菜单（离屏 pointer:fine 不触发 coarse），故用生成 JS
 /// + Dart 源码扫描钉死契约。
-String _between(String src, String startMarker, String endMarker) {
-  final int start = src.indexOf(startMarker);
-  final int end = src.indexOf(endMarker, start + startMarker.length);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-  expect(end, greaterThan(start), reason: '找不到 $endMarker（在 $startMarker 之后）');
-  return src.substring(start, end);
-}
 
 void main() {
   group('拖选松手弹选区菜单（复制/查词共存，不再强制查词）', () {
@@ -37,10 +32,10 @@ void main() {
     test(
       'endRangeSelection 真拖动路由到 fireSelectionMenu，不再直接 fireTextSelected',
       () {
-        final String body = _between(
+        final String body = methodBody(
           js,
           'endRangeSelection: function',
-          'getSelectionRect: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           body,
@@ -63,10 +58,10 @@ void main() {
           contains('fireSelectionMenu: function'),
           reason: '缺拖选菜单派发 API',
         );
-        final String menuBody = _between(
+        final String menuBody = methodBody(
           js,
           'fireSelectionMenu: function',
-          'collectRangeBetween: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           menuBody,
@@ -74,10 +69,10 @@ void main() {
           reason: 'fireSelectionMenu 必须派发 onSelectionMenu 给 Dart 弹菜单',
         );
 
-        final String tapBody = _between(
+        final String tapBody = methodBody(
           js,
           'fireTextSelected: function',
-          'fireSelectionMenu: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           tapBody,
@@ -94,15 +89,15 @@ void main() {
         reason: '缺 payload 单一真相源',
       );
       // 两条出口都从同一 buildSelectionPayload 取 payload，避免 payload 分叉。
-      final String tapBody = _between(
+      final String tapBody = methodBody(
         js,
         'fireTextSelected: function',
-        'fireSelectionMenu: function',
+        lexicon: SourceLexicon.js,
       );
-      final String menuBody = _between(
+      final String menuBody = methodBody(
         js,
         'fireSelectionMenu: function',
-        'collectRangeBetween: function',
+        lexicon: SourceLexicon.js,
       );
       expect(tapBody, contains('this.buildSelectionPayload(x, y)'));
       expect(menuBody, contains('this.buildSelectionPayload(x, y)'));
@@ -123,11 +118,36 @@ void main() {
     });
 
     test('拖选 helper 段绝不触碰原生选区（不复活双选区）', () {
-      final String dragHelpers = _between(
-        js,
-        'collectRangeBetween: function',
-        'getSelectionRect: function',
-      );
+      final String dragHelpers =
+          <String>[
+                'collectRangeBetween',
+                'renderSelectionHighlight',
+                'beginRangeSelection',
+                'notifySelectionDragStarted',
+                'liveDragAnchor',
+                'updateRangeSelection',
+                'endRangeSelection',
+                '_selectionVertical',
+                'liveSelectionPoint',
+                'selectionEndpoints',
+                '_glyphRect',
+                'ensureSelectionHandles',
+                '_wireHandle',
+                'moveSelectionHandle',
+                'positionSelectionHandles',
+                'selectionHandlesRect',
+                'selectionHandlesBoxes',
+                'showSelectionHandles',
+                'hideSelectionHandles',
+              ]
+              .map(
+                (name) => methodBody(
+                  js,
+                  '$name: function',
+                  lexicon: SourceLexicon.js,
+                ),
+              )
+              .join();
       expect(
         dragHelpers,
         isNot(contains('window.getSelection')),
@@ -166,11 +186,11 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       ).readAsStringSync();
-      final String body = _between(
-        src,
-        'Future<void> _handleSelectionMenu(',
-        'Future<void> _clearReaderAppSelection(',
-      );
+      final String body = <String>[
+        '_handleSelectionMenu',
+        '_buildSelectionActionBar',
+        '_runSelectionAction',
+      ].map(DartSource(src).bodyCode).join('\n');
       // 「查词」出口：复用 tap 查词管道（弹窗内含制卡）。
       expect(
         body,

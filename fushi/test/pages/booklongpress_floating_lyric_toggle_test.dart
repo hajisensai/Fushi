@@ -1,4 +1,6 @@
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 
 /// 守卫（TODO-160子d / BUG-227 / TODO-291 阶段2）：书架长按 EPUB 书籍菜单的 extraActions
@@ -7,6 +9,7 @@ import 'reader_history_source_corpus.dart';
 /// 走 AudiobookSessionHost.startBackgroundListening / stopBackgroundListening。host 跑不到 dialog
 /// 渲染与 Platform 分支，故源码扫描钉接线。
 void main() {
+  final DartSource history = DartSource.files(readerHistoryFiles());
   late String src;
   setUpAll(() {
     src = readReaderHistorySource();
@@ -52,20 +55,14 @@ void main() {
   // （BookMenuAction）经 `_bookMenuAction` 一处构建；下面的断言都落在这个构建点上，
   // 卡片身份分派（书卡落 epub、字幕书卡落 srt）在同一个 case 里。登记表本身的对齐
   // 守卫见 book_menu_actions_parity_guard_test.dart。
-  String bookMenu() => _sectionSource(
-    src,
-    'List<DialogAction> _bookMenuAction(',
-    '  List<DialogAction> _bookMenuAudioWorkbench(',
-  );
-  String audioWorkbench() => _sectionSource(
-    src,
-    'List<DialogAction> _bookMenuAudioWorkbench(',
-    '  Future<void> _openSrtBookLanguagePicker(',
-  );
+  String bookMenu() => history.declarationCode('_bookMenuAction');
+  String audioWorkbench() => history.declarationCode('_bookMenuAudioWorkbench');
 
   test('书籍长按菜单含「标签」项（统一三库页卡菜单）并保留其它管理动作', () {
     final String menu = bookMenu();
     final String workbench = audioWorkbench();
+    // 每个入口给不给、点了做什么在 _bookAudioEntries，工作台只负责排。
+    final String entries = history.declarationCode('_bookAudioEntries');
 
     // 用户 2026-07-28 拍板正式推翻 TODO-455：书卡与视频/游戏卡对称含「标签」
     // 项（此前书打标签只有拖标签/批量两条路径，与另两库页不一致）。两种卡走
@@ -98,7 +95,8 @@ void main() {
     expect(menu, contains('t.view_illustrations'));
     // 「导入有声书」/「重新导入」/「制作有声书」由 bookCardAudioWorkbenchActions 排
     // （拍板 Ew0AxAgycu，顺序与主次见 book_card_audio_actions_test.dart）。
-    expect(workbench, contains('importAudiobook: canAttachAudiobook'));
+    expect(workbench, contains('importAudiobook: entries.importAudiobook'));
+    expect(entries, contains('importAudiobook: canAttachAudiobook'));
     expect(menu, contains('t.profile_book_profile'));
     expect(menu, contains('t.book_css_editor_edit_css'));
 
@@ -112,7 +110,8 @@ void main() {
     // 「导入音频」已扩成「重新导入」（音频 + 字幕两半，见 SrtBookReimportDialog）：
     // 旧入口只能换音频，字幕书的字幕在首次导入后全仓无处可换。它占工作台的「导入」位。
     expect(src, contains('add(t.srt_book_reimport'));
-    expect(workbench, contains('_openSrtBookReimport(reimportBook)'));
+    expect(workbench, contains('reimportAudiobook: entries.reimportAudiobook'));
+    expect(entries, contains('_openSrtBookReimport(reimportBook)'));
     // TODO-1068：SRT/有声书卡与 EPUB 卡同一个悬浮字幕入口、同一回调、同一平台门。
     expect(menu, contains('floating_lyric_toggle_action'));
     expect(menu, contains('_toggleFloatingLyricFromShelf'));
@@ -130,10 +129,8 @@ void main() {
     // 语义），再以换算结果传 entryKey。切出 _addEpubToCollection 方法体单独断言，
     // 免得同文件标签域（tag_assignments epub 键冻结在 bookKey，有意分期）的
     // `entryKey: bookKey` 字面量把「isNot」断言污染成假红/假绿。
-    final String addToCollectionBody = _sectionSource(
-      src,
-      'Future<void> _addEpubToCollection(MediaItem item, String bookKey)',
-      '  Future<void> _toggleBookCompleted(',
+    final String addToCollectionBody = history.declarationCode(
+      '_addEpubToCollection',
     );
     expect(
       addToCollectionBody,
@@ -153,21 +150,13 @@ void main() {
       reason: '直接拿 bookKey 当合集成员 entryKey 是 v83 前的旧域——回归即红。',
     );
     // SRT/有声书卡：entryKey 编码一致（srt → uid）。
-    final String addSrtBody = _sectionSource(
-      src,
-      'Future<void> _addSrtToCollection(SrtBook book)',
-      '  Future<void> _showSrtBookDialog(',
-    );
+    final String addSrtBody = history.declarationCode('_addSrtToCollection');
     expect(
       addSrtBody,
       contains('CollectionMemberAddition.of(MediaKind.srt, book.uid)'),
     );
     // 合集详情页渲染路径必须真的把「移出合集」交给构建点（它同时藏掉「加入合集」）。
-    final String epubDialog = _sectionSource(
-      src,
-      'Future<void> _showEpubItemMenu(',
-      '    if (isHistory && mounted) {',
-    );
+    final String epubDialog = history.declarationCode('_showEpubItemMenu');
     expect(
       epubDialog,
       contains('removeFromCollection: removeFromCollection'),
@@ -215,11 +204,7 @@ void main() {
     // 移除外层「选择封面图片」后，选封面唯一入口是编辑信息弹窗，它经
     // MediaSource.setOverrideThumbnailFromMediaItem 写 override thumbnail 文件。
     // 因此 SRT 卡封面渲染必须优先读该 override（否则编辑信息里选的封面不生效）。
-    final String srtCover = _sectionSource(
-      src,
-      'Widget _buildSrtCover(SrtBook book',
-      '  MediaItem _srtBookMediaItem(SrtBook book) {',
-    );
+    final String srtCover = history.declarationCode('_buildSrtCover');
     // BUG-1317 起读取入口改为 resolveOverrideThumbnailFile——它在规范文件名之外
     // 还认得存量的旧文件名（源键烧进 hash）并就地迁移；裸
     // getOverrideThumbnailFilename 会把未迁移的封面判成「没有」。
@@ -239,19 +224,10 @@ void main() {
   });
 
   test('书籍长按对话框隐藏阅读按钮，点击卡片仍负责阅读', () {
-    final String srtDialog = _sectionSource(
-      src,
-      // 复查F3 起签名带 onRemoveFromCollection 注入参，锚点用前缀。
-      'Future<void> _showSrtBookDialog(',
-      '  bool _srtBookHasMissingAudio(',
-    );
+    final String srtDialog = history.declarationCode('_showSrtBookDialog');
     // BUG-2969：EPUB / 漫画 / PDF 书卡的长按对话框抽成 _showEpubItemMenu（书架卡与
     // 合集详情成员卡同一入口），书卡的 onLongPress 只转发到它。
-    final String epubCard = _sectionSource(
-      src,
-      'Widget _buildEpubBookCard(',
-      '      child: buildMediaItemContent(item),',
-    );
+    final String epubCard = history.declarationCode('_buildEpubBookCard');
     expect(
       epubCard,
       matches(
@@ -262,11 +238,7 @@ void main() {
         ),
       ),
     );
-    final String epubDialog = _sectionSource(
-      src,
-      'Future<void> _showEpubItemMenu(',
-      '    if (isHistory && mounted) {',
-    );
+    final String epubDialog = history.declarationCode('_showEpubItemMenu');
 
     expect(srtDialog, contains('showLaunchAction: false'));
     expect(epubDialog, contains('showLaunchAction: false'));
@@ -274,29 +246,9 @@ void main() {
     // 与本机点按共用），它负责 openMedia 开书。#3515 起书卡 onTap 先经
     // _activateEpubCard：刮削过的书进元数据详情页，没刮削的仍落到 _openEpubCard。
     expect(epubCard, contains('onTap: () => _activateEpubCard(item),'));
-    final String activateCard = _sectionSource(
-      src,
-      'Future<void> _activateEpubCard(MediaItem item) async {',
-      '\n  }\n',
-    );
+    final String activateCard = history.declarationCode('_activateEpubCard');
     expect(activateCard, contains('await _openEpubCard(item);'));
-    final String openCard = _sectionSource(
-      src,
-      'Future<void> _openEpubCard(MediaItem item) async {',
-      '\n  }\n',
-    );
+    final String openCard = history.declarationCode('_openEpubCard');
     expect(openCard, contains('await appModel.openMedia('));
   });
-}
-
-String _sectionSource(String source, String startToken, String endToken) {
-  final int start = source.indexOf(startToken);
-  final int end = source.indexOf(endToken, start + startToken.length);
-  expect(start, isNonNegative, reason: 'Missing source marker: $startToken');
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'Missing end marker after $startToken: $endToken',
-  );
-  return source.substring(start, end);
 }

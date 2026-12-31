@@ -282,6 +282,23 @@ void main() {
     await hit('PUT', '/api/admin/pairing/peers/peer1/owner', body: '[1]');
     await hit('PUT', '/api/admin/pairing/peers/peer1/owner', body: '{bad');
     await hit('DELETE', '/api/admin/pairing/peers/peer1');
+    await hit('GET', '/api/admin/pairing/extensions');
+    await hit(
+      'POST',
+      '/api/admin/pairing/extensions',
+      body: <String, Object?>{'name': 5},
+    );
+    await hit(
+      'POST',
+      '/api/admin/pairing/extensions',
+      body: <String, Object?>{'name': 'a\nb'},
+    );
+    await hit(
+      'POST',
+      '/api/admin/pairing/extensions',
+      body: <String, Object?>{'name': 'x' * 65},
+    );
+    await hit('DELETE', '/api/admin/pairing/extensions/legacy-extension-no');
     // ── 库 ──
     await hit('GET', '/api/admin/libraries');
     await hit('POST', '/api/admin/libraries', body: <String, Object?>{});
@@ -541,6 +558,7 @@ void main() {
       ('GET', '/api/admin/ai/sessions/', ''),
       ('PUT', '/api/admin/pairing/peers/', '/owner'),
       ('DELETE', '/api/admin/pairing/peers/', ''),
+      ('DELETE', '/api/admin/pairing/extensions/', ''),
       ('DELETE', '/api/admin/libraries/', ''),
       ('GET', '/api/admin/tasks/', ''),
       ('DELETE', '/api/admin/jobs/', ''),
@@ -597,6 +615,7 @@ void main() {
       ('PUT', '/api/admin/dictionaries/order'),
       ('POST', '/api/admin/subscriptions/check'),
       ('POST', '/api/admin/pairing/link'),
+      ('POST', '/api/admin/pairing/extensions'),
     ];
     for (final (String method, String path) in withBody) {
       for (final String body in <String>['{bad', '[1]', '"x"', '   ']) {

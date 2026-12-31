@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 AudioCue _cue(String raw, {required int startMs, required int endMs}) {
   final SubtitleMarkup m = parseSubtitleMarkup(
@@ -286,10 +287,10 @@ void main() {
     });
 
     test('合并结果的缓存与 dedup 表同生命周期（换轨不得残留上一份字幕）', () {
-      final int fn = src.indexOf('void _clearCueCaches()');
-      expect(fn, greaterThanOrEqualTo(0));
-      final int fnEnd = src.indexOf('\n  }', fn);
-      expect(src.substring(fn, fnEnd), contains('_cachedMergedByRep'));
+      expect(
+        DartSource(src).bodyCode('_clearCueCaches'),
+        contains('_cachedMergedByRep'),
+      );
     });
   });
 }

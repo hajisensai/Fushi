@@ -1,11 +1,14 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// video_shader 组合并守卫（守卫审计合并产物）：
@@ -44,65 +47,19 @@ String _read(String relative) {
   return f.readAsStringSync();
 }
 
-/// 截取 [_showAnime4kFirstUsePromptIfNeeded] 方法体到下一个方法声明之间的源码切片，
-/// 确保断言落在该方法范围内而非文件别处。
-String _promptMethodBody(String src) {
-  const String marker =
-      'Future<void> _showAnime4kFirstUsePromptIfNeeded() async {';
-  final int start = src.indexOf(marker);
-  expect(
-    start,
-    greaterThan(0),
-    reason: '应存在 _showAnime4kFirstUsePromptIfNeeded 方法',
-  );
-  // 下一个方法是 _downloadAndEnableDefaultShaderTier；切到它为止。
-  final int end = src.indexOf(
-    '_downloadAndEnableDefaultShaderTier',
-    start + marker.length,
-  );
-  expect(
-    end,
-    greaterThan(start),
-    reason: '应能定位方法体边界（下一方法 _downloadAndEnableDefaultShaderTier）',
-  );
-  return src.substring(start, end);
-}
-
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   group('着色器对比原画（TODO-127 / BUG-261 / C 快捷键）', () {
     // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart，读「合并语料」
     // （主壳 + 全部 part）才能命中它们；整页级断言命中的 _toggleShaderCompare / 右键菜单 /
     // 快捷键接线仍在主壳，合并语料仍覆盖。
-    final String pageSrc = readVideoFushiSource();
+    final String pageSrc = video.units.map(video.code).join('\n');
     final String shortcutsSrc = File(
       'lib/src/media/video/video_player_shortcuts.dart',
     ).readAsStringSync();
 
-    /// 截出两套 controls 主题方法体（桌面 + 移动），用于断言「控制条里没有对比按钮」。
-    String controlsThemes() {
-      // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart（合并语料末段，
-      // _desktopControlsTheme 紧接 _mobileControlsTheme）。起点用桌面主题**完整签名**（避免命中
-      // 主壳里 `MaterialDesktopVideoControlsThemeData` 的注释 / 类型引用），终点用 part 顶格
-      // extension 闭合 `\n}`——它紧随末方法 _mobileControlsTheme，恰夹住两套 controls 主题。
-      final int start = pageSrc.indexOf(
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      );
-      final int end = pageSrc.indexOf('\n}', start);
-      expect(start, greaterThanOrEqualTo(0), reason: '需有桌面 controls 主题');
-      expect(
-        end,
-        greaterThan(start),
-        reason: '需有 part 顶格 extension 闭合作为 controls 段终点',
-      );
-      return pageSrc.substring(start, end);
-    }
-
     test('有 _toggleShaderCompare 走 controller.toggleShaderBypass + OSD', () {
-      final int start = pageSrc.indexOf(
-        'Future<void> _toggleShaderCompare() async {',
-      );
-      expect(start, greaterThanOrEqualTo(0), reason: '需有 _toggleShaderCompare');
-      final String body = pageSrc.substring(start, start + 600);
+      final String body = video.bodyCode('_toggleShaderCompare');
       expect(
         body.contains('toggleShaderBypass()'),
         isTrue,
@@ -112,7 +69,7 @@ void main() {
     });
 
     test('控制条不再放着色器对比按钮（TODO-127；改从右键菜单 / 快捷键 / 设置进入）', () {
-      final String controls = controlsThemes();
+      final String controls = video.typeCode('_VideoControlsTheme');
       expect(
         controls.contains('Icons.compare') ||
             controls.contains('FushiIcons.compare'),
@@ -152,19 +109,10 @@ void main() {
         isTrue,
         reason: 'page delegates to the shared registry-backed builder',
       );
-      final int actionIdx = pageSrc.indexOf('toggleShaderCompare:');
-      expect(
-        actionIdx,
-        greaterThanOrEqualTo(0),
-        reason: 'page must provide toggleShaderCompare action',
-      );
-      final int nextActionIdx = pageSrc.indexOf('volumeUp:', actionIdx);
-      expect(
-        nextActionIdx,
-        greaterThan(actionIdx),
-        reason: 'toggleShaderCompare callback must end before volumeUp',
-      );
-      final String callback = pageSrc.substring(actionIdx, nextActionIdx);
+      final FunctionBody actions = video.body('_buildVideoShortcutActions');
+      final Expression action = namedArgumentIn(actions, 'toggleShaderCompare');
+      expect(action.end, lessThan(namedArgumentIn(actions, 'volumeUp').offset));
+      final String callback = video.code(action);
       final int gate = callback.indexOf('_runWhenImmersiveAllowsShortcuts');
       final int toggle = callback.indexOf('_toggleShaderCompare()');
       expect(
@@ -211,42 +159,29 @@ void main() {
       );
     });
 
+    final FunctionBody prompt = DartSource(
+      videoSrc,
+    ).body('_showAnime4kFirstUsePromptIfNeeded');
+    final IfStatement mobile = nodesOf<IfStatement>(prompt).singleWhere(
+      (IfStatement branch) => sameCode(
+        branch.expression.toSource(),
+        'defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS',
+      ),
+    );
+
     test('方法体内含移动端平台 early-return', () {
-      final String body = _promptMethodBody(videoSrc);
-      expect(
-        body.contains('defaultTargetPlatform == TargetPlatform.android'),
-        isTrue,
-        reason: 'Android 应在该方法内被门控早退',
-      );
-      expect(
-        body.contains('defaultTargetPlatform == TargetPlatform.iOS'),
-        isTrue,
-        reason: 'iOS 应在该方法内被门控早退',
-      );
-      // 平台判定后紧跟 return，构成 early-return（移动端直接跳过整段提示）。
-      final int iosAt = body.indexOf(
-        'defaultTargetPlatform == TargetPlatform.iOS',
-      );
-      final int returnAt = body.indexOf('return;', iosAt);
-      expect(
-        returnAt,
-        greaterThan(iosAt),
-        reason: '移动端平台判定后应紧跟 return（early-return 抑制提示）',
-      );
+      expect(hasStatement(mobile.thenStatement, 'return;'), isTrue);
     });
 
     test('纯抑制：不在移动端早退路径置 videoAnime4kPromptShown 标记', () {
-      final String body = _promptMethodBody(videoSrc);
-      final int iosAt = body.indexOf(
-        'defaultTargetPlatform == TargetPlatform.iOS',
+      final List<Expression> writes = callsNamed(
+        prompt,
+        'setVideoAnime4kPromptShown',
       );
-      final int returnAt = body.indexOf('return;', iosAt);
-      final String gateSlice = body.substring(0, returnAt);
-      expect(
-        gateSlice.contains('setVideoAnime4kPromptShown'),
-        isFalse,
-        reason: '移动端为纯抑制，不应在早退前置位（保持零副作用，桌面端仍能首弹）',
-      );
+      expect(writes, isNotEmpty);
+      for (final Expression write in writes) {
+        expect(write.offset, greaterThan(mobile.end));
+      }
     });
   });
 }

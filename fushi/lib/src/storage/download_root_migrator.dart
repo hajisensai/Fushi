@@ -403,6 +403,7 @@ class DownloadRootMigrator {
         ),
         _ => stored,
       },
+      schemaVersion: kFushiDbSchemaVersion,
     );
   }
 

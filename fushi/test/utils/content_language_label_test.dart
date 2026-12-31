@@ -6,11 +6,12 @@ import 'package:fushi/src/utils/components/content_language_picker.dart'
     show contentLanguageLabelOf, kContentLanguageOptions;
 
 void main() {
-  test('选择器里的五项原样返回它们的标签', () {
+  test('选择器里的候选原样返回它们的标签', () {
     for (final ({String? tag, String label}) option
         in kContentLanguageOptions) {
       expect(contentLanguageLabelOf(option.tag!), option.label);
     }
+    expect(contentLanguageLabelOf('hi'), 'हिन्दी (hi)');
   });
 
   test('带地区的标签：主语言自称 + 完整标签', () {
@@ -18,6 +19,14 @@ void main() {
     expect(contentLanguageLabelOf('ja-JP'), '日本語 (ja-JP)');
     expect(contentLanguageLabelOf('en-US'), 'English (en-US)');
     expect(contentLanguageLabelOf('pt-BR'), 'Português (pt-BR)');
+    expect(contentLanguageLabelOf('hi-IN'), 'हिन्दी (hi-IN)');
+    expect(contentLanguageLabelOf('hi-Deva-IN'), 'हिन्दी (hi-Deva-IN)');
+    expect(contentLanguageLabelOf('mr'), 'मराठी (mr)');
+    expect(contentLanguageLabelOf('mr-IN'), 'मराठी (mr-IN)');
+    expect(contentLanguageLabelOf('ne'), 'नेपाली (ne)');
+    expect(contentLanguageLabelOf('ne-NP'), 'नेपाली (ne-NP)');
+    expect(contentLanguageLabelOf('sa'), 'संस्कृतम् (sa)');
+    expect(contentLanguageLabelOf('sa-Deva'), 'संस्कृतम् (sa-Deva)');
   });
 
   test('选择器没列的主语言按界面语言表的自称', () {

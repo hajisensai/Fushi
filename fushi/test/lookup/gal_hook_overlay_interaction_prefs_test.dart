@@ -20,30 +20,6 @@ import '../helpers/source_guard.dart';
 /// 三段接线，这里咬住偏好这一段与「设置项必须 live 下发」这条纪律。
 FushiDatabase _testDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
-/// 精确截取一个 C++ 函数体（花括号配平）。
-///
-/// **不要**改回「从签名往后取固定长度窗口」：这几个函数是挨着定义的，窗口一溢出就
-/// 会读到下一个函数——`CursorInToolbarRevealZone` 后面紧跟的 `SyncPassThroughToolbar`
-/// 里也有 `ComputePassThroughToolbarLayout()`，于是「揭示区算不算工具条矩形」这条
-/// 断言恒真。变异实测抓到过这一次空转。
-///
-/// 前提：传进来的 source 已经剥过注释。
-String cppBody(String source, String signature) {
-  final int at = source.indexOf(signature);
-  expect(at, isNonNegative, reason: '找不到 $signature');
-  final int braceAt = source.indexOf('{', at + signature.length);
-  expect(braceAt, isNonNegative, reason: '$signature 后面找不到函数体');
-  int depth = 0;
-  for (int j = braceAt; j < source.length; j++) {
-    if (source[j] == '{') depth++;
-    if (source[j] == '}') {
-      depth--;
-      if (depth == 0) return source.substring(at, j + 1);
-    }
-  }
-  fail('找不到 $signature 的函数体结尾');
-}
-
 File runnerFile(String name) {
   // 测试的 cwd 是 fushi/。
   return File('windows/runner/$name');
@@ -209,7 +185,7 @@ void main() {
 
     test('① 正文里的按钮命中一起撤掉（否则是一排看不见却点得中的幽灵按钮）', () {
       expect(
-        cppBody(window, 'std::string FloatingLyricWindow::ControlActionAt'),
+        methodBody(window, 'std::string FloatingLyricWindow::ControlActionAt'),
         contains('if (hook_text_mode_ || !hovered_)'),
       );
     });
@@ -223,7 +199,7 @@ void main() {
     });
 
     test('② 自动隐藏是真隐藏，不是降 alpha', () {
-      final String body = cppBody(
+      final String body = methodBody(
         window,
         'bool FloatingLyricWindow::ApplyToolbarVisibility',
       );
@@ -235,10 +211,8 @@ void main() {
       // 模式 / 不可见」的 early-return，它也调 Hide()。整段 contains 会被那一处顶着
       // ——把自动隐藏分支里的 Hide() 换成降 alpha 的 Sync(...)，断言照样绿，而这条
       // 用例的 reason 说的恰恰就是「不许降 alpha」。
-      final int branchEnd = body.indexOf('  }', branchAt);
-      expect(branchEnd, greaterThan(branchAt));
       expect(
-        body.substring(branchAt, branchEnd),
+        balancedBlockFrom(body, branchAt),
         contains('pass_through_toolbar_.Hide()'),
         reason:
             '这个窗口盖在游戏上，留一条低 alpha 的催化带 = 一直偷着游戏那块'
@@ -247,7 +221,7 @@ void main() {
     });
 
     test('② 穿透态一律不自动隐藏（工具条是那时唯一的逃生口）', () {
-      final String body = cppBody(
+      final String body = methodBody(
         window,
         'bool FloatingLyricWindow::ToolbarAutoHideActive',
       );
@@ -261,12 +235,12 @@ void main() {
       );
 
       // 判据必须真的被两个消费点用上，否则改了这个函数也白改。
-      final String apply = cppBody(
+      final String apply = methodBody(
         window,
         'bool FloatingLyricWindow::ApplyToolbarVisibility',
       );
       expect(apply, contains('ToolbarAutoHideActive()'));
-      final String update = cppBody(
+      final String update = methodBody(
         window,
         'void FloatingLyricWindow::UpdateToolbarReveal',
       );
@@ -274,7 +248,7 @@ void main() {
     });
 
     test('② Show 失败必须回滚 toolbar_revealed_，否则工具条再也回不来', () {
-      final String body = cppBody(
+      final String body = methodBody(
         window,
         'void FloatingLyricWindow::UpdateToolbarReveal',
       );
@@ -294,7 +268,7 @@ void main() {
     });
 
     test('② 揭示区包含工具条矩形，不只是正文窗', () {
-      final String body = cppBody(
+      final String body = methodBody(
         window,
         'bool FloatingLyricWindow::CursorInToolbarRevealZone',
       );
@@ -310,17 +284,15 @@ void main() {
 
     test('② 揭示轮询有独立定时器，且随隐藏停表', () {
       expect(window, contains('kToolbarRevealTimerId'));
-      final int hideAt = window.indexOf('void FloatingLyricWindow::Hide()');
-      expect(hideAt, isNonNegative);
       expect(
-        window.substring(hideAt, hideAt + 1400),
+        methodBody(window, 'void FloatingLyricWindow::Hide()'),
         contains('StopToolbarRevealPolling()'),
         reason: '隐藏后表留着就是后台空转（与悬停轮询同一条纪律）。',
       );
     });
 
     test('② 切进穿透时先把工具条亮出来（它是唯一的回退入口）', () {
-      final String body = cppBody(
+      final String body = methodBody(
         window,
         'void FloatingLyricWindow::ApplyPassThroughExStyle',
       );
@@ -346,11 +318,10 @@ void main() {
     test('③ 中键 / 侧键各自映射到 1 / 2，且复用同一条查词出口', () {
       expect(window, contains('case WM_MBUTTONUP:'));
       expect(window, contains('case WM_XBUTTONUP:'));
-      final int at = window.indexOf('case WM_MBUTTONUP:');
-      final String body = window.substring(
-        at,
-        window.indexOf('case WM_NCHITTEST:', at),
-      );
+      final int at = RegExp(
+        r'case WM_MBUTTONUP:\s*case WM_XBUTTONUP:\s*\{',
+      ).firstMatch(window)!.start;
+      final String body = balancedBlockFrom(window, at);
       expect(body, contains('lookup_trigger_ == 1'));
       expect(body, contains('lookup_trigger_ == 2'));
       expect(

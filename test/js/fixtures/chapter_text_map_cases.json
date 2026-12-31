@@ -66,6 +66,12 @@
       "body": "<p>１２３ＡＢＣ ｶﾀｶﾅ ヽヾゝ々</p>",
       "studyUnits": 9,
       "matchableLength": 14
+    },
+    {
+      "name": "devanagari letters, matras, digits, and danda",
+      "body": "<p>नमस्ते दुनिया। १२३ क़िताबें॥</p>",
+      "studyUnits": 4,
+      "matchableLength": 23
     }
   ]
 }

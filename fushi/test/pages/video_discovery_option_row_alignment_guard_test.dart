@@ -1,8 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1765：资源/订阅面板的「默认受管视频来源 / 附带字幕」两个下拉并排，
 /// 左侧带 helperText（BUG-1713 加的）而右侧没有，Row 居中对齐时右框被往下
@@ -15,37 +14,43 @@ import '../helpers/source_guard.dart';
 /// 装配的 surface 深处。
 void main() {
   test('来源/字幕选择是同高 chip，不再有 helperText 挤歪并排控件', () {
-    final File f = File(
+    final DartSource dialog = DartSource.file(
       'lib/src/pages/implementations/video_discovery_acquisition_dialogs.dart',
     );
-    expect(
-      f.existsSync(),
-      isTrue,
-      reason:
-          '找不到 video_discovery_acquisition_dialogs.dart'
-          '（路径变了要同步本守卫）',
-    );
-    final String code = maskCommentsAndScriptLines(f.readAsStringSync());
+    final FunctionBody options = dialog.body('_buildOptions');
+    Expression chip(String key) =>
+        callsNamed(options, '_ResourceMenuSelect').singleWhere(
+          (Expression menu) => sameCode(
+            namedArgumentOf(menu, 'key')?.toSource() ?? 'null',
+            "const ValueKey<String>('$key')",
+          ),
+        );
 
-    final int keyIndex = code.indexOf("'video-resource-source'");
-    expect(keyIndex, greaterThan(0), reason: '来源选择的 ValueKey 变了要同步本守卫');
-    final int wrapIndex = code.lastIndexOf('Wrap(', keyIndex);
-    expect(wrapIndex, greaterThan(0));
+    final Expression source = chip('video-resource-source');
+    final Expression policy = chip('video-resource-subtitle-policy');
+    // 本地来源受 if (!_remote) 控制，允许集合条件，不能隔着 Row。
+    ListLiteral childrenOf(Expression menu) {
+      AstNode item = menu;
+      while (item.parent is IfElement) {
+        item = item.parent!;
+      }
+      expect(item.parent, isA<ListLiteral>(), reason: '选项必须直接放在 children 中');
+      return item.parent! as ListLiteral;
+    }
+
+    final ListLiteral children = childrenOf(source);
+    expect(childrenOf(policy), same(children));
+    expect(source.offset, lessThan(policy.offset));
     expect(
-      code.lastIndexOf('Row(', keyIndex),
-      lessThan(wrapIndex),
-      reason: '来源选择应直接排在选项 Wrap 里，而不是并排 Row',
+      callsNamed(options, 'Wrap').where(
+        (Expression wrap) => namedArgumentOf(wrap, 'children') == children,
+      ),
+      hasLength(1),
+      reason: '来源与字幕选择须共用一个 Wrap',
     );
-    final int policyIndex = code.indexOf(
-      "'video-resource-subtitle-policy'",
-      keyIndex,
-    );
-    expect(policyIndex, greaterThan(keyIndex));
-    final String options = code.substring(wrapIndex, policyIndex);
-    expect(options, contains('_ResourceMenuSelect<'));
     expect(
-      options,
-      isNot(contains('helperText')),
+      namedArgumentNodes(children, 'helperText'),
+      isEmpty,
       reason: '并排选项里带 helperText 会让控件高度不一、底边错位（BUG-1765）',
     );
   });

@@ -620,7 +620,12 @@ void main() {
       );
       expect(
         books,
-        contains('_refetchRemoteSrtAudiobook(remote, subtitlesOnly: false)'),
+        matches(
+          RegExp(
+            r'_refetchRemoteSrtAudiobook\(\s*remote,\s*subtitlesOnly: false,'
+            r'\s*updateOnly: updateAvailable,',
+          ),
+        ),
       );
       expect(remote, contains('remoteStandaloneSrtRefetchCandidates('));
       // 只更新字幕走 /subtitles + importAudioSubtitlePackage；重新下载走整包 fresh，

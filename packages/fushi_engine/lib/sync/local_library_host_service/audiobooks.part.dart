@@ -9,7 +9,8 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
         AudiobookLibraryHost,
         AudiobookDelayHost,
         AudiobookSubtitleHost,
-        AudiobookContentRevisionHost {
+        AudiobookContentRevisionHost,
+        AudiobookPartialPackageHost {
   LocalAudiobookLibraryHost({
     required LibraryHostContext context,
     required Directory audioDatabaseRoot,
@@ -151,7 +152,30 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// 有正文书打含 audiobook 段的包（要求配对 `srt_books` 行在），独立字幕书打无 audiobook
   /// 段的纯 SRT 包。查不到抛 [StateError]；含路径穿越字符时抛 [ArgumentError]。
   @override
-  Future<File> exportAudiobook(String identity) async {
+  Future<File> exportAudiobook(String identity) => _exportPackage(identity);
+
+  @override
+  Future<File> exportAudiobookPartial(
+    String identity, {
+    required Set<AudiobookPackageFile> omit,
+  }) => _exportPackage(identity, omit: omit);
+
+  @override
+  Future<Set<AudiobookPackageFile>?> checkAudiobookFiles(
+    String identity,
+    Set<AudiobookPackageFile> offered,
+  ) async {
+    _assertSafeName(identity);
+    if (!await audiobookExists(identity)) return null;
+    return offered.intersection(
+      (await _packages.audiobookFileDigests(identity)).values.toSet(),
+    );
+  }
+
+  Future<File> _exportPackage(
+    String identity, {
+    Set<AudiobookPackageFile> omit = const <AudiobookPackageFile>{},
+  }) async {
     _assertSafeName(identity);
     final _ExportSource source = await _exportSourceOf(identity);
     final Directory tmpDir = await createScratchTemp('fushi_audiobook_export');
@@ -161,6 +185,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       srtBookUid: source.srtBookUid,
       outputFile: out,
       bookKey: source.bookKey,
+      omit: omit,
     );
     return out;
   }

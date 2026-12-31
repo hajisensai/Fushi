@@ -1,9 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
+
+import '../helpers/dart_decl_ast.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-2770：Windows 触屏在查词覆盖窗（桌面全局查词 / galgame 游戏内卡片）上
 /// 横滑关闭。三段链路各钉一层：
@@ -65,10 +70,17 @@ void main() {
 
     test('the overlay controller gates sideSwipeReleased on the shared '
         'threshold and touch preference', () {
-      final String src = read('lib/src/lookup/global_lookup_controller.dart');
-      final int start = src.indexOf('bridge == PopupBridge.sideSwipeReleased');
-      expect(start, isNonNegative);
-      final String body = src.substring(start, start + 700);
+      final DartSource controller = DartSource.file(
+        'lib/src/lookup/global_lookup_controller.dart',
+      );
+      final IfStatement swipe =
+          nodesOf<IfStatement>(controller.body('_onJsMessage')).singleWhere(
+            (IfStatement node) => sameCode(
+              node.expression.toSource(),
+              'bridge == PopupBridge.sideSwipeReleased',
+            ),
+          );
+      final String body = controller.code(swipe.thenStatement);
       expect(body, contains('popupSideSwipeDismissAllowed('));
       expect(body, contains('swipeDismissThreshold('));
       expect(body, contains('enableTouchSwipeToClose'));
@@ -77,11 +89,10 @@ void main() {
 
     test('the composition overlay forwards touch and pen as pointers', () {
       final String src = read('windows/runner/global_lookup_window.cpp');
-      final int fn = src.indexOf(
+      final String body = methodBody(
+        src,
         'bool GlobalLookupWindow::ForwardCompositionPointer(',
       );
-      expect(fn, isNonNegative);
-      final String body = src.substring(fn, src.indexOf('\n}\n', fn));
       expect(body, contains('type != PT_TOUCH && type != PT_PEN'));
       expect(body, contains('SendPointerInput('));
       expect(body, contains('ScreenToClient(hwnd_, &location)'));

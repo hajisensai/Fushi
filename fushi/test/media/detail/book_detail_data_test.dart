@@ -10,9 +10,13 @@ import 'package:fushi/src/media/detail/book_detail_data.dart';
 import 'package:fushi/src/media/detail/book_detail_source.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/memory_prefs.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +34,22 @@ void main() {
     expect(plain.title, '雪国');
     expect(plain.volume, isNull);
     expect(plain.editions, isEmpty);
+  });
+
+  test('书名自己带【】：开头的【】是书名，不当版本标签摘掉', () {
+    for (final (String raw, num? volume, List<String> editions)
+        in const <(String, num?, List<String>)>[
+          ('【推しの子】', null, <String>[]),
+          ('【推しの子】 1', 1, <String>[]),
+          ('【推しの子】 第1巻', 1, <String>[]),
+          ('【推しの子】 1【特装版】', 1, <String>['特装版']),
+        ]) {
+      final ({String title, num? volume, List<String> editions}) name =
+          splitBookDetailTitle(raw);
+      expect(name.title, '【推しの子】', reason: raw);
+      expect(name.volume, volume, reason: raw);
+      expect(name.editions, editions, reason: raw);
+    }
   });
 
   group('目录', () {
@@ -259,6 +279,118 @@ void main() {
     );
     expect(await db.getAudiobookByBookKey('n'), isNull);
     expect((await load()).hasAudio, isTrue);
+  });
+
+  group('库里的书', () {
+    late FushiDatabase db;
+    setUp(() async {
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.prefsCore.load();
+      await useMemoryMediaSourceDb(db: db);
+    });
+
+    /// 四章、每章 1000 字的书；[format] 原样落库。
+    Future<void> seed(
+      String key, {
+      String title = '本',
+      String format = 'epub',
+      int chapters = 4,
+    }) => db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: key,
+        title: title,
+        epubPath: '$key.epub',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
+        chapterCount: chapters,
+        chaptersJson: jsonEncode(<Object?>[
+          for (int i = 0; i < chapters; i++)
+            <String, Object?>{'href': 'c$i.xhtml', 'characters': 1000},
+        ]),
+        tocJson: Value<String?>(
+          jsonEncode(<Object?>[
+            for (int i = 0; i < chapters; i++)
+              <String, Object?>{'title': '第$i話', 'href': 'c$i.xhtml'},
+          ]),
+        ),
+        importedAt: 1,
+        format: Value<String>(format),
+        uid: Value<String>('uid-$key'),
+      ),
+    );
+
+    Future<void> readTo(String key, int section, {int norm = 0}) =>
+        ReaderProgressStore(db).commit(
+          LocalProgressWrite(
+            bookUid: 'uid-$key',
+            sectionIndex: section,
+            normCharOffset: norm,
+            charAnchor: ReaderCharAnchor.exact(norm ~/ 10),
+          ),
+        );
+
+    Future<List<BookTocState>> toc(String key) async => <BookTocState>[
+      for (final BookTocEntry e in (await loadBookDetailExtras(
+        db,
+        bookKey: key,
+        title: '本',
+      )).toc)
+        e.state,
+    ];
+
+    test('重读到一半：目录跟着保存位置走；停在末尾仍是全读完', () async {
+      await seed('k');
+      await db.setEpubBookCompleted('k', DateTime(2026, 12, 1));
+      await readTo('k', 1, norm: 5000);
+      expect(await toc('k'), <BookTocState>[
+        BookTocState.read,
+        BookTocState.current,
+        BookTocState.unread,
+        BookTocState.unread,
+      ]);
+      await readTo('k', 3, norm: 10000);
+      expect((await toc('k')).toSet(), <BookTocState>{BookTocState.read});
+    });
+
+    test('未知 format 按流式书处理：目录与字数照出，不当成按页的书', () async {
+      await seed('k', format: 'mobi');
+      final BookDetailExtras extras = await loadBookDetailExtras(
+        db,
+        bookKey: 'k',
+        title: '本',
+      );
+      expect(extras.pageCount, 0);
+      expect(extras.totalCharacters, 4000);
+      expect(extras.toc, hasLength(4));
+    });
+
+    test('同系列的卷名与卷号认用户改过的书名', () async {
+      await seed('a', title: '〇〇 第2巻');
+      await seed('b', title: 'scan_final');
+      final int id = await db.createMediaCollection('〇〇');
+      await db.addToCollection(id, MediaKind.epub, 'uid-a');
+      await db.addToCollection(id, MediaKind.epub, 'uid-b');
+      await ReaderFushiSource.instance.setOverrideTitleFromMediaItem(
+        item: MediaItem(
+          mediaIdentifier: ReaderFushiSource.mediaIdentifierFor('b'),
+          title: 'scan_final',
+          mediaTypeIdentifier: ReaderFushiSource.instance.mediaType.uniqueKey,
+          mediaSourceIdentifier: ReaderFushiSource.instance.uniqueKey,
+          position: 0,
+          duration: 1,
+          canDelete: false,
+          canEdit: true,
+        ),
+        title: '〇〇 第3巻',
+      );
+      final BookSeriesVolume renamed = (await loadBookDetailExtras(
+        db,
+        bookKey: 'a',
+        title: '〇〇 第2巻',
+      )).series.singleWhere((BookSeriesVolume v) => v.bookKey == 'b');
+      expect(renamed.title, '〇〇 第3巻');
+      expect(renamed.volume, 3);
+    });
   });
 
   test('小说与漫画的动作同序同图标，漫画只多「识别文字」「OCR 设置」', () {

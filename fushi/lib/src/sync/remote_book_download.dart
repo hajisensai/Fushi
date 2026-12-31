@@ -24,6 +24,8 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
     show hasExportablePdfContent;
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart'
+    show AudiobookReuseMissingException;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
 
@@ -31,6 +33,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_audiobook_fetch.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
@@ -468,6 +471,7 @@ class RemoteBookDownloader {
   ///
   /// 下载用的远端键 = [RemoteBookInfo.downloadId]（host 真实 `bookKey ?? title`），与正文
   /// 同源；不要按书名重算——重名加后缀或迁移时会算出 host 不存在的键（BUG-414）。
+  /// [reuseLocal]：本机这本有声书已有的文件不再传；「重新下载」给 false，整本重取。
   /// 失败抛 [RemoteBookAudiobookException]。
   Future<void> downloadAudiobook(
     RemoteBookInfo book,
@@ -475,21 +479,42 @@ class RemoteBookDownloader {
     String? localBookKey, {
     void Function(double progress)? onProgress,
     bool fresh = false,
+    bool reuseLocal = true,
   }) async {
     if (!book.hasAudiobook || !_servesAudiobook(client)) return;
     final String taskId = InterconnectDownloadManager.bookTaskId(
       book.downloadId,
     );
     final Future<File> Function(String remoteBookKey)? fetch = audiobookFetcher;
-    File? package;
+    File? downloaded;
     try {
+      final File package = downloaded = fetch != null
+          ? await fetch(book.downloadId)
+          : await remoteBookAudiobookFile(book);
+      final SyncAssetPackageService packages = SyncAssetPackageService(db: db);
+      // 取消只在装之前认：与登记「正在入库」之间没有 await，不会「答应了取消却照样装」。
+      // 增量包缺文件、接着要改下整包的那一次又能取消。
+      Future<void> install() async {
+        _throwIfCancelled(taskId);
+        manager.setCommitting(taskId, true);
+        try {
+          await _importAudiobook(packages, package, localBookKey);
+        } on AudiobookReuseMissingException {
+          manager.setCommitting(taskId, false);
+          rethrow;
+        }
+      }
+
       if (fetch != null) {
-        package = await fetch(book.downloadId);
+        await install();
       } else {
-        package = await remoteBookAudiobookFile(book);
-        await interconnectHostOf(client)!.getRemoteAudiobook(
-          book.downloadId,
-          package,
+        await fetchRemoteAudiobook(
+          client: interconnectHostOf(client)!,
+          packages: packages,
+          remoteIdentity: book.downloadId,
+          localIdentity: localBookKey,
+          dest: package,
+          install: install,
           // 比例照转；传输层数得出字节就一并报（总量 = 已传 ÷ 比例），后台任务弹层
           // 据此写「144 / 320 MB」。
           onProgress: (double fraction, [int? bytesDone]) {
@@ -501,13 +526,11 @@ class RemoteBookDownloader {
               fraction > 0 ? (bytesDone / fraction).round() : null,
             );
           },
+          reuseLocal: reuseLocal,
           fresh: fresh,
           cancelSignal: manager.cancelSignalOf(taskId),
         );
       }
-      _throwIfCancelled(taskId);
-      manager.setCommitting(taskId, true);
-      await _importAudiobook(package, localBookKey);
       if (localBookKey != null) {
         await recordRemoteAudiobookPackageDownload(
           db: db,
@@ -528,9 +551,9 @@ class RemoteBookDownloader {
     } finally {
       manager.setCommitting(taskId, false);
       // 临时音频包用完即删（导入已落盘到 audiobook 根目录，不依赖临时文件）。
-      if (package != null && fetch == null) {
+      if (downloaded != null && fetch == null) {
         try {
-          if (package.existsSync()) package.deleteSync();
+          if (downloaded.existsSync()) downloaded.deleteSync();
         } catch (_) {
           // best-effort temp cleanup
         }
@@ -538,11 +561,15 @@ class RemoteBookDownloader {
     }
   }
 
-  Future<void> _importAudiobook(File package, String? localBookKey) async {
+  Future<void> _importAudiobook(
+    SyncAssetPackageService packages,
+    File package,
+    String? localBookKey,
+  ) async {
     final Future<void> Function(File package, String? bookKeyOverride)?
     injected = audiobookImporter;
     if (injected != null) return injected(package, localBookKey);
-    await SyncAssetPackageService(db: db).importAudioDatabasePackage(
+    await packages.importAudioDatabasePackage(
       packageFile: package,
       audioDatabaseRoot: audiobookRoot(),
       bookKeyOverride: localBookKey,

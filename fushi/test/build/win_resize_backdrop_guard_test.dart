@@ -69,8 +69,8 @@ void main() {
       final int createAt = cpp.indexOf('CreateWindowEx(', styleAt);
       expect(createAt, greaterThan(styleAt));
       expect(
-        cpp.substring(styleAt, createAt).contains('WS_CLIPCHILDREN'),
-        isTrue,
+        cpp.indexOf('WS_CLIPCHILDREN', styleAt),
+        inInclusiveRange(styleAt, createAt - 1),
         reason: 'without WS_CLIPCHILDREN WM_PAINT erases under the view.',
       );
     });
@@ -80,7 +80,11 @@ void main() {
       expect(sizeAt, isNonNegative);
       final int eraseAt = cpp.indexOf('case WM_ERASEBKGND:', sizeAt);
       expect(eraseAt, greaterThan(sizeAt));
-      final String body = cpp.substring(sizeAt, eraseAt);
+      final String body = switchCaseBody(
+        cpp,
+        'case WM_SIZE:',
+        nextLabels: const <String>['case WM_ERASEBKGND:'],
+      );
       final int fillAt = body.indexOf('FillSurfaceBackdrop();');
       // 子窗 resize 的写法变过一次：BUG-2462 把裸 MoveWindow 换成了经
       // ChildResizeGate 的 SyncChildToClientArea()（裸 MoveWindow 会让引擎的
@@ -110,8 +114,10 @@ void main() {
     test('FillSurfaceBackdrop paints under the view with an unclipped DC', () {
       final int fnAt = cpp.indexOf('void Win32Window::FillSurfaceBackdrop()');
       expect(fnAt, isNonNegative);
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(
+        cpp,
+        'void Win32Window::FillSurfaceBackdrop()',
+      );
       expect(
         body.contains('GetDCEx(window_handle_, nullptr, DCX_CACHE)'),
         isTrue,
@@ -130,7 +136,11 @@ void main() {
         expect(eraseAt, isNonNegative);
         final int nextAt = cpp.indexOf('case WM_ACTIVATE:', eraseAt);
         expect(nextAt, greaterThan(eraseAt));
-        final String body = cpp.substring(eraseAt, nextAt);
+        final String body = switchCaseBody(
+          cpp,
+          'case WM_ERASEBKGND:',
+          nextLabels: const <String>['case WM_ACTIVATE:'],
+        );
         expect(
           body.contains('PaintBackdrop(reinterpret_cast<HDC>(wparam))'),
           isTrue,
@@ -157,9 +167,11 @@ void main() {
       );
       final int setAt = cpp.indexOf('void Win32Window::SetBackdropColor(');
       expect(setAt, isNonNegative);
-      final int setEnd = cpp.indexOf('\n}', setAt);
       expect(
-        cpp.substring(setAt, setEnd).contains('FillSurfaceBackdrop();'),
+        methodBody(
+          cpp,
+          'void Win32Window::SetBackdropColor(',
+        ).contains('FillSurfaceBackdrop();'),
         isTrue,
         reason:
             'replacing the brush without repainting leaves the splash '
@@ -169,12 +181,11 @@ void main() {
         'void FlutterWindow::ApplyCaptionColors(',
       );
       expect(applyAt, isNonNegative);
-      final int applyEnd = flutterWindow.indexOf('\n}', applyAt);
-      expect(applyEnd, greaterThan(applyAt));
       expect(
-        flutterWindow
-            .substring(applyAt, applyEnd)
-            .contains('SetBackdropColor(caption)'),
+        methodBody(
+          flutterWindow,
+          'void FlutterWindow::ApplyCaptionColors(',
+        ).contains('SetBackdropColor(caption)'),
         isTrue,
         reason:
             'the theme surface colour pushed by Dart must drive the '
@@ -190,9 +201,10 @@ void main() {
         'WindowCaptionChannel.setCaptionColors(',
       );
       expect(callAt, isNonNegative);
-      final int callEnd = mainDart.indexOf(');', callAt);
-      expect(callEnd, greaterThan(callAt));
-      final String call = mainDart.substring(callAt, callEnd);
+      final String call = enclosingCall(
+        mainDart,
+        callAt + 'WindowCaptionChannel.setCaptionColors('.length,
+      ).text;
       expect(
         RegExp(r'caption:\s*settled\.surface(?![A-Za-z0-9_])').hasMatch(call),
         isTrue,
