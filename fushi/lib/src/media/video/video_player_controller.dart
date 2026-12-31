@@ -61,6 +61,7 @@ import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
     as subtitle_track_texts;
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi/src/media/video/web_video_platform_player.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 import 'package:fushi_engine/media/media_extensions.dart'
@@ -6301,7 +6302,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 经 [onPositionWrite] 写一次 [posMs]，并把整秒节流的基准挪到它。
   Future<void> _writePosition(String bookUid, int posMs) async {
     _lastSavedSec = posMs ~/ 1000;
-    await onPositionWrite?.call(bookUid, posMs);
+    final Future<void>? write = onPositionWrite?.call(bookUid, posMs);
+    // 周期保存与 dispose 那一笔都没人等：登记给退出路径（BUG-2251）。
+    if (write != null) await ExitFlushRegistry.instance.track(write);
   }
 
   /// 整秒变化且可写（[_positionWriteTarget]）时，异步触发位置持久化（每秒至多一次）。
