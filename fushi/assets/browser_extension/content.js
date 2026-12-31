@@ -768,7 +768,7 @@ let fushiPendingPageSentence = null; // 惰性缓存：null = 还没算过；字
 // 不能按同一条线丢掉（BUG-6393），只留一条防失控的上限。
 const FUSHI_PAGE_SENTENCE_MAX = 200;
 const FUSHI_PAGE_SENTENCE_PUNCTUATED_MAX = 1000;
-const FUSHI_PAGE_SENTENCE_END = /[。！？.!?][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›]*$/;
+const FUSHI_PAGE_SENTENCE_END = /[。！？.!?।॥][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›।॥]*$/;
 // YouTube 聊天栏里命中点所在的那一条消息（不含时间、用户名、徽章），不在消息正文里回 ''。
 // 一行聊天里时间 / 用户名 / 正文全是行内元素，按渲染块取句会把三者拼成一句；而一条消息本身就是
 // 完整的上下文，直接取整条。表情是 <img>：普通 emoji 用 alt 还原，频道自定义表情没有文字，略过。
