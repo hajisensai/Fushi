@@ -750,7 +750,12 @@ const int kSchedProtocol = 1;
 /// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
 /// machine another one works on is placed around, one that another asked for is
 /// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
-const int kSchedGeneration = 107;
+///
+/// 108: which of the schedulers of a pool starts a machine is settled by a
+/// push onto one branch of the mailbox, a machine is another's while it has the
+/// lock there, and a snapshot is sent ahead only to a machine held here
+/// (BUG-7024). Message fields unchanged.
+const int kSchedGeneration = 108;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
