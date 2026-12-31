@@ -1740,7 +1740,7 @@ class AnkiHandlebarRenderer {
       case AnkiHandlebar.popupSelectionText:
         // 选中内容总是如实填入，即使同一段已作为 <mark> 高亮进了释义字段
         // （BUG-4756：此前在 Lapis 下让位成空，SelectionText 字段就丢了选中文字）。
-        return payload.popupSelectionText;
+        return _plain(payload.popupSelectionText);
       case AnkiHandlebar.popupSelectionHtml:
         return popupSelectionHtmlValue(payload);
       case AnkiHandlebar.sentence:
@@ -1768,7 +1768,7 @@ class AnkiHandlebarRenderer {
       case AnkiHandlebar.phoneticTranscriptions:
         return payload.phoneticTranscriptions;
       case AnkiHandlebar.documentTitle:
-        return context.documentTitle ?? '';
+        return _plain(context.documentTitle ?? '');
       case AnkiHandlebar.sourceLink:
         return renderSourceLink(context);
       case AnkiHandlebar.url:
@@ -2038,38 +2038,48 @@ class AnkiHandlebarRenderer {
   static String _normalizeDictionaryName(String name) =>
       name.trim().replaceAll(RegExp(r'\s*\[[^\]]+\]\s*$'), '');
 
+  /// 载荷里的纯文本 → 字段 HTML。例句、字幕原文、标题、弹窗选中文字都可能来自网页，按原文
+  /// 写进字段会被 Anki 当成标签执行。只在渲染这一处转义：上游一律传原文，传进来就已经是
+  /// HTML 的值（释义、`sentenceFurigana` / `sentenceReading`、媒体引用）不经过这里。
+  static String _plain(String text) =>
+      const HtmlEscape(HtmlEscapeMode.element).convert(text);
+
   static String _sentenceValue(
     AnkiMiningPayload payload,
     AnkiMiningContext context,
   ) {
-    final matched = payload.matched;
-    if (matched.isEmpty) return context.sentence;
-    final offset = context.sentenceOffset;
-    if (offset != null &&
+    final int? offset = context.sentenceOffset;
+    final bool atOffset =
+        offset != null &&
         offset >= 0 &&
-        offset + matched.length <= context.sentence.length &&
-        context.sentence.substring(offset, offset + matched.length) ==
-            matched) {
-      return '${context.sentence.substring(0, offset)}'
-          '<b>$matched</b>'
-          '${context.sentence.substring(offset + matched.length)}';
-    }
-    return context.sentence.replaceFirst(matched, '<b>$matched</b>');
+        offset <= context.sentence.length &&
+        context.sentence.startsWith(payload.matched, offset);
+    return _boldMatched(
+      context.sentence,
+      payload,
+      at: atOffset ? offset : null,
+    );
   }
 
   static String _cueSentenceValue(
     AnkiMiningPayload payload,
     AnkiMiningContext context,
-  ) {
-    final String text = context.cueSentence ?? context.sentence;
-    return _boldMatched(text, payload);
-  }
+  ) => _boldMatched(context.cueSentence ?? context.sentence, payload);
 
-  /// 把查的词在 [text] 里第一次出现处加粗（字幕原文类占位符共用；词不在文本里时原样）。
-  static String _boldMatched(String text, AnkiMiningPayload payload) {
+  /// 纯文本 [text] → 字段 HTML，查的词加粗：[at] 是它的位置，没给就取第一次出现处；词不在
+  /// 文本里时不加粗。先在原文上定位、再分段转义，词里带 `&` / `<` 也对得上。
+  static String _boldMatched(
+    String text,
+    AnkiMiningPayload payload, {
+    int? at,
+  }) {
     final String matched = payload.matched;
-    if (matched.isEmpty || text.isEmpty) return text;
-    return text.replaceFirst(matched, '<b>$matched</b>');
+    final int start = matched.isEmpty ? -1 : at ?? text.indexOf(matched);
+    if (start < 0) return _plain(text);
+    final int end = start + matched.length;
+    return '${_plain(text.substring(0, start))}'
+        '<b>${_plain(matched)}</b>'
+        '${_plain(text.substring(end))}';
   }
 }
 

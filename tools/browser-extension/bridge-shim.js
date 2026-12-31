@@ -251,13 +251,8 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
     if (typeof clip.part === 'number') body.clipSourcePart = clip.part;
   }
   // 页面标题当 Anki 的「视频名」字段：不发则服务端只好回落字面 'Netflix' / 'Web'。
-  // 按需注入的子 frame（YouTube 聊天栏、about: 对话框）自己没有标题，用它所在页面的（跨源读不到就不发）。
-  // 网飞播放页的 document.title 只有「Netflix」，剧名 / 集数由 fushiPageTitle 取（subtitle-adapters.js）。
-  var title = typeof fushiPageTitle === 'function' ? fushiPageTitle()
-    : (typeof document !== 'undefined' ? document.title : '');
-  if (!title) {
-    try { title = window.top.document.title; } catch (_) { title = ''; }
-  }
+  // 取法（网飞剧名、子 frame 用所在页面的、隐身窗口不给）只在 subtitle-adapters.js 一处。
+  var title = typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '';
   if (title) body.documentTitle = title;
   if (ctx && ctx.sourceUrl) body.sourceUrl = ctx.sourceUrl;
   return { queue: queue, sentence: sentence, body: body, clip: clip };

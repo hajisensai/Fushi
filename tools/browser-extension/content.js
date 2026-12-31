@@ -1403,8 +1403,8 @@ window.fushiMineContext = function () {
   // BUG-676（TODO-1361 ③）：入队即抓当前网飞剧名（此刻在正确剧集页），随卡持久化 → 生成时发给
   // 服务端当 documentTitle（Anki 视频名字段）。YouTube 走服务端解析标题，无需在此抓。
   const documentTitle =
-      site === 'netflix' && typeof netflixDocumentTitle === 'function'
-          ? netflixDocumentTitle()
+      site === 'netflix' && typeof fushiCardSourceTitle === 'function'
+          ? fushiCardSourceTitle()
           : '';
   // 多句合一：草稿选了上下文且整轨能定位当前句 → 合成句（'\n' 连接）+ 时间窗并集。
   // `window`（当前句）保持不变：cueStartMs / mineAtMs / {clip-timestamp} 仍指当前句。
@@ -1466,7 +1466,8 @@ window.fushiEnqueue = async function (fields, sentence) {
   // 统计身份在点击那一刻冻结：批量生成时早已离开这页（反馈 PtsjrnVmH9）。
   let study = null;
   try {
-    const tracker = window.fushiStudyTracker;
+    // 统计身份含标题，隐身窗口里不写进队列；生成时 background 按标签页正在统计的视频认。
+    const tracker = fushiIsPrivateWindow() ? null : window.fushiStudyTracker;
     study = tracker && typeof tracker.identity === 'function' ? tracker.identity() : null;
   } catch (_) { study = null; }
   // 边距与「立即出卡」那条路同源（`fushiClipWindowWithMargin`）——两条路裁的是同一句话，
@@ -1734,7 +1735,7 @@ async function fushiRunNetflixBatch(introGate) {
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
                 ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
-                documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },
+                documentTitle: q.documentTitle || (typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '') },
               (resp) => {
                 try { if (chrome.runtime.lastError) return resolve(null); } catch (_) { return resolve(null); }
                 resolve(fushiClassifyMineResp(resp));

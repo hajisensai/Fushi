@@ -1981,7 +1981,7 @@
       ok: true,
       site: typeof fushiSite === 'function' ? fushiSite() : 'other',
       clip: clip,
-      title: typeof fushiPageTitle === 'function' ? fushiPageTitle() : ((typeof document !== 'undefined' && document.title) || ''),
+      title: typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '',
     };
     var kind = clip && clip.kind;
     if (kind !== 'youtube' && kind !== 'netflix' && typeof fushiCaptureVideoFrame === 'function') {

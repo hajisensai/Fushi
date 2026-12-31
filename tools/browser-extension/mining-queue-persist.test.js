@@ -224,3 +224,26 @@ test('两份 manifest 都声明 unlimitedStorage（制卡队列不受 storage.lo
       dir + '/manifest.json 缺 unlimitedStorage');
   }
 });
+
+test('隐身窗口：队列（写在磁盘上）不留这页的标题、网址与统计身份', async () => {
+  for (const incognito of [false, true]) {
+    const h = loadContent({ initialQueue: [] });
+    await flush();
+    h.ctx.chrome.extension = { inIncognitoContext: incognito };
+    h.ctx.document.title = '秘密の作品 - Netflix';
+    h.windowObj.fushiStudyTracker = { identity: () => ({ mediaKey: 'web:netflix:81001', title: '秘密の作品' }) };
+    const r = await h.windowObj.fushiEnqueue({ expression: 'A' }, '');
+    assert.strictEqual(r.ok, true);
+    const [item] = plain(h.store.fushiQueue);
+    if (!incognito) {
+      assert.strictEqual(item.documentTitle, '秘密の作品');
+      assert.strictEqual(item.sourceUrl, 'https://www.netflix.com/watch/81001');
+      assert.strictEqual(item.study.title, '秘密の作品');
+      continue;
+    }
+    assert.ok(!item.documentTitle);
+    assert.strictEqual('sourceUrl' in item, false);
+    assert.strictEqual('study' in item, false);
+    assert.ok(!JSON.stringify(item).includes('秘密'));
+  }
+});

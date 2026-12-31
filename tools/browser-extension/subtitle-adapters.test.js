@@ -17,6 +17,8 @@ const {
   fushiOnNetflixMeta,
   fushiPageTitle,
   fushiCardSourceUrl,
+  fushiCardSourceTitle,
+  fushiIsPrivateWindow,
   findCueIndexAt,
   pickPrimaryCueTrack,
 } = require('./subtitle-adapters.js');
@@ -294,6 +296,22 @@ test('卡片来源网址：去片段；子 frame 用顶层页；跨源 / 非网�
   assert.strictEqual(at({ href: 'https://frame.example/' }, cross), 'https://frame.example/');
   assert.strictEqual(at({ href: 'about:blank' }, cross), '');
   assert.strictEqual(at({ href: 'https://page.example/' }, cross, { extension: { inIncognitoContext: true } }), '');
+});
+
+test('卡片来源标题：子 frame 用所在页面的；隐身窗口与读不到扩展上下文时不给', () => {
+  const at = (title, top, chrome) => withPage({
+    document: { title }, location: { hostname: 'example.com', pathname: '/' }, window: { top }, chrome: chrome || {},
+  }, fushiCardSourceTitle);
+  const top = { document: { title: '所在页面' } };
+  assert.strictEqual(at('記事', top), '記事');
+  assert.strictEqual(at('', top), '所在页面');
+  assert.strictEqual(at('', { get document() { throw new Error('cross-origin'); } }), '');
+  const incognito = { extension: { inIncognitoContext: true } };
+  assert.strictEqual(at('記事', top, incognito), '');
+  assert.strictEqual(at('', top, incognito), '');
+  const dead = { get extension() { throw new Error('Extension context invalidated.'); } };
+  assert.strictEqual(at('記事', top, dead), '');
+  assert.strictEqual(withPage({ chrome: {} }, fushiIsPrivateWindow), false);
 });
 
 // ── asb 移植：stream-bridge 送来的两种新格式 ──

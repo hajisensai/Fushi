@@ -104,13 +104,28 @@ function fushiPageTitle() {
   return (isNetflixWatch ? netflixDocumentTitle() : '') || String(document.title || '');
 }
 
+// 隐身窗口：制卡请求与制卡队列都不带这页的标题和网址（卡片会随牌组分享 / 同步出去，队列写在
+// 磁盘上）。读不到（扩展已重载）按隐身处理。
+function fushiIsPrivateWindow() {
+  try {
+    return typeof chrome !== 'undefined' && !!(chrome.extension && chrome.extension.inIncognitoContext);
+  } catch (_) { return true; }
+}
+
+// 卡片来源标题（/api/mine 的 documentTitle）。子 frame（YouTube 聊天栏、about: 对话框）自己没有
+// 标题，用它所在页面的；跨源读不到就没有。制卡一律取这里，不直接读 document.title。
+function fushiCardSourceTitle() {
+  if (fushiIsPrivateWindow()) return '';
+  const own = fushiPageTitle();
+  if (own) return own;
+  try { return String(window.top.document.title || ''); } catch (_) { return ''; }
+}
+
 // 卡片来源网址（/api/mine 的 sourceUrl → 卡面 {url} / {url-plain} / {source-link}）。取地址栏那一页：
 // 子 frame（YouTube 聊天栏等）里查词，来源仍是用户打开的页面；跨源读不到顶层才用本 frame 的。
-// 口径与 app 内浏览器一致：只给 http(s)、去掉 #片段、隐身窗口不给（卡片会随牌组分享 / 同步出去）。
+// 口径与 app 内浏览器一致：只给 http(s)、去掉 #片段。
 function fushiCardSourceUrl() {
-  try {
-    if (typeof chrome !== 'undefined' && chrome.extension && chrome.extension.inIncognitoContext) return '';
-  } catch (_) { return ''; }
+  if (fushiIsPrivateWindow()) return '';
   const candidates = [];
   try { candidates.push(window.top.location.href); } catch (_) { /* 跨源顶层页 */ }
   try { candidates.push(location.href); } catch (_) { /* no-op */ }
@@ -753,6 +768,8 @@ if (typeof module !== 'undefined' && module.exports) {
     netflixMetaTitle,
     fushiOnNetflixMeta,
     fushiPageTitle,
+    fushiIsPrivateWindow,
+    fushiCardSourceTitle,
     fushiCardSourceUrl,
     findCueIndexAt,
     pickPrimaryCueTrack,
