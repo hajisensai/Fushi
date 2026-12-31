@@ -312,6 +312,7 @@ class FloatingLyricWindow {
   void ReassertTopmost();
   void StartTopmostGuard();
   void StopTopmostGuard();
+  void StopCaptionFade();
   void ResetWindowInteractionState();
   void ForgetDeadWindow();
   bool EnsureDeviceResources();

@@ -65,6 +65,7 @@ void main() {
 
     test('平时收起台词默认关，坏值按关算', () async {
       expect(prefs.galHookTextIdleMode, 0);
+      expect(isKnownPreferenceKey('gal_hook_text_idle_mode'), isTrue);
       await prefs.setPref('gal_hook_text_idle_mode', 9);
       expect(prefs.galHookTextIdleMode, 0);
       await prefs.setGalHookTextIdleMode(2);
@@ -92,7 +93,6 @@ void main() {
         containsAll(<String>[
           'gal_hook_click_lookup',
           'gal_hook_lookup_trigger',
-          'gal_hook_text_idle_mode',
           'gal_hook_toolbar_auto_hide',
           'gal_hook_passthrough_blocks_mouse',
         ]),

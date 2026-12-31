@@ -269,6 +269,7 @@ void FloatingLyricWindow::ResetWindowInteractionState() {
   StopHoverLookupPolling();
   StopToolbarRevealPolling();
   StopTopmostGuard();
+  StopCaptionFade();
   ResetHoverLookupAnchor();
 }
 
@@ -635,9 +636,7 @@ void FloatingLyricWindow::Hide() {
   StopHoverLookupPolling();
   StopToolbarRevealPolling();
   StopTopmostGuard();
-  if (hwnd_ != nullptr) {
-    KillTimer(hwnd_, kCaptionFadeTimerId);
-  }
+  StopCaptionFade();
   // 隐藏期间提示没人看得见，下次显示时也不该冒出一条过期的失败。
   ClearNotice();
   toolbar_revealed_ = false;
@@ -1580,6 +1579,12 @@ void FloatingLyricWindow::StartTopmostGuard() {
   if (SetTimer(hwnd_, kTopmostGuardTimerId, kTopmostGuardIntervalMs,
                nullptr) != 0) {
     topmost_guard_active_ = true;
+  }
+}
+
+void FloatingLyricWindow::StopCaptionFade() {
+  if (hwnd_ != nullptr) {
+    KillTimer(hwnd_, kCaptionFadeTimerId);
   }
 }
 
