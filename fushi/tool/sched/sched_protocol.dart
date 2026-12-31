@@ -670,11 +670,9 @@ const int kSchedProtocol = 1;
 /// (sched_urgent.dart). A daemon that does not know the field takes it for an
 /// ordinary one, over the delegate wire too ([kSchedDelegateOptional]).
 ///
-/// 91: a machine made for a session does its share of the tests, a slot whose
+/// 92 (91 was taken by an unpublished branch): a machine made for a session does its share of the tests, a slot whose
 /// job is over gets ready all the same, idle cloud machines are kept as long as
 /// lulls have been of late (BUG-6949). Message fields unchanged.
-///
-/// 92: the same (91 was taken by a branch).
 ///
 /// 93: only released code starts or replaces the machine's shared daemon, and
 /// says so (sched_launch.dart SchedScope.leads, [kSchedRetireReleased],

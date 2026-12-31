@@ -20,7 +20,7 @@ import '../ratchet.dart';
 /// 经 `RuleContext.allUnits` 在整个库——含各 part——里按解析出的元素求不动点，不看
 /// 名字）指：
 /// - 会话库里带 `@currentSessionDerived` 的成员：`VideoEpisodeSlot.current`，以及
-///   返回当前一程派生物的 `beginTask` / `currentTask` 发的任务票（票的 `.session`
+///   返回当前一程派生物的 `beginTask` / `chooseTrack` 发的票（票的 `.session`
 ///   就是当前一程）、`renew` 续上的一程。这个标记集合本身是闭合的
 ///   （[EpisodeSessionThreading.currentDerivedMarker]，不吃豁免）：分析会话库时按
 ///   数据流求出「返回值来自可重新赋值的会话存储（`VideoEpisodeSlot._current`）」的
@@ -121,7 +121,7 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
   }
 
   /// [element] 是会话库里带 `@currentSessionDerived` 的成员（返回当前一程或它的
-  /// 派生物：`VideoEpisodeSlot.current` / `beginTask` / `currentTask` / `renew`）。
+  /// 派生物：`VideoEpisodeSlot.current` / `beginTask` / `chooseTrack` / `renew`）。
   static bool isCurrentDerived(Element? element) {
     final Element? base = element?.baseElement;
     return base is ExecutableElement &&
@@ -139,14 +139,16 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
   }
 
   /// [type] 带着一程：是 `VideoEpisodeSession`，或会话库里有返回
-  /// `VideoEpisodeSession` 的 getter 的类型（任务票）。
+  /// `VideoEpisodeSession` 的 getter（自己声明的或继承来的）的类型：任务票、选轨票。
   static bool carriesSession(DartType type) {
     if (isSessionType(type)) return true;
     if (type is! InterfaceType || !_declaredInSessionLibrary(type.element)) {
       return false;
     }
-    return type.element.getters.any(
-      (GetterElement g) => isSessionType(g.returnType),
+    return <InterfaceType>[type, ...type.allSupertypes].any(
+      (InterfaceType t) => t.element.getters.any(
+        (GetterElement g) => isSessionType(g.returnType),
+      ),
     );
   }
 

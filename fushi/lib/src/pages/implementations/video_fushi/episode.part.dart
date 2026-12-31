@@ -93,6 +93,9 @@ extension _VideoEpisode on _VideoFushiPageState {
     RemoteVideoRouteFailover? failover,
     int positionMs,
   ) async {
+    // 断的是播放器此刻放的那一档；在同一处又断就记成续不上，下一次取流（自动重连或用户
+    // 重试）跳过它（[VideoQualityHealth]）。
+    session.state.loadedQuality?.noteInterrupted(positionMs);
     bool switched = false;
     if (failover != null) {
       _streamRouteFailoverInFlight = true;

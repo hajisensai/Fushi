@@ -190,9 +190,19 @@ void main() {
     expect(namedArgumentOf(start, 'loadToken')?.toSource(), 'loadToken');
     expect(hasStatement(started, 'unawaited(${start.toSource()});'), isTrue);
     final FunctionBody body = controller.body('_loadEmbeddedSubtitleIfNeeded');
+    // 加载器可替换（用例注入），产品默认就是带就绪重试的那个。
+    expect(
+      controller
+          .initializer(
+            'embeddedSubtitleAutoLoader',
+            owner: 'VideoPlayerController',
+          )
+          .toSource(),
+      'loadDefaultTextEmbeddedSubtitleCuesWithReadinessRetry',
+    );
     final Expression retry = callsNamed(
       body,
-      'loadDefaultTextEmbeddedSubtitleCuesWithReadinessRetry',
+      'embeddedSubtitleAutoLoader',
     ).single;
     expect(
       namedArgumentOf(retry, 'waitForReady')?.toSource(),

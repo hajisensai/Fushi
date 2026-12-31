@@ -58,7 +58,10 @@ void main() {
     // 调轴（video-20）。
     final int start = code.indexOf(
       '_startPrimarySubtitleAlignmentCheck(\n'
-      '          externalSubtitlePath ?? _currentSubtitleSource,',
+      '          (restores?.primary.yieldsToUser ?? false\n'
+      '                  ? null\n'
+      '                  : externalSubtitlePath) ??\n'
+      '              _currentSubtitleSource,',
     );
     final int load = code.indexOf('await controller.load(', start);
     final int refresh = code.indexOf(
