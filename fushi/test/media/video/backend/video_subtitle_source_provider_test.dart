@@ -8,7 +8,10 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show RemoteVideoEmbeddedSubtitleTrack, RemoteVideoInfo;
+    show
+        RemoteVideoEmbeddedSubtitleTrack,
+        RemoteVideoInfo,
+        RemoteVideoSidecarSubtitle;
 
 /// 一次字幕端点调用。
 typedef _SubtitleCall = ({
