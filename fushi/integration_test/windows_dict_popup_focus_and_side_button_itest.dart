@@ -19,7 +19,6 @@
 import 'dart:async';
 import 'dart:ffi' hide Size;
 import 'dart:io';
-import 'dart:ui' show FlutterView;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/gestures.dart';
@@ -28,7 +27,6 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
-import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';

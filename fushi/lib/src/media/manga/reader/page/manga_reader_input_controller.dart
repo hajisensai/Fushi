@@ -628,13 +628,17 @@ final class MangaReaderInputController {
     _lastSource = source;
     _lastAt = now;
     final bool dictionaryShown = _host.inputHostDictionaryShown;
-    // 气泡放大浮层开着：关词典 / 返回键（默认都是 Esc）先收浮层，不退书。
+    // 气泡放大浮层开着：关词典 / 返回键（默认都是 Esc）先逐层关查词弹窗，再收浮层，
+    // 不退书。
     if (_bubbleZoomOpen &&
         (action == MangaReaderInputAction.dismissDictionary ||
             action == MangaReaderInputAction.backOrExit)) {
       _dictionaryTurnDismissTimer?.cancel();
-      if (dictionaryShown) _host.inputHostClearDictionary();
-      _closeBubbleZoom();
+      if (dictionaryShown) {
+        _host.inputHostDismissTopDictionary();
+      } else {
+        _closeBubbleZoom();
+      }
       return;
     }
     // 逐格读中：← → 换气泡（到头自动翻页），返回键（Esc）退出逐格读而不退书。

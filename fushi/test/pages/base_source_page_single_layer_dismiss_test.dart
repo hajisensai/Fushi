@@ -131,6 +131,8 @@ class _SingleLayerHostPageState
     );
   }
 
+  void tapBarrier(Offset position) => onDismissBarrierTap(position);
+
   bool sendPopupToken(String token) => onDictionaryPopupInputToken(token);
 
   @override
@@ -146,6 +148,7 @@ class _FakeMangaInputHost implements MangaReaderInputHost {
   int clearCalls = 0;
   int dismissTopCalls = 0;
   int turnCalls = 0;
+  final List<String> scripts = <String>[];
   bool dictionaryShown = true;
 
   @override
@@ -185,7 +188,10 @@ class _FakeMangaInputHost implements MangaReaderInputHost {
   bool get inputHostSourceReviewActive => false;
 
   @override
-  Future<Object?>? inputHostEvaluateJavascript(String source) => null;
+  Future<Object?>? inputHostEvaluateJavascript(String source) {
+    scripts.add(source);
+    return null;
+  }
 
   @override
   void inputHostChanged() {}
@@ -289,7 +295,7 @@ void main() {
       await state.pushLayer('文章', pruneDepth: 2);
       await tester.pump();
       expect(visibleCount(), 3);
-      state.onDismissBarrierTap(Offset.zero);
+      state.tapBarrier(Offset.zero);
       await tester.pump();
       expect(visibleCount(), 0, reason: '点 barrier 空白区保持一次性清整栈');
       expect(state.allDismissedCount, 2);
@@ -317,6 +323,21 @@ void main() {
     );
     expect(host.dismissTopCalls, 2);
     expect(host.clearCalls, 0);
+
+    // 气泡放大浮层上叠着查词弹窗：先逐层关弹窗，弹窗关净后才收浮层，全程不退书。
+    controller.onBubbleZoom(<dynamic>['open']);
+    void back() => controller.execute(
+      MangaReaderInputAction.dismissDictionary,
+      source: MangaReaderInputSource.nativeWebView,
+    );
+    back();
+    expect(host.dismissTopCalls, 3);
+    expect(host.clearCalls, 0);
+    expect(host.scripts, isEmpty, reason: '弹窗还开着，浮层不收');
+    host.dictionaryShown = false;
+    back();
+    expect(host.dismissTopCalls, 3);
+    expect(host.scripts.single, contains('__mangaBubbleZoomClose'));
 
     // 确认 Esc 按键绑定确实解析到 dismissDictionary（不直接退出）。
     expect(

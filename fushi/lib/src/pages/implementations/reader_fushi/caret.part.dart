@@ -648,7 +648,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
         // 逐层关闭最上层弹窗（与视频 / 复习页一致）；无弹窗时不消费（ignored 让事件
         // 继续冒泡），**绝不退书**——退出是 globalBack 的职责。
         if (isDictionaryShown) {
-          dismissTopPopup();
+          _caretDismissTopPopup();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
@@ -669,7 +669,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
           visualizerShown: _lyrics.visualizerShown,
         )) {
           case ReaderBackStep.closeDictionary:
-            dismissTopPopup();
+            _caretDismissTopPopup();
           case ReaderBackStep.closeVisualizer:
             _closeLyricsVisualizer();
           case ReaderBackStep.exitBook:
@@ -1000,14 +1000,11 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// cursor then follows to the parent popup ([onDictionaryStackChanged]) or back
   /// to the reader ([onAllPopupsDismissed]) — the same hooks that fire on a swipe
   /// dismissal, so every back path is handled in one place. On the reader it
-  /// dismisses a touch-opened popup or, with none, leaves cursor mode.
+  /// walks a touch-opened popup stack back one layer too or, with none, leaves
+  /// cursor mode.
   Future<void> _caretDismissOrExit() async {
-    if (_caretSurface == CaretSurface.popup) {
+    if (_caretSurface == CaretSurface.popup || isDictionaryShown) {
       _caretDismissTopPopup();
-      return;
-    }
-    if (isDictionaryShown) {
-      clearDictionaryResult();
     } else {
       _exitCaret();
     }

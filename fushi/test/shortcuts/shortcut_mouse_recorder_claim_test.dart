@@ -38,9 +38,6 @@ class _SettingsAppModel extends AppModel {
   );
 
   @override
-  Future<void> saveShortcutRegistry() async {}
-
-  @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
       super.wirePreferencesForTesting(
         prefsRepo is _SettingsPrefs ? prefsRepo : _SettingsPrefs(prefsRepo),
