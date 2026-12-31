@@ -389,6 +389,9 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 队列（或睡眠定时）播完、后端已卸载文件。
   bool _ended = false;
 
+  /// 整个队列放完了（没开循环）；当前曲还留在队列里，点播放从头来。
+  bool get ended => _ended;
+
   /// 打开代次：每次 [_openCurrent] / [stop] 加一。连切时晚回来的那次打开（后端在取流）
   /// 发现代次变了就丢弃结果，不改播放状态、不记播放事件。
   int _openGen = 0;
@@ -565,9 +568,6 @@ class MusicPlayerEngine extends ChangeNotifier {
 
   /// 睡眠定时：播完本曲停。
   bool get stopAfterCurrent => _stopAfterCurrent;
-
-  /// 当前曲已播到文件末尾、后端已卸载（队列播完 / 播完本曲停 / 区间试听按住时播到头）。
-  bool get ended => _ended;
 
   /// 区间试听是否正按住当前曲（[setHoldAtTrackEnd]）。
   bool get holdAtTrackEnd => _holdAtTrackEnd;

@@ -46,6 +46,7 @@ import 'package:fushi/src/media/music/server/music_server_play_item.dart'
     show musicServerPlayItem;
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show isMusicPluginPath, musicPluginPlaybackHost;
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
     show appVideoSubtitleService;
@@ -86,10 +87,11 @@ bool Function() musicPluginAsrStreamReady = () =>
 /// 正在播放的这一首（歌词页）能不能出「生成日语字幕」入口：本机文件同
 /// [musicSubtitleGenerationAvailable]；在线音源插件曲目在插件取流可用时、媒体服务器
 /// （Jellyfin / Subsonic）曲目也能（先取音频到本机再转写）。网络音乐来源 / Apple Music /
-/// YouTube 等其余远端曲目仍不出。
+/// YouTube 等其余远端曲目仍不出。临时授权的曲目不留痕，生成的字幕没地方存，也不出。
 bool musicSubtitleGenerationAvailableForItem(MusicPlayItem item) =>
     musicSubtitleGenerationAvailable(item.path) ||
     (musicSubtitleAsrSupported() &&
+        MusicTrackPrivacy.pathMayLeaveTrace(item.path) &&
         ((isMusicPluginPath(item.path) && musicPluginAsrStreamReady()) ||
             musicItemIsTranscribableServerTrack(item)));
 

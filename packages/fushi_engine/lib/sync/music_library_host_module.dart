@@ -25,6 +25,15 @@
 /// | `POST tracks/<uid>/videos/rematch`、`GET tracks/<uid>/videos/candidates?source=anime|online` | 请 host 重新匹配 / 候选（q9） |
 /// | `POST tracks/<uid>/videos {kind, ref, …}`、`DELETE tracks/<uid>/videos/<id>` | 手动绑定 / 解绑（q9） |
 /// | `GET covers/<ref>` | 封面 |
+/// | `GET discs` | 光盘专辑（带盘面图版本标记；旧版本 host 没有，404） |
+/// | `GET discs/<albumUid>/art` | 盘面扫描图 |
+/// | `POST unlock {passcode}`、`POST relock` | 上锁内容的临时读票：给口令换票 / 收回（只给「我的设备」、只走 HTTPS） |
+/// | `POST playback {trackId, albumId?, playlistId?}` | 凭读票定下正在听的合集：读票到期后还能把它播完 |
+/// | `PUT playback`、`DELETE playback` | 还在播 / 不播了（凭播放票） |
+///
+/// 上锁内容有两种临时授权（拍板台 design-music-private-playback）：读票 30 分钟，管浏览整库；
+/// 播放票只管一个合集的取流 / 切歌（连带歌词、MV、封面），曲目由 host 在读票还有效时定下，一台
+/// 设备同一时刻一张，播完、退出播放、手动上锁或撤权即作废，暂停闲置 [kPlaybackIdle] 失效。
 library;
 
 import 'dart:convert';
@@ -33,6 +42,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show musicHostCoverRefWithoutMark;
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
     show serveFileWithRange;
 import 'package:fushi_engine/sync/interconnect_module.dart';
@@ -57,6 +68,12 @@ class MusicLibraryHostModule extends InterconnectHostModule {
   final DateTime Function() _now;
   static const String ticketHeader = 'x-fushi-music-ticket';
   final Map<String, _ReadSession> _sessions = <String, _ReadSession>{};
+
+  /// 每台设备（配对身份）正在听的合集。
+  final Map<String, _PlaybackHold> _holds = <String, _PlaybackHold>{};
+
+  /// 播放票多久没有动静（没在播、也没取流）就失效。
+  static const Duration kPlaybackIdle = Duration(minutes: 30);
   bool _verifying = false;
 
   late final InterconnectFeature<EngineMusicLibraryHost> unlockFeature =
@@ -82,10 +99,7 @@ class MusicLibraryHostModule extends InterconnectHostModule {
       if (lease == null || !await _isOwner(caller.peerToken)) {
         return shelf.Response(403);
       }
-      final Random random = Random.secure();
-      final String ticket = base64Url.encode(
-        List<int>.generate(32, (int _) => random.nextInt(256)),
-      );
+      final String ticket = _newTicket();
       final DateTime expires = _now().add(const Duration(minutes: 30));
       _sessions.removeWhere(
         (String _, _ReadSession s) =>
@@ -100,12 +114,22 @@ class MusicLibraryHostModule extends InterconnectHostModule {
       return _json(<String, Object>{
         'ticket': ticket,
         'expiresAt': expires.millisecondsSinceEpoch,
+        // 认得播放票（client 据此才去申请，老 host 不会收到它不认识的请求）。
+        'playback': true,
       }).change(headers: const <String, String>{'cache-control': 'no-store'});
     } finally {
       _verifying = false;
     }
   });
 
+  static String _newTicket() {
+    final Random random = Random.secure();
+    return base64Url.encode(
+      List<int>.generate(32, (int _) => random.nextInt(256)),
+    );
+  }
+
+  /// 手动上锁：读票连同这台设备正在听的合集一起收回。
   Future<shelf.Response> _relock(
     InterconnectRequest request,
     InterconnectOwnerCaller caller,
@@ -114,44 +138,178 @@ class MusicLibraryHostModule extends InterconnectHostModule {
     final String? ticket = request.raw.headers[ticketHeader];
     if (_sessions[ticket]?.issuer == caller.credentialFingerprint) {
       _sessions.remove(ticket);
+      _holds.remove(caller.peerIdentity);
     }
     return shelf.Response(204);
   }
+
+  /// `playback`：定下 / 续上 / 放掉正在听的合集。
+  Future<shelf.Response> _playback(
+    InterconnectRequest request,
+    InterconnectOwnerCaller caller,
+    EngineMusicLibraryHost h,
+  ) => _translating(() async {
+    final String? ticket = request.raw.headers[ticketHeader];
+    if (ticket == null) return shelf.Response(403);
+    switch (request.method.toUpperCase()) {
+      case 'PUT':
+        return await _heldView(ticket, caller) == null
+            ? shelf.Response(403)
+            : shelf.Response(204);
+      case 'DELETE':
+        if (_holdOf(caller, ticket: ticket) != null) {
+          _holds.remove(caller.peerIdentity);
+        }
+        return shelf.Response(204);
+    }
+    final _ReadSession? session = _sessions[ticket];
+    final EngineMusicLibraryHost? view = await _view(ticket, caller);
+    if (session == null || view == null) return shelf.Response(403);
+    final Map<String, Object?> body = await _body(request);
+    final String trackId = _string(body, 'trackId');
+    final Object? albumId = body['albumId'];
+    final Object? playlistId = body['playlistId'];
+    // 曲目由 host 定，不收 client 报的清单：授权的范围只能是一个合集。没说是哪个合集
+    //（从搜索结果里点的一首）就只有这一首。
+    final RemoteMusicTrack? only = albumId is String || playlistId is String
+        ? null
+        : await view.track(trackId);
+    final List<RemoteMusicTrack> tracks = albumId is String
+        ? await view.albumTracks(albumId)
+        : playlistId is String
+        ? await view.playlistTracks(playlistId)
+        : <RemoteMusicTrack>[?only];
+    if (!tracks.any((RemoteMusicTrack t) => t.id == trackId)) {
+      return shelf.Response.notFound('Track not in collection');
+    }
+    // 读到一半读票被收回（手动上锁）就不能再凭它定。
+    if (!identical(_sessions[ticket], session)) return shelf.Response(403);
+    final _PlaybackHold hold = _PlaybackHold(
+      ticket: _newTicket(),
+      peer: session.peer,
+      issuer: session.issuer,
+      lease: session.lease,
+      tracks: <String>{for (final RemoteMusicTrack t in tracks) t.id},
+      covers: <String>{
+        for (final RemoteMusicTrack t in tracks)
+          if (t.coverRef case final String ref)
+            musicHostCoverRefWithoutMark(ref),
+      },
+      lastActive: _now(),
+    );
+    _holds[session.peer] = hold;
+    return _json(<String, Object>{
+      'ticket': hold.ticket,
+      'trackIds': hold.tracks.toList(),
+      'coverRefs': hold.covers.toList(),
+    }).change(headers: const <String, String>{'cache-control': 'no-store'});
+  });
 
   Future<EngineMusicLibraryHost?> _view(
     String ticket,
     InterconnectCaller caller,
   ) async {
     final _ReadSession? s = _sessions[ticket];
-    if (!_usesTls() || s == null || s.issuer != caller.credentialFingerprint) {
+    if (s == null) return null;
+    return _open(
+      s,
+      caller,
+      alive: () => s.expires.isAfter(_now()) && identical(_sessions[ticket], s),
+      drop: () => _sessions.remove(ticket),
+    );
+  }
+
+  /// [caller] 这台设备正在听的合集；给了 [ticket] 时还要票对得上。
+  _PlaybackHold? _holdOf(InterconnectCaller caller, {String? ticket}) {
+    for (final _PlaybackHold h in _holds.values) {
+      if (h.issuer == caller.credentialFingerprint &&
+          (ticket == null || h.ticket == ticket)) {
+        return h;
+      }
+    }
+    return null;
+  }
+
+  /// 凭播放票（或同一台设备的流票，[ticket] 为 null）读正在听的合集；成功算一次动静。
+  Future<({EngineMusicLibraryHost view, _PlaybackHold hold})?> _heldView(
+    String? ticket,
+    InterconnectCaller caller,
+  ) async {
+    final _PlaybackHold? hold = _holdOf(caller, ticket: ticket);
+    if (hold == null) return null;
+    final EngineMusicLibraryHost? view = await _open(
+      hold,
+      caller,
+      alive: () =>
+          _now().difference(hold.lastActive) < kPlaybackIdle &&
+          identical(_holds[hold.peer], hold),
+      drop: () => _holds.remove(hold.peer),
+    );
+    if (view == null) return null;
+    hold.lastActive = _now();
+    return (view: view, hold: hold);
+  }
+
+  /// 两种票共用的核验：同一份凭据、仍配对且仍是「我的设备」、口令没换过、还在期限内。
+  /// 核验不过就 [drop]（凭据不对的除外：那不是这张票的主人）。
+  Future<EngineMusicLibraryHost?> _open(
+    _Grant grant,
+    InterconnectCaller caller, {
+    required bool Function() alive,
+    required void Function() drop,
+  }) async {
+    if (!_usesTls() || grant.issuer != caller.credentialFingerprint) {
       return null;
     }
     final InterconnectPairedCaller? peer = await caller.asPairedPeer();
     if (peer == null ||
-        peer.peerIdentity != s.peer ||
+        peer.peerIdentity != grant.peer ||
         !await _isOwner(peer.peerToken)) {
-      _sessions.remove(ticket);
+      drop();
       return null;
     }
-    final EngineMusicLibraryHost? view = await s.lease.readView();
-    if (view == null ||
-        !s.expires.isAfter(_now()) ||
-        !identical(_sessions[ticket], s)) {
-      _sessions.remove(ticket);
+    final EngineMusicLibraryHost? view = await grant.lease.readView();
+    if (view == null || !alive()) {
+      drop();
       return null;
     }
     return view;
   }
 
+  /// 别的功能借同一张读票（上锁的音乐插件，`interconnect_plugin_relay.dart`）：有效就回「此刻还有没有
+  /// 效」的同步判据，无效回 null。只认读票，正在听的合集那张不算。
+  Future<bool Function()?> openSession(
+    String ticket,
+    InterconnectCaller caller,
+  ) async {
+    if (await _view(ticket, caller) == null) return null;
+    final _ReadSession? s = _sessions[ticket];
+    return s == null
+        ? null
+        : () => s.expires.isAfter(_now()) && identical(_sessions[ticket], s);
+  }
+
   /// 流票只保存服务器构造的解析器。每次 Range 重新核验，客户端 options 不能授予权限。
+  ///
+  /// 读票到期后，同一台设备正在听的合集里的曲目照样取：起播时凭读票签的流不会断在半首。
   LibraryMediaResolver sessionResolver(
     String ticket,
     InterconnectCaller caller,
     LibraryMediaStreamKind kind,
   ) => (LibraryMediaRequest request) async {
-    final EngineMusicLibraryHost? view = await _view(ticket, caller);
+    EngineMusicLibraryHost? view = await _view(ticket, caller);
     if (view == null) {
-      throw const LibraryMediaUnavailable(403, 'Session expired');
+      final ({EngineMusicLibraryHost view, _PlaybackHold hold})? held =
+          await _heldView(null, caller);
+      final String? track = held == null
+          ? null
+          : kind == LibraryMediaStreamKind.musicVideo
+          ? await held.view.videoTrackUid(request.id)
+          : request.id;
+      if (held == null || !held.hold.tracks.contains(track)) {
+        throw const LibraryMediaUnavailable(403, 'Session expired');
+      }
+      view = held.view;
     }
     if (kind == LibraryMediaStreamKind.musicTrack) {
       return view.trackSource(request);
@@ -210,6 +368,13 @@ class MusicLibraryHostModule extends InterconnectHostModule {
       feature: unlockFeature,
       gate: InterconnectGate.ownerDevice(isOwner: _isOwner),
       handler: _relock,
+    ),
+    InterconnectRoute.on<InterconnectOwnerCaller, EngineMusicLibraryHost>(
+      const InterconnectPath.exact('$kRemoteMusicRoutePrefix/playback'),
+      methods: const <String>{'POST', 'PUT', 'DELETE'},
+      feature: unlockFeature,
+      gate: InterconnectGate.ownerDevice(isOwner: _isOwner),
+      handler: _playback,
     ),
     // 远程 MV 匹配 / 绑定（q9）：host 装了匹配器才有，没装由端点表回 404（能力位 `videoMatch` 读同一份
     // 声明）。重新匹配与候选各只有一个方法；手动绑定与「列出绑定」同路径，GET 落到下面的子树路由。
@@ -291,10 +456,16 @@ class MusicLibraryHostModule extends InterconnectHostModule {
       return _translating(() => _route(h, request, method, seg, q));
     }
     if (method != 'GET' && method != 'HEAD') return shelf.Response(403);
-    final EngineMusicLibraryHost? view = await _view(ticket, caller);
-    if (view == null) return shelf.Response(403);
+    EngineMusicLibraryHost? view = await _view(ticket, caller);
+    if (view == null) {
+      final ({EngineMusicLibraryHost view, _PlaybackHold hold})? held =
+          await _heldView(ticket, caller);
+      if (held == null || !held.hold.allows(seg)) return shelf.Response(403);
+      view = held.view;
+    }
+    final EngineMusicLibraryHost scoped = view;
     final shelf.Response response = await _translating(
-      () => _route(view, request, method, seg, q),
+      () => _route(scoped, request, method, seg, q),
     );
     return response.change(
       headers: const <String, String>{'cache-control': 'no-store'},
@@ -538,24 +709,34 @@ class MusicLibraryHostModule extends InterconnectHostModule {
         return applied == null
             ? shelf.Response.notFound('Video not found')
             : _json(<String, Object?>{'offsetMs': applied});
+      case <String>['discs']:
+        if (method != 'GET') return shelf.Response(405);
+        return _json((await h.discs()).toJson());
+      case <String>['discs', final String uid, 'art']:
+        if (method != 'GET') return shelf.Response(405);
+        final Uint8List? art = await h.discArt(uid);
+        return art == null
+            ? shelf.Response.notFound('No disc art')
+            : _image(art);
       case <String>['covers', final String ref]:
         if (method != 'GET' && method != 'HEAD') return shelf.Response(405);
         final MusicHostCover? cover = await h.cover(ref);
         if (cover == null) return shelf.Response.notFound('No cover');
         final File? file = cover.file;
         if (file != null) return serveFileWithRange(file, request.raw);
-        final Uint8List bytes = cover.bytes!;
-        return shelf.Response.ok(
-          bytes,
-          headers: <String, String>{
-            'Content-Type': _imageMime(bytes),
-            'Content-Length': '${bytes.length}',
-            'Cache-Control': 'private, max-age=3600',
-          },
-        );
+        return _image(cover.bytes!);
     }
     return shelf.Response.notFound('Not found');
   }
+
+  static shelf.Response _image(Uint8List bytes) => shelf.Response.ok(
+    bytes,
+    headers: <String, String>{
+      'Content-Type': _imageMime(bytes),
+      'Content-Length': '${bytes.length}',
+      'Cache-Control': 'private, max-age=3600',
+    },
+  );
 
   static shelf.Response _json(Object? body) => shelf.Response.ok(
     jsonEncode(body),
@@ -631,10 +812,55 @@ bool _isVideoCandidates(String path) => switch (_segments(path)) {
   _ => false,
 };
 
-final class _ReadSession {
-  const _ReadSession(this.peer, this.issuer, this.expires, this.lease);
+/// 一张临时授权的票：绑在一台配对设备的一份凭据、一代口令上。
+sealed class _Grant {
+  const _Grant({required this.peer, required this.issuer, required this.lease});
+
   final String peer;
   final String issuer;
-  final DateTime expires;
   final MusicReadLease lease;
+}
+
+/// 读票：期限内浏览整库。
+final class _ReadSession extends _Grant {
+  const _ReadSession(
+    String peer,
+    String issuer,
+    this.expires,
+    MusicReadLease lease,
+  ) : super(peer: peer, issuer: issuer, lease: lease);
+
+  final DateTime expires;
+}
+
+/// 播放票：只管正在听的一个合集。
+final class _PlaybackHold extends _Grant {
+  _PlaybackHold({
+    required this.ticket,
+    required super.peer,
+    required super.issuer,
+    required super.lease,
+    required this.tracks,
+    required this.covers,
+    required this.lastActive,
+  });
+
+  final String ticket;
+  final Set<String> tracks;
+  final Set<String> covers;
+  DateTime lastActive;
+
+  /// 播放用得到的那几条路由，且只认合集里的曲目 / 封面。
+  bool allows(List<String> seg) => switch (seg) {
+    <String>['tracks', final String uid] ||
+    <String>[
+      'tracks',
+      final String uid,
+      'lyrics' || 'videos',
+    ] => tracks.contains(uid),
+    <String>['covers', final String ref] => covers.contains(
+      musicHostCoverRefWithoutMark(ref),
+    ),
+    _ => false,
+  };
 }

@@ -72,17 +72,50 @@ class LocalMusicPluginManager extends MusicPluginManager {
       throw StateError('请先解锁');
     }
     _ensureWritable('music plugin privacy');
-    if (isLocked(id) == locked) return;
+    // 只看本机的标记：借来的插件不是本机的，没有锁可改。
+    if (lockMarker(id).existsSync() == locked) return;
     // 标记变更与会话检查间不得让出执行权。
     if (locked) {
       lockMarker(id).createSync(recursive: true);
     } else {
       lockMarker(id).deleteSync();
+      _dropGuestMarker(id);
     }
     onLockChanged?.call();
     notifyChanged();
     if (locked) await _dropInstance(id);
   }
+
+  /// 主人允许「我的设备」凭媒体口令临时借用上锁的 [id]（拍板台 tDyEtCXue1）。与上锁标记一样是
+  /// 单独的本机文件：不进设置同步，免得把上锁插件的名字带出去。取消上锁 / 卸载即作废。
+  File _guestMarker(String id) => File('${rootDir.path}/.guest-$id');
+
+  void _dropGuestMarker(String id) {
+    final File f = _guestMarker(id);
+    if (f.existsSync()) f.deleteSync();
+  }
+
+  bool isGuestAllowed(String id) =>
+      MusicPluginManager.isValidId(id) &&
+      lockMarker(id).existsSync() &&
+      _guestMarker(id).existsSync();
+
+  Future<void> setGuestAllowed(String id, bool allowed) async {
+    if (!MusicPluginManager.isValidId(id)) throw ArgumentError.value(id);
+    requireVisible(id);
+    if (!lockMarker(id).existsSync()) throw StateError('插件没有上锁');
+    _ensureWritable('music plugin privacy');
+    if (allowed) {
+      _guestMarker(id).createSync();
+    } else {
+      _dropGuestMarker(id);
+    }
+    notifyChanged();
+  }
+
+  /// 允许借用的上锁插件（不看本机这会儿有没有解锁：借用由对方输的口令授权）。
+  Future<List<InstalledMusicPlugin>> listGuestAllowed() =>
+      _scan((String id) => isGuestAllowed(id));
 
   @override
   void sessionChanged() {
@@ -173,7 +206,12 @@ class LocalMusicPluginManager extends MusicPluginManager {
   }
 
   /// 只列本机已安装的插件（管理页、来源共享打包用；不含中继的）。
-  Future<List<InstalledMusicPlugin>> listInstalled() async {
+  Future<List<InstalledMusicPlugin>> listInstalled() =>
+      _scan((String id) => !isHidden(id));
+
+  Future<List<InstalledMusicPlugin>> _scan(
+    bool Function(String id) show,
+  ) async {
     if (!rootDir.existsSync()) return const <InstalledMusicPlugin>[];
     // 与 [instance] 同一份内存真相源：写盘进行中也不会读到旧状态。
     final Map<String, bool> enabled = await _enabledState();
@@ -183,7 +221,7 @@ class LocalMusicPluginManager extends MusicPluginManager {
       final String id = e.uri.pathSegments
           .where((String s) => s.isNotEmpty)
           .last;
-      if (!MusicPluginManager.isValidId(id) || isHidden(id)) continue;
+      if (!MusicPluginManager.isValidId(id) || !show(id)) continue;
       final Map<String, Object?> r = await MusicPluginNativeAsync.verify(
         e.path,
       );
@@ -202,7 +240,7 @@ class LocalMusicPluginManager extends MusicPluginManager {
         ),
       );
     }
-    out.removeWhere((InstalledMusicPlugin p) => isHidden(p.id));
+    out.removeWhere((InstalledMusicPlugin p) => !show(p.id));
     out.sort(MusicPluginManager.compareByName);
     return out;
   }
@@ -344,6 +382,7 @@ class LocalMusicPluginManager extends MusicPluginManager {
       await _dropInstance(id);
       final Directory dir = Directory('${rootDir.path}/$id');
       if (dir.existsSync()) await dir.delete(recursive: true);
+      _dropGuestMarker(id);
       await _clearData(id);
       final Map<String, bool> state = await _enabledState()
         ..remove(id);
@@ -356,20 +395,37 @@ class LocalMusicPluginManager extends MusicPluginManager {
 
   /// 取（必要时打开）某插件的实例。已作废的实例自动重建。没装 / 已停用 / 正在卸载抛
   /// [MusicPluginUnavailableException]（不碰插件代码）。
-  Future<MusicPluginInstance> instance(String id) async {
+  Future<MusicPluginInstance> instance(String id) =>
+      _instance(id, requireVisible);
+
+  /// 借用的那一面：只开主人允许借用的，与本机共用同一个实例。
+  Future<MusicPluginInstance> guestInstance(String id) =>
+      _instance(id, (String id) {
+        if (isGuestAllowed(id)) return;
+        throw MusicPluginUnavailableException(
+          '插件未安装',
+          pluginId: id,
+          reason: MusicPluginUnavailableReason.notInstalled,
+        );
+      });
+
+  Future<MusicPluginInstance> _instance(
+    String id,
+    void Function(String id) admit,
+  ) async {
     if (!MusicPluginManager.isValidId(id)) {
       throw MusicPluginException('插件 id 不合法', pluginId: id);
     }
     final Map<String, bool> enabled = await _enabledState();
     while (true) {
-      _requireUsable(id, enabled);
+      _requireUsable(id, enabled, admit);
       final Future<MusicPluginInstance>? existing = _instances[id];
       if (existing == null) break;
       try {
         final MusicPluginInstance inst = await existing;
         // 等待期间可能被停用 / 卸载（那时实例已被 _dropInstance 关掉，这里不会是活的）。
         if (inst.isAlive) {
-          _requireUsable(id, enabled);
+          _requireUsable(id, enabled, admit);
           return inst;
         }
       } on MusicPluginException {
@@ -383,11 +439,11 @@ class LocalMusicPluginManager extends MusicPluginManager {
       }
     }
     // 从这里到登记新实例之间没有 await：判定与登记对其它调用方是原子的。
-    _requireUsable(id, enabled);
+    _requireUsable(id, enabled, admit);
     final Future<MusicPluginInstance> opening = _openMusic(id);
     _instances[id] = opening;
     final MusicPluginInstance opened = await opening;
-    requireVisible(id);
+    admit(id);
     return opened;
   }
 
@@ -421,8 +477,12 @@ class LocalMusicPluginManager extends MusicPluginManager {
     return inst;
   }
 
-  void _requireUsable(String id, Map<String, bool> enabled) {
-    requireVisible(id);
+  void _requireUsable(
+    String id,
+    Map<String, bool> enabled,
+    void Function(String id) admit,
+  ) {
+    admit(id);
     if (_uninstalling.contains(id) ||
         !Directory('${rootDir.path}/$id').existsSync()) {
       throw MusicPluginUnavailableException(

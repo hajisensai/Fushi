@@ -19,15 +19,19 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_engine/media/music/music_disc_art_scan.dart';
 
-/// 一个图片文件的身份：大小 + 修改时间（毫秒）。两者都没变视作同一份内容。
-typedef MusicDiscArtFileStamp = ({int size, int modifiedMs});
+export 'package:fushi_engine/media/music/music_disc_art_scan.dart'
+    show
+        MusicDiscArtFileStamp,
+        musicDiscArtFileStamp,
+        musicDiscArtFileStampSync;
 
 /// 缓存文件格式版本：判据 / 几何算法改了就加一，旧缓存整份作废。
 const int kMusicDiscArtStoreVersion = 1;
 
 /// 盘面图识别结果的落盘缓存（进程内单例；读写都在第一次用时懒加载）。
-class MusicDiscArtStore {
+class MusicDiscArtStore implements MusicDiscFaceVerdicts {
   MusicDiscArtStore._();
 
   static final MusicDiscArtStore instance = MusicDiscArtStore._();
@@ -65,6 +69,7 @@ class MusicDiscArtStore {
   Future<void>? _saving;
 
   /// 读入缓存文件（只读一次；读不了 / 格式不对当空缓存）。
+  @override
   Future<void> ensureLoaded() => _loading ??= _load();
 
   Future<void> _load() async {
@@ -122,12 +127,14 @@ class MusicDiscArtStore {
   }
 
   /// [path] 按内容判过的结论；文件身份对不上（或没判过）为 null。需先 [ensureLoaded]。
+  @override
   bool? faceVerdict(String path, MusicDiscArtFileStamp stamp) {
     final ({MusicDiscArtFileStamp stamp, bool isFace})? hit = _faces[path];
     return hit != null && hit.stamp == stamp ? hit.isFace : null;
   }
 
   /// 记下 [path] 按内容判的结论。
+  @override
   void putFaceVerdict(String path, MusicDiscArtFileStamp stamp, bool isFace) {
     final ({MusicDiscArtFileStamp stamp, bool isFace})? old = _faces[path];
     if (old != null && old.stamp == stamp && old.isFace == isFace) return;
@@ -164,6 +171,7 @@ class MusicDiscArtStore {
   }
 
   /// 去掉按内容判的结论里 [stale] 为真的条目（重新列过目录、已不再是候选的图）。
+  @override
   void removeFaceVerdictsWhere(bool Function(String path) stale) {
     final int before = _faces.length;
     _faces.removeWhere((String path, _) => stale(path));
@@ -246,27 +254,5 @@ class MusicDiscArtStore {
     _loading = null;
     _file = null;
     _dirty = false;
-  }
-}
-
-/// 读 [path] 的文件身份；不存在 / 读不了为 null。同步版，在后台 isolate 里用。
-MusicDiscArtFileStamp? musicDiscArtFileStampSync(String path) {
-  try {
-    final FileStat st = File(path).statSync();
-    if (st.type != FileSystemEntityType.file) return null;
-    return (size: st.size, modifiedMs: st.modified.millisecondsSinceEpoch);
-  } on Object {
-    return null;
-  }
-}
-
-/// 读 [path] 的文件身份；不存在 / 读不了为 null。
-Future<MusicDiscArtFileStamp?> musicDiscArtFileStamp(String path) async {
-  try {
-    final FileStat st = await File(path).stat();
-    if (st.type != FileSystemEntityType.file) return null;
-    return (size: st.size, modifiedMs: st.modified.millisecondsSinceEpoch);
-  } on Object {
-    return null;
   }
 }

@@ -87,7 +87,9 @@
 // Alternative: "autoAssist": {"enabled": true} instead of "autoGate".
 // This mode launches --assist-hosted at normal priority, at most one per
 // poll and "maxRunning" at once, only while idle and only after two
-// observations of the same queued shard or queued host library dependency.
+// observations of the same queued shard, other shared part of the fast gate
+// (test_flow/shared_jobs.dart) or queued host library dependency. With the
+// libraries cached there is no such dependency: the parts queue at once.
 // Its claim records cannot settle a whole gate, and a run that ended green
 // because nothing was queued any more may be repeated ([kAutoAssistMaxStarts]).
 // With cloud machines (sched_remote_cloud.dart) it is on without being asked
@@ -113,6 +115,7 @@ import '../test_flow/local_gate_lock.dart'
 import '../test_flow/local_gate_conclusion.dart'
     show gateCodeHash, readGateConclusion;
 import '../test_flow/merge_permission.dart';
+import '../test_flow/shared_jobs.dart' show isSharedCheck;
 import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_launch.dart' show kSchedScopeEnv, schedDartExecutable;
 import 'sched_model.dart' show SchedPriority, kLocalGatePriorityEnv;
@@ -419,6 +422,8 @@ class AutoGatePr {
     bool uncertain = false;
     final Set<String> queued = <String>{};
     final Set<String> taken = <String>{};
+    final Set<String> fastQueued = <String>{};
+    final Set<String> fastTaken = <String>{};
     final libraries = LibraryQueue();
     bool planned = false;
     for (final Object? check in rollup) {
@@ -435,6 +440,9 @@ class AutoGatePr {
         check['status']?.toString().toLowerCase(),
         check['conclusion']?.toString().toLowerCase(),
       );
+      if (isSharedCheck(name)) {
+        (check['status'] == 'QUEUED' ? fastQueued : fastTaken).add(name);
+      }
       final RegExpMatch? match = _unit.firstMatch(name);
       if (match == null || int.parse(match[1]!) >= int.parse(match[2]!)) {
         continue;
@@ -447,6 +455,11 @@ class AutoGatePr {
         uncertain = true;
       }
       (status == 'QUEUED' ? queued : taken).add(name);
+    }
+    // Of a full run, assistance takes the units and nothing else.
+    if (totals.isEmpty) {
+      queued.addAll(fastQueued);
+      taken.addAll(fastTaken);
     }
     // local_gate checks the actual plan, head and timing record before setup.
     if (planned) queued.addAll(libraries.jobs);
