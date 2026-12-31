@@ -10,6 +10,12 @@
 # `::fushi-dist exit:: <nonce> <code>[ <fields>]`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
 # built (the coordinator tries another machine; it is not a red build).
 #
+# An Android build that stopped only because a dependency's download broke off
+# goes on here, in the same checkout, up to MAX_RESUMES times (build_cut_off):
+# what it had built stays, while a red sends the whole build to the
+# coordinator's own machine from nothing (BUG-6970). Any other failure is red at
+# once.
+#
 # An Android release build needs a signing key and the app's Rust libraries
 # for every target ABI (app/build.gradle refuses to build without them). The
 # libraries are built here (cached per crate source and ABI); the key is a
@@ -33,6 +39,7 @@ root=$(pwd)
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
 mkdir -p "$state"
 EX_TOOLCHAIN=78
+MAX_RESUMES=2
 
 refuse() { echo "error: $*" >&2; exit 2; }
 lack() { echo "toolchain: $*" >&2; exit "$EX_TOOLCHAIN"; }
@@ -210,6 +217,30 @@ finish() {
   wp_exit "$1"
 }
 
+# Whether the build whose output starts after line $1 of the log failed for
+# nothing but downloads that broke off: every failure Gradle reports ("* What
+# went wrong:" up to its "* Try:") is a resource it could not get, and none is
+# an answer the repository gave -- a file that is not there ("Could not
+# find"), a refusal (4xx, less 408 / 429). One failure of any other kind (a
+# compile error next to it, --continue) and it is no such build.
+build_cut_off() {
+  tail -n "+$(($1 + 1))" "$log" | tr -d '\r' | awk '
+    function close_one() {
+      if (!open) return
+      open = 0
+      seen++
+      if (cut && !said_no) cuts++
+    }
+    /^\* What went wrong:/ { close_one(); open = 1; cut = 0; said_no = 0; next }
+    /^\* Try:/ { close_one(); next }
+    !open { next }
+    /> Could not get resource / || /> Could not (GET|HEAD) / { cut = 1 }
+    /> Could not find / { said_no = 1 }
+    /Received status code 4[0-9][0-9]/ && !/Received status code (408|429)/ { said_no = 1 }
+    END { close_one(); exit !(seen > 0 && cuts == seen) }
+  '
+}
+
 if [ "$need" = android ]; then
   # The Rust libraries app/build.gradle requires for each target ABI.
   abis=
@@ -275,7 +306,8 @@ fi
 
 case "$tool" in
   flutter)
-    cd fushi && run_child flutter build "$target" --no-pub "$@" ;;
+    cd fushi || finish 1
+    build=(flutter build "$target" --no-pub "$@") ;;
   gradle)
     # Gradle reads flutter.sdk (and the generated plugin settings) from what
     # the Flutter tool writes. Not --no-pub: the tool rewrites the plugin
@@ -286,12 +318,26 @@ case "$tool" in
       finish 1
     cd fushi/android || finish 1
     if [ -n "$windows" ]; then
-      run_child cmd.exe //c gradlew.bat "$@"
+      build=(cmd.exe //c gradlew.bat "$@")
     else
-      run_child bash ./gradlew "$@"
+      build=(bash ./gradlew "$@")
     fi ;;
 esac
-status=$?
+resumes=0
+while :; do
+  from=$(wc -l < "$log")
+  run_child "${build[@]}"
+  status=$?
+  [ "$status" -ne 0 ] && [ "$need" = android ] && build_cut_off "$from" || break
+  if [ "$resumes" -ge "$MAX_RESUMES" ]; then
+    echo "==> a download broke off again after $resumes resumes: given up" \
+      "here; no compile error was seen" >> "$log"
+    break
+  fi
+  resumes=$((resumes + 1))
+  echo "==> the build stopped at a download that broke off, not at the code:" \
+    "resuming it here ($resumes of $MAX_RESUMES)" >> "$log"
+done
 cd "$root" || true
 if [ "$status" -ne 0 ] && [ "$need" = windows ]; then
   # The plugin links as Windows sees them (Git Bash resolves links itself, so

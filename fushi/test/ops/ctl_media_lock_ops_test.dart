@@ -6,13 +6,11 @@
 //
 // 操作清单不手写：从生产操作目录里按参数名认出「收作品键」的操作，每一个都要么在 [_cases]
 // 里有调用样例，要么在 [_exempt] 里写明为什么不查锁——新加的操作两边都没有就红。
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart' show DiagnosticLevel;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show GlobalKey, Locale, NavigatorState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -623,7 +621,7 @@ class _Model extends BookMetaTestModel {
   _Model(super.db, super.prefs, super.thumbs);
 
   @override
-  final GlobalKey<NavigatorState> navigatorKey = _NavigatorKey();
+  final GlobalKey<NavigatorState> navigatorKey = const _NavigatorKey();
 
   @override
   Locale get appLocale => const Locale('ja');
@@ -642,7 +640,7 @@ class _Model extends BookMetaTestModel {
 }
 
 class _NavigatorKey extends GlobalKey<NavigatorState> {
-  _NavigatorKey() : super.constructor();
+  const _NavigatorKey() : super.constructor();
 
   @override
   NavigatorState? get currentState => _Navigator();
