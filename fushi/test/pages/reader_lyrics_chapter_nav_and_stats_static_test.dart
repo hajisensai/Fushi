@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -18,6 +20,12 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 端到端那层在 `integration_test/reader_lyrics_settings_and_chapter_nav_itest.dart`。
 void main() {
   final String src = readReaderPageSource();
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
+  String lyricsGate(String method) => reader.code(
+    nodesOf<IfStatement>(reader.body(method))
+        .firstWhere((node) => node.expression.toSource() == '_lyrics.mode')
+        .thenStatement,
+  );
 
   group('BUG-2596 歌词模式跳章', () {
     test('_jumpToChapterAnchor 在歌词模式先分流到 _jumpToChapterInLyricsMode', () {
@@ -184,12 +192,13 @@ void main() {
         src,
         '  bool _shouldRenderReaderControl(ReaderControlItem item)',
       );
-      final int renderCase = render.indexOf(
-        'case ReaderControlItem.jumpHistory:',
-      );
-      expect(renderCase, greaterThan(0));
+
       expect(
-        render.substring(renderCase, render.indexOf(';', renderCase) + 1),
+        switchCaseBody(
+          render,
+          'case ReaderControlItem.jumpHistory:',
+          nextLabels: const ['case ReaderControlItem.'],
+        ),
         contains('return true;'),
         reason: '入口不随历史有无消失',
       );
@@ -197,11 +206,10 @@ void main() {
         src,
         '  ReaderHeaderAction _readerControlAction(',
       );
-      final int at = action.indexOf('case ReaderControlItem.jumpHistory:');
-      expect(at, greaterThan(0));
-      final String jumpCase = action.substring(
-        at,
-        action.indexOf('case ReaderControlItem.', at + 10),
+      final String jumpCase = switchCaseBody(
+        action,
+        'case ReaderControlItem.jumpHistory:',
+        nextLabels: const ['case ReaderControlItem.'],
       );
       expect(jumpCase, contains('_jumpHistory.isEmpty'));
       expect(jumpCase, contains('? null'), reason: '无历史时置灰');
@@ -218,10 +226,8 @@ void main() {
       );
       final int gate = body.indexOf('if (_lyrics.mode)');
       expect(gate, greaterThan(0));
-      final String lyricsBranch = body.substring(
-        gate,
-        body.indexOf('}', body.indexOf('return;', gate)),
-      );
+      final String lyricsBranch = lyricsGate('_jumpToFavoriteSentence');
+      expect(lyricsBranch, contains('return;'));
       expect(containsIdentifierCall(lyricsBranch, '_favoriteAudioCue'), isTrue);
       expect(containsIdentifierCall(lyricsBranch, 'skipToCue'), isTrue);
       expect(body.indexOf('_navigateToChapterAndWait('), greaterThan(gate));
@@ -247,10 +253,7 @@ void main() {
       final String body = methodBody(src, '  void _onCueChanged()');
       final int lyrics = body.indexOf('if (_lyrics.mode) {');
       expect(lyrics, greaterThan(0));
-      final String lyricsBranch = body.substring(
-        lyrics,
-        body.indexOf('\n    }\n', lyrics),
-      );
+      final String lyricsBranch = lyricsGate('_onCueChanged');
       expect(
         containsIdentifierCall(lyricsBranch, '_syncLyricsOverlayCue'),
         isTrue,
@@ -327,15 +330,15 @@ void main() {
     });
 
     test('进歌词：结算正文页、脱开正文面、当前句成为第一个单元', () {
-      final String body = methodBody(src, '  Future<void> _toggleLyricsMode()');
-      final int entering = body.indexOf(
-        'if (entering) {',
-        body.indexOf('try {'),
+      final String enter = reader.code(
+        nodesOf<IfStatement>(reader.body('_toggleLyricsMode'))
+            .singleWhere(
+              (node) =>
+                  node.expression.toSource() == 'entering' &&
+                  node.elseStatement != null,
+            )
+            .thenStatement,
       );
-      final int exiting = body.indexOf('} else {', entering);
-      expect(entering, greaterThan(0));
-      expect(exiting, greaterThan(entering));
-      final String enter = body.substring(entering, exiting);
       final int leave = enter.indexOf('_readLedger.leave();');
       final int detach = enter.indexOf('setReaderDetached(true);');
       final int on = enter.indexOf('_rebuild(_lyrics.enter);');
@@ -413,10 +416,7 @@ void main() {
         greaterThan(flush.indexOf('return;', gate)),
         reason: '歌词模式的存档来自当前句，不拿正文停着的那页去盖',
       );
-      final String owns = src.substring(
-        src.indexOf('  bool get _cueOwnsReadingPosition =>'),
-        src.indexOf(';', src.indexOf('  bool get _cueOwnsReadingPosition =>')),
-      );
+      final String owns = reader.declarationCode('_cueOwnsReadingPosition');
       expect(owns, contains('_lyrics.mode ||'));
     });
 

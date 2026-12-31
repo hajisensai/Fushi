@@ -1833,7 +1833,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
   }
 
-  /// 封面网格下在线组的一排：分区页签 + 推荐页的来源下拉（[sourceMenu]）。
+  /// 封面网格下在线组的一排：分区页签 + 推荐页的来源下拉（[sourceMenu]）。来源名长短
+  /// 不定（服务器名由用户起），下拉最多占半排、超出省略；页签用其余的宽，放不下时横滑。
   Widget? _inlineOnlineTabs(Widget? groupTabs, {required bool sourceMenu}) {
     final Widget? menu = sourceMenu
         ? musicRecommendSourceMenu(
@@ -1843,13 +1844,18 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           )
         : null;
     if (groupTabs == null || menu == null) return groupTabs ?? menu;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 12,
-      children: <Widget>[
-        Flexible(child: groupTabs),
-        menu,
-      ],
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) => Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: <Widget>[
+          Flexible(child: groupTabs),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: c.maxWidth / 2),
+            child: menu,
+          ),
+        ],
+      ),
     );
   }
 

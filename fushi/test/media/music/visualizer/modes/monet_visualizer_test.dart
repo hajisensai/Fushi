@@ -603,6 +603,12 @@ void main() {
         const LyricVisualizerSubtitleSettings(hideTranslation: true),
       );
       expect(hidden.tracks, isEmpty);
+      FontWeight? weightOf(MonetSubtitleTrack t) =>
+          (t.painter.text! as TextSpan).style!.fontWeight;
+      expect(both.tracks.map(weightOf), <FontWeight>[
+        FontWeight.w500,
+        FontWeight.w400,
+      ]);
       both.dispose();
       single.dispose();
       hidden.dispose();

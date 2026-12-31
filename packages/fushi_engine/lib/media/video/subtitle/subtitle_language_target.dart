@@ -14,10 +14,11 @@
 /// 语言未知时一律返回 null，**不猜**——尤其不许兜底成日语（本 app 没有全局学习语言）。
 library;
 
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
     show
         normalizeSubtitleLanguageCode,
         subtitleLabelLanguageCodes,
+        subtitleLabelTokens,
         trackPreferenceLanguageCode;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource;
@@ -141,18 +142,13 @@ String? subtitleTokenLanguageCode(String? token) {
   return chineseScriptOfLanguageTag(token) != null ? 'zh' : null;
 }
 
-Iterable<String> _labelWords(String label) => label
-    .toLowerCase()
-    .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
-    .where((String w) => w.isNotEmpty);
-
 /// 轨标题 / 标签里表明的中文书写系统（`繁體中文` / `Simplified Chinese` / `CHT` /
 /// `中文 (Taiwan)`）。两种都出现（`简繁双语`）或都没有时返回 null。
 ChineseScript? chineseScriptOfLabel(String? label) {
   final String text = label ?? '';
   if (text.trim().isEmpty) return null;
   final Set<ChineseScript> seen = <ChineseScript>{};
-  for (final String word in _labelWords(text)) {
+  for (final String word in subtitleLabelTokens(text)) {
     final ChineseScript? script = chineseScriptOfLanguageTag(word);
     if (script != null) seen.add(script);
   }
@@ -171,12 +167,12 @@ ChineseScript? chineseScriptOfLabel(String? label) {
 Set<String> _labelLanguageCodes(String? label) {
   final String text = label ?? '';
   return <String>{
-    ...subtitleLabelLanguageCodes(text),
-    if (chineseScriptOfLabel(text) != null ||
-        _labelWords(
-          text,
-        ).any((String w) => subtitleTokenLanguageCode(w) == 'zh'))
-      'zh',
+    ...subtitleLabelLanguageCodes(
+      text,
+      extraTokenCode: (String word) =>
+          chineseScriptOfLanguageTag(word) != null ? 'zh' : null,
+    ),
+    if (chineseScriptOfLabel(text) != null) 'zh',
   };
 }
 
@@ -281,8 +277,8 @@ const Set<String> _undeclaredLanguageTags = <String>{
 /// 这条轨的语言**认不出**：语言标记没写（或等于没写）、标题里也看不出。
 ///
 /// 与「明确是别的语言」是两回事：没标语言的很可能就是本片语言（老字幕组 MKV 常见），
-/// 外挂字幕早就把它当可用（`rankSidecarSubtitles` 第 2 档）；写了一个本表不认识的语言码
-/// （`heb` / `fil`）则是明确的别的语言。
+/// 外挂字幕早就把它当可用（`rankSidecarSubtitles` 第 2 档）；写了语言码的
+/// （哪怕本表不认识）则是明确的别的语言。
 bool isSubtitleLanguageUnknown(SubtitleSource source) {
   final String tag = (source.language ?? '').trim().toLowerCase();
   if (!_undeclaredLanguageTags.contains(tag.split(RegExp('[-_]')).first)) {

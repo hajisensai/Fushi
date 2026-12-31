@@ -9,13 +9,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
-String _between(String source, String start, String end) {
-  final int from = source.indexOf(start);
-  final int to = source.indexOf(end, from + start.length);
-  expect(from, greaterThanOrEqualTo(0));
-  expect(to, greaterThan(from));
-  return source.substring(from, to);
-}
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('Windows right-click menu is single-flight and above popup WebView', () {
@@ -25,17 +20,11 @@ void main() {
     final String chrome = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     ).readAsStringSync();
-    final String body = _between(
+    final String body = DartSource(
       chrome,
-      'Future<void> _showReaderTextContextMenu(',
-      'Future<void> _handleSelectionMenu(',
-    );
+    ).bodyCode('_showReaderTextContextMenu');
     // 单飞门归 ReaderSelectionController：已在途返回 false，否则占住。
-    final String begin = _between(
-      state,
-      'bool beginTextContextMenu() {',
-      'void endTextContextMenu()',
-    );
+    final String begin = DartSource(state).bodyCode('beginTextContextMenu');
     expect(begin, contains('if (_textContextMenuActive) return false;'));
     expect(begin, contains('_textContextMenuActive = true;'));
     expect(
@@ -59,10 +48,10 @@ void main() {
 
   test('Android caret hit test falls back when WebView returns an element', () {
     final String js = ReaderSelectionScripts.source();
-    final String body = _between(
+    final String body = methodBody(
       js,
       'getCaretRange: function',
-      'getCharacterAtPoint: function',
+      lexicon: SourceLexicon.js,
     );
     final int caret = body.indexOf('caretPositionFromPoint');
     final int textNode = body.indexOf('nodeType === Node.TEXT_NODE');
@@ -77,10 +66,10 @@ void main() {
 
   test('selection handle has a larger touch target and themed inner ball', () {
     final String js = ReaderSelectionScripts.source();
-    final String body = _between(
+    final String body = methodBody(
       js,
       'ensureSelectionHandles: function',
-      '_wireHandle: function',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('width:32px;height:32px'));
     expect(body, contains("'data-fushi-sel-ball'"));

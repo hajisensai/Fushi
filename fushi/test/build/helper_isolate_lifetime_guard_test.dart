@@ -25,6 +25,7 @@ import '../helpers/source_guard.dart';
 /// 收尾，所有者退出是兜底。
 const Set<String> _jobScoped = <String>{
   'packages/fushi_engine/lib/media/audio_cd/audio_cd_ripper.dart',
+  'packages/fushi_engine/lib/media/audiobook/text_chapter_preview.dart',
   'packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart',
   'packages/fushi_music/lib/src/music_scanner.dart',
   'fushi/lib/src/dictionary/dict_resource_materializer.dart',

@@ -1,7 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1909：用户拿到的 galgame 特殊码只是一串字符，而 Fushi 唯一能吃下自定义
 /// H-code 的入口是「导入一个七列 TSV 文件」，首列还必须是游戏 exe 的 SHA-256
@@ -86,14 +86,9 @@ void main() {
   });
 
   test('粘贴入口用 upsert 而不是 replaceFrom（不清掉用户既有 profile）', () {
-    final String page = File(
+    final String body = DartSource.file(
       'lib/src/pages/implementations/texthooker_page.dart',
-    ).readAsStringSync();
-    final int start = page.indexOf('Future<void> _pasteLunaHookCode(');
-    expect(start, greaterThanOrEqualTo(0), reason: '粘贴入口必须存在');
-    final int end = page.indexOf('Future<void> _saveSelectedLunaHookCode(');
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
+    ).bodyCode('_pasteLunaHookCode');
     expect(
       body.contains('store.upsert('),
       isTrue,

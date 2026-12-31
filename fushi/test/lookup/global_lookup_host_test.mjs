@@ -2914,6 +2914,50 @@ function flushTimers() {
     'BUG-1139 ③: 非法 zoom 回落 1（绝不产生 0/NaN 几何）');
 }
 
+// Z1b — 关闭按钮由 host 文档画在 shell 上（不随卡片 zoom），给它让位的右边距写在 iframe 里（随 zoom
+// 缩放）。两边不同尺时，字号调小后让位缩水，关闭按钮盖住词头行最右边的「⋯」：点菜单变成关卡片。
+{
+  const { host, document } = freshHost();
+  const payload = (revision) => ({
+    popups: [
+      { id: 'frame-0', parentIndex: -1, frame: { left: 0, top: 0, width: 360, height: 480 }, settingsJs: 'window.__r = ' + revision + ';' },
+    ],
+  });
+  host.renderStack(payload(0));
+  const shell = shellsOf(document)[0];
+  const iframe = shell.children.find((c) => c.tagName === 'IFRAME');
+  const docEl = iframe.contentDocument.documentElement;
+  const css = document.getElementById('global-lookup-host-style').textContent;
+  const rule = css.match(/\.global-lookup-frame-shell \.global-lookup-close\{([^}]*)\}/)[1];
+  // 规则里的长度：字面量，或「字面量 × --global-lookup-close-scale」，或整个取自一个变量。
+  const length = (property) => {
+    const value = rule.match(new RegExp('(?:^|;)' + property + ':([^;]+)'))[1];
+    const variable = value.match(/var\((--[\w-]+),([\d.]+)(px)?\)/);
+    if (!variable) return parseFloat(value);
+    const live = parseFloat(shell.style[variable[1]]) || (shell.style[variable[1]] === '0px' ? 0 : parseFloat(variable[2]));
+    return variable[3] ? live : live * parseFloat(value.match(/calc\(([\d.]+)px/)[1]);
+  };
+  const popupCss = readFileSync(join(__dirname, '..', '..', 'assets', 'popup', 'popup.css'), 'utf8');
+  const padding = popupCss.match(/html\.global-lookup \.entry-header \{\s*padding-right: ([^;]+);/)[1];
+  const reserved = () => {
+    const variable = padding.match(/var\((--[\w-]+), ([\d.]+)px\)/);
+    return variable ? parseFloat(docEl.style[variable[1]]) || parseFloat(variable[2]) : parseFloat(padding);
+  };
+  const HEAD_HEIGHT = 48;
+  [1, 0.75, 0.5, 1.5, 1].forEach((zoom, i) => {
+    docEl.style.zoom = String(zoom);
+    host.renderStack(payload(i + 1));
+    const covered = length('right') + length('width');
+    assert.ok(covered <= reserved() * zoom,
+      'zoom ' + zoom + ': 关闭按钮占右缘 ' + covered + 'px，只让出了 ' + reserved() * zoom + 'px，会盖住「⋯」');
+    assert.ok(length('width') >= 24 && length('width') === length('height'),
+      'zoom ' + zoom + ': 关闭按钮不能小到点不准');
+    const middle = length('top') + length('height') / 2;
+    assert.ok(Math.abs(middle - HEAD_HEIGHT * zoom / 2) < 0.01,
+      'zoom ' + zoom + ': 关闭按钮与词头行按钮同一条中线');
+  });
+}
+
 // Z2 — the root scrollHeight's viewport floor is the iframe's own height, and
 // its unit under a zoomed documentElement differs per engine: Chromium reports
 // it unzoomed (H / z), WebKitGTK (Linux card helper) already zoomed (H).

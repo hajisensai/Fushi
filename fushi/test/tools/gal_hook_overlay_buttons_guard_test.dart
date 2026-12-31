@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
+
 /// Hook 台词浮窗工具栏的绘制与命中必须来自同一个槽数：Render() 画 N 个按钮，
 /// ControlActionAt() 就得给出 N 个 action，否则点击会落到看不见的按钮上，或者
 /// 整排按钮相对居中布局漂移（浮窗是独立 native 窗口，Dart 侧测不到这层）。
@@ -41,12 +43,7 @@ void main() {
       expect(declared, isNotNull, reason: '找不到 hook_toolbar::$countName 声明');
       final int slots = int.parse(declared!.group(1)!);
 
-      final int tableStart = header.indexOf('$tableName[');
-      expect(tableStart, greaterThan(0), reason: '找不到槽表 $tableName');
-      final String table = header.substring(
-        tableStart,
-        header.indexOf('};', tableStart),
-      );
+      final String table = methodBody(header, '$tableName[');
       final List<String> actions = RegExp(
         '"([a-zA-Z]+)"',
       ).allMatches(table).map((Match m) => m.group(1)!).toList();
@@ -80,16 +77,8 @@ void main() {
       reason: 'OCR 游戏模式槽表必须是 hook 槽表 + OCR 两颗键，hook 键的顺序与语义不变',
     );
 
-    /// 取一个函数体（从签名到第 0 列收尾大括号）。终点必须是本函数自己的收尾，
-    /// 不能拿相邻函数当分隔符 —— 相邻函数一挪位置守卫就崩在切片上，而不是报出
-    /// 真正的问题。
-    String functionBody(String signature) {
-      final int start = toolbarSource.indexOf(signature);
-      expect(start, greaterThan(0), reason: '找不到 $signature 定义');
-      final int end = toolbarSource.indexOf('\n}', start);
-      expect(end, greaterThan(start), reason: '$signature 必须有第 0 列收尾大括号');
-      return toolbarSource.substring(start, end);
-    }
+    String functionBody(String signature) =>
+        methodBody(toolbarSource, signature);
 
     final String glyphBody = functionBody('const wchar_t* SlotGlyph');
     final String iconBody = functionBody('void DrawSlotIcon');
@@ -170,9 +159,9 @@ void main() {
       isFalse,
       reason: '这个常量就是「拖高浮窗 = 放大台词」的耦合来源，不得回来',
     );
-    final int scaleAt = source.indexOf('const float height_scale');
-    expect(scaleAt, greaterThan(0), reason: '非 hook 的歌词条仍按高度缩放，该表达式应当还在');
-    final String scaleExpr = source.substring(scaleAt, scaleAt + 400);
+    final String scaleExpr = maskComments(
+      initializerExpression(source, 'height_scale')!,
+    );
     expect(
       scaleExpr.contains('hook_text_mode_ ? 1.0f'),
       isTrue,

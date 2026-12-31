@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'fushi_sync_server_source_corpus.dart';
 import 'sync_settings_schema_source_corpus.dart';
@@ -27,25 +28,13 @@ void main() {
   bool has(String compacted, String needle) =>
       compacted.contains(needle.replaceAll(RegExp(r'\s+'), ''));
 
-  String clientWidgetSlice(String corpus) {
-    final int start = corpus.indexOf('class _FushiServerConfigWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '客户端配置 widget 丢失');
-    final int end = corpus.indexOf('class _ServerModeWidget', start);
-    expect(end, greaterThan(start));
-    return compactCode(corpus.substring(start, end));
-  }
-
-  String serverWidgetSlice(String corpus) {
-    final int start = corpus.indexOf('class _ServerModeWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '服务器模式 widget 丢失');
-    final int end = corpus.indexOf('class _LanDiscoveryWidget', start);
-    expect(end, greaterThan(start));
-    return compactCode(corpus.substring(start, end));
-  }
+  final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
+  final String client = compactCode(
+    schema.typeCode('_FushiServerConfigWidgetState'),
+  );
+  final String server = compactCode(schema.typeCode('_ServerModeWidgetState'));
 
   test('client 令牌收进「手动填写」折叠 + 已连接只显示状态，不再带 per-peer 说明文案', () {
-    final String corpus = readSyncSettingsSchemaSource();
-    final String client = clientWidgetSlice(corpus);
     // 令牌输入框仍在（手动粘贴对端令牌的回退路径），但收进 ExpansionTile 折叠项。
     expect(
       has(client, 'ExpansionTile('),
@@ -83,8 +72,6 @@ void main() {
   test(
     'server 令牌显示保留 sync_server_token，且不再带 sync_server_token_self_hint 说明',
     () {
-      final String corpus = readSyncSettingsSchemaSource();
-      final String server = serverWidgetSlice(corpus);
       expect(
         has(server, 'Text(t.sync_server_token'),
         isTrue,
@@ -101,9 +88,6 @@ void main() {
   test(
     '令牌取值来源不被对调：client 读配对行的共同凭据（interconnectSharedToken）、server 读 getServerPassword',
     () {
-      final String corpus = readSyncSettingsSchemaSource();
-      final String client = clientWidgetSlice(corpus);
-      final String server = serverWidgetSlice(corpus);
       expect(
         has(client, 'interconnectSharedToken('),
         isTrue,
@@ -130,14 +114,9 @@ void main() {
   test('server 认凭据（_identifyCredential）仍双接受：共享 _token + 任一 per-peer token', () {
     // B3 拆分后认凭据 / _credentialSnapshot 在 auth.part.dart；读合并语料（已归一成 LF）。A2 起认凭据
     // 同时回「这枚凭据归谁」（共享口令 / 某一台设备），函数叫 _identifyCredential。
-    final String s = readFushiSyncServerSource();
-    final int start = s.indexOf(
-      'Future<_CredentialOwner?> _identifyCredential(String password) async {',
+    final String body = compactCode(
+      DartSource.files(fushiSyncServerFiles()).bodyCode('_identifyCredential'),
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '_identifyCredential 丢失');
-    final int end = s.indexOf('Future<String?> _pairedPeerIdentity(', start);
-    expect(end, greaterThan(start));
-    final String body = compactCode(s.substring(start, end));
     expect(
       has(body, 'utf8.encode(_token)'),
       isTrue,

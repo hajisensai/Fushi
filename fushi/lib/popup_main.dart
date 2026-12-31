@@ -19,6 +19,8 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
 import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show withoutFushiPageBackdrop;
@@ -289,10 +291,15 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
       child: MaterialApp(
         navigatorKey: _toastNavigatorKey,
         debugShowCheckedModeBanner: false,
-        builder: (BuildContext context, Widget? child) => _buildWithSpacing(
-          context,
-          child,
-          appModel.themeNotifier.appUiScale,
+        // 本窗不经主 app 根的 wrapWithGlobalNavigation，快捷键绑定表在这里自己递给子树：「弹窗设置」
+        // 面板外的右键（ContextMenuTrigger）从它取绑定，没有就在按下时抛。
+        builder: (BuildContext context, Widget? child) => ShortcutBindingScope(
+          registry: appModel.shortcutRegistry,
+          child: _buildWithSpacing(
+            context,
+            child,
+            appModel.themeNotifier.appUiScale,
+          ),
         ),
         // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
         theme: withoutFushiPageBackdrop(

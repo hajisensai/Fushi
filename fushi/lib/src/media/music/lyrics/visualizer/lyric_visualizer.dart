@@ -760,18 +760,33 @@ class LyricVisualizerContext {
   /// 一律用它。
   LyricVisualizerFont get font => hostFont.withFamily(theme?.fontFamily);
 
-  /// 主题字重 / 字体套到 [base] 上；[base] 没带字体、主题也没指定时用宿主的字体。
+  /// 主题指定的字重，已按 [font] 换算；null = 主题没指定，样式用自己的默认字重。
+  FontWeight? get themeFontWeight {
+    final FontWeight? w = theme?.fontWeight;
+    return w == null ? null : font.weight(w);
+  }
+
+  /// 画歌词用的字重：主题指定的，没有就是样式自己的 [fallback]，都按 [font] 换算。
+  FontWeight fontWeightOr(FontWeight fallback) =>
+      themeFontWeight ?? font.weight(fallback);
+
+  /// 主题字重 / 字体套到 [base] 上；[base] 没带字体、主题也没指定时用宿主的字体。字重按
+  /// [font] 换算。
   TextStyle applyThemeFont(TextStyle base) {
     final TextStyle own = base.fontFamily == null
         ? base.merge(hostFont.style)
         : base;
     final LyricVisualizerTheme? t = theme;
     if (t == null || (t.fontWeight == null && t.fontFamily == null)) {
-      return own;
+      return hostFont.applyWeight(own);
     }
-    return own
-        .copyWith(fontWeight: t.fontWeight)
-        .merge(LyricVisualizerFont.ofStyle(own).withFamily(t.fontFamily).style);
+    return font.applyWeight(
+      own
+          .copyWith(fontWeight: t.fontWeight)
+          .merge(
+            LyricVisualizerFont.ofStyle(own).withFamily(t.fontFamily).style,
+          ),
+    );
   }
 
   /// 歌词显示时间 [displayMs] 这一帧的音频信号：[audio] 包络就绪时是真音频；否则用歌词起字包络

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 
@@ -18,16 +19,10 @@ import 'sync_settings_schema_source_corpus.dart';
 /// 这三条都是「私有 State 的时序」，最强可落地层是对同步设置 schema 合并语料做源码
 /// 守卫（同目录 `interconnect_token_display_guard_test.dart` 的既有范式）。
 void main() {
-  String clientWidgetSlice(String corpus) {
-    final int start = corpus.indexOf('class _FushiServerConfigWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '客户端配置 widget 丢失');
-    final int end = corpus.indexOf('class _ServerModeWidget', start);
-    expect(end, greaterThan(start));
-    return corpus.substring(start, end);
-  }
+  final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
 
   test('① token 文本变化驱动重建：controller 有监听，build 读的是 State 字段', () {
-    final String client = clientWidgetSlice(readSyncSettingsSchemaSource());
+    final String client = schema.typeCode('_FushiServerConfigWidgetState');
     expect(
       containsCodeLine(client, '_tokenController.addListener('),
       isTrue,
@@ -57,11 +52,7 @@ void main() {
   });
 
   test('② 手动配对忙态覆盖全程：入口先自查，探测之前就置忙，finally 清', () {
-    final String corpus = readSyncSettingsSchemaSource();
-    final String attempt = methodBody(
-      corpus,
-      '  Future<void> _attemptManualPair(String rawUrl)',
-    );
+    final String attempt = schema.bodyCode('_attemptManualPair');
 
     expect(
       containsCodeLine(attempt, 'if (_pairingManual) return;'),
@@ -96,12 +87,7 @@ void main() {
   });
 
   test('③ 弹窗返回后先查 mounted 再 setState', () {
-    final String corpus = readSyncSettingsSchemaSource();
-    final String addOrEdit = methodBody(
-      corpus,
-      '  Future<void> _addOrEditUrl({int? index})',
-    );
-    final String masked = maskComments(addOrEdit);
+    final String masked = schema.bodyCode('_addOrEditUrl');
     final int dialog = masked.indexOf('showAppDialog<String>(');
     final int guard = masked.indexOf('if (!mounted) return;');
     // 列表改动经 _mutateUrls 落库并回写 State（地址列表读改写串行化后，
@@ -122,9 +108,7 @@ void main() {
     );
 
     // _mutateUrls 自己 await 了库写入：回来后同样要先查 mounted 再 setState。
-    final String mutate = maskComments(
-      methodBody(corpus, '  Future<void> _mutateUrls('),
-    );
+    final String mutate = schema.bodyCode('_mutateUrls');
     final int awaitAt = mutate.indexOf('await ');
     final int mutateGuard = mutate.indexOf('if (!mounted) return;');
     final int mutateSetState = mutate.indexOf('setState(');

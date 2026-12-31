@@ -103,13 +103,13 @@ void main() {
       reason: 'flush() must run inside the executor task, never on the caller',
     );
     expect(
-      request.substring(0, execute),
-      contains('scheduled.compareAndSet(false, true)'),
+      request.indexOf('scheduled.compareAndSet(false, true)'),
+      inInclusiveRange(0, execute - 1),
       reason: 'duplicate requests are coalesced into one queued task',
     );
     expect(
-      request.substring(0, execute),
-      contains('if (!dirty.get()) return;'),
+      request.indexOf('if (!dirty.get()) return;'),
+      inInclusiveRange(0, execute - 1),
       reason: 'no flush when no page finished since the last one',
     );
 

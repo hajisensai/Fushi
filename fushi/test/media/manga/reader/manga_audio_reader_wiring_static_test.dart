@@ -10,19 +10,11 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../../../helpers/dart_decl_ast.dart';
 
 String _read(List<String> parts) => File(
   p.joinAll(<String>['lib', 'src', 'media', 'manga', ...parts]),
 ).readAsStringSync();
-
-/// `signature` 开始到下一个同缩进的 `}` 为止的方法体。
-String _methodBody(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-  final int end = source.indexOf('\n  }\n', start);
-  expect(end, greaterThan(start));
-  return source.substring(start, end);
-}
 
 void main() {
   final String page = _read(<String>['reader', 'manga_fushi_page.dart']);
@@ -33,10 +25,9 @@ void main() {
   ]);
 
   test('查词暂停在发起查词时同步按住，不等弹窗渲染信号（与小说 _pauseForLookup 同一时点）', () {
-    final String select = _methodBody(
+    final String select = DartSource(
       _read(<String>['reader', 'page', 'manga_lookup_mining_controller.dart']),
-      'Future<int> processSelection(',
-    );
+    ).bodyCode('processSelection');
     // 查词制卡 controller 经宿主方法按住，页面的宿主实现就是页内来源的 lookupOpened。
     expect(
       page,
@@ -60,21 +51,20 @@ void main() {
       reason: '必须在等查词结果之前同步暂停',
     );
     expect(
-      _methodBody(page, 'void onDictionaryPopupRendered(int index) {'),
+      DartSource(page).bodyCode('onDictionaryPopupRendered'),
       isNot(contains('lookupOpened')),
       reason: '渲染信号在热槽复用 / 超时兜底路径上不来或来得很晚，不能当暂停时点',
     );
     expect(
-      _methodBody(page, 'void onAllPopupsDismissed() {'),
+      DartSource(page).bodyCode('onAllPopupsDismissed'),
       contains('_readAloud.lookupClosed(MangaLookupSource.page, resume: true)'),
     );
   });
 
   test('退出阅读器：没开「退出后续播」就停掉成品音频会话，开着只解宿主', () {
-    final String stop = _methodBody(
+    final String stop = DartSource(
       readAloud,
-      'void stopAudioUnlessBackground(String logTag) {',
-    );
+    ).bodyCode('stopAudioUnlessBackground');
     expect(stop, contains('audiobookBackgroundPlay'));
     expect(stop, contains('identical(_session.companion, driver)'));
     expect(
@@ -83,17 +73,16 @@ void main() {
       reason: 'stop 必须在偏好门控之后，不能无条件停',
     );
     expect(stop, isNot(contains('await _session.stop()')));
-    final String dispose = _methodBody(readAloud, '  void dispose() {');
+    final String dispose = DartSource(
+      readAloud,
+    ).bodyCode('dispose', owner: 'MangaReadAloudSupport');
     expect(dispose, contains('stopAudioUnlessBackground('));
     expect(
       dispose.indexOf('stopAudioUnlessBackground('),
       lessThan(dispose.indexOf('_detachAudio()')),
       reason: 'dispose 先按偏好停，再解宿主',
     );
-    final String pop = _methodBody(
-      page,
-      'Future<void> onSourcePagePop() async {',
-    );
+    final String pop = DartSource(page).bodyCode('onSourcePagePop');
     final int popStop = pop.indexOf('_readAloud.stopAudioUnlessBackground(');
     expect(popStop, greaterThanOrEqualTo(0));
     expect(
@@ -104,19 +93,17 @@ void main() {
   });
 
   test('起播成品音频的会话归属绑在页面去留上（HBK-AUDIT-215）', () {
-    final String start = _methodBody(
+    final String start = DartSource(
       readAloud,
-      'Future<bool> _startAudioIfRegistered() async {',
-    );
+    ).bodyCode('_startAudioIfRegistered');
     // 起会话只走带归属的入口；裸 `_session.start(` 起到一半退出会留下没人接管的会话。
     expect(start, contains('startMangaAudioSessionOwned('));
     expect(start, isNot(contains('_session.start(')));
     expect(start, contains('wanted: () => _wantsAudioStart'));
     // 「开始退出」在返回路径（先于 dispose、此时仍 mounted）就记下。
-    final String stop = _methodBody(
+    final String stop = DartSource(
       readAloud,
-      'void stopAudioUnlessBackground(String logTag) {',
-    );
+    ).bodyCode('stopAudioUnlessBackground');
     expect(stop.indexOf('_leaving = true'), greaterThanOrEqualTo(0));
     expect(
       stop.indexOf('_leaving = true'),
@@ -126,10 +113,9 @@ void main() {
   });
 
   test('键盘路径经 resolveMangaAudioKeyTakeover 让有声接管空格 / 左右键', () {
-    final String resolve = _methodBody(
+    final String resolve = DartSource(
       _read(<String>['reader', 'page', 'manga_reader_input_controller.dart']),
-      'MangaReaderInputAction? _resolveKeyAction(',
-    );
+    ).bodyCode('_resolveKeyAction');
     expect(resolve, contains('resolveMangaAudioKeyTakeover('));
     expect(resolve, contains('audioActive: _host.inputHostReadAloudActive'));
     expect(
@@ -150,10 +136,7 @@ void main() {
       'page',
       'manga_reader_chrome_controller.dart',
     ]);
-    final String handler = _methodBody(
-      chrome,
-      'void onReaderScrollHide(bool hide) {',
-    );
+    final String handler = DartSource(chrome).bodyCode('onReaderScrollHide');
     expect(handler, contains('mangaScrollHideEffect('));
     expect(chrome, isNot(contains('if (_visible == hide) toggleVisible();')));
   });

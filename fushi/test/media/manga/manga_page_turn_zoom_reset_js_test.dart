@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// 反馈 8HxGrnNy3x：漫画翻到另一页后，缩放倍率与平移复位到默认缩放 + 起始位置，
 /// 不把上一页捏出来的放大带到下一页（所有者定为默认行为，无开关）。
 ///
@@ -33,38 +35,15 @@ void main() {
     zoomStartPosition: zoomStartPosition,
   );
 
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
   /// 视口 412×860。`turnTo(w, h)` 模拟 `__mangaApplyTranslate` 换到另一跨页：
   /// 先复位，再按新页套宽页策略（与生产顺序一致：复位在 `_translateToSpread`
   /// → `_applyWidePolicy` 之前）。
   String harness(String document, String body) {
-    final String rest = section(
-      document,
-      '  var ZOOM_REST_DEFAULT = ',
-      '  function _userZoomedIn(){',
-    );
-    final String wide = section(
-      document,
-      '  function _recenterPan(){',
-      '  function _applyPageHalf(){',
-    );
-    final String display = section(
-      document,
-      '  var WIDE_PAGE_RATIO = ',
-      '  // 只排版、不换图',
-    );
-    final String reset = section(
-      document,
-      '  function _applyStartPan(){',
-      '  var rightDrag = null;',
-    );
+    final MangaScript js = MangaScript(document);
+    final String rest = js.statements('ZOOM_REST_DEFAULT', 'ZOOM_REST');
+    final String wide = js.widePolicy;
+    final String display = js.wide;
+    final String reset = js.statements('_applyStartPan', '_applyStartPan(');
     return '''
 const assert=require('node:assert/strict');
 var ZOOM_MIN=0.5, ZOOM_MAX=5, ZOOM=1, PAN_X=0, PAN_Y=0, IS_WEBTOON=false;

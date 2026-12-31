@@ -1,20 +1,18 @@
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   final String source = readReaderPageSource();
 
   test(
     'page turns wait for the displayed progress snapshot before returning',
     () {
-      final String paginate = _functionSource(
-        source,
-        // TODO-737: _paginate 签名加了 {int throttleMs = 0} 改多行，起点标记收窄到
-        // 方法定义首行（含 Future<void> 前缀，唯一）。
-        '  Future<void> _paginate(',
-        '  Future<void> _openImageViewer(String imgUrl',
-      );
+      final String paginate = readerPage.declarationCode('_paginate');
 
       expect(
         paginate,
@@ -28,10 +26,8 @@ void main() {
   );
 
   test('lifecycle flush syncs the WebView current page before persisting', () {
-    final String syncAndFlush = _functionSource(
-      source,
-      '  Future<void> _syncAndFlushPosition() async',
-      '  Future<void> _flushPosition() =>',
+    final String syncAndFlush = readerPage.declarationCode(
+      '_syncAndFlushPosition',
     );
 
     expect(
@@ -72,11 +68,7 @@ void main() {
     // BaseSourcePageState.onWillPop awaits onSourcePagePop() BEFORE closeMedia
     // / triggerAutoSyncAfterClose, so the reader must override it to write the
     // currently displayed page through first.
-    final String onPop = _functionSource(
-      source,
-      '  Future<void> onSourcePagePop() async',
-      '  // The input device flipped between touch',
-    );
+    final String onPop = readerPage.declarationCode('onSourcePagePop');
     expect(
       onPop,
       contains('await _syncAndFlushPosition()'),
@@ -91,12 +83,4 @@ void main() {
       reason: 'position sync must precede the reading-stats flush on exit.',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

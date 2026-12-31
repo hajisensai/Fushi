@@ -7,6 +7,7 @@ import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-975: 阅读器顶部进度/底栏 悬浮化 + 关进度回收空白。
@@ -17,6 +18,9 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///  ③ 源码扫描守卫——钉死「预留高经派生 getter 单一真相、悬浮显隐不重锚、改预留高
 ///     走重锚通道、5 处三元式已收敛」等结构不变式（撤回任一即红）。
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   group('pure reserve / visibility helpers (TODO-975)', () {
     const double infoStrip = 18; // _infoFontSize(12) * 1.5
     const double chromeH = 56;
@@ -431,30 +435,21 @@ void main() {
     final String src = readReaderPageSource();
 
     test('reserve truth source: _readerTopOffset uses _topProgressReserve', () {
-      // 按项断言而不是钉整行字面串：BUG-2166 批给桌面 ッツ 顶栏加了
-      // _desktopHeaderReserve，四项相加后 formatter 折了行，单行串就永远对不上。
-      // 顺手把新项也纳入守卫——否则谁把它从 _readerTopOffset 里删掉都没人管。
-      final String topOffset = _slice(
-        src,
-        '  double get _readerTopOffset =>',
-        '  double get _readerBottomReserve =>',
+      // 正文通过 _contentTopInset 扣掉沉浸顶栏，回看时改用带横幅的 inset。
+      expect(
+        sameCode(
+          readerPage.arrowExpression('_readerTopOffset').toSource(),
+          '_contentTopInset + _topProgressReserve + _desktopHeaderReserve + _statusHeaderReserve',
+        ),
+        isTrue,
       );
-      // macOS 那条 28pt 自绘拖拽带（BUG-1343）随「macOS 改用应用级 MD3 顶栏」
-      // 删除，顶部预留不再含 _macosWindowTitlebarInset；派生 getter 本身仍是
-      // 唯一真相源（关掉进度 / 桌面顶栏挤压都靠它回收空白）。
-      for (final String term in <String>[
-        '_viewport.topInset',
-        '_topProgressReserve',
-        '_desktopHeaderReserve',
-      ]) {
-        expect(
-          topOffset.contains(term),
-          isTrue,
-          reason:
-              '顶部预留必须经派生 getter（关进度回收空白 / 桌面顶栏挤压）：'
-              '缺 $term',
-        );
-      }
+      expect(
+        sameCode(
+          readerPage.arrowExpression('_contentTopInset').toSource(),
+          '_mining.review != null ? _topChromeInset : math.max(0, _viewport.topInset - FushiDesktopTitleBar.immersiveCaptionInset)',
+        ),
+        isTrue,
+      );
       expect(
         src.contains(
           '_readerBottomReserve => _bottomChromeReserve + _statusFooterBand;',
@@ -465,10 +460,8 @@ void main() {
     });
 
     test('floating reveal/hide does NOT re-anchor (悬浮显隐不改预留高)', () {
-      final String reveal = _slice(
-        src,
-        '  bool _handleFloatingChromeReveal() {',
-        '  /// TODO-693:',
+      final String reveal = readerPage.declarationCode(
+        '_handleFloatingChromeReveal',
       );
       expect(reveal.contains('_chromeTransientVisible'), isTrue);
       expect(
@@ -575,10 +568,8 @@ void main() {
         isTrue,
         reason: 'BUG-467：必须有「内容首次就绪补下 chrome insets」的辅助方法',
       );
-      final String body = _slice(
-        src,
-        'void _reapplyChromeInsetsAfterFirstLoad() {',
-        '  /// TODO-975：预留高发生变化',
+      final String body = readerPage.declarationCode(
+        '_reapplyChromeInsetsAfterFirstLoad',
       );
       expect(
         body.contains('_applyChromeInsets()'),
@@ -614,12 +605,4 @@ Future<T> _withMultipleDatabaseWarningDisabled<T>(
   } finally {
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = previous;
   }
-}
-
-String _slice(String source, String start, String end) {
-  final int s = source.indexOf(start);
-  expect(s, isNonNegative, reason: 'Missing start: $start');
-  final int e = source.indexOf(end, s + start.length);
-  expect(e, isNonNegative, reason: 'Missing end: $end');
-  return source.substring(s, e);
 }

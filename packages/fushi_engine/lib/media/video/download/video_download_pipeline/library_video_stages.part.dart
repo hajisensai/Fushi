@@ -880,18 +880,13 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     for (final VideoDownloadJobFileRow row in rows) {
       final int? season = row.season;
       if (row.targetRelativePath == null || season == null) continue;
-      final List<String> segments = row.originalRelativePath.split(
-        RegExp(r'[\\/]'),
+      final List<String> segments = releasePathSegments(
+        row.originalRelativePath,
       );
-      final TrailingSeason? directory = segments.length < 2
-          ? null
-          : FilenameParser.takeTrailingNumericSeason(
-              FilenameParser.parse(segments[segments.length - 2]).title,
-            );
       for (final (String, int) clue in <(String, int)>[
         ?VideoReleaseSeasons.clueOf(parseVideoFilename(segments.last)),
-        if (directory != null)
-          VideoReleaseSeasons.clueKey(directory.title, directory.season),
+        if (segments.length > 1)
+          ?VideoReleaseSeasons.directoryClueOf(segments[segments.length - 2]),
       ]) {
         settled[clue] = (settled[clue] ?? false) || season == clue.$2;
       }

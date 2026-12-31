@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// BUG-4718（反馈 mNogI-kBAh）：把「跳转到点击句」绑到鼠标右键后，右键跳句一次，
@@ -17,19 +17,9 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 无关，所以在 handler 入口（参数校验之后、任何按动作分流的早退之前）收回一次，而不是
 /// 在每个分支末尾各补一行（再加一条分支就又漏）。
 void main() {
-  final String src = maskComments(readReaderPageSource());
-
-  String pointerSeekHandler() {
-    const String head =
-        'Future<void> _onBodyPointerSeek(ReaderPointerSeek event)';
-    final int at = src.indexOf(head);
-    expect(at, greaterThanOrEqualTo(0), reason: '找不到 onPointerSeek 的落地方法');
-    final int end = src.indexOf('\n  }\n', at);
-    return src.substring(at, end < 0 ? src.length : end);
-  }
-
+  final DartSource page = DartSource.files(readerFushiPageFiles());
   test('onPointerSeek 在任何按动作分流的早退之前收回焦点', () {
-    final String body = pointerSeekHandler();
+    final String body = page.bodyCode('_onBodyPointerSeek');
     const String reclaim = '_focusOwnership.reclaim(FocusReclaimCause.gesture)';
     final int reclaimAt = body.indexOf(reclaim);
     expect(

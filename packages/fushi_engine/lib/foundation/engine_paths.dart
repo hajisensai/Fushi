@@ -86,6 +86,10 @@ abstract class EnginePaths {
   Future<Directory> videoCoversDirectory() =>
       areaDirectory(EngineStorageArea.videoCovers);
 
+  /// 音乐专辑封面目录 `<documents>/music_covers`。
+  Future<Directory> musicCoversDirectory() =>
+      areaDirectory(EngineStorageArea.musicCovers);
+
   /// 视频外挂字幕副本目录 `<documents>/video_subtitles`。
   Future<Directory> videoSubtitlesDirectory() =>
       areaDirectory(EngineStorageArea.videoSubtitles);

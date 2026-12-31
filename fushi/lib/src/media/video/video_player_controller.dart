@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_diag_stats.dart';
+import 'package:fushi/src/media/video/video_playback_info.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
@@ -61,6 +62,7 @@ import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
     as subtitle_track_texts;
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi/src/media/video/web_video_platform_player.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 import 'package:fushi_engine/media/media_extensions.dart'
@@ -5545,11 +5547,8 @@ class VideoPlayerController extends ChangeNotifier
         return;
       }
       final int primary = _clockRepresentativeIndex(effectiveMs);
-      // 两拍之间画面可能已经换句。跳句在途时渲染时钟会预显目标句，实际位置仍
-      // 可能在它之后，不能据此提前武装；落地事件会立即按可信位置同步一次。
-      if (!_seekTracker.isInFlight(SeekKind.cue)) {
-        _trackLoopCue(primary, effectiveMs);
-      }
+      // 两拍之间画面可能已经换句。
+      _trackLoopCue(primary, effectiveMs);
       final List<int> nextActive = _activeRenderIndices(primary, effectiveMs);
       if (!_intListEquals(nextActive, _activeCueIndices)) {
         _activeCueIndices = nextActive;
@@ -6316,7 +6315,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 经 [onPositionWrite] 写一次 [posMs]，并把整秒节流的基准挪到它。
   Future<void> _writePosition(String bookUid, int posMs) async {
     _lastSavedSec = posMs ~/ 1000;
-    await onPositionWrite?.call(bookUid, posMs);
+    final Future<void>? write = onPositionWrite?.call(bookUid, posMs);
+    // 周期保存与 dispose 那一笔都没人等：登记给退出路径（BUG-2251）。
+    if (write != null) await ExitFlushRegistry.instance.track(write);
   }
 
   /// 整秒变化且可写（[_positionWriteTarget]）时，异步触发位置持久化（每秒至多一次）。
@@ -6535,6 +6536,23 @@ class VideoPlayerController extends ChangeNotifier
   /// 在线源的播放列表常不带 `.m3u8` 后缀，看 URL 猜不准，播放器已经打开过它了。
   Future<bool> isHlsStream() async =>
       (await _getMpvProperty('file-format')).split(',').contains('hls');
+
+  /// 只在用户查看媒体信息时采样，切源期间失效的结果不可带到下一集。
+  Future<VideoPlaybackInfo?> readPlaybackInfo() async {
+    final Player? player = _player;
+    if (player == null) return null;
+    final int token = _loadToken;
+    final dynamic native = player.platform;
+    if (native == null) return null;
+    const List<String> names = VideoPlaybackInfo.properties;
+    final List<Object?> values = await Future.wait<Object?>(
+      names.map((String name) => _readMpvPropertyAsync(native, name)),
+    );
+    if (!_isCurrentLoad(player, token)) return null;
+    return VideoPlaybackInfo.fromProperties(
+      Map<String, Object?>.fromIterables(names, values),
+    );
+  }
 
   Future<String> _getMpvProperty(String property) async {
     final dynamic native = _player?.platform;
@@ -6972,13 +6990,21 @@ class VideoPlayerController extends ChangeNotifier
   /// 时钟和 tick 使用相同的选句规则。开关未打开时连空白也跟踪，防止在空白里
   /// 打开循环仍追回前句。播放中已选的目标不会因下一句提前上屏或恰好踩在交界
   /// 而转移；暂停逐帧、显式跳走后则跟随新位置。
+  ///
+  /// 跳句（含回绕自己）在途时不武装：代表句已被快照钉在目标句，读到的却还是跳转前的
+  /// 旧位置，它走过句尾不是目标句播完；落地事件会立即按可信位置同步一次。
+  ///
+  /// 武装区间是半开的 `[startMs, endMs)`，与渲染集同口径，也与 [_loopCueToRewind] 的
+  /// `>= endMs` 互斥：停在 endMs 整点的旧位置不会刚回绕完又武装、再扣一次次数（没有
+  /// seek 回报的后端不登记在途记录，只能靠这一条）。
   void _trackLoopCue(int index, int effectiveMs) {
+    if (_seekTracker.isInFlight(SeekKind.cue)) return;
     final AudioCue? playing = _playingLoopCue;
     if (playing != null && effectiveMs >= playing.startMs) return;
     _loopArmedCueIndex =
         index >= 0 &&
             effectiveMs >= _cues[index].startMs &&
-            effectiveMs <= _cues[index].endMs
+            effectiveMs < _cues[index].endMs
         ? index
         : null;
   }

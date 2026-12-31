@@ -1,6 +1,6 @@
 // tool/dist_test/worker_build.sh run for real under bash with a stand-in
 // Gradle: a build that stopped only because a dependency's download broke off
-// goes on in the same checkout, any other failure is red at once (BUG-6970).
+// goes on in the same checkout, any other failure is red at once (BUG-6987).
 // tests-for-changes: fushi/tool/dist_test/**
 @TestOn('!windows')
 library;

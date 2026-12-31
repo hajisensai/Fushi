@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
+import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
+    show buildRemoteMineResponse;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
@@ -63,6 +65,21 @@ void main() {
     expect(mediaWrites, <String>['[{"dictionary":"D","path":"a.svg"}]']);
   });
 
+  test('只带字幕时间的 /api/mine：上下文标明原声没取到；纯文本不标', () async {
+    for (final bool cue in <bool>[true, false]) {
+      await buildRemoteMineResponse(<String, dynamic>{
+        'fields': <String, String>{'expression': '食べる'},
+        'sentence': 's',
+        if (cue) ...<String, int>{
+          'cueStartMs': 61000,
+          'clipStartMs': 60800,
+          'clipEndMs': 64700,
+        },
+      }, mining: build());
+      expect(calls.last.context.originalSentenceAudioMissed, cue);
+    }
+  });
+
   test('失败带原因；notConfigured / duplicate 只回结果名', () async {
     nextOutcome = MineOutcome.failure('Sign in to the Anki sync server first.');
     final RemoteMineResult err = await build().mineEntry(
@@ -112,6 +129,9 @@ void main() {
     );
     expect(r.result, 'error');
     expect(r.message, kServerImmersionMiningUnsupported);
+    // 扩展按码显示自己语言的说法；permanent = 排队的那一项不再重试。
+    expect(r.errorCode, 'immersion_unsupported');
+    expect(r.errorKind, RemoteMineErrorKind.permanent);
     expect(calls, isEmpty);
   });
 

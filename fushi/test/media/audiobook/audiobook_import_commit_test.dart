@@ -8,6 +8,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// #3722 c13 遗留（并入 c48）：应用内「附加 / 换有声书」对话框换音频时不带 commit，
@@ -99,11 +100,11 @@ void main() {
         'lib/src/media/audiobook/audiobook_import_dialog.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
-    final int sync = source.indexOf('AudiobookStorage.syncAudioFiles(');
-    expect(sync, isNonNegative);
-    final int callEnd = source.indexOf('\n      );\n', sync);
-    expect(callEnd, greaterThan(sync));
-    final String call = source.substring(sync, callEnd);
+    final String call = callsNamed(
+      DartSource(source).unit,
+      'syncAudioFiles',
+    ).single.toSource();
+    expect(call, startsWith('AudiobookStorage.syncAudioFiles('));
     expect(call, contains('commit: (List<String> landed)'));
     expect(call, contains('commitAudiobookImportRow('));
     expect(

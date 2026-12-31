@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 守卫：视频查词弹窗里归视频页执行的动作（重播本句 / 跳到此句 / 收藏 / 复制原句）。
 ///
@@ -16,42 +16,11 @@ String _flat(String v) =>
     v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
 
 void main() {
-  final File page = File('lib/src/pages/implementations/video_fushi_page.dart');
-  final File part = File(
-    'lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart',
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
   );
-
-  late String pageSrc;
-  late String partSrc;
-
-  setUpAll(() {
-    expect(page.existsSync(), isTrue);
-    expect(part.existsSync(), isTrue);
-    pageSrc = page.readAsStringSync();
-    partSrc = part.readAsStringSync();
-  });
-
-  /// 取 [src] 中 [startSig] 到 [endSig] 之间的片段。从**方法签名**起截，把方法上方的
-  /// doc 注释排除在外——否则注释里提到的符号会把断言喂绿（假绿）。
-  String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, isNonNegative, reason: 'missing region start: $startSig');
-    final int end = src.indexOf(endSig, start);
-    expect(end, isNonNegative, reason: 'missing region end: $endSig');
-    return src.substring(start, end);
-  }
-
+  final String actions = page.bodyCode('_videoPopupHostActions');
   group('查词弹窗：当前字幕句的宿主动作', () {
-    late String actions;
-
-    setUpAll(() {
-      actions = region(
-        pageSrc,
-        'List<DictionaryPopupHostAction> _videoPopupHostActions() {',
-        '\n  }',
-      );
-    });
-
     test('三个动作都声明，各自接到自己的 handler', () {
       const Map<String, String> wiring = <String, String>{
         'replaySentence': '_replayLookupCue',
@@ -85,29 +54,21 @@ void main() {
 
   group('动作 handler 落到播放器 API', () {
     test('_replayLookupCue 走 replayCue（一次性句尾暂停），不是裸 seek', () {
-      final String body = region(
-        partSrc,
-        'Future<void> _replayLookupCue() async {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_replayLookupCue');
       expect(
         body.contains('_replayCueOnce(controller, cue)'),
         isTrue,
         reason: '重播走与字幕工作台共用的入口',
       );
       expect(
-        region(partSrc, 'Future<void> _replayCueOnce(', ';'),
+        page.bodyCode('_replayCueOnce'),
         contains('controller.replayCue(cue)'),
         reason: '重播必须走 replayCue —— 句尾暂停的时序在播放器层',
       );
     });
 
     test('_jumpToLookupCue 走 skipToCue（与字幕列表行同一入口）', () {
-      final String body = region(
-        partSrc,
-        'Future<void> _jumpToLookupCue() async {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_jumpToLookupCue');
       expect(
         body.contains('controller.skipToCue('),
         isTrue,
@@ -116,11 +77,7 @@ void main() {
     });
 
     test('「复制原句」顶层取整句字幕：优先锚定 cue，无 cue 时回落整句', () {
-      final String body = region(
-        partSrc,
-        'String _lookupSentenceText() {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_lookupSentenceText');
       expect(body, contains('simultaneousCueText('));
       expect(
         body,
@@ -128,22 +85,17 @@ void main() {
         reason: '无 cue（无字幕轨 / gap 查词）时必须回落，否则没有原句可复制',
       );
       expect(
-        _flat(pageSrc),
-        contains(
-          _flat(
-            'index == 0 ? PopupSentenceBridge.copyHandlerOf(_lookupSentenceText)'
-            ' : super.copySentenceHandlerForLayer(index, controller)',
-          ),
+        sameCode(
+          page.arrowExpression('copySentenceHandlerForLayer').toSource(),
+          'index == 0 ? PopupSentenceBridge.copyHandlerOf(_lookupSentenceText)'
+          ' : super.copySentenceHandlerForLayer(index, controller)',
         ),
+        isTrue,
       );
     });
 
     test('重播不碰 _playbackHolds（关浮层恢复播放的依据，BUG-072）', () {
-      final String body = region(
-        partSrc,
-        'Future<void> _replayLookupCue() async {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_replayLookupCue');
       expect(
         body.contains('_playbackHolds'),
         isFalse,

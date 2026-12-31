@@ -1,19 +1,14 @@
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('paginated chrome inset changes invalidate cached pagination metrics', () {
-    final String source = readReaderSources(
-      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    final String function = methodBody(
+      readerEngineFile('mode_paginated'),
+      'setChromeInsets: function(topPx, bottomPx, leftPx, rightPx)',
+      lexicon: SourceLexicon.js,
     );
-    final int start = source.indexOf(
-      '  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {',
-    );
-    final int end = source.indexOf('\n  },\n', start);
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String function = source.substring(start, end);
 
     final int bottomInsetWrite = function.indexOf(
       'window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
@@ -41,34 +36,29 @@ void main() {
       // body padding。initialize() 按初始 inset（底栏/顶栏尚未占位）取的快照若不在这里
       // 重算，首次就绪补发 inset 后整页插图比列高多出一条 chrome 高，Blink 把整块 <img>
       // 切到相邻三列：前一页底部一条、本页主体、后一页顶部一条。
-      final String source = readReaderSources(
-        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-      );
       const String marker =
-          '  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {';
-      final List<int> starts = <int>[];
-      int from = 0;
-      while (true) {
-        final int i = source.indexOf(marker, from);
-        if (i < 0) break;
-        starts.add(i);
-        from = i + marker.length;
-      }
-      expect(
-        starts,
-        hasLength(2),
-        reason: '分页 + 连续两个 shell 各一份 setChromeInsets',
-      );
-      for (final int start in starts) {
-        final int end = source.indexOf('\n  },\n', start);
-        final String function = source.substring(start, end);
+          'setChromeInsets: function(topPx, bottomPx, leftPx, rightPx)';
+      for (final String mode in const <String>[
+        'mode_paginated',
+        'mode_continuous',
+      ]) {
+        final String source = readerEngineFile(mode);
+        expect(
+          marker.allMatches(maskJsCommentsAndStrings(source)),
+          hasLength(1),
+          reason: '$mode 必须有且只有一份 setChromeInsets',
+        );
+        final String function = methodBody(
+          source,
+          marker,
+          lexicon: SourceLexicon.js,
+        );
         final int bottomInsetWrite = function.indexOf(
           'window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
         );
         final int reset = function.indexOf('this._resetImageMaxVars();');
         final int inFlightReturn = function.indexOf(
-          start == starts.first
+          mode == 'mode_paginated'
               ? 'if (inFlight) return;'
               : 'if (inFlight || charOffset < 0) return;',
         );
@@ -90,29 +80,32 @@ void main() {
   test(
     'partial terminal page uses the browser physical endpoint exactly once',
     () {
-      final String source = readReaderSources(
-        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-      );
-      final String context = _functionSource(
+      final String source = readerEngineFile('mode_paginated');
+      final String context = methodBody(
         source,
-        '  getScrollContext: function() {',
-        '\n  getPagePosition:',
+        'getScrollContext: function(',
+        lexicon: SourceLexicon.js,
       );
-      final String metrics = _functionSource(
+      final String metrics = methodBody(
         source,
-        '  buildPaginationMetrics: function() {',
-        '\n  calculateProgress:',
+        'buildPaginationMetrics: function(',
+        lexicon: SourceLexicon.js,
       );
-      final String paginate = _functionSource(
+      final String paginate = methodBody(
         source,
-        '  paginate: function(direction) {',
-        '\n  getFirstVisibleCharOffset:',
+        'paginate: function(',
+        lexicon: SourceLexicon.js,
       );
-      final String pageInfo = _functionSource(
+      expect(paginate, contains('this.adjacentPageStep(direction)'));
+      final String step = methodBody(
         source,
-        '  pageInfo: function() {',
-        '\n  restoreProgress:',
+        'adjacentPageStep: function(',
+        lexicon: SourceLexicon.js,
+      );
+      final String pageInfo = methodBody(
+        source,
+        'pageInfo: function(',
+        lexicon: SourceLexicon.js,
       );
 
       expect(
@@ -137,7 +130,7 @@ void main() {
         reason: '内容越过最后整页网格时只补一张物理章尾页',
       );
       expect(
-        paginate,
+        step,
         contains(
           'if (targetForward > maxAlignedScroll) '
           'targetForward = maxAlignedScroll;',
@@ -162,12 +155,4 @@ void main() {
       );
     },
   );
-}
-
-String _functionSource(String source, String startMarker, String endMarker) {
-  final int start = source.indexOf(startMarker);
-  final int end = source.indexOf(endMarker, start + startMarker.length);
-  expect(start, greaterThanOrEqualTo(0), reason: 'Missing $startMarker');
-  expect(end, greaterThan(start), reason: 'Missing $endMarker');
-  return source.substring(start, end);
 }

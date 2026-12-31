@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import '../../helpers/dart_decl_ast.dart';
+
+import 'manga_script.dart';
 
 /// BUG-5495（反馈 eMhRJkkQOW / wMp05jI72s / p8PxXVb-xH）：窗口文档要在脚本跑完时
 /// 自报 generation，而不是只等 `onLoadStop`——后者跟着 load 事件，要等首屏 eager
@@ -73,20 +76,17 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
     final String bridge = File(
       'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
     ).readAsStringSync();
-    final int handler = bridge.indexOf(
-      'handlerName: kMangaDocumentReadyHandler',
+    final DartSource ast = DartSource(bridge);
+    final String callback = ast.code(
+      ast.namedArgumentsOfCallWith(
+        ast.unit,
+        'handlerName',
+        'kMangaDocumentReadyHandler',
+      )['callback']!,
     );
-    expect(handler, greaterThan(0), reason: '宿主必须接住文档的就绪信号');
+    expect(callback, contains('_host.webViewHostDocumentReady(controller)'));
     expect(
-      bridge
-          .substring(handler, handler + 400)
-          .contains('_host.webViewHostDocumentReady(controller)'),
-      isTrue,
-    );
-    final int ready = page.indexOf('Future<void> webViewHostDocumentReady(');
-    expect(ready, greaterThan(0));
-    expect(
-      page.substring(ready, page.indexOf('\n  }', ready)),
+      DartSource(page).bodyCode('webViewHostDocumentReady'),
       contains('await _nav.window.markReady(controller);'),
       reason: '就绪信号与 onLoadStop 走同一个收尾入口',
     );
@@ -94,15 +94,9 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
     final String window = File(
       'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int markReady = window.indexOf(
-      'Future<void> markReady(InAppWebViewController controller) async {',
-    );
-    expect(markReady, greaterThan(0));
     expect(
-      window
-          .substring(markReady, window.indexOf('\n  }', markReady))
-          .contains('_gate.claimReady('),
-      isTrue,
+      DartSource(window).bodyCode('markReady'),
+      contains('_gate.claimReady('),
       reason: '两路信号必须经认领去重，不能各跑一遍收尾',
     );
   });
@@ -135,9 +129,14 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
         expect(at, lessThan(signal), reason: '$hook 必须在就绪信号之前定义');
       }
       // 信号同步跑在文档脚本末尾，不包进 load / DOMContentLoaded 监听。
-      final String tail = doc.substring(signal);
-      expect(tail.indexOf('</script>'), greaterThan(0));
-      expect(tail.contains("addEventListener('load'"), isFalse);
+      expect(
+        MangaScript(doc).script.trimRight(),
+        endsWith(mangaDocumentReadySignalJs),
+      );
+      expect(
+        mangaDocumentReadySignalJs,
+        isNot(contains("addEventListener('load'")),
+      );
     });
   }
 }

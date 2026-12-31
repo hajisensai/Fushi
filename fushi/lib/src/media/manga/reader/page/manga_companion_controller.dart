@@ -337,7 +337,9 @@ class MangaCompanionController implements MangaCompanionReader {
         preference: MangaOcrEnginePreferenceKey.fromKey(
           _prefs.mangaOcrEnginePreference,
         ),
-        lensLanguage: _prefs.mangaOcrLensLanguage,
+        lensLanguage: _prefs.mangaOcrLanguageFor(
+          bookLanguage: _host.companionHostBookRow?.language,
+        ),
         confirmLensUpload: () async {
           if (!_host.companionHostAlive) return false;
           return _host.companionHostConfirmLensUpload();

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -135,11 +136,14 @@ void main() {
         isTrue,
         reason: '一级锚经选区快照的学习单位范围取',
       );
-      final int at = src.indexOf(
-        '({int offset, int length})? get studySpan => readerSourceStudySpan(',
+      final DartSource selection = DartSource.files(
+        readerFushiControllerFiles(),
       );
-      expect(at, isNonNegative);
-      final String studySpan = src.substring(at, src.indexOf(');', at));
+      final String studySpan = selection.bodyCode(
+        'studySpan',
+        owner: 'ReaderSelectionController',
+      );
+      expect(studySpan, contains('readerSourceStudySpan('));
       expect(
         containsIdentifier(studySpan, '_sentenceRange'),
         isTrue,

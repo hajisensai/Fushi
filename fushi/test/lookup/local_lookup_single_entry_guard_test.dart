@@ -203,16 +203,30 @@ void main() {
 
     // ③ 门面上没有同步装载 / 同步取实例的入口：这些名字不得复活。
     final String facade = codeOf(all['${engineDir}fushidicts.dart']!);
-    final RegExp revived = RegExp(
-      r'static\s+[\w<>?, ]+\s+(get\s+)?(instance|isInitialized|hasPendingDicts|'
-      r'initialize|initializeTyped|scheduleTyped|rebuild|withPaths|'
-      r'borrowForBackground|lookupInBackground|'
-      r'tokenizeWithReadingsInBackground|loadPendingNow)\b',
-    );
-    expect(
-      revived.allMatches(facade).map((RegExpMatch m) => m.group(0)).toList(),
-      isEmpty,
-    );
+    const Set<String> forbidden = <String>{
+      'instance',
+      'isInitialized',
+      'hasPendingDicts',
+      'initialize',
+      'initializeTyped',
+      'scheduleTyped',
+      'rebuild',
+      'withPaths',
+      'borrowForBackground',
+      'lookupInBackground',
+      'tokenizeWithReadingsInBackground',
+      'loadPendingNow',
+    };
+    final CompilationUnit unit = DartSource(facade).unit;
+    expect(<String>[
+      for (final MethodDeclaration method in nodesOf<MethodDeclaration>(unit))
+        if (method.isStatic && forbidden.contains(method.name.lexeme))
+          method.name.lexeme,
+      for (final FieldDeclaration field in nodesOf<FieldDeclaration>(unit))
+        if (field.isStatic)
+          for (final VariableDeclaration variable in field.fields.variables)
+            if (forbidden.contains(variable.name.lexeme)) variable.name.lexeme,
+    ], isEmpty);
     expect(facade, isNot(contains('_applyPendingIfAny')));
     final RegExp anySyncUse = RegExp(
       r'FushiDicts\s*\.\s*(instance|isInitialized|hasPendingDicts|initialize|'
@@ -329,7 +343,15 @@ void main() {
       owner: 'DictionaryLookupService',
     );
     expect(
-      RegExp(r'\w+Sync\(').allMatches(rebuildBody).map((m) => m.group(0)),
+      <String>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          service.body(
+            'requestEngineReschedule',
+            owner: 'DictionaryLookupService',
+          ),
+        ))
+          if (call.methodName.name.endsWith('Sync')) call.toSource(),
+      ],
       isEmpty,
       reason: 'requestEngineReschedule 在元数据写入那一帧里跑，不得读盘',
     );

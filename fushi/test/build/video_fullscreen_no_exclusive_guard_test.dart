@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Source-scan guard for BUG-837: desktop video fullscreen must NOT become a
 /// DWM exclusive fullscreen (Fullscreen Optimization / exclusive MPO flip).
 ///
@@ -32,7 +34,7 @@ void main() {
       greaterThan(enter),
       reason: 'ExitNativeFullscreen must follow EnterNativeFullscreen',
     );
-    enterBody = cpp.substring(enter, exit);
+    enterBody = methodBody(cpp, 'void Utils::EnterNativeFullscreen');
   });
 
   group('BUG-837 desktop video fullscreen is non-exclusive', () {

@@ -1,7 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('global lookup geometry epoch', () {
@@ -88,37 +88,23 @@ void main() {
     });
 
     test('begin lookup clears Dart handshake before the async search', () {
-      final String source = File(
+      final DartSource controller = DartSource.library(
         'lib/src/lookup/global_lookup_controller.dart',
-      ).readAsStringSync();
-      final int lookupStart = source.indexOf('Future<bool> _lookupExternal(');
-      final int reset = source.indexOf(
-        '_resetGeometryHandshakeForLookup();',
-        lookupStart,
       );
-      // 搜索在进入本方法前（或本方法开头）就已发起，与 hide 往返重叠；这里钉的是
-      // **等待它结果的那个让出点**——旧握手必须在那之前清掉。
-      final int search = source.indexOf(
-        RegExp(r'await\s+search\s*;'),
-        lookupStart,
-      );
-      expect(lookupStart, isNonNegative);
-      expect(search, greaterThan(lookupStart));
-      expect(reset, greaterThan(lookupStart));
+      final String lookup = controller.bodyCode('_lookupExternal');
+      final int reset = lookup.indexOf('_resetGeometryHandshakeForLookup();');
+      final int search = lookup.indexOf(RegExp(r'await\s+search\s*;'));
+      expect(reset, isNonNegative);
+      expect(search, isNonNegative);
       expect(
         reset,
         lessThan(search),
         reason: 'old pending capture must be retired before search yields',
       );
 
-      final int resetBody = source.indexOf(
-        'void _resetGeometryHandshakeForLookup()',
+      final String body = controller.bodyCode(
+        '_resetGeometryHandshakeForLookup',
       );
-      final int resetEnd = source.indexOf(
-        'void _cancelPendingGalCapture()',
-        resetBody,
-      );
-      final String body = source.substring(resetBody, resetEnd);
       expect(body, contains('_lastSentGeometryEpoch = -1'));
       expect(body, contains('_cancelPendingGalCapture()'));
       expect(

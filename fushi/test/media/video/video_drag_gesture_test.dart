@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
@@ -17,26 +18,8 @@ void main() {
     'lib/src/platform/screen_brightness_controller.dart',
   ).readAsStringSync();
 
-  String mobileThemeBody() {
-    final int start = videoPage.indexOf(
-      'MaterialVideoControlsThemeData _mobileControlsTheme(',
-    );
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'missing _mobileControlsTheme',
-    );
-    // TODO-590 batch11：_mobileControlsTheme 已搬到 controls_theme.part.dart，是合并语料
-    // 末方法。原下界 _setDelayMs 在主壳、现排到了它之前，故改用 part 顶格 extension 闭合
-    // `\n}` 作下界——它紧随末方法 _mobileControlsTheme。
-    final int end = videoPage.indexOf('\n}', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: 'missing part-extension close after mobile theme',
-    );
-    return videoPage.substring(start, end);
-  }
+  String mobileThemeBody() =>
+      DartSource.files(videoFushiPageFiles()).bodyCode('_mobileControlsTheme');
 
   group('TODO-057 video drag brightness/volume guards', () {
     test(

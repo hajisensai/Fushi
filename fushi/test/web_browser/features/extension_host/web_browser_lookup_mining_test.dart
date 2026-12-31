@@ -143,22 +143,19 @@ void main() {
     expect(p.pageOrigin, isTrue);
   });
 
-  test('没有任何媒体（普通网页 / DRM 画面 / 页面没装整栈 / 超时）→ null，走纯文本制卡', () {
-    expect(_payload(_reply()), isNull, reason: '普通网页：只有例句');
-    expect(
-      _payload(
-        _reply(
-          body: <String, Object?>{'clipStartMs': 1000, 'clipEndMs': 2000},
-          clip: <String, Object?>{
-            'kind': 'netflix',
-            'id': '81',
-            'mode': 'queue',
-          },
-        ),
+  test('字幕行但取不到媒体（DRM 画面，也没有可裁流）：不走带媒体制卡，但说明这句出自视频', () {
+    final ImmersionMinePayload p = _payload(
+      _reply(
+        body: <String, Object?>{'clipStartMs': 1000, 'clipEndMs': 2000},
+        clip: <String, Object?>{'kind': 'netflix', 'id': '81', 'mode': 'queue'},
       ),
-      isNull,
-      reason: 'Netflix：DRM 取不到帧，也没有可裁流',
-    );
+    )!;
+    expect(p.isImmersion, isFalse, reason: 'Netflix：DRM 取不到帧，也没有可裁流');
+    expect(p.fromVideoCue, isTrue);
+  });
+
+  test('没有任何媒体也没有字幕行（普通网页 / 页面没装整栈 / 超时）→ null，走纯文本制卡', () {
+    expect(_payload(_reply()), isNull, reason: '普通网页：只有例句');
     expect(_payload(null), isNull, reason: '页面超时 / 没装整栈');
     expect(_payload(<String, Object?>{'ok': false}), isNull);
     expect(

@@ -1,6 +1,17 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Comment,
+        CompilationUnit,
+        CompilationUnitMember,
+        MethodDeclaration,
+        MethodInvocation,
+        NamedType,
+        SimpleIdentifier,
+        TypeAnnotation;
 import 'package:test/test.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 一个「UI 动作门面」：页面按钮背后的操作集中在 [className] 上，页面与桌面控制通道
 /// 都只调它。
@@ -28,7 +39,7 @@ class _Facade {
   /// 页面里不许再出现的「绕过门面」调用（直接写库 / 直接驱动服务）。
   final List<String> uiForbidden;
 
-  /// 扫描器自检用：门面上一定有的一个公开方法名（读不到它说明扫描正则坏了）。
+  /// 扫描器自检用：门面上一定有的一个公开方法名（读不到它说明扫描坏了）。
   final String sampleMethod;
 
   /// 有意不进控制通道的公开方法 → 理由。
@@ -95,37 +106,53 @@ const List<_Facade> _facades = <_Facade>[
   ),
 ];
 
-/// [source] 里 `class [name]` 的类体（按花括号配平）。
-String _classBody(String source, String name) {
-  final int start = source.indexOf(RegExp('class $name\\b'));
-  if (start < 0) throw StateError('找不到 class $name');
-  final int open = source.indexOf('{', start);
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    if (source[i] == '{') depth++;
-    if (source[i] == '}' && --depth == 0) {
-      return source.substring(open, i + 1);
-    }
-  }
-  throw StateError('class $name 花括号不配平');
+bool _isActionReturnType(TypeAnnotation? returnType) {
+  if (returnType is! NamedType) return false;
+  final String name = returnType.name.lexeme;
+  if (name == 'void') return true;
+  if (name.isEmpty) return false;
+  final int first = name.codeUnitAt(0);
+  return first >= 0x41 && first <= 0x5A;
 }
 
-/// 去掉 `//` / `///` 注释：注释里提到方法名既不算调用，也不算绕过。
-String _code(String path) => File(
-  path,
-).readAsStringSync().replaceAll(RegExp(r'(^|\s)//.*$', multiLine: true), '');
+/// 类体里的公开实例方法名（返回 Future / void / 具体类型）。
+List<String> _publicMethods(CompilationUnitMember typeDecl, String className) =>
+    <String>[
+      for (final MethodDeclaration m in nodesOf<MethodDeclaration>(typeDecl))
+        if (ownerOf(m) == className &&
+            !m.isStatic &&
+            !m.isGetter &&
+            !m.isSetter &&
+            !m.isOperator &&
+            !m.name.lexeme.startsWith('_') &&
+            _isActionReturnType(m.returnType))
+          m.name.lexeme,
+    ];
 
-/// 类体里的公开实例方法名（两格缩进的成员声明，返回 Future / void / 具体类型）。
-///
-/// 泛型实参不许含括号 / `=`：贪婪的 `<.*>` 会一路吃到箭头函数的 `=>`，把
-/// `Future<void> _x(..) => helper(` 里的 `helper` 误认成公开方法。
-List<String> _publicMethods(String body) => <String>[
-  for (final RegExpMatch m in RegExp(
-    r'^  (?!static )(?:[A-Z]\w*(?:<[^()=\n]*>)?\??|void)\s+([a-z]\w*)\(',
-    multiLine: true,
-  ).allMatches(body))
-    m.group(1)!,
-];
+Set<String> _calledMemberMethods(Iterable<CompilationUnit> units) => <String>{
+  for (final CompilationUnit unit in units)
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+      if (!isBareCall(call)) call.methodName.name,
+};
+
+bool _containsForbidden(CompilationUnit unit, String needle) {
+  if (needle.endsWith('(')) {
+    final String name = needle.substring(0, needle.length - 1);
+    return callsNamed(unit, name).isNotEmpty;
+  }
+  // 不带括号的禁用词按子串认：`videoDownloadSubscriptionServiceProvider` 这类
+  // 派生名同样是绕过门面。
+  return nodesOf<SimpleIdentifier>(unit).any(
+        (SimpleIdentifier id) =>
+            id.thisOrAncestorOfType<Comment>() == null &&
+            id.name.contains(needle),
+      ) ||
+      nodesOf<NamedType>(unit).any(
+        (NamedType t) =>
+            t.thisOrAncestorOfType<Comment>() == null &&
+            t.name.lexeme.contains(needle),
+      );
+}
 
 /// 订阅这类页面的操作若写在 State 私有方法里，控制通道就没法调「同一个方法」，CLI
 /// 只能漏接或另写一份（两份实现迟早语义分叉——重新启用 oneShot 订阅时漏清
@@ -136,8 +163,11 @@ List<String> _publicMethods(String body) => <String>[
 void main() {
   for (final _Facade facade in _facades) {
     group(facade.className, () {
-      final String body = _classBody(_code(facade.file), facade.className);
-      final List<String> methods = _publicMethods(body);
+      final DartSource facadeSource = DartSource.file(facade.file);
+      final CompilationUnitMember typeDecl = facadeSource.typeDeclaration(
+        facade.className,
+      );
+      final List<String> methods = _publicMethods(typeDecl, facade.className);
 
       test('扫描器能读到门面方法', () {
         expect(methods, isNotEmpty);
@@ -145,12 +175,11 @@ void main() {
       });
 
       test('每个公开方法都被控制通道路由用到', () {
-        final String ctl = <String>[
-          for (final String f in facade.ctlFiles) _code(f),
-        ].join('\n');
+        final DartSource ctl = DartSource.files(facade.ctlFiles);
+        final Set<String> called = _calledMemberMethods(ctl.units);
         final List<String> missing = <String>[
           for (final String m in methods)
-            if (!facade.exempt.containsKey(m) && !ctl.contains('.$m(')) m,
+            if (!facade.exempt.containsKey(m) && !called.contains(m)) m,
         ];
         expect(
           missing,
@@ -169,11 +198,22 @@ void main() {
 
       for (final String ui in facade.uiFiles) {
         test('$ui 只经门面动手', () {
-          final String source = _code(ui);
-          expect(source, contains(facade.className));
+          final CompilationUnit unit = DartSource.file(ui).unit;
+          final bool referencesFacade =
+              nodesOf<NamedType>(unit).any(
+                (NamedType t) =>
+                    t.thisOrAncestorOfType<Comment>() == null &&
+                    t.name.lexeme == facade.className,
+              ) ||
+              nodesOf<SimpleIdentifier>(unit).any(
+                (SimpleIdentifier id) =>
+                    id.thisOrAncestorOfType<Comment>() == null &&
+                    id.name == facade.className,
+              );
+          expect(referencesFacade, isTrue);
           final List<String> bypass = <String>[
             for (final String needle in facade.uiForbidden)
-              if (source.contains(needle)) needle,
+              if (_containsForbidden(unit, needle)) needle,
           ];
           expect(
             bypass,

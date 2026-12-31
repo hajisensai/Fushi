@@ -106,10 +106,7 @@ void main() {
 
     test('钩子生命周期以 HookWanted 为准（登记表算「要装着」）', () {
       final String thread = compactCode(
-        hookSource.substring(
-          hookSource.indexOf('void HookThreadMain()'),
-          hookSource.indexOf('DWORD EnsureHookThread()'),
-        ),
+        methodBody(hookSource, 'void HookThreadMain()'),
       );
       final String hookWanted = compactCode(
         methodBody(hookSource, 'bool HookWanted()'),
@@ -148,10 +145,7 @@ void main() {
 
   group('runner: WH_MOUSE_LL 回调', () {
     final String hookProc = compactCode(
-      hookSource.substring(
-        hookSource.indexOf('LRESULT CALLBACK HookProc('),
-        hookSource.indexOf('void HookThreadMain()'),
-      ),
+      methodBody(hookSource, 'LRESULT CALLBACK HookProc('),
     );
 
     test('左键 down 在 g_target 闸门之前发布护盾请求；up 在闸门之前发布 release', () {
@@ -584,10 +578,7 @@ void main() {
   // 不进任何输入队列、不更新异步键态，所有采样读法同时生效），不走注入侧护盾。
   group('runner: 中键 / 侧键改投与键盘护盾', () {
     final String hookProc = compactCode(
-      hookSource.substring(
-        hookSource.indexOf('LRESULT CALLBACK HookProc('),
-        hookSource.indexOf('HWND KeyboardShieldCardTarget()'),
-      ),
+      methodBody(hookSource, 'LRESULT CALLBACK HookProc('),
     );
 
     test('覆盖窗口上的中键 / 侧键 down 在 g_target 闸门之前吞掉并改投，up 成对', () {

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Windows 引擎补丁 `engine-resize-before-first-frame.patch` 的源码守卫。
 ///
 /// 原版 `FlutterWindowsView::OnWindowSizeChanged` 每次改尺寸都在平台线程上等下一帧呈现，
@@ -32,10 +34,10 @@ void main() {
   });
 
   test('只改 FlutterWindowsView 与其单测', () {
-    final List<String> files = RegExp(
-      r'^\+\+\+ b/(.+)$',
-      multiLine: true,
-    ).allMatches(_read(patchPath)).map((RegExpMatch m) => m.group(1)!).toList();
+    final List<String> files = <String>[
+      for (final String line in _read(patchPath).split('\n'))
+        if (line.startsWith('+++ b/')) line.substring('+++ b/'.length),
+    ];
     expect(files, <String>[
       'engine/src/flutter/shell/platform/windows/flutter_windows_view.cc',
       'engine/src/flutter/shell/platform/windows/flutter_windows_view.h',
@@ -47,12 +49,22 @@ void main() {
     final String patch = _read(patchPath);
     expect(patch, contains('+  bool has_presented_frame_ = false;'));
     // 与 resize_status_ 在同一把锁、同一个临界区里取，不能和置 kResizeStarted 分开。
-    final String start = _between(
-      patch,
+    final int started = patch.indexOf(
       '     resize_status_ = ResizeState::kResizeStarted;',
-      '   SendWindowMetrics(width, height, binding_handler_->GetDpiScale());',
     );
-    expect(start, contains('+    has_presented_frame = has_presented_frame_;'));
+    expect(started, isNonNegative);
+    final int metrics = patch.indexOf(
+      '   SendWindowMetrics(width, height, binding_handler_->GetDpiScale());',
+      started,
+    );
+    expect(metrics, greaterThan(started));
+    expect(
+      patch.indexOf(
+        '+    has_presented_frame = has_presented_frame_;',
+        started,
+      ),
+      inInclusiveRange(started, metrics - 1),
+    );
     // 置真在 switch 之前：kResizeStarted 分支提前 return 的帧也算呈现过。
     final int lock = patch.indexOf(
       '   std::unique_lock<std::mutex> lock(resize_mutex_);\n \n'
@@ -71,11 +83,14 @@ void main() {
       '+  if (!has_presented_frame) {',
     );
     expect(metrics, greaterThan(0), reason: 'metrics 必须先发出去，首帧才按新尺寸出');
-    final String early = _between(
-      patch,
-      '+  if (!has_presented_frame) {',
+    final int start = patch.indexOf('+  if (!has_presented_frame) {', metrics);
+    expect(start, greaterThan(metrics));
+    final String early = balancedBlockFrom(patch, start);
+    final int wait = patch.indexOf(
       '   std::chrono::time_point<std::chrono::steady_clock> start_time =',
+      start,
     );
+    expect(wait, greaterThanOrEqualTo(start + early.length));
     expect(early, contains('+    return false;'));
     // 不许在这条路径上复位状态：挂起的 kResizeStarted 才让旧尺寸帧被拒、首帧重建 surface。
     expect(early, isNot(contains('ResizeState::kDone')));
@@ -112,14 +127,6 @@ void main() {
       contains('+  EXPECT_GE(elapsed, std::chrono::milliseconds(100));'),
     );
   });
-}
-
-String _between(String text, String start, String end) {
-  final int from = text.indexOf(start);
-  expect(from, greaterThanOrEqualTo(0), reason: start);
-  final int to = text.indexOf(end, from);
-  expect(to, greaterThan(from), reason: end);
-  return text.substring(from, to);
 }
 
 String _fushiDir() {

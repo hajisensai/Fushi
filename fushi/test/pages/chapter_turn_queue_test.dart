@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -138,32 +139,26 @@ void main() {
     // 裸扫原文会被自己的解释文字判红（而且那种红没法靠改代码消除）。
     // 用共享词法掩码，别手写 startsWith('//')（见 helpers/banned_comment_strip.dart）。
     late String source;
+    final DartSource reader = DartSource.files([
+      ...readerFushiPageFiles(),
+      ...readerFushiControllerFiles(),
+    ]);
     setUpAll(() {
       source = maskComments(readReaderPageSource());
     });
 
     // 切片的两个锚都必须是**代码**：语料已剥注释（注释被等长掩成空白），拿
     // `// ── Image Viewer` 这类注释横幅当 end marker 会直接找不到。
-    String paginateBody() => _slice(
-      source,
-      '  Future<void> _paginate(',
-      '  File? _readerImageFileForUrl(',
-    );
+    String paginateBody() => reader.declarationCode('_paginate');
 
-    String boundarySwipeHandler() => _slice(
-      source,
-      'Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event)',
-      '\n  }\n',
-    );
+    String boundarySwipeHandler() =>
+        reader.declarationCode('_onBodyBoundarySwipe');
 
     test('_paginate 的在飞路径必须排队，不得再退回丢弃', () {
       final String paginate = paginateBody();
       final int inFlightIdx = paginate.indexOf('if (_paginationInFlight) {');
       expect(inFlightIdx, isNonNegative);
-      final String branch = paginate.substring(
-        inFlightIdx,
-        paginate.indexOf('}', inFlightIdx),
-      );
+      final String branch = methodBody(paginate, 'if (_paginationInFlight)');
       expect(
         branch,
         contains('_pageTurn.enqueue(direction);'),
@@ -234,11 +229,7 @@ void main() {
         );
       }
       // 「先查节流再 stamp」在唯一的节流实现里（两处入口共用，不再各写一份）。
-      final String accept = _slice(
-        source,
-        'bool acceptPageTurnInput(int throttleMs) {',
-        '\n  }\n',
-      );
+      final String accept = reader.declarationCode('acceptPageTurnInput');
       final int throttleIdx = accept.indexOf('inMilliseconds < throttleMs');
       final int stampIdx = accept.indexOf('_lastPageTurnInputAt = now;');
       expect(throttleIdx, isNonNegative);
@@ -308,11 +299,7 @@ void main() {
     });
 
     test('重放必须消费到「队空」或「又进入在飞」，不能只消费一个', () {
-      final String replay = _slice(
-        source,
-        'Future<void> _replayPendingPageTurn() async {',
-        'Future<void> _paginate(',
-      );
+      final String replay = reader.declarationCode('_replayPendingPageTurn');
       expect(
         replay,
         contains('while ('),
@@ -343,15 +330,11 @@ void main() {
     });
 
     test('非翻页导航作废积压意图，翻页导航保留', () {
-      final String begin = _slice(
-        source,
-        '  void beginNavigation({',
-        '\n  }\n',
-      );
+      final String begin = reader.declarationCode('beginNavigation');
       expect(begin, contains('if (!fromPageTurn) _queue.clear();'));
       expect(begin, contains('_navigationFromPageTurn = false;'));
       expect(
-        _slice(source, 'void _handlePageTurnLimit(String direction', '\n  }\n'),
+        reader.declarationCode('_handlePageTurnLimit'),
         contains('_pageTurn.markPageTurnNavigation();'),
         reason:
             '_handlePageTurnLimit 必须置位，否则翻页跨章会把排队中的意图清掉'
@@ -359,12 +342,4 @@ void main() {
       );
     });
   });
-}
-
-String _slice(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

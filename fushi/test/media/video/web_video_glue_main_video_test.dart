@@ -3,12 +3,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/source_guard.dart';
 
 String _functionBody(String source, String name) {
-  final int start = source.indexOf('function $name(');
-  expect(start, greaterThanOrEqualTo(0), reason: '缺 $name');
-  final int end = source.indexOf('\n  function ', start + 1);
-  return source.substring(start, end < 0 ? source.length : end);
+  return methodBody(source, 'function $name(', lexicon: SourceLexicon.js);
 }
 
 void main() {

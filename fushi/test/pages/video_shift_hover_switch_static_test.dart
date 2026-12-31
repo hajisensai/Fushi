@@ -1,9 +1,9 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-861：视频「按住 Shift 连续切换查词」在首弹后失效的修复守卫。
 ///
@@ -71,14 +71,12 @@ void main() {
   });
 
   group('源码接线守卫', () {
-    final String page = readVideoFushiSource();
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
 
     test('dismiss barrier 外层挂 Listener 转发 hover 给 _onDismissBarrierHover', () {
-      final String overlay = _functionSource(
-        page,
-        'Widget _buildPopupOverlay(',
-        'Future<MinePopupResult> onMineEntry(',
-      );
+      final String overlay = page.bodyCode('_buildPopupOverlay');
       // barrier 段：Listener(onPointerHover:) 包住 GestureDetector（有 onTapUp 的那层）。
       expect(
         overlay.contains('onPointerHover: _onDismissBarrierHover'),
@@ -93,22 +91,21 @@ void main() {
         isTrue,
         reason: 'barrier 必须走收口原语，不在页面各写一份手势接线',
       );
-      final String barrier = File(
+      final FunctionBody barrier = DartSource.file(
         'lib/src/utils/misc/lookup_dismiss_barrier.dart',
-      ).readAsStringSync();
+      ).body('build', owner: '_LookupDismissBarrierState');
+      final Expression listener = callsNamed(barrier, 'Listener').single;
       expect(
-        barrier.indexOf('onPointerHover: widget.onPointerHover'),
-        lessThan(barrier.indexOf('onTapUp:')),
-        reason: 'Listener 应包在 barrier GestureDetector 外层',
+        namedArgumentOf(listener, 'onPointerHover')?.toSource(),
+        'widget.onPointerHover',
       );
+      final Expression detector = callsNamed(barrier, 'GestureDetector').single;
+      expect(namedArgumentOf(listener, 'child'), same(detector));
+      expect(namedArgumentOf(detector, 'onTapUp'), isNotNull);
     });
 
     test('_onDismissBarrierHover：门控 + 节流 + 反查 + 非嵌套门控 → 去重入口', () {
-      final String hover = _functionSource(
-        page,
-        'void _onDismissBarrierHover(PointerHoverEvent event) {',
-        'void _handleSubtitleHoverLookup(',
-      );
+      final String hover = page.bodyCode('_onDismissBarrierHover');
       // 门控与字幕盒 _handleShiftHover 一致：按住 Shift 或开「悬停即查词」。
       expect(
         hover.contains('HardwareKeyboard.instance.isShiftPressed'),
@@ -136,11 +133,7 @@ void main() {
     });
 
     test('_handleSubtitleHoverLookup：同句同 grapheme 去重后转发查词', () {
-      final String funnel = _functionSource(
-        page,
-        'void _handleSubtitleHoverLookup(',
-        'void _onDismissBarrierTap(',
-      );
+      final String funnel = page.bodyCode('_handleSubtitleHoverLookup');
       expect(
         funnel.contains('_barrierHoverLastSentence') &&
             funnel.contains('_barrierHoverLastGrapheme'),
@@ -161,21 +154,22 @@ void main() {
 
     test('字幕盒 onCharHover 走去重入口（非直连 _handleSubtitleLookupTap）', () {
       // layout.part.dart 在合并语料里；onCharHover 必须指向去重入口。
+      final Expression overlay = callsNamed(
+        page.body('_buildVideoControlsInner'),
+        'VideoSubtitleOverlay',
+      ).single;
       expect(
-        page.contains('onCharHover: _handleSubtitleHoverLookup'),
-        isTrue,
-        reason: 'onCharHover 直连 _handleSubtitleLookupTap 会与 barrier hover 双查同词',
+        namedArgumentOf(overlay, 'onCharHover')?.toSource(),
+        '_handleSubtitleHoverLookup',
       );
-      // onCharTap（点击查词）仍直连，重复点同字要能重查。
-      expect(page.contains('onCharTap: _handleSubtitleLookupTap'), isTrue);
+      expect(
+        namedArgumentOf(overlay, 'onCharTap')?.toSource(),
+        '_handleSubtitleLookupTap',
+      );
     });
 
     test('_popNestedPopupAt 关栈会话结束复位悬停去重键', () {
-      final String pop = _functionSource(
-        page,
-        'void _popNestedPopupAt(',
-        'Widget _buildNestedPopupLayer(',
-      );
+      final String pop = page.bodyCode('_popNestedPopupAt');
       expect(
         pop.contains('_barrierHoverLastSentence = \'\'') &&
             pop.contains('_barrierHoverLastGrapheme = -1'),
@@ -184,13 +178,4 @@ void main() {
       );
     });
   });
-}
-
-/// 截取 [source] 中从 [start] 标记到 [end] 标记之间的源码片段（含 [start]、不含 [end]）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

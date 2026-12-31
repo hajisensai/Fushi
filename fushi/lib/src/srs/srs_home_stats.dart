@@ -80,6 +80,10 @@ class SrsHomeDeckDetail {
   /// 要不要画 [forecast]（[srsHomeShowsForecast]）。
   bool get showsForecast =>
       srsHomeShowsForecast(hasDueDateCards: hasDueDateCards, rwkv: rwkvNow);
+
+  /// 明天到期张数（[srsHomeDueTomorrow]）。
+  int? get dueTomorrow =>
+      srsHomeDueTomorrow(shows: showsForecast, forecast: forecast);
 }
 
 /// 到期日预测要不要画：只有 RWKV 排队的复习卡时不画——它们没有到期日、不进预测，画出来只是一张空图（统计页
@@ -88,6 +92,11 @@ bool srsHomeShowsForecast({
   required bool hasDueDateCards,
   required SrsRwkvNow? rwkv,
 }) => hasDueDateCards || rwkv == null;
+
+/// 「明天 N 张」的 N：不画到期日预测的范围（[srsHomeShowsForecast]，那时 [forecast] 是一串 0，不代表明天没有卡）与没有
+/// 预测数据时为 null。界面写明天张数一律取它，不自己读 [forecast]。
+int? srsHomeDueTomorrow({required bool shows, required List<int> forecast}) =>
+    shows && forecast.length > 1 ? forecast[1] : null;
 
 List<Object?>? _rwkvFigures(SrsRwkvNow? r) => r == null
     ? null
@@ -158,6 +167,10 @@ class SrsHomeStats {
   /// 要不要画全库的 [forecast]（[srsHomeShowsForecast]）。
   bool get showsForecast =>
       srsHomeShowsForecast(hasDueDateCards: hasDueDateCards, rwkv: rwkvNow);
+
+  /// 全库明天到期张数（[srsHomeDueTomorrow]）。
+  int? get dueTomorrow =>
+      srsHomeDueTomorrow(shows: showsForecast, forecast: forecast);
 
   /// 今日计划 / 连续天数与热力图画出来的数：只随复习变（按值比较用：每次写入都换一份快照，数没变的卡不重画）。
   List<Object?> get reviewFigures => <Object?>[

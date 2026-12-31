@@ -2,6 +2,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        ArgumentList,
+        Expression,
+        FunctionBody,
+        InstanceCreationExpression,
+        MethodInvocation;
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -205,10 +212,39 @@ void main() {
   });
 
   test('错误前缀分类剥掉的 JS 错误类型名与 Dart 宿主一致', () {
-    final Match? dart = RegExp(r"RegExp\(r'\^\(([A-Za-z|]+)\): '\)").firstMatch(
-      read('../packages/fushi_music/lib/src/plugin_client/plugin_runtime.dart'),
+    final FunctionBody body = DartSource.file(
+      '../packages/fushi_music/lib/src/plugin_client/plugin_runtime.dart',
+    ).body('musicPluginErrorSummary');
+    final List<Expression> regExpCalls = callsNamed(body, 'RegExp');
+    expect(
+      regExpCalls,
+      hasLength(1),
+      reason: 'musicPluginErrorSummary 应恰有一处 RegExp(...) 剥前缀',
     );
-    expect(dart, isNotNull, reason: 'musicPluginErrorSummary 的正则形状变了');
-    expect(jsList('STRIPPED_ERROR_NAMES'), dart!.group(1)!.split('|'));
+    final ArgumentList args = switch (regExpCalls.single) {
+      MethodInvocation(:final ArgumentList argumentList) => argumentList,
+      InstanceCreationExpression(:final ArgumentList argumentList) =>
+        argumentList,
+      _ => fail('RegExp 调用形态不识别'),
+    };
+    expect(args.arguments, isNotEmpty);
+    final String pattern = stringValue(args.arguments.first.argumentExpression);
+    const String prefix = '^(';
+    const String suffix = '): ';
+    expect(
+      pattern.startsWith(prefix) && pattern.endsWith(suffix),
+      isTrue,
+      reason: 'musicPluginErrorSummary 的正则形状变了：$pattern',
+    );
+    final String inner = pattern.substring(
+      prefix.length,
+      pattern.length - suffix.length,
+    );
+    expect(
+      RegExp(r'^[A-Za-z|]+$').hasMatch(inner),
+      isTrue,
+      reason: 'musicPluginErrorSummary 的正则形状变了：$pattern',
+    );
+    expect(jsList('STRIPPED_ERROR_NAMES'), inner.split('|'));
   });
 }

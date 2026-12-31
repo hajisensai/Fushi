@@ -8,6 +8,7 @@ import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/cli_positionals.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
@@ -211,6 +212,22 @@ void main() {
       }
       expect(await peers(), <String>{'phone', 'tablet'});
       expect(await cli(<String>['pair', 'revoke', 'phone', '--yes']), kExitOk);
+      expect(await peers(), <String>{'tablet'});
+
+      // 签给浏览器扩展的 token 也在这张表里：离线时照样能按 id 吊销。
+      final FushiDatabase again = h.openDb();
+      final BrowserExtensionToken extension =
+          (await insertBrowserExtensionToken(
+            again,
+            name: 'Chrome',
+            now: DateTime.now(),
+          )).entry;
+      await again.close();
+      expect(await peers(), <String>{'tablet', extension.id});
+      expect(
+        await cli(<String>['pair', 'revoke', extension.id, '--yes']),
+        kExitOk,
+      );
       expect(await peers(), <String>{'tablet'});
     });
 

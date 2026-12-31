@@ -6,11 +6,12 @@
 //
 // widget 测试：直接断言徽章随 position 变化而跟随移动（真实手势在 headless 里驱动不了）。
 // 源码守卫：锁住手势→notifier 的接线（start/move 写 localPosition、end 清空、Stack 挂层）。
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_long_press_speed_badge.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('VideoLongPressSpeedBadge（徽章跟随指针）', () {
@@ -68,66 +69,44 @@ void main() {
   });
 
   group('源码守卫 (TODO-1154)', () {
-    File readSource(String rel) {
-      final File f = File(rel);
-      expect(f.existsSync(), isTrue, reason: 'missing source file: $rel');
-      return f;
-    }
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
 
-    test('speed.part：长按 start/move 把 localPosition 写入跟随 notifier，end 清空', () {
-      final String src = readSource(
-        'lib/src/pages/implementations/video_fushi/speed.part.dart',
-      ).readAsStringSync();
-      final int startIdx = src.indexOf('_handleVideoLongPressStart(');
-      final int moveIdx = src.indexOf('_handleVideoLongPressMoveUpdate(');
-      final int endIdx = src.indexOf('_handleVideoLongPressEnd(');
-      final int adjustIdx = src.indexOf('Future<void> _adjustSpeed(');
-      expect(startIdx, greaterThan(0));
-      expect(moveIdx, greaterThan(startIdx));
-      expect(endIdx, greaterThan(moveIdx));
-      final String startBody = src.substring(startIdx, moveIdx);
-      final String moveBody = src.substring(moveIdx, endIdx);
-      final String endBody = src.substring(endIdx, adjustIdx);
-      // start/move 用指针 localPosition 驱动徽章跟随（非固定 topLeft OSD）。
+    test('长按起点和拖动更新跟随徽章，松手清空', () {
+      void expectBadge(String handler, String speed) {
+        final FunctionBody body = page.body(handler);
+        expect(
+          hasAssignment(
+            body,
+            '_longPressSpeedBadge.value',
+            '(position: details.localPosition, speed: $speed)',
+          ),
+          isTrue,
+          reason: handler,
+        );
+        expect(callsNamed(body, '_showOsd'), isEmpty, reason: handler);
+      }
+
+      expectBadge('_handleVideoLongPressStart', 'speed');
+      expectBadge('_handleVideoLongPressMoveUpdate', 'snapped');
       expect(
-        startBody.contains('_longPressSpeedBadge.value =') &&
-            startBody.contains('details.localPosition'),
+        hasAssignment(
+          page.body('_handleVideoLongPressEnd'),
+          '_longPressSpeedBadge.value',
+          'null',
+        ),
         isTrue,
-        reason: 'long-press start 必须把 localPosition 写入跟随徽章',
-      );
-      expect(
-        moveBody.contains('_longPressSpeedBadge.value =') &&
-            moveBody.contains('details.localPosition'),
-        isTrue,
-        reason: 'long-press move 必须持续更新徽章到当前指针位置（跟手）',
-      );
-      // end 清空徽章。
-      expect(
-        endBody.contains('_longPressSpeedBadge.value = null'),
-        isTrue,
-        reason: '松手必须清空跟随徽章',
-      );
-      // 不再复用钉死左上角的 _showOsd 显示长按速度。
-      expect(
-        startBody.contains('_showOsd('),
-        isFalse,
-        reason: 'long-press start 不得再用固定左上角 _showOsd',
-      );
-      expect(
-        moveBody.contains('_showOsd('),
-        isFalse,
-        reason: 'long-press move 不得再用固定左上角 _showOsd',
       );
     });
 
-    test('layout.part：视频 Stack 挂载跟随徽章层', () {
-      final String src = readSource(
-        'lib/src/pages/implementations/video_fushi/layout.part.dart',
-      ).readAsStringSync();
+    test('视频 Stack 挂载跟随徽章层', () {
       expect(
-        src.contains('_buildLongPressSpeedBadgeOverlay()'),
-        isTrue,
-        reason: '视频 Stack 必须挂长按倍速跟随徽章层',
+        countExpressions(
+          page.body('_buildVideoControlsInner'),
+          '_buildLongPressSpeedBadgeOverlay()',
+        ),
+        1,
       );
     });
   });

@@ -1,10 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+    show VideoDownloadPipelineActionRequired;
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
     show VideoDownloadSubscriptionConfigIssue;
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionRejected;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/downloads/download_action_feedback.dart';
 import 'package:fushi/src/media/downloads/subscription_episodes.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscriptions_panel.dart';
 
@@ -473,6 +478,64 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('重试一集失败：提示原因，按钮重新可点', (WidgetTester tester) async {
+      int attempts = 0;
+      await _pump(
+        tester,
+        size: const Size(1400, 900),
+        subscriptions: <VideoDownloadSubscriptionRow>[
+          _subscription(lastError: null),
+        ],
+        items: <String, List<VideoDownloadSubscriptionItemRow>>{
+          'subscription-1': items,
+        },
+        jobs: jobs,
+        onToggle: (_, __) async {},
+        onCheck: (_) async {},
+        onDelete: (_) async {},
+        onRetryEpisode: (_, __) async {
+          attempts++;
+          throw const VideoDownloadPipelineActionRequired('torrent lost');
+        },
+      );
+      await _tap(tester, 'video-subscription-retry-subscription-1');
+      expect(
+        find.text(t.download_task_action_failed(error: 'torrent lost')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await _tap(tester, 'video-subscription-retry-subscription-1');
+      expect(attempts, 2);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('失败说明：没有下载管线 / 订阅已停用各有专门文案，其余带原因', () {
+      Object? thrown;
+      try {
+        requireDownloadPipeline<Object>(null);
+      } on Object catch (error) {
+        thrown = error;
+      }
+      expect(
+        downloadActionFailureMessage(thrown!),
+        t.download_backend_not_configured,
+      );
+      expect('$thrown', t.download_backend_not_configured);
+      String rejected(String reason) => downloadActionFailureMessage(
+        HostSubscriptionRejected(409, reason, 'raw $reason'),
+      );
+      expect(rejected('unsupported'), t.download_backend_not_configured);
+      expect(
+        rejected('disabled'),
+        t.download_subscription_disabled_enable_first,
+      );
+      expect(rejected('other'), 'raw other');
+      expect(
+        downloadActionFailureMessage(Exception('x')),
+        t.download_task_action_failed(error: '${Exception('x')}'),
+      );
+    });
 
     testWidgets('没有订阅时给一条去发现的路', (WidgetTester tester) async {
       int opened = 0;

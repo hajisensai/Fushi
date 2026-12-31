@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show AwaitExpression, Expression, MethodInvocation;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,8 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/real_until.dart';
 
@@ -3614,16 +3618,8 @@ void _playTrackerWiringGuard() {
       isTrue,
       reason: 'galgame_sessions 事实表必须由会话结算 sink 落库（B1）',
     );
-    final int launchAt = body.indexOf(
-      'Future<GalHookLaunchResult> launchGame(',
-    );
-    expect(launchAt, greaterThan(0), reason: 'launchGame 不存在，守卫需更新');
-    final int launchEnd = body.indexOf(
-      'void _startWindowRebindWatch',
-      launchAt,
-    );
-    expect(launchEnd, greaterThan(launchAt), reason: '找不到 launchGame 结尾');
-    final String launchBody = body.substring(launchAt, launchEnd);
+    final controller = DartSource(body);
+    final String launchBody = controller.bodyCode('launchGame');
     expect(
       RegExp(r'_startPlayTracker\(').allMatches(launchBody).length,
       2,
@@ -3636,20 +3632,7 @@ void _playTrackerWiringGuard() {
     );
 
     // BUG-1892：附着捕获与启动捕获是同一件事的两条入口，计时接线必须对称。
-    final int attachAt = body.indexOf(
-      'Future<void> startAttachedCapture(ExternalWindowInfo',
-    );
-    expect(attachAt, greaterThan(0), reason: 'startAttachedCapture 不存在，守卫需更新');
-    final int attachEnd = body.indexOf(
-      'Future<GalHookLaunchResult> launchGame(',
-      attachAt,
-    );
-    expect(
-      attachEnd,
-      greaterThan(attachAt),
-      reason: '找不到 startAttachedCapture 结尾',
-    );
-    final String attachBody = body.substring(attachAt, attachEnd);
+    final String attachBody = controller.bodyCode('startAttachedCapture');
     expect(
       attachBody.contains('_startPlayTracker('),
       isTrue,
@@ -3666,15 +3649,8 @@ void _playTrackerWiringGuard() {
       reason: 'attach 的身份必须走与 launch 共用的解析，不得另写一份',
     );
 
-    final int stopAt = body.indexOf('Future<void> stopCapture({');
-    expect(stopAt, greaterThan(0), reason: 'stopCapture 不存在，守卫需更新');
-    final int stopEnd = body.indexOf(
-      'static bool sameTrackMembership(',
-      stopAt,
-    );
-    expect(stopEnd, greaterThan(stopAt), reason: '找不到 stopCapture 结尾');
     expect(
-      body.substring(stopAt, stopEnd).contains('_stopPlayTracker('),
+      controller.bodyCode('stopCapture').contains('_stopPlayTracker('),
       isTrue,
       reason: '「停止捕获」就是这局游玩的终点，必须当场结算（BUG-1892）',
     );
@@ -3966,42 +3942,33 @@ void _bug950Guard() {
     final File src = File('lib/src/mining/gal_hook_session_controller.dart');
     expect(src.existsSync(), isTrue);
     final String body = src.readAsStringSync();
-    final int pollAt = body.indexOf('Future<void> _pollHookedText()');
-    expect(pollAt, greaterThan(0), reason: '_pollHookedText 不存在，守卫需更新');
-    // BUG-2858：文本道消费拆成 _consumeTextLane（选线程时也直接调它），两段各自钉住。
-    final int consumeAt = body.indexOf(
-      'Future<void> _consumeTextLane(',
-      pollAt,
-    );
-    expect(consumeAt, greaterThan(pollAt), reason: '找不到 _consumeTextLane');
-    final int consumeEnd = body.indexOf(
-      'Future<void> _refreshReadinessThrottled',
-      consumeAt,
-    );
-    expect(
-      consumeEnd,
-      greaterThan(consumeAt),
-      reason: '找不到 _consumeTextLane 结尾',
-    );
-    List<String> awaitedIn(int from, int to) => RegExp(r'await ([A-Za-z_.]+)\(')
-        .allMatches(body.substring(from, to))
-        .map((RegExpMatch m) => m.group(1)!)
-        .toList();
-    expect(awaitedIn(pollAt, consumeAt), <String>[
+    final controller = DartSource(body);
+    List<String> awaitedIn(String name) =>
+        nodesOf<AwaitExpression>(controller.body(name)).map((node) {
+          final call = node.expression as MethodInvocation;
+          final Expression? recv = receiverOf(call);
+          return <String>[
+            if (recv != null) recv.toSource(),
+            call.methodName.name,
+          ].join('.');
+        }).toList();
+    expect(awaitedIn('_pollHookedText'), <String>[
       '_refreshReadinessThrottled',
       '_pollThreadPreviews',
       '_consumeTextLane',
     ], reason: 'v12 的线程预览必须先于文本环轮询');
-    expect(awaitedIn(consumeAt, consumeEnd), <String>[
+    expect(awaitedIn('_consumeTextLane'), <String>[
       'engine.pollText',
     ], reason: 'BUG-1063 仍要求语音抓取走 _scheduleLineAudioAttach 的后台队列');
 
-    final int attachAt = body.indexOf('Future<void> _attachLineAudio(');
-    expect(attachAt, greaterThan(0), reason: '_attachLineAudio 不存在，守卫需更新');
-    final String attachBody = body.substring(attachAt, attachAt + 1200);
+    final attach = controller.body('_attachLineAudio');
+    // BUG 编号位于注释中。用分析器给出的范围读取原文，代码断言仍排除注释。
+    final raw = body
+        .replaceAll('\r\n', '\n')
+        .substring(attach.offset, attach.end);
     expect(
-      attachBody.contains('if (engine != _engineSource)') &&
-          attachBody.contains('BUG-950'),
+      controller.code(attach).contains('if (engine != _engineSource)') &&
+          raw.contains('BUG-950'),
       isTrue,
       reason: 'BUG-950：语音抓取 await 归来后必须复检 engine generation',
     );

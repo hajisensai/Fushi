@@ -1,9 +1,9 @@
-import 'dart:io';
-
 import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_trends.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 StatCalendar _kCal = const StatCalendar(
   dayResetHour: 0,
@@ -179,13 +179,9 @@ void main() {
     // CI 机器多是 UTC、没有夏令时，上面两条在那里测不出回退；源码层再钉死
     // isoWeekKey 不构造本地时间（只许 DateTime.utc）。
     test('isoWeekKey never builds a local DateTime', () {
-      final String source = File(
+      final String body = DartSource.file(
         'lib/src/pages/implementations/stat_trends.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf('String isoWeekKey(');
-      expect(start, isNonNegative);
-      final int end = source.indexOf('\n}\n', start);
-      final String body = source.substring(start, end);
+      ).bodyCode('isoWeekKey');
       expect(
         RegExp(r'(?<![.\w])DateTime\(').hasMatch(body),
         isFalse,

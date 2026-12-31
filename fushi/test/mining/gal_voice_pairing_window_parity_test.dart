@@ -120,8 +120,7 @@ void main() {
   // 只在 build-multiplatform.yml 的 windows job 里跑（PR + paths 含 native/**），那是个几十分钟
   // 的重量级 job，反馈慢。
   // 下面这组结构守卫扫真实 C++ 源码，把「改回错误判据」这件事挡在 PR 的 flutter test 门上。
-  // 切片锚点（含 `// ── Luna_Start` 这种注释锚点）在原始源码上取，取到函数体后一律先
-  // [maskComments] 再断言——否则把 NoteFace 之类的调用降级成注释也照样命中 contains。
+  // 按函数花括号配对并屏蔽注释，注释掉的调用不能满足断言。
   group('native 文本线程/折叠判据结构守卫（BUG-1159 / BUG-1175）', () {
     late String selectorSource;
     late String injectorSource;
@@ -160,13 +159,9 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '找不到 LunaNormalizedTextLength——折叠守卫失去依据',
       );
-      final int foldEnd = selectorSource.indexOf(
-        'LunaNormalizedTextLengthForHook',
-        foldStart,
-      );
-      expect(foldEnd, greaterThan(foldStart));
-      final String body = maskComments(
-        selectorSource.substring(foldStart, foldEnd),
+      final String body = methodBody(
+        selectorSource,
+        'inline int LunaNormalizedTextLength(',
       );
       expect(
         body.contains('if (doubled) return k;'),
@@ -189,10 +184,9 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '找不到 LunaTextFaceIdFrom——分面守卫失去依据',
       );
-      final int faceEnd = selectorSource.indexOf('\n}', faceStart);
-      expect(faceEnd, greaterThan(faceStart));
-      final String body = maskComments(
-        selectorSource.substring(faceStart, faceEnd),
+      final String body = methodBody(
+        selectorSource,
+        'inline uint64_t LunaTextFaceIdFrom(',
       );
       expect(
         body.contains('&ctx2, sizeof(ctx2)'),
@@ -219,10 +213,9 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '找不到 LunaShouldWriteLine——face 登记守卫失去依据',
       );
-      final int fnEnd = injectorSource.indexOf('// ── Luna_Start', fnStart);
-      expect(fnEnd, greaterThan(fnStart));
-      final String body = maskComments(
-        injectorSource.substring(fnStart, fnEnd),
+      final String body = methodBody(
+        injectorSource,
+        'bool LunaShouldWriteLine(',
       );
       // 位置在（剥过注释的）函数体内取：挡住「调用被注释掉」的假绿，也挡住「函数体里
       // 没有、却命中了文件后面别处那一处」的越界命中。

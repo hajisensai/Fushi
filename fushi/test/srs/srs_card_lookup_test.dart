@@ -12,6 +12,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart'
+    show sentenceTtsAppliesTo;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -483,6 +485,48 @@ void main() {
       expect(result!.note?.noteId, 7);
     });
 
+    testWidgets('视频字幕行但取不到媒体：走纯文本制卡，标明本来有原声、不配合成例句音', (
+      WidgetTester tester,
+    ) async {
+      final _LandingAnkiRepository repo = _LandingAnkiRepository();
+      final SrsCardLookupController lookup = await pumpCard(
+        tester,
+        answer: true,
+        ankiRepository: repo,
+      );
+      final _FakeMediaSource source = _FakeMediaSource()
+        ..cueWithoutMedia = true;
+      lookup.lookup(
+        SrsCardLookupRequest(
+          term: '図書館',
+          anchor: const Rect.fromLTWH(10, 10, 20, 20),
+          origin: source,
+        ),
+      );
+      await settlePopup(tester);
+      final DictionaryPageMixin page =
+          tester.state(find.byType(SrsCardLookupHost)) as DictionaryPageMixin;
+      Future<void> mine() async {
+        await tester.runAsync(
+          () => page.onMineEntry(<String, String>{'sentence': 's'}),
+        );
+        await tester.pump(const Duration(seconds: 5));
+      }
+
+      await mine();
+      expect(repo.minedContexts, hasLength(1));
+      expect(repo.minedContexts.single.sentence, 's');
+      expect(repo.minedContexts.single.originalSentenceAudioMissed, isTrue);
+      expect(sentenceTtsAppliesTo(repo.minedContexts.single), isFalse);
+
+      // 对照：表面说没有素材（普通网页）时不带这个标记，照常可配例句音。
+      source
+        ..cueWithoutMedia = false
+        ..hasMedia = false;
+      await mine();
+      expect(sentenceTtsAppliesTo(repo.minedContexts.last), isTrue);
+    });
+
     testWidgets('落卡前就中止（时间窗无效）：原因交给弹窗就地说，不碰仓库', (WidgetTester tester) async {
       final _LandingAnkiRepository repo = _LandingAnkiRepository();
       final SrsCardLookupController lookup = await pumpCard(
@@ -932,6 +976,9 @@ class _FakeMediaSource
   /// 给一个 YouTube 零长度时间窗（管线在落卡前就中止）。
   bool youtubeZeroWindow = false;
 
+  /// 只有字幕时间窗、没有帧也没有可裁流（受保护画面）。
+  bool cueWithoutMedia = false;
+
   final List<
     ({Map<String, String> fields, String? documentTitle, String? sourceUrl})
   >
@@ -952,6 +999,15 @@ class _FakeMediaSource
       sourceUrl: sourceUrl,
     ));
     if (!hasMedia) return null;
+    if (cueWithoutMedia) {
+      return ImmersionMinePayload(
+        fields: fields,
+        sentence: fields['sentence'] ?? '',
+        cueStartMs: 61000,
+        clipStartMs: 60800,
+        clipEndMs: 64700,
+      );
+    }
     return ImmersionMinePayload(
       fields: fields,
       sentence: fields['sentence'] ?? '',

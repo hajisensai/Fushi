@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 import '../helpers/dart_decl_ast.dart';
 
@@ -14,11 +15,7 @@ const String kIpcHeaderPath = '../native/galgame_hook/include/voice_hook_ipc.h';
 void main() {
   test('资源音频就绪判据覆盖每个有资源 hook 的引擎（含副本漏掉的五个）', () {
     final String source = File(kIpcHeaderPath).readAsStringSync();
-    final int at = source.indexOf('bool HasReadyGameResourceAudio(');
-    expect(at, greaterThan(0), reason: '扫不到就绪判据函数 —— 判红，别让空集假绿');
-    final int end = source.indexOf('\n}', at);
-    expect(end, greaterThan(at), reason: '扫不到函数体结尾 —— 判红');
-    final String body = source.substring(at, end);
+    final String body = methodBody(source, 'bool HasReadyGameResourceAudio(');
 
     // 少一条 = 该引擎资源 hook 装好了，host 仍判「没有逐句语音」→ 退回整机混音。
     for (final String bit in <String>[
@@ -185,14 +182,9 @@ void main() {
     final String adapter = File(
       '../native/galgame_hook/hook/adapters/kirikiri_adapter.inc',
     ).readAsStringSync();
-    final int presentAt = adapter.indexOf('void PresentKirikiriLookupFrame()');
-    final int presentEnd = adapter.indexOf(
-      'void DrainKirikiriLookupInput()',
-      presentAt,
-    );
-    expect(presentAt, greaterThanOrEqualTo(0), reason: '扫不到游戏线程帧消费入口');
-    expect(presentEnd, greaterThan(presentAt), reason: '扫不到帧消费入口结尾');
-    final String presentBody = adapter.substring(presentAt, presentEnd);
+    const String presentSig = 'void PresentKirikiriLookupFrame()';
+    final int presentAt = maskComments(adapter).indexOf(presentSig);
+    final String presentBody = methodBody(adapter, presentSig);
     final RegExp exactSuppressBranch = RegExp(
       r'if\s*\(staged\.flags\s*==\s*'
       r'fushi_voice_hook::kLookupFrameCaptureSuppress\s*\)',
@@ -221,31 +213,27 @@ void main() {
       r'g_lookup_capture_suppress_pending_ack_seq\s*=\s*best_seq\s*;',
     ).allMatches(adapter).toList();
     expect(pendingAssignments, hasLength(1));
-    final int exactSuppressAt = presentAt + exactSuppressMatch!.start;
-    // CaptureSuppress 分支之后的下一个控制分支。highlight-only 帧在扫描阶段就分流
-    // 到 best_highlight（只在没有结构帧时才处理），所以这里的下一道闸是"未知/组合
-    // flag 一律 Drop"，不再是当年的 highlight 分支。
-    final int nextControlBranchAt = adapter.indexOf(
-      'if (staged.flags != 0) {',
-      exactSuppressAt,
-    );
-    expect(nextControlBranchAt, greaterThan(exactSuppressAt));
-    expect(pendingAssignments.single.start, greaterThan(exactSuppressAt));
+    final int exactSuppressAt = exactSuppressMatch!.start;
+    final String branch = balancedBlockFrom(presentBody, exactSuppressAt);
     expect(
-      pendingAssignments.single.start,
-      lessThan(nextControlBranchAt),
+      branch,
+      matches(
+        RegExp(r'g_lookup_capture_suppress_pending_ack_seq\s*=\s*best_seq\s*;'),
+      ),
       reason: '只有 exact CaptureSuppress 分支可以排入非零 pending ack',
     );
+    expect(
+      pendingAssignments.single.start,
+      greaterThan(presentAt + exactSuppressAt),
+    );
+    expect(
+      presentBody.indexOf('if (staged.flags != 0) {', exactSuppressAt),
+      greaterThan(exactSuppressAt),
+    );
 
-    final int commitAt = adapter.indexOf(
-      'void CommitKirikiriLookupCaptureSuppressAck()',
-    );
-    final int commitEnd = adapter.indexOf(
-      'bool BlitLookupFrameGuarded(',
-      commitAt,
-    );
-    expect(commitAt, greaterThanOrEqualTo(0), reason: '扫不到 applied ack 提交入口');
-    expect(commitEnd, greaterThan(commitAt), reason: '扫不到 applied ack 提交入口结尾');
+    const String commitSig = 'void CommitKirikiriLookupCaptureSuppressAck()';
+    final int commitAt = maskComments(adapter).indexOf(commitSig);
+    final int commitEnd = commitAt + methodBody(adapter, commitSig).length;
     final List<RegExpMatch> appliedSeqReferences = RegExp(
       r'lookup_frame_applied_seq',
     ).allMatches(adapter).toList();
@@ -270,21 +258,14 @@ void main() {
     expect(appliedSeqWrites.single.start, greaterThan(commitAt));
     expect(appliedSeqWrites.single.start, lessThan(commitEnd));
 
-    final int pumpAt = adapter.indexOf('void PumpKirikiriLookup()');
-    final int commitCallAt = adapter.indexOf(
+    final String pump = methodBody(adapter, 'void PumpKirikiriLookup()');
+    final int commitCallAt = pump.indexOf(
       'CommitKirikiriLookupCaptureSuppressAck();',
-      pumpAt,
     );
-    final int enabledGateAt = adapter.indexOf(
+    final int enabledGateAt = pump.indexOf(
       'const bool enabled_now = LookupEnabledNow() != 0;',
-      pumpAt,
     );
-    expect(
-      pumpAt,
-      greaterThanOrEqualTo(0),
-      reason: '扫不到 continuous callback 入口',
-    );
-    expect(commitCallAt, greaterThan(pumpAt));
+    expect(commitCallAt, isNonNegative);
     expect(
       commitCallAt,
       lessThan(enabledGateAt),
@@ -387,11 +368,10 @@ void main() {
       reason: 'lane_seq 是完成标记，必须 volatile',
     );
 
-    final int writeAt = header.indexOf('inline uint64_t WriteTextLaneEvent(');
-    expect(writeAt, greaterThan(0), reason: '扫不到写侧实现 —— 判红，别让空集假绿');
-    final int writeEnd = header.indexOf('\n}', writeAt);
-    expect(writeEnd, greaterThan(writeAt));
-    final String writeBody = header.substring(writeAt, writeEnd);
+    final String writeBody = methodBody(
+      header,
+      'inline uint64_t WriteTextLaneEvent(',
+    );
     final int publishAt = writeBody.indexOf(
       'AtomicStorePreview64(&ts->lane_seq',
     );
@@ -408,12 +388,8 @@ void main() {
       reason: '完成标记必须是**最后**写，否则 reader 会读到半写槽',
     );
 
-    final int readAt = header.indexOf('inline uint32_t CollectTextSlotsBySeq(');
-    expect(readAt, greaterThan(0), reason: '扫不到读侧归并 —— 判红');
-    final int readEnd = header.indexOf('\n}', readAt);
-    expect(readEnd, greaterThan(readAt));
     expect(
-      header.substring(readAt, readEnd),
+      methodBody(header, 'inline uint32_t CollectTextSlotsBySeq('),
       contains('AtomicLoadPreview64(&slot->lane_seq)'),
       reason: '读侧同样不能裸读 64 位标记（x86 会撕裂）',
     );
@@ -425,9 +401,10 @@ void main() {
     final String header = File(kIpcHeaderPath).readAsStringSync();
     expect(header, contains('volatile uint64_t text_lane_recycle_count;'));
     expect(header, contains('volatile uint64_t text_lane_overflow_count;'));
-    final int writeAt = header.indexOf('inline uint64_t WriteTextLaneEvent(');
-    final int writeEnd = header.indexOf('\n}', writeAt);
-    final String body = header.substring(writeAt, writeEnd);
+    final String body = methodBody(
+      header,
+      'inline uint64_t WriteTextLaneEvent(',
+    );
     expect(body, contains('text_lane_overflow_count'), reason: '丢弃行必须计数');
     expect(
       body,
@@ -446,14 +423,10 @@ void main() {
     final String injector = File(
       '../native/galgame_hook/injector/injector_main.cpp',
     ).readAsStringSync();
-    final int functionStart = injector.indexOf('bool LunaShouldWriteLine(');
-    final int functionEnd = injector.indexOf(
-      '\n}\n\n// ── Luna_Start',
-      functionStart,
+    final String functionBody = methodBody(
+      injector,
+      'bool LunaShouldWriteLine(',
     );
-    expect(functionStart, greaterThanOrEqualTo(0));
-    expect(functionEnd, greaterThan(functionStart));
-    final String functionBody = injector.substring(functionStart, functionEnd);
 
     // hookcode/prefer 不能进入准入函数（旧 profile 快路会绕过用户选择）。
     expect(functionBody, isNot(contains('preferred_hook_codes')));
@@ -480,13 +453,7 @@ void main() {
     final String source = File(
       '../native/galgame_hook/hook/adapters/unity_adapter.inc',
     ).readAsStringSync();
-    final int functionStart = source.indexOf('void PublishUnityText(');
-    // 函数体到第一个顶格的 `}` 为止，不绑后面紧跟的是哪个函数（#3357 起
-    // PublishUnityText 之后是 RecordUnityTextChars，旧锚点 RecordUnityTmpText 失效）。
-    final int functionEnd = source.indexOf('\n}\n', functionStart);
-    expect(functionStart, greaterThanOrEqualTo(0));
-    expect(functionEnd, greaterThan(functionStart));
-    final String body = source.substring(functionStart, functionEnd);
+    final String body = methodBody(source, 'void PublishUnityText(');
 
     expect(body, contains('WriteUnityThreadPreview('));
     expect(body, contains('WriteUnityTextEvent('));

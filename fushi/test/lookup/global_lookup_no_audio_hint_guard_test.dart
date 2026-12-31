@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import '../../tool/i18n_source.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1251 — app 外查词覆盖窗（也含 in-app 弹窗）点音频按钮时，若该词本来就没有
 /// 配置音频源（resolveWordAudio 返回 null），旧行为只把 ♪ 瞬间闪成 ✕ 再静默恢复，
 /// 读起来像「点了没反应/出错了」，用户不知道是「这个词没有发音」（用户报 1188 族）。
@@ -28,10 +30,11 @@ void main() {
         isTrue,
         reason: '必须有独立的「暂无发音」提示函数',
       );
-      final int start = js.indexOf('function createAudioButton(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = js.indexOf('\nfunction ', start + 1);
-      final String body = js.substring(start, end < 0 ? js.length : end);
+      final String body = methodBody(
+        js,
+        'function createAudioButton(',
+        lexicon: SourceLexicon.js,
+      );
       expect(body.contains('if (!audioUrl)'), isTrue);
       expect(
         body.contains('showNoAudioHint(button)'),
@@ -41,9 +44,11 @@ void main() {
     });
 
     test('showNoAudioHint 用本地化文案 + 生成 .audio-hint 提示 + 切静音态', () {
-      final int start = js.indexOf('function showNoAudioHint(');
-      final int end = js.indexOf('\nfunction ', start + 1);
-      final String body = js.substring(start, end < 0 ? js.length : end);
+      final String body = methodBody(
+        js,
+        'function showNoAudioHint(',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         body.contains('window.i18nNoAudioAvailable'),
         isTrue,
@@ -68,9 +73,11 @@ void main() {
     });
 
     test('播放失败仍走透明 showAudioError（只改无音频反馈，不动播放路径）', () {
-      final int start = js.indexOf('function createAudioButton(');
-      final int end = js.indexOf('\nfunction ', start + 1);
-      final String body = js.substring(start, end < 0 ? js.length : end);
+      final String body = methodBody(
+        js,
+        'function createAudioButton(',
+        lexicon: SourceLexicon.js,
+      );
       expect(body.contains('playWordAudio(audioUrl)'), isTrue);
       expect(
         body.contains('showAudioError(button)'),

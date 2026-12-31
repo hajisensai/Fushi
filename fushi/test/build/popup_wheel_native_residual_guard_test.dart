@@ -41,7 +41,7 @@ void main() {
     );
     // 断言前剥注释：解释性注释里出现的符号既能把要求型断言骗绿，
     // 也能把禁止型断言误伤（captureScaleFactor_ 就在本段注释里）。
-    sendScrollBody = maskComments(cpp.substring(start, end));
+    sendScrollBody = methodBody(cpp, 'void InAppWebView::sendScroll(');
 
     // BUG-1065 对照端：app 外查词弹窗的裸 WebView2 overlay 转发路径。
     final String overlayCpp = File(
@@ -64,8 +64,9 @@ void main() {
       greaterThan(overlayStart),
       reason: 'EnsureWebView must follow ForwardCompositionMouse',
     );
-    forwardCompositionMouseBody = maskComments(
-      overlayCpp.substring(overlayStart, overlayEnd),
+    forwardCompositionMouseBody = methodBody(
+      overlayCpp,
+      'void GlobalLookupWindow::ForwardCompositionMouse(',
     );
   });
 

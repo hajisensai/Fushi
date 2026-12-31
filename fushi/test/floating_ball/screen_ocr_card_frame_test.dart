@@ -12,6 +12,8 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 拍板 EuOLprw_dV（选 b）：截屏识字「制卡时框选截图」——每次「+」先推出框选页，
 /// 「制卡」按框出图，「×」不制这张卡。
 void main() {
@@ -151,9 +153,14 @@ void main() {
     );
     expect(cancelled, greaterThan(0));
     expect(failure, greaterThan(cancelled));
-    final String branch = js.substring(
+    final String branch = balancedBlockFrom(
+      js,
       cancelled,
-      js.indexOf('} else if (result.ankiConnect) {', cancelled),
+      lexicon: SourceLexicon.js,
+    );
+    expect(
+      js.indexOf('} else if (result.ankiConnect) {'),
+      greaterThan(cancelled),
     );
     expect(branch, contains('setMineState(false);'));
     expect(branch, isNot(contains('showInlineHint')));

@@ -14,26 +14,22 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// 取出 `GlobalLookupWindow::[name]` 的函数体源码（到下一个成员函数定义为止）。
-/// 在 main() 顶层调用，故不能用 expect（那是 OutsideTestException），直接抛。
-String _memberSource(String src, String name) {
-  final int start = src.indexOf('void GlobalLookupWindow::$name() {');
-  if (start < 0) {
-    throw StateError('GlobalLookupWindow::$name 必须存在（守卫依赖它作为唯一漏斗）');
-  }
-  final int next = src.indexOf('\nvoid GlobalLookupWindow::', start + 1);
-  return src.substring(start, next == -1 ? src.length : next);
-}
+import '../helpers/source_guard.dart';
 
 void main() {
   final String src = File(
     'windows/runner/global_lookup_window.cpp',
   ).readAsStringSync();
-  final String configure = _memberSource(src, 'ConfigureWebView');
+  final String configure = methodBody(
+    src,
+    'void GlobalLookupWindow::ConfigureWebView()',
+  );
 
   test('① status bar 在 ConfigureWebView() 里被关掉（BUG-1097）', () {
     expect(
-      configure.contains('put_IsStatusBarEnabled(FALSE)'),
+      maskCommentsAndStrings(
+        configure,
+      ).contains('put_IsStatusBarEnabled(FALSE)'),
       isTrue,
       reason:
           '必须在 ConfigureWebView() 内关闭——它是 composition / windowed 两条创建路径 '

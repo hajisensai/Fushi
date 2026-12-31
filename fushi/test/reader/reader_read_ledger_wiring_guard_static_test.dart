@@ -67,8 +67,8 @@ void main() {
       }
       final int gate = code.indexOf('if (!mounted ||', request);
       expect(gate, greaterThan(request));
-      final int gateEnd = code.indexOf('}', gate);
-      final String guard = code.substring(gate, gateEnd);
+      final String guard = balancedBlockFrom(code, gate);
+      final int gateEnd = gate + guard.length - 1;
       for (final String rejection in <String>[
         'generation != _navigateGeneration',
         'chapter != _currentChapter',
@@ -116,8 +116,7 @@ void main() {
       final int request = take.indexOf('await controller.evaluateJavascript(');
       final int gate = take.indexOf('if (!mounted ||', request);
       expect(gate, greaterThan(request));
-      final int gateEnd = take.indexOf('}', gate);
-      final String guard = take.substring(gate, gateEnd);
+      final String guard = balancedBlockFrom(take, gate);
       // 换文档 / 恢复又起 / 内容未就绪 / 引擎换了的判据在位置机
       // （trustsSample，机测）；歌词态在首条门就挡掉了（2026-11-10 独立模式）。
       for (final String rejection in <String>[
@@ -133,8 +132,9 @@ void main() {
       expect(containsIdentifierCall(code, 'evaluateJavascript'), isFalse);
       final int discard = code.indexOf('if (sample == null) {', sample);
       expect(discard, greaterThan(sample));
-      final int gateEnd2 = code.indexOf('}', discard);
-      expect(code.substring(discard, gateEnd2), contains('return;'));
+      final String discarded = balancedBlockFrom(code, discard);
+      final int gateEnd2 = discard + discarded.length - 1;
+      expect(discarded, contains('return;'));
       for (final String consumer in <String>[
         'parseReaderStableProgressDetails(sample.result)',
         '_applyImagePageProgressFallback()',
@@ -393,13 +393,9 @@ void main() {
         methodBody(corpus, 'void _switchOnlineChapterCharCounts('),
         contains('_readLedger.reset();'),
       );
-      final int review = masked.indexOf(
-        'void _onSourceReviewChanged(bool ended) {',
-      );
-      expect(review, isNonNegative);
-      final String body = masked.substring(
-        review,
-        masked.indexOf('\n  }\n', review),
+      final String body = methodBody(
+        masked,
+        'void _onSourceReviewChanged(bool ended)',
       );
       expect(body, contains('_readLedger.reset();'));
     });
@@ -560,11 +556,10 @@ void main() {
 
   group('搜索跳转不对账本做动作（只滚动、不 notifyRestoreComplete，落点首个 arrive 结算旧页）', () {
     test('onSearchJump（_jumpToSearchResult）无账本动作', () {
-      final int start = masked.indexOf('Future<void> _jumpToSearchResult(');
-      expect(start, isNonNegative);
-      final int end = masked.indexOf('switch (action) {', start);
-      expect(end, greaterThan(start));
-      final String body = masked.substring(start, end);
+      final String body = methodBody(
+        masked,
+        'Future<void> _jumpToSearchResult(',
+      );
       expect(containsIdentifier(body, '_readLedger'), isFalse);
       expect(containsIdentifier(body, '_sessionMaxAbsoluteChars'), isFalse);
     });

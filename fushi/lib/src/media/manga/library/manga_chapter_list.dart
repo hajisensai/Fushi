@@ -65,6 +65,7 @@ class MangaChapterList extends StatelessWidget {
     this.downloadedChapterKeys = const <String>{},
     this.jobsByChapterKey = const <String, MangaDownloadJobRow>{},
     this.onDownload,
+    this.downloadEnabled = true,
     this.onDeleteDownload,
     this.onRevealDownload,
     this.onRetryDownload,
@@ -113,6 +114,9 @@ class MangaChapterList extends StatelessWidget {
 
   /// 溢出菜单里的下载动作；null = 不出现对应项。
   final void Function(OnlineMangaChapter chapter)? onDownload;
+
+  /// false = 下载入口照画、此刻点不了（宿主正忙着别的操作）。
+  final bool downloadEnabled;
   final void Function(OnlineMangaChapter chapter)? onDeleteDownload;
 
   /// 「打开文件位置」（只对已下载的章出现）；null = 不出现（移动端没有文件管理器
@@ -366,7 +370,7 @@ class MangaChapterList extends StatelessWidget {
                   'manga_chapter_download_button_${chapter.key}',
                 ),
                 tooltip: t.manga_chapter_download_action,
-                onPressed: () => onDownload!(chapter),
+                onPressed: downloadEnabled ? () => onDownload!(chapter) : null,
               ),
         statusIcons: <MediaDetailStatusIcon>[
           // 正在识别 / 排队的章在标题下报进度，不同时挂「已识别」。
@@ -490,6 +494,7 @@ class MangaChapterList extends StatelessWidget {
             download == _ChapterDownloadState.notDownloaded)
           FushiPopupMenuItem<String>(
             value: 'download',
+            enabled: downloadEnabled,
             label: t.manga_chapter_download_action,
           ),
         if (onRetryDownload != null && download == _ChapterDownloadState.failed)

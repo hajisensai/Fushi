@@ -4,6 +4,8 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// 漫画覆盖层里两条「同一件事只许有一个实现」的不变式（BUG-1750 复审）。
 ///
 /// 1. 平移只有 _panBy 一个入口。右键拖动是桌面上的主力平移手势，此前它手抄了一份
@@ -43,26 +45,9 @@ String _rootAnimCss(String doc) => RegExp(
   r'<style id="manga-anim-css">(.*?)</style>',
 ).firstMatch(doc)!.group(1)!;
 
-/// 截出右键拖动那一支（起止锚点都是全文档唯一字面量）。
-String _rightDragBranch(String doc) {
-  const String head = 'if (rightDrag.moved && ZOOM > 1) {';
-  const String tail = 'e.preventDefault();';
-  final int start = doc.indexOf(head);
-  expect(start, isNot(-1), reason: '右键拖动分支的锚点不在了，先确认它没被改名');
-  final int end = doc.indexOf(tail, start);
-  expect(end, isNot(-1));
-  return doc.substring(start, end);
-}
-
-/// 截出 _reanchor 的函数体（结束锚点是缩进 2 的右花括号，函数内所有块都更深）。
-String _reanchorBody(String doc) {
-  const String head = 'function _reanchor(){';
-  final int start = doc.indexOf(head);
-  expect(start, isNot(-1));
-  final int end = doc.indexOf('\n  }', start);
-  expect(end, isNot(-1));
-  return doc.substring(start, end);
-}
+String _rightDragBranch(String doc) =>
+    MangaScript(doc).branch('rightDrag.moved && ZOOM > 1');
+String _reanchorBody(String doc) => MangaScript(doc).statements('_reanchor');
 
 void main() {
   group('平移只有 _panBy 一个入口', () {

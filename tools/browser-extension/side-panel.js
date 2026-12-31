@@ -597,6 +597,12 @@
     return ruby && ruby.length ? value + '\u0000ruby:' + JSON.stringify(ruby) : value;
   }
 
+  function escapeText(text) {
+    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  // 最近一次查词失败的说明（连的不是本机 app 时是诊断出的原因）。fetchLookup 只回数据或 null，
+  // 显示失败的那次按键取回自己的说明。
+  var lookupFailure = { key: '', text: '' };
   function fetchLookup(value, ruby) {
     var key = lookupKey(value, ruby);
     var cached = cachedLookup(key);
@@ -608,6 +614,7 @@
       type: 'lookup', term: value, clientSentEpochMs: clientSentEpochMs,
     };
     if (ruby && ruby.length) lookupMessage.ruby = ruby;
+    ensureDictMedia();
     var request = sendRuntime(lookupMessage).then(function (response) {
       var responseAt = performance.now();
       var responseEpochMs = performance.timeOrigin + responseAt;
@@ -627,6 +634,7 @@
           } : {}),
           error: String(response && response.error || 'empty lookup response'),
         });
+        lookupFailure = { key: key, text: window.FUSHI_CONNECTION.remoteFailureText(response, tr('lookup_failed_service')) };
         return null;
       }
       var data = response.data;
@@ -743,7 +751,10 @@
     }
     if (requestId !== lookupRequestId) return;
     if (!data) {
-      lookupContainer.innerHTML = '<div class="no-results">' + tr('lookup_failed_service') + '</div>';
+      // 说明里带用户手填的地址：转义后再进 innerHTML。
+      var failedText = lookupFailure.key === lookupKey(value, valueRuby)
+        ? lookupFailure.text : tr('lookup_failed_service');
+      lookupContainer.innerHTML = '<div class="no-results">' + escapeText(failedText) + '</div>';
       if (shouldPosition) positionLookup(anchor);
       // 失败后复位扫描去重键：不复位的话鼠标停在同一个字上永远触发不了重试。
       activeScanKey = '';
@@ -874,7 +885,7 @@
         return sendRuntime({
           type: 'srsTermStatus', expression: srsReq.expression || '', reading: srsReq.reading || '',
         }).then(function (response) {
-          if (response && response.status === 404) {
+          if (window.FUSHI_CONNECTION.endpointMissing(response)) {
             srsDisabledUntil = Date.now() + 60000;
             return null;
           }
@@ -919,6 +930,12 @@
           type: 'openInAnki', expression: openReq.expression || '', reading: openReq.reading || '',
         }).then(function (response) {
           var outcome = response && response.ok && response.data ? response.data.outcome : null;
+          // fushi_server 上没有 Anki 程序可开（与 bridge-shim 同一处理）。
+          if (response && response.connection &&
+              window.FUSHI_CONNECTION.targetOf(response.connection) === 'server') {
+            toast('⚠ ' + (response.ok ? tr('open_in_anki_server')
+              : window.FUSHI_CONNECTION.remoteFailureText(response, tr('open_in_anki_server'))));
+          }
           return (outcome === 'opened' || outcome === 'noMatch') ? outcome : 'failed';
         });
       }
@@ -939,7 +956,8 @@
             return response.data.favorite;
           }
           if (favToggle) {
-            toast('✗ ' + tr(response && response.status === 404 ? 'favorite_failed_old_app' : 'favorite_failed'));
+            toast('✗ ' + window.FUSHI_CONNECTION.remoteFailureText(response,
+              tr(response && response.status === 404 ? 'favorite_failed_old_app' : 'favorite_failed')));
           }
           return false;
         });
@@ -987,13 +1005,25 @@
     },
   };
 
-  // 词典图片仍走 Fushi 本地媒体端点，不依赖宿主页面。
-  sendRuntime({ type: 'dictMediaConfig' }).then(function (response) {
-    if (response && response.ok && response.base && response.token) {
-      window.__fushiDictMedia = { base: response.base, token: response.token };
-      if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
-    }
-  });
+  // 词典图片仍走 Fushi 本地媒体端点，不依赖宿主页面。没问到（Fushi 没开）时 fetchLookup 在下次查词前再问；
+  // 换了连接就丢掉旧连接的凭据重取。
+  function ensureDictMedia() {
+    if (window.__fushiDictMedia) return;
+    sendRuntime({ type: 'dictMediaConfig' }).then(function (response) {
+      if (response && response.ok && response.base && response.token) {
+        window.__fushiDictMedia = { base: response.base, token: response.token };
+        if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
+      }
+    });
+  }
+  ensureDictMedia();
+  try {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area !== 'local' || !(changes.host || changes.port || changes.token)) return;
+      window.__fushiDictMedia = null;
+      ensureDictMedia();
+    });
+  } catch (_) { /* no chrome.storage: skip */ }
 
   function toast(message) {
     toastEl.textContent = String(message || '');
@@ -1739,7 +1769,7 @@
         );
       });
       if (!parsed || !parsed.ok || !parsed.data || !Array.isArray(parsed.data.cues)) {
-        toast(tr('subtitle_parse_failed_app'));
+        toast(window.FUSHI_CONNECTION.remoteFailureText(parsed, tr('subtitle_parse_failed_app')));
         continue;
       }
       var state = await sendToTab({
@@ -1786,7 +1816,9 @@
     if (error === 'unauthorized') return tr('subs_err_unauthorized');
     if (error === 'rate-limited') return tr('subs_err_rate_limited');
     if (error === 'missing-query') return tr('subs_err_missing_query');
-    if (!response || response.ok !== true) return tr('subs_err_search_failed');
+    if (!response || response.ok !== true) {
+      return window.FUSHI_CONNECTION.remoteFailureText(response, tr('subs_err_search_failed'));
+    }
     return tr('subs_err_unavailable');
   }
   // 部分来源挂了但另一些答了：结果照出，同时说清楚少了谁——把它们混成一个「没找到」，

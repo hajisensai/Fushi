@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   const String servicePath =
@@ -12,15 +13,13 @@ void main() {
 
   test('floating lyric lock button icon reflects current lock state', () {
     final String source = File(servicePath).readAsStringSync();
-    final String createSource = _functionSource(
+    final String createSource = methodBody(
       source,
       'protected View createContentView() {',
-      'protected Notification buildNotification() {',
     );
-    final String lockSource = _functionSource(
+    final String lockSource = methodBody(
       source,
       'private void applyLockButton() {',
-      'private void applyPlayPauseButton() {',
     );
 
     expect(
@@ -50,20 +49,17 @@ void main() {
   test('position lock only disables drag, not tap lookup or controls', () {
     final String serviceSource = File(servicePath).readAsStringSync();
     final String baseSource = File(baseServicePath).readAsStringSync();
-    final String touchSource = _functionSource(
+    final String touchSource = methodBody(
       baseSource,
       'protected void setupDragListener() {',
-      '    // ── Position persistence',
     );
-    final String tapSource = _functionSource(
+    final String tapSource = methodBody(
       serviceSource,
       'private void handleTap(MotionEvent event) {',
-      'private int getCharIndexAt',
     );
-    final String controlSource = _functionSource(
+    final String controlSource = methodBody(
       serviceSource,
       'private void onControlClick(String action) {',
-      '    // ── Style application',
     );
 
     expect(
@@ -98,16 +94,11 @@ void main() {
   test('floating lyric starts with seeded theme and lookup options', () {
     final String serviceSource = File(servicePath).readAsStringSync();
     final String activitySource = File(activityPath).readAsStringSync();
-    final String onCreateSource = _functionSource(
+    final String onCreateSource = methodBody(
       serviceSource,
       'public void onCreate() {',
-      '    @Override\n    public void onDestroy() {',
     );
-    final String showSource = _functionSource(
-      activitySource,
-      'case "show": {',
-      '                    case "hide": {',
-    );
+    final String showSource = methodBody(activitySource, 'case "show": {');
 
     expect(
       onCreateSource,
@@ -125,16 +116,4 @@ void main() {
       reason: '原生浮层需要独立接收点击查词开关。',
     );
   });
-}
-
-String _functionSource(String source, String startToken, String endToken) {
-  final int start = source.indexOf(startToken);
-  final int end = source.indexOf(endToken, start + startToken.length);
-  expect(start, isNonNegative, reason: 'missing $startToken');
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'missing $endToken after $startToken',
-  );
-  return source.substring(start, end);
 }

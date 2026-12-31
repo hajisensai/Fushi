@@ -1,6 +1,10 @@
 // tests-for-changes: packages/*/*
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+
+import 'dart_decl_ast.dart';
+
 /// 专属临时根相关守卫（`test/storage/scratch_root_guard_test.dart`、
 /// `test/storage/storage_usage_snapshot_guard_test.dart`）共用的派生：哪些包碰得到专属
 /// 临时根、它们挂没挂 fushi_lints、规则作用域登记了哪些包。工作目录是 `fushi/`。
@@ -9,19 +13,16 @@ import 'dart:io';
 /// （`// PACKAGES-BEGIN` 与 `// PACKAGES-END` 之间的字符串字面量）。两条规则
 /// （进程入口必经会话认领、占用遍历只经 storage_tree_walk）的作用域都从它派生。
 Set<String> scratchRootReachPackages() {
-  final String ledger = File(
+  final DartSource ledger = DartSource.file(
     '../packages/fushi_lints/lib/src/ledger/scratch_root_reach.dart',
-  ).readAsStringSync();
-  final int begin = ledger.indexOf('// PACKAGES-BEGIN');
-  final int end = ledger.indexOf('// PACKAGES-END');
-  if (begin < 0 || end < begin) {
-    throw StateError('scratch_root_reach.dart 里找不到 PACKAGES-BEGIN / END');
-  }
+  );
+  final Expression init = ledger.initializer(
+    'packages',
+    owner: 'ScratchRootReach',
+  );
   return <String>{
-    for (final RegExpMatch m in RegExp(
-      r'''['"]([a-z0-9_]+)['"]''',
-    ).allMatches(ledger.substring(begin, end)))
-      m.group(1)!,
+    for (final StringLiteral lit in nodesOf<StringLiteral>(init))
+      stringValue(lit),
   };
 }
 

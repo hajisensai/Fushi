@@ -262,6 +262,7 @@ VideoPlayerShortcutActions _actions(List<String> log) {
     alignSubtitleToPrev: noop,
     alignSubtitleToNext: noop,
     enterCaret: noop,
+    showMediaInfo: noop,
     openStudyStatistics: noop,
     toggleStudyClock: noop,
     escape: noop,

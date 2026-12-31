@@ -12,25 +12,14 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String capture = File(
     'windows/runner/window_capture.cpp',
   ).readAsStringSync();
 
-  String functionBody(String signature) {
-    final int start = capture.indexOf(signature);
-    expect(start, isNot(-1), reason: 'missing $signature');
-    int i = capture.indexOf('{', start);
-    int depth = 0;
-    for (; i < capture.length; i++) {
-      if (capture[i] == '{') depth++;
-      if (capture[i] == '}') {
-        depth--;
-        if (depth == 0) return capture.substring(start, i + 1);
-      }
-    }
-    fail('unbalanced braces after $signature');
-  }
+  String functionBody(String signature) => methodBody(capture, signature);
 
   test('① 物理客户区统一读取，裁剪原点减去 DWM 扩展框架原点', () {
     final String clientReader = functionBody(
@@ -79,7 +68,15 @@ void main() {
   test('② 编码前按子矩形偏移指针并换宽高', () {
     final int map = capture.indexOf('D3D11_MAP_READ, 0, &mapped)');
     expect(map, isNot(-1));
-    final String tail = capture.substring(map, capture.indexOf('Unmap(', map));
+    final int block = capture.lastIndexOf('if (SUCCEEDED(context->Map(', map);
+    expect(block, isNonNegative);
+    final String mappedBlock = balancedBlockFrom(capture, block);
+    expect(mappedBlock, contains('Unmap('));
+    final String tail = mappedBlock
+        .split('D3D11_MAP_READ, 0, &mapped)')
+        .last
+        .split('Unmap(')
+        .first;
     expect(
       tail
           .replaceAll(RegExp(r'\s+'), '')

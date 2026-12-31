@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-865：副引擎（`:popup` 查词 / 第二块屏面板 / 无界面复习写入）上制卡走 anki 通道，
 /// 副引擎没有 Activity，`AnkiChannelHandler` 以 `(applicationContext, null)` 注册。
 ///
@@ -18,7 +20,10 @@ void main() {
     'AnkiChannelHandler degrades the permission prompt without an Activity',
     () {
       final String src = ankiHandler.readAsStringSync();
-      final String compact = src.replaceAll(RegExp(r'\s+'), ' ');
+      final String compact = methodBody(
+        src,
+        'private void requestAnkidroidPermissions(',
+      ).replaceAll(RegExp(r'\s+'), ' ');
 
       // 权限弹窗路径必须对 activity==null 优雅降级（不能对 null 调 requestPermission）。
       //
@@ -36,26 +41,19 @@ void main() {
             'BUG-865 锚点不在了：找不到 requestPermission(activity …) 调用点，'
             '先修锚点再改断言',
       );
-      final int methodAt = compact.indexOf(
-        'private void requestAnkidroidPermissions(',
-      );
+      final int early = compact.indexOf('if (activity == null)');
+      final int wrapped = compact.indexOf('if (activity != null)');
       expect(
-        methodAt,
-        greaterThan(0),
-        reason: 'BUG-865 锚点不在了：找不到 requestAnkidroidPermissions 方法',
-      );
-      expect(
-        methodAt,
-        lessThan(callAt),
-        reason: '弹窗调用应当在 requestAnkidroidPermissions 里',
-      );
-      // 只看「方法开头 → 危险调用」这一段，不用固定窗口。
-      final String beforeCall = compact.substring(methodAt, callAt);
-      expect(
-        beforeCall.contains('if (activity != null)') ||
-            RegExp(
-              r'if \(activity == null\) \{[^}]*return;',
-            ).hasMatch(beforeCall),
+        (early >= 0 &&
+                early < callAt &&
+                balancedBlockFrom(compact, early).contains('return;') &&
+                early + balancedBlockFrom(compact, early).length <= callAt) ||
+            (wrapped >= 0 &&
+                wrapped < callAt &&
+                balancedBlockFrom(
+                  compact,
+                  wrapped,
+                ).contains('requestPermission(activity')),
         isTrue,
         reason:
             'BUG-865: activity==null（副 engine）时权限弹窗须跳过，否则 '

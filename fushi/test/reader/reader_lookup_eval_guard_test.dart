@@ -1,4 +1,6 @@
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-678 / BUG-390：阅读器**查词路径** evaluateJavascript 的异步守卫回归测试
@@ -101,13 +103,9 @@ void main() {
   });
 
   test('BUG-1344 popup dismissal awaits clear before reclaiming focus', () {
-    final int start = src.indexOf(
-      'Future<void> _finishLookupSessionAfterPopupsDismissed(',
-    );
-    expect(start, isNonNegative, reason: '整栈关闭必须有可等待的异步收尾 helper');
-    final int end = src.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    ).bodyCode('_finishLookupSessionAfterPopupsDismissed');
     final int clear = body.indexOf('await _clearSelectionJs()');
     final int mounted = body.indexOf('if (!mounted');
     final int reclaim = body.indexOf(

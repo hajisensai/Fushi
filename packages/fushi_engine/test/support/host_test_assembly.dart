@@ -36,6 +36,7 @@ import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/bluray_clip_relay_pool.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -95,6 +96,7 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
       audiobookDelay: _probe<AudiobookDelayHost>(library),
       audiobookSubtitles: _probe<AudiobookSubtitleHost>(library),
       audiobookContentRevision: _probe<AudiobookContentRevisionHost>(library),
+      audiobookPartialPackage: _probe<AudiobookPartialPackageHost>(library),
       videoSubtitleDefault: _probe<VideoSubtitleDefaultHost>(library),
       videoSubtitleClear: _probe<VideoSubtitleClearHost>(library),
       videoSidecarSubtitles: _probe<VideoSidecarSubtitleListHost>(library),
@@ -532,6 +534,7 @@ LibraryHostModules replaceLibraryModules(
   audiobookDelay: base.audiobookDelay,
   audiobookSubtitles: base.audiobookSubtitles,
   audiobookContentRevision: base.audiobookContentRevision,
+  audiobookPartialPackage: base.audiobookPartialPackage,
   videoSubtitleDefault: base.videoSubtitleDefault,
   videoSubtitleClear: base.videoSubtitleClear,
   videoSidecarSubtitles: base.videoSidecarSubtitles,
