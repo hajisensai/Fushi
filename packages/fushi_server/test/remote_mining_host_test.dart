@@ -112,6 +112,9 @@ void main() {
     );
     expect(r.result, 'error');
     expect(r.message, kServerImmersionMiningUnsupported);
+    // 扩展按码显示自己语言的说法；permanent = 排队的那一项不再重试。
+    expect(r.errorCode, 'immersion_unsupported');
+    expect(r.errorKind, RemoteMineErrorKind.permanent);
     expect(calls, isEmpty);
   });
 

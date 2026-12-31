@@ -25,6 +25,9 @@ function loadShim(responder) {
   const windowObj = {};
   const ctx = { window: windowObj, chrome };
   vm.createContext(ctx);
+  // manifest 里与 bridge-shim 同一个 content script 世界的真实模块。
+  windowObj.FUSHI_CONNECTION = require('./connection-diagnostics.js');
+  windowObj.fushiMineOutcome = require('./mine-outcome.js').fushiMineOutcome;
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), ctx);
   return { call: windowObj.flutter_inappwebview.callHandler, sent };
 }
