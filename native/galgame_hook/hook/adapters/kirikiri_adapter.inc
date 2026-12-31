@@ -1077,6 +1077,16 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 			global.fushiLookupClassicSource = 0;
 			global.fushiLookupHitOffsetX = 0;
 			global.fushiLookupHitOffsetY = 0;
+			// 被查整词：点击那一刻定下它在哪一行（TermEntry/TermLine），host 呈现卡片时给出
+			// 区间（TermLen > 0 才算生效），收卡或下一次点击才结束。与悬停命中是两份状态——
+			// 合用一份时，鼠标一挪开或在词内换一个字，整词就缩回单字。
+			// 另存 TermLine 是因为同一句的 renderer 会随口型/表情重建：entry 换了，词还在。
+			global.fushiLookupTermEntry = void;
+			global.fushiLookupTermLine = "";
+			global.fushiLookupTermStart = 0;
+			global.fushiLookupTermLen = 0;
+			global.fushiLookupTermOffsetX = 0;
+			global.fushiLookupTermOffsetY = 0;
 			global.fushiLookupHighlightRect = void;
 			// Entry/slot retirement runs inside the renderer ledger transaction and
 			// must never call back into a game Layer.  Queue the one visible highlight
@@ -1495,12 +1505,24 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 				return global.fushiLookupPendingHighlightEraseRect === void;
 			};
 
+			// 被查词所在的 entry 退休或换了内容：它的字形不能再画。区间与 TermLine 留着，
+			// 同一句在新 entry 上再次命中时由 RepaintHighlight 接回。纯账本，不碰 Layer。
+			global.fushiLookupUnbindTerm = function(entry)
+			{
+				if(global.fushiLookupTermEntry !== entry) return;
+				global.fushiLookupQueueHighlightErase(global.fushiLookupHighlightRect);
+				global.fushiLookupHighlightRect = void;
+				global.fushiLookupHoverKey = "";
+				global.fushiLookupTermEntry = void;
+			};
+
 			// 字形快照与宿主绑定是两笔不同来源的数据。只有“台词已换且当轮
 			// 无法建立新 candidate”时才单独清理它；同一 renderer 的同句重复 Capture
 			// 必须在新 candidate 完整后才替换旧绑定。有声台词会因口型/表情重绘反复
 			// 进入这里，某一轮 drawCh 宿主短暂不可见不能摧毁上一轮仍有效的坐标。
 			global.fushiLookupClearEntryBinding = function(entry)
 			{
+				global.fushiLookupUnbindTerm(entry);
 				// active handoff/退休时旧 HitEntry 不能留在 hover fence 里。hover key 只有
 				// line#index；同句 B 接管后若不清，PaintHighlight 会因 key 相同提前返回，
 				// 但 HitEntry 仍指向已经清空的 A。
@@ -2152,6 +2174,46 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 				global.fushiLookupHighlightRect = void;
 			};
 
+			// 高亮只由两份状态决定：悬停在词外的字上时画那个字，其余时候画被查整词。
+			global.fushiLookupRepaintHighlight = function()
+			{
+				var hit = global.fushiLookupHitEntry;
+				var start = global.fushiLookupTermStart;
+				var length = global.fushiLookupTermLen;
+				if(hit !== void)
+				{
+					var index = global.fushiLookupHitCharIndex;
+					if(length <= 0 || hit.line != global.fushiLookupTermLine ||
+						index < start || index >= start + length)
+					{
+						global.fushiLookupPaintHighlight(hit, global.fushiLookupHitOffsetX,
+							global.fushiLookupHitOffsetY, index, 1);
+						return;
+					}
+					global.fushiLookupTermEntry = hit;
+					global.fushiLookupTermOffsetX = global.fushiLookupHitOffsetX;
+					global.fushiLookupTermOffsetY = global.fushiLookupHitOffsetY;
+				}
+				var term = global.fushiLookupTermEntry;
+				if(term !== void && length > 0)
+					global.fushiLookupPaintHighlight(term, global.fushiLookupTermOffsetX,
+						global.fushiLookupTermOffsetY, start, length);
+			};
+
+			// 鼠标离开台词：悬停结束，被查整词（若有）留着。
+			global.fushiLookupLeaveHover = function()
+			{
+				if(global.fushiLookupTermEntry === void || global.fushiLookupTermLen <= 0)
+				{
+					global.fushiLookupClearHover();
+					return;
+				}
+				if(global.fushiLookupHitEntry === void) return;
+				global.fushiLookupHoverKey = "";
+				global.fushiLookupHitEntry = void;
+				global.fushiLookupRepaintHighlight();
+			};
+
 			// 只推进 submit fence/notify，不碰任何 Layer。资源切换时调用方必须先摘掉
 			// detached 对象的全局引用，再走这里；这样 notify 或 setter 重入都看不到旧层。
 			global.fushiLookupAdvanceDismissFence = function()
@@ -2187,6 +2249,8 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 				catch(e) {}
 				global.fushiLookupCardSeq = 0;
 				global.fushiLookupCardEntry = void;
+				global.fushiLookupTermEntry = void;
+				global.fushiLookupTermLen = 0;
 				global.fushiLookupClearHover();
 			};
 
@@ -2444,12 +2508,10 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 					global.fushiLookupCaptureSuppressSeq = 0;
 					card.visible = true;
 					card.update();
-					var entry = global.fushiLookupHitEntry;
-					// 卡片归属在这一刻定下（BUG-1606）：之后只有**这条**台词重绘才收卡。
-					global.fushiLookupCardEntry = entry;
-					if(entry !== void && highlightLen > 0)
-						global.fushiLookupPaintHighlight(entry, global.fushiLookupHitOffsetX,
-							global.fushiLookupHitOffsetY, highlightStart, highlightLen);
+					// 卡片归属在这一刻定下（BUG-1606）：之后只有**这条**台词重绘才收卡。归属是
+					// 被点的那一行，不是鼠标此刻停着的那一行。
+					global.fushiLookupCardEntry = global.fushiLookupTermEntry;
+					global.fushiLookupApplyHighlight(highlightStart, highlightLen);
 					// success token 最后提交。C++ 只认这个值；在 visible/update/highlight
 					// 之前写会把半途异常误报成“已经完整绘制”。
 					global.fushiLookupCardSeq = seq;
@@ -2458,22 +2520,46 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 				global.fushiLookupFlushVisualWork();
 			};
 
-			// 无像素高亮帧：host 在卡片呈现后追加的「被查整词」区间（BUG-2087）。绝不 prepare、
+			// 卡片改由 host 的直连窗口呈现（kLookupFrameDirectSurface）：收掉残留的位图层、
+			// 退出截图抑制，再把被查整词画上。**不是** dismiss——这笔查词仍开着，被点那一行、
+			// hover key 与 submit fence 一个都不能动：清掉那一行，整词就没有字形可画。
+			global.fushiLookupHandOffCard = function(highlightStart, highlightLen)
+			{
+				global.fushiLookupCaptureSuppressed = false;
+				global.fushiLookupCaptureSuppressSeq = 0;
+				global.fushiLookupCardSeq = 0;
+				global.fushiLookupCardEntry = void;
+				try
+				{
+					var card = global.fushiLookupCard;
+					if(card !== void && isvalid card && card.visible)
+					{
+						card.visible = false;
+						card.update();
+					}
+				}
+				catch(e) { global.fushiLookupFault(); }
+				global.fushiLookupApplyHighlight(highlightStart, highlightLen);
+			};
+
+			// 无像素高亮帧：host 单独投的「被查整词」区间（BUG-2087）。绝不 prepare、
 			// 改尺寸、改位置或把隐藏的卡重新 visible。**不以 TJS 卡片可见为门**：直连路由
 			// （BUG-1882）下卡片是 host 贴在客户区的 WebView2 窗口，TJS 卡片层从不 visible，
 			// 若在这里看 card.visible/CardSeq 就把直连下的整词高亮全部吞掉，只剩点击那一个
-			// 字（tenshi_sz 真机，2026-09-04）。区间只画在命中 entry 的字形上；收卡由
-			// fushiLookupDismiss → fushiLookupClearHover 擦除，同一条路径两种路由共用。
+			// 字（tenshi_sz 真机，2026-09-04）。区间只画在被点那一行的字形上；收卡由
+			// fushiLookupDismiss → fushiLookupDismissNow 擦除，同一条路径两种路由共用。
 			global.fushiLookupApplyHighlight = function(highlightStart, highlightLen)
 			{
 				try
 				{
-					var entry = global.fushiLookupHitEntry;
-					if(entry !== void && highlightLen > 0)
-						global.fushiLookupPaintHighlight(entry, global.fushiLookupHitOffsetX,
-							global.fushiLookupHitOffsetY, highlightStart, highlightLen);
+					if(highlightLen > 0)
+					{
+						global.fushiLookupTermStart = highlightStart;
+						global.fushiLookupTermLen = highlightLen;
+						global.fushiLookupRepaintHighlight();
+					}
 				}
-				catch(e) {}
+				catch(e) { global.fushiLookupFault(); }
 				global.fushiLookupFlushVisualWork();
 			};
 
@@ -3170,6 +3256,7 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 						glyphs = [];
 						entry.glyphs = glyphs;
 						entry.line = "";
+						global.fushiLookupUnbindTerm(entry);
 						// 与 fushiLookupCapture 同一条 BUG-1606 归属判据：只有这张卡自己依附的
 						// 那条台词换了才收卡；逐字推进（restart==false）一次都不收。
 						if(global.fushiLookupCardEntry === entry)
@@ -3822,9 +3909,10 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 
 )TJS" LR"TJS(
 
-			// offsetX/offsetY 是 primary **图像**坐标，只供与 entry.glyphs 同系的高亮
-			// 位图绘制；paintX/paintY 是 primary **图层**坐标，供挂在 primary 下的高亮层
-			// 与卡片 Layer 定位。两者只差 primary.imageLeft/Top，但那个差会随缩放变化。
+			// offsetX/offsetY 是 primary **图像**坐标；paintX/paintY 是 primary **图层**
+			// 坐标，供挂在 primary 下的高亮层与卡片 Layer 定位。高亮层在 primary 里的位置
+			// 恒为 (0, 0)，所以悬停单字与查词整词都只能用 paint 这一套，HitOffset 存的也是它。
+			// 两者只差 primary.imageLeft/Top，但那个差会随缩放变化。
 			// IPC 的 glyph/view 必须报图层坐标与 primary.width/height：host 算出的 anchor
 			// 最终直接交给 card.setPos，而 imageWidth/Height 可能是缩放 backing image（本样本
 			// 1920x1440），并不等于实际可见/输入 Layer（1920x1080）。混用会把卡片下半截
@@ -3839,8 +3927,8 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 				var glyph = entry.glyphs[index];
 				var primary = global.kag.primaryLayer;
 				global.fushiLookupHitEntry = entry;
-				global.fushiLookupHitOffsetX = offsetX;
-				global.fushiLookupHitOffsetY = offsetY;
+				global.fushiLookupHitOffsetX = paintX;
+				global.fushiLookupHitOffsetY = paintY;
 				// 🔴 全部收敛成 Integer。DLL 侧 EvaluateTjsInteger 只认 TJS 的 Integer
 				// 类型，读到 Real 直接返回 false；而 renderer.getCharacters 给的字形坐标
 				// **是 Real**（诊断里打出来是 "+0.0" 这种带正号的形式）。少一个 int，
@@ -3863,6 +3951,11 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 				global.fushiLookupVisualSeq = global.fushiLookupHitSeq;
 				if(submit)
 				{
+					global.fushiLookupTermEntry = entry;
+					global.fushiLookupTermLine = entry.line;
+					global.fushiLookupTermLen = 0;
+					global.fushiLookupTermOffsetX = paintX;
+					global.fushiLookupTermOffsetY = paintY;
 					// submit 是耐久快照；hover 只更新上面的 visual 命中，绝不能覆盖一笔
 					// 尚未被 host 消费的点击。SubmitSeq 最后写，作为 TJS 内部 seqlock。
 					global.fushiLookupSubmitCharIndex = int index;
@@ -3877,7 +3970,7 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 					global.fushiLookupSubmitSeq = global.fushiLookupHitSeq;
 				}
 				global.fushiLookupNotify++;
-				global.fushiLookupPaintHighlight(entry, paintX, paintY, index, 1);
+				global.fushiLookupRepaintHighlight();
 			};
 
 )TJS" LR"TJS(
@@ -4045,7 +4138,7 @@ if(typeof global.fushiLookupBootstrap == "undefined")
 					global.fushiLookupMark(2);
 				}
 				if(traceOn) global.fushiLookupPublishCoordTrace(trace);
-				if(!submit) global.fushiLookupClearHover();
+				if(!submit) global.fushiLookupLeaveHover();
 				global.fushiLookupFlushVisualWork();
 				return false;
 			};
@@ -6381,6 +6474,18 @@ void PrepareKirikiriLookupCard(int32_t anchor_x, int32_t anchor_y, uint32_t card
   ExecuteTjsScriptGuarded(script.c_str());
 }
 
+// 卡片交给 host 的直连窗口：收位图层但保留这笔查词，见 fushiLookupHandOffCard。
+void HandOffKirikiriLookupCard(uint32_t highlight_start,
+                               uint32_t highlight_len) {
+  g_lookup_card_shown = false;
+  std::wstring script = L"global.fushiLookupHandOffCard(";
+  script += std::to_wstring(highlight_start);
+  script += L",";
+  script += std::to_wstring(highlight_len);
+  script += L");";
+  ExecuteTjsScriptGuarded(script.c_str());
+}
+
 void HideKirikiriLookupCard() {
   g_lookup_card_shown = false;
   // 即使 C++ 状态认为已经隐藏，也强制把 TJS 层收起：Esc 是游戏线程本地处理的，
@@ -6610,12 +6715,7 @@ void PresentKirikiriLookupFrame() {
                                             best_highlight_seq)) {
       return;
     }
-    // 不再以 g_lookup_card_shown 门控：直连路由（host 把 WebView2 卡片直接贴在游戏客户区，
-    // BUG-1882）下 TJS 卡片层从不 visible，g_lookup_card_shown 恒 false，于是 host 追加的
-    // 词区间高亮帧（BUG-2087）在这里被静默吃掉，被查的整词永远只亮点击那一个字
-    // （tenshi_sz 真机，2026-09-04）。高亮帧本身就是「此刻有卡」的证据——host 只在卡片
-    // 成功呈现后才写它；dismiss 帧走 HideKirikiriLookupCard → fushiLookupDismiss → ClearHover
-    // 一并擦掉。TJS 侧 fushiLookupApplyHighlight 同步去掉了 card.visible 门。
+    // 不以 g_lookup_card_shown 门控：直连路由下 TJS 卡片层从不 visible，它恒 false。
     ApplyKirikiriLookupHighlight(
         KirikiriLookupLineHighlightStart(best_highlight_frame),
         best_highlight_frame.highlight_len);
@@ -6643,6 +6743,17 @@ void PresentKirikiriLookupFrame() {
   if (staged.flags == fushi_voice_hook::kLookupFrameDismiss) {
     if (!KirikiriLookupFrameStillPublished(best, best_seq)) return;
     HideKirikiriLookupCard();
+    MarkKirikiriLookupFramePresented(best_seq);
+    return;
+  }
+
+  // 卡片已贴在 host 的直连窗口上：收位图层、画整词。区间属于已过闸的这笔 submit，
+  // 与鼠标此刻停在哪个字上（g_lookup_hit_seq）无关。
+  if (staged.flags == fushi_voice_hook::kLookupFrameDirectSurface) {
+    if (!KirikiriLookupFrameStillPublished(best, best_seq)) return;
+    HandOffKirikiriLookupCard(
+        KirikiriLookupLineHighlightStart(staged),
+        staged.highlight_len);
     MarkKirikiriLookupFramePresented(best_seq);
     return;
   }
@@ -6685,8 +6796,7 @@ void PresentKirikiriLookupFrame() {
   }
 
   const uint32_t highlight_start = KirikiriLookupLineHighlightStart(staged);
-  const uint32_t highlight_len =
-      staged.hit_seq == g_lookup_hit_seq ? staged.highlight_len : 0;
+  const uint32_t highlight_len = staged.highlight_len;
   const int32_t anchor_x = staged.anchor_x;
   const int32_t anchor_y = staged.anchor_y;
   const uint32_t width = staged.width;
