@@ -609,6 +609,7 @@ void main() {
   // 按 client 报的后缀 `rename` 覆盖同名旧字幕、不留备份。假 host 如实模拟这个覆盖
   // 语义，client 必须先看能力位、不支持就一个 PUT 都不发。
   group('老 host（无 videoSubtitleDefault 能力位）', () {
+    useEngineStorageSandbox();
     late Directory work;
     late HttpServer fake;
     late File hostJa;
