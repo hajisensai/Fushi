@@ -20,7 +20,15 @@ void main() {
     addTearDown(() => tmp.deleteSync(recursive: true));
     // What is there now, added or not: flutter_tools below looks at the disk.
     final String? tree = await heavyWorkingTree(root, scratch: tmp);
-    i = (await SuiteInputs.openCheckout(root, tree!))!;
+    final ProcessResult listing = await Process.run(
+      'git',
+      <String>['ls-tree', '-r', '-t', '-z', '--full-tree', tree!],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+    );
+    i = (await SuiteInputs.of(
+      CheckoutContent.parse('${listing.stdout}', root: root, tree: tree),
+    ))!;
   });
 
   test('each crate: what native_crates.py keys it by', () {
