@@ -409,8 +409,6 @@ class _FtpServer {
               data.write('type=file;size=$size; $f\r\n');
             }
             await data.close();
-            // 与 150 合并成一次读会让 ftpconnect 认错应答，真实服务器也是传完才回。
-            await Future<void>.delayed(const Duration(milliseconds: 400));
             reply('226 done');
           case 'QUIT':
             reply('221 bye');
@@ -1089,6 +1087,123 @@ void main() {
       expect(server.protectedTransfers, protect ? 4 : 0);
     });
   }
+
+  // BUG-7009：控制连接的应答读取。连接一律用默认的 30 秒超时，等于用例自己的上限：
+  // 哪一步还要靠等超时才往下走，用例就过不去。
+  group('FTP 控制连接的应答', () {
+    /// 起一个按 [answer] 回话的服务端并连上；[answer] 直接写原始字节，怎么分包由它定。
+    Future<FTPConnect> connectTo(
+      Future<void> Function(Socket control, String command) answer,
+    ) async {
+      final ServerSocket server = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(server.close);
+      server.listen((Socket control) async {
+        control.done.ignore();
+        control.setOption(SocketOption.tcpNoDelay, true);
+        control.write('220-hello\r\n220-226 not a reply yet\r\n220 ready\r\n');
+        await for (final String line
+            in control
+                .cast<List<int>>()
+                .transform(utf8.decoder)
+                .transform(const LineSplitter())) {
+          final String command = line.split(' ').first;
+          switch (command) {
+            case 'USER':
+              control.write('331 password\r\n');
+            case 'PASS':
+              control.write('230 ok\r\n');
+            case 'TYPE':
+              control.write('200 ok\r\n');
+            case 'PWD':
+              control.write('257 "/home"\r\n');
+            case 'QUIT':
+              control.write('221 bye\r\n');
+            default:
+              await answer(control, command);
+          }
+        }
+      });
+      final FTPConnect client = (await connectFtp(
+        host: '127.0.0.1',
+        port: server.port,
+        username: 'u',
+        password: 'p',
+        useTls: false,
+      )).client;
+      addTearDown(client.disconnect);
+      return client;
+    }
+
+    test('应答一到就往下走，不按固定间隔轮询', () async {
+      final FTPConnect client = await connectTo(
+        (Socket control, String command) async => control.write('213 5\r\n'),
+      );
+      // 每条命令固定等 300 毫秒的话，这里要一分钟。
+      for (int i = 0; i < 200; i++) {
+        expect(await client.sizeFile('a'), 5);
+      }
+    });
+
+    for (final bool together in <bool>[true, false]) {
+      test('150 与 226 ${together ? '一次' : '紧接着分两次'}到达是两条应答，之后不错位', () async {
+        ServerSocket? passive;
+        final FTPConnect client = await connectTo((
+          Socket control,
+          String command,
+        ) async {
+          switch (command) {
+            case 'SIZE':
+              // 一条应答拆在两个包里。
+              control.write('21');
+              await control.flush();
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+              control.write('3 5\r\n');
+            case 'PASV':
+              passive = await ServerSocket.bind(
+                InternetAddress.loopbackIPv4,
+                0,
+              );
+              final int port = passive!.port;
+              control.write(
+                '227 ok (127,0,0,1,${port >> 8},${port & 255})\r\n',
+              );
+            case 'RETR':
+              final Socket data = await passive!.first;
+              data.write('hello');
+              await data.close();
+              if (together) {
+                control.write('150 go\r\n226 done\r\n');
+              } else {
+                control.write('150 go\r\n');
+                await control.flush();
+                control.write('226 done\r\n');
+              }
+          }
+        });
+        final Directory temp = Directory.systemTemp.createTempSync('ftp_reply');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final File copy = File(p.join(temp.path, 'copy'));
+        for (int i = 0; i < 5; i++) {
+          expect(await client.downloadFile('a', copy), isTrue);
+          expect(copy.readAsStringSync(), 'hello');
+          expect(await client.currentDirectory(), '/home');
+        }
+      });
+    }
+
+    test('服务器断开时立刻报错，不等到超时', () async {
+      final FTPConnect client = await connectTo(
+        (Socket control, String command) async => control.destroy(),
+      );
+      await expectLater(
+        client.sendCustomCommand('NOOP'),
+        throwsA(isA<FTPConnectException>()),
+      );
+    });
+  });
 
   test('FTP 来源库：取下来的文件与服务器上逐字节一致', () async {
     const String path = '/本/書.epub';
