@@ -30,6 +30,7 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -699,12 +700,15 @@ List<CtlRoute> _backupRoutes(
       }
       categories = <BackupCategory>{...categories, BackupCategory.videos};
     }
+    final CtlLibraryLookup lookup = await CtlLibraryLookup(
+      appModel.database,
+    ).pinned();
     for (final String key in bookKeys) {
-      final EpubBookRow? row = await appModel.database.getEpubBook(key);
-      if (row == null) throw CtlFailure.notFound('没有这本书：$key');
+      if (await lookup.book(key) == null) {
+        throw CtlFailure.notFound('没有这本书：$key');
+      }
     }
-    final Map<String, VideoBookRow> videos = await appModel.database
-        .videoBooksByUids(videoKeys);
+    final Map<String, VideoBookRow> videos = await lookup.videos(videoKeys);
     for (final String key in videoKeys) {
       if (!videos.containsKey(key)) throw CtlFailure.notFound('没有这个视频：$key');
     }

@@ -24,6 +24,7 @@ import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
         bookTagMapProvider,
         filteredBookIdsProvider,
         filteredSrtBookUidsProvider;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_collection_routes.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_shelf.dart';
@@ -211,7 +212,7 @@ ExportFormat? parseLibraryCtlExportFormat(String? raw) {
 
 /// 撤销和直接写共用同一套书架访问 / 刷新语义。事务提交后再通知书架。
 LibraryCtlShelf libraryUndoShelf(OpContext context) =>
-    _LibraryManageHandlers(context)._shelf;
+    _LibraryManageHandlers.forUndo(context)._shelf;
 
 void refreshLibraryShelf(OpContext context, {bool tags = false}) =>
     _LibraryManageHandlers(context)._refreshShelf(tags: tags);
@@ -224,10 +225,7 @@ Future<Map<String, Object?>> captureLibraryTitle(
   final _LibraryManageHandlers handlers = _LibraryManageHandlers(context);
   final LibraryCtlKey key = handlers._parseKeyText(wire);
   if (key.store == LibraryCtlStore.video) {
-    final VideoBookRow? row = await VideoBookRepository(
-      context.appModel.database,
-    ).getByBookUid(key.id);
-    if (row == null) throw CtlFailure.notFound(wire);
+    final VideoBookRow row = await handlers._lookup.requireVideo(key.id);
     return <String, Object?>{'title': row.title};
   }
   if (key.store == LibraryCtlStore.game) {
@@ -247,7 +245,9 @@ Future<void> restoreBookTitleOverride(
   String wire,
   String? title,
 ) async {
-  final _LibraryManageHandlers handlers = _LibraryManageHandlers(context);
+  final _LibraryManageHandlers handlers = _LibraryManageHandlers.forUndo(
+    context,
+  );
   final (MediaItem item, _) = await handlers._bookItem(
     handlers._parseKeyText(wire),
   );
@@ -259,9 +259,18 @@ Future<void> restoreBookTitleOverride(
 }
 
 class _LibraryManageHandlers {
-  _LibraryManageHandlers(this._context);
+  _LibraryManageHandlers(this._context) : _undo = false;
+
+  /// 撤销还原用：不判锁（[CtlLibraryLookup.ignoringLock]）。
+  _LibraryManageHandlers.forUndo(this._context) : _undo = true;
 
   final OpContext _context;
+  final bool _undo;
+
+  /// 路由表构造期不许碰 ref，所以用到时才取库。
+  late final CtlLibraryLookup _lookup = _undo
+      ? CtlLibraryLookup.ignoringLock(_context.appModel.database)
+      : CtlLibraryLookup(_context.appModel.database);
 
   AppModel get _app => _context.appModel;
   FushiDatabase get _db => _app.database;
@@ -270,6 +279,7 @@ class _LibraryManageHandlers {
     db: _db,
     galgameRepo: _app.galgameRepo,
     finishTracking: _app.libraryFinishTracking,
+    lookup: _lookup,
   );
 
   /// 路由的 `prepare`：没带 confirm 先回 400，再看门。
@@ -380,8 +390,9 @@ class _LibraryManageHandlers {
   /// 清掉自有封面、回落成员借用链。
   Future<Object?> collectionCover(CtlCall call) async {
     final int id = persistedCollectionCtlId(_intParam(call, 'id'));
-    final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
-    if (row == null) throw CtlFailure.notFound('没有 id=$id 的合集');
+    if (await _lookup.collection(id) == null) {
+      throw CtlFailure.notFound('没有 id=$id 的合集');
+    }
     if (call.optBool('reset') == true) {
       await _db.updateMediaCollectionCoverPath(id, null);
       _refreshShelf();
@@ -566,16 +577,13 @@ class _LibraryManageHandlers {
   Future<(MediaItem, String)> _bookItem(LibraryCtlKey key) async {
     switch (key.store) {
       case LibraryCtlStore.book:
-        final MediaItem? item = await ReaderFushiSource.instance
-            .mediaItemForBookKey(key.id);
+        final MediaItem? item = await _lookup.bookItem(key.id);
         if (item == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
         return (item, item.title);
       case LibraryCtlStore.srt:
-        final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
-        if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+        final SrtBook srt = await _lookup.requireSrt(key.id);
         if (srt.bookKey.isNotEmpty) {
-          final MediaItem? item = await ReaderFushiSource.instance
-              .mediaItemForBookKey(srt.bookKey);
+          final MediaItem? item = await _lookup.bookItem(srt.bookKey);
           if (item != null) return (item, srt.title);
         }
         return (
@@ -628,9 +636,7 @@ class _LibraryManageHandlers {
           throw const CtlFailure.rejected('视频改名直接改标题，没有「恢复原名」');
         }
         final VideoBookRepository repo = VideoBookRepository(_db);
-        if (await repo.getByBookUid(key.id) == null) {
-          throw CtlFailure.notFound('视频库里没有 ${key.wire}');
-        }
+        await _lookup.requireVideo(key.id);
         await repo.updateTitle(key.id, title!.trim());
         return <String, Object?>{'key': key.wire, 'title': title.trim()};
       case LibraryCtlStore.game:
@@ -725,9 +731,7 @@ class _LibraryManageHandlers {
           throw const CtlFailure.rejected('视频封面不支持清除，请换一张图');
         }
         final VideoBookRepository repo = VideoBookRepository(_db);
-        if (await repo.getByBookUid(key.id) == null) {
-          throw CtlFailure.notFound('视频库里没有 ${key.wire}');
-        }
+        await _lookup.requireVideo(key.id);
         final String dest = await _withCoverSource(call, (File image) async {
           try {
             return await MediaCoverService.applyVideoCoverManual(
@@ -770,8 +774,7 @@ class _LibraryManageHandlers {
     }
     switch (key.store) {
       case LibraryCtlStore.book:
-        final EpubBookRow? row = await _db.getEpubBook(key.id);
-        if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+        final EpubBookRow row = await _lookup.requireBook(key.id);
         final SrtBook? srt = (await AudiobookRepository(
           _db,
         ).resolveReaderBook(key.id))?.srtBook;
@@ -783,8 +786,7 @@ class _LibraryManageHandlers {
           records: records,
         );
       case LibraryCtlStore.srt:
-        final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
-        if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+        final SrtBook srt = await _lookup.requireSrt(key.id);
         if (srt.bookKey.isEmpty) {
           throw const CtlFailure.rejected('纯字幕书没有阅读进度可重置');
         }
@@ -797,8 +799,7 @@ class _LibraryManageHandlers {
         );
       case LibraryCtlStore.video:
         final VideoBookRepository repo = VideoBookRepository(_db);
-        final VideoBookRow? row = await repo.getByBookUid(key.id);
-        if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
+        final VideoBookRow row = await _lookup.requireVideo(key.id);
         await resetVideoWatchState(
           db: _db,
           repo: repo,

@@ -115,7 +115,7 @@ void main() {
     });
   });
 
-  test('BUG-6949：蓝光分集（虚拟路径）在 host 端按背后的 .mpls 判存在', () async {
+  test('BUG-6973：蓝光分集（虚拟路径）在 host 端按背后的 .mpls 判存在', () async {
     final Directory playlist = Directory(
       p.join(tmp.path, 'Disc', 'BDMV', 'PLAYLIST'),
     )..createSync(recursive: true);

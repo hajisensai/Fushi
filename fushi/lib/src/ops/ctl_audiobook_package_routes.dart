@@ -17,6 +17,7 @@ import 'package:fushi/src/media/package/media_package_page_parts.dart'
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -182,6 +183,7 @@ class _AudiobookPackageCtl {
     if (key == null || key.store != LibraryCtlStore.book) {
       throw CtlFailure.badRequest('条目键应为 book:<bookKey>，收到「$raw」');
     }
+    await CtlLibraryLookup(deps.host().database).requireBook(key.id);
     String out = _path(args, AudiobookPackageOps.out);
     if (!out.toLowerCase().endsWith(kAudiobookPackageExtension)) {
       out = '$out$kAudiobookPackageExtension';
