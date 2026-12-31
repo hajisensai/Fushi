@@ -3,6 +3,7 @@ import 'package:args/args.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
     show ankiSyncClientCommands;
+import 'package:fushi_cli/src/ops/specs/anki_card_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 
 /// dictionary 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_dictionary_routes.dart`）。
@@ -10,7 +11,8 @@ import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 /// - `fushi_cli dict …`：词典仓库（列出 / 开关 / 排序 / 删除 / 导入 / 在线更新）、结构化查词，
 ///   以及按键表检索词头（`headwords`）/ 按词头取整条词条（`article`，声明在
 ///   `ops/specs/dictionary_ops.dart`）。
-/// - `fushi_cli anki …`：Anki 状态、牌组 / 笔记类型、制卡、查重、同步。
+/// - `fushi_cli anki …`：Anki 状态、牌组 / 笔记类型、制卡、查找 / 修改 / 删除已有的卡（声明在
+///   `ops/specs/anki_card_ops.dart`）、查重、同步。
 const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'dict',
@@ -190,10 +192,38 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'mine',
-        summary: '制卡（缺读音 / 释义时从词典补）',
+        summary: '制卡（缺读音 / 释义时从词典补；--update-existing 已有就更新那张）',
         configure: _configureAnkiMine,
-        build: _buildAnkiMine,
+        op: AnkiCardOps.mine,
+        call: _callAnkiMine,
         render: _renderAnkiMine,
+      ),
+      CtlCommandSpec(
+        name: 'find',
+        summary: '查这个词已有的卡：编号、牌组、标签、字段内容',
+        usage: '<词>',
+        configure: _configureAnkiFind,
+        op: AnkiCardOps.find,
+        call: _callAnkiFind,
+        render: _renderAnkiFind,
+      ),
+      CtlCommandSpec(
+        name: 'edit',
+        summary: '改一张已有卡片的字段（其余字段、标签、复习进度不动）',
+        usage: '<note-id> --collection <收藏> --field 字段=值',
+        configure: _configureAnkiEdit,
+        op: AnkiCardOps.update,
+        call: _callAnkiEdit,
+        render: _renderAnkiEdit,
+      ),
+      CtlCommandSpec(
+        name: 'delete',
+        summary: '删除一张已有的卡片，连同复习进度（不能撤销，需 --yes）',
+        usage: '<note-id> --collection <收藏>',
+        configure: _configureAnkiCollection,
+        op: AnkiCardOps.delete,
+        call: _callAnkiDelete,
+        render: _renderAnkiDelete,
       ),
       CtlCommandSpec(
         name: 'duplicate',
@@ -453,6 +483,19 @@ void _configureAnkiSet(ArgParser parser) {
 void _configureReading(ArgParser parser) =>
     parser.addOption('reading', help: '读音（区分同形异音词）');
 
+void _configureAnkiFind(ArgParser parser) {
+  _configureReading(parser);
+  parser.addFlag('full', negatable: false, help: '字段给全文（缺省每个字段最多 2000 字符）');
+}
+
+void _configureAnkiCollection(ArgParser parser) =>
+    parser.addOption('collection', help: '卡片所在的收藏（anki find 结果里的「收藏」，必填）');
+
+void _configureAnkiEdit(ArgParser parser) {
+  _configureAnkiCollection(parser);
+  parser.addMultiOption('field', help: '要改的字段 字段=值（HTML，可重复）');
+}
+
 void _configureAnkiMine(ArgParser parser) {
   parser
     ..addOption('word', abbr: 'w', help: '要制卡的词（必填）')
@@ -463,6 +506,11 @@ void _configureAnkiMine(ArgParser parser) {
     ..addOption('lang', help: '查词语言（BCP-47，如 zh-CN；中文会补查繁体变体；缺省按 app 当前查词语言）')
     ..addMultiOption('field', help: '额外制卡字段 key=value（可重复）')
     ..addFlag('allow-duplicate', negatable: false, help: '已有同词卡片时仍新增')
+    ..addFlag(
+      'update-existing',
+      negatable: false,
+      help: '已有一张同词卡片时更新那张，不新增（有好几张时拒绝）',
+    )
     ..addFlag(
       'lookup',
       defaultsTo: true,
@@ -861,35 +909,69 @@ CtlRequestSpec _buildAnkiSet(CtlCommandContext c) {
   );
 }
 
-CtlRequestSpec _buildAnkiMine(CtlCommandContext c) {
-  final String? word = c.option('word') ?? c.optionalPositional(0);
-  if (word == null) throw const CtlUsageError('缺少 --word <词>');
+/// `--field 名=值`（可重复）。
+Map<String, String> _fieldOptions(CtlCommandContext c) {
   final Map<String, String> fields = <String, String>{};
   for (final String pair in c.multiOption('field')) {
     final int eq = pair.indexOf('=');
     if (eq <= 0) throw CtlUsageError('--field 必须是 key=value：$pair');
     fields[pair.substring(0, eq).trim()] = pair.substring(eq + 1);
   }
-  final String? reading = c.option('reading');
-  final String? sentence = c.option('sentence');
-  final String? glossary = c.option('glossary');
-  final String? source = c.option('source');
-  final String? lang = c.option('lang');
-  return CtlRequestSpec.post(
-    '$_anki/mine',
-    body: <String, Object?>{
-      'word': word,
-      if (lang != null) 'language': lang,
-      if (reading != null) 'reading': reading,
-      if (sentence != null) 'sentence': sentence,
-      if (glossary != null) 'glossary': glossary,
-      if (source != null) 'source': source,
-      if (fields.isNotEmpty) 'fields': fields,
-      if (c.flag('allow-duplicate')) 'allowDuplicate': true,
-      if (!c.flag('lookup')) 'lookup': false,
+  return fields;
+}
+
+CtlOpCall _callAnkiMine(CtlCommandContext c) {
+  final String? word = c.option('word') ?? c.optionalPositional(0);
+  if (word == null) throw const CtlUsageError('缺少 --word <词>');
+  final Map<String, String> fields = _fieldOptions(c);
+  return CtlOpCall(
+    args: <String, Object?>{
+      AnkiCardOps.word.name: word,
+      AnkiCardOps.language.name: ?c.option('lang'),
+      AnkiCardOps.mineReading.name: ?c.option('reading'),
+      AnkiCardOps.sentence.name: ?c.option('sentence'),
+      AnkiCardOps.glossary.name: ?c.option('glossary'),
+      AnkiCardOps.source.name: ?c.option('source'),
+      if (fields.isNotEmpty) AnkiCardOps.extraFields.name: fields,
+      if (c.flag('allow-duplicate')) AnkiCardOps.allowDuplicate.name: true,
+      if (c.flag('update-existing')) AnkiCardOps.updateExisting.name: true,
+      if (!c.flag('lookup')) AnkiCardOps.lookup.name: false,
     },
   );
 }
+
+CtlOpCall _callAnkiFind(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    AnkiCardOps.expression.name: c.joinedRest(0, '词'),
+    AnkiCardOps.reading.name: ?c.option('reading'),
+    if (c.flag('full')) AnkiCardOps.maxFieldChars.name: 0,
+  },
+);
+
+String _ankiCollection(CtlCommandContext c) =>
+    c.option('collection') ??
+    (throw const CtlUsageError('缺少 --collection（anki find 结果里的「收藏」）'));
+
+CtlOpCall _callAnkiEdit(CtlCommandContext c) {
+  final Map<String, String> fields = _fieldOptions(c);
+  if (fields.isEmpty) throw const CtlUsageError('至少给一个 --field 字段=值');
+  return CtlOpCall(
+    pathArgs: <String, String>{
+      AnkiCardOps.noteId.name: c.positional(0, 'note-id'),
+    },
+    args: <String, Object?>{
+      AnkiCardOps.noteCollection.name: _ankiCollection(c),
+      AnkiCardOps.fields.name: fields,
+    },
+  );
+}
+
+CtlOpCall _callAnkiDelete(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    AnkiCardOps.noteId.name: c.positional(0, 'note-id'),
+  },
+  args: <String, Object?>{AnkiCardOps.noteCollection.name: _ankiCollection(c)},
+);
 
 CtlRequestSpec _buildAnkiDuplicate(CtlCommandContext c) {
   final String expression = c.joinedRest(0, '词');
@@ -1016,7 +1098,7 @@ String _renderAnkiMine(Object? data) {
   final String word = '${data['expression']}';
   final String head = switch ('${data['result']}') {
     'success' =>
-      '已制卡：$word'
+      '${data['updatedExisting'] == true ? '已更新已有的卡' : '已制卡'}：$word'
           '${data['noteId'] != null ? '（note ${data['noteId']}）' : ''}'
           '${data['deckName'] != null ? ' → ${data['deckName']}' : ''}',
     'duplicate' => '未制卡：Anki 里已有「$word」（--allow-duplicate 强制新增）',
@@ -1031,6 +1113,50 @@ String _renderAnkiMine(Object? data) {
   }
   return lines.join('\n');
 }
+
+String _renderAnkiFind(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? notes = data['notes'];
+  if (notes is! List || notes.isEmpty) {
+    return 'Anki 里没有「${data['expression']}」的卡';
+  }
+  String joined(Object? list) => list is List ? list.join('、') : '';
+  final StringBuffer out = StringBuffer(
+    '「${data['expression']}」共 ${data['count']} 张',
+  );
+  for (final Object? note in notes) {
+    if (note is! Map) continue;
+    out.write('\n\nnote ${note['noteId']}  收藏 ${note['noteCollection']}');
+    if (note['noteType'] != null) out.write('\n  笔记类型：${note['noteType']}');
+    if (note['decks'] != null) out.write('\n  牌组：${joined(note['decks'])}');
+    if (joined(note['tags']).isNotEmpty) {
+      out.write('\n  标签：${joined(note['tags'])}');
+    }
+    final Object? fields = note['fields'];
+    if (fields is Map) {
+      for (final MapEntry<Object?, Object?> e in fields.entries) {
+        if ('${e.value}'.isNotEmpty) out.write('\n  ${e.key}：${e.value}');
+      }
+    } else {
+      out.write('\n  ${note['preview']}');
+    }
+    if (note['truncatedFields'] != null) {
+      out.write('\n  （没显示完：${joined(note['truncatedFields'])}，加 --full 看全文）');
+    }
+  }
+  return out.toString();
+}
+
+String _renderAnkiEdit(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? changed = data['changedFields'];
+  return changed is List && changed.isNotEmpty
+      ? '已修改 note ${data['noteId']}：${changed.join('、')}'
+      : 'note ${data['noteId']} 的内容本来就是这样，没有改动';
+}
+
+String _renderAnkiDelete(Object? data) =>
+    data is Map ? '已删除 note ${data['noteId']}' : renderCtlJson(data);
 
 String _renderAnkiDuplicate(Object? data) => data is Map
     ? (data['duplicate'] == true

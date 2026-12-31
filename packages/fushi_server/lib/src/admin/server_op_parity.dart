@@ -48,6 +48,8 @@ const String _musicLyricsTracking =
 const String _musicVisualizerTracking =
     '服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步';
 const String _musicLyricsThemeReason = '全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面';
+const String _ankiCardTracking =
+    '服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联对端经制卡接口把卡写进服务端的复习库';
 const String _srsLayoutTracking =
     '可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；'
     '服务端可用 `server.srs.model.templates.*` 读写 HTML 模板';
@@ -99,6 +101,11 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 词典翻阅（DictionaryBrowseOpMount.server）──
   _bound(DictionaryOps.headwordsSearch, ServerDictionaryOps.headwordsSearch.id),
   _bound(DictionaryOps.articleGet, ServerDictionaryOps.articleGet.id),
+  // ── 已有的 Anki 卡片 ──
+  _notYetWired(AnkiCardOps.find, _ankiCardTracking),
+  _notYetWired(AnkiCardOps.update, _ankiCardTracking),
+  _notYetWired(AnkiCardOps.delete, _ankiCardTracking),
+  _notYetWired(AnkiCardOps.mine, _ankiCardTracking),
   // ── 下载任务的搬移 / 提前入库 ──
   _notYetWired(DownloadJobOps.relocate, _relocateTracking),
   _notYetWired(DownloadJobOps.importEarly, _relocateTracking),

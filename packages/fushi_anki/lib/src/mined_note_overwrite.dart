@@ -19,6 +19,24 @@ enum MinedNoteUndoFailure {
   changedSince,
 }
 
+/// 按字段改一张卡（[runMinedNoteFieldEdit]）没改成的原因；后端错误照原样抛。
+class MinedNoteEditException implements Exception {
+  /// 卡已不在。
+  const MinedNoteEditException.noteGone() : unknownFields = const <String>[];
+
+  /// 这张卡没有 [unknownFields] 这些字段。
+  const MinedNoteEditException.unknownFields(this.unknownFields);
+
+  final List<String> unknownFields;
+
+  bool get noteGone => unknownFields.isEmpty;
+
+  @override
+  String toString() => noteGone
+      ? 'MinedNoteEditException: note gone'
+      : 'MinedNoteEditException: unknown fields ${unknownFields.join(', ')}';
+}
+
 class MinedNoteUndoException implements Exception {
   const MinedNoteUndoException(this.failure);
 
@@ -93,21 +111,77 @@ Future<MinedNoteOverwriteResult> runMinedNoteOverwrite({
     return (outcome: outcome, undo: null);
   }
   if (after == null) return (outcome: outcome, undo: null);
+  return (outcome: outcome, undo: _changesBetween(note, before, after));
+}
+
+/// [before] → [after] 之间变了的字段；没变为 null。
+MinedNoteOverwrite? _changesBetween(
+  AnkiNoteHandle note,
+  Map<String, String> before,
+  Map<String, String> after,
+) {
   final Map<String, String> old = <String, String>{
     for (final MapEntry<String, String> e in before.entries)
       if (after.containsKey(e.key) && after[e.key] != e.value) e.key: e.value,
   };
-  if (old.isEmpty) return (outcome: outcome, undo: null);
-  return (
-    outcome: outcome,
-    undo: MinedNoteOverwrite(
-      note: note,
-      before: old,
-      after: <String, String>{
-        for (final String field in old.keys) field: after[field]!,
-      },
-    ),
+  if (old.isEmpty) return null;
+  return MinedNoteOverwrite(
+    note: note,
+    before: old,
+    after: <String, String>{
+      for (final String field in old.keys) field: after[field]!,
+    },
   );
+}
+
+/// 只把 [fields] 点名的字段改成给定的值（原样写进卡，不经制卡渲染），返回撤销记录；
+/// 卡上本来就是这些值时不写、返回 null。
+///
+/// 写报失败时照样读回来比对：回包丢了、卡其实已经改成的，算改成（有撤销记录）；没变才抛。
+Future<MinedNoteOverwrite?> runMinedNoteFieldEdit({
+  required AnkiNoteHandle note,
+  required Map<String, String> fields,
+  required MinedNoteFieldReader read,
+  required MinedNoteFieldWriter write,
+}) async {
+  final Map<String, String>? before = await read(note);
+  if (before == null) throw const MinedNoteEditException.noteGone();
+  final List<String> unknown = <String>[
+    for (final String name in fields.keys)
+      if (!before.containsKey(name)) name,
+  ];
+  if (unknown.isNotEmpty) throw MinedNoteEditException.unknownFields(unknown);
+  final Map<String, String> changes = <String, String>{
+    for (final MapEntry<String, String> e in fields.entries)
+      if (before[e.key] != e.value) e.key: e.value,
+  };
+  if (changes.isEmpty) return null;
+  final Map<String, String> assumed = <String, String>{...before, ...changes};
+  try {
+    await write(note, changes);
+  } on AnkiNoteCollectionMismatch {
+    rethrow;
+  } on Exception catch (e, stack) {
+    Map<String, String>? now;
+    try {
+      now = await read(note);
+    } on Exception catch (readError) {
+      fushiDebugPrint('runMinedNoteFieldEdit: read back failed: $readError');
+    }
+    final MinedNoteOverwrite? landed = now == null
+        ? null
+        : _changesBetween(note, before, now);
+    if (landed == null) Error.throwWithStackTrace(e, stack);
+    return landed;
+  }
+  try {
+    final Map<String, String>? after = await read(note);
+    if (after != null) return _changesBetween(note, before, after);
+  } on Exception catch (e) {
+    // 写成了、只是读不回来：按写进去的值记账，撤销前会再核对一次。
+    fushiDebugPrint('runMinedNoteFieldEdit: read back failed: $e');
+  }
+  return _changesBetween(note, before, assumed);
 }
 
 /// 撤销 [overwrite]：只把变过的字段写回原值，其余字段不提交。
