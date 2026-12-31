@@ -47,7 +47,7 @@ function textOption(shell, words) {
     } else if (!/^[-+/]/.test(text)) {
       return -1; // a script or a program: what follows is its own
     } else if (shell.clusters && /^-[a-z]+$/i.test(text) && shell.text.some((o) => text.includes(o[1]))) {
-      // `-xec`: every letter an option. `-eo pipefail -c`: the last one may take a value.
+      // `-xec`: every letter an option. `-eo <mode> -c`: the last one may take a value.
       return i;
     } else if (shell.clusters && shell.valueOptions.includes(`-${text.at(-1)}`)) {
       i += 1;

@@ -26,14 +26,15 @@ abstract interface class EffectProbe {
   EffectVerdict compare(EffectSnapshot before, EffectSnapshot after);
 }
 
-/// 取 after 里第一行与 before 不同的内容当证据。
-String firstChangedLine(EffectSnapshot before, EffectSnapshot after) {
+/// 取 after 里与 before 不同的全部行当证据：一项设置会同时改几行（字号既是正文的
+/// `font-size`，也是书内缩放系数），只取第一行会随样式表的次序变。
+String changedLines(EffectSnapshot before, EffectSnapshot after) {
   final Set<String> beforeLines = before.output.split('\n').toSet();
-  for (final String line in after.output.split('\n')) {
-    final String t = line.trim();
-    if (t.isEmpty) continue;
-    if (!beforeLines.contains(line)) return t;
-  }
+  final List<String> changed = <String>[
+    for (final String line in after.output.split('\n'))
+      if (line.trim().isNotEmpty && !beforeLines.contains(line)) line.trim(),
+  ];
+  if (changed.isNotEmpty) return changed.join('\n');
   return after.output
       .split('\n')
       .firstWhere((String l) => l.trim().isNotEmpty, orElse: () => '');
@@ -43,10 +44,7 @@ EffectVerdict _compareSnapshots(EffectSnapshot before, EffectSnapshot after) {
   if (before.output == after.output) {
     return const EffectVerdict(changed: false, evidence: '');
   }
-  return EffectVerdict(
-    changed: true,
-    evidence: firstChangedLine(before, after),
-  );
+  return EffectVerdict(changed: true, evidence: changedLines(before, after));
 }
 
 /// T1：阅读器 CSS 渲染输入探针。比对 `ReaderContentStyles.css` 的输出串，
