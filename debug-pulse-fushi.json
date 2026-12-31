@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T07:34:20Z",
+ "generatedAt": "2026-12-31T09:57:58Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "19bea2a3d37fba66e3219e432e4da363c009d021",
-  "seq": 41189
+  "sha": "da9da4a2ae35c288f03fb206b50357310260ac46",
+  "seq": 41259
  },
  "builds": [
   {
@@ -232,9 +232,27 @@
   }
  ],
  "pending": {
-  "headSha": "19bea2a3d37fba66e3219e432e4da363c009d021",
-  "headSeq": 41189,
+  "headSha": "da9da4a2ae35c288f03fb206b50357310260ac46",
+  "headSeq": 41259,
   "prs": [
+   6079,
+   6057,
+   6056,
+   6093,
+   6089,
+   6092,
+   6091,
+   6090,
+   6086,
+   6083,
+   6081,
+   6080,
+   6077,
+   6050,
+   6068,
+   6070,
+   6069,
+   6066,
    6046,
    6049,
    6065,
@@ -272,6 +290,22 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "a9954ecd55bc73658e8d20b9e500191095f14f35",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 63370a19b [skip ci]"
+   },
+   {
+    "sha": "d0dbed20ace9b22daa8b741c46e8619869524a2d",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 402115b56 [skip ci]"
+   },
+   {
+    "sha": "c6fabe247c2c3eaf3ac0e6b17543594056bae0f5",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 866ab4ae6 [skip ci]"
+   },
+   {
+    "sha": "8bf4298765bc89409d84cd5a4fa588e0bd7329fc",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 6062d7221 [skip ci]"
+   },
    {
     "sha": "19bea2a3d37fba66e3219e432e4da363c009d021",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 264a2e44b [skip ci]"
@@ -364,20 +398,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825454"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52942606357"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825359"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52942606310"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825359"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52942606310"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825359"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52942606310"
    }
   }
  },
@@ -744,6 +778,15 @@
    "deletions": 14,
    "labels": []
   },
+  "6050": {
+   "number": 6050,
+   "title": "控制通道与 AI 按键取作品统一查媒体锁：上锁与不存在同一回答（BUG-6950）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T07:54:51Z",
+   "additions": 2291,
+   "deletions": 394,
+   "labels": []
+  },
   "6051": {
    "number": 6051,
    "title": "合入 #6034 #6031 #6039：宣传片工具、命令行补齐第三批、外部 AI 先选路",
@@ -789,6 +832,24 @@
    "deletions": 6,
    "labels": []
   },
+  "6056": {
+   "number": 6056,
+   "title": "测试「没有任何输出」不再判红等人重跑：不改道测试进程的 stdout，缺输出的批次自动换机（BUG-6969）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T09:35:34Z",
+   "additions": 226,
+   "deletions": 20,
+   "labels": []
+  },
+  "6057": {
+   "number": 6057,
+   "title": "安卓编译检查断在依赖下载上时，在原机接着编（BUG-6970）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T09:35:41Z",
+   "additions": 268,
+   "deletions": 10,
+   "labels": []
+  },
   "6058": {
    "number": 6058,
    "title": "只有已发布的代码能当共用调度器，小作业按实测速度估时（BUG-6968、BUG-6969）",
@@ -832,6 +893,141 @@
    "mergedAt": "2026-12-31T06:36:24Z",
    "additions": 8378,
    "deletions": 103,
+   "labels": []
+  },
+  "6066": {
+   "number": 6066,
+   "title": "登记两条复习问题：旧新卡被自动重排漏掉、Windows 上释义空白",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T07:35:40Z",
+   "additions": 15,
+   "deletions": 0,
+   "labels": []
+  },
+  "6068": {
+   "number": 6068,
+   "title": "修复 Linux 上弹窗制卡成功却提示导出失败",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T07:38:50Z",
+   "additions": 89,
+   "deletions": 37,
+   "labels": []
+  },
+  "6069": {
+   "number": 6069,
+   "title": "制到 Fushi 复习的卡也会带上作品的自定义标签",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T07:35:44Z",
+   "additions": 139,
+   "deletions": 89,
+   "labels": []
+  },
+  "6070": {
+   "number": 6070,
+   "title": "云端会话读不到信箱时说清原因，并让会话自己挂上信箱仓库（BUG-6982）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T07:35:48Z",
+   "additions": 77,
+   "deletions": 8,
+   "labels": []
+  },
+  "6077": {
+   "number": 6077,
+   "title": "服务端和测试机脚本的几条测试不再因机器卡顿或以 root 运行而误红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:09:34Z",
+   "additions": 86,
+   "deletions": 42,
+   "labels": []
+  },
+  "6079": {
+   "number": 6079,
+   "title": "KiriKiri 游戏内查词时高亮整个词，不再只亮一个字",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T09:48:55Z",
+   "additions": 423,
+   "deletions": 150,
+   "labels": []
+  },
+  "6080": {
+   "number": 6080,
+   "title": "漫画导入：第 10 卷不再排到第 2 卷前面，全角数字的页名也按顺序排",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:09:38Z",
+   "additions": 85,
+   "deletions": 77,
+   "labels": []
+  },
+  "6081": {
+   "number": 6081,
+   "title": "修静态检查在 develop 上的旧红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:14:27Z",
+   "additions": 8,
+   "deletions": 6,
+   "labels": []
+  },
+  "6083": {
+   "number": 6083,
+   "title": "AI 或命令行清空收藏句时不再删掉上锁作品的收藏",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:17:41Z",
+   "additions": 41,
+   "deletions": 4,
+   "labels": []
+  },
+  "6086": {
+   "number": 6086,
+   "title": "测试：接本机假服务器时不走代理，并修扫描面守卫的旧红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:26:18Z",
+   "additions": 112,
+   "deletions": 21,
+   "labels": []
+  },
+  "6089": {
+   "number": 6089,
+   "title": "调度器会话作业的测试不再因 CI 机器慢而误红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T09:05:55Z",
+   "additions": 75,
+   "deletions": 18,
+   "labels": []
+  },
+  "6090": {
+   "number": 6090,
+   "title": "新版 C 库的 CI 机器上，测试读盘记录器不再漏记 openat2",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:44:34Z",
+   "additions": 44,
+   "deletions": 0,
+   "labels": []
+  },
+  "6091": {
+   "number": 6091,
+   "title": "视频制卡更快：不再每次先读完整个视频，卡片不需要的图片和音频不再处理",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T08:47:27Z",
+   "additions": 675,
+   "deletions": 65,
+   "labels": []
+  },
+  "6092": {
+   "number": 6092,
+   "title": "资产包核对用例按声明取文件清单，修 develop 守卫红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T09:05:26Z",
+   "additions": 10,
+   "deletions": 14,
+   "labels": []
+  },
+  "6093": {
+   "number": 6093,
+   "title": "修 develop 上的 8 条静态检查与接收者守卫红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T09:22:56Z",
+   "additions": 14,
+   "deletions": 15,
    "labels": []
   }
  }
