@@ -737,7 +737,12 @@ const int kSchedProtocol = 1;
 /// older client asked for is run to its end by the scheduler it asked, as
 /// before. Schedulers of one machine read the mailbox each by a ref of its own,
 /// and what cannot be read here says nothing of the cloud machine (BUG-7016).
-const int kSchedGeneration = 104;
+///
+/// 105: every scheduler with one mailbox uses the same cloud machines: one
+/// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
+/// machine another one works on is placed around, one that another asked for is
+/// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
+const int kSchedGeneration = 105;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
