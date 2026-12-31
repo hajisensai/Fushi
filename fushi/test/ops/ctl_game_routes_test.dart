@@ -93,6 +93,11 @@ List<CtlRoute> _gameRoutes(_FakeHost host) {
 }
 
 class _FakeHost implements GameCtlHost {
+  bool sessionLocked = false;
+
+  @override
+  Future<bool> hidesSession(GameCtlSessionSnapshot snap) async => sessionLocked;
+
   bool isWindows = true;
   bool gamesModuleEnabled = true;
   bool readonly = false;
@@ -1257,6 +1262,35 @@ void main() {
               as Map<String, Object?>;
       expect(empty['current'], isNull);
       expect(empty['hint'], contains('尚未选择'));
+    });
+
+    test('正在玩的是上锁的游戏：状态只报在不在跑，台词、线程不给；还能停', () async {
+      final _FakeHost host = _FakeHost()
+        ..sessionLocked = true
+        ..snap = activeWith(
+          selected: 't1',
+          lines: <TexthookerLineEntry>[_line('l1', '秘密の台詞')],
+        );
+      final Map<String, Object?> status =
+          await _call(_gameRoutes(host), 'GET', '/api/admin/game/status')
+              as Map<String, Object?>;
+      expect(status.keys, <String>['session']);
+      final Map<String, Object?> session =
+          status['session']! as Map<String, Object?>;
+      expect(session['active'], isTrue);
+      expect(session['locked'], isTrue);
+      expect(session.containsKey('executable'), isFalse);
+      expect(session.containsKey('window'), isFalse);
+      for (final String path in <String>['text', 'threads', 'tracks']) {
+        await expectLater(
+          _call(_gameRoutes(host), 'GET', '/api/admin/game/$path'),
+          throwsA(
+            isA<CtlFailure>().having((CtlFailure e) => e.status, 'status', 409),
+          ),
+          reason: path,
+        );
+      }
+      await _call(_gameRoutes(host), 'POST', '/api/admin/game/stop');
     });
   });
 

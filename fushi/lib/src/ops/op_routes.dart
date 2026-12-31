@@ -153,7 +153,9 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
-    ..._routesOf(buildAiRouteOps(aiRoutes)),
+    ..._routesOf(
+      buildAiRouteOps(aiRoutes, database: () => context.appModel.database),
+    ),
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
     ..._routesOf(buildMusicLyricsOps(context)),

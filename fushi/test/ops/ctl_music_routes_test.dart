@@ -86,7 +86,7 @@ void main() {
     }
   });
 
-  test('前台解锁不授权外部通道访问来源、曲目、艺人和队列', () async {
+  test('上锁的来源、曲目、艺人和队列：没解锁看不见，app 里解锁后与书、视频一样都看得见', () async {
     await call(
       'POST',
       '$kMusicCtlRoot/player/play',
@@ -104,56 +104,56 @@ void main() {
       "UPDATE music_tracks SET source_id = $id WHERE album_uid = 'al-1'",
     );
     await db.lockMusicSource(id);
-    MediaLockSession.instance.unlock();
     addTearDown(MediaLockSession.instance.resetForTest);
-    expect(
-      listOf(await call('GET', '$kMusicCtlRoot/sources'), 'sources'),
-      isEmpty,
-    );
-    expect(
-      listOf(await call('GET', '$kMusicCtlRoot/artists'), 'artists'),
-      hasLength(1),
-    );
-    expect(
-      listOf(
-        await call(
-          'GET',
-          '$kMusicCtlRoot/tracks',
-          body: <String, Object?>{'artist': 'ar-yoasobi'},
+
+    /// 每一处看得见几条；点名的那两个给状态码（看得见 = 200）。
+    Future<List<int>> seen() async {
+      Future<int> status(Future<Object?> reply) async {
+        try {
+          await reply;
+          return 200;
+        } on CtlFailure catch (e) {
+          return e.status;
+        }
+      }
+
+      return <int>[
+        listOf(await call('GET', '$kMusicCtlRoot/sources'), 'sources').length,
+        listOf(await call('GET', '$kMusicCtlRoot/artists'), 'artists').length,
+        listOf(
+          await call(
+            'GET',
+            '$kMusicCtlRoot/tracks',
+            body: <String, Object?>{'artist': 'ar-yoasobi'},
+          ),
+          'tracks',
+        ).length,
+        listOf(await call('GET', '$kMusicCtlRoot/player'), 'queue').length,
+        await status(
+          call(
+            'GET',
+            '$kMusicCtlRoot/tracks/:uid',
+            params: <String, String>{'uid': 't-1'},
+          ),
         ),
-        'tracks',
-      ),
-      isEmpty,
-    );
-    expect(
-      listOf(await call('GET', '$kMusicCtlRoot/player'), 'queue'),
-      isEmpty,
-    );
+        await status(
+          call(
+            'POST',
+            '$kMusicCtlRoot/scan',
+            body: <String, Object?>{'source': id},
+          ),
+        ),
+      ];
+    }
+
+    final List<int> locked = await seen();
+    expect(locked[0], 0);
+    expect(locked[1], 1);
+    expect(locked[2], 0);
+    expect(locked[3], 0);
+    expect(locked[4], 404);
+    expect(locked[5], 404);
     await expectLater(call('POST', '$kMusicCtlRoot/player/next'), _status(409));
-    await expectLater(
-      call(
-        'GET',
-        '$kMusicCtlRoot/tracks/:uid',
-        params: <String, String>{'uid': 't-1'},
-      ),
-      _status(404),
-    );
-    await expectLater(
-      call(
-        'POST',
-        '$kMusicCtlRoot/tracks/:uid/scrape',
-        params: <String, String>{'uid': 't-1'},
-      ),
-      _status(404),
-    );
-    await expectLater(
-      call(
-        'POST',
-        '$kMusicCtlRoot/scan',
-        body: <String, Object?>{'source': id},
-      ),
-      _status(404),
-    );
     await expectLater(
       call(
         'DELETE',
@@ -164,6 +164,15 @@ void main() {
       _status(404),
     );
     expect(removedSources, isEmpty);
+
+    MediaLockSession.instance.unlock();
+    final List<int> open = await seen();
+    expect(open[0], 1);
+    expect(open[1], greaterThan(locked[1]));
+    expect(open[2], greaterThan(0));
+    expect(open[3], greaterThan(0));
+    expect(open[4], 200);
+    expect(open[5], 200);
   });
 
   group('曲库列表 / 搜索', () {

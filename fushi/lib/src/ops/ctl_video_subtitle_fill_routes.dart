@@ -9,6 +9,7 @@ import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 整库补字幕的控制通道路由（CLI：`fushi_cli video sub-fill`）。
@@ -101,7 +102,7 @@ class CtlVideoSubtitleFillHandlers {
     }
     if (call.optBool('wait') == true) {
       await job.done;
-      return job.reportJson();
+      return _reportJson(job, await CtlLockedWorks.load(database()));
     }
     return <String, Object?>{
       ...job.summaryJson(),
@@ -141,10 +142,23 @@ class CtlVideoSubtitleFillHandlers {
   Future<Object?> status(CtlCall call) async {
     final LibrarySubtitleFillJob? job = controller().latest;
     if (job == null) throw const CtlFailure.notFound('这次运行里还没有补字幕任务');
+    final CtlLockedWorks locked = await CtlLockedWorks.load(database());
     return <String, Object?>{
-      ...job.reportJson(),
+      ..._reportJson(job, locked),
       'running': job.isRunning,
-      ...aiPendingPageOf(controller().aiPending),
+      ...locked.aiPending(aiPendingPageOf(controller().aiPending)),
+    };
+  }
+
+  /// 逐集结局里上锁（未解锁）的视频只留结局，不说是哪一集。
+  static Map<String, Object?> _reportJson(
+    LibrarySubtitleFillJob job,
+    CtlLockedWorks locked,
+  ) {
+    final Map<String, Object?> json = job.reportJson();
+    return <String, Object?>{
+      ...json,
+      'outcomes': locked.rows(json['outcomes']),
     };
   }
 

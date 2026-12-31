@@ -308,6 +308,11 @@ const ExternalWindowInfo _windowB = ExternalWindowInfo(
 );
 
 class _GameHost implements GameCtlHost {
+  bool sessionLocked = false;
+
+  @override
+  Future<bool> hidesSession(GameCtlSessionSnapshot snap) async => sessionLocked;
+
   _GameHost(this.repo);
 
   final GalgameRepository repo;

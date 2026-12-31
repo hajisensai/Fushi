@@ -51,10 +51,12 @@ Future<int> recordAiRouteChoice(
   );
 }
 
-/// 操作本体：宿主按参数注入，挂在哪一面由 [mount] 定。
+/// 操作本体：宿主按参数注入，挂在哪一面由 [mount] 定。[pendingView]：还没答的那一页给出去之前
+/// 过一遍（app 用它遮掉问完之后才上锁的作品）。
 List<FushiOp> buildAiRouteOpsFor({
   required AiAgentRouteHost host,
   AiRouteOpMount mount = AiRouteOpMount.app,
+  Future<Map<String, Object?>> Function(Map<String, Object?> page)? pendingView,
 }) => <FushiOp>[
   mount.list.bind(handler: (OpArgs args) async => _json(host)),
   mount.set.bind(
@@ -86,10 +88,13 @@ List<FushiOp> buildAiRouteOpsFor({
     undo: _undo(read: host.read, write: host.write),
   ),
   mount.pending.bind(
-    handler: (OpArgs args) async => _pendingLog(args).page(
-      after: args.integer(AiRouteOps.pendingAfter) ?? 0,
-      limit: (args.integer(AiRouteOps.pendingLimit) ?? 50).clamp(1, 200),
-    ),
+    handler: (OpArgs args) async {
+      final Map<String, Object?> page = _pendingLog(args).page(
+        after: args.integer(AiRouteOps.pendingAfter) ?? 0,
+        limit: (args.integer(AiRouteOps.pendingLimit) ?? 50).clamp(1, 200),
+      );
+      return pendingView == null ? page : await pendingView(page);
+    },
   ),
   mount.pendingDone.bind(
     handler: (OpArgs args) async {

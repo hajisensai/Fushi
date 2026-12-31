@@ -1,6 +1,7 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/media/online/host/online_write_gate.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 播放遥控与顶层导航（`ctl_playback_routes.dart`）的操作描述。
@@ -155,8 +156,12 @@ class _PlaybackUndo {
   };
 
   /// 播放器身份：视频看 bookUid，有声书看 bookKey。
-  static String _identity(Map<String, Object?> status) =>
-      '${status['kind']}:${status['bookUid'] ?? status['bookKey'] ?? ''}';
+  static bool _sameItem(Map<String, Object?> a, Map<String, Object?> b) =>
+      a['kind'] == b['kind'] &&
+      CtlLockedWorks.sameWork(
+        a['bookUid'] ?? a['bookKey'],
+        b['bookUid'] ?? b['bookKey'],
+      );
 
   /// 控制 / 跳转的撤销：回到执行前的位置与播放状态。换了视频 / 书 → superseded。
   OpUndo playbackPositionUndo({required bool control}) => OpUndo(
@@ -195,7 +200,7 @@ class _PlaybackUndo {
       try {
         final String target = '${old['kind']}';
         final Map<String, Object?> now = await _playback(target);
-        if (now['active'] != true || _identity(now) != _identity(old)) {
+        if (now['active'] != true || !_sameItem(now, old)) {
           return const OpUndoOutcome.superseded('a different item is playing');
         }
         final String field = '${payload['field']}';
@@ -256,7 +261,7 @@ class _PlaybackUndo {
         final String target = '${old['kind']}';
         final Map<String, Object?> now = await _playback(target);
         if (now['active'] != true ||
-            _identity(now) != _identity(old) ||
+            !_sameItem(now, old) ||
             !OpDescribeKit.sameJson(now[fields.single], payload['new'])) {
           return const OpUndoOutcome.superseded();
         }

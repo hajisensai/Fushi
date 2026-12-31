@@ -17,6 +17,7 @@ import 'package:fushi/src/media/package/media_package_page_parts.dart'
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -172,9 +173,12 @@ class _AudiobookPackageCtl {
     return p.normalize(raw);
   }
 
+  Future<Map<String, Object?>> _json(MangaAudioPackageTask task) async =>
+      ctlPackageTaskJson(task, await CtlLockedWorks.load(deps.host().database));
+
   Future<Object?> _started(OpArgs args, MangaAudioPackageTask task) async {
     if (args.boolean(AudiobookPackageOps.wait) ?? false) await task.whenDone;
-    return task.toJson();
+    return await _json(task);
   }
 
   Future<Object?> export(OpArgs args) => _translated(() async {
@@ -275,7 +279,7 @@ class _AudiobookPackageCtl {
       args.requiredText(AudiobookPackageOps.taskId),
     );
     return switch (deps.tasks().cancel(task)) {
-      MangaAudioPackageCancelOutcome.requested => task.toJson(),
+      MangaAudioPackageCancelOutcome.requested => await _json(task),
       MangaAudioPackageCancelOutcome.committing =>
         throw const CtlFailure.conflict('导入已经开始落库，不能取消（结束后可撤销）'),
       MangaAudioPackageCancelOutcome.finished =>
@@ -294,7 +298,7 @@ class _AudiobookPackageCtl {
       summary:
           '${task.kind.name} ${task.status.name}'
           '${task.error == null ? '' : ': ${task.error}'}',
-      data: task.toJson(),
+      data: await _json(task),
     );
   }
 

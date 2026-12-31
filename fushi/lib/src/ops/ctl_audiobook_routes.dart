@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -25,6 +26,7 @@ import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
@@ -161,6 +163,10 @@ Map<String, Object?> audiobookCtlJobJson(AudiobookTranscribeJob job) =>
       'updatedAt': job.updatedAt,
     };
 
+/// 本平台能不能设备端转录（测试换掉）。
+@visibleForTesting
+bool Function() audiobookCtlAsrSupported = () => isAsrSupported;
+
 class _AudiobookHandlers {
   _AudiobookHandlers(this._context);
 
@@ -169,6 +175,7 @@ class _AudiobookHandlers {
   AppModel get _app => _context.appModel;
   FushiDatabase get _db => _app.database;
   CtlLibraryLookup get _lookup => CtlLibraryLookup(_db);
+  Future<CtlLockedWorks> get _locked => CtlLockedWorks.load(_db);
 
   LibraryCtlKey _key(CtlCall call) {
     final String raw = call.params['key'] ?? '';
@@ -222,7 +229,7 @@ class _AudiobookHandlers {
       describe: describeAudiobookCtlTaskError,
     );
     if (call.optBool('wait') == true) await task.whenDone;
-    return task.toJson();
+    return (await _locked).row(task.toJson());
   }
 
   Future<Object?> attach(CtlCall call) async {
@@ -512,24 +519,27 @@ class _AudiobookHandlers {
     return task;
   }
 
-  Future<Object?> listTasks(CtlCall call) async => <String, Object?>{
-    'tasks': <Map<String, Object?>>[
-      for (final LibraryCtlTask task in LibraryCtlTaskRegistry.instance.tasks)
-        task.toJson(),
-    ],
-  };
+  Future<Object?> listTasks(CtlCall call) async {
+    final CtlLockedWorks locked = await _locked;
+    return <String, Object?>{
+      'tasks': <Map<String, Object?>>[
+        for (final LibraryCtlTask task in LibraryCtlTaskRegistry.instance.tasks)
+          locked.row(task.toJson()),
+      ],
+    };
+  }
 
   Future<Object?> getTask(CtlCall call) async {
     final LibraryCtlTask task = _requireTask(call);
     if (call.optBool('wait') == true) await task.whenDone;
-    return task.toJson();
+    return (await _locked).row(task.toJson());
   }
 
   Future<Object?> cancelTask(CtlCall call) async {
     final LibraryCtlTask task = _requireTask(call);
     switch (LibraryCtlTaskRegistry.instance.cancel(task)) {
       case LibraryCtlCancelOutcome.requested:
-        return task.toJson();
+        return (await _locked).row(task.toJson());
       case LibraryCtlCancelOutcome.committing:
         throw const CtlFailure.conflict('任务已进入写入阶段，不能取消（中途停下会留下残缺数据）');
       case LibraryCtlCancelOutcome.finished:
@@ -540,7 +550,7 @@ class _AudiobookHandlers {
   // ── 转录任务 ─────────────────────────────────────────────────────────
 
   AudiobookTranscribeImportQueue _queue() {
-    if (!isAsrSupported) {
+    if (!audiobookCtlAsrSupported()) {
       throw const CtlFailure.unsupported('本机不支持设备端语音转录');
     }
     return _app.audiobookTranscribeImportQueue;
@@ -559,16 +569,29 @@ class _AudiobookHandlers {
   Future<Object?> listJobs(CtlCall call) async {
     final AudiobookTranscribeImportQueue queue = _queue();
     await queue.load();
+    final CtlLibraryLookup lookup = await _lookup.pinned();
     return <String, Object?>{
       'jobs': <Map<String, Object?>>[
         for (final AudiobookTranscribeJob job in queue.jobs)
-          audiobookCtlJobJson(job),
+          await _jobJson(job, lookup),
       ],
     };
   }
 
+  /// 上锁（未解锁）作品的转录任务照给，只遮掉是哪部（音频文件也认：排队时还没有书键）。
+  Future<Map<String, Object?>> _jobJson(
+    AudiobookTranscribeJob job, [
+    CtlLibraryLookup? pinned,
+  ]) async {
+    final CtlLibraryLookup lookup = pinned ?? await _lookup.pinned();
+    return CtlLockedWorks.of(await lookup.visibility()).row(
+      audiobookCtlJobJson(job),
+      hidden: await lookup.hidesTranscribeJob(job),
+    );
+  }
+
   Future<Object?> getJob(CtlCall call) async =>
-      audiobookCtlJobJson(await _requireJob(call));
+      _jobJson(await _requireJob(call));
 
   /// 排一个转录任务：音频（必给，按给出顺序）+ 可选正文（有正文转完对齐，没有就
   /// 成独立字幕书），或 `into` 指定库里已有的书（转完挂到它上面）。同一组音频已有
@@ -607,7 +630,7 @@ class _AudiobookHandlers {
             audiobookTitleForAudioPaths(audio),
       ),
     );
-    return audiobookCtlJobJson(job);
+    return _jobJson(job);
   }
 
   /// `into` 键 → (EPUB bookKey, 书名)。纯字幕书没有正文可对齐（重新转录等于换字幕，
@@ -657,7 +680,7 @@ class _AudiobookHandlers {
       throw CtlFailure.conflict('任务已经结束（${job.status.name}）');
     }
     await _queue().cancel(job.id);
-    return audiobookCtlJobJson(job);
+    return _jobJson(job);
   }
 
   Future<Object?> retryJob(CtlCall call) async {
@@ -667,7 +690,7 @@ class _AudiobookHandlers {
       throw CtlFailure.conflict('只有失败 / 已取消的任务能重试（当前 ${job.status.name}）');
     }
     await _queue().retry(job.id);
-    return audiobookCtlJobJson(job);
+    return _jobJson(job);
   }
 
   Future<Object?> removeJob(CtlCall call) async {
