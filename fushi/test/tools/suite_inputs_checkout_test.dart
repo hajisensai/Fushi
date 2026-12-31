@@ -4,7 +4,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/heavy_result_cache.dart' show heavyWorkingTree;
+import '../../tool/test_flow/suite_assets.dart';
 import '../../tool/test_flow/suite_inputs.dart';
+import '../helpers/flutter_bundle_producer.dart';
 
 /// The rules of suite_inputs.dart that say again what somebody else decides
 /// (what a library is built from, what a bundle needs, what the translations
@@ -13,34 +16,11 @@ void main() {
   late SuiteInputs i;
   setUpAll(() async {
     final String root = Directory.current.parent.path.replaceAll(r'\', '/');
-    final ProcessResult t = Process.runSync('git', <String>[
-      'ls-files',
-      '-s',
-      '-z',
-    ], workingDirectory: root);
-    // The index as a tree listing: what is checked needs no more.
-    final List<String> files = '${t.stdout}'
-        .split('\x00')
-        .where((String l) => l.isNotEmpty)
-        .toList();
-    final Map<String, String> dirs = <String, String>{'.': '.'};
-    final Map<String, String> blobs = <String, String>{};
-    for (final String l in files) {
-      final int tab = l.indexOf('\t');
-      final List<String> head = l.substring(0, tab).split(' ');
-      final String path = l.substring(tab + 1);
-      blobs[path] = '${head[0]} ${head[1]}';
-      for (
-        int s = path.lastIndexOf('/');
-        s > 0 && dirs[path.substring(0, s)] == null;
-        s = path.lastIndexOf('/', s - 1)
-      ) {
-        dirs[path.substring(0, s)] = path.substring(0, s);
-      }
-    }
-    i = (await SuiteInputs.of(
-      CheckoutContent(root: root, tree: '.', files: blobs, dirs: dirs),
-    ))!;
+    final Directory tmp = Directory.systemTemp.createTempSync('suite_tree_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    // What is there now, added or not: flutter_tools below looks at the disk.
+    final String? tree = await heavyWorkingTree(root, scratch: tmp);
+    i = (await SuiteInputs.openCheckout(root, tree!))!;
   });
 
   test('each crate: what native_crates.py keys it by', () {
@@ -109,6 +89,64 @@ void main() {
         reason: n,
       );
     }
+  });
+
+  test('the bundle: what flutter_tools puts there', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('suite_bundle_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final String root = i.content.root;
+    final ProducedBundle theirs =
+        produceBundles(tmp, <({String project, String packageConfig})>[
+          (
+            project: '$root/fushi',
+            packageConfig: '$root/.dart_tool/package_config.json',
+          ),
+        ]).single;
+    expect(theirs.exit, 0);
+    expect(i.bundleOf('fushi').files.length, greaterThan(100));
+    expect(bundleDifferences(i, root, 'fushi', theirs), isEmpty);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('the bundle: a file that comes to one the pubspecs name is one', () {
+    // The tree with [path] in it, with the directory it is in.
+    SuiteInputs plus(String path) => i.on(
+      CheckoutContent(
+        root: '/nowhere',
+        tree: '',
+        files: <String, String>{...i.content.files, path: '100644 new'},
+        dirs: <String, String>{
+          ...i.content.dirs,
+          path.substring(0, path.lastIndexOf('/')): 'new',
+        },
+      ),
+    );
+    int dirs = 0;
+    int alone = 0;
+    for (final PlacedAsset a in i.placedAssets('fushi')) {
+      final String? at = a.source;
+      if (at == null) continue;
+      // The files of a directory follow it, by name.
+      if (a.declared.directory && a.name.isNotEmpty) continue;
+      if (a.declared.directory) {
+        dirs++;
+        final String q =
+            'a:fushi/build/unit_test_assets/${at.substring('fushi/'.length)}/new.json';
+        expect(i.answer(q), '-', reason: at);
+        expect(plus('$at/new.json').answer(q), isNot('-'), reason: at);
+      } else if (a.declared.kind != AssetKind.font && i.content.has(at)) {
+        alone++;
+        final int slash = at.lastIndexOf('/');
+        final String variant =
+            '${at.substring(0, slash)}/3.0x${at.substring(slash)}';
+        expect(
+          plus(variant).answer('i:fushi'),
+          isNot(i.answer('i:fushi')),
+          reason: at,
+        );
+      }
+    }
+    expect(dirs, greaterThan(15));
+    expect(alone, greaterThan(5));
   });
 
   test('strings.g.dart: what gen_i18n.dart hashes', () {

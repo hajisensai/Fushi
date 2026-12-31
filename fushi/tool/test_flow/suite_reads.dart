@@ -38,7 +38,12 @@ enum SuiteLook {
   whole('M'),
 
   /// Made by the suite: nothing was there before.
-  made('W');
+  made('W'),
+
+  /// Seen there before the suite made something at that path or above it
+  /// (suite_reads.sh `collect` tells by the order of the log): what it saw
+  /// first was not its own.
+  found('F');
 
   const SuiteLook(this.code);
   final String code;

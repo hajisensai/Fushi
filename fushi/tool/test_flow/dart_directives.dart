@@ -172,6 +172,8 @@ class _Scan {
   }
 
   /// The strings up to the next `;`, that one consumed; adjacent ones are one.
+  /// One with an escape or an expression in it is not read here, so the text is
+  /// not understood ([broken]) rather than taken for another name.
   List<String> toSemicolon() {
     final List<String> out = <String>[];
     bool joins = false;
@@ -184,6 +186,10 @@ class _Scan {
       }
       final String? s = _string();
       if (s != null) {
+        if (_computed) {
+          broken = true;
+          return out;
+        }
         if (joins) {
           out.last = out.last + s;
         } else {
@@ -199,8 +205,13 @@ class _Scan {
     return out;
   }
 
+  /// Whether the last string literal said something else than its text: it has
+  /// an escape or an expression.
+  bool _computed = false;
+
   /// The string literal here, consumed, or null when there is none.
   String? _string() {
+    _computed = false;
     final int from = i;
     bool raw = false;
     if (at("r'") || at('r"')) {
@@ -215,7 +226,10 @@ class _Scan {
     final String quote = at(one * 3) ? one * 3 : one;
     i += quote.length;
     final StringBuffer b = StringBuffer();
+    bool computed = false;
     while (!done && !at(quote)) {
+      // `$name` is no more a name of a file than `${...}`.
+      if (!raw && (at(r'\') || at(r'$'))) computed = true;
       if (!raw && at(r'${')) {
         // An expression, with quotes of its own.
         final int from = i;
@@ -231,6 +245,8 @@ class _Scan {
     }
     if (done) broken = true;
     i += quote.length;
+    // Set last: an expression in it has strings of its own.
+    _computed = computed;
     return b.toString();
   }
 }

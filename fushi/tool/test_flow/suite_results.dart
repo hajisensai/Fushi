@@ -264,7 +264,7 @@ class SuiteMemory {
       .convert(
         utf8.encode(
           jsonEncode(<String, Object?>{
-            'v': 2,
+            'v': 3,
             'suite': '$package/${unit.path}',
             'compiled': of.compiled(of.rootsOf(package, unit.path)),
             'common': of.common,

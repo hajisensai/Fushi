@@ -100,6 +100,11 @@ void main() {
       "/* import 'h.dart';",
       '@A()\n',
       'impor',
+      // Another name than it reads as.
+      r"import 'a\x62.dart'; class A {}",
+      r"import 'a.dart' if (dart.library.io) 'a\u{62}.dart'; class A {}",
+      r"import 'a$b.dart'; class A {}",
+      r"part 'a' '\u0062.dart'; class A {}",
     ]) {
       expect(dartDirectiveUris(s).cut, isTrue, reason: s);
       expect(dartDirectiveUris(s).complete, isFalse, reason: s);

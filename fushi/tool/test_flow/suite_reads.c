@@ -9,7 +9,9 @@
 //   FUSHI_READS_REPO  the checkout. Only paths under it are written.
 //   FUSHI_READS_KIND  flutter: every flutter_tester is a suite of its own;
 //                     dart: the first process is one, for the whole batch.
-//   FUSHI_READS_LOG   set by the root process for all it starts.
+//   FUSHI_READS_LOG   set by the root process for all it starts, with
+//   FUSHI_READS_ROOT  its pid and
+//   FUSHI_READS_SDK   the Dart SDK it is of.
 //
 // Lines, `<op>\t<path>\n` (a path with a tab or newline is op `!`):
 //   T  the suite the log is of (the file:// URL of the test file)
@@ -26,6 +28,9 @@
 //      under .git is not written: the command says what it depends on)
 //   !  something this library cannot follow (a static binary, a foreign libc,
 //      a failed write of this log): no record may be made of the suite
+//
+// The lines of a log are in the order things happened, which tells what was there
+// before the suite made it from what it made (suite_reads.sh `collect`, op F).
 //
 // Paths are real ones: links are followed as the kernel follows them, and each
 // link of the checkout on the way has a line of its own.
@@ -1679,7 +1684,7 @@ static char **carried(char *const env[]) {
     }
     if (!strncmp(*e, "LD_PRELOAD=", 11)) theirs = *e + 11;
   }
-  char **out = malloc((n + 7) * sizeof *out);
+  char **out = malloc((n + 8) * sizeof *out);
   if (!out) return (char **)env;
   size_t k = 0;
   for (char *const *e = env; e && *e; e++)
@@ -1695,6 +1700,8 @@ static char **carried(char *const env[]) {
   if (asprintf(&v, "FUSHI_READS_KIND=%s", g_kind) > 0) out[k++] = v;
   const char *root = getenv("FUSHI_READS_ROOT");
   if (root && asprintf(&v, "FUSHI_READS_ROOT=%s", root) > 0) out[k++] = v;
+  const char *sdk = getenv("FUSHI_READS_SDK");
+  if (sdk && asprintf(&v, "FUSHI_READS_SDK=%s", sdk) > 0) out[k++] = v;
   if (g_log[0] && asprintf(&v, "FUSHI_READS_LOG=%s", g_log) > 0) out[k++] = v;
   out[k] = NULL;
   return out;
@@ -1896,11 +1903,15 @@ static void name_suite(char *cmdline, ssize_t n) {
 static void name_git(char *cmdline, ssize_t n) {
   g_git = 1;
   size_t at = 0;
+  int whole = 1;
   // What of its environment bears on it, by name.
   for (char **e = environ; *e; e++) {
     if (strncmp(*e, "GIT_", 4)) continue;
     size_t len = strcspn(*e, "=");
-    if (at + len + 8 >= sizeof g_git_args) break;
+    if (at + len + 8 >= sizeof g_git_args) {
+      whole = 0;
+      break;
+    }
     at += (size_t)snprintf(g_git_args + at, sizeof g_git_args - at,
                            "%s--env=%.*s", at ? " " : "", (int)len, *e);
   }
@@ -1909,16 +1920,51 @@ static void name_git(char *cmdline, ssize_t n) {
   for (; a < cmdline + n; a += strlen(a) + 1) {
     if (!strncmp(a, "--git-dir", 9)) told = 1;
     size_t len = strlen(a);
-    if (at + len + 2 >= sizeof g_git_args) {
-      at = (size_t)snprintf(g_git_args, sizeof g_git_args, "too-long");
-      break;
+    if (!whole || at + len + 2 >= sizeof g_git_args) {
+      whole = 0;
+      continue;
     }
     if (at) g_git_args[at++] = ' ';
     for (size_t k = 0; k < len; k++)
       g_git_args[at++] = (unsigned char)a[k] <= ' ' ? '?' : a[k];
   }
   g_git_args[at] = 0;
+  // Nothing of it, rather than what there was room for: no git command.
+  if (!whole) snprintf(g_git_args, sizeof g_git_args, "too-long");
   if (told) say_git();
+}
+
+// Where the file [p] is, links followed.
+static int real_file(const char *p, char *out) {
+  int fd = raw_open(p, O_PATH | O_CLOEXEC, 0);
+  if (fd < 0) return 0;
+  int ok = fd_path(fd, out);
+  RAW(SYS_close, fd);
+  return ok;
+}
+
+// Whether this is the compiler of the Dart SDK the root process is of: one of
+// the SDK's own programs ([exe], links followed) running the SDK's own
+// frontend_server snapshot. By what it is, not by a word among its arguments: a
+// test may start a program with any.
+static int is_frontend_server(const char *exe, char *cmdline, ssize_t n) {
+  const char *sdk = getenv("FUSHI_READS_SDK");
+  size_t len = sdk ? strlen(sdk) : 0;
+  if (!len || strncmp(exe, sdk, len) || strncmp(exe + len, "/bin/", 5)) return 0;
+  const char *base = exe + len + 5;
+  if (strcmp(base, "dart") && strcmp(base, "dartvm") &&
+      strcmp(base, "dartaotruntime"))
+    return 0;
+  // What it runs is its first word that is no option.
+  char *a = cmdline + strlen(cmdline) + 1;
+  while (a < cmdline + n && *a == '-') a += strlen(a) + 1;
+  char at[PATH_MAX];
+  if (a >= cmdline + n || !real_file(a, at)) return 0;
+  if (strncmp(at, sdk, len) || at[len] != '/') return 0;
+  base = strrchr(at, '/') + 1;
+  size_t name = strlen(base), end = strlen(".snapshot");
+  return !strncmp(base, "frontend_server", strlen("frontend_server")) &&
+         name > end && !strcmp(base + name - end, ".snapshot");
 }
 
 __attribute__((constructor)) static void start(void) {
@@ -1952,10 +1998,9 @@ __attribute__((constructor)) static void start(void) {
     // `dart test` compiles its suites with a frontend_server of its own: what
     // that reads is the import closure, which the key holds as such.
     const char *parent = getenv("FUSHI_READS_ROOT");
-    if (!strcmp(kind, "dart") && parent && atoi(parent) == getppid()) {
-      for (char *a = cmd; a < cmd + n; a += strlen(a) + 1)
-        if (strstr(a, "frontend_server")) return;
-    }
+    if (!strcmp(kind, "dart") && parent && atoi(parent) == getppid() &&
+        is_frontend_server(exe, cmd, n))
+      return;
   } else {
     root = !strcmp(kind, "dart") ? !strncmp(base, "dart", 4)
                                  : !strncmp(base, "flutter_tester", 14);
@@ -1968,6 +2013,14 @@ __attribute__((constructor)) static void start(void) {
     snprintf(me_pid, sizeof me_pid, "%d", (int)getpid());
     setenv("FUSHI_READS_LOG", g_log, 1);
     setenv("FUSHI_READS_ROOT", me_pid, 1);
+    // `<sdk>/bin/dart`.
+    char sdk[PATH_MAX];
+    snprintf(sdk, sizeof sdk, "%s", exe);
+    for (int up = 0; up < 2; up++) {
+      char *slash = strrchr(sdk, '/');
+      if (slash) *slash = 0;
+    }
+    setenv("FUSHI_READS_SDK", sdk, 1);
   }
   pthread_atfork(before_fork, after_fork, after_fork);
   g_on = 1;

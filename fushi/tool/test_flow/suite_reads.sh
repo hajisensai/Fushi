@@ -16,7 +16,10 @@
 #       so is added. (A flutter_tester's log names its suite: one that is not
 #       there is missed.) Inside: `P <n> <path>` for every path (relative to the checkout,
 #       `.` for itself), then per log `L <name>`, its `T` / `G` / `!` lines, and
-#       `<op> <from>[-<to>] ...` with the paths' numbers.
+#       `<op> <from>[-<to>] ...` with the paths' numbers. The ops are
+#       suite_reads.c's, and F: seen there before the suite made something at
+#       that path or above it. Only the order of a log tells, and it is lost
+#       here.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 dir=${2:?} repo=$(cd "${3:?}" && pwd -P) || exit 2
@@ -47,7 +50,22 @@ case "$1" in
     for f in "$@"; do
       printf 'L\t%s\n' "${f##*/}" >> "$dir/index"
       [ ! -e "$f.lost" ] || printf '!\ta line of this log was lost\n' >> "$dir/index"
-      LC_ALL=C sort -u "$f" >> "$dir/index"
+      {
+        cat "$f"
+        LC_ALL=C awk -F '\t' '
+          function covered(p) {
+            while (p != "") {
+              if (p in made) return 1
+              if (!sub(/\/[^\/]*$/, "", p)) return 0
+            }
+            return 0
+          }
+          seen[$0]++ { next }
+          $1 == "W" { made[$2] = 1; next }
+          $1 ~ /^[RASDM]$/ && !covered($2) { early[$2] = 1 }
+          END { for (p in early) if (covered(p)) print "F\t" p }
+        ' "$f"
+      } | LC_ALL=C sort -u >> "$dir/index"
     done
     if [ -n "$runs" ] && [ "$#" -ne "$runs" ]; then
       printf 'L\tcount\n!\t%s log(s) of %s run(s)\n' "$#" "$runs" >> "$dir/index"
@@ -65,7 +83,7 @@ case "$1" in
         op = ""
       }
       NR == FNR {
-        if ($1 ~ /^[RASNDMW]$/) all[rel($2)] = 1
+        if ($1 ~ /^[RASNDMWF]$/) all[rel($2)] = 1
         next
       }
       FNR == 1 {
@@ -74,7 +92,7 @@ case "$1" in
         close(cmd)
         while ((getline p < sorted) > 0) { id[p] = ++n; print "P\t" n "\t" p }
       }
-      $1 ~ /^[RASNDMW]$/ {
+      $1 ~ /^[RASNDMWF]$/ {
         i = id[rel($2)]
         if (op == $1 && i == last + 1) { last = i; next }
         if (op == $1) out = out (from == last ? from : from "-" last) " "

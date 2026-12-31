@@ -5,7 +5,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/suite_git.dart' show gitTold;
 import '../../tool/test_flow/suite_reads.dart';
+import '../helpers/sdk_dart_executable.dart';
 import '../helpers/suite_checkout.dart';
 
 /// 真起进程验证记录器（suite_reads.c / suite_reads.sh）：读、问、列、找不到、自建，
@@ -224,6 +226,117 @@ $body
     expect(r.of(SuiteLook.whole), contains('docs'));
     expect(r.of(SuiteLook.made), contains('fushi/made'));
     expect(r.of(SuiteLook.asked), contains('fushi/made/note.md'));
+  });
+
+  // Whose it was, the order of the log says; what comes back is sorted.
+  test('what was there before the suite made it anew', () async {
+    c.write('fushi/made/x', '1');
+    c.write('fushi/made/dir/y', '1');
+    final SuiteReads r = await record(
+      'cat made/x > /dev/null; rm made/x; echo 2 > made/x; '
+      'cat made/dir/y > /dev/null; rm -r made/dir; mkdir made/dir; '
+      'echo 2 > made/dir/y; '
+      'mkdir made/own; echo 1 > made/own/z; cat made/own/z > /dev/null; '
+      'rm made/own/z; echo 2 > made/own/z',
+    );
+    expect(r.lost, isEmpty);
+    expect(
+      r.of(SuiteLook.found),
+      containsAll(<String>['fushi/made/x', 'fushi/made/dir/y']),
+    );
+    expect(
+      r.of(SuiteLook.found).where((String p) => p.contains('own')),
+      isEmpty,
+    );
+  });
+
+  test('git with more in its environment than there is room for', () async {
+    // The last name, which there was no room for, is one that nobody knows.
+    final SuiteReads r = await record(
+      'env \$(for i in \$(seq 100 249); do echo "GIT_CONFIG_KEY_\$i=x"; done) '
+      'GIT_${'X' * 400}=1 git ls-files > /dev/null',
+    );
+    expect(r.git, isNotEmpty);
+    expect(r.git.where((String a) => gitTold(a) != null), isEmpty);
+  });
+
+  /// What a Dart program records that `dart test` would be: the first process.
+  Future<SuiteReads> recordDart(String main) async {
+    final SuiteReadsRecorder r = (await SuiteReadsRecorder.begin(
+      c.path,
+      dart: true,
+    ))!;
+    c.write('fushi/root.dart', "import 'dart:io';\n$main");
+    r.started();
+    final ProcessResult ran = await Process.run(
+      sdkDartExecutable(),
+      <String>['root.dart'],
+      workingDirectory: '${c.path}/fushi',
+      // Without what this very run is recorded by: with its log set, the
+      // program is no first process.
+      includeParentEnvironment: false,
+      environment: <String, String>{
+        for (final MapEntry<String, String> e in Platform.environment.entries)
+          if (!e.key.startsWith('FUSHI_READS_')) e.key: e.value,
+        ...r.environment,
+      },
+    );
+    expect(ran.exitCode, 0, reason: '${ran.stdout}${ran.stderr}');
+    final SuiteReads all = SuiteReads();
+    splitSuiteReads(await r.finish()).reads.forEach(all.addAll);
+    expect(all.lost, isEmpty);
+    return all;
+  }
+
+  // The compiler of a `dart test` reads the imports, which the key has. It is
+  // told by what it is: a word among its arguments anybody's has.
+  test('only the SDK\'s own frontend_server is left out', () async {
+    final String sdk = File(
+      sdkDartExecutable(),
+    ).parent.parent.resolveSymbolicLinksSync();
+    final String snapshot =
+        '$sdk/bin/snapshots/frontend_server_aot.dart.snapshot';
+    expect(File(snapshot).existsSync(), isTrue);
+    final Directory out = Directory.systemTemp.createTempSync(
+      'suite_reads_fe_',
+    );
+    addTearDown(() => out.deleteSync(recursive: true));
+    // Named as the compiler is, and none.
+    File('${out.path}/frontend_server_aot.dart.snapshot').writeAsStringSync(
+      "import 'dart:io';\n"
+      "void main() => File('../docs/by_copy.md').readAsStringSync();\n",
+    );
+    c.write('docs/by_copy.md', 'x');
+    c.write('docs/by_grep.md', 'frontend_server');
+    c.write('docs/by_eval.md', 'x');
+    c.write('fushi/compiled.dart', 'void main() {}\n');
+    final SuiteReads r = await recordDart('''
+Future<void> main() async {
+  Future<void> run(String p, List<String> a) async {
+    final ProcessResult r = await Process.run(p, a);
+    if (r.exitCode != 0) throw StateError('\$p \$a: \${r.stdout}\${r.stderr}');
+  }
+
+  await run('grep', <String>['-c', 'frontend_server', '../docs/by_grep.md']);
+  await run('bash', <String>['-c', 'cat "\\\$1"', '$snapshot', '../docs/by_eval.md']);
+  await run(r'${sdkDartExecutable()}', <String>['${out.path}/frontend_server_aot.dart.snapshot']);
+  await run('$sdk/bin/dartaotruntime', <String>[
+    '$snapshot', '--sdk-root', '$sdk/', '--platform=$sdk/lib/_internal/vm_platform.dill',
+    '--output-dill=${out.path}/out.dill', 'compiled.dart',
+  ]);
+}
+''');
+    expect(File('${out.path}/out.dill').existsSync(), isTrue);
+    expect(
+      r.of(SuiteLook.read),
+      containsAll(<String>[
+        'fushi/root.dart',
+        'docs/by_grep.md',
+        'docs/by_eval.md',
+        'docs/by_copy.md',
+      ]),
+    );
+    expect(r.of(SuiteLook.read), isNot(contains('fushi/compiled.dart')));
   });
 
   test('entries of the C library that go another way', () async {

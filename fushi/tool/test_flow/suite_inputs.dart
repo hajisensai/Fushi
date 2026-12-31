@@ -37,7 +37,8 @@ import '../baked_secrets.dart'
     show bakedSecretTargetSuffix, bakedSecretTemplateSuffix;
 import '../i18n_source.dart' show kI18nGeneratorInputs, kI18nSourceDir;
 import 'dart_directives.dart';
-import 'heavy_test_closure.dart' show directivesOfFile, testPackageTable;
+import 'heavy_test_closure.dart'
+    show TestPackageTable, directivesOfFile, testPackageTable;
 import 'step_processes.dart' show StepProcesses, inStepProcesses;
 import 'suite_assets.dart';
 import 'suite_git.dart';
@@ -47,7 +48,7 @@ String _sha(String text) => sha256.convert(utf8.encode(text)).toString();
 
 /// The directives of every Dart blob seen, in the heavy state directory (null:
 /// they could not be read).
-const String kSuiteEdgesFile = 'suite-edges-v2.json';
+const String kSuiteEdgesFile = 'suite-edges-v3.json';
 
 /// What each native crate is built from, by the registry that said so, beside
 /// [kSuiteEdgesFile].
@@ -252,7 +253,8 @@ typedef DerivedFrom = List<String> Function(SuiteInputs i, String path);
 
 /// The untracked files a suite may read, and where each comes from. A look at
 /// any other untracked file makes the suite unrememberable: whoever adds a
-/// generated file adds its line here.
+/// generated file adds its line here. A suite that found one missing asks the
+/// same questions, and that it is missing still ([SuiteInputs._absent]).
 ///
 /// The questions are [SuiteObservation]'s.
 final List<({RegExp path, DerivedFrom from})>
@@ -425,64 +427,42 @@ Future<List<String>?> _cratePaths(String script, String crate) async {
   return null;
 }
 
-final RegExp _bundle = RegExp(r'^(.+?)/build/unit_test_assets/(.+)$');
+final RegExp _bundle = RegExp(r'^(.+?)/build/unit_test_assets(?:/(.+))?$');
 
-/// What the Flutter tool puts into every bundle itself.
-const Set<String> _sdkAssets = <String>{
-  'fonts',
-  'fonts/MaterialIcons-Regular.otf',
-  'shaders',
-  'shaders/ink_sparkle.frag',
-  'shaders/stretch_effect.frag',
-};
+/// What the Flutter tool writes into every bundle itself: of the pubspecs,
+/// which are in every key, and of what is named here.
+List<String>? _writtenByTool(SuiteInputs i, String package, String name) =>
+    switch (name) {
+      'AssetManifest.bin' => <String>['i:$package'],
+      'NOTICES.Z' => i._licenses,
+      'FontManifest.json' || 'NativeAssetsManifest.json' => const <String>[],
+      _ => null,
+    };
 
 List<String> _bundledAsset(SuiteInputs i, String path) {
   final RegExpMatch? m = _bundle.firstMatch(path);
-  // The directory itself: what is in it the pubspecs say.
   if (m == null) return const <String>[];
-  final CheckoutContent c = i.content;
-  final String package = m.group(1)!;
-  final String asset = Uri.decodeFull(m.group(2)!);
-  List<String> at(String p) => <String>[
-    c.files.containsKey(p) ? 'b:$p' : 'n:$p',
-  ];
-  // What the tool writes itself: of the pubspecs, which are in every key, and
-  // the names or the licenses they lead to.
-  if (RegExp(r'^AssetManifest\.').hasMatch(asset)) return i._assetNames;
-  if (RegExp(r'^NOTICES').hasMatch(asset)) return i._licenses;
-  if (asset == 'FontManifest.json' || asset == 'NativeAssetsManifest.json') {
-    return const <String>[];
+  if (_writtenByTool(i, m.group(1)!, m.group(2) ?? '')
+      case final List<String> q) {
+    return q;
   }
-  if (asset == 'packages') return const <String>[];
-  if (RegExp(r'^packages/([^/]+)(?:/(.+))?$').firstMatch(asset)
-      case final RegExpMatch of) {
-    final String name = of.group(1)!;
-    // Hosted, in the SDK or patched: in every key.
-    if (i._outside.contains(name)) return const <String>[];
-    final String? lib = i._packages[name];
-    if (lib == null) throw SuiteUnkeyed('untracked', path);
-    if (of.group(2) == null) return const <String>[];
-    for (final String p in <String>[
-      '${i._rootOf(name)}/${of.group(2)}',
-      '$lib/${of.group(2)}',
-    ]) {
-      if (c.has(p)) return at(p);
-    }
-    throw SuiteUnkeyed('untracked', path);
+  final String asset = 'a:$path';
+  if (const <String>{'-', 'there'}.contains(i.answer(asset))) {
+    throw SuiteUnkeyed('untracked', '$path: no pubspec puts it there');
   }
-  if (c.has('$package/$asset')) return at('$package/$asset');
-  if (_sdkAssets.contains(asset)) return const <String>[];
-  // Made in the package itself (the hook's shaders).
-  return i._derived('$package/$asset');
+  return <String>[asset];
 }
 
 /// Questions about a tree and the digest of their answers.
 ///
 /// A question is `<letter>:<path>`:
 ///   b  the content of a file      t  everything in a directory
-///   l  the names in a directory   n  the names in it, at any depth
-///   e  that a directory is there  m  that nothing is there
-///   f  that a file is there
+///   l  the names in a directory   m  that nothing is there
+///   e  that a directory is there  f  that a file is there
+///   a  what an asset bundle has at that path of it (suite_assets.dart): the
+///      file it comes from, the names in a directory, or nothing
+///   i  the asset manifest of a package's bundle
+///   c  where each asset a package declares is found, if at all
 /// and alone `g`, the names in git's index, and `x`, all it holds: where that is
 /// not the tree, no suite that asked is remembered or answered for.
 class SuiteObservation {
@@ -501,6 +481,7 @@ class SuiteInputs {
     this._edges,
     this._crates,
     this._assets,
+    this._dependencies,
   );
 
   final CheckoutContent content;
@@ -520,6 +501,10 @@ class SuiteInputs {
   /// Directory of a package -> what its pubspec declares, null when that could
   /// not be read.
   final Map<String, DeclaredAssets?> _assets;
+
+  /// Package -> those it depends on, its dev dependencies apart; null when the
+  /// package graph could not be read.
+  final Map<String, ({List<String> all, List<String> dev})>? _dependencies;
 
   String _rootOf(String package) {
     final String lib = _packages[package]!;
@@ -543,12 +528,20 @@ class SuiteInputs {
 
   /// These packages, imports and crates over the files of [other]: for asking
   /// what would be if one of them were not there.
-  SuiteInputs on(CheckoutContent other) =>
-      SuiteInputs._(other, _packages, _outside, _edges, _crates, _assets);
+  SuiteInputs on(CheckoutContent other) => SuiteInputs._(
+    other,
+    _packages,
+    _outside,
+    _edges,
+    _crates,
+    _assets,
+    _dependencies,
+  );
 
   static Future<SuiteInputs?> of(CheckoutContent c, {File? edgeCache}) async {
-    final Map<String, String>? libs = testPackageTable('${c.root}/fushi')?.libs;
-    if (libs == null) return null;
+    final TestPackageTable? table = testPackageTable('${c.root}/fushi');
+    if (table == null) return null;
+    final Map<String, String> libs = table.libs;
     final Map<String, List<String>?> edges = _readEdges(edgeCache);
     final List<String> unread = <String>[
       for (final MapEntry<String, String> f in c.files.entries)
@@ -579,7 +572,8 @@ class SuiteInputs {
       final String root = path.substring(0, path.lastIndexOf('/'));
       try {
         assets[root] = DeclaredAssets.parse(text);
-      } on FormatException {
+      } on Exception {
+        // Of a kind not known, or no yaml.
         assets[root] = null;
       }
     });
@@ -595,7 +589,30 @@ class SuiteInputs {
             : File('${edgeCache.parent.path}/$kSuiteCratesFile'),
       ),
       assets,
+      _readGraph(File('${table.workspace}/.dart_tool/package_graph.json')),
     );
+  }
+
+  /// pub's package graph, which follows from the pubspecs and the lock file.
+  static Map<String, ({List<String> all, List<String> dev})>? _readGraph(
+    File file,
+  ) {
+    try {
+      final Object? j = jsonDecode(file.readAsStringSync());
+      List<String> list(Object? v) =>
+          (v as List<Object?>? ?? const <Object?>[]).cast<String>().toList();
+      return <String, ({List<String> all, List<String> dev})>{
+        for (final Object? p
+            in (j! as Map<String, Object?>)['packages']! as List<Object?>)
+          if (p case {'name': final String name})
+            name: (
+              all: list((p! as Map<String, Object?>)['dependencies']),
+              dev: list((p as Map<String, Object?>)['devDependencies']),
+            ),
+      };
+    } on Object {
+      return null;
+    }
   }
 
   static String _blob(String entry) => entry.substring(entry.indexOf(' ') + 1);
@@ -605,7 +622,9 @@ class SuiteInputs {
   // --------------------------------------------------------------- answers
 
   /// The answer of this tree to [question].
-  String answer(String question) => _answers.putIfAbsent(question, () {
+  String answer(String question) => _answers[question] ??= _ask(question);
+
+  String _ask(String question) {
     if (question == 'g') return content.indexNames ? content.allNames : '?';
     if (question == 'x') return content.indexed ? content.tree : '?';
     final String path = question.substring(2);
@@ -618,13 +637,6 @@ class SuiteInputs {
         return content.dirs.containsKey(path)
             ? _sha(content.namesIn(path).join('\n'))
             : '-';
-      case 'n':
-        return _sha(
-          (<String>[
-            for (final String f in content.files.keys)
-              if (f.startsWith('$path/')) f,
-          ]..sort()).join('\n'),
-        );
       case 'e':
         return content.dirs.containsKey(path) ? 'there' : '-';
       case 'f':
@@ -636,9 +648,24 @@ class SuiteInputs {
                 FileSystemEntityType.notFound
             ? '-'
             : 'there';
+      case 'a':
+        final RegExpMatch m = _bundle.firstMatch(path)!;
+        return _inBundle(m.group(1)!, m.group(2) ?? '');
+      case 'i':
+        final Map<String, List<String>> all = bundleOf(path).manifest;
+        return _sha(
+          (<String>[
+            for (final MapEntry<String, List<String>> e in all.entries)
+              '${e.key}: ${(e.value.toList()..sort()).join(' ')}',
+          ]..sort()).join('\n'),
+        );
+      case 'c':
+        return _sha(
+          placedAssets(path).map((PlacedAsset p) => p.state).join('\n'),
+        );
     }
     throw ArgumentError.value(question, 'question');
-  });
+  }
 
   String digest(Iterable<String> questions) {
     final StringBuffer b = StringBuffer();
@@ -888,18 +915,111 @@ class SuiteInputs {
     ])}',
   );
 
-  /// Where the pubspec in [root] finds [asset]: a file or directory of the
-  /// checkout, null for one of a package outside.
-  String? _assetAt(String root, String asset) {
-    final String here = _fold('$root/$asset') ?? asset;
-    if (content.has(here)) return here;
-    final RegExpMatch? of = RegExp(
-      r'^packages/([^/]+)/(.+)$',
-    ).firstMatch(asset);
-    if (of == null) return here;
-    final String? lib = _packages[of.group(1)];
-    if (lib != null) return '$lib/${of.group(2)}';
-    return _outside.contains(of.group(1)) ? null : here;
+  // ---------------------------------------------------------------- bundle
+
+  late final BundleRules _rules = BundleRules(
+    isFile: (String path) {
+      if (_plain(path)) return true;
+      if (content.has(path)) return false;
+      // Something above it that is no directory: what is there is elsewhere.
+      _above(path).forEach(_plain);
+      return _isDerived(path);
+    },
+    isDirectory: content.dirs.containsKey,
+    namesIn: content.namesIn,
+    libOf: (String package) => _packages[package],
+    isOutside: _outside.contains,
+  );
+
+  /// Whether [path] is a file of the tree. What a link leads to, or a submodule
+  /// holds, the tree does not say.
+  bool _plain(String path) {
+    final String? entry = content.files[path];
+    if (entry != null && !entry.startsWith('100')) {
+      throw SuiteUnkeyed('assets', '$path is a link');
+    }
+    return entry != null;
+  }
+
+  /// What the package in [root] declares, as far as it is in a bundle of its
+  /// own or, with [dependency], its name, in another's.
+  List<PlacedAsset> placedAssets(String root, {String? dependency}) {
+    final DeclaredAssets? d = _assets[root];
+    if (d == null) throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: assets');
+    try {
+      return _rules.place(root, d, dependency: dependency);
+    } on FormatException catch (e) {
+      throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: ${e.message}');
+    }
+  }
+
+  final Map<String, PlannedBundle> _bundles = <String, PlannedBundle>{};
+
+  /// The bundle `flutter test` makes for the package in [root]: of what it
+  /// declares and what every package it needs does, dev dependencies of its own
+  /// among them.
+  PlannedBundle bundleOf(String root) => _bundles[root] ??= () {
+    final Map<String, String> at = <String, String>{
+      for (final String p in _packages.keys) p: _rootOf(p),
+    };
+    final String? name = at.keys.where((String p) => at[p] == root).firstOrNull;
+    final ({List<String> all, List<String> dev})? own = _dependencies?[name];
+    if (name == null || own == null) {
+      throw SuiteUnkeyed('assets', '$root: no package graph names it');
+    }
+    final Set<String> needs = <String>{name};
+    final List<String> todo = <String>[...own.all, ...own.dev];
+    while (todo.isNotEmpty) {
+      final String p = todo.removeLast();
+      if (needs.add(p)) todo.addAll(_dependencies![p]?.all ?? <String>[]);
+    }
+    return PlannedBundle(<PlacedAsset>[
+      ...placedAssets(root),
+      for (final String p in needs)
+        if (p != name && _assets.containsKey(at[p]))
+          ...placedAssets(at[p]!, dependency: p),
+    ]);
+  }();
+
+  /// What the bundle of the package in [root] has under [name], as it is
+  /// spelled there; empty for the bundle itself.
+  String _inBundle(String root, String name) {
+    final PlannedBundle b = bundleOf(root);
+    if (b.files[name] case final String source) {
+      return '$source ${content.files[source] ?? digest(_derived(source))}';
+    }
+    // What the SDK and the packages outside add to it is in every key.
+    if (b.names[name] case final Set<String> names) {
+      return _sha((names.toList()..sort()).join('\n'));
+    }
+    if (name.isEmpty) return 'empty';
+    if (sdkAssets(material: _assets[root]!.material).contains(name)) {
+      return 'of the SDK';
+    }
+    final List<String> s = name.split('/');
+    if (s.first == 'packages' && (s.length == 1 || _outside.contains(s[1]))) {
+      return 'outside';
+    }
+    // An untracked file may be one of a directory that is declared.
+    final List<String> sources = <String>[];
+    try {
+      final List<String> d = s.map(Uri.decodeComponent).toList();
+      sources.add('$root/${d.join('/')}');
+      if (s.first == 'packages' && _packages.containsKey(d[1])) {
+        final String rest = d.skip(2).join('/');
+        sources.addAll(<String>[
+          '${_rootOf(d[1])}/$rest',
+          '${_packages[d[1]]}/$rest',
+        ]);
+      }
+    } on ArgumentError {
+      // No name the tool writes.
+    }
+    return sources.any(
+          (String p) => !content.has(p) && answer('m:$p') == 'there',
+        )
+        ? 'there'
+        : '-';
   }
 
   /// That everything the pubspecs declare for the bundle is there, and the
@@ -907,38 +1027,18 @@ class SuiteInputs {
   late final List<String> _bundleParts = () {
     final Set<String> q = <String>{};
     _assets.forEach((String root, DeclaredAssets? d) {
-      if (d == null) {
-        throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: its assets');
-      }
-      for (final String f in d.files) {
-        final String? at = _assetAt(root, f);
-        if (at == null) continue;
-        q.add('f:$at');
-        if (content.files.containsKey(at)) continue;
-        if (_isDerived(at)) {
-          q.addAll(_derived(at));
-        } else {
-          // A variant of another resolution will do (2.0x/).
-          final int slash = at.lastIndexOf('/');
-          q.add('n:${slash < 0 ? '.' : at.substring(0, slash)}');
+      q.add('c:$root');
+      for (final PlacedAsset p in placedAssets(root)) {
+        for (final String at in <String>[?p.source, ...p.variants.values]) {
+          if (!content.has(at)) q.addAll(_derived(at));
+          // With what it includes, which is beside it.
+          if (p.declared.compiled && content.files.containsKey(at)) {
+            q.add('t:${at.substring(0, at.lastIndexOf('/'))}');
+          }
         }
       }
-      for (final String f in d.dirs) {
-        if (_assetAt(root, f) case final String at) q.add('e:$at');
-      }
-      for (final String f in d.licenses) {
-        if (_assetAt(root, f) case final String at) q.add('f:$at');
-      }
-      for (final String f in d.compiled) {
-        final String? at = _assetAt(root, f);
-        if (at == null) continue;
-        // With what it includes, which is beside it.
-        final int slash = at.lastIndexOf('/');
-        q.add(
-          content.dirs.containsKey(at) || slash < 0
-              ? 't:$at'
-              : 't:${at.substring(0, slash)}',
-        );
+      for (final String l in d!.licenses) {
+        q.add('f:${_fold('$root/$l')}');
       }
       for (final String p in d.programs) {
         if (_packages.containsKey(p)) q.add('t:${_rootOf(p)}');
@@ -947,22 +1047,14 @@ class SuiteInputs {
     return q.toList()..sort();
   }();
 
-  /// The names the asset manifest is made of.
-  late final List<String> _assetNames = <String>{
-    ..._bundleParts,
-    for (final MapEntry<String, DeclaredAssets?> e in _assets.entries)
-      for (final String d in e.value?.dirs ?? const <String>{})
-        if (_assetAt(e.key, d) case final String at) 'n:$at',
-  }.toList();
-
   /// The license texts collected into the bundle.
   late final List<String> _licenses = <String>[
     for (final MapEntry<String, DeclaredAssets?> e
         in _assets.entries) ...<String>[
       'b:${e.key}/NOTICES',
       'b:${e.key}/LICENSE',
-      for (final String l in e.value?.licenses ?? const <String>{})
-        if (_assetAt(e.key, l) case final String at) 'b:$at',
+      for (final String l in e.value?.licenses ?? const <String>[])
+        'b:${_fold('${e.key}/$l')}',
     ],
   ];
 
@@ -1009,6 +1101,13 @@ class SuiteInputs {
       }
     }
 
+    // What it saw there first was not its own: in another checkout it sees
+    // something else.
+    for (final String path in reads.of(SuiteLook.found)) {
+      if (!content.has(path)) {
+        throw SuiteUnkeyed('untracked', '$path, which it made anew');
+      }
+    }
     // A whole directory taken elsewhere.
     for (final String path in reads.of(SuiteLook.whole)) {
       if (path == '.git' || path.startsWith('.git/')) {
@@ -1034,7 +1133,7 @@ class SuiteInputs {
           own(path.substring(0, path.lastIndexOf('/')))) {
         continue;
       } else {
-        q.addAll(_isDerived(path) ? _derived(path) : <String>['m:$path']);
+        q.addAll(_absent(path));
       }
     }
 
@@ -1111,19 +1210,39 @@ class SuiteInputs {
       // Below a missing directory nothing is.
       final int slash = path.lastIndexOf('/');
       if (slash > 0 && own(path.substring(0, slash))) continue;
-      // A library that was not built there may be here.
-      if (!path.startsWith('native/') && _isDerived(path)) continue;
-      q.add('m:$path');
+      q.addAll(_absent(path));
     }
     final List<String> asked = _collapsed(q)..sort();
-    // The run saw nothing at the `m:` paths: whatever this checkout has there
-    // now is not what it saw.
-    for (final String s in asked) {
-      if (s.startsWith('m:')) _answers[s] = '-';
+    // The run saw nothing at these paths: whatever this checkout has there now
+    // is not what it saw.
+    final List<String> gone = <String>[
+      for (final String s in asked)
+        if ('ma'.contains(s[0]) && answer(s) == 'there') s,
+    ];
+    for (final String s in gone) {
+      _answers[s] = '-';
     }
     final SuiteObservation o = SuiteObservation(asked, digest(asked));
-    asked.where((String s) => s.startsWith('m:')).forEach(_answers.remove);
+    gone.forEach(_answers.remove);
     return o;
+  }
+
+  /// The questions whose answers say again that nothing was at [path], which is
+  /// not in the tree.
+  List<String> _absent(String path) {
+    final RegExpMatch? m = _bundle.firstMatch(path);
+    if (m?.group(2) case final String name) {
+      // The bundle is made anew before a run, so what this disk has of it now
+      // says nothing: what the tree puts there does.
+      final String asset = 'a:$path';
+      if (_writtenByTool(this, m!.group(1)!, name) != null ||
+          !const <String>{'-', 'there', 'outside'}.contains(answer(asset))) {
+        throw SuiteUnkeyed('changed under it', '$path was not there');
+      }
+      return <String>[asset];
+    }
+    // What would make another generated file, and that nothing has.
+    return <String>[if (_isDerived(path)) ..._derived(path), 'm:$path'];
   }
 
   bool _isDerived(String path) =>

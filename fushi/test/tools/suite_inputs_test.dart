@@ -179,6 +179,7 @@ flutter:
         "import 'file:///somewhere/x.dart';\n",
         "import '../../../outside.dart';\n",
         "import 'a%62.dart';\n",
+        r"import 'a\x62.dart';",
       ]) {
         c.write('fushi/test/helper.dart', text);
         expect(key(), throwsA(isA<SuiteUnkeyed>()), reason: text);
@@ -304,6 +305,10 @@ flutter:
     });
 
     test('a bundled asset is its source', () async {
+      c.write(
+        'fushi/pubspec.yaml',
+        'name: fushi\nflutter:\n  assets: [assets/]\n',
+      );
       final SuiteReads r = suiteLooks(
         looks: <SuiteLook, List<String>>{
           SuiteLook.read: <String>[
@@ -318,7 +323,8 @@ flutter:
     test('of the bundle: a listing, the manifest, the licenses', () async {
       c.write(
         'fushi/pubspec.yaml',
-        'name: fushi\nflutter:\n  assets: [assets/]\n',
+        'name: fushi\nflutter:\n  uses-material-design: true\n'
+            '  assets: [assets/]\n',
       );
       Future<bool> after(SuiteLook l, String path, void Function() edit) =>
           holds(
@@ -361,6 +367,167 @@ flutter:
         ),
         isTrue,
       );
+    });
+
+    // What the bundle has is worked out from the tree, so what it does not have
+    // is as well: `rootBundle.load` that fails is an answer a new file changes.
+    group('of the bundle, not there', () {
+      setUp(() {
+        c.write('fushi/pubspec.yaml', '''
+name: fushi
+flutter:
+  assets:
+    - assets/
+    - pics/one.png
+    - packages/eng/data/
+''');
+        c.write(
+          'packages/eng/pubspec.yaml',
+          'name: eng\nflutter:\n  assets: [own/]\n',
+        );
+        c.write('fushi/pics/one.png', '1');
+        c.write('packages/eng/lib/data/x.txt', '1');
+        c.write('packages/eng/own/x.txt', '1');
+      });
+
+      Future<bool> after(String asked, String added, {SuiteLook? look}) =>
+          holds(
+            suiteLooks(
+              looks: <SuiteLook, List<String>>{
+                look ?? SuiteLook.missing: <String>[
+                  'fushi/build/unit_test_assets/$asked',
+                ],
+              },
+            ),
+            () => c.write(added, 'new'),
+          );
+
+      test('a file comes into a directory a pubspec names', () async {
+        expect(await after('assets/en.json', 'fushi/assets/en.json'), isFalse);
+        expect(await after('assets/a%20b.txt', 'fushi/assets/a b.txt'), false);
+        expect(
+          await after(
+            'packages/eng/data/en.json',
+            'packages/eng/lib/data/en.json',
+          ),
+          isFalse,
+        );
+        expect(
+          await after('packages/eng/own/en.json', 'packages/eng/own/en.json'),
+          isFalse,
+        );
+        // Above it nothing was, either.
+        expect(await after('pics/3.0x', 'fushi/pics/3.0x/one.png'), isFalse);
+      });
+
+      test('an ignored file comes there', () async {
+        expect(
+          await after('assets/strings.g.dart', 'fushi/assets/strings.g.dart'),
+          isFalse,
+        );
+      });
+
+      test('a file no pubspec puts there changes nothing', () async {
+        expect(await after('assets/sub/x', 'fushi/assets/sub/x'), isTrue);
+        expect(await after('pics/two.png', 'fushi/pics/two.png'), isTrue);
+        expect(await after('assets/none.txt', 'docs/none.txt'), isTrue);
+      });
+
+      test('a variant of a file named alone, for who read the manifest or '
+          'listed the directory', () async {
+        for (final (SuiteLook l, String p) in <(SuiteLook, String)>[
+          (SuiteLook.read, 'AssetManifest.bin'),
+          (SuiteLook.listed, 'pics'),
+        ]) {
+          expect(await after(p, 'fushi/pics/3.0x/one.png', look: l), isFalse);
+          expect(
+            await holds(
+              suiteLooks(
+                looks: <SuiteLook, List<String>>{
+                  l: <String>['fushi/build/unit_test_assets/$p'],
+                },
+              ),
+              () => c.delete('fushi/pics/3.0x/one.png'),
+            ),
+            isFalse,
+          );
+          expect(
+            await after(p, 'fushi/pics/3.0x/two.png', look: l),
+            isTrue,
+            reason: 'of no file named',
+          );
+          c.delete('fushi/pics/3.0x/two.png');
+        }
+      });
+
+      test('something that is there: the record is not of this tree', () async {
+        final SuiteInputs i = await c.inputs();
+        for (final String a in <String>[
+          'assets/one.txt',
+          'AssetManifest.bin',
+        ]) {
+          expect(
+            () => i.observe(
+              suiteLooks(
+                looks: <SuiteLook, List<String>>{
+                  SuiteLook.missing: <String>[
+                    'fushi/build/unit_test_assets/$a',
+                  ],
+                },
+              ),
+            ),
+            throwsA(isA<SuiteUnkeyed>()),
+            reason: a,
+          );
+        }
+      });
+    });
+
+    test('a generated file that was not there: what makes it, and that it is '
+        'not there still', () async {
+      c.write('fushi/i18n_src/a/en.json', '{}');
+      final SuiteReads r = suiteLooks(
+        looks: <SuiteLook, List<String>>{
+          SuiteLook.missing: <String>['fushi/lib/i18n/strings.g.dart'],
+        },
+      );
+      expect(
+        await holds(r, () => c.write('fushi/i18n_src/a/en.json', '{"a":"b"}')),
+        isFalse,
+      );
+      expect(
+        await holds(r, () => c.write('fushi/lib/i18n/strings.g.dart', '1')),
+        isFalse,
+      );
+      expect(
+        () async => (await c.inputs()).observe(
+          suiteLooks(
+            looks: <SuiteLook, List<String>>{
+              SuiteLook.missing: <String>['native/nobody/prebuilt/x.so'],
+            },
+          ),
+        ),
+        throwsA(isA<SuiteUnkeyed>()),
+      );
+    });
+
+    test('an untracked file it saw before it made it anew', () async {
+      final SuiteInputs i = await c.inputs();
+      for (final String saw in <String>['fushi/made/x', 'fushi/made/x/y']) {
+        expect(
+          () => i.observe(
+            suiteLooks(
+              looks: <SuiteLook, List<String>>{
+                SuiteLook.read: <String>[saw],
+                SuiteLook.made: <String>['fushi/made/x'],
+                SuiteLook.found: <String>[saw],
+              },
+            ),
+          ),
+          throwsA(isA<SuiteUnkeyed>()),
+          reason: saw,
+        );
+      }
     });
 
     test('a bundled asset of no known source is no observation', () async {

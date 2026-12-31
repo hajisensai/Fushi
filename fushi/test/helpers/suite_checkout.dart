@@ -31,6 +31,21 @@ class SuiteCheckout {
         ],
       }),
     );
+    write(
+      '.dart_tool/package_graph.json',
+      jsonEncode(<String, Object?>{
+        'configVersion': 1,
+        'roots': <String>['fushi', 'eng'],
+        'packages': <Object?>[
+          <String, Object?>{
+            'name': 'fushi',
+            'dependencies': <String>[],
+            'devDependencies': <String>['eng'],
+          },
+          <String, Object?>{'name': 'eng', 'dependencies': <String>[]},
+        ],
+      }),
+    );
     write('pubspec.lock', 'packages:\n');
     write('fushi/pubspec.yaml', 'name: fushi\n');
     write('packages/eng/pubspec.yaml', 'name: eng\n');
