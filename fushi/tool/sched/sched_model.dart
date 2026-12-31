@@ -374,6 +374,7 @@ class SchedNode {
     this.arrivingMs,
     this.foreseen = false,
     this.loadMs,
+    this.attended = true,
   });
 
   /// This machine as it will be: asked for, and there in [ms].
@@ -427,6 +428,7 @@ class SchedNode {
     arrivingMs: arrivingMs,
     foreseen: foreseen,
     loadMs: loadMs,
+    attended: attended,
   );
 
   final String name;
@@ -477,6 +479,15 @@ class SchedNode {
   final String? reserveWhy;
   bool get local => name == kSchedLocalNode;
 
+  /// This machine is somebody's to work on: what can run elsewhere is kept off
+  /// it, by its price ([timePrice]) and while a cloud machine is there or
+  /// coming (sched_policy.dart _sparedBar). Not so one made for a session
+  /// (test_flow/session_machine.dart): nobody sits at it, and it is a machine
+  /// like the others. 2026-12-31 one of 4 cores stood idle for 1258 of the 1449
+  /// seconds in which two cloud machines did 512 files, and for 746 of 1102 in a
+  /// round of 1011, spared for nobody.
+  final bool attended;
+
   /// A remote node its owner keeps in reserve (workers.local.json
   /// `standby`): its time costs more than a regular remote's ([timePrice]).
   final bool standby;
@@ -488,14 +499,16 @@ class SchedNode {
   final bool ownPlatformOnly;
 
   /// What a millisecond of a batch's run here costs, in milliseconds on a
-  /// regular remote node: [kSchedLocalTimePrice] for this machine,
+  /// regular remote node: [kSchedLocalTimePrice] for this machine when
+  /// somebody works on it ([attended]),
   /// [kSchedStandbyTimePrice] for a [standby] remote, 1 for the rest. The
   /// one number by which placement prefers one class of node to another
   /// (sched_policy.dart _cost): every choice between slots compares
   /// estimated run times at these prices, so a dearer node takes a batch
   /// exactly when it is faster by more than its price.
-  double get timePrice =>
-      local ? kSchedLocalTimePrice : (standby ? kSchedStandbyTimePrice : 1.0);
+  double get timePrice => local && attended
+      ? kSchedLocalTimePrice
+      : (standby ? kSchedStandbyTimePrice : 1.0);
   final DistPlatform platform;
   final Set<String> capabilities;
 

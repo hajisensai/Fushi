@@ -979,7 +979,7 @@ class _Heavy {
         memory.remember();
       } else if (t == HeavyTreeAfterRun.changed && after != null) {
         // Each suite whose own inputs are what they were.
-        final SuiteInputs? now = await SuiteInputs.open(
+        final SuiteInputs? now = await SuiteInputs.openCheckout(
           root,
           after,
           edgeCache: _suiteEdges,
@@ -1031,7 +1031,7 @@ class _Heavy {
   Future<int?> _recall(HeavyOffloadTest t, String tree) async {
     if (t.coverageOut != null || !suiteResultsApply(t.flutterArgs)) return null;
     try {
-      final SuiteInputs? inputs = await SuiteInputs.open(
+      final SuiteInputs? inputs = await SuiteInputs.openCheckout(
         _repoRoot,
         tree,
         edgeCache: _suiteEdges,

@@ -12,6 +12,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:test/test.dart';
 
+import '../../helpers/subtitle_track_picks.dart';
+
 /// 只用 [PlatformPlayer] 自带的 state / 流；`sub-*` 属性与 setProperty 走 dynamic 分派
 /// （控制器经 `player.platform` 动态调用 libmpv 补丁方法）。
 class _FakeMpv extends PlatformPlayer {
@@ -98,7 +100,10 @@ void main() {
   test('抽取期间播放器解码的句子即时上屏；换成完整列表不闪、不重复、当前句不丢', () async {
     mpv.setPosition(1500);
     mpv.showLine('一句目', 1.0, 3.0);
-    final Object? token = await controller.beginEmbeddedTextBridge(0);
+    final Object? token = await controller.beginEmbeddedTextBridge(
+      0,
+      pick: userPick(),
+    );
     expect(token, isNotNull);
     expect(
       mpv.selectedSubtitleIds.last,
@@ -152,7 +157,10 @@ void main() {
   test('桥期间换过字幕源：迟到的完整列表作废，不覆盖新选择', () async {
     mpv.setPosition(1500);
     mpv.showLine('一句目', 1.0, 3.0);
-    final Object? token = await controller.beginEmbeddedTextBridge(0);
+    final Object? token = await controller.beginEmbeddedTextBridge(
+      0,
+      pick: userPick(),
+    );
     expect(token, isNotNull);
     await _settle();
 
@@ -170,8 +178,14 @@ void main() {
 
   test('另一座桥替换了旧桥：旧令牌失效，新令牌可换装', () async {
     mpv.setPosition(1500);
-    final Object? first = await controller.beginEmbeddedTextBridge(0);
-    final Object? second = await controller.beginEmbeddedTextBridge(1);
+    final Object? first = await controller.beginEmbeddedTextBridge(
+      0,
+      pick: userPick(),
+    );
+    final Object? second = await controller.beginEmbeddedTextBridge(
+      1,
+      pick: userPick(),
+    );
     expect(first, isNotNull);
     expect(second, isNotNull);
     expect(controller.isEmbeddedTextBridgeLive(first!), isFalse);
@@ -197,7 +211,10 @@ void main() {
   test('同一源补全 cue 不推进换源世代；真换源才推进', () async {
     mpv.setPosition(1500);
     mpv.showLine('一句目', 1.0, 3.0);
-    final Object? token = await controller.beginEmbeddedTextBridge(0);
+    final Object? token = await controller.beginEmbeddedTextBridge(
+      0,
+      pick: userPick(),
+    );
     expect(token, isNotNull);
     await _settle();
     final int bridged = controller.cueSourceEpoch;
@@ -236,8 +253,17 @@ void main() {
   });
 
   test('序号越界 / 没有播放器：不装桥（调用方照旧等完整列表）', () async {
-    expect(await controller.beginEmbeddedTextBridge(5), isNull);
+    expect(
+      await controller.beginEmbeddedTextBridge(5, pick: userPick()),
+      isNull,
+    );
     expect(controller.isPlayerDecodedTextSubtitleActive, isFalse);
-    expect(await VideoPlayerController().beginEmbeddedTextBridge(0), isNull);
+    expect(
+      await VideoPlayerController().beginEmbeddedTextBridge(
+        0,
+        pick: userPick(),
+      ),
+      isNull,
+    );
   });
 }

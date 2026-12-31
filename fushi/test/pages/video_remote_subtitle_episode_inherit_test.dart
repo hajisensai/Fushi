@@ -368,11 +368,11 @@ void main() {
       );
     });
 
-    test('沿用来的轨不写回：libmpv 回落与图形轨都只在重放本成员选择时才记', () {
+    test('沿用来的轨不写回：libmpv 回落与图形轨都凭恢复票，恢复票从不写记忆', () {
       expect(load.contains('setRemoteSubtitleSource('), isFalse);
       expect(load.contains('setRemoteSubtitleDescriptor('), isFalse);
       expect(
-        RegExp(r'remember: persistedSub != null').allMatches(load).length,
+        RegExp(r'ticket: restoring\.primary\b').allMatches(load).length,
         2,
       );
     });

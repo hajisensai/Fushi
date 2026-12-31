@@ -318,7 +318,7 @@ void main() {
       hooks,
       allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
     );
-    expect(test, contains('noLocal: hooks != 0,'));
+    expect(test, contains('noLocal: hooks != 0'));
     final String single = body(
       heavy,
       'Future<int> _single(SchedEntry entry, HeavyOffload o) async {',

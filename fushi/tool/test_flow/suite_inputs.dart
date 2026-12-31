@@ -118,7 +118,7 @@ class CheckoutContent {
   /// The paths of every file, hashed.
   late final String allNames = _sha((files.keys.toList()..sort()).join('\n'));
 
-  static Future<CheckoutContent?> read(String root, String tree) async {
+  static Future<CheckoutContent?> readCheckout(String root, String tree) async {
     final ProcessResult r = await Process.run('git', <String>[
       '-C',
       root,
@@ -130,13 +130,12 @@ class CheckoutContent {
       tree,
     ], stdoutEncoding: utf8);
     if (r.exitCode != 0) return null;
-    final ProcessResult i = await Process.run('git', <String>[
-      '-C',
-      root,
-      'ls-files',
-      '-s',
-      '-z',
-    ], stdoutEncoding: utf8);
+    final ProcessResult i = await Process.run(
+      'git',
+      <String>['ls-files', '-s', '-z'],
+      workingDirectory: root,
+      stdoutEncoding: utf8,
+    );
     if (i.exitCode != 0) return null;
     return CheckoutContent.parse(
       '${r.stdout}',
@@ -532,12 +531,12 @@ class SuiteInputs {
 
   /// Reads [tree] of the checkout [root]. [edgeCache] remembers the directives
   /// of every blob seen. Null when git or the package config cannot say.
-  static Future<SuiteInputs?> open(
+  static Future<SuiteInputs?> openCheckout(
     String root,
     String tree, {
     File? edgeCache,
   }) async {
-    final CheckoutContent? c = await CheckoutContent.read(root, tree);
+    final CheckoutContent? c = await CheckoutContent.readCheckout(root, tree);
     if (c == null) return null;
     return SuiteInputs.of(c, edgeCache: edgeCache);
   }

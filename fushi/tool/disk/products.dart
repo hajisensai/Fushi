@@ -205,6 +205,7 @@ const List<DiskProduct> _made = <DiskProduct>[
         'sched_itest_',
         'sched_job_',
         'sched_pubkey',
+        'suite_crates_',
         'suite_reads_',
         'ui_perf_index',
         'ui_perf_key',

@@ -14,6 +14,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/video/anime_episode_downloader.dart';
 import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/media/video/online/anime_source_mpv_args.dart';
+import 'package:fushi/src/media/video/session/video_quality_lock.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/video/anime_source_models.dart';
@@ -383,12 +384,15 @@ class AnimeSourceVideoClient
     _pinnedVideos[id] = _PinnedVariant(
       label: streamVariantLabel(video),
       index: candidates.indexOf(video),
+      height: video.resolutionHint,
     );
   }
 
   /// 把钉住的线路对到这一轮候选上：先认下标（同一轮菜单、或重取后位置没变），再认
-  /// 标签（重取后位置变了，但用户选的那条「A · 1080p」还在）。都对不上就返回 null，
-  /// 由默认策略接手——线路没了还硬播上一轮的地址，就是在播一条已经作废的 URL。
+  /// 标签（重取后位置变了，但用户选的那条「A · 1080p」还在）。那条线路没了、但知道它是
+  /// 几线时，退到可串流候选里不高于它的最高一档（BUG-6968：锁了 480p 不能因为那家
+  /// hoster 没了就跳回 1080p）。还对不上就返回 null，由默认策略接手——线路没了还硬播
+  /// 上一轮的地址，就是在播一条已经作废的 URL。钉住的选择本身不变，它回来了仍认它。
   MihonVideo? _matchPinned(
     _PinnedVariant? pinned,
     List<MihonVideo> candidates,
@@ -403,7 +407,16 @@ class AnimeSourceVideoClient
     for (final MihonVideo video in candidates) {
       if (streamVariantLabel(video) == pinned.label) return video;
     }
-    return null;
+    final List<MihonVideo> streamable = <MihonVideo>[
+      for (final MihonVideo video in candidates)
+        if (!isTorrentAnimeVideo(video)) video,
+    ];
+    final int nearest = VideoQualityLock(height: pinned.height)
+        .indexIn(<VideoQualityLock>[
+          for (final MihonVideo video in streamable)
+            VideoQualityLock(height: video.resolutionHint),
+        ]);
+    return pinned.height == null || nearest < 0 ? null : streamable[nearest];
   }
 
   /// 默认选流：先在**可串流**的候选里按 [_chooseVideo] 挑，一条都没有才退到全部候选
@@ -478,6 +491,7 @@ class AnimeSourceVideoClient
     _pinnedVideos[id] = _PinnedVariant(
       label: streamVariantLabel(candidates[index]),
       index: index,
+      height: candidates[index].resolutionHint,
     );
     _reuseCandidatesOnce = true;
   }
@@ -836,12 +850,17 @@ class AnimeSourceVideoClient
 /// 候选的可播地址是磁力链接（种子），不是可串流的 URL。
 bool isTorrentAnimeVideo(MihonVideo video) => isMagnetUri(video.resolvedUrl);
 
-/// 用户钉住的线路：菜单上的标签 + 当时的下标。见 [AnimeSourceVideoClient._matchPinned]。
+/// 用户钉住的线路：菜单上的标签 + 当时的下标 + 画面高度（知道时）。见 [AnimeSourceVideoClient._matchPinned]。
 class _PinnedVariant {
-  const _PinnedVariant({required this.label, required this.index});
+  const _PinnedVariant({
+    required this.label,
+    required this.index,
+    required this.height,
+  });
 
   final String label;
   final int index;
+  final int? height;
 }
 
 /// 某一集选中的流 + 当时挑默认字幕轨用的语言。见

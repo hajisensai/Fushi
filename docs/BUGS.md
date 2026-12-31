@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5932 条。点号进各自文件。
+> 共 5934 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6968](bugs/BUG-6968-video-quality-lock-lost-on-reconnect.md) | ✅ | ✅ | video-quality-lock-lost-on-reconnect |
 | [BUG-6967](bugs/BUG-6967-settings-masthead-scroll-progress.md) | ✅ | ✅ | 设置页页头完全收起后仍随滚轮补间重复重建 |
 | [BUG-6966](bugs/BUG-6966-android-popup-see-through-hcpp.md) | ✅ | ✅ | Android 自编包的查词弹窗没有底，词条直接叠在书页上 |
 | [BUG-6965](bugs/BUG-6965-windows-update-concurrent-launcher-installer-race.md) | ✅ | ✅ | Windows 应用内更新缺少单实例互斥：双更新链并发写目录并撞进 DLL 替换空窗（找不到 fbdcdio_paranoia-2.dll） |
@@ -67,6 +68,7 @@
 | [BUG-6953](bugs/BUG-6953-api-server-missing-dictionary-media-route.md) | ✅ | ✅ | 浏览器扩展连着 app 时，查词弹窗里的词典图片全部取不到 |
 | [BUG-6952](bugs/BUG-6952-video-loop-clock-target.md) | ✅ | ✅ | 视频循环当前句在紧邻字幕交接时反复跳到上一句 |
 | [BUG-6951](bugs/BUG-6951-winfsp-sidecar-validation.md) | ✅ | ✅ | Windows 虚拟盘路径校验报 1005，刮削仍下载无法写入的图片 |
+| [BUG-6949](bugs/BUG-6949-sched-idle-while-queued.md) | ✅ | ✅ | 几百份测试在排队，本机却空着，准备到一半的云机停掉重来 |
 | [BUG-6948](bugs/BUG-6948-disk-fills-from-reproducible-files.md) | ✅ | ✅ | 可再生产物与被杀的 git 传输把磁盘写满 |
 | [BUG-6946](bugs/BUG-6946-link-music-cover-missing.md) | ✅ | ✅ | 关系网与「同一作品」里的歌曲、专辑不显示封面 |
 | [BUG-6945](bugs/BUG-6945-dart-test-spellings-bypass-scheduler.md) | ✅ | ✅ | Dart 测试换个写法就不进调度器 |

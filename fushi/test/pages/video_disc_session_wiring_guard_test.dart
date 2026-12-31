@@ -69,6 +69,56 @@ void main() {
     );
   });
 
+  // 选轨让位（subtitle_track_pick.dart）：票在弹窗之前那一集 / 标题上开，沿参数传到控制器。
+  test('栏内选轨：入口记下这一程，选完按它领票；换了标题就作废', () {
+    String flat(String v) =>
+        v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
+    for (final (String signature, String line) in <(String, String)>[
+      ('Future<void> _pickDiscAudioTrack(', 'audio'),
+      ('Future<void> _pickDiscSubtitleTrack(', 'primarySubtitle'),
+    ]) {
+      final String body = flat(_member(part, signature));
+      final int entry = body.indexOf(
+        'finalVideoEpisodeSessionsession=_episodeSlot.current;',
+      );
+      final int dialog = body.indexOf('await_focusOwnership.guardOverlay(');
+      final int gate = body.indexOf('!session.isEpisodeCurrent||');
+      final int ticket = body.indexOf(
+        'session.chooseTrack(VideoTrackLine.$line)',
+      );
+      expect(entry, isNonNegative, reason: signature);
+      expect(dialog, greaterThan(entry), reason: signature);
+      expect(gate, greaterThan(dialog), reason: signature);
+      expect(ticket, greaterThan(gate), reason: signature);
+      expect(body, isNot(contains('_episodeSlot.chooseTrack(')));
+    }
+    final String subtitle = flat(
+      _member(part, 'Future<void> _pickDiscSubtitleTrack('),
+    );
+    expect(
+      subtitle,
+      contains(
+        'controller.selectEmbeddedGraphicTrack('
+        'picked,pick:SubtitleTrackPick.ticketed(choice))',
+      ),
+    );
+    expect(
+      subtitle,
+      contains(
+        'choice.land();'
+        'awaitcontroller.selectSubtitleTrack(SubtitleTrack.no());',
+      ),
+    );
+    expect(
+      flat(_member(part, 'Future<void> _pickDiscAudioTrack(')),
+      contains(
+        'session.chooseTrack(VideoTrackLine.audio)..land();'
+        'awaitcontroller.selectAudioTrack(picked);'
+        'if(!mounted||!choice.holds)return;',
+      ),
+    );
+  });
+
   // 拍板台 58EoAZOXVN：层级是 正片全屏 → 正片窗口 → 盘菜单 → 详情页。
   test('back on a title steps to the disc menu, not out of the session', () {
     final String page = _read(

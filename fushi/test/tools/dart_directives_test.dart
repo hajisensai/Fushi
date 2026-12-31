@@ -1,3 +1,4 @@
+// tests-for-changes: **/*.dart
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
