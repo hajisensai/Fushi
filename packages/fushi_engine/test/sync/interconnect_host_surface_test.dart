@@ -40,6 +40,7 @@ import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -68,7 +69,7 @@ const String _kMinimalCapabilitiesJson =
     'oClipAudioDiscTitleDvd":false,"videoClipAudioDiscTitleDvdAngle":fa'
     'lse,"videoSubtitleBackfill":false,"videoGraphicSubtitleTrack":fals'
     'e,"videoMetadataOrdering":false,"serviceConfig":false,"sourceShare'
-    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false},"tls":{"enabl'
+    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false,"audiobookPartialPackage":false},"tls":{"enabl'
     'ed":false},"pairing":{"v2":true}}';
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
@@ -87,7 +88,7 @@ const String _kMaximalCapabilitiesJson =
     'deoClipAudioDiscTitleDvd":true,"videoClipAudioDiscTitleDvdAngle":t'
     'rue,"videoSubtitleBackfill":true,"videoGraphicSubtitleTrack":true,'
     '"videoMetadataOrdering":true,"serviceConfig":true,"sourceShare":tr'
-    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true,"videoMetadataByKeys":true},"tls":{"enabled":tru'
+    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true,"videoMetadataByKeys":true,"audiobookPartialPackage":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
     'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'
@@ -2937,7 +2938,8 @@ class _Library
         MangaChapterProgressHost,
         BookProgressBatchHost,
         ProgressOnlyHost,
-        ProgressOnlyMangaChapterHost {
+        ProgressOnlyMangaChapterHost,
+        AudiobookPartialPackageHost {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');

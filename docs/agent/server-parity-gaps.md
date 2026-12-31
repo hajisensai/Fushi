@@ -271,6 +271,16 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   the book `inUse` in its list; the client treats both as "later", not as an error, and the
   next round decides again. A user-started update (shelf, sync compare page) stops playback
   once the new files are ready, just before the switch.
+- Updates send only the files the other side does not have (capability
+  `liveLibrary.audiobookPartialPackage`, wire types in
+  `packages/fushi_engine/lib/sync/audiobook_partial_package.dart`). A partial package is the
+  same zip with a `reuse` section naming the missing files by SHA-256 and size. Endpoints under
+  `/api/library/audiobooks/<key>/`: `POST resource-check` (before a push), `POST
+  partial-package` and `GET partial-package/<id>` (download). A partial push uses the normal
+  `PUT`; `424` means the host lost a file it had, and the client sends the full package. The
+  server gets this from the shared engine host, with nothing extra to wire. Without the
+  capability, full packages are sent as before. Design:
+  [spec](../specs/2026-12-29-audiobook-partial-sync-design.md).
 - A push or pull says which version it means to replace (`X-Fushi-Expected-Revision`, `none` =
   the book is absent; `AudiobookExpectedContent`). If the copy changed after the decision, the
   install is refused (`412`) and nothing is lost. Old clients send no header and are not
