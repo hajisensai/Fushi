@@ -1659,6 +1659,97 @@ At least one output file must be specified
       );
     });
 
+    test('日语音频 + 唯一一条没标语言的字幕（老字幕组 MKV）→ 照旧自动显示', () async {
+      final File video = File(p.join(tempDir.path, 'untagged-sub.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      setFfmpegBackendForTesting(
+        _CustomProbeSubtitleBackend(
+          probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(jpn): Audio: aac (default)
+  Stream #0:2: Subtitle: ass (default)
+''',
+        ),
+      );
+      final DefaultEmbeddedSubtitleLoadResult result =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: video.path,
+            bookUid: 'video/untagged-sub',
+          );
+      expect(result.status, DefaultEmbeddedSubtitleLoadStatus.loaded);
+      expect(result.source?.streamIndex, 0);
+    });
+
+    test('日语音频 + 标中文、标题「简日双语」→ 自动显示双语轨', () async {
+      final File video = File(p.join(tempDir.path, 'bilingual-sub.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      setFfmpegBackendForTesting(
+        _CustomProbeSubtitleBackend(
+          probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(jpn): Audio: aac (default)
+  Stream #0:2(chi): Subtitle: ass (default)
+    Metadata:
+      title           : 简体中文
+  Stream #0:3(chi): Subtitle: ass
+    Metadata:
+      title           : 简日双语
+''',
+        ),
+      );
+      final DefaultEmbeddedSubtitleLoadResult result =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: video.path,
+            bookUid: 'video/bilingual-sub',
+          );
+      expect(result.status, DefaultEmbeddedSubtitleLoadStatus.loaded);
+      expect(result.source?.streamIndex, 1);
+    });
+
+    test('没标语言的轨之间：完整对白先于强制 / 看板轨，再看容器默认标记', () {
+      SubtitleSource track(
+        int index,
+        String title, {
+        String? language,
+        bool isDefault = false,
+        bool isForced = false,
+      }) => SubtitleSource.embedded(
+        streamIndex: index,
+        label: '内封 $index: $title / ass',
+        language: language,
+        codec: 'ass',
+        isDefault: isDefault,
+        isForced: isForced,
+      );
+      expect(
+        pickDefaultTextEmbeddedSubtitleSource(<SubtitleSource>[
+          track(0, 'x', language: 'eng', isDefault: true),
+          track(1, 'Signs', isDefault: true),
+          track(2, 'A'),
+          track(3, 'B', isDefault: true),
+        ], target: const SubtitleLanguageTarget('ja'))?.streamIndex,
+        3,
+      );
+    });
+
+    test('主字幕挑不到是定论，副字幕仍按自己的偏好挑；读失败不是', () {
+      for (final DefaultEmbeddedSubtitleLoadStatus status
+          in DefaultEmbeddedSubtitleLoadStatus.values) {
+        expect(
+          DefaultEmbeddedSubtitleLoadResult(
+            status: status,
+            cues: const <AudioCue>[],
+          ).settledWithoutPrimary,
+          const <DefaultEmbeddedSubtitleLoadStatus>{
+            DefaultEmbeddedSubtitleLoadStatus.noEmbeddedTracks,
+            DefaultEmbeddedSubtitleLoadStatus.noTextTrack,
+            DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack,
+          }.contains(status),
+          reason: '$status',
+        );
+      }
+    });
+
     test('pickDefaultTextEmbeddedSubtitleSource：偏好 / 目标 / 未知语言边界', () {
       const SubtitleSource eng = SubtitleSource.embedded(
         streamIndex: 0,

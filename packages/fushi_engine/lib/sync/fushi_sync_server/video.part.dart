@@ -996,7 +996,6 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       language: track.language,
       title: track.title,
       isText: isText,
-      isDefault: track.isDefault,
       url: isText
           ? request.requestedUri
                 .replace(

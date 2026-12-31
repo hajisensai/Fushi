@@ -621,8 +621,8 @@ enum DefaultEmbeddedSubtitleLoadStatus {
   noEmbeddedTracks,
   noTextTrack,
 
-  /// 容器里有可转文本的内封轨，但没有一条匹配用户的语言偏好 / 目标语言 / 音轨语言
-  /// （或目标未知且多国语言混杂，按「不跨语言兜底」规则保持无字幕，不抽轨、不报错）。
+  /// 容器里有可转文本的内封轨，但条条都明确是别的语言（或目标未知且多国语言混杂），
+  /// 按「不跨语言兜底」规则保持无字幕，不抽轨、不报错。
   noMatchingTrack,
   emptyCues,
 }
@@ -644,6 +644,19 @@ class DefaultEmbeddedSubtitleLoadResult {
   /// [DefaultEmbeddedSubtitleLoadStatus.emptyCues] 时选中轨加载失败的真实原因
   /// （抽取卡住 / 抽取失败 / 读不出 / 解析不出…），日志与提示按它分流（BUG-4838）。
   final SubtitleCueLoadFailure? cueFailure;
+
+  /// 自动挑主字幕已有定论、且定论是「没有主字幕可用」（不是读失败）。副字幕是另一项
+  /// 独立偏好，调用方这时仍要按它挑副字幕。
+  bool get settledWithoutPrimary => switch (status) {
+    DefaultEmbeddedSubtitleLoadStatus.noEmbeddedTracks ||
+    DefaultEmbeddedSubtitleLoadStatus.noTextTrack ||
+    DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack => true,
+    DefaultEmbeddedSubtitleLoadStatus.loaded ||
+    DefaultEmbeddedSubtitleLoadStatus.missingFile ||
+    DefaultEmbeddedSubtitleLoadStatus.enumerationTimeout ||
+    DefaultEmbeddedSubtitleLoadStatus.enumerationFailed ||
+    DefaultEmbeddedSubtitleLoadStatus.emptyCues => false,
+  };
 
   bool get shouldNotifyFailure {
     switch (status) {
@@ -1152,16 +1165,6 @@ List<SubtitleSource> mergeImportedSubtitleSourcesForMenu(
   return <SubtitleSource>[...extras, ...enumerated];
 }
 
-SubtitleSource? firstTextEmbeddedSubtitleSource(
-  Iterable<SubtitleSource> sources,
-) {
-  for (final SubtitleSource source in sources) {
-    if (!source.isEmbedded) continue;
-    if (subtitleFormatForCodec(source.codec ?? '') != null) return source;
-  }
-  return null;
-}
-
 String _subtitleMenuPathKey(String path) {
   final String key = p.canonicalize(path);
   return Platform.isWindows ? key.toLowerCase() : key;
@@ -1285,8 +1288,9 @@ Future<SubtitleCueLoadResult> loadSubtitleCueResult(
 /// 1. [preferredLanguages]（用户的主字幕默认语言，按条目顺序）第一条命中的文本轨；
 /// 2. [target]（本视频目标语言 > 当前播放音轨语言）最匹配的文本轨（同档优先非强制 /
 ///    非看板轨）；
-/// 3. 只要 [preferredLanguages] 非空或 [target] 非 null，前两步都没命中就**返回 null**，
-///    绝不回退其他语言的字幕轨（例如日语番只内封了英/法/中字幕时保持关闭）；
+/// 3. 偏好或目标语言已知、前两步都没命中：**认不出语言**的轨仍可用（没标语言的很可能
+///    就是本片语言，与外挂字幕同一条规则），非强制 > 容器默认 > 原序；剩下的都明确是
+///    别的语言就**返回 null**（例如日语番只内封了英/法/中字幕时保持关闭）；
 /// 4. 仅当偏好与目标语言都未知（空偏好且 `target == null`）时：
 ///    - 若容器标记了 `(default)` 文本轨，选它（优先非强制默认轨）；
 ///    - 否则若所有带语言标记的文本轨混着多种语言，不猜、返回 null；
@@ -1315,7 +1319,7 @@ SubtitleSource? pickDefaultTextEmbeddedSubtitleSource(
   if (targeted != null) return targeted;
 
   if (preferredLanguages.isNotEmpty || target != null) {
-    return null;
+    return _bestUnlabelledSubtitleSource(textTracks);
   }
 
   // 语言意图完全未知：优先尊重容器 `(default)` 标记。
@@ -1339,10 +1343,23 @@ SubtitleSource? pickDefaultTextEmbeddedSubtitleSource(
   return textTracks.first;
 }
 
+/// [tracks] 里认不出语言（[isSubtitleLanguageUnknown]）的轨挑一条：完整对白轨先于
+/// 强制 / 看板轨，同类里容器标了 `(default)` 的先，再按原序；没有这样的轨返回 null。
+SubtitleSource? _bestUnlabelledSubtitleSource(List<SubtitleSource> tracks) {
+  int rank(SubtitleSource s) =>
+      (isForcedOrSignsSubtitleSource(s) ? 2 : 0) + (s.isDefault ? 0 : 1);
+  SubtitleSource? best;
+  for (final SubtitleSource track in tracks) {
+    if (!isSubtitleLanguageUnknown(track)) continue;
+    if (best == null || rank(track) < rank(best)) best = track;
+  }
+  return best;
+}
+
 /// 自动挑一条能转文本的内封轨抽成 cue。挑轨规则见
 /// [pickDefaultTextEmbeddedSubtitleSource]：有偏好 / 目标语言 / 当前音轨语言时绝不
-/// 跨语言兜底，未命中返回 [DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack]（不抽轨、
-/// 不报错，保持无字幕）。
+/// 自动用明确是别的语言的轨，未命中返回
+/// [DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack]（不抽轨、不报错，保持无字幕）。
 ///
 /// [preferredAudioTrackId]：用户/合集记忆的音轨 id（libmpv 1-based 如 `'2'`），用于
 /// 双语容器里解析实际播放音轨的语言。

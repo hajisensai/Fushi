@@ -943,6 +943,11 @@ class PlexVideoClient
     );
     final Map<int, int> ordinals = containerSubtitleOrdinals(part.streams);
     PlexStream? external;
+    // 服务器默认：替账号选中的那条；没选中任何字幕才看文件自带的默认标记。
+    final bool anySelected = part.streams.any(
+      (PlexStream s) => s.isSubtitle && s.selected,
+    );
+    bool serverDefault(PlexStream s) => anySelected ? s.selected : s.isDefault;
     final List<RemoteVideoEmbeddedSubtitleTrack> tracks =
         <RemoteVideoEmbeddedSubtitleTrack>[];
     for (final PlexStream s in part.streams) {
@@ -959,6 +964,7 @@ class PlexVideoClient
           fileName: _subtitleFileName(item, s),
           containerTrackOrdinal: ordinals[s.id],
           isExternalFile: s.isExternal,
+          isDefault: serverDefault(s),
         ),
       );
     }
@@ -968,6 +974,12 @@ class PlexVideoClient
       subtitleFileName: external == null
           ? null
           : _subtitleFileName(item, external),
+      fallbackSubtitleTrack: tracks
+          .where(
+            (RemoteVideoEmbeddedSubtitleTrack t) =>
+                t.streamIndex == external?.id,
+          )
+          .firstOrNull,
       miningVideoHasAudio: true,
       embeddedSubtitleTracks: tracks,
       defaultAudioLanguage: defaultAudioLanguageForPart(part),

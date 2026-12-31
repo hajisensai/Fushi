@@ -209,7 +209,8 @@ const Map<String, String> _trackLanguageNames = <String, String>{
   'english': 'en', '英语': 'en', '英文': 'en', '英語': 'en', //
   'chinese': 'zh', '中文': 'zh', '简体': 'zh', '簡体': 'zh', '繁體': 'zh',
   '繁体': 'zh', '简中': 'zh', '繁中': 'zh', 'sc': 'zh', 'tc': 'zh', //
-  'korean': 'ko', '한국어': 'ko', 'french': 'fr', 'german': 'de',
+  'korean': 'ko', '한국어': 'ko', '日語': 'ja', '韩语': 'ko', '韓語': 'ko',
+  '韩文': 'ko', '韓文': 'ko', '簡體': 'zh', 'french': 'fr', 'german': 'de',
   'spanish': 'es', 'portuguese': 'pt', 'italian': 'it', 'russian': 'ru',
   'arabic': 'ar', 'thai': 'th', 'vietnamese': 'vi', 'indonesian': 'id',
   'dutch': 'nl', 'turkish': 'tr',
@@ -234,16 +235,56 @@ Iterable<String> _labelWords(String label) => label
     .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
     .where((String w) => w.isNotEmpty);
 
+/// 字幕组把几种语言连写成一个词时用的单字简称（`简日双语` / `中英字幕` / `繁日`）。
+const Map<String, String> _languageInitials = <String, String>{
+  '日': 'ja', '中': 'zh', '简': 'zh', '簡': 'zh', '繁': 'zh', '英': 'en', //
+  '韩': 'ko', '韓': 'ko',
+};
+
+/// 整个词就是「两个以上语言简称 + 可选的字幕说明字」。要求整词匹配、至少两个简称：
+/// 单个「日」「中」太常见（日期、「中字」以外的词），不能当语言认。
+final RegExp _languageInitialsWord = RegExp(
+  r'^([日中简簡繁英韩韓]{2,})(?:双语|雙語|双字|雙字|字幕|对照|對照|内嵌|內嵌|内封|內封|特效|字)*$',
+);
+
+final RegExp _nonAscii = RegExp(r'[^\x00-\x7f]');
+
+/// 轨标题 / 标签里出现的**全部**语言（两字母码，按出现先后）；一个都认不出是空集。
+///
+/// 双语字幕的标题会写两种语言（`简日双语`、`CHS&JPN`、`日语字幕（繁体）`），只取第一种
+/// 会把另一种读者能用的字幕判成「别的语言」。
+Set<String> subtitleLabelLanguageCodes(String? label) {
+  final Set<String> codes = <String>{};
+  for (final String word in _labelWords(label ?? '')) {
+    final String? whole = trackPreferenceLanguageCode(word);
+    if (whole != null) {
+      codes.add(whole);
+      continue;
+    }
+    final String? initials = _languageInitialsWord.firstMatch(word)?.group(1);
+    if (initials != null) {
+      for (final int rune in initials.runes) {
+        codes.add(_languageInitials[String.fromCharCode(rune)]!);
+      }
+      continue;
+    }
+    // 中日韩文字不用空格分词：`日语字幕` 是一个词，按语言名包含认，先后按出现位置。
+    final List<({int at, String code})> named = <({int at, String code})>[
+      for (final MapEntry<String, String> name in _trackLanguageNames.entries)
+        if (_nonAscii.hasMatch(name.key) && word.contains(name.key))
+          (at: word.indexOf(name.key), code: name.value),
+    ]..sort((a, b) => a.at.compareTo(b.at));
+    codes.addAll(<String>[for (final n in named) n.code]);
+  }
+  return codes;
+}
+
 bool _partMatches(SubtitleSource source, String part) {
   final String label = source.label.toLowerCase();
   final String? want = trackPreferenceLanguageCode(part);
   if (want != null) {
     if (trackPreferenceLanguageCode(source.language) == want) return true;
-    if (_labelWords(
-      label,
-    ).any((String w) => trackPreferenceLanguageCode(w) == want)) {
-      return true;
-    }
+    if (subtitleLabelLanguageCodes(label).contains(want)) return true;
   }
   return part.length >= 3 && label.contains(part);
 }

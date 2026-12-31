@@ -3982,7 +3982,7 @@ class VideoPlayerController extends ChangeNotifier
     List<String> preferredSubtitleLanguages = const <String>[],
     // 本视频的目标语言标签（`ja` / `zh-Hant` …，见 subtitle_language_target.dart）：
     // 偏好都没命中时按它挑最匹配的文本轨（中文先挑繁 / 简对上的）；空串 = 语言未知，
-    // 退用当前音轨语言；有语言意图但无匹配轨时保持关闭，不再跨语言兜底。
+    // 退用当前音轨语言；剩下的轨都明确是别的语言时保持关闭，不跨语言兜底。
     String subtitleLanguageTag = '',
     // 用户 / 合集记忆的音轨 id（libmpv 1-based 如 `'2'`）：用于双语容器里确定实际
     // 播放音轨的语言，避免误取第 0 条音轨。
@@ -5207,7 +5207,7 @@ class VideoPlayerController extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 桌面端后台自动抽**第一条可转文本的**内嵌字幕轨 → cue → [setCues]，触发
+  /// 桌面端后台自动挑一条可转文本的内嵌字幕轨 → cue → [setCues]，触发
   /// 可点击 overlay。
   ///
   /// 仅当无外挂字幕且当前无 cue 时由 [load] 末尾触发（调用方已门控）。移动端跳过
@@ -5218,7 +5218,8 @@ class VideoPlayerController extends ChangeNotifier
   /// 否则同一个 mp4（`mov_text`）菜单能出字幕、自动加载却静默失败（BUG-071 同源
   /// 不一致）。优先选能转文本 cue 的内嵌轨（跳过 pgs 等图形轨），都不行则不自动
   /// 加载。挑哪一条：[preferredLanguages] > 本视频目标语言 [languageTag] > 音轨语言 >
-  /// 第一条文本轨（见 `loadDefaultTextEmbeddedSubtitleCues`）。
+  /// 没标语言的轨；剩下的都明确是别的语言就不自动加载（见
+  /// `pickDefaultTextEmbeddedSubtitleSource`）。
   ///
   /// 抽字幕较慢（ffmpeg 跑几秒），故 [load] 用 `unawaited` 后台触发不阻塞播放；
   /// 抽完才 [setCues]，overlay 此时才出现。期间若发生重新 [load]（player /

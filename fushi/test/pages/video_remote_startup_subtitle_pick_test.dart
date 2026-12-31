@@ -86,74 +86,63 @@ void main() {
       );
     });
 
-    test('偏好全不命中 → 不跨语言回退服务器默认轨（保持关闭）', () {
+    test('偏好全不命中 → 回到服务器默认标记', () {
       expect(
         pickRemoteStartupSubtitleTrack(
           tracks,
           preferences: const <String>['kor'],
-        ),
-        isNull,
-      );
-    });
-
-    test('音频语言是日语、容器内无日语轨 → 不回退英语默认轨', () {
-      final List<RemoteVideoEmbeddedSubtitleTrack> nonJapanese =
-          <RemoteVideoEmbeddedSubtitleTrack>[
-            _track(2, language: 'eng', title: 'English', isDefault: true),
-            _track(3, language: 'spa', title: 'Spanish'),
-            _track(4, language: 'chi', title: '简体中文'),
-          ];
-      expect(
-        pickRemoteStartupSubtitleTrack(
-          nonJapanese,
-          preferences: const <String>[],
-          audioLanguageTag: 'jpn',
-        ),
-        isNull,
-      );
-      expect(
-        pickRemoteStartupSubtitleTrack(
-          tracks,
-          preferences: const <String>[],
-          audioLanguageTag: 'jpn',
         )?.streamIndex,
         3,
       );
     });
 
-    test('后端默认外挂字幕标了异语时降级为仅列表展示，不自动弹出', () {
+    // 拍板卡 pr6061 选 b：本地视频严格，服务器标了默认的字幕照样显示（BUG-4383 不变）。
+    test('音频语言先于服务器默认标记；都没命中时异语默认轨照样显示', () {
+      final List<RemoteVideoEmbeddedSubtitleTrack> nonJapanese =
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            _track(3, language: 'spa', title: 'Spanish'),
+            _track(2, language: 'eng', title: 'English', isDefault: true),
+            _track(4, language: 'chi', title: '简体中文'),
+          ];
+      for (final ({String target, String audio}) intent
+          in <({String target, String audio})>[
+            (target: '', audio: 'jpn'),
+            (target: 'ja', audio: ''),
+          ]) {
+        expect(
+          pickRemoteStartupSubtitleTrack(
+            nonJapanese,
+            preferences: const <String>[],
+            languageTag: intent.target,
+            audioLanguageTag: intent.audio,
+          )?.streamIndex,
+          2,
+        );
+      }
       expect(
-        remoteBackendDefaultSubtitleAllowedByLanguage(
-          fileName: 'Episode01.eng.srt',
+        pickRemoteStartupSubtitleTrack(
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            ...nonJapanese,
+            _track(5, language: 'jpn'),
+          ],
           preferences: const <String>[],
           audioLanguageTag: 'jpn',
-        ),
-        isFalse,
+        )?.streamIndex,
+        5,
       );
+    });
+
+    test('双语轨：标的是中文、标题写着简日双语，日语片命中它而不是服务器默认的英语', () {
       expect(
-        remoteBackendDefaultSubtitleAllowedByLanguage(
-          fileName: 'Episode01.jpn.srt',
+        pickRemoteStartupSubtitleTrack(
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            _track(2, language: 'eng', title: 'English', isDefault: true),
+            _track(3, language: 'chi', title: '简日双语'),
+          ],
           preferences: const <String>[],
           audioLanguageTag: 'jpn',
-        ),
-        isTrue,
-      );
-      expect(
-        remoteBackendDefaultSubtitleAllowedByLanguage(
-          fileName: 'Episode01.srt',
-          preferences: const <String>[],
-          audioLanguageTag: 'jpn',
-        ),
-        isTrue,
-      );
-      expect(
-        planRemoteBackendDefaultSubtitle(
-          backendOffersDefault: true,
-          selectionRestored: false,
-          hasPreresolvedCues: false,
-          backendDefaultRejectedByLanguage: true,
-        ),
-        RemoteBackendDefaultSubtitlePlan.listOnly,
+        )?.streamIndex,
+        3,
       );
     });
 
@@ -319,6 +308,60 @@ void main() {
     });
   });
 
+  // 拍板卡 pr6061 选 b：只有服务器标了默认的才不看语言。
+  group('remoteFallbackSubtitleAllowedByLanguage', () {
+    bool allowed(
+      RemoteVideoEmbeddedSubtitleTrack? track, {
+      List<String> preferences = const <String>[],
+      String target = '',
+      String audio = '',
+    }) => remoteFallbackSubtitleAllowedByLanguage(
+      track,
+      preferences: preferences,
+      languageTag: target,
+      audioLanguageTag: audio,
+    );
+
+    test('没标默认又明确是别的语言 → 不自动显示，只列出', () {
+      expect(allowed(_track(1, language: 'eng'), audio: 'jpn'), isFalse);
+      expect(allowed(_track(1, language: 'eng'), target: 'ja'), isFalse);
+      expect(
+        allowed(_track(1, language: 'eng'), preferences: <String>['jpn']),
+        isFalse,
+      );
+      expect(
+        planRemoteBackendDefaultSubtitle(
+          backendOffersDefault: true,
+          selectionRestored: false,
+          hasPreresolvedCues: false,
+          languageAllowed: false,
+        ),
+        RemoteBackendDefaultSubtitlePlan.listOnly,
+      );
+    });
+
+    test('服务器默认 / 语言命中 / 没标语言 / 双语 / 语言全未知 → 照旧显示', () {
+      expect(
+        allowed(_track(1, language: 'eng', isDefault: true), audio: 'jpn'),
+        isTrue,
+      );
+      expect(allowed(_track(1, language: 'jpn'), audio: 'jpn'), isTrue);
+      expect(allowed(_track(1), audio: 'jpn'), isTrue);
+      expect(
+        allowed(
+          _track(1, language: 'chi', title: '简日双语'),
+          audio: 'jpn',
+        ),
+        isTrue,
+      );
+      expect(allowed(_track(1, language: 'eng')), isTrue);
+    });
+
+    test('后端自己挑定的默认（互联 / 在线源 / 网址导入）不看语言', () {
+      expect(allowed(null, target: 'ja'), isTrue);
+    });
+  });
+
   group('播放页接线（源码守卫）', () {
     late String load;
     setUpAll(() {
@@ -330,6 +373,8 @@ void main() {
     });
 
     test('没有持久化选择时才自动挑轨，偏好取主字幕语言偏好', () {
+      final int prefsAt = load.indexOf('subtitlePreferences =');
+      expect(prefsAt, greaterThan(-1));
       final int pickAt = load.indexOf('pickRemoteStartupSubtitleTrack(');
       expect(pickAt, greaterThan(-1));
       final int guardAt = load.lastIndexOf('persistedSub == null', pickAt);
@@ -337,9 +382,17 @@ void main() {
       expect(
         load.indexOf(
           'appModel.prefsRepo.videoSubtitlePreferredLanguages',
-          pickAt,
+          prefsAt,
         ),
+        inInclusiveRange(prefsAt, pickAt),
+      );
+      expect(
+        load.indexOf('preferences: subtitlePreferences', pickAt),
         greaterThan(pickAt),
+      );
+      expect(
+        load,
+        contains('languageAllowed: remoteFallbackSubtitleAllowedByLanguage('),
       );
     });
 

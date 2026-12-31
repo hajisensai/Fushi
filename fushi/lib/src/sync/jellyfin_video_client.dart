@@ -4191,6 +4191,12 @@ class JellyfinVideoClient
       subtitleFileName: external == null
           ? null
           : _subtitleFileName(item, external),
+      fallbackSubtitleTrack: tracks
+          .where(
+            (RemoteVideoEmbeddedSubtitleTrack t) =>
+                t.streamIndex == external?.index,
+          )
+          .firstOrNull,
       // direct play 是单条 muxed 流（自带音轨）。
       miningVideoHasAudio: true,
       embeddedSubtitleTracks: tracks,

@@ -6319,13 +6319,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 抽取、失败回落 libmpv 自绘）。只是本次默认、**不持久化**——改了偏好下次打开就按
         // 新偏好挑，用户在菜单里显式选择才记住。此前远端完全不看服务器默认标记，内嵌轨
         // 又只能手选，服务器标了默认的内嵌字幕起播从不显示。
+        final List<String> subtitlePreferences =
+            parseSubtitleLanguagePreferences(
+              appModel.prefsRepo.videoSubtitlePreferredLanguages,
+            );
         final RemoteVideoEmbeddedSubtitleTrack? startupTrack =
             persistedSub == null
             ? pickRemoteStartupSubtitleTrack(
                 seq.state.remoteEmbeddedSubtitleTracks,
-                preferences: parseSubtitleLanguagePreferences(
-                  appModel.prefsRepo.videoSubtitlePreferredLanguages,
-                ),
+                preferences: subtitlePreferences,
                 languageTag: _subtitleLanguageTag,
                 audioLanguageTag: urls.defaultAudioLanguage ?? '',
               )
@@ -6486,15 +6488,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           backendOffersDefault: urls.subtitleUrl != null,
           selectionRestored: subtitleResolved,
           hasPreresolvedCues: hasPreresolvedCues,
-          backendDefaultRejectedByLanguage:
-              !remoteBackendDefaultSubtitleAllowedByLanguage(
-                fileName: urls.subtitleFileName,
-                preferences: parseSubtitleLanguagePreferences(
-                  appModel.prefsRepo.videoSubtitlePreferredLanguages,
-                ),
-                languageTag: _subtitleLanguageTag,
-                audioLanguageTag: urls.defaultAudioLanguage ?? '',
-              ),
+          languageAllowed: remoteFallbackSubtitleAllowedByLanguage(
+            urls.fallbackSubtitleTrack,
+            preferences: subtitlePreferences,
+            languageTag: _subtitleLanguageTag,
+            audioLanguageTag: urls.defaultAudioLanguage ?? '',
+          ),
         );
         // TODO-1000：YouTube 等预解析好 cue（timedtext→AudioCue）时直接用，跳过
         // subtitleUrl 下载+解析（YouTube XML 字幕现有解析器不识别）。
@@ -8511,13 +8510,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 副字幕默认语言（反馈 Fz9HXThdSW，参考 PotPlayer「次字幕语言」）：这集没记住过副字幕
   /// （null，不含「显式关闭」）且用户填了偏好时，从本地可选源里按偏好挑第一条命中、
-  /// 能转文本、且不是主字幕那条的源挂成副字幕。只是本次默认，**不持久化**——改了偏好
-  /// 下次打开就按新偏好挑；用户在菜单里显式选择才记住。
+  /// 能转文本、且不是主字幕那条（[primarySource]，null = 主字幕没挑到）的源挂成副字幕。
+  /// 只是本次默认，**不持久化**——改了偏好下次打开就按新偏好挑；用户在菜单里显式选择才
+  /// 记住。
   Future<void> _applyDefaultSecondarySubtitle(
     VideoPlayerController controller, {
     required VideoEpisodeSession session,
     required VideoTrackRestore restore,
-    required String primarySource,
+    required String? primarySource,
     List<SubtitleSource>? sources,
   }) async {
     if (!_driver.appliesDefaultSecondarySubtitle ||
@@ -9092,24 +9092,27 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _primaryEmbeddedFullLoad != null) {
       _rebuild(() => _primaryEmbeddedFullLoad = null);
     }
-    if (result.status == DefaultEmbeddedSubtitleLoadStatus.loaded) {
-      final SubtitleSource? source = result.source;
-      if (source != null) {
-        setState(() => _currentSubtitleSource = source.toPersistedValue());
-        final VideoPlayerController? controller = _controller;
-        if (controller != null && restores != null) {
-          // 默认副字幕与这次自动挑轨同属一次载入，凭同一次的恢复票。
-          unawaited(
-            _applyDefaultSecondarySubtitle(
-              controller,
-              session: restores.secondary.session,
-              restore: restores.secondary,
-              primarySource: source.toPersistedValue(),
-            ),
-          );
-        }
+    final SubtitleSource? loadedSource =
+        result.status == DefaultEmbeddedSubtitleLoadStatus.loaded
+        ? result.source
+        : null;
+    if (loadedSource != null) {
+      setState(() => _currentSubtitleSource = loadedSource.toPersistedValue());
+    }
+    // 副字幕是另一项独立偏好：主字幕挑不到（条条都是别的语言）时照样按它挑。
+    if (loadedSource != null || result.settledWithoutPrimary) {
+      final VideoPlayerController? controller = _controller;
+      if (controller != null && restores != null) {
+        // 默认副字幕与这次自动挑轨同属一次载入，凭同一次的恢复票。
+        unawaited(
+          _applyDefaultSecondarySubtitle(
+            controller,
+            session: restores.secondary.session,
+            restore: restores.secondary,
+            primarySource: loadedSource?.toPersistedValue(),
+          ),
+        );
       }
-      return;
     }
     if (!result.shouldNotifyFailure) return;
     final String label = result.source?.label ?? t.video_menu_subtitle_track;
