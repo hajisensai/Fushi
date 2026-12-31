@@ -1739,6 +1739,12 @@ At least one output file must be specified
           DefaultEmbeddedSubtitleLoadResult(
             status: status,
             cues: const <AudioCue>[],
+            embeddedProbe: const EmbeddedSubtitleTrackProbeResult(
+              tracks: <EmbeddedSubtitleTrack>[],
+              status: EmbeddedSubtitleTrackProbeStatus.success,
+              timeout: Duration(seconds: 60),
+              sizeBytes: 0,
+            ),
           ).settledWithoutPrimary,
           const <DefaultEmbeddedSubtitleLoadStatus>{
             DefaultEmbeddedSubtitleLoadStatus.noEmbeddedTracks,

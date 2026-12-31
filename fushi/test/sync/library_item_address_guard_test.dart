@@ -8,7 +8,7 @@ import 'package:test/test.dart';
 void main() {
   test('/api/library 下的地址段不直接用 Uri.encode* 拼', () {
     final RegExp raw = RegExp(
-      r"(/api/library/|kMangaChapterProgressPath)[^;]{0,120}?Uri\.encode(Component|Full)\(",
+      r'(/api/library/|kMangaChapterProgressPath)[^;]{0,120}?Uri\.encode(Component|Full)\(',
     );
     final List<String> offenders = <String>[];
     int scanned = 0;

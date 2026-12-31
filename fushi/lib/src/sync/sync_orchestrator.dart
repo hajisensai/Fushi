@@ -688,8 +688,9 @@ class SyncRunReport {
     dictionariesImported += other.dictionariesImported;
     dictionariesExported += other.dictionariesExported;
     for (final String name in other.dictionariesUndecided) {
-      if (!dictionariesUndecided.contains(name))
+      if (!dictionariesUndecided.contains(name)) {
         dictionariesUndecided.add(name);
+      }
     }
     audiobooksImported += other.audiobooksImported;
     audiobooksExported += other.audiobooksExported;
