@@ -832,6 +832,48 @@ void main() {
       },
     );
 
+    test('with the libraries cached the fast gate queues at once: every '
+        'shared job is a hint, of a full run only its units', () {
+      final Map<String, dynamic> raw =
+          (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single
+              as Map<String, dynamic>;
+      Set<String> hints(Map<String, String> checks) {
+        raw['statusCheckRollup'] = <Object?>[
+          <String, String>{
+            '__typename': 'CheckRun',
+            'name': 'plan',
+            'status': 'COMPLETED',
+            'conclusion': 'SUCCESS',
+          },
+          for (final MapEntry<String, String> e in checks.entries)
+            <String, String>{
+              '__typename': 'CheckRun',
+              'name': e.key,
+              'status': e.value,
+              if (e.value == 'COMPLETED') 'conclusion': 'SKIPPED',
+            },
+        ];
+        return AutoGatePr.fromJson(raw)!.queuedUnits;
+      }
+
+      const Map<String, String> fast = <String, String>{
+        'host-test-libs': 'COMPLETED',
+        r'unit-tests (${{ matrix.shard }})': 'COMPLETED',
+        'affected-tests (0/6)': 'IN_PROGRESS',
+        'affected-tests (1/6)': 'QUEUED',
+        'package-tests (rest)': 'QUEUED',
+        'browser-extension': 'QUEUED',
+        'build (analysis) / build': 'QUEUED',
+      };
+      expect(hints(fast), <String>{
+        'affected-tests (1/6)',
+        'package-tests (rest)',
+        'browser-extension',
+      });
+      expect(hints(<String, String>{...fast, unit: 'QUEUED'}), <String>{unit});
+      expect(hints(<String, String>{...fast, unit: 'IN_PROGRESS'}), isEmpty);
+    });
+
     test('only unambiguous queued checks for a valid shard are hints', () {
       final Map<String, dynamic> raw =
           (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single

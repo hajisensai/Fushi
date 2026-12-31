@@ -737,7 +737,11 @@ const int kSchedProtocol = 1;
 /// older client asked for is run to its end by the scheduler it asked, as
 /// before. Schedulers of one machine read the mailbox each by a ref of its own,
 /// and what cannot be read here says nothing of the cloud machine (BUG-7016).
-const int kSchedGeneration = 104;
+///
+/// 106: assistance also takes a pull request whose fast gate, package tests or
+/// extension checks queue at once, the test libraries being cached. Message
+/// fields unchanged.
+const int kSchedGeneration = 106;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
