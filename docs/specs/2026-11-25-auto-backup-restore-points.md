@@ -108,10 +108,12 @@ User verdict: option a, both halves, server self-backup on by default (D12–D16
   it (the rest is read and discarded so the client sees the 507, not a dropped connection); both answer 507 and
   leave nothing behind. Making the quota configurable per host (server config / app
   setting) needs a new host-assembly slot and is not done in this round.
-- **Device side prunes before it uploads.** `_mirrorPoint` plans retention with the incoming copy included and
-  deletes the doomed copies first, then uploads, so a device at its own size cap is not refused by a quota-ed
-  target. Copies deleted before a failed upload are ones the new copy would have evicted anyway; the local
-  point stays and the next slot retries.
+- **Device side uploads, then prunes** (2026-12-30, decision card hKRHSuu4-J; it used to prune first).
+  `_mirrorPoint` plans retention with the incoming copy included and deletes the doomed copies only after the
+  upload is complete, so a failed upload costs no old copy. Only when the target reports it is full (507,
+  `storageQuotaExceeded`, ENOSPC on a folder: `isBackupMirrorOutOfSpace`) are the doomed copies deleted first
+  and the upload tried once more; if they are this device's only copies there, the newest one stays until the
+  new copy is in (`splitDoomedCopies`).
 - **Admin API on the route table.** develop moved `/api/admin/*` to declared endpoints
   (`admin_endpoints.dart`): the schedule (GET / PUT), run-now and device-backup endpoints are declared there
   with `exposeToAgent: false` and registered by `AdminBackups.register` / `AdminDeviceBackups.register`.

@@ -47,7 +47,7 @@ String get kCtlUsage => [
   ),
   'fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765',
   tr(
-    '  直连互联 host 用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD（也可 --password，同样会留在命令行里）。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
+    '  直连互联主机用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD（也可 --password，同样会留在命令行里）。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
     '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD (--password also works, with the same exposure). Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
   ),
   tr(
@@ -112,21 +112,21 @@ ArgParser _buildBaseCtlParser() => ArgParser()
   ..addOption(
     'fingerprint',
     help: tr(
-      'TLS 证书 SHA-256 指纹（缺省读本机服务端证书；互联模式下用它钉扎 host 证书）',
+      'TLS 证书 SHA-256 指纹（缺省读本机服务端证书；互联模式下用它钉扎主机证书）',
       'TLS certificate SHA-256 fingerprint (defaults to the local server certificate; in interconnect mode used to pin the host certificate)',
     ),
   )
   ..addOption(
     'interconnect',
     help: tr(
-      '直连互联 host（运行中的 Fushi app）地址，如 https://127.0.0.1:38765（或 FUSHI_HOST_URL）',
+      '直连互联主机（运行中的 Fushi app）地址，如 https://127.0.0.1:38765（或 FUSHI_HOST_URL）',
       'Address of the interconnect host (a running Fushi app) to connect to directly, e.g. https://127.0.0.1:38765 (or FUSHI_HOST_URL)',
     ),
   )
   ..addOption(
     'password',
     help: tr(
-      '互联 host 的密码 / token（或 FUSHI_HOST_PASSWORD）',
+      '互联主机的密码 / token（或 FUSHI_HOST_PASSWORD）',
       'Password / token of the interconnect host (or FUSHI_HOST_PASSWORD)',
     ),
   )

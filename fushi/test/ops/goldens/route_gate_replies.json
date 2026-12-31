@@ -925,23 +925,11 @@
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
   },
-  "POST /api/admin/srs/conflicts/fields/resolve": {
-    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
-    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
-  },
   "POST /api/admin/srs/conflicts/held/:id/delete": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
   "POST /api/admin/srs/conflicts/held/:id/keep": {
-    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
-    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
-  },
-  "POST /api/admin/srs/duplicates/dismiss": {
-    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
-    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
-  },
-  "POST /api/admin/srs/duplicates/merge": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
