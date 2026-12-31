@@ -683,4 +683,55 @@ void main() {
       expect(fields['glossary'], '');
     });
   });
+
+  group('ctlRecommendedCatalog（默认学习语言与弹窗同口径）', () {
+    test('未显式传 learning 时跟随 defaultContentLanguage=hi / hi-IN', () {
+      for (final String tag in const <String>['hi', 'hi-IN']) {
+        final CtlRecommendedCatalog view = ctlRecommendedCatalog(
+          requestedLearning: null,
+          requestedGloss: null,
+          defaultContentLanguage: tag,
+          appLanguageCode: 'en',
+        );
+        expect(view.learning, 'hi');
+        expect(view.gloss, 'en');
+        expect(
+          view.catalog.map((RecommendedDictionary d) => d.matchPrefix),
+          contains('wty-hi-en'),
+        );
+        expect(view.defaults, isNotEmpty);
+      }
+    });
+
+    test('defaultContentLanguage 未设置或不受支持时回落 ja，显式 learning 覆盖默认', () {
+      final CtlRecommendedCatalog fallback = ctlRecommendedCatalog(
+        requestedLearning: null,
+        requestedGloss: null,
+        defaultContentLanguage: '',
+        appLanguageCode: 'en',
+      );
+      expect(fallback.learning, 'ja');
+
+      final CtlRecommendedCatalog explicit = ctlRecommendedCatalog(
+        requestedLearning: 'en',
+        requestedGloss: 'hi',
+        defaultContentLanguage: 'hi',
+        appLanguageCode: 'en',
+      );
+      expect(explicit.learning, 'en');
+      expect(explicit.gloss, 'hi');
+
+      expect(
+        () => ctlRecommendedCatalog(
+          requestedLearning: 'tlh',
+          requestedGloss: null,
+          defaultContentLanguage: 'hi',
+          appLanguageCode: 'en',
+        ),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
+        ),
+      );
+    });
+  });
 }

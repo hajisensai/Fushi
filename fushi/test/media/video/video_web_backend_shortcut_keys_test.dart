@@ -153,6 +153,7 @@ void main() {
 
   test('网页档诚实 no-op 的只有要 libmpv 的动作', () {
     for (final ShortcutAction action in <ShortcutAction>[
+      ShortcutAction.videoMediaInfo,
       ShortcutAction.videoToggleShaderCompare,
       ShortcutAction.videoPreviousFrame,
       ShortcutAction.videoNextFrame,

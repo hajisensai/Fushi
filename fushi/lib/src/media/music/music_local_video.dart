@@ -26,8 +26,11 @@ import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
 import 'package:fushi/src/media/video/external_video_ingest.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_extensions.dart' show isVideoMediaPath;
+import 'package:fushi_engine/media/music/music_track_path.dart'
+    show isMusicLocalFilePath;
+export 'package:fushi_engine/media/music/music_track_path.dart'
+    show isMusicLocalFilePath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:path/path.dart' as p;
 
 /// 本地 MV 登记进视频库时打的标签名（共享标签池按名跨设备合并，所以不随界面语言变）。
 const String kMusicVideoTagName = 'MV';
@@ -74,15 +77,6 @@ Future<MusicRemoteStream> resolveMusicStreamVideo(
     throw MusicPluginStreamUnavailable(t.music_mv_open_failed);
   }
   return s;
-}
-
-final RegExp _urlSchemePrefix = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://');
-
-/// [path] 是不是本机文件系统的绝对路径（不带 `scheme://` 前缀）。
-bool isMusicLocalFilePath(String path) {
-  final String trimmed = path.trim();
-  if (trimmed.isEmpty || _urlSchemePrefix.hasMatch(trimmed)) return false;
-  return p.isAbsolute(trimmed);
 }
 
 /// 本地曲目副标题里艺人之后的徽章段：MV 标在前，后接格式徽章（视频容器的编码扫描时

@@ -242,6 +242,7 @@
 | → / D / I | 时间前进（seekForward） |
 | Ctrl+← / Ctrl+→ | 上一句 / 下一句字幕 |
 | Shift+← / Shift+→ | 长步进后退 / 前进（videoLongSeekBackward/Forward，±longSeekSeconds，默认 30 秒；手柄无默认） |
+| Shift+I | 当前播放流的媒体信息弹窗（videoMediaInfo：分辨率 / 编码 / 帧率 / 码率 / 缓冲 / 文件大小；只在原生播放器生效，网页档不响应；手柄无默认） |
 | Shift+F | seekForward（**与 F=全屏冲突，见待优化**） |
 | C | 切换着色器对比 |
 | ↑ / 0 | 音量+ |

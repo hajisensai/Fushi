@@ -22,7 +22,9 @@ import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -387,6 +389,41 @@ void main() {
     expect(updateMeta, findsOneWidget, reason: '提示留着，直到整包下载更新');
   });
 
+  testWidgets('host 认增量包：「下载更新」只取本机没有的，装完照样是新的一版', (WidgetTester tester) async {
+    await seedRecord('r2-old');
+    final _FakeHost client = _FakeHost(
+      hostDb,
+      revision: hostRevision,
+      partial: true,
+    );
+    await tester.pumpWidget(host(buildPage(client)));
+    await tester.pumpAndSettle();
+    await runMenuDownload(tester, t.remote_book_audiobook_update_download);
+
+    expect(client.partialFetches.single, isNotEmpty);
+    expect(client.fetches, isEmpty, reason: '没有再下整包');
+    final List<AudioCueRow> cues =
+        await tester.runAsync(() => db.getCuesForBook(_uid))
+            as List<AudioCueRow>;
+    expect(cues.map((AudioCueRow r) => r.cueText), <String>['一行目。', '二行目。']);
+    expect(await storedRevision(tester), hostRevision);
+  });
+
+  testWidgets('host 认增量包：「重新下载」仍整本重取（本机文件可能就是坏的）', (WidgetTester tester) async {
+    await seedRecord('r2-same');
+    final _FakeHost client = _FakeHost(
+      hostDb,
+      revision: 'r2-same',
+      partial: true,
+    );
+    await tester.pumpWidget(host(buildPage(client)));
+    await tester.pumpAndSettle();
+    await runMenuDownload(tester, t.remote_book_audiobook_redownload);
+
+    expect(client.partialFetches, isEmpty);
+    expect(client.fetches, <bool>[true]);
+  });
+
   testWidgets('记下的版本取自下载的包，不取（可能过期的）清单缓存', (WidgetTester tester) async {
     await seedRecord('r2-old');
     // 清单还是旧缓存（报的值既不是旧记录也不是包的真实版本）。
@@ -485,13 +522,45 @@ void main() {
 
 /// 互联后端假实现：清单报 [revision]；下载时现场从 host 库导出一份真包。
 class _FakeHost extends InterconnectSyncBackend {
-  _FakeHost(this.hostDb, {required this.revision})
+  _FakeHost(this.hostDb, {required this.revision, this.partial = false})
     : super.withProbe((String url, String token) async => true);
 
   final FushiDatabase hostDb;
   String revision;
   final List<bool> fetches = <bool>[];
   int subtitleFetches = 0;
+
+  /// host 认不认增量包；认的话记下每次报来的本机文件。
+  final bool partial;
+  final List<Set<AudiobookPackageFile>> partialFetches =
+      <Set<AudiobookPackageFile>>[];
+
+  @override
+  Future<HostCapabilities> hostCapabilities() async => partial
+      ? HostCapabilities.fromDecoded(<String, Object?>{
+          kHostCapabilityGroup: <String, Object?>{
+            kAudiobookPartialPackageCapability: true,
+          },
+        })
+      : HostCapabilities.legacyHost;
+
+  @override
+  Future<bool> getRemoteAudiobookPartial(
+    String identity,
+    File dest, {
+    required Iterable<AudiobookPackageFile> have,
+    void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
+  }) async {
+    partialFetches.add(have.toSet());
+    dest.parent.createSync(recursive: true);
+    await SyncAssetPackageService(db: hostDb).exportAudioDatabasePackage(
+      srtBookUid: identity,
+      outputFile: dest,
+      omit: have.toSet(),
+    );
+    return true;
+  }
 
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async =>

@@ -473,6 +473,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
         GraphicSubtitleTrackLease,
         GraphicSubtitleTrackExtractOutcome;
 import 'package:fushi/src/media/video/video_background_media_session.dart';
+import 'package:fushi/src/media/video/cover_ui/video_specs_panel.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_screenshot_compose.dart';
@@ -8565,6 +8566,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bookKey: EpisodeProgressKey(_activeBookUid, 0),
   );
 
+  /// 收掉当前观看采集器（页面销毁 / 换集换身份 / 回盘菜单，三处同一个收尾）：最后一段
+  /// 观看、覆盖并集与看完上报**当场**发起，不推迟到退出 app（BUG-2251）。看完上报会经
+  /// 远端客户端取追番身份（媒体服务器入库条目，[_remoteTrackingCompletion]）：登记进
+  /// [_remoteTeardown]，本页自建的客户端等它用完再关（BUG-5012）；退出路径也经它等。
+  void _closeWatchTracker() {
+    final VideoWatchTracker? tracker = _watchTracker;
+    _watchTracker = null;
+    if (tracker != null) unawaited(_remoteTeardown.track(tracker.close));
+  }
+
   /// 当前 [_watchTracker] 的覆盖并集偏好键；身份变了据此判「要不要重建」。
   String? _watchTrackerCoverageKey;
 
@@ -8776,8 +8787,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       // 远端换成员 / host-playlist 换集：身份变了，封旧段、按新身份重建（覆盖并集在
       // attach 时按新键加载）。本地每集独立页面，走不到这里。
-      current.dispose();
-      _watchTracker = null;
+      _closeWatchTracker();
     }
     final FushiDatabase db = appModel.database;
     // 计时开始方式（与小说同一偏好）：首个 tracker 建好之前按偏好设定门的初始态，
@@ -9371,9 +9381,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // → setState），故与其它 debounce 一起在这里收掉。
     _cancelHoverLeaveResume();
     _volumePersistDebounce?.cancel();
-    unawaited(_flushPersistedVideoVolume());
+    unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoVolume()));
     _speedPersistDebounce?.cancel();
-    unawaited(_flushPersistedVideoSpeed());
+    unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoSpeed()));
     // 先把根 Overlay 浮层 entry 摘除/释放，再 clear 浮层栈：entry 一旦移除就不会再被
     // 根 Overlay 重建 _buildPopupOverlay，杜绝销毁期用失效 State 重建浮层（退视频红屏）。
     final OverlayEntry? entry = _popupOverlayEntry;
@@ -9383,14 +9393,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     _popup.clear();
     _volumeDisplay.dispose();
-    // 离开那一刻的完成判定会经远端客户端取追番身份（媒体服务器入库条目，
-    // [_remoteTrackingCompletion]）：登记进 [_remoteTeardown]，本页自建的客户端等它用完
-    // 再关（BUG-5012）。
-    final VideoWatchTracker? watchTracker = _watchTracker;
-    if (watchTracker != null) {
-      unawaited(_remoteTeardown.track(watchTracker.close));
-    }
-    _watchTracker = null;
+    _closeWatchTracker();
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
     _stopAdaptiveQuality();
@@ -10381,6 +10384,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     String? language,
     _GraphicOcrConsentGates? consent,
   }) {
+    final String? trackLanguage = normalizeSubtitleLanguageCode(language);
     // 两个询问框（「默认交给 LLM」与 Lens 上传披露）都会夺走视频键盘焦点：
     // 套 guardOverlay，任何退出路径都把快捷键还给播放器。
     return prepareMangaStreamOcr(
@@ -10389,6 +10393,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           resolveMangaOcrWizardEngines(
             context: context,
             db: appModel.database,
+            bookLanguage: trackLanguage,
           ).wrapDecideAiDefault(
             consent == null
                 ? _focusOwnership.guardOverlay
@@ -10397,7 +10402,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: trackLanguage,
+      ),
       confirmLensUpload: consent != null
           ? consent.confirmLensUpload
           : () async =>
@@ -10411,7 +10418,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       aiContext: MangaAiOcrContext(
         source: MangaAiOcrSource.subtitle,
         title: _title,
-        language: normalizeSubtitleLanguageCode(language),
+        language: trackLanguage,
       ),
     );
   }
@@ -11114,6 +11121,31 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _keepControlsAliveIfVisible();
         unawaited(_seekFromShortcut(controller, _asbLongSeekMs));
       }),
+      showMediaInfo: sourceGated(
+        ShortcutAction.videoMediaInfo,
+        () => _runWhenImmersiveAllowsShortcuts(() {
+          unawaited(
+            showAppDialog<void>(
+              context: context,
+              builder: (BuildContext ctx) => FushiAlertDialog(
+                title: Text(t.video_specs_title),
+                content: VideoPlaybackSpecs(
+                  read: () async =>
+                      mounted && identical(controller, _controller)
+                      ? controller.readPlaybackInfo()
+                      : null,
+                ),
+                actions: <Widget>[
+                  FushiTextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(t.dialog_close),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ),
       toggleShaderCompare: sourceGated(
         ShortcutAction.videoToggleShaderCompare,
         () => _runWhenImmersiveAllowsShortcuts(

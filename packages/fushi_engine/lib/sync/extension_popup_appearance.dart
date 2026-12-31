@@ -16,8 +16,15 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 /// 扩展回写弹窗尺寸的端点（app `FushiExtensionApiCore.popupSizePath` 与互联 host 同一路径）。
 const String kExtensionPopupSizePath = '/api/extension/popup-size';
 
-/// 互联 host 给浏览器扩展的弹窗外观（主题变量 / UI 语言 / 弹窗尺寸回写）。
+/// `/api/extension/status` 的 `hostKind`：无头服务端（fushi_server）。缺键 = Fushi app（新旧都是）。扩展据此把
+/// 连接说明 / 报错换成服务端的说法。
+const String kExtensionHostKindServer = 'server';
+
+/// 互联 host 给浏览器扩展的弹窗外观（主题变量 / UI 语言 / 弹窗尺寸回写）与 host 的种类。
 abstract interface class ExtensionPopupAppearance {
+  /// `/api/extension/status` 的 `hostKind`（[kExtensionHostKindServer]）。由装配方给，不按平台猜。
+  String get hostKind;
+
   /// 查词响应 `theme` 字段。[colorScheme] 是扩展显式要求的明暗（`'light'` / `'dark'`，已由
   /// `remoteLookupColorSchemeOf` 校验），null = 跟随 host。
   Map<String, String> themeVars(String? colorScheme);
@@ -132,6 +139,9 @@ final class PrefExtensionPopupAppearance implements ExtensionPopupAppearance {
 
   final PrefStore _prefs;
   final String Function() _locale;
+
+  @override
+  String get hostKind => kExtensionHostKindServer;
 
   @override
   String get appLocale => _locale();

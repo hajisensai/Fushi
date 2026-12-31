@@ -83,13 +83,13 @@ int? firstLookupCharIndex(String text) =>
 
 /// Sentence-terminating delimiters. Byte-identical to
 /// `fushiSelection.sentenceDelimiters` in reader_selection_scripts.dart
-/// ('。！？.!?\n\r'): the char AFTER one of these starts a new sentence.
-const String kSentenceDelimiters = '。！？.!?\n\r';
+/// ('。！？.!?।॥\n\r'): the char AFTER one of these starts a new sentence.
+const String kSentenceDelimiters = '。！？.!?।॥\n\r';
 
 /// Trailing closing punctuation pulled INTO the sentence after its terminating
 /// delimiter. Byte-identical to `fushiSelection.trailingSentenceChars`
-/// ('。、！？…‥」』）)】〉》〕｝}］]').
-const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕｝}］]';
+/// ('。、！？…‥」』）)】〉》〕｝}］]।॥').
+const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕｝}］]।॥';
 
 /// Raw (untrimmed) bounds `[start, end)` of the sentence around the clamped
 /// selection `[start, end)` inside [text], using the delimiter tables above:

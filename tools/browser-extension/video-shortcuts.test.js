@@ -249,8 +249,9 @@ async function loadOptionsRuntime(initialSettings = {}) {
   const elements = Object.fromEntries(ids.map((id) => [id, makeOptionsElement(id)]));
   const self = {
     FUSHI_DEFAULTS: { host: '127.0.0.1', port: 19633, token: '' },
+    FUSHI_ADDRESS: require('./connection-address.js'),
     FUSHI_CONNECTION: {
-      states: { unauthorized: 'unauthorized', wrongService: 'wrong-service' },
+      ...require('./connection-diagnostics.js'),
       copy() {
         return { tone: 'good', title: '已连接', detail: '测试连接正常' };
       },

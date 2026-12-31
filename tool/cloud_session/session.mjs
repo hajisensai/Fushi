@@ -137,7 +137,7 @@ function pool(env, prefix, required, { desk, box }) {
       /\/fushi-(?:cloud|codex)-box$/.test(slug(box))) {
     return { why: `${prefix}_BOX must be a dedicated session mailbox` };
   }
-  return { config: { machines, box, desk, sparing: true, countForCi: false } };
+  return { config: { machines, box, desk, sparing: false, countForCi: false } };
 }
 
 // Numbering starts with the original unsuffixed pair. Gaps are intentional:

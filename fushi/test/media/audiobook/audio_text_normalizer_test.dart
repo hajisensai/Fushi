@@ -102,6 +102,25 @@ void main() {
     test('halfwidth katakana chains through to hiragana', () {
       expect(AudioTextNormalizer.normalize('ｶﾀｶﾅ'), 'かたかな');
     });
+
+    test('preserves Devanagari letters, matras, virama, nukta and signs', () {
+      expect(
+        AudioTextNormalizer.normalize('नमस्ते दुनिया। यह हैं कहाँ, दुःख॥'),
+        'नमस्तेदुनियायहहैंकहाँदुःख',
+      );
+      expect(
+        AudioTextNormalizer.normalize('क़िताब \u0958 ॲप डॉ\u0970'),
+        'क़िताब\u0958ॲपडॉ',
+      );
+    });
+
+    test('folds Devanagari digits to ASCII and strips ZWJ/ZWNJ', () {
+      expect(
+        AudioTextNormalizer.normalize('अध्याय ०१२३४५६७८९।'),
+        AudioTextNormalizer.normalize('अध्याय 0123456789'),
+      );
+      expect(AudioTextNormalizer.normalize('क्\u200Dष क्\u200Cष'), 'क्षक्ष');
+    });
   });
 
   group('AudioTextNormalizer.appendNormalized', () {

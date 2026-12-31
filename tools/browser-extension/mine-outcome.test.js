@@ -106,3 +106,31 @@ test('queue bookkeeping: failed moves out of pending; item-fault retries escalat
   assert.strictEqual(back[1].attempts, undefined);
   assert.strictEqual(back[1].lastError, undefined);
 });
+
+test('fushi_server：404 与 notConfigured 说「服务端没有地方存卡」，不提本机 app；其余失败用连接诊断', () => {
+  const connection = (state, o) => ({ state, base: 'http://nas:38765', hostKind: 'server', target: 'server', ...o });
+  globalThis.FUSHI_CONNECTION = require('./connection-diagnostics.js');
+  try {
+    const r404 = fushiMineOutcome({ ok: false, status: 404, data: null, connection: connection('connected') }, (k) => k);
+    assert.deepEqual([r404.cls, r404.notice, r404.settingsFixable, r404.itemFault],
+      ['retry', '✗ mine_err_404_server', false, false]);
+    const unset = fushiMineOutcome({ ok: true, status: 200, data: { result: 'notConfigured' }, connection: connection('connected') }, (k) => k);
+    assert.deepEqual([unset.cls, unset.notice], ['unconfigured', '✗ mine_err_404_server']);
+    const say = (o) => { const r = fushiMineOutcome(o, (k) => k); return [r.reason, r.settingsFixable]; };
+    assert.deepEqual(say({ ok: false, status: 500, data: null, connection: connection('connected') }), ['conn_server_error', false]);
+    assert.deepEqual(say({ ok: false, status: 401, data: null, connection: connection('unauthorized') }), ['conn_unauthorized_server', true]);
+    assert.deepEqual(say({ ok: false, error: 'Failed to fetch', connection: connection('offline', { base: 'https://nas' }) }), ['conn_offline_https', true]);
+    // 本机 app（带不带诊断都一样）沿用原来的说法。
+    for (const extra of [{}, { connection: { state: 'connected', target: 'auto' } }]) {
+      assert.deepEqual(say({ ok: false, status: 404, data: null, ...extra }), ['mine_err_404', false]);
+      assert.deepEqual(say({ ok: false, status: 500, data: null, ...extra }), ['mine_err_5xx', false]);
+    }
+  } finally { delete globalThis.FUSHI_CONNECTION; }
+});
+
+test('fushi_server 做不了带媒体的卡：按分类码用扩展自己的语言说，直接进失败分组', () => {
+  const r = fushiMineOutcome({ ok: true, status: 200, data: {
+    result: 'error', message: 'server wording', errorKind: 'permanent', errorCode: 'immersion_unsupported' } }, (k) => k);
+  assert.deepEqual([r.cls, r.notice, r.reason, r.settingsFixable],
+    ['failed', '✗ mine_err_immersion_server', 'mine_err_immersion_server', false]);
+});
