@@ -45,6 +45,7 @@ const String _peerToken = 'peer-token-1';
 /// `liveLibrary.videoSidecarAudio`，远端外挂音轨 1f681d0624 / BUG-5509；`liveLibrary.progressOnly`，
 /// host 替 client 记进度，外部 PR #4665；`liveLibrary.progressOnlyMangaChapters`，在线源漫画章状态的
 /// progress-only 记录，外部 PR #4666）。
+/// `liveLibrary.audiobookPartialPackage`：有声书增量包，只传对方没有的文件（PR #5992）。
 /// `downloads.conditionalRestore`：支持按写入凭据条件撤销的下载 host（#5159）。
 /// `torrentEngine.features`：测试桩只给 supported、不给能力，能力单层化后「未知」
 /// 按全套宣告（真实 host 引擎未起时本来就宣告全套 + 两个 null 位，wire 不变）。
@@ -72,7 +73,7 @@ const String _kLegacyCapabilitiesJson =
     'tleDvd":false,"videoClipAudioDiscTitleDvdAngle":false,"videoSubtitle'
     'Backfill":false,"videoGraphicSubtitleTrack":false,"videoMetadataOrde'
     'ring":false,"serviceConfig":false,"sourceShare":false,"pluginRelay":'
-    'false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false},"tls":{"enabled":false},"pairing":{"v'
+    'false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false,"audiobookPartialPackage":false},"tls":{"enabled":false},"pairing":{"v'
     '2":true}}';
 
 class _OcrService implements MangaOcrService {
@@ -2051,6 +2052,9 @@ void main() {
       'libraryBooks: * /api/library/books/** → credential @library',
       'libraryProgressOnly: GET /api/library/progress-only-positions → credential @progressOnly',
       'libraryLocalAudio: * /api/library/localaudio/** → credential @library',
+      'libraryAudiobooks: POST /api/library/audiobooks/**? → credential @audiobookPartialPackage',
+      'libraryAudiobooks: POST /api/library/audiobooks/**? → credential @audiobookPartialPackage',
+      'libraryAudiobooks: GET /api/library/audiobooks/**? → credential @audiobookPartialPackage',
       'libraryAudiobooks: * /api/library/audiobooks/** → credential @library',
       'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token) @library',
       'libraryVideos: POST /api/library/videos/**? → credential @videoSubtitleBackfill',

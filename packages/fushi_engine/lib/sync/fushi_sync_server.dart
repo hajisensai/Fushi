@@ -58,6 +58,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -1530,6 +1531,10 @@ class FushiSyncServer {
         build: ExportPackageCache.new,
         retire: (ExportPackageCache stale) => unawaited(stale.dispose()),
       );
+
+  /// 答应过 client 的有声书增量包（`POST …/partial-package`）。不必随库换代清：下载时按
+  /// 当时库里的书现打，书不在了就是 404。
+  final AudiobookPartialPlans _audiobookPartialPlans = AudiobookPartialPlans();
 
   Future<void> stop() async {
     final HttpServer? main = _server;

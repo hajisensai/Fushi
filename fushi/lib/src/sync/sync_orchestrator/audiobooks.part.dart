@@ -367,29 +367,52 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           _db,
           remoteAudiobookRevisionKeyForBook(key),
         );
-        tmp = _tmpFile('.fushiaudio');
-        await _packages.exportAudioDatabasePackage(
-          bookKey: key,
-          srtBookUid: srt.uid,
-          outputFile: tmp,
-        );
-        final AudiobookPushResult pushed = await backend.putRemoteAudiobook(
-          key,
-          tmp,
-          presentSinceAt: srt.localAddedAt,
-          expected: remote == null
-              ? const AudiobookExpectedContent(null)
-              : AudiobookExpectedContent.fromWire(remote.contentRevision),
-          onProgress: (double f, [int? b]) => _emit(
-            SyncPhase.audiobooks,
-            itemIndex: index,
-            itemTotal: total,
-            title: key,
-            fileFraction: f,
-            fileBytes: b,
-          ),
-        );
+        final File package = tmp = _tmpFile('.fushiaudio');
+        final int itemIndex = index;
+        Future<AudiobookPushResult> push(Set<AudiobookPackageFile> omit) async {
+          await _packages.exportAudioDatabasePackage(
+            bookKey: key,
+            srtBookUid: srt.uid,
+            outputFile: package,
+            omit: omit,
+          );
+          return backend.putRemoteAudiobook(
+            key,
+            package,
+            presentSinceAt: srt.localAddedAt,
+            expected: remote == null
+                ? const AudiobookExpectedContent(null)
+                : AudiobookExpectedContent.fromWire(remote.contentRevision),
+            onProgress: (double f, [int? b]) => _emit(
+              SyncPhase.audiobooks,
+              itemIndex: itemIndex,
+              itemTotal: total,
+              title: key,
+              fileFraction: f,
+              fileBytes: b,
+            ),
+          );
+        }
+
+        // host 已有这本：只传它没有的文件（补一章就只传那一章）。一个都没有时
+        // [omit] 为空，就是整包。
+        final Set<AudiobookPackageFile> omit = remote == null
+            ? const <AudiobookPackageFile>{}
+            : await _audiobookFilesOnHost(backend, key);
+        AudiobookPushResult pushed = await push(omit);
+        if (pushed is AudiobookPushReuseMissing && omit.isNotEmpty) {
+          debugPrint(
+            '[SyncOrchestrator] audiobook "$key": the peer lost a file it had; '
+            'pushing the whole package',
+          );
+          pushed = await push(const <AudiobookPackageFile>{});
+        }
         switch (pushed) {
+          case AudiobookPushReuseMissing():
+            // 整包不指明任何文件，不会得到这个回答。
+            throw SyncBackendError(
+              'Peer asked for files a whole audiobook package already has',
+            );
           case AudiobookPushDeferred(:final String reason):
             // host 拒收、它那份没动（正在播 / 刚被改过）：下一轮按新的清单重新判。
             debugPrint(
@@ -474,10 +497,17 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
         }) async {
           File? tmp;
           try {
-            tmp = resumableTmpFile('audiobook', key, '.fushiaudio');
-            await backend.getRemoteAudiobook(
+            final File package = tmp = resumableTmpFile(
+              'audiobook',
               key,
-              tmp,
+              '.fushiaudio',
+            );
+            await fetchRemoteAudiobook(
+              client: backend,
+              packages: _packages,
+              remoteIdentity: key,
+              localIdentity: key,
+              dest: package,
               onProgress: (double f, [int? b]) {
                 onProgress?.call(f);
                 // 与书架手动补拉同一口径：总量 = 已传 ÷ 比例（比例为 0 时未知）。
@@ -492,16 +522,17 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
                   fileBytes: b,
                 );
               },
-            );
-            // 用本地 EPUB 的 bookKey 作 override：远端 key 已等于本地 EPUB 的 bookKey
-            // （toPull 已由 localBookKeys 筛过），显式 override 保写入行与 EPUB 可配对。
-            // 下载期间用户开始播这本 / 改了这本：本机那份没动，不算失败（任务卡上也不
-            // 写「下载失败」），下一轮重新判。
-            refused = await _packages.installAudioDatabasePackageIfUnchanged(
-              packageFile: tmp,
-              audioDatabaseRoot: _audioDatabaseRoot,
-              bookKeyOverride: key,
-              expected: expected,
+              // 用本地 EPUB 的 bookKey 作 override：远端 key 已等于本地 EPUB 的 bookKey
+              // （toPull 已由 localBookKeys 筛过），显式 override 保写入行与 EPUB 可配对。
+              // 下载期间用户开始播这本 / 改了这本：本机那份没动，不算失败（任务卡上也不
+              // 写「下载失败」），下一轮重新判。
+              install: () async => refused = await _packages
+                  .installAudioDatabasePackageIfUnchanged(
+                    packageFile: package,
+                    audioDatabaseRoot: _audioDatabaseRoot,
+                    bookKeyOverride: key,
+                    expected: expected,
+                  ),
             );
             if (refused != null) return;
             // 与书架手动下载同一个记录入口：记下这份包是 host 哪一版，之后 host 换了
@@ -510,7 +541,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               db: _db,
               client: backend,
               key: remoteAudiobookRevisionKeyForBook(key),
-              package: tmp,
+              package: package,
             );
           } finally {
             _safeDelete(tmp);
@@ -552,6 +583,20 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     } finally {
       sweepActive = false;
     }
+  }
+
+  /// 本机有声书 [bookKey] 的文件里 host 那本已有的，推的时候不必再传。host 不支持增量包 →
+  /// 空集。
+  Future<Set<AudiobookPackageFile>> _audiobookFilesOnHost(
+    InterconnectSyncBackend backend,
+    String bookKey,
+  ) async {
+    final Set<AudiobookPackageFile> own = await reusableAudiobookFiles(
+      backend,
+      _packages,
+      bookKey,
+    );
+    return own.isEmpty ? own : backend.checkRemoteAudiobookFiles(bookKey, own);
   }
 
   /// 两端都有音频的书（[bothHaveAudio]，wire 身份 = bookKey）这一轮各该推、该拉还是
