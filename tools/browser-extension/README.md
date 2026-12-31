@@ -37,6 +37,7 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `THIRD_PARTY_LICENSES.md` | — | 随扩展分发的第三方版权与许可文本（当前含 asbplayer MIT） |
 | `subtitle-adapters.js` | 隔离 | 纯函数字幕解析器：WebVTT/SRT、TTML、Bilibili JSON + Netflix 取词/标题 |
 | `bridge-shim.js` | 隔离 | 垫掉 app 内 WebView 桥（`flutter_inappwebview.callHandler`）→ chrome 消息，复用 vendor/popup.js |
+| `mined-cards.js` | 隔离 + 扩展页 | 已有卡片的列出 / 打开 / 撤销覆写（`/api/anki/matches`、`note/open`、`overwrite/undo`），页内弹窗与侧边栏共用；主机没有这组端点（旧 app、fushi_server）时退回「新增为重复卡 / 取消」 |
 | `scan.js` | 隔离 | 取词纯函数（词窗扩展/句子抽取） |
 | `self-update.js` | SW/options | 自更新决策纯状态机 + 状态文案（node 可测） |
 | `connection-address.js` | SW/options | 地址的唯一解析口（纯函数）：Host 栏（裸主机 / IPv6 / `主机:端口` / `http(s)://` 完整地址）+ 端口栏 + 自动配置 → 请求用的 base 与端口；认不出的给错误码。别处不拼 `http://`、不读 `URL.port` |

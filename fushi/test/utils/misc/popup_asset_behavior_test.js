@@ -3073,6 +3073,61 @@ testAppExternalPanelSwapsMainDefinition().catch((error) => {
   process.exitCode = 1;
 });
 
+// 反馈 NRFGJuBBVY：✓ 上的提示只写宿主做得到的事；刚覆写过的卡在面板里能撤销。
+async function testMinedHintFollowsHostAndOverwriteCanBeUndone() {
+  for (const [reply, hint] of [
+    [true, '右键或长按：覆写 / 查看已有卡片'],
+    [{ duplicate: true, manageable: true }, '右键或长按：覆写 / 查看已有卡片'],
+    [{ duplicate: true, manageable: false }, '右键或长按：新增为重复卡'],
+  ]) {
+    const context = loadPopup();
+    const calls = newCalls();
+    stubAppExternalHost(context, {
+      matches: [
+        { noteId: 9002, noteCollection: 'c', preview: '旧', canUndoOverwrite: true },
+        { noteId: 9003, noteCollection: 'c', preview: '別' },
+      ],
+      calls,
+    });
+    const undone = [];
+    const base = context.window.flutter_inappwebview.callHandler;
+    context.window.flutter_inappwebview.callHandler = (name, payload) => {
+      if (name === 'duplicateCheck') return Promise.resolve(reply);
+      if (name !== 'undoUpdateEntry') return base(name, payload);
+      undone.push(payload);
+      return Promise.resolve({ ok: true, message: '已恢复', canUndo: false });
+    };
+    const mineButton = buildMineHeader(context);
+    await flush();
+    assert.equal(mineButton.dataset.mined, '1');
+    assert.equal(context.minedManageHint(), hint);
+
+    const click = mineButton.onclick();
+    await flush();
+    const panel = context.document.querySelector('.mined-action-panel');
+    const all = (node, cls, out = []) => {
+      if (node.classList?.contains(cls)) out.push(node);
+      for (const child of node.children ?? []) all(child, cls, out);
+      return out;
+    };
+    const buttons = all(panel, 'mined-overwrite-undo');
+    assert.equal(buttons.length, 1, 'only the card that was just overwritten offers the undo');
+    await buttons[0].onclick();
+    await flush();
+    assert.deepStrictEqual({ ...undone[0] }, { noteId: 9002, noteCollection: 'c' });
+    assert.equal(all(panel, 'mined-definition-status')[0].textContent, '已恢复');
+    assert.equal(buttons[0].style.display, 'none');
+    findPanelButton(context, '取消').onclick();
+    await click;
+    assert.equal(calls.updateEntry.length + calls.mineEntry.length, 0);
+  }
+}
+
+testMinedHintFollowsHostAndOverwriteCanBeUndone().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
 async function testAppExternalPanelCancelWritesNothing() {
   const context = loadPopup();
   context.window.allowDupes = false;

@@ -13,7 +13,7 @@ import '../sched/sched_dist_job.dart'
     show planSchedTest, SchedPlanError, SchedTestJobSpec, SchedTestPlan;
 import 'dist_plan.dart' show DistPlatform, DistUnit;
 import 'heavy_test_closure.dart' show testClosureFiles;
-import 'light_client.dart' show kLightClient, selfCommand;
+import 'self_program.dart' show kLightClient, selfCommand;
 import 'step_processes.dart' show inStepProcesses, StepProcesses;
 import 'suite_inputs.dart' show SuiteInputs;
 import 'suite_results.dart' show SuiteMemory, SuiteRecall, SuiteResultStore;
