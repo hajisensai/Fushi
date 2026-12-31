@@ -52,7 +52,12 @@ void main() {
     Future<T> io<T>(Future<T> Function() body) async =>
         (await tester.runAsync(body)) as T;
     Future<void> until(bool Function() done, String what) async {
-      await pumpRealUntil(tester, done, what: what);
+      await pumpRealUntil(
+        tester,
+        done,
+        what: what,
+        pumpStep: const Duration(milliseconds: 50),
+      );
       await tester.pump(const Duration(seconds: 1));
     }
 
@@ -80,7 +85,8 @@ void main() {
       readMedia: (String _) async => null as Uint8List?,
       mayPurge: (String token) async => allowed && token == 'tok',
     );
-    final SrsRemoteHostClient client = SrsRemoteHostClient(
+    // 在真实时钟里建（runAsync）：假时钟里建的客户端等不到应答。
+    SrsRemoteHostClient connect() => SrsRemoteHostClient(
       repository: SyncRepository(db),
       peer: const FushiClientUrl(
         url: 'http://host:8765',
@@ -114,7 +120,7 @@ void main() {
       }),
     );
     final SrsRemoteStore remote = await io(
-      () => SrsRemoteStore.connect(client, engine: FfiFsrsEngine.create()),
+      () => SrsRemoteStore.connect(connect(), engine: FfiFsrsEngine.create()),
     );
 
     int mounted = 0;
@@ -179,7 +185,6 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 5));
-    client.cancelPending();
     await io(db.close);
   });
 }
