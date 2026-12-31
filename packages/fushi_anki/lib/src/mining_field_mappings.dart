@@ -51,6 +51,9 @@ class MiningFieldMappings {
   bool get consumesSentence =>
       AnkiHandlebarOptions.anyFieldConsumesSentence(byField);
 
+  bool get consumesCardImage =>
+      AnkiHandlebarOptions.anyFieldConsumesCardImage(byField);
+
   bool get consumesSentenceAudio =>
       AnkiHandlebarOptions.anyFieldConsumesSentenceAudio(byField);
 }

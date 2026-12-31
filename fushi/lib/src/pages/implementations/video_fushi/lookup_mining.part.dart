@@ -943,8 +943,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Future<CardSourceLink?> resolveSourceLink() async {
       final String? fingerprint;
       if (VideoSourceFingerprint.isLocalPath(localSourcePath)) {
-        fingerprint = await VideoSourceFingerprint.instance.fingerprint(
-          localSourcePath!,
+        fingerprint = await libraryVideoFullHash(
+          appModel.database,
+          bookUid: sourceUid,
+          path: localSourcePath!,
         );
       } else if (contentAddressedStream) {
         fingerprint = null;

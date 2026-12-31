@@ -69,12 +69,10 @@ cd "$root/native/$crate" 2>/dev/null || {
   echo "rust_test: no crate at native/$crate" >&2
   exit 64
 }
-# A whole suite is heavy work: through this machine's scheduler (which may give
-# it to a cloud machine). A few tests by name are an edit loop and run here.
-if [ "${#filters[@]}" -eq 0 ]; then
-  . "$root/tool/heavy_enter.sh"
-  heavy_cwd="$root" heavy_enter "$root/tool/rust_test.sh" "$crate" ${args[@]+"${args[@]}"}
-fi
+# Through this machine's scheduler: a whole suite may go to a cloud machine, and
+# whatever compiles here does it within this machine's compiler threads.
+. "$root/tool/heavy_enter.sh"
+heavy_cwd="$root" heavy_compiles=1 heavy_enter "$root/tool/rust_test.sh" "$crate" ${args[@]+"${args[@]}"}
 # cargo sets this for the tests it runs; tests that read it at run time expect it.
 CARGO_MANIFEST_DIR="$(pwd -W 2>/dev/null || pwd)"
 export CARGO_MANIFEST_DIR

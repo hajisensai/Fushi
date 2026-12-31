@@ -583,6 +583,39 @@ void main() {
       );
     });
 
+    test('a runner that reported success without a word of some suites is no '
+        'verdict: infra, still not green, those suites no red (BUG-6986)', () {
+      const List<String> three = <String>[
+        'test/a_test.dart',
+        'test/b_test.dart',
+        'test/c_test.dart',
+      ];
+      final List<String> partly = _run(three.sublist(0, 1));
+      final DistBatchResult r = _result(three, partly);
+      expect(r.missingSuites, three.sublist(1));
+      expect(r.suitesUnreported, contains('2 suite(s) produced no events'));
+      expect(r.infraError, r.suitesUnreported);
+      expect(r.failure, r.suitesUnreported, reason: 'still no green');
+      expect(failedSuitesOf(r), isEmpty);
+      expect(classifyRerun(r), DistRerunOutcome.rerunInfra);
+      // Red, by its exit code or by a test: a verdict as before.
+      final DistBatchResult exited = _result(three, partly, exitCode: 1);
+      expect(exited.infraError, isNull);
+      expect(exited.failure, isNotNull);
+      final DistBatchResult red = _result(
+        three,
+        failing(three.sublist(0, 2), 0),
+        exitCode: 1,
+      );
+      expect(red.infraError, isNull);
+      expect(failedSuitesOf(red), contains('test/a_test.dart'));
+      // The infrastructure reason given stays the reason.
+      expect(
+        _result(three, partly, infra: 'timed out').infraError,
+        'timed out',
+      );
+    });
+
     test('the report says which, and that the verdict stands', () {
       final String text = renderDistFollowUp(
         reruns: const <DistRerun>[

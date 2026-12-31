@@ -291,6 +291,9 @@ void main() {
   /// 非空 = 选角表从磁盘读，书属于这个系列（空串 = 不属于任何系列）。
   late String? series;
 
+  /// 书架上当作没有的书（没有 / 上锁）。
+  late Set<String> hiddenBooks;
+
   /// 一张 [width]×[height] 的图，返回绝对路径。
   String picture(String name, int width, int height) {
     final File file = File(p.join(tmp.path, name));
@@ -325,6 +328,7 @@ void main() {
     annotateBlocker = null;
     aiAssigned = true;
     series = null;
+    hiddenBooks = <String>{};
     tasks = TtsCastAnnotateTasks(
       runner: (TtsCastAnnotateTask task) => annotator(task),
       blocker: (String _) => annotateBlocker,
@@ -335,6 +339,7 @@ void main() {
       ),
       queue: () => queue,
       bookRow: (String bookKey) async => switch (bookKey) {
+        _ when hiddenBooks.contains(bookKey) => null,
         'b1' || 'b2' || 'gone' => _row(bookKey, 'epub'),
         'm1' => _row(bookKey, 'manga'),
         _ => null,
@@ -1930,6 +1935,31 @@ void main() {
         ),
         _failure(404),
       );
+    });
+
+    test('系列里上锁的一卷：不列、点不到名，头像也不说从它起用', () async {
+      series = 's1';
+      await seedCast();
+      await set(<String, Object?>{'illustration': 1, 'volume': 'book:b2'});
+      hiddenBooks = <String>{'b2'};
+      final Map<Object?, Object?> r =
+          await _call(routes, 'GET', _path('b1', '/cast/illustrations'))
+              as Map<Object?, Object?>;
+      expect(r['volumes'], <Map<String, Object?>>[
+        <String, Object?>{'volume': 'book:b1', 'title': 'One'},
+      ]);
+      await expectLater(
+        () => _call(
+          routes,
+          'GET',
+          _path('b1', '/cast/illustrations'),
+          query: const <String, String>{'volume': 'book:b2'},
+        ),
+        _failure(404),
+      );
+      final Object? cast = await _call(routes, 'GET', _path('b1', '/cast'));
+      expect('$cast', contains('series'));
+      expect('$cast', isNot(contains('book:b2')));
     });
 
     // 'tts.studio.cast.avatar.set'

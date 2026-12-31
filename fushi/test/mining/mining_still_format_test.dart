@@ -28,6 +28,12 @@ import '../helpers/source_corpus.dart';
 /// 4. 扩展名跟随**实际字节**而非所选格式（不写出 `.png` 里装 JPEG 的卡）；
 /// 5. 不传 stillFormat 的调用点（含所有旧测试）逐字节等价于改动前。
 class _FakeRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? minedContext;
 
   /// 落卡那一刻读到的封面字节，按路径记。引擎在落卡后就删掉本张卡的私有临时目录

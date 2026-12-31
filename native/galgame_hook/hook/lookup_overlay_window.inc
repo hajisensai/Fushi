@@ -399,6 +399,18 @@ void PollOverlayFrame() {
     return;
   }
   if (g_overlay.outside_dismiss_pending) return;
+  // 卡片交给 host 的直连窗口呈现：只收位图窗，被查整词的区间记下来（与 dismiss 相反，
+  // 这笔查词仍开着）。
+  if ((frame->flags & fushi_voice_hook::kLookupFrameDirectSurface) != 0) {
+    g_overlay.last_presented_seq = seq_before;
+    if (frame->highlight_len > 0) {
+      SetLookupTermHighlight(frame->highlight_start, frame->highlight_len);
+    } else {
+      ClearLookupTermHighlight();
+    }
+    HideOverlay();
+    return;
+  }
   // 制卡截图的临时抑制**不是** dismiss：只把卡片藏起来，不动 host 那侧的会话状态。
   // 确认延后一轮（见函数开头）。
   if ((frame->flags & fushi_voice_hook::kLookupFrameCaptureSuppress) != 0) {
@@ -408,8 +420,7 @@ void PollOverlayFrame() {
     g_overlay.pending_suppress_ack_seq = seq_before;
     return;
   }
-  // 只更新高亮的帧按定义不带像素，过不了 IsLookupFrameSane。通用呈现器把高亮画在
-  // 引擎自己的图层上这件事做不到（那是 KiriKiri 专属），所以这里**消费掉**它而不是
+  // 只更新高亮的帧按定义不带像素，过不了 IsLookupFrameSane，在这里**消费掉**而不是
   // 判成坏帧——不消费会每 16ms 重复命中同一槽，判成坏帧则会点亮误导性的 frame_rejected。
   // BUG-2087：区间本身记下来，自带高亮窗的适配器（SGRE）在卡片可见期间画它。
   if ((frame->flags & fushi_voice_hook::kLookupFrameHighlightOnly) != 0) {

@@ -39,6 +39,7 @@ using fushi_voice_hook::kClipCount;
 using fushi_voice_hook::kLookupBitmapBytes;
 using fushi_voice_hook::kLookupFrameCount;
 using fushi_voice_hook::kLookupFrameCaptureSuppress;
+using fushi_voice_hook::kLookupFrameDirectSurface;
 using fushi_voice_hook::kLookupFrameDismiss;
 using fushi_voice_hook::kLookupFrameHighlightOnly;
 using fushi_voice_hook::kLookupInputSlotCount;
@@ -499,6 +500,10 @@ void TestShouldApplyTruthTable() {
       // submit D=7 后，B=5 的卡片/收卡都作废。
       {11, 5, 0, kPresented, 7, 7, false,
        "submit D 后迟到的 present B 必须拒绝"},
+      {11, 5, kLookupFrameDirectSurface, kPresented, kCurrentAnyHit,
+       5, true, "直连帧属于 submit：鼠标已移到别的字也必须应用"},
+      {11, 5, kLookupFrameDirectSurface, kPresented, 7, 7, false,
+       "上一笔 submit 的直连帧不得给新查词画高亮"},
       {11, 5, kLookupFrameDismiss, kPresented, 7, 7, false,
        "submit D 后迟到的 dismiss(B) 不得收掉 D"},
   };
@@ -567,8 +572,15 @@ void TestCaptureSuppressHasExactControlIdentity() {
   Check((kLookupFrameCaptureSuppress & kLookupFrameHighlightOnly) == 0,
         "capture-suppress 与 highlight-only 必须是互斥位");
 
+  Check(kLookupFrameDirectSurface == 0x00000008u &&
+            (kLookupFrameDirectSurface &
+             (kLookupFrameDismiss | kLookupFrameHighlightOnly |
+              kLookupFrameCaptureSuppress)) == 0,
+        "direct-surface 必须是独立位：它表示卡还开着，不能与收卡混用");
+
   const uint32_t ordinary_or_mixed_flags[] = {
       0,
+      kLookupFrameDirectSurface,
       kLookupFrameDismiss,
       kLookupFrameHighlightOnly,
       kLookupFrameDismiss | kLookupFrameCaptureSuppress,

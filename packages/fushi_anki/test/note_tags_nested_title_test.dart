@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
-/// 只为调到 `@protected` 的 [BaseAnkiRepository.buildNoteTags]。
+/// 只为调到 `@protected` 的 [BaseAnkiRepository.buildNoteTags] 与 [newNoteTags]。
 class _TagRepository extends BaseAnkiRepository {
   List<String> tags(
     String userTags, {
@@ -21,6 +21,11 @@ class _TagRepository extends BaseAnkiRepository {
     titleTag: titleTag,
     collectionTag: collectionTag,
   );
+
+  Future<List<String>> newTags(
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) => newNoteTags(settings, context);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -80,12 +85,16 @@ void main() {
         ];
       };
       const settings = AnkiSettings(tags: 'Old');
-      expect(await repo.newNoteUserTags(settings, ctx), 'Old');
+      expect(await repo.newTags(settings, ctx), <String>['Old', 'fushi']);
       expect(reads, 0);
       final AnkiSettings enabled = AnkiSettings.fromJson(
         settings.copyWith(includeWorkTags: true).toJson(),
       );
-      expect(await repo.newNoteUserTags(enabled, ctx), 'Old Story::Test_Tag');
+      expect(await repo.newTags(enabled, ctx), <String>[
+        'Old',
+        'Story::Test_Tag',
+        'fushi',
+      ]);
       expect(reads, 1);
     },
   );

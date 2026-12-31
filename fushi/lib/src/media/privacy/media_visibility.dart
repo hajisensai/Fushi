@@ -160,6 +160,13 @@ final class MediaVisibility {
   /// 字幕书 / 有声书（`srt_books.uid`）。
   bool hidesSrtBook(String uid) => hides(TagHostKind.srt, uid);
 
+  /// 能读 / 能听的一部作品：正文书与配对的字幕书是同一部，任一上锁（含所在合集上锁）都算。
+  /// 按键取作品的地方用它；手里只有一种键时只给那一种。
+  bool hidesReading({String? bookKey, String? srtUid}) =>
+      _pending ||
+      (bookKey != null && bookKey.isNotEmpty && hidesWork(key: bookKey)) ||
+      (srtUid != null && srtUid.isNotEmpty && hidesWork(key: srtUid));
+
   /// 视频文件（`video_books.book_uid`）。
   bool hidesVideo(String bookUid) => hides(TagHostKind.video, bookUid);
 

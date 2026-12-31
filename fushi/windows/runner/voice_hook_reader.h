@@ -599,11 +599,12 @@ class VoiceHookReader {
   // 投一帧 width=height=0 的**空帧**让注入侧收卡。空帧是 IsLookupFrameSane 之外的
   // 显式哨兵（那个函数按定义拒绝 0 宽高），故这里不过它那道闸。
   // ⚠️ 注入侧当前尚无这条分支，空帧会被两道过滤挡下——细节与 file:line 见 .cpp 实现处。
-  /// 只更新高亮的无像素帧：卡片内容不变时（悬停换字）走这条，跳过整轮抓帧与
-  /// 全卡 memcpy。见实现处注释。
-  VoiceHookLookupError WriteLookupHighlight(const VoiceHookLookupPresent& meta);
-
   VoiceHookLookupError WriteLookupDismiss(uint64_t seq);
+
+  // 卡片已由 host 的直连窗口呈现：让注入侧收掉残留的位图卡，并画上 [meta] 里被查整词的
+  // 高亮区间（kLookupFrameDirectSurface）。与 dismiss 身份分离——这笔查词仍开着。
+  VoiceHookLookupError WriteLookupDirectSurface(
+      const VoiceHookLookupPresent& meta);
 
   // 制卡截图专用的临时隐藏帧。它与 dismiss 身份分离：不会推进游戏侧 Esc fence，下一张
   // full frame 即恢复。这里只负责发布并返回 publish_seq；异步等待 hook 的下一帧确认由
