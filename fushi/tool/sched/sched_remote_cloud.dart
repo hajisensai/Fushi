@@ -832,11 +832,15 @@ class CloudLink {
     final String branch = _branch(CloudLeg.outbox);
     final String? tip = (await _tips())[branch];
     if (tip != null && tip != _outTip) {
-      final Map<String, String> files = await box.fetch(branch);
-      final String? state = files[kCloudStateFile];
-      final CloudOut? said = state == null
-          ? null
-          : CloudOut.decode(await box.read(state));
+      final Map<String, String> files;
+      final CloudOut? said;
+      try {
+        files = await box.fetch(branch);
+        final String? state = files[kCloudStateFile];
+        said = state == null ? null : CloudOut.decode(await box.read(state));
+      } on CloudBoxError catch (e) {
+        throw CloudUnread(e.message);
+      }
       if (said != null) {
         final bool first = _outTip == null;
         _outTip = tip;
@@ -860,8 +864,13 @@ class CloudLink {
             closed: true,
           );
         }
-        for (final _CloudCall c in _calls.values.toList()) {
-          await _deliver(c, said, files);
+        try {
+          for (final _CloudCall c in _calls.values.toList()) {
+            await _deliver(c, said, files);
+          }
+        } on CloudBoxError catch (e) {
+          // The next word has what could not be read again.
+          throw CloudUnread(e.message);
         }
         for (final _CloudCall c in _sending.toList()) {
           if (said.boot != c.boot) c.lost(_replaced);
@@ -1459,7 +1468,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     try {
       await link.look();
     } on Object catch (e) {
-      return SchedProbe(reachable: false, why: 'the mailbox: $e');
+      // It said something there, only not what: as in [CloudLink._watch], its
+      // silence counts, not a git here.
+      if (e is! CloudUnread || link.up == null || link.mayHaveLeft) {
+        return SchedProbe(reachable: false, why: 'the mailbox: $e');
+      }
     }
     final CloudOut? up = link.up;
     if (up == null) {

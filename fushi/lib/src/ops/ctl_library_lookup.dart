@@ -217,21 +217,8 @@ final class CtlLibraryLookup {
       (await srt(id))?.title;
 
   /// 作品图谱的端点（`<kind>:<key>`）是不是上锁的作品。
-  Future<bool> hidesEndpoint(MediaLinkKind kind, String key) async {
-    final MediaVisibility v = await visibility();
-    return switch (kind) {
-      MediaLinkKind.book ||
-      MediaLinkKind.audiobook => v.hidesReading(bookKey: key),
-      MediaLinkKind.videoEpisode => v.hidesVideo(key),
-      MediaLinkKind.videoCollection => switch (collectionIdOfTagEntryKey(key)) {
-        final int id => v.hidesCollection(id),
-        null => false,
-      },
-      MediaLinkKind.game => v.hidesGame(key),
-      MediaLinkKind.musicTrack => v.hidesMusicTrack(key),
-      MediaLinkKind.musicAlbum => v.hidesMusicAlbum(key),
-    };
-  }
+  Future<bool> hidesEndpoint(MediaLinkKind kind, String key) async =>
+      (await visibility()).hidesEndpoint(kind, key);
 }
 
 /// [CtlLibraryLookup.hidesFiles] 的一次性缓存，只随口径固定的实例存在。

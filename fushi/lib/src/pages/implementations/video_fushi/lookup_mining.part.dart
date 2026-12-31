@@ -127,8 +127,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
     if (cue == null) return null;
     return AudioPlaybackRange(
       audioFileIndex: 0,
-      startMs: cue.startMs,
-      endMs: cue.endMs,
+      startMs: cue.shownStartMs,
+      endMs: cue.shownEndMs,
     );
   }
 
@@ -148,10 +148,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     }
     final List<AudioCue> cues = controller.cueStreamOwning(anchor);
     // 反馈 rLCxUJ-2i4：「句」按同时显示的多行合一切（[groupSimultaneousCues]）——ASS 把
-    // 一句拆成几条起止相同的 Dialogue 时，「上 1 句」不能取到同一句的另一行。
-    final List<List<AudioCue>> sentences = groupSimultaneousCues(cues);
+    // 一句拆成几条起止相同的 Dialogue 时，「上 1 句」不能取到同一句的另一行。逐帧招牌字
+    // 先合成一条（[foldSignRuns]），不然「上 5 句」全是同一块招牌。
+    final List<List<AudioCue>> sentences = groupSimultaneousCues(
+      foldSignRuns(cues),
+    );
     final int idx = sentences.indexWhere(
-      (List<AudioCue> group) => group.any((AudioCue c) => identical(c, anchor)),
+      (List<AudioCue> group) =>
+          group.any((AudioCue c) => isSameShownCue(c, anchor)),
     );
     if (idx < 0) {
       _miningDraft.setContext();
@@ -338,12 +342,13 @@ extension _VideoLookupMining on _VideoFushiPageState {
       // 聊天里查的词按聊天写句子，片段仍用卡片自己记的（BUG-6490）。
       final String text = _lastLookupOrigin == VideoLookupTextOrigin.chat
           ? _lastLookupSentence.trim()
-          : controller.miningCues
+          : foldSignRuns(controller.miningCues)
                 .where((AudioCue cue) {
                   final int delayMs = controller.delayMsForCue(cue);
-                  return miningClipTimeMs(cue.endMs, delayMs) >
+                  return miningClipTimeMs(cue.shownEndMs, delayMs) >
                           restored!.startMs! &&
-                      miningClipTimeMs(cue.startMs, delayMs) < restored.endMs!;
+                      miningClipTimeMs(cue.shownStartMs, delayMs) <
+                          restored.endMs!;
                 })
                 .map((AudioCue cue) => cue.text)
                 .join('\n');
@@ -394,8 +399,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
           ? null
           : AudioPlaybackRange(
               audioFileIndex: 0,
-              startMs: cue.startMs,
-              endMs: cue.endMs,
+              startMs: cue.shownStartMs,
+              endMs: cue.shownEndMs,
             ),
     );
     // TODO-680 / BUG-392：mergedRange / cue 的 startMs/endMs 都是字幕文件坐标，裁

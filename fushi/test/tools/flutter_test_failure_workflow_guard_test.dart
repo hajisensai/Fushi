@@ -60,9 +60,10 @@ void main() {
       );
       expect(
         workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
-        // 只有「合并内容与 PR 头相同、且 PR 全量已绿」才缩成 checks，其余一律整张矩阵。
+        // 只有「合并内容与 PR 头相同、且 PR 全量已绿」才缩成 checks；验过签名的单测分片由
+        // parts 去掉（release_signed_shards_guard_test.dart）；其余一律整张矩阵。
         r"${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && "
-        '\'["checks"]\' || '
+        '\'["checks"]\' || needs.suite-timings-pick.outputs.parts || '
         '\'["packages","0","1","2","3","4","5","6","7","8","checks"]\') }}',
       );
       expect(
@@ -70,7 +71,8 @@ void main() {
           'main.yml',
           'affected-tests',
         )['strategy']['matrix']['shard'],
-        [0, 1, 2, 3, 4, 5],
+        // plan 给的是还要跑的片；下面「一片都不漏」实跑那一步。
+        r'${{ fromJSON(needs.plan.outputs.affected_shards) }}',
       );
       // Coverage was never uploaded or read by anything and roughly doubled the
       // PR suite (130-175 min vs 73 min without it). Re-adding it needs a
