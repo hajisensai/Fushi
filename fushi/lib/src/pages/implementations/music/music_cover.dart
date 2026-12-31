@@ -209,8 +209,14 @@ class MusicCover extends StatelessWidget {
 /// （[FushiCoverBlock.disc]）的唱片：[MusicDiscFace] 按量出的印刷区对正、轮毂
 /// 透明，自带投影（原型 `.dc`：`0 10px 26px rgba(0,0,0,.55)`；投影在轮毂处裁掉，
 /// 所以不能由色块画整圆投影）。
-Widget musicDiscArtImage(String path) => MusicDiscFace(
+Widget musicDiscArtImage(
+  String path, {
+  required String? coverPath,
+  required String? embeddedFromPath,
+}) => MusicDiscFace(
   path: path,
+  coverPath: coverPath,
+  embeddedFromPath: embeddedFromPath,
   shadows: const <BoxShadow>[
     BoxShadow(color: Color(0x8C000000), offset: Offset(0, 10), blurRadius: 26),
   ],

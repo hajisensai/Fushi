@@ -6,7 +6,7 @@
 #include <cstdint>
 
 namespace gamepad {
-// Fushi patch (BUG-7016): whether a /dev/input/jsN node is a controller,
+// Fushi patch (BUG-7019): whether a /dev/input/jsN node is a controller,
 // from the key codes of its buttons (JSIOCGBTNMAP).
 //
 // The kernel's joydev gives a jsN to every device that reports absolute X / Y,

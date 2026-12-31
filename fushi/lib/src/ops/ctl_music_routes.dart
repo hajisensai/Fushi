@@ -22,6 +22,7 @@ import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
@@ -267,6 +268,8 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     );
     final MediaVisibility visibility = await MediaVisibility.load(db);
     bool visible(MusicPlayItem item) {
+      // 凭别的设备的口令临时放的：不给控制通道 / AI 看（那边会留对话存档）。
+      if (!MusicTrackPrivacy.pathMayLeaveTrace(item.path)) return false;
       final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
       if (visibility.hidesMusicTrack(item.trackUid) ||
           (item.albumUid != null &&

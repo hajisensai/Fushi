@@ -403,6 +403,38 @@ Future<void> _changePluginLock(
   }
 }
 
+/// 「允许 / 不再允许我的设备临时用」：上了锁的插件才有（拍板台 tDyEtCXue1）。
+String _guestAction(
+  LocalMusicPluginManager manager,
+  InstalledMusicPlugin plugin,
+) => manager.isGuestAllowed(plugin.id)
+    ? t.music_plugins_guest_deny
+    : t.music_plugins_guest_allow;
+
+Future<void> _changePluginGuest(
+  BuildContext context,
+  LocalMusicPluginManager manager,
+  InstalledMusicPlugin plugin,
+) async {
+  final bool allow = !manager.isGuestAllowed(plugin.id);
+  if (allow) {
+    final bool confirmed = await showFushiConfirmDialog(
+      context: context,
+      title: plugin.info?.manifest.name ?? plugin.id,
+      message: t.music_plugins_guest_hint,
+      confirmLabel: t.music_plugins_guest_allow,
+    );
+    if (!confirmed) return;
+  }
+  try {
+    await manager.setGuestAllowed(plugin.id, allow);
+  } on Object catch (error) {
+    FushiToast.show(
+      msg: t.media_privacy_save_failed(reason: musicPluginErrorText(error)),
+    );
+  }
+}
+
 /// Apple 版的一个已装插件：[AppleMusicListRow]（行尾 Apple 开关）+ 需要登录时的账号
 /// 子行。点行 / Enter / 右键都弹同一份菜单（权限 · 卸载），菜单锚在行上。
 class _ApplePluginRow extends StatelessWidget {
@@ -445,6 +477,13 @@ class _ApplePluginRow extends StatelessWidget {
             run: (BuildContext c) =>
                 _changePluginLock(c, appModel, manager, plugin),
           ),
+          if (manager.isLocked(plugin.id))
+            MusicMenuAction(
+              id: 'guest',
+              label: _guestAction(manager, plugin),
+              icon: FushiIcons.devices,
+              run: (BuildContext c) => _changePluginGuest(c, manager, plugin),
+            ),
           MusicMenuAction(
             id: 'uninstall',
             label: t.music_plugins_uninstall,
@@ -563,6 +602,16 @@ class _PluginTile extends StatelessWidget {
                   label: Text(_lockAction(manager, plugin)),
                 ),
               ),
+              if (manager.isLocked(plugin.id))
+                FushiPressScale(
+                  child: FushiTextButton.icon(
+                    key: ValueKey<String>('music-plugin-guest-${plugin.id}'),
+                    onPressed: () =>
+                        unawaited(_changePluginGuest(context, manager, plugin)),
+                    icon: const FushiIcon(FushiIcons.devices),
+                    label: Text(_guestAction(manager, plugin)),
+                  ),
+                ),
               FushiPressScale(
                 child: FushiTextButton.icon(
                   key: ValueKey<String>('music-plugin-uninstall-${plugin.id}'),
