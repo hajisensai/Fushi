@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show FlutterView;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -89,6 +89,7 @@ import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/webview/webview_content_gestures.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -118,16 +119,6 @@ export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrit
 ///
 /// 恢复：把本常量改成 true，回调链、JS 处理器、i18n 注入都还在。
 const bool kSentenceContextPickerEnabled = false;
-
-/// board-1117：查词弹窗 WebView 在 Flutter 手势竞技场里挂的 [LongPressGestureRecognizer]
-/// （5deeb754d 加，用途是让长按把手势让给 WebView 的原生选词把手）本来吃 Flutter 默认
-/// `kLongPressTimeout`（500ms）——用户反馈「popup 里长按选中文字的等待时间太长」。
-/// 这个 recognizer 只为触发原生选区，并不需要跟系统长按菜单对齐 500ms；缩短 deadline
-/// 让原生选词更跟手。250ms 明显高于点按（tap 立即），不会把单击查词误判成长按，又比
-/// 500ms 快一倍——与弹窗其它可调交互（滚轮 250~450ms）同量级。
-const Duration kPopupNativeSelectLongPressDuration = Duration(
-  milliseconds: 250,
-);
 
 /// 弹窗 popup.js **自己接管右键（contextmenu）** 的元素——Windows 宿主右键菜单
 /// （[DictionaryPopupWebViewState] 的搜索 / 复制 showMenu）命中它们时必须让位，否则两张
@@ -3888,19 +3879,9 @@ JSON.stringify((function(){
       // 扩展），detector 只在非 WebView 区（顶栏 / 外框留白）收到横拖关窗——TODO-880
       // 的「顶栏/留白横拖关」保留，仅正文区让位给框选。边界由「谁渲染谁吃手势」自然
       // 划定，无坐标特判。
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<LongPressGestureRecognizer>(
-          () => LongPressGestureRecognizer(
-            duration: kPopupNativeSelectLongPressDuration,
-          ),
-        ),
-        Factory<VerticalDragGestureRecognizer>(
-          () => VerticalDragGestureRecognizer(),
-        ),
-        Factory<HorizontalDragGestureRecognizer>(
-          () => HorizontalDragGestureRecognizer(),
-        ),
-      },
+      gestureRecognizers: webViewContentGestureRecognizers(
+        claimsVerticalDrag: true,
+      ),
       initialSettings: InAppWebViewSettings(
         transparentBackground: true,
         // BUG-2790：热引擎（:popup）里走 TLHC，见
