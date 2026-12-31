@@ -532,7 +532,7 @@
   "manga_ocr_import_still_missing": "Vẫn thiếu $count tệp",
   "manga_ocr_import_title": "Nhập mô hình đã tải về",
   "manga_ocr_import_urls_copied": "Đã sao chép liên kết tải",
-  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
+  "manga_ocr_lens_language_auto": "Tự động (theo sách, nếu không có thì tiếng Nhật)",
   "manga_ocr_lens_language_label": "Ngôn ngữ nhận dạng",
   "manga_ocr_local_model": "Mô hình OCR cục bộ",
   "manga_ocr_manager_cancel_book": "Hủy OCR cho manga này",

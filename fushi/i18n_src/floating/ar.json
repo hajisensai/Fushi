@@ -27,7 +27,7 @@
   "floating_ball_ocr_empty": "لم يتم التعرف على أي نص",
   "floating_ball_ocr_failed": "فشل OCR للشاشة",
   "floating_ball_ocr_language_pack_missing": "لا يحتوي Windows على أداة للتعرّف على النص بلغة $language. أضف هذه اللغة (مع التعرّف الضوئي على الحروف) من الإعدادات ← الوقت واللغة ← اللغة والمنطقة",
-  "floating_ball_ocr_language_unsupported": "System text recognition doesn't support $language on this OS version. Switch OCR engine or update the system",
+  "floating_ball_ocr_language_unsupported": "لا يدعم التعرّف على النص في هذا الإصدار من النظام $language. بدّل محرّك OCR أو حدّث النظام",
   "floating_ball_ocr_launch_blocked": "تعذّر على Fushi فتح طلب التقاط الشاشة. اسمح لـ Fushi بعرض النوافذ المنبثقة أثناء التشغيل في الخلفية من إعدادات النظام، ثم حاول مرة أخرى.",
   "floating_ball_ocr_lens_consent_needed": "اسمح باستخدام Google Lens في Fushi أولًا، ثم جرّب OCR الشاشة مرة أخرى",
   "floating_ball_ocr_model_missing": "نزّل نموذج OCR أولًا: الإعدادات ← النماذج ← OCR",

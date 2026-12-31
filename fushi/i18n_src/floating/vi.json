@@ -27,7 +27,7 @@
   "floating_ball_ocr_empty": "Không nhận dạng được văn bản",
   "floating_ball_ocr_failed": "OCR màn hình thất bại",
   "floating_ball_ocr_language_pack_missing": "Windows không có bộ nhận dạng văn bản cho $language. Thêm ngôn ngữ đó (kèm Nhận dạng ký tự quang học) trong Cài đặt → Thời gian & ngôn ngữ → Ngôn ngữ & khu vực",
-  "floating_ball_ocr_language_unsupported": "System text recognition doesn't support $language on this OS version. Switch OCR engine or update the system",
+  "floating_ball_ocr_language_unsupported": "Tính năng nhận dạng văn bản của phiên bản hệ thống này không hỗ trợ $language. Hãy đổi công cụ OCR hoặc cập nhật hệ thống",
   "floating_ball_ocr_launch_blocked": "Fushi không mở được hộp thoại chụp màn hình. Hãy cho phép Fushi hiển thị cửa sổ bật lên khi chạy nền trong cài đặt hệ thống, rồi thử lại.",
   "floating_ball_ocr_lens_consent_needed": "Hãy cho phép Google Lens trong Fushi trước, rồi thử lại OCR màn hình",
   "floating_ball_ocr_model_missing": "Hãy tải mô hình OCR trước: Cài đặt → Mô hình → OCR",

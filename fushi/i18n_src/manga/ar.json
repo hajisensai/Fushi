@@ -532,7 +532,7 @@
   "manga_ocr_import_still_missing": "لا يزال ينقص $count ملف",
   "manga_ocr_import_title": "استيراد نموذج مُنزَّل",
   "manga_ocr_import_urls_copied": "تم نسخ روابط التحميل",
-  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
+  "manga_ocr_lens_language_auto": "تلقائي (حسب لغة الكتاب، وإلا فاليابانية)",
   "manga_ocr_lens_language_label": "لغة التعرّف",
   "manga_ocr_local_model": "نموذج OCR المحلي",
   "manga_ocr_manager_cancel_book": "إلغاء OCR لهذه المانغا",

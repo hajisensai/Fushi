@@ -532,7 +532,7 @@
   "manga_ocr_import_still_missing": "Hâlâ $count dosya eksik",
   "manga_ocr_import_title": "İndirilmiş bir modeli içe aktar",
   "manga_ocr_import_urls_copied": "İndirme bağlantıları kopyalandı",
-  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
+  "manga_ocr_lens_language_auto": "Otomatik (kitaba göre, yoksa Japonca)",
   "manga_ocr_lens_language_label": "Tanıma dili",
   "manga_ocr_local_model": "Yerel OCR modeli",
   "manga_ocr_manager_cancel_book": "Bu manganın OCR'ını iptal et",

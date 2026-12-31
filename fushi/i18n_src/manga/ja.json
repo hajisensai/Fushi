@@ -532,7 +532,7 @@
   "manga_ocr_import_still_missing": "まだ $count 個のファイルが足りません",
   "manga_ocr_import_title": "ダウンロード済みのモデルをインポート",
   "manga_ocr_import_urls_copied": "ダウンロードリンクをコピーしました",
-  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
+  "manga_ocr_lens_language_auto": "自動（本の言語に従い、不明なら日本語）",
   "manga_ocr_lens_language_label": "認識する言語",
   "manga_ocr_local_model": "ローカル OCR モデル",
   "manga_ocr_manager_cancel_book": "このマンガの OCR をキャンセル",

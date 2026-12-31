@@ -27,7 +27,7 @@
   "floating_ball_ocr_empty": "Metin tanınmadı",
   "floating_ball_ocr_failed": "Ekran OCR başarısız oldu",
   "floating_ball_ocr_language_pack_missing": "Windows'ta $language için metin tanıyıcı yok. Bu dili (Optik karakter tanıma ile birlikte) Ayarlar → Saat ve dil → Dil ve bölge altından ekleyin",
-  "floating_ball_ocr_language_unsupported": "System text recognition doesn't support $language on this OS version. Switch OCR engine or update the system",
+  "floating_ball_ocr_language_unsupported": "Bu sistem sürümünün metin tanıma özelliği $language dilini desteklemiyor. OCR motorunu değiştirin veya sistemi güncelleyin",
   "floating_ball_ocr_launch_blocked": "Fushi ekran yakalama istemini açamadı. Sistem ayarlarında Fushi'nin arka planda çalışırken açılır pencere göstermesine izin verin, ardından tekrar deneyin.",
   "floating_ball_ocr_lens_consent_needed": "Önce Fushi'de Google Lens'e izin verin, ardından Ekran OCR'ını tekrar deneyin",
   "floating_ball_ocr_model_missing": "Önce OCR modelini indirin: Ayarlar → Modeller → OCR",
