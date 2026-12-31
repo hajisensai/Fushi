@@ -451,6 +451,12 @@ void main() {
 
     test('命令解析成对应的操作与参数', () {
       expectCall(
+        'playlist-import',
+        <String>['Night Drive.m3u8'],
+        MusicPlaylistOps.importFile,
+        body: <String, Object?>{'path': ctlAbsolutePath('Night Drive.m3u8')},
+      );
+      expectCall(
         'playlist-tracks',
         <String>['p-1'],
         MusicPlaylistOps.listTracks,
@@ -527,6 +533,8 @@ void main() {
       for (final (String command, List<String> args)
           in <(String, List<String>)>[
             ('playlist-tracks', <String>[]),
+            ('playlist-import', <String>[]),
+            ('playlist-import', <String>['a.m3u', 'b.m3u']),
             ('playlist-create', <String>[]),
             ('playlist-rename', <String>['p-1']),
             ('playlist-rm', <String>[]),

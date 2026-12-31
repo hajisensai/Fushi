@@ -3,6 +3,12 @@
 #
 #   bash tool/dart_format.sh check   # CI gate: exit 1 and list files if any is unformatted
 #   bash tool/dart_format.sh fix     # format them in place
+#   bash tool/dart_format.sh check|fix FILE...   # only these (paths from the repository root)
+#
+# Use the last form instead of `dart format FILE`: that one does not notice that
+# the packages of a new worktree are not resolved yet and formats in another
+# style (below). The commit hook checks the staged files with it
+# (tool/git_hooks/secret_guard.sh staged).
 #
 # Why a gate: until 2026-11-01 nearly half the tracked Dart files were never
 # formatted, so every `dart format <touched file>` dragged unrelated reflows
@@ -30,10 +36,11 @@ case "$mode" in
   check) extra=(--output=none --set-exit-if-changed) ;;
   fix) extra=() ;;
   *)
-    echo "usage: bash tool/dart_format.sh check|fix" >&2
+    echo "usage: bash tool/dart_format.sh check|fix [FILE...]" >&2
     exit 64
     ;;
 esac
+shift
 
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
@@ -47,13 +54,29 @@ out_of_scope=(
 
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
-git ls-files -z -- '*.dart' \
+# New files are not in the index yet: they count when they are asked for.
+untracked=()
+[ "$#" -eq 0 ] || untracked=(--cached --others --exclude-standard)
+git ls-files -z ${untracked[@]+"${untracked[@]}"} -- '*.dart' \
   "${out_of_scope[@]}" \
   ':(exclude,glob)**/*.g.dart' \
   ':(exclude,glob)**/*.freezed.dart' \
   ':(exclude,glob)**/*.mocks.dart' >"$list"
+if [ "$#" -ne 0 ]; then
+  # Picked here and not with a pathspec: git 2.x finds nothing for one file name
+  # next to an exclude that starts with **/.
+  asked="$(printf '/%s\n' "${@//\\//}")"
+  while IFS= read -r -d '' f; do
+    case $'\n'"$asked"$'\n' in *$'\n'"/$f"$'\n'*) printf '%s\0' "$f" ;; esac
+  done <"$list" >"$list.asked"
+  mv "$list.asked" "$list"
+fi
 
 if [ ! -s "$list" ]; then
+  if [ "$#" -ne 0 ]; then
+    echo "dart_format: none of these is a Dart file in scope"
+    exit 0
+  fi
   echo "dart_format: no Dart files selected (pathspec broken?)" >&2
   exit 1
 fi
@@ -64,7 +87,20 @@ fi
 # lists) by its own. Without it the formatter would not fail: it would hand
 # the package's files to the next package_config.json up the tree and format
 # them at that package's language version -- a wrong verdict in `check`, a
-# wrong rewrite in `fix`. So an unresolved package is refused here.
+# wrong rewrite in `fix`. So an unresolved package is refused here. With
+# FILE..., only the packages those are in.
+pubspecs() {
+  if [ "$#" -eq 0 ]; then
+    git ls-files -z -- 'pubspec.yaml' '**/pubspec.yaml' "${out_of_scope[@]}"
+    return
+  fi
+  local file dir
+  while IFS= read -r -d '' file; do
+    dir="$(dirname "$file")"
+    while [ "$dir" != . ] && [ ! -f "$dir/pubspec.yaml" ]; do dir="$(dirname "$dir")"; done
+    printf '%s\n' "$dir/pubspec.yaml"
+  done <"$list" | sort -u | tr '\n' '\0'
+}
 unresolved=()
 while IFS= read -r -d '' pubspec; do
   dir="$(dirname "$pubspec")"
@@ -76,10 +112,10 @@ while IFS= read -r -d '' pubspec; do
   if [ ! -f "$config" ]; then
     unresolved+=("$dir (no $config)")
   fi
-done < <(git ls-files -z -- 'pubspec.yaml' '**/pubspec.yaml' "${out_of_scope[@]}")
+done < <(pubspecs "$@")
 if [ "${#unresolved[@]}" -ne 0 ]; then
   printf 'dart_format: package not resolved: %s\n' "${unresolved[@]}" >&2
-  echo "::error title=dart format::Unresolved packages above: their files would be formatted at another package's language version. Run: flutter pub get && bash tool/pub_get_standalone.sh" >&2
+  echo "::error title=dart format::Unresolved packages above: their files would be formatted at another package's language version. Run: (cd fushi && dart pub get --offline) && bash tool/pub_get_standalone.sh   then format again" >&2
   exit 2
 fi
 

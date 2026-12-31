@@ -46,6 +46,7 @@ function loadBridge(opts) {
   player.stateUrls = opts.stateUrls || {};
   player.setCalls = [];
   const watchPlayer = {
+    getMovieId: () => opts.movieId,
     getTimedTextTrackList: () => player.textTracks,
     setTimedTextTrack: (t) => {
       player.setCalls.push(t && t.trackId);
@@ -87,6 +88,9 @@ function loadBridge(opts) {
               },
             }),
             getAPI: () => ({
+              ...(opts.metadata ? {
+                getVideoMetadataByVideoId: (id) => ({ getCurrentVideo: () => opts.metadata[id] || null }),
+              } : {}),
               videoPlayer: {
                 getAllPlayerSessionIds: () => player.sessionIds,
                 getVideoPlayerBySessionId: (id) => (String(id).indexOf('watch') === 0 ? watchPlayer : trailerPlayer),
@@ -811,4 +815,39 @@ test('BUG-4186 页面没有 document / MediaKeys 时诊断照样给（只缺读�
   assert.strictEqual(done[0].ok, true);
   assert.match(done[0].diag, /keySessions=0\/0/);
   assert.doesNotMatch(done[0].diag, /videos=/);
+});
+
+// w64VNcTngq ②：剧名 / 季 / 集取播放器元数据（页面标题与标题栏都不可靠）。
+function nfVideo(title, season, episode, episodeTitle) {
+  return {
+    getTitle: () => title,
+    isEpisodic: () => episode != null,
+    getSeason: () => ({ _season: { seq: season } }),
+    getEpisodeNumber: () => episode,
+    getEpisodeTitle: () => episodeTitle,
+  };
+}
+const metaPosted = (h) => h.posted.filter((p) => p.msg && p.msg.__fushiNf === 'meta').map((p) => p.msg);
+
+test('元数据只在变化时发一次，晚到的接收端随 replayCues 补上', () => {
+  const h = loadBridge({ metadata: { 81001: nfVideo('呪術廻戦', 2, 3, '懐玉') } });
+  h.tick();
+  h.tick();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(metaPosted(h))), [
+    { __fushiNf: 'meta', videoId: '81001', title: '呪術廻戦', season: 2, episode: 3, episodeTitle: '懐玉' },
+  ]);
+  h.posted.length = 0;
+  for (const fn of h.listeners) fn({ origin: 'https://www.netflix.com', source: h.windowObj, data: { __fushiNf: 'replayCues' } });
+  assert.strictEqual(metaPosted(h).length, 1);
+});
+
+test('地址栏 id 查不到时退回正在播的 movieId；电影没有季集；没有这个 API 就不发', () => {
+  const byMovie = loadBridge({ movieId: 9, metadata: { 9: nfVideo('となりのトトロ') } });
+  byMovie.tick();
+  assert.strictEqual(metaPosted(byMovie)[0].title, 'となりのトトロ');
+  assert.strictEqual(metaPosted(byMovie)[0].videoId, '81001');
+  assert.strictEqual(metaPosted(byMovie)[0].episode, null);
+  const none = loadBridge();
+  none.tick();
+  assert.strictEqual(metaPosted(none).length, 0);
 });

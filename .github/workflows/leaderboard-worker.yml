@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'services/leaderboard/**'
       # test/feedback_repo_bugs.test.js 端到端跑这个 CI 脚本。
@@ -33,11 +34,12 @@ permissions:
 # PR 被 force-push / 追加提交时取消上一轮（只读测试，取消无副作用）；
 # develop push 与手动 dispatch 跑完为止。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

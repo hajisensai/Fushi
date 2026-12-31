@@ -75,6 +75,10 @@ const Map<String, int> _allowed = <String, int>{
   // heavyWorktreeKey resolves a relative root; the daemon gets absolute ones
   // only (schedWirePath checks before SchedWorktree.of is made).
   'tool/test_flow/heavy_worktree_key.dart': 1,
+  // selfCommand / selfToolDir: a queued client starting itself again
+  // (heavy_aside.dart, disk_room.dart). The daemon's closure takes only
+  // selfDart from there, which looks nothing up.
+  'tool/test_flow/self_program.dart': 2,
   // _resolvePosix: execvp's own rule, which Process.start would apply to the
   // same arguments -- an exe with a `/` or an empty PATH entry stands for
   // the child's working directory, this process's when none is given. No

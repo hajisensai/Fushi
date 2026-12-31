@@ -1,0 +1,127 @@
+// node --test tool/ci_queue.test.mjs（ci-config-gate.yml 跑）
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { FINE_MS, FORCE_MS, KEPT, LONG_MS, look, staleRuns, sweep } from './ci_queue.mjs';
+
+const OWN = { full_name: 'o/r' };
+let id = 0;
+const run = (over) => ({
+  id: id += 1, status: 'queued', event: 'pull_request', head_branch: 'claude/a', head_sha: 'a1', head_repository: OWN,
+  path: '.github/workflows/main.yml', name: 'W', created_at: new Date(id * 1000).toISOString(), ...over,
+});
+const push = (over) => run({ event: 'push', head_branch: 'develop', path: '.github/workflows/history-guard.yml', ...over });
+const pull = (ref, sha, repo = OWN) => ({ head: { ref, sha, repo } });
+const gone = (runs, pulls) => staleRuns(runs, pulls).map(({ run: r }) => r.id);
+
+test('PR 关了的撤，开着的留；同名分支按仓库分', () => {
+  const open = run();
+  const merged = run({ head_branch: 'claude/b', status: 'in_progress' });
+  const fork = run({ head_repository: { full_name: 'fork/r' } });
+  const cleanup = run({ head_branch: 'claude/b', path: KEPT[0] });
+  const deleted = run({ head_repository: null });
+  assert.deepEqual(gone([open, merged, fork, cleanup, deleted], [pull('claude/a', 'a1')]), [merged.id, fork.id, deleted.id]);
+});
+
+test('旧提交的 run：看得见新提交的那条才撤', () => {
+  const old = run();
+  const next = run({ head_sha: 'a2' });
+  assert.deepEqual(gone([old, next], [pull('claude/a', 'a2')]), [old.id]);
+  // 列表还没跟上：a2 已经推了，PR 接口说的还是 a1。
+  assert.deepEqual(gone([next], [pull('claude/a', 'a1')]), []);
+  // 别的 workflow 有新的，不代表这一条被取代了。
+  assert.deepEqual(gone([old, run({ head_sha: 'a2', path: 'other.yml' })], [pull('claude/a', 'a2')]), []);
+});
+
+test('develop：每条 workflow 留最早和最新的，在跑的和别的分支不碰', () => {
+  const running = push({ status: 'in_progress' });
+  const waiting = [push(), push(), push({ status: 'pending' }), push({ status: 'pending' })];
+  const other = [push({ path: 'x.yml' }), push({ path: 'x.yml' })];
+  const main = [1, 2, 3].map(() => push({ head_branch: 'main' }));
+  const manual = [1, 2, 3].map(() => push({ event: 'workflow_dispatch' }));
+  assert.deepEqual(gone([running, ...waiting.toReversed(), ...other, ...main, ...manual], []), [waiting[1].id, waiting[2].id]);
+});
+
+test('连续合入时最早的那条一直留着', () => {
+  let queue = [push()];
+  const first = queue[0].id;
+  for (let i = 0; i < 20; i += 1) {
+    queue.push(push());
+    const cut = new Set(gone(queue, []));
+    queue = queue.filter((r) => !cut.has(r.id));
+  }
+  assert.equal(queue.length, 2);
+  assert.equal(queue[0].id, first);
+});
+
+test('还要的等太久：从第一次看见算起，等自己组里前一条的不算，好了才结束', () => {
+  const a = run();
+  const b = run({ status: 'pending' });
+  let memo = look(null, [a, b], 0);
+  memo = look(memo, [a, b], LONG_MS - 1);
+  assert.deepEqual(memo.episodes, []);
+  memo = look(memo, [a, b], LONG_MS);
+  assert.deepEqual(memo.episodes, [{ rule: 'actions-backlog', target: 'github', sinceMs: 0, lastMs: LONG_MS, count: 1, facts: { minutes: 40 } }]);
+  // 轮到的轮到了，另一条还等着、没到阈值但也不短：同一段。
+  const c = run();
+  memo = look(memo, [a, c], LONG_MS + 1);
+  memo = look(memo, [c], LONG_MS + 1 + FINE_MS);
+  assert.equal(memo.episodes.length, 1);
+  assert.equal(memo.episodes[0].endedMs, undefined);
+  memo = look(memo, [run()], LONG_MS * 2);
+  assert.equal(memo.episodes[0].endedMs, LONG_MS * 2);
+  memo = look(memo, [], LONG_MS * 3);
+  assert.equal(memo.episodes.length, 1);
+});
+
+/** 假的 gh：答列表，记下写请求。 */
+function fake({ runs, pulls, refuse = () => false }) {
+  const wrote = [];
+  return { wrote, ask: async (args) => {
+    if (args[0] === '-X') {
+      wrote.push(args[2].split('/').slice(-2).join('/'));
+      if (refuse(args[2])) throw new Error('403');
+      return '';
+    }
+    const url = new URL(args[0], 'https://x.test/');
+    if (url.pathname.endsWith('/pulls')) {
+      if (!pulls) throw new Error('502');
+      return JSON.stringify(pulls);
+    }
+    const at = 100 * (Number(url.searchParams.get('page')) - 1);
+    return JSON.stringify({ workflow_runs: runs.filter((r) => r.status === url.searchParams.get('status')).slice(at, at + 100) });
+  } };
+}
+const pause = async () => {};
+
+test('撤掉没人要的；普通 cancel 停不下的下一次强制；没撤成的说出来', async () => {
+  const stuck = run({ head_branch: 'gone', status: 'in_progress' });
+  const kept = run();
+  const gh = fake({ runs: [stuck, kept], pulls: [pull('claude/a', 'a1')] });
+  const one = await sweep(null, { ...gh, now: 0, pause });
+  assert.deepEqual(gh.wrote, [`${stuck.id}/cancel`]);
+  assert.match(one.said, /撤掉：PR 已经关了 1 条/);
+  assert.equal(one.quiet, false);
+  const two = await sweep(one.memo, { ...gh, now: FORCE_MS, pause });
+  assert.equal(gh.wrote.at(-1), `${stuck.id}/force-cancel`);
+  assert.deepEqual(Object.keys(two.memo.seen), [`${kept.id}`]);
+  const denied = await sweep(null, { ...fake({ runs: [stuck], pulls: [], refuse: () => true }), now: 0, pause });
+  assert.match(denied.said, /没撤成 1 条/);
+  const calm = await sweep(null, { ...fake({ runs: [kept], pulls: [pull('claude/a', 'a1')] }), now: 0, pause });
+  assert.equal(calm.quiet, true);
+});
+
+test('翻完每一页；干跑不写', async () => {
+  const runs = Array.from({ length: 230 }, () => run({ head_branch: 'gone' }));
+  const gh = fake({ runs, pulls: [] });
+  const { said } = await sweep(null, { ...gh, now: 0, pause, dryRun: true });
+  assert.deepEqual(gh.wrote, []);
+  assert.match(said, /会撤：PR 已经关了 200 条/);
+  assert.match(said, /等机器 0 条/);
+});
+
+test('列不出开着的 PR 就一条都不动', async () => {
+  const gh = fake({ runs: [run()], pulls: null });
+  await assert.rejects(sweep(null, { ...gh, now: 0, pause }));
+  assert.deepEqual(gh.wrote, []);
+});

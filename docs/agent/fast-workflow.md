@@ -60,7 +60,7 @@ t=0   EnterWorktree → setup_worktree -SkipBootstrap（秒级，只搬密钥）
 t=0   ↳ 后台: powershell -File tool/bootstrap.ps1
 t=0   ↳ 并行: 主代理读代码定根因；≥2 个独立疑点 → 子代理并行定位
 t=3   根因确定 → 主代理写核心修改；同时子代理并行写测试/机械面
-t=8   bootstrap 已就绪 → dart format 改动文件 + 定向 test --no-pub（几个文件一次调用）；全量 analyze 不跑（合并时跑一次）
+t=8   bootstrap 已就绪 → `tool/dart_format.sh fix` 改动文件 + 定向 test --no-pub（几个文件一次调用）；全量 analyze 不跑（合并时跑一次）
 t=8   ↳ 测试跑的同时: 子代理建 bug 文档 (dart run tool/bug.dart new)，
       主代理写 commit message / PR 描述
 t=12  测试绿 → commit → push → draft PR（CI 跑全量兜底）

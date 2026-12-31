@@ -162,7 +162,6 @@ import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show CollectionSectionResolution, collectionGroupKeysForPaths;
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
-import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
     show
         isMangaChapterDigest,

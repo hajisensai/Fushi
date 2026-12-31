@@ -645,7 +645,7 @@ void main() {
 
   test('PR 关闭后回收 PR 作用域缓存的 workflow 还在，且不碰发布', () {
     // refs/pull/<N>/merge 桶还给配额的入口：合并的 PR 在 push 到 develop 时由
-    // merged-pr-cleanup.yml 清（fork PR 也覆盖），同仓 PR 未合并就关由
+    // supersede-develop-releases.yml 清（fork PR 也覆盖），同仓 PR 未合并就关由
     // cache-cleanup.yml 清；两者共用 tool/cleanup_pr_ci.sh。GitHub 自己要等
     // 7 天无访问才回收。
     final File script = File('../tool/cleanup_pr_ci.sh');
@@ -659,7 +659,7 @@ void main() {
     final List<String> texts = <String>[sh];
     for (final String name in <String>[
       'cache-cleanup.yml',
-      'merged-pr-cleanup.yml',
+      'supersede-develop-releases.yml',
     ]) {
       final File wf = File('../.github/workflows/$name');
       expect(wf.existsSync(), isTrue, reason: '$name 不见了');

@@ -36,27 +36,37 @@
 # 不再算的每一处要有脚本自己核验得过的证据（否则是放宽，红），上调只放行有升级依据的部分。要基线的
 # 历史，守卫测试拿不到（dist worker 是工作树快照、PR CI 多数 job 浅克隆），所以拆成脚本
 # 放在这里的全历史 job 跑。PR 比
-# merge-base(base.sha, 合并提交)..合并提交，推 develop / main 比 before..after。规则在
+# merge-base(base.sha, 合并提交)..合并提交，推 develop / main 比「上一次跑完的 run 的头提交..这次」。规则在
 # fushi/tool/test_flow/regex_ledger_monotonic.dart（#4830）。
+#
+# 全仓格式检查也在这个 job（原 dart-format.yml / rust-format.yml，2026-12-31 并进来）：它们和这里一样
+# 对每条 PR、每次推送都要跑，各占一台机器只是多排两次队。范围与排除在 tool/dart_format.sh /
+# tool/rust_format.sh，本机修：`bash tool/dart_format.sh fix` / `bash tool/rust_format.sh fix`。
 name: History guard
 
 on:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: ['main', 'develop']
 
 permissions:
   contents: read
+  # tool/push_range_base.py 读本 workflow 的历史 run。
+  actions: read
 
-# Re-push replaces only the same PR. Push checks inspect a distinct commit
-# range each time, so even pending runs must never coalesce across pushes.
+# A push to develop replaces the run still waiting behind the running one, like
+# every other push workflow here. No range is lost: the checks below compare
+# against the head of the last run that finished (tool/push_range_base.py), so a
+# run also covers every push whose own run was replaced.
 concurrency:
-  group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   no-old-history:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -68,14 +78,23 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      # PR：基线提交；push：上一次真正跑完的 run 的头提交（中间被取代的 push 都算进这次的范围）。
+      - name: Find the range this run has to examine
+        id: range
+        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tool/push_range_base.py
       - name: Reject pre-rewrite history
         if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
         run: bash tool/history_guard.sh
       - name: Reject tracked baked-in secrets
-        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.range.outcome == 'success' }}
         env:
-          # PR：基线提交；push：推送前的尖端（新分支是全 0，脚本退回只查树）。
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # 新分支是全 0，脚本退回只查树。
+          BASE_SHA: ${{ steps.range.outputs.base }}
         run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"
 
       # 守卫只用 dart:*，不需要 pub get，也不需要 Flutter。版本与 bug-number-settle.yml 一致。
@@ -90,13 +109,25 @@ jobs:
         if: ${{ !cancelled() && steps.shallow_sdk.outcome == 'success' }}
         run: dart fushi/test/tools/shallow_fetch_guard.dart
 
-      # Only identical ledger, exemptions and judge closure can bypass SDK setup.
+      # rustfmt is a component of the root rust-toolchain.toml.
+      - name: Set up Rust (rustfmt only)
+        id: rust
+        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/setup-fushi-rust
+      - name: Check rustfmt
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        shell: bash
+        run: bash tool/rust_format.sh check
+
+      # Only identical ledger, exemptions and judge closure can bypass the check.
       # Match the Dart check's merge-base, including on non-fast-forward pushes.
       - name: Compare regex guard inputs
         id: inputs
-        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.range.outcome == 'success' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.range.outputs.base }}
         run: |
           set -euo pipefail
           base="$(git merge-base "$BASE_SHA" HEAD)"
@@ -108,11 +139,11 @@ jobs:
               .github/workflows/history-guard.yml pubspec.lock pubspec.yaml fushi/pubspec.yaml; then
             echo "unchanged=true" >> "$GITHUB_OUTPUT"
           fi
-      # 判据按 fushi 包解析 test/ 整棵树（package:fushi、flutter_test），要与 main.yml 同样的
-      # Flutter、补丁包、pub get 与 i18n 生成。
+      # 下面两项都要解析好的包：格式化按各包 package_config 的语言版本排版；判据按 fushi 包解析 test/
+      # 整棵树（package:fushi、flutter_test），要与 main.yml 同样的 Flutter、补丁包、pub get 与 i18n 生成。
       - uses: ./.github/actions/setup-fushi-flutter
         id: flutter
-        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' && steps.inputs.outcome == 'success' && steps.inputs.outputs.unchanged != 'true' }}
+        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
       - name: Patched pub packages + Flutter SDK patches (before pub get)
@@ -130,10 +161,24 @@ jobs:
           FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: flutter pub get --enforce-lockfile
+      # Packages outside the root pub workspace (tool/pub_get_standalone.sh) have
+      # their own package_config.json. Unresolved, the formatter finds only the
+      # root one, files them under the root package `fushi_workspace` and formats
+      # them with ITS language version instead of their own -- a different style,
+      # so correctly formatted files are reported as changed.
+      - name: Resolve the standalone packages
+        id: standalone
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: bash tool/pub_get_standalone.sh --enforce-lockfile
+      - name: Check dart format
+        if: ${{ !cancelled() && steps.standalone.outcome == 'success' }}
+        run: bash tool/dart_format.sh check
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         id: i18n
-        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && steps.inputs.outcome == 'success' && steps.inputs.outputs.unchanged != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
@@ -142,6 +187,6 @@ jobs:
         working-directory: fushi
         env:
           FUSHI_CI_EFFECT: none
-          # PR：base 分支的提交；push：推送前的尖端（全 0 的新分支判红，见脚本）。
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # 全 0 的新分支判红，见脚本。
+          BASE_SHA: ${{ steps.range.outputs.base }}
         run: dart run tool/test_flow/regex_ledger_monotonic.dart "$BASE_SHA"

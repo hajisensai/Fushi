@@ -50,6 +50,7 @@ final Map<String, String> _profilePrefs = <String, String>{
   'srs_mining_field_mappings': '{}',
   'home_layout_style': 'grid',
   'popup_header_buttons': '{"order":[]}',
+  for (final String k in WorkProfileScope.wordAudioPrefKeys) k: '[]',
 };
 
 /// 设备本地 / 本安装状态键：绝不进组合。

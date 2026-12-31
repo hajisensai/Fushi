@@ -12,7 +12,7 @@ on:
     branches: ['main', 'develop']
     # BUG-6000：叠层 PR 只把最上层改投 develop，按整个差异跑一次。改 base 不必有新提交，
     # 因此在默认三种事件外监听 edited。纯改标题 / 正文时所有入口和汇总都跳过，不写 gate。
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, closed]
     # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
     # ci-required 汇总要每个 PR 都上报（gate status 由它绿后
     # 的 gate-status 写，本机门也能写；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
@@ -28,9 +28,20 @@ permissions:
 # runs on pull_request / workflow_dispatch now -- see the TODO-1208 note above --
 # so there is no push-to-main/develop run to protect from cancellation.)
 concurrency:
+  # PR 用编号分组，不用 github.ref：PR 合并后 closed 事件的 github.ref 是目标分支（develop），
+  # 用 ref 就撤不到自己的 run、反而会撞上 develop 的组（docs/agent/ci.md「过期 run」）。
   # 纯编辑也会先进入 workflow 级并发队列。用独立组，不能取消或替换正在等槽的真正检查。
-  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# 自己的机器可以代跑的 job 分成几份、按什么选测试，只写在这里：下面的 job 用它，主人电脑上的
+# 调度器代跑时也从被测提交的本文件读（fushi/tool/test_flow/shared_jobs.dart）。
+env:
+  AFFECTED_SHARDS: '[0, 1, 2, 3, 4, 5]'
+  AFFECTED_FLAGS: '--gate=0 --skip-analyze --app-tests-only --hub-limit=1000000'
+  # 按测试文件数排名：最大（fushi_engine）、第二（fushi_server）各占一台，其余一台。两组时 rest
+  # 17.9 分钟，其中 fushi_server 一个包 8.8 分钟（run 52678571389）。
+  PACKAGE_GROUPS: '["largest", "second", "rest"]'
 
 jobs:
   # PR 主门分层（2026-11-18）。实测近 3 天：本 workflow 占全仓 runner 分钟的 59%，把
@@ -48,15 +59,15 @@ jobs:
   #     22 个 PR 同时在排，占住了大半个队列）。它的 run 写不了 gate，绿不绿都不放行：能放行它的
   #     只有本机门，那边对 fork 照旧跑全量（local_gate.dart hostedFullReason）；
   #   * PR 带 `full-ci` 标签（push 时读标签；先打标签再推，或打完后手动 dispatch）；
-  #   * 改了选测看不见影响面的东西：原生 / 插件集合 / pubspec / 测试基础设施 /
-  #     workflow 自身（下面的 pattern；它加上只编 APK 的 apk_only 必须盖住 R8 门 pattern，
-  #     守卫 fushi/test/build/pr_tiered_gate_guard_test.dart）；
   #   * 改动清单取不到或被截断（fail safe）。
+  # 改了选测看不见影响面的东西（原生 / 插件集合 / pubspec / 测试基础设施 / workflow 自身：下面的
+  # pattern）2026-12-31 起不再自动跑全量：合并不等 CI，16 片在 PR 上只会挤占 develop 全量的机器。
+  # 这类 PR 仍跑快门、全部包测试和 R8，日志里写明「快门看不全」；要提前看全量就打标签。
   # 快门不是完备的：只经传递依赖受影响的测试它选不到（回放最近 80 个已合并 PR，按传递
   # import 闭包选会选中 1400～3000 个测试文件，等于全量，所以不做）。这类回归由合并后
   # develop 上的 release.yml 全量兜住，红了按根因修。
   plan:
-    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
+    if: ${{ github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -72,6 +83,11 @@ jobs:
       packages: ${{ steps.decide.outputs.packages }}
       changed_packages: ${{ steps.decide.outputs.changed_packages }}
       gpu: ${{ steps.gpu.outputs.run }}
+      affected_total: ${{ steps.shared.outputs.affected_total }}
+      affected_shards: ${{ steps.shared.outputs.affected_left }}
+      affected_inputs: ${{ steps.shared.outputs.affected_inputs }}
+      package_groups: ${{ steps.shared.outputs.package_left }}
+      package_inputs: ${{ steps.shared.outputs.package_inputs }}
       suite_timings: ${{ steps.resolve.outputs.suite_timings }}
       table: ${{ steps.resolve.outputs.table }}
       host_ready: ${{ steps.warm.outputs.restored-artifact }}
@@ -244,10 +260,15 @@ jobs:
           # Scheduling hint only, like the one below.
           echo "split_android=true" >> "$GITHUB_OUTPUT"
         fi
+        every_package=false
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
           # Scheduling hint only. The Android job still decides from git diff.
           echo "split_android=true" >> "$GITHUB_OUTPUT"
-          full "changed $hit (native / plugin set / test infrastructure)"
+          # The selection cannot see what this change affects. A merge does not
+          # wait for the answer (2026-12-31), so the PR still gets the fast gate,
+          # here with every package; release.yml runs the whole suite on develop.
+          every_package=true
+          echo "::notice title=Beyond the fast gate::changed $hit (native / plugin set / test infrastructure): the full suite runs on develop after the merge, or here with the full-ci label"
         elif [ "$?" -ne 1 ]; then
           full "could not match full-suite inputs"
         fi
@@ -258,7 +279,7 @@ jobs:
         # scripts): every package is tested, so no changed_packages. local_gate.dart
         # reads this line too (parseAllPackagesPattern).
         all_packages='^(fushi/android/|tool/|ci/)'
-        if grep -qE "$all_packages" <<< "$changed"; then
+        if [ "$every_package" = true ] || grep -qE "$all_packages" <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
         elif grep -qE '^packages/' <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
@@ -319,6 +340,35 @@ jobs:
           .github/actions
           .github/scripts
         persist-credentials: false
+    # 自己的机器已经跑绿的份不进矩阵，一台托管机都不占（docs/agent/ci.md「哪些 job 由自己的机器
+    # 代跑」）。fork 的 PR、脚本没有（旧提交）或版本对不上、
+    # 报错，都是整批照跑。GPU 测试只在第 0 片上跑，
+    # 那时 affected-tests 不去片；全量时也不去：发包门要的是托管机自己跑过的结果
+    # （tool/ci_reuse_pr_results.py）。
+    - name: Decide which parts our own machines have not done
+      if: ${{ success() && steps.relevant.outputs.relevant == 'true' }}
+      id: shared
+      env:
+        FUSHI_CI_EFFECT: none
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        FULL: ${{ steps.decide.outputs.full }}
+        FORK: ${{ github.event.pull_request.head.repo.fork }}
+        GPU: ${{ steps.gpu.outputs.run }}
+        CHANGED_PACKAGES: ${{ steps.decide.outputs.changed_packages }}
+      run: |
+        set -euo pipefail
+        # left <output prefix> <job> <its parts> <how its tests are chosen> <may be shared>
+        left() {
+          [ "$5" = true ] && FLAGS="$4" python3 tool/ci_shard_reuse.py plan "--job=$2" "--parts=$3" "--prefix=$1" "--files=$RUNNER_TEMP/pr-paths" ||
+            echo "$1_left=$3" >> "$GITHUB_OUTPUT"
+        }
+        fast=false affected=false
+        if [ "$FULL" = false ] && [ "$FORK" = false ]; then fast=true; fi
+        if [ "$fast" = true ] && [ "$GPU" = false ]; then affected=true; fi
+        left affected affected-tests "$AFFECTED_SHARDS" "$AFFECTED_FLAGS" "$affected"
+        left package package-tests "$PACKAGE_GROUPS" "$CHANGED_PACKAGES" "$fast"
+        echo "affected_total=$(python3 -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$AFFECTED_SHARDS")" >> "$GITHUB_OUTPUT"
     - name: Pick the suite timing table of the shards
       if: ${{ success() && steps.decide.outputs.full == 'true' }}
       id: suite_timings
@@ -394,12 +444,13 @@ jobs:
   # 漂移随批量合并进了 develop，到合并后的全量才由 Dart 字节守卫报红。毫秒级、零依赖的
   # 检查不许排在几十分钟、会被别的失败跳过的 job 后面：单独成 job，每个 PR 都当场出结论。
   browser-extension:
-    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
+    if: ${{ github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 也运行 test/js，覆盖只改 JS 测试、无需应用构建的 PR。
     timeout-minutes: 10
     permissions:
       contents: read
+      statuses: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
@@ -413,6 +464,7 @@ jobs:
           /tools/browser-extension/
           /tools/popup/
           /tool/reader_pitch_headless/
+          /tool/ci_shard_reuse.py
           /fushi/.gitignore
           /fushi/assets/
           /fushi/i18n_src/
@@ -428,25 +480,41 @@ jobs:
           /third_party/*/lib/
         persist-credentials: false
 
+    # 自己的机器跑绿了就到此为止。这里检出的是合并结果、不是 PR 头，所以比的是检出的每个文件
+    # 及其内容：base 上动过其中任何一个，就对不上、照跑。
+    - name: Is this job already green on the commit
+      if: ${{ success() && github.event.pull_request.head.repo.fork != true }}
+      id: reuse
+      env:
+        FUSHI_CI_EFFECT: none
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        FLAGS: ''
+      run: |
+        {
+          git -c core.quotePath=true ls-files -s -i -c -X "$(git rev-parse --git-path info/sparse-checkout)" > "$RUNNER_TEMP/files" &&
+          python3 tool/ci_shard_reuse.py shard --job=browser-extension '--parts=["all"]' --part=all "--files=$RUNNER_TEMP/files"
+        } || echo "run=true" >> "$GITHUB_OUTPUT"
+
     # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节
     # 一致（vendor/ 四件套与上游 fushi/assets/popup、popup.js 与真源 tools/popup/src 也比）。Dart 侧字节守卫按文件读、不在
     # import 图里，PR 快门的「直接受影响的测试」选不中它们。改扩展只改真源，再跑
     # `node tools/browser-extension/scripts/sync-mirrors.mjs` 同步，镜像不手改。
     - name: Check browser-extension asset mirror is in sync
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run != 'false' }}
       run: node tools/browser-extension/scripts/sync-mirrors.mjs --check
 
     # 浏览器扩展的 JS 行为测试（node:test + vm，零依赖，真加载 content.js / popup.js
     # 跑断言）：「隐藏字幕不得用 display:none」「IME 组字中不得制卡」这类真行为守卫。
     # test/js 那步的 `node --test` 只跑那个目录下的 .test.mjs，这些 *.test.js 要在这里跑。
     - name: Run browser-extension JS behavior tests
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run != 'false' }}
       working-directory: tools/browser-extension
       run: node --test *.test.js
 
     # popup.js 的拆分 / 拼装（tools/popup/README.md）：模块边界、搬回 src、不盖掉改动。
     - name: Run popup source-split tests
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run != 'false' }}
       run: node --test tools/popup/build-popup.test.mjs
 
     # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
@@ -455,7 +523,7 @@ jobs:
     # Node; jsdom is pinned exactly in test/js/package.json so `npm install` is
     # reproducible (package-lock is gitignored).
     - name: Run JS behavior tests (jsdom)
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run != 'false' }}
       working-directory: test/js
       run: |
         npm install
@@ -468,41 +536,55 @@ jobs:
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true' &&
           (needs.host-test-libs.result == 'success' ||
-           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
+           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) &&
+          needs.plan.outputs.package_groups != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # 按测试文件数排名：最大（fushi_engine）、第二（fushi_server）各占一台，其余一台。两组时 rest
-        # 17.9 分钟，其中 fushi_server 一个包 8.8 分钟（run 52678571389）。
-        group: [largest, second, rest]
+        group: ${{ fromJSON(needs.plan.outputs.package_groups) }}
+    permissions:
+      contents: read
+      statuses: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
       with:
         ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
         persist-credentials: false
-    - name: Fetch vendored binaries
+    # 排队等机器的这段时间里，自己的机器可能已经把这一份跑绿：那就到此为止。
+    - name: Is this group already green on the commit
       if: ${{ success() }}
+      id: reuse
+      env:
+        FUSHI_CI_EFFECT: none
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        INPUTS: ${{ needs.plan.outputs.package_inputs }}
+      run: |
+        python3 tool/ci_shard_reuse.py shard --job=package-tests "--parts=$PACKAGE_GROUPS" --part=${{ matrix.group }} "--inputs=$INPUTS" ||
+          echo "run=true" >> "$GITHUB_OUTPUT"
+    - name: Fetch vendored binaries
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
     - name: Ensure Linux disk swap
-      if: ${{ success() && hashFiles('.github/actions/ensure-linux-swap/action.yml') != '' }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' && hashFiles('.github/actions/ensure-linux-swap/action.yml') != '' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: ./.github/actions/ensure-linux-swap
 
     - uses: ./.github/actions/setup-fushi-flutter
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
     - uses: ./.github/actions/pdfium-hook-cache
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -513,18 +595,18 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
       id: pubget
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     - name: Resolve the standalone packages
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       id: standalone
       shell: bash
       run: bash tool/pub_get_standalone.sh --enforce-lockfile
@@ -533,7 +615,7 @@ jobs:
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
       id: hostlibs
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run == 'true' }}
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
@@ -546,13 +628,13 @@ jobs:
     # 在 develop 上写，这里只读；未命中时按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
       id: rwkv_cache
-      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.reuse.outputs.run == 'true' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: ./.github/actions/rwkv-weights-cache
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
-      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.reuse.outputs.run == 'true' && steps.rwkv_cache.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       run: bash native/fushi_rwkv/fetch_model.sh
@@ -618,6 +700,13 @@ jobs:
             if [[ "$name" == "$second" ]]; then group=second; fi
             if [[ "$group" != "$PACKAGE_GROUP" ]]; then continue; fi
             assigned=$((assigned + 1))
+            # The scheduler asks this very step what a group runs, and has it run
+            # elsewhere (fushi/tool/local_gate.dart).
+            if [ -n "${PACKAGE_LIST:-}" ]; then
+              echo "$name ${targets[*]}" >> "$PACKAGE_LIST"
+              ran=$((ran + 1))
+              continue
+            fi
             echo "::group::Testing $name"
             (cd "$pkg" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name "${targets[@]}")
             echo "::endgroup::"
@@ -1023,45 +1112,60 @@ jobs:
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
           (needs.host-test-libs.result == 'success' ||
-           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
+           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) &&
+          needs.plan.outputs.affected_shards != '[]' }}
     runs-on: ubuntu-latest
     # 高引用核心文件改动时受影响测试可达 600+ 文件，单机跑 35~45 分钟且易触发托管 runner 回收/OOM；
     # 按 suite_timings.json 均衡并行。780 个文件分四片时每片 25～29 分钟（run 52688359771），所以分六片。
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
-    name: affected-tests (${{ matrix.shard }}/${{ strategy.job-total }})
+        # 矩阵里可能少几片（自己的机器跑绿的），所以总数不用 strategy.job-total。
+        shard: ${{ fromJSON(needs.plan.outputs.affected_shards) }}
+    name: affected-tests (${{ matrix.shard }}/${{ needs.plan.outputs.affected_total }})
     timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
+      statuses: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
       with:
         ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
         persist-credentials: false
-    - name: Fetch vendored binaries
+    # 排队等机器的这段时间里，自己的机器可能已经把这一片跑绿：那就到此为止。
+    - name: Is this shard already green on the commit
       if: ${{ success() }}
+      id: reuse
+      env:
+        FUSHI_CI_EFFECT: none
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        INPUTS: ${{ needs.plan.outputs.affected_inputs }}
+      run: |
+        python3 tool/ci_shard_reuse.py shard --job=affected-tests "--parts=$AFFECTED_SHARDS" --part=${{ matrix.shard }} "--inputs=$INPUTS" ||
+          echo "run=true" >> "$GITHUB_OUTPUT"
+    - name: Fetch vendored binaries
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
     - name: Ensure Linux disk swap
-      if: ${{ success() && hashFiles('.github/actions/ensure-linux-swap/action.yml') != '' }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' && hashFiles('.github/actions/ensure-linux-swap/action.yml') != '' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: ./.github/actions/ensure-linux-swap
 
     - uses: ./.github/actions/setup-fushi-flutter
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
     - uses: ./.github/actions/pdfium-hook-cache
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -1072,24 +1176,24 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     - name: Generate i18n
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       id: i18n
       uses: ./.github/actions/gen-i18n
 
     # 主机测试库（登记表 host_test_lib）由 plan（缓存命中）或 host-test-libs job 备好，这里只下载；
     # action 读登记表把 <CRATE>_LIB 导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.reuse.outputs.run == 'true' }}
       id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
@@ -1101,7 +1205,7 @@ jobs:
     # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
     # 'fushi_lints'`，一条受影响测试都不跑。
     - name: Resolve the standalone packages
-      if: ${{ success() }}
+      if: ${{ success() && steps.reuse.outputs.run == 'true' }}
       id: standalone
       shell: bash
       run: bash tool/pub_get_standalone.sh --enforce-lockfile
@@ -1117,7 +1221,7 @@ jobs:
       run: |
         set -euo pipefail
         gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
-        dart run tool/pre_push_check.dart --gate=0 --skip-analyze --app-tests-only --hub-limit=1000000 --batch-size=120 --max-minutes=45 --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} "--files-from=$RUNNER_TEMP/changed.txt"
+        dart run tool/pre_push_check.dart $AFFECTED_FLAGS --batch-size=120 --max-minutes=45 --file-shard=${{ matrix.shard }}/${{ needs.plan.outputs.affected_total }} "--files-from=$RUNNER_TEMP/changed.txt"
 
     # 快门时的 Flutter GPU 测试：开关、软件 Vulkan 与「只在相关改动时跑」的理由见 unit-tests 的
     # 「Flutter GPU tests」一步与 plan 的 gpu 判定。只在第 0 片跑一次，避免各分片重复。
@@ -1151,7 +1255,7 @@ jobs:
   # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
   # push 之后才打的，重跑本 run 或跑本机门即可。
   merge-permission:
-    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 两次 API 调用；上限只兜卡死。
     timeout-minutes: 5
@@ -1217,9 +1321,9 @@ jobs:
           (needs.merge-permission.result == 'success' || (needs.merge-permission.result == 'skipped' && github.event_name != 'pull_request')) &&
           (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true') || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
-          (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
+          (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.package_groups == '[]')) &&
           (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
-          (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}
+          (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.affected_shards == '[]')) }}
     runs-on: ubuntu-latest
     # 汇总上游结论，并按当前提交的 status 核分片。
     timeout-minutes: 5

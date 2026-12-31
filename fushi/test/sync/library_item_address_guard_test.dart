@@ -1,6 +1,9 @@
+// tests-for-changes: fushi/lib/src/sync/** packages/fushi_engine/lib/sync/**
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 反馈 39Tv_85pG7：互联库条目的地址段只由 `LibraryItemAddress` 产生。直接
 /// `Uri.encodeComponent(书名)` 拼进 `/api/library/…` 的写法会让含斜杠的名字被 host 拒收，
@@ -23,10 +26,7 @@ void main() {
         if (e.path.endsWith('library_item_address.dart')) continue;
         scanned++;
         // 注释里可以讲编码规则。
-        final String code = e
-            .readAsLinesSync()
-            .where((String l) => !l.trimLeft().startsWith('//'))
-            .join('\n');
+        final String code = maskComments(e.readAsStringSync());
         if (raw.hasMatch(code)) offenders.add(e.path);
       }
     }

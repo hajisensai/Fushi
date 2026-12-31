@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show replaceFileAtomically, replaceFileAtomicallySync;
+import 'package:fushi_engine/models/audio_source_config.dart'
+    show kAudioSourceConfigsPrefKey;
 import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;

@@ -32,6 +32,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'rust-toolchain.toml'
       - '.github/actions/setup-fushi-rust/**'
@@ -52,11 +53,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust-tests:
+    if: ${{ github.event.action != 'closed' }}
     name: cargo test --release (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -99,6 +101,7 @@ jobs:
           cargo test --release --locked -- --nocapture
 
   android:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

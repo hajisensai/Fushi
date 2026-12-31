@@ -13,7 +13,7 @@
 // 时间结算到最后一条样本，不再把超时等待的空档算进去。
 //
 // 身份：`web:` + fushiVideoKey()（YouTube 'yt-<id>'、Netflix movieId、其它 host+path），
-// 与字幕轨 store 同一把 key。标题用 document.title（app 侧 study_segments.title 快照）。
+// 与字幕轨 store 同一把 key。标题用 fushiPageTitle（网飞是剧名 + 集数，其余站点就是 document.title；app 侧 study_segments.title 快照）。
 //
 // 只追踪「像正片」的 <video>：画面尺寸 ≥ 200×120、时长 ≥ 30s（直播 Infinity 也算）——
 // YouTube 首页的悬停预览、Netflix 的卡片预告片也是 <video>，不能把刷首页算成看片。
@@ -69,6 +69,9 @@
   var lastSentAt = 0;
   var pausedTicks = 0;
 
+  // 隐身窗口不计学习统计（与 app 内浏览器的无痕标签页一致）：不追踪，也就没有样本和身份可外带。
+  var privateWindow = typeof fushiIsPrivateWindow === 'function' && fushiIsPrivateWindow();
+
   function applySetting(saved) {
     saved = saved || {};
     if (SETTING_KEY in saved) enabled = SETTINGS.toggle(saved, SETTING_KEY);
@@ -106,7 +109,9 @@
 
   function pageTitle() {
     var t = '';
-    try { t = String(document.title || '').trim(); } catch (_) {}
+    try {
+      t = String((typeof fushiPageTitle === 'function' ? fushiPageTitle() : document.title) || '').trim();
+    } catch (_) {}
     return t.slice(0, 200);
   }
 
@@ -209,7 +214,7 @@
     // 总开关关掉：停表连定时器一起停（重开是 storage 事件，applySetting 会再跑一次
     // evaluate，candidate 还在就直接续上）。门关着则**保留**定时器——门重开不发任何
     // 事件，只能靠每秒 evaluate 发现。
-    if (!enabled) { release(true); stopTimer(); return; }
+    if (!enabled || privateWindow) { release(true); stopTimer(); return; }
     if (!looksLikeMainVideo(v) || !gateOpen()) { release(true); return; }
     adopt(v);
   }
