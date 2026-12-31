@@ -685,7 +685,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       onStateChange: _onStudyLifecycleChanged,
     );
     onTeardown(studyLifecycle.dispose);
-    // 进程退出 / 退后台统一 flush（与本地视频页、PDF 页同律，BUG-2251）。
+    // 开着网页视频直接退出 app：不走 dispose，由退出路径来取最后一笔（BUG-2251）。
     final ExitFlushCallback exitFlush = ExitFlushRegistry.instance.register(
       _flushForExit,
     );
@@ -826,16 +826,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     // 交接页没开跑就离开：停掉预起的静音采集（native 随即还原会话音量）。
     unawaited(_preStartedAudio?.source.stop());
     _preStartedAudio = null;
-    // BUG-2251：dispose 同步收尾不得发起无人 await 的 DB 写，观看段与覆盖走零 IO
-    // `detach()`、续播点走 `ExitFlushRegistry.defer`，由退出汇合点统一 await。
-    _watchTracker?.detach();
+    // 当场写、不推迟：退出路径会等在途的写（[ExitFlushRegistry.track]，BUG-2251）。
+    unawaited(_watchTracker?.close());
     _watchTracker = null;
     // 先摘监听再释放计时门。
     releaseResources();
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
     // 机器驱动的播放头不是用户的续播点，[_recordProgress] 自己会挡（[_playheadIsUsers]）。
-    ExitFlushRegistry.instance.defer(_flushPosition);
+    unawaited(ExitFlushRegistry.instance.track(_flushPosition()));
     final OverlayEntry? entry = _popupOverlayEntry;
     if (entry != null) {
       removeAndDisposeOwnedOverlayEntry(entry);
@@ -1222,10 +1221,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     await _recordProgress(pos);
   }
 
-  /// 进程退出 / 退后台的统一 flush（[ExitFlushRegistry]）：先落续播点再停观看采样与时钟。
+  /// 进程退出 / 退后台的统一 flush（[ExitFlushRegistry]）：续播点与观看统计。**不停**采样：
+  /// 安卓失焦也走这里，本页没有「回前台重启采样」，停着的画面不再发快照来续。
   Future<void> _flushForExit() async {
-    await _flushPosition();
-    await _watchTracker?.stop();
+    await Future.wait<void>(<Future<void>>[
+      _flushPosition(),
+      _watchTracker?.flushNow() ?? Future<void>.value(),
+    ]);
   }
 
   /// 每条站点播放快照都过一次（队列重放 / 制卡宿主页除外，见 [_playheadIsUsers]）：按需建 tracker、采样没在
@@ -1269,7 +1271,6 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           widget.bookUid,
           json,
         ),
-        deferWrite: ExitFlushRegistry.instance.defer,
         onPlayingChanged: _studyClockGate.setPlaying,
       )..attach(_controller);
       _watchTracker = tracker;

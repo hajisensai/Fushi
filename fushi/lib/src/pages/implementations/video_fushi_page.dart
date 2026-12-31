@@ -8561,6 +8561,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bookKey: EpisodeProgressKey(_activeBookUid, 0),
   );
 
+  /// 收掉当前观看采集器（页面销毁 / 换集换身份 / 回盘菜单，三处同一个收尾）：最后一段
+  /// 观看、覆盖并集与看完上报**当场**发起，不推迟到退出 app（BUG-2251）。看完上报会经
+  /// 远端客户端取追番身份（媒体服务器入库条目，[_remoteTrackingCompletion]）：登记进
+  /// [_remoteTeardown]，本页自建的客户端等它用完再关（BUG-5012）；退出路径也经它等。
+  void _closeWatchTracker() {
+    final VideoWatchTracker? tracker = _watchTracker;
+    _watchTracker = null;
+    if (tracker != null) unawaited(_remoteTeardown.track(tracker.close));
+  }
+
   /// 当前 [_watchTracker] 的覆盖并集偏好键；身份变了据此判「要不要重建」。
   String? _watchTrackerCoverageKey;
 
@@ -8770,11 +8780,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           identical(_watchTrackerAxis, axis)) {
         return;
       }
-      // 远端换成员 / host-playlist 换集：身份变了，零 IO 解绑旧采集器并把未落盘写交给
-      // ExitFlushRegistry，按新身份重建（覆盖并集在 attach 时按新键加载）。本地每集独立
-      // 页面，走不到这里（BUG-2251）。
-      current.detach();
-      _watchTracker = null;
+      // 远端换成员 / host-playlist 换集：身份变了，封旧段、按新身份重建（覆盖并集在
+      // attach 时按新键加载）。本地每集独立页面，走不到这里。
+      _closeWatchTracker();
     }
     final FushiDatabase db = appModel.database;
     // 计时开始方式（与小说同一偏好）：首个 tracker 建好之前按偏好设定门的初始态，
@@ -8825,7 +8833,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               coverageKey,
               json,
             ),
-            deferWrite: ExitFlushRegistry.instance.defer,
             // BUG-3491（所有者 2026-10-17 拍板）：播放不再给库条目自动打「已看」勾；
             // 列表显示时间进度 + 百分比，续播 / 已看计数认「手动标记或进度到片尾区」。
             // 只保留单集看完的媒体追踪上报。
@@ -9369,9 +9376,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // → setState），故与其它 debounce 一起在这里收掉。
     _cancelHoverLeaveResume();
     _volumePersistDebounce?.cancel();
-    unawaited(_flushPersistedVideoVolume());
+    unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoVolume()));
     _speedPersistDebounce?.cancel();
-    unawaited(_flushPersistedVideoSpeed());
+    unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoSpeed()));
     // 先把根 Overlay 浮层 entry 摘除/释放，再 clear 浮层栈：entry 一旦移除就不会再被
     // 根 Overlay 重建 _buildPopupOverlay，杜绝销毁期用失效 State 重建浮层（退视频红屏）。
     final OverlayEntry? entry = _popupOverlayEntry;
@@ -9381,12 +9388,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     _popup.clear();
     _volumeDisplay.dispose();
-    // BUG-2251：dispose 是同步的，不得在此发起无人 await 的 DB 写（与 db.close()
-    // 赛跑 / FakeAsync teardown 互等）。走零 IO `detach()`，未落盘的观看段与覆盖并集
-    // 交给 ExitFlushRegistry.defer，退出汇合点统一 await；正常退出路径（_flushAllForProcessExit
-    // / _closeForExternalNavigation）已显式 await stop()。
-    _watchTracker?.detach();
-    _watchTracker = null;
+    _closeWatchTracker();
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
     _stopAdaptiveQuality();
@@ -10827,22 +10829,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       flush: (EpisodeIdentity _, int? _) =>
           controller?.flushPosition() ?? Future<void>.value(),
     );
-    // 正常退页时在此交回 watchTracker.close() 并一并登记进 [_remoteTeardown] 与
-    // [ExitFlushRegistry.defer]：既让自建远端客户端等离开时的完成判定用完再关
-    // （BUG-5012），也让随后的进程退出汇合点等完在途写；紧接着的 dispose() 看到
-    // `_watchTracker == null` 零 IO（BUG-2251）。
-    final VideoWatchTracker? watchTracker = _watchTracker;
-    _watchTracker = null;
-    final Future<void> watchClosing =
-        watchTracker?.close() ?? Future<void>.value();
-    final Future<void> closingAll = _remoteTeardown.track(
-      () => Future.wait<void>(<Future<void>>[closing, watchClosing]),
-    );
-    ExitFlushRegistry.instance.defer(
-      () => closingAll.then<void>((_) {}, onError: (Object _) {}),
-    );
     exitAfterPersist(
-      persist: () => closingAll,
+      // 收尾在 pop / dispose 之后才跑完：登记进 [_remoteTeardown]，本页自建的客户端
+      // 等它用完再关（BUG-5012）。
+      persist: () => _remoteTeardown.track(() => closing),
       exit: nav.pop,
       onPersistError: (Object error, StackTrace stack) => ErrorLogService
           .instance

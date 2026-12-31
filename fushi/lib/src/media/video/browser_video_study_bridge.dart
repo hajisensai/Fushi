@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
 import 'package:fushi/src/media/video/video_study_accrual_arbiter.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
-import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/stats/study_lookup_recorder.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -533,12 +532,10 @@ class BrowserVideoStudyBridge {
           e,
           st,
         ),
-        deferWrite: ExitFlushRegistry.instance.defer,
       ),
       loadCoverage: () => db.getMediaPlayCoverage(kMediaPlayCoverageVideo, key),
       saveCoverage: (String json) =>
           db.setMediaPlayCoverage(kMediaPlayCoverageVideo, key, json),
-      deferWrite: ExitFlushRegistry.instance.defer,
     );
     created = tracker;
     debugOnTrackerCreated?.call(tracker);
@@ -575,7 +572,7 @@ class BrowserVideoStudyBridge {
         // StudyClock.onWriteError 记录，这里兜的是 stop 链上的其它异常。
         ErrorLogService.instance.log('BrowserVideoStudyBridge.stop', e, st);
       }
-      session.tracker.detach();
+      session.tracker.dispose();
       session.source.dispose();
     });
   }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/interval_coverage.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -124,7 +125,6 @@ class VideoWatchTracker {
     FutureOr<void> Function()? onEpisodeCompleted,
     Future<String?> Function()? loadCoverage,
     Future<void> Function(String json)? saveCoverage,
-    void Function(Future<void> Function() write)? deferWrite,
     this.onPlayingChanged,
   }) : assert(
          clock.accrual == StudyAccrual.wallClock,
@@ -133,8 +133,7 @@ class VideoWatchTracker {
        _clock = clock,
        _onEpisodeCompleted = onEpisodeCompleted,
        _loadCoverage = loadCoverage,
-       _saveCoverage = saveCoverage,
-       _deferWrite = deferWrite {
+       _saveCoverage = saveCoverage {
     // 完成判定不挂在 60 秒 tick 上（BUG-3491）：tick 落在哪一刻是随机的，
     // 判定改由位置采样（[_sample]）与离开时（[stop]）负责。
     _clock.onTick = (DateTime _) {
@@ -154,7 +153,6 @@ class VideoWatchTracker {
   final FutureOr<void> Function()? _onEpisodeCompleted;
   final Future<String?> Function()? _loadCoverage;
   final Future<void> Function(String json)? _saveCoverage;
-  final void Function(Future<void> Function() write)? _deferWrite;
 
   VideoPlaybackSource? _source;
 
@@ -192,56 +190,41 @@ class VideoWatchTracker {
   /// 停止采样并停表（离开 / 进后台）。返回的 Future 在最后一次 DB 写完成后才完成，
   /// 供进程退出路径 await（TODO-086/BUG-191）。可重复调用，第二次 no-op。之后要续，
   /// 宿主先 [start] 再按计时门起表。
-  Future<void> stop() async {
+  ///
+  /// **当场写、不推迟**（BUG-2251）：观看段、覆盖并集、看完上报都在这里立刻发起。覆盖
+  /// 并集同步发起，紧接着重开同一个视频时的读取排在它后面，不会读到旧并集。多数调用方
+  /// （页面 dispose / 换集）等不了返回的 future，所以本方法自己登记给退出路径
+  /// （[ExitFlushRegistry.track]）：关库前等它写完，调用方不用记得接。
+  Future<void> stop() => ExitFlushRegistry.instance.track(_stop());
+
+  Future<void> _stop() async {
     _sampler?.cancel();
     _sampler = null;
-    _sample(checkCompletion: false);
+    _sample();
     _lastSample = null;
-    // 离开那一刻的位置必须**同步**取下：[close] 调完本方法会立刻摘掉播放源，
+    // 离开那一刻的位置必须**同步**取下：[dispose] 调完本方法会立刻摘掉播放源，
     // 等到下面的 await 回来时 [_source] 已是 null——此前离开时这一次完成判定
     // 永远落空（BUG-3491：跳到 ED 再点下一集 / 在片尾退出都不打勾）。
     final VideoPlaybackSource? s = _source;
     final int? positionMs = s?.positionMs;
     final int? durationMs = s?.durationMs;
-    await _clock.stop();
-    await _checkCompletionAt(positionMs, durationMs);
-    await _persistCoverage();
+    // 三件事互不依赖，一起发起：看完上报可能要走网络，不能挡着本机的账。
+    await Future.wait<void>(<Future<void>>[
+      _clock.stop(),
+      _persistCoverage(),
+      _checkCompletionAt(positionMs, durationMs),
+    ]);
   }
 
-  /// 与页面解绑（`State.dispose` / 换集丢弃旧实例）：**零 DB IO 的最终结算**（BUG-2251）。
-  ///
-  /// 同步取消采样器、补采离开前最后一点并摘掉播放源：
-  ///  * 时钟走 [StudyClock.detach]（零 DB IO，未落库段由时钟的 `deferWrite` 挂进
-  ///    `ExitFlushRegistry`）；
-  ///  * 离开时刻已达 90% 的单集完成上报与脏覆盖并集快照一并交给 [_deferWrite]
-  ///    （`ExitFlushRegistry.defer`），退出前统一 await；
-  ///  * 不在同步 `dispose()` 里发起无人 await 的 DB 写（测试 teardown 的 `db.close()`
-  ///    不再与在飞事务互等；生产退出不再与 `ExitFlushRegistry.flushAll()` 赛跑）。
-  ///
-  /// 可重复调用（幂等）：第二次调用时采样器已停、源已摘、覆盖脏标记与完成门闩已清、
-  /// 时钟已解绑，不会重复入队。
-  void detach() {
-    _sampler?.cancel();
-    _sampler = null;
-    _sample(checkCompletion: false);
-    _lastSample = null;
-    final VideoPlaybackSource? s = _source;
-    final int? positionMs = s?.positionMs;
-    final int? durationMs = s?.durationMs;
-    _source?.removeListener(_onSourceChanged);
-    _source = null;
-    _clock.detach();
-    final Future<void> Function()? completion = _takeDeferredCompletion(
-      positionMs,
-      durationMs,
-    );
-    if (completion != null) {
-      _deferWrite?.call(completion);
-    }
-    final Future<void> Function()? coverageFlush = _takeDeferredCoverageFlush();
-    if (coverageFlush != null) {
-      _deferWrite?.call(coverageFlush);
-    }
+  /// 不停采样、不停表，把此刻为止的观看段与覆盖并集落库（退后台 / 进程退出的统一
+  /// flush，页面可能随后恢复）。连同在途的看完上报一起等。
+  Future<void> flushNow() async {
+    if (_sampler != null) _sample();
+    await Future.wait<void>(<Future<void>>[
+      _clock.flushNow(),
+      _persistCoverage(),
+      _completionReport,
+    ]);
   }
 
   /// 换集：清空字幕去重集、停留门候选与外部单集完成门闩；本地 book 完成标记仍按
@@ -254,12 +237,12 @@ class VideoWatchTracker {
     _episodeCompletionReported = false;
   }
 
-  /// 零 IO 解绑（等价于 [detach]）：不再在同步 `dispose()` 内发起无人 await 的 DB 写
-  /// （BUG-2251）。需要显式 await 最终落库与完成上报的调用方走 [stop] / [close]。
-  void dispose() => detach();
+  /// 与页面解绑：最后一笔照样当场写，退出路径会等它（见 [stop]）。
+  void dispose() => unawaited(close());
 
-  /// 显式异步关闭：把最后一次停表 / 完成判定 / 覆盖落库的 future 交回，调用方负责
-  /// await（BUG-5012）。
+  /// 同 [dispose]，但把最后一次停表 / 完成判定 / 覆盖落库的 future 交回：离开时的
+  /// 完成判定可能还要经远端客户端取追番身份（[onEpisodeCompleted]），宿主据此等它
+  /// 用完再关客户端（BUG-5012）。
   Future<void> close() {
     final Future<void> stopped = stop();
     _source?.removeListener(_onSourceChanged);
@@ -318,7 +301,7 @@ class VideoWatchTracker {
   ///
   /// 采样点 = 定时器每秒一次 + 播放源每次通知（play / pause / seek / 换句都会
   /// 通知），所以状态翻转那一刻也会被结算到，精度不受 1s 节奏限制。
-  void _sample({bool checkCompletion = true}) {
+  void _sample() {
     final VideoPlaybackSource? s = _source;
     if (s == null) return;
     final DateTime now = debugNowForTesting();
@@ -332,10 +315,8 @@ class VideoWatchTracker {
       // 连续播放就是在看：喂空闲门，长片不被 10 分钟无输入截断。
       _clock.touch();
       // 播放中每个采样点都判一次完成（BUG-3491）；暂停态拖条预览不判，离开时
-      // 由 [stop] 按离开那一刻的位置补判；[detach] 保持零异步写。
-      if (checkCompletion) {
-        unawaited(_checkCompletionAt(pos, s.durationMs));
-      }
+      // 由 [stop] 按离开那一刻的位置补判。
+      unawaited(_checkCompletionAt(pos, s.durationMs));
     }
     final ({int? posMs, DateTime at, bool playing})? prev = _lastSample;
     _lastSample = (posMs: pos, at: now, playing: playing);
@@ -356,55 +337,28 @@ class VideoWatchTracker {
     if (_coverage.add(from, pos) > 0) _coverageDirty = true;
   }
 
-  Future<void> Function()? _takeDeferredCompletion(
-    int? positionMs,
-    int? durationMs,
-  ) {
-    final FutureOr<void> Function()? onCompleted = _onEpisodeCompleted;
-    if (onCompleted == null ||
-        !shouldMarkCompleted(
-          positionMs,
-          durationMs,
-          _episodeCompletionReported,
-        )) {
-      return null;
+  /// 覆盖并集有新内容就同步发起一次写；返回的 future 连同之前还在途的（60 秒 tick
+  /// 发起的）一起等——否则刚好撞上 tick 时，[stop] 看见「不脏」就提前返回了。
+  Future<void> _persistCoverage() {
+    final Future<void> Function(String)? save = _saveCoverage;
+    if (_coverageDirty && _coverageReady && save != null) {
+      _coverageDirty = false;
+      _coverageWrites = Future.wait<void>(<Future<void>>[
+        _coverageWrites,
+        _writeCoverage(save, _coverage.toJson()),
+      ]);
     }
-    _episodeCompletionReported = true;
-    return () async {
-      try {
-        await onCompleted();
-      } catch (e, st) {
-        ErrorLogService.instance.log(
-          'VideoWatchTracker.checkCompletion',
-          e,
-          st,
-        );
-      }
-    };
+    return _coverageWrites;
   }
 
-  Future<void> Function()? _takeDeferredCoverageFlush() {
-    if (!_coverageDirty || !_coverageReady) return null;
-    final Future<void> Function(String)? save = _saveCoverage;
-    if (save == null) return null;
-    _coverageDirty = false;
-    final String json = _coverage.toJson();
-    return () async {
-      try {
-        await save(json);
-      } catch (e, st) {
-        ErrorLogService.instance.log('VideoWatchTracker.saveCoverage', e, st);
-      }
-    };
-  }
+  Future<void> _coverageWrites = Future<void>.value();
 
-  Future<void> _persistCoverage() async {
-    if (!_coverageDirty || !_coverageReady) return;
-    final Future<void> Function(String)? save = _saveCoverage;
-    if (save == null) return;
-    _coverageDirty = false;
+  Future<void> _writeCoverage(
+    Future<void> Function(String json) save,
+    String json,
+  ) async {
     try {
-      await save(_coverage.toJson());
+      await save(json);
     } catch (e, st) {
       // fail-open：写失败下个 tick 再写（并集只增不减，重写是幂等的）。
       _coverageDirty = true;
@@ -567,16 +521,29 @@ class VideoWatchTracker {
 
   /// 完成判定（播放中每个采样点 + 离开时各判一次，见 [shouldMarkCompleted]）。
   /// 位置 / 时长由调用方当场取好传入：离开时播放源可能已经摘掉。
-  Future<void> _checkCompletionAt(int? positionMs, int? durationMs) async {
+  ///
+  /// 返回的 future 连同**已经发起、还在途**的那次上报一起等：播放中越过 90% 由采样点发起
+  /// 上报，随即离开时 [stop] 再判只会看到「报过了」，不等它就会关掉它正用着的客户端。
+  Future<void> _checkCompletionAt(int? positionMs, int? durationMs) {
+    if (shouldMarkCompleted(
+      positionMs,
+      durationMs,
+      _episodeCompletionReported,
+    )) {
+      _episodeCompletionReported = true;
+      _completionReport = Future.wait<void>(<Future<void>>[
+        _completionReport,
+        _reportCompletion(),
+      ]);
+    }
+    return _completionReport;
+  }
+
+  Future<void> _completionReport = Future<void>.value();
+
+  Future<void> _reportCompletion() async {
     try {
-      if (shouldMarkCompleted(
-        positionMs,
-        durationMs,
-        _episodeCompletionReported,
-      )) {
-        _episodeCompletionReported = true;
-        await _onEpisodeCompleted?.call();
-      }
+      await _onEpisodeCompleted?.call();
     } catch (e, st) {
       // fail-open：完成标记失败不阻塞播放 / 退出；下个 tick 再试。补
       // ErrorLogService.log 使 DB 写异常线上可诊断（fail_open_logging_guard）。
