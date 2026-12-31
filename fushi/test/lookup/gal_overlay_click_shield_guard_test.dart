@@ -396,10 +396,14 @@ void main() {
       final String lifetime = compactCode(readerSource);
       expect(
         lifetime.contains(
-          'AcquireSRWLockExclusive(&st.mapping_lifetime);UnmapViewOfFile(st.header);',
+          'AcquireSRWLockExclusive(&st.mapping_lifetime);'
+          'RetireOverlayClickShieldBeforeUnmap(st.header);'
+          'UnmapViewOfFile(st.header);',
         ),
         isTrue,
-        reason: '解除映射必须在寿命锁的独占模式下，共享端才能安全读 header',
+        reason:
+            '解除映射必须在寿命锁的独占模式下，共享端才能安全读 header；'
+            '在飞的覆盖窗口请求要在同一把锁里、解除映射之前退役',
       );
       expect(
         lifetime.contains(

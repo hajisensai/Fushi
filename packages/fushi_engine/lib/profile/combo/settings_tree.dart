@@ -123,7 +123,8 @@ class SettingsNode {
       splittableAt = const <ComboScope>{},
       syntheticDefaults = const <String, String>{},
       diffable = false,
-      absentKeysInherit = false;
+      absentKeysInherit = false,
+      carvedFrom = null;
 
   const SettingsNode.leaf({
     required this.id,
@@ -136,6 +137,7 @@ class SettingsNode {
     this.syntheticDefaults = const <String, String>{},
     this.diffable = true,
     this.absentKeysInherit = false,
+    this.carvedFrom,
   }) : children = const <SettingsNode>[];
 
   final String id;
@@ -174,6 +176,13 @@ class SettingsNode {
   ///   BUG-4693）。见 `diffAgainstDefaults`。
   final bool absentKeysInherit;
 
+  /// 这个叶子的键以前归哪个叶子（树上已发布之后才分出来的叶子必须写）；null = 一开始就有。
+  ///
+  /// 分出来之前落库的组合只有 `split:<旧叶子>` 标记，新叶子的键混在旧叶子的行里。解码时据此把
+  /// 「旧叶子拆了、新叶子一个标记都没有」读成新叶子也拆了，那份设置不丢；分出来之后写的组合
+  /// 总会显式写明新叶子拆没拆（见 `combo_rows.dart` 的 [kComboSplitInherit]）。
+  final String? carvedFrom;
+
   bool get isLeaf => children.isEmpty;
 }
 
@@ -204,6 +213,15 @@ class SettingsTree {
       );
     }
     for (final SettingsNode leaf in _leaves) {
+      final String? carvedFrom = leaf.carvedFrom;
+      if (carvedFrom != null &&
+          (carvedFrom == leaf.id ||
+              !(_nodes[carvedFrom]?.isLeaf ?? false) ||
+              _nodes[carvedFrom]!.carvedFrom != null)) {
+        throw ContractError(
+          'leaf ${leaf.id}: carvedFrom $carvedFrom must be an original leaf',
+        );
+      }
       for (final SettingKey k in leaf.syntheticSettings.keys) {
         final String? prior = _syntheticOwner[k];
         if (prior != null) {

@@ -184,6 +184,42 @@ extension _VideoLookupMining on _VideoFushiPageState {
     _miningDraft.setSentenceRemoved(slot: slot, index: index, removed: removed);
   }
 
+  /// 锁定 / 解锁当前上下文。锚点记这句字幕与它所在的那一集：锁住的区间是字幕文件坐标，
+  /// 换回播放器轴、加留白都按这条字幕所属的流算（见 [_lockedMiningCue]）。
+  Future<void> _setSentenceContextLocked(bool locked) async {
+    if (!locked) {
+      _miningDraft.unlock();
+      return;
+    }
+    final AudioCue? cue = _lastLookupCue;
+    _miningDraft.lock(
+      MiningDraftSentence(
+        sentence: _lastLookupSentence,
+        audioRange: _cueRange(cue),
+      ),
+      anchor: (scope: _playingEpisodeScope, cue: cue),
+    );
+  }
+
+  _LockedVideoContext? get _lockedVideoContext =>
+      switch (_miningDraft.lockedAnchor) {
+        final _LockedVideoContext anchor => anchor,
+        _ => null,
+      };
+
+  /// 锁定上下文时制卡的音画锚点；没锁为 null（用这次查词的字幕）。
+  AudioCue? get _lockedMiningCue => _lockedVideoContext?.cue;
+
+  /// 新查词开始：丢掉上一个词的上下文选择。锁定的留着，换了集才连锁一起丢。
+  void _beginLookupDraft() {
+    final _LockedVideoContext? anchor = _lockedVideoContext;
+    if (anchor != null && anchor.scope != _playingEpisodeScope) {
+      _miningDraft.reset();
+    } else {
+      _miningDraft.clear();
+    }
+  }
+
   Future<int> _clearSentenceDraft() async {
     _miningDraft.clear();
     return _miningDraft.length;
@@ -312,6 +348,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // （点击 / hover / 手柄光标 / 列表）走 [_lastLookupCue]，这条只服务「没有命中项」的
     // 入口（如无查词直接制卡）——它以前硬认主流，主字幕关闭时恒 null → 区间 `0..0`。
     final AudioCue? cue =
+        _lockedMiningCue ??
         _lastLookupCue ??
         controller.currentCue ??
         resolveMiningCueForPosition(
@@ -1660,3 +1697,6 @@ class _QueuedVideoOverwrite {
   /// 排队时的 Anki 仓库：落地时页面可能已经关了，不经 `ref` 读。
   final BaseAnkiRepository repo;
 }
+
+/// 锁定上下文时的锚点：那一集与那句字幕（聊天等没有字幕的查词为 null）。
+typedef _LockedVideoContext = ({String scope, AudioCue? cue});

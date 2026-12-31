@@ -369,7 +369,9 @@ class SyncHostAssembly extends ChangeNotifier
   MusicHost get _musicHost => _context.musicHost;
   AudiobookSessionHost get _audiobookHost => _context.audiobookHost;
   BrowserExtensionHost get _browserExtension => _context.browserExtensionHost;
-  LocalAudioManager get _localAudio => _context.localAudioManager;
+
+  /// 同步收发的是激活配置登记的库，与本机此刻打开着哪部作品无关。
+  LocalAudioManager get _localAudio => _context.localAudioManager.global;
 
   /// 全应用共享的冲突弹窗调度器：三处同步入口（手动 / 关书后 / app 启动）
   /// 共用同一份会话级 snooze + 单飞状态，避免冲突弹窗互相重入或反复打扰。

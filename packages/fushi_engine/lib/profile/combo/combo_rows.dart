@@ -6,6 +6,8 @@
 ///   快照（迁移前的格式，阶段 3 一次性改写）。
 /// * `split:<叶子 id>` = `1`：这个组合单独设置了该叶子（区分「拆了但叶子里的键都未设置」
 ///   与「继承」）。默认组合不写（所有叶子都有值）。
+/// * `split:<叶子 id>` = `0`：这个叶子是后来从别的叶子里分出来的（[SettingsNode.carvedFrom]），
+///   原叶子单独设置了、它在继承。没有这一行 = 分出来之前写的组合，两个叶子一起算单独设置。
 /// * `srs_shared_uid`（只在默认组合上）：共享复习库的集合 uid。
 /// * 其余 key 是合成设置项的值（如 `srs_library`），归各自的叶子。
 ///
@@ -22,6 +24,12 @@ const String kComboRoleKey = 'role';
 
 /// 「单独设置了某叶子」标记行的 key 前缀；完整 key = 前缀 + 叶子 id。
 const String kComboSplitKeyPrefix = 'split:';
+
+/// [kComboSplitKeyPrefix] 行的值：这个叶子单独设置了。
+const String kComboSplitOwn = '1';
+
+/// [kComboSplitKeyPrefix] 行的值：这个叶子在继承（只给分出来的叶子写，见库文档）。
+const String kComboSplitInherit = '0';
 
 /// 默认组合上记共享复习库集合 uid 的 key。
 const String kComboSrsSharedUidKey = kProfileComboSrsSharedUidKey;
@@ -90,6 +98,7 @@ DecodedComboRows decodeComboRows(
   ComboRole? role;
   String? sharedUid;
   final Set<String> splitLeaves = <String>{};
+  final Set<String> inheritedLeaves = <String>{};
   final Map<SettingKey, String> values = <SettingKey, String>{};
   for (final MapEntry<SettingKey, String> e in rows.entries) {
     final SettingKey k = e.key;
@@ -101,7 +110,9 @@ DecodedComboRows decodeComboRows(
       } else {
         final String leafId = k.key.substring(kComboSplitKeyPrefix.length);
         if (tree.lookup(leafId)?.isLeaf ?? false) {
-          splitLeaves.add(leafId);
+          (e.value == kComboSplitInherit ? inheritedLeaves : splitLeaves).add(
+            leafId,
+          );
         }
       }
       continue;
@@ -115,6 +126,12 @@ DecodedComboRows decodeComboRows(
       values: values,
       srsSharedUid: sharedUid,
     );
+  }
+  for (final SettingsNode leaf in tree.leaves) {
+    if (splitLeaves.contains(leaf.carvedFrom) &&
+        !inheritedLeaves.contains(leaf.id)) {
+      splitLeaves.add(leaf.id);
+    }
   }
   final Map<String, Map<SettingKey, String>> grouped = groupByLeaf(
     tree,
@@ -164,10 +181,23 @@ Map<SettingKey, String> encodeComboRows(
           kComboSyntheticCategory,
           '$kComboSplitKeyPrefix${split.key}',
         )] =
-        '1';
+        kComboSplitOwn;
     for (final MapEntry<SettingKey, String> e in split.value.entries) {
       if (tree.leafOf(e.key) == split.key) out[e.key] = e.value;
     }
+  }
+  for (final SettingsNode leaf in tree.leaves) {
+    final String? carvedFrom = leaf.carvedFrom;
+    if (carvedFrom == null ||
+        !document.isSplit(carvedFrom) ||
+        document.isSplit(leaf.id)) {
+      continue;
+    }
+    out[SettingKey(
+          kComboSyntheticCategory,
+          '$kComboSplitKeyPrefix${leaf.id}',
+        )] =
+        kComboSplitInherit;
   }
   return out;
 }
