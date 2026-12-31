@@ -20,7 +20,8 @@
 //     `nid:a,b,c`（guiBrowse）、`did:N is:new -is:suspended -is:buried -deck:filtered`（重排）、
 //     `"<文件名>"` / `sourceId=…` 裸文本（媒体去重 / 来源反查）
 //   * `notesInfo {notes:[id]}` → `[{noteId, modelName, tags, fields:{name:{value, order}}, cards}]`，
-//     不存在的 note 回 `{}`；`cardsInfo {cards:[id]}` 同理（`AnkiCardInfo.fromJson` 认的键）
+//     不存在的 note 回 `{}`；`cardsInfo {cards:[id]}` 同理（`AnkiCardInfo.fromJson` 认的键）；
+//     `getDecks {cards:[id]}` → `{牌组名: [cardId]}`
 //   * `updateNoteFields {note:{id, fields}}` / `addTags {notes, tags}` →
 //     `[true]`；`setSpecificValueOfCard` 只认非 `due` 键——与 AnkiConnect
 //     26.10.11.0 起重写的 `legacy.py` 同口径，`due` 回
@@ -512,6 +513,8 @@ class FakeAnkiConnect {
           for (final Object? id in _requireList(params, 'cards'))
             _cardInfo(_asInt(id)),
         ];
+      case 'getDecks':
+        return _cardsByDeck(_requireList(params, 'cards'));
       case 'getActiveProfile':
         return 'User 1';
       case 'deleteNotes':
@@ -812,6 +815,17 @@ class FakeAnkiConnect {
           },
       },
     };
+  }
+
+  /// `getDecks`：`{牌组名: [cardId…]}`，不存在的卡不出现。
+  Map<String, Object?> _cardsByDeck(List<Object?> cards) {
+    final Map<String, List<Object?>> byDeck = <String, List<Object?>>{};
+    for (final Object? id in cards) {
+      final Map<String, Object?>? n = _noteByCardId(_asInt(id));
+      if (n == null) continue;
+      (byDeck[n['deckName'].toString()] ??= <Object?>[]).add(n['cardId']);
+    }
+    return byDeck;
   }
 
   void _updateNoteFields(Map<String, Object?> params) {

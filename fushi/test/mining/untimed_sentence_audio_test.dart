@@ -337,7 +337,7 @@ void main() {
     test('制卡 / 覆盖 / 高级制卡都先等人声检测，猜出的区间不再加字幕余量', () {
       expect(
         RegExp(
-          r'if \(_untimedSentenceAudioPending\)',
+          r'if \(submitted == null && _untimedSentenceAudioPending\)',
         ).allMatches(mining).length,
         2,
       );
