@@ -22,6 +22,12 @@ import '../helpers/dart_decl_ast.dart';
 /// 才抽媒体、落卡。本文件钉引擎这一侧的等待语义与页面这一侧「宿主调用到冻结之间
 /// 没有 await」的接线。
 class _CountingRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   int mines = 0;
 
   @override
