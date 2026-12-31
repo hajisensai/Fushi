@@ -185,4 +185,10 @@ bool shouldReconnectInterruptedStream({
   required int positionMs,
 }) =>
     lastReconnectAtMs == null ||
-    positionMs >= lastReconnectAtMs + kInterruptedStreamReconnectMinProgressMs;
+    playedPastInterruption(fromMs: lastReconnectAtMs, toMs: positionMs);
+
+/// 从 [fromMs]（上一次断流 / 续播的位置）播到 [toMs]，算不算越过了那一处：往前播出至少
+/// [kInterruptedStreamReconnectMinProgressMs]。续不续播与「画质档是不是断在同一处」
+/// 共用这一条。
+bool playedPastInterruption({required int fromMs, required int toMs}) =>
+    toMs >= fromMs + kInterruptedStreamReconnectMinProgressMs;
