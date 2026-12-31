@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1038,
+ "count": 1044,
  "settings": [
   {
    "key": "appearance.language",
@@ -5190,7 +5190,7 @@
     "en": "Appearance › Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons",
     "zh-CN": "外观 › 自定义布局 › 自定义布局 › 有声书歌词模式 › 歌词模式按钮"
    },
-   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"bookMode\",\"swapSides\"],\"toolbar\":[\"speed\",\"avSync\",\"studyTimer\",\"replayCue\",\"mask\",\"typography\",\"visualizer\",\"statistics\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"exportSubtitle\"]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"mask\",\"typography\",\"statistics\"],\"toolbar\":[\"speed\",\"studyTimer\",\"replayCue\",\"exportSubtitle\"],\"overflow\":[\"visualizer\",\"positionJump\",\"jumpHistory\",\"avSync\"]},\"removed\":[\"bookMode\",\"swapSides\"]}}",
+   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"bookMode\",\"swapSides\"],\"toolbar\":[\"speed\",\"volume\",\"avSync\",\"studyTimer\",\"replayCue\",\"mask\",\"typography\",\"visualizer\",\"statistics\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"exportSubtitle\"]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"mask\",\"typography\",\"statistics\"],\"toolbar\":[\"speed\",\"studyTimer\",\"replayCue\",\"exportSubtitle\"],\"overflow\":[\"visualizer\",\"positionJump\",\"jumpHistory\",\"volume\",\"avSync\"]},\"removed\":[\"bookMode\",\"swapSides\"]}}",
    "help": "{\"wide\": <布局 JSON，含 version 与 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
   },
   {
@@ -7947,8 +7947,8 @@
     "zh-CN": "阅读 › 工具栏"
    },
    "description": {
-    "en": "Floating toolbars hover over the page and hide with a tap; docked bars span the full width.",
-    "zh-CN": "悬浮工具栏浮在正文之上、点一下即隐藏；贴边工具栏横贯整个宽度。"
+    "en": "Floating toolbars hover over the page and hide with a tap; docked bars span the full width and keep the text clear of them.",
+    "zh-CN": "悬浮工具栏浮在正文之上、点一下即隐藏；贴边工具栏横贯整个宽度，正文会给它让出位置。"
    },
    "options": [
     {
@@ -8135,8 +8135,8 @@
     "zh-CN": "阅读 › 高级"
    },
    "description": {
-    "en": "The book's own font, size and line spacing win over the typography settings above.",
-    "zh-CN": "书里自带的字体、字号、行距优先于上面的排版设置"
+    "en": "On: the book's own font and line spacing win. Off: the book uses your font, and its line spacing follows your setting. Sizes set by the book always scale with your font size.",
+    "zh-CN": "开着时用书里自带的字体和行距；关掉后字体换成你选的，行距按你的设置缩放。书里写死的字号始终跟着你的字号按比例缩放"
    },
    "default": true
   },
@@ -9782,10 +9782,10 @@
     "zh-CN": "漫画 › 在线目录"
    },
    "description": {
-    "en": "Index address of the manga extension repository",
-    "zh-CN": "漫画扩展仓库的索引地址"
+    "en": "Address of the Mokuro catalog site you use. Leave empty to hide the catalog.",
+    "zh-CN": "你使用的 Mokuro 目录站地址，留空则不显示该目录"
    },
-   "default": "https://mokuro.moe"
+   "default": ""
   },
   {
    "key": "manga.cover_cache_max_age",
@@ -16329,6 +16329,139 @@
    "default": false
   },
   {
+   "key": "lookup.popup_nav_buttons",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Jump buttons",
+    "zh-CN": "跳转按钮"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "description": {
+    "en": "Previous / next dictionary, previous / next entry, top and bottom. Folded shows a small tab at the edge of the results; always open makes the text leave room for the buttons",
+    "zh-CN": "上、下一本词典，上、下一个词条，到顶、到底。收起时是结果边缘的小把手，点开才展开；一直展开时正文会让出它的位置"
+   },
+   "options": [
+    {
+     "value": "folded",
+     "label": {
+      "en": "Folded",
+      "zh-CN": "收起"
+     }
+    },
+    {
+     "value": "open",
+     "label": {
+      "en": "Always open",
+      "zh-CN": "一直展开"
+     }
+    },
+    {
+     "value": "off",
+     "label": {
+      "en": "Off",
+      "zh-CN": "不要"
+     }
+    }
+   ],
+   "default": "folded"
+  },
+  {
+   "key": "lookup.popup_nav_left",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Jump buttons on the",
+    "zh-CN": "跳转按钮放在"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "options": [
+    {
+     "value": "true",
+     "label": {
+      "en": "Left",
+      "zh-CN": "左边"
+     }
+    },
+    {
+     "value": "false",
+     "label": {
+      "en": "Right",
+      "zh-CN": "右边"
+     }
+    }
+   ],
+   "default": "false"
+  },
+  {
+   "key": "lookup.popup_nav_position",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Jump button position",
+    "zh-CN": "跳转按钮的上下位置"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "description": {
+    "en": "0% is the top, 100% the bottom. You can also hold the buttons in the popup and drag them up or down",
+    "zh-CN": "0% 在最上面，100% 在最下面；也可以在弹窗里按住按钮上下拖"
+   },
+   "min": 0.0,
+   "max": 100.0,
+   "default": 50.0
+  },
+  {
+   "key": "lookup.popup_nav_dictionaries",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Previous / next dictionary",
+    "zh-CN": "上、下一本词典"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "default": true
+  },
+  {
+   "key": "lookup.popup_nav_entries",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Previous / next entry",
+    "zh-CN": "上、下一个词条"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "default": true
+  },
+  {
+   "key": "lookup.popup_nav_ends",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Top and bottom",
+    "zh-CN": "到顶、到底"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "default": true
+  },
+  {
    "key": "lookup.popup_wheel_speed",
    "kind": "value",
    "type": "number",
@@ -16347,24 +16480,6 @@
    "min": 0.5,
    "max": 5.0,
    "default": 1.0
-  },
-  {
-   "key": "lookup.popup_nav_buttons",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Show jump buttons",
-    "zh-CN": "显示跳转按钮"
-   },
-   "path": {
-    "en": "Lookup › Popup › Lookup popup › Scrolling",
-    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 滚动"
-   },
-   "description": {
-    "en": "A row at the bottom of the results: previous / next dictionary, previous / next entry, top and bottom",
-    "zh-CN": "结果底部的一排按钮：上 / 下一本词典、上 / 下一个词条、到顶 / 到底"
-   },
-   "default": true
   },
   {
    "key": "lookup.popup_instant_scroll",
@@ -17008,6 +17123,36 @@
    "default": true
   },
   {
+   "key": "card_creation.popup_buttons.overflow",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "When pinned buttons do not fit",
+    "zh-CN": "常驻按钮放不下时"
+   },
+   "path": {
+    "en": "Card creation › Lookup popup buttons",
+    "zh-CN": "制卡 › 查词弹窗按钮"
+   },
+   "options": [
+    {
+     "value": "false",
+     "label": {
+      "en": "Move to More",
+      "zh-CN": "进「更多」"
+     }
+    },
+    {
+     "value": "true",
+     "label": {
+      "en": "Second row",
+      "zh-CN": "换第二排"
+     }
+    }
+   ],
+   "default": "false"
+  },
+  {
    "key": "card_creation.popup_buttons.list",
    "kind": "list",
    "type": "list",
@@ -17020,8 +17165,8 @@
     "zh-CN": "制卡 › 查词弹窗按钮"
    },
    "description": {
-    "en": "Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings",
-    "zh-CN": "调整每个词条上按钮的顺序和显隐，或添加各用一套字段设置的制卡按钮"
+    "en": "Keep a button on the title row, move it into More, hide it, or add mining buttons that each use their own field settings",
+    "zh-CN": "每颗按钮常驻词头行、收进「更多」或隐藏，顺序可调；也能添加各用一套字段设置的制卡按钮"
    },
    "listOps": [
     "ls",
@@ -17066,8 +17211,13 @@
      "required": false
     },
     {
+     "name": "tier",
+     "help": "pinned = 常驻词头行 / more = 收进「⋯」/ hidden = 隐藏",
+     "required": false
+    },
+    {
      "name": "hidden",
-     "help": "true = 在词条头上隐藏",
+     "help": "true = 隐藏（等于 tier=hidden），false = 放回「⋯」",
      "required": false
     },
     {
@@ -19392,35 +19542,6 @@
    "default": true
   },
   {
-   "key": "services.discovery_sources.cli.sources",
-   "kind": "list",
-   "type": "list",
-   "title": {
-    "en": "Discovery sources",
-    "zh-CN": "发现来源"
-   },
-   "path": {
-    "en": "Online services › Resource indexers › Discovery sources",
-    "zh-CN": "在线服务 › 资源索引器 › 发现来源"
-   },
-   "platforms": [
-    "android",
-    "windows",
-    "macos"
-   ],
-   "listOps": [
-    "ls",
-    "set"
-   ],
-   "fields": [
-    {
-     "name": "enabled",
-     "help": "true/false：是否进「全部源」聚合",
-     "required": true
-    }
-   ]
-  },
-  {
    "key": "services.metadata.anidb_hash_enabled",
    "kind": "value",
    "type": "bool",
@@ -20456,7 +20577,7 @@
    },
    "description": {
     "en": "Starts the lookup server and unpacks the extension locally; the folder path is copied to the clipboard.",
-    "zh-CN": "会自动开启查词服务并把扩展解压到本机，扩展文件夹路径已复制到剪贴板。"
+    "zh-CN": "会自动开启查词服务，把扩展解压到本机，并把扩展文件夹的路径复制到剪贴板。"
    },
    "platforms": [
     "android",
@@ -20819,6 +20940,24 @@
    "description": {
     "en": "Reading and watching time, character counts, lookup and mining counts",
     "zh-CN": "阅读与观看时长、字数、查词与制卡计数"
+   },
+   "default": true
+  },
+  {
+   "key": "sync.favorites",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Sync favorites",
+    "zh-CN": "同步收藏夹"
+   },
+   "path": {
+    "en": "Sync & backup › What to sync",
+    "zh-CN": "同步与备份 › 同步内容"
+   },
+   "description": {
+    "en": "Favorite words and sentences, including un-favoriting",
+    "zh-CN": "收藏的词与句子，取消收藏也会同步"
    },
    "default": true
   },
@@ -21217,7 +21356,7 @@
    "params": [
     {
      "name": "value",
-     "help": "备份文件（.hoshi / .zip）或备份文件夹的绝对路径",
+     "help": "备份文件（.hoshi / .hoshi_b / .zip）或备份文件夹的绝对路径",
      "required": true,
      "path": true
     },
