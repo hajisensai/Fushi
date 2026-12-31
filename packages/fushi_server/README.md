@@ -610,6 +610,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET jobs` / `DELETE jobs/<id>` | 互联任务（ASR 等） |
 | `GET|POST downloads` / `POST downloads/<id>/cancel|retry` / `DELETE downloads/<id>` | 代下载 |
 | `GET|POST subscriptions` / `POST subscriptions/check` / `POST subscriptions/<id>/enable|check` / `DELETE subscriptions/<id>` | 内容订阅（WebUI 只按搜索词建；客户端发现页建的带完整作品身份） |
+| `GET\|PUT word-audio` | 单词发音来源：`{sources: [{id, kind: "local"\|"online", name, enabled, url?, usable}]}`，顺序即优先级；PUT 整表替换（`{kind: "online", name?, url, enabled?}` / `{kind: "local", id, enabled?}`；没列出来的本地音频库保持原样、排到最后）。在线地址必须含 `{term}` 或 `{reading}`、且不指向本机 / 局域网，任一条非法整个请求 400、不落半截。命令行：`fushi_server ctl word-audio [get]` / `set '<json>'` |
 | `GET|PUT resource-indexers` | 资源索引器：GET 返回用户 BT 站列表（`btSites: [{id, name, host, displayName, domains, effectiveDomains, enabled, allowInsecureHttp, active}]`，只回显主机名，地址整串与站点接口格式不出境）+ Torznab indexer 清单；PUT 只改 Torznab（旧的 `builtin` 键已无内置源可开关，带了回 400）。Torznab indexer 清单（`torznab: [{id?, name, endpoint, apiKey?, clearApiKey?, enabled, priority, allowInsecureHttp, categories}]`，整表替换）；只改几条用 `torznabPatch: {<id>: {只给要改的字段} \| null = 删掉}` 与 `torznabAdd: [...]`，没点名的条目原样保留，`torznabPatch` 的 id 已不存在回 400；`torznabAdd` 的条目自带 `id` 时可安全重发，同 id 已在就整条覆盖（WebUI 用这两个）。API key 不回显（只报 `apiKeySet`），留空沿用同 id 旧值，但 endpoint 换了主机 / 端口 / 协议就清掉旧 key；endpoint 带 `?apikey=` 自动拆出。任一条非法整个请求 400、不落半截。保存后下载管线与订阅服务按新 registry 立即重启（torrent 后端不动），响应的 `providers` 即新的订阅能力位 |
 | `POST resource-indexers/bt-sites` | 添加 BT 站：`{url, name?, domains?, enabled?, allowInsecureHttp?}`（`domains` 取 `anime` / `movie` / `tv` / `novel` / `audiobook` / `manga` / `game`，省略 = 全部）。服务端先自动检测站点，认得出才保存；认不出回 422 `{error, reason: unrecognized}`，超时 `timedOut`，地址非法 `invalidUrl`，明文 HTTP 未放行 `insecureHttp`。响应 = GET 的整份结果 + `site`（刚加的那条） |
 | `PUT resource-indexers/bt-sites/<id>` | 改 BT 站：`{name?, domains?, enabled?, allowInsecureHttp?, url?}`，只改带了的字段；带非空 `url` 即换地址、重新检测（认不出 422、不改；换了主机 / 端口 / 协议又没给新 `cookie` 时，旧 Cookie 不随检测发出，保存后清掉；检测期间另一次保存换了地址 / 规则 / Cookie 回 409、不改） |
@@ -947,11 +948,19 @@ helper，或者提供了复习库时接线：落到上面「Anki 落地」的同
 2. 装匹配的 CUDA 12.x + cuDNN 9，确保 `libcudart`、`libcudnn` 在 `LD_LIBRARY_PATH`（GPU 包里的 `libonnxruntime_providers_cuda.so` 要能被 dlopen）。
 3. 配置 `onnxruntime_library: "/opt/ort-gpu/lib/libonnxruntime.so"`，重启。`fushi_server models status` 的 provider 列会显示 `cuda`；探测失败自动退回 CPU（日志里有原因）。
 
+## 单词发音
+
+浏览器扩展 / 配对设备经服务端查词的 ♪、「选择音频源」菜单与制卡的单词音频，由服务端按 WebUI「词典」页「单词发音」卡片里的顺序取第一个有发音的来源：
+
+- **本地音频库**：客户端推上来的库（`/api/library/localaudio`，落 `<data_dir>/support/local_audio/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`，与 app 同键同形；其它客户端也可列出 / 拉取 / 删除）。
+- **在线来源**：Yomitan「Custom URL」/「Custom URL (JSON)」那种地址模板，存 `preferences` 表的 `audio_source_configs`（与 app「管理音频来源」同键同形）。Fushi 不内置任何在线来源。
+
+在线请求由服务端代发，所以只连公网：来源地址、列表里第三方给的音频地址、每一跳重定向都先解析域名并核对，本机 / 局域网 / 链路本地地址一律不连。同时最多 6 个请求，每个站点每分钟最多 120 次；连不上的站点冷却 45 秒；结果在内存里缓存 10 分钟，不落盘。没有发音时不合成 TTS（服务端没有「兜底声音」设置）。
+
 ## 服务端**不**做什么
 
 - 不做游戏串流：`/api/game-stream/*` 恒回 `501 {"error":"unsupported","feature":"gameStream"}`，`/api/capabilities` 报 `gameStream: false`。
-- 不做浸入式制卡（`mineImmersion` 回错误）与「在 Anki 里打开」/ 笔记类型编辑 / 媒体去重；查词结果不带词条发音（`lookupAudio` 恒空）。
-- 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
+- 不做浸入式制卡（`mineImmersion` 回错误）与「在 Anki 里打开」/ 笔记类型编辑 / 媒体去重。
 - 不做发现页 UI：host 的订阅由客户端发现页（带作品身份）或 WebUI（只按搜索词）创建；host 自己搜用户添加的 BT 站与 Torznab（Fushi 不内置任何 BT 站；BT 站与 Torznab indexer 读同一张 `preferences` 表的 `resource_bt_sites` / `video_resource_torznab_config`，与 app 同一编码；旧的内置源停用清单键已冻结、不再读写；在 WebUI「订阅」页的「资源索引器」卡片编辑，保存即生效；不能经互联「配置文件」设——Torznab 配置含 API key，出境时按凭据剔除，服务端寄存的配置文件也不应用到自己身上）。
 - 漫画根不扫 PDF（服务端没有 PDF 栅格化），这类漫画仍走客户端导入；`.mokuro` 卷、单文件卷（cbz / zip / cbr / rar / cb7）与纯页图目录都扫（压缩包由原生库解，不需要外部工具）。
 - 书 / 漫画根的对账只认本服务端扫描认领过的书：客户端上传 / 手动导入的同名书、以及升级前源文件就已删掉的存量书，不会因源文件消失被回收（见「扫描对账」）。

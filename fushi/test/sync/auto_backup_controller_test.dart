@@ -167,6 +167,12 @@ class _FakeFolderPlatform implements BackupFolderPlatform {
   bool available = true;
   bool failUpload = false;
 
+  /// 这份副本还在时上传报「卷写满」（写了半截）。
+  String? freeUntilGone;
+
+  /// 每次开始上传时文件夹里有哪些副本。
+  final List<Set<String>> idsAtUpload = <Set<String>>[];
+
   /// 非空时 open 先等它（模拟卡住的提供者）。
   Future<void>? listGate;
 
@@ -226,6 +232,20 @@ class _ScriptedMirror implements BackupFolderMirror {
   @override
   Future<void> upload(RestorePoint local, {required String metaText}) async {
     platform.uploadStarted?.complete();
+    platform.idsAtUpload.add(<String>{
+      for (final FileSystemEntity e in Directory(inner.root).listSync())
+        p.basename(e.path),
+    });
+    final String? blocker = platform.freeUntilGone;
+    if (blocker != null &&
+        Directory(p.join(inner.root, blocker)).existsSync()) {
+      Directory(p.join(inner.root, local.id)).createSync(recursive: true);
+      throw FileSystemException(
+        'write failed',
+        local.id,
+        OSError('No space left on device', outOfSpaceErrorCodes().first),
+      );
+    }
     final Future<void>? gate = platform.uploadGate;
     if (gate != null) await gate;
     if (platform.failUpload) {
@@ -1261,33 +1281,74 @@ void main() {
       expect(Directory(p.join(folderDir, old)).existsSync(), isFalse);
     });
 
-    test('先修剪再上传：开始上传时，被这份挤掉的旧副本已经删了（按设备限额的服务器不会因此拒收）', () async {
-      const String old = '20250101-000000-000-fushi-scheduled';
-      _writeFolderCopy(
-        folderDir,
-        old,
-        createdAt: DateTime.utc(2025),
-        deviceId: 'device-1',
-      );
-      final Completer<void> gate = Completer<void>();
-      platform
-        ..uploadGate = gate.future
-        ..uploadStarted = Completer<void>();
-      final Future<AutoBackupOutcome> run = controller.checkNow();
-      await platform.uploadStarted!.future;
-      expect(
-        Directory(p.join(folderDir, old)).existsSync(),
-        isFalse,
-        reason: '上传开始之前就修剪掉了',
-      );
-      gate.complete();
-      expect(await run, AutoBackupOutcome.created);
-      final AutoBackupMirrorStatus mirror = controller.status.value.mirror;
-      expect(
-        mirror.holds(folder.key, controller.status.value.lastSuccessPointId),
-        isTrue,
-      );
-      expect(mirror.pruneError, isNull);
+    group('先上传再修剪', () {
+      const String older = '20250101-000000-000-fushi-scheduled';
+      const String newer = '20250301-000000-000-fushi-scheduled';
+
+      setUp(() {
+        _writeFolderCopy(
+          folderDir,
+          older,
+          createdAt: DateTime.utc(2025),
+          deviceId: 'device-1',
+        );
+        _writeFolderCopy(
+          folderDir,
+          newer,
+          createdAt: DateTime.utc(2025, 3),
+          deviceId: 'device-1',
+        );
+      });
+
+      Set<String> folderIds() => <String>{
+        for (final FileSystemEntity e in Directory(folderDir).listSync())
+          p.basename(e.path),
+      };
+
+      test('上传途中旧副本都还在，传完才删；上传失败一份不少', () async {
+        platform.failUpload = true;
+        expect(await controller.checkNow(), AutoBackupOutcome.created);
+        expect(folderIds(), <String>{older, newer});
+        expect(controller.status.value.mirror.error, kBackupMirrorErrorFailed);
+
+        platform.failUpload = false;
+        final Completer<void> gate = Completer<void>();
+        platform
+          ..uploadGate = gate.future
+          ..uploadStarted = Completer<void>();
+        now = now.add(const Duration(days: 1));
+        final Future<AutoBackupOutcome> run = controller.backUpNow();
+        await platform.uploadStarted!.future;
+        expect(folderIds(), containsAll(<String>[older, newer]));
+        gate.complete();
+        expect(await run, AutoBackupOutcome.created);
+        expect(folderIds(), <String>{
+          controller.status.value.lastSuccessPointId!,
+        });
+        expect(controller.status.value.mirror.pruneError, isNull);
+      });
+
+      test('放不下时先腾地方再传一次，最新的旧副本留到新的传完', () async {
+        platform.freeUntilGone = older;
+        final List<Set<String>> atUpload = platform.idsAtUpload;
+        expect(await controller.checkNow(), AutoBackupOutcome.created);
+        expect(atUpload, <Set<String>>[
+          <String>{older, newer},
+          <String>{newer},
+        ]);
+        expect(folderIds(), <String>{
+          controller.status.value.lastSuccessPointId!,
+        });
+        expect(controller.status.value.mirror.error, isNull);
+        expect(host.mirrorFailures, isEmpty);
+      });
+
+      test('腾了地方还是放不下：报空间不够，留着的那份还在', () async {
+        platform.freeUntilGone = newer;
+        expect(await controller.checkNow(), AutoBackupOutcome.created);
+        expect(folderIds(), <String>{newer});
+        expect(controller.status.value.mirror.error, kNotEnoughSpaceError);
+      });
     });
 
     test('复制不拿导出锁：上传卡住时还原 / 导出照样拿得到锁，本机点被钉住', () async {

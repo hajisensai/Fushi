@@ -4,8 +4,9 @@
 /// 这些键的值在库里存逻辑路径文本（`StoredPath`）：v183 `d2/preferences` /
 /// `d2/profile_settings` 按形态改写存量，`FushiDatabase` 的偏好读写边界按形态换算。登记处
 /// 在 [kAppPrefKeyDefs]（`app_pref_keys.dart`）、`backupContentPrefKeyDefs`（字体目录 / 旧字体
-/// 列表 / 音频来源配置，`backup_service.dart`）、`SyncRepository.prefKeyDefs`（下载根两键）与引擎
-/// `kLocalAudioDbsPrefKey`（本地发音库清单，服务端共用）；
+/// 列表，`backup_service.dart`）、`SyncRepository.prefKeyDefs`（下载根两键）与引擎
+/// `kLocalAudioDbsPrefKey` / `kAudioSourceConfigsPrefKey`（本地发音库清单与音频来源配置，
+/// 服务端共用）；
 /// 守卫 `test/prefs/pref_path_shape_coverage_test.dart` 钉住路径类偏好的全集，要求每个都在
 /// `PrefKey` 上带形态、带形态的不多于全集。
 library;
@@ -20,18 +21,6 @@ const PathValueShape kFontCatalogPathShape = JsonPathShape(
 /// 字体列表（旧影子列表与各用途字体）：`[{name, path, enabled}]`。
 const PathValueShape kFontListPathShape = JsonPathShape(
   JsonListOf(JsonField('path', JsonPathString())),
-);
-
-/// 类型化音频来源配置 `audio_source_configs`：只有 `kind = localAudio` 的条目带 `path`。
-const PathValueShape kAudioSourceConfigsPathShape = JsonPathShape(
-  JsonListOf(
-    JsonField(
-      'path',
-      JsonPathString(),
-      whereKey: 'kind',
-      whereValue: 'localAudio',
-    ),
-  ),
 );
 
 /// 旧单库路径 `local_audio_db_path`：裸路径（空串 = 未设置）。

@@ -66,8 +66,8 @@ void main() {
 
   tearDown(() async {
     WordAudioResolver.debugHttpClientAdapter = originalAdapter;
-    WordAudioResolver.debugResetRemoteFailureCooldown();
-    WordAudioResolver.debugSetNowProvider(null);
+    WordAudioSourceResolver.debugResetRemoteFailureCooldown();
+    WordAudioSourceResolver.debugSetNowProvider(null);
     if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
   });
 
@@ -218,7 +218,7 @@ void main() {
       expect(first, isNotNull);
       expect(File(first!).readAsBytesSync(), _id3Mp3);
       expect(
-        WordAudioResolver.isRemoteSourceInCooldown(
+        WordAudioSourceResolver.isRemoteSourceInCooldown(
           'https://uapis.test/api/v1/dictionary/audio?word=x',
         ),
         isFalse,
@@ -251,7 +251,9 @@ void main() {
       );
       expect(result, isNull);
       expect(
-        WordAudioResolver.isRemoteSourceInCooldown('https://weird.test/?w=x'),
+        WordAudioSourceResolver.isRemoteSourceInCooldown(
+          'https://weird.test/?w=x',
+        ),
         isFalse,
         reason: '可达源的格式问题不是死源，不得冷却',
       );

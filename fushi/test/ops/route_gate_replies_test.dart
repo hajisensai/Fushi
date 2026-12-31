@@ -122,6 +122,10 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // `id`（body），本用例不带，三种状态都回同一个 400；资源搜索的 `id` 在路径里，门照旧。
   'GET /api/admin/video/discovery/search': _Change.paramsBeforeModule,
   'POST /api/admin/video/discovery/acquire': _Change.paramsBeforeModule,
+  // 冲突裁决与重复笔记迁到 OpSpec（`SrsConflictOps` / `SrsDuplicateOps`）：都有必填参数。
+  'POST /api/admin/srs/conflicts/fields/resolve': _Change.paramsBeforeModule,
+  'POST /api/admin/srs/duplicates/merge': _Change.paramsBeforeModule,
+  'POST /api/admin/srs/duplicates/dismiss': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
   // 小说有声书选角（`TtsStudioOps`）：读只挂书架模块门，写另挂只读门。
   'GET /api/admin/tts/studio/books/:key/cast': _Change.newRoute,

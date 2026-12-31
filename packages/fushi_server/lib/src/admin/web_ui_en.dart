@@ -391,7 +391,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '重新检测': 'Detect again',
   '当前生效：{0} 个 BT 站、{1} 个 Torznab 索引器':
       'Active now: {0} BT sites, {1} Torznab indexers',
-  '互联 host 未运行：保存后下次启动 serve 生效。':
+  '互联主机未运行：保存后下次启动 serve 生效。':
       'The interconnect host is not running: changes apply the next time serve starts.',
   '删除这个 BT 站？（已建的订阅会改用其他来源，没有可用来源时暂停）':
       'Delete this BT site? (Existing subscriptions switch to other sources, and pause if none is left.)',
@@ -737,13 +737,13 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '公网地址（每行一个，http:// 或 https://；反代 / DDNS / 端口映射后的地址，已配对设备会自动学到）':
       'Public addresses (one per line, http:// or https://; the address behind a reverse proxy / DDNS / port forward; paired devices learn them automatically)',
   '允许 P2P 隧道连接': 'Allow P2P tunnel connections',
-  '没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，对端 / 中继能看到本机 IP。':
+  '没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，连上的设备 / 中继能看到本机 IP。':
       'For when there is no public IP (iroh). When on, the server connects to relay and discovery services, and peers / relays can see this machine\'s IP.',
   '自建中继（每行一个，空 = iroh 公共中继）':
       'Self-hosted relays (one per line; empty = iroh public relays)',
   '这三项保存即生效，无需重启。': 'These three apply on save; no restart needed.',
   '未开启': 'Off',
-  '互联 host 未运行': 'Interconnect host not running',
+  '互联主机未运行': 'Interconnect host not running',
   '未生效：bind 只监听本机（127.0.0.1），隧道不对外开':
       'Not active: bind listens on this machine only (127.0.0.1), so the tunnel is not exposed',
   '启动失败，详见日志': 'Failed to start; see the logs',
@@ -785,6 +785,19 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。':
       'Delete the progress record for "{0}"? A device that still has the item creates it again the next time it syncs.',
 
+  // ── 单词发音 ──
+  '单词发音': 'Word pronunciation',
+  '浏览器扩展和已配对设备经服务端查词、制卡时，单词发音从这里取，从上往下用第一个有发音的来源。与 Fushi app 的「管理音频来源」是同一份配置，保存即生效。':
+      'The browser extension and paired devices get word audio from here when they look up words or make cards through this server. The first source from the top that has the word is used. This is the same configuration as "Manage audio sources" in the Fushi app and takes effect when saved.',
+  '添加在线来源': 'Add online source',
+  '本地音频库从 Fushi app 同步过来，这里只排序和开关。在线来源填 Yomitan 用的那种地址，{term} 换成要查的词、{reading} 换成读音。服务端只连公网地址，不能填本机或局域网的。':
+      'Local audio libraries are synced from the Fushi app; here you only order them and turn them on or off. Online sources use the same kind of address as Yomitan: {term} is replaced with the word and {reading} with its reading. The server only connects to public addresses, not to this machine or the LAN.',
+  '本地音频库': 'Local audio library',
+  '地址（含 {term} 或 {reading}）': 'Address (with {term} or {reading})',
+  '这个地址服务端用不了：只连公网地址，且要含 {term} 或 {reading}。':
+      'The server cannot use this address: it must be public and contain {term} or {reading}.',
+  '还没有发音来源。从 Fushi app 同步本地音频库，或添加在线来源。':
+      'No audio sources yet. Sync a local audio library from the Fushi app, or add an online source.',
   // ── 词典 ──
   '词典': 'Dictionaries',
   '查词引擎': 'Lookup engine',
@@ -996,7 +1009,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。':
       '{0} locked items are not listed here; unlock them in the app to see them.',
   '没有符合筛选的条目': 'Nothing matches these filters',
-  '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
+  '服务端还没有内容：在设备上打开「互联 → 上传到主机」，或添加扫描根后扫描':
       'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
   '从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。':
       'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',

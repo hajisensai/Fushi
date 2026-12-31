@@ -13,7 +13,9 @@ import '../helpers/source_guard.dart';
 /// 用同一条把 NULL 读音算作命中的 SQL —— Android 原生 SQLiteDatabase 在这里跑不了，
 /// 故逐字比对 Java 源码里的 SQL 与 Dart 侧那条。
 void main() {
-  final File dartDb = File('lib/src/utils/misc/local_audio_db.dart');
+  final File dartDb = File(
+    '../packages/fushi_engine/lib/dictionary/local_audio_db.dart',
+  );
   final File ttsHandler = File(
     'android/app/src/main/java/app/fushi/reader/TtsChannelHandler.java',
   );

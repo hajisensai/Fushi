@@ -85,6 +85,15 @@ void main() {
     );
   });
 
+  test('大到不可能是识别字幕的文件不读、不登记', () async {
+    final File big = write('ep01.asr.srt', '');
+    big.openSync(mode: FileMode.append)
+      ..truncateSync(kMaxSpeechSubtitleBytes + 1)
+      ..closeSync();
+    expect(await isSpeechSubtitleFile(big.path), isFalse);
+    expect(await isRecordedSpeechSubtitleFile(big.path), isFalse);
+  });
+
   test('文件读不了时抛错，由调用方决定怎么算', () {
     expect(
       isSpeechSubtitleFile(p.join(temp.path, 'missing.srt')),

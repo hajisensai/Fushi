@@ -442,14 +442,14 @@
     "GET /api/admin/srs/notes/:id",
     "GET /api/admin/srs/stats",
     "GET /api/admin/srs/conflicts",
+    "POST /api/admin/srs/notes/batch/card-type",
+    "POST /api/admin/srs/notes/batch/set-field",
+    "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/held/:id/delete",
     "POST /api/admin/srs/conflicts/held/:id/keep",
     "POST /api/admin/srs/conflicts/fields/resolve",
     "POST /api/admin/srs/duplicates/merge",
     "POST /api/admin/srs/duplicates/dismiss",
-    "POST /api/admin/srs/notes/batch/card-type",
-    "POST /api/admin/srs/notes/batch/set-field",
-    "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/pending/resolve",
     "GET /api/admin/srs/lookup/exposures",
     "GET /api/admin/srs/deck-order",
@@ -7432,7 +7432,7 @@
     "library.audiobook.attach": {
       "describe": {
         "id": "library.audiobook.attach",
-        "summary": "Attach or replace audiobook audio and / or subtitle on an EPUB / PDF book or subtitle book (replaces the stored audio / cues). Returns a task id.",
+        "summary": "Attach or replace audiobook audio and / or subtitle on an EPUB / PDF book or subtitle book (replaces the stored audio / cues). For a subtitle book, append=true adds the audio after the current audio instead. Returns a task id.",
         "method": "POST",
         "path": "/api/admin/library/items/:key/audiobook",
         "risk": "irreversible",
@@ -7454,6 +7454,11 @@
             "name": "subtitle",
             "type": "stringList",
             "description": "One absolute subtitle file path (srt / vtt / ass / lrc…)."
+          },
+          {
+            "name": "append",
+            "type": "boolean",
+            "description": "Subtitle books only: put audio after the current audio and keep everything already there. subtitle is required and covers only the added audio (times start at 0)."
           },
           {
             "name": "wait",
@@ -7482,6 +7487,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "append": {
+            "type": "boolean",
+            "description": "Subtitle books only: put audio after the current audio and keep everything already there. subtitle is required and covers only the added audio (times start at 0)."
           },
           "wait": {
             "type": "boolean",
@@ -18949,7 +18958,7 @@
     "srs.conflict.field.resolve": {
       "describe": {
         "id": "srs.conflict.field.resolve",
-        "summary": "Resolve an overwritten flag / setting value from srs.conflicts.list fields[]: keep=current confirms the value in effect, keep=replaced restores the overwritten one. Undo writes the previous value back.",
+        "summary": "Resolve an overwritten flag / setting value (fields[] of the conflict center): keep=current confirms the value in effect, keep=replaced restores the overwritten one. Undo writes the previous value back.",
         "method": "POST",
         "path": "/api/admin/srs/conflicts/fields/resolve",
         "risk": "write",
@@ -19044,7 +19053,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id).",
+            "description": "Held conflict id (held[].id of the conflict center).",
             "required": true,
             "inPath": true
           }
@@ -19055,7 +19064,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id)."
+            "description": "Held conflict id (held[].id of the conflict center)."
           }
         },
         "required": [
@@ -19075,7 +19084,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id).",
+            "description": "Held conflict id (held[].id of the conflict center).",
             "required": true,
             "inPath": true
           },
@@ -19092,7 +19101,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id)."
+            "description": "Held conflict id (held[].id of the conflict center)."
           }
         },
         "required": [
