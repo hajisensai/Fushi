@@ -270,7 +270,8 @@ void main() {
         _ => 'fushi',
       },
     );
-    if (Platform.isMacOS) {
+    final bool isBundle = app.endsWith('.app');
+    if (isBundle) {
       await Directory(app).create(recursive: true);
     } else {
       await File(app).create(recursive: true);
@@ -283,7 +284,7 @@ void main() {
       starter: (String exe, List<String> args) async =>
           launched.addAll(<String>[exe, ...args]),
     );
-    expect(launched, Platform.isMacOS ? <String>['open', app] : <String>[app]);
+    expect(launched, isBundle ? <String>['open', app] : <String>[app]);
   });
 
   test('拉起后一直等不到控制通道 → 超时 75', () async {
