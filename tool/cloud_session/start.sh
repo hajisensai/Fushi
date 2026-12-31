@@ -104,7 +104,6 @@ if [ "$host" = claude ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   if ! {
     printf '. %q\n' "$here/../cloud_units/env.sh"
     printf 'export FUSHI_DIST_CONFIG=%q\n' "$config"
-    echo 'export FUSHI_SCHED_SCOPE=shared'
     echo 'export FUSHI_HEAVY_BUDGET_MB="${FUSHI_HEAVY_BUDGET_MB:-12288}"'
     if (( ${#tokens[@]} )); then printf 'unset %q\n' "${tokens[@]}"; fi
   } >> "$CLAUDE_ENV_FILE"; then

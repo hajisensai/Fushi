@@ -17,7 +17,9 @@ import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_launch.dart' show schedDartExecutable;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart';
+import '../../tool/sched/sched_quick.dart';
 import '../../tool/sched/sched_session_queue.dart';
+import '../../tool/sched/sched_stats.dart';
 import '../../tool/sched/sched_work.dart';
 
 const String _desk = 'd20261230x01234567';
@@ -92,6 +94,7 @@ void main() {
   late _Client shared;
   late _Client local;
   late SessionQueue queue;
+  late SchedPaces paces;
   final List<String> logs = <String>[];
   final List<SessionJob> started = <SessionJob>[];
   final Map<SessionJob, List<SchedJobEvent>> said =
@@ -114,6 +117,7 @@ void main() {
     ], input: '100644 blob ${await box.store('working tree')}\tfile\n')).trim();
     shared = _Client();
     local = _Client();
+    paces = SchedPaces();
     queue = owner();
   });
   tearDown(() async {
@@ -184,6 +188,7 @@ void main() {
         silent: silent,
       ),
       records: Directory('${dir.path}/sent'),
+      paces: () => paces,
     );
     started.add(job);
     job.events.listen((said[job] = <SchedJobEvent>[]).add);
@@ -1099,6 +1104,25 @@ void main() {
     start(request(weightMs: 500));
     await until(() => shared.jobs.length == 2);
     expect(local.jobs, hasLength(1));
+
+    // Minutes by what its weight took here, as the journals of the
+    // schedulers here have it, not by the weight (BUG-6969).
+    local.free = true;
+    start(request(weightMs: 600000));
+    await until(() => shared.jobs.length == 3);
+    expect(local.jobs, hasLength(1));
+    File('${dir.path}/heavy/sched-dev/k/tasks.jsonl')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '${jsonEncode(<String, Object?>{'node': 'local', 'kind': 'test', 'queuedUs': 1, 'startedUs': 1, 'endedUs': DateTime.now().microsecondsSinceEpoch, 'exit': 0, 'testedMs': 30000, 'weightMs': 100000})}\n',
+      );
+    paces = schedReadPaces(
+      schedJournals(Directory('${dir.path}/heavy')),
+      since: DateTime.now().subtract(const Duration(days: 1)),
+    );
+    start(request(weightMs: 600000));
+    await until(() => local.jobs.length == 2);
+    expect(shared.jobs, hasLength(3));
   });
 }
 

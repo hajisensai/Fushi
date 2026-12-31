@@ -9,9 +9,12 @@
 //
 // Which daemon: the checkout's scope (sched_launch.dart schedScope) -- the
 // machine's shared daemon when this checkout's scheduler is the released
-// one, else a private daemon of this checkout. A private client never
-// retires or replaces the shared daemon with its own code; it replaces its
-// own private daemon whenever that runs other code (another source hash).
+// one, else a private daemon of this checkout. Only released code starts or
+// replaces the shared daemon ([SchedScope.leads]), whatever the caller asks
+// for: a client of it that is not has the released scheduler started. One
+// that runs there and is not released itself (SchedEndpoint.released) is
+// replaced like an older generation. A private client replaces its own
+// private daemon whenever that runs other code (another source hash).
 //
 // Other machines take work only from the shared daemon (generation 40,
 // decision infra-sched-private-daemon-fairness): a private daemon gives
@@ -22,7 +25,8 @@
 // it queues in the one fair order with everyone else's work and the shared
 // daemon places its batches here or elsewhere like any job's. Leases and
 // jobs pinned here stay with the private daemon. No shared daemon running
-// (or an older generation than origin/develop's): the client starts the
+// (or one that is not released, or of an older generation than
+// origin/develop's): the client starts the
 // released one -- origin/develop's tool/, exported, started by its own
 // `sched.dart ensure` (sched_launch.dart schedEnsureReleased) -- never its
 // own code. The shared daemon refusing the delegation (an older one
@@ -48,6 +52,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../test_flow/heavy_budget.dart' show HeavyKind, heavyLeaseSkipReason;
 import '../test_flow/heavy_offload.dart' show heavyOffloadConfig;
@@ -526,11 +531,13 @@ Future<SchedClient?> schedConnectExisting({
 /// retire (`sched stop`); returns its pid, or null when none answered.
 Future<int?> schedRetireExisting({Map<String, String>? environment}) async {
   final Map<String, String> env = environment ?? Platform.environment;
-  final SchedEndpoint? ep = SchedEndpoint.read(
-    schedScope(environment: env, toolDir: schedToolDir()).stateDir,
+  final SchedScope scope = schedScope(
+    environment: env,
+    toolDir: schedToolDir(),
   );
+  final SchedEndpoint? ep = SchedEndpoint.read(scope.stateDir);
   if (ep == null) return null;
-  return await _retire(ep) ? ep.pid : null;
+  return await _retire(ep, scope) ? ep.pid : null;
 }
 
 Future<SchedClient> _connect({
@@ -582,20 +589,34 @@ Future<SchedClient> _connectScope({
   void Function(String line)? log,
 }) async {
   final Directory state = scope.stateDir;
+  if (scope.shared && !scope.leads && toolDir != null) {
+    return _connectAsClient(
+      state: state,
+      scope: scope,
+      toolDir: toolDir,
+      purpose: purpose,
+      env: env,
+      distConfig: distConfig,
+      log: log,
+    );
+  }
   // A private daemon must run this checkout's code: another build of it
-  // (the branch moved on) is replaced, like an older generation.
+  // (the branch moved on) is replaced, like an older generation. The shared
+  // one must be a released one.
   final String? ownHash = scope.shared || toolDir == null
       ? null
       : schedSourceHash(toolDir);
   bool current(SchedEndpoint e) =>
       e.proto == kSchedProtocol &&
       e.generation >= kSchedGeneration &&
-      (ownHash == null || e.hash == ownHash);
+      (ownHash == null ? e.released || !scope.leads : e.hash == ownHash);
   Object? lastProblem;
   for (int attempt = 0; attempt < 4; attempt++) {
     final SchedEndpoint? ep = SchedEndpoint.read(state);
     if (ep != null) {
-      final bool stale = ownHash != null && ep.hash != ownHash;
+      final bool stale = ownHash == null
+          ? scope.leads && !ep.released
+          : ep.hash != ownHash;
       final _Hello h = stale
           ? const _Hello(older: true)
           : await _hello(ep, purpose, distConfig);
@@ -606,10 +627,15 @@ Future<SchedClient> _connectScope({
       if (h.older) {
         log?.call(
           'sched: the running scheduler (pid ${ep.pid}) is '
-          '${stale ? 'another build of this checkout' : 'an older generation'}'
+          '${!stale
+              ? 'an older generation'
+              : ownHash == null
+              ? 'of generation ${ep.generation} and does not say that it is '
+                    'released'
+              : 'another build of this checkout'}'
           '; asking it to retire',
         );
-        await _retire(ep);
+        await _retire(ep, scope);
       }
       lastProblem = h.problem;
     }
@@ -631,6 +657,7 @@ Future<SchedClient> _connectScope({
         heavyDir: scope.heavyDir,
         idleExit: scope.shared ? null : kSchedPrivateIdleExit,
         private: !scope.shared,
+        released: scope.leads,
       );
     } on Object catch (e) {
       lastProblem = e;
@@ -638,6 +665,42 @@ Future<SchedClient> _connectScope({
     }
   }
   throw StateError('sched: could not connect to the scheduler: $lastProblem');
+}
+
+/// Connects to the shared daemon from a checkout that may not start it
+/// ([SchedScope.leads]): the released code does, when none answers, or an
+/// older one than this client, or one that is not released.
+Future<SchedClient> _connectAsClient({
+  required Directory state,
+  required SchedScope scope,
+  required String toolDir,
+  required String purpose,
+  required Map<String, String> env,
+  required String? distConfig,
+  void Function(String line)? log,
+}) async {
+  Object? problem = 'no scheduler answers in ${state.path}';
+  for (final bool again in <bool>[false, true]) {
+    final SchedEndpoint? ep = SchedEndpoint.read(state);
+    // Not released, and the released code left it: that is older than this
+    // rule, and what the machine has.
+    if (ep != null && (ep.released || again)) {
+      final _Hello h = await _hello(ep, purpose, distConfig);
+      if (h.client case final SchedClient client) return client;
+      if (h.newer case final String newer) throw StateError(newer);
+      problem = h.older ? 'it is an older generation' : h.problem;
+    }
+    if (again) break;
+    log?.call('sched: ${scope.why}; starting the released scheduler');
+    await schedEnsureReleased(
+      toolDir: toolDir,
+      heavyDir: scope.heavyDir,
+      environment: env,
+      distConfig: distConfig,
+      log: log,
+    );
+  }
+  throw StateError('sched: could not connect to the scheduler: $problem');
 }
 
 /// Connects to the daemon in [stateDir] or throws [SchedFailed] with
@@ -846,9 +909,10 @@ typedef SchedDelegateHello = ({
 /// A private checkout's way to the machine's shared daemon: one delegate
 /// session (hello purpose kSchedDelegatePurpose), opened at the first job
 /// that may go to another machine and kept for the client's life. Opening
-/// it starts the released scheduler when no shared daemon answers, or when
-/// the one that does is older than the released generation (origin/develop
-/// sched_generation.json): that is the daemon a released checkout would
+/// it starts the released scheduler when no shared daemon answers, when the
+/// one that does is older than the released generation (origin/develop
+/// sched_generation.json), or when it does not say that it is released
+/// (SchedEndpoint.released): that is the daemon a released checkout would
 /// start, never this checkout's own code. A shared daemon that answers and
 /// refuses (no delegation in its generation, another delegate protocol)
 /// leaves [link] without a client and with the reason.
@@ -895,10 +959,31 @@ class SchedDelegateLink {
   Directory get _sharedState => Directory('${heavyDir.path}/sched');
 
   Future<SchedDelegateHello> _open() async {
-    final SchedDelegateHello first = await _hello();
-    if (first.client != null) return first;
     final String? tool = toolDir;
     final SchedReleased? rel = tool == null ? null : _released(tool);
+    // Where the released code itself is older than that word, it leaves the
+    // daemon as it is.
+    final bool unsaid =
+        rel != null && SchedEndpoint.read(_sharedState)?.released == false;
+    if (unsaid) {
+      log?.call(
+        'sched: the shared scheduler does not say that it is released: the '
+        'released one takes its place if it is not',
+      );
+      try {
+        await _ensureReleased(
+          toolDir: tool!,
+          heavyDir: heavyDir,
+          environment: environment,
+          distConfig: distConfig,
+          log: log,
+        );
+      } on Object catch (e) {
+        log?.call('sched: the released scheduler did not start: $e');
+      }
+    }
+    final SchedDelegateHello first = await _hello();
+    if (first.client != null) return first;
     final int? answered = first.generation;
     final bool start =
         answered == null || (rel != null && answered < rel.generation);
@@ -1151,8 +1236,13 @@ Future<_Hello> _hello(
   );
 }
 
-/// Asks the daemon at [ep] to retire; true when it said it will.
-Future<bool> _retire(SchedEndpoint ep) async {
+/// Asks the daemon at [ep], the one of [scope], to retire; true when it said
+/// it will.
+///
+/// It retires for its own generation or a newer one. Released code replaces
+/// an unreleased shared daemon, and a checkout its private one, also where
+/// that has the newer generation, and so names that one.
+Future<bool> _retire(SchedEndpoint ep, SchedScope scope) async {
   final Socket socket;
   try {
     socket = await Socket.connect(
@@ -1168,10 +1258,14 @@ Future<bool> _retire(SchedEndpoint ep) async {
   wire.send(
     schedMessage('hello', <String, Object?>{
       'proto': kSchedProtocol,
-      'generation': kSchedGeneration,
+      'generation': (scope.shared ? scope.leads && !ep.released : true)
+          ? math.max(ep.generation, kSchedGeneration)
+          : kSchedGeneration,
       'token': ep.token,
       'pid': pid,
-      'purpose': 'retire',
+      'purpose': scope.leads && ep.released
+          ? kSchedRetireReleased
+          : kSchedRetire,
     }),
   );
   final Map<String, Object?>? m = await router.first.timeout(

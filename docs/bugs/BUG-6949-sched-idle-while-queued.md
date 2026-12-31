@@ -16,6 +16,7 @@
 - **[x] ② 已加自动化测试** — `fushi/test/tools/sched_idle_replay_test.dart`（真实轮次回放和本机分担）、`sched_keep_test.dart`、`dist_plan_test.dart`「many small suites are as fast a batch as few large ones」、`sched_daemon_test.dart`「a machine whose job is over while it gets ready goes on」「nor does it go on for a daemon that leaves」「a machine made for a session is one like the others」「an idle cloud machine is kept while they were wanted again after such lulls」。
 - **备注**：
   - 回放给出的是策略的差别，不是实测：真实轮次还有别的作业占机器，最慢的几批也比平均慢得多。
+  - 回放的「改前」只换策略，不等于当时发生的事：真实的 df7 和 1011 份那轮里，旧代码的本机开头都先拿了 1 份（86 秒、128 秒），因为那些作业有等待上限；回放的作业没有，所以本机一直空着。1011 份那轮的收益只能说约 9%，不要拿它和真实的 1102 秒比（BUG-6969）。
   - 有意改了一条旧用例：`sched_daemon_test.dart`「a machine long at getting ready keeps nobody waiting」原来断言被拿走活的机器被停掉，现在断言它没被停。
   - `dist_plan_test.dart`「a batch is at least one suite and fills up to the budget」的允许空隙原来写死 1600（1500 加最轻的 100），改成由 `kDistSuiteOverheadMs` 算出来，数值随之变成 4100。
   - 回放墙钟（秒，改前 → 改后；括号里是真实值）：1011 份 748 → 679（1102）；499 份四台云机 890 → 780（961）；499 份两台云机 1267 → 885（1449）；10 份 186 → 151（205）；单份 80 → 27。1011 份那轮改善有限，因为 14 台云机里多数要 4～5 分钟才到、再准备 3 分钟。

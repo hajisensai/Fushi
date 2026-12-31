@@ -1,0 +1,16 @@
+## BUG-6969 · 小作业按权重而不是按时间判，准备失败两处记账不一致
+- **报告**：2026-12-31（BUG-6949 的审查意见）
+- **真实性**：✅ 真 bug。
+  - **小作业范围跟着权重常数变**：`sched_daemon.dart` `_quickEstimateMs`、`_onMore` 和 `sched_session_queue.dart` `_quick` 把权重直接当毫秒和 5 分钟比。权重只有比例是准的；每套件固定成本从 1.5 秒改成 4 秒后，75 份小测试合计 307 秒，不再算小作业，而它们在云机上实际约 100 秒。
+  - **准备失败记账不一致**：`_runRemote` 里作业已经没了的准备失败，`SchedRemoteFailure` 不记节点的账，其他异常却按 `other` 记到节点头上。
+  - **留机时长反复重算**：`_keptIdle` 每次调用都为每台闲置机器重排近 24 小时的批次，今天的记录一次约 5～6 毫秒，探测、tick 和提交都会调它。
+- **[x] ① 已修复** —
+  - `SchedPaces`：每台机器最近 9 批「测试用时 ÷ 权重」的中位数，记进 `tasks.jsonl`（`testedMs`、`weightMs`），守护进程和会话客户端共用；三处估时都改成权重乘它。不用 `SchedNode.speed`：那个跟着机器此刻忙不忙走，本机闲一分钟就作废。
+  - 准备失败只剩一条路，按同一口径记。
+  - `schedKeepIdle` 一遍扫描算出每一台的留机时长，`SchedCloudUses` 缓存到批次有增减。
+- **[x] ② 已加自动化测试** — `sched_quick_test.dart`「weights take what the last batches took」、`sched_daemon_test.dart`「many small suites are a small job where they were seen to take minutes only」「what goes wrong for a job that is over says nothing of the machine」、`sched_session_queue_test.dart`「几分钟的作业本机有空就在本机跑」、`sched_keep_test.dart`（与逐分钟的朴素算法随机对照）、`sched_idle_replay_test.dart`「with the memory a session's machine has」。
+- **备注**：
+  - 量化：75 份小测试的权重合计 307 秒；按云机实测「用时 ÷ 权重」0.27～0.38 折算是 83～117 秒，算小作业；按 5 分钟的线，每份 4.1 秒权重的套件以前最多 73 份，现在约 190～270 份。留机判断用线上 24 小时流水（1410 批、16 台）量：每次 5.7 毫秒降到 0.005 毫秒，流水变了重算一次 0.37 毫秒，60 个时刻的结果与改前一致。
+  - 流水里还没有 `testedMs` 的机器先按权重原值估，跑过一批绿的测试后才变。
+  - 带内存预算的回放（12 GB，测试批记账 10 GB）：整轮 1267 秒降到 922 秒，本机干活 758 秒；只有本机能跑的 6 GB 作业等一批（160 秒），2 GB 的不用等。改前一侧的口径见该测试文件头和 [BUG-6949](BUG-6949-sched-idle-while-queued.md)。
+  - 变异验证：守护进程和会话客户端各自按权重原值估时、普通异常照旧记节点的账、留机时长每次重算、先开始后结束的排序，五处各自改回，对应用例都变红。

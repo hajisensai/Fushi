@@ -54,7 +54,9 @@ class _Client implements RemoteBookClient {
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async {
     lists++;
-    if (listError case final Object e) throw e;
+    if (listError case final Object e) {
+      Error.throwWithStackTrace(e, StackTrace.current);
+    }
     return books;
   }
 
@@ -75,7 +77,9 @@ class _Client implements RemoteBookClient {
       ]);
       if (cancelled) throw const RemoteDownloadCancelled();
     }
-    if (downloadError case final Object e) throw e;
+    if (downloadError case final Object e) {
+      Error.throwWithStackTrace(e, StackTrace.current);
+    }
     await destination.writeAsString('book');
   }
 
@@ -173,7 +177,9 @@ void main() {
             return File(p.join(dir.path, 'dl.epub'));
           },
           importer: (File file) async {
-            if (importError case final Object e) throw e;
+            if (importError case final Object e) {
+              Error.throwWithStackTrace(e, StackTrace.current);
+            }
             return insertBook('Kokoro');
           },
         ),

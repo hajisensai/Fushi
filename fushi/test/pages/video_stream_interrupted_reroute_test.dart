@@ -29,7 +29,7 @@ import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_engine/media/video/bluray/bluray_remote_title.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show DefaultEmbeddedSubtitleLoadResult;
+    show DefaultEmbeddedSubtitleLoadResult, SubtitleTrackOff;
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -46,8 +46,6 @@ import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeVariantSet, YoutubeVideoVariant;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart'
-    show SubtitleTrackOff;
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:media_kit/media_kit.dart'
     show
