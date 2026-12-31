@@ -443,6 +443,22 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **为什么**：11-15～11-21 本机 test 排队 86 h、运行 45 h；带显式文件的测试命令 30% 是同一代理原样重跑，另有 1200+ 条是同会话别的代理已跑过的（审查代理 536 条）。
 - **判绿**：`CACHED PASS` 等同于绿，引用它打印的末行（含执行数）作证据；怀疑 flaky 才 `--no-cache` 重跑并写明理由。
 
+### 逐份测试的绿结果（BUG-6950，代数 91）
+
+上面那份缓存按「整棵树 + 整条命令」答，改一行就全部作废。这一份按**每份测试自己的输入**答：外包的测试作业提交前逐份查，输入没变的不派发，只跑其余的；全部命中时不连调度器。
+
+- **判词**：前缀和条数照旧（`PASSED - X of Y suites, T tests`，X / T 含取自缓存的），末尾加 `; N suite(s) from cache (K tests), M suite(s) run (L tests)`。这就是绿，照抄它作证据。取自缓存的名单在运行目录的 `from-cache.txt`（路径、条数、当时何时在哪个节点跑绿）。整体关闭的办法与整树缓存相同（`--no-cache`、`FUSHI_HEAVY_CACHE=off`）。
+- **一份的输入分两半**（`fushi/tool/test_flow/suite_inputs.dart`）：
+  1. **编译进去的**，开跑前就能算：测试文件与它最近的 `flutter_test_config.dart` 的 import / export / part 闭包（条件 import 每个分支都算，`dart_directives.dart` 逐 token 读，`heavy_test_closure.dart` 用同一个读取器），加上每份共有的：`.fvmrc`、`ci/patches`、lock、各包 pubspec 与 `dart_test.yaml`、build hook、shader、命令选项（不含并发）、可去的平台与能力、项目变量。
+  2. **运行时看过的**，由系统调用实录，不静态猜：`suite_reads.c`（LD_PRELOAD，Linux glibc）记下该份的进程树（含子进程，含清空环境起的）在 checkout 里读了、问了、列了、没找到、自建了哪些路径，以及对它跑了哪些 git 命令。记录随批次的事件流回来（本机与节点都经 `suite_reads.sh`），换算成「问题 + 答案摘要」存进缓存；查的时候拿当前的树重新回答，摘要相同才算数。
+- **宁可不记**：跟不住的（静态二进制、别的 libc、set-uid）、读了 git 历史、读了来历不明的未跟踪文件、没有记录（Windows / macOS / 没有 C 编译器的节点）一律不记，照跑。生成物要在 `kDerivedFiles` 登记它由什么生成，没登记就不记。
+- **还不记**：红过的（含另一台机器重跑变绿的）、一条都没真跑的、批次没有结论的、作业中途结束的、快照与开跑时的树不同的、带 `--name` / `--tags` / `--coverage` 的、一份要在两种平台上各跑一遍的。运行中树变了，退出码照旧是 73，但输入没变的那几份照记。
+- **存放**：`<状态目录>/suite-results/`，每条一个文件、先写临时名再改名，跨 worktree 共用；上限 256 MB / 4 万条，最久没用的先删，7 天过期（登记在 `disk/products.dart` 的 `kDiskKeptState`）。
+- **看不见的输入**：仓库外的机器状态、系统时钟、时区与语言，靠 7 天过期兜底；被忽略的文件只在目录列表里露过名字的不算。整树缓存同样看不见它们。
+- **不用它的入口**：`dist_test.dart`、`local_gate.dart` 与 CI 一律真跑。
+- **节点上的记录要等脚本更新**：批次由节点上装好的 `worker_run.sh` 起，它是 `develop` 的那份；老脚本不带记录回来，那几份就只是不记。
+- **别把应用拖进工具测试**：`fushi/test/flutter_test_config.dart` import 了应用本体，它下面每份测试的编译闭包因此都含整个 `fushi/lib`，应用改一行就全部失效。`test/tools/` 有自己的空配置；里面真要用应用的，自己写 `main() => app_defaults.testExecutable(_tests)`（守卫在 `suite_inputs_test.dart`）。
+
 ## 7. 观测
 
 - `<状态目录>/sched/daemon.log`：守护进程的一切决定与错误（节点健康变化、foreign 占用、`gives up`、远端失败、配置重载、退休），超过 4 MB 截掉较旧的一半。异常从不吞：处理消息出错 → 该请求 `failed`；放置轮出错（策略 bug）→ 所有还在等的作业 `failed`，不会无限排队。

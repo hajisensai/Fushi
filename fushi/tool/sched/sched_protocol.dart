@@ -669,7 +669,11 @@ const int kSchedProtocol = 1;
 /// goes before every other job for up to half of each machine's time
 /// (sched_urgent.dart). A daemon that does not know the field takes it for an
 /// ordinary one, over the delegate wire too ([kSchedDelegateOptional]).
-const int kSchedGeneration = 90;
+///
+/// 91: a batch's event stream ends with a `fushiReads` line, what each of its
+/// suites looked at (BUG-6950, test_flow/suite_reads.dart). It is a line like
+/// any other to the daemon. Message fields unchanged.
+const int kSchedGeneration = 91;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

@@ -205,6 +205,7 @@ const List<DiskProduct> _made = <DiskProduct>[
         'sched_itest_',
         'sched_job_',
         'sched_pubkey',
+        'suite_reads_',
         'ui_perf_index',
         'ui_perf_key',
       ],
@@ -366,6 +367,18 @@ const Map<String, String> kDiskKeptTemp = <String, String>{
       'kept on purpose with --keep-work (update_video/compose.py)',
   'fushi_p2p_host_*':
       'the data of a host somebody runs by hand (p2p_host_harness.dart)',
+};
+
+/// What our tools keep in the heavy state directory for every checkout to use
+/// and bound themselves, and how: a cleanup leaves it, and nothing else has to.
+const Map<String, String> kDiskKeptState = <String, String>{
+  'suite-results':
+      'green test suites (fushi/tool/test_flow/suite_results.dart): at most '
+      '256 MB / 40000 files, the least recently used go first, none older than '
+      '7 days; deleted, those suites run again',
+  'suite-edges-v1.json':
+      'the imports of every Dart file seen (suite_inputs.dart): one file of a '
+      'few MB, written anew without what is not in the tree when it doubles',
 };
 
 /// Whether [kDiskKeptTemp] names the entry [name].

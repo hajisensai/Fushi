@@ -303,6 +303,7 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: 'git ls-files -s 的工作目录由调用方传入（仓库根），由本文件声明的 ** 覆盖',
   ),
+  'fushi/test/tools/suite_inputs_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/test_entry_test.dart': (
     sites: 1,
     reason:
@@ -442,6 +443,7 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _toolRuntime,
   ),
+  'fushi/tool/test_flow/suite_results.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/tests_for_changes.dart': (
     sites: 2,
     reason:

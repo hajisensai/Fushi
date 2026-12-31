@@ -69,6 +69,7 @@ const List<String> kHeavyKeyIgnoredEnvPrefixes = <String>[
   'FUSHI_DIST_',
   'FUSHI_SCHED_',
   'FUSHI_BUG_',
+  'FUSHI_READS_',
 ];
 
 bool _projectEnvName(String name) =>

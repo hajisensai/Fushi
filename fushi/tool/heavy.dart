@@ -152,6 +152,9 @@ import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
+import 'test_flow/dist_plan.dart' show DistUnit;
+import 'test_flow/suite_inputs.dart' show SuiteInputs, kSuiteEdgesFile;
+import 'test_flow/suite_results.dart';
 import 'test_flow/test_entry.dart';
 import 'worktree_seed/hook_needs.dart';
 
@@ -508,6 +511,10 @@ Future<void> _main(List<String> args) async {
   // this process is ended, closing the Job ends every part with it,
   // instead of leaving them queued and booked as orphans.
   final HeavyOffload? offload = run._offloadPlan();
+  if (cache != null && offload is HeavyOffloadTest) {
+    final int? answered = await run._recall(offload, cache.tree);
+    if (answered != null) exit(answered);
+  }
   final List<String>? parts = await run._analyzeParts(offload);
   run.job = joinHeavyJob(log: (String l) => stderr.writeln(l));
   if (parts != null) {
@@ -601,6 +608,10 @@ class _Heavy {
   /// The green this run would remember, held until [settle] has checked
   /// the tree it ran on is still the one it started on.
   HeavyCachedResult? _green;
+
+  /// The suites of this run that need not run, and what it adds to them; null:
+  /// they all run and nothing is remembered but the whole ([_recall]).
+  SuiteMemory? _memory;
 
   /// This process's Job Object, joined once it is known the run is not
   /// split into parts (main).
@@ -963,6 +974,19 @@ class _Heavy {
     if (green != null && key != null && heavyMayRemember(t)) {
       writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
     }
+    if (_memory case final SuiteMemory memory) {
+      if (t == HeavyTreeAfterRun.same) {
+        memory.remember();
+      } else if (t == HeavyTreeAfterRun.changed && after != null) {
+        // Each suite whose own inputs are what they were.
+        final SuiteInputs? now = await SuiteInputs.open(
+          root,
+          after,
+          edgeCache: _suiteEdges,
+        );
+        if (now != null) memory.remember(after: now);
+      }
+    }
     return settled;
   }
 
@@ -1000,6 +1024,76 @@ class _Heavy {
     );
   }
 
+  File get _suiteEdges => File('${heavyStateDir().path}/$kSuiteEdgesFile');
+
+  /// Asks which suites of [t] have a green that holds on [tree], the working
+  /// tree (test_flow/suite_results.dart); the exit code when all of them do.
+  Future<int?> _recall(HeavyOffloadTest t, String tree) async {
+    if (t.coverageOut != null || !suiteResultsApply(t.flutterArgs)) return null;
+    try {
+      final SuiteInputs? inputs = await SuiteInputs.open(
+        _repoRoot,
+        tree,
+        edgeCache: _suiteEdges,
+      );
+      if (inputs == null) return null;
+      final SuiteMemory memory = SuiteMemory(
+        inputs: inputs,
+        store: SuiteResultStore(
+          Directory('${heavyStateDir().path}/$kSuiteResultDir'),
+        ),
+        package: t.package,
+        flutterArgs: t.flutterArgs,
+        environment: Platform.environment,
+        log: (String l) => stderr.writeln('heavy: $l'),
+      );
+      final List<DistUnit> units = planSchedTest(
+        _testSpec(t, outputDir: null, noLocal: false),
+      ).units;
+      final Map<String, SuiteGreen> greens = memory.lookUp(units);
+      _memory = memory;
+      if (units.isEmpty || greens.length < units.length) return null;
+      stdout.writeln(rememberedVerdict(greens));
+      _noteCacheHit(
+        label,
+        greens.values.fold<int>(0, (int ms, SuiteGreen g) => ms + g.ms) ~/ 1000,
+      );
+      return kHeavyOkExit;
+    } on SchedPlanError {
+      // The run says it.
+      return null;
+    } on Object catch (e) {
+      stderr.writeln('heavy: every suite runs, none is looked up ($e)');
+      return null;
+    }
+  }
+
+  SchedTestJobSpec _testSpec(
+    HeavyOffloadTest t, {
+    required String? outputDir,
+    required bool noLocal,
+  }) => SchedTestJobSpec(
+    repoRoot: _repoRoot,
+    package: t.package,
+    paths: t.paths.isEmpty ? const <String>['test'] : t.paths,
+    flutterArgs: t.flutterArgs,
+    concurrency: t.concurrency,
+    coverage: t.coverageOut != null,
+    coverageOut: t.coverageOut,
+    remoteAllowed: true,
+    noLocal: noLocal,
+    localBookMb: need.bookedMb,
+    localBookMeasured: bookMeasured,
+    localCapMb: need.capMb,
+    label: label,
+    runKey: runKey,
+    waitMax: waitMax,
+    maxRun: _maxRun,
+    outputDir: outputDir,
+    memScope: remoteTestMemScope,
+    urgent: urgent,
+  );
+
   Future<int> _offloadTest(SchedEntry entry, HeavyOffloadTest t) async {
     // The local batches compile the app against this tree's patched packages
     // and strings.g.dart (_localTreeReady). The native libraries are the
@@ -1023,38 +1117,23 @@ class _Heavy {
     final int code = await entry.runJob(
       (SchedClient client) => runSchedTestJob(
         client,
-        SchedTestJobSpec(
-          repoRoot: _repoRoot,
-          package: t.package,
-          paths: t.paths.isEmpty ? const <String>['test'] : t.paths,
-          flutterArgs: t.flutterArgs,
-          concurrency: t.concurrency,
-          coverage: t.coverageOut != null,
-          coverageOut: t.coverageOut,
-          remoteAllowed: true,
-          noLocal: hooks != 0,
-          localBookMb: need.bookedMb,
-          localBookMeasured: bookMeasured,
-          localCapMb: need.capMb,
-          label: label,
-          runKey: runKey,
-          waitMax: waitMax,
-          maxRun: _maxRun,
-          outputDir: out.path,
-          memScope: remoteTestMemScope,
-          urgent: urgent,
-        ),
+        _testSpec(t, outputDir: out.path, noLocal: hooks != 0),
         platforms: distWorkerPlatforms(
           heavyOffloadConfig(Platform.environment, '$_repoRoot/fushi'),
         ),
         faults: File('${heavyStateDir().path}/$kDistNodeFaultsFile'),
+        memory: _memory,
       ),
     );
     w.watch?.cancel();
     await w.ctrlC.cancel();
     final _JobOutcome o = _JobOutcome.read(out, sw.elapsed);
     _record(o.where, o.queued, code, ran: sw.elapsed - o.queued);
-    _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
+    // A green made of other runs' is found suite by suite again, for as long as
+    // each of them holds.
+    if (_memory?.partly != true) {
+      _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
+    }
     return code;
   }
 
@@ -2169,12 +2248,11 @@ _TestPlan _testPlan(List<String> command) {
   int? closureFiles;
   if (targets != null) {
     try {
-      // v3: v2 files carry the `dart:ui` pseudo edge of the removed
-      // closure-decides-the-runner rule.
+      // v4: v3 files hold only the first branch of a conditional import.
       closureFiles = testClosureFiles(
         Directory.current.path,
         targets,
-        edgeCache: File('${heavyStateDir().path}/closure-edges-v3.json'),
+        edgeCache: File('${heavyStateDir().path}/closure-edges-v4.json'),
       );
     } on Object catch (e) {
       stderr.writeln(
