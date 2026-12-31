@@ -76,7 +76,7 @@
 
   // 自动配置写的是不是这台机器：主机名相同，或两边都是本机回环（127.0.0.1 与 localhost 混写）。
   function sameMachine(a, b) {
-    function name(parsed) { return new URL('http://' + parsed.host).hostname; }
+    function name(parsed) { return new URL(parsed.scheme + '://' + parsed.host).hostname; }
     function loopback(host) { return host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host); }
     if (!b.ok) return false;
     return name(a) === name(b) || (loopback(name(a)) && loopback(name(b)));
