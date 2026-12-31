@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/video/video_fingerprint_store.dart';
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoMemberPresencePath;
 import 'package:meta/meta.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
@@ -102,6 +104,10 @@ final class _PendingFingerprint {
 }
 
 /// Full-file identity for card sources. The library UID alone is name-derived.
+///
+/// 库路径不全是真实文件：蓝光分集 / 角度成员（`00002.p06.mpls`）与 DVD title 是虚拟路径。
+/// 它们的身份取背后真实存在的那个文件（[videoMemberPresencePath]：`.mpls` /
+/// `VIDEO_TS.IFO` / `.iso`），与整卷 `.mpls` 同一口径；是哪一集由库 uid 区分。
 class VideoSourceFingerprint {
   VideoSourceFingerprint({
     this.maxCachedFiles = 128,
@@ -231,7 +237,9 @@ class VideoSourceFingerprint {
         'Card sources require a local video file',
       );
     }
-    final String absolutePath = File(path).absolute.path;
+    final String absolutePath = File(
+      videoMemberPresencePath(path),
+    ).absolute.path;
     final FileStat stat = await File(absolutePath).stat();
     if (stat.type != FileSystemEntityType.file) {
       throw FileSystemException('Card source video is missing', path);

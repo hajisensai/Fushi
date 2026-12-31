@@ -115,6 +115,40 @@ void main() {
     });
   });
 
+  test('BUG-6949：蓝光分集（虚拟路径）在 host 端按背后的 .mpls 判存在', () async {
+    final Directory playlist = Directory(
+      p.join(tmp.path, 'Disc', 'BDMV', 'PLAYLIST'),
+    )..createSync(recursive: true);
+    final File mpls = File(p.join(playlist.path, '00002.mpls'))
+      ..writeAsBytesSync(List<int>.filled(321, 7));
+    final String episode = p.join(playlist.path, '00002.p06.mpls');
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'video/disc.p06',
+        title: 'Episode 6',
+        videoPath: rootRegistry.toStored(episode),
+      ),
+    );
+    final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
+
+    // 返回成员路径（不是 .mpls）：段表 / ffmpeg 据此认出是第几集。
+    expect(
+      p.normalize((await svc.resolveVideoFile('video/disc.p06'))!.path),
+      p.normalize(episode),
+    );
+    expect((await svc.videos.localVideoFilePaths()).map(p.normalize), <String>[
+      p.normalize(episode),
+    ]);
+    final RemoteVideoInfo info = (await svc.listVideos()).single;
+    expect(info.fileName, '00002.p06.mpls');
+    expect(info.sizeBytes, 321);
+    // 没有可按字节匹配弹幕的单文件。
+    expect(await svc.videos.videoDanmakuKey('video/disc.p06'), isNull);
+
+    mpls.deleteSync();
+    expect(await svc.resolveVideoFile('video/disc.p06'), isNull);
+  });
+
   // ── listVideos ────────────────────────────────────────────────────────────────
 
   group('listVideos', () {
