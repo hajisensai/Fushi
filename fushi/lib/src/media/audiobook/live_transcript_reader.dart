@@ -14,6 +14,7 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/live_transcript.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -49,7 +50,7 @@ class _Reader extends StatefulWidget {
 }
 
 class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
-  final AudioPlayer _player = AudioPlayer();
+  final ClipAudioPlayer _player = ClipAudioPlayer();
   final TranscriptCursor _cursor = TranscriptCursor();
   bool _loading = false;
   bool _pending = false;
@@ -149,26 +150,6 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
     });
   }
 
-  bool get _ended => _player.processingState == ProcessingState.completed;
-  bool get _playing => _player.playing && !_ended;
-
-  Future<void> _toggle() async {
-    if (_playing) return _player.pause();
-    if (_ended) await _player.seek(Duration.zero, index: 0);
-    if (_live) await _play();
-  }
-
-  /// just_audio 的平台播放请求失败后 `playing` 仍停在 true，不退回来的话按钮一直显示
-  /// 「暂停」，点句跳播也会以为正在播而不再请求播放。
-  Future<void> _play() async {
-    try {
-      await _player.play();
-    } catch (_) {
-      await _player.pause();
-      rethrow;
-    }
-  }
-
   Future<void> _seek(AsrCue cue) async {
     await _player.seek(
       Duration(milliseconds: cue.startMs),
@@ -177,7 +158,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
     if (!_live) return;
     _follow = true;
     _locate(force: true);
-    if (!_playing) await _play();
+    if (!_player.isSounding) await _player.play();
   }
 
   String get _status {
@@ -227,10 +208,10 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
       Row(
         children: <Widget>[
           FushiIconButton(
-            icon: _playing ? FushiIcons.pause : FushiIcons.play,
-            tooltip: _playing ? t.pause : t.play,
+            icon: _player.isSounding ? FushiIcons.pause : FushiIcons.play,
+            tooltip: _player.isSounding ? t.pause : t.play,
             enabled: _ready,
-            onTap: () => unawaited(_runAudio(_toggle)),
+            onTap: () => unawaited(_runAudio(_player.toggle)),
           ),
           Expanded(child: Text(_status, style: context.fushiType.bodySmall)),
           FushiIconButton(

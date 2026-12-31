@@ -6462,6 +6462,15 @@ class VideoPlayerController extends ChangeNotifier
     return true;
   }
 
+  /// 用户在暂停的原盘主菜单上按了确认 / 点了按钮：盘接收了激活，但菜单分支要播放时钟
+  /// 往前走才执行（BUG-6889），这一下就是用户要它放起来，与 [play] 一样算用户接管播放。
+  /// 停在自然播完处时不起播：[play] 会 seek 回 0，把盘从头重开。
+  Future<void> _startPlaybackForDiscActivation() async {
+    if (isAtNaturalEnd) return;
+    onUserPlaybackStart?.call();
+    await _startPlayback();
+  }
+
   /// 暂停（未 load 时 no-op 安全）。
   Future<void> pause() async {
     _notePlaybackIntent(false);

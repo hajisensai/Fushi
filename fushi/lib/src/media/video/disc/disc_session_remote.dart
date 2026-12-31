@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart'
     show VideoDiscMenuKey, VideoDiscType;
 
@@ -14,7 +15,8 @@ abstract interface class VideoDiscRemoteControl {
   VideoDiscSessionSnapshot? discSession();
 
   /// 向盘发一个菜单键（方向 / 确认 / 返回 / 顶层菜单 / 标题菜单 / 弹出菜单），按会话的
-  /// 盘类型（蓝光 libbluray / DVD libdvdnav）查命令表。
+  /// 盘类型（蓝光 libbluray / DVD libdvdnav）查命令表。暂停的菜单上确认会放起来。
+  @startsPlayback
   Future<void> discMenuKey(VideoDiscMenuKey key);
 
   /// 退出整个原盘会话回到上一页（先退会话进过的全屏，再走返回汇聚点落库并离开）。
