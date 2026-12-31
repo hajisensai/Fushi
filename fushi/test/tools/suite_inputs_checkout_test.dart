@@ -2,11 +2,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_result_cache.dart' show heavyWorkingTree;
 import '../../tool/test_flow/suite_assets.dart';
 import '../../tool/test_flow/suite_inputs.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, variableInitializerIn;
 import '../helpers/flutter_bundle_producer.dart';
 
 /// The rules of suite_inputs.dart that say again what somebody else decides
@@ -158,24 +160,18 @@ void main() {
   });
 
   test('strings.g.dart: what gen_i18n.dart hashes', () {
-    final String gen = File('tool/gen_i18n.dart').readAsStringSync();
-    final String body = gen.substring(gen.indexOf('String inputsHash('));
-    final String list = body.substring(
-      body.indexOf('final List<String> files'),
-      body.indexOf('];'),
+    final Expression files = variableInitializerIn(
+      DartSource.library('tool/gen_i18n.dart').body('inputsHash'),
+      'files',
     );
     // Only the shared list, the source tree, and the graph of --entry, which
     // no test runs with.
     expect(
-      list
-          .split('\n')
-          .skip(1)
-          .map((String l) => l.trim())
-          .where((String l) => l.isNotEmpty),
+      (files as ListLiteral).elements.map((CollectionElement e) => '$e'),
       <String>[
-        '...kI18nGeneratorInputs,',
-        "if (keep != null) 'tool/import_graph.dart',",
-        '...sources,',
+        '...kI18nGeneratorInputs',
+        "if (keep != null) 'tool/import_graph.dart'",
+        '...sources',
       ],
     );
   });

@@ -606,8 +606,8 @@ class SuiteInputs {
             in (j! as Map<String, Object?>)['packages']! as List<Object?>)
           if (p case {'name': final String name})
             name: (
-              all: list((p! as Map<String, Object?>)['dependencies']),
-              dev: list((p as Map<String, Object?>)['devDependencies']),
+              all: list((p as Map<String, Object?>)['dependencies']),
+              dev: list(p['devDependencies']),
             ),
       };
     } on Object {

@@ -19,6 +19,7 @@ import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart';
 import '../../tool/test_flow/heavy_result_cache.dart';
 import '../../tool/test_flow/heavy_urgent.dart' show kSchedUrgentEnv;
+import '../helpers/ast_receiver.dart' show receiverOf;
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 
 bool _cacheable(
@@ -305,22 +306,20 @@ void main() {
           throwIfDiagnostics: false,
         ).unit;
         for (final Expression e in nodesOf<Expression>(unit)) {
+          if ('${receiverOf(e)}' != 'Platform.environment') continue;
           final Object? name = switch (e) {
-            IndexExpression(:final Expression? target, :final Expression index)
-                when '$target' == 'Platform.environment' =>
-              index,
+            IndexExpression(:final Expression index) => index,
             MethodInvocation(
-              :final Expression? target,
               :final SimpleIdentifier methodName,
               :final ArgumentList argumentList,
             )
-                when '$target' == 'Platform.environment' &&
-                    methodName.name == 'containsKey' =>
+                when methodName.name == 'containsKey' =>
               argumentList.arguments.single,
             _ => null,
           };
-          if (name case SimpleStringLiteral(:final String value))
+          if (name case SimpleStringLiteral(:final String value)) {
             read.add(value);
+          }
         }
       }
       expect(read, contains('CHROME_EXECUTABLE'));
