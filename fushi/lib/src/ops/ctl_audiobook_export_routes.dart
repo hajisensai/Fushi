@@ -42,10 +42,10 @@ import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'
     show mangaImageRelativePath;
 import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
-import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart' show ttsMangaBookRow;
@@ -249,30 +249,19 @@ class _AudiobookExportCtl {
     if (key == null) {
       throw CtlFailure.badRequest('条目键「$raw」格式不对（见 library ls）');
     }
-    final bool exists;
+    // 先认库里有没有（上锁＝没有，[CtlLibraryLookup]），再判有没有有声书：否则「没有有声书」
+    // 那句话就说出了它在库里。
+    final CtlLibraryLookup lookup = CtlLibraryLookup(_db);
     final AudiobookSessionRecord? record;
     switch (key.store) {
       case LibraryCtlStore.book:
-        exists = await _db.getEpubBook(key.id) != null;
-        record = exists ? await _repo.resolveReaderBook(key.id) : null;
+        await lookup.requireBook(key.id);
+        record = await _repo.resolveReaderBook(key.id);
       case LibraryCtlStore.srt:
+        await lookup.requireSrt(key.id);
         record = await _repo.resolveSrtBook(key.id);
-        exists = record != null;
       default:
         throw const CtlFailure.rejected('有声书只挂在书（book:）或字幕书（srt:）上');
-    }
-    // 上锁（未解锁）的作品与「没有」回同一句话（[MediaVisibility]，与列库同一个口径），且先于
-    // 「没有有声书」判：否则那句话就说出了它在库里。正文书与它配对的字幕书任一上锁都算，换
-    // 一种键的写法绕不过去。
-    final MediaVisibility visibility = await MediaVisibility.load(_db);
-    final String? bookKey = record?.identity.bookKey;
-    final String? srtUid = record?.srtBook?.uid;
-    if (!exists ||
-        (key.store == LibraryCtlStore.book && visibility.hidesBook(key.id)) ||
-        (key.store == LibraryCtlStore.srt && visibility.hidesSrtBook(key.id)) ||
-        (bookKey != null && visibility.hidesBook(bookKey)) ||
-        (srtUid != null && visibility.hidesSrtBook(srtUid))) {
-      throw CtlFailure.notFound('书架里没有 ${key.wire}');
     }
     if (record?.playbackAudiobook == null) {
       throw CtlFailure.notFound('${key.wire} 没有有声书');

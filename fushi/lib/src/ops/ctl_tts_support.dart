@@ -72,9 +72,9 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
-import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -316,10 +316,7 @@ Future<EpubBookRow> ttsMangaBookRow(FushiDatabase db, String raw) async {
   if (key == null || key.store != LibraryCtlStore.book) {
     throw CtlFailure.badRequest('漫画条目键应为 book:<bookKey>，收到「$raw」');
   }
-  final EpubBookRow? row = await db.getEpubBook(key.id);
-  if (row == null || (await MediaVisibility.load(db)).hidesBook(key.id)) {
-    throw CtlFailure.notFound('书架里没有 ${key.wire}');
-  }
+  final EpubBookRow row = await CtlLibraryLookup(db).requireBook(key.id);
   if (BookFormat.parseOrEpub(row.format) != BookFormat.manga) {
     throw CtlFailure.rejected('${key.wire} 不是漫画');
   }

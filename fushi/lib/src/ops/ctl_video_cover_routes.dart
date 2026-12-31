@@ -11,10 +11,10 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/media_cover_service.dart';
-import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/cover_ui/video_frame_cover_picker.dart';
 import 'package:fushi/src/media/video/video_cover_swap.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 视频封面的操作实现（声明见 [VideoCoverOps]）：取帧与落盘是单集菜单「从视频画面选取封面」
@@ -47,12 +47,8 @@ List<FushiOp> buildVideoCoverOpsFor({
       final VideoBookRepository repo = VideoBookRepository(database());
       final String uid = args.requiredText(VideoCoverOps.uid);
       final int atMs = args.integer(VideoCoverOps.atMs)!;
-      final VideoBookRow? row = await repo.getByBookUid(uid);
-      // 上锁（未解锁）的视频与「没有」同样回答（[MediaVisibility]，与列库同一个口径）。
-      if (row == null ||
-          (await MediaVisibility.load(database())).hidesVideo(uid)) {
-        throw CtlFailure.notFound('没有视频 $uid');
-      }
+      final VideoBookRow? row = await CtlLibraryLookup(database()).video(uid);
+      if (row == null) throw CtlFailure.notFound('没有视频 $uid');
       final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
       if (videoPath.isEmpty || !isVideoFrameCoverPickableSource(videoPath)) {
         throw const CtlFailure(

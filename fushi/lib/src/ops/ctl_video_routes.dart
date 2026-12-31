@@ -160,11 +160,13 @@ class _VideoCtl {
     CtlVideoWorkId id, {
     bool allowAmbiguous = false,
   }) async {
+    // 上锁（未解锁）的作品与不在计划里同一句回答。
+    final MediaVisibility visibility = await MediaVisibility.load(_db);
     switch (id) {
       case CtlVideoBookWorkId(:final String bookUid):
         final VideoPendingScrapeWork? planned =
             await planScrapeWorkForVideoBook(_db, bookUid);
-        if (planned == null) {
+        if (planned == null || visibility.hidesVideoScrapeWork(planned.work)) {
           throw CtlFailure.notFound(
             '${id.stableKey} 不在任何本机视频的刮削计划里'
             '（远端流 / 媒体服务器视频、目录分组导入或特典不参与刮削）',
@@ -172,8 +174,12 @@ class _VideoCtl {
         }
         return planned;
       case CtlVideoCollectionWorkId(:final int collectionId):
-        final List<VideoPendingScrapeWork> planned =
-            await planScrapeWorksForCollection(_db, collectionId);
+        final List<VideoPendingScrapeWork> planned = <VideoPendingScrapeWork>[
+          if (!visibility.hidesCollection(collectionId))
+            for (final VideoPendingScrapeWork w
+                in await planScrapeWorksForCollection(_db, collectionId))
+              if (!visibility.hidesVideoScrapeWork(w.work)) w,
+        ];
         if (planned.isEmpty) {
           throw CtlFailure.notFound('${id.stableKey} 不在任何本机视频来源的刮削计划里');
         }

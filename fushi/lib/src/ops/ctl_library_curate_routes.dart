@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/library_curate/library_curator.dart';
 import 'package:fushi/src/media/library_curate/library_curate_host.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_media_links_routes.dart'
     show parseMediaLinkEndpoint;
 import 'package:fushi/src/ops/op_context.dart';
@@ -205,8 +206,13 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       if (raw.length > 50) {
         throw const CtlFailure.badRequest('一次最多 50 个条目');
       }
+      // 不在库里的端点原本就推不出关系、静默略过，上锁（未解锁）的同样略过。
+      final CtlLibraryLookup lookup = await CtlLibraryLookup(
+        database(),
+      ).pinned();
       final List<MediaLinkEndpoint> endpoints = <MediaLinkEndpoint>[
-        for (final String e in raw) parseMediaLinkEndpoint(e),
+        for (final MediaLinkEndpoint e in raw.map(parseMediaLinkEndpoint))
+          if (!await lookup.hidesEndpoint(e.kind, e.key)) e,
       ];
       final ({LibraryCurateLinkDeps deps, void Function() close}) d = linkDeps(
         linkProvider(true),

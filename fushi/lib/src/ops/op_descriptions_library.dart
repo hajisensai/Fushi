@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/video/video_watched_marks.dart'
     show writeBackMediaServerPlayed;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_collection_routes.dart'
     show resolveCollectionCtlKeys;
 import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
@@ -409,7 +409,8 @@ int _undoCollectionId(Object? raw) {
 int _undoCollectionScopeId(Map<String, Object?> payload) =>
     _undoCollectionId(opUndoScopeFromPayload(payload).params['id']);
 
-/// 比对的是整份当前顺序，包括未在界面上显示的成员，不能将后来的顺序覆盖掉。
+/// 比对的是整份当前顺序，包括未在界面上显示的成员，不能将后来的顺序覆盖掉。例外是上锁
+/// 的成员：动手那会儿看不见就没记进凭据，排序时它们留在原槽位，撤销也原样留着。
 Future<bool> _restoreOrder(
   FushiDatabase db,
   LibraryCtlShelf shelf,
@@ -421,9 +422,12 @@ Future<bool> _restoreOrder(
   final List<String> keys = await shelf.memberWireKeys(
     LibraryCtlShelf.memberKeysOf(items),
   );
+  final CtlLibraryLookup marks = await CtlLibraryLookup.byMarks(db);
+  final Set<String> recorded = expected.toSet();
   final List<({MediaCollectionItemRow row, String key})> rows = [
     for (final (int i, MediaCollectionItemRow row) in items.indexed)
-      (row: row, key: keys[i]),
+      if (recorded.contains(keys[i]) || !await marks.hidesWire(keys[i]))
+        (row: row, key: keys[i]),
   ];
   if (!OpDescribeKit.sameJson(<String>[
         for (final r in rows) r.key,
@@ -1172,14 +1176,12 @@ ConditionalRestore _restoreTitle(OpDescribeKit kit) {
 }
 
 Future<Map<String, Object?>> _completionSnapshot(
-  FushiDatabase db,
+  CtlLibraryLookup lookup,
   String wire,
 ) async {
   final LibraryCtlKey key = LibraryCtlKey.tryParse(wire)!;
   if (key.store == LibraryCtlStore.video) {
-    final VideoBookRow? row = await VideoBookRepository(
-      db,
-    ).getByBookUid(key.id);
+    final VideoBookRow? row = await lookup.video(key.id);
     if (row == null) throw CtlFailure.notFound(wire);
     return <String, Object?>{
       'completed': row.completedAt != null,
@@ -1188,10 +1190,10 @@ Future<Map<String, Object?>> _completionSnapshot(
     };
   }
   final String? bookKey = key.store == LibraryCtlStore.srt
-      ? (await SrtBookRepository(db).findByUid(key.id))?.bookKey
+      ? (await lookup.srt(key.id))?.bookKey
       : key.id;
   if (bookKey == null || bookKey.isEmpty) throw CtlFailure.notFound(wire);
-  final EpubBookRow? row = await db.getEpubBook(bookKey);
+  final EpubBookRow? row = await lookup.book(bookKey);
   if (row == null) throw CtlFailure.notFound(wire);
   return <String, Object?>{
     'bookKey': bookKey,
@@ -1209,7 +1211,10 @@ ConditionalRestore _restoreCompletion(OpDescribeKit kit) => databaseRestore(
     final LibraryCtlKey key = LibraryCtlKey.tryParse(wire)!;
     final Map<String, Object?> previous = _map(payload['old']);
     final Map<String, Object?> expected = _map(payload['new']);
-    final Map<String, Object?> current = await _completionSnapshot(db, wire);
+    final Map<String, Object?> current = await _completionSnapshot(
+      CtlLibraryLookup.ignoringLock(db),
+      wire,
+    );
     if (!fields.contains('completedAt') ||
         !previous.containsKey('completedAt') ||
         !expected.containsKey('completed') ||
@@ -1466,7 +1471,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
     ],
     undo: opScopedSnapshotUndo(
       read: (OpUndoScope scope) => _completionSnapshot(
-        kit.context.appModel.database,
+        CtlLibraryLookup(kit.context.appModel.database),
         scope.params['key']!,
       ),
       ownedFields: const <String>{'completedAt', 'positionMs'},

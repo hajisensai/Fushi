@@ -17,6 +17,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart'
     show restoreCancelledTtsJob, ttsRenderJobJson;
@@ -67,7 +68,7 @@ class TtsStudioOpsDeps {
       gates: context.gates,
       queue: () => ttsRenderQueueFor(context.appModel),
       bookRow: (String bookKey) =>
-          context.appModel.database.getEpubBook(bookKey),
+          CtlLibraryLookup(context.appModel.database).book(bookKey),
       loadBook: (String bookKey) =>
           loadTtsStudioBook(context.appModel, tts(), bookKey),
       existingAudiobook: (String bookKey) =>
@@ -89,6 +90,7 @@ class TtsStudioOpsDeps {
   final TtsRenderQueue Function() queue;
 
   /// 书架行（没有 = null）。
+  /// 书行；没有 / 上锁（未解锁）= null（[CtlLibraryLookup.book]）。
   final Future<EpubBookRow?> Function(String bookKey) bookRow;
 
   /// 书 + 制作计划 + 章节（[loadTtsStudioBook]）。

@@ -1,0 +1,168 @@
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show SrtBook, SrtBookRepository;
+import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
+
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi/src/ops/music_ctl_privacy.dart';
+
+/// 控制通道 / AI 按键取作品的**唯一入口**：键 → 行，顺带判「上锁」。
+///
+/// 上锁且本次会话没解锁的作品（[MediaVisibility]）在这里就是「没有这一行」：返回 null，
+/// `require*` 回与真不存在一字不差的 404——回别的话就等于说出它在库里。正文书与配对的字幕书
+/// 任一上锁都算，换一种键的写法绕不过去。
+///
+/// `lib/src/ops/` 里不许直接调 `getEpubBook` / `findByUid` / `getByBookUid` 之类的按键读口，
+/// 守卫 `ctl_library_lookup_guard_test.dart` 会红；撤销还原用 [CtlLibraryLookup.ignoringLock]。
+///
+/// 口径每次调用现读，实例可以长期持有；要对一批作品用同一份口径时先 [pinned]。
+final class CtlLibraryLookup {
+  const CtlLibraryLookup(this._db) : _fixed = null;
+
+  const CtlLibraryLookup._(this._db, this._fixed);
+
+  /// 撤销还原专用：退回用户自己这边已经发生过的写入，不把作品内容给出去；动手之后又上了锁的
+  /// 作品也要能还原。读取与新的写入一律不许用。
+  const CtlLibraryLookup.ignoringLock(FushiDatabase db)
+    : this._(db, MediaVisibility.all);
+
+  /// 只看上锁标记、不看本次会话解没解锁：撤销要认出「动手那会儿看不见、所以没记进凭据」的
+  /// 成员时用。
+  static Future<CtlLibraryLookup> byMarks(FushiDatabase db) async =>
+      CtlLibraryLookup._(
+        db,
+        MediaVisibility.fromSnapshot(await MediaLockSnapshot.load(db)),
+      );
+
+  final FushiDatabase _db;
+  final MediaVisibility? _fixed;
+
+  Future<MediaVisibility> visibility() async =>
+      _fixed ?? await MediaVisibility.load(_db);
+
+  /// 口径固定在此刻的同一个入口（逐个查一批作品时不必每个都重读标记）。
+  Future<CtlLibraryLookup> pinned() async =>
+      CtlLibraryLookup._(_db, await visibility());
+
+  // ── 键 → 行（没有 / 上锁 = null）────────────────────────────────────────
+
+  Future<EpubBookRow?> book(String bookKey) async {
+    final EpubBookRow? row = await _db.getEpubBook(bookKey);
+    return row == null || (await visibility()).hidesReading(bookKey: bookKey)
+        ? null
+        : row;
+  }
+
+  /// 书架上这本书的 [MediaItem]。
+  Future<MediaItem?> bookItem(String bookKey) async =>
+      (await visibility()).hidesReading(bookKey: bookKey)
+      ? null
+      : await ReaderFushiSource.instance.mediaItemForBookKey(bookKey);
+
+  Future<SrtBook?> srt(String uid) async {
+    final SrtBook? row = await SrtBookRepository(_db).findByUid(uid);
+    return row == null ||
+            (await visibility()).hidesReading(bookKey: row.bookKey, srtUid: uid)
+        ? null
+        : row;
+  }
+
+  Future<VideoBookRow?> video(String bookUid) async {
+    final VideoBookRow? row = await _db.getVideoBookByBookUid(bookUid);
+    return row == null || (await visibility()).hidesVideo(bookUid) ? null : row;
+  }
+
+  /// 一批视频，结果里没有的就是不存在或上锁。
+  Future<Map<String, VideoBookRow>> videos(Iterable<String> bookUids) async {
+    final Map<String, VideoBookRow> rows = await _db.videoBooksByUids(bookUids);
+    final MediaVisibility v = await visibility();
+    return <String, VideoBookRow>{
+      for (final MapEntry<String, VideoBookRow> e in rows.entries)
+        if (!v.hidesVideo(e.key)) e.key: e.value,
+    };
+  }
+
+  Future<MediaCollectionRow?> collection(int id) async {
+    final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
+    return row == null || (await visibility()).hidesCollection(id) ? null : row;
+  }
+
+  // ── 必须有（没有 / 上锁 = 404）─────────────────────────────────────────
+
+  Future<EpubBookRow> requireBook(String bookKey) async =>
+      await book(bookKey) ??
+      (throw notFound(LibraryCtlKey(LibraryCtlStore.book, bookKey)));
+
+  Future<SrtBook> requireSrt(String uid) async =>
+      await srt(uid) ??
+      (throw notFound(LibraryCtlKey(LibraryCtlStore.srt, uid)));
+
+  Future<VideoBookRow> requireVideo(String bookUid) async =>
+      await video(bookUid) ??
+      (throw notFound(LibraryCtlKey(LibraryCtlStore.video, bookUid)));
+
+  /// 不要行、只把键交给下游服务的操作在动手前问这一句。
+  Future<void> rejectHidden(LibraryCtlKey key) async {
+    if (await hides(key)) throw notFound(key);
+  }
+
+  static CtlFailure notFound(LibraryCtlKey key) =>
+      CtlFailure.notFound(switch (key.store) {
+        LibraryCtlStore.book || LibraryCtlStore.srt => '书架里没有 ${key.wire}',
+        LibraryCtlStore.video => '视频库里没有 ${key.wire}',
+        LibraryCtlStore.game => '游戏库里没有 ${key.wire}',
+      });
+
+  // ── 只问锁 ─────────────────────────────────────────────────────────────
+
+  /// [key] 是不是一部上锁（未解锁）的作品；不管行在不在。
+  Future<bool> hides(LibraryCtlKey key) async {
+    final MediaVisibility v = await visibility();
+    if (!v.hidesAnything) return false;
+    return switch (key.store) {
+      LibraryCtlStore.book => v.hidesReading(bookKey: key.id),
+      LibraryCtlStore.srt => v.hidesReading(
+        bookKey: (await SrtBookRepository(_db).findByUid(key.id))?.bookKey,
+        srtUid: key.id,
+      ),
+      LibraryCtlStore.video => v.hidesVideo(key.id),
+      LibraryCtlStore.game => v.hidesGame(key.id),
+    };
+  }
+
+  /// 同 [hides]，收线上键（成员行的键）；认不出的键不算。
+  Future<bool> hidesWire(String wire) async =>
+      switch (LibraryCtlKey.tryParse(wire)) {
+        final LibraryCtlKey key => await hides(key),
+        null => false,
+      };
+
+  /// 不带前缀的作品键（作品配置的 `book`：正文书 bookKey / 字幕书 uid / 视频 uid）的标题；
+  /// 三种都没有或上锁 = null。
+  Future<String?> workTitle(String id) async =>
+      (await video(id))?.title ??
+      (await book(id))?.title ??
+      (await srt(id))?.title;
+
+  /// 作品图谱的端点（`<kind>:<key>`）是不是上锁的作品。音乐不继承前台解锁会话（与
+  /// 其余音乐操作同一口径），由 `music_ctl_privacy.dart` 判、不经 [visibility]。
+  Future<bool> hidesEndpoint(MediaLinkKind kind, String key) async {
+    final MediaVisibility v = await visibility();
+    return switch (kind) {
+      MediaLinkKind.book ||
+      MediaLinkKind.audiobook => v.hidesReading(bookKey: key),
+      MediaLinkKind.videoEpisode => v.hidesVideo(key),
+      MediaLinkKind.videoCollection => switch (collectionIdOfTagEntryKey(key)) {
+        final int id => v.hidesCollection(id),
+        null => false,
+      },
+      MediaLinkKind.game => v.hidesGame(key),
+      MediaLinkKind.musicTrack => ctlMusicWorkLocked(_db, trackUid: key),
+      MediaLinkKind.musicAlbum => ctlMusicWorkLocked(_db, albumUid: key),
+    };
+  }
+}

@@ -14,6 +14,7 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show hasGoogleLensDisclosure, recordGoogleLensDisclosureAccepted;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -111,8 +112,9 @@ class _MangaOcrHandlers {
     if (key == null || key.store != LibraryCtlStore.book) {
       throw CtlFailure.badRequest('漫画条目键应为 book:<bookKey>，收到「$raw」');
     }
-    final EpubBookRow? row = await _app.database.getEpubBook(key.id);
-    if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+    final EpubBookRow row = await CtlLibraryLookup(
+      _app.database,
+    ).requireBook(key.id);
     if (row.format != BookFormat.manga.dbValue) {
       throw CtlFailure.rejected('${key.wire} 不是漫画');
     }

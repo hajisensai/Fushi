@@ -1,5 +1,6 @@
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:path/path.dart' as p;
 
 /// 控制通道与 AI 不继承前台的解锁会话。
@@ -18,6 +19,17 @@ Future<MusicTrackRow> requireCtlMusicTrack(
     throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）');
   }
   return track;
+}
+
+/// 作品图谱里的音乐端点（专辑或曲目，给一个）是不是上锁的；与上面同一口径，不认解锁会话。
+Future<bool> ctlMusicWorkLocked(
+  FushiDatabase db, {
+  String? trackUid,
+  String? albumUid,
+}) async {
+  final MediaLockSnapshot locks = await MediaLockSnapshot.load(db);
+  return (trackUid != null && locks.isMusicTrackLocked(trackUid)) ||
+      (albumUid != null && locks.isMusicAlbumLocked(albumUid));
 }
 
 Future<int> ctlMusicTrackCount(FushiDatabase db) async {
