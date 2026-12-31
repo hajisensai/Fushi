@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T15:59:07Z",
+ "generatedAt": "2026-12-31T18:03:08Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "9fdb1534681fea01ca00593912063569277bf104",
-  "seq": 41789
+  "sha": "cba5d6000567a689f6d00e43984bef0b7120db66",
+  "seq": 41881
  },
  "builds": [
   {
@@ -225,9 +225,27 @@
   }
  ],
  "pending": {
-  "headSha": "9fdb1534681fea01ca00593912063569277bf104",
-  "headSeq": 41789,
+  "headSha": "cba5d6000567a689f6d00e43984bef0b7120db66",
+  "headSeq": 41881,
   "prs": [
+   6204,
+   6201,
+   6207,
+   6206,
+   6187,
+   6203,
+   6202,
+   6200,
+   6199,
+   6196,
+   6194,
+   6195,
+   6188,
+   6193,
+   6192,
+   6191,
+   6190,
+   6189,
    6180,
    6186,
    6185,
@@ -382,6 +400,22 @@
   ],
   "direct": [
    {
+    "sha": "a5c76e21cc7654be518514914767d6b942684534",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 1d19646c3 [skip ci]"
+   },
+   {
+    "sha": "428de9f9324332ebfb45c7645248716ff763194d",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 5489f53bb [skip ci]"
+   },
+   {
+    "sha": "044ba578c4ab731ff450ee23825694b3c73f229c",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 36512f5c7 [skip ci]"
+   },
+   {
+    "sha": "2bc0d8a53b4c95694483b8b62a3c8e3cdebcf7e3",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 46b4b446c [skip ci]"
+   },
+   {
     "sha": "9fdb1534681fea01ca00593912063569277bf104",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 894d03958 [skip ci]"
    },
@@ -525,20 +559,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946470"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010961168"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946541"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010751991"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946541"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010751991"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946541"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010751991"
    }
   }
  },
@@ -2028,6 +2062,168 @@
    "mergedAt": "2026-12-31T15:28:36Z",
    "additions": 69,
    "deletions": 4,
+   "labels": []
+  },
+  "6187": {
+   "number": 6187,
+   "title": "perf(test): 一次 flutter test 的全部文件共用一份 kernel，写盘少约九成（BUG-7019）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T17:27:52Z",
+   "additions": 496,
+   "deletions": 9,
+   "labels": []
+  },
+  "6188": {
+   "number": 6188,
+   "title": "调度器：领发包全量的单测分片，核对原始日志后签名（代数 109）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:23:20Z",
+   "additions": 1672,
+   "deletions": 72,
+   "labels": []
+  },
+  "6189": {
+   "number": 6189,
+   "title": "清掉 develop 上几份守卫的旧红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:04:46Z",
+   "additions": 221,
+   "deletions": 21,
+   "labels": []
+  },
+  "6190": {
+   "number": 6190,
+   "title": "修互联盘面图：没解锁的设备能取到上锁专辑的扫描图（BUG-7025）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:04:55Z",
+   "additions": 109,
+   "deletions": 45,
+   "labels": []
+  },
+  "6191": {
+   "number": 6191,
+   "title": "复习：新增「已删除的笔记」页面，可恢复或永久删除",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:07:21Z",
+   "additions": 2438,
+   "deletions": 16,
+   "labels": []
+  },
+  "6192": {
+   "number": 6192,
+   "title": "有声书往回跳只慢放那一句，并在倍速处显示（BUG-7023）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:10:30Z",
+   "additions": 389,
+   "deletions": 117,
+   "labels": []
+  },
+  "6193": {
+   "number": 6193,
+   "title": "共用云机池：一个号只叫一台，空机器不被整池占住（BUG-7024）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:13:10Z",
+   "additions": 380,
+   "deletions": 107,
+   "labels": []
+  },
+  "6194": {
+   "number": 6194,
+   "title": "真 app 测试分发支持 Linux（集成 #6157）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:29:05Z",
+   "additions": 275,
+   "deletions": 73,
+   "labels": []
+  },
+  "6195": {
+   "number": 6195,
+   "title": "远程复习：主机可单独允许某台设备永久删除已删除的笔记",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:26:18Z",
+   "additions": 1128,
+   "deletions": 109,
+   "labels": []
+  },
+  "6196": {
+   "number": 6196,
+   "title": "refactor(mining): 拆出 GalTyranoDomBridge（#5882），并修退出瞬间语音按时间猜（BUG-7021）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:33:23Z",
+   "additions": 1931,
+   "deletions": 744,
+   "labels": []
+  },
+  "6199": {
+   "number": 6199,
+   "title": "两处按时间封顶的等待改成等状态，真实时钟等待守卫转绿",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:38:41Z",
+   "additions": 34,
+   "deletions": 11,
+   "labels": []
+  },
+  "6200": {
+   "number": 6200,
+   "title": "云机跑绿的发包分片要主人写明信箱只有云机在写才签（代数 111）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:41:13Z",
+   "additions": 537,
+   "deletions": 147,
+   "labels": []
+  },
+  "6201": {
+   "number": 6201,
+   "title": "feat(import): 支持导入 mobi / azw / azw3 小说与漫画",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T17:44:09Z",
+   "additions": 6447,
+   "deletions": 310,
+   "labels": []
+  },
+  "6202": {
+   "number": 6202,
+   "title": "集成 #6197 复习卡长按选字、#6198 网站订阅接 RSS 聚合服务，并修 develop 上几条守卫的红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T16:54:08Z",
+   "additions": 4351,
+   "deletions": 219,
+   "labels": []
+  },
+  "6203": {
+   "number": 6203,
+   "title": "启用发包全量的签名分片：写入公钥",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T17:19:19Z",
+   "additions": 2,
+   "deletions": 1,
+   "labels": []
+  },
+  "6204": {
+   "number": 6204,
+   "title": "合用信箱的云机也可算发包签名（signWithSessions）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T17:45:36Z",
+   "additions": 105,
+   "deletions": 10,
+   "labels": []
+  },
+  "6206": {
+   "number": 6206,
+   "title": "fix(gal-hook): SGRE 语音按包内偏移表定位，支持重新打包的语音包（BUG-7026）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T17:41:24Z",
+   "additions": 668,
+   "deletions": 61,
+   "labels": []
+  },
+  "6207": {
+   "number": 6207,
+   "title": "feat(jellyfin): 书籍库当小说、漫画、有声书的来源",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T17:42:27Z",
+   "additions": 1601,
+   "deletions": 26,
    "labels": []
   }
  }
