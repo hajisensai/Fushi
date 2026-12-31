@@ -34,7 +34,6 @@
       "subtitleResumeOnLookupLeave": { "default": true, "note": "Leaving the cue and popup closes the popup and resumes (matches app resume_on_lookup_leave)." },
       "subtitleOverlayAutoLookup": { "default": false, "note": "" },
       "subtitleLookupOnPage": { "default": true, "note": "Side-panel lookups render on the page: the side panel cannot draw past its own bounds." },
-      "subtitleOverlayBlur": { "default": false, "note": "" },
       "subtitleOverlayAllTracks": { "default": false, "note": "" },
       "subtitleOverlayBackground": { "default": true, "note": "Translucent backdrop under video subtitles (off leaves outlined text only)." },
       "studyTrackVideo": { "default": true, "note": "Count web video watch time in Fushi study stats; condition in studyTrackVideoCondition." },
@@ -67,6 +66,7 @@
       "extensionTheme": { "default": "auto", "note": "Theme (read by theme.js)." },
       "extensionLanguage": { "default": "app", "note": "UI language (read by i18n.js)." },
       "scanModifier": { "default": "shift", "note": "Hover lookup modifier: shift / ctrl / alt / meta / none." },
+      "subtitleOverlayBlur": { "default": "none", "options": ["none", "primary", "secondary", "both"], "legacyTrue": "both", "note": "Spoiler blur target on the video overlay: main track, secondary track or both. Used to be an on/off toggle: a stored true reads as legacyTrue, a stored false as the default." },
       "studyTrackVideoCondition": { "default": "fushiSubtitle", "note": "When web video counts as immersion time: fushiSubtitle / anySubtitle / always." },
       "videoSeekSeconds": { "default": "5", "note": "Seek back / forward seconds; options in videoShortcuts.seekSeconds." },
       "videoHoldSpeedRate": { "default": "2", "note": "Hold-to-speed rate; options in videoShortcuts.holdRate." }
@@ -171,6 +171,23 @@
     var value = saved && typeof saved === 'object' ? saved[key] : undefined;
     return typeof value === 'boolean' ? value : spec.default;
   }
+  // 下拉项同理：select(saved, key) 取存着的字符串，描述表列了 options 的还要在取值表内；
+  // 由开关改成多选一的键（legacyTrue）存量是布尔：true 读成 legacyTrue，false 即缺省。
+  function selectSpec(key) {
+    var spec = manifest.selects[key];
+    if (!spec) throw new Error('settings-manifest.js: unknown select ' + key);
+    return spec;
+  }
+  function selectDefault(key) { return selectSpec(key).default; }
+  function select(saved, key) {
+    var spec = selectSpec(key);
+    var value = saved && typeof saved === 'object' ? saved[key] : undefined;
+    if (value === true && spec.legacyTrue) return spec.legacyTrue;
+    if (typeof value !== 'string' || value === '') return spec.default;
+    return !spec.options || spec.options.indexOf(value) >= 0 ? value : spec.default;
+  }
+  Object.defineProperty(manifest, 'select', { value: select });
+  Object.defineProperty(manifest, 'selectDefault', { value: selectDefault });
   Object.defineProperty(manifest, 'toggle', { value: toggle });
   Object.defineProperty(manifest, 'toggleDefault', { value: toggleDefault });
   deepFreeze(manifest);

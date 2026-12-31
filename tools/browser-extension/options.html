@@ -248,7 +248,12 @@
                   <strong data-i18n="opt_subtitleOverlayBlur_title">防剧透模糊</strong>
                   <small data-i18n="opt_subtitleOverlayBlur_desc">字幕默认模糊，鼠标悬停时显示。</small>
                 </span>
-                <span class="switch"><input id="subtitleOverlayBlur" type="checkbox"><span aria-hidden="true"></span></span>
+                <select class="select-input" id="subtitleOverlayBlur">
+                  <option value="none" data-i18n="opt_subtitleOverlayBlur_option_none">不模糊</option>
+                  <option value="primary" data-i18n="opt_subtitleOverlayBlur_option_primary">主字幕</option>
+                  <option value="secondary" data-i18n="opt_subtitleOverlayBlur_option_secondary">副字幕</option>
+                  <option value="both" data-i18n="opt_subtitleOverlayBlur_option_both">主字幕和副字幕</option>
+                </select>
               </label>
               <label class="setting-row" for="subtitleOverlayAllTracks">
                 <span class="setting-copy">

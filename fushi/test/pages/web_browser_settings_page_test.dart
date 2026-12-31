@@ -239,6 +239,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('防剧透模糊：旧开关存的 true 显示成「两者」，存字符串后跟着变', (WidgetTester tester) async {
+    await pumpPage(
+      tester,
+      size: const Size(1280, 2400),
+      group: WebBrowserSettingsGroup.subtitle,
+    );
+    final WebBrowserExtensionStorage storage = storageOf(tester);
+    expect(find.text(en['opt_subtitleOverlayBlur_title']!), findsOneWidget);
+    expect(
+      find.text(en['opt_subtitleOverlayBlur_option_none']!),
+      findsOneWidget,
+    );
+    for (final (Object value, String option) in <(Object, String)>[
+      (true, 'both'),
+      ('secondary', 'secondary'),
+    ]) {
+      await tester.runAsync(
+        () => storage.set(<String, Object?>{'subtitleOverlayBlur': value}),
+      );
+      await tester.pump();
+      expect(
+        find.text(en['opt_subtitleOverlayBlur_option_$option']!),
+        findsOneWidget,
+        reason: '$value',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('宽屏：左侧分组导航 + 右侧当前组，切组只换右栏', (WidgetTester tester) async {
     await pumpPage(tester, size: const Size(1280, 900));
 

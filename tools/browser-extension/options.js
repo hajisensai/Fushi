@@ -30,7 +30,6 @@ const toggleIds = Object.freeze({
   subtitleResumeOnLookupLeave: 'subtitleResumeOnLookupLeave',
   subtitleOverlayAutoLookup: 'subtitleOverlayAutoLookup',
   subtitleLookupOnPage: 'subtitleLookupOnPage',
-  subtitleOverlayBlur: 'subtitleOverlayBlur',
   subtitleOverlayAllTracks: 'subtitleOverlayAllTracks',
   subtitleOverlayBackground: 'subtitleOverlayBackground',
   studyTrackVideo: 'studyTrackVideo',
@@ -211,7 +210,7 @@ async function loadSettings() {
   for (const [id, spec] of Object.entries(selectSettings)) {
     const select = $(id);
     if (!select) continue;
-    const value = saved[spec.key];
+    const value = SETTINGS_MANIFEST.select(saved, spec.key);
     const known = Array.from(select.options).some((o) => o.value === value);
     select.value = known ? value : spec.fallback;
     select.addEventListener('change', async () => {
@@ -684,7 +683,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   for (const [id, spec] of Object.entries(selectSettings)) {
     if (!changes[spec.key]) continue;
     const select = $(id);
-    if (select) select.value = changes[spec.key].newValue || spec.fallback;
+    if (select) select.value = SETTINGS_MANIFEST.select({ [spec.key]: changes[spec.key].newValue }, spec.key);
   }
   if (changes.popupSizeFromApp) fillPopupSizeInputs(changes.popupSizeFromApp.newValue);
   if (changes[POPUP_FONT_KEY]) fillPopupFontSize(changes[POPUP_FONT_KEY].newValue);

@@ -16,7 +16,6 @@ const Map<String, bool> kWebBrowserExtensionToggleDefaults = <String, bool>{
   'subtitleResumeOnLookupLeave': true,
   'subtitleOverlayAutoLookup': false,
   'subtitleLookupOnPage': true,
-  'subtitleOverlayBlur': false,
   'subtitleOverlayAllTracks': false,
   'subtitleOverlayBackground': true,
   'studyTrackVideo': true,
@@ -51,10 +50,21 @@ const Map<String, String> kWebBrowserExtensionSelectDefaults = <String, String>{
   'extensionTheme': 'auto',
   'extensionLanguage': 'app',
   'scanModifier': 'shift',
+  'subtitleOverlayBlur': 'none',
   'studyTrackVideoCondition': 'fushiSubtitle',
   'videoSeekSeconds': '5',
   'videoHoldSpeedRate': '2',
 };
+
+/// 扩展下拉项的取值表（只有描述表列了 `options` 的键）。
+const Map<String, List<String>> kWebBrowserExtensionSelectOptions =
+    <String, List<String>>{
+      'subtitleOverlayBlur': <String>['none', 'primary', 'secondary', 'both'],
+    };
+
+/// 由开关改成下拉的键：存量布尔 true 对应的取值（描述表 `legacyTrue`）。
+const Map<String, String> kWebBrowserExtensionSelectLegacyTrue =
+    <String, String>{'subtitleOverlayBlur': 'both'};
 
 /// 扩展字幕样式（`subtitle-style.js`）的存储键：整体一个对象，只存改过的字段。
 const String kWebBrowserSubtitleStyleKey = 'subtitleStyle';
