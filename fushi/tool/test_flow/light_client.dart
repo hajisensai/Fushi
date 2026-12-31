@@ -31,9 +31,9 @@ void becomeLightClient(String name, List<String> args) {
       (env['DIST_CHECKOUT'] ?? '').isNotEmpty) {
     return;
   }
-  final String client = File.fromUri(Platform.script).parent.parent.parent.uri
-      .resolve('tool/claude_hooks/heavy_client.mjs')
-      .path;
+  final String client = File.fromUri(
+    Platform.script,
+  ).parent.parent.parent.uri.resolve('tool/claude_hooks/heavy_client.mjs').path;
   if (!File(client).existsSync()) return;
   String? node;
   for (final String dir in (env['PATH'] ?? '').split(':')) {
