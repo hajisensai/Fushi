@@ -1,4 +1,4 @@
-## BUG-6884 · 快捷键设置页鼠标录制未认领指针，按侧键同步触发外层返回退出设置页
+## BUG-7002 · 快捷键设置页鼠标录制未认领指针，按侧键同步触发外层返回退出设置页
 - **报告**：2026-12-29（用户：反馈 `e9Q1rPo1pt`，快捷键设置页录制鼠标后退侧键时同步退出设置页面，鼠标侧键冲突处理被打断；同时报告在视频中给「关闭词典」设置鼠标侧键后退后无效）
 - **真实性**：✅ 真 bug。`ShortcutBindingEditDialog._onMouseCapturePointerDown`（`fushi/lib/src/pages/implementations/shortcut_settings/binding_edit_dialog.part.dart:314`）、行内录制 `_onRecordPointerDown`（`fushi/lib/src/pages/implementations/shortcut_settings/shortcut_browser.part.dart:529`）与按键反查 `_KeySearchCapture`（`shortcut_browser.part.dart:1373`）的 `Listener.onPointerDown` 均直接读取 `event.buttons` 而未经过 `dispatchClaimedMouseAction` 认领指针。Flutter 的 `Listener` 不会阻断外层祖先：当用户把鼠标侧键（`Mouse3`）绑在 `globalBack` 时，同一次按下在触发冲突条/冲突对话框的同时继续到达 app 根 `wrapWithGlobalNavigation` 的 `_handleGlobalPointerDown`，直接把设置页 pop 掉，导致冲突确认无法完成、绑定未保存。
 - **[x] ① 已修复** — 在 `fushi/lib/src/pages/implementations/shortcut_settings/binding_edit_dialog.part.dart:53` 提取共享 `_captureMouseButton(PointerDownEvent, ValueChanged<int>)`，统一经 `dispatchClaimedMouseAction` 认领非主键鼠标按下；将编辑对话框、行内录制器、按键反查三处 `onPointerDown` 全部收口到该单一入口（并给 `_KeySearchCapture` 的 `Listener` 补齐 `HitTestBehavior.opaque`）。
