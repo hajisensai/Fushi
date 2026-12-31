@@ -1398,7 +1398,16 @@ final Map<String, String> _released = <String, String>{
   '1/92': _fields90,
   '1/93': _fields90,
   '1/94': _fields90,
+  '1/95': _fields95,
 };
+
+/// A `lease` may say how it compiles and what it is a step of.
+final String _fields95 = _fields90
+    .replaceFirst('capMb,cwd,id,kind', 'capMb,compile,cwd,id,kind')
+    .replaceFirst(
+      'light,runKey,urgent,via,',
+      'light,parent,runKey,urgent,via,',
+    );
 
 /// `lease` and `submit` may say why they are `urgent`.
 final String _fields90 = _fields44

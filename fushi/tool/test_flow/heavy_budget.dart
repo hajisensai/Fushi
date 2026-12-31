@@ -30,11 +30,11 @@ enum HeavyKind {
   analyze,
   build,
 
-  /// cargo, cmake, ctest and the scripts that run them. It is started as
-  /// soon as it is asked for -- compiling side by side is what makes it fast,
-  /// and a caller may hold this checkout's worktree lock while it waits --
-  /// but it is booked, so that the tests and builds that do queue leave it
-  /// its memory (sched_policy.dart _slotBar).
+  /// cargo, cmake, ctest and the scripts that run them. It takes no slot: it
+  /// waits only for one of this machine's compiler threads and for its memory
+  /// next to other compiles ([HeavyCompile], sched_compile.dart), because a
+  /// caller may hold this checkout's worktree lock or a slot of its own while
+  /// it waits.
   native,
 
   /// cargo in another repository that is registered here (heavy_commands.dart
@@ -43,6 +43,45 @@ enum HeavyKind {
   guest,
   other,
 }
+
+/// How a run compiles, and so what it takes of this machine's compiler
+/// threads (sched/sched_compile.dart).
+enum HeavyCompile {
+  /// Starts compiles that each ask for their own, and compiles nothing
+  /// itself (tool/native_libs.*). It starts at once: one of those that waits
+  /// would otherwise wait for it.
+  coordinator,
+
+  /// cargo: a thread to begin with, more from its jobserver.
+  jobserver,
+
+  /// cmake, ninja, make, ctest: as many as are free when it starts.
+  fixed,
+
+  /// A run that also compiles (flutter build, gradle, xcodebuild, another
+  /// repository's checks). It has queued for a slot and its memory, and what
+  /// it does first may be to wait for a compile: it never waits for a
+  /// thread, and no compile waits for it to end.
+  shared,
+
+  /// The same for one that knows no jobserver (make and ninja elsewhere).
+  sharedFixed;
+
+  /// Whether it waits for its first thread. Such a run waits for nothing
+  /// else, or two could wait for each other.
+  bool get waits => this == jobserver || this == fixed;
+  bool get usesJobserver => this == jobserver || this == shared;
+}
+
+/// How runs of [kind] compile unless the command says more
+/// (heavy_compile.dart heavyCompileOf). Null: not at all. Every new kind has
+/// to be decided here.
+HeavyCompile? heavyCompileForKind(HeavyKind kind) => switch (kind) {
+  HeavyKind.native => HeavyCompile.jobserver,
+  HeavyKind.build || HeavyKind.guest => HeavyCompile.shared,
+  // A test's libraries are prepared by a coordinator of its own.
+  HeavyKind.test || HeavyKind.analyze || HeavyKind.other => null,
+};
 
 /// The limits of one heavy run.
 class HeavyNeed {
@@ -100,7 +139,7 @@ const int kLightSlotBase = 100;
 const int kLightSlotCount = 2;
 
 /// Native runs ([HeavyKind.native]) are numbered from here, above the light
-/// lanes. There is always a free number: they do not wait.
+/// lanes. There is always a free number: what they wait for is a thread.
 const int kNativeSlotBase = 200;
 
 const HeavyNeed _test = HeavyNeed(
@@ -217,7 +256,7 @@ const HeavyNeed _build = HeavyNeed(
   worktreeExclusive: true,
 );
 // 4 GB is an estimate until its runs are measured (heavy_history.dart
-// heavyLocalBook); it only counts against what queues, a native run does not.
+// heavyLocalBook).
 // cargo locks its own target/, and nothing of it is in the app's build/.
 const HeavyNeed _native = HeavyNeed(
   kind: HeavyKind.native,

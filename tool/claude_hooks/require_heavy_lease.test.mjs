@@ -36,6 +36,14 @@ test('bare heavy flutter / gradle runs are caught', () => {
     'cd native/fushi_fsrs && cargo test',
     'cargo test --profile quick --lib',
     'cargo test --release sync2',
+    // An edit loop's too: rustc beside the scheduler is rustc it cannot count.
+    'cargo build',
+    'cargo build --profile quick -p fushi_fsrs',
+    'cargo check',
+    'cargo clippy --all-targets',
+    'cargo run --bin x',
+    'cargo test --profile quick --lib sync2::tests',
+    'cargo test -p fushi_fsrs --features id_audit causal 2>&1 | tail -5',
     'cmake --build build --config Release',
     'ctest --test-dir build --output-on-failure 2>&1 | tail',
     'bash native/fushidicts/tests/run_all.sh',
@@ -60,12 +68,7 @@ test('wrapped, self-leasing, light or unrelated commands pass', () => {
     'dart tool/heavy.dart -- dart analyze lib/src/storage',
     'dart format lib/a.dart',
     'dart run tool/i18n_sync.dart --sort',
-    // Steps of an edit loop: seconds of work, nothing to gain from a detour.
-    'cargo build',
-    'cargo build --profile quick -p fushi_fsrs',
-    'cargo check',
-    'cargo test --profile quick --lib sync2::tests',
-    'cargo test -p fushi_fsrs --features id_audit causal 2>&1 | tail -5',
+    // One step of an edit loop, which compiles nothing.
     'ctest --test-dir build -R dict_upgrade',
     'cmake -S . -B build',
     'flutter test --help',
@@ -598,8 +601,8 @@ test('only registered guests and Fushi may use the snapshot path', (t) => {
   assert.deepEqual(routeFor(['cargo', 'test'], other), { checkout: own, workspace: true });
   assert.deepEqual(routeFor(['cargo', 'test'], wt), { checkout: own, workspace: false });
   assert.equal(schedulerOf(['cargo', 'test'], own), own);
-  // Rewritten only in case it was about a registered one: an edit loop here stays one.
-  assert.equal(schedulerOf(['cargo', 'check'], own), null);
+  // An edit loop compiles too: within the machine's compiler threads.
+  assert.equal(schedulerOf(['cargo', 'check'], own), own);
   // The hook of a checkout from before this: no scheduler that could.
   assert.equal(schedulerOf(['cargo', 'test'], wt, other), null);
   assert.equal(directReason(['cargo', 'test'], own, { FUSHI_HEAVY_LEASE: '1' }), 'inside a scheduled run');
