@@ -8217,7 +8217,8 @@ void main() {
         return runs(c, jobReq(1));
       });
       final Future<SchedLease> lease = leases.lease(leaseReq('l'));
-      await _until(() => d1.debugWorld().jobs.length == 3);
+      // With the one that runs.
+      await _until(() => d1.debugWorld().jobs.length == 4);
       final Set<int> since = <int>{
         for (final SchedJob j in d1.debugWorld().jobs) j.submittedUs,
       };
@@ -8237,14 +8238,14 @@ void main() {
             for (final SchedJob j in d.debugWorld().jobs) j.submittedUs,
           ]),
         );
-        expect(d1.debugWorld().jobs, hasLength(1), reason: 'the older one\'s');
+        expect(d1.debugWorld().jobs, hasLength(2), reason: 'the older one\'s');
       }
       expect(await job.timeout(const Duration(seconds: 20)), 0);
       final SchedLease got = await lease.timeout(const Duration(seconds: 20));
       expect((bodies, dials), (3, 6));
       await got.release();
       // The older client's is run by the scheduler it asked.
-      expect(d1.debugWorld().jobs, hasLength(1));
+      expect(d1.debugWorld().jobs, hasLength(2));
       await la.release();
       expect(await old.timeout(const Duration(seconds: 20)), 0);
       await d1.done.timeout(const Duration(seconds: 10));

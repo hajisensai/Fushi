@@ -1716,6 +1716,7 @@ void main() {
       maxRun: Duration(minutes: 30),
       priority: SchedPriority.gate,
       urgent: 'why',
+      since: DateTime.fromMillisecondsSinceEpoch(1798720000000),
     );
     final Map<String, Object?> j = w.toJson();
     expect(

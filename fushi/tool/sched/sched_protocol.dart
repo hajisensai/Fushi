@@ -822,9 +822,10 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// [kSchedDelegateProtocol] may not know: it drops them, and the job is right
 /// without. A request that says why it is urgent is an ordinary one there,
 /// where another protocol number would keep every private checkout's jobs on
-/// this machine until all of them and the shared daemon agree again.
+/// this machine until all of them and the shared daemon agree again. One that
+/// says since when it is wanted is as old as its arrival there.
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
-  'submit': <String>{'urgent'},
+  'submit': <String>{'urgent', 'sinceMs'},
   'cancel': <String>{'begun'},
 };
 
