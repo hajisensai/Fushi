@@ -313,6 +313,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
           includeParentEnvironment: false,
           shellOnWindows: true,
         );
+        reads?.started();
         final _Drive run = await batch.drive(
           process,
           timeout: _left(r.timeout, elapsed),

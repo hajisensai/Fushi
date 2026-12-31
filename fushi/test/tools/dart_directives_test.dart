@@ -1,6 +1,27 @@
+import 'dart:io';
+
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dart_directives.dart';
+
+/// What the analyzer's parser finds, a value compared with among it (`if (x ==
+/// 'y')`: it is no file, and costs nothing).
+List<String> _analyzerUris(String text) => <String>[
+  for (final Directive d in parseString(
+    content: text,
+    throwIfDiagnostics: false,
+  ).unit.directives)
+    if (d is UriBasedDirective) ...<String>[
+      d.uri.stringValue!,
+      if (d is NamespaceDirective)
+        for (final Configuration c in d.configurations) ...<String>[
+          if (c.value case final StringLiteral v) v.stringValue!,
+          c.uri.stringValue!,
+        ],
+    ],
+];
 
 /// The directives a suite's compiled inputs are found by: one left out is a
 /// changed file nobody notices.
@@ -47,6 +68,68 @@ void main() {
       <String>['a.dart'],
     );
   });
+
+  test('an annotation whose arguments compare, shift or quote', () {
+    for (final String a in <String>[
+      '@Timeout(Duration(seconds: 2 > 1 ? 30 : 60))',
+      '@A(kA < 3)',
+      '@A(1 << 2)',
+      '@A(8 >> 2, 8 >>> 1)',
+      '@A(x >= 1 && y <= 2)',
+      '@A<Map<String, List<int>>>(1 > 0)',
+      '@A<void Function(int)>.named(<int>[1 << 3])',
+      '@a.b.c',
+      '@A(const <String, int>{\')\': 1})',
+      "@Skip('\${kOn ? ')' : \"'\"} (')",
+      "@Skip(r'\${')",
+      "@Skip(\'\'\')\'(\'\'\')",
+    ]) {
+      final ({List<String> uris, bool complete, bool cut}) d =
+          dartDirectiveUris("$a\nlibrary;\nimport 'h.dart';\nvar x = 1;\n");
+      expect(d.uris, <String>['h.dart'], reason: a);
+      expect(d.complete, isTrue, reason: a);
+    }
+  });
+
+  test('a file that ends in the middle of something says so', () {
+    for (final String s in <String>[
+      "@A((1)\nlibrary;\nimport 'h.dart';\nclass B {}",
+      "import 'h.dart'\n",
+      "import 'h.dart",
+      "/* import 'h.dart';",
+      '@A()\n',
+      'impor',
+    ]) {
+      expect(dartDirectiveUris(s).cut, isTrue, reason: s);
+      expect(dartDirectiveUris(s).complete, isFalse, reason: s);
+    }
+    // Nothing but directives: that is all of it.
+    for (final String s in <String>['', "export 'a.dart';\n", '// none\n']) {
+      expect(dartDirectiveUris(s).cut, isFalse, reason: s);
+    }
+  });
+
+  // The reader is a second one beside the compiler's: every file we have is
+  // read by both.
+  test('every file of the checkout: as the analyzer reads it', () {
+    final List<String> files =
+        '${Process.runSync('git', <String>['ls-files', '-z', '*.dart'], workingDirectory: '..').stdout}'
+            .split('\x00')
+            .where((String f) => f.isNotEmpty && File('../$f').existsSync())
+            .toList();
+    expect(files.length, greaterThan(10000));
+    final List<String> differ = <String>[];
+    for (final String f in files) {
+      final String text = File('../$f').readAsStringSync();
+      final ({List<String> uris, bool complete, bool cut}) d =
+          dartDirectiveUris(text);
+      final List<String> theirs = _analyzerUris(text);
+      if (d.cut || d.uris.join('\n') != theirs.join('\n')) {
+        differ.add('$f: ${d.uris} / $theirs');
+      }
+    }
+    expect(differ, isEmpty);
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('says when the head of a file does not show them all', () {
     expect(dartDirectiveUris("import 'a.dart';\n").complete, isFalse);

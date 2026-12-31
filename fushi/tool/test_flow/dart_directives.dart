@@ -9,19 +9,30 @@
 /// `part of` is left out: whoever compiles a part has come from its library.
 library;
 
-/// The directive URIs of [source], and whether they are all of them: false
-/// when [source] ends before the first declaration, as the head of a longer
-/// file may.
-({List<String> uris, bool complete}) dartDirectiveUris(String source) {
+/// The directive URIs of [source]; whether they are all of them: [complete] is
+/// false when [source] ends before the first declaration, as the head of a
+/// longer file may; and whether it ends in the middle of something ([cut]). A
+/// whole file that is [cut] was not understood: what it says it imports is not
+/// known.
+({List<String> uris, bool complete, bool cut}) dartDirectiveUris(
+  String source,
+) {
   final _Scan s = _Scan(source);
   final List<String> uris = <String>[];
+  ({List<String> uris, bool complete, bool cut}) ends({required bool cut}) =>
+      (uris: uris, complete: false, cut: cut);
+  // An annotation that has not yet come to what it is of.
+  bool pending = false;
   while (true) {
     s.skipTrivia();
-    if (s.done) return (uris: uris, complete: false);
+    if (s.done) return ends(cut: pending || s.broken);
     if (s.at('@')) {
       s.annotation();
+      if (s.broken) return ends(cut: true);
+      pending = true;
       continue;
     }
+    pending = false;
     final String word = s.word();
     switch (word) {
       case 'library':
@@ -36,11 +47,17 @@ library;
         final List<String> found = s.toSemicolon();
         if (!of) uris.addAll(found);
       default:
-        return (uris: uris, complete: true);
+        // One of the words above may go on where [source] does not.
+        if (s.done && _words.any((String w) => w.startsWith(word))) {
+          return ends(cut: true);
+        }
+        return (uris: uris, complete: true, cut: false);
     }
-    if (s.done && !s.closed) return (uris: uris, complete: false);
+    if (s.broken) return ends(cut: true);
   }
 }
+
+const List<String> _words = <String>['library', 'import', 'export', 'part'];
 
 class _Scan {
   _Scan(this.src);
@@ -48,8 +65,8 @@ class _Scan {
   final String src;
   int i = 0;
 
-  /// The last directive ended with its semicolon.
-  bool closed = false;
+  /// The text ended inside a directive, an annotation, a string or a comment.
+  bool broken = false;
 
   bool get done => i >= src.length;
   bool at(String s) => src.startsWith(s, i);
@@ -86,6 +103,7 @@ class _Scan {
             i++;
           }
         } while (depth > 0 && !done);
+        if (depth > 0) broken = true;
       } else {
         return;
       }
@@ -105,55 +123,56 @@ class _Scan {
     return src.substring(from, i);
   }
 
-  /// `@name`, `@a.b<T>(...)`.
+  /// `@name`, `@a.b<T>.c(...)`.
   void annotation() {
     i++;
     while (true) {
       skipTrivia();
       word();
-      final int here = i;
+      int here = i;
       skipTrivia();
+      if (at('<')) {
+        // Only here is a `<` a bracket: in the arguments it compares.
+        _enclosed(types: true);
+        if (broken) return;
+        here = i;
+        skipTrivia();
+      }
       if (at('.')) {
         i++;
         continue;
       }
-      if (at('<') || at('(')) {
-        _balanced();
-        if (at('.')) continue;
-        final int after = i;
-        skipTrivia();
-        if (!at('(')) {
-          i = after;
-          return;
-        }
-        continue;
+      if (at('(')) {
+        _enclosed(types: false);
+      } else {
+        i = here;
       }
-      i = here;
       return;
     }
   }
 
-  void _balanced() {
+  /// From the bracket here to past the one that closes it.
+  void _enclosed({required bool types}) {
     int depth = 0;
-    while (!done) {
+    while (true) {
       skipTrivia();
-      if (done) return;
-      final String c = src[i];
-      if (c == '(' || c == '<' || c == '[' || c == '{') {
-        depth++;
-      } else if (c == ')' || c == '>' || c == ']' || c == '}') {
-        depth--;
-      } else if (_string() != null) {
-        continue;
+      if (done) {
+        broken = true;
+        return;
       }
+      if (_string() != null) continue;
+      final String c = src[i];
       i++;
-      if (depth == 0) return;
+      if ('([{'.contains(c) || (types && c == '<')) {
+        depth++;
+      } else if (')]}'.contains(c) || (types && c == '>')) {
+        if (--depth == 0) return;
+      }
     }
   }
 
   /// The strings up to the next `;`, that one consumed; adjacent ones are one.
   List<String> toSemicolon() {
-    closed = false;
     final List<String> out = <String>[];
     bool joins = false;
     while (!done) {
@@ -161,8 +180,7 @@ class _Scan {
       if (done) break;
       if (at(';')) {
         i++;
-        closed = true;
-        break;
+        return out;
       }
       final String? s = _string();
       if (s != null) {
@@ -177,6 +195,7 @@ class _Scan {
       joins = false;
       if (word().isEmpty) i++;
     }
+    broken = true;
     return out;
   }
 
@@ -197,11 +216,20 @@ class _Scan {
     i += quote.length;
     final StringBuffer b = StringBuffer();
     while (!done && !at(quote)) {
+      if (!raw && at(r'${')) {
+        // An expression, with quotes of its own.
+        final int from = i;
+        i++;
+        _enclosed(types: false);
+        b.write(src.substring(from, i));
+        continue;
+      }
       if (!raw && at(r'\')) i++;
       if (done) break;
       b.write(src[i]);
       i++;
     }
+    if (done) broken = true;
     i += quote.length;
     return b.toString();
   }

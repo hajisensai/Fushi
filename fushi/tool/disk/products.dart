@@ -376,9 +376,12 @@ const Map<String, String> kDiskKeptState = <String, String>{
       'green test suites (fushi/tool/test_flow/suite_results.dart): at most '
       '256 MB / 40000 files, the least recently used go first, none older than '
       '7 days; deleted, those suites run again',
-  'suite-edges-v1.json':
+  'suite-edges-v2.json':
       'the imports of every Dart file seen (suite_inputs.dart): one file of a '
       'few MB, written anew without what is not in the tree when it doubles',
+  'suite-crates-v1.json':
+      'what the native crates of the last trees are built from '
+      '(suite_inputs.dart): one file of a few KB, 30 trees at most',
 };
 
 /// Whether [kDiskKeptTemp] names the entry [name].

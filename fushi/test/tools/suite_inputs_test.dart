@@ -1,4 +1,5 @@
 // tests-for-changes: fushi/test/tools/**
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -102,6 +103,89 @@ void main() {
       await changes(() => c.write('fushi/dart_test.yaml', 'tags:\n'));
     });
 
+    test('a hook of the app, and what it imports', () async {
+      c.write('fushi/hook/build.dart', "import '../tool/hook_help.dart';\n");
+      await changes(() => c.write('fushi/tool/hook_help.dart', '1'));
+      await changes(() => c.write('fushi/tool/hook_help.dart', '2'));
+    });
+
+    // The bundle is made before any test runs: without one of these there is no
+    // green suite, whatever it reads.
+    test('an asset, font, directory, license or shader a pubspec names '
+        'is gone', () async {
+      c.write('fushi/pubspec.yaml', '''
+name: fushi
+flutter:
+  assets:
+    - assets/one.txt
+    - path: assets/deep/
+      platforms: [linux]
+    - assets/scaled.png
+    - packages/eng/data/of_eng.txt
+  shaders:
+    - shaders/a.frag
+  fonts:
+    - family: F
+      fonts:
+        - asset: assets/f.ttf
+''');
+      c.write(
+        'packages/eng/pubspec.yaml',
+        'name: eng\nflutter:\n  assets: [data/own.txt]\n  licenses: [L2]\n',
+      );
+      final List<String> named = <String>[
+        'fushi/assets/one.txt',
+        'fushi/assets/deep/x.txt',
+        'fushi/assets/2.0x/scaled.png',
+        'fushi/shaders/a.frag',
+        'fushi/assets/f.ttf',
+        'packages/eng/lib/data/of_eng.txt',
+        'packages/eng/data/own.txt',
+        'packages/eng/L2',
+      ];
+      for (final String f in named) {
+        c.write(f, '1');
+      }
+      for (final String f in named) {
+        await changes(() => c.delete(f));
+        c.write(f, '1');
+      }
+      // What is in them only whoever reads it depends on; not so a shader.
+      await changes(
+        () => c.write('fushi/assets/one.txt', 'edited'),
+        changed: false,
+      );
+      await changes(() => c.write('fushi/shaders/a.frag', 'edited'));
+      await changes(() => c.write('fushi/shaders/included.glsl', '1'));
+    });
+
+    test('assets nobody can read off a pubspec: no key', () async {
+      c.write('fushi/pubspec.yaml', 'flutter:\n  assets: [{no_path: 1}]\n');
+      expect(key(), throwsA(isA<SuiteUnkeyed>()));
+    });
+
+    test('imports after an annotation that compares', () async {
+      c.write('fushi/test/late.dart', '1');
+      c.write(
+        'fushi/test/a_test.dart',
+        "@Timeout(Duration(seconds: 2 > 1 ? 30 : 60))\nlibrary;\n"
+            "import 'late.dart';\nvoid main() {}\n",
+      );
+      await changes(() => c.write('fushi/test/late.dart', '2'));
+    });
+
+    test('a file whose imports cannot be told, itself or below: no key', () {
+      for (final String text in <String>[
+        "@Tags(<String>['a'\nlibrary;\nimport 'x.dart';\n",
+        "import 'file:///somewhere/x.dart';\n",
+        "import '../../../outside.dart';\n",
+        "import 'a%62.dart';\n",
+      ]) {
+        c.write('fushi/test/helper.dart', text);
+        expect(key(), throwsA(isA<SuiteUnkeyed>()), reason: text);
+      }
+    });
+
     test('nothing unrelated', () async {
       await changes(() {
         c.write('docs/note.md', 'y');
@@ -126,9 +210,12 @@ void main() {
       c.write('fushi/i18n_src/a/en.json', '{}');
       await changes(() => c.write('fushi/i18n_src/a/en.json', '{"a":"b"}'));
       await changes(
-        () => c.write('fushi/lib/i18n/strings.g.dart', 'made again'),
+        () => c.write('fushi/lib/i18n/strings.g.dart', 'const int a = 2;'),
         changed: false,
       );
+      // What it imports it does not say itself.
+      c.write('fushi/lib/i18n/strings.g.dart', "import '../app.dart';\n");
+      await changes(() => c.write('fushi/lib/app.dart', 'const int app = 9;'));
     });
   });
 
@@ -229,6 +316,170 @@ void main() {
       expect(await holds(r, () => c.write('fushi/assets/two.txt', 'n')), true);
     });
 
+    test('of the bundle: a listing, the manifest, the licenses', () async {
+      c.write(
+        'fushi/pubspec.yaml',
+        'name: fushi\nflutter:\n  assets: [assets/]\n',
+      );
+      Future<bool> after(SuiteLook l, String path, void Function() edit) =>
+          holds(
+            suiteLooks(
+              looks: <SuiteLook, List<String>>{
+                l: <String>['fushi/build/unit_test_assets/$path'],
+              },
+            ),
+            edit,
+          );
+      expect(
+        await after(
+          SuiteLook.listed,
+          'assets',
+          () => c.write('fushi/assets/new1.txt', '1'),
+        ),
+        isFalse,
+      );
+      expect(
+        await after(
+          SuiteLook.read,
+          'AssetManifest.bin',
+          () => c.write('fushi/assets/new2.txt', '1'),
+        ),
+        isFalse,
+      );
+      expect(
+        await after(
+          SuiteLook.read,
+          'NOTICES.Z',
+          () => c.write('packages/eng/LICENSE', '1'),
+        ),
+        isFalse,
+      );
+      expect(
+        await after(
+          SuiteLook.read,
+          'fonts/MaterialIcons-Regular.otf',
+          () => c.write('docs/note.md', 'zz'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('a bundled asset of no known source is no observation', () async {
+      final SuiteInputs i = await c.inputs();
+      for (final String a in <String>[
+        'assets/by_hand.bin',
+        'packages/eng/none.txt',
+        'packages/nobody/x.txt',
+      ]) {
+        expect(
+          () => i.observe(
+            suiteLooks(
+              looks: <SuiteLook, List<String>>{
+                SuiteLook.read: <String>['fushi/build/unit_test_assets/$a'],
+              },
+            ),
+          ),
+          throwsA(isA<SuiteUnkeyed>()),
+          reason: a,
+        );
+      }
+    });
+
+    test('a native library: the crate and every crate it links', () async {
+      c.addCrates();
+      final SuiteReads r = suiteLooks(
+        looks: <SuiteLook, List<String>>{
+          SuiteLook.read: <String>[
+            'native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so',
+          ],
+        },
+      );
+      for (final String f in <String>[
+        'native/fushi_rwkv/src/lib.rs',
+        'native/core/src/lib.rs',
+        'native/deep/src/lib.rs',
+        'native/crates.json',
+        'tool/native_crates.py',
+        'rust-toolchain.toml',
+      ]) {
+        final File on = File('${c.path}/$f');
+        final String was = on.existsSync() ? on.readAsStringSync() : '';
+        expect(await holds(r, () => c.write(f, '$was\n')), isFalse, reason: f);
+      }
+      expect(
+        await holds(r, () => c.write('native/other/src/lib.rs', '2')),
+        isTrue,
+      );
+    });
+
+    test('git by an index that is not the tree', () async {
+      final SuiteReads names = suiteLooks(git: <String>['ls-files']);
+      final SuiteReads content = suiteLooks(git: <String>['ls-files -s']);
+      final SuiteObservation n = (await c.inputs()).observe(names);
+      final SuiteObservation x = (await c.inputs()).observe(content);
+      // Edited, not added: the same names, another content.
+      c.write('docs/note.md', 'not added');
+      final SuiteInputs edited = await c.inputs(add: false);
+      expect(edited.holds(n), isTrue);
+      expect(edited.holds(x), isFalse);
+      expect(() => edited.observe(content), throwsA(isA<SuiteUnkeyed>()));
+      // A new file: here git does not name it, where the tree is a commit it
+      // does.
+      c.write('docs/new.md', '1');
+      final SuiteInputs grown = await c.inputs(add: false);
+      expect(grown.holds(n), isFalse);
+      expect(() => grown.observe(names), throwsA(isA<SuiteUnkeyed>()));
+    });
+
+    test('git that reads what the files hold', () async {
+      for (final String a in <String>[
+        'grep --cached guard',
+        'ls-files -sz',
+        'ls-files --format=%(objectname)',
+      ]) {
+        c.write('docs/note.md', 'x');
+        expect(
+          await holds(
+            suiteLooks(git: <String>[a]),
+            () => c.write('docs/note.md', a),
+          ),
+          isFalse,
+          reason: a,
+        );
+      }
+    });
+
+    test('a directory it moved: all that was in it', () async {
+      final SuiteReads r = suiteLooks(
+        looks: <SuiteLook, List<String>>{
+          SuiteLook.whole: <String>['fushi/assets'],
+          SuiteLook.made: <String>['fushi/made/assets'],
+          SuiteLook.read: <String>['fushi/made/assets/one.txt'],
+        },
+      );
+      expect(await holds(r, () => c.write('fushi/assets/one.txt', 'm')), false);
+    });
+
+    test('what it made nothing was there before', () async {
+      final SuiteReads r = suiteLooks(
+        looks: <SuiteLook, List<String>>{
+          SuiteLook.missing: <String>['fushi/later.txt'],
+          SuiteLook.made: <String>['fushi/later.txt'],
+        },
+      );
+      expect(await holds(r, () => c.write('fushi/later.txt', '1')), isFalse);
+      expect(
+        () async => (await c.inputs()).observe(
+          suiteLooks(
+            looks: <SuiteLook, List<String>>{
+              SuiteLook.made: <String>['.git/hooks/pre-commit'],
+            },
+          ),
+        ),
+        throwsA(isA<SuiteUnkeyed>()),
+      );
+    });
+
     test('git: the names it listed; its history never', () async {
       final SuiteReads ls = suiteLooks(git: <String>['ls-files']);
       expect(await holds(ls, () => c.write('docs/new.md', '1')), isFalse);
@@ -238,6 +489,9 @@ void main() {
         'show HEAD:docs/note.md',
         'status --porcelain',
         'blame docs/note.md',
+        'grep guard HEAD',
+        'config user.name',
+        'ls-files --with-tree=HEAD',
       ]) {
         expect(
           () async => (await c.inputs()).observe(suiteLooks(git: <String>[a])),
@@ -266,27 +520,158 @@ void main() {
             SuiteLook.missing: <String>['docs/note.md'],
           },
         ),
+        suiteLooks(
+          looks: <SuiteLook, List<String>>{
+            SuiteLook.missing: <String>['.git/MERGE_HEAD'],
+          },
+        ),
       ]) {
         expect(() => i.observe(r), throwsA(isA<SuiteUnkeyed>()));
       }
     });
 
-    test(
-      'its own files are no inputs; a tracked one it wrote over is',
-      () async {
-        final SuiteReads r = suiteLooks(
-          looks: <SuiteLook, List<String>>{
-            SuiteLook.made: <String>['fushi/made/out', 'docs/note.md'],
-            SuiteLook.read: <String>['fushi/made/out/x', 'docs/note.md'],
-          },
-        );
-        expect(await holds(r, () => c.write('docs/note.md', 'w')), isFalse);
+    test('its own files are no inputs, but that they were not there; a tracked '
+        'one it wrote over is', () async {
+      final SuiteReads r = suiteLooks(
+        looks: <SuiteLook, List<String>>{
+          SuiteLook.made: <String>['fushi/made/out', 'docs/note.md'],
+          SuiteLook.read: <String>['fushi/made/out/x', 'docs/note.md'],
+        },
+      );
+      expect(await holds(r, () => c.write('docs/note.md', 'w')), isFalse);
+      expect(
+        (await c.inputs()).observe(r).questions,
+        unorderedEquals(<String>['b:docs/note.md', 'm:fushi/made/out']),
+      );
+    });
+  });
+
+  // The rules above are of two hands: these hold them to the ones who make the
+  // files.
+  group('the real checkout', () {
+    late SuiteInputs i;
+    setUpAll(() async {
+      final String root = Directory.current.parent.path.replaceAll(r'\', '/');
+      final ProcessResult t = Process.runSync('git', <String>[
+        'ls-files',
+        '-s',
+        '-z',
+      ], workingDirectory: root);
+      // The index as a tree listing: what is checked needs no more.
+      final List<String> files = '${t.stdout}'
+          .split('\x00')
+          .where((String l) => l.isNotEmpty)
+          .toList();
+      final Map<String, String> dirs = <String, String>{'.': '.'};
+      final Map<String, String> blobs = <String, String>{};
+      for (final String l in files) {
+        final int tab = l.indexOf('\t');
+        final List<String> head = l.substring(0, tab).split(' ');
+        final String path = l.substring(tab + 1);
+        blobs[path] = '${head[0]} ${head[1]}';
+        for (
+          int s = path.lastIndexOf('/');
+          s > 0 && dirs[path.substring(0, s)] == null;
+          s = path.lastIndexOf('/', s - 1)
+        ) {
+          dirs[path.substring(0, s)] = path.substring(0, s);
+        }
+      }
+      i = (await SuiteInputs.of(
+        CheckoutContent(root: root, tree: '.', files: blobs, dirs: dirs),
+      ))!;
+    });
+
+    test('each crate: what native_crates.py keys it by', () {
+      final List<String> crates = <String>[
+        for (final Object? c
+            in (jsonDecode(File('../native/crates.json').readAsStringSync())
+                    as Map<String, Object?>)['crates']!
+                as List<Object?>)
+          (c! as Map<String, Object?>)['name']! as String,
+      ];
+      expect(crates, contains('fushi_compute'));
+      final DerivedFrom from = kDerivedFiles
+          .singleWhere(
+            (({RegExp path, DerivedFrom from}) d) =>
+                d.path.hasMatch('native/x/prebuilt'),
+          )
+          .from;
+      for (final String c in crates) {
+        final ProcessResult r = Process.runSync('python3', <String>[
+          '../tool/native_crates.py',
+          'paths',
+          c,
+        ]);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final Set<String> theirs = '${r.stdout}'
+            .split('\n')
+            .map((String l) => l.trim())
+            .where((String l) => l.isNotEmpty)
+            .toSet();
+        final Set<String> ours = from(i, 'native/$c/prebuilt/x.so')
+            .map((String q) => q.substring(2))
+            .toSet()
+            .difference(<String>{
+              'native/crates.json',
+              'tool/native_crates.py',
+              'rust-toolchain.toml',
+              '.cargo',
+            });
+        expect(ours, theirs, reason: c);
+      }
+    });
+
+    test('the bundle: every file the pubspecs name is a question', () {
+      final String yaml = File('pubspec.yaml').readAsStringSync();
+      final Iterable<String> named = RegExp(
+        r'^\s+- (?:asset: |path: )?((?:assets|shaders)/\S+)$',
+        multiLine: true,
+      ).allMatches(yaml).map((RegExpMatch m) => m.group(1)!);
+      expect(named.length, greaterThan(20));
+      final String all = i.common;
+      for (final String n in named) {
+        final String path = 'fushi/${n.replaceFirst(RegExp(r'/$'), '')}';
+        final Map<String, String> files = <String, String>{
+          for (final MapEntry<String, String> e in i.content.files.entries)
+            if (e.key != path && !e.key.startsWith('$path/')) e.key: e.value,
+        };
+        final Map<String, String> dirs = <String, String>{
+          for (final MapEntry<String, String> e in i.content.dirs.entries)
+            if (e.key != path) e.key: e.value,
+        };
         expect(
-          (await c.inputs()).observe(r).questions,
-          isNot(contains(contains('made'))),
+          i
+              .on(CheckoutContent(root: '', tree: '', files: files, dirs: dirs))
+              .common,
+          isNot(all),
+          reason: n,
         );
-      },
-    );
+      }
+    });
+
+    test('strings.g.dart: what gen_i18n.dart hashes', () {
+      final String gen = File('tool/gen_i18n.dart').readAsStringSync();
+      final String body = gen.substring(gen.indexOf('String inputsHash('));
+      final String list = body.substring(
+        body.indexOf('final List<String> files'),
+        body.indexOf('];'),
+      );
+      // Only the shared list, the source tree, and the graph of --entry, which
+      // no test runs with.
+      expect(
+        list
+            .split('\n')
+            .skip(1)
+            .map((String l) => l.trim())
+            .where((String l) => l.isNotEmpty),
+        <String>[
+          '...kI18nGeneratorInputs,',
+          "if (keep != null) 'tool/import_graph.dart',",
+          '...sources,',
+        ],
+      );
+    });
   });
 
   // The suites of this directory run without the app's defaults

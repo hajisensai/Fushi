@@ -376,10 +376,7 @@ String inputsHash(Directory app, {Set<String>? keep}) {
     exit(1);
   }
   final List<String> files = <String>[
-    'slang.yaml',
-    '../pubspec.lock',
-    'tool/gen_i18n.dart',
-    'tool/i18n_source.dart',
+    ...kI18nGeneratorInputs,
     if (keep != null) 'tool/import_graph.dart',
     ...sources,
   ];

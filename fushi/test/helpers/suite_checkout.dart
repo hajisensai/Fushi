@@ -10,7 +10,10 @@ import '../../tool/test_flow/suite_results.dart';
 /// a suite, a package it uses, and git to say which tree it is.
 class SuiteCheckout {
   SuiteCheckout(this.root) {
-    write('.gitignore', '.dart_tool/\nbuild/\nstrings.g.dart\nmade/\n');
+    write(
+      '.gitignore',
+      '.dart_tool/\nbuild/\nstrings.g.dart\nmade/\nprebuilt/\n',
+    );
     write(
       '.dart_tool/package_config.json',
       jsonEncode(<String, Object?>{
@@ -52,14 +55,49 @@ class SuiteCheckout {
     ..parent.createSync(recursive: true)
     ..writeAsStringSync(text);
 
+  /// The native crates' registry with one crate that links `native/core`, and
+  /// the script that says what it is built from.
+  void addCrates() {
+    write(
+      'tool/native_crates.py',
+      File('../tool/native_crates.py').readAsStringSync(),
+    );
+    final Map<String, Object?> real =
+        jsonDecode(File('../native/crates.json').readAsStringSync())
+            as Map<String, Object?>;
+    write(
+      'native/crates.json',
+      jsonEncode(<String, Object?>{
+        ...real,
+        'crates': <Object?>[
+          (real['crates']! as List<Object?>).firstWhere(
+            (Object? c) => (c! as Map<String, Object?>)['name'] == 'fushi_rwkv',
+          ),
+        ],
+      }),
+    );
+    write(
+      'native/fushi_rwkv/Cargo.toml',
+      '[dependencies]\ncore = { path = "../core" }\n',
+    );
+    write(
+      'native/core/Cargo.toml',
+      '[dependencies]\ndeep = { path = "../deep" }\n',
+    );
+    write('native/core/src/lib.rs', '// 1\n');
+    write('native/deep/Cargo.toml', '');
+    write('native/deep/src/lib.rs', '// 1\n');
+    write('native/other/src/lib.rs', '// 1\n');
+  }
+
   void delete(String rel) => File('$path/$rel').deleteSync();
 
-  String _git(List<String> args) {
+  String _git(List<String> args, [Map<String, String>? environment]) {
     final ProcessResult r = Process.runSync('git', <String>[
       '-C',
       path,
       ...args,
-    ]);
+    ], environment: environment);
     if (r.exitCode != 0) throw StateError('git $args: ${r.stderr}');
     return '${r.stdout}'.trim();
   }
@@ -70,7 +108,16 @@ class SuiteCheckout {
     return _git(<String>['write-tree']);
   }
 
-  Future<SuiteInputs> inputs() async => (await SuiteInputs.open(path, tree()))!;
+  /// Its inputs. [add]: whether git's index is brought to what is there.
+  Future<SuiteInputs> inputs({bool add = true}) async {
+    if (add) return (await SuiteInputs.open(path, tree()))!;
+    // As heavyWorkingTree does it: another index, this one left alone.
+    final Map<String, String> other = <String, String>{
+      'GIT_INDEX_FILE': '$path/.git/other-index',
+    };
+    _git(<String>['add', '-A'], other);
+    return (await SuiteInputs.open(path, _git(<String>['write-tree'], other)))!;
+  }
 
   /// The memory of a run that starts now.
   Future<SuiteMemory> memory(

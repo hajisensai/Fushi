@@ -33,15 +33,25 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../baked_secrets.dart'
+    show bakedSecretTargetSuffix, bakedSecretTemplateSuffix;
+import '../i18n_source.dart' show kI18nGeneratorInputs, kI18nSourceDir;
 import 'dart_directives.dart';
-import 'heavy_test_closure.dart' show testPackageTable;
+import 'heavy_test_closure.dart' show directivesOfFile, testPackageTable;
 import 'step_processes.dart' show StepProcesses, inStepProcesses;
+import 'suite_assets.dart';
+import 'suite_git.dart';
 import 'suite_reads.dart';
 
 String _sha(String text) => sha256.convert(utf8.encode(text)).toString();
 
-/// The directives of every Dart blob seen, in the heavy state directory.
-const String kSuiteEdgesFile = 'suite-edges-v1.json';
+/// The directives of every Dart blob seen, in the heavy state directory (null:
+/// they could not be read).
+const String kSuiteEdgesFile = 'suite-edges-v2.json';
+
+/// What each native crate is built from, by the registry that said so, beside
+/// [kSuiteEdgesFile].
+const String kSuiteCratesFile = 'suite-crates-v1.json';
 
 /// Why a suite's green cannot be remembered, or asked for.
 class SuiteUnkeyed implements Exception {
@@ -62,6 +72,8 @@ class CheckoutContent {
     required this.tree,
     required this.files,
     required this.dirs,
+    this.indexNames = true,
+    this.indexed = true,
   });
 
   /// The checkout, forward slashes.
@@ -73,6 +85,13 @@ class CheckoutContent {
 
   /// Path -> tree object; the checkout itself is `.`.
   final Map<String, String> dirs;
+
+  /// Whether git's index names the files of this tree, and holds what they
+  /// hold. A new file nobody added is in the tree and not in the index: a
+  /// suite that lists by git sees it on another machine, which has the tree as
+  /// a commit, and not here.
+  final bool indexNames;
+  final bool indexed;
 
   /// Path -> names in it.
   late final Map<String, List<String>> _names = () {
@@ -111,14 +130,29 @@ class CheckoutContent {
       tree,
     ], stdoutEncoding: utf8);
     if (r.exitCode != 0) return null;
-    return CheckoutContent.parse('${r.stdout}', root: root, tree: tree);
+    final ProcessResult i = await Process.run('git', <String>[
+      '-C',
+      root,
+      'ls-files',
+      '-s',
+      '-z',
+    ], stdoutEncoding: utf8);
+    if (i.exitCode != 0) return null;
+    return CheckoutContent.parse(
+      '${r.stdout}',
+      root: root,
+      tree: tree,
+      index: '${i.stdout}',
+    );
   }
 
-  /// [listing]: `git ls-tree -r -t -z`.
+  /// [listing]: `git ls-tree -r -t -z`; [index]: `git ls-files -s -z`, null for
+  /// that of a checkout of the tree.
   factory CheckoutContent.parse(
     String listing, {
     required String root,
     required String tree,
+    String? index,
   }) {
     final Map<String, String> files = <String, String>{};
     final Map<String, String> dirs = <String, String>{'.': tree};
@@ -133,7 +167,30 @@ class CheckoutContent {
         files[path] = '${head[0]} ${head[2]}';
       }
     }
-    return CheckoutContent(root: root, tree: tree, files: files, dirs: dirs);
+    bool names = true;
+    bool same = true;
+    if (index != null) {
+      int n = 0;
+      for (final String e in index.split('\x00')) {
+        if (e.isEmpty) continue;
+        n++;
+        final int tab = e.indexOf('\t');
+        final String? there = files[e.substring(tab + 1)];
+        if (there == null) names = false;
+        // `<mode> <blob> <stage>`: a stage is a merge not done.
+        if ('$there 0' != e.substring(0, tab)) same = false;
+      }
+      names = names && n == files.length;
+      same = same && names;
+    }
+    return CheckoutContent(
+      root: root,
+      tree: tree,
+      files: files,
+      dirs: dirs,
+      indexNames: names,
+      indexed: same,
+    );
   }
 
   /// The content of the blobs of [paths], as text.
@@ -192,7 +249,7 @@ class CheckoutContent {
 /// What an untracked file of a checkout is made from: the questions whose
 /// answers fix its content. Lock files, patches, pubspecs and the SDK are in
 /// every key ([SuiteInputs.common]) and not repeated here.
-typedef DerivedFrom = List<String> Function(CheckoutContent c, String path);
+typedef DerivedFrom = List<String> Function(SuiteInputs i, String path);
 
 /// The untracked files a suite may read, and where each comes from. A look at
 /// any other untracked file makes the suite unrememberable: whoever adds a
@@ -204,23 +261,23 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
   // tool/gen_i18n.dart (its stamp names the same inputs).
   (
     path: RegExp(r'^fushi/lib/i18n(/strings\.g\.dart)?$'),
-    from: (CheckoutContent c, String p) => const <String>[
-      't:fushi/i18n_src',
-      'b:fushi/slang.yaml',
-      'b:fushi/tool/gen_i18n.dart',
-      'b:fushi/tool/i18n_source.dart',
+    from: (SuiteInputs i, String p) => <String>[
+      't:fushi/$kI18nSourceDir',
+      for (final String f in kI18nGeneratorInputs)
+        'b:${SuiteInputs._fold('fushi/$f')}',
     ],
   ),
   // tool/baked_secrets.dart: from the template beside it.
   (
-    path: RegExp(r'^fushi/lib/.*_secret\.dart$'),
-    from: (CheckoutContent c, String p) => <String>[
-      'b:${p.replaceFirst(RegExp(r'\.dart$'), '.example.dart')}',
+    path: RegExp('^fushi/lib/.*${RegExp.escape(bakedSecretTargetSuffix)}\$'),
+    from: (SuiteInputs i, String p) => <String>[
+      'b:${p.substring(0, p.length - bakedSecretTargetSuffix.length)}'
+          '$bakedSecretTemplateSuffix',
       'b:fushi/tool/baked_secrets.dart',
     ],
   ),
-  // tool/native_libs.*: built from the crate and what native/crates.json
-  // says goes into it.
+  // tool/native_libs.*: built from what tool/native_crates.py says goes into
+  // the crate's key.
   (path: RegExp(r'^native/[^/]+/prebuilt(/|$)'), from: _crateSources),
   // What pub get, the patch linker and the SDK entry leave: the lock files,
   // pubspecs and patches of every key.
@@ -230,7 +287,7 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
       r'(/(package_config\.json|package_graph\.json|version|'
       r'fushi_flutter_root|fushi_patched(/.*)?|pub(/.*)?))?$',
     ),
-    from: (CheckoutContent c, String p) => const <String>[],
+    from: (SuiteInputs i, String p) => const <String>[],
   ),
   // What pub get and the Flutter tool write into a platform's project from the
   // pubspecs; a link among them leads to a file that is asked for as well.
@@ -240,7 +297,7 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
       r'|/GeneratedPluginRegistrant\.(h|m|java|swift)|/Generated\.xcconfig'
       r'|/flutter_export_environment\.sh|/android/local\.properties)$',
     ),
-    from: (CheckoutContent c, String p) => const <String>[],
+    from: (SuiteInputs i, String p) => const <String>[],
   ),
   // Build hooks: the app's own is in every key, a hosted package's is in the
   // lock file.
@@ -249,7 +306,7 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
       r'^(fushi/)?(\.dart_tool/(hooks_runner|lib|native_assets\.yaml)'
       r'|build/(native_assets|shaderbundles))(/|$)',
     ),
-    from: (CheckoutContent c, String p) => const <String>[],
+    from: (SuiteInputs i, String p) => const <String>[],
   ),
   // The bundle `flutter test` makes of the declared assets.
   (
@@ -258,72 +315,166 @@ kDerivedFiles = <({RegExp path, DerivedFrom from})>[
   ),
 ];
 
-List<String> _crateSources(CheckoutContent c, String path) {
+List<String> _crateSources(SuiteInputs i, String path) {
   final String name = path.split('/')[1];
-  final Object? registry = jsonDecode(
-    File('${c.root}/native/crates.json').readAsStringSync(),
-  );
-  for (final Object? e
-      in (registry! as Map<String, Object?>)['crates']! as List<Object?>) {
-    final Map<String, Object?> crate = e! as Map<String, Object?>;
-    if (crate['name'] != name) continue;
-    return <String>[
-      't:native/$name',
-      'b:native/crates.json',
-      'b:rust-toolchain.toml',
-      't:.cargo',
-      for (final String key in const <String>[
-        'external_sources',
-        'key_extra_inputs',
-      ])
-        for (final Object? p in (crate[key] as List<Object?>?) ?? <Object?>[])
-          c.dirs.containsKey('$p') ? 't:$p' : 'b:$p',
-    ];
+  final List<String>? sources = i._crates[name];
+  if (sources == null || sources.isEmpty) {
+    throw SuiteUnkeyed('untracked', '$path: nothing says what $name is of');
   }
-  throw SuiteUnkeyed(
-    'untracked',
-    '$path: no crate $name in native/crates.json',
-  );
+  return <String>[
+    for (final String p in sources)
+      i.content.dirs.containsKey(p) ? 't:$p' : 'b:$p',
+    // Who says so, and what every crate is built with.
+    'b:$_crateRegistry',
+    'b:$_crateRules',
+    'b:rust-toolchain.toml',
+    't:.cargo',
+  ];
 }
 
-final RegExp _bundle = RegExp(r'^(.+)/build/unit_test_assets/(.+)$');
+const String _crateRegistry = 'native/crates.json';
+const String _crateRules = 'tool/native_crates.py';
+final RegExp _crateManifest = RegExp(r'^native/[^/]+/Cargo\.toml$');
 
-List<String> _bundledAsset(CheckoutContent c, String path) {
+/// Crate -> the paths its libraries are built from, as native_crates.py, the
+/// one that decides whether they have to be built again, has it for this tree
+/// (`paths <crate>`); empty when it cannot be asked. [cache] remembers its
+/// answers by what it reads.
+Future<Map<String, List<String>>> _readCrates(
+  CheckoutContent c,
+  File? cache,
+) async {
+  final List<String> read = <String>[
+    for (final String f in c.files.keys)
+      if (f == _crateRegistry || f == _crateRules || _crateManifest.hasMatch(f))
+        f,
+  ];
+  if (!read.contains(_crateRegistry) || !read.contains(_crateRules)) {
+    return const <String, List<String>>{};
+  }
+  final String key = _sha(
+    <String>[for (final String f in read) '$f ${c.files[f]}'].join('\n'),
+  );
+  Map<String, List<String>>? known(Object? j) => j is! Map<String, Object?>
+      ? null
+      : <String, List<String>>{
+          for (final MapEntry<String, Object?> e in j.entries)
+            e.key: (e.value! as List<Object?>).cast<String>().toList(),
+        };
+  Map<String, Object?> all = <String, Object?>{};
+  try {
+    all = jsonDecode(cache!.readAsStringSync()) as Map<String, Object?>;
+    if (known(all[key]) case final Map<String, List<String>> k) return k;
+  } on Object {
+    // None yet, or not one.
+  }
+  // Asked of the tree, which the checkout may have moved on from.
+  final Map<String, String> texts = await c.texts(read);
+  final Directory at = Directory.systemTemp.createTempSync('suite_crates_');
+  final Map<String, List<String>> out = <String, List<String>>{};
+  try {
+    texts.forEach((String path, String text) {
+      File('${at.path}/$path')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(text);
+    });
+    final Object? registry = jsonDecode(texts[_crateRegistry]!);
+    for (final Object? e
+        in (registry! as Map<String, Object?>)['crates']! as List<Object?>) {
+      final String name = (e! as Map<String, Object?>)['name']! as String;
+      final List<String>? paths = await _cratePaths(
+        '${at.path}/$_crateRules',
+        name,
+      );
+      if (paths == null) return const <String, List<String>>{};
+      out[name] = paths;
+    }
+  } finally {
+    at.deleteSync(recursive: true);
+  }
+  if (cache != null) {
+    // The trees in use, not every one there was.
+    _writeJson(cache, <String, Object?>{
+      for (final MapEntry<String, Object?> e in all.entries.skip(
+        all.length > 30 ? all.length - 30 : 0,
+      ))
+        e.key: e.value,
+      key: out,
+    });
+  }
+  return out;
+}
+
+Future<List<String>?> _cratePaths(String script, String crate) async {
+  for (final String python in const <String>['python3', 'python']) {
+    try {
+      final ProcessResult r = await Process.run(python, <String>[
+        script,
+        'paths',
+        crate,
+      ], stdoutEncoding: utf8);
+      if (r.exitCode == 0) {
+        return <String>[
+          for (final String l in const LineSplitter().convert('${r.stdout}'))
+            if (l.isNotEmpty) l,
+        ];
+      }
+    } on ProcessException {
+      // Not by this name.
+    }
+  }
+  return null;
+}
+
+final RegExp _bundle = RegExp(r'^(.+?)/build/unit_test_assets/(.+)$');
+
+/// What the Flutter tool puts into every bundle itself.
+const Set<String> _sdkAssets = <String>{
+  'fonts',
+  'fonts/MaterialIcons-Regular.otf',
+  'shaders',
+  'shaders/ink_sparkle.frag',
+  'shaders/stretch_effect.frag',
+};
+
+List<String> _bundledAsset(SuiteInputs i, String path) {
   final RegExpMatch? m = _bundle.firstMatch(path);
+  // The directory itself: what is in it the pubspecs say.
   if (m == null) return const <String>[];
+  final CheckoutContent c = i.content;
   final String package = m.group(1)!;
   final String asset = Uri.decodeFull(m.group(2)!);
-  // What the tool writes itself of the pubspecs and the names of the assets.
-  if (RegExp(
-    r'^(AssetManifest\.|FontManifest\.json$|NOTICES|NativeAssetsManifest)',
-  ).hasMatch(asset)) {
-    return <String>[
-      if (asset.startsWith('AssetManifest.')) 'n:$package/assets',
-      if (asset.startsWith('NOTICES')) 'b:LICENSE',
-    ];
-  }
-  // Of a package in the repository; a hosted one's is in the lock file.
-  final RegExpMatch? of = RegExp(r'^packages/([^/]+)/(.+)$').firstMatch(asset);
-  if (of != null) {
-    final List<String> at = <String>[
-      for (final String d in <String>['packages', 'third_party'])
-        for (final String l in <String>['', 'lib/'])
-          '$d/${of.group(1)}/$l${of.group(2)}',
-    ].where(c.files.containsKey).toList();
-    return <String>[for (final String p in at) 'b:$p'];
-  }
-  if (c.files.containsKey('$package/$asset')) {
-    return <String>['b:$package/$asset'];
-  }
-  // Compiled on the way (shaders), the SDK's own (fonts), or built by the
-  // hook: in every key.
-  if (asset.startsWith('shaders/') ||
-      asset.startsWith('build/shaderbundles/') ||
-      asset.startsWith('fonts/') ||
-      asset == 'shaders') {
+  List<String> at(String p) => <String>[
+    c.files.containsKey(p) ? 'b:$p' : 'n:$p',
+  ];
+  // What the tool writes itself: of the pubspecs, which are in every key, and
+  // the names or the licenses they lead to.
+  if (RegExp(r'^AssetManifest\.').hasMatch(asset)) return i._assetNames;
+  if (RegExp(r'^NOTICES').hasMatch(asset)) return i._licenses;
+  if (asset == 'FontManifest.json' || asset == 'NativeAssetsManifest.json') {
     return const <String>[];
   }
-  return <String>['b:$package/$asset'];
+  if (asset == 'packages') return const <String>[];
+  if (RegExp(r'^packages/([^/]+)(?:/(.+))?$').firstMatch(asset)
+      case final RegExpMatch of) {
+    final String name = of.group(1)!;
+    // Hosted, in the SDK or patched: in every key.
+    if (i._outside.contains(name)) return const <String>[];
+    final String? lib = i._packages[name];
+    if (lib == null) throw SuiteUnkeyed('untracked', path);
+    if (of.group(2) == null) return const <String>[];
+    for (final String p in <String>[
+      '${i._rootOf(name)}/${of.group(2)}',
+      '$lib/${of.group(2)}',
+    ]) {
+      if (c.has(p)) return at(p);
+    }
+    throw SuiteUnkeyed('untracked', path);
+  }
+  if (c.has('$package/$asset')) return at('$package/$asset');
+  if (_sdkAssets.contains(asset)) return const <String>[];
+  // Made in the package itself (the hook's shaders).
+  return i._derived('$package/$asset');
 }
 
 /// Questions about a tree and the digest of their answers.
@@ -332,7 +483,9 @@ List<String> _bundledAsset(CheckoutContent c, String path) {
 ///   b  the content of a file      t  everything in a directory
 ///   l  the names in a directory   n  the names in it, at any depth
 ///   e  that a directory is there  m  that nothing is there
-/// and `g` alone: the names of all files of the tree.
+///   f  that a file is there
+/// and alone `g`, the names in git's index, and `x`, all it holds: where that is
+/// not the tree, no suite that asked is remembered or answered for.
 class SuiteObservation {
   const SuiteObservation(this.questions, this.digest);
 
@@ -342,15 +495,38 @@ class SuiteObservation {
 
 /// The answers of one tree, and what the suites of one run depend on.
 class SuiteInputs {
-  SuiteInputs._(this.content, this._packages, this._edges);
+  SuiteInputs._(
+    this.content,
+    this._packages,
+    this._outside,
+    this._edges,
+    this._crates,
+    this._assets,
+  );
 
   final CheckoutContent content;
 
   /// Package -> its lib directory in the checkout; none for one outside.
   final Map<String, String> _packages;
 
-  /// Blob -> directive URIs.
-  final Map<String, List<String>> _edges;
+  /// The packages whose lock entry or patch says it all.
+  final Set<String> _outside;
+
+  /// Blob -> directive URIs, null when they could not be read.
+  final Map<String, List<String>?> _edges;
+
+  /// Crate -> what it is built from ([_readCrates]).
+  final Map<String, List<String>> _crates;
+
+  /// Directory of a package -> what its pubspec declares, null when that could
+  /// not be read.
+  final Map<String, DeclaredAssets?> _assets;
+
+  String _rootOf(String package) {
+    final String lib = _packages[package]!;
+    final int slash = lib.lastIndexOf('/');
+    return slash < 0 ? '.' : lib.substring(0, slash);
+  }
 
   final Map<String, String> _answers = <String, String>{};
 
@@ -366,10 +542,15 @@ class SuiteInputs {
     return SuiteInputs.of(c, edgeCache: edgeCache);
   }
 
+  /// These packages, imports and crates over the files of [other]: for asking
+  /// what would be if one of them were not there.
+  SuiteInputs on(CheckoutContent other) =>
+      SuiteInputs._(other, _packages, _outside, _edges, _crates, _assets);
+
   static Future<SuiteInputs?> of(CheckoutContent c, {File? edgeCache}) async {
     final Map<String, String>? libs = testPackageTable('${c.root}/fushi')?.libs;
     if (libs == null) return null;
-    final Map<String, List<String>> edges = _readEdges(edgeCache);
+    final Map<String, List<String>?> edges = _readEdges(edgeCache);
     final List<String> unread = <String>[
       for (final MapEntry<String, String> f in c.files.entries)
         if (_dart(f.key, f.value) && !edges.containsKey(_blob(f.value))) f.key,
@@ -377,16 +558,45 @@ class SuiteInputs {
     if (unread.isNotEmpty) {
       final Map<String, String> texts = await c.texts(unread);
       for (final String path in unread) {
-        edges[_blob(c.files[path]!)] = dartDirectiveUris(texts[path]!).uris;
+        final ({List<String> uris, bool complete, bool cut}) d =
+            dartDirectiveUris(texts[path]!);
+        edges[_blob(c.files[path]!)] = d.cut ? null : d.uris;
       }
       if (edgeCache != null) _writeEdges(edgeCache, edges, c);
     }
     final String prefix = '${c.root}/';
-    return SuiteInputs._(c, <String, String>{
+    final Map<String, String> inside = <String, String>{
       for (final MapEntry<String, String> l in libs.entries)
         if (l.value.startsWith(prefix) && !l.value.contains('/.dart_tool/'))
           l.key: l.value.substring(prefix.length),
-    }, edges);
+    };
+    final List<String> pubspecs = <String>{
+      for (final String lib in inside.values)
+        if (lib.contains('/'))
+          '${lib.substring(0, lib.lastIndexOf('/'))}/pubspec.yaml',
+    }.where(c.files.containsKey).toList();
+    final Map<String, DeclaredAssets?> assets = <String, DeclaredAssets?>{};
+    (await c.texts(pubspecs)).forEach((String path, String text) {
+      final String root = path.substring(0, path.lastIndexOf('/'));
+      try {
+        assets[root] = DeclaredAssets.parse(text);
+      } on FormatException {
+        assets[root] = null;
+      }
+    });
+    return SuiteInputs._(
+      c,
+      inside,
+      libs.keys.where((String p) => !inside.containsKey(p)).toSet(),
+      edges,
+      await _readCrates(
+        c,
+        edgeCache == null
+            ? null
+            : File('${edgeCache.parent.path}/$kSuiteCratesFile'),
+      ),
+      assets,
+    );
   }
 
   static String _blob(String entry) => entry.substring(entry.indexOf(' ') + 1);
@@ -397,7 +607,8 @@ class SuiteInputs {
 
   /// The answer of this tree to [question].
   String answer(String question) => _answers.putIfAbsent(question, () {
-    if (question == 'g') return content.allNames;
+    if (question == 'g') return content.indexNames ? content.allNames : '?';
+    if (question == 'x') return content.indexed ? content.tree : '?';
     final String path = question.substring(2);
     switch (question[0]) {
       case 'b':
@@ -417,6 +628,8 @@ class SuiteInputs {
         );
       case 'e':
         return content.dirs.containsKey(path) ? 'there' : '-';
+      case 'f':
+        return content.files.containsKey(path) ? 'there' : '-';
       case 'm':
         // An untracked file counts as well: it is there for the suite.
         if (content.has(path)) return 'there';
@@ -453,14 +666,15 @@ class SuiteInputs {
 
   /// The hash of everything [roots] (repository paths) compile, themselves
   /// included: contents and paths, over every import, export and part, each
-  /// branch of a conditional one among them. Throws [SuiteUnkeyed] when an
-  /// untracked file of unknown origin is in it.
+  /// branch of a conditional one among them. Throws [SuiteUnkeyed] when it
+  /// cannot be told: an untracked file of unknown origin, one whose directives
+  /// cannot be read, one that names a file in a way not known here.
   String compiled(Iterable<String> roots) {
     final List<String> parts = <String>[];
     for (final String r in roots) {
       final _Component c = _componentOf[r] ?? _walk(r);
       if (c.unknown case final String u) {
-        throw SuiteUnkeyed('untracked source', u);
+        throw SuiteUnkeyed('source', u);
       }
       parts.add('$r ${c.hash}');
     }
@@ -480,24 +694,65 @@ class SuiteInputs {
   }
 
   List<String> _targetsOf(String path) => _targets.putIfAbsent(path, () {
-    final String? entry = content.files[path];
-    if (entry == null || !_dart(path, entry)) return const <String>[];
+    final List<String>? uris = _urisOf(path);
+    if (uris == null) {
+      _untold[path] = 'its directives cannot be read';
+      return const <String>[];
+    }
     final List<String> out = <String>[];
-    for (final String uri in _edges[_blob(entry)]!) {
+    for (final String uri in uris) {
       final String? t = _resolve(path, uri);
-      if (t != null) out.add(t);
+      if (t != null) {
+        out.add(t);
+      } else if (!_elsewhere(uri)) {
+        _untold[path] = 'it names $uri';
+      }
     }
     return out;
   });
 
+  /// Files whose imports cannot be told, and why.
+  final Map<String, String> _untold = <String, String>{};
+
+  /// The URIs in the directives of [path]; null when they cannot be read.
+  List<String>? _urisOf(String path) {
+    if (!path.endsWith('.dart')) return const <String>[];
+    final String? entry = content.files[path];
+    if (entry != null) {
+      // A link says where, not what.
+      return entry.startsWith('100') ? _edges[_blob(entry)] : null;
+    }
+    // A generated one: what it is made from does not say what it imports.
+    if (!_isDerived(path)) return const <String>[];
+    final ({List<String> uris, bool cut})? made = directivesOfFile(
+      '${content.root}/$path',
+    );
+    return made == null
+        ? const <String>[]
+        : made.cut
+        ? null
+        : made.uris;
+  }
+
+  /// Whether [uri], which leads to no file of the checkout, needs none: the
+  /// SDK, or a package that is in every key.
+  bool _elsewhere(String uri) {
+    if (uri.startsWith('dart:')) return true;
+    if (!uri.startsWith('package:')) return false;
+    final int slash = uri.indexOf('/');
+    // One nobody knows does not compile; when it comes, a pubspec changed.
+    return slash > 0 &&
+        !_packages.containsKey(uri.substring('package:'.length, slash));
+  }
+
   String? _resolve(String from, String uri) {
     if (uri.startsWith('package:')) {
       final int slash = uri.indexOf('/');
-      if (slash < 0) return null;
+      if (slash < 0 || uri.contains('%')) return null;
       final String? lib = _packages[uri.substring('package:'.length, slash)];
       return lib == null ? null : _fold('$lib/${uri.substring(slash + 1)}');
     }
-    if (uri.contains(':')) return null;
+    if (uri.contains(RegExp(r'[:%\\]')) || uri.startsWith('/')) return null;
     final int dir = from.lastIndexOf('/');
     return _fold(dir < 0 ? uri : '${from.substring(0, dir)}/$uri');
   }
@@ -518,13 +773,17 @@ class SuiteInputs {
   }
 
   /// What [path] itself adds: its content, or what it is made from; [unknown]
-  /// when it is there and nobody knows from what.
+  /// when it is there and nobody knows from what, or what it imports.
   ({String value, String? unknown}) _own(String path) {
+    _targetsOf(path);
+    if (_untold[path] case final String why) {
+      return (value: '-', unknown: '$path: $why');
+    }
     final String? entry = content.files[path];
     if (entry != null) return (value: entry, unknown: null);
     for (final ({RegExp path, DerivedFrom from}) d in kDerivedFiles) {
       if (d.path.hasMatch(path)) {
-        return (value: digest(d.from(content, path)), unknown: null);
+        return (value: digest(d.from(this, path)), unknown: null);
       }
     }
     return (value: '-', unknown: answer('m:$path') == '-' ? null : path);
@@ -604,22 +863,109 @@ class SuiteInputs {
   // ---------------------------------------------------------------- common
 
   /// What every suite of a run depends on that no single one shows: the SDK
-  /// and its patches, the resolved packages, what builds the assets and hooks
-  /// (a failure there fails every suite), the package's own test
-  /// configuration, and the recorder whose word the observations are.
-  late final String common = digest(<String>[
-    'b:fushi/.fvmrc',
-    't:ci/patches',
-    'b:pubspec.lock',
-    'b:pubspec.yaml',
-    'b:dart_test.yaml',
-    'b:fushi/hook/build.dart',
-    't:fushi/shaders',
-    'b:$kSuiteReadsScript',
-    'b:fushi/tool/test_flow/suite_reads.c',
-    for (final String f in content.files.keys)
-      if (_pubspec.hasMatch(f)) 'b:$f',
-  ]);
+  /// and its patches, the resolved packages, what the hooks and the asset
+  /// bundle are made from (a failure there fails every suite), the package's
+  /// own test configuration, and the recorder whose word the observations are.
+  /// Throws [SuiteUnkeyed] when that cannot be told.
+  late final String common = _sha(
+    '${digest(<String>[
+      'b:fushi/.fvmrc',
+      't:ci/patches',
+      'b:fushi/tool/patched_pub.dart',
+      'b:pubspec.lock',
+      'b:pubspec.yaml',
+      'b:dart_test.yaml',
+      // Compiled and listed by the app's hook.
+      't:fushi/shaders',
+      'b:$kSuiteReadsScript',
+      'b:fushi/tool/test_flow/suite_reads.c',
+      for (final String f in content.files.keys)
+        if (_pubspec.hasMatch(f)) 'b:$f',
+      ..._bundleParts,
+    ])}\n${compiled(<String>[
+      for (final String root in _assets.keys)
+        for (final String hook in const <String>['build', 'link'])
+          if (content.files.containsKey('$root/hook/$hook.dart')) '$root/hook/$hook.dart',
+    ])}',
+  );
+
+  /// Where the pubspec in [root] finds [asset]: a file or directory of the
+  /// checkout, null for one of a package outside.
+  String? _assetAt(String root, String asset) {
+    final String here = _fold('$root/$asset') ?? asset;
+    if (content.has(here)) return here;
+    final RegExpMatch? of = RegExp(
+      r'^packages/([^/]+)/(.+)$',
+    ).firstMatch(asset);
+    if (of == null) return here;
+    final String? lib = _packages[of.group(1)];
+    if (lib != null) return '$lib/${of.group(2)}';
+    return _outside.contains(of.group(1)) ? null : here;
+  }
+
+  /// That everything the pubspecs declare for the bundle is there, and the
+  /// content of what the tool compiles or transforms.
+  late final List<String> _bundleParts = () {
+    final Set<String> q = <String>{};
+    _assets.forEach((String root, DeclaredAssets? d) {
+      if (d == null) {
+        throw SuiteUnkeyed('pubspec', '$root/pubspec.yaml: its assets');
+      }
+      for (final String f in d.files) {
+        final String? at = _assetAt(root, f);
+        if (at == null) continue;
+        q.add('f:$at');
+        if (content.files.containsKey(at)) continue;
+        if (_isDerived(at)) {
+          q.addAll(_derived(at));
+        } else {
+          // A variant of another resolution will do (2.0x/).
+          final int slash = at.lastIndexOf('/');
+          q.add('n:${slash < 0 ? '.' : at.substring(0, slash)}');
+        }
+      }
+      for (final String f in d.dirs) {
+        if (_assetAt(root, f) case final String at) q.add('e:$at');
+      }
+      for (final String f in d.licenses) {
+        if (_assetAt(root, f) case final String at) q.add('f:$at');
+      }
+      for (final String f in d.compiled) {
+        final String? at = _assetAt(root, f);
+        if (at == null) continue;
+        // With what it includes, which is beside it.
+        final int slash = at.lastIndexOf('/');
+        q.add(
+          content.dirs.containsKey(at) || slash < 0
+              ? 't:$at'
+              : 't:${at.substring(0, slash)}',
+        );
+      }
+      for (final String p in d.programs) {
+        if (_packages.containsKey(p)) q.add('t:${_rootOf(p)}');
+      }
+    });
+    return q.toList()..sort();
+  }();
+
+  /// The names the asset manifest is made of.
+  late final List<String> _assetNames = <String>{
+    ..._bundleParts,
+    for (final MapEntry<String, DeclaredAssets?> e in _assets.entries)
+      for (final String d in e.value?.dirs ?? const <String>{})
+        if (_assetAt(e.key, d) case final String at) 'n:$at',
+  }.toList();
+
+  /// The license texts collected into the bundle.
+  late final List<String> _licenses = <String>[
+    for (final MapEntry<String, DeclaredAssets?> e
+        in _assets.entries) ...<String>[
+      'b:${e.key}/NOTICES',
+      'b:${e.key}/LICENSE',
+      for (final String l in e.value?.licenses ?? const <String>{})
+        if (_assetAt(e.key, l) case final String at) 'b:$at',
+    ],
+  ];
 
   static final RegExp _pubspec = RegExp(
     r'^(fushi|packages/[^/]+|third_party/[^/]+)/'
@@ -664,6 +1010,35 @@ class SuiteInputs {
       }
     }
 
+    // A whole directory taken elsewhere.
+    for (final String path in reads.of(SuiteLook.whole)) {
+      if (path == '.git' || path.startsWith('.git/')) {
+        throw SuiteUnkeyed('git history', 'moves $path');
+      }
+      if (content.dirs.containsKey(path)) {
+        q.add('t:$path');
+      } else if (!own(path)) {
+        q.addAll(_derived(path));
+      }
+    }
+    // Where the suite made something nothing was before: it may well do
+    // otherwise when there is.
+    for (final String path in made) {
+      if (path == '.git' || path.startsWith('.git/')) {
+        throw SuiteUnkeyed('git history', 'writes $path');
+      }
+      if (content.files.containsKey(path)) {
+        q.add('b:$path');
+      } else if (content.dirs.containsKey(path)) {
+        q.add('e:$path');
+      } else if (path.contains('/') &&
+          own(path.substring(0, path.lastIndexOf('/')))) {
+        continue;
+      } else {
+        q.addAll(_isDerived(path) ? _derived(path) : <String>['m:$path']);
+      }
+    }
+
     void ofFile(String path) {
       if (content.files.containsKey(path)) {
         q.add('b:$path');
@@ -676,7 +1051,22 @@ class SuiteInputs {
     }
 
     for (final String a in reads.git) {
-      q.addAll(_gitQuestions(a));
+      switch (gitTold(a)) {
+        case GitTold.nothing:
+          break;
+        case GitTold.names:
+          if (!content.indexNames) {
+            throw SuiteUnkeyed('git index', 'git $a: it is not the tree');
+          }
+          q.add('g');
+        case GitTold.content:
+          if (!content.indexed) {
+            throw SuiteUnkeyed('git index', 'git $a: it is not the tree');
+          }
+          q.add('x');
+        case null:
+          throw SuiteUnkeyed('git history', 'git $a');
+      }
     }
     for (final SuiteLook look in <SuiteLook>[SuiteLook.read, SuiteLook.asked]) {
       for (final String path in reads.of(look)) {
@@ -711,8 +1101,12 @@ class SuiteInputs {
       }
     }
     for (final String path in reads.of(SuiteLook.missing)) {
-      if (path.startsWith('.git/') || made.contains(path)) continue;
+      if (path.startsWith('.git/')) {
+        throw SuiteUnkeyed('git history', 'looks for $path');
+      }
       if (content.has(path)) {
+        // It took it away itself, and made it again.
+        if (made.contains(path)) continue;
         throw SuiteUnkeyed('changed under it', '$path was not there');
       }
       // Below a missing directory nothing is.
@@ -740,7 +1134,7 @@ class SuiteInputs {
 
   List<String> _derived(String path) {
     for (final ({RegExp path, DerivedFrom from}) d in kDerivedFiles) {
-      if (d.path.hasMatch(path)) return d.from(content, path);
+      if (d.path.hasMatch(path)) return d.from(this, path);
     }
     throw SuiteUnkeyed('untracked', path);
   }
@@ -769,7 +1163,7 @@ class SuiteInputs {
       for (final String d in whole)
         if (!covered(d)) 't:$d',
       for (final String s in q)
-        if (s == 'g' ||
+        if (s.length == 1 ||
             !(s.startsWith('t:') ||
                 ('bel'.contains(s[0]) &&
                     (whole.contains(s.substring(2)) ||
@@ -807,102 +1201,47 @@ class _Component {
   final String? unknown;
 }
 
-/// Options of git itself, before its command.
-const Set<String> _gitValueOptions = <String>{
-  '-C',
-  '-c',
-  '--git-dir',
-  '--work-tree',
-};
-
-/// What a `git [arguments]` on the checkout depends on beyond the files it is
-/// recorded to have read itself. Throws [SuiteUnkeyed] for one that looks at
-/// commits, refs or the index's own state: none of that is in a tree.
-List<String> _gitQuestions(String arguments) {
-  final List<String> a = arguments.split(' ');
-  int i = 0;
-  while (i < a.length && a[i].startsWith('-')) {
-    i += _gitValueOptions.contains(a[i]) ? 2 : 1;
-  }
-  final String verb = i < a.length ? a[i] : '';
-  final List<String> rest = i < a.length ? a.sublist(i + 1) : <String>[];
-  switch (verb) {
-    case '' ||
-        'version' ||
-        'config' ||
-        'check-ignore' ||
-        'check-attr' ||
-        'init':
-      return const <String>[];
-    case 'rev-parse':
-      const Set<String> where = <String>{
-        '--show-toplevel',
-        '--show-cdup',
-        '--show-prefix',
-        '--git-dir',
-        '--git-common-dir',
-        '--absolute-git-dir',
-        '--is-inside-work-tree',
-        '--is-bare-repository',
-        '--path-format=absolute',
-      };
-      if (rest.every(where.contains)) return const <String>[];
-    case 'ls-files':
-      const Set<String> state = <String>{
-        '-s', '--stage', '-m', '--modified', '-u', '--unmerged', '-t', '-v', //
-        '-f', '--debug', '--eol', '-d', '--deleted', '--resolve-undo',
-      };
-      // Names only, of the files the tree is made of.
-      final int end = rest.indexOf('--');
-      if (!(end < 0 ? rest : rest.take(end)).any(state.contains)) {
-        return const <String>['g'];
-      }
-      return const <String>['t:.'];
-    case 'grep':
-      return const <String>['g'];
-    case 'hash-object':
-      return const <String>[];
-  }
-  throw SuiteUnkeyed('git history', 'git $verb');
-}
-
 // ---------------------------------------------------------------- edge cache
 
 /// Past this many blobs only those of the current tree are kept.
 const int _kMaxEdges = 60000;
 
-Map<String, List<String>> _readEdges(File? file) {
-  if (file == null) return <String, List<String>>{};
+Map<String, List<String>?> _readEdges(File? file) {
+  if (file == null) return <String, List<String>?>{};
   try {
     final Object? j = jsonDecode(file.readAsStringSync());
-    return <String, List<String>>{
+    return <String, List<String>?>{
       for (final MapEntry<String, Object?> e
           in (j! as Map<String, Object?>).entries)
-        e.key: (e.value! as List<Object?>).cast<String>().toList(),
+        e.key: (e.value as List<Object?>?)?.cast<String>().toList(),
     };
   } on Object {
     // None yet, or not one: read the sources again.
-    return <String, List<String>>{};
+    return <String, List<String>?>{};
   }
 }
 
 void _writeEdges(
   File file,
-  Map<String, List<String>> edges,
+  Map<String, List<String>?> edges,
   CheckoutContent c,
 ) {
+  Map<String, List<String>?> keep = edges;
+  if (edges.length > _kMaxEdges) {
+    keep = <String, List<String>?>{
+      for (final String v in c.files.values)
+        if (edges.containsKey(SuiteInputs._blob(v)))
+          SuiteInputs._blob(v): edges[SuiteInputs._blob(v)],
+    };
+  }
+  _writeJson(file, keep);
+}
+
+void _writeJson(File file, Object json) {
   try {
-    Map<String, List<String>> keep = edges;
-    if (edges.length > _kMaxEdges) {
-      keep = <String, List<String>>{
-        for (final String v in c.files.values)
-          if (edges[SuiteInputs._blob(v)] case final List<String> e)
-            SuiteInputs._blob(v): e,
-      };
-    }
     file.parent.createSync(recursive: true);
     final File tmp = File('${file.path}.$pid.tmp')
-      ..writeAsStringSync(jsonEncode(keep));
+      ..writeAsStringSync(jsonEncode(json));
     tmp.renameSync(file.path);
   } on FileSystemException {
     // Another run's is as good.

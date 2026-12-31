@@ -8,10 +8,13 @@
 #       environment the runner has to be started with, one NAME=value a line.
 #       Prints nothing where it cannot record (not Linux with glibc, no C
 #       compiler): the batch runs as ever and none of its suites is remembered.
-#   bash suite_reads.sh collect <dir> <checkout>
+#   bash suite_reads.sh collect <dir> <checkout> [<runs>]
 #       prints what was recorded as one line of the batch's event stream:
 #       {"type":"fushiReads","data":"<base64 of gzip>"}; nothing when nothing
-#       was. Inside: `P <n> <path>` for every path (relative to the checkout,
+#       was. <runs>: how many times a `dart test` was started; with another
+#       number of logs one was lost, which no log can say, and a log that says
+#       so is added. (A flutter_tester's log names its suite: one that is not
+#       there is missed.) Inside: `P <n> <path>` for every path (relative to the checkout,
 #       `.` for itself), then per log `L <name>`, its `T` / `G` / `!` lines, and
 #       `<op> <from>[-<to>] ...` with the paths' numbers.
 set -uo pipefail
@@ -25,7 +28,7 @@ case "$1" in
     # recorder steps aside.
     case "${LD_PRELOAD:-}" in '' | */reads.so) ;; *) exit 0 ;; esac
     cc=$(command -v cc || command -v gcc || command -v clang) || exit 0
-    "$cc" -shared -fPIC -O2 -o "$dir/reads.so" "$here/suite_reads.c" \
+    "$cc" -shared -fPIC -O2 -fno-delete-null-pointer-checks -o "$dir/reads.so" "$here/suite_reads.c" \
       -ldl -lpthread > "$dir/cc.log" 2>&1 || exit 0
     # It loads, and it writes: a node where it does neither records nothing.
     mkdir "$dir/try" "$dir/logs" || exit 2
@@ -37,6 +40,7 @@ case "$1" in
       "FUSHI_READS_REPO=$repo" "FUSHI_READS_KIND=${4:?}"
     ;;
   collect)
+    runs=${4:-}
     set -- "$dir"/logs/*.reads
     [ -f "$1" ] || exit 0
     : > "$dir/index"
@@ -45,6 +49,9 @@ case "$1" in
       [ ! -e "$f.lost" ] || printf '!\ta line of this log was lost\n' >> "$dir/index"
       LC_ALL=C sort -u "$f" >> "$dir/index"
     done
+    if [ -n "$runs" ] && [ "$#" -ne "$runs" ]; then
+      printf 'L\tcount\n!\t%s log(s) of %s run(s)\n' "$#" "$runs" >> "$dir/index"
+    fi
     printf '{"type":"fushiReads","data":"'
     LC_ALL=C awk -F '\t' -v repo="$repo" '
       function rel(p) {
@@ -58,7 +65,7 @@ case "$1" in
         op = ""
       }
       NR == FNR {
-        if ($1 ~ /^[RASNDW]$/) all[rel($2)] = 1
+        if ($1 ~ /^[RASNDMW]$/) all[rel($2)] = 1
         next
       }
       FNR == 1 {
@@ -67,7 +74,7 @@ case "$1" in
         close(cmd)
         while ((getline p < sorted) > 0) { id[p] = ++n; print "P\t" n "\t" p }
       }
-      $1 ~ /^[RASNDW]$/ {
+      $1 ~ /^[RASNDMW]$/ {
         i = id[rel($2)]
         if (op == $1 && i == last + 1) { last = i; next }
         if (op == $1) out = out (from == last ? from : from "-" last) " "

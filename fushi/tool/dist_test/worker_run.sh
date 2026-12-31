@@ -385,6 +385,7 @@ else
   # lines are of one commit. It says nothing where it cannot record.
   recorder="$DIST_CHECKOUT/fushi/tool/test_flow/suite_reads.sh"
   reads=()
+  runs=0
   if [ -z "$coverage" ] && [ -z "$windows" ] && [ -f "$recorder" ]; then
     mkdir "$tmp/suite_reads"
     while IFS= read -r line; do
@@ -397,6 +398,7 @@ else
     from=${starts[$c]}
     count=$(( ${starts[$((c + 1))]} - from ))
     rm -f "$cov"
+    runs=$((runs + 1))
     run_child ${reads[@]+"${reads[@]}"} \
       "$runner" "${args[@]}" ${covarg[@]+"${covarg[@]}"} "$@" \
       "${files[@]:$from:$count}"
@@ -409,7 +411,11 @@ else
     fi
   done
   if [ "${#reads[@]}" -gt 0 ]; then
-    bash "$recorder" collect "$tmp/suite_reads" "$DIST_CHECKOUT"
+    if [ "$runner" = dart ]; then
+      bash "$recorder" collect "$tmp/suite_reads" "$DIST_CHECKOUT" "$runs"
+    else
+      bash "$recorder" collect "$tmp/suite_reads" "$DIST_CHECKOUT"
+    fi
   fi
 fi
 batch_tmp_check

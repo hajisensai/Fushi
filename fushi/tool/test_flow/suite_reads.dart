@@ -34,6 +34,9 @@ enum SuiteLook {
   /// A directory listed: the names in it.
   listed('D'),
 
+  /// A directory moved elsewhere: everything in it.
+  whole('M'),
+
   /// Made by the suite: nothing was there before.
   made('W');
 
@@ -141,10 +144,19 @@ List<SuiteReads> parseSuiteReads(String text) {
 
 /// Records one batch's processes on this machine.
 class SuiteReadsRecorder {
-  SuiteReadsRecorder._(this._dir, this._root, this.environment);
+  SuiteReadsRecorder._(
+    this._dir,
+    this._root,
+    this.environment, {
+    required bool dart,
+  }) : _dart = dart;
+
+  /// How often the batch's runner was started so far ([started]).
+  int _runs = 0;
 
   final Directory _dir;
   final String _root;
+  final bool _dart;
 
   /// What the batch's processes have to be started with.
   final Map<String, String> environment;
@@ -173,7 +185,7 @@ class SuiteReadsRecorder {
             l.substring(0, l.indexOf('=')): l.substring(l.indexOf('=') + 1),
       };
       if (r.exitCode == 0 && env.isNotEmpty) {
-        return SuiteReadsRecorder._(dir, root, env);
+        return SuiteReadsRecorder._(dir, root, env, dart: dart);
       }
     } on ProcessException {
       // No bash: nothing is recorded.
@@ -181,6 +193,10 @@ class SuiteReadsRecorder {
     dir.deleteSync(recursive: true);
     return null;
   }
+
+  /// The runner was started once more. Each `dart test` leaves one record, of
+  /// whatever suites it was given: one that is missing shows in the number only.
+  void started() => _runs++;
 
   /// What was recorded, as event-stream lines; the recorder is done with.
   Future<List<String>> finish() async {
@@ -190,6 +206,7 @@ class SuiteReadsRecorder {
         'collect',
         _dir.path,
         _root,
+        if (_dart) '$_runs',
       ]);
       return r.exitCode == 0
           ? const LineSplitter().convert('${r.stdout}')

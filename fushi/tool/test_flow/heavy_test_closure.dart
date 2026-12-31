@@ -122,22 +122,25 @@ TestPackageTable? testPackageTable(String dir) {
 /// 16 KiB almost always covers them; a file whose directives go on at that
 /// edge is read whole. Reading whole files instead (multi-megabyte
 /// strings.g.dart, drift databases) made a full-app closure take ~10 s.
-List<String>? _directivesOf(String path) {
+({List<String> uris, bool cut})? directivesOfFile(String path) {
   const int head = 16 * 1024;
   RandomAccessFile? f;
   try {
     f = File(path).openSync();
     final List<int> bytes = f.readSync(head);
-    final ({List<String> uris, bool complete}) found = dartDirectiveUris(
-      utf8.decode(bytes, allowMalformed: true),
-    );
-    if (found.complete || bytes.length < head) return found.uris;
-    return dartDirectiveUris(
-      utf8.decode(<int>[
-        ...bytes,
-        ...f.readSync(f.lengthSync()),
-      ], allowMalformed: true),
-    ).uris;
+    final ({List<String> uris, bool complete, bool cut}) found =
+        dartDirectiveUris(utf8.decode(bytes, allowMalformed: true));
+    if (found.complete || bytes.length < head) {
+      return (uris: found.uris, cut: found.cut);
+    }
+    final ({List<String> uris, bool complete, bool cut}) all =
+        dartDirectiveUris(
+          utf8.decode(<int>[
+            ...bytes,
+            ...f.readSync(f.lengthSync()),
+          ], allowMalformed: true),
+        );
+    return (uris: all.uris, cut: all.cut);
   } on FileSystemException {
     return null;
   } finally {
@@ -236,7 +239,7 @@ class _TestClosureWalker {
 
 /// The files [path] imports, exports or includes as parts.
 List<String>? _edgesOf(String path, Map<String, String> libs) {
-  final List<String>? uris = _directivesOf(path);
+  final List<String>? uris = directivesOfFile(path)?.uris;
   if (uris == null) return null;
   final String dir = path.substring(0, path.lastIndexOf('/'));
   final List<String> out = <String>[];
