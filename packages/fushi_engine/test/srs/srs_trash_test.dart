@@ -18,6 +18,13 @@ import 'package:test/test.dart';
 import 'support/srs_bulk_fixture.dart';
 import 'support/srs_remote_wire.dart';
 
+/// 过了回收宽限期的媒体文件（刚写的文件不收，见 [kSrsMediaGcGrace]）。
+File _settledMedia(Directory root, String name) => File('${root.path}/$name')
+  ..writeAsBytesSync(<int>[1])
+  ..setLastModifiedSync(
+    DateTime.now().subtract(kSrsMediaGcGrace + const Duration(hours: 1)),
+  );
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
@@ -74,14 +81,14 @@ void main() {
     expect((await s.note(cat))!.deletedAt, isNull);
     expect(await s.cardsOfNote(cat), isNotEmpty);
     expect(await listed(), isEmpty);
-    expect((await out.revert(s)).complete, isTrue);
+    expect((await out.revert!(s)).complete, isTrue);
     expect(await listed(), <String>{cat});
   });
 
   test('永久删除：只清还在清单里的；独占媒体给了目录当场删；清掉的不再列出，恢复不会冒出空笔记', () async {
     final Directory root = Directory.systemTemp.createTempSync('srs_trash_');
     addTearDown(() => root.deleteSync(recursive: true));
-    File media(String n) => File('${root.path}/$n')..writeAsBytesSync(<int>[1]);
+    File media(String n) => _settledMedia(root, n);
     final File only = media('only.png');
     final File shared = media('shared.png');
     final String cat = await add(
@@ -114,7 +121,7 @@ void main() {
   test('没给媒体目录：独占媒体记成候选，下次维护时收', () async {
     final Directory root = Directory.systemTemp.createTempSync('srs_trash_');
     addTearDown(() => root.deleteSync(recursive: true));
-    final File only = File('${root.path}/only.png')..writeAsBytesSync(<int>[1]);
+    final File only = _settledMedia(root, 'only.png');
     final String cat = await add('猫', text: '<img src="only.png">');
     await s.deleteNote(cat);
     await srsPurgeTrash(s, <String>[cat], kept: SrsPurgeKept.leave);

@@ -5,11 +5,15 @@ import 'package:fushi_cli/src/ops/op_spec.dart';
 abstract final class SrsTrashOps {
   static const String _root = '/api/admin/srs/trash';
 
+  /// 一次最多列多少条。
+  static const int maxLimit = 500;
+
   static const OpParam limit = OpParam.integer(
     'limit',
     min: 1,
-    max: 500,
-    description: 'How many to return, most recently deleted first. Default 50.',
+    description:
+        'How many to return, most recently deleted first. Default 50, at most '
+        '$maxLimit.',
   );
   static const OpParam offset = OpParam.integer(
     'offset',

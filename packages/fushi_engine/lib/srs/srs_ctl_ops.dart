@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
@@ -721,7 +722,10 @@ Iterable<FushiOp> srsTrashOps(
     handler: (OpArgs args) async {
       final SrsDbStore store = (await srsCtlOpen(host, args)).store;
       final SrsTrashPage page = await store.trash(
-        limit: args.integer(SrsTrashOps.limit) ?? 50,
+        limit: math.min(
+          args.integer(SrsTrashOps.limit) ?? 50,
+          SrsTrashOps.maxLimit,
+        ),
         offset: args.integer(SrsTrashOps.offset) ?? 0,
       );
       final SrsDeckTree tree = await store.deckTree();
@@ -764,6 +768,15 @@ Iterable<FushiOp> srsTrashOps(
   );
   yield srsScopedSpec(SrsTrashOps.purge, idPrefix, scopeParams).bind(
     availability: availability,
+    gates: <OpParam, OpGateRule>{
+      // 清掉就找不回来，谁发起都要明说（同 `srs.rebuild.clear`）。
+      SrsTrashOps.confirm: OpGateRule(
+        refusal: () => const CtlFailure.rejected(
+          'confirmation_required: the user has to confirm erasing these notes '
+          'for good (confirm: true)',
+        ),
+      ),
+    },
     handler: (OpArgs args) async {
       final SrsDbStore store = (await srsCtlOpen(host, args)).store;
       final List<String> notes = await targets(store, args);
