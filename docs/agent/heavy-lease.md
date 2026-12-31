@@ -77,7 +77,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 #### 编译线程
 
-代数 96，BUG-6983。以前 `native` 类立即开始、只记账：几个 worktree 同时备库，每边七个库一起编，每个 cargo / ninja 又各按整机核数开并行，总并发 = 作业数 × 库数 × 核数，谁都没超自己的上限，机器却没有上限（4 核 15 GB 上负载 52、单库十分钟以上）。`FUSHI_HEAVY_BUDGET_MB` 也拦不住，因为原生作业的记账只挡别人、不挡自己。
+代数 96，BUG-6993。以前 `native` 类立即开始、只记账：几个 worktree 同时备库，每边七个库一起编，每个 cargo / ninja 又各按整机核数开并行，总并发 = 作业数 × 库数 × 核数，谁都没超自己的上限，机器却没有上限（4 核 15 GB 上负载 52、单库十分钟以上）。`FUSHI_HEAVY_BUDGET_MB` 也拦不住，因为原生作业的记账只挡别人、不挡自己。
 
 **一份线程，调度器持有**（`fushi/tool/sched/sched_compile.dart` `SchedCompilePool`）。线程数 = 逻辑核数。每个编译是一份租约，起步要 1 个线程（同时跑两个 cargo 的要 2 个，见下），且它的内存要放得进预算（与测试、分析同一本账）。形态（`heavy_budget.dart` `HeavyCompile`，由 `heavy_compile.dart` 从命令判）：
 

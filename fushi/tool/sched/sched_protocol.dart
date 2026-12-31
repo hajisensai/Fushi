@@ -685,7 +685,7 @@ const int kSchedProtocol = 1;
 /// unchanged.
 ///
 /// 96: compiling takes threads of this machine, one number for all of it
-/// (sched_compile.dart, BUG-6983): native work waits for one instead of starting
+/// (sched_compile.dart, BUG-6993): native work waits for one instead of starting
 /// whatever runs, and books its memory next to other compiles. A `lease` says
 /// how it compiles (`compile`), with how many cargos at once (`threads`), and
 /// whose step it is (`parent`); a grant's environment names the scheduler
