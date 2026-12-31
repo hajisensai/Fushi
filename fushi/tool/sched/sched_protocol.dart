@@ -716,7 +716,11 @@ const int kSchedProtocol = 1;
 /// 100: the released scheduler keeps `health.json`, what it finds wrong with
 /// itself (sched_health.dart), and on a session's machine has it sent. Message
 /// fields unchanged.
-const int kSchedGeneration = 100;
+///
+/// 101: this machine's room is what is left of it now, by its control groups
+/// too, and what others hold is booked (BUG-7006); a run whose frontend_server was
+/// ended comes back without a verdict at once. No field changed.
+const int kSchedGeneration = 101;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

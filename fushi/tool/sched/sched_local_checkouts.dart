@@ -37,6 +37,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/self_program.dart' show selfDart;
 import '../test_flow/heavy_worktree_key.dart' show heavyWorktreeKey;
 import '../test_flow/sha256_hex.dart';
 import '../test_flow/step_processes.dart';
@@ -101,14 +102,13 @@ abstract class SchedLocalCopies {
 /// worker_prepare.sh ([schedMakeCheckout], [schedPrepareCheckout]), or a
 /// test's stand-ins.
 typedef SchedCheckoutMaker = Future<void> Function(String root);
-typedef SchedCheckoutPreparer =
-    Future<void> Function(
-      String root, {
-      required String commit,
-      required Map<String, String> environment,
-      required void Function(Future<void> Function() stop) running,
-      required void Function(String line) log,
-    });
+typedef SchedCheckoutPreparer = Future<void> Function(
+  String root, {
+  required String commit,
+  required Map<String, String> environment,
+  required void Function(Future<void> Function() stop) running,
+  required void Function(String line) log,
+});
 
 /// The pool; see the file comment.
 class SchedLocalCheckouts implements SchedLocalCopies {
@@ -280,9 +280,8 @@ class SchedLocalCheckouts implements SchedLocalCopies {
     final Directory dir = Directory(pool);
     if (!dir.existsSync()) return;
     for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
-      final RegExpMatch? m = RegExp(
-        r'/(\d{1,3})\.json$',
-      ).firstMatch(e.path.replaceAll(r'\', '/'));
+      final RegExpMatch? m = RegExp(r'/(\d{1,3})\.json$')
+          .firstMatch(e.path.replaceAll(r'\', '/'));
       if (e is! File || m == null) continue;
       final int n = int.parse(m.group(1)!);
       final void Function()? release = _lock(n);
@@ -316,9 +315,8 @@ Future<Directory> schedCheckoutPool(Directory heavyDir, String repoRoot) async {
     '--path-format=absolute',
     '--git-common-dir',
   ]);
-  final String key = sha256Hex(
-    utf8.encode(heavyWorktreeKey(common)),
-  ).substring(0, 8);
+  final String key = sha256Hex(utf8.encode(heavyWorktreeKey(common)))
+      .substring(0, 8);
   return Directory('${heavyDir.path}/checkouts/$key');
 }
 
@@ -458,7 +456,7 @@ Future<void> schedPrepareCheckout(
   try {
     // What the native-asset hooks of the first test would download.
     if (!Directory('$root/.dart_tool/hooks_runner/shared').existsSync()) {
-      await step('the hook downloads', Platform.resolvedExecutable, <String>[
+      await step('the hook downloads', selfDart, <String>[
         '$toolDir/worktree_seed.dart',
         'hooks',
         '--repo',
@@ -508,8 +506,7 @@ Future<int?> schedDiskFreeGb(String dir) async {
   final List<String> rows = const LineSplitter().convert('${r.stdout}'.trim());
   if (rows.length < 2) return null;
   // <filesystem, spaces and all> <blocks> <used> <available> <n>% <mount>
-  final RegExpMatch? m = RegExp(
-    r'\s\d+\s+\d+\s+(\d+)\s+\d+%\s',
-  ).firstMatch(rows.last);
+  final RegExpMatch? m = RegExp(r'\s\d+\s+\d+\s+(\d+)\s+\d+%\s')
+      .firstMatch(rows.last);
   return m == null ? null : int.parse(m.group(1)!) ~/ (1 << 20);
 }

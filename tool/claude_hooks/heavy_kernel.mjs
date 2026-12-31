@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const app = path.join(root, 'fushi');
 const built = path.join(app, '.dart_tool');
-const allowed = new Set(['heavy', 'heavy_projects']);
+// heavy.dart itself is compiled further (heavy_client.mjs): it waits for minutes, this one answers and ends.
+const allowed = new Set(['heavy_projects']);
 
 // Like schedSourceFiles, follow imports relative to tool/, plus the
 // installation's resolved package graph and Dart SDK. A missing dependency,

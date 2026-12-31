@@ -22,6 +22,7 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'test_flow/light_client.dart';
 import 'disk/free_space.dart';
 import 'disk/lasting_output.dart';
 import 'disk/room.dart';
@@ -228,12 +229,10 @@ class HeavyRoom {
 }
 
 Future<void> _sweepInBackground(DiskRoom room) async {
-  final Uri? packages = Isolate.packageConfigSync;
-  await Process.start(Platform.resolvedExecutable, <String>[
+  final Uri? packages = kLightClient ? null : Isolate.packageConfigSync;
+  await Process.start(selfDart, <String>[
     if (packages != null) '--packages=${packages.toFilePath()}',
-    File.fromUri(
-      Platform.script,
-    ).parent.uri.resolve('disk_room.dart').toFilePath(),
+    '${selfToolDir()}/disk_room.dart',
     'clean',
     for (final String root in room.roots) '--checkout=$root',
   ], mode: ProcessStartMode.detached);

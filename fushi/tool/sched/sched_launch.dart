@@ -56,6 +56,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
 
+import '../test_flow/self_program.dart' show selfDart;
 import '../test_flow/heavy_budget.dart'
     show heavyLeaseSkipReason, kHeavyLeaseEnv;
 import '../test_flow/heavy_job.dart' show heavyStateDir;
@@ -970,7 +971,7 @@ String schedBehaviourHash(String toolDir) {
 String schedDartExecutable([Map<String, String>? environment]) {
   final Map<String, String> env = environment ?? Platform.environment;
   final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
-  final String self = Platform.resolvedExecutable;
+  final String self = selfDart;
   final String base = self.replaceAll(r'\', '/').split('/').last.toLowerCase();
   if (base == exe) return self;
   Directory d = File(self).parent;
@@ -1352,22 +1353,23 @@ Future<SchedEndpoint> schedLaunchDaemon({
       hash: hash,
       log: log,
     );
-    final (
-      int child,
-      SchedSpawnWay way,
-    ) = await schedSpawnDetached(schedVmExecutable(dart), <String>[
-      build.dill.path,
-      ...schedServeArgs(
-        stateDir: stateDir,
-        hash: hash,
-        resources: build.resources,
-        environment: environment,
-        heavyDir: heavyDir,
-        idleExit: idleExit,
-        private: private,
-        released: released,
-      ),
-    ], workingDirectory: stateDir.absolute.path);
+    final (int child, SchedSpawnWay way) = await schedSpawnDetached(
+      schedVmExecutable(dart),
+      <String>[
+        build.dill.path,
+        ...schedServeArgs(
+          stateDir: stateDir,
+          hash: hash,
+          resources: build.resources,
+          environment: environment,
+          heavyDir: heavyDir,
+          idleExit: idleExit,
+          private: private,
+          released: released,
+        ),
+      ],
+      workingDirectory: stateDir.absolute.path,
+    );
     log?.call('sched: started the scheduler (pid $child, ${way.name})');
     while (true) {
       final SchedEndpoint? ep = SchedEndpoint.read(stateDir);

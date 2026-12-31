@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { guestTarget } from './heavy_guest.mjs';
+import { clientCommand, runAs } from './heavy_client.mjs';
 import { installedEntry } from './heavy_kernel.mjs';
 import { dartOf, installation, projectCli, projectCommand } from './heavy_projects.mjs';
 
@@ -76,17 +77,13 @@ function resolved(exe, env) {
 }
 
 function run(exe, args) {
-  let child;
-  if (/\.(bat|cmd)$/i.test(exe)) {
-    // Only cmd.exe runs these. Quoted as it reads them: every word, a quote doubled.
-    const quoted = [exe, ...args].map((a) => (/^[\w./:\\=+,-]+$/.test(a) ? a : `"${a.replaceAll('"', '""')}"`));
-    child = spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${quoted.join(' ')}"`], {
-      stdio: 'inherit',
-      windowsVerbatimArguments: true,
-    });
-  } else {
-    child = spawn(exe, args, { stdio: 'inherit' });
-  }
+  if (!/\.(bat|cmd)$/i.test(exe)) return runAs(exe, args);
+  // Only cmd.exe runs these. Quoted as it reads them: every word, a quote doubled.
+  const quoted = [exe, ...args].map((a) => (/^[\w./:\\=+,-]+$/.test(a) ? a : `"${a.replaceAll('"', '""')}"`));
+  const child = spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${quoted.join(' ')}"`], {
+    stdio: 'inherit',
+    windowsVerbatimArguments: true,
+  });
   // The console / process group gives the child the same signal; this one only has to outlive it.
   for (const signal of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(signal, () => {});
   process.on('SIGTERM', () => child.kill('SIGTERM'));
@@ -139,10 +136,8 @@ function main(argv) {
     if (dart !== null) {
       // A bare name stays one: heavy.dart picks the checkout's own SDK for `flutter` / `dart`.
       const first = /[\\/]/.test(argv[0]) ? command[0] : argv[0];
-      const entry = workspace && path.resolve(checkout) === path.resolve(installation)
-        ? installedEntry('heavy', dart)
-        : path.join(checkout, 'fushi', 'tool', 'heavy.dart');
-      return run(dart, [entry, ...own, '--', first, ...argv.slice(1)]);
+      const [exe, ...rest] = clientCommand('heavy', checkout, dart, [...own, '--', first, ...argv.slice(1)]);
+      return run(exe, rest);
     }
     console.error(`heavy_exec: ${checkout} has not been through pub get; running here without the scheduler`);
   }

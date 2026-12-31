@@ -73,6 +73,7 @@ import 'dart:typed_data';
 
 import 'patched_pub.dart' show deleteTree;
 import 'test_flow/flutter_sdk_paths.dart';
+import 'test_flow/self_program.dart' show selfDart;
 import 'test_flow/sha256_hex.dart';
 
 export 'test_flow/flutter_sdk_paths.dart' show kEntryManifest, kRecordFile;
@@ -321,9 +322,8 @@ void exportToGithub(FlutterSdkStoreEnv env, String entry) {
   }
   final String native = env.isWindows ? entry.replaceAll('/', r'\') : entry;
   final String bin = env.isWindows ? '$native\\bin' : '$native/bin';
-  File(
-    ghEnv,
-  ).writeAsStringSync('FLUTTER_ROOT=$native\n', mode: FileMode.append);
+  File(ghEnv)
+      .writeAsStringSync('FLUTTER_ROOT=$native\n', mode: FileMode.append);
   File(ghPath).writeAsStringSync('$bin\n', mode: FileMode.append);
   env.log('flutter_sdk_store: exported FLUTTER_ROOT=$native and PATH+=$bin');
 }
@@ -432,11 +432,12 @@ SdkInputs readSdkInputs(
     }
   }
   final List<File> patches =
-      _sdkStoreFiles(
-        '$patchesRoot/$version',
-      ).where((File f) => f.path.endsWith('.patch')).toList()..sort(
-        (File a, File b) => _baseName(a.path).compareTo(_baseName(b.path)),
-      );
+      _sdkStoreFiles('$patchesRoot/$version')
+          .where((File f) => f.path.endsWith('.patch'))
+          .toList()
+        ..sort(
+          (File a, File b) => _baseName(a.path).compareTo(_baseName(b.path)),
+        );
   return SdkInputs(
     version: version,
     revision: revision,
@@ -558,7 +559,7 @@ List<String> baseCandidates(FlutterSdkStoreEnv env, {String? explicit}) {
     final String? root = _sdkRootOfLauncher(_resolveLinks(onPath));
     if (root != null) raw.add(root);
   }
-  final String self = Platform.resolvedExecutable.replaceAll(r'\', '/');
+  final String self = selfDart.replaceAll(r'\', '/');
   final int at = self.lastIndexOf('/bin/cache/dart-sdk/');
   if (at > 0) raw.add(self.substring(0, at));
 
@@ -664,9 +665,10 @@ Map<String, String> cleanGitEnvironment(Map<String, String> environment) {
     '--local-env-vars',
   ], runInShell: false);
   final List<String> vars = r.exitCode == 0
-      ? LineSplitter.split(
-          '${r.stdout}',
-        ).map((String l) => l.trim()).where((String l) => l.isNotEmpty).toList()
+      ? LineSplitter.split('${r.stdout}')
+            .map((String l) => l.trim())
+            .where((String l) => l.isNotEmpty)
+            .toList()
       : <String>[];
   if (vars.isEmpty) {
     throw FlutterSdkStoreException(
@@ -1321,10 +1323,16 @@ void _copyMode(File from, File to) {
 // ---------------------------------------------------------------------------
 // Hard links (dart:io has none): CreateHardLinkW on Windows, link(2) elsewhere.
 
-typedef _CreateHardLinkNative =
-    Int32 Function(Pointer<Uint16>, Pointer<Uint16>, Pointer<Void>);
-typedef _CreateHardLinkDart =
-    int Function(Pointer<Uint16>, Pointer<Uint16>, Pointer<Void>);
+typedef _CreateHardLinkNative = Int32 Function(
+  Pointer<Uint16>,
+  Pointer<Uint16>,
+  Pointer<Void>,
+);
+typedef _CreateHardLinkDart = int Function(
+  Pointer<Uint16>,
+  Pointer<Uint16>,
+  Pointer<Void>,
+);
 typedef _LocalAllocNative = Pointer<Void> Function(Uint32, IntPtr);
 typedef _LocalAllocDart = Pointer<Void> Function(int, int);
 typedef _LocalFreeNative = Pointer<Void> Function(Pointer<Void>);
@@ -1468,9 +1476,8 @@ Future<void> _installOverlay(
       if (to.existsSync()) to.deleteSync();
       if (!hardLink(from.path, to.path)) from.copySync(to.path);
     }
-    File(
-      '$stage/engine-overlay.json',
-    ).copySync('$dir/fushi-engine-overlay.json');
+    File('$stage/engine-overlay.json')
+        .copySync('$dir/fushi-engine-overlay.json');
   }
   env.log(
     'flutter_sdk_store: installed patched engine ${overlay.patchVersion}',
@@ -1750,9 +1757,8 @@ Future<T> _withStoreShared<T>(
   Future<T> Function() body,
 ) async {
   Directory(env.store).createSync(recursive: true);
-  final RandomAccessFile lock = File(
-    '${env.store}/$_gcLockName',
-  ).openSync(mode: FileMode.append);
+  final RandomAccessFile lock = File('${env.store}/$_gcLockName')
+      .openSync(mode: FileMode.append);
   try {
     lock.lockSync(FileLock.blockingShared);
     return await body();
@@ -1762,9 +1768,8 @@ Future<T> _withStoreShared<T>(
 }
 
 void _registerCheckout(FlutterSdkStoreEnv env, String key) {
-  final String id = sha256Hex(
-    utf8.encode(_norm(env.repoRoot)),
-  ).substring(0, 16);
+  final String id = sha256Hex(utf8.encode(_norm(env.repoRoot)))
+      .substring(0, 16);
   final File ref = File('${env.store}/refs/$id');
   if (!ref.existsSync() || ref.readAsStringSync() != '${env.repoRoot}\n') {
     _writeAtomic(ref, '${env.repoRoot}\n');
@@ -1796,9 +1801,8 @@ const Set<String> _housekeeping = <String>{
 void gcStore(FlutterSdkStoreEnv env, {DateTime? now}) {
   final DateTime at = now ?? DateTime.now();
   if (!Directory(env.store).existsSync()) return;
-  final RandomAccessFile lock = File(
-    '${env.store}/$_gcLockName',
-  ).openSync(mode: FileMode.append);
+  final RandomAccessFile lock = File('${env.store}/$_gcLockName')
+      .openSync(mode: FileMode.append);
   try {
     try {
       lock.lockSync(FileLock.exclusive);

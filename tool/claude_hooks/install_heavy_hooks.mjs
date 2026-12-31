@@ -70,6 +70,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const dart = dartOf(installation);
     if (!dart) throw new Error('bootstrap this checkout first');
     prepareEntries(dart);
+    const { clientOf } = await import('./heavy_client.mjs');
+    for (const name of ['heavy', 'dist_test']) clientOf(name, installation, dart);
     console.log('Local scheduler entries prepared. No settings changed.');
     process.exit(0);
   }
