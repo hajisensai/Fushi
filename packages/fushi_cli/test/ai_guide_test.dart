@@ -15,6 +15,7 @@ void main() {
     final int code = await runFushiCli(
       args,
       environment: const <String, String>{},
+      appInstallRoots: const <String>[],
       out: out,
       err: err,
       starter: (String exe, List<String> _) async => fail('不应拉起 app：$exe'),

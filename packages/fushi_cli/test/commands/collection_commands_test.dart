@@ -53,6 +53,7 @@ void main() {
     final int code = await runFushiCli(
       <String>['collection', 'sort', '--help'],
       environment: const <String, String>{},
+      appInstallRoots: const <String>[],
       out: out,
       err: err,
     );

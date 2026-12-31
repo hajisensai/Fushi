@@ -121,5 +121,26 @@ void main() {
       expect(candidates, contains('/Applications/fushi.app'));
       expect(candidates, contains('/Users/u/Applications/Fushi.app'));
     });
+
+    test('给了 installRoots 就整份替换默认安装位置，不留系统目录', () {
+      expect(
+        fushiAppCandidates(
+          environment: <String, String>{'HOME': '/Users/u'},
+          operatingSystem: 'macos',
+          cliExecutable: '/x/fushi_cli',
+          installRoots: const <String>['/fake'],
+        ),
+        <String>['/x/fushi', '/fake/fushi.app', '/fake/Fushi.app'],
+      );
+      expect(
+        fushiAppCandidates(
+          environment: <String, String>{'LOCALAPPDATA': r'C:\L'},
+          operatingSystem: 'windows',
+          cliExecutable: r'D:\x\fushi_cli.exe',
+          installRoots: const <String>[],
+        ),
+        <String>[r'D:\x\fushi.exe'],
+      );
+    });
   });
 }
