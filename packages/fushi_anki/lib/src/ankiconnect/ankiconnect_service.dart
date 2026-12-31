@@ -10,6 +10,7 @@ import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../anki_note_type_definition.dart';
 import '../lapis_note_type.dart';
+import '../mined_note_meta.dart';
 
 /// 一张 note 的现有字段（`name → value`）与所属笔记类型名（AnkiConnect 没给时为 null）。
 typedef AnkiConnectNoteInfo = ({String? modelName, Map<String, String> fields});
@@ -1226,6 +1227,39 @@ class AnkiConnectService {
     return (
       modelName: modelName is String && modelName.isNotEmpty ? modelName : null,
       fields: fields,
+    );
+  }
+
+  /// 一条笔记的笔记类型 / 标签 / 所在牌组；笔记不存在为 null。牌组用 `getDecks`（只回
+  /// 牌组名），不用 `cardsInfo`（每张卡都附带渲染好的问答 HTML）。
+  Future<MinedNoteMeta?> noteMeta(int noteId) async {
+    final dynamic result = await _request('notesInfo', <String, dynamic>{
+      'notes': <int>[noteId],
+    });
+    if (result is! List || result.isEmpty) return null;
+    final dynamic first = result.first;
+    if (first is! Map || first['fields'] is! Map) return null;
+    final dynamic modelName = first['modelName'];
+    final dynamic tags = first['tags'];
+    dynamic cards = first['cards'];
+    if (cards is! List) {
+      cards = await _request('findCards', <String, dynamic>{
+        'query': 'nid:$noteId',
+      });
+    }
+    final dynamic decks = cards is List && cards.isNotEmpty
+        ? await _request('getDecks', <String, dynamic>{'cards': cards})
+        : null;
+    return MinedNoteMeta(
+      noteTypeName: modelName is String && modelName.isNotEmpty
+          ? modelName
+          : null,
+      deckNames: decks is Map
+          ? (<String>[for (final Object? name in decks.keys) '$name']..sort())
+          : const <String>[],
+      tags: tags is List
+          ? <String>[for (final Object? tag in tags) '$tag']
+          : const <String>[],
     );
   }
 

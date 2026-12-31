@@ -16,6 +16,9 @@ typedef _VideoMiningInputs = ({
 
   /// 未留白的句子时间窗（网页档入队用）；没有锚点字幕时为 null。
   ({int startMs, int endMs})? sentenceWindow,
+
+  /// 句子所在的那条字幕是不是语音识别生成的；锁定上下文时看锁住的那句。
+  Future<bool> speechSubtitle,
   String episodeScope,
 });
 
@@ -487,6 +490,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentenceWindow: anchor == null
           ? null
           : _miningSentenceWindow(controller, anchor),
+      speechSubtitle: _lookupTextSpeechSubtitle(
+        controller,
+        _lockedMiningCue ?? _lastLookupCue,
+      ),
       episodeScope: _playingEpisodeScope,
     );
   }
@@ -599,6 +606,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: range.sentence,
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
+      speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
       awaitLocalLanding: awaitLocalLanding,
       historySnapshot: recordHistory ? historySnapshot : null,
@@ -693,6 +701,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: range.sentence,
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
+      speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
       updateNote: note,
     );
@@ -773,6 +782,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _QueuedVideoOverwrite(
         fields: fields,
         range: range,
+        speechSubtitle: inputs.speechSubtitle,
         overrides: overrides,
         controller: controller,
         episodeScope: inputs.episodeScope,
@@ -881,6 +891,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: request.range.sentence,
       cueSentence: request.range.cueSentence,
       subtitleTracks: request.range.subtitleTracks,
+      speechSubtitle: request.speechSubtitle,
       overrides: request.overrides,
       updateNote: note,
       frozenCurrentFrame: request.frame,
@@ -918,6 +929,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     required String sentence,
     String? cueSentence,
     SubtitleTrackTexts? subtitleTracks,
+    required Future<bool> speechSubtitle,
     MiningRequestOverrides? overrides,
     AnkiNoteHandle? updateNote,
     VideoMiningHistorySnapshot? historySnapshot,
@@ -1164,6 +1176,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 sentence: sentence,
                 cueSentence: cueSentence,
                 subtitleTracks: subtitleTracks,
+                speechSubtitle: speechSubtitle,
                 overrides: overrides,
                 historySnapshot: historySnapshot,
                 onBackgroundLanded: onBackgroundLanded,
@@ -1381,6 +1394,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         // 出处的上一级（反馈 MCJLSBR5Wg）：SRS 出处按「系列 → 集」两级分组。与 collectionTag 同一个来源
         // （本地播放列表的合集名 / 远端作品名），但不看标签开关、不清洗。单视频为 null，出处只有集这一级。
         seriesTitle: _playlistTitle,
+        speechSubtitle: speechSubtitle,
         updateNote: updateNote,
         stillFallback: () => currentFrameSnapshot,
         stillOverlay: overlay,
@@ -1743,6 +1757,7 @@ class _QueuedVideoOverwrite {
   const _QueuedVideoOverwrite({
     required this.fields,
     required this.range,
+    required this.speechSubtitle,
     required this.overrides,
     required this.controller,
     required this.episodeScope,
@@ -1756,6 +1771,9 @@ class _QueuedVideoOverwrite {
 
   /// 排队时解析的句子与音频 / 画面区间（含草稿里的上下文句与覆盖项微调）。
   final VideoMiningRange range;
+
+  /// 排队时那句字幕是不是语音识别生成的。
+  final Future<bool> speechSubtitle;
   final MiningRequestOverrides? overrides;
 
   /// 排队时的播放器与集数：落地时变了就不覆盖。

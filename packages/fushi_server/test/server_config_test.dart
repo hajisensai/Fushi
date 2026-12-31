@@ -240,6 +240,10 @@ void main() {
         (String v) => 'torrent:\n  tracker_subscription: $v',
         (ServerConfig c) => c.torrentSession.autoAddTrackerSubscription,
       ),
+      'torrent.upload_blocklist': (
+        (String v) => 'torrent:\n  upload_blocklist: $v',
+        (ServerConfig c) => c.torrentSession.uploadBlocklistEnabled,
+      ),
       'backup.documents': (
         (String v) => 'backup:\n  documents: $v',
         (ServerConfig c) => c.backup.includeDocuments,

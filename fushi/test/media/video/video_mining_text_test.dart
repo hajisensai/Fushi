@@ -114,6 +114,7 @@ void main() {
       sentence: text.sentence,
       cueSentence: text.cueSentence,
       subtitleTracks: const SubtitleTrackTexts(primary: '字幕の文'),
+      speechSubtitle: Future<bool>.value(true),
       // 字幕延迟 +500ms：都已换到播放器轴。
       sentenceStartMs: 1500,
       sentenceEndMs: 2500,
@@ -121,14 +122,15 @@ void main() {
       clipEndMs: 2700,
     );
 
-    test('YouTube 直裁：聊天文本 + 含留白的窗', () {
+    test('YouTube 直裁：聊天文本 + 含留白的窗', () async {
       final WebVideoMineSnapshot s = snapshot(
         'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       );
-      final ImmersionMinePayload p = s.directPayload(s.youtubeVideoId!);
+      final ImmersionMinePayload p = await s.directPayload(s.youtubeVideoId!);
       expect(p.sentence, 'チャットの文');
       expect(p.cueSentence, 'チャットの文');
       expect(p.subtitleTracks?.primary, '字幕の文');
+      expect(p.speechSubtitle, isTrue);
       expect((p.clipStartMs, p.clipEndMs), (1400, 2700));
       expect(MiningRequestOverrides.readFrom(p.fields)?.omitAudio, isTrue);
     });
@@ -146,6 +148,7 @@ void main() {
       expect(row.sentence, 'チャットの文');
       expect(row.cueSentence, 'チャットの文');
       expect((row.cueStartMs, row.cueEndMs), (1500, 2500));
+      expect(row.speechSubtitle, isTrue);
       expect(
         MiningRequestOverrides.readFrom(
           decodeWebMineFields(row.fieldsJson),

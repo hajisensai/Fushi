@@ -103,6 +103,10 @@ import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart'
+    show isSpeechSubtitleFile;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart'
+    show recordSpeechSubtitleFile;
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_routes.dart';
 import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';

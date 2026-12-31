@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -207,6 +208,19 @@ public class AnkiChannelHandler {
                         } else if ((target = requireNoteTarget(result, notePackage)) != null) {
                             try {
                                 result.success(notesInfo(target, noteIdArg.longValue()));
+                            } catch (Exception e) {
+                                result.error(providerErrorCode(e),
+                                    e.getMessage(), null);
+                            }
+                        }
+                        break;
+                    case "noteMeta":
+                        // 拍板台 W_Qgzh5FzV：AI 助手按词查到已有的卡，要说出它在哪个牌组、有哪些标签。
+                        if (noteIdArg == null || notePackage == null) {
+                            result.error("MISSING_ARG", "noteId and package are required", null);
+                        } else if ((target = requireNoteTarget(result, notePackage)) != null) {
+                            try {
+                                result.success(noteMeta(target, noteIdArg.longValue()));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -963,6 +977,42 @@ public class AnkiChannelHandler {
             result.put(fieldNames[i], values[i] == null ? "" : values[i]);
         }
         return result;
+    }
+
+    /**
+     * Note type name, tags and the decks its cards are in; {@code null} if the
+     * note no longer exists. Only {@code DECK_ID} is projected from
+     * {@code notes/<id>/cards}, so the provider does not render the cards.
+     */
+    private Map<String, Object> noteMeta(AnkiDroidTarget target, long noteId) {
+        final AnkiProvider api = AnkiProviders.forTarget(context, target);
+        final AnkiNote note = api.getNote(noteId);
+        if (note == null) return null;
+        final Map<String, Object> meta = new HashMap<>();
+        final Long modelId = modelIdForNote(target, noteId);
+        meta.put("noteType", modelId == null ? null : api.getModelName(modelId));
+        meta.put("tags", new ArrayList<>(note.getTags()));
+        final Set<Long> deckIds = new LinkedHashSet<>();
+        try (Cursor cursor = context.getContentResolver().query(
+                AnkiUris.noteCards(target, noteId),
+                new String[]{FlashCardsContract.Card.DECK_ID},
+                null, null, null)) {
+            if (cursor == null) {
+                throw new IllegalStateException(
+                    "AnkiDroid returned no cursor for the cards of note " + noteId);
+            }
+            final int deckIndex = cursor.getColumnIndex(FlashCardsContract.Card.DECK_ID);
+            while (deckIndex >= 0 && cursor.moveToNext()) {
+                deckIds.add(cursor.getLong(deckIndex));
+            }
+        }
+        final ArrayList<String> decks = new ArrayList<>();
+        for (final Long deckId : deckIds) {
+            final String name = api.getDeckName(deckId);
+            if (name != null) decks.add(name);
+        }
+        meta.put("decks", decks);
+        return meta;
     }
 
     /**

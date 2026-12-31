@@ -5,6 +5,7 @@
 // 解锁、换词都会改草稿。宿主若等字段到了才读草稿，第一张卡就会写成后来的句子。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
@@ -45,4 +46,44 @@ void main() {
       namedArgumentIn(source.body('createMiningHandoff'), 'capture');
     });
   }
+
+  // 「语音识别字幕」标签跟着句子走：送字段时才读，换词后会按后来那句打标签。
+  test('句子来源（是不是语音识别生成的）只在冻结输入时读', () {
+    final DartSource video = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
+    expect(
+      callsNamed(
+        video.body('_captureMiningInputs'),
+        '_lookupTextSpeechSubtitle',
+      ),
+      hasLength(1),
+    );
+    for (final String entry in <String>[
+      '_mineFromPlayerMedia',
+      '_updateFromPlayerMedia',
+      '_onQueueOverwriteImpl',
+      '_onWebMineEntry',
+    ]) {
+      expect(
+        namedArgumentNodes(
+          video.body(entry),
+          'speechSubtitle',
+        ).map((Expression e) => e.toSource()),
+        <String>['inputs.speechSubtitle'],
+        reason: entry,
+      );
+    }
+    final DartSource music = DartSource.library(
+      'lib/src/pages/implementations/music/music_lyrics_page.dart',
+    );
+    expect(
+      identifiersIn(music.body('_captureMiningInputs')),
+      contains('MusicLyricsSource'),
+    );
+    expect(
+      identifiersIn(music.body('_mineFromPopup')),
+      isNot(contains('MusicLyricsSource')),
+    );
+  });
 }

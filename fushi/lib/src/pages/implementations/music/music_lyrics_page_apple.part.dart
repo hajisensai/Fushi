@@ -497,6 +497,13 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           () => _nudgeOffset(kMusicLyricsOffsetStepMs),
           close: false,
         ),
+        if (musicLyricsCanAutoSync(_lyrics?.timeline))
+          action(
+            'music_lyrics_auto_sync',
+            FushiIcons.timer,
+            t.music_lyrics_auto_sync_action,
+            () => unawaited(_autoSyncLyrics()),
+          ),
         if (_engine.capabilities.abLoop)
           toggle(
             'music_lyrics_ab_loop',

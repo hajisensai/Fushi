@@ -522,6 +522,22 @@ class SrsMiner with AnkiNoteComposer {
     };
   }
 
+  /// 现存笔记的笔记类型 / 牌组 / 标签；不存在 / 已删为 null。
+  Future<MinedNoteMeta?> noteMeta(String noteId) async {
+    final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
+    if (live == null) return null;
+    final (SrsNoteView note, SrsNoteTypeView type) = live;
+    final SrsDeckTree tree = await store.deckTree();
+    return MinedNoteMeta(
+      noteTypeName: type.name,
+      deckNames: <String>{
+        for (final SrsCardCacheRow c in await store.cardsOfNote(noteId))
+          if (tree[c.deckId] != null) tree.fullName(c.deckId),
+      }.toList()..sort(),
+      tags: note.tags,
+    );
+  }
+
   /// 按字段名写一条现存笔记的部分字段（未给出的字段、标签、排程都不动）。
   Future<void> writeFieldsByName(
     String noteId,
