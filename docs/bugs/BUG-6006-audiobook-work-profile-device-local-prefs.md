@@ -5,5 +5,5 @@
   - 审查时否掉的初版做法（PR #5071 第一个提交）：给发音链各消费方默认套 `WorkProfileScope.lookupView` 的只读快照。问题：①会话内在设置里改兜底声音写的是全局 live，读的却是进书时冻结的视图，改了不生效；②音频源配置 / 倍速等非作品级键也被悄悄改成跟作品配置，越过会话白名单；③「选择音频源」菜单（`listLookupAudioCandidates`）没跟着改，菜单首项与单击 ♪ 不再一致。
 - **[x] ② 已加自动化测试** — `fushi/test/profile/work_profile_parked_device_local_test.dart`（会话内读停放值、写停放键、live 不动、离开读回全局；停放空串 = 不兜底；没停放过沿用 live）。
 - **[ ] ③ 遗留（同类，待拍板）** — 页面背景图片（`kPageBackdropProfileParkedPrefKeyPrefixes`）同为按配置停放的设备本地键，作品会话里背景样式跟作品走、图片却不跟。接进 `workParkedDeviceLocalPrefKeys` 前要先改 `ThemeNotifier` 的孤儿图片清扫口径（按 live / 停放键扫，会话内写停放键后 `skipParkedUid` 判据要重看），属用户可见行为变化，需上拍板台。
-- **[ ] ④ 待决策** — 音频源配置（`audio_source_configs` / `audio_sources`）、TTS 倍速是否应成为作品级键（例：英语书绑定配置想用英语音频源）。目前它们不在会话白名单，会话内读写都是全局；要跟作品走应加进 `isWorkScopedPrefKey` 与设置树的作品层叶子，而不是让消费方读视图快照。
+- **[x] ④ 已修复（拍板 AZeE3s35vj 选 a）** — 单词音频源成为作品级键：来源列表（`audio_source_configs` / `audio_sources`）、本地发音库登记（`local_audio_dbs` 及旧的单库键）、TTS 兜底倍速（`tts_fallback_speed`）进 `WorkProfileScope.wordAudioPrefKeys`，设置树从「其他」分出「单词音频源」叶子，作品 / 媒体类型 / 语言三层都能单独设置；分出来之前写的组合按 `SettingsNode.carvedFrom` 读，已单独设置的音频源不丢。原生发音库句柄随会话重绑（`AppPrefMirror.localAudioNativeLibraryHandle`）。同步收发、按内容删除、启动整理走 `LocalAudioManager.global`，不写进打开着的作品的配置。测试：`fushi/test/profile/work_profile_word_audio_test.dart`、`packages/fushi_engine/test/profile/combo_rows_test.dart`。
 - **备注**：AZeE3s35vj（默认配置下开英语书，英语发音失效，重开恢复）无稳定复现，根因未证实；若再出现需日志。

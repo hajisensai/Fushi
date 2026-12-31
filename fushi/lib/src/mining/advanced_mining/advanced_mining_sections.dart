@@ -278,7 +278,7 @@ class AdvancedMiningSentencePanel extends StatelessWidget {
       Center(
         child: _DashedAddButton(
           label: t.popup_ctx_prev_plus,
-          onPressed: c.locked || c.prevAtMax
+          onPressed: c.sentencesFrozen || c.prevAtMax
               ? null
               : () => unawaited(c.adjustContext(prevDir: true, plus: true)),
         ),
@@ -295,12 +295,35 @@ class AdvancedMiningSentencePanel extends StatelessWidget {
         Center(
           child: _DashedAddButton(
             label: t.popup_ctx_next_plus,
-            onPressed: c.locked || c.nextAtMax
+            onPressed: c.sentencesFrozen || c.nextAtMax
                 ? null
                 : () => unawaited(c.adjustContext(prevDir: false, plus: true)),
           ),
         ),
       );
+    if (c.contextLocked case final bool contextLocked) {
+      column
+        ..add(const SizedBox(height: 12))
+        ..add(
+          Center(
+            child: AdvancedMiningChoiceChip(
+              label: t.popup_ctx_lock,
+              selected: contextLocked,
+              onSelected: c.locked
+                  ? null
+                  : () => unawaited(c.setContextLocked(!contextLocked)),
+            ),
+          ),
+        )
+        ..add(const SizedBox(height: 4))
+        ..add(
+          _caption(
+            context,
+            contextLocked ? t.popup_ctx_locked_hint : t.popup_ctx_lock_hint,
+            align: TextAlign.center,
+          ),
+        );
+    }
     if (showShortcutHint) {
       column
         ..add(const SizedBox(height: 12))
@@ -387,14 +410,16 @@ class AdvancedMiningSentencePanel extends StatelessWidget {
           context,
           tooltip: t.popup_ctx_edit_start,
           icon: FushiIcons.edit,
-          onPressed: c.locked ? null : () => c.startEdit(slot, index, text),
+          onPressed: c.sentencesFrozen
+              ? null
+              : () => c.startEdit(slot, index, text),
         ),
       if (!current && !editingThis && removed)
         _iconAction(
           context,
           tooltip: t.popup_ctx_sentence_restore,
           icon: FushiIcons.undo,
-          onPressed: c.locked
+          onPressed: c.sentencesFrozen
               ? null
               : () => unawaited(c.setSentenceRemoved(slot, index, false)),
         )
@@ -403,7 +428,7 @@ class AdvancedMiningSentencePanel extends StatelessWidget {
           context,
           tooltip: t.popup_ctx_sentence_remove,
           icon: FushiIcons.close,
-          onPressed: c.locked
+          onPressed: c.sentencesFrozen
               ? null
               : () => unawaited(c.dismissSentence(slot, index)),
         ),

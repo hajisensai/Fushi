@@ -35,6 +35,7 @@
   "profile_combo_leaf_mining_target": "カードの保存先",
   "profile_combo_leaf_other": "その他の設定",
   "profile_combo_leaf_srs_library": "復習ライブラリ",
+  "profile_combo_leaf_word_audio": "単語音声ソース",
   "profile_combo_migration_conflict_item": "${language} + ${mediaType}：${items} は「${languageProfile}」ではなく「${mediaProfile}」から取得されるようになりました",
   "profile_combo_migration_conflicts_title": "メディアタイプが言語より優先されるようになりました",
   "profile_combo_migration_ignored_item": "「${profile}」を紐付けた ${count} ${scope}：${items}",
