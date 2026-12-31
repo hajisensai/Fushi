@@ -6,10 +6,13 @@
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 void main() {
@@ -128,7 +131,14 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'initialize readyPromise must catch failures',
     );
-    final String happyBody = initializeBody.substring(0, catchIdx);
+    final int thenAt = initializeBody.indexOf('.then(() => {');
+    expect(thenAt, inInclusiveRange(0, catchIdx - 1));
+    final String happyBody = balancedBlockFrom(
+      initializeBody,
+      thenAt,
+      lexicon: SourceLexicon.js,
+    );
+    expect(thenAt + happyBody.length, lessThan(catchIdx));
     expect(
       happyBody.contains('this.notifyRestoreComplete();'),
       isTrue,
@@ -146,13 +156,14 @@ void main() {
 
   test('restore handler validates and gates the reported document generation '
       'before settling Dart state', () {
-    final String webview = readReaderSources(
-      dart: const <String>[
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ],
-      engine: const <String>['install', 'wheel_paged'],
+    final DartSource web = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
     );
-    final String callback = _extractRestoreHandlerCallback(webview);
+    final String callback = web.code(
+      nodesOf<SwitchMember>(web.unit).singleWhere(
+        (m) => m.toSource().startsWith('case ReaderRestoreComplete():'),
+      ),
+    );
 
     // The generation comes from the envelope every event carries (G3, BUG-3796):
     // [ReaderJsEnvelope.split] is the single validator, the router drops an
@@ -191,12 +202,9 @@ void main() {
     // 「回报的代次必须是当前在飞的那一代」由阅读位置机判（RestoreCompleted，机测
     // 「旧代的回执被忽略，不完成当前导航」）；收尾副作用只在它发出 RestoreSucceeded
     // 之后执行。这里钉回执原样交给位置机、页面不在入口处自己做收尾。
-    final int gateStart = navigation.indexOf('void _acceptRestoreComplete({');
-    expect(gateStart, greaterThanOrEqualTo(0));
-    final String gate = navigation.substring(
-      gateStart,
-      navigation.indexOf('\n  }\n', gateStart),
-    );
+    final String gate = DartSource(
+      navigation,
+    ).bodyCode('_acceptRestoreComplete');
     expect(
       RegExp(
         r'RestoreCompleted\(\s*'
@@ -365,12 +373,21 @@ void main() {
       const String opening = 'window.fushiReader = Object.assign({';
       final int open = mode.indexOf(opening);
       expect(open, greaterThanOrEqualTo(0));
-      final int close = mode.indexOf('\n});', open);
-      expect(close, greaterThan(open));
-      final String composition = mode.substring(open, close);
+      final String structural = maskJsCommentsAndStrings(mode);
+      final int args = structural.indexOf('(', open);
+      int depth = 1;
+      int close = args;
+      while (depth > 0 && ++close < structural.length) {
+        if (structural[close] == '(') depth++;
+        if (structural[close] == ')') depth--;
+      }
+      expect(depth, 0);
       expect(
-        composition.contains('restoreToCharOffset: async function(charOffset)'),
-        isTrue,
+        structural.indexOf(
+          'restoreToCharOffset: async function(charOffset)',
+          args,
+        ),
+        inInclusiveRange(args + 1, close - 1),
         reason: 'restoreToCharOffset must be defined inside the VN composition',
       );
       final int boot = mode.indexOf('R.bootInitializeOnLoad(C, function() {');
@@ -382,13 +399,19 @@ void main() {
             'hit an undefined method and strand #fushi-cloak (BUG-718 blank screen)',
       );
       expect(
-        mode.substring(boot).contains('R.restoreInitialPosition(C, false)'),
+        balancedBlockFrom(
+          mode,
+          boot,
+          lexicon: SourceLexicon.js,
+        ).contains('R.restoreInitialPosition(C, false)'),
         isTrue,
         reason: 'VN boot restores through the shared three-way restore entry',
       );
       final String core = readerEngineFile('core');
-      final String bootFn = core.substring(
-        core.indexOf('R.bootInitializeOnLoad = function(C, afterInitialize) {'),
+      final String bootFn = methodBody(
+        core,
+        'R.bootInitializeOnLoad = function(C, afterInitialize)',
+        lexicon: SourceLexicon.js,
       );
       expect(
         bootFn.indexOf('R.assertInterface(C);'),
@@ -430,9 +453,11 @@ void main() {
 
   test('BUG-1742: VN 的正文根取 sourceRoot，绝不是 document', () {
     final String shell = readerEngineFile('mode_vn');
-    final int start = shell.indexOf('  contentRoot: ');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = shell.substring(start, start + 200);
+    final String body = methodBody(
+      shell,
+      'contentRoot: function()',
+      lexicon: SourceLexicon.js,
+    );
     // detachChapterSource 把整章正文搬进游离的 sourceRoot；从 document 取根
     // 就等于回到 BUG-1742 那条静默落空的老路。
     expect(
@@ -444,11 +469,11 @@ void main() {
 
   test('BUG-1742: 选择器跟随走「字符偏移 → 屏」链路，而不是滚动', () {
     final String shell = readerEngineFile('mode_vn');
-    final int start = shell.indexOf('  highlightSelectorCue: ');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = shell.indexOf('  scrollToSearchMatch: ', start);
-    expect(end, greaterThan(start));
-    final String body = shell.substring(start, end);
+    final String body = methodBody(
+      shell,
+      'highlightSelectorCue: async function',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       body.contains('this.contentRoot()'),
       isTrue,
@@ -476,13 +501,11 @@ void main() {
     final String shell = readerEngineFile('mode_vn');
     // 只切 scrollToSearchMatch 这一个成员（到下一个同级成员为止）：其后的
     // highlightSearchMatchOnScreen 是在**当前屏克隆**上建高亮，那里用 createWalker 是对的。
-    final int start = shell.indexOf('  scrollToSearchMatch: ');
-    expect(start, greaterThanOrEqualTo(0));
-    final Match? next = RegExp(
-      r'\n  [A-Za-z_$][\w$]*: ',
-    ).firstMatch(shell.substring(start + 1));
-    expect(next, isNotNull);
-    final String body = shell.substring(start, start + 1 + next!.start);
+    final String body = methodBody(
+      shell,
+      'scrollToSearchMatch: function',
+      lexicon: SourceLexicon.js,
+    );
     // 分页版用 createWalker()（只走当前屏）+ scrollToRange（VN 无此方法）——
     // 照搬过来在 VN 下只会在当前屏内找，跨屏命中永远找不到。
     expect(
@@ -507,46 +530,11 @@ void main() {
   });
 }
 
-String _extractRestoreHandlerCallback(String source) {
-  const String handlerMarker = 'case ReaderRestoreComplete():';
-  final int handlerStart = source.indexOf(handlerMarker);
-  expect(
-    handlerStart,
-    greaterThanOrEqualTo(0),
-    reason: 'Dart must handle the onRestoreComplete event',
-  );
-  final int next = source.indexOf('\n      case ', handlerStart + 1);
-  expect(next, greaterThan(handlerStart));
-  return source.substring(handlerStart, next);
-}
-
-String _extractBraceBlock(String source, String marker) {
-  final int markerStart = source.indexOf(marker);
-  expect(
-    markerStart,
-    greaterThanOrEqualTo(0),
-    reason: 'missing source marker: $marker',
-  );
-  return _extractBraceBlockAt(source, markerStart);
-}
-
-String _extractBraceBlockAt(String source, int start) {
-  final int bodyStart = source.indexOf('{', start);
-  expect(bodyStart, greaterThanOrEqualTo(0), reason: 'missing block body');
-  int depth = 0;
-  for (int index = bodyStart; index < source.length; index++) {
-    final String char = source[index];
-    if (char == '{') {
-      depth++;
-    } else if (char == '}') {
-      depth--;
-      if (depth == 0) {
-        return source.substring(bodyStart, index + 1);
-      }
-    }
-  }
-  fail('source block braces are unbalanced');
-}
+String _extractBraceBlock(String source, String marker) => balancedBlockFrom(
+  maskJsComments(source),
+  source.indexOf(marker),
+  lexicon: SourceLexicon.js,
+);
 
 bool _hasGenerationAwareRestoreCall(String source) {
   return RegExp(

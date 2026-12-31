@@ -90,6 +90,7 @@ function loadRuntime(responder, opts = {}) {
   };
   sandbox.self = sandbox;
   vm.createContext(sandbox);
+  windowObj.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'video-favorite.js'), 'utf8'), sandbox, { filename: 'video-favorite.js' });
   return {
     vf: windowObj.fushiVideoFavorite, sent, toasts, location,
@@ -240,6 +241,9 @@ function loadBackground(serverReply) {
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   };
   sandbox.self = sandbox;
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'), sandbox, { filename: 'background.js' });
   return {
     posts,

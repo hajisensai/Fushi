@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart';
 
 /// BUG-007 回归守卫（源码扫描）：有声书「遇到图片暂停播放几秒」的图片检测必须用
 /// **cue 推进锚点间 DOM 判定**，不得退回 `IntersectionObserver` 视口可见性。
@@ -18,7 +21,13 @@ void main() {
   final String src = File(
     'lib/src/media/audiobook/audiobook_bridge.dart',
   ).readAsStringSync();
-
+  final DartSource bridge = DartSource(src);
+  final String highlight = stringValue(bridge.initializer('_highlightFn'));
+  final String advance = methodBody(
+    highlight,
+    '__fushiImagePauseAdvance = function',
+    lexicon: SourceLexicon.js,
+  );
   test('image-pause detection uses cue-advance anchor-span DOM check', () {
     expect(
       src,
@@ -86,11 +95,11 @@ void main() {
         reason:
             'CSS-highlights 路径从 cueRangesMap 取 sentenceAudioHighlight cue 的 range 锚点',
       );
-      final int sasIdx = src.indexOf(
+      final String sasFn = methodBody(
+        stringValue(bridge.initializer('_sentenceAudioFn')),
         '__fushiHighlightSentenceAudioCueById = function',
+        lexicon: SourceLexicon.js,
       );
-      expect(sasIdx, greaterThan(-1));
-      final String sasFn = src.substring(sasIdx, sasIdx + 600);
       expect(
         sasFn,
         contains('__fushiImagePauseAdvance'),
@@ -103,10 +112,7 @@ void main() {
   test('image-reveal scroll is gated by pauseEnabled (TODO-724 defect a)', () {
     // __fushiImagePauseAdvance 须接收 pauseEnabled 参数，且仅 reveal && pauseEnabled
     // 才滚到插图——imagePauseSec=0 关闭图片暂停时绝不把视口滚到图（用户报告症状）。
-    final int fnIdx = src.indexOf('__fushiImagePauseAdvance = function');
-    expect(fnIdx, greaterThan(-1));
-    // TODO-1178：函数体前增了揭遮罩注释/调用，门控右移，窗口从 400 放宽到 800。
-    final String fn = src.substring(fnIdx, fnIdx + 800);
+    final String fn = advance;
     // BUG-2536 起多一个 fromChapterStart（章首锚点）参数，pauseEnabled 门控不变。
     expect(
       fn,
@@ -144,10 +150,12 @@ void main() {
       contains('window.__fushiHighlightSentenceAudioCueById('),
       reason: 'sentenceAudioHighlight 路径仍是图片暂停检测入口',
     );
-    final int callIdx = src.indexOf(
-      'window.__fushiHighlightSentenceAudioCueById(',
-    );
-    final String call = src.substring(callIdx, callIdx + 120);
+    final String call = nodesOf<AdjacentStrings>(bridge.body('highlight'))
+        .map(bridge.code)
+        .singleWhere(
+          (String s) =>
+              s.contains('window.__fushiHighlightSentenceAudioCueById('),
+        );
     expect(
       call,
       contains(r'$reveal, $pauseEnabled'),
@@ -175,17 +183,9 @@ void main() {
       final String navSrc = File(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       ).readAsStringSync();
-      final int restoreIdx = navSrc.indexOf(
-        'void _onRestoreComplete({required bool revealed})',
-      );
-      expect(restoreIdx, greaterThan(-1));
-      // 截到下一个方法 _startProgressPoll 之前，确保重置在恢复完成方法体内。
-      final int endIdx = navSrc.indexOf(
-        'void _startProgressPoll()',
-        restoreIdx,
-      );
-      expect(endIdx, greaterThan(restoreIdx));
-      final String restoreBody = navSrc.substring(restoreIdx, endIdx);
+      final String restoreBody = DartSource(
+        navSrc,
+      ).bodyCode('_onRestoreComplete');
       expect(
         restoreBody,
         contains('AudiobookBridge.resetImagePauseAnchor'),
@@ -206,11 +206,11 @@ void main() {
     );
 
     // helper 只针对带 blurred 类的 img/svg，并 remove('blurred')。
-    final int rbIdx = src.indexOf('__fushiRevealBlurredBetween = function');
-    expect(rbIdx, greaterThan(-1));
-    final int rbEnd = src.indexOf('};', rbIdx);
-    expect(rbEnd, greaterThan(rbIdx));
-    final String rbFn = src.substring(rbIdx, rbEnd);
+    final String rbFn = methodBody(
+      highlight,
+      '__fushiRevealBlurredBetween = function',
+      lexicon: SourceLexicon.js,
+    );
     // TODO-1367：改为扫描区间内全部 img/svg（含尚未 load、此刻还没 blurred 类的懒图），
     // 对每张登记 reveal key + 去 blurred；未开图片模糊由前置 __fushiImageRevealKey 守卫早退
     // 保证 no-op。
@@ -232,10 +232,7 @@ void main() {
 
     // __fushiImagePauseAdvance 在 pause 门控（if (!crossed) return false）之前
     // 调用揭遮罩：与图片暂停解耦，无论是否跨图/是否开暂停都揭已读区间的图。
-    final int adv = src.indexOf('__fushiImagePauseAdvance = function');
-    expect(adv, greaterThan(-1));
-    // 窗口要盖住 BUG-2536 加的章首锚点行（fromChapterStart → document.body）。
-    final String advFn = src.substring(adv, adv + 700);
+    final String advFn = advance;
     final int revealCall = advFn.indexOf(
       '__fushiRevealBlurredBetween(prev, el)',
     );

@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_menu_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
@@ -10,7 +11,23 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
+
+String? _receiverLeafName(Expression? expr) => switch (expr) {
+  SimpleIdentifier(:final String name) => name,
+  PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+  PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+  _ => null,
+};
+
+bool _isMenuDismissReceiver(Expression? expr) {
+  final String? leaf = _receiverLeafName(expr);
+  if (leaf == null) return false;
+  return leaf.endsWith('menuDismiss') || leaf.endsWith('MenuDismiss');
+}
 
 /// 页面库拆成子对象后，「菜单盖在 WebView 上」的宿主跨了几个文件：页面库构造
 /// WebView 并注入遮罩脚本，子对象弹菜单 / attach 遮罩桥。这里登记宿主库 → 子对象
@@ -188,42 +205,88 @@ assert.deepEqual(calls,['${WebViewMenuDismissBridge.handlerName}'],'只回报一
     // 正向发现：一个 Dart 库（含 part 文件）里既构造 InAppWebView 又调 showFushiMenu，
     // 就是「菜单盖在 WebView 上」的宿主。
     String norm(String path) => File(path).absolute.uri.normalizePath().path;
-    final Map<String, String> libraries = <String, String>{};
-    final RegExp partOf = RegExp(r"^part of '([^']+)';", multiLine: true);
+    final Map<String, List<SourceFile>> libraries =
+        <String, List<SourceFile>>{};
     for (final SourceFile entity in dartSourcesUnder('lib')) {
-      final String source = entity.text;
-      final RegExpMatch? owner = partOf.firstMatch(source);
-      final String lib = owner == null
+      String? partOfUri;
+      if (entity.text.contains('part of')) {
+        for (final Directive d in entity.unit.directives) {
+          if (d is PartOfDirective) {
+            partOfUri = d.uri?.stringValue;
+            break;
+          }
+        }
+      }
+      final String lib = partOfUri == null
           ? norm(entity.path)
-          : norm('${entity.file.parent.path}/${owner.group(1)}');
-      libraries[lib] = <String>[?libraries[lib], source].join('\n');
+          : norm('${entity.file.parent.path}/$partOfUri');
+      (libraries[lib] ??= <SourceFile>[]).add(entity);
     }
     // 页面库拆出的子对象文件并入宿主库一起判（菜单 / 遮罩桥不必与 WebView 同文件）。
     _splitHostFiles.forEach((String owner, List<String> files) {
       final String key = norm(owner);
       expect(libraries.containsKey(key), isTrue, reason: '路径过期：$owner');
       for (final String file in files) {
-        final String? source = libraries.remove(norm(file));
-        expect(source, isNotNull, reason: '路径过期：$file');
-        libraries[key] = '${libraries[key]}\n$source';
+        final List<SourceFile>? moved = libraries.remove(norm(file));
+        expect(moved, isNotNull, reason: '路径过期：$file');
+        libraries[key]!.addAll(moved!);
       }
     });
-    final RegExp webView = RegExp(r'(?<![A-Za-z_])InAppWebView\(');
     final List<String> hosts = <String>[];
     final List<String> missing = <String>[];
-    libraries.forEach((String lib, String source) {
-      if (!webView.hasMatch(source) ||
-          !RegExp(r'showFushi(Context)?Menu<').hasMatch(source)) {
-        return;
+    libraries.forEach((String lib, List<SourceFile> files) {
+      final bool mayHaveWebView = files.any(
+        (SourceFile f) => f.text.contains('InAppWebView'),
+      );
+      final bool mayShowMenu = files.any(
+        (SourceFile f) => f.text.contains('showFushi'),
+      );
+      if (!mayHaveWebView || !mayShowMenu) return;
+      int webViews = 0;
+      bool showsMenu = false;
+      int scripts = 0;
+      bool attached = false;
+      for (final SourceFile f in files) {
+        final CompilationUnit unit = f.unit;
+        for (final InstanceCreationExpression c
+            in nodesOf<InstanceCreationExpression>(unit)) {
+          if (constructedNameOf(c).type == 'InAppWebView') {
+            webViews++;
+          }
+        }
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+          final String name = call.methodName.name;
+          final Expression? recv = receiverOf(call);
+          if ((isBareCall(call) && name == 'InAppWebView') ||
+              (recv is SimpleIdentifier && recv.name == 'InAppWebView')) {
+            webViews++;
+          } else if (isBareCall(call) &&
+              (name == 'showFushiMenu' || name == 'showFushiContextMenu')) {
+            showsMenu = true;
+          } else if (name == 'attach' &&
+              _isMenuDismissReceiver(receiverOf(call))) {
+            attached = true;
+          }
+        }
+        for (final PrefixedIdentifier p in nodesOf<PrefixedIdentifier>(unit)) {
+          if (p.thisOrAncestorOfType<Comment>() != null) continue;
+          if (p.prefix.name == 'WebViewMenuDismissBridge' &&
+              p.identifier.name == 'userScript') {
+            scripts++;
+          }
+        }
+        for (final PropertyAccess p in nodesOf<PropertyAccess>(unit)) {
+          if (p.thisOrAncestorOfType<Comment>() != null) continue;
+          final Expression? recv = receiverOf(p);
+          if (p.propertyName.name == 'userScript' &&
+              recv is SimpleIdentifier &&
+              recv.name == 'WebViewMenuDismissBridge') {
+            scripts++;
+          }
+        }
       }
+      if (webViews == 0 || !showsMenu) return;
       hosts.add(lib);
-      final int webViews = webView.allMatches(source).length;
-      final int scripts = 'WebViewMenuDismissBridge.userScript'
-          .allMatches(source)
-          .length;
-      final bool attached = RegExp(
-        r'[Mm]enuDismiss\.attach\(',
-      ).hasMatch(source);
       if (scripts < webViews || !attached) {
         missing.add(
           '$lib（WebView $webViews 处，注入脚本 $scripts 处，attach: $attached）',

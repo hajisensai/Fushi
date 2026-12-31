@@ -50,6 +50,50 @@ void main() {
       expect(s.voiceOf('A・B'), 'va');
       expect(s.voiceOf('C'), 'd');
     });
+
+    test('是不是继承自系列，跟着实际用的那份声音走', () {
+      // 用的是本书给成员 B 配的，系列的默认声音没用上。
+      final TtsCast member = cast(<String, String>{
+        'B': 'vb',
+      }, series: CastVoiceAssignment(defaultVoice: 'd'));
+      expect(member.voiceOf('A・B'), 'vb');
+      expect(member.voiceInherited('A・B'), isFalse);
+
+      // 用的是系列给成员 A 配的。
+      final TtsCast seriesMember = cast(
+        <String, String>{},
+        series: CastVoiceAssignment(byCharacter: <String, String>{'A': 'va'}),
+      );
+      expect(seriesMember.voiceOf('A・B'), 'va');
+      expect(seriesMember.voiceInherited('A・B'), isTrue);
+
+      final TtsCast joint = cast(<String, String>{
+        'A・B': 'j',
+      }, series: CastVoiceAssignment(byCharacter: <String, String>{'A': 'va'}));
+      expect(joint.voiceOf('A・B'), 'j');
+      expect(joint.voiceInherited('A・B'), isFalse);
+
+      final TtsCast seriesDefault = cast(
+        <String, String>{},
+        series: CastVoiceAssignment(defaultVoice: 'd'),
+      );
+      expect(seriesDefault.voiceOf('A・B'), 'd');
+      expect(seriesDefault.voiceInherited('A・B'), isTrue);
+
+      // 系列的「角色 × 类型」比本书的「角色」细，实际用的是系列的。
+      final TtsCast seriesKind = cast(
+        <String, String>{'A': 'va'},
+        series: CastVoiceAssignment(
+          byCharacterKind: <String, Map<CastLineKind, String>>{
+            'A': <CastLineKind, String>{CastLineKind.spoken: 'vs'},
+          },
+        ),
+      );
+      expect(seriesKind.voiceOf('A'), 'vs');
+      expect(seriesKind.voiceInherited('A'), isTrue);
+
+      expect(cast(<String, String>{}).voiceInherited('A・B'), isFalse);
+    });
   });
 
   group('TtsCast', () {

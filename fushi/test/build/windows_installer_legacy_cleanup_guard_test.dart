@@ -36,12 +36,12 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'installer script must contain a [$section] section',
     );
-    final String after = iss.substring(start + section.length + 2);
-    final RegExpMatch? next = RegExp(
-      r'^\[[A-Za-z]',
-      multiLine: true,
-    ).firstMatch(after);
-    return next == null ? after : after.substring(0, next.start);
+    return iss
+        .split('\n')
+        .skipWhile((String line) => line != '[$section]')
+        .skip(1)
+        .takeWhile((String line) => !RegExp(r'^\[[A-Za-z]').hasMatch(line))
+        .join('\n');
   }
 
   /// `[InstallDelete]` 段里真正生效的指令行（去掉空行与 `;` 注释行）。

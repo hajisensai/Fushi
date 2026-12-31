@@ -108,7 +108,7 @@ class DistBatchResult {
   /// exited 0 with a green `done` and no error, yet suites it was given have no
   /// event at all. A runner says that only when every suite it was given
   /// passed, so the events of these were lost on the way; which way is not
-  /// known, and neither is a red test (BUG-6969: 4 suites, "which test failed is
+  /// known, and neither is a red test (BUG-6986: 4 suites, "which test failed is
   /// not known ... no green elsewhere clears it", so they were re-run by
   /// hand). Run once more elsewhere; unreported there too is still not green.
   /// Any error, or a runner that exited red, is a verdict as before.

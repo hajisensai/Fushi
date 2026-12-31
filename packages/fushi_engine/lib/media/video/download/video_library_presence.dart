@@ -5,15 +5,19 @@
 /// 作品对应的合集。两边只能问这里，不各自扫一遍任务表 / 合集表再各自解释。
 ///
 /// 语义是**单作品**的：同一部作品可能在不同资料源身份下下过、订过，凭给出的身份认出库里
-/// 的作品之后，按它的全部作品级身份一次查齐；还没入库的只认调用方给出的那些身份，这里不做
-/// 跨源映射。
+/// 的作品之后，按它的作品级身份一次查齐（只取与主身份管同样大一块的，见
+/// [sameScopeVideoIdentities]）；还没入库的只认调用方给出的那些身份，这里不做跨源映射。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart'
+    show isWholeShowVideoProvider, sameScopeVideoIdentities;
 import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
+import 'package:fushi_engine/media/video/library/release_file_roles.dart'
+    show releaseSharedRoot;
 import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/stored_video_card.dart'
     show videoEntrySeasonOf;
@@ -288,13 +292,19 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   final List<VideoMetadataProviderIdentityRow> workIdentities = work == null
       ? const <VideoMetadataProviderIdentityRow>[]
       : await database.getVideoMetadataProviderIdentities(workId: work.id);
-  identities.addAll(<({String provider, String externalId})>[
-    for (final VideoMetadataProviderIdentityRow row in workIdentities)
-      ?_normalizedIdentity((
-        provider: row.provider,
-        externalId: row.externalId,
-      )),
-  ]);
+  // 续作的作品常由补充资料带上整部剧的 id，那边的下载不是它的集。
+  identities.addAll(
+    sameScopeVideoIdentities(
+      identities.first.provider,
+      <({String provider, String externalId})>[
+        for (final VideoMetadataProviderIdentityRow row in workIdentities)
+          ?_normalizedIdentity((
+            provider: row.provider,
+            externalId: row.externalId,
+          )),
+      ],
+    ),
+  );
   // 身份查询按 [videoIdentityFold] 两边相等筛（外部 id 大小写不敏感），是这里口径的
   // 超集；外部 id 在这里区分大小写，用同一套函数逐行收窄。
   final Map<String, VideoDownloadJobRow> jobs = <String, VideoDownloadJobRow>{
@@ -386,6 +396,10 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   final AssignedDirectorySeasons directorySeasons =
       await AssignedDirectorySeasons.load(database);
   final Set<StoredPath> libraryPaths = bookPaths.toSet();
+  final Map<String, Map<String, int>> packSeasons = _packDirectorySeasons(
+    releaseSeasons,
+    jobFiles,
+  );
   for (final VideoDownloadJobFileRow file in jobFiles) {
     // 只有 active / completed 的任务才算「这一集的文件已经有人管」。
     //
@@ -397,7 +411,8 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     // 是个终态写入，此后 `subscriptionItemStillClaimed` 永远返回 true，这一集被
     // 静默判了永久跳过。真正已经入库的集数由合集条目那一段（[_libraryNumbering]）兜
     // 住，不依赖这里的任务扫描。
-    final String lifecycle = jobs[file.jobId]!.lifecycle;
+    final VideoDownloadJobRow job = jobs[file.jobId]!;
+    final String lifecycle = job.lifecycle;
     final int? season = file.season;
     final int? episode = file.episode;
     if (season == null ||
@@ -418,23 +433,43 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     }
     final VideoNameInfo name = parseVideoFilename(_releaseNameOf(file));
     final (String, int)? clue = VideoReleaseSeasons.clueOf(name);
-    // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）。
-    if (clue == null) {
-      library.claim(season, episode);
-      // 没写季号的，当时放在哪一季是默认的；现在认得出作品自己是第几季，那一集也算已有。
-      if (name.season == null) {
-        library.claim(releaseSeasons.seasonOf(name), episode);
-      }
-      continue;
-    }
-    // 季号当时可能是从末尾裸数字读出来的：落在哪一季、现在按名字读是哪一季，都算已有。文件
-    // 已经入库绑定的，落在哪一季以绑定为准。
-    if (!library.boundPaths.contains(
-      normalizeVideoPath(storedPathNamingText(file.finalAbsolutePath)),
-    )) {
+    // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）。当时放在哪一季算已有；末尾带
+    // 裸数字的，季号当时可能是从数字读出来的，文件已经入库绑定就以绑定为准。
+    if (clue == null ||
+        !library.boundPaths.contains(
+          normalizeVideoPath(storedPathNamingText(file.finalAbsolutePath)),
+        )) {
       library.claim(season, episode);
     }
-    library.claim(releaseSeasons.seasonOf(name), episode, clue: clue);
+    // 明写着季号的不会再变；别的现在该放哪一季，那一季的这一集也算已有。
+    if (name.season != null) continue;
+    final int? directory = packSeasons[file.jobId]?[file.originalRelativePath];
+    // 任务要的季只在整部剧里分得出是哪些集：一季一个条目的，条目的任务下的就是那一季。旧版本
+    // 还把末尾的数字当成过任务要的季。
+    final int? wanted =
+        isWholeShowVideoProvider(job.metadataProvider ?? '') &&
+            job.season != clue?.$2
+        ? job.season
+        : null;
+    library.claim(
+      releaseSeasons.placedSeasonOf(
+        name,
+        directory: directory,
+        requested: wanted,
+      ),
+      episode,
+      clue: clue,
+    );
+    // 订阅派的任务，要的季是发布编号换算之后的（`Show - 15` 是 S02E03）：不看它要的季读一遍，换算
+    // 出来正是那一季的才算。
+    final int unasked = releaseSeasons.placedSeasonOf(
+      name,
+      directory: directory,
+    );
+    if (library.numbering.canonicalOf(unasked, episode, clue: clue).$1 ==
+        wanted) {
+      library.claim(unasked, episode, clue: clue);
+    }
   }
 
   return VideoLibraryPresence(
@@ -460,6 +495,34 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
 /// 下载文件当初的发布文件名。
 String _releaseNameOf(VideoDownloadJobFileRow file) =>
     p.posix.basename(file.originalRelativePath.replaceAll(r'\', '/'));
+
+/// 各任务的多目录合集包里目录写着的季号：任务 id → 文件相对路径 → 季号。
+Map<String, Map<String, int>> _packDirectorySeasons(
+  VideoReleaseSeasons seasons,
+  List<VideoDownloadJobFileRow> files,
+) {
+  final Map<String, List<VideoDownloadJobFileRow>> byJob =
+      <String, List<VideoDownloadJobFileRow>>{};
+  for (final VideoDownloadJobFileRow file in files) {
+    if (file.kind == 'video' || file.kind == 'extra') {
+      (byJob[file.jobId] ??= <VideoDownloadJobFileRow>[]).add(file);
+    }
+  }
+  return <String, Map<String, int>>{
+    for (final MapEntry<String, List<VideoDownloadJobFileRow>> job
+        in byJob.entries)
+      job.key: seasons.directorySeasonsOf(
+        releaseEpisodeDirectories(<String>[
+          for (final VideoDownloadJobFileRow file in job.value)
+            if (file.kind == 'video') file.originalRelativePath,
+        ]),
+        sharedRoot: releaseSharedRoot(<String>[
+          for (final VideoDownloadJobFileRow file in job.value)
+            file.originalRelativePath,
+        ]),
+      ),
+  };
+}
 
 /// 名字写的就是作品自己的文件（`Babylon 5 - 04`）绑在哪几季。路径上写着它绑的那一季的不算：可能
 /// 就是照那个季号绑上的，说明不了作品自己是第几季。

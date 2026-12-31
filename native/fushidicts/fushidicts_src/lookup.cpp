@@ -643,9 +643,14 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
               }
               entry.result.term.score = std::max(entry.result.term.score, term.score);
               if (merged_any) {
+                // 路径到达的先后取决于变形表的遍历序，不能带进释义顺序：词典间按注册序，
+                // 词典内按记录偏移（词典原始行序），与原形精确查词的顺序一致。
                 std::ranges::stable_sort(entry.result.term.glossaries,
                                          [&dict_rank_of](const GlossaryEntry& a, const GlossaryEntry& b) {
-                                           return dict_rank_of(a.dict_name) < dict_rank_of(b.dict_name);
+                                           const int rank_a = dict_rank_of(a.dict_name);
+                                           const int rank_b = dict_rank_of(b.dict_name);
+                                           if (rank_a != rank_b) return rank_a < rank_b;
+                                           return a.record_offset < b.record_offset;
                                          });
                 rebuild_term_rules(entry.result.term);
               }
@@ -1028,9 +1033,9 @@ void Lookup::filter_by_pos(std::vector<TermResult>& terms, const DeinflectionRes
     if (requires_pos) {
       const std::string own = explicit_rules(rules);
       if (own.empty()) return false;
-      return pos_conditions == 0 || (deinflector_.rules_to_conditions(own) & pos_conditions) != 0;
+      return pos_conditions == 0 || (deinflector_.rules_to_conditions(own, d.language) & pos_conditions) != 0;
     }
-    return (deinflector_.rules_to_conditions(rules) & pos_conditions) != 0;
+    return (deinflector_.rules_to_conditions(rules, d.language) & pos_conditions) != 0;
   };
   // BUG-6199：逐行（逐条 glossary）把关，不拿同键各行 rules 的并集——并集会让 `ly` 的
   // 纯重定向行（rules v，「lie 的废弃异体」）替它的名词行放行 lying → ly，也会让名词行

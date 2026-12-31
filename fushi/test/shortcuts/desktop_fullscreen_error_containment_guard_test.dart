@@ -18,41 +18,72 @@
 /// 这条守卫钉的是不变式（异常必须留在 try 里），不是某个方法名。
 library;
 
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
+
+const Set<String> _kWindowApiOwners = <String>{
+  'windowManager',
+  'WindowManipulator',
+};
+
+/// [expr] 是从窗口 API 起头的调用链（`windowManager.isFullScreen()`、
+/// `windowManager.isFullScreen().then(…)`）：看链头，不只看最外层调用的接收者。
+bool _startsWithWindowApiCall(Expression expr) {
+  final Expression e = expr.unParenthesized;
+  return _kWindowApiOwners.contains(e.beginToken.lexeme) &&
+      nodesOf<MethodInvocation>(e).isNotEmpty;
+}
 
 void main() {
   group('desktop fullscreen error containment', () {
     test('平台分支一律 `return await`，异常不得逃出 try', () {
-      final String source = maskComments(
-        File('lib/src/shortcuts/global_navigation.dart').readAsStringSync(),
+      final DartSource source = DartSource.file(
+        'lib/src/shortcuts/global_navigation.dart',
       );
 
       // 先证明判据落在真实代码上：锚点没了就是改名 / 搬家，守卫不能静默变空转。
+      final FunctionDeclaration readFn =
+          source.declaration(
+                'readDesktopWindowFullscreen',
+                kind: DeclKind.function,
+              )
+              as FunctionDeclaration;
       expect(
-        source,
-        contains('Future<bool?> readDesktopWindowFullscreen()'),
-        reason: '锚点函数不见了——守卫失去判据，请跟着改名更新',
+        readFn.returnType?.toSource(),
+        'Future<bool?>',
+        reason: '锚点函数签名变了——守卫失去判据，请跟着更新',
       );
+      final FunctionDeclaration setFn =
+          source.declaration(
+                'setDesktopWindowFullscreen',
+                kind: DeclKind.function,
+              )
+              as FunctionDeclaration;
       expect(
-        source,
-        contains('Future<bool?> setDesktopWindowFullscreen('),
-        reason: '锚点函数不见了——守卫失去判据，请跟着改名更新',
+        setFn.returnType?.toSource(),
+        'Future<bool?>',
+        reason: '锚点函数签名变了——守卫失去判据，请跟着更新',
       );
+
+      int awaitedCount = 0;
+      final List<String> bare = <String>[];
+      for (final ReturnStatement ret in nodesOf<ReturnStatement>(source.unit)) {
+        final Expression? expr = ret.expression?.unParenthesized;
+        if (expr == null) continue;
+        if (expr is AwaitExpression) {
+          if (_startsWithWindowApiCall(expr.expression)) awaitedCount++;
+        } else if (_startsWithWindowApiCall(expr)) {
+          bare.add(ret.toSource());
+        }
+      }
+
       expect(
-        RegExp(
-          r'return\s+await\s+(windowManager|WindowManipulator)\.',
-        ).allMatches(source).length,
+        awaitedCount,
         greaterThanOrEqualTo(3),
         reason: '这些分支本来就该直接返回原生读数，一条都没有说明结构已经变了',
       );
-
-      final List<String> bare = RegExp(
-        r'return\s+(?!await\b)(windowManager|WindowManipulator)\.[A-Za-z]+\(',
-      ).allMatches(source).map((RegExpMatch m) => m.group(0)!).toList();
 
       expect(
         bare,

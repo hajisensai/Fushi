@@ -10,6 +10,7 @@ import 'package:fushi/src/media/download_tasks/apple/apple_download_task_slice.d
 import 'package:fushi/src/media/download_tasks/download_page_skin.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskCoverThumb;
+import 'package:fushi/src/media/downloads/download_action_feedback.dart';
 import 'package:fushi/src/media/downloads/subscription_episodes.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -67,10 +68,7 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_se
         isVideoSubscriptionBtSiteMissingError,
         kVideoSubscriptionCheckFailedError;
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
-    show
-        HostSubscriptionHost,
-        HostSubscriptionRejected,
-        VideoDownloadSubscriptionRuleEdit;
+    show HostSubscriptionHost, VideoDownloadSubscriptionRuleEdit;
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 typedef VideoDownloadSubscriptionAction =
@@ -211,24 +209,6 @@ class _VideoDownloadSubscriptionsPanelState
   AppSubscriptionHost get _host =>
       ref.read(appProvider).downloadCenter.full.appDownloadHost.subscriptions;
 
-  /// host 拒绝（没有下载后端 / 订阅已停用等）→ 提示，不当成未捕获错误。
-  Future<void> _guard(Future<void> Function() action) async {
-    try {
-      await action();
-    } on HostSubscriptionRejected catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        FushiSnackBar(
-          content: Text(switch (e.reason) {
-            'unsupported' => t.download_backend_not_configured,
-            'disabled' => t.download_subscription_disabled_enable_first,
-            _ => e.message,
-          }),
-        ),
-      );
-    }
-  }
-
   Future<void> _setAutoDisableDays(int days) async {
     await writeVideoDownloadSubscriptionAutoDisableDays(
       ref.read(preferencesRepositoryProvider),
@@ -240,18 +220,18 @@ class _VideoDownloadSubscriptionsPanelState
   Future<void> _setEnabled(
     VideoDownloadSubscriptionRow subscription,
     bool enabled,
-  ) => _guard(() => _host.setEnabled(subscription.subscriptionId, enabled));
+  ) => _host.setEnabled(subscription.subscriptionId, enabled);
 
   Future<void> _checkOne(VideoDownloadSubscriptionRow subscription) async {
     if (!subscription.enabled) return;
-    await _guard(() => _host.checkNow(subscription.subscriptionId));
+    await _host.checkNow(subscription.subscriptionId);
   }
 
   Future<void> _checkAll() async {
     if (_checkingAll) return;
     setState(() => _checkingAll = true);
     try {
-      await _guard(() => _host.checkNow(null));
+      await runDownloadAction(context, () => _host.checkNow(null));
     } finally {
       if (mounted) setState(() => _checkingAll = false);
     }
@@ -270,7 +250,7 @@ class _VideoDownloadSubscriptionsPanelState
       nearTrigger: true,
     );
     if (!confirmed) return;
-    await _guard(() => _host.delete(subscription.subscriptionId));
+    await _host.delete(subscription.subscriptionId);
   }
 
   /// 编辑订阅（窄合并，见 [HostSubscriptionHost.update]）：只写白名单列（搜索词 /
@@ -294,24 +274,22 @@ class _VideoDownloadSubscriptionsPanelState
           sources: sources,
         );
     if (result == null || !mounted) return;
-    await _guard(
-      () => _host.update(
-        subscription.subscriptionId,
-        VideoDownloadSubscriptionRuleEdit(
-          searchQuery: Value<String>(result.searchQuery),
-          startAfterEpisode: Value<int?>(result.startAfterEpisode),
-          subtitlePolicy: Value<String>(result.subtitlePolicy.name),
-          // 用户没动过目标来源就**不写这一列**（result.targetSourceId 为 null）。
-          // 无条件写会在原绑定当前不可用时把它改写成别的库，见
-          // [VideoDownloadSubscriptionEdit.targetSourceId] 的说明。
-          targetSourceId: result.targetSourceId == null
-              ? const Value<int?>.absent()
-              : Value<int?>(result.targetSourceId),
-          // 字幕组 / 分辨率 / 标题关键词：同样只在用户改过时写（null = 没动）。
-          filterJson: result.filterJson == null
-              ? const Value<String>.absent()
-              : Value<String>(result.filterJson!),
-        ),
+    await _host.update(
+      subscription.subscriptionId,
+      VideoDownloadSubscriptionRuleEdit(
+        searchQuery: Value<String>(result.searchQuery),
+        startAfterEpisode: Value<int?>(result.startAfterEpisode),
+        subtitlePolicy: Value<String>(result.subtitlePolicy.name),
+        // 用户没动过目标来源就**不写这一列**（result.targetSourceId 为 null）。
+        // 无条件写会在原绑定当前不可用时把它改写成别的库，见
+        // [VideoDownloadSubscriptionEdit.targetSourceId] 的说明。
+        targetSourceId: result.targetSourceId == null
+            ? const Value<int?>.absent()
+            : Value<int?>(result.targetSourceId),
+        // 字幕组 / 分辨率 / 标题关键词：同样只在用户改过时写（null = 没动）。
+        filterJson: result.filterJson == null
+            ? const Value<String>.absent()
+            : Value<String>(result.filterJson!),
       ),
     );
   }
@@ -326,11 +304,9 @@ class _VideoDownloadSubscriptionsPanelState
       await _checkOne(subscription);
       return;
     }
-    await ref
-        .read(downloadCenterProvider)
-        .full
-        .videoDownloadPipelineService
-        ?.retryJob(job.jobId);
+    await requireDownloadPipeline(
+      ref.read(downloadCenterProvider).full.videoDownloadPipelineService,
+    ).retryJob(job.jobId);
   }
 
   @override
@@ -430,6 +406,9 @@ class _VideoDownloadSubscriptionsPanelState
 }
 
 /// 可注入动作的纯 UI，窄屏和交互测试不依赖完整 [AppModel]。
+///
+/// 单条订阅的动作（检查 / 启停 / 编辑 / 删除 / 重试一集）失败直接抛：这里统一接住并
+/// 提示（[runDownloadAction]），调用方不用各自兜。[onCheckAll] 自己负责提示。
 ///
 /// @design dual
 /// Fushi / 墨水屏：平铺行 + 分隔线；Apple：一张 inset 分组卡，行可左右滑（立即检查、
@@ -531,7 +510,7 @@ class _VideoDownloadSubscriptionsViewState
     if (_busy.contains(subscriptionId)) return;
     setState(() => _busy.add(subscriptionId));
     try {
-      await action();
+      await runDownloadAction(context, action);
     } finally {
       if (mounted) setState(() => _busy.remove(subscriptionId));
     }
@@ -973,7 +952,8 @@ class _MenuFace extends StatelessWidget {
 }
 
 /// 一格的底与边（图例和行里的格子共用）。颜色只来自主题色；墨水屏没有色彩，改用
-/// 实底 / 粗边 / 删除线区分。与设计系统无关：取 [FushiRoleColors] 的语义色。
+/// 实底 / 粗边 / 删除线区分。颜色取 [FushiRoleColors] 的语义色，「已入库」取
+/// [DownloadPageSkin.libraryEpisodeColors]。
 class SubscriptionEpisodeMark extends StatelessWidget {
   const SubscriptionEpisodeMark({
     required this.state,

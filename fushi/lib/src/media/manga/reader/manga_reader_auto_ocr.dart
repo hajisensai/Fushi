@@ -88,7 +88,7 @@ Future<MangaReaderVolumeOcrOutcome> startMangaReaderVolumeOcr({
   required MangaOcrWizardEngines engines,
   required MangaOcrJobRegistry registry,
   required MangaOcrEnginePreference preference,
-  required String lensLanguage,
+  required String? lensLanguage,
   required Future<bool> Function() confirmLensUpload,
   MangaOcrEngineId? requiredEngine,
   bool automatic = false,

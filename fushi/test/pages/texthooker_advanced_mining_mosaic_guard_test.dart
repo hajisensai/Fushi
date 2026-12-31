@@ -67,7 +67,8 @@ void main() {
       final int call = code.indexOf('return_mineActiveLine(');
       expect(call, isNonNegative);
       expect(read, greaterThan(call));
-      expect(code.substring(call, read).contains('await'), isFalse);
+      final int wait = code.indexOf('await', call);
+      expect(wait, anyOf(-1, greaterThan(read)));
     }
   });
 

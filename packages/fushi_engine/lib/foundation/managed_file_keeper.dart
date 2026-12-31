@@ -191,6 +191,7 @@ final class ManagedFileKeeper {
        _ledger = ManagedFileLedger(
          _db,
          areas ?? rootRegistry.hostRoots.managedAreas,
+         schemaVersion: kFushiDbSchemaVersion,
          now: now,
        );
 
@@ -917,7 +918,11 @@ Future<bool> discardIntoManagedReclaim(
   required bool isDir,
 }) async {
   final Map<String, (int, int)> before = await _contentOf(path, isDir: isDir);
-  return ManagedFileLedger(db, rootRegistry.hostRoots.managedAreas).discard(
+  return ManagedFileLedger(
+    db,
+    rootRegistry.hostRoots.managedAreas,
+    schemaVersion: kFushiDbSchemaVersion,
+  ).discard(
     buildStoredPathMapper(
       rootRegistry.hostRoots,
       DatabaseDefinedRoots.none,

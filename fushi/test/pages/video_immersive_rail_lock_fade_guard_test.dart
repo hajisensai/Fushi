@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫（TODO-1287）：沉浸模式退出按钮「不会消失」的回归防护。
@@ -15,102 +17,70 @@ import 'video_fushi_page_source_corpus.dart';
 /// media_kit controls 跑不了 headless（rail / 锁按钮都需真 controller），故锁源码结构
 /// 不变量（与 [video_lock_button_fade_parity_guard_test] /
 /// [video_immersion_button_hover_guard_test] 同理）。
-String _section(String src, String startToken, String endToken) {
-  final int start = src.indexOf(startToken);
-  expect(start, greaterThanOrEqualTo(0), reason: '缺少 $startToken');
-  final int end = src.indexOf(endToken, start);
-  expect(end, greaterThan(start), reason: '$startToken 后缺少 $endToken');
-  return src.substring(start, end);
-}
-
 void main() {
-  late String src;
-  setUpAll(() {
-    src = readVideoFushiSource();
-  });
-
-  test('存在 _withImmersiveLockAutoHide wrapper', () {
-    expect(
-      src.contains(
-        'Widget _withImmersiveLockAutoHide({required Widget child})',
-      ),
-      isTrue,
-      reason: '应有沉浸退出按钮自动淡出 wrapper _withImmersiveLockAutoHide',
-    );
-  });
-
-  test(
-    '_withImmersiveLockAutoHide 与默认锁按钮同款门控（判据 / 时长 / 曲线 / IgnorePointer / hover 保活）',
-    () {
-      final String body = _section(
-        src,
-        'Widget _withImmersiveLockAutoHide({required Widget child})',
-        'Widget _buildVideoSideActionRail(',
-      );
-      expect(
-        body.contains('_lockButtonVisible.value || _lockButtonHovered.value'),
-        isTrue,
-        reason: '可见性判据应与默认锁按钮一致：_lockButtonVisible OR _lockButtonHovered',
-      );
-      expect(
-        body.contains('duration: _videoControlsTransitionDuration'),
-        isTrue,
-        reason: '淡入淡出时长应读控制条同源真相源（不再硬编码）',
-      );
-      // BUG-1301：曲线 / IgnorePointer / AnimatedOpacity 三项搬进共享
-      // FadingChromeGate，调用点只剩 visible + duration。断言随之拆两半：
-      // 这里断「走了共享门控且没覆盖默认曲线」，组件那半由
-      // expectFadingChromeGateContract 断。
-      expect(
-        body.contains('FadingChromeGate('),
-        isTrue,
-        reason: 'on-rail 沉浸退出钮应走共享门控 FadingChromeGate',
-      );
-      expect(
-        body.contains('curve:'),
-        isFalse,
-        reason: '调用点不得覆盖曲线，否则绕开 FadingChromeGate 的 easeInOut 默认值',
-      );
-      expectFadingChromeGateContract();
-      expect(
-        body.contains('_lockButtonHoverKeepAlive(child: child)'),
-        isTrue,
-        reason: 'hover 保活让鼠标悬在按钮上时顶住可见并续命淡出定时',
-      );
-    },
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
   );
 
-  test('沉浸态侧栏整层必须经 _withImmersiveLockAutoHide 包裹（不再裸渲染常驻可见）', () {
-    final String railBody = _section(
-      src,
-      'Widget _buildVideoSideActionRail(',
-      'Widget _buildVideoSideRailFor(',
-    );
-    final int lockedIdx = railBody.indexOf('if (_immersiveLocked.value)');
-    expect(lockedIdx, greaterThanOrEqualTo(0), reason: '沉浸锁定态必须单独分支');
-    final int wrapIdx = railBody.indexOf(
-      '_withImmersiveLockAutoHide(',
-      lockedIdx,
+  const String wrapper = '_withImmersiveLockAutoHide';
+  test('沉浸退出按钮自动淡出 wrapper 接收必需的 child', () {
+    final MethodDeclaration method =
+        page.declaration(wrapper) as MethodDeclaration;
+    expect(method.returnType?.toSource(), 'Widget');
+    expect(method.parameters?.toSource(), '({required Widget child})');
+  });
+
+  test('默认锁按钮和沉浸退出按钮共用淡出门控和 hover 保活', () {
+    final FunctionBody body = page.body(wrapper);
+    final Expression gate = callsNamed(body, 'FadingChromeGate').single;
+    expect(namedArgumentOf(gate, 'visible')?.toSource(), 'visible');
+    expect(
+      sameCode(
+        variableInitializerIn(body, 'visible').toSource(),
+        '_lockButtonVisible.value || _lockButtonHovered.value',
+      ),
+      isTrue,
     );
     expect(
-      wrapIdx,
-      greaterThan(lockedIdx),
-      reason: '沉浸态侧栏必须经 _withImmersiveLockAutoHide 自动淡出',
+      namedArgumentOf(gate, 'duration')?.toSource(),
+      '_videoControlsTransitionDuration',
     );
-    // wrapper 内包的是沉浸布局的两条侧栏（左右都走同一个循环）。
-    final int railsIdx = railBody.indexOf(
-      'VideoImmersiveSlot.railSlots',
-      wrapIdx,
-    );
-    final int itemsIdx = railBody.indexOf(
-      'items: _immersiveRailItems(',
-      wrapIdx,
-    );
-    expect(railsIdx, greaterThan(wrapIdx), reason: 'wrapper 应包住沉浸布局的左右侧栏');
+    expect(namedArgumentNodes(body, 'curve'), isEmpty);
     expect(
-      itemsIdx,
-      greaterThan(wrapIdx),
-      reason: '沉浸态侧栏按钮应取自沉浸布局（_immersiveRailItems）',
+      sameCode(
+        namedArgumentOf(gate, 'child')!.toSource(),
+        '_lockButtonHoverKeepAlive(child: child)',
+      ),
+      isTrue,
+    );
+    expectFadingChromeGateContract();
+  });
+
+  test('沉浸分支把左右侧栏一起放进自动淡出层', () {
+    final IfStatement locked =
+        nodesOf<IfStatement>(
+          page.body('_buildVideoSideActionRail'),
+        ).singleWhere(
+          (IfStatement branch) =>
+              branch.expression.toSource() == '_immersiveLocked.value',
+        );
+    final Expression layer = callsNamed(locked.thenStatement, wrapper).single;
+    final Expression child = namedArgumentOf(layer, 'child')!;
+    final ForElement rails = nodesOf<ForElement>(child).singleWhere(
+      (ForElement loop) =>
+          countExpressions(loop.forLoopParts, 'VideoImmersiveSlot.railSlots') ==
+          1,
+    );
+    final Expression rail = callsNamed(
+      rails.body,
+      '_buildVideoSideRailFor',
+    ).single;
+    expect(
+      sameCode(
+        namedArgumentOf(rail, 'items')!.toSource(),
+        '_immersiveRailItems(immersive, side)',
+      ),
+      isTrue,
     );
   });
 }

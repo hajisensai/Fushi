@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-210 / TODO-146 守卫（源码扫描，沿用 reader_init_page_width_guard_static_test.dart
 /// 范式）。
 ///
@@ -24,10 +26,7 @@ void main() {
   ).readAsStringSync();
 
   String syncPageSizeBody() {
-    final int fnStart = src.indexOf('Future<void> _syncPageSize()');
-    expect(fnStart, isNonNegative, reason: '找不到 _syncPageSize');
-    final int fnEnd = src.indexOf('  @override', fnStart);
-    return src.substring(fnStart, fnEnd > fnStart ? fnEnd : src.length);
+    return DartSource(src).bodyCode('_syncPageSize');
   }
 
   test('_syncPageSize body no longer uses zero-tolerance exact inequality', () {
@@ -48,11 +47,9 @@ void main() {
         isTrue,
         reason: '_syncPageSize 必须经视口 controller 的已分页基线判定视口变化。',
       );
-      final int take = viewport.indexOf('takeViewportResize(Size size) {');
-      expect(take, isNonNegative);
       expect(
-        viewport
-            .substring(take, take + 400)
+        DartSource(viewport)
+            .bodyCode('takeViewportResize')
             .contains('readerViewportNeedsRepaginate('),
         isTrue,
         reason:

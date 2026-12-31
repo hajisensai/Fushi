@@ -2,15 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
-
-String _slice(String source, String startMarker, String endMarker) {
-  final int start = source.indexOf(startMarker);
-  expect(start, isNonNegative, reason: 'missing source marker: $startMarker');
-  final int end = source.indexOf(endMarker, start + startMarker.length);
-  expect(end, greaterThan(start), reason: 'missing end marker: $endMarker');
-  return source.substring(start, end);
-}
 
 /// 按顺序在「掩注释 + 折叠空白」后的语料上找各步：`dart format` tall style
 /// 会把实参折到下一行（如 `markAutoFrameAfterWrite(` 换行 `candidateUid,`），
@@ -49,11 +42,9 @@ void main() {
   });
 
   test('视频导入自动封面统一保持 operation -> mutation 锁顺序', () {
-    final String gate = _slice(
+    final String gate = DartSource(
       dialogSource,
-      'Future<T> _runVideoImportCoverMutation<T>(',
-      'Future<CoverMetaStore?> _admitAutoFrameCoverWrite(',
-    );
+    ).bodyCode('_runVideoImportCoverMutation');
     _expectOrdered(gate, <String>[
       'VideoScrapeOperationGate.tryEnterOperation()',
       'VideoCoverMutationGate.runExclusive<T>',
@@ -62,29 +53,20 @@ void main() {
     ]);
     expect(gate, contains('if (lease == null) return action(false)'));
 
-    final String admission = _slice(
+    final String admission = DartSource(
       dialogSource,
-      'Future<CoverMetaStore?> _admitAutoFrameCoverWrite(',
-      'Future<void> _commitAutoFrameCoverWrite(',
-    );
+    ).bodyCode('_admitAutoFrameCoverWrite');
     expect(admission, contains('allowsAutoFrameWrite(bookUid)'));
-    final String commit = _slice(
+    final String commit = DartSource(
       dialogSource,
-      'Future<void> _commitAutoFrameCoverWrite(',
-      // 原 end marker `String playlistBookUid(` 已随 video_library_import.dart
-      // 搬进引擎包，在本文件里找不到 -> 切片直接失败（"missing end marker"）。
-      // 换成本文件里紧随其后的下一个顶层函数，切片范围与从前一致。
-      'Future<String> setVideoCoverFromPickedFile(',
-    );
+    ).bodyCode('_commitAutoFrameCoverWrite');
     expect(commit, contains('markAutoFrameAfterWrite(bookUid)'));
   });
 
   test('播放列表、单视频与流媒体把发布和指针提交留在统一临界区', () {
-    final String playlist = _slice(
+    final String playlist = DartSource(
       dialogSource,
-      'Future<void> _importPlaylistFromPath(',
-      'Future<void> _doImport()',
-    );
+    ).bodyCode('_importPlaylistFromPath');
     _expectOrdered(playlist, <String>[
       '_runVideoImportCoverMutation(',
       'admitSplitPlaylist(',
@@ -94,11 +76,7 @@ void main() {
       '_commitAutoFrameCoverWrite(',
     ]);
 
-    final String local = _slice(
-      dialogSource,
-      'Future<void> _doImport()',
-      'bool get _streamUrlValid',
-    );
+    final String local = DartSource(dialogSource).bodyCode('_doImport');
     _expectOrdered(local, <String>[
       '_runVideoImportCoverMutation(',
       'admitLocalFiles(',
@@ -113,11 +91,7 @@ void main() {
 
     // 流媒体导入的落库本体在门面 StreamVideoUrlImporter.importUrl（对话框与控制通道
     // 共用）；对话框的 _importStreamUrl 只经门面动手。
-    final String stream = _slice(
-      dialogSource,
-      'Future<StreamVideoUrlImport> importUrl(',
-      'Future<String?> _resolveYoutubeImportCover(',
-    );
+    final String stream = DartSource(dialogSource).bodyCode('importUrl');
     _expectOrdered(stream, <String>[
       '_runVideoImportCoverMutation(',
       'admitRemoteReferences(',
@@ -129,11 +103,9 @@ void main() {
       '_commitAutoFrameCoverWrite(',
     ]);
     expect(stream, contains('downloadCover: coverMetaStore != null'));
-    final String dialogStream = _slice(
+    final String dialogStream = DartSource(
       dialogSource,
-      'Future<void> _importStreamUrl(',
-      'void _handleDialogDrop(',
-    );
+    ).bodyCode('_importStreamUrl');
     expect(
       compactCode(dialogStream),
       contains('StreamVideoUrlImporter(widget.repo).importUrl('),
@@ -142,11 +114,9 @@ void main() {
   });
 
   test('YouTube 受保护或 maintenance 路径只取标题、不派生封面文件', () {
-    final String youtube = _slice(
+    final String youtube = DartSource(
       dialogSource,
-      'Future<String?> _resolveYoutubeImportCover(',
-      'String _subtitleFileNameForUrl(',
-    );
+    ).bodyCode('_resolveYoutubeImportCover');
     _expectOrdered(youtube, <String>[
       'resolveYoutubeMetadata(url)',
       'if (!downloadCover) return null',
@@ -157,11 +127,9 @@ void main() {
 
   test('系统外部打开的新视频也原子提交自动封面', () {
     // 入库逻辑在 external_video_ingest.dart（app 外打开与音乐库本地 MV 共用）。
-    final String gate = _slice(
+    final String gate = DartSource(
       externalIngestSource,
-      'Future<T> runExternalVideoCoverMutation<T>(',
-      'Future<ExternalVideoUpsert> upsertExternalVideoBook(',
-    );
+    ).bodyCode('runExternalVideoCoverMutation');
     _expectOrdered(gate, <String>[
       'VideoScrapeOperationGate.tryEnterOperation()',
       'VideoCoverMutationGate.runExclusive<T>',
@@ -170,17 +138,17 @@ void main() {
     ]);
     expect(gate, contains('if (lease == null) return action(false)'));
 
-    final String openExternal = _slice(
+    final String openExternal = DartSource(
       mainSource,
-      'Future<void> _openExternalVideo(',
-      'void _scheduleWindowsUpdateHandoffReconcile()',
+    ).bodyCode('_openExternalVideo');
+    expect(openExternal, contains('_ingestExternalVideo(videoPath)'));
+    expect(
+      DartSource(mainSource).bodyCode('_ingestExternalVideo'),
+      contains('upsertExternalVideoBook(repo, videoPath)'),
     );
-    expect(openExternal, contains('upsertExternalVideoBook(repo, videoPath)'));
-    final String upsert = externalIngestSource.substring(
-      externalIngestSource.indexOf(
-        'Future<ExternalVideoUpsert> upsertExternalVideoBook(',
-      ),
-    );
+    final String upsert = DartSource(
+      externalIngestSource,
+    ).bodyCode('upsertExternalVideoBook');
     _expectOrdered(upsert, <String>[
       'runExternalVideoCoverMutation(',
       'admitLocalFiles(',

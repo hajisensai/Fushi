@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
 import '../helpers/ttf_cmap.dart';
 
 /// 工具条按钮字形必须真的在打包的字体子集里。
@@ -33,9 +34,7 @@ void main() {
     ).readAsStringSync();
     final int start = source.indexOf('const wchar_t* SlotGlyph');
     expect(start, greaterThan(0), reason: '找不到 SlotGlyph 定义');
-    final int end = source.indexOf('\n}', start);
-    expect(end, greaterThan(start));
-    final String body = source.substring(start, end);
+    final String body = balancedBlockFrom(source, start);
 
     final Set<int> used = RegExp(r'L"\\u([0-9A-Fa-f]{4})"')
         .allMatches(body)

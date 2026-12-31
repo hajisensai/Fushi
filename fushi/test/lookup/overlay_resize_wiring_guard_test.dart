@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// Phase C（弹窗尺寸精细化 2026-07-13）源码级 guard。
 ///
 /// 「app 外瞬态覆盖查词窗拖角 resize」这条链横跨三个无法在本环境运行验证的表面：
@@ -65,17 +67,10 @@ void main() {
       );
       // 松手即时填充：_onOverlayResized 方法体内必须重触发 _renderStack，当前卡才即时
       // 长到新尺寸（否则回落到「下次查词才生效」）。切到方法边界内断言，避免全局误命中。
-      final int mStart = src.indexOf('void _onOverlayResized(');
+      final DartSource controller = DartSource.library(file.path);
       expect(
-        mStart,
-        greaterThanOrEqualTo(0),
-        reason: '_onOverlayResized 方法不存在/改名',
-      );
-      final int mEnd = src.indexOf('void _onJsMessage(', mStart);
-      final String body = src.substring(mStart, mEnd < 0 ? src.length : mEnd);
-      expect(
-        body.contains('_renderStack('),
-        isTrue,
+        callsNamed(controller.body('_onOverlayResized'), '_renderStack'),
+        isNotEmpty,
         reason: '拖完未重排当前卡——松手即时填充失效，退回下次查词才生效',
       );
     });

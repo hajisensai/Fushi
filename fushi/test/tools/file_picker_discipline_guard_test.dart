@@ -38,9 +38,11 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
-import '../helpers/scan_scale.dart';
 
 /// 统一入口自身——它就是那层分流实现，当然要调 file_picker。
 const String kPickerImpl =
@@ -367,6 +369,8 @@ void main() {
       final String code = maskCommentsAndScriptLines(
         File(path).readAsStringSync(),
       );
+      final CompilationUnit unit = DartSource.file(path).unit;
+      final List<MethodInvocation> allCalls = nodesOf<MethodInvocation>(unit);
       const List<String> members = <String>[
         'pickFiles',
         'getDirectoryPath',
@@ -374,12 +378,20 @@ void main() {
         'clearTemporaryFiles',
       ];
       for (final String member in members) {
-        final int anyCalls = RegExp(
-          r'\.\s*' + member + r'\s*\(',
-        ).allMatches(code).length;
-        final int innerCalls = RegExp(
-          r'\binner\s*\.\s*' + member + r'\s*\(',
-        ).allMatches(code).length;
+        final int anyCalls = allCalls
+            .where(
+              (MethodInvocation call) =>
+                  call.methodName.name == member && !isBareCall(call),
+            )
+            .length;
+        final int innerCalls = allCalls
+            .where(
+              (MethodInvocation call) =>
+                  call.methodName.name == member &&
+                  receiverOf(call) is SimpleIdentifier &&
+                  (receiverOf(call)! as SimpleIdentifier).name == 'inner',
+            )
+            .length;
         expect(innerCalls, 1, reason: '$path 必须把 $member 原样转给 inner（恰一次）');
         expect(
           anyCalls,
@@ -403,19 +415,18 @@ void main() {
         reason: '$path 的安装必须以 ${decorator.value.installGate} 为门',
       );
       // 唯一改写的参数是登记的那一个：其余参数名与被转发值同名（原样透传）。
-      final RegExp namedArg = RegExp(r'(\w+)\s*:\s*([\w.()]+)\s*,');
-      final Iterable<RegExpMatch> forwarded =
-          RegExp(r'\binner\s*\.\s*\w+\s*\(([^;]*?)\)\s*;')
-              .allMatches(code)
-              .expand(
-                (RegExpMatch call) => namedArg.allMatches(call.group(1)!),
-              );
+      final List<NamedArgument> forwarded = <NamedArgument>[
+        for (final MethodInvocation call in allCalls)
+          if (receiverOf(call) case SimpleIdentifier(name: 'inner'))
+            for (final Argument arg in call.argumentList.arguments)
+              if (arg is NamedArgument) arg,
+      ];
       expect(forwarded, isNotEmpty);
-      for (final RegExpMatch arg in forwarded) {
-        final String name = arg.group(1)!;
+      for (final NamedArgument arg in forwarded) {
+        final String name = arg.name.lexeme;
         if (name == rewrites) continue;
         expect(
-          arg.group(2),
+          arg.argumentExpression.toSource(),
           name,
           reason:
               '$path 改写了参数 $name——装饰层只许决定 $rewrites，'

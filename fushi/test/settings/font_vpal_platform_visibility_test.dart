@@ -33,53 +33,57 @@ void main() {
     await db.close();
   });
 
-  testWidgets('竖排比例字距：Linux 隐藏，其它平台只在竖排显示', (WidgetTester tester) async {
-    late SettingsContext settingsContext;
-    late SettingsItem item;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          appProvider.overrideWith(
-            (Ref ref) => AppModel(testPlatformServices()),
-          ),
-        ],
-        child: MaterialApp(
-          home: Consumer(
-            builder: (BuildContext context, WidgetRef ref, _) {
-              settingsContext = SettingsContext(
-                context: context,
-                ref: ref,
-                readerSource: ReaderFushiSource.instance,
-                refresh: () {},
-              );
-              item = buildSettingsSchema(settingsContext)
-                  .expand((SettingsDestination d) => d.sections)
-                  .expand((SettingsSection s) => s.items)
-                  .firstWhere(
-                    (SettingsItem i) => i.id == 'reading_display.font_vpal',
-                  );
-              return const SizedBox.shrink();
-            },
+  // 「直角引号」同理：Linux 不注入引号字体（见 ReaderVerticalQuoteFont.supported）。
+  for (final String id in <String>[
+    'reading_display.font_vpal',
+    'reading_display.vert_corner_quotes',
+  ]) {
+    testWidgets('$id：Linux 隐藏，其它平台只在竖排显示', (WidgetTester tester) async {
+      late SettingsContext settingsContext;
+      late SettingsItem item;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith(
+              (Ref ref) => AppModel(testPlatformServices()),
+            ),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (BuildContext context, WidgetRef ref, _) {
+                settingsContext = SettingsContext(
+                  context: context,
+                  ref: ref,
+                  readerSource: ReaderFushiSource.instance,
+                  refresh: () {},
+                );
+                item = buildSettingsSchema(settingsContext)
+                    .expand((SettingsDestination d) => d.sections)
+                    .expand((SettingsSection s) => s.items)
+                    .firstWhere((SettingsItem i) => i.id == id);
+                return const SizedBox.shrink();
+              },
+            ),
           ),
         ),
-      ),
-    );
+      );
 
-    bool visibleOn(TargetPlatform platform) {
-      debugDefaultTargetPlatformOverride = platform;
-      try {
-        return item.isVisible(settingsContext);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
+      bool visibleOn(TargetPlatform platform) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          return item.isVisible(settingsContext);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       }
-    }
 
-    await readerSettings.setWritingMode('vertical-rl');
-    expect(visibleOn(TargetPlatform.linux), isFalse);
-    expect(visibleOn(TargetPlatform.windows), isTrue);
-    expect(visibleOn(TargetPlatform.android), isTrue);
+      await readerSettings.setWritingMode('vertical-rl');
+      expect(visibleOn(TargetPlatform.linux), isFalse);
+      expect(visibleOn(TargetPlatform.windows), isTrue);
+      expect(visibleOn(TargetPlatform.android), isTrue);
 
-    await readerSettings.setWritingMode('horizontal-tb');
-    expect(visibleOn(TargetPlatform.windows), isFalse);
-  });
+      await readerSettings.setWritingMode('horizontal-tb');
+      expect(visibleOn(TargetPlatform.windows), isFalse);
+    });
+  }
 }

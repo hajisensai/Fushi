@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1361 guards: three Netflix browser-extension fixes, asserted in BOTH
 /// extension mirrors (bundled assets/ + real source tools/). Byte-identity of
 /// these files is enforced separately by
@@ -169,7 +171,13 @@ Map<String, Object?> _manifestToggles(String root) {
   final int to = src.indexOf(end);
   expect(from, isNonNegative, reason: '$root settings-manifest.js: no BEGIN');
   expect(to, greaterThan(from), reason: '$root settings-manifest.js: no END');
-  final Object? decoded = jsonDecode(src.substring(from + begin.length, to));
+  final String payload = balancedBlockFrom(
+    src,
+    src.indexOf('{', from + begin.length),
+    lexicon: SourceLexicon.js,
+  );
+  expect(src.indexOf(payload, from) + payload.length, lessThanOrEqualTo(to));
+  final Object? decoded = jsonDecode(payload);
   return ((decoded! as Map<String, Object?>)['toggles']!
       as Map<String, Object?>);
 }

@@ -1,6 +1,7 @@
 // BUG-4394：词典媒体 <img> 的 query 凭据。host 在 /api/extension/status 里报
 // dictionaryMediaKey: 'fmk1' 时，扩展改发由 token 派生的作用域 key（吊销签发凭据即失效、
-// 不把主凭据原值拼进 URL）；没有这个能力位（旧 host / FushiApiServer）照旧发原 token。
+// 不把主凭据原值拼进 URL）；host 答了话但没有这个能力位（旧 host / FushiApiServer）照旧发原 token；
+// 没问到（连不上 / 出错）时什么凭据都不给。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const nodeCrypto = require('node:crypto');
@@ -26,9 +27,11 @@ test('derive：fmk1. + 无填充 base64url(HMAC-SHA256(token, 常量))', async (
 
 /**
  * @param {object} o
- * @param {(n:number) => object|null} o.status 第 n 次（从 1 起）status 请求的回包体；null = 500
+ * @param {(n:number) => object|null|number} o.status 第 n 次（从 1 起）status 请求的回包体；null = 500，
+ *   数字 = 该 HTTP 状态码，抛错 = 连不上
+ * @param {object} [o.lookup] /api/lookup/dictionary 的回包体（旧 app 的探测），缺省 {}
  */
-function loadBackground({ status }) {
+function loadBackground({ status, lookup }) {
   const listeners = [];
   const calls = [];
   const chromeMock = new Proxy({}, {
@@ -53,6 +56,9 @@ function loadBackground({ status }) {
     if (path === '/api/extension/status') {
       body = status(calls.filter((p) => p === path).length);
       if (body == null) code = 500;
+      else if (typeof body === 'number') { code = body; body = null; }
+    } else if (path === '/api/lookup/dictionary' && lookup) {
+      body = lookup;
     }
     return {
       ok: code === 200, status: code,
@@ -106,12 +112,79 @@ test('启动检查失败：dictMediaConfig 自己查一次 status（单飞），
   assert.equal(bg.statusCalls(), 2);
 });
 
-test('能力位查询失败：本次回原 token、不写缓存，下次再查', async () => {
-  const bg = loadBackground({ status: () => null });
+const down = () => { throw new TypeError('Failed to fetch'); };
+for (const [name, status] of [
+  ['500', () => null], ['代理 502', () => 502], ['连不上', down], ['401', () => 401],
+  ['200 但不是 Fushi', () => ({ hello: 'portal' })], ['404 且查词端点也不是 Fushi 的', () => 404],
+]) {
+  test('能力位没问到（' + name + '）：不给任何凭据、不写缓存，下次再查', async () => {
+    const bg = loadBackground({ status });
+    await settle();
+    const r = await bg.send({ type: 'dictMediaConfig' });
+    assert.deepEqual({ ...r }, { ok: false, base: '', token: '' });
+    const before = bg.statusCalls();
+    await bg.send({ type: 'dictMediaConfig' });
+    assert.ok(bg.statusCalls() > before);
+  });
+}
+
+test('没有状态端点的旧 app（查词端点认得出是 Fushi）：回原 token', async () => {
+  const bg = loadBackground({ status: () => 404, lookup: { type: 'dictionaryResult' } });
   await settle();
   const r = await bg.send({ type: 'dictMediaConfig' });
-  assert.equal(r.token, 'k');
-  const before = bg.statusCalls();
-  await bg.send({ type: 'dictMediaConfig' });
-  assert.equal(bg.statusCalls(), before + 1);
+  assert.deepEqual([r.ok, r.token], [true, 'k']);
+});
+
+// ── 页面侧：没问到时不留旧值，每次查词前再问 ──
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+/** 真 bridge-shim.js；replies 是 dictMediaConfig 依次的回包（用完停在最后一个）。 */
+function loadBridgeShim(replies) {
+  const asked = [];
+  const storageListeners = [];
+  const window = { addEventListener() {} };
+  const sandbox = {
+    window, console, setTimeout, clearTimeout, URL, Promise,
+    document: { addEventListener() {}, documentElement: {} },
+    chrome: {
+      runtime: {
+        sendMessage(msg, cb) {
+          if (msg.type !== 'dictMediaConfig') return;
+          asked.push(msg);
+          cb(replies.length > 1 ? replies.shift() : replies[0]);
+        },
+        onMessage: { addListener() {} },
+      },
+      storage: { onChanged: { addListener(fn) { storageListeners.push(fn); } }, local: { get: async () => ({}) } },
+    },
+  };
+  sandbox.self = window;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), sandbox, { filename: 'bridge-shim.js' });
+  return { window, asked, storageChanged: () => storageListeners.forEach((fn) => fn({ host: {} }, 'local')) };
+}
+
+test('bridge-shim：加载时没问到 → 不设凭据；查词前再问，拿到后不再重复问', () => {
+  const p = loadBridgeShim([{ ok: false, base: '', token: '' }, { ok: true, base: 'http://h:1', token: 'fmk1.x' }]);
+  assert.equal(p.window.__fushiDictMedia, null);
+  p.window.__fushiEnsureDictMedia();
+  assert.deepEqual({ ...p.window.__fushiDictMedia }, { base: 'http://h:1', token: 'fmk1.x' });
+  p.window.__fushiEnsureDictMedia();
+  assert.equal(p.asked.length, 2);
+});
+
+test('bridge-shim：换了连接而新连接问不到 → 丢掉上一个连接的地址与凭据', () => {
+  const p = loadBridgeShim([{ ok: true, base: 'http://old:1', token: 'fmk1.x' }, { ok: false, base: '', token: '' }]);
+  p.storageChanged();
+  assert.equal(p.window.__fushiDictMedia, null);
+});
+
+test('页面弹窗 / 侧边栏 / 嵌套层都在查词（渲染）前补问', () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+  const before = (text, a, b) => { const i = text.indexOf(a); assert.ok(i >= 0, a); assert.ok(text.indexOf(b, i) > i, b); };
+  before(src('content.js'), 'window.__fushiEnsureDictMedia();', "sendMessage({ type: 'lookup'");
+  before(src('side-panel.js'), '    ensureDictMedia();\n    var request', 'sendRuntime(lookupMessage)');
+  before(src('nested-popup.js'), 'ensureDictMedia(); // 加载时没问到', 'window.renderPopup();');
 });

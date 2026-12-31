@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_audio/fushi_audio.dart' show SrtBook;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// PR #1697 审查阻断 2：纯字幕书（bookKey 空）不摆「同时删除统计数据」、执行时也
@@ -53,12 +54,7 @@ void main() {
     });
 
     test('单删字幕书：统计勾选受判据门控', () {
-      final int start = books.indexOf('Future<void> _confirmDeleteSrtBook(');
-      expect(start, isNonNegative);
-      final String body = books.substring(
-        start,
-        books.indexOf('\n  }\n', start),
-      );
+      final String body = DartSource(books).bodyCode('_confirmDeleteSrtBook');
       expect(
         compactCode(body),
         contains(
@@ -80,14 +76,9 @@ void main() {
           ),
         ),
       );
-      final int start = books.indexOf(
-        'Future<bool> _selectionHasStatisticsTarget(',
-      );
-      expect(start, isNonNegative);
-      final String body = books.substring(
-        start,
-        books.indexOf('\n  }\n', start),
-      );
+      final String body = DartSource(
+        books,
+      ).bodyCode('_selectionHasStatisticsTarget');
       expect(body, contains('srtBookOffersStatisticsDeletion('));
     });
   });

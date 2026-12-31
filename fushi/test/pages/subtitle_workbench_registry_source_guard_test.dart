@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-3000 守卫：字幕工作台的字幕来源不得绑在下载管线的生命周期上。
 ///
@@ -10,17 +10,19 @@ import 'package:test/test.dart';
 /// `DownloadCenterHost.subtitleSearchRegistry()`（管线不在时按同一份工厂现建）。
 void main() {
   test('AppSubtitleWorkbenchHost 经 subtitleSearchRegistry 取字幕来源', () {
-    final String source = File(
+    final DartSource page = DartSource.library(
       'lib/src/pages/implementations/subtitle_workbench_page.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf('class AppSubtitleWorkbenchHost');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('\n}\n', start);
-    final String host = source.substring(start, end);
-
-    expect(host, contains('appModel.downloadCenter.subtitleSearchRegistry()'));
+    );
+    const String host = 'AppSubtitleWorkbenchHost';
     expect(
-      host,
+      countExpressions(
+        page.body('subtitleRegistry', owner: host),
+        'appModel.downloadCenter.subtitleSearchRegistry()',
+      ),
+      1,
+    );
+    expect(
+      identifiersIn(page.typeDeclaration(host)),
       isNot(contains('videoSubtitleRegistry')),
       reason: '下载管线没起来时它是 null，字幕搜索不能依赖下载模块',
     );

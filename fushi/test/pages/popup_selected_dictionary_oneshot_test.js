@@ -66,8 +66,8 @@ async function payloadFor(sandbox, idx) {
         + JSON.stringify(before.selectedDictionary));
 
     assert.strictEqual(typeof sb.window.resetSelectedDictionaries, 'function',
-      'popup.js must expose window.resetSelectedDictionaries (mirror of '
-        + 'resetSentenceContextMirror) for the word-change reset path');
+      'popup.js must expose window.resetSelectedDictionaries '
+        + 'for the word-change reset path');
     assert.strictEqual(typeof sb.window.resetSelectedDictionariesForEntry, 'function',
       'popup.js must expose window.resetSelectedDictionariesForEntry for the '
         + 'per-entry mine-success clear path');

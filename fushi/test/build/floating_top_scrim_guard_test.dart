@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:analyzer/dart/ast/ast.dart'
-    show ConditionalExpression, Expression;
+    show ConditionalExpression, Expression, ListLiteral;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
@@ -330,29 +330,34 @@ void main() {
 
       // ① 页面整窗铺满：页面子树挂在 Positioned.fill 里（经 MediaQuery 拿顶部
       // 让位），不是 Column 里标题行下面的 Expanded。
-      final int page = bar.indexOf('child: widget.child');
-      expect(page, isNonNegative, reason: '找不到页面子树挂载点');
-      final int fill = bar.lastIndexOf('Positioned.fill(', page);
-      expect(fill, isNonNegative, reason: '页面子树必须挂在 Positioned.fill 里');
-      final String fillToPage = bar.substring(fill, page);
-      expect(fillToPage.contains('Expanded('), isFalse);
-      expect(fillToPage.contains('Column('), isFalse);
+      final DartSource title = DartSource(bar);
+      final Expression fill = nodesOf<Expression>(title.units.single)
+          .singleWhere((Expression e) {
+            if (!e.toSource().startsWith('Positioned.fill(')) return false;
+            final Expression? mq = namedArgumentOf(e, 'child');
+            return mq != null &&
+                mq.toSource().startsWith('MediaQuery(') &&
+                namedArgumentOf(mq, 'child')?.toSource() == 'widget.child';
+          });
+      expect(fill.toSource(), contains('top: mediaQuery.padding.top + inset'));
+      final ListLiteral children = fill.parent! as ListLiteral;
       expect(
-        RegExp(
-          r'Positioned\.fill\(\s*child: MediaQuery\(',
-        ).hasMatch(bar.substring(fill)),
+        callsNamed(title.units.single, 'Stack').any(
+          (Expression stack) =>
+              identical(namedArgumentOf(stack, 'children'), children),
+        ),
         isTrue,
-        reason: '页面经 MediaQuery 拿顶部让位，自身仍铺满整窗',
       );
-      expect(bar.contains('top: mediaQuery.padding.top + inset'), isTrue);
-
-      // ② 标题行是同一个 Stack 里压在页面上方的一层（Positioned 贴顶、定高），
-      // 不占版面高度。
       expect(
-        RegExp(
-          r'Positioned\(\s*top: 0,\s*left: 0,\s*right: 0,\s*'
-          r'height: FushiDesktopTitleBar\.height,',
-        ).hasMatch(bar.substring(page)),
+        callsNamed(children, 'Positioned').any(
+          (Expression p) =>
+              p.offset > fill.end &&
+              namedArgumentOf(p, 'top')?.toSource() == '0' &&
+              namedArgumentOf(p, 'left')?.toSource() == '0' &&
+              namedArgumentOf(p, 'right')?.toSource() == '0' &&
+              namedArgumentOf(p, 'height')?.toSource() ==
+                  'FushiDesktopTitleBar.height',
+        ),
         isTrue,
         reason: '标题行必须是页面之后、贴顶定高的 Positioned 叠层',
       );

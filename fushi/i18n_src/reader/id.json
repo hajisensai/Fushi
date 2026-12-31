@@ -323,6 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
+  "reader_vert_corner_quotes": "Tanda kutip sebagai kurung siku sudut",
   "reader_vert_kerning": "Kerning Font (Vertikal)",
   "reader_vert_text_orient": "Orientasi Teks",
   "reader_vertical": "Vertikal",

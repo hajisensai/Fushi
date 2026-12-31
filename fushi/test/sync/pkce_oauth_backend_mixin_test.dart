@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show ClassDeclaration, NamedType;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/pkce_oauth.dart';
 import 'package:fushi/src/sync/pkce_oauth_backend_mixin.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 /// Dropbox / OneDrive 共用的 PKCE 认证外壳 [PkceOAuthBackendMixin]。
 ///
@@ -194,12 +197,6 @@ void main() {
     // 类头锚点：`PkceOAuthBackendMixin` 只能在 with 列表里算数。两个文件的 dartdoc
     // 里就写着 `[PkceOAuthBackendMixin]`，扫全文件是恒真的——把 with 列表里的 mixin
     // 删掉，那种断言照样绿（真正会红的是编译器，不是这条守卫）。
-    const Map<String, String> declarations = <String, String>{
-      'lib/src/sync/dropbox_sync_backend.dart':
-          'class DropboxSyncBackend extends SyncBackend',
-      'lib/src/sync/onedrive_sync_backend.dart':
-          'class OneDriveSyncBackend extends SyncBackend',
-    };
     // 抽 mixin 之后，每个后端**唯一**剩下的自有认证代码就是 readStoredToken /
     // writeStoredToken 两个存储钩子。它们接错对家照样编译、照样跑绿所有行为测试，
     // 后果却是两个后端共用一份凭据：登录 Dropbox 顶掉 OneDrive 的 token。
@@ -215,12 +212,15 @@ void main() {
         expect(f.existsSync(), isTrue, reason: '$path 不存在（请从 fushi/ 包根跑测试）');
         final String src = f.readAsStringSync();
 
-        final int classAt = src.indexOf(declarations[path]!);
-        expect(classAt, isNonNegative, reason: '$path 的类声明变了，守卫需更新');
-        final int braceAt = src.indexOf('{', classAt);
-        expect(braceAt, greaterThan(classAt), reason: '$path 扫不到类头结尾');
+        final String own = ownProvider[path]!;
+        final ClassDeclaration backend =
+            DartSource(src).typeDeclaration('${own}SyncBackend')
+                as ClassDeclaration;
+        expect(backend.extendsClause?.superclass.name.lexeme, 'SyncBackend');
         expect(
-          src.substring(classAt, braceAt),
+          backend.withClause?.mixinTypes.map(
+            (NamedType type) => type.name.lexeme,
+          ),
           contains('PkceOAuthBackendMixin'),
           reason: '$path 的 with 列表里必须有 PkceOAuthBackendMixin',
         );
@@ -233,7 +233,6 @@ void main() {
           );
         }
 
-        final String own = ownProvider[path]!;
         final String other = own == 'Dropbox' ? 'OneDrive' : 'Dropbox';
         expect(
           src,
@@ -261,14 +260,9 @@ void main() {
       // `await super.signOut(repo: repo)` 挪到 revoke 前面，全套测试照样绿，
       // 而线上会拿 `Bearer null` 去 revoke——请求静默失败，服务端 token 永不撤销。
       const String path = 'lib/src/sync/dropbox_sync_backend.dart';
-      final String src = File(path).readAsStringSync();
-      const String anchor =
-          'Future<void> signOut({required SyncRepository repo';
-      final int at = src.indexOf(anchor);
-      expect(at, isNonNegative, reason: 'signOut 签名变了，守卫需更新');
-      final int end = src.indexOf('\n  }', at);
-      expect(end, greaterThan(at), reason: '扫不到 signOut 结尾，守卫需更新');
-      final String body = src.substring(at, end);
+      final String body = DartSource.file(
+        path,
+      ).bodyCode('signOut', owner: 'DropboxSyncBackend');
 
       final int revokeAt = body.indexOf('/auth/token/revoke');
       final int superAt = body.indexOf('super.signOut(');

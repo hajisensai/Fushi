@@ -323,6 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
+  "reader_vert_corner_quotes": "引用符をかぎ括弧で表示",
   "reader_vert_kerning": "カーニング（縦書き）",
   "reader_vert_text_orient": "文字の向き",
   "reader_vertical": "縦書き",

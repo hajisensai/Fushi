@@ -14,6 +14,7 @@ import 'package:fushi/src/models/cjk_font_families.dart'
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_vertical_quote_font.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 
@@ -288,6 +289,7 @@ class LyricsModeHtml {
     String followLabel = '',
     String? contentLanguage,
     String verticalTextOrientation = 'mixed',
+    bool verticalCornerQuotes = true,
     TargetPlatform? platform,
     bool showSkippedText = true,
     String keyBridgeScript = '',
@@ -430,9 +432,18 @@ body.ly-themed .lyrics-container > .ly-gap {
       platform: effectivePlatform,
       themed: theme != null,
     );
-    final String chainFontFamily = fontFamilyCss.isEmpty
+    final String baseFontFamily = fontFamilyCss.isEmpty
         ? lyricsFallbackFonts
         : '$fontFamilyCss, $lyricsFallbackFonts';
+    // 中文竖排的弯引号画成直角引号，与正文同一开关、同一判据。
+    final ReaderVerticalQuoteFont? quoteFont = ReaderVerticalQuoteFont.resolve(
+      enabled: verticalCornerQuotes,
+      vertical: vertical,
+      contentLanguage: contentLanguage,
+      platform: effectivePlatform,
+    );
+    final String chainFontFamily =
+        quoteFont?.prependTo(baseFontFamily) ?? baseFontFamily;
     // BUG-3606：竖排与正文同一套标点子集与同一判据（链首 + unicode-range）。
     final bool verticalPunctuation = ReaderVerticalPunctuationFont.appliesTo(
       vertical: vertical,
@@ -451,6 +462,7 @@ body.ly-themed .lyrics-container > .ly-gap {
         : '';
     final String bodyFontFaceCss = <String>[
       if (verticalPunctuation) ReaderVerticalPunctuationFont.fontFace(),
+      if (quoteFont != null) quoteFont.fontFace,
       if (contentAliasFaces.isNotEmpty) contentAliasFaces,
       if (fontFaceCss.isNotEmpty) fontFaceCss,
     ].join('\n');

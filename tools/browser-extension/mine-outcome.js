@@ -7,6 +7,9 @@
 // resp 形状见 background.js：HTTP 成功 {ok:true,status,data}；非 2xx {ok:false,status,data:null}；
 // fetch 抛异常（连接被拒/超时/DNS）{ok:false,error}。
 //
+// 没制成时 resp.connection 是 background 的连接诊断；其中 target 说明连的是谁（connection-diagnostics.js
+// targetOf：auto = 本机 app / manual = 手动填的地址 / server = fushi_server），据此选文案。
+//
 // 返回 {cls, notice, settingsFixable, itemFault, reason}：
 // - cls：'done'（卡已建 success / 已存在 duplicate → 出队）| 'unconfigured'（Anki 未配置 → 留队）
 //   | 'retry'（可能自行恢复的失败 → 留队下次重试）| 'failed'（永久失败 → 移进失败分组，不再参与
@@ -22,6 +25,17 @@
 (function (g) {
   'use strict';
 
+  function targetOf(resp) {
+    return resp && resp.connection ? resp.connection.target : null;
+  }
+  // 连的不是本机 app（fushi_server / 手动填的地址）时诊断说的原因；下面 mine_err_* 几句都把人往本机 app
+  // 的设置里指，只用于 auto。
+  function remoteFailure(resp) {
+    const target = targetOf(resp);
+    if (target !== 'server' && target !== 'manual') return null;
+    return g && g.FUSHI_CONNECTION ? g.FUSHI_CONNECTION.failure(resp) : null;
+  }
+
   /**
    * HTTP/网络层失败翻成用户能懂的原因（TODO-1331）。
    * @param {object|null} resp background 回的制卡响应
@@ -32,6 +46,10 @@
     if (!resp) return t('mine_err_no_response');
     const status = typeof resp.status === 'number' ? resp.status : 0;
     if (status === 409) return t('mine_button_changed');
+    // 服务端答了 404 = 它在，只是没有地方存卡（Anki 没接、也没勾复习配置），不是端口错了。
+    if (status === 404 && targetOf(resp) === 'server') return t('mine_err_404_server');
+    const remote = remoteFailure(resp);
+    if (remote) return remote.text;
     if (status === 401) return t('mine_err_401');
     if (status === 404) return t('mine_err_404');
     if (status >= 500) return t('mine_err_5xx', { status });
@@ -50,12 +68,14 @@
     if (!resp || !resp.ok || !resp.data) {
       const st = resp && typeof resp.status === 'number' ? resp.status : 0;
       const why = fushiMineHttpFailureReason(resp, t);
+      const remote = st === 404 || st === 409 ? null : remoteFailure(resp);
       // 400 / 422：服务端解析这条请求就失败了（字段缺失 / 类型错）——同一项重发结果相同。
       const permanent = st === 400 || st === 422;
       return {
         cls: permanent ? 'failed' : 'retry',
         notice: '✗ ' + why,
-        settingsFixable: st === 401 || (st >= 400 && st < 500 && st !== 404),
+        // 404 是对面没这个服务，409 是制卡按钮变了：去扩展设置都解决不了。
+        settingsFixable: remote ? remote.settings : (st >= 400 && st < 500 && st !== 404 && st !== 409),
         itemFault: permanent,
         reason: why,
       };
@@ -63,7 +83,9 @@
     const d = resp.data;
     const r = d.result;
     // 服务端回带诊断（message=失败原因/音频落空警告，detail=技术细节）。
-    const reason = (d.message || d.detail || '').toString();
+    // 服务端做不了带媒体的卡（稳定分类码）：用扩展自己的语言说，不显示服务端语言的 message。
+    const reason = d.errorCode === 'immersion_unsupported'
+      ? t('mine_err_immersion_server') : (d.message || d.detail || '').toString();
     if (r === 'success' || r === 'duplicate') {
       // 部分成功：卡建好了但单词音频落空（message 非空）→ 警告但仍算 done（卡确实建了）。
       return {
@@ -71,8 +93,12 @@
         itemFault: false, reason: null,
       };
     }
+    // app：调用方汇总成「去 Fushi 里配 Anki」。服务端的解法在它的 WebUI，这里就把话说清楚。
     if (r === 'notConfigured') {
-      return { cls: 'unconfigured', notice: null, settingsFixable: false, itemFault: false, reason: null };
+      return {
+        cls: 'unconfigured', settingsFixable: false, itemFault: false, reason: null,
+        notice: targetOf(resp) === 'server' ? '✗ ' + t('mine_err_404_server') : null,
+      };
     }
     const why = reason || t('mine_err_failed_retry');
     // 是否归咎于该项只看服务端分型：permanent → 直接失败；transient（网络 / 超时 / 判 bot / 限流 /
@@ -153,4 +179,4 @@
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (g) Object.assign(g, api);
-})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : null));
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : globalThis));

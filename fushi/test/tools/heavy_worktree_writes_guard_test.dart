@@ -15,7 +15,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-import '../helpers/ast_receiver.dart' show receiverOf;
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// Every Dart source under tool/, path (with `/`) -> text.

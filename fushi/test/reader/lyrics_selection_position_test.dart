@@ -32,7 +32,11 @@ AudioCue _cue(int index, int start, int end) => AudioCue()
 
 final List<AudioCue> _cues = <AudioCue>[_cue(0, 7, 11), _cue(1, 16, 20)];
 
-ReaderMenuSelection _snapshot(ReaderSelectionData data, List<AudioCue> cues) {
+ReaderMenuSelection _snapshot(
+  ReaderSelectionData data,
+  List<AudioCue> cues, {
+  int Function(AudioCue cue)? chapterOf,
+}) {
   final ChapterTextMap map = ReaderResourceSanitizer.chapterTextMap(_chapter)!;
   return ReaderMenuSelection.lyrics(
     data,
@@ -41,7 +45,7 @@ ReaderMenuSelection _snapshot(ReaderSelectionData data, List<AudioCue> cues) {
       window: cues,
       text: data.text,
       mapFor: (int section) => section == 1 ? map : null,
-      chapterOf: (AudioCue cue) => 1,
+      chapterOf: chapterOf ?? (AudioCue cue) => 1,
     ),
   );
 }
@@ -195,9 +199,25 @@ void main() {
       ),
       <AudioCue>[..._cues, other],
     );
-    expect(select(<AudioCue>[_cues.first, other], '鍵穴鍵穴').offset, isNull);
-    expect(select(<AudioCue>[_cue(0, 6, 11)], '鍵穴鍵穴').offset, isNull);
-    expect(select(<AudioCue>[_cues.first], '鍵穴机上').offset, isNull);
+    for (final ReaderMenuSelection unknown in <ReaderMenuSelection>[
+      select(<AudioCue>[_cues.first, other], '鍵穴鍵穴'),
+      select(<AudioCue>[_cue(0, 6, 11)], '鍵穴鍵穴'),
+    ]) {
+      expect(
+        (unknown.sectionIndex, unknown.offset, unknown.length),
+        (null, null, null),
+      );
+      expect(unknown.canAnnotateInActionBar, isFalse);
+    }
+    // 行身份都对得上，只是文字校对不过：章号来自 cue 的片段坐标，照样可信。
+    final ReaderMenuSelection mismatch = select(<AudioCue>[
+      _cues.first,
+    ], '鍵穴机上');
+    expect(
+      (mismatch.sectionIndex, mismatch.offset, mismatch.length),
+      (1, null, null),
+    );
+    expect(mismatch.canAnnotateInActionBar, isFalse);
   });
 
   test('没有匹配坐标的 SRT 只在完整行能唯一定位时裁选区', () {
@@ -220,6 +240,44 @@ void main() {
 
     final ReaderMenuSelection unique = select('鍵穴', '鍵穴、');
     expect((unique.sectionIndex, unique.offset, unique.length), (1, 6, 2));
-    expect(select('鍵穴', '').offset, isNull);
+    final ReaderMenuSelection repeated = select('鍵穴', '');
+    expect(
+      (repeated.sectionIndex, repeated.offset, repeated.length),
+      (1, null, null),
+      reason: '本章有两处，定不出是哪一处，但章号是已知的',
+    );
+    expect(repeated.canAnnotateInActionBar, isFalse);
+  });
+
+  test('SRT 选区跨章时，首句在本章重复也不能只按首句记章号', () {
+    final List<AudioCue> cues = <AudioCue>[
+      _cue(0, 0, 1)
+        ..textFragmentId = 'srt://0'
+        ..text = '鍵穴',
+      _cue(1, 0, 1)
+        ..textFragmentId = 'srt://1'
+        ..text = '窓を閉めた。',
+    ];
+    final ReaderMenuSelection saved = _snapshot(
+      ReaderSelectionData(
+        text: '鍵穴窓を閉めた。',
+        sentence: '',
+        lyricsRows: LyricsSelectionRows(
+          cues: [
+            for (final AudioCue cue in cues)
+              (index: cue.sentenceIndex, fragmentId: cue.textFragmentId),
+          ],
+          prefix: '',
+          suffix: '',
+        ),
+      ),
+      cues,
+      chapterOf: (AudioCue cue) => cue.sentenceIndex + 1,
+    );
+    expect(
+      (saved.sectionIndex, saved.offset, saved.length),
+      (null, null, null),
+    );
+    expect(saved.canAnnotateInActionBar, isFalse);
   });
 }

@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_claude_accounts.dart';
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_cloud_standing.dart';
+import '../../tool/sched/sched_model.dart' show SchedCloudProvider;
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_remote_claims.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
@@ -170,6 +171,60 @@ void main() {
       post = (Uri u, String t) async => 200;
       expect(await fire(p), isTrue);
       expect(calls.last, 'primary');
+    },
+  );
+
+  test(
+    'why every account is refused stays the same while it lasts, so the outage turns once per refusal',
+    () async {
+      final SchedCloudStandings standings = SchedCloudStandings(root);
+      final SchedClaudeAccounts p = create(both: false);
+      bool see() => standings.see(SchedCloudProvider.claude, <SchedCloudSight>[
+        (
+          node: 'cloud-1',
+          healthy: false,
+          there: false,
+          arriving: false,
+          askable: p.blocked == null,
+          missed: switch (p.blocked) {
+            final blocked? => (
+              atMs: blocked.atMs,
+              why: blocked.why,
+              kind: SchedCloudMiss.unasked,
+            ),
+            null => null,
+          },
+        ),
+      ], nowMs: now.millisecondsSinceEpoch);
+      SchedCloudOutage? outage() =>
+          standings.of(SchedCloudProvider.claude).outage;
+      int turnsUntilDue() {
+        int turns = 0;
+        final Set<String> whys = <String>{};
+        final Set<String> summaries = <String>{};
+        while (p.blocked != null) {
+          whys.add(p.blocked!.why);
+          summaries.add(p.summary);
+          if (see()) turns++;
+          now = now.add(const Duration(seconds: 30));
+        }
+        expect(whys, hasLength(1), reason: '$whys');
+        expect(summaries, hasLength(20), reason: 'the status counts down');
+        return turns;
+      }
+
+      expect(await fire(p), isFalse);
+      expect(turnsUntilDue(), 1);
+      final SchedCloudOutage began = outage()!;
+      expect(began.why, contains('#1 HTTP 403'));
+      expect(await fire(p), isFalse);
+      expect(turnsUntilDue(), 0, reason: 'refused again, the same way');
+      expect(outage(), began);
+      post = (Uri u, String t) async => 429;
+      expect(await fire(p), isFalse);
+      expect(turnsUntilDue(), 1, reason: 'refused for another reason');
+      expect(outage()!.sinceMs, began.sinceMs);
+      expect(outage()!.why, contains('#1 HTTP 429'));
     },
   );
 

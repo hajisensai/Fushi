@@ -214,6 +214,7 @@ void main() {
         alignSubtitleToPrev: noop,
         alignSubtitleToNext: noop,
         enterCaret: noop,
+        showMediaInfo: noop,
         openStudyStatistics: noop,
         toggleStudyClock: noop,
         escape: noop,

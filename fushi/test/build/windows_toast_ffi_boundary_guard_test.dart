@@ -31,15 +31,8 @@ void main() {
   File repoFile(String relative) => File('${repoRoot.path}/$relative');
 
   /// 从 [open]（必须指向 `{`）开始做括号配对，返回配对的 `}` 下标。
-  int matchBrace(String source, int open) {
-    int depth = 0;
-    for (int i = open; i < source.length; i++) {
-      final String c = source[i];
-      if (c == '{') depth++;
-      if (c == '}' && --depth == 0) return i;
-    }
-    throw StateError('unbalanced braces from offset $open');
-  }
+  int matchBrace(String source, int open) =>
+      open + balancedBlockFrom(source, open).length - 1;
 
   /// 上游头文件里声明的全部导出函数名。头文件不打补丁，取 pub cache 里的原件
   /// 不稳定（CI 上路径不同），所以从补丁 cpp 的签名反推的同时，用固定清单兜底。
@@ -72,7 +65,7 @@ void main() {
       at = code.indexOf(RegExp(r'^namespace\s*\{', multiLine: true))
     ) {
       final int close = matchBrace(code, code.indexOf('{', at));
-      code = code.substring(0, at) + code.substring(close + 1);
+      code = code.replaceRange(at, close + 1, '');
     }
     final Map<String, String> bodies = <String, String>{};
     final RegExp signature = RegExp(
@@ -81,16 +74,17 @@ void main() {
     );
     int cursor = 0;
     while (true) {
-      final RegExpMatch? m = signature.firstMatch(code.substring(cursor));
-      if (m == null) break;
-      final int start = cursor + m.start;
+      final Iterable<RegExpMatch> matches = signature.allMatches(code, cursor);
+      if (matches.isEmpty) break;
+      final RegExpMatch m = matches.first;
+      final int start = m.start;
       final int open = code.indexOf('{', start);
       final int semicolon = code.indexOf(';', start);
       if (open < 0) break;
       final int close = matchBrace(code, open);
       final bool isDeclaration = semicolon >= 0 && semicolon < open;
       if (!isDeclaration) {
-        bodies[m.group(1)!] = code.substring(open, close + 1);
+        bodies[m.group(1)!] = balancedBlockFrom(code, open);
       }
       cursor = isDeclaration ? semicolon + 1 : close + 1;
     }
@@ -101,9 +95,9 @@ void main() {
   /// 兜住一切——try 前、catch 后都不许有语句（那些语句就在边界外）。
   bool isFullyGuarded(String body) {
     final String inner = body.substring(1, body.length - 1).trim();
-    if (!inner.startsWith('try')) return false;
-    final int tryOpen = inner.indexOf('{');
-    if (inner.substring(3, tryOpen).trim().isNotEmpty) return false;
+    final RegExpMatch? guarded = RegExp(r'^try\s*\{').firstMatch(inner);
+    if (guarded == null) return false;
+    final int tryOpen = guarded.end - 1;
     int cursor = matchBrace(inner, tryOpen) + 1;
     bool catchesAll = false;
     while (true) {

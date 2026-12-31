@@ -222,9 +222,12 @@ abstract class FushiRemoteSourceNoteService {
 
 abstract class FushiRemoteMiningService {
   /// 返回 [RemoteMineResult]（结果名 + 失败/部分成功诊断）。
+  /// [originalSentenceAudioMissed]：这句本来有原声、请求里没带上（视频字幕行取不到媒体，
+  /// [ImmersionMinePayload.fromVideoCue]），实现方原样写进 [AnkiMiningContext]。
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    bool originalSentenceAudioMissed = false,
   });
 
   /// TODO-1000：沉浸制卡（截图/GIF/音频 + 不回放）。实现方持 AnkiRepository，可调后台软解

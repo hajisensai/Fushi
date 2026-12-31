@@ -34,8 +34,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
@@ -107,6 +109,8 @@ const List<String> kStatPages = <String>[
   'lib/src/reader/reader_statistics_sheet.dart',
   // 库页条目右键 / 长按「查看统计」：今日 / 近 7 天 / 近 30 天按 StatWindow 切片。
   'lib/src/pages/implementations/media_item_stats_dialog.dart',
+  // 书 / 漫画详情页「阅读记录」：近 14 天每日时长按 StatWindow.lastDayKeys 切片。
+  'lib/src/media/detail/book_detail_data.dart',
   // 统计历法按值传入后，阅读器 / 漫画 / 视频页的统计浮层与游戏首页在调用点用所用
   // 配置的历法建 StatWindow（拍板 design-widget-profile-stat-window）。
   'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
@@ -363,26 +367,31 @@ void main() {
 
   test('⑥ 三个阅读面共用切窗判定，视频面 inactive 在播不停', () {
     // 窗口与视图两路信号的时序由 reading_clock_lifecycle_test.dart 覆盖。
-    for (final (String path, String owner, String flush)
-        in <(String, String, String)>[
+    for (final (String path, String type, String owner, String flush)
+        in <(String, String, String, String)>[
           (
             'lib/src/pages/implementations/reader_fushi_page.dart',
+            '_ReaderFushiPageState',
             '_studyClock',
             '_syncAndFlushPosition',
           ),
           (
             'lib/src/pages/implementations/reader_pdf_page.dart',
+            '_ReaderPdfPageState',
             '_studyClockGate',
             '_flushPosition',
           ),
           (
             'lib/src/media/manga/reader/manga_fushi_page.dart',
+            '_MangaFushiPageState',
             '_study',
             '_flushPosition',
           ),
         ]) {
       final String page = read(path);
-      final String init = compactCode(methodBody(page, 'void initState('));
+      final String init = compactCode(
+        DartSource.file(path).bodyCode('initState', owner: type),
+      );
       expect(
         init,
         contains(
@@ -397,17 +406,30 @@ void main() {
         reason: '$path 不能再按 Flutter 视图焦点独立覆盖主窗判定',
       );
     }
-    final String video = methodBody(
-      read('lib/src/pages/implementations/video_fushi_page.dart'),
-      'void didChangeAppLifecycleState(',
-    );
-    final int inactive = video.indexOf('case AppLifecycleState.inactive:');
-    final int paused = video.indexOf('case AppLifecycleState.paused:');
-    final int resumed = video.indexOf('case AppLifecycleState.resumed:');
-    expect(inactive, greaterThanOrEqualTo(0));
-    expect(paused, greaterThan(inactive));
-    expect(resumed, greaterThan(paused));
-    final String videoInactive = video.substring(inactive, paused);
+    final FunctionBody video = DartSource.file(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).body('didChangeAppLifecycleState');
+    final List<SwitchMember> members = nodesOf<SwitchStatement>(video)
+        .singleWhere(
+          (SwitchStatement node) => node.expression.toSource() == 'state',
+        )
+        .members;
+    String lifecycleCase(String name) {
+      int i = members.indexWhere(
+        (SwitchMember member) => normalizeCode(
+          member.toSource(),
+        ).startsWith('caseAppLifecycleState.$name:'),
+      );
+      expect(i, isNonNegative, reason: name);
+      while (i < members.length && members[i].statements.isEmpty) {
+        i++;
+      }
+      return members[i].statements
+          .map((Statement stmt) => stmt.toSource())
+          .join('\n');
+    }
+
+    final String videoInactive = lifecycleCase('inactive');
     expect(
       videoInactive.contains('_watchTracker?.stop()'),
       isFalse,
@@ -420,14 +442,14 @@ void main() {
       isTrue,
       reason: '视频失焦必须喂计时门（停着就停表、在播照计）',
     );
-    final String videoBg = video.substring(paused, resumed);
+    final String videoBg = lifecycleCase('paused');
     expect(
       videoBg.contains('_watchTracker?.stop()') &&
           videoBg.contains('_studyClockGate.setLifecycleStopped(true);'),
       isTrue,
       reason: '真后台 / 熄屏才停',
     );
-    final String videoFg = video.substring(resumed);
+    final String videoFg = lifecycleCase('resumed');
     expect(
       videoFg.contains('_studyClockGate.setUnfocused(false);') &&
           videoFg.contains('_studyClockGate.setLifecycleStopped(false);'),
@@ -440,7 +462,7 @@ void main() {
     final String clock = read(
       '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
     );
-    final String body = methodBody(clock, 'Future<void> stop() async {');
+    final String body = DartSource(clock).bodyCode('stop', owner: 'StudyClock');
     final int clearOpen = body.indexOf('_open = null;');
     final int clearTimer = body.indexOf('_timer = null;');
     final int firstAwait = body.indexOf('await ');
@@ -456,7 +478,9 @@ void main() {
     expect(firstAwait, greaterThan(clearTimer));
     expect(body.contains('+='), isFalse, reason: 'stop 不做任何累加');
     // 唯一写法：绝对值 upsert（写侧没有 +=）。
-    final String write = methodBody(clock, 'Future<void> _write(');
+    final String write = DartSource(
+      clock,
+    ).bodyCode('_write', owner: 'StudyClock');
     expect(
       write.contains('insertOnConflictUpdate') || write.contains('_sink('),
       isTrue,
@@ -537,14 +561,13 @@ void main() {
     // 三页曾经不一致（只有 game 页有门），这里把三页一起钉住。
     const Map<String, String> loaders = <String, String>{
       'lib/src/pages/implementations/reading_statistics_page.dart':
-          'Future<void> _syncAndLoad() async {',
+          '_syncAndLoad',
       'lib/src/pages/implementations/video_statistics_page.dart':
-          'Future<void> _syncAndLoad() async {',
-      'lib/src/pages/implementations/game_statistics_page.dart':
-          'Future<void> _load() async {',
+          '_syncAndLoad',
+      'lib/src/pages/implementations/game_statistics_page.dart': '_load',
     };
     loaders.forEach((String path, String signature) {
-      final String body = methodBody(read(path), signature);
+      final String body = DartSource.file(path).bodyCode(signature);
       expect(
         containsCodeLine(body, 'if (!mounted) return;'),
         isTrue,

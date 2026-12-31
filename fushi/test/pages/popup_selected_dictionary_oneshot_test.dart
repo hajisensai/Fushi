@@ -60,7 +60,7 @@ void main() {
   test('popup.js clears the dictionary selection after a successful mine', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
 
-    // The reset helpers must exist (mirror of resetSentenceContextMirror).
+    // The reset helpers must exist (host calls them next to the sentence-context push).
     expect(
       js,
       contains('window.resetSelectedDictionaries = function()'),
@@ -112,11 +112,9 @@ void main() {
       reason: 'host must zero the dictionary selection on word change',
     );
 
-    // It must sit right next to the existing sentence-context mirror reset and
+    // It must sit right next to the sentence-context push and
     // before renderPopup() (the same reused-warm-slot reason).
-    final int sentenceReset = dart.indexOf(
-      'window.resetSentenceContextMirror();',
-    );
+    final int sentenceReset = dart.indexOf(r'${_sentenceContextJs()}');
     final int dictReset = dart.indexOf('window.resetSelectedDictionaries();');
     final int render = dart.indexOf('window.renderPopup();', sentenceReset);
     expect(sentenceReset, greaterThanOrEqualTo(0));

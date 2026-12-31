@@ -8,6 +8,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'fushi_sync_server_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../support/app_host_test_assembly.dart';
 
 /// BUG-908 LAN 同步服务器健壮性守卫。
@@ -41,24 +42,8 @@ class _FloodLookupService implements FushiRemoteLookupService {
   }) async => null;
 }
 
-/// 读取被测源文件（从 fushi/ 包根运行）。B3 拆分后是主库 + 全部 part 的合并语料
-/// （主库在前，各 part 按路径排序）。
-String _readServerSource() => readFushiSyncServerSource();
-
-/// 截取 [source] 中从 [startMarker] 到 [endMarker] 之间的方法体片段。
-String _sliceMethod(String source, String startMarker, String endMarker) {
-  final int start = source.indexOf(startMarker);
-  expect(start, greaterThan(-1), reason: 'missing: $startMarker');
-  final int end = source.indexOf(endMarker, start + startMarker.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'missing end marker after $startMarker',
-  );
-  return source.substring(start, end);
-}
-
 void main() {
+  final DartSource serverSource = DartSource.files(fushiSyncServerFiles());
   group('BUG-908(a) 音频 token 数量上限', () {
     late FushiSyncServer server;
     late Directory tempDir;
@@ -129,12 +114,7 @@ void main() {
 
   group('BUG-908(b) PROPFIND 逐项 stat 异步化（源码守卫）', () {
     test('_handlePropfind 区间不再有 lengthSync / typeSync', () {
-      final String src = _readServerSource();
-      final String body = _sliceMethod(
-        src,
-        'Future<shelf.Response> _handlePropfind(',
-        'Future<shelf.Response> _handleGet(',
-      );
+      final String body = serverSource.bodyCode('_handlePropfind');
       expect(
         body.contains('lengthSync'),
         isFalse,
@@ -154,8 +134,7 @@ void main() {
 
   group('BUG-908(d) WebDAV 写操作串行闸门（源码守卫）', () {
     test('PUT / MKCOL / DELETE 分发都经过 _serializeDavWrite', () {
-      final String src = _readServerSource();
-      final String dispatch = _sliceMethod(src, "case 'PUT':", "case 'HEAD':");
+      final String dispatch = serverSource.bodyCode('_handleRequest');
       expect(
         dispatch.contains('_serializeDavWrite(fsPath, () => _handlePut('),
         isTrue,
@@ -174,19 +153,8 @@ void main() {
     });
 
     test('_serializeDavWrite 存在且是按路径链式串行实现', () {
-      final String src = _readServerSource();
-      expect(
-        src.contains('Future<T> _serializeDavWrite<T>('),
-        isTrue,
-        reason: '串行闸门 helper 必须存在',
-      );
-      final String body = _sliceMethod(
-        src,
-        'Future<T> _serializeDavWrite<T>(',
-        // 切到同一 part（webdav.part.dart）里的下一个方法；_handlePair 已在
-        // pairing.part.dart，在语料里排在 webdav 之前。
-        'Future<shelf.Response> _handlePropfind(',
-      );
+      final String body = serverSource.declarationCode('_serializeDavWrite');
+      expect(body, contains('Future<T> _serializeDavWrite<T>('));
       // 链式：取前驱 → 挂新链尾 → await 前驱 → 执行 → 收尾摘除。
       expect(body.contains('_davWriteChain[fsPath]'), isTrue);
       expect(body.contains('await prev'), isTrue);

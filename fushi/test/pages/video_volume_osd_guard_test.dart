@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// Source guard for mpv/asbplayer-style volume and brightness feedback.
@@ -11,23 +12,16 @@ import 'video_fushi_page_source_corpus.dart';
 /// Fushi page-level level HUD for about 1.6s. Non-volume/brightness OSDs stay
 /// on the legacy top-left mpv-style channel.
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   final File overlays = File('lib/src/media/video/video_volume_overlays.dart');
 
   late String src;
   late String overlaySrc;
   setUpAll(() {
     expect(overlays.existsSync(), isTrue);
-    src = readVideoFushiSource();
+    src = video.units.map(video.code).join('\n');
     overlaySrc = overlays.readAsStringSync();
   });
-
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
 
   test('volume and brightness share the page-level level HUD channel', () {
     expect(src.contains('enum _VideoLevelHudKind'), isTrue);
@@ -46,16 +40,10 @@ void main() {
     expect(src.contains('void _showVolumeOsd(double volume)'), isTrue);
     expect(src.contains('void _showBrightnessOsd(double brightness)'), isTrue);
 
-    final String adjust = region(
-      'Future<void> _adjustVolume(double delta) async {',
-      'Future<void> _toggleMute() async {',
-    );
+    final String adjust = video.declarationCode('_adjustVolume');
     expect(adjust.contains('_applyUserVideoVolume(next)'), isTrue);
 
-    final String mute = region(
-      'Future<void> _toggleMute() async {',
-      'void _showVolumeOsd(double volume) {',
-    );
+    final String mute = video.declarationCode('_toggleMute');
     expect(
       mute.contains('_applyUserVideoVolume('),
       isTrue,
@@ -75,10 +63,7 @@ void main() {
           'Mute/unmute should use the same volume visual language without persistence.',
     );
 
-    final String helper = region(
-      'Future<void> _applyUserVideoVolume(',
-      'void _queuePersistVideoVolume(double volume) {',
-    );
+    final String helper = video.declarationCode('_applyUserVideoVolume');
     final int syncIndex = helper.indexOf('_syncVolumeDisplay(clamped);');
     final int hudIndex = helper.indexOf('_showVolumeOsd(clamped)');
     final int setVolumeIndex = helper.indexOf(
@@ -101,10 +86,7 @@ void main() {
       reason: 'All real volume paths should drive the right-side HUD helper.',
     );
 
-    final String volumeHud = region(
-      'void _showVolumeOsd(double volume) {',
-      'void _showBrightnessOsd(double brightness) {',
-    );
+    final String volumeHud = video.declarationCode('_showVolumeOsd');
     expect(
       volumeHud.contains('_showLevelHud('),
       isTrue,
@@ -116,10 +98,7 @@ void main() {
       reason: 'Volume feedback must not reuse the top-left generic OSD.',
     );
 
-    final String brightnessHud = region(
-      'void _showBrightnessOsd(double brightness) {',
-      'void _onMediaKitVolumeChanged(double value) {',
-    );
+    final String brightnessHud = video.declarationCode('_showBrightnessOsd');
     expect(
       brightnessHud.contains('_showLevelHud('),
       isTrue,
@@ -133,9 +112,8 @@ void main() {
   });
 
   test('right volume HUD is screen-right and pointer transparent', () {
-    final String indicator = region(
-      'Widget _buildRightVolumeIndicator(double volume) {',
-      'Widget _buildLevelHudOverlay() {',
+    final String indicator = video.declarationCode(
+      '_buildRightVolumeIndicator',
     );
     expect(
       indicator.contains('IgnorePointer'),
@@ -169,10 +147,7 @@ void main() {
       reason: 'Volume HUD should show an explicit percentage.',
     );
 
-    final String overlay = region(
-      'Widget _buildLevelHudOverlay() {',
-      'Widget _buildOsdOverlay() {',
-    );
+    final String overlay = video.declarationCode('_buildLevelHudOverlay');
     expect(overlay.contains('Positioned.fill'), isTrue);
     expect(
       overlay.contains('IgnorePointer'),
@@ -189,9 +164,8 @@ void main() {
   });
 
   test('left brightness HUD is screen-left and pointer transparent', () {
-    final String indicator = region(
-      'Widget _buildLeftBrightnessIndicator(double brightness) {',
-      'Widget _buildLevelHudOverlay() {',
+    final String indicator = video.declarationCode(
+      '_buildLeftBrightnessIndicator',
     );
     expect(
       indicator.contains('IgnorePointer'),
@@ -227,10 +201,7 @@ void main() {
       reason: 'Brightness HUD should show an explicit percentage.',
     );
 
-    final String overlay = region(
-      'Widget _buildLevelHudOverlay() {',
-      'Widget _buildOsdOverlay() {',
-    );
+    final String overlay = video.declarationCode('_buildLevelHudOverlay');
     expect(overlay.contains('_VideoLevelHudKind.leftBrightness'), isTrue);
     expect(
       overlay.contains('_buildLeftBrightnessIndicator(hud.value)'),
@@ -241,9 +212,8 @@ void main() {
   test(
     'brightness callback shows page-level HUD before setting brightness',
     () {
-      final String callback = region(
-        'void _onMediaKitBrightnessChanged(double value) {',
-        'Future<void> _ensureEnterBrightness() async {',
+      final String callback = video.declarationCode(
+        '_onMediaKitBrightnessChanged',
       );
       expect(callback.contains('if (!_brightness.canControl) return;'), isTrue);
       expect(callback.contains('_showBrightnessOsd(clamped * 100.0)'), isTrue);
@@ -266,10 +236,7 @@ void main() {
   );
 
   test('generic OSD stays top-left and does not render volume HUD', () {
-    final String osd = region(
-      'Widget _buildOsdOverlay() {',
-      'IconData _volumeIconFor(double volume) {',
-    );
+    final String osd = video.declarationCode('_buildOsdOverlay');
     expect(
       osd.contains('Alignment.topLeft'),
       isTrue,
@@ -303,9 +270,8 @@ void main() {
 
     // The fullscreen route builder returns the bare video/subtitle-panel content
     // without stacking _buildLevelHudOverlay()/_buildOsdOverlay() a second time.
-    final String route = region(
-      'Future<void> _pushNeutralizedVideoFullscreen(BuildContext context) async {',
-      'void _onVideoFullscreenRouteClosed() {',
+    final String route = video.declarationCode(
+      '_pushNeutralizedVideoFullscreen',
     );
     expect(
       route.contains('_buildLevelHudOverlay()'),
@@ -324,16 +290,7 @@ void main() {
 
     // The shared controls inner builder is the single owner that mounts both
     // overlays with no fullscreen gating (window + fullscreen both render them).
-    // TODO-590 batch16: _buildVideoControlsInner moved to video_fushi/layout.part
-    // (appended last in the corpus) while _buildLevelHudOverlay lives in the
-    // earlier volume_osd.part — so the old `_buildLevelHudOverlay {` end anchor now
-    // sorts *before* the start and yields -1. Use the next method in layout.part
-    // (_railHoverKeepAlive) as the end anchor; the inner builder still contains
-    // both HUD/OSD mounts, so the slice's assertions are unchanged.
-    final String inner = region(
-      'Widget _buildVideoControlsInner(',
-      'Widget _railHoverKeepAlive({required Widget child}) {',
-    );
+    final String inner = video.declarationCode('_buildVideoControlsInner');
     expect(
       inner.contains('_buildLevelHudOverlay()'),
       isTrue,
@@ -353,23 +310,8 @@ void main() {
   /// 修复前 `_setDelayMs` 只改 controller + 持久化 + setState，无任何 OSD/toast，
   /// 表现为「调了没反馈」。media_kit OSD 时序跑不了 headless，故锁源码不变量。
   group('BUG-373 字幕延迟 OSD 反馈', () {
-    String methodBody(String signature, String endMarker) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: '需有 $signature');
-      final int end = src.indexOf(endMarker, start + signature.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '需有 $endMarker 作为 $signature 的段终点',
-      );
-      return src.substring(start, end);
-    }
-
     test('_setDelayMs 调延迟后经 _showOsd 给即时 OSD 反馈', () {
-      final String body = methodBody(
-        'Future<void> _setDelayMs(int delayMs) async {',
-        'Future<void> _adjustVolume(double delta) async {',
-      );
+      final String body = video.declarationCode('_setDelayMs');
       expect(
         body.contains('_showOsd('),
         isTrue,

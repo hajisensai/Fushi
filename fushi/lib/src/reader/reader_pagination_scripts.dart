@@ -586,6 +586,9 @@ class ReaderPaginationScripts {
     return (c >= 0x30 && c <= 0x39) ||
         (c >= 0x41 && c <= 0x5A) ||
         (c >= 0x61 && c <= 0x7A) ||
+        (c >= 0x0900 && c <= 0x0963) ||
+        (c >= 0x0966 && c <= 0x096F) ||
+        (c >= 0x0971 && c <= 0x097F) ||
         c == 0x3005 ||
         c == 0x3006 ||
         c == 0x3007 ||
@@ -619,6 +622,9 @@ class ReaderPaginationScripts {
   // parity 测试逐项锁定。
   static int _jsFoldCodePoint(int cp) {
     int out = fullwidthAsciiToHalfwidth(cp);
+    if (out >= 0x0966 && out <= 0x096F) {
+      out -= 0x0936;
+    }
     if (out >= 0x41 && out <= 0x5A) {
       out += 0x20;
     }

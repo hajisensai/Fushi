@@ -6,8 +6,12 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
 /// 守卫：**推迟赋值的 `final` 局部变量在 `switch` 语句里赋值、之后又被闭包捕获**
@@ -177,147 +181,164 @@ class Picker {
   });
 }
 
-final RegExp _deferredFinal = RegExp(
-  r'^(\s+)final\s+[\w<>?,. ()]+?\s+(\w+);\s*$',
-);
-final RegExp _controlKeyword = RegExp(
-  r'(?:^|[^\w$])(if|for|while|switch|catch)\s*$',
-);
-final RegExp _closureBrace = RegExp(r'\)\s*(?:async\s*\*?|sync\s*\*)?\s*\{');
-final RegExp _arrow = RegExp(r'\)\s*(?:async\s*)?=>');
-
-/// 返回 [source] 里命中 #64917 形状的变量名。
+/// 返回 [source] 里命中 #64917 形状的变量名（按语法树解析）。
 List<String> findDeferredFinalSwitchCaptures(String source) {
-  final List<String> lines = source
-      .split('\n')
-      .map((String l) => l.replaceFirst(RegExp(r'(^|\s)//.*$'), ''))
-      .toList();
+  if (!source.contains('final') || !source.contains('switch')) {
+    return const <String>[];
+  }
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
   final List<String> hits = <String>[];
-  for (int i = 0; i < lines.length; i++) {
-    final RegExpMatch? decl = _deferredFinal.firstMatch(lines[i]);
-    if (decl == null) continue;
-    final int indent = decl.group(1)!.length;
-    final String name = decl.group(2)!;
-    final RegExp assign = RegExp('(?<![\\w\$.])$name\\s*=(?!=)');
-    // 同一缩进层上、赋值之前出现的第一个 switch 语句。
-    int switchLine = -1;
-    int blockEnd = lines.length;
-    for (int j = i + 1; j < lines.length; j++) {
-      final String line = lines[j];
-      if (line.trim().isEmpty) continue;
-      final int lineIndent = line.length - line.trimLeft().length;
-      if (lineIndent < indent) {
-        blockEnd = j;
-        break;
-      }
-      if (switchLine < 0) {
-        if (lineIndent == indent && line.trimLeft().startsWith('switch (')) {
-          switchLine = j;
-        } else if (assign.hasMatch(line)) {
-          break; // 赋值不在 switch 里：不是这个形状。
+  // 语句表有两种宿主：块与 switch 的 case 体（case 体不包 Block）。
+  final List<NodeList<Statement>> statementLists = <NodeList<Statement>>[
+    for (final Block block in nodesOf<Block>(unit)) block.statements,
+    for (final SwitchMember member in nodesOf<SwitchMember>(unit))
+      member.statements,
+  ];
+  for (final NodeList<Statement> stmts in statementLists) {
+    for (int i = 0; i < stmts.length; i++) {
+      final Statement stmt = stmts[i];
+      if (stmt is! VariableDeclarationStatement) continue;
+      final VariableDeclarationList decls = stmt.variables;
+      if (!decls.isFinal || decls.isLate) continue;
+      for (final VariableDeclaration v in decls.variables) {
+        if (v.initializer != null) continue;
+        final String name = v.name.lexeme;
+        int switchIndex = -1;
+        for (int j = i + 1; j < stmts.length; j++) {
+          final Statement next = stmts[j];
+          if (next is SwitchStatement) {
+            if (_assignsVariable(next, name)) {
+              switchIndex = j;
+              break;
+            }
+          } else if (_assignsVariable(next, name)) {
+            break; // 赋值不在 switch 里：不是这个形状。
+          }
         }
+        if (switchIndex < 0) continue;
+        final bool captured = stmts
+            .skip(switchIndex + 1)
+            .any((Statement s) => _capturedInClosure(s, name));
+        if (captured) hits.add(name);
       }
     }
-    if (switchLine < 0) continue;
-    final int switchEnd = _matchingBraceLine(lines, switchLine);
-    if (switchEnd < 0 || switchEnd >= blockEnd) continue;
-    final String switchBody = lines
-        .sublist(switchLine, switchEnd + 1)
-        .join('\n');
-    if (!assign.hasMatch(switchBody)) continue;
-    final String rest = lines.sublist(switchEnd + 1, blockEnd).join('\n');
-    if (_capturedInClosure(rest, name)) hits.add(name);
   }
   return hits;
 }
 
-int _matchingBraceLine(List<String> lines, int start) {
-  int depth = 0;
-  bool opened = false;
-  for (int j = start; j < lines.length; j++) {
-    for (final int c in lines[j].codeUnits) {
-      if (c == 0x7B) {
-        depth++;
-        opened = true;
-      } else if (c == 0x7D) {
-        depth--;
-        if (opened && depth == 0) return j;
-      }
-    }
-  }
-  return -1;
-}
-
-bool _capturedInClosure(String text, String name) {
-  final RegExp use = RegExp('(?<![\\w\$.])$name(?![\\w\$]|\\s*:(?!:))');
-  for (final (int, int) region in _closureRegions(text)) {
-    if (use.hasMatch(text.substring(region.$1, region.$2))) return true;
+bool _assignsVariable(AstNode scope, String name) {
+  for (final AssignmentExpression assign in nodesOf<AssignmentExpression>(
+    scope,
+  )) {
+    if (assign.operator.lexeme != '=') continue;
+    final Expression lhs = assign.leftHandSide;
+    if (lhs is! SimpleIdentifier || lhs.name != name) continue;
+    if (_isShadowedBetween(lhs, scope, name)) continue;
+    return true;
   }
   return false;
 }
 
-/// 文本里闭包 / 局部函数体的 `[start, end)` 区间（近似：只认 `(...) {` 与
-/// `(...) =>`，括号前是控制流关键字的不算；`Foo(...) =>` 是 switch 表达式的对象
-/// 模式，不算）。
-List<(int, int)> _closureRegions(String text) {
-  final List<(int, int)> regions = <(int, int)>[];
-  for (final RegExpMatch m in _closureBrace.allMatches(text)) {
-    final int open = _matchingOpenParen(text, m.start);
-    if (open < 0) continue;
-    if (_controlKeyword.hasMatch(text.substring(0, open))) continue;
-    final int brace = m.end - 1;
-    regions.add((brace, _matchingClose(text, brace)));
-  }
-  for (final RegExpMatch m in _arrow.allMatches(text)) {
-    final int open = _matchingOpenParen(text, m.start);
-    if (open < 0) continue;
-    final String before = text.substring(0, open).trimRight();
-    if (before.isNotEmpty &&
-        RegExp(r'[\w$>]$').hasMatch(before) &&
-        !RegExp(r'(?:^|[^\w$])(return|await|yield)$').hasMatch(before)) {
-      continue; // `Foo(...) =>` 对象模式，或带名字的局部函数（极少见）。
+bool _capturedInClosure(Statement stmt, String name) {
+  for (final FunctionExpression fn in nodesOf<FunctionExpression>(stmt)) {
+    for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(fn.body)) {
+      if (id.thisOrAncestorOfType<Comment>() != null) continue;
+      if (id.name != name) continue;
+      if (!_isVariableReference(id)) continue;
+      if (_isShadowedBetween(id, stmt, name)) continue;
+      return true;
     }
-    regions.add((m.end, _arrowBodyEnd(text, m.end)));
   }
-  return regions;
+  return false;
 }
 
-int _matchingOpenParen(String text, int close) {
-  int depth = 0;
-  for (int k = close; k >= 0; k--) {
-    final int c = text.codeUnitAt(k);
-    if (c == 0x29) depth++;
-    if (c == 0x28) {
-      depth--;
-      if (depth == 0) return k;
-    }
+bool _isVariableReference(SimpleIdentifier id) {
+  final AstNode? parent = id.parent;
+  if (parent is PropertyAccess && identical(parent.propertyName, id)) {
+    return false;
   }
-  return -1;
+  if (parent is PrefixedIdentifier && identical(parent.identifier, id)) {
+    return false;
+  }
+  if (parent is MethodInvocation &&
+      identical(parent.methodName, id) &&
+      !isBareCall(parent)) {
+    return false;
+  }
+  if (parent is Label) return false;
+  return true;
 }
 
-int _matchingClose(String text, int open) {
-  int depth = 0;
-  for (int k = open; k < text.length; k++) {
-    final int c = text.codeUnitAt(k);
-    if (c == 0x28 || c == 0x5B || c == 0x7B) depth++;
-    if (c == 0x29 || c == 0x5D || c == 0x7D) {
-      depth--;
-      if (depth == 0) return k + 1;
+bool _isShadowedBetween(AstNode node, AstNode stopAt, String name) {
+  for (AstNode? p = node.parent; p != null && p != stopAt; p = p.parent) {
+    switch (p) {
+      case FunctionExpression(:final FormalParameterList? parameters):
+        if (parameters != null &&
+            parameters.parameters.any(
+              (FormalParameter f) => f.name?.lexeme == name,
+            )) {
+          return true;
+        }
+      case Block(:final NodeList<Statement> statements):
+        for (final Statement s in statements) {
+          if (s.offset >= node.offset) break;
+          if (s is VariableDeclarationStatement &&
+              s.variables.variables.any(
+                (VariableDeclaration v) => v.name.lexeme == name,
+              )) {
+            return true;
+          }
+          if (s is FunctionDeclarationStatement &&
+              s.functionDeclaration.name.lexeme == name) {
+            return true;
+          }
+        }
+      case CatchClause():
+        if (p.exceptionParameter?.name.lexeme == name ||
+            p.stackTraceParameter?.name.lexeme == name) {
+          return true;
+        }
+      case ForStatement(:final ForLoopParts forLoopParts):
+        if (_forLoopDeclares(forLoopParts, name)) return true;
+      case ForElement(:final ForLoopParts forLoopParts):
+        if (_forLoopDeclares(forLoopParts, name)) return true;
+      case SwitchPatternCase(:final GuardedPattern guardedPattern):
+        if (_patternDeclares(guardedPattern.pattern, name)) return true;
+      case SwitchExpressionCase(:final GuardedPattern guardedPattern):
+        if (_patternDeclares(guardedPattern.pattern, name)) return true;
+      case IfStatement(:final CaseClause? caseClause):
+        if (caseClause != null &&
+            _patternDeclares(caseClause.guardedPattern.pattern, name)) {
+          return true;
+        }
+      case IfElement(:final CaseClause? caseClause):
+        if (caseClause != null &&
+            _patternDeclares(caseClause.guardedPattern.pattern, name)) {
+          return true;
+        }
+      default:
+        break;
     }
   }
-  return text.length;
+  return false;
 }
 
-int _arrowBodyEnd(String text, int start) {
-  int depth = 0;
-  for (int k = start; k < text.length; k++) {
-    final int c = text.codeUnitAt(k);
-    if (c == 0x28 || c == 0x5B || c == 0x7B) depth++;
-    if (c == 0x29 || c == 0x5D || c == 0x7D) {
-      depth--;
-      if (depth < 0) return k;
-    }
-    if (depth == 0 && (c == 0x2C || c == 0x3B)) return k;
-  }
-  return text.length;
-}
+bool _forLoopDeclares(ForLoopParts parts, String name) => switch (parts) {
+  ForPartsWithDeclarations(:final VariableDeclarationList variables) =>
+    variables.variables.any((VariableDeclaration v) => v.name.lexeme == name),
+  ForEachPartsWithDeclaration(:final DeclaredIdentifier loopVariable) =>
+    loopVariable.name.lexeme == name,
+  ForEachPartsWithPattern(:final DartPattern pattern) => _patternDeclares(
+    pattern,
+    name,
+  ),
+  _ => false,
+};
+
+bool _patternDeclares(DartPattern pattern, String name) =>
+    nodesOf<DeclaredVariablePattern>(
+      pattern,
+    ).any((DeclaredVariablePattern d) => d.name.lexeme == name);

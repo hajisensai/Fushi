@@ -177,6 +177,60 @@ test('检测轨也有时轴偏移：读取侧平移，store 不动', () => {
   assert.strictEqual(h.video.currentTime, 1.5, '行 seek 用偏移后的 1500ms');
 });
 
+// 反馈 5--0DoqVYw：主副字幕分开模糊。副字幕行单独糊住时，在主字幕上悬停（查词）不得露出译文。
+function loadDualSubtitles(blur) {
+  const h = loadPanel({
+    stored: { netflixSubtitlePanel: true, subtitleOverlayAllTracks: true, subtitleOverlayBlur: blur },
+    store: {
+      'example.com/video/1|ja': [{ startMs: 1000, endMs: 3000, text: '走り出した' }],
+      'example.com/video/1|en': [{ startMs: 1000, endMs: 2000, text: 'I ran' }],
+    },
+  });
+  h.message({ type: 'fushiSubtitleSidePanelSelectTrack', lang: 'ja' });
+  h.message({ type: 'fushiSubtitleSidePanelSelectTrack', lang: 'en', secondary: true });
+  h.video.currentTime = 1.5;
+  h.tick();
+  const lines = () => h.overlay().children[0].children.map((line) => ({
+    text: line.textContent,
+    blurred: line.className.split(' ').includes('fushi-subtitle-overlay-line-blurred'),
+  }));
+  return { h, lines };
+}
+
+test('只模糊副字幕 / 只模糊主字幕：按行糊住，在另一行悬停不露出来', () => {
+  for (const target of ['secondary', 'primary']) {
+    const { h, lines } = loadDualSubtitles(target);
+    const expected = [
+      { text: '走り出した', blurred: target === 'primary' },
+      { text: 'I ran', blurred: target === 'secondary' },
+    ];
+    assert.deepStrictEqual(lines(), expected, target);
+    assert.strictEqual(h.overlay().style.filter, '', '整块不糊');
+    h.overlay().fire('mouseenter');
+    assert.deepStrictEqual(lines(), expected, '指针进了覆盖层但没落在被糊的那一行：仍糊着（行自己的 :hover 才放开）');
+  }
+  assert.match(fs.readFileSync(path.join(__dirname, 'vendor/content.css'), 'utf8'),
+    /overlay-line-blurred \{\s*filter: blur\(6px\);\s*\}[\s\S]*?overlay-line-blurred:hover \{\s*filter: none;/);
+});
+
+test('只模糊主字幕：副字幕先结束、画面只剩主字幕时整块仍糊着；只模糊副字幕则整块清晰', () => {
+  for (const [target, filter] of [['primary', 'blur(6px)'], ['secondary', '']]) {
+    const { h } = loadDualSubtitles(target);
+    h.video.currentTime = 2.5;
+    h.tick();
+    assert.strictEqual(overlayText(h.overlay()), '走り出した');
+    assert.strictEqual(h.overlay().style.filter, filter, target);
+  }
+});
+
+test('主副都模糊 / 都不模糊：整块一个状态，行上不打标记', () => {
+  for (const [target, filter] of [['both', 'blur(6px)'], [true, 'blur(6px)'], ['none', ''], [false, ''], ['bogus', '']]) {
+    const { h, lines } = loadDualSubtitles(target);
+    assert.deepStrictEqual(lines().map((l) => l.blurred), [false, false], String(target));
+    assert.strictEqual(h.overlay().style.filter, filter, String(target));
+  }
+});
+
 test('全轨覆盖层 + 防剧透模糊 + 悬浮字幕自动查词', () => {
   const off = loadPanel({ stored: { netflixSubtitlePanel: true }, store: jaStore() });
   off.video.currentTime = 1.5;
@@ -186,6 +240,7 @@ test('全轨覆盖层 + 防剧透模糊 + 悬浮字幕自动查词', () => {
   const h = loadPanel({
     stored: {
       netflixSubtitlePanel: true, subtitleOverlayAllTracks: true,
+      // 存量布尔 true（旧开关）读成「主字幕和副字幕」。
       subtitleOverlayBlur: true, subtitleOverlayAutoLookup: true,
     },
     store: jaStore(),

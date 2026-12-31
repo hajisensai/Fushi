@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,60 +24,18 @@ String _flat(String v) =>
     v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
 
 void main() {
-  late String pageSrc;
-  // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart，针对主题方法体
-  // 的断言改读「合并语料」（主壳 + 全部 part）；仍在主壳的 _handleVideoPointerUp /
-  // _handleDoubleTapSeek / 静态常量断言继续读单文件 pageSrc。
-  late String pageCorpus;
-  // 阶段B：「双击快进步长」行声明移入 settings_schema_video.dart
-  // （'video.playback.double_tap'），sheet 只投影 schema，故守卫改读 schema 源。
-  late String schemaSrc;
-
-  setUpAll(() {
-    pageSrc = File(
-      'lib/src/pages/implementations/video_fushi_page.dart',
-    ).readAsStringSync();
-    pageCorpus = readVideoFushiSource();
-    schemaSrc = File(
-      'lib/src/settings/settings_schema_video.dart',
-    ).readAsStringSync();
-  });
-
-  String bodyFromBrace(String source, int start, int braceStart, String label) {
-    int depth = 0;
-    for (int i = braceStart; i < source.length; i++) {
-      final String ch = source[i];
-      if (ch == '{') depth++;
-      if (ch == '}') {
-        depth--;
-        if (depth == 0) return source.substring(start, i + 1);
-      }
-    }
-    fail('方法体大括号未闭合: $label');
-  }
-
-  /// 取一个方法体（含起始签名行到匹配的收尾大括号），大括号配对避免误截嵌套闭包。
-  /// [signature] 须以 `{` 结尾（函数体起始花括号即签名最后一个字符）。
-  String methodBody(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到方法签名: $signature');
-    final int braceStart = start + signature.length - 1;
-    return bodyFromBrace(source, start, braceStart, signature);
-  }
-
-  /// 按「方法名前缀 [namePrefix]（如 `bool _foo(`）」定位起点，再向后找参数列表收尾
-  /// 后函数体起始的第一个 `{`，避免 dart format 把参数折行后单行签名匹配不到。
-  /// 仅用于参数列表本身不含 `{` 的方法（命名参数 `{}` 会误命中）。
-  String methodBodyByName(String source, String namePrefix) {
-    final int start = source.indexOf(namePrefix);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到方法名前缀: $namePrefix');
-    final int braceStart = source.indexOf('{', start);
-    expect(
-      braceStart,
-      greaterThanOrEqualTo(0),
-      reason: '找不到函数体起始 {: $namePrefix',
+  final DartSource video = DartSource.files(videoFushiPageFiles());
+  final DartSource schema = DartSource.file(
+    'lib/src/settings/settings_schema_video.dart',
+  );
+  String setting(String id) {
+    final String widget = id == 'video.playback.double_tap'
+        ? 'SettingsSegmentedItem'
+        : 'SettingsSwitchItem';
+    final Expression row = callsNamed(schema.unit, widget).singleWhere(
+      (Expression item) => namedArgumentOf(item, 'id')?.toSource() == "'$id'",
     );
-    return bodyFromBrace(source, start, braceStart, namePrefix);
+    return schema.code(row);
   }
 
   group('TODO-172/BUG-230: 竖滑灵敏度降下来', () {
@@ -95,10 +53,7 @@ void main() {
     });
 
     test('_mobileControlsTheme 把该常量传给 MaterialVideoControlsThemeData', () {
-      final String body = methodBodyByName(
-        pageCorpus,
-        'MaterialVideoControlsThemeData _mobileControlsTheme(',
-      );
+      final String body = video.declarationCode('_mobileControlsTheme');
       // TODO-590 batch11：搬进 controls_theme.part 后，static const 引用全限定为
       // `_VideoFushiPageState._videoVerticalGestureSensitivity`（extension 不能裸名解析
       // host class 的 static 成员）；全限定后超 80 列被 dart format 折成两行，故分段断言
@@ -116,10 +71,7 @@ void main() {
     test('桌面 _desktopControlsTheme 只为触屏竖滑设同一灵敏度常量（鼠标无此手势）', () {
       // 2026-10-05：桌面触屏（Surface）复用移动端竖滑口径，fork 的
       // TouchSwipeGestureLayer 只认 touch / stylus 指针；灵敏度取同一常量。
-      final String body = methodBodyByName(
-        pageCorpus,
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      );
+      final String body = video.declarationCode('_desktopControlsTheme');
       expect(
         body.contains('verticalGestureSensitivity:') &&
             body.contains(
@@ -139,12 +91,7 @@ void main() {
   group('TODO-173/BUG-231: 双击左右快进 + 中带保留暂停/全屏', () {
     test('_handleVideoPointerUp 双击命中后先按 dx 分区（早返回），再走平台分流', () {
       // 三个 indexOf 互相比较先后，整段切到同一个归一化空间里偏移才可比。
-      final String body = _flat(
-        methodBody(
-          pageSrc,
-          'void _handleVideoPointerUp(PointerUpEvent event) {',
-        ),
-      );
+      final String body = _flat(video.declarationCode('_handleVideoPointerUp'));
       final int seekIdx = body.indexOf(
         _flat('_handleDoubleTapSeek(controlsContext, event.position)'),
       );
@@ -178,12 +125,7 @@ void main() {
       // 纯函数 resolveVideoDoubleTapCenterAction（行为由
       // test/media/video/video_double_tap_center_action_test.dart 逐项覆盖），这里只钉
       // 页面把三个输入如实喂进去、并把两种动作落到既有原语上。
-      final String body = _flat(
-        methodBody(
-          pageSrc,
-          'void _handleVideoPointerUp(PointerUpEvent event) {',
-        ),
-      );
+      final String body = _flat(video.declarationCode('_handleVideoPointerUp'));
       expect(
         body.contains(
           _flat(
@@ -226,10 +168,7 @@ void main() {
     });
 
     test('_handleDoubleTapSeek 读配置 + globalToLocal 拿 dx 三等分 + 调既有原语', () {
-      final String body = methodBodyByName(
-        pageSrc,
-        'bool _handleDoubleTapSeek(',
-      );
+      final String body = video.declarationCode('_handleDoubleTapSeek');
       // 读双击行为配置。
       expect(
         body.contains('_asbConfig.doubleTapSeekSeconds'),
@@ -283,15 +222,7 @@ void main() {
       // 阶段B：行声明移入 settings_schema_video.dart，面板按 VideoPlacement 投影
       // 渲染；守卫改锁 schema 声明（保护不变：有该行、写 doubleTapSeekSeconds、
       // 字幕哨兵用具名常量、经双路写穿即时回调 + 落盘）。
-      final int start = schemaSrc.indexOf("id: 'video.playback.double_tap'");
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '缺双击快进步长行声明 video.playback.double_tap',
-      );
-      final int end = schemaSrc.indexOf("id: '", start + 1);
-      expect(end, greaterThan(start));
-      final String body = schemaSrc.substring(start, end);
+      final String body = setting('video.playback.double_tap');
       expect(
         body.contains('VideoPlacement(group: VideoGroup.playback'),
         isTrue,
@@ -325,10 +256,7 @@ void main() {
     // ③ 两个开关在 schema 各有一行并经 `commitVideoAsbConfig` 落盘；单击开关只在
     //    桌面可见（移动端单击从不改播放态，露出来是假开关）。
     test('桌面 theme 的 playAndPauseOnTap 读用户配置，不硬编码 true', () {
-      final String body = methodBody(
-        pageCorpus,
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      );
+      final String body = video.declarationCode('_desktopControlsTheme');
       expect(
         body.contains('playAndPauseOnTap: _asbConfig.tapTogglesPlayback'),
         isTrue,
@@ -344,10 +272,7 @@ void main() {
     test('双击中带的播放/暂停只受双击开关门控，不读鼠标单击开关（BUG-3310）', () {
       // 门控已收进 resolveVideoDoubleTapCenterAction（开关关 → none，鼠标全屏分支
       // 排在门控之前），纯函数测试逐项覆盖；这里钉页面传入的是双击开关。
-      final String body = methodBody(
-        pageSrc,
-        'void _handleVideoPointerUp(PointerUpEvent event) {',
-      );
+      final String body = video.declarationCode('_handleVideoPointerUp');
       expect(
         body.contains(
           'doubleTapTogglesPlayback: _asbConfig.doubleTapTogglesPlayback',
@@ -363,17 +288,7 @@ void main() {
     });
 
     test('schema 有「双击画面播放/暂停」行并经双路写穿落盘、全平台可见', () {
-      final int start = schemaSrc.indexOf(
-        "id: 'video.playback.double_tap_toggles_playback'",
-      );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '缺双击暂停开关行 video.playback.double_tap_toggles_playback',
-      );
-      final int end = schemaSrc.indexOf("id: '", start + 1);
-      expect(end, greaterThan(start));
-      final String body = schemaSrc.substring(start, end);
+      final String body = setting('video.playback.double_tap_toggles_playback');
       expect(
         body.contains('VideoPlacement(group: VideoGroup.playback'),
         isTrue,
@@ -389,17 +304,7 @@ void main() {
     });
 
     test('schema 有「点击画面播放/暂停」行并经双路写穿落盘', () {
-      final int start = schemaSrc.indexOf(
-        "id: 'video.playback.tap_toggles_playback'",
-      );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '缺点击画面播放/暂停开关行 video.playback.tap_toggles_playback',
-      );
-      final int end = schemaSrc.indexOf("id: '", start + 1);
-      expect(end, greaterThan(start));
-      final String body = schemaSrc.substring(start, end);
+      final String body = setting('video.playback.tap_toggles_playback');
       expect(
         body.contains('VideoPlacement(group: VideoGroup.playback'),
         isTrue,
@@ -429,12 +334,7 @@ void main() {
     // brightnessGesture 读用户配置（不得回到硬编码 true / 只看 canControl）；② schema
     // 两行经 commitVideoAsbConfig + copyWith 落盘、仅移动端可见。
     test('_mobileControlsTheme 两个竖滑手势读 _asbConfig 开关', () {
-      final String body = _flat(
-        methodBodyByName(
-          pageCorpus,
-          'MaterialVideoControlsThemeData _mobileControlsTheme(',
-        ),
-      );
+      final String body = _flat(video.declarationCode('_mobileControlsTheme'));
       expect(
         body.contains('volumeGesture:_asbConfig.volumeSwipeGesture,'),
         isTrue,
@@ -460,11 +360,7 @@ void main() {
       ('video.playback.volume_swipe_gesture', 'volumeSwipeGesture'),
     ]) {
       test('schema 行 $id 经双路写穿落盘、仅移动端可见', () {
-        final int start = schemaSrc.indexOf("id: '$id'");
-        expect(start, greaterThanOrEqualTo(0), reason: '缺设置行 $id');
-        final int end = schemaSrc.indexOf("id: '", start + 1);
-        expect(end, greaterThan(start));
-        final String body = schemaSrc.substring(start, end);
+        final String body = setting(id);
         expect(
           body.contains('VideoPlacement(group: VideoGroup.playback'),
           isTrue,

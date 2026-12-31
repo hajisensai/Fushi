@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show kMinSupportedSchemaVersion;
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
@@ -41,8 +43,8 @@ import '../helpers/source_guard.dart';
 /// 每个 doc 块只取**第一个**够格的版本号：约定是「引入版本写在最前」，后面的多半
 /// 是历史叙述。取全部会把叙述也拉进来。
 ///
-/// **落地侧**：不靠注释，只读 `database.dart` `onUpgrade` 阶梯里的**代码**
-/// （先 `maskComments` 掩掉注释，否则「原写作 v65」这类注释会直接把索引喂脏）：
+/// **落地侧**：不靠注释，按语法树只读 `database.dart` `onUpgrade` 阶梯里的**代码**
+/// （注释不是 AST 节点，不可能把「原写作 v65」这类注释喂进索引）：
 ///   - `m.createTable(x)` → 表 `x` 落地于本块的 vN；
 ///   - `m.addColumn(x, x.y)` / `TableMigration(x, newColumns: [x.y])` → 列
 ///     `x.y` 落地于 vN；
@@ -348,6 +350,32 @@ class _DocBlock {
   final int firstLine;
 }
 
+/// drift 列类型名（排除 `uniqueKeys` / `primaryKey` / `tableName`）。
+const Set<String> _kColumnTypes = <String>{
+  'IntColumn',
+  'TextColumn',
+  'BoolColumn',
+  'RealColumn',
+  'DateTimeColumn',
+  'BlobColumn',
+};
+
+/// 剥掉已确认注释行的前导空白、连续 `/` 与紧跟的一个空格。
+String _stripCommentMarker(String line) {
+  int i = 0;
+  while (i < line.length &&
+      (line.codeUnitAt(i) == 0x20 || line.codeUnitAt(i) == 0x09)) {
+    i++;
+  }
+  final int slashStart = i;
+  while (i < line.length && line.codeUnitAt(i) == 0x2F) {
+    i++;
+  }
+  if (i == slashStart) return line;
+  if (i < line.length && line.codeUnitAt(i) == 0x20) i++;
+  return line.substring(i);
+}
+
 /// `tables.dart` 的结构模型：表类 → 访问器 / 列 getter / 各自的 doc 块。
 class _TableModel {
   _TableModel._(this.tables, this._tableDocs, this._columnDocs);
@@ -369,12 +397,21 @@ class _TableModel {
       className[0].toLowerCase() + className.substring(1);
 
   /// `ReaderPositions` → `reader_positions`；`ttuCharOffset` → `ttu_char_offset`。
-  static String snakeOf(String camel) => camel
-      .replaceAllMapped(
-        RegExp(r'(?<=[a-z0-9])([A-Z])'),
-        (Match m) => '_${m.group(1)}',
-      )
-      .toLowerCase();
+  static String snakeOf(String camel) {
+    final StringBuffer buf = StringBuffer();
+    for (int i = 0; i < camel.length; i++) {
+      final int code = camel.codeUnitAt(i);
+      final bool isUpper = code >= 0x41 && code <= 0x5A;
+      if (isUpper && i > 0) {
+        final int prev = camel.codeUnitAt(i - 1);
+        final bool prevLowerOrDigit =
+            (prev >= 0x61 && prev <= 0x7A) || (prev >= 0x30 && prev <= 0x39);
+        if (prevLowerOrDigit) buf.write('_');
+      }
+      buf.writeCharCode(isUpper ? code + 0x20 : code);
+    }
+    return buf.toString();
+  }
 
   /// snake 表名 → 表类名。裸 SQL 反查用。
   Map<String, String> get snakeTables => <String, String>{
@@ -391,25 +428,12 @@ class _TableModel {
           },
       };
 
-  static final RegExp _classLine = RegExp(
-    r'^class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+Table\b',
-  );
-  // 只认 drift 的列类型，天然把 `List<Set<Column>> get uniqueKeys` /
-  // `Set<Column> get primaryKey` / `String get tableName` 排除在外。
-  static final RegExp _columnLine = RegExp(
-    r'^\s*(?:Int|Text|Bool|Real|DateTime|Blob)Column\s+get\s+'
-    r'([A-Za-z_$][A-Za-z0-9_$]*)\s*=>',
-  );
-  static final RegExp _annotationLine = RegExp(r'^\s*@');
-  // 剥注释前缀取正文。这不是「注释剥离」（判定谁是注释行走 maskComments），
-  // 只是把已确认的注释行的 `///` / `//` 记号去掉。
-  static final RegExp _commentMarker = RegExp(r'^\s*/+ ?');
-
   static _TableModel parse(String src) {
-    final List<String> raw = src.split('\n');
+    final String text = src.replaceAll('\r\n', '\n');
+    final List<String> raw = text.split('\n');
     // 谁是「纯注释行」由共享词法掩码判定：掩码后只剩空白、原文却非空 ⇒ 整行是
     // 注释。手写「trimLeft 后以斜杠开头」剥不掉 `/* */` 与行尾注释，本仓明令禁用。
-    final List<String> masked = maskComments(src).split('\n');
+    final List<String> masked = maskComments(text).split('\n');
     final List<bool> isComment = <bool>[
       for (int i = 0; i < raw.length; i++)
         masked[i].trim().isEmpty && raw[i].trim().isNotEmpty,
@@ -422,38 +446,58 @@ class _TableModel {
       if (skipAnnotations) {
         while (j >= 0 &&
             !isComment[j] &&
-            _annotationLine.hasMatch(masked[j]) &&
+            masked[j].trimLeft().startsWith('@') &&
             masked[j].trim().isNotEmpty) {
           j--;
         }
       }
       final List<String> collected = <String>[];
       while (j >= 0 && isComment[j]) {
-        collected.add(raw[j].replaceFirst(_commentMarker, ''));
+        collected.add(_stripCommentMarker(raw[j]));
         j--;
       }
       return _DocBlock(collected.reversed.toList(), j + 2);
     }
+
+    final CompilationUnit unit = parseString(
+      content: text,
+      throwIfDiagnostics: false,
+    ).unit;
 
     final List<String> tables = <String>[];
     final Map<String, _DocBlock> tableDocs = <String, _DocBlock>{};
     final Map<String, Map<String, _DocBlock>> columnDocs =
         <String, Map<String, _DocBlock>>{};
 
-    String? current;
-    for (int i = 0; i < masked.length; i++) {
-      final RegExpMatch? cls = _classLine.firstMatch(masked[i]);
-      if (cls != null) {
-        current = cls.group(1)!;
-        tables.add(current);
-        tableDocs[current] = docAbove(i, skipAnnotations: true);
-        columnDocs[current] = <String, _DocBlock>{};
-        continue;
+    for (final CompilationUnitMember decl in unit.declarations) {
+      if (decl is! ClassDeclaration) continue;
+      if (decl.extendsClause?.superclass.name.lexeme != 'Table') continue;
+      final String clsName = decl.namePart.typeName.lexeme;
+      final int clsLine =
+          unit.lineInfo
+              .getLocation(decl.firstTokenAfterCommentAndMetadata.offset)
+              .lineNumber -
+          1;
+      tables.add(clsName);
+      tableDocs[clsName] = docAbove(clsLine, skipAnnotations: true);
+      final Map<String, _DocBlock> cols = <String, _DocBlock>{};
+      columnDocs[clsName] = cols;
+      for (final ClassMember member in decl.body.members) {
+        if (member is! MethodDeclaration) continue;
+        if (!member.isGetter || member.body is! ExpressionFunctionBody) {
+          continue;
+        }
+        final TypeAnnotation? ret = member.returnType;
+        if (ret is! NamedType || !_kColumnTypes.contains(ret.name.lexeme)) {
+          continue;
+        }
+        final int colLine =
+            unit.lineInfo
+                .getLocation(member.firstTokenAfterCommentAndMetadata.offset)
+                .lineNumber -
+            1;
+        cols[member.name.lexeme] = docAbove(colLine, skipAnnotations: false);
       }
-      if (current == null) continue;
-      final RegExpMatch? col = _columnLine.firstMatch(masked[i]);
-      if (col == null) continue;
-      columnDocs[current]![col.group(1)!] = docAbove(i, skipAnnotations: false);
     }
 
     return _TableModel._(tables, tableDocs, columnDocs);
@@ -496,23 +540,40 @@ const String _kDeclarationFollowers = '：:，,、；;）)】]/（(';
 /// 区间号的邻居：`v54~v64` 两端都不是声明。
 const String _kRangeNeighbours = '~～-–—';
 
-final RegExp _kVersionToken = RegExp(r'(?<![A-Za-z0-9_$])v(\d{1,2})(?![0-9])');
+bool _isAsciiDigit(int code) => code >= 0x30 && code <= 0x39;
+
+bool _isIdentChar(int code) =>
+    (code >= 0x41 && code <= 0x5A) ||
+    (code >= 0x61 && code <= 0x7A) ||
+    _isAsciiDigit(code) ||
+    code == 0x5F ||
+    code == 0x24;
 
 /// [text] 里第一个够格的 schema 版本声明；没有返回 null。
 int? _declaredVersion(String text, {required int maxVersion}) {
-  for (final RegExpMatch m in _kVersionToken.allMatches(text)) {
-    final int version = int.parse(m.group(1)!);
+  for (int i = 0; i < text.length; i++) {
+    // `(?<![A-Za-z0-9_$])v(\d{1,2})(?![0-9])`
+    if (text.codeUnitAt(i) != 0x76) continue;
+    if (i > 0 && _isIdentChar(text.codeUnitAt(i - 1))) continue;
+    int end = i + 1;
+    int version = 0;
+    while (end < text.length && _isAsciiDigit(text.codeUnitAt(end))) {
+      version = version * 10 + (text.codeUnitAt(end) - 0x30);
+      end++;
+    }
+    final int digits = end - (i + 1);
+    if (digits < 1 || digits > 2) continue;
     if (version < 1 || version > maxVersion) continue;
 
     // 前一个非空白字符：区间号的右端（`v54~v64` 里的 v64）一律不算。
-    int p = m.start - 1;
+    int p = i - 1;
     while (p >= 0 && text[p] == ' ') {
       p--;
     }
     if (p >= 0 && _kRangeNeighbours.contains(text[p])) continue;
 
     // 后一个非空白字符：区间号的左端（`v54~v64` 里的 v54）一律不算。
-    int q = m.end;
+    int q = end;
     while (q < text.length && text[q] == ' ') {
       q++;
     }
@@ -520,7 +581,7 @@ int? _declaredVersion(String text, {required int maxVersion}) {
     if (_kRangeNeighbours.contains(follower)) continue;
 
     // 前缀形：`schema vNN` / `onUpgrade vNN` 把「NN 是迁移号」说死了。
-    final String before = text.substring(0, m.start).trimRight();
+    final String before = text.substring(0, i).trimRight();
     if (before.endsWith('schema') || before.endsWith('onUpgrade')) {
       return version;
     }
@@ -568,63 +629,6 @@ class _MigrationIndex {
     return tableCreatedAt[dot < 0 ? symbol : symbol.substring(0, dot)];
   }
 
-  // 块头两种形态：`if (due(82))` 与带附加守卫的 `if (due(83) && …)`（v83
-  // 起加了 `_tableExists` 门控）。只认闭括号会把带守卫的块整个并进上一个块，
-  // 其中的建表/重建被错误归给上一个版本号。`due(N)` = `from < N && N <= to`（测试可把
-  // 阶梯停在旧版，BUG-5790）；裸 `from < N` 块头由 [rawFromHeads] 单独报红。
-  static final RegExp _blockHead = RegExp(
-    r'if\s*\(\s*due\(\s*(\d+)\s*\)\s*(?:\)|&&)',
-  );
-  // dart format 把放不下一行的调用折成多行时会补尾逗号
-  // （`m.addColumn(\n  t,\n  t.c,\n)`），闭括号前必须容许一个可选逗号，
-  // 否则折行后的 addColumn 整条漏扫，列被误报成「找不到落地点」或回落到建表版本。
-  static final RegExp _createTable = RegExp(
-    r'\bm\s*\.\s*createTable\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,?\s*\)',
-  );
-  static final RegExp _addColumn = RegExp(
-    r'\bm\s*\.\s*addColumn\(\s*'
-    r'[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*'
-    r'([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,?\s*\)',
-  );
-  static final RegExp _newColumns = RegExp(r'newColumns\s*:\s*\[([^\]]*)\]');
-  static final RegExp _qualified = RegExp(
-    r'([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)',
-  );
-  // 裸 SQL 会被 dart format 折成相邻字符串字面量拼接
-  // （`'ALTER TABLE t ' 'ADD COLUMN c ...'`），所以中间容许引号/加号/换行。
-  static final RegExp _rawAddColumn = RegExp(
-    '''ALTER\\s+TABLE\\s+(\\w+)[\\s'"+]*ADD\\s+COLUMN\\s+(\\w+)''',
-    caseSensitive: false,
-  );
-  static final RegExp _rawCreateTable = RegExp(
-    r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)',
-    caseSensitive: false,
-  );
-
-  /// 重建换列惯用形的表名后缀：`bookmarks_v82` → 基表 `bookmarks`。
-  static final RegExp _rebuildSuffix = RegExp(r'^(\w+)_v\d+$');
-
-  /// 台阶里对私有 helper 的调用（`await _ensureXxx(m);`）就地展开成它的方法体。
-  ///
-  /// 台阶允许把幂等的加列/建表抽成具名方法给别处复用（`beforeOpen` 的漂移修补就
-  /// 这么干），落地版本仍由调用它的那个 `if (from < N)` 块决定。不展开的话守卫只
-  /// 看得见一个函数名，会把「已经落地的列」报成「迁移阶梯里根本找不到落地点」——
-  /// 接线没断却报红，而且报的还是「改 doc 让它说实话」这种会把人带沟里的建议。
-  ///
-  /// 只展开一层：helper 里再调 helper 的写法本仓目前没有，真出现了就是该拆的信号。
-  static final RegExp _migratorHelperCall = RegExp(
-    r'await\s+(_[A-Za-z0-9_$]+)\s*\(\s*m\s*\)\s*;',
-  );
-
-  static String _inlineMigratorHelpers(String ladder, String databaseSrc) {
-    return ladder.replaceAllMapped(_migratorHelperCall, (Match m) {
-      final String name = m.group(1)!;
-      final String sig = 'Future<void> $name(Migrator m) async';
-      if (!maskComments(databaseSrc).contains(sig)) return m.group(0)!;
-      return methodBody(databaseSrc, sig);
-    });
-  }
-
   /// 阶梯里还写成裸 `from < N`（N 为整数字面量）的台阶判据（应为空）：这种台阶不看
   /// 本次目标版 `to`，测试把阶梯停在旧版时它照跑，阶梯测试就测不准（BUG-5790）。
   /// 按语法树取阶梯（`_upgradeLadderMigration` 里那个 `onUpgrade:` 闭包）里的比较表达式：
@@ -633,7 +637,7 @@ class _MigrationIndex {
   /// 还有一个 `onUpgrade:`（把整条阶梯包进跨进程升级锁，d249ec8），它不含台阶，不看。
   static List<String> rawFromHeads(String databaseSrc) => <String>[
     for (final BinaryExpression e in nodesOf<BinaryExpression>(
-      _ladderOnUpgrade(databaseSrc),
+      _ladderOnUpgrade(DartSource(databaseSrc)),
     ))
       if (e.operator.lexeme == '<' &&
           e.leftOperand is SimpleIdentifier &&
@@ -643,10 +647,10 @@ class _MigrationIndex {
   ];
 
   /// `_upgradeLadderMigration` 里唯一的 `onUpgrade:` 实参（阶梯闭包）。
-  static Expression _ladderOnUpgrade(String databaseSrc) {
+  static Expression _ladderOnUpgrade(DartSource source) {
     final List<NamedArgument> found = <NamedArgument>[
       for (final NamedArgument a in nodesOf<NamedArgument>(
-        DartSource(databaseSrc).body('_upgradeLadderMigration'),
+        source.body('_upgradeLadderMigration'),
       ))
         if (a.name.lexeme == 'onUpgrade') a,
     ];
@@ -654,17 +658,141 @@ class _MigrationIndex {
     return found.single.argumentExpression;
   }
 
+  /// 识别 `due(N)` 以及 `due(N) && ...` 形式的台阶头，返回版本号 `N`。
+  static int? _dueVersion(Expression expr) {
+    switch (expr) {
+      case ParenthesizedExpression():
+        return _dueVersion(expr.expression);
+      case BinaryExpression() when expr.operator.lexeme == '&&':
+        return _dueVersion(expr.leftOperand);
+      case MethodInvocation()
+          when isBareCall(expr) && expr.methodName.name == 'due':
+        final NodeList<Argument> args = expr.argumentList.arguments;
+        if (args.length != 1 || args.first is NamedArgument) return null;
+        final Expression arg = args.first.argumentExpression;
+        return arg is IntegerLiteral ? arg.value : null;
+      default:
+        return null;
+    }
+  }
+
+  /// 私有 `Future<void> _xxx(Migrator m) async` 辅助迁移方法。
+  static bool _isMigratorHelper(MethodDeclaration m) {
+    if (!m.name.lexeme.startsWith('_') || !m.body.isAsynchronous) return false;
+    final NodeList<FormalParameter>? params = m.parameters?.parameters;
+    if (params == null || params.length != 1) return false;
+    final FormalParameter p = params.single;
+    return p.name?.lexeme == 'm' &&
+        nodesOf<NamedType>(p).any((NamedType t) => t.name.lexeme == 'Migrator');
+  }
+
+  /// `table.column` 形式的列访问。
+  static (String, String)? _qualifiedColumn(Expression expr) {
+    if (expr is PrefixedIdentifier) {
+      return (expr.prefix.name, expr.identifier.name);
+    }
+    if (expr is PropertyAccess) {
+      final Expression? recv = receiverOf(expr);
+      if (recv is SimpleIdentifier) {
+        return (recv.name, expr.propertyName.name);
+      }
+    }
+    return null;
+  }
+
+  static bool _isMaximalSqlExpression(Expression expr) {
+    final bool candidate =
+        expr is StringLiteral ||
+        (expr is BinaryExpression && expr.operator.lexeme == '+');
+    if (!candidate) return false;
+    final AstNode? parent = expr.parent;
+    if (parent is AdjacentStrings) return false;
+    if (parent is BinaryExpression && parent.operator.lexeme == '+') {
+      return false;
+    }
+    return true;
+  }
+
+  /// 提取字符串字面量 / 相邻字符串 / `+` 拼接表达式里的静态 SQL 文本（插值占位为空格）。
+  static String? _extractSqlText(Expression expr) {
+    switch (expr) {
+      case SimpleStringLiteral():
+        return expr.value;
+      case AdjacentStrings():
+        final StringBuffer buf = StringBuffer();
+        for (final StringLiteral part in expr.strings) {
+          final String? text = _extractSqlText(part);
+          if (text != null) buf.write(text);
+        }
+        return buf.toString();
+      case StringInterpolation():
+        final StringBuffer buf = StringBuffer();
+        for (final InterpolationElement elem in expr.elements) {
+          if (elem is InterpolationString) {
+            buf.write(elem.value);
+          } else {
+            buf.write(' ');
+          }
+        }
+        return buf.toString();
+      case BinaryExpression() when expr.operator.lexeme == '+':
+        final String? left = _extractSqlText(expr.leftOperand);
+        final String? right = _extractSqlText(expr.rightOperand);
+        if (left == null && right == null) return null;
+        return '${left ?? ' '}${right ?? ' '}';
+      default:
+        return null;
+    }
+  }
+
+  /// 按 `[A-Za-z0-9_]` 切出小写 SQL 词元。
+  static List<String> _sqlTokens(String sql) {
+    final List<String> out = <String>[];
+    int start = -1;
+    for (int i = 0; i <= sql.length; i++) {
+      final bool isWord = i < sql.length && _isSqlWordChar(sql.codeUnitAt(i));
+      if (isWord) {
+        if (start < 0) start = i;
+      } else if (start >= 0) {
+        out.add(sql.substring(start, i).toLowerCase());
+        start = -1;
+      }
+    }
+    return out;
+  }
+
+  static bool _isSqlWordChar(int code) =>
+      (code >= 0x41 && code <= 0x5A) ||
+      (code >= 0x61 && code <= 0x7A) ||
+      _isAsciiDigit(code) ||
+      code == 0x5F;
+
+  /// 重建换列惯用形的表名后缀：`bookmarks_v82` → 基表 `bookmarks`。
+  static String? _stripRebuildSuffix(String raw) {
+    int i = raw.length - 1;
+    int digits = 0;
+    while (i >= 0 && _isAsciiDigit(raw.codeUnitAt(i))) {
+      digits++;
+      i--;
+    }
+    if (digits == 0 || i < 2) return null;
+    if (raw.codeUnitAt(i) != 0x76 || raw.codeUnitAt(i - 1) != 0x5F) {
+      return null;
+    }
+    return raw.substring(0, i - 1);
+  }
+
   static _MigrationIndex parse(String databaseSrc, _TableModel model) {
-    // 阶梯窗口用结构原语定边界，别用「从 onUpgrade 往后数 N 个字符」——方法体一
-    // 变长断言就凭空变假。
-    final String ladder = _inlineMigratorHelpers(
-      methodBody(databaseSrc, 'onUpgrade: (m, from, to) async'),
-      databaseSrc,
-    );
-    // 只掩注释、保留字符串：裸 SQL 的表/列名活在字符串里，掩掉就读不到了。
-    // 注释必须掩——`// v66（原写作 v65…）` 这类注释里全是版本号与表名，不掩就是
-    // 「拿被守卫的那份叙述当判据」，守卫等于自证。
-    final String code = maskComments(ladder);
+    final DartSource source = DartSource(databaseSrc);
+    final CompilationUnit unit = source.unit;
+    final Expression onUpgrade = _ladderOnUpgrade(source);
+
+    // 收集私有辅助迁移方法（`Future<void> _ensureXxx(Migrator m) async`），
+    // 台阶里调 `await _ensureXxx(m);` 时就地展开一层扫描其方法体。
+    final Map<String, FunctionBody> migratorHelpers = <String, FunctionBody>{
+      for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit))
+        if (_isMigratorHelper(m)) m.name.lexeme: m.body,
+    };
 
     final Map<String, String> snakeTables = model.snakeTables;
     final Map<String, Map<String, String>> snakeColumns = model.snakeColumns;
@@ -673,15 +801,7 @@ class _MigrationIndex {
     final Map<String, int> columnAddedAt = <String, int>{};
     final Map<String, Set<int>> tableRebuiltAt = <String, Set<int>>{};
 
-    final List<RegExpMatch> heads = _blockHead.allMatches(code).toList();
-    int maxVersion = 0;
-    for (int i = 0; i < heads.length; i++) {
-      final int version = int.parse(heads[i].group(1)!);
-      if (version > maxVersion) maxVersion = version;
-      final int start = heads[i].end;
-      final int end = i + 1 < heads.length ? heads[i + 1].start : code.length;
-      final String block = code.substring(start, end);
-
+    void scanScope(AstNode scope, int version, {required bool inlineHelpers}) {
       void noteTable(String accessor) {
         final int? old = tableCreatedAt[accessor];
         if (old == null || version < old) tableCreatedAt[accessor] = version;
@@ -693,44 +813,107 @@ class _MigrationIndex {
         if (old == null || version < old) columnAddedAt[key] = version;
       }
 
-      for (final RegExpMatch m in _createTable.allMatches(block)) {
-        noteTable(m.group(1)!);
-      }
-      for (final RegExpMatch m in _addColumn.allMatches(block)) {
-        noteColumn(m.group(1)!, m.group(2)!);
-      }
-      for (final RegExpMatch m in _newColumns.allMatches(block)) {
-        for (final RegExpMatch q in _qualified.allMatches(m.group(1)!)) {
-          noteColumn(q.group(1)!, q.group(2)!);
-        }
-      }
-      for (final RegExpMatch m in _rawCreateTable.allMatches(block)) {
-        final String raw = m.group(1)!.toLowerCase();
-        final String? cls = snakeTables[raw];
-        if (cls != null) {
-          noteTable(_TableModel.accessorOf(cls));
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(scope)) {
+        final Expression? recv = receiverOf(call);
+        final NodeList<Argument> args = call.argumentList.arguments;
+        if (recv is SimpleIdentifier && recv.name == 'm') {
+          if (call.methodName.name == 'createTable' &&
+              args.length == 1 &&
+              args.first is! NamedArgument) {
+            final Expression arg = args.first.argumentExpression;
+            if (arg is SimpleIdentifier) noteTable(arg.name);
+          } else if (call.methodName.name == 'addColumn' &&
+              args.length == 2 &&
+              args[0] is! NamedArgument &&
+              args[1] is! NamedArgument) {
+            final (String, String)? col = _qualifiedColumn(
+              args[1].argumentExpression,
+            );
+            if (col != null) noteColumn(col.$1, col.$2);
+          }
           continue;
         }
-        // 重建换列惯用形：`CREATE TABLE <表>_vNN`（随后 RENAME TO <表>）。
-        // 按去掉 `_vNN` 后缀的基表名反查，命中则记该表在本块被重建。
-        final RegExpMatch? rebuilt = _rebuildSuffix.firstMatch(raw);
-        if (rebuilt != null) {
-          final String? base = snakeTables[rebuilt.group(1)!];
-          if (base != null) {
-            (tableRebuiltAt[_TableModel.accessorOf(base)] ??= <int>{}).add(
-              version,
-            );
+        if (inlineHelpers &&
+            (isBareCall(call) || recv is ThisExpression) &&
+            args.length == 1 &&
+            args.first is! NamedArgument) {
+          final Expression arg = args.first.argumentExpression;
+          final FunctionBody? helperBody =
+              migratorHelpers[call.methodName.name];
+          if (helperBody != null &&
+              arg is SimpleIdentifier &&
+              arg.name == 'm') {
+            scanScope(helperBody, version, inlineHelpers: false);
           }
         }
       }
-      for (final RegExpMatch m in _rawAddColumn.allMatches(block)) {
-        final String? cls = snakeTables[m.group(1)!.toLowerCase()];
-        if (cls == null) continue;
-        final String? getter = snakeColumns[cls]?[m.group(2)!.toLowerCase()];
-        if (getter != null) {
-          noteColumn(_TableModel.accessorOf(cls), getter);
+
+      for (final NamedArgument arg in nodesOf<NamedArgument>(scope)) {
+        if (arg.name.lexeme != 'newColumns') continue;
+        final Expression expr = arg.argumentExpression;
+        if (expr is! ListLiteral) continue;
+        for (final CollectionElement elem in expr.elements) {
+          if (elem is! Expression) continue;
+          final (String, String)? col = _qualifiedColumn(elem);
+          if (col != null) noteColumn(col.$1, col.$2);
         }
       }
+
+      for (final Expression expr in nodesOf<Expression>(scope)) {
+        if (!_isMaximalSqlExpression(expr)) continue;
+        final String? sql = _extractSqlText(expr);
+        if (sql == null) continue;
+        final List<String> tokens = _sqlTokens(sql);
+        for (int i = 0; i < tokens.length; i++) {
+          if (tokens[i] == 'create' &&
+              i + 2 < tokens.length &&
+              tokens[i + 1] == 'table') {
+            int nameIdx = i + 2;
+            if (nameIdx + 3 < tokens.length &&
+                tokens[nameIdx] == 'if' &&
+                tokens[nameIdx + 1] == 'not' &&
+                tokens[nameIdx + 2] == 'exists') {
+              nameIdx += 3;
+            }
+            final String raw = tokens[nameIdx];
+            final String? cls = snakeTables[raw];
+            if (cls != null) {
+              noteTable(_TableModel.accessorOf(cls));
+              continue;
+            }
+            // 重建换列惯用形：`CREATE TABLE <表>_vNN`（随后 RENAME TO <表>）。
+            // 按去掉 `_vNN` 后缀的基表名反查，命中则记该表在本块被重建。
+            final String? baseName = _stripRebuildSuffix(raw);
+            if (baseName != null) {
+              final String? base = snakeTables[baseName];
+              if (base != null) {
+                (tableRebuiltAt[_TableModel.accessorOf(base)] ??= <int>{}).add(
+                  version,
+                );
+              }
+            }
+          } else if (tokens[i] == 'alter' &&
+              i + 5 < tokens.length &&
+              tokens[i + 1] == 'table' &&
+              tokens[i + 3] == 'add' &&
+              tokens[i + 4] == 'column') {
+            final String? cls = snakeTables[tokens[i + 2]];
+            if (cls == null) continue;
+            final String? getter = snakeColumns[cls]?[tokens[i + 5]];
+            if (getter != null) {
+              noteColumn(_TableModel.accessorOf(cls), getter);
+            }
+          }
+        }
+      }
+    }
+
+    int maxVersion = 0;
+    for (final IfStatement stmt in nodesOf<IfStatement>(onUpgrade)) {
+      final int? version = _dueVersion(stmt.expression);
+      if (version == null) continue;
+      if (version > maxVersion) maxVersion = version;
+      scanScope(stmt.thenStatement, version, inlineHelpers: true);
     }
 
     return _MigrationIndex._(

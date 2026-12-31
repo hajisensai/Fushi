@@ -3,10 +3,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
-import '../helpers/source_guard.dart';
 
 /// 互联 host 路由处理代码禁止同步文件 IO（BUG-5606）。
 ///
@@ -24,6 +27,50 @@ import '../helpers/source_guard.dart';
 /// 确实只能同步做的探测放进 `host_background_io.dart`（每个入口都经 `Isolate.run`），
 /// 或用对应的异步形态（`resolveEpubCoverFilePathAsync`、
 /// `hasExportablePdfContentAsync`、`MangaStorage.resolvePageFilePathAsync`）。
+
+/// 名字碰巧以 Sync 结尾、但与文件 IO 无关的函数。
+const Set<String> _syncNamedAllowed = <String>{
+  // 合集同步收敛（同步 = sync 轮次，不是同步 IO）。
+  'convergeCollectionsAfterSync',
+};
+
+/// 内部做同步文件 IO 的顶层判据 / 打包 / 清理函数（直接裸调即违规）。
+const Set<String> _syncHelperFunctions = <String>{
+  'resolveEpubCoverFilePath',
+  'resolveExtractedEpubRoot',
+  'hasExportableMangaContent',
+  'readExportableMangaPayload',
+  'hasExportablePdfContent',
+  'hasExportablePdfFile',
+  'hasAnyChapterDirSync',
+  'pruneOnlineMangaPageCache',
+};
+
+/// 按语法树找出 [source] 里的同步文件 IO 调用（返回 `行号: 调用源码`）。
+List<String> _findSyncIoCalls(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> hits = <String>[];
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    final String name = call.methodName.name;
+    final bool isSyncNamed =
+        name.endsWith('Sync') && !_syncNamedAllowed.contains(name);
+    final bool isBareSyncHelper =
+        isBareCall(call) && _syncHelperFunctions.contains(name);
+    final bool isMangaResolvePage =
+        name == 'resolvePageFilePath' &&
+        receiverOf(call) is SimpleIdentifier &&
+        (receiverOf(call)! as SimpleIdentifier).name == 'MangaStorage';
+    if (isSyncNamed || isBareSyncHelper || isMangaResolvePage) {
+      final int line = unit.lineInfo.getLocation(call.offset).lineNumber;
+      hits.add('$line: ${call.toSource()}');
+    }
+  }
+  return hits;
+}
+
 void main() {
   const String engineSync = '../packages/fushi_engine/lib/sync';
 
@@ -36,23 +83,6 @@ void main() {
     ).listSync().whereType<File>(),
   ].where((File f) => f.path.endsWith('.dart')).toList();
 
-  /// 名字以 `Sync` 结尾的调用：`dart:io` 的同步方法（`existsSync` / `statSync` /
-  /// `readAsStringSync` …）与仓里同步形态的 helper（`hasLocalMediaFileSync` …）都是
-  /// 这个命名。名字碰巧以 Sync 结尾、但与文件 IO 无关的函数登记在 [syncNamedAllowed]。
-  final RegExp syncIo = RegExp(r'(?<![\w])(\w+Sync)\(');
-  const Set<String> syncNamedAllowed = <String>{
-    // 合集同步收敛（同步 = sync 轮次，不是同步 IO）。
-    'convergeCollectionsAfterSync',
-  };
-
-  /// 内部做同步文件 IO 的判据 / 打包 / 清理函数（直接调用即违规）。
-  final RegExp syncHelpers = RegExp(
-    r'(?<![\w.])(resolveEpubCoverFilePath|resolveExtractedEpubRoot|'
-    r'hasExportableMangaContent|readExportableMangaPayload|'
-    r'hasExportablePdfContent|hasExportablePdfFile|hasAnyChapterDirSync|'
-    r'pruneOnlineMangaPageCache)\(|MangaStorage\.resolvePageFilePath\(',
-  );
-
   test('host 路由处理代码零同步文件 IO', () {
     final List<File> files = scopedFiles();
     expectScanScale(
@@ -63,17 +93,8 @@ void main() {
     );
     final List<String> offenders = <String>[];
     for (final File f in files) {
-      final List<String> lines = maskComments(f.readAsStringSync()).split('\n');
-      for (int i = 0; i < lines.length; i++) {
-        final String line = lines[i];
-        for (final RegExpMatch m in <RegExpMatch>[
-          ...syncIo
-              .allMatches(line)
-              .where((RegExpMatch m) => !syncNamedAllowed.contains(m.group(1))),
-          ...syncHelpers.allMatches(line),
-        ]) {
-          offenders.add('${f.path}:${i + 1}: ${m.group(0)}');
-        }
+      for (final String hit in _findSyncIoCalls(f.readAsStringSync())) {
+        offenders.add('${f.path}:$hit');
       }
     }
     expect(
@@ -85,28 +106,58 @@ void main() {
     );
   });
 
-  test('守卫的两条正则确实认得出违规写法（防正则写坏后恒绿）', () {
-    expect(syncIo.hasMatch('if (File(p).existsSync()) {'), isTrue);
-    expect(syncIo.hasMatch('final s = f.statSync();'), isTrue);
-    expect(syncIo.hasMatch('await f.exists()'), isFalse);
-    expect(syncIo.hasMatch('hasLocalMediaFileSync(path)'), isTrue);
+  test('守卫的 AST 扫描确实认得出违规写法（防判据写坏后恒绿）', () {
     expect(
-      syncHelpers.hasMatch('resolveEpubCoverFilePath(extractDir: d'),
-      isTrue,
-    );
-    expect(syncHelpers.hasMatch('hasExportablePdfContent(row)'), isTrue);
-    expect(syncHelpers.hasMatch('hasExportablePdfContentAsync(row)'), isFalse);
-    expect(
-      syncHelpers.hasMatch('resolveEpubCoverFilePathAsync(extractDir: d'),
-      isFalse,
+      _findSyncIoCalls('void f() { if (File(p).existsSync()) {} }'),
+      isNotEmpty,
     );
     expect(
-      syncHelpers.hasMatch('MangaStorage.resolvePageFilePath(root, rel)'),
-      isTrue,
+      _findSyncIoCalls('void f() { final s = f.statSync(); }'),
+      isNotEmpty,
     );
     expect(
-      syncHelpers.hasMatch('MangaStorage.resolvePageFilePathAsync(root, rel)'),
-      isFalse,
+      _findSyncIoCalls('Future<void> f() async { await f.exists(); }'),
+      isEmpty,
+    );
+    expect(
+      _findSyncIoCalls('void f() { hasLocalMediaFileSync(path); }'),
+      isNotEmpty,
+    );
+    expect(
+      _findSyncIoCalls('void f() { resolveEpubCoverFilePath(extractDir: d); }'),
+      isNotEmpty,
+    );
+    expect(
+      _findSyncIoCalls('void f() { hasExportablePdfContent(row); }'),
+      isNotEmpty,
+    );
+    expect(
+      _findSyncIoCalls('void f() { hasExportablePdfContentAsync(row); }'),
+      isEmpty,
+    );
+    expect(
+      _findSyncIoCalls(
+        'void f() { resolveEpubCoverFilePathAsync(extractDir: d); }',
+      ),
+      isEmpty,
+    );
+    expect(
+      _findSyncIoCalls(
+        'void f() { MangaStorage.resolvePageFilePath(root, rel); }',
+      ),
+      isNotEmpty,
+    );
+    expect(
+      _findSyncIoCalls(
+        'void f() { MangaStorage.resolvePageFilePathAsync(root, rel); }',
+      ),
+      isEmpty,
+    );
+    expect(
+      _findSyncIoCalls(
+        'void f() { convergeCollectionsAfterSync(); /* File(p).existsSync(); */ }',
+      ),
+      isEmpty,
     );
   });
 }

@@ -44,6 +44,8 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
+import 'package:fushi_engine/media/video/library/release_file_roles.dart'
+    show releasePathSegments;
 import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show expandDownloadSelectionToWholeDiscs;
 import 'package:fushi_engine/media/video/download/due_work_round.dart';
@@ -52,7 +54,6 @@ import 'package:fushi_engine/media/video/download/video_download_organization.da
 import 'package:fushi_engine/media/video/download/video_library_presence.dart'
     show VideoLibraryPresence, resolveVideoLibraryPresence;
 import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
-import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
 import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';

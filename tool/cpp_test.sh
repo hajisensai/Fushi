@@ -11,7 +11,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ $# -eq 0 ] || { echo "usage: bash tool/cpp_test.sh" >&2; exit 64; }
 . "$root/tool/heavy_enter.sh"
-heavy_cwd="$root" heavy_enter "$root/tool/cpp_test.sh"
+heavy_cwd="$root" heavy_compiles=1 heavy_enter "$root/tool/cpp_test.sh"
 
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) exec cmd //d //c "$(cygpath -w "$root/native/fushidicts/tests/run_all.bat")" ;;

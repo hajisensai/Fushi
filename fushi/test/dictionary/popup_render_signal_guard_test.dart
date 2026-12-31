@@ -31,7 +31,7 @@ void main() {
   jsMirrors.forEach((String name, String relPath) {
     group('[$name] popupRendered 早发/双发协议 (BUG-712 P5)', () {
       late final String js;
-      setUpAll(() => js = File(relPath).readAsStringSync());
+      setUpAll(() => js = maskJsComments(File(relPath).readAsStringSync()));
 
       test(
         '④ _firePopupRendered(stillRendering) 签名 + _renderInProgress 置位',
@@ -97,10 +97,11 @@ void main() {
       test('⑤ scheduleRenderTail 是真宏任务原语（MessageChannel / setTimeout 回落）', () {
         // 守的回归：原语被改成同步直调 / 微任务（Promise.then / queueMicrotask）→
         // 尾批重新压回首屏关键路径或饿死渲染，早发优化整体失效。
-        final int idxDef = js.indexOf('function scheduleRenderTail(');
-        expect(idxDef, greaterThan(-1), reason: 'scheduleRenderTail 原语缺失');
-        final int idxDefEnd = js.indexOf('\n}', idxDef);
-        final String defBody = js.substring(idxDef, idxDefEnd);
+        final String defBody = methodBody(
+          js,
+          'function scheduleRenderTail(',
+          lexicon: SourceLexicon.js,
+        );
         expect(
           defBody.contains('postMessage('),
           isTrue,
@@ -130,7 +131,6 @@ void main() {
           '_firePopupRendered()（双发收尾）', () {
         final int idxEarly = js.indexOf('_firePopupRendered(true)');
         expect(idxEarly, greaterThan(-1));
-        final String afterEarly = js.substring(idxEarly);
 
         // 守的回归 A：尾批必须留在宏任务里，不能被搬回首屏同步路径。
         // 渐进渲染（PR #804）把「一个 setTimeout 建完剩余全部词条」拆成「每个宏
@@ -142,7 +142,7 @@ void main() {
           r'scheduleRenderTail\(\s*renderNextDictionaryBlock\s*\)',
         );
         expect(
-          tailSchedule.allMatches(afterEarly).length,
+          tailSchedule.allMatches(js, idxEarly).length,
           greaterThanOrEqualTo(2),
           reason:
               '早发之后必须有两处 scheduleRenderTail(renderNextDictionaryBlock)'
@@ -160,13 +160,11 @@ void main() {
           greaterThan(idxEarly),
           reason: '尾批终态收尾函数 finishRemainingEntries 缺失（早发之后）',
         );
-        final int idxFinishEnd = js.indexOf('\n    };', idxFinish);
-        expect(
-          idxFinishEnd,
-          greaterThan(idxFinish),
-          reason: 'finishRemainingEntries 函数体边界无法定位',
+        final String finishBody = methodBody(
+          js,
+          'const finishRemainingEntries = (',
+          lexicon: SourceLexicon.js,
         );
-        final String finishBody = js.substring(idxFinish, idxFinishEnd);
         expect(
           finishBody.contains('_firePopupRendered();'),
           isTrue,
@@ -200,10 +198,11 @@ void main() {
         // 个宏任务并 return，「已无待建块」时才落到 finishRemainingEntries。收尾
         // 调用被删＝尾批永不收尾，_renderInProgress 永远停在 true，
         // updatePopupIncremental 从此永远走全量回退，宿主窗口停在首条高度。
-        final int idxSelfContinue = afterEarly.indexOf(
+        final int idxSelfContinue = js.indexOf(
           RegExp(
             r'scheduleRenderTail\(\s*renderNextDictionaryBlock\s*\);\s*\n\s*return;',
           ),
+          idxEarly,
         );
         expect(
           idxSelfContinue,
@@ -211,18 +210,18 @@ void main() {
           reason: '逐块循环缺「还有待建块 → 自续下一个宏任务并 return」',
         );
         expect(
-          afterEarly.indexOf('finishRemainingEntries(', idxSelfContinue),
+          js.indexOf('finishRemainingEntries(', idxSelfContinue),
           greaterThan(idxSelfContinue),
           reason: '自续分支之后必须落到 finishRemainingEntries 收尾',
         );
       });
 
       test('③ updatePopupIncremental 开头必须有 _renderInProgress 回退全量守卫', () {
-        final int idxUpd = js.indexOf(
+        final String update = methodBody(
+          js,
           'window.updatePopupIncremental = function()',
+          lexicon: SourceLexicon.js,
         );
-        expect(idxUpd, greaterThan(-1), reason: 'updatePopupIncremental 入口丢失');
-
         // 守的回归：守卫被删 → 早发窗口内 counts/domIndex 是仅含首条的临时值，
         // 增量 diff 会把尾批在建的词条当「新增」追加成重复卡片。必须回退全量
         // renderPopup（其 _renderGeneration 换代自动取消 pending 尾批）。
@@ -230,7 +229,7 @@ void main() {
           r'if \(window\._renderInProgress\)\s*\{\s*'
           r'window\.renderPopup\(\);\s*return;',
         );
-        final Match? m = guard.firstMatch(js.substring(idxUpd));
+        final Match? m = guard.firstMatch(update);
         expect(
           m,
           isNotNull,
@@ -241,10 +240,10 @@ void main() {
 
         // 守的回归：守卫必须先于任何基于 _renderedGlossaryCounts 的增量 diff——
         // 挪到读 counts 之后就等于没守。
-        final int idxCounts = js.indexOf('_renderedGlossaryCounts', idxUpd);
+        final int idxCounts = update.indexOf('_renderedGlossaryCounts');
         expect(idxCounts, greaterThan(-1));
         expect(
-          idxUpd + m!.start,
+          m!.start,
           lessThan(idxCounts),
           reason: '回退守卫必须出现在读取 _renderedGlossaryCounts 之前',
         );
@@ -278,11 +277,9 @@ void main() {
         // 反向：追加路径不得回落成全量重铺。
         final int block = code.indexOf('state.body.appendChild(section)');
         expect(block, greaterThan(-1), reason: '逐块追加锚点漂了');
-        expect(
-          code.substring(block, dirty).contains('scheduleMasonryAll('),
-          isFalse,
-          reason: '逐块追加与标脏之间不得夹一次全量重铺',
-        );
+        expect(dirty, greaterThan(block));
+        final int all = code.indexOf('scheduleMasonryAll(', block);
+        expect(all >= 0 && all < dirty, isFalse, reason: '逐块追加与标脏之间不得夹一次全量重铺');
       });
 
       test('⑤ 每词典一份样式表 —— 生产接线：块渲染走 ensureDictionaryStyle', () {
@@ -311,11 +308,14 @@ void main() {
               '<style> 元素只许在 ensureDictionaryStyle 里构造一处，'
               '实际有 ${styleNodes.length} 处',
         );
-        final int primitive = code.indexOf('function ensureDictionaryStyle(');
-        final int primitiveEnd = code.indexOf('\n}', primitive);
+        final String primitive = methodBody(
+          js,
+          'function ensureDictionaryStyle(',
+          lexicon: SourceLexicon.js,
+        );
         expect(
-          styleNodes.single.start,
-          inInclusiveRange(primitive, primitiveEnd),
+          primitive,
+          contains("el('style'"),
           reason: '唯一那处 <style> 构造必须落在 ensureDictionaryStyle 函数体内',
         );
       });

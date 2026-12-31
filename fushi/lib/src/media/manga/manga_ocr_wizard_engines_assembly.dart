@@ -10,6 +10,9 @@ import 'package:fushi/src/media/manga/ocr/ocr_llm_default_consent.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show evidencedMangaOcrLanguage;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -69,6 +72,7 @@ bool mangaAiOcrProviderReady(AppModel appModel) =>
 MangaOcrWizardEngines resolveMangaOcrWizardEngines({
   required BuildContext context,
   required FushiDatabase db,
+  String? bookLanguage,
   MangaOcrRemoteRunner? remoteRunnerOverride,
   bool? desktopOverride,
 }) {
@@ -77,8 +81,11 @@ MangaOcrWizardEngines resolveMangaOcrWizardEngines({
     listen: false,
   );
   final AppModel appModel = container.read(appProvider);
+  final PreferencesRepository prefs = container.read(
+    preferencesRepositoryProvider,
+  );
   final bool desktop = desktopOverride ?? isDesktopPlatform;
-  final String configured = appModel.prefsRepo.mangaExternalMokuroPath.trim();
+  final String configured = prefs.mangaExternalMokuroPath.trim();
   return MangaOcrWizardEngines(
     service: container.read(mangaOcrServiceProvider),
     externalRunner: desktop
@@ -90,13 +97,13 @@ MangaOcrWizardEngines resolveMangaOcrWizardEngines({
         remoteRunnerOverride ?? createInterconnectMangaOcrRunner(appModel, db),
     lensRunner: GoogleLensMangaOcrService(),
     systemOcrRunner: SystemOcrMangaService(),
-    initialEnginePreference: appModel.prefsRepo.mangaOcrEnginePreference,
-    initialLensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
-    lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
-    localModel: MangaOcrLocalModel.forPlatform(
-      appModel.prefsRepo.mangaOcrLocalModel,
-    ),
-    localModelSetter: appModel.prefsRepo.setMangaOcrLocalModel,
+    initialEnginePreference: prefs.mangaOcrEnginePreference,
+    initialLensLanguage: prefs.mangaOcrLanguageFor(bookLanguage: bookLanguage),
+    initialExplicitLensLanguage: prefs.explicitMangaOcrLensLanguage,
+    autoLensLanguage: evidencedMangaOcrLanguage(bookLanguage: bookLanguage),
+    lensLanguageSetter: prefs.setMangaOcrLensLanguage,
+    localModel: MangaOcrLocalModel.forPlatform(prefs.mangaOcrLocalModel),
+    localModelSetter: prefs.setMangaOcrLocalModel,
     modelServiceFor: (MangaOcrLocalModel model) =>
         createMangaOcrService(localModel: model),
     aiRefinerFactory: () => createMangaAiOcrRefiner(appModel),

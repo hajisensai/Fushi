@@ -8,6 +8,7 @@ library;
 
 import 'dart:io';
 
+import 'package:xml/xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -19,12 +20,14 @@ void main() {
     final String manifest = maskHtmlComments(
       File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
     );
-    final int start = manifest.indexOf('<queries>');
-    final int end = manifest.indexOf('</queries>');
-    expect(start, isNonNegative);
+    final XmlElement queries = XmlDocument.parse(
+      manifest,
+    ).rootElement.findElements('queries').single;
     expect(
-      manifest.substring(start, end),
-      contains('<action android:name="android.intent.action.TTS_SERVICE" />'),
+      queries
+          .findAllElements('action')
+          .map((XmlElement e) => e.getAttribute('android:name')),
+      contains('android.intent.action.TTS_SERVICE'),
     );
   });
 

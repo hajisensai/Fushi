@@ -151,24 +151,35 @@ class LyricVisualizerSubtitleSettings {
   }
 
   /// 副字幕字体套到 [base] 上：跟随歌词时套主题字体 / 字重；单独选时只换字族（字重按 [base]）。
+  /// [host] 是宿主的字体（换了字族也接在后面兜底），字重按最终的字体换算。
   TextStyle applyFont(
     TextStyle base,
     LyricVisualizerTheme? theme,
+    LyricVisualizerFont host,
   ) => switch (font) {
     LyricVisualizerSubtitleFont.inherit =>
-      theme == null || (theme.fontWeight == null && theme.fontFamily == null)
-          ? base
-          : base
-                .copyWith(fontWeight: theme.fontWeight)
-                .merge(
-                  LyricVisualizerFont.ofStyle(
-                    base,
-                  ).withFamily(theme.fontFamily).style,
-                ),
+      host
+          .withFamily(theme?.fontFamily)
+          .applyWeight(
+            theme == null ||
+                    (theme.fontWeight == null && theme.fontFamily == null)
+                ? base
+                : base
+                      .copyWith(fontWeight: theme.fontWeight)
+                      .merge(
+                        LyricVisualizerFont.ofStyle(
+                          base,
+                        ).withFamily(theme.fontFamily).style,
+                      ),
+          ),
     // 不覆盖字族 = app 默认字体。
-    LyricVisualizerSubtitleFont.sans => base,
-    LyricVisualizerSubtitleFont.serif => base.copyWith(fontFamily: 'serif'),
-    LyricVisualizerSubtitleFont.mono => base.copyWith(fontFamily: 'monospace'),
+    LyricVisualizerSubtitleFont.sans => host.applyWeight(base),
+    LyricVisualizerSubtitleFont.serif =>
+      host.withFamily('serif').applyWeight(base.copyWith(fontFamily: 'serif')),
+    LyricVisualizerSubtitleFont.mono =>
+      host
+          .withFamily('monospace')
+          .applyWeight(base.copyWith(fontFamily: 'monospace')),
   };
 
   LyricVisualizerSubtitleSettings copyWith({

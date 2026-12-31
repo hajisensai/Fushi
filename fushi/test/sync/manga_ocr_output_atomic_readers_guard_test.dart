@@ -4,89 +4,56 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, FunctionBody, MethodInvocation;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_guard.dart';
 
 /// 锁外探测目标的调用：`exists` / `stat` / `length`（含同步版）在 Windows 内核里
 /// 都会短暂打开目标（BUG-5651）。
-final RegExp _outsideLockProbe = RegExp(
-  r'\b(?:exists|existsSync|stat|statSync|length|lengthSync)\(',
-);
-
-final RegExp _atomicRead = RegExp(
-  r'\breadAtomicallyWrittenTextFile(?:IfExists)?\(',
-);
-
-const Set<String> _controlKeywords = <String>{
-  'if',
-  'for',
-  'while',
-  'switch',
-  'catch',
+const Set<String> _probes = <String>{
+  'exists',
+  'existsSync',
+  'stat',
+  'statSync',
+  'length',
+  'lengthSync',
 };
 
-/// [index] 所在函数体从 `{` 到 [index] 的那一段（[source] 已用 [maskComments] 掩掉注释）。从 [index]
-/// 往外逐层找没配对的 `{`，第一个前面是参数表（`)`，可带 `async` / `async*` /
-/// `sync*`）且不是 if / for / while / switch / catch 的就是函数体。找不到时
-/// 返回从文件开头起的一段。
-String enclosingBodyPrefix(String source, int index) {
-  int depth = 0;
-  for (int i = index - 1; i >= 0; i--) {
-    final String c = source[i];
-    if (c == '}') {
-      depth += 1;
-    } else if (c == '{') {
-      if (depth > 0) {
-        depth -= 1;
-        continue;
-      }
-      String before = source.substring(0, i).trimRight();
-      for (final String marker in <String>['async*', 'sync*', 'async']) {
-        if (before.endsWith(marker)) {
-          before = before.substring(0, before.length - marker.length);
-          before = before.trimRight();
-          break;
-        }
-      }
-      if (!before.endsWith(')')) continue;
-      int parens = 0;
-      int open = -1;
-      for (int j = before.length - 1; j >= 0; j--) {
-        if (before[j] == ')') parens += 1;
-        if (before[j] == '(') {
-          parens -= 1;
-          if (parens == 0) {
-            open = j;
-            break;
-          }
-        }
-      }
-      if (open < 0) continue;
-      final Match? word = RegExp(
-        r'(\w+)\s*$',
-      ).firstMatch(before.substring(0, open));
-      if (word != null && _controlKeywords.contains(word.group(1))) continue;
-      return source.substring(i, index);
-    }
-  }
-  return source.substring(0, index);
-}
+final RegExp _atomicRead = RegExp(
+  r'\breadAtomicallyWrittenTextFile(?:IfExists)?\s*\(',
+);
 
 /// [source] 里每次原子读之前、同一函数体内锁外探测的位置（`行号: 那一行`）。
 List<String> outsideLockProbesBeforeAtomicReads(String source) {
-  final String code = maskComments(source);
+  final CompilationUnit unit = DartSource(source).unit;
+  final List<String> lines = source.split('\n');
   final List<String> hits = <String>[];
-  for (final Match read in _atomicRead.allMatches(code)) {
-    final String prefix = enclosingBodyPrefix(code, read.start);
-    final int bodyStart = read.start - prefix.length;
-    for (final Match probe in _outsideLockProbe.allMatches(prefix)) {
-      final int at = bodyStart + probe.start;
-      final int line = '\n'.allMatches(code.substring(0, at)).length + 1;
-      hits.add('$line: ${source.split('\n')[line - 1].trim()}');
+  for (final MethodInvocation read in nodesOf<MethodInvocation>(unit)) {
+    if (!const <String>{
+      'readAtomicallyWrittenTextFile',
+      'readAtomicallyWrittenTextFileIfExists',
+    }.contains(read.methodName.name)) {
+      continue;
+    }
+    final FunctionBody? body = read.thisOrAncestorOfType<FunctionBody>();
+    for (final MethodInvocation probe in nodesOf<MethodInvocation>(
+      body ?? unit,
+    )) {
+      if (probe.methodName.offset >= read.methodName.offset ||
+          !_probes.contains(probe.methodName.name)) {
+        continue;
+      }
+      if (probe.thisOrAncestorOfType<FunctionBody>() != body) continue;
+      final int line = unit.lineInfo
+          .getLocation(probe.methodName.offset)
+          .lineNumber;
+      final String text = lines[line - 1].trim();
+      hits.add('$line: $text');
     }
   }
   return hits;
@@ -123,12 +90,9 @@ void main() {
   });
 
   test('互联 host 回传整卷产物走 readAtomicallyWrittenTextFile', () {
-    final String source = read(
+    final String body = DartSource.file(
       '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart',
-    );
-    final int start = source.indexOf('Future<String?> resultJson(');
-    expect(start, isNonNegative);
-    final String body = source.substring(start, source.indexOf('\n  }', start));
+    ).bodyCode('resultJson');
     expect(body, contains('readAtomicallyWrittenTextFileIfExists(File(path))'));
     expect(body, isNot(contains('readAsString')));
     // 不存在由锁里那次打开判，不在锁外先探测（BUG-5651）。

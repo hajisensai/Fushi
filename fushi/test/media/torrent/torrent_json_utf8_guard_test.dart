@@ -10,7 +10,12 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
 import 'package:test/test.dart';
+
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart' show methodBody;
 
 /// 取出 `name(...)` 每次出现时括号里的实参文本（含定义处的形参列表）。
 /// 只匹配带括号的出现，注释里裸提函数名不会污染结果。
@@ -26,14 +31,7 @@ void main() {
     final File bridge = File('../native/fushi_torrent/fushi_torrent_ffi.cpp');
     expect(bridge.existsSync(), isTrue);
     final String source = bridge.readAsStringSync();
-    final int serializerAt = source.indexOf('void append_json_escaped(');
-    final int nextHelperAt = source.indexOf(
-      'void append_json_str_field(',
-      serializerAt,
-    );
-    expect(serializerAt, greaterThanOrEqualTo(0));
-    expect(nextHelperAt, greaterThan(serializerAt));
-    final String serializer = source.substring(serializerAt, nextHelperAt);
+    final String serializer = methodBody(source, 'void append_json_escaped(');
 
     expect(serializer, contains('out += "\\\\ufffd"'));
     expect(serializer, contains('(continuation & 0xc0) != 0x80'));
@@ -93,8 +91,15 @@ void main() {
 
     // 唯一允许的降级是逐字节 U+FFFD：坏字节就地损坏，不牵连同包合法字段。
     // 实参集合钉死「只有这一个解码点，且带 allowMalformed」。
-    expect(_argumentsOf(source, 'utf8.decode'), <String>{
-      'bytes, allowMalformed: true',
-    });
+    final decoders = nodesOf<MethodInvocation>(DartSource(source).units.single)
+        .where(
+          (call) =>
+              receiverOf(call)?.toSource() == 'utf8' &&
+              call.methodName.name == 'decode',
+        );
+    expect(
+      decoders.single.argumentList.toSource(),
+      '(bytes, allowMalformed: true)',
+    );
   });
 }

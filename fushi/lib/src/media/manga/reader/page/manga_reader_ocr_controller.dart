@@ -557,7 +557,7 @@ final class MangaReaderOcrController {
             engines: _host.ocrHostEngines(),
             registry: _registry,
             preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-            lensLanguage: _prefs.mangaOcrLensLanguage,
+            lensLanguage: _ocrLanguage,
             requiredEngine: relayout ? MangaOcrEngineId.localOnnx : null,
             automatic: !userInitiated,
             confirmLensUpload: () =>
@@ -821,7 +821,7 @@ final class MangaReaderOcrController {
             FushiToast.show(
               msg:
                   '${t.manga_ocr_wizard_failed}: '
-                  '${mangaOcrRunErrorMessage(error)}',
+                  '${mangaOcrRunErrorMessage(error, language: _ocrLanguage)}',
               severity: ToastSeverity.error,
             );
           },
@@ -1015,7 +1015,7 @@ final class MangaReaderOcrController {
         imageDirPath: session.directory.path,
         engines: _host.ocrHostEngines(),
         preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-        lensLanguage: _prefs.mangaOcrLensLanguage,
+        lensLanguage: _ocrLanguage,
         confirmLensUpload: () =>
             _confirmLensUpload(enginePreference, userInitiated),
       );
@@ -1148,10 +1148,16 @@ final class MangaReaderOcrController {
     _streamFailureNotified = true;
     if (_showSystemOcrSetupFor(engine, error)) return;
     FushiToast.show(
-      msg: '${t.manga_ocr_wizard_failed}: ${mangaOcrRunErrorMessage(error)}',
+      msg:
+          '${t.manga_ocr_wizard_failed}: '
+          '${mangaOcrRunErrorMessage(error, language: _ocrLanguage)}',
       severity: ToastSeverity.error,
     );
   }
+
+  /// 当前卷 / 章有依据的 OCR 语言：显式覆盖 → 书行语言；都没有时为 null（识别按日语）。
+  String? get _ocrLanguage =>
+      _prefs.mangaOcrLanguageFor(bookLanguage: _host.ocrHostBookRow?.language);
 
   /// 系统 OCR 因「没有可用模型 / Play 服务」失败（BUG-4705）：弹本地化的引导弹窗
   /// （说明缺什么、能修的给修复入口、修不了的指向本机模型），不把原始异常

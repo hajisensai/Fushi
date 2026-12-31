@@ -16,6 +16,8 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 
+import '../../helpers/source_guard.dart';
+
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
@@ -254,10 +256,11 @@ void main() {
       // 与 ♪ 同一入口 → Android 主引擎上同样交宿主原生播放器（宿主按 image:// 取字节），
       // 不另起一路 <audio> 与原生 MediaPlayer 叠播。
       final String js = _read('assets/popup/popup.js');
-      final int start = js.indexOf('function handleGlossaryAnchorClick(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = js.indexOf('\nfunction ', start + 1);
-      final String body = js.substring(start, end);
+      final String body = methodBody(
+        js,
+        'function handleGlossaryAnchorClick(',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         body,
         contains('rewriteDictionaryMediaPath(soundPath, soundDict)'),
@@ -273,14 +276,11 @@ void main() {
     final String java = _read(
       'android/app/src/main/java/app/fushi/reader/TtsChannelHandler.java',
     );
-    final String flat = java.replaceAll(RegExp(r'\s+'), ' ');
-    final int start = flat.indexOf('private void startPlayback(');
-    final int end = flat.indexOf('private void finishPendingPlay(');
+    String handler(String signature) =>
+        methodBody(java, signature).replaceAll(RegExp(r'\s+'), ' ');
+    final String body = handler('private void startPlayback(');
 
     test('startPlayback never answers true straight after prepareAsync', () {
-      expect(start, greaterThanOrEqualTo(0));
-      expect(end, greaterThan(start));
-      final String body = flat.substring(start, end);
       expect(
         body,
         isNot(contains('result.success(true)')),
@@ -295,31 +295,30 @@ void main() {
     });
 
     test('onPrepared answers true after start, onError answers false', () {
-      final String body = flat.substring(start, end);
       expect(body, contains('p.start(); finishPendingPlay(true);'));
       final int onError = body.indexOf('setOnErrorListener');
       expect(onError, greaterThanOrEqualTo(0));
-      expect(body.substring(onError), contains('finishPendingPlay(false);'));
+      expect(
+        balancedBlockFrom(body, onError, what: 'setOnErrorListener'),
+        contains('finishPendingPlay(false);'),
+      );
     });
 
     test('a superseding play / stop answers the pending call false', () {
-      final String body = flat.substring(start, end);
       expect(
         body.indexOf('finishPendingPlay(false); pendingPlayResult = result;'),
         greaterThanOrEqualTo(0),
         reason: '新播放先给被取代的上一次答 false，再登记自己的 result',
       );
-      final int stop = flat.indexOf('private void handleStop(');
-      final int stopEnd = flat.indexOf('private void handlePlayUrl(');
       expect(
-        flat.substring(stop, stopEnd),
+        handler('private void handleStop('),
         contains('finishPendingPlay(false);'),
       );
     });
 
     test('finishPendingPlay answers at most once', () {
       expect(
-        flat,
+        handler('private void finishPendingPlay('),
         contains(
           'MethodChannel.Result pending = pendingPlayResult; '
           'pendingPlayResult = null; '

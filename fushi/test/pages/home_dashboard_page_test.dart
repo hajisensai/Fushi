@@ -591,14 +591,11 @@ void main() {
               .properties
               .label ??
           '';
-      final int cut = label.indexOf(' · ');
+      final List<String> parts = label.split(' · ');
       rows.add(
-        cut < 0
+        parts.length < 2
             ? (title: label, subtitle: '')
-            : (
-                title: label.substring(0, cut),
-                subtitle: label.substring(cut + 3),
-              ),
+            : (title: parts.first, subtitle: parts.sublist(1).join(' · ')),
       );
     }
     return rows;

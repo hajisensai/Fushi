@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
-import '../helpers/reader_engine_sources.dart';
+
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2471：阅读器设置改完不实时生效——边距 / 滑动灵敏度 / 滚轮静默窗 / 扫描非日文
 /// 只在引擎 install 时从 `C` 读一次。修复后 `_applyStylesLive` 先经
@@ -37,10 +39,15 @@ void main() {
         ),
       );
       expect(js, endsWith('}) : false;'));
-      final int open = js.indexOf('{');
-      final int close = js.lastIndexOf('}');
       final Map<String, dynamic> patch =
-          jsonDecode(js.substring(open, close + 1)) as Map<String, dynamic>;
+          jsonDecode(
+                balancedBlockFrom(
+                  js,
+                  js.indexOf('{'),
+                  lexicon: SourceLexicon.js,
+                ),
+              )
+              as Map<String, dynamic>;
       expect(patch, <String, Object?>{
         'marginTop': 5,
         'marginBottom': 6.5,
@@ -71,11 +78,8 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final String webview = readReaderSources(
-      dart: const <String>[
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ],
-      engine: const <String>['install', 'wheel_paged'],
+    final DartSource webview = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
     );
 
     test('engine exposes updateLive and remembers the margin viewport', () {
@@ -99,9 +103,7 @@ void main() {
     });
 
     test('_applyStylesLive pushes the live patch before swapping CSS', () {
-      final int live = page.indexOf('Future<void> _applyStylesLive() async {');
-      expect(live, isNonNegative);
-      final String body = page.substring(live, page.indexOf('\n  }\n', live));
+      final String body = DartSource(page).bodyCode('_applyStylesLive');
       final int patchAt = body.indexOf('_liveEngineConfigJs()');
       final int cssAt = body.indexOf("getElementById('fushi-reader-style')");
       expect(patchAt, isNonNegative, reason: '热更新 patch 必须在 live 路径上下发');
@@ -130,9 +132,7 @@ void main() {
     });
 
     test('live patch derives thresholds exactly like the install config', () {
-      final int at = webview.indexOf('String _liveEngineConfigJs() {');
-      expect(at, isNonNegative);
-      final String body = webview.substring(at, webview.indexOf('\n  }\n', at));
+      final String body = webview.bodyCode('_liveEngineConfigJs');
       expect(body, contains('ReaderSettings.swipePageTurnDistThresholds('));
       // tall style 把 `.clamp` 折到下一行，钉去空白后的文本。
       expect(
@@ -145,13 +145,7 @@ void main() {
       );
       expect(body, contains('ReaderEngineConfig.liveUpdateInvocation('));
       // install 那份用同一套派生（两处一起改，别漂）。
-      final int cfg = webview.indexOf(
-        'ReaderEngineConfig _buildReaderEngineConfig(',
-      );
-      final String cfgBody = webview.substring(
-        cfg,
-        webview.indexOf('\n  }\n', cfg),
-      );
+      final String cfgBody = webview.bodyCode('_buildReaderEngineConfig');
       expect(cfgBody, contains('ReaderSettings.swipePageTurnDistThresholds('));
       expect(
         cfgBody.replaceAll(RegExp(r'\s+'), ''),
@@ -171,11 +165,14 @@ void main() {
         'reading_controls.wheel_page_turn_interval',
         'reading_controls.swipe_page_turn_sensitivity',
       ]) {
-        final int at = reading.indexOf("id: '$id'");
-        expect(at, isNonNegative, reason: id);
-        final String item = reading.substring(
-          at,
-          reading.indexOf('\n          ),', at),
+        final DartSource settings = DartSource(reading);
+        final String item = settings.code(
+          callsNamed(
+            settings.units.single,
+            id.startsWith('reading_controls.')
+                ? 'SettingsSliderItem'
+                : 'SettingsStepperItem',
+          ).singleWhere((c) => namedArgumentOf(c, 'id')?.toSource() == "'$id'"),
         );
         expect(
           item,
@@ -188,11 +185,13 @@ void main() {
       final String lookup = File(
         'lib/src/settings/settings_schema_lookup.dart',
       ).readAsStringSync();
-      final int scan = lookup.indexOf("id: 'lookup.scan_non_japanese'");
-      expect(scan, isNonNegative);
-      final String item = lookup.substring(
-        scan,
-        lookup.indexOf('\n          ),', scan),
+      final DartSource settings = DartSource(lookup);
+      final String item = settings.code(
+        callsNamed(settings.units.single, 'SettingsSwitchItem').singleWhere(
+          (c) =>
+              namedArgumentOf(c, 'id')?.toSource() ==
+              "'lookup.scan_non_japanese'",
+        ),
       );
       expect(
         item,

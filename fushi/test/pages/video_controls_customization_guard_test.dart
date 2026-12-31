@@ -20,7 +20,10 @@ void main() {
       contains('ValueNotifier<VideoControlLayout> _controlLayoutNotifier'),
     );
     expect(page, contains('VideoControlLayout get _controlLayout'));
-    expect(page, contains('appModel.prefsRepo.videoControlLayout'));
+    expect(
+      page,
+      contains('_controlLayoutNotifier.value = _prefs.videoControlLayout'),
+    );
     expect(page, contains('_setVideoControlLayout'));
     // Same persisted key as the legacy model (v1 auto-migrates via decode).
     expect(prefs, contains('video_control_customization'));

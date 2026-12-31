@@ -219,6 +219,7 @@ class _Leases {
           waitMax: limit,
           via: kHeavyViaPrePush,
           urgent: urgent,
+          compile: heavyCompileForKind(kind),
         ),
         log: (String l) => stdout.writeln('   $l'),
       );

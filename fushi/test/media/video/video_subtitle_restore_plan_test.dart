@@ -1,10 +1,10 @@
 // BUG-3103：选中图形字幕后重开视频，图形字幕不能被库里残留的旧 cue 顶掉。
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_subtitle_restore_plan.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
-import '../../helpers/source_guard.dart' show methodBody;
-import '../../pages/video_fushi_page_source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 AudioCue _cue(String text, int start) => AudioCue()
   ..bookKey = 'video/1'
@@ -60,38 +60,45 @@ void main() {
     expect(plan.graphicStreamIndex, isNull);
   });
 
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+
   test('视频页接线：重解析分支走 mergeRestoredEmbeddedSubtitle 并透传图形轨', () {
-    final String src = readVideoFushiSource();
-    // 按花括号配对取 _loadSingle 的方法体（注释已掩掉），不靠「下一个方法」当终点锚：
-    // 后继方法被搬走 / 改名时锚点失配会让切片越界或静默变宽。
-    final String body = methodBody(src, 'Future<void> _loadSingle(');
-    expect(body.contains('mergeRestoredEmbeddedSubtitle('), isTrue);
+    final FunctionBody load = page.body('_loadSingle');
+    expect(callsNamed(load, 'mergeRestoredEmbeddedSubtitle'), isNotEmpty);
     expect(
-      body.contains('graphicStreamIndex = plan.graphicStreamIndex;'),
+      hasAssignment(load, 'graphicStreamIndex', 'plan.graphicStreamIndex'),
       isTrue,
     );
-    // 已确定渲染图形轨就不再走「没 cue → sidecar 兜底」那条链。
     expect(
-      body.contains(
-        'if (!subtitleExplicitlyOff && cues.isEmpty && graphicStreamIndex == null)',
+      nodesOf<IfStatement>(load).any(
+        (IfStatement s) => sameCode(
+          s.expression.toSource(),
+          '!subtitleExplicitlyOff && cues.isEmpty && graphicStreamIndex == null',
+        ),
       ),
       isTrue,
     );
   });
 
   test('选中图形轨：播放列表里的一集也清掉库里的 cue', () {
-    final String src = readVideoFushiSource();
-    final int start = src.indexOf('Future<bool> _selectSubtitleSource(');
-    final int graphic = src.indexOf('if (source.isGraphicEmbedded) {', start);
-    final int end = src.indexOf('return true;', graphic);
-    final String branch = src.substring(graphic, end);
-    // 落点在后端的字幕存取策略里：replaceStoredCues 让合集里的一集也换掉库里的 cue
-    // （LibraryVideoSubtitleStore，video_subtitle_store_test 钉行为）。
-    expect(branch.contains('_savePrimarySubtitle('), isTrue);
+    final FunctionBody select = page.body('_selectSubtitleSource');
+    final Statement graphic = nodesOf<IfStatement>(select)
+        .singleWhere(
+          (IfStatement s) =>
+              s.expression.toSource() == 'source.isGraphicEmbedded',
+        )
+        .thenStatement;
+    final Expression save = callsNamed(graphic, '_savePrimarySubtitle').single;
     expect(
-      branch.contains('replaceStoredCues: true'),
-      isTrue,
+      namedArgumentOf(save, 'replaceStoredCues')?.toSource(),
+      'true',
       reason: '只写源指针会把旧 cue 留在库里，重开时顶掉图形字幕',
+    );
+    expect(
+      save.end,
+      lessThan(statementsMatching(graphic, 'return true;').first.offset),
     );
   });
 }

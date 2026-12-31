@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_tracking_progress_reporter.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-4807：阅读器关书（返回键）等着追踪上报。
@@ -308,7 +309,12 @@ void main() {
     final String persist = maskComments(
       methodBody(navigation, 'Future<void> _persistPosition('),
     );
-
+    final DartSource nav = DartSource(navigation);
+    final String reportCall = nav.code(
+      callsNamed(nav.body('_persistPosition'), 'report').singleWhere(
+        (c) => c.toSource().startsWith('_trackingProgressReporter.report('),
+      ),
+    );
     test('_persistPosition 经上报口发起，不 await recordBookProgress', () {
       final int report = persist.indexOf('_trackingProgressReporter.report(');
       expect(report, isNonNegative);
@@ -326,7 +332,7 @@ void main() {
             '耗时无上界，不得回到等待链上',
       );
       expect(
-        persist.substring(report),
+        reportCall,
         contains(
           'send: () => appModel.mediaTrackingService.recordBookProgress(',
         ),
@@ -340,9 +346,7 @@ void main() {
           'finalintcompletedChapterCount=section+(progress>=0.999?1:0);',
         ),
       );
-      final String call = persist.substring(
-        persist.indexOf('_trackingProgressReporter.report('),
-      );
+      final String call = reportCall;
       expect(call, contains('completedChapterCount: completedChapterCount,'));
       expect(call, contains('completed: completed,'));
     });
@@ -448,7 +452,10 @@ void main() {
         'final ReaderTrackingProgressReporter _trackingProgressReporter =',
       );
       expect(field, isNonNegative);
-      final String init = page.substring(field, page.indexOf(');\n', field));
+      final DartSource dart = DartSource(page);
+      final String init = dart.code(
+        dart.initializer('_trackingProgressReporter'),
+      );
       expect(init, contains('ErrorLogService.instance.log('));
       expect(init, contains("'ReaderFushi.recordBookProgress'"));
     });

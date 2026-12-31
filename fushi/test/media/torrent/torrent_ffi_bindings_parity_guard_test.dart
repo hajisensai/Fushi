@@ -12,12 +12,29 @@
 // `FUSHI_TORRENT_LIB` 指向已构建的 DLL，Linux CI 没有 DLL → 整组 skip；
 // 而 main.yml / release.yml 的包测试清单本就没收录这个包。
 //
-// 本守卫是**纯文本扫描**，不需要 DLL、不需要 native 工具链，因此能跟着主 app 测试
+// 本守卫是**静态分析**，不需要 DLL、不需要 native 工具链，因此能跟着主 app 测试
 // 套件在任何平台的 CI 上跑 —— 这正是它存在的意义。
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AdjacentStrings,
+        Argument,
+        CompilationUnit,
+        Expression,
+        GenericFunctionType,
+        MethodInvocation,
+        NamedArgument,
+        NodeList,
+        SimpleIdentifier,
+        SimpleStringLiteral,
+        TypeAnnotation,
+        VariableDeclaration;
 import 'package:test/test.dart';
+
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 头文件里一个导出函数的签名摘要。
 class _CExport {
@@ -30,11 +47,7 @@ class _CExport {
 /// 按顶层逗号切分参数列表（尖括号/圆括号内的逗号不算）。
 /// C 侧没有尖括号，但函数指针参数会有圆括号，一并处理。
 int _countTopLevelParams(String params) {
-  String trimmed = params.trim();
-  // `dart format` 给多行参数表补的尾随逗号不算参数（C 侧不合法，不会出现）。
-  if (trimmed.endsWith(',')) {
-    trimmed = trimmed.substring(0, trimmed.length - 1).trimRight();
-  }
+  final String trimmed = params.trim();
   if (trimmed.isEmpty) return 0;
   // C 的 `(void)` = 无参。
   if (trimmed == 'void') return 0;
@@ -63,32 +76,50 @@ List<_CExport> _parseHeader(String source) {
   return out;
 }
 
-/// 从手写绑定里抽出每个 `_lookup<...>('ht_xxx')` 对应的 Dart 侧参数个数。
+/// 从手写绑定语法树里抽出每个 `_ht_xxx = _ht_xxxPtr.asFunction<Ret Function(...)>()`
+/// 对应的 Dart 侧参数个数。
 ///
 /// 取的是 `asFunction<Ret Function(...)>` 里的参数个数（真正决定调用约定的那个），
 /// 而不是外层包装方法的形参 —— 包装方法写错顶多编译不过，`asFunction` 写错才是
 /// 内存损坏。
-Map<String, int> _parseBindings(String source) {
+Map<String, int> _parseBindings(CompilationUnit unit) {
   final Map<String, int> out = <String, int>{};
-  // late final _ht_xxx = _ht_xxxPtr.asFunction<Ret Function(params)>();
-  // 与排版无关：`dart format` 会把 `)` 与 `>()` 拆到不同行。
-  final RegExp re = RegExp(
-    r'_(ht_\w+)\s*=\s*_\1Ptr\s*\.?\s*asFunction<[^(]*?Function\((.*?)\)\s*>\s*\(\)',
-    dotAll: true,
-  );
-  for (final RegExpMatch m in re.allMatches(source)) {
-    out[m.group(1)!] = _countTopLevelParams(m.group(2)!);
+  for (final VariableDeclaration decl in nodesOf<VariableDeclaration>(unit)) {
+    final String varName = decl.name.lexeme;
+    if (!varName.startsWith('_ht_')) continue;
+    final Expression? init = decl.initializer;
+    if (init is! MethodInvocation || init.methodName.name != 'asFunction') {
+      continue;
+    }
+    final Expression? recv = receiverOf(init);
+    if (recv is! SimpleIdentifier || recv.name != '${varName}Ptr') continue;
+    final NodeList<TypeAnnotation>? typeArgs = init.typeArguments?.arguments;
+    if (typeArgs == null || typeArgs.length != 1) continue;
+    final TypeAnnotation fnType = typeArgs.single;
+    if (fnType is! GenericFunctionType) continue;
+    out[varName.substring(1)] = fnType.parameters.parameters.length;
   }
   return out;
 }
 
 /// 绑定里 `_lookup<...>('name')` 声明过的符号集合（查符号名是否齐）。
-Set<String> _parseLookedUpSymbols(String source) {
-  // 泛型实参是多层嵌套的（`_lookup<ffi.NativeFunction<... Function(...)>>`），
-  // 别试图匹配尖括号配对 —— 用惰性跨行匹配吃到 `>(` 再取符号字面量。
-  return RegExp(
-    r"_lookup<[\s\S]*?>\(\s*'(ht_\w+)'",
-  ).allMatches(source).map((RegExpMatch m) => m.group(1)!).toSet();
+Set<String> _parseLookedUpSymbols(CompilationUnit unit) {
+  final Set<String> out = <String>{};
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    if (call.methodName.name != '_lookup') continue;
+    final List<Argument> args = call.argumentList.arguments;
+    if (args.isEmpty || args.first is NamedArgument) continue;
+    final Expression arg = args.first.argumentExpression;
+    final String? symbol = switch (arg) {
+      SimpleStringLiteral() => arg.value,
+      AdjacentStrings() => arg.stringValue,
+      _ => null,
+    };
+    if (symbol != null && symbol.startsWith('ht_')) {
+      out.add(symbol);
+    }
+  }
+  return out;
 }
 
 void main() {
@@ -117,7 +148,7 @@ void main() {
 
     final Set<String> exported = exports.map((_CExport e) => e.name).toSet();
     final Set<String> lookedUp = _parseLookedUpSymbols(
-      bindingsFile.readAsStringSync(),
+      DartSource.file(bindingsFile.path).unit,
     );
 
     final Set<String> missing = exported.difference(lookedUp);
@@ -145,7 +176,7 @@ void main() {
   test('C ABI 头文件与手写 FFI 绑定：每个函数的参数个数必须一致', () {
     final List<_CExport> exports = _parseHeader(headerFile.readAsStringSync());
     final Map<String, int> bindings = _parseBindings(
-      bindingsFile.readAsStringSync(),
+      DartSource.file(bindingsFile.path).unit,
     );
 
     final List<String> mismatches = <String>[];
