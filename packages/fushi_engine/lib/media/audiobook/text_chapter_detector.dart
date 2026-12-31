@@ -1,0 +1,530 @@
+/// 纯文本小说的章节标题识别：输入整本书的行，输出「哪几行是标题、是卷还是章」。
+///
+/// TXT 没有结构，标题只能从行的写法认。写法分两档：
+///
+/// - **带计数词的**（`第1章 …`、`第十二回`、`卷五`、`Chapter 3`）：写法本身就说明
+///   它是标题，全书有两处以上即采用；
+/// - **只有编号 / 符号的**（`12`、`1、标题`、`一、标题`、`☆、标题`）：正文里的列表
+///   长得一样，所以只在全书没有带计数词的标题时才看，并且编号必须基本连续、标题
+///   之间要有成章的正文（[_weakRuns]）。
+///
+/// 认不出来就返回空表，由调用方按字数切——宁可没有目录，也不把正文行当成章名。
+library;
+
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
+
+/// 标题在目录里的层级。
+enum TextHeadingLevel { volume, chapter }
+
+/// 一处标题：[line] 是它在输入行里的下标，[title] 是去掉首尾空白的原文。
+typedef TextHeading = ({int line, String title, TextHeadingLevel level});
+
+/// 标题最多多少个字符（按码点）。更长的一律当正文。
+const int kMaxHeadingChars = 40;
+
+/// 没有全角字符的标题放宽到这么多：英文章名同样的意思要写长得多。
+const int kMaxLatinHeadingChars = 60;
+
+/// 没有计数词的写法至少要有几处、相邻两处之间的正文中位数至少多少字。
+const int _kWeakMinHits = 3;
+const int _kWeakMinMedianBody = 300;
+
+/// 连续多少个「章」之间没有任何正文，就算书里自带的目录页。
+const int _kContentsMinRun = 3;
+
+/// 识别 [lines] 里的章节标题，按行序返回；认不出可靠的章节结构时返回空表。
+List<TextHeading> detectTextHeadings(List<String> lines) {
+  final List<_Hit> strong = _strongHits(lines);
+  final List<_Hit> kept = _dropContentsPages(strong, lines);
+  final int structural = kept.where((_Hit h) => h.kind != _Kind.named).length;
+  if (structural >= 2) {
+    return <TextHeading>[
+      for (final _Hit h in _joinTitleLines(
+        _dropRepeatedTitles(kept, lines),
+        lines,
+      ))
+        h.heading,
+    ];
+  }
+  return _weakRuns(lines);
+}
+
+// ── 写法 ─────────────────────────────────────────────────────────────────────
+
+const String _num =
+    r'0-9０-９〇零○一二两兩三四五六七八九十百千万萬'
+    r'壹贰貳叁參肆伍陆陸柒捌玖拾佰仟廿卅';
+
+/// 计数词之后：行尾、空白或分隔符。
+const String _sep = r'(?=$|[\s:：、，,.．·・\-—–_~～|(（【\[《「『])';
+
+final RegExp _sepRe = RegExp('^$_sep');
+
+/// 编号后面只剩标点、括号：没有章名。
+final RegExp _emptyTitleRe = RegExp(r'^[\s:：、.．\])）】〕〗」』〉］]*$');
+
+/// 标题前的装饰：`☆、第一章`、`【第一章】`、`正文 第一章`。
+final RegExp _decoration = RegExp(
+  r'^(?:[☆★✦✧◆◇■□●○▲△※#=\-—*]+[\s、.．]*)?'
+  r'(?:正文[\s:：、]*)?'
+  r'[【〔〖「『〈［\[]?\s*',
+);
+
+final RegExp _chapterRe = RegExp(
+  '^第\\s{0,4}([$_num]{1,9})\\s{0,4}'
+  r'(章|[回囘](?![合来來事去])|[话話](?![说說])|幕(?!后|後)|[节節](?![课課目]))',
+);
+
+/// `第二十章` 写在卷名后面（`第一卷 风云 第一章 起始`）：整行是一章，不是卷。
+final RegExp _innerChapterRe = RegExp(
+  '[\\s:：·・\\-—]第\\s?[$_num]{1,9}\\s?[章回话話]',
+);
+
+final RegExp _volumeRe = RegExp(
+  '^(?:第\\s{0,4}[$_num]{1,9}\\s{0,4}'
+  r'(?:[卷巻]|部(?![分门門队隊属屬件落位名首])|篇(?![张張章幅])|集(?![合团團结結])|[编編])'
+  '|[卷巻]\\s?[$_num]{1,9}$_sep'
+  '|[上中下][卷巻部篇集]$_sep)',
+);
+
+final RegExp _namedRe = RegExp(
+  r'^(?:楔子|引子|引言|序[章幕言曲]?|自序|代序|前言|[终終][章幕]|最[终終]章|尾[声聲]'
+  r'|[后後][记記]|番外篇?|外[传傳]|[间間]章|幕[间間]|[附付][录錄録]'
+  r'|[完结結][本][感][言]|プロローグ|エピローグ|あとがき|まえがき'
+  // 「閒話，吃茶吃水的」是正文，后面只认空白、编号与冒号。
+  '|[閑閒][话話](?=\$|[\\s:：$_num]))'
+  '(?=\$|[\\s:：、，,.．·・\\-—–_~～|(（【\\[《「『]|[$_num])',
+);
+
+final RegExp _englishRe = RegExp(
+  r'^(?:(chapter|section|episode)|(volume|book|part)|(prologue|epilogue))\b'
+  r'(?:\s*(\d{1,4}|[ivxlc]{1,7}|one|two|three|four|five|six|seven|eight|nine'
+  r'|ten|eleven|twelve))?(?=$|\s*[:：.\-—–]|\s+\S)',
+  caseSensitive: false,
+);
+
+/// 成句的行是正文：含句号，或以逗号 / 冒号 / 分号收尾，或是对白。
+final RegExp _sentenceRe = RegExp(r'。|[，,；;：:]$|^[“”"‘]');
+
+/// CJK 部首起往后的字符（汉字、假名、谚文、全角标点）。
+final RegExp _wideRe = RegExp(r'[\u2E80-\uFFFF]');
+
+/// 只有符号的行（`--------`、`＊＊＊`）：分隔线，不算正文。
+final RegExp _ruleRe = RegExp(r'^[\s\-—–―─━═=_*＊~～·・.…☆★◆◇■□●○#+]+$');
+
+enum _Kind { volume, chapter, named }
+
+class _Hit {
+  _Hit(
+    this.line,
+    this.title,
+    this.kind, {
+    this.unit = '',
+    this.number,
+    this.glued = false,
+    this.bare = false,
+  });
+
+  final int line;
+  final String title;
+  final _Kind kind;
+
+  /// 章的计数词（`章` / `回` / `话` / `节` / `幕` / `chapter`），同一本书只认一种。
+  final String unit;
+  final int? number;
+
+  /// 计数词后面直接接字、没有空白或标点（`第九章大團圓`，也可能是正文 `第四回中既將…`）。
+  final bool glued;
+
+  /// 只有编号、没有章名。
+  final bool bare;
+
+  _Hit withTitle(String title) => _Hit(
+    line,
+    title,
+    kind,
+    unit: unit,
+    number: number,
+    glued: glued,
+    bare: false,
+  );
+
+  TextHeading get heading => (
+    line: line,
+    title: title,
+    level: kind == _Kind.volume
+        ? TextHeadingLevel.volume
+        : TextHeadingLevel.chapter,
+  );
+}
+
+/// 可能是标题的行文本：去首尾空白后不空、不过长、不成句；否则 null。
+String? _candidate(String line) {
+  // 码元数超两倍上限的不可能在上限内，不必为正文长行数码点。
+  if (line.length > kMaxHeadingChars * 4) return null;
+  final String text = line.trim();
+  if (text.isEmpty) return null;
+  final int limit = _wideRe.hasMatch(text)
+      ? kMaxHeadingChars
+      : kMaxLatinHeadingChars;
+  if (text.runes.length > limit) return null;
+  return _sentenceRe.hasMatch(text) ? null : text;
+}
+
+List<_Hit> _strongHits(List<String> lines) {
+  final List<_Hit> hits = <_Hit>[];
+  for (int i = 0; i < lines.length; i++) {
+    final String? text = _candidate(lines[i]);
+    if (text == null) continue;
+    final _Hit? hit = _strongHit(i, text);
+    if (hit != null) hits.add(hit);
+  }
+
+  // 一本书只有一种「章」：`第3节` 是 `第一章` 下面的小节，不另起章。
+  final Map<String, int> units = <String, int>{};
+  for (final _Hit h in hits) {
+    if (h.kind == _Kind.chapter) units[h.unit] = (units[h.unit] ?? 0) + 1;
+  }
+  String? unit;
+  for (final MapEntry<String, int> e in units.entries) {
+    if (e.key == '节' && units.length > 1) continue;
+    if (unit == null || e.value > units[unit]!) unit = e.key;
+  }
+  if (units.containsKey('节') && units['节']! >= 2 && (units[unit] ?? 0) < 2) {
+    unit = '节';
+  }
+  return _dropGluedProse(<_Hit>[
+    for (final _Hit h in hits)
+      if (h.kind != _Kind.chapter || h.unit == unit) h,
+  ]);
+}
+
+/// 折行的正文也会以 `第四回中既將…` 开头。书里多数章名在计数词后有分隔时，没有分隔、
+/// 编号又接不上前一章的那几行是正文；只是漏了空格的章编号接得上，照认。
+List<_Hit> _dropGluedProse(List<_Hit> hits) {
+  final int chapters = hits.where((_Hit h) => h.kind == _Kind.chapter).length;
+  final int glued = hits.where((_Hit h) => h.glued).length;
+  if (glued * 2 >= chapters) return hits;
+  final List<_Hit> kept = <_Hit>[];
+  int? previous;
+  for (final _Hit h in hits) {
+    final int? number = h.number;
+    if (h.glued &&
+        number != null &&
+        previous != null &&
+        number != 1 &&
+        number != previous + 1) {
+      continue;
+    }
+    kept.add(h);
+    if (h.kind == _Kind.chapter) previous = number ?? previous;
+  }
+  return kept;
+}
+
+_Hit? _strongHit(int line, String text) {
+  final String core = text.substring(_decoration.matchAsPrefix(text)!.end);
+  final RegExpMatch? chapter = _chapterRe.firstMatch(core);
+  if (chapter != null) {
+    final String rest = core.substring(chapter.end);
+    return _Hit(
+      line,
+      text,
+      _Kind.chapter,
+      unit: switch (chapter.group(2)!) {
+        '囘' => '回',
+        '話' => '话',
+        '節' => '节',
+        final String unit => unit,
+      },
+      number: parseChapterNumber(chapter.group(1)!),
+      glued: !_sepRe.hasMatch(rest),
+      bare: _emptyTitleRe.hasMatch(rest),
+    );
+  }
+  if (_volumeRe.hasMatch(core)) {
+    return _innerChapterRe.hasMatch(core)
+        ? _Hit(line, text, _Kind.chapter, unit: '章')
+        : _Hit(line, text, _Kind.volume);
+  }
+  if (_namedRe.hasMatch(core)) return _Hit(line, text, _Kind.named);
+
+  final RegExpMatch? english = _englishRe.firstMatch(core);
+  if (english == null) return null;
+  if (english.group(3) != null) {
+    return english.end == core.length || english.group(4) == null
+        ? _Hit(line, text, _Kind.named)
+        : null;
+  }
+  final String? number = english.group(4);
+  if (number == null) return null;
+  return english.group(1) != null
+      ? _Hit(
+          line,
+          text,
+          _Kind.chapter,
+          unit: 'chapter',
+          number: _englishNumber(number),
+          bare: _emptyTitleRe.hasMatch(core.substring(english.end)),
+        )
+      : _Hit(line, text, _Kind.volume);
+}
+
+// ── 去掉不是正文起点的标题 ────────────────────────────────────────────────────
+
+/// [from]（不含）到 [to]（不含）之间有没有正文（空行与分隔线不算）。
+bool _hasBody(List<String> lines, int from, int to) {
+  for (int i = from + 1; i < to; i++) {
+    if (_isBody(lines[i])) return true;
+  }
+  return false;
+}
+
+bool _isBody(String line) => line.trim().isNotEmpty && !_ruleRe.hasMatch(line);
+
+String _titleKey(String title) => title.replaceAll(RegExp(r'[\s　]+'), '');
+
+/// 书里自带的目录页：一串标题紧挨着、中间没有正文，后面又各出现一次（章名写法可以
+/// 不同，编号相同就算）。目录页里的那一份留作正文，不当章节起点。
+List<_Hit> _dropContentsPages(List<_Hit> hits, List<String> lines) {
+  final Map<String, int> lastLine = <String, int>{
+    for (final _Hit h in hits) _titleKey(h.title): h.line,
+  };
+  final Map<int, int> lastNumber = <int, int>{
+    for (final _Hit h in hits)
+      if (h.kind == _Kind.chapter) ?h.number: h.line,
+  };
+  final List<_Hit> kept = <_Hit>[];
+  int start = 0;
+  while (start < hits.length) {
+    int end = start + 1;
+    while (end < hits.length &&
+        !_hasBody(lines, hits[end - 1].line, hits[end].line)) {
+      end++;
+    }
+    final List<_Hit> run = hits.sublist(start, end);
+    final int chapters = run.where((_Hit h) => h.kind != _Kind.named).length;
+    kept.addAll(
+      chapters < _kContentsMinRun
+          ? run
+          : run.where(
+              (_Hit h) =>
+                  lastLine[_titleKey(h.title)] == h.line &&
+                  (h.kind != _Kind.chapter ||
+                      (lastNumber[h.number] ?? 0) <= h.line),
+            ),
+    );
+    start = end;
+  }
+  return kept;
+}
+
+/// 同一章的标题连写两遍（`第一章` / `第一章 初遇`，中间没有正文）只认第一行，章名取
+/// 较长的那个；第二行留作正文。
+List<_Hit> _dropRepeatedTitles(List<_Hit> hits, List<String> lines) {
+  final List<_Hit> kept = <_Hit>[];
+  for (final _Hit h in hits) {
+    final _Hit? prev = kept.isEmpty ? null : kept.last;
+    final bool repeated =
+        prev != null &&
+        prev.kind == h.kind &&
+        !_hasBody(lines, prev.line, h.line) &&
+        (_titleKey(prev.title) == _titleKey(h.title) ||
+            (h.number != null && prev.number == h.number));
+    if (!repeated) {
+      kept.add(h);
+    } else if (h.title.length > prev.title.length) {
+      kept.last = prev.withTitle(h.title);
+    }
+  }
+  return kept;
+}
+
+/// 章名写在编号的下一行（`第三回` / `賈雨村夤緣復舊職`）时，目录里把两行拼成一个章名；
+/// 正文不动。下一行可能只是短的第一段，所以要求它自成一段（后面是空行或分隔线），并且
+/// 书里绝大多数光有编号的章都是这样写的。
+List<_Hit> _joinTitleLines(List<_Hit> hits, List<String> lines) {
+  final Map<int, String> titles = <int, String>{};
+  int bare = 0;
+  for (int i = 0; i < hits.length; i++) {
+    if (!hits[i].bare) continue;
+    bare++;
+    final int end = i + 1 < hits.length ? hits[i + 1].line : lines.length;
+    final String? title = _titleLineAfter(lines, hits[i].line, end);
+    if (title != null) titles[i] = title;
+  }
+  if (titles.isEmpty || titles.length < bare * 0.8) return hits;
+  return <_Hit>[
+    for (int i = 0; i < hits.length; i++)
+      if (titles[i] case final String title)
+        hits[i].withTitle('${hits[i].title} $title')
+      else
+        hits[i],
+  ];
+}
+
+/// 紧跟在 [heading] 行后面的章名行；中间隔了分隔线时允许有空行。
+String? _titleLineAfter(List<String> lines, int heading, int end) {
+  bool ruled = false;
+  int i = heading + 1;
+  while (i < end && !_isBody(lines[i])) {
+    ruled = ruled || lines[i].trim().isNotEmpty;
+    i++;
+  }
+  if (i >= end || (i > heading + 1 && !ruled)) return null;
+  if (i + 1 >= end || _isBody(lines[i + 1])) return null;
+  return _candidate(lines[i]);
+}
+
+// ── 只有编号 / 符号的写法 ─────────────────────────────────────────────────────
+
+/// 每种写法各自成一组，不混用；第一个捕获组是编号（`☆` 没有编号）。
+final List<RegExp> _weakForms = <RegExp>[
+  RegExp(r'^([0-9０-９]{1,4})\s*[、.．:：\-—_ 　]\s*(?=[^\s0-9０-９])'),
+  RegExp('^([〇零一二两三四五六七八九十百千]{1,7})\\s*[、.．:：\\-—_ 　]\\s*(?=\\S)'),
+  RegExp(r'^[(（【\[]?([0-9０-９]{1,4})[)）】\].．、]?$'),
+  RegExp(r'^[(（【\[]?([〇零一二两三四五六七八九十百千]{1,7})[)）】\].．、]?$'),
+  RegExp(r'^[☆★✦✧]+[\s、.．]*(?=\S)'),
+];
+
+List<TextHeading> _weakRuns(List<String> lines) {
+  final List<List<_Hit>> groups = <List<_Hit>>[
+    for (int i = 0; i < _weakForms.length; i++) <_Hit>[],
+  ];
+  for (int i = 0; i < lines.length; i++) {
+    final String? text = _candidate(lines[i]);
+    if (text == null) continue;
+    for (int f = 0; f < _weakForms.length; f++) {
+      final RegExpMatch? m = _weakForms[f].firstMatch(text);
+      if (m == null) continue;
+      groups[f].add(
+        _Hit(
+          i,
+          text,
+          _Kind.chapter,
+          number: m.groupCount == 0 ? null : parseChapterNumber(m.group(1)!),
+        ),
+      );
+      break;
+    }
+  }
+  List<_Hit> best = const <_Hit>[];
+  for (final List<_Hit> group in groups) {
+    if (group.length > best.length && _isChapterSequence(group, lines)) {
+      best = group;
+    }
+  }
+  if (best.isEmpty) return const <TextHeading>[];
+  // 楔子 / 后记 与编号章一起出现时照样是章。
+  final List<_Hit> all = <_Hit>[
+    ...best,
+    for (final _Hit h in _strongHits(lines))
+      if (h.kind == _Kind.named && !best.any((_Hit b) => b.line == h.line)) h,
+  ]..sort((_Hit a, _Hit b) => a.line.compareTo(b.line));
+  return <TextHeading>[for (final _Hit h in all) h.heading];
+}
+
+/// [hits] 像不像一本书的章：够多、有编号的编号基本逐一递增、之间隔着成章的正文。
+bool _isChapterSequence(List<_Hit> hits, List<String> lines) {
+  if (hits.length < _kWeakMinHits) return false;
+  if (hits.first.number != null) {
+    int steps = 0;
+    for (int i = 1; i < hits.length; i++) {
+      final int? prev = hits[i - 1].number;
+      final int? cur = hits[i].number;
+      if (prev != null && cur != null && cur == prev + 1) steps++;
+    }
+    if (steps < (hits.length - 1) * 0.8) return false;
+  }
+  final List<int> bodies = <int>[
+    for (int i = 0; i < hits.length; i++)
+      _bodyLength(
+        lines,
+        hits[i].line,
+        i + 1 < hits.length ? hits[i + 1].line : lines.length,
+      ),
+  ]..sort();
+  return bodies[bodies.length ~/ 2] >= _kWeakMinMedianBody;
+}
+
+int _bodyLength(List<String> lines, int from, int to) {
+  int length = 0;
+  for (int i = from + 1; i < to; i++) {
+    length += lines[i].trim().length;
+  }
+  return length;
+}
+
+// ── 编号 ─────────────────────────────────────────────────────────────────────
+
+const Map<String, int> _digits = <String, int>{
+  '〇': 0, '零': 0, '○': 0, '一': 1, '壹': 1, '二': 2, '两': 2, '兩': 2, //
+  '贰': 2, '貳': 2, '三': 3, '叁': 3, '參': 3, '四': 4, '肆': 4, '五': 5, //
+  '伍': 5, '六': 6, '陆': 6, '陸': 6, '七': 7, '柒': 7, '八': 8, '捌': 8, //
+  '九': 9, '玖': 9,
+};
+const Map<String, int> _tens = <String, int>{
+  '十': 10, '拾': 10, '百': 100, '佰': 100, '千': 1000, '仟': 1000, //
+};
+
+/// 章号：阿拉伯数字（含全角）、`一百二十三`、逐位写的 `一二三`、`廿三`。认不出返回 null。
+int? parseChapterNumber(String text) {
+  final String ascii = String.fromCharCodes(
+    text.runes.map(fullwidthAsciiToHalfwidth),
+  );
+  final int? plain = int.tryParse(ascii);
+  if (plain != null) return plain;
+
+  int total = 0;
+  int section = 0;
+  int digit = 0;
+  bool positional = true;
+  final StringBuffer digits = StringBuffer();
+  for (final String c in ascii.split('')) {
+    final int? value = _digits[c];
+    if (value != null) {
+      digit = value;
+      digits.write(value);
+    } else if (_tens[c] case final int unit) {
+      positional = false;
+      section += (digit == 0 ? 1 : digit) * unit;
+      digit = 0;
+    } else if (c == '廿' || c == '卅') {
+      positional = false;
+      section += c == '廿' ? 20 : 30;
+      digit = 0;
+    } else if (c == '万' || c == '萬') {
+      positional = false;
+      total += (section + digit) * 10000;
+      section = 0;
+      digit = 0;
+    } else {
+      return null;
+    }
+  }
+  return positional ? int.tryParse(digits.toString()) : total + section + digit;
+}
+
+const Map<String, int> _englishNumbers = <String, int>{
+  'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, //
+  'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12, //
+};
+const Map<String, int> _romanDigits = <String, int>{
+  'i': 1, 'v': 5, 'x': 10, 'l': 50, 'c': 100, //
+};
+
+/// `Chapter` 后面的编号：阿拉伯数字、英文数词、罗马数字。
+int _englishNumber(String text) {
+  final String lower = text.toLowerCase();
+  final int? plain = int.tryParse(lower) ?? _englishNumbers[lower];
+  if (plain != null) return plain;
+  int total = 0;
+  int previous = 0;
+  for (final String c in lower.split('').reversed) {
+    final int value = _romanDigits[c]!;
+    total += value < previous ? -value : value;
+    previous = value;
+  }
+  return total;
+}

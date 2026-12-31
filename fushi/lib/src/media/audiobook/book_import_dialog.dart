@@ -1513,6 +1513,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         file: file,
         title: title,
         language: BookLanguageEvidence.none,
+        split: await textBookSplitFor(widget.db, title),
       );
       final String filename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';
@@ -1574,6 +1575,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         file: epubFile,
         title: title,
         language: BookLanguageEvidence.none,
+        split: await textBookSplitFor(widget.db, title),
       );
       final String importFilename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';
