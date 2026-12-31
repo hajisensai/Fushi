@@ -15,6 +15,13 @@
 // last event came, so every local runner that reads them watches for this:
 // tool/heavy.dart (through `--file-reporter json:`), tool/pre_push_check.dart
 // and tool/flutter_test_failures.dart.
+//
+// A test that hangs after its suite has loaded is the other half
+// ([kTestHungLimit]): flutter's own timeout for a widget test is ten minutes,
+// and one that waited for an answer nobody gave held the only slot of its
+// machine for all of them, eleven jobs behind it (2026-12-31). Its
+// flutter_tester is ended: that is a failure of that test, by name, and the
+// run goes on with the other suites. Nothing is retried.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -27,6 +34,10 @@ import 'pre_push_selection.dart' show descendantPids;
 /// CPU is 30 minutes, whatever it is doing.)
 const Duration kSuiteLoadStallLimit = Duration(minutes: 6);
 
+/// The same of a test that is running: it hangs. Longer than any test waits
+/// for a clock alone.
+const Duration kTestHungLimit = Duration(minutes: 4);
+
 /// CPU time the run's tree has to use within [kSuiteLoadWorkWindow] to count
 /// as working: a compiler that is paging still does; idle VMs' timers stay
 /// far below it.
@@ -36,12 +47,16 @@ const Duration kSuiteLoadWorkWindow = Duration(minutes: 1);
 /// Follows a JSON reporter stream: which suites are loading, which have run
 /// to the end, when the last event came.
 class SuiteLoadWatch {
-  SuiteLoadWatch({this.limit = kSuiteLoadStallLimit, DateTime Function()? now})
-    : _now = now ?? DateTime.now {
+  SuiteLoadWatch({
+    this.limit = kSuiteLoadStallLimit,
+    this.hungLimit = kTestHungLimit,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now {
     _lastEvent = _lastReport = _now();
   }
 
   final Duration limit;
+  final Duration hungLimit;
   final DateTime Function() _now;
   late DateTime _lastEvent;
   late DateTime _lastReport;
@@ -67,6 +82,7 @@ class SuiteLoadWatch {
   final Map<int, String> _suitePaths = <int, String>{};
   final Map<int, int> _testSuite = <int, int>{};
   final Map<int, String> _loadingTests = <int, String>{};
+  final Map<int, String> _testNames = <int, String>{};
   final Set<int> _active = <int>{};
   final Set<int> _failedLoads = <int>{};
   bool _reportedDone = false;
@@ -105,7 +121,7 @@ class SuiteLoadWatch {
         _active.add(id);
         final int? suite = test['suiteID'] as int?;
         if (suite != null) _testSuite[id] = suite;
-        final String name = '${test['name']}';
+        final String name = _testNames[id] = '${test['name']}';
         if (name.startsWith('loading ')) {
           _loadingTests[id] =
               _suitePaths[suite] ?? name.substring('loading '.length);
@@ -128,6 +144,7 @@ class SuiteLoadWatch {
         final Object? id = event['testID'];
         if (id is! int) return;
         _active.remove(id);
+        _testNames.remove(id);
         _failedLoads.remove(id);
         if (_loadingTests.remove(id) != null) return;
         if (event['hidden'] == true) return;
@@ -156,11 +173,31 @@ class SuiteLoadWatch {
   List<String> get loading => _loadingTests.values.toSet().toList()..sort();
 
   /// The [loading] suites once neither an event nor [noteWork] has come for
-  /// [limit]; empty before.
-  List<String> stalled() =>
-      _loadingTests.isNotEmpty && _now().difference(_lastEvent) >= limit
+  /// [limit]; empty before. With no test running and none loading it is the
+  /// runner itself: before its first event, too (2026-12-31: one ran its build
+  /// hooks and then did nothing, with no child, no CPU and no event, on the only
+  /// slot of its machine). A compiler at work uses CPU ([noteWork]).
+  List<String> stalled() => _now().difference(_lastEvent) < limit
+      ? const <String>[]
+      : _loadingTests.isNotEmpty
       ? loading
+      : _active.isEmpty && !_reportedDone
+      ? const <String>['(no suite: the runner itself)']
       : const <String>[];
+
+  /// Nothing but a load can go on: no test runs, and the run is not over.
+  bool get awaitsLoad =>
+      !_reportedDone && _active.every(_loadingTests.containsKey);
+
+  /// The tests that are running (`suite: name`) once neither an event nor
+  /// [noteWork] has come for [hungLimit]; empty before.
+  List<String> hung() => _now().difference(_lastEvent) < hungLimit
+      ? const <String>[]
+      : <String>[
+          for (final int id in _active)
+            if (!_loadingTests.containsKey(id))
+              '${_suitePaths[_testSuite[id]] ?? '?'}: ${_testNames[id]}',
+        ];
 
   /// Suites every test of which has completed.
   Set<String> get finished => <String>{
@@ -248,10 +285,90 @@ String loadStallMessage(
   List<String> suites,
   Duration limit, {
   bool again = false,
+  String? lostCompiler,
 }) =>
-    'suite load stalled${again ? ' again' : ''}: no test event and no CPU '
-    'use for ${limit.inMinutes} min while loading ${suites.join(', ')}'
+    '${lostCompiler == null ? '$kSuiteLoadStalled${again ? ' again' : ''}: '
+              'no test event and no CPU use for ${limit.inMinutes} min' : '$kCompilerKilled${again ? ' again' : ''}: $lostCompiler'} '
+    'while loading ${suites.isEmpty ? 'the first suite' : suites.join(', ')}'
     '${again ? '; not retried a second time' : '; ending the run and retrying once'}';
+
+/// How a run is said to have been cut short (the start of an `infraError`):
+/// without a verdict, and what the machine did, not the tests.
+const String kCompilerKilled = 'compiler killed';
+const String kSuiteLoadStalled = 'suite load stalled';
+const List<String> kLocalRunLosses = <String>[
+  kCompilerKilled,
+  kSuiteLoadStalled,
+];
+
+/// Whether `flutter test` still has its compiler. It starts one
+/// frontend_server, asks it for one suite after the other, and does not notice
+/// when it goes: it waits for the answer for ever, with no child, no CPU and,
+/// before the first suite, no event (2026-12-31: the kernel had ended five for
+/// memory, up to 4.4 GB each). So this looks for it. Seen before and gone now,
+/// while suites are still to be loaded and nothing else goes on: it was ended.
+/// A compile that failed is no such case, flutter starts the next one at once.
+class CompilerWatch {
+  CompilerWatch({required bool Function() there, int? Function()? kills})
+    : _there = there,
+      _kills = kills,
+      _before = kills?.call();
+  final bool Function() _there;
+  final int? Function()? _kills;
+  final int? _before;
+  bool _seen = false;
+  bool _gone = false;
+
+  /// How many processes the kernel ended for memory since this began.
+  int get killed => switch ((_before, _kills?.call())) {
+    (final int before, final int now) => now - before,
+    _ => 0,
+  };
+
+  /// One look. Gone twice in a row and [idle]: true.
+  bool lost({required bool idle}) {
+    if (_there()) {
+      _seen = true;
+      return _gone = false;
+    }
+    final bool gone = idle && _seen;
+    final bool again = gone && _gone;
+    _gone = gone;
+    return again;
+  }
+}
+
+/// Whether a frontend_server runs under [root]; null where that is not looked
+/// for: Windows ends nobody for memory, and says its command lines slowly.
+CompilerWatch? compilerWatchOf(int root, {int? Function()? kills}) =>
+    Platform.isWindows
+    ? null
+    : CompilerWatch(kills: kills, there: () => _compilerUnder(root));
+
+bool _compilerUnder(int root) {
+  try {
+    final ProcessResult r = Process.runSync('ps', <String>[
+      '-Ao',
+      'pid=,ppid=,args=',
+    ]);
+    // Unreadable: nothing is judged by it.
+    if (r.exitCode != 0) return true;
+    final List<(int, int)> table = <(int, int)>[];
+    final Set<int> compilers = <int>{};
+    for (final String line in const LineSplitter().convert('${r.stdout}')) {
+      final RegExpMatch? m = RegExp(
+        r'^\s*(\d+)\s+(\d+)\s+(.*)$',
+      ).firstMatch(line);
+      if (m == null) continue;
+      final int pid = int.parse(m[1]!);
+      table.add((pid, int.parse(m[2]!)));
+      if (m[3]!.contains('frontend_server')) compilers.add(pid);
+    }
+    return descendantPids(root, table).any(compilers.contains);
+  } on ProcessException {
+    return true;
+  }
+}
 
 /// Checks a [SuiteLoadWatch] every [every] while a test process runs and
 /// calls [onStall] once, with the suites, when its load has stalled.
@@ -268,6 +385,8 @@ class SuiteLoadGuard {
     Duration every = const Duration(seconds: 10),
     bool enabled = true,
     this.recoverFailedLoads = false,
+    this.onHung,
+    this.compiler,
   }) : watch = watch ?? SuiteLoadWatch(),
        _cpuTime = cpuTime,
        _onStall = onStall {
@@ -278,6 +397,18 @@ class SuiteLoadGuard {
   }
 
   final SuiteLoadWatch watch;
+
+  /// Whether the run still has its compiler ([CompilerWatch]).
+  final CompilerWatch? compiler;
+
+  /// How it was lost, with [stalledSuites] what it was to compile; null: it
+  /// was not.
+  String? lostCompiler;
+
+  /// Told the tests that hang ([SuiteLoadWatch.hung]), once until something
+  /// happens again.
+  final void Function(List<String> tests)? onHung;
+  bool _toldHung = false;
 
   /// Only the scheduler's per-file runner can recover unfinished files.
   final bool recoverFailedLoads;
@@ -326,6 +457,22 @@ class SuiteLoadGuard {
       // next window, so that trickles do not add up over minutes.
       _cpuMark = cpu;
       _cpuMarkAt = now;
+    }
+    if (compiler?.lost(idle: watch.awaitsLoad && now != _cpuMarkAt) ?? false) {
+      lostCompiler =
+          'the frontend_server of this run is gone and flutter waits for it '
+          '(the kernel ended ${compiler!.killed} process(es) for memory '
+          'since the run began)';
+      stalledSuites = watch.loading;
+      _onStall(watch.loading);
+      return;
+    }
+    final List<String> hung = watch.hung();
+    if (hung.isEmpty) {
+      _toldHung = false;
+    } else if (!_toldHung) {
+      _toldHung = true;
+      onHung?.call(hung);
     }
     final List<String> suites = failedLoadIdle
         ? watch.loading
@@ -428,6 +575,55 @@ List<(int, int)> processTable() {
     ];
   } on ProcessException {
     return const <(int, int)>[];
+  }
+}
+
+/// The line a runner prints when it ends the testers of tests that hang.
+String testHungMessage(List<String> tests, Duration limit, int ended) =>
+    'test hung: no test event and no CPU use for ${limit.inMinutes} min in '
+    '${tests.join(', ')}; '
+    '${ended == 0 ? 'it has no process of its own to end' : 'ended its flutter_tester: that fails it, the run goes on'}';
+
+/// Kills the flutter_testers under [root], and says how many. `flutter test`
+/// reports the test each of them was in as failed and goes on. None: a
+/// `dart test`, whose suites are isolates of one process.
+int endTestersUnder(int root) {
+  final Set<int> testers = _testers();
+  int ended = 0;
+  if (testers.isEmpty) return ended;
+  for (final int pid in descendantPids(root, processTable())) {
+    // Not SIGKILL: flutter takes that for its own (flutter_tester_device.dart),
+    // and says nothing of it.
+    if (testers.contains(pid) && Process.killPid(pid)) {
+      ended++;
+    }
+  }
+  return ended;
+}
+
+/// The pids of this machine's flutter_testers; empty when unreadable.
+Set<int> _testers() {
+  try {
+    final ProcessResult r = Platform.isWindows
+        ? Process.runSync('tasklist.exe', <String>[
+            '/FI',
+            'IMAGENAME eq flutter_tester.exe',
+            '/FO',
+            'CSV',
+            '/NH',
+          ])
+        : Process.runSync('ps', <String>['-Ao', 'pid=,comm=']);
+    if (r.exitCode != 0) return const <int>{};
+    final RegExp one = Platform.isWindows
+        ? RegExp(r'^"flutter_tester\.exe","(\d+)"', caseSensitive: false)
+        : RegExp(r'^\s*(\d+)\s+(?:.*/)?flutter_tester$');
+    return <int>{
+      for (final String line in const LineSplitter().convert('${r.stdout}'))
+        if (one.firstMatch(line.trimRight()) case final RegExpMatch m)
+          int.parse(m[1]!),
+    };
+  } on ProcessException {
+    return const <int>{};
   }
 }
 

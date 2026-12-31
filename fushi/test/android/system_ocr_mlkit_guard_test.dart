@@ -16,9 +16,9 @@ void main() {
   final String gradle = maskComments(
     File('android/app/build.gradle').readAsStringSync(),
   );
-  final String manifest = File(
-    'android/app/src/main/AndroidManifest.xml',
-  ).readAsStringSync().replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+  final String manifest = maskHtmlComments(
+    File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+  );
   final String channel = maskComments(
     File(
       'android/app/src/main/java/app/fushi/reader/SystemOcrChannel.java',

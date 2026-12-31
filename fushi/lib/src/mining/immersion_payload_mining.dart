@@ -15,6 +15,7 @@ library;
 import 'package:fushi_anki/fushi_anki.dart'
     show
         AnkiMiningSource,
+        AnkiNoteHandle,
         BaseAnkiRepository,
         MineOutcome,
         MiningRequestOverrides;
@@ -126,11 +127,13 @@ final class ImmersionMineAborted extends ImmersionMineAttempt {
 }
 
 /// 按 [payload] 出一张沉浸卡，落进 [repo]（调用方按自己的制卡角色给）。媒体偏好取
-/// [settings]，本次覆盖项（「高级制卡」/ 制卡按钮方案）随 `payload.fields` 来。
+/// [settings]，本次覆盖项（「高级制卡」/ 制卡按钮方案）随 `payload.fields` 来。[updateNote]
+/// 非空时媒体照样现取，写进那张已有的卡而不是新建。
 Future<ImmersionMineAttempt> mineImmersionPayload(
   ImmersionMinePayload payload, {
   required BaseAnkiRepository repo,
   required ImmersionMiningMediaSettings settings,
+  AnkiNoteHandle? updateNote,
 }) async {
   // BUG-2190：同 [mineEntry]——外字字节先落缓存，三条沉浸分支最终都走 repo 渲染。
   await writeDictionaryMediaCache(payload.fields['dictionaryMedia'] ?? '');
@@ -201,6 +204,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     final ImmersionMiningResult ytRes = await ImmersionMiningEngine().mine(
       ImmersionMiningRequest(
         fields: yt.fields,
+        updateNote: updateNote,
         mediaSource: yt.mediaSource,
         audioSource: yt.audioSource,
         stillSource: yt.stillSource,
@@ -339,6 +343,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       biRes = await ImmersionMiningEngine().mine(
         ImmersionMiningRequest(
           fields: bi.fields,
+          updateNote: updateNote,
           // 只解析音轨：封面走 providedCoverBytes（扩展的解码帧）。
           mediaSource: null,
           audioSource: bi.audioSource,
@@ -415,6 +420,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
           fields: payload.fields,
           omitCover: media.omitCover,
           omitAudio: media.omitAudio,
+          updateNote: updateNote,
         );
   final VideoMiningImageMode imageMode = omitted == null
       ? media.imageMode
@@ -495,6 +501,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       omitAudio: media.omitAudio,
       omitCover: media.omitCover,
       coverMosaic: media.coverMosaic,
+      updateNote: updateNote,
     ),
     compression: compression,
     tempDir: scratchSessionDirectory().path,

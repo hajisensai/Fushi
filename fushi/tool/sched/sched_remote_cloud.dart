@@ -1289,7 +1289,7 @@ typedef _Asked = ({int askedMs, int tries, String? why, bool owner});
 /// Machine [CloudLink.machine] as a node: SshSchedRemote over [link], made
 /// anew for every machine that takes the place ([CloudOut.boot]), since the
 /// next one has nothing of what the last one held.
-class CloudSchedRemote implements SchedRemote, SchedWakeable {
+class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
   CloudSchedRemote({
     required this.link,
     this.provider = SchedCloudProvider.claude,
@@ -1349,6 +1349,22 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 
   SchedRemote? _node;
   String? _boot;
+
+  void Function({required bool stalled})? _onPushed;
+  @override
+  set onPushed(void Function({required bool stalled})? heard) =>
+      _onPushed = heard;
+
+  /// What the machine of [boot] has pushed to it says nothing any more once it
+  /// went: every push to it fails then.
+  SchedRemote _hearing(SchedRemote node, String boot) {
+    if (node case final SchedPushes p) {
+      p.onPushed = ({required bool stalled}) {
+        if (link.up?.boot == boot) _onPushed?.call(stalled: stalled);
+      };
+    }
+    return node;
+  }
 
   /// ready() until yieldSlot(). One object for each use: a use's end is not
   /// the next one's, which may have begun while the last let the machine go.
@@ -1434,7 +1450,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     if (up.boot != _boot && !_onNode) {
       if (_boot case final String was) forget(_config(was));
       _boot = up.boot;
-      _node = make(_config(up.boot));
+      _node = _hearing(make(_config(up.boot)), up.boot);
     }
     return schedProbeOf(up.hello);
   }

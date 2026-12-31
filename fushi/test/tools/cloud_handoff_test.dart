@@ -87,6 +87,20 @@ void main() {
     }
   });
 
+  String gitAt(String at, List<String> args) {
+    final ProcessResult r = Process.runSync('git', <String>[
+      '-C',
+      at,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@localhost',
+      ...args,
+    ]);
+    expect(r.exitCode, 0, reason: '${args.join(' ')}: ${r.stderr}');
+    return '${r.stdout}'.trim();
+  }
+
   CloudBox box(String name) =>
       CloudBox(repo: '${tmp.path}/$name.git', remote: mailbox, scratch: tmp);
   HandoffClient session(String desk) =>
@@ -152,6 +166,7 @@ void main() {
       'decision-add': <String>['words'],
       'decision-note': <String>['pr5045a', 'words'],
       'decision-close': <String>['pr5045a', 'words'],
+      'sched-health': <String>['words'],
     };
     expect(args.keys, unorderedEquals(kHandoffDesk.keys));
     for (final MapEntry<String, List<String>> e in args.entries) {
@@ -464,6 +479,8 @@ void main() {
       ('gate', <String>[_fushi, '12 --no-status']),
       ('gate', <String>['someone/else', '12']),
       ('gate', <String>['12']),
+      ('itest', <String>[_fushi, '12']),
+      ('itest', <String>[_fushi, '12', 'test/x_test.dart']),
       ('delete-branch', <String>[_fushi, 'develop']),
       ('delete-branch', <String>[_fushi, 'claude/../develop']),
       ('feedback', <String>['bug', '', 'x']),
@@ -517,22 +534,67 @@ void main() {
     }
   });
 
-  test('代跑门要主人点名，默认谁也不跑', () {
+  test('代跑门和真 app 测试各要主人点名，默认谁也不跑，点了一样不带出另一样', () {
     for (final Object? none in <Object?>[
       null,
       <String, Object?>{},
-      <String, Object?>{'gates': true},
+      <String, Object?>{'gates': true, 'itests': true},
+      <String, Object?>{'gates': _fushi, 'itests': _fushi},
       <String, Object?>{
         'repos': <String, String>{'fushi-layout': 'D:/x'},
       },
     ]) {
-      expect(handoffGateOff(_fushi, handoffGates(none)), isNotNull);
+      for (final String op in kHandoffRunsCode.keys) {
+        expect(handoffOff(op, _fushi, none), isNotNull, reason: '$op $none');
+      }
     }
-    final Set<String> one = handoffGates(<String, Object?>{
-      'gates': <String>[_fushi],
+    for (final (String op, String key, String other)
+        in <(String, String, String)>[
+          ('gate', 'gates', 'itest'),
+          ('itest', 'itests', 'gate'),
+        ]) {
+      final Map<String, Object?> one = <String, Object?>{
+        key: <String>[_fushi],
+      };
+      expect(handoffOff(op, _fushi, one), isNull);
+      expect(handoffOff(op, 'hajisensai/fushi-layout', one), isNotNull);
+      expect(handoffOff(other, _fushi, one), contains('"${other}s"'));
+    }
+    expect(handoffOff('delete-branch', _fushi, null), isNull);
+  });
+
+  test('跑 PR 代码前先看它是谁的：fork、名单外、已关的都不跑；放行的只有看过的那个提交', () async {
+    final String head = 'a' * 40;
+    Future<({String? no, String head})> judge({
+      String from = _fushi,
+      String author = 'hajisensai',
+      String state = 'open',
+      String base = 'develop',
+      Object? sha,
+    }) => handoffJudge(_fushi, '7', (List<String> args) async {
+      final String path = args.last;
+      if (path == 'repos/$_fushi/pulls/7') {
+        return jsonEncode(<String, Object?>{
+          'state': state,
+          'user': <String, String>{'login': author},
+          'labels': <Object?>[],
+          'base': <String, String>{'ref': base},
+          'head': <String, Object?>{
+            'sha': sha ?? head,
+            'repo': <String, String>{'full_name': from},
+          },
+        });
+      }
+      // The list is develop's, whatever the pull request says.
+      expect(path, endsWith('?ref=develop'));
+      return File('../.github/workflows/pr-merge-gate.yml').readAsStringSync();
     });
-    expect(handoffGateOff(_fushi, one), isNull);
-    expect(handoffGateOff('hajisensai/fushi-layout', one), isNotNull);
+    expect(await judge(), (no: null, head: head));
+    expect((await judge(from: 'else/Fushi')).no, isNotNull);
+    expect((await judge(author: 'stranger')).no, isNotNull);
+    expect((await judge(state: 'closed')).no, isNotNull);
+    expect((await judge(base: 'main')).no, isNotNull);
+    expect((await judge(sha: '--upload-pack=x')).no, isNotNull);
   });
 
   test('fushi-layout 的门只认它主干上的名单，读不出就谁也不许', () {
@@ -547,20 +609,6 @@ void main() {
   });
 
   test('别的仓库的门从它的主干跑，不碰人家正在改的检出', () async {
-    String gitAt(String at, List<String> args) {
-      final ProcessResult r = Process.runSync('git', <String>[
-        '-C',
-        at,
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@localhost',
-        ...args,
-      ]);
-      expect(r.exitCode, 0, reason: '${args.join(' ')}: ${r.stderr}');
-      return '${r.stdout}'.trim();
-    }
-
     final String root = '${tmp.path}/layout';
     gitAt(tmp.path, <String>['init', '--quiet', '-b', 'main', root]);
     gitAt(root, <String>['remote', 'add', 'origin', mailbox]);

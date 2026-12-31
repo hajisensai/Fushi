@@ -6,6 +6,8 @@
 // In the session:
 //
 //   fushi-handoff gate <PR>            the local merge gate
+//   fushi-handoff itest <PR> <file...> desktop integration tests of it, on the
+//                                      owner's Windows and Mac (cloud_itest.dart)
 //   fushi-handoff delete-branch <name> a claude/ branch that was merged
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
@@ -16,8 +18,8 @@
 //                                      waits for it and prints what it said
 //
 // (tool/cloud_session/setup.sh puts it on the PATH: this file, with the
-// environment's own Dart.) The first two are about the repository they are
-// typed in, one of [kHandoffRepos], or --repo=owner/name.
+// environment's own Dart.) The first three are about the repository they are
+// typed in, one of [kHandoffRepos], or --repo=owner/name (itest: this one).
 //
 // On the owner's machine, every two minutes (tool/cloud_session/
 // install_handoff_task.ps1):
@@ -34,6 +36,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'cloud_itest.dart';
 import 'cloud_units.dart' show cloudUnitsRefusal, kCloudUnitsRepo;
 import 'sched/sched_cloud_box.dart';
 import 'sched/sched_client.dart';
@@ -62,9 +65,10 @@ const Duration kHandoffKept = Duration(days: 2);
 /// How long a session waits for the answer to a step of [kHandoffDesk].
 const Duration kHandoffAnswerWait = Duration(minutes: 6);
 
-/// The most one command of an ask may take, but for a gate's own (that one
-/// may be hours in the queue): less than whoever asked waits for it, and the
-/// asks behind it are not held up by one that never comes back.
+/// The most one command of an ask may take, but for a gate's own and an
+/// itest's (those may be hours in the queue): less than whoever asked waits
+/// for it, and the asks behind it are not held up by one that never comes
+/// back.
 const Duration kHandoffCommandMost = Duration(minutes: 5);
 
 /// The developer account feedback is filed under (CLAUDE.md).
@@ -163,6 +167,12 @@ const Map<String, ({List<HandoffArg> args, List<String> run})> kHandoffDesk =
         args: <HandoffArg>[HandoffArg.decisionId, HandoffArg.text],
         run: <String>['decisions.mjs', 'close', '@0', '--file', '@1:file'],
       ),
+      // What the scheduler of the session found wrong with itself
+      // (sched/sched_health.dart); only known fields of it are read.
+      'sched-health': (
+        args: <HandoffArg>[HandoffArg.text],
+        run: <String>['sched_health.mjs', 'apply', '@0:file', '--session'],
+      ),
     };
 
 /// The arguments of node for [op] of [kHandoffDesk]; [file] puts a text in a
@@ -219,6 +229,8 @@ class HandoffAsk {
   }
 }
 
+final RegExp _pullNumber = RegExp(r'^[1-9]\d{0,8}$');
+
 /// Why [op] with [args] is not a thing that can be asked for; null: it is.
 /// Both ends ask this, the owner's machine before anything else.
 String? handoffRefusal(String op, List<String> args) {
@@ -234,6 +246,13 @@ String? handoffRefusal(String op, List<String> args) {
         ? null
         : '$op takes: ${step.args.map((HandoffArg a) => a.name).join(', ')}';
   }
+  if (op == 'itest') {
+    return args.length < 3 ||
+            args[0] != kCloudUnitsRepo ||
+            !_pullNumber.hasMatch(args[1])
+        ? 'itest takes a pull request number of $kCloudUnitsRepo and test files'
+        : cloudItestFilesRefusal(args.sublist(2));
+  }
   if (op == 'gate' || op == 'delete-branch') {
     if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
       return '$op takes one of ${kHandoffRepos.keys.join(', ')} and what of it';
@@ -241,7 +260,7 @@ String? handoffRefusal(String op, List<String> args) {
   }
   switch (op) {
     case 'gate':
-      return RegExp(r'^[1-9]\d{0,8}$').hasMatch(args[1])
+      return _pullNumber.hasMatch(args[1])
           ? null
           : 'gate takes a pull request number';
     case 'delete-branch':
@@ -266,6 +285,12 @@ String? handoffRefusal(String op, List<String> args) {
   }
   return 'no such operation: $op';
 }
+
+/// [o] of an [op] where only a little of it belongs: nothing of what people
+/// wrote, and of a run of tests its verdict without the log.
+String handoffLine(String op, HandoffOutcome o) => kHandoffDesk.containsKey(op)
+    ? o.state
+    : '${o.state} ${op == 'itest' ? o.note.split('\n').first : o.note}';
 
 /// How an ask stands: `running`, `done`, `refused` or `failed`, and why.
 typedef HandoffOutcome = ({String state, String note});
@@ -424,8 +449,9 @@ class HandoffServer {
   final SessionQueue? queue;
   final Stopwatch _sinceDesk = Stopwatch();
 
-  /// The last of each: the gates one after another, everything else too.
-  final Map<bool, Future<void>> _lanes = <bool, Future<void>>{};
+  /// The last of each: the gates one after another, the integration tests,
+  /// and everything else.
+  final Map<String, Future<void>> _lanes = <String, Future<void>>{};
 
   /// How many of them are not over.
   int _open = 0;
@@ -464,7 +490,7 @@ class HandoffServer {
   bool get _more => _busy || _errand != null || _again;
 
   /// Everything asked for by now, and what is asked for while it is done.
-  /// Gates one after another, the rest beside them.
+  /// What may take hours one after another, by its kind, the rest beside it.
   Future<void> serve() async {
     _recover();
     await _look();
@@ -569,9 +595,9 @@ class HandoffServer {
   }
 
   void _begin(String desk, HandoffAsk ask) {
-    final bool gate = ask.op == 'gate';
+    final String lane = ask.op == 'gate' || ask.op == 'itest' ? ask.op : '';
     _open++;
-    _lanes[gate] = (_lanes[gate] ?? Future<void>.value())
+    _lanes[lane] = (_lanes[lane] ?? Future<void>.value())
         .then((_) => _do(desk, ask))
         .catchError((Object e) => log('$desk: ${ask.op}: $e'))
         .whenComplete(() {
@@ -593,7 +619,7 @@ class HandoffServer {
     } on Object catch (e) {
       came = (state: 'failed', note: '$e');
     }
-    log('$desk: $what: ${came.state}${step ? '' : ' ${came.note}'}');
+    log('$desk: $what: ${handoffLine(ask.op, came)}');
     _write(desk, ask.id, came);
     if (step) {
       _sinceDesk
@@ -658,24 +684,67 @@ Future<String> _gh(List<String> args) async {
   return '${r.stdout}';
 }
 
-/// `gates` of the cloud config [json]: the repositories whose gate a session
-/// may have run here. A gate executes the pull request's code as the owner, and
-/// the session that asks wrote that code, so it is off until the owner says so.
-Set<String> handoffGates(Object? json) {
-  final Object? gates = json is Map ? json['gates'] : null;
-  return <String>{
-    if (gates is List)
-      for (final Object? g in gates)
-        if (g is String) g.toLowerCase(),
-  };
+/// The operations that execute the pull request's code as the owner -> the
+/// key of the cloud config that lists the repositories whose sessions may ask
+/// for it. The session that asks wrote that code, so each is off until the
+/// owner says so, and none comes with another: a gate runs unit tests, an
+/// itest starts the app on the desktop.
+const Map<String, String> kHandoffRunsCode = <String, String>{
+  'gate': 'gates',
+  'itest': 'itests',
+};
+
+/// Why no [op] of [repo] runs here by the cloud config [config]; null: it is
+/// none of [kHandoffRunsCode], or the owner listed the repository.
+String? handoffOff(String op, String repo, Object? config) {
+  final String? key = kHandoffRunsCode[op];
+  if (key == null) return null;
+  final Object? listed = config is Map ? config[key] : null;
+  return listed is List &&
+          listed.any(
+            (Object? r) => r is String && r.toLowerCase() == repo.toLowerCase(),
+          )
+      ? null
+      : 'the owner has not allowed it: "$key" in cloud.local.json does not '
+            'list $repo';
 }
 
-/// Why no gate of [repo] runs here; null: the owner listed it.
-String? handoffGateOff(String repo, Set<String> gates) =>
-    gates.contains(repo.toLowerCase())
-    ? null
-    : 'the owner has not allowed it: "gates" in cloud.local.json does not '
-          'list $repo';
+/// Whether the code of pull request [pr] of [repo] may run here, by GitHub's
+/// answers ([gh]): why not in `no`, else the commit that is true of in `head`.
+/// Only that one: what is pushed later was not judged.
+Future<({String? no, String head})> handoffJudge(
+  String repo,
+  String pr,
+  Future<String> Function(List<String> args) gh,
+) async {
+  final bool fushi = repo == kCloudUnitsRepo;
+  final String base = fushi ? 'develop' : 'main';
+  final String names = fushi ? kMergeAllowlistWorkflow : kHandoffGatePolicy;
+  final Map<String, dynamic> pull =
+      jsonDecode(await gh(<String>['api', 'repos/$repo/pulls/$pr']))
+          as Map<String, dynamic>;
+  final String? no = cloudUnitsRefusal(
+    pull,
+    repo: repo,
+    base: base,
+    // Never as the pull request has it: it could name its own author.
+    allowlist: (fushi ? parseMergeAllowlist : handoffGateAuthors)(
+      await gh(<String>[
+        'api',
+        '-H',
+        'Accept: application/vnd.github.raw',
+        'repos/$repo/contents/$names?ref=$base',
+      ]),
+    ),
+  );
+  final Object? head = pull['head'];
+  final Object? sha = head is Map ? head['sha'] : null;
+  return sha is String && kHandoffCommit.hasMatch(sha)
+      ? (no: no, head: sha)
+      : (no: no ?? 'its head commit cannot be read', head: '');
+}
+
+final RegExp kHandoffCommit = RegExp(r'^[0-9a-f]{40}$');
 
 /// Who may have a gate of fushi-layout, in its `main`; [handoffGateAuthors]
 /// reads it.
@@ -728,18 +797,19 @@ Future<String> handoffMainCheckout(String root, String at) async {
 }
 
 /// [HandoffDo] on the owner's machine; [own] is this checkout, [repos] where
-/// the others are, [state] where it may keep something.
+/// the others are, [config] the cloud config beside [workers], [state] where
+/// it may keep something.
 Future<HandoffOutcome> _act(
   HandoffAsk ask,
   String own,
   Map<String, String> repos,
-  Set<String> gates,
+  Object? config,
+  String workers,
   Directory state,
 ) async {
-  if (ask.op == 'gate') {
-    if (handoffGateOff(ask.args[0], gates) case final String off) {
-      return (state: 'refused', note: off);
-    }
+  if (handoffOff(ask.op, ask.args.firstOrNull ?? '', config)
+      case final String off) {
+    return (state: 'refused', note: off);
   }
   if (kHandoffDesk.containsKey(ask.op)) return _deskStep(ask, own);
   String repo = kCloudUnitsRepo;
@@ -760,26 +830,13 @@ Future<HandoffOutcome> _act(
   switch (ask.op) {
     case 'gate':
       final String pr = ask.args[1];
-      final bool fushi = repo == kCloudUnitsRepo;
-      final String base = fushi ? 'develop' : 'main';
-      final String names = fushi ? kMergeAllowlistWorkflow : kHandoffGatePolicy;
-      final String? no = cloudUnitsRefusal(
-        jsonDecode(await _gh(<String>['api', 'repos/$repo/pulls/$pr']))
-            as Map<String, dynamic>,
-        repo: repo,
-        base: base,
-        // Never as the pull request has it: it could name its own author.
-        allowlist: (fushi ? parseMergeAllowlist : handoffGateAuthors)(
-          await _gh(<String>[
-            'api',
-            '-H',
-            'Accept: application/vnd.github.raw',
-            'repos/$repo/contents/$names?ref=$base',
-          ]),
-        ),
+      final ({String? no, String head}) judged = await handoffJudge(
+        repo,
+        pr,
+        _gh,
       );
-      if (no != null) return (state: 'refused', note: no);
-      if (!fushi) {
+      if (judged.no case final String no) return (state: 'refused', note: no);
+      if (repo != kCloudUnitsRepo) {
         return _run(
           'node',
           <String>['tools/local_gate.mjs', '--pr=$pr'],
@@ -795,6 +852,32 @@ Future<HandoffOutcome> _act(
         <String>['tool/local_gate.dart', '--pr=$pr'],
         '$root/fushi',
         within: null,
+      );
+    case 'itest':
+      final ({String? no, String head}) judged = await handoffJudge(
+        repo,
+        ask.args[1],
+        _gh,
+      );
+      if (judged.no case final String no) return (state: 'refused', note: no);
+      final Object? develop = jsonDecode(
+        await _gh(<String>['api', 'repos/$repo/commits/develop']),
+      );
+      final Object? tip = develop is Map ? develop['sha'] : null;
+      if (tip is! String || !kHandoffCommit.hasMatch(tip)) {
+        return (state: 'failed', note: 'develop cannot be read');
+      }
+      return cloudItest(
+        id: ask.id,
+        pr: ask.args[1],
+        sha: judged.head,
+        develop: tip,
+        files: ask.args.sublist(2),
+        root: root,
+        state: state,
+        workers: File(workers).absolute.path,
+        run: handoffProcess,
+        step: kHandoffCommandMost,
       );
     case 'delete-branch':
       final String branch = ask.args[1];
@@ -896,20 +979,25 @@ Future<ProcessResult> handoffProcess(
   String executable,
   List<String> args, {
   String? cwd,
+  Map<String, String>? env,
   Duration? within,
 }) => within == null
     ? Process.run(
         executable,
         args,
         workingDirectory: cwd,
-        stdoutEncoding: utf8,
-        stderrEncoding: utf8,
+        environment: env,
+        // What a build prints is not all UTF-8 (Windows), and no reason to
+        // lose the rest.
+        stdoutEncoding: const Utf8Codec(allowMalformed: true),
+        stderrEncoding: const Utf8Codec(allowMalformed: true),
       )
     : inStepProcesses((StepProcesses steps) async {
         final Process p = await steps.start(
           executable,
           args,
           workingDirectory: cwd,
+          environment: env,
         );
         unawaited(p.stdin.close().catchError((Object _) {}));
         final ({ProcessResult result, bool stalled, bool overran}) done =
@@ -961,6 +1049,7 @@ Never _usage(String why) {
   stderr.writeln(
     '$why\n'
     'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
+    'itest <PR> <integration_test/..._test.dart...> | '
     'delete-branch <claude/...> | '
     'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
     'serve\n'
@@ -1064,9 +1153,8 @@ Future<void> main(List<String> argv) async {
           a,
           Directory(app).parent.path,
           _repos(config.configPath(workers!)),
-          handoffGates(
-            jsonDecode(File(config.configPath(workers)).readAsStringSync()),
-          ),
+          jsonDecode(File(config.configPath(workers)).readAsStringSync()),
+          workers,
           dir,
         ),
         log: (String l) => stdout.writeln('${DateTime.now()} $l'),
@@ -1088,11 +1176,7 @@ Future<void> main(List<String> argv) async {
         final bool step = kHandoffDesk.containsKey(a.op);
         stdout.writeln(
           '${a.id} ${a.op} ${a.args.take(step ? 1 : 2).join(' ').split('\n').first}: '
-          '${o == null
-              ? 'waiting for the owner\'s machine'
-              : step
-              ? o.state
-              : '${o.state} ${o.note}'}',
+          '${o == null ? 'waiting for the owner\'s machine' : handoffLine(a.op, o)}',
         );
       }
       return;
@@ -1104,7 +1188,7 @@ Future<void> main(List<String> argv) async {
       return;
     }
     final List<String> rest = args.skip(1).toList();
-    if (args.first == 'gate' || args.first == 'delete-branch') {
+    if (const <String>{'gate', 'itest', 'delete-branch'}.contains(args.first)) {
       repo ??= handoffRepoOf(
         '${Process.runSync('git', <String>['remote', 'get-url', 'origin']).stdout}',
       );
@@ -1136,7 +1220,8 @@ Future<void> main(List<String> argv) async {
     }
     stdout.writeln(
       '$id: left for the owner\'s machine, which looks every two minutes '
-      'while it is on. How it stands: fushi-handoff status',
+      'while it is on. How it stands: fushi-handoff status; all it printed: '
+      'fushi-handoff result $id',
     );
   } on FormatException catch (e) {
     _usage(e.message);

@@ -73,6 +73,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
 - **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑当前包依赖到的 build hooks（`fushi/`、`fushi_engine`、`fushi_server` 有 pdfium 与 sqlite3，要去 GitHub 下，见「`dart test` 卡在 build hooks」）。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+- **等待的客户端是编译好的程序**（代数 101，BUG-7006，`tool/claude_hooks/heavy_client.mjs`）：从源码起的 `heavy.dart` 带着编译器排队，每个 300～400 MB；编成机器码是 14～37 MB。hook、`heavy_enter.*`、手敲 `dart tool/heavy.dart` / `dist_test.dart`（Linux / macOS，进程原地换成它）都走同一个。同样的源码、依赖和 SDK 全机只编一次（约 10 秒），放在 `~/.cache/fushi/heavy-clients`，各 checkout 的 `fushi/.dart_tool/client-*` 是它的复制品，每次用之前都核对编好时记下的 SHA-256，对不上就重来；一周不用就删。排队前要读整个仓库的几步（导入闭包、逐份绿结果、规划）在用完即退的子进程里做（`heavy_aside.dart`），不把上百 MB 带进等待。编不出就照旧跑源码。客户端代码里要「自己这个 dart」用 `selfDart`，重新起自己用 `selfCommand()`，不用 `Platform.resolvedExecutable`。守卫 `light_client_test.dart` 实测每种进法不超过 60 MB。
 - **脚本测试**（`node --test`、`python -m unittest`、`pytest`，代数 99，BUG-6991）：按同一条命令最近五次绿的时长入账，一分钟以内走轻量道，不等测试槽；没有记录时按 2 GB 订。只在本机跑：它们只要几秒，云机光准备就要几分钟。
 - **原生编译（`native` 类）不占测试槽，但要领编译线程**：cargo（开发构建、带过滤的测试、check、clippy、run 都算）/ cmake / ninja / make / ctest / 备原生库，全机共用一份线程数和内存上限，由调度器发，见「[编译线程](#编译线程)」。只有一个在编时它用满整机；不与测试、分析抢槽位。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
 
@@ -314,6 +315,10 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 ## 3. 资源模型
 
+- **本机还剩多少内存按现在的算**（代数 101，BUG-7006）：预算是整机内存的一份，前提是别的都不占。守护进程每次扫描读一次可用内存（Linux 上再取各级 cgroup 上限里最紧的），加上自己放行的进程树占着的，减去 512 MB；不到预算的差额记成别人占的。放不下就等，也会因此去叫云机。Flutter 测试订的 6～8 GB 已含编译进程（实测最高 4.4 GB）。手动设了 `FUSHI_HEAVY_BUDGET_MB` 就不看。Windows / macOS 暂不看。
+- **编译进程被杀当场判**（代数 101，BUG-7006，`suite_load_stall.dart` `CompilerWatch`）：`flutter test` 的 `frontend_server` 没了时 flutter 不知道，会一直等。Linux / macOS 上每 10 秒看一次进程树：见过它、现在没有了、又没有用例在跑、也不用 CPU，连着两次就结束这一轮，报「没有结论」，换一批重跑，并写出内核因内存杀了几个进程。
+- **单条测试卡死**：4 分钟没有测试事件、也不用 CPU，就结束它的 `flutter_tester`（`kTestHungLimit`），这条测试按名字记失败，其余照跑，不重试。
+- **daemon.log 里给人和体检找问题的行**：`<时间> event <种类> <内容>`。现有 `memory`（别人占的内存变了）、`compiler-killed`、`suite-load-stalled`。
 - **本机节点 `local`**：
   - **常规槽** = `FUSHI_HEAVY_SLOTS`，否则每 20 GB 内存 1 个、1～4（64 GB → 3）。test / build / 其它占常规槽。
   - **轻槽**：analyze 先占 2 条独立轻槽（编号 100 / 101），满了才占常规槽（2026-10-25 用户反馈 analyze「不怎么吃 cpu 但占住任务槽拖慢测试」；当时测试在 analyze 后面累计排了 11 小时）。
@@ -539,6 +544,32 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **批次临时目录存否**（代数 37，BUG-5973，`worker_run.sh`）：批次开工建 TMPDIR 时写一个戳 `.fushi-batch`（`pid=<worker_run 的 pid> started=<秒>`）；结束（含 trap）时临时根、TMPDIR、戳三者缺哪个就往 stderr 报 `::fushi-dist tmp-gone:: <缺的路径> (<哪一层>)`，调度器记进 `daemon.log`、结果的 `SchedRemoteResult.tmpGone`，并给作业发一条 note（结果照判，不改判）。戳是 `pid=<worker_run 的 pid> start=<内核记的启动时刻> started=<秒>`。开工前清扫遗留的 `tmp-*` / `peak.*` 只删**主人已不在**的（`worker_proc.sh` `wp_sweep_dead`：按戳的 pid + 启动时刻判，pid 复用不算活；无戳按 pid 判），每删一个报 `::fushi-dist swept:: <路径> (by pid <清扫者>; <被删者的戳>; its process is gone)`；活批次的目录谁清扫都不动。
 - **一个 checkout 同时只许一个 step**（BUG-5973，`worker_proc.sh` `wp_claim`）：锁属主是 tenure，同一协调机的调度器共用它，「锁是我的」挡不住同 tenure 的第二个 step（同机另一个调度器、或 ssh 掉线后上一批脚本还没收手时发来的下一批）。所以 `wp_claim` 在 `<state>/claim.lock` 的 flock 下先看 `holder`：记录的是另一个按 pid + 启动时刻核实仍活着的进程，就以 `busy: <what> (pid N) still works on this checkout`、退出 75（`kDistShimBusy`）拒绝，什么都没动；batch / analyze / build / prepare 都经这一处。批次自己的定名文件（`coverage.info`、itest 的 `itest.log` / `entry.new` / `itest-root`）都在本批 `$TMPDIR` 里。
 - `<状态目录>/history.jsonl`：每次 heavy 运行一行（类型、地点、排队、运行、退出码、记账、`staticMb`、峰值、`cwd`；`pre_push_check` / `flutter_test_failures` 的行带 `via`），超过 4 MB 丢较旧一半；实测记账与 `--replay` 读它。带 `via` 的行不算实测记账样本；`via=dist-local` 只在 2026-11-30 以前的行里。
+
+## 7a. 自动体检：出问题自动登记成反馈（代数 100）
+
+用户 2026-12-31：「加上自动检测，调度器之类的出问题，任务时间过长，自动丢到反馈」。
+
+- **谁判**：已发布的共用调度器每 30 秒看一次自己（`sched_health.dart` `SchedHealth`），只用它手里的数据，不扒日志文案；私有调度器不判。一段问题（类别 + 节点或作业类型，从何时到何时）记在 `<状态目录>/sched/health.json`，下一个调度器接着记。体检自己出错只在 `daemon.log` 留一行，不影响派活。
+- **谁送**：`services/leaderboard/scripts/sched_health.mjs sweep`。开发机由每 10 分钟的 CI 红巡检带着跑（`ci_red_watch.mjs --sweep`，CI 那一半失败也照跑）；云端会话机器没有计划任务，由调度器自己起。会话优先直接写库（环境里有 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`），否则经 `fushi-handoff sched-health` 由开发机代写。
+- **一个问题一条**：标题以 `[调度体检]` 开头，按「开发机 / 云端会话 + 类别 + 节点」认同一条，状态存在该条的 `meta.schedHealth`。还没好就每小时原地更新正文；所有机器都好了自动结案；7 天内再犯重开同一条，更久另建。人工结案的不抢着重开：标不修 / 重复的 30 天不报，其余 24 小时后还坏着才另建。自动结案的不进反馈巡检的「复核结案」。
+- **送不到不丢**：`health.json` 留 7 天内的每一段，`health-sent.json` 记送到了哪些；没送到的下次再送，断线期间已经恢复的也补记一条已结案的。会话机器回收后没人再报「恢复」，24 小时没有新消息就当它好了。
+- **正文只有**机制、时间、次数、节点名、作业类型和一句原因；原因去掉网址、路径、邮箱和像密钥的长串，写库前再按白名单核一遍（会话送来的报告当不可信输入）。
+
+| 类别 | 什么时候报 | 依据 | 怎么算好了 |
+|---|---|---|---|
+| `push-stuck` | 1 小时内推快照卡死 ≥5 次，且占推送的 1/4 以上 | 2026-12-31 有 136 分钟 141 次；偶尔一次会换节点重推 | 最近一次推到了，且不再超阈值 |
+| `cloud-out` | 有能上云的活在等、云机停用且一台都不在，累计 30 分钟 | 到位 3～8 分钟，10 分钟算迟到，失败后 20 分钟再试：至少两次没成 | 有一台到位 |
+| `queue-stuck` | 作业 2 小时没有任何一份开始或结束（合并门 4 小时），或等了首次预计的 3 倍且多出 30 分钟 | 本机实录最长真实等待 36 分钟 | 10 分钟不再出现 |
+| `queue-long` | 预计等待 ≥2 小时，持续 30 分钟（合并门、协助作业不算） | 2026-12-31 报过 129 分钟；一批活同时进来会虚高几分钟 | 30 分钟不再出现 |
+| `task-slow` | 在跑的超过预计 4 倍且多 30 分钟；或该节点两小时内最近 10 份里有 3 份用时 ≥5 倍且多 5 分钟 | 48 秒的测试来回 7 分多钟；一两份可能是首次编译 | 30 分钟不再出现 |
+| `slot-idle` | 本机的槽发出去 5 分钟没人持有授权锁；远端的槽占着而一份都不剩，30 分钟 | 2026-12-31 有一个槽这样占了 21 分钟 | 10 分钟不再出现 |
+| `phantom-failure` | 1 小时 ≥3 个单元被说成在某节点失败过，而本作业从没给过那个节点 | 同日实例 | 2 小时不再出现 |
+| `daemon-error` | 1 小时内部异常 ≥3 次 | | 2 小时不再出现 |
+| `daemon-crash` | 同一次开机内 1 小时没留话就没了 ≥2 次（随机器重启的不算） | 单次可能是机器的事 | 同上 |
+| `daemon-restarts` | 1 小时启动 ≥8 次 | 闲置 30 分钟退出、换代各一次，正常到不了 | 同上 |
+| `daemon-hung` | 端口还接连接而心跳停了 10 分钟，巡检连看两次都是同一个心跳（只在开发机） | 心跳 30 秒一次 | 心跳恢复或进程没了 |
+
+阈值只写在 `sched_health.dart`，改那里再改这张表。时长都只算机器醒着的时间：两次查看隔了 3 分钟以上的那段不计。从没叫过云机不算 `cloud-out`（策略认为不值得叫），真耽误了会落到排队两条上。看现状：`node services/leaderboard/scripts/sched_health.mjs sweep --dry-run`。
 
 ## 7b. 本机授权由干活的进程持有（代数 8）
 

@@ -1832,6 +1832,13 @@ class ReaderFushiSource extends ReaderMediaSource {
 
   double get lookupAudioVolumeGain => lookupAudioVolume / 100.0;
 
+  /// [lookupAudioVolumeGain] 按给定偏好快照读（同 [autoReadOnLookupIn]）。
+  double lookupAudioVolumeGainIn(Map<String, String> prefs) =>
+      ReaderSettings.normalizeLookupAudioVolume(
+        storedPreferenceIn<int>(prefs, 'lookup_audio_volume') ?? 100,
+      ) /
+      100.0;
+
   Future<void> setLookupAudioVolume(num volume) async {
     final int clamped = ReaderSettings.normalizeLookupAudioVolume(volume);
     await (readerSettings?.setLookupAudioVolume(clamped) ??
