@@ -164,6 +164,9 @@ import 'package:fushi/src/pages/implementations/collections_page.dart'
     show FavoriteOriginNavigator;
 import 'package:fushi/src/media/detail/book_detail_data.dart'
     show BookSeriesVolume, loadBookDetailExtras;
+import 'package:fushi/src/media/detail/book_detail_source.dart'
+    show rescanBookLibrarySource, showBookLibrarySource;
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
@@ -1869,6 +1872,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         kind: _mangaOnly ? SourceLibraryKind.manga : SourceLibraryKind.book,
       ),
     );
+    _refreshShelfAfterSourceChange();
+  }
+
+  /// 来源被重扫 / 改过之后刷新书架列表（详情页开着时书架可能已经被切走）。
+  void _refreshShelfAfterSourceChange() {
     if (!mounted) return;
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(srtBooksProvider);
@@ -5350,6 +5358,16 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                     self: (kind: MediaLinkKind.book, key: bookKey),
                   ),
                 ),
+          onRescanSource: (SourceLibraryRow source) => rescanBookLibrarySource(
+            context,
+            appModel: appModel,
+            source: source,
+            onLibraryChanged: _refreshShelfAfterSourceChange,
+          ),
+          onShowSource: (SourceLibraryRow source) async {
+            await showBookLibrarySource(context, source);
+            _refreshShelfAfterSourceChange();
+          },
           onScrape: canScrape ? () => _scrapeBookItem(scrapeItem()) : null,
           onBanner: () =>
               _openBookBanner(key: bannerKey, title: snapshot().title),

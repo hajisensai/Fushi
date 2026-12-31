@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fushi_audio/fushi_audio.dart' show FavoriteSentence;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show readingRestartsOnOpen, shelfReadFraction;
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -17,6 +18,7 @@ import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
+import 'package:fushi/src/media/source_library/source_scan_activity.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatChars;
 import 'package:fushi/src/stats/study_goals.dart' show formatStudyGoalDuration;
@@ -136,6 +138,8 @@ class BookDetailPage extends StatefulWidget {
     this.onOpenVolume,
     this.volumeCover,
     this.links,
+    this.onRescanSource,
+    this.onShowSource,
     this.changes = const <Stream<void>>[],
     this.launchLink,
     super.key,
@@ -167,6 +171,11 @@ class BookDetailPage extends StatefulWidget {
   /// 「同一作品」区块（书不在库里 / 没有稳定身份时为 null）。
   final Widget? links;
 
+  /// 重新扫描这本书所在的来源 / 打开来源管理；只在这本书有来源时
+  /// （[BookDetailExtras.librarySource]）才出这两项。
+  final Future<void> Function(SourceLibraryRow source)? onRescanSource;
+  final Future<void> Function(SourceLibraryRow source)? onShowSource;
+
   /// 任何一条流发事件就重读。
   final List<Stream<void>> changes;
 
@@ -193,6 +202,9 @@ class _BookDetailPageState extends State<BookDetailPage>
   void initState() {
     super.initState();
     unawaited(_reload());
+    listenTo(sourceScanActivity, () {
+      if (mounted && _extras.librarySource != null) setState(() {});
+    });
     for (final Stream<void> change in widget.changes) {
       ownSubscription(change.listen((_) => unawaited(_reload())));
     }
@@ -294,6 +306,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     await _reload();
   }
 
+  /// 弹菜单 / 对话框或扫描来源之后重读：条目可能改了名、换了位置、被移除。
   Future<void> _manage(Future<void> Function() manage) async {
     await manage();
     if (mounted) await _reload();
@@ -305,6 +318,11 @@ class _BookDetailPageState extends State<BookDetailPage>
         run == null ? null : BookDetailActionHandler(run);
     final Future<void> Function()? manage = shelf?.manage;
     final Uri? source = view.detailUri;
+    final SourceLibraryRow? library = _extras.librarySource?.source;
+    final Future<void> Function(SourceLibraryRow)? rescan =
+        widget.onRescanSource;
+    final Future<void> Function(SourceLibraryRow)? showSource =
+        widget.onShowSource;
     return buildBookDetailActions(
       kind: BookDetailKind.book,
       hasAudio: shelf?.hasAudio ?? false,
@@ -334,6 +352,17 @@ class _BookDetailPageState extends State<BookDetailPage>
               () => unawaited(
                 openItemScrapeLink(source, launch: widget.launchLink),
               ),
+            ),
+      rescanLibrarySource: library == null || rescan == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_manage(() => rescan(library))),
+              busy: sourceScanActivity.isScanning(library.id),
+            ),
+      showLibrarySource: library == null || showSource == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_manage(() => showSource(library))),
             ),
       manage: manage == null
           ? null
@@ -410,6 +439,7 @@ class _BookDetailPageState extends State<BookDetailPage>
           (t.book_detail_length, t.book_detail_page_count(n: extras.pageCount))
         else if (extras.totalCharacters > 0)
           (t.book_detail_length, formatStatChars(extras.totalCharacters)),
+        ?extras.librarySource?.fact,
       ],
     );
     return BookDetailLayout(
