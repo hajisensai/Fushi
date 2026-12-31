@@ -497,9 +497,8 @@ jobs:
         final String code = maskComments(File(file).readAsStringSync());
         for (final String crate in languageOf.keys) {
           expect(
-            RegExp(
-              '(?<![A-Za-z0-9_])${RegExp.escape(crate)}(?![A-Za-z0-9_])',
-            ).hasMatch(code),
+            RegExp('(?<![A-Za-z0-9_])${RegExp.escape(crate)}(?![A-Za-z0-9_])')
+                .hasMatch(code),
             isFalse,
             reason:
                 '$file 点了原生库 $crate 的名：native gate 按 job 形状归类，'
@@ -1000,7 +999,7 @@ jobs:
       expect(rust, contains(LocalGate.rustFormat));
       expect(rust, contains(LocalGate.nativeQuickRustTests));
       expect(rust, contains(LocalGate.oldHistoryGuard));
-      expect(rust, isNot(contains(LocalGate.dartFormat)));
+      expect(rust, isNot(contains(LocalGate.leaderboardWorkerTests)));
       // 只跑被这次改动触发的那个库的命令，不是所有库的。
       expect(
         <String>[
@@ -1026,7 +1025,7 @@ jobs:
       expect(dart, contains(LocalGate.dartFormat));
       expect(dart, contains(LocalGate.fushiLintsGate));
       expect(dart, contains(LocalGate.goldenTests));
-      expect(dart, isNot(contains(LocalGate.rustFormat)));
+      expect(dart, isNot(contains(LocalGate.nativeQuickRustTests)));
 
       final Set<LocalGate> tooling = due(<String>['tool/rust_format.sh']);
       expect(tooling, contains(LocalGate.rustFormat));
@@ -1046,12 +1045,14 @@ jobs:
         );
       }
 
-      // 只改文档：只剩没有路径过滤的门。
+      // 只改文档：只剩没有路径过滤的门（history-guard.yml，两个格式检查也在里面）。
       expect(due(<String>['docs/agent/build.md']), <LocalGate>{
         LocalGate.oldHistoryGuard,
         LocalGate.shallowFetchGuard,
         LocalGate.trackedSecretsGuard,
         LocalGate.regexLedgerMonotonic,
+        LocalGate.dartFormat,
+        LocalGate.rustFormat,
       });
     });
 
