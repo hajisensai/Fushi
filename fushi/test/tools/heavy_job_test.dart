@@ -102,6 +102,32 @@ void main() {
       },
     );
 
+    // On a full disk, and it is what the cleanup needs to make room there
+    // (disk/room.dart).
+    test('held all the same when it cannot be said who holds it', () async {
+      final String wt = '${tmp.path}/wt';
+      // Written to by nobody, whoever this runs as.
+      final Directory info = Directory('$wt/.codex-test/heavy/worktree.json')
+        ..createSync(recursive: true);
+      File('${info.path}/x').createSync();
+      final HeavyWorktreeLock lock = await takeHeavyWorktreeLock(
+        wt,
+        'test',
+        log: (_) {},
+      );
+      await expectLater(
+        takeHeavyWorktreeLock(
+          wt,
+          'second',
+          waitMax: Duration.zero,
+          log: (_) {},
+        ),
+        throwsA(isA<HeavyWaitTimeout>()),
+      );
+      lock.release();
+      (await takeHeavyWorktreeLock(wt, 'again', log: (_) {})).release();
+    });
+
     test(
       'withHeavyWorktreeLock waits for the holder; gives up past waitMax',
       () async {

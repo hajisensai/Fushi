@@ -106,7 +106,7 @@ final RegExp _dartTestStart = () {
         '''(?![^\\s'"]*\\b(?:${kHeavyDartClients.map(RegExp.escape).join('|')}))'''
         '''[^\\s'"-][^\\s'"]*${RegExp.escape(kHeavyTestFileSuffix)}''',
   ].join('|');
-  final String tool =
+  const String tool =
       '''(?:Exe|Bin)?(?:\\.bat|\\.exe|\\.cmd)?\\}?['"]?[ ,]+(?:[@(\\[]*)$option['"]?''';
   return RegExp(
     '''(?:^|[\\s;&|(\\['"`/\\\\\${])(?:${forms.replaceAll('@', tool)})''',

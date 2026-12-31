@@ -92,6 +92,8 @@ import 'sched_model.dart';
 import 'sched_node_wary.dart';
 import 'sched_policy.dart';
 import 'sched_quick.dart';
+import 'sched_share.dart';
+import 'sched_urgent.dart';
 import 'sched_protocol.dart';
 import 'sched_batch_logs.dart' show SchedBatchLogs, kSchedBatchLogsDir;
 import 'sched_remote.dart';
@@ -373,6 +375,11 @@ class _MemShort {
   /// When the worker last refused (microseconds).
   int atUs = 0;
 
+  /// How much more than there was that batch asked for (null: unknown), and
+  /// what the batches that ran then and have ended since had booked.
+  int? lackedMb;
+  int freedMb = 0;
+
   /// What the last refused batch asked for and how many units it had: only
   /// a room of at least [refusedNeedMb] takes that many again. Null need: a
   /// batch the machine's memory ended while it ran, which no room measured
@@ -415,8 +422,10 @@ class _Job {
     this.localCopies,
     this.copiesTree,
     required this.source,
-    this.priority = SchedPriority.normal,
-  }) : requestedUs = submittedUs,
+    SchedPriority priority = SchedPriority.normal,
+    this.urgent,
+  }) : priority = SchedPriority.of(priority, urgent),
+       requestedUs = submittedUs,
        pending = units.values.toList(),
        unresolved = units.keys.toSet(),
        pendingSinceUs = <int, int>{
@@ -472,14 +481,15 @@ class _Job {
   final Duration? maxRun;
   final String? via;
 
-  /// Its class (SchedJob.priority): only a submit says (dist_test
-  /// --priority=gate); a lease is always normal.
+  /// Its class (SchedJob.priority): a submit may name it (dist_test
+  /// --priority=gate), a submit or a lease says why it is [urgent].
   final SchedPriority priority;
+
+  /// Why it goes first, as its client said; null: it does not.
+  final String? urgent;
   bool get assistHosted =>
       !isLease && kind == SchedJobKind.test && schedAssists(session.purpose);
   bool get cloudOk => session.cloudOk;
-  int get serviceRank =>
-      schedServiceRank(priority, assistHosted, quick: quick != null);
 
   /// The checkout it is from (else where it runs): whose quick work it counts
   /// as.
@@ -2290,6 +2300,7 @@ class SchedDaemon {
       submittedUs: _nowUs,
       via: r.via,
       source: r.worktree?.key ?? r.cwd,
+      urgent: r.urgent,
     );
     _admit(s, j);
   }
@@ -2445,6 +2456,7 @@ class SchedDaemon {
       via: null,
       source: r.worktree?.key ?? r.cwd,
       priority: r.priority,
+      urgent: r.urgent,
     );
     if (j.projectRoot != null) _mayUploadGuest(j);
     _admit(s, j);
@@ -2712,7 +2724,7 @@ class SchedDaemon {
         _end(other, kSchedEndSuperseded);
       }
     }
-    if (j.priority == SchedPriority.normal &&
+    if (j.priority != SchedPriority.gate &&
         !j.assistHosted &&
         schedKindQuick(j.kind)) {
       j.quick = _quickSources.take(
@@ -2741,11 +2753,11 @@ class SchedDaemon {
     j?.quick?.ms = j.tookMs;
   }
 
-  String _classOf(_Job j) => j.quick != null
-      ? ', small job, first'
-      : j.priority == SchedPriority.normal
-      ? ''
-      : ', ${j.priority.name} priority';
+  String _classOf(_Job j) => switch (j.priority) {
+    SchedPriority.urgent => ', urgent: ${j.urgent}',
+    SchedPriority.gate => ', gate priority',
+    SchedPriority.normal => j.quick == null ? '' : ', small job, first',
+  };
 
   final SchedQuickSources _quickSources = SchedQuickSources();
 
@@ -2762,6 +2774,24 @@ class SchedDaemon {
 
   /// The batches of quick jobs that went ahead of a waiting gate job.
   final List<_Task> _wentAhead = <_Task>[];
+
+  /// What urgent jobs owe the others, machine by machine (sched_urgent.dart).
+  SchedShare _urgent = kSchedUrgentNone;
+
+  /// Brings [_urgent] up to [world]: after whatever started, ended or came.
+  /// The urgent jobs that go after the others now.
+  Set<String> _settleUrgent(SchedWorld world) {
+    final ({SchedShare owed, Set<String> last}) u = schedUrgentSettle(
+      world,
+      _urgent,
+    );
+    _urgent = u.owed;
+    return u.last;
+  }
+
+  bool get _urgentMatters =>
+      _urgent.owes ||
+      _jobs.values.any((_Job j) => j.priority == SchedPriority.urgent);
 
   int _quickLeftMs(int now, {required bool here}) {
     _wentAhead.removeWhere(
@@ -3038,8 +3068,18 @@ class SchedDaemon {
       // it ran may send its whole batch again (_MemShort, BUG-5978).
       for (final _Job o in _jobs.values) {
         final _MemShort? m = o.memShort[t.node];
-        if (m != null && t.startedUs < m.atUs) m.units = 0;
-        if (m != null && m.units <= 0 && _nowUs >= m.untilUs) {
+        if (m != null && t.startedUs < m.atUs) {
+          m.units = 0;
+          m.freedMb += t.memMb;
+          if (_nowUs < m.untilUs && m.freedMb >= (m.lackedMb ?? 1 << 40)) {
+            // As much as it lacked is what it rested for: it asks again now,
+            // before the next batch has the room. It stays known how often it
+            // was turned down: if what has the memory is none of this
+            // scheduler's, the end of a batch here says nothing of it.
+            m.untilUs = _nowUs;
+          }
+        }
+        if (m != null && m.streak == 0 && m.units <= 0 && _nowUs >= m.untilUs) {
           o.memShort.remove(t.node);
         }
       }
@@ -3184,21 +3224,28 @@ class SchedDaemon {
     final List<_Job> waiting = <_Job>[
       for (final _Job j in _jobs.values)
         if (j.waiting && j.pending.isNotEmpty) j,
-    ]..sort(_lineOrder);
-    if (waiting.isEmpty) return;
+    ];
+    if (waiting.isEmpty && !_urgentMatters) {
+      _urgent = kSchedUrgentNone;
+      return;
+    }
     SchedWorld world = _world(now);
+    waiting.sort(_lineOrder(_settleUrgent(world)));
+    SchedWorldExtras then = extras.withUrgent(_urgent);
     Map<String, Duration?> gone() =>
-        schedGivingUp(world, extras: extras, eta: _etaOf);
+        schedGivingUp(world, extras: then, eta: _etaOf);
     Map<String, Duration?> givingUp = gone();
     if (!asked && givingUp.isNotEmpty) {
       // What runs may have turned out slower since the last work came: nobody
       // is sent away before it is known that no machine is asked for it.
       _wantNodes();
       world = _world(now);
+      _settleUrgent(world);
+      then = extras.withUrgent(_urgent);
       givingUp = gone();
     }
     for (int i = 0; i < waiting.length; i++) {
-      _updateWaiting(waiting[i], i, world, extras, now, givingUp);
+      _updateWaiting(waiting[i], i, world, then, now, givingUp);
     }
   }
 
@@ -3218,12 +3265,20 @@ class SchedDaemon {
 
   /// The line waiting jobs are told their place in (`queued.ahead`,
   /// --status): class first (SchedPriority, higher first, as placement
-  /// serves them), then arrival.
-  static int _lineOrder(_Job a, _Job b) {
-    final int c = b.serviceRank.compareTo(a.serviceRank);
-    if (c != 0) return c;
-    final int t = a.submittedUs.compareTo(b.submittedUs);
-    return t != 0 ? t : a.key.compareTo(b.key);
+  /// serves them, the urgent jobs of [last] behind the others), then arrival.
+  static int Function(_Job a, _Job b) _lineOrder(Set<String> last) {
+    int rank(_Job j) => schedServiceRank(
+      j.priority,
+      j.assistHosted,
+      quick: j.quick != null,
+      urgentSpent: last.contains(j.key),
+    );
+    return (_Job a, _Job b) {
+      final int c = rank(b).compareTo(rank(a));
+      if (c != 0) return c;
+      final int t = a.submittedUs.compareTo(b.submittedUs);
+      return t != 0 ? t : a.key.compareTo(b.key);
+    };
   }
 
   /// Whether anything waits for a slot to begin: pending, or booked on one
@@ -3248,6 +3303,7 @@ class SchedDaemon {
     },
     quickLeftHereMs: _quickLeftMs(_nowUs, here: true),
     quickLeftElsewhereMs: _quickLeftMs(_nowUs, here: false),
+    urgent: _urgent,
   );
 
   /// [node]'s test speed for placement: the measured average corrected by
@@ -4534,7 +4590,7 @@ class SchedDaemon {
     int now,
     Map<String, Duration?> givingUp,
   ) {
-    final (String why, bool memoryOnly) = _whyWaiting(j, world);
+    final (String why, bool memoryOnly) = _whyWaiting(j, world, extras);
     j.blockedSinceUs = schedBlockedSince(
       previousUs: j.blockedSinceUs,
       memoryBlocked: memoryOnly,
@@ -4570,8 +4626,12 @@ class SchedDaemon {
   /// does: a node past whose limit the job is says so and is not waited
   /// for ("not on self-linux: its limit 12288 MB < the 14080 MB this
   /// needs"), instead of "remote slots busy".
-  (String, bool) _whyWaiting(_Job j, SchedWorld world) {
-    final List<SchedNodeWait> waits = schedWaits(world, j.key);
+  (String, bool) _whyWaiting(
+    _Job j,
+    SchedWorld world,
+    SchedWorldExtras extras,
+  ) {
+    final List<SchedNodeWait> waits = schedWaits(world, j.key, extras: extras);
     final Map<String, SchedNodeWait> byNode = <String, SchedNodeWait>{
       for (final SchedNodeWait w in waits) w.node: w,
     };
@@ -5249,6 +5309,8 @@ class SchedDaemon {
                     (_Task o) => o.node == n.name && o.id != t.id,
                   ))
           ..refusedNeedMb = memShort?.needMb
+          ..lackedMb = roomMb == null ? null : memShort!.needMb - roomMb
+          ..freedMb = 0
           ..refusedUnits = t.units.length
           ..heavyBlocked = heavyBlocked
           ..units =
@@ -6189,17 +6251,33 @@ class SchedDaemon {
         'running ${t.id}: ${t.label} on ${schedSlotLabel(t.node, t.slot)}, '
         '${t.units.length} unit(s), ${mins(now - t.startedUs)}'
         ', ${t.memMb} MB'
+        '${_jobs[t.job]?.urgent == null ? '' : _classOf(_jobs[t.job]!)}'
         '${t.duplicateOf == null ? '' : ', copy of ${t.duplicateOf}'}'
         '${t.killed ? ', stopping' : ''}'
         '${t.preparing ? ', getting ready' : ''}',
       );
     }
+    final SchedWorld world = _world(now);
+    final Set<String> last = _settleUrgent(world);
+    final SchedWorldExtras extras = _extras();
     final List<_Job> waiting = <_Job>[
       for (final _Job j in _jobs.values)
         if (!j.ended && !j.doneSent && j.pending.isNotEmpty) j,
-    ]..sort(_lineOrder);
-    final SchedWorld world = _world(now);
-    final SchedWorldExtras extras = _extras();
+    ]..sort(_lineOrder(last));
+    if (_urgentMatters) {
+      final String grace = '${kSchedUrgentGrace.inMinutes} min';
+      final String owed = <String>[
+        for (final MapEntry<String, int> e in _urgent.owedUs.entries)
+          '${mins(e.value)} on ${e.key}'
+              '${_urgent.goesFirst(e.key) ? '' : ' (the others first)'}',
+      ].join(', ');
+      out.add(
+        'urgent work goes first on a machine until it has kept those who '
+        'wait there out for $grace, then they do until that is made up for '
+        '(what runs is not stopped): owes '
+        '${owed.isEmpty ? 'nothing' : owed}',
+      );
+    }
     for (int i = 0; i < waiting.length; i++) {
       final _Job j = waiting[i];
       Duration? e;
@@ -6213,7 +6291,7 @@ class SchedDaemon {
         '${_classOf(j)}'
         ', ${j.pending.length} '
         'unit(s) pending, ${j.session.purpose}${j.via == null ? '' : ', ${j.via}'}) '
-        'waiting ${mins(now - j.requestedUs)} -- ${_whyWaiting(j, world).$1}'
+        'waiting ${mins(now - j.requestedUs)} -- ${_whyWaiting(j, world, extras).$1}'
         '${e == null ? '' : ', eta ~${(e.inSeconds / 60).ceil()} min'}',
       );
     }

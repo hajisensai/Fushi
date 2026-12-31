@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:convert';
-import 'dart:math' show Random, max, min;
+import 'dart:math' show Random, max;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';

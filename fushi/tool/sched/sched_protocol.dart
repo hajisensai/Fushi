@@ -664,7 +664,12 @@ const int kSchedProtocol = 1;
 ///
 /// 89: jobs of coding sessions, taken from their mailbox
 /// (sched_session_queue.dart).
-const int kSchedGeneration = 89;
+///
+/// 90: a `lease`, a `submit` or a session's job may say why it is `urgent`: it
+/// goes before every other job for up to half of each machine's time
+/// (sched_urgent.dart). A daemon that does not know the field takes it for an
+/// ordinary one, over the delegate wire too ([kSchedDelegateOptional]).
+const int kSchedGeneration = 90;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;
@@ -724,6 +729,15 @@ const Set<String> kSchedDelegateMessages = <String>{
   'retiring',
 };
 
+/// Fields of the delegate wire that a daemon of the same
+/// [kSchedDelegateProtocol] may not know: it drops them, and the job is right
+/// without. A request that says why it is urgent is an ordinary one there,
+/// where another protocol number would keep every private checkout's jobs on
+/// this machine until all of them and the shared daemon agree again.
+const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
+  'submit': <String>{'urgent'},
+};
+
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
 /// stops understanding what older clients send, and delete their form
@@ -767,6 +781,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'runKey',
     'waitMaxMs',
     'via',
+    'urgent',
   ],
   'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
   'submit': <String>[
@@ -791,6 +806,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'waitMaxMs',
     'maxRunMs',
     'priority',
+    'urgent',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
@@ -932,6 +948,7 @@ Map<String, Object?> schedLeaseMessage({
   required String? runKey,
   required Duration? waitMax,
   required String? via,
+  String? urgent,
 }) => schedMessage('lease', <String, Object?>{
   'id': id,
   'kind': kind.name,
@@ -946,6 +963,7 @@ Map<String, Object?> schedLeaseMessage({
   'runKey': runKey,
   'waitMaxMs': waitMax?.inMilliseconds,
   'via': via,
+  'urgent': urgent,
 });
 
 /// A decoded `lease` message.
@@ -964,6 +982,7 @@ class SchedLeaseWire {
     required this.runKey,
     required this.waitMax,
     required this.via,
+    this.urgent,
   });
 
   final String id;
@@ -985,6 +1004,9 @@ class SchedLeaseWire {
   final Duration? waitMax;
   final String? via;
 
+  /// Why it goes first (sched_urgent.dart); null: it does not.
+  final String? urgent;
+
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
   /// what the daemon compares, never the string as the client spelled it.
   SchedWorktree? get worktree =>
@@ -1004,6 +1026,7 @@ class SchedLeaseWire {
     runKey: j['runKey'] as String?,
     waitMax: _ms(j['waitMaxMs']),
     via: j['via'] as String?,
+    urgent: _reason(j['urgent']),
   );
 }
 
@@ -1032,6 +1055,7 @@ class SchedSubmitWire {
     required this.waitMax,
     required this.maxRun,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   final String id;
@@ -1058,9 +1082,13 @@ class SchedSubmitWire {
   final Duration? waitMax;
   final Duration? maxRun;
 
-  /// Its class (sched_model.dart SchedPriority); on the wire only when not
-  /// `normal`, which is also what a submit without the field is.
+  /// Its class (sched_model.dart SchedPriority.named); on the wire only when
+  /// not `normal`, which is also what a submit without the field is.
   final SchedPriority priority;
+
+  /// As [SchedLeaseWire.urgent]. Its own field and no value of [priority]: a
+  /// daemon that does not know it would refuse the request.
+  final String? urgent;
 
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
   SchedWorktree? get worktree =>
@@ -1090,6 +1118,7 @@ class SchedSubmitWire {
     'waitMaxMs': waitMax?.inMilliseconds,
     'maxRunMs': maxRun?.inMilliseconds,
     'priority': priority == SchedPriority.normal ? null : priority.name,
+    'urgent': urgent,
   });
 
   static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
@@ -1129,18 +1158,22 @@ class SchedSubmitWire {
     waitMax: _ms(j['waitMaxMs']),
     maxRun: _ms(j['maxRunMs']),
     priority: schedPriorityFromWire(j['priority']),
+    urgent: _reason(j['urgent']),
   );
 }
 
 /// A `priority` field as sent ([SchedSubmitWire.toJson]): absent is
-/// [SchedPriority.normal]; anything that names no class fails the request
-/// (FormatException) rather than running it as some other class.
-SchedPriority schedPriorityFromWire(Object? v) {
-  if (v == null) return SchedPriority.normal;
-  final SchedPriority? p = v is String ? SchedPriority.parse(v) : null;
-  if (p == null) throw FormatException('unknown priority $v');
-  return p;
-}
+/// [SchedPriority.normal], and so is a name of no class here: one a newer
+/// client knows is a matter of order, no reason to fail its request. What is
+/// no name at all fails it (FormatException).
+SchedPriority schedPriorityFromWire(Object? v) => switch (v) {
+  null => SchedPriority.normal,
+  final String name => SchedPriority.parse(name) ?? SchedPriority.normal,
+  _ => throw FormatException('unknown priority $v'),
+};
+
+/// An `urgent` field: the reason, or null for one that says nothing.
+String? _reason(Object? v) => v is String && v.trim().isNotEmpty ? v : null;
 
 /// An optional millisecond field as a duration.
 Duration? schedMs(Object? v) => _ms(v);

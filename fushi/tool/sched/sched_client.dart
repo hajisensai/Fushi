@@ -71,6 +71,7 @@ class SchedLeaseRequest {
     this.runKey,
     this.waitMax,
     this.via,
+    this.urgent,
   });
 
   final HeavyKind kind;
@@ -101,6 +102,27 @@ class SchedLeaseRequest {
   /// history `via` of the holder (pre-push, flutter_test_failures), shown in
   /// --status.
   final String? via;
+
+  /// Why it goes before all others (test_flow/heavy_urgent.dart
+  /// heavyUrgentWhy); null: it does not.
+  final String? urgent;
+
+  /// This with [waitMax].
+  SchedLeaseRequest waiting(Duration? waitMax) => SchedLeaseRequest(
+    kind: kind,
+    label: label,
+    cwd: cwd,
+    worktreeRoot: worktreeRoot,
+    bookMb: bookMb,
+    bookMeasured: bookMeasured,
+    capMb: capMb,
+    light: light,
+    worktreeExclusive: worktreeExclusive,
+    runKey: runKey,
+    waitMax: waitMax,
+    via: via,
+    urgent: urgent,
+  );
 }
 
 /// Granted local capacity. Hold it while the work runs; [release] it after.
@@ -146,6 +168,7 @@ class SchedJobRequest {
     this.waitMax,
     this.maxRun,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   final SchedJobKind kind;
@@ -189,6 +212,9 @@ class SchedJobRequest {
   /// for the merge gate (dist_test --priority=gate from local_gate.dart);
   /// every other entry submits [SchedPriority.normal].
   final SchedPriority priority;
+
+  /// As [SchedLeaseRequest.urgent].
+  final String? urgent;
 }
 
 /// Events of one job, in order.
@@ -682,6 +708,8 @@ SchedJobRequest schedJobHereOnly(SchedJobRequest r) => SchedJobRequest(
   runKey: r.runKey,
   waitMax: r.waitMax,
   maxRun: r.maxRun,
+  priority: r.priority,
+  urgent: r.urgent,
 );
 
 /// [r] as the message `submit`: with [schedRequestOf] the one place that names
@@ -721,6 +749,7 @@ SchedSubmitWire schedSubmitOf(
   waitMax: r.waitMax,
   maxRun: r.maxRun,
   priority: r.priority,
+  urgent: r.urgent,
 );
 
 /// The request [w] is; the inverse of [schedSubmitOf]. [localCopies] is not on
@@ -748,6 +777,7 @@ SchedJobRequest schedRequestOf(SchedSubmitWire w, {bool localCopies = false}) =>
       waitMax: w.waitMax,
       maxRun: w.maxRun,
       priority: w.priority,
+      urgent: w.urgent,
     );
 
 /// [r] with the `submit` fields of [changes] instead of its own (null: without
@@ -1242,6 +1272,7 @@ class _DaemonClient implements SchedClient {
         runKey: request.runKey,
         waitMax: request.waitMax,
         via: request.via,
+        urgent: request.urgent,
       ),
     );
     return p.done.future;

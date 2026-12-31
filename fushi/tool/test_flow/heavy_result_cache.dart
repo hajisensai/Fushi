@@ -15,8 +15,8 @@
 // throw-away copy of the index so the real one is never touched), the command
 // as resolved (SDK path included), the directory it ran from relative to
 // the checkout, and the project variables that gate or point tests at real
-// libraries / data (FUSHI_* / SRS_* minus the heavy / dist / bug tooling
-// knobs). So two worktrees on the same content share a result.
+// libraries / data (FUSHI_* / SRS_* minus the heavy / dist / sched / bug
+// tooling knobs). So two worktrees on the same content share a result.
 //
 // Only exit 0 is kept (a red run always runs again), only for test / analyze
 // kinds and never for a command whose files or machine output the caller
@@ -61,11 +61,13 @@ const List<String> kHeavyUncacheableArgs = <String>[
 ];
 
 /// Environment-variable name prefixes whose variables steer only how heavy /
-/// dist / bug tooling runs, never what a test or analyze run concludes: left
-/// out of the key so they do not split it.
+/// dist / bug tooling and the scheduler run, never what a test or analyze run concludes: left
+/// out of the key so they do not split it. A variable that a test or the code
+/// under test reads has no name of these (the test of this list looks).
 const List<String> kHeavyKeyIgnoredEnvPrefixes = <String>[
   'FUSHI_HEAVY',
   'FUSHI_DIST_',
+  'FUSHI_SCHED_',
   'FUSHI_BUG_',
 ];
 

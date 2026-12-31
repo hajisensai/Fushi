@@ -6,9 +6,17 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_launch.dart' show kSchedScopeEnv;
+import '../../tool/sched/sched_model.dart'
+    show
+        kSchedAssistCloudEnv,
+        kSchedGateCodexEnv,
+        kSchedNoCloudEnv,
+        kSchedPriorityEnv;
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart';
 import '../../tool/test_flow/heavy_result_cache.dart';
+import '../../tool/test_flow/heavy_urgent.dart' show kSchedUrgentEnv;
 
 bool _cacheable(
   List<String> argv, {
@@ -203,6 +211,15 @@ void main() {
             'FUSHI_HEAVY_SLOTS': '3',
             'FUSHI_DIST_CONFIG': 'x.json',
             'FUSHI_BUG_BASE': 'origin/develop',
+            for (final String name in <String>[
+              kSchedUrgentEnv,
+              kSchedPriorityEnv,
+              kSchedNoCloudEnv,
+              kSchedAssistCloudEnv,
+              kSchedGateCodexEnv,
+              kSchedScopeEnv,
+            ])
+              name: 'set',
             'PATH': '/bin',
             'TEMP': 'C:/t',
           }),
@@ -216,6 +233,32 @@ void main() {
       },
     );
   });
+
+  test(
+    'no test and no code under test reads a variable that is left out of the '
+    'key',
+    () {
+      final ProcessResult r = Process.runSync('git', <String>[
+        'grep',
+        '-nI',
+        '--untracked',
+        for (final String p in kHeavyKeyIgnoredEnvPrefixes) ...<String>[
+          '-e',
+          '[\'"]$p',
+        ],
+        '--',
+        'fushi/test',
+        'fushi/lib',
+        'packages',
+        'native',
+        ':(exclude)fushi/test/tools',
+        // Theirs: it runs heavy.dart in a checkout of its own.
+        ':(exclude)fushi/test/helpers/heavy_entry_fixture.dart',
+        ':(exclude)*.md',
+      ], workingDirectory: '..');
+      expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
+    },
+  );
 
   group('heavyCwdInCheckout', () {
     test('relative path inside, null outside', () {
