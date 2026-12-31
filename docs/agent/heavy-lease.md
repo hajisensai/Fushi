@@ -73,6 +73,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
 - **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑当前包依赖到的 build hooks（`fushi/`、`fushi_engine`、`fushi_server` 有 pdfium 与 sqlite3，要去 GitHub 下，见「`dart test` 卡在 build hooks」）。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+- **等待的客户端是编译好的程序**（代数 101，BUG-7006，`tool/claude_hooks/heavy_client.mjs`）：从源码起的 `heavy.dart` 带着编译器排队，每个 300～400 MB；编成机器码是 14～37 MB。hook、`heavy_enter.*`、手敲 `dart tool/heavy.dart` / `dist_test.dart`（Linux / macOS，进程原地换成它）都走同一个。同样的源码、依赖和 SDK 全机只编一次（约 10 秒），放在 `~/.cache/fushi/heavy-clients`，各 checkout 的 `fushi/.dart_tool/client-*` 是它的复制品，每次用之前都核对编好时记下的 SHA-256，对不上就重来；一周不用就删。排队前要读整个仓库的几步（导入闭包、逐份绿结果、规划）在用完即退的子进程里做（`heavy_aside.dart`），不把上百 MB 带进等待。编不出就照旧跑源码。客户端代码里要「自己这个 dart」用 `selfDart`，重新起自己用 `selfCommand()`，不用 `Platform.resolvedExecutable`。守卫 `light_client_test.dart` 实测每种进法不超过 60 MB。
 - **脚本测试**（`node --test`、`python -m unittest`、`pytest`，代数 99，BUG-6991）：按同一条命令最近五次绿的时长入账，一分钟以内走轻量道，不等测试槽；没有记录时按 2 GB 订。只在本机跑：它们只要几秒，云机光准备就要几分钟。
 - **原生编译（`native` 类）不占测试槽，但要领编译线程**：cargo（开发构建、带过滤的测试、check、clippy、run 都算）/ cmake / ninja / make / ctest / 备原生库，全机共用一份线程数和内存上限，由调度器发，见「[编译线程](#编译线程)」。只有一个在编时它用满整机；不与测试、分析抢槽位。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
 
@@ -314,6 +315,10 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 ## 3. 资源模型
 
+- **本机还剩多少内存按现在的算**（代数 101，BUG-7006）：预算是整机内存的一份，前提是别的都不占。守护进程每次扫描读一次可用内存（Linux 上再取各级 cgroup 上限里最紧的），加上自己放行的进程树占着的，减去 512 MB；不到预算的差额记成别人占的。放不下就等，也会因此去叫云机。Flutter 测试订的 6～8 GB 已含编译进程（实测最高 4.4 GB）。手动设了 `FUSHI_HEAVY_BUDGET_MB` 就不看。Windows / macOS 暂不看。
+- **编译进程被杀当场判**（代数 101，BUG-7006，`suite_load_stall.dart` `CompilerWatch`）：`flutter test` 的 `frontend_server` 没了时 flutter 不知道，会一直等。Linux / macOS 上每 10 秒看一次进程树：见过它、现在没有了、又没有用例在跑、也不用 CPU，连着两次就结束这一轮，报「没有结论」，换一批重跑，并写出内核因内存杀了几个进程。
+- **单条测试卡死**：4 分钟没有测试事件、也不用 CPU，就结束它的 `flutter_tester`（`kTestHungLimit`），这条测试按名字记失败，其余照跑，不重试。
+- **daemon.log 里给人和体检找问题的行**：`<时间> event <种类> <内容>`。现有 `memory`（别人占的内存变了）、`compiler-killed`、`suite-load-stalled`。
 - **本机节点 `local`**：
   - **常规槽** = `FUSHI_HEAVY_SLOTS`，否则每 20 GB 内存 1 个、1～4（64 GB → 3）。test / build / 其它占常规槽。
   - **轻槽**：analyze 先占 2 条独立轻槽（编号 100 / 101），满了才占常规槽（2026-10-25 用户反馈 analyze「不怎么吃 cpu 但占住任务槽拖慢测试」；当时测试在 analyze 后面累计排了 11 小时）。

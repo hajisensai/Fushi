@@ -1042,6 +1042,7 @@ typedef _TestAttempt = ({
 
   /// The suites it was cut off on while they loaded; null when it was not.
   List<String>? stalled,
+  String? lostCompiler,
 });
 
 /// Runs [argv] (a `flutter test --reporter json ...` in [cwd]) under the
@@ -1061,6 +1062,7 @@ Future<_TestAttempt> _testAttempt(
     // The step's own tree where it has a job (with --parallel the tool's
     // also holds the analyze lane, whose CPU would pass for the load's).
     cpuTime: steps.cpuTime ?? _toolJob?.cpuTime,
+    compiler: compilerWatchOf(p.pid, kills: readCgroupOomKills),
   );
   final List<String> lines = <String>[];
   final IOSink log = File('$logBase.jsonl').openWrite();
@@ -1090,6 +1092,7 @@ Future<_TestAttempt> _testAttempt(
     lines: lines,
     watch: guard.watch,
     stalled: guard.stalledSuites,
+    lostCompiler: guard.lostCompiler,
   );
 }
 
@@ -1132,7 +1135,7 @@ Future<(bool, String)> _flutterTests(
     summary = parseFlutterTestJsonEvents(first.lines);
     if (first.stalled != null && !_budget.exceeded) {
       stdout.writeln(
-        '   ${loadStallMessage(first.stalled!, kSuiteLoadStallLimit)}',
+        '   ${loadStallMessage(first.stalled!, kSuiteLoadStallLimit, lostCompiler: first.lostCompiler)}',
       );
       final List<String>? rerun = rerunAfterLoadStall(
         files,
@@ -1143,7 +1146,12 @@ Future<(bool, String)> _flutterTests(
       if (last.stalled != null) {
         return (
           false,
-          loadStallMessage(last.stalled!, kSuiteLoadStallLimit, again: true),
+          loadStallMessage(
+            last.stalled!,
+            kSuiteLoadStallLimit,
+            again: true,
+            lostCompiler: last.lostCompiler,
+          ),
         );
       }
       final FlutterTestRunSummary retry = parseFlutterTestJsonEvents(
