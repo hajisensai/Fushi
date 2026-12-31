@@ -1164,12 +1164,17 @@ class LibraryCtlShelf {
     return <String, Object?>{'deleted': true, 'id': id, 'text': hit.text};
   }
 
-  /// 清空收藏句（收藏夹「清空」面板的收藏句范围同一方法，写删除墓碑）。
+  /// 清空收藏句：删的就是 [listFavorites] 列得出的那些，逐条写删除墓碑。上锁（未解锁）
+  /// 作品的收藏句留着，条数也不算它们（拍板 design-ctl-fav-clear-locked）。
   Future<Map<String, Object?>> clearFavorites() async {
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(_db);
-    final int count = (await repo.getAll()).length;
-    await repo.clear();
-    return <String, Object?>{'cleared': count};
+    final List<FavoriteSentence> rows = await _favorites(null);
+    await _db.transaction(() async {
+      for (final FavoriteSentence f in rows) {
+        await repo.removeById(f.id);
+      }
+    });
+    return <String, Object?>{'cleared': rows.length};
   }
 
   /// 导出收藏句到 [outPath]（收藏夹导出同一个 [buildSentenceExport]）。

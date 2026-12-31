@@ -23,6 +23,12 @@ import '../helpers/source_guard.dart';
 /// 一段，参数层做得再对也永远收不到头。
 class _FakeRepo implements BaseAnkiRepository {
   @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
+  @override
   Future<MineOutcome> mineEntry({
     required String rawPayloadJson,
     required AnkiMiningContext context,

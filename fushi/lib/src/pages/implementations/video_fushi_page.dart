@@ -152,6 +152,8 @@ import 'package:fushi/src/sync/remote_library_cache.dart'
     show remoteLibraryCacheProvider;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
+import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
+    show libraryVideoFullHash;
 import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
 import 'package:fushi/src/media/video/danmaku_manual_match_panel.dart';
 import 'package:fushi/src/media/source_library/source_stream_headers.dart';
@@ -8032,10 +8034,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         matches =
             VideoSourceFingerprint.isLocalPath(videoPath) &&
             source.fingerprint != null &&
-            await VideoSourceFingerprint.instance.matches(
-              videoPath!,
-              source.fingerprint!,
-            );
+            await libraryVideoFullHash(
+                  appModel.database,
+                  bookUid: source.uid,
+                  path: videoPath!,
+                ) ==
+                source.fingerprint;
       } on Object catch (error, stack) {
         ErrorLogService.instance.log('video.sourceFingerprint', error, stack);
       }
