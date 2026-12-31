@@ -10,7 +10,8 @@ import 'package:fushi/src/second_screen/companion/companion_snapshot.dart';
 import 'package:fushi/src/second_screen/companion/modules/video_companion_hook.dart';
 import 'package:fushi/src/second_screen/companion/modules/video_companion_now_playing.dart';
 import 'package:fushi/src/second_screen/companion/modules/video_companion_schema.dart';
-import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_audio/fushi_audio.dart'
+    show AudioCue, SubtitleMarkup, SubtitleSignRun, SubtitleSpan;
 import 'package:fushi_core/fushi_core.dart';
 
 AudioCue _cue(int i) => AudioCue()
@@ -443,6 +444,42 @@ void main() {
         end.maps(VideoCompanionKeys.cues).last[VideoCompanionKeys.start],
         499000,
       );
+    });
+
+    test('a frame-by-frame sign is one line of the window', () {
+      final List<AudioCue> sign = <AudioCue>[
+        for (int i = 0; i < 100; i++)
+          _cue(0)
+            ..text = 'sign'
+            ..startMs = 5000 + i * 40
+            ..endMs = 5040 + i * 40
+            ..markup = const SubtitleMarkup(
+              plainText: 'sign',
+              spans: <SubtitleSpan>[],
+              signRun: SubtitleSignRun(head: 1, startMs: 5000, endMs: 9000),
+            ),
+      ];
+      final Map<String, Object?> s = buildVideoCompanionSnapshot(
+        frameWith(<AudioCue>[_cue(1), ...sign, _cue(20)], 60, 7400),
+      );
+      expect(s.maps(VideoCompanionKeys.cues), <Map<String, Object?>>[
+        <String, Object?>{
+          VideoCompanionKeys.start: 1000,
+          VideoCompanionKeys.end: 1800,
+          VideoCompanionKeys.text: 'line 1',
+        },
+        <String, Object?>{
+          VideoCompanionKeys.start: 5000,
+          VideoCompanionKeys.end: 9000,
+          VideoCompanionKeys.text: 'sign',
+        },
+        <String, Object?>{
+          VideoCompanionKeys.start: 20000,
+          VideoCompanionKeys.end: 20800,
+          VideoCompanionKeys.text: 'line 20',
+        },
+      ]);
+      expect(s.integer(VideoCompanionKeys.cueStart), 5000);
     });
 
     test('between cues: window around the playhead, no current cue', () {
