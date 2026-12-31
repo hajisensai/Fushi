@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// BUG-5849 余项：drift 的 `beforeOpen` / 迁移跑在开库期间的执行器 Zone 里，那个 Zone 带着
@@ -48,7 +49,7 @@ void main() {
       m.methodName.name,
     for (final InstanceCreationExpression c
         in nodesOf<InstanceCreationExpression>(scope))
-      c.constructorName.type.name.lexeme,
+      constructedNameOf(c).type,
   };
 
   test('beforeOpen 只调点名的一次性步骤（加一步 = 改这张表并说明它不留长期订阅）', () {

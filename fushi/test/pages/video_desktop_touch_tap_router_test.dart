@@ -1,10 +1,10 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// Windows 触屏（Surface）视频页：桌面控制条的点击层按指针类型分流。
@@ -15,6 +15,7 @@ import 'video_fushi_page_source_corpus.dart';
 /// 显隐），鼠标单击行为不变。这里用真实的 touch / mouse 指针驱动生产代码
 /// [MaterialDesktopTapRouter]（vendored media_kit 里桌面控制条的点击层）。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   const Size surfaceSize = Size(800, 600);
   const Offset center = Offset(400, 300);
   // 底栏带（进度条 / 按钮行附近）：路由层的 isInPlayPauseRegion 判 false。
@@ -367,14 +368,21 @@ void main() {
     });
 
     test('material_desktop 的播放区判据走 hit-test，不再推几何条带', () {
-      final String source = File(
-        '../third_party/media_kit_video/lib/media_kit_video_controls/'
-        'src/controls/material_desktop.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf('isInPlayPauseRegion: (Offset');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf('onAction:', start);
-      final String body = source.substring(start, end);
+      final DartSource desktop = DartSource.file(
+        '../third_party/media_kit_video/lib/media_kit_video_controls/src/controls/material_desktop.dart',
+      );
+      final FunctionBody build = desktop.body(
+        'build',
+        owner: '_MaterialDesktopVideoControlsState',
+      );
+      final Expression router = callsNamed(
+        build,
+        'MaterialDesktopTapRouter',
+      ).single;
+      final Expression region = namedArgumentOf(router, 'isInPlayPauseRegion')!;
+      expect(region.end, lessThan(namedArgumentOf(router, 'onAction')!.offset));
+      final String body = desktop.code(region);
+      expect(body, startsWith('(Offset'));
       expect(
         body.contains('VideoControlsChromeRegion.hitsRegion('),
         isTrue,
@@ -385,10 +393,10 @@ void main() {
   });
 
   group('页面接线', () {
-    final String corpus = readVideoFushiSource();
-
     test('桌面控制条主题开启触屏分流', () {
-      final String flat = corpus.replaceAll(RegExp(r'\s+'), '');
+      final String flat = video
+          .bodyCode('_desktopControlsTheme')
+          .replaceAll(RegExp(r'\s+'), '');
       expect(
         flat.contains('touchTapTogglesControls:true,'),
         isTrue,
@@ -397,13 +405,7 @@ void main() {
     });
 
     test('双击左/右 seek 不看指针类型；指针类型只决定落空双击（中带）的动作', () {
-      final int start = corpus.indexOf(
-        'void _handleVideoPointerUp(PointerUpEvent event) {',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = corpus.indexOf('void _handleVideoWheelSignal(', start);
-      expect(end, greaterThan(start));
-      final String body = corpus.substring(start, end);
+      final String body = video.bodyCode('_handleVideoPointerUp');
       final int seekIdx = body.indexOf('_handleDoubleTapSeek(');
       final int kindIdx = body.indexOf('event.kind');
       expect(seekIdx, greaterThanOrEqualTo(0));

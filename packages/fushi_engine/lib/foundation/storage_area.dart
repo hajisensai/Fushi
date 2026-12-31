@@ -701,6 +701,34 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 音乐专辑封面 `<documents>/music_covers/<发行 MBID>.jpg`（`music_albums.cover_path` 指着）。
+  /// 扫描远程封面缓存与刮削封面共用同一落点（app 与无头服务端相同）。
+  musicCovers(
+    id: 'music_covers',
+    root: StorageRootId.documents,
+    relativePath: 'music_covers',
+    category: StorageCategoryId.covers,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 主题曲与 MV 声纹识别抽出来的音频片段 `<专属临时根>/fushi_theme_song`。
+  themeSongTemp(
+    id: 'theme_song_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_theme_song',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 音乐声纹识别解码出来的 PCM 中间文件 `<专属临时根>/fushi_music_acoustid`。
+  musicAcoustidTemp(
+    id: 'music_acoustid_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_music_acoustid',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// 视频内封字幕抽出来的文件缓存 `<专属临时根>/fushi_vsub_cache/<视频键>`
   /// （`video_subtitle_source.dart`，缺了重抽）。
   videoSubtitleExtractTemp(

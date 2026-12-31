@@ -127,7 +127,6 @@ test('a bare run is rerouted in place; the rest of the line stays as typed', () 
     assert.equal(rerouted(from, { runner }), to);
     assert.equal(rerouted(to, { runner }), null, `twice: ${to}`);
   }
-  assert.equal(rerouted('cargo test', { runner, waitMaxMin: 10 }), `${n} --wait-max-min=10 cargo test`);
 });
 
 test('the answer replaces only the command; a clash with another rewriting hook is refused with the command', () => {
@@ -138,7 +137,7 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   assert.equal(main.updatedInput.description, 'd');
   assert.match(main.updatedInput.command, /^node ".*\/heavy_exec\.mjs" flutter test a_test\.dart$/);
   const agent = { tool_name: 'Bash', cwd: 'D:/x', agent_id: 'a1', tool_input: input };
-  assert.match(answer(agent).hookSpecificOutput.updatedInput.command, /heavy_exec\.mjs" --wait-max-min=10 flutter/);
+  assert.match(answer(agent).hookSpecificOutput.updatedInput.command, /heavy_exec\.mjs" flutter/, 'a subagent queues like anyone else (BUG-6994)');
   for (const clash of [
     { ...agent, tool_input: { ...input, timeout: 600000 } },
     { ...agent, tool_input: { command: 'dart tool/heavy.dart -- true; flutter test a_test.dart' } },
@@ -154,13 +153,13 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   assert.equal(answer({ tool_name: 'Read', tool_input: { command: 'flutter test' } }), null);
 });
 
-test("a subagent's heavy.dart by a path in a variable keeps its wait limit, which the other hook gives", () => {
+test("a subagent's heavy.dart run is left as it is: no wait limit (BUG-6994)", () => {
   for (const command of [
-    'dart "$W/tool/heavy.dart" -- dart test', 'dart $W/fushi/tool/heavy.dart -- flutter test', 'cd "$W" && dart ${R}/heavy.dart -- dart test',
+    'dart "$W/tool/heavy.dart" -- dart test', 'cd fushi && dart tool/heavy.dart -- flutter test',
   ]) {
     const payload = { tool_name: 'Bash', cwd: '/x', agent_id: 'a1', tool_input: { command } };
     assert.equal(answer(payload), null, command);
-    assert.equal(slicedToolInput(payload).command, command.replace(/(heavy\.dart"?)/, '$1 --wait-max-min=10'));
+    assert.equal(slicedToolInput(payload), null, command);
   }
 });
 
@@ -417,6 +416,11 @@ test('builds and tests in unknown repositories queue with unchanged argv, withou
     'ninja -C out', 'make -j4', 'mvn clean package', './mvnw verify', 'bazel test //...',
     '.\\build.cmd', 'cmd /d /c build.cmd', 'bash script/check.sh', './build.sh',
     'pwsh -File tools/build.ps1', 'python tools/check.py --quick',
+    'make', 'make test', 'make -j 4 clean all', 'make -C run', 'make -Crun', 'make -Otarget', 'make run-tests',
+    'make CC=gcc', 'make install', 'ninja', 'ninja -C out test', 'gradle :app:build -x run', 'gradle -Pname=x test',
+    'npm run build:prod', 'npm run build:ui', 'npm run build:server', 'npm run test:unit', 'npm -w pkg run test',
+    'npm run test -w pkg', 'npm test -- --watch=false', 'npm test -- -w 4', 'npx jest -w 4', 'npx turbo run build --ui=stream',
+    'mvn -pl run package',
   ]) {
     const out = rerouted(cmd, { runner: 'R', cwd: other });
     assert.equal(out, 'node "R" ' + cmd, cmd);
@@ -426,6 +430,13 @@ test('builds and tests in unknown repositories queue with unchanged argv, withou
   for (const cmd of ['node -e "test"', 'npm install', 'npm run deploy', 'npm run dev', 'npm run test --watch',
     'node --test --test-reporter spec --watch', 'npx prettier file', 'go env', 'python tool.py test',
     'echo npm test', 'yarn add build', 'pytest --collect-only', 'cargo fmt', 'git push', 'make --version',
+    'npm run test:watch', 'npm run build:watch', 'pnpm build:watch', 'npm run test:ui', 'yarn test:e2e:ui', 'npm run test-watch',
+    'npm run build:serve', 'npm run build -- -w', 'pnpm build -w', 'npm test -- --ui', 'npx tsc -w', 'tsc -w', 'tsc --watch',
+    'npx vitest watch', 'npx vitest --ui', 'npx playwright test --ui', 'npx playwright test --debug', 'npx jest --watchAll',
+    'node --test --watch-path=src', './run_tests.sh --watch',
+    'make run', 'make serve', 'make dev', 'make -j4 dev', 'make docs-serve', 'make run-server', 'make build run',
+    'make clean', 'make -n', 'make -Bn all', 'make --dry-run all', 'make clean >out', 'ninja -t clean', 'ninja -C out clean',
+    'gradle -t test', './gradlew --continuous test', './gradlew :app:bootRun', 'mvn package spring-boot:run',
     'echo build.cmd', 'python tools/check.py --help', 'pwsh -Command "Get-Content build.ps1"']) {
     assert.equal(rerouted(cmd, { cwd: other }), null, cmd);
   }
@@ -500,6 +511,19 @@ test('heavy_exec finds the checkout from where it runs, and runs the command its
   assert.notEqual(directReason(['cargo', 'test'], root, {}), null);
   writeFileSync(path.join(root, 'fushi', 'tool', 'test_flow', 'heavy_commands.dart'), '');
   assert.equal(directReason(['cargo', 'test'], root, {}), null);
+});
+
+test('fvm in a Fushi checkout goes the way of the command without it', (t) => {
+  const root = fakeCheckout(t);
+  const inside = path.join(root, 'fushi');
+  const { other } = guestDirs(t);
+  const own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)));
+  for (const cmd of ['flutter test a_test.dart', 'flutter analyze', 'dart analyze', 'dart test']) {
+    const words = cmd.split(' ');
+    assert.deepEqual(routeFor(words, inside), { checkout: root, workspace: false }, cmd);
+    assert.deepEqual(routeFor(['fvm', ...words], inside), { checkout: root, workspace: false }, `fvm ${cmd}`);
+    assert.deepEqual(routeFor(['fvm', ...words], other), { checkout: own, workspace: true }, `outside: fvm ${cmd}`);
+  }
 });
 
 test('heavy_exec keeps the arguments, directory, environment, streams and exit code', (t) => {

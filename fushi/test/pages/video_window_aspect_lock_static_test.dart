@@ -20,9 +20,7 @@ void main() {
       );
       expect(
         source,
-        contains(
-          '_lockWindowAspectRatio = appModel.prefsRepo.videoLockWindowAspectRatio',
-        ),
+        contains('_lockWindowAspectRatio = _prefs.videoLockWindowAspectRatio'),
       );
       expect(source, contains('_syncWindowAspectRatioLock'));
       expect(source, contains('windowManager.setAspectRatio(aspectRatio)'));

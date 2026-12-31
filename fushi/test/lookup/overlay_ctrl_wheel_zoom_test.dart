@@ -17,6 +17,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 
+import '../helpers/source_guard.dart';
+
+import '../helpers/dart_decl_ast.dart';
+
 /// 与 DictionaryPopupWebViewState 的 _popupZoomFontMin/_popupZoomFontMax 同源。
 const double _min = 8.0;
 const double _max = 72.0;
@@ -117,11 +121,9 @@ void main() {
       final String dart = _repoFile(
         'fushi/lib/src/pages/implementations/popup_settings_injection.dart',
       ).readAsStringSync();
-      final int start = dart.indexOf('_globalLookupZoomWheelJs = ');
-      expect(start, greaterThan(0), reason: 'app 外 Ctrl+滚轮注入常量必须存在');
-      final int end = dart.indexOf("''';", start);
-      expect(end, greaterThan(start));
-      final String js = dart.substring(start, end);
+      final String js = maskJsComments(
+        stringValue(DartSource(dart).initializer('_globalLookupZoomWheelJs')),
+      );
 
       expect(js.contains('e.ctrlKey'), isTrue, reason: '只拦 Ctrl+滚轮，普通滚动不受影响');
       expect(js.contains('preventDefault'), isTrue);

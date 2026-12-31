@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/pubspec_lock.dart';
 
 /// BUG-3321：Windows 选文件夹后几秒整个 app 0xC0000005 崩溃的源码守卫。
@@ -36,11 +39,11 @@ void main() {
   });
 
   test('getDirectoryPath runs the dialog off the platform thread', () {
-    final String src = _read(overlayPath);
-    final String body = _between(
-      src,
-      'Future<String?> getDirectoryPath(',
-      'static String? pickDirectorySync(',
+    final DartSource src = DartSource.file(overlayPath);
+    final String body = src.bodyCode('getDirectoryPath');
+    expect(
+      src.declaration('pickDirectorySync').offset,
+      greaterThan(src.declaration('getDirectoryPath').offset),
     );
     expect(body, contains('Isolate.run('));
     expect(body, isNot(contains('CoInitializeEx')));
@@ -48,54 +51,69 @@ void main() {
   });
 
   test('every COM wrapper is detached from its finalizer and released', () {
-    final String src = _read(overlayPath);
-    final String impl = _between(
-      src,
-      'static String? pickDirectorySync(',
-      'static void _checkHr(',
-    );
-    final RegExp wrapper = RegExp(
-      r'(IShellItem\([^)]*\)|FileOpenDialog\.createInstance\(\))',
-    );
-    final List<RegExpMatch> wrappers = wrapper.allMatches(impl).toList();
+    final DartSource src = DartSource.file(overlayPath);
+    final List<FunctionBody> scopes = <FunctionBody>[
+      src.body('pickDirectorySync'),
+      src.body('_showDirectoryDialog'),
+      src.body('dialogStartFolder'),
+    ];
+    final List<Expression> wrappers = <Expression>[
+      for (final FunctionBody scope in scopes)
+        for (final Expression call in <Expression>[
+          ...callsNamed(scope, 'IShellItem'),
+          ...nodesOf<MethodInvocation>(scope).where(
+            (MethodInvocation m) =>
+                m.methodName.name == 'createInstance' &&
+                receiverOf(m)?.toSource() == 'FileOpenDialog',
+          ),
+        ])
+          call,
+    ];
     expect(wrappers, isNotEmpty);
-    for (final RegExpMatch m in wrappers) {
+    for (final Expression w in wrappers) {
+      final AstNode? parent = w.parent;
+      final bool detached =
+          parent is CascadeExpression &&
+          receiverOf(parent) == w &&
+          parent.cascadeSections.any(
+            (Expression s) =>
+                s is MethodInvocation && s.methodName.name == 'detach',
+          );
       expect(
-        impl.substring(m.end).startsWith('..detach()'),
+        detached,
         isTrue,
         reason:
-            '${m.group(0)} 必须立刻 ..detach()，否则 win32 的 Finalizer 会再 Release 一次',
+            '${w.toSource()} 必须立刻 ..detach()，否则 win32 的 Finalizer 会再 Release 一次',
       );
     }
+    final int releaseCount = scopes.fold<int>(
+      0,
+      (int sum, FunctionBody scope) =>
+          sum +
+          nodesOf<MethodInvocation>(scope)
+              .where((MethodInvocation m) => m.methodName.name == 'release')
+              .length,
+    );
     expect(
-      RegExp(r'\.release\(\)').allMatches(impl).length,
+      releaseCount,
       wrappers.length,
       reason: '每个 detach 掉的包装对象都要且只要显式 release 一次',
     );
-    expect(impl, contains('CoUninitialize()'));
+    expect(scopes.map(src.code).join('\n'), contains('CoUninitialize()'));
   });
 
   // BUG-6363：起始目录不存在时 SHCreateItemFromParsingName 报 0x80070002，对话框整个
   // 不弹。起始目录必须先经 dialogStartFolder 退到存在的上级，不能把调用方原样传进去。
   test('the start folder goes through dialogStartFolder, never raw', () {
-    final String src = _read(overlayPath);
-    final String dialog = _between(
-      src,
-      'static String? _showDirectoryDialog(',
-      'static String? dialogStartFolder(',
-    );
+    final DartSource src = DartSource.file(overlayPath);
+    final String dialog = src.bodyCode('_showDirectoryDialog');
     expect(dialog, contains('dialogStartFolder(initialDirectory)'));
     expect(dialog, isNot(contains('TEXT(initialDirectory)')));
-    expect(src, contains('static String? dialogStartFolder(String? '));
+    expect(
+      src.declarationCode('dialogStartFolder'),
+      contains('static String? dialogStartFolder(String? '),
+    );
   });
-}
-
-String _between(String src, String start, String end) {
-  final int a = src.indexOf(start);
-  final int b = src.indexOf(end, a);
-  expect(a, greaterThanOrEqualTo(0), reason: 'missing: $start');
-  expect(b, greaterThan(a), reason: 'missing: $end');
-  return src.substring(a, b);
 }
 
 String _fushiDir() {
@@ -106,6 +124,3 @@ String _fushiDir() {
   }
   return '${cwd.path}/fushi';
 }
-
-String _read(String path) =>
-    File(path).readAsStringSync().replaceAll('\r\n', '\n');

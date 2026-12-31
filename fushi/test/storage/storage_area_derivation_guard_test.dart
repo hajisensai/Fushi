@@ -1275,11 +1275,12 @@ const DerivationCounts _registryOutOfReach = <String, Map<String, int>>{
 };
 
 /// 名字像根、实际是区域内部的目录：`ErrorLogService.appDirectory` 是诊断目录
-/// （[AppStorageArea.diagnosticsLogs]），崩溃取证的状态文件与 MetricKit 目录都在它里面。
+/// （[AppStorageArea.diagnosticsLogs]），崩溃取证的状态文件（Windows 上会话标记按程序路径
+/// 各一份）与 MetricKit 目录都在它里面。
 const DerivationCounts _areaInternals = <String, Map<String, int>>{
   'lib/src/diagnostics/previous_exit_log.dart': <String, int>{
     'PreviousExitLog.collect（固定名 session_marker.json）': 1,
-    'PreviousExitLog.collect（拼名）': 2,
+    'PreviousExitLog.collect（拼名）': 3,
   },
 };
 

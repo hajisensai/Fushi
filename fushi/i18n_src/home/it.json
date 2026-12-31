@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "Continua la configurazione",
   "home_panel_panorama_hint": "Tutte le copertine e le parole estratte in un cielo 3D da esplorare",
   "home_panel_panorama_title": "Panorama della libreria",
+  "home_pending_cards_notice": "Non ancora inviate ad Anki. Apri per controllarle o inviarle.",
   "home_profile_chip_tooltip": "Profilo predefinito: $name",
   "home_profile_menu_binding_note": "Le opere collegate a un profilo continuano a usare il proprio",
   "home_profile_menu_header": "Profilo predefinito (se non c’è un collegamento)",

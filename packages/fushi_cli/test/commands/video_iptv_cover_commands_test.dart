@@ -30,6 +30,20 @@ void main() {
     );
   });
 
+  test('iptv-import：--yes 才表态删旧频道', () {
+    expect(
+      _build('iptv-import', <String>['https://tv.example/a.m3u', '--yes']).body,
+      <String, Object?>{
+        'url': 'https://tv.example/a.m3u',
+        'removeMissing': true,
+      },
+    );
+    expect(
+      _build('iptv-import', <String>['-y', 'lists/tv.m3u']).body,
+      containsPair('removeMissing', true),
+    );
+  });
+
   test('iptv-import：没给来源、别的协议报用法错误', () {
     expect(() => _build('iptv-import', <String>[]), _usageError());
     expect(() => _build('iptv-import', <String>['']), _usageError());
@@ -39,16 +53,16 @@ void main() {
     );
   });
 
-  test('iptv-import：渲染新增数与保留的旧频道', () {
+  test('iptv-import：渲染新增数与删掉的旧频道', () {
     final String text = _spec('iptv-import').render!(<String, Object?>{
       'name': 'tv',
       'channels': 3,
       'added': 1,
-      'missing': 2,
+      'removed': 2,
       'collectionIds': <Object?>[7],
     });
     expect(text, contains('新增 1 个'));
-    expect(text, contains('2 个旧频道保留'));
+    expect(text, contains('2 个旧频道已删除'));
   });
 
   test('cover-frame：--at 认秒数与 [hh:]mm:ss[.ms]', () {

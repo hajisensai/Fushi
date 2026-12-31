@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "Продолжить настройку",
   "home_panel_panorama_hint": "Все обложки и добытые слова в одном 3D-небе, которое можно исследовать",
   "home_panel_panorama_title": "Панорама библиотеки",
+  "home_pending_cards_notice": "Ещё не отправлены в Anki. Откройте, чтобы просмотреть или отправить.",
   "home_profile_chip_tooltip": "Профиль по умолчанию: $name",
   "home_profile_menu_binding_note": "Произведения с привязанным профилем используют свой",
   "home_profile_menu_header": "Профиль по умолчанию (если ничего не привязано)",

@@ -46,13 +46,16 @@ void main() {
           'delivery handler must capture only the invalidation gate and its '
           'per-generation coalescing flag, never the bridge itself',
     );
-    final String factoryHead = src.substring(assignIdx, factoryEnd);
+    bool factoryContains(String token) {
+      final int at = src.indexOf(token, assignIdx);
+      return at >= 0 && at + token.length <= factoryEnd;
+    }
 
     final bool usesFtmBase =
-        factoryHead.contains('FtmBase') &&
-        factoryHead.contains('Implements') &&
-        factoryHead.contains('WgcDeliverHandler');
-    final bool usesWilAgile = factoryHead.contains(
+        factoryContains('FtmBase') &&
+        factoryContains('Implements') &&
+        factoryContains('WgcDeliverHandler');
+    final bool usesWilAgile = factoryContains(
       'MakeAgileCallback<WgcDeliverHandler>',
     );
     expect(
@@ -66,7 +69,7 @@ void main() {
 
     // 2) 禁止裸 Callback<WgcDeliverHandler>(...)(非 agile)。
     expect(
-      factoryHead.contains('Callback<WgcDeliverHandler>'),
+      factoryContains('Callback<WgcDeliverHandler>'),
       isFalse,
       reason: 'bare Callback<WgcDeliverHandler>(...) is non-agile',
     );

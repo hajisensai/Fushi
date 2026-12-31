@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
 import 'package:fushi_engine/anki_sync/pending_mine_relay.dart';
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_server/src/anki_landing.dart';
+import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -169,6 +172,29 @@ void main() {
     await anki.stop();
     await db.close();
     tmp.deleteSync(recursive: true);
+  });
+
+  test('miningConfigured：登录着、并拿到牌组与笔记类型才算真落得下卡；退出登录后不算', () async {
+    Future<MineOutcome> mine(String word) => anki.mineCard(
+      jsonEncode(<String, String>{'expression': word, 'glossary': 'g'}),
+      const AnkiMiningContext(sentence: ''),
+    );
+    expect(await anki.miningConfigured(), isFalse);
+    await session.signIn(endpoint: 'http://nas/', username: 'u', password: 'p');
+    expect(await anki.miningConfigured(), isFalse, reason: '还不知道有哪些牌组 / 笔记类型');
+    await anki.refreshMeta();
+    expect(await anki.miningConfigured(), isTrue);
+    expect((await mine('猫')).result, MineResult.success);
+
+    // 退出登录留着牌组 / 字段设置，但卡落不下去了；这是环境问题，不归咎于那张卡。
+    await session.signOut(discardUnsynced: true);
+    expect(anki.settings.availableDecks, isNotEmpty);
+    expect(await anki.miningConfigured(), isFalse);
+    final MineOutcome refused = await mine('犬');
+    expect(refused.result, MineResult.error);
+    final RemoteMineResult wire = serverRemoteMineResult(refused);
+    expect(wire.errorKind, RemoteMineErrorKind.transient);
+    expect(wire.errorCode, AnkiErrorCode.syncClientSignedOut);
   });
 
   test('落地没开：不认领、不收卡', () async {

@@ -115,9 +115,12 @@ void main() {
         '../packages/fushi_server/tool/build_linux_bundle.sh',
       ).readAsStringSync();
       String body(String fn) {
-        final int at = bundle.indexOf('\n$fn() {');
-        expect(at, greaterThanOrEqualTo(0), reason: '脚本没有 $fn');
-        return bundle.substring(at, bundle.indexOf('\n}\n', at));
+        final List<String> lines = bundle.split('\n');
+        final int start = lines.indexOf('$fn() {');
+        expect(start, isNonNegative, reason: '脚本没有 $fn');
+        final int end = lines.indexOf('}', start + 1);
+        expect(end, greaterThan(start), reason: '$fn 没有闭合');
+        return lines.getRange(start, end).join('\n');
       }
 
       expect(

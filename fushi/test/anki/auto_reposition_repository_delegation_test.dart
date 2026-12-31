@@ -3,10 +3,13 @@
 
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 // `DelegatingAnkiRepository` 的委派完整性守卫。
 //
@@ -24,15 +27,64 @@ import '../helpers/source_corpus.dart';
 // 后端清单是**磁盘枚举**出来的（扫 `extends BaseAnkiRepository`），不是写死的
 // 文件名——将来新增一个后端实现，它的 override 面自动纳入本守卫的扫描范围。
 
-/// 从一份 Dart 源码里抓出所有 `@override` 紧跟着声明的成员名。
-Set<String> _overriddenMembers(String source) {
+bool _hasOverrideAnnotation(NodeList<Annotation> metadata) =>
+    metadata.any((Annotation a) => a.name.name == 'override');
+
+bool _extendsBaseAnkiRepository(ClassDeclaration decl) =>
+    decl.extendsClause?.superclass.name.lexeme == 'BaseAnkiRepository';
+
+/// 从语法树里抓出（可选限定在 `extends BaseAnkiRepository` 的类内）所有带 `@override`
+/// 注解的成员名。
+Set<String> _overriddenMembers(
+  CompilationUnit unit, {
+  bool onlyBaseSubclasses = false,
+}) {
   final Set<String> names = <String>{};
-  final RegExp re = RegExp(
-    r'@override\s*\n\s*([^\n;{]*?)\b([a-zA-Z_]\w*)\s*[({=]',
-  );
-  for (final RegExpMatch m in re.allMatches(source)) {
-    final String name = m.group(2)!;
-    names.add(name);
+  for (final CompilationUnitMember decl in unit.declarations) {
+    if (decl is! ClassDeclaration) continue;
+    if (onlyBaseSubclasses && !_extendsBaseAnkiRepository(decl)) continue;
+    for (final ClassMember member in decl.body.members) {
+      switch (member) {
+        case MethodDeclaration():
+          if (_hasOverrideAnnotation(member.metadata)) {
+            names.add(member.name.lexeme);
+          }
+        case FieldDeclaration():
+          if (_hasOverrideAnnotation(member.metadata)) {
+            for (final VariableDeclaration v in member.fields.variables) {
+              names.add(v.name.lexeme);
+            }
+          }
+        case ConstructorDeclaration():
+        case PrimaryConstructorBody():
+          break;
+      }
+    }
+  }
+  return names;
+}
+
+/// 从 `BaseAnkiRepository` 源码里收集声明的成员名。
+Set<String> _baseDeclaredMembers(CompilationUnit unit) {
+  final Set<String> names = <String>{};
+  for (final CompilationUnitMember decl in unit.declarations) {
+    if (decl is! ClassDeclaration ||
+        decl.namePart.typeName.lexeme != 'BaseAnkiRepository') {
+      continue;
+    }
+    for (final ClassMember member in decl.body.members) {
+      switch (member) {
+        case MethodDeclaration():
+          names.add(member.name.lexeme);
+        case FieldDeclaration():
+          for (final VariableDeclaration v in member.fields.variables) {
+            names.add(v.name.lexeme);
+          }
+        case ConstructorDeclaration():
+        case PrimaryConstructorBody():
+          break;
+      }
+    }
   }
   return names;
 }
@@ -88,32 +140,50 @@ void main() {
     expect(decoratorFile.existsSync(), isTrue, reason: '找不到装饰器源码，本守卫失去意义');
     expect(baseFile.existsSync(), isTrue, reason: '找不到 BaseAnkiRepository');
 
-    final String decoratorSource = decoratorFile.readAsStringSync();
-    final Set<String> delegated = _overriddenMembers(decoratorSource);
-    // 空壳自检：装饰器至少得覆盖十几个成员，否则说明正则没匹配上，
+    final CompilationUnit decoratorUnit = DartSource.file(
+      decoratorFile.path,
+    ).unit;
+    final Set<String> delegated = _overriddenMembers(
+      decoratorUnit,
+      onlyBaseSubclasses: true,
+    );
+    // 空壳自检：装饰器至少得覆盖十几个成员，否则说明解析没匹配上，
     // 下面的差集会恒为空、守卫恒绿。
     expect(
       delegated.length,
       greaterThan(15),
-      reason: '只解析出 ${delegated.length} 个委派，正则大概率没匹配上',
+      reason: '只解析出 ${delegated.length} 个委派，语法树提取大概率没匹配上',
     );
 
     // 枚举所有后端实现（含 app 侧的 AnkiMobile / RemoteMining）。
-    // (路径, 原文)：app 的 lib 走共享语料；packages 整层（含 example 等）保持原扫描面。
-    final List<(String, String)> candidates = <(String, String)>[
-      for (final SourceFile f in dartSourcesUnder('lib')) (f.path, f.text),
-      if (packagesDir.existsSync())
-        for (final File f in _dartFiles(packagesDir))
-          (f.path, f.readAsStringSync()),
-    ];
+    // app 的 lib 走共享语料；packages 整层（含 example 等）保持原扫描面。
     final Set<String> backendOverrides = <String>{};
     int backendCount = 0;
-    for (final (String path, String src) in candidates) {
-      if (p.equals(path, decoratorFile.path)) continue;
-      if (!src.contains('extends BaseAnkiRepository')) continue;
+
+    void inspectUnit(String path, CompilationUnit unit) {
+      if (p.equals(path, decoratorFile.path)) return;
+      final bool hasBackend = unit.declarations
+          .whereType<ClassDeclaration>()
+          .any(_extendsBaseAnkiRepository);
+      if (!hasBackend) return;
       backendCount++;
-      backendOverrides.addAll(_overriddenMembers(src));
+      backendOverrides.addAll(
+        _overriddenMembers(unit, onlyBaseSubclasses: true),
+      );
     }
+
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      if (!f.text.contains('BaseAnkiRepository')) continue;
+      inspectUnit(f.path, f.unit);
+    }
+    if (packagesDir.existsSync()) {
+      for (final File f in _dartFiles(packagesDir)) {
+        final String src = f.readAsStringSync();
+        if (!src.contains('BaseAnkiRepository')) continue;
+        inspectUnit(f.path, DartSource(src).unit);
+      }
+    }
+
     // 哨兵：本仓至少有 AnkiConnect / AnkiDroid / AnkiMobile / RemoteMining 四个
     // 实现。扫到的数量掉下来，多半是扫描根写错了、而不是真的删了后端。
     expect(
@@ -124,10 +194,12 @@ void main() {
 
     // 只关心基类里真实存在的成员：后端自己的私有辅助方法不算。Object 自带的成员
     // （同文件里别的类的 toString 等）不是仓库契约，基类源码里出现对它的调用也不算。
-    final String baseSource = baseFile.readAsStringSync();
+    final Set<String> baseMembers = _baseDeclaredMembers(
+      DartSource.file(baseFile.path).unit,
+    );
     final Set<String> required = backendOverrides
         .where((String n) => !_objectMembers.contains(n))
-        .where((String n) => RegExp('\\b$n\\s*[({=;]').hasMatch(baseSource))
+        .where(baseMembers.contains)
         .toSet();
 
     final Set<String> missing = required.difference(delegated);

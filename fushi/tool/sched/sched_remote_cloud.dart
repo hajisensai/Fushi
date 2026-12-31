@@ -126,7 +126,8 @@ abstract interface class CloudPool {
 
 /// Owner pools and coding sessions use the same placement policy. A desk
 /// always belongs to a coding session, never to an owner publishing CI
-/// status, even if a hand-written file omits its restrictions.
+/// status, even if a hand-written file says so. Whether it spares machines is
+/// for its config to say: a session has little else to run on (BUG-6992).
 typedef _CloudMode = ({String? desk, bool sparing, bool countForCi});
 
 _CloudMode _cloudMode(Map<Object?, Object?> json) {
@@ -143,7 +144,7 @@ _CloudMode _cloudMode(Map<Object?, Object?> json) {
   if (desk is! String || !kCloudDesk.hasMatch(desk)) {
     throw DistConfigError('"desk" is not one of tool/cloud_session\'s');
   }
-  return (desk: desk, sparing: true, countForCi: false);
+  return (desk: desk, sparing: sparing, countForCi: false);
 }
 
 class SchedCloudConfig implements CloudPool {
@@ -1752,7 +1753,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     if (link.lostFor case final Duration lost) {
       return (
         atMs: now - lost.inMilliseconds,
-        why: link.downWhy,
+        // Not CloudLink.downWhy: that says for how long, another each second.
+        why: 'the cloud machine went silent',
         kind: SchedCloudMiss.unasked,
       );
     }
@@ -1862,6 +1864,10 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
 /// Never the other way: a reserve comes to a round that the first one's
 /// machines began, so what it needs is compiled there already, and the first
 /// one's machines are to run no code of its mailbox.
+///
+/// Every scheduler with both mailboxes has one, on one machine or several: a
+/// copy that another got ahead of fails ([CloudBox.copyFrom]), and the next
+/// look tells what is there.
 class SchedCloudNativeMirror {
   SchedCloudNativeMirror({
     required this.pools,
@@ -1945,6 +1951,7 @@ class SchedCloudNativeMirror {
                 origin,
                 e.key,
                 as: as,
+                expect: has[as] ?? '',
                 within: const Duration(minutes: 10),
               );
               log(

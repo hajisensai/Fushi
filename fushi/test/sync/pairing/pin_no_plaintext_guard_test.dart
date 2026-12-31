@@ -4,6 +4,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/source_guard.dart';
 import '../fushi_sync_server_source_corpus.dart';
 
@@ -24,22 +25,9 @@ String _stripComments(String src) => maskComments(src);
 
 void main() {
   test('pair/v2 响应体只含白名单字段，绝不含 PIN', () {
-    // B3 拆分后 _handlePairV2 / _handlePairConfirm 在 pairing.part.dart；读合并语料。
-    final String src = _stripComments(readFushiSyncServerSource());
-    // 定位 _handlePairV2 的响应构造，断言它返回 sessionId/pinRequired/hostNonce，
-    // 且整个 v2 响应 map 字面不含 "'pin'"（PIN 字段名）。
-    // 定位方法定义（带签名）而非路由里的调用点——两处都出现符号名。
-    final int v2Idx = src.indexOf(
-      'Future<shelf.Response> _handlePairV2(shelf.Request',
-    );
-    expect(v2Idx, isNonNegative, reason: '应存在 _handlePairV2 方法定义');
-    final int confirmIdx = src.indexOf(
-      'Future<shelf.Response> _handlePairConfirm(shelf.Request',
-    );
-    expect(confirmIdx, isNonNegative);
-    expect(confirmIdx > v2Idx, isTrue);
-    // 截取 v2 创建会话方法体（到下一个方法 _handlePairConfirm 前）。
-    final String v2Body = src.substring(v2Idx, confirmIdx);
+    final String v2Body = DartSource.files(
+      fushiSyncServerFiles(),
+    ).bodyCode('_handlePairV2');
     // 响应里不得把 PIN 写进 body：禁止出现 "'pin':" 作为 JSON key。
     expect(
       v2Body.contains("'pin':"),

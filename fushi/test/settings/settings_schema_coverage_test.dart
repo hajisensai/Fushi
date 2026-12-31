@@ -1036,6 +1036,8 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'reading/Font kerning (vertical)':
       'test/reader/reader_content_styles_test.dart',
   'reading/VPAL (vertical alt)': 'test/reader/reader_content_styles_test.dart',
+  'reading/Corner brackets for quotes':
+      'test/reader/reader_vertical_quote_font_test.dart',
   // 首页「AI 助手」条显示档：显隐判据与持久化在专项测试里钉死。
   'navigation/AI assistant': 'test/pages/home_ai_agent_panel_test.dart',
   // 首页「媒体库全景」面板显示档：显隐判据在专项测试里钉死。
@@ -2109,6 +2111,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'profiles/繁體中文 (zh-Hant)': _kLanguageBindingEvidence,
   'profiles/한국어 (ko)': _kLanguageBindingEvidence,
   'profiles/English (en)': _kLanguageBindingEvidence,
+  'profiles/हिन्दी (hi)': _kLanguageBindingEvidence,
   // 制卡字号写的是 SharedPreferences 里的 AnkiSettings JSON blob（与本表既有的
   // cardCreation 开关同因），消费点是 composeLapisCss(fontScalePercent:)。
   'cardCreation/Card font scale':

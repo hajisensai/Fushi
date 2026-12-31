@@ -1,8 +1,39 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart';
+
+bool _isCssVarChar(int u) =>
+    (u >= 0x61 && u <= 0x7A) || (u >= 0x30 && u <= 0x39) || u == 0x2D;
+
+bool _isCssVarName(String name) {
+  if (name.length <= 2 || !name.startsWith('--')) return false;
+  for (int i = 2; i < name.length; i++) {
+    if (!_isCssVarChar(name.codeUnitAt(i))) return false;
+  }
+  return true;
+}
+
+void _collectSetPropertyVars(String text, Set<String> out) {
+  const String prefix = "setProperty('";
+  const String marker = "setProperty('--";
+  int from = 0;
+  while (true) {
+    final int hit = text.indexOf(marker, from);
+    if (hit < 0) return;
+    final int start = hit + prefix.length;
+    int end = start + 2;
+    while (end < text.length && _isCssVarChar(text.codeUnitAt(end))) {
+      end++;
+    }
+    if (end > start + 2 && end < text.length && text[end] == "'") {
+      out.add(text.substring(start, end));
+    }
+    from = end;
+  }
+}
 
 /// BUG-736 防回归守卫：浏览器扩展查词弹窗的主题变量必须与 app 内弹窗注入的**同一套** CSS
 /// 变量对齐。
@@ -18,20 +49,24 @@ import '../helpers/dart_decl_ast.dart' show DartSource;
 /// 作为 key 出现在 `browserExtensionThemeColors()` 返回的 map 里（服务器 ⊇ in-app）。将来谁
 /// 给 in-app 加了主题变量却忘了同步扩展，本测试转红。
 void main() {
-  String read(String p) {
-    final File f = File(p);
-    expect(f.existsSync(), isTrue, reason: 'missing $p');
-    return f.readAsStringSync();
-  }
-
-  /// popup_settings_injection.dart 里所有 `setProperty('--x', …)` 的变量名。
+  /// popup_settings_injection.dart 里所有字符串字面量中 `setProperty('--x', …)` 的变量名。
   Set<String> inAppInjectedVars() {
-    final String src = read(
-      'lib/src/pages/implementations/popup_settings_injection.dart',
-    );
-    return RegExp(
-      r"setProperty\('(--[a-z0-9-]+)'",
-    ).allMatches(src).map((Match m) => m.group(1)!).toSet();
+    const String path =
+        'lib/src/pages/implementations/popup_settings_injection.dart';
+    expect(File(path).existsSync(), isTrue, reason: 'missing $path');
+    final DartSource src = DartSource.file(path);
+    final Set<String> vars = <String>{};
+    for (final SimpleStringLiteral literal in nodesOf<SimpleStringLiteral>(
+      src.unit,
+    )) {
+      _collectSetPropertyVars(literal.value, vars);
+    }
+    for (final InterpolationString chunk in nodesOf<InterpolationString>(
+      src.unit,
+    )) {
+      _collectSetPropertyVars(chunk.value, vars);
+    }
+    return vars;
   }
 
   /// `browserExtensionThemeColors()` 返回 map 里的所有 `'--x':` key。
@@ -41,19 +76,29 @@ void main() {
       'lib/src/models/browser_extension_host.dart',
     );
     expect(
-      host.bodyCode(
-        'browserExtensionThemeColors',
-        owner: 'BrowserExtensionHost',
+      callsNamed(
+        host.body('browserExtensionThemeColors', owner: 'BrowserExtensionHost'),
+        '_themeColorsFrom',
       ),
-      contains('_themeColorsFrom('),
+      isNotEmpty,
     );
-    final String body = host.declarationCode(
+    final FunctionBody body = host.body(
       '_themeColorsFrom',
       owner: 'BrowserExtensionHost',
     );
-    return RegExp(
-      r"'(--[a-z0-9-]+)':",
-    ).allMatches(body).map((Match m) => m.group(1)!).toSet();
+    final Set<String> vars = <String>{};
+    for (final MapLiteralEntry entry in nodesOf<MapLiteralEntry>(body)) {
+      final Expression key = entry.key;
+      final String? value = switch (key) {
+        SimpleStringLiteral() => key.value,
+        AdjacentStrings() => key.stringValue,
+        _ => null,
+      };
+      if (value != null && _isCssVarName(value)) {
+        vars.add(value);
+      }
+    }
+    return vars;
   }
 
   test(

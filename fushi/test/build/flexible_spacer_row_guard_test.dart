@@ -18,8 +18,7 @@ import '../helpers/source_corpus.dart';
 /// 未解析的树里 `Foo(...)` 是方法调用，`const Foo(...)` 是构造表达式，两种都认。
 String? _widgetName(AstNode node) => switch (node) {
   final MethodInvocation call when isBareCall(call) => call.methodName.name,
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme,
+  final InstanceCreationExpression node => constructedNameOf(node).type,
   _ => null,
 };
 

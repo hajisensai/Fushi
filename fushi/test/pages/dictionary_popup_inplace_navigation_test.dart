@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
+
 /// 查词弹窗「原地跳转 + ← → 历史」（对齐 Hoshi Reader iOS：点词头 / 交叉引用链接 /
 /// 汉字在同一个 WebView 里换词，顶栏 ← → 在历史页间来回；释义正文点词仍叠子层）。
 ///
@@ -60,10 +63,7 @@ void main() {
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       ]) {
         final String src = read(path);
-        final int start = src.indexOf('Future<void> navigatePopupInPlace(');
-        expect(start, isNonNegative, reason: '$path 缺 navigatePopupInPlace');
-        final int end = src.indexOf('\n  }\n', start);
-        final String fn = src.substring(start, end);
+        final String fn = DartSource(src).bodyCode('navigatePopupInPlace');
         expect(
           fn.contains('result.entries.isEmpty && result.kanjiResults.isEmpty'),
           isTrue,
@@ -85,8 +85,7 @@ void main() {
 
     test('load-more 续查带词身份门（同一 entry 会被原地换词）', () {
       final String base = read('lib/src/pages/base_source_page.dart');
-      final int s1 = base.indexOf('Future<void> loadMoreForLayer(');
-      final String f1 = base.substring(s1, base.indexOf('\n  }\n', s1));
+      final String f1 = DartSource(base).bodyCode('loadMoreForLayer');
       expect(
         f1.contains('entry.searchTerm != term'),
         isTrue,
@@ -96,8 +95,7 @@ void main() {
       final String mixin = read(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       );
-      final int s2 = mixin.indexOf('Future<void> loadMoreForEntry(');
-      final String f2 = mixin.substring(s2, mixin.indexOf('\n  }\n', s2));
+      final String f2 = DartSource(mixin).bodyCode('loadMoreForEntry');
       expect(
         f2.contains('entry.searchTerm == term'),
         isTrue,
@@ -111,8 +109,7 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int start = src.indexOf('void _pushResults(');
-      final String fn = src.substring(start, src.indexOf('\n  }\n', start));
+      final String fn = DartSource(src).bodyCode('_pushResults');
       expect(fn.contains('widget.restoreScrollTop ?? 0'), isTrue);
       final int incremental = fn.indexOf('window.updatePopupIncremental();');
       final int pending = fn.indexOf('window.__fushiPendingScrollTop =');
@@ -138,20 +135,27 @@ void main() {
         js.contains('function __fushiApplyPendingScrollTop(isFinal)'),
         isTrue,
       );
-      final int fire = js.indexOf('function _firePopupRendered(');
-      final String fireFn = js.substring(fire, js.indexOf('\n}\n', fire));
+      final String fireFn = methodBody(
+        js,
+        'function _firePopupRendered(',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         fireFn.contains('__fushiApplyPendingScrollTop(!stillRendering)'),
         isTrue,
         reason: '首发（仍在渲染 → 够高才滚）与尾批完成（final → 兜底必滚）',
       );
-      final int tail = js.indexOf(
+      final String branch = methodBody(
+        js,
+        'if (activeEntryElement || nextEntryIndex < entries.length) {',
+        lexicon: SourceLexicon.js,
+      );
+      final int tail = branch.indexOf(
         'scheduleRenderTail(renderNextDictionaryBlock);',
       );
-      final String beforeTail = js.substring(tail - 200, tail);
       expect(
-        beforeTail.contains('__fushiApplyPendingScrollTop(false)'),
-        isTrue,
+        branch.indexOf('__fushiApplyPendingScrollTop(false)'),
+        inInclusiveRange(0, tail - 1),
         reason: '每个尾批切片后试一次：内容一够高就恢复，不等全部渲完',
       );
 

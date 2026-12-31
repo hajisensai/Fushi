@@ -24,7 +24,10 @@ import 'package:fushi/src/utils/components/fushi_header_search.dart'
         FushiHeaderSearchController,
         fushiVisibleHeaderSearch;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiHeaderCrampScope, FushiShellHeaderActions;
+    show
+        FushiHeaderCrampScope,
+        FushiShellHeaderActions,
+        fushiMastheadMinActionsExtent;
 import 'package:fushi/src/utils/components/fushi_toolbar.dart'
     show FushiToolbar;
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
@@ -2164,7 +2167,15 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       minActionsExtent:
                           (expanded && search != null
                               ? _kMastheadSearchExtent
-                              : kFushiMastheadActionExtent) +
+                              : fushiMastheadMinActionsExtent(
+                                  context,
+                                  widget.slot.actions,
+                                  trailingExtent: absorbPrimary
+                                      ? FushiPageTitleMetrics.of(
+                                          context,
+                                        ).primaryExtent
+                                      : 0,
+                                )) +
                           (tier?.reservedExtent ?? 0),
                       forceStacked: tier?.stacked ?? false,
                       textDirection: Directionality.of(context),

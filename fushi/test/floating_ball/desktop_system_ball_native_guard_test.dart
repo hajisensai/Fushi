@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 桌面应用外悬浮球（BUG-2793 合并后审查）：Windows runner 没有能驱动窗口过程的
 /// 单测装置，这里按源码钉住三条修法——任何一条退回，对应的症状就会回来。
 const String _runner = 'windows/runner';
@@ -9,14 +11,8 @@ const String _runner = 'windows/runner';
 String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
-/// 取 `LRESULT FloatingBallWindow::<name>(` 的函数体（到下一个顶层 `}`）。
-String _body(String src, String name) {
-  final int start = src.indexOf('LRESULT FloatingBallWindow::$name(');
-  expect(start, isNot(-1), reason: '$name 不见了');
-  final int end = src.indexOf('\n}\n', start);
-  expect(end, isNot(-1));
-  return src.substring(start, end);
-}
+String _body(String src, String name) =>
+    methodBody(src, 'LRESULT FloatingBallWindow::$name(');
 
 void main() {
   final String window = _read('$_runner/floating_ball_window.cpp');
@@ -69,10 +65,7 @@ void main() {
     final String flutterWindow = _read('$_runner/flutter_window.cpp');
     final int start = flutterWindow.indexOf('if (method == "startSystemBall")');
     expect(start, isNot(-1));
-    final String branch = flutterWindow.substring(
-      start,
-      flutterWindow.indexOf('} else if (method == "stopSystemBall")', start),
-    );
+    final String branch = balancedBlockFrom(flutterWindow, start);
     expect(
       branch,
       matches(
@@ -120,10 +113,7 @@ void main() {
       '} else if (method == "setAppForeground")',
     );
     expect(start, isNot(-1));
-    final String branch = flutterWindow.substring(
-      start,
-      flutterWindow.indexOf('} else if (method ==', start + 10),
-    );
+    final String branch = balancedBlockFrom(flutterWindow, start);
     expect(branch, contains('floating_ball_window_->SetHiddenForApp(hidden);'));
     // 起球时按让位值决定首帧显不显示；截屏恢复不越过让位。
     expect(window, contains('(Suppressed() ? 0 : SWP_SHOWWINDOW)'));
@@ -131,19 +121,15 @@ void main() {
       window,
       contains('void FloatingBallWindow::RestoreAfterCapture() {'),
     );
-    final int restore = window.indexOf(
-      'void FloatingBallWindow::RestoreAfterCapture() {',
-    );
-    final String restoreBody = window.substring(
-      restore,
-      window.indexOf('\n}\n', restore),
+    final String restoreBody = methodBody(
+      window,
+      'void FloatingBallWindow::RestoreAfterCapture()',
     );
     expect(restoreBody, contains('ShowBallWindows();'));
     expect(restoreBody, isNot(contains('SWP_SHOWWINDOW')));
     // 让位状态跨 Stop / Start 保留：Stop 不得清掉它。
-    final int stop = window.indexOf('void FloatingBallWindow::Stop() {');
     expect(
-      window.substring(stop, window.indexOf('\n}\n', stop)),
+      methodBody(window, 'void FloatingBallWindow::Stop()'),
       isNot(contains('hidden_for_app_')),
     );
 

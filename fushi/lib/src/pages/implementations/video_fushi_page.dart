@@ -452,6 +452,8 @@ import 'package:fushi/src/platform/mobile/android_picture_in_picture.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
+import 'package:fushi/src/reader/reader_caret_scripts.dart'
+    show PopupCaretLanding;
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderPanelSwitcher, readerSideSheetWidth;
 import 'package:fushi/src/media/video/video_danmaku_controller.dart';
@@ -473,6 +475,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
         GraphicSubtitleTrackLease,
         GraphicSubtitleTrackExtractOutcome;
 import 'package:fushi/src/media/video/video_background_media_session.dart';
+import 'package:fushi/src/media/video/cover_ui/video_specs_panel.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_screenshot_compose.dart';
@@ -602,10 +605,10 @@ import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
     show SrtBlock;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
-    show libraryVideoEpisodeBinding;
+    show LibrarySubtitleSeasonFacts, librarySubtitleSeasonFacts;
 import 'package:fushi_engine/media/video/subtitle/subtitle_directory_match.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
-    show VideoSubtitleTerms, videoSubtitleTerms;
+    show VideoSubtitleTerms, videoSubtitleTerms, videoSubtitleTermsOfTitle;
 import 'package:fushi_asr_subtitles/asr_subtitles.dart'
     show SubtitleSyncDecision, SubtitleSyncDecisionKind;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
@@ -1706,10 +1709,16 @@ abstract class VideoFushiTestHooks {
   /// 走弹幕加载完成时的同一入口，供切配置测试检查原始数据是否按新规则重筛。
   void debugSetDanmakuItems(List<VideoDanmakuItem> items);
 
-  /// 不打开原生媒体，只把 [path] 记成当前视频（弹幕按它找同目录 sidecar）。
-  void debugSetCurrentVideoPath(String path);
   List<VideoDanmakuItem> get debugVisibleDanmakuItems;
+
+  /// 不打开原生媒体，只把 [path] 记成当前视频（弹幕按它找同目录 sidecar）。
+  void debugSetCurrentVideoPath(String? path);
+
+  /// 走与手动匹配侧栏选中某一集同一条路径。
+  Future<void> debugBindDanmakuEpisode(DandanplaySearchEpisode episode);
   VideoFitMode get debugVideoFitMode;
+  VideoAsbplayerConfig get debugAsbConfig;
+  bool get debugLockWindowAspectRatio;
 
   /// 走与打开视频同一条路径从库里重填收藏镜像（video-25）。
   Future<void> debugRefreshFavoritedCueCache();
@@ -2448,14 +2457,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _danmakuController.replaceItems(items);
 
   @override
-  void debugSetCurrentVideoPath(String path) => _currentVideoPath = path;
-
-  @override
   List<VideoDanmakuItem> get debugVisibleDanmakuItems =>
       _danmakuController.visibleItems;
 
   @override
+  void debugSetCurrentVideoPath(String? path) => _currentVideoPath = path;
+
+  @override
+  Future<void> debugBindDanmakuEpisode(DandanplaySearchEpisode episode) =>
+      _bindDanmakuEpisode(episode);
+
+  @override
   VideoFitMode get debugVideoFitMode => _videoFitMode;
+
+  @override
+  VideoAsbplayerConfig get debugAsbConfig => _asbConfig;
+
+  @override
+  bool get debugLockWindowAspectRatio => _lockWindowAspectRatio;
 
   @override
   Future<void> debugRefreshFavoritedCueCache() => _refreshFavoritedCueCache();
@@ -3916,6 +3935,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<int> Function()? get onClearSentenceDraftToDraft =>
       _clearSentenceDraft;
 
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _miningDraft.contextCounts;
+
   /// Niratan「制卡前调整·选择句子上下文」（视频车道）：把当前草稿真实上下文句 + 当前
   /// 正查字幕句（[_lastLookupSentence]）打包给弹窗预览。视频无「词在句中的字符偏移」
   /// 缓存（cue 文本非阅读器 DOM 选区），词偏移传 null——弹窗侧回退到首次出现高亮。
@@ -4649,20 +4672,52 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 跟随生效键能同时覆盖全局切换和作品层进出，也不会因无关设置变化而冲掉滑条预览。
   late final ScopedRelease _playbackPrefsRelease;
 
+  /// 起播时缓存进本页、又跟着配置走的全局设置：偏好键 → 按当前生效值重读。起播
+  /// （[_restorePagePlaybackPreferences]）全部重读一遍，之后哪个键的生效值变了就重读
+  /// 哪个（[_onPlaybackPrefsChanged]）。新增一个这样的缓存只在这里登记。
+  ///
+  /// 倍速和音量按条目 / 系列记，HDR 输出是本机设置，都不随配置切换，不进这张表。
+  late final Map<String, VoidCallback>
+  _playbackPrefReaders = <String, VoidCallback>{
+    _kSubtitleStylePref: () =>
+        _subtitleStyle = VideoSubtitleStyle.decode(_prefs.videoSubtitleStyle),
+    'video_asbplayer_config': () =>
+        _asbConfig = VideoAsbplayerConfig.decode(_prefs.videoAsbplayerConfig),
+    'video_control_customization': () =>
+        _controlLayoutNotifier.value = _prefs.videoControlLayout,
+    'video_immersive_control_layout': () => _immersiveControlLayoutJson.value =
+        _prefs.videoImmersiveControlLayoutJson,
+    'video_custom_action_bindings': () =>
+        _customActionBindingsNotifier.value = _prefs.videoCustomActionBindings,
+    _kLockWindowAspectRatioPref: () =>
+        _lockWindowAspectRatio = _prefs.videoLockWindowAspectRatio,
+    'video_fit_mode': () => _videoFitMode = _prefs.videoFitMode,
+  };
+  static const String _kSubtitleStylePref = 'video_subtitle_style';
+  static const String _kLockWindowAspectRatioPref =
+      'video_lock_window_aspect_ratio';
+
   void _onPlaybackPrefsChanged(Set<String> keys) {
     if (!mounted) return;
-    if (keys.contains('video_subtitle_style')) {
-      _subtitleStyle = VideoSubtitleStyle.decode(_prefs.videoSubtitleStyle);
+    final Set<String> cached = keys
+        .where(_playbackPrefReaders.containsKey)
+        .toSet();
+    for (final String key in cached) {
+      _playbackPrefReaders[key]!();
     }
-    if (keys.contains('video_fit_mode') &&
-        _videoFitMode != _prefs.videoFitMode) {
-      setState(() => _videoFitMode = _prefs.videoFitMode);
+    // 字幕样式只由订阅 [_subtitleStyleNotifier] 的叠层刷新，不为它重建整页（video-36f）。
+    if (cached.any((String key) => key != _kSubtitleStylePref)) {
+      setState(() {});
+    }
+    if (cached.contains(_kLockWindowAspectRatioPref)) {
+      unawaited(_syncWindowAspectRatioLock());
     }
     _syncDanmakuPrefs(keys);
   }
 
   /// 全屏路由有独立的控件树，窗口侧 setState 到不了它。字幕样式本身由
-  /// [_subtitleStyleNotifier] 局部刷新，这里只订其余直接影响叠层的键。
+  /// [_subtitleStyleNotifier] 局部刷新，控件布局与按钮绑定各有 notifier，这里只订其余
+  /// 在控件树里直接读的键。
   late final Listenable _videoOverlayPrefs =
       PrefKeysListenable(_prefs.core, const <String>{
         'video_danmaku_style',
@@ -4670,6 +4725,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         'video_danmaku_max_active',
         'video_danmaku_enabled',
         'video_respect_ass_style',
+        'video_subtitle_blur',
+        'video_subtitle_obscure_hide',
+        'video_subtitle_obscure_reveal',
+        'video_secondary_subtitle_blur',
+        'video_secondary_subtitle_obscure_hide',
+        'video_secondary_subtitle_obscure_reveal',
+        'video_asbplayer_config',
       });
 
   /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
@@ -6745,19 +6807,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _restorePagePlaybackPreferences() async {
     _playbackSpeed = await _readPersistedSpeed();
     _playbackVolume = await _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(
-      appModel.prefsRepo.videoSubtitleStyle,
-    );
-    _asbConfig = VideoAsbplayerConfig.decode(
-      appModel.prefsRepo.videoAsbplayerConfig,
-    );
-    _controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.prefsRepo.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value =
-        appModel.prefsRepo.videoCustomActionBindings;
-    _lockWindowAspectRatio = appModel.prefsRepo.videoLockWindowAspectRatio;
-    _videoFitMode = appModel.prefsRepo.videoFitMode;
+    // 等读库时页面可能已经关掉，那时布局 notifier 都已释放。
+    if (!mounted) return;
+    for (final VoidCallback read in _playbackPrefReaders.values) {
+      read();
+    }
     _videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode;
   }
 
@@ -8565,6 +8619,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bookKey: EpisodeProgressKey(_activeBookUid, 0),
   );
 
+  /// 收掉当前观看采集器（页面销毁 / 换集换身份 / 回盘菜单，三处同一个收尾）：最后一段
+  /// 观看、覆盖并集与看完上报**当场**发起，不推迟到退出 app（BUG-2251）。看完上报会经
+  /// 远端客户端取追番身份（媒体服务器入库条目，[_remoteTrackingCompletion]）：登记进
+  /// [_remoteTeardown]，本页自建的客户端等它用完再关（BUG-5012）；退出路径也经它等。
+  void _closeWatchTracker() {
+    final VideoWatchTracker? tracker = _watchTracker;
+    _watchTracker = null;
+    if (tracker != null) unawaited(_remoteTeardown.track(tracker.close));
+  }
+
   /// 当前 [_watchTracker] 的覆盖并集偏好键；身份变了据此判「要不要重建」。
   String? _watchTrackerCoverageKey;
 
@@ -8776,8 +8840,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       // 远端换成员 / host-playlist 换集：身份变了，封旧段、按新身份重建（覆盖并集在
       // attach 时按新键加载）。本地每集独立页面，走不到这里。
-      current.dispose();
-      _watchTracker = null;
+      _closeWatchTracker();
     }
     final FushiDatabase db = appModel.database;
     // 计时开始方式（与小说同一偏好）：首个 tracker 建好之前按偏好设定门的初始态，
@@ -9371,9 +9434,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // → setState），故与其它 debounce 一起在这里收掉。
     _cancelHoverLeaveResume();
     _volumePersistDebounce?.cancel();
-    unawaited(_flushPersistedVideoVolume());
+    unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoVolume()));
     _speedPersistDebounce?.cancel();
-    unawaited(_flushPersistedVideoSpeed());
+    unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoSpeed()));
     // 先把根 Overlay 浮层 entry 摘除/释放，再 clear 浮层栈：entry 一旦移除就不会再被
     // 根 Overlay 重建 _buildPopupOverlay，杜绝销毁期用失效 State 重建浮层（退视频红屏）。
     final OverlayEntry? entry = _popupOverlayEntry;
@@ -9383,14 +9446,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     _popup.clear();
     _volumeDisplay.dispose();
-    // 离开那一刻的完成判定会经远端客户端取追番身份（媒体服务器入库条目，
-    // [_remoteTrackingCompletion]）：登记进 [_remoteTeardown]，本页自建的客户端等它用完
-    // 再关（BUG-5012）。
-    final VideoWatchTracker? watchTracker = _watchTracker;
-    if (watchTracker != null) {
-      unawaited(_remoteTeardown.track(watchTracker.close));
-    }
-    _watchTracker = null;
+    _closeWatchTracker();
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
     _stopAdaptiveQuality();
@@ -10381,6 +10437,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     String? language,
     _GraphicOcrConsentGates? consent,
   }) {
+    final String? trackLanguage = normalizeSubtitleLanguageCode(language);
     // 两个询问框（「默认交给 LLM」与 Lens 上传披露）都会夺走视频键盘焦点：
     // 套 guardOverlay，任何退出路径都把快捷键还给播放器。
     return prepareMangaStreamOcr(
@@ -10389,6 +10446,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           resolveMangaOcrWizardEngines(
             context: context,
             db: appModel.database,
+            bookLanguage: trackLanguage,
           ).wrapDecideAiDefault(
             consent == null
                 ? _focusOwnership.guardOverlay
@@ -10397,7 +10455,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: trackLanguage,
+      ),
       confirmLensUpload: consent != null
           ? consent.confirmLensUpload
           : () async =>
@@ -10411,7 +10471,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       aiContext: MangaAiOcrContext(
         source: MangaAiOcrSource.subtitle,
         title: _title,
-        language: normalizeSubtitleLanguageCode(language),
+        language: trackLanguage,
       ),
     );
   }
@@ -11114,6 +11174,31 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _keepControlsAliveIfVisible();
         unawaited(_seekFromShortcut(controller, _asbLongSeekMs));
       }),
+      showMediaInfo: sourceGated(
+        ShortcutAction.videoMediaInfo,
+        () => _runWhenImmersiveAllowsShortcuts(() {
+          unawaited(
+            showAppDialog<void>(
+              context: context,
+              builder: (BuildContext ctx) => FushiAlertDialog(
+                title: Text(t.video_specs_title),
+                content: VideoPlaybackSpecs(
+                  read: () async =>
+                      mounted && identical(controller, _controller)
+                      ? controller.readPlaybackInfo()
+                      : null,
+                ),
+                actions: <Widget>[
+                  FushiTextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(t.dialog_close),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ),
       toggleShaderCompare: sourceGated(
         ShortcutAction.videoToggleShaderCompare,
         () => _runWhenImmersiveAllowsShortcuts(
@@ -13311,8 +13396,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _toggleLiveChat();
         break;
       case VideoControlItem.danmaku:
-        // 与设置面板「显示弹幕」开关同一出口（[_setVideoDanmakuEnabled]：写穿
-        // `video_danmaku_enabled` 偏好，开则按当前视频重新加载、关则清空可见弹幕）。
+        // 与设置面板「显示弹幕」开关同一出口（[_setVideoDanmakuEnabled]：只写
+        // `video_danmaku_enabled` 偏好，加载或清空由 [_syncDanmakuPrefs] 响应）。
         _pokeControlsVisible();
         unawaited(
           _setVideoDanmakuEnabled(!appModel.prefsRepo.videoDanmakuEnabled),

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 
@@ -15,20 +16,16 @@ import 'sync_settings_schema_source_corpus.dart';
 ///
 /// 这几处是纯客户端 UI / 控制器接线，没有可低成本落地的 widget 测试守着；行为测试
 /// （interconnect_test_connection_tls_test / fushi_sync_server_pair_v2_test）守住服务端
-/// 与后端契约，本文件在源码切片层钉住 UI 侧接线不被删。
+/// 与后端契约，本文件在源码层钉住 UI 侧接线不被删。
 void main() {
+  final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
   test(
     'BUG-616：_testAll 经共享的 testInterconnectClientUrl 测，它把钉扎指纹传进 testConnection',
     () {
-      final String source = readSyncSettingsSchemaSource();
-      final int start = source.indexOf('Future<void> _testAll() async {');
-      expect(start, greaterThanOrEqualTo(0), reason: '_testAll 丢失');
-      final int end = source.indexOf(
-        'Widget build(BuildContext context) {',
-        start,
+      final String testAll = schema.bodyCode(
+        '_testAll',
+        owner: '_FushiServerConfigWidgetState',
       );
-      expect(end, greaterThan(start));
-      final String testAll = source.substring(start, end);
       expect(
         containsIdentifierCall(testAll, 'testInterconnectClientUrl'),
         isTrue,
@@ -51,18 +48,7 @@ void main() {
 
   test('BUG-725 改判：两种角色可并存，「测试连接」不再按服务端身份藏'
       '（拍板台 review-interconnect-role-single-source 选 B）', () {
-    final String source = readSyncSettingsSchemaSource();
-    // 「测试连接」按钮多个后端都有（WebDav/FTP/SFTP/互联客户端），只切互联客户端
-    // 配置 widget 的类区块来断言，避免误伤其它后端的同名按钮。
-    final int start = source.indexOf('class _FushiServerConfigWidgetState');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '_FushiServerConfigWidgetState 丢失',
-    );
-    final int end = source.indexOf('mixin _PairingV2FlowMixin', start);
-    expect(end, greaterThan(start));
-    final String widgetSrc = source.substring(start, end);
+    final String widgetSrc = schema.typeCode('_FushiServerConfigWidgetState');
 
     expect(
       widgetSrc.contains('t.sync_test_connection'),

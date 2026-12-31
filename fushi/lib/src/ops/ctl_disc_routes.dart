@@ -16,6 +16,7 @@ import 'package:fushi/src/media/video/video_disc_menu.dart'
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoRemoteFailure;
@@ -259,10 +260,30 @@ class _DiscCtl {
 
   /// `disc now`：当前原盘会话（没有时 `active: false`）。
   Future<Object?> sessionStatus(CtlCall call) async {
+    final CtlLockedWorks locked = await CtlLockedWorks.load(database());
     final VideoDiscSessionSnapshot? snapshot = session()?.discSession();
     if (snapshot == null) return <String, Object?>{'active': false};
-    return <String, Object?>{'active': true, ...snapshot.toJson()};
+    return _sessionJson(<String, Object?>{
+      'active': true,
+      ...snapshot.toJson(),
+    }, locked);
   }
+
+  /// 上锁（未解锁）的盘照样能遥控菜单、能退出，只是不说是哪张。
+  static Map<String, Object?> _sessionJson(
+    Map<String, Object?> json,
+    CtlLockedWorks locked,
+  ) => locked.row(
+    json,
+    keep: const <String>{
+      'type',
+      'remote',
+      'navigationSupported',
+      'menuStarting',
+      'menuActive',
+      'titleReady',
+    },
+  );
 
   /// 这次调用点名的盘菜单键；缺失或不认得回 400。
   static VideoDiscMenuKey menuKeyOf(CtlCall call) {
@@ -285,9 +306,13 @@ class _DiscCtl {
     final VideoDiscMenuKey key = menuKeyOf(call);
     final VideoDiscRemoteControl control = _requireSession();
     await _run(() => control.discMenuKey(key));
+    final CtlLockedWorks locked = await CtlLockedWorks.load(database());
     return <String, Object?>{
       'key': key.name,
-      'session': control.discSession()?.toJson(),
+      'session': switch (control.discSession()) {
+        final VideoDiscSessionSnapshot s => _sessionJson(s.toJson(), locked),
+        null => null,
+      },
     };
   }
 

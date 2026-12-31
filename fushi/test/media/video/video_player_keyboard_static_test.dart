@@ -31,13 +31,7 @@ String _flat(String v) =>
 void main() {
   String read(String relPath) => File(relPath).readAsStringSync();
 
-  String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
+  late final DartSource videoSource = DartSource.files(videoFushiPageFiles());
 
   // Windows defaults are the canonical desktop video bindings (asbplayer/mpv).
   final Map<ShortcutAction, ShortcutBindingSet> videoDefaults =
@@ -160,10 +154,8 @@ void main() {
         );
 
         // 编辑态确实还在那张层级表里，且关闭动作排在判定之后。
-        final String dismissBody = region(
-          page,
-          'bool _dismissTopForegroundLayer() {',
-          '\n  }\n',
+        final String dismissBody = videoSource.bodyCode(
+          '_dismissTopForegroundLayer',
         );
         final int editGate = dismissBody.indexOf(
           'controlEditActive: _videoControlEditMode.value',
@@ -338,20 +330,7 @@ void main() {
         reason: 'prev-sentence must go through skipToPrevCueOrSeekBack',
       );
 
-      final int helperAt = page.indexOf(
-        'Future<void> _skipCueAndPokeControls(',
-      );
-      expect(
-        helperAt,
-        greaterThanOrEqualTo(0),
-        reason: 'cannot find _skipCueAndPokeControls',
-      );
-      final int helperEnd = page.indexOf(
-        'AudioCue? _currentCueForAction(',
-        helperAt,
-      );
-      expect(helperEnd, greaterThan(helperAt));
-      final String body = page.substring(helperAt, helperEnd);
+      final String body = videoSource.bodyCode('_skipCueAndPokeControls');
       expect(
         body.contains('skipToPrevCueOrSeekBack('),
         isTrue,
@@ -428,11 +407,7 @@ void main() {
       expect(page.contains('_adjustVolume(-_volumeStep)'), isTrue);
       expect(shortcuts.contains('_adjustSubtitleOffset'), isFalse);
 
-      final String volumeHud = region(
-        page,
-        'void _showVolumeOsd(double volume) {',
-        'void _showBrightnessOsd(double brightness) {',
-      );
+      final String volumeHud = videoSource.bodyCode('_showVolumeOsd');
       expect(
         volumeHud.contains('_showLevelHud('),
         isTrue,

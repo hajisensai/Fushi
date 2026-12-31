@@ -152,18 +152,27 @@ enum DownloadTaskPresentation {
 ///
 /// 来源自己给了主操作 / 同 id 的菜单项时以来源为准；没给的（远端、互联、直链、
 /// 转录……）用这里的补上，每条任务行上都直接有它支持的动作，不必进多选。
+///
+/// 这里只列动作、不管谁占行尾主操作位：来源有没有自带主操作只有
+/// [DownloadTaskCard] 知道，由它决定。
 class DownloadTaskFallbackActions {
   const DownloadTaskFallbackActions({
     this.transport = const <DownloadTaskMenuAction>[],
+    this.cancel,
     this.manage = const <DownloadTaskMenuAction>[],
   });
 
   static const DownloadTaskFallbackActions none = DownloadTaskFallbackActions();
 
-  /// 暂停 / 继续 / 重试（都没有时是取消）：第一个当主操作。来源自带主操作时整组不用。
+  /// 暂停 / 继续 / 重试：第一个当主操作。来源自带主操作时整组不用，它要露的
+  /// 传输动作自己放进主操作位或菜单。
   final List<DownloadTaskMenuAction> transport;
 
-  /// 取消 / 移出列表 / 删除：进菜单。
+  /// 取消：恒进菜单。来源没给主操作、也没有 [transport] 的（直链、转录……），
+  /// 行尾主操作也是它。
+  final DownloadTaskMenuAction? cancel;
+
+  /// 移出列表 / 删除：进菜单。
   final List<DownloadTaskMenuAction> manage;
 }
 
@@ -374,7 +383,9 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
 
   DownloadTaskQuickAction? get _quickAction {
     if (widget.quickAction != null) return widget.quickAction;
-    final DownloadTaskMenuAction? first = _fallback.transport.firstOrNull;
+    final DownloadTaskFallbackActions fallback = _fallback;
+    final DownloadTaskMenuAction? first =
+        fallback.transport.firstOrNull ?? fallback.cancel;
     if (first == null) return null;
     return DownloadTaskQuickAction(
       key: ValueKey<String>('download-task-quick-${first.id}-${widget.taskId}'),
@@ -392,10 +403,11 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     final DownloadTaskFallbackActions fallback = _fallback;
     return <DownloadTaskMenuAction>[
       ...widget.menuActions,
-      if (widget.quickAction == null)
-        for (final DownloadTaskMenuAction action in fallback.transport)
-          if (!own.contains(action.id)) action,
-      for (final DownloadTaskMenuAction action in fallback.manage)
+      for (final DownloadTaskMenuAction action in <DownloadTaskMenuAction>[
+        if (widget.quickAction == null) ...fallback.transport,
+        ?fallback.cancel,
+        ...fallback.manage,
+      ])
         if (!own.contains(action.id)) action,
     ];
   }

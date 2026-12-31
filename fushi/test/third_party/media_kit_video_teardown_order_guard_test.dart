@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart' show maskComments;
+import '../helpers/source_guard.dart' show maskComments, methodBody;
 
 /// BUG-4339 source-scan guard: the Windows `VideoOutput` teardown order of the
 /// vendored media_kit_video.
@@ -118,11 +118,10 @@ void main() {
     expect(done, greaterThan(erase));
 
     final String plugin = code('media_kit_video_plugin.cc');
-    final int branch = plugin.indexOf('"VideoOutputManager.Dispose"');
-    final int next = plugin.indexOf('"VideoOutputManager.SetSize"', branch);
-    expect(branch, isNonNegative);
-    expect(next, greaterThan(branch));
-    final String dispose = plugin.substring(branch, next);
+    final String dispose = methodBody(
+      plugin,
+      'if (method_call.method_name().compare("VideoOutputManager.Dispose")',
+    );
     expect(
       RegExp(r'\bresult->Success\(').hasMatch(dispose),
       isFalse,

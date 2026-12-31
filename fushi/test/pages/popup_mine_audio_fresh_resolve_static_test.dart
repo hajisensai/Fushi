@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 // TODO-766 / BUG: 查词能播放出声但制卡卡片无音频。
 //
 // 根因：远端 host 给词音频文件 URL 签一个 5 分钟过期的 token
@@ -28,23 +30,14 @@ void main() {
 
   setUpAll(() {
     source = File('assets/popup/popup.js').readAsStringSync();
-    // Bound the buildMinePayload audio-resolution block: from the audio var
-    // declaration to the payload return.
-    final int start = source.indexOf(
-      'const audioRequest = wordAudioRequestOf(',
+    mineBlock = methodBody(
+      source,
+      'async function buildMinePayload(',
+      lexicon: SourceLexicon.js,
     );
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'buildMinePayload audio block not found',
-    );
-    final int end = source.indexOf('return {', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: 'buildMinePayload return not found after audio block',
-    );
-    mineBlock = source.substring(start, end);
+    expect(mineBlock, contains('const audioRequest = wordAudioRequestOf('));
+    expect(mineBlock, contains('const payload = {'));
+    expect(mineBlock, contains('return payload;'));
   });
 
   test('mining resolves fresh audio (bypasses the playback cache)', () {

@@ -2,12 +2,100 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
+
+const Set<String> _kMihonFactoryMembers = <String>{
+  'isSupported',
+  'usesDesktopSidecar',
+};
+
+const Set<String> _kMihonFeatureSelectors = <String>{'orNull', 'required'};
+
+const Set<String> _kLnReaderGateNames = <String>{
+  'isLnReaderRuntimeSupported',
+  '_lnReaderRuntimeSupported',
+};
+
+bool _endsInMihonFeature(Expression? expr) => switch (expr) {
+  SimpleIdentifier(name: 'mihonFeature') => true,
+  PrefixedIdentifier(identifier: SimpleIdentifier(name: 'mihonFeature')) =>
+    true,
+  PropertyAccess(propertyName: SimpleIdentifier(name: 'mihonFeature')) => true,
+  _ => false,
+};
+
+bool _isMihonFeatureSelector(Expression? expr) => switch (expr) {
+  PrefixedIdentifier(
+    prefix: SimpleIdentifier(name: 'mihonFeature'),
+    :final SimpleIdentifier identifier,
+  ) =>
+    _kMihonFeatureSelectors.contains(identifier.name),
+  PropertyAccess(:final SimpleIdentifier propertyName) =>
+    _kMihonFeatureSelectors.contains(propertyName.name) &&
+        _endsInMihonFeature(receiverOf(expr)),
+  _ => false,
+};
+
+/// 统计 [unit] 中直接引用宿主平台门的次数（注释里的同名文本不算）：
+/// - `MihonRuntimeFactory.isSupported` / `MihonRuntimeFactory.usesDesktopSidecar`
+/// - `mihonFeature.(orNull|required)?.hostSupported`
+/// - `isLnReaderRuntimeSupported` / `_lnReaderRuntimeSupported`（含声明与引用）
+int _countPlatformGateRefs(CompilationUnit unit) {
+  int count = 0;
+  for (final PrefixedIdentifier node in nodesOf<PrefixedIdentifier>(unit)) {
+    if (node.thisOrAncestorOfType<Comment>() != null) continue;
+    if (node.prefix.name == 'MihonRuntimeFactory' &&
+        _kMihonFactoryMembers.contains(node.identifier.name)) {
+      count++;
+    }
+  }
+  for (final PropertyAccess node in nodesOf<PropertyAccess>(unit)) {
+    if (node.thisOrAncestorOfType<Comment>() != null) continue;
+    final Expression? recv = receiverOf(node);
+    if (recv is SimpleIdentifier &&
+        recv.name == 'MihonRuntimeFactory' &&
+        _kMihonFactoryMembers.contains(node.propertyName.name)) {
+      count++;
+    } else if (node.propertyName.name == 'hostSupported' &&
+        _isMihonFeatureSelector(recv)) {
+      count++;
+    }
+  }
+  for (final MethodInvocation node in nodesOf<MethodInvocation>(unit)) {
+    if (node.thisOrAncestorOfType<Comment>() != null) continue;
+    final Expression? recv = receiverOf(node);
+    if (recv is SimpleIdentifier &&
+        recv.name == 'MihonRuntimeFactory' &&
+        _kMihonFactoryMembers.contains(node.methodName.name)) {
+      count++;
+    } else if (node.methodName.name == 'hostSupported' &&
+        _isMihonFeatureSelector(recv)) {
+      count++;
+    }
+  }
+  for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(unit)) {
+    if (id.thisOrAncestorOfType<Comment>() != null) continue;
+    if (_kLnReaderGateNames.contains(id.name)) count++;
+  }
+  for (final FunctionDeclaration d in nodesOf<FunctionDeclaration>(unit)) {
+    if (_kLnReaderGateNames.contains(d.name.lexeme)) count++;
+  }
+  for (final MethodDeclaration d in nodesOf<MethodDeclaration>(unit)) {
+    if (_kLnReaderGateNames.contains(d.name.lexeme)) count++;
+  }
+  for (final VariableDeclaration d in nodesOf<VariableDeclaration>(unit)) {
+    if (_kLnReaderGateNames.contains(d.name.lexeme)) count++;
+  }
+  return count;
+}
 
 /// 在线源「合规门 × 宿主平台门」只组合一次（[OnlineSourceKind.availability]）。
 ///
@@ -22,14 +110,6 @@ import '../helpers/source_corpus.dart';
 /// 网页漫画）问 [StoreRestrictedCapability]。白名单只放宿主内部自己陈述「本平台能
 /// 不能造运行时 / 用哪种宿主」的地方，每处钉死引用次数，新增一处也红。
 void main() {
-  /// 宿主平台门的写法。`_lnReaderRuntimeSupported` 是 [OnlineSourceKind] 的私有门，
-  /// 列进来是防有人在别处再写一份同名 / 同义的 LNReader 平台门。
-  final RegExp platformGate = RegExp(
-    r'MihonRuntimeFactory\s*\.\s*(isSupported|usesDesktopSidecar)|'
-    r'mihonFeature\s*\.\s*(?:orNull|required)\s*\??\s*\.\s*hostSupported|'
-    r'isLnReaderRuntimeSupported|_lnReaderRuntimeSupported',
-  );
-
   /// 允许直接引用平台门的文件（相对 `lib/src/`）→ 允许的引用次数与理由。平台门的
   /// 定义处 `mihon_runtime_factory.dart` 在类内不带类名引用自己，不在此列。
   const Map<String, (int, String)> allowed = <String, (int, String)>{
@@ -55,9 +135,16 @@ void main() {
     final List<String> offenders = <String>[];
     final Map<String, int> counts = <String, int>{};
     for (final SourceFile file in dartSourcesUnder('lib/src')) {
+      if (!mentionsAny(file.text, const <String>[
+        'MihonRuntimeFactory',
+        'mihonFeature',
+        'isLnReaderRuntimeSupported',
+        '_lnReaderRuntimeSupported',
+      ])) {
+        continue;
+      }
       final String rel = file.path.replaceFirst('lib/src/', '');
-      final String code = file.masked;
-      final int n = platformGate.allMatches(code).length;
+      final int n = _countPlatformGateRefs(file.unit);
       if (n == 0) continue;
       if (allowed.containsKey(rel)) {
         counts[rel] = n;

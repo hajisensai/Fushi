@@ -53,8 +53,11 @@ String? _metadataFileArg(List<String> args) {
   final String graph = args[af + 1];
   final int at = graph.indexOf(':file=');
   if (at < 0) return null;
-  final int end = graph.lastIndexOf(',asetnsamples=');
-  return graph.substring(at + ':file='.length, end > at ? end : graph.length);
+  final String after = graph.substring(at + ':file='.length);
+  final List<String> parts = after.split(',asetnsamples=');
+  return parts.length > 1
+      ? parts.sublist(0, parts.length - 1).join(',asetnsamples=')
+      : after;
 }
 
 /// 模拟移动端 ffmpeg-kit：日志一行都不回（`getOutput` 空），只按参数把逐帧行写进

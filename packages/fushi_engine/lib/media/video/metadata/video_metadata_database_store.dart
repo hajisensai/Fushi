@@ -24,6 +24,8 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dar
     show videoMetadataLookupOf;
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_related_works.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
+    show kSelectableVideoMetadataProviders;
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -423,6 +425,86 @@ class VideoMetadataDatabaseStore {
             await database.getVideoMetadataProviderIdentities(workId: row.id),
           );
   }
+
+  /// [confirmedLookup] 里还能拿去重刮的：主身份属于停用的资料源（Douban / AniList，早年刮的）时为
+  /// null。那种作品有资料、却没有源可请求。
+  Future<VideoMetadataLookup?> reusableLookup(
+    VideoSourceScrapeWork localWork,
+  ) async {
+    final VideoMetadataLookup? lookup = await confirmedLookup(localWork);
+    return lookup != null &&
+            kSelectableVideoMetadataProviders.contains(lookup.provider)
+        ? lookup
+        : null;
+  }
+
+  /// [bookUids] 按现在的季号重新落到 [localWork] 这张卡片已有的分集上；卡片上没有那一集的解开
+  /// 绑定。资料和别的文件的绑定都不动，逐文件指定过的、那一集已经有别的文件的也不动。
+  ///
+  /// 给没有源可重刮的作品用（[reusableLookup] 为 null 而作品有资料）：重建占位会把资料换成空壳。
+  Future<void> rebindMovedBooks(
+    VideoSourceScrapeWork localWork,
+    Set<String> bookUids,
+  ) => database.transaction(() async {
+    final VideoMetadataWorkRow? work = await _workRow(localWork);
+    if (work == null) return;
+    final Map<String, (int, int)> pins = await database.settleVideoEpisodePins(
+      bookUids,
+    );
+    final List<VideoBookRow> moving = <VideoBookRow>[
+      for (final VideoBookRow member in localWork.members)
+        if (bookUids.contains(member.bookUid) &&
+            !pins.containsKey(member.bookUid))
+          member,
+    ];
+    final Set<String> movingUids = <String>{
+      for (final VideoBookRow book in moving) book.bookUid,
+    };
+    final Map<(int, int), VideoMetadataEpisodeRow> card =
+        <(int, int), VideoMetadataEpisodeRow>{
+          for (final VideoMetadataSeasonEpisodes stored
+              in await database.getVideoMetadataSeasonsWithEpisodes(work.id))
+            for (final VideoMetadataEpisodeRow row in stored.episodes)
+              (stored.season.seasonNumber, row.episodeNumber): row,
+        };
+    final Map<(int, int), VideoBookRow> placed = localEpisodeBooks(
+      moving,
+      const <String, (int, int)>{},
+      const <String, Map<(int, int), AnidbEpisodeXref>>{},
+      directorySeasons: await AssignedDirectorySeasons.load(database),
+      incumbents: <(int, int), String>{
+        for (final MapEntry<(int, int), VideoMetadataEpisodeRow> slot
+            in card.entries)
+          slot.key: ?slot.value.bookUid,
+      },
+    );
+    await database.unbindVideoMetadataEpisodes(
+      movingUids,
+      keepEpisodeIds: <int>{
+        for (final MapEntry<(int, int), VideoBookRow> slot in placed.entries)
+          if (card[slot.key] case final VideoMetadataEpisodeRow row
+              when row.bookUid == slot.value.bookUid)
+            row.id,
+      },
+    );
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await database.upsertVideoMetadataEpisodes(<VideoMetadataEpisodesCompanion>[
+      for (final MapEntry<(int, int), VideoBookRow> slot in placed.entries)
+        if (card[slot.key] case final VideoMetadataEpisodeRow row
+            when row.bookUid != slot.value.bookUid &&
+                (row.bookUid == null || movingUids.contains(row.bookUid)))
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: row.seasonId,
+            episodeNumber: row.episodeNumber,
+            bookUid: Value<String?>(slot.value.bookUid),
+            // AniDB 集身份跟着文件走，换了文件就作废。
+            anidbEpisodeId: const Value<int?>(null),
+            anidbEpisodeNumber: const Value<String?>(null),
+            anidbMatchRating: const Value<String?>(null),
+            updatedAt: now,
+          ),
+    ]);
+  });
 
   /// [episodeOverrides]：成员 `bookUid` → 本地 (季, 集)。多季合集 / 绝对集号
   /// 重定向后由协调器给出，覆盖单纯按文件名解析的键；没有条目的成员照旧解析。

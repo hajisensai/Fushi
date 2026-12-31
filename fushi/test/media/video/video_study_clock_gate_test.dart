@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/video_study_clock_cover.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
@@ -214,6 +216,45 @@ void main() {
       expect(
         lifecycle,
         contains('_studyClockGate.setLifecycleStopped(false);'),
+      );
+    });
+  });
+
+  group('BUG-2251：离开视频页当场写，不推迟到退出 app（源码守卫）', () {
+    test('网页档：登记退出 flush；dispose 当场写并登记在途写', () {
+      final DartSource src = DartSource.file(_webPage);
+      const String owner = '_WebVideoFushiPageState';
+      final String init = src.bodyCode('initState', owner: owner);
+      expect(init, contains('ExitFlushRegistry.instance.register('));
+      expect(init, contains('ExitFlushRegistry.instance.unregister('));
+      final String dispose = src.bodyCode('dispose', owner: owner);
+      expect(dispose, contains('_watchTracker?.close()'));
+      expect(
+        dispose,
+        contains('ExitFlushRegistry.instance.track(_flushPosition())'),
+      );
+      expect(
+        dispose,
+        isNot(contains('.defer(')),
+        reason: '推迟到退出的旧续播点会盖掉用户之后看到的新位置',
+      );
+    });
+
+    test('本地视频页：采集器只有一个收尾入口', () {
+      final DartSource lib = DartSource.library(_videoPage);
+      const String owner = '_VideoFushiPageState';
+      expect(
+        lib.bodyCode('_closeWatchTracker', owner: owner),
+        contains('_remoteTeardown.track(tracker.close)'),
+      );
+      for (final String name in <String>['dispose', '_ensureWatchTracker']) {
+        final String body = lib.bodyCode(name, owner: owner);
+        expect(body, contains('_closeWatchTracker();'), reason: name);
+        expect(body, isNot(contains('.defer(')), reason: name);
+      }
+      expect(
+        _read('$_videoParts/disc_menu.part.dart'),
+        contains('_closeWatchTracker();'),
       );
     });
   });

@@ -20,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart'
         VideoBookRow;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
+import 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:path/path.dart' as p;
@@ -1063,7 +1064,7 @@ Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
     'hostRevision': controller.hostRevision,
     'enabled': await repo.isServerEnabled(),
     'port': controller.boundPort ?? await repo.getServerPort(),
-    'pairedPeers': (await appModel.database.getPairedPeers()).length,
+    'pairedPeers': (await pairedInterconnectDevices(appModel.database)).length,
   };
 }
 
@@ -1120,8 +1121,9 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.get('/api/admin/peers', (CtlCall call) async {
     final AppModel appModel = context.appModel;
     final SyncRepository repo = SyncRepository(appModel.database);
-    final List<FushiPairedPeerRow> paired = await appModel.database
-        .getPairedPeers();
+    final List<FushiPairedPeerRow> paired = await pairedInterconnectDevices(
+      appModel.database,
+    );
     return <String, Object?>{
       'hosts': (await repo.getFushiClientUrls())
           .map(peerHostUrlToWire)

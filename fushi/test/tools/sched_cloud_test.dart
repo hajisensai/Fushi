@@ -231,6 +231,87 @@ void main() {
       }, reason: '反向不发生');
     });
 
+    test('两台调度器同时抄同一条分支：晚到的旧的盖不掉新的，'
+        '两边都看得到最新的（BUG-6902）', () async {
+      final Map<SchedCloudProvider, String> boxes =
+          <SchedCloudProvider, String>{
+            for (final SchedCloudProvider p in SchedCloudProvider.values)
+              p: '${tmp.path}/${p.name}-mailbox.git',
+          };
+      for (final String path in boxes.values) {
+        gitAt(<String>['init', '--quiet', '--bare', path]);
+      }
+      final String from = boxes[SchedCloudProvider.claude]!;
+      final String to = boxes[SchedCloudProvider.codex]!;
+      CloudBox at(String name, String remote) =>
+          CloudBox(repo: '${tmp.path}/$name.git', remote: remote, scratch: tmp);
+      final CloudBox claude = at('claude-end', from);
+      final CloudBox codex = at('codex-end', to);
+      final String kind = cloudNativeBranch('0123456789abcdef');
+      final String there = cloudNativeMirror('claude', kind);
+      Future<String> compiled(String set) async {
+        await claude.publish(kind, <String, String>{
+          '$set/lib.so': await claude.store(set),
+        });
+        return (await claude.tips())[kind]!;
+      }
+
+      Future<void> copy(CloudBox target, CloudBox origin, String has) =>
+          target.copyFrom(
+            origin,
+            kind,
+            as: there,
+            expect: has,
+            within: const Duration(minutes: 1),
+          );
+
+      // The slow one looked while nothing was there and has the old libraries;
+      // the other took the next ones there before it pushed.
+      await compiled('dict/k1');
+      final String newest = await compiled('dict/k2');
+      await copy(at('fast', to), at('fast', from), '');
+      await compiled('dict/k1');
+      await expectLater(
+        copy(at('slow', to), at('slow', from), ''),
+        throwsA(isA<CloudBoxError>()),
+      );
+      expect(await codex.tips(), <String, String>{there: newest});
+      // What is there already is no failure, whoever put it there.
+      expect(await compiled('dict/k2'), newest);
+      await copy(at('slow', to), at('slow', from), '');
+      expect(await codex.tips(), <String, String>{there: newest});
+
+      // Two at once, on one machine and on two.
+      final List<String> log = <String>[];
+      SchedCloudNativeMirror mirror(String scratch) => SchedCloudNativeMirror(
+        pools: () => <({SchedCloudProvider provider, String box})>[
+          for (final MapEntry<SchedCloudProvider, String> e in boxes.entries)
+            (provider: e.key, box: e.value),
+        ],
+        scratch: Directory('${tmp.path}/$scratch')..createSync(),
+        log: log.add,
+        every: Duration.zero,
+      );
+      final List<SchedCloudNativeMirror> all = <SchedCloudNativeMirror>[
+        mirror('one'),
+        mirror('one'),
+        mirror('two'),
+      ];
+      for (int i = 3; i < 8; i++) {
+        final String tip = await compiled('dict/k$i');
+        for (final SchedCloudNativeMirror m in all) {
+          m.see(SchedCloudProvider.claude, <String, String>{kind: tip});
+        }
+        await Future.wait(<Future<void>>[
+          for (final SchedCloudNativeMirror m in all) m.settled,
+        ]);
+        expect(await codex.tips(), <String, String>{
+          there: tip,
+        }, reason: log.join('\n'));
+      }
+      expect((await codex.fetch(there)).keys, <String>['dict/k7/lib.so']);
+    });
+
     Future<void> say(CloudBox box, CloudOut out) async => box.publish(
       cloudBranch(1, CloudLeg.outbox),
       <String, String>{kCloudStateFile: await box.store(out.encode())},
@@ -291,6 +372,24 @@ void main() {
       base: 'b',
       tree: 't',
     );
+
+    test('没了音讯的原因不随秒数变：同一次失联只算一次掉线变化', () async {
+      // Its first word is fresh however long the mailbox takes here.
+      final DateTime at = DateTime.now();
+      final CloudLink l = link(
+        gone: const Duration(milliseconds: 200),
+        clock: () => at,
+      );
+      final CloudSchedRemote n = over(l, _Machine());
+      await say(end('cloud'), machine(at: at));
+      await l.look();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final SchedCloudMissed first = n.missed!;
+      final String told = l.downWhy;
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(l.downWhy, isNot(told), reason: '给人看的那句照报多久了');
+      expect(n.missed!.why, first.why);
+    });
 
     test('刚启动、还没读过信箱：先看一眼再说机器在不在', () async {
       await say(end('cloud'), machine());
@@ -1720,15 +1819,15 @@ void main() {
   );
 
   test(
-    'coding sessions of either provider spare machines and never publish CI',
+    'coding sessions of either provider ask for the first machine and never publish CI',
     () {
       final String workers = '${tmp.path}/workers.local.json';
       const String desk = 'd20261226x0123abcd';
       final Map<String, Object?> base = <String, Object?>{
         'machines': 3,
         'desk': desk,
-        // Even an inconsistent config cannot give the session owner powers.
         'sparing': false,
+        // Even an inconsistent config cannot give the session owner powers.
         'countForCi': true,
       };
       final File claude = File(schedCloudConfigPath(workers));
@@ -1751,7 +1850,7 @@ void main() {
         schedCloudPools(
           workers,
         ).map((CloudPool p) => (p.desk, p.sparing, p.countForCi)),
-        <(String, bool, bool)>[(desk, true, false), (desk, true, false)],
+        <(String, bool, bool)>[(desk, false, false), (desk, false, false)],
       );
       expect(schedCloudAssistNodeNames(workers), isEmpty);
       for (final Map<String, Object?> bad in <Map<String, Object?>>[

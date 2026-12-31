@@ -4,9 +4,13 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
+import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 import '../../helpers/real_until.dart';
 
 const StatCalendar _kCal = StatCalendar(
@@ -874,6 +878,215 @@ void main() {
       await b.tracker.stop();
       expect(b.marked, isEmpty);
       b.tracker.dispose();
+    });
+  });
+
+  // 离开时照旧当场写，退出 app 只等在途的写完；任何一笔都不推迟到退出才做。
+  group('BUG-2251：离开时当场写，退出流程等在途写入', () {
+    setUp(ExitFlushRegistry.instance.clear);
+    tearDown(ExitFlushRegistry.instance.clear);
+
+    ({VideoWatchTracker tracker, _FakeSource src}) build({
+      required _Sink sink,
+      Future<String?> Function()? load,
+      Future<void> Function(String json)? save,
+      FutureOr<void> Function()? onCompleted,
+    }) {
+      final _FakeSource src = _FakeSource()
+        ..isPlaying = true
+        ..positionMs = 0
+        ..durationMs = 100000;
+      final VideoWatchTracker tracker = VideoWatchTracker(
+        bookUid: 'u1',
+        clock: _clock(sink, now: () => _fakeNow),
+        loadCoverage: load,
+        saveCoverage: save,
+        onEpisodeCompleted: onCompleted,
+      )..debugNowForTesting = () => _fakeNow;
+      return (tracker: tracker, src: src);
+    }
+
+    Future<void> watch(
+      ({VideoWatchTracker tracker, _FakeSource src}) w, {
+      required int fromMs,
+      required int toMs,
+    }) async {
+      w.tracker.attach(w.src);
+      await w.tracker.debugCoverageLoaded;
+      w.tracker.clock.start();
+      w.src.positionMs = fromMs;
+      w.tracker.start();
+      for (int ms = fromMs + 1000; ms <= toMs; ms += 1000) {
+        _advanceWall(1000);
+        w.src
+          ..positionMs = ms
+          ..emit();
+      }
+    }
+
+    test('连看几集：每集离开就入账，不等退出 app', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink();
+      for (int episode = 1; episode <= 3; episode++) {
+        final w = build(sink: sink);
+        await watch(w, fromMs: 0, toMs: 5000);
+        w.tracker.dispose();
+        await pumpEventQueue();
+        expect(sink.writes, hasLength(episode), reason: '中途崩溃也不丢已看完的集');
+        expect(sink.writes.last.durationMs.value, 5000);
+      }
+      await ExitFlushRegistry.instance.flushAll();
+      expect(sink.writes, hasLength(3), reason: '退出时没有补写');
+      expect(ExitFlushRegistry.instance.deferredCount, 0);
+    });
+
+    test('写还没完就退出 app：退出流程等到它写完', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink(delay: const Duration(milliseconds: 40));
+      final Completer<void> coverageGate = Completer<void>();
+      String? saved;
+      final w = build(
+        sink: sink,
+        save: (String json) async {
+          await coverageGate.future;
+          saved = json;
+        },
+      );
+      await watch(w, fromMs: 0, toMs: 5000);
+      w.tracker.dispose();
+      expect(sink.writes, isEmpty);
+      Timer(const Duration(milliseconds: 20), coverageGate.complete);
+
+      await ExitFlushRegistry.instance.flushAll();
+      expect(sink.writes.single.durationMs.value, 5000);
+      expect(saved, '[[0,5000]]');
+      await pumpEventQueue();
+      expect(ExitFlushRegistry.instance.inFlightCount, 0);
+    });
+
+    test('重看同一个视频：离开后立刻重开读得到刚看过的，退出不拿旧记录盖新记录', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      Future<String?> load() => db.getMediaPlayCoverage('video', 'u1');
+      Future<void> save(String json) =>
+          db.setMediaPlayCoverage('video', 'u1', json);
+
+      final first = build(sink: _Sink(), load: load, save: save);
+      await watch(first, fromMs: 0, toMs: 5000);
+      first.tracker.dispose();
+
+      // 不等第一次写完就重开。
+      final second = build(sink: _Sink(), load: load, save: save);
+      await watch(second, fromMs: 20000, toMs: 25000);
+      second.tracker.dispose();
+
+      await ExitFlushRegistry.instance.flushAll();
+      expect(await load(), '[[0,5000],[20000,25000]]');
+    });
+
+    test('看完一集就换集：当场上报；上报慢不挡本机入账', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink();
+      final Completer<void> remote = Completer<void>();
+      int reported = 0;
+      String? saved;
+      final w = build(
+        sink: sink,
+        save: (String json) async => saved = json,
+        onCompleted: () {
+          reported++;
+          return remote.future;
+        },
+      );
+      await watch(w, fromMs: 0, toMs: 5000);
+      // 暂停后拖到片尾再点下一集：只有离开那一刻会判。
+      w.src
+        ..isPlaying = false
+        ..positionMs = 95000
+        ..emit();
+      expect(reported, 0);
+      bool closed = false;
+      final Future<void> closing = w.tracker.close().then((_) => closed = true);
+      expect(reported, 1, reason: '换集当场上报，不等退出 app');
+      await pumpEventQueue();
+      expect(sink.writes, hasLength(1));
+      expect(saved, isNotNull, reason: '远端没回也已经入账');
+      expect(closed, isFalse, reason: '宿主据此等上报用完客户端再关');
+      remote.complete();
+      await closing;
+      await ExitFlushRegistry.instance.flushAll();
+      expect(reported, 1);
+    });
+
+    test('播放中刚越过 90% 就离开：close 等在途的那次上报', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final Completer<void> remote = Completer<void>();
+      int reported = 0;
+      final w = build(
+        sink: _Sink(),
+        onCompleted: () {
+          reported++;
+          return remote.future;
+        },
+      );
+      await watch(w, fromMs: 90000, toMs: 92000);
+      expect(reported, 1);
+      bool closed = false;
+      final Future<void> closing = w.tracker.close().then((_) => closed = true);
+      await pumpEventQueue();
+      expect(closed, isFalse);
+      remote.complete();
+      await closing;
+      expect(reported, 1);
+    });
+
+    test('退后台 flushNow：入账但不停采样，之后接着记', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink();
+      String? saved;
+      final w = build(sink: sink, save: (String json) async => saved = json);
+      await watch(w, fromMs: 0, toMs: 5000);
+      await w.tracker.flushNow();
+      expect(sink.writes.last.durationMs.value, 5000);
+      expect(saved, '[[0,5000]]');
+      expect(w.tracker.isSampling, isTrue);
+      expect(w.tracker.clock.isRunning, isTrue);
+      _advanceWall(1000);
+      w.src
+        ..positionMs = 6000
+        ..emit();
+      await w.tracker.close();
+      expect(sink.writes.last.durationMs.value, 6000);
+      expect(saved, '[[0,6000]]');
+    });
+
+    test('续播点：先看到 10 分、再打开看到 30 分，退出 app 不退回 10 分', () async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final VideoProgressKey key = VideoProgressKey('web-video-1');
+      Future<void> leaveAt(int minutes) => VideoProgressStore.of(db).record(
+        key,
+        Duration(minutes: minutes).inMilliseconds,
+        source: VideoProgressSource.remotePlayback,
+        durationMs: const Duration(hours: 1).inMilliseconds,
+      );
+      for (final int minutes in <int>[10, 30]) {
+        persistInBackground(
+          persist: () => leaveAt(minutes),
+          onPersistError: (Object e, StackTrace st) => fail('$e'),
+        );
+      }
+      expect(ExitFlushRegistry.instance.inFlightCount, greaterThan(0));
+      await ExitFlushRegistry.instance.flushAll();
+      expect(
+        (await VideoProgressStore.of(db).read(key)).positionMs,
+        const Duration(minutes: 30).inMilliseconds,
+      );
     });
   });
 }

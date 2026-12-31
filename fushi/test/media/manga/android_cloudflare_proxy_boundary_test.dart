@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   test(
     'verification does not turn primary login cookies into JavaScript cookies',
@@ -19,11 +21,19 @@ void main() {
       expect(coordinator, contains('.filter { it.name == "cf_clearance" }'));
       expect(coordinator, contains('.path("/").httpOnly()'));
       expect(coordinator, contains('activeSession.compareAndSet(false, true)'));
-      final String timeout = coordinator.substring(
-        coordinator.indexOf('if (!completed.await(100'),
-        coordinator.indexOf('failure?.let'),
-      );
-      expect(timeout, isNot(contains('activeSession.set(false)')));
+      final String code = maskCommentsAndStrings(coordinator);
+      final Match timeout = RegExp(
+        r'\bif\s*\(\s*!completed\.await\(\s*100\b[^)]*\)\s*\)\s*\{',
+      ).allMatches(code).single;
+      final Match interrupted = RegExp(
+        r'\bcatch\s*\([^)]*InterruptedException\)\s*\{',
+      ).allMatches(code, timeout.end).first;
+      for (final Match branch in <Match>[timeout, interrupted]) {
+        expect(
+          balancedBlockFrom(code, branch.start),
+          isNot(contains('activeSession.set(false)')),
+        );
+      }
     },
   );
   test('Cloudflare browser proxy changes stay inside a non-exported process', () {

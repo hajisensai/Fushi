@@ -15,6 +15,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
@@ -353,17 +354,9 @@ void main() {
     test(
       'didUpdateWidget resets _isClosing so a reused warm page can reclose',
       () {
-        final String src = popupSrc();
-        // warm 复用（Android FlutterEngineCache 缓存 :popup 引擎、finishPopup 只隐藏
-        // Activity 不销毁本 State；同一 State 经 didUpdateWidget 反复复用）下，_close 首次
-        // 把 _isClosing 置 true 后若不复位 → 首次查词关闭后所有关闭路径都被 _close 开头闭锁
-        // 卡死。复位必须落在 didUpdateWidget 里（宿主推来新词=重开），而不是别处。
-        final int idx = src.indexOf('void didUpdateWidget(PopupDictionaryPage');
-        expect(idx, greaterThanOrEqualTo(0), reason: 'didUpdateWidget 必须存在');
-        final int endIdx = src.indexOf('void dispose()', idx);
-        final String body = endIdx > idx
-            ? src.substring(idx, endIdx)
-            : src.substring(idx);
+        final String body = DartSource(
+          popupSrc(),
+        ).bodyCode('didUpdateWidget', owner: '_PopupDictionaryPageState');
         expect(
           body,
           contains('_isClosing = false'),

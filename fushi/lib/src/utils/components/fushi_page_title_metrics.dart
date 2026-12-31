@@ -194,6 +194,10 @@ class FushiPageTitleMetrics {
   /// （[headlineIdleFontSize]）、变淡。主标题不跟着副段缩。
   static const double headlineIdleFontSize = 22;
 
+  /// 并列标题（「浏览」的内容域：视频 / 漫画 / 书 / 游戏，各项同字号）的字号。几项一起
+  /// 当标题，比单个页名小一档；让位规则与页名相同（[fitTitle]）。
+  double get peersFontSize => compact ? 26 : 30;
+
   /// 页名（或标题形态的一级切换）放不下时最多缩到规格字号的这个比例。
   ///
   /// 放不下时的让位顺序（所有模块页同一份，见 `_RenderMastheadLayout`）：

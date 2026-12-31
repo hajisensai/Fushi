@@ -748,6 +748,11 @@ class ReaderSettings {
   Future<void> setVerticalTextOrientation(String v) =>
       _set<String>('vert_text_orient', v);
 
+  /// 中文竖排时把弯引号 “ ” 画成直角引号（见 `ReaderVerticalQuoteFont`）。
+  bool get verticalCornerQuotes => _get<bool>('vert_corner_quotes', true);
+  Future<void> setVerticalCornerQuotes(bool v) =>
+      _set<bool>('vert_corner_quotes', v);
+
   bool get enableTextJustification => _get<bool>('text_justify', false);
   Future<void> setEnableTextJustification(bool v) =>
       _set<bool>('text_justify', v);

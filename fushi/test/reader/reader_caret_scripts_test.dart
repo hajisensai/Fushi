@@ -41,6 +41,19 @@ void main() {
       );
     });
 
+    test('a popup opener passes where the caret lands', () {
+      expect(
+        ReaderCaretScripts.enterInvocation(
+          landing: PopupCaretLanding.mineButton,
+        ),
+        "JSON.stringify(window.fushiCaret.enter('mine'))",
+      );
+      expect(
+        ReaderCaretScripts.refreshInvocation(landing: PopupCaretLanding.text),
+        "JSON.stringify(window.fushiCaret.refresh('text'))",
+      );
+    });
+
     test('move passes the direction token through', () {
       expect(
         ReaderCaretScripts.moveInvocation('left'),

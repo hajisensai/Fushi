@@ -53,6 +53,17 @@ final class AudiobookChangedException extends AudiobookInstallRefused {
       'decided; its files were left unchanged';
 }
 
+/// 增量包（`audiobook_partial_package.dart`）引用的某个文件，本机这本书已经没有了：装不出
+/// 完整的一套。调用方改用整包再来。
+final class AudiobookReuseMissingException extends AudiobookInstallRefused {
+  const AudiobookReuseMissingException(super.bookKey);
+
+  @override
+  String toString() =>
+      'AudiobookReuseMissingException: "$bookKey" no longer has a file this '
+      'partial package relies on; its files were left unchanged';
+}
+
 /// 覆盖的前提：安装切换的那一刻，本机这本书仍是 [revision] 这一版
 /// （`audiobookContentState` 的值）；null = 本机还没有这本书。
 final class AudiobookExpectedContent {

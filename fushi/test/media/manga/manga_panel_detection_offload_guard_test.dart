@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 分镜检测的两条资源不变式（PR #1591 审查）。
 ///
@@ -22,12 +23,6 @@ void main() {
   final File readerPage = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
   );
-
-  String bodyOf(String source, String signature) {
-    final int at = source.indexOf(signature);
-    expect(at, isNonNegative, reason: signature);
-    return source.substring(at, source.indexOf('\n  }\n', at));
-  }
 
   test('分镜检测的解码与预处理不在 UI isolate 上做', () {
     final String source = navigatorFile.readAsStringSync();
@@ -126,10 +121,7 @@ void main() {
     // 高级制卡 / 一键裁到分镜只看模型是否已下载：检测器本身不能再看导航开关，
     // 导航开关的门控只留在翻页调用方。
     final String source = navigatorFile.readAsStringSync();
-    final int start = source.indexOf('Future<PanelDetector?> ensureDetector()');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('Future<PanelDetectionResult> detect(');
-    final String body = source.substring(start, end);
+    final String body = DartSource(source).bodyCode('ensureDetector');
     expect(body.contains('mangaPanelNavigation'), isFalse);
     expect(body.contains('_active'), isFalse);
     // 「模型不可用」要缓存（工厂每次都对整份模型算 sha256），并随下载修订号失效。
@@ -149,10 +141,9 @@ void main() {
       contains('voidprewarm()=>_prewarmer.request();'),
       reason: '预热经单飞调度器，不每翻一页都往串行检测器里丢一个',
     );
-    final String target = bodyOf(
+    final String target = DartSource(
       nav,
-      '  ({int generation, int spread})? _prewarmTarget() {',
-    ).replaceAll(RegExp(r'\s+'), '');
+    ).bodyCode('_prewarmTarget').replaceAll(RegExp(r'\s+'), '');
     expect(
       target,
       contains('if(_disposed||!_host.panelHostAlive||!_active)returnnull;'),
@@ -173,21 +164,21 @@ void main() {
       'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
     ).readAsStringSync();
     for (final String caller in <String>[
-      'Future<void> commitSpread(int target) async {',
-      'Future<void> jumpToPage(int oneBasedPage, {double fraction = 0}) async {',
+      'commitSpread',
+      'jumpToPage',
       // 换阅读模式 / 设置重应用（方向、跨页偏移、模式）时当场预热，不等下一次翻页
       // 再懒检测。
-      'Future<void> toggleReadingMode() async {',
-      'Future<void> reloadAfterPreferences({required bool relayout}) async {',
+      'toggleReadingMode',
+      'reloadAfterPreferences',
     ]) {
       expect(
-        bodyOf(readerNav, caller),
+        DartSource(readerNav).bodyCode(caller),
         contains('_panels.prewarm()'),
         reason: caller,
       );
     }
     // 打开分镜导航开关：从关到开当场预热。
-    expect(bodyOf(nav, '  void _onPrefsChanged() {'), contains('prewarm()'));
+    expect(DartSource(nav).bodyCode('_onPrefsChanged'), contains('prewarm()'));
     expect(
       navFlat,
       contains('prefs.addListener(_onPrefsChanged);'),
@@ -199,14 +190,14 @@ void main() {
   test('页面销毁时释放 detector 的 ONNX session', () {
     final String nav = navigatorFile.readAsStringSync();
     expect(
-      bodyOf(nav, '  void dispose() {').replaceAll(RegExp(r'\s+'), ''),
+      DartSource(nav).bodyCode('dispose').replaceAll(RegExp(r'\s+'), ''),
       contains('_detectorSlot.close()'),
       reason:
           'dispose() 必须关掉 detector 槽（含还在建的那份），'
           '否则每开一本书泄漏一份 ONNX session',
     );
     expect(
-      bodyOf(readerPage.readAsStringSync(), '  void dispose() {'),
+      DartSource(readerPage.readAsStringSync()).bodyCode('dispose'),
       contains('_panels.dispose();'),
     );
   });

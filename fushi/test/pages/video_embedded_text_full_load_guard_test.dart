@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
 // 本地视频内封文本轨的整轨抽取（慢盘上一分钟以上，反馈 ZTDA2WQJj4）期间的播放页接线：
 //  - 抽取期间先借播放器解码出字（桥），抽完换成完整列表；
 //  - 不再用锁住整个字幕菜单的加载状态；用户可以停止读取、直接改选 / 关字幕；

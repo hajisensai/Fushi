@@ -302,13 +302,13 @@ Future<LoadedIptvPlaylist> loadIptvPlaylist({
 }
 
 /// 把读好的频道列表入库：落行与合集（[importIptvChannels]）、记一条「新增」活动、后台补
-/// 台标封面。导入对话框与操作 `video.iptv.import` 同一条，只有 [missing] 不同。
+/// 台标封面。导入对话框与操作 `video.iptv.import` 同一条，只有 [confirmRemoval] 不同。
 Future<IptvPlaylistImportResult> importLoadedIptvPlaylist({
   required FushiDatabase db,
   required VideoBookRepository repo,
   required LoadedIptvPlaylist playlist,
-  IptvMissingChannels missing = IptvMissingChannels.remove,
-  void Function(Map<String, Object?> receipt)? onImported,
+  void Function(IptvRemoval removal)? confirmRemoval,
+  IptvImportUndoSink? undoSink,
 }) async {
   final IptvPlaylistSource source = playlist.source;
   final IptvPlaylistImportResult result = await importIptvChannels(
@@ -316,8 +316,8 @@ Future<IptvPlaylistImportResult> importLoadedIptvPlaylist({
     repo: repo,
     source: source,
     channels: playlist.channels,
-    missing: missing,
-    onImported: onImported,
+    confirmRemoval: confirmRemoval,
+    undoSink: undoSink,
   );
   final String? firstUid = result.firstBookUid;
   if (firstUid != null) {
@@ -395,15 +395,30 @@ List<M3uChannel> acceptedIptvChannels(
     if (c.url.trim().isNotEmpty && (!remote || isNetworkStreamUrl(c.url))) c,
 ];
 
-/// 重复导入时，清单里已经没有的本来源频道怎么办。
-enum IptvMissingChannels {
-  /// 移出本来源的合集；没被用户放进别的合集的整行删除（导入对话框）。连同该频道的标签 /
-  /// 进度一起没，收不回来。
-  remove,
+/// 重复导入时清单里已没有、要从库里拿掉的东西（只列会丢东西的：频道只是换了分组不算）。
+class IptvRemoval {
+  const IptvRemoval({required this.channels, required this.collections});
 
-  /// 原样留在原来的合集里，只加不减（操作 `video.iptv.import`：可撤销，所以这次导入
-  /// 不能删任何已有的东西）。
-  keep,
+  /// 要整行删除的频道。被用户放进别的合集的不在内：它们只离开本来源的合集。
+  final List<VideoBookRow> channels;
+
+  /// 会随之移空而消失的合集。
+  final List<MediaCollectionRow> collections;
+
+  bool get isEmpty => channels.isEmpty && collections.isEmpty;
+}
+
+/// 要记撤销的导入交给 [importIptvChannels] 的收件口。
+class IptvImportUndoSink {
+  const IptvImportUndoSink({required this.onImported, required this.onRemoved});
+
+  /// 落库事务提交后交回这次加了什么（可 JSON 编码）。
+  final void Function(Map<String, Object?> receipt) onImported;
+
+  /// 拿掉旧频道之后、事务提交之前交回这一步改掉的每一行与被删频道的行；抛错则整次导入
+  /// 回滚（备份没存下就不删）。
+  final Future<void> Function(RowUndoLog log, List<VideoBookRow> deleted)
+  onRemoved;
 }
 
 /// [importIptvChannels] 的结果。
@@ -414,7 +429,7 @@ class IptvPlaylistImportResult {
     this.firstBookUid,
     this.removedChannelCount = 0,
     this.addedChannelCount = 0,
-    this.missingChannelCount = 0,
+    this.deletedChannelCount = 0,
   });
 
   /// 本来源当前对应的合集（按分组顺序）。
@@ -433,8 +448,8 @@ class IptvPlaylistImportResult {
   /// 本次新建的频道行数（其余是已有的）。
   final int addedChannelCount;
 
-  /// 本来源里清单已没有、但按 [IptvMissingChannels.keep] 留着的频道行数。
-  final int missingChannelCount;
+  /// 本次从库里删掉的频道行数（清单里已没有、也不在用户自己的合集里）。
+  final int deletedChannelCount;
 }
 
 String _shortDigest(Map<String, Object?> json) => sha256
@@ -471,20 +486,62 @@ String _uniqueCollectionName(String name, Set<String> taken) {
   }
 }
 
-/// 把 [channels] 按分组落成 [source] 这份列表的 playlist 合集（身份规则见文件头）。
+/// 把 [channels] 按分组落成 [source] 这份列表的 playlist 合集（身份规则见文件头）：先加新
+/// 频道，再拿掉清单里已没有的，全在一个事务里。
 ///
-/// [onImported]：落库事务提交后交回这次写下了什么（可 JSON 编码，撤销凭据）——只记本次
-/// 新建的频道行、本次加的合集成员、被重排的成员次序。频道一律只记 uid 去掉来源前缀的
-/// 那一段。
+/// [confirmRemoval]：有旧频道 / 合集要拿掉时、提交之前调用；抛错则整次导入回滚，什么都没
+/// 写。缺省直接拿掉（导入对话框）。
+///
+/// [undoSink]：要记撤销时给，见 [IptvImportUndoSink]。其中「加了什么」只记本次新建的频道
+/// 行、本次加的合集成员、被重排的成员次序；频道一律只记 uid 去掉来源前缀的那一段。
 Future<IptvPlaylistImportResult> importIptvChannels({
   required FushiDatabase db,
   required VideoBookRepository repo,
   required IptvPlaylistSource source,
   required List<M3uChannel> channels,
-  IptvMissingChannels missing = IptvMissingChannels.remove,
-  void Function(Map<String, Object?> receipt)? onImported,
+  void Function(IptvRemoval removal)? confirmRemoval,
+  IptvImportUndoSink? undoSink,
 }) async {
-  final bool keepMissing = missing == IptvMissingChannels.keep;
+  Future<void> Function()? reclaim;
+  Future<IptvPlaylistImportResult> write({required bool ownsCoverLock}) =>
+      _importIptvChannels(
+        db: db,
+        source: source,
+        channels: channels,
+        confirmRemoval: confirmRemoval,
+        undoSink: undoSink,
+        deleteRows: ownsCoverLock
+            ? (List<String> uids) => repo.deleteVideoBooksAndReclaimAssets(
+                uids,
+                compactDatabase: false,
+                deferReclaim: (Future<void> Function() run) => reclaim = run,
+              )
+            : repo.deleteVideoBooks,
+      );
+  final VideoScrapeOperationLease? lease =
+      VideoScrapeOperationGate.tryEnterOperation();
+  // 刮削资料维护正占着操作门：派生缓存的回收要等门，行本身不能等——只删行。
+  if (lease == null) return write(ownsCoverLock: false);
+  try {
+    // 封面锁先于写事务拿：占着写事务等锁会和「持锁写库」的封面写入互相等死。
+    return await VideoCoverMutationGate.runExclusive(() async {
+      final IptvPlaylistImportResult result = await write(ownsCoverLock: true);
+      await reclaim?.call();
+      return result;
+    });
+  } finally {
+    lease.release();
+  }
+}
+
+Future<IptvPlaylistImportResult> _importIptvChannels({
+  required FushiDatabase db,
+  required IptvPlaylistSource source,
+  required List<M3uChannel> channels,
+  required void Function(IptvRemoval removal)? confirmRemoval,
+  required IptvImportUndoSink? undoSink,
+  required Future<void> Function(List<String> uids) deleteRows,
+}) async {
   final List<M3uChannel> accepted = acceptedIptvChannels(
     channels,
     remote: source.isRemote,
@@ -500,7 +557,7 @@ Future<IptvPlaylistImportResult> importIptvChannels({
   final List<int> ids = <int>[];
   String? firstUid;
   int removed = 0;
-  Set<String> staleUids = <String>{};
+  int deleted = 0;
   final Set<String> createdUids = <String>{};
   Map<String, Object?>? receipt;
 
@@ -662,44 +719,14 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         if (ownsMember(i)) i.entryKey.substring(prefix.length),
     ];
     final Map<int, List<String>> orderBefore = <int, List<String>>{
-      if (onImported != null)
+      if (undoSink != null)
         for (final int id in reordering.keys) id: await ownOrder(id),
     };
     // 先加后删：合集绝不瞬时变空（移空会被自动删掉）。
     await db.addAllToCollections(joining, userIntent: false);
-    for (int i = 0; i < groups.length && !keepMissing; i++) {
-      final int collectionId = ids[i];
-      final Set<String> desiredSet = desiredByGroup[i].toSet();
-      final List<MediaCollectionItemRow> current =
-          itemsByCollection[collectionId] ?? const <MediaCollectionItemRow>[];
-      final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
-        for (final MediaCollectionItemRow item in current)
-          if (ownsMember(item) && !desiredSet.contains(item.entryKey))
-            (mediaType: item.mediaType, entryKey: item.entryKey),
-      ];
-      await db.removeAllFromCollection(
-        collectionId,
-        leaving,
-        userIntent: false,
-      );
-      removed += leaving.length;
-    }
     await db.reorderCollectionsAutomatically(reordering);
 
-    // 清单里已没有对应分组的本来源合集：移出本来源的频道（移空即随之删除）。
-    for (final MediaCollectionRow c
-        in keepMissing ? const <MediaCollectionRow>[] : unmatched) {
-      final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
-        for (final MediaCollectionItemRow item
-            in itemsByCollection[c.id] ?? const <MediaCollectionItemRow>[])
-          if (ownsMember(item))
-            (mediaType: item.mediaType, entryKey: item.entryKey),
-      ];
-      await db.removeAllFromCollection(c.id, leaving, userIntent: false);
-      removed += leaving.length;
-    }
-    staleUids = existingOwnUids.difference(desiredAll);
-    if (onImported != null) {
+    if (undoSink != null) {
       final Set<int> existingIds = <int>{
         for (final MediaCollectionRow? c in targets) ?c?.id,
       };
@@ -734,45 +761,102 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         ],
       };
     }
+
+    // 加完再拿掉：合集绝不瞬时变空（移空会被自动删掉）。
+    final Map<int, List<CollectionMemberKey>> leaving =
+        <int, List<CollectionMemberKey>>{};
+    void leave(int collectionId, Set<String> listed) {
+      final List<CollectionMemberKey> gone = <CollectionMemberKey>[
+        for (final MediaCollectionItemRow item
+            in itemsByCollection[collectionId] ??
+                const <MediaCollectionItemRow>[])
+          if (ownsMember(item) && !listed.contains(item.entryKey))
+            (mediaType: item.mediaType, entryKey: item.entryKey),
+      ];
+      if (gone.isEmpty) return;
+      leaving[collectionId] = gone;
+      removed += gone.length;
+    }
+
+    for (int i = 0; i < groups.length; i++) {
+      leave(ids[i], desiredByGroup[i].toSet());
+    }
+    // 清单里已没有对应分组的本来源合集：移出本来源的全部频道。
+    for (final MediaCollectionRow c in unmatched) {
+      leave(c.id, const <String>{});
+    }
+    final Set<String> stale = existingOwnUids.difference(desiredAll);
+    if (leaving.isEmpty && stale.isEmpty) return;
+    Future<List<VideoBookRow>> remove() => _removeMissingChannels(
+      db: db,
+      leaving: leaving,
+      stale: stale,
+      deleteRows: deleteRows,
+    );
+    final List<VideoBookRow> gone;
+    RowUndoLog? log;
+    if (undoSink == null) {
+      gone = await remove();
+    } else {
+      final (List<VideoBookRow> rows, RowUndoLog recorded) = await db
+          .recordRowUndo(remove);
+      gone = rows;
+      log = recorded;
+    }
+    deleted = gone.length;
+    if (confirmRemoval != null) {
+      final Set<int> left = <int>{
+        for (final MediaCollectionRow c in await db.getAllMediaCollections())
+          c.id,
+      };
+      final IptvRemoval removal = IptvRemoval(
+        channels: gone,
+        collections: <MediaCollectionRow>[
+          for (final MediaCollectionRow c in owned)
+            if (!left.contains(c.id)) c,
+        ],
+      );
+      if (!removal.isEmpty) confirmRemoval(removal);
+    }
+    if (log != null) await undoSink!.onRemoved(log, gone);
   });
   if (receipt case final Map<String, Object?> written) {
-    onImported!(written);
+    undoSink!.onImported(written);
   }
-
-  // 不在新清单里的本来源频道行：已经不属于任何合集（没被用户放进别的合集）
-  // 的整行删除，连同台标封面等 app 自有资产；仍被其它合集引用的保留。
-  if (staleUids.isNotEmpty && !keepMissing) {
-    final Set<String> referenced = <String>{
-      for (final MediaCollectionItemRow item
-          in await db.getAllCollectionItems())
-        if (item.mediaType == videoType) item.entryKey,
-    };
-    final List<String> orphans = <String>[
-      for (final String uid in staleUids)
-        if (!referenced.contains(uid)) uid,
-    ];
-    if (orphans.isNotEmpty) {
-      try {
-        await repo.deleteVideoBooksAndReclaimAssets(
-          orphans,
-          compactDatabase: false,
-        );
-      } on StateError {
-        // 刮削资料维护正占着操作门：资产回收要等门，行本身不能等——先只删行，
-        // 封面文件留给下次维护的孤儿清理。
-        await repo.deleteVideoBooks(orphans);
-      }
-    }
-  }
-
   return IptvPlaylistImportResult(
     collectionIds: ids,
     channelCount: accepted.length,
     firstBookUid: firstUid,
     removedChannelCount: removed,
     addedChannelCount: createdUids.length,
-    missingChannelCount: keepMissing ? staleUids.length : 0,
+    deletedChannelCount: deleted,
   );
+}
+
+/// 重复导入的后半步：把 [leaving]（合集 id → 清单里已没有的本来源成员）移出合集，再删掉
+/// [stale] 里没被用户放进别的合集的频道行（不留孤儿行）。返回删掉的行。调用方负责事务。
+Future<List<VideoBookRow>> _removeMissingChannels({
+  required FushiDatabase db,
+  required Map<int, List<CollectionMemberKey>> leaving,
+  required Set<String> stale,
+  required Future<void> Function(List<String> uids) deleteRows,
+}) async {
+  for (final MapEntry<int, List<CollectionMemberKey>> e in leaving.entries) {
+    // 移空的合集随之删除。
+    await db.removeAllFromCollection(e.key, e.value, userIntent: false);
+  }
+  if (stale.isEmpty) return const <VideoBookRow>[];
+  final Set<String> referenced = <String>{
+    for (final MediaCollectionItemRow item in await db.getAllCollectionItems())
+      if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+  };
+  final List<VideoBookRow> orphans = await db.getVideoBooksByBookUids(
+    stale.difference(referenced),
+  );
+  if (orphans.isNotEmpty) {
+    await deleteRows(<String>[for (final VideoBookRow r in orphans) r.bookUid]);
+  }
+  return orphans;
 }
 
 /// 台标下载任务的取消令牌。

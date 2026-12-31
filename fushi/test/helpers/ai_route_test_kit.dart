@@ -35,13 +35,21 @@ class MemoryAiRoutes {
   AiAgentRoutes routes = const AiAgentRoutes();
   final List<AiRouteChoice> choices = <AiRouteChoice>[];
 
+  /// 弹确认时用户怎么答，以及被问过的。
+  AiRouteApiAnswer apiAnswer = AiRouteApiAnswer.approved;
+  final List<AiRouteApiRequest> apiAsks = <AiRouteApiRequest>[];
+
   late final AiAgentRouteHost host = AiAgentRouteHost(
     read: () => routes,
     write: (AiAgentRoutes next) async => routes = next,
+    confirmApi: (AiRouteApiRequest request) async {
+      apiAsks.add(request);
+      return apiAnswer;
+    },
     providerOf: (AiFeature _) => null,
     isAiEnabled: () => true,
     ops: () => _ops,
-    onChoice: (AiRouteChoice choice, AiAgentRoutes _, AiAgentRoutes _) async =>
+    onChoice: (AiRouteChoice choice, AiRouteSaved _) async =>
         choices.add(choice),
   );
 }

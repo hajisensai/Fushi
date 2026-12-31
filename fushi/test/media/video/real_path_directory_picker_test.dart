@@ -67,18 +67,9 @@ void main() {
         isFalse,
         reason: 'addLocalFolder 不得再直接调 getDirectoryPath',
       );
-      final int pickIdx = src.indexOf(
-        'Future<({String path, String? bookmark})?> _pickSourceFolder(',
-      );
-      expect(
-        pickIdx,
-        isNonNegative,
-        reason: '来源视图必须保留 _pickSourceFolder（选目录的唯一出口）',
-      );
-      final int pickEnd = src.indexOf('Future<', pickIdx + 10);
-      final String pickBody = src.substring(
-        pickIdx,
-        pickEnd < 0 ? src.length : pickEnd,
+      final String pickBody = _view.bodyCode(
+        '_pickSourceFolder',
+        owner: 'MediaSourcesViewState',
       );
       expect(
         pickBody.contains('pickRealDirectoryPath('),
@@ -192,11 +183,10 @@ void main() {
       final String src = File(
         'lib/src/media/video/video_import_dialog.dart',
       ).readAsStringSync();
-      final String pickVideo = _methodBody(src, 'Future<void> _pickVideo()');
-      final String pickSubtitle = _methodBody(
+      final String pickVideo = DartSource(src).declarationCode('_pickVideo');
+      final String pickSubtitle = DartSource(
         src,
-        'Future<void> _pickSubtitle()',
-      );
+      ).declarationCode('_pickSubtitle');
 
       // 视频本体要长期落库，必须走**带出处**的真实路径入口（HfXM-ECaE8 / BUG-4243：
       // 出处为临时副本时导入要先挪进持久目录，见 picked_video_copy_adoption_test）。
@@ -239,19 +229,16 @@ void main() {
         'lib/src/media/audiobook/book_import_dialog.dart',
       ).readAsStringSync();
 
-      final String audiobookAudio = _methodBody(
+      final String audiobookAudio = DartSource(
         audiobook,
-        'Future<void> _pickAudioFiles()',
-      );
-      final String bookAudio = _methodBody(book, 'Future<void> _pickAudio()');
-      final String audiobookAlignment = _methodBody(
+      ).declarationCode('_pickAudioFiles');
+      final String bookAudio = DartSource(book).declarationCode('_pickAudio');
+      final String audiobookAlignment = DartSource(
         audiobook,
-        'Future<void> _pickAlignment()',
-      );
-      final String bookSubtitle = _methodBody(
+      ).declarationCode('_pickAlignment');
+      final String bookSubtitle = DartSource(
         book,
-        'Future<void> _pickSubtitle()',
-      );
+      ).declarationCode('_pickSubtitle');
 
       expect(
         audiobookAudio.contains('pickRealFilePaths('),
@@ -341,10 +328,9 @@ void main() {
       final String src = File(
         'lib/src/media/import/real_path_directory_picker.dart',
       ).readAsStringSync();
-      final String fileEntry = _methodBody(
+      final String fileEntry = DartSource(
         src,
-        'Future<String?> pickRealFilePath(',
-      );
+      ).declarationCode('pickRealFilePath');
       // 文件入口存在，且无全文件访问权限时回退（不静默返回 null / 不硬性要求授权）。
       expect(
         fileEntry.isNotEmpty,
@@ -359,10 +345,9 @@ void main() {
         isTrue,
         reason: 'pickRealFilePath 必须委托给带出处的 pickRealFilePathDetailed',
       );
-      final String detailed = _methodBody(
+      final String detailed = DartSource(
         src,
-        'Future<PickedFilePath?> pickRealFilePathDetailed(',
-      );
+      ).declarationCode('pickRealFilePathDetailed');
       expect(
         detailed.isNotEmpty,
         isTrue,
@@ -374,10 +359,9 @@ void main() {
         reason: '桌面/iOS 及安卓无全文件访问必须回退 file_picker（逃生口）',
       );
       expect(
-        _methodBody(
+        DartSource(
           src,
-          'Future<PickedFilePath?> _detailedFallback(',
-        ).contains('_fallbackPickRaw('),
+        ).declarationCode('_detailedFallback').contains('_fallbackPickRaw('),
         isTrue,
         reason: '逃生口最终必须落到 file_picker',
       );
@@ -403,18 +387,4 @@ void main() {
       );
     });
   });
-}
-
-/// 取从 [signature] 起到下一个顶层 `Future<`/`class ` 声明前的方法体切片，供
-/// 源码守卫按方法定位。粗粒度但足够断言「这个方法里出现/不出现某调用」。
-String _methodBody(String src, String signature) {
-  final int idx = src.indexOf(signature);
-  if (idx < 0) return '';
-  final int nextFuture = src.indexOf('Future<', idx + signature.length);
-  final int nextClass = src.indexOf('\nclass ', idx + signature.length);
-  int end = src.length;
-  for (final int cand in <int>[nextFuture, nextClass]) {
-    if (cand >= 0 && cand < end) end = cand;
-  }
-  return src.substring(idx, end);
 }

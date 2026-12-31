@@ -2,10 +2,78 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Argument,
+        ArgumentList,
+        Expression,
+        InstanceCreationExpression,
+        MethodInvocation,
+        NamedArgument,
+        PrefixedIdentifier,
+        SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_guard.dart';
+
+List<Expression> _positionalArgs(ArgumentList list) => <Expression>[
+  for (final Argument a in list.arguments)
+    if (a is! NamedArgument) a.argumentExpression,
+];
+
+/// `Name(...)`，含带 import 前缀的 `m.Name(...)`（未解析时是带接收者的调用）。
+bool _isBareNamedCall(Expression expr, String name) => switch (expr) {
+  MethodInvocation() =>
+    expr.methodName.name == name &&
+        (isBareCall(expr) || receiverOf(expr) is SimpleIdentifier),
+  InstanceCreationExpression() =>
+    constructedNameOf(expr) == (type: name, constructor: null),
+  _ => false,
+};
+
+ArgumentList? _argsOf(Expression expr) => switch (expr) {
+  MethodInvocation() => expr.argumentList,
+  InstanceCreationExpression() => expr.argumentList,
+  _ => null,
+};
+
+bool _isImageFileCall(Expression expr) => switch (expr) {
+  MethodInvocation() =>
+    expr.methodName.name == 'file' &&
+        switch (chainReceiverOf(expr)) {
+          SimpleIdentifier(name: final String cls) => cls == 'Image',
+          PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+            identifier.name == 'Image',
+          _ => false,
+        },
+  InstanceCreationExpression() =>
+    constructedNameOf(expr) == (type: 'Image', constructor: 'file'),
+  _ => false,
+};
+
+bool _isFileImageProvider(
+  Expression? expr, {
+  required bool allowResizedHelper,
+}) {
+  if (expr == null) return false;
+  final Expression u = expr.unParenthesized;
+  if (_isBareNamedCall(u, 'FileImage')) return true;
+  if (allowResizedHelper && _isBareNamedCall(u, 'resizedFileImage')) {
+    return true;
+  }
+  if (_isBareNamedCall(u, 'ResizeImage')) {
+    final ArgumentList? args = _argsOf(u);
+    if (args == null) return false;
+    final List<Expression> positional = _positionalArgs(args);
+    return positional.isNotEmpty &&
+        _isBareNamedCall(positional.first.unParenthesized, 'FileImage');
+  }
+  return false;
+}
 
 /// BUG-2496：本地图片渲染点必须自带解码失败兜底。
 ///
@@ -29,36 +97,48 @@ import '../helpers/source_guard.dart';
 /// 组件从不把传入的 `Image` 挂进树，`errorBuilder` 在那里是死代码——它的兜底是对话框
 /// 自己在同一 completer 上挂带 `onError` 的 `ImageStreamListener`，本守卫第二条单独钉。
 void main() {
-  // 形态 → 该调用实参里必须出现的兜底参数名。
-  // precacheImage 不传 onError 时会自己 FlutterError.reportError（silent），
-  // 画廊前后两张相邻图同帧预热正是错误日志里「两条同毫秒」的形状。
-  final Map<RegExp, String> bareForms = <RegExp, String>{
-    RegExp(r'\bImage\.file\('): 'errorBuilder:',
-    RegExp(
-      r'\bImage\(\s*image:\s*(?:(?:ResizeImage\(\s*)?FileImage|resizedFileImage)\(',
-    ): 'errorBuilder:',
-    RegExp(r'\bprecacheImage\(\s*(?:ResizeImage\(\s*)?FileImage\('): 'onError:',
-  };
-
   test(
     'lib/ 下每个裸 Image.file / Image(image: FileImage) 带 errorBuilder、precacheImage(FileImage) 带 onError',
     () {
+      const List<String> needles = <String>[
+        'Image.file',
+        'FileImage',
+        'resizedFileImage',
+      ];
       final List<String> offenders = <String>[];
       int hits = 0;
       for (final SourceFile f in dartSourcesUnder('lib')) {
-        final String src = f.text.replaceAll('\r\n', '\n');
-        final String code = maskComments(src);
-        for (final MapEntry<RegExp, String> form in bareForms.entries) {
-          for (final Match m in form.key.allMatches(code)) {
-            hits++;
-            // 锚点落在最外层调用的左括号后一位 → 括号配平取整个调用实参文本。
-            final int open = code.indexOf('(', m.start);
-            final EnclosingCall call = enclosingCall(src, open + 1);
-            if (!maskComments(call.text).contains(form.value)) {
-              final int line =
-                  '\n'.allMatches(src.substring(0, m.start)).length + 1;
-              offenders.add('${f.path}:$line');
+        if (!mentionsAny(f.masked, needles)) continue;
+        for (final Expression expr in nodesOf<Expression>(f.unit)) {
+          String? requiredParam;
+          if (_isImageFileCall(expr)) {
+            requiredParam = 'errorBuilder';
+          } else if (_isBareNamedCall(expr, 'Image') &&
+              _isFileImageProvider(
+                namedArgumentOf(expr, 'image'),
+                allowResizedHelper: true,
+              )) {
+            requiredParam = 'errorBuilder';
+          } else if (expr is MethodInvocation &&
+              expr.methodName.name == 'precacheImage') {
+            final List<Expression> positional = _positionalArgs(
+              expr.argumentList,
+            );
+            if (positional.isNotEmpty &&
+                _isFileImageProvider(
+                  positional.first,
+                  allowResizedHelper: false,
+                )) {
+              requiredParam = 'onError';
             }
+          }
+          if (requiredParam == null) continue;
+          hits++;
+          if (namedArgumentOf(expr, requiredParam) == null) {
+            final int line = f.unit.lineInfo
+                .getLocation(expr.offset)
+                .lineNumber;
+            offenders.add('${f.path}:$line');
           }
         }
       }
@@ -66,7 +146,7 @@ void main() {
       expect(
         hits,
         greaterThanOrEqualTo(8),
-        reason: '扫描面异常（命中太少），先核对 lib/ 路径与正则',
+        reason: '扫描面异常（命中太少），先核对 lib/ 路径与 AST 判据',
       );
       expect(
         offenders,

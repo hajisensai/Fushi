@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'reader_fushi_page_source_corpus.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-3434 / 反馈 miuMwosYbx：有声书「歌词模式」里打开高级制卡，「前加一句 /
 /// 后加一句」一点就灰掉、句子数不变。
@@ -14,29 +13,18 @@ import 'video_fushi_page_source_corpus.dart';
 /// `cueContextNeighbors`（切法本身由 mining_sentence_draft_test.dart 覆盖）。阅读器页
 /// 依赖 WebView + 有声书播放器，无头 widget 测试驱动不了，这里用源码扫描钉死接线。
 void main() {
-  late String reader;
-  late String video;
-
-  setUpAll(() {
-    reader = readReaderPageSource();
-    video = readVideoFushiSource();
-  });
-
-  String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
+  final DartSource video = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
 
   test(
     'reader set-context routes lyrics mode before touching the body WebView',
     () {
-      final String set = region(
-        reader,
-        'Future<int> onSetSentenceContextToDraft(int prevCount, int nextCount) async {',
-        'surroundingSentencesInvocation(',
+      final String set = readerPage.declarationCode(
+        'onSetSentenceContextToDraft',
       );
       final int lyrics = set.indexOf('if (_lyrics.mode) {');
       expect(lyrics, greaterThanOrEqualTo(0));
@@ -57,10 +45,8 @@ void main() {
   test(
     'lyrics context takes neighbouring lyric cues via the shared helper',
     () {
-      final String full = region(
-        reader,
-        'int _setLyricsSentenceContextToDraft(int prevCount, int nextCount) {',
-        'return _mining.draft.length;',
+      final String full = readerPage.declarationCode(
+        '_setLyricsSentenceContextToDraft',
       );
       expect(full, contains('final AudioCue? anchor = _audiobook.lookupCue;'));
       expect(full, contains('_lyrics.cueList.indexOf(anchor)'));
@@ -76,11 +62,7 @@ void main() {
   );
 
   test('video subtitle context reuses the same helper (one slicing rule)', () {
-    final String set = region(
-      video,
-      'Future<int> _setSentenceContextToDraft(int prevCount, int nextCount) async {',
-      'Future<int> _clearSentenceDraft(',
-    );
+    final String set = video.declarationCode('_setSentenceContextToDraft');
     // 视频按「同时显示的多行合一句」切，元素类型是 List<AudioCue>，调用带泛型实参。
     expect(set, matches(RegExp(r'cueContextNeighbors(<[\w<>, ]*>)?\(')));
     // 不再各自手写 clamp 切片。

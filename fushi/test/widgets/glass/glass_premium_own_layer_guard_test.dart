@@ -28,44 +28,10 @@ import 'package:test/test.dart';
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
 
-/// 返回 `GlassContainer(` 调用的实参文本（括号配平）。
-List<({int line, String args})> _glassContainerCalls(String source) {
-  final List<({int line, String args})> calls = <({int line, String args})>[];
-  final RegExp open = RegExp(r'\bGlassContainer\(');
-  for (final RegExpMatch m in open.allMatches(source)) {
-    int depth = 1;
-    int i = m.end;
-    while (depth > 0 && i < source.length) {
-      final String c = source[i];
-      if (c == '(') depth++;
-      if (c == ')') depth--;
-      i++;
-    }
-    final int line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
-    calls.add((line: line, args: source.substring(m.end, i - 1)));
-  }
-  return calls;
-}
-
-/// `quality:` 实参的完整表达式（括号配平，止于顶层逗号）；没有该实参时 null。
-/// 旧写法 `[^,\n]+` 会把 `fushiGlassQuality(context, prominent: true)` 截成
-/// `fushiGlassQuality(context`，内联 premium 全部漏判，守卫空转。
-String? _qualityExpr(String args) {
-  final RegExpMatch? m = RegExp(r'\bquality:\s*').firstMatch(args);
-  if (m == null) return null;
-  int depth = 0;
-  int i = m.end;
-  while (i < args.length) {
-    final String c = args[i];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') {
-      if (depth == 0) break;
-      depth--;
-    }
-    if (c == ',' && depth == 0) break;
-    i++;
-  }
-  return args.substring(m.end, i).trim();
+Iterable<Expression> _glassContainerCalls(String source) sync* {
+  if (!source.contains('GlassContainer')) return;
+  final CompilationUnit unit = _units[source] ??= DartSource(source).unit;
+  yield* callsNamed(unit, 'GlassContainer');
 }
 
 bool _mayBePremium(String qualityExpr, String source) {
@@ -73,13 +39,10 @@ bool _mayBePremium(String qualityExpr, String source) {
       qualityExpr.contains('GlassQuality.premium')) {
     return true;
   }
-  final RegExpMatch? ident = RegExp(
-    r'^([A-Za-z_]\w*)$',
-  ).firstMatch(qualityExpr.trim());
-  if (ident == null) return false;
+  if (!RegExp(r'^[A-Za-z_]\w*$').hasMatch(qualityExpr)) return false;
   // 同文件里由 prominent / premium 初始化或赋值的变量：按语法树取右值（注释掉的
   // 诱饵不算，右值里的分号也不会把它截断）。
-  return _valuesAssignedTo(ident.group(1)!, source).any(
+  return _valuesAssignedTo(qualityExpr, source).any(
     (String value) =>
         value.contains('prominent: true') ||
         value.contains('GlassQuality.premium'),
@@ -110,14 +73,15 @@ void main() {
     final List<String> offenders = <String>[];
     for (final SourceFile entity in dartSourcesUnder('lib')) {
       final String source = entity.text;
-      for (final ({int line, String args}) call in _glassContainerCalls(
-        source,
-      )) {
-        final String? quality = _qualityExpr(call.args);
+      for (final Expression call in _glassContainerCalls(source)) {
+        final String? quality = namedArgumentOf(call, 'quality')?.toSource();
         if (quality == null) continue;
         if (!_mayBePremium(quality, source)) continue;
-        if (!call.args.contains('useOwnLayer:')) {
-          offenders.add('${entity.path}:${call.line}');
+        if (namedArgumentOf(call, 'useOwnLayer') == null) {
+          final int line = _units[source]!.lineInfo
+              .getLocation(call.offset)
+              .lineNumber;
+          offenders.add('${entity.path}:$line');
         }
       }
     }
@@ -131,7 +95,7 @@ void main() {
   });
 
   test('scanner sees the known premium surfaces', () {
-    // 反向自检：扫描器真能认出 premium 调用点（防止正则失效后守卫空转）。
+    // 反向自检：扫描器真能认出 premium 调用点（防止解析失效后守卫空转）。
     final String nav = File(
       'lib/src/utils/adaptive/adaptive_navigation.dart',
     ).readAsStringSync();
@@ -139,8 +103,8 @@ void main() {
     // 底栏已换成库的 GlassTabBar，自己管渲染层。lib 里现在没有「由 prominent
     // 赋值的局部变量」写法，用样本钉住那条解析分支。
     List<String> premiumIn(String source) => <String>[
-      for (final ({int line, String args}) call in _glassContainerCalls(source))
-        if (_qualityExpr(call.args) case final String q
+      for (final Expression call in _glassContainerCalls(source))
+        if (namedArgumentOf(call, 'quality')?.toSource() case final String q
             when _mayBePremium(q, source))
           q,
     ];
@@ -166,14 +130,9 @@ Widget build(BuildContext context) {
     final String source = File(
       'lib/src/utils/adaptive/adaptive_platform.dart',
     ).readAsStringSync();
-    final int start = source.indexOf(
-      'bool Function() debugShaderFilterSupported',
-    );
-    final int end = source.indexOf('/// 当前上下文是否走「玻璃」', start);
-    expect(start, isNonNegative);
-    final String body = source.substring(
-      start,
-      end > start ? end : source.length,
+    final DartSource platform = DartSource(source);
+    final String body = platform.code(
+      platform.initializer('debugShaderFilterSupported'),
     );
     expect(body, contains('ImageFilter.isShaderFilterSupported'));
     for (final String banned in <String>[

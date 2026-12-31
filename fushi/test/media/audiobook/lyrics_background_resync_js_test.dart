@@ -6,6 +6,8 @@ import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
+import 'package:html/parser.dart' as html;
+import '../../helpers/source_guard.dart';
 
 /// BUG-3777 R2：歌词层在后台 / 节流后回前台的两处 JS 行为（node vm 真跑生成文档里的
 /// 脚本片段）。
@@ -52,14 +54,6 @@ String _doc() => LyricsModeHtml.generate(
   theme: _theme,
 );
 
-String _between(String doc, String start, String end) {
-  final int from = doc.indexOf(start);
-  if (from < 0) throw StateError('生成文档里找不到 $start');
-  final int to = doc.indexOf(end, from);
-  if (to < 0) throw StateError('生成文档里找不到 $end');
-  return doc.substring(from, to + end.length);
-}
-
 Future<void> _runJs(String code) async {
   final Directory dir = Directory.systemTemp.createTempSync('lyrics-bg-');
   try {
@@ -75,13 +69,26 @@ Future<void> _runJs(String code) async {
 }
 
 void main() {
-  final String doc = _doc();
+  final String script = html
+      .parse(_doc())
+      .querySelectorAll('script')
+      .map((e) => e.text)
+      .join('\n');
 
   test('扫过进度按发送时刻补上 JS 执行延迟', () async {
-    final String js = _between(
-      doc,
-      'function __lyricsProgressAtArrival(',
-      '\n};',
+    final String js = balancedBlockFrom(
+      script,
+      anchorIndex(
+        script,
+        'function __lyricsProgressAtArrival(',
+        lexicon: SourceLexicon.js,
+      ),
+      openSearchFrom: anchorIndex(
+        script,
+        'window.__lyricsSetProgress = function',
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
     );
     await _runJs('''
 const assert = require('node:assert/strict');
@@ -120,11 +127,10 @@ console.log('LYRICS_BG_OK');
   });
 
   test('文档变回可见时请 Dart 重推快照，变不可见不请', () async {
-    final String js = _between(
-      doc,
-      "document.addEventListener('visibilitychange'",
-      '\n});',
-    );
+    final String js = enclosingCallOf(
+      script,
+      "'visibilitychange', function()",
+    ).text;
     await _runJs('''
 const assert = require('node:assert/strict');
 const listeners = {};

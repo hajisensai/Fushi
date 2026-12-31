@@ -63,15 +63,6 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// 音乐专辑封面 `<documents>/music_covers/<发行 MBID>.jpg`（`music_albums.cover_path` 指着）。
-  /// 全是 app 生成的图，按条目放开删除由封面岛 `MusicCoverStorageOwner` 给出。
-  musicCovers(
-    id: 'music_covers',
-    relativePath: 'music_covers',
-    category: StorageCategoryId.covers,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
   /// `<documents>/thumbnails`：用户手设的书籍封面（override 缩略图）与刮削图 / 撤销备份。
   thumbnails(
     id: 'thumbnails',
@@ -1556,15 +1547,6 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 主题曲识别抽出来的音频片段 `<专属临时根>/fushi_theme_song`。
-  themeSongTemp(
-    id: 'theme_song_temp',
-    root: StorageRootId.scratch,
-    relativePath: 'fushi_theme_song',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
   /// 漫画有声包导出交给系统分享面板的暂存（每次导出一个子目录） `<专属临时根>/fushi_manga_audio_share`。
   mangaAudioShareTemp(
     id: 'manga_audio_share_temp',
@@ -1597,15 +1579,6 @@ enum AppStorageArea implements StorageArea {
     id: 'music_analysis_temp',
     root: StorageRootId.scratch,
     relativePath: 'fushi_music_analysis',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
-  /// 音乐声纹识别解码出来的 PCM 中间文件 `<专属临时根>/fushi_music_acoustid`。
-  musicAcoustidTemp(
-    id: 'music_acoustid_temp',
-    root: StorageRootId.scratch,
-    relativePath: 'fushi_music_acoustid',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

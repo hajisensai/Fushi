@@ -20,26 +20,17 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// fork 的 WebView 实现源码（相对 `fushi/` 的测试 cwd）。
 const String _forkSourcePath =
     '../packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp';
-
-/// 取出 `InAppWebView::[name]` 的函数体源码（到下一个成员函数定义为止）。
-/// 在 main() 顶层调用，故不能用 expect（那是 OutsideTestException），直接抛。
-String _memberSource(String src, String name) {
-  final int start = src.indexOf('InAppWebView::$name(');
-  if (start < 0) {
-    throw StateError('InAppWebView::$name 必须存在（守卫依赖它作为 settings 下发点）');
-  }
-  final int next = src.indexOf('\n  }\n', start);
-  return src.substring(start, next == -1 ? src.length : next);
-}
 
 void main() {
   final String src = File(_forkSourcePath).readAsStringSync();
 
   test('① 创建路径 prepare() 里关掉 status bar（BUG-1105）', () {
-    final String prepare = _memberSource(src, 'prepare');
+    final String prepare = methodBody(src, 'void InAppWebView::prepare(');
     expect(
       prepare.contains('put_IsStatusBarEnabled(FALSE)'),
       isTrue,
@@ -57,7 +48,10 @@ void main() {
   });
 
   test('② 热更新路径 setSettings() 里同样关掉', () {
-    final String setSettings = _memberSource(src, 'setSettings');
+    final String setSettings = methodBody(
+      src,
+      'void InAppWebView::setSettings(',
+    );
     expect(
       setSettings.contains('put_IsStatusBarEnabled(FALSE)'),
       isTrue,
@@ -72,7 +66,9 @@ void main() {
     // 加开关就得再 vendor 一个包。真加了字段，下面这个断言会红——那时请连同
     // 本注释一起重写，别默默删掉断言。
     expect(
-      src.contains('fl_map_contains_not_null(newSettingsMap, "statusBar'),
+      maskComments(
+        src,
+      ).contains('fl_map_contains_not_null(newSettingsMap, "statusBar'),
       isFalse,
       reason:
           '本仓没有 fork flutter_inappwebview_platform_interface，'

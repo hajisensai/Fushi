@@ -10,10 +10,12 @@ import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_route_ops.dart';
 
+import 'package:fushi/src/ai/mcp/ai_api_confirm.dart';
 import 'package:fushi/src/ai/mcp/ai_mcp_tool_host.dart'
     show kAiMcpSessionPrefix;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart' show kCliOpSessionId;
 
@@ -28,6 +30,8 @@ AiAgentRouteHost aiAgentRouteHostOf(
 ) => aiAgentRouteHostFor(
   prefs: () => context.preferences,
   database: () => context.appModel.database,
+  confirmApi: (AiRouteApiRequest request) =>
+      confirmAiRouteApi(context, request),
   ops: () => <String>{
     for (final CtlRoute route in routes())
       if (route.decl case final OpSpec decl) decl.id,
@@ -38,6 +42,7 @@ AiAgentRouteHost aiAgentRouteHostFor({
   required PreferencesRepository Function() prefs,
   required FushiDatabase Function() database,
   required Set<String> Function() ops,
+  required AiRouteApiConfirm confirmApi,
   DateTime Function() clock = DateTime.now,
 }) => AiAgentRouteHost(
   read: () => prefs().aiAgentRoutes,
@@ -46,19 +51,24 @@ AiAgentRouteHost aiAgentRouteHostFor({
   providerOf: (AiFeature feature) => prefs().storedAiFeatureAssignments
       .configured(feature, prefs().aiProviders),
   ops: ops,
+  confirmApi: confirmApi,
   isAiEnabled: () => prefs().moduleEnabled(ModuleId.ai),
-  onChoice: (AiRouteChoice choice, AiAgentRoutes before, AiAgentRoutes after) =>
-      recordAiRouteChoice(
-        database(),
-        choice,
-        before,
-        after,
-        sessionId: choice.origin == CtlCallOrigin.mcp
-            ? '${kAiMcpSessionPrefix}anonymous'
-            : kCliOpSessionId,
-        clock: clock,
-      ),
+  onChoice: (AiRouteChoice choice, AiRouteSaved saved) => recordAiRouteChoice(
+    database(),
+    choice,
+    saved,
+    sessionId: choice.origin == CtlCallOrigin.mcp
+        ? '${kAiMcpSessionPrefix}anonymous'
+        : kCliOpSessionId,
+    clock: clock,
+  ),
 );
 
-List<FushiOp> buildAiRouteOps(AiAgentRouteHost host) =>
-    buildAiRouteOpsFor(host: host);
+List<FushiOp> buildAiRouteOps(
+  AiAgentRouteHost host, {
+  required FushiDatabase Function() database,
+}) => buildAiRouteOpsFor(
+  host: host,
+  pendingView: (Map<String, Object?> page) async =>
+      (await CtlLockedWorks.load(database())).aiPending(page),
+);

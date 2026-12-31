@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
@@ -19,13 +20,15 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/tts_cast_submission.dart' show kTtsCastLineFields;
 import 'package:fushi_audio/fushi_audio.dart' show Audiobook;
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow, StoredPath;
+import 'package:fushi_core/fushi_core.dart'
+    show EpubBookRow, FushiDatabase, StoredPath, TagHostKind;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
@@ -293,6 +296,7 @@ void main() {
 
   /// 书架上当作没有的书（没有 / 上锁）。
   late Set<String> hiddenBooks;
+  late CtlLockedWorks locks;
 
   /// 一张 [width]×[height] 的图，返回绝对路径。
   String picture(String name, int width, int height) {
@@ -329,6 +333,7 @@ void main() {
     aiAssigned = true;
     series = null;
     hiddenBooks = <String>{};
+    locks = CtlLockedWorks.none;
     tasks = TtsCastAnnotateTasks(
       runner: (TtsCastAnnotateTask task) => annotator(task),
       blocker: (String _) => annotateBlocker,
@@ -380,6 +385,7 @@ void main() {
           height: 60,
         ),
       ],
+      lockedWorks: () async => locks,
     );
     ops = buildTtsStudioOpsFor(
       OpDescribeKit(OpContext(ref: _UnusedRef())),
@@ -654,6 +660,20 @@ void main() {
     );
     expect(ended.terminal, isTrue);
     expect(ended.succeeded, isFalse);
+
+    // 起了任务之后书才上锁：读数只剩状态。
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.insertEpubBook(_row('b1', 'epub').toCompanion(true));
+    await db.setMediaLocked(TagHostKind.epub, 'b1', true);
+    locks = await CtlLockedWorks.load(db);
+    final OpTaskStatus shown = await opOf(TtsStudioOps.render).taskStatus!(
+      'book:b1@$id',
+    );
+    expect(shown.summary, startsWith('render cancelled'));
+    expect((shown.data! as Map<String, Object?>)['locked'], isTrue);
+    expect((shown.data! as Map<String, Object?>)['voice'], isNull);
+    locks = CtlLockedWorks.none;
 
     final OpUndo undo = opOf(TtsStudioOps.cancel).undo!;
     final Map<String, Object?> payload = <String, Object?>{

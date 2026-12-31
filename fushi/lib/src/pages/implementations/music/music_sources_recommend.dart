@@ -221,7 +221,7 @@ class MusicSourcesRecommendView extends ConsumerStatefulWidget {
   /// 宿主持有时的选中来源 key；null = 全部。
   final String? selectedSource;
 
-  /// 插件推荐列表最前面跟着滚动的一块（曲库「继续收听」，与曲库各分区一样当首块、
+  /// 插件推荐列表最前面跟着滚动的一块（搜索框 + 曲库「继续收听」，与曲库各分区一样当首块、
   /// 不钉在列表上方）。只在插件推荐面板（全部 / 单个插件）里出现。
   final Widget? leading;
 

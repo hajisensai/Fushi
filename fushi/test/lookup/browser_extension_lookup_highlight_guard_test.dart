@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1150 守卫：浏览器扩展查词「弹窗钉在被查词旁 + 高亮词」（yomitan 式）源码扫描。
 /// 不依赖真机/真浏览器，守住实现不被回退到「贴鼠标坐标、无高亮」。两份扩展镜像
 /// （随 app 打包的 assets/ 与真源 tools/）都守，且必须逐字节一致。
@@ -18,16 +20,8 @@ void main() {
   final File assetsContent = File('assets/browser_extension/content.js');
   final File toolsContent = File('../tools/browser-extension/content.js');
 
-  /// 截出顶层函数 `function <name>() {` 的完整函数体（到列 0 的 `}` 为止）。
-  /// 不用「起点 + 固定字符数」窗口：函数里多几行注释/新语句就会把要断言的调用
-  /// 挤出窗口，制造与不变式无关的假红——PR #804 往 fushiRemoveContainer 头部插了
-  /// generation 推进与埋点复位，正是这样把 clearSelection() 挤出了旧的 800 字窗口。
-  String topLevelFunctionBody(String src, String header) {
-    final int start = src.indexOf(header);
-    if (start < 0) return '';
-    final int end = src.indexOf('\n}\n', start);
-    return end < 0 ? src.substring(start) : src.substring(start, end);
-  }
+  String jsFunction(String src, String signature) =>
+      methodBody(src, signature, lexicon: SourceLexicon.js);
 
   group('TODO-1150 扩展查词贴词定位+高亮守卫', () {
     for (final File content in <File>[assetsContent, toolsContent]) {
@@ -119,7 +113,7 @@ void main() {
             reason: '${content.path} 关窗未调用 clearSelection 撤高亮',
           );
           // clearSelection 必须落在 fushiRemoveContainer（统一关窗点）里。
-          final String removeBody = topLevelFunctionBody(
+          final String removeBody = jsFunction(
             src,
             'function fushiRemoveContainer()',
           );
@@ -169,10 +163,9 @@ void main() {
             reason: '${content.path} 覆盖层未穿透点击',
           );
           // 取 rects 只读 selection.ranges + Range.getClientRects，不做 DOM 包裹。
-          final int rectsIdx = src.indexOf('function fushiSelectionRects(');
-          final String rectsBody = src.substring(
-            rectsIdx,
-            (rectsIdx + 900).clamp(0, src.length),
+          final String rectsBody = jsFunction(
+            src,
+            'function fushiSelectionRects(',
           );
           expect(
             rectsBody.contains('window.fushiSelection.selection') &&
@@ -189,7 +182,7 @@ void main() {
             reason: '${content.path} fushiRender 未改画覆盖层高亮',
           );
           // 关窗即撤覆盖层高亮（高亮跟随弹窗生命周期）。
-          final String removeBody2 = topLevelFunctionBody(
+          final String removeBody2 = jsFunction(
             src,
             'function fushiRemoveContainer()',
           );
@@ -290,7 +283,8 @@ void main() {
           // keydown（指针静止按 Shift）共用 fushiShiftHoverAt：mousemove 把「纯悬停」
           // (e.buttons === 0) 作为 clearNativeSelection 实参传进去，由共同入口清；keydown
           // 传 false（单按 Shift 不扩选，清了反而毁掉用户要 Shift+点击扩的选区）。
-          final int mmIdx = src.indexOf(
+          final String code = maskJsComments(src);
+          final int mmIdx = code.indexOf(
             "document.addEventListener('mousemove'",
           );
           expect(
@@ -298,13 +292,10 @@ void main() {
             greaterThanOrEqualTo(0),
             reason: '${content.path} 缺 mousemove 监听器',
           );
-          // 截到监听器自身的收尾 `\n});\n`，不用固定字符窗口：扫描延迟（反馈 L4Vhk0hOjM）
-          // 在监听器里加了一段计时分支，就把末尾这次调用挤出了旧的 900 字窗口（同
-          // topLevelFunctionBody 注释里 PR #804 的假红）。
-          final int mmEnd = src.indexOf('\n});\n', mmIdx);
-          final String mmBody = src.substring(
+          final String mmBody = balancedBlockFrom(
+            code,
             mmIdx,
-            mmEnd < 0 ? src.length : mmEnd,
+            lexicon: SourceLexicon.js,
           );
           expect(
             RegExp(
@@ -315,7 +306,7 @@ void main() {
                 '${content.path} mousemove 未把纯悬停(e.buttons === 0)交给 '
                 'fushiShiftHoverAt 清原生选区',
           );
-          final String hoverBody = topLevelFunctionBody(
+          final String hoverBody = jsFunction(
             src,
             'function fushiShiftHoverAt(',
           );

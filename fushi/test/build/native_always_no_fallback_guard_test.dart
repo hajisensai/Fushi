@@ -4768,11 +4768,11 @@ final class _ArgumentErrorEscape {
       // 没写构造函数的类有隐式的无名构造。
       if (named.isEmpty) unnamed = true;
       bool constructs(Expression e) => switch (e) {
-        InstanceCreationExpression(:final ConstructorName constructorName) =>
-          constructorName.type.name.lexeme == name &&
-              switch (constructorName.name) {
+        InstanceCreationExpression() =>
+          constructedNameOf(e).type == name &&
+              switch (constructedNameOf(e).constructor) {
                 null => unnamed,
-                final SimpleIdentifier n => named.contains(n.name),
+                final String n => named.contains(n),
               },
         MethodInvocation(:final SimpleIdentifier methodName)
             when _isName(chainReceiverOf(e), name) =>
@@ -5007,8 +5007,7 @@ Expression _unwrap(Expression e) {
 /// 一次就地构造（未解析的语法树里构造与调用同形）：`[const|new] T(…)`、`T<…>(…)`、
 /// `T.named(…)`（`T` 大写开头）——返回 `T`；不是构造返回 null。
 String? _constructedType(Expression e) => switch (e) {
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme,
+  InstanceCreationExpression() => constructedNameOf(e).type,
   final MethodInvocation m when isBareCall(m) && _upper(m.methodName.name) =>
     m.methodName.name,
   // 级联段（`T..f()`）不是构造：按同一选择子链取 `T.named(…)` 的 `T`。
@@ -5022,8 +5021,7 @@ String? _constructedType(Expression e) => switch (e) {
 /// `throw` 的值以哪个类型名打头（`throw X(…)`、`throw X.named(…)`、`throw const X()`、
 /// `throw X.field`）：沿接收者链找最左边那个大写开头的名字；不是这种写法返回 null。
 String? _thrownTypeName(Expression e) => switch (e) {
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme,
+  InstanceCreationExpression() => constructedNameOf(e).type,
   final MethodInvocation m when isBareCall(m) =>
     _upper(m.methodName.name) ? m.methodName.name : null,
   // 级联的值就是级联目标（`throw X()..f()` 抛的是 `X`）。
@@ -6303,10 +6301,12 @@ Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
         _ => '',
       };
       args = invocation.argumentList;
-    case InstanceCreationExpression(:final ConstructorName constructorName):
-      final String type = constructorName.type.name.lexeme;
-      callee = constructorName.name?.name ?? type;
-      qualifier = constructorName.name == null ? null : type;
+    case InstanceCreationExpression():
+      final (:String type, :String? constructor) = constructedNameOf(
+        invocation,
+      );
+      callee = constructor ?? type;
+      qualifier = constructor == null ? null : type;
       args = invocation.argumentList;
     default:
       return;

@@ -12,19 +12,18 @@
 // （assets/popup/popup.js 的 mine 分支只在 ankiConnect 为真时才有动作），
 // 于是用户无法区分"制卡失败了"和"我没点到按钮"。
 
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, Block, FunctionBody, IfStatement, ForStatement, Statement;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 const String _controllerPath =
     'lib/src/lookup/gal_hook_text_overlay_controller.dart';
 const String _ingameControllerPath =
     'lib/src/lookup/gal_ingame_lookup_controller.dart';
-const String _handlerSignature =
-    'OverlayMiningHandler _ingameMiningHandlerFor(';
-const String _resolverSignature = 'String? _resolveIngameMiningLineId(';
 const String _toastCall = 'FushiToast.show(';
 const String _failureReturn = "'ankiConnect': false";
 
@@ -61,16 +60,17 @@ List<String> findSilentIngameMiningFailure(String handlerBody) {
 }
 
 void main() {
+  final DartSource overlay = DartSource.file(_controllerPath);
+  final String handlerCode = overlay.bodyCode('_ingameMiningHandlerFor');
+
   group('BUG-1734 游戏内制卡失败必须可见', () {
     test('真文件：失败分支先 toast 再返回', () {
-      final String src = File(_controllerPath).readAsStringSync();
-      final String body = methodBody(src, _handlerSignature);
+      final String body = handlerCode;
       expect(findSilentIngameMiningFailure(body), isEmpty);
     });
 
     test('真文件：两种失败原因分开报（没有台词 / 对不上当前这句）', () {
-      final String src = File(_controllerPath).readAsStringSync();
-      final String body = maskComments(methodBody(src, _handlerSignature));
+      final String body = handlerCode;
       // 用户要做的动作完全不同：换线程 vs 重新点这一句。共用一条文案等于没分。
       expect(
         body.contains('game_hook_mining_no_session_lines'),
@@ -87,11 +87,8 @@ void main() {
 
   group('游戏内命中必须按 TextSlot.seq 绑定 mining lineId', () {
     test('hit.textGeneration 贯穿 resolver，存在 generation 时禁止文本降级', () {
-      final String ingameSource = File(
-        _ingameControllerPath,
-      ).readAsStringSync();
       final String runLookup = compactCode(
-        methodBody(ingameSource, 'Future<void> _runLookup('),
+        DartSource.file(_ingameControllerPath).bodyCode('_runLookup'),
       );
       expect(
         runLookup.contains(
@@ -101,23 +98,25 @@ void main() {
         reason: 'native TextSlot.seq 必须从 hit.textGeneration 传入 mining resolver',
       );
 
-      final String overlaySource = File(_controllerPath).readAsStringSync();
-      final String resolver = compactCode(
-        methodBody(overlaySource, _resolverSignature),
+      final FunctionBody body = overlay.body('_resolveIngameMiningLineId');
+      final String resolver = compactCode(overlay.code(body));
+      final IfStatement gate = nodesOf<IfStatement>(body).singleWhere(
+        (IfStatement node) =>
+            sameCode(node.expression.toSource(), 'textGeneration != null'),
       );
-      final int sequenceGate = resolver.indexOf('if(textGeneration!=null)');
-      final int sequenceMatch = resolver.indexOf(
-        'entry.sourceSequence==textGeneration',
-      );
-      final int textFallback = resolver.indexOf(
-        'finalTexthookerLineEntrylatest=lines.last',
-      );
-      expect(sequenceGate, greaterThanOrEqualTo(0));
-      expect(sequenceMatch, greaterThan(sequenceGate));
-      expect(textFallback, greaterThan(sequenceMatch));
+      final Block sequence = gate.thenStatement as Block;
       expect(
-        resolver.substring(sequenceMatch, textFallback).contains('returnnull;'),
-        isTrue,
+        countExpressions(sequence, 'entry.sourceSequence == textGeneration'),
+        1,
+      );
+      final Statement fallback = singleStatement(
+        body,
+        'final TexthookerLineEntry latest = lines.last;',
+      );
+      expect(fallback.offset, greaterThan(gate.end));
+      expect(
+        sequence.statements.last.toSource(),
+        'return null;',
         reason: 'generation 存在但未命中必须 fail closed，不能落入文本/containment fallback',
       );
       expect(
@@ -130,31 +129,32 @@ void main() {
       // 紧跟日文行发出，latest 恒是译文。必须在有界窗口内按原文精确回查，且回查排在
       // fail-closed 之后、containment 之前（tenshi_sz 真机，2026-09-04）。
       // generation 精确匹配也是同形的 reversed 循环，必须从文本回退锚点之后开始找。
-      final int recentExact = resolver.indexOf(
-        'for(finalTexthookerLineEntryentryinlines.reversed)',
-        textFallback,
+      final ForStatement recent = nodesOf<ForStatement>(body).singleWhere(
+        (ForStatement loop) =>
+            loop.offset > fallback.end &&
+            sameCode(
+              loop.forLoopParts.toSource(),
+              'final TexthookerLineEntry entry in lines.reversed',
+            ),
       );
-      final int containment = resolver.indexOf('normalizedLatest.contains(');
-      expect(recentExact, greaterThan(textFallback));
-      expect(containment, greaterThan(recentExact));
+      final int containment = callsNamed(body, 'contains')
+          .singleWhere(
+            (Expression e) =>
+                e.toSource().startsWith('normalizedLatest.contains('),
+          )
+          .offset;
+      expect(containment, greaterThan(recent.end));
       expect(
-        resolver
-            .substring(recentExact, containment)
-            .contains('_ingameMiningRecentLineWindow'),
-        isTrue,
+        identifiersIn(recent),
+        contains('_ingameMiningRecentLineWindow'),
         reason: '原文回查必须有界，不能扫整场会话',
       );
       expect(
-        resolver
-            .substring(recentExact, containment)
-            .contains('entry.text==line'),
-        isTrue,
+        countExpressions(recent, 'entry.text == line'),
+        1,
         reason: '回查只认逐字相等（另允许去空白相等），不做包含',
       );
-
-      final String handler = compactCode(
-        methodBody(overlaySource, _handlerSignature),
-      );
+      final String handler = compactCode(handlerCode);
       final int sessionSnapshot = handler.indexOf(
         'finalDateTime?sessionStartedAt=_session.state.sessionStartedAt',
       );

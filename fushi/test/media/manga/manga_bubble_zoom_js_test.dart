@@ -8,6 +8,8 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// 气泡原位放大（方案 A）：跑生成文档里**真实的**脚本片段（阅读顺序 / 浮层几何 /
 /// 手势状态机 / `_onTap` / barrier 入口 / 悬停查词判据），DOM 量测函数用桩替换。
 void main() {
@@ -32,19 +34,7 @@ void main() {
     bubbleZoomCloseMs: 0,
   );
 
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
-  String gestureScript(String document) {
-    final int open = document.lastIndexOf('<script>');
-    final int close = document.lastIndexOf('</script>');
-    return document.substring(open + '<script>'.length, close);
-  }
+  String gestureScript(String document) => MangaScript(document).script;
 
   Future<void> runJs(String code) async {
     final Directory dir = Directory.systemTemp.createTempSync('manga-bz-');
@@ -203,11 +193,8 @@ void main() {
   group('纯几何', () {
     String geometryHarness(String body) {
       final String doc = buildDocument();
-      final String pure = section(
-        doc,
-        '  // ── 气泡放大：纯几何 ──',
-        '  // ── 气泡放大：DOM ──',
-      );
+      final MangaScript gestures = MangaScript(doc);
+      final String pure = gestures.statements('_bzOrderRows', '_bzLayerGeom');
       return '''
 const assert=require('node:assert/strict');
 $pure
@@ -293,26 +280,17 @@ assert.equal(huge.s,1);
       MangaReadingMode mode = MangaReadingMode.spread,
     }) {
       final String doc = buildDocument(preferences: preferences, mode: mode);
-      final String tap = section(
-        doc,
-        '  var TAP_ZONE_PAGING',
-        '  function _end(x, y){',
+      final MangaScript gestures = MangaScript(doc);
+      final String tap = gestures.tap;
+      final String barrier = gestures.statements(
+        'window.__mangaBarrierTapAt',
+        'window.__mangaBarrierHoverAt',
       );
-      final String barrier = section(
-        doc,
-        '  window.__mangaBarrierTapAt = function',
-        '  // Desktop Shift-hover lookup',
+      final String hover = gestures.statements(
+        'shiftHoverX',
+        "document.addEventListener('mousemove'",
       );
-      final String hover = section(
-        doc,
-        '  var shiftHoverX = -1',
-        '  // 点击热区翻页。',
-      );
-      final String module = section(
-        doc,
-        '  // ── 气泡放大：配置 ──',
-        '  window.__mangaBubbleZoomClose',
-      );
+      final String module = gestures.bubbleZoom;
       final bool webtoon = mode != MangaReadingMode.spread;
       return '''
 const assert=require('node:assert/strict');

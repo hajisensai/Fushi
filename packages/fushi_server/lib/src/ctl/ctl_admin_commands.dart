@@ -74,6 +74,33 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         op: AdminEndpoints.pairingPeerOwner,
         call: _pairOwner,
       ),
+      CtlCommandSpec(
+        name: 'extensions',
+        summary: '浏览器扩展：已签发的 token（不含 token 本身）、该填的地址、连不连得上、制的卡去哪',
+        summaryEn:
+            'Browser extensions: issued tokens (never the token itself), the address to use, whether it can connect, and where cards go',
+        op: AdminEndpoints.extensionTokens,
+        call: _noArgs,
+        write: _renderExtensionTokens,
+      ),
+      CtlCommandSpec(
+        name: 'extensions add',
+        summary: '给一个浏览器扩展签一枚 token，只显示这一次',
+        summaryEn: 'Issue a token for one browser extension, shown only once',
+        usage: '[名字]',
+        usageEn: '[name]',
+        op: AdminEndpoints.extensionTokenIssue,
+        call: _extensionTokenAdd,
+        write: _renderIssuedExtensionToken,
+      ),
+      CtlCommandSpec(
+        name: 'extensions revoke',
+        summary: '吊销一枚浏览器扩展 token，立即生效',
+        summaryEn: 'Revoke a browser extension token, effective immediately',
+        usage: '<id> --yes',
+        op: AdminEndpoints.extensionTokenRevoke,
+        call: _byId,
+      ),
     ],
   ),
   CtlCommandGroup(
@@ -599,8 +626,10 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'ankiconnect',
-        summary: '切换 AnkiConnect 监听（默认关）',
-        summaryEn: 'Toggle the AnkiConnect listener (off by default)',
+        summary:
+            '允许 Yomitan 等工具经 AnkiConnect 接口把卡加进这台服务端的 Fushi 复习（默认关；不往桌面 Anki 发卡）',
+        summaryEn:
+            'Let tools such as Yomitan add cards to Fushi review on this server over AnkiConnect (off by default; does not send cards to desktop Anki)',
         usage: 'on|off',
         op: AdminEndpoints.srsPut,
         call: _srsAnki,
@@ -887,6 +916,9 @@ CtlOpCall _pairOwner(CtlCommandContext ctx) => CtlOpCall(
   pathArgs: _idPath(ctx),
   args: <String, Object?>{'owner': _onOff(ctx, 1)},
 );
+
+CtlOpCall _extensionTokenAdd(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'name': ctx.optionalPositional(0)});
 
 CtlOpCall _libraryAdd(CtlCommandContext ctx) => CtlOpCall(
   args: <String, Object?>{

@@ -10,7 +10,7 @@
 
 在准备好依赖、会长期保留的 Fushi 检出根目录运行 `node tool/claude_hooks/install_heavy_hooks.mjs --install`，再用 `--check` 读回。它只维护两端用户配置中本调度器的 `PreToolUse` 条目，保留其他钩子、权限和信任状态。迁移检出时，在移除旧目录之前用新路径再安装。重开会话，在 Codex 的 `/hooks` 查看并信任新增的钩子。安装器不会替你授信。[Codex 钩子说明](https://developers.openai.com/codex/hooks/)
 
-两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理另带 `--wait-max-min=10`。CI、会话环境里的 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度；在命令里手敲这些变量会被拒（见「不许手敲绕过」）。没有配置好 SDK 的检出会提示并直接执行。
+两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理与主会话一样排队，不带等待上限。CI、会话环境里的 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度；在命令里手敲这些变量会被拒（见「不许手敲绕过」）。没有配置好 SDK 的检出会提示并直接执行。
 
 - **Codex** 只对确认是单条、字面量形式的重活返回带 `updatedInput` 的改写。管道、重定向、变量展开、串联等复杂命令由钩子拒绝，代理按提示在原目录、原权限下重新提交完整命令。钩子不处理 `PermissionRequest`。
 - **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。如果用户级路径改写或子代理超时钩子也要改写同一条命令，返回完整命令给代理重新提交。
@@ -77,7 +77,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 #### 编译线程
 
-代数 96，BUG-6983。以前 `native` 类立即开始、只记账：几个 worktree 同时备库，每边七个库一起编，每个 cargo / ninja 又各按整机核数开并行，总并发 = 作业数 × 库数 × 核数，谁都没超自己的上限，机器却没有上限（4 核 15 GB 上负载 52、单库十分钟以上）。`FUSHI_HEAVY_BUDGET_MB` 也拦不住，因为原生作业的记账只挡别人、不挡自己。
+代数 96，BUG-6994。以前 `native` 类立即开始、只记账：几个 worktree 同时备库，每边七个库一起编，每个 cargo / ninja 又各按整机核数开并行，总并发 = 作业数 × 库数 × 核数，谁都没超自己的上限，机器却没有上限（4 核 15 GB 上负载 52、单库十分钟以上）。`FUSHI_HEAVY_BUDGET_MB` 也拦不住，因为原生作业的记账只挡别人、不挡自己。
 
 **一份线程，调度器持有**（`fushi/tool/sched/sched_compile.dart` `SchedCompilePool`）。线程数 = 逻辑核数。每个编译是一份租约，起步要 1 个线程（同时跑两个 cargo 的要 2 个，见下），且它的内存要放得进预算（与测试、分析同一本账）。形态（`heavy_budget.dart` `HeavyCompile`，由 `heavy_compile.dart` 从命令判）：
 
@@ -225,6 +225,26 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 | `mvnw` | `compile`、`test`、`test-compile`、`package`、`verify`、`install` |
 | `bazel` | `build`、`test`、`coverage` |
 
+其中不会自己结束的（监听、开发服务器、交互界面）不进队列，照原样直接跑。带数字或 `false` 的选项不算。
+
+| 范围 | 任务名里的词（按 `:`、`-` 切开）或子命令 | 选项 |
+|---|---|---|
+| 全部 | `watch`、`serve`、`start`、`open` | `--watch`、`--watchAll` |
+| `test` | `ui`、`dev`、`debug` | — |
+| `run` | `server`、`dev` | — |
+| `dev` | `server`、`up` | — |
+| `vitest` | `watch`、`dev` | `-w`、`--ui` |
+| 包管理器的脚本 | — | `-w`、`--ui` |
+| `tsc` | — | `-w` |
+| `playwright` | — | `--ui`、`--debug` |
+| `node` | — | `--watch-path` |
+| `gradle` | `run`、`bootRun`、`appRun`、`jettyRun`、`quarkusDev` | `-t`、`--continuous` |
+| `make` | `run`、`dev`、`server`、`ui`、`preview`、`up`、`logs`、`shell`、`livehtml` | — |
+| `mvn` | `run`、`dev` | — |
+
+`make` 只有 `clean`、`distclean`、`mostlyclean`、`help`、`format`、`fmt` 这些目标，或带 `-n`、`--dry-run`、`--just-print`、`--recon`、`-q`、`--question`、`-t`、`--touch` 时，不算重活。
+`ninja` 只有 `clean`、`help` 这些目标，或带 `-n`、`-t` 时，不算重活。
+
 其他检出的本机构建与检查脚本包括 `build.cmd`、`build.bat`、`build.sh`、`build.ps1`、`check.sh`、`check.ps1`、`tools/check.py`、`run_tests.sh`、`run_tests.cmd`、`run_tests.bat`、`run_tests.ps1`。
 
 | 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |
@@ -261,7 +281,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
   - **只想知道 Windows / macOS / iOS / 服务端编不编得过，别在本机编**：提交并推送分支后 `gh workflow run build-multiplatform.yml --repo hajisensai/Fushi --ref <分支> -f platform=windows`（`macos` / `ios` / `server` 同理），在 GitHub 的机器上编 Debug 版，不出安装包、不发布。要能装的包，用 `release-desktop.yml`（Android 用 `release.yml`）加 `-f channel=debug -f build_only=true`，同样不发布。Android 编译 PR 的 main.yml 本来就编。要在本机运行、调试的那次仍在本机编。
   - `--urgent="<理由>"`（`dist_test.dart` 同名；整段 shell 都算用环境变量 `FUSHI_SCHED_URGENT="<理由>"`，`pre_push_check` / `flutter_test_failures` 与 hook 改写的原命令也认）：加急，只给能让大家变快或解除阻塞的修复和性能优化，规则见 §4「加急」。没有理由（空、`1`、`yes`）退 64。
   - `--no-cache`：跳过绿结果缓存。
-- **子代理**：用户级 hook `tool/claude_hooks/subagent_wait_slice.mjs` 给子代理里每条 `heavy.dart` 运行自动补 `--wait-max-min=10`（已写了的、`--status` / `--stats` / `--replay` 不动；改 hook 后每台机器重跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`）。子代理见到 75 + `gives up now` 不重试，回报「未跑（排队预计 N 分钟）」并原样给出命令，由委托方攒进汇总批次跑（用户 2026-11-22 拍板「已经可以预测等不完，那不弄更好」）。
+- **子代理**：和主会话一样一直排到放行，不自动加等待上限（BUG-6994，用户 2026-12-31）。2026-11-22 起曾由 hook 自动补 `--wait-max-min=10`；12-25 改成停轮钩子安静等到命令结束后它已没有用处，只剩害处：作业满 10 分钟就带着自己的积压离队再重排，叫云机的估算看不到真实积压。改 hook 后每台机器重跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`。
 - **全量 / 成片目录走 `dart tool/dist_test.dart`**（用户 2026-10-27 拍板），定向少量文件走 `heavy.dart`；两者提交的是同一种调度器作业。节点来自 `FUSHI_DIST_CONFIG`（主力机设成 `D:/fushi-dist/workers.local.json`），否则 `fushi/tool/dist_test/workers.local.json`；**`--config=` 已删除**，与 `--offload` / `--offload-claim` / `--busy-retries` 一样写了退 64 并说明由什么取代。其余参数只有每批的 `flutter test` / `dart test` 都认的才透传（名字 / tag / timeout 过滤、`-j N`、`--experimental-faster-testing` 等少数开关；`--analyze` 时只有 `kDistAnalyzeOptions`，另认 `--analyzer=dart` 与 `--package=packages/<名>`，路径按该目录写、可 `../` 进别的包，判定在 `parseDistAnalyze`），不认识的退 64——判定只在 `heavy_offload.dart` 的 `parseDistTestArgs` 一处，heavy 的可外包判定用同一个（不认识的参数就不外包、在本机由 flutter 自己报错）。常用：`--workers=a,b`（`local` = 本机）、`--no-local`、`--package=packages/<名>`、`--analyze`、`--build -- <构建命令>`、`--itest`、`--coverage [--coverage-out=]`、`--dry-run`、`--max-minutes=N`、`--concurrency=N`、`--output-dir=DIR`。末行 `DIST TEST VERDICT: PASSED|FAILED|NOT RUN - ...`（`DIST ANALYZE: ...` / `DIST BUILD: ...`），退出码 0 才是绿。
 - **观察命令**（都不启动调度器，CI / `FUSHI_HEAVY=off` 下什么都不连）：
   - `dart tool/heavy.dart --status`（= `dist_test.dart --status` = `dart tool/sched.dart status`）：调度器实时视图——各节点健康 / 槽 / 记账、在跑的任务、队列、本机是否在 Job 里、是否在退休。
@@ -519,7 +539,7 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **一个 checkout 同时只许一个 step**（BUG-5973，`worker_proc.sh` `wp_claim`）：锁属主是 tenure，同一协调机的调度器共用它，「锁是我的」挡不住同 tenure 的第二个 step（同机另一个调度器、或 ssh 掉线后上一批脚本还没收手时发来的下一批）。所以 `wp_claim` 在 `<state>/claim.lock` 的 flock 下先看 `holder`：记录的是另一个按 pid + 启动时刻核实仍活着的进程，就以 `busy: <what> (pid N) still works on this checkout`、退出 75（`kDistShimBusy`）拒绝，什么都没动；batch / analyze / build / prepare 都经这一处。批次自己的定名文件（`coverage.info`、itest 的 `itest.log` / `entry.new` / `itest-root`）都在本批 `$TMPDIR` 里。
 - `<状态目录>/history.jsonl`：每次 heavy 运行一行（类型、地点、排队、运行、退出码、记账、`staticMb`、峰值、`cwd`；`pre_push_check` / `flutter_test_failures` 的行带 `via`），超过 4 MB 丢较旧一半；实测记账与 `--replay` 读它。带 `via` 的行不算实测记账样本；`via=dist-local` 只在 2026-11-30 以前的行里。
 
-## 7a. 自动体检：出问题自动登记成反馈（代数 97）
+## 7a. 自动体检：出问题自动登记成反馈（代数 99）
 
 用户 2026-12-31：「加上自动检测，调度器之类的出问题，任务时间过长，自动丢到反馈」。
 

@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 void main() {
   group('BackupImportOverlayView（修①/修②：两阶段遮罩）', () {
     testWidgets('running：明确「正在导入备份/请勿关闭」文案 + 进度条，无重启按钮', (
@@ -264,6 +266,10 @@ void main() {
       r'completeBackupImport\(\s*[^;]*\bt\.backup_import_success\b[^;]*\);',
     );
 
+    final DartSource backup = DartSource.file(
+      'lib/src/sync/sync_settings_schema/backup.part.dart',
+    );
+    final String flow = backup.bodyCode('_runBackupImportFlow');
     File readSource(String rel) {
       final File f = File(rel);
       expect(f.existsSync(), isTrue, reason: 'missing source file: $rel');
@@ -271,23 +277,11 @@ void main() {
     }
 
     test('main.dart：备份导入遮罩分支在裸 loading 分支之前，且渲染专用视图', () {
-      final String src = readSource('lib/app_main.dart').readAsStringSync();
-      // BUG-1666 起 main.dart 在 build 之外也有 `if (!appModel.isInitialised)`
-      // （深链未初始化时暂存词的分支），裸 indexOf 会锚错窗口；判据只关心根 widget
-      // build 内的分支顺序，所以从 build 起点往后找。
-      final int buildIdx = src.indexOf('Widget build(BuildContext context)');
-      expect(buildIdx, greaterThan(0), reason: 'main.dart 必须有根 widget 的 build');
-      // BUG-2106：根分支的判据是 backupImportOwnsAppRoot（**排除 validating**）。
-      // validating 段 DB 仍打开、可取消，换根会把调用方路由连 Navigator 一起销毁
-      // （引导向导整段蒸发）；它改由模态遮罩路由承载。
-      final int backupIdx = src.indexOf(
-        'appModel.backupImportOwnsAppRoot',
-        buildIdx,
-      );
-      final int loadingIdx = src.indexOf(
-        'if (!appModel.isInitialised)',
-        buildIdx,
-      );
+      final String src = DartSource.file(
+        'lib/app_main.dart',
+      ).bodyCode('build', owner: '_FushiReaderAppState');
+      final int backupIdx = src.indexOf('appModel.backupImportOwnsAppRoot');
+      final int loadingIdx = src.indexOf('if (!appModel.isInitialised)');
       expect(backupIdx, greaterThan(0), reason: '根 widget 必须有备份导入遮罩分支');
       expect(loadingIdx, greaterThan(0));
       expect(
@@ -318,9 +312,7 @@ void main() {
     });
 
     test('backup.part：先 beginBackupImport 再 closeDatabase（遮罩→关库顺序）', () {
-      final String src = readSource(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
-      ).readAsStringSync();
+      final String src = flow;
       final int beginIdx = src.indexOf('appModel.beginBackupImport()');
       // 关库收在换库的唯一入口 swapDatabaseFiles 里（拍板 design-db-swap-handover）。
       final int closeIdx = src.indexOf(
@@ -337,9 +329,7 @@ void main() {
 
     test('backup.part：beginBackupImport 与 closeDatabase 之间必须 await endOfFrame '
         '（BUG-810：等 running 遮罩真上屏再关库，否则复制期无遮罩/无进度条）', () {
-      final String src = readSource(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
-      ).readAsStringSync();
+      final String src = flow;
       final int beginIdx = src.indexOf('appModel.beginBackupImport()');
       // 关库收在换库的唯一入口 swapDatabaseFiles 里（拍板 design-db-swap-handover）。
       final int closeIdx = src.indexOf(
@@ -368,9 +358,14 @@ void main() {
     test(
       'backup.part：成功走 completeBackupImport / 失败走 failBackupImport；删除旧的 500ms 自动退出',
       () {
-        final String src = readSource(
-          'lib/src/sync/sync_settings_schema/backup.part.dart',
-        ).readAsStringSync();
+        final String entry = backup.bodyCode(
+          '_import',
+          owner: '_BackupImportWidgetState',
+        );
+        final String wrapper = backup.bodyCode('runBackupImportFlowForFile');
+        expect(entry, contains('runBackupImportFlowForFile('));
+        expect(wrapper, contains('_runBackupImportFlow('));
+        final String src = flow;
         // 成功与失败两条路径都切到确认视图（TODO-1183：失败走 failed 态而非绿✓）。
         expect(
           successExit.hasMatch(src),
@@ -383,36 +378,23 @@ void main() {
           reason: '导入失败必须切 failed 态（根治「失败显绿✓」，TODO-1183）',
         );
         expect(src.contains('t.backup_import_failed('), isTrue);
-        // _import 里不得再有「延迟 500ms 后自动退出」的旧逻辑。
-        final int importIdx = src.indexOf('Future<void> _import()');
-        final int nextTop = src.indexOf(
-          'Future<_BackupImportChoice?>',
-          importIdx,
-        );
-        final String importBody = src.substring(importIdx, nextTop);
-        expect(
-          importBody.contains('Duration(milliseconds: 500)'),
-          isFalse,
-          reason: '导入完成不得再「延迟 500ms 后突然 exit」——那会让用户以为失败',
-        );
-        expect(
-          importBody.contains('exit(0)'),
-          isFalse,
-          reason: '_import 里不得直接 exit(0)，退出改由确认视图按钮驱动',
-        );
+        for (final String importBody in <String>[entry, wrapper, flow]) {
+          expect(
+            importBody.contains('Duration(milliseconds: 500)'),
+            isFalse,
+            reason: '导入完成不得再「延迟 500ms 后突然 exit」——那会让用户以为失败',
+          );
+          expect(
+            importBody.contains('exit(0)'),
+            isFalse,
+            reason: '_import 里不得直接 exit(0)，退出改由确认视图按钮驱动',
+          );
+        }
       },
     );
 
     test('backup.part：backupImportRestart 优先真重启(restartApp)+保留纯退出兜底', () {
-      final String src = readSource(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
-      ).readAsStringSync();
-      final int fnIdx = src.indexOf(
-        'Future<void> backupImportRestart(AppModel appModel)',
-      );
-      expect(fnIdx, greaterThan(0), reason: '必须有供确认按钮+自动重启调用的重启函数');
-      final int fnEnd = src.indexOf('\n}', fnIdx);
-      final String fnBody = src.substring(fnIdx, fnEnd);
+      final String fnBody = backup.bodyCode('backupImportRestart');
       // 优先走经过验证的 lifecycle.restartApp()（真拉新进程，带前台标志/ macOS bundle 处理），
       // 由 supportsRestart 门控；消除本文件里 ad-hoc Process.start 的劣质重复。
       expect(
@@ -433,15 +415,7 @@ void main() {
     });
 
     test('backup.part：导入成功后延时自动重启，失败态不自动（TODO-1151 自动重启）', () {
-      final String src = readSource(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
-      ).readAsStringSync();
-      final int importIdx = src.indexOf('Future<void> _import()');
-      final int nextTop = src.indexOf(
-        'Future<_BackupImportChoice?>',
-        importIdx,
-      );
-      final String importBody = src.substring(importIdx, nextTop);
+      final String importBody = flow;
       // 成功路径：completeBackupImport 之后延时(~1s)自动调 backupImportRestart。
       final int completeIdx = successExit.firstMatch(importBody)?.start ?? -1;
       final int autoRestartIdx = importBody.indexOf(
@@ -490,8 +464,9 @@ void main() {
         isTrue,
         reason: '必须有「是否独占 app 根」的派生判据，供 main.dart 消费',
       );
-      final int ownsIdx = src.indexOf('bool get backupImportOwnsAppRoot =>');
-      final String ownsBody = src.substring(ownsIdx, ownsIdx + 240);
+      final String ownsBody = DartSource(
+        src,
+      ).bodyCode('backupImportOwnsAppRoot');
       expect(
         ownsBody.contains('_backupImportPhase != BackupImportPhase.validating'),
         isTrue,
@@ -502,30 +477,11 @@ void main() {
     test(
       'backup.part：validate/preview 期用 validating 遮罩，退出后经全局 navigator 弹确认框',
       () {
-        final String src = readSource(
-          'lib/src/sync/sync_settings_schema/backup.part.dart',
-        ).readAsStringSync();
-        // 导入编排主体已提为库级 runBackupImportFlowForFile（设置页与新手引导
-        // 共用）；顺序断言锚到该函数体内，语义不变。
-        final int importIdx = src.indexOf(
-          'Future<void> runBackupImportFlowForFile(',
-        );
-        final int beginValIdx = src.indexOf(
-          'appModel.beginBackupValidating()',
-          importIdx,
-        );
-        final int endValIdx = src.indexOf(
-          'appModel.endBackupValidating()',
-          importIdx,
-        );
-        final int confirmIdx = src.indexOf(
-          '_showBackupImportConfirmDialog(',
-          importIdx,
-        );
-        final int beginImportIdx = src.indexOf(
-          'appModel.beginBackupImport()',
-          importIdx,
-        );
+        final String src = flow;
+        final int beginValIdx = src.indexOf('appModel.beginBackupValidating()');
+        final int endValIdx = src.indexOf('appModel.endBackupValidating()');
+        final int confirmIdx = src.indexOf('_showBackupImportConfirmDialog(');
+        final int beginImportIdx = src.indexOf('appModel.beginBackupImport()');
         expect(
           beginValIdx,
           greaterThan(0),
@@ -549,7 +505,10 @@ void main() {
         );
         // 确认框宿主是全局 navigatorKey 的正常 MaterialApp（本设置页此刻已卸载）。
         expect(
-          src.contains('appModel.navigatorKey.currentContext'),
+          src.contains('_rootContextAfterOverlay(appModel)') &&
+              backup
+                  .bodyCode('_rootContextAfterOverlay')
+                  .contains('appModel.navigatorKey.currentContext'),
           isTrue,
           reason: '退出遮罩后须经全局 navigatorKey 取 root context 弹确认框',
         );
@@ -560,10 +519,7 @@ void main() {
           reason: 'validate/preview 结果消费前必须用 token 判定是否仍是最新',
         );
         // BUG-2106：validating 遮罩是压在调用方页面之上的模态路由，不换根。
-        final int overlayIdx = src.indexOf(
-          '_BackupValidatingOverlay.show(',
-          importIdx,
-        );
+        final int overlayIdx = src.indexOf('_BackupValidatingOverlay.show(');
         expect(
           overlayIdx,
           greaterThan(beginValIdx),
@@ -591,12 +547,7 @@ void main() {
     );
 
     test('backup.part：遮罩路由只能 removeRoute 摘除（pop 会被 PopScope 拦下）', () {
-      final String src = readSource(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
-      ).readAsStringSync();
-      final int cls = src.indexOf('class _BackupValidatingOverlay {');
-      expect(cls, greaterThan(0), reason: '必须有遮罩路由句柄类');
-      final String body = src.substring(cls);
+      final String body = backup.typeCode('_BackupValidatingOverlay');
       expect(
         body.contains('navigator.removeRoute<void>(route)'),
         isTrue,
@@ -644,9 +595,7 @@ void main() {
         isFalse,
         reason: 'BUG-2106：根分支不再承载 validating，取消接线不该留在这里',
       );
-      final String src = readSource(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
-      ).readAsStringSync();
+      final String src = backup.typeCode('_BackupValidatingOverlay');
       expect(
         src.contains('appModel.cancelBackupValidating();'),
         isTrue,

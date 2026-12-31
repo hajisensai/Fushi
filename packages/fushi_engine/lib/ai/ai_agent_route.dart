@@ -107,6 +107,79 @@ class AiAgentRoutes {
       AiAgentRoutes(fallback: route, byFeature: byFeature);
 }
 
+/// 一次改动里会长期用起 API 的部分：存下的决定变成 `api`，或某个功能因此改为跟着「全部」走
+/// `api`。空 = 这次改动不会让以后多用 API。
+class AiRouteApiGrant {
+  factory AiRouteApiGrant.of(AiAgentRoutes before, AiAgentRoutes after) {
+    const AiRoute api = AiRoute.api;
+    final bool all = after.fallback == api && before.fallback != api;
+    return AiRouteApiGrant._(
+      all: all,
+      features: <AiFeature>[
+        for (final AiFeature feature in AiFeature.values)
+          if ((after.byFeature[feature] == api &&
+                  before.byFeature[feature] != api) ||
+              // 单独定的「外部 AI 自己做」被清掉，跟上了早就是 api 的「全部」。
+              (!all &&
+                  after.resolve(feature) == api &&
+                  before.resolve(feature) != api))
+            feature,
+      ],
+    );
+  }
+
+  const AiRouteApiGrant._({required this.all, required this.features});
+
+  /// 「全部功能」改成用 API。
+  final bool all;
+
+  /// 单独改成用 API 的功能（[all] 时只列另外单独定下的）。
+  final List<AiFeature> features;
+
+  bool get isEmpty => !all && features.isEmpty;
+}
+
+/// 请用户在 app 里点头的一次「以后都用 API」。
+class AiRouteApiRequest {
+  const AiRouteApiRequest({
+    required this.origin,
+    required this.grant,
+    required this.stillNeeded,
+  });
+
+  final CtlCallOrigin origin;
+  final AiRouteApiGrant grant;
+
+  /// 排队等弹窗的时候，同一件事可能已经由前一个弹窗或设置页定下了：不再是新的决定就不用再问。
+  final bool Function() stillNeeded;
+}
+
+/// 用户的回答。只有 [approved] 才写入。
+enum AiRouteApiAnswer {
+  approved,
+  declined,
+
+  /// 到时间没人回答。
+  expired,
+
+  /// 弹不出来（没有窗口）。
+  unavailable,
+
+  /// 发起方在用户回答前放弃了这次调用。
+  cancelled,
+}
+
+/// 在 app 自己的界面上问用户。发起方拿不到这个入口，也没有参数可以代答。
+typedef AiRouteApiConfirm =
+    Future<AiRouteApiAnswer> Function(AiRouteApiRequest request);
+
+/// 一次写入的结果；[userConfirmed]：这次弹过确认，用户点了同意。
+typedef AiRouteSaved = ({
+  AiAgentRoutes before,
+  AiAgentRoutes after,
+  bool userConfirmed,
+});
+
 /// 一个功能交给外部 AI 时怎么做。
 class AiFeatureAgentPath {
   /// 用 [ops] 读输入、写结果；[note] 补充参数怎么填。
@@ -247,19 +320,27 @@ String aiFeatureSends(AiFeature feature) => switch (feature) {
 };
 
 /// [OpAiRouteHost] 的唯一实现：宿主（app 偏好 / 服务端的库）只给读写口。
+///
+/// 操作这一侧写决定只有 [save] 一个口（设置页由用户亲手点，直接写偏好）：「用 API」要长期
+/// 存下来的，都在那里等用户点头。
 class AiAgentRouteHost implements OpAiRouteHost {
   const AiAgentRouteHost({
     required this.read,
-    required this.write,
+    required Future<void> Function(AiAgentRoutes routes) write,
+    required this.confirmApi,
     required this.providerOf,
     required this.isAiEnabled,
     required this.ops,
     this.pathOf = aiFeatureAgentPathOf,
     this.onChoice,
-  });
+  }) : _write = write;
 
   final AiAgentRoutes Function() read;
-  final Future<void> Function(AiAgentRoutes routes) write;
+  final Future<void> Function(AiAgentRoutes routes) _write;
+
+  /// 不是用户亲手点的改动要长期用 API 时先问用户。null = 这个宿主没有用户能点的界面
+  /// （无头服务端），照命令行给的写。
+  final AiRouteApiConfirm? confirmApi;
 
   /// 当前指派给 [AiFeature] 的提供商。
   final AiProviderConfig? Function(AiFeature feature) providerOf;
@@ -271,13 +352,66 @@ class AiAgentRouteHost implements OpAiRouteHost {
   /// 这个宿主上每个功能交给外部 AI 时走哪些操作：服务端没有 app 的那些操作，给自己的一张。
   final AiFeatureAgentPath Function(AiFeature feature) pathOf;
 
-  /// 每次选择记进操作记录：[before] / [after] 是存下的决定（只管这一次时相同）。
-  final Future<void> Function(
-    AiRouteChoice choice,
-    AiAgentRoutes before,
-    AiAgentRoutes after,
-  )?
+  /// 每次选择记进操作记录：[saved] 是存下的决定（只管这一次时前后相同）。
+  final Future<void> Function(AiRouteChoice choice, AiRouteSaved saved)?
   onChoice;
+
+  /// 改存下的决定。[change] 从现状算出新的（null = 放弃，返回 null）；等用户回答期间别处可能
+  /// 改过，所以点头之后按那时的现状重算一遍再写，读、算、写之间不让出。
+  ///
+  /// [origin]：谁要改的，缺省看当前调用（[AiCallContext.caller]）。不是用户亲手点的、又会长期
+  /// 用 API 的，用户没同意就抛 [kAiRouteNotConfirmedCode]，什么都不写。
+  Future<AiRouteSaved?> save(
+    AiAgentRoutes? Function(AiAgentRoutes now) change, {
+    CtlCallOrigin? origin,
+  }) async {
+    final CtlCallOrigin from = origin ?? AiCallContext.caller;
+    final AiRouteApiConfirm? confirm = confirmApi;
+    AiRouteApiGrant? pending() {
+      final AiAgentRoutes now = read();
+      final AiAgentRoutes? next = change(now);
+      if (next == null) return null;
+      final AiRouteApiGrant grant = AiRouteApiGrant.of(now, next);
+      return grant.isEmpty ? null : grant;
+    }
+
+    bool confirmed = false;
+    if (confirm != null && from != CtlCallOrigin.app) {
+      if (pending() case final AiRouteApiGrant grant) {
+        final AiRouteApiAnswer answer = await confirm(
+          AiRouteApiRequest(
+            origin: from,
+            grant: grant,
+            stillNeeded: () => pending() != null,
+          ),
+        );
+        if (answer != AiRouteApiAnswer.approved) throw _notConfirmed(answer);
+        confirmed = true;
+      }
+    }
+    final AiAgentRoutes before = read();
+    final AiAgentRoutes? after = change(before);
+    if (after == null) return null;
+    if (after.toJson() != before.toJson()) await _write(after);
+    return (
+      before: before,
+      after: after,
+      // 轮到时别处已经定下、没真弹出来的不算。
+      userConfirmed: confirmed && !AiRouteApiGrant.of(before, after).isEmpty,
+    );
+  }
+
+  static CtlFailure _notConfirmed(AiRouteApiAnswer answer) => CtlFailure(
+    422,
+    kAiRouteNotConfirmedCode,
+    '${switch (answer) {
+      AiRouteApiAnswer.expired => '没有人在 Fushi 里回答「以后都用 API」的确认',
+      AiRouteApiAnswer.unavailable => 'Fushi 现在弹不出「以后都用 API」的确认',
+      AiRouteApiAnswer.cancelled => '这次调用在用户确认「以后都用 API」之前取消了',
+      AiRouteApiAnswer.declined || AiRouteApiAnswer.approved => '用户在 Fushi 里没有同意「以后都用 API」',
+    }}。没有记住，也没有执行。先问用户，不要自己换个范围重试',
+    <String, Object?>{'reason': answer.name},
+  );
 
   static AiFeature _featureOf(String key) =>
       AiFeature.fromStorageKey(key) ??
@@ -291,10 +425,6 @@ class AiAgentRouteHost implements OpAiRouteHost {
 
   @override
   AiRoute? resolve(String feature) => read().resolve(_featureOf(feature));
-
-  @override
-  bool decidedFor(String feature) =>
-      read().byFeature.containsKey(_featureOf(feature));
 
   @override
   void settleFailed(Object error, StackTrace stack) =>
@@ -315,18 +445,19 @@ class AiAgentRouteHost implements OpAiRouteHost {
 
   @override
   Future<void> remember(AiRouteChoice choice) async {
-    final AiAgentRoutes before = read();
-    final AiAgentRoutes after = switch (choice.scope) {
-      AiRouteScope.once => before,
-      AiRouteScope.feature => choice.features.fold(
-        before,
-        (AiAgentRoutes routes, String feature) =>
-            routes.withFeature(_featureOf(feature), choice.route),
-      ),
-      AiRouteScope.all => before.withFallback(choice.route),
-    };
-    if (after.toJson() != before.toJson()) await write(after);
-    await onChoice?.call(choice, before, after);
+    final AiRouteSaved? saved = await save(
+      (AiAgentRoutes now) => switch (choice.scope) {
+        AiRouteScope.once => now,
+        AiRouteScope.feature => choice.features.fold<AiAgentRoutes>(
+          now,
+          (AiAgentRoutes routes, String feature) =>
+              routes.withFeature(_featureOf(feature), choice.route),
+        ),
+        AiRouteScope.all => now.withFallback(choice.route),
+      },
+      origin: choice.origin,
+    );
+    await onChoice?.call(choice, saved!);
   }
 }
 

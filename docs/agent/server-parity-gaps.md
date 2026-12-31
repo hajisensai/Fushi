@@ -193,13 +193,13 @@ the host routes below, a client cannot see a scanned music library at all.
 
 Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-design.md`. Size: L/XL.
 
-1. Move the scanner stack from `fushi/lib/src/media/music/` into `packages/fushi_engine`:
-   `music_library_scanner.dart`, `disc/music_disc_import.dart` and
-   `metadata/music_scrape_service.dart`. Inject the app-only parts: the
-   `onMusicSourceScanned` callback, paths, and the AcoustID key. Resolve the
-   `theme_song_detector` dependency, which is reached through `music_scrape_service.dart` /
-   `music_video_service.dart`. Keep the analyzer rule `fushi_pure_dart_package_imports`
-   (`packages/fushi_lints`) green: no Flutter, plugins or `package:fushi` in the engine.
+1. Done (2026-12-31, #6013): the scanner stack lives in
+   `packages/fushi_engine/lib/media/music/` (`music_library_scanner.dart`,
+   `disc/music_disc_import.dart`, `metadata/music_scrape_service.dart` and what they need) and
+   `packages/fushi_engine/lib/media/links/theme_song/`. The files left under
+   `fushi/lib/src/media/music/` only inject the app parts: the `onMusicSourceScanned`
+   callback, paths, the bundled AcoustID key and the UI language. The server must inject its
+   own cover directory (`EnginePaths.musicCoversDirectory`) and key when it wires step 2.
 2. Server scan: the server and the app share one scanner, the engine
    `packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart` (E1). Music is
    a kind the engine hands to the host (`LibraryScanHost.delegatedScanner`). Once the music
@@ -271,6 +271,16 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   the book `inUse` in its list; the client treats both as "later", not as an error, and the
   next round decides again. A user-started update (shelf, sync compare page) stops playback
   once the new files are ready, just before the switch.
+- Updates send only the files the other side does not have (capability
+  `liveLibrary.audiobookPartialPackage`, wire types in
+  `packages/fushi_engine/lib/sync/audiobook_partial_package.dart`). A partial package is the
+  same zip with a `reuse` section naming the missing files by SHA-256 and size. Endpoints under
+  `/api/library/audiobooks/<key>/`: `POST resource-check` (before a push), `POST
+  partial-package` and `GET partial-package/<id>` (download). A partial push uses the normal
+  `PUT`; `424` means the host lost a file it had, and the client sends the full package. The
+  server gets this from the shared engine host, with nothing extra to wire. Without the
+  capability, full packages are sent as before. Design:
+  [spec](../specs/2026-12-29-audiobook-partial-sync-design.md).
 - A push or pull says which version it means to replace (`X-Fushi-Expected-Revision`, `none` =
   the book is absent; `AudiobookExpectedContent`). If the copy changed after the decision, the
   install is refused (`412`) and nothing is lost. Old clients send no header and are not
@@ -415,7 +425,30 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   different from the app: the theme is always the app's out-of-box one (the server has no theme
   setting), and the popup display prefs (`--fushi-dedup-pitch`, auto-expand rows, per-dictionary
   collapse, swipe-to-close, wheel speed, instant scroll) are not sent, so the extension uses its
-  own defaults for them.
+  own defaults for them. The same slot also carries `hostKind: "server"` in
+  `/api/extension/status` (the app omits it); the extension picks its connection help and error
+  texts by it.
+
+- **Browser extension connected straight to the server**: the WebUI (Pairing → Connect browser
+  extension) and `fushi_server ctl pairing extensions` issue a named, revocable token per browser.
+  - Rows and token derivation: `packages/fushi_engine/lib/sync/interconnect_extension_tokens.dart`
+    (the paired-peer row holds a row secret, not the token). Row kinds:
+    `interconnect_peer_kind.dart`. Admin endpoints:
+    `packages/fushi_server/lib/src/admin/admin_extension_tokens.dart`.
+  - Scope: `kBrowserExtensionEndpoints` in
+    `packages/fushi_engine/lib/sync/interconnect_credential_scope.dart`, kept equal to the paths in
+    the extension source by `browser_extension_endpoints_guard_test.dart`. Everything else answers
+    403 `credential_scope`.
+  - Endpoints in that set the server does not implement (404 `not_available` with an extension
+    token): `/api/anki/open` and `/api/srs/open` (nothing to open on a headless host),
+    `/api/extension/favorite`, `/api/extension/video-favorite`, `/api/extension/fonts` (with
+    `/dictionary`, `/download`, `/file`), `/api/extension/popup-settings` (the app's own popup
+    settings; the panel only opens when the app says so), `/api/extension/profiles`, `/api/extension/site-cookies`,
+    `/api/extension/study`, `/api/ocr/image`, `/api/srs/term-status`,
+    `/api/srs/term-status-batch`, `/api/subtitle/align|fetch|parse|search`,
+    `/api/youtube/captions`.
+  - Cards with a screenshot, animation or sentence audio are refused with `errorCode:
+    immersion_unsupported` (the media pipeline is app-only).
 
 - **Storage usage**: the server answers `GET /api/admin/storage/usage` (op
   `server.storage.usage`) with the same scanner, usage snapshot service and wire shape as the
@@ -596,6 +629,12 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   subtitle transcripts, recognized manga text, online subtitle choice or library organizing, so
   those questions come with an empty `writeBack` and the reason. `video.subtitle.fill` (library-wide
   fill, where the AI ranks online candidates) and `tts.studio.cast.lines.set` are app-only.
+- **Confirming "always use the API"** (`docs/specs/2026-12-30-ai-agent-route-choice-design.md`): the app asks
+  the user in its own window before an external AI can store `api` for later calls. The server has no
+  window to ask in, so `ctl ai route-set api`, `ai route-set api` and `--ai-route api --ai-route-scope
+  feature|all` store it as given (`confirmApi: null` in `server_ai_route.dart`), recorded as not
+  confirmed. Whoever holds `admin_token` or a shell on the server can therefore turn it on. Closing the
+  gap needs a pending request that a signed-in WebUI session approves.
 - **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
   status, unvoiced lines, render / cancel / retry; declarations in
   `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in

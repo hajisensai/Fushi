@@ -91,7 +91,7 @@ List<String> _onEndOwners(CompilationUnit unit) => <String>[
 ];
 
 /// [call] 构造的隐式动画控件名；不是则返回 null。未解析语法树里命名构造
-/// `AnimatedPositioned.fromRect(...)` 的类名落在接收者（带 `const` 时落在 import 前缀）上。
+/// `AnimatedPositioned.fromRect(...)` 的类名落在接收者上；带 `const` 的经 [constructedNameOf] 取。
 String? _implicitAnimationName(Expression call) {
   final List<String?> names = switch (call) {
     MethodInvocation(:final SimpleIdentifier methodName) => <String?>[
@@ -103,11 +103,9 @@ String? _implicitAnimationName(Expression call) {
         _ => null,
       },
     ],
-    InstanceCreationExpression(:final ConstructorName constructorName) =>
-      <String?>[
-        constructorName.type.name.lexeme,
-        constructorName.type.importPrefix?.name.lexeme,
-      ],
+    final InstanceCreationExpression node => <String?>[
+      constructedNameOf(node).type,
+    ],
     _ => const <String?>[],
   };
   for (final String? name in names) {

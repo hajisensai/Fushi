@@ -84,13 +84,21 @@ void main() {
       expect(lookupDisplayTerm('.', fullMatchHeadwords: none), '.');
     });
 
-    test('句尾缩写点的字母集与取词脚本同一个（亚美尼亚 / 希伯来 / 阿拉伯 / 格鲁吉亚也算）', () {
+    test('句尾缩写点的字母集与取词脚本同一个（亚美尼亚 / 希伯来 / 阿拉伯 / 天城文 / 格鲁吉亚也算）', () {
       expect(normalizeLookupTerm('Հ.Հ.'), 'Հ.Հ.');
       expect(normalizeLookupTerm('שלום.'), 'שלום.');
       expect(normalizeLookupTerm('ქ.'), 'ქ.');
+      expect(normalizeLookupTerm('किताबें।'), 'किताबें');
+      expect(normalizeLookupTerm('शांति॥'), 'शांति');
+      expect(normalizeLookupTerm('«हिन्दी»'), 'हिन्दी');
+      expect(normalizeLookupTerm('डॉ.'), 'डॉ.');
       expect(
         lookupDisplayTerm('ქ.', fullMatchHeadwords: const <String>[]),
         'ქ',
+      );
+      expect(
+        lookupDisplayTerm('डॉ.', fullMatchHeadwords: const <String>[]),
+        'डॉ',
       );
     });
 

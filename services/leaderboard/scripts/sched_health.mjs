@@ -57,10 +57,10 @@ const WORDS = { kind: '作业类型', others: '还在的云机' };
 
 /** 自由文本只留说明：去掉网址、路径、邮箱和像密钥的长串（与 schedHealthPlain 同一口径，这边不信对方洗过）。 */
 export function plain(text) {
-  return String(text)
+  return String(text).slice(0, 2000)
     .replace(/\s+/g, ' ')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
-    .replace(/\S+@\S+/g, '<address>')
+    .replace(/[^\s@]{1,80}@[^\s@]+/g, '<address>')
     .replace(/\b[A-Za-z]:\\[^'";]*/g, '<path>')
     .replace(/[\\/][^\s'":;,)]+/g, '<path>')
     .replace(/[A-Za-z0-9_~+=-]{20,}/g, '<...>')
@@ -311,7 +311,7 @@ export function unsent(health, sent) {
 /** 调度器的端口还接不接连接：进程号可能已经是别人的了。 */
 function answers(stateDir) {
   const port = readJson(join(stateDir, 'endpoint.json'))?.port;
-  if (!Number.isInteger(port)) return Promise.resolve(false);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return Promise.resolve(false);
   return new Promise((done) => {
     const socket = connect({ host: '127.0.0.1', port, timeout: 5_000 });
     const end = (yes) => { socket.destroy(); done(yes); };

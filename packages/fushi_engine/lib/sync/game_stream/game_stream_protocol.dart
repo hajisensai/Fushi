@@ -40,6 +40,7 @@ abstract final class GameStreamRejection {
     InterconnectDenial.pairedPeerRequired => unauthorizedPeer,
     InterconnectDenial.malformedPath ||
     InterconnectDenial.unauthorized ||
+    InterconnectDenial.credentialScope ||
     InterconnectDenial.invalidTicket ||
     InterconnectDenial.methodNotAllowed ||
     InterconnectDenial.notOwnerDevice => null,

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-1225 — app-external global lookup overlay: the ⤺ overwrite-card action
 /// (✓↩ "latest editable") did nothing. TODO-1188 wired the ➕ new-card + query
 /// (mineEntry / duplicateCheck) bridges, but left the OTHER half of the in-app
@@ -88,15 +90,12 @@ void main() {
           reason: '覆写前必须落盘词典外字媒体缓存',
         );
         // 覆写不记账：不得在覆写路径调 recordOverlayMinedStats（与 in-app overwrite=true 一致）。
-        final int updateStart = src.indexOf(
-          'Future<Map<String, Object?>> _updateEntry(',
+        final DartSource handlers = DartSource.file(
+          'lib/src/lookup/overlay_bridge_handlers.dart',
         );
-        expect(updateStart, greaterThan(0), reason: '必须有 _updateEntry 覆写辅助方法');
-        final int updateEnd = src.indexOf('\n  }', updateStart);
-        final String updateBody = src.substring(updateStart, updateEnd);
         expect(
-          updateBody.contains('recordOverlayMinedStats('),
-          isFalse,
+          callsNamed(handlers.body('_updateEntry'), 'recordOverlayMinedStats'),
+          isEmpty,
           reason: '覆写不得计入制卡统计（overwrite 修正已存在卡，不记账）',
         );
       });
