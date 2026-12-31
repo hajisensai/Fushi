@@ -139,7 +139,15 @@ final class _YoutubeOffSource extends MusicOnlineSource {
 /// 页面体收 `.fushiplug` 拖放（BUG-4712；歌词来源的 [MusicLyricsProvidersBody] 自己不挂
 /// 落点，免得同一次拖放装两遍）。
 class MusicOnlineSourcesView extends ConsumerStatefulWidget {
-  const MusicOnlineSourcesView({super.key, this.onChanged, this.onOpenPlugins});
+  const MusicOnlineSourcesView({
+    super.key,
+    this.onChanged,
+    this.onOpenPlugins,
+    this.leading,
+  });
+
+  /// 列表最前跟着滚动的一块（曲库页的搜索框，自带与下方内容的间距）。
+  final Widget? leading;
 
   /// 音源的顺序 / 开关 / 启用 / 新加的服务器变了：宿主（曲库页）据此重读「推荐」与搜索
   /// 用的来源。
@@ -482,6 +490,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     // 曲库「在线 › 来源」排在大字页头下面：页头已给让位 + 一档间距，不再叠
     // musicBrowsePagePadding 的顶距（那是给滚到大字底下的推荐页用的）。
     padding: appleMusicListPagePadding(context),
+    leading: widget.leading,
     lyrics: isMusicPluginSourcesUsable
         ? MusicLyricsProvidersBody(
             appModel: _app,
@@ -506,6 +515,8 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: tokens.spacing.gap,
             children: <Widget>[
+              if (widget.leading case final Widget leading)
+                FushiStaggeredEntrance(index: 0, child: leading),
               FushiStaggeredEntrance(
                 index: 0,
                 child: Text(

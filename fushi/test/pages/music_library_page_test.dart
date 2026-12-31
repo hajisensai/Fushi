@@ -491,19 +491,12 @@ void main() {
       final Finder more = find.byKey(
         const ValueKey<String>('music-library-more'),
       );
-      // 窄窗有主位（导入钮）时其余动作全收进「⋯」，右上角只留 导入 + ⋯
-      // （2026-12-15 用户）：搜索从「⋯」菜单进；宽窗照常平铺。
+      // 窄窗有主位（导入钮）时其余动作收进「⋯」（2026-12-15 用户），搜索例外：
+      // 曲库各分区没有搜索框，它是唯一入口，恒外露（拍板台 oeYQf0K5EU）。
       final bool narrow = size.width < 600;
-      if (narrow) {
-        expect(open, findsNothing);
-        expect(more, findsOneWidget);
-        await tester.tap(more);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(t.music_library_search_hint).last);
-      } else {
-        expect(open, findsOneWidget);
-        await tester.tap(open);
-      }
+      expect(open, findsOneWidget);
+      expect(more, narrow ? findsOneWidget : findsNothing);
+      await tester.tap(open);
       await tester.pumpAndSettle();
       final Finder field = find.byKey(
         const ValueKey<String>('music-search-page-field'),
@@ -527,7 +520,7 @@ void main() {
       await tester.tap(find.byTooltip('Back').last);
       await tester.pumpAndSettle();
       expect(field, findsNothing);
-      expect(narrow ? more : open, findsOneWidget);
+      expect(open, findsOneWidget);
       expect(findCoverBlockTitle('Night Album'), findsOneWidget);
       expect(find.byType(FushiSearchBar), findsNothing);
 
@@ -535,6 +528,90 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('手机窄屏、长标题语言：搜索 / 导入 / ⋯ 三颗都完整露出，不压标题', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    LocaleSettings.setLocale(AppLocale.de);
+    addTearDown(() => LocaleSettings.setLocale(AppLocale.en));
+    final FushiDatabase db = await _seed();
+    addTearDown(db.close);
+    final AppModel app = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+    await _pump(tester, app, const MusicLibraryPage());
+
+    final Rect strip = tester.getRect(
+      find.byKey(const ValueKey<String>('floating-chrome-actions')),
+    );
+    for (final String key in <String>[
+      'music_open_search',
+      'fushi-masthead-primary',
+      'music-library-more',
+    ]) {
+      final Rect button = tester.getRect(find.byKey(ValueKey<String>(key)));
+      expect(button.width, greaterThanOrEqualTo(44), reason: key);
+      expect(
+        button.left,
+        greaterThanOrEqualTo(strip.left - 0.5),
+        reason: '$key 被裁在动作槽外：$button $strip',
+      );
+      expect(
+        button.right,
+        lessThanOrEqualTo(strip.right + 0.5),
+        reason: '$key 被裁在动作槽外：$button $strip',
+      );
+    }
+    expect(strip.right, lessThanOrEqualTo(360));
+    expect(
+      tester
+          .getRect(
+            find.byKey(const ValueKey<String>('music-library-online-tab')),
+          )
+          .overlaps(strip),
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('「在线」区列表顶上有搜索框，点开是同一个二级搜索页', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = await _seed();
+    addTearDown(db.close);
+    final AppModel app = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+    await _pump(tester, app, const MusicLibraryPage());
+    final Finder entry = find.byKey(
+      const ValueKey<String>('music-online-search-entry'),
+    );
+    expect(entry, findsNothing, reason: '曲库各分区不放常驻搜索框');
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music-library-online-tab')),
+    );
+    await tester.pumpAndSettle();
+    expect(entry, findsOneWidget);
+    expect(tester.getSize(entry).height, greaterThanOrEqualTo(48));
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    final Finder field = find.byKey(
+      const ValueKey<String>('music-search-page-field'),
+    );
+    expect(field, findsOneWidget);
+    await tester.enterText(field, 'song t1');
+    await tester.pumpAndSettle();
+    expect(find.text('Song t1'), findsWidgets, reason: '曲库与在线来源一起搜');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('空曲库显示「去导入」入口', (WidgetTester tester) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
