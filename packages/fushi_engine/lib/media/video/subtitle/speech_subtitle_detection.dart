@@ -25,6 +25,10 @@ final RegExp _asrFallbackName = RegExp(
   caseSensitive: false,
 );
 
+/// 识别出来的字幕是纯文本，几小时的片子也只有几百 KB。比这还大的（图形字幕 `.sup` 常有
+/// 上百 MB）不会是，不必读一遍。
+const int kMaxSpeechSubtitleBytes = 32 * 1024 * 1024;
+
 /// [path] 这份字幕是不是识别出来的。
 ///
 /// 先查登记；没有登记的按产物命名认（登记之前生成的只剩这条线索），再不行就问管线自己：
@@ -37,8 +41,8 @@ Future<bool> isSpeechSubtitleFile(
   String? mediaPath,
   Directory? jobsRoot,
 }) async {
-  final List<int> bytes = await File(path).readAsBytes();
-  if (await isSpeechSubtitleBytes(bytes)) return true;
+  if (await File(path).length() > kMaxSpeechSubtitleBytes) return false;
+  if (await isRecordedSpeechSubtitleFile(path)) return true;
   final bool generated =
       await _hasGeneratedName(path) ||
       (mediaPath != null &&
@@ -48,7 +52,7 @@ Future<bool> isSpeechSubtitleFile(
             mediaPath: mediaPath,
             path: path,
           ));
-  if (generated) await recordSpeechSubtitleBytes(bytes);
+  if (generated) await recordSpeechSubtitleFile(path);
   return generated;
 }
 
