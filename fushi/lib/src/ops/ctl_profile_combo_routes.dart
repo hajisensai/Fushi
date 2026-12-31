@@ -1,9 +1,9 @@
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, ProfileMediaKind;
+import 'package:fushi_core/fushi_core.dart' show ProfileMediaKind;
 
 import 'package:fushi/i18n/strings.g.dart';
 
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/profile/book_profile_context.dart';
 import 'package:fushi/src/profile/combo/combo_node_widgets.dart'
@@ -25,31 +25,30 @@ List<FushiOp> buildProfileComboOps(OpContext context) =>
       viewModel: () => context.ref.read(profileViewModelProvider.notifier),
       workContext: (String book) =>
           resolveWorkProfileContext(context.appModel.database, book),
-      workTitle: (String book) => _workTitleOf(context.appModel.database, book),
+      workTitle: (String book) =>
+          CtlLibraryLookup(context.appModel.database).workTitle(book),
     );
 
-/// 作品的显示名（作品上第一次拆出的匿名组合用它起名，与书架「作品配置」同一个「作品：<名>」）：
-/// 正文书 / 字幕书 / 视频的标题，都没有时用作品键。
-Future<String> _workTitleOf(FushiDatabase db, String book) async =>
-    (await db.getVideoBookByBookUid(book))?.title ??
-    (await db.getEpubBook(book))?.title ??
-    (await db.getSrtBookByUid(book))?.title ??
-    book;
-
 /// 操作本体：视图模型与作品解析入参按回调注入（测试给真库上的视图模型 / 固定入参）。
+///
+/// [workTitle]：作品（正文书 / 字幕书 / 视频）的标题，作品上第一次拆出的匿名组合用它起名，与
+/// 书架「作品配置」同一个「作品：<名>」；库里没有或上锁 = null，三个作品操作都回 404。
 List<FushiOp> buildProfileComboOpsFor({
   required ProfileViewModel Function() viewModel,
   required Future<({ProfileMediaKind mediaType, String? languageTag})> Function(
     String book,
   )
   workContext,
-  required Future<String> Function(String book) workTitle,
+  required Future<String?> Function(String book) workTitle,
 }) {
   Future<ProfileViewModel> vm() async {
     final ProfileViewModel model = viewModel();
     await model.reload();
     return model;
   }
+
+  Future<String> requireWork(String book) async =>
+      await workTitle(book) ?? (throw CtlFailure.notFound('库里没有作品 $book'));
 
   return <FushiOp>[
     ProfileComboOps.show.bind(
@@ -96,6 +95,7 @@ List<FushiOp> buildProfileComboOpsFor({
     ProfileComboOps.workShow.bind(
       handler: (OpArgs args) async {
         final String book = args.requiredText(ProfileComboOps.book);
+        await requireWork(book);
         return _workJson(await _workTable(await vm(), workContext, book));
       },
     ),
@@ -104,6 +104,7 @@ List<FushiOp> buildProfileComboOpsFor({
         final ProfileViewModel model = await vm();
         final String book = args.requiredText(ProfileComboOps.book);
         final String node = _nodeOf(args);
+        final String title = await requireWork(book);
         final ({ProfileMediaKind mediaType, String? languageTag}) work =
             await workContext(book);
         final WorkComboTable before = await model.loadWorkComboTable(
@@ -119,9 +120,7 @@ List<FushiOp> buildProfileComboOpsFor({
           languageTag: work.languageTag,
           mediaType: work.mediaType,
           nodeId: node,
-          anonymousName: t.profile_combo_work_anonymous_name(
-            title: await workTitle(book),
-          ),
+          anonymousName: t.profile_combo_work_anonymous_name(title: title),
         );
         return _workJson(await _workTable(model, workContext, book));
       },
@@ -132,6 +131,7 @@ List<FushiOp> buildProfileComboOpsFor({
         final ProfileViewModel model = await vm();
         final String book = args.requiredText(ProfileComboOps.book);
         final String node = _nodeOf(args);
+        await requireWork(book);
         final WorkComboTable before = await _workTable(
           model,
           workContext,

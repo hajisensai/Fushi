@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_audio/fushi_audio.dart' show audiobookTitleForAudioPaths;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
@@ -17,8 +17,10 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/metadata/book_metadata_scrape_facade.dart'
     show itemScrapeDetailsFromJson, itemScrapeDetailsToJson;
 import 'package:fushi/src/media/metadata/undo_backup_retention.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart'
+    show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -131,15 +133,24 @@ void _refresh(OpContext context) {
 
 /// `book:<bookKey>` / `srt:<uid>` / `game:<id>` → 条目刮削身份（同合集成员口径：
 /// 书 = EpubBooks.uid）。条目不存在 404，视频 422。
+///
+/// [lookup] 缺省判锁；撤销还原给 [CtlLibraryLookup.ignoringLock]。
 Future<ItemScrapeKey> resolveLibraryItemScrapeKey(
   AppModel app,
-  String raw,
-) async {
+  String raw, {
+  CtlLibraryLookup? lookup,
+}) async {
   final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
   if (key == null) {
     throw CtlFailure.badRequest('条目键「$raw」格式不对（见 library ls）');
   }
+  if (key.store == LibraryCtlStore.video) {
+    throw const CtlFailure.rejected(
+      '视频的刮削资料走视频刮削（video scrape …），这里只管书 / 漫画 / 有声书 / 游戏',
+    );
+  }
   final FushiDatabase db = app.database;
+  await (lookup ?? CtlLibraryLookup(db)).rejectHidden(key);
   switch (key.store) {
     case LibraryCtlStore.book:
       final String? uid = await db.resolveEpubBookUid(key.id);
@@ -148,7 +159,7 @@ Future<ItemScrapeKey> resolveLibraryItemScrapeKey(
       }
       return ItemScrapeKey(MediaKind.epub, uid);
     case LibraryCtlStore.srt:
-      if (await SrtBookRepository(db).findByUid(key.id) == null) {
+      if (await db.getSrtBookByUid(key.id) == null) {
         throw CtlFailure.notFound('书架里没有 ${key.wire}');
       }
       return ItemScrapeKey(MediaKind.srt, key.id);
@@ -158,9 +169,7 @@ Future<ItemScrapeKey> resolveLibraryItemScrapeKey(
       }
       return ItemScrapeKey(MediaKind.game, key.id);
     case LibraryCtlStore.video:
-      throw const CtlFailure.rejected(
-        '视频的刮削资料走视频刮削（video scrape …），这里只管书 / 漫画 / 有声书 / 游戏',
-      );
+      throw StateError('unreachable');
   }
 }
 
@@ -301,7 +310,11 @@ Future<OpUndoOutcome> restoreItemScrapeState(
   required Map<String, Object?> expected,
   required Set<String> fields,
 }) async {
-  final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app, raw);
+  final ItemScrapeKey key = await resolveLibraryItemScrapeKey(
+    app,
+    raw,
+    lookup: CtlLibraryLookup.ignoringLock(app.database),
+  );
   if (before['entryKey'] != key.entryKey ||
       expected['entryKey'] != key.entryKey ||
       expected['mediaType'] != key.mediaType.dbValue ||

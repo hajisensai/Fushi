@@ -732,11 +732,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       // BUG/TODO-062: every Fushi-mined card gets the `fushi` tag appended to
       // the user's configured tags (de-duped, order preserved) via the shared
       // base helper, so both backends behave identically.
-      final tags = buildNoteTagsForContext(
-        await newNoteUserTags(settings, context),
-        settings,
-        context,
-      );
+      final tags = await newNoteTags(settings, context);
 
       // `fields` only holds entries that rendered to a non-empty value; if it is
       // empty, nothing rendered and adding the note would create a blank card
