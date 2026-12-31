@@ -110,7 +110,7 @@ test/lookup/gal_ingame_lookup_click_swallow_guard_test.dart	3
 test/lookup/gal_ingame_lookup_contract_test.dart	1
 test/lookup/gal_ingame_lookup_single_click_guard_test.dart	1
 test/lookup/gal_lookup_provider_allowlist_parity_test.dart	3
-test/lookup/gal_overlay_click_shield_guard_test.dart	3
+test/lookup/gal_overlay_click_shield_guard_test.dart	2
 test/lookup/global_lookup_card_selection_hotkey_test.dart	1
 test/lookup/global_lookup_dead_window_recreate_guard_test.dart	1
 test/lookup/global_lookup_desktop_prewarm_guard_test.dart	2

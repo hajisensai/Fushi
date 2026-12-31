@@ -106,10 +106,7 @@ void main() {
 
     test('钩子生命周期以 HookWanted 为准（登记表算「要装着」）', () {
       final String thread = compactCode(
-        hookSource.substring(
-          hookSource.indexOf('void HookThreadMain()'),
-          hookSource.indexOf('DWORD EnsureHookThread()'),
-        ),
+        methodBody(hookSource, 'void HookThreadMain()'),
       );
       final String hookWanted = compactCode(
         methodBody(hookSource, 'bool HookWanted()'),
@@ -124,10 +121,15 @@ void main() {
       );
       expect(
         thread.contains(
-          'if(hook!=nullptr&&!HookWanted()){UnhookWindowsHookEx(hook);',
+          'if(hook!=nullptr&&!HookWanted()){'
+          'if(!ClearCompletedOverlayClickShieldTransaction()){'
+          'disarm_timer=SetTimer(nullptr,0,kDisarmGraceMs,nullptr);continue;}'
+          'UnhookWindowsHookEx(hook);',
         ),
         isTrue,
-        reason: '登记着覆盖窗口时不许卸钩',
+        reason:
+            '登记着覆盖窗口时不许卸钩；已结束的 Popup 事务没从共享内存清掉也不许卸'
+            '（否则下一次真正点游戏的那一下会被当成快击余波吞掉）',
       );
       expect(
         thread.contains(
@@ -187,18 +189,43 @@ void main() {
         reason: 'BUG-6972：up 必须延后到回调返回 win32k 更新物理键态之后再发 release',
       );
       final String thread = compactCode(
-        hookSource.substring(
-          hookSource.indexOf('void HookThreadMain()'),
-          hookSource.indexOf('DWORD EnsureHookThread()'),
-        ),
+        methodBody(hookSource, 'void HookThreadMain()'),
       );
       expect(thread.contains('msg.message==kThreadEndOverlayShield'), isTrue);
       expect(
         thread.contains(
-          'g_overlay_transaction_id.load(std::memory_order_relaxed)==expected_id){EndOverlayClickShieldTransaction();}',
+          'if(SettleOverlayClickShieldRelease(expected_id)){'
+          'overlay_release_id=expected_id;'
+          'if(overlay_release_timer==0){overlay_release_timer='
+          'SetTimer(nullptr,0,kOverlayReleasePollMs,nullptr);}}',
+        ),
+        isTrue,
+        reason: '左键还没真正松开时要等下一拍，不能只凭消息排在后面就撤护盾',
+      );
+      expect(
+        thread.contains(
+          'if(!SettleOverlayClickShieldRelease(overlay_release_id)){'
+          'KillTimer(nullptr,overlay_release_timer);',
+        ),
+        isTrue,
+        reason: '短定时器了结后必须停掉',
+      );
+      final String settle = compactCode(
+        methodBody(hookSource, 'bool SettleOverlayClickShieldRelease('),
+      );
+      expect(
+        settle.contains(
+          'g_overlay_transaction_id.load(std::memory_order_relaxed)!=expected_id){returnfalse;}',
         ),
         isTrue,
         reason: '延迟 release 必须核对 expected_id，防止旧 up 误关新一笔按下',
+      );
+      expect(
+        settle.contains(
+          'returnReconcileOverlayClickShieldTransactionWithPhysicalState();',
+        ),
+        isTrue,
+        reason: '与丢 up 对账共用同一处「物理左键松开了才 release」的判据',
       );
     });
 
@@ -470,9 +497,21 @@ void main() {
         reason: '只清理仍持有该笔已结束 Popup 事务的槽位，不覆盖活跃请求或其它 owner',
       );
       expect(
-        body.contains('0,0u,false);'),
+        body.contains('0,0u,false,stable.seq);'),
         isTrue,
-        reason: '写入 transaction_id=0、active_buttons=0 退役快击余波',
+        reason: '写入 transaction_id=0、active_buttons=0 退役快击余波，且只写在刚读到的那一代上',
+      );
+      final String close = compactCode(
+        methodBody(readerSource, 'void CloseLocked(ReaderState& st)'),
+      );
+      final int retire = close.indexOf(
+        'RetireOverlayClickShieldBeforeUnmap(st.header);',
+      );
+      expect(retire, greaterThanOrEqualTo(0));
+      expect(
+        retire,
+        lessThan(close.indexOf('UnmapViewOfFile(st.header);')),
+        reason: '会话先关、游戏还开着时，槽里不许留着按下或已结束的 Popup 事务',
       );
     });
   });

@@ -384,6 +384,40 @@ void TestCompletedPopupTransactionConsumesFastClickAsyncKeyEdgeOnce() {
   }
 }
 
+// The popup took the foreground, so a RawInput / buffered DirectInput game never
+// saw the overlay click. The completed id then stays unconsumed on that surface,
+// and only the host retiring the id can tell the next genuine click apart from a
+// late tail. This pins that contract: the reducer must let the click through as
+// soon as the host cleared the id (which it does before unhooking and closing).
+void TestRetiredPopupTransactionNeverEatsTheNextGameClick() {
+  {
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    uint16_t flags = 0;
+    fushi_voice_hook::FilterRawInputLeftButtonFlags(false, &flags, &latch, 0u,
+                                                    301u);
+    assert(latch.seen_transaction_id != 301u);
+
+    flags = fushi_voice_hook::kRawMouseLeftButtonDown;
+    auto filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 0u);
+    assert(!filtered.changed && !filtered.pending &&
+           flags == fushi_voice_hook::kRawMouseLeftButtonDown);
+    flags = fushi_voice_hook::kRawMouseLeftButtonUp;
+    filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 0u);
+    assert(!filtered.changed && flags == fushi_voice_hook::kRawMouseLeftButtonUp);
+  }
+  {
+    constexpr uint32_t kButton0 = 12;
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    std::array<BufferedEvent, 2> click{{{kButton0, 0x80u, 1}, {kButton0, 0u, 2}}};
+    size_t count = click.size();
+    const auto filtered = fushi_voice_hook::FilterDirectInputBufferedLeftButton(
+        false, click.data(), &count, kButton0, &latch, 0u, 0u);
+    assert(!filtered.changed && !filtered.pending && count == 2);
+  }
+}
+
 void TestCompletedPopupTransactionConsumesFastClickBufferedEvents() {
   // Raw Input: queued move before the click does not burn the Popup id; queued
   // down + up after WM_LBUTTONUP are both suppressed, and a later real down passes.
@@ -458,5 +492,6 @@ int main() {
   TestWriterHeldGenericRequestCannotBeReportedVerified();
   TestCompletedPopupTransactionConsumesFastClickAsyncKeyEdgeOnce();
   TestCompletedPopupTransactionConsumesFastClickBufferedEvents();
+  TestRetiredPopupTransactionNeverEatsTheNextGameClick();
   return 0;
 }

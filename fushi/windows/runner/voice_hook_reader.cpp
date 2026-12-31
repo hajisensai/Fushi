@@ -261,9 +261,13 @@ VoiceHookLookupError LookupGateLocked(const SharedHeader* h,
 // intentionally retries its writer claim for up to one second; WH_MOUSE_LL may
 // never do that because Windows synchronously stalls global input until the
 // callback returns. This path accepts one CAS attempt and otherwise fails open.
+// |expected_seq| != 0 makes the write conditional: it only lands on that exact
+// stable generation, so "retire what I just read" can never overwrite a request
+// another owner published in between.
 uint32_t TryPublishLookupShieldRequestOnce(
     SharedHeader* header, uint32_t owner_kind, uint64_t target_hwnd,
-    uint64_t transaction_id, uint32_t active_buttons, bool allow_risk) {
+    uint64_t transaction_id, uint32_t active_buttons, bool allow_risk,
+    uint32_t expected_seq = 0) {
   if (header == nullptr) return 0;
   const uint32_t normalized_buttons =
       active_buttons & fushi_voice_hook::kLookupShieldButtonMask;
@@ -285,6 +289,7 @@ uint32_t TryPublishLookupShieldRequestOnce(
   if ((current & fushi_voice_hook::kLookupShieldRequestWriteInProgress) != 0) {
     return 0;
   }
+  if (expected_seq != 0 && current != expected_seq) return 0;
   const uint32_t token =
       current | fushi_voice_hook::kLookupShieldRequestWriteInProgress;
   const LONG observed = InterlockedCompareExchange(
@@ -360,10 +365,29 @@ void ResetLookupCursorsLocked(ReaderState& st, const SharedHeader* h) {
   }
 }
 
+// BUG-6972 — 解除映射前退役覆盖窗口（Popup）留在请求槽里的事务。Fushi 可以在游戏还
+// 开着时关掉会话：之后宿主再也够不着这块共享内存，槽里若停在「按下」，游戏的左键会被
+// 一直藏掉；停在「已结束」，下一次真正点游戏的那一下会被当成快击余波吞掉。
+// 调用方持 mapping_lifetime 独占端，因此没有覆盖窗口回调正在写。
+void RetireOverlayClickShieldBeforeUnmap(SharedHeader* header) {
+  if (LookupGateLocked(header, false) != VoiceHookLookupError::kNone) return;
+  const fushi_voice_hook::LookupShieldRequestSnapshot stable =
+      fushi_voice_hook::ReadLookupShieldRequest(header);
+  if (!stable.valid ||
+      stable.owner_kind != fushi_voice_hook::kLookupShieldOwnerPopup ||
+      (stable.transaction_id == 0 && stable.active_buttons == 0)) {
+    return;
+  }
+  TryPublishLookupShieldRequestOnce(
+      header, fushi_voice_hook::kLookupShieldOwnerPopup, stable.target_hwnd,
+      /*transaction_id=*/0, /*active_buttons=*/0u, false, stable.seq);
+}
+
 // 解除映射、清句柄。调用方持锁。
 void CloseLocked(ReaderState& st) {
   if (st.header != nullptr) {
     AcquireSRWLockExclusive(&st.mapping_lifetime);
+    RetireOverlayClickShieldBeforeUnmap(st.header);
     UnmapViewOfFile(st.header);
     st.header = nullptr;
     ReleaseSRWLockExclusive(&st.mapping_lifetime);
@@ -2442,7 +2466,7 @@ uint32_t VoiceHookReader::TryClearCompletedOverlayClickShieldTransaction(
   return TryPublishLookupShieldRequestOnce(
       st.header, fushi_voice_hook::kLookupShieldOwnerPopup,
       static_cast<uint64_t>(reinterpret_cast<uintptr_t>(game)),
-      /*transaction_id=*/0, /*active_buttons=*/0u, false);
+      /*transaction_id=*/0, /*active_buttons=*/0u, false, stable.seq);
 }
 
 bool VoiceHookReader::OverlayClickShieldTransactionOrphaned(
