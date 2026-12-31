@@ -8,6 +8,9 @@
 /// 主子标签匹配识别器，`zh` / `zh-Hans` / `zh-TW` 都能落到中文识别器。
 library;
 
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
+    show normalizeSubtitleLanguageCode;
+
 /// 「默认内容语言」没设时的截屏识字、没标语言的漫画的 OCR 回落用的语言（Fushi 出厂面向日语）。
 const String kScreenOcrFallbackLanguage = 'ja';
 
@@ -36,8 +39,11 @@ String? usableOcrLanguageTag(String? raw) {
   final List<String> parts = normalized.split('-');
   final String? firstPart = parts.firstOrNull;
   if (firstPart == null) return null;
-  final String primary = firstPart.toLowerCase();
-  if (_kNonSpecificOcrLanguageSubtags.contains(primary)) return null;
+  final String declared = firstPart.toLowerCase();
+  if (_kNonSpecificOcrLanguageSubtags.contains(declared)) return null;
+  // 书籍元数据常写三字母码（EPUB 的 `jpn` / `kor`）；各平台识别器与 Lens 只认两字母主标签，
+  // 不归一就会落到拉丁模型。
+  final String primary = normalizeSubtitleLanguageCode(declared) ?? declared;
   if (parts.length == 1) return primary;
   final List<String> canonical = <String>[primary];
   for (final String sub in parts.skip(1)) {

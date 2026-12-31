@@ -40,6 +40,15 @@ void main() {
       }
     });
 
+    test('maps ISO 639-2 codes from book metadata to two-letter tags', () {
+      expect(usableOcrLanguageTag('jpn'), 'ja');
+      expect(usableOcrLanguageTag('kor'), 'ko');
+      expect(usableOcrLanguageTag('zho-Hant'), 'zh-Hant');
+      expect(usableOcrLanguageTag('eng'), 'en');
+      expect(usableOcrLanguageTag('hin'), 'hi');
+      expect(resolveMangaOcrLanguage(bookLanguage: 'jpn'), 'ja');
+    });
+
     test('normalizes BCP-47 subtag casing and underscores canonically', () {
       expect(usableOcrLanguageTag('HI'), 'hi');
       expect(usableOcrLanguageTag(' hi_IN '), 'hi-IN');
