@@ -137,6 +137,24 @@ Map<String, String> workerScriptEnv([
   };
 }
 
+/// Whether process [pid] (as [bash] sees it) still runs.
+///
+/// `kill -0` alone does not say so: it also succeeds on a process that has
+/// ended but that its parent has not reaped yet. What a worker script kills
+/// is an orphan by then, reaped by PID 1 -- at once under a normal init, only
+/// seconds later or never under a container's. Git Bash's `ps` has no `-o`;
+/// it prints nothing here and `kill -0` decides, as it should: there are no
+/// unreaped processes to see there.
+bool workerProcessRuns(String bash, String pid) =>
+    Process.runSync(bash, <String>[
+      '-c',
+      r'kill -0 "$1" 2> /dev/null || exit 1; '
+          r'case "$(ps -o stat= -p "$1" 2> /dev/null)" in Z*) exit 1 ;; esac',
+      'workerProcessRuns',
+      pid,
+    ], environment: workerScriptEnv()).exitCode ==
+    0;
+
 /// [installWorkerScript] 的自检：每个 worker 脚本里的每一处引入（source 与直接
 /// 执行）都要被它认得——认不全，夹具就会少装同伴。
 void expectWorkerScriptSourcesRecognised() {

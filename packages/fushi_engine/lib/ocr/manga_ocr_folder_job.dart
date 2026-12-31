@@ -12,6 +12,8 @@ import 'dart:math' as math;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show naturalCompare;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
@@ -147,54 +149,6 @@ class MangaOcrPageFile {
   /// 相对被扫描目录的正斜杠路径（`p001.jpg` / `vol1/p001.jpg`）。
   final String relativeUrl;
 }
-
-/// 自然序比较：数字段按数值比、其余按（不区分大小写的）字典序，
-/// 让 `p2.jpg < p10.jpg`（纯字典序会排反）。
-int naturalCompare(String a, String b) {
-  final String la = a.toLowerCase();
-  final String lb = b.toLowerCase();
-  int i = 0;
-  int j = 0;
-  while (i < la.length && j < lb.length) {
-    final int ca = la.codeUnitAt(i);
-    final int cb = lb.codeUnitAt(j);
-    final bool da = _isDigit(ca);
-    final bool db = _isDigit(cb);
-    if (da && db) {
-      // 各自吃完整个数字段，按数值比较（等值时短的在前，保持稳定）。
-      final int si = i;
-      final int sj = j;
-      while (i < la.length && _isDigit(la.codeUnitAt(i))) {
-        i++;
-      }
-      while (j < lb.length && _isDigit(lb.codeUnitAt(j))) {
-        j++;
-      }
-      final String na = la.substring(si, i).replaceFirst(RegExp('^0+'), '');
-      final String nb = lb.substring(sj, j).replaceFirst(RegExp('^0+'), '');
-      if (na.length != nb.length) {
-        return na.length - nb.length;
-      }
-      final int cmp = na.compareTo(nb);
-      if (cmp != 0) {
-        return cmp;
-      }
-      // 数值相等（如 001 vs 1）：位数少的在前，保证全序稳定。
-      if ((i - si) != (j - sj)) {
-        return (i - si) - (j - sj);
-      }
-    } else {
-      if (ca != cb) {
-        return ca - cb;
-      }
-      i++;
-      j++;
-    }
-  }
-  return (la.length - i) - (lb.length - j);
-}
-
-bool _isDigit(int codeUnit) => codeUnit >= 0x30 && codeUnit <= 0x39;
 
 /// 页图目录树的最大下钻层数（root 自身算第 0 层）。够覆盖真实布局
 /// （书目录 `images/<源子目录>/页.jpg` 已经是第 2 层），又不至于在用户误选
