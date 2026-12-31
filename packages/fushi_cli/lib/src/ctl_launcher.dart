@@ -21,17 +21,45 @@ Future<void> startDetachedProcess(
   );
 }
 
+/// 本机的默认安装根（app 直接放在里面的目录）：Windows 安装包
+/// `DefaultDirName={localappdata}\Fushi`；macOS `/Applications` 与 `~/Applications`；
+/// Linux 没有约定位置。
+///
+/// 写死的系统目录只出现在这里，环境变量盖不住它——测试一律经 `installRoots` 换掉整份
+/// 列表，否则结果取决于那台机器装没装 Fushi（守卫 `app_install_roots_guard_test.dart`）。
+List<String> defaultFushiAppInstallRoots({
+  required Map<String, String> environment,
+  required String operatingSystem,
+}) {
+  switch (operatingSystem) {
+    case 'windows':
+      final String? local = environment['LOCALAPPDATA'];
+      return <String>[
+        if (local != null && local.isNotEmpty) p.windows.join(local, 'Fushi'),
+      ];
+    case 'macos':
+      final String? home = environment['HOME'];
+      return <String>[
+        '/Applications',
+        if (home != null && home.isNotEmpty) p.posix.join(home, 'Applications'),
+      ];
+    default:
+      return const <String>[];
+  }
+}
+
 /// 按优先级列出 app 可能所在的位置（不判断存在性）。
 ///
 /// 1. `--app` / `FUSHI_APP`；
 /// 2. CLI 可执行文件的同级目录——安装包把 `fushi_cli` 放在 `fushi(.exe)` 旁边；
-/// 3. 各平台默认安装位置：Windows 安装包 `DefaultDirName={localappdata}\Fushi`；
-///    macOS `/Applications` 与 `~/Applications` 下的 `fushi.app` / `Fushi.app`。
+/// 3. [installRoots]（缺省 [defaultFushiAppInstallRoots]）里的 app：macOS 是
+///    `fushi.app` / `Fushi.app`，其余平台是可执行文件本身。
 List<String> fushiAppCandidates({
   required Map<String, String> environment,
   required String operatingSystem,
   required String cliExecutable,
   String? explicitPath,
+  List<String>? installRoots,
 }) {
   final List<String> out = <String>[];
   void add(String? value) {
@@ -42,27 +70,21 @@ List<String> fushiAppCandidates({
   add(explicitPath);
   add(environment[kFushiAppEnv]);
   final p.Context path = operatingSystem == 'windows' ? p.windows : p.posix;
-  final String cliDir = path.dirname(cliExecutable);
-  switch (operatingSystem) {
-    case 'windows':
-      add(p.windows.join(cliDir, 'fushi.exe'));
-      final String? local = environment['LOCALAPPDATA'];
-      if (local != null && local.isNotEmpty) {
-        add(p.windows.join(local, 'Fushi', 'fushi.exe'));
-      }
-    case 'macos':
-      // CLI 随包放在 `<bundle>.app/Contents/MacOS/` 时，同级就是 app 本体。
-      add(p.posix.join(cliDir, 'fushi'));
-      final String? home = environment['HOME'];
-      for (final String root in <String>[
-        '/Applications',
-        if (home != null && home.isNotEmpty) p.posix.join(home, 'Applications'),
-      ]) {
-        add(p.posix.join(root, 'fushi.app'));
-        add(p.posix.join(root, 'Fushi.app'));
-      }
-    default:
-      add(p.posix.join(cliDir, 'fushi'));
+  final String binary = operatingSystem == 'windows' ? 'fushi.exe' : 'fushi';
+  // macOS 上 CLI 随包放在 `<bundle>.app/Contents/MacOS/` 时，同级就是 app 本体。
+  add(path.join(path.dirname(cliExecutable), binary));
+  final List<String> installedNames = operatingSystem == 'macos'
+      ? const <String>['fushi.app', 'Fushi.app']
+      : <String>[binary];
+  for (final String root
+      in installRoots ??
+          defaultFushiAppInstallRoots(
+            environment: environment,
+            operatingSystem: operatingSystem,
+          )) {
+    for (final String name in installedNames) {
+      add(path.join(root, name));
+    }
   }
   return out;
 }
@@ -73,12 +95,14 @@ Future<String?> locateFushiApp({
   required String operatingSystem,
   required String cliExecutable,
   String? explicitPath,
+  List<String>? installRoots,
 }) async {
   for (final String candidate in fushiAppCandidates(
     environment: environment,
     operatingSystem: operatingSystem,
     cliExecutable: cliExecutable,
     explicitPath: explicitPath,
+    installRoots: installRoots,
   )) {
     // 不能拿 CLI 自己当 app 拉起（同级候选名与 CLI 重名时会死循环）。
     if (p.equals(candidate, cliExecutable)) continue;
