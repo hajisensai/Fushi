@@ -312,8 +312,9 @@ Object? _canonical(Object? value) {
       for (final String k in keys) k: _canonical(value[k]),
     };
   }
-  if (value is List)
+  if (value is List) {
     return <Object?>[for (final Object? v in value) _canonical(v)];
+  }
   return value;
 }
 
