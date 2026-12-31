@@ -139,7 +139,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       }
 
-      final ScenarioLog log = ScenarioLog();
+      final ScenarioLog log = ScenarioLog(mining);
 
       // ── 1. 四种关窗方式 ──────────────────────────────────────────────
       const Map<AdvancedMiningDismissal, String> words =
@@ -161,8 +161,7 @@ void main() {
                   .presentation ==
               AdvancedMiningPresentation.sheet;
           if (round.key == AdvancedMiningDismissal.dragDown && !sheet) {
-            debugPrint('[scenario] SKIP 下滑：宽屏是居中对话框，没有下滑关窗');
-            return;
+            throw const ScenarioSkipped('宽屏是居中对话框，没有下滑关窗');
           }
           final int before = anki.requestsFor('addNote').length;
           final FakeAnkiHold hold = anki.holdNext('addNote');

@@ -8,10 +8,13 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebView, DictionaryPopupWebViewState;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassMenuItem;
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fake_ankiconnect.dart';
 import 'focus_driver.dart';
+import 'observe_capture.dart' show captureFlutterFrame;
 
 /// 提交之后关窗的办法。
 enum AdvancedMiningDismissal {
@@ -137,14 +140,40 @@ class AdvancedMiningDriver {
     expect(names, contains(deck));
     expect(await focus.focusWidget(dropdown), isTrue, reason: '卡组下拉应能用键盘聚焦');
     await focus.activate();
-    await tester.pump(const Duration(milliseconds: 500));
-    await focus.adjust(
-      steps: steps,
-      up: LogicalKeyboardKey.arrowDown,
-      down: LogicalKeyboardKey.arrowUp,
+    // 菜单带展开动画，行要等展开后才挂上、停稳时还会重挂一次：看着焦点走，不按时间猜。
+    Finder row(String name) => find.ancestor(
+      of: find.text(name),
+      matching: find.byType(GlassMenuItem),
+    );
+    await until(
+      () => _focusIn(row(control.selected!)),
+      '卡组菜单打开后焦点应落在当前项「${control.selected}」',
+    );
+    expect(
+      await focus.focusUntil(
+        () => _focusIn(row(deck)),
+        maxSteps: names.length,
+        key: steps >= 0
+            ? LogicalKeyboardKey.arrowDown
+            : LogicalKeyboardKey.arrowUp,
+      ),
+      isTrue,
+      reason: '方向键应能走到「$deck」',
     );
     await focus.activate();
     await until(() => confirmTo(deck).evaluate().isNotEmpty, '确认键应改成制到「$deck」');
+  }
+
+  bool _focusIn(Finder target) {
+    final BuildContext? context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return false;
+    final Set<Element> targets = target.evaluate().toSet();
+    bool inside = targets.contains(context);
+    context.visitAncestorElements((Element e) {
+      inside = inside || targets.contains(e);
+      return !inside;
+    });
+    return inside;
   }
 
   /// 多带一句前文（`[` 键），等窗口里出现那一句。
@@ -239,10 +268,20 @@ String plainFieldText(String html) => html.replaceAll(RegExp('<[^>]*>'), '');
 String noteField(Map<String, Object?> note, String field) =>
     plainFieldText('${(note['fields']! as Map<String, Object?>)[field] ?? ''}');
 
+/// 这个平台 / 窗口形态下没有的操作：记成跳过，不算通过。
+class ScenarioSkipped implements Exception {
+  const ScenarioSkipped(this.reason);
+  final String reason;
+}
+
 /// 逐个跑场景：一个红了接着跑下一个，最后一并报出，失败能对上是哪个场景。
 class ScenarioLog {
+  ScenarioLog(this.mining);
+
+  final AdvancedMiningDriver mining;
   final List<String> _failures = <String>[];
   int _passed = 0;
+  int _skipped = 0;
 
   Future<void> run(
     String name,
@@ -254,16 +293,32 @@ class ScenarioLog {
       await body();
       _passed++;
       debugPrint('[scenario] PASS $name');
+    } on ScenarioSkipped catch (skipped) {
+      _skipped++;
+      debugPrint('[scenario] SKIP $name: ${skipped.reason}');
     } catch (error, stack) {
       _failures.add('$name: $error');
-      debugPrint('[scenario] FAIL $name: $error\n$stack');
+      debugPrint(
+        '[scenario] FAIL $name: $error\n'
+        'dialogOpen=${mining.dialogOpen} '
+        'focus=${FocusManager.instance.primaryFocus} '
+        'anki=${mining.anki.requests.map((Map<String, Object?> r) => r['action']).toList()}\n'
+        '$stack',
+      );
+      await captureFlutterFrame(
+        mining.tester,
+        'fail-${_failures.length}',
+        settle: false,
+      );
     } finally {
       await cleanUp();
     }
   }
 
   void finish() {
-    debugPrint('[scenario] $_passed passed, ${_failures.length} failed');
+    debugPrint(
+      '[scenario] $_passed passed, ${_failures.length} failed, $_skipped skipped',
+    );
     expect(_failures, isEmpty, reason: _failures.join('\n'));
   }
 }

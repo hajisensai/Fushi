@@ -12,7 +12,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show singleVideoBookUid;
@@ -139,14 +138,15 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       }
 
-      final ScenarioLog log = ScenarioLog();
+      final ScenarioLog log = ScenarioLog(mining);
       await log.run('4a 查重途中 × 关窗，媒体保留到制完', () async {
         await hooks().debugSeekMs(1200);
         await tester.pump(const Duration(seconds: 1));
+        // 查重在弹窗画出来时就发，「制卡」接着等同一次结果：查词之前就扣住它。
+        final FakeAnkiHold hold = anki.holdNext('canAddNotesWithErrorDetail');
         await hooks().debugLookupAt('猫がいる', 0);
         final DictionaryPopupWebViewState popup = await mining.popupFor('猫');
         await mining.openDialog(popup);
-        final FakeAnkiHold hold = anki.holdNext('canAddNotesWithErrorDetail');
         await mining.confirmInto(hold);
         await mining.dismiss(AdvancedMiningDismissal.closeButton);
         expect(anki.notes, isEmpty, reason: '关窗那一刻卡还没制完');
@@ -156,7 +156,6 @@ void main() {
       }, cleanUp: cleanUp);
 
       await log.run('4b 写卡未完就退出播放页，卡与媒体仍落地', () async {
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await hooks().debugSeekMs(3200);
         await tester.pump(const Duration(seconds: 1));
         await hooks().debugLookupAt('犬が寝ている', 0);
