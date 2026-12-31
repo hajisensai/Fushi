@@ -607,6 +607,8 @@
   opt_popupFontSize_title: 'Dictionary font size',
   opt_popupFontSize_desc: 'Text size in the lookup popup (10–40 px), browser only. Leave empty to follow Fushi\'s dictionary font size.',
   opt_popupFontSize_placeholder: 'Follow Fushi',
+  opt_wordAudioVolume_title: 'Lookup audio volume',
+  opt_wordAudioVolume_desc: 'Word pronunciation volume (0–100%), browser only. Leave empty to follow Fushi\'s lookup audio volume; with a Fushi server, empty means 100%.',
   opt_toast_popup_font_size_follow: 'Dictionary font size now follows Fushi',
   opt_toast_popup_font_size_saved: 'Dictionary font size set to {size}px',
   opt_toast_scan_delay_saved: 'Scan delay set to {ms} ms',

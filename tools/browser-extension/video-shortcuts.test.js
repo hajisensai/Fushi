@@ -307,6 +307,7 @@ async function loadOptionsRuntime(initialSettings = {}) {
     clearTimeout() {},
   };
   context.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
+  Object.assign(context, require('./word-audio-volume.js'));
   vm.runInNewContext(optionsJs, context, { filename: 'options.js' });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));

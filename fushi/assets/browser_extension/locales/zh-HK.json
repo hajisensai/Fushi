@@ -580,6 +580,8 @@
   "opt_popupFontSize_title": "詞典字號",
   "opt_popupFontSize_desc": "查詞框裡的字號（10–40 像素），只影響瀏覽器。留空則跟隨 Fushi 的詞典字號。",
   "opt_popupFontSize_placeholder": "跟隨 Fushi",
+  "opt_wordAudioVolume_title": "查詞音量",
+  "opt_wordAudioVolume_desc": "單詞發音的音量（0–100%），只影響瀏覽器。留空則跟隨 Fushi 的查詞音量；連接 Fushi 伺服器時留空為 100%。",
   "opt_toast_popup_font_size_follow": "詞典字號已改為跟隨 Fushi",
   "opt_toast_popup_font_size_saved": "詞典字號已設為 {size} 像素",
   "opt_toast_scan_delay_saved": "掃描延遲已設為 {ms} 毫秒",
