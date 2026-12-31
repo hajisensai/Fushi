@@ -29,7 +29,8 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_truncated_package.dart';
-import 'package:ftpconnect/ftpconnect.dart' show FTPEntry;
+import 'package:ftpconnect/ftpconnect.dart'
+    show FTPConnect, FTPConnectException, FTPEntry;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
