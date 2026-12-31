@@ -138,6 +138,78 @@ void main() {
     expect(await File(task.companionPaths.single).readAsString(), '/a.srt');
   });
 
+  group('一条由几个必需文件拼成（分成多个音频的有声书）', () {
+    DiscoveryDownloadQueue build(
+      List<List<String>> imported, {
+      required bool Function(String path) missing,
+    }) => DiscoveryDownloadQueue(
+      resolvePayload: (DiscoveryResourceItem item) async =>
+          const DiscoveryHttpPayload(
+            url: 'https://example.com/1',
+            fileName: '01.mp3',
+            subdirectory: 'My: Book',
+            companions: <DiscoveryCompanionFile>[
+              DiscoveryCompanionFile(
+                url: 'https://example.com/2',
+                fileName: '02.mp3',
+                required: true,
+              ),
+              DiscoveryCompanionFile.text(
+                text: '[00:01.00]あ',
+                fileName: 'a.lrc',
+              ),
+            ],
+          ),
+      importer: (DiscoveryDownloadTask task, File file) async {
+        imported.add(<String>[file.path, ...task.companionPaths]);
+        return const DiscoveryImportOutcome(importedCount: 1);
+      },
+      openOverride: (Uri uri, Map<String, String> headers) async =>
+          missing(uri.path)
+          ? ResumableDownloadResponse.bytes(
+              statusCode: 404,
+              body: const <int>[],
+              headers: const <String, String>{},
+            )
+          : okBytes(utf8.encode('12345')),
+    );
+
+    test('都进自己的子目录，内联文本直接写成文件，字节数累计', () async {
+      final List<List<String>> imported = <List<String>>[];
+      final DiscoveryDownloadQueue queue = build(
+        imported,
+        missing: (_) => false,
+      );
+      addTearDown(queue.dispose);
+      queue.enqueue(_item('1'), destinationDir: tempDir.path);
+      await _waitFor(() => queue.tasks.single.isFinished);
+
+      final List<String> files = imported.single;
+      expect(files, hasLength(3));
+      for (final String path in files) {
+        expect(File(path).parent.parent.path, tempDir.path);
+        expect(File(path).parent.path, endsWith('My Book'));
+      }
+      expect(await File(files.last).readAsString(), '[00:01.00]あ');
+      expect(queue.tasks.single.receivedBytes, 10);
+    });
+
+    test('缺一个就整条失败，不入库半本', () async {
+      final List<List<String>> imported = <List<String>>[];
+      final DiscoveryDownloadQueue queue = build(
+        imported,
+        missing: (String path) => path == '/2',
+      );
+      addTearDown(queue.dispose);
+      queue.enqueue(_item('1'), destinationDir: tempDir.path);
+      await _waitFor(
+        () => queue.tasks.single.isFinished || queue.tasks.single.error != null,
+      );
+      expect(imported, isEmpty);
+      expect(queue.tasks.single.status, isNot(DiscoveryDownloadStatus.done));
+    });
+  });
+
   // BUG-2649：Calibre OPDS 的 `<link length>` 是库里原文件体积，下载时服务端
   // 把元数据写回 EPUB，实际字节数不同。目录体积只是提示，不能判 size mismatch。
   test('目录声称体积与实际不符：照常下完导入，不判完整性失败', () async {

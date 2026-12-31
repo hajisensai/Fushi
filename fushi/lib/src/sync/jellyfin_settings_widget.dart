@@ -906,6 +906,11 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
                   // 「在视频库中混排」「进入视频页时自动列出」两个全局开关是本页
                   // 的 schema 行（buildJellyfinSettingsDestination），不在正文里。
                   Text(t.jellyfin_settings_hint, style: textTheme.bodySmall),
+                  const SizedBox(height: 4),
+                  Text(
+                    t.jellyfin_settings_hint_books,
+                    style: textTheme.bodySmall,
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     t.jellyfin_servers_signed_in_title,

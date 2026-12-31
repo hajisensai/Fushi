@@ -34,6 +34,8 @@ import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/discovery/user_servers/alist_discovery_source.dart';
 import 'package:fushi/src/media/discovery/user_servers/audiobookshelf_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/jellyfin_book_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/jellyfin_book_servers.dart';
 import 'package:fushi/src/media/discovery/user_servers/opds_discovery_source.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart';
@@ -48,6 +50,8 @@ import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/restricted/discovery_feature.dart';
+import 'package:fushi/src/sync/jellyfin_video_client.dart'
+    show JellyfinServerConfig;
 
 /// [DiscoveryHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代（不在构造时绑定）。
 abstract interface class DiscoveryContext {
@@ -170,7 +174,7 @@ class DiscoveryHost extends ChangeNotifier {
     // 两道判据分开登记（判据本身只写在 store_compliance.dart）：
     //  * 用户添加的 BT 站（种子索引，落地只有 torrent）过
     //    [StoreRestrictedCapability.externalDiscovery]——iOS 上一个都不登记；
-    //  * 用户自己填地址的服务器（OPDS / AList 站点 / Audiobookshelf）过
+    //  * 用户自己填地址的服务器（OPDS / AList 站点 / Audiobookshelf / Jellyfin）过
     //    [userConfiguredServersAvailable]——iOS 也登记（2026-10-27 用户拍板：
     //    App Store 5.2.3 限制的是未授权第三方来源，连接用户自己的服务器不在此列）。
     //
@@ -219,7 +223,27 @@ class DiscoveryHost extends ChangeNotifier {
               // 共享实例：与书库里的 ABS 标签页、流式播放共用同一份轮换中的令牌。
               sharedApi: audiobookshelfApis.apiFor(server),
             ),
+        // 已登录、有书籍库的 Jellyfin：凭据就是视频 / 音乐那份媒体服务器配置，没有
+        // 单独的开关。哪几台有书籍库由 [jellyfinBookServers] 去问。
+        for (final JellyfinServerConfig server in jellyfinBookServers.servers)
+          JellyfinBookDiscoverySource(config: server),
       ];
+
+  /// 已登录的 Jellyfin 里有书籍库的那几台（发现源与书 / 漫画「媒体服务器」页签共用这份）。
+  /// 名单变化时重建注册表并通知。
+  JellyfinBookServers get jellyfinBookServers =>
+      _jellyfinBookServersSlot.obtain(
+        _context.ownerScope,
+        () => JellyfinBookServers(
+          prefs: _prefs.core,
+          onChanged: () => unawaited(reloadDiscoverySources()),
+        ),
+      );
+  late final OwnedSlot<JellyfinBookServers> _jellyfinBookServersSlot =
+      OwnedSlot<JellyfinBookServers>(
+        'jellyfinBookServers',
+        (JellyfinBookServers servers) => servers.close(),
+      );
 
   /// 注册表的源按这一代的偏好装配，自己还有 HTTP client：本代关闭或配置变更重建时
   /// close 并清槽（不 close 的话每改一次配置就漏一个 client）。它不握连接，库还没开

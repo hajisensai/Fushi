@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Henüz oturum açılmış sunucu yok",
   "jellyfin_servers_signed_in_title": "Oturum açılmış sunucular",
   "jellyfin_settings_hint": "Sunucudaki videolar video kütüphanesinde görünür ve doğrudan akış yapılır.",
+  "jellyfin_settings_hint_books": "Sunucudaki kitap kitaplıkları, Kitaplar ve Manga içindeki medya sunucularında görünür. İndirilenler bu cihaza kaydedilir ve rafa eklenir",
   "jellyfin_settings_title": "Medya sunucusu (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Medya sunucusu öğelerini Ana Sayfa, Diziler ve Tüm videolar içine karıştır. Kapalı: bunlara yalnızca Medya sunucuları bölümünde göz atın.",
   "jellyfin_show_in_library_title": "Video kitaplığında göster",
