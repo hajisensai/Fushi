@@ -59,7 +59,7 @@ class _HostRemoteLookupService
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
-    bool originalSentenceAudioMissed = false,
+    AnkiMiningContext? context,
   }) async {
     // BUG-2190：扩展弹窗与 app 内同一份 popup.js、同样把外字登记进 fields.dictionaryMedia
     // 并渲染成 <img src="fushi_dict_N.ext">；app 内制卡入口（dictionary_popup_webview /
@@ -70,10 +70,7 @@ class _HostRemoteLookupService
     final BaseAnkiRepository repo = _miningRepository;
     final MineOutcome outcome = await repo.mineEntry(
       rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(
-        sentence: sentence,
-        originalSentenceAudioMissed: originalSentenceAudioMissed,
-      ),
+      context: context ?? AnkiMiningContext(sentence: sentence),
     );
     // TODO-1303：回带诊断 + 失败写错误日志（单一真相：remoteMineResultFromOutcome）。
     return remoteMineResultFromOutcome(outcome);
@@ -114,16 +111,12 @@ class _HostRemoteLookupService
   Future<RemoteMineLanding> mineEntryTo({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
     RemoteMiningTarget? target,
-    bool originalSentenceAudioMissed = false,
   }) async {
     if (_view != null) {
       return RemoteMineLanding(
-        await mineEntry(
-          fields: fields,
-          sentence: sentence,
-          originalSentenceAudioMissed: originalSentenceAudioMissed,
-        ),
+        await mineEntry(fields: fields, sentence: sentence, context: context),
       );
     }
     // BUG-2190：外字字节先落缓存（同 [mineEntry]）。
@@ -131,10 +124,7 @@ class _HostRemoteLookupService
     return _assembly.hostRemoteMiningTargets.mine(
       target,
       rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(
-        sentence: sentence,
-        originalSentenceAudioMissed: originalSentenceAudioMissed,
-      ),
+      context: context ?? AnkiMiningContext(sentence: sentence),
       prepared: false,
     );
   }
@@ -387,11 +377,7 @@ class _HostRemoteLookupService
       await repo.updateMinedNote(
         note: note,
         rawPayloadJson: jsonEncode(payload.fields),
-        context: AnkiMiningContext(
-          sentence: payload.sentence,
-          documentTitle: payload.documentTitle,
-          sourceUrl: payload.sourceUrl,
-        ),
+        context: payload.textContext,
       ),
     );
   }

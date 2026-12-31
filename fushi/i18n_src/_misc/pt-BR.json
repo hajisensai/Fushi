@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Link de origem",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "URL da página (link)",
+  "handlebar_url_plain": "URL da página (só texto)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Agregar frequências de palavras",
   "health_match_summary": "Correspondência $pct%",

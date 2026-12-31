@@ -86,6 +86,14 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
         render: _renderPlaylist,
       ),
       CtlCommandSpec(
+        name: 'playlist-import',
+        summary: '导入歌单快照（只收录曲库已有曲目，不随文件更新）',
+        usage: '<文件.m3u|文件.m3u8>',
+        op: MusicPlaylistOps.importFile,
+        call: _callPlaylistImport,
+        render: _renderPlaylistImport,
+      ),
+      CtlCommandSpec(
         name: 'playlist-create',
         summary: '新建歌单（可带初始曲目）',
         usage: '<名字> [trackUid...]',
@@ -376,6 +384,28 @@ List<String> _restAfterFirst(CtlCommandContext c, String what) {
 
 CtlOpCall _callPlaylistTracks(CtlCommandContext c) =>
     CtlOpCall(pathArgs: _playlistArg(c));
+
+CtlOpCall _callPlaylistImport(CtlCommandContext c) {
+  if (c.rest.length != 1) throw const CtlUsageError('请指定一个歌单文件');
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      MusicPlaylistOps.filePath.name: ctlAbsolutePath(c.positional(0, '歌单文件')),
+    },
+  );
+}
+
+String _renderPlaylistImport(Object? data) => switch (data) {
+  {
+    'outcome': 'imported',
+    'uid': final String uid,
+    'matched': final int count,
+  } =>
+    '已导入 $count 首曲目，歌单 $uid',
+  {'outcome': 'alreadyImported', 'uid': final String uid} => '已导入过，保留原歌单 $uid',
+  {'outcome': 'noMatches'} => '没有匹配的曲库曲目，未创建歌单',
+  _ => renderCtlJson(data),
+};
 
 CtlOpCall _callPlaylistCreate(CtlCommandContext c) {
   final String name = c.positional(0, '名字');

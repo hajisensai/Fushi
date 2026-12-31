@@ -2239,7 +2239,8 @@ void main() {
         });
 
         test(
-          'none is asked for who would be gone before it is there, $s',
+          'who would be gone before it is there keeps none coming, and counts '
+          'for the first, $s',
           () async {
             final (
               _,
@@ -2252,8 +2253,9 @@ void main() {
               jobsMs: const <int>[20000, 281000],
             );
             // What stays is half of the batch's job and the 20 s: four minutes
-            // at six times what they weigh.
-            expect((cloud.asked, ended(jobs)), (0, 1));
+            // at six times what they weigh. With the job that goes, whose kind
+            // comes again, it is 32: enough where one is of use in 8 (BUG-7008).
+            expect((cloud.asked, ended(jobs)), (ms == 210000 ? 1 : 0, 1));
           },
         );
       }

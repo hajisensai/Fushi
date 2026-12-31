@@ -9,6 +9,11 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The installed hooks call this script by name and are rewritten only when
+# someone runs install.sh again, so what else a commit has to pass starts here.
+if [ "${1:-}" = staged ]; then
+  bash "$here/sched_generation_guard.sh"
+fi
 # python3 first; on Windows `python3` may be the Store stub, so probe each.
 for py in python3 python; do
   if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then

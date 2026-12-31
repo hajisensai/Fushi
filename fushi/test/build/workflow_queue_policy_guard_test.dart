@@ -130,9 +130,9 @@ Map<String, Object?> _push(String sha, {String branch = 'develop'}) =>
   final ExpressionContext context = <String, Object?>{'github': github};
   return (
     group: '${evaluateTemplate('${c['group']}', context)}',
-    cancel: expressionTruthy(
-      evaluateTemplate('${c['cancel-in-progress']}', context) == true,
-    ),
+    // 写成字面量 true 时求值得到的是文本。
+    cancel:
+        '${evaluateTemplate('${c['cancel-in-progress']}', context)}' == 'true',
   );
 }
 
