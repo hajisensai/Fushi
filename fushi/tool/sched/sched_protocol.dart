@@ -669,7 +669,11 @@ const int kSchedProtocol = 1;
 /// goes before every other job for up to half of each machine's time
 /// (sched_urgent.dart). A daemon that does not know the field takes it for an
 /// ordinary one, over the delegate wire too ([kSchedDelegateOptional]).
-const int kSchedGeneration = 90;
+///
+/// 92 (91 was taken by an unpublished branch): a machine made for a session does its share of the tests, a slot whose
+/// job is over gets ready all the same, idle cloud machines are kept as long as
+/// lulls have been of late (BUG-6949). Message fields unchanged.
+const int kSchedGeneration = 92;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

@@ -1228,6 +1228,34 @@ void main() {
       expect(queue.isEmpty, isTrue);
     });
 
+    test('many small suites are as fast a batch as few large ones: what a '
+        'suite costs besides its tests is in its weight (BUG-6949)', () {
+      // Batches of the cloud machines, 2026-12-30 and 31, by how many suites
+      // they held: how many suites in all, the seconds their tests take on CI
+      // and those from the first test of a batch to its last.
+      const List<(int suites, int ciS, int ranS)> batches = <(int, int, int)>[
+        (207, 9927, 4042), // 53 of 3 to 5
+        (455, 12240, 4589), // 54 of 6 to 11
+        (854, 9343, 4204), // 50 of 12 to 24
+        (1283, 4861, 3599), // 36 of 25 to 49
+        (993, 704, 1552), // 16 of 50 to 89
+        (819, 210, 955), // 7 of 90 and more
+      ];
+      final List<double> factors = <double>[
+        for (final (int suites, int ciS, int ranS) in batches)
+          ranS *
+              1000 /
+              distUnits(
+                weights: <String, int>{
+                  for (int i = 0; i < suites; i++)
+                    'test/u${i}_test.dart': ciS * 1000 ~/ suites,
+                },
+                requirements: const <String, SuiteRequirement>{},
+              ).fold<int>(0, (int ms, DistUnit u) => ms + u.weightMs),
+      ]..sort();
+      expect(factors.last / factors.first, lessThan(1.5), reason: '$factors');
+    });
+
     test('a batch is at least one suite and fills up to the budget', () {
       final DistSuiteQueue queue = DistSuiteQueue(
         distUnits(
@@ -1244,7 +1272,11 @@ void main() {
             kDistSuiteOverheadMs,
       );
       final DistBatch big = queue.take(eligible: any, budgetMs: 20000)!;
-      expect(big.weightMs, inInclusiveRange(20000 - 1600, 20000));
+      // Full but for less than the lightest suite, 100 ms on CI.
+      expect(
+        big.weightMs,
+        inInclusiveRange(20000 - (kDistSuiteOverheadMs + 100), 20000),
+      );
     });
 
     test('a suite pinned to two platforms is two units; pinned go first', () {
