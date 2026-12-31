@@ -149,12 +149,8 @@ class _FakeJellyfin {
         'TotalRecordCount': hits.length,
       });
     }
-    final RegExpMatch? item = RegExp(
-      r'^/Users/u1/Items/([^/]+)$',
-    ).firstMatch(uri.path);
-    if (item != null) {
+    if (uri.pathSegments case ['Users', 'u1', 'Items', final String id]) {
       if (itemStatus != 200) return http.Response('', itemStatus);
-      final String id = item.group(1)!;
       if (id == 'f-bocchan') {
         return _json(_entry(id, 'Folder', '/data/books/Bocchan'));
       }
@@ -168,12 +164,9 @@ class _FakeJellyfin {
         ],
       });
     }
-    final RegExpMatch? above = RegExp(
-      r'^/Items/([^/]+)/Ancestors$',
-    ).firstMatch(uri.path);
-    if (above != null) {
+    if (uri.pathSegments case ['Items', final String id, 'Ancestors']) {
       return _json(
-        ancestors[above.group(1)] ??
+        ancestors[id] ??
             <Map<String, Object?>>[
               <String, Object?>{'Type': 'CollectionFolder', 'Name': 'Books'},
             ],

@@ -221,7 +221,7 @@ void main() {
   test('探测参数过得了 shim 的请求校验与 worker_slot.sh 的参数校验', () {
     // worker_shim.sh：请求只许这些字符；worker_slot.sh `exes`：每个参数的格式。
     final RegExp shim = RegExp(r'^[A-Za-z0-9_ ,.:=+-]+$');
-    final RegExp slot = RegExp(r'^[a-z0-9_-]+=(:chrome|[A-Za-z0-9_.,-]+)$');
+    final RegExp slot = RegExp(r'^[a-z0-9_-]+=(:chrome|[A-Za-z0-9_.,+-]+)$');
     final List<String> specs = schedExeProbeSpecs();
     expect(specs, hasLength(kDistHostExecutables.length));
     expect(shim.hasMatch(<String>['hello', ...specs].join(' ')), isTrue);

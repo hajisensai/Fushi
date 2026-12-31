@@ -157,10 +157,10 @@ void main() {
             p.posix.join('fushi', source.path),
           );
           if (allowed.containsKey(path)) continue;
-          final List<String> lines = source.text.split('\n');
+          final List<String> lines = source.masked.split('\n');
           for (int i = 0; i < lines.length; i++) {
             final String line = lines[i].trimLeft();
-            if (line.startsWith('//') || !literal.hasMatch(line)) continue;
+            if (!literal.hasMatch(line)) continue;
             // DB 列 / 偏好里的 format、mediaType 值，不是文件扩展名。
             if (RegExp(
               r'format|mediaType|media_type|media_kind',

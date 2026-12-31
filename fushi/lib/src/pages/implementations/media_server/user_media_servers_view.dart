@@ -11,7 +11,7 @@ import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_ui
 import 'package:fushi/src/pages/implementations/kavita/kavita_books_view.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_browse_page.dart'
     show KavitaLibrariesPage, usableKavitaServers;
-import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
+import 'package:fushi/src/pages/implementations/media_discovery_source_page.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
@@ -138,21 +138,15 @@ List<MediaServerListRowData> userMediaServerRows(
           : FushiIcons.manga,
       onTap: () => _push(
         context,
-        // 与漫画发现页打开一台 OPDS 服务器同一种壳：下钻、搜索、下载入队、自动入库
-        // 都在统一发现页里。不叠放：该页自带浮动搜索 / 面包屑区。
-        FushiPageScaffold(
-          masthead: true,
+        MediaDiscoverySourcePage(
           title: s.serverName ?? s.serverUrl,
-          extendBodyBehindHeader: false,
-          body: MediaDiscoveryPage(
-            kinds: domain == UserMediaServersDomain.book
-                ? const <DiscoveryMediaKind>[
-                    DiscoveryMediaKind.novel,
-                    DiscoveryMediaKind.audiobook,
-                  ]
-                : const <DiscoveryMediaKind>[DiscoveryMediaKind.manga],
-            initialSourceId: jellyfinBookSourceIdFor(s),
-          ),
+          kinds: domain == UserMediaServersDomain.book
+              ? const <DiscoveryMediaKind>[
+                  DiscoveryMediaKind.novel,
+                  DiscoveryMediaKind.audiobook,
+                ]
+              : const <DiscoveryMediaKind>[DiscoveryMediaKind.manga],
+          sourceId: jellyfinBookSourceIdFor(s),
         ),
       ),
     ),

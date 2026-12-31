@@ -200,5 +200,5 @@ class _ExternalAnkiSettingsStore implements AnkiSettingsStore {
 
   @override
   Future<void> write(String json) =>
-      _owner._prefs.setPref(ServerExternalAnki.settingsKey, json);
+      _owner._prefs.setPref(kServerExternalAnkiSettingsPref, json);
 }

@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/webview/webview_content_gestures.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
@@ -150,12 +151,9 @@ void main() {
         parseString(content: src, throwIfDiagnostics: false).unit,
         'gestureRecognizers',
       )) {
-        if (value case MethodInvocation(
-          target: null,
-          methodName: SimpleIdentifier(
-            name: 'webViewContentGestureRecognizers',
-          ),
-        )) {
+        if (value is MethodInvocation &&
+            isBareCall(value) &&
+            value.methodName.name == 'webViewContentGestureRecognizers') {
           users.add(path);
         } else {
           offenders.add('$path 传了 ${value.toSource()}');
