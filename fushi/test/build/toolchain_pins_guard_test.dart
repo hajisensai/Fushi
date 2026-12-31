@@ -394,7 +394,7 @@ source tool/linux/build_image.sh test-tag
           );
           expect(
             steps.namedStep('Smoke (serve + embedded engine + models)')['run'],
-            contains('bash .github/scripts/server_smoke_status.sh'),
+            contains('source .github/scripts/server_smoke_status.sh'),
           );
         }
         expect(prepare['run'], isNot(contains('.fvmrc')));

@@ -111,4 +111,13 @@ function sentenceOf(root, node, word) {
   assert.strictEqual(sentenceOf(page, b, 'alarm'), '警报系统 alarm');
 }
 
+// ⑧ 天城文句号 । / ॥ 正确切分上下文例句。
+{
+  const t = text('पहला वाक्य। वह किताबें पढ़ता है। अगला वाक्य॥');
+  const p = el('p', [t]);
+  const r = scan(p, t, t.textContent.indexOf('किताबें'));
+  assert.strictEqual(r.sentence, 'वह किताबें पढ़ता है।',
+    '天城文 danda 必须切出当前句');
+}
+
 console.log('all assertions passed');

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-518 / TODO-1086 — source-scan guards for the app-OUTSIDE global lookup
 /// hotkey (Ctrl+Alt+D) reliability on Windows.
@@ -126,12 +129,12 @@ void main() {
     late String controllerSrc;
     late String renderSrc;
     late String popupJs;
-    late String galOverlaySrc;
+    late DartSource overlay;
     setUpAll(() {
       controllerSrc = read('lib/src/lookup/global_lookup_controller.dart');
       renderSrc = read('lib/src/lookup/global_lookup_render.dart');
       popupJs = read('assets/popup/popup.js');
-      galOverlaySrc = read(
+      overlay = DartSource.library(
         'lib/src/lookup/gal_hook_text_overlay_controller.dart',
       );
     });
@@ -171,43 +174,38 @@ void main() {
     });
 
     test('游戏台词浮窗点词保留完整句子供制卡', () {
-      final int handlerAt = galOverlaySrc.indexOf(
-        'Future<void> _onLookupText(',
-      );
-      expect(handlerAt, greaterThan(-1), reason: '游戏台词浮窗查词入口必须存在');
-      final int callAt = galOverlaySrc.indexOf(
-        'GlobalLookupController.instance.lookupText(',
-        handlerAt,
-      );
-      expect(callAt, greaterThan(handlerAt));
-      final int callEnd = galOverlaySrc.indexOf(');', callAt);
-      expect(callEnd, greaterThan(callAt));
-      final String call = galOverlaySrc.substring(callAt, callEnd + 2);
+      final Expression call = callsNamed(
+        overlay.body('_onLookupText'),
+        'lookupText',
+      ).single;
       expect(
-        call.contains('showSentenceBanner'),
-        isFalse,
+        call.toSource(),
+        startsWith('GlobalLookupController.instance.lookupText('),
+      );
+      expect(
+        namedArgumentOf(call, 'showSentenceBanner'),
+        isNull,
         reason: '横幅开关已删，调用点不得再传 showSentenceBanner',
       );
       // 句子经 _cardSentenceForGame 过滤：只有旧校准档案仍开着「只用「」内
       // 台词」时才剥掉括号外文字，其余情况原样返回 entry.text。
       expect(
-        call.contains('sentence: _cardSentenceForGame(entry, entry.text)'),
-        isTrue,
+        namedArgumentOf(call, 'sentence')?.toSource(),
+        '_cardSentenceForGame(entry, entry.text)',
         reason: '制卡需要的完整句子上下文必须继续传入',
       );
-      final int filterAt = galOverlaySrc.indexOf(
-        'String _cardSentenceForGame(',
-      );
-      expect(filterAt, greaterThan(-1), reason: '制卡句子过滤入口必须存在');
-      final int filterEnd = galOverlaySrc.indexOf(').text;', filterAt);
-      expect(filterEnd, greaterThan(filterAt));
-      final String filter = galOverlaySrc.substring(filterAt, filterEnd);
+      final Expression filter = overlay.arrowExpression('_cardSentenceForGame');
+      expect(filter.toSource(), endsWith('.text'));
       expect(
-        filter.contains('galLookupVisibleHookLineText('),
-        isTrue,
+        callsNamed(filter, 'galLookupVisibleHookLineText'),
+        hasLength(1),
         reason: '只能走共享的可见台词过滤，不得另起截句逻辑',
       );
-      expect(filter.contains('source: source'), isTrue, reason: '过滤的输入必须是完整台词');
+      expect(
+        namedArgumentIn(filter, 'source').toSource(),
+        'source',
+        reason: '过滤的输入必须是完整台词',
+      );
     });
   });
 }

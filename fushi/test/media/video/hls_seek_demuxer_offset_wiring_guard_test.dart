@@ -3,63 +3,71 @@
 // VideoPlayerController 里的接线——三个 seek 入口都要在 `player.seek` 之前下发前移量，
 // 网络流采样要读出容器格式与缓冲段。接线缺失是静默的（功能照常、只是落点又变晚），
 // 没有真 libmpv 的单测覆盖不到，所以按源码钉。
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
-
-String _body(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, isNonNegative, reason: '找不到 `$signature`');
-  // 取到下一个同缩进成员声明为止，够覆盖方法体。
-  final int next = source.indexOf('\n  Future<', start + signature.length);
-  final int nextVoid = source.indexOf('\n  void ', start + signature.length);
-  final List<int> ends = <int>[next, nextVoid].where((int i) => i > 0).toList()
-    ..sort();
-  return source.substring(start, ends.isEmpty ? source.length : ends.first);
-}
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
-  final String source = File(
+  final DartSource controller = DartSource.library(
     'lib/src/media/video/video_player_controller.dart',
-  ).readAsStringSync();
+  );
 
-  for (final String signature in <String>[
-    'Future<void> seekMs(int positionMs) async {',
-    'Future<void> _rawSeekMs(int positionMs) async {',
-  ]) {
-    test('`$signature` 在 player.seek 之前下发 hr-seek-demuxer-offset', () {
-      final String body = _body(source, signature);
-      final int apply = body.indexOf('_applyHrSeekDemuxerOffsetFor(clampedMs)');
-      final int seek = body.indexOf('_player?.seek(');
-      expect(apply, isNonNegative);
-      expect(seek, isNonNegative);
-      expect(apply, lessThan(seek));
+  for (final String method in <String>['seekMs', '_rawSeekMs']) {
+    test('$method 在 player.seek 之前下发 hr-seek-demuxer-offset', () {
+      final FunctionBody body = controller.body(method);
+      final Statement apply = singleStatement(
+        body,
+        '_applyHrSeekDemuxerOffsetFor(clampedMs);',
+      );
+      final MethodInvocation seek =
+          callsNamed(body, 'seek').single as MethodInvocation;
+      expect(receiverOf(seek)?.toSource(), '_player');
+      expect(seek.operator?.lexeme, '?.');
+      expect(apply.end, lessThan(seek.offset));
     });
   }
 
   test('进度条 / 横滑外部 seek 的落点通知也下发前移量', () {
-    final String body = _body(
-      source,
-      'void notifyExternalSeek(int targetMs) {',
+    expect(
+      hasStatement(
+        controller.body('notifyExternalSeek'),
+        '_applyHrSeekDemuxerOffsetFor(clampedMs);',
+      ),
+      isTrue,
     );
-    expect(body, contains('_applyHrSeekDemuxerOffsetFor(clampedMs)'));
   });
 
   test('网络流采样读出容器格式与缓冲段，判据用的正是它们', () {
-    final String body = _body(
-      source,
-      'void _startCacheSpeedSampling(Player player, int loadToken) {',
+    final FunctionBody body = controller.body('_startCacheSpeedSampling');
+    expect(countExpressions(body, "_getMpvProperty('file-format')"), 1);
+    expect(countExpressions(body, "_getMpvProperty('demuxer-cache-state')"), 1);
+    expect(
+      hasAssignment(
+        body,
+        '_seekStreamIsHls',
+        "format.split(',').contains('hls')",
+      ),
+      isTrue,
     );
-    expect(body, contains("'file-format'"));
-    expect(body, contains("'demuxer-cache-state'"));
-    expect(body, contains('_seekStreamIsHls ='));
-    expect(body, contains('_seekableRangesSnapshot = parseMpvSeekableRanges('));
-    expect(body, contains('_appliedHrSeekDemuxerOffset = null'));
-    final String apply = _body(
-      source,
-      'void _applyHrSeekDemuxerOffsetFor(int targetMs) {',
+    expect(
+      hasAssignment(
+        body,
+        '_seekableRangesSnapshot',
+        'parseMpvSeekableRanges(state)',
+      ),
+      isTrue,
     );
-    expect(apply, contains('hrSeekDemuxerOffsetForSeek('));
-    expect(apply, contains("'hr-seek-demuxer-offset'"));
+    expect(hasAssignment(body, '_appliedHrSeekDemuxerOffset', 'null'), isTrue);
+    final FunctionBody apply = controller.body('_applyHrSeekDemuxerOffsetFor');
+    expect(callsNamed(apply, 'hrSeekDemuxerOffsetForSeek'), isNotEmpty);
+    expect(
+      countExpressions(
+        apply,
+        "native.setProperty('hr-seek-demuxer-offset', offset.toString())",
+      ),
+      1,
+    );
   });
 }

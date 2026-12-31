@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 
 /// 「发起落库、不等它」的唯一原语（BUG-2119）。
 ///
@@ -12,13 +13,16 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 /// 就会在后台完成——那层 await 不保护任何东西。它保护不了的东西却真实存在：一条
 /// `SQLITE_BUSY` 后未 reset 的写语句能让整条连接上每一次 COMMIT 都抛错（2026-09-04
 /// 真机），await 落库的路径就全部卡死。
+///
+/// 不等的只是调用方：写登记进 [ExitFlushRegistry.track]，进程退出关库前等它结束
+/// （BUG-2251）。
 void persistInBackground({
   required Future<void> Function() persist,
   required void Function(Object error, StackTrace stack) onPersistError,
 }) {
   Future<void> pending;
   try {
-    pending = persist();
+    pending = ExitFlushRegistry.instance.track(persist());
   } catch (error, stack) {
     onPersistError(error, stack);
     return;

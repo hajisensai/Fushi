@@ -125,7 +125,10 @@ void main() {
     expect(i, greaterThan(0));
     final int end = src.indexOf('void FloatingLyricWindow::Highlight(', i);
     expect(end, greaterThan(i));
-    final String updateText = src.substring(i, end);
+    final String updateText = methodBody(
+      src,
+      'void FloatingLyricWindow::UpdateText(',
+    );
     expect(
       updateText.contains('scroll_offset_px_ = 0.0f;'),
       isTrue,
@@ -170,7 +173,12 @@ void main() {
       reason: '偏移没变就不能返回 true，否则窗口会变成吃掉滚轮的黑洞',
     );
     final int w = src.indexOf('case WM_MOUSEWHEEL:');
-    final String wheelCase = src.substring(w, src.indexOf('case WM_SIZE:', w));
+    final String wheelCase = switchCaseBody(
+      src,
+      'case WM_MOUSEWHEEL:',
+      searchFrom: w,
+      nextLabels: const <String>['case WM_SIZE:'],
+    );
     // 实参是 WndProc 透传进 HandleMessage 的**消息自带** hwnd（不是成员 hwnd_，
     // BUG-1981：旧窗口的晚到消息会拿成员冒充自己的宿主）。这里钉的是「不接管就
     // 落回 DefWindowProc」这条行为，不是那个符号叫什么。
@@ -224,10 +232,7 @@ void main() {
     final int sb = render.indexOf(
       'const ScrollBarGeometry sb = ComputeScrollBar();',
     );
-    final String bar = render.substring(
-      sb,
-      render.indexOf('if (text_only_) {', sb),
-    );
+    final String bar = _scrollBar(render, sb);
     expect(bar.contains('if (sb.visible) {'), isTrue);
     expect(
       bar.contains('kResizeGripDip'),
@@ -262,7 +267,12 @@ void main() {
     expect(setOffset.contains('pass_through_'), isFalse);
     final int w = src.indexOf('case WM_MOUSEWHEEL:');
     final String wheelCase = maskComments(
-      src.substring(w, src.indexOf('case WM_SIZE:', w)),
+      switchCaseBody(
+        src,
+        'case WM_MOUSEWHEEL:',
+        searchFrom: w,
+        nextLabels: const <String>['case WM_SIZE:'],
+      ),
     );
     expect(
       wheelCase.contains('if (ScrollBy(step)) {'),
@@ -301,7 +311,8 @@ void main() {
     final int down = src.indexOf('case WM_LBUTTONDOWN: {');
     final int capture = src.indexOf('case WM_CAPTURECHANGED:', down);
     expect(down, greaterThan(0));
-    final String downCase = src.substring(down, capture);
+    expect(capture, greaterThan(down));
+    final String downCase = balancedBlockFrom(src, down);
     final int scrollHit = downCase.indexOf(
       'if (ScrollBarContains(x, y) && BeginScrollThumbDrag(y)) {',
     );
@@ -315,18 +326,16 @@ void main() {
           '移动几个像素就被提升成拖窗',
     );
     expect(
-      downCase.substring(0, scrollHit).contains('locked_'),
-      isFalse,
+      downCase.indexOf('locked_'),
+      isNot(inInclusiveRange(0, scrollHit - 1)),
       reason: '锁定只锁位置，锁定态滚动条照样能拖',
     );
 
     // WM_MOUSEMOVE：拖 thumb 分支在拖窗分支之前，按轨道↔行程等比换算，且 return
     // 掉不让 Shift-悬停查词在滚动条上乱出词。
     final int move = src.indexOf('case WM_MOUSEMOVE: {');
-    final String moveCase = src.substring(
-      move,
-      src.indexOf('case WM_TIMER:', move),
-    );
+    expect(move, isNonNegative);
+    final String moveCase = balancedBlockFrom(src, move);
     final int thumb = moveCase.indexOf('if (scroll_thumb_dragging_) {');
     final int windowDrag = moveCase.indexOf('if (dragging_) {');
     expect(thumb, greaterThan(0));
@@ -367,10 +376,7 @@ void main() {
     final int sb = render.indexOf(
       'const ScrollBarGeometry sb = ComputeScrollBar();',
     );
-    final String bar = render.substring(
-      sb,
-      render.indexOf('if (text_only_) {', sb),
-    );
+    final String bar = _scrollBar(render, sb);
     expect(bar.contains('if (pass_through_) {'), isTrue);
     expect(
       bar.contains('D2D1::RectF(sb.hit_left, sb.track_top, sb.hit_right,'),
@@ -407,13 +413,25 @@ void main() {
   });
 }
 
-/// 截出 C++ 函数源码：从 [signature] 起到第一个顶格 `}` 行止（本文件里的成员
-/// 函数都是顶格闭合，内部作用域缩进两格）。
 String _functionSource(String src, String signature) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到函数签名：$signature');
-  final Match? close = RegExp(r'\r?\n}\r?\n').firstMatch(src.substring(start));
-  return close == null
-      ? src.substring(start)
-      : src.substring(start, start + close.end);
+  return methodBody(src, signature);
+}
+
+String _scrollBar(String render, int sb) {
+  expect(sb, isNonNegative);
+  final int visible = render.indexOf('if (sb.visible) {', sb);
+  expect(visible, greaterThan(sb));
+  final String block = balancedBlockFrom(render, sb, openSearchFrom: visible);
+  final int textOnly = render.indexOf('if (text_only_) {', sb);
+  expect(textOnly, greaterThanOrEqualTo(sb + block.length));
+  for (final String geometry in <String>[
+    'kResizeGripDip',
+    'kScrollBarMinThumbDip',
+  ]) {
+    expect(
+      render.indexOf(geometry, sb),
+      isNot(inInclusiveRange(sb, textOnly - 1)),
+    );
+  }
+  return block;
 }

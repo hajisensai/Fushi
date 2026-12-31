@@ -554,7 +554,11 @@ extension _FushiSyncServerPairing on FushiSyncServer {
         onPeerPaired;
     if (persist == null) return _token;
     final String? deviceId = clientDeviceId?.trim();
-    final bool legacy = deviceId == null || deviceId.isEmpty;
+    // 对端自报的 deviceId 不许冒充「签给浏览器扩展的凭据」这一类行：按没有稳定 deviceId 处理。
+    final bool legacy =
+        deviceId == null ||
+        deviceId.isEmpty ||
+        isBrowserExtensionPeerId(deviceId);
     final String peerId = legacy
         ? '$kFushiLegacyPeerIdPrefix${FushiPairingProtocol.generateNonce()}'
         : deviceId;

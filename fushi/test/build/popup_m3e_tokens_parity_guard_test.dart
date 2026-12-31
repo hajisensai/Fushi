@@ -36,12 +36,16 @@ void main() {
   String read(String p) => File(p).readAsStringSync();
 
   String tokenBlock(String css, String path) {
-    final int b = css.indexOf(begin);
-    final int e = css.indexOf(end);
-    expect(b, greaterThanOrEqualTo(0), reason: '$path 缺 $begin');
-    expect(e, greaterThan(b), reason: '$path 缺 $end');
-    expect(css.indexOf(begin, b + 1), -1, reason: '$path 只能有一个令牌区块');
-    return css.substring(b, e + end.length);
+    final List<String> splitBegin = css.split(begin);
+    expect(
+      splitBegin.length,
+      greaterThanOrEqualTo(2),
+      reason: '$path 缺 $begin',
+    );
+    expect(splitBegin.length, 2, reason: '$path 只能有一个令牌区块');
+    final List<String> splitEnd = splitBegin[1].split(end);
+    expect(splitEnd.length, greaterThanOrEqualTo(2), reason: '$path 缺 $end');
+    return '$begin${splitEnd.first}$end';
   }
 
   /// 令牌区块里由 Dart 注入的颜色源（`var(--md-xxx,` 的 xxx）。

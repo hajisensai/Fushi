@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 
+import '../../../helpers/unresolvable_directory.dart';
 import '../../../helpers/video_progress_seed.dart';
 
 FushiDatabase _freshDatabase() => FushiDatabase.forTesting(
@@ -1346,6 +1347,61 @@ void main() {
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupPending);
+  });
+
+  test('来源根真实路径解析不了（非 Windows 1005）时生成物保持受保护', () async {
+    final int sourceId = await _insertLocalVideoSource(
+      database,
+      sourceDirectory.path,
+    );
+    final int runId = await _insertRun(
+      database,
+      sourceId: sourceId,
+      status: 'completed',
+    );
+    final File nfo = File(p.join(sourceDirectory.path, 'movie.nfo'));
+    final List<int> bytes = '<movie/>'.codeUnits;
+    await nfo.writeAsBytes(bytes);
+    await _insertArtifact(
+      database,
+      sourceId: sourceId,
+      runId: runId,
+      file: nfo,
+      recordedBytes: bytes,
+    );
+
+    for (final int code in <int>[5, 53, if (!Platform.isWindows) 1005]) {
+      final VideoScrapeCleanupResult result =
+          await withDirectoryResolutionError(
+            sourceDirectory.path,
+            code,
+            () => VideoScrapeCleanupService(
+              database: database,
+              coversDirectory: coversDirectory,
+            ).clearAll(),
+          );
+      expect(result.deletedGeneratedFiles, 0, reason: '$code');
+      expect(result.protectedGeneratedFiles, 1, reason: '$code');
+      expect(await nfo.readAsBytes(), bytes);
+    }
+  });
+
+  // BUG-6951：写入器认得 1005 虚拟盘、清理服务不认得，写进去的文件就清不掉。
+  // 1005 的行为用例在 video_scrape_cleanup_virtual_volume_test.dart，只在 Windows 上跑；
+  // 这里在所有平台上钉住「真实目录边界只有 windows_directory_boundary.dart 一份实现」。
+  test('写入器与清理服务不自己解析真实路径，只用共用的目录边界判据', () {
+    for (final String path in <String>[
+      'lib/src/media/video/metadata/video_scrape_cleanup_service.dart',
+      '../packages/fushi_engine/lib/media/video/metadata/video_sidecar_writer.dart',
+    ]) {
+      final String source = File(path).readAsStringSync();
+      expect(
+        source.contains('isRealDirectoryWithinRoot('),
+        isTrue,
+        reason: path,
+      );
+      expect(source.contains('resolveSymbolicLinks'), isFalse, reason: path);
+    }
   });
 }
 

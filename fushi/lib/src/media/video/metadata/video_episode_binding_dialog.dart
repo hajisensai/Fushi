@@ -161,17 +161,15 @@ Future<_DirectoryChoices?> _directoryChoicesOf(
   FushiDatabase database,
   String bookUid,
 ) async {
-  final StoredPath? path = (await database.getVideoBookByBookUid(
-    bookUid,
-  ))?.videoPath;
+  final VideoLibrarySnapshot library = await VideoLibraryProjection.of(
+    database,
+  ).current();
+  final StoredPath? path = library.byUid[bookUid]?.videoPath;
   final StoredPath? target = path == null ? null : assignableDirectoryOf(path);
   if (target == null) return null;
   return (
     target: target,
-    videos: AssignedDirectorySeasons.videosUnder(
-      target,
-      await VideoLibraryProjection.of(database).rows(),
-    ),
+    videos: AssignedDirectorySeasons.videosUnder(target, library.rows),
     current: (await AssignedDirectorySeasons.load(
       database,
     )).assignmentFor(path),

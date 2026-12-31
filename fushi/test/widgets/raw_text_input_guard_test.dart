@@ -1,9 +1,19 @@
 // tests-for-changes: fushi/lib/**
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        CompilationUnit,
+        Expression,
+        InstanceCreationExpression,
+        MethodInvocation,
+        PrefixedIdentifier,
+        SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus_ast.dart';
 
 // 输入框 / 搜索框统一成 M3E（用户 2026-10-05）之后的回退守卫：lib/ 下新代码
 // 不得再直接构造框架 / 第三方的原始输入控件，一律走共享层——
@@ -18,14 +28,18 @@ import '../helpers/source_guard.dart';
 // 白名单是渐进的：共享组件实现文件本身允许；其余条目是已知存量，按
 // (文件, 控件) 精确计数——迁走一处就把计数降下来，计数只许降不许升。
 
-/// 被禁止的原始构造（前面不能紧跟标识符字符，所以 FushiTextField( /
-/// FushiSearchBar( 不算）。
-final RegExp _raw = RegExp(
-  r'(?<![A-Za-z0-9_$])'
-  r'(TextField|TextFormField|CupertinoTextField|CupertinoSearchTextField|'
-  r'GlassTextField|MacosTextField|MacosSearchField|SearchBar|SearchAnchor)'
-  r'\s*(?:\.\w+)?\s*\(',
-);
+/// 被禁止的原始控件类名。
+const Set<String> _rawWidgetNames = <String>{
+  'TextField',
+  'TextFormField',
+  'CupertinoTextField',
+  'CupertinoSearchTextField',
+  'GlassTextField',
+  'MacosTextField',
+  'MacosSearchField',
+  'SearchBar',
+  'SearchAnchor',
+};
 
 /// 共享输入 / 搜索组件的实现文件：在这里包装原始控件是它们的职责。
 const Set<String> _componentFiles = <String>{
@@ -44,21 +58,44 @@ const Map<String, Map<String, int>> _legacy = <String, Map<String, int>>{
   },
 };
 
+String? _rawWidgetConstructed(Expression e) {
+  if (e is InstanceCreationExpression) {
+    final String name = constructedNameOf(e).type;
+    return _rawWidgetNames.contains(name) ? name : null;
+  }
+  if (e is MethodInvocation) {
+    if (_rawWidgetNames.contains(e.methodName.name)) {
+      return e.methodName.name;
+    }
+    final Expression? recv = chainReceiverOf(e);
+    if (recv is SimpleIdentifier && _rawWidgetNames.contains(recv.name)) {
+      return recv.name;
+    }
+    if (recv is PrefixedIdentifier &&
+        _rawWidgetNames.contains(recv.identifier.name)) {
+      return recv.identifier.name;
+    }
+  }
+  return null;
+}
+
+List<String> _rawWidgetsIn(CompilationUnit unit) => <String>[
+  for (final Expression e in nodesOf<Expression>(unit))
+    if (_rawWidgetConstructed(e) case final String name) name,
+];
+
 Map<String, Map<String, int>> _scan() {
   final Map<String, Map<String, int>> hits = <String, Map<String, int>>{};
   for (final SourceFile entity in dartSourcesUnder('lib')) {
     final String path = entity.path;
     if (_componentFiles.contains(path)) continue;
-    final String source = entity.maskedCode;
-    for (final String code in source.split('\n')) {
-      for (final RegExpMatch m in _raw.allMatches(code)) {
-        final String name = m.group(1)!;
-        (hits[path] ??= <String, int>{}).update(
-          name,
-          (int n) => n + 1,
-          ifAbsent: () => 1,
-        );
-      }
+    if (!mentionsAny(entity.text, _rawWidgetNames)) continue;
+    for (final String name in _rawWidgetsIn(entity.unit)) {
+      (hits[path] ??= <String, int>{}).update(
+        name,
+        (int n) => n + 1,
+        ifAbsent: () => 1,
+      );
     }
   }
   return hits;
@@ -100,19 +137,21 @@ void main() {
   });
 
   test('守卫的匹配本身：认原始控件、不认共享组件', () {
-    bool matches(String code) => _raw.hasMatch(maskCommentsAndStrings(code));
-    expect(matches('child: TextField('), isTrue);
-    expect(matches('return TextFormField('), isTrue);
-    expect(matches('CupertinoTextField.borderless('), isTrue);
-    expect(matches('const SearchBar('), isTrue);
-    expect(matches('FushiTextField('), isFalse);
-    expect(matches('FushiSearchBar('), isFalse);
-    expect(matches('FushiTextFieldControl('), isFalse);
-    expect(matches('PopupDictionarySearchBar('), isFalse);
-    expect(matches('find.byType(TextField)'), isFalse);
-    expect(matches('// TextField('), isFalse);
-    expect(matches('/* ignored\nTextField( */'), isFalse);
-    expect(matches("final hint = 'TextField(';"), isFalse);
+    bool matches(String code) =>
+        _rawWidgetsIn(DartSource('void _() {\n$code\n}').unit).isNotEmpty;
+    expect(matches('Box(child: TextField());'), isTrue);
+    expect(matches('return TextFormField();'), isTrue);
+    expect(matches('CupertinoTextField.borderless();'), isTrue);
+    expect(matches('const SearchBar();'), isTrue);
+    expect(matches('const CupertinoTextField.borderless();'), isTrue);
+    expect(matches('FushiTextField();'), isFalse);
+    expect(matches('FushiSearchBar();'), isFalse);
+    expect(matches('FushiTextFieldControl();'), isFalse);
+    expect(matches('PopupDictionarySearchBar();'), isFalse);
+    expect(matches('find.byType(TextField);'), isFalse);
+    expect(matches('// TextField()'), isFalse);
+    expect(matches('/* ignored\nTextField() */'), isFalse);
+    expect(matches("final hint = 'TextField()';"), isFalse);
     expect(matches("final url = 'https://example.test'; TextField();"), isTrue);
   });
 }

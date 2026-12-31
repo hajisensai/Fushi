@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show BlurayEdlSegment, buildBlurayEdlUri;
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('parseMpvConf', () {
@@ -167,27 +168,21 @@ keep-open=yes
           final String src = File(
             'lib/src/media/video/video_player_controller.dart',
           ).readAsStringSync();
-          String body(String signature) {
-            final int start = src.indexOf(signature);
-            expect(start, isNonNegative, reason: signature);
-            final int end = src.indexOf('\n  }\n', start);
-            return src.substring(start, end);
-          }
 
           expect(
-            body('Future<void> setSpeed(double rate)'),
+            DartSource(src).declarationCode('setSpeed'),
             contains('_syncAudioSpdif()'),
           );
           expect(
-            body('Future<void> setVolume(double value)'),
+            DartSource(src).declarationCode('setVolume'),
             contains('_syncAudioSpdif()'),
           );
           expect(
-            body('Future<double> toggleMute()'),
+            DartSource(src).declarationCode('toggleMute'),
             contains('_syncAudioSpdif()'),
           );
           expect(
-            body('Future<void> applyMpvConfig(VideoMpvConfig config)'),
+            DartSource(src).declarationCode('applyMpvConfig'),
             contains('outputVolume: _outputVolume'),
           );
           expect(
@@ -778,22 +773,14 @@ keep-open=yes
       final String src = File(
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync();
-      final int select = src.indexOf(
-        // BUG-3276 起签名多了命名参数 timingInput，只锚方法名。
-        'Future<bool> selectEmbeddedGraphicTrack(',
-      );
-      final String selectBody = src.substring(
-        select,
-        src.indexOf('\n  }\n', select),
-      );
+      final String selectBody = DartSource(
+        src,
+      ).bodyCode('selectEmbeddedGraphicTrack');
       expect(
         selectBody.contains('buildGraphicSubtitleSeekPrerollProperties('),
         isTrue,
       );
-      final int off = src.indexOf(
-        'Future<void> selectSubtitleTrack(SubtitleTrack track)',
-      );
-      final String offBody = src.substring(off, src.indexOf('\n  }\n', off));
+      final String offBody = DartSource(src).bodyCode('selectSubtitleTrack');
       expect(
         offBody.contains('buildDefaultSubtitleSeekPrerollProperties()'),
         isTrue,

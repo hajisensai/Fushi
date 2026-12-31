@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-1898：四字熟語等**紧邻**的两个带注音基字，振假名互相重叠糊成一团
 /// （用户 2026-08-28 报「明鏡国語辞典 第三版 四字词语带振假名重叠」）。
@@ -112,12 +114,20 @@ void main() {
     final String js = File('assets/popup/popup.js').readAsStringSync();
 
     expect(
-      js.contains('markTouchingRubyUnits(container)'),
+      methodBody(
+        js,
+        'function postProcessRuby(',
+        lexicon: SourceLexicon.js,
+      ).contains('markTouchingRubyUnits(container)'),
       isTrue,
       reason: 'postProcessRuby 必须调用相邻判定，否则 .ruby-tight 永不出现',
     );
     expect(
-      js.contains("classList.add('ruby-tight')"),
+      methodBody(
+        js,
+        'function markTouchingRubyUnits(',
+        lexicon: SourceLexicon.js,
+      ).contains("classList.add('ruby-tight')"),
       isTrue,
       reason: '相邻单元必须被打上 .ruby-tight',
     );
@@ -125,15 +135,11 @@ void main() {
     // 判定只能用假 DOM 也具备的原语：一旦回退到 Range / :scope，
     // popup_glossary_ruby_touching_units_test.js 会静默失效（判不出 → 不标记 →
     // 断言全绿的假象只会出现在「恒不标记」那侧，但真机行为已经变了）。
-    final int fn = js.indexOf('function rubyUnitsAreTouching(');
-    expect(
-      fn,
-      greaterThanOrEqualTo(0),
-      reason: 'popup.js must define rubyUnitsAreTouching',
+    final String body = methodBody(
+      js,
+      'function rubyUnitsAreTouching(',
+      lexicon: SourceLexicon.js,
     );
-    final int fnEnd = js.indexOf('\n}', fn);
-    expect(fnEnd, greaterThan(fn));
-    final String body = js.substring(fn, fnEnd);
     expect(
       body.contains('createRange'),
       isFalse,

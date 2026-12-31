@@ -1,9 +1,9 @@
-import 'dart:io';
-
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/flatpak_updater.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:test/test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-4118：更新清理会删掉 updates 目录里所有不是临时文件的条目，所以这个目录必须
 /// 只属于 Fushi。非 Windows 以前直接用系统临时根（Linux `/tmp`、未沙盒 macOS 的共享
@@ -13,21 +13,10 @@ import 'package:test/test.dart';
 /// Windows 安装器在本进程退出后还读着安装包，落平台 support 根；其余落本 app 专属的
 /// 缓存根。
 void main() {
-  final String source = File(
-    'lib/src/utils/misc/platform_updater.dart',
-  ).readAsStringSync();
-
-  String updatesDirFunction() {
-    final int start = source.indexOf(
-      'Future<Directory> updatesDirectoryForCurrentPlatform()',
-    );
-    expect(start, isNot(-1));
-    final int end = source.indexOf(';\n', start);
-    return source.substring(start, end);
-  }
-
   test('updates dir never resolves to a shared temp root', () {
-    final String body = updatesDirFunction();
+    final String body = DartSource.file(
+      'lib/src/utils/misc/platform_updater.dart',
+    ).declarationCode('updatesDirectoryForCurrentPlatform');
     expect(body, isNot(contains('getTemporaryDirectory')));
     expect(body, isNot(contains('tempRootDirectory')));
     expect(body, isNot(contains('systemTemp')));

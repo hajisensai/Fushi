@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show MethodInvocation, NamedArgument;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
 
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// BUG-1836 根因修复：「这次更新到底装上了没有」的三源证据表。
@@ -331,33 +335,36 @@ void main() {
         // 负向断言：喂给 `scheduleCheck` 的**位置参数**里不得出现裸的
         // `packageInfo.version`（那是 exe 版本资源，半更新态下它谎报新版本）。
         // 正向断言只证明文件里还有这个函数名，证明不了它的结果真流进了更新检查。
-        const String callToken = 'UpdateChecker.scheduleCheck(';
-        int at = code.indexOf(callToken);
-        expect(at, isNot(-1), reason: '$path 里扫不到 $callToken，守卫扫空了（调用被改名/删除？）');
-        while (at >= 0) {
-          final int argsStart = at + callToken.length;
-          // 位置参数止于第一个命名参数。`currentBuildNumber:` 两个调用点都传，
-          // 它要是没了，下面的 isNot(-1) 会把守卫变红而不是悄悄放行。
-          final int argsEnd = code.indexOf('currentBuildNumber:', argsStart);
+        final List<MethodInvocation> checks =
+            nodesOf<MethodInvocation>(DartSource(code).unit)
+                .where(
+                  (MethodInvocation call) =>
+                      receiverOf(call)?.toSource() == 'UpdateChecker' &&
+                      call.methodName.name == 'scheduleCheck',
+                )
+                .toList();
+        expect(
+          checks,
+          isNotEmpty,
+          reason: '$path 必须调用 UpdateChecker.scheduleCheck',
+        );
+        for (final MethodInvocation check in checks) {
           expect(
-            argsEnd,
-            isNot(-1),
-            reason:
-                '$path 的 scheduleCheck 不再传 currentBuildNumber，'
-                '位置参数边界没法定位了',
+            namedArgumentOf(check, 'currentBuildNumber'),
+            isNotNull,
+            reason: '$path 必须传 currentBuildNumber',
           );
-          final String positionalArgs = code.substring(argsStart, argsEnd);
-          if (positionalArgs.contains('packageInfo.version')) {
-            expect(
-              positionalArgs.contains('resolveCurrentAppVersion('),
-              isTrue,
-              reason:
-                  '$path 把 exe 版本资源直接喂给了更新检查（位置参数 '
-                  '`${positionalArgs.trim()}`）；半更新态下 exe 版本资源谎报新版本，'
-                  '客户端会据它永判「已是最新」',
-            );
+          for (final argument in check.argumentList.arguments) {
+            if (argument is NamedArgument) continue;
+            final String positional = argument.toSource();
+            if (positional.contains('packageInfo.version')) {
+              expect(
+                callsNamed(argument, 'resolveCurrentAppVersion'),
+                isNotEmpty,
+                reason: '$path 不得将裸 exe 版本直接传给更新检查：$positional',
+              );
+            }
           }
-          at = code.indexOf(callToken, argsStart);
         }
       }
     });

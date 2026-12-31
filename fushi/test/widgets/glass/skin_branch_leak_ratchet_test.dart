@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../helpers/ast_receiver.dart' show receiverOf;
 import '../../helpers/dart_decl_ast.dart' show nodesOf;
 import '../../helpers/design_predicate_scan.dart';
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart' show mentionsAny;
 
 // 「皮肤分支外泄」守卫（架构重构 O2「皮肤分支收进组件」收口，零容忍）：设计系统
 // 判据只在公共组件层（`lib/src/utils/components/**`、`lib/src/utils/adaptive/**`）
@@ -71,20 +71,26 @@ const String skinSeed =
     r'\b(?:isGlassDesign|isGlassDesignTheme|glassMaterialOf|FushiGlassTheme'
     r'|glassDesign|glassMaterial|designSystem)\b';
 
-/// 设计系统偏好键的字面量（字符串内容在遮蔽后的代码里看不到，单独数）。
-final RegExp _skinPrefLiteral = RegExp(r'''(['"])design_system\1''');
+/// 皮肤判据种子的标识符名集合（AST 扫描用）。
+const Set<String> _skinSeedNames = <String>{
+  'isGlassDesign',
+  'isGlassDesignTheme',
+  'glassMaterialOf',
+  'FushiGlassTheme',
+  'glassDesign',
+  'glassMaterial',
+  'designSystem',
+};
 
-/// 全库皮肤判据：种子 + 顶层声明的传递闭包。
-RegExp skinPredicateOf(MaskedSources sources) {
-  final Set<String> derived = derivedPredicateNames(
+/// 全库皮肤判据名字集：种子 + 顶层声明的传递闭包。
+Set<String> _skinPredicateNames(MaskedSources sources) => <String>{
+  ..._skinSeedNames,
+  ...derivedPredicateNames(
     sources,
     seed: skinSeed,
     returnTypes: const <String>['bool', 'FushiGlassMaterial'],
-  );
-  return RegExp(
-    derived.isEmpty ? skinSeed : '$skinSeed|\\b(?:${derived.join('|')})\\b',
-  );
-}
+  ),
+};
 
 /// 按皮肤选一套实现的契约根接口（`fushiStyleBySkin` 选一套）：契约是「按皮肤选
 /// 出来的一套」，对外给布尔同样是逃逸口。
@@ -587,7 +593,7 @@ List<SkinRead> appleScopeProbeReads(MaskedSources sources) {
 /// Apple 调色板扩展的读取处（[applePaletteProbeReads]）与 Apple 专用 scope 的探测处
 /// （[appleScopeProbeReads]）。按文件、行排好。
 List<SkinRead> skinPredicateReadSites(MaskedSources sources) {
-  final RegExp predicate = skinPredicateOf(sources);
+  final Set<String> predicateNames = _skinPredicateNames(sources);
   final List<SkinRead> reads = <SkinRead>[
     ...skinContractFlagReads(sources),
     ...skinContractEnumValueReads(sources),
@@ -600,18 +606,34 @@ List<SkinRead> skinPredicateReadSites(MaskedSources sources) {
     if (_componentLayers.any(path.startsWith)) continue;
     final String source = entry.value;
     final bool literal = source.contains('design_system');
-    // 快路径：不提判据名字的文件免掉整文件词法扫描。
-    if (!literal && !predicate.hasMatch(source)) continue;
-    for (final Match m in predicate.allMatches(sources.code(path))) {
-      reads.add((path: path, line: lineOf(source, m.start), name: m.group(0)!));
-    }
-    if (literal) {
-      for (final Match m in _skinPrefLiteral.allMatches(maskComments(source))) {
+    // 快路径：不提判据名字与偏好键字面量的文件免掉解析。
+    if (!literal && !mentionsAny(source, predicateNames)) continue;
+    final CompilationUnit unit = _unitOf(sources, path);
+    int lineOfNode(AstNode n) => unit.lineInfo.getLocation(n.offset).lineNumber;
+    // 逐个标识符 token 看，不按节点类型挑：形参 / 字段 / 局部变量的声明名在语法树上
+    // 是 token 不是 SimpleIdentifier，转手声明（`{required bool glassDesign}`）也要数到。
+    // 注释挂在 precedingComments 上，不在这条 token 链里。
+    final Token end = unit.endToken;
+    for (Token t = unit.beginToken; ; t = t.next!) {
+      if (t.type == TokenType.IDENTIFIER && predicateNames.contains(t.lexeme)) {
         reads.add((
           path: path,
-          line: lineOf(source, m.start),
-          name: 'design_system',
+          line: unit.lineInfo.getLocation(t.offset).lineNumber,
+          name: t.lexeme,
         ));
+      }
+      if (identical(t, end) || t.type == TokenType.EOF) break;
+    }
+    if (literal) {
+      for (final SimpleStringLiteral s in nodesOf<SimpleStringLiteral>(unit)) {
+        if (s.parent is! AdjacentStrings && s.value == 'design_system') {
+          reads.add((path: path, line: lineOfNode(s), name: 'design_system'));
+        }
+      }
+      for (final AdjacentStrings s in nodesOf<AdjacentStrings>(unit)) {
+        if (s.stringValue == 'design_system') {
+          reads.add((path: path, line: lineOfNode(s), name: 'design_system'));
+        }
       }
     }
   }
@@ -702,15 +724,15 @@ void main() {
 
   test('转手皮肤判据的顶层函数是从源码推出来的，不是手写名单', () {
     final MaskedSources sources = MaskedSources(readLibSources());
-    final RegExp predicate = skinPredicateOf(sources);
+    final Set<String> predicates = _skinPredicateNames(sources);
     for (final String wrapper in <String>[
       // 功能层自己包的。
       // 功能层自己包的已全部收走（O2 第二轮）；功能层新包一层同样会被推出来，
       // 见下面「守卫自检」里的传递闭包用例。
       // 组件层包的、被功能页拿去分支的。
-      'adaptiveSegmentedUsesPill(context)',
+      'adaptiveSegmentedUsesPill',
     ]) {
-      expect(predicate.hasMatch(wrapper), isTrue, reason: wrapper);
+      expect(predicates, contains(wrapper), reason: wrapper);
     }
   });
 
@@ -739,6 +761,7 @@ Widget build(BuildContext context) {
         'final bool flat = notifier.glassMaterial == FushiGlassMaterial.off;',
         "final bool apple = prefs['design_system'] == 'glass';",
         'final Widget w = Preview(glassDesign: true);',
+        'class P { const P({required this.designSystem}); final Object designSystem; }',
       ]) {
         expect(
           _readsIn(<String, String>{page: source}),

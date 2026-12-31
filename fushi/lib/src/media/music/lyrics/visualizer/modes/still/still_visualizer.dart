@@ -306,6 +306,7 @@ class _StillSlot extends StatelessWidget {
                 ],
               ),
               visualizer.theme,
+              visualizer.hostFont,
             ),
           ),
         ],

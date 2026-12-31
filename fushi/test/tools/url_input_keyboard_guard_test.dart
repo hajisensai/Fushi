@@ -28,6 +28,9 @@
 // 纯 dart:io，不依赖 Flutter 运行时。
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 import '../helpers/source_corpus.dart';
 
@@ -35,13 +38,13 @@ import '../helpers/source_corpus.dart';
 /// + 它们的设计系统分派版（`FushiTextFieldControl` / `FushiTextFormFieldControl`，
 /// 调用点只改类名、参数同名同型——不扫它们，换了类名的地址框就整片漏网）。
 const List<String> _widgetNames = <String>[
-  'TextField(',
-  'TextFormField(',
-  'FushiTextFieldControl(',
-  'FushiTextFormFieldControl(',
-  'FushiTextField(',
-  'AdaptiveSettingsTextField(',
-  '_CredentialFieldSpec(',
+  'TextField',
+  'TextFormField',
+  'FushiTextFieldControl',
+  'FushiTextFormFieldControl',
+  'FushiTextField',
+  'AdaptiveSettingsTextField',
+  '_CredentialFieldSpec',
 ];
 
 /// 命中即认为「这个框是给 URL / 主机 / 地址用的」。
@@ -62,64 +65,11 @@ final RegExp _notAnAddress = RegExp(
 
 /// 遮蔽输入（密码 / access token）永远不是地址框。
 ///
-/// 需要这条是因为实参切片会连嵌套 widget 一起吃进来：
+/// 构造式的实参还包括嵌套 widget：
 /// `media_tracking_settings_body.dart` 的 token 框在 `suffixIcon` 里放了个
 /// 「去网页拿 token」的跳转按钮，`BangumiApiClient.accessTokenUrl` 里的 `Url`
 /// 就把整个框误判成了地址框。按 obscureText 排除比给判据打补丁更准。
 final RegExp _obscured = RegExp(r'obscureText:\s*true|obscure:\s*true');
-
-/// 把一个构造式的实参片段切出来（从左括号到配平的右括号）。
-String? _argumentSlice(String source, int openParenIndex) {
-  int depth = 0;
-  for (int i = openParenIndex; i < source.length; i++) {
-    final String ch = source[i];
-    if (ch == '(') depth++;
-    if (ch == ')') {
-      depth--;
-      if (depth == 0) return source.substring(openParenIndex + 1, i);
-    }
-    // 构造式不应跨出上千字符；跑飞就放弃这一处，宁可漏报也不误报。
-    if (i - openParenIndex > 4000) return null;
-  }
-  return null;
-}
-
-/// 剥掉行注释与块注释，避免注释里的示例地址把判据骗了
-/// （本文件自己的注释里就写满了 `https://` 和 `host%EF%BC%8Ecom`）。
-String _stripComments(String source) {
-  final StringBuffer out = StringBuffer();
-  bool inLine = false;
-  bool inBlock = false;
-  for (int i = 0; i < source.length; i++) {
-    final String ch = source[i];
-    final String next = i + 1 < source.length ? source[i + 1] : '';
-    if (inLine) {
-      if (ch == '\n') {
-        inLine = false;
-        out.write(ch);
-      }
-      continue;
-    }
-    if (inBlock) {
-      if (ch == '*' && next == '/') {
-        inBlock = false;
-        i++;
-      }
-      continue;
-    }
-    if (ch == '/' && next == '/') {
-      inLine = true;
-      continue;
-    }
-    if (ch == '/' && next == '*') {
-      inBlock = true;
-      i++;
-      continue;
-    }
-    out.write(ch);
-  }
-  return out.toString();
-}
 
 void main() {
   test('URL / 主机语义的输入框必须显式声明 keyboardType（BUG-1804/1807）', () {
@@ -130,36 +80,37 @@ void main() {
     for (final SourceFile entity in dartSourcesUnder('lib')) {
       // 生成文件不由人手写，不在守卫范围内（语料默认已排除 `*.g.dart`）。
       scannedFiles++;
-      final String source = _stripComments(entity.text);
-
-      for (final String widget in _widgetNames) {
-        int from = 0;
-        while (true) {
-          final int hit = source.indexOf(widget, from);
-          if (hit < 0) break;
-          from = hit + widget.length;
-          // `TextField(` 是 `FushiTextField(` 的后缀，裸 indexOf 会把同一处
-          // 数两遍。要求左边界不是标识符字符，否则交给更长的那个名字去认领。
-          if (hit > 0 && RegExp(r'[A-Za-z0-9_$]').hasMatch(source[hit - 1])) {
-            continue;
-          }
-          final int openParen = hit + widget.length - 1;
-          final String? args = _argumentSlice(source, openParen);
-          if (args == null) continue;
-          scannedWidgets++;
-          if (_obscured.hasMatch(args)) continue;
-          if (!_urlSemantics.hasMatch(args)) continue;
-          if (_notAnAddress.hasMatch(args) &&
-              !_urlSemantics.hasMatch(args.replaceAll(_notAnAddress, ''))) {
-            continue;
-          }
-          if (args.contains('keyboardType:') || args.contains('keyboard:')) {
-            continue;
-          }
-          final int line = '\n'.allMatches(source.substring(0, hit)).length + 1;
-          final String relative = '/fushi/${entity.path}';
-          offenders.add('$relative:$line  $widget');
+      if (!_widgetNames.any((String name) => entity.text.contains(name))) {
+        continue;
+      }
+      final DartSource source = DartSource(entity.text);
+      for (final ArgumentList list in nodesOf<ArgumentList>(source.unit)) {
+        final String? widget = switch (list.parent) {
+          MethodInvocation call => call.methodName.name,
+          InstanceCreationExpression call => constructedNameOf(call).type,
+          _ => null,
+        };
+        if (widget == null || !_widgetNames.contains(widget)) continue;
+        final String args = source.code(list);
+        scannedWidgets++;
+        if (_obscured.hasMatch(args)) continue;
+        if (!_urlSemantics.hasMatch(args)) continue;
+        if (_notAnAddress.hasMatch(args) &&
+            !_urlSemantics.hasMatch(args.replaceAll(_notAnAddress, ''))) {
+          continue;
         }
+        if (list.arguments.whereType<NamedArgument>().any(
+          (NamedArgument arg) =>
+              arg.name.lexeme == 'keyboardType' ||
+              arg.name.lexeme == 'keyboard',
+        )) {
+          continue;
+        }
+        final int line = source.unit.lineInfo
+            .getLocation(list.offset)
+            .lineNumber;
+        final String relative = '/fushi/${entity.path}';
+        offenders.add('$relative:$line  $widget');
       }
     }
 

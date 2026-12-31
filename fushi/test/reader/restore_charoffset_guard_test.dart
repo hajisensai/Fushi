@@ -1,4 +1,6 @@
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_engine_sources.dart';
 
@@ -29,15 +31,11 @@ void main() {
   );
 
   test('fushiProgressDetails 携带 getFirstVisibleCharOffset 精确偏移 (BUG-162)', () {
-    final int start = pageSrc.indexOf('window.fushiProgressDetails = function');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 fushiProgressDetails 定义',
+    final String body = methodBody(
+      pageSrc,
+      'window.fushiProgressDetails = function()',
+      lexicon: SourceLexicon.js,
     );
-    final int end = pageSrc.indexOf('\n  };', start);
-    expect(end, greaterThan(start));
-    final String body = pageSrc.substring(start, end);
     expect(
       body.contains('getFirstVisibleCharOffset'),
       isTrue,

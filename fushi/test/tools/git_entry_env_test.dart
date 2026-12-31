@@ -118,6 +118,16 @@ void main() {
   };
 
   group('登记面解析器', () {
+    test('带类型的形参只在顶层冒号处分隔名称和类型', () {
+      expect(_signature('repo: str, data: crate::Options').positional, [
+        'repo',
+        'data',
+      ]);
+      expect(_signature('std::string arg, Map<String, int> flags').positional, [
+        'arg',
+        'flags',
+      ]);
+    });
     Map<String, String> commandsOf(
       String src, {
       Set<String> registered = const <String>{},
@@ -2920,8 +2930,8 @@ int _matchingClose(String src, int open) {
   return -1;
 }
 
-/// 按顶层逗号拆（括号、方括号、花括号、尖括号里的逗号不算）。
-List<String> _splitTopLevel(String text) {
+/// 按顶层分隔符拆，忽略括号内的分隔符和 Rust / C++ 的命名空间限定符。
+List<String> _splitTopLevel(String text, {String separator = ','}) {
   final List<String> out = <String>[];
   int depth = 0;
   int s = 0;
@@ -2929,7 +2939,11 @@ List<String> _splitTopLevel(String text) {
     final String c = text[i];
     if ('([{<'.contains(c)) depth++;
     if (')]}>'.contains(c) && depth > 0) depth--;
-    if (c == ',' && depth == 0) {
+    if (c == ':' &&
+        (text.startsWith('::', i) || (i > 0 && text[i - 1] == ':'))) {
+      continue;
+    }
+    if (c == separator && depth == 0) {
       out.add(text.substring(s, i));
       s = i + 1;
     }
@@ -3023,8 +3037,7 @@ _Sig _signature(String text) {
     // 先切掉默认值（`= const Duration(seconds: 30)` 里的冒号不是类型标注），
     // 再按 Python / Rust 的 `name: Type` 取名字。
     final String left = s.split(_defaultEquals).first;
-    final int colon = left.indexOf(RegExp(r':(?!:)'));
-    final String head = colon >= 0 ? left.substring(0, colon) : left;
+    final String head = _splitTopLevel(left, separator: ':').first;
     final String? name = ident.firstMatch(head.trim())?.group(1);
     if (name == null) continue;
     if (dartNamed || pyKeywordOnly) {

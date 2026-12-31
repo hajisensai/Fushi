@@ -7,6 +7,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1366：手机阅读器自绘选区（TODO-1317/BUG-624）遗留缺口守卫 —— 两件事：
 ///   ① 长按即选：达到长按阈值时立刻建立并绘制锚点单字选区；无需再额外拖动。继续拖动
 ///      仍按命中的字符位置扩展区间，松手统一停在选区状态并弹菜单。
@@ -16,23 +18,16 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 ///
 /// 真机触屏 WebView 才能跑真手势 + 手柄拖动（离屏 pointer:fine 不触发 coarse，且无法真
 /// 命中测试字符矩形），故用生成 JS 源码扫描钉死契约。
-String _between(String src, String startMarker, String endMarker) {
-  final int start = src.indexOf(startMarker);
-  final int end = src.indexOf(endMarker, start + startMarker.length);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-  expect(end, greaterThan(start), reason: '找不到 $endMarker（在 $startMarker 之后）');
-  return src.substring(start, end);
-}
 
 void main() {
   final String js = ReaderSelectionScripts.source();
 
   group('① 长按即选：无需额外拖动', () {
     test('beginRangeSelection 建锚后直接绘制锚点区间（不走端点解析）', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         'beginRangeSelection: function',
-        'updateRangeSelection: function',
+        lexicon: SourceLexicon.js,
       );
       expect(body, contains('this.dragAnchor ='));
       // 锚点是**区间**：空格分词词里长按 -> 整词锚点（原地长按即选中整词），其它脚本 -> 单字。
@@ -62,10 +57,10 @@ void main() {
     });
 
     test('updateRangeSelection 继续按当前命中字/坐标扩展选区', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         'updateRangeSelection: function',
-        'endRangeSelection: function',
+        lexicon: SourceLexicon.js,
       );
       // BUG-长按选择不灵敏：扩选走**选择**命中（不剔除标点/空白），不是查词命中——
       // 拖过句号时查词命中返回 null 会让选区停住。
@@ -85,10 +80,10 @@ void main() {
     });
 
     test('endRangeSelection 对原地与拖动长按都停在选区状态弹菜单', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         'endRangeSelection: function',
-        '_selectionVertical: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         body,
@@ -107,15 +102,15 @@ void main() {
 
   group('live handle lifecycle and host geometry contract', () {
     test('begin and every update position handles before release', () {
-      final String begin = _between(
+      final String begin = methodBody(
         js,
         'beginRangeSelection: function',
-        'notifySelectionDragStarted: function',
+        lexicon: SourceLexicon.js,
       );
-      final String update = _between(
+      final String update = methodBody(
         js,
         'updateRangeSelection: function',
-        'endRangeSelection: function',
+        lexicon: SourceLexicon.js,
       );
       expect(begin, contains('this.showSelectionHandles();'));
       expect(begin, contains('this.notifySelectionDragStarted();'));
@@ -129,22 +124,23 @@ void main() {
     });
 
     test('grip start notifies host without clearing its live selection', () {
-      final String wire = _between(
+      final String wire = methodBody(
         js,
         '_wireHandle: function',
-        'moveSelectionHandle: function',
+        lexicon: SourceLexicon.js,
       );
-      final String start = wire.substring(
-        0,
-        wire.indexOf("el.addEventListener('touchmove'"),
+      final String start = methodBody(
+        wire,
+        "'touchstart', function(e)",
+        lexicon: SourceLexicon.js,
       );
       expect(start, contains('self.notifySelectionDragStarted();'));
       expect(start, contains('self.selectionHandles[which] !== el'));
       expect(start, isNot(contains('clearSelection()')));
-      final String notify = _between(
+      final String notify = methodBody(
         js,
         'notifySelectionDragStarted: function',
-        'liveDragAnchor: function',
+        lexicon: SourceLexicon.js,
       );
       expect(notify, contains("fushiBridge.emit('onSelectionDragStarted')"));
     });
@@ -152,18 +148,18 @@ void main() {
     test(
       'top-layer grips keep the same visible touch targets while moving',
       () {
-        final String create = _between(
+        final String create = methodBody(
           js,
           'ensureSelectionHandles: function',
-          '_wireHandle: function',
+          lexicon: SourceLexicon.js,
         );
         expect(create, contains("typeof el.showPopover === 'function'"));
         expect(create, contains("el.setAttribute('popover', 'manual')"));
         expect(create, contains('inset:auto;margin:0;'));
-        final String position = _between(
+        final String position = methodBody(
           js,
           'positionSelectionHandles: function',
-          'selectionHandlesRect: function',
+          lexicon: SourceLexicon.js,
         );
         expect(position, contains("!el.matches(':popover-open')"));
         expect(position, contains("if (el.style.display !== 'block')"));
@@ -175,28 +171,28 @@ void main() {
     test(
       'menu adds both touch bounds without changing the lookup glyph rect',
       () {
-        final String menu = _between(
+        final String menu = methodBody(
           js,
           'fireSelectionMenu: function',
-          'collectRangeBetween: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           menu,
           contains('payload.handlesRect = this.selectionHandlesRect();'),
         );
-        final String bounds = _between(
+        final String bounds = methodBody(
           js,
           'selectionHandlesRect: function',
-          'showSelectionHandles: function',
+          lexicon: SourceLexicon.js,
         );
         expect(bounds, contains('handles.start : handles.end'));
         expect(bounds, contains('el.getBoundingClientRect()'));
         expect(bounds, contains('width: bounds.right - bounds.x'));
         expect(bounds, contains('height: bounds.bottom - bounds.y'));
-        final String glyph = _between(
+        final String glyph = methodBody(
           js,
           'getSelectionRect: function',
-          'highlightSelection: function',
+          lexicon: SourceLexicon.js,
         );
         expect(glyph, isNot(contains('selectionHandles')));
         expect(glyph, contains('first.start + 1'));
@@ -225,10 +221,10 @@ void main() {
     });
 
     test('两个手柄元素带 data-fushi-sel-handle 标识（起/止）', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         'ensureSelectionHandles: function',
-        '_wireHandle: function',
+        lexicon: SourceLexicon.js,
       );
       expect(body, contains("'fushi-sel-handle-'"));
       expect(body, contains("'data-fushi-sel-handle'"));
@@ -240,10 +236,10 @@ void main() {
     });
 
     test('手柄触摸 stopPropagation（不误 arm 长按/翻页）+ 松手复现菜单', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         '_wireHandle: function',
-        'moveSelectionHandle: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         body,
@@ -260,10 +256,10 @@ void main() {
     });
 
     test('拖手柄以对侧端点为定锚，经 collectRangeBetween 实时重建选区', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         'moveSelectionHandle: function',
-        'positionSelectionHandles: function',
+        lexicon: SourceLexicon.js,
       );
       // end 手柄 -> 起点为定锚；start 手柄 -> 终点为定锚。
       expect(body, contains("which === 'end'"));
@@ -296,10 +292,10 @@ void main() {
     });
 
     test('hit window restores exact pointer events after hit AND resolve', () {
-      final String body = _between(
+      final String body = methodBody(
         js,
         'selectionEndpointAtPoint: function',
-        'selectionAnchorAtHit: function',
+        lexicon: SourceLexicon.js,
       );
       final int noneAt = body.indexOf("pointerEvents = 'none'");
       final int hitAt = body.indexOf('this.getSelectableCharacterAtPoint(');
@@ -318,10 +314,10 @@ void main() {
     test(
       'viewport clear protects active drags and notifies host after local cleanup',
       () {
-        final String viewport = _between(
+        final String viewport = methodBody(
           js,
           'clearSelectionOnViewportChange: function',
-          'clearSelection: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           viewport,
@@ -333,8 +329,10 @@ void main() {
           ),
           greaterThan(viewport.indexOf('return;')),
         );
-        final String clear = js.substring(
-          js.indexOf('clearSelection: function'),
+        final String clear = methodBody(
+          js,
+          'clearSelection: function',
+          lexicon: SourceLexicon.js,
         );
         final int notify = clear.indexOf(
           "fushiBridge.emit('onSelectionCleared')",
@@ -355,10 +353,10 @@ void main() {
     test(
       'rollback preserves endpoint anchors and only fits viewport edges',
       () {
-        final String body = _between(
+        final String body = methodBody(
           js,
           'positionSelectionHandles: function',
-          'selectionHandlesRect: function',
+          lexicon: SourceLexicon.js,
         );
         expect(body, contains('var GAP = 8;'));
         expect(body, contains('sy = sRect.top - GAP;'));

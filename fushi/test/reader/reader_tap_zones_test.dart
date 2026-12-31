@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchMember, IfStatement;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -10,6 +11,8 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// indZkg2A0I：小说阅读器「点击翻页区域」模板。
@@ -184,13 +187,9 @@ void main() {
       engine: const <String>['selection', 'long_press_drag'],
     );
 
-    String slice(String src, String start, String end) {
-      final int a = src.indexOf(start);
-      expect(a, greaterThanOrEqualTo(0), reason: '锚不到 `$start`');
-      final int b = src.indexOf(end, a + start.length);
-      expect(b, greaterThan(a), reason: '锚不到 `$end`');
-      return src.substring(a, b);
-    }
+    final DartSource web = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    );
 
     test('选词脚本判空白时带回坐标与视口尺寸（点到文字走 onTextSelected，不进模板）', () {
       expect(
@@ -200,10 +199,10 @@ void main() {
     });
 
     test('onTapEmpty：查词弹窗先关，再按模板翻页，未命中才落到工具栏', () {
-      final String handler = slice(
-        webview,
-        'case ReaderTapEmpty():',
-        'case ReaderVnBlankTap():',
+      final String handler = web.code(
+        nodesOf<SwitchMember>(
+          web.units.single,
+        ).singleWhere((m) => m.toSource().startsWith('case ReaderTapEmpty():')),
       );
       expect(handler, contains('_handleReaderBlankTap('));
       expect(
@@ -211,11 +210,7 @@ void main() {
         contains('viewportHeight: event.viewportHeight,'),
         reason: 'onTapEmpty 带回点击坐标与视口尺寸（ReaderTapEmpty 已解码好）',
       );
-      final String body = slice(
-        chrome,
-        'void _handleReaderBlankTap(',
-        'void _handleVnBlankTap()',
-      );
+      final String body = DartSource(chrome).bodyCode('_handleReaderBlankTap');
       final int dict = body.indexOf('if (isDictionaryShown) {');
       final int zone = body.indexOf('_turnPageByTapZone(');
       final int chromeBranch = body.indexOf('_toggleControlBar();');
@@ -225,11 +220,7 @@ void main() {
     });
 
     test('onTap：栏收起时模板先认领两侧，中间唤栏；不查词', () {
-      final String body = slice(
-        webview,
-        'void _onBodyTap(ReaderTap event) {',
-        '_selectTextAt(event.x, event.y);',
-      );
+      final String body = web.bodyCode('_onBodyTap');
       final int hidden = body.indexOf(
         'if (!event.shiftKey && !_tapGateChrome) {',
       );
@@ -238,19 +229,30 @@ void main() {
       expect(hidden, greaterThanOrEqualTo(0));
       expect(zone, greaterThan(hidden));
       expect(toggle, greaterThan(zone), reason: '模板未命中才唤栏');
+      expect(
+        toggle,
+        lessThan(body.indexOf('_selectTextAt(event.x, event.y);')),
+      );
     });
 
     test('onTap：单击查词关闭时，点正文与点空白同语义（GitHub #3088）', () {
-      final String body = slice(
-        webview,
-        'void _onBodyTap(ReaderTap event) {',
-        '_selectTextAt(event.x, event.y);',
+      final branchNode = nodesOf<IfStatement>(web.body('_onBodyTap'))
+          .singleWhere(
+            (s) =>
+                s.expression.toSource() ==
+                '!event.shiftKey && !ReaderFushiSource.instance.highlightOnTap',
+          );
+      final String branch = web.code(branchNode.thenStatement);
+      expect(
+        branchNode.end,
+        lessThan(
+          callsNamed(web.body('_onBodyTap'), '_selectTextAt').single.offset,
+        ),
       );
-      final int gate = body.indexOf(
-        'if (!event.shiftKey && !ReaderFushiSource.instance.highlightOnTap) {',
+      expect(
+        branch.indexOf('_handleReaderBlankTap('),
+        lessThan(branch.indexOf('return;')),
       );
-      expect(gate, greaterThanOrEqualTo(0));
-      final String branch = body.substring(gate, body.indexOf('return;', gate));
       expect(branch, contains('_handleReaderBlankTap('));
       expect(
         branch,
@@ -272,11 +274,7 @@ void main() {
     });
 
     test('分发统一走 _paginate（三种 view mode 各自解释方向），歌词层不参与', () {
-      final String body = slice(
-        chrome,
-        'bool _turnPageByTapZone(',
-        'void _handleVnBlankTap() {',
-      );
+      final String body = DartSource(chrome).bodyCode('_turnPageByTapZone');
       expect(body, contains('if (_lyrics.mode) return false;'));
       expect(body, contains('ReaderFushiSource.instance.tapZoneLayout'));
       expect(body, contains('rtl: _isRtlReading'));

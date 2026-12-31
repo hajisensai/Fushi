@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 
-import '../helpers/ast_receiver.dart' show isBareCall;
+import '../helpers/ast_receiver.dart' show constructedNameOf, isBareCall;
 import '../helpers/dart_decl_ast.dart'
     show DartSource, namedArgumentOf, nodesOf;
 import '../helpers/source_corpus.dart';
@@ -23,9 +23,9 @@ const Set<String> _popupTypes = <String>{
 /// 未解析 AST 里不带 `new` / `const` 的构造是无 target 的方法调用）。构造函数声明本身
 /// 不是表达式，不算。
 bool _isPopupConstruction(Expression e) => switch (e) {
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.name == null &&
-        _popupTypes.contains(constructorName.type.name.lexeme),
+  InstanceCreationExpression() =>
+    constructedNameOf(e).constructor == null &&
+        _popupTypes.contains(constructedNameOf(e).type),
   final MethodInvocation call =>
     isBareCall(call) && _popupTypes.contains(call.methodName.name),
   _ => false,

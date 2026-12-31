@@ -2082,7 +2082,7 @@ void main() {
       ]);
     });
 
-    // BUG-6969: exit 0 and a green done, not a word of two suites. It went
+    // BUG-6986: exit 0 and a green done, not a word of two suites. It went
     // down as red with no re-run ("which test failed is not known").
     /// Batch [task] of [ids] on [node], only [told] of its suites reported.
     void quietBatch(
@@ -2109,7 +2109,7 @@ void main() {
     }
 
     test('a batch that reported success without a word of some suites goes to '
-        'another node by itself (BUG-6969)', () async {
+        'another node by itself (BUG-6986)', () async {
       makeRepo();
       final FakeClient client = FakeClient((FakeHandle h) {
         h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
@@ -2132,7 +2132,7 @@ void main() {
     });
 
     test('unreported on the other node too, or a test red there: never green, '
-        'no third run (BUG-6969)', () async {
+        'no third run (BUG-6986)', () async {
       for (final bool red in <bool>[false, true]) {
         makeRepo();
         int asked = 0;

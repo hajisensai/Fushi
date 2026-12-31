@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,13 +14,14 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
-import '../helpers/source_guard.dart';
 
 class _BarrierTapAppModel extends AppModel {
   _BarrierTapAppModel() : super(testPlatformServices()) {
@@ -333,33 +335,23 @@ void main() {
 
   group('source guard: reader override + onTapEmpty', () {
     final String corpus = readReaderPageSource();
+    final DartSource reader = DartSource.files(readerFushiPageFiles());
 
     test('reader overrides onDismissBarrierTap and forwards the tap to lookup '
         'via globalToLocal + _selectTextAt', () {
-      final int idx = corpus.indexOf(
-        'void onDismissBarrierTap(Offset globalPos)',
-      );
-      expect(
-        idx,
-        greaterThan(0),
-        reason: 'reader must override the barrier-tap hook (TODO-1027)',
-      );
-      final String body = methodBody(
-        corpus,
-        'void onDismissBarrierTap(Offset globalPos)',
-      );
+      final String body = reader.declarationCode('onDismissBarrierTap');
+      expect(body, contains('void onDismissBarrierTap(Offset globalPos)'));
       // BUG-6783：全屏歌词动画盖着时歌词 WebView 停在屏外，落点必须先交给动画判，
       // 不能按屏幕坐标去看不见的页面上取词；取词面此时也为 null（悬停等同一出口）。
       final int visualizer = body.indexOf('if (_lyrics.visualizerShown) {');
       expect(visualizer, greaterThan(0));
       expect(visualizer, lessThan(body.indexOf('_surfaceWebViewKey')));
       expect(body, contains('_lyrics.visualizerLookup.lookupAt(globalPos)'));
-      expect(
-        RegExp(
-          r'get _surfaceController =>\s*_lyrics\.visualizerShown\s*\? null',
-        ).hasMatch(corpus),
-        isTrue,
-      );
+      final Expression surface = reader.arrowExpression('_surfaceController');
+      expect(surface, isA<ConditionalExpression>());
+      surface as ConditionalExpression;
+      expect(surface.condition.toSource(), '_lyrics.visualizerShown');
+      expect(surface.thenExpression, isA<NullLiteral>());
       // 歌词覆盖层（独立 WebView）在场时用户点的是歌词文档：钥匙走
       // _surfaceWebViewKey（歌词态 → 歌词 WebView，否则 → 正文 _webViewKey）。
       // dart format 可能在 `?.` 前断行，比对时去空白。
@@ -403,7 +395,10 @@ void main() {
         reason: 'tap-lookup-off guard must run before the lookup forward',
       );
       expect(
-        body.substring(toggleGuard, body.indexOf('return;', toggleGuard)),
+        methodBody(
+          body,
+          'if (!_lyrics.mode && !ReaderFushiSource.instance.highlightOnTap)',
+        ),
         contains('clearDictionaryResult();'),
       );
     });
@@ -411,23 +406,17 @@ void main() {
     test('reader onTapEmpty clears the stack when a popup is visible', () {
       // 正文 WebView 与歌词覆盖层 WebView 各落地一个 onTapEmpty（各自 router 的 switch）：
       // 两个都必须在有可见弹窗时关栈。歌词那个经 _lyricsTapEmptyConsumed() 收口。
-      final List<int> handlers = <int>[];
-      for (
-        int i = corpus.indexOf('case ReaderTapEmpty()');
-        i >= 0;
-        i = corpus.indexOf('case ReaderTapEmpty()', i + 1)
-      ) {
-        handlers.add(i);
-      }
+      final List<String> handlers = [
+        for (final unit in reader.units)
+          for (final member in nodesOf<SwitchMember>(unit))
+            if (reader.code(member).startsWith('case ReaderTapEmpty()'))
+              reader.code(member),
+      ];
       expect(handlers, isNotEmpty);
-      final int helperIdx = corpus.indexOf('bool _lyricsTapEmptyConsumed() {');
-      final String helper = helperIdx < 0
-          ? ''
-          : corpus.substring(helperIdx, helperIdx + 400);
       bool sawBodyHandler = false;
-      for (final int idx in handlers) {
-        final String body = corpus.substring(idx, idx + 700);
+      for (final String body in handlers) {
         if (body.contains('lyricsTapEmptyConsumed()')) {
+          final String helper = reader.bodyCode('_lyricsTapEmptyConsumed');
           expect(
             helper.contains('if (isDictionaryShown) {'),
             isTrue,
@@ -442,12 +431,7 @@ void main() {
         // 正文 onTapEmpty 委托给 _handleReaderBlankTap（GitHub #3088），弹窗关栈
         // 语义在 helper 体内。
         if (body.contains('_handleReaderBlankTap(')) {
-          final int helper = corpus.indexOf('void _handleReaderBlankTap(');
-          expect(helper, greaterThan(0));
-          final String helperBody = corpus.substring(
-            helper,
-            corpus.indexOf('\n  }\n', helper),
-          );
+          final String helperBody = reader.bodyCode('_handleReaderBlankTap');
           expect(
             helperBody.contains('if (isDictionaryShown) {'),
             isTrue,

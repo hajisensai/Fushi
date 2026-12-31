@@ -1,5 +1,6 @@
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-111 守卫（源码扫描，沿用 reader_bottom_chrome_gate_static_test.dart 范式）。
@@ -18,15 +19,16 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 3. 因此整文件不得再出现 `_lastSyncedWidth = screen.width` /
 ///    `_lastSyncedWidth = screenSync.width` 这类「当前 MQ 抹平」赋值。
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   final String src = readReaderPageSource();
 
   test(
     'setup script records the paginated viewport into the viewport controller',
     () {
-      final String setup = _functionSource(
-        src,
-        '  ReaderEngineConfig _buildReaderEngineConfig(',
-        '  // ── ',
+      final String setup = readerPage.declarationCode(
+        '_buildReaderEngineConfig',
       );
       expect(
         setup,
@@ -42,11 +44,7 @@ void main() {
     'content-ready baseline uses the paginated size, not current MediaQuery',
     () {
       // _onRestoreComplete：初始首屏 content-ready 的权威路径，postFrame 会调 _syncPageSize。
-      final String restore = _functionSource(
-        src,
-        '  void _onRestoreComplete({required bool revealed})',
-        '  bool ',
-      );
+      final String restore = readerPage.declarationCode('_onRestoreComplete');
       expect(
         restore,
         contains('_viewport.adoptPaginatedBaseline()'),
@@ -54,11 +52,9 @@ void main() {
             '_onRestoreComplete 的同步基线必须取已分页尺寸（JS 已分页宽高），'
             '否则 postFrame 的 _syncPageSize 比对同值、初始重排恒 no-op（BUG-111）。',
       );
-      final String adopt = _functionSource(
-        src,
-        '  void adoptPaginatedBaseline() {',
-        '  }',
-      );
+      final String adopt = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart',
+      ).bodyCode('adoptPaginatedBaseline');
       expect(adopt, contains('_syncedWidth = _paginatedSize.width'));
       expect(adopt, contains('_syncedHeight = _paginatedSize.height'));
     },
@@ -83,13 +79,4 @@ void main() {
       );
     },
   );
-}
-
-/// 截取 [source] 中从 [start] 标记到其后第一个 [end] 标记之间的片段（含函数体）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

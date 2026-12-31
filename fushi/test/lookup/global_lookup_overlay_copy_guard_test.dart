@@ -35,15 +35,6 @@ void main() {
     hostJs = maskJsComments(readRaw('assets/popup/global_lookup_host.js'));
   });
 
-  /// 抽出一个顶层函数体（从签名行到下一个左对齐 `}`）。
-  String functionBody(String src, String signature) {
-    final int at = src.indexOf(signature);
-    expect(at, greaterThanOrEqualTo(0), reason: '必须存在：$signature');
-    final int end = src.indexOf('\n}', at);
-    expect(end, greaterThan(at));
-    return src.substring(at, end);
-  }
-
   test('host 汇总选区并只在变化时上报 overlaySelection，导出 selectedText', () {
     expect(hostJs, contains("postToHost('overlaySelection', [has])"));
     expect(hostJs, contains('if (has === lastReportedSelection)'));
@@ -51,14 +42,16 @@ void main() {
     expect(hostJs, contains('selectedText: selectedText,'));
     // 卡片离栈（停放 / 销毁）不会触发 selectionchange，removeMissing 收尾必须
     // 重新汇总；行为由 .mjs 的 BUG-2651 第二段覆盖。
-    final int removeMissing = hostJs.indexOf('function removeMissing(');
-    expect(removeMissing, greaterThanOrEqualTo(0));
+    final String remove = methodBody(
+      hostJs,
+      'function removeMissing(',
+      lexicon: SourceLexicon.js,
+    );
+    final int park = remove.indexOf('parkRecord(parkCandidate);');
+    expect(park, isNonNegative);
     expect(
-      hostJs.indexOf(
-        'reportSelectionState();',
-        hostJs.indexOf('parkRecord(parkCandidate);', removeMissing),
-      ),
-      lessThan(hostJs.indexOf('function frameDescriptors(', removeMissing)),
+      remove.indexOf('reportSelectionState();', park),
+      greaterThan(park),
       reason: 'removeMissing 结束前必须 reportSelectionState()',
     );
     // load 与复用两条路都要给新 realm 挂监听。
@@ -85,7 +78,7 @@ void main() {
   });
 
   test('Ctrl+C 热键只在「有选区且在屏」时注册，Hide 立即交还', () {
-    final String update = functionBody(
+    final String update = methodBody(
       cpp,
       'void GlobalLookupWindow::UpdateCopyHotkey(',
     );
@@ -94,7 +87,7 @@ void main() {
     expect(update, contains("'C'"));
     expect(update, contains('UnregisterHotKey(hwnd_, kCopySelectionHotkeyId)'));
 
-    final String hide = functionBody(cpp, 'void GlobalLookupWindow::Hide(');
+    final String hide = methodBody(cpp, 'void GlobalLookupWindow::Hide(');
     final int cleared = hide.indexOf('visible_ = false;');
     final int released = hide.indexOf('UpdateCopyHotkey();');
     expect(cleared, greaterThanOrEqualTo(0));
@@ -104,7 +97,7 @@ void main() {
       reason: 'Hide 必须在清 visible_ 之后调 UpdateCopyHotkey 注销热键',
     );
 
-    final String copy = functionBody(
+    final String copy = methodBody(
       cpp,
       'void GlobalLookupWindow::CopyOverlaySelectionToClipboard(',
     );
@@ -132,7 +125,7 @@ void main() {
 
   test('右键菜单由 native 接管并在置顶带之上弹出', () {
     expect(cpp, contains('add_ContextMenuRequested('));
-    final String request = functionBody(
+    final String request = methodBody(
       cpp,
       'void GlobalLookupWindow::HandleContextMenuRequested(',
     );
@@ -145,7 +138,7 @@ void main() {
       reason: '模态菜单不得在 WebView2 的 COM 回调栈里直接跑',
     );
 
-    final String show = functionBody(
+    final String show = methodBody(
       cpp,
       'void GlobalLookupWindow::ShowPendingContextMenu(',
     );
@@ -160,7 +153,7 @@ void main() {
     expect(show, contains('deferral->Complete();'));
     expect(show, contains('expected_foreground_return_ = previous_foreground'));
 
-    final String click = functionBody(
+    final String click = methodBody(
       cpp,
       'void GlobalLookupWindow::HandleGlobalClick(',
     );
@@ -171,7 +164,7 @@ void main() {
       contains('ShouldHandleGlobalCardClick(IsShowing(), context_menu_active_'),
     );
 
-    final String hook = functionBody(
+    final String hook = methodBody(
       cpp,
       'void CALLBACK GlobalLookupWindow::ForegroundHookProc(',
     );

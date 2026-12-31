@@ -108,6 +108,33 @@ String generateBrowserExtensionSettingsDart(Map<String, Object?> manifest) {
   out
     ..writeln('};')
     ..writeln()
+    ..writeln('/// 扩展下拉项的取值表（只有描述表列了 `options` 的键）。')
+    ..writeln(
+      'const Map<String, List<String>> kWebBrowserExtensionSelectOptions = '
+      '<String, List<String>>{',
+    );
+  for (final MapEntry<String, Object?> e in selects.entries) {
+    final Object? options = _map(e.value)['options'];
+    if (options == null) continue;
+    out.writeln(
+      '  ${_str(e.key)}: <String>[${_list(options).map(_str).join(', ')}],',
+    );
+  }
+  out
+    ..writeln('};')
+    ..writeln()
+    ..writeln('/// 由开关改成下拉的键：存量布尔 true 对应的取值（描述表 `legacyTrue`）。')
+    ..writeln(
+      'const Map<String, String> kWebBrowserExtensionSelectLegacyTrue = '
+      '<String, String>{',
+    );
+  for (final MapEntry<String, Object?> e in selects.entries) {
+    final Object? legacy = _map(e.value)['legacyTrue'];
+    if (legacy != null) out.writeln('  ${_str(e.key)}: ${_str(legacy)},');
+  }
+  out
+    ..writeln('};')
+    ..writeln()
     ..writeln('/// 扩展字幕样式（`subtitle-style.js`）的存储键：整体一个对象，只存改过的字段。')
     ..writeln(
       'const String kWebBrowserSubtitleStyleKey = ${_str(style['key'])};',

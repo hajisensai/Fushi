@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// BUG-5555（反馈 AmYIZcxlKr）：条漫用触控板两指滑动不跟手。Windows 宿主把触控板平移
 /// 换算成一串碎的普通滚轮交给 WebView2，Chromium 对每一个都起平滑滚动动画、互相改目标。
 /// 条漫页现在把像素模式下的细粒度滚轮流接过来 1:1 同步滚动，粗滚轮仍走原生平滑滚动。
@@ -25,23 +27,11 @@ void main() {
     inlineSelectionJs: '',
   );
 
-  String section(String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
+  final String wheel = MangaScript(document).webtoonWheel;
 
-  final String wheel = section(
-    '  // ── webtoon 触控板 / 高精度滚轮',
-    '  // ── 抑制原生拖拽残影',
-  );
-
-  final String exact = section(
-    '  var _scrollResidual = 0;',
-    '  function _programScrollTo(y){',
-  );
+  final String exact = MangaScript(
+    document,
+  ).statements('_scrollResidual', '_scrollByExact');
 
   String harness(String body) =>
       '''

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 /// The Android application identity lives in exactly one place
 /// (`android/app/build.gradle`). Everything that has to name the app package —
@@ -185,39 +186,58 @@ void main() {
       'android/app/src/main/java/app/fushi/reader/MainActivity.java',
     ).readAsStringSync();
 
-    final int construct = activity.indexOf('new MihonChannelHandler(');
-    expect(construct, isNonNegative);
-
-    final String before = activity.substring(0, construct);
-    final int tryIndex = before.lastIndexOf('try {');
-    final int stmtEnd = before.lastIndexOf(';');
+    final String onCreate = methodBody(activity, 'void onCreate(');
+    final Iterable<RegExpMatch> guards = RegExp(
+      r'\btry\s*\{\s*mihonChannelHandler\s*=\s*new MihonChannelHandler\(',
+    ).allMatches(onCreate);
+    expect(guards, hasLength(1), reason: 'Mihon 初始化必须位于唯一的 try 块开头');
+    final Match guard = guards.single;
+    final String guarded = balancedBlockFrom(onCreate, guard.start);
     expect(
-      tryIndex,
-      greaterThan(stmtEnd),
+      guarded,
+      contains('new MihonChannelHandler('),
       reason:
           'new MihonChannelHandler(...) must be the first statement inside '
           'a try block, otherwise an Injekt/extension-loader failure escapes '
           'into onCreate and the whole app fails to start.',
     );
 
-    final int catchIndex = activity.indexOf('catch (Throwable', construct);
     expect(
-      catchIndex,
-      isNonNegative,
+      RegExp(
+        r'\s*catch\s*\(Throwable\b',
+      ).matchAsPrefix(onCreate, guard.start + guarded.length),
+      isNotNull,
       reason:
           'The guard must catch Throwable: the observed failure was an '
           'IllegalArgumentException thrown from a static initializer path, '
           'and R8/linkage failures surface as Errors, not Exceptions.',
     );
 
-    final int register = activity.indexOf('mihonChannelHandler.attach(');
-    expect(register, isNonNegative);
-    // Narrow window on purpose: MainActivity null-checks the same field at the
-    // teardown site too, and a whole-file `contains` is satisfied by that
-    // unrelated check even when the register site is left unguarded.
+    final String handler = methodBody(
+      activity,
+      'MethodChannel.MethodCallHandler mihonHandler(',
+    );
+    final String disabled = methodBody(
+      handler,
+      'if (mihonChannelHandler == null)',
+    );
+    expect(disabled, contains('return '));
+    // 上面两处之外不许再有别的构造 / 注册：多一处不带 try 的构造、或在别的方法里不判空就
+    // attach，都会把同一个启动崩溃带回来。
+    final String code = maskComments(activity);
     expect(
-      activity.substring(register < 320 ? 0 : register - 320, register),
-      contains('mihonChannelHandler == null'),
+      RegExp(r'\bnew\s+MihonChannelHandler\s*\(').allMatches(code),
+      hasLength(1),
+      reason: 'MihonChannelHandler 只许在 onCreate 那个 try 里构造',
+    );
+    expect(
+      RegExp(r'\bmihonChannelHandler\s*\.\s*attach\s*\(').allMatches(code),
+      hasLength(1),
+      reason: 'attach 只许在判过空的 mihonHandler 里调',
+    );
+    expect(
+      handler.indexOf('mihonChannelHandler.attach('),
+      greaterThan(handler.indexOf(disabled) + disabled.length),
       reason:
           'If construction was skipped the field is null; registering it '
           'unconditionally would just move the crash to configureFlutterEngine.',

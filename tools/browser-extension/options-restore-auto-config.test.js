@@ -109,7 +109,7 @@ function loadOptions({ saved, disk, statuses }) {
   vm.createContext(sandbox);
   // 装载顺序同 options.html：fushi-defaults.js（页面打开那一刻的旧值）在 auto-config.js 之前。
   vm.runInContext("self.FUSHI_DEFAULTS = { host: '127.0.0.1', port: 19633, token: 'old' };", sandbox);
-  for (const f of ['auto-config.js', 'connection-diagnostics.js', 'self-update.js', 'word-audio-volume.js', 'options.js']) {
+  for (const f of ['auto-config.js', 'connection-address.js', 'connection-diagnostics.js', 'self-update.js', 'word-audio-volume.js', 'options.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), sandbox, { filename: f });
   }
   return { el: getEl, store, sets, statusRequests };
@@ -181,18 +181,36 @@ test('unauthorized 但没有任何手动覆盖：清空是空操作，不给按�
   assert.equal(page.el('connDetail').textContent, makeFushiT()('conn_state_unauthorized_auto_detail'));
 });
 
-test('autoConfigFixable 判据：密钥被拒 + 任一手动覆盖；连不上 / 别的服务 / Yomitan 占端口 + 手动改过 host 或 port', () => {
-  const none = { host: false, port: false, token: false };
-  assert.equal(C.autoConfigFixable(C.states.unauthorized, { ...none, token: true }), true);
-  assert.equal(C.autoConfigFixable(C.states.unauthorized, { ...none, host: true }), true);
-  assert.equal(C.autoConfigFixable(C.states.unauthorized, none), false);
-  assert.equal(C.autoConfigFixable(C.states.unauthorized, null), false, '旧 SW 不回带 manual：不显示');
-  for (const s of [C.states.offline, C.states.wrongService, C.states.yomitanConflict]) {
-    assert.equal(C.autoConfigFixable(s, { ...none, port: true }), true, s);
-    assert.equal(C.autoConfigFixable(s, { ...none, token: true }), false, s);
+const NONE = { host: false, port: false, token: false };
+const fixable = (state, manual, more) => C.autoConfigFixable({ state, manual, hostKind: null, reason: null, ...more });
+
+test('autoConfigFixable 判据：自动配置的地址 + 手填 token 被拒；Yomitan 占端口 / 地址无效 + 手动改过 host 或 port', () => {
+  assert.equal(fixable(C.states.unauthorized, { ...NONE, token: true }), true);
+  assert.equal(fixable(C.states.unauthorized, NONE), false);
+  assert.equal(fixable(C.states.unauthorized, null), false, '旧 SW 不回带 manual：不显示');
+  for (const s of [C.states.yomitanConflict, C.states.invalidAddress]) {
+    assert.equal(fixable(s, { ...NONE, port: true }), true, s);
+    assert.equal(fixable(s, { ...NONE, token: true }), false, s);
   }
-  assert.equal(C.autoConfigFixable(C.states.connected, { host: true, port: true, token: true }), false);
-  assert.equal(C.autoConfigFixable(C.states.noResponse, { ...none, port: true }), false);
+  assert.equal(fixable(C.states.connected, { host: true, port: true, token: true }), false);
+  assert.equal(C.autoConfigFixable(null), false);
+});
+
+test('autoConfigFixable：手填的地址连不上 / 密钥被拒 / 答话的不是 Fushi 时不给——恢复只会换一台连并清掉 token', () => {
+  for (const s of [C.states.unauthorized, C.states.offline, C.states.wrongService, C.states.noResponse]) {
+    for (const m of [{ ...NONE, host: true, token: true }, { ...NONE, port: true }]) {
+      assert.equal(fixable(s, m), false, s);
+    }
+  }
+});
+
+test('autoConfigFixable：连的是 fushi_server 时任何状态都不给（token 只显示一次，清了找不回来）', () => {
+  const all = { host: true, port: true, token: true };
+  for (const s of Object.values(C.states)) {
+    assert.equal(fixable(s, all, { hostKind: 'server' }), false, s);
+    assert.equal(fixable(s, { ...NONE, token: true }, { hostKind: 'server' }), false, s);
+  }
+  assert.equal(fixable(C.states.forbidden, all, { reason: 'scope' }), false, '越界码只有服务端会回');
 });
 
 // ── 403：Fushi 按来源地址拒绝（网络访问策略），与密钥无关 ──
@@ -218,7 +236,7 @@ test('forbidden 文案：标题独立于「密钥不匹配」，四种原因各�
   globalThis.fushiT = t;
   try {
     const details = [null, 'no-key', 'not-allowed', 'local-only'].map((reason) => {
-      const c = C.copy(C.states.forbidden, 19633, null, reason);
+      const c = C.copy({ state: C.states.forbidden, port: 19633, reason });
       assert.equal(c.title, t('conn_state_forbidden_title'));
       assert.notEqual(c.title, t('conn_state_unauthorized_title'));
       assert.match(c.detail, /本机服务/);
@@ -234,10 +252,9 @@ test('forbidden 文案：标题独立于「密钥不匹配」，四种原因各�
 });
 
 test('autoConfigFixable(forbidden)：只有手动改过 host 才能靠恢复自动配置解决（自动配置指向本机回环，恒放行）', () => {
-  const none = { host: false, port: false, token: false };
-  assert.equal(C.autoConfigFixable(C.states.forbidden, { ...none, host: true }), true);
-  assert.equal(C.autoConfigFixable(C.states.forbidden, { ...none, port: true, token: true }), false);
-  assert.equal(C.autoConfigFixable(C.states.forbidden, null), false);
+  assert.equal(fixable(C.states.forbidden, { ...NONE, host: true }), true);
+  assert.equal(fixable(C.states.forbidden, { ...NONE, port: true, token: true }), false);
+  assert.equal(fixable(C.states.forbidden, null), false);
 });
 
 test('设置页：forbidden + 手动 host → 状态卡给按钮并按原因显示说明；无手动 host → 不给按钮', async () => {
@@ -258,11 +275,82 @@ test('设置页：forbidden + 手动 host → 状态卡给按钮并按原因显�
   assert.equal(noHost.el('connDetail').textContent, makeFushiT()('conn_state_forbidden_not_allowed_detail'));
 });
 
+test('设置页：服务端的 token 被拒 / 停机 / 代理 502 时状态卡不给「恢复自动配置」', async () => {
+  for (const state of ['unauthorized', 'offline', 'wrong-service', 'no-response']) {
+    const page = loadOptions({ saved: { host: 'http://192.168.1.5:38765', token: 'once' }, disk: NEW_DISK,
+      statuses: [{ state, base: 'http://192.168.1.5:38765', port: 38765, hostKind: 'server',
+        manual: { host: true, port: true, token: true } }] });
+    await settle();
+    assert.equal(page.el('connRestoreAuto').hidden, true, state);
+    assert.equal(page.store.token, 'once');
+  }
+});
+
 test('页面内提示（查词 toast / 字幕面板 / 工具栏菜单）对 forbidden 有专门文案，不再显示「密钥不匹配」', () => {
-  const content = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
-  assert.match(content, /c\.state === 'forbidden'\) \{\s*message = fushiTr\('conn_forbidden'\)/);
-  const panel = fs.readFileSync(path.join(__dirname, 'subtitle-panel.js'), 'utf8');
-  assert.match(panel, /c\.state === 'forbidden'\) return tr\('conn_forbidden'\)/);
+  assert.equal(C.failure({ status: 403, connection: { state: 'forbidden' } }).text, 'conn_forbidden');
   const popup = fs.readFileSync(path.join(__dirname, 'vendor', 'action-popup.js'), 'utf8');
-  assert.match(popup, /FUSHI_CONNECTION\.copy\(c\.state, c\.port, c\.manual, c\.reason\)/);
+  assert.match(popup, /FUSHI_CONNECTION\.copy\(c\)/);
+});
+
+// ── 地址栏：保存前检查（connection-address.js 与 background 同一套规则） ──
+
+async function submitAddress(page, host, port) {
+  page.el('host').value = host;
+  page.el('port').value = port;
+  const before = page.sets.length;
+  await page.el('connectionForm').listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  return page.sets.slice(before);
+}
+
+test('保存：完整地址原样存进 host，不要求填端口', async () => {
+  const page = loadOptions({ disk: NEW_DISK, statuses: [connected] });
+  await settle();
+  const saved = await submitAddress(page, ' https://fushi.example.com/ ', '');
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), [{ host: 'https://fushi.example.com/', port: 0, token: '' }]);
+  assert.equal(page.el('addressError').hidden, true);
+});
+
+test('保存：带用户名密码 / 路径 / 别的协议 / 两处端口不同 → 不保存并在地址栏下说明；改动输入即收起', async () => {
+  const t = makeFushiT();
+  for (const [host, port, message] of [
+    ['http://me:pw@nas:38765', '', t('opt_address_err_userinfo')],
+    ['https://fushi.example.com/admin', '', t('opt_address_err_path')],
+    ['ftp://nas', '', t('opt_address_err_scheme')],
+    ['nas:99999', '', t('opt_address_err_port')],
+    ['http://nas:38765', '19633', t('opt_address_err_port_conflict', { inAddress: 38765, inField: 19633 })],
+    // 以前存过的端口还在 Port 栏里，贴进来的地址没写端口：不能悄悄连到 fushi.example.com:38765。
+    ['https://fushi.example.com', '38765', t('opt_address_err_port_conflict', { inAddress: 443, inField: 38765 })],
+  ]) {
+    const page = loadOptions({ disk: NEW_DISK, statuses: [connected] });
+    await settle();
+    assert.deepEqual(await submitAddress(page, host, port), [], host);
+    assert.equal(page.el('addressError').hidden, false, host);
+    assert.equal(page.el('addressError').textContent, message);
+    page.el('host').listeners.input[0]();
+    assert.equal(page.el('addressError').hidden, true);
+  }
+});
+
+test('Port 栏与地址说的是同一个端口：照常保存', async () => {
+  const page = loadOptions({ disk: NEW_DISK, statuses: [connected] });
+  await settle();
+  assert.equal((await submitAddress(page, 'https://fushi.example.com', '443')).length, 1);
+  assert.equal((await submitAddress(page, 'nas', '38765')).length, 1);
+});
+
+test('Port 栏的占位是留空时真正会用的端口，跟着 Host 栏变', async () => {
+  const page = loadOptions({ saved: { host: 'https://fushi.example.com' }, disk: NEW_DISK, statuses: [connected] });
+  await settle();
+  assert.equal(page.el('port').placeholder, '443', '打开页面时按已存的地址显示');
+  for (const [host, shown] of [['nas', '19700'], ['http://nas', '80'], ['nas:38765', '38765'], ['ftp://nas', '19700'], ['', '19700']]) {
+    page.el('host').value = host;
+    for (const fn of page.el('host').listeners.input) fn();
+    assert.equal(page.el('port').placeholder, shown, host);
+  }
+});
+
+test('地址栏的说明元素在表单里，且读屏能播报', () => {
+  assert.match(OPTIONS_HTML, /id="addressError"[^>]*role="alert"|role="alert"[^>]*id="addressError"/);
+  assert.match(OPTIONS_HTML, /<script src="connection-address\.js"><\/script>/);
 });

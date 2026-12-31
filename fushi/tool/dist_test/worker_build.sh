@@ -13,7 +13,7 @@
 # An Android build that stopped only because a dependency's download broke off
 # goes on here, in the same checkout, up to MAX_RESUMES times (build_cut_off):
 # what it had built stays, while a red sends the whole build to the
-# coordinator's own machine from nothing (BUG-6970). Any other failure is red at
+# coordinator's own machine from nothing (BUG-6987). Any other failure is red at
 # once.
 #
 # An Android release build needs a signing key and the app's Rust libraries

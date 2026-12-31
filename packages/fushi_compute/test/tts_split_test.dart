@@ -561,4 +561,21 @@ void main() {
       'かな。',
     ]);
   });
+
+  test('天城文 danda / double danda 切句且超长硬切不拆组合记号与连字簇', () {
+    final List<TtsSplitSegment> byDanda = _split(
+      'यह पहला वाक्य है। यह दूसरा वाक्य है॥',
+      maxLength: 120,
+    );
+    expect(byDanda.map((TtsSplitSegment s) => s.text), <String>[
+      'यह पहला वाक्य है।',
+      'यह दूसरा वाक्य है॥',
+    ]);
+
+    final List<TtsSplitSegment> wrapped = _split('आज नमस्ते', maxLength: 8);
+    expect(wrapped.map((TtsSplitSegment s) => s.text), <String>[
+      'आज नम',
+      'स्ते',
+    ]);
+  });
 }

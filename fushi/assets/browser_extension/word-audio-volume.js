@@ -33,8 +33,9 @@ function fushiApplyAppWordAudioVolume(theme) {
   fushiSyncWordAudioVolume();
 }
 
-fushiSyncWordAudioVolume();
 (function () {
+  if (typeof window === 'undefined') return; // 没有页面（node require 只取纯函数）：没有播放端可写
+  fushiSyncWordAudioVolume();
   if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return; // node 测试：跟随
   chrome.storage.local.get([FUSHI_WORD_AUDIO_VOLUME_KEY]).then(function (saved) {
     fushiSetWordAudioVolume(saved[FUSHI_WORD_AUDIO_VOLUME_KEY]);

@@ -54,7 +54,7 @@ class MindscapeConfig {
       motionAmount: t.number(MindscapeTuningKeys.motionAmount, 1),
       glowIntensity: t.number(MindscapeTuningKeys.glowIntensity, 1),
       intensity: c.intensity,
-      fontWeight: c.theme?.fontWeight ?? FontWeight.w700,
+      fontWeight: c.fontWeightOr(FontWeight.w700),
       theme: c.theme,
       audioPower: (int displayMs) => c.audioFrameAt(displayMs).power,
     );

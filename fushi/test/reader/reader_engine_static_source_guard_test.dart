@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Block, IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_mask.dart' show compactCode;
 
@@ -99,7 +101,7 @@ void main() {
       );
       expect(src.startsWith(head), isTrue);
       expect(
-        src.substring(head.length).trimLeft(),
+        src.replaceFirst(head, '').trimLeft(),
         startsWith('window.__fushiEngineK = {'),
       );
       final String entry = readerEngineFile('install').trim();
@@ -111,10 +113,7 @@ void main() {
           '"${ReaderEngineBundle.script(ReaderViewMode.paginated).id}";';
       expect(stamp.allMatches(src).length, 1);
       expect(src.endsWith(stamp), isTrue);
-      expect(
-        src.substring(0, src.length - stamp.length).trimRight().endsWith('};'),
-        isTrue,
-      );
+      expect(src.replaceFirst(stamp, '').trimRight().endsWith('};'), isTrue);
       expect('install: function(C) {'.allMatches(src).length, 1);
     });
   });
@@ -320,12 +319,9 @@ void main() {
       ).readAsStringSync().replaceAll('\r\n', '\n');
       // 代际判据在阅读位置机里（RestoreCompleted 的 reportedGeneration 不是当前一代
       // 就忽略，机测「旧代的回执被忽略」）；这里钉 shell 回报的代次原样交给它。
-      final int gate = navigation.indexOf('void _acceptRestoreComplete({');
-      expect(gate, isNonNegative);
-      final String guarded = navigation.substring(
-        gate,
-        navigation.indexOf('\n  }\n', gate),
-      );
+      final String guarded = DartSource(
+        navigation,
+      ).bodyCode('_acceptRestoreComplete');
       expect(guarded, contains('RestoreCompleted('));
       expect(guarded, contains('reportedGeneration: reportedGeneration,'));
       expect(
@@ -369,16 +365,33 @@ void main() {
       '装章注入是一次往返：引擎 + boot + 光标 + 有声书桥 + 收藏高亮（各段只隔离运行时异常，语法错误整批不执行、由成败表缺失归因）',
       () {
         // 实测那条通道的固定往返约 7.5ms、与载荷大小几乎无关；以前这里是串行五次往返。
-        final int start = webview.indexOf(
-          'final ReaderEngineConfig engineConfig =',
+        final DartSource dart = DartSource.file(
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
         );
-        final int end = webview.indexOf(
-          'if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {',
+        final unit = dart.units.single;
+        final Block block = nodesOf<Block>(unit).singleWhere(
+          (b) => b.statements.any(
+            (s) => s.toSource().startsWith(
+              'final ReaderEngineConfig engineConfig =',
+            ),
+          ),
+        );
+        final int start = block.statements.indexWhere(
+          (s) => s.toSource().startsWith(
+            'final ReaderEngineConfig engineConfig =',
+          ),
+        );
+        final int end = block.statements.indexWhere(
+          (s) =>
+              s is IfStatement &&
+              s.expression.toSource() ==
+                  'injected.succeeded(ReaderInjectionSegment.audiobookBridge)',
           start,
         );
-        expect(start, isNonNegative);
         expect(end, greaterThan(start));
-        final String region = compactCode(webview.substring(start, end));
+        final String region = compactCode(
+          block.statements.getRange(start, end).map(dart.code).join(),
+        );
         expect('evaluateJavascript('.allMatches(region).length, 1);
         // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
         // onInjectionSegmentFailed 报回 Dart）。引擎由章节 <head> 引用的静态脚本带来，
@@ -403,14 +416,30 @@ void main() {
           expect(region, contains(compactCode(part)));
         }
         // 注入之后不再有逐块的补发往返。
-        final String tail = webview.substring(
-          end,
-          webview.indexOf('_viewport.adoptPaginatedBaseline();', end),
-        );
-        expect(tail.contains('evaluateJavascript'), isFalse);
-        expect(tail.contains('HighlightBridge.inject'), isFalse);
-        expect(tail.contains('_caretReanchor('), isFalse);
-        expect(tail.contains('_applyChapterHighlights('), isFalse);
+        final int after = block.statements[end].offset;
+        final int baseline = callsNamed(
+          unit,
+          'adoptPaginatedBaseline',
+        ).single.offset;
+        expect(baseline, greaterThan(after));
+        for (final String name in [
+          'evaluateJavascript',
+          'inject',
+          '_caretReanchor',
+          '_applyChapterHighlights',
+        ]) {
+          expect(
+            callsNamed(unit, name).where(
+              (c) =>
+                  c.offset >= after &&
+                  c.offset < baseline &&
+                  (name != 'inject' ||
+                      c.toSource().startsWith('HighlightBridge.inject(')),
+            ),
+            isEmpty,
+            reason: name,
+          );
+        }
       },
     );
   });

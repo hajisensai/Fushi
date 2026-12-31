@@ -2,7 +2,8 @@
 
 在任意网页上用 Fushi 的词典查词、采集/加载流媒体字幕、批量制卡。扩展本身没有词典和
 Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器（兼容 yomitan-api，默认
-`http://127.0.0.1:19633`，HTTP + Basic auth）完成。**没有构建步骤**：纯 JS 散文件，MV3。
+`http://127.0.0.1:19633`，HTTP + Basic auth）完成，也可以直连无头 `fushi_server`（见「连接 fushi_server」）。
+**没有构建步骤**：纯 JS 散文件，MV3。
 
 ## 文件地图
 
@@ -38,7 +39,8 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `bridge-shim.js` | 隔离 | 垫掉 app 内 WebView 桥（`flutter_inappwebview.callHandler`）→ chrome 消息，复用 vendor/popup.js |
 | `scan.js` | 隔离 | 取词纯函数（词窗扩展/句子抽取） |
 | `self-update.js` | SW/options | 自更新决策纯状态机 + 状态文案（node 可测） |
-| `connection-diagnostics.js` | SW/options | 连接六态分类 + 文案（纯函数，文案经 i18n 键） |
+| `connection-address.js` | SW/options | 地址的唯一解析口（纯函数）：Host 栏（裸主机 / IPv6 / `主机:端口` / `http(s)://` 完整地址）+ 端口栏 + 自动配置 → 请求用的 base 与端口；认不出的给错误码。别处不拼 `http://`、不读 `URL.port` |
+| `connection-diagnostics.js` | SW + 隔离 + 扩展页 | 连接状态分类、「连的是谁」（`targetOf`：auto 本机 app / manual 手动地址 / server）、失败文案的唯一选择口：`copy` 状态卡、`failure` / `remoteFailureText` 页面提示（纯函数，文案经 i18n 键） |
 | `profile-selection.js` | SW + 工具栏菜单 | 「Fushi 配置」选择的纯逻辑（node 可测）：存储键、请求头、列表解析、被删 / 改名时的回退与提示（见「选择 Fushi 配置」） |
 | `fushi-defaults.js` | SW/options | 安装助手写入的自动配置（host/port/token/build 指纹） |
 | `auto-config.js` | SW/options | 把磁盘上 `fushi-defaults.js` 的源码文本解析回 host/port/token（不 eval；运行时自愈用，见下） |
@@ -81,7 +83,8 @@ scripts/generate-content-css.mjs ──▶ 两处 vendor/content.css
    SW 的请求遇 401 / 连不上时 `fetch(chrome.runtime.getURL('fushi-defaults.js'), {cache:'no-store'})`
    重读磁盘当前内容（`auto-config.js` 解析），**未被用户手动覆盖的字段**变了才更新内存并重试一次
    （`fetchWithAutoConfigRetry`；超时不重发）；连接诊断同理。心跳每分钟打一次状态端点，所以 ≤1 分钟自愈。
-   设置页打开时也重读一次；状态卡在「恢复自动配置」能解决问题时（有手动覆盖）就地给出该按钮。
+   设置页打开时也重读一次；状态卡只在「恢复自动配置」真能解决问题时就地给出该按钮（`autoConfigFixable`）。它会连同
+   手填的 token 一起清掉，所以连 `fushi_server`、或手填的地址连不上 / 拒绝密钥时不给。
 
 ### 安卓浏览器
 
@@ -93,7 +96,27 @@ scripts/generate-content-css.mjs ──▶ 两处 vendor/content.css
 - 缺的 API（微软对照表）：`sidePanel`、`tabCapture`、`windows`、`commands`、`contextMenus`。能力判断只在
   `browser-capabilities.js`（看 API 在不在，不看 UA）：没有 sidePanel → 菜单按钮改拉页内抽屉
   `mobile-drawer.js`；没有 tabCapture → 不给 Netflix 录制；设置页「诊断」列出缺的功能。
-- 连另一台设备上的 Fushi：设置页填它的局域网地址 / 端口 / 密钥，并在那台的 Fushi API 设置里允许局域网访问。
+- 连另一台设备上的 Fushi app：设置页填它的局域网地址 / 端口 / 密钥，并在那台的 Fushi API 设置里允许局域网访问。
+
+## 连接 fushi_server
+
+1. 服务端 WebUI › 「配对」›「连接浏览器扩展」：生成一个 token（只显示一次），并给出扩展能用的地址。
+2. 扩展设置页 › 高级 › 连接与诊断 › 高级连接设置：「主机或地址」填那个地址，「Token」填刚生成的，端口留空，点「保存并检测」。
+
+- **地址**：`http://192.168.1.5:38765`、`https://fushi.example.com`、`nas:38765` 都行。端口取值顺序：端口栏 › Host 里写的 ›
+  完整地址按协议取 80 / 443 › 裸主机用自动配置的端口（19633，**不是**服务端默认的 38765，所以裸主机要自己写端口）。
+  端口栏的占位显示留空时会用的端口。端口栏与完整地址定的端口不同（没写就是 80 / 443）时设置页不保存并说明。
+  带用户名密码、路径（反代到子路径）、其它协议的不收。
+- **https 要受信任的证书**：请求从 service worker 发出，用户在标签页里对自签证书点「继续前往」对它无效。服务端自己开着
+  TLS（自签）时扩展连不上，要经反向代理、Tailscale 之类带受信任证书的地址。
+- **token 的权限**：只到扩展用的端点（`packages/fushi_engine/lib/sync/interconnect_credential_scope.dart` 的
+  `kBrowserExtensionEndpoints`，守卫从本目录源码里抽 `/api/...` 字面量逐条比对）。扩展新请求一个端点要同时登记到那里，
+  否则服务端回 403 `credential_scope`。吊销后回 401。
+- **认出服务端**：状态回包带 `hostKind: "server"`（app 不带）。background 把它按 base 记住（同时存进
+  `chrome.storage.local.fushiHostKind`，SW 被回收后仍认得），换地址即失效；据此选文案，
+  服务端用户不会被指到 app 的「本机服务」设置。
+- **服务端没有的**：下载外挂字幕、OCR、对轴、收藏、沉浸时间、在 Anki 中打开等 app 专有端点回 404，扩展提示「这台服务端不提供这个
+  功能」。制卡落到服务端 WebUI 里选定的位置（Anki 或 Fushi 复习），没设时回 404 并提示去设置。
 
 ## 自更新流水线
 
@@ -117,11 +140,12 @@ app 升级
 
 ## 与 App 的通信（endpoint 速览）
 
-全部 `POST http://<host>:<port>/api/...`，`Authorization: Basic base64('fushi:'+token)`。
+全部 `POST <base>/api/...`（base 由 `connection-address.js` 得出，http 或 https），`Authorization: Basic base64('fushi:'+token)`。
 查词 `/api/lookup/dictionary` · 单词音频 `/api/lookup/audio` · 制卡 `/api/mine` · 查重
 `/api/duplicate` · 收藏 `/api/extension/favorite` · 状态/心跳 `/api/extension/status` · 弹窗尺寸 `/api/extension/popup-size` ·
 YouTube 整集字幕 `/api/youtube/captions` · 外挂字幕解析 `/api/subtitle/parse` · 自动对轴 `/api/subtitle/align` · 配置列表 `/api/extension/profiles`。
-服务端实现：`fushi/lib/src/sync/fushi_api_server.dart`。
+服务端实现：app `fushi/lib/src/sync/fushi_api_server.dart`；`fushi_server`
+`packages/fushi_engine/lib/sync/fushi_sync_server/host_routes.part.dart`。
 
 ## 选择 Fushi 配置（反馈 biLEesNqWb）
 

@@ -6,6 +6,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/reader_history_source_corpus.dart';
 
 /// 反馈 Q0kWQNkF2f / Ulw9gIyZGk：下载 + 自动转录生成的字幕书之后没有任何入口能配上
@@ -122,15 +123,13 @@ void main() {
   });
 
   test('shelf entry prefills BookImportDialog and requires a book', () {
-    final String history = readReaderHistorySource();
-    final int start = history.indexOf('Future<void> _attachEpubToSrtBook(');
-    expect(start, isNonNegative);
-    final int next = history.indexOf('\n  Future<', start + 10);
-    final String body = history.substring(start, next < 0 ? null : next);
+    final String body = DartSource.files(
+      readerHistoryFiles(),
+    ).bodyCode('_attachEpubToSrtBook');
     expect(body, contains('resolveSrtBookEpubAttachPrefill('));
     expect(body, contains('BookImportDialog('));
     expect(body, contains('requireBook: true'));
     expect(body, contains('initialSubtitlePath: prefill.subtitlePath'));
-    expect(history, contains('srtBookCanAttachEpub(book)'));
+    expect(readReaderHistorySource(), contains('srtBookCanAttachEpub(book)'));
   });
 }

@@ -6,7 +6,8 @@ function fushiShimT(key, params) {
 }
 
 // Fushi 复习（SRS）词状态：经 background.js 转发到 server /api/srs/term-status。
-// app 的复习模块关着时服务端回 404 → 记住一段时间不再转发（每次查词不白跑一趟 HTTP）；
+// app 的复习模块关着时服务端回 404（fushi_server 没有这个端点，回 404 / 405）→ 记住一段时间不再转发
+// （每次查词不白跑一趟 HTTP）；
 // 任何失败都 fail-soft 成 null（弹窗不显示复习标记），绝不阻断查词。
 var FUSHI_SRS_DISABLED_BACKOFF_MS = 60000;
 var fushiSrsDisabledUntil = 0;
@@ -19,7 +20,7 @@ async function fushiSrsTermStatus(arg) {
       expression: a.expression || '',
       reading: a.reading || '',
     });
-    if (resp && resp.status === 404) {
+    if (window.FUSHI_CONNECTION.endpointMissing(resp)) {
       fushiSrsDisabledUntil = Date.now() + FUSHI_SRS_DISABLED_BACKOFF_MS;
       return null;
     }
@@ -270,8 +271,8 @@ window.flutter_inappwebview = {
         // 批量制卡：点「制卡」= 入队（瞬间，不录不裁不暂停）。末尾统一「生成全部」。
         // subtitle-adapters.js 同 content-script world 提供 Netflix 取词函数；缺失时回落选区文本。
         return new Promise((resolve) => {
-          var toast = function (text, sticky) {
-            if (typeof window.fushiToast === 'function') window.fushiToast(text, sticky);
+          var toast = function (text, sticky, openSettings) {
+            if (typeof window.fushiToast === 'function') window.fushiToast(text, sticky, openSettings);
           };
           // 例句优先级、解码帧、字幕时间窗、可裁原始流身份都在 [fushiImmediateMineRequest]
           // 里拼（与 app 内浏览器宿主同一份）。`mode:'queue'` 的站点入队，末尾统一「生成全部」。
@@ -285,8 +286,7 @@ window.flutter_inappwebview = {
                 try { if (chrome.runtime.lastError) { toast('✗ ' + fushiShimT('mine_failed')); resolve(false); return; } } catch (_) { /* no-op */ }
                 var dup = !!(resp && resp.ok && resp.data && resp.data.result === 'duplicate');
                 var ok = !!(resp && resp.ok && resp.data && resp.data.result === 'success');
-                if (resp && resp.status === 409) toast(fushiShimT('mine_button_changed'));
-                else if (dup) toast('✓ ' + fushiShimT('mine_duplicate_exists'));
+                if (dup) toast('✓ ' + fushiShimT('mine_duplicate_exists'));
                 else if (ok) {
                   var warn = resp.data && typeof resp.data.message === 'string'
                     ? resp.data.message.trim() : '';
@@ -294,7 +294,12 @@ window.flutter_inappwebview = {
                     ? ('✓ ' + fushiShimT('mine_done') + '\n⚠ ' + warn)
                     : ('✓ ' + fushiShimT('mine_done')));
                 }
-                else toast('✗ ' + fushiShimT('mine_failed'));
+                else {
+                  // 失败原因与批量制卡同一判据（mine-outcome.js）；此前一律只说「制卡失败」，
+                  // 密钥错、服务端没有卡可落、服务端回的具体原因都看不见。
+                  var outcome = window.fushiMineOutcome(resp, fushiShimT);
+                  toast(outcome.notice || '✗ ' + fushiShimT('mine_unconfigured'), false, outcome.settingsFixable);
+                }
                 // 一次性草稿：出卡即清（与入队路 / app 内同事件）。
                 if ((ok || dup) && typeof window.fushiClearSentenceDraft === 'function') {
                   window.fushiClearSentenceDraft();
@@ -412,8 +417,8 @@ window.flutter_inappwebview = {
               return resp.data.favorite;
             }
             if (toggle && typeof window.fushiToast === 'function') {
-              window.fushiToast('✗ ' + fushiShimT(resp && resp.status === 404
-                ? 'favorite_failed_old_app' : 'favorite_failed'));
+              window.fushiToast('✗ ' + window.FUSHI_CONNECTION.remoteFailureText(resp,
+                fushiShimT(resp && resp.status === 404 ? 'favorite_failed_old_app' : 'favorite_failed')));
             }
             return false;
           } catch (_) {
@@ -438,6 +443,12 @@ window.flutter_inappwebview = {
               reading: a.reading || '',
             });
             var outcome = resp && resp.ok && resp.data ? resp.data.outcome : null;
+            // fushi_server 上没有 Anki 程序可开：弹窗自己只会说「无法在 Anki 中打开」，这里补上原因。
+            if (resp && resp.connection && typeof window.fushiToast === 'function' &&
+                window.FUSHI_CONNECTION.targetOf(resp.connection) === 'server') {
+              window.fushiToast('⚠ ' + (resp.ok ? fushiShimT('open_in_anki_server')
+                : window.FUSHI_CONNECTION.remoteFailureText(resp, fushiShimT('open_in_anki_server'))));
+            }
             return (outcome === 'opened' || outcome === 'noMatch') ? outcome : 'failed';
           } catch (_) {
             return 'failed';
@@ -565,20 +576,32 @@ window.flutter_inappwebview = {
 // window.__fushiDictMedia，供共享的 vendor/dict-media.js 里 rewriteDictionaryMediaPath
 // 同步读取，改写成 GET /api/media/dictionary?dictionary=&path=&token= 直连（loopback，
 // host_permissions 已含 localhost/127.0.0.1）。
+//
+// 没拿到（background 连不上 Fushi，问不出该用哪种凭据）时清空：上一个连接的地址 / 凭据不再有效。content.js 在
+// 每次查词前经 __fushiEnsureDictMedia 再问，不会因为页面加载那一刻 Fushi 没开就整页都没有图。
 (function loadFushiDictMediaConfig() {
   function apply(resp) {
-    if (resp && resp.ok && resp.base && resp.token) {
+    if (!resp) return; // background 没答话（扩展刚重载）：保持现状
+    if (resp.ok && resp.base && resp.token) {
       window.__fushiDictMedia = { base: resp.base, token: resp.token };
       if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
+    } else {
+      window.__fushiDictMedia = null;
     }
   }
   function refresh() {
     try {
-      chrome.runtime.sendMessage({ type: 'dictMediaConfig' }, apply);
+      chrome.runtime.sendMessage({ type: 'dictMediaConfig' }, function (resp) {
+        try { void chrome.runtime.lastError; } catch (_) { /* 上下文失效 */ }
+        apply(resp);
+      });
     } catch (_) {
       // background 不可达：dict-media.js 回退 image://。
     }
   }
+  window.__fushiEnsureDictMedia = function () {
+    if (!window.__fushiDictMedia) refresh();
+  };
   refresh();
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:yaml/yaml.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -258,43 +259,30 @@ void main() {
 
 /// 把 workflow 的 `jobs:` 段按 job 名切成 {job 名: job 正文}。
 Map<String, String> _jobs(String workflow) {
-  const String marker = '\njobs:\n';
-  final int jobsStart = workflow.indexOf(marker);
-  expect(jobsStart, greaterThan(-1), reason: 'workflow 里必须有 jobs: 段');
-  final String body = workflow.substring(jobsStart + marker.length);
-  final RegExp header = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$', multiLine: true);
-  final List<RegExpMatch> heads = header.allMatches(body).toList();
-  expect(heads, isNotEmpty, reason: 'jobs: 段里至少要有一个 job');
+  final YamlMap jobs = (loadYaml(workflow) as YamlMap)['jobs'] as YamlMap;
+  expect(jobs, isNotEmpty);
   return <String, String>{
-    for (int i = 0; i < heads.length; i++)
-      heads[i].group(1)!: body.substring(
-        heads[i].end,
-        i + 1 < heads.length ? heads[i + 1].start : body.length,
-      ),
+    for (final String name in jobs.keys.cast<String>())
+      name: '\n    ${(jobs[name] as YamlMap).span.text}\n',
   };
 }
 
 /// 切出一个 job 正文里 job 级 `permissions:` 块（到下一个同级键为止）；没有则空串。
 String _permissions(String job) {
-  const String marker = '\n    permissions:\n';
-  final int start = job.indexOf(marker);
-  if (start == -1) return '';
-  final int bodyStart = start + marker.length;
-  final RegExpMatch? next = RegExp(
-    r'^    [A-Za-z0-9_-]+:',
-    multiLine: true,
-  ).firstMatch(job.substring(bodyStart));
-  return job.substring(
-    bodyStart,
-    next == null ? job.length : bodyStart + next.start,
-  );
+  final Object? permissions = (loadYaml(job) as YamlMap)['permissions'];
+  return permissions is YamlMap ? '\n      ${permissions.span.text}' : '';
 }
 
-/// 切出 workflow 里名为 [name] 的一个 step（从它的 `- name:` 到下一个 `- name:`）。
+/// 只检查指定步骤的 YAML 节点。
 /// 步骤不存在时直接失败，免得后面的负向断言对空串真空通过。
 String _step(String workflow, String name) {
-  final int start = workflow.indexOf('- name: $name');
-  expect(start, greaterThan(-1), reason: 'workflow 里必须有步骤「$name」');
-  final int next = workflow.indexOf('\n      - name: ', start + 1);
-  return workflow.substring(start, next == -1 ? workflow.length : next);
+  final YamlMap jobs = (loadYaml(workflow) as YamlMap)['jobs'] as YamlMap;
+  final List<YamlMap> steps = <YamlMap>[
+    for (final YamlMap job in jobs.values.cast<YamlMap>())
+      if (job['steps'] is YamlList)
+        for (final YamlMap step in (job['steps'] as YamlList).cast<YamlMap>())
+          if (step['name'] == name) step,
+  ];
+  expect(steps, isNotEmpty, reason: name);
+  return steps.first.span.text;
 }

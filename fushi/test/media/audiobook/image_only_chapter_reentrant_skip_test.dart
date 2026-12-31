@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-1037 / BUG-487 (reentrant cross-chapter race). During cross-chapter
 /// advance through a standalone image-only chapter, the reader's
@@ -93,18 +95,20 @@ void main() {
         final String src = File(
           '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
         ).readAsStringSync();
-        final int notifyIdx = src.indexOf(
-          'void notifySectionRestoreCompleted({',
-        );
-        expect(notifyIdx, greaterThanOrEqualTo(0));
-        final int clearIdx = src.indexOf(
-          '_section = const ReaderSectionSettled();',
-          notifyIdx,
-        );
-        final String head = src.substring(notifyIdx, clearIdx);
+        final FunctionBody notify = DartSource(
+          src,
+        ).body('notifySectionRestoreCompleted');
         expect(
-          head.contains('if (imageChapterSequenceActive) return;'),
-          isTrue,
+          singleStatement(
+            notify,
+            'if (imageChapterSequenceActive) return;',
+          ).end,
+          lessThan(
+            singleStatement(
+              notify,
+              '_section = const ReaderSectionSettled();',
+            ).offset,
+          ),
           reason: 'guard must early-return before clearing _chapterTransition',
         );
       },
@@ -116,23 +120,22 @@ void main() {
         final String src = File(
           'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
         ).readAsStringSync();
-        expect(
-          src.contains('controller.setImageChapterPauseActive(true);'),
-          isTrue,
-        );
-        expect(
-          src.contains('controller.setImageChapterPauseActive(false);'),
-          isTrue,
-        );
-        final int onIdx = src.indexOf(
+        final FunctionBody pause = DartSource(
+          src,
+        ).body('_pauseThroughImageOnlyChapters');
+        final Statement on = singleStatement(
+          pause,
           'controller.setImageChapterPauseActive(true);',
         );
-        final int offIdx = src.indexOf(
+        final Statement off = singleStatement(
+          pause,
           'controller.setImageChapterPauseActive(false);',
         );
+        final TryStatement sequence = off.thisOrAncestorOfType<TryStatement>()!;
+        expect(sequence.finallyBlock, off.parent);
         expect(
-          onIdx >= 0 && offIdx > onIdx,
-          isTrue,
+          on.end,
+          lessThan(sequence.offset),
           reason: 'set true at entry, false in finally',
         );
       },

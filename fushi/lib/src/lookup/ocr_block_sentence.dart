@@ -6,8 +6,9 @@
 /// 装着两句话。截取规则：
 ///
 /// - **换行不是句界**：OCR 的行是排版折行，不是作者断句。拼回时 CJK 之间直接相连，
-///   两侧都是拉丁字母 / 数字时补一个空格（英文折行处原本就是空格）。
-/// - **句末标点**：`。｡！？!?．‼⁇⁈⁉`，以及后面跟空白或块尾的半角 `.`（`3.5` 之类
+///   空格分词脚本（拉丁 / 天城文等）词间复用 [mangaOcrNeedsWordGap] 补一个空格
+///   （折行处原本就是空格）。
+/// - **句末标点**：`。｡！？!?．‼⁇⁈⁉।॥`，以及后面跟空白或块尾的半角 `.`（`3.5` 之类
 ///   不算）。句末标点后紧跟的闭括号 / 引号（`」』）"”` 等）和连续的句末标点都归前一句。
 /// - **闭括号紧接开括号**（`」「`，中间只隔换行 / 空白）也是句界：对白一条一条排，
 ///   每条不一定带句号。
@@ -15,6 +16,9 @@
 /// - 截出的句子超过 [maxLength] 个 UTF-16 码元（多半是整块没有标点的菜单 / 列表），
 ///   返回 null，让调用方回落为被点的那一行。
 library;
+
+import 'package:fushi_engine/ocr/manga_ocr_text_join.dart'
+    show mangaOcrNeedsWordGap;
 
 const int kOcrBlockSentenceMaxLength = 200;
 
@@ -30,6 +34,8 @@ const Set<String> _terminators = <String>{
   '⁇',
   '⁈',
   '⁉',
+  '।',
+  '॥',
 };
 
 const Set<String> _closers = <String>{
@@ -57,14 +63,6 @@ bool _isLineBreak(String ch) => ch == '\n' || ch == '\r';
 
 bool _isSpace(String ch) =>
     ch == ' ' || ch == '\t' || ch == '　' || _isLineBreak(ch);
-
-bool _isLatinWordChar(String ch) {
-  final int c = ch.codeUnitAt(0);
-  return (c >= 0x30 && c <= 0x39) ||
-      (c >= 0x41 && c <= 0x5A) ||
-      (c >= 0x61 && c <= 0x7A) ||
-      (c >= 0xC0 && c <= 0x24F);
-}
 
 /// [i] 处的字符结束一句时，返回句子在块里的结束位置（不含），否则 -1。
 int _sentenceEndAt(String block, int i) {
@@ -110,10 +108,8 @@ OcrBlockSpan _joinRange(String block, int start, int end) {
     final String raw = block.substring(lineStart, lineEnd);
     final String line = raw.trim();
     if (line.isNotEmpty) {
-      if (out.isNotEmpty) {
-        final String before = out.toString();
-        final String prev = before[before.length - 1];
-        if (_isLatinWordChar(prev) && _isLatinWordChar(line[0])) out.write(' ');
+      if (out.isNotEmpty && mangaOcrNeedsWordGap(out.toString(), line)) {
+        out.write(' ');
       }
       segments.add(
         _OcrJoinSegment(
@@ -277,8 +273,7 @@ String ocrBlockContinuationAfterLine(
   }
   final String lineLast = block[lineEnd - 1];
   if (!_isSpace(lineLast) &&
-      _isLatinWordChar(lineLast) &&
-      _isLatinWordChar(rest[0])) {
+      mangaOcrNeedsWordGap(block.substring(0, lineEnd), rest)) {
     return ' $rest';
   }
   return rest;

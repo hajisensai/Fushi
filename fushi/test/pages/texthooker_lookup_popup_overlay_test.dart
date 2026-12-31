@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-877 守卫：捕获工作台的查词 WebView 必须在净缩放 1 的根 Overlay 中。
 ///
 /// WebView 是 Windows 平台视图，widget test 无法创建真实控制器；缩放中和器本身已有
@@ -34,15 +36,9 @@ void main() {
     expect(source, contains('_popupHost.sync(context)'));
     expect(source, contains(') => _buildPopups(context, screen);'));
 
-    final int monitorBody = source.indexOf('Widget _buildMonitorBody(');
-    final int selectedLine = source.indexOf(
-      'TexthookerLineEntry? _selectedLine(',
-      monitorBody,
-    );
-    final String monitorBodySource = source.substring(
-      monitorBody,
-      selectedLine,
-    );
+    final String monitorBodySource = DartSource(
+      source,
+    ).bodyCode('_buildMonitorBody');
     expect(
       monitorBodySource,
       isNot(contains('..._buildPopups(context)')),

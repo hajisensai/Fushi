@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 import '../../tool/i18n_source.dart';
 
@@ -9,57 +10,16 @@ import '../../tool/i18n_source.dart';
 /// i18n keys. media_kit controls are not stable in headless widget tests, so
 /// this pins the page structure instead.
 void main() {
-  final File page = File('lib/src/pages/implementations/video_fushi_page.dart');
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   final File generated = File('lib/i18n/strings.g.dart');
 
-  late String src;
-  // TODO-590 batch11：两套 controls 主题（含底栏 _centeredBottomControlBar 委托调用）
-  // 已搬到 controls_theme.part.dart，主壳单文件已无这两处委托串，需读合并语料断言。
-  // _centeredBottomControlBar / _buildBottomSlotButton / _seekLabelButton /
-  // _plainSlotButton 仍在主壳，下面基于它们的切片守卫继续读单文件 src。
-  late String corpus;
   late String i18nSrc;
   late String genSrc;
   setUpAll(() {
-    expect(page.existsSync(), isTrue, reason: 'video page source must exist');
     expect(generated.existsSync(), isTrue, reason: 'strings.g.dart must exist');
-    src = page.readAsStringSync();
-    corpus = readVideoFushiSource();
     i18nSrc = appI18nText('en');
     genSrc = generated.readAsStringSync();
   });
-
-  String bottomBarHelper() {
-    final int start = src.indexOf('Widget _centeredBottomControlBar(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'shared bottom bar helper must exist',
-    );
-    final int end = src.indexOf('Widget _seekLabelButton(', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: '_centeredBottomControlBar should close normally',
-    );
-    return src.substring(start, end);
-  }
-
-  String bottomSlotButtonBuilder() {
-    final int start = src.indexOf('Widget _buildBottomSlotButton(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'bottom slot button builder must exist',
-    );
-    final int end = src.indexOf('Widget _plainSlotButton(', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: '_buildBottomSlotButton should close normally',
-    );
-    return src.substring(start, end);
-  }
 
   const List<String> tooltipKeys = <String>[
     'video_bottom_seek_back',
@@ -70,8 +30,8 @@ void main() {
   ];
 
   test('shared bottom transport buttons have tooltips', () {
-    final String bar = bottomBarHelper();
-    final String slotButtons = bottomSlotButtonBuilder();
+    final String bar = video.bodyCode('_centeredBottomControlBar');
+    final String slotButtons = video.bodyCode('_buildBottomSlotButton');
 
     for (final String key in <String>[
       'video_bottom_prev_cue',
@@ -114,14 +74,7 @@ void main() {
   });
 
   test('desktop and mobile bottom bars both delegate to the shared helper', () {
-    // TODO-590 batch11：两套 controls 主题的底栏委托串已搬到 controls_theme.part.dart，
-    // 改读合并语料；CRLF 已在 readVideoFushiSource 内归一为 LF，行内字面量按 LF 写。
-    // 去空白再比：PR #1596 给这两处包了 `if (_controlsDensity.showBottomButtonBar)`，
-    // 缩进变了；守的是「委托给共享 helper」这条，不是缩进。2026-10-05 M3E 重做在
-    // Expanded 与 helper 之间夹了一层显隐位移（VideoM3eChromeSlide），故只钉
-    // 「helper 作为 child 出现且各一次」。
-    // 两套主题的底栏都经 chrome 契约（[_VideoChromeSkin.bottomButtonBar]）取，M3E
-    // 的按钮行（[_m3eBottomButtonBar]）把 desktop 原样传给共享 helper。
+    final String corpus = video.typeCode('_VideoControlsTheme');
     final String flat = corpus.replaceAll(RegExp(r'\s+'), '');
     expect(
       '...skin.bottomButtonBar(this,controller,layout,desktop:true)'

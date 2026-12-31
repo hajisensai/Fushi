@@ -10,7 +10,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
-import '../helpers/ast_receiver.dart' show isBareCall;
+import '../helpers/ast_receiver.dart' show constructedNameOf, isBareCall;
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_corpus.dart';
 
@@ -388,11 +388,9 @@ void main() {
       /// [e] 是不是一处 `GamepadShortcutInput(...)` 构造（未解析 AST 里不带 `const` 的
       /// 构造是无 target 的方法调用）。构造函数声明本身不是表达式，不算。
       bool isConstruction(ast.Expression e) => switch (e) {
-        ast.InstanceCreationExpression(
-          :final ast.ConstructorName constructorName,
-        ) =>
-          constructorName.name == null &&
-              constructorName.type.name.lexeme == 'GamepadShortcutInput',
+        ast.InstanceCreationExpression() =>
+          constructedNameOf(e) ==
+              (type: 'GamepadShortcutInput', constructor: null),
         final ast.MethodInvocation call =>
           isBareCall(call) && call.methodName.name == 'GamepadShortcutInput',
         _ => false,
@@ -406,10 +404,7 @@ void main() {
         return switch (node.parent) {
           ast.MethodInvocation(:final ast.SimpleIdentifier methodName) =>
             methodName.name,
-          ast.InstanceCreationExpression(
-            :final ast.ConstructorName constructorName,
-          ) =>
-            constructorName.type.name.lexeme,
+          final ast.InstanceCreationExpression c => constructedNameOf(c).type,
           _ => null,
         };
       }

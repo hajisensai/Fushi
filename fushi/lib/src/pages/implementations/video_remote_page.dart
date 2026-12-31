@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
@@ -12,7 +13,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
-    show SentenceContextSlot;
+    show SentenceContextCounts, SentenceContextSlot, kNoSentenceContext;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/favorites/favorite_video_origin_failure.dart';
@@ -320,6 +321,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _clock?.cancel();
     _retry?.cancel();
     unawaited(_disconnect(lookupContextId: lookupContext));
+    _contextCounts.dispose();
     super.dispose();
   }
 
@@ -1243,6 +1245,8 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupSessionId = null;
     _lookupSubtitleVersion = null;
     _lookupKeepPaused = false;
+    _contextPreview = null;
+    _contextCounts.value = kNoSentenceContext;
   }
 
   /// 本次查词结束时电脑别续播（[dropLookupPauseMark]：制卡后「关闭弹窗、不续播」）。
@@ -1406,6 +1410,22 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   /// 电脑最近一次回的上下文预览：命令失败时给对话框兜底，不让它卡在加载态。
   Map<String, Object?>? _contextPreview;
 
+  /// 草稿在电脑上：这里是它最近一次回报的前文 / 后文句数，随查词上下文一起归零。
+  final ValueNotifier<SentenceContextCounts> _contextCounts =
+      ValueNotifier<SentenceContextCounts>(kNoSentenceContext);
+
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _contextCounts;
+
+  void _adoptContextPreview(String contextId, Map<String, Object?> preview) {
+    // 等电脑回话期间换了词：那是上一次查词的草稿。
+    if (!mounted || contextId != _lookupContextId) return;
+    _contextPreview = preview;
+    int count(String key) => (preview[key] as List<Object?>?)?.length ?? 0;
+    _contextCounts.value = (prev: count('prev'), next: count('next'));
+  }
+
   /// 发一条 `lookupContext` 命令，回电脑的最新预览；失败（查词已结束 / 字幕变了 /
   /// 电脑不可达）回 null，并按 [report] 用 toast 报原因（弹框此时停靠屏外，横幅
   /// 被对话框盖住）。
@@ -1424,7 +1444,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
             'requestId': _client.requestId(),
             'action': action,
           });
-      return _contextPreview = Map<String, Object?>.of(result);
+      final Map<String, Object?> preview = Map<String, Object?>.of(result);
+      _adoptContextPreview(contextId, preview);
+      return preview;
     } catch (e) {
       final String text = report ? videoRemoteErrorText(e) : '';
       if (text.isNotEmpty) {
@@ -1566,7 +1588,13 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         await _portableMineFields(fields),
         generation,
       );
-      return _mineResult(task);
+      final MinePopupResult result = _mineResult(task);
+      // 卡落地后电脑清空了这次查词的草稿。
+      if (task['status'] == 'succeeded' && contextId == _lookupContextId) {
+        _contextPreview = null;
+        _contextCounts.value = kNoSentenceContext;
+      }
+      return result;
     } catch (e) {
       _showMineFailure(e);
       return const MinePopupResult();

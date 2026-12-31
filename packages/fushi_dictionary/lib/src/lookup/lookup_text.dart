@@ -27,7 +27,7 @@ final RegExp _trailingPunctuationRegex = RegExp(
   unicode: true,
 );
 
-/// 空格分词类字母（拉丁 / 希腊 / 西里尔 / 亚美尼亚 / 希伯来 / 阿拉伯 / 格鲁吉亚）的正则字符类。
+/// 空格分词类字母（拉丁 / 希腊 / 西里尔 / 亚美尼亚 / 希伯来 / 阿拉伯 / 天城文 / 格鲁吉亚）的正则字符类。
 /// 全仓一个模型：与取词脚本的 `spaceDelimitedLetterPattern`（`fushi/assets/popup/selection.js`
 /// 及其镜像、`fushi/assets/reader_engine/selection.js`）逐字相同，与
 /// `native/fushidicts/fushidicts_src/scan/word_scan.cpp` 的 `is_space_delimited_letter` 逐区间
@@ -36,7 +36,8 @@ const String spaceDelimitedLetterClass =
     r'[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0370-\u03FF'
     r'\u0400-\u052F\u0531-\u0556\u0561-\u0587\u05D0-\u05EA\u05EF-\u05F2\u0620-\u063F'
     r'\u0641-\u064A\u066E\u066F\u0671-\u06D3\u06D5\u06EE\u06EF\u06FA-\u06FC\u06FF'
-    r'\u0750-\u077F\u08A0-\u08BD\u10A0-\u10C5\u10D0-\u10FA\u1E00-\u1EFF\u1F00-\u1FFF]';
+    r'\u0750-\u077F\u08A0-\u08BD\u0900-\u0963\u0971-\u097F\u10A0-\u10C5\u10D0-\u10FA'
+    r'\u1CD0-\u1CD2\u1CD4-\u1CFA\u1E00-\u1EFF\u1F00-\u1FFF\uA8E0-\uA8F7\uA8FD-\uA8FF]';
 
 /// 以空格分词类字母收尾（[spaceDelimitedLetterClass]：写缩写点的文字）。
 final RegExp _abbreviationLetterEndRegex = RegExp(

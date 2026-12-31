@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-134/147 follow-up source guard（随 TODO-274 + BUG-248B + BUG-257 刷新）。
@@ -14,36 +16,22 @@ import 'video_fushi_page_source_corpus.dart';
 ///   [_centeredBottomControlBar]（BUG-257：底栏从两套主题各写一遍合并为单一 helper，
 ///   按 `desktop:` 参数择按钮组件），故进度/播放/seek 各图标只出现一次。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   final String src = readVideoFushiSource();
 
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
-
   test('mobile top bar exposes actions directly without a more menu', () {
-    // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart，改读合并语料 /
-    // 端点 `\n}`。`_mobileControlsTheme` 是 part 末方法，主壳里的 `_slotChipItems` 现排在它
-    // 之前，不能再当下界；改用 part 顶格闭合 `\n}` 精确覆盖到方法体末（含完整 top/bottom 按钮条）。
-    final String body = region(
-      'MaterialVideoControlsThemeData _mobileControlsTheme(',
-      '\n}',
-    );
+    final FunctionBody theme = video.body('_mobileControlsTheme');
+    final Expression top = namedArgumentIn(theme, 'topButtonBar');
+    expect(top.end, lessThan(namedArgumentIn(theme, 'bottomButtonBar').offset));
     // 顶栏按钮行出自 chrome 契约（[_VideoChromeSkin.topButtonBar]）：移动主题传
     // desktop: false，M3E 的按钮行由 [_m3eTopButtonBar] 一处构造（桌面 / 移动共用）。
     expect(
-      topButtonBarRegion(body),
+      video.code(top),
       contains(
         '...skin.topButtonBar(this, controller, layout, desktop: false)',
       ),
     );
-    final String topBar = region(
-      'List<Widget> _m3eTopButtonBar(',
-      'List<Widget> _m3eBottomButtonBar(',
-    );
+    final String topBar = video.declarationCode('_m3eTopButtonBar');
     expect(
       topBar.contains('Icons.more_vert'),
       isFalse,
@@ -67,10 +55,7 @@ void main() {
       reason:
           'top-right actions should be rendered by the real top-bar slot group',
     );
-    final String group = region(
-      'Widget _topBarSlotGroup(',
-      'String get _clipExportTooltip',
-    );
+    final String group = video.declarationCode('_topBarSlotGroup');
     // BUG-2832：按钮放得下时照旧直接摆在顶栏上（不依赖菜单）；只有放不下的才按优先级
     // 收进组尾「⋯」——取代旧的横滚 ListView（右组从左边被裁，只剩半个图标）。组按实际
     // 显示的内容宽收缩（fill: false），顶栏才能把按钮用剩的宽度交给标题。
@@ -151,10 +136,7 @@ void main() {
       // 被收进「⋯」，菜单里冒出一行点了无效的条目——所以移动端要么在渲染门上排除，要么
       // 画成真按钮。拍板台 P9AS-fvjJh 起移动端这个槽位是「转竖屏 / 转横屏」：两端都渲染，
       // 移动端画普通图标按钮、点击只改方向锁（不进全屏路由）。
-      final String gate = region(
-        'bool _shouldRenderControlItem(',
-        'Widget _topBarSlotGroup(',
-      );
+      final String gate = video.declarationCode('_shouldRenderControlItem');
       expect(
         RegExp(
           r'case VideoControlItem\.fullscreen:\s*return true;',
@@ -206,16 +188,16 @@ void main() {
           'both desktop and mobile bottomButtonBar delegate the shared helper',
     );
 
-    final String bar = region(
-      'Widget _centeredBottomControlBar(',
-      'Widget _seekLabelButton(',
-    );
+    final String bar = video.declarationCode('_centeredBottomControlBar');
     expect(
       bar.contains('return VideoControlBar('),
       isTrue,
       reason: 'shared bottom bar should collapse into one VideoControlBar',
     );
-    expect(bar.contains('PositionIndicator'), isTrue);
+    expect(
+      video.bodyCode('_bottomPositionIndicator'),
+      contains('PositionIndicator'),
+    );
     // 播放键出自 chrome 契约（两套各一个：M3E 的 VideoM3ePlayPauseButton、
     // Apple 的系统字形键），底栏槽位只问契约要。
     expect(src.contains('_chromeSkin.playPauseButton('), isTrue);
@@ -351,24 +333,7 @@ void main() {
     });
 
     test('移动 controls 主题含字幕/音轨入口；设置经可配置右侧 rail', () {
-      // 截取 _mobileControlsTheme 方法体，断言入口都在其中，避免误把桌面主题命中算进来。
-      // 搬出后它是 controls_theme.part 的末方法，原下界 _slotChipItems 在主壳、排到了它
-      // 之前（合并语料 part 整体追加在主壳后），故改用 part 顶格 extension 闭合 `\n}` 作下界。
-      final int start = src.indexOf(
-        'MaterialVideoControlsThemeData _mobileControlsTheme(',
-      );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '应能定位 _mobileControlsTheme 方法',
-      );
-      final int end = src.indexOf('\n}', start);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '应能界定 _mobileControlsTheme 方法体范围',
-      );
-      final String body = src.substring(start, end);
+      final String body = video.bodyCode('_mobileControlsTheme');
       // 顶栏按钮行出自 chrome 契约：移动主题传 desktop: false，M3E 的按钮行
       // （[_m3eTopButtonBar]）把它原样传给 slot renderer。
       expect(
@@ -377,10 +342,7 @@ void main() {
           '...skin.topButtonBar(this, controller, layout, desktop: false)',
         ),
       );
-      final String topBar = region(
-        'List<Widget> _m3eTopButtonBar(',
-        'List<Widget> _m3eBottomButtonBar(',
-      );
+      final String topBar = video.declarationCode('_m3eTopButtonBar');
 
       expect(
         RegExp(
@@ -457,12 +419,4 @@ void main() {
       );
     });
   });
-}
-
-String topButtonBarRegion(String methodBody) {
-  final int top = methodBody.indexOf('topButtonBar:');
-  final int bottom = methodBody.indexOf('bottomButtonBar:');
-  expect(top, greaterThanOrEqualTo(0), reason: 'missing topButtonBar');
-  expect(bottom, greaterThan(top), reason: 'missing bottomButtonBar');
-  return methodBody.substring(top, bottom);
 }

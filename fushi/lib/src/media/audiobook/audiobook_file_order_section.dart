@@ -6,8 +6,6 @@
 /// 列表原样传入（已存顺序即播放顺序，不再排）。所以这里只负责画，不排序。
 library;
 
-import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -15,7 +13,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show formatFushiPlaybackTime;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi/src/utils/components/fushi_row_scroll_box.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_audio/fushi_audio_core.dart' show orderAudiobookFiles;
@@ -105,9 +103,7 @@ Future<bool> confirmAudiobookFileOrder({
 
 /// [AudiobookFileOrderSection] 展开后的列表本体（单测直接测它）。
 ///
-/// 行高固定（随系统字号缩放），所以「放不放得下」在 build 时就知道：放不下时整个
-/// 列表是一个焦点停靠点，↑ / ↓ 一行、PageUp / PageDown 一屏、Home / End 到头尾地
-/// 滚动；已经滚到头时不吃这个方向键，焦点照常移到相邻控件。放得下时不占 Tab 位。
+/// 滚动与键盘操作见 [FushiRowScrollBox]。
 class AudiobookFileOrderList extends StatefulWidget {
   const AudiobookFileOrderList({
     required this.paths,
@@ -125,47 +121,7 @@ class AudiobookFileOrderList extends StatefulWidget {
 }
 
 class _AudiobookFileOrderListState extends State<AudiobookFileOrderList> {
-  final ScrollController _controller = ScrollController();
-  late final FocusNode _focusNode = FocusNode(
-    debugLabel: 'audiobook-file-order-list',
-    onKeyEvent: _onKeyEvent,
-  );
-  bool _focused = false;
   double _rowExtent = 0;
-
-  @override
-  void dispose() {
-    _focusNode.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    if (!_controller.hasClients) return KeyEventResult.ignored;
-    final ScrollPosition position = _controller.position;
-    final double page = position.viewportDimension - _rowExtent;
-    final double? target = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowDown => position.pixels + _rowExtent,
-      LogicalKeyboardKey.arrowUp => position.pixels - _rowExtent,
-      LogicalKeyboardKey.pageDown => position.pixels + page,
-      LogicalKeyboardKey.pageUp => position.pixels - page,
-      LogicalKeyboardKey.home => position.minScrollExtent,
-      LogicalKeyboardKey.end => position.maxScrollExtent,
-      _ => null,
-    };
-    if (target == null) return KeyEventResult.ignored;
-    final double clamped = target.clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    // 已在这一头：把键还给方向导航（焦点离开列表），不吞掉。
-    if (clamped == position.pixels) return KeyEventResult.ignored;
-    _controller.jumpTo(clamped);
-    return KeyEventResult.handled;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -181,11 +137,6 @@ class _AudiobookFileOrderListState extends State<AudiobookFileOrderList> {
         scaler.scale(nameStyle.fontSize ?? 14) * (nameStyle.height ?? 1.4);
     _rowExtent = lineHeight + 12;
     final int count = widget.paths.length;
-    final double fullHeight = _rowExtent * count;
-    final double maxHeight =
-        _rowExtent * AudiobookFileOrderSection.maxVisibleRows;
-    final bool scrolls = fullHeight > maxHeight;
-
     final Set<String> sharedNames = _sharedBaseNames(widget.paths);
     final double numberWidth =
         scaler.scale(numberStyle.fontSize ?? 12) * 0.7 * '$count'.length + 8;
@@ -207,22 +158,6 @@ class _AudiobookFileOrderListState extends State<AudiobookFileOrderList> {
         ),
     ];
 
-    final Widget list = SizedBox(
-      height: scrolls ? maxHeight : fullHeight,
-      child: FushiScrollbar(
-        controller: _controller,
-        child: SingleChildScrollView(
-          controller: _controller,
-          primary: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: rows,
-          ),
-        ),
-      ),
-    );
-
     return Column(
       key: const ValueKey<String>('audiobook-file-order-list'),
       mainAxisSize: MainAxisSize.min,
@@ -237,26 +172,18 @@ class _AudiobookFileOrderListState extends State<AudiobookFileOrderList> {
           ),
           child: Text(widget.hint, style: tokens.type.metadata),
         ),
-        Semantics(
-          container: true,
-          label: t.audiobook_file_order_title,
-          child: Focus(
-            focusNode: _focusNode,
-            canRequestFocus: scrolls,
-            skipTraversal: !scrolls,
-            onFocusChange: (bool value) => setState(() => _focused = value),
-            child: DecoratedBox(
-              position: DecorationPosition.foreground,
-              decoration: BoxDecoration(
-                borderRadius: FushiBorderRadius.control,
-                border: _focused
-                    ? Border.all(
-                        color: Theme.of(context).colorScheme.primary,
-                        width: 2,
-                      )
-                    : null,
-              ),
-              child: list,
+        FushiRowScrollBox(
+          semanticsLabel: t.audiobook_file_order_title,
+          rowExtent: _rowExtent,
+          rowCount: count,
+          maxVisibleRows: AudiobookFileOrderSection.maxVisibleRows,
+          builder: (ScrollController controller) => SingleChildScrollView(
+            controller: controller,
+            primary: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: rows,
             ),
           ),
         ),

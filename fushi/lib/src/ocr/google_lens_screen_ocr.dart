@@ -13,6 +13,8 @@ import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
+import 'package:fushi/src/media/manga/ocr/google_lens_protocol.dart'
+    show normalizeLensLanguage;
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
@@ -41,7 +43,7 @@ class GoogleLensScreenOcr implements SystemOcrPlatform {
     final MokuroImage page = await _runner.recognizePageBytes(
       imageBytes,
       relativeUrl: 'screen',
-      language: lensLanguage,
+      language: normalizeLensLanguage(lensLanguage),
     );
     return systemOcrPageFromMokuro(page);
   }

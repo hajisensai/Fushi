@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// BUG-3219：漫画横滑翻页「不跟手」。此前 spread 模式的横滑是「松手才翻页」：
 /// 拖动全程 `#manga-root` 的 translateX 一像素不动（拖 N px 的跟随误差恒为 N），
 /// 松手后才从静止状态播翻页动画。
@@ -35,36 +37,18 @@ void main() {
     inlineSelectionJs: '',
   );
 
-  String section(String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
-  final String translate = section(
-    '  function _translateToSpread(target){',
-    '  // 运行中换翻页动画设置',
+  final MangaScript js = MangaScript(document);
+  final String translate = js.statements(
+    '_translateToSpread',
+    '_applyTranslate',
   );
-  final String pan = section('  function _clampPan(){', '  // 方向键平移');
+  final String pan = js.pan;
   // 按显示尺寸取图（BUG-4658）：落位 / 画布刷新会调 `_scheduleRefit`，一并抽真实实现
   // （默认 FIT_IMAGES = false，与生产默认一致，直接返回）。
-  final String fit = section(
-    '  var FIT_IMAGES = ',
-    '  function _layoutSource(page){',
-  );
-  final String start = section(
-    '  var sx = 0, sy = 0, st = 0, spx = 0, has = false;',
-    '  // ── 触屏双指捏合缩放 ──',
-  );
-  // 抽到手势监听器注册块为止（`_end` 之后第一条 document 级监听器，不限事件
-  // 类型）：中间是本节共用的阈值 / 长按 / 落点 helper；监听器本身不抽，node
-  // 桩没有 DOM 事件。
-  final String end = section(
-    '  function _end(x, y){',
-    '\n  document.addEventListener(',
-  );
+  final String fit = js.fit;
+  final String start = js.swipe;
+  // 注入松手判定和共用阈值、落点函数，Node 桩不注册 DOM 监听器。
+  final String end = js.release;
 
   /// 视口 412×860、RTL、5 个跨页：RTL 倒序排布，跨页 i 的 offsetLeft =
   /// (4-i)×412。当前停在跨页 2（落位 translateX = -824）。动画时长 220ms。

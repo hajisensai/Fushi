@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG — 覆盖窗 HWND 死亡自愈契约（源码扫描守卫）。
 ///
 /// 真机根因（与 [global_lookup_dead_webview_selfheal_guard_test] 的死 WebView2
@@ -39,17 +41,8 @@ void main() {
     hdr = read('windows/runner/global_lookup_window.h');
   });
 
-  /// 抽出一个顶层函数体（从签名行到下一个左对齐 `}`）。
-  String functionBody(String src, String signature) {
-    final int at = src.indexOf(signature);
-    expect(at, greaterThanOrEqualTo(0), reason: '必须存在：$signature');
-    final int end = src.indexOf('\n}', at);
-    expect(end, greaterThan(at));
-    return src.substring(at, end);
-  }
-
   test('OwnsLiveWindow：IsWindow + GWLP_USERDATA==this 双重校验', () {
-    final String body = functionBody(
+    final String body = methodBody(
       cpp,
       'bool GlobalLookupWindow::OwnsLiveWindow()',
     );
@@ -67,7 +60,7 @@ void main() {
   });
 
   test('ForgetDeadWindow：非活窗则清 hwnd_ + 释放死 COM 代理 + 复位状态', () {
-    final String body = functionBody(
+    final String body = methodBody(
       cpp,
       'void GlobalLookupWindow::ForgetDeadWindow()',
     );
@@ -97,7 +90,7 @@ void main() {
   });
 
   test('ShowAt 在创建守卫前先 ForgetDeadWindow（悬垂句柄触发真重建）', () {
-    final String body = functionBody(cpp, 'bool GlobalLookupWindow::ShowAt(');
+    final String body = methodBody(cpp, 'bool GlobalLookupWindow::ShowAt(');
     final int forget = body.indexOf('ForgetDeadWindow()');
     final int guard = body.indexOf('if (hwnd_ == nullptr)');
     expect(forget, greaterThanOrEqualTo(0), reason: 'ShowAt 必须先丢弃死句柄');
@@ -111,7 +104,7 @@ void main() {
   });
 
   test('PrewarmWebView 幂等守卫前先 ForgetDeadWindow', () {
-    final String body = functionBody(
+    final String body = methodBody(
       cpp,
       'void GlobalLookupWindow::PrewarmWebView(',
     );
@@ -126,10 +119,7 @@ void main() {
   });
 
   test('IsShowing 用 OwnsLiveWindow 而非裸 hwnd_ != nullptr', () {
-    final String body = functionBody(
-      cpp,
-      'bool GlobalLookupWindow::IsShowing()',
-    );
+    final String body = methodBody(cpp, 'bool GlobalLookupWindow::IsShowing()');
     expect(
       body,
       contains('OwnsLiveWindow()'),

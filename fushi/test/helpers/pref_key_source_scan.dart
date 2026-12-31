@@ -14,6 +14,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
 import 'pref_entry_points.dart';
 
 CompilationUnit _parse(String source) =>
@@ -175,13 +176,9 @@ String? _prefKeyConstName(Expression? init) {
       :final ArgumentList argumentList,
     ):
       args = argumentList;
-    case InstanceCreationExpression(
-          :final ConstructorName constructorName,
-          :final ArgumentList argumentList,
-        )
-        when constructorName.type.name.lexeme == 'PrefKey' &&
-            constructorName.name == null:
-      args = argumentList;
+    case final InstanceCreationExpression node
+        when constructedNameOf(node) == (type: 'PrefKey', constructor: null):
+      args = node.argumentList;
     default:
       return null;
   }

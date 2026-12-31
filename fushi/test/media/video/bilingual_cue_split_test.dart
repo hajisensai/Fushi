@@ -252,4 +252,53 @@ void main() {
       VideoBilingualSplitMode.topPrimary,
     ]);
   });
+
+  testWidgets('印英双语面板行写出 हिन्दी 与拉丁字母，拆分主副正确', (WidgetTester tester) async {
+    final List<AudioCue> hiEn = <AudioCue>[
+      _cue(0, <String>['आज मौसम अच्छा है।', 'The weather is nice today.']),
+      _cue(1000, <String>['हम पार्क में जाएंगे।', 'We will go to the park.']),
+      _cue(2000, <String>['यह किताब अच्छी है।', 'This book is good.']),
+    ];
+    final BilingualLineLayout layout = detectBilingualCueLayout(hiEn)!;
+    expect(layout.top, SubtitleLineScript.devanagari);
+    expect(layout.bottom, SubtitleLineScript.latin);
+    final ({List<AudioCue> primary, List<AudioCue> secondary}) split =
+        splitBilingualCues(
+          hiEn,
+          layout: layout,
+          mode: VideoBilingualSplitMode.topPrimary,
+        );
+    expect(_texts(split.primary), <String>[
+      'आज मौसम अच्छा है।',
+      'हम पार्क में जाएंगे।',
+      'यह किताब अच्छी है।',
+    ]);
+    expect(_texts(split.secondary), <String>[
+      'The weather is nice today.',
+      'We will go to the park.',
+      'This book is good.',
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VideoBilingualSplitRow(
+            layout: layout,
+            mode: VideoBilingualSplitMode.none,
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.text(
+        t.video_subtitle_split_layout(
+          top: 'हिन्दी',
+          bottom: t.video_subtitle_split_script_latin,
+        ),
+      ),
+      findsOneWidget,
+    );
+  });
 }

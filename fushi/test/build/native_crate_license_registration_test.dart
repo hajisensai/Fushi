@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test(
@@ -44,11 +45,12 @@ void main() {
       final String appModel = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      final int start = appModel.indexOf('Future<void> injectAssetLicenses()');
-      expect(start, isNonNegative);
       expect(
-        appModel.substring(start, appModel.indexOf('\n  }\n', start)),
-        contains('registerAssetLicenses('),
+        callsNamed(
+          DartSource(appModel).body('injectAssetLicenses'),
+          'registerAssetLicenses',
+        ),
+        isNotEmpty,
       );
     },
   );

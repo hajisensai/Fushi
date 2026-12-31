@@ -36,6 +36,9 @@ _inventory = <String, Map<String, String>>{
     '_videoFingerprintWork': '与库无关：在途指纹计算的登记，停机时等它们',
     '_videoFingerprintCancel': '与库无关：本次运行的取消信号',
     '_videoFingerprintsClosed': '与库无关：停机闸',
+    '_audiobookPartialPlans':
+        '与库无关：只记收端已有哪些文件的内容哈希；包在下载时从当前的库现打（导出缓存按连接身份），'
+        '换代后书不在了就 404，client 改下整包',
     '_audioTokens': '与库无关：单词音频 token，来自查词结果，不是库里的对象',
     '_lookupRoutes': '与库无关：查词 / 制卡端点的 handler',
     '_mediaStreams': _tagged,

@@ -63,21 +63,24 @@ void main() {
       final String src = maskComments(
         java.readAsStringSync().replaceAll('\r\n', '\n'),
       );
-      final int start = src.indexOf(
+      final String body = methodBody(
+        src,
         'public boolean onMediaButtonEvent(Intent mediaButtonEvent)',
       );
-      expect(start, isNonNegative);
-      final int end = src.indexOf('private MediaButton eventToButton', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
 
       /// 某个 `case X:` 之后到下一个 `break;` 之间的语句（连续 case 落空到同一组）。
       String arm(String caseLabel) {
-        final int at = body.indexOf('case $caseLabel:');
-        expect(at, isNonNegative, reason: '缺 case $caseLabel');
-        final int brk = body.indexOf('break;', at);
-        return body
-            .substring(at, brk)
+        final String branch = switchCaseBody(
+          body,
+          'case $caseLabel:',
+          nextLabels: const ['break;'],
+        );
+        expect(
+          body.startsWith('break;', body.indexOf(branch) + branch.length),
+          isTrue,
+          reason: '$caseLabel 必须以 break 结束',
+        );
+        return branch
             .split('\n')
             .map((String l) => l.trim())
             .where((String l) => l.isNotEmpty)

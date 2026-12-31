@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 阅读器「关掉顶栏和底栏，由悬浮球接管」（取代已删除的专注模式）。
@@ -11,16 +12,10 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///  * 页面上**每一条**唤出 / 切换入口都过了闸门——漏一条，栏就能被那条路唤出来；
 ///  * 点词、VN 推进不被它误伤；返回键照常退书（专注模式那一级已删）；
 ///  * 阅读器场景把返回 / 设置 / 开回栏固定在球上。
-String _body(String src, String signature) {
-  final int start = src.indexOf(signature);
-  expect(start, isNot(-1), reason: '找不到 $signature');
-  final int end = src.indexOf('\n  }\n', start);
-  return src.substring(start, end);
-}
 
 void main() {
   final String src = readReaderPageSource();
-
+  final DartSource page = DartSource.files(readerFushiPageFiles());
   test('生效判据：偏好开且应用内悬浮球开着才关栏', () {
     for (final bool pref in <bool>[true, false]) {
       for (final bool ball in <bool>[true, false]) {
@@ -37,7 +32,7 @@ void main() {
   });
 
   test('页面按偏好 + 应用内悬浮球开关同步状态，并跟随球开关变化', () {
-    final String sync = _body(src, 'void _syncToolbarsHidden({');
+    final String sync = page.bodyCode('_syncToolbarsHidden');
     expect(sync, contains('readerToolbarsHidden('));
     expect(sync, contains('ReaderFushiSource.instance.hideToolbars'));
     expect(sync, contains('prefsRepo.floatingBallInApp'));
@@ -48,10 +43,8 @@ void main() {
       contains('listenTo(appModelNoUpdate.prefsRepo, _onPrefsRepoChanged);'),
     );
     // 设置页拨开关走重锚通道，那条回调里要同步状态。
-    final int hook = src.indexOf('chromeReanchor: () {');
-    expect(hook, isNot(-1));
     expect(
-      src.substring(hook, src.indexOf('},', hook)),
+      page.code(page.namedArgument('chromeReanchor')),
       contains('_syncToolbarsHidden(reanchor: false);'),
     );
   });
@@ -76,25 +69,22 @@ void main() {
       contains('chromeOccupiesLayout: _hasEverLoaded && _chromeBarsExpanded'),
     );
     expect(
-      _body(src, 'void _syncToolbarsHidden({'),
+      page.bodyCode('_syncToolbarsHidden'),
       isNot(contains('_showChrome =')),
       reason: '_showChrome 是 JS 点词门控镜像，翻了点正文就变成唤栏',
     );
   });
 
   test('每条唤出 / 切换入口在栏关掉时都被拦住', () {
-    for (final String sig in <String>[
-      'void _toggleControlBar() {',
-      'void _toggleChrome() {',
-    ]) {
+    for (final String sig in <String>['_toggleControlBar', '_toggleChrome']) {
       expect(
-        _body(src, sig),
+        page.bodyCode(sig),
         contains('if (_toolbarsHidden) return;'),
         reason: '$sig 缺闸门',
       );
     }
     expect(
-      _body(src, 'bool _handleFloatingChromeReveal() {'),
+      page.bodyCode('_handleFloatingChromeReveal'),
       contains('if (_toolbarsHidden) return true;'),
     );
   });
@@ -135,7 +125,7 @@ void main() {
     });
 
     test('页面把栏关掉位喂给决策表', () {
-      final String body = _body(src, 'void _handleVnBlankTap() {');
+      final String body = page.bodyCode('_handleVnBlankTap');
       expect(body, contains('toolbarsHidden: _toolbarsHidden,'));
     });
   });
@@ -154,7 +144,7 @@ void main() {
   });
 
   test('悬浮球接管：阅读器场景在栏关掉时固定返回 / 设置 / 开回栏', () {
-    final String scene = _body(src, 'Widget _buildReaderFloatingBallScene() {');
+    final String scene = page.bodyCode('_buildReaderFloatingBallScene');
     expect(scene, contains('pinnedIds: <String>['));
     expect(scene, contains('_hasEverLoaded && _toolbarsHidden'));
     expect(scene, contains('kReaderToolbarsTakeoverItems'));
@@ -168,7 +158,7 @@ void main() {
       contains('onPressed: () => unawaited(_setHideToolbars(!hidden)),'),
     );
     expect(
-      _body(src, 'Future<void> _setHideToolbars(bool hide) async {'),
+      page.bodyCode('_setHideToolbars'),
       contains('setHideReaderToolbars(appModelNoUpdate, hide)'),
     );
   });

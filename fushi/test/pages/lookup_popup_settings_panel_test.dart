@@ -5,7 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' hide Column, isNotNull, isNull;
 import 'package:drift/native.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kLongPressTimeout;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +32,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/pump_real_until.dart';
+import '../helpers/shortcut_scope.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 
@@ -147,8 +149,9 @@ void main() {
             key: _screen,
             child: MaterialApp(
               navigatorKey: appModel.navigatorKey,
-              builder: (_, Widget? child) =>
-                  FushiFocusRoot(enabled: focusNavigation, child: child!),
+              builder: (_, Widget? child) => withShortcutScope(
+                FushiFocusRoot(enabled: focusNavigation, child: child!),
+              ),
               debugShowCheckedModeBanner: false,
               theme: theme.theme,
               home: Scaffold(
@@ -332,6 +335,51 @@ void main() {
     );
     expect(pinned.indexOf('favorite'), pinned.length - 2);
   });
+
+  // 长按才拖的那条路（触屏恒走它，鼠标按住不动一会儿再拖也走它）：每一步都重建一次分区，拖影仍要
+  // 一直跟着指针，松手落在指针所在的区。
+  for (final PointerDeviceKind kind in <PointerDeviceKind>[
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+  ]) {
+    testWidgets('长按再拖（${kind.name}）：拖影跟着指针，落进指针所在的区', (
+      WidgetTester tester,
+    ) async {
+      await pumpPanel(tester);
+      final Finder favorite = find.descendant(
+        of: find.byKey(const ValueKey<String>('lookup_popup_settings_panel')),
+        matching: find.text(t.popup_header_button_favorite),
+      );
+      final Offset from = tester.getCenter(favorite);
+      final Offset to = tester.getCenter(
+        find.byKey(
+          ValueKey<String>(
+            'popup-button-zone-${PopupHeaderButtonTier.hidden.name}',
+          ),
+        ),
+      );
+      final TestGesture drag = await tester.startGesture(from, kind: kind);
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
+      const int steps = 8;
+      for (int i = 1; i <= steps; i++) {
+        final Offset at = Offset.lerp(from, to, i / steps)!;
+        await drag.moveTo(at);
+        await tester.pump();
+        expect(favorite, findsNWidgets(2), reason: '第 $i 步：原位一颗、拖影一颗');
+        expect(
+          (tester.getCenter(favorite.last) - at).distance,
+          lessThan(3),
+          reason: '第 $i 步拖影离开了指针',
+        );
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(
+        prefs.popupHeaderButtons.tierOf('favorite'),
+        PopupHeaderButtonTier.hidden,
+      );
+    });
+  }
 
   testWidgets('最底下一行通往全部查词设置', (WidgetTester tester) async {
     int opened = 0;

@@ -310,10 +310,16 @@ void main() {
 
 /// `names.sh` 里 `  <platform>)` 到下一个 `;;` 之间的文本。
 String? _caseBranch(String script, String platform) {
-  final int start = script.indexOf('\n  $platform)\n');
-  if (start == -1) return null;
-  final int end = script.indexOf(';;', start);
-  return end == -1 ? null : script.substring(start, end);
+  final List<String> lines = script.split('\n');
+  final int start = lines.indexWhere(
+    (String line) => line.trim() == '$platform)',
+  );
+  if (start < 0) return null;
+  final int end = lines.indexWhere(
+    (String line) => line.trim() == ';;',
+    start + 1,
+  );
+  return end < 0 ? null : lines.getRange(start, end).join('\n');
 }
 
 Set<String> _allKeys(List<_Job> jobs) => <String>{

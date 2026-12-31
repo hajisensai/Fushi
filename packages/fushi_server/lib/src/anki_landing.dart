@@ -226,6 +226,28 @@ class ServerAnkiLanding {
   /// 本机的同步客户端制卡器（null = 没带 `fushi-anki-sync`）。互联制卡的查重读它。
   AnkiSyncMiner? get miner => _miner;
 
+  /// 此刻落得下卡：带了 helper、登录着同步账号，笔记类型（含字段映射）与牌组都选好了。退出登录不清 Anki 设置，
+  /// 所以光看设置不够。
+  Future<bool> miningConfigured() async {
+    final AnkiSyncMiner? miner = _miner;
+    final AnkiSettings current = settings;
+    return miner != null &&
+        _canRender(miner, current) &&
+        miner.resolveSelectedDeck(current) != null &&
+        await session?.account() != null;
+  }
+
+  /// 笔记类型还不知道（没登录 / 没刷新），或所选笔记类型的字段一个都没映射：卡一张都
+  /// 渲染不出来，算「没配置」（留着等配置），不算失败。后一种从持久化读回时已被
+  /// `AnkiSettings.fromJson` 按字段名补上默认映射，这里只兜住内存里直接构造的设置。
+  static bool _canRender(AnkiSyncMiner miner, AnkiSettings current) {
+    final AnkiNoteType? noteType = miner.selectedNoteType(current);
+    return noteType != null &&
+        noteType.fields.any(
+          (String f) => (current.fieldMappings[f] ?? '').trim().isNotEmpty,
+        );
+  }
+
   /// 直接落一张卡（互联对端经 `/api/mine*` 发来的制卡请求）：与落地队列同一条渲染 /
   /// 查重 / 写库链路、同一份服务端 Anki 设置，只是不经待发队列。
   Future<MineOutcome> mineCard(
@@ -242,16 +264,7 @@ class ServerAnkiLanding {
       );
     }
     final AnkiSettings current = settings;
-    // 笔记类型还不知道（没登录 / 没刷新），或所选笔记类型的字段一个都没映射：卡一张都
-    // 渲染不出来，算「没配置」（留着等配置），不算失败。后一种从持久化读回时已被
-    // `AnkiSettings.fromJson` 按字段名补上默认映射，这里只兜住内存里直接构造的设置。
-    final AnkiNoteType? noteType = miner.selectedNoteType(current);
-    if (noteType == null ||
-        noteType.fields.every(
-          (String f) => (current.fieldMappings[f] ?? '').trim().isEmpty,
-        )) {
-      return const MineOutcome.notConfigured();
-    }
+    if (!_canRender(miner, current)) return const MineOutcome.notConfigured();
     final MineOutcome outcome = await miner.mine(
       settings: current,
       rawPayloadJson: raw,

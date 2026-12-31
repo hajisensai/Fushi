@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -22,13 +23,8 @@ void main() {
   final String src = readReaderPageSource();
 
   /// 取 `bool get <name> =>` 到语句末尾 `;` 的初始化表达式。
-  String getterExpression(String name) {
-    final int start = src.indexOf('bool get $name =>');
-    expect(start, greaterThanOrEqualTo(0), reason: '$name 必须仍是页面的 getter');
-    final int end = maskComments(src).indexOf(';', start);
-    expect(end, greaterThan(start));
-    return src.substring(start, end);
-  }
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
+  String getterExpression(String name) => reader.declarationCode(name);
 
   group('顶栏在歌词模式在场', () {
     test('_desktopChromeEnabled 不再随 _lyrics.mode 翻转', () {
@@ -91,14 +87,11 @@ void main() {
     });
 
     test('插图只在正文模式挂；章节导航在歌词模式也在（BUG-2596，跳章走音频定位）', () {
-      final String navGroup = render.substring(
-        render.indexOf('case ReaderControlItem.navigation:'),
-        render.indexOf('case ReaderControlItem.audiobook:'),
+      final String navOnly = switchCaseBody(
+        render,
+        'case ReaderControlItem.navigation:',
+        nextLabels: const ['case ReaderControlItem.'],
       );
-      final int gallery = navGroup.indexOf('case ReaderControlItem.gallery:');
-      expect(gallery, greaterThan(0));
-      // navigation 自己那段先于 gallery，且不再被 !_lyrics.mode 藏掉。
-      final String navOnly = navGroup.substring(0, gallery);
       expect(
         navOnly,
         contains('return true;'),
@@ -106,7 +99,11 @@ void main() {
       );
       expect(navOnly, isNot(contains('_lyrics.mode')));
       expect(
-        navGroup.substring(gallery),
+        switchCaseBody(
+          render,
+          'case ReaderControlItem.gallery:',
+          nextLabels: const ['case ReaderControlItem.'],
+        ),
         contains('return !_lyrics.mode;'),
         reason: '图集仍是正文文档的东西，歌词模式不挂',
       );
@@ -120,19 +117,13 @@ void main() {
     });
 
     test('_lyricsTopReserve 不含顶部进度预留（歌词模式不画那颗 pill）', () {
-      final int start = src.indexOf('double get _lyricsTopReserve =>');
-      expect(start, greaterThanOrEqualTo(0));
-      final String expr = src.substring(
-        start,
-        maskComments(src).indexOf(';', start),
-      );
+      final String expr = getterExpression('_lyricsTopReserve');
       // 系统顶 inset 经 _contentTopInset（沉浸页扣掉悬停浮出的桌面顶栏那一条）。
       expect(expr, contains('_contentTopInset'));
       expect(expr, contains('_desktopHeaderReserve'));
-      final int inset = src.indexOf('double get _contentTopInset =>');
-      expect(inset, greaterThanOrEqualTo(0));
+
       expect(
-        src.substring(inset, maskComments(src).indexOf(';', inset)),
+        getterExpression('_contentTopInset'),
         contains('_viewport.topInset'),
       );
       expect(

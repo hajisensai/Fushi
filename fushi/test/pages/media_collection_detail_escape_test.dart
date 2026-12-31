@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +10,8 @@ import 'package:fushi/src/pages/implementations/media_collection_detail_page.dar
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/memory_prefs.dart';
 
 /// BUG-1349：合集详情页按 Esc 必须退出层级。
@@ -388,23 +388,11 @@ void main() {
     // 变异实测：把 main.dart 换回旧接线（_wrapFocusNavigation 包在
     // wrapWithGlobalNavigation 外）后本用例必红（child: _wrapFocusNavigation(
     // 形态消失）。
-    final String mainSrc = File('lib/app_main.dart').readAsStringSync();
-    // 判别性锚：从 wrapWithGlobalNavigation 调用起、到其后 FushiAppUiScale 包装
-    // 之前的这段实参文本里必须出现 _wrapFocusNavigation ——旧接线里它在
-    // FushiAppUiScale 的 child（**之后**），裸 contains 会两种接线都绿（假防护）。
-    final int wrapperStart = mainSrc.indexOf(
-      'Widget navigation = wrapWithGlobalNavigation(',
-    );
-    final int macosBranch = mainSrc.indexOf(
-      'navigation = FushiAppUiScale(',
-      wrapperStart,
-    );
-    expect(wrapperStart, greaterThanOrEqualTo(0));
-    expect(macosBranch, greaterThan(wrapperStart));
+    final DartSource mainSrc = DartSource.file('lib/app_main.dart');
+    final wrapper = callsNamed(mainSrc.unit, 'wrapWithGlobalNavigation').single;
+    final child = namedArgumentOf(wrapper, 'child')!;
     expect(
-      mainSrc
-          .substring(wrapperStart, macosBranch)
-          .contains('_wrapFocusNavigation('),
+      callsNamed(child, '_wrapFocusNavigation').isNotEmpty,
       isTrue,
       reason:
           'BUG-1349 第二处根因：FushiFocusRoot（fallbackNode）必须作为 '

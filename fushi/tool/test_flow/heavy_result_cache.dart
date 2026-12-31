@@ -68,6 +68,7 @@ const List<String> kHeavyKeyIgnoredEnvPrefixes = <String>[
   'FUSHI_HEAVY',
   'FUSHI_DIST_',
   'FUSHI_SCHED_',
+  'FUSHI_COMPILE_',
   'FUSHI_BUG_',
   'FUSHI_READS_',
 ];

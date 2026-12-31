@@ -1,4 +1,4 @@
-## BUG-6969 · fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑
+## BUG-6986 · fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑
 - **报告**：2026-12-31（用户：把测试没输出时的白等优化掉；来自 12-30 晚的会话记录）
 - **真实性**：✅ 真 bug，不是 mac 的问题。同一晚 self-mac 三次、self-linux 一次，每次都是 `packages/fushi_server` 的整包 `dart test`，没输出的总是相邻的 4～5 份（`credential_http_proxy_test` 到 `ctl_registry_test`），runner 退出 0。
   - **根因**：`packages/fushi_server/lib/src/cli.dart` `runFushiServerCli` 对每条 `--json` 命令都调 `runWithJsonStdoutIsolation`，用 `dup2(2, 1)` 把 **fd 1** 改道到 stderr，跑完再还原。fd 1 是全进程的，而 `dart test` 把所有套件的 isolate 和 reporter 放在同一个进程里：`cli_json_and_exit_codes_test` 等在进程内跑 `--json` 命令的那段时间，reporter 的事件全部写进了 stderr，正好在那时开始加载的套件连 `suite` 事件都没有。Windows 不做改道，所以只有 mac 和 Linux 遇到。

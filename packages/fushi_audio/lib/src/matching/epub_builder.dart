@@ -55,12 +55,19 @@ class EpubManifestItem {
 
 /// One table-of-contents entry (nav + NCX), in reading order.
 class EpubTocEntry {
-  const EpubTocEntry({required this.title, required this.href});
+  const EpubTocEntry({
+    required this.title,
+    required this.href,
+    this.children = const <EpubTocEntry>[],
+  });
 
   final String title;
 
   /// Target relative to `OEBPS/` (may carry a `#fragment`), unescaped.
   final String href;
+
+  /// Nested entries (the chapters of a volume), in reading order.
+  final List<EpubTocEntry> children;
 }
 
 /// Everything [EpubBuilder.assemblePackage] needs to write an EPUB 3.
@@ -340,14 +347,32 @@ class EpubBuilder {
     required List<EpubTocEntry> toc,
   }) {
     final StringBuffer points = StringBuffer();
-    for (int i = 0; i < toc.length; i++) {
-      points.write(ncxPointLines(i + 1, toc[i].href, toc[i].title));
+    int playOrder = 0;
+    int depth = 1;
+    void writePoints(List<EpubTocEntry> entries, int level) {
+      if (level > depth) depth = level;
+      for (final EpubTocEntry entry in entries) {
+        final String point = ncxPointLines(
+          ++playOrder,
+          entry.href,
+          entry.title,
+        );
+        if (entry.children.isEmpty) {
+          points.write(point);
+          continue;
+        }
+        points.write(point.substring(0, point.length - _ncxPointEnd.length));
+        writePoints(entry.children, level + 1);
+        points.write(_ncxPointEnd);
+      }
     }
+
+    writePoints(toc, 1);
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
         '  <head>\n'
         '    <meta name="dtb:uid" content="${escXml(identifier)}"/>\n'
-        '    <meta name="dtb:depth" content="1"/>\n'
+        '    <meta name="dtb:depth" content="$depth"/>\n'
         '  </head>\n'
         '  <docTitle><text>${escXml(title)}</text></docTitle>\n'
         '  <navMap>\n'
@@ -362,9 +387,21 @@ class EpubBuilder {
     required List<EpubTocEntry> toc,
   }) {
     final StringBuffer items = StringBuffer();
-    for (final EpubTocEntry entry in toc) {
-      items.write(navItemLine(entry.href, entry.title));
+    void writeItems(List<EpubTocEntry> entries) {
+      for (final EpubTocEntry entry in entries) {
+        final String item = navItemLine(entry.href, entry.title);
+        if (entry.children.isEmpty) {
+          items.write(item);
+          continue;
+        }
+        items.write(item.substring(0, item.length - _navItemEnd.length));
+        items.write('\n        <ol>\n');
+        writeItems(entry.children);
+        items.write('        </ol>\n      $_navItemEnd');
+      }
     }
+
+    writeItems(toc);
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
@@ -397,7 +434,9 @@ class EpubBuilder {
       '    <itemref idref="${escXml(idref)}"/>\n';
 
   static String navItemLine(String href, String title) =>
-      '      <li><a href="${escXml(href)}">${escXml(title)}</a></li>\n';
+      '      <li><a href="${escXml(href)}">${escXml(title)}</a>$_navItemEnd';
+
+  static const String _navItemEnd = '</li>\n';
 
   /// Opening of the [playOrder]-th NCX point up to its label (the part a
   /// retitle replaces).
@@ -408,7 +447,9 @@ class EpubBuilder {
   static String ncxPointLines(int playOrder, String href, String title) =>
       '${ncxLabelLines(playOrder, title)}'
       '      <content src="${escXml(href)}"/>\n'
-      '    </navPoint>\n';
+      '$_ncxPointEnd';
+
+  static const String _ncxPointEnd = '    </navPoint>\n';
 
   /// The nav item opens with this; new manifest items are inserted before it.
   static const String navManifestItemPrefix =
