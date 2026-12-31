@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T18:11:13Z",
+ "generatedAt": "2026-12-31T19:11:04Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "cba5d6000567a689f6d00e43984bef0b7120db66",
-  "seq": 41881
+  "sha": "2cce240a77a757892ee3a0d67ed6599af55b2771",
+  "seq": 41890
  },
  "builds": [
   {
@@ -225,9 +225,11 @@
   }
  ],
  "pending": {
-  "headSha": "cba5d6000567a689f6d00e43984bef0b7120db66",
-  "headSeq": 41881,
+  "headSha": "2cce240a77a757892ee3a0d67ed6599af55b2771",
+  "headSeq": 41890,
   "prs": [
+   6209,
+   6205,
    6204,
    6201,
    6207,
@@ -400,6 +402,10 @@
   ],
   "direct": [
    {
+    "sha": "2cce240a77a757892ee3a0d67ed6599af55b2771",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 1ef3fe3f8 [skip ci]"
+   },
+   {
     "sha": "a5c76e21cc7654be518514914767d6b942684534",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 1d19646c3 [skip ci]"
    },
@@ -560,19 +566,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010961168"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048015"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010751991"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048069"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010751991"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048069"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53010751991"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048069"
    }
   }
  },
@@ -2208,6 +2214,15 @@
    "deletions": 10,
    "labels": []
   },
+  "6205": {
+   "number": 6205,
+   "title": "清掉 develop 上的守卫红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T18:30:59Z",
+   "additions": 463,
+   "deletions": 248,
+   "labels": []
+  },
   "6206": {
    "number": 6206,
    "title": "fix(gal-hook): SGRE 语音按包内偏移表定位，支持重新打包的语音包（BUG-7026）",
@@ -2224,6 +2239,15 @@
    "mergedAt": "2026-12-31T17:42:27Z",
    "additions": 1601,
    "deletions": 26,
+   "labels": []
+  },
+  "6209": {
+   "number": 6209,
+   "title": "fix(extension): YouTube 制卡改用页面已缓冲的音画，被判 bot 也能出卡（BUG-7028）",
+   "author": "W1ght",
+   "mergedAt": "2026-12-31T18:56:50Z",
+   "additions": 1619,
+   "deletions": 82,
    "labels": []
   }
  }
