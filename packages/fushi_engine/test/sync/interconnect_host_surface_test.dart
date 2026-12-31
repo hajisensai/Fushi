@@ -10,6 +10,8 @@
 ///    回 500——这也是被钉住的一态）。端点表的判门拒绝（`InterconnectDenial`，一种 JSON 格式）记成
 ///    `denied:<码>`，状态码与 `Cache-Control: no-store` 在探测里一并核对。
 ///
+/// 3. 签给浏览器扩展的凭据打遍同一张表（功能全接）：默认拒绝，只到扩展自己的端点。
+///
 /// 能力表两份是迁移前（develop 4d853cf791）的服务器原样吐出的，A1（端点表）与 A2（判门上表）都没动它。
 /// 端点对照表在 A2 重录过一次（`FUSHI_SURFACE_DUMP=1`）：判门统一成「凭据 / 票 → 已装配 → HTTPS → 已配对 →
 /// 我的设备」一个顺序、一种拒绝格式，票据路由缺票 / 坏票一律 403 `invalid_ticket`，OPTIONS 不再绕过鉴权进
@@ -31,12 +33,14 @@ import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
+import 'package:fushi_engine/sync/interconnect_credential_scope.dart';
 import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -45,6 +49,9 @@ import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
 const String _token = 'surface-token';
+
+/// 签给浏览器扩展的凭据（只有传了 `peers` 的 host 认它）。
+const String _extensionToken = 'surface-extension-token';
 
 /// 什么都没接的 host（`FushiSyncServer(syncDataDir, port, token)`）。
 const String _kMinimalCapabilitiesJson =
@@ -62,7 +69,7 @@ const String _kMinimalCapabilitiesJson =
     'oClipAudioDiscTitleDvd":false,"videoClipAudioDiscTitleDvdAngle":fa'
     'lse,"videoSubtitleBackfill":false,"videoGraphicSubtitleTrack":fals'
     'e,"videoMetadataOrdering":false,"serviceConfig":false,"sourceShare'
-    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false,"dictionaryEditions":false},"tls":{"enabl'
+    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false,"audiobookPartialPackage":false,"opaqueItemAddress":false,"dictionaryEditions":false},"tls":{"enabl'
     'ed":false},"pairing":{"v2":true}}';
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
@@ -81,7 +88,7 @@ const String _kMaximalCapabilitiesJson =
     'deoClipAudioDiscTitleDvd":true,"videoClipAudioDiscTitleDvdAngle":t'
     'rue,"videoSubtitleBackfill":true,"videoGraphicSubtitleTrack":true,'
     '"videoMetadataOrdering":true,"serviceConfig":true,"sourceShare":tr'
-    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true,"videoMetadataByKeys":true,"dictionaryEditions":true},"tls":{"enabled":tru'
+    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true,"videoMetadataByKeys":true,"audiobookPartialPackage":true,"opaqueItemAddress":true,"dictionaryEditions":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
     'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'
@@ -2931,7 +2938,8 @@ class _Library
         MangaChapterProgressHost,
         BookProgressBatchHost,
         ProgressOnlyHost,
-        ProgressOnlyMangaChapterHost {
+        ProgressOnlyMangaChapterHost,
+        AudiobookPartialPackageHost {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
@@ -3017,11 +3025,16 @@ class _ScreenOcr implements ScreenOcrHost {
 
 /// 每个能力位取最满一态的 host。[tls] = 是否带 [SecurityContext]（只影响 TLS 相关位；带了就不能
 /// 明文起监听，只走 [FushiSyncServer.handleInProcess]）。
-FushiSyncServer _maximalServer(String dir, {required bool tls}) {
+FushiSyncServer _maximalServer(
+  String dir, {
+  required bool tls,
+  Map<String, String>? peers,
+}) {
   final FushiSyncServer server = partialSyncServer(
     syncDataDir: dir,
     port: 0,
     token: _token,
+    pairedPeerCredentialsProvider: peers == null ? null : () async => peers,
     remoteLookupService: _Lookup(),
     miningService: _Mining(),
     historyService: _History(),
@@ -3203,5 +3216,71 @@ void main() {
     }
     _report('featured surface', actual);
     expect(actual, _kFeaturedSurface);
+  });
+
+  test('浏览器扩展凭据打遍整张表：扩展端点与 host 凭据同结果，其余要凭据的一律 credential_scope', () async {
+    final FushiSyncServer server = _maximalServer(
+      tmp.path,
+      tls: false,
+      peers: <String, String>{
+        '${kBrowserExtensionPeerIdPrefix}n1': _extensionToken,
+      },
+    );
+    await server.start();
+    addTearDown(server.stop);
+    // 与 WebDAV 树相邻、对照表不敢写的那些路径也探：这枚凭据写不进任何东西。
+    const List<String> dav = <String>['/', '/book.epub', '/api/library/manga'];
+    final Map<String, String> wrong = <String, String>{};
+    int covered = 0;
+    int refused = 0;
+    for (final String path in <String>[..._kProbePaths, ...dav]) {
+      final bool allowed = kBrowserExtensionEndpoints.contains(
+        path.split('?').first,
+      );
+      for (final String method in _kProbeMethods) {
+        final String key = '$method $path';
+        final String actual = await _probe(
+          server,
+          method,
+          path,
+          password: _extensionToken,
+        );
+        final String expected;
+        if (allowed) {
+          expected = _kFeaturedSurface[key]!.split(' / ').last;
+          covered++;
+        } else {
+          final String anonymous = await _probe(server, method, path);
+          // 不看凭据的（公开探测、票据、OPTIONS 预检）与没带凭据同结果；凡要凭据的都拒。
+          expected = switch (anonymous) {
+            '401' => '403',
+            '401 denied:unauthorized' => '403 denied:credential_scope',
+            _ => anonymous,
+          };
+          if (expected != anonymous) refused++;
+        }
+        if (actual != expected) wrong[key] = '$actual（应为 $expected）';
+      }
+    }
+    expect(wrong, isEmpty);
+    expect(covered, greaterThan(20));
+    expect(refused, greaterThan(500));
+    // 本 host 没有的扩展端点（app 专有）：告诉扩展「没有这个功能」，也不碰 WebDAV 树。
+    for (final String path in kBrowserExtensionEndpoints) {
+      if (_kProbePaths.contains(path)) continue;
+      final String got = await _probe(
+        server,
+        'PUT',
+        path,
+        password: _extensionToken,
+      );
+      expect(
+        got,
+        anyOf('404 denied:not_available', '405 denied:method_not_allowed'),
+        reason: path,
+      );
+    }
+    final Directory tree = Directory('${tmp.path}/sync-data');
+    expect(tree.existsSync() ? tree.listSync() : const <Object>[], isEmpty);
   });
 }

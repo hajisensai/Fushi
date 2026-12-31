@@ -1,4 +1,6 @@
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
 // BUG-748：VN 居中竖排布局下「点击空白翻页」永不触发。_fushiVnTapIsBlank 靠
@@ -13,20 +15,11 @@ void main() {
       'clamped text-node check', () {
     final String src = readReaderSources(engine: const <String>['install']);
 
-    final int fnStart = src.indexOf('function _fushiVnTapIsBlank(');
-    expect(
-      fnStart,
-      greaterThanOrEqualTo(0),
-      reason: '_fushiVnTapIsBlank must exist',
+    final String body = methodBody(
+      src,
+      'function _fushiVnTapIsBlank(',
+      lexicon: SourceLexicon.js,
     );
-    // isolate the function body up to the next top-level function decl so the
-    // assertions are about THIS function, not the whole file.
-    final int fnEnd = src.indexOf(
-      'function _fushiReaderCaretRangeAtPoint(',
-      fnStart,
-    );
-    expect(fnEnd, greaterThan(fnStart));
-    final String body = src.substring(fnStart, fnEnd);
 
     expect(
       body.contains('getClientRects()'),

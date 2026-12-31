@@ -1,7 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Block;
 import 'package:test/test.dart';
-import '../helpers/reader_engine_sources.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// PR#914 阻塞③：冷启动恢复重定向到「宿主正文章」时，必须把恢复目标（progress /
 /// charOffset / charOffsetEnd）一起归零。
@@ -20,15 +20,7 @@ import '../helpers/reader_engine_sources.dart';
 /// 重定向点都走这条事件（或在导航前自己归零），不再各写各的。
 void main() {
   test('onLoadStop 的宿主章重定向交给位置机（PR#914 ③）', () {
-    final String source = _readSource(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      engine: const <String>['install', 'wheel_paged'],
-    );
-    final String block = _slice(
-      source,
-      'final int hostChapter = _resolveNavChapter(_currentChapter);',
-      '_loadChapterDirectly(_currentChapter);',
-    );
+    final String block = redirect('webview');
     expect(
       block,
       contains('_dispatchPosition(SectionRedirected(section: hostChapter));'),
@@ -37,26 +29,22 @@ void main() {
   });
 
   test('另两个重定向点仍保持同一归零口径（防单点漂移）', () {
-    final String nav = _readSource(
+    final DartSource nav = DartSource.file(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     );
-    final String navBlock = _slice(
-      nav,
-      'final int resolvedChapter = _resolveNavChapter(index);',
-      'if (!manual && _session.book!.isChapterNav(index))',
+    final IfStatement branch = nodesOf<IfStatement>(
+      nav.body('_navigateToChapter'),
+    ).singleWhere((s) => s.expression.toSource() == 'resolvedChapter != index');
+    final String navBlock = nav.code(branch.thenStatement);
+    expect(
+      nav.bodyCode('_navigateToChapter'),
+      contains('final int resolvedChapter = _resolveNavChapter(index);'),
     );
     expect(navBlock, contains('progress = 0.0;'));
     expect(navBlock, contains('charOffset = null;'));
     expect(navBlock, contains('charOffsetEnd = -1;'));
 
-    final String chrome = _readSource(
-      'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
-    );
-    final String chromeBlock = _slice(
-      chrome,
-      'final int hostChapter = _resolveNavChapter(_currentChapter);',
-      'if (_lyrics.mode)',
-    );
+    final String chromeBlock = redirect('chrome');
     expect(
       chromeBlock,
       contains('_dispatchPosition(SectionRedirected(section: hostChapter));'),
@@ -64,23 +52,28 @@ void main() {
   });
 }
 
-String _readSource(
-  String relativePath, {
-  List<String> engine = const <String>[],
-}) {
-  final File file = File(relativePath);
-  expect(file.existsSync(), isTrue, reason: '源文件不存在：$relativePath');
-  return readReaderSources(
-    dart: <String>[relativePath],
-    engine: engine,
-  ).replaceAll('\r\n', '\n');
-}
-
-/// 切出 [start] 到 [end] 之间的片段。两个标记都必须存在，否则守卫会静默扫空区间。
-String _slice(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: '缺起始标记：$start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: '缺结束标记：$end');
-  return source.substring(startIndex, endIndex);
+String redirect(String part) {
+  final DartSource page = DartSource.file(
+    'lib/src/pages/implementations/reader_fushi/$part.part.dart',
+  );
+  final IfStatement branch = nodesOf<IfStatement>(page.units.single)
+      .singleWhere(
+        (s) => s.expression.toSource() == 'hostChapter != _currentChapter',
+      );
+  final Block surrounding = branch.parent! as Block;
+  final int at = surrounding.statements.indexOf(branch);
+  expect(at, greaterThan(0));
+  expect(
+    page.code(surrounding.statements[at - 1]),
+    contains('final int hostChapter = _resolveNavChapter(_currentChapter);'),
+  );
+  expect(
+    page.code(surrounding.statements[at + 1]),
+    contains(
+      part == 'webview'
+          ? '_loadChapterDirectly(_currentChapter);'
+          : 'if (_lyrics.mode)',
+    ),
+  );
+  return page.code(branch.thenStatement);
 }

@@ -389,7 +389,34 @@ void main() {
       );
     });
 
-    test('kVideoPressEdgeOnlyActions 的成员就是这 9 个（直测，不经 resolver）', () {
+    test('Shift+I 打开媒体信息，输入框、重复沿和裸 I 继续沿用各自语义', () {
+      final KeyDownEvent key = down(
+        LogicalKeyboardKey.keyI,
+        PhysicalKeyboardKey.keyI,
+      );
+      expect(
+        resolve(key, hasEditableFocus: false).action,
+        ShortcutAction.videoSeekForward,
+      );
+      expect(
+        resolve(key, hasEditableFocus: false, modifiers: shift).action,
+        ShortcutAction.videoMediaInfo,
+      );
+      expect(
+        resolve(key, hasEditableFocus: true, modifiers: shift),
+        VideoKeyboardResolution.ignored,
+      );
+      expect(
+        resolve(
+          repeat(LogicalKeyboardKey.keyI, PhysicalKeyboardKey.keyI),
+          hasEditableFocus: false,
+          modifiers: shift,
+        ),
+        VideoKeyboardResolution.ignored,
+      );
+    });
+
+    test('kVideoPressEdgeOnlyActions 的成员就是这 10 个（直测，不经 resolver）', () {
       // 只经 resolver 间接覆盖时，「集合里少一个动作」会退化成「那个动作的重复沿
       // 照常连发」——而连发本身是别的动作的正确行为，间接用例分不出来。
       expect(
@@ -406,6 +433,7 @@ void main() {
           // 小窗 chrome 显隐：翻转型动作，按住连发 = 一片闪烁的按钮。
           ShortcutAction.videoToggleMiniChrome,
           // 统计侧栏开关 / 学习计时停续：翻转型，按住连发 = 侧栏闪烁、计时来回翻。
+          ShortcutAction.videoMediaInfo,
           ShortcutAction.videoOpenStatistics,
           ShortcutAction.videoToggleStudyClock,
         },

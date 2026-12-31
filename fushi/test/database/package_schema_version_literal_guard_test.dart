@@ -5,9 +5,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 
 /// BUG-1352 守卫：`packages/*/test/` 下不得再出现 schemaVersion 的**等值**断言。
@@ -48,12 +52,6 @@ void main() {
       );
     }
 
-    // 匹配 `expect(<任意>.schemaVersion, 66)` 这类第二参数是裸整数字面量的断言。
-    // `greaterThanOrEqualTo(65)` / `lessThan(...)` 等 matcher 不匹配。
-    final RegExp exactEquality = RegExp(
-      r'expect\(\s*[A-Za-z0-9_.]*schemaVersion\s*,\s*[0-9]+\s*[,)]',
-    );
-
     final List<String> offenders = <String>[];
     int scannedFiles = 0;
 
@@ -69,18 +67,24 @@ void main() {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         scannedFiles++;
         final String source = entity.readAsStringSync();
-        // 剥注释走共享词法掩码（`test/helpers/source_guard.dart`），不手写
-        // 「整行以 // 开头就跳过」：那个形态剥不掉行尾注释与 `/* */` 块注释，
-        // 把违规写法塞进块注释就能骗绿（`source_guard_adoption_test` 守着这条）。
-        // 这里不用 containsCodeLine 是因为判据是**正则**且报告要给行号，而它只收
-        // 字面量 needle、只返回 bool；maskComments 是它内部用的同一个原语，且**等长
-        // 等行**，掩码行下标可以直接回原文取证。
-        final List<String> maskedLines = maskComments(source).split('\n');
+        if (!source.contains('schemaVersion') || !source.contains('expect')) {
+          continue;
+        }
+        final CompilationUnit unit = parseString(
+          content: source,
+          throwIfDiagnostics: false,
+        ).unit;
         final List<String> rawLines = source.split('\n');
-        for (int i = 0; i < maskedLines.length; i++) {
-          if (exactEquality.hasMatch(maskedLines[i])) {
+        for (final MethodInvocation call in _expectCalls(unit)) {
+          final List<Expression> args = _positionalArgs(call);
+          if (args.length < 2) continue;
+          final Expression actual = _unwrapEquals(args[0]);
+          final Expression matcher = _unwrapEquals(args[1]);
+          if (_isSchemaVersionExpr(actual) && matcher is IntegerLiteral) {
+            final int line = unit.lineInfo.getLocation(call.offset).lineNumber;
             offenders.add(
-              '${entity.path.replaceAll(r'\', '/')}:${i + 1}: ${rawLines[i].trim()}',
+              '${entity.path.replaceAll(r'\', '/')}:$line: '
+              '${rawLines[line - 1].trim()}',
             );
           }
         }
@@ -131,9 +135,9 @@ void main() {
       )) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         scannedFiles++;
-        final String masked = maskCommentsAndStrings(entity.readAsStringSync());
-        for (final int offset in schemaVersionTautologyOffsets(masked)) {
-          final int line = '\n'.allMatches(masked.substring(0, offset)).length;
+        final String source = entity.readAsStringSync();
+        for (final int offset in schemaVersionTautologyOffsets(source)) {
+          final int line = '\n'.allMatches(source.substring(0, offset)).length;
           offenders.add('${entity.path.replaceAll(r'\', '/')}:${line + 1}');
         }
       }
@@ -175,70 +179,76 @@ void main() {
   });
 }
 
-final RegExp _expectCallRe = RegExp(r'\bexpect(?:Later)?\s*\(');
-final RegExp _schemaVersionSideRe = RegExp(r'(?:^|\.)schemaVersion$');
-final RegExp _equalsWrapRe = RegExp(r'^equals\((.*)\)$', dotAll: true);
+Iterable<MethodInvocation> _expectCalls(CompilationUnit unit) =>
+    nodesOf<MethodInvocation>(unit).where(
+      (MethodInvocation call) =>
+          isBareCall(call) &&
+          (call.methodName.name == 'expect' ||
+              call.methodName.name == 'expectLater'),
+    );
 
-/// [source]（已去注释）里每条「`schemaVersion` 与 `kFushiDbSchemaVersion` 自比」的
-/// `expect` / `expectLater` 调用起点。
+List<Expression> _positionalArgs(MethodInvocation call) => <Expression>[
+  for (final Argument arg in call.argumentList.arguments)
+    if (arg is! NamedArgument) arg.argumentExpression,
+];
+
+Expression _unwrapEquals(Expression expr) {
+  if (expr is ParenthesizedExpression) return _unwrapEquals(expr.expression);
+  if (expr is AwaitExpression) return _unwrapEquals(expr.expression);
+  if (expr is MethodInvocation &&
+      isBareCall(expr) &&
+      expr.methodName.name == 'equals') {
+    final List<Expression> args = _positionalArgs(expr);
+    if (args.length == 1) return _unwrapEquals(args.single);
+  }
+  return expr;
+}
+
+bool _isSchemaVersionExpr(Expression expr) => switch (expr) {
+  SimpleIdentifier(name: 'schemaVersion') => true,
+  PrefixedIdentifier(identifier: SimpleIdentifier(name: 'schemaVersion')) =>
+    true,
+  PropertyAccess(propertyName: SimpleIdentifier(name: 'schemaVersion')) => true,
+  _ => false,
+};
+
+bool _isSchemaConstExpr(Expression expr) =>
+    expr is SimpleIdentifier && expr.name == 'kFushiDbSchemaVersion';
+
+/// [source] 里每条「`schemaVersion` 与 `kFushiDbSchemaVersion` 自比」的
+/// `expect` / `expectLater` 调用起点（按语法树解析，注释与字符串天然不计）。
 List<int> schemaVersionTautologyOffsets(String source) {
+  if (!source.contains('schemaVersion') ||
+      !source.contains('kFushiDbSchemaVersion')) {
+    return const <int>[];
+  }
+  const String wrapper = 'void _() {\n';
+  final ParseStringResult direct = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  CompilationUnit unit = direct.unit;
+  int shift = 0;
+  if (direct.errors.isNotEmpty) {
+    final ParseStringResult wrapped = parseString(
+      content: '$wrapper$source\n}',
+      throwIfDiagnostics: false,
+    );
+    if (wrapped.errors.length < direct.errors.length) {
+      unit = wrapped.unit;
+      shift = wrapper.length;
+    }
+  }
   final List<int> out = <int>[];
-  for (final RegExpMatch m in _expectCallRe.allMatches(source)) {
-    final List<String>? args = _topLevelArgs(source, m.end);
-    if (args == null || args.length < 2) continue;
-    final String a = _unwrapEquals(args[0]);
-    final String b = _unwrapEquals(args[1]);
+  for (final MethodInvocation call in _expectCalls(unit)) {
+    final List<Expression> args = _positionalArgs(call);
+    if (args.length < 2) continue;
+    final Expression a = _unwrapEquals(args[0]);
+    final Expression b = _unwrapEquals(args[1]);
     final bool tautology =
-        (_schemaVersionSideRe.hasMatch(a) && b == 'kFushiDbSchemaVersion') ||
-        (_schemaVersionSideRe.hasMatch(b) && a == 'kFushiDbSchemaVersion');
-    if (tautology) out.add(m.start);
+        (_isSchemaVersionExpr(a) && _isSchemaConstExpr(b)) ||
+        (_isSchemaVersionExpr(b) && _isSchemaConstExpr(a));
+    if (tautology) out.add(call.offset - shift);
   }
   return out;
-}
-
-String _unwrapEquals(String arg) {
-  final String compact = arg.replaceAll(RegExp(r'\s+'), '');
-  final RegExpMatch? m = _equalsWrapRe.firstMatch(compact);
-  return m == null ? compact : m.group(1)!;
-}
-
-/// 从 `expect(` 左括号之后的 [start] 起按括号深度切出顶层实参（跳过字符串字面量）；
-/// 括号不配对时返回 null。
-List<String>? _topLevelArgs(String source, int start) {
-  final List<String> args = <String>[];
-  final StringBuffer current = StringBuffer();
-  int depth = 0;
-  String? quote;
-  for (int i = start; i < source.length; i++) {
-    final String ch = source[i];
-    if (quote != null) {
-      current.write(ch);
-      if (ch == r'\' && i + 1 < source.length) {
-        current.write(source[++i]);
-      } else if (ch == quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch == "'" || ch == '"') {
-      quote = ch;
-      current.write(ch);
-    } else if (ch == '(' || ch == '[' || ch == '{') {
-      depth++;
-      current.write(ch);
-    } else if (ch == ')' || ch == ']' || ch == '}') {
-      if (depth == 0) {
-        if (current.toString().trim().isNotEmpty) args.add(current.toString());
-        return args;
-      }
-      depth--;
-      current.write(ch);
-    } else if (ch == ',' && depth == 0) {
-      args.add(current.toString());
-      current.clear();
-    } else {
-      current.write(ch);
-    }
-  }
-  return null;
 }

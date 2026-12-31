@@ -139,6 +139,7 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart';
 import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
@@ -205,6 +206,14 @@ void _assertSafeName(String name) {
       name.contains('\\') ||
       hasParentSegment(name)) {
     throw ArgumentError.value(name, 'name', 'unsafe dictionary name');
+  }
+}
+
+/// 校验书名。书名是用户数据，可以含 `/` 与 `\`（`12/12 第一卷`）：它只用来查库，磁盘目录
+/// 取自行里的 `extractDir`。仍拒空名与 `..` 段。
+void _assertBookTitle(String title) {
+  if (title.isEmpty || hasParentSegment(title)) {
+    throw ArgumentError.value(title, 'title', 'unsafe book title');
   }
 }
 
@@ -630,6 +639,9 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     audiobookDelay: HostProvided<AudiobookDelayHost>(audiobooks),
     audiobookSubtitles: HostProvided<AudiobookSubtitleHost>(audiobooks),
     audiobookContentRevision: HostProvided<AudiobookContentRevisionHost>(
+      audiobooks,
+    ),
+    audiobookPartialPackage: HostProvided<AudiobookPartialPackageHost>(
       audiobooks,
     ),
     videoSubtitleDefault: HostProvided<VideoSubtitleDefaultHost>(videos),

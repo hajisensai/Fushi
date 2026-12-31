@@ -2,7 +2,6 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';
-import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：剧集面板条目 `_episodePanelEntries()` 按输入身份 memo，不再每帧对全部
@@ -13,21 +12,11 @@ import 'video_fushi_page_source_corpus.dart';
 /// 每帧几十次正则 + provider 构造，iOS 远端播放卡死的一份账。memo 的正确性前提是
 /// 三个输入都**整体替换、从不原地改**——本守卫把前提一起钉住。
 void main() {
-  late String src;
-  late String body;
-  setUpAll(() {
-    // 注释掩成空白：负向断言（原地改 / _currentEpisode）只看代码，不被注释里的
-    // 同名 token 假阳性命中。
-    src = maskComments(readVideoFushiSource());
-    final int start = src.indexOf(
-      'List<VideoEpisodeEntry> _episodePanelEntries() {',
-    );
-    expect(start, greaterThan(-1), reason: '应保留 _episodePanelEntries');
-    final int end = src.indexOf('\n  }', start);
-    body = src.substring(start, end);
-  });
+  final DartSource page = DartSource.files(videoFushiPageFiles());
+  final String body = page.declarationCode('_episodePanelEntries');
 
   test('命中 memo 时直接返回，三个输入按身份比较', () {
+    expect(body, contains('List<VideoEpisodeEntry> _episodePanelEntries()'));
     expect(
       body.contains('identical(_episodePanelEntriesEpisodes, _episodes)'),
       isTrue,
@@ -99,9 +88,7 @@ void main() {
     };
     bool isField(Expression? e) =>
         e != null && fields.contains(e.unParenthesized.toSource());
-    final List<CompilationUnit> units = DartSource.files(
-      videoFushiPageFiles(),
-    ).units.toList();
+    final List<CompilationUnit> units = page.units.toList();
     final List<String> inPlace = <String>[
       for (final CompilationUnit u in units)
         for (final MethodInvocation m in nodesOf<MethodInvocation>(u))
@@ -130,11 +117,8 @@ void main() {
       isFalse,
       reason: '把当前集揉进 entries 会让每次换集都失效 memo，且面板已单独接收',
     );
-    final int panelAt = src.indexOf(
-      'Widget _episodeOverlayPanel(bool visible) {',
-    );
-    expect(panelAt, greaterThan(-1));
-    final String panel = src.substring(panelAt, src.indexOf('\n  }', panelAt));
+    final String panel = page.declarationCode('_episodeOverlayPanel');
+    expect(panel, contains('Widget _episodeOverlayPanel(bool visible)'));
     expect(panel.contains('episodes: _episodePanelEntries(),'), isTrue);
     expect(panel.contains('currentIndex: _currentEpisode,'), isTrue);
   });

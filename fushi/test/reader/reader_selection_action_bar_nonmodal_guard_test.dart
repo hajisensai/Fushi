@@ -2,17 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
-import '../helpers/reader_engine_sources.dart';
-
-String _between(String source, String start, String end) {
-  final int startAt = source.indexOf(start);
-  final int endAt = source.indexOf(end, startAt + start.length);
-  if (startAt < 0 || endAt <= startAt) {
-    throw StateError('guard markers missing: $start .. $end');
-  }
-  return source.substring(startAt, endAt);
-}
 
 String _withoutLineComments(String source) => maskComments(source);
 
@@ -20,20 +11,20 @@ void main() {
   final String chrome = File(
     'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
   ).readAsStringSync();
-  final String bar = _between(
-    chrome,
-    'Future<void> _handleSelectionMenu(',
-    'Future<void> _clearReaderAppSelection(',
-  );
+  final String bar = <String>[
+    '_handleSelectionMenu',
+    '_buildSelectionActionBar',
+    '_runSelectionAction',
+  ].map(DartSource(chrome).bodyCode).join('\n');
   // G6：OverlayEntry 的持有与增删归 ReaderSelectionController。
   final String controller = File(
     'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
   ).readAsStringSync();
-  final String controllerBar = _between(
-    controller,
-    'void showActionBar(',
-    '// ── Windows 文字右键菜单',
-  );
+  final String controllerBar = <String>[
+    'showActionBar',
+    'takeActionBar',
+    'removeActionBar',
+  ].map(DartSource(controller).bodyCode).join('\n');
 
   group('BUG-1236 selection action bar stays non-modal', () {
     test('uses OverlayEntry and never showMenu/showDialog', () {
@@ -58,11 +49,7 @@ void main() {
     });
 
     test('remove path disposes entry and clears payload', () {
-      final String remove = _between(
-        controller,
-        'void removeActionBar() {',
-        '// ── Windows',
-      );
+      final String remove = DartSource(controller).bodyCode('removeActionBar');
       expect(remove, contains('remove()'));
       expect(remove, contains('dispose()'));
       expect(remove, contains('_actionBarEntry = null'));
@@ -101,35 +88,25 @@ void main() {
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
     expect(
-      _between(
-        chrome,
-        'Future<void> _clearReaderAppSelection(',
-        'Future<ReaderSelectionData?>',
-      ),
+      DartSource(chrome).bodyCode('_clearReaderAppSelection'),
       contains('_selection.removeActionBar()'),
     );
     expect(
-      _between(
-        chrome,
-        'Future<void> _hideReaderSelectionHandles(',
-        '_extractSelectionClipImages',
-      ),
+      DartSource(chrome).bodyCode('_hideReaderSelectionHandles'),
       contains('_selection.removeActionBar()'),
     );
+    final String selected = DartSource(lookup).bodyCode('_handleTextSelected');
     expect(
-      _between(
-        lookup,
-        'Future<void> _handleTextSelected(',
-        '_mining.draft.clear()',
-      ),
-      contains('_selection.removeActionBar()'),
+      selected.indexOf('_selection.removeActionBar()'),
+      lessThan(selected.indexOf('_mining.draft.clear()')),
     );
+    expect(selected, contains('_selection.removeActionBar()'));
     expect(
-      page.substring(page.indexOf('void dispose()')),
+      DartSource(page).bodyCode('dispose'),
       contains('_selection.dispose()'),
     );
     expect(
-      controller.substring(controller.indexOf('void dispose() {')),
+      DartSource(controller).bodyCode('dispose'),
       contains('removeActionBar();'),
     );
   });
@@ -137,17 +114,11 @@ void main() {
   test(
     'ordinary Android native selection menu has all four requested actions',
     () {
-      final String webview = readReaderSources(
-        dart: const <String>[
-          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-        ],
-        engine: const <String>['install', 'wheel_paged'],
+      final DartSource web = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
       );
-      final String menu = _between(
-        webview,
-        'contextMenu: isWindowsPlatform',
-        'initialUserScripts:',
-      );
+      final String menu = web.code(web.namedArgument('contextMenu'));
+      expect(menu, startsWith('isWindowsPlatform'));
       expect(menu, contains('title: t.search'));
       expect(menu, contains('title: t.copy'));
       expect(menu, contains('title: t.share'));

@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart'
     show kBtSiteParserRuleTemplate;
 import 'package:fushi_server/src/admin/web_ui.dart';
 import 'package:fushi_server/src/admin/web_ui_en.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// 中日文字符（含全角标点）；出现即视为待翻译文案。
@@ -58,7 +60,54 @@ List<String> _pageKeys() {
   return keys.toList();
 }
 
+/// 浏览器扩展的界面文案（真源 `tools/browser-extension/locales/`）。
+String _extensionText(String file, String key) {
+  final String source = File(
+    p.join('..', '..', 'tools', 'browser-extension', 'locales', file),
+  ).readAsStringSync();
+  final RegExpMatch? m = RegExp(
+    '["\']?\\b$key["\']?:\\s*["\'](.+?)["\'],?\\s*\$',
+    multiLine: true,
+  ).firstMatch(source);
+  expect(m, isNotNull, reason: '$file 里没有 $key');
+  return m!.group(1)!;
+}
+
 void main() {
+  test('「连接浏览器扩展」教人点的每个名字，扩展里真的这么叫（WebUI 中英文与两份 README）', () {
+    final String zh = _pageKeys().singleWhere(
+      (String k) => k.startsWith('在扩展的设置页打开'),
+    );
+    final String serverReadme = File('README.md').readAsStringSync();
+    final String dockerReadme = File('docker/README.md').readAsStringSync();
+    for (final String key in <String>[
+      'opt_group_advanced',
+      'opt_connection_section_heading',
+      'opt_advancedConnection_label',
+      'opt_host_label',
+      'opt_token_label',
+      'opt_save_button',
+    ]) {
+      final String zhLabel = _extensionText('zh-CN.json', key);
+      final String enLabel = _extensionText('en.js', key);
+      expect(zh, contains(zhLabel), reason: key);
+      expect(kWebUiEnglish[zh], contains(enLabel), reason: key);
+      expect(serverReadme, contains(zhLabel), reason: key);
+      // Markdown 按宽度折行，折行处的空白不算。
+      expect(
+        dockerReadme.replaceAll(RegExp(r'\s+'), ' '),
+        contains(enLabel),
+        reason: key,
+      );
+    }
+    // 框名整个对上：「地址」是「主机或地址」的一部分，光 contains 查不出少写半截。
+    expect(zh, contains('「${_extensionText('zh-CN.json', 'opt_host_label')}」'));
+    expect(
+      serverReadme,
+      contains('「${_extensionText('zh-CN.json', 'opt_host_label')}」'),
+    );
+  });
+
   group('WebUI 英文表', () {
     test('页面里每条中文都有英文，且表里没有多余的键', () {
       final List<String> keys = _pageKeys();

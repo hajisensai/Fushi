@@ -115,9 +115,11 @@ import 'disk_room.dart' show HeavyRoom;
 import 'flutter_sdk_store.dart'
     show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
+import 'sched/sched_compile.dart' show kSchedCompileThreadsEnv;
 import 'sched/sched_session_queue.dart' show sessionMailbox;
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
+import 'sched/sched_jobserver.dart' show schedHandOnJobserver;
 import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
@@ -133,6 +135,7 @@ import 'test_flow/heavy_analyze_path.dart';
 import 'test_flow/heavy_analyze_split.dart';
 import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
+import 'test_flow/heavy_compile.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_guest.dart';
 import 'test_flow/heavy_guest_snapshot.dart';
@@ -348,6 +351,11 @@ Future<void> _main(List<String> args) async {
   // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for, held
   // to this machine's whole budget (heavyLocalBook).
   final int staticMb = testPlan?.bookMb ?? classified.bookedMb;
+  final HeavyCompile? compile = heavyCompileOf(
+    command,
+    classified.kind,
+    exists: (String p) => File(p).existsSync(),
+  );
   // An analyze books by what it analyzes (heavy_offload.dart
   // heavyAnalyzeScope): a part of a split whole-app analyze is not the
   // whole run.
@@ -370,6 +378,9 @@ Future<void> _main(List<String> args) async {
           verb: operation.verb,
           args: operation.args,
         ).memScope
+      // A coordinator's peak is that of every library it had built at once.
+      : classified.kind == HeavyKind.native
+      ? compile?.name
       : null;
   final List<HeavyHistoryEntry> recent = readHeavyHistory(
     heavyStateDir(),
@@ -394,7 +405,8 @@ Future<void> _main(List<String> args) async {
   final HeavyNeed need = HeavyNeed(
     kind: classified.kind,
     capMb: capOverride ?? classified.capMb,
-    bookMb: book.bookMb,
+    // What it starts books its own (tool/compile_slot.py).
+    bookMb: compile == HeavyCompile.coordinator ? 0 : book.bookMb,
     worktreeExclusive: classified.worktreeExclusive,
     light: classified.light,
   );
@@ -490,7 +502,8 @@ Future<void> _main(List<String> args) async {
     // booking authoritative. An explicit limit has the same precedence as
     // a measured booking (heavyLocalBook, which also holds it to this
     // machine's budget). Only the actual step peak goes into the journal.
-    bookMeasured: book.authoritative,
+    bookMeasured: compile == HeavyCompile.coordinator || book.authoritative,
+    compile: compile,
     memScope: memScope,
     remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
@@ -542,6 +555,7 @@ class _Heavy {
     required this.need,
     required this.commandCapMb,
     required this.bookMeasured,
+    required this.compile,
     required this.memScope,
     required this.remoteTestMemScope,
     required this.waitMax,
@@ -589,6 +603,9 @@ class _Heavy {
   /// explicitly set by --cap-mb) instead of estimating it again by kind.
   final bool bookMeasured;
 
+  /// How it compiles (test_flow/heavy_compile.dart); null: not at all.
+  final HeavyCompile? compile;
+
   /// What part of its kind this run is, for memory (heavy_offload.dart
   /// heavyAnalyzeScope); null: the kind as a whole.
   final String? memScope;
@@ -630,13 +647,17 @@ class _Heavy {
       entry = await SchedEntry.open(
         'heavy $label',
         log: (String l) => stderr.writeln(l),
+        compiles: compile?.waits ?? false,
       );
     } on SchedUnavailable catch (e) {
       stderr.writeln('heavy: $e; not running $label');
       return kSchedUnavailableExit;
     }
+    // One compile of a bigger run stays where that is.
+    final bool step =
+        entry.off == null && heavyLeaseSkipReason(Platform.environment) != null;
     try {
-      return switch (offload) {
+      return switch (step ? null : offload) {
         final HeavyOffloadTest t => await _offloadTest(entry, t),
         final HeavyOffloadAnalyze a => await _single(entry, a),
         final HeavyOffloadBuild b => await _single(entry, b),
@@ -1424,6 +1445,7 @@ class _Heavy {
           runKey: runKey,
           waitMax: heavyRemainingWait(waitMax, _nativeLockWaited),
           urgent: urgent,
+          compile: compile,
         ),
         onQueue: (SchedQueued q) {
           final String line =
@@ -1779,8 +1801,14 @@ class _LocalRun {
             ),
           )
         : null;
+    final int? threads = int.tryParse(
+      environment[kSchedCompileThreadsEnv] ??
+          environment['CMAKE_BUILD_PARALLEL_LEVEL'] ??
+          '',
+    );
+    final List<String> typed = <String>[h.executable, ...command.skip(1)];
     final List<String> argv =
-        twoStep ?? <String>[h.executable, ...command.skip(1)];
+        twoStep ?? (threads == null ? typed : heavyCompileArgv(typed, threads));
     final HeavyAnalyzeVia? via = openHeavyAnalyzeVia(
       planHeavyAnalyzeVia(
         kind: h.classified.kind,
@@ -1801,6 +1829,12 @@ class _LocalRun {
       log: (String l) => stderr.writeln(l),
     );
 
+    // Of a grant that is a compile itself. A build that shares goes through
+    // gradle, which passes on no open files.
+    final Map<String, String> compileEnv =
+        environment.containsKey(kSchedCompileThreadsEnv)
+        ? schedHandOnJobserver(environment)
+        : environment;
     final Stopwatch ranSw = Stopwatch()..start();
     // A cacheable run whose output goes to a pipe (an agent's tool call) is
     // teed, so a later cache hit can repeat its last lines (test count,
@@ -1837,7 +1871,13 @@ class _LocalRun {
       label: label,
       callerGone: h.caller.watching ? h.caller.gone : null,
       // A gate may wait for WSL or for its own lock: neither is this tree's.
-      cpuTime: slot == null || h.guest?.script != null ? null : job?.cpuTime,
+      // Nor is a compiler thread that what it starts waits for.
+      cpuTime:
+          slot == null ||
+              h.guest?.script != null ||
+              h.compile == HeavyCompile.coordinator
+          ? null
+          : job?.cpuTime,
       onLost: (HeavyRunLoss why) {
         stderr.writeln('heavy: $label: ${heavyRunLossText(why)}');
         switch (why) {
@@ -1890,7 +1930,7 @@ class _LocalRun {
             mode: via == null && tail == null
                 ? ProcessStartMode.inheritStdio
                 : ProcessStartMode.normal,
-            environment: environment,
+            environment: compileEnv,
           );
         } on ProcessException catch (e) {
           stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');

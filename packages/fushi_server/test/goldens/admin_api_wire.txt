@@ -50,6 +50,26 @@
 < 200 content-type: application/json; charset=utf-8
 {"ok":false}
 
+> GET /api/admin/pairing/extensions
+< 200 content-type: application/json; charset=utf-8
+{"tokens":[],"connection":{"running":false,"tls":true,"loopbackOnly":false,"port":38765,"inContainer":false,"publicUrls":[],"ignoredUrls":[]},"mining":null}
+
+> POST /api/admin/pairing/extensions {"name":5}
+< 400 content-type: application/json; charset=utf-8
+{"error":"name must be a string"}
+
+> POST /api/admin/pairing/extensions {"name":"a\nb"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"name must not contain control characters"}
+
+> POST /api/admin/pairing/extensions {"name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"name must be at most 64 characters"}
+
+> DELETE /api/admin/pairing/extensions/legacy-extension-no
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such browser extension token"}
+
 > GET /api/admin/libraries
 < 200 content-type: application/json; charset=utf-8
 {"libraries":[]}

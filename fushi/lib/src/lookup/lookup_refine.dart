@@ -29,11 +29,11 @@ typedef LookupRefineTokenizer =
 /// 单个查询词最多拆出的词块数：漫画 / PDF OCR 偶尔框进整行，块太多就成了一堵墙。
 const int kLookupRefineMaxChips = 24;
 
-/// 「一个词」的字符：字母（含 CJK、长音符、々）、数字、组合附加符；英文里夹在两个
-/// 字母之间的撇号 / 连字符（`don't`、`well-known`）算词内。其余（空白、标点、符号）
-/// 都是分隔。
+/// 「一个词」的字符：字母（含 CJK、长音符、々）、数字、组合附加符；词内撇号 / 连字符
+/// （`don't`、`well-known`）与天城文词内零宽连接/非连接符（`U+200C` / `U+200D`，如
+/// `कम्‍पनी`）只在两侧都是词字符时算词内。其余（空白、标点、符号）都是分隔。
 final RegExp _refineRunRegExp = RegExp(
-  r"[\p{L}\p{N}\p{M}]+(?:['’\-][\p{L}\p{N}\p{M}]+)*",
+  r"[\p{L}\p{N}\p{M}]+(?:['’\-\u200C\u200D][\p{L}\p{N}\p{M}]+)*",
   unicode: true,
 );
 
@@ -245,18 +245,22 @@ class _LookupRefinePanelState extends State<LookupRefinePanel> {
   @override
   Widget build(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
+    final Widget content = AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: FushiMotion.enter,
+      switchOutCurve: FushiMotion.exit,
+      child: _editing ? _buildField(context) : _buildChips(context),
+    );
+    // 结果页上方那一行与释义 WebView 同列：词块 ⇄ 输入框只交叉淡化，行高一次切到
+    // 终态，不套尺寸动画逐帧挤压平台视图（BUG-6974）。
+    if (widget.compact) return content;
     // 关动效（减少动态 / 墨水屏 / 测试）时 duration 归零：SDK AnimatedSize 零时长
     // 会在自己的 performLayout 里同步 markNeedsLayout 触发断言，统一走 FushiAnimatedSize。
     return FushiAnimatedSize(
       duration: duration,
       curve: FushiMotion.standard,
       alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: duration,
-        switchInCurve: FushiMotion.enter,
-        switchOutCurve: FushiMotion.exit,
-        child: _editing ? _buildField(context) : _buildChips(context),
-      ),
+      child: content,
     );
   }
 

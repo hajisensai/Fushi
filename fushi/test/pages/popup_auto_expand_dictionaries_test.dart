@@ -1,10 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/lookup/popup_display_settings.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/pref_defaults.dart';
 import '../helpers/source_guard.dart';
 
@@ -125,15 +125,11 @@ void main() {
   test('expanded count is rows x effective columns, capped like masonry', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
 
-    final int fn = js.indexOf('function autoExpandCount(');
-    expect(
-      fn,
-      greaterThanOrEqualTo(0),
-      reason: 'the row->block threshold must live in autoExpandCount()',
+    final String body = methodBody(
+      js,
+      'function autoExpandCount(',
+      lexicon: SourceLexicon.js,
     );
-    final int fnEnd = js.indexOf('\n}', fn);
-    expect(fnEnd, greaterThan(fn));
-    final String body = js.substring(fn, fnEnd);
 
     // rows x columns is the whole point: a bare row count (or a bare block
     // count) would reintroduce the ragged half-row the fix removes.
@@ -209,23 +205,18 @@ void main() {
       );
       final String js = file.readAsStringSync();
 
-      final int fn = js.indexOf('function createGlossarySection(');
-      expect(
-        fn,
-        greaterThanOrEqualTo(0),
-        reason: '${mirror.key}: createGlossarySection must exist',
+      final String body = methodBody(
+        js,
+        'function createGlossarySection(',
+        lexicon: SourceLexicon.js,
       );
-      // 切片锚到「决策块结尾」（`const summary = el(`）而不是一个魔数字符窗口：
-      // 窗口一旦被上面新增的注释顶出去，断言就会以「表达式不见了」的名义假红
-      // （BUG-2158 加注释时实测踩到过）。再用 maskJsComments 把注释换成等长空白，
-      // 保住原意——注释里复述一遍表达式不能把守卫骗绿。
-      final int decisionEnd = js.indexOf('const summary = el(', fn);
+      final int summary = body.indexOf('const summary = el(');
       expect(
-        decisionEnd,
-        greaterThan(fn),
-        reason: '${mirror.key}: createGlossarySection 的决策块结尾锚点没了',
+        body.indexOf(
+          'if (!perDictCollapsed && (autoExpanded || !window.collapseDictionaries))',
+        ),
+        inInclusiveRange(0, summary - 1),
       );
-      final String body = maskJsComments(js.substring(fn, decisionEnd));
 
       expect(
         body.contains(
@@ -296,27 +287,15 @@ void main() {
   });
 
   test('lookup settings slider min/max match the 0..6 clamp', () {
-    final String schema = File(
+    final DartSource schema = DartSource.file(
       'lib/src/settings/settings_schema_lookup.dart',
-    ).readAsStringSync();
-
-    final int item = schema.indexOf(
-      "id: 'lookup.popup_auto_expand_dictionaries'",
     );
-    expect(
-      item,
-      greaterThanOrEqualTo(0),
-      reason: 'the auto-expand slider item must exist',
-    );
-
-    // The slider min/max must equal the repository clamp range. Scope the
-    // window to this item (up to the next slider item) rather than a fixed
-    // character count, so extra item fields (visible/reader) cannot push
-    // min/max out of view.
-    final int next = schema.indexOf('SettingsSliderItem(', item);
-    final String window = schema.substring(
-      item,
-      next > item ? next : schema.length,
+    final String window = schema.code(
+      callsNamed(schema.unit, 'SettingsSliderItem').singleWhere(
+        (call) =>
+            namedArgumentOf(call, 'id')?.toSource() ==
+            "'lookup.popup_auto_expand_dictionaries'",
+      ),
     );
     expect(window.contains('min: 0'), isTrue);
     expect(window.contains('max: 6'), isTrue);

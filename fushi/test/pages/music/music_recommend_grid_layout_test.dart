@@ -13,6 +13,7 @@ import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout;
@@ -20,6 +21,8 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlock;
 import 'package:fushi/src/utils/components/fushi_poster_block.dart'
     show FushiPosterBlock;
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart'
+    show FushiIcon;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi_music/music_plugin_host.dart';
@@ -35,10 +38,10 @@ import '../../helpers/shortcut_scope.dart';
 /// 重复的歌单栏目并成一栏、榜单带前三首、其余曲目段宽窗两两并排，不出现取色色块。
 const String _pluginId = 'netease';
 
-MusicPluginManifest _manifest() =>
+MusicPluginManifest _manifest({String name = '网易云音乐'}) =>
     MusicPluginManifest.fromJson(<String, Object?>{
       'id': _pluginId,
-      'name': '网易云音乐',
+      'name': name,
       'version': '1.0.0',
       'api': 1,
       'capabilities': <String>['search', 'home', 'radio', 'playlist'],
@@ -133,6 +136,10 @@ class _Manager extends LocalMusicPluginManager {
 
   List<MusicPluginHomeSection> sections = _sections;
   final List<String> opened = <String>[];
+  List<InstalledMusicPlugin> installed = const <InstalledMusicPlugin>[];
+
+  @override
+  Future<List<InstalledMusicPlugin>> listInstalled() async => installed;
 
   @override
   MusicPluginSource source(String id) => _Source(this, id, sections, opened);
@@ -347,6 +354,7 @@ void main() {
     Size size, {
     ShellContentLayout layout = ShellContentLayout.grid,
     double textScale = 1,
+    Widget? body,
   }) async {
     LocaleSettings.setLocale(AppLocale.zhCn);
     tester.view.devicePixelRatio = 1;
@@ -367,10 +375,12 @@ void main() {
                 child: child!,
               ),
               home: Scaffold(
-                body: MusicPluginRecommendView(
-                  sources: <MusicPluginManifest>[_manifest()],
-                  showPersonal: false,
-                ),
+                body:
+                    body ??
+                    MusicPluginRecommendView(
+                      sources: <MusicPluginManifest>[_manifest()],
+                      showPersonal: false,
+                    ),
               ),
             ),
           ),
@@ -458,6 +468,70 @@ void main() {
     expect(find.byType(MusicPluginCollectionPage), findsNothing);
     // 空歌单会弹「不可播放」提示，等它收起。
     await tester.pumpAndSettle(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('手机窄屏：选中的来源名很长时下拉省略，不挤没页签、不溢出', (WidgetTester tester) async {
+    final String longName = '很' * 30;
+    app.manager.installed = <InstalledMusicPlugin>[
+      InstalledMusicPlugin(
+        id: _pluginId,
+        enabled: true,
+        info: MusicPluginPackageInfo(
+          manifest: _manifest(name: longName),
+          digest: 'd',
+          signer: null,
+          files: const <String>[],
+        ),
+      ),
+    ];
+    for (final double scale in <double>[1, 1.5]) {
+      await pump(
+        tester,
+        const Size(360, 800),
+        textScale: scale,
+        body: MusicLibraryPage(key: ValueKey<double>(scale)),
+      );
+      await tester.tap(key('music-library-online-tab'));
+      await tester.pumpAndSettle();
+
+      final Finder menu = key('music-recommend-source-menu');
+      final double shortWidth = tester.getSize(menu).width;
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(key('music-recommend-source-plugin:$_pluginId'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'x $scale');
+      expect(
+        find.descendant(of: menu, matching: find.text(longName)),
+        findsOneWidget,
+      );
+
+      // 下拉整枚（含箭头）在屏内，点得到。
+      final Finder arrow = find.descendant(
+        of: menu,
+        matching: find.byType(FushiIcon),
+      );
+      expect(tester.getSize(menu).width, greaterThan(shortWidth));
+      expect(tester.getRect(arrow).right, lessThanOrEqualTo(360));
+      expect(menu.hitTestable(), findsOneWidget);
+      // 页签至少留住与下拉一样宽的一段（减去两者的间距），三个都点得到。
+      final Finder tabs = key('music-library-online-subtabs');
+      expect(
+        tester.getSize(tabs).width,
+        greaterThanOrEqualTo(tester.getSize(menu).width - 12.5),
+      );
+      for (final MusicLibrarySection s in <MusicLibrarySection>[
+        MusicLibrarySection.recommend,
+        MusicLibrarySection.sources,
+        MusicLibrarySection.plugins,
+      ]) {
+        final Finder tab = key('music-online-tab-${s.name}');
+        await tester.ensureVisible(tab);
+        await tester.pumpAndSettle();
+        expect(tab.hitTestable(), findsOneWidget, reason: '${s.name} x $scale');
+      }
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

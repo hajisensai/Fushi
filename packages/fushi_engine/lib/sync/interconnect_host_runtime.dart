@@ -21,6 +21,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
@@ -88,17 +89,19 @@ final class InterconnectHostTls {
 
 /// 吊销一台已配对设备：删配对行，连同它的「我的设备」标记与设备钥匙指纹。返回是否真的删了行。
 /// host 没在跑时（CLI）直接调它；在跑时走 [InterconnectHostRuntime.revokePeer]，那边还会让 server
-/// 重读凭据。
+/// 重读凭据。签给浏览器扩展的凭据不是设备：那些 id 在这里删不掉（走 [revokeBrowserExtensionToken]）。
 Future<bool> revokeInterconnectPairedPeer(
   FushiDatabase db,
   String peerId,
 ) async {
+  final InterconnectPeerKind kind = interconnectPeerKindOf(peerId);
+  if (kind == InterconnectPeerKind.browserExtension) return false;
   return db.writeLockedTransaction(() async {
     final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
       db,
     );
     final int deleted = await db.revokePairedPeer(peerId);
-    if (deleted > 0 && !peerId.startsWith(kFushiLegacyPeerIdPrefix)) {
+    if (deleted > 0 && kind == InterconnectPeerKind.device) {
       // 没有钥匙就没有可核对的身份：不留退役记录，否则这台设备再也证明不了自己、永远配不回来。
       final String? key = (await owners.deviceKeyFingerprints())[peerId];
       if (key != null) {
@@ -234,12 +237,14 @@ final class InterconnectHostRuntime {
     _onPairedPeersChanged();
   }
 
-  /// 装配的 `pairedPeerCredentialsProvider`：全部未吊销的已配对设备凭据（peerId → token）。吊销 =
-  /// 删行，所以读全表；server 按 peerId 的 `legacy-` 前缀区分旧 client 的行（BUG-4393）。
+  /// 装配的 `pairedPeerCredentialsProvider`：全部未吊销的已配对设备凭据（peerId → 持有者出示的口令，
+  /// [presentedPeerCredential]）。吊销 = 删行，所以读全表（含签给浏览器扩展的凭据）；server 按
+  /// [interconnectPeerKindOf] 归类（BUG-4393）。
   Future<Map<String, String>> loadPairedPeerCredentials() async {
     final List<FushiPairedPeerRow> peers = await _database().getPairedPeers();
     return <String, String>{
-      for (final FushiPairedPeerRow p in peers) p.peerId: p.token,
+      for (final FushiPairedPeerRow p in peers)
+        p.peerId: presentedPeerCredential(p),
     };
   }
 
@@ -249,12 +254,42 @@ final class InterconnectHostRuntime {
       _database(),
       peerId,
     );
-    if (deleted) {
-      _peerNames.built?.forget();
-      _server?.invalidatePeerTokenCache();
-      _onPairedPeersChanged();
-    }
+    if (deleted) _credentialsChanged();
     return deleted;
+  }
+
+  /// 签一枚浏览器扩展凭据（[name] 见 [normalizeBrowserExtensionTokenName]，null = 不起名字）。token 只从这里
+  /// 返回一次，之后哪儿都查不到；在跑的 server 立即认它。
+  Future<({BrowserExtensionToken entry, String token})> issueExtensionToken({
+    required String? name,
+  }) async {
+    final ({BrowserExtensionToken entry, String token}) issued =
+        await insertBrowserExtensionToken(
+          _database(),
+          name: normalizeBrowserExtensionTokenName(name),
+          now: DateTime.now(),
+        );
+    engineLog.logDiagnostic(
+      'InterconnectHostRuntime',
+      'extension token issued: ${issued.entry.name ?? issued.entry.id}',
+    );
+    _credentialsChanged();
+    return issued;
+  }
+
+  /// 吊销一枚浏览器扩展凭据，返回是否真的删了（设备的 peerId 在这里删不掉）。它派生的词典媒体 key、音频票
+  /// 一起失效。
+  Future<bool> revokeExtensionToken(String id) async {
+    final bool deleted = await revokeBrowserExtensionToken(_database(), id);
+    if (deleted) _credentialsChanged();
+    return deleted;
+  }
+
+  /// 凭据表变了：作废设备名缓存与 server 的凭据快照（下一个请求即按新表判），再通知宿主。
+  void _credentialsChanged() {
+    _peerNames.built?.forget();
+    _server?.invalidatePeerTokenCache();
+    _onPairedPeersChanged();
   }
 
   /// 库换代了（切档案 / 恢复备份 / 重试开库 / 迁移数据目录）：[_database] 从此交出另一条连接，配对表
@@ -403,7 +438,7 @@ final class _PeerNameCache {
   Future<Map<String, String>> load() async {
     final Map<String, String> names = <String, String>{
       for (final FushiPairedPeerRow p in await _db.getPairedPeers())
-        p.token: p.deviceName ?? '',
+        presentedPeerCredential(p): p.deviceName ?? '',
     };
     return byToken = names;
   }

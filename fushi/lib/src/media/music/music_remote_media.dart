@@ -14,6 +14,10 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/music_track_path.dart'
+    show isMusicRemoteSourceTrack;
+export 'package:fushi_engine/media/music/music_track_path.dart'
+    show isMusicRemoteSourceTrack;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show isFushiHostMusicPath;
 import 'package:fushi_engine/media/music/youtube_music_identity.dart'
@@ -58,17 +62,6 @@ bool musicItemResolvesStream(MusicPlayItem? item) {
   if (isYoutubeMusicTrackPath(item.path)) return true;
   if (isFushiHostMusicPath(item.path)) return true;
   return isMusicRemoteSourceTrack(sourceId: item.sourceId, path: item.path);
-}
-
-/// 曲库曲目属于网络音乐来源（有 [sourceId]、[path] 是 `sftp://` / http(s) 条目地址）：
-/// 本机没有这个文件——响度测量、同目录 sidecar、标签回写这类按本地文件工作的功能跳过它。
-/// 服务器曲库曲目（http 但没有 sourceId）不算。
-bool isMusicRemoteSourceTrack({required int? sourceId, required String path}) {
-  if (sourceId == null) return false;
-  final String lower = path.toLowerCase();
-  return lower.startsWith('sftp://') ||
-      lower.startsWith('https://') ||
-      lower.startsWith('http://');
 }
 
 /// 真 app 实现：按来源行解析，解析器按来源缓存。

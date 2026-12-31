@@ -23,6 +23,8 @@ import 'package:fushi_engine/media/import/epub_backed_srt_book.dart'
     show epubBackedSrtBookUid;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
+import 'package:fushi_engine/platform/file_hard_link.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
     show audiobookContentState;
 import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
@@ -441,11 +443,15 @@ class SyncAssetPackageService {
   ///
   /// [relativePaths]：清单里的路径只写包内名字，不写本机绝对路径（要分享给别人的包：绝对路径
   /// 里有系统用户名）。读端只拿它当 `resources` 的键，两种写法都认。
+  ///
+  /// [omit]：收端已经有的文件内容（增量包，`audiobook_partial_package.dart`）。内容在里面的
+  /// 文件不进包，只在清单的 `reuse` 段按内容指明。只能发给认得 `reuse` 的收端。
   Future<File> exportAudioDatabasePackage({
     required String srtBookUid,
     required File outputFile,
     String? bookKey,
     bool relativePaths = false,
+    Set<AudiobookPackageFile> omit = const <AudiobookPackageFile>{},
   }) async {
     final SrtBookRow srtBook = (await _db.getSrtBookByUid(srtBookUid))!;
     final String effectiveBookKey = (bookKey != null && bookKey.isNotEmpty)
@@ -549,6 +555,18 @@ class SyncAssetPackageService {
       archivePathToSource['resources/$name'] = chapterManifest.path;
     }
 
+    final Map<String, Object?> reuse = <String, Object?>{};
+    if (omit.isNotEmpty) {
+      final Map<String, AudiobookPackageFile> digests =
+          await digestAudiobookFiles(resourceNames.keys);
+      for (final MapEntry<String, String> e in resourceNames.entries) {
+        final AudiobookPackageFile? file = digests[e.key];
+        if (file == null || !omit.contains(file)) continue;
+        archivePathToSource.remove('resources/${e.value}');
+        reuse[e.value] = file.toJson();
+      }
+    }
+
     // 这份包是 host 哪一版内容打的（与互联清单的 `contentRevision`、导出缓存的
     // 版本同一个值）。在打包前算：文件若在打包途中又变了，记下的只会比包旧——下载端
     // 最多多提示一次「有更新」，不会漏报。旧导入端忽略未知键。
@@ -572,6 +590,7 @@ class SyncAssetPackageService {
       },
       'cues': cues.map(_audioCueManifest).toList(),
       'resources': resourceNames,
+      if (reuse.isNotEmpty) kAudiobookPackageReuseKey: reuse,
       // 只在真有缺失时出现：健康包与旧包同形（旧导入端忽略未知键，向后兼容）。
       // 导出**不因部分缺失整包失败**——一本书缺 1 个文件不该让整个备份/同步中断，
       // 拒绝落库的判断留给导入端（它才知道哪些资源是必需的）。
@@ -597,7 +616,8 @@ class SyncAssetPackageService {
 
   /// 后台同步用的 [importAudioDatabasePackage]：本机这本书已不是 [expected] 那一版、或正装
   /// 在播放器里时**返回**拒绝的原因（本机那份没动，下一轮重新判，不是失败）；装好了返回
-  /// null。坏包、断流、磁盘满等真正的失败照旧抛。
+  /// null。坏包、断流、磁盘满等真正的失败照旧抛；增量包引用的文件没了
+  /// （[AudiobookReuseMissingException]）也抛——那不是「下一轮再说」，是当场改用整包。
   Future<AudiobookInstallRefused?> installAudioDatabasePackageIfUnchanged({
     required File packageFile,
     required Directory audioDatabaseRoot,
@@ -612,6 +632,8 @@ class SyncAssetPackageService {
         expected: expected,
       );
       return null;
+    } on AudiobookReuseMissingException {
+      rethrow;
     } on AudiobookInstallRefused catch (refused) {
       return refused;
     }
@@ -675,6 +697,7 @@ class SyncAssetPackageService {
         missingAtExport: missingAtExport,
         unresolvedAudioRoots: unresolvedAudioRoots,
         cues: _listValue(manifest, 'cues'),
+        reuse: manifest[kAudiobookPackageReuseKey],
         expected: expected,
         stopPlayback: stopPlayback,
       );
@@ -839,10 +862,12 @@ class SyncAssetPackageService {
       'coverPath',
     );
 
-    await _extractResourcesInIsolate(
-      packagePath: packageFile.path,
-      targetDirPath: targetDir.path,
-      prefix: 'resources',
+    await _unpackVersion(
+      staged: staged,
+      packageFile: packageFile,
+      reuse: manifest[kAudiobookPackageReuseKey],
+      identity: bookKey,
+      audioPaths: audioPaths,
     );
     await _requireExtracted(
       targetDir,
@@ -990,6 +1015,7 @@ class SyncAssetPackageService {
     required List<String> missingAtExport,
     required List<String> unresolvedAudioRoots,
     required List<Object?> cues,
+    required Object? reuse,
     required AudiobookExpectedContent? expected,
     required bool stopPlayback,
   }) async {
@@ -1008,6 +1034,7 @@ class SyncAssetPackageService {
         missingAtExport: missingAtExport,
         unresolvedAudioRoots: unresolvedAudioRoots,
         cues: cues,
+        reuse: reuse,
         uid: uid,
         expected: expected,
         stopPlayback: stopPlayback,
@@ -1024,6 +1051,7 @@ class SyncAssetPackageService {
     required List<String> missingAtExport,
     required List<String> unresolvedAudioRoots,
     required List<Object?> cues,
+    required Object? reuse,
     required String uid,
     required AudiobookExpectedContent? expected,
     required bool stopPlayback,
@@ -1064,10 +1092,12 @@ class SyncAssetPackageService {
       'coverPath',
     );
 
-    await _extractResourcesInIsolate(
-      packagePath: packageFile.path,
-      targetDirPath: targetDir.path,
-      prefix: 'resources',
+    await _unpackVersion(
+      staged: staged,
+      packageFile: packageFile,
+      reuse: reuse,
+      identity: uid,
+      audioPaths: audioPaths,
     );
     await _requireExtracted(targetDir, <String>[
       ...audioPaths,
@@ -1697,6 +1727,74 @@ class SyncAssetPackageService {
         srtBook: await _pairedSrtRowFor(bookKey),
       );
 
+  /// wire 身份为 [identity] 的有声书登记的每个文件的内容身份：路径 → 身份（盘上没有的不在
+  /// 里面）。增量包两头都用它：发送方报自己有什么，收端看其中哪些已经有了。
+  Future<Map<String, AudiobookPackageFile>> audiobookFileDigests(
+    String identity,
+  ) async {
+    final AudiobookIdentityRows? rows =
+        await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+    if (rows == null || !rows.exists) {
+      return <String, AudiobookPackageFile>{};
+    }
+    return digestAudiobookFiles(
+      _registeredBookFiles(
+        audiobook: rows.audiobooksRow,
+        srtBook: rows.srtBook,
+      ),
+    );
+  }
+
+  /// 把一份包的文件全部放进 [staged]：包里带的解出来，[reuse]（清单的 `reuse` 段）指明的从
+  /// 本机 [identity] 这本书现有的文件里取。之后 [staged] 自成完整的一套，后面的核对、切换、
+  /// 回收都不必知道它是不是增量包。
+  ///
+  /// 沿用的音频（[audioPaths] 里的）若已在某个版本目录里就硬链接，不占第二份空间：版本目录
+  /// 里的文件从不原地改写（[_StagedAudiobook]）。其余一律复制——用户自己目录里的原件随时可能
+  /// 被原地编辑，链接过去会跟着变。
+  Future<void> _unpackVersion({
+    required _StagedAudiobook staged,
+    required File packageFile,
+    required Object? reuse,
+    required String identity,
+    required List<String> audioPaths,
+  }) async {
+    await _extractResourcesInIsolate(
+      packagePath: packageFile.path,
+      targetDirPath: staged.dir.path,
+      prefix: 'resources',
+    );
+    final Map<String, AudiobookPackageFile> wanted = _reusedFiles(reuse);
+    if (wanted.isEmpty) return;
+    final Map<AudiobookPackageFile, String> own =
+        <AudiobookPackageFile, String>{
+          for (final MapEntry<String, AudiobookPackageFile> e
+              in (await audiobookFileDigests(identity)).entries)
+            e.value: e.key,
+        };
+    final Set<String> audio = audioPaths.map(p.canonicalize).toSet();
+    await staged.dir.create(recursive: true);
+    for (final MapEntry<String, AudiobookPackageFile> e in wanted.entries) {
+      final String? source = own[e.value];
+      if (source == null) throw AudiobookReuseMissingException(identity);
+      final String target = p.join(staged.dir.path, e.key);
+      // 沿用的文件只放到空位上：包里又带了同名的一份就是坏包，不猜用哪份。
+      if (await File(target).exists()) {
+        throw FormatException('Package entry ${e.key} is also reused');
+      }
+      final bool linkable =
+          audio.contains(p.canonicalize(target)) &&
+          _StagedAudiobook.owns(staged.bookDir, source);
+      if (linkable && tryCreateHardLink(source, target)) continue;
+      try {
+        await File(source).copy(target);
+      } on PathNotFoundException {
+        throw AudiobookReuseMissingException(identity);
+      }
+    }
+    carryAudiobookDigests(staged.dir, wanted);
+  }
+
   /// 整组换 cue（整包更新 / 只更新字幕），本机听书断点按**真实时间位置**跟着换编码（BUG-3251，
   /// 与 `AudiobookRepository.saveCues` 同口径，BUG-3197）：全书毫秒按 cue 推出的
   /// 文件时长编码，换字幕不换算，多文件有声书的断点就落到别的文件 / 偏移。
@@ -2089,6 +2187,20 @@ String? _resourceName(Map<String, Object?> resources, String sourcePath) {
   return name is String ? name : null;
 }
 
+/// 清单的 `reuse` 段：包内文件名 → 内容身份；没有这一段（整包）→ 空。对端数据，文件名必须是
+/// 单个路径段。
+Map<String, AudiobookPackageFile> _reusedFiles(Object? raw) {
+  if (raw == null) return const <String, AudiobookPackageFile>{};
+  if (raw is! Map || raw.length > kAudiobookPartialMaxFiles) {
+    throw const FormatException('Invalid package field: reuse');
+  }
+  return <String, AudiobookPackageFile>{
+    for (final MapEntry<Object?, Object?> e in raw.entries)
+      _requireSinglePathSegment('${e.key}', 'reuse'):
+          AudiobookPackageFile.fromJson(e.value),
+  };
+}
+
 /// 解包之后、写库之前核对：[paths]（必需资源的落地路径）每一个都真的在盘上。manifest 的
 /// `resources` 登记了、zip 里却没有这一条的包，走到这里才看得出来。
 ///
@@ -2129,7 +2241,7 @@ Future<void> _discardOwned(FushiDatabase db, FileSystemEntity entity) async {
 class _StagedAudiobook {
   _StagedAudiobook._(this.bookDir, this.dir);
 
-  static const String _prefix = 'rev-';
+  static const String _prefix = kAudiobookVersionDirPrefix;
 
   /// 本进程里正在安装的版本目录：清理旧版本时不碰它们。
   static final Set<String> _active = <String>{};
@@ -2171,6 +2283,13 @@ class _StagedAudiobook {
       }
       _active.remove(key);
     }
+  }
+
+  /// [path] 是不是 [bookDir] 某个版本目录里的文件（只由安装写下、之后不改）。
+  static bool owns(Directory bookDir, String path) {
+    final Directory version = File(path).parent;
+    return p.basename(version.path).startsWith(_prefix) &&
+        p.equals(version.parent.path, bookDir.path);
   }
 
   /// [bookDir] 里已有的版本目录，不含正在安装的。

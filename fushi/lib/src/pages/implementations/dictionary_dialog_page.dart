@@ -1751,7 +1751,9 @@ class _DictionaryDialogPageState extends BasePageState {
     if (!DictionaryDownloader.availableLanguages.containsKey(selectedLang)) {
       selectedLang = 'en';
     }
-    var selectedLearningLang = 'ja';
+    var selectedLearningLang = DictionaryDownloader.initialLearningLanguage(
+      appModel.defaultContentLanguage,
+    );
     var workingCatalog = DictionaryDownloader.catalogForLearningLang(
       learningLang: selectedLearningLang,
       glossLang: selectedLang,

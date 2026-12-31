@@ -20,6 +20,7 @@ import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_audiobook_fetch.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show remoteAudiobookRevisionKeyForBook;
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
@@ -1515,13 +1516,20 @@ Future<void> _downloadLiveAudiobookFor(
     ),
   );
   try {
-    await backend.getRemoteAudiobook(remoteBookKey, audioTmp);
-    await SyncAssetPackageService(db: db).importAudioDatabasePackage(
-      packageFile: audioTmp,
-      audioDatabaseRoot: audioRoot,
-      bookKeyOverride: localBookKey,
-      // 用户自己点的下载：本机这本正在播的话，新文件就绪后停下再换（BUG-6374）。
-      stopPlayback: true,
+    final SyncAssetPackageService packages = SyncAssetPackageService(db: db);
+    await fetchRemoteAudiobook(
+      client: backend,
+      packages: packages,
+      remoteIdentity: remoteBookKey,
+      localIdentity: localBookKey,
+      dest: audioTmp,
+      install: () => packages.importAudioDatabasePackage(
+        packageFile: audioTmp,
+        audioDatabaseRoot: audioRoot,
+        bookKeyOverride: localBookKey,
+        // 用户自己点的下载：本机这本正在播的话，新文件就绪后停下再换（BUG-6374）。
+        stopPlayback: true,
+      ),
     );
     await recordRemoteAudiobookPackageDownload(
       db: db,

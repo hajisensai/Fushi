@@ -646,6 +646,11 @@ void main() {
 
         expect(pkg.existsSync(), isTrue);
         expect(pkg.lengthSync(), greaterThan(0));
+
+        // 反馈 39Tv_85pG7：老清单按标题寻址，标题里有分隔符也取得到（书名只查库）。
+        final File byTitle = await svc.exportBook(displayTitle);
+        addTearDown(() => byTitle.parent.deleteSync(recursive: true));
+        expect(byTitle.lengthSync(), greaterThan(0));
       },
     );
 

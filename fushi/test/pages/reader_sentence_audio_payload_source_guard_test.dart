@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-300 source guard：有声书文字跟随高亮在阅读器里不显示，根因是 reader 的
@@ -22,30 +23,21 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 不变量：① reader 路径复用 buildSasayakiPayload；② buildSasayakiPayload 必含
 /// `'text': cue.text`。撤修复（退回手写漏 text 的内联 payload）会让本守卫转红。
 void main() {
-  final String readerSrc = readReaderPageSource();
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
+  final String body = reader.bodyCode('_prepareSentenceAudioCuesJson');
   final String bridgeSrc = File(
     'lib/src/media/audiobook/audiobook_bridge.dart',
   ).readAsStringSync();
 
   /// 截取 _prepareSentenceAudioCuesJson 方法体：从其签名到下一个方法
   /// _prepareAudiobookBridge 之前（reader 文件里这两个方法相邻）。
-  final int prepStart = readerSrc.indexOf(
-    'Future<String?> _prepareSentenceAudioCuesJson() async {',
-  );
-  final int injectStart = readerSrc.indexOf(
-    '_prepareAudiobookBridge() async {',
-  );
-
-  test('方法边界可定位（防止守卫因重命名而失效）', () {
-    expect(prepStart, greaterThanOrEqualTo(0));
-    expect(injectStart, greaterThan(prepStart));
-  });
+  final DartSource bridge = DartSource(bridgeSrc);
 
   test('_prepareSentenceAudioCuesJson 走桥接层的 payload 构造（含 text 的契约）', () {
     // reader 取本章 payload 走挂在整书 cue 列表上的派生索引
     // （AudiobookBridge.sentenceAudioCueIndexFor(...).payloadFor(章)）；它与
     // buildSentenceAudioPayload 共用同一个单条构造函数，见下一条。
-    final String body = readerSrc.substring(prepStart, injectStart);
+
     expect(
       body.contains('AudiobookBridge.sentenceAudioCueIndexFor('),
       isTrue,
@@ -62,13 +54,9 @@ void main() {
       2,
       reason: 'payload 单条只许有一处构造（字段契约不分叉）：两条路径各调一次',
     );
-    final int entryStart = bridgeSrc.indexOf(
-      'static Map<String, dynamic> _sentenceAudioPayloadEntry(',
-    );
-    expect(entryStart, greaterThanOrEqualTo(0));
     expect(
-      bridgeSrc.indexOf("'text': cue.text", entryStart),
-      greaterThan(entryStart),
+      bridge.bodyCode('_sentenceAudioPayloadEntry'),
+      contains("'text': cue.text"),
     );
     expect(
       RegExp(r"'text': cue\.text").allMatches(bridgeSrc).length,
@@ -78,7 +66,6 @@ void main() {
   });
 
   test('_prepareSentenceAudioCuesJson 不再手写内联 payload map（会漏 text）', () {
-    final String body = readerSrc.substring(prepStart, injectStart);
     expect(
       body.contains('payload.add(<String, dynamic>{'),
       isFalse,
@@ -87,11 +74,11 @@ void main() {
   });
 
   test('buildSentenceAudioPayload 的 payload 契约必含 cue 原文 text', () {
-    final int start = bridgeSrc.indexOf(
-      'static List<Map<String, dynamic>> buildSentenceAudioPayload(',
+    expect(
+      bridge.bodyCode('buildSentenceAudioPayload'),
+      contains('_sentenceAudioPayloadEntry(cue, frag)'),
     );
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = bridgeSrc.substring(start);
+    final String body = bridge.bodyCode('_sentenceAudioPayloadEntry');
     expect(
       body.contains("'text': cue.text"),
       isTrue,

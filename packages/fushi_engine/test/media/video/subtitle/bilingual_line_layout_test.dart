@@ -35,8 +35,28 @@ void main() {
           bottom: SubtitleLineScript.latin,
         ),
       );
+      expect(
+        detectBilingualLineLayout(<List<String>>[
+          <String>['आज मौसम अच्छा है।', 'The weather is nice today.'],
+          <String>['हम पार्क में जाएंगे।', 'We will go to the park.'],
+          <String>['मैं iPhone उपयोग करता हूँ।', 'I use an iPhone.'],
+          <String>['।।।'],
+        ]),
+        const BilingualLineLayout(
+          top: SubtitleLineScript.devanagari,
+          bottom: SubtitleLineScript.latin,
+        ),
+      );
     },
   );
+
+  test('classifySubtitleLine: Devanagari letters vs punctuation/digits', () {
+    expect(
+      classifySubtitleLine('नमस्ते दुनिया।'),
+      SubtitleLineScript.devanagari,
+    );
+    expect(classifySubtitleLine('।।। १२३'), SubtitleLineScript.neutral);
+  });
 
   test('layout: not bilingual', () {
     // 单语、两行对白都是日语。
@@ -75,5 +95,15 @@ void main() {
     expect(_boundary(<String>['そうだね']), isNull);
     expect(_boundary(<String>['名前は', 'まだない']), isNull);
     expect(_boundary(<String>['OK', 'そうだね']), isNull);
+    expect(
+      _boundary(
+        <String>['आज मौसम अच्छा है।', 'The weather is nice today.'],
+        const BilingualLineLayout(
+          top: SubtitleLineScript.devanagari,
+          bottom: SubtitleLineScript.latin,
+        ),
+      ),
+      1,
+    );
   });
 }

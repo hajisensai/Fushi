@@ -147,6 +147,79 @@ void main() {
       expect(detectSubtitleLanguage('ep01.fr.srt'), isNull); // 白名单外
       expect(detectSubtitleLanguage('ep01.1080p.srt'), isNull);
     });
+
+    test('复合标记、台标与白名单外语言不挡住日 / 中 / 英', () {
+      const Map<String, String?> cases = <String, String?>{
+        'Show 01 [CHS_JPN].ass': 'zh',
+        'Show 01 [JP-SC].ass': 'ja',
+        'Show 01 [sc-jp].ass': 'zh',
+        'Show.01.ENG-JPN.srt': 'en',
+        'Show.01.English-SDH.srt': 'en',
+        '[BS][JPN] Show 01.ass': 'ja',
+        'Watch (It) [JPN].srt': 'ja',
+        'Say.It [JPN].srt': 'ja',
+        'No.Game.No.[JPN].srt': 'ja',
+        'Show 日本語.fr.srt': 'ja',
+        'Show.S01E01.ja[cc].srt': 'ja',
+        'Show 日文简体.srt': 'zh',
+      };
+      cases.forEach((String name, String? want) {
+        expect(detectSubtitleLanguage(name), want, reason: name);
+      });
+    });
+
+    test('印地语标记：.hi. / .hin. / [Hindi] / 天城文标记；不误判英文 hi 或听障 [HI]', () {
+      expect(detectSubtitleLanguage('ep01.hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('ep01.hin.ass'), 'hi');
+      expect(detectSubtitleLanguage('ep01.hi-IN.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show.S01E01.WEBRip.hi[cc].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show.S01E01.TV.hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [BD].hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('ep01.hindi.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [Hindi].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show (Hindi).srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [HIN].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show (HIN).srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [hi-IN].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show हिन्दी.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show हिंदी.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show 印地语.srt'), 'hi');
+      // 英文标题里的裸词 hi 与听障标记 [HI] / .en.hi.srt 不误判成印地语。
+      expect(detectSubtitleLanguage('Hi Score Girl - 01.srt'), isNull);
+      expect(detectSubtitleLanguage('Say Hi.srt'), isNull);
+      expect(detectSubtitleLanguage('High School DxD - 01.srt'), isNull);
+      expect(detectSubtitleLanguage('Show [HI].srt'), isNull);
+      expect(detectSubtitleLanguage('Show (HI).srt'), isNull);
+      expect(detectSubtitleLanguage('Show [HI-CC].srt'), isNull);
+      expect(detectSubtitleLanguage('Show [HI-EN].srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-sdh.srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-cc.srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-forced.srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-en.srt'), isNull);
+      expect(detectSubtitleLanguage('Movie.Hi-Fi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show [Hi-Fi].srt'), isNull);
+      expect(detectSubtitleLanguage('Movie.Hi-Def.srt'), isNull);
+      expect(detectSubtitleLanguage('Movie.2024.1080p.WEB-DL.HI.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.en.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.eng.HI.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.English.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.fr.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.de.HI.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.nl.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.sv.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.ms.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.en.forced.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.en.1080p.HI.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.en.2.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show [en].hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show (English).hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show [zh-Hans].hi.srt'), 'zh');
+      expect(detectSubtitleLanguage('Show [hi-Deva].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [fr].hi.srt'), isNull);
+      // 普通片名词 / 年份不越过误判为挪威语或意大利语。
+      expect(detectSubtitleLanguage('No.Game.No.Life.hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('It.2017.hi.srt'), 'hi');
+    });
   });
 
   group('buildListFilesUri (TODO-674)', () {
@@ -171,6 +244,8 @@ void main() {
     test('结尾集号带字幕扩展名 + 语言子标签', () {
       // `.srt` 扩展名 + `.ja` 语言子标签都被剥掉后才能命中破折号集号。
       expect(parseSubtitleEpisode('[Group] Show - 12.ja.srt'), 12);
+      expect(parseSubtitleEpisode('[Group] Show - 12.hi.srt'), 12);
+      expect(parseSubtitleEpisode('[Group] Show - 12.hin.srt'), 12);
       expect(parseSubtitleEpisode('Show - 05.srt'), 5);
     });
 

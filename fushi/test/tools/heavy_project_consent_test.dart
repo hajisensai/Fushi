@@ -498,6 +498,10 @@ void main() {
       git(<String>['commit', '-q', '-m', 'restricted']);
       expect(await source(), isNull);
       File('$root/.env').deleteSync();
+      expect(await source(), isNotNull);
+      put('$root/ios/AuthKey_ABC123.p8', 'fixture');
+      expect(await source(), isNull);
+      File('$root/ios/AuthKey_ABC123.p8').deleteSync();
       put('$root/.aws/credentials', 'fixture');
       expect(await source(), isNull);
       File('$root/.aws/credentials').deleteSync();

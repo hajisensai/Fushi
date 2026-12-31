@@ -221,6 +221,7 @@
   "settings_reading_spread_mode_hint": "Benachbarte ganzseitige Illustrationskapitel zu einer Doppelseite zusammenfassen, z. B. gegenüberliegende Seiten. „Automatisch“ folgt den Doppelseiten-Hinweisen des Buchs, dann dem Abgleich der Bildränder.",
   "settings_reading_summary": "Layout, Umblättern und Leseoberfläche",
   "settings_reading_text_justify_hint": "Jede Zeile an beiden Seitenrändern ausrichten.",
+  "settings_reading_vert_corner_quotes_hint": "Zeigt in vertikal gesetzten chinesischen Büchern typografische Anführungszeichen als 「」, in als vereinfachtes Chinesisch gekennzeichneten Büchern als 『』. Der Buchtext bleibt unverändert.",
   "settings_reading_vert_kerning_hint": "Abstände zwischen Satzzeichen und Kana in vertikalem Text verringern.",
   "settings_reading_vpal_hint": "Die proportionalen vertikalen Breiten der Schrift (OpenType vpal) für engere Satzzeichen verwenden.",
   "settings_reset_to_default": "Auf Standard zurücksetzen",

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// 2026-09-23 用户诉求：滚动（连续）模式下查词后继续滚动正文（横排/竖排）即关闭
@@ -27,38 +29,21 @@ void main() {
     ).readAsStringSync().replaceAll('\r\n', '\n');
   });
 
-  String bodyOf(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNonNegative, reason: '$signature 缺失');
-    int depth = 0;
-    for (int i = source.indexOf('{', start); i < source.length; i++) {
-      if (source[i] == '{') depth++;
-      if (source[i] == '}' && --depth == 0) {
-        return source.substring(start, i + 1);
-      }
-    }
-    fail('$signature 括号不配对');
-  }
-
   test('base page wires the scroll channel into the barrier', () {
     expect(base, contains('scrollDismissAxis: dismissBarrierScrollAxis,'));
     expect(base, contains('onScrollDismiss: onDismissBarrierScrollDrag,'));
   });
 
   test('gate = continuous mode && user preference', () {
-    final String gate = reader.substring(
-      reader.indexOf('bool get _dismissPopupOnScrollActive =>'),
-      reader.indexOf(
-        ';',
-        reader.indexOf('bool get _dismissPopupOnScrollActive'),
-      ),
-    );
+    final String gate = DartSource(
+      reader,
+    ).bodyCode('_dismissPopupOnScrollActive');
     expect(gate, contains('isContinuousMode == true'));
     expect(gate, contains('ReaderFushiSource.instance.dismissPopupOnScroll'));
   });
 
   test('scroll axis follows writing mode and the gate', () {
-    final String axis = bodyOf(reader, 'Axis? get dismissBarrierScrollAxis');
+    final String axis = DartSource(reader).bodyCode('dismissBarrierScrollAxis');
     expect(axis, contains('if (!_dismissPopupOnScrollActive) return null;'));
     expect(axis, contains("startsWith('vertical')"));
     expect(
@@ -69,10 +54,9 @@ void main() {
   });
 
   test('wheel over the barrier is gated, closes the stack and forwards', () {
-    final String wheel = bodyOf(
+    final String wheel = DartSource(
       reader,
-      'void onDismissBarrierPointerSignal(PointerSignalEvent event)',
-    );
+    ).bodyCode('onDismissBarrierPointerSignal');
     expect(wheel, contains('!_dismissPopupOnScrollActive'));
     expect(wheel, contains('clearDictionaryResult();'));
     expect(wheel, contains('window.scrollBy'));
@@ -105,10 +89,9 @@ void main() {
   });
 
   test('drag claim follows the rest of the pointer and cleans up', () {
-    final String drag = bodyOf(
+    final String drag = DartSource(
       reader,
-      'void onDismissBarrierScrollDrag(int pointer, Offset delta)',
-    );
+    ).bodyCode('onDismissBarrierScrollDrag');
     expect(drag, contains('clearDictionaryResult();'));
     expect(
       drag,
@@ -118,21 +101,20 @@ void main() {
     final String controller = File(
       'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
     ).readAsStringSync();
-    final String follow = bodyOf(
+    final String follow = DartSource(
       controller,
-      'void followScrollDismissPointer(int pointer, Offset delta)',
-    );
+    ).bodyCode('followScrollDismissPointer');
     expect(follow, contains('stopFollowingScrollDismissPointer();'));
     expect(follow, contains('pointerRouter.addRoute('));
     expect(
-      bodyOf(controller, 'void stopFollowingScrollDismissPointer()'),
+      DartSource(controller).bodyCode('stopFollowingScrollDismissPointer'),
       contains('pointerRouter.removeRoute('),
     );
     expect(
-      bodyOf(controller, '  void dispose() {'),
+      DartSource(controller).bodyCode('dispose'),
       contains('stopFollowingScrollDismissPointer();'),
     );
-    final String dispose = bodyOf(reader, '  void dispose() {');
+    final String dispose = DartSource(reader).bodyCode('dispose');
     expect(dispose, contains('_selection.dispose();'));
   });
 }

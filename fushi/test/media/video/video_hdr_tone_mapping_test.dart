@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// 用户问「咱们支持 hdr 吗，不支持支持一下」。
@@ -119,10 +120,14 @@ void main() {
       final String schema = maskComments(
         File('lib/src/settings/settings_schema_video.dart').readAsStringSync(),
       );
-      final int itemStart = schema.indexOf("id: 'video.hdr.tone_mapping'");
-      expect(itemStart, greaterThanOrEqualTo(0));
-      final int nextItem = schema.indexOf("id: '", itemStart + 5);
-      final String toneMappingItem = schema.substring(itemStart, nextItem);
+      final DartSource settings = DartSource(schema);
+      final String toneMappingItem = settings.code(
+        callsNamed(settings.units.single, 'SettingsSegmentedItem').singleWhere(
+          (call) =>
+              namedArgumentOf(call, 'id')?.toSource() ==
+              "'video.hdr.tone_mapping'",
+        ),
+      );
       expect(
         RegExp(
           r'for\s*\(final\s+String\s+curve\s+in\s+'

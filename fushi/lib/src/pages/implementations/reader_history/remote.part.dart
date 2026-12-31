@@ -1426,6 +1426,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 本机已有书**和**有声书时，从互联对端重新拉取它：[subtitlesOnly] 为 true 只拉
   /// 字幕侧（对齐文件 + 字幕 + cue，几十 KB），否则整本有声书重下（`?fresh=1`
   /// 绕过 host 的导出缓存）。用于 host 上重新转录 / 重新对齐 / 换了字幕之后。
+  /// [updateOnly]（「下载更新」）：本机已有的文件不再传；「重新下载」整本重取，本机文件坏了
+  /// 也能靠它换掉。
   ///
   /// 与补拉（[_downloadRemoteAudiobookOnly]）同一套任务挂法：app 级
   /// [InterconnectDownloadManager]、键 [InterconnectDownloadManager.bookTaskId]
@@ -1437,6 +1439,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteBookInfo book,
     String localBookKey, {
     required bool subtitlesOnly,
+    bool updateOnly = false,
   }) async {
     final RemoteBookClient? client = _remoteBookOwnerOf(book);
     final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
@@ -1482,6 +1485,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 localBookKey,
                 onProgress: onProgress,
                 fresh: true,
+                reuseLocal: updateOnly,
               ),
       );
     } on Exception catch (e, stack) {
@@ -1904,7 +1908,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     ).showSnackBar(FushiSnackBar(content: Text(t.remote_book_downloaded)));
   }
 
-  /// 纯 SRT 有声书整包下载任务本体：`getRemoteAudiobook(identity=uid)` 拉包到
+  /// 纯 SRT 有声书下载任务本体：[fetchRemoteAudiobook]（identity=uid）拉包到
   /// [target] → `importAudioDatabasePackage` 纯 SRT 分支落库 → 删临时包。首次下载与
   /// 详情里的「重新下载有声书」共用；[fresh] 让 host 作废 15 分钟导出缓存
   /// （host 刚重新转录时，不带它拿回来的还是改之前打的包）。
@@ -1914,23 +1918,29 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     File target, {
     void Function(double progress)? onProgress,
     bool fresh = false,
+    bool reuseLocal = true,
   }) async {
     try {
-      await client.getRemoteAudiobook(
-        book.identity,
-        target,
-        onProgress: syncTransferFractionOnly(onProgress),
-        fresh: fresh,
-      );
-      await SyncAssetPackageService(
+      final SyncAssetPackageService packages = SyncAssetPackageService(
         db: appModel.database,
-      ).importAudioDatabasePackage(
-        packageFile: target,
-        audioDatabaseRoot: _audiobookDatabaseRoot(),
-        // 纯 SRT 包无 audiobook 段：importAudioDatabasePackage 走 standalone
-        // 分支、忽略 bookKeyOverride，bookKey 保持空、身份=uid。二次导入同一 uid
-        // 按 uid 原位更新（BUG-3098）。用户自己点的重新下载：正在播就在切换前停下。
-        stopPlayback: true,
+      );
+      await fetchRemoteAudiobook(
+        client: client,
+        packages: packages,
+        remoteIdentity: book.identity,
+        localIdentity: book.identity,
+        dest: target,
+        install: () => packages.importAudioDatabasePackage(
+          packageFile: target,
+          audioDatabaseRoot: _audiobookDatabaseRoot(),
+          // 纯 SRT 包无 audiobook 段：importAudioDatabasePackage 走 standalone
+          // 分支、忽略 bookKeyOverride，bookKey 保持空、身份=uid。二次导入同一 uid
+          // 按 uid 原位更新（BUG-3098）。用户自己点的重新下载：正在播就在切换前停下。
+          stopPlayback: true,
+        ),
+        onProgress: syncTransferFractionOnly(onProgress),
+        reuseLocal: reuseLocal,
+        fresh: fresh,
       );
       await recordRemoteAudiobookPackageDownload(
         db: appModelNoUpdate.database,
@@ -1955,13 +1965,15 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 纯字幕（standalone SRT）有声书：从互联对端重新拉取。[subtitlesOnly] 为 true
   /// 只拉字幕侧（`/subtitles` 端点 → `importAudioSubtitlePackage` standalone 分支：
-  /// 只换 srtPath 与 cue，音频不动），否则整本重下（`?fresh=1`）。与书卡的
+  /// 只换 srtPath 与 cue，音频不动），否则整本重下（`?fresh=1`；[updateOnly] 时只下本机
+  /// 没有的文件）。与书卡的
   /// [_refetchRemoteAudiobook] 同一套语义：**不回填 host 的听书断点**，本机进度 /
   /// 断点 / 调轴都保留；失败按 [AudiobookSubtitleRefreshFailure] 给对应提示。
   /// 任务挂 app 级 [InterconnectDownloadManager] 的纯 SRT 槽（与首次下载互斥）。
   Future<void> _refetchRemoteSrtAudiobook(
     RemoteAudiobookInfo book, {
     required bool subtitlesOnly,
+    bool updateOnly = false,
   }) async {
     final RemoteBookClient? client = _remoteSrtOwnerOf(book);
     final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
@@ -2000,6 +2012,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 target,
                 onProgress: onProgress,
                 fresh: true,
+                reuseLocal: updateOnly,
               ),
       );
     } on Exception catch (e, stack) {

@@ -13,18 +13,6 @@ String _read(List<String> candidates, String name) {
   return file!.readAsStringSync();
 }
 
-String _body(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '$signature not found');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: '$signature must be bounded by $nextMarker',
-  );
-  return src.substring(start, end);
-}
-
 void main() {
   test('BUG-4114: WGC pulls frames on a joined worker, not FrameArrived', () {
     final String src = _read(<String>[
@@ -146,11 +134,7 @@ void main() {
           'resize must retire the old pool and create a fresh pool, not mutate the old one',
     );
 
-    final String startBody = _body(
-      src,
-      'bool TextureBridge::Start()',
-      'bool TextureBridge::CreateAndStartFramePoolLocked()',
-    );
+    final String startBody = methodBody(src, 'bool TextureBridge::Start()');
     expect(
       startBody.contains('RetireFramePoolLocked("start")'),
       isTrue,
@@ -205,10 +189,9 @@ void main() {
     );
     expect(createBody.contains('add_FrameArrived'), isFalse);
 
-    final String stopWorkerBody = _body(
+    final String stopWorkerBody = methodBody(
       src,
       'void TextureBridge::StopFrameWorkerLocked(',
-      'void TextureBridge::PostDeliveryLocked(',
     );
     final int invalidate = stopWorkerBody.indexOf('InvalidatePumpCallback');
     final int signalStop = stopWorkerBody.indexOf('SetEvent(');
@@ -234,10 +217,9 @@ void main() {
       reason: 'a detached worker could outlive the frame pool it polls',
     );
 
-    final String retireBody = _body(
+    final String retireBody = methodBody(
       src,
       'void TextureBridge::RetireFramePoolLocked(',
-      'namespace',
     );
     final int retireStopPump = retireBody.indexOf('StopFrameWorkerLocked');
     final int clearCurrent = retireBody.indexOf(
@@ -263,11 +245,12 @@ void main() {
       reason: 'no handler-stack defer is needed when FrameArrived is gone',
     );
 
-    final String finalizeBody = _body(
-      src,
-      'void FinalizeFramePoolLifetime(',
-      'void TextureBridge::DeliverFrameLocked(',
-    );
+    // 前置声明和定义同名，只有定义的参数表后紧跟花括号。
+    final String code = maskComments(src);
+    final RegExpMatch definition = RegExp(
+      r'void\s+FinalizeFramePoolLifetime\s*\([^;{}]*\)\s*\{',
+    ).allMatches(maskCommentsAndStrings(src)).single;
+    final String finalizeBody = balancedBlockFrom(code, definition.start);
     final int sessionClose = finalizeBody.indexOf(
       'WgcLog::Write("session-close-start"',
     );
@@ -283,10 +266,9 @@ void main() {
     expect(poolClose, greaterThan(sessionClose));
     expect(markRetired, greaterThan(poolClose));
 
-    final String deliverBody = _body(
+    final String deliverBody = methodBody(
       src,
       'void TextureBridge::DeliverFrameLocked(',
-      'bool TextureBridge::ShouldDropFrame()',
     );
     final int needsUpdate = deliverBody.indexOf('if (needs_update_)');
     final int recreate = deliverBody.indexOf(
@@ -312,11 +294,7 @@ void main() {
       reason: 'the platform thread never touches WGC frames',
     );
 
-    final String workerBody = _body(
-      src,
-      'void RunFrameWorker(',
-      '}  // namespace',
-    );
+    final String workerBody = methodBody(src, 'void RunFrameWorker(');
     expect(
       workerBody.contains('i < kMaxFramesPerDrain'),
       isTrue,
@@ -357,17 +335,9 @@ void main() {
     );
     expect(src.contains('MarkRetired('), isTrue);
 
-    final int destructorStart = platformViewSrc.indexOf(
+    final String destructorBody = methodBody(
+      platformViewSrc,
       'CustomPlatformView::~CustomPlatformView()',
-    );
-    final int nextMethodStart = platformViewSrc.indexOf(
-      'void CustomPlatformView::RegisterEventHandlers()',
-    );
-    expect(destructorStart, greaterThanOrEqualTo(0));
-    expect(nextMethodStart, greaterThan(destructorStart));
-    final String destructorBody = platformViewSrc.substring(
-      destructorStart,
-      nextMethodStart,
     );
     final int severIndex = destructorBody.indexOf(
       'SetOnFrameAvailable(nullptr)',
@@ -433,11 +403,7 @@ void main() {
     );
     expect(src.contains('mailbox_->post_pending'), isFalse);
     expect(src.contains('mailbox.post_pending'), isFalse);
-    final String sharedBody = _body(
-      src,
-      'struct WgcFrameWorkerShared {',
-      'struct WgcFramePoolLifetime {',
-    );
+    final String sharedBody = methodBody(src, 'struct WgcFrameWorkerShared {');
     expect(
       sharedBody.contains('std::shared_ptr<std::atomic<bool>> post_pending'),
       isTrue,
@@ -450,17 +416,12 @@ void main() {
           'the handler clears the flag of its own generation, captured by '
           'shared pointer so a queued handler outliving the worker is safe',
     );
-    final String postBody = _body(
+    final String postBody = methodBody(
       src,
       'void TextureBridge::PostDeliveryLocked(',
-      'TextureBridge::StagedFrame TextureBridge::AcquireStagedFrame()',
     );
     expect(postBody.contains('lifetime->worker_shared->post_pending'), isTrue);
-    final String workerBody = _body(
-      src,
-      'void RunFrameWorker(',
-      'CoUninitialize();',
-    );
+    final String workerBody = methodBody(src, 'void RunFrameWorker(');
     expect(workerBody.contains('shared->post_pending->exchange('), isTrue);
 
     // 2) 取帧线程的 COM 引用在 CoUninitialize 之前放掉。
@@ -473,7 +434,7 @@ void main() {
     );
 
     // 3) 退回定时器的等待失败不能静默退出取帧线程（WebView 冻结且日志无迹）。
-    final String clockBody = _body(
+    final String clockBody = methodBody(
       maskComments(
         _read(<String>[
           'packages/flutter_inappwebview_windows/windows/custom_platform_view/frame_clock.h',
@@ -481,7 +442,6 @@ void main() {
         ], 'frame_clock.h'),
       ),
       'class FrameClock {',
-      '#endif',
     );
     expect(clockBody.contains('LogWaitFailed("timer_wait_failed"'), isTrue);
     expect(clockBody.contains('LogWaitFailed("sleep_wait_failed"'), isTrue);

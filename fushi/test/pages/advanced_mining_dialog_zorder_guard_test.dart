@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource, namedArgumentNodes;
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-797 / BUG-1040 守卫：任何盖在查词弹窗之上的 Flutter 对话框（「制卡·选择句子
 /// 上下文」→「高级制卡」对话框 `AdvancedMiningDialog`、「卡片已在 Anki 中」动作对话框、「打开卡片」多卡
@@ -28,43 +28,6 @@ void main() {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: 'missing $rel');
     return f.readAsStringSync();
-  }
-
-  /// 从 [open]（必须是 `(`）起配平括号，返回到对应 `)` 为止的实参表源码。跳过
-  /// `//` / `/* */` 注释与引号字符串，免得注释或字面量里的括号打乱配平。
-  String callArguments(String src, int open) {
-    expect(src[open], '(', reason: 'callArguments 必须从左括号起算');
-    int depth = 0;
-    int i = open;
-    while (i < src.length) {
-      final String c = src[i];
-      if (src.startsWith('//', i)) {
-        final int nl = src.indexOf('\n', i);
-        i = nl < 0 ? src.length : nl + 1;
-        continue;
-      }
-      if (src.startsWith('/*', i)) {
-        final int close = src.indexOf('*/', i + 2);
-        i = close < 0 ? src.length : close + 2;
-        continue;
-      }
-      if (c == "'" || c == '"') {
-        i++;
-        while (i < src.length && src[i] != c) {
-          if (src[i] == r'\') i++;
-          i++;
-        }
-        i++;
-        continue;
-      }
-      if (c == '(') depth++;
-      if (c == ')') {
-        depth--;
-        if (depth == 0) return src.substring(open, i + 1);
-      }
-      i++;
-    }
-    fail('调用点 $open 的括号没有配平，守卫无法取实参表');
   }
 
   void assertZOrderWiring(String src, String visibleExpr, String label) {
@@ -108,9 +71,11 @@ void main() {
       isTrue,
       reason: '$label 的句子上下文对话框必须走统一停靠入口',
     );
-    final Iterable<Match> minedCalls = RegExp(
-      r'runAnkiMinedCardAction\(',
-    ).allMatches(src);
+    final DartSource page = DartSource(src);
+    final List<Expression> minedCalls = callsNamed(
+      page.unit,
+      'runAnkiMinedCardAction',
+    );
     expect(
       minedCalls,
       isNotEmpty,
@@ -118,15 +83,10 @@ void main() {
           '$label 必须仍有 runAnkiMinedCardAction 调用点，'
           '否则下面的逐点检查是空转',
     );
-    for (final Match m in minedCalls) {
-      // 取**这一次调用自己的实参表**（括号配平到对应的右括号），而不是从调用点往后
-      // 截固定字数：BUG-3652 在 add / overwrite 闭包里各加一行，runHidden 就被推出了
-      // 原先的 800 字窗口——实参一个没少，守卫却红了；反过来，固定窗口还可能越过本次
-      // 调用、误认下一处调用的 runHidden。
-      final String args = callArguments(src, m.end - 1);
+    for (final Expression call in minedCalls) {
       expect(
-        args.contains('runHidden: runWithLookupPopupHidden'),
-        isTrue,
+        namedArgumentOf(call, 'runHidden')?.toSource(),
+        'runWithLookupPopupHidden',
         reason: '$label 的 runAnkiMinedCardAction 调用点必须传 runHidden',
       );
     }
@@ -260,16 +220,9 @@ void main() {
       isFalse,
       reason: '同族模态选择不得再用 bottom sheet（BUG-1040）',
     );
-    // BUG-2051 后本文件只剩「点 ✓ 的动作选择」一个顶层入口（↗ 的多卡选择框已删），
-    // 所以钉的是**那个入口本身**用 showAppDialog，而不是数出几个 showAppDialog——
-    // 后者在入口增减时会自己变绿/变红，与「入口是否居中弹出」无关。
-    final int entry = src.indexOf(
-      'Future<AnkiMinedCardActionResult> '
-      'showAnkiMinedCardActionSheet(',
-    );
-    expect(entry, greaterThan(-1), reason: '动作对话框入口不存在，守卫会空转');
-    final int end = entry + 600 > src.length ? src.length : entry + 600;
-    final String body = src.substring(entry, end);
+    final String body = DartSource(
+      src,
+    ).bodyCode('showAnkiMinedCardActionSheet');
     expect(
       body.contains('showAppDialog<AnkiMinedCardActionResult>'),
       isTrue,

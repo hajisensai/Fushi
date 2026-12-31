@@ -607,6 +607,50 @@ void main() {
     );
   });
 
+  testWidgets('读到一半的书移出书架：阅读位置跟着撤，按钮、行状态、下载范围都回到没读过', (
+    WidgetTester tester,
+  ) async {
+    const ValueKey<String> jumpKey = ValueKey<String>(
+      'novel_detail_jump_current',
+    );
+    await tester.runAsync(() async {
+      await pumpDetail(tester);
+      await pumpUntil(tester, find.text('Chapter one'));
+      await tester.tap(find.byKey(addKey));
+      await pumpUntil(tester, find.byKey(removeKey));
+      final EpubBookRow book = await db.select(db.epubBooks).getSingle();
+      await ReaderProgressStore(db).commitAll(<ReaderProgressWrite>[
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: 1,
+          normCharOffset: 4000,
+          charAnchor: ReaderCharAnchor.none,
+        ),
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpDetail(tester);
+      await pumpUntil(tester, find.text(t.online_work_read_percent(n: 40)));
+    });
+    expect(find.text(t.online_work_read_novel), findsOneWidget);
+    expect(find.byKey(jumpKey), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(removeKey));
+      await pumpUntil(tester, find.text(t.dialog_delete));
+      await tester.tap(find.text(t.dialog_delete));
+      await pumpUntil(tester, find.byKey(addKey));
+    });
+    expect(buttonLabel(tester, readKey), startReading());
+    expect(find.text(t.online_work_read_novel), findsNothing);
+    expect(find.text(t.online_work_read_percent(n: 40)), findsNothing);
+    expect(find.byKey(jumpKey), findsNothing);
+    expect(
+      find.text(t.online_work_download_novel(n: 3)),
+      findsOneWidget,
+      reason: '没读过的就是全部三章',
+    );
+  });
+
   testWidgets('右栏「下载范围」不再弹选范围，直接下选中的那批', (WidgetTester tester) async {
     await tester.runAsync(() async {
       await pumpDetail(tester);

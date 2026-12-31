@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// BUG-235 source-scan guard: the vendored `media_kit_video` desktop seek bar
@@ -48,35 +49,9 @@ void main() {
   });
 
   group('MaterialDesktopSeekBarState pointer handlers guard !mounted', () {
-    late String source;
-
-    setUp(() {
-      source = File(controlsPath).readAsStringSync();
-    });
-
-    /// Returns the body of `void <name>(...) { ... }` by brace matching, so the
-    /// assertion is about the handler itself and never matches an unrelated
-    /// `if (!mounted) return;` elsewhere in the file.
-    String bodyOf(String name) {
-      final int sig = source.indexOf(RegExp('void\\s+$name\\s*\\('));
-      expect(
-        sig,
-        isNonNegative,
-        reason: 'expected a `void $name(` handler in $controlsPath',
-      );
-      final int open = source.indexOf('{', sig);
-      expect(open, isNonNegative);
-      int depth = 0;
-      for (int i = open; i < source.length; i++) {
-        final String c = source[i];
-        if (c == '{') depth++;
-        if (c == '}') {
-          depth--;
-          if (depth == 0) return source.substring(open, i + 1);
-        }
-      }
-      fail('unbalanced braces in $name body of $controlsPath');
-    }
+    final DartSource controls = DartSource.file(controlsPath);
+    String bodyOf(String name) =>
+        controls.bodyCode(name, owner: 'MaterialDesktopSeekBarState');
 
     test('onPointerUp returns early when unmounted', () {
       expect(
@@ -105,34 +80,9 @@ void main() {
   });
 
   group('MaterialSeekBarState (mobile) pointer handlers guard !mounted', () {
-    late String source;
-
-    setUp(() {
-      source = File(mobileControlsPath).readAsStringSync();
-    });
-
-    /// Same brace-matching body extraction as the desktop group, applied to
-    /// the mobile `material.dart`.
-    String bodyOf(String name) {
-      final int sig = source.indexOf(RegExp('void\\s+$name\\s*\\('));
-      expect(
-        sig,
-        isNonNegative,
-        reason: 'expected a `void $name(` handler in $mobileControlsPath',
-      );
-      final int open = source.indexOf('{', sig);
-      expect(open, isNonNegative);
-      int depth = 0;
-      for (int i = open; i < source.length; i++) {
-        final String c = source[i];
-        if (c == '{') depth++;
-        if (c == '}') {
-          depth--;
-          if (depth == 0) return source.substring(open, i + 1);
-        }
-      }
-      fail('unbalanced braces in $name body of $mobileControlsPath');
-    }
+    final DartSource controls = DartSource.file(mobileControlsPath);
+    String bodyOf(String name) =>
+        controls.bodyCode(name, owner: 'MaterialSeekBarState');
 
     test('onPointerUp returns early when unmounted', () {
       expect(
@@ -234,12 +184,9 @@ void main() {
       final String themeSrc = File(
         'lib/src/pages/implementations/video_fushi/controls_theme.part.dart',
       ).readAsStringSync();
-      final int desktopStart = themeSrc.indexOf('_desktopControlsTheme(');
-      final int mobileStart = themeSrc.indexOf('_mobileControlsTheme(');
-      expect(desktopStart, isNonNegative);
-      expect(mobileStart, isNonNegative);
-      final String desktopBody = themeSrc.substring(desktopStart, mobileStart);
-      final String mobileBody = themeSrc.substring(mobileStart);
+      final DartSource themes = DartSource(themeSrc);
+      final String desktopBody = themes.bodyCode('_desktopControlsTheme');
+      final String mobileBody = themes.bodyCode('_mobileControlsTheme');
       expect(
         desktopBody.contains('onHoverPosition: _onSeekBarHover'),
         isTrue,
@@ -330,15 +277,9 @@ void main() {
         final String themeSrc = File(
           'lib/src/pages/implementations/video_fushi/controls_theme.part.dart',
         ).readAsStringSync();
-        final int desktopStart = themeSrc.indexOf('_desktopControlsTheme(');
-        final int mobileStart = themeSrc.indexOf('_mobileControlsTheme(');
-        expect(desktopStart, isNonNegative);
-        expect(mobileStart, isNonNegative);
-        final String desktopBody = themeSrc.substring(
-          desktopStart,
-          mobileStart,
-        );
-        final String mobileBody = themeSrc.substring(mobileStart);
+        final DartSource themes = DartSource(themeSrc);
+        final String desktopBody = themes.bodyCode('_desktopControlsTheme');
+        final String mobileBody = themes.bodyCode('_mobileControlsTheme');
         final RegExp wiring = RegExp(
           r'onSeekEnd:\s*\(Duration target\)\s*=>\s*'
           r'controller\.notifyExternalSeek\(target\.inMilliseconds\)',
@@ -365,9 +306,7 @@ void main() {
   group('BUG-2731: swipe / double-tap seeks report onSeekEnd(target)', () {
     test('horizontal swipe commit reports the target before seeking', () {
       final String source = File(mobileControlsPath).readAsStringSync();
-      final int start = source.indexOf('void onHorizontalDragEnd()');
-      expect(start, isNonNegative);
-      final String body = source.substring(start, start + 1200);
+      final String body = DartSource(source).bodyCode('onHorizontalDragEnd');
       final int notify = body.indexOf(
         '_theme(context).onSeekEnd?.call(newPosition);',
       );
@@ -463,24 +402,20 @@ void main() {
       // Everything relative inside the main controls state goes through the
       // helper; the only raw reads left are the helper's own fallback and the
       // seek bars' absolute drag math.
-      final int start = source.indexOf('void onHorizontalDragUpdate(');
-      final int end = source.indexOf('bool _isInSegment(');
-      expect(start, isNonNegative);
-      expect(end, greaterThan(start));
+      final DartSource controls = DartSource(source);
       expect(
-        source.substring(start, end).contains('player.state.position'),
+        ['onHorizontalDragUpdate', 'onHorizontalDragEnd']
+            .map((name) => controls.bodyCode(name))
+            .join()
+            .contains('player.state.position'),
         isFalse,
         reason: 'swipe handlers must not read the lagging raw position',
       );
     });
 
     test('one drag measures from one snapshotted base', () {
-      final String source = File(mobileControlsPath).readAsStringSync();
-      final int start = source.indexOf('void onHorizontalDragUpdate(');
-      final String update = source.substring(
-        start,
-        source.indexOf('void onHorizontalDragEnd()', start),
-      );
+      final DartSource controls = DartSource.file(mobileControlsPath);
+      final String update = controls.bodyCode('onHorizontalDragUpdate');
       expect(
         RegExp(
           r'if \(_dragInitialDelta == Offset\.zero\) \{\s*'
@@ -491,9 +426,8 @@ void main() {
         reason: 'the base is captured once, when the drag starts',
       );
       expect(update.contains('_relativeSeekBase(context).'), isFalse);
-      final int end = source.indexOf('void onHorizontalDragEnd()');
       expect(
-        source.substring(end, end + 1500).contains('_swipeBase = null;'),
+        controls.bodyCode('onHorizontalDragEnd').contains('_swipeBase = null;'),
         isTrue,
         reason: 'the snapshot must not leak into the next gesture',
       );
@@ -505,12 +439,9 @@ void main() {
         source.contains('deltaBase: () => _currentSwipeBase(context),'),
         isTrue,
       );
-      final int start = source.indexOf('class MaterialSeekBarState');
-      final int listener = source.indexOf('void listener()', start);
-      final String body = source.substring(
-        listener,
-        source.indexOf('void initState()', listener),
-      );
+      final String body = DartSource(
+        source,
+      ).bodyCode('listener', owner: 'MaterialSeekBarState');
       expect(body.contains('widget.deltaBase?.call()'), isTrue);
       expect(body.contains('position = base + delta;'), isTrue);
     });
@@ -542,9 +473,7 @@ void main() {
         );
       }
       final String mobile = File(mobileControlsPath).readAsStringSync();
-      final int helper = mobile.indexOf('void _dispatchSeek(');
-      expect(helper, isNonNegative);
-      final String helperBody = mobile.substring(helper, helper + 300);
+      final String helperBody = DartSource(mobile).bodyCode('_dispatchSeek');
       expect(
         RegExp(
           r'final Future<void> seek =\s*controller\(context\)\.player\.seek\('
@@ -575,10 +504,9 @@ void main() {
         2,
         reason: 'both control themes must forward the dispatch future',
       );
-      final int hud = theme.indexOf('Widget _buildSeekIndicator(');
       expect(
-        theme
-            .substring(hud, hud + 1200)
+        DartSource(theme)
+            .bodyCode('_buildSeekIndicator')
             .contains('controller.lastRelativeSeekBaseMs'),
         isTrue,
         reason: 'the HUD reads the same snapshotted base as the fork',
@@ -589,12 +517,8 @@ void main() {
       final String controller = File(
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync();
-      final int rel = controller.indexOf('Future<void> seekRelative(');
-      expect(rel, isNonNegative);
-      final String relBody = controller.substring(
-        rel,
-        controller.indexOf('static int clampSeekTargetMs(', rel),
-      );
+      final DartSource player = DartSource(controller);
+      final String relBody = player.bodyCode('seekRelative');
       expect(
         relBody.contains('final int? pos = resumePositionMs?.sinkMs;'),
         isTrue,
@@ -604,16 +528,9 @@ void main() {
       // inferred from polled positions.
       expect(controller.contains('void _checkSeekLanded('), isFalse);
       expect(controller.contains('_seekTracker.onBackendEvent('), isTrue);
-      for (final String entry in <String>[
-        'Future<void> seekMs(',
-        'Future<void> _rawSeekMs(',
-      ]) {
-        final int at = controller.indexOf(entry);
-        expect(at, isNonNegative);
+      for (final String entry in <String>['seekMs', '_rawSeekMs']) {
         expect(
-          controller
-              .substring(at, at + 2500)
-              .contains('await _awaitSeekDispatch('),
+          player.bodyCode(entry).contains('await _awaitSeekDispatch('),
           isTrue,
           reason: '$entry must void the in-flight record when dispatch throws',
         );
@@ -622,27 +539,28 @@ void main() {
       // Reopen-at-position: the load's start point is the in-flight target
       // from the very beginning (before open), then re-armed with the
       // duration-checked resolvedStartMs before the restore seek.
-      final int load = controller.indexOf('Future<void> load({');
-      expect(load, isNonNegative);
-      final int early = controller.indexOf('targetMs: preloadStartMs,', load);
-      final int armed = controller.indexOf(
+      final String load = player.bodyCode('load');
+      final int early = load.indexOf('targetMs: preloadStartMs,');
+      final int armed = load.indexOf(
         'applyMpvStartPosition(player, preloadStartMs)',
-        load,
       );
-      final int resolved = controller.indexOf(
+      final int resolved = load.indexOf(
         '_beginTrackedSeek(SeekKind.restore, resolvedStartMs)',
-        load,
       );
-      final int restoreSeek = controller.indexOf(
+      final int restoreSeek = load.indexOf(
         'player.seek(Duration(milliseconds: resolvedStartMs)),',
-        load,
       );
       expect(early, isNonNegative);
       expect(armed, greaterThan(early));
       expect(resolved, greaterThan(armed));
       expect(restoreSeek, greaterThan(resolved));
       expect(
-        controller.substring(early - 200, early).contains('SeekKind.restore'),
+        callsNamed(player.body('load'), 'begin').any(
+          (call) =>
+              namedArgumentOf(call, 'targetMs')?.toSource() ==
+                  'preloadStartMs' &&
+              namedArgumentOf(call, 'kind')?.toSource() == 'SeekKind.restore',
+        ),
         isTrue,
       );
     });

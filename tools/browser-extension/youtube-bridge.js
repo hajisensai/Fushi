@@ -306,11 +306,10 @@
     return sorted;
   }
 
-  // 站点转写文稿只在内置网页播放器里、且各路 JSON3 都取空之后才用（见 acquire / fetchLazyTrack）：
-  // 文稿没有词级时间、句尾是估的，抢在后面的来源之前会把好字幕换成差的。
-  //
-  // 429 按请求地址记：同一地址在窗口期内不再打，换一路来源给的地址照常试。
-  var limited = new Map();
+  // 返回过 429 的 timedtext 地址 → 允许再请求的时刻。按完整地址记：限流的是这一条请求，
+  // 其它轨、其它来源（Android / player response）的地址照常请求。
+  var limitedUntil = new Map();
+  // 仅在内置网页播放器所有来源的 timedtext 都失败时尝试站点转写文稿。
   var transcriptRun = null;
   // 用每段跳转目标的 videoId 排除 SPA 换片后残留的文稿。优先用带小数的
   // 跳转时间；面板只给起点时，按下一段起点截断，不虚构词级时间。
@@ -418,13 +417,15 @@
   async function readTranscript(id, response, name) {
     var restore;
     var root, panel, opened = false;
+    var EXPANDED = 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED';
+    var expandedSelector = 'ytd-engagement-panel-section-list-renderer[visibility="' + EXPANDED + '"]';
     var selector = 'ytd-engagement-panel-section-list-renderer[target-id="PAmodern_transcript_view"]';
     var duration = Number(response.videoDetails.lengthSeconds) * 1000;
     try {
       for (var i = 0; i < 45 && videoId() === id; ++i) {
         root = document.querySelector('ytd-watch-flexy[video-id="' + id + '"]');
         if (root) {
-          var expanded = root.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+          var expanded = root.querySelector(expandedSelector);
           // 部分页面保留隐藏的旧面板，真正的文稿在没有 target-id 的展开面板中。
           panel = expanded?.querySelector?.('transcript-segment-view-model') ? expanded : root.querySelector(selector);
           var cues = transcriptRows(panel, id, duration);
@@ -449,18 +450,22 @@
       if (restore && videoId() === id && transcriptMenu(panel)?.selected === name) {
         await switchTranscript(panel, id, transcriptMenu(panel), restore);
       }
-      if (opened && videoId() === id && panel && panel.getAttribute('visibility') === 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED') {
-        var close = panel.querySelector('#visibility-button button');
+      // 点按钮的前提是当时没有任何展开的面板，所以此刻展开的就是这次点开的那个。
+      // panel 只在读到分段时才指向它，不能单凭 panel 决定要不要收起。
+      if (opened && videoId() === id) {
+        var ours = panel && panel.getAttribute('visibility') === EXPANDED ? panel : root && root.querySelector(expandedSelector);
+        var close = ours && ours.querySelector('#visibility-button button');
         if (close) close.click();
       }
     }
     return [];
   }
 
+  // 最后一招：会点开页面上的转写面板，结束时间也是估算的，所以只在 JSON3 来源都试完后调用。
   function fallbackTranscript(track, id) {
-    var url = new URL(track.url || track.baseUrl, location.href);
     if (!window.__fushiWebVideoGlue || !/^[\w-]{11}$/.test(id) || videoId() !== id ||
-        location.pathname !== '/watch' || url.searchParams.has('tlang') || !isAsrTrack(track)) return [];
+        location.pathname !== '/watch' || !isAsrTrack(track) ||
+        new URL(track.url || track.baseUrl, location.href).searchParams.has('tlang')) return [];
     var response = currentPlayerResponse(id);
     var renderer = captionRenderer(response);
     var tracks = renderer && renderer.captionTracks;
@@ -480,6 +485,7 @@
     return transcriptRun.promise;
   }
 
+  // 只取这条轨自己的 JSON3，取不到返回 []；换来源、读转写文稿由调用方决定。
   async function fetchTrack(track) {
     var raw = track && (track.url || track.baseUrl);
     if (!raw) return [];
@@ -498,32 +504,21 @@
         url.searchParams.set('c', window.ytcfg.get('INNERTUBE_CLIENT_NAME') || 'WEB');
       }
     } catch (_) {}
-    var key = url.toString();
-    if (window.__fushiWebVideoGlue && Date.now() < (limited.get(key) || 0)) return [];
+    var target = url.toString();
+    if (window.__fushiWebVideoGlue && limitedUntil.get(target) > Date.now()) return [];
     try {
-      var jsonResponse = await fetch(key, { credentials: 'include' });
-      if (jsonResponse.ok) {
-        return finishTrackCues(track, parseJson3(await jsonResponse.json(), isAsrTrack(track)));
-      }
-      if (jsonResponse.status === 429) {
-        var delay = Number(jsonResponse.headers && jsonResponse.headers.get('retry-after'));
-        limited.set(key, Date.now() + Math.max(60, Number.isFinite(delay) ? delay : 0) * 1000);
-      }
+      var jsonResponse = await fetch(target, { credentials: 'include' });
+      if (jsonResponse.ok) return finishTrackCues(track, parseJson3(await jsonResponse.json(), isAsrTrack(track)));
+      if (jsonResponse.status === 429) noteLimited(target, jsonResponse);
     } catch (_) {}
     return [];
   }
 
-  // 三路来源都没取到字幕后的最后手段：给急取的自动字幕轨读站点转写文稿。
-  async function publishTranscripts(id) {
-    var byLabel = pendingTracks.get('yt-' + id);
-    var applied = 0;
-    for (var track of Array.from(byLabel ? byLabel.values() : []).slice(0, EAGER_TRACKS)) {
-      var cues = await fallbackTranscript(track, id);
-      if (!cues.length || id !== videoId()) continue;
-      publish(id, track, cues);
-      applied++;
-    }
-    return applied;
+  function noteLimited(target, response) {
+    var now = Date.now();
+    limitedUntil.forEach(function (until, key) { if (until <= now) limitedUntil.delete(key); });
+    var delay = Number(response.headers && response.headers.get('retry-after'));
+    limitedUntil.set(target, now + Math.max(60, Number.isFinite(delay) ? delay : 0) * 1000);
   }
 
   function cacheMessage(key, message) {
@@ -536,6 +531,7 @@
     }
   }
 
+  // 发布一路来源的清单并急取。返回 { applied: 急取成功条数, eager: 本路急取的轨 }。
   async function fetchAndPublish(id, source) {
     var tracks = prioritizeCaptionTracks(source.tracks, source.audioTrack, source.renderer);
     var byLabel = new Map();
@@ -549,7 +545,7 @@
       var label = trackLabel(tracks[i]);
       if (!byLabel.has(label)) byLabel.set(label, tracks[i]);
     }
-    if (!byLabel.size) return 0;
+    if (!byLabel.size) return { applied: 0, eager: [] };
     var videoKey = 'yt-' + id;
     pendingTracks.set(videoKey, byLabel);
     // 整份清单先到：隔离世界据此在列表里登记占位轨（无 cue），用户选中再回来取。
@@ -569,7 +565,7 @@
       publish(id, track, cues);
       return true;
     }));
-    return results.filter(Boolean).length;
+    return { applied: results.filter(Boolean).length, eager: eager };
   }
 
   // 按需取轨：隔离世界（subtitle-providers.js fushiRequestLazyTrack）在用户选中占位轨时发
@@ -594,10 +590,9 @@
       var byLabel = pendingTracks.get(videoKey);
       var track = byLabel && byLabel.get(lang);
       if (!track) { publishFailed(videoKey, lang, 'unknown track'); return; }
-      var id = videoKey.slice(3);
       var cues = await fetchTrack(track);
-      if (!cues.length) cues = await fallbackTranscript(track, id);
-      if (cues.length) publish(id, track, cues);
+      if (!cues.length) cues = await fallbackTranscript(track, videoKey.slice(3));
+      if (cues.length) publish(videoKey.slice(3), track, cues);
       else publishFailed(videoKey, lang, 'no cues');
     } catch (e) {
       publishFailed(videoKey, lang, String((e && e.message) || e || 'error'));
@@ -644,25 +639,33 @@
     var settle;
     var run = { id: id, done: new Promise(function (resolve) { settle = resolve; }) };
     acquiring = run;
-    try {
-      var source = runtimeTracks(id);
-      var applied = source.tracks.length ? await fetchAndPublish(id, source) : 0;
-      if (!applied) {
-        source = await androidTracks(id);
-        applied = source.tracks.length ? await fetchAndPublish(id, source) : 0;
-      }
-      if (!applied) {
-        source = responseTracks(id);
-        applied = source.tracks.length ? await fetchAndPublish(id, source) : 0;
-      }
-      if (!applied) applied = await publishTranscripts(id);
-      if (applied) { if (backoff.id === id) resetBackoff(); }
-      else noteAcquireFailure(id);
-    } catch (_) { noteAcquireFailure(id); }
-    finally {
+    function settleSources() {
       if (acquiring === run) acquiring = null;
       settle();
     }
+    var eager = [];
+    async function trySource(source) {
+      if (!source.tracks.length) return 0;
+      var result = await fetchAndPublish(id, source);
+      if (result.eager.length) eager = result.eager; // 与 pendingTracks 一致：留最后一路有轨的来源
+      return result.applied;
+    }
+    try {
+      var applied = await trySource(runtimeTracks(id));
+      if (!applied) applied = await trySource(await androidTracks(id));
+      if (!applied) applied = await trySource(responseTracks(id));
+      // 来源仲裁到此结束。读转写文稿可能要几秒，先放行按需取轨；fetchingFor 仍占着，轮询不会重入。
+      settleSources();
+      if (!applied) {
+        for (var track of eager) {
+          var cues = await fallbackTranscript(track, id);
+          if (cues.length && id === videoId()) { publish(id, track, cues); applied += 1; }
+        }
+      }
+      if (applied) { if (backoff.id === id) resetBackoff(); }
+      else noteAcquireFailure(id);
+    } catch (_) { noteAcquireFailure(id); }
+    finally { settleSources(); }
   }
 
   window.addEventListener('message', function (event) {
@@ -675,7 +678,6 @@
 
   document.addEventListener('yt-navigate-finish', function () {
     fetchingFor = '';
-    limited.clear();
     resetBackoff(); // 换视频 = 换账本：上一个视频的失败次数不该拖累新视频的首次取轨
     acquire(true);
   }, true);

@@ -1,10 +1,6 @@
-import 'dart:io';
-
-import 'package:material_ui/material_ui.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/manga/manga_library_page.dart';
 import 'package:fushi/src/media/manga/manga_sources_page.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -13,8 +9,10 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/src/pages/implementations/media_server/user_media_servers_view.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1164：PR#474 让书架按 `mangaOnly` 分流（普通书架排除漫画，漫画只在独立
 /// 漫画书架出现），但全仓 `git grep 'MangaLibraryPage\|mangaOnly' -- fushi/test`
@@ -165,28 +163,26 @@ void main() {
       // 平台探测符号在 iOS/Linux 返回 false，一旦有人再把它塞回 MangaLibraryPage，
       // 导航结构就又分平台裂开了。
       //
-      // 判据必须**先掩注释**（共享 maskComments，等长掩码）：本页的文档注释就在
-      // 解释「不按平台分叉」，里面天然出现该符号名，裸 contains 会被自己的说明
-      // 文字打成假红。
-      final String source = maskComments(
-        File(
-          p.join('lib', 'src', 'media', 'manga', 'manga_library_page.dart'),
-        ).readAsStringSync(),
+      // 按语法树解析（注释不是 AST 节点，文档注释里的说明文字不参与判定）。
+      final DartSource ast = DartSource.file(
+        p.join('lib', 'src', 'media', 'manga', 'manga_library_page.dart'),
       );
+      final CompilationUnit unit = ast.unit;
       expect(
-        source.contains('MihonRuntimeFactory'),
+        ast.code(unit).contains('MihonRuntimeFactory'),
         isFalse,
         reason: '漫画库页的视图列表必须是无条件常量，不得按平台/扩展可用性分叉',
       );
       // 同一句的另一半：视图列表里的条件只许是 App Store 合规门——出现别的条件
       // 即意味着某平台/某状态下 tab 会少一个（没有 Mihon 宿主的平台由漫画来源面
       // 自己换成「不可用」说明，视图照样在）。
-      final List<String> conditions =
-          RegExp(r'if \((.*)\)\s*$', multiLine: true)
-              .allMatches(source)
-              .map((Match match) => match.group(1)!.trim())
-              .toList();
-      expect(conditions.toSet(), <String>{
+      final Set<String> conditions = <String>{
+        for (final IfElement node in nodesOf<IfElement>(unit))
+          node.expression.toSource(),
+        for (final IfStatement node in nodesOf<IfStatement>(unit))
+          node.expression.toSource(),
+      };
+      expect(conditions, <String>{
         // 「发现」：内置发现源（外部发现合规门）或 iOS 上用户自配 OPDS / AList
         // 服务器的发现视图（2026-10-27 用户拍板），同一个视图，不是按宿主分叉。
         'builtInDiscover || userServerDiscover',

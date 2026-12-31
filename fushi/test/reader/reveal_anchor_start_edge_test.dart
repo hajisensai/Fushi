@@ -7,6 +7,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+
+import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// TODO-881：有声书自动读逐句 reveal 翻页抖动（中点锚 → 起始边锚）。
@@ -145,14 +147,20 @@ void main() {
       engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
 
-    /// 取 `scrollToRange` 函数体（从签名到下一个对象方法 `notifyRestoreComplete`
-    /// 之前；同对象字面量里方法以 `name: function` 形式排列）。
+    /// 取 `scrollToRange` 及其委托的 `_alignRangeToPage` 函数体。
     String scrollToRangeBody() {
-      final int start = scripts.indexOf('scrollToRange: function(range)');
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到 scrollToRange 定义');
-      // 下一个方法 notifyRestoreComplete 紧随其后（见同文件 :1546 / :710 结构）。
-      final int end = scripts.indexOf('notifyRestoreComplete: function', start);
-      return scripts.substring(start, end >= 0 ? end : scripts.length);
+      final String entry = methodBody(
+        scripts,
+        'scrollToRange: function(range)',
+        lexicon: SourceLexicon.js,
+      );
+      expect(entry, contains('this._alignRangeToPage(range)'));
+      final String align = methodBody(
+        scripts,
+        '_alignRangeToPage: function(range)',
+        lexicon: SourceLexicon.js,
+      );
+      return '$entry\n$align';
     }
 
     test('scrollToRange 不含中点锚（rect.bottom)/2 或 (rect.right)/2）', () {
@@ -182,13 +190,10 @@ void main() {
       );
       // turnSpan 的起始边：竖排单条 rect.top、横排 rect.left、竖排对开（xr）到右缘的距离
       // 取 rect.right——都是「起始边」，不是中点。
-      final int start = scripts.indexOf(
-        'turnSpan: function(axisOrVertical, rect) {',
-      );
-      expect(start, isNonNegative, reason: '找不到 turnSpan 定义');
-      final String turnSpan = scripts.substring(
-        start,
-        scripts.indexOf('\n  },', start),
+      final String turnSpan = methodBody(
+        scripts,
+        'turnSpan: function(axisOrVertical, rect)',
+        lexicon: SourceLexicon.js,
       );
       expect(
         turnSpan,

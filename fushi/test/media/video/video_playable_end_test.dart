@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/video_playable_end.dart';
 import 'package:media_kit/media_kit.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 只用 [PlatformPlayer] 自带的 state / 流，不碰 libmpv。
 class _FakePlatform extends PlatformPlayer {
@@ -304,12 +305,9 @@ void main() {
     ).readAsStringSync();
 
     test('duration 就绪的两条路径都触发可达末尾修正', () {
-      final int start = source.indexOf(
-        'void _refreshChaptersWhenDurationReady(Player player, int loadToken) {',
-      );
-      expect(start, isNonNegative);
-      final int end = source.indexOf('\n  void ', start + 1);
-      final String body = source.substring(start, end);
+      final String body = DartSource(
+        source,
+      ).bodyCode('_refreshChaptersWhenDurationReady');
       expect(
         RegExp(
           r'_refreshPlayableEndForLoad\(player, loadToken\)',
@@ -330,12 +328,8 @@ void main() {
     });
 
     test('EOF 写诊断日志（落点 / 时长 / 最近 seek 目标）', () {
-      final int start = source.indexOf(
-        'void _handleCompletedChanged(bool completed) {',
-      );
-      expect(start, isNonNegative);
       expect(
-        source.substring(start, start + 200),
+        DartSource(source).bodyCode('_handleCompletedChanged'),
         contains('_logEndOfFile();'),
       );
     });

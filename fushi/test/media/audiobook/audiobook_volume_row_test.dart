@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../widgets/widget_test_helpers.dart';
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
@@ -205,13 +206,7 @@ void main() {
       final String source = File(
         'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
       ).readAsStringSync();
-      final int start = source.indexOf(
-        'Widget _buildVolumeSection(AudiobookPlayerController ctrl)',
-      );
-      final int end = source.indexOf('Widget _buildSpeedSection(', start);
-      expect(start, isNonNegative);
-      expect(end, greaterThan(start));
-      final String section = source.substring(start, end);
+      final String section = DartSource(source).bodyCode('_buildVolumeSection');
 
       expect(
         section,

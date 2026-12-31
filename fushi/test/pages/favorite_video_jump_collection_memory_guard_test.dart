@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-1067 接线守卫：从收藏夹的视频句子跳转进播放器时，必须解析并透传该视频所属
 /// 的主 playlist 合集 id（`playlistCollectionId`）。否则视频初始化时系列级音轨/字幕
 /// 调轴记忆分支（video_fushi_page 的 `widget.playlistCollectionId != null` 门，schema
@@ -34,13 +36,7 @@ void main() {
 
   test('_openVideoSentence 把解析出的 playlistCollectionId 透传进 VideoFushiPage', () {
     // 定位到 _openVideoSentence 里的 neutralized 构造调用段。
-    final int openIdx = src.indexOf('Future<void> _openVideoSentence(');
-    expect(openIdx, greaterThanOrEqualTo(0), reason: '_openVideoSentence 必须存在');
-    final int nextMethodIdx = src.indexOf(
-      'Future<int?> _resolveVideoFavoriteStartMs(',
-    );
-    expect(nextMethodIdx, greaterThan(openIdx));
-    final String openBody = src.substring(openIdx, nextMethodIdx);
+    final String openBody = DartSource(src).bodyCode('_openVideoSentence');
     expect(
       openBody,
       contains('_resolveVideoPlaylistCollectionId('),

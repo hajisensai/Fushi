@@ -3261,6 +3261,15 @@ class ReaderFushiSource extends ReaderMediaSource {
     onSettingsChangedLive?.call();
   }
 
+  bool get readerVerticalCornerQuotes =>
+      readerSettings?.verticalCornerQuotes ??
+      getPreference<bool>(key: 'vert_corner_quotes', defaultValue: true);
+  Future<void> setReaderVerticalCornerQuotes(bool v) async {
+    await (readerSettings?.setVerticalCornerQuotes(v) ??
+        setPreference<bool>(key: 'vert_corner_quotes', value: v));
+    onSettingsChangedLive?.call();
+  }
+
   bool get readerEnableTextJustification =>
       readerSettings?.enableTextJustification ??
       getPreference<bool>(key: 'text_justify', defaultValue: false);

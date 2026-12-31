@@ -162,6 +162,9 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
 
   /// initState 里取一次：await 之后页面可能已 dispose，不再经过 ref。
   late final AppModel _app = ref.read(appProvider);
+
+  /// 每次经 ref 取当前的偏好仓库：await 之后要先确认 [mounted] 才能读，已卸载的 State 上
+  /// ref 会抛。
   MusicPreferences get _musicPrefs =>
       MusicPreferences(ref.read(preferencesRepositoryProvider));
   late final MusicPluginManager _plugins = ref
@@ -194,6 +197,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     final int revision = ++_loadRevision;
     if (!mounted) return;
     final List<MusicOnlineSource> sources = await loadMusicOnlineSources(_app);
+    if (!mounted || revision != _loadRevision) return;
     if (!sources.any((MusicOnlineSource s) => s.key == kAppleMusicSourceKey)) {
       sources.add(const _AppleMusicOffSource());
     }
@@ -207,7 +211,6 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
       sources,
       parseLyricsProviders(_musicPrefs.musicOnlineSourcesRaw),
     );
-    if (!mounted || revision != _loadRevision) return;
     // 读的过程里可能又上了锁 / 收回了解锁：落地前按此刻的状态再过一遍。
     setState(() => _rows = visibleMusicOnlineSources(rows, _plugins.isHidden));
   }

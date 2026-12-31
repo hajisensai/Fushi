@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// TODO-753 横排亚像素 pageStep 守卫（双保险：源码 + 真实 headless 几何）。
 ///
@@ -28,9 +29,10 @@ void main() {
     late String source;
 
     setUpAll(() {
-      source = readReaderSources(
-        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      source = methodBody(
+        readerEngineFile('mode_paginated'),
+        'getScrollContext: function',
+        lexicon: SourceLexicon.js,
       );
     });
 
@@ -69,10 +71,11 @@ void main() {
         reason: 'clientWidth 兜底必须排在 columnWidth 主路径之后（else 分支）',
       );
       // 兜底必须包在 else 里（columnWidth 不可用才走）。
-      final String between = source.substring(colWidthIdx, fallbackIdx);
+      final int branch = source.indexOf('} else {', colWidthIdx);
+      expect(branch, greaterThan(colWidthIdx));
       expect(
-        between.contains('} else {'),
-        isTrue,
+        branch,
+        lessThan(fallbackIdx),
         reason: '整数 clientWidth 只能是 columnWidth 失败时的 else 兜底',
       );
     });
@@ -95,10 +98,11 @@ void main() {
         reason: '竖排 injectedV 路径必须排在 columnWidth 主路径之后（降级为兜底）',
       );
       // injectedV 兜底必须包在 `} else if (vertical) {` 里（columnWidth 不可用才走）。
-      final String between = source.substring(colWidthIdx, vFallbackIdx);
+      final int branch = source.indexOf('} else if (vertical) {', colWidthIdx);
+      expect(branch, greaterThan(colWidthIdx));
       expect(
-        between.contains('} else if (vertical) {'),
-        isTrue,
+        branch,
+        lessThan(vFallbackIdx),
         reason: '注入 viewportHeight 只能是 columnWidth 失败时的竖排 else-if 兜底',
       );
     });
@@ -149,13 +153,18 @@ void main() {
         isTrue,
         reason: 'harness 必须有整体墙钟看门狗常量，且 < Dart 隔离 30s',
       );
-      final int wdIdx = harnessSource.indexOf('const watchdog = setTimeout(');
+      final String harness = maskJsComments(harnessSource);
+      final int wdIdx = harness.indexOf('const watchdog = setTimeout(');
       expect(
         wdIdx,
         greaterThan(0),
         reason: '看门狗必须是 setTimeout；超时后 process.exit(4) 软跳过',
       );
-      final String wdBody = harnessSource.substring(wdIdx, wdIdx + 400);
+      final String wdBody = balancedBlockFrom(
+        harness,
+        wdIdx,
+        lexicon: SourceLexicon.js,
+      );
       expect(
         wdBody.contains('process.exit(4)'),
         isTrue,

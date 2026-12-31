@@ -7,9 +7,13 @@
 // lock, the never-focus window and the build wiring stay in place.
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation, Expression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   String read(String relativeToFushi) {
@@ -37,11 +41,13 @@ void main() {
     test('handles every forward method the Dart channel invokes', () {
       // An unhandled method replies notImplemented and silently breaks that
       // step of the lookup pipeline on Linux.
-      final RegExp invoke = RegExp(r"_invoke<[^>]+>\(\s*'([a-zA-Z]+)'");
-      final Set<String> methods = invoke
-          .allMatches(dartChannel)
-          .map((RegExpMatch m) => m.group(1)!)
-          .toSet();
+      final Set<String> methods = <String>{
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          DartSource(dartChannel).units.single,
+        ))
+          if (call.methodName.name == '_invoke')
+            stringValue(call.argumentList.arguments.first as Expression),
+      };
       expect(methods, containsAll(<String>['showAt', 'revealStack']));
       for (final String method in methods) {
         expect(
@@ -102,11 +108,10 @@ void main() {
     test('answers the host bridge lock and enforces it before forwarding', () {
       expect(card, contains('kBridgeLockHandler[] = "_fushiLockBridge"'));
       expect(card, contains('kBridgeTokenField[] = "__fushiBridgeToken"'));
-      final int body = card.indexOf(
-        'void CardOverlay::HandleScriptMessage(std::string body) {',
+      final String handler = methodBody(
+        card,
+        'void CardOverlay::HandleScriptMessage(std::string body)',
       );
-      expect(body, greaterThan(0));
-      final String handler = card.substring(body);
       final int lock = handler.indexOf('handler == kBridgeLockHandler');
       final int auth = handler.indexOf('AuthorizeLockedBridgeMessage(');
       final int forward = handler.indexOf('emit_("jsMessage"');
@@ -130,10 +135,13 @@ void main() {
     test('deferred bridge handlers match the Windows router', () {
       final String cpp = read('windows/runner/global_lookup_window.cpp');
       final RegExp quoted = RegExp(r'"([a-zA-Z]+)"');
-      final int start = card.indexOf('DeferredHandlers() {');
-      final int end = card.indexOf('};', start);
+      final String deferred = methodBody(card, 'DeferredHandlers()');
+      final String handlers = balancedBlockFrom(
+        deferred,
+        deferred.indexOf('handlers ='),
+      );
       final Set<String> linux = quoted
-          .allMatches(card.substring(start, end))
+          .allMatches(handlers)
           .map((RegExpMatch m) => m.group(1)!)
           .toSet();
       expect(linux, hasLength(greaterThan(10)));

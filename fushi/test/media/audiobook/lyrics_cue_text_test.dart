@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
@@ -7,6 +5,9 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart';
 
 EpubBook _book(List<String> bodies) => EpubBook(
   title: 'Lyrics regression',
@@ -292,24 +293,20 @@ void main() {
   test(
     'reader supplies EPUB to lyrics and resolves mining cue text only in lyrics mode',
     () {
-      final String lyrics = File(
+      final DartSource lyrics = DartSource.file(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
-      ).readAsStringSync();
-      final int generateStart = lyrics.indexOf('LyricsModeHtml.generate(');
-      final String generate = lyrics.substring(
-        generateStart,
-        lyrics.indexOf('\n    );', generateStart),
+      );
+      final String generate = lyrics.code(
+        callsNamed(lyrics.unit, 'generate').singleWhere(
+          (Expression call) =>
+              call.toSource().startsWith('LyricsModeHtml.generate('),
+        ),
       );
       // 书归 ReaderBookSession 持有（G6 第二轮 #4917）。
       expect(generate, contains('book: _session.book,'));
-      final String audio = File(
+      final String sync = DartSource.file(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-      ).readAsStringSync();
-      final int syncStart = audio.indexOf('void _syncCueSentence()');
-      final String sync = audio.substring(
-        syncStart,
-        audio.indexOf('\n  ///', syncStart),
-      );
+      ).bodyCode('_syncCueSentence');
       expect(sync, contains('_lyrics.mode && book != null'));
       // 解析器按书持有（自带章缓存），不能每次查词 new 一个——那等于每次
       // 查词整章重解析 DOM。
@@ -318,18 +315,9 @@ void main() {
         contains('_lyrics.cueTextResolverFor(book).textForCue(cue)'),
       );
       expect(sync, isNot(contains('LyricsCueTextResolver(book)')));
-      final String owner = File(
-        'lib/src/pages/implementations/reader_fushi/controllers/'
-        'reader_lyrics_controller.dart',
-      ).readAsStringSync();
-      final int forStart = owner.indexOf(
-        'LyricsCueTextResolver cueTextResolverFor(EpubBook book)',
-      );
-      expect(forStart, greaterThan(-1));
-      final String resolverFor = owner.substring(
-        forStart,
-        owner.indexOf('\n  }', forStart),
-      );
+      final String resolverFor = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart',
+      ).bodyCode('cueTextResolverFor');
       expect(resolverFor, contains('identical(cached.book, book)'));
       expect(sync, contains('setCurrentCueSentence('));
       expect(sync, contains('FushiTextSelection(text: cueText)'));
@@ -633,11 +621,25 @@ void main() {
         _cue(0, 20),
         _cue(34, 37),
       ], _book(<String>[body]));
-      final int start = html.indexOf('window.fushiSelection.selectText = ');
-      final int gapGuard = html.indexOf("hitEl.closest('.ly-gap')", start);
-      final int forward = html.indexOf('origSelectText.apply', start);
-      expect(start, isNonNegative);
-      expect(gapGuard, greaterThan(start));
+      final String select = methodBody(
+        html_parser
+            .parse(html)
+            .querySelectorAll('script')
+            .map((e) => e.text)
+            .join('\n'),
+        'window.fushiSelection.selectText = function',
+        lexicon: SourceLexicon.js,
+      );
+      final int gapGuard = anchorIndex(
+        select,
+        "hitEl.closest('.ly-gap')",
+        lexicon: SourceLexicon.js,
+      );
+      final int forward = anchorIndex(
+        select,
+        'origSelectText.apply',
+        lexicon: SourceLexicon.js,
+      );
       expect(gapGuard, lessThan(forward));
     });
 

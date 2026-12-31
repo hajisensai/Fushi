@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_http.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:http/http.dart' as http;
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// 读一份仓库内源码（守卫用）。测试从 `fushi/` 包根跑，故一律相对包根寻址。
@@ -157,11 +158,7 @@ void main() {
         reason: 'authenticate / restoreDesktopAuth 各一处',
       );
       // 刷新路径只能拿会话底层连接（[_desktopBaseClient]，来自上面两处之一）换令牌。
-      final int refreshStart = source.indexOf('Future<void> _refreshDesktop()');
-      final int refreshEnd = source.indexOf('Future<void> signOut(');
-      expect(refreshStart, isNonNegative, reason: '找不到 _refreshDesktop');
-      expect(refreshEnd, greaterThan(refreshStart), reason: '找不到 signOut');
-      final String refresh = source.substring(refreshStart, refreshEnd);
+      final String refresh = DartSource(source).bodyCode('_refreshDesktop');
       expect(
         refresh,
         contains('final http.Client? baseClient = _desktopBaseClient;'),
@@ -295,12 +292,9 @@ void main() {
     });
 
     test('登出判据按值分派，三个 kind 一个不落地出现在源码里', () {
-      final String source = maskComments(
-        _read('lib/src/sync/manual_sync_ui.dart'),
-      );
-      final int decisionIdx = source.indexOf('bool shouldSignOutOnAuthError(');
-      expect(decisionIdx, greaterThanOrEqualTo(0));
-      final String decision = source.substring(decisionIdx);
+      final String decision = DartSource.file(
+        'lib/src/sync/manual_sync_ui.dart',
+      ).bodyCode('shouldSignOutOnAuthError');
       for (final SyncAuthFailureKind kind in SyncAuthFailureKind.values) {
         expect(
           decision,

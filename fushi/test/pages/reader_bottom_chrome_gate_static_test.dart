@@ -1,11 +1,9 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
-
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
-/// 阅读器切章/spread 冷开时底栏(bottom chrome)闪烁/延迟出现的回归守卫（源码扫描，
-/// 沿用 reader_paginate_lyrics_guard_static_test.dart 的 `_functionSource` 范式）。
+/// 阅读器切章/spread 冷开时底栏(bottom chrome)闪烁/延迟出现的回归守卫（源码扫描）。
 ///
 /// reader 页含真实 `InAppWebView` 平台视图，widget 测试无法挂载整页、无法观测切章
 /// 瞬间底栏卸载再挂回的真实帧 —— 故以结构守卫钉死「门控不变式」：
@@ -19,6 +17,9 @@ import 'reader_fushi_page_source_corpus.dart';
 ///
 /// 任一门控退回，对应断言红。
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   final String src = readReaderPageSource();
 
   test('bottom chrome visibility is gated on set-once _hasEverLoaded', () {
@@ -30,10 +31,8 @@ void main() {
     // readerVnBlankTapAction 共用同一套规则，防两边漂开），页里只剩绑定实例字段的
     // 委托。不变式拆成两半各自钉死：① 页把 set-once _hasEverLoaded 喂进去；
     // ② 纯函数里 !hasEverLoaded 仍是硬门。
-    final String shouldPaint = _functionSource(
-      src,
-      '  bool get _bottomBarShouldPaint => bottomBarVisible(',
-      '  bool get _anyChromeFloating',
+    final String shouldPaint = readerPage.declarationCode(
+      '_bottomBarShouldPaint',
     );
     expect(
       shouldPaint,
@@ -56,13 +55,9 @@ void main() {
           '布局判据 = 用户意图 _showChrome 且栏没被关掉；关栏不得去翻 '
           '_showChrome（它还是 JS 点词门控的镜像）。',
     );
-    final String pureGate = _functionSource(
-      File(
-        'lib/src/reader/reader_chrome_floating.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n'),
-      'bool bottomBarVisible(',
-      'BUG-1195',
-    );
+    final String pureGate = DartSource.file(
+      'lib/src/reader/reader_chrome_floating.dart',
+    ).bodyCode('bottomBarVisible');
     expect(
       pureGate,
       contains('if (!hasEverLoaded) return false'),
@@ -77,11 +72,7 @@ void main() {
           '悬浮态只随 transientVisible，不读挤压态的 chromeExpanded '
           '（残留 false 会把悬浮底栏钉死在永远唤不出，2026-09-13）。',
     );
-    final String buildChrome = _functionSource(
-      src,
-      '  Widget _buildBottomChrome()',
-      '  Widget _buildAudiobookBar()',
-    );
+    final String buildChrome = readerPage.declarationCode('_buildBottomChrome');
     // 歌词覆盖层在场时底栏额外停画（`_lyrics.mode || ...`），但收敛门控本身必须
     // 仍是不画分支的判据之一。
     expect(
@@ -106,11 +97,7 @@ void main() {
   test(
     'spread (manga) cold-open marks _hasEverLoaded so bottom bar is not delayed',
     () {
-      final String spread = _functionSource(
-        src,
-        'void _acceptSpreadReady({required int reportedGeneration}) {',
-        '\n  }\n',
-      );
+      final String spread = readerPage.declarationCode('_acceptSpreadReady');
       expect(
         spread.replaceAll(RegExp(r'\s+'), ''),
         contains(
@@ -140,13 +127,4 @@ void main() {
       );
     },
   );
-}
-
-/// 截取 [source] 中从 [start] 标记到下一个 [end] 标记之间的片段（含函数体）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

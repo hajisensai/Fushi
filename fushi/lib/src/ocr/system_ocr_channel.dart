@@ -115,6 +115,11 @@ const String kSystemOcrModelUnavailableReason = 'model_unavailable';
 /// 按语言随语言包安装，没装日语就识别不了日文）。用户要去系统设置里装语言。
 const String kSystemOcrLanguageUnavailableReason = 'language_unavailable';
 
+/// [SystemOcrUnavailableException.reason]：当前操作系统版本的系统 OCR 不支持这门语言
+/// （例如 Apple Vision 在旧版 macOS / iOS 上不支持印地语或梵语）。没有可安装的
+/// Windows 语言包，也不能经 Play 服务下载——应提示切换 OCR 引擎或升级系统。
+const String kSystemOcrLanguageUnsupportedReason = 'language_unsupported';
+
 /// 系统 OCR 不可用时的原因（直接抛给上层做人话提示）。
 class SystemOcrUnavailableException implements Exception {
   const SystemOcrUnavailableException(this.reason);
@@ -455,6 +460,12 @@ class MethodChannelSystemOcr
       if (error.code == 'LANGUAGE_UNAVAILABLE') {
         throw const SystemOcrUnavailableException(
           kSystemOcrLanguageUnavailableReason,
+        );
+      }
+      // Apple Vision：当前系统版本的系统识别不支持该语言（无语言包可装）。
+      if (error.code == 'LANGUAGE_UNSUPPORTED') {
+        throw const SystemOcrUnavailableException(
+          kSystemOcrLanguageUnsupportedReason,
         );
       }
       rethrow;

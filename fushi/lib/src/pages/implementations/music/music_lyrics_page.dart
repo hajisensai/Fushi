@@ -958,10 +958,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// 动画里的返回（Esc / 系统返回）：查词弹窗先关，再退出动画。
+  /// 动画里的返回（Esc / 系统返回）：查词弹窗先逐层关，再退出动画。
   void _backOutOfVisualizer() {
     if (dictionaryPopupShown) {
-      clearDictionaryResult();
+      dismissTopPopup();
     } else {
       _exitVisualizer();
     }
@@ -1196,11 +1196,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     }
     _pauseForLookup(PlaybackHoldReason.lookup);
     // 换词：已开着的页内查词（连同嵌套层）先收回热槽，新词原地复用热槽，不在上面
-    // 再叠一层顶层弹窗。不走 [clearDictionaryResult]：那条是「关查词」，会续播。
-    if (dictionaryPopupShown) {
-      dismissDescendantsOf(0);
-      dismissTopPopup();
-    }
+    // 再叠一层顶层弹窗。不走关栈（[clearDictionaryResult] / [dismissTopPopup]）：那是
+    // 「关查词」，会经 [onAllPopupsDismissed] 续播。
+    if (dictionaryPopupShown) prunePopupStack(0);
     final int highlight = await searchDictionaryResult(
       searchTerm: term,
       rubySpans: rubySpans,
@@ -1219,18 +1217,14 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  @override
-  void clearDictionaryResult() {
-    super.clearDictionaryResult();
-    // 副屏查词页上为本页打开的查词还开着时暂停归它，关它时再续播。
-    _lookupHolds.release(PlaybackHoldReason.lookup);
-  }
-
-  /// 整条查词浮层栈关闭 = 一次查词会话结束：丢掉没用上的前后文选择（制卡成功已清过，
-  /// 这里兜住「选了前后文但没制卡就关掉」）。
+  /// 整条查词浮层栈关闭 = 一次查词会话结束，点空白清整栈、逐层关到最后一层、滑动关闭
+  /// 都汇到这里：放手查词暂停；丢掉没用上的前后文选择（制卡成功已清过，这里兜住「选了
+  /// 前后文但没制卡就关掉」）。
   @override
   void onAllPopupsDismissed() {
     _miningDraft.clear();
+    // 副屏查词页上为本页打开的查词还开着时暂停归它，关它时再续播。
+    _lookupHolds.release(PlaybackHoldReason.lookup);
     super.onAllPopupsDismissed();
   }
 
@@ -1242,7 +1236,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：销掉欠的续播，随后的
-  /// [clearDictionaryResult] 就不续播。
+  /// [onAllPopupsDismissed] 就不续播。
   @override
   void dropLookupPauseMark() => _lookupHolds.surrender();
 

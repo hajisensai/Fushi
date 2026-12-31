@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 // TODO-270 D: tri-state mine button — "overwrite the latest mined card".
 //
 // After a successful mine that returns a real backend note id (AnkiConnect
@@ -42,9 +44,11 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'mine button onclick handler not found',
     );
-    final int end = source.indexOf('return mineButton;', onclickIdx);
-    expect(end, greaterThan(onclickIdx));
-    onclickBody = source.substring(onclickIdx, end);
+    onclickBody = balancedBlockFrom(
+      maskJsComments(source),
+      onclickIdx,
+      lexicon: SourceLexicon.js,
+    );
   });
 
   test('a separate updateEntry path overwrites an existing note by id', () {
@@ -121,8 +125,11 @@ void main() {
     // setMineState gates the green state on isLatestEditable, not just on mined.
     final int setStateIdx = source.indexOf('const setMineState =');
     expect(setStateIdx, greaterThanOrEqualTo(0));
-    final int setStateEnd = source.indexOf('const mineButton =', setStateIdx);
-    final String setStateBody = source.substring(setStateIdx, setStateEnd);
+    final String setStateBody = balancedBlockFrom(
+      maskJsComments(source),
+      setStateIdx,
+      lexicon: SourceLexicon.js,
+    );
     expect(
       setStateBody.contains('isLatestEditable('),
       isTrue,

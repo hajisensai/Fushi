@@ -22,6 +22,8 @@ import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/source_guard.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   String read(String path) =>
@@ -41,7 +43,8 @@ void main() {
   final String overlayController = read(
     'lib/src/lookup/gal_hook_text_overlay_controller.dart',
   );
-  final String lookupController = read(
+  final DartSource overlay = DartSource(overlayController);
+  final DartSource lookupController = DartSource.file(
     'lib/src/lookup/global_lookup_controller.dart',
   );
 
@@ -136,18 +139,15 @@ void main() {
 
     test('flutter_window 暴露 setOutsideClickOwner 方法并转调 setter', () {
       final String code = compactCode(flutterWindowSource);
-      final int method = code.indexOf('method=="setOutsideClickOwner"');
-      expect(method, greaterThanOrEqualTo(0));
-      final int setter = code.indexOf(
-        'win->SetOutsideClickConsumeOwner(',
-        method,
+      final String setter = balancedBlockFrom(
+        code,
+        code.indexOf('if(method=="setOutsideClickOwner"){'),
       );
-      expect(setter, greaterThan(method));
       expect(
-        code
-            .substring(method, setter + 120)
-            .contains('Int64FromValue(args,"hwnd",0)'),
-        isTrue,
+        setter,
+        contains(
+          'win->SetOutsideClickConsumeOwner(reinterpret_cast<HWND>(static_cast<uintptr_t>(Int64FromValue(args,"hwnd",0))))',
+        ),
         reason: '参数 {hwnd:int64}，0 = 清空',
       );
     });
@@ -292,10 +292,7 @@ void main() {
         ),
       );
       final String attached = compactCode(
-        methodBody(
-          overlayController,
-          'Future<void> _onAttachedLookupText(GalAttachedLookupHitV19 hit)',
-        ),
+        overlay.bodyCode('_onAttachedLookupText'),
       );
       expect(attached, contains('GlobalLookupPhysicalPlacement('));
       expect(attached, contains('anchorScreenRect:hit.physicalWordRect!'));
@@ -304,16 +301,13 @@ void main() {
         contains('destinationViewportScreenRect:hit.destinationViewportScreen'),
       );
       final String lookup = compactCode(
-        methodBody(overlayController, 'Future<void> _onLookupText('),
+        overlay.declarationCode('_onLookupText'),
       );
       expect(lookup, contains('physicalPlacement:physicalPlacement'));
-      final String callback = flutterWindowSource.substring(
-        flutterWindowSource.indexOf(
-          'attached_text_surface_window_->SetLookupCallback(',
-        ),
-        flutterWindowSource.indexOf(
-          'attached_text_surface_window_->SetShieldStatusCallback(',
-        ),
+      final String cpp = maskComments(flutterWindowSource);
+      final String callback = balancedBlockFrom(
+        cpp,
+        cpp.indexOf('attached_text_surface_window_->SetLookupCallback('),
       );
       expect(callback, contains('EncodableValue("physicalWordRect")'));
       expect(callback, contains('EncodableValue("destinationViewportScreen")'));
@@ -321,10 +315,7 @@ void main() {
 
     test('_onAttachedLookupText 传 hit.target.targetHwnd，浮窗路径不传', () {
       final String attached = compactCode(
-        methodBody(
-          overlayController,
-          'Future<void> _onAttachedLookupText(GalAttachedLookupHitV19 hit)',
-        ),
+        overlay.bodyCode('_onAttachedLookupText'),
       );
       expect(
         attached.contains(
@@ -333,7 +324,7 @@ void main() {
         isTrue,
       );
       final String onLookup = compactCode(
-        methodBody(overlayController, 'Future<void> _onLookupText('),
+        overlay.declarationCode('_onLookupText'),
       );
       expect(
         onLookup.contains('int?consumeOutsideClicksOwnerHwnd'),
@@ -364,7 +355,7 @@ void main() {
 
     test('_lookupExternal 在 hide 之后、showAt 之前设置 owner，且仅在非空时', () {
       final String external = compactCode(
-        methodBody(lookupController, 'Future<bool> _lookupExternal('),
+        lookupController.bodyCode('_lookupExternal'),
       );
       final int hide = external.indexOf(
         'GlobalLookupChannel.hide(notify:false)',
@@ -394,7 +385,7 @@ void main() {
         reason: '普通桌面查词（owner 为空）不发这条 channel——非 Windows 也走本控制器',
       );
       final String routed = compactCode(
-        methodBody(lookupController, 'Future<bool> _lookupTextRouted('),
+        lookupController.bodyCode('_lookupTextRouted'),
       );
       expect(
         routed.contains(

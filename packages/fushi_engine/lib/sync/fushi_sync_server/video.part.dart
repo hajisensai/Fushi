@@ -119,7 +119,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
               : transcodeDurationMs,
         ),
       );
-      final String encodedId = Uri.encodeFull(streamUrlId);
+      final String encodedId = LibraryItemAddress.videoPath(streamUrlId);
       // stream / subtitle URL 都带 episode=N，让 client 取流 / 下字幕命中同一集。
       final Map<String, String> streamQuery = <String, String>{
         'token': tokenValue,
@@ -926,7 +926,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     // 清单端点逐条 existsSync 会冻结 host 所在 isolate（BUG-3756）。清单之后被删掉
     // 的封面由封面端点自己 async 判 404。
     if (video.coverPath?.isNotEmpty ?? false) {
-      final String encodedId = Uri.encodeFull(video.id);
+      final String encodedId = LibraryItemAddress.videoPath(video.id);
       json['hasCover'] = true;
       json['coverUrl'] = request.requestedUri
           .replace(
@@ -948,7 +948,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final List<EmbeddedSubtitleTrack> tracks = await listEmbeddedSubtitleTracks(
       videoFile.path,
     );
-    final String encodedId = Uri.encodeFull(videoId);
+    final String encodedId = LibraryItemAddress.videoPath(videoId);
     final String videoStem = p.basenameWithoutExtension(videoFile.path);
     return <RemoteVideoEmbeddedSubtitleTrack>[
       for (final EmbeddedSubtitleTrack track in tracks)
@@ -1035,7 +1035,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       episodeIndex,
       defaultSubtitle: defaultSubtitle,
     );
-    final String encodedId = Uri.encodeFull(videoId);
+    final String encodedId = LibraryItemAddress.videoPath(videoId);
     final File? def = defaultSubtitle;
     return <RemoteVideoSidecarSubtitle>[
       for (final File file in files)
@@ -1076,7 +1076,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     if (lister == null) return const <RemoteVideoExternalAudioTrack>[];
     final List<SidecarAudioTrackFile> tracks = await lister
         .listVideoSidecarAudioTracks(videoId, episodeIndex: episodeIndex);
-    final String encodedId = Uri.encodeFull(videoId);
+    final String encodedId = LibraryItemAddress.videoPath(videoId);
     return <RemoteVideoExternalAudioTrack>[
       for (int i = 0; i < tracks.length; i++)
         RemoteVideoExternalAudioTrack(
@@ -1968,7 +1968,7 @@ String? _extractBareVideoId(String reqPath) {
   if (!reqPath.startsWith(prefix)) return null;
   final String id = reqPath.substring(prefix.length);
   if (id.isEmpty) return null;
-  if (id.contains('..') || id.contains('\\')) return null;
+  if (_isTraversalId(id)) return null;
   // 以免鉴权流子路径结尾的不是裸 id（那条路径归 token 鉴权的流 handler），显式拒，
   // 不靠分支顺序保护。
   if (_videoStreamTarget(reqPath) != null) return null;

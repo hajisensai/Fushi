@@ -36,10 +36,7 @@ class FakeWebAdblock implements WebAdblockCtlPort {
       String t = token.trim().toLowerCase();
       final int scheme = t.indexOf('://');
       if (scheme >= 0) t = t.substring(scheme + 3);
-      for (final String stop in <String>['/', ':']) {
-        final int i = t.indexOf(stop);
-        if (i >= 0) t = t.substring(0, i);
-      }
+      t = t.split('/').first.split(':').first;
       while (t.startsWith('*.') || t.startsWith('.')) {
         t = t.substring(t.startsWith('*.') ? 2 : 1);
       }

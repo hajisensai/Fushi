@@ -1,6 +1,6 @@
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-468 守卫：Windows 阅读器右键曾同时弹两个菜单——Fushi 自定义的 Flutter 选区菜单
 /// （`_showReaderTextContextMenu`）和 WebView2 原生菜单（复制/打印/更多工具）。`contextMenu`
@@ -13,22 +13,12 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 菜单只留 Flutter 菜单，移动端保持 false 不动原生 ContextMenu（查词+导出），防止回退成
 /// 「双菜单」或「移动端丢菜单」。
 void main() {
-  String functionSource(String source, String start, String end) {
-    final int startIndex = source.indexOf(start);
-    expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
-    final int endIndex = source.indexOf(end, startIndex + start.length);
-    expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-    return source.substring(startIndex, endIndex);
-  }
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
 
   test('reader WebView disables the native WebView2 context menu on Windows', () {
-    final String source = readReaderPageSource();
-
-    final String webViewBuild = functionSource(
-      source,
-      'Widget _buildWebView()',
-      'Future<void> _onChapterLoadComplete(',
-    );
+    final String webViewBuild = readerPage.declarationCode('_buildWebView');
 
     // The InAppWebViewSettings block must carry the real native-menu kill
     // switch, gated to Windows so mobile keeps its native ContextMenu.

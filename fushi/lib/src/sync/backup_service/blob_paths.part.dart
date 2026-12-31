@@ -254,7 +254,13 @@ Future<StoredPath Function(StoredPath path)> _rekeyCopySourcePaths(
           own.sources,
           buildStoredPathMapper(hostRoots, target(own)),
         );
-    await db.transaction(() => rewriteAllStoredPaths(db, translate));
+    await db.transaction(
+      () => rewriteAllStoredPaths(
+        db,
+        translate,
+        schemaVersion: kFushiDbSchemaVersion,
+      ),
+    );
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
     return translate;
   } finally {
@@ -333,7 +339,11 @@ Future<void> _relocatePackedPaths({
     }
     if (moves.isEmpty) return;
     await db.transaction(
-      () => rewriteAllStoredPaths(db, (StoredPath path) => moves[path] ?? path),
+      () => rewriteAllStoredPaths(
+        db,
+        (StoredPath path) => moves[path] ?? path,
+        schemaVersion: kFushiDbSchemaVersion,
+      ),
     );
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {

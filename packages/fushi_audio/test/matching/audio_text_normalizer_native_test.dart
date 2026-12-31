@@ -11,11 +11,11 @@ import 'package:test/test.dart';
 ///   孤立代理）的 `normalizeWithOffsets` 结果（文本码元 + starts + ends）摘要。
 ///
 /// 原生库找不到时本测试直接失败（硬依赖，不 skip）。
-const int _kPerCodePointDigest = 0x078eced4;
+const int _kPerCodePointDigest = 0x2cdc06ee;
 
 const List<(int, int, int)> _syntheticDigests = <(int, int, int)>[
   // (长度, 种子, 摘要)
-  (1 << 20, 0x12345678, 0x6b035e03),
+  (1 << 20, 0x12345678, 0xd939eb6a),
   (4097, 0x9e3779b9, 0x6d9ca606),
 ];
 
@@ -151,6 +151,15 @@ void main() {
     expect(AudioTextNormalizer.normalize(''), '');
     expect(AudioTextNormalizer.normalize('、。！？'), '');
     expect(AudioTextNormalizer.normalize('😀x'), 'x');
+    expect(
+      AudioTextNormalizer.normalize('नमस्ते दुनिया। १२३ क़िताबें॥ डॉ॰'),
+      'नमस्तेदुनिया123क़िताबेंडॉ',
+    );
+    final NormalizedTextWithOffsets hi =
+        AudioTextNormalizer.normalizeWithOffsets('नमस्ते। १');
+    expect(hi.text, 'नमस्ते1');
+    expect(hi.starts, <int>[0, 1, 2, 3, 4, 5, 8]);
+    expect(hi.ends, <int>[1, 2, 3, 4, 5, 6, 9]);
   });
 
   test('补充平面汉字：两个输出码元映到同一原文区间', () {

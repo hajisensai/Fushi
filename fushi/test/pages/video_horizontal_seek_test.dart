@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_seek_indicator_label.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// TODO-916 症状①：视频横滑改进度（横拖 seek + 居中绝对时间 HUD）。
@@ -20,6 +21,7 @@ import 'video_fushi_page_source_corpus.dart';
 /// `test/media/video/video_horizontal_seek_gesture_test.dart`）。本文件补三层守卫：
 /// 旧常量已删、移动 theme 接上 resolver + 用户档位、fork 的注入点没被 re-vendor 抹掉。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   group('TODO-916 s1: VideoSeekIndicatorLabel 纯函数', () {
     test('clock：不足 1 小时省小时段，满 1 小时带小时', () {
       expect(VideoSeekIndicatorLabel.clock(const Duration(seconds: 5)), '0:05');
@@ -87,35 +89,14 @@ void main() {
   });
 
   group('TODO-916 s1: 控制条主题源码守卫', () {
-    late String corpus;
     late String shellSrc;
 
     setUpAll(() {
-      corpus = readVideoFushiSource();
       shellSrc = File(
         'lib/src/pages/implementations/video_fushi_page.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
     });
 
-    String methodBody(String source, String namePrefix) {
-      final int start = source.indexOf(namePrefix);
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到方法名前缀: $namePrefix');
-      final int braceStart = source.indexOf('{', start);
-      int depth = 0;
-      for (int i = braceStart; i < source.length; i++) {
-        final String ch = source[i];
-        if (ch == '{') depth++;
-        if (ch == '}') {
-          depth--;
-          if (depth == 0) return source.substring(start, i + 1);
-        }
-      }
-      fail('方法体大括号未闭合: $namePrefix');
-    }
-
-    // 判据一律走 source_guard 的剥注释版：裸 `contains` 会被注释里的同名字面量喂成
-    // 假绿（本条守卫在变异实测里就是这么被骗过一次的——把实现改成写死档位、注释里
-    // 还留着 `_asbConfig.dragSeekSensitivity` 就照样通过）。
     test('BUG-1485：按总时长比例换算的旧灵敏度常量已彻底移除', () {
       expect(
         containsIdentifier(shellSrc, '_videoHorizontalGestureSensitivity'),
@@ -127,10 +108,7 @@ void main() {
     });
 
     test('_mobileControlsTheme 启用 seekGesture + seekIndicatorBuilder', () {
-      final String body = methodBody(
-        corpus,
-        'MaterialVideoControlsThemeData _mobileControlsTheme(',
-      );
+      final String body = video.bodyCode('_mobileControlsTheme');
       expect(
         body.contains('seekGesture: true'),
         isTrue,
@@ -149,10 +127,7 @@ void main() {
     });
 
     test('BUG-1485：_mobileControlsTheme 把换算接到纯函数 + 用户档位，且不再传 fork 灵敏度', () {
-      final String body = methodBody(
-        corpus,
-        'MaterialVideoControlsThemeData _mobileControlsTheme(',
-      );
+      final String body = video.bodyCode('_mobileControlsTheme');
       // 2026-10-05：resolver 抽成 [_resolveTouchSeekDelta]，移动控制条与桌面触屏
       // （Surface）共用同一换算，下面对它的方法体做同样的断言。
       expect(
@@ -165,17 +140,7 @@ void main() {
       );
       // 命名参数的 `{` 会骗过 methodBody 的大括号配对；helper 是箭头函数、紧排在
       // _mobileControlsTheme 之前，按这两个锚点截取。
-      final int resolverStart = corpus.indexOf(
-        'Duration _resolveTouchSeekDelta(',
-      );
-      expect(resolverStart, greaterThanOrEqualTo(0));
-      final String resolver = corpus.substring(
-        resolverStart,
-        corpus.indexOf(
-          'MaterialVideoControlsThemeData _mobileControlsTheme(',
-          resolverStart,
-        ),
-      );
+      final String resolver = video.bodyCode('_resolveTouchSeekDelta');
       expect(
         containsCodeLine(resolver, 'VideoHorizontalSeekGesture.resolveDelta('),
         isTrue,
@@ -196,7 +161,7 @@ void main() {
     });
 
     test('_buildSeekIndicator 经 VideoSeekIndicatorLabel 算目标/增量', () {
-      final String body = methodBody(corpus, 'Widget _buildSeekIndicator(');
+      final String body = video.bodyCode('_buildSeekIndicator');
       expect(
         body.contains('VideoSeekIndicatorLabel.target('),
         isTrue,
@@ -245,10 +210,7 @@ void main() {
     });
 
     test('桌面 _desktopControlsTheme 不接横滑 seek（仅移动端，诚实降级）', () {
-      final String body = methodBody(
-        corpus,
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      );
+      final String body = video.bodyCode('_desktopControlsTheme');
       expect(
         body.contains('seekGesture'),
         isFalse,

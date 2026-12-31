@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_progress_state.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -157,7 +158,11 @@ void main() {
       'Future<void> _refreshSectionHighlights(int section, {String? freshId})',
     );
     expect(
-      containsCodeLine(applyBody, '.favoritesForSection(_currentChapter)'),
+      containsCodeLine(applyBody, 'final int section = _currentChapter;'),
+      isTrue,
+    );
+    expect(
+      containsCodeLine(applyBody, '.favoritesForSection(section)'),
       isTrue,
     );
     expect(
@@ -174,6 +179,25 @@ void main() {
       isFalse,
       reason: '_refreshSectionHighlights 也应复用缓存并只按 section 筛',
     );
+    for (final String body in <String>[applyBody, refreshBody]) {
+      final int read = body.indexOf('.favoritesForSection(');
+      final int check = body.indexOf('section != _currentChapter');
+      expect(
+        check,
+        greaterThan(read),
+        reason: '正文高亮只画给 WebView 装着的那一章，等读库期间换章也要拦住',
+      );
+      expect(
+        check,
+        lessThan(body.indexOf('_controller!')),
+        reason: '章号要在下发给正文之前核对',
+      );
+      expect(
+        containsIdentifier(body, '_lookupSectionIndex'),
+        isFalse,
+        reason: '歌词模式下查词 cue 的章可以不是正文装着的章',
+      );
+    }
   });
 
   test('收藏新增删除会失效缓存再刷新高亮', () {
@@ -190,14 +214,11 @@ void main() {
     );
     // 面板构造已从 _showAppearanceSheet 抽成 _buildQuickSettingsSheet（三种呈现共用
     // 一份回调接线），删除收藏的闭包随之搬家；守卫跟着看新方法体。
-    final String settingsBody = methodBody(
-      src,
-      'Widget _buildQuickSettingsSheet({',
+    final DartSource chrome = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     );
-    final String toggleBody = methodBody(
-      src,
-      'Future<void> _toggleFavoriteSentence(',
-    );
+    final String settingsBody = chrome.bodyCode('_buildQuickSettingsSheet');
+    final String toggleBody = chrome.bodyCode('_toggleFavoriteSentence');
     // 这两条锚点是**跨行**的相邻语句对（「删完紧接着失效缓存」），containsCodeLine 逐行
     // 匹配表达不了，故保留整段 contains——窗口已掩码，注释满足不了它。
     expect(
@@ -240,16 +261,26 @@ void main() {
       greaterThan(addIdx),
       reason: '新增收藏后必须 rebuild 星标态',
     );
-    final String addBody = toggleBody.substring(addIdx, rebuildAfterAddIdx);
+    final int invalidate = toggleBody.indexOf(
+      '_mining.invalidateFavorites();',
+      addIdx,
+    );
+    expect(invalidate, greaterThan(addIdx));
     final int matchIdx = toggleBody.indexOf('await repo.matchedFavoriteId(');
+    expect(matchIdx, isNonNegative);
     expect(matchIdx, lessThan(removeIdx));
-    final String matchBody = toggleBody.substring(matchIdx, removeIdx);
-    expect(matchBody, contains('text: sentence,'));
-    expect(matchBody, contains('sectionIndex: section,'));
-    expect(matchBody, contains('if (matchedId != null)'));
+    for (final String requiredPart in [
+      'text: sentence,',
+      'sectionIndex: section,',
+      'if (matchedId != null)',
+    ]) {
+      final int at = toggleBody.indexOf(requiredPart, matchIdx);
+      expect(at, greaterThan(matchIdx));
+      expect(at, lessThan(removeIdx));
+    }
     expect(
-      containsCodeLine(addBody, '_mining.invalidateFavorites();'),
-      isTrue,
+      invalidate,
+      lessThan(rebuildAfterAddIdx),
       reason: '新增收藏后必须失效缓存重新拉取/过滤，保证高亮和星标状态准确',
     );
   });

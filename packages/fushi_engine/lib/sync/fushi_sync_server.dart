@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/device_backup_scope.dart';
+import 'package:fushi_engine/storage/path_containment.dart'
+    show hasParentSegment;
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
     show measureTreeBytes;
 import 'package:fushi_core/fushi_core.dart'
@@ -58,6 +60,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -82,9 +85,11 @@ import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/library_host_modules.dart';
+import 'package:fushi_engine/sync/library_item_address.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
@@ -128,6 +133,7 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 
+export 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 export 'package:fushi_engine/sync/library_host_modules.dart';
 
 part 'fushi_sync_server/auth.part.dart';
@@ -246,11 +252,6 @@ const String kFushiP2pRemoteAddress = 'P2P tunnel';
 /// 请求上下文里隧道对端 NodeId 的键（只在 [kFushiRequestZone] 为 `'p2p'` 且
 /// [FushiSyncServer.startP2pListener] 的 `peerResolver` 查得到时存在）。
 const String kFushiP2pPeer = 'fushi.p2p.peer';
-
-/// 没有稳定 deviceId 的配对（v1 `/api/pair`、不带 `clientDeviceId` 的 v2 confirm）
-/// 落库时 peerId 的前缀。这类 token 能单独吊销，但权限与共享 token 相同：只过普通
-/// 鉴权，不过只认已配对设备 token 的敏感服务门（BUG-4393）。
-const String kFushiLegacyPeerIdPrefix = 'legacy-';
 
 /// A pairing attempt from a peer that POSTed /api/pair. Carries what the host
 /// UI needs to identify the requester in its confirmation prompt.
@@ -400,8 +401,11 @@ bool isAddressInUseError(SocketException e) {
 
 /// 互联 host 唯一的请求路径形态：已 URL 解码、带前导 `/`。路由分发与鉴权中间件的
 /// 豁免判定都只用它，两边不会对同一个请求看出两条不同的路径（`%2F` 等编码）。
+///
+/// 按名字寻址的库条目，名字里的 `%2F` 在解码前先换成不透明标识
+/// （[LibraryItemAddress.canonicalize]）：解码后路径里的 `/` 就只有分隔符一种含义。
 String canonicalRequestPath(shelf.Request r) =>
-    Uri.decodeFull('/${r.url.path}');
+    Uri.decodeFull(LibraryItemAddress.canonicalize('/${r.url.path}'));
 
 /// TODO-1215: dictionary media endpoint accepts these query token param
 /// names (aligned with yomitan-api server). A browser <img> GET carries no
@@ -451,20 +455,24 @@ class _CredentialSnapshot {
     required String sharedToken,
     required Set<String> peerTokens,
     required Set<String> legacyPeerTokens,
+    required Set<String> extensionTokens,
     Map<String, String> peerIdByToken = const <String, String>{},
   }) : peerTokens = Set<String>.unmodifiable(peerTokens),
        peerIdByToken = Map<String, String>.unmodifiable(peerIdByToken),
        legacyPeerTokens = Set<String>.unmodifiable(legacyPeerTokens),
+       extensionTokens = Set<String>.unmodifiable(extensionTokens),
        fingerprints = Set<String>.unmodifiable(<String>{
          _credentialFingerprint(sharedToken),
          for (final String t in peerTokens) _credentialFingerprint(t),
          for (final String t in legacyPeerTokens) _credentialFingerprint(t),
+         for (final String t in extensionTokens) _credentialFingerprint(t),
        }),
        dictionaryMediaKeys = List<Uint8List>.unmodifiable(<Uint8List>[
          for (final String t in <String>{
            sharedToken,
            ...peerTokens,
            ...legacyPeerTokens,
+           ...extensionTokens,
          })
            Uint8List.fromList(utf8.encode(dictionaryMediaKeyFor(t))),
        ]);
@@ -476,15 +484,19 @@ class _CredentialSnapshot {
   /// 只有 [FushiSyncServer.pairedPeerCredentialsProvider] 能区分出来。
   final Set<String> legacyPeerTokens;
 
+  /// 签给浏览器扩展的 token（[kBrowserExtensionPeerIdPrefix]）：认得出是谁，但只到扩展自己那几个端点
+  /// （[InterconnectCredentialScope.browserExtension]），不到已配对设备信任级。
+  final Set<String> extensionTokens;
+
   /// 带稳定 deviceId 配上的设备 token → 它的 peerId（= 那台设备的同步设备 id）。只有
   /// [FushiSyncServer.pairedPeerCredentialsProvider] 给得出；设备备份命名空间据此认写入方是哪台设备
   /// （device_backup_scope.dart）。
   final Map<String, String> peerIdByToken;
 
-  /// sha256hex(utf8(token))：共享 + peer + legacy。供派生凭据记签发者用。
+  /// sha256hex(utf8(token))：共享 + peer + legacy + 扩展。供派生凭据记签发者用。
   final Set<String> fingerprints;
 
-  /// 词典媒体作用域 key（[dictionaryMediaKeyFor]，utf8 字节）：共享 + peer + legacy
+  /// 词典媒体作用域 key（[dictionaryMediaKeyFor]，utf8 字节）：共享 + peer + legacy + 扩展
   /// 各一份。`/api/media/dictionary` 的 query 凭据以 `fmk1.` 开头时逐个常量时间比对。
   final List<Uint8List> dictionaryMediaKeys;
 }
@@ -527,6 +539,10 @@ Stream<List<int>> _streamThenDeleteDir(File file) async* {
   }
 }
 
+/// 库条目 id 是不是路径穿越：含 `..` **段**或反斜杠。按段判，名字里连着的点（`Wait... What`）
+/// 不算。所有域共用这一处。
+bool _isTraversalId(String id) => id.contains(r'\') || hasParentSegment(id);
+
 String? _extractVideoId(String reqPath, String suffix) {
   const String prefix = '/api/library/videos/';
   final String fullSuffix = '/$suffix';
@@ -537,8 +553,8 @@ String? _extractVideoId(String reqPath, String suffix) {
     reqPath.length - fullSuffix.length,
   );
   if (id.isEmpty) return null;
-  // 只拒 `..`（路径穿越），允许 `/`（bookUid 形如 video/xxx）
-  if (id.contains('..') || id.contains('\\')) return null;
+  // 允许 `/`（bookUid 形如 video/xxx）；`Wait... What` 这类名字里的点不是穿越。
+  if (_isTraversalId(id)) return null;
   return id;
 }
 
@@ -1130,7 +1146,8 @@ class FushiSyncServer {
 
   /// BUG-4393：供给全部未吊销的已配对设备凭据（peerId → token）。优先于
   /// [pairedPeerTokensProvider]：peerId 以 [kFushiLegacyPeerIdPrefix] 开头的 token
-  /// 只过普通鉴权（与共享 token 同权），其余还过只认已配对设备的敏感服务门。
+  /// 只过普通鉴权（与共享 token 同权），[kBrowserExtensionPeerIdPrefix] 开头的只到浏览器扩展的端点，
+  /// 其余还过只认已配对设备的敏感服务门。归类见 [interconnectPeerKindOf]。
   /// 缓存 / 失效语义同 [pairedPeerTokensProvider]。
   HostPairedPeerCredentials? get pairedPeerCredentialsProvider =>
       host.pairedPeerCredentialsProvider.valueOrNull;
@@ -1531,6 +1548,10 @@ class FushiSyncServer {
         retire: (ExportPackageCache stale) => unawaited(stale.dispose()),
       );
 
+  /// 答应过 client 的有声书增量包（`POST …/partial-package`）。不必随库换代清：下载时按
+  /// 当时库里的书现打，书不在了就是 404。
+  final AudiobookPartialPlans _audiobookPartialPlans = AudiobookPartialPlans();
+
   Future<void> stop() async {
     final HttpServer? main = _server;
     // 先摘主句柄：在飞的隧道口 bind 落地时据此发现主机已停并自行关掉。
@@ -1708,7 +1729,7 @@ class FushiSyncServer {
   late final _HostGateAuthority _gateAuthority = _HostGateAuthority(this);
 
   /// 请求入口：路由与判门都交给端点表（[InterconnectModuleTable.serve]：找路由、执行它声明的门、过了才进
-  /// handler）；表里没有的路径落进 WebDAV 文件树（最后的兜底），那里只要 Basic。
+  /// handler）；表里没有的路径落进 WebDAV 文件树（最后的兜底），那里要不限作用域的 Basic。
   Future<shelf.Response> _handleRequest(shelf.Request request) async {
     final method = request.method.toUpperCase();
     // 解不出规范化路径（`%FF` 这类非法 UTF-8 转义）的请求无从路由，也无从判门：统一回 400。
@@ -1724,11 +1745,12 @@ class FushiSyncServer {
       _gateAuthority,
     );
     if (served != null) return served;
-    // WebDAV 文件树：CORS 预检（OPTIONS）不带凭据，照旧直接答；其余方法要任一有效 Basic。
+    // WebDAV 文件树：CORS 预检（OPTIONS）不带凭据，照旧直接答；其余方法要有效 Basic（浏览器扩展的凭据不行）。
     InterconnectCaller? caller;
     if (method != 'OPTIONS') {
       switch (await InterconnectModuleTable.admitOffTable(
         request,
+        reqPath,
         _gateAuthority,
       )) {
         case InterconnectAdmitted<InterconnectCaller>(caller: final admitted):

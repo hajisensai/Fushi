@@ -1,6 +1,6 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1108 源码扫描守卫：书架顶部「继续阅读」hero 条的书名必须经
 /// [MediaSource.getDisplayTitleFromMediaItem] 应用编辑弹窗写入的 override 书名，
@@ -10,14 +10,9 @@ import 'package:test/test.dart';
 /// dashboard 改名不同步时因**无面级守卫**漏掉了本面——网格卡的同类守卫在
 /// `shelf_srt_card_override_title_guard_test.dart`，这里按同一范式补上 hero 条。
 void main() {
-  String hero() => _functionSource(
-    File(
-      'lib/src/pages/implementations/reader_fushi_history_page.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n'),
-    '  Widget _buildContinueReadingHero(',
-    '\n  Widget ',
-  );
-
+  String hero() => DartSource.file(
+    'lib/src/pages/implementations/reader_fushi_history_page.dart',
+  ).bodyCode('_buildContinueReadingHero');
   test('hero 书名经 getDisplayTitleFromMediaItem 应用 override', () {
     expect(
       hero(),
@@ -39,14 +34,4 @@ void main() {
       reason: '直读 hero.title 会在改名后仍显示旧名（BUG-1108）',
     );
   });
-}
-
-/// 从 [start] 方法签名切到下一个同缩进方法声明（与
-/// `reader_paginate_lyrics_guard_static_test.dart` 同范式）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

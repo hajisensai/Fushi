@@ -15,10 +15,12 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
-  final String src = File(
-    'windows/runner/global_lookup_window.cpp',
-  ).readAsStringSync();
+  final String src = maskComments(
+    File('windows/runner/global_lookup_window.cpp').readAsStringSync(),
+  );
   final String hdr = File(
     'windows/runner/global_lookup_window.h',
   ).readAsStringSync();
@@ -29,11 +31,9 @@ void main() {
       isTrue,
       reason: 'ApplyDpiScale 必须是声明出来的成员，而不是某条路径里的内联代码',
     );
-    final int i = src.indexOf('void GlobalLookupWindow::ApplyDpiScale() {');
-    expect(i, greaterThan(0));
-    final String fn = src.substring(
-      i,
-      src.indexOf('void GlobalLookupWindow::ConfigureWebView', i),
+    final String fn = methodBody(
+      src,
+      'void GlobalLookupWindow::ApplyDpiScale()',
     );
     for (final String call in <String>[
       'put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS)',
@@ -83,10 +83,7 @@ void main() {
       greaterThan(0),
       reason: '关掉了自动 monitor-scale 探测，跟随 DPI 变化就是我们自己的责任',
     );
-    final String block = src.substring(
-      i,
-      src.indexOf('case WM_ENTERSIZEMOVE:', i),
-    );
+    final String block = balancedBlockFrom(src, i);
     expect(
       block.contains('reinterpret_cast<const RECT*>(lparam)'),
       isTrue,
@@ -123,10 +120,11 @@ void main() {
     );
     // 自愈重建走 EnsureWebView -> 创建路径 -> ApplyDpiScale，重建后的实例也拿到
     // 一致的 DPI 设置；这里锁死自愈仍旧复用创建路径。
-    final int i = src.indexOf('void GlobalLookupWindow::RecoverDeadWebView');
-    expect(i, greaterThan(0));
     expect(
-      src.substring(i, i + 2000).contains('EnsureWebView'),
+      methodBody(
+        src,
+        'void GlobalLookupWindow::RecoverDeadWebView(',
+      ).contains('EnsureWebView('),
       isTrue,
       reason: '自愈必须复用创建路径，否则重建出来的 WebView 又没有 DPI 设置',
     );

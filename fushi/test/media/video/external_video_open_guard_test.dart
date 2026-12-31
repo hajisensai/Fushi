@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// Source-scan guards for TODO-903: video opened via the OS "open with"
 /// (file association / drag-onto-exe / CLI argv) must (1) carry a shelf cover,
@@ -19,20 +20,12 @@ void main() {
   String readMain() => File('lib/app_main.dart').readAsStringSync();
 
   String openExternalVideoBody() {
-    final String src = readMain();
-    const String marker = 'Future<void> _openExternalVideo(';
-    final int start = src.indexOf(marker);
+    final DartSource app = DartSource(readMain());
     expect(
-      start,
-      isNonNegative,
-      reason: '_openExternalVideo must exist in lib/app_main.dart',
+      app.bodyCode('_openExternalVideo'),
+      contains('_ingestExternalVideo(videoPath)'),
     );
-    // Grab a generous window covering the whole method body.
-    final int end = src.indexOf(
-      '\n  void _scheduleWindowsUpdateHandoff',
-      start,
-    );
-    return end > start ? src.substring(start, end) : src.substring(start);
+    return app.bodyCode('_ingestExternalVideo');
   }
 
   // ab301868cf (music MV "watch in video player") moved the dedup + auto-cover
@@ -45,16 +38,7 @@ void main() {
     final String src = File(
       'lib/src/media/video/external_video_ingest.dart',
     ).readAsStringSync();
-    const String marker =
-        'Future<ExternalVideoUpsert> upsertExternalVideoBook(';
-    final int start = src.indexOf(marker);
-    expect(
-      start,
-      isNonNegative,
-      reason:
-          'upsertExternalVideoBook must exist in external_video_ingest.dart',
-    );
-    return src.substring(start);
+    return DartSource(src).bodyCode('upsertExternalVideoBook');
   }
 
   group('TODO-903 external "open with" video entry', () {

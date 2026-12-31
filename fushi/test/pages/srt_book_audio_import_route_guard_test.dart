@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_history_source_corpus.dart';
 
 /// TODO-1032 回归守卫（2026-08 扩写）：字幕书的音频真值必须落 `SrtBooks.audioPaths`，
@@ -25,22 +27,8 @@ import '../pages/reader_history_source_corpus.dart';
 ///      往 `Audiobooks` 写一行。
 void main() {
   test('shelf SRT reimport routes by which table owns the audio', () {
-    final String history = readReaderHistorySource();
-    final int start = history.indexOf('Future<void> _openSrtBookReimport(');
-    expect(
-      start,
-      isNonNegative,
-      reason: '_openSrtBookReimport 应存在于书架 part 语料中',
-    );
-
-    // 切出方法体：到下一个同缩进的方法签名为止。
-    final int nextMethod = history.indexOf(
-      '\n  Future<',
-      start + 'Future<void> _openSrtBookReimport('.length,
-    );
-    final String body = nextMethod >= 0
-        ? history.substring(start, nextMethod)
-        : history.substring(start);
+    final DartSource history = DartSource.files(readerHistoryFiles());
+    final String body = history.bodyCode('_openSrtBookReimport');
 
     // 判据是有声书身份绑定（与播放侧 launcher 同一判据），绑在正文书上的配对行先交
     // 有声书导入对话框并返回，之后才轮到字幕书自己的对话框。

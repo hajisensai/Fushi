@@ -103,6 +103,7 @@ class VideoPlayerShortcutActions {
     required this.alignSubtitleToPrev,
     required this.alignSubtitleToNext,
     required this.enterCaret,
+    required this.showMediaInfo,
     required this.openStudyStatistics,
     required this.toggleStudyClock,
     required this.escape,
@@ -230,6 +231,9 @@ class VideoPlayerShortcutActions {
   /// 激活期的方向/确认/退出键不经本表，由页面先于注册表截获。
   final VoidCallback enterCaret;
 
+  /// 当前播放流的技术参数，与学习统计独立。
+  final VoidCallback showMediaInfo;
+
   /// 打开 / 关闭统计侧栏（videoOpenStatistics，默认不绑键）：与控制条「统计」键同一
   /// 执行体。没有统计侧栏的宿主（网页档视频页）传空操作。
   final VoidCallback openStudyStatistics;
@@ -312,6 +316,7 @@ const List<ShortcutAction> kVideoAssignableActions = <ShortcutAction>[
   ShortcutAction.videoScreenshot,
   ShortcutAction.videoScreenshotSubtitled,
   ShortcutAction.videoOcrFrame,
+  ShortcutAction.videoMediaInfo,
   ShortcutAction.videoToggleShaderCompare,
   ShortcutAction.videoToggleImmersiveLock,
   // 学习
@@ -387,6 +392,7 @@ Map<ShortcutAction, VoidCallback> videoActionCallbacks(
     ShortcutAction.videoAlignSubtitleToPrev: actions.alignSubtitleToPrev,
     ShortcutAction.videoAlignSubtitleToNext: actions.alignSubtitleToNext,
     ShortcutAction.videoEnterCaret: actions.enterCaret,
+    ShortcutAction.videoMediaInfo: actions.showMediaInfo,
     ShortcutAction.videoOpenStatistics: actions.openStudyStatistics,
     ShortcutAction.videoToggleStudyClock: actions.toggleStudyClock,
     // 「返回上一级」（universal scope，默认 Esc / Alt+← / 手柄 B）。它不是 video
@@ -429,6 +435,7 @@ const Set<ShortcutAction> kVideoPressEdgeOnlyActions = <ShortcutAction>{
   // 疯狂闪烁的按钮。
   ShortcutAction.videoToggleMiniChrome,
   // 统计侧栏开关 / 计时停续都是翻转型：按住连发 = 侧栏开关闪烁、计时来回翻。
+  ShortcutAction.videoMediaInfo,
   ShortcutAction.videoOpenStatistics,
   ShortcutAction.videoToggleStudyClock,
 };

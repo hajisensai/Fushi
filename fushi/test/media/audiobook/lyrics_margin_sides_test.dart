@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:html/parser.dart' as html;
+import '../../helpers/source_guard.dart';
 
 /// 反馈 a6XkWp0Ot4：歌词模式横排「左边距」调的是右边、「右边距」调的是左边。CSS
 /// `padding` 四值简写的顺序是「上 右 下 左」，首屏生成与 JS 热更新两条路径都把
@@ -57,22 +59,23 @@ List<String> _paddingSides(String value) {
 
 /// 生成文档里 `.lyrics-container { ... }` 规则的 padding 值。
 String _containerPadding(String doc) {
-  final int rule = doc.indexOf('.lyrics-container {');
-  expect(rule, isNonNegative, reason: '找不到 .lyrics-container 规则');
-  final int end = doc.indexOf('}', rule);
-  final String body = doc.substring(rule, end);
+  final String css = maskCssComments(
+    html.parse(doc).querySelector('style')!.text,
+  );
+  final String body = balancedBlockFrom(
+    css,
+    anchorIndex(css, '.lyrics-container {'),
+  );
   final RegExpMatch? m = RegExp(r'padding:\s*([^;]+);').firstMatch(body);
   expect(m, isNotNull, reason: '.lyrics-container 规则里没有 padding');
   return m!.group(1)!;
 }
 
-String _applyPaddingFn(String doc) {
-  const String start = 'function __lyricsApplyContainerPadding(';
-  final int from = doc.indexOf(start);
-  expect(from, isNonNegative, reason: '找不到 __lyricsApplyContainerPadding');
-  final int to = doc.indexOf('\n}\n', from);
-  return doc.substring(from, to + 2);
-}
+String _applyPaddingFn(String doc) => methodBody(
+  html.parse(doc).querySelectorAll('script').map((e) => e.text).join('\n'),
+  'function __lyricsApplyContainerPadding(',
+  lexicon: SourceLexicon.js,
+);
 
 Future<String> _runApplyPadding(String doc, {required bool vertical}) async {
   final Directory dir = Directory.systemTemp.createTempSync('lyrics-margin-');

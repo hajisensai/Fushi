@@ -242,6 +242,51 @@ libraryVideoSubtitleTarget(
   );
 }
 
+/// 搜字幕时，文件名以外说得出这个视频是第几季的两样库内事实。
+typedef LibrarySubtitleSeasonFacts = ({
+  /// 用户给所在目录指定的季号；没有、或逐文件指定过季集为 null。
+  int? directorySeason,
+
+  /// 刮削绑到的 (季, 集)；没绑过为 null。
+  (int, int)? bound,
+});
+
+/// 读 [bookUid] 的 [LibrarySubtitleSeasonFacts]，喂给 `videoSubtitleTerms`。
+///
+/// 两样各读各的：哪样读不到只是少了那一样，交给 [onReadFailed]，另一样照用——绑定读不到不能连
+/// 用户指定的目录季号一起丢掉。
+Future<LibrarySubtitleSeasonFacts> librarySubtitleSeasonFacts(
+  FushiDatabase database,
+  String bookUid, {
+  required void Function(Exception error) onReadFailed,
+}) async {
+  Future<T?> read<T extends Object>(Future<T?> Function() query) async {
+    try {
+      return await query();
+    } on Exception catch (error) {
+      onReadFailed(error);
+      return null;
+    }
+  }
+
+  return (
+    directorySeason: await read<int>(
+      () async => (await assignedDirectorySeasonsOf(database, <VideoBookRow>[
+        ?await database.getVideoBookByBookUid(bookUid),
+      ]))[bookUid],
+    ),
+    bound: await read<(int, int)>(
+      () async => switch (await libraryVideoEpisodeBinding(database, bookUid)) {
+        (:final int season, :final int episode, runtimeMinutes: _) => (
+          season,
+          episode,
+        ),
+        null => null,
+      },
+    ),
+  );
+}
+
 /// [bookUid] 这个视频文件在刮削落库时绑定的分集：季号、集号、分集时长。一文件绑
 /// 多集（双集连播）取最小的那集；没绑定返回 null。
 ///

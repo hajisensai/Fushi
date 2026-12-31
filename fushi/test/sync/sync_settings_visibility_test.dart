@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show ArgumentList, NamedArgument, SwitchMember;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/i18n/strings.g.dart';
@@ -21,8 +23,25 @@ import 'package:fushi/src/sync/interconnect_role.dart'
         kInterconnectRemoteDebugApplicability,
         kManualSyncApplicability;
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final DartSource schema = DartSource.file(
+    'lib/src/sync/sync_settings_schema.dart',
+  );
+  final DartSource config = DartSource.file(
+    'lib/src/sync/sync_settings_schema/backend_config.part.dart',
+  );
+  ArgumentList itemArgs(String id) =>
+      nodesOf<NamedArgument>(schema.unit)
+              .singleWhere(
+                (NamedArgument arg) =>
+                    arg.name.lexeme == 'id' &&
+                    sameCode(arg.argumentExpression.toSource(), "'$id'"),
+              )
+              .parent!
+          as ArgumentList;
 
   group('isOAuthSyncBackend', () {
     test('true only for cloud OAuth backends (account/sign-in row)', () {
@@ -243,9 +262,6 @@ void main() {
       // 共享 sync.* 上传开关只管云通道——它们唯一的死区是「同步方式=互联」（该通道
       // 按互联专属开关走）。绝不能再按互联角色隐藏：host 身份不影响
       // 云后端出站，旧门控把 host 设备上 Google Drive 的上传开关整排藏掉（BUG-1088）。
-      final String src = File(
-        'lib/src/sync/sync_settings_schema.dart',
-      ).readAsStringSync();
       for (final String id in <String>[
         'sync.content',
         'sync.manga_content',
@@ -257,9 +273,7 @@ void main() {
         'sync.local_audio_transfer',
         'sync.fonts_transfer',
       ]) {
-        final int at = src.indexOf("id: '$id'");
-        expect(at, greaterThanOrEqualTo(0));
-        final String block = src.substring(at, at + 500);
+        final String block = schema.code(itemArgs(id));
         expect(
           block,
           contains('!= SyncBackendType.fushiServer'),
@@ -311,15 +325,10 @@ void main() {
         (SettingsItem i) => i.id == 'sync.interconnect_config_note',
       );
       expect(moved, isA<SettingsStatusItem>());
-      final String src = File(
-        'lib/src/sync/sync_settings_schema.dart',
-      ).readAsStringSync();
-      final int noteAt = src.indexOf("id: 'sync.server_mode_note'");
-      final int syncNowAt = src.indexOf("id: 'sync.sync_now'");
-      expect(noteAt, greaterThanOrEqualTo(0));
-      expect(syncNowAt, greaterThan(noteAt));
+      final ArgumentList noteArgs = itemArgs('sync.server_mode_note');
+      expect(itemArgs('sync.sync_now').offset, greaterThan(noteArgs.offset));
       expect(
-        src.substring(noteAt, syncNowAt),
+        schema.code(noteArgs),
         isNot(contains('AdaptiveSettingsRow(')),
         reason: '状态行不再手拼',
       );
@@ -337,15 +346,15 @@ void main() {
       // Source guard: _isBackendSelectable 对 fushiServer 必须 return true。
       // 解耦时它被从选择器摘掉，唯一补偿入口（互联页「设为备份后端」按钮）又被
       // host 门控藏住，host 设备上「备份写到已配对设备」入口彻底消失。
-      final String src = File(
-        'lib/src/sync/sync_settings_schema/backend_config.part.dart',
-      ).readAsStringSync();
-      final int fnAt = src.indexOf('bool _isBackendSelectable(');
-      expect(fnAt, greaterThanOrEqualTo(0));
-      final String fn = src.substring(fnAt, src.indexOf('\n}', fnAt));
-      final int caseAt = fn.indexOf('case SyncBackendType.fushiServer:');
-      expect(caseAt, greaterThanOrEqualTo(0));
-      final String afterCase = fn.substring(caseAt, caseAt + 80);
+      final SwitchMember server =
+          nodesOf<SwitchMember>(
+            config.body('_isBackendSelectable'),
+          ).singleWhere(
+            (SwitchMember member) => config
+                .code(member)
+                .startsWith('case SyncBackendType.fushiServer:'),
+          );
+      final String afterCase = config.code(server);
       expect(
         afterCase,
         contains('return true'),
@@ -358,12 +367,7 @@ void main() {
       // Source guard: _selectSyncBackend（选择器与 config set sync.mode 共用）选中 fushiServer 时必须顺手
       // setInterconnectEnabled(true)——不开互联总开关，连接配置区不显示、通道认证
       // 也过不去，选完就是个死后端。
-      final String src = File(
-        'lib/src/sync/sync_settings_schema/backend_config.part.dart',
-      ).readAsStringSync();
-      final int fnAt = src.indexOf('Future<void> _selectSyncBackend(');
-      expect(fnAt, greaterThanOrEqualTo(0));
-      final String fn = src.substring(fnAt, fnAt + 1200);
+      final String fn = config.bodyCode('_selectSyncBackend');
       expect(
         fn,
         contains('setInterconnectEnabled(true)'),
@@ -783,12 +787,9 @@ void main() {
         reason: '整区按本机是互联 client 门控，动作行随区隐藏',
       );
 
-      final String src = File(
-        'lib/src/sync/sync_settings_schema.dart',
-      ).readAsStringSync();
-      final int at = src.indexOf("id: 'interconnect.dictionary_transfer'");
-      expect(at, greaterThanOrEqualTo(0));
-      final String block = src.substring(at, at + 600);
+      final String block = schema.code(
+        itemArgs('interconnect.dictionary_transfer'),
+      );
       expect(
         block,
         contains('scope: SyncAssetChannelScope.interconnect'),
@@ -798,11 +799,9 @@ void main() {
 
       // 反馈 #5mB56tqXHa：本地音频数据库同样要有互联专属的显式上传 / 下载入口。
       expect(ids, contains('interconnect.local_audio_transfer'));
-      final int audioAt = src.indexOf(
-        "id: 'interconnect.local_audio_transfer'",
+      final String audioBlock = schema.code(
+        itemArgs('interconnect.local_audio_transfer'),
       );
-      expect(audioAt, greaterThanOrEqualTo(0));
-      final String audioBlock = src.substring(audioAt, audioAt + 600);
       expect(audioBlock, contains('scope: SyncAssetChannelScope.interconnect'));
       expect(audioBlock, contains('kind: SyncAssetKind.localAudio'));
     });
@@ -811,15 +810,9 @@ void main() {
         'unconditionally skipping the interconnect (BUG-2494)', () {
       // 源码守卫：旧实现 `if (channel.isInterconnect) continue;` 让互联通道结构上
       // 永远跑不到资产传输——互联页不管加什么按钮都是死的。现在必须按 scope 二选一。
-      final String src = File(
+      final String body = DartSource.file(
         'lib/src/sync/sync_auto_trigger.dart',
-      ).readAsStringSync();
-      final int head = src.indexOf(
-        'Future<ManualSyncResult> runManualAssetTransfer(',
-      );
-      expect(head, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n}\n', head);
-      final String body = src.substring(head, end);
+      ).declarationCode('runManualAssetTransfer');
       expect(
         body,
         contains('SyncAssetChannelScope scope = SyncAssetChannelScope.cloud'),

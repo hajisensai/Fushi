@@ -16,9 +16,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
 
 /// 宿主上允许在 UI isolate 调的静态成员：都只加载 DLL / 读缓存，不建 session。
 const Set<String> _allowedHostStatics = <String>{
@@ -30,14 +34,77 @@ const Set<String> _allowedHostStatics = <String>{
   'maintenanceInterval',
 };
 
-final RegExp _forbiddenTypes = RegExp(
-  r'\b(EmbeddedTorrentSession|EmbeddedTorrentEngine|EmbeddedTorrentBackend|'
-  r'EmbeddedPauseControl)\b',
-);
+const Set<String> _forbiddenTypes = <String>{
+  'EmbeddedTorrentSession',
+  'EmbeddedTorrentEngine',
+  'EmbeddedTorrentBackend',
+  'EmbeddedPauseControl',
+};
 
-final RegExp _hostUse = RegExp(r'\bEmbeddedTorrentHost\b(?:\.(\w+))?');
+const String _hostTypeName = 'EmbeddedTorrentHost';
+
+const List<String> _watchTokens = <String>[
+  'EmbeddedTorrentSession',
+  'EmbeddedTorrentEngine',
+  'EmbeddedTorrentBackend',
+  'EmbeddedPauseControl',
+  'EmbeddedTorrentHost',
+];
 
 Iterable<SourceFile> _dartFiles(String root) => dartSourcesUnder(root);
+
+List<String> _offendersIn(SourceFile file) {
+  if (!mentionsAny(file.text, _watchTokens)) return const <String>[];
+  final CompilationUnit unit = file.unit;
+  final List<String> offenders = <String>[];
+  final Set<int> reportedOffsets = <int>{};
+
+  void report(int offset, String label) {
+    if (reportedOffsets.add(offset)) {
+      offenders.add('${file.path}: $label');
+    }
+  }
+
+  for (final NamedType t in nodesOf<NamedType>(unit)) {
+    if (t.thisOrAncestorOfType<Comment>() != null) continue;
+    final String name = t.name.lexeme;
+    if (_forbiddenTypes.contains(name) || name == _hostTypeName) {
+      report(t.name.offset, name);
+    }
+  }
+  // `new` / `const` 的命名构造，类名不在 NamedType.name 上（见 constructedNameOf）。
+  for (final InstanceCreationExpression e
+      in nodesOf<InstanceCreationExpression>(unit)) {
+    final String name = constructedNameOf(e).type;
+    if (_forbiddenTypes.contains(name) || name == _hostTypeName) {
+      report(e.constructorName.offset, name);
+    }
+  }
+
+  for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(unit)) {
+    if (id.thisOrAncestorOfType<Comment>() != null) continue;
+    final String name = id.name;
+    if (_forbiddenTypes.contains(name)) {
+      report(id.offset, name);
+      continue;
+    }
+    if (name != _hostTypeName) continue;
+    final AstNode? parent = id.parent;
+    final String? member = switch (parent) {
+      PrefixedIdentifier(:final SimpleIdentifier prefix) when prefix == id =>
+        parent.identifier.name,
+      PropertyAccess() when receiverOf(parent) == id =>
+        parent.propertyName.name,
+      MethodInvocation() when receiverOf(parent) == id =>
+        parent.methodName.name,
+      _ => null,
+    };
+    if (member != null && _allowedHostStatics.contains(member)) continue;
+    report(id.offset, member == null ? name : '$name.$member');
+  }
+
+  return offenders;
+}
 
 void main() {
   final List<String> roots = <String>['lib', '../packages/fushi_server/lib'];
@@ -53,20 +120,10 @@ void main() {
   });
 
   test('生产代码不直接持有内置引擎的宿主 / session / 同步后端', () {
-    final List<String> offenders = <String>[];
-    for (final String root in roots) {
-      for (final SourceFile file in _dartFiles(root)) {
-        final String code = file.maskedCode;
-        for (final Match m in _forbiddenTypes.allMatches(code)) {
-          offenders.add('${file.path}: ${m.group(0)}');
-        }
-        for (final Match m in _hostUse.allMatches(code)) {
-          final String? member = m.group(1);
-          if (member != null && _allowedHostStatics.contains(member)) continue;
-          offenders.add('${file.path}: ${m.group(0)}');
-        }
-      }
-    }
+    final List<String> offenders = <String>[
+      for (final String root in roots)
+        for (final SourceFile file in _dartFiles(root)) ..._offendersIn(file),
+    ];
     expect(
       offenders,
       isEmpty,

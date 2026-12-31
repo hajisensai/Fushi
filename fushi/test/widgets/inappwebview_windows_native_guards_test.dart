@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
+
 /// flutter_inappwebview_windows fork native 源码合并守卫
 /// （inappwebview-windows-native），合并自：
 ///   - process_exit_gate_guard_test.dart（TODO-618 fix3）
@@ -20,18 +23,6 @@ String _read(List<String> candidates, String name) {
   return file!.readAsStringSync();
 }
 
-String _body(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '$signature not found');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: '$signature must be bounded by $nextMarker',
-  );
-  return src.substring(start, end);
-}
-
 String _readTextureBridgeSource() {
   final File? file =
       <String>[
@@ -46,18 +37,6 @@ String _readTextureBridgeSource() {
           );
   expect(file, isNotNull, reason: 'texture_bridge.cc not found');
   return file!.readAsStringSync();
-}
-
-String _methodBody(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '$signature not found');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: '$signature must be bounded by $nextMarker',
-  );
-  return src.substring(start, end);
 }
 
 final RegExp _eventPattern = RegExp(r'\bevt=([^\s]+)');
@@ -201,10 +180,9 @@ void main() {
         // 3) 帧上报短路：DeliverFrameLocked 内 IsProcessExiting() 早返回必须在
         //    frame_available_() 之前（退出态一律不再向引擎推帧），且既有
         //    frame_available_() 调用未被删除（不回退）。
-        final String pumpBody = _body(
+        final String pumpBody = methodBody(
           bridge,
           'void TextureBridge::DeliverFrameLocked(',
-          'bool TextureBridge::ShouldDropFrame()',
         );
         final int exitGate = pumpBody.indexOf('if (IsProcessExiting())');
         final int frameReport = pumpBody.indexOf('frame_available_()');
@@ -221,7 +199,8 @@ void main() {
               'IsProcessExiting() early-return must guard the frame_available_() call',
         );
         // 短路使用早返回，不得退化成只记日志后继续推帧。
-        final String afterGate = pumpBody.substring(exitGate, frameReport);
+        final String afterGate = balancedBlockFrom(pumpBody, exitGate);
+        expect(exitGate + afterGate.length, lessThan(frameReport));
         expect(
           afterGate.contains('return;'),
           isTrue,
@@ -230,10 +209,9 @@ void main() {
         );
 
         // 4) prepareForProcessExit 入口在 webViews.clear() 之前置位总闸。
-        final String prepareBody = _body(
+        final String prepareBody = methodBody(
           manager,
           'void InAppWebViewManager::prepareForProcessExit()',
-          'bool InAppWebViewManager::isGraphicsCaptureSessionSupported()',
         );
         final int setExit = prepareBody.indexOf('SetProcessExiting()');
         final int clearWebViews = prepareBody.indexOf('webViews.clear()');
@@ -370,11 +348,7 @@ void main() {
           );
         }
 
-        final String startBody = _methodBody(
-          src,
-          'bool TextureBridge::Start()',
-          'bool TextureBridge::CreateAndStartFramePoolLocked()',
-        );
+        final String startBody = methodBody(src, 'bool TextureBridge::Start()');
         expect(
           startBody.contains('BridgeStateDetail'),
           isTrue,
@@ -395,10 +369,9 @@ void main() {
           );
         }
 
-        final String recreateBody = _methodBody(
+        final String recreateBody = methodBody(
           src,
           'bool TextureBridge::RecreateFramePoolLocked()',
-          'void TextureBridge::Stop()',
         );
         expect(
           recreateBody.contains('current_size'),
@@ -412,9 +385,9 @@ void main() {
               'recreate-skip-fits must log existing frame-pool lifetime size',
         );
 
-        final String frameBody = src.substring(
-          src.indexOf('void TextureBridge::DeliverFrameLocked('),
-          src.indexOf('bool TextureBridge::ShouldDropFrame()'),
+        final String frameBody = methodBody(
+          src,
+          'void TextureBridge::DeliverFrameLocked(',
         );
         expect(
           frameBody.contains('FrameHandlerDetail'),
@@ -442,10 +415,9 @@ void main() {
       'WGC retire joins the frame worker before closing capture resources',
       () {
         final String src = _readTextureBridgeSource();
-        final String retireBody = _methodBody(
+        final String retireBody = methodBody(
           src,
           'void TextureBridge::RetireFramePoolLocked(',
-          'void FinalizeFramePoolLifetime(',
         );
 
         expect(
@@ -521,21 +493,17 @@ void main() {
     String readPkg(String rel) =>
         _read(<String>['$pkg/$rel', '../$pkg/$rel'], rel);
 
-    /// Slices a C++ member function body: from [signature] to the first
-    /// closing brace at member indentation ("\n  }\n").
-    String fn(String src, String signature) => _body(src, signature, '\n  }\n');
-
     test('manager forwards top-level show/hide/minimize without consuming '
         'messages, never caches registration-time visibility, and '
         'unregisters', () {
       final String hdr = readPkg('in_app_webview/in_app_webview_manager.h');
       final String src = readPkg('in_app_webview/in_app_webview_manager.cpp');
-      final String ctor = _body(
+      final String ctor = methodBody(
         src,
         'InAppWebViewManager::InAppWebViewManager(',
-        'void InAppWebViewManager::HandleMethodCall(',
       );
-      final String delegate = ctor.substring(
+      final String delegate = balancedBlockFrom(
+        ctor,
         ctor.indexOf('host_window_proc_delegate_id_ ='),
       );
       expect(delegate, contains('RegisterTopLevelWindowProcDelegate('));
@@ -557,10 +525,9 @@ void main() {
       // Plugins register before the main window is shown, so a cached
       // registration-time flag would start every WebView hidden.
       expect(hdr, isNot(contains('host_window_visible_')));
-      final String create = _body(
+      final String create = methodBody(
         src,
         'void InAppWebViewManager::createInAppWebView(',
-        'void InAppWebViewManager::disposeKeepAlive(',
       );
       expect(
         'setHostWindowVisible(isHostWindowVisible())'.allMatches(create).length,
@@ -568,16 +535,15 @@ void main() {
         reason: 'keepAlive reuse and fresh create both read live host state',
       );
 
-      final String visitors = fn(
+      final String visitors = methodBody(
         src,
         'void InAppWebViewManager::forEachManagedWebView(',
       );
       expect(visitors, contains('keepAliveWebViews'));
 
-      final String dtor = _body(
+      final String dtor = methodBody(
         src,
         'InAppWebViewManager::~InAppWebViewManager()',
-        'void InAppWebViewManager::releaseSharedCompositionResources()',
       );
       expect(
         dtor,
@@ -589,10 +555,10 @@ void main() {
 
     test('WebView visibility = host visible AND not paused', () {
       final String src = readPkg('in_app_webview/in_app_webview.cpp');
-      final String resume = fn(src, 'void InAppWebView::resume()');
+      final String resume = methodBody(src, 'void InAppWebView::resume()');
       expect(resume, contains('surface_ && !hostWindowVisible_'));
 
-      final String setVisible = fn(
+      final String setVisible = methodBody(
         src,
         'void InAppWebView::setHostWindowVisible(bool visible)',
       );
@@ -600,10 +566,9 @@ void main() {
       expect(setVisible, contains('put_IsVisible(TRUE)'));
       expect(setVisible, contains('put_IsVisible(FALSE)'));
 
-      final String createSurface = _body(
+      final String createSurface = methodBody(
         src,
         'bool InAppWebView::createSurface(',
-        'return true;\n  }',
       );
       expect(createSurface, contains('hostWindowVisible_ && !isPaused_'));
       expect(
@@ -617,16 +582,15 @@ void main() {
     test('host HWND sits at Flutter-view client coords: logical * window DPR, '
         'unclamped', () {
       final String pv = readPkg('custom_platform_view/custom_platform_view.cc');
-      final String setPosCall = _body(
+      final String setPosCall = methodBody(
         pv,
-        'method_name.compare(kMethodSetPosition) == 0',
-        'return result->Success();',
+        'if (method_name.compare(kMethodSetPosition) == 0)',
       );
       expect(setPosCall, contains('std::isfinite(x)'));
       expect(setPosCall, isNot(contains('static_cast<size_t>')));
 
       final String src = readPkg('in_app_webview/in_app_webview.cpp');
-      final String sync = fn(
+      final String sync = methodBody(
         src,
         'void InAppWebView::syncCompositionHostPosition()',
       );
@@ -641,7 +605,7 @@ void main() {
       expect(sync, contains('NotifyParentWindowPositionChanged()'));
 
       // Top-level moves carry the child along: only notify WebView2.
-      final String bounds = fn(
+      final String bounds = methodBody(
         src,
         'void InAppWebView::onHostWindowBoundsChanged()',
       );
@@ -664,10 +628,9 @@ void main() {
         final String src = readPkg(
           'in_app_webview/in_app_webview_settings.cpp',
         );
-        final String ctor = _body(
+        final String ctor = methodBody(
           src,
           'InAppWebViewSettings::InAppWebViewSettings(const flutter::EncodableMap& encodableMap)',
-          'flutter::EncodableMap InAppWebViewSettings::toEncodableMap() const',
         );
         expect(
           ctor,
@@ -676,10 +639,9 @@ void main() {
           ),
         );
 
-        final String toMap = _body(
+        final String toMap = methodBody(
           src,
           'flutter::EncodableMap InAppWebViewSettings::toEncodableMap() const',
-          'flutter::EncodableMap InAppWebViewSettings::getRealSettings(',
         );
         expect(
           toMap,
@@ -696,10 +658,9 @@ void main() {
         final String src = readPkg(
           'headless_in_app_webview/headless_in_app_webview.cpp',
         );
-        final String prepare = _body(
+        final String prepare = methodBody(
           src,
           'void HeadlessInAppWebView::prepare(',
-          'void HeadlessInAppWebView::setSize(',
         );
         expect(prepare, contains('webView->isHeadless = true;'));
         expect(prepare, contains('allowBackgroundAudioPlaying'));
@@ -719,10 +680,9 @@ void main() {
         expect(hdr, contains('bool isHeadless = false;'));
 
         final String src = readPkg('in_app_webview/in_app_webview.cpp');
-        final String setSettings = _body(
+        final String setSettings = methodBody(
           src,
           'void InAppWebView::setSettings(',
-          'flutter::EncodableValue InAppWebView::getSettings() const',
         );
         expect(setSettings, contains(RegExp(r'if\s*\(\s*isHeadless\b')));
         expect(setSettings, contains('allowBackgroundAudioPlaying'));
@@ -735,11 +695,9 @@ void main() {
         'fushi/lib/src/media/music/apple_music/apple_music_web_bridge.dart',
         'lib/src/media/music/apple_music/apple_music_web_bridge.dart',
       ], 'apple_music_web_bridge.dart');
-      final String settingsFn = _body(
+      final String settingsFn = DartSource(
         bridgeSrc,
-        'InAppWebViewSettings appleMusicWebViewSettings()',
-        '\n);',
-      );
+      ).bodyCode('appleMusicWebViewSettings');
       expect(settingsFn, contains('allowBackgroundAudioPlaying: true'));
     });
   });

@@ -9,11 +9,10 @@ part of '../reader_fushi_page.dart';
 /// `setState(` calls (in `_enterCaret` x2 and `_exitCaret`) forwarded through
 /// the main shell `_rebuild(` helper (extensions cannot call the @protected
 /// `State.setState` directly), plus the @protected popup-stack members
-/// `topPopupState` / `dismissTopPopup` (same
-/// invalid_use_of_protected_member restriction) routed through the shell
-/// forwarders `_caretTopPopupState` / `_caretDismissTopPopup`. The two class
-/// statics moved with this domain (`_isReaderDirectCaretShortcut` /
-/// `_isRepeatableCaretMove`) and all of
+/// `topPopupState` / `dismissTopPopup` (same invalid_use_of_protected_member
+/// restriction) routed through the shell forwarders `_caretTopPopupState` /
+/// `_caretDismissTopPopup`. The two class statics moved with this domain
+/// (`_isReaderDirectCaretShortcut` / `_isRepeatableCaretMove`) and all of
 /// their call sites live entirely inside this extension, so they are declared
 /// as extension statics and referenced by bare name (no qualification needed).
 ///
@@ -645,16 +644,16 @@ extension _ReaderCaret on _ReaderFushiPageState {
         return KeyEventResult.handled;
       case ShortcutAction.readerDismissDict:
         // 「只关词典、绝不退出」的专用动作（默认无键盘绑定，典型用法是绑鼠标侧键）。
-        // 无弹窗时不消费（ignored 让事件继续冒泡），**绝不退书**——退出是
-        // globalBack 的职责。
+        // 逐层关闭最上层弹窗（与视频 / 复习页一致）；无弹窗时不消费（ignored 让事件
+        // 继续冒泡），**绝不退书**——退出是 globalBack 的职责。
         if (isDictionaryShown) {
-          clearDictionaryResult();
+          _caretDismissTopPopup();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       case ShortcutAction.globalBack:
         // 「返回上一级」在阅读器的阶梯（用户拍板：Esc 一键包办）：
-        //   ① 词典弹窗可见 → 只关弹窗，留在书里；
+        //   ① 词典弹窗可见 → 逐层关闭最上层弹窗，留在书里；
         //   ② 否则退出书籍 —— 必须走 maybePop 触发 PopScope→onWillPop 闸门
         //      （flush 阅读位置 / closeMedia / 关书自动同步，BUG-782 同径），与底栏
         //      退出按钮同一条路。
@@ -669,7 +668,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
           visualizerShown: _lyrics.visualizerShown,
         )) {
           case ReaderBackStep.closeDictionary:
-            clearDictionaryResult();
+            _caretDismissTopPopup();
           case ReaderBackStep.closeVisualizer:
             _closeLyricsVisualizer();
           case ReaderBackStep.exitBook:
@@ -1000,14 +999,11 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// cursor then follows to the parent popup ([onDictionaryStackChanged]) or back
   /// to the reader ([onAllPopupsDismissed]) — the same hooks that fire on a swipe
   /// dismissal, so every back path is handled in one place. On the reader it
-  /// dismisses a touch-opened popup or, with none, leaves cursor mode.
+  /// walks a touch-opened popup stack back one layer too or, with none, leaves
+  /// cursor mode.
   Future<void> _caretDismissOrExit() async {
-    if (_caretSurface == CaretSurface.popup) {
+    if (_caretSurface == CaretSurface.popup || isDictionaryShown) {
       _caretDismissTopPopup();
-      return;
-    }
-    if (isDictionaryShown) {
-      clearDictionaryResult();
     } else {
       _exitCaret();
     }

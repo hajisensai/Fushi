@@ -45,11 +45,14 @@ class Deinflector {
   const std::string& language_name(int language) const { return languages_[static_cast<size_t>(language)]; }
   // 归一标签 [primary] 对应的语言下标；没有这门语言的变形表返回 -1。
   int language_id(std::string_view primary) const;
-  uint64_t pos_to_conditions(const std::vector<std::string>& part_of_speech) const;
-  // 与 pos_to_conditions(把 [rules] 按空白切开) 逐位相同：空白取 C locale 的
+  uint64_t pos_to_conditions(const std::vector<std::string>& part_of_speech, int language = -1) const;
+  // 与 pos_to_conditions(把 [rules] 按空白切开, language) 逐位相同：空白取 C locale 的
   // isspace 六个字符（istringstream >> 的切分口径），"*" 仍是通配。原地扫描、不建
   // 中间 vector / stringstream——Lookup::filter_by_pos 对每个候选命中都调一次。
-  uint64_t rules_to_conditions(std::string_view rules) const;
+  // [language] >= 0 时只查该门语言自己的条件位表：各门语言的条件位都从 bit 0 起独立
+  // 编号，不能把别门语言的同名 POS 位并进来（否则他语言的 "n" 落在 bit 1 会与印地语的
+  // adj_base 撞位，让名词 लड़का 误中 adjective inflection）。
+  uint64_t rules_to_conditions(std::string_view rules, int language = -1) const;
 
  private:
   struct SuffixRule {
@@ -162,6 +165,8 @@ class Deinflector {
 
   std::unordered_map<std::string, uint64_t> condition_bits_;
   std::unordered_map<std::string, uint64_t> pos_to_condition_cache_;
+  std::vector<std::unordered_map<std::string, uint64_t>> pos_to_condition_by_language_;
+  std::vector<int> next_condition_bit_by_language_;
 
   std::unordered_map<std::string, std::vector<SuffixRule>> suffix_transforms_;
   std::unordered_map<std::string, std::vector<PrefixRule>> prefix_transforms_;

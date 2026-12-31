@@ -340,6 +340,9 @@ class ShortcutDefaults {
     ShortcutAction.videoLongSeekForward: _kb([
       _key(LogicalKeyboardKey.arrowRight, {ModifierKey.shift}),
     ]),
+    ShortcutAction.videoMediaInfo: _kb([
+      _key(LogicalKeyboardKey.keyI, {ModifierKey.shift}),
+    ]),
     ShortcutAction.videoToggleShaderCompare: _kb([
       _key(LogicalKeyboardKey.keyC),
     ]),

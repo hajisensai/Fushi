@@ -51,6 +51,7 @@ class SchedEntry {
     String purpose, {
     void Function(String line)? log,
     Map<String, String>? environment,
+    bool compiles = false,
     Future<SchedClient> Function()? connect,
   }) async {
     final void Function(String) say = log ?? (String _) {};
@@ -60,6 +61,7 @@ class SchedEntry {
           purpose: schedPurpose(purpose, environment ?? Platform.environment),
           log: say,
           environment: environment,
+          compiles: compiles,
         );
     return SchedEntry._(purpose, await _dial(dial), say, dial);
   }

@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// Source guards for TODO-502: video speed changes must feel immediate.
@@ -18,6 +20,7 @@ import 'video_fushi_page_source_corpus.dart';
 /// call @protected State.setState) — behaviour-identical, so the assertion
 /// tracks the new form.
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   // 阶段B：倍速行声明移入 settings_schema_video.dart（'video.player.speed'），
   // onPreviewSpeed/onSetSpeed 回调声明移入类型化 VideoQuickSettingsHost；
   // 第一个测试改锁这两个新位置（保护不变：拖动实时预览、松手才落盘）。
@@ -31,13 +34,10 @@ void main() {
   setUpAll(() {
     expect(schema.existsSync(), isTrue);
     expect(host.existsSync(), isTrue);
-    pageSrc = readVideoFushiSource();
+    pageSrc = video.units.map(video.code).join('\n');
     schemaSrc = schema.readAsStringSync();
     hostSrc = host.readAsStringSync();
   });
-
-  String pageRegion(String startSig, String endSig) =>
-      _region(pageSrc, startSig, endSig);
 
   test('settings speed slider has a live preview callback before commit', () {
     expect(hostSrc.contains('required this.onPreviewSpeed'), isTrue);
@@ -50,56 +50,48 @@ void main() {
 
     // schema 里的倍速行：onChanged 走 onPreviewSpeed（吸附后即时下发、不落盘），
     // onChangeEnd 走 onSetSpeed（最终提交 + 持久化）。
-    final String speedRow = _region(
-      schemaSrc,
-      "id: 'video.player.speed'",
-      "id: 'video.playback.speed_step'",
-    );
-    expect(
-      speedRow.contains('onPreviewSpeed(snapVideoSpeed(v))'),
-      isTrue,
-      reason:
-          'onChanged must preview snapped speed without waiting for DB commit',
-    );
-    expect(
-      speedRow.contains('onSetSpeed(snapVideoSpeed(v))'),
-      isTrue,
-      reason: 'onChangeEnd remains the final commit path',
-    );
-    final int previewIdx = speedRow.indexOf('onChanged:');
-    final int commitIdx = speedRow.indexOf('onChangeEnd:');
-    expect(previewIdx, greaterThanOrEqualTo(0));
-    expect(
-      commitIdx,
-      greaterThan(previewIdx),
-      reason: 'preview (onChanged) precedes commit (onChangeEnd)',
-    );
+    final Expression slider =
+        callsNamed(
+          DartSource(schemaSrc).unit,
+          'SettingsSliderItem',
+        ).singleWhere(
+          (Expression row) =>
+              namedArgumentOf(row, 'id')?.toSource() == "'video.player.speed'",
+        );
+    final Expression preview = namedArgumentOf(slider, 'onChanged')!;
+    final Expression commit = namedArgumentOf(slider, 'onChangeEnd')!;
+    expect(preview.end, lessThan(commit.offset));
+    expect(preview.toSource(), contains('onPreviewSpeed(snapVideoSpeed(v))'));
+    expect(commit.toSource(), contains('onSetSpeed(snapVideoSpeed(v))'));
   });
 
   test(
     'video page wires speed preview as non-persistent and commit as durable',
     () {
-      final String builder = pageRegion(
-        'Widget _buildVideoQuickSettingsSheet({',
-        'void _showPlayerSettings',
-      );
+      final Expression sheet = callsNamed(
+        video.body('_buildVideoQuickSettingsSheet'),
+        'VideoQuickSettingsSheet',
+      ).single;
       expect(
-        builder.contains(
-          'onPreviewSpeed: (double v) => _setSpeed(v, persist: false),',
-        ),
-        isTrue,
+        namedArgumentOf(sheet, 'host')?.toSource(),
+        '_buildVideoQuickSettingsHost()',
       );
-      expect(builder.contains('onSetSpeed: _setSpeed'), isTrue);
+      final Expression callbacks = callsNamed(
+        video.body('_buildVideoQuickSettingsHost'),
+        'VideoQuickSettingsHost',
+      ).single;
+      expect(
+        namedArgumentOf(callbacks, 'onPreviewSpeed')?.toSource(),
+        '(double v) => _setSpeed(v, persist: false)',
+      );
+      expect(namedArgumentOf(callbacks, 'onSetSpeed')?.toSource(), '_setSpeed');
     },
   );
 
   test(
     '_setSpeed updates UI before controller and only debounces persistence',
     () {
-      final String body = pageRegion(
-        'Future<void> _setSpeed(',
-        'void _handleVideoLongPressStart(',
-      );
+      final String body = video.declarationCode('_setSpeed');
 
       expect(
         body.contains('final bool changed ='),
@@ -159,21 +151,18 @@ void main() {
         isTrue,
       );
 
-      final String lifecycle = pageRegion(
-        'void didChangeAppLifecycleState(AppLifecycleState state) {',
-        'Future<void> _flushAllForProcessExit() async {',
+      final String lifecycle = video.declarationCode(
+        'didChangeAppLifecycleState',
+        owner: '_VideoFushiPageState',
       );
       expect(lifecycle.contains('_flushPersistedVideoSpeed()'), isTrue);
 
-      final String exitFlush = pageRegion(
-        'Future<void> _flushAllForProcessExit() async {',
-        'Future<void> _init() async {',
-      );
+      final String exitFlush = video.declarationCode('_flushAllForProcessExit');
       expect(exitFlush.contains('await _flushPersistedVideoSpeed();'), isTrue);
 
-      final String disposeBody = pageRegion(
-        'void dispose() {',
-        'bool _overlayInert = false;',
+      final String disposeBody = video.declarationCode(
+        'dispose',
+        owner: '_VideoFushiPageState',
       );
       expect(disposeBody.contains('_speedPersistDebounce?.cancel();'), isTrue);
       expect(disposeBody.contains('_flushPersistedVideoSpeed()'), isTrue);
@@ -183,34 +172,23 @@ void main() {
   test(
     'long-press temporary speed is non-persistent and skips full rebuild',
     () {
-      final String longPress = pageRegion(
-        'void _handleVideoLongPressStart(',
-        'Future<void> _adjustSpeed(',
-      );
+      final String start = video.bodyCode('_handleVideoLongPressStart');
+      final String move = video.bodyCode('_handleVideoLongPressMoveUpdate');
+      final String end = video.bodyCode('_handleVideoLongPressEnd');
       // BUG-965：start/move 传 rebuild: false（跟随徽章实时渲染倍速，页面免高频全页
       // setState），拖动才顺滑。
       expect(
-        longPress.contains('_setSpeed(speed, persist: false, rebuild: false)'),
+        start.contains('_setSpeed(speed, persist: false, rebuild: false)'),
         isTrue,
         reason: 'start 临时加速不触发全页重建',
       );
       expect(
-        longPress.contains(
-          '_setSpeed(snapped, persist: false, rebuild: false)',
-        ),
+        move.contains('_setSpeed(snapped, persist: false, rebuild: false)'),
         isTrue,
         reason: 'move 拖动热路径每步不触发全页重建',
       );
       // 松手恢复原速走默认 rebuild（一次性把倍速按钮标签对账回恢复速）。
-      expect(longPress.contains('_setSpeed(previous, persist: false)'), isTrue);
+      expect(end.contains('_setSpeed(previous, persist: false)'), isTrue);
     },
   );
-}
-
-String _region(String source, String startSig, String endSig) {
-  final int start = source.indexOf(startSig);
-  expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-  final int end = source.indexOf(endSig, start + startSig.length);
-  expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-  return source.substring(start, end);
 }
