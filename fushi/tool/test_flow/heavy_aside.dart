@@ -99,14 +99,16 @@ Future<SuiteMemory?> recallAside({
 /// time of every suite there is. Throws [SchedPlanError].
 Future<SchedTestPlan> planTestAside(SchedTestJobSpec spec) async {
   if (!kLightClient) return planSchedTest(spec);
-  final Map<String, Object?> told = (await _aside('plan', <String, Object?>{
-    'root': spec.repoRoot,
-    'package': spec.package,
-    'paths': spec.paths,
-    'flutterArgs': spec.flutterArgs,
-    'coverage': spec.coverage,
-    'itest': spec.itest,
-  }) as Map<String, Object?>?)!;
+  final Map<String, Object?> told =
+      (await _aside('plan', <String, Object?>{
+            'root': spec.repoRoot,
+            'package': spec.package,
+            'paths': spec.paths,
+            'flutterArgs': spec.flutterArgs,
+            'coverage': spec.coverage,
+            'itest': spec.itest,
+          })
+          as Map<String, Object?>?)!;
   if (told['error'] case final String why) throw SchedPlanError(why);
   return SchedTestPlan(
     units: _units(told['units']),
