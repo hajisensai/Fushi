@@ -138,7 +138,7 @@ export async function sweep(memo, { ask = gh, now = Date.now(), dryRun = false, 
   let refused = 0;
   for (const { run, why } of stale.slice(0, MOST)) {
     const before = next.asked[run.id];
-    const verb = before && now - before >= FORCE_MS ? 'force-cancel' : 'cancel';
+    const verb = before !== undefined && now - before >= FORCE_MS ? 'force-cancel' : 'cancel';
     if (!dryRun) {
       try {
         await ask(['-X', 'POST', `repos/${REPO}/actions/runs/${run.id}/${verb}`]);
@@ -146,7 +146,7 @@ export async function sweep(memo, { ask = gh, now = Date.now(), dryRun = false, 
       } catch {
         // 多半刚好跑完了；真撤不掉的（没有权限）看下面的数。
         refused += 1;
-        if (before) asked[run.id] = before;
+        if (before !== undefined) asked[run.id] = before;
         continue;
       } finally {
         await pause(300);
