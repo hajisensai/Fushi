@@ -1317,6 +1317,10 @@ class _GlassModalSheetState extends State<GlassModalSheet>
     final focusBridge = KeyedSubtree(
       key: _focusBridgeKey,
       child: Focus(
+        // Fushi patch: listener only. A focusable wrapper around the whole
+        // sheet is an invisible Tab stop where Enter does nothing.
+        canRequestFocus: false,
+        skipTraversal: true,
         onFocusChange: (hasFocus) {
           if (hasFocus && _currentState != _geometry.maxState) {
             _snapToState(_geometry.maxState);
