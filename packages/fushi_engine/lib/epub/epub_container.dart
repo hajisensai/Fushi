@@ -55,14 +55,15 @@ EpubContainerKind epubContainerKindSync(String filePath) {
   } finally {
     file.closeSync();
   }
-  if (head.length >= 2 && head[0] == 0x50 && head[1] == 0x4B) {
-    return EpubContainerKind.zip;
-  }
+  // 先认 Palm：它的开头 32 字节是库名（取自书名），书名以 `PK` 开头的 Kindle 书也有 zip 的魔数。
   if (head.length == _kPalmHeaderLength) {
     final String type = latin1.decode(Uint8List.sublistView(head, 60));
     if (type == 'BOOKMOBI' || type == 'TEXtREAd') {
       return EpubContainerKind.kindle;
     }
+  }
+  if (head.length >= 2 && head[0] == 0x50 && head[1] == 0x4B) {
+    return EpubContainerKind.zip;
   }
   return kKindleBookExtensions.contains(p.extension(filePath).toLowerCase())
       ? EpubContainerKind.kindle

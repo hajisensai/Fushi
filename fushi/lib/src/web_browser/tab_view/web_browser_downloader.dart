@@ -80,6 +80,7 @@ const Map<String, String> _kMimeExtensions = <String, String>{
   'application/x-mobipocket-ebook': 'mobi',
   'application/vnd.amazon.ebook': 'azw3',
   'application/vnd.amazon.mobi8-ebook': 'azw3',
+  'application/x-mobi8-ebook': 'azw3',
   'application/json': 'json',
   'application/vnd.android.package-archive': 'apk',
   'application/x-bittorrent': 'torrent',

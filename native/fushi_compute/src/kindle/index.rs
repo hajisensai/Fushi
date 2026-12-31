@@ -5,12 +5,16 @@ use std::collections::HashMap;
 use encoding_rs::Encoding;
 use fushi_ffi_core::FfiError;
 
-use super::pdb::{Pdb, be16, be32, corrupt, decode, too_large};
+use super::budget::Budget;
+use super::pdb::{Pdb, be16, be32, corrupt, decode};
 
 /// 一张索引的条目总数上限（真实书的片段表几千条）。
 const MAX_ENTRIES: usize = 1 << 20;
-/// 一张索引全部标签值的总数上限（合计占用内存有界）。
-const MAX_VALUES: usize = 1 << 23;
+/// 一条目录名最多取多少字节：很多目录项可以指向同一个字符串。
+const MAX_LABEL_BYTES: usize = 4096;
+/// 每条、每个标签在内存里的固定开销（向量头 + 堆块），记账用。
+const ENTRY_OVERHEAD: usize = 128;
+const TAG_OVERHEAD: usize = 64;
 
 pub struct Entry {
     pub name: Vec<u8>,
@@ -54,7 +58,7 @@ fn varint(data: &[u8], at: &mut usize) -> Option<u32> {
 }
 
 impl Index {
-    pub fn read(pdb: &mut Pdb, at: usize) -> Result<Self, FfiError> {
+    pub fn read(pdb: &mut Pdb, at: usize, budget: &mut Budget) -> Result<Self, FfiError> {
         let bad = || corrupt("damaged index");
         let master = pdb.record(at)?;
         if !master.starts_with(b"INDX") {
@@ -68,7 +72,6 @@ impl Index {
         }
         let (control_bytes, tags) = parse_tagx(master.get(header_len..).ok_or_else(bad)?)?;
         let mut entries = Vec::new();
-        let mut total_values = 0usize;
         for i in 1..=count {
             let data = pdb.record(at + i)?;
             if !data.starts_with(b"INDX") {
@@ -92,26 +95,32 @@ impl Index {
                 let name_len = usize::from(*raw.first().ok_or_else(bad)?);
                 let name = raw.get(1..1 + name_len).ok_or_else(bad)?.to_vec();
                 let tags = parse_tags(&raw[1 + name_len..], control_bytes, &tags)?;
-                total_values += tags.iter().map(|(_, v)| v.len()).sum::<usize>();
-                if total_values > MAX_VALUES {
-                    return Err(too_large("an index is too large"));
-                }
+                let values: usize = tags.iter().map(|(_, v)| v.len()).sum();
+                budget.take(
+                    ENTRY_OVERHEAD
+                        + name_len
+                        + tags.len() * TAG_OVERHEAD
+                        + values * size_of::<u32>(),
+                )?;
                 entries.push(Entry { name, tags });
             }
         }
         let mut cncx = Vec::new();
         for i in 0..cncx_count {
-            cncx.push(pdb.record(at + 1 + count + i)?);
+            let record = pdb.record(at + 1 + count + i)?;
+            budget.take(record.len())?;
+            cncx.push(record);
         }
         Ok(Self { entries, cncx })
     }
 
-    /// CNCX 里的字符串：高位选记录、低 16 位是记录内偏移。
+    /// CNCX 里的字符串：高位选记录、低 16 位是记录内偏移。过长的截到 [MAX_LABEL_BYTES]。
     pub fn string(&self, offset: u32, encoding: &'static Encoding) -> Option<String> {
         let record = self.cncx.get((offset >> 16) as usize)?;
         let mut at = (offset & 0xFFFF) as usize;
         let len = varint(record, &mut at)? as usize;
-        Some(decode(encoding, record.get(at..at.checked_add(len)?)?))
+        let text = record.get(at..at.checked_add(len)?)?;
+        Some(decode(encoding, &text[..len.min(MAX_LABEL_BYTES)]))
     }
 }
 
@@ -161,7 +170,8 @@ fn parse_tags(
             control += 1;
             continue;
         }
-        if control >= control_bytes {
+        // 不带值的标签没有意义，却能让两个字节的条目占掉整张标签表那么多内存。
+        if control >= control_bytes || t.values == 0 {
             return Err(bad());
         }
         let value = *data.get(control).ok_or_else(bad)? & t.mask;
@@ -218,8 +228,9 @@ pub fn read_ncx(
     pdb: &mut Pdb,
     at: usize,
     encoding: &'static Encoding,
+    budget: &mut Budget,
 ) -> Result<Vec<NcxItem>, FfiError> {
-    let index = Index::read(pdb, at)?;
+    let index = Index::read(pdb, at, budget)?;
     let mut children: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
     for (i, entry) in index.entries.iter().enumerate() {
         // 父项必须是别的、真实存在的项；坏的父项当顶层。
@@ -230,14 +241,7 @@ pub fn read_ncx(
         children.entry(parent).or_default().push(i);
     }
     let mut visited = vec![false; index.entries.len()];
-    Ok(build_ncx(
-        &index,
-        encoding,
-        &children,
-        None,
-        0,
-        &mut visited,
-    ))
+    build_ncx(&index, encoding, &children, None, 0, &mut visited, budget)
 }
 
 fn build_ncx(
@@ -247,7 +251,8 @@ fn build_ncx(
     parent: Option<usize>,
     depth: usize,
     visited: &mut [bool],
-) -> Vec<NcxItem> {
+    budget: &mut Budget,
+) -> Result<Vec<NcxItem>, FfiError> {
     let mut out = Vec::new();
     for &i in children.get(&parent).map(Vec::as_slice).unwrap_or(&[]) {
         // 环（父子互指）只会让这几项从根够不着，不会无限递归；重复访问也挡掉。
@@ -256,7 +261,15 @@ fn build_ncx(
         }
         let entry = &index.entries[i];
         let nested = if depth + 1 < MAX_TOC_DEPTH {
-            build_ncx(index, encoding, children, Some(i), depth + 1, visited)
+            build_ncx(
+                index,
+                encoding,
+                children,
+                Some(i),
+                depth + 1,
+                visited,
+                budget,
+            )?
         } else {
             Vec::new()
         };
@@ -265,6 +278,7 @@ fn build_ncx(
             .and_then(|at| index.string(at, encoding))
             .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|s| !s.is_empty());
+        budget.take(size_of::<NcxItem>() + label.as_ref().map_or(0, String::len))?;
         let position = entry.value(1, 0);
         let fragment = entry.value(6, 0).zip(entry.value(6, 1));
         match label {
@@ -278,5 +292,5 @@ fn build_ncx(
             _ => out.extend(nested),
         }
     }
-    out
+    Ok(out)
 }

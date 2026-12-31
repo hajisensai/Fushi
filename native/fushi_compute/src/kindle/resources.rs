@@ -4,6 +4,7 @@ use std::io::Read;
 
 use fushi_ffi_core::FfiError;
 
+use super::budget::Budget;
 use super::pdb::{Book, Pdb, be32};
 
 /// 字体解压后的上限。
@@ -12,6 +13,8 @@ const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
 const FONT_XOR_EXTENT: usize = 1040;
 /// 认图片类型要看的开头字节数。
 const HEAD_BYTES: u64 = 64;
+/// 高清图容器里每张图前面自己的头。
+const HD_HEADER_BYTES: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -35,13 +38,20 @@ impl Resource {
         self.kind != Kind::Font
     }
 
-    pub fn read(&self, pdb: &mut Pdb) -> Result<Vec<u8>, FfiError> {
-        let raw = pdb.record(self.record)?;
+    /// 图片原样取出，总量不会超过源文件；字体要解压，从 [budget] 里扣。
+    pub fn read(&self, pdb: &mut Pdb, budget: &mut Budget) -> Result<Vec<u8>, FfiError> {
+        let mut raw = pdb.record(self.record)?;
         Ok(match self.kind {
             Kind::Image => raw,
-            Kind::HdImage => raw.get(12..).unwrap_or_default().to_vec(),
+            Kind::HdImage => raw.split_off(raw.len().min(HD_HEADER_BYTES)),
             // 解不开的字体原样留着：缺一个内嵌字体只是换成系统字体，不该让整本书打不开。
-            Kind::Font => decode_font(&raw).unwrap_or(raw),
+            Kind::Font => match decode_font(&raw, MAX_FONT_BYTES) {
+                Some(font) => {
+                    budget.take(font.len())?;
+                    font
+                }
+                None => raw,
+            },
         })
     }
 }
@@ -101,7 +111,9 @@ impl Resources {
                     hd_slot = 0;
                 } else if head.starts_with(b"CRES") {
                     hd_slot += 1;
-                    if let Some((ext, media_type)) = head.get(12..).and_then(sniff_image) {
+                    if let Some((ext, media_type)) =
+                        head.get(HD_HEADER_BYTES..).and_then(sniff_image)
+                    {
                         hd.push((
                             hd_slot,
                             Resource {
@@ -115,7 +127,7 @@ impl Resources {
                 } else if container && head == b"\xa0\xa0\xa0\xa0" {
                     hd_slot += 1;
                 } else if head.starts_with(b"FONT") {
-                    // 类型要解开才知道；先按记录头决定名字，字节在写出时再解。
+                    // 类型要解开才知道：这里只解开头几个字节，整份在写出时再解。
                     let (ext, media_type) = font_type(&book.pdb.record(record)?);
                     item = Some(Resource {
                         kind: Kind::Font,
@@ -186,7 +198,7 @@ pub fn sniff_image(head: &[u8]) -> Option<(&'static str, &'static str)> {
 }
 
 fn font_type(record: &[u8]) -> (&'static str, &'static str) {
-    let font = decode_font(record).unwrap_or_default();
+    let font = decode_font(record, 4).unwrap_or_default();
     if font.starts_with(b"OTTO") {
         ("otf", "font/otf")
     } else if font.starts_with(b"wOFF") {
@@ -198,7 +210,9 @@ fn font_type(record: &[u8]) -> (&'static str, &'static str) {
 
 /// 还原 FONT 记录：按标志异或去混淆、zlib 解压。这是 kindlegen 对内嵌字体的固定封装（钥匙就在
 /// 记录里），不是 DRM。
-fn decode_font(record: &[u8]) -> Option<Vec<u8>> {
+///
+/// 只解开头 [limit] 字节：比声明的大小小时给出的就是前缀，不小时必须恰好解出声明的大小。
+fn decode_font(record: &[u8], limit: u64) -> Option<Vec<u8>> {
     let size = u64::from(be32(record, 4)?);
     let flags = be32(record, 8)?;
     let data_at = be32(record, 12)? as usize;
@@ -217,10 +231,10 @@ fn decode_font(record: &[u8]) -> Option<Vec<u8>> {
         }
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(data.as_slice())
-            .take(size + 1)
+            .take((size + 1).min(limit))
             .read_to_end(&mut out)
             .ok()?;
-        return (out.len() as u64 == size).then_some(out);
+        return (out.len() as u64 == size.min(limit)).then_some(out);
     }
     Some(data)
 }

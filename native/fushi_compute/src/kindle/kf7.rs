@@ -4,17 +4,19 @@
 //! `recindex=<资源号>`，段前距 / 首行缩进写成 `<p height= width=>`。这里按分页切章、在链接落点补
 //! 锚点，再把每章解析成 DOM 重新序列化成合法的 XHTML。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 
 use fushi_ffi_core::FfiError;
 use regex::bytes::Regex;
 
+use super::budget::Budget;
 use super::epub::{Chapter, Content, TocItem, escape, escaped};
 use super::index::{NcxItem, read_ncx};
-use super::pdb::{Book, corrupt, decode};
+use super::pdb::{Book, corrupt, decode, too_large};
 use super::resources::Resources;
-use crate::parse::html5lib::{self, Dom, NodeKind, Ns};
+use crate::parse::html5lib::{self, Dom, Limits, NodeKind, Ns};
+use crate::status;
 
 /// 章数上限（再多的分页不切）。
 const MAX_CHAPTERS: usize = 20_000;
@@ -42,11 +44,25 @@ const VOID: &[&str] = &[
     "br", "hr", "img", "col", "area", "input", "wbr", "embed", "param", "source",
 ];
 
-pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Content, FfiError> {
+/// 解析整本书的步数上限（各章共用）。HTML 的作用域查找随嵌套深度线性增长，几 MB 的恶意标签就能让它变成平方级；
+/// 正常的书是标签数 × 几层到几十层。
+const MAX_PARSE_STEPS: u64 = 1 << 28;
+/// 一个 DOM 节点按多少字节预算折算。
+const NODE_BYTES: u64 = 128;
+
+pub fn convert(
+    book: &mut Book,
+    text: &[u8],
+    resources: &Resources,
+    budget: &mut Budget,
+) -> Result<Content, FfiError> {
     let header = book.header.clone();
     let ncx = match header.ncx {
         // 老书的目录索引坏了不影响正文：当没有目录，下面还能从目录页取。
-        Some(at) => read_ncx(&mut book.pdb, at, header.encoding).unwrap_or_default(),
+        Some(at) => match read_ncx(&mut book.pdb, at, header.encoding, budget) {
+            Err(e) if e.status == status::BAD_INPUT => Vec::new(),
+            other => other?,
+        },
         None => Vec::new(),
     };
     let mut targets: BTreeMap<usize, usize> = BTreeMap::new();
@@ -69,6 +85,7 @@ pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Co
         at
     };
     let segments = split(text, &mut targets, &extra_breaks);
+    budget.take(segments.iter().map(Vec::len).sum())?;
     if segments.is_empty() {
         return Err(corrupt("the book has no text"));
     }
@@ -80,14 +97,26 @@ pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Co
     };
     let title = header.display_title().unwrap_or_default().to_string();
     let toc_chapter = toc_page.and_then(|at| targets.get(&at).copied());
+    let mut steps_left = MAX_PARSE_STEPS;
     let mut toc_links: Vec<TocItem> = Vec::new();
     let mut chapters = Vec::with_capacity(segments.len());
     for (i, segment) in segments.iter().enumerate() {
         let html = decode(header.encoding, segment);
-        let dom = html5lib::parse_document(&format!(
-            "<!DOCTYPE html><html><head></head><body>{html}</body></html>"
-        ))
-        .map_err(|e| corrupt(format!("chapter {i} cannot be parsed: {}", e.0)))?;
+        let dom = html5lib::parse_document_within(
+            &format!("<!DOCTYPE html><html><head></head><body>{html}</body></html>"),
+            Limits {
+                nodes: usize::try_from(budget.left() / NODE_BYTES).unwrap_or(usize::MAX),
+                steps: steps_left,
+            },
+        )
+        .map_err(|e| {
+            if e == html5lib::LIMIT_REACHED {
+                too_large(format!("chapter {i} is too complex"))
+            } else {
+                corrupt(format!("chapter {i} cannot be parsed: {}", e.0))
+            }
+        })?;
+        steps_left = steps_left.saturating_sub(dom.steps());
         let mut writer = Writer {
             dom: &dom,
             resources,
@@ -96,6 +125,7 @@ pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Co
         };
         writer.document(&title);
         let xhtml = writer.out;
+        budget.take(xhtml.len())?;
         if ncx.is_empty() && toc_chapter == Some(i) {
             toc_links = collect_links(&dom, &link);
         }
@@ -222,6 +252,8 @@ fn split(
         carried: Vec::new(),
         anchors: Vec::new(),
     };
+    // 已经确认后文没有结束标签的：不再从每一处重新找到文件尾。
+    let mut unclosed: HashSet<String> = HashSet::new();
     let mut pending = targets
         .keys()
         .copied()
@@ -268,13 +300,17 @@ fn split(
         match tag.name.as_str() {
             "mbp:pagebreak" | "html" | "body" => {}
             // 头部不是正文；没有结束标签时只丢这个标签本身。
-            "head" | "guide" | "metadata" | "script" if !tag.closing && !tag.self_closing => {
+            "head" | "guide" | "metadata" | "script"
+                if !tag.closing && !tag.self_closing && !unclosed.contains(&tag.name) =>
+            {
                 let close = format!("</{}", tag.name);
                 if let Some(end) = find_ignore_case(&text[at..], close.as_bytes()) {
                     at += end;
                     if let Some(gt) = memchr::memchr(b'>', &text[at..]) {
                         at += gt + 1;
                     }
+                } else {
+                    unclosed.insert(tag.name.clone());
                 }
             }
             "head" | "guide" | "metadata" | "script" => {}

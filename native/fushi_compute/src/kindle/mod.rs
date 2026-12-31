@@ -10,12 +10,13 @@
 //! **不解密**：带 DRM 的（书头加密标志、KFX 的 DRMION 外壳）一律报 [crate::status::KINDLE_ENCRYPTED]。
 //! KFX、Topaz、印刷复刻版（PDF 套壳）报 [crate::status::KINDLE_UNSUPPORTED]。
 //!
-//! 输入不可信：记录表、索引、正文、词组嵌套、拼接、写出量都有上限（各模块的 `MAX_*`），超限报
-//! [crate::status::KINDLE_TOO_LARGE]，结构不对报 `BAD_INPUT`；文件名全部由本模块按序号生成，书里的
-//! 字符串不进路径。
+//! 输入不可信：凡是大小不受源文件约束的产物都从同一份 [budget::Budget] 里扣，个数、深度与单段长度另有
+//! 上限（各模块的 `MAX_*`），超限报 [crate::status::KINDLE_TOO_LARGE]，结构不对（含区间重叠、乱序）报
+//! `BAD_INPUT`；文件名全部由本模块按序号生成，书里的字符串不进路径。
 //!
 //! 格式依据 MobileRead Wiki 的 MOBI / KF8 说明，用 calibre 生成的样本核对（`testdata/kindle/`）。
 
+mod budget;
 mod epub;
 mod index;
 mod kf7;
@@ -32,6 +33,7 @@ use fushi_ffi_core::FfiError;
 
 use crate::hash::input;
 use crate::{guard, hand_over_bytes, status};
+use budget::Budget;
 use pdb::Book;
 use resources::Resources;
 
@@ -58,21 +60,31 @@ pub fn unpack(
     what: u32,
     max_bytes: u64,
 ) -> Result<UnpackStats, FfiError> {
+    unpack_within(path, dest, what, max_bytes, &mut Budget::new())
+}
+
+fn unpack_within(
+    path: &Path,
+    dest: &Path,
+    what: u32,
+    max_bytes: u64,
+    budget: &mut Budget,
+) -> Result<UnpackStats, FfiError> {
     let mut book = Book::open(path)?;
     let resources = Resources::load(&mut book)?;
     let mut out = epub::Output::new(dest, max_bytes);
     if what & parts::DOCUMENTS != 0 {
-        let raw = text::extract(&mut book)?;
+        let raw = text::extract(&mut book, budget)?;
         let mut content = if book.header.is_kf8() {
-            kf8::convert(&mut book, &raw, &resources)?
+            kf8::convert(&mut book, &raw, &resources, budget)?
         } else {
-            kf7::convert(&mut book, &raw, &resources)?
+            kf7::convert(&mut book, &raw, &resources, budget)?
         };
         restore_cover_page(&book, &resources, &mut content);
-        epub::write_documents(&mut out, &book.header, &resources, &content)?;
+        epub::write_documents(&mut out, &book.header, &resources, &content, budget)?;
     }
     if what & parts::MEDIA != 0 {
-        epub::write_media(&mut out, &mut book.pdb, &resources)?;
+        epub::write_media(&mut out, &mut book.pdb, &resources, budget)?;
     }
     Ok(UnpackStats {
         files: out.files,

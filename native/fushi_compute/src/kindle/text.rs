@@ -2,16 +2,16 @@
 
 use fushi_ffi_core::FfiError;
 
+use super::budget::Budget;
 use super::pdb::{Book, Header, Pdb, be16, be32, corrupt, too_large, unsupported};
 
-/// 整本正文解压后的上限。书头里的记录数是 16 位、每条解出约 4 KB，正常书到不了它的一半。
-const MAX_TEXT_BYTES: usize = 256 * 1024 * 1024;
 /// 单条正文记录解出的上限（正常 4 KB；HUFF 词组可以嵌套展开，必须单独封顶）。
 const MAX_RECORD_TEXT: usize = 1024 * 1024;
 /// HUFF 词组互相引用的最大深度。
 const MAX_PHRASE_DEPTH: u32 = 32;
-/// 展开过的 HUFF 词组缓存总量上限。
-const MAX_PHRASE_CACHE: usize = 64 * 1024 * 1024;
+/// HUFF 词组总量上限：压缩形式与展开后的一起算。词典按 16 位偏移指向词组，偏移可以互相重叠，几十 KB
+/// 的词典记录就能指出几 GB 的「词组」；逐条展开的耗时也由它封住。真实词典几 MB。
+const MAX_PHRASE_BYTES: usize = 64 * 1024 * 1024;
 /// HUFF 词典词组数上限。
 const MAX_PHRASES: usize = 1 << 20;
 
@@ -20,11 +20,11 @@ const PALMDOC: u16 = 2;
 const HUFF_CDIC: u16 = 17480;
 
 /// 解出整本正文的原始字节（位置引用都以它为准，所以不在这里转码）。
-pub fn extract(book: &mut Book) -> Result<Vec<u8>, FfiError> {
+pub fn extract(book: &mut Book, budget: &mut Budget) -> Result<Vec<u8>, FfiError> {
     let header = book.header.clone();
     let mut huff = match header.compression {
         NONE | PALMDOC => None,
-        HUFF_CDIC => Some(HuffCdic::load(&mut book.pdb, &header)?),
+        HUFF_CDIC => Some(HuffCdic::load(&mut book.pdb, &header, budget)?),
         other => {
             return Err(unsupported(format!("unknown text compression {other}")));
         }
@@ -35,14 +35,20 @@ pub fn extract(book: &mut Book) -> Result<Vec<u8>, FfiError> {
         let data = trim_trailing(&record, header.extra_flags);
         match (&mut huff, header.compression) {
             (Some(h), _) => {
-                let text = h.unpack(data)?;
+                let text = h.unpack(data, budget)?;
+                budget.take(text.len())?;
                 out.extend_from_slice(&text);
             }
-            (None, PALMDOC) => palmdoc(data, &mut out)?,
-            _ => out.extend_from_slice(data),
-        }
-        if out.len() > MAX_TEXT_BYTES {
-            return Err(too_large("the text is too large"));
+            (None, PALMDOC) => {
+                // 单条有自己的上限（[MAX_RECORD_TEXT]），解完再记账最多多占那么多。
+                let before = out.len();
+                palmdoc(data, &mut out)?;
+                budget.take(out.len() - before)?;
+            }
+            _ => {
+                budget.take(data.len())?;
+                out.extend_from_slice(data);
+            }
         }
     }
     if out.starts_with(b"%MOP") {
@@ -133,26 +139,27 @@ pub struct HuffCdic {
     min_code: [u64; 33],
     max_code: [u64; 33],
     phrases: Vec<Phrase>,
-    cached: usize,
+    /// 词组已占的字节（[MAX_PHRASE_BYTES]）。
+    phrase_bytes: usize,
 }
 
 impl HuffCdic {
-    fn load(pdb: &mut Pdb, header: &Header) -> Result<Self, FfiError> {
+    fn load(pdb: &mut Pdb, header: &Header, budget: &mut Budget) -> Result<Self, FfiError> {
         let (at, count) = header
             .huff
             .ok_or_else(|| corrupt("the HUFF tables are missing"))?;
         let huff = pdb.record(at)?;
-        let mut cdics = Vec::new();
-        for i in 1..count {
-            if at + i >= pdb.len() {
-                return Err(corrupt("the CDIC dictionary is truncated"));
-            }
-            cdics.push(pdb.record(at + i)?);
+        if at.saturating_add(count) > pdb.len() {
+            return Err(corrupt("the CDIC dictionary is truncated"));
         }
-        Self::from_records(&huff, &cdics)
+        let mut out = Self::new(&huff)?;
+        for i in 1..count {
+            out.add_dictionary(&pdb.record(at + i)?, budget)?;
+        }
+        Ok(out)
     }
 
-    pub fn from_records(huff: &[u8], cdics: &[Vec<u8>]) -> Result<Self, FfiError> {
+    pub fn new(huff: &[u8]) -> Result<Self, FfiError> {
         let bad = || corrupt("damaged HUFF table");
         if !huff.starts_with(b"HUFF") {
             return Err(bad());
@@ -178,44 +185,61 @@ impl HuffCdic {
             min_code[len as usize] = u64::from(low) << (32 - len);
             max_code[len as usize] = align_max(high, len);
         }
-        let mut phrases = Vec::new();
-        for cdic in cdics {
-            let bad = || corrupt("damaged CDIC dictionary");
-            if !cdic.starts_with(b"CDIC") {
-                return Err(bad());
-            }
-            let total = be32(cdic, 8).ok_or_else(bad)? as usize;
-            let bits = be32(cdic, 12).ok_or_else(bad)?;
-            if bits > 16 || total > MAX_PHRASES {
-                return Err(bad());
-            }
-            let here = (1usize << bits).min(total.saturating_sub(phrases.len()));
-            for i in 0..here {
-                let at = 16 + usize::from(be16(cdic, 16 + i * 2).ok_or_else(bad)?);
-                let head = be16(cdic, at).ok_or_else(bad)?;
-                let len = usize::from(head & 0x7FFF);
-                let bytes = cdic.get(at + 2..at + 2 + len).ok_or_else(bad)?.to_vec();
-                phrases.push(if head & 0x8000 != 0 {
-                    Phrase::Plain(bytes)
-                } else {
-                    Phrase::Packed(bytes)
-                });
-            }
-        }
         Ok(Self {
             table,
             min_code,
             max_code,
-            phrases,
-            cached: 0,
+            phrases: Vec::new(),
+            phrase_bytes: 0,
         })
     }
 
-    pub fn unpack(&mut self, data: &[u8]) -> Result<Vec<u8>, FfiError> {
-        self.unpack_at(data, 0)
+    /// 接上一条 CDIC 记录里的词组。
+    pub fn add_dictionary(&mut self, cdic: &[u8], budget: &mut Budget) -> Result<(), FfiError> {
+        let bad = || corrupt("damaged CDIC dictionary");
+        if !cdic.starts_with(b"CDIC") {
+            return Err(bad());
+        }
+        let total = be32(cdic, 8).ok_or_else(bad)? as usize;
+        let bits = be32(cdic, 12).ok_or_else(bad)?;
+        if bits > 16 || total > MAX_PHRASES {
+            return Err(bad());
+        }
+        let here = (1usize << bits).min(total.saturating_sub(self.phrases.len()));
+        for i in 0..here {
+            let at = 16 + usize::from(be16(cdic, 16 + i * 2).ok_or_else(bad)?);
+            let head = be16(cdic, at).ok_or_else(bad)?;
+            let len = usize::from(head & 0x7FFF);
+            let bytes = cdic.get(at + 2..at + 2 + len).ok_or_else(bad)?;
+            self.take_phrase(len, budget)?;
+            self.phrases.push(if head & 0x8000 != 0 {
+                Phrase::Plain(bytes.to_vec())
+            } else {
+                Phrase::Packed(bytes.to_vec())
+            });
+        }
+        Ok(())
     }
 
-    fn unpack_at(&mut self, data: &[u8], depth: u32) -> Result<Vec<u8>, FfiError> {
+    /// 给一条 [bytes] 字节的词组记账。
+    fn take_phrase(&mut self, bytes: usize, budget: &mut Budget) -> Result<(), FfiError> {
+        self.phrase_bytes += bytes;
+        if self.phrase_bytes > MAX_PHRASE_BYTES {
+            return Err(too_large("the HUFF dictionary expands too far"));
+        }
+        budget.take(bytes)
+    }
+
+    pub fn unpack(&mut self, data: &[u8], budget: &mut Budget) -> Result<Vec<u8>, FfiError> {
+        self.unpack_at(data, 0, budget)
+    }
+
+    fn unpack_at(
+        &mut self,
+        data: &[u8],
+        depth: u32,
+        budget: &mut Budget,
+    ) -> Result<Vec<u8>, FfiError> {
         if depth > MAX_PHRASE_DEPTH {
             return Err(corrupt("HUFF phrases are nested too deeply"));
         }
@@ -247,11 +271,8 @@ impl HuffCdic {
             if let Phrase::Packed(packed) = &mut self.phrases[index] {
                 let packed = std::mem::take(packed);
                 self.phrases[index] = Phrase::Busy;
-                let plain = self.unpack_at(&packed, depth + 1)?;
-                self.cached += plain.len();
-                if self.cached > MAX_PHRASE_CACHE {
-                    return Err(too_large("the HUFF dictionary expands too far"));
-                }
+                let plain = self.unpack_at(&packed, depth + 1, budget)?;
+                self.take_phrase(plain.len(), budget)?;
                 self.phrases[index] = Phrase::Plain(plain);
             }
             match &self.phrases[index] {

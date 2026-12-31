@@ -162,6 +162,28 @@ void main() {
     final String zip = p.join(root.path, 'really.azw3');
     File(zip).writeAsBytesSync(<int>[0x50, 0x4B, 3, 4, ...List.filled(80, 0)]);
     expect(epubContainerKindSync(zip), EpubContainerKind.zip);
+
+    // Palm 库名（文件开头）取自书名，以 PK 开头的不是 zip。
+    final Uint8List titled = File(_sample('novel_joint.mobi')).readAsBytesSync()
+      ..setAll(0, <int>[0x50, 0x4B, 0x20]);
+    final String named = p.join(root.path, 'pk.mobi');
+    File(named).writeAsBytesSync(titled);
+    expect(epubContainerKindSync(named), EpubContainerKind.kindle);
+    expect(EpubParser.readTitleSync(named), '試験の本');
+  });
+
+  test('漫画定性探测与导入一样按展开预算封顶', () {
+    expect(
+      MangaArchiveImporter.imageEpubRejection(_sample('comic_kf8.azw3')),
+      isNull,
+    );
+    expect(
+      MangaArchiveImporter.imageEpubRejection(
+        _sample('comic_kf8.azw3'),
+        limits: const MangaArchiveExtractionLimits(maxTotalBytes: 1024),
+      ),
+      contains('expands beyond'),
+    );
   });
 
   test('有加密：不落任何行，文案说清楚是加密', () async {

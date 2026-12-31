@@ -6,6 +6,7 @@
 //! 不入队。
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -515,10 +516,20 @@ impl Tokenizer {
                     self.add(Token::EndTag(name.clone()));
                 } else {
                     let mut data = AttrMap::default();
-                    for (n, v) in attributes.into_iter().flatten() {
+                    let attributes = attributes.unwrap_or_default();
+                    // 重名取第一个。多的时候用集合查重：逐个在表里找，一个带几十万属性的标签就是平方级。
+                    let mut seen = (attributes.len() > 32).then(HashSet::new);
+                    for (n, v) in attributes {
                         // 名字总在离开属性名状态时写入；防御性地按 Dart 的 `attr.name!` 处理。
                         let n = n.unwrap_or_default();
-                        data.put_if_absent(AttrKey::Plain(n), v);
+                        match &mut seen {
+                            Some(seen) => {
+                                if seen.insert(n.clone()) {
+                                    data.entries.push((AttrKey::Plain(n), v));
+                                }
+                            }
+                            None => data.put_if_absent(AttrKey::Plain(n), v),
+                        }
                     }
                     self.add(Token::StartTag(StartTag {
                         name: name.clone(),

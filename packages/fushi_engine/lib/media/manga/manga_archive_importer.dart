@@ -561,7 +561,6 @@ abstract final class MangaArchiveImporter {
     Future<void> stageEpub({
       required int imageEntries,
       required int entries,
-      required int budget,
     }) async {
       if (imageEntries == 0) {
         _rejectEpub(archivePath, 'no image entries in the archive');
@@ -579,7 +578,9 @@ abstract final class MangaArchiveImporter {
             archivePath: archivePath,
             extractionPath: extraction.path,
             stagingPath: staging.path,
-            maxTotalBytes: budget,
+            maxTotalBytes: limits.totalBudgetFor(
+              await File(archivePath).length(),
+            ),
             maxEntryBytes: limits.maxEntryBytes,
             onEntryExtracted: progress.entryExtracted,
           );
@@ -644,11 +645,7 @@ abstract final class MangaArchiveImporter {
           epubContainerKindSync(archivePath) == EpubContainerKind.kindle) {
         // Kindle 书不是 zip：没有条目表可预检、也没有内嵌 `.mokuro`，直接进 EPUB 段。
         final int images = await EpubParser.kindleImageCount(archivePath);
-        await stageEpub(
-          imageEntries: images,
-          entries: images,
-          budget: limits.totalBudgetFor(await File(archivePath).length()),
-        );
+        await stageEpub(imageEntries: images, entries: images);
       } else {
         opened = _open(archivePath, decodeLegacyNames: true);
         final Archive archive = opened.archive;
@@ -720,7 +717,6 @@ abstract final class MangaArchiveImporter {
           await stageEpub(
             imageEntries: _imageEntryCount(archive),
             entries: archive.where((ArchiveFile e) => e.isFile).length,
-            budget: budget,
           );
         } else {
           final int images = _imageEntryCount(archive);
@@ -1357,18 +1353,23 @@ abstract final class MangaArchiveImporter {
   /// 用它、**不删**（调用方建的目录归调用方收，app 内传书库根下的 `.tmp-*`，崩溃
   /// 残留归导入残留清扫管）；不给才退回系统临时目录、用完即删（只剩没有库句柄的
   /// 同步调用方）。
-  static String? imageEpubRejection(String archivePath, {String? probeDir}) {
+  static String? imageEpubRejection(
+    String archivePath, {
+    String? probeDir,
+    MangaArchiveExtractionLimits limits = const MangaArchiveExtractionLimits(),
+  }) {
     debugEpubProbeCount += 1;
     Directory? ownedExtraction;
     _OpenedArchive? opened;
     try {
+      // 两种容器同一份预算：zip 先看声明的大小，解出时（[ZipExtractionCap]）都按实际字节扣。
+      final int budget = limits.totalBudgetFor(File(archivePath).lengthSync());
       int imageCount = 0;
       if (epubContainerKindSync(archivePath) == EpubContainerKind.kindle) {
         imageCount = EpubParser.kindleImageCountSync(archivePath);
       } else {
         opened = _open(archivePath);
         final Archive archive = opened.archive;
-        final int budget = mangaArchiveExpandedBudget(opened.length);
         int expandedBytes = 0;
         for (final ArchiveFile entry in archive) {
           _validateEntry(entry);
@@ -1406,6 +1407,7 @@ abstract final class MangaArchiveImporter {
         archivePath,
         extractionPath,
         includeImageSpineItems: true,
+        cap: ZipExtractionCap(maxTotalBytes: budget, maxEntryBytes: budget),
         extractEntry: _isNotPageImageEntry,
       );
       return _pureImageEpubRejection(book);

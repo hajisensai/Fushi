@@ -1,6 +1,6 @@
 //! `dom.dart` 里解析器用得到的那部分节点语义（arena 表示）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::{ParseFailure, Res};
@@ -143,6 +143,8 @@ pub struct Node {
 #[derive(Debug)]
 pub struct Dom {
     pub nodes: Vec<Node>,
+    /// 线性查找与属性复制累计走过的元素数（[super::Limits::steps]）。
+    steps: Cell<u64>,
 }
 
 fn range_error() -> ParseFailure {
@@ -157,7 +159,25 @@ impl Dom {
                 parent: None,
                 children: Vec::new(),
             }],
+            steps: Cell::new(0),
         }
+    }
+
+    /// 记下一次走过 [n] 个元素的查找。
+    pub(super) fn count_steps(&self, n: usize) {
+        self.steps.set(self.steps.get().saturating_add(n as u64));
+    }
+
+    /// 建这棵树走过的步数（[super::Limits::steps]）。
+    pub fn steps(&self) -> u64 {
+        self.steps.get()
+    }
+
+    /// 复制一份 [id] 的属性表。
+    pub(super) fn copy_attrs(&self, id: NodeId) -> Attrs {
+        let attrs = self.attrs(id).borrow();
+        self.count_steps(attrs.entries.iter().map(|(_, v)| 1 + v.len() / 16).sum());
+        Rc::new(RefCell::new(attrs.clone()))
     }
 
     pub(super) fn add(&mut self, kind: NodeKind) -> NodeId {
@@ -198,11 +218,7 @@ impl Dom {
     /// `Element.clone(false)`：同名同命名空间、属性表复制一份。
     pub(super) fn clone_element(&mut self, id: NodeId) -> NodeId {
         let (name, ns, attrs) = match &self.nodes[id].kind {
-            NodeKind::Element { name, ns, attrs } => (
-                name.clone(),
-                *ns,
-                Rc::new(RefCell::new(attrs.borrow().clone())),
-            ),
+            NodeKind::Element { name, ns, .. } => (name.clone(), *ns, self.copy_attrs(id)),
             _ => unreachable!("clone_element() on a non-element"),
         };
         self.new_element(name, ns, attrs)
@@ -212,6 +228,7 @@ impl Dom {
     /// **不**清 `parentNode`。
     pub(super) fn detach(&mut self, id: NodeId) {
         if let Some(p) = self.nodes[id].parent {
+            self.count_steps(self.nodes[p].children.len() / 8);
             let list = &mut self.nodes[p].children;
             if let Some(i) = list.iter().position(|&c| c == id) {
                 list.remove(i);
@@ -221,6 +238,7 @@ impl Dom {
 
     /// `parent.nodes.remove(node)`（`ListProxy.remove`：第一次出现，不动 `parentNode`）。
     pub(super) fn remove_child(&mut self, parent: NodeId, id: NodeId) {
+        self.count_steps(self.nodes[parent].children.len() / 8);
         let list = &mut self.nodes[parent].children;
         if let Some(i) = list.iter().position(|&c| c == id) {
             list.remove(i);
@@ -251,6 +269,7 @@ impl Dom {
     }
 
     pub(super) fn index_of_child(&self, parent: NodeId, id: NodeId) -> isize {
+        self.count_steps(self.nodes[parent].children.len() / 8);
         self.nodes[parent]
             .children
             .iter()

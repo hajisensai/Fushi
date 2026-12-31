@@ -15,8 +15,13 @@ use crate::status;
 pub const NULL_INDEX: u32 = 0xFFFF_FFFF;
 /// 单条记录的读取上限：高清漫画页也只有几 MB，超过它的只可能是坏文件。
 const MAX_RECORD_BYTES: u64 = 256 * 1024 * 1024;
+/// 书头记录的读取上限（真实文件几 KB 到几十 KB）。
+const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 /// EXTH 条目数上限（真实文件几十条）。
 const MAX_EXTH_ITEMS: u32 = 4096;
+/// 元数据里一个字段最多留多少个字符，超出的截掉。书名要写进每一章的 `<title>`，单独收紧。
+const MAX_FIELD_CHARS: usize = 16 * 1024;
+const MAX_TITLE_CHARS: usize = 1024;
 
 pub fn corrupt(message: impl Into<String>) -> FfiError {
     FfiError::bad_input(message)
@@ -66,21 +71,26 @@ impl Pdb {
             .take(78)
             .read_to_end(&mut head)
             .map_err(|e| FfiError::io("read kindle book", e))?;
-        // 顺着扩展名来、但不是 MOBI 容器的几种：先把「有加密」与「没做这种格式」分清楚再报。
-        if head.starts_with(b"\xeaDRMION\xee") {
-            return Err(encrypted());
-        }
-        if head.starts_with(b"TPZ") {
-            return Err(unsupported("Topaz books are not supported"));
-        }
-        if head.starts_with(b"CONT") {
-            return Err(unsupported("KFX books are not supported"));
+        // MOBI 容器的开头 32 字节是库名（取自书名），可以恰好是 `CONT…` / `TPZ…`：先认容器标志。
+        if !head
+            .get(60..68)
+            .is_some_and(|t| t.eq_ignore_ascii_case(b"BOOKMOBI"))
+        {
+            // 顺着扩展名来、但不是 MOBI 容器的几种：把「有加密」与「没做这种格式」分清楚再报。
+            return Err(if head.starts_with(b"\xeaDRMION\xee") {
+                encrypted()
+            } else if head.starts_with(b"TPZ") {
+                unsupported("Topaz books are not supported")
+            } else if head.starts_with(b"CONT") {
+                unsupported("KFX books are not supported")
+            } else if head.len() < 78 {
+                corrupt("not a Kindle book: file is too short")
+            } else {
+                unsupported("not a MOBI / AZW3 file")
+            });
         }
         if head.len() < 78 {
             return Err(corrupt("not a Kindle book: file is too short"));
-        }
-        if !head[60..68].eq_ignore_ascii_case(b"BOOKMOBI") {
-            return Err(unsupported("not a MOBI / AZW3 file"));
         }
         let count = be16(&head, 76).unwrap_or(0) as usize;
         if count == 0 {
@@ -209,9 +219,11 @@ pub fn decode(encoding: &'static Encoding, bytes: &[u8]) -> String {
     encoding.decode_without_bom_handling(bytes).0.into_owned()
 }
 
-fn clean(text: &str) -> Option<String> {
+fn clean(text: &str, max_chars: usize) -> Option<String> {
     let cleaned: String = text
+        .trim_start()
         .chars()
+        .take(max_chars)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let trimmed = cleaned.trim();
@@ -220,7 +232,7 @@ fn clean(text: &str) -> Option<String> {
 
 impl Header {
     pub fn parse(pdb: &mut Pdb, base: usize) -> Result<Self, FfiError> {
-        let raw = pdb.record(base)?;
+        let raw = pdb.record_head(base, MAX_HEADER_BYTES)?;
         if raw.len() < 0x84 || &raw[16..20] != b"MOBI" {
             return Err(corrupt("the book header is missing"));
         }
@@ -232,7 +244,7 @@ impl Header {
         let total = pdb.len();
         let index = |at: usize| -> Option<usize> {
             // 字段要在书头声明的长度之内，否则读到的是后面 EXTH 的字节。
-            if at + 4 > 16 + header_len {
+            if at + 4 > header_len.saturating_add(16) {
                 return None;
             }
             let value = be32(&raw, at)?;
@@ -248,7 +260,7 @@ impl Header {
             let len = long(0x58) as usize;
             at.checked_add(len)
                 .and_then(|end| raw.get(at..end))
-                .and_then(|bytes| clean(&decode(encoding, bytes)))
+                .and_then(|bytes| clean(&decode(encoding, bytes), MAX_TITLE_CHARS))
         };
         let exth = if long(0x80) & 0x40 != 0 {
             raw.get(16usize.saturating_add(header_len)..)
@@ -361,7 +373,7 @@ fn parse_exth(data: &[u8], encoding: &'static Encoding) -> Exth {
             break;
         };
         at += size;
-        let text = || clean(&decode(encoding, value));
+        let text = || clean(&decode(encoding, value), MAX_FIELD_CHARS);
         let number = || be32(value, 0).filter(|&n| n != NULL_INDEX);
         match kind {
             100 => out.authors.extend(text()),
@@ -373,7 +385,7 @@ fn parse_exth(data: &[u8], encoding: &'static Encoding) -> Exth {
             121 => out.kf8_header = number(),
             122 => out.fixed_layout = text().is_some_and(|t| t.eq_ignore_ascii_case("true")),
             201 => out.cover_offset = number(),
-            503 => out.title = text(),
+            503 => out.title = clean(&decode(encoding, value), MAX_TITLE_CHARS),
             524 => out.language = text().filter(|t| !t.eq_ignore_ascii_case("und")),
             525 => out.primary_writing_mode = text(),
             527 => out.page_progression = text(),

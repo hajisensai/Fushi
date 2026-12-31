@@ -5,11 +5,13 @@
 //! 写成 `kindle:flow:<段号>`（数字都是 32 进制）。
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use fushi_ffi_core::FfiError;
 use regex::bytes::{Captures, Regex};
 
+use super::budget::Budget;
 use super::epub::{Chapter, Content, TocItem};
 use super::index::{Index, NcxItem, read_ncx};
 use super::pdb::{Book, be32, corrupt, decode, too_large};
@@ -18,9 +20,13 @@ use super::resources::Resources;
 /// 流段数上限。
 const MAX_FLOWS: usize = 1 << 16;
 /// 拼片段时搬动字节的总预算（正常只搬每个骨架末尾的几十字节；恶意的片段表能让它变成平方级）。
-const MAX_SPLICE_BYTES: usize = u32::MAX as usize;
-/// 全部章节合计的上限：同一段 SVG 可以被引用很多次，每次都展开一份。
-const MAX_CHAPTER_BYTES: usize = 512 * 1024 * 1024;
+const MAX_SPLICE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// 章数上限（一章一个文件）。
+const MAX_CHAPTERS: usize = 20_000;
+/// 正文里现成的 `id` 最长多少字节还拿来当锚点：它会被抄进每一条指过来的链接。更长的退到章首。
+const MAX_ANCHOR_ID: usize = 256;
+/// 一个待定位的链接落点在内存里约占多少字节，记账用。
+const TARGET_BYTES: usize = 64;
 
 struct Fragment {
     insert_at: usize,
@@ -45,12 +51,17 @@ fn base32(digits: &[u8]) -> Option<u32> {
     u32::from_str_radix(std::str::from_utf8(digits).ok()?, 32).ok()
 }
 
-pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Content, FfiError> {
+pub fn convert(
+    book: &mut Book,
+    text: &[u8],
+    resources: &Resources,
+    budget: &mut Budget,
+) -> Result<Content, FfiError> {
     let header = book.header.clone();
     let flows = split_flows(book, text)?;
-    let (mut parts, fragments) = build_parts(book, &flows[0])?;
+    let (mut parts, fragments) = build_parts(book, flows[0], budget)?;
     let ncx = match header.ncx {
-        Some(at) => read_ncx(&mut book.pdb, at, header.encoding)?,
+        Some(at) => read_ncx(&mut book.pdb, at, header.encoding, budget)?,
         None => Vec::new(),
     };
 
@@ -62,41 +73,47 @@ pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Co
             positions.extend(base32(&m[1]).zip(base32(&m[2])));
         }
     }
+    budget.take(positions.len() * TARGET_BYTES)?;
     for (fragment, offset) in positions {
         anchors.request(fragment, offset);
     }
     anchors.place(&mut parts);
 
     let mut styles = Vec::new();
+    let mut graphics: Vec<Option<InlineSvg<'_>>> = vec![None];
     for (i, flow) in flows.iter().enumerate().skip(1) {
+        graphics.push(InlineSvg::parse(flow));
         if !is_svg(flow) {
             let css = replace_media(flow, resources);
             let css = decode(header.encoding, &css)
                 .replace("<![CDATA[", "")
                 .replace("]]>", "");
+            budget.take(css.len())?;
             styles.push((format!("styles/{i:04}.css"), css));
         }
     }
 
     let mut chapters = Vec::with_capacity(parts.len());
-    let mut total = 0usize;
     for (i, part) in parts.into_iter().enumerate() {
-        let html = inline_svg(&part.html, &flows, &mut total)?;
+        let html = inline_svg(&part.html, &graphics, budget)?;
         let html = replace_media(&html, resources);
+        let mut linked = Ok(());
         let html = position_regex().replace_all(&html, |m: &Captures<'_>| {
-            base32(&m[1])
+            let link = base32(&m[1])
                 .zip(base32(&m[2]))
                 .and_then(|(f, o)| anchors.link(f, o))
-                .map(|(part, id)| format!("{}{}", chapter_name(part), suffix(&id)))
+                .map(|(part, id)| format!("{}{}", chapter_name(part), suffix(id)))
                 .unwrap_or_else(|| "#".to_string())
-                .into_bytes()
+                .into_bytes();
+            if linked.is_ok() {
+                linked = budget.take(link.len());
+            }
+            if linked.is_ok() { link } else { Vec::new() }
         });
+        linked?;
         let html = drop_magnified_copies(&html);
         let xhtml = tidy(&decode(header.encoding, &html));
-        total += xhtml.len();
-        if total > MAX_CHAPTER_BYTES {
-            return Err(too_large("the text is too large"));
-        }
+        budget.take(xhtml.len())?;
         chapters.push(Chapter {
             href: format!("text/{}", chapter_name(i)),
             xhtml,
@@ -105,9 +122,9 @@ pub fn convert(book: &mut Book, text: &[u8], resources: &Resources) -> Result<Co
     let toc = TocItem::from_ncx(&ncx, &|item: &NcxItem| {
         let (part, id) = match item.fragment {
             Some((fragment, offset)) => anchors.link(fragment, offset)?,
-            None => (anchors.part_at(item.position as usize)?, String::new()),
+            None => (anchors.part_at(item.position as usize)?, ""),
         };
-        Some(format!("text/{}{}", chapter_name(part), suffix(&id)))
+        Some(format!("text/{}{}", chapter_name(part), suffix(id)))
     });
     Ok(Content {
         chapters,
@@ -135,7 +152,8 @@ fn collect_positions(items: &[NcxItem], out: &mut Vec<(u32, u32)>) {
     }
 }
 
-/// 按 FDST 切成各段流；没有 FDST 就只有正文一段。
+/// 按 FDST 切成各段流；没有 FDST 就只有正文一段。各段依次排开、互不重叠：重叠的表能让同一段字节展开
+/// 几万份。
 fn split_flows<'a>(book: &mut Book, text: &'a [u8]) -> Result<Vec<&'a [u8]>, FfiError> {
     let Some(at) = book.header.fdst else {
         return Ok(vec![text]);
@@ -151,21 +169,39 @@ fn split_flows<'a>(book: &mut Book, text: &'a [u8]) -> Result<Vec<&'a [u8]>, Ffi
         return Err(bad());
     }
     let mut flows = Vec::with_capacity(count);
+    let mut previous = 0usize;
     for i in 0..count {
         let start = be32(&record, table.checked_add(i * 8).ok_or_else(bad)?).ok_or_else(bad)?;
         let end = be32(&record, table + i * 8 + 4).ok_or_else(bad)?;
-        flows.push(text.get(start as usize..end as usize).ok_or_else(bad)?);
+        let (start, end) = (start as usize, end as usize);
+        if start < previous {
+            return Err(bad());
+        }
+        flows.push(text.get(start..end).ok_or_else(bad)?);
+        previous = end;
     }
     Ok(flows)
 }
 
-/// 骨架 + 片段 → 各章。骨架后面紧跟着它的各个片段，依次插进骨架里登记的位置。
-fn build_parts(book: &mut Book, text: &[u8]) -> Result<(Vec<Part>, Vec<Fragment>), FfiError> {
+/// 骨架 + 片段 → 各章。骨架后面紧跟着它的各个片段，依次插进骨架里登记的位置；各章在正文里也依次排开、
+/// 互不重叠（[Anchors::part_at] 的二分同样以此为前提）。
+fn build_parts(
+    book: &mut Book,
+    text: &[u8],
+    budget: &mut Budget,
+) -> Result<(Vec<Part>, Vec<Fragment>), FfiError> {
     let bad = || corrupt("damaged KF8 text layout");
-    let skeletons = Index::read(&mut book.pdb, book.header.skeletons.ok_or_else(bad)?)?;
+    let skeletons = Index::read(
+        &mut book.pdb,
+        book.header.skeletons.ok_or_else(bad)?,
+        budget,
+    )?;
+    if skeletons.entries.len() > MAX_CHAPTERS {
+        return Err(too_large("the book has too many chapters"));
+    }
     let fragments: Vec<Fragment> = match book.header.fragments {
         None => Vec::new(),
-        Some(at) => Index::read(&mut book.pdb, at)?
+        Some(at) => Index::read(&mut book.pdb, at, budget)?
             .entries
             .iter()
             .map(|e| {
@@ -179,13 +215,19 @@ fn build_parts(book: &mut Book, text: &[u8]) -> Result<(Vec<Part>, Vec<Fragment>
     };
     let mut parts = Vec::with_capacity(skeletons.entries.len());
     let mut next = 0usize;
-    let mut moved = 0usize;
+    let mut moved = 0u64;
+    let mut previous = 0usize;
     for skeleton in &skeletons.entries {
         let count = skeleton.value(1, 0).ok_or_else(bad)? as usize;
         let start = skeleton.value(6, 0).ok_or_else(bad)? as usize;
         let length = skeleton.value(6, 1).ok_or_else(bad)? as usize;
         let mut at = start.checked_add(length).ok_or_else(bad)?;
-        let mut html = text.get(start..at).ok_or_else(bad)?.to_vec();
+        if start < previous {
+            return Err(bad());
+        }
+        let frame = text.get(start..at).ok_or_else(bad)?;
+        budget.take(length)?;
+        let mut html = frame.to_vec();
         for _ in 0..count {
             let fragment = fragments.get(next).ok_or_else(bad)?;
             next += 1;
@@ -196,13 +238,15 @@ fn build_parts(book: &mut Book, text: &[u8]) -> Result<(Vec<Part>, Vec<Fragment>
                 .checked_sub(start)
                 .filter(|&i| i <= html.len())
                 .ok_or_else(bad)?;
-            moved = moved.saturating_add(html.len() - insert);
+            budget.take(piece.len())?;
+            moved = moved.saturating_add((html.len() - insert) as u64);
             if moved > MAX_SPLICE_BYTES {
                 return Err(bad());
             }
             html.splice(insert..insert, piece.iter().copied());
             at = end;
         }
+        previous = at;
         parts.push(Part {
             start,
             end: at,
@@ -219,8 +263,8 @@ fn build_parts(book: &mut Book, text: &[u8]) -> Result<(Vec<Part>, Vec<Fragment>
 struct Anchors {
     ranges: Vec<(usize, usize)>,
     inserts: Vec<usize>,
-    /// (章, 章内字节偏移) → 锚点 id（空 = 章首）。
-    targets: BTreeMap<(usize, usize), String>,
+    /// (章, 章内字节偏移) → 锚点 id（没有 = 章首）。
+    targets: BTreeMap<(usize, usize), Option<Rc<str>>>,
 }
 
 impl Anchors {
@@ -253,9 +297,12 @@ impl Anchors {
         }
     }
 
-    fn link(&self, fragment: u32, offset: u32) -> Option<(usize, String)> {
+    fn link(&self, fragment: u32, offset: u32) -> Option<(usize, &str)> {
         let target = self.locate(fragment, offset)?;
-        Some((target.0, self.targets.get(&target)?.clone()))
+        Some((
+            target.0,
+            self.targets.get(&target)?.as_deref().unwrap_or(""),
+        ))
     }
 
     /// 给每个目标定 id：落点所在（或之后第一个）的开始标签自己有 id 就用它，没有就补一个。
@@ -273,20 +320,22 @@ impl Anchors {
             let mut out = Vec::with_capacity(part.html.len() + wanted.len() * 24);
             let mut copied = 0usize;
             // 上一次用到的标签（起点, id）：多个偏移落进同一个标签时共用一个 id。
-            let mut last: Option<(usize, String)> = None;
+            let mut last: Option<(usize, Option<Rc<str>>)> = None;
+            let mut tags = OpenTags::new(&part.html);
             for at in wanted {
-                let Some((start, name_end, end)) = tag_at(&part.html, at) else {
+                let Some((start, name_end, end)) = tags.at(at) else {
                     continue;
                 };
                 if last.as_ref().map(|(s, _)| *s) != Some(start) {
                     let id = match existing_id(&part.html[start..end]) {
-                        Some(id) => id,
+                        // 过长的现成 id 不用：补第二个 id 会让标签不合法，只好指到章首。
+                        Some(id) => (id.len() <= MAX_ANCHOR_ID).then(|| Rc::from(id)),
                         None => {
                             let id = format!("kindle-{at}");
                             out.extend_from_slice(&part.html[copied..name_end]);
                             out.extend_from_slice(format!(" id=\"{id}\"").as_bytes());
                             copied = name_end;
-                            id
+                            Some(Rc::from(id))
                         }
                     };
                     last = Some((start, id));
@@ -301,36 +350,44 @@ impl Anchors {
     }
 }
 
-/// [at] 所在的开始标签；不在标签里 / 在结束标签里就取之后第一个。返回 (起点, 标签名之后, 终点)。
-/// `<html>` / `<head>` 里的不算（锚点打在那里没有意义），找到 `<body>` 本身也不算，等于章首。
-fn tag_at(html: &[u8], at: usize) -> Option<(usize, usize, usize)> {
-    static TAG: OnceLock<Regex> = OnceLock::new();
-    let tag = regex(&TAG, r"(?s-u)<([A-Za-z][A-Za-z0-9:]*)[^>]*>");
-    if at >= html.len() {
-        return None;
+/// 从前往后依次回答「[OpenTags::at] 所在的开始标签」：标签只扫一遍，所以落点再多也是线性的。
+struct OpenTags<'a> {
+    tags: std::iter::Peekable<regex::bytes::CaptureMatches<'static, 'a>>,
+}
+
+impl<'a> OpenTags<'a> {
+    fn new(html: &'a [u8]) -> Self {
+        static TAG: OnceLock<Regex> = OnceLock::new();
+        Self {
+            tags: regex(&TAG, r"(?s-u)<([A-Za-z][A-Za-z0-9:]*)[^>]*>")
+                .captures_iter(html)
+                .peekable(),
+        }
     }
-    // 退到本标签的 `<`：往回最多看到上一个 `>`。
-    let from = html[..=at]
-        .iter()
-        .rposition(|&b| b == b'<' || b == b'>')
-        .filter(|&i| html[i] == b'<')
-        .unwrap_or(at);
-    let found = tag.captures_at(html, from)?;
-    let whole = found.get(0)?;
-    let name = found.get(1)?;
-    let skip = [
-        b"html".as_slice(),
-        b"head",
-        b"body",
-        b"title",
-        b"meta",
-        b"link",
-        b"style",
-    ];
-    if skip.iter().any(|s| name.as_bytes().eq_ignore_ascii_case(s)) {
-        return None;
+
+    /// [at] 所在的开始标签；不在标签里 / 在结束标签里就取之后第一个。返回 (起点, 标签名之后, 终点)。
+    /// `<html>` / `<head>` 里的不算（锚点打在那里没有意义），找到 `<body>` 本身也不算，等于章首。
+    /// [at] 必须从小到大地问。
+    fn at(&mut self, at: usize) -> Option<(usize, usize, usize)> {
+        let ends_before = |m: &Captures<'_>| m.get(0).is_none_or(|w| w.end() <= at + 1);
+        while self.tags.next_if(ends_before).is_some() {}
+        let found = self.tags.peek()?;
+        let whole = found.get(0)?;
+        let name = found.get(1)?;
+        let skip = [
+            b"html".as_slice(),
+            b"head",
+            b"body",
+            b"title",
+            b"meta",
+            b"link",
+            b"style",
+        ];
+        if skip.iter().any(|s| name.as_bytes().eq_ignore_ascii_case(s)) {
+            return None;
+        }
+        Some((whole.start(), name.end(), whole.end()))
     }
-    Some((whole.start(), name.end(), whole.end()))
 }
 
 fn existing_id(tag: &[u8]) -> Option<String> {
@@ -379,44 +436,64 @@ fn is_svg(flow: &[u8]) -> bool {
     regex(&SVG, r"(?i-u)<svg[\s>]").is_match(head)
 }
 
+/// 一段 SVG 流内联进章节时的样子：去掉 `<svg` 之前的 XML 声明 / DOCTYPE，补上所需的命名空间。每段只认
+/// 一次，不随引用次数重复扫。
+struct InlineSvg<'a> {
+    open: String,
+    rest: &'a [u8],
+}
+
+impl<'a> InlineSvg<'a> {
+    fn parse(flow: &'a [u8]) -> Option<Self> {
+        static OPEN: OnceLock<Regex> = OnceLock::new();
+        if !is_svg(flow) {
+            return None;
+        }
+        let tag = regex(&OPEN, r"(?is-u)<svg\b[^>]*>").find(flow)?;
+        let declared = tag.as_bytes();
+        let has = |name: &[u8]| declared.windows(name.len()).any(|w| w == name);
+        let mut open = String::from("<svg");
+        if !has(b"xmlns=") {
+            open.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+        }
+        if !has(b"xmlns:xlink") {
+            open.push_str(" xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
+        }
+        Some(Self {
+            open,
+            rest: &flow[tag.start() + 4..],
+        })
+    }
+}
+
 /// 引用 SVG 流的 `<img>` 换成内联的 `<svg>`：转换前它本来就是内联的，而浏览器不会替
 /// `<img src="x.svg">` 里的 SVG 去取它引用的页图。
-fn inline_svg(html: &[u8], flows: &[&[u8]], total: &mut usize) -> Result<Vec<u8>, FfiError> {
+fn inline_svg(
+    html: &[u8],
+    graphics: &[Option<InlineSvg<'_>>],
+    budget: &mut Budget,
+) -> Result<Vec<u8>, FfiError> {
     static IMG: OnceLock<Regex> = OnceLock::new();
-    static OPEN: OnceLock<Regex> = OnceLock::new();
     let img = regex(
         &IMG,
         r"(?i-u)<(?:img|image|embed)\b[^<>]*?kindle:flow:([0-9A-V]{1,6})[^<>]*>",
     );
-    let open = regex(&OPEN, r"(?is-u)<svg\b[^>]*>");
     let mut out = Vec::with_capacity(html.len());
     let mut copied = 0usize;
     for m in img.captures_iter(html) {
         let Some(whole) = m.get(0) else { continue };
-        let Some(flow) = base32(&m[1])
-            .and_then(|n| flows.get(n as usize))
-            .filter(|f| is_svg(f))
+        let Some(svg) = base32(&m[1])
+            .and_then(|n| graphics.get(n as usize))
+            .and_then(Option::as_ref)
         else {
             continue;
         };
-        let Some(tag) = open.find(flow) else { continue };
+        // 同一段可以被引用很多次，每次都是一份新的。
+        budget.take(svg.open.len() + svg.rest.len())?;
         out.extend_from_slice(&html[copied..whole.start()]);
         copied = whole.end();
-        // 去掉 `<svg` 之前的 XML 声明 / DOCTYPE，补上内联所需的命名空间。
-        let declared = tag.as_bytes();
-        let has = |name: &[u8]| declared.windows(name.len()).any(|w| w == name);
-        out.extend_from_slice(b"<svg");
-        if !has(b"xmlns=") {
-            out.extend_from_slice(b" xmlns=\"http://www.w3.org/2000/svg\"");
-        }
-        if !has(b"xmlns:xlink") {
-            out.extend_from_slice(b" xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
-        }
-        out.extend_from_slice(&flow[tag.start() + 4..]);
-        *total += flow.len();
-        if *total > MAX_CHAPTER_BYTES {
-            return Err(too_large("the text is too large"));
-        }
+        out.extend_from_slice(svg.open.as_bytes());
+        out.extend_from_slice(svg.rest);
     }
     out.extend_from_slice(&html[copied..]);
     Ok(out)

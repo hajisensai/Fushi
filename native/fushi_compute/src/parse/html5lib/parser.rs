@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use super::dom::{AttrKey, AttrMap, Dom, NodeId, NodeKind, Ns};
 use super::tokenizer::{Doctype, StartTag, State, Token, Tokenizer, ascii_lower};
+use super::{LIMIT_REACHED, Limits};
 use super::{ParseFailure, Res};
 use crate::parse::dart_lower::dart_lower_str;
 
@@ -463,6 +464,8 @@ pub struct Parser {
     // InTableTextPhase
     table_text_original_phase: Option<Phase>,
     table_text_tokens: Vec<String>,
+    /// 不可信输入的上限；`None` = 与 `package:html` 一样不设。
+    limits: Option<Limits>,
 }
 
 impl Parser {
@@ -483,6 +486,21 @@ impl Parser {
             drop_newline: false,
             table_text_original_phase: None,
             table_text_tokens: Vec::new(),
+            limits: None,
+        }
+    }
+
+    pub fn within(mut self, limits: Limits) -> Parser {
+        self.limits = Some(limits);
+        self
+    }
+
+    fn check_limits(&self) -> Res<()> {
+        match self.limits {
+            Some(l) if self.dom.nodes.len() > l.nodes || self.dom.steps() > l.steps => {
+                Err(LIMIT_REACHED)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -580,6 +598,7 @@ impl Parser {
             Scope::Select => (SELECT, &[], true),
         };
         for &node in self.open.iter().rev() {
+            self.dom.count_steps(1);
             let hit = match target {
                 Target::Name(n) => self.name(node) == n,
                 Target::Node(t) => node == t,
@@ -602,13 +621,15 @@ impl Parser {
     }
 
     fn nodes_equal(&self, a: NodeId, b: NodeId) -> bool {
-        self.dom.ns(a) == self.dom.ns(b)
-            && self.name(a) == self.name(b)
-            && self
-                .dom
-                .attrs(a)
-                .borrow()
-                .equals(&self.dom.attrs(b).borrow())
+        self.dom.ns(a) == self.dom.ns(b) && self.name(a) == self.name(b) && self.attrs_equal(a, b)
+    }
+
+    fn attrs_equal(&self, a: NodeId, b: NodeId) -> bool {
+        let (a, b) = (self.dom.attrs(a).borrow(), self.dom.attrs(b).borrow());
+        if a.len() == b.len() {
+            self.dom.count_steps(a.len().saturating_mul(a.len()));
+        }
+        a.equals(&b)
     }
 
     /// `ActiveFormattingElements.add`（Noah's Ark：标记后第 3 个同样的元素把最早那个挤掉）。
@@ -663,7 +684,8 @@ impl Parser {
                 .copied()
                 .flatten()
                 .ok_or(ParseFailure("TypeError: null entry"))?;
-            let attrs = Rc::new(RefCell::new(self.dom.attrs(e).borrow().clone()));
+            let attrs = self.dom.copy_attrs(e);
+            self.check_limits()?;
             let mut clone_token = StartTag::with_data(self.name(e), attrs);
             clone_token.namespace = Some(self.dom.ns(e));
             let element = self.insert_element(&clone_token)?;
@@ -872,6 +894,9 @@ impl Parser {
             let Some(mut token) = self.tokenizer.next_token(cdata_allowed)? else {
                 break;
             };
+            // 每个 token 都可能按 id 把两张表各找几遍（比对整数，便宜）；按名字走的在各处自己记。
+            self.dom.count_steps(self.open.len() / 8 + self.afe.len());
+            self.check_limits()?;
             loop {
                 let local = if self.in_foreign_content(&token) {
                     Phase::InForeignContent
@@ -1786,6 +1811,7 @@ impl Parser {
                 };
                 let nodes: Vec<NodeId> = self.open.iter().rev().copied().collect();
                 for node in nodes {
+                    self.dom.count_steps(1);
                     let n = self.name(node).to_string();
                     if stop_names.contains(&n.as_str()) {
                         self.process_end_tag(self.phase, &n)?;
@@ -2193,6 +2219,7 @@ impl Parser {
             _ => {
                 let nodes: Vec<NodeId> = self.open.iter().rev().copied().collect();
                 for node in nodes {
+                    self.dom.count_steps(1);
                     if self.name(node) == name {
                         self.generate_implied_end_tags(Some(name))?;
                         self.last_open()?;
@@ -2250,6 +2277,7 @@ impl Parser {
             let afe_index = self.open_index_of(fe);
             let mut furthest_block = None;
             for &element in self.open.iter().skip(afe_index.max(0) as usize) {
+                self.dom.count_steps(1);
                 if self.is_special(element) {
                     furthest_block = Some(element);
                     break;

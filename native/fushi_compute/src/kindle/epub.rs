@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use fushi_ffi_core::FfiError;
 
+use super::budget::Budget;
 use super::index::NcxItem;
 use super::pdb::{Header, too_large};
 use super::resources::Resources;
@@ -201,6 +202,7 @@ pub fn write_documents(
     header: &Header,
     resources: &Resources,
     content: &Content,
+    budget: &mut Budget,
 ) -> Result<(), FfiError> {
     out.write("mimetype", b"application/epub+zip")?;
     out.write(
@@ -263,24 +265,32 @@ pub fn write_documents(
     escape(header.display_title().unwrap_or_default(), &mut ncx);
     ncx.push_str("</text></docTitle><navMap>\n");
     let mut order = 0;
-    write_nav_points(&content.toc, &mut order, &mut ncx);
+    write_nav_points(&content.toc, &mut order, &mut ncx, budget)?;
     ncx.push_str("</navMap></ncx>\n");
     out.write("OEBPS/toc.ncx", ncx.as_bytes())
 }
 
 /// 递归深度由读目录时的层数上限封住。
-fn write_nav_points(items: &[TocItem], order: &mut usize, out: &mut String) {
+fn write_nav_points(
+    items: &[TocItem],
+    order: &mut usize,
+    out: &mut String,
+    budget: &mut Budget,
+) -> Result<(), FfiError> {
     for item in items {
         *order += 1;
-        out.push_str(&format!(
+        let point = format!(
             "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel><content src=\"{2}\"/>",
             order,
             escaped(&item.label),
             escaped(&item.href)
-        ));
-        write_nav_points(&item.children, order, out);
+        );
+        budget.take(point.len())?;
+        out.push_str(&point);
+        write_nav_points(&item.children, order, out, budget)?;
         out.push_str("</navPoint>\n");
     }
+    Ok(())
 }
 
 /// 写出图片与字体。
@@ -288,9 +298,13 @@ pub fn write_media(
     out: &mut Output,
     pdb: &mut super::pdb::Pdb,
     resources: &Resources,
+    budget: &mut Budget,
 ) -> Result<(), FfiError> {
     for resource in resources.iter() {
-        out.write(&format!("OEBPS/{}", resource.href), &resource.read(pdb)?)?;
+        out.write(
+            &format!("OEBPS/{}", resource.href),
+            &resource.read(pdb, budget)?,
+        )?;
     }
     Ok(())
 }
