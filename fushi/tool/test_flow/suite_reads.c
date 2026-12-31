@@ -595,6 +595,30 @@ int __openat64_2(int d, const char *p, int flags) {
   return openat64(d, p, flags);
 }
 
+#ifdef SYS_openat2
+// In the C library since 2.43. Named by its symbol: whether the headers here
+// declare it and its struct is their business, not ours.
+int reads_openat2(int d, const char *p, const void *how, size_t size)
+    __asm__("openat2");
+int reads_openat2(int d, const char *p, const void *how, size_t size) {
+  struct {
+    uint64_t flags, mode, resolve;
+  } h;
+  int told = g_on && how && size >= sizeof h;
+  if (told) memcpy(&h, how, sizeof h);
+  int before = told && (h.flags & O_CREAT) ? there(d, p) : 1;
+  int fd = (int)RAW(SYS_openat2, d, p, how, size);
+  int e = errno;
+  // A lookup held to a root, or kept from links, is not the one followed here.
+  if (told && !h.resolve)
+    opened(d, p, (int)h.flags, before, fd);
+  else if (fd >= 0 || told)
+    never("openat2 with a lookup of its own");
+  errno = e;
+  return fd;
+}
+#endif
+
 int __open(const char *p, int flags, ...) {
   MODE_ARG(mode, flags)
   return open(p, flags, mode);
@@ -1482,6 +1506,10 @@ long syscall(long n, ...) {
   long a = va_arg(ap, long), b = va_arg(ap, long), c = va_arg(ap, long),
        d = va_arg(ap, long), e = va_arg(ap, long), f = va_arg(ap, long);
   va_end(ap);
+#ifdef SYS_openat2
+  if (n == SYS_openat2)
+    return reads_openat2((int)a, (const char *)b, (const void *)c, (size_t)d);
+#endif
   int before = 1;
 #ifdef SYS_io_uring_setup
   // Files read through a ring are read by no call: a kernel without rings,
