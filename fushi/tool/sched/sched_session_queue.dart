@@ -142,12 +142,20 @@ const Set<String> kSessionOwnerFields = <String>{
 /// urgent is one; where that is not understood it is an ordinary one.
 const Set<String> kSessionOptionalFields = <String>{'urgent'};
 
+/// What silence is measured by: how far a clock has got that only runs on. A
+/// test moves its own by hand, so that how fast its machine is says nothing.
+typedef SessionClock = Duration Function();
+
+final Stopwatch _running = Stopwatch()..start();
+Duration _runningTime() => _running.elapsed;
+
 class SessionTiming {
   const SessionTiming({
     this.poll = const Duration(seconds: 5),
     this.admit = const Duration(minutes: 5),
     this.renew = const Duration(minutes: 2),
     this.silent = const Duration(minutes: 10),
+    this.clock = _runningTime,
   });
   final Duration poll;
 
@@ -158,26 +166,31 @@ class SessionTiming {
   /// The owner's machine, which has accepted, says nothing for this long: it
   /// is gone.
   final Duration silent;
+
+  /// What [silent] is measured by.
+  final SessionClock clock;
 }
 
 /// For how long the other side has given no sign, by what could be read of
 /// the mailbox: the time between two looks that both saw it. While it cannot
 /// be read nobody can tell the far side from the way there.
 class _Quiet {
-  final Stopwatch _since = Stopwatch()..start();
+  _Quiet(this._clock) : _looked = _clock();
+  final SessionClock _clock;
+  Duration _looked;
   bool _saw = true;
   String? _sign;
   Duration time = Duration.zero;
 
   /// The mailbox was read; [sign] is the tip of what the other side renews.
   void look([String? sign]) {
+    final Duration now = _clock();
     // Longer between two looks: nobody looked meanwhile (a machine asleep).
     if (_saw) {
-      time += _since.elapsed < kSessionBeatEvery
-          ? _since.elapsed
-          : kSessionBeatEvery;
+      final Duration passed = now - _looked;
+      time += passed < kSessionBeatEvery ? passed : kSessionBeatEvery;
     }
-    _since.reset();
+    _looked = now;
     _saw = true;
     if (sign != _sign) {
       _sign = sign;
@@ -541,8 +554,8 @@ class SessionJob implements SchedJobHandle {
       }
       final Stopwatch waited = Stopwatch()..start();
       final Stopwatch renewed = Stopwatch()..start();
-      final _Quiet owner = _Quiet();
-      final _Quiet asked = _Quiet();
+      final _Quiet owner = _Quiet(timing.clock);
+      final _Quiet asked = _Quiet(timing.clock);
       Stopwatch? taken;
       String? seen;
       bool heldBack = false;
@@ -985,8 +998,9 @@ class _TakenJob {
 
 /// A job at work here, and the last sign of its session.
 class _ActiveJob {
+  _ActiveJob(SessionClock clock) : session = _Quiet(clock);
   final Completer<Exception> stop = Completer<Exception>();
-  final _Quiet session = _Quiet();
+  final _Quiet session;
 
   void look(String prefix, Map<String, String> refs, Duration kept) {
     session.look(refs['$prefix-live']);
@@ -1010,12 +1024,16 @@ class SessionQueue {
     this.log, {
     required this.records,
     this.leaseKept = kSessionLeaseKept,
+    this.clock = _runningTime,
   });
   final CloudBox box;
   final Future<SchedClient> Function() connect;
   final void Function(String) log;
   final Directory records;
   final Duration leaseKept;
+
+  /// What [leaseKept] is measured by.
+  final SessionClock clock;
   final Map<String, _ActiveJob> _active = <String, _ActiveJob>{};
   final Stopwatch _beat = Stopwatch();
 
@@ -1111,7 +1129,7 @@ class SessionQueue {
   }
 
   void _start(String prefix, Future<void> Function(_ActiveJob a) body) {
-    final _ActiveJob a = _active[prefix] = _ActiveJob();
+    final _ActiveJob a = _active[prefix] = _ActiveJob(clock);
     unawaited(
       body(a)
           .catchError((Object e) => log('shared scheduler $prefix: $e'))
