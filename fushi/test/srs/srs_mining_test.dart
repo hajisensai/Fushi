@@ -270,6 +270,49 @@ void main() {
     expect(note.deckId, store.defaultDeckId);
   });
 
+  test('附加作品的自定义标签：复习新卡也带上，覆写不带（BUG-6976）', () async {
+    final Future<List<String>> Function(CardSourceLink)? previous =
+        AnkiNoteComposer.workTagNames;
+    addTearDown(() => AnkiNoteComposer.workTagNames = previous);
+    final List<CardSourceLink> asked = <CardSourceLink>[];
+    List<String> names = <String>['N1', 'Slow Life'];
+    AnkiNoteComposer.workTagNames = (CardSourceLink link) async {
+      asked.add(link);
+      return names;
+    };
+    final _FakeAnki inner = _FakeAnki();
+    final SrsMiningAnkiRepository repo = repoFor(inner);
+
+    await repo.mineEntry(
+      rawPayloadJson: _payload('雨', 'あめ'),
+      context: bookContext(),
+    );
+    expect(asked, isEmpty, reason: '开关关着时不读作品标签');
+    expect((await noteOf('雨', 'あめ')).tags, isNot(contains('N1')));
+
+    inner.settings = const AnkiSettings(
+      tags: 'mine-tag',
+      includeWorkTags: true,
+    );
+    final MineOutcome mined = await repo.mineEntry(
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: bookContext(),
+    );
+    expect(asked.single.bookKey, 'Snow Country');
+    expect(
+      (await noteOf('雪', 'ゆき')).tags,
+      containsAll(<String>['mine-tag', 'N1', 'Slow_Life']),
+    );
+
+    names = <String>['Later'];
+    await repo.updateMinedNote(
+      note: mined.note!,
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: bookContext(),
+    );
+    expect((await noteOf('雪', 'ゆき')).tags, isNot(contains('Later')));
+  });
+
   test('换主释义（拍板 b3m0LAqu-p）：只改复习卡自己的主释义字段，手改过的其他字段不动，可撤销', () async {
     final _FakeAnki inner = _FakeAnki();
     final SrsMiningAnkiRepository repo = repoFor(inner);
