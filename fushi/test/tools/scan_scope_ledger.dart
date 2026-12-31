@@ -291,6 +291,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
+  'fushi/test/tools/sched_takeover_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
@@ -348,7 +349,9 @@ kUnscopedListings = <String, UnscopedListing>{
         'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
-  'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_daemon.dart': (sites: 1, reason: _toolRuntime),
+  // 本机各守护进程的流水（调度器状态目录下的 sched-dev，运行时给）。
+  'fushi/tool/sched/sched_stats.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_auto_gate.dart': (
     sites: 1,
     reason:
