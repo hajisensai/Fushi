@@ -252,6 +252,41 @@ void main() {
       }
     });
 
+    test('写明会话能写也算（signWithSessions）：合用信箱的云机照收，各家各写各的', () {
+      const String box = 'https://github.com/me/ci-box.git';
+      for (final bool? only in <bool?>[null, false, true]) {
+        claude(<String, Object?>{
+          'sessionBox': box,
+          'signWithSessions': true,
+          'boxIsMachinesOnly': ?only,
+        });
+        expect(releaseNodes(workers), cloud, reason: '$only');
+        expect(schedCloudSigned(workers).refused, isNull);
+      }
+      // 只写在 Claude 那份里，不替 Codex 担保；写在 Codex 那份里也一样。
+      codex(<String, Object?>{'boxIsMachinesOnly': false});
+      expect(releaseNodes(workers), cloud);
+      codex(<String, Object?>{
+        'boxIsMachinesOnly': false,
+        'signWithSessions': true,
+      });
+      claude(<String, Object?>{'sessionBox': box, 'signWithSessions': false});
+      expect(releaseNodes(workers), <String>{'codex-1'});
+      // 关了 countForCi 的池不因此算数。
+      claude(<String, Object?>{'countForCi': false, 'signWithSessions': true});
+      expect(releaseNodes(workers), <String>{'codex-1'});
+      // 会话自己的配置（有位置名）从不签名。
+      claude(<String, Object?>{
+        'desk': 'd20261231x0a1b2c3d',
+        'signWithSessions': true,
+      });
+      expect(releaseNodes(workers), <String>{'codex-1'});
+      // 写错类型：整份不可用，谁都不收。
+      claude(<String, Object?>{'signWithSessions': 'yes'});
+      expect(releaseNodes(workers), isEmpty);
+      expect(schedCloudSigned(workers).refused, contains('cannot be used'));
+    });
+
     test('每家的池各自判', () {
       codex();
       claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
@@ -369,6 +404,23 @@ void main() {
           expect((await releaseNodesNow(workers)).nodes, cloud);
         }
         expect(cloudHasDesk(<String>['x$desk', 'claude/d1x2-in']), isFalse);
+      });
+
+      test('写明会话能写也算的：有会话分支照收，也不去查', () async {
+        claude(<String, Object?>{
+          'box': box,
+          'sessionBox': box,
+          'boxIsMachinesOnly': false,
+          'signWithSessions': true,
+        });
+        branch(cloudBranch(1, CloudLeg.inbox, desk: desk));
+        final SchedCloudSigned now = await releaseNodesNow(workers);
+        expect(now.nodes, cloud);
+        expect(now.refused, isNull);
+        await schedCloudSignedNow(
+          workers,
+          branches: (String b) async => fail('looked at $b'),
+        );
       });
 
       test('查不了信箱：不收，别家的池照旧', () async {
