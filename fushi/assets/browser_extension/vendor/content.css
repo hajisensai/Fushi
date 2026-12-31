@@ -248,6 +248,20 @@
         "Microsoft JhengHei", "Microsoft JhengHei UI", sans-serif !important;
 }
 
+:where(#entries-container) :lang(hi) {
+    font-family: "Kohinoor Devanagari", "Devanagari Sangam MN", "Devanagari MT",
+        "Nirmala UI", "Kokila", "Aparajita", "Noto Sans Devanagari",
+        "Noto Serif Devanagari", sans-serif !important;
+    letter-spacing: normal !important;
+}
+
+/* Scoped under `html` so generate-content-css.mjs re-roots it to
+   `:where(#entries-container) .expression:lang(hi)` in content.css instead of
+   leaking a global `!important` rule onto <all_urls> host pages. */
+:where(#entries-container) .expression:lang(hi) {
+    line-height: 1.6 !important;
+}
+
 :where(#entries-container) {
     overflow-x: hidden;
     /* 左右留白由各段自己带（--fushi-inset），吸顶的词条头才能通栏铺底。 */
