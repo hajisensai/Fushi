@@ -13,6 +13,8 @@ import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/sync/remote_mine_result.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart'
+    show mineOutcomeNoticeText;
 
 /// 已有 Anki 卡片的操作实现（拍板台 W_Qgzh5FzV；声明见
 /// `packages/fushi_cli/lib/src/ops/specs/anki_card_ops.dart`）。

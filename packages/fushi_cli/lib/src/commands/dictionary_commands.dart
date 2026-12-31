@@ -220,7 +220,7 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
         name: 'delete',
         summary: '删除一张已有的卡片，连同复习进度（不能撤销，需 --yes）',
         usage: '<note-id> --collection <收藏>',
-        configure: _configureAnkiCollection,
+        configure: _configureAnkiDelete,
         op: AnkiCardOps.delete,
         call: _callAnkiDelete,
         render: _renderAnkiDelete,
@@ -490,6 +490,11 @@ void _configureAnkiFind(ArgParser parser) {
 
 void _configureAnkiCollection(ArgParser parser) =>
     parser.addOption('collection', help: '卡片所在的收藏（anki find 结果里的「收藏」，必填）');
+
+void _configureAnkiDelete(ArgParser parser) {
+  _configureAnkiCollection(parser);
+  parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认删除（必需）');
+}
 
 void _configureAnkiEdit(ArgParser parser) {
   _configureAnkiCollection(parser);
