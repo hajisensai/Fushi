@@ -485,6 +485,12 @@ fushi_cli audiobook rematch book:KEY --wait
 fushi_cli audiobook attach book:KEY --audio "D:\audio\01.mp3" --audio "D:\audio\02.mp3" --subtitle "D:\audio\book.srt" --wait
 ```
 
+字幕书（正文就是字幕的书）可以在现有音频后面再接一段，已有的内容、进度和收藏都保留。`--subtitle` 只要新增那段的字幕，时间从 0 开始；没有就先只转录新增的音频：
+
+```bash
+fushi_cli audiobook attach srt:UID --append --audio "D:\audio\part2.mp3" --subtitle "D:\audio\part2.srt" --wait
+```
+
 书还不在库里时，可以把正文、字幕、音频一起导入：
 
 ```bash

@@ -124,7 +124,8 @@ class SrtBookReimportOutcome {
 /// `RemoteAudioBinding.subtitleOriginServer(ino)`。
 ///
 /// [copyAudio]：false = 引用导入（音频留在原处、库里记原始绝对路径），服务端有声书
-/// 库根重扫补音频用它；缺省 true（本机导入一律复制进持久目录）。
+/// 库根重扫补音频用它；缺省 true（本机导入一律复制进持久目录）。[keepAudioInPlace] 里的文件
+/// 不随它复制，留在原处（给书追加音频时原来的那几个，`srt_book_append.dart`）。
 ///
 /// 本函数原在 app（`fushi/lib/src/media/import/`），为让无头服务端的库根重扫走同一条
 /// 写入路径而搬进引擎；app 的重新导入对话框与 ctl 路由直接调这里。
@@ -136,6 +137,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
   String? subtitlePath,
   String? subtitleOrigin,
   bool copyAudio = true,
+  Set<String> keepAudioInPlace = const <String>{},
   SrtBookReimportProgress? onProgress,
   SrtBookReimportMessages messages = const SrtBookReimportMessages(),
   bool Function()? isCancelled,
@@ -327,6 +329,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       uid: uid,
       pickedPaths: audioPaths,
       copy: copyAudio,
+      keepInPlace: keepAudioInPlace,
       onProgress: (int copied, int total) => report(0.85, messages.persisting),
     );
     // 只换音频：单时间轴字幕的 cue 归哪个文件取决于各文件时长（BUG-4279），换前或
