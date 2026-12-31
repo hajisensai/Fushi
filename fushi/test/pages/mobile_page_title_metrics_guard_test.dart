@@ -257,6 +257,10 @@ Finder? _visibleMastheadRow(WidgetTester tester) {
   return find.byElementPredicate((Element e) => e == top);
 }
 
+/// [text] 全是图标字体的字形（Unicode 私用区）。
+bool _isIconGlyph(String text) =>
+    text.runes.every((int r) => (r >= 0xE000 && r <= 0xF8FF) || r >= 0xF0000);
+
 /// 大字行里的主标题：页名（`floating-chrome-shell-title`），没有页名时是一级
 /// 切换里字号最大的那一项（选中项）。
 _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
@@ -277,6 +281,8 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
     final RenderParagraph p = e.renderObject! as RenderParagraph;
     final String plain = p.text.toPlainText().trim();
     if (plain.isEmpty || plain == '/') continue;
+    // 动作图标是字体字形（私用区，24）：并列标题缩到 85% 时比它小，不能被认成标题。
+    if (_isIconGlyph(plain)) continue;
     final double styleFont = p.text.style?.fontSize ?? 0;
     // 放不下时的缩放可能走 textScaler（一级切换项），算进画出来的字号。
     final double font = styleFont == 0 ? 0 : p.textScaler.scale(styleFont);
