@@ -72,9 +72,11 @@ class FTPReplyReader {
   }
 
   void _drain() {
-    while (true) {
+    // [RawSocket.read] without a length may only be called while bytes are
+    // available: dart:io asserts it and reports a read error otherwise.
+    while (_socket.available() > 0) {
       final Uint8List? bytes = _socket.read();
-      if (bytes == null || bytes.isEmpty) return;
+      if (bytes == null) return;
       int start = 0;
       for (int i = 0; i < bytes.length; i++) {
         if (bytes[i] != 0x0A) continue;
