@@ -834,6 +834,8 @@ class WebBrowserVideoRemote extends ChangeNotifier {
     final Map<String, String> fields = parsed.fields;
     final Object? reply = await ports.request(session.tab, <String, Object?>{
       'type': 'fushiRemoteMineContext',
+      'clipStartMs': range.clipStartMs,
+      'clipEndMs': range.clipEndMs,
     }, const Duration(seconds: 12));
     _live(session);
     if (reply is! Map || reply['ok'] != true) {
@@ -923,6 +925,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
       sourceUrl: sourceUrl,
       privateSource: privateSource,
       youtubeVideoId: id,
+      pageClip: PageMediaClip.fromJson(context['pageClip']),
       clipStartMs: clipStartMs,
       clipEndMs: clipEndMs,
       cueStartMs: cueStartMs,

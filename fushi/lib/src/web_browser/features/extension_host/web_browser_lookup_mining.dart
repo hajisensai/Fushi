@@ -11,13 +11,13 @@ const String kWebBrowserLookupMineContextMessage = 'fushiLookupMineContext';
 
 /// 页面回的「立即出卡」素材（`fushiLookupMineContext` 的回应）→ 沉浸制卡请求。
 ///
-/// 回应形状：`{ok, body, clip, playurlBody?}`。`body` 与扩展页内弹窗发给 background 的
+/// 回应形状：`{ok, body, clip, playurlBody?, pageClip?}`。`body` 与扩展页内弹窗发给 background 的
 /// `mine` 消息同一份拼装（bridge-shim.js 的 `fushiImmediateMineRequest`，强制立即出卡）：
 /// 例句、主字幕原文、当前解码帧、字幕时间窗、可裁原始流身份；`clip` 是页面的可裁身份
 /// （`fushiClipSource`），`playurlBody` 是页面带用户会话取回的 B 站 playurl。站点分流与
 /// 扩展 background.js 的 `mine` 分支、手机遥控制卡（`webBrowserRemoteMinePayload`）一致：
 /// - YouTube（扩展里是批量队列站，app 内没有队列）：按视频 id + 字幕时间窗从真实视频流裁
-///   画面与音频；
+///   画面与音频；`pageClip` 是页面播放器已缓冲的那一句，有它就不必再向 YouTube 取流；
 /// - bilibili 稿件 / 番剧：当前解码帧当封面，音轨按时间窗从原始流裁；番剧取不到 playurl
 ///   就连 kind 一起不发（服务端落到「解码帧 + 例句」，同 background.js）；
 /// - 其它站点：当前解码帧 + 字幕时间窗（没有可裁的原始流，卡上没有句子音频）。
@@ -93,6 +93,9 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
     screenshotBytes: youtubeId == null ? screenshot : null,
     pageOrigin: body['pageOrigin'] == true,
     youtubeVideoId: youtubeId,
+    pageClip: youtubeId == null
+        ? null
+        : PageMediaClip.fromJson(reply['pageClip']),
     cueStartMs: cueStartMs,
     mineAtMs: ms(body['mineAtMs']),
     clipStartMs: hasWindow ? clipStartMs : null,

@@ -2328,12 +2328,13 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     required int clipEndMs,
   }) {
     final WebVideoPlaybackState? state = _session?.lastState;
+    final String href = state != null && state.href.isNotEmpty
+        ? state.href
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     return WebVideoMineSnapshot(
       bookUid: _state._activeBookUid,
       videoKey: _webTrackSel.videoKey,
-      href: state != null && state.href.isNotEmpty
-          ? state.href
-          : rootRegistry.localPathOrEmpty(row.videoPath),
+      href: href,
       documentTitle: row.title,
       fields: fields,
       sentence: sentence,
@@ -2344,6 +2345,13 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       sentenceEndMs: sentenceEndMs,
       clipStartMs: clipStartMs,
       clipEndMs: clipEndMs,
+      pageClip:
+          _session?.pageMediaClip(
+            href,
+            startMs: clipStartMs,
+            endMs: clipEndMs,
+          ) ??
+          Future<PageMediaClip?>.value(),
     );
   }
 
@@ -3143,6 +3151,14 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   @override
   Future<String?> debugEvalJs(String js) async => _session?.evaluateRaw(js);
+
+  @override
+  Future<PageMediaClip?> debugPageMediaClip(int startMs, int endMs) async =>
+      _session?.pageMediaClip(
+        _session?.lastState?.href ?? '',
+        startMs: startMs,
+        endMs: endMs,
+      );
 
   @override
   WebVideoHosting? get debugWebHosting => _webHosting;

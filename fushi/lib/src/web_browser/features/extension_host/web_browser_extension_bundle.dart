@@ -166,7 +166,7 @@ Future<WebBrowserExtensionBundleParts> loadWebBrowserExtensionBundleParts({
   );
 }
 
-/// 文档里装没装过整栈的标记（同一文档只装一次；onLoadStop 补装时据此跳过）。
+/// 文档里装没装过整栈的标记（同一文档只装一次）。
 const String kWebBrowserExtensionInstalledFlag = '__fushiExtHostInstalled';
 
 /// 拼出注入标签页的整段脚本：一个闭包，只在顶层框架、http(s) 文档里执行一次。

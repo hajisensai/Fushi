@@ -118,7 +118,7 @@ test('挂到页面上：透传 append，按视频 id 应答，广告中不给', 
   assert.strictEqual(v.last, data);
   a.appendBuffer(cat(webmInit(), webmSeg(0), webmSeg(2000)).buffer);
   const ask = (videoId) => {
-    listeners[0]({ source: win, data: { __fushiYoutubeMedia: 'request', id: 'q', videoId, windows: [{ key: 'k', startMs: 500, endMs: 3000 }, { key: 'far', startMs: 50000, endMs: 51000 }] } });
+    listeners[0]({ source: win, origin: win.location.origin, data: { __fushiYoutubeMedia: 'request', id: 'q', videoId, windows: [{ key: 'k', startMs: 500, endMs: 3000 }, { key: 'far', startMs: 50000, endMs: 51000 }] } });
     return posted.pop().clips.map((c) => c.key);
   };
   assert.deepStrictEqual(ask('vid'), ['k']);
@@ -126,3 +126,36 @@ test('挂到页面上：透传 append，按视频 id 应答，广告中不给', 
   ad = true;
   assert.deepStrictEqual(ask('vid'), []);
 });
+
+// Safari：ManagedMediaSource / ManagedSourceBuffer 继承普通版；iPhone 上普通版不暴露给页面。
+for (const exposed of [true, false]) {
+  test(`ManagedMediaSource 继承 MediaSource（父类${exposed ? '' : '不'}暴露）：每块数据只喂一遍`, () => {
+    class SourceBuffer { constructor() { this.timestampOffset = 0; } appendBuffer() {} abort() {} changeType() {} }
+    class MediaSource { addSourceBuffer() { return new ManagedSourceBuffer(); } }
+    class ManagedSourceBuffer extends SourceBuffer {}
+    class ManagedMediaSource extends MediaSource {}
+    const listeners = [];
+    const posted = [];
+    const video = { srcObject: null, currentSrc: '', currentTime: 1, duration: 100 };
+    const player = { classList: { contains: () => false }, getVideoData: () => ({ video_id: 'vid' }) };
+    const win = {
+      ManagedMediaSource, ManagedSourceBuffer, ...(exposed ? { MediaSource, SourceBuffer } : {}),
+      URL: { createObjectURL: () => 'blob:1' }, location: { origin: 'https://www.youtube.com' },
+      document: { querySelector: (q) => (/video/.test(q) ? video : player) },
+      addEventListener: (_t, fn) => listeners.push(fn),
+      postMessage: (m) => posted.push(m),
+    };
+    install(win);
+    const ms = new ManagedMediaSource();
+    video.srcObject = ms;
+    const v = ms.addSourceBuffer('video/mp4');
+    const a = ms.addSourceBuffer('audio/webm');
+    // 分块喂：包两层时每半块都会重复一次，切片就错位了。
+    for (const [sb, d] of [[v, cat(mp4Init(), mp4Seg(0), mp4Seg(2000))], [a, cat(webmInit(), webmSeg(0), webmSeg(2000))]]) {
+      sb.appendBuffer(d.slice(0, 15));
+      sb.appendBuffer(d.slice(15));
+    }
+    listeners[0]({ source: win, origin: win.location.origin, data: { __fushiYoutubeMedia: 'request', id: 'q', videoId: 'vid', windows: [{ key: 'k', startMs: 500, endMs: 3000 }] } });
+    assert.deepStrictEqual(posted.pop().clips.map((c) => c.key), ['k']);
+  });
+}

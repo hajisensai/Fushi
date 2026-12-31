@@ -957,33 +957,7 @@ function fushiQueueLoad() {
 // 匿名向 YouTube 取流（会被判 bot）。入队时那句多半已经播过；从字幕面板制的、还没播到的句子，
 // 以及以前入队失败的项，等播放到那里时由下面的定时检查补上。
 const FUSHI_PAGE_CLIP_KEY = 'fushiPageClip:';
-let fushiPageClipSeq = 0;
 let fushiPageClipBusy = false;
-function fushiRequestPageClips(videoId, windows) {
-  return new Promise((resolve) => {
-    const id = 'c' + (++fushiPageClipSeq) + '-' + Date.now();
-    const done = (clips) => {
-      clearTimeout(timer);
-      window.removeEventListener('message', onMessage);
-      resolve(clips);
-    };
-    const onMessage = (ev) => {
-      const m = ev.source === window && ev.data;
-      if (m && m.__fushiYoutubeMedia === 'response' && m.id === id) done(Array.isArray(m.clips) ? m.clips : []);
-    };
-    const timer = setTimeout(() => done([]), 3000);
-    window.addEventListener('message', onMessage);
-    window.postMessage({ __fushiYoutubeMedia: 'request', id: id, videoId: videoId, windows: windows }, location.origin);
-  });
-}
-function fushiBufferToBase64(buffer) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(new Blob([buffer]));
-  });
-}
 async function fushiAttachPageClips() {
   if (fushiPageClipBusy || !fushiQueue.length || fushiSite() !== 'youtube') return;
   const clip = typeof fushiClipSource === 'function' ? fushiClipSource() : null;
@@ -997,11 +971,7 @@ async function fushiAttachPageClips() {
       items.map((q) => ({ key: q.id, startMs: q.startV, endMs: q.endV })));
     for (const c of clips) {
       const key = FUSHI_PAGE_CLIP_KEY + c.key;
-      await chrome.storage.local.set({ [key]: {
-        audioBase64: await fushiBufferToBase64(c.audio),
-        videoBase64: await fushiBufferToBase64(c.video),
-        mediaStartMs: c.mediaStartMs,
-      } });
+      await chrome.storage.local.set({ [key]: await fushiPageClipJson(c) });
       const kept = await fushiQueueMutate((fresh) => {
         const hit = fresh.some((q) => q && q.id === c.key);
         return {

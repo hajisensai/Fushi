@@ -1399,12 +1399,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final int sentenceStartMs = miningClipTimeMs(startMs, delayMs);
     final int sentenceEndMs = miningClipTimeMs(endMs, delayMs);
+    final String href = _state?.href.isNotEmpty == true
+        ? _state!.href
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     return WebVideoMineSnapshot(
       bookUid: widget.bookUid,
       videoKey: _trackSel.videoKey,
-      href: _state?.href.isNotEmpty == true
-          ? _state!.href
-          : rootRegistry.localPathOrEmpty(row.videoPath),
+      href: href,
       documentTitle: _barTitle(row),
       fields: fields,
       sentence: sentence,
@@ -1421,6 +1422,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       sentenceEndMs: sentenceEndMs,
       clipStartMs: window.clipStartMs,
       clipEndMs: window.clipEndMs,
+      pageClip:
+          _session?.pageMediaClip(
+            href,
+            startMs: window.clipStartMs,
+            endMs: window.clipEndMs,
+          ) ??
+          Future<PageMediaClip?>.value(),
     );
   }
 

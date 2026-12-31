@@ -25,6 +25,7 @@ class WebVideoMineSnapshot {
     required this.sentenceEndMs,
     required this.clipStartMs,
     required this.clipEndMs,
+    required this.pageClip,
   });
 
   final String bookUid;
@@ -49,6 +50,9 @@ class WebVideoMineSnapshot {
   final int clipStartMs;
   final int clipEndMs;
 
+  /// 页面已缓冲的那一句音画（点下时开始取，直裁时等它）；null = 取不到，由直裁自己取流。
+  final Future<PageMediaClip?> pageClip;
+
   /// 能直裁的 YouTube 视频 id；null = 只能入队重放。
   String? get youtubeVideoId => webVideoDirectMineVideoId(href);
 
@@ -64,6 +68,7 @@ class WebVideoMineSnapshot {
         youtubeVideoId: youtubeVideoId,
         clipStartMs: clipStartMs,
         clipEndMs: clipEndMs,
+        pageClip: await pageClip,
       );
 
   Future<int> enqueueTo(WebMineQueueStore store) async => store.enqueue(

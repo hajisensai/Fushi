@@ -1850,6 +1850,9 @@ abstract class VideoFushiTestHooks {
   /// 在站点页面里求值（取证：页面只留画面的 style 在不在、`<video>` 实际解码尺寸）。
   Future<String?> debugWebEvalJs(String js);
 
+  /// 当前页已缓冲的 YouTube 音画（制卡直裁用的同一条取法，[WebVideoSession.pageMediaClip]）。
+  Future<PageMediaClip?> debugWebPageMediaClip(int startMs, int endMs);
+
   /// 网页档当前的播放方式（「制卡优先」/「画质优先」）；非网页档为 null。
   WebVideoHosting? get debugWebHosting;
 
@@ -2347,6 +2350,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   Future<String?> debugWebEvalJs(String js) => _driver.debugEvalJs(js);
+
+  @override
+  Future<PageMediaClip?> debugWebPageMediaClip(int startMs, int endMs) =>
+      _driver.debugPageMediaClip(startMs, endMs);
 
   @override
   WebVideoHosting? get debugWebHosting => _driver.debugWebHosting;

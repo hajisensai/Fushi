@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,6 +122,13 @@ void main() {
       sentenceEndMs: 2500,
       clipStartMs: 1400,
       clipEndMs: 2700,
+      pageClip: Future<PageMediaClip?>.value(
+        PageMediaClip(
+          audio: Uint8List.fromList(<int>[1]),
+          video: Uint8List.fromList(<int>[2]),
+          mediaStartMs: 1000,
+        ),
+      ),
     );
 
     test('YouTube 直裁：聊天文本 + 含留白的窗', () async {
@@ -132,6 +141,7 @@ void main() {
       expect(p.subtitleTracks?.primary, '字幕の文');
       expect(p.speechSubtitle, isTrue);
       expect((p.clipStartMs, p.clipEndMs), (1400, 2700));
+      expect(p.pageClip?.mediaStartMs, 1000, reason: '页面已缓冲的音画随直裁带上');
       expect(MiningRequestOverrides.readFrom(p.fields)?.omitAudio, isTrue);
     });
 

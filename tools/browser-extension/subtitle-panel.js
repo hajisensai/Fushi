@@ -1987,7 +1987,7 @@
   }
   // 遥控制卡要的页面侧素材：可裁原始流的身份（subtitle-providers.js fushiClipSource）、页面标题、
   // 当前解码帧（YouTube / Netflix 不取：前者服务端从流里裁画面，后者 DRM 取不到）、B 站 playurl。
-  function remoteMineContext() {
+  function remoteMineContext(msg) {
     var clip = typeof fushiClipSource === 'function' ? fushiClipSource() : null;
     var out = {
       ok: true,
@@ -2007,7 +2007,15 @@
         return out;
       });
     }
-    return Promise.resolve(out);
+    return withPageClip(out, clip, msg.clipStartMs, msg.clipEndMs);
+  }
+  // YouTube：把页面已缓冲的那一句音画（subtitle-providers.js fushiPageClipFor）一起带回。
+  function withPageClip(out, clip, startMs, endMs) {
+    if (!clip || clip.kind !== 'youtube') return Promise.resolve(out);
+    return fushiPageClipFor(clip.id, startMs, endMs).then(function (page) {
+      if (page) out.pageClip = page;
+      return out;
+    });
   }
 
   // app 内浏览器：扩展查词交给 app 自己的查词弹窗，弹窗里点制卡时 app 发这条来取「立即出卡」
@@ -2029,7 +2037,8 @@
         return out;
       }, function () { return out; });
     }
-    return Promise.resolve(out);
+    var win = req.body || {};
+    return withPageClip(out, req.clip, win.clipStartMs, win.clipEndMs);
   }
 
   // 浏览器 Side Panel 与当前标签之间的唯一契约。列表 DOM 完全位于扩展页面；这里仅做
@@ -2047,7 +2056,7 @@
         return false;
       }
       if (msg.type === 'fushiRemoteMineContext') {
-        remoteMineContext().then(sendResponse, function () { sendResponse({ ok: false }); });
+        remoteMineContext(msg).then(sendResponse, function () { sendResponse({ ok: false }); });
         return true;
       }
       if (msg.type === 'fushiLookupMineContext') {
