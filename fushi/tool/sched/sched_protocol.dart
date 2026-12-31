@@ -746,7 +746,11 @@ const int kSchedProtocol = 1;
 /// extension checks queue at once, the test libraries being cached. Message
 /// fields unchanged.
 ///
-/// 107: assistance also runs shards of the full run a develop commit waits
+/// 107: every scheduler with one mailbox uses the same cloud machines: one
+/// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
+/// machine another one works on is placed around, one that another asked for is
+/// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
+/// 108: assistance also runs shards of the full run a develop commit waits
 /// with in release.yml, where this machine may sign them; dist_test
 /// --as-hosted. Message fields unchanged.
 const int kSchedGeneration = 107;

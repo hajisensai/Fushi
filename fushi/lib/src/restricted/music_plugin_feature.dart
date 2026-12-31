@@ -22,6 +22,7 @@ abstract interface class MusicPluginFeature {
     required MusicPluginLogSink log,
     required bool Function() sessionUnlocked,
     required void Function() onLockChanged,
+    MusicPluginRelay? relay,
   });
 
   /// 互联「插件中继」host：替没有插件运行时的「我的设备」代跑 [manager] 里的插件。

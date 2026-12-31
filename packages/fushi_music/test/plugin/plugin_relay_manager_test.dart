@@ -99,6 +99,15 @@ class _FakeRelay implements MusicPluginRelay {
   @override
   Stream<void> get changes => controller.stream;
 
+  /// 借用的上锁插件 → 此刻还用不用得了。
+  final Map<String, bool> guests = <String, bool>{};
+
+  @override
+  bool isGuest(String id) => guests.containsKey(id);
+
+  @override
+  bool isGuestOpen(String id) => guests[id] ?? false;
+
   @override
   Future<List<MusicPluginRelayedPlugin>> list() async => plugins;
 
@@ -274,5 +283,33 @@ void main() {
       relay.controller.add(null);
       await fired.timeout(const Duration(seconds: 2));
     });
+  });
+
+  test('借用的上锁插件：按上锁算、到期即隐藏、结果不进本机缓存', () async {
+    final Directory root = Directory.systemTemp.createTempSync('guest_plugin_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final _FakeRelay relay = _FakeRelay()
+      ..plugins = <MusicPluginRelayedPlugin>[
+        MusicPluginRelayedPlugin(info: _info('demo'), via: 'Desk'),
+      ]
+      ..guests['demo'] = true;
+    final MusicPluginManager manager = MusicPluginManager(
+      rootDir: root,
+      log: (_, _, _) {},
+      relay: relay,
+    );
+    addTearDown(manager.dispose);
+    expect(manager.isLocked('demo'), isTrue);
+    expect(manager.isHidden('demo'), isFalse);
+    expect((await manager.list()).single.id, 'demo');
+
+    relay.guests['demo'] = false;
+    expect(manager.isHidden('demo'), isTrue);
+    expect(await manager.list(), isEmpty);
+    await expectLater(
+      manager.runtime('demo'),
+      throwsA(isA<MusicPluginUnavailableException>()),
+    );
+    expect(root.listSync(), isEmpty);
   });
 }

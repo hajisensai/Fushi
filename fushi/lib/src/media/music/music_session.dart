@@ -10,6 +10,8 @@ import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
     show InterconnectMusicHosts;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
     show MusicCoverSource;
+import 'package:fushi_engine/media/music/music_plugin_identity.dart'
+    show parseMusicPluginTrackPath;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show parseFushiHostMusicCoverPath, parseFushiHostMusicTrackPath;
 
@@ -527,6 +529,7 @@ class MusicSession extends ChangeNotifier {
       return;
     }
     _engineRevisionSeen = engineRevision;
+    _syncRemotePlayback();
     _watchQueueLocks();
     notifyListeners();
   }
@@ -814,10 +817,40 @@ class MusicSession extends ChangeNotifier {
     );
   }
 
+  /// 告诉互联 host 正在听什么：在听它上锁的合集时留着权播完，播完 / 停止 / 换到别处就放掉
+  /// （拍板台 design-music-private-playback）。
+  void _syncRemotePlayback() {
+    final InterconnectMusicHosts? hosts = InterconnectMusicHosts.instance;
+    if (hosts == null) return;
+    final MusicPlayItem? item = engine.ended ? null : engine.current;
+    final ({String hostId, String trackUid})? track = item == null
+        ? null
+        : parseFushiHostMusicTrackPath(item.path);
+    final MusicPlaySource? source = engine.source;
+    final ({String hostId, String itemId})? from = source?.hostRef;
+    final String? collection = track != null && from?.hostId == track.hostId
+        ? from?.itemId
+        : null;
+    hosts.playbackChanged(
+      track: track,
+      albumId: source?.kind == MusicPlaySourceKind.serverAlbum
+          ? collection
+          : null,
+      playlistId: source?.kind == MusicPlaySourceKind.serverPlaylist
+          ? collection
+          : null,
+      playing: () => engine.playIntent,
+    );
+  }
+
   bool _hostAuthorized(MusicPlayItem item) {
+    final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
+    if (plugin != null) {
+      return InterconnectMusicHosts.instance?.isGuestPluginOpen(plugin) == true;
+    }
     final String? host = parseFushiHostMusicTrackPath(item.path)?.hostId;
     return host != null &&
-        InterconnectMusicHosts.instance?.isUnlocked(host) == true;
+        InterconnectMusicHosts.instance?.canPlay(host, item.trackUid) == true;
   }
 
   void _filterLockedQueue() {

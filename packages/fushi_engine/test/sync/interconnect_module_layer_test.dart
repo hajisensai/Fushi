@@ -35,6 +35,7 @@ import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+
 import '../support/host_test_assembly.dart';
 
 const String _token = 'module-layer-token';
@@ -2101,6 +2102,8 @@ void main() {
       // 私密音乐临时读票：只给「我的设备」、只在 HTTPS 上（媒体锁的配对设备临时访问）。
       'music: GET/POST /api/library/music/unlock → ownerDevice @musicUnlock+tls',
       'music: POST /api/library/music/relock → ownerDevice @musicUnlock+tls',
+      // 正在听的合集：读票到期后还能播完（拍板台 design-music-private-playback）。
+      'music: DELETE/POST/PUT /api/library/music/playback → ownerDevice @musicUnlock+tls',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: GET /api/library/music/**? → credential @music.videoMatch',
       'music: POST /api/library/music/**? → credential @music.videoMatch',

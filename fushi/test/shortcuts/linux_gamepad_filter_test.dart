@@ -5,7 +5,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// BUG-7016：Linux 的 joydev 给每个报绝对 X / Y 的设备都建一个 `/dev/input/jsN`，虚拟机的
+/// BUG-7019：Linux 的 joydev 给每个报绝对 X / Y 的设备都建一个 `/dev/input/jsN`，虚拟机的
 /// USB 数位板（鼠标）也有。插件凡 `js*` 都当手柄，指针位置就成了一直推到底的左摇杆，
 /// 开着焦点导航时焦点每个重复间隔被推走一次。
 ///

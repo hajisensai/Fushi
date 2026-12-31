@@ -131,7 +131,9 @@ function pool(env, prefix, required, { desk, box }) {
   const missing = required.filter((k) => !env[k]?.trim());
   if (missing.length) return { why: `the environment has no ${missing.join(', ')}` };
   const key = `${prefix}_MACHINES`;
-  const machines = Number(env[key] ?? 4);
+  // Of the pool, which all schedulers with this mailbox have in common (BUG-7018): a session that sees fewer
+  // places than the others would find them taken and ask for no other.
+  const machines = Number(env[key] ?? 16);
   if (!Number.isInteger(machines) || machines < 1 || machines > 16) return { why: `${key} must be 1..16` };
   if (!box || box.startsWith('-') || /[\r\n]/.test(box) ||
       /\/fushi-(?:cloud|codex)-box$/.test(slug(box))) {

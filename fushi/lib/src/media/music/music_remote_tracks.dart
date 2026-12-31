@@ -46,6 +46,7 @@ import 'package:fushi_engine/media/music/youtube_music_identity.dart'
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show
+        isGuestMusicPlugin,
         musicPluginAlbumUid,
         musicPluginTrackPath,
         musicPluginTrackUid,
@@ -203,8 +204,10 @@ bool musicItemIsRemoteTrack(MusicPlayItem item) {
   return id != null && musicRemoteTrackUidOf(id) == item.trackUid;
 }
 
-/// 临时授权的互联曲目只在本次会话中播放，不生成本地副本或历史。
+/// 临时授权的互联曲目（含借用的上锁插件的曲目）只在本次会话中播放，不生成本地副本或历史。
 bool isTransientMusicPath(String path) {
+  final String? plugin = parseMusicPluginTrackPath(path)?.pluginId;
+  if (plugin != null) return isGuestMusicPlugin(plugin);
   final ({String hostId, String trackUid})? host = parseFushiHostMusicTrackPath(
     path,
   );

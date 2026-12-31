@@ -25,7 +25,10 @@ class MusicPluginPageGuard extends StatelessWidget {
     builder: (BuildContext context, bool unlocked, _) => StreamBuilder<void>(
       stream: manager.changes,
       builder: (BuildContext context, AsyncSnapshot<void> _) {
-        if (!unlocked && manager.isLocked(pluginId)) {
+        // 借用别的设备的上锁插件：到期 / 收回时同样撤下（[MusicPluginManager.isHidden]）。
+        if (manager.isGuest(pluginId)
+            ? manager.isHidden(pluginId)
+            : !unlocked && manager.isLocked(pluginId)) {
           return FushiPageScaffold(
             title: t.media_lock_unlock_title,
             body: const SizedBox.shrink(),

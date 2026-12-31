@@ -46,10 +46,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5984 条。点号进各自文件。
+> 共 5987 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7020](bugs/BUG-7020-sched-session-job-black-box.md) | ✅ | ✅ | 会话作业交给开发机后没有任何消息，跑完的批次也要等整个作业结束才交回 |
+| [BUG-7019](bugs/BUG-7019-linux-absolute-pointer-taken-as-gamepad.md) | ✅ | ✅ | Linux 把虚拟机数位板等绝对坐标指针当成手柄，焦点被「摇杆」不停推走 |
+| [BUG-7018](bugs/BUG-7018-cloud-pool-split-by-scheduler.md) | ✅ | ✅ | 每个调度器各有一套云机，互相用不上 |
 | [BUG-7017](bugs/BUG-7017-sched-retired-queue-goes-on.md) | ✅ | ✅ | 调度器换代后，旧的那个带着自己的队列继续排，和新的抢云机 |
 | [BUG-7016](bugs/BUG-7016-sched-cloud-box-shared-ref.md) | ✅ | ✅ | 两个调度器同时读一份信箱仓库，抢同一个 ref，正在干活的云机被判不可达 |
 | [BUG-7015](bugs/BUG-7015-anti-leech-state-shared-across-torrents.md) | ✅ | ✅ | 同时下两个种子的正常用户被反吸血误封 |

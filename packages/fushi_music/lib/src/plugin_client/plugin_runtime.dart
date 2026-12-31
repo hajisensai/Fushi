@@ -92,6 +92,23 @@ class MusicPluginRelayedPlugin {
 /// host 的中继目录把它们从清单里去掉，中继端点也拒绝调用。
 const Set<String> kMusicPluginRelayExcludedCapabilities = <String>{'login'};
 
+/// 凭媒体口令临时借用上锁插件（拍板台 tDyEtCXue1）时另外不给的能力：只浏览与播放，不动主人账号里
+/// 的东西；MV 走视频播放页，那边按片记断点与观看统计，会留痕。电台给，「不再推荐」不给（见
+/// [musicPluginGuestMayCall]）。
+const Set<String> kMusicPluginGuestExcludedCapabilities = <String>{
+  ...kMusicPluginRelayExcludedCapabilities,
+  'like',
+  'collect',
+  'playlistEdit',
+  'artistMvs',
+  'mvStream',
+};
+
+/// 借用上锁插件时能不能这样调。
+bool musicPluginGuestMayCall(String method, Map<String, Object?> args) =>
+    !kMusicPluginGuestExcludedCapabilities.contains(method) &&
+    !(method == 'radio' && args['op'] == 'trash');
+
 /// 本机没有插件运行时时，经互联用别的设备上的插件（[MusicPluginManager] 的 `relay`）。
 abstract interface class MusicPluginRelay {
   /// 可用插件可能变了（换了 host、host 装卸插件、开关变了）：订阅方重新 [list]。
@@ -99,6 +116,12 @@ abstract interface class MusicPluginRelay {
 
   /// 此刻经中继可用的插件（取不到时为空，不抛）。
   Future<List<MusicPluginRelayedPlugin>> list();
+
+  /// [id] 是凭媒体口令向别的设备临时借用的上锁插件（含已经到期的）：按上锁且不留痕对待。
+  bool isGuest(String id);
+
+  /// 借用的 [id] 此刻还用不用得了。
+  bool isGuestOpen(String id);
 
   /// 打开插件 [id] 的中继实例。不再可用抛 `MusicPluginUnavailableException`。
   Future<MusicPluginRuntime> open(String id);

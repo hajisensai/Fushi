@@ -193,7 +193,7 @@ void main() {
       expect(gamepad.substring(loopEnd), contains('event_consumer(release)'));
     });
 
-    test('打开前先认设备：绝对坐标指针（虚拟机数位板）不当手柄（BUG-7016）', () {
+    test('打开前先认设备：绝对坐标指针（虚拟机数位板）不当手柄（BUG-7019）', () {
       final String open = methodBody(
         gamepad,
         'std::shared_ptr<GamepadInfo> open_gamepad(',
