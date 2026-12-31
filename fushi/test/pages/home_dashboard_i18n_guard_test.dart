@@ -48,6 +48,8 @@ const List<String> _sources = <String>[
   'lib/src/pages/implementations/home_widget_frame.dart',
   'lib/src/pages/implementations/home_widget_grid.dart',
   'lib/src/pages/implementations/home_widget_size_picker.dart',
+  'lib/src/pages/implementations/home_notice_banner.dart',
+  'lib/src/pages/implementations/home_pending_cards_notice.dart',
   'lib/src/pages/implementations/updates_dashboard_banner.dart',
 ];
 
