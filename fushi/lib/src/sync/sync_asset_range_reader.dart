@@ -65,12 +65,22 @@ class SyncAssetRangeUnsupported implements Exception {
   String toString() => 'SyncAssetRangeUnsupported: $message';
 }
 
+/// 同步包检查最多探测这么多原始字节。FTP 的 REST 只指定起点，没有终点。
+const int kSyncAssetTailProbeBytes = 1024;
+
+/// 只保证能读到 EOF 的短尾段。只支持此能力的后端不能据此开放流播、包头探测。
+abstract interface class SyncAssetTailReader {
+  /// 从 [start] 读到文件尾。只探测尾段时，允许拒绝大于 [kSyncAssetTailProbeBytes]
+  /// 的请求。服务器不能可靠地按偏移读时抛 [SyncAssetRangeUnsupported]。
+  Future<SyncAssetRange> openAssetRange(String assetId, {required int start});
+}
+
 /// 「按字节区间读云端资产」的可选能力（云盘视频流播）。
 ///
 /// 能廉价做区间读的后端实现：OneDrive（Graph 预签名 downloadUrl）、Dropbox
 /// （`files/get_temporary_link`）、Google Drive（`alt=media` + Range）、WebDAV
 /// （`GET` + `Range`，服务器不支持时抛 [SyncAssetRangeUnsupported]）、SFTP（按偏移
-/// 读）。FTP 用的库不能从偏移量下载，不实现。
+/// 读）。FTP 只实现 [SyncAssetTailReader]。
 /// 不并进 [SyncAssetStore]：FTP 与十余个测试 fake 都实现那份契约，硬扩面只会逼它们
 /// 写一个抛异常的桩；消费方用 `is SyncAssetRangeReader` 判能力。
 ///
@@ -79,9 +89,10 @@ class SyncAssetRangeUnsupported implements Exception {
 ///
 /// 直链 / 凭据都只活在实现内部：本接口只交出字节，预签名 URL、`Authorization`
 /// 头永远不会离开 Dart 层、不会进 libmpv 参数，也就不会进诊断日志。
-abstract interface class SyncAssetRangeReader {
+abstract interface class SyncAssetRangeReader implements SyncAssetTailReader {
   /// 打开资产 [assetId] 的 `[start, end]` 闭区间；[end] 为 null 或越过文件尾时截到
   /// 文件尾。[start] 越过文件尾抛 [SyncAssetRangeNotSatisfiable]。
+  @override
   Future<SyncAssetRange> openAssetRange(
     String assetId, {
     required int start,

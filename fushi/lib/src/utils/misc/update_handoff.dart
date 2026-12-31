@@ -710,11 +710,15 @@ abstract final class WindowsUpdateHandoff {
 
   /// [runningCodeVersionDefine] 默认就是编译进本份 `app.so` 的常量，生产路径无需
   /// 传参；测试用它注入任意「运行中代码版本」。空串 = 未注入 = 该证据不可用。
+  /// [isUpdateInProgress] 由 Windows 侧传入（检查更新互斥量 / launcher 进程存活）：
+  /// 若当前尚未装到目标版本、但上一轮更新交接仍在运行中，对账静默返回 null，
+  /// 绝不把在途安装误判成 `incomplete (missing_log)` 诱导用户重试触发并发双链（BUG-6881）。
   static Future<WindowsUpdateHandoffResult?> reconcile({
     required File markerFile,
     required String currentVersion,
     String runningCodeVersionDefine = kFushiBuildVersionDefine,
     DateTime? now,
+    bool Function(WindowsUpdateHandoffRecord record)? isUpdateInProgress,
   }) async {
     final WindowsUpdateHandoffRecord? record = await read(markerFile);
     if (record == null) return null;
@@ -791,6 +795,12 @@ abstract final class WindowsUpdateHandoff {
         status: WindowsUpdateHandoffStatus.installed,
         record: prompted,
       );
+    }
+
+    // BUG-6881：尚未达到目标版本，但上一轮更新交接（launcher / Inno Setup / 目录替换门）
+    // 仍在进行中——不判失败、不覆写 marker，避免弹出 missing_log 诱导用户再次触发更新。
+    if (isUpdateInProgress != null && isUpdateInProgress(record)) {
+      return null;
     }
 
     final WindowsUpdateHandoffRecord enriched = await _enrichFailureDiagnostics(

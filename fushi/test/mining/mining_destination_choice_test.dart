@@ -322,6 +322,7 @@ void main() {
       );
       for (final MiningChainRole role in <MiningChainRole>[
         MiningChainRole.host,
+        MiningChainRole.forwarded,
         MiningChainRole.remoteControl,
         MiningChainRole.sourceReview,
       ]) {

@@ -1,3 +1,5 @@
+import 'dart:ui' show FontWeight;
+
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/cjk_font_families.dart';
@@ -71,15 +73,25 @@ void main() {
       );
     });
 
-    test('fallbackWhenUnknown 打开时给受控顺序，日文在最前', () {
+    test('fallbackWhenUnknown 打开时给受控顺序，日文优先 Noto Sans 后兜底全宽假名正文版', () {
       final List<String> chain = contentFontFamilies(
         languageTag: null,
         platform: TargetPlatform.windows,
         fallbackWhenUnknown: true,
       );
       expect(chain, isNotEmpty);
-      // 日文家族必须排在中文家族之前，否则「无信息时」又回到中文字形。
-      expectOrdered(chain, 'Yu Gothic UI', 'Microsoft YaHei UI');
+      // Windows 日文内容链优先 Noto Sans JP，未安装时兜底全宽假名 Yu Gothic。
+      expect(chain.take(3), <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
+        'Yu Gothic',
+      ]);
+      expectOrdered(chain, 'Yu Gothic', 'Yu Gothic UI');
+      // 日文家族必须完整排在中文家族之前，否则「无信息时」又回到中文字形。
+      expectOrdered(chain, 'Yu Gothic', 'Noto Sans CJK SC');
+      expectOrdered(chain, 'Noto Sans CJK SC', 'Microsoft YaHei');
+      // 中文内容链同样首选 Noto Sans SC，未安装时兜底正文版（全宽弯引号）。
+      expectOrdered(chain, 'Microsoft YaHei', 'Microsoft YaHei UI');
     });
 
     test('已知语言时该语言排在其余 CJK 兜底之前', () {
@@ -89,8 +101,15 @@ void main() {
       );
       // 繁体是内容语言 → 必须压过兜底段里排第一的日文。只断言「包含繁体家族」
       // 会漏掉「繁体被日文挤到后面」这种真回归。
-      expectOrdered(chain, 'Microsoft JhengHei UI', 'Yu Gothic UI');
-      expectOrdered(chain, 'Microsoft JhengHei UI', 'Microsoft YaHei UI');
+      expect(chain.take(3), <String>[
+        'Noto Sans CJK TC',
+        'Noto Sans TC',
+        'Microsoft JhengHei',
+      ]);
+      expectOrdered(chain, 'Microsoft JhengHei', 'Microsoft JhengHei UI');
+      expectOrdered(chain, 'Microsoft JhengHei', 'Noto Sans CJK JP');
+      expectOrdered(chain, 'Microsoft JhengHei', 'Yu Gothic');
+      expectOrdered(chain, 'Microsoft JhengHei', 'Microsoft YaHei');
     });
 
     test('用户自定义字体永远在系统字体之前', () {
@@ -100,7 +119,7 @@ void main() {
         customFamilies: <String>['My Font', '  ', 'Second Font'],
       );
       expect(chain.first, 'My Font');
-      expectOrdered(chain, 'Second Font', 'Yu Gothic UI');
+      expectOrdered(chain, 'Second Font', 'Yu Gothic');
       // 空白项被丢弃，不产生空家族名。
       expect(chain.contains(''), isFalse);
     });
@@ -274,19 +293,62 @@ void main() {
       );
     });
 
-    test('家族名加引号并以 generic family 收尾', () {
+    test(
+      '家族名加引号并以 generic family 收尾；Windows 无衬线 Noto 在前，Yu Gothic 前插 Medium 映射别名',
+      () {
+        final String css = contentFontFamilyCss(
+          languageTag: 'ja',
+          platform: TargetPlatform.windows,
+        );
+        expect(
+          css,
+          startsWith(
+            '"Noto Sans CJK JP", "Noto Sans JP", "$kWindowsJaContentFontAlias", "Yu Gothic"',
+          ),
+        );
+        expect(css, endsWith(', sans-serif'));
+        final String serifCss = contentFontFamilyCss(
+          languageTag: 'ja',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        );
+        expect(serifCss, isNot(contains(kWindowsJaContentFontAlias)));
+        expect(serifCss, endsWith(', serif'));
+      },
+    );
+
+    test('用户显式选择系统 Yu Gothic 时不强行插入 Medium 映射别名', () {
       final String css = contentFontFamilyCss(
         languageTag: 'ja',
         platform: TargetPlatform.windows,
+        customFamilies: const <String>['Yu Gothic'],
       );
-      expect(css, startsWith('"Yu Gothic UI"'));
-      expect(css, endsWith(', sans-serif'));
-      final String serifCss = contentFontFamilyCss(
-        languageTag: 'ja',
+      expect(css, startsWith('"Yu Gothic",'));
+      expect(css, isNot(contains(kWindowsJaContentFontAlias)));
+    });
+
+    test('contentFontFaceCss 仅在 Windows 无衬线下产出 Medium/Bold 映射声明', () {
+      final String winSans = contentFontFaceCss(
         platform: TargetPlatform.windows,
-        style: CjkFontStyle.serif,
       );
-      expect(serifCss, endsWith(', serif'));
+      expect(winSans, contains('font-family: "$kWindowsJaContentFontAlias"'));
+      expect(winSans, contains('local("Yu Gothic Medium")'));
+      expect(winSans, contains('local("Yu Gothic Bold")'));
+      expect(
+        contentFontFaceCss(
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        ),
+        isEmpty,
+      );
+      for (final TargetPlatform p in <TargetPlatform>[
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      ]) {
+        expect(contentFontFaceCss(platform: p), isEmpty, reason: '$p');
+      }
     });
 
     test('用户字体名里的引号/反斜杠被转义（CSS 注入防线）', () {
@@ -303,6 +365,129 @@ void main() {
         isTrue,
         reason: '未转义的引号必须成对，否则说明字符串被提前闭合: $css',
       );
+    });
+  });
+
+  group('contentUsesThinYuGothic（Flutter 自绘的游ゴシック补偿判定）', () {
+    const SystemFontCoverage noNoto = <String, bool>{
+      'arial': false,
+      'segoe ui': false,
+      'klee one': true,
+      'yu gothic': true,
+      'yu gothic ui': true,
+      'meiryo': true,
+      'microsoft yahei': true,
+    };
+
+    bool thin({
+      String? languageTag = 'ja',
+      TargetPlatform platform = TargetPlatform.windows,
+      SystemFontCoverage? coverage = noNoto,
+      List<String> customFamilies = const <String>[],
+      List<String> authorFamilies = const <String>[],
+      String? ambientFamily,
+    }) => contentUsesThinYuGothic(
+      languageTag: languageTag,
+      platform: platform,
+      systemFamilies: contentFontFamilies(
+        languageTag: languageTag,
+        platform: platform,
+        fallbackWhenUnknown: true,
+      ),
+      coverage: coverage,
+      customFamilies: customFamilies,
+      authorFamilies: authorFamilies,
+      ambientFamily: ambientFamily,
+    );
+
+    test('没装 Noto 才算；语言未知走日文优先链，同样算', () {
+      expect(thin(), isTrue);
+      expect(thin(languageTag: null), isTrue);
+      for (final String noto in <String>['noto sans jp', 'noto sans cjk jp']) {
+        expect(
+          thin(coverage: <String, bool>{...noNoto, noto: true}),
+          isFalse,
+          reason: noto,
+        );
+      }
+    });
+
+    test('游ゴシック自己没装：不算', () {
+      expect(thin(coverage: const <String, bool>{'meiryo': true}), isFalse);
+    });
+
+    test('中文 / 韩文内容、非 Windows：不算', () {
+      expect(thin(languageTag: 'zh-Hans'), isFalse);
+      expect(thin(languageTag: 'zh-TW'), isFalse);
+      expect(thin(languageTag: 'ko'), isFalse);
+      for (final TargetPlatform p in TargetPlatform.values) {
+        if (p == TargetPlatform.windows) continue;
+        expect(thin(platform: p), isFalse, reason: '$p');
+      }
+    });
+
+    test('用户从字体库选了字体：不算（那款字体不能被加粗）', () {
+      expect(thin(customFamilies: <String>['My Font']), isFalse);
+    });
+
+    test('卡片 CSS 的字体：西文 / 没装的跳过，能画日文的或点名游ゴシック的不算', () {
+      expect(thin(authorFamilies: <String>['Arial', 'Osaka']), isTrue);
+      expect(thin(authorFamilies: <String>['Arial', 'Klee One']), isFalse);
+      expect(thin(authorFamilies: <String>['Yu Gothic']), isFalse);
+      expect(thin(authorFamilies: <String>['游ゴシック']), isFalse);
+    });
+
+    test('继承来的主字体：平台默认 / 没装的系统族跳过，用户导入的界面字体不算', () {
+      expect(thin(ambientFamily: 'Segoe UI'), isTrue);
+      expect(thin(ambientFamily: 'Noto Sans CJK SC'), isTrue);
+      expect(thin(ambientFamily: 'Microsoft YaHei'), isFalse);
+      expect(thin(ambientFamily: 'My UI Font'), isFalse);
+    });
+
+    test('已知非 CJK 内容：前面装了的西文字体自己就画完正文，不算', () {
+      for (final String lang in <String>['en', 'fr-CA', 'ru']) {
+        // 没有别的字体时西文也由游ゴシック画，照旧补偿；没装的点名字体不作数。
+        expect(thin(languageTag: lang), isTrue, reason: lang);
+        expect(
+          thin(languageTag: lang, authorFamilies: <String>['Osaka']),
+          isTrue,
+          reason: lang,
+        );
+        expect(
+          thin(languageTag: lang, authorFamilies: <String>['Osaka', 'Arial']),
+          isFalse,
+          reason: lang,
+        );
+        expect(
+          thin(languageTag: lang, ambientFamily: 'Segoe UI'),
+          isFalse,
+          reason: lang,
+        );
+      }
+      // 语言未知时仍按日文内容判。
+      for (final String? lang in <String?>[null, 'und']) {
+        expect(
+          thin(languageTag: lang, authorFamilies: <String>['Arial']),
+          isTrue,
+          reason: '$lang',
+        );
+      }
+    });
+
+    test('清单未知：只在前面只剩 Noto 日语族时算', () {
+      expect(thin(coverage: null), isTrue);
+      expect(thin(coverage: null, authorFamilies: <String>['Arial']), isFalse);
+      expect(thin(coverage: null, ambientFamily: 'Segoe UI'), isFalse);
+    });
+
+    test('只把常规字重提到 Medium', () {
+      for (final FontWeight w in FontWeight.values) {
+        expect(
+          contentTextWeight(w, thinYuGothic: true),
+          w == FontWeight.w400 ? FontWeight.w500 : w,
+        );
+        expect(contentTextWeight(w, thinYuGothic: false), w);
+      }
     });
   });
 }

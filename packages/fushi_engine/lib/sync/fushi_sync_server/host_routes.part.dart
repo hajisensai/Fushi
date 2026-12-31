@@ -610,10 +610,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
               InterconnectRequest r,
               InterconnectCaller? _,
               FutureOr<Uint8List?> Function(String, String) provider,
-            ) async => _handleDictionaryMedia(
+            ) => _lookupRoutes.dictionaryMedia(
               r.raw,
               provider,
               headOnly: r.upperMethod == 'HEAD',
+              allowAnyOrigin: true,
             ),
             methods: _kGetHead,
           ),

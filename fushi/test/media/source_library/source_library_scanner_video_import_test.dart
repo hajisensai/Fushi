@@ -231,6 +231,8 @@ void main() {
       final String first = p.join(tmp.path, 'first.m3u');
       final String missing = p.join(tmp.path, 'missing.m3u8');
       final String last = p.join(tmp.path, 'last.m3u8');
+      File(p.join(tmp.path, 'One.mkv')).writeAsStringSync('one');
+      File(p.join(tmp.path, 'Two.mkv')).writeAsStringSync('two');
       File(first).writeAsStringSync('#EXTM3U\nOne.mkv\n');
       File(last).writeAsStringSync('#EXTM3U\nTwo.mkv\n');
       final String disc = p.join(tmp.path, 'Show Vol.1');

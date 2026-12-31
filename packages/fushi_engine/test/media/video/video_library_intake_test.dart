@@ -15,6 +15,8 @@ import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_scan/playlist_scan.dart';
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
@@ -371,6 +373,95 @@ void main() {
         ])).single.admittedOrThrow;
     expect(again.kind, VideoAdmissionKind.reused);
     expect(again.bookUid, first.single.admittedOrThrow.bookUid);
+  });
+
+  test('BUG-6425 重扫保留离线的老成员和进度，其他集照常增删', () async {
+    PlaylistEntry episode(String name) =>
+        PlaylistEntry(title: '', path: p.join(temp.path, name));
+    final PlaylistEntry old = episode('old.mkv');
+    final PlaylistEntry removed = episode('removed.mkv');
+    final PlaylistEntry unseen = episode('unseen.mkv');
+    final PlaylistEntry online = episode('online.mkv');
+    _touch(old.path);
+    _touch(removed.path);
+    _touch(online.path);
+    final SplitPlaylistImportResult first = await intake.admitSplitPlaylist(
+      collectionName: 'Show',
+      entries: <PlaylistEntry>[old, removed],
+      reuseExistingPaths: true,
+    );
+    final String uid = first.episodeUids.first;
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(uid), positionMs: 5300, at: 1);
+    final ScannedPlaylist scan = await scanPlaylistEntries(
+      <PlaylistEntry>[old, unseen, online],
+      local: true,
+      presence: (String path) async => path == online.path
+          ? VideoRowFilePresence.present
+          : VideoRowFilePresence.storageOffline,
+    );
+    expect(scan.entries, <PlaylistEntry>[online]);
+    expect(scan.offlinePaths, <String>{old.path, unseen.path});
+    final ({int added, int removed}) diff = await intake.reconcileSplitPlaylist(
+      collectionId: first.collectionId,
+      entries: scan.entries,
+      offlinePaths: scan.offlinePaths,
+    );
+    expect(diff, (added: 1, removed: 1));
+    expect(
+      (await db.getCollectionItems(
+        first.collectionId,
+      )).map((MediaCollectionItemRow item) => item.entryKey),
+      unorderedEquals(<String>[uid, 'video/online']),
+    );
+    expect(await db.getVideoBookByBookUid('video/unseen'), isNull);
+    expect(await db.getVideoBookByBookUid(first.episodeUids.last), isNotNull);
+    expect(
+      (await VideoProgressStore.of(db).read(VideoProgressKey(uid))).positionMs,
+      5300,
+    );
+  });
+
+  test('BUG-6425 清单不探测网络地址，文件 URI 按解码后的本地路径检查', () async {
+    final File present = _touch(p.join(temp.path, '第 1 集.mkv'));
+    final String gone = File(p.join(temp.path, 'gone.mkv')).uri.toString();
+    final List<String> streams = <String>[
+      'https://example.org/live?auth=1',
+      'rtsp://example.org/channel',
+      'udp://@239.0.0.1:1234',
+      'sftp://example.org:22/第 2 集.mkv',
+    ];
+    final List<PlaylistEntry> parsed = <PlaylistEntry>[
+      for (final String path in <String>[
+        ...streams,
+        'https://example.org/song.FLAC?auth=2',
+        'rtsp://example.org/track.mp3?channel=2',
+        'sftp://',
+        'plugin://example.org/old',
+        'https://',
+        present.uri.toString(),
+        gone,
+      ])
+        PlaylistEntry(title: '', path: path),
+    ];
+    final List<String> probes = <String>[];
+    Future<List<String>> scan(bool local) async {
+      final ScannedPlaylist result = await scanPlaylistEntries(
+        parsed,
+        local: local,
+        presence: (String path) {
+          probes.add(path);
+          return videoRowFilePresence(path);
+        },
+      );
+      return result.entries.map((PlaylistEntry e) => e.path).toList();
+    }
+
+    expect(await scan(false), streams);
+    expect(probes, isEmpty);
+    expect(await scan(true), <String>[...streams, present.uri.toString()]);
+    expect(probes, <String>[present.path, p.join(temp.path, 'gone.mkv')]);
   });
 
   test('重扫跨季同名集：逐路径增删、复用旧行，搬家认回带后缀的实际 uid', () async {

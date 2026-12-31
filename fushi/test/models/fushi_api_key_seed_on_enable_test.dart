@@ -10,6 +10,8 @@
 //  4. 关闭不播种。
 //  5. 生产接线：设置开关走 setFushiApiServerEnabledByUser，「当前谁能连接」行的「生成密钥」
 //     只在空 key 时出现（本机服务分类）。
+//  6. 生产接线：app 起的 server 接了词典图片供给器（status 报 `dictionaryMediaKey`）。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart' as ast;
@@ -204,5 +206,34 @@ void main() {
       oldPort,
     );
     await s.close();
+  });
+
+  test('app 起的 server 接了词典图片供给器：status 报 fmk1 能力位', () async {
+    final AppModel appModel = await _prefsBackedAppModel();
+    final ServerSocket probe = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    final int port = probe.port;
+    await probe.close();
+    addTearDown(appModel.browserExtensionHost.stopFushiApiServer);
+    await appModel.prefsRepo.setFushiApiPort(port);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
+    await appModel.browserExtensionHost.startFushiApiServer();
+
+    // 测试绑定把 HttpClient 换成恒回 400 的假件；这里要真连本机端口。
+    final HttpOverrides? overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    final HttpClient client = HttpClient()..findProxy = (Uri _) => 'DIRECT';
+    addTearDown(() => client.close(force: true));
+    final HttpClientRequest req = await client.postUrl(
+      Uri.parse('http://127.0.0.1:$port/api/extension/status'),
+    );
+    req.write('{}');
+    final HttpClientResponse res = await req.close();
+    final Map<String, dynamic> status =
+        jsonDecode(await utf8.decodeStream(res)) as Map<String, dynamic>;
+    expect(status['dictionaryMediaKey'], 'fmk1');
   });
 }

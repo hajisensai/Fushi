@@ -11,6 +11,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -30,7 +31,7 @@ List<FushiOp> buildMusicPlaylistOps(OpContext context) =>
     buildMusicPlaylistOpsFor(
       database: () => context.appModel.database,
       writeSort: (MusicPlaylistSort sort) =>
-          context.preferences.setMusicPlaylistSort(sort),
+          MusicPreferences(context.preferences).setMusicPlaylistSort(sort),
       gates: context.gates,
     );
 

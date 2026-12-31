@@ -38,6 +38,11 @@ int waits = 0;
 int closes = 0;
 int alive_waits = 0;
 int alive_peeks = 0;
+// 别人的安装器（BUG-6881）：开头在途几轮等待；其中观察窗口之后又冒出来的轮数；等待是否超时。
+int foreign_installs = 0;
+int foreign_after_window = 0;
+bool foreign_wait_times_out = false;
+int install_waits = 0;
 std::map<std::string, std::string> marker;
 }  // namespace
 
@@ -62,6 +67,23 @@ bool SingleInstanceMutexHeld() {
   ++alive_peeks;
   return app_alive;
 }
+bool InstallOrSetupInProgress() {
+  if (foreign_installs > 0) return true;
+  if (foreign_after_window == 0) return false;
+  --foreign_after_window;
+  ++foreign_installs;
+  return true;
+}
+bool WaitForActiveInstallToFinish(const std::wstring&, DWORD timeout,
+                                  bool* deferred) {
+  if (timeout != kInstallerExitTimeoutMs) std::abort();
+  if (foreign_installs == 0) return true;
+  ++install_waits;
+  *deferred = true;
+  if (foreign_wait_times_out) return false;
+  --foreign_installs;
+  return true;
+}
 std::wstring AppExecutablePath(const std::wstring& path) { return path; }
 bool StartApp(const std::wstring&) { ++starts; return true; }
 std::string ToUtf8(const std::wstring&) { return "fixture-fushi.exe"; }
@@ -85,6 +107,11 @@ int main() {
     int expected_starts;
     bool expected_exit_marker;
     bool elevated;
+    int foreign = 0;
+    int foreign_later = 0;
+    bool foreign_timeout = false;
+    int expected_alive_waits = -1;
+    int expected_alive_peeks = -1;
   };
   const Case cases[] = {
       {"signaled-failed-install-no-app", WAIT_OBJECT_0, false, true, true, 1, true, false},
@@ -98,12 +125,24 @@ int main() {
       {"elevated-uac-declined-relaunch", WAIT_OBJECT_0, false, false, false, 1, false, true},
       {"elevated-app-already-alive", WAIT_OBJECT_0, true, true, true, 0, true, true},
       {"elevated-timeout-installer-still-active", WAIT_TIMEOUT, false, true, true, 0, false, true},
+      // 别人的安装器在途：等它结束再拉起；等过之后提权也要给观察窗口（它的 [Run] 可能正在拉起新版）。
+      {"foreign-install-then-relaunch", WAIT_OBJECT_0, false, true, true, 1, true, false, 1, 0, false, 1, 0},
+      {"elevated-foreign-install-then-relaunch", WAIT_OBJECT_0, false, true, true, 1, true, true, 1, 0, false, 1, 0},
+      {"foreign-install-brought-app-back", WAIT_OBJECT_0, true, true, true, 0, true, true, 1, 0, false, 1, 0},
+      {"foreign-install-appears-during-window", WAIT_OBJECT_0, false, true, true, 1, true, false, 0, 1, false, 2, 0},
+      {"elevated-foreign-install-appears-after-peek", WAIT_OBJECT_0, false, true, true, 1, true, true, 0, 1, false, 1, 1},
+      {"foreign-install-never-finishes", WAIT_OBJECT_0, false, true, true, 0, true, false, 1, 0, true, 0, 0},
+      {"foreign-install-when-launch-failed", WAIT_OBJECT_0, false, false, false, 1, false, false, 1, 0, false, 1, 0},
   };
   int failures = 0;
   for (const Case& c : cases) {
     next_wait = c.wait;
     app_alive = c.alive;
     starts = waits = closes = alive_waits = alive_peeks = 0;
+    foreign_installs = c.foreign;
+    foreign_after_window = c.foreign_later;
+    foreign_wait_times_out = c.foreign_timeout;
+    install_waits = 0;
     marker.clear();
     ParsedArgs args;
     args.elevate_installer = c.elevated;
@@ -120,10 +159,13 @@ int main() {
     bool passed = starts == c.expected_starts &&
         exit_marker == c.expected_exit_marker &&
         waits == (c.launched && c.has_handle ? 1 : 0) && closes == waits;
-    // 走到 EnsureAppBack 时：提权只看一眼互斥体、绝不进观察窗口；非提权正相反。
+    // 走到 EnsureAppBack 且没等过别人的安装器时：提权只看一眼互斥体、绝不进观察窗口；非提权正相反。
     const bool reached_recovery = !c.launched || c.expected_exit_marker;
-    passed &= alive_waits == (reached_recovery && !c.elevated ? 1 : 0);
-    passed &= alive_peeks == (reached_recovery && c.elevated ? 1 : 0);
+    passed &= alive_waits == (c.expected_alive_waits >= 0
+        ? c.expected_alive_waits : (reached_recovery && !c.elevated ? 1 : 0));
+    passed &= alive_peeks == (c.expected_alive_peeks >= 0
+        ? c.expected_alive_peeks : (reached_recovery && c.elevated ? 1 : 0));
+    passed &= install_waits == c.foreign + c.foreign_later;
     if (c.launched) {
       passed &= code == (c.expected_exit_marker ? 0 : 5);
       passed &= marker["installerExitObserved"] == (c.expected_exit_marker ? "true" : "false");

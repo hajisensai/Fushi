@@ -10,14 +10,17 @@ import 'package:fushi/src/stats/read_unit_ledger.dart';
 /// `test/pages/reader_study_clock_gate_guard_static_test.dart` 源码守卫钉死。
 void main() {
   late int pagesCredited;
+  late bool running;
   late ReadUnitLedger ledger;
 
   /// 与 `_ReaderPdfPageState._readLedger.onCredit` 同形。
   void onPageChanged(int pageIndex) => ledger.arrive(pageIndex, pageIndex + 1);
 
   setUp(() {
+    running = true;
     pagesCredited = 0;
     ledger = ReadUnitLedger(
+      isRunning: () => running,
       onCredit: (List<(int, int)> fresh) =>
           pagesCredited += readUnitsLength(fresh),
       onRetract: (List<(int, int)> retracted) =>
@@ -73,6 +76,19 @@ void main() {
     expect(pagesCredited, 0);
     onPageChanged(42);
     expect(pagesCredited, 1, reason: '存档页本会话翻走 → 计一次（与 Hoshi 同）');
+  });
+
+  test('BUG-6882：暂停期间回看上一页，续表翻回不多记页数', () {
+    onPageChanged(0);
+    onPageChanged(1);
+    running = false;
+    onPageChanged(0);
+    expect(pagesCredited, 1);
+    running = true;
+    onPageChanged(1);
+    expect(pagesCredited, 1);
+    onPageChanged(2);
+    expect(pagesCredited, 2);
   });
 
   test('同页重复回调（pdfrx 同页多次 onPageChanged）不计', () {

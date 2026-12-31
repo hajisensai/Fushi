@@ -191,7 +191,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/video/metadata/video_sidecar_writer_test.dart': (
-    sites: 1,
+    sites: 3,
     reason: _fixture,
   ),
   'fushi/test/media/video/subtitle/video_stream_subtitle_audio_test.dart': (
@@ -453,6 +453,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         'packageReadsChanged 列门的临时 worktree 里被改动的那个包（路径运行时给），'
         '读的是该包自己的源码；被测时用的是 local_gate_reuse_test 建的 fixture 目录',
+  ),
+  'fushi/tool/test_flow/local_gate_reads.dart': (
+    sites: 1,
+    reason: _toolRuntime,
   ),
   'fushi/tool/test_flow/local_gate_reuse.dart': (
     sites: 2,

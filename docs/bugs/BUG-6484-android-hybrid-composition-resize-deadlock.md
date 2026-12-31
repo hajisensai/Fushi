@@ -9,6 +9,6 @@
 - **[x] ② 已加自动化测试** — `fushi/test/build/android_engine_patch_guard_test.dart`（补丁内容、产物清单、接线、清理条件）；`fushi/test/tools/flutter_sdk_store_test.dart`「Android 补丁引擎」组（按模块下载、校验、安装）；`fushi/android/gradle/engine-routing-test`（Gradle 换版本，手动跑）。死锁本身的回归由上游随补丁带来的引擎单测覆盖，本仓 CI 不跑。
 - **备注**：
   - 引擎只能在 Linux / macOS 上编：引擎 DEPS 的 `download_android_deps` 不含 Windows 主机。
-  - 同类：HCPP 那套 embedder（`external_view_embedder_2.cc`）的对应死锁是上游 #190638，3.50.3 已含；本 app 也关着它（`EnableSurfaceControl=false`）。
+  - 同类：HCPP 那套 embedder（`external_view_embedder_2.cc`）的对应死锁是上游 #190638，3.50.3 已含；本 app 也关着它（`EnableHcpp=false`；此前写的 `EnableSurfaceControl=false` 已不起作用，见 BUG-6881）。
   - BUG-4944（`surfaceDestroyed` 时主线程等 raster）可能同类，但缺 raster 栈，修好后再对照，不能一并算修好。
   - 清理条件：升到 3.52 或更高的正式版后删除补丁与整套接线，守卫到时会红。

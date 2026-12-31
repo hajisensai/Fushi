@@ -207,6 +207,16 @@ int? readWindowsRegistryDword(
   return _Win32.instance?.readRegistryDword(root, subKey, valueName);
 }
 
+/// 探测命名 Win32 互斥量 [name] 此刻是否存在（不创建，不会自己延活该互斥量）。
+///
+/// 提权进程建的互斥量对普通权限 `OpenMutexW` 会返回 `ERROR_ACCESS_DENIED`，同样视为存在
+/// （与 `fushi/windows/runner/main.cpp` `InstallInProgress()` 同口径）。
+/// 非 Windows 平台或空名一律返回 false。
+bool windowsNamedMutexExists(String name) {
+  if (!Platform.isWindows || name.isEmpty) return false;
+  return _Win32.instance?.namedMutexExists(name) ?? false;
+}
+
 // ── Win32 绑定 ───────────────────────────────────────────────────────────────
 
 /// 惰性单例：只在真 Windows 上 `DynamicLibrary.open`，失败则整体退化成 null
@@ -231,6 +241,15 @@ class _Win32 {
           .lookupFunction<_Process32Native, _Process32Dart>('Process32NextW'),
       _closeHandle = _kernel32
           .lookupFunction<_CloseHandleNative, _CloseHandleDart>('CloseHandle'),
+      _openMutex = _kernel32.lookupFunction<_OpenMutexNative, _OpenMutexDart>(
+        'OpenMutexW',
+        isLeaf: true,
+      ),
+      _getLastError = _kernel32
+          .lookupFunction<_GetLastErrorNative, _GetLastErrorDart>(
+            'GetLastError',
+            isLeaf: true,
+          ),
       _regOpenKeyEx = _advapi32
           .lookupFunction<_RegOpenKeyExNative, _RegOpenKeyExDart>(
             'RegOpenKeyExW',
@@ -281,6 +300,8 @@ class _Win32 {
   static const int _invalidHandleValue = -1;
   static const int _imagePathBufferLength = 32768;
   static const int _errorSuccess = 0;
+  static const int _errorAccessDenied = 5;
+  static const int _synchronize = 0x00100000;
   static const int _keyRead = 0x20019;
   static const int _regSz = 1;
   static const int _regExpandSz = 2;
@@ -292,6 +313,8 @@ class _Win32 {
   final _Process32Dart _process32First;
   final _Process32Dart _process32Next;
   final _CloseHandleDart _closeHandle;
+  final _OpenMutexDart _openMutex;
+  final _GetLastErrorDart _getLastError;
   final _RegOpenKeyExDart _regOpenKeyEx;
   final _RegQueryValueExDart _regQueryValueEx;
   final _RegCloseKeyDart _regCloseKey;
@@ -559,6 +582,24 @@ class _Win32 {
     if (type != _regDword || bytes < 4) return null;
     return data.cast<Uint32>().value;
   });
+
+  /// `OpenMutexW` 与 `GetLastError` 均为 `isLeaf: true` 且连续调用（中间不触发
+  /// Dart 运行时 / 分配），避免线程状态切换改写 TLS 里的 LastError。
+  bool namedMutexExists(String name) {
+    final Pointer<Utf16> namePtr = name.toNativeUtf16();
+    try {
+      final int handle = _openMutex(_synchronize, 0, namePtr);
+      if (handle != 0) {
+        _closeHandle(handle);
+        return true;
+      }
+      return _getLastError() == _errorAccessDenied;
+    } on Object {
+      return false;
+    } finally {
+      calloc.free(namePtr);
+    }
+  }
 }
 
 /// `PROCESSENTRY32W`。`dwSize` 必须等于 `sizeOf<_ProcessEntry32W>()`，字段顺序与
@@ -630,6 +671,18 @@ typedef _Process32Dart =
 
 typedef _CloseHandleNative = Int32 Function(IntPtr handle);
 typedef _CloseHandleDart = int Function(int handle);
+
+typedef _OpenMutexNative =
+    IntPtr Function(
+      Uint32 desiredAccess,
+      Int32 inheritHandle,
+      Pointer<Utf16> name,
+    );
+typedef _OpenMutexDart =
+    int Function(int desiredAccess, int inheritHandle, Pointer<Utf16> name);
+
+typedef _GetLastErrorNative = Uint32 Function();
+typedef _GetLastErrorDart = int Function();
 
 typedef _RegOpenKeyExNative =
     Int32 Function(

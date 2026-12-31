@@ -91,6 +91,7 @@
   "sync_error": "同步错误：$message",
   "sync_exit_warning": "同步尚未完成，现在退出可能会丢失数据。",
   "sync_exit_warning_title": "同步进行中",
+  "sync_favorites": "同步收藏夹",
   "sync_host": "主机",
   "sync_host_key_changed_body": "$server 的 SSH 主机密钥和之前不一样。只有你更换或重装过服务器时才应信任，否则可能有人在冒充它骗取密码。\n\n原来的：$trusted\n现在的：$offered",
   "sync_host_key_changed_title": "信任新的主机密钥？",

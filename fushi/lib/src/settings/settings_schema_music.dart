@@ -5,6 +5,7 @@ import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
 import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
@@ -40,6 +41,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// Jellyfin / Plex / Audiobookshelf 一样是用户自填地址的服务器凭据，住设置 › 在线服务 ›
 /// 媒体服务器（`services.music_servers`，`buildMusicServersDestination`）。歌词来源留在
 /// 这里，对应视频的字幕来源。
+MusicPreferences _musicPrefs(SettingsContext c) => MusicPreferences(c.prefs);
+
 SettingsDestination buildMusicDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.music,
@@ -60,7 +63,7 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.playlist,
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.musicGapless,
+                _musicPrefs(settingsContext).musicGapless,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await settingsContext.appModel.musicHost.setMusicGapless(value);
             },
@@ -72,9 +75,9 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_play_opens_player_hint,
             icon: FushiIcons.play,
             defaultValue: false,
-            value: (SettingsContext c) => c.prefs.musicPlayOpensPlayer,
+            value: (SettingsContext c) => _musicPrefs(c).musicPlayOpensPlayer,
             onChanged: (SettingsContext c, bool value) =>
-                c.prefs.setMusicPlayOpensPlayer(value),
+                _musicPrefs(c).setMusicPlayOpensPlayer(value),
           ),
           // 逐曲断点续播（music_resume.dart）：只影响之后打开的曲目。
           SettingsSegmentedItem<MusicResumeMode>(
@@ -97,8 +100,7 @@ SettingsDestination buildMusicDestination() {
               ),
             ],
             defaultValue: MusicResumeMode.longTracks,
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicResumeMode,
+            selected: (SettingsContext c) => _musicPrefs(c).musicResumeMode,
             onChanged: (SettingsContext c, MusicResumeMode v) =>
                 c.appModel.musicHost.setMusicResumeMode(v),
           ),
@@ -118,7 +120,7 @@ SettingsDestination buildMusicDestination() {
             label: (double v) =>
                 v.round() == 0 ? t.music_crossfade_off : '${v.round()} s',
             value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicCrossfadeMs / 1000,
+                _musicPrefs(c).musicCrossfadeMs / 1000,
             onChanged: (SettingsContext c, double v) =>
                 c.appModel.musicHost.setMusicCrossfadeMs(v.round() * 1000),
           ),
@@ -141,7 +143,7 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.playlist,
             defaultValue: false,
             visibleParentId: 'music.crossfade',
-            visible: (SettingsContext c) => c.prefs.musicCrossfadeMs > 0,
+            visible: (SettingsContext c) => _musicPrefs(c).musicCrossfadeMs > 0,
             // 交叉淡入开启但处于独占 / 硬件直出时置灰，原因见副标题。
             enabled: (SettingsContext c) =>
                 musicCrossfadeAvailability(
@@ -150,7 +152,7 @@ SettingsDestination buildMusicDestination() {
                 ) ==
                 MusicCrossfadeAvailability.available,
             value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicCrossfadeContinuous,
+                _musicPrefs(c).musicCrossfadeContinuous,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.musicHost.setMusicCrossfadeContinuous(value),
           ),
@@ -210,7 +212,7 @@ SettingsSection _musicLoudnessSection() => SettingsSection(
       icon: FushiIcons.volumeUp,
       defaultValue: true,
       value: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.musicReplayGain,
+          _musicPrefs(settingsContext).musicReplayGain,
       onChanged: (SettingsContext settingsContext, bool value) async {
         await settingsContext.appModel.musicHost.setMusicReplayGain(value);
       },
@@ -221,7 +223,7 @@ SettingsSection _musicLoudnessSection() => SettingsSection(
       subtitle: t.settings_music_replaygain_preamp_hint,
       icon: FushiIcons.volumeUp,
       visibleParentId: 'music.replaygain',
-      visible: (SettingsContext c) => c.prefs.musicReplayGain,
+      visible: (SettingsContext c) => _musicPrefs(c).musicReplayGain,
       min: -15,
       max: 15,
       divisions: 30,
@@ -229,8 +231,7 @@ SettingsSection _musicLoudnessSection() => SettingsSection(
       titleReadout: true,
       commitOnRelease: true,
       label: (double v) => '${v >= 0 ? '+' : ''}${v.round()} dB',
-      value: (SettingsContext c) =>
-          c.appModel.prefsRepo.musicReplayGainPreampDb,
+      value: (SettingsContext c) => _musicPrefs(c).musicReplayGainPreampDb,
       onChanged: (SettingsContext c, double v) =>
           c.appModel.musicHost.setMusicReplayGainPreampDb(v.roundToDouble()),
     ),
@@ -240,7 +241,7 @@ SettingsSection _musicLoudnessSection() => SettingsSection(
       subtitle: t.music_loudness_scan_hint,
       icon: FushiIcons.highQuality,
       defaultValue: true,
-      value: (SettingsContext c) => c.appModel.prefsRepo.musicLoudnessScan,
+      value: (SettingsContext c) => _musicPrefs(c).musicLoudnessScan,
       onChanged: (SettingsContext c, bool value) =>
           c.appModel.musicHost.setMusicLoudnessScan(value),
     ),
@@ -269,7 +270,7 @@ SettingsSection _musicOutputSection() => SettingsSection(
       subtitle: t.music_exclusive_hint,
       icon: FushiIcons.verified,
       defaultValue: false,
-      value: (SettingsContext c) => c.appModel.prefsRepo.musicExclusiveOutput,
+      value: (SettingsContext c) => _musicPrefs(c).musicExclusiveOutput,
       onChanged: (SettingsContext c, bool value) =>
           c.appModel.musicHost.setMusicExclusiveOutput(value),
     ),
@@ -278,9 +279,9 @@ SettingsSection _musicOutputSection() => SettingsSection(
       title: t.music_audio_device_title,
       icon: FushiIcons.volumeUp,
       subtitleBuilder: (SettingsContext c) =>
-          c.appModel.prefsRepo.musicAudioDevice == 'auto'
+          _musicPrefs(c).musicAudioDevice == 'auto'
           ? t.music_audio_device_auto
-          : c.appModel.prefsRepo.musicAudioDevice,
+          : _musicPrefs(c).musicAudioDevice,
       cli: SettingsCliAction(
         params: const <SettingsCliParam>[
           SettingsCliParam(
@@ -323,7 +324,7 @@ SettingsSection _musicOutputSection() => SettingsSection(
             label: '${(r.hz / 1000).toStringAsFixed(1)} kHz',
           ),
       ],
-      selected: (SettingsContext c) => c.appModel.prefsRepo.musicDsdPcmRate,
+      selected: (SettingsContext c) => _musicPrefs(c).musicDsdPcmRate,
       onChanged: (SettingsContext c, int v) =>
           c.appModel.musicHost.setMusicDsdPcmRate(v),
     ),
@@ -347,9 +348,9 @@ SettingsSection _musicIdentifySection() => SettingsSection(
           : t.music_setting_acoustid_key_hint,
       icon: FushiIcons.key,
       secret: true,
-      value: (SettingsContext c) => c.appModel.prefsRepo.musicAcoustidApiKey,
+      value: (SettingsContext c) => _musicPrefs(c).musicAcoustidApiKey,
       onChanged: (SettingsContext c, String v) =>
-          c.appModel.prefsRepo.setMusicAcoustidApiKey(v),
+          _musicPrefs(c).setMusicAcoustidApiKey(v),
     ),
     SettingsSwitchItem(
       id: 'music.vgmdb',
@@ -357,9 +358,9 @@ SettingsSection _musicIdentifySection() => SettingsSection(
       subtitle: t.music_setting_vgmdb_hint,
       icon: FushiIcons.cloud,
       defaultValue: false,
-      value: (SettingsContext c) => c.appModel.prefsRepo.musicVgmdbEnabled,
+      value: (SettingsContext c) => _musicPrefs(c).musicVgmdbEnabled,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.prefsRepo.setMusicVgmdbEnabled(v),
+          _musicPrefs(c).setMusicVgmdbEnabled(v),
     ),
     SettingsActionItem(
       id: 'music.identify_library',
@@ -399,8 +400,7 @@ SettingsItem buildMusicListeningCountsAsStudyItem() {
     subtitle: t.music_listening_study_hint,
     icon: FushiIcons.timer,
     defaultValue: false,
-    value: (SettingsContext c) =>
-        c.appModel.prefsRepo.musicListeningCountsAsStudy,
+    value: (SettingsContext c) => _musicPrefs(c).musicListeningCountsAsStudy,
     onChanged: (SettingsContext c, bool value) =>
         c.appModel.musicHost.setMusicListeningCountsAsStudy(value),
   );
@@ -494,7 +494,7 @@ Future<void> _pickAudioDevice(SettingsContext c) async {
   final String? picked = await showFushiChoiceDialog<String>(
     context: c.context,
     title: t.music_audio_device_title,
-    selected: c.appModel.prefsRepo.musicAudioDevice,
+    selected: _musicPrefs(c).musicAudioDevice,
     options: <FushiChoiceOption<String>>[
       for (final MusicAudioDevice d in devices)
         FushiChoiceOption<String>(

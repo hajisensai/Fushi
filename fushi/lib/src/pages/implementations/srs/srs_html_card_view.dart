@@ -37,7 +37,11 @@ import 'package:fushi/src/srs/srs_fushi_card_items.dart'
 import 'package:fushi/src/srs/srs_html_card.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
-    show srsCardAppearanceProvider, srsMediaStoreProvider, srsRunLogged;
+    show
+        srsCardAppearanceProvider,
+        srsMediaStoreProvider,
+        srsRunLogged,
+        windowsFontCoverageProvider;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
@@ -99,6 +103,9 @@ class SrsHtmlFragmentView extends ConsumerWidget {
     final bool dark = theme.brightness == Brightness.dark;
     final SrsCardAppearance appearance = ref.watch(srsCardAppearanceProvider);
     final SrsMediaStore? store = ref.watch(srsMediaStoreProvider).valueOrNull;
+    final SystemFontCoverage? fontCoverage = ref
+        .watch(windowsFontCoverageProvider)
+        .valueOrNull;
     final SrsHtmlBlock root = source.layout(
       dark: dark,
       foreground: scheme.onSurface.toARGB32(),
@@ -128,6 +135,8 @@ class SrsHtmlFragmentView extends ConsumerWidget {
             platform: defaultTargetPlatform,
             fallbackWhenUnknown: true,
           ),
+          languageTag: lang,
+          fontCoverage: fontCoverage,
           locale: lang == null || lang.isEmpty ? null : Locale(lang),
           onPlay: onPlay,
           onLink: (String href) => srsOpenCardLink(href, onSourceLink),
@@ -241,6 +250,9 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView>
     final bool dark = theme.brightness == Brightness.dark;
     final SrsCardAppearance appearance = ref.watch(srsCardAppearanceProvider);
     final SrsMediaStore? store = ref.watch(srsMediaStoreProvider).valueOrNull;
+    final SystemFontCoverage? fontCoverage = ref
+        .watch(windowsFontCoverageProvider)
+        .valueOrNull;
     final SrsHtmlBlock root = widget.source.layout(
       dark: dark,
       foreground: scheme.onSurface.toARGB32(),
@@ -273,7 +285,7 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView>
             height: c.maxHeight.isFinite ? c.maxHeight : null,
             child: ColoredBox(
               color: Color(pageBg),
-              child: _content(root, store, skin, lang, c),
+              child: _content(root, store, fontCoverage, skin, lang, c),
             ),
           ),
         ),
@@ -284,6 +296,7 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView>
   Widget _content(
     SrsHtmlBlock root,
     SrsMediaStore? store,
+    SystemFontCoverage? fontCoverage,
     _Skin skin,
     String? lang,
     BoxConstraints c,
@@ -302,6 +315,8 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView>
         platform: defaultTargetPlatform,
         fallbackWhenUnknown: true,
       ),
+      languageTag: lang,
+      fontCoverage: fontCoverage,
       locale: lang == null || lang.isEmpty ? null : Locale(lang),
       onPlay: (String name) =>
           srsRunLogged('SrsHtmlCardView.play', () => _play(name)),
@@ -464,6 +479,9 @@ class _Skin {
     return s.fontFamilies;
   }
 
+  /// [fonts] 给出的是设计系统字体链（不是卡片自己点名的字体）。
+  bool isSkinFont(List<String> families) => identical(families, _font);
+
   static bool _listEquals(List<String> a, List<String> b) {
     if (a.length != b.length) return false;
     for (int i = 0; i < a.length; i++) {
@@ -484,6 +502,8 @@ class _Painter {
     required this.skin,
     required this.store,
     required this.families,
+    required this.languageTag,
+    required this.fontCoverage,
     required this.locale,
     required this.onPlay,
     required this.onLink,
@@ -498,6 +518,10 @@ class _Painter {
 
   /// 内容语言的受控字体回落链（接在模板字族之后）。
   final List<String> families;
+  final String? languageTag;
+
+  /// 本机字体的日文覆盖（判断日文是否落到游ゴシック Regular）。
+  final SystemFontCoverage? fontCoverage;
   final Locale? locale;
   final void Function(String name) onPlay;
   final void Function(String href) onLink;
@@ -540,6 +564,14 @@ class _Painter {
       for (final String f in families)
         if (!own.contains(f)) f,
     ];
+    final bool skinFont = skin.isSkinFont(own);
+    final bool thinYuGothic = contentUsesThinYuGothic(
+      languageTag: languageTag,
+      platform: defaultTargetPlatform,
+      systemFamilies: skinFont ? chain : families,
+      coverage: fontCoverage,
+      authorFamilies: skinFont ? const <String>[] : own,
+    );
     final int color = skin.text(s, link: link);
     final int bg = skin.background(background);
     final List<TextDecoration> deco = <TextDecoration>[
@@ -550,8 +582,10 @@ class _Painter {
     return TextStyle(
       color: Color(color),
       fontSize: s.fontSize * zoom,
-      fontWeight:
-          FontWeight.values[((s.fontWeight / 100).round().clamp(1, 9)) - 1],
+      fontWeight: contentTextWeight(
+        FontWeight.values[((s.fontWeight / 100).round().clamp(1, 9)) - 1],
+        thinYuGothic: thinYuGothic,
+      ),
       fontStyle: s.italic ? FontStyle.italic : FontStyle.normal,
       fontFamily: chain.firstOrNull,
       fontFamilyFallback: chain.length > 1 ? chain.sublist(1) : null,

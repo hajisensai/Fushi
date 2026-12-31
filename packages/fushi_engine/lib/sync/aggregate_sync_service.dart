@@ -232,17 +232,21 @@ class AggregateSyncService {
   /// 每台设备每轮同步都在远端留下改动痕迹，于是所有对端的「无人动过」判据永远为假、
   /// 依赖它的阶段跳过全部失效，多设备之间互相触发、永不收敛。
   ///
-  /// [shareStats]：云通道的「同步统计」（统计族 + 收藏族一把管，既有行为）。
-  /// [shareWebHistory]：设备级「同步浏览历史」（默认关）。两族都在**上下行**同时
-  /// 裁剪——只停上传会让对端历史继续折进本地，用户看到的仍是「关了还在同步」。两者
+  /// [shareStats]：云通道的「同步统计」（阅读/观看统计、逐时桶、查词制卡、学习段）。
+  /// [shareFavorites]：云通道的「同步收藏夹」（收藏词 + 收藏句及墓碑，BUG-2421 起与
+  /// 统计解绑；省略时兼容旧调用方，默认随 [shareStats]）。
+  /// [shareWebHistory]：设备级「同步浏览历史」（默认关）。各族都在**上下行**同时
+  /// 裁剪——只停上传会让对端数据继续折进本地，用户看到的仍是「关了还在同步」。三者
   /// 皆 false 时整轮 no-op。
   Future<bool> sync({
     required SyncAssetStore store,
     required String deviceId,
     bool shareStats = true,
+    bool? shareFavorites,
     bool shareWebHistory = false,
   }) async {
-    if (!shareStats && !shareWebHistory) return false;
+    final bool effectiveFavorites = shareFavorites ?? shareStats;
+    if (!shareStats && !effectiveFavorites && !shareWebHistory) return false;
 
     // HBK-AUDIT-028：DB 读取、快照组装、折叠、写回、墓碑裁剪、上行编码 / 哈希都在
     // 同一个后台所有者里做，整份快照只活在那边；这里只发命令、收轻量结果。
@@ -253,6 +257,7 @@ class AggregateSyncService {
         store: store,
         deviceId: deviceId,
         shareStats: shareStats,
+        shareFavorites: effectiveFavorites,
         shareWebHistory: shareWebHistory,
       );
     } finally {
@@ -265,13 +270,14 @@ class AggregateSyncService {
     required SyncAssetStore store,
     required String deviceId,
     required bool shareStats,
+    required bool shareFavorites,
     required bool shareWebHistory,
   }) async {
     // 1) Materialise local state（在所有者里，结果留在那边）。
     await owner.run(
       _materializeCommand(
         stats: shareStats,
-        favorites: shareStats,
+        favorites: shareFavorites,
         webHistory: shareWebHistory,
       ),
     );
@@ -317,7 +323,7 @@ class AggregateSyncService {
         _foldPeerCommand(
           _transferable(body),
           stats: shareStats,
-          favorites: shareStats,
+          favorites: shareFavorites,
           webHistory: shareWebHistory,
         ),
       )..ignore();
@@ -2308,6 +2314,8 @@ class AggregateSyncService {
             sourceType: r.sourceType,
             dateKey: r.dateKey,
             createdAt: r.createdAt,
+            bookKey: r.bookKey,
+            title: r.title,
             sentence: r.sentence,
           ),
       ],
@@ -2659,8 +2667,12 @@ class AggregateSyncService {
             reading: Value(r.reading),
             glossary: Value(r.glossary),
             sourceType: r.sourceType,
+            bookKey: Value(r.bookKey),
+            title: Value(r.title),
             dateKey: r.dateKey,
-            createdAt: DateTime.now().millisecondsSinceEpoch,
+            createdAt: r.createdAt > 0
+                ? r.createdAt
+                : DateTime.now().millisecondsSinceEpoch,
             sentence: Value(r.sentence),
           ),
     ]);

@@ -1491,6 +1491,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 复习同步在跑，专项测试咬住「关掉后各自动口不跑、手动与进复习页照跑」。
   'syncBackup/Auto-sync review data': 'test/srs/srs_sync_scheduler_test.dart',
   'syncBackup/Sync statistics': 'test/sync/sync_gating_test.dart',
+  // 关掉后云通道不再收发收藏词 / 收藏句，与「同步统计」互相独立。
+  'syncBackup/Sync favorites':
+      'test/sync/bug_2421_favorite_words_sync_test.dart',
   // 「同步设置」（反馈 AWp-0BtDDv）：写 sync_settings_enabled，生效点是同步一轮里的
   // SyncPhase.settings（读对端快照 → LWW 采纳 → 写本机快照）；harness 里没有同步在跑，
   // 排除清单与两台设备经同一资产存储往返由专项测试咬住。

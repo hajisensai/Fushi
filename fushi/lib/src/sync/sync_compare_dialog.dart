@@ -47,6 +47,7 @@ import 'package:fushi/src/sync/sync_progress_resolver.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -324,12 +325,14 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   if (store == null) {
     remoteBooks = const <SyncFileRef>[];
   } else {
-    final rootId = await _ensureRoot(store, repo);
+    await _restoreFolderCache(store, repo);
     // Reserved asset namespaces (e.g. __dictionaries__) live alongside book
     // folders under the root; they are not books and must not appear as
     // phantom compare entries.
-    remoteBooks = (await store.listBooks(
-      rootId,
+    remoteBooks = (await withSyncRoot(
+      store,
+      repo,
+      store.listBooks,
     )).where((SyncFileRef f) => !isReservedSyncFolderName(f.name)).toList();
     store.cacheBookFolderIds(remoteBooks);
   }
@@ -949,15 +952,17 @@ Future<_RemoteBookData> _fetchRemoteBookData(
   }
 }
 
-Future<String> _ensureRoot(SyncBackend backend, SyncRepository repo) async {
-  if (backend.cachedRootFolderId != null) return backend.cachedRootFolderId!;
+Future<void> _restoreFolderCache(
+  SyncBackend backend,
+  SyncRepository repo,
+) async {
+  if (backend.cachedRootFolderId != null) return;
   // BUG-1576：只读**本通道**那格。读全局键时，互联通道上一轮写下的绝对 URL 会被
   // 云后端当成 fileId / 被 WebDAV 当成自己的路径直接请求出去。
   final SyncChannelScope scope = syncChannelScopeOf(backend);
   final savedRoot = await repo.getRootFolderId(scope);
   final savedCache = await repo.getFolderCache(scope);
   backend.restoreCache(rootFolderId: savedRoot, titleToFolderId: savedCache);
-  return backend.findOrCreateRootFolder();
 }
 
 /// 比较用的后端：同步真正会跑的通道里第一条认证通过的（云通道在前、互联在后）；

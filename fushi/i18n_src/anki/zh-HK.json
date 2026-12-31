@@ -134,6 +134,7 @@
   "anki_error_permission_permanently_denied": "AnkiDroid 卡片訪問權限已被永久拒絕，系統不再彈出授權對話框。請到應用設定裡授予該權限後重試。",
   "anki_error_sync_signed_out": "請先登入 Anki 同步伺服器（設定 › 製卡 › Anki 同步）。",
   "anki_error_sync_unavailable": "本機沒有 fushi-anki-sync，無法直接同步到 Anki。",
+  "anki_error_tls": "無法透過 HTTPS 連接 Anki：TLS 握手失敗。請檢查伺服器憑證與 HTTPS 設定。",
   "anki_existing_card_mode": "已有卡片時",
   "anki_existing_card_mode_append": "追加語境",
   "anki_existing_card_mode_append_hint": "把這次的例句、圖片、音訊寫進下一組空的編號欄位（Sentence2、Picture2…），卡片上已有的內容不動",

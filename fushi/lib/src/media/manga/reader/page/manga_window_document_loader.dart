@@ -14,6 +14,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
@@ -98,7 +99,10 @@ class MangaWindowDocumentLoader {
   /// 不能解开新窗口的锁（BUG-1170），页面销毁时在飞加载被显式放弃（BUG-1171）。
   final MangaWindowLoadGate _gate = MangaWindowLoadGate();
 
-  /// 连续模式下 JS 报告的视口页（窗口就绪时按它补挂 OCR 框）；分页模式为 null。
+  /// 连续模式下 JS 报告的视口页；分页模式为 null。它是 OCR 窗口的一半
+  /// （[loadedPageIndices]），所以只在同时把窗口推进文档的地方改：窗口就绪收尾
+  /// （[_applyReady]）与滚动报告（[followViewport]）。只改这里不推文档，识别结果会以为
+  /// 那些页已经挂着节点，读者却点不到字（BUG-6880）。
   List<int>? _viewportOcrPages;
 
   /// 有文档装载在飞（翻页、卷页预览等这期间不动 DOM）。
@@ -121,9 +125,6 @@ class MangaWindowDocumentLoader {
 
   /// 换章：上一章的视口页作废。
   void resetViewport() => _viewportOcrPages = null;
-
-  /// 条漫滚动报告的视口页（分页模式为 null）。
-  void noteViewportPages(List<int>? pages) => _viewportOcrPages = pages;
 
   /// 页面销毁：加载中的窗口必须以明确状态收尾（BUG-1171）；弹窗键开关的监听一并撤掉。
   void dispose() {
@@ -508,7 +509,31 @@ class MangaWindowDocumentLoader {
   /// spreads never destroys the WebView document (and therefore never creates
   /// a keyboard-input gap). Dense magazines remain bounded because character
   /// nodes outside the window are removed before the new ones are added.
-  Future<void> replaceSpreadOcr(int spreadIndex) async {
+  Future<void> replaceSpreadOcr(int spreadIndex) => _moveOcrWindow(
+    spreadIndex,
+    viewportPages: _viewportOcrPages,
+    // 翻页 / 跳页：读到的句子要露出来。
+    afterScript: _host.navHostReadAloudReapplyJs,
+  );
+
+  /// 条漫滚动报告：视口顶落在 [spreadIndex]、屏上露着 [viewportPages]，OCR 窗口跟过去。
+  ///
+  /// 顶页没换也要跟：顶上是一张长页时，下面的短切片会在顶页不变的情况下一张张滚进
+  /// 视口，只按顶页换窗的话它们一直没有文字层（BUG-6880）。窗口没变就什么都不发，滚动
+  /// 报告每 120ms 一条，不能条条都重发整窗的 HTML。
+  Future<void> followViewport(int spreadIndex, List<int>? viewportPages) =>
+      _moveOcrWindow(
+        spreadIndex,
+        viewportPages: viewportPages,
+        onlyIfChanged: true,
+      );
+
+  Future<void> _moveOcrWindow(
+    int spreadIndex, {
+    required List<int>? viewportPages,
+    String afterScript = '',
+    bool onlyIfChanged = false,
+  }) async {
     final InAppWebViewController? controller = _host.navHostWebView;
     final MokuroPayload? payload = _host.navHostPayload;
     final List<MangaSpreadEntry> spreads = _navigator.spreads;
@@ -518,6 +543,7 @@ class MangaWindowDocumentLoader {
         spreadIndex >= spreads.length) {
       return;
     }
+    final Set<int> previousPages = loadedPageIndices();
     // 窗口在脚本发出**之前**就换（同一段同步代码里取 payload、换窗、发脚本）：此前到的识别
     // 结果已经在 payload 里，由本条脚本挂上；此后到的（[replacePageOcrOverlay]）按新窗口
     // 筛，脚本排在本条之后执行。换窗放在 await 之后的话，等脚本返回期间到的结果会按旧窗口
@@ -527,10 +553,13 @@ class MangaWindowDocumentLoader {
       current: spreadIndex,
       radius: _navigator.mode.isContinuous ? 1 : _kWindowRadius,
     ).toSet();
+    _viewportOcrPages = viewportPages;
+    final Set<int> pages = loadedPageIndices();
+    if (onlyIfChanged && setEquals(pages, previousPages)) return;
     await controller.evaluateJavascript(
       source:
-          '${mangaOcrWindowScript(loadedPageIndices(), payload.images)}'
-          '${_host.navHostReadAloudReapplyJs}',
+          '${mangaOcrWindowScript(pages, payload.images, alreadyMounted: previousPages)}'
+          '$afterScript',
     );
   }
 }

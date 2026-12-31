@@ -478,7 +478,7 @@ class ImmersionMiningRequest {
   /// （本地 / 远端 ffmpeg 抽取、中置声道、互联 host 端裁回来的片段）；调用方直接给的
   /// [providedAudioBytes] 原样落卡。
   final double? audioGainDb;
-  final AnkiMiningSource source;
+  final AnkiMiningSource? source;
   final String? bookTitleTag;
 
   /// 合集/系列名标签（视频=播放列表系列名）：与 [bookTitleTag] 同「自动添加书名到标签」

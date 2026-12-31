@@ -155,6 +155,23 @@
 }
 /* @m3e-tokens:end */
 
+/* Windows 日语正文无衬线字体 Medium 映射：Yu Gothic UI 把假名压窄为比例字形，
+   排整段释义时假名明显窄于汉字；正文版 Yu Gothic 假名严格 1em 全宽，但 400 字重
+   过细，把 400 映射到本地 Yu Gothic Medium（与 Yu Gothic UI Regular 同出
+   YuGothM.ttc）、700 映射到 Yu Gothic Bold，不改全局 font-weight 也不劫持用户
+   显式选择的系统字体 Yu Gothic。非 Windows 找不到 local face 时自动跳过。 */
+@font-face {
+    font-family: "Yu Gothic Content";
+    src: local("Yu Gothic Medium"), local("YuGothic-Medium");
+    font-weight: 400;
+}
+
+@font-face {
+    font-family: "Yu Gothic Content";
+    src: local("Yu Gothic Bold"), local("YuGothic-Bold");
+    font-weight: 700;
+}
+
 :where(#entries-container) {
     color: var(--text-color);
     background-color: var(--background-color, transparent);
@@ -167,8 +184,8 @@
        语」——真正的分流由下面的 :lang() 规则和 Dart 注入的 per-dictionary 规则
        负责，它们特异性更高。根节点**不要**加 lang 属性，否则所有子树都会匹配同
        一条 :lang()，把分流全部压掉。 */
-    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI",
-        "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", sans-serif !important;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
+        "Noto Sans JP", "Yu Gothic Content", "Yu Gothic", "Meiryo", "Yu Gothic UI", sans-serif !important;
     overscroll-behavior-y: contain;
     touch-action: auto;
     -webkit-user-select: text;
@@ -212,23 +229,23 @@
    顺序要求：:lang(zh) 按 BCP-47 前缀匹配会一并命中 zh-Hant/zh-TW，所以繁体规则
    必须写在简体之后，否则繁体子树被简体链接管。 */
 :where(#entries-container) :lang(ja) {
-    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI",
-        "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", sans-serif !important;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
+        "Noto Sans JP", "Yu Gothic Content", "Yu Gothic", "Meiryo", "Yu Gothic UI", sans-serif !important;
 }
 
 :where(#entries-container) :lang(ko) {
-    font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR",
-        "Noto Sans KR", sans-serif !important;
+    font-family: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR",
+        "Malgun Gothic", sans-serif !important;
 }
 
 :where(#entries-container) :lang(zh) {
-    font-family: "PingFang SC", "Heiti SC", "Microsoft YaHei UI", "Microsoft YaHei",
-        "Noto Sans CJK SC", "Noto Sans SC", sans-serif !important;
+    font-family: "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC",
+        "Microsoft YaHei", "Microsoft YaHei UI", sans-serif !important;
 }
 
 :where(#entries-container) :lang(zh-Hant) {
-    font-family: "PingFang TC", "Heiti TC", "Microsoft JhengHei UI",
-        "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", sans-serif !important;
+    font-family: "PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Noto Sans TC",
+        "Microsoft JhengHei", "Microsoft JhengHei UI", sans-serif !important;
 }
 
 :where(#entries-container) {

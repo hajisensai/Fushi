@@ -1,5 +1,6 @@
 // 制卡结果队列（用户 2026-11-22 重设计）：处理中原地变结果、连续结果叠放 + 计数徽标、
 // 悬停停表、失败卡展开详情不自动收起。
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_card.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
@@ -72,6 +73,54 @@ void main() {
       );
       return c;
     }
+
+    testWidgets('悬停中换队列只释放旧队列的暂停，移开不覆盖其他暂停来源', (WidgetTester tester) async {
+      final MineNoticeController first = MineNoticeController();
+      final MineNoticeController second = MineNoticeController();
+      final ValueNotifier<MineNoticeController> active =
+          ValueNotifier<MineNoticeController>(first);
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      addTearDown(active.dispose);
+      first.show(_n(MineToastStatus.added));
+      second.show(_n(MineToastStatus.added));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ValueListenableBuilder<MineNoticeController>(
+                valueListenable: active,
+                builder:
+                    (BuildContext context, MineNoticeController c, Widget? _) =>
+                        FushiMineNoticeStack(controller: c),
+              ),
+            ),
+          ),
+        ),
+      );
+      final TestGesture mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(
+        location: tester.getCenter(find.byType(FushiMineNoticeCard)),
+      );
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      expect(first.paused, isTrue);
+      active.value = second;
+      await tester.pump();
+      expect(first.paused, isFalse);
+      expect(second.paused, isTrue);
+
+      second.paused = true;
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(seconds: 3));
+      expect(first.isEmpty, isTrue);
+      expect(second.isEmpty, isFalse);
+      second.paused = false;
+      await tester.pump(const Duration(seconds: 3));
+      expect(second.isEmpty, isTrue);
+    });
 
     testWidgets('连续结果叠成一张 + 计数徽标；点徽标展开成列表、能收回', (WidgetTester tester) async {
       final MineNoticeController c = await pumpStack(tester);

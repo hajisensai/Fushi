@@ -584,11 +584,19 @@ window.fushiReader = Object.assign({
     this.clearImageLateAnchor();
     this._setRestoreCharAnchor(null);
     var vertical = this.isVertical();
-    var wm = window.getComputedStyle(document.body).writingMode;
-    var amount = vertical
-      ? Math.max(1, Math.floor(window.innerWidth * 0.9))
-      : Math.max(1, Math.floor(window.innerHeight * 0.9));
-    var forwardSign = vertical && wm === 'vertical-rl' ? -1 : 1;
+    // BUG-6879：首字从正文内边距内探测。若只按物理视口的 90% 翻，
+    // 上一屏末尾露出的半行可能已经越过下一屏的首字，两个区间都没覆盖它。
+    // padding 已含安全区和工具栏。保留原步长上限，同时让正文带至少重叠
+    // 一行（竖排一列）；不足两行的小窗最多留一半，保证还能前进。
+    var cs = window.getComputedStyle(document.body);
+    var extent = vertical ? window.innerWidth : window.innerHeight;
+    var leading = parseFloat(vertical ? cs.paddingRight : cs.paddingTop) || 0;
+    var trailing = parseFloat(vertical ? cs.paddingLeft : cs.paddingBottom) || 0;
+    var band = Math.max(1, extent - leading - trailing);
+    var line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) || 0;
+    var stepLimit = band - Math.min(line, band / 2);
+    var amount = Math.max(1, Math.floor(Math.min(extent * 0.9, stepLimit)));
+    var forwardSign = vertical && cs.writingMode === 'vertical-rl' ? -1 : 1;
     var step = amount * (direction === "forward" ? forwardSign : -forwardSign);
     var tried = this.tryScrollAlongAxis(step);
     var after = tried.after;

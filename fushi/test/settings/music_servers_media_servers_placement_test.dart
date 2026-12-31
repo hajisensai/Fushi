@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -102,8 +103,9 @@ void main() {
       t.settings_service_not_configured,
     );
 
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
     await tester.runAsync(
-      () => prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
+      () => musicPrefs.setMusicSubsonicServers(<SubsonicServerConfig>[
         SubsonicServerConfig(
           id: 'a',
           name: 'Navidrome',
@@ -115,19 +117,19 @@ void main() {
     expect(musicServersSettingsStatus(settings), t.settings_service_configured);
 
     await tester.runAsync(
-      () => prefs.setMusicSubsonicServers(const <SubsonicServerConfig>[]),
+      () => musicPrefs.setMusicSubsonicServers(const <SubsonicServerConfig>[]),
     );
-    await tester.runAsync(() => prefs.setMusicAppleMusicEnabled(true));
+    await tester.runAsync(() => musicPrefs.setMusicAppleMusicEnabled(true));
     expect(musicServersSettingsStatus(settings), t.settings_service_configured);
 
-    await tester.runAsync(() => prefs.setMusicAppleMusicEnabled(false));
+    await tester.runAsync(() => musicPrefs.setMusicAppleMusicEnabled(false));
     await tester.runAsync(
-      () => prefs.setMusicServerLibraryMix(<String>{'jellyfin-x'}),
+      () => musicPrefs.setMusicServerLibraryMix(<String>{'jellyfin-x'}),
     );
     expect(musicServersSettingsStatus(settings), t.settings_service_configured);
 
     await tester.runAsync(
-      () => prefs.setMusicServerLibraryMix(const <String>{}),
+      () => musicPrefs.setMusicServerLibraryMix(const <String>{}),
     );
     expect(
       musicServersSettingsStatus(settings),

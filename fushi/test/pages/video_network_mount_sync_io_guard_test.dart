@@ -23,6 +23,7 @@ final RegExp _syncFileApi = RegExp(
 const List<String> _wholeFiles = <String>[
   'lib/src/pages/implementations/video_fushi_page.dart',
   'lib/src/pages/implementations/video_fushi/danmaku.part.dart',
+  'lib/src/media/video/video_danmaku_controller.dart',
   'lib/src/pages/implementations/video_fushi/playback_remote.part.dart',
   'lib/src/pages/implementations/media_collection_detail_page.dart',
   'lib/src/pages/implementations/video_work_detail_page.dart',
