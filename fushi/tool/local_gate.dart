@@ -163,7 +163,6 @@ import 'sched/sched_model.dart'
         kSchedGateCodexEnv,
         SchedCloudProvider,
         kSchedNoCloudEnv,
-        kSchedLocalNode,
         SchedPriority,
         kSchedPriorityEnv,
         localGatePriority;
@@ -176,7 +175,7 @@ import 'sched/sched_remote_cloud.dart'
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
-import 'test_flow/dist_plan.dart' show DistPlatform, distSuiteExcludedWhole;
+import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
 import 'test_flow/heavy_analyze_split.dart' show heavyAnalyzeParts;
@@ -3517,27 +3516,22 @@ Future<int> _gate(LocalGateOptions o) async {
   }
 }
 
-/// The machines whose green counts for GitHub's Linux shard in a release: Linux,
-/// and none that somebody else owns.
-Set<String> _releaseNodes(String app) {
-  final String? config = heavyOffloadConfig(Platform.environment, _toolApp);
-  return <String>{
-    if (Platform.isLinux) kSchedLocalNode,
-    if (config != null)
-      for (final DistWorkerConfig w in readDistWorkers(
-        File(config).readAsStringSync(),
-      ))
-        if (w.kind == DistWorkerKind.sshTrusted &&
-            w.platform == DistPlatform.linux)
-          w.name,
-    ..._gateCloudNodes(app),
-  };
-}
-
 /// `--assist-release` (test_flow/release_assist.dart). 0: nothing to do, or
 /// everything it ran is signed; 1: some shard is not; 70: no setup; 75: another
 /// run of the commit is going.
 Future<int> _assistRelease(LocalGateOptions o) async {
+  // Before anything is asked or set up: with no such machine there is nothing
+  // to come of it.
+  final Set<String> trusted = releaseNodes(
+    heavyOffloadConfig(Platform.environment, _toolApp),
+  );
+  if (trusted.isEmpty) {
+    stdout.writeln(
+      'RELEASE ASSIST: no machine whose logs a release may rest on '
+      '(docs/agent/ci.md)',
+    );
+    return 0;
+  }
   final String root = _git(Directory.current.path, <String>[
     'rev-parse',
     '--show-toplevel',
@@ -3655,7 +3649,13 @@ Future<int> _assistRelease(LocalGateOptions o) async {
       ..writeAsStringSync(
         _git(root, <String>['show', '$develop:$kReleaseKeyPath']),
       );
-    final Set<String> nodes = _releaseNodes(app);
+    final Set<String> nodes = gateNodesKnownTo(
+      _gateGeneration(app),
+      trusted,
+    ).toSet();
+    final bool cloud = nodes.any(
+      (String n) => SchedCloudProvider.ofNode(n) != null,
+    );
     if (shards.length != total || nodes.isEmpty) {
       stderr.writeln('RELEASE ASSIST: ${shards.length} shards, nodes $nodes');
       return 70;
@@ -3665,11 +3665,13 @@ Future<int> _assistRelease(LocalGateOptions o) async {
           left: <int>{
             for (int i = 0; i < total; i++) i,
           }.difference(signedShards(statuses, total, table!)),
-          width: gateAssistWidth(
-            app,
-            config: heavyOffloadConfig(Platform.environment, _toolApp),
-            heavyDir: heavyStateDir(),
-          ),
+          width: cloud
+              ? gateAssistWidth(
+                  app,
+                  config: heavyOffloadConfig(Platform.environment, _toolApp),
+                  heavyDir: heavyStateDir(),
+                )
+              : kLocalGateUnitConcurrency,
           waits: () => releaseRunWaits(o.repo, run),
           run: (int i) async {
             final String tag = 'release-$i-of-$total';
@@ -3681,7 +3683,7 @@ Future<int> _assistRelease(LocalGateOptions o) async {
               signal: File('${out.path}/$kHostedStartedFile'),
               started: () async => await releaseRunWaits(o.repo, run) == false,
               run: () => _runDistTest(
-                o,
+                cloud ? o : o.withoutCloud(),
                 dart,
                 <String>[
                   '--as-hosted',

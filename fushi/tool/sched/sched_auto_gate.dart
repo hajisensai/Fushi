@@ -176,11 +176,13 @@ class AutoGateConfig {
     this.pollEvery = kAutoGatePollEvery,
     this.maxRunning = kAutoGateMaxRunning,
     this.assistOnly = false,
+    this.workersConfig,
   }) : enabled = true,
        why = '';
 
   const AutoGateConfig.off(this.why)
-    : assistOnly = false,
+    : workersConfig = null,
+      assistOnly = false,
       enabled = false,
       checkout = '',
       repo = kLocalGateDefaultRepo,
@@ -294,6 +296,7 @@ class AutoGateConfig {
         : Duration(seconds: poll as int);
     return AutoGateConfig(
       checkout: checkout,
+      workersConfig: configPath,
       assistOnly: assist,
       repo: repo,
       base: base,
@@ -326,6 +329,9 @@ class AutoGateConfig {
 
   /// Why it is off (empty when on).
   final String why;
+
+  /// The workers config it was read from.
+  final String? workersConfig;
 
   /// The repository root, forward slashes, no trailing slash.
   final String checkout;
@@ -1308,14 +1314,16 @@ Future<List<String>?> autoGateReadAllowlist(AutoGateConfig c) async {
   return r.exitCode == 0 ? parseMergeAllowlist('${r.stdout}') : null;
 }
 
-/// [AutoGateReleaseFn]: asks GitHub only when a signature of this machine
-/// counts. The run itself fetches develop and asks both again.
+/// [AutoGateReleaseFn]: asks GitHub only when there are machines a release may
+/// rest on and a signature of this one counts. The run itself fetches develop
+/// and asks all of it again.
 Future<String?> autoGateReleaseWaiting(AutoGateConfig c) async =>
-    await releaseSigningOn(
-      c.checkout,
-      'origin/${c.base}',
-      signer: '${c.checkout}/$kReleaseSigner',
-    )
+    releaseNodes(c.workersConfig).isNotEmpty &&
+        await releaseSigningOn(
+          c.checkout,
+          'origin/${c.base}',
+          signer: '${c.checkout}/$kReleaseSigner',
+        )
     ? (await waitingReleaseRun(c.repo, c.base))?.sha
     : null;
 

@@ -11,9 +11,13 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_auto_gate.dart';
+import '../../tool/sched/sched_remote_cloud.dart'
+    show schedCloudAssistNodeNames;
 import '../../tool/test_flow/cloud_credit.dart';
 import '../../tool/test_flow/release_assist.dart';
 import '../../tool/test_flow/unit_status.dart';
+import '../helpers/sdk_dart_executable.dart';
 
 const String _repo = 'o/n';
 const String _signer = '../tool/release_shard_sign.mjs';
@@ -122,6 +126,132 @@ void main() {
       expect(workflow, contains('\n  $kReleasePickJob:\n'));
       expect(releaseShardCount(workflow), greaterThan(1));
       expect(releaseShardCount('name: x'), isNull);
+    });
+  });
+
+  group('发包能信谁的日志', () {
+    late String workers;
+    void write(String name, Object? json) => File(
+      '${tmp.path}/$name',
+    ).writeAsStringSync(json is String ? json : jsonEncode(json));
+    Map<String, Object?> worker(String name, String kind, String os) =>
+        <String, Object?>{
+          'name': name,
+          'kind': kind,
+          'os': os,
+          if (kind != 'local') 'host': 'u@h',
+        };
+    void machines(List<Map<String, Object?>> list) =>
+        write('workers.json', <String, Object?>{'workers': list});
+    void claude(Map<String, Object?> more) =>
+        write('cloud.local.json', <String, Object?>{
+          'machines': 2,
+          'box': 'https://github.com/me/ci-box.git',
+          'fireUrl':
+              'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
+          'tokenFile': '${tmp.path}/token',
+          ...more,
+        });
+    void codex() => write('codex.local.json', <String, Object?>{
+      'machines': 1,
+      'box': 'https://github.com/me/codex.git',
+      'env': 'WORKSPACE~asenvcfg_EXAMPLE',
+    });
+    const Set<String> cloud = <String>{'cloud-1', 'cloud-2'};
+
+    setUp(() {
+      workers = '${tmp.path}/workers.json';
+      write('token', 'x');
+      machines(<Map<String, Object?>>[
+        worker('self-win', 'local', 'windows'),
+        worker('self-mac', 'ssh-trusted', 'macos'),
+        worker('friend', 'ssh-shim', 'linux'),
+      ]);
+    });
+
+    test('信箱与会话的分开：云机收；没配会话信箱也收', () {
+      claude(<String, Object?>{});
+      expect(releaseNodes(workers), cloud);
+      claude(<String, Object?>{
+        'sessionBox': 'https://github.com/me/sessions.git',
+      });
+      expect(releaseNodes(workers), cloud);
+    });
+
+    test('同一个信箱，换什么写法都不收；PR 快门照旧认', () {
+      for (final String same in <String>[
+        'https://github.com/me/ci-box.git',
+        'https://github.com/Me/CI-Box',
+        'git@github.com:me/ci-box.git',
+        'ssh://git@github.com/me/ci-box/',
+        'http://local_proxy@127.0.0.1:41235/git/me/ci-box',
+      ]) {
+        claude(<String, Object?>{'sessionBox': same});
+        expect(releaseNodes(workers), isEmpty, reason: same);
+        expect(schedCloudAssistNodeNames(workers), cloud);
+      }
+    });
+
+    test('每家的池各自判', () {
+      codex();
+      claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
+      expect(releaseNodes(workers), <String>{'codex-1'});
+      claude(<String, Object?>{'sessionBox': 'git@github.com:me/codex'});
+      expect(releaseNodes(workers), cloud);
+      claude(<String, Object?>{'countForCi': false});
+      expect(releaseNodes(workers), <String>{'codex-1'});
+    });
+
+    test('配置读不出来：当作不可信，别家的云机也不收', () {
+      codex();
+      for (final String broken in <String>['{', '[]', '{"machines": 0}']) {
+        write('cloud.local.json', broken);
+        expect(releaseNodes(workers), isEmpty, reason: broken);
+      }
+      claude(<String, Object?>{'sessionBox': ''});
+      expect(releaseNodes(workers), isEmpty);
+      claude(<String, Object?>{});
+      write('workers.json', '{');
+      expect(releaseNodes(workers), isEmpty);
+      expect(releaseNodes('${tmp.path}/none.json'), isEmpty);
+      expect(releaseNodes(null), isEmpty);
+    });
+
+    test('合用信箱时只剩主人自己的 Linux 机器', () {
+      machines(<Map<String, Object?>>[
+        worker('self-win', 'local', 'windows'),
+        worker('self-linux', 'ssh-trusted', 'linux'),
+        worker('friend', 'ssh-shim', 'linux'),
+      ]);
+      claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
+      expect(releaseNodes(workers), <String>{'self-linux'});
+    });
+
+    test('一台能信的都没有：不取代码、不问 GitHub、不建工作区，直接退出 0', () async {
+      claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
+      // 不是 git 仓库：再往下走一步都会出错。
+      final Directory cwd = Directory('${tmp.path}/nowhere')..createSync();
+      final ProcessResult r = await Process.run(
+        sdkDartExecutable(),
+        <String>[
+          File('tool/local_gate.dart').absolute.path,
+          '--assist-release',
+        ],
+        workingDirectory: cwd.path,
+        environment: <String, String>{
+          'FUSHI_DIST_CONFIG': workers,
+          'GIT_CEILING_DIRECTORIES': tmp.path,
+        },
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}'.trim().split('\n').last, contains('no machine'));
+      expect(cwd.listSync(), isEmpty);
+      expect(
+        await autoGateReleaseWaiting(
+          AutoGateConfig(checkout: cwd.path, workersConfig: workers),
+        ),
+        isNull,
+      );
     });
   });
 

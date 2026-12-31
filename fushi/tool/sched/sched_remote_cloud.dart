@@ -194,6 +194,15 @@ class SchedCloudConfig implements CloudPool {
   /// trusted like whoever may push here: it is the owner's alone.
   final String? sessionBox;
 
+  /// Whether what comes through [mailbox] is from no one but its machines: it
+  /// is not where sessions put their work. Whoever can write there can write a
+  /// batch's logs too, green ones for tests that never ran. For a hosted shard
+  /// of a pull request that is the trust above; for a signature of a release
+  /// (test_flow/release_assist.dart) it is not enough. Compared by owner and
+  /// name, however either is spelt: a session's git may go through a proxy.
+  bool sessionsStayOutOf(String mailbox) =>
+      sessionBox == null || _mailboxName(sessionBox!) != _mailboxName(mailbox);
+
   /// Ordered routine triggers sharing one mailbox and a total machine cap.
   final List<SchedClaudeAccount> accounts;
 
@@ -297,6 +306,30 @@ Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
   }
 }
 
+/// Those of [schedCloudAssistNodeNames] whose logs a release may rest on: of
+/// each pool whose mailbox no session writes to
+/// ([SchedCloudConfig.sessionsStayOutOf]). None at all when cloud.local.json
+/// cannot be read: whose mailbox is whose is not known then.
+Iterable<String> schedCloudSignedNodeNames(String? workersConfig) sync* {
+  if (workersConfig == null) return;
+  final SchedCloudConfig? claude;
+  try {
+    claude = SchedCloudConfig.beside(workersConfig);
+  } on FormatException {
+    return;
+  } on FileSystemException {
+    return;
+  }
+  for (final CloudPool pool in schedCloudPools(workersConfig)) {
+    if (!pool.countForCi || claude?.sessionsStayOutOf(pool.box) == false) {
+      continue;
+    }
+    for (int k = 1; k <= pool.machines; k++) {
+      yield pool.provider.nodeName(k);
+    }
+  }
+}
+
 /// Those of [schedCloudAssistNodeNames] that there is any capacity on while
 /// the providers of [out] are out and those of [short] have too few machines
 /// (sched_cloud_standing.dart SchedCloudStandings): a reserve counts only
@@ -357,6 +390,13 @@ String _repository(String box) => box
     .toLowerCase()
     .replaceFirst(RegExp(r'^.*github\.com[:/]'), '')
     .replaceFirst(RegExp(r'(\.git)?/*$'), '');
+
+String _mailboxName(String box) {
+  final List<String> parts = _repository(
+    box,
+  ).split(RegExp(r'[/\\:]+')).where((String s) => s.isNotEmpty).toList();
+  return parts.skip(parts.length < 2 ? 0 : parts.length - 2).join('/');
+}
 
 class SchedCodexConfig implements CloudPool {
   const SchedCodexConfig._(

@@ -12,6 +12,9 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../sched/sched_remote_cloud.dart' show schedCloudSignedNodeNames;
+import '../sched/sched_worker_config.dart';
+import 'dist_plan.dart' show DistPlatform;
 import 'gh.dart';
 import 'unit_status.dart' show CommitStatus;
 
@@ -26,6 +29,32 @@ const String kReleasePickJob = 'suite-timings-pick';
 
 /// The full run of a develop commit.
 typedef ReleaseRun = ({int id, String sha});
+
+/// The machines whose green a release may rest on, by the workers config
+/// [config]: the owner's own Linux ones, reached by ssh from here, and the
+/// cloud ones whose logs no session can write
+/// (sched_remote_cloud.dart schedCloudSignedNodeNames). None when the config
+/// cannot be read.
+Set<String> releaseNodes(String? config) {
+  if (config == null) return const <String>{};
+  try {
+    return <String>{
+      for (final DistWorkerConfig w in readDistWorkers(
+        File(config).readAsStringSync(),
+      ))
+        if (w.kind == DistWorkerKind.sshTrusted &&
+            w.platform == DistPlatform.linux)
+          w.name,
+      ...schedCloudSignedNodeNames(config),
+    };
+  } on DistConfigError {
+    return const <String>{};
+  } on FormatException {
+    return const <String>{};
+  } on FileSystemException {
+    return const <String>{};
+  }
+}
 
 /// Whether shards signed by this machine count: [ref] of [root] has a public
 /// key and this machine has its private half. [signer]: the script of our own
