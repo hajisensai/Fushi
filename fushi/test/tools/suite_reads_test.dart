@@ -324,7 +324,9 @@ $body
         },
       );
       expect(ran.exitCode, 0, reason: '${ran.stderr}');
-      return splitSuiteReads(await r.finish()).reads.keys;
+      return splitSuiteReads(
+        await r.finish(),
+      ).reads.expand((SuiteReads s) => s.suites);
     }
 
     expect((await suites(shared, '0')).single, endsWith('test/a_test.dart'));
