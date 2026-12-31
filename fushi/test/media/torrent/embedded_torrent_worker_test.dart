@@ -45,6 +45,8 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/upload_blocklist.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 
+import '../../helpers/real_until.dart';
+
 // ── 以下全局状态都活在**工作 isolate**里（每个 isolate 一份）。─────────────
 
 final Pointer<Void> _fakeSession = Pointer<Void>.fromAddress(0xF00D);
@@ -604,10 +606,10 @@ void main() {
     Future<List<String>> lists() async => (await client.runForTesting(
       _readCalls,
     )).where((String c) => c.startsWith('blocklist(')).toList();
-    final Stopwatch sw = Stopwatch()..start();
-    while ((await lists()).isEmpty && sw.elapsed.inSeconds < 10) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilRealAsync(
+      () async => (await lists()).isNotEmpty,
+      what: 'the stored list reaches the session',
+    );
     expect(await lists(), <String>['blocklist(1.2.3.4/32\n5.6.7.0/24)']);
 
     client.postConfig(uploading.copyWith(uploadEnabled: false));
