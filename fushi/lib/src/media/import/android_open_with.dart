@@ -30,6 +30,10 @@ import 'package:path/path.dart' as p;
 /// 的 MIME（`application/vnd.rar` / `x-7z-compressed`）不收，理由同 `application/zip`。
 const Map<String, String> kAndroidOpenWithBookMimeTypes = <String, String>{
   'application/epub+zip': '.epub',
+  'application/x-mobipocket-ebook': '.mobi',
+  'application/vnd.amazon.ebook': '.azw',
+  'application/vnd.amazon.mobi8-ebook': '.azw3',
+  'application/x-mobi8-ebook': '.azw3',
   'application/pdf': '.pdf',
   'text/plain': '.txt',
   'application/vnd.comicbook+zip': '.cbz',

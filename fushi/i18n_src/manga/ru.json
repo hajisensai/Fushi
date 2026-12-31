@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Это похоже на мангу",
   "manga_import_direct": "Импорт без OCR",
   "manga_import_folder_as_source_hint": "Продолжать сканировать эту папку на наличие новой манги",
-  "manga_import_hint": "Выберите папку с мангой, архив страниц .cbz/.zip, .pdf или файл .mokuro.",
+  "manga_import_hint": "Выберите папку с мангой, архив страниц .cbz/.zip/.epub/.mobi, .pdf или файл .mokuro.",
   "manga_import_missing_input": "Сначала выберите файл или папку с мангой.",
   "manga_import_mokuro_needs_folder": "Этот файл mokuro пришёл без изображений страниц (средство выбора передало только копию этого файла). Выберите вместо него всю папку тома (.mokuro или старый .html вместе с папкой изображений и папкой _ocr) или её .zip/.cbz.",
   "manga_import_pick_file": "Выбрать файл манги",

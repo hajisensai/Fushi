@@ -429,6 +429,9 @@ void main() {
         'cbr',
         'cb7',
         'epub',
+        'mobi',
+        'azw',
+        'azw3',
         'pdf',
       });
     });
@@ -436,6 +439,7 @@ void main() {
     test('书籍来源不受漫画载体影响：epub / pdf 仍是书，压缩包不计划', () {
       final ScanPlan plan = planScanFromFileList(<SourceFileEntry>[
         _file('/lib/book.epub'),
+        _file('/lib/kindle.azw3'),
         _file('/lib/scan.pdf'),
         _file('/lib/vol1.cbz'),
         _file('/lib/vol2.rar'),
@@ -443,6 +447,7 @@ void main() {
 
       expect(plan.books.map((ScanBookItem b) => b.bookPath), <String>[
         '/lib/book.epub',
+        '/lib/kindle.azw3',
         '/lib/scan.pdf',
       ]);
       expect(plan.mangaArchives, isEmpty);
@@ -801,6 +806,7 @@ void main() {
       );
       final List<({String rootPath, bool recursive})> registered =
           <({String rootPath, bool recursive})>[];
+      await db.setPref('music_adopt_discovered', 'always');
 
       final SourceScanSummary summary = await SourceLibraryScanner(
         db,
@@ -925,6 +931,7 @@ void main() {
       final SourceLibraryRow source = (await db.getMediaSourceById(sid))!;
       final List<({String rootPath, bool recursive})> registered =
           <({String rootPath, bool recursive})>[];
+      await db.setPref('music_adopt_discovered', 'always');
 
       final SourceScanSummary summary = await SourceLibraryScanner(
         db,

@@ -852,8 +852,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段先按 1× 播，听回跳走
-  /// 之前的位置后恢复倍速。默认开。
+  /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段，跳到的那一句按
+  /// 1× 播，念完恢复倍速。默认关（[kAudiobookRelistenNormalSpeedPref]）。
   bool get audiobookRelistenNormalSpeed =>
       get(kAudiobookRelistenNormalSpeedPref);
 
@@ -6903,6 +6903,30 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setGalHookLookupTrigger(int value) async {
     await setPref('gal_hook_lookup_trigger', value.clamp(0, 2));
+    notifyListeners();
+  }
+
+  /// 平时怎么收起台词浮窗：0 = 一直显示（默认）/ 1 = 变淡 / 2 = 隐藏；鼠标移到台词框
+  /// 附近就完整显示。
+  static const int galHookTextIdleModeDefault = 0;
+
+  /// 存储值 → 有效值；坏值退回默认，别让 native 收到没定义的模式。
+  static int galHookTextIdleModeOf(Object? stored) {
+    final int value = stored is num
+        ? stored.toInt()
+        : galHookTextIdleModeDefault;
+    return value >= 0 && value <= 2 ? value : galHookTextIdleModeDefault;
+  }
+
+  int get galHookTextIdleMode => galHookTextIdleModeOf(
+    getPref(
+      'gal_hook_text_idle_mode',
+      defaultValue: galHookTextIdleModeDefault,
+    ),
+  );
+
+  Future<void> setGalHookTextIdleMode(int value) async {
+    await setPref('gal_hook_text_idle_mode', value.clamp(0, 2));
     notifyListeners();
   }
 

@@ -1,4 +1,5 @@
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_content_restore.dart'
     show findBookByTitleIdentity;
 import 'package:path/path.dart' as p;
@@ -16,7 +17,7 @@ import 'package:path/path.dart' as p;
 /// 载体身份（书 / PDF / 文本 / 漫画、图片型 EPUB 归漫画）不在这里判，交给导入层的
 /// `classifyImportCarrier`——与导入对话框、`fushi_cli library import` 同一判据。
 const Set<String> kExternalBookOpenExtensions = <String>{
-  '.epub',
+  ...kEpubContainerExtensions,
   '.pdf',
   '.txt',
   '.cbz',

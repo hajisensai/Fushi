@@ -75,6 +75,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/web_browser/web_browser_chrome_colors.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store_provider.dart';
+import 'package:fushi/src/web_browser/data/web_feeds_account_provider.dart';
 import 'package:fushi/src/web_browser/features/study/web_card_source.dart';
 import 'package:fushi/src/web_browser/features/web_browser_feature.dart';
 import 'package:fushi/src/web_browser/features/web_browser_features.dart';
@@ -1579,6 +1580,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         page,
         store: _store,
         prefs: _prefs,
+        feedsAccount: ref.read(webFeedsAccountProvider),
         onOpen: (Uri url, {bool newTab = false}) =>
             _navigate(url, newTab: newTab),
       ),

@@ -21,6 +21,10 @@ const String _toolRuntime =
 
 const Map<String, UnscopedListing>
 kUnscopedListings = <String, UnscopedListing>{
+  'fushi/test/sync/auto_backup_controller_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/asr/gpu_runtime_pack_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/build/android_engine_patch_guard_test.dart': (
     sites: 1,
@@ -383,8 +387,8 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/disk/open_paths.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/disk/room.dart': (sites: 5, reason: _toolRuntime),
   'fushi/tool/git_transfer.dart': (sites: 2, reason: _toolRuntime),
-  // 会话转交队列自己的作业目录（调度器状态目录下，运行时给）。
-  'fushi/tool/sched/sched_session_queue.dart': (sites: 2, reason: _toolRuntime),
+  // 会话转交队列自己的作业目录与给 --status 看的状态目录（调度器状态目录下，运行时给）。
+  'fushi/tool/sched/sched_session_queue.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
@@ -404,11 +408,14 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _toolRuntime,
   ),
   'fushi/tool/sched/sched_launch.dart': (
-    sites: 2,
+    sites: 1,
+    reason: 'schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
+  ),
+  'fushi/tool/sched/sched_source.dart': (
+    sites: 1,
     reason:
-        '行 404 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：toolDir 是 daemon 启动时由 '
-        'Platform.script 求出的 fushi/tool，追不到（列的就是 fushi/tool/sched，本文件经 import '
-        '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
+        'schedSourceFiles 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：toolDir 是运行时求出的 '
+        'fushi/tool，追不到（列的就是 fushi/tool/sched，用它的测试经 import 闭包已随它变）',
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/test_flow/git_changed_paths.dart': (
@@ -453,6 +460,12 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/test_flow/pre_push_ci_gates.dart': (
     sites: 1,
     reason: _toolRuntime,
+  ),
+  'fushi/tool/test_flow/shared_jobs.dart': (
+    sites: 1,
+    reason:
+        '列的是运行时给的那份检出里扩展 job 会拿到的文件，模式取自 main.yml 的 sparse-checkout；'
+        '被测时用的是测试自己建的 fixture 仓库',
   ),
   'fushi/tool/test_flow/suite_inputs.dart': (
     sites: 1,

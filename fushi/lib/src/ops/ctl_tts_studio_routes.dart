@@ -1,6 +1,7 @@
 import 'dart:io' show Directory, File, FileSystemEntity, FileSystemException;
 import 'dart:typed_data' show Uint8List;
 
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -72,6 +73,7 @@ import 'package:fushi/src/ops/tts_cast_submission.dart';
 ///   （改动记录随任务留在进程内，重启后撤销报 superseded）；
 /// - cast.voice.set / cast.line.set / cast.lines.set：条件撤销，凭据只记真正变了的条目
 ///   （`tts_cast_changes.dart`），之后又被改过的不覆盖；写法见 `tts_cast_submission.dart`；
+/// - cast.cues.set：同上，写的是选角表的 `cues`（没对上正文的字幕），不影响合成；
 /// - cast.avatar.*：同上；换下来的图片移进备份目录、撤销时放回
 ///   （`tts_cast_avatar_retention.dart`）。表情图不进选角表，按文件内容判有没有再被改过。
 List<FushiOp> buildTtsStudioOps(OpDescribeKit kit) =>
@@ -99,6 +101,7 @@ class TtsStudioOpsDeps {
     required this.volumes,
     required this.illustrations,
     required this.lockedWorks,
+    required this.cues,
   });
 
   factory TtsStudioOpsDeps.of(OpContext context) {
@@ -131,6 +134,8 @@ class TtsStudioOpsDeps {
       illustrations: (String bookKey) =>
           loadTtsCastAvatarSources(context.appModel.database, bookKey),
       lockedWorks: () => CtlLockedWorks.load(context.appModel.database),
+      cues: (String bookKey) =>
+          AudiobookRepository(context.appModel.database).cuesForBook(bookKey),
     );
   }
 
@@ -184,6 +189,9 @@ class TtsStudioOpsDeps {
 
   /// 一本书里能拿来框头像的插画（[loadTtsCastAvatarSources]）。
   final Future<List<TtsCastBookImage>> Function(String bookKey) illustrations;
+
+  /// 这本书有声书的全部字幕（库里的，匹配结果写在上面）。
+  final Future<List<AudioCue>> Function(String bookKey) cues;
 
   /// 遮任务读数用（起了任务之后书才上锁）。
   final Future<CtlLockedWorks> Function() lockedWorks;
@@ -305,6 +313,13 @@ List<FushiOp> buildTtsStudioOpsFor(OpDescribeKit kit, TtsStudioOpsDeps deps) {
       availabilityFor: deps.gates.writesUnless(isDryRunCall),
       handler: ctl.setLines,
       undo: ctl.castEditUndo(kTtsCastAnnotateFields),
+    ),
+    TtsStudioOps.cueLines.bind(availability: books, handler: ctl.cueLines),
+    TtsStudioOps.setCueLines.bind(
+      availability: books,
+      availabilityFor: deps.gates.writesUnless(isDryRunCall),
+      handler: ctl.setCueLines,
+      undo: ctl.castEditUndo(const <String>{'cues', 'roster'}),
     ),
     TtsStudioOps.illustrations.bind(
       availability: books,
@@ -1465,6 +1480,114 @@ class _TtsStudioCtl {
     }
     notifyTtsCastExternalEdit(bookKey);
     return (result: result, changes: changes);
+  }
+
+  // ── 没对上正文的字幕 ──
+
+  Future<Object?> cueLines(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastView view = await _view(bookKey);
+    final int? section = args.integer(TtsStudioOps.cueSection);
+    final bool all = args.boolean(TtsStudioOps.cueAll) ?? false;
+    final List<TtsCueRow> rows = <TtsCueRow>[
+      for (final TtsCueRow r in ttsCueRows(await deps.cues(bookKey)))
+        if ((all || r.at == null) && (section == null || r.section == section))
+          r,
+    ];
+    final int start = (args.integer(TtsStudioOps.castOffset) ?? 0).clamp(
+      0,
+      rows.length,
+    );
+    final int limit =
+        (args.integer(TtsStudioOps.castLimit) ??
+                TtsStudioOps.castLinesDefaultLimit)
+            .clamp(1, TtsStudioOps.castLinesMaxLimit);
+    final int end = (start + limit).clamp(0, rows.length);
+    return <String, Object?>{
+      'key': _wire(bookKey),
+      'total': rows.length,
+      'offset': start,
+      'cues': <Map<String, Object?>>[
+        for (final TtsCueRow r in rows.sublist(start, end)) view.cueJson(r),
+      ],
+      'nextOffset': end < rows.length ? end : null,
+    };
+  }
+
+  /// `cues` 的每一项。同一条给两次、缺编号 / rev / speaker、不认识的键都是 400。
+  static List<TtsCueSpeakerEdit> _cueEdits(List<Map<String, Object?>> items) {
+    final Map<String, TtsCueSpeakerEdit> out = <String, TtsCueSpeakerEdit>{};
+    for (final Map<String, Object?> item in items) {
+      final Object? cue = item['cue'];
+      final Object? rev = item['rev'];
+      final Object? speaker = item['speaker'];
+      if (cue is! String ||
+          rev is! String ||
+          rev.isEmpty ||
+          !item.containsKey('speaker') ||
+          (speaker != null && (speaker is! String || speaker.trim().isEmpty))) {
+        throw const CtlFailure.badRequest(
+          'cues 的每一项都要有 cue、rev（先用 tts.studio.cast.cues 读，CLI：tts-studio '
+          'cue-lines --json）与 speaker（角色名，null = 清掉）',
+        );
+      }
+      final Set<String> unknown = item.keys.toSet().difference(const <String>{
+        'cue',
+        'rev',
+        'speaker',
+        'emotion',
+      });
+      if (unknown.isNotEmpty) {
+        throw CtlFailure.badRequest('$cue 有不认识的字段：${unknown.join('、')}');
+      }
+      if (out.containsKey(cue)) throw CtlFailure.badRequest('同一条给了两次：$cue');
+      out[cue] = TtsCueSpeakerEdit(
+        cue: cue,
+        rev: rev,
+        speaker: speaker as String?,
+        emotion: ttsCastEmotionOf(item['emotion']),
+        keepEmotion: !item.containsKey('emotion'),
+      );
+    }
+    if (out.isEmpty) throw const CtlFailure.badRequest('cues 是空的');
+    return out.values.toList();
+  }
+
+  Future<Object?> setCueLines(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final bool dryRun = args.boolean(TtsStudioOps.castDryRun) ?? false;
+    final List<TtsCueSpeakerEdit> edits = _cueEdits(
+      args.objects(TtsStudioOps.cueAssignments) ??
+          const <Map<String, Object?>>[],
+    );
+    final Set<String> added = args
+        .strings(TtsStudioOps.newCueCharacters)
+        .toSet();
+    final List<TtsCueRow> rows = ttsCueRows(await deps.cues(bookKey));
+    final TtsCastView view = await _view(bookKey);
+    late ({int written, List<Map<String, Object?>> rejected}) result;
+    void edit(TtsCast cast) => result = applyTtsCueSpeakers(
+      view.of(cast),
+      rows,
+      edits,
+      newCharacters: added,
+      newCharacterHint: 'newCharacters 里列出（CLI 用 --new-character）',
+    );
+    final List<TtsCastChange> changes = dryRun
+        ? recordTtsCastChanges(TtsCast.fromJson(view.cast.toJson()), edit)
+        : await _editCast(
+            bookKey,
+            null,
+            (TtsCast cast, SeriesCastProfile? _) => edit(cast),
+          );
+    if (!dryRun) notifyTtsCastExternalEdit(bookKey);
+    return TtsMutationResult(<String, Object?>{
+      'key': _wire(bookKey),
+      'dryRun': dryRun,
+      'set': result.written,
+      'changed': changes.where((TtsCastChange c) => c.field == 'cues').length,
+      'rejected': result.rejected,
+    }, _editPayload(bookKey, null, dryRun ? const <TtsCastChange>[] : changes));
   }
 
   // ── 角色头像与表情图 ──

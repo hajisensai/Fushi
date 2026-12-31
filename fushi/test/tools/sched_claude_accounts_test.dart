@@ -476,6 +476,37 @@ void main() {
     ]) {
       expect(schedClaudeSession(other), isNull, reason: '$other');
     }
+    // However the link and the id are written.
+    for (final (Map<String, Object?> said, String link)
+        in <(Map<String, Object?>, String)>[
+          (
+            <String, Object?>{'claude_code_session_url': '$session?m=0'},
+            '$session?m=0',
+          ),
+          (
+            <String, Object?>{
+              'claude_code_session_url': 'https://claude.com/code/cse-1_a',
+            },
+            'https://claude.com/code/cse-1_a',
+          ),
+          (
+            <String, Object?>{
+              'claude_code_session_id': 'cse_0123-4567',
+              'claude_code_session_url': 'https://claude.ai.invalid/cse_1',
+            },
+            'https://claude.ai/code/cse_0123-4567',
+          ),
+        ]) {
+      expect(schedClaudeSession(jsonEncode(said)), link);
+    }
+    // What it was like is said, not what it said.
+    expect(
+      schedClaudeShape(
+        '{"claude_code_session_id":"cse_secret","url":"https://a.invalid/x/secret?t=1","n":1}',
+      ),
+      '{claude_code_session_id: cse..., 10 long; '
+      'url: link to a.invalid, 2 parts, 30 long, with a query; n: int}',
+    );
     reply = 'no json';
     log.clear();
     final String silent = await ask(2);
@@ -535,13 +566,16 @@ class _TestLink extends CloudLink {
   @override
   Future<void> look() async {}
   @override
-  Future<void> offer() async {
+  Future<bool> offer({
+    void Function(Map<int, CloudWanted> others)? asked,
+  }) async {
     offers++;
     entered?.complete();
     if (release != null) {
       await release!.future;
       completed.complete();
     }
+    return true;
   }
 
   @override

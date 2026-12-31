@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -204,6 +205,25 @@ void main() {
         lessThan(300),
         reason: full,
       );
+    }
+  });
+
+  test('已有卡片的查看 / 覆写 / 撤销：扩展凭据问得到，本 host 没有这项能力回 404（扩展据此退回新增 / 取消）', () async {
+    final String token = (await runtime.issueExtensionToken(
+      name: 'Chrome',
+    )).token;
+    for (final String path in kRemoteExistingCardPaths) {
+      const Map<String, Object?> body = <String, Object?>{
+        'noteId': 7,
+        'noteCollection': 'c',
+        'expression': '猫',
+      };
+      expect(
+        (await send('POST', path, password: token, json: body)).status,
+        404,
+        reason: path,
+      );
+      expect((await send('POST', path, json: body)).status, 401, reason: path);
     }
   });
 

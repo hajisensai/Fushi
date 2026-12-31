@@ -135,6 +135,16 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   ) => inner.writeMinedNoteFields(note, fields);
 
   @override
+  Future<MinedNoteOverwrite?> editMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => inner.editMinedNoteFields(note, fields);
+
+  @override
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) =>
+      inner.minedNoteMeta(note);
+
+  @override
   Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) =>
       inner.overwriteNoteTypeName(note);
 

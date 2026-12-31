@@ -86,32 +86,42 @@ const int kSrsPurgeChunk = 200;
 /// 全网一致），每 [kSrsPurgeChunk] 条一条内核命令、一笔（中途出错：已经做完的块留着，这一块整块不落）；它们
 /// 引用过的、此刻没有存活引用的媒体随后回收。[kept]：安全重建之后保留着的旧库里清不清
 /// （没清的份数在 [SrsPurgeReport.keptLibraries]）。
+///
+/// [only]：每一块清除前在写锁里再挑一遍，只清它交回的（默认整块都清）。[deferMedia]：没有 [mediaRoot] 但这份库的宿主有
+/// 媒体目录（远程复习的主机）——只把候选记下，下次维护（[srsPurgeExpiredTombstones]）回收。
 @useResult
 Future<SrsPurgeReport> srsPurgeNotesNow(
   SrsDbStore store,
   List<String> noteIds, {
   Directory? mediaRoot,
   Duration mediaGrace = kSrsMediaGcGrace,
+  bool deferMedia = false,
+  Future<List<String>> Function(List<String> chunk)? only,
   required SrsPurgeKept kept,
 }) async {
   final SrsPurgeReport report = SrsPurgeReport();
   // 清除会抹掉字段：先把它们此刻引用的媒体记进待回收集合（没有媒体目录的副本从不回收，不记）。
   final bool queued =
-      mediaRoot != null &&
+      (mediaRoot != null || deferMedia) &&
       (await store.queueMediaGcOf(notes: noteIds)).isNotEmpty;
   for (int i = 0; i < noteIds.length; i += kSrsPurgeChunk) {
     final List<String> chunk = noteIds.sublist(
       i,
       min(i + kSrsPurgeChunk, noteIds.length),
     );
-    report.keptLibraries = await store.sync2PurgeMany(
-      SrsEntityKind.note,
-      chunk,
-      kept: kept,
-    );
-    report.notes += chunk.length;
+    // 认与清在同一个独占区里：中间不会有写入（别的设备的恢复、本机的编辑）插进来。
+    await store.runExclusive(() async {
+      final List<String> targets = only == null ? chunk : await only(chunk);
+      if (targets.isEmpty) return;
+      report.keptLibraries = await store.sync2PurgeMany(
+        SrsEntityKind.note,
+        targets,
+        kept: kept,
+      );
+      report.notes += targets.length;
+    });
   }
-  if (queued) {
+  if (queued && mediaRoot != null) {
     report.mediaFiles = await _collectPendingMedia(
       store,
       mediaRoot,

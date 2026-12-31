@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/music/music_adopt_offers.dart';
+import 'package:fushi/src/media/music/music_adopt_prompt.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
@@ -19,7 +22,9 @@ import 'package:fushi/src/models/app_model.dart'
         dictionaryLookupProvider,
         interconnectNetworkCheckServicesProvider,
         localAudioProvider,
+        preferencesRepositoryProvider,
         syncHostProvider;
+import 'package:fushi/src/models/app_updates_host.dart' show AppUpdatesHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -179,6 +184,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/web_browser/data/web_feeds_account_provider.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart'
     show FushiFocusController, FushiFocusRoot;
 import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
@@ -669,6 +675,16 @@ class _HomePageState extends BasePageState<HomePage>
     // 配置 / 备份恢复刷新偏好、新手引导写回）：选中身份与共享 notifier 要跟着
     // 落到默认落地 tab，否则桌面标题栏 / macOS 侧栏 / ctl 仍报被关掉的 tab。
     listenTo(appModelNoUpdate, _onModuleVisibilityMaybeChanged);
+    // 后台扫描 / 下载入库在视频来源里发现了音乐：发通知，不弹窗。
+    final AppUpdatesHost updates = ref.read(appUpdatesProvider);
+    updates.notificationHandlers[kMusicAdoptNotificationPayload] =
+        _musicAdoptNotices.open;
+    onTeardown(() {
+      updates.notificationHandlers.remove(kMusicAdoptNotificationPayload);
+      _musicAdoptNotices.dispose();
+    });
+    listenTo(appModelNoUpdate, _watchMusicAdoptOffers);
+    _watchMusicAdoptOffers();
 
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
@@ -891,8 +907,10 @@ class _HomePageState extends BasePageState<HomePage>
         Timer.periodic(_periodicSyncInterval, (_) {
           _triggerFullAutoSync();
           _maybeSyncLeaderboard();
+          _submitWebFeedMarks();
         }),
       );
+      _submitWebFeedMarks();
 
       // Lapis 模板启动自动迁移：Fushi 基线/客制化变了且 Anki 端仍是 Fushi
       // 已知产物时，自动备份后推送新 styling（手改内容绝不自动覆盖，Anki 未
@@ -1176,6 +1194,13 @@ class _HomePageState extends BasePageState<HomePage>
     super.dispose();
   }
 
+  /// 把离线时标的 RSS 已读 / 收藏补发给聚合服务。没登录、没有待发送的就什么也不做；
+  /// 「浏览器」模块关着时不联网。
+  void _submitWebFeedMarks() {
+    if (!mounted || !appModel.moduleVisibility.isEnabled(ModuleId.web)) return;
+    unawaited(ref.read(webFeedsAccountProvider).submitPending());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -1195,6 +1220,7 @@ class _HomePageState extends BasePageState<HomePage>
       _reclaimHomeFocusIfOwned();
       // 回前台扫一轮到期的自动扫描来源（节流挡掉切窗口引起的高频 resumed）。
       unawaited(_sourceAutoScan.trigger(SourceAutoScanTrigger.resume));
+      _submitWebFeedMarks();
     } else if (AppLifecycleState.detached == state) {
       _videoScrapeRuntime.currentController?.markInterrupted();
     } else if (AppLifecycleState.paused == state) {
@@ -3538,6 +3564,20 @@ class _HomePageState extends BasePageState<HomePage>
       onVideoScanNoNew: () {
         if (mounted) _notifyVideoLibraryChanged();
       },
+    );
+  }
+
+  late final MusicAdoptNotices _musicAdoptNotices = MusicAdoptNotices(
+    context: () => appModelNoUpdate.navigatorKey.currentContext,
+    notifier: () => ref.read(appUpdatesProvider).systemNotifier,
+  );
+
+  /// 换过库（恢复备份 / 换数据根）后改盯新库；同一个库重复调用不做事。
+  void _watchMusicAdoptOffers() {
+    if (!appModelNoUpdate.isDatabaseReady) return;
+    _musicAdoptNotices.watch(
+      appModelNoUpdate.database,
+      MusicPreferences(ref.read(preferencesRepositoryProvider)),
     );
   }
 

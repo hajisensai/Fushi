@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "gamepad.h"
+#include "gamepad_filter.h"
 #include "utils.h"
 
 using namespace gamepad;
@@ -37,6 +38,18 @@ static std::string extract_js_name(const std::string& device_id) {
   return device_id.substr(pos + 1);
 }
 
+// A driver that does not answer keeps its device: only a node known to be a
+// pointer is left alone.
+static bool is_pointer(int file_descriptor) {
+  uint8_t count = 0;
+  uint16_t buttons[KEY_MAX - BTN_MISC + 1] = {};
+  if (ioctl(file_descriptor, JSIOCGBUTTONS, &count) < 0 ||
+      ioctl(file_descriptor, JSIOCGBTNMAP, buttons) < 0) {
+    return false;
+  }
+  return !gamepad::is_controller(buttons, count);
+}
+
 namespace gamepad {
 std::shared_ptr<GamepadInfo> open_gamepad(const std::string& device_id) {
   int file_descriptor = open(device_id.c_str(), O_RDONLY);
@@ -51,6 +64,13 @@ std::shared_ptr<GamepadInfo> open_gamepad(const std::string& device_id) {
     std::cerr << "Failed to get joystick name: " << strerror(errno)
               << std::endl;
     strcpy(name, "Unknown");
+  }
+
+  if (is_pointer(file_descriptor)) {
+    std::cout << "Not a gamepad (absolute pointer): " << device_id << " - "
+              << name << std::endl;
+    close(file_descriptor);
+    return nullptr;
   }
 
   std::string js_name = extract_js_name(device_id);

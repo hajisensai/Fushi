@@ -954,6 +954,8 @@ window.setSentenceContextMirror = function(prev, next) {
 // 上下文锁（宿主 MiningSentenceDraft.lock）：锁着时后面查的词都用锁住的那一段制卡。锁在「高级
 // 制卡」对话框里开关，这里只负责让人看得见：那颗按钮换成锁形并高亮。唯一写入口是宿主的推送。
 let sentenceContextLocked = false;
+const advancedMiningAvailable = () =>
+    window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
 function paintAdvancedMiningButton(button) {
     setButtonIcon(button, sentenceContextLocked ? 'lock' : 'tune');
     button.classList.toggle('is-on', sentenceContextLocked);
@@ -9512,8 +9514,6 @@ function createEntryHeader(entry, idx) {
     // overrides，宿主走 isDuplicateFor / findMatchingNotesFor），所以「+」已制卡不会让「+假名」也画 ✓，
     // 「+」那张还在后台写入也不挡「+假名」另起一张。快捷键 / 高级制卡回点 / 宿主刷新入口找的
     // `.mine-button` 只有一键「+」带，方案按钮挂 `.mine-scheme-button`。
-    const advancedMiningAvailable = () =>
-        window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
     // 词条在 :scope > .entry 里的稳定 DOM 序：与确认制卡回点的 fushiPopupMineEntryByIndex 同一套索引。
     const entryDomIndexOf = (button) => {
         const entryEl = button.closest('.entry');

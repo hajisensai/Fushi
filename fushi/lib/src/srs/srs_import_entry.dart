@@ -564,7 +564,7 @@ Future<void> openSrsExport(
     } else {
       FushiToast.show(msg: t.srs_export_done, severity: ToastSeverity.success);
     }
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('openSrsExport', e, stack);
     FushiToast.show(msg: t.srs_export_failed, severity: ToastSeverity.error);
   }

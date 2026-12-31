@@ -465,7 +465,7 @@ SettingsDestination buildReadingDestination() {
             // 抬到 128 给低视力/大屏用户留足空间（128px 已是任何屏上的超大字）。
             max: 128,
             step: 1,
-            defaultValue: 22,
+            defaultValue: ReaderSettings.defaultFontSize,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 1),
             value: (SettingsContext c) => c.readerSource.readerFontSize,
             format: (double v) => '${v.round()}',

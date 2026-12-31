@@ -79,6 +79,9 @@ import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_vie
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
     show pushAiSettingsPage;
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show pickSystemFilePath;
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_learning.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_candidate_scoring.dart'
     show LyricsScript;
@@ -88,7 +91,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart'
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
-    show MusicLyricsSource, pickCdgCompanion;
+    show MusicLyricsSource, kLyricFileExtensions, pickCdgCompanion;
 import 'package:fushi/src/media/music/music_clip_source.dart';
 import 'package:fushi/src/media/music/music_mining_origin.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -447,6 +450,7 @@ typedef _MusicMiningInputs = ({
   ({int startMs, int endMs})? trackClip,
   LyricTimeline? timeline,
   ({String furigana, String reading}) ruby,
+  bool speechLyrics,
   int lookupGeneration,
 });
 
@@ -663,7 +667,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         unawaited(_load(item));
       }),
     );
-    // 等转录的纯文本歌词自动对时跑完（[MusicLyricsService.autoSyncResults]）：提示结果。
+    // 等转录的歌词自动对时跑完（[MusicLyricsService.autoSyncResults]）：提示结果。
     ownSubscription(
       _service.autoSyncResults.listen(
         (MusicLyricsAutoSyncEvent e) => _showAutoSyncOutcome(e.outcome),
@@ -951,7 +955,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           extras: _lyricsExtras,
           hasLyrics: _lyrics?.timeline.lines.isNotEmpty ?? false,
           offset: (_lyrics?.timeline.isSynced ?? false)
-              ? MusicLyricsOffsetControl(offsetMs: _offset, nudge: _nudgeOffset)
+              ? MusicLyricsOffsetControl(
+                  offsetMs: _offset,
+                  nudge: _nudgeOffset,
+                  autoSync: musicLyricsCanAutoSync(_lyrics?.timeline)
+                      ? () => unawaited(_autoSyncLyrics())
+                      : null,
+                )
               : null,
         ),
       ),
@@ -1111,7 +1121,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       error = e;
     }
     if (!mounted || _loadedUid != item.trackUid) return;
-    // 生效的是不是自动对时存下的 LRC（字幕工作台据此给逐行微调）：与时间轴同一次载入，
+    // 生效的是不是自动对时存下的（字幕工作台据此给逐行微调）：与时间轴同一次载入，
     // 换曲 / 换来源 / 对时 / 微调后都跟着这份时间轴走，不另存一份会过期的标记。
     final bool autoSynced =
         r?.source == MusicLyricsSource.user &&
@@ -1528,6 +1538,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 current.text,
               ),
             ),
+      // 句子取自本机识别生成的歌词；切歌后 [_lyrics] 就是下一首的了。
+      speechLyrics: _lyrics?.source == MusicLyricsSource.asr,
       lookupGeneration: activeLookupGeneration,
     );
   }
@@ -1571,6 +1583,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       :trackClip,
       :timeline,
       ruby: lineRuby,
+      :speechLyrics,
       :lookupGeneration,
     ) = AdvancedMineFields.inputsOf<_MusicMiningInputs>(fields) ??
         _captureMiningInputs(overrides);
@@ -1726,6 +1739,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         documentTitle: item?.title,
         coverPath: cover,
         nsfwCover: nsfwCover,
+        speechSubtitle: speechLyrics,
         sentenceAudioPath: audioPath,
         // 音乐卡单独打 `music` 分类标签（所有者 2026-10-24），与收藏夹批量制卡
         // 的 ankiMiningSourceOf 同口径。
@@ -1930,30 +1944,62 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     List<MusicLyricsCandidate> candidates = await _service.localCandidates(ref);
     if (!mounted) return;
     if (candidates.isEmpty) {
-      final List<MusicLyricsCandidate>? found = await _runOnlineSearch(
-        () => _service.searchOnline(ref),
-      );
-      if (found == null) return;
-      candidates = found;
+      // 在线查询失败（错误已显示在歌词区）也照样往下：还能从文件选。
+      candidates =
+          await _runOnlineSearch(() => _service.searchOnline(ref)) ??
+          const <MusicLyricsCandidate>[];
     }
     if (!mounted) return;
-    final MusicLyricsCandidate? picked = await showFushiChoiceDialog(
-      context: _themedContext,
-      title: t.music_lyrics_choose_source,
-      icon: FushiIcons.lyrics,
-      message: candidates.isEmpty ? t.music_lyrics_no_candidates : null,
-      options: <FushiChoiceOption<MusicLyricsCandidate>>[
-        for (final MusicLyricsCandidate c in candidates)
-          FushiChoiceOption<MusicLyricsCandidate>(
-            value: c,
-            label: musicLyricsCandidateTitle(c.source, c.label),
-            subtitle: musicLyricsCandidateSubtitle(c, withTiming: true),
-          ),
-      ],
-    );
+    // 不留痕的曲目（主机上临时解锁的）存不下手动指定：不给「从文件选择」。
+    final bool canPickFile = MusicTrackPrivacy.pathMayLeaveTrace(ref.path);
+    final ({MusicLyricsCandidate? candidate})? choice =
+        await showFushiChoiceDialog(
+          context: _themedContext,
+          title: t.music_lyrics_choose_source,
+          icon: FushiIcons.lyrics,
+          message: candidates.isEmpty ? t.music_lyrics_no_candidates : null,
+          options: <FushiChoiceOption<({MusicLyricsCandidate? candidate})>>[
+            for (final MusicLyricsCandidate c in candidates)
+              FushiChoiceOption<({MusicLyricsCandidate? candidate})>(
+                value: (candidate: c),
+                label: musicLyricsCandidateTitle(c.source, c.label),
+                subtitle: musicLyricsCandidateSubtitle(c, withTiming: true),
+              ),
+            if (canPickFile)
+              FushiChoiceOption<({MusicLyricsCandidate? candidate})>(
+                value: (candidate: null),
+                label: t.music_lyrics_pick_file,
+                subtitle: t.music_lyrics_pick_file_hint,
+                icon: FushiIcons.folderOpen,
+              ),
+          ],
+        );
+    if (choice == null || !mounted) return;
+    final MusicLyricsCandidate? picked =
+        choice.candidate ?? await _pickLyricsFile(ref);
     if (picked == null) return;
     await _service.choose(item.trackUid, picked);
     await _afterSourceChanged(item);
+  }
+
+  /// 「从文件选择」：选中的歌词 / 字幕文件读成候选；取消返回 null，文件用不了提示后返回 null。
+  Future<MusicLyricsCandidate?> _pickLyricsFile(MusicLyricsTrackRef ref) async {
+    final String? path = await pickSystemFilePath(
+      context: _themedContext,
+      allowedExtensions: kLyricFileExtensions,
+    );
+    if (path == null) return null;
+    final MusicLyricsCandidate? candidate = await _service.fileCandidate(
+      ref,
+      path,
+    );
+    if (candidate == null) {
+      FushiToast.show(
+        msg: t.music_lyrics_pick_file_unusable,
+        severity: ToastSeverity.error,
+      );
+    }
+    return candidate;
   }
 
   /// 「搜索在线歌词」：先让用户改关键词（默认填曲目元数据；YouTube 翻唱、视频标题与歌名
@@ -2059,18 +2105,18 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// 纯文本歌词自动对时（拍板台 niQk_Ns4OV）：拿这首的生成字幕当时间参照逐行对时间，存成
-  /// 本地 LRC。还没有生成字幕时先开生成面板，转录落库后服务接着对（结果经
+  /// 歌词自动对时（拍板台 niQk_Ns4OV、vvXkGg78Ab）：拿这首的生成字幕当时间参照对时间，另存一份。
+  /// 还没有生成字幕时先开生成面板，转录落库后服务接着对（结果经
   /// [MusicLyricsService.autoSyncResults] 回来提示）。
   Future<void> _autoSyncLyrics() async {
     final MusicPlayItem? item = _engine.current;
-    final LyricTimeline? plain = _lyrics?.timeline;
-    if (item == null || _autoSyncing || !musicLyricsCanAutoSync(plain)) return;
+    final LyricTimeline? lyrics = _lyrics?.timeline;
+    if (item == null || _autoSyncing || !musicLyricsCanAutoSync(lyrics)) return;
     final MusicLyricsTrackRef ref = musicLyricsTrackRefOf(item);
     setState(() => _autoSyncing = true);
     final MusicLyricsAutoSyncOutcome outcome;
     try {
-      outcome = await _service.autoSyncPlainLyrics(ref, plain!);
+      outcome = await _service.autoSyncLyrics(ref, lyrics!);
     } on Object catch (e) {
       FushiToast.show(
         msg: t.music_lyrics_auto_sync_failed(error: e.toString()),
@@ -2085,7 +2131,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         _showAutoSyncOutcome(outcome);
         return;
       }
-      _service.autoSyncWhenGenerated(ref, plain);
+      _service.autoSyncWhenGenerated(ref, lyrics);
       FushiToast.show(
         msg: t.music_lyrics_auto_sync_waiting,
         severity: ToastSeverity.info,
@@ -2109,7 +2155,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         t.music_lyrics_auto_sync_unreliable,
         ToastSeverity.warning,
       ),
-      MusicLyricsAutoSyncStatus.noPlainLyrics => (
+      MusicLyricsAutoSyncStatus.noLines => (
         t.music_lyrics_auto_sync_no_lines,
         ToastSeverity.warning,
       ),
@@ -2131,7 +2177,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   List<AudioCue> _studioSecondary = const <AudioCue>[];
   SubtitleContentLanguage _studioLanguage = SubtitleContentLanguage.unknown;
 
-  /// 当前显示的歌词是自动对时存下的 LRC（工作台据此给逐行微调）。随 [_load] 与 [_lyrics]
+  /// 当前显示的歌词是自动对时存下的（工作台据此给逐行微调）。随 [_load] 与 [_lyrics]
   /// 一起更新。
   bool _lyricsAutoSynced = false;
 
@@ -2219,9 +2265,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       actions: VideoSubtitleStudioActions(
         toolset: VideoSubtitleStudioToolset.music,
         generate: _canGenerateSubtitles ? _generateSubtitles : null,
-        syncPlainText: _autoSyncLyrics,
+        syncLyrics: _autoSyncLyrics,
         // 工作台开着时会换曲、对完时间：可用与否按当前这份歌词现算。
-        canSyncPlainText: () => musicLyricsCanAutoSync(_lyrics?.timeline),
+        canSyncLyrics: () => musicLyricsCanAutoSync(_lyrics?.timeline),
         setCueStart: _studioSetCueStart,
         canSetCueStart: () => _lyricsAutoSynced,
       ),
@@ -3750,7 +3796,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           label: t.music_subtitle_generate,
           icon: FushiIcons.subtitles,
         ),
-      // 纯文本歌词（没有时间轴）：按这首的本机转录逐行对时（拍板台 niQk_Ns4OV）。
+      // 按这首的本机转录对时间：纯文本与时间不准的都能对（拍板台 niQk_Ns4OV、vvXkGg78Ab）。
       if (musicLyricsCanAutoSync(_lyrics?.timeline))
         FushiChoiceOption<int>(
           value: 7,
@@ -3969,7 +4015,8 @@ class _DiscArtLookup extends StatefulWidget {
     required this.builder,
   });
 
-  /// 当前曲目所属的曲库专辑；插件 / 服务器曲目为 null（没有盘面图）。
+  /// 当前曲目所属的曲库专辑（已配对设备的曲目是那台设备上的专辑，盘面图由目录发布）；插件 /
+  /// 服务器曲目为 null（没有盘面图）。
   final String? albumUid;
 
   /// 当前曲目路径（现找盘面图用）。
@@ -4110,6 +4157,8 @@ class _SpinningDiscState extends State<_SpinningDisc>
           dimension: size,
           child: MusicDiscFace(
             path: discArt,
+            coverPath: widget.coverPath,
+            embeddedFromPath: widget.embeddedFromPath,
             turns: _turn,
             shadows: <BoxShadow>[
               BoxShadow(

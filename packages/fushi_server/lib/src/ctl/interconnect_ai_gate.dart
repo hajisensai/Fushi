@@ -21,7 +21,7 @@ class InterconnectAiGate implements CtlTransport {
   final Set<String> _submitted = <String>{};
 
   static const AiFeatureAgentPath _path = AiFeatureAgentPath.unavailable(
-    '直连互联时没有写回操作，也没法让对端跳过 AI；字幕任务可以加 --no-ai',
+    '直连互联时没有写回操作，也没法让主机跳过 AI；字幕任务可以加 --no-ai',
   );
 
   static final AiAgentRouteHost _host = AiAgentRouteHost(

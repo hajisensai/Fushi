@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "تصفح مانغا الجهاز الآخر",
   "import_method_audiobook": "كتاب صوتي",
   "import_method_audiobook_desc": "يفتح \"استيراد كتاب\" مع توسيع قسم الصوت والترجمة",
-  "import_method_book_desc": "كتب EPUB أو PDF أو نصية أو كتب ترجمات؛ ويمكن إرفاق الصوت معها",
+  "import_method_book_desc": "كتب EPUB أو MOBI أو PDF أو نصية أو كتب ترجمات؛ ويمكن إرفاق الصوت معها",
   "import_method_dict_download_desc": "تصفح القواميس الموصى بها وتنزيلها",
   "import_method_dict_files_desc": "ملفات Yomitan ZIP وملفات القواميس الأخرى",
   "import_method_dict_folder_desc": "استيراد كل القواميس في مجلد",

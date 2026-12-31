@@ -137,7 +137,6 @@ const Map<String, String> _exempt = <String, String>{
   'archiveVideoBooks': '先删文件、后写库，断电后可重做',
   'deleteCompletedInterconnectDownloadFiles': '删的是没有库行引用的孤儿下载文件',
   'complete': '删的是刚落地、没写进库的文件',
-  'importDictionaryArchive': '导入覆盖：先换目录、后写库，断电后可重做',
 };
 
 /// 主库以 `synchronous=NORMAL` 打开：提交成功不等于已落盘。库里先放手、随后删掉旧文件的

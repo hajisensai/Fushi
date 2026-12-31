@@ -69,6 +69,38 @@ void main() {
       expect(rows.single.sourceId, isNull);
     });
 
+    test('Kindle 书与 EPUB 同一个子命令；import auto 按内容分书 / 漫画', () async {
+      String sample(String name) => p.normalize(
+        p.absolute(
+          '..',
+          '..',
+          'native',
+          'fushi_compute',
+          'testdata',
+          'kindle',
+          name,
+        ),
+      );
+      expect(
+        await h.run(module, <String>[
+          'import',
+          'epub',
+          sample('novel_kf8.azw3'),
+        ]),
+        0,
+        reason: '${h.err}',
+      );
+      expect((await books()).single.title, '試験の本');
+      expect(
+        (await routeAutoImport(sample('novel_kf7.mobi'))).kind,
+        AutoImportKind.novel,
+      );
+      expect(
+        (await routeAutoImport(sample('comic_joint.mobi'))).kind,
+        AutoImportKind.mangaLocal,
+      );
+    });
+
     test('同名再导一次按 DuplicatePolicy.skip() 跳过：不报错、不出副本', () async {
       final String epub = p.join(h.tmp.path, 'a.epub');
       writeTestEpub(epub, 'Same');

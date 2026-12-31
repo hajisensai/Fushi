@@ -1853,10 +1853,17 @@ class AppVideoSubtitleService {
       consistencyOnly: consistencyOnly,
     );
     final AppSubtitleOutputSink sink = _sinkOf(target);
-    job.mirror = _jobRegistry.start(
-      kind: sink.mirrorKind,
-      bookUid: sink.mirrorSubject(target),
-    )..onCancel = job.cancel;
+    job.mirror =
+        _jobRegistry.start(
+            kind: sink.mirrorKind,
+            bookUid: sink.mirrorSubject(target),
+          )
+          ..onCancel = job.cancel
+          ..works = <String>{
+            for (final AppVideoSubtitleEpisode e in target.episodes) ?e.bookUid,
+            for (final AppVideoSubtitleUnavailable u in target.unavailable)
+              ?u.bookUid,
+          };
     _active = job;
     _latestByTarget[target.key] = job;
     unawaited(_run(job, provider, cloud));

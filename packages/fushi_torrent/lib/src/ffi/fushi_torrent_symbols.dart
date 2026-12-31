@@ -33,6 +33,7 @@ const List<String> kFushiTorrentSymbols = <String>[
   'ht_apply_first_last_priority',
   'ht_torrent_peers',
   'ht_apply_ip_filter',
+  'ht_set_upload_blocklist',
   'ht_remove_torrent',
   'ht_rename_file',
   'ht_move_storage',

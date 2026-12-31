@@ -451,6 +451,7 @@ class _AppPureAudioHandoff implements PureAudioHandoffPort {
     required List<String> videoMediaDirs,
     required List<String> videoFilePaths,
   }) async => (await _intake.adoptVideoSourceAudio(
+    consent: MusicAdoptConsent.byPreference,
     owner: owner,
     reconcile: reconcile,
     oneShot: oneShot,
@@ -467,6 +468,7 @@ class _AppPureAudioHandoff implements PureAudioHandoffPort {
     required List<String> videoMediaDirs,
     required List<String> videoFilePaths,
   }) async => (await _intake.adoptRemoteVideoSourceAudio(
+    consent: MusicAdoptConsent.byPreference,
     videoSource: videoSource,
     scanRoot: scanRoot,
     audioPaths: audioPaths,

@@ -6,13 +6,14 @@
 //! 不入队。
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::dom::{AttrKey, AttrMap, Attrs, Ns};
+use super::dom::{AttrKey, AttrMap, Attrs, Meter, Ns};
 use super::entities::ENTITIES;
 use super::{ParseFailure, Res};
-use crate::parse::dart_lower::dart_lower_str;
+use crate::parse::dart_lower::{dart_lower_eq, dart_lower_str};
 
 pub struct StartTag {
     pub name: String,
@@ -235,6 +236,8 @@ pub struct Tokenizer {
     attribute_value: String,
     /// 本轮 `moveNext` 期间的「当前节点不在 HTML 命名空间」（CDATA 段的前提）。
     cdata_allowed: bool,
+    /// 与树共用的用量计。
+    meter: Rc<Meter>,
 }
 
 pub(crate) fn decode_character_references(text: &str) -> String {
@@ -286,7 +289,13 @@ impl Tokenizer {
             attribute_name: String::new(),
             attribute_value: String::new(),
             cdata_allowed: false,
+            meter: Rc::default(),
         }
+    }
+
+    pub(super) fn with_meter(mut self, meter: Rc<Meter>) -> Tokenizer {
+        self.meter = meter;
+        self
     }
 
     // ---- HtmlInputStream ----
@@ -345,12 +354,15 @@ impl Tokenizer {
         }
     }
 
-    fn add_attribute(&mut self, name: &str) {
+    fn add_attribute(&mut self, name: &str) -> Res<()> {
+        // 两个字节的输入就能写出一条属性；一个标签里有多少条由输入定，所以逐条查。
+        self.meter.reserve_attribute(0)?;
         let attrs = self.attributes.get_or_insert_with(Vec::new);
         self.attribute_name.clear();
         self.attribute_name.push_str(name);
         self.attribute_value.clear();
         attrs.push((None, String::new()));
+        Ok(())
     }
 
     fn tag_name_mut(&mut self) -> &mut String {
@@ -362,7 +374,8 @@ impl Tokenizer {
 
     fn token_is_appropriate(&self) -> bool {
         match &self.current {
-            Current::Tag { name, .. } => dart_lower_str(name) == dart_lower_str(&self.buffer),
+            // 每读一个字符问一次：不能每次都给越来越长的缓冲建小写副本。
+            Current::Tag { name, .. } => dart_lower_eq(name, &self.buffer),
             _ => false,
         }
     }
@@ -515,10 +528,20 @@ impl Tokenizer {
                     self.add(Token::EndTag(name.clone()));
                 } else {
                     let mut data = AttrMap::default();
-                    for (n, v) in attributes.into_iter().flatten() {
+                    let attributes = attributes.unwrap_or_default();
+                    // 重名取第一个。多的时候用集合查重：逐个在表里找，一个带几十万属性的标签就是平方级。
+                    let mut seen = (attributes.len() > 32).then(HashSet::new);
+                    for (n, v) in attributes {
                         // 名字总在离开属性名状态时写入；防御性地按 Dart 的 `attr.name!` 处理。
                         let n = n.unwrap_or_default();
-                        data.put_if_absent(AttrKey::Plain(n), v);
+                        match &mut seen {
+                            Some(seen) => {
+                                if seen.insert(n.clone()) {
+                                    data.entries.push((AttrKey::Plain(n), v));
+                                }
+                            }
+                            None => data.put_if_absent(AttrKey::Plain(n), v),
+                        }
                     }
                     self.add(Token::StartTag(StartTag {
                         name: name.clone(),
@@ -1007,22 +1030,22 @@ impl Tokenizer {
                         self.chars_until(|c| !is_space_char(c));
                     }
                     Some(c) if is_letter(data) => {
-                        self.add_attribute(&c.to_string());
+                        self.add_attribute(&c.to_string())?;
                         self.state = S::AttributeName;
                     }
                     Some('>') => self.emit_current_token(),
                     Some('/') => self.state = S::SelfClosingStartTag,
                     None => self.state = S::Data,
                     Some(c @ ('\'' | '"' | '=' | '<')) => {
-                        self.add_attribute(&c.to_string());
+                        self.add_attribute(&c.to_string())?;
                         self.state = S::AttributeName;
                     }
                     Some('\0') => {
-                        self.add_attribute("\u{FFFD}");
+                        self.add_attribute("\u{FFFD}")?;
                         self.state = S::AttributeName;
                     }
                     Some(c) => {
-                        self.add_attribute(&c.to_string());
+                        self.add_attribute(&c.to_string())?;
                         self.state = S::AttributeName;
                     }
                 }
@@ -1072,17 +1095,17 @@ impl Tokenizer {
                     Some('=') => self.state = S::BeforeAttributeValue,
                     Some('>') => self.emit_current_token(),
                     Some(c) if is_letter(data) => {
-                        self.add_attribute(&c.to_string());
+                        self.add_attribute(&c.to_string())?;
                         self.state = S::AttributeName;
                     }
                     Some('/') => self.state = S::SelfClosingStartTag,
                     Some('\0') => {
-                        self.add_attribute("\u{FFFD}");
+                        self.add_attribute("\u{FFFD}")?;
                         self.state = S::AttributeName;
                     }
                     None => self.state = S::Data,
                     Some(c) => {
-                        self.add_attribute(&c.to_string());
+                        self.add_attribute(&c.to_string())?;
                         self.state = S::AttributeName;
                     }
                 }

@@ -9,8 +9,10 @@ library;
 
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show VideoDownloadSubscriptionRow;
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 
+import 'package:fushi/src/ops/ctl_locked_downloads.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 订阅操作（路由由 [FushiOp.route] 派生，挂在 `buildDomainOpRoutes` 下）。
@@ -21,5 +23,32 @@ List<FushiOp> buildDownloadSubscriptionOps(OpContext context) =>
         host: () =>
             context.appModel.downloadCenter.full.appDownloadHost.subscriptions,
         availability: context.gates.downloadCenter,
+        mask: () async {
+          final CtlLockedDownloads locked = await CtlLockedDownloads.load(
+            context.appModel.database,
+          );
+          return (
+            VideoDownloadSubscriptionRow row,
+            Map<String, Object?> wire,
+          ) => locked.works.row(
+            wire,
+            hidden: locked.hidesSubscription(row.subscriptionId),
+            keep: _lockedKeep,
+          );
+        },
       ),
     );
+
+/// 上锁作品的订阅还给的字段：拿它停用、删除，看它还在不在检查。
+const Set<String> _lockedKeep = <String>{
+  'subscriptionId',
+  'mediaKind',
+  'mode',
+  'enabled',
+  'nextCheckAt',
+  'lastCheckedAt',
+  'lastMatchedAt',
+  'fulfilledAt',
+  'retryCount',
+  'itemCounts',
+};

@@ -10,6 +10,8 @@ import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_cloud_standing.dart';
 import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_dist_job.dart' show kSchedUnavailableExit;
+import '../../tool/sched/sched_entry.dart';
 import '../../tool/sched/sched_health.dart';
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
@@ -8151,6 +8153,189 @@ void main() {
       await lb.release();
     });
 
+    /// As a newer released scheduler's client does.
+    Future<void> replace(SchedDaemon d) async {
+      final SchedEndpoint ep = SchedEndpoint.read(
+        Directory('${tmp.path}/sched'),
+      )!;
+      final SchedWire w = SchedWire(
+        await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+      );
+      w.send(
+        schedMessage('hello', <String, Object?>{
+          'proto': kSchedProtocol,
+          'generation': kSchedGeneration + 1,
+          'token': ep.token,
+          'pid': pid,
+          'purpose': kSchedRetireReleased,
+        }),
+      );
+      expect((await w.messages.first)['t'], 'retiring');
+      await w.close();
+      expect(d.retiring, isTrue);
+    }
+
+    /// What an entry makes of a job: the code of its end, 0 once it ran here.
+    Future<int> runs(SchedClient c, SchedJobRequest r) async {
+      final SchedJobHandle h = c.submit(r);
+      await for (final SchedJobEvent e in h.events) {
+        if (e is SchedJobEnded) return kSchedUnavailableExit;
+        if (e is SchedRunLocal && h.localBegan(e.task)) {
+          h.localDone(e.task, exitCode: 0, ran: Duration.zero);
+        }
+        if (e is SchedJobDone) {
+          h.cancel();
+          return 0;
+        }
+      }
+      return kSchedUnavailableExit;
+    }
+
+    // 2026-12-31: a scheduler that had been replaced went on with its own queue
+    // for 40 minutes, next to the new one's.
+    test('what nothing of has begun goes on to the next scheduler, however '
+        'often, and keeps its place; what has begun and what an older client '
+        'asked for stay', () async {
+      final SchedDaemon d1 = await startDaemon();
+      final SchedClient a = await connect();
+      final SchedLease la = await a.lease(leaseReq('a'));
+      // An older client says no `sinceMs`: it would ask again once only.
+      final SchedClient b = await connect();
+      final Future<int> old = runs(b, jobReq(1));
+      SchedDaemon d = d1;
+      int dials = 0;
+      Future<SchedClient> dial() async {
+        dials++;
+        // As a client starts one where there is none.
+        await _until(() => !d.retiring, what: 'a scheduler');
+        return connect();
+      }
+
+      final SchedEntry jobs = await SchedEntry.open('job', connect: dial);
+      final SchedEntry leases = await SchedEntry.open('lease', connect: dial);
+      int bodies = 0;
+      final Future<int> job = jobs.runJob((SchedClient c) {
+        bodies++;
+        return runs(c, jobReq(1));
+      });
+      final Future<SchedLease> lease = leases.lease(leaseReq('l'));
+      // With the one that runs.
+      await _until(() => d1.debugWorld().jobs.length == 4, what: 'all asked');
+      final Set<int> since = <int>{
+        for (final SchedJob j in d1.debugWorld().jobs) j.submittedUs,
+      };
+      // The last has room for them.
+      for (final int slots in <int>[1, 3]) {
+        await replace(d);
+        d = await startDaemon(slots: slots);
+        if (slots > 1) break;
+        await _until(
+          () => d.debugWorld().jobs.length == 2,
+          what: 'both with the next one',
+        );
+        expect(
+          since,
+          containsAll(<int>[
+            for (final SchedJob j in d.debugWorld().jobs) j.submittedUs,
+          ]),
+        );
+        expect(d1.debugWorld().jobs, hasLength(2), reason: 'the older one\'s');
+      }
+      expect(await job.timeout(const Duration(seconds: 20)), 0);
+      final SchedLease got = await lease.timeout(const Duration(seconds: 20));
+      expect((bodies, dials), (3, 6));
+      await got.release();
+      // The older client's is run by the scheduler it asked.
+      expect(d1.debugWorld().jobs, hasLength(2));
+      await la.release();
+      expect(await old.timeout(const Duration(seconds: 20)), 0);
+      await d1.done.timeout(const Duration(seconds: 10));
+    });
+
+    test('a scheduler of before that: it takes what says since when it is '
+        'wanted, and that it does not take more for being replaced is no '
+        'failure, twice either', () async {
+      final ServerSocket old = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(old.close);
+      final List<Map<String, Object?>> asked = <Map<String, Object?>>[];
+      old.listen((Socket s) {
+        final SchedWire w = SchedWire(s);
+        w.messages.listen((Map<String, Object?> m) {
+          if (m['t'] == 'hello') {
+            w.send(
+              schedMessage('welcome', <String, Object?>{
+                'proto': kSchedProtocol,
+                'generation': 103,
+                'pid': pid,
+                'session': 's1',
+                'hash': 'h',
+                'delegate': kSchedDelegateProtocol,
+              }),
+            );
+          } else if (m['t'] == 'submit') {
+            asked.add(m);
+            w.send(
+              schedMessage('failed', <String, Object?>{
+                'id': m['id'],
+                'why': 'the scheduler is retiring',
+                'retiring': true,
+              }),
+            );
+          }
+        });
+      });
+      await startDaemon(stateName: 'sched-dev/p', drivesRemotes: false);
+      Directory('${tmp.path}/sched').createSync(recursive: true);
+      File('${tmp.path}/sched/endpoint.json').writeAsStringSync(
+        jsonEncode(
+          SchedEndpoint(
+            port: old.port,
+            pid: pid,
+            proto: kSchedProtocol,
+            generation: 103,
+            token: 't',
+            hash: 'h',
+          ).toJson(),
+        ),
+      );
+      final _FakeRemote r1 = _FakeRemote('r1')
+        ..memTotalMb = 16384
+        ..autoFinish = true;
+      int dials = 0;
+      final SchedEntry e = await SchedEntry.open(
+        'job',
+        connect: () async {
+          if (++dials == 3) {
+            await startDaemon(remotes: <SchedRemote>[r1]);
+          }
+          final SchedClient c = SchedClient.privateScope(
+            own: await schedConnectAt(
+              Directory('${tmp.path}/sched-dev/p'),
+              purpose: 'test',
+            ),
+            link: SchedDelegateLink(
+              heavyDir: tmp,
+              toolDir: null,
+              environment: env(),
+              distConfig: null,
+            ),
+          );
+          clients.add(c);
+          return c;
+        },
+      );
+      final int code = await e
+          .runJob((SchedClient c) => runs(c, jobReq(1, localAllowed: false)))
+          .timeout(const Duration(seconds: 30));
+      expect((code, dials, r1.runCount), (0, 3, 1));
+      expect(asked, hasLength(2));
+      expect(asked.first['sinceMs'], isA<int>());
+      expect(asked.last['sinceMs'], asked.first['sinceMs']);
+    });
+
     test('only one daemon holds daemon.lock (in process and across '
         'processes)', () async {
       await startDaemon();
@@ -8281,10 +8466,11 @@ Duration? _noEta(
 Future<void> _until(
   bool Function() cond, {
   Duration timeout = const Duration(seconds: 10),
+  String what = 'condition',
 }) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!cond()) {
-    if (sw.elapsed > timeout) fail('condition not met within $timeout');
+    if (sw.elapsed > timeout) fail('$what not met within $timeout');
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
 }

@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
@@ -85,6 +86,7 @@ import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart'
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
+import 'package:fushi_server/src/word_audio_host.dart';
 import 'package:fushi_server/src/anki_landing.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -443,6 +445,8 @@ class HeadlessHost {
     } catch (e, stack) {
       engineLog.log('HeadlessHost.localAudioIdentity', e, stack);
     }
+    // 大库头一次补查询索引要几秒，后台先做，免得第一次查发音等它。
+    unawaited(wordAudio.prepareLibraries());
     // 远程更新的启动收尾（还原中断的换包、删旧文件）不在这里：它必须先于开库，
     // 在 withServerRuntime 里做（server_update_recovery.dart）。
 
@@ -579,7 +583,8 @@ class HeadlessHost {
     }
     _dictionaries = dictionaries;
 
-    // Anki 落地 / 互联制卡共用一份同步客户端会话；没带 fushi-anki-sync 时制卡路由不接线。
+    // Anki 落地 / 互联制卡共用一份同步客户端会话；卡也可以改发到用户自己电脑上的 Anki
+    // （[ServerExternalAnki]）；两样都没有、也没有复习库时制卡路由当没接线。
     final ServerAnkiLanding anki = ServerAnkiLanding(
       prefs: prefs,
       db: db,
@@ -601,6 +606,7 @@ class HeadlessHost {
       onPublished: () => _server?.notifySrsChanged(),
       series: _videoSeries,
       deviceName: () => config.deviceName,
+      mayPurge: InterconnectOwnerDeviceStore(db).isSrsPurgePeerToken,
       rwkvHttpClient: _srsRwkvHttpClient,
       migration: _srsMigration ?? const SrsNativeGen4MigrationBackend(),
     );
@@ -686,6 +692,7 @@ class HeadlessHost {
       remoteLookupService: HostProvided<FushiRemoteLookupService>(
         ServerRemoteLookupService(
           dictionaries,
+          wordAudio: wordAudio,
           // 运行期现读：WebUI / `ctl settings set` 改完即生效。
           scriptVariantsEnabled: () => config.lookupChineseScriptVariants,
         ),
@@ -705,8 +712,8 @@ class HeadlessHost {
         PrefExtensionPopupAppearance(prefs, locale: () => outputLanguage),
       ),
       // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
-      // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
-      // profile），手机可挑落点；两样都没配时回 notConfigured。
+      // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）、用户电脑上的 Anki，或服务端复习库（`srs:` 段选的
+      // profile），手机可挑落点；都没配时回 notConfigured。
       miningService: HostProvided<FushiRemoteMiningService>(
         _mining = ServerRemoteMiningService.forHost(
           landing: anki,
@@ -1124,13 +1131,19 @@ class HeadlessHost {
 
   // ── 库服务 ────────────────────────────────────────────────────────────
 
-  /// 本地音频库的存储中转登记（BUG-2815）：库副本落 `<support>/local_audio/local_audio_<n>.db`、
-  /// 登记落 `local_audio_dbs` 偏好——与 app 的 `LocalAudioManager` 同目录同键，
-  /// 服务端不做查词发音，只存、列、导出、删。
+  /// 本地音频库登记（BUG-2815）：库副本落 `<support>/local_audio/local_audio_<n>.db`、
+  /// 登记落 `local_audio_dbs` 偏好——与 app 的 `LocalAudioManager` 同目录同键。存、列、导出、
+  /// 删之外，[wordAudio] 也从这里查发音。
   late final LocalAudioLibraryStore localAudio = LocalAudioLibraryStore(
     db: db,
     prefs: prefs,
     databaseDirectory: paths.localAudioLibraries,
+  );
+
+  /// 单词发音（本地音频库 + 管理员配的在线来源）。
+  late final ServerWordAudio wordAudio = ServerWordAudio(
+    prefs: prefs,
+    libraries: () => localAudio.entries,
   );
 
   /// 互联推送与 WebUI 共用的那一个库服务实例：删词典等改动都经它的库锁与引擎重载。

@@ -25,6 +25,8 @@ import 'package:fushi/src/media/listening_reminder_app.dart'
     show enableListeningReminder;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kAudiobookRelistenNormalSpeedPref;
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
@@ -150,7 +152,7 @@ SettingsDestination buildListeningDestination() {
             title: t.audiobook_relisten_normal_speed,
             subtitle: t.audiobook_relisten_normal_speed_hint,
             icon: FushiIcons.replay,
-            defaultValue: true,
+            defaultValue: kAudiobookRelistenNormalSpeedPref.defaultValue,
             value: (SettingsContext settingsContext) =>
                 settingsContext.prefs.audiobookRelistenNormalSpeed,
             onChanged: (SettingsContext settingsContext, bool value) async {

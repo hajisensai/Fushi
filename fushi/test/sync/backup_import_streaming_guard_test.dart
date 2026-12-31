@@ -14,6 +14,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_mask.dart';
 import 'backup_service_source_corpus.dart';
 
 void main() {
@@ -80,11 +81,24 @@ void main() {
         isTrue,
         reason: '走 rawContent 分块流式，不得整条目 materialize',
       );
+      // 解压在共用的有界解码器里（按实际解出的字节封顶），条目分块喂给它。
       expect(
-        RegExp(
-          r'ZLibCodec\(\s*raw:\s*true,\s*\)\s*\.decoder',
-        ).hasMatch(nativeZip),
-        isTrue,
+        DartSource.library(
+          '../packages/fushi_engine/lib/utils/archive/native_zip.dart',
+        ).bodyCode('writeZipEntryStreaming'),
+        allOf(
+          contains('ZipEntryDecoder('),
+          contains('forEachRawZipChunk(raw, decoder.add)'),
+        ),
+        reason: '条目必须分块喂给 ZipEntryDecoder',
+      );
+      expect(
+        maskComments(
+          read(
+            '../packages/fushi_engine/lib/utils/archive/zip_entry_decoder.dart',
+          ),
+        ),
+        contains('ZLibDecoder(raw: true).startChunkedConversion('),
         reason: 'DEFLATE 条目必须用原生 zlib 解压',
       );
     });

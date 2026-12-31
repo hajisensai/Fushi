@@ -7,10 +7,12 @@ import 'package:fushi_cli/src/commands/ctl_json_input.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
+import 'package:fushi_cli/src/ops/specs/srs_conflict_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_trash_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
 
 /// app 与 server admin 共用 engine 的 SRS 路由和同一份命令声明。
@@ -222,12 +224,47 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     localizedRender: _renderPending,
   ),
   CtlCommandSpec(
+    name: 'trash',
+    summary: '列出还能恢复的已删除笔记，最近删除的在前（默认 50 条）',
+    summaryEn:
+        'Deleted notes that can still be restored, most recent first (50 by default)',
+    usage: '[条数] [跳过几条]',
+    usageEn: '[count] [skip]',
+    op: SrsTrashOps.list,
+    call: _callTrash,
+    localizedRender: _renderTrash,
+  ),
+  CtlCommandSpec(
+    name: 'trash-restore',
+    summary: '恢复已删除的笔记，连同卡片与复习记录；写入可撤销记录',
+    summaryEn:
+        'Restore deleted notes with their cards and review history (undoable)',
+    usage: '(--all | --note <id>...)',
+    op: SrsTrashOps.restore,
+    configure: _configureTrash,
+    call: _callTrashRestore,
+    localizedRender: _renderTrashRestore,
+  ),
+  CtlCommandSpec(
+    name: 'trash-purge',
+    summary: '在所有设备上永久删除已删除的笔记，不能恢复（需 --yes）',
+    summaryEn:
+        'Erase deleted notes for good on every device; cannot be undone (needs --yes)',
+    usage: '(--all | --note <id>...) --yes',
+    op: SrsTrashOps.purge,
+    configure: _configureTrashPurge,
+    call: _callTrashPurge,
+    localizedRender: _renderTrashPurge,
+  ),
+  CtlCommandSpec(
     name: 'conflict-delete',
-    summary: '被扣住的删除：以删除为准（墓碑，内容仍在日志里）',
-    summaryEn: 'Accept a held deletion (a tombstone, content stays in the log)',
+    summary: '被扣住的删除：以删除为准（墓碑，内容仍在日志里），可撤销',
+    summaryEn:
+        'Accept a held deletion (a tombstone, content stays in the log; undoable)',
     usage: '<冲突id>',
     usageEn: '<conflict id>',
-    build: _buildHeldDelete,
+    op: SrsConflictOps.heldDelete,
+    call: _callHeldDelete,
     localizedRender: _renderHeld,
   ),
   CtlCommandSpec(
@@ -239,36 +276,40 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     serverUsage: '<冲突 id> --yes',
     usageEn: '<conflict id> --yes',
     configure: _configureYes,
-    build: _buildHeldKeep,
+    op: SrsConflictOps.heldKeep,
+    call: _callHeldKeep,
     localizedRender: _renderHeld,
   ),
   CtlCommandSpec(
     name: 'conflict-resolve',
-    summary: '被覆盖的设置 / 标志：--keep current（确认当前值）| replaced（改回被覆盖的值）',
+    summary: '被覆盖的设置 / 标志：--keep current（确认当前值）| replaced（改回被覆盖的值），可撤销',
     summaryEn:
-        'Confirm the current value or restore the overwritten setting / flag',
+        'Confirm the current value or restore the overwritten setting / flag (undoable)',
     usage: '<kind> <entity> <key> --keep current|replaced',
     configure: _configureResolve,
-    build: _buildResolve,
+    op: SrsConflictOps.fieldResolve,
+    call: _callResolve,
     localizedRender: _renderResolve,
   ),
   CtlCommandSpec(
     name: 'merge',
-    summary: '合并重复笔记：其余笔记并进第一条（复习历史合并、空字段补齐）',
+    summary: '合并重复笔记：其余笔记并进第一条（复习历史合并、空字段补齐），可撤销',
     summaryEn:
-        'Merge duplicates into the first note, joining review history and filling empty fields',
+        'Merge duplicates into the first note, joining review history and filling empty fields (undoable)',
     usage: '<保留noteId> <并入noteId...>',
     usageEn: '<kept note id> <absorbed note id...>',
-    build: _buildMerge,
+    op: SrsDuplicateOps.merge,
+    call: _callMerge,
     localizedRender: _renderMerge,
   ),
   CtlCommandSpec(
     name: 'not-duplicate',
-    summary: '标记这些笔记「不是重复」，不再提示合并',
+    summary: '标记这些笔记「不是重复」，不再提示合并，可撤销',
     summaryEn:
-        'Mark these notes as not duplicates and stop suggesting the merge',
+        'Mark these notes as not duplicates and stop suggesting the merge (undoable)',
     usage: '<noteId> <noteId...>',
-    build: _buildDismiss,
+    op: SrsDuplicateOps.dismiss,
+    call: _callDismiss,
     localizedRender: _renderDismiss,
   ),
   CtlCommandSpec(
@@ -577,9 +618,104 @@ CtlOpCall _callPending(CtlCommandContext c) {
   );
 }
 
-String _renderPending(Object? data, CtlTranslate tr) {
+void _configureTrash(ArgParser parser) {
+  parser
+    ..addFlag('all', negatable: false, help: '选择全部已删除的笔记')
+    ..addMultiOption('note', help: '笔记 id，可重复');
+}
+
+void _configureTrashPurge(ArgParser parser) {
+  _configureTrash(parser);
+  _configureYes(parser);
+}
+
+CtlOpCall _callTrash(CtlCommandContext c) {
+  int? number(int at) {
+    final String? text = c.optionalPositional(at);
+    if (text == null) return null;
+    return int.tryParse(text) ??
+        (throw CtlUsageError(c.text('要写数字：$text', 'Not a number: $text')));
+  }
+
+  return CtlOpCall(
+    args: <String, Object?>{
+      SrsTrashOps.limit.name: ?number(0),
+      SrsTrashOps.offset.name: ?number(1),
+      ..._profileArg(c),
+    },
+  );
+}
+
+/// 选哪些已删除的笔记：`--all` 与 `--note` 二选一。
+Map<String, Object?> _trashTargets(CtlCommandContext c) {
+  final bool all = c.flag('all');
+  final List<String> notes = c.multiOption('note');
+  if (c.rest.isNotEmpty ||
+      all == notes.isNotEmpty ||
+      notes.any((String id) => id.trim().isEmpty)) {
+    throw CtlUsageError(
+      c.text(
+        '请用 --all 选择全部，或用 --note <id> 点名（不能同时给）',
+        'Use either --all, or --note <id> to pick notes',
+      ),
+    );
+  }
+  return <String, Object?>{
+    if (all) SrsTrashOps.all.name: true,
+    if (!all) SrsTrashOps.notes.name: notes,
+    ..._profileArg(c),
+  };
+}
+
+CtlOpCall _callTrashRestore(CtlCommandContext c) =>
+    CtlOpCall(recordUndo: true, args: _trashTargets(c));
+
+CtlOpCall _callTrashPurge(CtlCommandContext c) =>
+    CtlOpCall(args: _trashTargets(c));
+
+String _renderTrash(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
+  final List<Object?> notes = data['notes']! as List<Object?>;
+  return <String>[
+    for (final Map<Object?, Object?> n in notes.cast<Map<Object?, Object?>>())
+      <Object?>[
+        n['id'],
+        n['label'],
+        n['deck'],
+        n['deletedAt'],
+        if (n['mediaKeptUntil'] case final Object until)
+          tr('媒体保留到 $until', 'media kept until $until'),
+      ].join('  '),
+    tr('共 ${data['total']} 条', '${data['total']} in total'),
+  ].join('\n');
+}
+
+String _renderTrashRestore(Object? data, CtlTranslate tr) {
   if (data is! Map) return renderCtlJson(data);
   final Object? id = data[kCtlOpsUndoActionIdKey];
+  final String done = tr(
+    '已恢复 ${data['restored']} 条',
+    'Restored ${data['restored']}',
+  );
+  if (id == null || data['restored'] == 0) return done;
+  return '$done${tr('；撤销：fushi_cli ai undo $id', '. Undo: fushi_cli ai undo $id')}';
+}
+
+String _renderTrashPurge(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
+  final int kept = data['keptLibraries']! as int;
+  return <String>[
+    tr('已永久删除 ${data['purged']} 条', 'Erased ${data['purged']}'),
+    if (kept > 0)
+      tr(
+        '还有 $kept 份保留的旧库里有它们的内容（srs rebuild-discard 删除）',
+        '$kept kept old libraries still hold their text (delete them with srs rebuild-discard)',
+      ),
+  ].join('\n');
+}
+
+String _renderPending(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
   final bool deleted = data['decision'] == 'delete';
   final Object? resolved = data['resolved'];
   final Object? skipped = data['skipped'] ?? 0;
@@ -589,8 +725,7 @@ String _renderPending(Object? data, CtlTranslate tr) {
           'Deleted $resolved, skipped $skipped',
         )
       : tr('已保留 $resolved 条，跳过 $skipped 条', 'Kept $resolved, skipped $skipped');
-  if (id == null || resolved == 0) return done;
-  return '$done${tr('；撤销：fushi_cli ai undo $id', '. Undo: fushi_cli ai undo $id')}';
+  return resolved == 0 ? done : '$done${_undoHint(data, tr)}';
 }
 
 void _batchOptions(ArgParser parser, CtlTranslate tr, String query) {
@@ -749,12 +884,15 @@ CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) =>
 
 CtlRequestSpec _buildConflicts(CtlCommandContext c) => _get(c, 'conflicts');
 
-CtlRequestSpec _buildHeldDelete(CtlCommandContext c) => _post(
-  c,
-  'conflicts/held/${_seg(c.positional(0, c.text('冲突id', 'conflict id')))}/delete',
+CtlOpCall _callHeldDelete(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: <String, String>{
+    SrsConflictOps.id.name: c.positional(0, c.text('冲突id', 'conflict id')),
+  },
+  args: _profileArg(c),
 );
 
-CtlRequestSpec _buildHeldKeep(CtlCommandContext c) {
+CtlOpCall _callHeldKeep(CtlCommandContext c) {
   final String id = c.positional(0, c.text('冲突id', 'conflict id'));
   if (!c.flag('yes')) {
     throw CtlUsageError(
@@ -764,12 +902,16 @@ CtlRequestSpec _buildHeldKeep(CtlCommandContext c) {
       ),
     );
   }
-  return _post(c, 'conflicts/held/${_seg(id)}/keep', const <String, Object?>{
-    'confirm': true,
-  });
+  return CtlOpCall(
+    pathArgs: <String, String>{SrsConflictOps.id.name: id},
+    args: <String, Object?>{
+      SrsConflictOps.confirm.name: true,
+      ..._profileArg(c),
+    },
+  );
 }
 
-CtlRequestSpec _buildResolve(CtlCommandContext c) {
+CtlOpCall _callResolve(CtlCommandContext c) {
   final String kind = c.positional(0, 'kind');
   if (!kSrsEntityKinds.contains(kind)) {
     throw CtlUsageError(
@@ -787,15 +929,19 @@ CtlRequestSpec _buildResolve(CtlCommandContext c) {
       c.text('缺少 --keep current|replaced', 'Missing --keep current|replaced'),
     );
   }
-  return _post(c, 'conflicts/fields/resolve', <String, Object?>{
-    'kind': kind,
-    'entity': entity,
-    'key': key,
-    'keep': keep,
-  });
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      SrsConflictOps.kind.name: kind,
+      SrsConflictOps.entity.name: entity,
+      SrsConflictOps.key.name: key,
+      SrsConflictOps.keep.name: keep,
+      ..._profileArg(c),
+    },
+  );
 }
 
-CtlRequestSpec _buildMerge(CtlCommandContext c) {
+CtlOpCall _callMerge(CtlCommandContext c) {
   final String keep = c.positional(0, c.text('保留noteId', 'kept note id'));
   final List<String> absorb = <String>[
     for (final String id in c.rest.skip(1))
@@ -806,13 +952,17 @@ CtlRequestSpec _buildMerge(CtlCommandContext c) {
       c.text('缺少要并入的笔记 <并入noteId...>', 'Missing <absorbed note id...>'),
     );
   }
-  return _post(c, 'duplicates/merge', <String, Object?>{
-    'keep': keep,
-    'absorb': absorb,
-  });
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      SrsDuplicateOps.keep.name: keep,
+      SrsDuplicateOps.absorb.name: absorb,
+      ..._profileArg(c),
+    },
+  );
 }
 
-CtlRequestSpec _buildDismiss(CtlCommandContext c) {
+CtlOpCall _callDismiss(CtlCommandContext c) {
   final List<String> notes = <String>{
     for (final String id in c.rest)
       if (id.trim().isNotEmpty) id.trim(),
@@ -825,7 +975,13 @@ CtlRequestSpec _buildDismiss(CtlCommandContext c) {
       ),
     );
   }
-  return _post(c, 'duplicates/dismiss', <String, Object?>{'notes': notes});
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      SrsDuplicateOps.notes.name: notes,
+      ..._profileArg(c),
+    },
+  );
 }
 
 CtlRequestSpec _buildImportMined(CtlCommandContext c) {
@@ -1286,6 +1442,16 @@ String _renderRetainedDelete(Object? response, CtlTranslate tr) {
       : tr('没有可删除的保留副本', 'No retained copy to delete');
 }
 
+/// 记了撤销的写操作：告诉用户怎么撤（没有记录就什么也不加）。
+String _undoHint(Map<Object?, Object?> response, CtlTranslate tr) =>
+    switch (response[kCtlOpsUndoActionIdKey]) {
+      null => '',
+      final Object id => tr(
+        '；撤销：fushi_cli ai undo $id',
+        '. Undo: fushi_cli ai undo $id',
+      ),
+    };
+
 String _renderHeld(Object? response, CtlTranslate tr) {
   if (response is! Map) return renderCtlJson(response);
   if (response['alreadyResolved'] == true) {
@@ -1293,7 +1459,7 @@ String _renderHeld(Object? response, CtlTranslate tr) {
   }
   final String what = '${response['entityKind']} ${response['entity']}';
   return response['deleted'] == true
-      ? tr('已按删除处理：$what', 'Deleted: $what')
+      ? '${tr('已按删除处理：$what', 'Deleted: $what')}${_undoHint(response, tr)}'
       : tr('已保留：$what', 'Kept: $what');
 }
 
@@ -1301,9 +1467,10 @@ String _renderResolve(Object? response, CtlTranslate tr) {
   if (response is! Map) return renderCtlJson(response);
   final String what =
       '${response['kind']} ${response['entity']} ${response['key']} = ${response['value']}';
-  return response['keep'] == 'replaced'
+  final String done = response['keep'] == 'replaced'
       ? tr('$what（已改回被覆盖的值）', '$what (restored the overwritten value)')
       : tr('$what（已确认当前值）', '$what (confirmed the current value)');
+  return '$done${_undoHint(response, tr)}';
 }
 
 String _renderMerge(Object? response, CtlTranslate tr) {
@@ -1311,19 +1478,21 @@ String _renderMerge(Object? response, CtlTranslate tr) {
   final Object? absorbed = response['absorbed'];
   final String ids = absorbed is List ? absorbed.join(', ') : '$absorbed';
   final num unmatched = response['unmatchedCards'] as num? ?? 0;
-  return tr(
+  final String done = tr(
     '已把 $ids 并进 ${response['keep']}：${response['linkedCards']} 张卡的复习历史已合并'
         '${unmatched > 0 ? '，$unmatched 张卡没有对应模板（随笔记删除，历史仍在时间线里）' : ''}',
     'Merged $ids into ${response['keep']}: review history of ${response['linkedCards']} card(s) joined'
         '${unmatched > 0 ? ', $unmatched card(s) had no matching template (deleted with the note; their history stays in the timeline)' : ''}',
   );
+  return '$done${_undoHint(response, tr)}';
 }
 
 String _renderDismiss(Object? response, CtlTranslate tr) {
   if (response is! Map) return renderCtlJson(response);
   final Object? notes = response['dismissed'];
   final String ids = notes is List ? notes.join(', ') : '$notes';
-  return tr('已标记不是重复：$ids', 'Marked as not duplicates: $ids');
+  return '${tr('已标记不是重复：$ids', 'Marked as not duplicates: $ids')}'
+      '${_undoHint(response, tr)}';
 }
 
 String _renderNoteBatch(Object? response, CtlTranslate tr) {

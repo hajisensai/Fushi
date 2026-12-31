@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Dit lijkt op manga",
   "manga_import_direct": "Importeren zonder OCR",
   "manga_import_folder_as_source_hint": "Blijf deze map scannen op nieuwe manga",
-  "manga_import_hint": "Kies een mangamap, een .cbz/.zip-paginaarchief, een .pdf, of een .mokuro-bestand.",
+  "manga_import_hint": "Kies een mangamap, een .cbz/.zip/.epub/.mobi-paginaarchief, een .pdf, of een .mokuro-bestand.",
   "manga_import_missing_input": "Kies eerst een mangabestand of -map.",
   "manga_import_mokuro_needs_folder": "Dit mokuro-bestand kwam zonder paginaafbeeldingen (de kiezer gaf alleen een kopie van dat ene bestand door). Kies in plaats daarvan de hele volumemap (de .mokuro of oude .html samen met de afbeeldingsmap en de _ocr-map), of een .zip/.cbz ervan.",
   "manga_import_pick_file": "Mangabestand kiezen",

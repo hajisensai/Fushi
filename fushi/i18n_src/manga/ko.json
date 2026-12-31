@@ -411,7 +411,7 @@
   "manga_import_detected_title": "만화로 보입니다",
   "manga_import_direct": "OCR 없이 가져오기",
   "manga_import_folder_as_source_hint": "이 폴더에서 새 만화를 계속 스캔",
-  "manga_import_hint": "만화 폴더, .cbz/.zip 페이지 아카이브, .pdf 또는 .mokuro 파일을 선택하세요.",
+  "manga_import_hint": "만화 폴더, .cbz/.zip/.epub/.mobi 페이지 아카이브, .pdf 또는 .mokuro 파일을 선택하세요.",
   "manga_import_missing_input": "먼저 만화 파일이나 폴더를 선택하세요.",
   "manga_import_mokuro_needs_folder": "이 mokuro 파일에는 페이지 이미지가 포함되어 있지 않습니다 (파일 선택기가 해당 파일 하나의 사본만 넘겨주었습니다). 대신 권 폴더 전체(.mokuro 또는 구형 .html과 이미지 폴더, _ocr 폴더)를 선택하거나 이를 묶은 .zip/.cbz를 선택하세요.",
   "manga_import_pick_file": "만화 파일 선택",

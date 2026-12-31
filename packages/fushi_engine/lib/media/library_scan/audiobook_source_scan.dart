@@ -19,6 +19,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -652,8 +653,7 @@ List<AudiobookFolder> planAudiobookFolders({
 bool _isAudiobookAudio(String path) =>
     AudiobookStorage.audioExtensions.contains(p.extension(path).toLowerCase());
 
-bool _isAudiobookEpub(String path) =>
-    p.extension(path).toLowerCase() == '.epub';
+bool _isAudiobookEpub(String path) => isEpubContainerPath(path);
 
 bool _isAudiobookSubtitle(String path) =>
     kDiscoverySubtitleExtensions.contains(p.extension(path).toLowerCase());

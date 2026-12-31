@@ -256,7 +256,7 @@ if [ "${1:-}" = exes ]; then
   found=()
   parser=
   for spec in "$@"; do
-    grep -Eq '^[a-z0-9_-]+=(:chrome|[A-Za-z0-9_.,-]+)$' <<< "$spec" ||
+    grep -Eq '^[a-z0-9_-]+=(:chrome|[A-Za-z0-9_.,+-]+)$' <<< "$spec" ||
       die "bad exes spec '$spec'"
     cap=${spec%%=*}
     progs=${spec#*=}

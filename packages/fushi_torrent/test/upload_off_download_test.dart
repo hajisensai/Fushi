@@ -261,4 +261,92 @@ void main() {
     skip: skip,
     timeout: const Timeout(Duration(minutes: 3)),
   );
+
+  // 共享 IP 名单：名单里的对端拿不到我们的 payload，但我们仍能从它那里下载
+  // （这是它与 ip_filter 封禁的区别）；从名单移除后立即恢复。
+  test(
+    'listed peer gets no payload until it leaves the blocklist',
+    () async {
+      final LocalSeedRig rig = await LocalSeedRig.start(
+        engine: engine!,
+        workDir: tempDir,
+        contentBytes: 2 * 1024 * 1024,
+      );
+      addTearDown(rig.dispose);
+      expect(rig.seeder.setUploadBlocklist(<String>['127.0.0.0/8']), isTrue);
+
+      final EmbeddedTorrentSession? leecher = EmbeddedTorrentSession.open(
+        engine,
+        listenInterfaces: '127.0.0.1:0',
+      );
+      expect(leecher, isNotNull);
+      addTearDown(leecher!.close);
+      final Directory dlDir = Directory('${tempDir.path}/dl')..createSync();
+      expect(leecher.addMagnet(rig.magnetUri, savePath: dlDir.path).ok, isTrue);
+      void connect() =>
+          leecher.connectPeer(rig.infoHash, '127.0.0.1', rig.seederPort);
+      FtTorrentStatus? leech() => leecher
+          .listTorrents()
+          .where((FtTorrentStatus t) => t.id == rig.infoHash)
+          .firstOrNull;
+
+      // 连得上、拿得到元数据：没有被断开。
+      await _pollUntil(
+        () => (leech()?.total ?? 0) > 0,
+        timeout: const Duration(seconds: 30),
+        what: 'metadata from a seeder that lists us',
+        onTick: connect,
+      );
+      final Stopwatch window = Stopwatch()..start();
+      while (window.elapsed < const Duration(seconds: 5)) {
+        connect();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      expect(leech()!.done, 0, reason: 'listed peer received payload');
+      expect(leecher.torrentPeers(rig.infoHash), isNotEmpty);
+
+      expect(rig.seeder.setUploadBlocklist(const <String>[]), isTrue);
+      await _pollUntil(
+        () => leech()?.isFinished ?? false,
+        timeout: const Duration(seconds: 15),
+        what: 'download completion after leaving the blocklist',
+        onTick: connect,
+      );
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
+    'we can still download from a peer on our own blocklist',
+    () async {
+      final LocalSeedRig rig = await LocalSeedRig.start(
+        engine: engine!,
+        workDir: tempDir,
+        contentBytes: 2 * 1024 * 1024,
+      );
+      addTearDown(rig.dispose);
+      final EmbeddedTorrentSession? leecher = EmbeddedTorrentSession.open(
+        engine,
+        listenInterfaces: '127.0.0.1:0',
+      );
+      expect(leecher, isNotNull);
+      addTearDown(leecher!.close);
+      expect(leecher.setUploadBlocklist(<String>['127.0.0.0/8']), isTrue);
+
+      final Directory dlDir = Directory('${tempDir.path}/dl')..createSync();
+      expect(leecher.addMagnet(rig.magnetUri, savePath: dlDir.path).ok, isTrue);
+      await _pollUntil(
+        () => leecher.listTorrents().any(
+          (FtTorrentStatus t) => t.id == rig.infoHash && t.isFinished,
+        ),
+        timeout: const Duration(seconds: 60),
+        what: 'download from a listed peer',
+        onTick: () =>
+            leecher.connectPeer(rig.infoHash, '127.0.0.1', rig.seederPort),
+      );
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }

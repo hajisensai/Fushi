@@ -421,6 +421,7 @@ void main() {
     await hit('POST', '/api/admin/anki/sync');
     await hit('POST', '/api/admin/anki/refresh');
     await hit('PUT', '/api/admin/anki/settings', body: <String, Object?>{});
+    await hit('PUT', '/api/admin/anki/external', body: <String, Object?>{});
     await hit(
       'POST',
       '/api/admin/anki/landing',
@@ -605,6 +606,7 @@ void main() {
       ('POST', '/api/admin/anki/login'),
       ('POST', '/api/admin/anki/logout'),
       ('PUT', '/api/admin/anki/settings'),
+      ('PUT', '/api/admin/anki/external'),
       ('POST', '/api/admin/anki/landing'),
       ('POST', '/api/admin/scrape/ai-identify'),
       ('PUT', '/api/admin/srs'),

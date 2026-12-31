@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../helpers/engine_storage_sandbox.dart';
 import '../../../../helpers/fake_ai_text_completer.dart';
 
 /// 一条 9 秒、三句的长条，逐字 token：第 i 个字 [i*300, i*300+250]。
@@ -56,6 +57,7 @@ class _OneCueRecognizer implements VideoSubtitleRecognizer {
 }
 
 void main() {
+  useEngineStorageSandbox();
   test('长条在句末拆开、切点取下一句首字开始减 0.1 s；token 按片分配且偏移改成相对片起点', () {
     final List<SubtitleDraftCue> out = splitSubtitleDraftCuesForDisplay(
       <SubtitleDraftCue>[_longCue()],

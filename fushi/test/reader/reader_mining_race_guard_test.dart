@@ -41,11 +41,7 @@ void main() {
       // _prepareMiningContext 在 await 之前拿到它。
       expect(mining.body('_captureMiningInputs').isAsynchronous, isFalse);
       final String captured = mining.bodyCode('_captureMiningInputs');
-      for (final String snapshot in [
-        'final String snapshotCueSentence =',
-        'final int? snapshotSentenceOffset = _mining.draft.isLocked',
-        ': _selection.sentenceOffset;',
-      ]) {
+      for (final String snapshot in ['final String snapshotCueSentence =']) {
         expect(captured, contains(snapshot), reason: snapshot);
       }
       for (final String field in [
@@ -58,6 +54,13 @@ void main() {
           reason: field,
         );
       }
+      expect(
+        variableInitializerIn(
+          mining.body('_captureMiningInputs'),
+          'snapshotSentenceOffset',
+        ).toSource(),
+        '_mining.draft.isLocked ? null : _selection.sentenceOffset',
+      );
     });
 
     test('await 之后不再读会被并发查词改写的共享可变成员', () {

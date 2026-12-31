@@ -74,7 +74,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
             : _app(c).prefsRepo.downloadExecutionHostUrl,
         write: _writeExecutionHost,
         help:
-            'local = 本机；或已配对 host 的地址（候选见 `config run downloads.cli.execution_host_candidates`）',
+            'local = 本机；或已配对主机的地址（候选见 `config run downloads.cli.execution_host_candidates`）',
       ),
     ),
     _action(
@@ -106,7 +106,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
         read: (SettingsContext c) => _cfg(c).remoteHostUrl,
         write: _writeEngineHost,
         help:
-            '借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对 host 的地址，'
+            '借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对主机的地址，'
             '候选见 `config run downloads.cli.execution_host_candidates`',
       ),
     ),
@@ -439,6 +439,28 @@ CtlBodyPage _advancedPage() => CtlBodyPage(
       read: (QbConnectionConfig q) => q.banTimeMinutes,
       write: (QbConnectionConfig q, int v) => q.copyWith(banTimeMinutes: v),
     ),
+    _switch(
+      id: 'ip_blocklist',
+      title: t.video_setting_torrent_ip_blocklist,
+      subtitle: t.video_setting_torrent_ip_blocklist_hint,
+      visible: (SettingsContext c) => _antiLeechVisible(c) && _uploadVisible(c),
+      read: (QbConnectionConfig q) => q.uploadBlocklistEnabled,
+      write: (QbConnectionConfig q, bool v) =>
+          q.copyWith(uploadBlocklistEnabled: v),
+    ),
+    SettingsTextItem(
+      id: _id('ip_blocklist_url'),
+      title: t.video_setting_torrent_ip_blocklist_url,
+      visible: (SettingsContext c) =>
+          _antiLeechVisible(c) &&
+          _uploadVisible(c) &&
+          _cfg(c).uploadBlocklistEnabled,
+      value: (SettingsContext c) => _cfg(c).uploadBlocklistUrl,
+      onChanged: (SettingsContext c, String v) => _commit(
+        c,
+        (QbConnectionConfig q) => q.copyWith(uploadBlocklistUrl: v.trim()),
+      ),
+    ),
   ],
 );
 
@@ -485,7 +507,7 @@ Future<void> _writeExecutionHost(SettingsContext c, String raw) async {
       for (final FushiClientUrl h in downloadExecutionHostChoices(hosts)) h.url,
     ];
     throw ArgumentError(
-      '「$value」不是已配对且启用的 host；可选：local'
+      '「$value」不是已配对且启用的主机；可选：local'
       '${known.isEmpty ? '' : '、${known.join('、')}'}',
     );
   }
@@ -523,7 +545,7 @@ Future<void> _writeEngineHost(SettingsContext c, String raw) async {
       for (final FushiClientUrl h in downloadExecutionHostChoices(hosts)) h.url,
     ];
     throw ArgumentError(
-      '「$value」不是已配对且启用的 host'
+      '「$value」不是已配对且启用的主机'
       '${known.isEmpty ? '（还没有配对任何 host）' : '；可选：${known.join('、')}'}',
     );
   }

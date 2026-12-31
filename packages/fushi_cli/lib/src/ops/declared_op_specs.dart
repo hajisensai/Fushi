@@ -1,5 +1,6 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
 import 'package:fushi_cli/src/ops/specs/ai_route_ops.dart';
+import 'package:fushi_cli/src/ops/specs/anki_card_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
@@ -22,11 +23,13 @@ import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_conflict_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_trash_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
@@ -35,6 +38,7 @@ import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_iptv_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_subtitle_transcript_ops.dart';
 import 'package:fushi_cli/src/ops/specs/voice_pack_ops.dart';
+import 'package:fushi_cli/src/ops/specs/web_feeds_ops.dart';
 import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
 /// `lib/src/ops/specs/` 里声明的**全部** [OpSpec]，按 `类名.成员名` 记。
@@ -56,6 +60,10 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ServerAiRouteOps.clear': ServerAiRouteOps.clear,
   'ServerAiRouteOps.pending': ServerAiRouteOps.pending,
   'ServerAiRouteOps.pendingDone': ServerAiRouteOps.pendingDone,
+  'AnkiCardOps.find': AnkiCardOps.find,
+  'AnkiCardOps.update': AnkiCardOps.update,
+  'AnkiCardOps.delete': AnkiCardOps.delete,
+  'AnkiCardOps.mine': AnkiCardOps.mine,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,
@@ -124,6 +132,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'MusicPlaylistOps.addTracks': MusicPlaylistOps.addTracks,
   'MusicPlaylistOps.removeTracks': MusicPlaylistOps.removeTracks,
   'MusicPlaylistOps.orderTracks': MusicPlaylistOps.orderTracks,
+  'MusicPlaylistOps.importFile': MusicPlaylistOps.importFile,
   'MusicLyricsOps.search': MusicLyricsOps.search,
   'MusicLyricsOps.apply': MusicLyricsOps.apply,
   'MusicVisualizerOps.assets': MusicVisualizerOps.assets,
@@ -134,7 +143,15 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ProfileComboOps.workShow': ProfileComboOps.workShow,
   'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
   'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
+  'SrsConflictOps.heldDelete': SrsConflictOps.heldDelete,
+  'SrsConflictOps.heldKeep': SrsConflictOps.heldKeep,
+  'SrsConflictOps.fieldResolve': SrsConflictOps.fieldResolve,
+  'SrsDuplicateOps.merge': SrsDuplicateOps.merge,
+  'SrsDuplicateOps.dismiss': SrsDuplicateOps.dismiss,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
+  'SrsTrashOps.list': SrsTrashOps.list,
+  'SrsTrashOps.restore': SrsTrashOps.restore,
+  'SrsTrashOps.purge': SrsTrashOps.purge,
   'SrsLookupOps.exposures': SrsLookupOps.exposures,
   'SrsRebuildOps.status': SrsRebuildOps.status,
   'SrsRebuildOps.start': SrsRebuildOps.start,
@@ -204,6 +221,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.setVoice': TtsStudioOps.setVoice,
   'TtsStudioOps.setLine': TtsStudioOps.setLine,
   'TtsStudioOps.setLines': TtsStudioOps.setLines,
+  'TtsStudioOps.cueLines': TtsStudioOps.cueLines,
+  'TtsStudioOps.setCueLines': TtsStudioOps.setCueLines,
   'TtsStudioOps.illustrations': TtsStudioOps.illustrations,
   'TtsStudioOps.setAvatar': TtsStudioOps.setAvatar,
   'TtsStudioOps.removeAvatar': TtsStudioOps.removeAvatar,
@@ -233,6 +252,12 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VideoCoverOps.frame': VideoCoverOps.frame,
   'VideoSubtitleTranscriptOps.read': VideoSubtitleTranscriptOps.read,
   'VideoSubtitleTranscriptOps.write': VideoSubtitleTranscriptOps.write,
+  'WebFeedsOps.status': WebFeedsOps.status,
+  'WebFeedsOps.sync': WebFeedsOps.sync,
+  'WebFeedsOps.articles': WebFeedsOps.articles,
+  'WebFeedsOps.mark': WebFeedsOps.mark,
+  'WebFeedsOps.signIn': WebFeedsOps.signIn,
+  'WebFeedsOps.signOut': WebFeedsOps.signOut,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
   'RestorePointOps.list': RestorePointOps.list,

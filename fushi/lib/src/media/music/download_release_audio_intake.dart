@@ -59,6 +59,7 @@ Future<MusicAudioIntakeResult> adoptDownloadedReleaseAudio({
     }
   }
   return intake.adoptVideoSourceAudio(
+    consent: MusicAdoptConsent.byPreference,
     owner: source,
     audioPaths: audio,
     videoMediaDirs: mediaDirs,

@@ -46,6 +46,11 @@ for name in "${names[@]}"; do
     # runner 上没有人在用桌面：窗口放在屏上（-Visible），视频与 WebView 才有真实合成。
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File tool/run_windows_itest.ps1 \
       -Visible -EvidenceRoot "$(cygpath -w "$logs/$platform-${name%.dart}")" "$target" 2>&1 | tee "$log" || code=$?
+    # app 的输出只落在证据目录的 command.log（stdout.log 收尾时并进去再删）：场景结果打进 job 日志，红了再带上末尾一段。
+    while IFS= read -r -d '' out; do
+      grep -aE '\[scenario\]|\[PopupWebView\].*(Error|failed)' "$out" || true
+      if [ "$code" -ne 0 ]; then tail -n 400 "$out"; fi
+    done < <(find "$logs/$platform-${name%.dart}" -name command.log -print0)
   else
     heavy_run flutter drive --no-pub --driver=test_driver/integration_test.dart --target="$target" 2>&1 | tee "$log" || code=$?
   fi

@@ -35,6 +35,7 @@ import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+
 import '../support/host_test_assembly.dart';
 
 const String _token = 'module-layer-token';
@@ -677,7 +678,7 @@ void main() {
 
     test('同有同无的能力键：一项声明只求值一次，写进每个键', () async {
       const InterconnectCapabilityGroup g = InterconnectCapabilityGroup(
-        'g',
+        'grp',
         <String>['x', 'y'],
       );
       int topCalls = 0;
@@ -702,13 +703,13 @@ void main() {
       );
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"v2":true,"v1":true,"g":{"x":true,"y":true}}',
+        '{"v2":true,"v1":true,"grp":{"x":true,"y":true}}',
       );
       expect((topCalls, memberCalls), (1, 1));
       on = false;
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"g":{"x":false,"y":false}}',
+        '{"grp":{"x":false,"y":false}}',
         reason: '两个顶层键一起缺',
       );
       expect((topCalls, memberCalls), (2, 2));
@@ -758,7 +759,7 @@ void main() {
 
     test('能力分组：成员须声明、恰好一个提供者；分组按成员序、落在第一个提供者处', () async {
       const InterconnectCapabilityGroup g = InterconnectCapabilityGroup(
-        'g',
+        'grp',
         <String>['x', 'y'],
       );
       InterconnectCapability member(String key, Object? v) =>
@@ -828,7 +829,7 @@ void main() {
       );
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"first":1,"g":{"x":true,"y":false},"last":true}',
+        '{"first":1,"grp":{"x":true,"y":false},"last":true}',
       );
     });
   });
@@ -2101,6 +2102,8 @@ void main() {
       // 私密音乐临时读票：只给「我的设备」、只在 HTTPS 上（媒体锁的配对设备临时访问）。
       'music: GET/POST /api/library/music/unlock → ownerDevice @musicUnlock+tls',
       'music: POST /api/library/music/relock → ownerDevice @musicUnlock+tls',
+      // 正在听的合集：读票到期后还能播完（拍板台 design-music-private-playback）。
+      'music: DELETE/POST/PUT /api/library/music/playback → ownerDevice @musicUnlock+tls',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: GET /api/library/music/**? → credential @music.videoMatch',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
@@ -2181,6 +2184,7 @@ void main() {
       'pairing: GET /api/host/addresses → credential @hostId',
       'videoRemote: POST /api/video-remote/* → pairedPeer @videoRemote',
       'leaderboardLink: POST /api/interconnect/leaderboard-link → ownerDevice @leaderboardLink+tls',
+      'srsRemoteStore: GET/POST /api/srs/remote2/purge → pairedPeer @srsRemotePurge+tls',
       'srsRemoteStore: * /api/srs/remote/* → credential @srsRemoteStore',
       'screenOcr: * /api/ocr/screen → credential @screenOcr',
       'aiRelay: * /api/ai/relay/* → credential @aiRelay',

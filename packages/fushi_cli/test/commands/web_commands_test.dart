@@ -51,6 +51,46 @@ void main() {
     );
   });
 
+  test('feeds…：参数映射；至少要给一个标记；命令行里没有写密码的地方', () {
+    final CtlRequestSpec list = _build('feeds-articles', <String>[
+      'starred',
+      '--limit',
+      '5',
+    ]);
+    expect(list.method, 'GET');
+    expect(list.query, <String, String>{'stream': 'starred', 'limit': '5'});
+    final CtlRequestSpec mark = _build('feeds-mark', <String>[
+      'a1',
+      'b2',
+      '--read',
+      '--no-star',
+    ]);
+    // 可撤销的写走 `ops/call`：留得下撤销记录。
+    expect(mark.path, '/api/admin/ops/call');
+    final Map<Object?, Object?> body = mark.body! as Map<Object?, Object?>;
+    expect(body['id'], WebFeedsOps.mark.id);
+    expect(body['args'], <String, Object?>{
+      'ids': <String>['a1', 'b2'],
+      'read': true,
+      'starred': false,
+    });
+    expect(() => _build('feeds-mark', <String>['a1']), _usageError());
+    expect(() => _build('feeds-mark', <String>['--read']), _usageError());
+    expect(_build('feeds', <String>['--sync']).path, endsWith('/sync'));
+    expect(
+      () => _build('feeds-login', <String>[
+        'https://rss.test',
+        'alice',
+        '--from-env',
+        'FUSHI_TEST_NO_SUCH_VARIABLE',
+      ]),
+      _usageError(),
+    );
+    final ArgParser login = ArgParser();
+    _spec('feeds-login').configureParser(login);
+    expect(login.options.keys, isNot(contains('password')));
+  });
+
   test('open：多个词拼成一句交给地址栏判据', () {
     final CtlRequestSpec open = _build('open', <String>['日本語', '辞書']);
     expect(open.method, 'POST');

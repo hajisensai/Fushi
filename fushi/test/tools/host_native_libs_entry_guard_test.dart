@@ -34,6 +34,9 @@ void main() {
         'dist worker：按快照源码编库（同一个 key --features）',
     'fushi/tool/dist_test/worker_run.sh':
         'dist worker：库由 worker_prepare.sh 按快照源码编',
+    'ci/run-named-itests.sh':
+        '直接起的 flutter drive 只在 Android 模拟器上跑，不加载主机 prebuilt；'
+        'Windows 那支交给 run_windows_itest.ps1，由它核对',
     'tool/run_game_stream_android_qa.ps1': 'Android 真机，不加载主机 prebuilt',
     '.github/scripts/run_windows_only_tests.sh':
         '只在 CI 的 windows job 里跑：同一 job 前面已按本次提交的源码编好全部原生 DLL'

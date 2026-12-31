@@ -79,6 +79,9 @@ void main() {
         received['cookie'] = request.headers.value(HttpHeaders.cookieHeader);
         received['referer'] = request.headers.value('referer');
         received['x-api-key'] = request.headers.value('x-api-key');
+        received['x-emby-authorization'] = request.headers.value(
+          'x-emby-authorization',
+        );
         request.response
           ..statusCode = 200
           ..headers.contentType = ContentType.binary
@@ -117,6 +120,7 @@ void main() {
         'Authorization': 'Basic c2VjcmV0',
         'Cookie': 'session=secret',
         'X-API-Key': 'komga-key',
+        'X-Emby-Authorization': 'MediaBrowser Token="t"',
         'Referer': 'http://127.0.0.1:${origin.port}/',
       }),
       destinationDir: tempDir.path,
@@ -141,6 +145,11 @@ void main() {
       received['x-api-key'],
       isNull,
       reason: 'X-API-Key 不在 SDK 自动剥离清单里，必须由手动跟随剥掉（BUG-3521）',
+    );
+    expect(
+      received['x-emby-authorization'],
+      isNull,
+      reason: 'Jellyfin / Emby 的令牌头同样只属于它自己的 origin',
     );
     // Referer/UA 不是凭据，且恰恰是重定向后仍然需要的（防盗链）。
     expect(received['referer'], isNotNull, reason: '防盗链头不该被误伤');

@@ -916,8 +916,8 @@ class SettingsSwitchItem extends SettingsItem {
 
   /// 出厂默认值；非 null 时渲染层在值偏离默认时标「已改过」并提供单项恢复默认
   /// （见 settings_kit 的 settingsResetSpecFor）。只是 UI 元数据，与持久化无关——
-  /// 必须与读取端（AppModel getter 的 defaultValue）保持一致。两处之间目前没有通用的
-  /// 自动核对（只有个别设置项在各自的测试里断言了默认值），改默认值时两处一起改。
+  /// 必须与读取端的默认一致，能引用 `PrefKey.defaultValue` 就不要再写一份字面量；
+  /// settings_catalog_export_test.dart 在全新安装状态下核对每一行。
   final bool? defaultValue;
 }
 

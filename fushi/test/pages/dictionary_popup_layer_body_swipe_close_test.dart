@@ -443,8 +443,9 @@ void main() {
   // TODO-896 half-(b) reconciliation: the "frame-select on a real WebView body
   // must NOT close the popup" half of the contract can't be exercised in a widget
   // test (the host mounts the no-results placeholder; no real platform WebView
-  // competes in the gesture arena). It is enforced by the WebView declaring a
-  // HorizontalDragGestureRecognizer, locked at the source level. Asserting that
+  // competes in the gesture arena). It is enforced by the WebView taking its
+  // recognizers from webViewContentGestureRecognizers, whose horizontal claim is
+  // exercised in test/webview/webview_content_gestures_test.dart. Asserting that
   // guard's existence HERE keeps the two files from drifting into opposite
   // contracts: this file owns half (a) (detector closes on its own region), the
   // WebView source owns half (b) (WebView eats the body drag).
@@ -457,7 +458,7 @@ void main() {
       ).readAsStringSync();
       expect(
         webViewSource,
-        contains('Factory<HorizontalDragGestureRecognizer>('),
+        contains('gestureRecognizers: webViewContentGestureRecognizers('),
         reason:
             'Without the WebView winning the body-region horizontal drag, a '
             'frame-select would bubble into _BodySwipeDismissDetector and close '

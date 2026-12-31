@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -10,12 +11,18 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 导入失败 toast 的文案。已知的「用户能自己处理」的失败给可操作的本地化提示
-/// （EPUB zip 容器损坏 / 下载不完整 → 请重新下载），其余保持
+/// （电子书容器损坏 / 下载不完整 → 请重新下载；Kindle 书有加密 / 是别种格式 → 说明原因），其余保持
 /// `t.srt_import_error: $e` 原样带出唯一的可诊断原因。原始异常始终照常落
 /// [ErrorLogService]，这里只决定给用户看什么。
 String importFailureMessage(Object error) {
   if (error is EpubArchiveCorruptException) {
     return t.book_import_epub_corrupt;
+  }
+  if (error is KindleBookRejectedException) {
+    return switch (error.rejection) {
+      KindleBookRejection.encrypted => t.book_import_kindle_encrypted,
+      KindleBookRejection.unsupported => t.book_import_kindle_unsupported,
+    };
   }
   return '${t.srt_import_error}: $error';
 }

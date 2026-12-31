@@ -21,11 +21,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/engine_storage_sandbox.dart';
 import '../support/app_host_test_assembly.dart';
 
 const String _token = 'sidecar-list-token';
@@ -253,6 +256,7 @@ void main() {
   });
 
   group('端到端：新 host + 新 client', () {
+    useEngineStorageSandbox();
     late Directory work;
     late FushiDatabase hostDb;
     late FushiSyncServer server;
@@ -262,6 +266,8 @@ void main() {
       work = await Directory.systemTemp.createTemp('sidecar_list_e2e_');
       hostDb = _memDb();
       await _seedMovieWithSidecars(hostDb, work);
+      // movie.ja.srt 是识别出来的，其余是人写的。
+      await recordSpeechSubtitleText(_srt('日本語'));
       server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
@@ -302,6 +308,13 @@ void main() {
       expect(
         urls.sidecarSubtitles.map((RemoteVideoSidecarSubtitle s) => s.fileName),
         <String>['movie.en.vtt', 'movie.ja.srt', 'movie.srt', 'movie.zh.ass'],
+      );
+      expect(
+        <String>[
+          for (final RemoteVideoSidecarSubtitle s in urls.sidecarSubtitles)
+            if (s.speechRecognized) s.fileName,
+        ],
+        <String>['movie.ja.srt'],
       );
       // 老 client 读的单值字段照发。
       expect(urls.subtitleFileName, 'movie.ja.srt');

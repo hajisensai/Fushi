@@ -1,6 +1,8 @@
 import 'package:fushi_core/fushi_core.dart'
     show PrefKey, PrefKeyDef, PrefKind, PrefPolicy, rawPrefAccess;
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/greader/greader_service.dart'
+    show kGReaderAccountPref, kGReaderCachePref, kGReaderPendingPref;
 
 /// 浏览器的设备本地偏好（不进备份 / 同步 / Profile）。读写一律走这里的函数，
 /// 设置页、浏览页、标签页 WebView 共用同一份键与默认值。
@@ -146,6 +148,22 @@ Future<void> setWebBrowserFullscreenAutoRotate(PrefStore prefs, bool value) =>
 final List<PrefKeyDef> kWebBrowserPrefKeyDefs = <PrefKeyDef>[
   PrefKey.untyped(
     kWebBrowserRssSourcesPref,
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  // RSS 聚合服务的登录信息：密码与会话令牌。
+  PrefKey.untyped(
+    kGReaderAccountPref,
+    policy: PrefPolicy.localCredential,
+    kind: PrefKind.state,
+  ),
+  PrefKey.untyped(
+    kGReaderCachePref,
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKey.untyped(
+    kGReaderPendingPref,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
   ),

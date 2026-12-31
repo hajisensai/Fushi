@@ -31,10 +31,12 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_ctl_ops.dart'
     show
+        srsConflictOps,
         srsDeckOrderOps,
         srsLookupExposuresOp,
         srsModelOps,
-        srsPendingResolveOp;
+        srsPendingResolveOp,
+        srsTrashOps;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_rebuild_ctl.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
@@ -126,12 +128,26 @@ List<CtlRoute> srsCtlRoutes(
   OpAvailability Function()? availability,
 }) => srsCtlMapClosedStore(<CtlRoute>[
   ..._srsCtlRouteTable(host),
+  for (final FushiOp op in srsConflictOps(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ))
+    op.route,
   srsPendingResolveOp(
     host,
     idPrefix: idPrefix,
     scopeParams: scopeParams,
     availability: availability,
   ).route,
+  for (final FushiOp op in srsTrashOps(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ))
+    op.route,
   srsLookupExposuresOp(
     host,
     idPrefix: idPrefix,
@@ -431,144 +447,6 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
       ],
     };
   }),
-  // 冲突中心「删除被扣住」的「删除」：以删除为准（墓碑，内容仍在日志里；撤销 = 按撤销凭据追加一条
-  // deleted = null 的恢复，见 srs_ctl_ops.dart）。
-  CtlRoute.post('$kSrsCtlRoot/conflicts/held/:id/delete', (CtlCall call) async {
-    final SrsCtlTarget target = await srsCtlOpen(host, call);
-    final SrsDbStore store = target.store;
-    final String id = _heldId(call);
-    final (Map<String, Object?>? held, SrsEditUndo undo) = await store.undoable(
-      () => store.resolveHeldIfPresent(id, delete: true),
-    );
-    srsCtlUndo[call] = undo;
-    if (held == null) return _alreadyResolved(id);
-    final SrsEntityKind kind = _heldKind(held);
-    final String entity = held['entity'] as String? ?? '';
-    return <String, Object?>{
-      'conflict': held['id'],
-      'entityKind': kind.wire,
-      'entity': entity,
-      'deleted': true,
-      'deletedAt': (await store.entityEdits(
-        kind,
-        entity,
-      )).value(SrsFieldKeys.deleted),
-    };
-  }),
-  // 「保留」：另一台设备的删除作废、条目照常保留。冲突项就此消失，回不到「待定」，要用户表态。
-  CtlRoute.post('$kSrsCtlRoot/conflicts/held/:id/keep', (CtlCall call) async {
-    final SrsCtlTarget target = await srsCtlOpen(host, call);
-    final SrsDbStore store = target.store;
-    final String id = _heldId(call);
-    if (call.optBool('confirm') != true) {
-      throw const CtlFailure.badRequest(
-        '「保留」会让另一台设备的删除作废、冲突项不再出现，需要确认（confirm: true / --yes）',
-      );
-    }
-    final Map<String, Object?>? held = await store.resolveHeldIfPresent(
-      id,
-      delete: false,
-    );
-    if (held == null) return _alreadyResolved(id);
-    return <String, Object?>{
-      'conflict': held['id'],
-      'entityKind': held['entityKind'],
-      'entity': held['entity'],
-      'deleted': false,
-    };
-  }),
-  // 标志 / 设置类冲突：「确认」= 写当前值，「改回」= 写被覆盖的值（页面的两个按钮）。
-  CtlRoute.post('$kSrsCtlRoot/conflicts/fields/resolve', (CtlCall call) async {
-    final SrsCtlTarget target = await srsCtlOpen(host, call);
-    final SrsDbStore store = target.store;
-    final SrsEntityKind kind = srsCtlEntityKind(call.requireString('kind'));
-    final String entity = call.requireString('entity');
-    final String key = call.requireString('key');
-    final String keep = call.requireString('keep');
-    if (keep != 'current' && keep != 'replaced') {
-      throw CtlFailure.badRequest('keep 只能是 current / replaced：$keep');
-    }
-    SrsRegister? reg;
-    for (final (SrsEntityKind k, String id, SrsRegister r)
-        in await store.syncConflicts(entity: (kind: kind, id: entity))) {
-      if (k == kind && id == entity && r.key == key) reg = r;
-    }
-    if (reg == null) {
-      throw CtlFailure.notFound(
-        '没有这项冲突：${kind.wire}/$entity/$key（srs conflicts 查看）',
-      );
-    }
-    final Object? previous = reg.winner!.value;
-    final Object? value = keep == 'current'
-        ? previous
-        : reg.visibleLosers.first.value;
-    srsCtlUndo[call] = (await store.undoable(
-      () => store.resolveConflict(kind, entity, key, value),
-    )).$2;
-    return <String, Object?>{
-      'kind': kind.wire,
-      'entity': entity,
-      'key': key,
-      'keep': keep,
-      'value': value,
-      'previous': previous,
-    };
-  }),
-  // 重复笔记「合并」：把 absorb 并进 keep（复习历史并入保留卡、空字段补齐、标签取并集、被吸收者墓碑化）。
-  CtlRoute.post('$kSrsCtlRoot/duplicates/merge', (CtlCall call) async {
-    final SrsCtlTarget target = await srsCtlOpen(host, call);
-    final SrsDbStore store = target.store;
-    final String keep = call.requireString('keep');
-    final List<String> absorb = <String>[
-      for (final String id in call.stringList('absorb'))
-        if (id != keep) id,
-    ];
-    if (absorb.isEmpty) {
-      throw const CtlFailure.badRequest('absorb 至少给一条与 keep 不同的笔记');
-    }
-    final SrsMergeReport report;
-    try {
-      final (SrsMergeReport r, SrsEditUndo undo) = await store.undoable(
-        () => store.mergeNotes(keepId: keep, absorbIds: absorb),
-      );
-      report = r;
-      srsCtlUndo[call] = undo;
-    } on SrsMergeRejected catch (e) {
-      throw switch (e.reason) {
-        SrsMergeRejectReason.noteMissing => CtlFailure.notFound(e.message),
-        SrsMergeRejectReason.differentNoteTypes => CtlFailure.badRequest(
-          e.message,
-        ),
-      };
-    }
-    final SrsNoteView? kept = await store.note(keep);
-    return <String, Object?>{
-      'keep': keep,
-      'absorbed': absorb,
-      'linkedCards': report.linkedCards,
-      'unmatchedCards': report.unmatchedCards,
-      if (kept != null) 'fields': kept.fields,
-      if (kept != null) 'tags': kept.tags,
-    };
-  }),
-  // 重复笔记「不是重复」：两两写 notDup 记录，之后不再建议这组。
-  CtlRoute.post('$kSrsCtlRoot/duplicates/dismiss', (CtlCall call) async {
-    final SrsCtlTarget target = await srsCtlOpen(host, call);
-    final SrsDbStore store = target.store;
-    final List<String> notes = call.stringList('notes').toSet().toList();
-    if (notes.length < 2) {
-      throw const CtlFailure.badRequest('notes 至少给两条笔记');
-    }
-    // 只问存不存在：读笔记缓存行，不物化（BUG-6013）。
-    final Map<String, SrsNoteState> states = await store.noteStates(notes);
-    for (final String id in notes) {
-      if (states[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');
-    }
-    srsCtlUndo[call] = (await store.undoable(
-      () => store.dismissDuplicates(notes),
-    )).$2;
-    return <String, Object?>{'dismissed': notes};
-  }),
   // 批量改笔记（浏览页批量菜单的「设置卡型 / 设置字段 / 查找替换」同一组引擎函数）。
   for (final SrsCtlNoteBatch op in SrsCtlNoteBatch.values)
     CtlRoute.post('$kSrsCtlRoot/notes/batch/${op.wire}', (CtlCall call) async {
@@ -826,24 +704,6 @@ String srsCtlResolveDeck(SrsDeckTree tree, String raw) {
   }
   throw CtlFailure.notFound('没有这个牌组：$raw（srs decks 查看）');
 }
-
-String _heldId(CtlCall call) {
-  final String id = call.params['id']!;
-  // 内核 conflict_id 是 32 个小写十六进制字符。拼错格式的路径仍报 404。
-  if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
-    throw CtlFailure.notFound('没有这项被扣住的删除：$id（srs conflicts 查看）');
-  }
-  return id;
-}
-
-Map<String, Object?> _alreadyResolved(String id) => <String, Object?>{
-  'conflict': id,
-  'alreadyResolved': true,
-};
-
-SrsEntityKind _heldKind(Map<String, Object?> held) =>
-    SrsEntityKind.tryParse(held['entityKind'] as String?) ??
-    (throw CtlFailure.conflict('冲突项的实体类型不认识：${held['entityKind']}'));
 
 /// 冲突里实体的人读名（与冲突中心页同口径）：牌组全名 / 笔记（卡片按所属笔记）的第一个字段 /
 /// 笔记类型名。

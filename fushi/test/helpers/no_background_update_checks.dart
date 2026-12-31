@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_notifier.dart';
@@ -25,6 +26,10 @@ class NoBackgroundUpdateChecks implements AppUpdatesHost {
 
   @override
   UpdateNotifier get systemNotifier => _real.systemNotifier;
+
+  @override
+  Map<String, Future<void> Function(BuildContext context)>
+  get notificationHandlers => _real.notificationHandlers;
 
   @override
   void startUpdateChecks() {}

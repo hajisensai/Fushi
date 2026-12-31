@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Đây có vẻ là truyện tranh",
   "manga_import_direct": "Nhập không dùng OCR",
   "manga_import_folder_as_source_hint": "Tiếp tục quét thư mục này để tìm truyện tranh mới",
-  "manga_import_hint": "Chọn thư mục truyện tranh, tệp lưu trữ trang .cbz/.zip, tệp .pdf hoặc tệp .mokuro.",
+  "manga_import_hint": "Chọn thư mục truyện tranh, tệp lưu trữ trang .cbz/.zip/.epub/.mobi, tệp .pdf hoặc tệp .mokuro.",
   "manga_import_missing_input": "Hãy chọn tệp hoặc thư mục truyện tranh trước.",
   "manga_import_mokuro_needs_folder": "Tệp mokuro này không kèm ảnh trang (trình chọn tệp chỉ trao một bản sao của riêng tệp đó). Hãy chọn cả thư mục tập (tệp .mokuro hoặc .html kiểu cũ cùng thư mục ảnh và thư mục _ocr), hoặc một tệp .zip/.cbz của nó.",
   "manga_import_pick_file": "Chọn tệp truyện tranh",

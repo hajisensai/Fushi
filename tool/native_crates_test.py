@@ -63,11 +63,14 @@ _host_spec.loader.exec_module(host_abi)
 
 def clean_env(**extra: str) -> Dict[str, str]:
     """This process's environment without what `host-test-env` exports (CI does: `host-stale` would answer
-    `external` for every fixture), plus `extra`."""
+    `external` for every fixture) and without the scheduler's compile slot (tool/compile_slot.py): the builds of a
+    fixture are shell stubs, and it has no scheduler to ask for threads. Plus `extra`."""
     env = {
         k: v
         for k, v in os.environ.items()
-        if not (k.startswith("FUSHI_") and k.endswith("_LIB")) and k != "FUSHI_HOST_LIBS_BUILT"
+        if not (k.startswith("FUSHI_") and k.endswith("_LIB"))
+        and not k.startswith("FUSHI_COMPILE_")
+        and k != "FUSHI_HOST_LIBS_BUILT"
     }
     # Python launches Windows PowerShell directly, bypassing pwsh's removal
     # of its own (incompatible) modules. Let powershell.exe find its defaults.

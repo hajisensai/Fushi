@@ -529,6 +529,8 @@ abstract final class AudiobookStorage {
   ///
   /// [copy] 为 false 时是引用导入（仅桌面）：不拷贝，直接返回原始绝对路径，持久
   /// 目录里的旧副本照样走 2 / 4 / 5（写库之后才删）。
+  /// [keepInPlace]：这些源文件留在原处（库里照记原路径），不随 [copy] 复制——给已有的
+  /// 一组追加几个文件时，原来引用导入的不该因此被拷进来。
   /// [onProgress] 报的是**整批**字节进度；[onFile] 在每个文件开始复制时报 basename。
   ///
   /// [contentSink]：整个同步结束时（成功、撤回、开头的收拾之后失败都算）上报一次
@@ -539,6 +541,7 @@ abstract final class AudiobookStorage {
     List<String> sources, {
     required ManagedContentSink contentSink,
     bool copy = true,
+    Set<String> keepInPlace = const <String>{},
     void Function(int copiedBytes, int totalBytes)? onProgress,
     void Function(String name)? onFile,
     Future<void> Function(List<String> persisted)? commit,
@@ -550,6 +553,7 @@ abstract final class AudiobookStorage {
       sources,
       contentSink: contentSink,
       copy: copy,
+      keepInPlace: keepInPlace,
       onProgress: onProgress,
       onFile: onFile,
       commit: commit,
@@ -561,6 +565,7 @@ abstract final class AudiobookStorage {
     List<String> sources, {
     required ManagedContentSink contentSink,
     required bool copy,
+    required Set<String> keepInPlace,
     required void Function(int copiedBytes, int totalBytes)? onProgress,
     required void Function(String name)? onFile,
     required Future<void> Function(List<String> persisted)? commit,
@@ -573,9 +578,10 @@ abstract final class AudiobookStorage {
     );
     await _recoverInterruptedSwap(persistDir, incoming, retired);
 
-    // 已经在目录里的源文件是零拷贝，全程不动。
+    // 已经在目录里的、调用方要求留在原处的源文件是零拷贝，全程不动。
     final List<bool> inPlace = <bool>[
-      for (final String path in sources) _isInside(persistDir, path),
+      for (final String path in sources)
+        _isInside(persistDir, path) || keepInPlace.contains(path),
     ];
     final Set<String> keep = <String>{
       for (int i = 0; i < sources.length; i++)

@@ -1,6 +1,9 @@
 /// 无头服务端当 Anki 落地设备：手机经互联同步把待发卡写进本机目录，这里收下、
 /// 用本机的 Anki 配置渲染、写进本地 collection，再同步到 AnkiWeb / 自建 Anki 同步服务器。
 ///
+/// 落进哪个 Anki 有两种，二选一：本机的同步客户端库（上面那种），或用户自己电脑上正在运行的 Anki
+/// （[ServerExternalAnki]，经那边的 AnkiConnect 插件写）。打开了后者就全部去后者。
+///
 /// 协议、落地、渲染、同步全部是 fushi_engine 里与 app 共用的那一份
 /// （[AnkiBoxLanding] / [AnkiSyncMiner] / [AnkiSyncSession]），这里只有装配、
 /// 设置持久化（服务端偏好表）与定时器。
@@ -19,6 +22,7 @@ import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_locator.dart';
 import 'package:fushi_engine/anki_sync/pending_mine_store.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_server/src/external_anki.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -35,12 +39,14 @@ class ServerAnkiLanding {
     required this.deviceId,
     required this.deviceName,
     AnkiSyncSession? session,
+    ServerExternalAnki? external,
     bool resolveHelper = true,
     Duration interval = const Duration(seconds: 30),
     Duration pullInterval = kServerAnkiPullInterval,
     int Function()? clock,
   }) : _interval = interval,
        _pullInterval = pullInterval,
+       external = external ?? ServerExternalAnki(prefs: prefs),
        _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
        session = session ?? (resolveHelper ? _defaultSession(support) : null),
        store = PendingMineStore.inSupportDir(() => db, () async => support) {
@@ -77,6 +83,9 @@ class ServerAnkiLanding {
 
   /// null = 本机没带 `fushi-anki-sync`。
   final AnkiSyncSession? session;
+
+  /// 用户自己电脑上的 Anki。打开时落地、互联制卡、查重与牌组 / 笔记类型设置都用它，不用本机那份。
+  final ServerExternalAnki external;
   final PendingMineStore store;
   final Duration _interval;
   final Duration _pullInterval;
@@ -92,6 +101,9 @@ class ServerAnkiLanding {
   String? lastError;
 
   bool get available => session != null;
+
+  /// 有地方落卡：带了同步客户端，或接了外部 Anki。
+  bool get acceptsCards => available || external.enabled;
 
   static AnkiSyncSession? _defaultSession(Directory support) {
     final String? exe = resolveFushiAnkiSyncExecutable();
@@ -110,7 +122,11 @@ class ServerAnkiLanding {
 
   bool get landingEnabled => landingClaimedAt > 0;
 
-  AnkiSettings get settings {
+  /// 此刻落卡用的那份 Anki 设置（外部 Anki 与同步客户端各有各的）。
+  AnkiSettings get settings =>
+      external.enabled ? external.settings : _syncSettings;
+
+  AnkiSettings get _syncSettings {
     final Object? raw = prefs.getPref(settingsKey, defaultValue: '');
     if (raw is! String || raw.isEmpty) return const AnkiSettings();
     try {
@@ -123,6 +139,9 @@ class ServerAnkiLanding {
   }
 
   Future<void> saveSettings(AnkiSettings next) =>
+      external.enabled ? external.saveSettings(next) : _saveSyncSettings(next);
+
+  Future<void> _saveSyncSettings(AnkiSettings next) =>
       prefs.setPref(settingsKey, jsonEncode(next.toJson()));
 
   /// 起定时器（落地开着才真跑）。
@@ -199,14 +218,40 @@ class ServerAnkiLanding {
     }
   }
 
-  /// 用本地库里的牌组 / 笔记类型刷新设置（登录后调一次）。
+  /// 改外部 Anki 的地址 / 密钥 / 开关。打开着时随即拉一次牌组与笔记类型，配好了就把等着的卡落一轮；
+  /// 返回拉取的结果（没打开 = null）。连不上不算保存失败：地址先存着，电脑开机后再刷新即可。
+  Future<AnkiFetchResult?> configureExternal({
+    ExternalAnkiAddress? address,
+    String? apiKey,
+    bool? enabled,
+  }) async {
+    await external.configure(
+      address: address,
+      apiKey: apiKey,
+      enabled: enabled,
+    );
+    if (!external.enabled) return null;
+    final AnkiFetchResult fetched = await external.refresh();
+    unawaited(runNow());
+    return fetched;
+  }
+
+  /// 用此刻那份 Anki 里的牌组 / 笔记类型刷新设置（登录后调一次）。
   Future<bool> refreshMeta() async {
+    if (external.enabled) {
+      return await external.refresh() is AnkiFetchSuccess;
+    }
+    return refreshSyncMeta();
+  }
+
+  /// 刷新本机同步客户端库那份设置，不管此刻落卡用不用它（登录同步账号后调）。
+  Future<bool> refreshSyncMeta() async {
     final AnkiSyncSession? s = session;
     final AnkiSyncMiner? miner = _miner;
     if (s == null || miner == null) return false;
-    final AnkiSettings? next = miner.applyMeta(settings, await s.meta());
+    final AnkiSettings? next = miner.applyMeta(_syncSettings, await s.meta());
     if (next == null) return false;
-    await saveSettings(next);
+    await _saveSyncSettings(next);
     return true;
   }
 
@@ -227,8 +272,9 @@ class ServerAnkiLanding {
   AnkiSyncMiner? get miner => _miner;
 
   /// 此刻落得下卡：带了 helper、登录着同步账号，笔记类型（含字段映射）与牌组都选好了。退出登录不清 Anki 设置，
-  /// 所以光看设置不够。
+  /// 所以光看设置不够。外部 Anki 只看设置：那台电脑此刻开没开要连了才知道，关着时卡会等它。
   Future<bool> miningConfigured() async {
+    if (external.enabled) return external.miningConfigured;
     final AnkiSyncMiner? miner = _miner;
     final AnkiSettings current = settings;
     return miner != null &&
@@ -248,14 +294,42 @@ class ServerAnkiLanding {
         );
   }
 
-  /// 直接落一张卡（互联对端经 `/api/mine*` 发来的制卡请求）：与落地队列同一条渲染 /
+  /// 直接落一张卡（互联对端经 `/api/mine*` 发来的制卡请求）：与落地队列同一个 Anki、同一条渲染 /
   /// 查重 / 写库链路、同一份服务端 Anki 设置，只是不经待发队列。
   Future<MineOutcome> mineCard(
     String rawPayloadJson,
     AnkiMiningContext context,
   ) => _mine(rawPayloadJson, context);
 
+  /// 查重：卡要去的那个 Anki 里有没有这个词。
+  Future<bool> isDuplicate(String expression, String reading) async {
+    if (expression.isEmpty) return false;
+    if (external.enabled) {
+      return external.repository.isDuplicate(expression, reading);
+    }
+    // 按所选笔记类型、以表记为首字段（与 app 的 `AnkiSyncClientRepository.isDuplicate` 同口径）。
+    final AnkiSyncMiner? miner = _miner;
+    final AnkiNoteType? noteType = miner?.selectedNoteType(settings);
+    if (miner == null || noteType == null) return false;
+    return miner.session.isDuplicate(
+      notetype: noteType.name,
+      firstField: expression,
+    );
+  }
+
+  /// 在 Anki 里打开这个词的卡：只有外部 Anki 有界面可开。
+  Future<AnkiOpenWordOutcome> openWord(String expression, String reading) =>
+      external.enabled
+      ? external.repository.openWordInAnki(expression, reading)
+      : Future<AnkiOpenWordOutcome>.value(AnkiOpenWordOutcome.failed);
+
   Future<MineOutcome> _mine(String raw, AnkiMiningContext context) async {
+    if (external.enabled) {
+      return external.repository.mineEntry(
+        rawPayloadJson: raw,
+        context: context,
+      );
+    }
     final AnkiSyncMiner? miner = _miner;
     if (miner == null) {
       return MineOutcome.failure(

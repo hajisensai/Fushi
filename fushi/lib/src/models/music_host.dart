@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/app_state_read_audit.dart';
+import 'package:fushi/src/models/store_compliance.dart'
+    show interconnectPluginRelayAvailable;
 import 'package:fushi/src/restricted/music_plugin_feature.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
@@ -606,8 +608,9 @@ class MusicHost extends ChangeNotifier
   MusicPluginManager get musicPluginManager =>
       _musicPluginManager ??= _createMusicPluginManager();
 
-  /// 本机没有插件运行时时经互联用「我的设备」host 上的插件（[isMusicPluginRelayClient]）；
-  /// 随管理器懒建，其余平台为 null。
+  /// 经互联用「我的设备」host 上的插件：本机没有插件运行时的用它们愿意代跑的
+  /// （[isMusicPluginRelayClient]）；所有平台都能凭媒体口令临时借用上锁的（拍板台 tDyEtCXue1）。
+  /// 随管理器懒建。
   InterconnectMusicPluginRelay? _musicPluginRelay;
 
   /// 插件账号登录 / 退出后调：收藏（平台「喜欢」）缓存按新账号重拉。
@@ -624,6 +627,29 @@ class MusicHost extends ChangeNotifier
     void log(String id, String level, String message) =>
         debugPrint('[music-plugin] $id $level: $message');
     bool sessionUnlocked() => MediaLockSession.instance.unlocked.value;
+    InterconnectMusicHosts.hasLocalPlugin = (String id) =>
+        Directory('${pluginRoot.path}/$id').existsSync();
+    final InterconnectMusicPluginRelay? relay = _musicPluginRelay =
+        interconnectPluginRelayAvailable
+        ? InterconnectMusicPluginRelay(
+            transport: InterconnectMusicPluginRelayTransport(
+              () => SyncRepository(_context.database),
+            ),
+            // 没上锁的插件：本机自己能跑时不走中继（插件包另经「来源共享」装到本机）。
+            enabled: () async {
+              final FushiDatabase? db = _activeMusicDb;
+              if (!isMusicPluginRelayClient || db == null) return false;
+              final SyncRepository repo = SyncRepository(db);
+              // 「接收共享来源」开关随本机是不是互联 client 显隐，这里读同一个判据。
+              return kInterconnectClientApplicability.effective<bool>(
+                await loadSyncApplicabilityInputs(repo),
+                stored: await repo.isInterconnectSourceShareEnabled(),
+                inert: false,
+              );
+            },
+            guestHosts: () => InterconnectMusicHosts.instance,
+          )
+        : null;
     // 本机能跑插件：受限实现建的管理器（安装 / 运行都在本机）。否则只有使用面，插件全经中继。
     final MusicPluginManager manager;
     if (isMusicPluginSourcesAvailable) {
@@ -631,6 +657,7 @@ class MusicHost extends ChangeNotifier
         rootDir: pluginRoot,
         log: log,
         sessionUnlocked: sessionUnlocked,
+        relay: relay,
         onLockChanged: () {
           final FushiDatabase? db = _activeMusicDb;
           if (db == null) return;
@@ -644,24 +671,7 @@ class MusicHost extends ChangeNotifier
         sessionUnlocked: sessionUnlocked,
         // 插件中继（拍板台 wOMR4_Er7s 方案 b）：互联开着、「接收共享来源」开着时，问已配对
         // host 要它们愿意代跑的插件。
-        relay: _musicPluginRelay = isMusicPluginRelayClient
-            ? InterconnectMusicPluginRelay(
-                transport: InterconnectMusicPluginRelayTransport(
-                  () => SyncRepository(_context.database),
-                ),
-                enabled: () async {
-                  final FushiDatabase? db = _activeMusicDb;
-                  if (db == null) return false;
-                  final SyncRepository repo = SyncRepository(db);
-                  // 「接收共享来源」开关随本机是不是互联 client 显隐，这里读同一个判据。
-                  return kInterconnectClientApplicability.effective<bool>(
-                    await loadSyncApplicabilityInputs(repo),
-                    stored: await repo.isInterconnectSourceShareEnabled(),
-                    inert: false,
-                  );
-                },
-              )
-            : null,
+        relay: relay,
       );
     }
     // 装卸 / 启停插件：收藏缓存跟着重拉（还没被问到过的不拉，首次读时自己会拉）。

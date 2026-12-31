@@ -106,7 +106,7 @@ jobs:
       - name: Run Claude hook tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: bash
-        run: node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs
+        run: node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs tool/release_shard_sign.test.mjs
       - name: Validate unified release policy
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: pwsh
@@ -127,6 +127,9 @@ jobs:
       - name: Reuse PR results unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/ci_reuse_pr_results_test.py
+      - name: Shard reuse unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/ci_shard_reuse_test.py
       # push 检查的比较基线（history-guard.yml / feedback-link.yml）。
       - name: Push range base unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}

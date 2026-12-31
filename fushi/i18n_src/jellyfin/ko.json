@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "아직 로그인한 서버가 없습니다",
   "jellyfin_servers_signed_in_title": "로그인한 서버",
   "jellyfin_settings_hint": "서버의 동영상이 동영상 라이브러리에 표시되며 직접 스트리밍됩니다.",
+  "jellyfin_settings_hint_books": "서버의 도서 라이브러리는 책과 만화의 미디어 서버에 표시됩니다. 다운로드하면 기기에 저장되고 책장에 추가됩니다",
   "jellyfin_settings_title": "미디어 서버 (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "미디어 서버 항목을 홈, 시리즈, 모든 비디오에 함께 표시합니다. 끄면 미디어 서버 섹션에서만 둘러볼 수 있습니다.",
   "jellyfin_show_in_library_title": "비디오 라이브러리에 표시",

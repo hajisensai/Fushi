@@ -94,4 +94,71 @@ void main() {
       ),
     );
   });
+
+  group('按字段改（拍板台 W_Qgzh5FzV）', () {
+    late Map<String, String> card;
+    late List<Map<String, String>> writes;
+    setUp(() {
+      card = <String, String>{'Word': '猫', 'Meaning': '旧', 'Hint': 'h'};
+      writes = <Map<String, String>>[];
+    });
+    Future<MinedNoteOverwrite?> edit(
+      Map<String, String> fields, {
+      MinedNoteFieldWriter? write,
+    }) => runMinedNoteFieldEdit(
+      note: note,
+      fields: fields,
+      read: (_) async => Map<String, String>.of(card),
+      write:
+          write ??
+          (_, Map<String, String> f) async {
+            writes.add(f);
+            card.addAll(f);
+          },
+    );
+
+    test('只写真的变了的字段，撤销凭据带旧值', () async {
+      final MinedNoteOverwrite? change = await edit(<String, String>{
+        'Word': '猫',
+        'Meaning': '新',
+      });
+      expect(writes, <Map<String, String>>[
+        <String, String>{'Meaning': '新'},
+      ]);
+      expect(change!.before, <String, String>{'Meaning': '旧'});
+      expect(change.after, <String, String>{'Meaning': '新'});
+      expect(await edit(<String, String>{'Meaning': '新'}), isNull);
+    });
+
+    test('卡上没有的字段：一个都不写', () async {
+      await expectLater(
+        edit(<String, String>{'Meaning': '新', 'Nope': 'x'}),
+        throwsA(
+          isA<MinedNoteEditException>().having(
+            (MinedNoteEditException e) => e.unknownFields,
+            'unknownFields',
+            <String>['Nope'],
+          ),
+        ),
+      );
+      expect(writes, isEmpty);
+    });
+
+    test('写报失败：卡变了算改成、没变照抛', () async {
+      final MinedNoteOverwrite? landed = await edit(
+        <String, String>{'Meaning': '新'},
+        write: (_, Map<String, String> f) async {
+          card.addAll(f);
+          throw Exception('timeout');
+        },
+      );
+      expect(landed!.before, <String, String>{'Meaning': '旧'});
+      await expectLater(
+        edit(<String, String>{
+          'Meaning': '又新',
+        }, write: (_, _) async => throw Exception('refused')),
+        throwsException,
+      );
+    });
+  });
 }

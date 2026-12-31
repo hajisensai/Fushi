@@ -914,11 +914,13 @@ class _StatsChips extends StatelessWidget {
 class _SpeedButton extends StatelessWidget {
   const _SpeedButton({
     required this.speed,
+    required this.relistenSpeed,
     required this.onSpeedChanged,
     this.onSpeedPanel,
   });
 
   final double speed;
+  final double? relistenSpeed;
   final ValueChanged<double> onSpeedChanged;
 
   /// 页面弹面板（面板开着期间停表）；null 时按钮自己弹。
@@ -969,7 +971,7 @@ class _SpeedButton extends StatelessWidget {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
-                  formatLyricsSpeed(speed),
+                  formatLyricsSpeed(speed, relisten: relistenSpeed),
                   style: style,
                   maxLines: 1,
                 ),
@@ -1087,6 +1089,7 @@ Widget? _md3ControlButton(
     case LyricsControlItem.speed:
       return _SpeedButton(
         speed: data.speed,
+        relistenSpeed: data.relistenSpeed,
         onSpeedChanged: callbacks.onSpeedChanged,
         onSpeedPanel: callbacks.onSpeedPanel,
       );

@@ -514,6 +514,15 @@ abstract class SchedClient {
   /// command exiting 71 was run a second time).
   bool get lost;
 
+  /// Since when what is asked for here is wanted. Set (SchedEntry): a scheduler
+  /// that is replaced may give back what it has not begun ([handedOver]), and the
+  /// next one is told, so that it keeps its place in the queue.
+  set since(DateTime? at);
+
+  /// The scheduler gave back what was asked for, or did not take it, because it
+  /// is being replaced: ask the next one.
+  bool get handedOver;
+
   /// Queues for local capacity. [onQueue] sees every SchedQueued update.
   /// Throws [SchedHopeless] / [SchedSuperseded].
   Future<SchedLease> lease(
@@ -836,6 +845,7 @@ SchedSubmitWire schedSubmitOf(
   String id,
   SchedJobRequest r, {
   int? generation,
+  DateTime? since,
 }) => SchedSubmitWire(
   id: id,
   kind: r.kind,
@@ -865,6 +875,7 @@ SchedSubmitWire schedSubmitOf(
   maxRun: r.maxRun,
   priority: r.priority,
   urgent: r.urgent,
+  since: since,
 );
 
 /// The request [w] is; the inverse of [schedSubmitOf]. [localCopies] is not on
@@ -1396,6 +1407,12 @@ class _DaemonClient implements SchedClient {
   @override
   bool get lost => _closed && !_closing;
 
+  @override
+  DateTime? since;
+
+  @override
+  bool handedOver = false;
+
   void _send(Map<String, Object?> m) => _wire.send(m);
 
   @override
@@ -1427,6 +1444,7 @@ class _DaemonClient implements SchedClient {
         urgent: request.urgent,
         compile: request.compile,
         parent: parent,
+        since: since,
       ),
     );
     return p.done.future;
@@ -1441,7 +1459,7 @@ class _DaemonClient implements SchedClient {
       return job;
     }
     _jobs[id] = job;
-    _send(schedSubmitOf(id, r, generation: generation).toJson());
+    _send(schedSubmitOf(id, r, generation: generation, since: since).toJson());
     return job;
   }
 
@@ -1599,6 +1617,7 @@ class _DaemonClient implements SchedClient {
         p.done.completeError(const SchedSuperseded());
       case 'failed':
         _leases.remove(id);
+        if (m['retiring'] == true) handedOver = true;
         p.done.completeError(
           SchedFailed('${m['why']}', retiring: m['retiring'] == true),
         );
@@ -1771,6 +1790,7 @@ class _DaemonJob implements SchedJobHandle {
       case 'jobEnded':
         _event(SchedJobEnded(schedEndOf(m)));
       case 'failed':
+        if (m['retiring'] == true) _client.handedOver = true;
         _event(
           SchedJobEnded(
             SchedFailed('${m['why']}', retiring: m['retiring'] == true),
@@ -1885,6 +1905,14 @@ class _PrivateScopeClient implements SchedClient {
   @override
   bool get lost => _own.lost || (_shared?.lost ?? false);
 
+  DateTime? _since;
+
+  @override
+  set since(DateTime? at) => _own.since = _since = at;
+
+  @override
+  bool get handedOver => _own.handedOver || (_shared?.handedOver ?? false);
+
   @override
   Future<SchedLease> lease(
     SchedLeaseRequest request, {
@@ -1899,7 +1927,7 @@ class _PrivateScopeClient implements SchedClient {
       _link.link().then((SchedDelegateHello h) {
         final SchedClient? shared = h.client;
         if (shared != null) {
-          _shared = shared;
+          _shared = shared..since = _since;
           if (_canSendSnapshot(r, h.generation)) {
             return (handle: shared.submit(r), note: null);
           }
@@ -2043,6 +2071,12 @@ class _OffClient implements SchedClient {
 
   @override
   bool get lost => false;
+
+  @override
+  set since(DateTime? at) {}
+
+  @override
+  bool get handedOver => false;
 
   @override
   Future<SchedLease> lease(

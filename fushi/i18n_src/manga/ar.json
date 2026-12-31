@@ -411,7 +411,7 @@
   "manga_import_detected_title": "يبدو أن هذا مانغا",
   "manga_import_direct": "استيراد بدون OCR",
   "manga_import_folder_as_source_hint": "الاستمرار بفحص هذا المجلد بحثاً عن مانغا جديدة",
-  "manga_import_hint": "اختر مجلد مانغا، أرشيف صفحات .cbz/.zip، ملف .pdf، أو ملف .mokuro.",
+  "manga_import_hint": "اختر مجلد مانغا، أرشيف صفحات .cbz/.zip/.epub/.mobi، ملف .pdf، أو ملف .mokuro.",
   "manga_import_missing_input": "اختر ملف أو مجلد مانغا أولاً.",
   "manga_import_mokuro_needs_folder": "وصل ملف mokuro هذا دون صور صفحاته (أداة الاختيار سلّمت نسخة من هذا الملف وحده). اختر مجلد المجلد كاملًا بدلًا من ذلك (ملف ‎.mokuro أو ‎.html القديم مع مجلد الصور ومجلد _ocr)، أو ملف ‎.zip/.cbz له.",
   "manga_import_pick_file": "اختيار ملف مانغا",

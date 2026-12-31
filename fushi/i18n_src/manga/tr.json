@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Bu bir manga gibi görünüyor",
   "manga_import_direct": "OCR'siz içe aktar",
   "manga_import_folder_as_source_hint": "Yeni manga için bu klasörü taramaya devam et",
-  "manga_import_hint": "Bir manga klasörü, .cbz/.zip sayfa arşivi, .pdf veya .mokuro dosyası seçin.",
+  "manga_import_hint": "Bir manga klasörü, .cbz/.zip/.epub/.mobi sayfa arşivi, .pdf veya .mokuro dosyası seçin.",
   "manga_import_missing_input": "Önce bir manga dosyası veya klasörü seçin.",
   "manga_import_mokuro_needs_folder": "Bu mokuro dosyası sayfa görselleri olmadan geldi (seçici yalnızca o tek dosyanın bir kopyasını verdi). Bunun yerine tüm cilt klasörünü seçin (.mokuro veya eski tarz .html dosyası, görsel klasörü ve _ocr klasörüyle birlikte) ya da bunun bir .zip/.cbz dosyasını.",
   "manga_import_pick_file": "Manga dosyası seç",

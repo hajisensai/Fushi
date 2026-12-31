@@ -221,16 +221,18 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '打开复习页': 'Open the Review page',
   '带截图、动图或句子音频的卡服务端还做不了，扩展会报失败；这类卡请连接电脑上的 Fushi。':
       'The server cannot make cards with screenshots, animations or sentence audio yet, so the extension reports a failure for those. Connect to Fushi on your computer for such cards.',
+  '用扩展制的卡直接写进你电脑上正在运行的 Anki。那台电脑或 Anki 没开时会报失败，打开后再制一次。':
+      'Cards saved from the extension go straight into Anki running on your computer. Saving fails while that computer or Anki is off; open it and save again.',
   '用扩展制的卡写进这台服务端的 Anki 牌组集合，再随「Anki」页的账号同步到你的桌面 Anki。':
       'Cards saved from the extension go into this server\'s Anki collection and reach your desktop Anki through the account on the Anki page.',
-  '用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。':
-      'Cards saved from the extension go into Fushi review on this server. To send them to desktop Anki instead, sign in to a sync account and choose a deck on the Anki page, and do not set Review › Where saved cards go to Fushi review.',
-  '扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号，或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。':
-      'The extension can look up words, but saving cards fails for now: cards go to Anki on this server, and it is not signed in to a sync account yet, or the deck, note type and fields are not chosen. To use Fushi review instead, tick a profile on the Review page and set Where saved cards go to Fushi review.',
+  '用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号或连上你的电脑，并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。':
+      'Cards saved from the extension go into Fushi review on this server. To send them to desktop Anki instead, sign in to a sync account or connect to your computer on the Anki page, choose a deck there, and do not set Review › Where saved cards go to Fushi review.',
+  '扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号（或连上你的电脑），或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。':
+      'The extension can look up words, but saving cards fails for now: cards go to Anki on this server, and it is not signed in to a sync account or connected to your computer yet, or the deck, note type and fields are not chosen. To use Fushi review instead, tick a profile on the Review page and set Where saved cards go to Fushi review.',
   'Fushi 复习的数据正在升级或升级没成功，处理好之前用扩展制不了卡，请到「复习」页查看。':
       'Fushi review data is being upgraded, or the upgrade did not finish. The extension cannot save cards until that is sorted out; see the Review page.',
-  '扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。':
-      'The extension can look up words, but saved cards have nowhere to go yet. Sign in to a sync account on the Anki page and choose the deck, note type and fields, or tick a profile to serve on the Review page.',
+  '扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号或连上你的电脑，并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。':
+      'The extension can look up words, but saved cards have nowhere to go yet. Sign in to a sync account or connect to your computer on the Anki page and choose the deck, note type and fields, or tick a profile to serve on the Review page.',
   '签发于 {0}': 'Issued {0}',
   '吊销 {0}（签发于 {1}）': 'Revoke {0} (issued {1})',
   '还没有给浏览器扩展签发 token': 'No browser extension tokens yet',
@@ -391,7 +393,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '重新检测': 'Detect again',
   '当前生效：{0} 个 BT 站、{1} 个 Torznab 索引器':
       'Active now: {0} BT sites, {1} Torznab indexers',
-  '互联 host 未运行：保存后下次启动 serve 生效。':
+  '互联主机未运行：保存后下次启动 serve 生效。':
       'The interconnect host is not running: changes apply the next time serve starts.',
   '删除这个 BT 站？（已建的订阅会改用其他来源，没有可用来源时暂停）':
       'Delete this BT site? (Existing subscriptions switch to other sources, and pause if none is left.)',
@@ -431,10 +433,23 @@ const Map<String, String> kWebUiEnglish = <String, String>{
 
   // ── Anki ──
   'Anki 落地': 'Anki delivery',
-  '打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。':
-      'When on, cards waiting on other devices (phones without Anki, etc.) arrive over interconnect, and this server writes them into Anki, then syncs to AnkiWeb or your own Anki sync server. Needs the bundled fushi-anki-sync.',
-  '想让卡片进你电脑上的桌面 Anki，走的就是这一页：在下面登录桌面 Anki 用的同一个同步账号，桌面 Anki 同步后就能看到。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。':
-      'This page is how cards reach the desktop Anki on your computer: sign in below with the sync account your desktop Anki uses, and the cards appear there after it syncs. The AnkiConnect-compatible interface on the Review page only adds cards to Fushi review on this server and does not go through Anki.',
+  '打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki。':
+      'When on, cards waiting on other devices (phones without Anki, etc.) arrive over interconnect, and this server writes them into Anki.',
+  '想让卡片进你电脑上的 Anki，有两种办法：登录同步账号，桌面 Anki 同步后就能看到，电脑可以关着；或让服务端直接连那台电脑上正在运行的 Anki。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。':
+      'Cards can reach Anki on your computer in two ways: sign in to your sync account and they appear after desktop Anki syncs, even if the computer was off; or let this server connect directly to Anki running on that computer. The AnkiConnect-compatible interface on the Review page only adds cards to Fushi review on this server and does not go through Anki.',
+  '直接连你电脑上的 Anki': 'Connect directly to Anki on your computer',
+  '填那台电脑的地址，服务端就把卡直接写进上面正在运行的 Anki，不经过同步账号。那台电脑要装 AnkiConnect 插件，并在插件设置里把 webBindAddress 改成服务端连得到的地址。电脑关着时，手机同步过来的卡会等它开机；用扩展现制的卡会报失败，留在扩展的列表里可以再试。':
+      'Enter that computer\'s address and this server writes cards straight into the Anki running there, without a sync account. That computer needs the AnkiConnect add-on, with webBindAddress in the add-on settings changed to an address this server can reach. While the computer is off, cards synced from your phone wait for it; cards saved from the extension fail and stay in the extension\'s list so you can try again.',
+  '地址（如 http://192.168.1.5:8765）': 'Address (e.g. http://192.168.1.5:8765)',
+  '密钥（AnkiConnect 设了 apiKey 才要填）': 'Key (only if apiKey is set in AnkiConnect)',
+  '把卡发到这台电脑的 Anki': 'Send cards to Anki on this computer',
+  '清除密钥': 'Clear key',
+  '保存并连接': 'Save and connect',
+  '地址以 http 开头时不加密，密钥和卡片内容在网络上看得见：只在家里的网络或 VPN / SSH 隧道里用，不要把 AnkiConnect 直接开到公网。换到另一台电脑时要重新填密钥。':
+      'An http address is not encrypted, so the key and card contents are visible on the network: use it only on your home network or through a VPN / SSH tunnel, and never expose AnkiConnect to the internet. Enter the key again when you switch to another computer.',
+  '已保存，但还连不上：{0}': 'Saved, but cannot connect yet: {0}',
+  '已连上': 'Connected',
+  '连上你电脑上的 Anki 后显示。': 'Shown once Anki on your computer is connected.',
   '接收其他设备的卡片': 'Receive cards from other devices',
   '立即落地': 'Deliver now',
   '重试失败的卡': 'Retry failed cards',
@@ -713,6 +728,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）':
       'Add trackers from the subscribed public list to new downloads (fetches the list online while on)',
   'Tracker 订阅地址': 'Tracker subscription URL',
+  '不给共享 IP 名单里的地址上传（开着上传时联网更新名单，仍可从它们下载）':
+      'Do not upload to addresses on a shared IP blocklist (the list is fetched while uploading is on; downloading from them still works)',
+  '共享 IP 名单地址': 'Shared IP blocklist URL',
   'qBittorrent WebUI 地址': 'qBittorrent WebUI address',
   'qBittorrent 用户名': 'qBittorrent username',
   'qBittorrent 密码': 'qBittorrent password',
@@ -734,13 +752,13 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '公网地址（每行一个，http:// 或 https://；反代 / DDNS / 端口映射后的地址，已配对设备会自动学到）':
       'Public addresses (one per line, http:// or https://; the address behind a reverse proxy / DDNS / port forward; paired devices learn them automatically)',
   '允许 P2P 隧道连接': 'Allow P2P tunnel connections',
-  '没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，对端 / 中继能看到本机 IP。':
+  '没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，连上的设备 / 中继能看到本机 IP。':
       'For when there is no public IP (iroh). When on, the server connects to relay and discovery services, and peers / relays can see this machine\'s IP.',
   '自建中继（每行一个，空 = iroh 公共中继）':
       'Self-hosted relays (one per line; empty = iroh public relays)',
   '这三项保存即生效，无需重启。': 'These three apply on save; no restart needed.',
   '未开启': 'Off',
-  '互联 host 未运行': 'Interconnect host not running',
+  '互联主机未运行': 'Interconnect host not running',
   '未生效：bind 只监听本机（127.0.0.1），隧道不对外开':
       'Not active: bind listens on this machine only (127.0.0.1), so the tunnel is not exposed',
   '启动失败，详见日志': 'Failed to start; see the logs',
@@ -782,6 +800,19 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。':
       'Delete the progress record for "{0}"? A device that still has the item creates it again the next time it syncs.',
 
+  // ── 单词发音 ──
+  '单词发音': 'Word pronunciation',
+  '浏览器扩展和已配对设备经服务端查词、制卡时，单词发音从这里取，从上往下用第一个有发音的来源。与 Fushi app 的「管理音频来源」是同一份配置，保存即生效。':
+      'The browser extension and paired devices get word audio from here when they look up words or make cards through this server. The first source from the top that has the word is used. This is the same configuration as "Manage audio sources" in the Fushi app and takes effect when saved.',
+  '添加在线来源': 'Add online source',
+  '本地音频库从 Fushi app 同步过来，这里只排序和开关。在线来源填 Yomitan 用的那种地址，{term} 换成要查的词、{reading} 换成读音。服务端只连公网地址，不能填本机或局域网的。':
+      'Local audio libraries are synced from the Fushi app; here you only order them and turn them on or off. Online sources use the same kind of address as Yomitan: {term} is replaced with the word and {reading} with its reading. The server only connects to public addresses, not to this machine or the LAN.',
+  '本地音频库': 'Local audio library',
+  '地址（含 {term} 或 {reading}）': 'Address (with {term} or {reading})',
+  '这个地址服务端用不了：只连公网地址，且要含 {term} 或 {reading}。':
+      'The server cannot use this address: it must be public and contain {term} or {reading}.',
+  '还没有发音来源。从 Fushi app 同步本地音频库，或添加在线来源。':
+      'No audio sources yet. Sync a local audio library from the Fushi app, or add an online source.',
   // ── 词典 ──
   '词典': 'Dictionaries',
   '查词引擎': 'Lookup engine',
@@ -906,7 +937,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       "Automatic metadata can't use TMDB. Add a key in Settings → Media and metadata.",
   '书籍': 'Books',
   '含漫画与有声书': 'Includes manga and audiobooks',
-  '页图目录': 'image folders',
+  '页图目录、纯图 EPUB / MOBI / AZW3': 'image folders, image-only EPUB / MOBI / AZW3',
   '音频目录，可带 epub / 字幕': 'Audio folder, optionally with an EPUB / subtitles',
   '更多': 'More',
   '放弃': 'Discard',
@@ -993,7 +1024,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。':
       '{0} locked items are not listed here; unlock them in the app to see them.',
   '没有符合筛选的条目': 'Nothing matches these filters',
-  '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
+  '服务端还没有内容：在设备上打开「互联 → 上传到主机」，或添加扫描根后扫描':
       'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
   '从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。':
       'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',

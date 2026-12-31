@@ -42,6 +42,7 @@ class ForwardedMinePayload {
     this.clipStartMs,
     this.clipEndMs,
     this.nsfwCover = false,
+    this.speechSubtitle = false,
     this.subtitleTimings = '',
     this.coverBytes,
     this.coverExt,
@@ -103,6 +104,10 @@ class ForwardedMinePayload {
   /// 没遮的原图。
   final bool nsfwCover;
 
+  /// [AnkiMiningContext.speechSubtitle]：句子来自语音识别字幕，标签由落卡那台按自己的
+  /// 设置打。只在 true 时上 wire，老主机不认就照常落卡。
+  final bool speechSubtitle;
+
   /// `AnkiMiningContext.subtitleTimings`：`{subtitle-timings}` 的成品值（发送端定下片段后算好）。
   /// 空串不上 wire；旧版本对端不发 = 空串，占位符渲染成空。
   final String subtitleTimings;
@@ -147,6 +152,7 @@ class ForwardedMinePayload {
     if (clipEndMs != null) 'clipEndMs': clipEndMs,
     if (subtitleTimings.isNotEmpty) 'subtitleTimings': subtitleTimings,
     if (nsfwCover) 'nsfwCover': true,
+    if (speechSubtitle) 'speechSubtitle': true,
     if (coverBytes case final Uint8List cover)
       (nsfwCover ? 'nsfwCoverBase64' : 'coverBase64'): base64Encode(cover),
     if (coverExt != null) 'coverExt': coverExt,
@@ -205,6 +211,7 @@ class ForwardedMinePayload {
       clipEndMs: (json['clipEndMs'] as num?)?.toInt(),
       subtitleTimings: json['subtitleTimings'] as String? ?? '',
       nsfwCover: json['nsfwCover'] == true,
+      speechSubtitle: json['speechSubtitle'] == true,
       coverBytes: tryDecodeBase64(
         json['nsfwCoverBase64'] ?? json['coverBase64'],
       ),

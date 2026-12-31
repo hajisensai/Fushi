@@ -29,6 +29,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart'
     show SubtitleFrameSource, kSubtitleReferenceFrameWidth;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart'
+    show kGeneratedSubtitlesDirName;
 import 'package:fushi_engine/media/video/video_clip_exporter.dart'
     show resolveAudioMapIndex;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
@@ -131,7 +133,7 @@ Directory videoStreamSubtitleAudioRootUnder(Directory subtitlesDirectory) =>
 
 /// `<文档>/video_subtitles/generated`：在线流生成字幕的导出目录（流没有「媒体旁」）。
 Directory videoStreamSubtitleExportDirUnder(Directory subtitlesDirectory) =>
-    Directory(p.join(subtitlesDirectory.path, 'generated'));
+    Directory(p.join(subtitlesDirectory.path, kGeneratedSubtitlesDirName));
 
 /// 一集在线流整集音频的身份键：来源 + 视频 id + 集下标 + 音轨。与地址无关（地址会过期、
 /// 本地中继端口随进程变）。

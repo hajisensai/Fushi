@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Просмотреть мангу другого устройства",
   "import_method_audiobook": "Аудиокнига",
   "import_method_audiobook_desc": "Открывает «Импорт книги» с развёрнутым разделом аудио и субтитров",
-  "import_method_book_desc": "EPUB, PDF, текстовые книги или книги из субтитров; можно добавить аудио",
+  "import_method_book_desc": "EPUB, MOBI, PDF, текстовые книги или книги из субтитров; можно добавить аудио",
   "import_method_dict_download_desc": "Просмотр и загрузка рекомендуемых словарей",
   "import_method_dict_files_desc": "Yomitan ZIP и другие файлы словарей",
   "import_method_dict_folder_desc": "Импортировать все словари из папки",

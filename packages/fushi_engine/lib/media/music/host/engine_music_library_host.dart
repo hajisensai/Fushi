@@ -23,10 +23,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/disc/music_disc_media.dart'
     show isMusicDiscTitlePath, musicDvdDemuxerSource;
+import 'package:fushi_engine/media/music/host/music_host_disc_art.dart';
 import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/lyrics/music_local_lyrics.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
+import 'package:fushi_engine/media/music/music_disc_art_scan.dart'
+    show musicAlbumTitleKey;
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind, kMusicVideoExtensions, parseAnimeEpisodeMusicVideoRef;
 import 'package:fushi_engine/media/music/server/music_server.dart'
@@ -100,11 +103,13 @@ class EngineMusicLibraryHost {
     MusicStreamMaterializer? materializer,
     bool? cddaSupported,
     MusicLocalLyrics? localLyrics,
+    MusicHostDiscArt? discArt,
     this.videoMatcher,
     this.verifyPasscode,
     DateTime Function()? now,
   }) : _database = database,
        _localLyrics = localLyrics ?? MusicLocalLyrics(),
+       _discArt = discArt ?? MusicHostDiscArt(),
        _animeEpisodeFile = animeEpisodeFile,
        _embeddedCover = embeddedCover ?? _readEmbeddedCover,
        _networkSource = networkSource,
@@ -129,6 +134,9 @@ class EngineMusicLibraryHost {
 
   final MusicHostNetworkSource? _networkSource;
   final MusicStreamMaterializer _materializer;
+
+  /// 专辑目录里的盘面扫描图（与 app 曲库同一份识别规则）。
+  final MusicHostDiscArt _discArt;
 
   /// 本地歌词层（与 app 的本机播放同一份 sidecar / 内嵌规则，BUG-5300）。
   final MusicLocalLyrics _localLyrics;
@@ -666,6 +674,17 @@ class EngineMusicLibraryHost {
     return _videoRowFile(row);
   }
 
+  /// MV 绑在哪首曲目上；没有这条为 null。
+  Future<String?> videoTrackUid(String videoId) async {
+    final int? id = int.tryParse(videoId);
+    if (id == null) return null;
+    final FushiDatabase db = _db;
+    final MusicVideoRow? row = await (db.select(
+      db.musicVideos,
+    )..where(($MusicVideosTable t) => t.id.equals(id))).getSingleOrNull();
+    return row?.trackUid;
+  }
+
   Future<File?> _videoRowFile(MusicVideoRow row) async {
     switch (row.kind) {
       case MusicVideoKind.local:
@@ -737,6 +756,78 @@ class EngineMusicLibraryHost {
     if (embeddedPath == null || !_isLocalAudioPath(embeddedPath)) return null;
     final Uint8List? bytes = await _embeddedCover(embeddedPath);
     return bytes == null || bytes.isEmpty ? null : (file: null, bytes: bytes);
+  }
+
+  // ── 光盘与盘面图 ────────────────────────────────────────────────────────
+
+  /// 「光盘」：从光盘添加的专辑 + 专辑目录里认得出盘面扫描图的专辑。按内容判的图还没判完时
+  /// [RemoteMusicDiscs.pending] 为真，判完再问就有了。
+  Future<RemoteMusicDiscs> discs() async {
+    final List<MusicAlbumRow> albums = await _visibleAlbums();
+    final ({Map<String, MusicHostDiscImage> found, bool pending}) art =
+        await _findDiscArt(albums, await _db.listMusicTracks());
+    return RemoteMusicDiscs(
+      items: <RemoteMusicDisc>[
+        for (final MusicAlbumRow a in albums)
+          if (a.discUid != null || art.found.containsKey(a.albumUid))
+            RemoteMusicDisc(
+              albumId: a.albumUid,
+              art: art.found[a.albumUid]?.stamp,
+            ),
+      ],
+      pending: art.pending,
+    );
+  }
+
+  /// 专辑的盘面图（长边不超过 [kMusicHostDiscArtLongEdge]）；没有 / 不公开为 null。
+  Future<Uint8List?> discArt(String albumUid) async {
+    final List<MusicAlbumRow> visible = await _visibleAlbums();
+    final String? title = visible
+        .where((MusicAlbumRow a) => a.albumUid == albumUid)
+        .firstOrNull
+        ?.title;
+    if (title == null) return null;
+    // 图只在同名的几个版本之间借（[shareMusicDiscArtAcrossVersions]），认这几张就够。
+    final String key = musicAlbumTitleKey(title);
+    final List<MusicAlbumRow> versions = <MusicAlbumRow>[
+      for (final MusicAlbumRow a in visible)
+        if (a.albumUid == albumUid || musicAlbumTitleKey(a.title) == key) a,
+    ];
+    final MusicHostDiscImage? image =
+        (await _findDiscArt(versions, <MusicTrackRow>[
+          for (final MusicAlbumRow a in versions)
+            ...await _db.listMusicTracks(albumUid: a.albumUid),
+        ])).found[albumUid];
+    return image == null ? null : readMusicHostDiscImage(image);
+  }
+
+  /// 请求方看得见的专辑。
+  Future<List<MusicAlbumRow>> _visibleAlbums() async {
+    final FushiDatabase db = _db;
+    final Set<String> hidden = await _ids(db, _hiddenAlbums);
+    return <MusicAlbumRow>[
+      for (final MusicAlbumRow a in await db.listMusicAlbums())
+        if (!hidden.contains(a.albumUid)) a,
+    ];
+  }
+
+  /// 在 [albums]（都看得见）里找盘面图；[tracks] 里看不见的曲目不算。
+  Future<({Map<String, MusicHostDiscImage> found, bool pending})> _findDiscArt(
+    List<MusicAlbumRow> albums,
+    List<MusicTrackRow> tracks,
+  ) async {
+    final Set<String> hidden = await _ids(_db, _hiddenTracks);
+    final Map<String, List<String>> paths = <String, List<String>>{};
+    for (final MusicTrackRow t in tracks) {
+      final String? album = t.albumUid;
+      if (album == null || hidden.contains(t.trackUid)) continue;
+      (paths[album] ??= <String>[]).add(rootRegistry.localPathOrEmpty(t.path));
+    }
+    return _discArt.find(<String, ({String title, List<String> trackPaths})>{
+      for (final MusicAlbumRow a in albums)
+        if (paths[a.albumUid] case final List<String> own)
+          a.albumUid: (title: a.title, trackPaths: own),
+    });
   }
 
   /// 视频库 bookUid + 集号 → 本机文件（[themeSongFilesOf] 展开播放列表，只留本机路径）。
@@ -851,7 +942,7 @@ class EngineMusicLibraryHost {
 
   /// 写回「换歌词来源」（design-imusic-q3）：客户端选定的一份写成 host 上的手动指定（`user` 行，
   /// `is_user_edited`）。原文由客户端按本机同一写法备好（TTML；ASS / SSA 原样），时间轴缓存留空，
-  /// host 用到时现解析。曲目不在库回 false。
+  /// host 用到时现解析；换掉的那份留着可换回（[keepReplacedMusicLyrics]）。曲目不在库回 false。
   Future<bool> chooseLyrics(
     String trackUid, {
     required String format,
@@ -861,21 +952,31 @@ class EngineMusicLibraryHost {
     final FushiDatabase db = _db;
     final MusicTrackRow? track = await _publicTrack(db, trackUid);
     if (track == null || track.deletedAt != null) return false;
-    await db
-        .into(db.musicLyrics)
-        .insertOnConflictUpdate(
-          MusicLyricsCompanion(
-            trackUid: Value<String>(trackUid),
-            source: const Value<String>(MusicLyricsSource.user),
-            format: Value<String>(format),
-            raw: Value<Uint8List>(raw),
-            timelineCache: const Value<Uint8List?>(null),
-            timelineVersion: const Value<int>(0),
-            isUserEdited: const Value<bool>(true),
-            offsetMs: Value<int>(offsetMs),
-            updatedAt: Value<int>(_nowMs),
-          ),
-        );
+    final int now = _nowMs;
+    await db.transaction(() async {
+      await keepReplacedMusicLyrics(
+        db,
+        trackUid,
+        format: format,
+        raw: raw,
+        nowMs: now,
+      );
+      await db
+          .into(db.musicLyrics)
+          .insertOnConflictUpdate(
+            MusicLyricsCompanion(
+              trackUid: Value<String>(trackUid),
+              source: const Value<String>(MusicLyricsSource.user),
+              format: Value<String>(format),
+              raw: Value<Uint8List>(raw),
+              timelineCache: const Value<Uint8List?>(null),
+              timelineVersion: const Value<int>(0),
+              isUserEdited: const Value<bool>(true),
+              offsetMs: Value<int>(offsetMs),
+              updatedAt: Value<int>(now),
+            ),
+          );
+    });
     return true;
   }
 
@@ -1393,6 +1494,7 @@ final class MusicReadLease {
       materializer: _host._materializer,
       cddaSupported: _host._cddaSupported,
       localLyrics: _host._localLyrics,
+      discArt: _host._discArt,
       now: _host._now,
     ).._authorizedRead = true;
   }

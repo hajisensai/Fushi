@@ -2046,6 +2046,22 @@
 < 400 content-type: application/json; charset=utf-8
 {"error":"Unexpected end of input"}
 
+> PUT /api/admin/anki/external {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/anki/external [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/anki/external "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/anki/external
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
 > POST /api/admin/anki/landing {bad
 < 400 content-type: application/json; charset=utf-8
 {"error":"Unexpected character"}

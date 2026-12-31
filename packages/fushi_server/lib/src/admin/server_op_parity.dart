@@ -34,20 +34,22 @@ const String _backupReason =
 const String _remoteDebugReason =
     '服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 '
     '`server.admin.logs`）';
-const String _remoteDebugClientReason = '这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端';
-const String _remoteBookReason = '服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源';
+const String _remoteDebugClientReason = '这是 app 作为客户端读所连主机的调试信息；服务端不当客户端';
+const String _remoteBookReason = '服务端是主机，不连别的互联主机、也不读云备份书库，没有可下载的远端书来源';
 const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
 const String _musicPlaylistTracking =
     '服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列';
 const String _musicPlaylistEditTracking =
-    '服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单'
+    '服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单'
     '（`EngineMusicLibraryHost`）';
 const String _musicLyricsTracking =
     '服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经'
-    '音乐库接口写回 host';
+    '音乐库接口写回主机';
 const String _musicVisualizerTracking =
     '服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步';
 const String _musicLyricsThemeReason = '全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面';
+const String _ankiCardTracking =
+    '服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联设备经制卡接口把卡写进服务端的复习库';
 const String _srsLayoutTracking =
     '可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；'
     '服务端可用 `server.srs.model.templates.*` 读写 HTML 模板';
@@ -74,6 +76,7 @@ const String _subtitleTranscriptTracking =
     '没有读写字幕稿的操作';
 const String _webSearchTracking =
     '服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作';
+const String _webFeedsReason = '服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机';
 const String _relocateTracking =
     '服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定';
 const String _leaderboardTracking =
@@ -99,6 +102,11 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 词典翻阅（DictionaryBrowseOpMount.server）──
   _bound(DictionaryOps.headwordsSearch, ServerDictionaryOps.headwordsSearch.id),
   _bound(DictionaryOps.articleGet, ServerDictionaryOps.articleGet.id),
+  // ── 已有的 Anki 卡片 ──
+  _notYetWired(AnkiCardOps.find, _ankiCardTracking),
+  _notYetWired(AnkiCardOps.update, _ankiCardTracking),
+  _notYetWired(AnkiCardOps.delete, _ankiCardTracking),
+  _notYetWired(AnkiCardOps.mine, _ankiCardTracking),
   // ── 下载任务的搬移 / 提前入库 ──
   _notYetWired(DownloadJobOps.relocate, _relocateTracking),
   _notYetWired(DownloadJobOps.importEarly, _relocateTracking),
@@ -122,6 +130,7 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(MusicPlaylistOps.addTracks, _musicPlaylistEditTracking),
   _notYetWired(MusicPlaylistOps.removeTracks, _musicPlaylistEditTracking),
   _notYetWired(MusicPlaylistOps.orderTracks, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.importFile, _musicPlaylistEditTracking),
   _notYetWired(MusicLyricsOps.search, _musicLyricsTracking),
   _notYetWired(MusicLyricsOps.apply, _musicLyricsTracking),
   _notYetWired(MusicVisualizerOps.assets, _musicVisualizerTracking),
@@ -140,7 +149,18 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(ProfileComboOps.workSplit, _profileComboTracking),
   _notYetWired(ProfileComboOps.workRestore, _profileComboTracking),
   // ── 复习库（engine 的 srs_ctl_routes，服务端 id = app id 加 `server.`）──
+  _bound(SrsConflictOps.heldDelete, 'server.${SrsConflictOps.heldDelete.id}'),
+  _bound(SrsConflictOps.heldKeep, 'server.${SrsConflictOps.heldKeep.id}'),
+  _bound(
+    SrsConflictOps.fieldResolve,
+    'server.${SrsConflictOps.fieldResolve.id}',
+  ),
+  _bound(SrsDuplicateOps.merge, 'server.${SrsDuplicateOps.merge.id}'),
+  _bound(SrsDuplicateOps.dismiss, 'server.${SrsDuplicateOps.dismiss.id}'),
   _bound(SrsPendingOps.resolve, 'server.${SrsPendingOps.resolve.id}'),
+  _bound(SrsTrashOps.list, 'server.${SrsTrashOps.list.id}'),
+  _bound(SrsTrashOps.restore, 'server.${SrsTrashOps.restore.id}'),
+  _bound(SrsTrashOps.purge, 'server.${SrsTrashOps.purge.id}'),
   _bound(SrsLookupOps.exposures, 'server.${SrsLookupOps.exposures.id}'),
   _bound(SrsDeckOps.order, 'server.${SrsDeckOps.order.id}'),
   _bound(SrsDeckOps.updateOrder, 'server.${SrsDeckOps.updateOrder.id}'),
@@ -199,6 +219,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(TtsStudioOps.setVoice, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.setLine, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.setLines, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.cueLines, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setCueLines, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.illustrations, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.setAvatar, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.removeAvatar, _ttsStudioTracking),
@@ -232,6 +254,13 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 字幕稿 / 转录稿读写 ──
   _notYetWired(VideoSubtitleTranscriptOps.read, _subtitleTranscriptTracking),
   _notYetWired(VideoSubtitleTranscriptOps.write, _subtitleTranscriptTracking),
+  // ── RSS 聚合服务（内置浏览器）──
+  _notApplicable(WebFeedsOps.status, _webFeedsReason),
+  _notApplicable(WebFeedsOps.sync, _webFeedsReason),
+  _notApplicable(WebFeedsOps.articles, _webFeedsReason),
+  _notApplicable(WebFeedsOps.mark, _webFeedsReason),
+  _notApplicable(WebFeedsOps.signIn, _webFeedsReason),
+  _notApplicable(WebFeedsOps.signOut, _webFeedsReason),
   // ── 网页检索 ──
   _notYetWired(WebSearchOps.search, _webSearchTracking),
   _notYetWired(WebSearchOps.read, _webSearchTracking),

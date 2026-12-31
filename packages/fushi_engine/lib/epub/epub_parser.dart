@@ -4,13 +4,14 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show WriteResidueKind, deleteWriteResidueSync;
+    show WriteResidueKind, deleteWriteResidueSync, runIsolateWithRoots;
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import 'package:fushi_engine/epub/book_original_layout.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/isbn.dart';
@@ -143,6 +144,12 @@ class EpubParser {
   /// [extractDir] 若是本次新建的就连同写了一半的条目一起删；超出 [cap] 抛
   /// [ZipExtractionLimitException]。正常返回后调用方必须
   /// [EpubStagedExtraction.close]。
+  ///
+  /// [filePath] 也可以是 Kindle 书（mobi / azw / azw3，按内容认，见
+  /// [epubContainerKindSync]）：原生库把它展开成同一种目录树，其余一字不变。给了
+  /// [deferEntry] 时第一段只写文档与样式，第二段写图片与字体（Kindle 没有可逐条挑的条目名，
+  /// 按这条固定的界线分）；[onEntryExtracted] 按写出的文件数回调。有加密 / 不支持的抛
+  /// [KindleBookRejectedException]，坏文件同样是 [EpubArchiveCorruptException]。
   static EpubStagedExtraction openStagedFromPath(
     String filePath,
     String extractDir, {
@@ -153,34 +160,37 @@ class EpubParser {
   }) {
     final Directory dir = Directory(extractDir);
     final bool createdHere = !dir.existsSync();
-    final InputFileStream input = InputFileStream(filePath);
-    Archive? archive;
-    try {
-      debugZipDirectoryReadCount += 1;
-      final Archive decoded = _corruptAsEpubException(() => decodeZip(input));
-      archive = decoded;
-      final EpubStagedExtraction staged = EpubStagedExtraction._(
-        input: input,
-        archive: decoded,
-        extractDir: extractDir,
-        createdHere: createdHere,
-        entries: _planArchiveExtraction(decoded, extractDir),
+    final _EpubContainer container = switch (epubContainerKindSync(filePath)) {
+      EpubContainerKind.zip => _ZipContainer.open(
+        filePath,
+        extractDir,
         cap: cap,
         deferEntry: deferEntry,
         onEntryExtracted: onEntryExtracted,
-      );
-      staged._extractStage(deferred: false);
+      ),
+      EpubContainerKind.kindle => _KindleContainer(
+        filePath,
+        extractDir,
+        cap: cap,
+        staged: deferEntry != null,
+        onEntryExtracted: onEntryExtracted,
+      ),
+    };
+    final EpubStagedExtraction staged = EpubStagedExtraction._(
+      container: container,
+      extractDir: extractDir,
+      createdHere: createdHere,
+    );
+    try {
+      container.extractStage(deferred: false);
       staged.book = parseFromExtracted(
         extractDir,
         includeImageSpineItems: includeImageSpineItems,
       );
       return staged;
     } catch (e) {
-      archive?.clearSync();
-      input.closeSync();
-      if (e is EpubArchiveCorruptException && createdHere) {
-        deleteWriteResidueSync(dir, WriteResidueKind.uncommitted);
-      }
+      container.close();
+      if (e is EpubArchiveCorruptException) staged._deleteCreatedDir();
       rethrow;
     }
   }
@@ -215,6 +225,12 @@ class EpubParser {
   /// 只解压 container.xml 与 OPF 两个条目（各自核对 CRC）：此前整本读进内存并把
   /// 所有条目都解压校验一遍，导入前查个语言 / 标题就要为一本大书付出整本解压。
   static String? _readOpfMetadataSync(String filePath, String name) {
+    if (epubContainerKindSync(filePath) == EpubContainerKind.kindle) {
+      return _parseMetadata(
+        XmlDocument.parse(_inspectKindle(filePath).opf),
+        name,
+      );
+    }
     final InputFileStream input = InputFileStream(filePath);
     try {
       final Archive archive = _corruptAsEpubException(() => decodeZip(input));
@@ -238,6 +254,21 @@ class EpubParser {
       input.closeSync();
     }
   }
+
+  /// Kindle 书 [filePath] 里有几张图（含封面缩略图）；只读头部，不解正文。
+  static int kindleImageCountSync(String filePath) =>
+      _inspectKindle(filePath).images;
+
+  /// 在后台 isolate 里跑 [kindleImageCountSync]（闭包只捕获路径）。
+  static Future<int> kindleImageCount(String filePath) =>
+      runIsolateWithRoots(() => kindleImageCountSync(filePath));
+
+  static FfcKindleInfo _inspectKindle(String filePath) => kindleCall(
+    filePath,
+    action: () => ffcKindleInspectSync(filePath),
+    corrupt: EpubArchiveCorruptException.new,
+    tooLarge: ZipExtractionLimitException.new,
+  );
 
   /// 解压单个条目并核对 CRC-32（不符抛 [EpubArchiveCorruptException]）。
   static List<int> _verifiedContent(ArchiveFile file) {
@@ -1303,36 +1334,21 @@ class _PlannedEntry {
   final bool isFile;
 }
 
-/// [EpubParser.openStagedFromPath] 打开的两段式解压：中央目录只读一次，第一段已解
+/// [EpubParser.openStagedFromPath] 打开的两段式解压：容器只打开一次，第一段已解
 /// 并解析成 [book]，[extractDeferred] 补解第二段。用完必须 [close]（关源文件句柄、
 /// 释放条目缓冲），[close] 可重复调用。
 class EpubStagedExtraction {
   EpubStagedExtraction._({
-    required InputFileStream input,
-    required Archive archive,
+    required _EpubContainer container,
     required String extractDir,
     required bool createdHere,
-    required List<_PlannedEntry> entries,
-    required ZipExtractionCap? cap,
-    required bool Function(String entryName)? deferEntry,
-    required void Function()? onEntryExtracted,
-  }) : _input = input,
-       _archive = archive,
+  }) : _container = container,
        _extractDir = extractDir,
-       _createdHere = createdHere,
-       _entries = entries,
-       _cap = cap,
-       _deferEntry = deferEntry,
-       _onEntryExtracted = onEntryExtracted;
+       _createdHere = createdHere;
 
-  final InputFileStream _input;
-  final Archive _archive;
+  final _EpubContainer _container;
   final String _extractDir;
   final bool _createdHere;
-  final List<_PlannedEntry> _entries;
-  final ZipExtractionCap? _cap;
-  final bool Function(String entryName)? _deferEntry;
-  final void Function()? _onEntryExtracted;
   bool _deferredDone = false;
   bool _closed = false;
 
@@ -1347,15 +1363,10 @@ class EpubStagedExtraction {
     if (_deferredDone) throw StateError('deferred entries already extracted');
     _deferredDone = true;
     try {
-      _extractStage(deferred: true);
+      _container.extractStage(deferred: true);
     } on EpubArchiveCorruptException {
       close();
-      if (_createdHere) {
-        deleteWriteResidueSync(
-          Directory(_extractDir),
-          WriteResidueKind.uncommitted,
-        );
-      }
+      _deleteCreatedDir();
       rethrow;
     }
   }
@@ -1364,11 +1375,91 @@ class EpubStagedExtraction {
   void close() {
     if (_closed) return;
     _closed = true;
+    _container.close();
+  }
+
+  void _deleteCreatedDir() {
+    if (!_createdHere) return;
+    deleteWriteResidueSync(
+      Directory(_extractDir),
+      WriteResidueKind.uncommitted,
+    );
+  }
+}
+
+/// 装着一棵 EPUB 目录树的文件：分两段写盘。
+abstract interface class _EpubContainer {
+  /// 写出第一段（`deferred: false`）或被推迟的第二段。
+  void extractStage({required bool deferred});
+
+  /// 可重复调用。
+  void close();
+}
+
+/// zip 容器（`.epub`）：中央目录只读一次，条目逐个流式解压。
+class _ZipContainer implements _EpubContainer {
+  _ZipContainer._({
+    required InputFileStream input,
+    required Archive archive,
+    required List<_PlannedEntry> entries,
+    required ZipExtractionCap? cap,
+    required bool Function(String entryName)? deferEntry,
+    required void Function()? onEntryExtracted,
+  }) : _input = input,
+       _archive = archive,
+       _entries = entries,
+       _cap = cap,
+       _deferEntry = deferEntry,
+       _onEntryExtracted = onEntryExtracted;
+
+  factory _ZipContainer.open(
+    String filePath,
+    String extractDir, {
+    required ZipExtractionCap? cap,
+    required bool Function(String entryName)? deferEntry,
+    required void Function()? onEntryExtracted,
+  }) {
+    final InputFileStream input = InputFileStream(filePath);
+    Archive? archive;
+    try {
+      EpubParser.debugZipDirectoryReadCount += 1;
+      final Archive decoded = EpubParser._corruptAsEpubException(
+        () => decodeZip(input),
+      );
+      archive = decoded;
+      return _ZipContainer._(
+        input: input,
+        archive: decoded,
+        entries: EpubParser._planArchiveExtraction(decoded, extractDir),
+        cap: cap,
+        deferEntry: deferEntry,
+        onEntryExtracted: onEntryExtracted,
+      );
+    } catch (_) {
+      archive?.clearSync();
+      input.closeSync();
+      rethrow;
+    }
+  }
+
+  final InputFileStream _input;
+  final Archive _archive;
+  final List<_PlannedEntry> _entries;
+  final ZipExtractionCap? _cap;
+  final bool Function(String entryName)? _deferEntry;
+  final void Function()? _onEntryExtracted;
+  bool _closed = false;
+
+  @override
+  void close() {
+    if (_closed) return;
+    _closed = true;
     _archive.clearSync();
     _input.closeSync();
   }
 
-  void _extractStage({required bool deferred}) {
+  @override
+  void extractStage({required bool deferred}) {
     final bool Function(String entryName)? deferEntry = _deferEntry;
     for (final _PlannedEntry entry in _entries) {
       if (!entry.isFile) {
@@ -1390,4 +1481,56 @@ class EpubStagedExtraction {
       _onEntryExtracted?.call();
     }
   }
+}
+
+/// Kindle 书：原生库一次写出一整段（见 [EpubParser.openStagedFromPath]），Dart 侧不持有句柄。
+class _KindleContainer implements _EpubContainer {
+  _KindleContainer(
+    this._filePath,
+    this._extractDir, {
+    required ZipExtractionCap? cap,
+    required bool staged,
+    required void Function()? onEntryExtracted,
+  }) : _cap = cap,
+       _staged = staged,
+       _onEntryExtracted = onEntryExtracted;
+
+  final String _filePath;
+  final String _extractDir;
+  final ZipExtractionCap? _cap;
+  final bool _staged;
+  final void Function()? _onEntryExtracted;
+
+  @override
+  void extractStage({required bool deferred}) {
+    if (deferred && !_staged) return;
+    final ZipExtractionCap? cap = _cap;
+    if (cap != null && cap.remainingBytes <= 0) {
+      throw ZipExtractionLimitException(
+        'expands beyond ${cap.maxTotalBytes} bytes',
+      );
+    }
+    final FfcKindleUnpackStats stats = kindleCall(
+      _filePath,
+      action: () => ffcKindleUnpackSync(
+        _filePath,
+        _extractDir,
+        parts: !_staged
+            ? FfcKindleParts.all
+            : deferred
+            ? FfcKindleParts.media
+            : FfcKindleParts.documents,
+        maxTotalBytes: cap?.remainingBytes ?? 0,
+      ),
+      corrupt: EpubArchiveCorruptException.new,
+      tooLarge: ZipExtractionLimitException.new,
+    );
+    cap?.addExpanded(stats.bytes);
+    for (int i = 0; i < stats.files; i++) {
+      _onEntryExtracted?.call();
+    }
+  }
+
+  @override
+  void close() {}
 }

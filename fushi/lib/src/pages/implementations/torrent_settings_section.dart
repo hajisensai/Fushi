@@ -1298,6 +1298,29 @@ class _TorrentSettingsSectionState
                         c.copyWith(banTimeMinutes: _nonNegInt(v)),
                   ),
                 ),
+                if (c.uploadEnabled) ...<Widget>[
+                  _switch(
+                    id: 'downloads.video_setting_torrent_ip_blocklist',
+                    label: t.video_setting_torrent_ip_blocklist,
+                    subtitle: t.video_setting_torrent_ip_blocklist_hint,
+                    value: c.uploadBlocklistEnabled,
+                    onChanged: (bool v) => _commit(
+                      (QbConnectionConfig c) =>
+                          c.copyWith(uploadBlocklistEnabled: v),
+                    ),
+                  ),
+                  if (c.uploadBlocklistEnabled)
+                    _inputRow(
+                      id: 'downloads.video_setting_torrent_ip_blocklist_url',
+                      label: t.video_setting_torrent_ip_blocklist_url,
+                      initial: c.uploadBlocklistUrl,
+                      keyboard: TextInputType.url,
+                      onChanged: (String v) => _commit(
+                        (QbConnectionConfig c) =>
+                            c.copyWith(uploadBlocklistUrl: v.trim()),
+                      ),
+                    ),
+                ],
               ],
             ],
           ),

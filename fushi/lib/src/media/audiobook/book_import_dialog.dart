@@ -20,6 +20,7 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
     show CueFileSplitFailed;
@@ -736,11 +737,11 @@ class _BookImportDialogState extends State<BookImportDialog>
     );
   }
 
-  /// 书籍文件行的格式行：「支持 n 种格式 · EPUB · PDF · TXT …」。漫画载体
+  /// 书籍文件行的格式行：「支持 n 种格式 · EPUB · MOBI · AZW …」。漫画载体
   /// （mokuro / cbz / zip）虽在选择器里，选中后转交漫画流程，不算书籍格式。
   String get _bookFormatsLine {
     final List<String> formats = <String>[
-      'epub',
+      ...kEpubContainerExtensionsNoDot,
       'pdf',
       ...TextToEpub.supportedExtensions,
     ];
@@ -966,7 +967,7 @@ class _BookImportDialogState extends State<BookImportDialog>
   // ── 文件/目录选择 ────────────────────────────────────────────────────────
 
   static final List<String> _bookExtensions = [
-    'epub',
+    ...kEpubContainerExtensionsNoDot,
     // 有声书包：选中后转给它自己的导入页（[_handOffAudiobookPackage]）。
     kAudiobookPackageExtension.substring(1),
     // PDF 阅读器 Phase 1：PDF 走独立 PdfImporter（真渲染，不经 TextToEpub 文本转换），
@@ -1007,7 +1008,7 @@ class _BookImportDialogState extends State<BookImportDialog>
           _autoFillTitle(
             file.name.replaceAll(
               RegExp(
-                r'\.(epub|pdf|mokuro|cbz|zip|txt|html?|xhtml|md|markdown|rst|org|csv|tsv|log|json|xml)$',
+                r'\.(epub|mobi|azw3?|pdf|mokuro|cbz|zip|txt|html?|xhtml|md|markdown|rst|org|csv|tsv|log|json|xml)$',
                 caseSensitive: false,
               ),
               '',
