@@ -69,6 +69,11 @@ test('安装：hook 与放行各登记一次，原有设置不动', () => {
   assert.equal(once.hooks.PreToolUse.length, 1);
   const file = /node "(.*)"/.exec(once.hooks.PreToolUse[0].hooks[0].command)[1];
   assert.ok(existsSync(file), file);
+  // The red CI hook, from the seed; Codex has no such thing.
+  assert.equal(once.hooks.PostToolUse.length, 1);
+  const red = /node "(.*)"/.exec(once.hooks.PostToolUse[0].hooks[0].command)[1];
+  assert.ok(existsSync(red), red);
+  assert.equal(withSession({}, undefined, 'codex').hooks.PostToolUse, undefined);
 });
 
 test('配置：缺一项就说缺什么；分片不归它跑，活值得才叫机器', () => {

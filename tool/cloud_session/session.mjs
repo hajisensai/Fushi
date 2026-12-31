@@ -53,6 +53,11 @@ export function withSession(settings, here = HERE, host = 'claude') {
   const start = quoted(path.join(here, 'start.sh'));
   replace('SessionStart', /^bash ".*\/tool\/cloud_session\/start\.sh"(?: claude| codex)?$/,
     `bash ${start} ${host}`, 600);
+  // Red CI finds its way back here, too (ci_red_watch.mjs, 3.). It reads no network: 20 s are plenty.
+  if (!codex) {
+    replace('PostToolUse', /ci_red_watch\.mjs"$/,
+      `node ${quoted(path.resolve(here, '..', 'claude_hooks', 'ci_red_watch.mjs'))}`, 20, 'Bash');
+  }
   return withHeavyHook(out, host, path.join(here, '..', 'claude_hooks'));
 }
 
