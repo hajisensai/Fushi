@@ -6906,6 +6906,30 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 平时怎么收起台词浮窗：0 = 一直显示（默认）/ 1 = 变淡 / 2 = 隐藏；鼠标移到台词框
+  /// 附近就完整显示。
+  static const int galHookTextIdleModeDefault = 0;
+
+  /// 存储值 → 有效值；坏值退回默认，别让 native 收到没定义的模式。
+  static int galHookTextIdleModeOf(Object? stored) {
+    final int value = stored is num
+        ? stored.toInt()
+        : galHookTextIdleModeDefault;
+    return value >= 0 && value <= 2 ? value : galHookTextIdleModeDefault;
+  }
+
+  int get galHookTextIdleMode => galHookTextIdleModeOf(
+    getPref(
+      'gal_hook_text_idle_mode',
+      defaultValue: galHookTextIdleModeDefault,
+    ),
+  );
+
+  Future<void> setGalHookTextIdleMode(int value) async {
+    await setPref('gal_hook_text_idle_mode', value.clamp(0, 2));
+    notifyListeners();
+  }
+
   /// 工具条自动隐藏（LunaHook 式）：平时整条隐藏，鼠标进入台词框才现身。
   static const bool galHookToolbarAutoHideDefault = true;
 

@@ -5,6 +5,7 @@
 // 拿着凭据的 job 只能托管：签名、发布、写仓库的权限不许离开仓库的 secrets。
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/affected_status.dart' show kAffectedContextPrefix;
 import '../../tool/test_flow/ci_job_placement.dart';
 import '../../tool/test_flow/ci_workflows.dart' show ciYamlSourcePaths;
 import '../../tool/test_flow/unit_status.dart' show kUnitContextPrefix;
@@ -91,7 +92,8 @@ List<String> _problems(
           if (e.value.status == null && !e.value.note.contains('期：'))
             '${e.key}：还没接上，也没写哪一期接',
           if (e.value.status case final String s
-              when !s.startsWith(kUnitContextPrefix))
+              when !s.startsWith(kUnitContextPrefix) &&
+                  !s.startsWith(kAffectedContextPrefix))
             '${e.key}：没有谁写状态 $s',
           for (final String c in _credentials(workflow, job))
             '${e.key}：拿着 $c，只能托管',

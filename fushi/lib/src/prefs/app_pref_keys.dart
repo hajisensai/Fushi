@@ -516,6 +516,13 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.setting,
   ),
+  // Galgame 文本窗平时怎么收起（0 一直显示 / 1 变淡 / 2 隐藏），同族同策略。
+  PrefKey<int>(
+    'gal_hook_text_idle_mode',
+    defaultValue: 0,
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
   // Galgame 文本窗的文字方向（'horizontal' / 'vertical-rl'），同族同策略。
   PrefKey<String>(
     'gal_hook_text_direction',

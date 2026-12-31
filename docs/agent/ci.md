@@ -209,14 +209,16 @@ Linux 静态 torrent bridge。规则：
 
 - 写代跑状态和 `release-gate`、撤 run、签名、发布的凭据，云端会话和跑任务的云机都拿不到。云机只交日志，由主人电脑核对（`cloud_credit.dart`）。
 - fork 与名单外作者的代码不上主人的机器；不给仓库注册 self-hosted runner。
-- 二期起，发布流程采信代跑状态时核对写状态的账号：只认名单内的人，不认 `github-actions[bot]`（PR 里的 workflow 能用它写状态）。
+- PR 检查采信代跑状态时不认 `github-actions[bot]` 写的（PR 里的 workflow 能用它写状态）。发包流程一律不采信，只认托管 run 自己的结果，见下面二期。
 
 **分期**（表里每行写着自己在哪一期）：
 
 1. PR 的全量单测分片：已有。2026-12-31 起 PR 默认不跑全量，所以它现在只对带 `full-ci` 的 PR 起作用。
 2. develop 全量（`release.yml` 的 `tests`）：现在最占机器的一项，也是发包门在等的。调度器盯 develop 最新提交，优先于 PR 的活；先跑绿的分片在 `suite-timings-pick` 定矩阵时就去掉，一台托管机都不占；定完矩阵才跑绿的不算，托管照跑。只追最新提交，换了提交不打断手上那轮（同「不饿死」）。
-   **动工前要先确认信任根**：发包门现在只认托管 run 自己的结果（`tool/ci_reuse_pr_results.py`），改成也认 commit status 之后，能写 status 的人就能让没测过的提交发出去。GitHub 只记写入者的账号，不记是哪台机器；云端会话若以主人的账号访问、又有 Commit statuses 写权限，就和主人电脑分不开。所以先由主人确认云端会话的 GitHub 应用没有这个权限，再实现；采信名单放仓库变量，没设就全部照旧托管跑。
-3. 独立检查：按 job 逐个接。登记表里补上「在哪个目录跑哪条命令」，托管的 job 与调度器读同一行。
+   **动工前要先确认信任根**：发包门现在只认托管 run 自己的结果（`tool/ci_reuse_pr_results.py`），改成也认 commit status 之后，能写 status 的人就能让没测过的提交发出去。GitHub 只记写入者的账号，不记是哪台机器；云端会话若以主人的账号访问、又有 Commit statuses 写权限，就和主人电脑分不开。凭什么相信写入者在拍板台 `infra-release-assist-trust` 上等主人定，定之前不动 `release.yml`。
+3. PR 上的其余 Linux 检查，按 job 逐个接，不碰发包门。共用的东西只在被测提交的 workflow 里写一次，托管的 job 与主人电脑都读那一处。
+   - 已接 `affected-tests`（6 片，PR 上占机器最多）：片数与选测参数是 `main.yml` 顶上的 `AFFECTED_SHARDS` / `AFFECTED_FLAGS`。主人电脑领还在等机器的片（`local_gate.dart --assist-hosted`），核对日志后写 `affected-tests/<i>-of-<n>`，描述里带改动清单与参数的摘要。托管那边用 `tool/ci_shard_reuse.py` 查两次：`plan` 定矩阵时去掉已绿的片；分片等到机器后先查一次，绿了就此结束。摘要对不上、查不到、GitHub Actions 自己写的，都不算，照跑。要跑 GPU 测试的 PR 整批留在托管。
+   - 后面依次是 `package-tests`、`browser-extension`。
 4. 主人的 Windows / Mac：同一套，条件是机器空闲。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
