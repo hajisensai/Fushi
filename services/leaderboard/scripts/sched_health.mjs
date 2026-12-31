@@ -37,7 +37,10 @@ export const DECLINED_MS = 30 * DAY;
 /** 人工结案后还坏着的，等这么久再新建（修复要先合入、调度器要先换代）。 */
 export const SETTLED_MS = DAY;
 
-/** 问题类别 → 标题与做法。与 SchedHealthRule 一一对应（schedHealth 测试核对），daemon-hung 只有上报端判得出。 */
+/**
+ * 问题类别 → 标题、做法（判据不在 sched_health.dart 的再写在哪）。与 SchedHealthRule 一一对应（schedHealth 测试核对），
+ * 除了调度器自己判不出的两条：daemon-hung 在这里判，actions-backlog 由 tool/ci_queue.mjs 判。
+ */
 export const RULES = {
   'push-stuck': ['往机器推代码快照反复卡死', '看 git push 到该节点为什么没有进展：代理、信箱中转、快照大小、对端磁盘。'],
   'cloud-out': ['有活在等，云机一直没到位', '看叫机器失败的原因：触发令牌、额度、CLI 是否应答、信箱是否可达。'],
@@ -50,6 +53,8 @@ export const RULES = {
   'daemon-crash': ['调度器反复崩溃', '看 daemon.log 每次最后几行和系统的内存记录。'],
   'daemon-restarts': ['调度器反复重启', '看 daemon.log 里每次退出的理由：是否几个检出的版本互相顶替。'],
   'daemon-hung': ['调度器进程还在，但没有心跳', '看 daemon.log 停在哪一步；确认卡死后再重启。'],
+  'actions-backlog': ['GitHub Actions 排队积压', '看还要的 run 是哪些 workflow、有没有该归并的没归并（docs/agent/ci.md「过期 run」），再看能不能由自己的机器代跑。',
+    'tool/ci_queue.mjs'],
 };
 const TARGET = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
 const NUMBERS = { minutes: '分钟', predicted: '预计分钟', machines: '配置机器数', through: '同期成功次数', of: '最近作业数' };
@@ -114,7 +119,7 @@ export function bodyOf(state) {
     '调度器自动体检发现、自动登记。恢复后自动结案，七天内再犯会重开本条。',
     `问题：${RULES[rule][0]}\n范围：${scope === 'dev' ? '开发机的共用调度器' : '云端会话自己的调度器'}，${target}\n累计出现：${state.times} 次`,
     live.length ? `现在还有问题的机器（${live.length} 台）：\n${lines.join('\n')}` : '现在没有机器还有这个问题。',
-    `怎么查：${RULES[rule][1]}\n判据与阈值：fushi/tool/sched/sched_health.dart 的 ${rule}；说明见 docs/agent/heavy-lease.md「自动体检」。`,
+    `怎么查：${RULES[rule][1]}\n判据与阈值：${RULES[rule][2] ?? 'fushi/tool/sched/sched_health.dart'} 的 ${rule}；说明见 docs/agent/heavy-lease.md「自动体检」。`,
   ].join('\n\n');
 }
 
@@ -346,6 +351,9 @@ export function stateDirOf(env, platform = process.platform) {
   return join(base, 'sched');
 }
 
+/** tool/ci_queue.mjs 记 Actions 队列的地方；问题段的格式与 health.json 相同。 */
+export const actionsFileOf = (stateDir) => join(stateDir, 'actions-queue.json');
+
 /** 送一份报告：开发机直接写库；会话有数据库凭据就走接口，没有就转交给开发机。 */
 async function send(report, env) {
   const checked = checkReport(report);
@@ -379,7 +387,9 @@ export async function sweep(stateDir, { dryRun = false, now = Date.now(), alive 
   const sent = memo.sent ?? {};
   const late = !health.stopped && now - health.atMs > (health.beatLateMs ?? 600_000);
   const hung = lookAtBeat(health, memo, late && await alive(stateDir), now);
-  const all = { ...health, episodes: [...health.episodes, ...hung] };
+  // Actions 只有一个队列，由开发机看。
+  const actions = health.scope === 'dev' ? readJson(actionsFileOf(stateDir))?.episodes ?? [] : [];
+  const all = { ...health, episodes: [...health.episodes, ...hung, ...actions] };
   const todo = unsent(all, sent);
   // 每小时看一次：开着的条目里，来源早就不说话的要结案。
   const clean = health.scope === 'dev' && now - (memo.cleaned ?? 0) >= REFRESH_MS;

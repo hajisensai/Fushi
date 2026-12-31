@@ -45,7 +45,7 @@ enum LocalGate {
   /// `bash tool/dart_format.sh check`.
   dartFormat,
 
-  /// `node --test tool/claude_hooks/*.test.mjs`.
+  /// `node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs`.
   claudeHookTests,
 
   /// tool/check_release_policy.ps1.
@@ -648,9 +648,8 @@ List<String>? localArgvOfCiCommand(
   final bool onWindows = windows ?? Platform.isWindows;
   final List<String> words = <String>[];
   for (final String w in line.trim().split(RegExp(r'\s+'))) {
-    final RegExpMatch? variable = RegExp(
-      r'^"?\$([A-Za-z_][A-Za-z0-9_]*)"?$',
-    ).firstMatch(w);
+    final RegExpMatch? variable = RegExp(r'^"?\$([A-Za-z_][A-Za-z0-9_]*)"?$')
+        .firstMatch(w);
     if (variable != null) {
       final String? value = env[variable.group(1)];
       if (value == null) return null;
