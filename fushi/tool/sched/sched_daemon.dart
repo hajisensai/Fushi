@@ -6995,9 +6995,12 @@ class SchedDaemon {
       );
     }
     for (final _RemoteNode n in _remotes.values) {
-      final int used = _tasks.values
-          .where((_Task t) => t.node == n.name)
-          .length;
+      // What another scheduler here runs there is no free slot either.
+      final int used = <int>{
+        for (final _Task t in _tasks.values)
+          if (t.node == n.name) t.slot,
+        ...n.elsewhere.keys,
+      }.length;
       final List<String> warm = <String>[
         for (int i = 0; i < n.remote.slots; i++)
           if (n.remote.warmCommit(i) case final String c)

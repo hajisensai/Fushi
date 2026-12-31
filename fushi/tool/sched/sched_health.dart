@@ -13,6 +13,7 @@
 // health.json is also what still has to be said: an episode stays in it for a
 // week after it ended, and the sender keeps its own list of what the feedback
 // service took. So a service that cannot be reached loses nothing.
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -20,6 +21,7 @@ import 'dart:math' as math;
 
 import '../test_flow/bounded_log.dart' show replaceFileWhole;
 import '../test_flow/session_machine.dart' show isSessionMachine;
+import '../test_flow/step_processes.dart' show StepProcesses, inStepProcesses;
 
 /// How often the daemon looks, and how often it says that it lives.
 const Duration kSchedHealthEvery = Duration(seconds: 30);
@@ -691,26 +693,26 @@ SchedHealthSend? schedHealthSend(
   );
   return () async {
     if (!script.existsSync()) return false;
-    final Process p = await Process.start(
-      'node',
-      <String>[script.path, 'sweep', '--state', stateDir.path],
-      environment: <String, String>{
-        ...environment,
-        // Node goes by HTTPS_PROXY only when told to.
-        'NODE_USE_ENV_PROXY': '1',
-      },
-      workingDirectory: stateDir.path,
-    );
-    p.stdout.drain<void>().ignore();
-    p.stderr.drain<void>().ignore();
-    p.stdin.close().ignore();
-    final int code = await p.exitCode.timeout(
-      const Duration(minutes: 8),
-      onTimeout: () {
-        p.kill(ProcessSignal.sigkill);
-        return -1;
-      },
-    );
-    return code == 0;
+    return inStepProcesses((StepProcesses steps) async {
+      final Process p = await steps.start(
+        'node',
+        <String>[script.path, 'sweep', '--state', stateDir.path],
+        environment: <String, String>{
+          ...environment,
+          // Node goes by HTTPS_PROXY only when told to.
+          'NODE_USE_ENV_PROXY': '1',
+        },
+        workingDirectory: stateDir.path,
+      );
+      p.stdout.drain<void>().ignore();
+      p.stderr.drain<void>().ignore();
+      p.stdin.close().ignore();
+      try {
+        return await p.exitCode.timeout(const Duration(minutes: 8)) == 0;
+      } on TimeoutException {
+        await steps.end(p);
+        return false;
+      }
+    });
   };
 }
