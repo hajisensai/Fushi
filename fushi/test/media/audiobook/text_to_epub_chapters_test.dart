@@ -179,6 +179,25 @@ void main() {
     );
   });
 
+  test('按用户选的写法切', () {
+    String nav(TextChapterRule rule) => EpubZipReader(
+      TextToEpub.convertText(
+        content: '甲乙\n\n== 起 ==\n正文\n== 落 ==\n正文\n第1章 无关',
+        title: _title,
+        language: BookLanguageEvidence.none,
+        split: TextBookSplit.byChapter,
+        chapterRule: rule,
+      ),
+    )['OEBPS/nav.xhtml']!;
+    final String custom = nav(const TextChapterRule.custom(r'^==.+==$'));
+    expect(custom, contains('>== 起 ==</a>'));
+    expect(custom, isNot(contains('第1章')));
+    expect(
+      nav(const TextChapterRule(TextChapterFormat.none)),
+      contains('>Chapter 1</a>'),
+    );
+  });
+
   group('阅读位置', () {
     List<Object?> chaptersOf(EpubBookRow row) =>
         jsonDecode(row.chaptersJson) as List<Object?>;

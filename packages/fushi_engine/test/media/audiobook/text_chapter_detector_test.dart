@@ -282,6 +282,54 @@ void main() {
     });
   });
 
+  group('用户选的写法', () {
+    List<String> titles(List<String> lines, TextChapterRule rule) => <String>[
+      for (final TextHeading h in detectTextHeadings(lines, rule: rule))
+        h.title,
+    ];
+
+    test('明确选了就不再把关', () {
+      // 编号不连续、正文很短：自动不认，用户选了照办。
+      const List<String> lines = <String>['3、甲', '正文', '9、乙', '正文'];
+      expect(titles(lines, TextChapterRule.automatic), isEmpty);
+      expect(
+        titles(lines, const TextChapterRule(TextChapterFormat.numberedTitle)),
+        <String>['3、甲', '9、乙'],
+      );
+    });
+
+    test('每种写法只认自己的', () {
+      const List<String> lines = <String>['第一章', '1、甲', '12', '☆、乙', '正文'];
+      const Map<TextChapterFormat, List<String>> expected =
+          <TextChapterFormat, List<String>>{
+            TextChapterFormat.counted: <String>['第一章'],
+            TextChapterFormat.numberedTitle: <String>['1、甲'],
+            TextChapterFormat.numberOnly: <String>['12'],
+            TextChapterFormat.symbol: <String>['☆、乙'],
+            TextChapterFormat.none: <String>[],
+          };
+      expected.forEach((TextChapterFormat format, List<String> value) {
+        expect(
+          titles(lines, TextChapterRule(format)),
+          value,
+          reason: '$format',
+        );
+      });
+    });
+
+    test('自定义正则按去掉缩进的一行匹配，写错抛 FormatException', () {
+      const List<String> lines = <String>['　　== 起 ==', '正文', '== 落 =='];
+      expect(titles(lines, const TextChapterRule.custom(r'^==.+==$')), <String>[
+        '== 起 ==',
+        '== 落 ==',
+      ]);
+      expect(
+        () => titles(lines, const TextChapterRule.custom('(')),
+        throwsFormatException,
+      );
+    });
+  });
+
   test('parseChapterNumber', () {
     const Map<String, int?> cases = <String, int?>{
       '12': 12,

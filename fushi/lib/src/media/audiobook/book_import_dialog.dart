@@ -41,6 +41,7 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/import/import_flow_mixin.dart';
 import 'package:fushi/src/media/import/import_progress_card.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/media/import/text_chapter_section.dart';
 import 'package:fushi_engine/media/import/sidecar_finder.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
@@ -177,6 +178,21 @@ class _BookImportDialogState extends State<BookImportDialog>
   // 原始文件名（file_picker 在 Android 上返回的 cache 路径文件名可能与原始不同）
   String? _epubName;
   String? _subtitleName;
+
+  /// 选的是 TXT 时按哪种写法认章节（[TextChapterSection] 给）；null = 用户选了自定义
+  /// 正则但还不能用，这时不导入。
+  TextChapterRule? _chapterRule = TextChapterRule.automatic;
+
+  /// 换书时章节写法回到自动；又选了同一个文件时 [TextChapterSection] 还显示着用户的
+  /// 选择，跟着不动。
+  void _selectBookPath(String? path) {
+    if (path != _epubPath) _chapterRule = TextChapterRule.automatic;
+    _epubPath = path;
+  }
+
+  /// 选中的书是要按章节标题切的纯文本。
+  bool get _hasTextBook =>
+      _epubPath != null && p.extension(_epubPath!).toLowerCase() == '.txt';
 
   bool _pickerActive = false;
 
@@ -535,7 +551,7 @@ class _BookImportDialogState extends State<BookImportDialog>
     final bool gotAudio = r.audioPaths.isNotEmpty;
     setState(() {
       if (droppedEpub != null) {
-        _epubPath = droppedEpub;
+        _selectBookPath(droppedEpub);
         _epubName = p.basename(droppedEpub);
         _autoFillTitle(
           p.basenameWithoutExtension(droppedEpub),
@@ -581,6 +597,16 @@ class _BookImportDialogState extends State<BookImportDialog>
         children: [
           stagger(_epubRow()),
           const SizedBox(height: importDialogRhythm),
+          if (_hasTextBook) ...[
+            stagger(
+              TextChapterSection(
+                path: _epubPath!,
+                enabled: !importing,
+                onRuleChanged: (TextChapterRule? rule) => _chapterRule = rule,
+              ),
+            ),
+            const SizedBox(height: importDialogRhythm),
+          ],
           // 音频 → 字幕 → 封面：转录依赖音频，依赖关系从左往右读。
           stagger(
             ImportPickTileGrid(
@@ -704,7 +730,7 @@ class _BookImportDialogState extends State<BookImportDialog>
       enabled: !importing,
       onTap: _pickEpub,
       onClear: () => setState(() {
-        _epubPath = null;
+        _selectBookPath(null);
         _epubName = null;
       }),
     );
@@ -976,7 +1002,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         final int generation = ++_selectionGeneration;
         if (await _handoffIfNotSingleBook(path, generation)) return;
         setState(() {
-          _epubPath = path;
+          _selectBookPath(path);
           _epubName = file.name;
           _autoFillTitle(
             file.name.replaceAll(
@@ -1330,6 +1356,13 @@ class _BookImportDialogState extends State<BookImportDialog>
       );
       return;
     }
+    if (_hasTextBook && _chapterRule == null) {
+      FushiToast.show(
+        msg: t.book_import_chapters_pattern_needed,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
     // 兜底闸门：选/拖两条入口在收下路径时就已过 [_handoffIfManga]，但 initialEpubPath
     // 是构造参数直接塞进来的（书架拖入决策层刻意不为每个 EPUB 开包，图片型 .epub 会
     // 以 books 身份到达这里）。同一个闸门在此再守一次，漫画绝不会走进书籍导入分支。
@@ -1514,6 +1547,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         title: title,
         language: BookLanguageEvidence.none,
         split: await textBookSplitFor(widget.db, title),
+        chapterRule: _chapterRule ?? TextChapterRule.automatic,
       );
       final String filename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';
@@ -1576,6 +1610,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         title: title,
         language: BookLanguageEvidence.none,
         split: await textBookSplitFor(widget.db, title),
+        chapterRule: _chapterRule ?? TextChapterRule.automatic,
       );
       final String importFilename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';
