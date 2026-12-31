@@ -29,6 +29,7 @@ import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart'
     show SrsSync2Report;
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -584,6 +585,9 @@ class SrsAppRuntime {
       remoteStore: SrsRemoteStoreService(
         readStore: _readRemoteStore,
         readMedia: (String name) async => (await _readMedia())?.load(name),
+        mayPurge: (String token) => InterconnectOwnerDeviceStore(
+          app.database,
+        ).isSrsPurgePeerToken(token),
         // 已配对设备的远程写入经本机副本落库：与本机写入一样由库发事件（界面重读，互联推送照常发出）。
       ),
       notifyLocalWrite: _noteDetachedLocalWrite,
