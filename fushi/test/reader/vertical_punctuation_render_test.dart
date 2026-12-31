@@ -119,9 +119,16 @@ html::before { display: none !important; }
       );
     });
     // #bad 用正文同一条链去掉引号字体，兜底字体才与正文一致。
-    final String chain = RegExp(
-      r'font-family: ([^;]*) !important;',
-    ).firstMatch(css)!.group(1)!;
+    const String important = ' !important';
+    final String declared = css
+        .split('font-family: ')
+        .skip(1)
+        .map((String rest) => rest.split(';').first)
+        .firstWhere((String value) => value.endsWith(important));
+    final String chain = declared.substring(
+      0,
+      declared.length - important.length,
+    );
     String without = chain;
     for (final ReaderVerticalQuoteFont font in ReaderVerticalQuoteFont.values) {
       without = without.replaceAll('"${font.family}", ', '');
@@ -198,22 +205,23 @@ html::before { display: none !important; }
         ];
       }
       for (final String viewMode in <String>['paginated', 'continuous', 'vn']) {
-        pages.add(
-          await quotePage(
-            name: 'quotes zh-Hant/$viewMode',
-            viewMode: viewMode,
-            language: 'zh-Hant-TW',
-            brackets: '「」',
-          ),
-        );
+        // 只标 zh 的书没写繁简，按「」画。
+        for (final (String language, String brackets) in <(String, String)>[
+          ('zh-Hant-TW', '「」'),
+          ('zh', '「」'),
+          ('zh-Hans', '『』'),
+        ]) {
+          pages.add(
+            await quotePage(
+              name: 'quotes $language/$viewMode',
+              viewMode: viewMode,
+              language: language,
+              brackets: brackets,
+            ),
+          );
+        }
       }
       pages.addAll(<Map<String, Object>>[
-        await quotePage(
-          name: 'quotes zh-Hans',
-          viewMode: 'paginated',
-          language: 'zh-Hans',
-          brackets: '『』',
-        ),
         await quotePage(
           name: 'quotes zh-Hant upright',
           viewMode: 'paginated',
@@ -258,7 +266,7 @@ html::before { display: none !important; }
         return;
       }
       expect(exitCode, 0, reason: '$out\n${run.stderr}');
-      expect(out, contains('PASS 12 punctuation pages'));
+      expect(out, contains('PASS ${pages.length} punctuation pages'));
     },
     timeout: const Timeout(Duration(seconds: 150)),
   );

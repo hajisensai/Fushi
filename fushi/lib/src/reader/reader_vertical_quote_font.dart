@@ -50,6 +50,9 @@ enum ReaderVerticalQuoteFont {
 
   /// 这段内容用哪款；null = 不注入。正文与歌词共用的唯一判据：开关打开、竖排、内容语言
   /// 明确是中文。日文与语言未知的书不动。
+  ///
+  /// 『』只给写明简体的书（`zh-Hans` / `zh-CN`…）。只标 `zh` 的书用「」：需要这个功能的
+  /// 简转繁电子书大多只标 `zh`，当成简体就画错了。
   static ReaderVerticalQuoteFont? resolve({
     required bool enabled,
     required bool vertical,
@@ -58,8 +61,11 @@ enum ReaderVerticalQuoteFont {
   }) {
     if (!enabled || !vertical || !supported(platform: platform)) return null;
     return switch (cjkScriptForLanguageTag(contentLanguage)) {
-      CjkScript.traditionalChinese => corner,
-      CjkScript.simplifiedChinese => white,
+      CjkScript.traditionalChinese || CjkScript.simplifiedChinese =>
+        declaredChineseScriptForLanguageTag(contentLanguage) ==
+                CjkScript.simplifiedChinese
+            ? white
+            : corner,
       CjkScript.japanese || CjkScript.korean || null => null,
     };
   }

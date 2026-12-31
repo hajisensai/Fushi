@@ -237,11 +237,29 @@ CjkScript? cjkScriptForLanguageTag(String? tag) {
     case 'yue':
       // 粤语（yue）书面语以繁体为主，但 `yue-Hans` 等显式写法要尊重，所以仍走
       // 下面的通用繁简判定，只是默认值不同。
-      return _chineseScriptFromSubtags(
-        parts.skip(1),
-        defaultTraditional: base == 'yue',
-      );
+      return _declaredChineseScript(parts.skip(1)) ??
+          (base == 'yue'
+              ? CjkScript.traditionalChinese
+              : CjkScript.simplifiedChinese);
     default:
+      return null;
+  }
+}
+
+/// 标签**写明**的繁简；不是中文、或只写了语言没写繁简（`zh` / `zho` / `cmn`）时返回 null。
+///
+/// [cjkScriptForLanguageTag] 对后者给默认值（简体），选字体够用；但繁体电子书很多只标
+/// `zh`，繁简不同、画出来的东西就不同的地方要用本函数把「没写明」单独处理。
+CjkScript? declaredChineseScriptForLanguageTag(String? tag) {
+  switch (cjkScriptForLanguageTag(tag)) {
+    case CjkScript.traditionalChinese:
+    case CjkScript.simplifiedChinese:
+      return _declaredChineseScript(
+        tag!.trim().toLowerCase().replaceAll('_', '-').split('-').skip(1),
+      );
+    case CjkScript.japanese:
+    case CjkScript.korean:
+    case null:
       return null;
   }
 }
@@ -256,12 +274,9 @@ CjkScript? cjkScriptForLocale(Locale locale) {
   return cjkScriptForLanguageTag(tag.toString());
 }
 
-/// 繁简判定：显式 script 子标签优先（`Hant` / `Hans`），否则按地区推断。
+/// 繁简判定：显式 script 子标签优先（`Hant` / `Hans`），否则按地区推断；都没有返回 null。
 /// 本 app 出货的 `zh-HK` 走繁体、`zh-CN` 走简体。
-CjkScript _chineseScriptFromSubtags(
-  Iterable<String> subtags, {
-  required bool defaultTraditional,
-}) {
+CjkScript? _declaredChineseScript(Iterable<String> subtags) {
   for (final String subtag in subtags) {
     switch (subtag) {
       case 'hant':
@@ -277,7 +292,5 @@ CjkScript _chineseScriptFromSubtags(
         return CjkScript.simplifiedChinese;
     }
   }
-  return defaultTraditional
-      ? CjkScript.traditionalChinese
-      : CjkScript.simplifiedChinese;
+  return null;
 }

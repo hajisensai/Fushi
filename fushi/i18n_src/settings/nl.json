@@ -221,7 +221,7 @@
   "settings_reading_spread_mode_hint": "Combineer aangrenzende hoofdstukken met paginagrote illustraties tot één spread, zoals tegenover elkaar liggende pagina's. Automatisch volgt eerst de spreadhints van het boek zelf, daarna het matchen van beeldranden.",
   "settings_reading_summary": "Opmaak, bladeren en de lezerinterface",
   "settings_reading_text_justify_hint": "Lijn elke regel uit op beide paginaranden.",
-  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
+  "settings_reading_vert_corner_quotes_hint": "Toont gekrulde aanhalingstekens in verticale Chinese boeken als 「」, of als 『』 in boeken die als Vereenvoudigd Chinees zijn gemarkeerd. De tekst van het boek verandert niet.",
   "settings_reading_vert_kerning_hint": "Verklein de ruimte tussen leestekens en kana in verticale tekst.",
   "settings_reading_vpal_hint": "Gebruik de proportionele verticale breedtes van het lettertype (OpenType vpal) voor compactere leestekens.",
   "settings_reset_to_default": "Terugzetten naar standaard",

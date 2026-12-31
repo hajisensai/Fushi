@@ -221,7 +221,7 @@
   "settings_reading_spread_mode_hint": "Ghép các chương minh họa toàn trang liền kề thành một trang đôi, như hai trang đối diện. Tự động sẽ theo gợi ý trang đôi của sách, sau đó khớp mép ảnh.",
   "settings_reading_summary": "Bố cục, lật trang và giao diện đọc",
   "settings_reading_text_justify_hint": "Căn mỗi dòng đều hai mép trang.",
-  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
+  "settings_reading_vert_corner_quotes_hint": "Trong sách tiếng Trung dọc, hiện dấu ngoặc kép cong thành 「」, hoặc 『』 ở sách được ghi là tiếng Trung giản thể. Nội dung sách không thay đổi.",
   "settings_reading_vert_kerning_hint": "Thu hẹp khoảng cách giữa dấu câu và kana trong văn bản dọc.",
   "settings_reading_vpal_hint": "Dùng độ rộng dọc theo tỷ lệ của phông chữ (OpenType vpal) để dấu câu gọn hơn.",
   "settings_reset_to_default": "Đặt lại về mặc định",

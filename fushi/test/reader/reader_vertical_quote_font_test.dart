@@ -56,6 +56,36 @@ void main() {
       });
     }
 
+    // 只标语言、没写繁简的书：简转繁电子书大多如此，按「」画。
+    for (final String language in <String>['zh', 'zho', 'cmn', 'ZH', 'yue']) {
+      for (final String viewMode in <String>['paginated', 'continuous', 'vn']) {
+        test('只标 $language 竖排 $viewMode：用「」，不当成简体', () async {
+          final String output = await css(
+            language: language,
+            viewMode: viewMode,
+          );
+          expect(output, contains(ReaderVerticalQuoteFont.corner.fontFace));
+          expect(output, isNot(contains(ReaderVerticalQuoteFont.white.family)));
+        });
+      }
+    }
+
+    test('写明繁简的标签按写明的来', () {
+      ReaderVerticalQuoteFont? fontFor(String language) =>
+          ReaderVerticalQuoteFont.resolve(
+            enabled: true,
+            vertical: true,
+            contentLanguage: language,
+            platform: TargetPlatform.windows,
+          );
+      for (final String language in <String>['zh-Hans', 'zh_CN', 'cmn-Hans']) {
+        expect(fontFor(language), ReaderVerticalQuoteFont.white);
+      }
+      for (final String language in <String>['zh-Hant', 'zh-TW', 'zh_HK']) {
+        expect(fontFor(language), ReaderVerticalQuoteFont.corner);
+      }
+    });
+
     test('简体竖排：用『』', () async {
       final String output = await css(language: 'zh-CN');
       expect(output, contains(ReaderVerticalQuoteFont.white.fontFace));
@@ -132,6 +162,17 @@ void main() {
       expect(html, contains(font.fontFace));
       expect(html, contains('body { font-family: "${font.family}", '));
       expect(html, contains('“二哥，開門嘍。”'));
+    });
+
+    test('只标 zh 用「」，写明简体用『』', () {
+      expect(
+        lyrics(language: 'zh'),
+        contains(ReaderVerticalQuoteFont.corner.fontFace),
+      );
+      expect(
+        lyrics(language: 'zh-CN'),
+        contains(ReaderVerticalQuoteFont.white.fontFace),
+      );
     });
 
     test('横排、开关关掉、日文都不注入', () {

@@ -323,7 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
-  "reader_vert_corner_quotes": "Corner brackets for quotes",
+  "reader_vert_corner_quotes": "Virgolette come parentesi ad angolo",
   "reader_vert_kerning": "Crenatura (verticale)",
   "reader_vert_text_orient": "Orientamento testo",
   "reader_vertical": "Verticale",

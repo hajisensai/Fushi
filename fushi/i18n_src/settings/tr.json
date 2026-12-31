@@ -221,7 +221,7 @@
   "settings_reading_spread_mode_hint": "Bitişik tam sayfa resim bölümlerini karşılıklı sayfalar gibi tek bir çift sayfada birleştir. Otomatik, önce kitabın kendi çift sayfa ipuçlarını, ardından görüntü kenarı eşleştirmesini izler.",
   "settings_reading_summary": "Düzen, sayfa çevirme ve okuyucu arayüzü",
   "settings_reading_text_justify_hint": "Her satırı sayfanın iki kenarına hizala.",
-  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
+  "settings_reading_vert_corner_quotes_hint": "Dikey Çince kitaplarda kıvrık tırnakları 「」 olarak, Basitleştirilmiş Çince olarak işaretlenmiş kitaplarda ise 『』 olarak gösterir. Kitabın metni değişmez.",
   "settings_reading_vert_kerning_hint": "Dikey metinde noktalama işaretleri ile kana arasındaki boşlukları daralt.",
   "settings_reading_vpal_hint": "Daha sıkı noktalama için yazı tipinin orantılı dikey genişliklerini (OpenType vpal) kullan.",
   "settings_reset_to_default": "Varsayılana sıfırla",

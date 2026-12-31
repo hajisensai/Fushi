@@ -221,7 +221,7 @@
   "settings_reading_spread_mode_hint": "인접한 전면 삽화 챕터를 마주 보는 페이지처럼 하나의 펼침면으로 묶습니다. 자동은 책 자체의 펼침면 정보를 따르고, 그다음 이미지 가장자리 일치를 사용합니다.",
   "settings_reading_summary": "레이아웃, 페이지 넘김 및 리더 인터페이스",
   "settings_reading_text_justify_hint": "각 줄을 페이지 양쪽 가장자리에 맞춥니다.",
-  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
+  "settings_reading_vert_corner_quotes_hint": "세로쓰기 중국어 책에서 둥근따옴표를 「」로 표시하고, 간체로 표기된 책에서는 『』로 표시합니다. 책의 본문은 바뀌지 않습니다.",
   "settings_reading_vert_kerning_hint": "세로쓰기에서 문장 부호와 가나 사이의 간격을 좁힙니다.",
   "settings_reading_vpal_hint": "글꼴의 비례 세로 폭(OpenType vpal)을 사용해 문장 부호를 더 촘촘하게 배치합니다.",
   "settings_reset_to_default": "기본값으로 초기화",

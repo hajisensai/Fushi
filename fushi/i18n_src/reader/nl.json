@@ -323,7 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
-  "reader_vert_corner_quotes": "Corner brackets for quotes",
+  "reader_vert_corner_quotes": "Aanhalingstekens als hoekhaken",
   "reader_vert_kerning": "Tekenafstand (verticaal)",
   "reader_vert_text_orient": "Tekstoriëntatie",
   "reader_vertical": "Verticaal",
