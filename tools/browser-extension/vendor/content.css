@@ -6588,6 +6588,15 @@
 }
 
 /* 覆盖层里的振假名：与字幕列表同一套取向——读音在正文上方、不参与选择/取词。 */
+/* 防剧透模糊只命中主字幕或副字幕其中一方时，按行糊住；指针移到这一行上才露出来。 */
+#fushi-subtitle-overlay .fushi-subtitle-overlay-line-blurred {
+    filter: blur(6px);
+}
+
+#fushi-subtitle-overlay .fushi-subtitle-overlay-line-blurred:hover {
+    filter: none;
+}
+
 #fushi-subtitle-overlay ruby {
     ruby-position: over;
     ruby-align: center;
