@@ -73,8 +73,8 @@ final Map<String, RegExp> _kSourceRules = <String, RegExp>{
 const Map<String, int> _kEncoderLedger = <String, int>{
   // 设置操作的参数值本身是一段 JSON 文本（线上格式）。
   'fushi_cli/lib/src/commands/settings_ops_commands.dart': 1,
-  // 词典导入写进库的 metadataJson（持久化格式）。
-  'fushi_server/lib/src/commands/dict_commands.dart': 1,
+  // 词典导入写进库的 metadataJson：算版本血统读一次，连血统一起写进库一次（持久化格式）。
+  'fushi_server/lib/src/commands/dict_commands.dart': 2,
   // Plex 凭据文件（缩进两格的既有落盘格式）。
   'fushi_server/lib/src/commands/media_server_commands.dart': 1,
   // AI 字幕失败时落盘的专名表候选（缩进一格的既有格式）。
