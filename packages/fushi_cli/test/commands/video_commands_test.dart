@@ -13,7 +13,7 @@ CtlCommandSpec _spec(String command) => videoCommandGroups
 CtlRequestSpec _build(String command, List<String> args) {
   final CtlCommandSpec spec = _spec(command);
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 
@@ -353,7 +353,7 @@ void main() {
     CtlRequestSpec buildAnime(String command, List<String> args) {
       final CtlCommandSpec spec = anime(command);
       final ArgParser parser = ArgParser();
-      spec.configure?.call(parser);
+      spec.configureParser(parser);
       return spec.build(CtlCommandContext(parser.parse(args)));
     }
 

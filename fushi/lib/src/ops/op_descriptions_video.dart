@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/video/video_ocr_cli_consent.dart'
+    show videoOcrWantsAi;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
@@ -15,7 +17,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart'
     show librarySubtitleFillController;
 import 'package:fushi/src/ops/ctl_video_support.dart'
-    show CtlVideoWorkId, ctlVideoConfirmationId;
+    show CtlVideoWorkId, ctlVideoConfirmationId, ctlVideoScrapeIdentifies;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
     show appVideoSubtitleService;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
@@ -182,6 +184,13 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
         'Scrape a whole video source (numeric source id) or re-scrape one work '
         '(work id); overwrites scraped metadata. Progress via video.scrape.status.',
     risk: OpRisk.irreversible,
+    aiUses: const <OpAiUse>[OpAiUse.assist('videoIdentify')],
+    ai: OpAiRuntime(
+      needed: (CtlCall call, String feature) => ctlVideoScrapeIdentifies(
+        kit.context.appModel.database,
+        call.optString('target'),
+      ),
+    ),
     params: const <OpParam>[
       OpParam.string(
         'target',
@@ -655,6 +664,13 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
+    aiUses: const <OpAiUse>[OpAiUse.assist('mangaOcr')],
+    ai: OpAiRuntime(
+      needed: (CtlCall call, String feature) => videoOcrWantsAi(
+        kit.context.preferences,
+        consent: call.optBool('consentLlm'),
+      ),
+    ),
     params: const <OpParam>[
       OpParam.string(
         'source',
@@ -955,6 +971,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
+    aiUses: const <OpAiUse>[
+      OpAiUse.assist('subtitleProofread', when: _generatesWithProofread),
+    ],
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1012,7 +1031,10 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'Read the name glossary (proper nouns, readings, misrecognitions) used '
         'by subtitle generation for a video / collection. Japanese and '
-        'Mandarin each have their own table.',
+        'Mandarin each have their own table. Also returns what is needed to '
+        'write the table yourself: `sources` (scraped titles and characters), '
+        '`identitySample` and `frequentKatakana` (what the recogniser heard; '
+        'use them to confirm the work, not for spellings) and `checks`.',
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1025,7 +1047,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '$_video/subtitle-glossary',
     summary:
         'Replace the whole name glossary of a video / collection (per '
-        'language). Undo writes the previous table back.',
+        'language). `checks` in the result lists contradictions and names '
+        'that were never heard; fix those and set the table again. Undo '
+        'writes the previous table back.',
     risk: OpRisk.write,
     params: const <OpParam>[
       _bookUidParam,
@@ -1047,13 +1071,17 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
           (Future<Object?> Function() run, Map<String, Object?> before) =>
               kit.context.appModel.database.transaction(run),
       capture: (CtlCall call) async => <String, Object?>{
-        'old': _map(
-          await kit.callRoute(
-            'GET',
-            '$_video/subtitle-glossary',
-            body: call.body,
-          ),
-        ),
+        // 只留还原要用的表本身，给外部 AI 看的资料段不进操作记录。
+        'old': <String, Object?>{
+          for (final MapEntry<String, Object?> e in _map(
+            await kit.callRoute(
+              'GET',
+              '$_video/subtitle-glossary',
+              body: call.body,
+            ),
+          ).entries)
+            if (_glossaryKeys.contains(e.key)) e.key: e.value,
+        },
       },
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{'old': before['old'], 'new': _map(result)},
@@ -1101,6 +1129,7 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'and save next to the video. Never overwrites an existing subtitle. '
         'Undo deletes the downloaded file.',
     risk: OpRisk.write,
+    aiUses: const <OpAiUse>[OpAiUse.assist('videoSearch')],
     params: const <OpParam>[
       OpParam.string(
         'bookUid',
@@ -1123,17 +1152,21 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'Fill missing subtitles in one language across the whole video library '
         '(or one collection / listed videos). Per episode: skip if a subtitle '
         'in that language already exists or subtitles are switched off; else '
-        'select a matching embedded text track, OCR a matching embedded '
-        'graphic (PGS) track, download one online (Blu-ray discs: retimed '
-        'line by line against an on-device ASR pass, falling back to the ASR '
-        'transcript when the download is another version), or generate one '
-        'with on-device ASR. Never calls an AI provider. Returns a job id '
-        '(video.job.get); undo deletes the written files and restores the '
+        'select a matching embedded text track, download one online (Blu-ray '
+        'discs: retimed line by line against an on-device ASR pass, rejected '
+        'when the download is another version), OCR a matching embedded '
+        'graphic (PGS) track, or generate one with on-device ASR. When an AI '
+        'provider is assigned to video search it ranks the online candidates; '
+        'OCR and ASR never use it. Returns a job id (video.job.get; '
+        'aiPending is in video.subtitle.fill.status); undo deletes the written files and restores the '
         'previous subtitle selections.',
     risk: OpRisk.write,
     longRunning: true,
     taskIdOf: (Object? result) => _map(result)['videoJob']?.toString(),
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
+    aiUses: const <OpAiUse>[
+      OpAiUse.assist('videoSearch', when: _subtitleFillDownloads),
+    ],
     params: const <OpParam>[
       OpParam.string(
         'language',
@@ -1205,7 +1238,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     method: 'GET',
     pattern: '$_video/subtitle-fill',
     summary:
-        'Progress and per-episode report of the latest library subtitle fill.',
+        'Progress and per-episode report of the latest library subtitle fill, '
+        'with aiPending when the user chose the external AI: the candidates '
+        'it should pick from.',
   ),
   OpDescription(
     id: 'video.subtitle.fill.undo',
@@ -1283,7 +1318,21 @@ const Set<String> _videoClaimFields = <String>{
   'scrapedImages',
 };
 const Set<String> _glossaryFields = <String>{'entries', 'userEditedAt'};
+const Set<String> _glossaryKeys = <String>{
+  'workKey',
+  'language',
+  'entries',
+  'generatedAt',
+  'userEditedAt',
+};
 const Set<String> _subtitleFillFields = <String>{
   'subtitleSource',
   'subtitleFiles',
 };
+
+/// 只有在线下载那一步会让 AI 给候选排序；试跑只判缺，不搜。
+bool _subtitleFillDownloads(CtlCall call) =>
+    (call.optBool('download') ?? true) && !(call.optBool('dryRun') ?? false);
+
+bool _generatesWithProofread(CtlCall call) =>
+    call.optBool('proofread') != false;

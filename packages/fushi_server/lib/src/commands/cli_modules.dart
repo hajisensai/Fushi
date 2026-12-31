@@ -1,6 +1,7 @@
 /// 已注册的命令模块（`cli.dart` 按顺序登记与分发）。
 library;
 
+import 'package:fushi_server/src/commands/ai_route_commands.dart';
 import 'package:fushi_server/src/commands/audiobook_commands.dart';
 import 'package:fushi_server/src/commands/backup_commands.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
@@ -36,4 +37,5 @@ const List<CliModule> kCliModules = <CliModule>[
   DictCliModule(),
   LeaderboardModule(),
   BackupModule(),
+  AiRouteModule(),
 ];

@@ -154,6 +154,18 @@ void main() {
     expect(await state(), MediaLinkState.confirmed);
   });
 
+  test('没有任何关联的一对直接否决 → 不再提议；撤销回到没有任何行', () async {
+    final OpInvocation rejected = await run('links.reject', pick);
+    final MediaLinkRow row = (await db.allMediaLinks()).single;
+    expect(mediaLinkStateOf(row), MediaLinkState.removed);
+    await suggest();
+    expect(await state(), isNull, reason: '否决过的一对不再提议');
+    expect(await undo(rejected), OpUndoStatus.done);
+    expect(await db.allMediaLinks(), isEmpty);
+    await suggest();
+    expect(await state(), MediaLinkState.suggested);
+  });
+
   test('查找相关作品 → 撤销删掉本轮新建议（不写墓碑）；用户已处理的保留', () async {
     mediaLinkInferOverride = (OpContext _, MediaLinkEndpoint self) => () async {
       await suggest();

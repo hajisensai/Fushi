@@ -321,7 +321,7 @@ void main() {
       );
       // 就地更新：与 MangaImporter._rebuildInPlace 同一把锁、同一个合并。
       await runExclusiveOnMangaJson<void>(bookJson, () async {
-        carryMangaVolumeState(oldDir: book, stagedDir: staged);
+        await carryMangaVolumeState(oldDir: book, stagedDir: staged);
         Directory(book).deleteSync(recursive: true);
         Directory(staged).renameSync(book);
       });

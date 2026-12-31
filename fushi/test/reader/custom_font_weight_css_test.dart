@@ -331,15 +331,19 @@ void main() {
         ? 'fixture font missing'
         : null;
 
-    /// 在真 Chromium 里布局 [styleCss] 之下的探针，回读 JSON 报告。
-    Future<Map<String, dynamic>> render(String styleCss) async {
+    /// 在真 Chromium 里布局 [popup] 的 CSS 之下的探针，回读 JSON 报告。`faces` 只收
+    /// 被测家族 [popup] `family` 的字面：语言链还会声明系统字体的 local() 别名
+    /// （Yu Gothic Content），那两条能否加载取决于宿主装没装游ゴシック。
+    Future<Map<String, dynamic>> render(
+      ({String css, String family}) popup,
+    ) async {
       // 上下两条带：上面常规字重、下面 700。合成加粗在 Chromium 里**不改步进宽度**，
       // 只把轮廓描粗，所以判据是真实像素的「墨量」（深色像素数），不是 DOM 宽度。
       const String glyphs = '☐☐☐☐☐☐☐☐☐☐☐☐☐☐☐☐☐☐☐☐';
       final File html = File(p.join(dir.path, 'probe.html'))
         ..writeAsStringSync('''<!doctype html><meta charset="utf-8">
 <style>
-$styleCss
+${popup.css}
 html, body { margin: 0; background: #fff; color: #000; }
 div { position: absolute; left: 0; height: 100px; font-size: 48px;
       line-height: 100px; white-space: nowrap; }
@@ -353,16 +357,20 @@ pre { position: absolute; top: 300px; }
 // 字形只在两个字重都加载完之后才写进去：font-display: swap 下先画的是回退字体，
 // 截图若赶在加载前，测到的就是回退字体而不是被测字体（那时墨量为 0，断言会抓住）。
 const text = '$glyphs';
+const family = ${jsonEncode(popup.family)};
 Promise.all([
-  document.fonts.load('400 48px "Probe Family"', text),
-  document.fonts.load('700 48px "Probe Family"', text),
+  document.fonts.load('400 48px "' + family + '"', text),
+  document.fonts.load('700 48px "' + family + '"', text),
 ]).then(() => {
   document.getElementById('regular').textContent = text;
   document.getElementById('bold').textContent = text;
   return document.fonts.ready;
 }).then(() => {
   const faces = [];
-  document.fonts.forEach((f) => faces.push({weight: f.weight, status: f.status}));
+  document.fonts.forEach((f) => {
+    if (f.family.replace(/^["']|["']\$/g, '') !== family) return;
+    faces.push({weight: f.weight, status: f.status});
+  });
   document.getElementById('results').textContent = btoa(JSON.stringify({faces}));
 });
 </script>
@@ -419,7 +427,8 @@ Promise.all([
     }
 
     /// 生产路径：DictionaryFontCss.build（内联 data: URL）+ 弹窗的语言链 CSS。
-    String popupCss(
+    /// `family` 是页面里实际声明的家族名（带文件版本后缀，不等于条目名）。
+    ({String css, String family}) popupCss(
       List<Map<String, dynamic>> fonts, {
       required bool suppress,
     }) {
@@ -433,7 +442,10 @@ Promise.all([
         platform: TargetPlatform.windows,
         suppressWeightSynthesis: suppress,
       );
-      return '${css.fontFaces}\n$languageCss';
+      return (
+        css: '${css.fontFaces}\n$languageCss',
+        family: css.families.single,
+      );
     }
 
     test(
@@ -479,20 +491,17 @@ Promise.all([
             _e('Probe Family', semiBold),
           ], suppress: false),
         );
-        final List<dynamic> faces = report['faces'] as List<dynamic>;
+        final List<Map<String, dynamic>> faces =
+            (report['faces'] as List<dynamic>).cast<Map<String, dynamic>>();
         expect(
-          faces.map((dynamic f) => (f as Map<String, dynamic>)['weight']),
-          containsAll(<String>['400', '600']),
+          faces.map((Map<String, dynamic> f) => f['weight']),
+          unorderedEquals(<String>['400', '600']),
           reason: '$report',
         );
         // 两个字面都被实际加载（常规带 + 粗体带），说明 700 的请求落到了 600 字面；
         // 两份文件轮廓相同、600 字面不触发合成 → 墨量相同。
-        for (final dynamic f in faces) {
-          expect(
-            (f as Map<String, dynamic>)['status'],
-            'loaded',
-            reason: '$report',
-          );
+        for (final Map<String, dynamic> f in faces) {
+          expect(f['status'], 'loaded', reason: '$report');
         }
         expect(report['bold'], report['regular'], reason: '$report');
       },

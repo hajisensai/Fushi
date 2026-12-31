@@ -8,6 +8,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -226,6 +227,7 @@ void main() {
       tester,
       recorder: recorder,
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.galgameTextProcess,
         client: MockClient((http.Request request) async {
           requests += 1;
           return _openAiReply('{}');
@@ -257,6 +259,7 @@ void main() {
       recorder: recorder,
       provider: _usableProvider(),
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.galgameTextProcess,
         client: MockClient(
           (http.Request request) async => _openAiReply(
             '{"explanation":"去掉半角数字",'
@@ -313,6 +316,7 @@ void main() {
       initialPipeline: kGalDefaultTextProcessPipeline,
       provider: _usableProvider(),
       aiClientFactory: () => AiChatClient(
+        feature: AiFeature.galgameTextProcess,
         client: MockClient(
           (http.Request request) async => _openAiReply(
             '{"explanation":"去掉人名",'

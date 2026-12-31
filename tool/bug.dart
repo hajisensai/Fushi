@@ -88,6 +88,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import '../fushi/tool/disk/git_leftovers.dart'
+    show sweepEndedTransfer, unfinishedBefore;
 import 'bug_history.dart';
 
 const String bugsDir = 'docs/bugs'; // 仓库根相对路径，文件读写用（经 [repoPath]）
@@ -1082,6 +1084,8 @@ Future<BranchScan> scanBranchBugNumbers() async {
   if (skipFetch) {
     fetchNote = 'FUSHI_BUG_SKIP_REMOTE_FETCH 已设，主动跳过 fetch';
   } else {
+    final repo = bugRepoRoot ?? Directory.current.path;
+    final before = unfinishedBefore(repo);
     final fetch = await runGit(<String>[
       'fetch',
       '--quiet',
@@ -1090,6 +1094,8 @@ Future<BranchScan> scanBranchBugNumbers() async {
     ], timeout: Duration(seconds: timeoutSeconds));
     fetched = fetch != null && fetch.exitCode == 0;
     if (!fetched) {
+      // 到时被杀的 fetch 会在 .git 里留下收到一半的包，git 自己不删。
+      await sweepEndedTransfer(repo, before: before);
       fetchNote = fetch == null
           ? 'git fetch $remote 超时（>${timeoutSeconds}s）或 git 不可用'
           : 'git fetch $remote 失败：${firstLine(fetch.stderr as String)}';

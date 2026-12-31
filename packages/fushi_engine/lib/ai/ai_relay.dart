@@ -500,7 +500,7 @@ class AiRelayHostService {
     required AiSettingsSource Function() settings,
     AiCancellableClientFactory? clientFactory,
   }) : _settings = settings,
-       _clientFactory = clientFactory ?? AiChatClient.new;
+       _clientFactory = clientFactory ?? AiChatClient.unbound;
 
   final AiSettingsSource Function() _settings;
   final AiCancellableClientFactory _clientFactory;

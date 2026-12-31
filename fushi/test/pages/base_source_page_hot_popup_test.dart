@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
@@ -203,6 +206,46 @@ void main() {
     );
     expect(secondLayer.webViewKey, same(firstLayer.webViewKey));
   });
+
+  // BUG-6937：制卡在途时关掉弹窗查了下一个词，落地不能关掉新弹窗。
+  for (final bool lowMemory in <bool>[false, true]) {
+    testWidgets('a card landing after the next lookup keeps its popup open '
+        '(low memory: $lowMemory)', (WidgetTester tester) async {
+      await tester.runAsync(
+        () => ReaderFushiSource.instance.setAfterMiningPopupAction(
+          ModuleId.lookup,
+          AfterMiningPopupAction.close,
+        ),
+      );
+      final appModel = HotPopupTestAppModel(lowMemory: lowMemory);
+      await ensureMemoryPrefs(appModel, tester: tester);
+      final hostKey = GlobalKey<HotPopupHostPageState>();
+      await tester.pumpWidget(
+        buildHotPopupTestApp(appModel: appModel, hostKey: hostKey),
+      );
+      PendingMine startMine() => tester
+          .widget<DictionaryPopupLayer>(find.byType(DictionaryPopupLayer))
+          .mineSettlement!
+          .begin();
+
+      await hostKey.currentState!.search('first');
+      await tester.pump();
+      final PendingMine first = startMine();
+
+      hostKey.currentState!.clearDictionaryResult();
+      await tester.pump();
+      await hostKey.currentState!.search('second');
+      await tester.pump();
+
+      first.settleAccepted();
+      await tester.pump();
+      expect(hostKey.currentState!.dictionaryPopupShown, isTrue);
+
+      startMine().settleAccepted();
+      await tester.pump();
+      expect(hostKey.currentState!.dictionaryPopupShown, isFalse);
+    });
+  }
 
   testWidgets('low memory mode disposes top-level popup on close', (
     WidgetTester tester,

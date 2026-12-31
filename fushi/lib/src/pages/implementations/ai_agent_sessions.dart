@@ -200,6 +200,7 @@ class _AiAgentSessionListState extends State<AiAgentSessionList>
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     if (!await _library.deleteSession(session.id)) {

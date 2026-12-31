@@ -16,6 +16,7 @@ import { applySessionEnvironment, sessionFile, sessionWorkers } from '../cloud_s
 
 const SESSION = fileURLToPath(new URL('../cloud_session/session.mjs', import.meta.url));
 const ENV = {
+  FUSHI_SESSION_SCHEDULER: 'standalone',
   FUSHI_CLOUD_BOX: 'https://github.com/me/box.git',
   FUSHI_CLOUD_FIRE_URL: 'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
   FUSHI_CLOUD_TOKEN: 'secret-token',
@@ -310,7 +311,29 @@ test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同�
     assert.ok(!readFileSync(file, 'utf8').includes(ENV.FUSHI_CLOUD_TOKEN));
   }
   const token = read(a).tokenFile;
+  const shared = run({ ...ENV, ...CODEX, FUSHI_SESSION_SCHEDULER: 'shared', FUSHI_CLOUD_MACHINES: 'invalid' });
+  assert.equal(shared.FUSHI_SESSION_PROVIDERS, 'shared');
+  const descriptor = shared.FUSHI_DIST_CONFIG + '.session';
+  assert.deepEqual(read(descriptor), { desk, box: ENV.FUSHI_CLOUD_BOX });
+  assert.ok(!existsSync(a) && !existsSync(b) && !existsSync(token));
+  assert.match(shared.FUSHI_SESSION_NOTE,
+    /FUSHI_CLOUD_FIRE_URL, FUSHI_CLOUD_MACHINES, FUSHI_CLOUD_TOKEN, FUSHI_CODEX_BOX, FUSHI_CODEX_ENV\./);
+  assert.doesNotMatch(shared.FUSHI_SESSION_NOTE, /secret-token|invalid/);
+  assert.match(run({ FUSHI_CLOUD_BOX: ENV.FUSHI_CLOUD_BOX, FUSHI_SESSION_SCHEDULER: 'Standalone' }).FUSHI_SESSION_NOTE,
+    /must be shared or standalone/);
+  assert.equal(run({ FUSHI_CLOUD_BOX: ENV.FUSHI_CLOUD_BOX }).FUSHI_SESSION_NOTE, undefined);
+  assert.equal(read(descriptor).desk, desk);
+  // The Fushi checkout's own scheduler runs its commands: one from before the
+  // shared mode would find no machine at all.
+  const old = run({ ...ENV, FUSHI_SESSION_SCHEDULER: '' }, fushi, 'claude');
+  assert.equal(old.FUSHI_SESSION_PROVIDERS, 'claude');
+  assert.match(old.FUSHI_SESSION_NOTE, /too old/);
+  assert.ok(existsSync(a) && !existsSync(descriptor));
+  mkdirSync(path.join(fushi, 'fushi', 'tool', 'sched'));
+  writeFileSync(path.join(fushi, 'fushi', 'tool', 'sched', 'sched_session_queue.dart'), '');
+  assert.equal(run({ FUSHI_CLOUD_BOX: ENV.FUSHI_CLOUD_BOX }, fushi, 'claude').FUSHI_SESSION_PROVIDERS, 'shared');
   const codexOnly = run(CODEX, fushi, 'claude');
+  assert.ok(!existsSync(descriptor));
   assert.equal(codexOnly.FUSHI_SESSION_CHECKOUT, fushi);
   assert.equal(codexOnly.FUSHI_SESSION_PROVIDERS, 'codex');
   assert.ok(!existsSync(a) && !existsSync(token));
@@ -337,7 +360,7 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   const clean = { PATH: 'keep', FUSHI_HEAVY_BUDGET_MB: '6500' };
   const env = { ...clean, FUSHI_CLOUD_TOKEN: 'secret', FUSHI_CLOUD_TOKEN_2: 'two', FUSHI_CLOUD_TOKEN_90: 'ninety' };
   for (const extra of [{ CI: 'true' }, { DIST_CHECKOUT: 'yes' }, { FUSHI_HEAVY_LEASE: '1' },
-    { FUSHI_HEAVY: 'off' }, { FUSHI_DIST_CONFIG: '/own' }, { FUSHI_SCHED_SCOPE: 'private' }]) {
+    { FUSHI_HEAVY: 'off' }, { FUSHI_DIST_CONFIG: '/own' }]) {
     const input = { ...env, ...extra };
     assert.equal(applySessionEnvironment(runner, input, home), false);
     assert.deepEqual(input, { ...clean, ...extra }, '跳过调度也不把凭据交给命令');
@@ -351,7 +374,11 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   assert.deepEqual(env, once);
   assert.equal(env.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.equal(env.FUSHI_HEAVY_BUDGET_MB, '6500');
-  assert.equal(env.FUSHI_SCHED_SCOPE, 'shared');
+  assert.ok(!('FUSHI_SCHED_SCOPE' in env), '用哪个调度器由检出自己的代码决定（BUG-6971）');
+  const alone = { ...clean, FUSHI_SCHED_SCOPE: 'private' };
+  assert.equal(applySessionEnvironment(runner, alone, home), true, '私有调度器照样要会话的机器配置');
+  assert.equal(alone.FUSHI_SCHED_SCOPE, 'private');
+  assert.equal(alone.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.ok(!Object.keys(env).some((k) => k.startsWith('FUSHI_CLOUD_TOKEN')));
   assert.equal(env.PATH.split(path.delimiter)[0], path.join(flutter, 'bin'));
   assert.equal(env.PATH.split(path.delimiter).at(-1), 'keep');
@@ -392,12 +419,19 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   writeFileSync(path.join(seed, '.dart_tool', 'package_config.json'), JSON.stringify({
     flutterRoot: pathToFileURL(flutter).href,
   }));
-  writeFileSync(dart, '#!/bin/sh\nprintf "%s\\n" "$FUSHI_DIST_CONFIG" "$FUSHI_SCHED_SCOPE" "$FUSHI_HEAVY_BUDGET_MB"\n',
-    { mode: 0o755 });
-  const run = (file, host, extra = {}) => execFileSync(bash, [
+  writeFileSync(dart, ['#!/bin/sh', 'case "$2 $3" in',
+    '*/git_transfer.dart*update) echo update >> "$TMPDIR/steps"; echo "it took more than 90s"; exit 1 ;;',
+    '*/disk_room.dart*session) echo "$4" >> "$TMPDIR/steps"',
+    '  if [ "$4" = --if-short ]; then',
+    '    if [ -e "$TMPDIR/short" ]; then echo "Disk: 16.0 GB free after deleting 9.0 GB nobody used."; fi; exit 0',
+    '  fi',
+    '  echo "$4" >> "$TMPDIR/cleaned"; echo "Disk: 20.0 GB free, nothing to delete." ;;',
+    '*) printf "%s\\n" "$FUSHI_DIST_CONFIG" "$FUSHI_SCHED_SCOPE" "$FUSHI_HEAVY_BUDGET_MB" ;;',
+    'esac', ''].join('\n'), { mode: 0o755 });
+  const run = (file, host, extra = {}, input = JSON.stringify({ cwd: home })) => execFileSync(bash, [
     '--noprofile', '--norc', path.join(dir, file), host,
   ], {
-    cwd: home, encoding: 'utf8', stdio: 'pipe', input: JSON.stringify({ cwd: home }),
+    cwd: home, encoding: 'utf8', stdio: 'pipe', input,
     env: sandbox(home, {
       ...urls, FUSHI_CLOUD_BASE: base, FUSHI_SESSION_FRESH: '1', TMPDIR: home,
       CLAUDE_ENV_FILE: shellEnv, ...extra,
@@ -405,6 +439,8 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   });
   run('setup.sh', 'codex');
   assert.ok(existsSync(path.join(home, '.codex', 'hooks.json')));
+  // fushi/tool/disk/room.dart kDisposableMark.
+  assert.ok(existsSync(path.join(base, 'disposable-machine')));
   assert.ok(!existsSync(path.join(home, '.claude')));
   const codex = JSON.parse(run('start.sh', 'codex', CODEX)).hookSpecificOutput;
   const log = path.join(home, 'fushi-cloud-session.log');
@@ -423,7 +459,7 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   assert.equal(applySessionEnvironment(runner, env, home), true);
   assert.equal(env.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.equal(env.FUSHI_HEAVY_BUDGET_MB, '12288');
-  assert.equal(env.FUSHI_SCHED_SCOPE, 'shared');
+  assert.ok(!('FUSHI_SCHED_SCOPE' in env));
   // Even a tool that enters the scheduler itself gets the configuration
   // in a fresh shell. The hook must not queue the orchestration twice.
   const response = JSON.parse(execFileSync(process.execPath, [path.join(hooks,'require_heavy_lease.mjs'),'--codex'], {
@@ -443,9 +479,13 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
     const result = execFileSync(process.execPath, [runner, 'flutter', 'test'], {
       cwd: seed, env: sandbox(home), encoding: 'utf8',
     });
-    assert.deepEqual(result.trim().split('\n'), [sessionWorkers(home), 'shared', '12288']);
+    assert.deepEqual(result.trim().split('\n'), [sessionWorkers(home), '', '12288']);
   }
   assert.equal(run('start.sh', 'claude', ENV), '', '本机 Claude 会话不被云端启动脚本接管');
+  // More than a pipe holds: a script that ends without reading it fails its host's write (EPIPE), here every time.
+  const long = JSON.stringify({ cwd: home, prompt: 'x'.repeat(1 << 20) });
+  assert.equal(run('start.sh', 'claude', ENV, long), '');
+  assert.match(run('start.sh', 'claude', { CI: 'true', CLAUDE_CODE_REMOTE: 'true' }, long), /setup skipped/);
   run('setup.sh', 'claude');
   // Force the dependency preparation child to run, and check what actually
   // reaches it (the values themselves never go to a log).
@@ -462,11 +502,44 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   assert.match(claude, /fushi-handoff/);
   assert.match(readFileSync(shellEnv, 'utf8'), /export FUSHI_DIST_CONFIG=/);
   assert.match(readFileSync(shellEnv, 'utf8'), /unset FUSHI_CLOUD_TOKEN_2/);
+  assert.doesNotMatch(readFileSync(shellEnv, 'utf8'), /FUSHI_SCHED_SCOPE/);
+  assert.doesNotMatch(claude, /cached seed/);
+  if (!win) {
+    // Cleaned up once a start, before the dependencies are prepared.
+    assert.match(claude, /^Disk: 20\.0 GB free, nothing to delete\.$/m, diagnostic());
+    const cleaned = readFileSync(path.join(home, 'cleaned'), 'utf8').trim().split('\n');
+    assert.deepEqual([...new Set(cleaned)], [`--checkout=${seed}`]);
+    // An update that failed keeps the seed it had, and says why.
+    const stale = run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' });
+    assert.match(stale, /Using the cached seed because its update failed: it took more than 90s\./, diagnostic());
+    assert.match(stale, /Cloud pools: claude\./);
+    assert.doesNotMatch(stale, /Before updating the seed/);
+    // A full disk is made room on before the seed is written to, and it says so.
+    const steps = path.join(home, 'steps');
+    rmSync(steps);
+    writeFileSync(path.join(home, 'short'), '');
+    const full = run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' });
+    assert.match(full, /Before updating the seed: Disk: 16\.0 GB free after deleting 9\.0 GB/, diagnostic());
+    assert.deepEqual(readFileSync(steps, 'utf8').trim().split('\n'), ['--if-short', 'update', `--checkout=${seed}`]);
+    // Not even its log can be written there: cleaned up all the same.
+    rmSync(steps);
+    rmSync(log);
+    mkdirSync(log);
+    assert.match(run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' }), /Before updating the seed: Disk: 16/);
+    assert.deepEqual(readFileSync(steps, 'utf8').trim().split('\n'), ['--if-short', 'update', `--checkout=${seed}`]);
+    rmSync(log, { recursive: true });
+  }
   assert.doesNotMatch(claude + diagnostic() + readFileSync(shellEnv, 'utf8'), /secret-token|private-trigger/);
   assert.equal(execFileSync(process.execPath, [runner, '--session-env', process.execPath, '-p',
     'Object.keys(process.env).filter((k) => k.startsWith("FUSHI_CLOUD_TOKEN")).length'], {
     cwd: home, env: sandbox(home, { ...ENV, ...SECOND }), encoding: 'utf8',
   }).trim(), '0');
+  mkdirSync(path.join(seed, 'fushi', 'tool', 'sched'), { recursive: true });
+  writeFileSync(path.join(seed, 'fushi', 'tool', 'sched', 'sched_session_queue.dart'), '');
+  const relayed = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true' });
+  assert.match(relayed, /Cloud pools: shared\./, diagnostic());
+  assert.match(relayed, /Ignored in shared mode.*FUSHI_CLOUD_FIRE_URL/);
+  assert.doesNotMatch(relayed, /secret-token|private-trigger/);
   rmSync(dart);
   const failed = JSON.parse(run('start.sh', 'codex', CODEX)).hookSpecificOutput.additionalContext;
   assert.match(failed, /could not activate/);

@@ -87,7 +87,13 @@ void main() {
         _app(
           c.platform,
           apple: c.apple,
-          child: FushiTextContextMenu(anchors: _anchors, buttonItems: _items),
+          child: Builder(
+            builder: (BuildContext context) => FushiTextContextMenu(
+              fieldContext: context,
+              anchors: _anchors,
+              buttonItems: _items,
+            ),
+          ),
         ),
       );
       expect(find.byType(c.toolbar), findsOneWidget);

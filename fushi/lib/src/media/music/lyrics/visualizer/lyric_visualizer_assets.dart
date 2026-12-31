@@ -6,7 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:path/path.dart' as p;
@@ -180,8 +180,7 @@ class LyricVisualizerAssetStore {
   }
 
   /// 图片内容的摘要（撤销导入时认「还是那次复制进来的样子」）。
-  static Future<String> digestOf(File file) async =>
-      (await sha256.bind(file.openRead()).first).toString();
+  static Future<String> digestOf(File file) => ffcSha256File(file.path);
 
   /// 撤销一次导入：[digests]（文件名 → 导入时的 [digestOf]）里内容没变、也没被设过摆放的删掉，
   /// 其余留着；已经不在的不算。返回删掉与留下的文件名。[removeEmptyPack]：包是那次导入新建的，

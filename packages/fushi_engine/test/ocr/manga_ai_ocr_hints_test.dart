@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -41,6 +42,7 @@ void main() {
   (AiChatClient Function(), List<List<Object?>>) capture() {
     final List<List<Object?>> requests = <List<Object?>>[];
     AiChatClient factory() => AiChatClient(
+      feature: AiFeature.mangaOcr,
       client: MockClient((http.Request request) async {
         final Map<String, Object?> body =
             jsonDecode(request.body) as Map<String, Object?>;

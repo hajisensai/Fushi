@@ -179,9 +179,10 @@ mixin SyncFolderCache {
   /// 删除某本书的远端文件夹（[folderId] = `ensureBookFolder` 返回的定位符）后，把
   /// 书名→folderId 缓存里所有指向 [folderId] 的条目逐出（按值反查），消除删书后
   /// 陈旧态（BUG-202）。缓存值已在入缓存点统一归一化，入参也先 [normalizeFolderId]
-  /// 再比，避免尾斜杠差异漏逐出（BUG-845）。
+  /// 再比，避免尾斜杠差异漏逐出（BUG-845）。[folderId] 是同步根时逐出的是根。
   void evictFolderId(String folderId) {
     final String normalized = normalizeFolderId(folderId);
+    if (rootFolderIdCache == normalized) rootFolderIdCache = null;
     folderIdCache.removeWhere((_, String id) => id == normalized);
   }
 }

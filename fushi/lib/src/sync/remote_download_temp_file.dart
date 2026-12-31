@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 /// 一个任务在跑，所以「一个身份一个落点」就保证了并发任务之间互不共享文件；同一身份
 /// 的重试仍落在同一路径上，`.part` 续传照常接得上。
 ///
-/// 此前落点只按书名派生（`_safeRemoteBookKey`：非 ASCII 一律打成 `_`），日文书名
+/// 此前落点只按书名派生（`remoteDownloadFileBaseName`：非 ASCII 一律打成 `_`），日文书名
 /// 大面积撞成同一个 `_.epub`：同时点几本，几条下载往同一个 `.part` 里写、同一个
 /// `.part.etag` 互相顶掉，导入读到的是拼坏的 zip（实测日志 `Could not find End of
 /// Central Directory Record`），甚至把 A 书的字节当 B 书入库。

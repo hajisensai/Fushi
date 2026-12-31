@@ -6,6 +6,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/shortcut_scope.dart';
+
 // HBK-AUDIT-036 / BUG-2993：下载任务「⋯」菜单弹出后任务状态实时刷新，菜单必须按
 // 稳定动作 id 派发、并在派发时按当前能力重新校验——旧下标绝不能映射到新动作。
 final class _Jobs implements VideoDownloadJobsPanelStore {
@@ -17,17 +19,17 @@ final class _Jobs implements VideoDownloadJobsPanelStore {
 }
 
 VideoDownloadJobRow _job(String lifecycle) => VideoDownloadJobRow(
-  jobId: 'audio',
+  jobId: 'job',
   resourceProvider: 'nyaa:default',
-  selectedResourceId: 'resource-audio',
+  selectedResourceId: 'resource-job',
   magnetUri: null,
-  resourceTitle: 'Review audiobook',
-  torrentHash: null,
+  resourceTitle: 'Review show',
+  torrentHash: 'hash',
   metadataProvider: 'anilist',
-  externalId: 'audio',
-  mediaKind: 'audiobook',
-  discoveryCategory: 'audiobook',
-  title: 'Review audiobook',
+  externalId: 'job',
+  mediaKind: 'tv',
+  discoveryCategory: 'anime',
+  title: 'Review show',
   year: 2026,
   season: 1,
   coverUrl: null,
@@ -35,10 +37,10 @@ VideoDownloadJobRow _job(String lifecycle) => VideoDownloadJobRow(
   backendTaskId: null,
   backendProfileId: 'default',
   fingerprint: 'review-only',
-  category: 'fushi-audio',
+  category: 'fushi-video',
   targetSourceId: null,
   collectionId: null,
-  organizationPolicy: 'download-only-audiobook',
+  organizationPolicy: 'library',
   subtitlePolicy: 'bestEffort',
   observedSavePath: null,
   targetRelativeRoot: null,
@@ -62,7 +64,7 @@ void main() {
 
   Future<_Jobs> pumpPanel(
     WidgetTester tester, {
-    required void Function() onPair,
+    required void Function() onRelocate,
     required void Function() onDelete,
   }) async {
     final _Jobs jobs = _Jobs();
@@ -73,23 +75,26 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(
-            useMaterial3: true,
-            splashFactory: NoSplash.splashFactory,
-          ),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
-          ),
-          home: Scaffold(
-            body: VideoDownloadJobsPanel(
-              store: jobs,
-              unified: true,
-              onPairAudiobook: (VideoDownloadJobRow _) async => onPair(),
-              onDelete:
-                  (VideoDownloadJobRow _, {required bool deleteFiles}) async =>
-                      onDelete(),
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(
+              useMaterial3: true,
+              splashFactory: NoSplash.splashFactory,
+            ),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: VideoDownloadJobsPanel(
+                store: jobs,
+                onRelocate: (VideoDownloadJobRow _) async => onRelocate(),
+                onDelete:
+                    (
+                      VideoDownloadJobRow _, {
+                      required bool deleteFiles,
+                    }) async => onDelete(),
+              ),
             ),
           ),
         ),
@@ -101,11 +106,11 @@ void main() {
   testWidgets('stale Delete stays Delete after the job completes', (
     WidgetTester tester,
   ) async {
-    int pairCalls = 0;
+    int relocateCalls = 0;
     int deleteCalls = 0;
     final _Jobs jobs = await pumpPanel(
       tester,
-      onPair: () => pairCalls++,
+      onRelocate: () => relocateCalls++,
       onDelete: () => deleteCalls++,
     );
     jobs.updates.add(<VideoDownloadJobRow>[
@@ -113,13 +118,13 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('download-task-menu-audio')),
+      find.byKey(const ValueKey<String>('download-task-menu-job')),
     );
     await tester.pumpAndSettle();
-    expect(find.text(t.download_task_audiobook_pair), findsNothing);
+    expect(find.text(t.download_task_relocate), findsNothing);
     expect(find.text(t.download_task_delete), findsOneWidget);
 
-    // 菜单还开着时任务完成：动作表多出「补对齐」并插在「删除」前面。
+    // 菜单还开着时任务完成：动作表多出「改名 / 移动」并插在「删除」前面。
     jobs.updates.add(<VideoDownloadJobRow>[
       _job(VideoDownloadJobLifecycle.completed),
     ]);
@@ -128,25 +133,25 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(pairCalls, 0, reason: 'Delete must never become Pair audiobook.');
+    expect(relocateCalls, 0, reason: 'Delete must never become Relocate.');
     expect(deleteCalls, 0, reason: 'Deletion must go through its confirm.');
     expect(
       find.byKey(
-        const ValueKey<String>('video-download-job-delete-confirm-audio'),
+        const ValueKey<String>('video-download-job-delete-confirm-job'),
       ),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('stale Pair is dropped once the capability disappears', (
+  testWidgets('stale Relocate is dropped once the capability disappears', (
     WidgetTester tester,
   ) async {
-    int pairCalls = 0;
+    int relocateCalls = 0;
     int deleteCalls = 0;
     final _Jobs jobs = await pumpPanel(
       tester,
-      onPair: () => pairCalls++,
+      onRelocate: () => relocateCalls++,
       onDelete: () => deleteCalls++,
     );
     jobs.updates.add(<VideoDownloadJobRow>[
@@ -154,25 +159,25 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('download-task-menu-audio')),
+      find.byKey(const ValueKey<String>('download-task-menu-job')),
     );
     await tester.pumpAndSettle();
-    expect(find.text(t.download_task_audiobook_pair), findsOneWidget);
+    expect(find.text(t.download_task_relocate), findsOneWidget);
 
-    // 菜单还开着时任务回到进行中：「补对齐」能力消失。
+    // 菜单还开着时任务回到进行中：「改名 / 移动」能力消失。
     jobs.updates.add(<VideoDownloadJobRow>[
       _job(VideoDownloadJobLifecycle.active),
     ]);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(t.download_task_audiobook_pair));
+    await tester.tap(find.text(t.download_task_relocate));
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(pairCalls, 0);
+    expect(relocateCalls, 0);
     expect(deleteCalls, 0);
     expect(
       find.byKey(
-        const ValueKey<String>('video-download-job-delete-confirm-audio'),
+        const ValueKey<String>('video-download-job-delete-confirm-job'),
       ),
       findsNothing,
     );

@@ -339,6 +339,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'private-fingerprint.key': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'tts_render_jobs.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
@@ -645,6 +649,10 @@ void main() {
       (StorageCategoryId, StorageEntryDeletability)
     >{
       'manga_upscale': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
+      'manga_annotation_pages': (
         StorageCategoryId.cache,
         StorageEntryDeletability.cacheBulk,
       ),

@@ -22,8 +22,6 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_candidate_scoring.dart'
     show LyricsScript;
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
-import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
-    show MusicPluginException;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -33,7 +31,7 @@ const int _kPreviewLines = 4;
 
 List<FushiOp> buildMusicLyricsOps(OpContext context) => buildMusicLyricsOpsFor(
   database: () => context.appModel.database,
-  service: () => context.appModel.musicHost.musicLyrics,
+  service: () => context.music.musicLyrics,
   gates: context.gates,
 );
 

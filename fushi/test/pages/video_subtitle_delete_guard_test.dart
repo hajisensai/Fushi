@@ -363,8 +363,10 @@ void main() {
       reason: '内存态 overlay cue 要清空',
     );
     expect(
-      forget.contains(
-        '_subtitleStore.savePrimary(_progressKeyOf(session), null)',
+      _flat(forget).contains(
+        _flat(
+          '_subtitleStore.savePrimary(_progressKeyOf(choice.session), null)',
+        ),
       ),
       isTrue,
       reason:

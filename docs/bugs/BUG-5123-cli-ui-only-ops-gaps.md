@@ -14,12 +14,12 @@
     - 页面背景图：`importPageBackdropImage` / `importPageBackdropModuleImage`（`config backdrop-image <路径> [--portrait] [--module]`）。
     - 守卫登记：`exportWindowRecording` 改登记 `internal:`（制卡管线内部取录制帧，用户入口是 `game mine`）。
   - 第三批（分支 `claude/competent-hermann-f45d3a`，操作声明都在 `packages/fushi_cli/lib/src/ops/specs/`）：
-    - 有声书导出（`AudiobookExportOps` / `ctl_audiobook_export_routes.dart`）：`audiobook export-m4b`（长任务，可取消；要重新编码时须明说 `--reencode`）、`audiobook export-srt`（单时间轴，与播放页「导出当前字幕」同一函数；转录结果挂到书上就是这本书的 cue，因此 `exportTranscribedSrt` 由它覆盖）、`audiobook cues` + `audiobook clip`（句子片段视频）。片段合成从阅读器私有方法抽到 `audiobook_clip_pipeline.dart`，阅读器与操作共用。
+    - 有声书导出（`AudiobookExportOps` / `ctl_audiobook_export_routes.dart`）：`audiobook export-m4b`（长任务，可取消；要重新编码时须明说 `--reencode`）、`audiobook export-srt`（单时间轴，与播放页「导出当前字幕」同一函数；已挂到书上的转录结果就是这本书的 cue）、`audiobook export-transcript`（转完但没挂到书上的结果，按转录任务或音频文件认，对应界面的 `exportTranscribedSrt`）、`audiobook cues` + `audiobook clip`（句子片段视频）。片段合成从阅读器私有方法抽到 `audiobook_clip_pipeline.dart`，阅读器与操作共用。
     - 漫画有声书一句的片段视频：`tts clip`，与播放条同走 `exportMangaLineClipVideo`，不再依赖打开着的阅读器会话。
     - 视频：`video iptv-import`（只加不减，可撤销）、`video cover-frame`（旧封面先备份，可撤销）。
     - 音乐：歌单看曲目 / 新建 / 改名 / 删除 / 加歌 / 移除 / 重排，歌词在线搜索与选用，歌词动画素材包列出与导入；写操作都可撤销。顺带修了素材包并发导入在 Windows 上互相覆盖 / 失败（`LyricVisualizerAssetStore.importFiles` 先独占建名再写）。
     - 互联：远端书库列出与下载单本（`RemoteBookOps`，`peer.book.list` / `peer.book.download`）。
-    - 导出类只写调用方给的文件，声明为 irreversible；同名文件要显式 `overwrite`，且不许覆盖书自己的音频 / 字幕。
+    - 导出类只写调用方给的文件，声明为 irreversible；同名文件要显式 `overwrite`，且不许覆盖书自己的音频 / 字幕与书库里登记的其它文件；落点规则在 `ctl_export_target.dart`，写出那一刻再判一次。
 - **不做**：歌词单独编辑界面在功能黑名单里（`docs/agent/feature-blacklist.md`）。
 - **盘点的局限**：守卫按命名扫「搬进 / 搬出」类流程；不叫 import/export/pickAnd 的纯界面写操作要靠按域逐页盘点，每补一个域顺手盘一遍该域页面。
 - **[x] ② 已加自动化测试** — 第一批：`fushi/test/ops/ctl_tts_routes_test.dart`、`packages/fushi_cli/test/commands/tts_commands_test.dart`、`fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart`。第二批：`fushi/test/ops/ctl_music_import_routes_test.dart`、`ctl_game_hook_code_routes_test.dart`、`ctl_srs_mined_import_routes_test.dart`、`ctl_anime_leaderboard_routes_test.dart`、`fushi/test/mining/galgame_hook_code_profile_test.dart`（空备注往返）、`packages/fushi_cli/test/commands/music_commands_test.dart`、`cli_gap_batch2_commands_test.dart`。第三批：`fushi/test/ops/` 下 `ctl_audiobook_export_routes_test.dart`、`ctl_video_iptv_routes_test.dart`、`ctl_video_cover_routes_test.dart`、`ctl_music_playlist_routes_test.dart`、`ctl_music_lyrics_routes_test.dart`、`ctl_music_visualizer_routes_test.dart`、`ctl_remote_book_routes_test.dart`；`packages/fushi_cli/test/commands/` 下 `audiobook_export_commands_test.dart`、`video_iptv_cover_commands_test.dart`、`music_commands_test.dart`、`remote_book_commands_test.dart`。

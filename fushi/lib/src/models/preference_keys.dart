@@ -904,6 +904,10 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 false）：复习页底部评分栏只留「重来 / 良好」两个按钮（对齐 AnkiDroid
   // 的 hideHardAndEasy）；键盘 2/4 仍可评「困难 / 简单」。非凭据、跨设备。
   'srs_review_hide_hard_easy',
+  // bool（默认 false）：复习页答案面不显示评分按钮，只用手势评分。实际藏不藏由
+  // srsReviewRatingBarHideableProvider 现算（手势够评「重来 / 良好」才藏），不回写这里。
+  // 非凭据、跨设备。
+  'srs_review_hide_rating_bar',
   // String（SrsReviewImageSize.wire：'original' | 'fit_width' | 'large'，默认
   // 'original'）：复习卡面图片大小（牌组 CSS 限得太小 / 原图像素小时放大）。非凭据、跨设备。
   'srs_review_image_size',
@@ -958,6 +962,8 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'sync_content_enabled',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'sync_dictionary_enabled',
+  // bool（缺行时继承 sync_stats_enabled，BUG-2421）：云备份通道「同步收藏夹」（收藏词 + 收藏句）。
+  'sync_favorites_enabled',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'sync_interconnect_backend_migrated',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。

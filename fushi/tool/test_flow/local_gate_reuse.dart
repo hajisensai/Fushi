@@ -19,12 +19,11 @@
 //                         them (pinned by the same test). The analyzer also
 //                         reads asset files (asset_does_not_exist), which is
 //                         why a *.md inside a package is NOT left out.
-//  - browser-extension: by what its run was SEEN to read
-//    (local_gate_reads.dart: every node process runs with a recorder
-//    preloaded). The record keeps the observed paths; a head re-uses the
-//    result when those paths have the same state in its own tree
-//    ([reusableByReads]). No hand-kept list of inputs: a suite that starts
-//    reading another file is keyed on it from its first run.
+//  - browser-extension: the mirror, popup and extension processes run with
+//    a recorder preloaded (local_gate_reads.dart). A head re-uses those
+//    checks when all observed paths have the same state in its own tree
+//    ([reusableByReads]). test/js always installs and runs separately: its
+//    transitive dependencies are not locked by the checkout (BUG-6498).
 //  - tests / packages: per suite. Their selection already decides which
 //    tests a change can affect -- the same trust the gate puts in it for the
 //    whole change -- but its Dart side (pre_push_check's import matching) is
@@ -317,6 +316,8 @@ GateRecord? reusableByKey(
   return null;
 }
 
+/// Covers only the observed checks. The caller must still run unobserved
+/// steps of [item] (test/js for browser-extension).
 /// The newest record whose observed [item] was green and read nothing that
 /// differs in [tree] (the head's): [gateObservedKey] of its own reads over
 /// the head's tree equals the key it recorded. A record without reads (not

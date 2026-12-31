@@ -688,6 +688,9 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
         '_MangaSourceIdentity.relOf': _Use(<String>[
           r'relative(p.url.normalize(path))',
         ], _relativeKey),
+        'SourceLibraryScanner._settleDismissals': _Use(<String>[
+          r'relative(p.url.normalize(path))',
+        ], _relativeKey),
         '_localSignature': _Use(<String>[r'relative(file.path)'], _relativeKey),
         'planScanFromFileList': _Use(<String>[
           r"contains('.$ext')",
@@ -870,9 +873,23 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
           r'startsWith(ReaderEngineScript.urlPrefix)',
         ], _httpRoute),
       },
+  'lib/src/media/detail/book_detail_data.dart': <String, _Use>{
+    // 书名里的【版本标注】换成空格。
+    'splitBookDetailTitle': _Use(<String>[
+      r'replaceAll(brackets)',
+    ], _textRewrite),
+  },
+  'lib/src/pages/implementations/reader_fushi_history_page.dart':
+      <String, _Use>{
+        // 书架多选键的命名空间：远端书 / 远端字幕书占位。
+        '_isRemoteSelectionKey': _Use(<String>[
+          r'startsWith(_kRemoteBookSelectionPrefix)',
+          r'startsWith(_kRemoteSrtSelectionPrefix)',
+        ], _keyPrefix),
+      },
   'lib/src/pages/implementations/reader_history/books.part.dart':
       <String, _Use>{
-        '_ReaderHistoryBooks._combineCreateNew': _Use(<String>[
+        '_ReaderHistoryBooks._newCollectionDraftForSelection': _Use(<String>[
           r"contains('srt_${book.uid}')",
           r"contains('srt_${book.uid}')",
         ], _setMember),

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/video_subtitle_transcript_ops.dart';
 
 /// `fushi_cli video` 组里的「生成日语字幕」命令（app 侧路由见
 /// `fushi/lib/src/ops/ctl_video_subtitle_routes.dart`）：与视频页
@@ -18,6 +19,7 @@ const List<CtlCommandSpec> videoSubtitleCommands = <CtlCommandSpec>[
     usage: '<bookUid> | --collection <id>',
     configure: _configureGen,
     build: _buildGen,
+    aiEndpoints: <String>['POST /api/admin/video/subtitle-gen'],
     render: _renderGen,
   ),
   CtlCommandSpec(
@@ -28,6 +30,29 @@ const List<CtlCommandSpec> videoSubtitleCommands = <CtlCommandSpec>[
     configure: _configureGlossary,
     build: _buildGlossary,
     render: _renderGlossary,
+  ),
+  CtlCommandSpec(
+    name: 'transcript',
+    summary:
+        '读字幕稿 / 语音转录稿 / 图形字幕识别稿给外部 AI 校对：逐行 id、时间、文字、候选、已有字幕的参考行与'
+        '专名表（分页，--json 的输出改完 text 可直接给 transcript-set）',
+    usage: '<bookUid> | --audiobook-job <id> | --id <transcriptId>',
+    configure: _configureTranscript,
+    op: VideoSubtitleTranscriptOps.read,
+    call: _callTranscript,
+    render: _renderTranscript,
+  ),
+  CtlCommandSpec(
+    name: 'transcript-set',
+    summary:
+        '按行号写回校对后的文字（只改字，行数与时间不变；只写 Fushi 生成、没被改过的字幕，'
+        '原稿留备份，可用 ai undo 撤销）',
+    usage:
+        '<bookUid> | --audiobook-job <id> | --id <transcriptId>  --file <json 文件>',
+    configure: _configureTranscriptSet,
+    op: VideoSubtitleTranscriptOps.write,
+    call: _callTranscriptSet,
+    render: _renderTranscriptSet,
   ),
 ];
 
@@ -261,4 +286,191 @@ String _renderGlossary(Object? data) {
           },
   ];
   return '$header\n${renderCtlTable(rows, const <(String, String)>[('正式写法', 'ja'), ('读音', 'reading'), ('类别', 'kind'), ('误写', 'misrecognitions'), ('说明', 'note'), ('已编辑', 'edited')], empty: '（专名表为空：第一次 AI 校对时生成，或用 --set 手填）')}';
+}
+
+// ── transcript ───────────────────────────────────────────────────────────
+
+void _addTranscriptTarget(ArgParser parser) => parser
+  ..addOption(
+    'audiobook-job',
+    valueHelp: 'id',
+    help: '有声书转录任务产出的转录稿（audiobook jobs 查）',
+  )
+  ..addOption(
+    'id',
+    valueHelp: 'transcriptId',
+    help:
+        '语音转录稿 / 图形字幕识别稿的 id（transcript --json 输出或 sub-ocr 任务结果里的 '
+        'transcriptId）',
+  )
+  ..addOption('episode', valueHelp: 'n', help: '条目有多集时第几集（从 1 起）')
+  ..addOption(
+    'language',
+    allowed: _languages,
+    help: '哪种语言的字幕稿：ja 日语（缺省）/ zh 普通话；转录稿不看它',
+  );
+
+/// 三种目标恰好给一个。
+Map<String, Object?> _transcriptTarget(CtlCommandContext c) {
+  final String? book = c.optionalPositional(0)?.trim();
+  final String? job = c.option('audiobook-job');
+  final String? id = c.option('id');
+  if (<String?>[book, job, id].nonNulls.length != 1) {
+    throw const CtlUsageError('<bookUid>、--audiobook-job、--id 必须且只能给一个');
+  }
+  return <String, Object?>{
+    VideoSubtitleTranscriptOps.bookUid.name: book,
+    VideoSubtitleTranscriptOps.audiobookJobId.name: job,
+    VideoSubtitleTranscriptOps.transcriptId.name: id,
+    VideoSubtitleTranscriptOps.episode.name: c.intOptionFor(
+      'episode',
+      VideoSubtitleTranscriptOps.episode,
+    ),
+    VideoSubtitleTranscriptOps.language.name: c.option('language'),
+  }..removeWhere((String _, Object? value) => value == null);
+}
+
+void _configureTranscript(ArgParser parser) {
+  _addTranscriptTarget(parser);
+  parser
+    ..addOption(
+      'offset',
+      valueHelp: 'n',
+      help: '从第几行起（缺省 0，翻页用上一页的 nextOffset）',
+    )
+    ..addOption(
+      'limit',
+      valueHelp: 'n',
+      help:
+          '一页几行（缺省 ${VideoSubtitleTranscriptOps.defaultLimit}，'
+          '最多 ${VideoSubtitleTranscriptOps.maxLimit}）',
+    );
+}
+
+CtlOpCall _callTranscript(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    ..._transcriptTarget(c),
+    VideoSubtitleTranscriptOps.offset.name: c.intOptionFor(
+      'offset',
+      VideoSubtitleTranscriptOps.offset,
+    ),
+    VideoSubtitleTranscriptOps.limit.name: c.intOptionFor(
+      'limit',
+      VideoSubtitleTranscriptOps.limit,
+    ),
+  },
+);
+
+String _transcriptTime(Object? ms) {
+  final int value = ms is num ? ms.toInt() : 0;
+  final String minutes = '${value ~/ 60000}'.padLeft(2, '0');
+  final String seconds = ((value % 60000) / 1000)
+      .toStringAsFixed(2)
+      .padLeft(5, '0');
+  return '$minutes:$seconds';
+}
+
+String _renderTranscript(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? lines = data['lines'];
+  final List<String> out = <String>[
+    '${data['title'] ?? data['transcriptId']}  ${data['subtitle']}',
+    'revision ${data['revision']}  共 ${data['total']} 行'
+        '${data['notWritable'] == null ? '' : '（现在不能写回：${data['notWritable']}）'}',
+    if (lines is List)
+      for (final Object? l in lines)
+        if (l is Map) ...<String>[
+          '${l['id']}\t${l['rev']}\t[${_transcriptTime(l['startMs'])}] ${l['text']}',
+          if (l['alternatives'] case final List<Object?> alternatives)
+            for (final Object? a in alternatives) '\t  候选: $a',
+          if (l['references'] case final List<Object?> references)
+            for (final Object? r in references)
+              if (r is Map) '\t  参考(${r['language'] ?? '?'}): ${r['text']}',
+          if (l['suspects'] case final List<Object?> suspects)
+            '\t  疑似: ${suspects.join('、')}',
+        ],
+    if (data['nextOffset'] case final Object next) '下一页：--offset $next',
+  ];
+  return out.join('\n');
+}
+
+// ── transcript-set ───────────────────────────────────────────────────────
+
+void _configureTranscriptSet(ArgParser parser) {
+  _addTranscriptTarget(parser);
+  parser
+    ..addOption(
+      'file',
+      valueHelp: 'json 文件',
+      help:
+          '改后的行：[{id, text, rev}] 数组，或带 lines 的对象（改过 text 的 transcript '
+          '--json 输出可直接用，revision 也从里面取）。rev 用读到的那个；读取之后被人改过的行'
+          '不会被盖掉，单独退回来',
+    )
+    ..addOption('revision', help: '读取时给的 revision（文件里已有就不用给）')
+    ..addFlag('dry-run', negatable: false, help: '只检查哪些行会被采用，不写');
+}
+
+CtlOpCall _callTranscriptSet(CtlCommandContext c) {
+  final String? path = c.option('file');
+  if (path == null) throw const CtlUsageError('缺少 --file <json 文件>');
+  final File file = File(ctlAbsolutePath(path));
+  if (!file.existsSync()) throw CtlUsageError('文件不存在：$path');
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(file.readAsStringSync());
+  } on FormatException catch (e) {
+    throw CtlUsageError('不是合法的 JSON：$path（${e.message}）');
+  }
+  final Object? lines = decoded is Map ? decoded['lines'] : decoded;
+  if (lines is! List || lines.isEmpty) {
+    throw CtlUsageError('JSON 必须是非空的行数组，或带 lines 数组的对象：$path');
+  }
+  final Object? revision =
+      c.option('revision') ?? (decoded is Map ? decoded['revision'] : null);
+  if (revision is! String || revision.trim().isEmpty) {
+    throw const CtlUsageError('缺少 --revision（transcript 输出里的 revision）');
+  }
+  return CtlOpCall(
+    // 经操作目录执行，留下撤销记录。
+    recordUndo: !c.flag('dry-run'),
+    args: <String, Object?>{
+      ..._transcriptTarget(c),
+      VideoSubtitleTranscriptOps.revision.name: revision,
+      VideoSubtitleTranscriptOps.lines.name: <Object?>[
+        for (final Object? line in lines)
+          switch (line) {
+            {
+              'id': final int id,
+              'text': final String text,
+              'rev': final String rev,
+            } =>
+              <String, Object?>{'id': id, 'text': text, 'rev': rev},
+            _ => throw CtlUsageError('每一行都要有整数 id、字符串 text 和读取时给的 rev：$path'),
+          },
+      ],
+      if (c.flag('dry-run')) VideoSubtitleTranscriptOps.dryRun.name: true,
+    },
+  );
+}
+
+String _renderTranscriptSet(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? changes = data['changes'];
+  final Object? rejected = data['rejected'];
+  return <String>[
+    '${data['dryRun'] == true ? '会改' : '改了'} ${data['changed']} 行，'
+        '${data['unchanged']} 行没有变化'
+        '${rejected is List && rejected.isNotEmpty ? '，${rejected.length} 行没采用' : ''}',
+    if (changes is List)
+      for (final Object? c in changes)
+        if (c is Map) '  ${c['id']}: ${c['before']} -> ${c['after']}',
+    if (rejected is List)
+      for (final Object? r in rejected)
+        if (r is Map)
+          '  没采用 ${r['id']}: ${r['reason']}'
+              '${r['text'] == null ? '' : '（现在是「${r['text']}」，rev ${r['rev']}）'}',
+    if (data['written'] case final List<Object?> written)
+      for (final Object? path in written) '写入 $path',
+  ].join('\n');
 }

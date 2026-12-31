@@ -5,18 +5,14 @@
 // (heavy_budget.dart testBookMb): frontend_server holds that whole program,
 // and every flutter_tester loads its own test's kernel of it.
 //
-// Regex-level on purpose: it runs before every leased test, has to finish in
-// a second or two, and only needs a size, not exact resolution.
+// Directives are read by dart_directives.dart (each branch of a conditional
+// import counts), packages through the package table; no analysis: it runs
+// before every leased test and has to finish in a second or two.
 
 import 'dart:convert';
 import 'dart:io';
 
-// Directives start at column 0 (dart format); a leading `\s*` made the
-// multi-line scan backtrack over every blank line and cost seconds.
-final RegExp _directive = RegExp(
-  r'''^(?:import|export|part)\s+['"]([^'"]+)['"]''',
-  multiLine: true,
-);
+import 'dart_directives.dart';
 
 /// Flags of `flutter test` that take a separate value (so the value is not a
 /// test target).
@@ -90,9 +86,9 @@ String _join(String base, String rel) {
 /// .dart_tool/package_config.json at or above [dir]; null when there is none.
 /// The package table plus the workspace root (the directory holding
 /// `.dart_tool/package_config.json`).
-typedef _PackageTable = ({Map<String, String> libs, String workspace});
+typedef TestPackageTable = ({Map<String, String> libs, String workspace});
 
-_PackageTable? _packageLibs(String dir) {
+TestPackageTable? testPackageTable(String dir) {
   Directory cur = Directory(dir).absolute;
   while (true) {
     final File config = File('${cur.path}/.dart_tool/package_config.json');
@@ -122,28 +118,29 @@ _PackageTable? _packageLibs(String dir) {
   }
 }
 
-/// The part of [path] that holds its directives. They precede every
-/// declaration, so the first 16 KiB almost always covers them; a file whose
-/// directives run up to that edge is read whole. Scanning whole files instead
-/// (multi-megabyte strings.g.dart, drift databases) made a full-app closure
-/// take ~10 s.
-String? _directiveHead(String path) {
+/// The directive URIs of [path]. They precede every declaration, so the first
+/// 16 KiB almost always covers them; a file whose directives go on at that
+/// edge is read whole. Reading whole files instead (multi-megabyte
+/// strings.g.dart, drift databases) made a full-app closure take ~10 s.
+({List<String> uris, bool cut})? directivesOfFile(String path) {
   const int head = 16 * 1024;
   RandomAccessFile? f;
   try {
     f = File(path).openSync();
     final List<int> bytes = f.readSync(head);
-    String src = utf8.decode(bytes, allowMalformed: true);
-    if (bytes.length == head) {
-      final Iterable<RegExpMatch> found = _directive.allMatches(src);
-      if (found.isNotEmpty && found.last.end > head - 2048) {
-        src = utf8.decode(<int>[
-          ...bytes,
-          ...f.readSync(f.lengthSync()),
-        ], allowMalformed: true);
-      }
+    final ({List<String> uris, bool complete, bool cut}) found =
+        dartDirectiveUris(utf8.decode(bytes, allowMalformed: true));
+    if (found.complete || bytes.length < head) {
+      return (uris: found.uris, cut: found.cut);
     }
-    return src;
+    final ({List<String> uris, bool complete, bool cut}) all =
+        dartDirectiveUris(
+          utf8.decode(<int>[
+            ...bytes,
+            ...f.readSync(f.lengthSync()),
+          ], allowMalformed: true),
+        );
+    return (uris: all.uris, cut: all.cut);
   } on FileSystemException {
     return null;
   } finally {
@@ -182,13 +179,13 @@ class _TestClosureWalker {
   /// A walker for the package config at or above [cwd], or null when there
   /// is none.
   static _TestClosureWalker? open(String cwd, {File? edgeCache}) {
-    final _PackageTable? table = _packageLibs(cwd);
+    final TestPackageTable? table = testPackageTable(cwd);
     if (table == null) return null;
     return _TestClosureWalker._(cwd, table, edgeCache);
   }
 
   final String _cwd;
-  final _PackageTable _table;
+  final TestPackageTable _table;
   final File? _edgeCache;
 
   /// Edges of files outside the workspace (persisted in [_edgeCache]).
@@ -242,12 +239,11 @@ class _TestClosureWalker {
 
 /// The files [path] imports, exports or includes as parts.
 List<String>? _edgesOf(String path, Map<String, String> libs) {
-  final String? src = _directiveHead(path);
-  if (src == null) return null;
+  final List<String>? uris = directivesOfFile(path)?.uris;
+  if (uris == null) return null;
   final String dir = path.substring(0, path.lastIndexOf('/'));
   final List<String> out = <String>[];
-  for (final RegExpMatch m in _directive.allMatches(src)) {
-    final String uri = m.group(1)!;
+  for (final String uri in uris) {
     if (uri.startsWith('package:')) {
       final int slash = uri.indexOf('/');
       if (slash < 0) continue;

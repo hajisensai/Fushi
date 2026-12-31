@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -59,6 +60,7 @@ class _FakeAi {
   final List<String> prompts = <String>[];
 
   AiChatClient create() => AiChatClient(
+    feature: AiFeature.libraryOrganize,
     client: MockClient((http.Request request) async {
       final Map<String, Object?> body =
           jsonDecode(request.body) as Map<String, Object?>;
@@ -476,6 +478,7 @@ void main() {
         nameLanguage: 'ja',
         videoTagPrefix: '系列:',
         clientFactory: () => AiChatClient(
+          feature: AiFeature.libraryOrganize,
           client: MockClient(
             (http.Request request) async => http.Response('denied', 401),
           ),
@@ -512,6 +515,66 @@ void main() {
       expect(r.status, LibraryOrganizeStatus.noProvider);
       expect(ai.prompts, isEmpty);
       expect(await db.getAllMediaCollections(), isEmpty);
+    });
+
+    test('交给外部 AI：零请求，结论是还没做完，水位不动，条目与写回对得上', () async {
+      final Set<String> refs = <String>{};
+      for (final String t in haruhi) {
+        await book(t);
+      }
+      final _FakeAi ai = _FakeAi(groupHaruhi);
+      final AiCallContext context = AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{'libraryOrganize': AiRoute.agent},
+      );
+      final LibraryOrganizeResult r = await context.run(
+        () => service(
+          ai,
+        ).run(CollectionShelfDomain.books, trigger: OrganizeTrigger.auto),
+      );
+      expect(ai.prompts, isEmpty);
+      expect(r.status, LibraryOrganizeStatus.handedOver);
+      expect(r.handedOver, hasLength(3));
+      expect(
+        await service(
+          ai,
+        ).lastCompletedAutoRunStartedAt(CollectionShelfDomain.books),
+        isNull,
+      );
+      final AiPendingItem item = context.pending.items.single;
+      expect(item.keys, r.handedOver);
+      refs.addAll(
+        ((item.input['subject']! as Map)['items'] as Map).values.cast<String>(),
+      );
+      expect(refs, r.handedOver, reason: '问题里的下标能换回库里的引用');
+      Future<void> apply({required String reason}) => aiPendingAnswered(
+        AiWriteBack(
+          op: 'library.changes.apply',
+          args: <String, Object?>{
+            'changes': <Object?>[
+              <String, Object?>{'op': 'move', 'items': refs.toList()},
+            ],
+          },
+          result: <String, Object?>{
+            'applied': <Object?>[],
+            'skipped': <Object?>[
+              <String, Object?>{
+                'index': 0,
+                'reason': reason,
+                'itemsSkipped': <Object?>[
+                  for (final String ref in refs)
+                    <String, Object?>{'ref': ref, 'reason': reason},
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      // 全被拒绝照样是一次成功的调用，但什么都没答掉；本来就是那样的算答完。
+      await apply(reason: 'pinned');
+      expect(context.pending.total, 1);
+      await apply(reason: 'exists');
+      expect(context.pending.isEmpty, isTrue);
     });
 
     test('自动整理没有本地每日次数上限：今天已发过很多次仍照常请求', () async {

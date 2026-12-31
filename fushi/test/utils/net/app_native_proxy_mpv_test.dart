@@ -143,10 +143,126 @@ void main() {
     skip: Platform.isWindows ? null : '随包 libmpv 只有 Windows 版能在测试进程里直接加载',
     timeout: const Timeout(Duration(seconds: 40)),
   );
+
+  // BUG-6920：Emby / UHD 302 签名直链播放途中被 CDN 切断且签名过期（403）——
+  // 中继在播放途中的同一条 HTTP 响应里回源重取新 302 并续齐字节，随包 libmpv 全程
+  // 无感播到自然片尾，不触发提前 EOF。
+  test(
+    'installed libmpv plays through mid-stream 302 CDN disconnect and 403 expiry without premature EOF',
+    () async {
+      final String Function() oldMode = appUserProxyModeReader;
+      addTearDown(() => appUserProxyModeReader = oldMode);
+      appUserProxyModeReader = () => kProxyModeDirect;
+
+      // 10 秒 16kHz 立体声 PCM WAV（约 640 KiB），加速 5x 约 2 秒播完。
+      final Uint8List wav = _probeWav(durationSeconds: 10);
+      final HttpServer origin = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => origin.close(force: true));
+
+      int streamRedirects = 0;
+      int v1Hits = 0;
+      int v2Hits = 0;
+      origin.listen((HttpRequest req) async {
+        if (req.uri.path == '/Videos/42/stream') {
+          streamRedirects++;
+          req.response.statusCode = HttpStatus.found;
+          req.response.headers.set(
+            HttpHeaders.locationHeader,
+            'http://127.0.0.1:${origin.port}/cdn/movie.wav?v=$streamRedirects',
+          );
+          await req.response.close();
+          return;
+        }
+        final String? range = req.headers.value(HttpHeaders.rangeHeader);
+        int start = 0;
+        int end = wav.length - 1;
+        if (range != null) {
+          final RegExpMatch? m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range);
+          if (m != null) {
+            start = int.parse(m.group(1)!);
+            if (m.group(2)!.isNotEmpty) end = int.parse(m.group(2)!);
+          }
+        }
+        if (req.uri.queryParameters['v'] == '1') {
+          v1Hits++;
+          if (v1Hits == 1) {
+            // 首次发出 180 KiB 后强断连接，随后 v=1 永久过期回 403。
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.contentType = ContentType('audio', 'wav');
+            req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-$end/${wav.length}',
+            );
+            req.response.contentLength = end - start + 1;
+            final int cut = (start + 180 * 1024).clamp(start, wav.length);
+            req.response.add(Uint8List.sublistView(wav, start, cut));
+            await req.response.flush();
+            req.response.addError(
+              const HttpException('simulated CDN mid-stream drop'),
+            );
+            try {
+              await req.response.close();
+            } catch (_) {}
+            return;
+          }
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
+        v2Hits++;
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.contentType = ContentType('audio', 'wav');
+        req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$end/${wav.length}',
+        );
+        req.response.contentLength = end - start + 1;
+        req.response.add(Uint8List.sublistView(wav, start, end + 1));
+        await req.response.close();
+      });
+
+      final AppNativeProxy relay = await AppNativeProxy.start(
+        resumeBackoffs: const <Duration>[
+          Duration.zero,
+          Duration(milliseconds: 20),
+        ],
+      );
+      addTearDown(relay.close);
+
+      final ProcessResult result = await Process.run(
+        'python',
+        <String>['-c', _playToEndProbe],
+        environment: <String, String>{
+          'FUSHI_PROBE_LIBMPV': bundledLibmpvPath(),
+          'FUSHI_PROBE_PROXY': relay.endpoint.toString(),
+          'FUSHI_PROBE_URL': 'http://127.0.0.1:${origin.port}/Videos/42/stream',
+        },
+      );
+      expect(
+        result.exitCode,
+        0,
+        reason:
+            'libmpv did not play seamlessly to end: '
+            'stdout=${result.stdout} stderr=${result.stderr}',
+      );
+      expect(streamRedirects, greaterThanOrEqualTo(2));
+      expect(v1Hits, greaterThanOrEqualTo(1));
+      expect(v2Hits, greaterThanOrEqualTo(1));
+    },
+    skip: Platform.isWindows ? null : '随包 libmpv 只有 Windows 版能在测试进程里直接加载',
+    timeout: const Timeout(Duration(seconds: 40)),
+  );
 }
 
-Uint8List _probeWav() {
-  final Uint8List wav = Uint8List(16044);
+Uint8List _probeWav({int durationSeconds = 1}) {
+  // 16kHz 16-bit mono = 32000 bytes/s；durationSeconds=1 时与旧 16044 字节完全兼容（0.5s）。
+  final int dataBytes = durationSeconds == 1 ? 16000 : 32000 * durationSeconds;
+  final Uint8List wav = Uint8List(44 + dataBytes);
   final ByteData header = ByteData.sublistView(wav);
   wav.setRange(0, 4, 'RIFF'.codeUnits);
   header.setUint32(4, wav.length - 8, Endian.little);
@@ -159,7 +275,7 @@ Uint8List _probeWav() {
   header.setUint16(32, 2, Endian.little);
   header.setUint16(34, 16, Endian.little);
   wav.setRange(36, 40, 'data'.codeUnits);
-  header.setUint32(40, wav.length - 44, Endian.little);
+  header.setUint32(40, dataBytes, Endian.little);
   return wav;
 }
 
@@ -196,6 +312,64 @@ try:
             break
     print('FILE_LOADED' if loaded else 'LOAD_FAILED')
     assert loaded
+finally:
+    m.mpv_terminate_destroy(h)
+''';
+
+const String _playToEndProbe = r'''
+import ctypes as c, os, time
+m = c.CDLL(os.environ['FUSHI_PROBE_LIBMPV'])
+m.mpv_create.restype = c.c_void_p
+m.mpv_initialize.argtypes = [c.c_void_p]
+m.mpv_set_option_string.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p]
+m.mpv_set_property_string.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p]
+m.mpv_get_property_string.argtypes = [c.c_void_p, c.c_char_p]
+m.mpv_get_property_string.restype = c.c_void_p
+m.mpv_free.argtypes = [c.c_void_p]
+m.mpv_command.argtypes = [c.c_void_p, c.POINTER(c.c_char_p)]
+m.mpv_terminate_destroy.argtypes = [c.c_void_p]
+class Event(c.Structure):
+    _fields_ = [('event_id', c.c_int), ('error', c.c_int), ('reply_userdata', c.c_uint64), ('data', c.c_void_p)]
+m.mpv_wait_event.argtypes = [c.c_void_p, c.c_double]
+m.mpv_wait_event.restype = c.POINTER(Event)
+def get_prop(h, name):
+    p = m.mpv_get_property_string(h, name)
+    if not p:
+        return None
+    val = c.string_at(p).decode('utf-8', 'replace')
+    m.mpv_free(p)
+    return val
+h = m.mpv_create()
+try:
+    for k, v in [
+        ('ao', 'null'),
+        ('vo', 'null'),
+        ('terminal', 'no'),
+        ('msg-level', 'all=no'),
+        ('keep-open', 'yes'),
+        ('cache', 'yes'),
+        ('cache-on-disk', 'no'),
+        ('demuxer-max-bytes', '120000'),
+        ('network-timeout', '10'),
+        ('speed', '5'),
+    ]:
+        assert m.mpv_set_option_string(h, k.encode(), v.encode()) >= 0
+    assert m.mpv_initialize(h) >= 0
+    assert m.mpv_set_property_string(h, b'http-proxy', os.environ['FUSHI_PROBE_PROXY'].encode()) >= 0
+    url = os.environ['FUSHI_PROBE_URL']
+    args = (c.c_char_p * 3)(b'loadfile', url.encode(), None)
+    assert m.mpv_command(h, args) >= 0
+    eof_reached = False
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        e = m.mpv_wait_event(h, 0.1).contents
+        if get_prop(h, b'eof-reached') == 'yes':
+            eof_reached = True
+            break
+    pos = float(get_prop(h, b'time-pos') or '0')
+    dur = float(get_prop(h, b'duration') or '0')
+    print(f'eof={eof_reached} pos={pos:.2f}/{dur:.2f}')
+    assert eof_reached and dur >= 9.5 and pos >= 8.0
 finally:
     m.mpv_terminate_destroy(h)
 ''';

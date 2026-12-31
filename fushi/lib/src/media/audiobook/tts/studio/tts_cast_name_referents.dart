@@ -7,6 +7,7 @@
 /// 解析 AI 提供商并给出问答回调。
 library;
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/text/setting_map.dart';
@@ -148,7 +149,7 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
 ({CastNameReferentAsk ask, void Function() close}) castNameReferentAskOn(
   AiProviderConfig provider,
 ) {
-  final AiChatClient client = AiChatClient();
+  final AiChatClient client = AiChatClient(feature: AiFeature.audiobookCast);
   return (
     ask: (String system, String user) => client.complete(
       provider: provider,

@@ -3,11 +3,20 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart'
     show VideoDiscoveryCategory;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
+    show
+        VideoPendingScrapeWork,
+        planScrapeWorkForVideoBook,
+        planScrapeWorksForCollection;
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show VideoMetadataDatabaseStore;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind, VideoMetadataProviderKind, VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
@@ -25,6 +34,8 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
         VideoSourceScrapeConfirmationCandidate,
         VideoSourceScrapeProgress,
         VideoSourceScrapeTaskController;
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
+    show VideoSourceScrapeWork;
 
 /// 计划器作品单元的稳定键（`VideoSourceScrapeWork.stableKey`）：`book:<uid>` 或
 /// `collection:<id>`。CLI 的「作品 id」就是它——待确认队列、自动补刮、库页
@@ -92,6 +103,84 @@ class CtlVideoWorkTarget extends CtlVideoScrapeTarget {
   const CtlVideoWorkTarget(this.workId);
 
   final CtlVideoWorkId workId;
+}
+
+/// 作品 id → 计划器作品单元（与库页「重新刮削」同两条定位函数）。
+///
+/// 合集在计划里可能是 N 个独立作品（BUG-2433）：[allowAmbiguous] 为 false 时不默选第一个
+/// （写身份猜错就写到别的作品上），回 409 并列出成员作品 id。上锁（未解锁）的作品与不在
+/// 计划里同一句回答。
+Future<VideoPendingScrapeWork> planCtlVideoWork(
+  FushiDatabase db,
+  CtlVideoWorkId id, {
+  bool allowAmbiguous = false,
+}) async {
+  final MediaVisibility visibility = await MediaVisibility.load(db);
+  switch (id) {
+    case CtlVideoBookWorkId(:final String bookUid):
+      final VideoPendingScrapeWork? planned = await planScrapeWorkForVideoBook(
+        db,
+        bookUid,
+      );
+      if (planned == null || visibility.hidesVideoScrapeWork(planned.work)) {
+        throw CtlFailure.notFound(
+          '${id.stableKey} 不在任何本机视频的刮削计划里'
+          '（远端流 / 媒体服务器视频、目录分组导入或特典不参与刮削）',
+        );
+      }
+      return planned;
+    case CtlVideoCollectionWorkId(:final int collectionId):
+      final List<VideoPendingScrapeWork> planned = <VideoPendingScrapeWork>[
+        if (!visibility.hidesCollection(collectionId))
+          for (final VideoPendingScrapeWork w
+              in await planScrapeWorksForCollection(db, collectionId))
+            if (!visibility.hidesVideoScrapeWork(w.work)) w,
+      ];
+      if (planned.isEmpty) {
+        throw CtlFailure.notFound('${id.stableKey} 不在任何本机视频来源的刮削计划里');
+      }
+      if (planned.length > 1 && !allowAmbiguous) {
+        throw CtlFailure.conflict(
+          '${id.stableKey} 在刮削计划里是 ${planned.length} 个独立作品，请指定其一：'
+          '${planned.map((VideoPendingScrapeWork u) => u.work.stableKey).join(' ')}',
+        );
+      }
+      return planned.first;
+  }
+}
+
+/// 重刮 [work] 时能直接按它取的已确认身份；null = 要重新识别。
+///
+/// 只有生产主源身份才按身份直取；历史 provider（AniList…）的旧身份不得触发退役 provider
+/// 的网络请求，按未识别处理。
+Future<VideoMetadataLookup?> ctlVideoRescrapeIdentity(
+  FushiDatabase db,
+  VideoSourceScrapeWork work,
+) async {
+  final VideoMetadataLookup? confirmed = await VideoMetadataDatabaseStore(
+    db,
+  ).confirmedLookup(work);
+  return confirmed != null &&
+          kSelectableVideoMetadataProviders.contains(confirmed.provider)
+      ? confirmed
+      : null;
+}
+
+/// 这次刮削会不会走到识别作品（AI 只在那一步用到）：整个来源要；单部作品已有能直取的身份
+/// 就不要。目标不成立时也回 false，让处理器报出真正的原因，不先问一遍 AI 由谁做。
+Future<bool> ctlVideoScrapeIdentifies(FushiDatabase db, String? target) async {
+  if (target == null) return false;
+  try {
+    switch (CtlVideoScrapeTarget.parse(target)) {
+      case CtlVideoSourceTarget():
+        return true;
+      case CtlVideoWorkTarget(:final CtlVideoWorkId workId):
+        final VideoPendingScrapeWork unit = await planCtlVideoWork(db, workId);
+        return await ctlVideoRescrapeIdentity(db, unit.work) == null;
+    }
+  } on CtlFailure {
+    return false;
+  }
 }
 
 /// 手动指定 / 候选过滤可用的资料源：只收刮削白名单（AniDB / MAL / TMDB / Bangumi），

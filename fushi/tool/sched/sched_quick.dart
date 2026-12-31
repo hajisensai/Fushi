@@ -1,8 +1,9 @@
 // The small jobs of somebody writing code: a few minutes of tests or analyze
 // that he waits for. They go before the merge gate, which goes before all
 // other work (sched_policy.dart _JobState.rank), and may not starve it:
-//  - A job is quick by what it is estimated to take when it is submitted, and
-//    only as long as its checkout has not had [kSchedQuickMost] of quick work
+//  - A job is quick by what it is estimated to take when it is submitted --
+//    its weights at the speed that machines were measured at ([SchedPaces]) --
+//    and only as long as its checkout has not had [kSchedQuickMost] of quick work
 //    in the last [kSchedQuickWindow]: many small jobs, or one big one in
 //    pieces, are as good as one big one ([SchedQuickSources]). What a job
 //    really took counts once it is over.
@@ -10,7 +11,54 @@
 //    [kSchedQuickShare] of the slots' time ([schedQuickLeftMs]), of this
 //    machine's and of the others' apart: some tests run only here.
 // Nothing that runs is stopped for one.
-import 'sched_model.dart' show SchedJobKind;
+import 'sched_model.dart' show SchedJobKind, schedMeasuredAs;
+
+/// What the tests of one batch took, and what they weighed.
+typedef SchedPace = ({int tookMs, int weightMs});
+
+/// How many of its last batches a machine's pace is taken from.
+const int kSchedPaceSamples = 9;
+
+/// How long a job's weights take: what the last batches of each machine (a
+/// cloud machine: of its provider) took for theirs, the middle one of them.
+///
+/// Weights only have the right proportions (dist_plan.dart
+/// kDistSuiteOverheadMs); next to a time they mean nothing. 2026-12-31: with
+/// what each suite costs put at 4 s rather than 1.5 s, 75 small ones weighed
+/// 307 s and were no small job any more, though they take a third of that
+/// (BUG-6969).
+///
+/// Not SchedNode.speed: that one follows how busy a machine is right now, and
+/// is forgotten when it has rested.
+class SchedPaces {
+  final Map<(String, String), List<double>> _of =
+      <(String, String), List<double>>{};
+
+  void add(String node, String kind, SchedPace p) {
+    if (p.tookMs <= 0 || p.weightMs <= 0) return;
+    final List<double> all = _of[(schedMeasuredAs(node), kind)] ??= <double>[];
+    all.add(p.tookMs / p.weightMs);
+    if (all.length > kSchedPaceSamples) all.removeAt(0);
+  }
+
+  /// Milliseconds for each of weight on [node]; null when never measured.
+  double? on(String node, SchedJobKind kind) {
+    final List<double>? all = _of[(schedMeasuredAs(node), kind.name)];
+    if (all == null) return null;
+    return (List<double>.of(all)..sort())[all.length ~/ 2];
+  }
+
+  /// What work of [weightMs] takes on the fastest of [nodes], those that were
+  /// measured; [weightMs] itself where none was.
+  int estimateMs(int weightMs, Iterable<String> nodes, SchedJobKind kind) {
+    double? best;
+    for (final String n in nodes) {
+      final double? p = on(n, kind);
+      if (p != null && (best == null || p < best)) best = p;
+    }
+    return (weightMs * (best ?? 1)).round();
+  }
+}
 
 /// The most a quick job is estimated to take, all of it on one slot.
 const Duration kSchedQuickMost = Duration(minutes: 5);

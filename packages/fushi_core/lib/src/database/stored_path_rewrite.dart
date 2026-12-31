@@ -485,10 +485,14 @@ Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
 ///
 /// 须在调用方的事务里调（迁移台阶里）。返回列改写计数与偏好改了的行数。
 Future<({StoredPathColumnCounts columns, int preferences})>
-canonicalizeExternalStoredPaths(FushiDatabase db) async {
+canonicalizeExternalStoredPaths(
+  FushiDatabase db, {
+  required int schemaVersion,
+}) async {
   const PathElementMapper elements = MappingStoredPathElements(_identity);
   final StoredPathColumnCounts counts = StoredPathColumnCounts();
   for (final StoredPathColumn spec in kStoredPathColumns) {
+    if (spec.sinceSchema > schemaVersion) continue;
     final String col = storedPathColumnSql(db, spec).col;
     await rewriteStoredPathColumn(
       db,

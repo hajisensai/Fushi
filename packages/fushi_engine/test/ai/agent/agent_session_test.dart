@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_cli/fushi_cli.dart' show AgentAskState;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -1046,6 +1047,7 @@ void main() {
           toolCallingOverride: AiToolCallingOverride.forceOn,
         ),
         clientFactory: ({Future<void>? cancelled}) => AiChatClient(
+          feature: AiFeature.agent,
           client: upstream,
           rateLimiter: limiter,
           cancelled: cancelled,

@@ -971,6 +971,19 @@ bool isNetworkStreamUri(String uri) {
 /// 为基准：mpv 自己的连接超时都到了还没打开，就不再是弱网慢握手。
 const int kMpvNetworkTimeoutSeconds = 30;
 
+/// 下发给 libmpv 的 `stream-lavf-o` 断流重连选项。
+///
+/// Android / iOS / macOS / Linux 与 HLS/lavf 路径走 FFmpeg `http` 协议：这里只管**已经
+/// 打开、读到一半**的连接断了要重连（`reconnect_streamed` 把非 seekable 流也算上）。
+///
+/// 有意不开 `reconnect_on_http_error` / `reconnect_on_network_error`：它们管的是**打开
+/// 阶段**的失败，而 native 的 HTTP 都经 `AppNativeProxy`——上游连不上时中继一律回 502，
+/// 5xx 与 302 签名过期的重试也由中继在传输层做完。FFmpeg 再把这个 502 退避重试几轮，
+/// 只会让死源 / 停播频道的「打不开」晚报几倍的连接超时。用户在
+/// [VideoMpvConfig.rawConf] 中手写 `stream-lavf-o` 时仍以后者为准。
+const String kMpvNetworkStreamLavfOptions =
+    'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5';
+
 Map<String, String> buildNetworkCacheProperties({bool? isMobile}) {
   final bool mobile = isMobile ?? (Platform.isAndroid || Platform.isIOS);
   final int forwardBytes = (mobile ? 32 : 128) * 1024 * 1024;
@@ -982,6 +995,7 @@ Map<String, String> buildNetworkCacheProperties({bool? isMobile}) {
     'demuxer-max-bytes': '$forwardBytes',
     'demuxer-max-back-bytes': '$backBytes',
     'network-timeout': '$kMpvNetworkTimeoutSeconds',
+    'stream-lavf-o': kMpvNetworkStreamLavfOptions,
   };
 }
 

@@ -22,6 +22,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/music_study_tracker.dart';
@@ -191,7 +192,7 @@ class _LyricsAppModel extends AppModel {
     baseSettings: () => MusicOutputSettings(
       gapless: true,
       replayGain: MusicReplayGainMode.off,
-      volume: prefsRepo.musicVolume,
+      volume: MusicPreferences(prefsRepo).musicVolume,
     ),
   );
 
@@ -292,7 +293,10 @@ class _LyricsAppModelPrefs extends PreferencesRepository {
   final _LyricsAppModel _app;
 
   @override
-  bool get musicLyricsLookupPause => _app.lookupPause;
+  Object? getPref(String key, {Object? defaultValue}) {
+    if (key == 'music_lyrics_lookup_pause') return _app.lookupPause;
+    return super.getPref(key, defaultValue: defaultValue);
+  }
 
   @override
   bool get popupBottomDocked => false;
@@ -541,13 +545,12 @@ void main() {
     expect(appearance().syllableHighlight, isTrue);
     final double baseSize = appearance().fontSize;
 
+    final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
     await tester.runAsync(() async {
-      await app.prefsRepo.setMusicLyricsInactiveLines(
-        KaraokeInactiveLines.hidden,
-      );
-      await app.prefsRepo.setMusicLyricsFontScale(1.2);
-      await app.prefsRepo.setMusicLyricsAlign(KaraokeLyricsAlign.center);
-      await app.prefsRepo.setMusicLyricsSyllableHighlight(false);
+      await musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.hidden);
+      await musicPrefs.setMusicLyricsFontScale(1.2);
+      await musicPrefs.setMusicLyricsAlign(KaraokeLyricsAlign.center);
+      await musicPrefs.setMusicLyricsSyllableHighlight(false);
     });
     await tester.pump();
     expect(appearance().inactiveLines, KaraokeInactiveLines.hidden);
@@ -556,8 +559,7 @@ void main() {
     expect(appearance().syllableHighlight, isFalse);
 
     await tester.runAsync(
-      () =>
-          app.prefsRepo.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
+      () => musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
     );
     await tester.pump();
     expect(appearance().blurInactive, isFalse);
@@ -641,7 +643,8 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(app.prefsRepo.musicLyricsShowTranslation, isFalse);
+    final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
+    expect(musicPrefs.musicLyricsShowTranslation, isFalse);
     expect(switchOf('music.lyrics_show_translation').value, isFalse);
     expect(view().appearance.showTranslation, isFalse, reason: '单语');
 
@@ -649,17 +652,15 @@ void main() {
       find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
     );
     await tester.pumpAndSettle();
-    await tester.runAsync(
-      () => app.prefsRepo.setMusicLyricsShowTranslation(true),
-    );
+    await tester.runAsync(() => musicPrefs.setMusicLyricsShowTranslation(true));
     await tester.pump();
     expect(view().appearance.showTranslation, isTrue);
 
     // 设置页那两项（罗马音 / 注音）写同一组偏好，歌词页即时跟上。
     await tester.runAsync(
-      () => app.prefsRepo.setMusicLyricsShowRomanization(false),
+      () => musicPrefs.setMusicLyricsShowRomanization(false),
     );
-    await tester.runAsync(() => app.prefsRepo.setMusicLyricsShowRuby(false));
+    await tester.runAsync(() => musicPrefs.setMusicLyricsShowRuby(false));
     await tester.pump();
     expect(view().appearance.showRomanization, isFalse);
     expect(view().appearance.showRuby, isFalse);
@@ -785,7 +786,9 @@ void main() {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.disc.prefValue);
+    await MusicPreferences(
+      app.prefsRepo,
+    ).setMusicLyricsLayout(MusicLyricsLayout.disc.prefValue);
     final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
     File(disc).writeAsBytesSync(
       base64Decode(
@@ -832,7 +835,9 @@ void main() {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.stage.prefValue);
+    await MusicPreferences(
+      app.prefsRepo,
+    ).setMusicLyricsLayout(MusicLyricsLayout.stage.prefValue);
     final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
     File(disc).writeAsBytesSync(
       base64Decode(
@@ -871,7 +876,9 @@ void main() {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.split.prefValue);
+    await MusicPreferences(
+      app.prefsRepo,
+    ).setMusicLyricsLayout(MusicLyricsLayout.split.prefValue);
     final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
     File(disc).writeAsBytesSync(
       base64Decode(

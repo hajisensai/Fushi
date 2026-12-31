@@ -8,6 +8,46 @@
 - 下载：原版只在传完时关本地写入流，断线抛错时漏关。
 - 两处失败时都销毁数据连接；数据连接被服务器拒绝时同样销毁。
 
-用例：`fushi/test/sync/sftp_ftp_staged_upload_test.dart`（FTP 组的收尾要能删掉源文件）。
+`lib/src/ftpconnect_base.dart` 转发到 `lib/src/commands/file.dart` 的
+`downloadTail`（BUG-6477）。用同一条控制连接发 `PASV` → `REST` → `RETR`，
+按调用方从 `SIZE` 算出的尾段长度限制接收，读完最终应答才算成功。
+读够预期长度后先关闭发送方向，避免双方等对面断开。仍读到 EOF，
+多收一个字节也拒绝这次检查。
+上游只提供下载到文件的接口，会在 `RETR` 前再发 `SIZE` 和 `PASV`，无法保留偏移。
 
-**删除条件**：上游修掉这两处后，升级并删除本目录。
+`lib/src/ftp_socket.dart` 的 `connectData` / `protectData` 是开数据连接的唯一出口，
+`commands/directory.dart` 的列目录和 `commands/file.dart` 的上传、下载、读尾段都走它：
+
+- 原版连 FTPS 时发了 `PROT P` 却不看应答，数据连接一律明文，照规范要求 TLS 的服务器
+  列目录就会失败。现在服务器答应 `PROT P` 就给每条数据连接上 TLS，拒绝才走明文；
+  握手失败直接报错，不退回明文。
+- 证书策略与控制连接一致（原版对控制连接接受任何证书）。
+- 只连配置里的主机，不用 `PASV` 应答里的地址；列目录被拒时也销毁数据连接。
+
+用例见 `fushi/test/sync/sftp_ftp_staged_upload_test.dart` 的 FTP 组。
+
+**删除条件**：上游修掉断线释放问题与 `PROT P` 明文数据通道，并提供可校验的偏移读取后，升级并删除本目录。
+
+## Upstream license
+
+MIT License
+
+Copyright (c) 2020 Salim Lachdhaf
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

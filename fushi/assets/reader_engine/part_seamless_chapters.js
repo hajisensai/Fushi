@@ -562,6 +562,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
         preserveViewport(function() {
           insertHost(res.host, dir);
           finishHostStyles(res.host);
+          window.__fushiAuthorStyles.adopt(res.host.shadowRoot);
           var r = reader();
           if (r) r._syncContinuousHeight();
         });
@@ -707,6 +708,8 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
       syncBodyClasses(fromData, toData);
       applyHeadStyles(toData);
       finishHostStyles(oldHost);
+      window.__fushiAuthorStyles.restyle(oldHost.shadowRoot);
+      window.__fushiAuthorStyles.restyle(document);
       S.activeChapter = to;
       unmountFarSync();
     });

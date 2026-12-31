@@ -380,6 +380,10 @@ typedef InterconnectUrlTestResult = ({bool ok, String? reason});
 
 /// 测一条已配对地址（设置页「测试连接」逐行调它）：凭据逐地址取（行内 per-peer
 /// token，BUG-1693），带上钉扎的证书指纹（TODO-1330）。没有凭据的不发请求。
+///
+/// 存下来的地址不一定能直接拨：`p2p://` 先经选路同一个隧道解析器
+/// （[resolveInterconnectTransport]）换成本地转发口再测；换不出来就说隧道建不起来。
+/// [probe] 收到的是换好的可拨地址。
 Future<InterconnectUrlTestResult> testInterconnectClientUrl(
   FushiClientUrl url, {
   Future<void> Function({
@@ -398,11 +402,16 @@ Future<InterconnectUrlTestResult> testInterconnectClientUrl(
   })
   run = probe ?? InterconnectSyncBackend.instance.testConnection;
   try {
-    await run(
-      url: url.url,
-      token: token,
-      fingerprint: url.fingerprintSha256,
-    ).timeout(const Duration(seconds: 5));
+    final FushiClientUrl? dial = await resolveInterconnectTransport(url);
+    if (dial == null) {
+      ErrorLogService.instance.logDiagnostic(
+        'SyncTestAll:${url.url}',
+        'P2P tunnel unavailable',
+      );
+      return (ok: false, reason: t.interconnect_netcheck_failure_tunnel);
+    }
+    // 限时由 testConnection 按这条地址走不走隧道定（隧道首包要等打洞 / 中继）。
+    await run(url: dial.url, token: token, fingerprint: url.fingerprintSha256);
     return (ok: true, reason: null);
   } catch (e, stack) {
     // 记下为什么失败（凭据 / 网络 / 超时），不只给一个 ✗（HBK-AUDIT-165）。

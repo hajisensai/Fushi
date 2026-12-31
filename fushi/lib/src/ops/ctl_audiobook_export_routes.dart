@@ -2,13 +2,24 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_asr_core/asr_core.dart'
+    show AsrLanguage, AsrTranscriptionService;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show EpubBookRow, FushiDatabase, createScratchTemp, rootRegistry;
+    show
+        EpubBookRow,
+        FushiDatabase,
+        copyFileToDisk,
+        createScratchTemp,
+        rootRegistry;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
-    show AudiobookAlignmentCancelled, serializeAudioCuesToSrt;
+    show
+        AudiobookAlignmentCancelled,
+        preferredTranscriptExportPath,
+        serializeAudioCuesToSrt;
+import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart'
     show readMangaJsonInBackground;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -20,9 +31,13 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart'
     show TtsRenderCancelToken, TtsRenderCancelled;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/asr_host/apple_speech_transcription_service.dart';
+import 'package:fushi/src/asr_host/asr_ai_hosts.dart';
+import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/audiobook/finished_transcript_lookup.dart';
 import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart'
@@ -46,6 +61,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
+import 'package:fushi/src/ops/ctl_export_target.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart' show ttsMangaBookRow;
@@ -55,14 +71,15 @@ import 'package:fushi/src/ops/op_task_status.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show readerThemeColorsOf;
 
-/// 有声书导出的操作实现（声明见 [AudiobookExportOps]）：整本 M4B、整本 SRT、句子列表、
+/// 有声书导出的操作实现（声明见 [AudiobookExportOps]）：整本 M4B、整本 SRT、转录结果、句子列表、
 /// 片段视频，以及漫画有声书一句的片段视频。
 ///
 /// 每条都走界面背后的同一个函数：M4B = [exportTtsAudiobookM4b]，SRT =
-/// [buildAudiobookSubtitleTimeline]（播放页「导出当前字幕」），片段 =
+/// [buildAudiobookSubtitleTimeline]（播放页「导出当前字幕」），转录结果 =
+/// [preferredTranscriptExportPath]（转录弹层「导出 SRT」），片段 =
 /// [buildAudiobookClipPlan] + [synthAudiobookClip]（阅读器「导出片段视频」），漫画片段 =
 /// [exportMangaLineClipVideo]（漫画播放条）。这里只多三件事：参数里认书认句、写到调用方
-/// 给的路径（先写旁边的 `.part` 再改名，已有文件要 overwrite）、长任务记进有声书任务表。
+/// 给的路径（[CtlExportTarget]）、长任务记进有声书任务表。
 ///
 /// 撤销：都只写调用方给的文件，不动书库，声明为 irreversible、先确认。
 List<FushiOp> buildAudiobookExportOps(OpDescribeKit kit) =>
@@ -118,6 +135,8 @@ class AudiobookExportCtlDeps {
     required this.style,
     required this.playingMangaLine,
     required this.mangaPadsMs,
+    required this.transcribeJobs,
+    required this.finishedTranscript,
     this.exportM4b = exportTtsAudiobookM4b,
     this.synthClip = synthAudiobookClip,
     this.synthMangaClip = exportMangaLineClipVideo,
@@ -127,7 +146,8 @@ class AudiobookExportCtlDeps {
 
   factory AudiobookExportCtlDeps.of(OpContext context) {
     AppModel app() => context.appModel;
-    AudiobookSession session() => app().audiobookHost.audiobookSession;
+    AudiobookSession session() =>
+        context.ref.read(audiobookHostProvider).audiobookSession;
     return AudiobookExportCtlDeps(
       gates: context.gates,
       database: () => app().database,
@@ -138,7 +158,7 @@ class AudiobookExportCtlDeps {
         return key == null || cue == null ? null : (stateKey: key, cue: cue);
       },
       style: (String? language) => audiobookClipStyleFor(
-        colors: readerThemeColorsOf(app().themeNotifier),
+        colors: readerThemeColorsOf(context.ref.read(themeProvider)),
         settings: ReaderFushiSource.resolveEffectiveReaderSettings(app()),
         contentLanguage: resolveContentLanguage(
           explicit: language,
@@ -152,9 +172,27 @@ class AudiobookExportCtlDeps {
             : null;
       },
       mangaPadsMs: () => (
-        head: app().prefsRepo.miningAudioHeadPadMs,
-        tail: app().prefsRepo.miningAudioTailPadMs,
+        head: context.preferences.miningAudioHeadPadMs,
+        tail: context.preferences.miningAudioTailPadMs,
       ),
+      transcribeJobs: () async {
+        // 没有设备端转录的平台不建队列。
+        if (!isAsrSupported) return const <AudiobookTranscribeJob>[];
+        final AudiobookTranscribeImportQueue queue =
+            app().audiobookTranscribeImportQueue;
+        await queue.load();
+        return queue.jobs;
+      },
+      finishedTranscript: (List<String> audio, AsrLanguage? language) =>
+          findFinishedTranscript(
+            audioPaths: audio,
+            language: language,
+            services: <AsrTranscriptionService>[
+              createAsrTranscriptionService(),
+              AppleSpeechTranscriptionService(),
+              createAppCloudTranscriptionService(context.preferences),
+            ],
+          ),
     );
   }
 
@@ -173,6 +211,16 @@ class AudiobookExportCtlDeps {
 
   /// 漫画句子音频的前后留白（制卡设置里的那一对）。
   final ({int head, int tail}) Function() mangaPadsMs;
+
+  /// 转录队列里的任务。
+  final Future<List<AudiobookTranscribeJob>> Function() transcribeJobs;
+
+  /// 这组音频转完的字幕（各引擎里找）；语言为 null = 最近转完的那份。
+  final Future<FinishedTranscript?> Function(
+    List<String> audio,
+    AsrLanguage? language,
+  )
+  finishedTranscript;
 
   final AudiobookM4bExporter exportM4b;
   final AudiobookClipSynth synthClip;
@@ -207,6 +255,10 @@ List<FushiOp> buildAudiobookExportOpsFor(
       taskIdOf: opTaskIdFromId,
     ),
     AudiobookExportOps.srt.bind(availability: books, handler: ctl.srt),
+    AudiobookExportOps.transcript.bind(
+      availability: books,
+      handler: ctl.transcript,
+    ),
     AudiobookExportOps.cues.bind(availability: books, handler: ctl.cues),
     AudiobookExportOps.clip.bind(
       availability: books,
@@ -290,53 +342,25 @@ class _AudiobookExportCtl {
         ).wire,
       };
 
-  /// 输出路径：绝对、目录已在、同名文件要 overwrite，且不能是这本书自己的文件
-  /// [sources]（音频、字幕；覆盖它等于毁掉书库里的原件）。
-  Future<String> _out(
+  /// 输出路径（规则见 [CtlExportTarget.resolve]）。[sources] = 这次导出自己的原件。
+  Future<CtlExportTarget> _out(
     OpArgs args,
     OpParam param,
     String extension, {
     required Iterable<String> sources,
-  }) async {
-    final String raw = args.requiredText(param);
-    if (!p.isAbsolute(raw)) {
-      throw CtlFailure.badRequest('${param.name} 应为绝对路径，收到「$raw」');
-    }
-    String out = p.normalize(raw);
-    if (p.extension(out).toLowerCase() != extension) out = '$out$extension';
-    if (!await Directory(p.dirname(out)).exists()) {
-      throw CtlFailure.notFound('目录不存在：${p.dirname(out)}');
-    }
-    if (sources.any((String s) => p.equals(s, out))) {
-      throw CtlFailure.rejected('$out 是这本有声书自己的文件，换个名字');
-    }
-    switch (await FileSystemEntity.type(out)) {
-      case FileSystemEntityType.notFound:
-        return out;
-      case FileSystemEntityType.file:
-        if (args.boolean(AudiobookExportOps.overwrite) ?? false) return out;
-        throw CtlFailure.conflict('已有同名文件：$out；要替换就带 overwrite=true');
-      default:
-        throw CtlFailure.badRequest('$out 不是文件');
-    }
-  }
+  }) => CtlExportTarget.resolve(
+    raw: args.requiredText(param),
+    paramName: param.name,
+    extension: extension,
+    overwrite: args.boolean(AudiobookExportOps.overwrite) ?? false,
+    sources: sources,
+    libraryFiles: () => ctlRegisteredLibraryFiles(_db),
+  );
 
-  /// [write] 写旁边的 `.part`，成功才改名成 [out]：失败不留半成品，也不毁掉原来的文件。
-  Future<int> _publish(
-    String out,
-    Future<void> Function(File part) write,
-  ) async {
-    final File part = File('$out.part');
-    try {
-      await write(part);
-      final int bytes = await part.length();
-      await part.rename(out);
-      return bytes;
-    } on FileSystemException catch (e) {
-      throw CtlFailure(422, 'write_failed', '写不了 $out：${e.message}');
-    } finally {
-      if (await part.exists()) await part.delete();
-    }
+  /// 写出之前的最后一刻：已经请求取消就停，否则此后不再接受取消。
+  void _commit(LibraryCtlTask task) {
+    if (task.cancelRequested) throw const AudiobookAlignmentCancelled();
+    task.markCommitting();
   }
 
   /// 起一个导出任务；`wait` 时等它结束再返回。同一本书上已有未结束任务时 409。
@@ -371,7 +395,7 @@ class _AudiobookExportCtl {
         '只有字幕、没有正文的书导不出 M4B（章节与封面来自正文书）；字幕用 audiobook export-srt',
       );
     }
-    final String out = await _out(
+    final CtlExportTarget out = await _out(
       args,
       AudiobookExportOps.m4bOut,
       '.m4b',
@@ -392,39 +416,41 @@ class _AudiobookExportCtl {
       run: (LibraryCtlTask task) async {
         final TtsRenderCancelToken cancel = TtsRenderCancelToken();
         task.onCancel(cancel.cancel);
-        String? refused;
-        final String? written;
-        try {
-          written = await deps.exportM4b(
-            database: db,
-            bookKey: bookKey,
-            outputPath: out,
-            aacCompatibility: aac,
-            onProgress: (AudiobookExportProgress progress) => task.report(
-              phase: progress.phase.name,
-              progress: progress.fraction,
-            ),
-            confirmReencode: (AudiobookExportReencode plan) async {
-              if (reencode) return true;
-              refused = audiobookReencodeMessage(plan);
-              return false;
-            },
-            cancel: cancel,
-          );
-        } on TtsRenderCancelled {
-          throw const AudiobookAlignmentCancelled();
-        }
-        if (written == null) {
-          throw CtlFailure(
-            422,
-            'audiobook_needs_reencode',
-            '${refused ?? ''}\n同意重新编码就带 reencode=true 再导出'.trim(),
-          );
-        }
+        final int bytes = await out.publish((File draft) async {
+          String? refused;
+          final String? written;
+          try {
+            written = await deps.exportM4b(
+              database: db,
+              bookKey: bookKey,
+              outputPath: draft.path,
+              aacCompatibility: aac,
+              onProgress: (AudiobookExportProgress progress) => task.report(
+                phase: progress.phase.name,
+                progress: progress.fraction,
+              ),
+              confirmReencode: (AudiobookExportReencode plan) async {
+                if (reencode) return true;
+                refused = audiobookReencodeMessage(plan);
+                return false;
+              },
+              cancel: cancel,
+            );
+          } on TtsRenderCancelled {
+            throw const AudiobookAlignmentCancelled();
+          }
+          if (written == null) {
+            throw CtlFailure(
+              422,
+              'audiobook_needs_reencode',
+              '${refused ?? ''}\n同意重新编码就带 reencode=true 再导出'.trim(),
+            );
+          }
+        }, beforeCommit: () => _commit(task));
         return <String, Object?>{
           'key': _wire(record),
-          'path': written,
-          'bytes': await File(written).length(),
+          'path': out.path,
+          'bytes': bytes,
         };
       },
     );
@@ -449,7 +475,7 @@ class _AudiobookExportCtl {
     final AudiobookSessionRecord record = await _record(args);
     final List<String> audio =
         record.playbackAudiobook?.audioPaths ?? const <String>[];
-    final String out = await _out(
+    final CtlExportTarget out = await _out(
       args,
       AudiobookExportOps.srtOut,
       '.srt',
@@ -465,16 +491,78 @@ class _AudiobookExportCtl {
     } on AudiobookExportFailure catch (e) {
       throw CtlFailure(422, 'audiobook_export_failed', _describe(e));
     }
-    final int bytes = await _publish(
-      out,
-      (File part) async =>
-          part.writeAsString(serializeAudioCuesToSrt(timeline), flush: true),
+    final int bytes = await out.publish(
+      (File draft) =>
+          draft.writeAsString(serializeAudioCuesToSrt(timeline), flush: true),
     );
     return <String, Object?>{
       'key': _wire(record),
-      'path': out,
+      'path': out.path,
       'bytes': bytes,
       'cues': timeline.length,
+    };
+  }
+
+  // ── 还没挂到书上的转录结果 ───────────────────────────────────────────
+
+  Future<Object?> transcript(OpArgs args) async {
+    final String? jobId = args.text(AudiobookExportOps.job);
+    final List<String> given = args.strings(AudiobookExportOps.audio);
+    if ((jobId == null) == given.isEmpty) {
+      throw const CtlFailure.badRequest('job / audio 恰给一个');
+    }
+    final String? tag = args.text(AudiobookExportOps.language);
+    final AsrLanguage? language = AsrLanguage.fromBookLanguage(tag);
+    if (tag != null && language == null) {
+      throw CtlFailure.badRequest('没有「$tag」的语音模型（用 ja / en / zh 这样的标签）');
+    }
+    final CtlLibraryLookup lookup = await CtlLibraryLookup(_db).pinned();
+    final List<String> audio;
+    final CtlFailure missing;
+    if (jobId == null) {
+      for (final String path in given) {
+        if (!p.isAbsolute(path)) {
+          throw CtlFailure.badRequest('audio 应为绝对路径，收到「$path」');
+        }
+      }
+      audio = given.map(p.normalize).toList();
+      missing = const CtlFailure.notFound('这组音频没有转完的字幕（文件要在原处、顺序与转录时一致）');
+    } else {
+      final AudiobookTranscribeJob? job = (await deps.transcribeJobs())
+          .where((AudiobookTranscribeJob j) => j.id == jobId)
+          .firstOrNull;
+      if (job == null || await lookup.hidesTranscribeJob(job)) {
+        throw CtlFailure.notFound('没有这个转录任务：$jobId');
+      }
+      audio = job.audioPaths;
+      missing = CtlFailure.notFound('转录任务 $jobId 没有转完的字幕（音频文件要还在原处）');
+    }
+    // 上锁的有声书的音频与「没转过」回同一句话。
+    if (jobId == null && await lookup.hidesFiles(audio)) throw missing;
+    for (final String path in audio) {
+      if (!await File(path).exists()) throw missing;
+    }
+    final FinishedTranscript? found = await deps.finishedTranscript(
+      audio,
+      language,
+    );
+    if (found == null) throw missing;
+    final String source = preferredTranscriptExportPath(found.srtPath);
+    final CtlExportTarget out = await _out(
+      args,
+      AudiobookExportOps.srtOut,
+      '.srt',
+      sources: <String>{...audio, found.srtPath, source},
+    );
+    final int bytes = await out.publish(
+      (File draft) async =>
+          draft.writeAsBytes(await File(source).readAsBytes(), flush: true),
+    );
+    return <String, Object?>{
+      'path': out.path,
+      'bytes': bytes,
+      'language': found.language.tag,
+      'aligned': source != found.srtPath,
     };
   }
 
@@ -599,7 +687,7 @@ class _AudiobookExportCtl {
     if (audio == null) {
       throw const CtlFailure.rejected('这几句的音频文件不在本机');
     }
-    final String out = await _out(
+    final CtlExportTarget out = await _out(
       args,
       AudiobookExportOps.clipOut,
       '.mp4',
@@ -641,7 +729,7 @@ class _AudiobookExportCtl {
   /// 中途停不下来）。
   Future<Map<String, Object?>> _clipToFile(
     LibraryCtlTask task, {
-    required String out,
+    required CtlExportTarget out,
     required Future<({String? path, String? failure})> Function(
       Directory workDir,
     )
@@ -660,13 +748,12 @@ class _AudiobookExportCtl {
           '片段合成失败（${made.failure}），详情见错误日志',
         );
       }
-      if (task.cancelRequested) throw const AudiobookAlignmentCancelled();
-      task.markCommitting();
-      final int bytes = await _publish(
-        out,
-        (File part) => File(path).copy(part.path),
+      final int bytes = await out.publish(
+        // 合成用的临时目录随后整个删掉，副本先落盘。
+        (File draft) => copyFileToDisk(File(path), draft.path),
+        beforeCommit: () => _commit(task),
       );
-      return <String, Object?>{...result, 'path': out, 'bytes': bytes};
+      return <String, Object?>{...result, 'path': out.path, 'bytes': bytes};
     } finally {
       await deleteMangaScratchDir(workDir);
     }
@@ -709,7 +796,7 @@ class _AudiobookExportCtl {
     if (mangaManifestVolumeMismatch(registration.manifest, payload) != null) {
       throw CtlFailure.rejected('$key 的有声成品与现在的页对不上（重新识别过文字），先重新生成');
     }
-    final String out = await _out(
+    final CtlExportTarget out = await _out(
       args,
       AudiobookExportOps.clipOut,
       '.mp4',

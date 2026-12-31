@@ -1320,6 +1320,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 交给外部 AI 标注漫画的页图 `<缓存根>/manga_annotation_pages/<sha1(书键)>`：缩过或把
+  /// 替换词重绘过的那些（`tts.manga.annotation.input`），原样能用的页直接给原文件。
+  mangaAnnotationPageCache(
+    id: 'manga_annotation_page_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'manga_annotation_pages',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// 音乐分析结果缓存 `<缓存根>/music_analysis`。
   musicAnalysisCache(
     id: 'music_analysis_cache',

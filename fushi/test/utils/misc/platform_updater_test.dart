@@ -413,44 +413,60 @@ void main() {
       },
     );
 
-    test('update launcher is not the Flutter runner and does not take mutex', () {
-      final String main = File('windows/runner/main.cpp').readAsStringSync();
-      final String launcher = File(
-        'windows/runner/update_launcher.cpp',
-      ).readAsStringSync();
-      // BUG-5529：launcher 挪到独立目录（目录作用域改 /MT 静态 CRT），源码仍在 runner/。
-      final String cmake = File(
-        'windows/update_launcher/CMakeLists.txt',
-      ).readAsStringSync();
-      final String rootCmake = File(
-        'windows/CMakeLists.txt',
-      ).readAsStringSync();
+    test(
+      'update launcher is not the Flutter runner and does not take mutex',
+      () {
+        final String main = File('windows/runner/main.cpp').readAsStringSync();
+        final String launcher = File(
+          'windows/runner/update_launcher.cpp',
+        ).readAsStringSync();
+        // BUG-5529：launcher 挪到独立目录（目录作用域改 /MT 静态 CRT），源码仍在 runner/。
+        final String cmake = File(
+          'windows/update_launcher/CMakeLists.txt',
+        ).readAsStringSync();
+        final String rootCmake = File(
+          'windows/CMakeLists.txt',
+        ).readAsStringSync();
 
-      expect(main, contains('FushiSingleInstanceMutex'));
-      expect(main, contains('CreateMutexW'));
-      // The launcher never CREATES or holds the single-instance mutex (that is
-      // the Flutter runner's job). It MAY probe it read-only via OpenMutexW to
-      // wait (bounded) for the mutex to be released after the parent PID exits,
-      // closing the "only waited on the parent PID" blind spot (TODO-549).
-      expect(launcher, isNot(contains('CreateMutex')));
-      expect(launcher, contains('OpenMutexW'));
-      expect(launcher, contains('FushiSingleInstanceMutex'));
-      expect(launcher, contains('WaitForMutexReleased'));
-      expect(cmake, contains('add_executable(fushi_update_launcher WIN32'));
-      expect(cmake, contains('/../runner/update_launcher.cpp"'));
-      expect(
-        cmake,
-        isNot(contains('fushi_update_launcher WIN32\n  "main.cpp"')),
-      );
-      expect(
-        cmake,
-        contains(
-          'target_link_libraries(fushi_update_launcher '
-          'PRIVATE shell32 bcrypt)',
-        ),
-      );
-      expect(rootCmake, contains('fushi_update_launcher'));
-    });
+        expect(main, contains('FushiSingleInstanceMutex'));
+        expect(main, contains('CreateMutexW'));
+        // The launcher never CREATES or holds the app's single-instance mutex
+        // (that is the Flutter runner's job). It MAY create its own separate
+        // kUpdateLauncherMutex (BUG-6965) to prevent concurrent launchers, and
+        // probe FushiSingleInstanceMutex read-only via OpenMutexW to wait
+        // (bounded) for the app mutex to be released after the parent PID exits
+        // (TODO-549).
+        final List<String> createMutexCalls = RegExp(
+          r'CreateMutexW?\s*\([^;]*\)',
+        ).allMatches(launcher).map((RegExpMatch m) => m.group(0)!).toList();
+        expect(createMutexCalls, isNotEmpty);
+        for (final String call in createMutexCalls) {
+          expect(
+            call,
+            contains('kUpdateLauncherMutex'),
+            reason: 'launcher 只能创建自己的 kUpdateLauncherMutex，绝不能创建应用单实例互斥量',
+          );
+          expect(call, isNot(contains('FushiSingleInstanceMutex')));
+        }
+        expect(launcher, contains('OpenMutexW'));
+        expect(launcher, contains('FushiSingleInstanceMutex'));
+        expect(launcher, contains('WaitForMutexReleased'));
+        expect(cmake, contains('add_executable(fushi_update_launcher WIN32'));
+        expect(cmake, contains('/../runner/update_launcher.cpp"'));
+        expect(
+          cmake,
+          isNot(contains('fushi_update_launcher WIN32\n  "main.cpp"')),
+        );
+        expect(
+          cmake,
+          contains(
+            'target_link_libraries(fushi_update_launcher '
+            'PRIVATE shell32 bcrypt)',
+          ),
+        );
+        expect(rootCmake, contains('fushi_update_launcher'));
+      },
+    );
 
     test('update launcher never abandons the install on an OpenProcess(parent) '
         'failure (TODO-600)', () {

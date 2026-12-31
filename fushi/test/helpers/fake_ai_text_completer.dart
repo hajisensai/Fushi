@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 
@@ -40,6 +42,29 @@ class FakeAiCompleter implements AiTextCompleter {
       usage: usage,
       stopReason: stopReason(call),
     );
+  }
+}
+
+/// 问到第一次时完成 [asked]，[release] 之前不作答（测「AI 还在跑」期间别处的行为）。
+class GatedAiCompleter extends FakeAiCompleter {
+  GatedAiCompleter(super.answer);
+
+  final Completer<void> _asked = Completer<void>();
+  final Completer<void> _gate = Completer<void>();
+
+  Future<void> get asked => _asked.future;
+
+  void release() => _gate.complete();
+
+  @override
+  Future<AiChatCompletion> complete(
+    String prompt, {
+    String stablePrefix = '',
+    List<AiChatImage> images = const <AiChatImage>[],
+  }) async {
+    if (!_asked.isCompleted) _asked.complete();
+    await _gate.future;
+    return super.complete(prompt, stablePrefix: stablePrefix, images: images);
   }
 }
 

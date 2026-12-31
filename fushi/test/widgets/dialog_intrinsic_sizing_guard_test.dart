@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/components/fushi_list_tile.dart';
 import 'package:fushi/src/utils/components/fushi_marquee.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
@@ -76,6 +77,23 @@ final List<_Control> _controls = <_Control>[
   _Control(
     'FushiExpandableText',
     (_) => FushiExpandableText(List<String>.filled(80, 'synopsis').join(' ')),
+  ),
+  _Control(
+    'BatchActionBar',
+    (_) => BatchActionBar(
+      selectedCount: 3,
+      onSelectAll: () {},
+      onInvertSelection: () {},
+      onExit: () {},
+      actions: <BatchAction>[
+        BatchAction(
+          key: 'share',
+          label: 'Share',
+          icon: Icons.share,
+          onPressed: () {},
+        ),
+      ],
+    ),
   ),
   _Control('FushiSwitch', (_) => FushiSwitch(value: true, onChanged: _noop)),
   _Control(
@@ -475,7 +493,6 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/apple/apple_bar_chart.dart': 1,
   // 屏幕底部的提示浮层，不在对话框里。
   'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
-  'lib/src/utils/components/fushi_carousel.dart': 1,
   'lib/src/utils/components/fushi_continue_blocks.dart': 3,
   'lib/src/utils/components/fushi_continue_card_row.dart': 1,
   'lib/src/utils/components/fushi_continue_hero.dart': 2,
@@ -483,13 +500,20 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_cover_block_layout.dart': 2,
   'lib/src/utils/components/fushi_desktop_title_bar.dart': 1,
   'lib/src/utils/components/fushi_download_progress.dart': 1,
-  'lib/src/utils/components/fushi_floating_chrome.dart': 1,
+  // 「浏览」页正文的左栏外壳：按正文宽判左栏 / chip，整页组件，不进对话框。
+  'lib/src/utils/components/browse_rail.dart': 1,
+  // 第二处是页头 tier 版式：按页宽判标题与页签分段同一行还是各占一行。
+  // 「在线源」工具行：按正文宽把筛选摆成下拉还是收进搜索框尾，整页组件，不进对话框。
+  'lib/src/utils/components/fushi_flat_list.dart': 1,
+  'lib/src/utils/components/fushi_floating_chrome.dart': 2,
   'lib/src/utils/components/fushi_floating_toolbar.dart': 1,
   'lib/src/utils/components/fushi_logo_title.dart': 2,
   'lib/src/utils/components/fushi_m3e_player.dart': 4,
   'lib/src/utils/components/fushi_masthead_scaffold.dart': 7,
-  // 页头行 / 页头动作 / 工具页脚手架 / 日志面板（整页）。
-  'lib/src/utils/components/fushi_material_components.dart': 4,
+  // 自 fushi_material_components.dart 拆出（#5577）：日志面板（整页），合计不变（1 + 3 = 4）。
+  'lib/src/utils/components/fushi_log_and_editor_panels.dart': 1,
+  // 页头行 / 页头动作 / 工具页脚手架。
+  'lib/src/utils/components/fushi_material_components.dart': 3,
   // 制卡结果浮层（toast），不在对话框里。
   'lib/src/utils/components/fushi_mine_notice_card.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar.dart': 1,
@@ -524,6 +548,8 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_bars.dart': 6,
   // 表单行里的数值字段（FushiIntrinsicSize）。
   'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
+  // 多选栏（FushiIntrinsicSize）。
+  'lib/src/utils/components/batch_action_bar.dart': 1,
   // 可展开的长文（_ExpandableIntrinsics，高度随宽度变）。
   'lib/src/utils/components/fushi_expandable_text.dart': 1,
   // 跑马灯（_MarqueeIntrinsics，带基线）。

@@ -17,8 +17,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart'
     show ctlMusicLyricsTrackRef;
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
-import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
+import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
     show musicDiscChapterDefaultTitle;
 

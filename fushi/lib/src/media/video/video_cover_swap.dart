@@ -6,7 +6,7 @@ library;
 
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -57,7 +57,9 @@ Future<Map<String, Object?>> swapVideoCover({
       cutoff: now.subtract(kVideoCoverBackupRetention),
       logTag: 'video.coverBackup',
     );
-    final File copy = await File(oldPath).copy(
+    // 换封面会覆盖原件：备份先落盘，断电也留得住一份。
+    final File copy = await copyFileToDisk(
+      File(oldPath),
       p.join(
         backupDirectory.path,
         '${now.microsecondsSinceEpoch}_${p.basename(oldPath)}',
@@ -161,5 +163,4 @@ Future<T> _underCoverLock<T>(Future<T> Function() body) async {
   }
 }
 
-Future<String> _sha(File file) async =>
-    (await sha256.bind(file.openRead()).first).toString();
+Future<String> _sha(File file) => ffcSha256File(file.path);

@@ -415,8 +415,9 @@ void main() {
       c.fillResult(e, result: taberu, allLoaded: true);
       expect(c.debugLookupSessions, hasLength(1));
       clock.advance(300);
+      final DictionaryPopupLookup firstLookup = c.lookupOf(e);
       c.noteLookupMined(
-        e,
+        firstLookup,
         const LookupMinedCard(headword: '食べる', reading: 'たべる', noteHandle: 5),
       );
       expect(
@@ -436,6 +437,13 @@ void main() {
       expect(written.single.event.dwellMs, 300);
       expect(written.single.handle, 5);
       expect(c.debugLookupSessions, hasLength(1));
+
+      // 换词之后才落地的卡属于上一次查词，不能记到同一层的新词头上。
+      c.noteLookupMined(
+        firstLookup,
+        const LookupMinedCard(headword: '食べる', reading: 'たべる', noteHandle: 6),
+      );
+      expect(c.debugLookupSessions.single.minedCard, isNull);
 
       clock.advance(50);
       c.dismissAt(0);

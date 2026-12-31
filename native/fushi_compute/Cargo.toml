@@ -42,6 +42,10 @@ jpeg-encoder = "0.6"
 # 补丁把它限定为 all(feature = "asm", target_arch = "arm")：该特性只给 asm 的 CPU 探测用。
 # 上游收了同样的修复后改回 memorysafety/rav1d。
 rav1d = { git = "https://github.com/hajisensai/rav1d", rev = "b757fbae698d1959d415d14e7c70da8dba36dc59", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# image/jxl.rs：JPEG XL 解码（漫画导入时转成 PNG，反馈 KeGIyJaGBm）。纯 Rust，MIT OR Apache-2.0。关掉默认的
+# rayon（导入在后台 isolate 里逐页转）；开 moxcms（纯 Rust，BSD-3-Clause OR Apache-2.0，`image` 已经带着它）：
+# 扫描件常带 ICC（灰度 Dot Gain、AdobeRGB），转 PNG 时换成 sRGB，不然页面发灰或偏色。
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["moxcms"] }
 md4 = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"

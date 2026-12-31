@@ -12,7 +12,8 @@
 // change to any of them re-used a stale green result. A list someone has to
 // remember to extend is the mechanism that failed; it is gone.
 //
-// Now every node process of the item runs with [kGateReadRecorderJs]
+// test/js has no tracked dependency lock and always runs separately.
+// Every node process of the reusable checks runs with [kGateReadRecorderJs]
 // preloaded (NODE_OPTIONS=--require): it records each repository path read,
 // probed (exists / stat / access / open), listed (readdir / opendir / glob),
 // copied, and each module resolved or loaded (require and import alike, plus
@@ -44,10 +45,10 @@ import 'package:crypto/crypto.dart';
 /// there and runs the mirror script from there): keyed whole, observed or
 /// not.
 const Map<String, List<String>> kGateObservedRoots = <String, List<String>>{
-  'browser-extension': <String>['tools/browser-extension/'],
+  'browser-extension': <String>['tools/browser-extension/', 'test/js/'],
 };
 
-/// The items re-used by their observed reads.
+/// The items with checks re-used by their observed reads.
 List<String> get kGateObservedItems => kGateObservedRoots.keys.toList();
 
 /// What a run read of the repository: [paths] (each keyed by its own state:

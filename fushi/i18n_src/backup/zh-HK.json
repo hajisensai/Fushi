@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "有聲書音訊",
   "backup_category_audiobooks_desc": "有聲書音頻與對齊數據",
   "backup_category_books": "書籍內容",
-  "backup_category_books_desc": "書籍檔案（EPUB 及解壓內容）",
+  "backup_category_books_desc": "書籍檔案（EPUB 及解壓內容）、收藏的詞與句子",
   "backup_category_dictionary": "詞典",
   "backup_category_dictionary_desc": "已導入的詞典及其檔案",
   "backup_category_fonts": "自訂字型",

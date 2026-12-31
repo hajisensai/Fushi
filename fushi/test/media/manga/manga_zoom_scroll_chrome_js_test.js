@@ -91,12 +91,16 @@
       'a programmatic jump inside the input window must not toggle the reader UI: ' +
       JSON.stringify(hides()));
 
-  // Control: the reader really scrolling the strip still reports.
+  // Control: the reader really scrolling the strip still reports. At 100% the
+  // browser scrolls the strip itself (BUG-6960), which synthetic pointer events
+  // cannot trigger, so move the page the way the compositor would. Real touch
+  // input is covered by manga_webtoon_native_scroll_test.dart.
   var y2 = window.scrollY;
   var t = at(206, 700);
   fire('pointerdown', t, id, 206, 700);
   for (var i = 1; i <= 12; i++) {
     fire('pointermove', t, id, 206, 700 - 400 * i / 12);
+    window.scrollBy(0, 400 / 12);
     scrolled();
   }
   fire('pointerup', t, id, 206, 300);

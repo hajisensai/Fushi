@@ -13,6 +13,24 @@ import 'package:fushi/src/ops/op_gates.dart';
 const String _import = 'music.visualizer.import';
 const String _list = 'music.visualizer.assets';
 
+/// 路由数完张数、开始复制之前，别处先动了这个包。
+class _RacingStore extends LyricVisualizerAssetStore {
+  _RacingStore(super.root, {required this.beforeImport});
+
+  final Future<void> Function() beforeImport;
+
+  @override
+  Future<List<File>> importFiles(
+    String style,
+    String pack,
+    List<String> sources, {
+    int maxFiles = 64,
+  }) async {
+    await beforeImport();
+    return super.importFiles(style, pack, sources, maxFiles: maxFiles);
+  }
+}
+
 void main() {
   late Directory tmp;
   late LyricVisualizerAssetStore store;
@@ -120,6 +138,31 @@ void main() {
       importInto('mine', <String>[a, a]),
     ]);
     expect(await names('mine'), hasLength(4));
+  });
+
+  test('查过张数之后包被别处填满：一张都不留，409', () async {
+    // 声明上限 16：路由数的时候还空着，复制的时候只剩一格。
+    final _RacingStore racing = _RacingStore(
+      Directory(p.join(tmp.path, 'root')),
+      beforeImport: () async {
+        await store.importFiles('monet', 'mine', <String>[
+          for (int i = 0; i < 15; i++) src('ui$i.png'),
+        ]);
+      },
+    );
+    ops = buildMusicVisualizerOpsFor(
+      store: () async => racing,
+      gates: OpGates.fake(moduleOn: (_) => true, readonly: () => false),
+    );
+    await expectLater(
+      importInto('mine', <String>[src('a.png'), src('b.png')]),
+      fails(409),
+    );
+    expect(await names('mine'), hasLength(15));
+    expect(
+      (await names('mine')).where((String n) => n.contains('_a')),
+      isEmpty,
+    );
   });
 
   test('撤销把这次新建的包一起去掉', () async {

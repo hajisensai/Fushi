@@ -255,12 +255,8 @@ class _MigrationPageState extends State<MigrationPage> {
             child: FushiFilledButton.icon(
               size: FushiButtonSize.m,
               onPressed: _running ? null : () => _run(fresh: false),
-              icon: _running
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const FushiIcon(FushiIcons.moveFile),
+              busy: _running,
+              icon: const FushiIcon(FushiIcons.moveFile),
               label: _running
                   ? Text(t.migration_batch_running(batch: _currentBatch ?? ''))
                   : Text(t.migration_start),

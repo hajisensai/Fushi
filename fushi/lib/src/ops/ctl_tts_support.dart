@@ -77,6 +77,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 路由根：`/api/admin/tts/manga/:key/...`（CLI：`fushi_cli tts ...`）。
 const String kTtsMangaCtlRoot = '/api/admin/tts/manga';
@@ -147,8 +149,11 @@ class TtsCtlDeps {
     required this.localAudioBackend,
     MangaAudioPackageTasks Function()? packageTasks,
     String Function()? appLabel,
+    Future<Directory> Function()? annotationImageCache,
     OpGates? gates,
-  }) : gates = gates ?? OpGates(app),
+  }) : annotationImageCache =
+           annotationImageCache ?? _defaultAnnotationImageCache,
+       gates = gates ?? OpGates(app),
        packageTasks = packageTasks ?? (() => MangaAudioPackageTasks.instance),
        appLabel = appLabel ?? (() => 'fushi');
 
@@ -222,6 +227,15 @@ class TtsCtlDeps {
   /// 有声漫画导出包的任务表（工作台同一张，默认进程级那张）。
   final MangaAudioPackageTasks Function() packageTasks;
 
+  /// 交给外部 AI 看的页图（缩过 / 重绘过的那些）放哪。
+  final Future<Directory> Function() annotationImageCache;
+
+  static Future<Directory> _defaultAnnotationImageCache() async => Directory(
+    AppStorageArea.mangaAnnotationPageCache.pathUnder(
+      (await AppPaths.appCacheRootDirectory()).path,
+    ),
+  );
+
   /// 导出包里记的导出方（`fushi <版本>`）。
   final String Function() appLabel;
 
@@ -238,7 +252,7 @@ class TtsCtlDeps {
   }
 
   Future<void> finishAnnotation(MangaAnnotateTask task) async {
-    annotateResults[task]!['revision'] = await _annotationRevision(
+    annotateResults[task]!['revision'] = await mangaAnnotationRevision(
       this,
       task.bookKey,
     );
@@ -297,7 +311,11 @@ Future<OpUndoOutcome> restoreCancelledTtsJob(
   if (job.status != TtsRenderJobStatus.cancelled) {
     return const OpUndoOutcome.superseded('制作任务已不再是取消状态');
   }
-  await queue.retry(job.id);
+  try {
+    await queue.retry(job.id);
+  } on TtsRenderRejected catch (e) {
+    return OpUndoOutcome.failed('这本书现在不能重新排制作（${e.reason}），稍后再撤销');
+  }
   return const OpUndoOutcome.done();
 }
 
@@ -1370,11 +1388,12 @@ Future<Map<String, Object?>> captureMangaAnnotateSnapshot(
 String ttsAnnotateRunId(MangaAnnotateTask task) =>
     '${task.bookKey}@${task.startedAt.millisecondsSinceEpoch}';
 
-Future<String> _annotationRevision(TtsCtlDeps deps, String key) async => sha1
-    .convert(
-      utf8.encode(jsonEncode(await captureMangaAnnotateSnapshot(deps, key))),
-    )
-    .toString();
+/// 演出稿与账本此刻的指纹：撤销标注前据此判断「之后又被改过没有」。
+Future<String> mangaAnnotationRevision(TtsCtlDeps deps, String key) async =>
+    _annotationRevision(await captureMangaAnnotateSnapshot(deps, key));
+
+String _annotationRevision(Map<String, Object?> snapshot) =>
+    sha1.convert(utf8.encode(jsonEncode(snapshot))).toString();
 
 /// 撤销「发起标注」：还在跑就先取消并等它停下；然后（标完之后没被改过时）把演出稿与
 /// 失败账本放回标注前的样子。系列档案里学到的角色不撤（只增不改，下一卷照样有用）。
@@ -1399,24 +1418,63 @@ Future<OpUndoOutcome> revertMangaAnnotate(
     if (task == null || ttsAnnotateRunId(task) != runId) {
       return const OpUndoOutcome.superseded('标注任务已被替换或应用已重启');
     }
-    final Map<String, Object?>? before = deps.annotateResults[task];
-    if (before == null ||
-        before['revision'] != await _annotationRevision(deps, bookKey)) {
-      return const OpUndoOutcome.superseded('标注之后演出稿或账本又被改过，没有覆盖');
-    }
-    if (fields.contains('script')) {
-      await mangaAudioScriptStoreFor(
-        deps.appModel,
-      ).save(bookKey, MangaAudioScript.fromJson(before['script']));
-    }
-    if (fields.contains('annotationLedger')) {
-      await mangaAnnotationLedgerStoreFor(
-        deps.appModel,
-      ).save(bookKey, MangaAnnotationLedger.fromJson(before['ledger']));
-    }
-    deps.annotateResults[task] = null;
-    return const OpUndoOutcome.done();
+    final OpUndoOutcome outcome = await restoreMangaAnnotation(
+      deps,
+      bookKey,
+      deps.annotateResults[task],
+      fields,
+    );
+    if (outcome.status == OpUndoStatus.done) deps.annotateResults[task] = null;
+    return outcome;
   });
+}
+
+/// 标注撤销拥有的内容。
+const Set<String> mangaAnnotationFields = <String>{
+  'script',
+  'annotationLedger',
+};
+
+/// 把演出稿与账本一次放回 [before]（[captureMangaAnnotateSnapshot] 抓的，另带标完那一刻的
+/// `revision`）；标完之后又被改过就不覆盖。app 标的与外部 AI 提交的共用。在 [runMangaUndo]
+/// 里调。
+Future<OpUndoOutcome> restoreMangaAnnotation(
+  TtsCtlDeps deps,
+  String bookKey,
+  Map<Object?, Object?>? before,
+  Set<String> fields,
+) async {
+  if (before == null) {
+    return const OpUndoOutcome.superseded('标注之后演出稿或账本又被改过，没有覆盖');
+  }
+  final MangaAudioScript script = MangaAudioScript.fromJson(before['script']);
+  final MangaAnnotationLedger ledger = MangaAnnotationLedger.fromJson(
+    before['ledger'],
+  );
+  final Map<String, Object?> now = await captureMangaAnnotateSnapshot(
+    deps,
+    bookKey,
+  );
+  // 上次撤到一半断电、重启后接着做完了：已经是标注前的样子。
+  if (jsonEncode(now) ==
+      jsonEncode(<String, Object?>{
+        'script': script.toJson(),
+        'ledger': ledger.toJson(),
+      })) {
+    return const OpUndoOutcome.done();
+  }
+  if (before['revision'] != _annotationRevision(now)) {
+    return const OpUndoOutcome.superseded('标注之后演出稿或账本又被改过，没有覆盖');
+  }
+  final bool withLedger = fields.contains('annotationLedger');
+  if (fields.contains('script')) {
+    await mangaAudioScriptStoreFor(
+      deps.appModel,
+    ).save(bookKey, script, ledger: withLedger ? ledger : null);
+  } else if (withLedger) {
+    await mangaAnnotationLedgerStoreFor(deps.appModel).save(bookKey, ledger);
+  }
+  return const OpUndoOutcome.done();
 }
 
 // ─────────────────────────────────────────────────────────────────────────

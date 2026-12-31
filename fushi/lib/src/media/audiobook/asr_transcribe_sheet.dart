@@ -760,6 +760,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
         widget.audioPaths,
         language,
       );
+      if (finished != null) await settleAsrTranscript(finished);
       final AsrJobState? existing = await _service.existingState(
         widget.audioPaths,
         language,

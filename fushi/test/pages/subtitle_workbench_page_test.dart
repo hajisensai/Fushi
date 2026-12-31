@@ -83,6 +83,7 @@ void main() {
     return SubtitleCollectionSpec(
       collection: (await db.getMediaCollectionById(id))!,
       members: <VideoBookRow>[member],
+      directorySeasons: const <String, int>{},
     );
   }
 

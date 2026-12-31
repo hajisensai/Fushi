@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:meta/meta.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
@@ -151,7 +152,11 @@ Future<http.Response> streamUpload(
   try {
     streamed = await responseFuture;
   } catch (e) {
-    throw SyncBackendError('Upload failed: ${pumpError ?? e}');
+    if (pumpError != null) {
+      throw SyncBackendError('Upload failed reading file: $pumpError');
+    }
+    if (isTransientSyncError(e)) rethrow;
+    throw SyncBackendError('Upload failed: $e');
   }
   if (pumpError != null) {
     throw SyncBackendError('Upload failed reading file: $pumpError');

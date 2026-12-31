@@ -789,11 +789,9 @@ class MangaReaderNavigator {
     final Object? decoded = jsonDecode(payloadJson);
     if (decoded is! Map) return;
     final Object? visible = decoded['visiblePages'];
-    window.noteViewportPages(
-      visible is List
-          ? visible.whereType<num>().map((num page) => page.toInt()).toList()
-          : null,
-    );
+    final List<int>? viewportPages = visible is List
+        ? visible.whereType<num>().map((num page) => page.toInt()).toList()
+        : null;
     final double fraction = (decoded['fraction'] as num?)?.toDouble() ?? 0;
     final int topSpread =
         ((decoded['topPage'] as num?)?.toInt() ?? _currentSpread)
@@ -802,11 +800,9 @@ class MangaReaderNavigator {
     _currentFraction = fraction.clamp(0.0, 1.0);
     final bool spreadChanged = topSpread != _currentSpread;
     _currentSpread = topSpread;
-    if (spreadChanged) {
-      _host.navHostNotePageTurn();
-      await window.replaceSpreadOcr(topSpread);
-      _updateCurrentPageImagePath();
-    }
+    if (spreadChanged) _host.navHostNotePageTurn();
+    await window.followViewport(topSpread, viewportPages);
+    if (spreadChanged) _updateCurrentPageImagePath();
     recordProgress();
   }
 

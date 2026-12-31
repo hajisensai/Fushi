@@ -149,6 +149,30 @@ void main() {
     expect(await db.allVideoBooks(), isEmpty);
   });
 
+  test('地址里的账号口令不出现在错误文案里', () async {
+    const String url =
+        'http://bob:hunter2@tv.example/get.php?username=alice&password=s3cret';
+    reply = (http.Request r) async =>
+        throw http.ClientException('refused', r.url);
+    await expectLater(
+      run(<String, Object?>{'url': url}),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.code, 'code', 'playlist_unavailable')
+            .having(
+              (CtlFailure f) => f.message,
+              'message',
+              allOf(
+                contains('tv.example'),
+                isNot(contains('hunter2')),
+                isNot(contains('alice')),
+                isNot(contains('s3cret')),
+              ),
+            ),
+      ),
+    );
+  });
+
   test('从地址导入；撤销收回全部新频道与新合集', () async {
     reply = (_) async => http.Response(
       _list(const <String, String>{'A': 'http://t/a', 'B': 'http://t/b'}),

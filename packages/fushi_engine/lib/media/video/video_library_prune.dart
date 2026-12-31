@@ -153,6 +153,9 @@ String? _memberRel(
 /// [foundPaths] 非 null 时同时收尾一轮扫描：本轮计划见到的视频文件（[normalizeVideoPath]
 /// 归一）与计划里光盘根 [discRoots] 之下的成员（原盘标题是虚拟路径，按盘根认）算见到，
 /// 其余成员标成缺失。null = 只对齐成员（扫描后段新建了合集 / 光盘行时补一次），不动状态。
+/// [fingerprintOf] 给远端成员的内容指纹（列目录顺带给出，本地来源不给）。
+///
+/// 读库行与写成员表在同一个事务里：中间被用户删掉的条目不会又被写成认领。
 Future<void> syncVideoSourceMembers(
   FushiDatabase db, {
   required int sourceId,
@@ -160,8 +163,9 @@ Future<void> syncVideoSourceMembers(
   required bool isLocal,
   Set<String>? foundPaths,
   Iterable<String> discRoots = const <String>[],
+  String? Function(String path)? fingerprintOf,
   DateTime? now,
-}) async {
+}) => db.transaction(() async {
   final Map<String, String> members = await videoSourceMembers(
     db,
     sourceId: sourceId,
@@ -184,12 +188,17 @@ Future<void> syncVideoSourceMembers(
     mediaType: SourceLibraryKind.video.dbValue,
     members: <String, SourceMember>{
       for (final MapEntry<String, String> e in members.entries)
-        e.key: (uid: e.value, sizeBytes: null, mtimeMs: null),
+        e.key: (
+          uid: e.value,
+          sizeBytes: null,
+          mtimeMs: null,
+          signature: fingerprintOf?.call(ctx.join(rootPath, e.key)),
+        ),
     },
     seenRels: seen,
     nowMs: (now ?? DateTime.now()).millisecondsSinceEpoch,
   );
-}
+});
 
 bool _seen(
   String path,

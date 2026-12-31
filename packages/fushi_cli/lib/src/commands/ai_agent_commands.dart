@@ -27,6 +27,7 @@ const List<CtlCommandSpec> aiAgentCommands = <CtlCommandSpec>[
     usage: '<一句话…>',
     configure: _configureAsk,
     build: _buildAsk,
+    aiEndpoints: <String>['POST /api/admin/ai/agent/ask'],
     follow: _followAsk,
   ),
   CtlCommandSpec(

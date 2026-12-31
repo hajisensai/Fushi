@@ -357,9 +357,11 @@ echo started
       expect(File('$state/holder').existsSync(), isFalse);
     });
 
-    test(
-      'the session gone: the script gets HUP and its trap ends the work',
-      () async {
+    // A cloud machine's own runner ignores HUP, and a shell cannot trap what
+    // was ignored when it began (BUG-6932).
+    for (final String under in <String>['', "trap '' HUP; "]) {
+      test('the session gone: its trap ends the work'
+          '${under.isEmpty ? '' : ', also where HUP is ignored'}', () async {
         lock(_runA);
         File('$checkout/runner.sh').writeAsStringSync('''
 export DIST_TENURE=$_runA
@@ -378,7 +380,7 @@ wait "\$pid"
           bash,
           <String>[
             '-c',
-            'bash "$checkout/runner.sh" "$state" 2>&1 > /dev/null | true; '
+            '${under}bash "$checkout/runner.sh" "$state" 2>&1 > /dev/null | true; '
                 'echo "runner=\${PIPESTATUS[0]}"',
           ],
           environment: workerScriptEnv(<String, String>{
@@ -388,9 +390,8 @@ wait "\$pid"
         expect('${r.stdout}', contains('runner=143'), reason: '${r.stderr}');
         expect(alive(read('child')), isFalse);
         expect(File('$state/holder').existsSync(), isFalse);
-      },
-      timeout: const Timeout(Duration(minutes: 2)),
-    );
+      }, timeout: const Timeout(Duration(minutes: 2)));
+    }
 
     test('a batch that ended gives the session back at once: the heartbeat\'s '
         'sleep does not hold it open until its next beat', () async {

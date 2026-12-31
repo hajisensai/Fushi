@@ -63,6 +63,50 @@ bool mangaOcrIsDehyphenationBreak(String before, String after) {
   return _spaceDelimitedLetterOnly.hasMatch(after.characters.first);
 }
 
+/// 词与词之间可以隔着的西文标点（引号、括号、连字符、破折号……）；不含日文标点。
+final RegExp _westernPunctuation = RegExp(
+  r'^[!-/:-@\[-`{-~\u00a1\u00ab\u00b7\u00bb\u00bf\u2010-\u2027\u2030-\u205e]$',
+);
+
+/// 去掉日文 / 中文 OCR 行里的空格，只留西文词之间的词间空格（反馈 q1aeUzHshm：识别
+/// 语言是日语时，画面里的英文整句被去空格粘成一串，查词认不出词界）。
+///
+/// 日文行里的空格是识别器切词留下的，不是原文；一段空白两侧（跳过西文标点）最近的字
+/// 都是空格分词脚本、且至少一侧是字母时，它才是词间空格，合成一个保留。两侧都是数字的
+/// （`1 0 月`）仍去掉。
+String mangaOcrStripCjkSpaces(String text) {
+  final List<String> chars = text.trim().characters.toList();
+  String? nearest(int from, int step) {
+    for (int i = from; i >= 0 && i < chars.length; i += step) {
+      if (chars[i].trim().isEmpty || _westernPunctuation.hasMatch(chars[i])) {
+        continue;
+      }
+      return chars[i];
+    }
+    return null;
+  }
+
+  final StringBuffer out = StringBuffer();
+  for (int i = 0; i < chars.length; i++) {
+    if (chars[i].trim().isNotEmpty) {
+      out.write(chars[i]);
+      continue;
+    }
+    // 一段空白只在它的第一个字上判一次。
+    if (chars[i - 1].trim().isEmpty) continue;
+    final String? left = nearest(i, -1);
+    final String? right = nearest(i, 1);
+    if (left == null || right == null) continue;
+    if (_spaceDelimitedWordChar.hasMatch(left) &&
+        _spaceDelimitedWordChar.hasMatch(right) &&
+        (_spaceDelimitedLetterOnly.hasMatch(left) ||
+            _spaceDelimitedLetterOnly.hasMatch(right))) {
+      out.write(' ');
+    }
+  }
+  return out.toString();
+}
+
 /// 把 OCR 文本片段（一个块的各行 / 一句话的各块）按阅读顺序拼成一句：拉丁文行界补词间
 /// 空格（[mangaOcrNeedsWordGap]），行尾断字去掉连字符（[mangaOcrIsDehyphenationBreak]），
 /// 日文照旧无缝拼接。

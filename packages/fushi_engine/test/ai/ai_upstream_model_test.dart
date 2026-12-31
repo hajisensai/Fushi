@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_upstream_model.dart';
@@ -23,6 +24,7 @@ Future<List<AiUpstreamModel>> _list(
   Map<String, Object?> body,
 ) async {
   final AiChatClient client = AiChatClient(
+    feature: AiFeature.agent,
     client: MockClient(
       (http.Request request) async => http.Response(
         jsonEncode(body),

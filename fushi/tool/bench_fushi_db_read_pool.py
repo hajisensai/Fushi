@@ -9,67 +9,93 @@ Compares:
   3. WAL growth / checkpoint probe: verifies WAL byte behavior when a reader
      holds a snapshot while writes commit on the primary connection.
 
-Always operates on a temporary copy (never touches a live DB). When --db is
-omitted, generates a synthetic database matching the real table/index shapes
-from packages/fushi_core/lib/src/database/tables.dart and the real SQL from
-database_statistics.part.dart.
+Give --db a private, consistent COPY, never a live DB. Measurements and the
+write probe run on a temporary SQLite backup. Without --db the relevant
+tables and indexes mirror packages/fushi_core/lib/src/database/tables.dart.
+
+Default: issue another UI read 2 ms after each response. --paired: submit
+exactly one UI read when each statistics query starts (early contention).
+Wait = submit to worker start, including dispatch. Latency includes SQLite
+and Python fetchall, excluding Dart/Drift, IPC and rendering.
 """
 
 from __future__ import annotations
 
 import argparse
 import platform
-import shutil
 import sqlite3
 import statistics
 import subprocess
 import tempfile
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
+from datetime import date, timedelta
 from pathlib import Path
+from threading import Event
 
 
-LONG_QUERIES: tuple[tuple[str, str, tuple[object, ...]], ...] = (
+# database_statistics.part.dart: getStudySegmentLookupCounters, getStudySegments
+# (initial resident load, not a subsequent delta), getGalgameDailySecondsByGame
+# and getGalgameSessionTitles. Bind the resolved profile to all scoped reads.
+LONG_QUERIES = (
     (
         "study_segments_lookup_agg",
         "SELECT media_kind, media_key, MAX(title) AS title, date_key, "
         "SUM(lookups) AS lookups FROM study_segments "
-        "WHERE profile_id = ? AND lookups > 0 "
+        "WHERE profile_id = :profile AND lookups > 0 "
         "GROUP BY media_kind, media_key, date_key",
-        (1,),
     ),
     (
-        "study_segments_full_summary",
-        "SELECT media_kind, media_key, date_key, hour, "
-        "SUM(duration_ms), SUM(chars), SUM(pages), SUM(lookups) "
-        "FROM study_segments WHERE profile_id = ? "
-        "GROUP BY media_kind, media_key, date_key, hour",
-        (1,),
+        "study_segments_initial_load",
+        "SELECT * FROM study_segments WHERE profile_id = :profile",
     ),
     (
         "galgame_daily_seconds",
         "SELECT game_id, date_key, COALESCE(SUM(duration_seconds), 0) AS s "
-        "FROM galgame_sessions WHERE profile_id = ? "
+        "FROM galgame_sessions WHERE profile_id = :profile "
         "GROUP BY game_id, date_key",
-        (1,),
     ),
     (
         "galgame_session_titles",
         "SELECT game_id, MAX(game_title) AS title FROM galgame_sessions "
         "WHERE game_title != '' GROUP BY game_id",
-        (),
     ),
 )
 
-SHORT_QUERIES: tuple[tuple[str, str, tuple[object, ...]], ...] = (
-    ("pref_lookup", 'SELECT "value" FROM preferences WHERE "key" = ?', ("active_profile_id",)),
-    ("profile_lookup", "SELECT id FROM profiles WHERE id = ?", (1,)),
-    (
-        "first_profile",
-        "SELECT id FROM profiles ORDER BY created_at ASC, id ASC LIMIT 1",
-        (),
-    ),
-)
+# HomeProfileChip: getPref / getProfileById / getAllProfiles. The narrower
+# ID-only queries in _statOwnerProfileForV105 are migration-only.
+PREF_SQL = 'SELECT * FROM preferences WHERE "key" = ?'
+PROFILE_SQL = "SELECT * FROM profiles WHERE id = ?"
+PROFILES_SQL = "SELECT * FROM profiles ORDER BY created_at ASC"
+ACTIVE_PREF = ("active_profile_id",)
+
+
+def active_profile_id(conn: sqlite3.Connection) -> int:
+    """Mirror resolveActiveProfileId, including a deleted profile's stale pref."""
+    row = conn.execute(
+        'SELECT "value" FROM preferences WHERE "key" = ?', ACTIVE_PREF
+    ).fetchone()
+    try:
+        profile = int(row[0]) if row else -1
+    except ValueError:
+        profile = -1
+    if 0 < profile <= 2**63 - 1 and conn.execute(PROFILE_SQL, (profile,)).fetchone():
+        return profile
+    first = conn.execute(
+        "SELECT id FROM profiles ORDER BY created_at ASC LIMIT 1"
+    ).fetchone()
+    return first[0] if first else 0
+
+
+def backup_copy(source: Path, work_db: Path) -> None:
+    # A file copy loses committed pages still in the WAL. mode=ro also
+    # prevents silently creating an empty input on a typo.
+    uri = source.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as src, closing(
+        sqlite3.connect(work_db)
+    ) as dest:
+        src.backup(dest)
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -83,6 +109,7 @@ def percentile(values: list[float], p: float) -> float:
 def open_conn(path: Path, *, query_only: bool = False) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=5.0, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
     if query_only:
         conn.execute("PRAGMA query_only=ON")
@@ -95,12 +122,17 @@ def generate_synthetic_db(path: Path, segments: int, sessions: int) -> None:
         """
         CREATE TABLE profiles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            created_at INTEGER NOT NULL
+            name TEXT NOT NULL UNIQUE,
+            uid TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
         );
+        CREATE UNIQUE INDEX idx_profiles_uid ON profiles (uid)
+            WHERE uid IS NOT NULL AND uid != '';
         CREATE TABLE preferences (
             "key" TEXT PRIMARY KEY,
-            "value" TEXT NOT NULL
+            "value" TEXT NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE study_segments (
             uid TEXT PRIMARY KEY,
@@ -141,7 +173,10 @@ def generate_synthetic_db(path: Path, segments: int, sessions: int) -> None:
             ON galgame_sessions (profile_id, date_key);
         """
     )
-    conn.execute("INSERT INTO profiles (id, name, created_at) VALUES (1, 'Default', 1700000000000)")
+    conn.execute(
+        "INSERT INTO profiles (id, name, created_at, updated_at) "
+        "VALUES (1, 'Default', 1700000000000, 1700000000000)"
+    )
     conn.execute('INSERT INTO preferences ("key", "value") VALUES (?, ?)', ("active_profile_id", "1"))
     for i in range(200):
         conn.execute(
@@ -152,10 +187,10 @@ def generate_synthetic_db(path: Path, segments: int, sessions: int) -> None:
     kinds = ("book", "video", "game")
     formats = ("epub", "pdf", "manga", "")
     batch: list[tuple[object, ...]] = []
+    dates = [(date(2025, 1, 1) + timedelta(days=i)).isoformat() for i in range(730)]
     base_ms = 1700000000000
     for i in range(segments):
-        day = i % 730
-        date_key = f"{2025 + day // 365:04d}-{(day % 365) // 30 + 1:02d}-{day % 28 + 1:02d}"
+        date_key = dates[i % len(dates)]
         kind = kinds[i % 3]
         key = f"{kind}_{i % 450}"
         uid = f"seg_{i:032x}"
@@ -196,8 +231,7 @@ def generate_synthetic_db(path: Path, segments: int, sessions: int) -> None:
 
     sess_batch: list[tuple[object, ...]] = []
     for i in range(sessions):
-        day = i % 730
-        date_key = f"{2025 + day // 365:04d}-{(day % 365) // 30 + 1:02d}-{day % 28 + 1:02d}"
+        date_key = dates[i % len(dates)]
         gid = f"game_{i % 300}"
         start_ms = base_ms + i * 120_000
         sess_batch.append(
@@ -234,61 +268,105 @@ def generate_synthetic_db(path: Path, segments: int, sessions: int) -> None:
     conn.close()
 
 
-def run_benchmark(db_path: Path, rounds: int, *, split_reader: bool) -> dict[str, object]:
-    primary = open_conn(db_path)
-    reader = open_conn(db_path, query_only=True) if split_reader else primary
-    lock = threading.Lock()
-    stop_event = threading.Event()
+def timed_read(
+    conn: sqlite3.Connection,
+    sql: str,
+    params: tuple | dict,
+    started: Event | None = None,
+) -> tuple[float, float, int]:
+    start = time.perf_counter()
+    if started is not None:
+        started.set()
+    count = len(conn.execute(sql, params).fetchall())
+    return start, time.perf_counter(), count
+
+
+def run_benchmark(
+    db_path: Path, rounds: int, *, split_reader: bool, paired: bool = False
+) -> dict:
+    if rounds < 1:
+        raise ValueError("rounds must be positive")
+    stop_event = Event()
     long_ms: list[float] = []
     short_ms: list[float] = []
+    wait_ms: list[float] = []
+    by_query = {name: [] for name, _ in LONG_QUERIES} if paired else {}
+    rows = {}
+    overlaps = {name: 0 for name in by_query}
 
-    def long_worker() -> None:
-        for r in range(rounds):
-            for _, sql, params in LONG_QUERIES:
-                t0 = time.perf_counter()
-                if split_reader:
-                    reader.execute(sql, params).fetchall()
-                else:
-                    with lock:
-                        primary.execute(sql, params).fetchall()
-                long_ms.append((time.perf_counter() - t0) * 1000.0)
-        stop_event.set()
+    with ExitStack() as stack:
+        primary = stack.enter_context(closing(open_conn(db_path)))
+        reader = primary
+        if split_reader:
+            reader = stack.enter_context(closing(open_conn(db_path, query_only=True)))
+        # One outstanding request per connection. A single FIFO worker prevents
+        # the long producer from reacquiring a lock ahead of a queued UI read.
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=2 if split_reader else 1))
+        profile = active_profile_id(primary)
+        short_queries = (
+            (PREF_SQL, ACTIVE_PREF),
+            (PROFILE_SQL, (profile,)),
+            (PROFILES_SQL, ()),
+        )
 
-    def short_worker() -> None:
-        idx = 0
-        while not stop_event.is_set():
-            _, sql, params = SHORT_QUERIES[idx % len(SHORT_QUERIES)]
-            idx += 1
-            t0 = time.perf_counter()
-            if split_reader:
-                primary.execute(sql, params).fetchall()
-            else:
-                with lock:
-                    primary.execute(sql, params).fetchall()
-            short_ms.append((time.perf_counter() - t0) * 1000.0)
-            time.sleep(0.002)
+        def short_read() -> float:
+            sql, params = short_queries[len(short_ms) % len(short_queries)]
+            submitted = time.perf_counter()
+            begin, end, _ = pool.submit(timed_read, primary, sql, params).result()
+            wait_ms.append((begin - submitted) * 1000)
+            short_ms.append((end - submitted) * 1000)
+            return submitted
 
-    lt = threading.Thread(target=long_worker)
-    st = threading.Thread(target=short_worker)
-    lt.start()
-    st.start()
-    lt.join()
-    st.join()
+        def short_worker() -> None:
+            while True:
+                short_read()
+                if stop_event.wait(0.002):
+                    return
 
-    if split_reader:
-        reader.close()
-    primary.close()
+        stream = None
+        if not paired:
+            producer = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            stream = producer.submit(short_worker)
+        try:
+            for _ in range(rounds):
+                for name, sql in LONG_QUERIES:
+                    if stream is not None and stream.done():
+                        stream.result()
+                    started = Event() if paired else None
+                    long = pool.submit(timed_read, reader, sql, {"profile": profile}, started)
+                    if started is not None:
+                        started.wait()
+                        submitted = short_read()
+                        by_query[name].append(wait_ms[-1])
+                    begin, end, rows[name] = long.result()
+                    if paired:
+                        overlaps[name] += int(submitted < end)
+                    long_ms.append((end - begin) * 1000)
+        finally:
+            stop_event.set()
+        if stream is not None:
+            stream.result()  # Propagate UI worker SQL errors to the CLI.
 
     return {
         "mode": "split_reader" if split_reader else "single_connection",
         "long_count": len(long_ms),
-        "long_avg_ms": statistics.mean(long_ms) if long_ms else 0.0,
-        "long_max_ms": max(long_ms) if long_ms else 0.0,
+        "long_avg_ms": statistics.mean(long_ms),
+        "long_max_ms": max(long_ms),
         "short_count": len(short_ms),
         "short_p50_ms": percentile(short_ms, 0.50),
         "short_p95_ms": percentile(short_ms, 0.95),
         "short_p99_ms": percentile(short_ms, 0.99),
-        "short_max_ms": max(short_ms) if short_ms else 0.0,
+        "short_max_ms": max(short_ms),
+        "wait_p50_ms": percentile(wait_ms, 0.50),
+        "wait_p95_ms": percentile(wait_ms, 0.95),
+        "by_query": {
+            name: {
+                "rows": rows[name],
+                "overlap": overlaps[name],
+                "wait_p95_ms": percentile(waits, 0.95),
+            }
+            for name, waits in by_query.items()
+        },
     }
 
 
@@ -322,15 +400,19 @@ def probe_wal_growth(db_path: Path, write_batches: int = 200) -> dict[str, int]:
         "checkpoint_held_ckpt_frames": passive_held[2],
         "wal_bytes_after_release_truncate": after_wal,
         "checkpoint_after_log_frames": passive_after[1],
+        "checkpoint_after_busy": passive_after[0],
     }
 
 
 def git_rev() -> str:
     try:
         return subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"], text=True
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=Path(__file__).parent,
+            text=True,
+            stderr=subprocess.DEVNULL,
         ).strip()
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return "unknown"
 
 
@@ -340,13 +422,19 @@ def main() -> None:
     parser.add_argument("--segments", type=int, default=200_000)
     parser.add_argument("--sessions", type=int, default=100_000)
     parser.add_argument("--rounds", type=int, default=4)
+    parser.add_argument(
+        "--paired", action="store_true",
+        help="Submit one UI read per statistics query instead of a continuous stream",
+    )
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
 
     with tempfile.TemporaryDirectory(prefix="fushi_db_bench_") as tmp:
         work_db = Path(tmp) / "fushi.db"
         if args.db:
-            shutil.copy2(args.db, work_db)
-            source = f"copy of {args.db}"
+            backup_copy(args.db, work_db)
+            source = "private copy"
         else:
             t0 = time.perf_counter()
             generate_synthetic_db(work_db, args.segments, args.sessions)
@@ -357,26 +445,47 @@ def main() -> None:
             )
 
         size_mb = work_db.stat().st_size / (1024 * 1024)
-        print(f"commit={git_rev()} sqlite={sqlite3.sqlite_version} os={platform.platform()}")
-        print(f"db={source} size={size_mb:.1f} MiB rounds={args.rounds}")
+        with closing(open_conn(work_db, query_only=True)) as conn:
+            profile = active_profile_id(conn)
+            schema = conn.execute("PRAGMA user_version").fetchone()[0]
+            segments, sessions = (
+                conn.execute(
+                    f"SELECT count(*) FROM {table} WHERE profile_id = ?", (profile,)
+                ).fetchone()[0]
+                for table in ("study_segments", "galgame_sessions")
+            )
+        print(
+            f"commit={git_rev()} python={platform.python_version()} "
+            f"sqlite={sqlite3.sqlite_version} os={platform.platform()}"
+        )
+        mode = "paired" if args.paired else "continuous"
+        print(f"db={source} schema={schema} size={size_mb:.1f} MiB rounds={args.rounds} {mode}")
+        print(f"active profile: study_segments={segments} galgame_sessions={sessions}")
         print("-" * 72)
 
-        single = run_benchmark(work_db, args.rounds, split_reader=False)
-        split = run_benchmark(work_db, args.rounds, split_reader=True)
-        for res in (single, split):
+        for split in (False, True):
+            res = run_benchmark(work_db, args.rounds, split_reader=split, paired=args.paired)
             print(
                 f"{res['mode']:18s} | short n={res['short_count']:4d} "
-                f"p50={res['short_p50_ms']:7.2f}ms p95={res['short_p95_ms']:7.2f}ms "
-                f"p99={res['short_p99_ms']:7.2f}ms max={res['short_max_ms']:7.2f}ms | "
+                f"wait p50={res['wait_p50_ms']:.3f}ms p95={res['wait_p95_ms']:.3f}ms | "
+                f"latency p50={res['short_p50_ms']:.3f}ms p95={res['short_p95_ms']:.3f}ms "
+                f"p99={res['short_p99_ms']:.3f}ms max={res['short_max_ms']:.3f}ms | "
                 f"long avg={res['long_avg_ms']:6.1f}ms max={res['long_max_ms']:6.1f}ms"
             )
+            for name, details in res["by_query"].items():
+                print(
+                    f"  {name:30s} rows={details['rows']} "
+                    f"overlap={details['overlap']}/{args.rounds} "
+                    f"short wait p95={details['wait_p95_ms']:.3f}ms"
+                )
         wal = probe_wal_growth(work_db)
         print("-" * 72)
         print(
             f"WAL snapshot probe (200x 2KiB commits): "
             f"held_wal={wal['wal_bytes_while_snapshot_held'] / 1024:.1f} KiB "
             f"(ckpt {wal['checkpoint_held_ckpt_frames']}/{wal['checkpoint_held_log_frames']} frames) -> "
-            f"after release+TRUNCATE={wal['wal_bytes_after_release_truncate'] / 1024:.1f} KiB"
+            f"after release+TRUNCATE={wal['wal_bytes_after_release_truncate'] / 1024:.1f} KiB "
+            f"(busy={wal['checkpoint_after_busy']})"
         )
 
 

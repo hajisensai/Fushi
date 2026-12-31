@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "오디오북 오디오",
   "backup_category_audiobooks_desc": "오디오북 오디오 및 정렬",
   "backup_category_books": "책 내용",
-  "backup_category_books_desc": "도서 파일 (EPUB 및 추출된 콘텐츠)",
+  "backup_category_books_desc": "도서 파일 (EPUB 및 추출된 콘텐츠), 즐겨찾기한 단어와 문장",
   "backup_category_dictionary": "사전",
   "backup_category_dictionary_desc": "가져온 사전 및 관련 파일",
   "backup_category_fonts": "사용자 지정 글꼴",

@@ -254,6 +254,22 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     // A Mac's stand-in for the compiler it lacks.
     faults: <String>[r'Unable to locate a Java Runtime'],
   ),
+  // The suite of the recorder of reads (suite_reads.sh) builds programs of its
+  // own and lists what a library exports.
+  DistHostExecutable(
+    capability: 'cc',
+    programs: <String>{'cc'},
+    directOnly: true,
+    viaScripts: false,
+    since: 94,
+  ),
+  DistHostExecutable(
+    capability: 'nm',
+    programs: <String>{'nm'},
+    directOnly: true,
+    viaScripts: false,
+    since: 94,
+  ),
   DistHostExecutable(
     capability: 'dbus-daemon',
     programs: <String>{'dbus-daemon'},
@@ -2344,12 +2360,19 @@ SuiteRequirement applyDistPin(
       );
 
 /// Cost model of one suite inside a `flutter test` process, in "weight"
-/// milliseconds: its CI-measured run time plus the compile + tester start-up
-/// every suite pays one after another (the CI table leaves that out: 0.1-0.3 s
-/// there, ~1.5 s per suite measured on the M4 Mac). Only the *shape* of the
-/// cost matters; each worker's measured speed factor (wall ms per weight ms,
-/// [DistSpeed]) scales it to that machine.
-const int kDistSuiteOverheadMs = 1500;
+/// milliseconds: its CI-measured run time plus what every suite costs besides
+/// (compile, loading, starting the tester), which the CI table leaves out. Only
+/// the *shape* of the cost matters; each worker's measured speed factor (wall ms
+/// per weight ms, [DistSpeed]) scales it to that machine.
+///
+/// The shape is right when a batch of a hundred small suites and one of three
+/// large ones come out at the same factor. 216 batches of the cloud machines of
+/// 2026-12-30 and 31 (tests of the app and its tools): by 1.5 s, once measured on
+/// an M4 Mac, the factor went from 0.36 for few suites to 0.77 for many, so the
+/// last batches, many small suites, took twice what they were cut for and the
+/// whole round waited for one of them. By 4 s every size came out at 0.27 to
+/// 0.38, with the smallest error (3 to 5 s fit about as well).
+const int kDistSuiteOverheadMs = 4000;
 
 /// One suite placed once: a suite pinned to two platforms is two units.
 class DistUnit {

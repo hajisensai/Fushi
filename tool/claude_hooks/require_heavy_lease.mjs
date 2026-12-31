@@ -5,17 +5,20 @@
 // back to the agent, as do Claude commands changed by another hook.
 // See docs/agent/heavy-lease.md for installation and scope.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from './heavy_guest.mjs';
 import { projectCommand, reviewProjects, withProjectNotices } from './heavy_projects.mjs';
-import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
+import { commandsIn, programWords } from './shell_inner.mjs';
+import { baseName, commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
+
+const RUNNER_NAME = 'heavy_exec.mjs';
 
 const RUNNER_PATH = fileURLToPath(new URL('./heavy_exec.mjs', import.meta.url));
 const RUNNER = RUNNER_PATH.replace(/\\/g, '/');
@@ -103,14 +106,51 @@ export function heavyEntry(words) {
   const own = redirect < 0 ? args : args.slice(0, redirect);
   if (own.some((a) => a === '--help' || a === '-h' || a === '--version')) return null;
   if (['gradle','gradlew'].includes(exe) && own.some((a) => ['--status','--stop','-v'].includes(a))) return null;
-  const verb = own.find((a) => !a.startsWith('-') && !a.startsWith('+'))?.toLowerCase();
+  // `flutter -d linux test`: the option's value is no verb.
+  const valued = exe === 'dart' || exe === 'flutter' ? LIST.dartTests.valueOptions : [];
+  const verb = own.find((a, i) => !/^[-+]/.test(a) && !valued.includes(own[i - 1]))?.toLowerCase();
   for (const entry of LIST.commands) {
     if (!entry.exe.includes(exe)) continue;
     if (entry.firstArg !== null && own[0] !== entry.firstArg) continue;
     if (!runsVerb(entry, verb)) continue;
     return isTargeted(entry, verb, own) ? null : entry;
   }
-  return scriptEntry(words[0], own, LIST.scripts);
+  return dartTest(words) ?? scriptEntry(words[0], own, LIST.scripts);
+}
+
+/** The form of LIST.dartTests by which [words] start Dart tests, or null: heavyDartTestOf of heavy_dart_test.dart. */
+export function dartTest(words, { forms, fileSuffix, valueOptions } = LIST.dartTests) {
+  const exe = exeName(words[0]);
+  if (exe !== 'dart' && exe !== 'flutter') return null;
+  const said = [];
+  for (let i = 1; i < words.length; i += 1) {
+    if (!words[i].startsWith('-')) said.push(words[i]);
+    else if (valueOptions.includes(words[i])) i += 1;
+  }
+  const form = forms.find((f) => f.exe === exe && f.words.every((w, i) => w === said[i]));
+  if (form !== undefined) return form;
+  if (exe !== 'dart') return null;
+  const file = path.posix.basename((said[said[0] === 'run' ? 1 : 0] ?? '').replace(/\\/g, '/').split('?')[0]);
+  return file.endsWith(fileSuffix) && !LIST.clients.includes(file) ? { exe, words: [], kind: 'test' } : null;
+}
+
+/** Whether only the shell knows if [words] start Dart tests: `$DART test x`, `dart $f`, `xargs dart`. heavy_exec.mjs
+ * is there when they are known, and runs what is no heavy work itself. Only a variable in the file's own name leaves it
+ * open: `$W/tool/heavy.dart` and `$S/probe.dart` say what they are. */
+function perhapsDartTest(words, input) {
+  const fileOf = (w) => path.posix.basename(w.replaceAll('\\', '/'));
+  // `${DART:-/usr/bin/dart}` ends in the bracket of its variable.
+  const unknown = (w) => /[$`]/.test(fileOf(w)) || (/[$`]/.test(w) && /[})]$/.test(w));
+  const known = (w) => w !== undefined && /\.dart$/.test(w) && !unknown(w) && dartTest(['dart', w]) === null;
+  if (unknown(words[0])) return ['dart', 'flutter'].some((exe) => heavyEntry([exe, ...words.slice(1)]) !== null);
+  if (exeName(words[0]) !== 'dart') return false;
+  let i = 1;
+  while (i < words.length && (words[i].startsWith('-') || (i === 1 && words[i] === 'run'))) {
+    i += LIST.dartTests.valueOptions.includes(words[i]) ? 2 : 1;
+  }
+  if (i >= words.length) return input;
+  // `dart $OPTIONS tool/x.dart`: a variable for the options. `xargs -I % dart %`: nothing but the mark.
+  return (unknown(words[i]) && !known(words[i + 1])) || /^[^\w$`]+$/.test(words[i]);
 }
 
 function scriptEntry(program, own, entries) {
@@ -175,6 +215,22 @@ function sessionClient(words) {
   return scriptEntry(words[0], words.slice(1), LIST.self) !== null;
 }
 
+/** node's own options that take the next word as their value. */
+const NODE_VALUE_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
+
+/** Whether [words] put a command through the scheduler by hand, as this hook's own answers spell it: the runner behind
+ * `node` and its options, or as a program itself, with a command. Not `--projects list`. */
+function callsRunner(words) {
+  let i = 0;
+  if (exeName(words[0]) === 'node') {
+    i = 1;
+    while (words[i]?.startsWith('-')) i += NODE_VALUE_OPTIONS.has(words[i]) ? 2 : 1;
+  }
+  if (baseName(words[i] ?? '') !== RUNNER_NAME) return false;
+  const rest = words.slice(i + 1);
+  return rest[0] !== '--projects' && rest.some((w) => !w.startsWith('--'));
+}
+
 /** Where [segment]'s words leave the shell that was in [dir] (null: not known). */
 function dirAfter(words, dir) {
   if (!['cd', 'pushd', 'set-location', 'sl', 'chdir'].includes(words[0].toLowerCase())) return dir;
@@ -195,37 +251,113 @@ function isGuestRun(words, dir) {
   return guestTarget(words, dir ?? '/') !== null;
 }
 
-/** The spans in [command], started in [cwd], of the command words of its bare heavy runs. */
-export function bareHeavyRuns(command, cwd = process.cwd(), session = false, powershell = false) {
+/** Which of the variables [assigned] to a run (the last one of a name counts) has it skip the scheduler, or null; CI
+ * only for this repository's own tools: `CI=1 npm test` elsewhere is how a project's tests are asked for. */
+function skipsScheduler(assigned, own) {
+  const is = new Map([...assigned].map(([name, value]) => [name.toUpperCase(), value]));
+  if (is.get('FUSHI_HEAVY')?.toLowerCase() === 'off') return 'FUSHI_HEAVY';
+  if (own && is.get('CI') === 'true') return 'CI';
+  return ['FUSHI_HEAVY_LEASE', 'DIST_CHECKOUT'].find((name) => is.get(name)) ?? null;
+}
+
+/** [set] after [said] ([text]): what the rest of the line, and the scripts it starts, are given. */
+function keepSet(set, said, text) {
+  if (said[0] === 'unset') for (const name of said.slice(1)) set.delete(name);
+  if (/^(?:export|set|declare|typeset|\$env:.*)$/i.test(said[0])) {
+    for (const [, name, value] of text.matchAll(/(\w+)\s*=\s*['"]?([\w./:-]*)/g)) set.set(name, value);
+  }
+}
+
+const textOf = (command, { start, words }) => command.slice(start, start + words.at(-1).end - words[0].start);
+
+/** The heavy runs in [command], started in [cwd]: where their command words are, and what about the line decides how
+ * they are rewritten. `skips`: the variable typed to keep the run out of the scheduler.
+ * [given]: the variables it is started with. */
+export function bareHeavyRuns(command, cwd = process.cwd(), session = false, powershell = false, given = []) {
   if (typeof command !== 'string' || command.length === 0) return [];
   const found = [];
   let dir = cwd;
-  let disabled = false;
-  for (const segment of segmentSpans(command)) {
-    // Only an actual assignment applies. A quoted example or an opt-out
-    // on one shell command cannot exempt a later command.
-    const setting = /^(?:export\s+|\$env:)FUSHI_HEAVY\s*=\s*['"]?(\w*)['"]?\s*$/i.exec(segment.text);
-    if (setting) disabled = setting[1].toLowerCase() === 'off';
-    if (/^unset\s+FUSHI_HEAVY$/i.test(segment.text)) disabled = false;
-    const words = commandWords(segment.text, { keepFvm: true });
-    if (words.length === 0) continue;
-    if (powershell && /^["']/.test(words[0].text) && !/^&\s*/.test(segment.text)) continue;
+  // Set for the rest of the line. A quoted example is no assignment, and one command's own prefix is not another's.
+  const set = new Map(given);
+  for (const c of commandsIn(command, { powershell })) {
+    const { words } = c;
+    const text = textOf(command, c);
+    if (powershell && /^["']/.test(words[0].text) && !/&\s*$/.test(c.prefix)) continue;
     const said = words.map((w) => bare(w.text));
+    keepSet(set, said, text);
     dir = dirAfter(said, dir);
-    const prefix = segment.text.slice(0, words[0].start);
-    if (disabled || /(?:^|\s)FUSHI_HEAVY=['"]?off['"]?\s/i.test(prefix)) continue;
     const tool = exeName(said[0]) === 'fvm' ? said.slice(1) : said;
     if (!tool.length) continue;
-    const envOnly = session && sessionClient(tool);
-    if (!envOnly && heavyEntry(tool) === null && !workspaceRun(tool) &&
-        !workspaceScript(tool, dir) && !externalCargo(tool, dir) && !externalCTest(tool, dir) && !isGuestRun(tool, dir)) continue;
-    const literal = !prefix.trim() && tool === said;
-    found.push({ at: segment.start + words[0].start, text: segment.text, envOnly, dir, words: tool, literal });
+    const own = heavyEntry(tool) ?? (perhapsDartTest(tool, c.input) ? {} : null);
+    const client = sessionClient(tool);
+    const heavy = own !== null || workspaceRun(tool) || workspaceScript(tool, dir) || externalCargo(tool, dir) ||
+      externalCTest(tool, dir) || isGuestRun(tool, dir);
+    const entered = client || callsRunner(tool);
+    const skips = heavy || entered ? skipsScheduler([...set, ...c.assigned], own !== null || entered) : null;
+    if (!heavy && skips === null && !(session && client)) continue;
+    found.push({
+      at: c.start,
+      text,
+      envOnly: session && client,
+      dir,
+      words: tool,
+      quote: c.quote,
+      skips,
+      literal: !c.prefix.trim() && c.quote === '' && tool === said,
+    });
   }
   return found;
 }
 
-/** The first command segment that is a bare heavy run, or null. */
+/** The scripts [command] writes itself, by name: `cat > x.sh <<'EOF'`, `tee x.sh <<'EOF'`. */
+function writtenScripts(command) {
+  const out = new Map();
+  for (const s of segmentSpans(command)) {
+    if (s.heredocs.length === 0) continue;
+    const words = commandWords(s.text).map((w) => w.text);
+    const at = words.findIndex((w) => /^1?>>?\|?(?![&>])/.test(w));
+    const glued = words[at]?.replace(/^1?>>?\|?/, '');
+    const name = at >= 0 ? glued || words[at + 1] : exeName(words[0] ?? '') === 'tee' ? words.slice(1).find((w) => !/^[-<]/.test(w)) : undefined;
+    if (name !== undefined) out.set(path.posix.normalize(bare(name)), command.slice(s.heredocs[0].start, s.heredocs[0].end));
+  }
+  return out;
+}
+
+/** The heavy runs a script of the agent's own (written for the moment, in no list) starts bare or with the scheduler
+ * switched off (`skips`), with their lines. Its commands are its text: nothing about `bash x.sh` says what it runs.
+ * Another repository's scripts are its own affair, and one that enters the scheduler anywhere is taken to know how,
+ * but not to switch it off. [written]: those the same command writes. [given]: the variables it is started with. */
+export function scriptRuns(words, dir, written = new Map(), given = []) {
+  const shell = ['bash', 'sh', 'zsh', 'dash', 'source', '.'].includes(words[0].toLowerCase());
+  const operand = shell ? words.slice(1).find((w) => !w.startsWith('-')) : words[0];
+  if (operand === undefined || !/\.(?:sh|bash|ps1)$/i.test(operand)) return [];
+  if (words.slice(1).some((w) => shell && /^-\w*[cn]$/.test(w))) return [];
+  const now = written.get(path.posix.normalize(operand));
+  if (now !== undefined) return bareIn(now, operand, dir ?? undefined, given);
+  if (dir === null || shellOnly(operand)) return [];
+  const file = path.resolve(dir, nativePath(operand));
+  const root = rootOf(path.dirname(file));
+  if (root !== null && !existsSync(path.join(root, 'fushi', 'tool', 'heavy.dart'))) return [];
+  if (root !== null) {
+    // One the repository lists says there how it enters. By its whole path: `x.sh` is no `tool/claude_hooks/*`.
+    const at = path.relative(root, file).split(path.sep).join('/');
+    const listed = (glob) => new RegExp(`^${glob.split('*').map(escapeRegExp).join('[^/]*')}$`).test(at);
+    if (at.startsWith('third_party/') || LIST.known.some(listed)) return [];
+  }
+  if (!existsSync(file) || statSync(file).size > 256 * 1024) return [];
+  return bareIn(readFileSync(file, 'utf8'), operand, dir, given);
+}
+
+function bareIn(body, name, dir, given) {
+  const enters = /heavy(?:_exec\.mjs|_enter\.(?:sh|ps1)|\.dart)/.test(body);
+  return bareHeavyRuns(body, dir, false, /\.ps1$/i.test(name), given)
+    // `gradle) ...` is a pattern of a `case`.
+    .filter((r) => !/^[^\s(]+\)(?:\s|$)/.test(r.text) && (r.skips !== null ||
+      (!enters && ['test', 'analyze', 'build'].includes(heavyEntry(r.words)?.kind))))
+    .map((r) => ({ file: name, line: body.slice(0, r.at).split('\n').length, text: r.text, skips: r.skips }));
+}
+
+/** The first bare heavy run, or null. */
 export function findBareHeavyCommand(command, cwd) {
   return bareHeavyRuns(command, cwd)[0]?.text ?? null;
 }
@@ -240,9 +372,11 @@ function wrapRuns(command, runs, runner, waitMaxMin, local) {
   const wait = waitMaxMin === undefined ? '' : ` --wait-max-min=${waitMaxMin}`;
   let out = command;
   for (let i = runs.length - 1; i >= 0; i--) {
-    const { at, envOnly } = runs[i];
+    const { at, envOnly, quote } = runs[i];
     const pin = local?.has(i) ? ' --project-local' : '';
-    out = `${out.slice(0, at)}node "${runner}"${envOnly ? ' --session-env' : wait + pin} ${out.slice(at)}`;
+    // Inside the text of an inner shell: no quotes (cmd.exe knows but one kind), unless the runner's path needs some.
+    const q = quote === '' ? '"' : /^[\w./:@+-]+$/.test(runner) ? '' : quote === '"' ? "'" : '"';
+    out = `${out.slice(0, at)}node ${q}${runner}${q}${envOnly ? ' --session-env' : wait + pin} ${out.slice(at)}`;
   }
   return out;
 }
@@ -268,7 +402,7 @@ export function singleInvocation(command) {
   // One bare or quoted literal per argument. A quote escaped by Bash or
   // PowerShell, a glob or a command substitution is never transparent.
   const simple = /^(?:[\p{L}\p{N}_./:\\=+,@-]+|"[\p{L}\p{N} _./:\\=+,@-]+"|'[\p{L}\p{N} _./:\\=+,@-]+')$/u;
-  const words = commandWords(command, { keepFvm: true });
+  const words = programWords(command, { keepFvm: true });
   return words.length > 0 && words[0].start === command.length - command.trimStart().length &&
     words.every((w) => simple.test(w.text) && !w.text.endsWith('\\"')) &&
     !words[0].text.includes('=') && !/^["']/.test(words[0].text) &&
@@ -292,11 +426,48 @@ export function answer(payload, { codex = false, env = {}, inspect } = {}) {
   const session = codex && applySessionEnvironment(RUNNER_PATH, effective);
   const cwd = typeof payload.cwd === 'string' ? payload.cwd : undefined;
   const runs = bareHeavyRuns(input.command, cwd, session, powershell);
+  const skips = runs.find((r) => r.skips !== null);
+  if (skips !== undefined) return refuse(skipReason(skips));
+  const bareScript = scriptIn(input.command, cwd, powershell);
+  if (bareScript !== null) return refuse(bareScript);
   if (!runs.length) return null;
   const review = inspect?.(runs, effective);
   const command = wrapRuns(input.command, runs, RUNNER,
     subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined, review?.local);
   return withProjectNotices(rewrite(payload, codex, subagent, command), review?.notices, RUNNER, subagent);
+}
+
+const refuse = (why) => ({
+  hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why },
+});
+
+function skipReason({ skips, text }) {
+  return `不能在命令里用 ${skips}=… 绕过调度器（docs/agent/heavy-lease.md「不许手敲绕过」）：\n${text}\n` +
+    `去掉这个变量，其余原样重发，会自动进调度器排队。按原因选替代：\n` +
+    '- 要重跑已经绿过的：dart tool/heavy.dart --no-cache -- <原命令>\n' +
+    '- 不想久等：dart tool/heavy.dart --wait-max-min=N -- <原命令>，等不到退 75\n' +
+    '- 卡住或调度器连不上（退 71 / 76）：把 dart tool/heavy.dart --status 和末尾输出写进回报，不要绕开\n' +
+    '- 测调度器自身：在测试里给被测代码传环境（SchedClient.connect(environment: …)、heavy_entry_fixture.dart），不在命令行上设';
+}
+
+/** Why the first script [command] runs may not run as it is, or null. */
+function scriptIn(command, cwd = process.cwd(), powershell = false) {
+  if (typeof command !== 'string' || !/\.(?:sh|bash|ps1)\b/i.test(command)) return null;
+  const written = writtenScripts(command);
+  let dir = cwd;
+  const set = new Map();
+  for (const c of commandsIn(command, { powershell })) {
+    const said = c.words.map((w) => bare(w.text));
+    keepSet(set, said, textOf(command, c));
+    dir = dirAfter(said, dir);
+    const [run] = scriptRuns(said, dir, written, [...set, ...c.assigned]);
+    if (run !== undefined && run.skips !== null) return `脚本 ${run.file} 第 ${run.line} 行：` + skipReason(run);
+    if (run !== undefined) {
+      return `脚本 ${run.file} 第 ${run.line} 行直接起了重活，不会进调度器（docs/agent/heavy-lease.md）：\n${run.text}\n` +
+        `在脚本里把每条这样的命令写成 node "${RUNNER}" <原命令>，再重新运行脚本。`;
+    }
+  }
+  return null;
 }
 
 function rewrite(payload, codex, subagent, command) {

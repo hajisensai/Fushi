@@ -10,7 +10,8 @@
 ///   这一对不相关 = 否决墓碑），各自收回执；
 /// - 每条独立校验，不过的进 `skipped`（原因码见 [LibraryChangeSkip]），其余照常执行；
 /// - 条目级问题（某个条目钉住 / 跨域 / 被用户移出过 / 与权威作品身份矛盾）只丢那一个
-///   条目，记在这一条的 `itemsSkipped` 里；整条都没有可做的才进 `skipped`。
+///   条目，记在这一条的 `itemsSkipped` 里；整条都没有可做的才进 `skipped`（各条目自己的
+///   原因照样在 `itemsSkipped`）。
 ///
 /// 顺序语义：变更集按下标顺序执行，后一条看到的是前一条执行后的库（真执行时每条落库后
 /// 重读受影响的合集；`dryRun` 时在内存模型里推演合集部分）。`dryRun` 不写库；关系部分的
@@ -385,12 +386,22 @@ Future<LibraryChangesetOutcome> applyLibraryChangeset(
 
 /// 一条变更的结论：落了（[details]）或跳过（[reason]）。
 class _Result {
-  const _Result.applied(this.details) : reason = null, detail = null;
-  const _Result.skipped(this.reason, [this.detail]) : details = null;
+  const _Result.applied(this.details)
+    : reason = null,
+      detail = null,
+      items = const <Map<String, Object?>>[];
+  const _Result.skipped(
+    this.reason, [
+    this.detail,
+    this.items = const <Map<String, Object?>>[],
+  ]) : details = null;
 
   final Map<String, Object?>? details;
   final String? reason;
   final String? detail;
+
+  /// 整条跳过时各条目自己的原因：不能只看 [reason]，那是条目里最多的那种。
+  final List<Map<String, Object?>> items;
 }
 
 /// 内存里的一个合集（校验与预演用；真执行时每条变更后从库里重读受影响的）。
@@ -461,6 +472,7 @@ class _Executor {
         'op': c.opName,
         'reason': r.reason,
         if (r.detail != null) 'detail': r.detail,
+        if (r.items.isNotEmpty) 'itemsSkipped': r.items,
       });
     }
   }
@@ -976,7 +988,15 @@ class _Executor {
         targetRef = made?.ref;
       }
       if (done.recorded == 0) {
-        return _Result.skipped(LibraryChangeSkip.exists, 'no_effect');
+        for (final ({String ref, OrganizeEntry entry, List<_Coll> sources}) o
+            in ok) {
+          skipItem(o.ref, LibraryChangeSkip.exists);
+        }
+        return _Result.skipped(
+          LibraryChangeSkip.exists,
+          'no_effect',
+          itemSkips,
+        );
       }
       _touchedDomains.addAll(domains);
     }
@@ -1021,6 +1041,7 @@ class _Executor {
     return _Result.skipped(
       top,
       itemSkips.map((Map<String, Object?> s) => s['ref']).join(','),
+      itemSkips,
     );
   }
 

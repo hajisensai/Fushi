@@ -16,6 +16,7 @@ import 'package:fushi/src/pages/implementations/opds_server_settings_section.dar
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
@@ -685,10 +686,11 @@ SettingsNavigationItem buildOpenServicesItem(String id) {
 /// Audiobookshelf 行同一种同步判据）。加过 OpenSubsonic、打开了 Apple Music，或已把
 /// 任一台服务器（含 Jellyfin 家族）混排进曲库，都算已配置。
 String musicServersSettingsStatus(SettingsContext c) {
+  final MusicPreferences musicPrefs = MusicPreferences(c.prefs);
   final bool configured =
-      c.appModel.prefsRepo.musicSubsonicServers.isNotEmpty ||
-      c.appModel.prefsRepo.musicAppleMusicEnabled ||
-      c.appModel.prefsRepo.musicServerLibraryMix.isNotEmpty;
+      musicPrefs.musicSubsonicServers.isNotEmpty ||
+      musicPrefs.musicAppleMusicEnabled ||
+      musicPrefs.musicServerLibraryMix.isNotEmpty;
   return configured
       ? t.settings_service_configured
       : t.settings_service_not_configured;
@@ -736,9 +738,9 @@ SettingsDestination buildMusicServersDestination() => SettingsDestination(
               SettingsSegmentOption<int>(value: kbps, label: '$kbps kbps'),
           ],
           selected: (SettingsContext c) =>
-              c.appModel.prefsRepo.musicServerMaxBitrate,
+              MusicPreferences(c.prefs).musicServerMaxBitrate,
           onChanged: (SettingsContext c, int v) =>
-              c.appModel.prefsRepo.setMusicServerMaxBitrate(v),
+              MusicPreferences(c.prefs).setMusicServerMaxBitrate(v),
         ),
       ],
     ),
@@ -1032,13 +1034,14 @@ SettingsSection buildMediaServersSection() {
 /// 用户 2026-11-24 拍板（BUG-5445）：只要媒体服务器页签 / 入口在，就一定进得去服务器
 /// 设置，不管「在线服务」模块开没开——已登录的服务器在模块关着时照样能浏览 / 播放，
 /// 增删改服务器是它的一部分。所以本页**不挂** [buildServicesDestination] 的模块门
-/// （`visible` 留空）；在线服务分类里其余条目（字幕源 / 索引器 / 刮削凭据 / 弹幕等）
+/// （`visible` 留空；子页一律不看借来的 id 归哪个模块，见
+/// [SettingsDestination.isSubPageVisible]，从本页点进去的各服务器子页因此同样停得住）；
+/// 在线服务分类里其余条目（字幕源 / 索引器 / 刮削凭据 / 弹幕等）
 /// 仍随分类一起受模块门控。id 沿用 services（子页同父分类 id，见
 /// [SettingsDetailPage.subPage]）。
 SettingsDestination buildMediaServersDestination() => SettingsDestination(
   id: SettingsDestinationId.services,
   title: t.video_library_media_servers,
   icon: FushiIcons.server,
-  followsModuleOwnership: false,
   sections: <SettingsSection>[buildMediaServersSection()],
 );

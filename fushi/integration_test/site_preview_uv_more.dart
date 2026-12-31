@@ -6,6 +6,7 @@
 //                滚到「模型校准」→ 计算 → 校准图与 UM+ 图
 //
 // 额外素材（可缺；缺了 uv-subtitle 退回「已有字幕」的演示）：
+//   uv.json 的 `subtitle`：{file, subtitles, title}，有对白的一段；写了它就必须有下面的模型。
 //   <SITE_PREVIEW_UV 的上级>/uvmore/asr/reazonspeech-k2-v2/  ReazonSpeech k2-v2 fp32 模型文件
 //   （encoder / decoder / joiner-epoch-99-avg-1.onnx、tokens.txt、silero_vad.onnx）。
 //   隔离测试根里没有语音模型，开录前拷进隔离根的 `asr_models/<包 id>`，并把视频（混音素材）
@@ -58,8 +59,13 @@ Future<void> _sceneUvSubtitle(_Ctx c) async {
   expect(_kUv, isNotEmpty, reason: 'uv-subtitle 需要 SITE_PREVIEW_UV');
   final WidgetTester tester = c.tester;
   final FocusDriver driver = FocusDriver(tester);
-  final Map<String, Object?> v = _uvJson()['video']! as Map<String, Object?>;
+  // 听写要有对白的素材：夹具单独写 `subtitle` 段就用它，且必须现场生成；没写才沿用番剧段。
+  final Map<String, Object?>? own =
+      _uvJson()['subtitle'] as Map<String, Object?>?;
+  final Map<String, Object?> v =
+      own ?? _uvJson()['video']! as Map<String, Object?>;
   final bool asr = await _uvProvisionAsr();
+  expect(asr || own == null, isTrue, reason: '夹具要现场生成字幕，却没找到语音模型（见文件头）');
   // 分段方式定成「滑窗」：本机没有 MOSS 时「自动」也落到滑窗，面板上就不再挂一条
   // 「MOSS 不可用 / 下载 MOSS」的提示。
   await c.appModel.prefsRepo.setVideoSubtitleSegmenter(
@@ -153,6 +159,13 @@ Future<void> _sceneUvSubtitle(_Ctx c) async {
   );
   await _hold(tester, const Duration(milliseconds: 900));
   cursor.show(const Offset(1180, 640));
+  // 先指「在线搜索字幕」，停一会儿看清，再去工作台。
+  await cursor.moveTo(
+    tester,
+    tester.getCenter(find.text(t.video_subtitle_search_open).first),
+    duration: const Duration(milliseconds: 600),
+  );
+  await _hold(tester, const Duration(milliseconds: 1300));
   await _uvPress(tester, cursor, driver, studioEntry);
   await _waitFor(
     tester,
@@ -234,7 +247,8 @@ Future<void> _sceneUvSubtitle(_Ctx c) async {
   await c.nav.maybePop();
   await _hold(tester, const Duration(milliseconds: 400));
   await pause();
-  await play(25300);
+  // 听写偶尔有错字，挑一句听对了的停在画面上。
+  await play((own?['resumeMs'] as num?)?.toInt() ?? 25300);
   await _hold(tester, const Duration(milliseconds: 300));
   tl.cut(backFrom + 600, _sinceStart(rec));
   await _hold(tester, const Duration(milliseconds: 3600));
@@ -823,4 +837,404 @@ Future<void> _sceneUvSrs(_Ctx c) async {
   );
   c.nav.popUntil((Route<dynamic> r) => r.isFirst);
   await _hold(tester, const Duration(seconds: 1));
+}
+
+// ──────────────────────────── uv-subsearch ───────────────────────────
+
+/// 没字幕的一集 → 字幕菜单「在线搜索字幕」→ 真的联网搜 → 点一份 → 挂上接着看。
+///
+/// 夹具 `subsearch`：{file, title, name, pick, fromMs, resumeMs}。`name` 是带集号的文件名（决定
+/// 预填的集号）；`pick` 是要点的那份字幕文件名里的一段；视频的时间轴要和原集一致，
+/// 否则挂上的字幕对不上画面。来源用零配置的 AJATT，不碰任何密钥。
+Future<void> _sceneUvSubsearch(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  final FocusDriver driver = FocusDriver(tester);
+  final Map<String, Object?> v =
+      _uvJson()['subsearch']! as Map<String, Object?>;
+  final int fromMs = (v['fromMs']! as num).toInt();
+  final int resumeMs = (v['resumeMs']! as num).toInt();
+  final Directory dir = _scratch('uv-subsearch');
+  for (final FileSystemEntity e in dir.listSync()) {
+    e.deleteSync(recursive: true);
+  }
+  final File video = File(
+    _uvPath(v['file']! as String),
+  ).copySync(p.join(dir.path, v['name']! as String));
+  final VideoBookRepository repo = VideoBookRepository(c.appModel.database);
+  final String uid = singleVideoBookUid(video.path);
+  await repo.database.upsertVideoBook(
+    VideoBooksCompanion(
+      bookUid: Value(uid),
+      title: Value(v['title']! as String),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
+    ),
+  );
+  unawaited(
+    c.nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => VideoFushiPage(bookUid: uid, repo: repo),
+      ),
+    ),
+  );
+  VideoFushiTestHooks hooks() =>
+      tester.state<State<VideoFushiPage>>(
+            find.byType(VideoFushiPage, skipOffstage: false),
+          )
+          as VideoFushiTestHooks;
+  await _waitFor(
+    tester,
+    () =>
+        find.byType(VideoFushiPage).evaluate().isNotEmpty &&
+        hooks().debugPositionMs != null &&
+        (hooks().debugDurationMs ?? 0) > 0,
+    what: '视频页就绪',
+  );
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
+  await hooks().debugPause();
+  await hooks().debugSeekMs(fromMs);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    'uv-subsearch',
+    window,
+    const Offset(1100, 560),
+  );
+  cursor.hide();
+  await _hold(tester, const Duration(milliseconds: 300));
+  await hooks().debugPlay();
+  await _hold(tester, const Duration(milliseconds: 900));
+  hooks().debugOpenSubtitleSettings();
+  final Finder entry = find.text(t.video_subtitle_search_open);
+  await _waitFor(
+    tester,
+    () => entry.evaluate().isNotEmpty,
+    what: '字幕菜单里的「在线搜索字幕」',
+  );
+  await _hold(tester, const Duration(milliseconds: 700));
+  cursor.show(const Offset(1100, 560));
+  await _uvPress(tester, cursor, driver, entry);
+  await _waitFor(
+    tester,
+    () => find.byType(SubtitleSearchPanel).evaluate().isNotEmpty,
+    what: '在线搜字幕页打开',
+  );
+  await hooks().debugPause();
+  await _hold(tester, const Duration(milliseconds: 700));
+  final Finder go = find.descendant(
+    of: find.byType(SubtitleSearchPanel),
+    matching: find.text(t.video_jimaku_search),
+  );
+  await _uvPress(tester, cursor, driver, go);
+  // 联网那段等待剪短，只留开头的转圈。
+  final int searchedAt = _sinceStart(rec);
+  final String pick = v['pick']! as String;
+  Finder card() => find.ancestor(
+    of: find.descendant(
+      of: find.byType(SubtitleVersionGroupList),
+      matching: find.textContaining(pick),
+    ),
+    matching: find.byType(FushiCard),
+  );
+  final Stopwatch clock = Stopwatch()..start();
+  while (card().evaluate().isEmpty &&
+      clock.elapsed < const Duration(seconds: 90)) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  if (card().evaluate().isEmpty) {
+    fail(
+      '没搜到要点的那份字幕：${<String>[for (final Element e in find.descendant(of: find.byType(SubtitleSearchPanel), matching: find.byType(Text)).evaluate()) (e.widget as Text).data ?? ''].join(' | ')}',
+    );
+  }
+  await _hold(tester, const Duration(milliseconds: 300));
+  tl.cut(searchedAt + 500, _sinceStart(rec) - 200);
+  await _hold(tester, const Duration(milliseconds: 900));
+  await _uvPress(tester, cursor, driver, card());
+  // 一组里不止一个文件时，点卡片只是展开，要再点具体那一份。
+  final String? pickFile = v['pickFile'] as String?;
+  if (pickFile != null) {
+    final Finder row = find.descendant(
+      of: card(),
+      matching: find.byWidgetPredicate(
+        (Widget w) =>
+            w is SubtitleFileNameText && w.fileName.contains(pickFile),
+      ),
+    );
+    await _waitFor(
+      tester,
+      () => row.evaluate().isNotEmpty,
+      what: '展开后的「$pickFile」那一行',
+    );
+    await _hold(tester, const Duration(milliseconds: 700));
+    await _uvPress(tester, cursor, driver, row);
+  }
+  final int pickedAt = _sinceStart(rec);
+  await _waitFor(
+    tester,
+    () =>
+        find.byType(SubtitleSearchPanel).evaluate().isEmpty &&
+        hooks().debugCueCount > 0,
+    timeout: const Duration(seconds: 60),
+    what: '下载的字幕挂上播放器',
+  );
+  debugPrint(
+    '[site-preview] uv-subsearch cues=${hooks().debugCueCount} '
+    'search=${clock.elapsedMilliseconds}ms',
+  );
+  cursor.hide();
+  await c.nav.maybePop();
+  await _hold(tester, const Duration(milliseconds: 500));
+  await hooks().debugSeekMs(resumeMs);
+  await hooks().debugPlay();
+  await _hold(tester, const Duration(milliseconds: 500));
+  tl.cut(pickedAt + 350, _sinceStart(rec));
+  final int posterMs = _sinceStart(rec) + 800;
+  await _hold(tester, const Duration(milliseconds: 6000));
+  await hooks().debugPause();
+  await c.end(
+    'uv-subsearch',
+    rec,
+    tl,
+    cursor,
+    posterMs: posterMs,
+    outSize: _kUvSceneSize,
+  );
+  c.nav.popUntil((Route<dynamic> r) => r.isFirst);
+  await _hold(tester, const Duration(milliseconds: 400));
+}
+
+/// 作品关系网：素材夹具 `uv.json` 的 `networks.<场景名>`：
+/// `{center, items: [{id, kind, title, cover, artist?}], links: [[关系, 从, 到, 角色?]]}`。
+/// kind 取 [MediaLinkKind] 的落库名，book 另写 `"format": "manga"` 就是漫画。
+/// 条目与连接写进隔离库，页面与从详情页点「关系网」打开的是同一个。
+Future<void> _sceneUvNetwork(_Ctx c, String scene) async {
+  final WidgetTester tester = c.tester;
+  final Map<String, Object?> net =
+      (_uvJson()['networks']! as Map<String, Object?>)[scene]!
+          as Map<String, Object?>;
+  final FushiDatabase db = c.appModel.database;
+  final Map<String, MediaLinkEndpoint> ends = <String, MediaLinkEndpoint>{};
+  for (final Object? raw in net['items']! as List<Object?>) {
+    final Map<String, Object?> m = raw! as Map<String, Object?>;
+    final String key = '$scene-${m['id']}';
+    final String title = m['title']! as String;
+    final String cover = _uvPath(m['cover']! as String);
+    final MediaLinkKind kind = MediaLinkKind.tryParse(m['kind']! as String)!;
+    ends[m['id']! as String] = (
+      kind: kind,
+      key: switch (kind) {
+        MediaLinkKind.book => await () async {
+          await db.insertEpubBook(
+            EpubBooksCompanion.insert(
+              bookKey: key,
+              title: title,
+              epubPath: '$key.epub',
+              extractDir: rootRegistry.toStored(p.dirname(cover)),
+              chapterCount: 1,
+              chaptersJson: '["1"]',
+              importedAt: 0,
+              uid: Value<String>(key),
+              format: Value<String>(m['format'] as String? ?? 'epub'),
+              coverPath: Value<String?>(cover),
+            ),
+          );
+          return key;
+        }(),
+        MediaLinkKind.videoCollection => await () async {
+          final int id = await db.createMediaCollection(title);
+          await (db.update(
+            db.mediaCollections,
+          )..where(($MediaCollectionsTable t) => t.id.equals(id))).write(
+            MediaCollectionsCompanion(
+              coverPath: Value(rootRegistry.toStored(cover)),
+            ),
+          );
+          return '$id';
+        }(),
+        MediaLinkKind.musicAlbum => await () async {
+          await db
+              .into(db.musicAlbums)
+              .insert(
+                MusicAlbumsCompanion.insert(
+                  albumUid: key,
+                  title: title,
+                  albumArtistCredit: Value<String?>(m['artist'] as String?),
+                  coverPath: Value(rootRegistry.toStored(cover)),
+                  addedAt: 0,
+                  updatedAt: 0,
+                ),
+              );
+          // 专辑页要有曲目才不空：夹具 `tracks` 是 `[{title, audio, durationMs?}]`，
+          // `audio` 是夹具目录里的本地音频（必填）。
+          int no = 0;
+          for (final Object? raw
+              in m['tracks'] as List<Object?>? ?? const <Object?>[]) {
+            final Map<String, Object?> tr = raw! as Map<String, Object?>;
+            no++;
+            await db
+                .into(db.musicTracks)
+                .insert(
+                  MusicTracksCompanion.insert(
+                    trackUid: '$key-$no',
+                    path: rootRegistry.toStored(
+                      _uvPath(tr['audio']! as String),
+                    ),
+                    title: tr['title']! as String,
+                    artistCredit: Value<String?>(m['artist'] as String?),
+                    albumUid: Value<String?>(key),
+                    trackNo: Value<int?>(no),
+                    durationMs: Value<int?>(tr['durationMs'] as int?),
+                    fileMtimeAt: 0,
+                    fileSize: 0,
+                    addedAt: 0,
+                  ),
+                );
+          }
+          return key;
+        }(),
+        _ => fail('关系网夹具不支持 ${kind.dbValue}'),
+      },
+    );
+  }
+  for (final Object? raw in net['links']! as List<Object?>) {
+    final List<Object?> l = raw! as List<Object?>;
+    await db.upsertManualMediaLink(
+      relation: MediaLinkRelation.tryParse(l[0]! as String)!,
+      from: ends[l[1]]!,
+      to: ends[l[2]]!,
+      role: l.length > 3 ? l[3] as String? : null,
+    );
+  }
+  // 从视频库的海报墙进去：观众先看见番，再看见它连着什么。
+  await _uvSeedLibrary(c);
+  await _showOverviewTab(tester, HomeTab.video);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  // 先开一次：关系图后台建好、封面解码完，正式录的那次入场才不掉帧。
+  Future<void> open() async {
+    unawaited(
+      c.nav.push<void>(
+        adaptivePageRoute<void>(
+          context: c.nav.context,
+          // 点节点走正式跳转（与详情页注入的是同一个出口）。
+          builder: (_) => Consumer(
+            builder: (BuildContext context, WidgetRef ref, _) =>
+                WorkNetworkPage(
+                  database: db,
+                  endpoint: ends[net['center']]!,
+                  onOpen: (MediaLinkEntry e) => unawaited(
+                    openMediaLinkEntry(context: context, ref: ref, entry: e),
+                  ),
+                ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+
+  final Finder edges = find.byKey(const ValueKey<String>('work-network-edges'));
+  await open();
+  await _waitFor(
+    tester,
+    () => edges.evaluate().isNotEmpty,
+    timeout: const Duration(seconds: 30),
+    what: '$scene 关系网',
+  );
+  await _hold(tester, const Duration(milliseconds: 2500));
+  await c.nav.maybePop();
+  await _hold(tester, const Duration(milliseconds: 1200));
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    scene,
+    window,
+    const Offset(1300, 700),
+  );
+  cursor.hide();
+  // 海报墙先露面一拍多，再点开关系网。
+  await _hold(tester, const Duration(milliseconds: 1500));
+  await open();
+  final double zoom = (net['zoom'] as num?)?.toDouble() ?? 1;
+  if (zoom != 1) {
+    // 作品少时全貌只占上半屏：进场途中按页面自己的「放大」铺满。
+    await _waitFor(tester, () => edges.evaluate().isNotEmpty, what: '关系图画出');
+    tester
+        .state<WorkNetworkViewportState>(find.byType(WorkNetworkViewport))
+        .zoomBy(zoom);
+  }
+  // 夹具写了 `click`（条目 id）：看清全图后点那张卡，跳进它的详情页。
+  final Object? target = net['click'];
+  if (target is String) {
+    await _hold(tester, const Duration(milliseconds: 1300));
+    final Map<String, Object?> item = (net['items']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .firstWhere((Map<String, Object?> m) => m['id'] == target);
+    final Finder node = find
+        .ancestor(
+          of: find.text(item['title']! as String),
+          matching: find.byType(FushiCard),
+        )
+        .last;
+    final Offset at = tester.getCenter(node);
+    cursor.show(at + const Offset(170, 190));
+    await cursor.moveTo(
+      tester,
+      at,
+      duration: const Duration(milliseconds: 450),
+    );
+    await cursor.click(
+      tester,
+      onDown: () async => tester.widget<FushiCard>(node).onTap!(),
+    );
+    cursor.hide();
+  }
+  await _hold(tester, const Duration(milliseconds: 6000));
+  await c.end(scene, rec, tl, cursor, posterMs: 4500, outSize: _kUvSceneSize);
+  c.nav.popUntil((Route<dynamic> r) => r.isFirst);
+  await _hold(tester, const Duration(milliseconds: 800));
+}
+
+/// 重做后的复习首页：入场（数字、牌组表、前后一周图错峰出现）后停住。
+Future<void> _sceneUvSrsHome(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
+  await c.appModel.setModuleEnabled(ModuleId.srs, true);
+  await c.appModel.prefsRepo.setSrsSync2MergeConfirmed(true);
+  await _hold(tester, const Duration(seconds: 1));
+  final SrsDbStore? srs = await container.read(srsStoreProvider.future);
+  await seedSitePreviewReview(srs!);
+  container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+  HomePage.debugSelectTab!(HomeTab.srs);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
+  await _hold(tester, const Duration(milliseconds: 3000));
+  HomePage.debugSelectTab!(HomeTab.home);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    'uv-srs-home',
+    window,
+    const Offset(1300, 700),
+  );
+  cursor.hide();
+  await _hold(tester, const Duration(milliseconds: 400));
+  HomePage.debugSelectTab!(HomeTab.srs);
+  await _hold(tester, const Duration(milliseconds: 5000));
+  await c.end(
+    'uv-srs-home',
+    rec,
+    tl,
+    cursor,
+    posterMs: 3500,
+    outSize: _kUvSceneSize,
+  );
+  HomePage.debugSelectTab!(HomeTab.home);
+  await _hold(tester, const Duration(milliseconds: 800));
 }

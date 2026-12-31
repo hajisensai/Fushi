@@ -32,16 +32,21 @@ Map<int, int> countVisibleCollectionMembers(
   return counts;
 }
 
-/// 单卡「加入合集」的共享弹窗（书架 / 视频库 / 游戏库共用）。
+/// 「加入合集」的共享弹窗：单卡菜单（书架 / 视频库 / 游戏库）与多选栏（书架与漫画库、视频库）
+/// 共用，[members] 是要加入的条目，单条 = 长度 1。
 ///
-/// 列出与条目同一库页域的现有合集（名称 + 成员数，已含本条目的合集置灰打勾），首项「新建
-/// 合集」走 [showCollectionNameDialog] 命名后创建。落库统一走
-/// [FushiDatabase.createMediaCollection] / [FushiDatabase.addToCollection]
-/// （后者自带成员墓碑清理——重加回被移出的成员不会被同步复活逻辑吞掉），与
-/// 多选批量「组合成合集」三档共用同一条 DAO 路径。
+/// 列出与条目同一库页域的现有合集（名称 + 成员数；所选已全部在里面的合集置灰打勾，只有一部分
+/// 在的注明几个），首项「新建合集」走 [showCollectionNameDialog] 命名后创建。建合集与加成员
+/// 在一个事务里；已在的跳过，其余按 [members] 给的顺序追加（调用方按标题自然序排好）。落库
+/// 统一走 [FushiDatabase.addAllToCollection]（自带成员墓碑清理——重加回被移出的成员不会被同步
+/// 复活逻辑吞掉），与多选批量「组合成合集」三档共用同一条 DAO 路径。
+///
+/// 所选条目跨了库页域（书和视频混在一起）时没有哪个合集装得下它们：提示原因、不弹窗
+/// （BUG-2974 的同域规则）。
 ///
 /// 返回是否真的加入了合集（调用方据此刷新分组/网格）。
 ///
+/// [previewCovers]：新建合集时命名弹窗里的封面拼图（批量用）。
 /// [isMemberVisible]：成员行在调用方库页上是否真的画得出来（与合集详情页
 /// `memberCardBuilder` 同一判据）。成员表没有指向媒体的外键，删掉的书、配对
 /// 有声书的伴生行、别的库页的条目都会留下画不出来的行；按原始行数计数，弹窗
@@ -50,72 +55,56 @@ Map<int, int> countVisibleCollectionMembers(
 Future<bool> showAddToCollectionDialog({
   required BuildContext context,
   required FushiDatabase database,
-  required MediaKind mediaType,
-  required String entryKey,
+  required List<CollectionMemberAddition> members,
   String defaultNewName = '',
+  List<Widget> previewCovers = const <Widget>[],
   CollectionMemberVisibility? isMemberVisible,
 }) async {
-  // BUG-2974：只列与本条目同一库页域的合集（书不见视频合集、漫画不见书合集），
-  // 域判据收口在数据层 [FushiDatabase.getMediaCollectionsForEntryDomain]。
-  final List<MediaCollectionRow> collections = await database
-      .getMediaCollectionsForEntryDomain(mediaType, entryKey);
-  final List<MediaCollectionItemRow> allItems = await database
-      .getAllCollectionItems();
-  final Map<int, int> memberCounts = countVisibleCollectionMembers(
-    allItems,
-    isMemberVisible,
-  );
-  final Set<int> alreadyIn = <int>{
-    for (final MediaCollectionItemRow item in allItems)
-      if (item.mediaType == mediaType.dbValue && item.entryKey == entryKey)
-        item.collectionId,
+  if (members.isEmpty) return false;
+  final CollectionShelfDomain Function(MediaKind, String) domainOf =
+      await database.collectionShelfDomainResolver();
+  final Set<CollectionShelfDomain> domains = <CollectionShelfDomain>{
+    for (final CollectionMemberAddition m in members)
+      if (MediaKind.tryParse(m.mediaType) case final MediaKind kind)
+        domainOf(kind, m.entryKey),
   };
-  collections.sort(
-    (MediaCollectionRow a, MediaCollectionRow b) => a.name.compareTo(b.name),
-  );
-  if (!context.mounted) return false;
-
-  const int kCreateNewSentinel = -1;
-  final int? picked = await showAppDialog<int>(
-    context: context,
-    builder: (BuildContext dialogContext) => _AddToCollectionDialog(
-      collections: collections,
-      memberCounts: memberCounts,
-      alreadyIn: alreadyIn,
-      createNewSentinel: kCreateNewSentinel,
-    ),
-  );
-  if (picked == null || !context.mounted) return false;
-
-  final int collectionId;
-  if (picked == kCreateNewSentinel) {
-    final String? name = await showCollectionNameDialog(
-      context: context,
-      title: t.create_series,
-      initialName: defaultNewName,
+  if (domains.length != 1) {
+    FushiToast.show(
+      msg: t.add_to_collection_mixed_libraries,
+      severity: ToastSeverity.warning,
     );
-    if (name == null || !context.mounted) return false;
-    // BUG-2974：createMediaCollection 按 (名称, 类型) 自然键复用已有行。同名合集若
-    // 属于别的库页（如视频合集），复用就等于把书塞进视频合集——两域又混在一起。
-    // 本域里已有的同名合集照常复用；别的域占着这个名字就拒绝，让用户换名。
-    final MediaCollectionRow? sameName = await database
-        .getMediaCollectionByNaturalKey(name, 'collection');
-    if (sameName != null &&
-        !collections.any((MediaCollectionRow c) => c.id == sameName.id)) {
-      FushiToast.show(
-        msg: t.collection_name_taken_other_library(name: name),
-        severity: ToastSeverity.warning,
-      );
-      return false;
-    }
-    if (!context.mounted) return false;
-    collectionId = await database.createMediaCollection(name);
-  } else {
-    collectionId = picked;
+    return false;
   }
-  await database.addToCollection(collectionId, mediaType, entryKey);
+  if (!context.mounted) return false;
+  final Set<(String, String)> wanted = <(String, String)>{
+    for (final CollectionMemberAddition m in members) (m.mediaType, m.entryKey),
+  };
+  final Map<int, int> containedBefore = <int, int>{};
+  final _PickedCollection? picked = await _pickCollection(
+    context: context,
+    database: database,
+    domain: domains.single,
+    contained: (Iterable<MediaCollectionItemRow> items) {
+      for (final MediaCollectionItemRow item in items) {
+        if (!wanted.contains((item.mediaType, item.entryKey))) continue;
+        containedBefore[item.collectionId] =
+            (containedBefore[item.collectionId] ?? 0) + 1;
+      }
+      return containedBefore;
+    },
+    selectedCount: wanted.length,
+    defaultNewName: defaultNewName,
+    previewCovers: previewCovers,
+    isMemberVisible: isMemberVisible,
+  );
+  if (picked == null) return false;
+  await database.transaction(() async {
+    await database.addAllToCollection(await picked.resolve(database), members);
+  });
   FushiToast.show(
-    msg: t.batch_add_to_collection_success(n: 1),
+    msg: t.batch_add_to_collection_success(
+      n: wanted.length - (containedBefore[picked.existingId] ?? 0),
+    ),
     severity: ToastSeverity.success,
   );
   return true;
@@ -133,61 +122,124 @@ Future<int?> pickTargetCollectionForMembers({
   String defaultNewName = '',
   CollectionMemberVisibility? isMemberVisible,
 }) async {
-  final List<MediaCollectionRow> collections = await database
-      .getMediaCollectionsForEntryDomain(domainKind, domainEntryKey);
+  final CollectionShelfDomain domain = (await database
+      .collectionShelfDomainResolver())(domainKind, domainEntryKey);
+  if (!context.mounted) return null;
+  final _PickedCollection? picked = await _pickCollection(
+    context: context,
+    database: database,
+    domain: domain,
+    contained: (Iterable<MediaCollectionItemRow> _) => <int, int>{
+      currentCollectionId: 1,
+    },
+    selectedCount: 1,
+    defaultNewName: defaultNewName,
+    isMemberVisible: isMemberVisible,
+  );
+  return picked?.resolve(database);
+}
+
+/// 弹窗里挑中的合集：已有的给 id，新建的给名字（落库时才建，取消或失败不留空合集）。
+class _PickedCollection {
+  const _PickedCollection.existing(int this.existingId) : _newName = null;
+  const _PickedCollection.create(String this._newName) : existingId = null;
+
+  final int? existingId;
+  final String? _newName;
+
+  Future<int> resolve(FushiDatabase database) async =>
+      existingId ?? await database.createMediaCollection(_newName!);
+}
+
+/// 列出 [domain] 域的合集让用户挑一个或新建；取消 / 名字被别的库占用返回 null。
+///
+/// [contained]：各合集里已有所选的几个（合集 id → 个数），达到 [selectedCount] 的置灰。
+Future<_PickedCollection?> _pickCollection({
+  required BuildContext context,
+  required FushiDatabase database,
+  required CollectionShelfDomain domain,
+  required Map<int, int> Function(Iterable<MediaCollectionItemRow> items)
+  contained,
+  required int selectedCount,
+  required String defaultNewName,
+  List<Widget> previewCovers = const <Widget>[],
+  CollectionMemberVisibility? isMemberVisible,
+}) async {
+  // BUG-2974：只列与所选同一库页域的合集（书不见视频合集、漫画不见书合集），
+  // 域判据收口在数据层 [FushiDatabase.getMediaCollectionsInDomain]。
+  final List<MediaCollectionRow> collections =
+      await database.getMediaCollectionsInDomain(domain)
+        ..sort(
+          (MediaCollectionRow a, MediaCollectionRow b) =>
+              a.name.compareTo(b.name),
+        );
   final List<MediaCollectionItemRow> allItems = await database
       .getAllCollectionItems();
-  final Map<int, int> memberCounts = countVisibleCollectionMembers(
-    allItems,
-    isMemberVisible,
-  );
-  collections.sort(
-    (MediaCollectionRow a, MediaCollectionRow b) => a.name.compareTo(b.name),
-  );
   if (!context.mounted) return null;
+
   const int kCreateNewSentinel = -1;
   final int? picked = await showAppDialog<int>(
     context: context,
     builder: (BuildContext dialogContext) => _AddToCollectionDialog(
       collections: collections,
-      memberCounts: memberCounts,
-      alreadyIn: <int>{currentCollectionId},
+      memberCounts: countVisibleCollectionMembers(allItems, isMemberVisible),
+      contained: contained(allItems),
+      selectedCount: selectedCount,
       createNewSentinel: kCreateNewSentinel,
     ),
   );
   if (picked == null || !context.mounted) return null;
-  if (picked != kCreateNewSentinel) return picked;
+  if (picked != kCreateNewSentinel) return _PickedCollection.existing(picked);
+
   final String? name = await showCollectionNameDialog(
     context: context,
     title: t.create_series,
     initialName: defaultNewName,
+    previewCovers: previewCovers,
   );
   if (name == null || !context.mounted) return null;
+  // BUG-2974：createMediaCollection 按 (名称, 类型) 自然键复用已有行。同名合集若
+  // 属于别的库页（如视频合集），复用就等于把书塞进视频合集——两域又混在一起。
+  // 本域里已有的同名合集照常复用；别的域占着这个名字就拒绝，让用户换名。
   final MediaCollectionRow? sameName = await database
       .getMediaCollectionByNaturalKey(name, 'collection');
-  if (sameName != null &&
-      !collections.any((MediaCollectionRow c) => c.id == sameName.id)) {
-    FushiToast.show(
-      msg: t.collection_name_taken_other_library(name: name),
-      severity: ToastSeverity.warning,
-    );
-    return null;
+  if (sameName == null) return _PickedCollection.create(name);
+  if (collections.any((MediaCollectionRow c) => c.id == sameName.id)) {
+    return _PickedCollection.existing(sameName.id);
   }
-  return database.createMediaCollection(name);
+  FushiToast.show(
+    msg: t.collection_name_taken_other_library(name: name),
+    severity: ToastSeverity.warning,
+  );
+  return null;
 }
 
 class _AddToCollectionDialog extends StatelessWidget {
   const _AddToCollectionDialog({
     required this.collections,
     required this.memberCounts,
-    required this.alreadyIn,
+    required this.contained,
+    required this.selectedCount,
     required this.createNewSentinel,
   });
 
   final List<MediaCollectionRow> collections;
   final Map<int, int> memberCounts;
-  final Set<int> alreadyIn;
+
+  /// 各合集里已有所选的几个。
+  final Map<int, int> contained;
+  final int selectedCount;
   final int createNewSentinel;
+
+  String _subtitle(MediaCollectionRow c) {
+    final String count = t.series_item_count(n: memberCounts[c.id] ?? 0);
+    final int have = contained[c.id] ?? 0;
+    return have == 0 || _full(c)
+        ? count
+        : '$count  ·  ${t.add_to_collection_partly_in(n: have, total: selectedCount)}';
+  }
+
+  bool _full(MediaCollectionRow c) => (contained[c.id] ?? 0) >= selectedCount;
 
   @override
   Widget build(BuildContext context) {
@@ -225,14 +277,12 @@ class _AddToCollectionDialog extends StatelessWidget {
                   shape: FushiLeadingShape.square,
                 ),
                 title: Text(collection.name),
-                subtitle: Text(
-                  t.series_item_count(n: memberCounts[collection.id] ?? 0),
-                ),
-                trailing: alreadyIn.contains(collection.id)
+                subtitle: Text(_subtitle(collection)),
+                trailing: _full(collection)
                     ? const FushiIcon(FushiIcons.check)
                     : null,
-                // 已含本条目的合集不可重复加入（置灰不可点）。
-                onTap: alreadyIn.contains(collection.id)
+                // 所选已全部在里面的合集不可重复加入（置灰不可点）。
+                onTap: _full(collection)
                     ? null
                     : () => Navigator.pop(context, collection.id),
               ),

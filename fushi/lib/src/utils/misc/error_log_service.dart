@@ -8,7 +8,8 @@ import 'package:fushi/src/utils/misc/frame_safe_notifier.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_core/fushi_core.dart' show DatabaseWorkCancelledException;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseWorkCancelledException, copyFileToDisk;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/remote_debug/remote_debug_protocol.dart';
 
@@ -614,7 +615,7 @@ class ErrorLogService extends ChangeNotifier
       if (legacy.absolute.path == target.absolute.path) return;
       if (await target.exists() || !await legacy.exists()) return;
       await target.parent.create(recursive: true);
-      await legacy.copy(target.path);
+      await copyFileToDisk(legacy, target.path);
       await legacy.delete();
     } catch (e) {
       debugPrint('[ErrorLogService] adopt legacy data-location log failed: $e');
@@ -936,6 +937,8 @@ String? localizeAnkiMineError(String? code) {
       return t.anki_error_connection_refused;
     case AnkiErrorCode.connectionTimeout:
       return t.anki_error_connection_timeout;
+    case AnkiErrorCode.tlsError:
+      return t.anki_error_tls;
     case AnkiErrorCode.httpError:
       return t.anki_error_http;
     case AnkiErrorCode.connectionUnknown:

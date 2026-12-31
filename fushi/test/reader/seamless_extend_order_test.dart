@@ -38,7 +38,7 @@ void main() {
         utf8.encode(
           jsonEncode(<String, String>{
             'core': readerEngineModuleScript('core'),
-            'seamless': readerEngineModuleScript('part_seamless_chapters'),
+            'seamless': seamlessModuleScript(),
             'hostTag': kSeamlessChapterHostTag,
             'extend': readerSeamlessExtendOrderInvocation(
               const <ReaderSeamlessChapterEntry>[

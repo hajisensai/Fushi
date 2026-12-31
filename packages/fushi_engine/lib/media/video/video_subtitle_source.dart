@@ -14,6 +14,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/subtitle/plain_subtitle_overlap.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart';
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoMemberPresencePath;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show isSidecarSubtitleSuffix, rankSidecarSubtitles;
 import 'package:fushi_engine/platform/media_disk_identity.dart';
@@ -670,7 +672,7 @@ Future<EmbeddedSubtitleTrackProbeResult> probeEmbeddedSubtitleTracks(
   // （video_member_file.dart 第 2 种问法）。
   final FileStat? videoStat = lacksLocalMediaFile(videoPath)
       ? null
-      : await _regularFileStat(videoPath);
+      : await _regularFileStat(videoMemberPresencePath(videoPath));
   final int sizeBytes = videoStat?.size ?? 0;
   final Duration timeout = subtitleExtractTimeoutForBytes(sizeBytes);
   if (videoStat == null) {
@@ -1825,12 +1827,15 @@ String embeddedSubtitleCacheKey(
 /// The cache directory (under the OS temp dir) holding [videoPath]'s extracted
 /// embedded subtitle tracks. Stat failures fall back to a path-only key.
 ///
+/// 原盘分集是虚拟路径，stat 的是它背后的 `.mpls`：各盘的分集都叫 `00001.p01`，退回只含
+/// 文件名的键会让不同盘共用一个缓存目录、串字幕。
+///
 /// async：键要 stat 视频本体（size + mtime），视频常在网络盘上；互联 host 的内封字幕
 /// 端点在 app 主 isolate 上调这里，同步 statSync 会冻结全部端点与 UI（BUG-3756）。
 Future<Directory> embeddedSubtitleCacheDir(String videoPath) async =>
     embeddedSubtitleCacheDirForStat(
       videoPath,
-      await _regularFileStat(videoPath),
+      await _regularFileStat(videoMemberPresencePath(videoPath)),
     );
 
 /// **Pure**：已拿到 [videoPath] 的 [stat]（普通文件；null = 不存在 / stat 失败）时

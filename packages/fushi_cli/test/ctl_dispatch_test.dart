@@ -130,6 +130,8 @@ void main() {
       await runFushiCli(
         <String>['lib', 'list', '--help'],
         groups: const <CtlCommandGroup>[_group],
+        environment: const <String, String>{},
+        appInstallRoots: const <String>[],
         out: out,
         err: err,
       ),

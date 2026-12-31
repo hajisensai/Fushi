@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_station_item.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
@@ -117,7 +118,7 @@ void playMusicServerTracks(
   if (tracks.isEmpty) return;
   final AppModel app = _app(context);
   final int? limit = musicServerBitrateLimit(
-    app.prefsRepo.musicServerMaxBitrate,
+    MusicPreferences(app.prefsRepo).musicServerMaxBitrate,
   );
   unawaited(
     app.musicHost.musicSession.engine.playQueue(
@@ -1671,7 +1672,7 @@ Future<void> _showTrackMenu(
             browser,
             track,
             maxBitrateKbps: musicServerBitrateLimit(
-              app.prefsRepo.musicServerMaxBitrate,
+              MusicPreferences(app.prefsRepo).musicServerMaxBitrate,
             ),
           ),
         ),

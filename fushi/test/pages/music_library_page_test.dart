@@ -9,8 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/media/detail/media_poster_detail.dart'
+    show kMediaPosterDetailChromeRowHeight;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart'
@@ -39,6 +42,7 @@ import '../helpers/cover_block_title_finder.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_undo_notice.dart';
 
 MusicTracksCompanion _track(
   String uid,
@@ -404,7 +408,7 @@ void main() {
     expect(find.text(t.music_shuffle_play), findsOneWidget);
     expect(find.text(t.music_action_add_to_playlist), findsOneWidget);
     await tester.tap(remove);
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(await db.listMusicTracks(albumUid: 'al'), isEmpty);
     expect((await db.getMusicTrack('t1'))!.hiddenAt, isNotNull);
     expect((await db.getMusicTrack('t2'))!.hiddenAt, isNotNull);
@@ -668,7 +672,7 @@ void main() {
     await db.upsertMusicResumePoint('t2', positionMs: 60000, updatedAt: 1);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    await prefs.setMusicResumeMode(MusicResumeMode.all);
+    await MusicPreferences(prefs).setMusicResumeMode(MusicResumeMode.all);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wirePreferencesForTesting(prefs)
@@ -758,17 +762,86 @@ void main() {
       app,
       MusicAlbumPage(album: album, tracks: snap.tracksOfAlbum(album.albumUid)),
     );
-    // 页头大字外壳（PR #3397）：页头动作（曲目视图切换）浮在页面顶部一行，
-    // hero 封面必须排在这行之下、不被它盖住。
-    final Rect bar = tester.getRect(
-      find.byKey(const ValueKey<String>('music-view-style-toggle-tracks')),
-    );
+    // 页头只剩返回键那一行（版式 2026-12-30）：封面必须排在它之下，不被盖住。
     final Rect cover = tester.getRect(find.byType(MusicCover).first);
-    expect(bar.height, greaterThan(0));
     expect(
       cover.top,
-      greaterThanOrEqualTo(bar.bottom),
+      greaterThanOrEqualTo(kMediaPosterDetailChromeRowHeight),
       reason: '首项封面必须排在页头底边之下',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('专辑页：收听记录跟着播放流出现，同艺人的其他专辑可点开', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1400);
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = await _seed();
+    addTearDown(db.close);
+    await db.writeMusicScanBatch(
+      MusicScanBatchWrite(
+        tracks: <MusicTracksCompanion>[_track('o1', 'other', disc: 1, no: 1)],
+        albums: <MusicAlbumsCompanion>[
+          MusicAlbumsCompanion.insert(
+            albumUid: 'other',
+            title: 'Day Album',
+            albumArtistCredit: const Value<String?>('Singer'),
+            releaseDate: const Value<String?>('2024-05-01'),
+            addedAt: 1,
+            updatedAt: 1,
+          ),
+          MusicAlbumsCompanion.insert(
+            albumUid: 'stranger',
+            title: 'Someone Else',
+            albumArtistCredit: const Value<String?>('Band'),
+            addedAt: 1,
+            updatedAt: 1,
+          ),
+        ],
+        artists: const <MusicArtistsCompanion>[],
+        credits: const <MusicTrackCreditsCompanion>[],
+      ),
+    );
+    final AppModel app = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+    final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
+    await _pump(
+      tester,
+      app,
+      MusicAlbumPage(
+        album: snap.albums.firstWhere((MusicAlbumRow a) => a.albumUid == 'al'),
+        tracks: snap.tracksOfAlbum('al'),
+      ),
+    );
+    expect(
+      find.text(t.music_detail_listening_heading),
+      findsNothing,
+      reason: '一次都没放过就没有这张卡',
+    );
+    expect(find.text(t.music_detail_more_albums(artist: 'Singer')), findsOne);
+    expect(find.text('Someone Else'), findsNothing);
+
+    await db
+        .into(db.musicPlayEvents)
+        .insert(
+          MusicPlayEventsCompanion.insert(
+            trackUid: 't1',
+            startedAt: DateTime.now().millisecondsSinceEpoch,
+            listenedMs: const Value<int>(90000),
+            completed: const Value<bool>(true),
+          ),
+        );
+    await tester.pumpAndSettle();
+    expect(find.text(t.music_detail_listening_heading), findsOneWidget);
+    expect(find.text(t.music_detail_stat_last_played), findsOneWidget);
+
+    await tester.tap(find.text('Day Album').first);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('music-album-track-o1')),
+      findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

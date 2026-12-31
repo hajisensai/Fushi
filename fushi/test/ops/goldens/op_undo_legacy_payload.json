@@ -1,4 +1,10 @@
 {
+  "ai.pending.done": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "audiobook.package.import": {
     "empty": "failed",
     "snapshot": "failed",
@@ -359,6 +365,12 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "library.ocr.blocks.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "library.organize.proposal.accept": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -384,6 +396,12 @@
     "byId": "superseded"
   },
   "library.reader.turn": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.removed.restore": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",
@@ -472,6 +490,12 @@
     "snapshot": "backend",
     "scoped": "backend",
     "byId": "backend"
+  },
+  "music.lyrics.theme.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
   },
   "music.player.jump": {
     "empty": "backend",
@@ -743,6 +767,18 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "settings.ai.route.clear": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.ai.route.set": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "settings.item.add": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -917,6 +953,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "srs.model.layout.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "srs.model.styling.update": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -958,6 +1000,12 @@
     "snapshot": "backend",
     "scoped": "backend",
     "byId": "backend"
+  },
+  "tts.manga.annotation.submit": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
   },
   "tts.manga.character.edit": {
     "empty": "backend",
@@ -1011,6 +1059,72 @@
     "empty": "backend",
     "snapshot": "backend",
     "scoped": "backend",
+    "byId": "backend"
+  },
+  "tts.studio.cast.annotate": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.mood.remove": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.mood.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.remove": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.line.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.lines.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.voice.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.voice-pack.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
+  "tts.voice-pack.delete": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
+  "tts.voice-pack.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
     "byId": "backend"
   },
   "url.import": {
@@ -1110,6 +1224,12 @@
     "byId": "backend"
   },
   "video.subtitle.glossary.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.subtitle.transcript.set": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",

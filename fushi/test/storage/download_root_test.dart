@@ -390,6 +390,50 @@ void main() {
       );
       expect(src.existsSync(), isTrue, reason: '只复制不删源');
     });
+
+    // BUG-6404：正式名出现、源被删之前，内容必须已经在盘上。
+    test('每个文件先落盘再改名就位', () async {
+      final Directory src = Directory(p.join(temp.path, 'src'))..createSync();
+      final Directory dst = Directory(p.join(temp.path, 'dst'));
+      for (int i = 0; i < 70; i++) {
+        File(p.join(src.path, 'd${i % 3}', '$i.bin'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('$i');
+      }
+      final Set<String> flushed = <String>{};
+      await copyTreeMerging(
+        src,
+        dst,
+        flushFile: (String path) async {
+          final String target = path.substring(
+            0,
+            path.length - kDirectoryCopyPartSuffix.length,
+          );
+          expect(File(target).existsSync(), isFalse, reason: '还没落盘就用了正式名');
+          flushed.add(p.basename(target));
+        },
+      );
+      expect(flushed, hasLength(70), reason: '跨了一批也一个不漏');
+      expect(File(p.join(dst.path, 'd0', '69.bin')).readAsStringSync(), '69');
+    });
+
+    test('落盘失败：源不删、目标原有的不动、不留暂存件', () async {
+      final Directory src = Directory(p.join(temp.path, 'src'))..createSync();
+      final Directory dst = Directory(p.join(temp.path, 'dst'))..createSync();
+      File(p.join(src.path, 'a.bin')).writeAsStringSync('new');
+      File(p.join(dst.path, 'a.bin')).writeAsStringSync('old');
+      await expectLater(
+        moveDirectoryMerging(
+          src,
+          dst,
+          flushFile: (String _) async => throw const FileSystemException('EIO'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(File(p.join(src.path, 'a.bin')).readAsStringSync(), 'new');
+      expect(File(p.join(dst.path, 'a.bin')).readAsStringSync(), 'old');
+      expect(dst.listSync(), hasLength(1));
+    });
   });
 
   group('DownloadRootMigrator', () {

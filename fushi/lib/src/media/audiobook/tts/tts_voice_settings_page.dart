@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
@@ -32,7 +33,6 @@ import 'package:fushi_engine/tts/tts_voice_groups.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_removal.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -356,18 +356,15 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        FushiSnackBar(
+        FushiUndoSnackBar(
           key: const ValueKey<String>('tts-voice-deleted-snack'),
-          content: Text(
-            t.audiobook_tts_voice_deleted_count(n: removal.removed.length),
+          message: t.audiobook_tts_voice_deleted_count(
+            n: removal.removed.length,
           ),
-          duration: kTtsVoiceDeleteUndoVisible,
-          persist: false,
-          action: SnackBarAction(
-            key: const ValueKey<String>('tts-voice-deleted-undo'),
-            label: t.undo,
-            onPressed: () => unawaited(removal.restore(services.store)),
-          ),
+          visible: kTtsVoiceDeleteUndoVisible,
+          undoLabel: t.undo,
+          undoKey: const ValueKey<String>('tts-voice-deleted-undo'),
+          onUndo: () => unawaited(removal.restore(services.store)),
         ),
       );
   }
@@ -489,10 +486,10 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
       title: ttsVoiceDisplayName(preset),
       subtitle: descriptor == null
           ? ttsProviderLabel(preset.providerId)
-          : '${ttsCategoryLabel(descriptor.category)} · '
+          : '${ttsCategoryLabel(descriptor.categoryOf(preset))} · '
                 '${ttsProviderLabel(preset.providerId)}',
       icon: ttsCategoryIcon(
-        descriptor?.category ?? TtsProviderCategory.external,
+        descriptor?.categoryOf(preset) ?? TtsProviderCategory.external,
       ),
       incomplete: !usable,
       searchTerms: ttsVoiceSearchTerms(preset),
@@ -798,7 +795,9 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
 
   void _setParam(TtsParamSpec spec, String value) {
     final bool secret = spec.kind == TtsParamKind.secret;
-    widget.onChanged(
+    _onParamsChanged(
+      spec,
+      value,
       _preset.copyWith(
         params: secret
             ? null
@@ -808,6 +807,11 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
             : null,
       ),
     );
+  }
+
+  /// 参数 [spec] 改成 [value]、整份预设变成 [next] 之后的收尾。
+  void _onParamsChanged(TtsParamSpec spec, String value, TtsVoicePreset next) {
+    widget.onChanged(next);
     if (_preset.providerId == GptSovitsTtsDescriptor.providerId &&
         spec.key == GptSovitsTtsDescriptor.textLangKey) {
       _followTestLanguage(ttsLanguageCodeToTag(value));
@@ -1127,7 +1131,20 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
       ],
     );
     if (picked == null || !mounted) return;
-    _setParam(spec, picked);
+    final TtsProviderDescriptor? descriptor = widget.descriptor;
+    if (descriptor == null) return;
+    final TtsVoicePreset next = descriptor.presetForPickedChoice(
+      _preset,
+      spec.key,
+      picked,
+    );
+    // 一个选项可能连带改了别的参数（自定义 HTTP 的服务模板）：输入框按新值重建。
+    for (final TtsParamSpec other in descriptor.params) {
+      if (next.param(other.key) != _preset.param(other.key)) {
+        _controllers.remove(other.key)?.dispose();
+      }
+    }
+    _onParamsChanged(spec, picked, next);
   }
 
   void _regenerate() {
@@ -1150,7 +1167,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     );
 
     List<Widget> children(BuildContext context) => <Widget>[
-      if (descriptor != null && descriptor.capabilities.online)
+      if (descriptor != null && descriptor.isOnline(_preset))
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: FushiInlineNotice(
@@ -1178,7 +1195,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
       AdaptiveSettingsSection(
         title: descriptor == null
             ? ttsProviderLabel(_preset.providerId)
-            : ttsCategoryLabel(descriptor.category),
+            : ttsCategoryLabel(descriptor.categoryOf(_preset)),
         children: <Widget>[
           if (_siblings.length > 1)
             KeyedSubtree(

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart' show MangaAiOcrMode;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -934,6 +935,9 @@ List<OpDescription> _describeCollectionOps(
         'One-key sort of collection members by title, import time, or AI (uses '
         'the LLM assigned to collection sorting). dryRun only previews.',
     risk: OpRisk.write,
+    aiUses: const <OpAiUse>[
+      OpAiUse.primary('collectionOrder', when: _sortsByAi),
+    ],
     params: const <OpParam>[
       _collectionIdParam,
       OpParam.string(
@@ -1943,6 +1947,14 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
           'force re-runs the whole volume and drops cached page results). The '
           'engine may be Google Lens, which uploads pages to Google.',
       risk: OpRisk.irreversible,
+      aiUses: const <OpAiUse>[OpAiUse.assist('mangaOcr')],
+      ai: OpAiRuntime(
+        needed: (CtlCall call, String feature) =>
+            MangaAiOcrMode.fromStorageKey(
+              kit.context.preferences.mangaOcrAiMode,
+            ) !=
+            MangaAiOcrMode.off,
+      ),
       params: const <OpParam>[
         OpParam.string(
           'key',
@@ -2029,6 +2041,9 @@ List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
         'titles, authors / brands, years and video folder names to the LLM '
         'assigned to library organizing). Undo reverts the whole run.',
     risk: OpRisk.write,
+    aiUses: const <OpAiUse>[
+      OpAiUse.assist('libraryOrganize', when: _organizesWithAi),
+    ],
     params: const <OpParam>[
       OpParam.string(
         'domain',
@@ -2204,3 +2219,9 @@ List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
     ],
   ),
 ];
+
+/// 只有「按 AI」那种排法问 AI。
+bool _sortsByAi(CtlCall call) => call.body['by'] == 'ai';
+
+/// 只跑规则分组时不问 AI。
+bool _organizesWithAi(CtlCall call) => call.optBool('rulesOnly') != true;

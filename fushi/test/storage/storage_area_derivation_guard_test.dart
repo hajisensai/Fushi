@@ -1322,6 +1322,10 @@ const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
 const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/epub/epub_image_index_cache.dart':
       <String, int>{'epubImageIndexCacheFile（拼名）': 1},
+  // 交给外部 AI 看的页图：登记区域 mangaAnnotationPageCache 里按内容摘要命名。
+  'lib/src/ai/ai_manga_audio_assistant.dart': <String, int>{
+    'materializeMangaAnnotatePageImage（拼名）': 1,
+  },
   '../packages/fushi_engine/lib/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart':
       <String, int>{'downloadAudiobookshelfSubtitle（拼名 abs_…）': 1},
   '../packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart':
@@ -1389,10 +1393,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         'CloudWhisperRunningTranscription._quietPointIn（固定名 window.s16le）': 1,
         'CloudWhisperRunningTranscription._transcribeChunk（表达式）': 1,
         'CloudWhisperRunningTranscription._transcribeChunk（固定名 chunk.webm）': 1,
-      },
-  'lib/src/media/video/backend/video_subtitle_source_provider.dart':
-      <String, int>{
-        'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
       },
   'lib/src/sync/font_sync.dart': <String, int>{
     'FontSyncService._downloadFont（拼名 font-sync-…）': 1,

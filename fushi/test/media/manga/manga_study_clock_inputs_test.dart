@@ -132,11 +132,12 @@ void main() {
       List<(int, int)?> arrivals,
     ) {
       final List<(int, int)> credited = <(int, int)>[];
+      final ReaderStudyClockStartGate gate = ReaderStudyClockStartGate(mode);
       final ReadUnitLedger ledger = ReadUnitLedger(
+        isRunning: () => !gate.manualPause,
         onCredit: credited.addAll,
         onRetract: (_) {},
       );
-      final ReaderStudyClockStartGate gate = ReaderStudyClockStartGate(mode);
       bool started = false;
       for (final (int, int)? unit in arrivals) {
         if (unit == null) {
@@ -173,6 +174,7 @@ void main() {
         (2, 3),
       ]);
       expect(r.paused, isTrue);
+      expect(r.credited, isEmpty);
       expect(r.started, isFalse);
     });
 
@@ -195,6 +197,7 @@ void main() {
         (4, 6),
       ]);
       expect(spread.started, isTrue);
+      expect(spread.credited, <(int, int)>[(2, 4)]);
     });
 
     test('翻页后开始：回翻、换章后的首个落定、同页换单元边界都不算', () {

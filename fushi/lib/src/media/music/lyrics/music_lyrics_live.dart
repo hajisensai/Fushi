@@ -19,6 +19,18 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 
+/// 播放项 → 歌词解析所需的曲目信息。
+MusicLyricsTrackRef musicLyricsTrackRefOf(MusicPlayItem item) =>
+    MusicLyricsTrackRef(
+      trackUid: item.trackUid,
+      path: item.path,
+      title: item.title,
+      artist: item.artist,
+      album: item.album,
+      durationMs: item.durationMs,
+      cueStartMs: item.startMs,
+    );
+
 /// 桌面歌词窗口（真 app = `FloatingLyricChannel`；测试注入替身）。
 abstract interface class MusicDesktopLyricsSurface {
   /// 平台有没有原生窗口（macOS / Linux / iOS 没有）。
@@ -282,17 +294,7 @@ class MusicLyricsLive extends ChangeNotifier {
   Future<void> _resolve(MusicPlayItem item, int generation) async {
     LyricTimeline? t;
     try {
-      t = (await _service.resolve(
-        MusicLyricsTrackRef(
-          trackUid: item.trackUid,
-          path: item.path,
-          title: item.title,
-          artist: item.artist,
-          album: item.album,
-          durationMs: item.durationMs,
-          cueStartMs: item.startMs,
-        ),
-      ))?.timeline;
+      t = (await _service.resolve(musicLyricsTrackRefOf(item)))?.timeline;
     } on Object catch (e) {
       // 在线查询失败：歌词页会显示原因；这里只是没有当前行可显示。
       debugPrint('[music] live lyrics resolve failed: $e');

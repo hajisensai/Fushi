@@ -4,8 +4,12 @@
 // tests-for-changes: **/*.ps1
 // tests-for-changes: **/*.py
 // tests-for-changes: **/*.sh
+// tests-for-changes: **/*.md
+// tests-for-changes: pubspec.yaml
+// tests-for-changes: tool/claude_hooks/heavy_spellings.json
 // The one list of heavy commands (tool/test_flow/heavy_commands.dart) and
 // everything that derives from it or has to be in it.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../tool/gen_heavy_commands.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_commands.dart';
+import '../../tool/test_flow/heavy_dart_test.dart';
 
 final String _repo = Directory.current.parent.path;
 
@@ -64,6 +69,8 @@ String _code(String path, String text) {
 /// `"$FLUTTER_ROOT/bin/flutter" test`, `& $flutter analyze`,
 /// `['cargo', 'test']`, `$FlutterExe ... 'test'`.
 String? _heavyIn(String code) {
+  final String? test = _dartTestStart.stringMatch(code);
+  if (test != null) return test.trim();
   for (final HeavyCommand c in kHeavyCommands) {
     if (!c.hook) continue;
     final String exe = c.exe.map(RegExp.escape).join('|');
@@ -87,6 +94,33 @@ String? _heavyIn(String code) {
   }
   return null;
 }
+
+/// [kHeavyTestForms] and `dart x_test.dart` as a script spells them. A tool
+/// named like a test ([kHeavyDartClients]) is none.
+final RegExp _dartTestStart = () {
+  const String option = r'''(?:['"]?-[\w-]+(?:=\S+)?['"]?[ ,]+)*''';
+  final String forms = <String>[
+    for (final HeavyTestForm f in kHeavyTestForms)
+      '${f.exe}@${f.words.map(RegExp.escape).join('''['"]?[ ,]+$option['"]?''')}(?![\\w:/.-])',
+    '''dart@(?:run['"]?[ ,]+$option['"]?)?'''
+        '''(?![^\\s'"]*\\b(?:${kHeavyDartClients.map(RegExp.escape).join('|')}))'''
+        '''[^\\s'"-][^\\s'"]*${RegExp.escape(kHeavyTestFileSuffix)}''',
+  ].join('|');
+  const String tool =
+      '''(?:Exe|Bin)?(?:\\.bat|\\.exe|\\.cmd)?\\}?['"]?[ ,]+(?:[@(\\[]*)$option['"]?''';
+  return RegExp(
+    '''(?:^|[\\s;&|(\\['"`/\\\\\${])(?:${forms.replaceAll('@', tool)})''',
+    multiLine: true,
+    caseSensitive: false,
+  );
+}();
+
+/// The known ways to start Dart tests and what each must come to: the hook is
+/// held to the same rows (tool/claude_hooks/require_heavy_lease.test.mjs).
+final List<Map<String, Object?>> _spellings =
+    (jsonDecode(_read('tool/claude_hooks/heavy_spellings.json'))
+            as List<Object?>)
+        .cast<Map<String, Object?>>();
 
 void main() {
   test('what derives from the list is current', () {
@@ -220,6 +254,173 @@ void main() {
     expect(
       kind(<String>['powershell', '-File', 'tool/run_windows_itest.ps1']),
       HeavyKind.build,
+    );
+  });
+
+  group('every known way to start Dart tests', () {
+    List<String> argv(Object? line) => (line! as String).split(' ');
+
+    test('is booked for what it is, and is `dart test` where it means it', () {
+      for (final Map<String, Object?> row in _spellings) {
+        final Object? runs = row['runs'];
+        if (runs == null) continue;
+        final List<String> typed = argv(runs);
+        final Object? kind = row['kind'];
+        if (kind == null) {
+          expect(heavyDartTestOf(typed), isNull, reason: '$runs');
+          continue;
+        }
+        expect(heavyNeedOf(typed).kind.name, kind, reason: '$runs');
+        expect(
+          heavyCanonicalCommand(typed),
+          row['as'] == null ? typed : argv(row['as']),
+          reason: '$runs',
+        );
+      }
+    });
+
+    test('runs the build hooks first, but for a file the VM runs itself', () {
+      for (final (String line, bool hooks) in <(String, bool)>[
+        ('flutter test', true),
+        ('dart test test/a_test.dart', true),
+        ('dart run test/a_test.dart', true),
+        ('dart run --define=a=b test:test', true),
+        ('dart test/a_test.dart', false),
+        ('dart --enable-asserts test/a_test.dart', false),
+      ]) {
+        expect(heavyRunsBuildHooks(argv(line)), hooks, reason: line);
+      }
+    });
+
+    test('has a row: one taken out of the list is booked wrong', () {
+      bool allKnown(List<HeavyTestForm> forms) => _spellings
+          .where((Map<String, Object?> r) => r['runs'] != null)
+          .every((Map<String, Object?> r) {
+            final HeavyDartTest? was = heavyDartTestOf(argv(r['runs']));
+            final HeavyDartTest? now = heavyDartTestOf(
+              argv(r['runs']),
+              forms: forms,
+            );
+            return was?.kind == now?.kind &&
+                was?.command?.join(' ') == now?.command?.join(' ');
+          });
+      expect(allKnown(kHeavyTestForms), isTrue);
+      for (final HeavyTestForm f in kHeavyTestForms) {
+        expect(
+          allKnown(<HeavyTestForm>[
+            for (final HeavyTestForm o in kHeavyTestForms)
+              if (o != f) o,
+          ]),
+          isFalse,
+          reason: '${f.exe} ${f.words.join(' ')}',
+        );
+      }
+    });
+
+    test('is seen in a script', () {
+      for (final String line in <String>[
+        for (final HeavyTestForm f in kHeavyTestForms)
+          '${f.exe} ${f.words.join(' ')} x',
+        r'"$DART" run test:test',
+        r'& $dart test\a_test.dart',
+        'dart run --enable-asserts test/a_test.dart',
+        "subprocess.run(['dart', 'run', 'test'])",
+        "spawnSync('dart', ['test/a_test.dart'])",
+      ]) {
+        expect(_heavyIn(line), isNotNull, reason: line);
+      }
+      for (final String line in <String>[
+        'dart tool/dist_test.dart test',
+        'dart run test_reflective_loader',
+        'dart format test/a_test.dart',
+        'dart run tool/tests_for_changes.dart',
+      ]) {
+        expect(_heavyIn(line), isNull, reason: line);
+      }
+    });
+  });
+
+  test('a tool named like a test is a scheduler client', () {
+    final ProcessResult r = Process.runSync('git', <String>[
+      '-C',
+      _repo,
+      'grep',
+      '-lE',
+      r'^(Future<.*> |void )main\(',
+      '--',
+      '*$kHeavyTestFileSuffix',
+      ':!third_party',
+    ]);
+    final RegExp tests = RegExp(r'(^|/)(test|test_driver|integration_test)/');
+    expect(<String>[
+      for (final String p in (r.stdout as String).split('\n'))
+        if (p.isNotEmpty && !tests.hasMatch(p) && heavyIsTestFile(p)) p,
+    ], isEmpty);
+  });
+
+  test('the melos scripts enter the scheduler, package by package', () {
+    final String melos = _read('pubspec.yaml').split('\nmelos:\n').last;
+    final List<String> bare = <String>[
+      for (final String line in melos.split('\n'))
+        if (!RegExp(r'^\s*(#|description:)').hasMatch(line) &&
+            _heavyIn(line) != null &&
+            !line.contains('/heavy.dart -- '))
+          line.trim(),
+    ];
+    expect(bare, isEmpty);
+    expect(
+      RegExp(r'/heavy\.dart -- (flutter|dart) \w+').allMatches(melos),
+      hasLength(3),
+    );
+  });
+
+  test('nothing tells anyone to go around the scheduler', () {
+    // Comments, documents and agent definitions; CI runs without one.
+    final ProcessResult r = Process.runSync('git', <String>[
+      '-C',
+      _repo,
+      'grep',
+      '-nE',
+      r'(^|[^.A-Za-z0-9_-])((dart|flutter)(\.bat|\.exe)? (pub )?run (-[^ ]+ )*test(:test)?([ `]|$)'
+          r'|dart(\.bat|\.exe)? (run )?(-[^ ]+ )*[A-Za-z0-9_./$<>{}*\\-]+_test\.dart)'
+          r'|FUSHI_HEAVY=off +([^ ]*/)?(dart|flutter|fvm|bash|node|cargo|gradlew|[$"])',
+      '--',
+      '*.md',
+      '*.mdc',
+      '*.dart',
+      '*.sh',
+      '*.ps1',
+      '*.py',
+      '*.toml',
+      '*.yaml',
+      ':!third_party',
+      ':!docs/archive',
+      ':!docs/bugs',
+      ':!docs/specs',
+      ':!docs/superpowers',
+      // Say what the scheduler does with them.
+      ':!docs/agent/heavy-lease.md',
+      ':!fushi/tool/heavy.dart',
+      ':!fushi/tool/test_flow/heavy_dart_test.dart',
+      ':!fushi/test/tools/heavy_commands_test.dart',
+      ':!fushi/test/tools/heavy_entry_test.dart',
+      // The worker is the scheduler's far end.
+      ':!fushi/tool/dist_test',
+    ]);
+    expect(r.exitCode, lessThan(2), reason: '${r.stderr}');
+    final RegExp client = RegExp(
+      '(${kHeavyDartClients.map(RegExp.escape).join('|')})',
+    );
+    expect(
+      <String>[
+        for (final String line in (r.stdout as String).split('\n'))
+          if (line.isNotEmpty && !client.hasMatch(line)) line,
+      ],
+      isEmpty,
+      reason:
+          'Write `dart test <file>` / `flutter test <file>`: the hook takes '
+          'them to the scheduler, and without one it is '
+          '`dart tool/heavy.dart -- <command>`',
     );
   });
 }

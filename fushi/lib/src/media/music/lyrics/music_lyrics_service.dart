@@ -1402,6 +1402,19 @@ class MusicLyricsService {
   Future<EmbeddedLyrics?> _bestEmbedded(MusicLyricsTrackRef track) =>
       _local.bestEmbedded(track.path, durationMs: track.durationMs);
 
+  /// 本机现有的歌词（曲目详情页的预览）：库里生效的那一行，没有再读文件旁 / 内嵌的。
+  /// 不联网、不落库；都没有返回 null。
+  Future<LyricTimeline?> offlineTimeline(MusicLyricsTrackRef track) async {
+    final FushiDatabase? db = _database();
+    if (db == null) return null;
+    final MusicLyricRow? row = preferredMusicLyricRow(
+      await _rows(db, track.trackUid),
+    );
+    if (row != null) return _timelineOf(db, row, track.durationMs);
+    if (!track.readsLocalLyrics) return null;
+    return (await localCandidates(track)).firstOrNull?.timeline;
+  }
+
   /// 选来源面板：列出所有本地候选（sidecar 正文、各条内嵌、缓存的 LRCLIB 结果）。
   Future<List<MusicLyricsCandidate>> localCandidates(
     MusicLyricsTrackRef track,

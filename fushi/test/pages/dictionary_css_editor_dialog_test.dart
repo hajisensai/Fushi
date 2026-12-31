@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1247,6 +1248,7 @@ void main() {
           previewBuilder: _stubPreview,
           resolveAiProvider: () => null,
           aiClientFactory: () => AiChatClient(
+            feature: AiFeature.dictStyle,
             client: MockClient((http.Request request) async {
               requests += 1;
               return openAiReply('{}');
@@ -1302,6 +1304,7 @@ void main() {
         home: _CssDialogLauncher(
           resolveAiProvider: usableProvider,
           aiClientFactory: () => AiChatClient(
+            feature: AiFeature.dictStyle,
             client: MockClient(
               (http.Request request) async => openAiReply(
                 '{"explanation":"词头加粗改蓝",'

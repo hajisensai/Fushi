@@ -36,6 +36,9 @@ class _Client implements RemoteBookClient {
   /// 非 null = 下载停在这里，等它完成或被取消。
   Completer<void>? hold;
 
+  /// 云盘那类来源：收到取消信号不停。
+  bool ignoresCancel = false;
+
   /// 传输已经开始（下载之前要落凭据、建目录，都是真磁盘 IO）。
   final Completer<void> started = Completer<void>();
   RemoteBookProgress progress = RemoteBookProgress.empty;
@@ -51,7 +54,9 @@ class _Client implements RemoteBookClient {
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async {
     lists++;
-    if (listError case final Object e) throw e;
+    if (listError case final Object e) {
+      Error.throwWithStackTrace(e, StackTrace.current);
+    }
     return books;
   }
 
@@ -67,11 +72,14 @@ class _Client implements RemoteBookClient {
     if (hold case final Completer<void> gate) {
       final bool cancelled = await Future.any(<Future<bool>>[
         gate.future.then((_) => false),
-        if (cancelSignal != null) cancelSignal.then((_) => true),
+        if (cancelSignal != null && !ignoresCancel)
+          cancelSignal.then((_) => true),
       ]);
       if (cancelled) throw const RemoteDownloadCancelled();
     }
-    if (downloadError case final Object e) throw e;
+    if (downloadError case final Object e) {
+      Error.throwWithStackTrace(e, StackTrace.current);
+    }
     await destination.writeAsString('book');
   }
 
@@ -103,6 +111,7 @@ void main() {
   late String? overrideTitle;
   late String? reading;
   late Object? importError;
+  void Function()? beforeDestination;
   late List<FushiOp> ops;
 
   /// 往库里插一本内容在盘上的书。
@@ -137,6 +146,7 @@ void main() {
     overrideTitle = null;
     reading = null;
     importError = null;
+    beforeDestination = null;
     final RemoteLibraryCache cache = RemoteLibraryCache();
     ops = buildRemoteBookOpsFor(
       RemoteBookOpsDeps(
@@ -162,9 +172,14 @@ void main() {
                 required String title,
                 required int updatedAt,
               }) async => overrideTitle = title,
-          destination: (_) async => File(p.join(dir.path, 'dl.epub')),
+          destination: (_) async {
+            beforeDestination?.call();
+            return File(p.join(dir.path, 'dl.epub'));
+          },
           importer: (File file) async {
-            if (importError case final Object e) throw e;
+            if (importError case final Object e) {
+              Error.throwWithStackTrace(e, StackTrace.current);
+            }
             return insertBook('Kokoro');
           },
         ),
@@ -250,6 +265,8 @@ void main() {
     expect(books.map((Map<Object?, Object?> b) => b['id']), hasLength(4));
     final List<Object?> listed = data['sources']! as List<Object?>;
     expect((listed.first! as Map<Object?, Object?>)['error'], isNull);
+    // 对端上锁的那本不在列表里，数目也不带上它。
+    expect((listed.first! as Map<Object?, Object?>)['books'], 4);
     expect((listed.last! as Map<Object?, Object?>)['error'], isNotNull);
     expect('$data', isNot(contains('abc123')));
   });
@@ -330,6 +347,46 @@ void main() {
     expect(task.status, SettingsCliTaskStatus.cancelled);
     expect(await db.getEpubBook('Kokoro'), isNull);
     expect(await undo(payload), OpUndoStatus.done);
+  });
+
+  test('云盘来源不认取消、被掐断后抛网络错误：任务记成取消，不是失败', () async {
+    client.ignoresCancel = true;
+    client.hold = Completer<void>();
+    client.downloadError = const SocketException('connection closed');
+    final (SettingsCliTask task, _) = await start();
+    await client.started.future;
+    tasks.cancel(task);
+    client.hold!.complete();
+    await task.whenDone;
+    expect(task.status, SettingsCliTaskStatus.cancelled);
+    expect(task.error, isNull);
+  });
+
+  test('起任务的空档里书架先下了同一本：任务报失败，不冒充下完', () async {
+    client.hold = Completer<void>();
+    final Completer<void> shelfDone = Completer<void>();
+    // 凭据落盘与建目录之后、登记进管理器之前，书架起了同一本。
+    beforeDestination = () {
+      beforeDestination = null;
+      unawaited(
+        manager
+            .startBookDownload(
+              downloadId: 'Kokoro',
+              title: 'Kokoro',
+              dest: File(p.join(dir.path, 'shelf.epub')),
+              run: (File _, {void Function(double)? onProgress}) =>
+                  shelfDone.future,
+            )
+            .then((_) {}),
+      );
+    };
+    final (SettingsCliTask task, Map<String, Object?> payload) = await start();
+    await task.whenDone;
+    expect(task.status, SettingsCliTaskStatus.failed);
+    expect(task.error, contains('已经在别处开始下载'));
+    expect(task.toJson()['detail'], isNot(contains('key')));
+    expect(await undo(payload), OpUndoStatus.done);
+    shelfDone.complete();
   });
 
   test('下载 / 导入失败：任务以错误收尾，撤销无事可做', () async {

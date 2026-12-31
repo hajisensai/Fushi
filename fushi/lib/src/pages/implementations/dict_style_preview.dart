@@ -290,7 +290,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.tapOutside ||
     PopupBridge.popupZoomFont ||
     PopupBridge.scrolledToBottom ||
-    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostAction ||
     PopupBridge.popupHostScroll ||
     PopupBridge.popupSelectionChanged ||
     PopupBridge.topPullReleased ||
@@ -298,6 +298,8 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.popupEntriesFetchFailed ||
     PopupBridge.popupRendered ||
     PopupBridge.mineFailureUnseen ||
+    PopupBridge.miningDecks ||
+    PopupBridge.popupSettings ||
     PopupBridge.minedCardAction ||
     PopupBridge.queueOverwrite ||
     PopupBridge.updateEntry ||

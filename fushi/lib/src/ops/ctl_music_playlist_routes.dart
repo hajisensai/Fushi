@@ -16,11 +16,12 @@ import 'package:crypto/crypto.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
-import 'package:fushi_engine/privacy/media_lock.dart';
 
 import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 歌单列表的 JSON 行（`music.playlist.list` 与本操作共用）。
@@ -39,7 +40,7 @@ List<FushiOp> buildMusicPlaylistOps(OpContext context) =>
     buildMusicPlaylistOpsFor(
       database: () => context.appModel.database,
       writeSort: (MusicPlaylistSort sort) =>
-          context.preferences.setMusicPlaylistSort(sort),
+          MusicPreferences(context.preferences).setMusicPlaylistSort(sort),
       gates: context.gates,
     );
 
@@ -299,7 +300,7 @@ Future<MusicPlaylistRow> _requirePlaylist(
 Future<Map<String, Object?>> _edit(
   FushiDatabase db,
   OpArgs args,
-  Future<Object?> Function(FushiDatabase db, MusicPlaylistRow row) write, {
+  Future<void> Function(FushiDatabase db, MusicPlaylistRow row) write, {
   bool smartToo = false,
 }) async {
   final String uid = args.requiredText(MusicPlaylistOps.uid);
@@ -326,27 +327,22 @@ Future<List<MusicPlaylistItem>> _visibleItems(
   FushiDatabase db,
   String playlistUid,
 ) async {
-  final MediaLockSnapshot locks = await MediaLockSnapshot.load(db);
+  final CtlMusicVisibility visibility = await CtlMusicVisibility.load(db);
   return <MusicPlaylistItem>[
     for (final MusicPlaylistItem i in await loadMusicPlaylistItems(
       db,
       playlistUid,
-      hiddenTrack: locks.isMusicTrackLocked,
+      hiddenTrack: visibility.hidesTrack,
     ))
-      if (!_lockedRemote(locks, i.entry)) i,
+      if (!visibility.hidesEntry(i.entry)) i,
   ];
 }
-
-bool _lockedRemote(MediaLockSnapshot locks, MusicLibraryEntry entry) =>
-    entry is MusicRemoteEntry &&
-    entry.kind == MusicRemoteTrackKind.plugin &&
-    locks.isMusicPluginLocked(entry.track.sourceKey);
 
 /// [uids] 都得是曲库里看得见的本地曲目，或已登记过的远程曲目；否则 404（歌单条目不引用查不到
 /// 的曲目）。
 Future<void> _requireTracks(FushiDatabase db, List<String> uids) async {
   if (uids.isEmpty) return;
-  final MediaLockSnapshot locks = await MediaLockSnapshot.load(db);
+  final CtlMusicVisibility visibility = await CtlMusicVisibility.load(db);
   final Map<String, MusicTrackRow> local = await db.listMusicTracksByUid(uids);
   final Set<String> known = <String>{
     for (final MusicTrackRow t in local.values)
@@ -355,10 +351,10 @@ Future<void> _requireTracks(FushiDatabase db, List<String> uids) async {
       (await db.listMusicRemoteTracks(uids)).values,
       online: musicRemoteTracksAvailable,
     ))
-      if (!_lockedRemote(locks, e)) e.trackUid,
+      if (!visibility.hidesEntry(e)) e.trackUid,
   };
   for (final String uid in uids) {
-    if (!known.contains(uid) || locks.isMusicTrackLocked(uid)) {
+    if (!known.contains(uid) || visibility.hidesTrack(uid)) {
       throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）');
     }
   }

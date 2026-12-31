@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:fushi/src/sync/onedrive_upload_session.dart';
 import 'package:fushi/src/sync/pkce_oauth.dart';
@@ -13,6 +14,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -114,46 +116,61 @@ class OneDriveSyncBackend extends SyncBackend
 
   // ── HTTP helpers ──────────────────────────────────────────────────
 
-  Future<http.Response> _graphGet(String path) async {
-    final resp = await (await obtainSyncHttpClient()).get(
-      Uri.parse('$_apiBase$path'),
-      headers: bearerJsonHeaders,
-    );
-    _checkResponse(resp, 'GET $path');
-    return resp;
-  }
+  /// 测试注入：替换出站瞬时重试的等待与时钟，测试零真实等待（BUG-2169）。
+  @visibleForTesting
+  static SyncRetrySleep? debugRetrySleep;
 
-  Future<http.Response> _graphPost(
-    String path,
-    Map<String, dynamic> body,
-  ) async {
-    final resp = await (await obtainSyncHttpClient()).post(
-      Uri.parse('$_apiBase$path'),
-      headers: bearerJsonHeaders,
-      body: jsonEncode(body),
-    );
-    _checkResponse(resp, 'POST $path');
-    return resp;
-  }
+  @visibleForTesting
+  static DateTime Function()? debugClock;
 
-  Future<http.Response> _graphPatch(
-    String path,
-    Map<String, dynamic> body,
-  ) async {
-    final resp = await (await obtainSyncHttpClient()).patch(
-      Uri.parse('$_apiBase$path'),
-      headers: bearerJsonHeaders,
-      body: jsonEncode(body),
-    );
-    _checkResponse(resp, 'PATCH $path');
-    return resp;
-  }
+  @visibleForTesting
+  static int? debugMaxRetryAttempts;
+
+  Future<T> _runOutbound<T>(String context, Future<T> Function() op) =>
+      runSyncOutboundWithRetry<T>(
+        context,
+        op,
+        maxAttempts: debugMaxRetryAttempts ?? kSyncTransientMaxAttempts,
+        sleep: debugRetrySleep,
+      );
+
+  Future<http.Response> _graphGet(String path) =>
+      _runOutbound('GET $path', () async {
+        final resp = await (await obtainSyncHttpClient()).get(
+          Uri.parse('$_apiBase$path'),
+          headers: bearerJsonHeaders,
+        );
+        _checkResponse(resp, 'GET $path');
+        return resp;
+      });
+
+  Future<http.Response> _graphPost(String path, Map<String, dynamic> body) =>
+      _runOutbound('POST $path', () async {
+        final resp = await (await obtainSyncHttpClient()).post(
+          Uri.parse('$_apiBase$path'),
+          headers: bearerJsonHeaders,
+          body: jsonEncode(body),
+        );
+        _checkResponse(resp, 'POST $path');
+        return resp;
+      });
+
+  Future<http.Response> _graphPatch(String path, Map<String, dynamic> body) =>
+      _runOutbound('PATCH $path', () async {
+        final resp = await (await obtainSyncHttpClient()).patch(
+          Uri.parse('$_apiBase$path'),
+          headers: bearerJsonHeaders,
+          body: jsonEncode(body),
+        );
+        _checkResponse(resp, 'PATCH $path');
+        return resp;
+      });
 
   Future<http.Response> _graphPut(
     String path,
     List<int> bytes, {
     String contentType = 'application/octet-stream',
-  }) async {
+  }) => _runOutbound('PUT $path', () async {
     final resp = await (await obtainSyncHttpClient()).put(
       Uri.parse('$_apiBase$path'),
       headers: {
@@ -164,32 +181,61 @@ class OneDriveSyncBackend extends SyncBackend
     );
     _checkResponse(resp, 'PUT $path');
     return resp;
-  }
+  });
 
-  Future<http.Response> _graphDelete(String path) async {
-    final resp = await (await obtainSyncHttpClient()).delete(
-      Uri.parse('$_apiBase$path'),
-      headers: {'Authorization': 'Bearer $accessToken'},
-    );
-    // 204 No Content is success for DELETE.
-    if (resp.statusCode != 204 && resp.statusCode != 404) {
-      _checkResponse(resp, 'DELETE $path');
-    }
-    return resp;
-  }
+  Future<http.Response> _graphDelete(String path) =>
+      _runOutbound('DELETE $path', () async {
+        final resp = await (await obtainSyncHttpClient()).delete(
+          Uri.parse('$_apiBase$path'),
+          headers: {'Authorization': 'Bearer $accessToken'},
+        );
+        // 204 No Content is success for DELETE; 404 is idempotent success.
+        if (resp.statusCode != 204 && resp.statusCode != 404) {
+          _checkResponse(resp, 'DELETE $path');
+        }
+        return resp;
+      });
 
   void _checkResponse(http.Response resp, String context) {
     if (resp.statusCode == 401) {
       throw SyncAuthError('Authentication expired: $context');
     }
     if (resp.statusCode == 404) {
-      throw SyncBackendError('Not found: $context', isRetryable: true);
+      throw SyncNotFoundError('Not found: $context');
+    }
+    if (isTransientSyncHttpStatus(resp.statusCode)) {
+      throw SyncTransientHttpError(
+        '$context failed: HTTP ${resp.statusCode} ${resp.body}',
+        statusCode: resp.statusCode,
+        retryAfter: parseSyncRetryAfter(
+          resp.headers['retry-after'],
+          clock: debugClock,
+        ),
+      );
     }
     if (resp.statusCode >= 400) {
       throw SyncBackendError(
         '$context failed: HTTP ${resp.statusCode} ${resp.body}',
       );
     }
+  }
+
+  Never _throwDownloadError(
+    int statusCode,
+    String context, {
+    String? retryAfter,
+  }) {
+    if (statusCode == 404) {
+      throw SyncNotFoundError('Not found: $context');
+    }
+    if (isTransientSyncHttpStatus(statusCode)) {
+      throw SyncTransientHttpError(
+        'Download failed: HTTP $statusCode',
+        statusCode: statusCode,
+        retryAfter: parseSyncRetryAfter(retryAfter, clock: debugClock),
+      );
+    }
+    throw SyncBackendError('Download failed: HTTP $statusCode');
   }
 
   // ── Folder operations ─────────────────────────────────────────────
@@ -208,9 +254,8 @@ class OneDriveSyncBackend extends SyncBackend
           final resp = await _graphGet('/me/drive/root:/$name');
           final json = jsonDecode(resp.body) as Map<String, dynamic>;
           return json['id'] as String;
-        } on SyncBackendError catch (e) {
-          if (e.isRetryable) return null; // 404：不存在。
-          rethrow;
+        } on SyncNotFoundError {
+          return null;
         }
       },
       renameLegacy: (String legacyId) async {
@@ -279,8 +324,8 @@ class OneDriveSyncBackend extends SyncBackend
       );
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       folderId = json['id'] as String;
-    } on SyncBackendError catch (e) {
-      if (!e.isRetryable) rethrow; // Only catch 404.
+    } on SyncNotFoundError {
+      // 不存在，下方新建。
     }
 
     if (folderId == null) {
@@ -407,18 +452,25 @@ class OneDriveSyncBackend extends SyncBackend
       );
       return;
     }
-    final request = http.StreamedRequest(
-      'PUT',
-      Uri.parse(
-        '$_apiBase/me/drive/items/$folderId:/${Uri.encodeComponent(fileName)}:/content',
-      ),
-    );
-    request.headers['Authorization'] = 'Bearer $accessToken';
-    request.headers['Content-Type'] = _guessContentType(fileName);
-    request.contentLength = fileLength;
+    await _runOutbound('PUT upload $fileName', () async {
+      final request = http.StreamedRequest(
+        'PUT',
+        Uri.parse(
+          '$_apiBase/me/drive/items/$folderId:/${Uri.encodeComponent(fileName)}:/content',
+        ),
+      );
+      request.headers['Authorization'] = 'Bearer $accessToken';
+      request.headers['Content-Type'] = _guessContentType(fileName);
+      request.contentLength = fileLength;
 
-    final response = await streamUpload(request, file, fileLength, onProgress);
-    _checkResponse(response, 'PUT upload $fileName');
+      final response = await streamUpload(
+        request,
+        file,
+        fileLength,
+        onProgress,
+      );
+      _checkResponse(response, 'PUT upload $fileName');
+    });
   }
 
   @override
@@ -435,20 +487,26 @@ class OneDriveSyncBackend extends SyncBackend
       throw SyncBackendError('No download URL for item $fileId');
     }
 
-    final request = http.Request('GET', Uri.parse(downloadUrl));
-    final streamedResp = await (await obtainSyncHttpClient()).send(request);
-    if (streamedResp.statusCode >= 400) {
-      throw SyncBackendError(
-        'Download failed: HTTP ${streamedResp.statusCode}',
-      );
-    }
+    final Uri uri = Uri.parse(downloadUrl);
+    await _runOutbound('GET download $fileId', () async {
+      final request = http.Request('GET', uri);
+      final streamedResp = await (await obtainSyncHttpClient()).send(request);
+      if (streamedResp.statusCode >= 400) {
+        await streamedResp.stream.drain<void>();
+        _throwDownloadError(
+          streamedResp.statusCode,
+          'GET download $fileId',
+          retryAfter: streamedResp.headers['retry-after'],
+        );
+      }
 
-    await writeSyncStreamToFile(
-      source: streamedResp.stream,
-      destination: destination,
-      totalBytes: streamedResp.contentLength,
-      onProgress: onProgress,
-    );
+      await writeSyncStreamToFile(
+        source: streamedResp.stream,
+        destination: destination,
+        totalBytes: streamedResp.contentLength,
+        onProgress: onProgress,
+      );
+    });
   }
 
   @override
@@ -512,13 +570,21 @@ class OneDriveSyncBackend extends SyncBackend
       _uploadJson(namespaceId, name, json);
 
   @override
-  Future<Uint8List?> getBytesAsset(String assetId) async =>
-      downloadSyncAssetBytesCapped(
-        http.Request('GET', await _itemDownloadUrl(assetId)),
+  Future<Uint8List?> getBytesAsset(String assetId) async {
+    final Uri url = await _itemDownloadUrl(assetId);
+    return _runOutbound(
+      'GET bytes $assetId',
+      () => downloadSyncAssetBytesCapped(
+        http.Request('GET', url),
         assetId: assetId,
-        onError: (http.Response resp) =>
-            throw SyncBackendError('Download failed: HTTP ${resp.statusCode}'),
-      );
+        onError: (http.Response resp) => _throwDownloadError(
+          resp.statusCode,
+          'GET bytes $assetId',
+          retryAfter: resp.headers['retry-after'],
+        ),
+      ),
+    );
+  }
 
   @override
   Future<void> putBytesAsset(
@@ -595,8 +661,8 @@ class OneDriveSyncBackend extends SyncBackend
       );
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       return json['id'] as String;
-    } on SyncBackendError catch (e) {
-      if (!e.isRetryable) rethrow; // Only catch 404.
+    } on SyncNotFoundError {
+      // 不存在，下方新建。
     }
 
     final resp = await _graphPost('/me/drive/items/$parentId/children', {
@@ -613,11 +679,15 @@ class OneDriveSyncBackend extends SyncBackend
     String? url = '$_apiBase$firstPath';
 
     while (url != null) {
-      final resp = await (await obtainSyncHttpClient()).get(
-        Uri.parse(url),
-        headers: bearerJsonHeaders,
-      );
-      _checkResponse(resp, 'GET $firstPath');
+      final String pageUrl = url;
+      final resp = await _runOutbound('GET $firstPath', () async {
+        final r = await (await obtainSyncHttpClient()).get(
+          Uri.parse(pageUrl),
+          headers: bearerJsonHeaders,
+        );
+        _checkResponse(r, 'GET $firstPath');
+        return r;
+      });
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       items.addAll((json['value'] as List).cast<Map<String, dynamic>>());
       url = json['@odata.nextLink'] as String?;
@@ -641,13 +711,18 @@ class OneDriveSyncBackend extends SyncBackend
   }
 
   Future<http.Response> _downloadItem(String fileId) async {
-    final resp = await (await obtainSyncHttpClient()).get(
-      await _itemDownloadUrl(fileId),
-    );
-    if (resp.statusCode >= 400) {
-      throw SyncBackendError('Download failed: HTTP ${resp.statusCode}');
-    }
-    return resp;
+    final Uri url = await _itemDownloadUrl(fileId);
+    return _runOutbound('GET download $fileId', () async {
+      final resp = await (await obtainSyncHttpClient()).get(url);
+      if (resp.statusCode >= 400) {
+        _throwDownloadError(
+          resp.statusCode,
+          'GET download $fileId',
+          retryAfter: resp.headers['retry-after'],
+        );
+      }
+      return resp;
+    });
   }
 
   Future<void> _uploadJson(String folderId, String fileName, dynamic data) =>

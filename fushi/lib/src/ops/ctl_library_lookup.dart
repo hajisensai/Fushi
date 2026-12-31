@@ -1,14 +1,19 @@
 import 'package:fushi_audio/fushi_audio_core.dart'
-    show SrtBook, SrtBookRepository;
+    show Audiobook, AudiobookRepository, SrtBook, SrtBookRepository;
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart'
+    show AudiobookTranscribeJob;
+import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
+import 'package:fushi/src/storage/storage_entity_identity.dart';
 
 /// 控制通道 / AI 按键取作品的**唯一入口**：键 → 行，顺带判「上锁」。
 ///
@@ -140,6 +145,45 @@ final class CtlLibraryLookup {
         final LibraryCtlKey key => await hides(key),
         null => false,
       };
+
+  /// 有声书转录任务是不是一部上锁（未解锁）作品的：按它写进的书认，再按音频文件认。
+  Future<bool> hidesTranscribeJob(AudiobookTranscribeJob job) async {
+    final MediaVisibility v = await visibility();
+    return <String?>[
+          job.targetBookKey,
+          job.resultKey,
+        ].nonNulls.any((String key) => v.hidesWork(key: key)) ||
+        await hidesFiles(job.audioPaths);
+  }
+
+  /// [paths] 里有没有哪个文件属于一部上锁（未解锁）的有声书 / 字幕书 / 视频。只拿着文件路径
+  /// 或由文件认出来的产物（转录稿）时用。
+  Future<bool> hidesFiles(Iterable<String> paths) async {
+    final MediaVisibility v = await visibility();
+    if (!v.hidesAnything || paths.isEmpty) return false;
+    final Set<String> locked = <String>{
+      for (final MapEntry<String, Audiobook> e in (await AudiobookRepository(
+        _db,
+      ).buildBookKeyMap()).entries)
+        if (v.hidesReading(bookKey: e.key)) ...?e.value.audioPaths,
+      for (final SrtBook s in await SrtBookRepository(_db).listAll())
+        if (v.hidesReading(bookKey: s.bookKey, srtUid: s.uid)) ...?s.audioPaths,
+      for (final VideoBookRow row in await VideoBookRepository(_db).listAll())
+        if (v.hidesVideo(row.bookUid))
+          ...localVideoFileCandidates(
+            videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+            playlistJson: row.playlistJson,
+          ),
+    };
+    for (final String path in paths) {
+      for (final String other in locked) {
+        if (p.equals(other, path) || await isSameExistingEntity(other, path)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /// 不带前缀的作品键（作品配置的 `book`：正文书 bookKey / 字幕书 uid / 视频 uid）的标题；
   /// 三种都没有或上锁 = null。

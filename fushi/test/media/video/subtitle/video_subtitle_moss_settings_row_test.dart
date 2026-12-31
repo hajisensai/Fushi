@@ -135,13 +135,16 @@ void main() {
       size: FushiByteFormat.bytes(2 * 1024 * 1024),
     );
     expect(find.text(message), findsOneWidget);
-    await tester.tap(find.text(t.cancel).last);
+    // 点面板外就是取消。
+    await tester.tapAt(const Offset(1, 1));
     await tester.pumpAndSettle();
     expect(moss.deletes, 0);
 
     await tester.tap(delete);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(t.video_subtitle_ai_moss_delete).last);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     await tester.pumpAndSettle();
     expect(moss.deletes, 1);
     expect(delete, findsNothing);

@@ -1,7 +1,7 @@
 /// 本地歌单页（v148，反馈 0tRY-D2JgG）：歌单里的本地曲目与远程曲目（YouTube / 在线插件）
 /// 排在同一条队列里，可播放 / 随机播放 / 批量生成字幕 / 导入文件夹 / 改名 / 导出 `.m3u8` /
-/// 删除，每行可「从这个歌单移除」、可从行尾把手拖拽重排。手机宽度下只平铺播放与随机，其余
-/// 收进「⋯」（[musicDetailActions]）。
+/// 删除，每行可「从这个歌单移除」、可从行尾把手拖拽重排。版式与专辑页同一套三栏
+/// （`music_detail_layout.dart`）。
 ///
 /// 条目解析见 `loadMusicPlaylistItems`（解析不到的条目跳过、不删）；曲库行读缓存
 /// （`MusicLibraryProjection`，与曲库页共用）报变了就重读。
@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/music_detail_data.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -29,33 +31,20 @@ import 'package:fushi/src/media/music/music_local_playlists.dart'
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/music/music_cover.dart';
-import 'package:fushi/src/pages/implementations/music/music_detail_actions.dart';
+import 'package:fushi/src/pages/implementations/music/music_detail_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_playlist_actions.dart'
     show musicExportPlaylistM3u8, musicPlaylistErrorText;
-import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
-    show
-        MusicDetailHero,
-        kMusicAlbumDetailCoverSize,
-        musicAlbumDetailCover,
-        musicBrowsePagePadding,
-        musicBrowseScaffold;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicMenuAction, MusicItemMenu, MusicMenuAnchor, showMusicActionMenu;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
     show openMusicPlayerIfPreferred;
-import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
-    show FushiToolbarItem;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/screen_visibility_aware.dart';
@@ -105,12 +94,21 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
   late Future<_PlaylistData> _data = _load();
   _PlaylistData? _shown;
 
+  /// 收听记录（测试注入条目、没接库时为 null）。
+  MusicListeningStatsWatch? _listening;
+
   AppModel get _app => ref.read(appProvider);
 
   @override
   void initState() {
     super.initState();
     if (widget.itemsLoader == null && _app.isDatabaseReady) {
+      final MusicListeningStatsWatch listening = _listening =
+          MusicListeningStatsWatch(_app.database);
+      onTeardown(listening.dispose);
+      listenTo(listening.hasStats, () {
+        if (mounted) setState(() {});
+      });
       _libraryRows = ownSubscription(
         MusicLibraryProjection.of(_app.database).watch().listen(
           (MusicLibraryRows rows) {
@@ -171,7 +169,17 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
       _loadedRevision = -1;
       rethrow;
     }
-    return _playlistData(db, widget.playlist.playlistUid, visibility);
+    final _PlaylistData data = await _playlistData(
+      db,
+      widget.playlist.playlistUid,
+      visibility,
+    );
+    if (mounted) {
+      _listening?.watch(<String>{
+        for (final MusicPlaylistItem i in data.items) i.entry.trackUid,
+      });
+    }
+    return data;
   }
 
   /// 拖拽重排：先在页面上挪好（不等重读，免得松手后跳回原位），再写库。只列出解析得到的
@@ -211,137 +219,175 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
     builder: _buildPage,
   );
 
-  /// [style]：曲目排成单列曲目行（原有，可拖动排序）或多列封面色块（不能拖动
-  /// 排序：要排序切回列表；「从这个歌单移除」照旧在右键 / 「⋯」菜单里）。
-  Widget _buildPage(BuildContext context, MusicViewStyle style) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool blocks = musicCoverBlocksActive(context, style);
-    return musicBrowseScaffold(
-      context,
-      title: _shown?.playlist?.name ?? widget.playlist.name,
-      titleInBody: true,
-      actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
-      ],
-      body: (BuildContext context) => FutureBuilder<_PlaylistData>(
+  /// [style]：曲目排成单列曲目行（可拖动排序）或多列封面色块（不能拖动排序：要排序切回
+  /// 列表；「从这个歌单移除」照旧在右键 / 「⋯」菜单里）。
+  Widget _buildPage(BuildContext context, MusicViewStyle style) =>
+      FutureBuilder<_PlaylistData>(
         future: _data,
         builder: (BuildContext context, AsyncSnapshot<_PlaylistData> snap) {
           final _PlaylistData? d = snap.data ?? _shown;
-          if (d == null) return const FushiLoadingView();
           _shown = d;
-          final MusicPlaylistRow p = d.playlist ?? widget.playlist;
-          final List<MusicPlaylistItem> items = d.items;
-          final String? cover = <String?>[
-            for (final MusicPlaylistItem i in items)
-              switch (i.entry) {
-                final MusicRemoteEntry e => e.coverUrl,
-                MusicLocalEntry(:final MusicTrackRow track) =>
-                  rootRegistry.tryResolveNullable(
-                    d.albums[track.albumUid]?.coverPath,
-                  ),
-              },
-          ].nonNulls.firstOrNull;
-          final List<Widget> actions = musicDetailActions(
-            context,
-            keyOf: (MusicMenuAction a) =>
-                ValueKey<String>('music_local_playlist_${a.id}'),
-            moreKey: const ValueKey<String>('music_local_playlist_more'),
-            actions: _playlistCommands(_app, p, d, closeDetail: true),
-            errorText: musicPlaylistErrorText,
-          );
-          final String meta = <String>[
-            t.music_playlists_local,
-            t.music_tracks_count(count: items.length),
-          ].join(' · ');
-          final List<Widget> children = <Widget>[
-            MusicDetailHero(
-              title: p.name,
-              coverPath: cover,
-              // 歌单里只有带内嵌封面的本地曲目时，色块取它的封面色。
-              embeddedFromPath: cover != null
-                  ? null
-                  : <String?>[
-                      for (final MusicPlaylistItem i in items)
-                        if (i.entry case MusicLocalEntry(
-                          :final MusicTrackRow track,
-                        ))
-                          rootRegistry.localPathOrEmpty(track.path),
-                    ].nonNulls.firstOrNull,
-              eyebrow: t.music_playlists_local,
-              meta: t.music_tracks_count(count: items.length),
-              actions: actions,
-              legacy: Wrap(
-                spacing: tokens.spacing.section,
-                runSpacing: tokens.spacing.gap,
-                crossAxisAlignment: WrapCrossAlignment.end,
-                children: <Widget>[
-                  musicAlbumDetailCover(
-                    MusicCover(
-                      coverPath: cover,
-                      size: kMusicAlbumDetailCoverSize,
-                    ),
-                  ),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: tokens.spacing.gap * 0.5,
-                      children: <Widget>[
-                        Text(p.name, style: context.fushiType.headlineSmall),
-                        Text(meta, style: context.fushiType.bodyMedium),
-                        Wrap(
-                          spacing: tokens.spacing.gap,
-                          runSpacing: tokens.spacing.gap,
-                          children: actions,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (items.isEmpty)
-              FushiPlaceholderMessage(
-                icon: FushiIcons.playlist,
-                message: t.music_server_playlist_empty,
-              )
-            else
-              MusicTrackList.entries(
-                key: const ValueKey<String>('music-local-playlist-tracks'),
-                entries: <MusicLibraryEntry>[
-                  for (final MusicPlaylistItem i in items) i.entry,
-                ],
-                albums: d.albums,
-                context: MusicQueueContext.mixed,
-                shrinkWrap: true,
-                style: style,
-                playlist: MusicTrackListPlaylist(
-                  playlist: p,
-                  entryIds: <int>[
-                    for (final MusicPlaylistItem i in items) i.entryId,
-                  ],
-                  onReorder: widget.itemsLoader == null && !blocks
-                      ? (int from, int to) => unawaited(_reorder(d, from, to))
-                      : null,
-                ),
-                source: _source(p),
-              ),
-          ];
-          return FushiEntranceScope(
-            child: ListView.separated(
-              padding: musicBrowsePagePadding(context),
-              itemCount: children.length,
-              separatorBuilder: (_, int i) =>
-                  SizedBox(height: i == 0 ? tokens.spacing.section : 0),
-              itemBuilder: fushiStaggeredItemBuilder(
-                (BuildContext context, int i) => children[i],
-              ),
-            ),
+          final List<({String? coverPath, String? embeddedFromPath})> covers =
+              d == null
+              ? const <({String? coverPath, String? embeddedFromPath})>[]
+              : _covers(d);
+          return MusicDetailScaffold(
+            title: d?.playlist?.name ?? widget.playlist.name,
+            coverPath: covers.firstOrNull?.coverPath,
+            embeddedFromPath: covers.firstOrNull?.embeddedFromPath,
+            body: (BuildContext context) => d == null
+                ? const FushiLoadingView()
+                : _layout(context, style, d, covers),
           );
         },
+      );
+
+  /// 不重样的封面，按曲目次序，最多四张。
+  static List<({String? coverPath, String? embeddedFromPath})> _covers(
+    _PlaylistData d,
+  ) {
+    final Set<({String? coverPath, String? embeddedFromPath})> out =
+        <({String? coverPath, String? embeddedFromPath})>{};
+    // 没有目录封面的专辑按专辑去重：同一张专辑的几首内嵌封面是同一张图。
+    final Set<String> embeddedAlbums = <String>{};
+    for (final MusicPlaylistItem i in d.items) {
+      if (out.length == 4) break;
+      switch (i.entry) {
+        case final MusicRemoteEntry e:
+          if (e.coverUrl case final String url) {
+            out.add((coverPath: url, embeddedFromPath: null));
+          }
+        case MusicLocalEntry(:final MusicTrackRow track):
+          final String? cover = rootRegistry.tryResolveNullable(
+            d.albums[track.albumUid]?.coverPath,
+          );
+          if (cover != null) {
+            out.add((coverPath: cover, embeddedFromPath: null));
+          } else if (embeddedAlbums.add(track.albumUid ?? track.trackUid)) {
+            out.add((
+              coverPath: null,
+              embeddedFromPath: rootRegistry.localPathOrEmpty(track.path),
+            ));
+          }
+      }
+    }
+    return out.toList(growable: false);
+  }
+
+  Widget _layout(
+    BuildContext context,
+    MusicViewStyle style,
+    _PlaylistData d,
+    List<({String? coverPath, String? embeddedFromPath})> covers,
+  ) {
+    final MusicPlaylistRow p = d.playlist ?? widget.playlist;
+    final List<MusicPlaylistItem> items = d.items;
+    final bool blocks = musicCoverBlocksActive(context, style);
+    final List<MusicMenuAction> commands = _playlistCommands(
+      _app,
+      p,
+      d,
+      closeDetail: true,
+    );
+    VoidCallback? run(String id) {
+      final MusicMenuAction? action = commands
+          .where((MusicMenuAction a) => a.id == id)
+          .firstOrNull;
+      return action == null
+          ? null
+          : () => unawaited(
+              runMusicDetailAction(context, action, musicPlaylistErrorText),
+            );
+    }
+
+    ValueKey<String> keyOf(String id) =>
+        ValueKey<String>('music_local_playlist_$id');
+    final int durationMs = items.fold(
+      0,
+      (int sum, MusicPlaylistItem i) =>
+          sum +
+          (switch (i.entry) {
+                MusicLocalEntry(:final MusicTrackRow track) => track.durationMs,
+                MusicRemoteEntry(:final MusicRemoteTrackRow track) =>
+                  track.durationMs,
+              } ??
+              0),
+    );
+    final MusicListeningStatsWatch? listening = _listening;
+    return BookDetailLayout(
+      title: p.name,
+      coverShape: BookDetailCoverShape.album,
+      coverImage: null,
+      cover: MusicPlaylistMosaic(covers: covers, title: p.name),
+      meta: <BookDetailMeta>[
+        BookDetailMeta(t.music_playlists_local),
+        BookDetailMeta(t.music_tracks_count(count: items.length)),
+        if (durationMs > 0) BookDetailMeta(musicDetailDuration(durationMs)),
+      ],
+      primaryAction: MusicDetailPlayButtons(
+        playKey: keyOf('play'),
+        onPlay: run('play'),
+        shuffleKey: keyOf('shuffle'),
+        onShuffle: run('shuffle'),
       ),
+      actions: musicDetailMenuItems(
+        context,
+        keyOf: (MusicMenuAction a) => keyOf(a.id),
+        actions: commands.where(
+          (MusicMenuAction a) => a.id != 'play' && a.id != 'shuffle',
+        ),
+        errorText: musicPlaylistErrorText,
+      ),
+      sections: <Widget>[
+        SliverToBoxAdapter(
+          child: MusicDetailTracksHeading(
+            count: items.length,
+            kind: MusicViewKind.tracks,
+            current: style,
+            styles: <MusicViewStyle>[
+              if (items.isNotEmpty &&
+                  musicViewStyleSwitchable(context)) ...<MusicViewStyle>[
+                MusicViewStyle.list,
+                MusicViewStyle.blocks,
+              ],
+            ],
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: items.isEmpty
+              ? FushiPlaceholderMessage(
+                  icon: FushiIcons.playlist,
+                  message: t.music_server_playlist_empty,
+                )
+              : MusicDetailRows(
+                  child: MusicTrackList.entries(
+                    key: const ValueKey<String>('music-local-playlist-tracks'),
+                    entries: <MusicLibraryEntry>[
+                      for (final MusicPlaylistItem i in items) i.entry,
+                    ],
+                    albums: d.albums,
+                    context: MusicQueueContext.mixed,
+                    shrinkWrap: true,
+                    style: style,
+                    playlist: MusicTrackListPlaylist(
+                      playlist: p,
+                      entryIds: <int>[
+                        for (final MusicPlaylistItem i in items) i.entryId,
+                      ],
+                      onReorder: widget.itemsLoader == null && !blocks
+                          ? (int from, int to) =>
+                                unawaited(_reorder(d, from, to))
+                          : null,
+                    ),
+                    source: _source(p),
+                  ),
+                ),
+        ),
+      ],
+      aside: <Widget>[
+        if (listening != null && listening.hasStats.value)
+          MusicDetailListeningCard(watch: listening),
+      ],
     );
   }
 }
@@ -500,6 +546,7 @@ Future<void> _delete(
     message: t.music_action_delete_playlist_confirm(name: p.name),
     icon: FushiIcons.delete,
     destructive: true,
+    nearTrigger: true,
   );
   if (!ok || !context.mounted) return;
   await app.database.deleteMusicPlaylist(

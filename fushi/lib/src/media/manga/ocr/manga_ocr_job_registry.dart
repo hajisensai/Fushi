@@ -430,6 +430,28 @@ class MangaOcrJobRegistry {
     if (!_changes.isClosed) _changes.add(null);
   }
 
+  final StreamController<String> _textEdits =
+      StreamController<String>.broadcast();
+
+  /// 识别文字被外部改过的任务目录（`manga.json` 已落盘）：没有任务参与的写入，开着的
+  /// 阅读器靠它从盘上重读这一卷。
+  Stream<String> get textEdits => _textEdits.stream;
+
+  void notifyTextEdited(String directory) => _textEdits.add(directory);
+
+  /// 本书 [directory] 上有没有会写 `manga.json` 的识别：在跑、排着队，或任务已结束、
+  /// 大模型重读还在收尾。暂停着的不算（它现在不写）。
+  bool isRecognizing(String bookKey, String directory) {
+    final MangaOcrRunningJob? job = running(bookKey);
+    return <String>[
+      if (job != null) job.job.managedDirectory,
+      ...queuedDirectories(bookKey),
+      for (final MangaOcrRunningJob finishing
+          in _finishing[bookKey] ?? const <MangaOcrRunningJob>[])
+        finishing.job.managedDirectory,
+    ].any((String at) => p.equals(at, directory));
+  }
+
   /// 这本书排着队、还没开始的任务目录（按入队序）；没有则空。
   List<String> queuedDirectories(String bookKey) =>
       List<String>.unmodifiable(<String>[

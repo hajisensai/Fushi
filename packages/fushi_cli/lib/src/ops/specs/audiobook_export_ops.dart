@@ -1,4 +1,4 @@
-/// 有声书导出的操作声明：整本 M4B、整本 SRT、句子列表与片段视频（含漫画有声书的一句）。
+/// 有声书导出的操作声明：整本 M4B、整本 SRT、还没挂到书上的转录结果、句子列表与片段视频（含漫画有声书的一句）。
 /// 实现在 app `fushi/lib/src/ops/ctl_audiobook_export_routes.dart`，CLI 命令在
 /// `commands/audiobook_export_commands.dart`，都引用这里的同一个对象。
 ///
@@ -85,6 +85,40 @@ abstract final class AudiobookExportOps {
         'its audio files. Writes one file; the library is not changed.',
     risk: OpRisk.irreversible,
     params: <OpParam>[key, srtOut, overwrite],
+  );
+
+  static const OpParam job = OpParam.string(
+    'job',
+    description:
+        'Transcription job id (see audiobook jobs); exports the audio files '
+        'of that job. Give either job or audio.',
+  );
+
+  static const OpParam audio = OpParam.readPath(
+    'audio',
+    description:
+        'Absolute paths of the transcribed audio files, in the order they '
+        'were transcribed. Give either audio or job.',
+    type: OpParamType.stringList,
+  );
+
+  static const OpParam language = OpParam.string(
+    'language',
+    description:
+        'Speech language tag of the transcript, e.g. ja. Omit it for the most '
+        'recently finished one.',
+  );
+
+  static const OpSpec transcript = OpSpec(
+    id: 'audiobook.export.transcript',
+    method: 'POST',
+    pattern: '/api/admin/library/audiobook/transcript/export-srt',
+    summary:
+        'Export a finished transcription that is not attached to any book yet '
+        'as SRT (the version aligned to the book text when there is one). '
+        'Writes one file; the library is not changed.',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[job, audio, language, srtOut, overwrite],
   );
 
   static const OpParam query = OpParam.string(

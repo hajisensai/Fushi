@@ -306,7 +306,7 @@
   "reader_timer_show": "顯示閱讀計時器",
   "reader_toolbar_style_docked": "貼邊",
   "reader_toolbar_style_floating": "懸浮",
-  "reader_toolbar_style_hint": "懸浮工具列浮在正文之上、點一下即隱藏；貼邊工具列橫貫整個寬度。",
+  "reader_toolbar_style_hint": "懸浮工具列浮在正文之上、點一下即隱藏；貼邊工具列橫貫整個寬度，正文會為它讓出位置。",
   "reader_toolbar_style_title": "工具列樣式",
   "reader_toolbars_hide": "隱藏頂欄和底欄",
   "reader_toolbars_hide_ball_off": "應用程式內懸浮球已關閉，頂欄和底欄照常顯示",

@@ -93,6 +93,9 @@ extension _VideoEpisode on _VideoFushiPageState {
     RemoteVideoRouteFailover? failover,
     int positionMs,
   ) async {
+    // 断的是播放器此刻放的那一档；在同一处又断就记成续不上，下一次取流（自动重连或用户
+    // 重试）跳过它（[VideoQualityHealth]）。
+    session.state.loadedQuality?.noteInterrupted(positionMs);
     bool switched = false;
     if (failover != null) {
       _streamRouteFailoverInFlight = true;
@@ -125,15 +128,18 @@ extension _VideoEpisode on _VideoFushiPageState {
       return;
     }
     _interruptedStreamReconnect = (key: key, positionMs: positionMs);
-    if (!await _reloadRemoteEpisode(session, positionMs: positionMs)) {
+    // 走无感热恢复：不弹居中切换遮罩、不重复下载字幕、不抢焦点。同线路续播成功后保持
+    // 静默（不弹 OSD 打扰观影）；仅多线路真正切到备用线路时告知一次。
+    if (!await _reloadRemoteEpisode(
+      session,
+      positionMs: positionMs,
+      silentRecovery: true,
+    )) {
       return;
     }
-    _showOsd(
-      switched
-          ? t.video_media_server_route_switched
-          : t.video_stream_interrupted_resumed,
-      icon: FushiIcons.swap,
-    );
+    if (switched) {
+      _showOsd(t.video_media_server_route_switched, icon: FushiIcons.swap);
+    }
   }
 
   /// [session] 这一程「播完」的收尾：上报这一程的流停止，满足条件时进自动连播倒计时。

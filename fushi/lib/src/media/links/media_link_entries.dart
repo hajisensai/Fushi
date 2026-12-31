@@ -1,5 +1,9 @@
+import 'dart:io' show File;
+
 import 'package:fushi/src/mining/galgame_repository.dart'
     show galgameEntryFromRow;
+import 'package:fushi/src/utils/cover_image.dart'
+    show kLocalCoverDecodePixelWidth, resizedFileImage;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -75,6 +79,15 @@ MediaKind? mediaKindOfLinkKind(MediaLinkKind kind) => switch (kind) {
   MediaLinkKind.game => MediaKind.game,
   MediaLinkKind.musicAlbum || MediaLinkKind.musicTrack => null,
 };
+
+/// 条目的本机封面文件，按库页解码上限缩放；没有返回 null。任何种类都能用——专辑 / 曲目
+/// 不在 [MediaKind] 里，拿 [mediaKindOfLinkKind] 当「有没有封面」的判据会漏掉它们。
+ImageProvider? mediaLinkLocalCoverImage(MediaLinkEntry entry) {
+  final String? path = entry.coverPath;
+  return path == null || path.isEmpty
+      ? null
+      : resizedFileImage(File(path), width: kLocalCoverDecodePixelWidth);
+}
 
 /// 端点种类的显示名。
 String mediaLinkKindLabel(MediaLinkKind kind) => switch (kind) {

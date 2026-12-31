@@ -63,6 +63,7 @@ const List<CtlCommandSpec> videoPlayerCommands = <CtlCommandSpec>[
     usage: '<图形轨序号|源>',
     configure: _configureSubOcr,
     build: _buildSubOcr,
+    aiEndpoints: <String>['POST /api/admin/video/player/subtitle/ocr'],
     render: _renderJob,
   ),
   CtlCommandSpec(
@@ -595,6 +596,8 @@ String _renderJob(Object? data) {
       '（fushi_cli video job ${data['id']} 查进度，video job-cancel ${data['id']} 取消）',
     if (result is Map && result['subtitle'] != null)
       '新字幕：${result['subtitle']}',
+    if (result is Map && result['transcriptId'] != null)
+      '识别稿：${result['transcriptId']}（fushi_cli video transcript --id 逐条读）',
     if (result is Map && result['path'] != null) '已导出：${result['path']}',
     if (data['error'] != null) '原因：${data['error']}',
   ];

@@ -87,6 +87,10 @@ String dictionaryLanguageFontCss({
   bool suppressWeightSynthesis = false,
 }) {
   final StringBuffer out = StringBuffer();
+  final String aliasFaces = contentFontFaceCss(platform: platform);
+  if (aliasFaces.isNotEmpty) {
+    out.writeln(aliasFaces);
+  }
   if (suppressWeightSynthesis) {
     out.writeln(
       '$rootSelector { ${ReaderCustomFontCss.noWeightSynthesisDeclarations} }',

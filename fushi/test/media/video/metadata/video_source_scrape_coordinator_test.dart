@@ -5,7 +5,12 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, AiRoute, CtlCallOrigin;
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, AiChatMessage;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/media_image_user_store.dart';
@@ -1308,6 +1313,206 @@ void main() {
     );
   });
 
+  group('下载前按实际 sidecar 目录预检（BUG-6951）', () {
+    late _RecordingAssetDownloader downloader;
+    late VideoSourceScrapeCoordinator coordinator;
+
+    setUp(() {
+      downloader = _RecordingAssetDownloader();
+      coordinator = VideoSourceScrapeCoordinator(
+        primaryProvider: VideoMetadataProviderKind.anidb,
+        database: db,
+        config: const VideoSourceScrapeGlobalConfig(),
+        registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
+          _ImageAniDbProvider(),
+          _TwoBackdropTmdbProvider(),
+        ]),
+        assetDownloader: downloader,
+      );
+    });
+
+    Future<void> configure(
+      SourceLibraryRow source, {
+      bool writeImages = true,
+      String imagePolicy = 'missingOnly',
+    }) async {
+      await db.upsertVideoSourceScrapeSettings(
+        VideoSourceScrapeSettingsCompanion.insert(
+          sourceId: Value<int>(source.id),
+          writeNfo: const Value<bool>(false),
+          writeImages: Value<bool>(writeImages),
+          imagePolicy: Value<String>(imagePolicy),
+          updatedAt: 2,
+        ),
+      );
+    }
+
+    test('来源在写入阶段离线，不下载别名图片，保留已入库资料并报目录错误', () async {
+      final Directory movies = await root.createTemp('movies');
+      final SourceLibraryRow source = await _createMovieSource(
+        db,
+        movies,
+        provider: VideoMetadataProviderKind.anidb,
+      );
+      await configure(source);
+      final SourceScrapeReport report = await coordinator.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (VideoSourceScrapeProgress progress) {
+          if (progress.phase == VideoSourceScrapePhase.writingSidecars &&
+              movies.existsSync()) {
+            movies.renameSync(p.join(root.path, 'offline'));
+          }
+        },
+      );
+      expect(downloader.urls, isEmpty);
+      expect(report.succeededWorks, 1);
+      expect(report.failedWorks, 0);
+      expect(report.imagesWritten, 0);
+      expect(report.errors.single.path, movies.path);
+      expect(report.errors.single.message, contains('来源根目录不存在'));
+      final VideoMetadataWorkRow stored = (await db.getVideoMetadataWorkByBook(
+        'movie-book',
+      ))!;
+      final List<VideoMetadataImageRow> images = await db
+          .getVideoMetadataImages(workId: stored.id);
+      expect(images.first.remoteUrl, 'https://images.test/best.jpg');
+      expect(images.first.localPath, isNull);
+      expect(await db.getVideoSidecarArtifacts(), isEmpty);
+    });
+
+    test('关闭写图或策略为 skip 时不预检、不下载，库内仍正常刮削', () async {
+      final Directory movies = await root.createTemp('movies');
+      final Directory offline = Directory(p.join(root.path, 'offline'));
+      final SourceLibraryRow source = await _createMovieSource(
+        db,
+        movies,
+        provider: VideoMetadataProviderKind.anidb,
+      );
+      for (final bool enabled in <bool>[false, true]) {
+        await configure(
+          source,
+          writeImages: enabled,
+          imagePolicy: enabled ? 'skip' : 'missingOnly',
+        );
+        final SourceScrapeReport report = await coordinator.scrapeSource(
+          source,
+          cancellationToken: VideoSourceScrapeCancellationToken(),
+          onProgress: (VideoSourceScrapeProgress progress) {
+            if (progress.phase == VideoSourceScrapePhase.writingSidecars &&
+                movies.existsSync()) {
+              movies.renameSync(offline.path);
+            }
+          },
+        );
+        if (await offline.exists()) await offline.rename(movies.path);
+        expect(report.succeededWorks, 1);
+        expect(report.errors, isEmpty);
+        expect(report.imagesWritten, 0);
+        expect(downloader.urls, isEmpty);
+      }
+      expect(await db.getVideoMetadataWorkByBook('movie-book'), isNotNull);
+    });
+
+    VideoSourceScrapeCoordinator seasonCoordinator() =>
+        VideoSourceScrapeCoordinator(
+          primaryProvider: VideoMetadataProviderKind.anidb,
+          database: db,
+          config: const VideoSourceScrapeGlobalConfig(),
+          registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
+            _PrimaryContinuationProvider(),
+            _SeasonImagesTmdbProvider(),
+          ]),
+          assetDownloader: downloader,
+        );
+
+    test('下载季海报时季目录离线，跳过后续剧照，旧目标在写入时拒绝且只报一次', () async {
+      final fixture = await _createContinuationSource(db, root);
+      await configure(fixture.source);
+      final Directory season = Directory(
+        p.join(root.path, 'Show', 'Season 02'),
+      );
+      final String offline = p.join(root.path, 'offline');
+      downloader.onDownload = (String url) {
+        if (url == 'https://images.test/season') season.renameSync(offline);
+      };
+      final SourceScrapeReport report = await seasonCoordinator().scrapeSource(
+        fixture.source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+      expect(downloader.urls, <String>['https://images.test/season']);
+      expect(report.succeededWorks, 1);
+      expect(report.failedWorks, 0);
+      expect(report.imagesWritten, 1);
+      expect(report.errors.single.path, p.join(season.path, 'poster.jpg'));
+      expect(report.errors.single.message, contains('父目录不存在'));
+      expect(
+        await File(
+          p.join(root.path, 'Show', 'season02-poster.jpg'),
+        ).readAsBytes(),
+        downloader.bytesForBest,
+      );
+      expect(await season.exists(), isFalse);
+      expect(await File(p.join(offline, 'poster.jpg')).exists(), isFalse);
+      expect(await db.getVideoSidecarArtifacts(), hasLength(1));
+    });
+
+    test('季目录失效只写剧集根，跳过无目标图种和失效目录独占的下载', () async {
+      final fixture = await _createContinuationSource(db, root);
+      final SourceLibraryRow source = fixture.source;
+      await configure(source);
+      final Directory season = Directory(
+        p.join(root.path, 'Show', 'Season 02'),
+      );
+      final Directory offline = Directory(p.join(root.path, 'offline'));
+      downloader.extension = '.png';
+      final VideoSourceScrapeCoordinator tv = seasonCoordinator();
+      final SourceScrapeReport report = await tv.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (VideoSourceScrapeProgress progress) {
+          if (progress.phase == VideoSourceScrapePhase.writingSidecars &&
+              season.existsSync()) {
+            season.renameSync(offline.path);
+          }
+        },
+      );
+      expect(report.succeededWorks, 1);
+      expect(report.failedWorks, 0);
+      expect(downloader.urls, <String>['https://images.test/season']);
+      expect(report.errors.single.path, season.path);
+      expect(report.errors.single.message, contains('父目录不存在'));
+      expect(report.imagesWritten, 1);
+      expect(
+        await File(
+          p.join(root.path, 'Show', 'season02-poster.png'),
+        ).readAsBytes(),
+        downloader.bytesForBest,
+      );
+      expect(await season.exists(), isFalse);
+
+      await offline.rename(season.path);
+      downloader.urls.clear();
+      final SourceScrapeReport retry = await tv.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+      expect(retry.errors, isEmpty);
+      expect(downloader.urls, <String>[
+        'https://images.test/season',
+        'https://images.test/still',
+      ]);
+      expect(retry.imagesWritten, 2);
+      expect(await File(p.join(season.path, 'poster.png')).exists(), isTrue);
+      expect(
+        await File(p.join(season.path, 'Show S02E01.png')).exists(),
+        isTrue,
+      );
+    });
+  });
+
   // v187 段 8 来源锁：用户在「横幅…」里给作品选的横幅（media_images.user_chosen）不被
   // 重刮覆盖；移除（解锁）后下一次刮削照常写回刮削背景。
   test('重刮保留用户选的横幅；移除后重刮写回刮削背景', () async {
@@ -1803,6 +2008,64 @@ void main() {
                 case final VideoScrapeAiIdentityNote note)
               note,
         ];
+
+    test('外部 AI 说「不用认」：运行记录改成 AI 没认出来，同一问不再发给提供商', () async {
+      final SourceLibraryRow source = await _createMovieSource(
+        db,
+        root,
+        provider: VideoMetadataProviderKind.anidb,
+      );
+      int paid = 0;
+      final VideoSourceScrapeCoordinator coordinator = await buildCoordinator(
+        _CatalogConfirmationAniDbProvider(),
+        decider: (AiVideoIdentityQuery query) async {
+          if (aiRequestHandedToAgent(
+            AiFeature.videoIdentify,
+            const <AiChatMessage>[AiChatMessage.user('{}')],
+          )) {
+            throw const AiChatFailure(kAiHandedToAgentCode);
+          }
+          paid++;
+          return null;
+        },
+      );
+      Future<SourceScrapeReport> scrape() => coordinator.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+      final AiCallContext context = AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{'videoIdentify': AiRoute.agent},
+      );
+      VideoScrapeAiOutcome? outcomeOf(SourceScrapeReport report) =>
+          <VideoScrapeAiOutcome?>[
+            for (final SourceScrapeIssue issue in <SourceScrapeIssue>[
+              ...report.warnings,
+              ...report.errors,
+            ])
+              if (parseVideoScrapePendingNote(issue.message)
+                  case final VideoScrapePendingNote note)
+                note.aiOutcome,
+          ].firstOrNull;
+      Future<SourceScrapeReport> stored() async => decodeSourceScrapeReport(
+        (await db.select(db.videoSourceScrapeRuns).get()).last.summaryJson,
+      )!;
+
+      expect(
+        outcomeOf(await context.run(scrape)),
+        isNot(VideoScrapeAiOutcome.declined),
+      );
+      expect(context.pending.total, greaterThan(0));
+      for (final Map<String, Object?> item
+          in (context.pending.page()['aiPending']! as List<Object?>)
+              .cast<Map<String, Object?>>()) {
+        await context.pending.done(item['n']! as int);
+      }
+      expect(outcomeOf(await stored()), VideoScrapeAiOutcome.declined);
+      expect(outcomeOf(await scrape()), VideoScrapeAiOutcome.declined);
+      expect(paid, 0);
+    });
 
     test('高置信判定：不弹人工确认，绑定该候选并在运行记录留 ai:matched 标记', () async {
       final SourceLibraryRow source = await _createMovieSource(
@@ -3429,6 +3692,34 @@ class _ContinuationTmdbProvider implements VideoMetadataProvider {
   void close() {}
 }
 
+class _SeasonImagesTmdbProvider extends _ContinuationTmdbProvider {
+  @override
+  VideoMetadataWork get work => super.work.copyWith(
+    images: const <VideoMetadataImage>[
+      VideoMetadataImage(
+        kind: VideoMetadataImageKind.cover,
+        url: 'https://images.test/season',
+        provider: VideoMetadataProviderKind.tmdb,
+        seasonNumber: 2,
+      ),
+      VideoMetadataImage(
+        kind: VideoMetadataImageKind.thumb,
+        url: 'https://images.test/still',
+        provider: VideoMetadataProviderKind.tmdb,
+        seasonNumber: 2,
+        episodeNumber: 1,
+      ),
+      VideoMetadataImage(
+        kind: VideoMetadataImageKind.logo,
+        url: 'https://images.test/unsupported',
+        provider: VideoMetadataProviderKind.tmdb,
+        seasonNumber: 2,
+        episodeNumber: 1,
+      ),
+    ],
+  );
+}
+
 class _YearCapturingAniDbProvider implements VideoMetadataProvider {
   final List<int?> searchYears = <int?>[];
 
@@ -4004,14 +4295,17 @@ class _TwoBackdropTmdbProvider implements VideoMetadataProvider {
 
 class _RecordingAssetDownloader extends VideoMetadataAssetDownloader {
   final List<String> urls = <String>[];
+  String extension = '.jpg';
+  void Function(String url)? onDownload;
   final Uint8List bytesForBest = Uint8List.fromList(<int>[0xff, 0xd8, 0xff, 1]);
 
   @override
   Future<VideoMetadataDownloadedAsset> download(String url) async {
     urls.add(url);
+    onDownload?.call(url);
     return VideoMetadataDownloadedAsset(
       bytes: bytesForBest,
-      extension: '.jpg',
+      extension: extension,
       contentType: 'image/jpeg',
     );
   }

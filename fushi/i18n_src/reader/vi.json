@@ -306,7 +306,7 @@
   "reader_timer_show": "Hiển thị bộ đếm thời gian đọc",
   "reader_toolbar_style_docked": "Cố định",
   "reader_toolbar_style_floating": "Nổi",
-  "reader_toolbar_style_hint": "Thanh công cụ nổi lơ lửng trên trang và ẩn khi chạm; thanh cố định trải hết chiều rộng.",
+  "reader_toolbar_style_hint": "Thanh công cụ nổi lơ lửng trên trang và ẩn khi chạm; thanh cố định trải hết chiều rộng và không che văn bản.",
   "reader_toolbar_style_title": "Kiểu thanh công cụ",
   "reader_toolbars_hide": "Ẩn thanh trên và thanh dưới",
   "reader_toolbars_hide_ball_off": "Bóng nổi trong ứng dụng đang tắt nên các thanh vẫn hiển thị",

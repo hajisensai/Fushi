@@ -243,8 +243,6 @@ abstract final class StatFactReads {
       '收藏句旧版存放的偏好键名恰好也叫 favorite_sentences（冻结的存量偏好键，'
       '指的是偏好不是表）';
 
-  static const String _backupRestore = '恢复：按表名数行数做恢复前后核对、整表替换收藏句内容（整库备份的本职）';
-
   static const String _backupTableRules = '备份分类表：表名 → 备份类别（只登记表名，不读行）';
 
   static const String _migrationManifest = '迁移清单：列出随库核对行数的表名（只登记表名，不读行）';
@@ -494,12 +492,6 @@ abstract final class StatFactReads {
       'video_watch_statistics',
       1,
       _backupService,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'favorite_sentences',
-      3,
-      _backupRestore,
     ),
     Allowance(
       'fushi/lib/src/sync/backup_service/table_rules.part.dart',

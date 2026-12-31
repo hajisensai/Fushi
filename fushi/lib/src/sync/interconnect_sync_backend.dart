@@ -49,6 +49,8 @@ import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
     show SourceShareRemote;
+import 'package:fushi_engine/sync/interconnect_p2p.dart'
+    show parseInterconnectP2pUrl;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
@@ -975,10 +977,16 @@ abstract class _InterconnectSession extends SyncRemote
       final String? token = interconnectTokenFor(candidate);
       if (token == null) continue;
       final String baseUrl;
-      try {
-        baseUrl = WebDavOps.normalizeUrl(candidate.url);
-      } on SyncBackendError {
-        continue; // malformed URL — keep looking for a usable handle
+      if (parseInterconnectP2pUrl(candidate.url) != null) {
+        // 只剩隧道地址的 host 同样算「已配置」。暂定地址只用来占位（不拿它拨号），
+        // 记持久的 `p2p://`；转发口由 [_ensureResolved] 选路时才开。
+        baseUrl = candidate.url;
+      } else {
+        try {
+          baseUrl = WebDavOps.normalizeUrl(candidate.url);
+        } on SyncBackendError {
+          continue; // malformed URL — keep looking for a usable handle
+        }
       }
       _bindSession(
         InterconnectHostRef.ofRow(candidate),
@@ -1849,6 +1857,11 @@ abstract class _InterconnectSession extends SyncRemote
   /// 指纹的裸 WebDavOps 会在自签 TLS 握手处失败，把「其实能连」的 host 误报成
   /// 连接失败（TODO-1330 / BUG：测试连接对已配对 https host 恒失败）。指纹非空 →
   /// pinned client（仅接受指纹相等的自签证书）；null → 明文 http 老路径不变。
+  ///
+  /// [url] 是可拨地址：`p2p://` 由调用方先经 [resolveInterconnectTransport] 换成本地
+  /// 转发口。经转发口的请求要先等隧道打洞 / 接上中继，期限取会话选路问一台 host 的
+  /// 那一档（[InterconnectSyncBackend.sessionProbeTimeout]），不用直连的 2 秒——否则
+  /// 真实同步连得上的隧道在这里恒报超时。
   Future<void> testConnection({
     required String url,
     required String token,
@@ -1860,7 +1873,9 @@ abstract class _InterconnectSession extends SyncRemote
         token: token,
         fingerprint: fingerprint,
       ),
-      timeout: InterconnectSyncBackend.probeTimeout,
+      timeout: interconnectPersistedUrl(url).startsWith('p2p://')
+          ? InterconnectSyncBackend.sessionProbeTimeout
+          : InterconnectSyncBackend.probeTimeout,
     );
   }
 }

@@ -93,7 +93,8 @@ Future<void> main(List<String> args) async {
     // 3. 文件名/路径解析（Rust fushi_compute）
     final Stopwatch parseSw = Stopwatch()..start();
     final List<VideoNameInfo> parsed = <VideoNameInfo>[
-      for (final String path in videoPaths) parseVideoPath(path),
+      for (final String path in videoPaths)
+        parseVideoPath(path, directorySeason: null),
     ];
     parseSw.stop();
 

@@ -32,7 +32,7 @@ void main() {
       if (norm.endsWith(singleParser.substring(2))) continue;
       // 浏览器扩展的 HTTP 端点 `GET /api/media/dictionary?dictionary=&path=&ink=`
       // 是另一种 URL 形状（同一个 inkDictionaryMedia 出口）。
-      if (norm.endsWith('fushi_sync_server/lookup.part.dart')) continue;
+      if (norm.endsWith('sync/remote_lookup_routes.dart')) continue;
       final List<String> lines = const LineSplitter().convert(f.masked);
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i].trimLeft();

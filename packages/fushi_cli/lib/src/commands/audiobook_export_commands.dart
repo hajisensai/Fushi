@@ -26,6 +26,15 @@ const List<CtlCommandSpec> audiobookExportCommands = <CtlCommandSpec>[
     render: _renderSrt,
   ),
   CtlCommandSpec(
+    name: 'export-transcript',
+    summary: '把转完、还没挂到书上的转录结果导出成 SRT',
+    usage: '(<音频文件…> | --job <任务 id>) --out <文件.srt>',
+    configure: _configureTranscript,
+    op: AudiobookExportOps.transcript,
+    call: _callTranscript,
+    render: _renderTranscript,
+  ),
+  CtlCommandSpec(
     name: 'cues',
     summary: '列出有声书的句子（序号给 clip 用）',
     usage: '<key>',
@@ -116,6 +125,35 @@ CtlOpCall _callM4b(CtlCommandContext c) => CtlOpCall(
 
 CtlOpCall _callSrt(CtlCommandContext c) =>
     CtlOpCall(pathArgs: _key(c), args: _out(c, AudiobookExportOps.srtOut));
+
+void _configureTranscript(ArgParser parser) {
+  _configureOut(parser);
+  parser
+    ..addOption('job', help: '转录任务 id（audiobook jobs 里的），用它的音频')
+    ..addOption('language', help: '转录时选的语言（如 ja；缺省取最近转完的那份）');
+}
+
+CtlOpCall _callTranscript(CtlCommandContext c) {
+  final String? job = c.option('job')?.trim();
+  final String? language = c.option('language')?.trim();
+  final List<String> audio = c.rest;
+  if ((job == null || job.isEmpty) == audio.isEmpty) {
+    throw const CtlUsageError('音频文件与 --job 恰给一样');
+  }
+  return CtlOpCall(
+    args: <String, Object?>{
+      if (audio.isEmpty)
+        AudiobookExportOps.job.name: job
+      else
+        AudiobookExportOps.audio.name: <String>[
+          for (final String path in audio) ctlAbsolutePath(path),
+        ],
+      if (language != null && language.isNotEmpty)
+        AudiobookExportOps.language.name: language,
+      ..._out(c, AudiobookExportOps.srtOut),
+    },
+  );
+}
 
 void _configureCues(ArgParser parser) => parser
   ..addOption('query', abbr: 'q', help: '只列含这段文字的句子')
@@ -211,6 +249,10 @@ String renderAudiobookExportTask(Object? data) {
 
 String _renderSrt(Object? data) => data is Map
     ? '${renderAudiobookExportResult(data)}，${data['cues']} 句'
+    : renderCtlJson(data);
+
+String _renderTranscript(Object? data) => data is Map
+    ? '${renderAudiobookExportResult(data)}，语言 ${data['language']}'
     : renderCtlJson(data);
 
 String _renderCues(Object? data) {

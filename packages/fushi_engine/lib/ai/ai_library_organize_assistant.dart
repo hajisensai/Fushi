@@ -241,10 +241,7 @@ class AiOrganizeReply {
 }
 
 AiProviderConfig? resolveLibraryOrganizeAiProvider(AiSettingsSource settings) =>
-    settings.aiFeatureAssignments.resolve(
-      AiFeature.libraryOrganize,
-      settings.aiProviders,
-    );
+    settings.resolveAiFeatureProvider(AiFeature.libraryOrganize);
 
 String buildAiLibraryOrganizeSystemPrompt(String domain) {
   final String what = switch (domain) {

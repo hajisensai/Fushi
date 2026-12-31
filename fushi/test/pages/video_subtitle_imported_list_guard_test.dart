@@ -371,7 +371,7 @@ void main() {
       // 而不是块外的某处——块外清等于每次 load 都清，同一视频重载也会把刚下的档冲掉。
       final String localReset = region(
         'if (clipExportSourceChanged) {',
-        '_currentSubtitleSource = externalSubtitlePath ?? _currentSubtitleSource;',
+        'if (restores?.primary.holds ?? false) {',
       );
       expect(
         localReset.contains('_subtitleMenuSourcesPath = null;'),

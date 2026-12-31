@@ -133,13 +133,42 @@ class IntervalCoverage {
   bool covers(int start, int end) =>
       end <= start || covered(start, end) == end - start;
 
-  /// 与 `(-∞, position)` 的交集（新对象）：`ReadUnitLedger` 用它取「当前位置之前
-  /// 翻过的部分」作为应入账集合。
+  /// 与 `(-∞, position)` 的交集（新对象）。
   IntervalCoverage clipBelow(int position) {
     final IntervalCoverage out = IntervalCoverage();
     for (final (int s, int e) in _ranges) {
       if (s >= position) break;
       out._ranges.add((s, e < position ? e : position));
+    }
+    return out;
+  }
+
+  /// 仅替换 `[start, end)` 内的覆盖，区间外沿用原值。省略 [source] 时清空这一段。
+  /// 三段已各自有序，只需合并接缝，跳过许多离散区间也只线性扫描。
+  IntervalCoverage replacingRange(
+    int start,
+    int end, {
+    IntervalCoverage? source,
+  }) {
+    if (end <= start) return copy();
+    final IntervalCoverage out = clipBelow(start);
+    void append(int lo, int hi) {
+      if (out._ranges.isNotEmpty && out._ranges.last.$2 == lo) {
+        out._ranges.last = (out._ranges.last.$1, hi);
+      } else {
+        out._ranges.add((lo, hi));
+      }
+    }
+
+    if (source != null) {
+      for (final (int s, int e) in source._ranges) {
+        if (e <= start) continue;
+        if (s >= end) break;
+        append(s < start ? start : s, e > end ? end : e);
+      }
+    }
+    for (final (int s, int e) in _ranges) {
+      if (e > end) append(s < end ? end : s, e);
     }
     return out;
   }

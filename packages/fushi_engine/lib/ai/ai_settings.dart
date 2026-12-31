@@ -23,3 +23,15 @@ abstract interface class AiSettingsSource {
   /// 通用联网搜索后端；null 或 `!isUsable` = 不联网搜索。
   WebSearchConfig? get aiWebSearch;
 }
+
+/// 「某个功能该问哪家 AI」的唯一解析口：调用层与宿主都从这里取，不自己拿指派表去解
+/// （`fushi/test/ops/ai_route_guard_test.dart`）。
+extension AiFeatureProviderResolution on AiSettingsSource {
+  /// 这次调用里 [feature] 该问谁（外部 AI 自己做时是占位提供商）；null = 没指派可用的。
+  AiProviderConfig? resolveAiFeatureProvider(AiFeature feature) =>
+      aiFeatureAssignments.resolve(feature, aiProviders);
+
+  /// [feature] 配的是哪家，不看这次调用由谁做：给人看的名字、配置有没有换过。
+  AiProviderConfig? configuredAiFeatureProvider(AiFeature feature) =>
+      aiFeatureAssignments.configured(feature, aiProviders);
+}

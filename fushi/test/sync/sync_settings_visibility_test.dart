@@ -142,6 +142,8 @@ void main() {
         // 时机（自动 + 手动）；§5 是显式动作行。
         expect(idsOf(dest.sections[1]), <String>[
           'sync.statistics',
+          // 云通道的收藏夹（BUG-2421）；互联通道的在互联页。
+          'sync.favorites',
           // 「同步设置」（反馈 AWp-0BtDDv，默认关）：可移植偏好设置跨设备 LWW，
           // 云与互联共用、不设 visible 门控。
           'sync.settings',

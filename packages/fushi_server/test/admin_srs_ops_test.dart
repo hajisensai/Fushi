@@ -107,6 +107,7 @@ void main() {
         }),
         downloads: () => null,
         jobs: () => null,
+        database: () => throw StateError('unused'),
         dictionaries: () => null,
       ),
     );

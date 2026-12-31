@@ -325,10 +325,11 @@ jobs:
       # them. Take only those files from this workflow's exact commit through
       # a separate sparse checkout, so nothing depends on scripts in the source
       # tree being built; HEAD, the source .fvmrc and the Anki pin stay intact.
-      # Cleanup: delete these two steps once SERVER_BUILD_FLOOR contains
-      # rust-toolchain.toml (every buildable source then has the installers).
+      # Older releases also lack the shared smoke probe. Don't overwrite a
+      # source tag's pinned toolchain when only the probe is missing.
+      # Remove these steps once SERVER_BUILD_FLOOR has both files.
       - name: Check out toolchain files for older source tags
-        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        if: ${{ success() && (hashFiles('rust-toolchain.toml') == '' || hashFiles('.github/scripts/server_smoke_status.sh') == '') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env:
           FUSHI_CI_EFFECT: none
@@ -343,16 +344,23 @@ jobs:
             /.github/actions/setup-fushi-rust/
             /.github/actions/setup-fushi-flutter/
             /.github/actions/ensure-unzip/
+            /.github/scripts/server_smoke_status.sh
       - name: Provide toolchain files for older source tags
-        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        if: ${{ success() && (hashFiles('rust-toolchain.toml') == '' || hashFiles('.github/scripts/server_smoke_status.sh') == '') }}
         shell: bash
         env:
           FUSHI_CI_EFFECT: none
         run: |
           set -euo pipefail
-          cp .ci-toolchain/rust-toolchain.toml rust-toolchain.toml
-          mkdir -p .github/actions
-          cp -R .ci-toolchain/.github/actions/setup-fushi-rust .ci-toolchain/.github/actions/setup-fushi-flutter .ci-toolchain/.github/actions/ensure-unzip .github/actions/
+          if [[ ! -f rust-toolchain.toml ]]; then
+            cp .ci-toolchain/rust-toolchain.toml rust-toolchain.toml
+            mkdir -p .github/actions
+            cp -R .ci-toolchain/.github/actions/setup-fushi-rust .ci-toolchain/.github/actions/setup-fushi-flutter .ci-toolchain/.github/actions/ensure-unzip .github/actions/
+          fi
+          if [[ ! -f .github/scripts/server_smoke_status.sh ]]; then
+            mkdir -p .github/scripts
+            cp .ci-toolchain/.github/scripts/server_smoke_status.sh .github/scripts/
+          fi
           rm -rf .ci-toolchain
       - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
@@ -582,8 +590,7 @@ jobs:
           build/fushi_server_linux/bundle/bin/fushi_server serve --config "$cfg/fushi_server.yaml" > "$cfg/serve.log" 2>&1 &
           pid=$!
           trap 'kill $pid 2>/dev/null || true' EXIT
-          for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:48780/ && break; sleep 0.5; done
-          status="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/status)"
+          status="$(bash .github/scripts/server_smoke_status.sh "$pid" "$cfg/serve.log")"
           # 按 JSON 结构判（jq -e），不按字面排版 grep（排版一变就误判；build-multiplatform.yml 同一组冒烟）。
           jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
           models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"

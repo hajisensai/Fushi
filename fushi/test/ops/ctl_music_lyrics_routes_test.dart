@@ -13,7 +13,6 @@ import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
-import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart';
 import 'package:fushi/src/ops/op_gates.dart';
 

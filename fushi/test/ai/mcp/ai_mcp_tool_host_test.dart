@@ -23,6 +23,15 @@ class _UnusedRef implements WidgetRef {
       throw UnsupportedError('构造操作目录时不应访问 ref');
 }
 
+/// 键是 `leak`（或配对）时走到没声明的 AI 功能，又把异常吞掉。
+void _leakAi(CtlCall call) {
+  final String? key = call.params['key'];
+  if (key != null && key != 'leak') return;
+  try {
+    AiCallContext.current!.refuseUndeclared('g');
+  } on Object catch (_) {}
+}
+
 /// 小目录：可撤销写（与真实 settings.set 同一撤销形态）、不可逆删文件（带表态
 /// 参数）、装扩展（write + confirm，带表态参数）、所在模块可被关掉的写
 /// （[moduleOn] 为 false 时不可用）。
@@ -34,14 +43,20 @@ OpInvoker _invoker(
   bool Function() moduleOn,
 ) {
   final List<CtlRoute> routes = <CtlRoute>[
-    CtlRoute.get(
-      '/api/admin/settings/:key',
-      (CtlCall call) async => <String, Object?>{
+    CtlRoute.get('/api/admin/settings/:key', (CtlCall call) async {
+      _leakAi(call);
+      return <String, Object?>{
         'value': store[call.params['key']],
-      },
-    ),
+        if (call.params['key'] == 'leak') 'apiKey': 'S3CRET',
+      };
+    }),
+    CtlRoute.get('/api/admin/pairing', (CtlCall call) async {
+      _leakAi(call);
+      return <String, Object?>{'code': 'S3CRET'};
+    }),
     CtlRoute.put('/api/admin/settings/:key', (CtlCall call) async {
       store[call.params['key']!] = call.body['value'];
+      _leakAi(call);
       return <String, Object?>{'value': store[call.params['key']]};
     }),
     CtlRoute.post('/api/admin/files/:name/delete', (CtlCall call) async {
@@ -65,6 +80,13 @@ OpInvoker _invoker(
   ];
   return OpInvoker(
     OpCatalog.build(routes, <OpDescription>[
+      const OpDescription(
+        id: 'pairing.create',
+        method: 'GET',
+        pattern: '/api/admin/pairing',
+        summary: 'One-time code.',
+        sensitiveResult: true,
+      ),
       const OpDescription(
         id: 'settings.get',
         method: 'GET',
@@ -347,15 +369,78 @@ void main() {
       await db.close();
     });
 
-    test('清单 = 目录工具 + undo_action', () {
+    test('清单 = 目录工具 + guide + undo_action', () {
       expect(host.listTools().map((McpTool t) => t.name).toList(), <String>[
         'files__delete',
         'online__extension__install',
         'settings__get',
         'settings__set',
         'video__file__rename',
+        kMcpGuideTool,
         kAiMcpUndoTool,
       ]);
+    });
+
+    test('漏声明 AI 的错误里带出的结果与成功结果一样脱敏，一次性凭据不带', () async {
+      final AiAgentToolbox external = AiAgentToolbox(
+        invoker: _invoker(store, deleted, installed, renamed, () => moduleOn),
+        database: db,
+        skills: const <AiAgentAppSkill>[],
+        origin: CtlCallOrigin.mcp,
+      );
+      addTearDown(external.dispose);
+      store['leak'] = 'seen';
+      Future<AgentToolResult> run(String name, Map<String, Object?> args) =>
+          external.execute(
+            AgentToolInvocation(sessionId: 's', name: name, arguments: args),
+          );
+
+      // 只读：没记账，结果照样要脱敏。
+      final AgentToolResult read = await run('settings.get', <String, Object?>{
+        'key': 'leak',
+      });
+      expect(read.errorCode, 'ai_route_undeclared');
+      expect(read.errorDetails!['result'], <String, Object?>{
+        'value': 'seen',
+        'apiKey': '<redacted>',
+      });
+      // 只读且结果是一次性凭据：整份不带。
+      final AgentToolResult code = await run(
+        'pairing.create',
+        const <String, Object?>{},
+      );
+      expect(code.errorCode, 'ai_route_undeclared');
+      expect(
+        '${code.errorDetails} ${code.errorMessage}',
+        isNot(contains('S3CRET')),
+      );
+      expect(code.errorDetails, containsPair('resultWithheld', true));
+      expect(await db.listAiAgentActions(), isEmpty);
+
+      // 写：照记一笔，能撤销。
+      final AgentToolResult write = await run('settings.set', <String, Object?>{
+        'key': 'leak',
+        'value': 'new',
+      });
+      expect(write.errorCode, 'ai_route_undeclared');
+      final AiAgentActionRow row = (await db.listAiAgentActions()).single;
+      expect(write.errorDetails!['undoActionId'], row.id);
+      expect((await external.undo('${row.id}')).status, AgentUndoStatus.done);
+      expect(store['leak'], 'seen');
+    });
+
+    test('guide：读得到内置流程，不弹确认、不记账', () async {
+      final McpToolResult result = await host.callTool(
+        kMcpGuideTool,
+        const <String, Object?>{'topic': 'audiobook'},
+        _ctx,
+      );
+      expect(result.isError, isFalse);
+      expect(
+        (result.data! as Map<String, Object?>)['text'],
+        contains('tts.studio.render'),
+      );
+      expect(kAiMcpServerInstructions, contains(kMcpGuideTool));
     });
 
     test('不可用的操作：清单里没有，按名字硬调也被拒，不执行、不记账', () async {

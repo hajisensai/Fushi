@@ -676,10 +676,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final CustomThemeAiProviderResolver? injected = widget.resolveAiProvider;
     if (injected != null) return injected();
     final PreferencesRepository prefs = appModelNoUpdate.prefsRepo;
-    return prefs.aiFeatureAssignments.resolve(
-      AiFeature.customTheme,
-      prefs.aiProviders,
-    );
+    return prefs.resolveAiFeatureProvider(AiFeature.customTheme);
   }
 
   Future<void> _runAi() async {
@@ -702,7 +699,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.customTheme);
     final CustomThemeEntry before = _buildEntry();
     final Color? audioBefore = _overrides[_ThemeRole.audioHighlight];
     try {
@@ -855,13 +853,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                 FushiFilledButton.icon(
                   key: const ValueKey<String>('custom-theme-ai-generate'),
                   onPressed: _aiBusy ? null : () => unawaited(_runAi()),
-                  icon: _aiBusy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const FushiIcon(FushiIcons.ai),
+                  busy: _aiBusy,
+                  icon: const FushiIcon(FushiIcons.ai),
                   label: Text(t.ai_assist_generate),
                 ),
               ],

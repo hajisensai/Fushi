@@ -73,6 +73,7 @@ import 'package:fushi/src/sync/webdav_sync_backend.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
 import 'package:fushi/src/pages/implementations/name_input_dialog.dart';
+import 'package:fushi/src/pages/implementations/removed_source_items_dialog.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
@@ -1233,6 +1234,16 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
                 ),
           disabledReason: globalBlockedReason,
         ),
+      // 从库里移除过、文件还在来源里的条目：看得到、恢复得了。音乐的移除是曲目自己的软删 /
+      // 隐藏（音乐库里有「已隐藏的曲目」），不走这里。
+      if (row.mediaKind != SourceLibraryKind.music.dbValue)
+        _SourceRowMenuAction(
+          key: ValueKey<String>('media_source_removed_items_${row.id}'),
+          label: t.media_source_removed_title,
+          icon: FushiIcons.history,
+          onTap: busy ? null : () => _openRemovedItems(row),
+          disabledReason: globalBlockedReason,
+        ),
       // 自动扫描（v157）：启动 / 回前台时按节流自动重扫，全部来源种类都有。
       _SourceRowMenuAction(
         key: ValueKey<String>('media_source_auto_scan_${row.id}'),
@@ -2175,6 +2186,16 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     );
     if (!mounted || !confirmed) return;
     await _rescan(row, restoreDissolvedGroups: true);
+  }
+
+  /// 「已移除的条目」：恢复了任何一条就重扫这个来源，把它加回库里。
+  Future<void> _openRemovedItems(SourceLibraryRow row) async {
+    final bool restored = await showRemovedSourceItemsDialog(
+      context: context,
+      database: _db,
+      sourceId: row.id,
+    );
+    if (mounted && restored) await _rescan(row);
   }
 
   /// 重新扫描一个来源：行级 loading → scanner.scan（内部吞异常写 lastScanError）→
@@ -3506,13 +3527,8 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       secondaryActions: <Widget>[
         FushiFilledButton.tonalIcon(
           onPressed: _testing ? null : _testConnection,
-          icon: _testing
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: FushiCircularProgressIndicator(strokeWidth: 2),
-                )
-              : const FushiIcon(FushiIcons.lan, size: 18),
+          busy: _testing,
+          icon: const FushiIcon(FushiIcons.lan, size: 18),
           label: Text(t.sync_test_connection),
         ),
       ],

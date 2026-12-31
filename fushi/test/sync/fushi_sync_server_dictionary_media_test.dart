@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/remote_lookup_routes.dart'
+    show kDictionaryMediaContentSecurityPolicy;
 import '../support/app_host_test_assembly.dart';
 
 /// TODO-1215: GET /api/media/dictionary serves dictionary media (gaiji /
@@ -80,6 +82,13 @@ void main() {
     expect(res.statusCode, 200);
     expect(res.headers.contentType?.mimeType, 'image/svg+xml');
     expect(res.headers.value('access-control-allow-origin'), '*');
+    // 词典 SVG 当网页打开也不能执行脚本（与 FushiApiServer 同一个出口，
+    // 细项见 fushi_api_server_dictionary_media_test.dart）。
+    expect(
+      res.headers.value('content-security-policy'),
+      kDictionaryMediaContentSecurityPolicy,
+    );
+    expect(res.headers.value('x-content-type-options'), 'nosniff');
     final List<int> body = await res.fold<List<int>>(
       <int>[],
       (List<int> a, List<int> b) => a..addAll(b),

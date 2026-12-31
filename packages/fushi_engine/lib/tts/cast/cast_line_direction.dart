@@ -41,6 +41,12 @@ abstract final class CastLineLimits {
   static const int maxToneChars = 40;
 }
 
+/// AI 回复里存下来时会截断的文字字段 → 上限；占位标记还原时按它先截好
+/// （`SettingMap.restoreJson` 的 `maxChars`）。新增会截断的字段要登记在这里。
+const Map<String, int> kCastReplyMaxChars = <String, int>{
+  'tone': CastLineLimits.maxToneChars,
+};
+
 /// 语气说明：去首尾空白、截到 [CastLineLimits.maxToneChars]；空或不是字符串返回 null。
 String? castToneOf(Object? raw) {
   if (raw is! String) return null;

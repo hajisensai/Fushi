@@ -811,12 +811,28 @@ async function loadLibraries(){
   if ($('#libs .kit-menu:not([hidden])')) return;
   $('#libs').innerHTML = r.libraries.map(l=>`<div class="setting-row"><div class="list-lead">${icon(KIND_ICON[l.kind]||'libraries')}</div><div class="setting-copy"><strong>${esc(folderName(l.path))}${l.exists?tag('ok', T('存在')):tag('err', T('目录不存在'))}${l.enabled?'':tag('', T('禁用'))}</strong><small>${esc([KIND_LABEL[l.kind]||l.kind, l.id===folderName(l.path)?'':l.id].filter(Boolean).join(' · '))}</small><small>${esc(l.path)}</small></div><div class="setting-trail more"><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item" data-rm="${esc(l.id)}">${esc(T('移除'))}</button><button role="menuitem" class="kit-menu-item danger-button" data-purge="${esc(l.id)}">${esc(T('移除并清理'))}</button></div></div></div>`).join('') || empty(T('还没有扫描根'), 'libraries');
   bindMoreMenus($('#libs'));
+  loadRemoved();
   $('#libs').querySelectorAll('[data-rm]').forEach(b=>b.onclick=guard(async()=>{ if(!await ask(T('从配置移除该库根？（不删文件、不删已入库条目）'), true)) return; await del('libraries/'+encodeURIComponent(b.dataset.rm)); toast(T('已移除')); loadLibraries(); }));
   $('#libs').querySelectorAll('[data-purge]').forEach(b=>b.onclick=guard(async()=>{ if(!await ask(T('移除该库根，并清理「文件已消失」的条目？\n只回收条目与其刮削资料 / 正文副本，不删任何源文件。\n注意：目录若只是没挂载，其下条目也会被当成已删除。'), true)) return; const r=await del('libraries/'+encodeURIComponent(b.dataset.purge)+'?purge=true'); const p=r&&r.purge; toast(p?(p.skipped?T('未清理：{0}', p.reason||T('被护栏拦下')):T('已清理 {0} 条', p.deleted)):T('已移除')); loadLibraries(); loadStatus(); }));
   const sel = $('#up-lib'); const cur = sel.value;
   sel.innerHTML = r.libraries.map(l=>`<option value="${esc(l.id)}">${esc(l.id)} — ${esc(l.path)}</option>`).join('');
   if (cur) sel.value = cur;
   loadUploadFolders();
+}
+// 从库里删掉、文件还在库根里的条目：扫描会跳过它们，这里给一条恢复的路（没有就不显示这一行）。
+async function loadRemoved(){
+  const r = await api('library/removed');
+  const old = $('#libs-removed'); if (old) old.remove();
+  if (!r.items.length) return;
+  $('#libs').insertAdjacentHTML('beforeend', `<div class="setting-row" id="libs-removed"><div class="list-lead">${icon('libraries')}</div><div class="setting-copy"><strong>${esc(T('移除过的条目：{0} 条', r.items.length))}</strong><small>${esc(T('文件还在库根里，扫描不会再把它们加回来'))}</small></div><div class="setting-trail"><button class="outlined-button" data-restore>${esc(T('恢复…'))}</button></div></div>`);
+  $('#libs-removed [data-restore]').onclick = guard(async()=>{
+    const names = r.items.slice(0,20).map(x=>x.title).join('\n') + (r.items.length>20?'\n…':'');
+    if (!await ask(T('把这些条目恢复到库里？下次扫描时重新入库，阅读进度从头开始。')+'\n'+names)) return;
+    const bySource = {};
+    r.items.forEach(x=>{ (bySource[x.source] = bySource[x.source]||[]).push(...x.entries); });
+    for (const [source, entries] of Object.entries(bySource)) await post('library/removed/restore', {source: Number(source), entries});
+    toast(T('已恢复 {0} 条，扫描后重新入库', r.items.length)); loadLibraries();
+  });
 }
 // 上传子目录框的建议：所选库根下已有的子目录（取不到就不给建议，照样可手填）。
 async function loadUploadFolders(){

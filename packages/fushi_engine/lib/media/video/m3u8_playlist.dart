@@ -497,18 +497,20 @@ class HlsVariant {
   final double? frameRate;
 
   /// 从 [resolution] `宽x高` 取宽；解析不出返回 null。
-  int? get width => _resolutionPart(0);
+  int? get width => _resolution?.width;
 
   /// 从 [resolution] `宽x高` 取高（用于 `720p` 这类画质档标注）；解析不出返回 null。
-  int? get height => _resolutionPart(1);
+  int? get height => _resolution?.height;
 
-  int? _resolutionPart(int index) {
-    final String? res = resolution;
-    if (res == null) return null;
-    final List<String> parts = res.toLowerCase().split('x');
-    if (parts.length != 2) return null;
-    return int.tryParse(parts[index].trim());
-  }
+  /// [resolution] 拆成宽高；不是「两段用 x 隔开」返回 null，某一段不是整数那一段为 null。
+  ({int? width, int? height})? get _resolution =>
+      switch (resolution?.toLowerCase().split('x')) {
+        [final String width, final String height] => (
+          width: int.tryParse(width.trim()),
+          height: int.tryParse(height.trim()),
+        ),
+        _ => null,
+      };
 
   /// UI 画质标签：优先 `高度p`（如 `1080p`），附加码率（`1080p · 5.0 Mbps`）；无分辨率
   /// 时退回纯码率；两者都无退回 `HLS`。纯函数便于单测。

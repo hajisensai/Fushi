@@ -23,7 +23,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -721,13 +720,8 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
             onPressed: _applyingCandidate != null
                 ? null
                 : () => _use(candidate),
-            child: identical(_applyingCandidate, candidate)
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(t.game_scrape_use),
+            busy: identical(_applyingCandidate, candidate),
+            child: Text(t.game_scrape_use),
           ),
         ],
       ),

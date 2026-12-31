@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "Hörbuch-Audio",
   "backup_category_audiobooks_desc": "Hörbuch-Audio und Ausrichtung",
   "backup_category_books": "Bücher",
-  "backup_category_books_desc": "Buchdateien (EPUB und extrahierte Inhalte)",
+  "backup_category_books_desc": "Buchdateien (EPUB und extrahierte Inhalte), favorisierte Wörter und Sätze",
   "backup_category_dictionary": "Wörterbücher",
   "backup_category_dictionary_desc": "Importierte Wörterbücher und ihre Dateien",
   "backup_category_fonts": "Eigene Schriften",

@@ -9,7 +9,14 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
-import '../../helpers/glass_unwrap.dart';
+import '../../helpers/pump_real_until.dart';
+
+/// 等横幅收起：按钮落库之后它才消失。
+Future<void> untilHidden(WidgetTester tester) => pumpRealUntil(
+  tester,
+  () => find.text(t.video_online_services_setup_title).evaluate().isEmpty,
+  what: '在线服务提醒收起',
+);
 
 void main() {
   late FushiDatabase db;
@@ -159,18 +166,8 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text(t.video_online_services_setup_register));
     expect(registrations, 1);
-    final TextButton dismiss = tester.widget<TextButton>(
-      glassUnwrap<TextButton>(
-        find.ancestor(
-          of: find.text(t.video_online_services_setup_dismiss),
-          matching: find.byType(TextButton),
-        ),
-      ),
-    );
-    await tester.runAsync(() async {
-      await (dismiss.onPressed! as Future<void> Function())();
-    });
-    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.video_online_services_setup_dismiss));
+    await untilHidden(tester);
     expect(find.text(t.video_online_services_setup_title), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(buildBanner());
@@ -230,18 +227,8 @@ void main() {
         ),
       ),
     );
-    final FilledButton settings = tester.widget<FilledButton>(
-      glassUnwrap<FilledButton>(
-        find.ancestor(
-          of: find.text(t.video_online_services_setup_settings),
-          matching: find.byType(FilledButton),
-        ),
-      ),
-    );
-    await tester.runAsync(() async {
-      await (settings.onPressed! as Future<void> Function())();
-    });
-    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.video_online_services_setup_settings));
+    await untilHidden(tester);
     expect(find.text(t.video_online_services_setup_title), findsNothing);
   });
 }

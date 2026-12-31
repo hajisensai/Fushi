@@ -47,7 +47,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -1067,13 +1066,8 @@ class _VideoImportDialogState extends State<VideoImportDialog>
             FushiSheetAction.confirm(
               child: FushiFilledButton(
                 onPressed: _canImport ? _doImport : null,
-                child: importing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(t.video_import_confirm),
+                busy: importing,
+                child: Text(t.video_import_confirm),
               ),
             ),
           ],

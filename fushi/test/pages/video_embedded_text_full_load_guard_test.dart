@@ -61,9 +61,9 @@ void main() {
     });
 
     test('选择世代：每次选择 +1，结束时世代变了就作废', () {
-      expect(body, contains('VideoEpisodeTaskKind.primarySubtitleSelect'));
+      expect(body, contains('chooseTrack(VideoTrackLine.primarySubtitle)'));
       expect(body, contains('selectSeq.isCurrent'));
-      final int seqCheck = body.indexOf('if (!stillChosen()) return false;');
+      final int seqCheck = body.indexOf('? !stillChosen()');
       final int apply = body.indexOf('completeEmbeddedTextBridge(');
       expect(seqCheck, isNonNegative);
       expect(apply, greaterThan(seqCheck), reason: '先判世代再应用结果');
@@ -88,7 +88,7 @@ void main() {
         final String body = subtitle(sig).toSource();
         expect(
           body,
-          contains('cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect)'),
+          contains('chooseTrack(VideoTrackLine.primarySubtitle)'),
           reason: sig,
         );
         expect(body, contains('_primaryEmbeddedFullLoad = null'), reason: sig);
@@ -97,17 +97,14 @@ void main() {
 
     test('副字幕内封轨：不锁菜单、按世代作废、停止不当失败', () {
       final String body = subtitle('_selectSecondarySubtitleSource').toSource();
-      expect(body, contains('VideoEpisodeTaskKind.secondarySubtitleSelect'));
+      expect(body, contains('chooseTrack(VideoTrackLine.secondarySubtitle)'));
       final int embeddedLoad = body.indexOf('onExtractionStarted:');
       final int overlay = body.indexOf('_showSubtitleLoadingOverlay(');
       expect(embeddedLoad, isNonNegative);
       expect(overlay, greaterThan(embeddedLoad));
       expect(body, contains('SubtitleCueLoadFailure.extractionCancelled'));
       final String off = subtitle('_selectSecondarySubtitleOff').toSource();
-      expect(
-        off,
-        contains('cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect)'),
-      );
+      expect(off, contains('chooseTrack(VideoTrackLine.secondarySubtitle)'));
     });
   });
 
@@ -163,7 +160,8 @@ void main() {
       final String auto = player('_loadEmbeddedSubtitleIfNeeded').toSource();
       expect(auto, contains('beginEmbeddedTextBridge('));
       expect(auto, contains('onEmbeddedSubtitleAutoLoadPending?.call('));
-      expect(auto, contains('_cueSourceEpoch != sourceEpoch'));
+      expect(auto, contains('turn.superseded'));
+      expect(auto, contains('isEmbeddedTextBridgeLive(bridgeToken)'));
       expect(auto, contains('completeEmbeddedTextBridge('));
     });
 
@@ -175,6 +173,23 @@ void main() {
           '_handleEmbeddedSubtitleAutoLoadPending',
         ),
         isTrue,
+      );
+      expect(
+        hasAssignment(
+          state('_applyLoad'),
+          'controller.onEmbeddedSubtitleAutoLoadLive',
+          '_handleEmbeddedSubtitleAutoLoadLive',
+        ),
+        isTrue,
+      );
+      // 还在等轨表时没有东西在显示：标记只在真显示之后写。
+      expect(
+        state('_handleEmbeddedSubtitleAutoLoadPending').toSource(),
+        isNot(contains('_currentSubtitleSource')),
+      );
+      expect(
+        state('_handleEmbeddedSubtitleAutoLoadLive').toSource(),
+        contains('_currentSubtitleSource = source.toPersistedValue()'),
       );
     });
 

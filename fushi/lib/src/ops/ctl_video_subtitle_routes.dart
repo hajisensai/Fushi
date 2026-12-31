@@ -1,7 +1,12 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_builder.dart'
+    show SubtitleGlossaryReview;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
@@ -143,7 +148,11 @@ class CtlVideoSubtitleHandlers {
       throw const CtlFailure.unsupported('本平台构建没有设备端语音转录');
     }
     final AppVideoSubtitleTarget target = await _target(call);
-    final bool proofread = call.optBool('proofread') ?? true;
+    final bool wantsProofread = call.optBool('proofread') ?? true;
+    // 用户选了由外部 AI 自己校对：照出不带校对的转录稿，逐句怎么改交给它。
+    final bool agentProofreads =
+        wantsProofread && aiFeatureHandedToAgent(AiFeature.subtitleProofread);
+    final bool proofread = wantsProofread && !agentProofreads;
     final VideoSubtitleLanguage language = _language(call);
     final AppVideoSubtitleService svc = service();
     // 画面参考：`frames` 缺省取「参考画面」偏好。只在提供商能收图时才谈得上；用户
@@ -229,6 +238,16 @@ class CtlVideoSubtitleHandlers {
           const CtlFailure.conflict('这部作品的专名表正在重新生成，完成后再开校对任务'),
       };
     }
+    if (agentProofreads) {
+      AiCallContext.current!.handOver(
+        subtitleProofreadAiPendingItem(
+          target: target,
+          jobId: job.mirror.id.value,
+          language: language,
+          collectionId: call.optInt('collectionId'),
+        ),
+      );
+    }
     if (call.optBool('wait') == true) {
       await job.done;
       if (job.status != AppVideoSubtitleJobStatus.succeeded) {
@@ -265,31 +284,81 @@ class CtlVideoSubtitleHandlers {
     AppVideoSubtitleTarget target,
     SubtitleGlossary? glossary,
     VideoSubtitleLanguage language,
+    SettingMap settings,
   ) => <String, Object?>{
     // 表的存储键（不含语言后缀）：合集 / 单集另选了专名表时是选中的那张。
     'workKey': target.work.effectiveGlossaryKey,
     'language': language.tag,
-    'title': target.title,
-    'japaneseTitle': target.work.japaneseTitle,
+    'title': settings.mask(target.title),
+    'japaneseTitle': settings.maskJson(target.work.japaneseTitle),
     'hasScrapedData': target.work.hasScrapedData,
-    'entries': <Map<String, Object?>>[
+    // 表里存的是原词，给出去要遮住；写回时还原（[_restoreMarkers]）。
+    'entries': <Object?>[
       for (final SubtitleGlossaryEntry e
           in glossary?.entries ?? const <SubtitleGlossaryEntry>[])
-        e.toJson(),
+        settings.maskJson(e.toJson()),
     ],
     if (glossary?.generatedAt != null) 'generatedAt': glossary!.generatedAt,
     if (glossary?.userEditedAt != null) 'userEditedAt': glossary!.userEditedAt,
+  };
+
+  /// 本机校验结论（与内置 S0 同一份判据）。只报告、不拦：表是用户的，写成什么样由用户定。
+  static Map<String, Object?> _glossaryChecksJson(
+    SubtitleGlossaryReview review,
+    SettingMap settings,
+  ) => <String, Object?>{
+    'conflicts': review.conflicts.map(settings.mask).toList(),
+    'heardNames': review.heardNames.map(settings.mask).toList(),
+    'missingNames': review.missingNames.map(settings.mask).toList(),
+    if (review.identityPassed != null) 'identityPassed': review.identityPassed,
   };
 
   /// `video subtitle-glossary <bookUid|--collection id>`：读作品专名表。
   Future<Object?> glossary(CtlCall call) async {
     final AppVideoSubtitleTarget target = await _target(call);
     final VideoSubtitleLanguage language = _language(call);
-    return _glossaryJson(
-      target,
-      await service().loadGlossary(target.work, language: language),
-      language,
+    final SettingMap settings = await SettingMap.load();
+    final AppVideoSubtitleService svc = service();
+    final SubtitleGlossary? stored = await svc.loadGlossary(
+      target.work,
+      language: language,
     );
+    final SubtitleGlossaryReview review = await svc.reviewGlossary(
+      target,
+      stored?.entries ?? const <SubtitleGlossaryEntry>[],
+      language: language,
+    );
+    return <String, Object?>{
+      ..._glossaryJson(target, stored, language, settings),
+      // 外部 AI 自己建表要的资料：与内置 S0 发给提供商的同源（联网百科页除外）。
+      // 换词表的占位标记同样先盖上，写回时还原（[_restoreMarkers]）。
+      'sources': settings.mask(review.sources),
+      'identitySample': review.identitySample.map(settings.mask).toList(),
+      if (review.frequentKatakana.isNotEmpty)
+        'frequentKatakana': review.frequentKatakana.map(settings.mask).toList(),
+      'checks': _glossaryChecksJson(review, settings),
+    };
+  }
+
+  /// 外部 AI 照读取结果填的占位标记换回原词（与内置 S0 收回复时同一口径：表里存原词）。
+  static Object? _restoreMarkers(SettingMap settings, Object? value) {
+    Object? visit(Object? v) => switch (v) {
+      final String text => settings.restore(text, original: true),
+      final List<Object?> list => list.map(visit).toList(),
+      final Map<Object?, Object?> map => <String, Object?>{
+        for (final MapEntry<Object?, Object?> e in map.entries)
+          '${e.key}': visit(e.value),
+      },
+      _ => v,
+    };
+    try {
+      if (!settings.restoresCleanly(value)) {
+        throw const FormatException('Marker merges with the text around it');
+      }
+      return visit(value);
+    } on FormatException catch (e) {
+      throw CtlFailure.badRequest('entries 里的占位标记不对：${e.message}');
+    }
   }
 
   /// `video subtitle-glossary … --set <json>`：整表替换（改过 / 新增的条目标
@@ -301,13 +370,14 @@ class CtlVideoSubtitleHandlers {
     if (raw is! List) {
       throw const CtlFailure.badRequest('entries 必须是条目数组');
     }
+    final SettingMap settings = await SettingMap.load();
     final List<SubtitleGlossaryEntry> entries = <SubtitleGlossaryEntry>[];
     for (final Object? item in raw) {
       if (item is! Map) {
         throw const CtlFailure.badRequest('entries 的每一项必须是对象');
       }
       final SubtitleGlossaryEntry entry = SubtitleGlossaryEntry.fromJson(
-        item.cast<String, Object?>(),
+        _restoreMarkers(settings, item)! as Map<String, Object?>,
       );
       if (entry.ja.isEmpty) {
         throw const CtlFailure.badRequest('条目缺正式写法 ja');
@@ -315,9 +385,10 @@ class CtlVideoSubtitleHandlers {
       entries.add(entry);
     }
     final Set<String> seen = <String>{};
-    for (final SubtitleGlossaryEntry e in entries) {
+    for (final (int i, SubtitleGlossaryEntry e) in entries.indexed) {
       if (!seen.add(e.ja)) {
-        throw CtlFailure.badRequest('正式写法重复：${e.ja}');
+        // 只回交来的写法：[e] 里已经是还原出来的原词。
+        throw CtlFailure.badRequest('正式写法重复：${(raw[i] as Map)['ja']}');
       }
     }
     final AppVideoSubtitleService svc = service();
@@ -338,6 +409,99 @@ class CtlVideoSubtitleHandlers {
               '等它进入校对阶段后再保存（video job <id> 看进度）',
             );
     }
-    return _glossaryJson(target, saved, language);
+    return <String, Object?>{
+      ..._glossaryJson(target, saved, language, settings),
+      'checks': _glossaryChecksJson(
+        await svc.reviewGlossary(target, saved.entries, language: language),
+        settings,
+      ),
+    };
   }
+}
+
+/// 校对交给外部 AI 时的那一条：等转录稿出来，定好专名，再逐集逐句读、改、写回。
+AiPendingItem subtitleProofreadAiPendingItem({
+  required AppVideoSubtitleTarget target,
+  required String jobId,
+  required VideoSubtitleLanguage language,
+  required int? collectionId,
+}) {
+  final List<Map<String, Object?>> episodes = _transcriptEpisodes(target);
+  // 只有一集时直接填好；多集的逐集换着填。
+  final Map<String, Object?>? single = episodes.length == 1
+      ? episodes.single
+      : null;
+  final Map<String, Object?> glossaryTarget = <String, Object?>{
+    if (collectionId != null)
+      'collectionId': collectionId
+    else
+      'bookUid': episodes.firstOrNull?['bookUid'],
+    'language': language.tag,
+  };
+  final Map<String, Object?> transcript = <String, Object?>{
+    VideoSubtitleTranscriptOps.bookUid.name:
+        single?['bookUid'] ?? '<bookUid of one of the episodes>',
+    if (episodes.any((Map<String, Object?> e) => e.containsKey('episode')))
+      VideoSubtitleTranscriptOps.episode.name:
+          '<episode of the same item, when it has one>',
+    VideoSubtitleTranscriptOps.language.name: language.tag,
+  };
+  return AiPendingItem(
+    feature: AiFeature.subtitleProofread.storageKey,
+    question:
+        'Wait for this job to finish, then proofread the transcript line by '
+        'line: fix misheard words and names, keep the timing.',
+    input: <String, Object?>{
+      'subject': <String, Object?>{'jobId': jobId, 'title': target.title},
+      'episodes': episodes,
+    },
+    writeBack: <Map<String, Object?>>[
+      <String, Object?>{
+        'op': 'video.job.get',
+        'args': <String, Object?>{'id': jobId, 'wait': true},
+      },
+      <String, Object?>{
+        'op': 'video.subtitle.glossary.get',
+        'args': glossaryTarget,
+      },
+      <String, Object?>{
+        'op': 'video.subtitle.glossary.set',
+        'args': <String, Object?>{
+          ...glossaryTarget,
+          'glossary': '<{entries: [...]}, the full new table>',
+        },
+      },
+      <String, Object?>{
+        'op': VideoSubtitleTranscriptOps.read.id,
+        'args': transcript,
+      },
+      <String, Object?>{
+        'op': VideoSubtitleTranscriptOps.write.id,
+        'args': <String, Object?>{
+          ...transcript,
+          VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
+          VideoSubtitleTranscriptOps.lines.name: '<list of {id, text, rev}>',
+        },
+      },
+    ],
+  );
+}
+
+/// 每一集怎么在字幕稿操作里点名：条目 id；一个条目有多集时另给第几集（从 1 起）。
+List<Map<String, Object?>> _transcriptEpisodes(AppVideoSubtitleTarget target) {
+  final Map<String, int> totals = <String, int>{};
+  for (final AppVideoSubtitleEpisode e in target.episodes) {
+    if (e.bookUid case final String uid) totals[uid] = (totals[uid] ?? 0) + 1;
+  }
+  final Map<String, int> seen = <String, int>{};
+  return <Map<String, Object?>>[
+    for (final AppVideoSubtitleEpisode e in target.episodes)
+      if (e.bookUid case final String uid)
+        <String, Object?>{
+          'bookUid': uid,
+          if (totals[uid]! > 1)
+            'episode': seen.update(uid, (int n) => n + 1, ifAbsent: () => 1),
+          'title': e.title,
+        },
+  ];
 }

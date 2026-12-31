@@ -165,6 +165,27 @@ void main() {
     await queue.close();
   });
 
+  test('准入判据同样管重试：被占着时不重新排上，任务原样留着', () async {
+    final _FakeRunner runner = _FakeRunner(workRoot)..outcome = 'fail';
+    bool blocked = false;
+    final TtsRenderQueue queue = TtsRenderQueue(
+      store: store,
+      workRoot: workRoot,
+      runner: runner,
+      admission: (String _) => blocked ? 'occupied' : null,
+    );
+    final TtsRenderJob job = await queue.enqueue(
+      bookKey: 'book-a',
+      title: 'A',
+      presetId: 'v',
+    );
+    await _untilTerminal(queue, job.id);
+    blocked = true;
+    await expectLater(queue.retry(job.id), throwsA(isA<TtsRenderRejected>()));
+    expect(queue.jobs.single.status, TtsRenderJobStatus.failed);
+    await queue.close();
+  });
+
   test('remove 删清单条目的同时删掉它的工作目录', () async {
     final _FakeRunner runner = _FakeRunner(workRoot);
     final TtsRenderQueue queue = build(runner);

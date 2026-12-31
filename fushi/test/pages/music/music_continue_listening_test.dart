@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -313,7 +314,8 @@ void main() {
       tester.element(find.byType(MusicLibraryPage)),
       listen: false,
     ).read(appProvider).prefsRepo;
-    expect(prefs.musicPlayOpensPlayer, isFalse, reason: '默认保持现状');
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
+    expect(musicPrefs.musicPlayOpensPlayer, isFalse, reason: '默认保持现状');
     await tester.tap(find.text(t.music_section_songs).first);
     await tester.pumpAndSettle();
 
@@ -323,7 +325,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(MusicLyricsPage), findsNothing);
 
-    await tester.runAsync(() => prefs.setMusicPlayOpensPlayer(true));
+    await tester.runAsync(() => musicPrefs.setMusicPlayOpensPlayer(true));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('Song t1').first);
     await _until(

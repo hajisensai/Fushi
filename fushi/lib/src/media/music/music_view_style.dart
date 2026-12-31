@@ -18,13 +18,14 @@ import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/models/preferences_repository.dart';
 
-/// 三种样式：封面色块（封面网格布局下即原有封面卡）/ 单列行 / 4:3 宽封面卡
-/// （[wide]，只有声明支持它的视图种类会记到，目前是 [MusicViewKind.pluginWorks]；
+/// 四种样式：封面色块（封面网格布局下即原有封面卡）/ 单列行 / 双列行（[columns]，只有
+/// [MusicViewKind.albumTracks] 用）/ 4:3 宽封面卡（[wide]，只有声明支持它的视图种类会记到，目前是 [MusicViewKind.pluginWorks]；
 /// 其它种类读到它时调用页按自己不认的样式退回原有画法，不会读到它——它们各自的键
 /// 从不写入 `wide`）。
 enum MusicViewStyle {
   blocks('blocks'),
   list('list'),
+  columns('columns'),
   wide('wide');
 
   const MusicViewStyle(this.prefValue);
@@ -51,6 +52,10 @@ enum MusicViewKind {
   artists('artists'),
   playlists('playlists'),
   tracks('tracks'),
+
+  /// 专辑详情页的曲目：一张专辑里每首封面都一样，只分单列 / 双列（[MusicViewStyle.list]
+  /// / [MusicViewStyle.columns]），不排封面色块。
+  albumTracks('album_tracks'),
 
   /// 插件「全部作品」类列表（带条件的作品浏览页）：单独一份样式记忆，可选 4:3 宽卡片
   /// （[MusicViewStyle.wide]）；从没选过时跟专辑（[albums]）的样式走。

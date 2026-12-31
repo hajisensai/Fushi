@@ -3,6 +3,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_remote_tracks.dart';
+
 /// 控制通道与 AI 不继承前台的解锁会话。
 Future<MusicTrackRow> requireCtlMusicTrack(
   FushiDatabase db,
@@ -30,6 +33,25 @@ Future<bool> ctlMusicWorkLocked(
   final MediaLockSnapshot locks = await MediaLockSnapshot.load(db);
   return (trackUid != null && locks.isMusicTrackLocked(trackUid)) ||
       (albumUid != null && locks.isMusicAlbumLocked(albumUid));
+}
+
+/// 批量问「控制通道看不看得到」：上锁专辑 / 来源 / 插件里的曲目与远程条目一律藏，不继承前台的
+/// 解锁会话（与 [requireCtlMusicTrack] 同一口径，读一次快照判一批）。
+class CtlMusicVisibility {
+  const CtlMusicVisibility._(this._locks);
+
+  static Future<CtlMusicVisibility> load(FushiDatabase db) async =>
+      CtlMusicVisibility._(await MediaLockSnapshot.load(db));
+
+  final MediaLockSnapshot _locks;
+
+  bool hidesTrack(String trackUid) => _locks.isMusicTrackLocked(trackUid);
+
+  bool hidesEntry(MusicLibraryEntry entry) =>
+      hidesTrack(entry.trackUid) ||
+      (entry is MusicRemoteEntry &&
+          entry.kind == MusicRemoteTrackKind.plugin &&
+          _locks.isMusicPluginLocked(entry.track.sourceKey));
 }
 
 Future<int> ctlMusicTrackCount(FushiDatabase db) async {

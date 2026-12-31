@@ -120,6 +120,7 @@ void main() {
       bool ready = true,
     }) async {
       final shelf.Response r = await CtlShelfDispatcher(
+        origin: CtlCallOrigin.cli,
         routes: () => routes,
         presenter: const _Presenter(),
         ready: () => ready,
@@ -179,6 +180,7 @@ void main() {
       );
       final shelf.Response r =
           await CtlShelfDispatcher(
+            origin: CtlCallOrigin.cli,
             routes: () => <CtlRoute>[op.route],
             presenter: const _Presenter(),
           ).handle(
@@ -194,6 +196,7 @@ void main() {
       // 失败的回包同样带上（参数错误先于实现）。
       final shelf.Response bad =
           await CtlShelfDispatcher(
+            origin: CtlCallOrigin.cli,
             routes: () => <CtlRoute>[op.route],
             presenter: const _Presenter(),
           ).handle(
@@ -241,6 +244,7 @@ void main() {
         },
       );
       final shelf.Response r = await CtlShelfDispatcher(
+        origin: CtlCallOrigin.cli,
         routes: () => <CtlRoute>[op.route],
         presenter: const _Presenter(),
       ).handle(_req('POST', '/api/admin/things/add', body: '{"magnet":"m"}'));

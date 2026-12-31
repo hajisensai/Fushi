@@ -47,6 +47,10 @@ const String _musicLyricsTracking =
     '音乐库接口写回 host';
 const String _musicVisualizerTracking =
     '服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步';
+const String _musicLyricsThemeReason = '全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面';
+const String _srsLayoutTracking =
+    '可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；'
+    '服务端可用 `server.srs.model.templates.*` 读写 HTML 模板';
 const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
@@ -55,12 +59,19 @@ const String _audiobookExportTracking =
     '有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现';
 const String _audiobookPackageTracking =
     '有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现';
+const String _mangaAnnotationTracking =
+    '服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」）';
+const String _mangaOcrTextTracking =
+    '服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作';
 const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
     '没有操作';
 const String _iptvImportTracking = '频道列表导入（建合集、补台标）在 app 侧，服务端没有实现';
 const String _coverFrameTracking = '取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现';
+const String _subtitleTranscriptTracking =
+    '服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），'
+    '没有读写字幕稿的操作';
 const String _webSearchTracking =
     '服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作';
 const String _relocateTracking =
@@ -98,7 +109,11 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(LeaderboardOps.recoveryImport, _leaderboardTracking),
   _notYetWired(LibraryArchiveOps.archive, _archiveTracking),
   _notYetWired(LibraryArchiveOps.unarchive, _archiveTracking),
+  _bound(LibraryRemovedOps.list, ServerLibraryRemovedOps.list.id),
+  _bound(LibraryRemovedOps.restore, ServerLibraryRemovedOps.restore.id),
   // ── 音乐库 ──
+  _notApplicable(MusicLyricsThemeOps.read, _musicLyricsThemeReason),
+  _notApplicable(MusicLyricsThemeOps.write, _musicLyricsThemeReason),
   _notYetWired(MusicPlaylistOps.setOrder, _musicPlaylistTracking),
   _notYetWired(MusicPlaylistOps.listTracks, _musicPlaylistEditTracking),
   _notYetWired(MusicPlaylistOps.create, _musicPlaylistEditTracking),
@@ -111,6 +126,12 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(MusicLyricsOps.apply, _musicLyricsTracking),
   _notYetWired(MusicVisualizerOps.assets, _musicVisualizerTracking),
   _notYetWired(MusicVisualizerOps.importImages, _musicVisualizerTracking),
+  // ── 外部 AI 操作时由谁做 ──
+  _bound(AiRouteOps.list, ServerAiRouteOps.list.id),
+  _bound(AiRouteOps.set, ServerAiRouteOps.set.id),
+  _bound(AiRouteOps.clear, ServerAiRouteOps.clear.id),
+  _bound(AiRouteOps.pending, ServerAiRouteOps.pending.id),
+  _bound(AiRouteOps.pendingDone, ServerAiRouteOps.pendingDone.id),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),
@@ -137,6 +158,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
     'server.${SrsModelOps.updateTemplates.id}',
   ),
   _bound(SrsModelOps.updateStyling, 'server.${SrsModelOps.updateStyling.id}'),
+  _notYetWired(SrsModelOps.layout, _srsLayoutTracking),
+  _notYetWired(SrsModelOps.updateLayout, _srsLayoutTracking),
   // ── 远程调试 ──
   _notApplicable(AppRemoteDebugOps.status, _remoteDebugReason),
   _notApplicable(AppRemoteDebugOps.open, _remoteDebugReason),
@@ -165,8 +188,29 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(TtsStudioOps.render, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.cancel, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.retry, _ttsStudioTracking),
+  _notYetWired(MangaAnnotationOps.input, _mangaAnnotationTracking),
+  _notYetWired(MangaAnnotationOps.submit, _mangaAnnotationTracking),
+  _notYetWired(MangaOcrTextOps.get, _mangaOcrTextTracking),
+  _notYetWired(MangaOcrTextOps.set, _mangaOcrTextTracking),
+  _notYetWired(TtsStudioOps.cast, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.castLines, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.annotate, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.annotateCancel, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setVoice, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setLine, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setLines, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.illustrations, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setAvatar, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.removeAvatar, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setMood, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.removeMood, _ttsStudioTracking),
+  _notYetWired(VoicePackOps.list, _ttsStudioTracking),
+  _notYetWired(VoicePackOps.add, _ttsStudioTracking),
+  _notYetWired(VoicePackOps.update, _ttsStudioTracking),
+  _notYetWired(VoicePackOps.delete, _ttsStudioTracking),
   _notYetWired(AudiobookExportOps.m4b, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.srt, _audiobookExportTracking),
+  _notYetWired(AudiobookExportOps.transcript, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.cues, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.clip, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.mangaClip, _audiobookExportTracking),
@@ -185,6 +229,9 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 频道列表导入 / 取帧封面 ──
   _notYetWired(VideoIptvOps.importList, _iptvImportTracking),
   _notYetWired(VideoCoverOps.frame, _coverFrameTracking),
+  // ── 字幕稿 / 转录稿读写 ──
+  _notYetWired(VideoSubtitleTranscriptOps.read, _subtitleTranscriptTracking),
+  _notYetWired(VideoSubtitleTranscriptOps.write, _subtitleTranscriptTracking),
   // ── 网页检索 ──
   _notYetWired(WebSearchOps.search, _webSearchTracking),
   _notYetWired(WebSearchOps.read, _webSearchTracking),

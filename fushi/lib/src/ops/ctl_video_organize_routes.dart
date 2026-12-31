@@ -428,6 +428,7 @@ Future<({int reverted, int superseded})> restoreVideoCollectionSections(
 String _sectionSourceName(CollectionSectionSource source) => switch (source) {
   CollectionSectionSource.manual => 'manual',
   CollectionSectionSource.pinnedEpisode => 'pinnedEpisode',
+  CollectionSectionSource.assignedDirectory => 'assignedDirectory',
   CollectionSectionSource.filename => 'filename',
 };
 
@@ -636,8 +637,10 @@ class _VideoOrganizeCtl {
         for (final VideoMetadataEpisodeRow e in bound)
           if (seasonNumberById[e.seasonId] case final int n) n,
       ];
+      // `fileSeason` / `fileEpisode` 报的是文件自己写着的；目录指定的季号在 `source` / `section`。
       final VideoNameInfo info = parseVideoPath(
         rootRegistry.localPathOrEmpty(row.videoPath),
+        directorySeason: null,
       );
       final (int season, int episode)? pin = pins[row.bookUid];
       final int? section = seasonNumberOfGroupKey(r.groupKey);

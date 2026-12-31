@@ -382,6 +382,9 @@ class SyncRepository implements InterconnectPairingSource {
   // 不进导出。条目按后端内容版本标记校验，带到别处也不会给出错的结论。
   static const _keyContentSniffCache = 'sync_content_sniff_cache';
   static const _keySyncStats = 'sync_stats_enabled';
+  // 云备份通道「同步收藏夹」（收藏词 + 收藏句及墓碑，BUG-2421）。缺行时继承
+  // `sync_stats_enabled`，不复位关过旧开关的存量用户；显式写入后与统计独立。
+  static const _keySyncFavorites = 'sync_favorites_enabled';
   static const _keySyncAudioBook = 'sync_audiobook_enabled';
   // 废弃：词典与本地音频源数据库不再有「同步开关」，改成设置页的显式上传 / 下载
   // 动作（见 `SyncOrchestrator.runAssetTransferOnly`）。存量库里的这两行不做 schema
@@ -648,6 +651,14 @@ class SyncRepository implements InterconnectPairingSource {
       _db.getPrefTyped<bool>(_keySyncStats, true);
   Future<void> setSyncStatsEnabled(bool v) =>
       _db.setPrefTyped<bool>(_keySyncStats, v);
+
+  /// 云备份通道「同步收藏夹」（收藏词 + 收藏句及它们的删除墓碑，BUG-2421）。
+  /// 缺行时继承旧键 [isSyncStatsEnabled]（拆开关前两族由 `sync_stats_enabled` 一把管），
+  /// 不复位关过旧开关的存量用户；显式写过后与 [isSyncStatsEnabled] 互相独立。
+  Future<bool> isSyncFavoritesEnabled() =>
+      _interconnectAggregateFlag(_keySyncFavorites);
+  Future<void> setSyncFavoritesEnabled(bool v) =>
+      _db.setPrefTyped<bool>(_keySyncFavorites, v);
 
   Future<bool> isSyncAudioBookEnabled() async => true;
   Future<void> setSyncAudioBookEnabled(bool v) =>
@@ -2983,6 +2994,13 @@ class SyncRepository implements InterconnectPairingSource {
     ),
     PrefKey<String>(
       'ai_feature_providers',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 外部 AI 操作本机时用到 AI 的部分由谁做：只管这台机器上的 CLI / MCP，与功能映射同口径。
+    PrefKey<String>(
+      'ai_agent_routes',
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,

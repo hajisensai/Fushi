@@ -728,6 +728,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       positionOf: _lyricsBookPositionOfCue,
     );
     final LyricsIllustrationController? illustrations = _lyrics.illustrations;
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
     final LyricVisualizerMode mode = _lyricsVisualizerMode(prefs);
     final Widget view = MusicLyricVisualizerView(
       key: const ValueKey<String>('audiobook_visualizer'),
@@ -742,25 +743,26 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onOpenIllustration: _openVisualizerIllustration,
       agentImages: _lyrics.visualizerAvatars,
       agentMembers: built.agentMembers,
+      lineMoods: built.lineMoods,
       contentFont: _lyrics.visualizerFont,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
       playing: ctrl.isPlaying,
       trackUid: widget.bookKey,
-      tunings: prefs.musicVisualizerTunings,
-      fontScale: prefs.musicVisualizerFontScale,
+      tunings: musicPrefs.musicVisualizerTunings,
+      fontScale: musicPrefs.musicVisualizerFontScale,
       intensity: LyricVisualizerIntensity.fromPref(
-        prefs.musicVisualizerIntensity,
+        musicPrefs.musicVisualizerIntensity,
       ),
-      backgroundId: prefs.musicVisualizerBackground,
+      backgroundId: musicPrefs.musicVisualizerBackground,
       subtitle: LyricVisualizerSubtitleSettings(
         content: LyricVisualizerSubtitleContent.fromPref(
-          prefs.musicVisualizerSubtitleContent,
+          musicPrefs.musicVisualizerSubtitleContent,
         ),
-        hideTranslation: prefs.musicVisualizerSubtitleHide,
-        fontScale: prefs.musicVisualizerSubtitleFontScale,
+        hideTranslation: musicPrefs.musicVisualizerSubtitleHide,
+        fontScale: musicPrefs.musicVisualizerSubtitleFontScale,
         font: LyricVisualizerSubtitleFont.fromPref(
-          prefs.musicVisualizerSubtitleFont,
+          musicPrefs.musicVisualizerSubtitleFont,
         ),
       ),
       cover: musicCoverSourceOrNull(coverPath: _session.coverFilePath),
@@ -862,7 +864,6 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<LyricVisualizerFont?> _lyricsVisualizerFont() async {
     final String? language = _session.contentLanguage;
     final FontChainLanguage scope = FontChainLanguage.content(language);
-    final TargetPlatform platform = appModel.themeNotifier.theme.platform;
     final List<String> families =
         await AppFontLoader.resolveAndLoadAll(<Map<String, dynamic>>[
           for (final Map<String, dynamic> font
@@ -873,7 +874,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     return LyricVisualizerFont.ofChain(
       contentFontFamilies(
         languageTag: language,
-        platform: platform,
+        platform: defaultTargetPlatform,
         customFamilies: families,
       ),
     );

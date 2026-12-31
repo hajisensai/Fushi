@@ -7,16 +7,12 @@ import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindUiOfDbValue;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
-    show VideoMetadataDatabaseStore;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind, VideoMetadataProviderKind;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
     show lookupOfWork;
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
-    show kSelectableVideoMetadataProviders;
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart'
     show TmdbCollectionPartsRefreshResult, productionAniDbXmlDirectory;
 import 'package:fushi_engine/media/video/metadata/video_series_relation_refresh.dart';
@@ -152,46 +148,10 @@ class _VideoCtl {
 
   // ── 作品定位 ────────────────────────────────────────────────────────────
 
-  /// 作品 id → 计划器作品单元（与库页「重新刮削」同两条定位函数）。
-  ///
-  /// 合集在计划里可能是 N 个独立作品（BUG-2433）：[allowAmbiguous] 为 false 时
-  /// 不默选第一个（写身份猜错就写到别的作品上），回 409 并列出成员作品 id。
   Future<VideoPendingScrapeWork> _plannedWork(
     CtlVideoWorkId id, {
     bool allowAmbiguous = false,
-  }) async {
-    // 上锁（未解锁）的作品与不在计划里同一句回答。
-    final MediaVisibility visibility = await MediaVisibility.load(_db);
-    switch (id) {
-      case CtlVideoBookWorkId(:final String bookUid):
-        final VideoPendingScrapeWork? planned =
-            await planScrapeWorkForVideoBook(_db, bookUid);
-        if (planned == null || visibility.hidesVideoScrapeWork(planned.work)) {
-          throw CtlFailure.notFound(
-            '${id.stableKey} 不在任何本机视频的刮削计划里'
-            '（远端流 / 媒体服务器视频、目录分组导入或特典不参与刮削）',
-          );
-        }
-        return planned;
-      case CtlVideoCollectionWorkId(:final int collectionId):
-        final List<VideoPendingScrapeWork> planned = <VideoPendingScrapeWork>[
-          if (!visibility.hidesCollection(collectionId))
-            for (final VideoPendingScrapeWork w
-                in await planScrapeWorksForCollection(_db, collectionId))
-              if (!visibility.hidesVideoScrapeWork(w.work)) w,
-        ];
-        if (planned.isEmpty) {
-          throw CtlFailure.notFound('${id.stableKey} 不在任何本机视频来源的刮削计划里');
-        }
-        if (planned.length > 1 && !allowAmbiguous) {
-          throw CtlFailure.conflict(
-            '${id.stableKey} 在刮削计划里是 ${planned.length} 个独立作品，请指定其一：'
-            '${planned.map((VideoPendingScrapeWork u) => u.work.stableKey).join(' ')}',
-          );
-        }
-        return planned.first;
-    }
-  }
+  }) => planCtlVideoWork(_db, id, allowAmbiguous: allowAmbiguous);
 
   // ── 作品列表 ────────────────────────────────────────────────────────────
 
@@ -444,16 +404,12 @@ class _VideoCtl {
         return <String, Object?>{...head, ...await _awaitReport(task)};
       case CtlVideoWorkTarget(:final CtlVideoWorkId workId):
         final VideoPendingScrapeWork unit = await _plannedWork(workId);
-        final VideoMetadataLookup? confirmed = await VideoMetadataDatabaseStore(
+        final VideoMetadataLookup? confirmed = await ctlVideoRescrapeIdentity(
           _db,
-        ).confirmedLookup(unit.work);
-        // 只有生产主源身份才按身份直取；历史 provider（AniList…）的
-        // 旧身份不得触发退役 provider 的网络请求，按未识别处理。
-        final bool byIdentity =
-            confirmed != null &&
-            kSelectableVideoMetadataProviders.contains(confirmed.provider);
+          unit.work,
+        );
         final Future<SourceScrapeReport> task;
-        if (byIdentity) {
+        if (confirmed != null) {
           task = runtime.observe(
             controller.rescrapeWorkWithLookup(
               source: unit.source,
@@ -479,8 +435,8 @@ class _VideoCtl {
         final Map<String, Object?> head = <String, Object?>{
           'workId': unit.work.stableKey,
           'title': unit.work.title,
-          'mode': byIdentity ? 'identity' : 'auto',
-          if (byIdentity) 'identity': ctlVideoLookupJson(confirmed),
+          'mode': confirmed != null ? 'identity' : 'auto',
+          if (confirmed != null) 'identity': ctlVideoLookupJson(confirmed),
         };
         if (!wait) {
           unawaited(
@@ -509,6 +465,7 @@ class _VideoCtl {
           ? null
           : ctlVideoProgressJson(controller.progress),
       'queuedManual': controller?.queuedManualRequestCount ?? 0,
+      if (controller != null) ...aiPendingPageOf(controller.aiPending),
       'pendingConfirmation': confirmation == null
           ? null
           : <String, Object?>{

@@ -3756,6 +3756,9 @@ abstract interface class VideoLibraryHost {
   /// 时返回 null。绝不接受外部任意路径——[id] 只能来自 [listVideos] 返回的条目，
   /// 防止路径穿越。
   ///
+  /// 蓝光分集（`00001.p03.mpls`）返回的是虚拟成员路径，在不在按背后的 `.mpls` 判：交给
+  /// 段表 / ffmpeg / 指纹可以，要直接读字节先过 `hasLocalSingleMediaFile`。
+  ///
   /// [episodeIndex]>0（远端播放列表，TODO-885）时反查 `playlistJson[episodeIndex].path`
   /// 那一集的文件（仍 DB-only，不接受外部 path）；0 = 当前选中集（`videoPath`）。
   Future<File?> resolveVideoFile(String id, {int episodeIndex = 0});

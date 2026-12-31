@@ -6,6 +6,8 @@ import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/subtitle_track_picks.dart';
+
 /// BUG-2648：兼容层 Emby 抽不出的内嵌文本轨，此前交给 libmpv 自绘——字画进画面、
 /// 不可点击查词、字幕列表为空。现在 libmpv 只解码，`sub-text` + `sub-start` /
 /// `sub-end` 回流成可点 cue，边播边累积。
@@ -148,7 +150,10 @@ void main() {
 
   test('控制器：未 load 时选轨安全返回 false，且不处于回流模式', () async {
     final VideoPlayerController controller = VideoPlayerController();
-    expect(await controller.selectEmbeddedTextTrackViaPlayer(0), isFalse);
+    expect(
+      await controller.selectEmbeddedTextTrackViaPlayer(0, pick: userPick()),
+      isFalse,
+    );
     expect(controller.isPlayerDecodedTextSubtitleActive, isFalse);
     expect(controller.isPlayerRenderedSubtitleActive, isFalse);
   });
@@ -159,7 +164,10 @@ void main() {
     ).readAsStringSync();
     String body() {
       final int start = src.indexOf(
-        'Future<bool> selectEmbeddedTextTrackViaPlayer(int streamIndex)',
+        RegExp(
+          r'Future<bool> selectEmbeddedTextTrackViaPlayer\(\s*int streamIndex,\s*'
+          r'\{\s*required SubtitleTrackPick pick,\s*\}\)',
+        ),
       );
       expect(start, greaterThanOrEqualTo(0));
       final int end = src.indexOf('\n  }\n', start);
@@ -299,7 +307,10 @@ void main() {
   test('控制器：未 load 时选副轨安全返回 false，且不处于副字幕回流模式', () async {
     final VideoPlayerController controller = VideoPlayerController();
     expect(
-      await controller.selectEmbeddedSecondaryTextTrackViaPlayer(0),
+      await controller.selectEmbeddedSecondaryTextTrackViaPlayer(
+        0,
+        pick: userPick(),
+      ),
       isFalse,
     );
     expect(controller.isSecondaryPlayerDecodedTextSubtitleActive, isFalse);

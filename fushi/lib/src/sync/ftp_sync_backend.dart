@@ -8,11 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/ftp_connection.dart';
+import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
 import 'package:fushi/src/sync/sync_staged_upload.dart';
+import 'package:fushi/src/sync/sync_truncated_package.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
@@ -67,7 +69,7 @@ final RegExp _kMdtmReply = RegExp(r'^(?:213[ -])?\s*(\d{14})(?:\.(\d+))?$');
 
 class FtpSyncBackend extends SyncBackend
     with SyncFolderCache, SyncBackendFileTrioMixin, SyncAssetStoreDefaults
-    implements StagedUploadStore {
+    implements StagedUploadStore, SyncAssetTailReader {
   FtpSyncBackend._();
   static final FtpSyncBackend instance = FtpSyncBackend._();
 
@@ -253,7 +255,7 @@ class FtpSyncBackend extends SyncBackend
       _opLock.withLock(() async {
         await _ensureConnected();
         try {
-          await _client!.changeDirectory(rootFolderId);
+          await _changeDirectory(rootFolderId);
           final entries = await _client!.listDirectoryContent();
           return entries
               .where((e) => e.type == FTPEntryType.dir)
@@ -285,7 +287,7 @@ class FtpSyncBackend extends SyncBackend
     try {
       final exists = await _client!.checkFolderExistence(folderPath);
       if (!exists) {
-        await _client!.changeDirectory(rootFolderId);
+        await _changeDirectory(rootFolderId);
         final created = await _client!.makeDirectory(sanitized);
         if (!created) {
           throw SyncBackendError('Failed to create book folder: $folderPath');
@@ -299,7 +301,7 @@ class FtpSyncBackend extends SyncBackend
         try {
           final format = detectCoverFormat(coverData);
           final coverName = 'cover_1_6.${format.extension}';
-          await _client!.changeDirectory(folderPath);
+          await _changeDirectory(folderPath);
           final coverExists = await _client!.existFile(coverName);
           if (!coverExists) {
             final tmpFile = await _writeTempFile(coverData, 'cover');
@@ -333,7 +335,7 @@ class FtpSyncBackend extends SyncBackend
       _opLock.withLock(() async {
         await _ensureConnected();
         try {
-          await _client!.changeDirectory(folderId);
+          await _changeDirectory(folderId);
           final entries = await _client!.listDirectoryContent();
           final files = entries
               .where(
@@ -427,7 +429,7 @@ class FtpSyncBackend extends SyncBackend
   }) => _opLock.withLock(() async {
     await _ensureConnected();
     try {
-      await _client!.changeDirectory(folderId);
+      await _changeDirectory(folderId);
       await _storeStaged(file, fileName, onProgress: onProgress);
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
@@ -449,7 +451,8 @@ class FtpSyncBackend extends SyncBackend
     final dir = _parentPath(fileId);
     final name = _fileName(fileId);
     try {
-      await _client!.changeDirectory(dir);
+      await _changeDirectory(dir);
+      await _sizeOf(name);
       await writeFileAtomically(destination, (File temporary) async {
         await _client!.downloadFile(
           name,
@@ -475,7 +478,7 @@ class FtpSyncBackend extends SyncBackend
       _opLock.withLock(() async {
         await _ensureConnected();
         try {
-          await _client!.changeDirectory(folderId);
+          await _changeDirectory(folderId);
           final exists = await _client!.existFile(fileName);
           if (!exists) return null;
           return SyncFileRef(id: '$folderId/$fileName', name: fileName);
@@ -518,7 +521,7 @@ class FtpSyncBackend extends SyncBackend
         try {
           final exists = await _client!.checkFolderExistence(folderPath);
           if (!exists) {
-            await _client!.changeDirectory(parentId);
+            await _changeDirectory(parentId);
             final created = await _client!.makeDirectory(name);
             if (!created) {
               throw SyncBackendError('Failed to create folder: $folderPath');
@@ -541,7 +544,7 @@ class FtpSyncBackend extends SyncBackend
       _opLock.withLock(() async {
         await _ensureConnected();
         try {
-          await _client!.changeDirectory(namespaceId);
+          await _changeDirectory(namespaceId);
           final List<FTPEntry> entries = (await _client!.listDirectoryContent())
               .where((FTPEntry e) => !isStagedUploadName(e.name))
               .toList();
@@ -635,6 +638,67 @@ class FtpSyncBackend extends SyncBackend
       // Delegates to the already-locking _downloadBytes; do not re-wrap.
       _downloadBytes(assetId);
 
+  /// FTP 没有区间终点。只在能核对 SIZE、实际收到的字节数和传输结束应答时交出尾段。
+  /// 整笔传输都在操作锁内完成，不能把 REST 标记或最后的 226 留给下一条命令。
+  @override
+  Future<SyncAssetRange> openAssetRange(String assetId, {required int start}) =>
+      _opLock.withLock(() async {
+        if (start < 0 || assetId.contains(RegExp(r'[\r\n\x00]'))) {
+          throw ArgumentError('Invalid FTP tail request');
+        }
+        await _ensureConnected();
+        final FTPConnect client = _client!;
+        try {
+          await _changeDirectory(_parentPath(assetId));
+          final String name = _fileName(assetId);
+          final reply = await client.sendCustomCommand('SIZE $name');
+          if (const <int>{500, 501, 502, 504}.contains(reply.code)) {
+            throw const SyncAssetRangeUnsupported('FTP SIZE unsupported');
+          }
+          if (reply.code == 550) {
+            throw SyncNotFoundError('FTP file not found: $assetId');
+          }
+          final int? size = reply.code == 213
+              ? int.tryParse((reply.message as String).substring(3).trim())
+              : null;
+          if (size == null || size < 0) {
+            throw FTPConnectException('Invalid FTP SIZE response');
+          }
+          if (start >= size) throw SyncAssetRangeNotSatisfiable(size);
+          final int length = size - start;
+          if (length > kSyncAssetTailProbeBytes) {
+            // 目录列举之后文件变大，不能拿旧大小回退到按大小判残包。
+            throw FTPConnectException('FTP tail exceeds probe limit');
+          }
+          final List<int>? tail = await client.downloadTail(
+            name,
+            offset: start,
+            length: length,
+          );
+          if (tail == null) {
+            throw const SyncAssetRangeUnsupported('FTP REST unsupported');
+          }
+          return SyncAssetRange(
+            start: start,
+            end: size - 1,
+            totalBytes: size,
+            bytes: Stream<List<int>>.value(tail),
+          );
+        } on SyncNotFoundError {
+          rethrow;
+        } on SyncAssetRangeNotSatisfiable {
+          rethrow;
+        } on SyncAssetRangeUnsupported {
+          rethrow;
+        } catch (e) {
+          _resetConnection();
+          throw SyncBackendError(
+            'Failed to read FTP tail: $e',
+            isRetryable: true,
+          );
+        }
+      });
+
   @override
   Future<void> putBytesAsset(
     String namespaceId,
@@ -659,6 +723,10 @@ class FtpSyncBackend extends SyncBackend
           } else {
             await _deleteFileStrict(id);
           }
+        } on SyncNotFoundError {
+          // 幂等：目标早已不在（文件夹已被别处删掉）就是删好了。550 也可能是没有权限，
+          // 所以向上级目录核实过才算。
+          if (!await _isGone(id)) rethrow;
         } catch (e) {
           if (e is SyncBackendError || e is SyncAuthError) rethrow;
           _resetConnection();
@@ -669,13 +737,26 @@ class FtpSyncBackend extends SyncBackend
         }
       });
 
+  /// [path] 确实不在服务器上：上级目录列得出来、里面没有它；或上级目录自己也不在。
+  Future<bool> _isGone(String path) async {
+    final String parent = _parentPath(path);
+    if (parent == path || path == _homeDir) return false;
+    try {
+      await _changeDirectory(parent);
+    } on SyncNotFoundError {
+      return _isGone(parent);
+    }
+    final List<FTPEntry> entries = await _client!.listDirectoryContent();
+    return !entries.any((FTPEntry e) => e.name == _fileName(path));
+  }
+
   /// 删除单个 FTP 文件 [fileId]，删除失败（含目标不存在）抛 [SyncBackendError]。
   /// 与吞错的 [_deleteRemoteFileImpl]（upload-then-delete 清理用）区分：本方法供
   /// 用户显式删除路径使用，必须让失败可见。
   Future<void> _deleteFileStrict(String fileId) async {
     final String dir = _parentPath(fileId);
     final String name = _fileName(fileId);
-    await _client!.changeDirectory(dir);
+    await _changeDirectory(dir);
     final bool ok = await _client!.deleteFile(name);
     if (!ok) {
       throw SyncBackendError('Failed to delete file: $fileId');
@@ -685,7 +766,7 @@ class FtpSyncBackend extends SyncBackend
   /// 递归删除 FTP 目录 [path]：先删子文件、递归删子目录，最后删空目录本身。
   /// 任一子项删除失败都会抛出，整体中断——绝不因单个子项失败而静默成功。
   Future<void> _deleteDirRecursive(String path) async {
-    await _client!.changeDirectory(path);
+    await _changeDirectory(path);
     final List<FTPEntry> entries = await _client!.listDirectoryContent();
     for (final FTPEntry e in entries) {
       if (e.name == '.' || e.name == '..') continue;
@@ -697,7 +778,7 @@ class FtpSyncBackend extends SyncBackend
       }
     }
     // 回到父目录再删空目录本身。
-    await _client!.changeDirectory(_parentPath(path));
+    await _changeDirectory(_parentPath(path));
     final bool ok = await _client!.deleteEmptyDirectory(_fileName(path));
     if (!ok) {
       throw SyncBackendError('Failed to delete directory: $path');
@@ -706,8 +787,12 @@ class FtpSyncBackend extends SyncBackend
 
   // ── Cache ─────────────────────────────────────────────────────────
   //
-  // 缓存字段 + 六个 cache 方法收敛进 [SyncFolderCache] mixin（恒等 folderId，无尾
-  // 斜杠规范化）。
+  // 换服务器或账号后，同路径同大小的文件可能完全不同。
+  @override
+  void clearCache() {
+    super.clearCache();
+    clearVerifiedRemotePackages(this);
+  }
 
   // ── Credentials ───────────────────────────────────────────────────
 
@@ -809,6 +894,27 @@ class FtpSyncBackend extends SyncBackend
 
   // ── Private helpers ───────────────────────────────────────────────
 
+  /// 切到 [path]；切不过去就抛。ftpconnect 的 `changeDirectory` 只回 bool，被拒时会话
+  /// 还停在上一个目录：不看结果的话，接下来的列举、上传、删除都落在那个目录里——书文件夹
+  /// 被别处删掉后，元数据会写进登录目录，递归删除会删掉登录目录里的文件（BUG-2169）。
+  Future<void> _changeDirectory(String path) async {
+    final reply = await _client!.sendCustomCommand('CWD $path');
+    if (reply.isSuccessCode()) return;
+    if (reply.code == 550) {
+      throw SyncNotFoundError('FTP folder not found: $path');
+    }
+    throw FTPConnectException('FTP CWD failed (${reply.code}): $path');
+  }
+
+  /// 当前目录下 [name] 的字节数；服务器不支持 `SIZE` 时 -1，文件不存在时抛
+  /// [SyncNotFoundError]。
+  Future<int> _sizeOf(String name) async {
+    final reply = await _client!.sendCustomCommand('SIZE $name');
+    if (reply.code == 550) throw SyncNotFoundError('FTP file not found: $name');
+    if (reply.code != 213) return -1;
+    return int.tryParse((reply.message as String).substring(3).trim()) ?? -1;
+  }
+
   Future<dynamic> _downloadJson(String fileId) async {
     final Uint8List bytes = await _downloadBytes(fileId);
     try {
@@ -827,8 +933,8 @@ class FtpSyncBackend extends SyncBackend
     final name = _fileName(fileId);
     final tmpFile = _uniqueTempFile('ftp_dl', '.tmp');
     try {
-      await _client!.changeDirectory(dir);
-      final int remoteSize = await _client!.sizeFile(name);
+      await _changeDirectory(dir);
+      final int remoteSize = await _sizeOf(name);
       if (remoteSize > kSyncBytesAssetMaxBytes) {
         throw SyncAssetTooLarge(fileId, kSyncBytesAssetMaxBytes);
       }
@@ -870,7 +976,7 @@ class FtpSyncBackend extends SyncBackend
   ) async {
     final tmpFile = await _writeTempFile(bytes, 'ftp_ul');
     try {
-      await _client!.changeDirectory(folderId);
+      await _changeDirectory(folderId);
       await _storeStaged(tmpFile, fileName);
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
@@ -930,7 +1036,7 @@ class FtpSyncBackend extends SyncBackend
     final dir = _parentPath(fileId);
     final name = _fileName(fileId);
     try {
-      await _client!.changeDirectory(dir);
+      await _changeDirectory(dir);
       await _client!.deleteFile(name);
     } catch (e) {
       // Deletion failure is non-fatal for update operations.

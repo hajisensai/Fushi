@@ -37,6 +37,10 @@ void main() {
           'final FushiDensityTokens density',
           'static FushiDesignTokens of',
         ],
+        'lib/src/utils/components/fushi_card.dart': <String>[
+          'class FushiCard',
+          'onLongPress',
+        ],
         'lib/src/utils/components/fushi_chips_and_badge.dart': <String>[
           'class FushiSelectableChip',
           'class FushiActionChip',
@@ -47,11 +51,20 @@ void main() {
           'class FushiColorSwatch',
           'class FushiPreviewSwitch',
         ],
-        'lib/src/utils/components/fushi_material_components.dart': <String>[
-          'class FushiCard',
+        'lib/src/utils/components/fushi_dialogs_and_sheets.dart': <String>[
+          'class FushiModalSheetFrame',
+          'class FushiDialogFrame',
+        ],
+        'lib/src/utils/components/fushi_list_item.dart': <String>[
           'class FushiListItem',
           'enum FushiListDensity',
           'FushiListDensity.compact',
+        ],
+        'lib/src/utils/components/fushi_log_and_editor_panels.dart': <String>[
+          'class FushiLogPanel',
+          'class FushiEditorPanel',
+        ],
+        'lib/src/utils/components/fushi_material_components.dart': <String>[
           'class FushiSearchField',
           'class FushiTextField',
           'class FushiPageHeader',
@@ -59,16 +72,11 @@ void main() {
           'class FushiToolScaffold',
           'class FushiTransientScaffold',
           'class FushiOverlayScaffold',
-          'class FushiModalSheetFrame',
-          'class FushiDialogFrame',
           'class FushiOverflowMenu',
           'class FushiPopupMenuItem',
           'class FushiFilePickerRow',
-          'class FushiLogPanel',
           'class FushiPopupSurface',
           'class FushiCompactSearchRow',
-          'class FushiEditorPanel',
-          'onLongPress',
         ],
         'lib/src/utils/components/settings_shared.dart': <String>[
           'class AdaptiveSettingsTextField',
@@ -658,15 +666,8 @@ void main() {
             ).declarationCode('_buildCategoryTile')
           : _withoutSharedComponentNames(fileSource);
       for (final String banned in entry.value) {
-        // scrolled-under 是专用状态装饰；仅豁免该类唯一一处 BoxDecoration，
-        // 其它类与其它裸原语仍受同一门约束（对应 popup_header_divider 守卫）。
-        final String checkedSource =
-            entry.key.endsWith('dictionary_popup_layer.dart') &&
-                banned == 'BoxDecoration('
-            ? _withoutPopupScrolledUnderDecoration(source)
-            : source;
         expect(
-          _containsMigratedBan(checkedSource, banned),
+          _containsMigratedBan(source, banned),
           isFalse,
           reason: '${entry.key} still contains $banned',
         );
@@ -700,23 +701,6 @@ void main() {
       isFalse,
     );
   });
-
-  test(
-    'popup scrolled-under decoration exemption cannot cover other classes',
-    () {
-      const String source = '''
-class _PopupScrolledUnderBar {
-  Widget build() => AnimatedContainer(decoration: BoxDecoration());
-}
-class AnotherPopupPart {
-  Widget build() => Container(decoration: BoxDecoration());
-}
-''';
-      final String checked = _withoutPopupScrolledUnderDecoration(source);
-      expect(identifierCall('BoxDecoration').allMatches(checked), hasLength(1));
-      expect(_containsMigratedBan(checked, 'Container('), isTrue);
-    },
-  );
 
   test('ordinary page chrome does not reopen local M3E decisions', () {
     const List<String> forbidden = <String>[
@@ -820,6 +804,10 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_chips_and_badge.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_color_swatches.dart':
+          kSharedComponentImplementation,
+      'lib/src/utils/components/fushi_dialogs_and_sheets.dart':
+          kSharedComponentImplementation,
+      'lib/src/utils/components/fushi_list_item.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
@@ -1534,14 +1522,6 @@ class AnotherPopupPart {
           'AI video acquisition chat: message bubbles (user primaryContainer / AI '
           'surfaceContainerHigh) and the 28 capsule composer are conversation '
           'content, not ordinary page chrome.',
-      'lib/src/pages/implementations/discovery/discovery_layout.dart':
-          'Discovery layout helpers own the cover-art geometry of the discovery '
-          'pages: cover radius (MD3 FushiRadii.posterValue / Apple TV 12 / 10), '
-          'hero banner radius and skeleton text-line bars — cover art and loading '
-          'skeleton content, same class as series_shelf_card.',
-      'lib/src/pages/implementations/media_discovery_page.dart':
-          'Torrent / file result thumbnail (36x54 cover) clips with a small cover '
-          'radius — cover art, same class as series_shelf_card.',
       'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart':
           'Apple branch of the shortcut key-cap chip pins its label to 12 w500 '
           '(macOS key-cap label); the MD3 branch stays on the shared tag chip '
@@ -1895,6 +1875,10 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_color_swatches.dart': <String>{
         'fontSize:',
       },
+      'lib/src/utils/components/fushi_dialogs_and_sheets.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_list_item.dart': <String>{'fontSize:'},
       'lib/src/utils/components/fushi_material_components.dart': <String>{
         'fontSize:',
       },
@@ -1924,12 +1908,6 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
       },
       'lib/src/pages/implementations/ai_video_acquisition_page.dart': <String>{
-        'BorderRadius.circular(',
-      },
-      'lib/src/pages/implementations/discovery/discovery_layout.dart': <String>{
-        'BorderRadius.circular(',
-      },
-      'lib/src/pages/implementations/media_discovery_page.dart': <String>{
         'BorderRadius.circular(',
       },
       'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart':
@@ -2274,10 +2252,10 @@ class AnotherPopupPart {
     // popup.css 的 `.expression` 就是弹窗 headword 那一行。
     final String popupCss = File('assets/popup/popup.css').readAsStringSync();
     // 字号的唯一来源是基础层 `.entry-header` 上的 --fushi-headword-size（BUG-6138），
-    // `.expression` 只读它；两段都要在，缺一段对齐关系就断了。
+    // `.expression` 只读它，放不下时乘 --fushi-headword-fit 缩小（默认 1）；两段都要在，缺一段对齐关系就断了。
     expect(
       RegExp(
-        r'\.expression\s*\{[^}]*?font-size:\s*var\(--fushi-headword-size\)',
+        r'\.expression\s*\{[^}]*?font-size:\s*max\(18px, calc\(var\(--fushi-headword-size\) \* var\(--fushi-headword-fit, 1\)\)\)',
         dotAll: true,
       ).hasMatch(popupCss),
       isTrue,
@@ -2860,7 +2838,6 @@ class AnotherPopupPart {
     final DartSource readerAst = DartSource.library(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     );
-    final String sentenceActionBar = _astLocalFn(readerAst, 'buildRow');
     final String lyricsHint = readerAst.typeCode('ReaderLyricsModeHintDialog');
     final String lyricsFlow = readerAst.declarationCode(
       '_showLyricsModeHintIfNeeded',
@@ -2888,16 +2865,6 @@ class AnotherPopupPart {
     }
     expect(lyricsHint, contains('FushiDialogFrame('));
     expect(lyricsHint, contains('FushiModalSheetFrame('));
-    // 2026-10-09（#2019）：查词弹窗顶栏按钮统一尺寸——header 里的按钮不再各自
-    // 用 tokens.spacing 凑 padding / 间距，而是取顶栏共享命中盒
-    // [dictionaryPopupTopActionConstraints]（与左右两簇同一个来源），间距交给
-    // [DictionaryPopupToolGroup]。守卫意图不变：不许手写魔数间距。
-    expect(
-      sentenceActionBar,
-      contains('dictionaryPopupTopActionConstraints()'),
-    );
-    expect(sentenceActionBar, contains('DictionaryPopupToolGroup('));
-    expect(sentenceActionBar, isNot(contains('const SizedBox(width: 8)')));
   });
 
   test('audiobook import dialogs use shared M3E dialog chrome', () {
@@ -3346,8 +3313,11 @@ class AnotherPopupPart {
     expect(motion, contains('Durations.short4'));
     expect(motion, contains('Easing.standard'));
 
-    final DartSource componentsAst = DartSource.file(
-      'lib/src/utils/components/fushi_material_components.dart',
+    final DartSource cardAst = DartSource.file(
+      'lib/src/utils/components/fushi_card.dart',
+    );
+    final DartSource listItemAst = DartSource.file(
+      'lib/src/utils/components/fushi_list_item.dart',
     );
     final DartSource chipsAst = DartSource.file(
       'lib/src/utils/components/fushi_chips_and_badge.dart',
@@ -3356,8 +3326,8 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_color_swatches.dart',
     );
     for (final (DartSource source, String widgetName) in <(DartSource, String)>[
-      (componentsAst, 'FushiCard'),
-      (componentsAst, 'FushiListItem'),
+      (cardAst, 'FushiCard'),
+      (listItemAst, 'FushiListItem'),
       (chipsAst, 'FushiTagChip'),
       (swatchesAst, 'FushiColorSwatch'),
     ]) {
@@ -3402,9 +3372,7 @@ class AnotherPopupPart {
     'selected list items use primary foreground without stacking an outline',
     () {
       final String listItem = _astWidget(
-        DartSource.file(
-          'lib/src/utils/components/fushi_material_components.dart',
-        ),
+        DartSource.file('lib/src/utils/components/fushi_list_item.dart'),
         'FushiListItem',
       );
 
@@ -4147,23 +4115,6 @@ class AnotherPopupPart {
       expect(dialogSource, isNot(contains('adaptiveAlertDialog(')));
     }
   });
-
-  test('reader popup audio controls use shared M3E micro spacing tokens', () {
-    final String popupAudio = DartSource.library(
-      'lib/src/pages/implementations/reader_fushi_page.dart',
-    ).declarationCode('buildPopupAudioControls');
-
-    // 2026-10-09（#2019）：按钮尺寸与间距取顶栏共享来源（命中盒
-    // [dictionaryPopupTopActionConstraints] + [DictionaryPopupToolGroup]），
-    // 整条顶栏的缩放由 DictionaryPopupLayer.topBarScale 统一处理；仍不许手写魔数。
-    expect(popupAudio, contains('dictionaryPopupTopActionConstraints()'));
-    expect(popupAudio, contains('DictionaryPopupToolGroup('));
-    expect(popupAudio, isNot(contains('SizedBox(width: 8)')));
-    expect(
-      popupAudio,
-      isNot(contains('padding: const EdgeInsets.symmetric(vertical: 2)')),
-    );
-  });
 }
 
 /// Constructor bans are identifier calls, not suffix text: AnimatedContainer
@@ -4182,26 +4133,6 @@ bool _containsMigratedBan(String source, String banned) {
     );
   }
   return source.contains(banned);
-}
-
-String _withoutPopupScrolledUnderDecoration(String source) {
-  final String code = maskCommentsAndStrings(source);
-  final String owner = methodBody(code, 'class _PopupScrolledUnderBar');
-  final List<RegExpMatch> decorations = identifierCall(
-    'BoxDecoration',
-  ).allMatches(owner).toList();
-  expect(
-    decorations,
-    hasLength(1),
-    reason: 'scrolled-under owns exactly one state decoration',
-  );
-  final RegExpMatch decoration = decorations.single;
-  final int ownerStart = code.indexOf(owner);
-  return source.replaceRange(
-    ownerStart + decoration.start,
-    ownerStart + decoration.end,
-    'PopupScrolledUnderDecoration(',
-  );
 }
 
 String _withoutSharedComponentNames(String source) {

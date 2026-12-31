@@ -122,6 +122,8 @@ mod lookups_tests;
 #[cfg(test)]
 mod purge_scrub_tests;
 #[cfg(test)]
+mod reads_agg_tests;
+#[cfg(test)]
 mod refresh_tests;
 #[cfg(test)]
 mod resident_tests;

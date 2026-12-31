@@ -79,24 +79,40 @@ void main() {
       expect(caught.toString(), contains('HTTPS required for service config'));
     });
 
-    test('404 / 5xx / 2xx 契约不变（都不是鉴权错误）', () {
+    test('404 / 5xx / 2xx 都不是鉴权错误；404 不再混为可重试瞬时错（BUG-2169）', () {
       expect(
         () => ops.checkStatus(404, 'GET /x'),
         throwsA(
-          isA<SyncBackendError>().having(
-            (SyncBackendError e) => e.isRetryable,
+          isA<SyncNotFoundError>().having(
+            (SyncNotFoundError e) => e.isRetryable,
             'isRetryable',
-            isTrue,
+            isFalse,
           ),
         ),
       );
       expect(
         () => ops.checkStatus(500, 'GET /x'),
         throwsA(
+          isA<SyncBackendError>()
+              .having(
+                (SyncBackendError e) => e.message,
+                'message',
+                'GET /x failed: HTTP 500',
+              )
+              .having(
+                (SyncBackendError e) => e.isRetryable,
+                'isRetryable',
+                isTrue,
+              ),
+        ),
+      );
+      expect(
+        () => ops.checkStatus(507, 'PUT /x'),
+        throwsA(
           isA<SyncBackendError>().having(
-            (SyncBackendError e) => e.message,
-            'message',
-            'GET /x failed: HTTP 500',
+            (SyncBackendError e) => e.isRetryable,
+            'isRetryable',
+            isFalse,
           ),
         ),
       );

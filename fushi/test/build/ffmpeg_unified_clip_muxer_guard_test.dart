@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// Containers the clip / mining / audiobook pipelines emit must be muxable by
 /// the unified FFmpeg on every platform (BUG-460, BUG-917, TODO-1217).
@@ -75,23 +78,45 @@ void main() {
 
   test('audiobook clip pipeline emits .aac audio, never .m4a/.mp4', () {
     final String pipeline = libFile(
-      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
     );
     expect(
       pipeline,
-      contains(r"outputPath: '$base.aac'"),
+      contains(r"final File audioClip = File('$basePath.aac');"),
       reason: 'sentence audio is written to .aac (adts). BUG-460.',
     );
+    // `$basePath.mp4` in this file is the finished video; the audio segment is the one thing
+    // handed to extractAudioSegmentViaFfmpeg, and it must be the .aac above.
+    final CompilationUnit unit = DartSource.file(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    ).units.single;
+    final List<String?> audioOutputs = <String?>[
+      for (final Expression call in callsNamed(
+        unit,
+        'extractAudioSegmentViaFfmpeg',
+      ))
+        namedArgumentOf(call, 'outputPath')?.toSource(),
+    ];
     expect(
-      pipeline.contains(r"'$base.m4a'"),
-      isFalse,
-      reason: 'clip pipeline must not write .m4a. BUG-460.',
+      audioOutputs,
+      <String>['audioClip.path'],
+      reason: 'the audio segment must not be written to .m4a / .mp4. BUG-460.',
     );
-    expect(
-      pipeline.contains(r"'$base.mp4'"),
-      isFalse,
-      reason: 'clip pipeline must not write .mp4. BUG-460.',
-    );
+    for (final String source in <String>[
+      pipeline,
+      libFile('lib/src/pages/implementations/reader_fushi/audiobook.part.dart'),
+    ]) {
+      expect(
+        source,
+        isNot(matches(r"'\$(base|basePath)\.m4a'")),
+        reason: 'clip pipeline must not write .m4a. BUG-460.',
+      );
+      expect(
+        source,
+        isNot(contains(r"'$base.mp4'")),
+        reason: 'clip pipeline must not write .mp4 audio. BUG-460.',
+      );
+    }
   });
 
   // TODO-1217: iOS AnkiMobile only auto-downloads media-recognized URLs and

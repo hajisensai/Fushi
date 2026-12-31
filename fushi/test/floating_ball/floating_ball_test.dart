@@ -1,9 +1,11 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
@@ -104,13 +106,15 @@ void main() {
           FloatingBallGlobalAction.ai,
         },
       );
-      // 应用内的球仍按平台能力（桌面没有独立查词窗），与查词模块无关。
+      // 应用内的球仍按平台能力（桌面没有独立查词窗、没有拍照），与查词模块无关；
+      // 截屏识字应用内外都有（反馈 3cmHoDVrjN）。
       for (final bool enabled in <bool>[true, false]) {
         expect(
           onDesktop(FloatingBallScope.general, lookupModuleEnabled: enabled),
           <FloatingBallGlobalAction>{
             FloatingBallGlobalAction.lookup,
             FloatingBallGlobalAction.clipboard,
+            FloatingBallGlobalAction.screenOcr,
             FloatingBallGlobalAction.sync,
             FloatingBallGlobalAction.switchProfile,
             FloatingBallGlobalAction.feedback,
@@ -301,7 +305,31 @@ void main() {
       );
     });
 
-    test('截屏识字只在 Android / iOS 提供', () {
+    test('截屏识字：桌面应用内各场景也有，没有全局查词卡就不出现；普通页出厂勾上、媒体页不勾', () {
+      const FloatingBallGlobalAction ocr = FloatingBallGlobalAction.screenOcr;
+      for (final FloatingBallScope scope in FloatingBallScope.values) {
+        for (final bool card in <bool>[true, false]) {
+          expect(
+            ocr.availableIn(
+              scope,
+              isAndroid: false,
+              isIOS: false,
+              isDesktop: true,
+              lookupModuleEnabled: true,
+              globalLookupSupported: card,
+            ),
+            card,
+            reason: '$scope card=$card',
+          );
+        }
+      }
+      expect(ocr.onByDefaultIn(FloatingBallScope.general), isTrue);
+      expect(ocr.onByDefaultIn(FloatingBallScope.reader), isFalse);
+      expect(ocr.onByDefaultIn(FloatingBallScope.manga), isFalse);
+      expect(ocr.onByDefaultIn(FloatingBallScope.video), isFalse);
+    });
+
+    test('移动端的截屏识字只有 Android / iOS', () {
       const FloatingBallGlobalAction ocr = FloatingBallGlobalAction.screenOcr;
       expect(ocr.availableOn(isAndroid: true, isIOS: false), isTrue);
       expect(ocr.availableOn(isAndroid: false, isIOS: true), isTrue);
@@ -856,6 +884,53 @@ void main() {
         isFalse,
       );
     });
+
+    testWidgets(
+      '当前场景未变时 routeChanged / 等价主题 / 非当前路由更新不重复通知（BUG-5583 / #5589）',
+      (WidgetTester tester) async {
+        final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+        final FloatingBallSceneRegistry registry =
+            FloatingBallSceneRegistry.instance;
+        int notifications = 0;
+        void listener() => notifications++;
+        registry.addListener(listener);
+        addTearDown(() => registry.removeListener(listener));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navigator,
+            navigatorObservers: <NavigatorObserver>[floatingBallRouteObserver],
+            home: FloatingBallScene(
+              scope: FloatingBallScope.video,
+              actions: <String, ReaderHeaderAction>{'a': _action('a')},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final int settledCount = notifications;
+        expect(settledCount, greaterThan(0));
+
+        // 1) 路由与场景完全未变：重复 routeChanged() 不发冗余通知、不排帧。
+        registry.routeChanged();
+        registry.routeChanged();
+        expect(notifications, settledCount);
+        expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+        // 2) 弹出非整页对话框（_topPage 与当前场景不变）：不触发场景变化通知。
+        unawaited(
+          showDialog<void>(
+            context: navigator.currentContext!,
+            builder: (_) => const SizedBox.shrink(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(notifications, settledCount);
+
+        navigator.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(notifications, settledCount);
+      },
+    );
   });
 
   group('悬浮球通道：原生 → Dart', () {

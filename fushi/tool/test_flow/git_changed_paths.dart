@@ -27,9 +27,15 @@ List<String> parseChangedPaths(String output) => <String>[
 ];
 
 /// The repository paths that differ between [from] and [to] in [root]
-/// (working tree when [to] is null), renames listed as both paths. Throws a
-/// [ProcessException] when git fails (an unknown revision included).
-List<String> gitChangedPathsBetween(String root, String from, [String? to]) {
+/// (working tree when [to] is null), renames listed as both paths; with
+/// [prefixes] only those that begin with one, which is all git then looks at.
+/// Throws a [ProcessException] when git fails (an unknown revision included).
+List<String> gitChangedPathsBetween(
+  String root,
+  String from, [
+  String? to,
+  List<String> prefixes = const <String>[],
+]) {
   // The arguments are written out at the call so git_entry_env_test sees
   // what git runs.
   final ProcessResult r = Process.runSync(
@@ -41,6 +47,8 @@ List<String> gitChangedPathsBetween(String root, String from, [String? to]) {
       '-z',
       from,
       if (to != null) to,
+      '--',
+      for (final String p in prefixes) ':(top)$p*',
     ],
     workingDirectory: root,
     stdoutEncoding: utf8,
@@ -51,6 +59,27 @@ List<String> gitChangedPathsBetween(String root, String from, [String? to]) {
       'git',
       <String>['diff', from, ?to],
       '${r.stderr}'.trim(),
+      r.exitCode,
+    );
+  }
+  return parseChangedPaths('${r.stdout}');
+}
+
+/// The files of [root] that git neither tracks nor ignores. Throws a
+/// [ProcessException] when git fails.
+List<String> gitUntrackedPaths(String root) {
+  final ProcessResult r = Process.runSync(
+    'git',
+    <String>['ls-files', '--others', '--exclude-standard', '-z'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
+  if (r.exitCode != 0) {
+    throw ProcessException(
+      'git',
+      const <String>[],
+      'untracked files: ${r.stderr}'.trim(),
       r.exitCode,
     );
   }

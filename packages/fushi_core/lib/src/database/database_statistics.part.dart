@@ -1063,6 +1063,14 @@ mixin _FushiDbStatistics
             ),
         ]),
       );
+      // 用户自己把某个「已移除」的游戏目录里的 exe 加回了库：标记改回认领。
+      for (final GalgamesCompanion e in entries) {
+        if (!e.exePath.present) continue;
+        await reclaimDismissedGameSource(
+          path: rootRegistry.localPathOrEmpty(e.exePath.value),
+          uid: e.id.value,
+        );
+      }
       if (capture == null) return;
       final List<String> created = <String>[
         for (final String id in ids)
@@ -1091,24 +1099,43 @@ mixin _FushiDbStatistics
   /// 该游戏全部 Profile 的会话行（`game_title`），游戏行没了统计页仍有名字可显示。
   /// [sessionTitle] 是调用方握着的当前显示名（含用户改名 / 刮削名覆盖层）；为空
   /// 时回落 `galgames.name`（exe 推导的本地默认名）。
-  Future<int> deleteGalgame(String id, {String? sessionTitle}) =>
-      transaction(() async {
-        final String? fallback = (sessionTitle == null || sessionTitle.isEmpty)
-            ? (await getGalgame(id))?.name
-            : sessionTitle;
-        if (fallback != null && fallback.isNotEmpty) {
-          await (update(galgameSessions)..where((t) => t.gameId.equals(id)))
-              .write(GalgameSessionsCompanion(gameTitle: Value(fallback)));
-        }
-        await deleteTagAssignmentsForHost(TagHostKind.game, id);
-        // v135 配音表缓存（设备本地、无外键）同事务清掉。
-        await (delete(gameVoiceCasts)..where((t) => t.gameId.equals(id))).go();
-        // v155：单个游戏的刮削资料 / 横版背景图（逻辑外键）同事务清。
-        await _purgeItemScrapeRows(this, MediaKind.game, <String>[id]);
-        // 游戏 id 删了不再出现：作品图谱里连着它的行同事务清（BUG-5457）。
-        await purgeMediaLinksForEndpoint((kind: MediaLinkKind.game, key: id));
-        return (delete(galgames)..where((t) => t.id.equals(id))).go();
-      });
+  ///
+  /// [dismissFromSources]：用户从游戏库移除时为真——同事务在来源成员表记「已移除」，扫描
+  /// 游戏来源不再把这个目录加回来；导入撤销不传。
+  Future<int> deleteGalgame(
+    String id, {
+    String? sessionTitle,
+    bool dismissFromSources = false,
+  }) {
+    final Set<String> games = <String>{SourceLibraryKind.game.dbValue};
+    Future<int> remove() => transaction(() async {
+      if (dismissFromSources) {
+        await dismissSourceEntriesOf(mediaTypes: games, uids: <String>[id]);
+      }
+      final String? fallback = (sessionTitle == null || sessionTitle.isEmpty)
+          ? (await getGalgame(id))?.name
+          : sessionTitle;
+      if (fallback != null && fallback.isNotEmpty) {
+        await (update(galgameSessions)..where((t) => t.gameId.equals(id)))
+            .write(GalgameSessionsCompanion(gameTitle: Value(fallback)));
+      }
+      await deleteTagAssignmentsForHost(TagHostKind.game, id);
+      // v135 配音表缓存（设备本地、无外键）同事务清掉。
+      await (delete(gameVoiceCasts)..where((t) => t.gameId.equals(id))).go();
+      // v155：单个游戏的刮削资料 / 横版背景图（逻辑外键）同事务清。
+      await _purgeItemScrapeRows(this, MediaKind.game, <String>[id]);
+      // 游戏 id 删了不再出现：作品图谱里连着它的行同事务清（BUG-5457）。
+      await purgeMediaLinksForEndpoint((kind: MediaLinkKind.game, key: id));
+      return (delete(galgames)..where((t) => t.id.equals(id))).go();
+    });
+    return dismissFromSources
+        ? withSourceDismissalFingerprints(
+            mediaTypes: games,
+            uids: <String>[id],
+            action: remove,
+          )
+        : remove();
+  }
 
   /// 只改游玩状态（0=未设置 / 1=想玩 / 2=玩过 / 3=在玩 / 4=搁置 / 5=弃坑）。
   ///
@@ -1735,11 +1762,12 @@ mixin _FushiDbStatistics
     int? normCharLength,
     String? primarySubtitle,
     String? secondarySubtitle,
+    int? createdAt,
   }) async {
     // TODO-1252：[bookKey] / [title] 记「首次收藏归属书」——收藏时若在阅读器 / 视频
     // 页有书上下文则传入，供 per-book/video tile 聚合；无书来源保持 null / ''（只进
     // 汇总）。uniqueKey 仍 {expression, reading, sourceType} 全局去重，归属标签是新增
-    // 旁路信息，不改去重 / 汇总 / 同步语义。
+    // 旁路信息，不改去重 / 汇总语义（BUG-2421 起随同步 wire 跨端保留）。
     final int added = await addFavoriteWords(<FavoriteWordsCompanion>[
       FavoriteWordsCompanion.insert(
         expression: expression,
@@ -1765,7 +1793,7 @@ mixin _FushiDbStatistics
               : secondarySubtitle,
         ),
         dateKey: dateKey,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: createdAt ?? DateTime.now().millisecondsSinceEpoch,
       ),
     ]);
     return added > 0;

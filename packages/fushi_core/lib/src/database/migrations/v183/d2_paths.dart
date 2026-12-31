@@ -63,6 +63,7 @@ Future<List<DbSegment>> expandD2Paths(V183SegmentContext ctx) async {
   final Map<String, List<StoredPathColumn>> byTable =
       <String, List<StoredPathColumn>>{};
   for (final StoredPathColumn column in kStoredPathColumns) {
+    if (column.sinceSchema > 183) continue;
     final GeneratedColumn<Object> generated = column.of(ctx.db);
     byTable
         .putIfAbsent(generated.tableName, () => <StoredPathColumn>[])

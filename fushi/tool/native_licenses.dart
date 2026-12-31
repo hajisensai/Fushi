@@ -231,52 +231,33 @@ Future<void> main(List<String> args) async {
     final List<String> targets =
         (cfg['targets'] as List<dynamic>?)?.cast<String>() ?? defaultTargets;
     stdout.writeln('[rust] $crate  targets=${targets.join(',')}');
-    final ProcessResult res = await Process.run('cargo', <String>[
-      'metadata',
-      '--locked',
-      '--format-version',
-      '1',
-      for (final String t in targets) ...<String>['--filter-platform', t],
-    ], workingDirectory: crateDir.path);
-    if (res.exitCode != 0) {
-      stderr.writeln('cargo metadata 失败（$crate）：\n${res.stderr}');
-      exitCode = 1;
-      return;
-    }
-    final Map<String, dynamic> meta =
-        jsonDecode(res.stdout as String) as Map<String, dynamic>;
+    // 每个平台各查一次再并起来：一次传全部 `--filter-platform` 时，cargo（1.95～1.100 都试过）
+    // 对平台依赖多的 crate（fushi_p2p）会 panic（cargo_output_metadata.rs「no entry found for key」）。
     final Map<String, Map<String, dynamic>> packages =
-        <String, Map<String, dynamic>>{
-          for (final dynamic p in meta['packages'] as List<dynamic>)
-            (p as Map<String, dynamic>)['id'] as String: p,
-        };
-    final Map<String, dynamic> resolve =
-        meta['resolve'] as Map<String, dynamic>;
-    final Map<String, Map<String, dynamic>> nodes =
-        <String, Map<String, dynamic>>{
-          for (final dynamic n in resolve['nodes'] as List<dynamic>)
-            (n as Map<String, dynamic>)['id'] as String: n,
-        };
-    final String root = resolve['root'] as String;
-    final Set<String> seen = <String>{root};
-    final List<String> queue = <String>[root];
-    while (queue.isNotEmpty) {
-      final String id = queue.removeLast();
-      for (final dynamic d in nodes[id]!['deps'] as List<dynamic>) {
-        final Map<String, dynamic> dep = d as Map<String, dynamic>;
-        final bool normal = (dep['dep_kinds'] as List<dynamic>).any(
-          (dynamic k) => (k as Map<String, dynamic>)['kind'] == null,
-        );
-        if (!normal) continue;
-        final String pkgId = dep['pkg'] as String;
-        final Map<String, dynamic> pkg = packages[pkgId]!;
-        final bool procMacro = (pkg['targets'] as List<dynamic>).any(
-          (dynamic t) => ((t as Map<String, dynamic>)['kind'] as List<dynamic>)
-              .contains('proc-macro'),
-        );
-        if (procMacro) continue;
-        if (seen.add(pkgId)) queue.add(pkgId);
+        <String, Map<String, dynamic>>{};
+    final Set<String> seen = <String>{};
+    for (final String target in targets) {
+      final ProcessResult res = await Process.run('cargo', <String>[
+        'metadata',
+        '--locked',
+        '--format-version',
+        '1',
+        '--filter-platform',
+        target,
+      ], workingDirectory: crateDir.path);
+      if (res.exitCode != 0) {
+        stderr.writeln('cargo metadata 失败（$crate，$target）：\n${res.stderr}');
+        exitCode = 1;
+        return;
       }
+      final Map<String, dynamic> meta =
+          jsonDecode(res.stdout as String) as Map<String, dynamic>;
+      for (final dynamic p in meta['packages'] as List<dynamic>) {
+        packages[(p as Map<String, dynamic>)['id'] as String] = p;
+      }
+      seen.addAll(
+        _shippedPackageIds(meta['resolve'] as Map<String, dynamic>, packages),
+      );
     }
     for (final String id in seen) {
       final Map<String, dynamic> pkg = packages[id]!;
@@ -498,6 +479,41 @@ String nativeLicensePendingFixHint(List<String> pending) =>
     'rust.licenseTexts；上游确实没有许可文件 / 版权行的，登记 texts: []（或不带版权行的'
     '上游原文 + appendSpdx: true），upstream 写查证的仓库 / 提交，note 写依据。'
     '改完重跑 $kNativeLicenseRegenerateCommand';
+
+/// 一个平台的依赖图 [resolve] 里随包的 crate id（含根）：只沿 normal 边走，不进过程宏
+/// （判据见文件头）。
+Set<String> _shippedPackageIds(
+  Map<String, dynamic> resolve,
+  Map<String, Map<String, dynamic>> packages,
+) {
+  final Map<String, Map<String, dynamic>> nodes =
+      <String, Map<String, dynamic>>{
+        for (final dynamic n in resolve['nodes'] as List<dynamic>)
+          (n as Map<String, dynamic>)['id'] as String: n,
+      };
+  final String root = resolve['root'] as String;
+  final Set<String> seen = <String>{root};
+  final List<String> queue = <String>[root];
+  while (queue.isNotEmpty) {
+    final String id = queue.removeLast();
+    for (final dynamic d in nodes[id]!['deps'] as List<dynamic>) {
+      final Map<String, dynamic> dep = d as Map<String, dynamic>;
+      final bool normal = (dep['dep_kinds'] as List<dynamic>).any(
+        (dynamic k) => (k as Map<String, dynamic>)['kind'] == null,
+      );
+      if (!normal) continue;
+      final String pkgId = dep['pkg'] as String;
+      final Map<String, dynamic> pkg = packages[pkgId]!;
+      final bool procMacro = (pkg['targets'] as List<dynamic>).any(
+        (dynamic t) => ((t as Map<String, dynamic>)['kind'] as List<dynamic>)
+            .contains('proc-macro'),
+      );
+      if (procMacro) continue;
+      if (seen.add(pkgId)) queue.add(pkgId);
+    }
+  }
+  return seen;
+}
 
 /// 某些 native crate 依赖构建时才检出的源码（例如 fushi_anki_sync 的 `.anki-src`）。
 /// 清单里写 `prepare: {ifMissing, command}`，缺目录时先执行 command（在 crate 目录下）。

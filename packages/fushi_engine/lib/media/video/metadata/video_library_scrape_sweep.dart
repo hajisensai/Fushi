@@ -27,6 +27,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:drift/drift.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -158,6 +159,35 @@ Future<VideoPendingScrapeWork?> planScrapeWorkForVideoBook(
     }
   }
   return null;
+}
+
+/// 同 [planScrapeWorkForVideoBook]，一次问一批视频：含有其中任何一个的作品单元，各出现一次。
+/// 每个来源只规划一遍。
+Future<List<VideoPendingScrapeWork>> planScrapeWorksForVideoBooks(
+  FushiDatabase database,
+  Set<String> bookUids,
+) async {
+  if (bookUids.isEmpty) return const <VideoPendingScrapeWork>[];
+  final List<VideoBookRow> books = await database.getVideoBooksByBookUids(
+    bookUids,
+  );
+  return <VideoPendingScrapeWork>[
+    for (final SourceLibraryRow source in await localVideoScrapeScopes(
+      database,
+    ))
+      if (books.any(
+        (VideoBookRow b) =>
+            videoBookHasScrapePlan(b, source) &&
+            videoBookInScrapeScope(b, source),
+      ))
+        for (final VideoSourceScrapeWork work in await VideoSourceWorkPlanner(
+          database,
+        ).plan(source))
+          if (work.members.any(
+            (VideoBookRow m) => bookUids.contains(m.bookUid),
+          ))
+            VideoPendingScrapeWork(source: source, work: work),
+  ];
 }
 
 /// [book] 在它所属范围的刮削计划里有没有作品单元、且能被协调器真的刮
@@ -380,7 +410,8 @@ class VideoLibraryScrapeSweep {
   }
 
   void _runDeferred() {
-    final Future<void> run = sweepRound().then<void>(
+    // 调度器自己的后台补刮，可能是外部 AI 那一批的收尾触发的：不继承那次调用。
+    final Future<void> run = AiCallContext.detached(sweepRound).then<void>(
       (_) {},
       onError: (Object error, StackTrace stack) =>
           engineLog.log('VideoLibraryScrapeSweep.deferred', error, stack),

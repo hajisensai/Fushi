@@ -37,7 +37,6 @@ import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/remote_download_temp_file.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteDownloadCancelled;
-import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/synced_book_import.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -51,6 +50,16 @@ class RemoteBookAudiobookException implements Exception {
 
   @override
   String toString() => '$cause';
+}
+
+/// 同一本书的下载任务已经在跑（别的入口起的）：这一次没有起任何下载。
+class RemoteBookDownloadBusy implements Exception {
+  const RemoteBookDownloadBusy(this.downloadId);
+
+  final String downloadId;
+
+  @override
+  String toString() => 'RemoteBookDownloadBusy: $downloadId';
 }
 
 /// 下载的书在本机落地成的那本。[created] = 这一次真的新插入了书行；false = 本机原来就有
@@ -153,7 +162,8 @@ class RemoteBookDownloader {
   /// 下载 [book] 并入库，任务结束时完成。
   ///
   /// 抛 [RemoteBookAudiobookException] = 书已入库、有声书没成；[RemoteDownloadCancelled]
-  /// = 用户取消（已入库的部分留着）；其余异常 = 书没下成。
+  /// = 用户取消（已入库的部分留着）；[RemoteBookDownloadBusy] = 别处已经在下这一本，那条任务的
+  /// 结局不归这次调用；其余异常 = 书没下成。
   ///
   /// [onLanded] 在书入库、合集归属写好之后调用；[onProgressAdopted] 在对端阅读进度写进
   /// 本机之后调用。两者都在任务里跑，不得假设发起页面还在。
@@ -164,6 +174,13 @@ class RemoteBookDownloader {
     void Function()? onProgressAdopted,
   }) async {
     final File dest = await _destinationOf(book);
+    // 管理器对在跑的同名任务直接返回它而不等它结束，当成「下完了」就是误报。与下一行之间没有
+    // await，判完到登记之间插不进别的下载。
+    if (manager.isRunning(
+      InterconnectDownloadManager.bookTaskId(book.downloadId),
+    )) {
+      throw RemoteBookDownloadBusy(book.downloadId);
+    }
     await manager.startBookDownload(
       downloadId: book.downloadId,
       title: book.displayName,

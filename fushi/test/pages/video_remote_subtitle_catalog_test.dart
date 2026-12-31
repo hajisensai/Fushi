@@ -284,8 +284,10 @@ void main() {
       final int openEnd = page.indexOf('await _loadRemoteStream(', openAt);
       expect(openEnd, greaterThan(openAt));
       expect(
-        page.substring(openAt, openEnd),
-        contains('_episodeSlot.open(identity, exit: exit);'),
+        page.substring(openAt, openEnd).replaceAll(RegExp(r'\s+'), ''),
+        contains(
+          '_episodeSlot.open(identity,exit:exit,sameEpisode:sameEpisode,);',
+        ),
       );
       expect(body.contains('remoteSubtitlePath = null;'), isFalse);
       final String compact = body.replaceAll(RegExp(r'\s+'), '');
