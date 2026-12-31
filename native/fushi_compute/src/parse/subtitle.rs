@@ -202,7 +202,7 @@ impl Out {
     /// markup：u32 存在掩码、plainText、layer，再按掩码位序写各可选部分。
     fn write_markup(&mut self, m: &Markup) {
         // 第 16 位是 [Markup::effect]（特效字幕，H7r4mf_z2n）：纯标志位、不带负载。
-        let present: [bool; 17] = [
+        let present: [bool; 18] = [
             !m.spans.is_empty(),
             m.anchor != 0,
             m.pos.is_some(),
@@ -220,6 +220,7 @@ impl Out {
             m.drawing.is_some(),
             m.drawing_style.is_some(),
             m.effect,
+            m.sign_run.is_some(),
         ];
         let mut mask = 0u32;
         for (k, &b) in present.iter().enumerate() {
@@ -348,6 +349,11 @@ impl Out {
         }
         if let Some(s) = &m.drawing_style {
             self.write_style(s, false);
+        }
+        if let Some(r) = m.sign_run {
+            self.u32(r.head);
+            self.i64(r.start_ms);
+            self.i64(r.end_ms);
         }
     }
 
