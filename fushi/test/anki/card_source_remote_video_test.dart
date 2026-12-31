@@ -424,7 +424,7 @@ void main() {
     ) => checkLocalCardSourceVideo(
       videoPath: path,
       linkFingerprint: fingerprint,
-      fingerprints: hashes,
+      fingerprintOf: hashes.fingerprint,
     );
 
     test('本机没有这一行 → absent', () async {
