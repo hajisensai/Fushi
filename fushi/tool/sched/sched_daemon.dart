@@ -2909,7 +2909,7 @@ class SchedDaemon {
     // that did not.
     final Map<SchedCloudProvider, int> room = <SchedCloudProvider, int>{
       for (final SchedCloudProvider p in SchedCloudProvider.values)
-        p: ?_roomOf(p),
+        p: ?_roomToAsk(p),
     };
     for (final SchedNode node in world.nodes) {
       final _RemoteNode? n = _remotes[node.name];
@@ -3022,7 +3022,7 @@ class SchedDaemon {
 
   /// How many more of [p]'s machines may be asked for at once; null: as many as
   /// the work is worth.
-  int? _roomOf(SchedCloudProvider p) {
+  int? _roomToAsk(SchedCloudProvider p) {
     final List<SchedWakeable> all = <SchedWakeable>[
       for (final (_, SchedWakeable w) in _cloudNodes(p)) w,
     ];
