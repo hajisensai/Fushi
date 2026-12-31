@@ -512,6 +512,7 @@ Future<void> openSrsExport(
   );
   if (settings == null || !context.mounted) return;
   await writeSrsExportSettings(prefs, settings);
+  final SrsMediaStore? media = await _readMedia(container);
   try {
     final String stem = srsExportFileStem(deckName);
     final Directory staging = await (await AppPaths.sessionTempDirectory())
@@ -542,7 +543,7 @@ Future<void> openSrsExport(
     } else {
       final SrsAnkiExport export = await buildSrsAnkiExport(
         store: store,
-        media: await _readMedia(container),
+        media: media,
         file: File('${staging.path}${Platform.pathSeparator}$stem.apkg'),
         deckId: deckId,
         options: settings.anki,

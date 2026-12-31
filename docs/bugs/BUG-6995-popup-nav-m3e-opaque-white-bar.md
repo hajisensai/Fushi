@@ -1,4 +1,4 @@
-## BUG-6876 · Fushi 设计系统下快捷跳转按钮条铺整宽白底、两侧露出白色空白
+## BUG-6995 · Fushi 设计系统下快捷跳转按钮条铺整宽白底、两侧露出白色空白
 - **报告**：2026-12-26（反馈 `fypA6aWBRE`：PC 与手机 Fushi 主题下快捷跳转按钮条是一个大长条，两边有白色空白；手机查词页抬离底边后白带悬空拦腰切断页面）
 - **真实性**：✅ 真 bug。根因（基准 `origin/develop @ 82114bb99b`）：
   1. `fushi/assets/popup/popup.css:6153-6168, 6274-6276`：`.fushi-nav` 外层全宽容器与 `.fushi-nav.is-m3e` 展开态给整宽行铺了不透明 `background-color: var(--md-sys-color-surface, var(--background-color))`（而 `.is-apple` 与 `.is-m3e.is-folded` 均为透明外层 + `pointer-events: none` 只悬浮胶囊）。

@@ -458,11 +458,7 @@ void main() {
     });
 
     test('只有手机触控板让光标停在制卡按钮；键盘 / 手柄停在正文首字', () {
-      final String remote = _sliceSource(
-        src,
-        'Future<String> _runRemoteCaretStep(',
-        '/// 手机「在线搜索字幕」',
-      );
+      final String remote = video.declarationCode('_runRemoteCaretStep');
       expect(
         remote,
         contains(
@@ -481,21 +477,13 @@ void main() {
       );
 
       // 每一步都记下是谁在驱动，换设备后不沿用上一个的落点。
-      final String run = _sliceSource(
-        src,
-        'Future<void> _runVideoCaretAction(',
-        'void _runSubtitleSurfaceCaretAction(',
-      );
+      final String run = video.declarationCode('_runVideoCaretAction');
       expect(
         run,
         contains('PopupCaretLanding landing = PopupCaretLanding.text'),
       );
       expect(run, contains('_videoCaret.landing = landing;'));
-      final String result = _sliceSource(
-        src,
-        'Future<void> enterResult() async {',
-        'extension _VideoControllerLookup on',
-      );
+      final String result = video.declarationCode('enterResult');
       expect(
         result,
         contains('_videoCaret.landing = PopupCaretLanding.text;'),

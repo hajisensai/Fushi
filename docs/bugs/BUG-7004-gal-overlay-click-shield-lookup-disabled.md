@@ -1,4 +1,4 @@
-## BUG-6972 · 关闭游戏内查词时点击查词卡内部会穿透推进 galgame 文本
+## BUG-7004 · 关闭游戏内查词时点击查词卡内部会穿透推进 galgame 文本
 - **报告**：2026-12-31（用户：`E:\雪影オンラインマニュアル\Adv.exe`（x86，导入 `USER32!GetAsyncKeyState` / `GetKeyState`），关着「鼠标穿透」与「游戏内查词」，在 galgame 悬浮窗查词时点击弹出的词典查词卡内部，偶尔穿透到游戏推进文本）
 - **真实性**：✅ 真 bug。两条叠加根因：
   1. **关闭「游戏内查词」时覆盖窗护盾被注入侧整条拒收**：`native/galgame_hook/hook/generic_input_shield.inc:123`（`GenericShieldRequestActiveForSurface`）与 `native/galgame_hook/hook/adapters/hunex_gge_lookup_runtime.inc:433`（`HunexGgeLookupShieldRequestActiveForLeft`）都把 `g_header->lookup_enabled == 0` 判成返回 `false`。宿主在 `voice_hook_reader.cpp:2430` 已刻意以 `require_enabled=false` 发布 `kLookupShieldOwnerPopup`（服务于只用悬浮窗 + 桌面查词卡、关着游戏内查词的用户），但注入侧仍拿 `lookup_enabled` 拦截，导致 BUG-2613 覆盖窗口左键护盾在该配置下完全失效；`Adv.exe` 帧循环读 `GetAsyncKeyState(VK_LBUTTON)`，点击落进帧采样即推进剧情。
