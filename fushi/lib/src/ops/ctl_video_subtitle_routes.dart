@@ -16,6 +16,7 @@ import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoJobJson;
 import 'package:fushi/src/ops/op_context.dart';
@@ -109,9 +110,21 @@ class CtlVideoSubtitleHandlers {
       throw const CtlFailure.badRequest('bookUid 与 collectionId 必须且只能给一个');
     }
     try {
+      final CtlLibraryLookup lookup = CtlLibraryLookup(service().database);
+      if (bookUid != null && await lookup.video(bookUid) == null) {
+        throw AppVideoSubtitleTargetNotFound('book $bookUid');
+      }
+      if (collectionId != null &&
+          await lookup.collection(collectionId) == null) {
+        throw AppVideoSubtitleTargetNotFound('collection $collectionId');
+      }
       return bookUid != null
           ? await service().resolveBook(bookUid)
-          : await service().resolveCollection(collectionId!);
+          : await service().resolveCollection(
+              collectionId!,
+              // 合集里上锁（未解锁）的成员当作不在这个合集里：不处理，也不列出来。
+              hides: (await lookup.visibility()).hidesVideo,
+            );
     } on AppVideoSubtitleTargetNotFound catch (e) {
       throw CtlFailure.notFound('没有${e.what}（library ls / collection ls 查 id）');
     }

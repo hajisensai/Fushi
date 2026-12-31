@@ -1,0 +1,11 @@
+## BUG-6981 · 视频制卡先整份读视频算指纹，不要的图片 / 音频也照抽
+- **报告**：2026-12-31（应用内反馈 LzfL3Q7xk1：视频制卡只要截图或不要图时也很慢）
+- **真实性**：✅ 真 bug（沿代码路径确认；反馈没有带制卡耗时日志，没有在反馈人的机器上量过）。两处与图片模式无关的耗时：
+  - `fushi/lib/src/mining/immersion_mining_engine.dart` 的 `_mineNow` 开头先等 `sourceLinkResolver`；本机视频时它（`fushi/lib/src/pages/implementations/video_fushi/lookup_mining.part.dart`）对**整部视频文件**算 SHA-256，结果只记在进程内存里。每次重开 app 后每部片的第一张卡都要把几 GB 从头读完才开始抽图和音频。库表 `video_content_fingerprints` 里后台早已存着同一个哈希，制卡与回跳核对都没用。
+  - 引擎只认用户明确选的「不要图片 / 不要音频」，不看卡片有没有字段要：模板里去掉了图片字段，仍照样编码最贵的动图 / 片段再丢掉。网飞批量录制的转码（`fushi/lib/src/mining/immersion_payload_mining.dart`）连明确的选择也不看，整段照转。
+- **[x] ① 已修复** —
+  - `libraryVideoFullHash`（`packages/fushi_engine/lib/media/video/video_content_fingerprint.dart`）：文件大小与修改时间没变就用库里存的整文件哈希，没有才算，算完记回库里。制卡、卡片回跳、视频页的来源核对都走它。
+  - 来源链接与媒体抽取并行，落卡前才等；算不出来仍按原来的提示中止，不落错卡。
+  - 「这张卡不必产出哪份媒体」收成一处判定 `resolveOmittedMiningMedia`（`fushi/lib/src/mining/omitted_mining_media.dart`），制卡引擎、网飞录制转码、网页视频录制都从它取；读不到字段映射时照抽。音画同步片段的声音在片段里，没有单独的音频字段也不降级成无声动图。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/library_video_full_hash_test.dart`、`fushi/test/mining/immersion_mining_engine_test.dart`（无字段不抽、映射读不到照抽、指纹与抽取并行）、`packages/fushi_anki/test/mining_field_mappings_card_image_test.dart`。
+- **备注**：库里还没算过整文件哈希的视频，第一张卡仍要读一遍（现在与抽取同时进行）。改成只采样几段的指纹会动卡片里已存的来源标识，不在这里做。在线视频每张卡重新解析地址、下载整段音轨的耗时没有测量，也不在这里。

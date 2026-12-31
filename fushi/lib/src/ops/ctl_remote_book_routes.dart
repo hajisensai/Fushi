@@ -273,6 +273,21 @@ class _RemoteBookCtl {
     };
   }
 
+  /// 这本远端书按不按锁藏：它自己（对端标了 / 同键的本机书上锁），或本机对上的那一本上锁。后者
+  /// 可能只按书名对上、键不同，只看远端键会漏，再报「本机已有」就说出了那本上锁的书。
+  bool _hidden(
+    RemoteBookInfo book,
+    MediaVisibility visibility,
+    Map<String, EpubBookRow> localRows,
+  ) =>
+      visibility.hidesRemoteBook(book) ||
+      _localKeysOf(book)
+          .map((String key) => localRows[key])
+          .nonNulls
+          .any(
+            (EpubBookRow row) => visibility.hidesReading(bookKey: row.bookKey),
+          );
+
   /// 本机已有的同一本书（内容还在），没有为 null。
   EpubBookRow? _localBook(
     RemoteBookInfo book,
@@ -309,19 +324,17 @@ class _RemoteBookCtl {
     final List<_Listing> listings = await Future.wait(<Future<_Listing>>[
       for (final RemoteBookClient c in resolved.sources) _listing(c),
     ]);
+    final Map<String, EpubBookRow> localRows = await _localRows(
+      listings.expand((_Listing l) => l.books),
+    );
     // 上锁的书连数目也不报。
     final List<({RemoteBookClient client, RemoteBookInfo book})> visible =
         <({RemoteBookClient client, RemoteBookInfo book})>[
           for (final _Listing l in listings)
             for (final RemoteBookInfo book in l.books)
-              if (!visibility.hidesRemoteBook(book))
+              if (!_hidden(book, visibility, localRows))
                 (client: l.client, book: book),
         ];
-    final Map<String, EpubBookRow> localRows = await _localRows(
-      visible.map(
-        (({RemoteBookClient client, RemoteBookInfo book}) v) => v.book,
-      ),
-    );
     return <String, Object?>{
       'sources': <Object?>[
         for (final _Listing l in listings)
@@ -380,7 +393,12 @@ class _RemoteBookCtl {
         final _Listing l = await _listing(client, forceRefresh: forceRefresh);
         error = l.error ?? error;
         for (final RemoteBookInfo book in l.books) {
-          if (book.downloadId == id && !visibility.hidesRemoteBook(book)) {
+          if (book.downloadId == id &&
+              !_hidden(
+                book,
+                visibility,
+                await _localRows(<RemoteBookInfo>[book]),
+              )) {
             return (book: book, client: client);
           }
         }

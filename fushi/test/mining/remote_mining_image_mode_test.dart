@@ -31,6 +31,12 @@ import '../helpers/source_guard.dart';
 /// 不存在「参数与实际编码路径不匹配」——它把大体积动图编码整个跳过了。
 
 class _FakeRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? minedContext;
 
   @override

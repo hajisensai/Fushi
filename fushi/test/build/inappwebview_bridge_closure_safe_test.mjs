@@ -514,7 +514,7 @@ async function linuxScenario() {
 
   realm.app.lock('first');
   assert.deepEqual(log[1], expected(LOCK, '[]', null));
-  fake.pending[1](TOKEN);
+  fake.pending[1](JSON.stringify(TOKEN));
   await flush();
   await flush();
   assert.equal(realm.app.results.first, 'fushi-bridge-locked-v1');
@@ -525,13 +525,41 @@ async function linuxScenario() {
   // Second lock: native refuses; the token is kept.
   realm.app.lock('second');
   assert.deepEqual(log[3], expected(LOCK, '[]', TOKEN));
-  fake.pending[3](false);
+  fake.pending[3]('false');
   await flush();
   await flush();
   assert.equal(realm.app.results.second, false);
   realm.app.callSecret();
   assert.deepEqual(log[4], expected(SECRET, ARGS_JSON, TOKEN));
   assertNoLeaks(realm, 'linux', [secret]);
+
+  // WebKit 2.52 delivers an OBJECT reply with every value undefined, so native
+  // replies with JSON text and the bridge parses it before the caller sees it.
+  const replyLog = [];
+  let replyFake;
+  const page = makeRealm({
+    setup: (g) => {
+      replyLog.Promise = g.Promise;
+      replyFake = makeWebKit(replyLog, { withReply: true });
+      g.webkit = replyFake.webkit;
+    },
+  });
+  page.run(payload.linux);
+  page.run(`window.__replies = [];
+    ['mineEntry', 'duplicateCheck', 'openLink', 'copySentence'].forEach(function(name) {
+      window.flutter_inappwebview.callHandler(name).then(function(v) { window.__replies.push(v); });
+    });`);
+  replyFake.pending[0]('{"ankiConnect":true,"noteId":1766000000000,"nested":[1,{"ok":true}]}');
+  replyFake.pending[1]('true');
+  replyFake.pending[2]('null');
+  replyFake.pending[3]('"text"');
+  await flush();
+  assert.deepEqual(plain(page.global.__replies), [
+    { ankiConnect: true, noteId: 1766000000000, nested: [1, { ok: true }] },
+    true,
+    null,
+    'text',
+  ]);
   console.log('[linux] ok');
 }
 

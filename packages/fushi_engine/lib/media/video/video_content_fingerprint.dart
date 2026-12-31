@@ -536,6 +536,55 @@ Future<bool> _recordFullHashIfUnchanged(
   return true;
 });
 
+/// 库内视频 [bookUid]（本机文件 [path]）的整文件 SHA-256：制卡写进出处、回跳时核对的
+/// 就是它。库里已有（[VideoContentFullHashUpgrader] 后台算过，或上次制卡记回）且文件没
+/// 动过就直接用，否则整份读一遍并记回库里。
+///
+/// 不经这里、直接问 [VideoSourceFingerprint.instance] 的话只有进程内缓存：每次重开 app
+/// 第一张卡都要把整部视频读完（机械盘 / 网络盘上几十秒），库里那份白算。
+Future<String> libraryVideoFullHash(
+  FushiDatabase db, {
+  required String bookUid,
+  required String path,
+  VideoSourceFingerprint? fingerprints,
+}) async {
+  final VideoSourceFingerprint source =
+      fingerprints ?? VideoSourceFingerprint.instance;
+  final VideoContentFingerprintRow? stored = (await db
+      .videoContentFingerprintsOf(<String>[bookUid]))[bookUid];
+  final String? storedHash = fullVideoContentHashOf(stored?.fingerprint);
+  if (stored != null && storedHash != null) {
+    await source.adopt(
+      path,
+      sizeBytes: stored.fileSizeBytes,
+      modifiedAtMs: stored.fileModifiedAt,
+      digest: storedHash,
+    );
+  }
+  final String digest = await source.fingerprint(path);
+  if (stored == null || storedHash != null) return digest;
+  // 采样指纹那一行描述的正是这份文件时才升级它；对不上（换过文件）留给复查去改正。
+  final FileStat stat = await File(path).stat();
+  final VideoBookRow? row = (await db.videoBooksByUids(<String>[
+    bookUid,
+  ]))[bookUid];
+  if (row != null &&
+      stat.size == stored.fileSizeBytes &&
+      stat.modified.millisecondsSinceEpoch == stored.fileModifiedAt) {
+    await _recordFullHashIfUnchanged(
+      db,
+      row,
+      stored,
+      VideoContentFingerprint(
+        sizeBytes: stored.fileSizeBytes,
+        modifiedAtMs: stored.fileModifiedAt,
+        value: '$_kFullHashPrefix$digest',
+      ),
+    );
+  }
+  return digest;
+}
+
 /// 后台把采样指纹升级成整文件哈希的调度（[upgradeVideoContentFingerprintsToFullHash]），
 /// 每个库一个（[of]）。
 ///

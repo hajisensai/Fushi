@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/jimaku_client.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_net_trust/testing.dart';
 import 'package:test/test.dart';
 
 /// Jimaku 收下请求不再应答时，每个出口（搜索 / 列文件 / 下载 / 预热）都会超时收场。
@@ -45,9 +46,10 @@ void main() {
       apiKey: 'k',
       requestTimeout: const Duration(milliseconds: 300),
       client: createAppHttpIoClient(
-        configure: (HttpClient inner) =>
-            inner.connectionFactory = (Uri _, String? _, int? _) =>
-                Socket.startConnect(InternetAddress.loopbackIPv4, server.port),
+        configure: (HttpClient inner) => connectOnlyTo(
+          inner,
+          () => Socket.startConnect(InternetAddress.loopbackIPv4, server.port),
+        ),
       ),
     );
   });

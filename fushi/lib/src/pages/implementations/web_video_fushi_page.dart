@@ -67,6 +67,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/immersion_capture.dart'
     show ImmersionCaptureResult, transcodeClipToCapture;
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
+import 'package:fushi/src/mining/omitted_mining_media.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
 import 'package:fushi/src/mining/web_mine_clip.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
@@ -2018,11 +2019,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     WebMineQueueRow row,
     VideoMiningImageMode preferred,
   ) async {
+    final Map<String, String> fields = decodeWebMineFields(row.fieldsJson);
     final VideoMiningMediaChoice choice = resolveVideoMiningMediaChoice(
       preferred: preferred,
-      overrides: MiningRequestOverrides.readFrom(
-        decodeWebMineFields(row.fieldsJson),
-      ),
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     final VideoMiningImageMode mode = choice.imageMode == preferred
         ? preferred
@@ -2030,13 +2030,21 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
             choice.imageMode,
             repo: ref.read(ankiRepositoryProvider),
           );
-    return (
-      // 片段 = 画面 + 句子声音；不要音频时出动图（与引擎同一降级）。
-      imageMode: choice.omitAudio && mode.isVideoClip
-          ? VideoMiningImageMode.gif
-          : mode,
-      omitAudio: choice.omitAudio,
+    // 片段 = 画面 + 句子声音；不要音频时出动图（与引擎同一降级）。
+    final VideoMiningImageMode effective = choice.omitAudio && mode.isVideoClip
+        ? VideoMiningImageMode.gif
+        : mode;
+    // 没有字段要图片就不必连续采帧。
+    final OmittedMiningMedia omitted = await resolveOmittedMiningMedia(
+      repo: ref.read(ankiRepositoryProvider),
+      fields: fields,
       omitCover: choice.omitCover,
+      omitAudio: choice.omitAudio,
+    );
+    return (
+      imageMode: effective,
+      omitAudio: omitted.audio(inClip: effective.isVideoClip),
+      omitCover: omitted.cover,
       coverMosaic: choice.coverMosaic,
     );
   }

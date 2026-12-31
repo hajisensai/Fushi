@@ -57,8 +57,12 @@ class JavaScriptBridgeJS {
    * reference captured at parse time therefore sends the handler name, the
    * arguments, the bridge secret and the lock token without any
    * page-reachable lookup (null-prototype message body, element-wise argument
-   * serialization by _fushiArgsJson). The promise native resolves for an
-   * ordinary call is handed to the caller as before.
+   * serialization by _fushiArgsJson).
+   *
+   * Fushi: native always replies with JSON TEXT, parsed here (_fushiReply).
+   * WebKit 2.52 loses every property value of an object handed to
+   * webkit_script_message_reply_return_value (the page gets the keys with
+   * undefined values), so objects must never cross that boundary.
    */
   static std::string JAVASCRIPT_BRIDGE_JS_SOURCE() {
     return R"JS(
@@ -82,6 +86,7 @@ window.)JS" +
   var _keys = Object.keys;
   var _isArray = Array.isArray;
   var _jsonStringify = JSON.stringify;
+  var _jsonParse = JSON.parse;
   var _TypeError = TypeError;
   var _Promise = Promise;
   var _ObjectPrototype = Object.prototype;
@@ -214,6 +219,21 @@ window.)JS" +
     _postMessage = _bind.call(_UserMessageHandler.postMessage, _UserMessageHandler);
   } catch (_) { return; }
 
+  // then() on a promise native made. An own `constructor` of undefined makes
+  // then() use the intrinsic Promise instead of reading
+  // Promise.prototype.constructor / Symbol.species, which a page script could
+  // hook to receive the reply promise.
+  function _fushiThen(promise, onFulfilled) {
+    var noSpecies = _create(null);
+    noSpecies.value = undefined;
+    _defineProperty(promise, 'constructor', noSpecies);
+    return _promiseThen(promise, onFulfilled);
+  }
+  // Native replies are always JSON text (ResolveInternalHandlerWithReply).
+  function _fushiReply(json) {
+    return _jsonParse(json);
+  }
+
   // Every JS->native call goes through here so the lock token is always attached.
   function _fushiPostToNative(handlerName, argsJson) {
     var body = _create(null);
@@ -224,7 +244,7 @@ window.)JS" +
            WINDOW_ID_VARIABLE_JS_SOURCE() + R"JS(;
     body['_isMainFrame'] = (window.top === window);
     body['_fushiBridgeToken'] = _fushiBridgeToken;
-    return _postMessage(body);
+    return _fushiThen(_postMessage(body), _fushiReply);
   }
 
   window.)JS" +
@@ -234,14 +254,7 @@ window.)JS" +
       // Intercepted by the bridge: native answers with the new token (or false
       // when already locked / not the top frame). Resolve with the dedicated
       // value only on success; anything else means "not locked".
-      var lockRequest = _fushiPostToNative('_fushiLockBridge', '[]');
-      // An own `constructor` of undefined makes then() use the intrinsic
-      // Promise instead of reading Promise.prototype.constructor / Symbol.species,
-      // which a page script could hook to receive the reply promise.
-      var noSpecies = _create(null);
-      noSpecies.value = undefined;
-      _defineProperty(lockRequest, 'constructor', noSpecies);
-      return _promiseThen(lockRequest, function(token) {
+      return _fushiThen(_fushiPostToNative('_fushiLockBridge', '[]'), function(token) {
         if (_fushiBridgeToken === null && typeof token === 'string' && token.length >= 32) {
           _fushiBridgeToken = token;
           return 'fushi-bridge-locked-v1';
@@ -249,7 +262,7 @@ window.)JS" +
         return false;
       });
     }
-    // Use with_reply API - postMessage returns a Promise directly
+    // Use with_reply API - postMessage returns a Promise for the JSON reply
     return _fushiPostToNative(handlerName, _fushiArgsJson(arguments));
   };
 })(window);
