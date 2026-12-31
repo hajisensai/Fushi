@@ -12,7 +12,7 @@
   - `kDistSuiteOverheadMs` 按 216 个批次拟合为 4 秒。
   - `_stopTask` 对还在准备的槽只收走文件，让它准备完；失败时不算节点的账。守护进程退出、节点要撤、试跑、游客快照照旧立刻停。
   - `sched_keep.dart`：按最近 24 小时同时在用的台数，中断多久又恢复，决定第 k 台留多久，最多 60 分钟。
-  - 第 91 代，行为哈希已重算。
+  - 第 92 代，行为哈希已重算。
 - **[x] ② 已加自动化测试** — `fushi/test/tools/sched_idle_replay_test.dart`（真实轮次回放和本机分担）、`sched_keep_test.dart`、`dist_plan_test.dart`「many small suites are as fast a batch as few large ones」、`sched_daemon_test.dart`「a machine whose job is over while it gets ready goes on」「nor does it go on for a daemon that leaves」「a machine made for a session is one like the others」「an idle cloud machine is kept while they were wanted again after such lulls」。
 - **备注**：
   - 回放给出的是策略的差别，不是实测：真实轮次还有别的作业占机器，最慢的几批也比平均慢得多。
@@ -20,4 +20,4 @@
   - `dist_plan_test.dart`「a batch is at least one suite and fills up to the budget」的允许空隙原来写死 1600（1500 加最轻的 100），改成由 `kDistSuiteOverheadMs` 算出来，数值随之变成 4100。
   - 回放墙钟（秒，改前 → 改后；括号里是真实值）：1011 份 748 → 679（1102）；499 份四台云机 890 → 780（961）；499 份两台云机 1267 → 885（1449）；10 份 186 → 151（205）；单份 80 → 27。1011 份那轮改善有限，因为 14 台云机里多数要 4～5 分钟才到、再准备 3 分钟。
   - 没有做：本机正忙着别的作业时，新来的小作业仍会去准备冷机器。试过让 `_Round.tooLate` 把正在跑别的作业的机器也算上（回放里第二个 14 份的作业从 126 秒降到 86 秒），但它推翻 BUG-6450 定下的「作业一份都没跑时，谁也不保证下一个轮到它」，`sched_policy_test.dart` 有两条断言守着，要改得先拍板。
-  - 没有真的叫云端机器，要等第 91 代的守护进程接手后再看。
+  - 没有真的叫云端机器，要等第 92 代的守护进程接手后再看。
