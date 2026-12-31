@@ -125,13 +125,14 @@ function resolveConnection(saved) {
     port: s.port != null && s.port !== 0,
     token: s.token != null && s.token !== '',
   };
-  const token = manual.token ? s.token : autoConfigDefaults.token;
   const address = self.FUSHI_ADDRESS.resolve({
     host: manual.host ? s.host : '',
     port: manual.port ? s.port : 0,
     defaultHost: autoConfigDefaults.host,
     defaultPort: autoConfigDefaults.port,
   });
+  // 自动配置的密钥只发给自动配置的那台机器；手填了别的地址又没填密钥时发空密钥，对方回 401 提示去填。
+  const token = manual.token ? s.token : (address.autoHost ? autoConfigDefaults.token : '');
   // 地址解析不出来（设置页会拦，但旧版可能存过坏值）：没有 base，请求一律不发，诊断报 invalid-address。
   if (!address.ok) return { base: '', token, manual, addressError: address.error };
   // 端口写在 Host 栏里也算用户自己定的，不跟随自动配置。

@@ -76,6 +76,18 @@ test('hostPort / ownsPort：设置页据此查两处端口冲突，诊断据此�
   assert.deepEqual([r('http://nas:1', 2).hostPort, r('http://nas:1', 2).ownsPort], [1, false]);
 });
 
+test('autoHost：只有自动配置的那台机器才算，自动配置的密钥据此决定发不发', () => {
+  const auto = (host, defaultHost = '127.0.0.1') => A.resolve({ host, port: 0, defaultHost, defaultPort: 19633 }).autoHost;
+  for (const host of ['', '127.0.0.1', '127.0.0.1:19700', 'localhost', 'LOCALHOST', 'http://localhost:19633', '::1', 'http://127.0.0.1/']) {
+    assert.equal(auto(host), true, host);
+  }
+  for (const host of ['192.168.1.9', 'http://192.168.1.5:38765', 'https://fushi.example.com', '127.0.0.1.example.com', 'localhost.example.com', '127.evil.example']) {
+    assert.equal(auto(host), false, host);
+  }
+  assert.equal(auto('NAS', 'nas'), true);
+  assert.equal(auto('127.0.0.1', 'nas'), false);
+});
+
 test('portOf：443 / 80 时 URL.port 是空串，也要报出真实端口', () => {
   assert.equal(A.portOf('https://fushi.example.com'), 443);
   assert.equal(A.portOf('http://nas'), 80);

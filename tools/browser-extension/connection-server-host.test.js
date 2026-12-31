@@ -109,6 +109,22 @@ test('裸主机照旧：没填端口用自动配置的端口；没有 hostKind �
   assert.deepEqual({ ...c.manual }, { host: true, port: false, token: false });
 });
 
+test('手填了别的机器、没填密钥：不把本机 Fushi 的密钥发过去', async () => {
+  const seen = [];
+  const record = (url, token) => { seen.push(token); return { status: 401, body: { error: 'unauthorized' } }; };
+  for (const host of ['192.168.1.9', 'http://192.168.1.5:38765', 'https://fushi.example.com', '127.evil.example']) {
+    const bg = boot({ host }, record);
+    const c = (await bg.send({ type: 'connectionStatus', force: true })).connection;
+    assert.equal(c.state, 'unauthorized', host);
+  }
+  assert.ok(seen.length >= 4 && seen.every((t) => t === ''), JSON.stringify(seen));
+
+  // 本机换个写法仍用自动配置的密钥。
+  seen.length = 0;
+  await boot({ host: 'localhost' }, record).send({ type: 'connectionStatus', force: true });
+  assert.ok(seen.length > 0 && seen.every((t) => t === 'auto'), JSON.stringify(seen));
+});
+
 test('没有任何手动设置：base、端口、target 与改动前一致', async () => {
   const bg = boot({ host: '', port: 0, token: '' }, app());
   const c = (await bg.send({ type: 'connectionStatus', force: true })).connection;

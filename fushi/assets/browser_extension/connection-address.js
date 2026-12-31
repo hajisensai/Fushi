@@ -74,18 +74,28 @@
     return { ok: true, scheme: scheme, full: full, host: parts.host, port: port };
   }
 
+  // 自动配置写的是不是这台机器：主机名相同，或两边都是本机回环（127.0.0.1 与 localhost 混写）。
+  function sameMachine(a, b) {
+    function name(parsed) { return new URL('http://' + parsed.host).hostname; }
+    function loopback(host) { return host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host); }
+    if (!b.ok) return false;
+    return name(a) === name(b) || (loopback(name(a)) && loopback(name(b)));
+  }
+
   /**
    * @param {{host?: string, port?: number|string, defaultHost: string, defaultPort: number}} input
    *   host / port 是用户填的（空 = 没填），default* 是自动配置。
    * @returns {{ok: true, base: string, scheme: 'http'|'https', port: number, hostPort: number|null,
-   *   ownsPort: boolean} | {ok: false, error: string}}
+   *   ownsPort: boolean, autoHost: boolean} | {ok: false, error: string}}
    *   hostPort = Host 栏自己定下的端口：写明的，或完整地址按协议的缺省（与浏览器同义）；null = 裸主机没写。
    *   ownsPort = 用的就是 hostPort（Port 栏没填）。
+   *   autoHost = 连的就是自动配置那台机器。自动配置的密钥只能发给它：别的机器拿到就能调本机的 Fushi。
    */
   function resolve(input) {
     var o = input || {};
     var typed = String(o.host == null ? '' : o.host).trim();
-    var parsed = parseHost(typed || String(o.defaultHost || '').trim());
+    var auto = parseHost(String(o.defaultHost || '').trim());
+    var parsed = typed ? parseHost(typed) : auto;
     if (!parsed.ok) return parsed;
     var field = null;
     var rawField = String(o.port == null ? '' : o.port).trim();
@@ -106,6 +116,7 @@
       port: port,
       hostPort: hostPort,
       ownsPort: field === null && hostPort !== null,
+      autoHost: !typed || sameMachine(parsed, auto),
     };
   }
 

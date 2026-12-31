@@ -106,16 +106,17 @@ async function loadAutoDefaults() {
 
 function applyAutoDefaultPlaceholders() {
   $('host').placeholder = D.host || '127.0.0.1';
-  showEffectivePort();
-  $('token').placeholder = D.token ? tr('opt_token_auto_placeholder') : '';
+  showHostDependentPlaceholders();
 }
 
-// 端口栏的占位 = 留空时真正会用的端口：跟着 Host 栏变（https 地址是 443，不是自动配置的端口）。
-function showEffectivePort() {
+// 端口、密钥两栏的占位 = 留空时真正会用的值，跟着 Host 栏变：https 地址的端口是 443，不是自动配置的
+// 端口；自动配置的密钥只用于自动配置的那台机器，换了地址就要自己填。
+function showHostDependentPlaceholders() {
   const address = self.FUSHI_ADDRESS.resolve({
     host: $('host').value, port: '', defaultHost: D.host, defaultPort: D.port || 19633,
   });
   $('port').placeholder = String(address.ok ? address.port : D.port || 19633);
+  $('token').placeholder = D.token && address.ok && address.autoHost ? tr('opt_token_auto_placeholder') : '';
 }
 
 // 「恢复自动配置」：清掉手动保存的 host / port / token，改用 Fushi 写入的自动配置。高级连接设置里的
@@ -231,7 +232,7 @@ async function loadSettings() {
   if (saved.host != null && saved.host !== '') $('host').value = saved.host;
   if (saved.port != null && saved.port !== 0) $('port').value = saved.port;
   if (saved.token != null && saved.token !== '') $('token').value = saved.token;
-  showEffectivePort();
+  showHostDependentPlaceholders();
 
   for (const [id, key] of Object.entries(toggleIds)) {
     const input = $(id);
@@ -514,7 +515,7 @@ on('connectionForm', 'submit', async (event) => {
 });
 
 for (const id of ['host', 'port']) on(id, 'input', () => showAddressError(null));
-on('host', 'input', showEffectivePort);
+on('host', 'input', showHostDependentPlaceholders);
 
 on('reset', 'click', restoreAutoConfig);
 on('connRestoreAuto', 'click', restoreAutoConfig);
