@@ -13,9 +13,10 @@ import 'package:test/test.dart';
 /// 仓库根（本测试在 packages/fushi_engine 下跑）。
 const String _kRepoRoot = '../..';
 
-/// 带盐派生的名字片段（字符串字面量里出现即违规）。
+/// 带盐派生的名字片段（字符串字面量里出现即违规）。带盐的名字以 uid 起头，`/api/…` 起头的
+/// 字面量是 HTTP 路径（`/api/anki/note/open`），不是名字。
 final RegExp _kSaltedName = RegExp(
-  r'''['"][^'"\n]*(/note/|/notetype/|/deck/|/deck-alt/|/builtin-deck/|profile-merge/|notetype-dup/|sync2/collection/)''',
+  r'''['"](?!/api/)[^'"\n]*(/note/|/notetype/|/deck/|/deck-alt/|/builtin-deck/|profile-merge/|notetype-dup/|sync2/collection/)''',
 );
 
 /// 拿 Fushi 命名空间现算 ID。
@@ -110,6 +111,7 @@ void main() {
     for (final String line in <String>[
       r"      uuidV5(srsNamespace, '$profileUid/builtin-deck/default');",
       r"  static String _noteName(String u, String g) => '$u/note/$g';",
+      r"  static String _noteName(String u, String g) => u + '/note/$g';",
       r"      uuidV5(srsNamespace, '$profileUid/notetype/$ankiNum');",
       r"        '$profileUid/deck-alt/$n/${normalizeDeckPath(fullPath)}',",
       r"      (srsNamespace, 'profile-merge/$newUid/writer/$o'),",
@@ -123,6 +125,8 @@ void main() {
       _offenders('x.dart', <String>[
         '/// 笔记：`v5(NS, uid/note/guid)`',
         "  // '\$uid/note/\$guid' 以前在 Dart 拼",
+        // HTTP 路径里的 note 是端点名。
+        "const String kPath = '/api/anki/note/open';",
       ]),
       isEmpty,
     );

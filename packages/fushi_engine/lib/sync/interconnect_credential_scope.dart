@@ -8,7 +8,11 @@ library;
 ///
 /// 守卫 `browser_extension_endpoints_guard_test.dart` 从扩展源码里抽出它真正请求的路径与这里逐条比对。
 const Set<String> kBrowserExtensionEndpoints = <String>{
+  '/api/anki/matches',
+  '/api/anki/note/open',
   '/api/anki/open',
+  '/api/anki/overwrite',
+  '/api/anki/overwrite/undo',
   '/api/duplicate',
   '/api/extension/favorite',
   '/api/extension/fonts',

@@ -766,7 +766,10 @@ const int kSchedProtocol = 1;
 /// 111: a cloud machine's result counts for a release only where the owner says
 /// that its mailbox is the machines' alone (`boxIsMachinesOnly`), and no
 /// session has a branch there. Message fields unchanged.
-const int kSchedGeneration = 111;
+///
+/// 112: the jobserver writes its tokens through package:fushi_ffi_view's
+/// out-of-line view, as the pipes of 28 do. Message fields unchanged.
+const int kSchedGeneration = 112;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
