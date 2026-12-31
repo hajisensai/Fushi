@@ -12,6 +12,7 @@ import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_trash_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
 
 /// app 与 server admin 共用 engine 的 SRS 路由和同一份命令声明。
@@ -221,6 +222,39 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     configure: _configurePending,
     call: _callPending,
     localizedRender: _renderPending,
+  ),
+  CtlCommandSpec(
+    name: 'trash',
+    summary: '列出还能恢复的已删除笔记，最近删除的在前（默认 50 条）',
+    summaryEn:
+        'Deleted notes that can still be restored, most recent first (50 by default)',
+    usage: '[条数] [跳过几条]',
+    usageEn: '[count] [skip]',
+    op: SrsTrashOps.list,
+    call: _callTrash,
+    localizedRender: _renderTrash,
+  ),
+  CtlCommandSpec(
+    name: 'trash-restore',
+    summary: '恢复已删除的笔记，连同卡片与复习记录；写入可撤销记录',
+    summaryEn:
+        'Restore deleted notes with their cards and review history (undoable)',
+    usage: '(--all | --note <id>...)',
+    op: SrsTrashOps.restore,
+    configure: _configureTrash,
+    call: _callTrashRestore,
+    localizedRender: _renderTrashRestore,
+  ),
+  CtlCommandSpec(
+    name: 'trash-purge',
+    summary: '在所有设备上永久删除已删除的笔记，不能恢复（需 --yes）',
+    summaryEn:
+        'Erase deleted notes for good on every device; cannot be undone (needs --yes)',
+    usage: '(--all | --note <id>...) --yes',
+    op: SrsTrashOps.purge,
+    configure: _configureTrashPurge,
+    call: _callTrashPurge,
+    localizedRender: _renderTrashPurge,
   ),
   CtlCommandSpec(
     name: 'conflict-delete',
@@ -582,6 +616,102 @@ CtlOpCall _callPending(CtlCommandContext c) {
       ..._profileArg(c),
     },
   );
+}
+
+void _configureTrash(ArgParser parser) {
+  parser
+    ..addFlag('all', negatable: false, help: '选择全部已删除的笔记')
+    ..addMultiOption('note', help: '笔记 id，可重复');
+}
+
+void _configureTrashPurge(ArgParser parser) {
+  _configureTrash(parser);
+  _configureYes(parser);
+}
+
+CtlOpCall _callTrash(CtlCommandContext c) {
+  int? number(int at) {
+    final String? text = c.optionalPositional(at);
+    if (text == null) return null;
+    return int.tryParse(text) ??
+        (throw CtlUsageError(c.text('要写数字：$text', 'Not a number: $text')));
+  }
+
+  return CtlOpCall(
+    args: <String, Object?>{
+      SrsTrashOps.limit.name: ?number(0),
+      SrsTrashOps.offset.name: ?number(1),
+      ..._profileArg(c),
+    },
+  );
+}
+
+/// 选哪些已删除的笔记：`--all` 与 `--note` 二选一。
+Map<String, Object?> _trashTargets(CtlCommandContext c) {
+  final bool all = c.flag('all');
+  final List<String> notes = c.multiOption('note');
+  if (c.rest.isNotEmpty ||
+      all == notes.isNotEmpty ||
+      notes.any((String id) => id.trim().isEmpty)) {
+    throw CtlUsageError(
+      c.text(
+        '请用 --all 选择全部，或用 --note <id> 点名（不能同时给）',
+        'Use either --all, or --note <id> to pick notes',
+      ),
+    );
+  }
+  return <String, Object?>{
+    if (all) SrsTrashOps.all.name: true,
+    if (!all) SrsTrashOps.notes.name: notes,
+    ..._profileArg(c),
+  };
+}
+
+CtlOpCall _callTrashRestore(CtlCommandContext c) =>
+    CtlOpCall(recordUndo: true, args: _trashTargets(c));
+
+CtlOpCall _callTrashPurge(CtlCommandContext c) =>
+    CtlOpCall(args: _trashTargets(c));
+
+String _renderTrash(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
+  final List<Object?> notes = data['notes']! as List<Object?>;
+  return <String>[
+    for (final Map<Object?, Object?> n in notes.cast<Map<Object?, Object?>>())
+      <Object?>[
+        n['id'],
+        n['label'],
+        n['deck'],
+        n['deletedAt'],
+        if (n['mediaKeptUntil'] case final Object until)
+          tr('媒体保留到 $until', 'media kept until $until'),
+      ].join('  '),
+    tr('共 ${data['total']} 条', '${data['total']} in total'),
+  ].join('\n');
+}
+
+String _renderTrashRestore(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? id = data[kCtlOpsUndoActionIdKey];
+  final String done = tr(
+    '已恢复 ${data['restored']} 条',
+    'Restored ${data['restored']}',
+  );
+  if (id == null || data['restored'] == 0) return done;
+  return '$done${tr('；撤销：fushi_cli ai undo $id', '. Undo: fushi_cli ai undo $id')}';
+}
+
+String _renderTrashPurge(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
+  final int kept = data['keptLibraries']! as int;
+  return <String>[
+    tr('已永久删除 ${data['purged']} 条', 'Erased ${data['purged']}'),
+    if (kept > 0)
+      tr(
+        '还有 $kept 份保留的旧库里有它们的内容（srs rebuild-discard 删除）',
+        '$kept kept old libraries still hold their text (delete them with srs rebuild-discard)',
+      ),
+  ].join('\n');
 }
 
 String _renderPending(Object? data, CtlTranslate tr) {

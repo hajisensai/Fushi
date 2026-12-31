@@ -922,6 +922,23 @@ void main() {
       );
     });
 
+    test('as GitHub runs it: once, on Linux, wherever its tests belong', () {
+      const SuiteRequirement own = SuiteRequirement(
+        platforms: <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        capabilities: <String>{'node', 'realdata', kDistRestartManager},
+        memHeavy: true,
+      );
+      final DistUnit unit = distUnits(
+        weights: const <String, int>{'test/a_test.dart': 1000},
+        requirements: <String, SuiteRequirement>{
+          'test/a_test.dart': distAsHosted(own),
+        },
+      ).single;
+      expect(unit.platforms, <DistPlatform>{DistPlatform.linux});
+      expect(unit.capabilities, <String>{'node'});
+      expect(unit.memHeavy, isTrue);
+    });
+
     test('a platform check only narrows what the selector admits', () {
       expect(
         scanSuiteRequirement(
@@ -1517,9 +1534,15 @@ void main() {
         '{"itests": {"integration_test/a_test.dart": {"platforms": []}}}',
       );
       rejects(
-        '{"itests": {"integration_test/a_test.dart": {"platforms": ["linux"]}}}',
+        '{"itests": {"integration_test/a_test.dart": {"platforms": ["android"]}}}',
       );
       rejects('{"itests": {"integration_test/a_test.dart": {}}}');
+      expect(
+        readDistItests(
+          '{"itests": {"integration_test/a_test.dart": {"platforms": ["linux"]}}}',
+        ).values.single,
+        <DistPlatform>{DistPlatform.linux},
+      );
     });
 
     test('one unit per platform, all needing the itest capability', () {

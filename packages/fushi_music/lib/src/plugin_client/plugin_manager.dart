@@ -91,11 +91,19 @@ class MusicPluginManager {
   /// [id] 的上锁标记文件。
   File lockMarker(String id) => MusicPluginLock.marker(rootDir, id);
 
-  bool isLocked(String id) => isValidId(id) && lockMarker(id).existsSync();
+  bool isLocked(String id) =>
+      isValidId(id) && (lockMarker(id).existsSync() || isGuest(id));
+
+  /// 向别的设备临时借用的上锁插件（[MusicPluginRelay.isGuest]）：在哪都按上锁算，而且本机什么都
+  /// 不留（结果缓存、下载、入库、历史）。
+  bool isGuest(String id) => relay?.isGuest(id) ?? false;
 
   /// 此刻藏着（上了锁、本次会话没解锁）：不列出、不开实例。界面上已经画着的来源也
   /// 按它撤下，不另拼一份判据。
-  bool isHidden(String id) => isLocked(id) && sessionUnlocked?.call() != true;
+  bool isHidden(String id) {
+    if (isGuest(id)) return !relay!.isGuestOpen(id);
+    return isLocked(id) && sessionUnlocked?.call() != true;
+  }
 
   /// 此刻藏着的全部插件 id（含没装 / 停用的），口径同 [isHidden]。
   Set<String> get hiddenIds => sessionUnlocked?.call() == true

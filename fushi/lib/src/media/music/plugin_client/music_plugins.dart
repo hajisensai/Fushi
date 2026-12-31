@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 
 export 'package:fushi_engine/media/music/music_plugin_identity.dart';
 
@@ -20,7 +21,7 @@ MusicPlayItem musicPluginPlayItem(
   String? albumTitle,
   String? coverUrl,
 }) => MusicPlayItem(
-  trackUid: musicPluginTrackUid(pluginId, track.id),
+  trackUid: _playbackUid(pluginId, track.id),
   path: musicPluginTrackPath(pluginId, track.id),
   title: track.title,
   artist: track.artists.isEmpty ? null : track.artistText,
@@ -38,6 +39,17 @@ MusicPlayItem musicPluginPlayItem(
   ],
   sourceAlbumId: track.albumId,
 );
+
+/// 播放身份；借用的上锁插件顺手记成不留痕的（按 uid 落库的地方认得出来）。
+String _playbackUid(String pluginId, String trackId) {
+  final String uid = musicPluginTrackUid(pluginId, trackId);
+  InterconnectMusicHosts.instance?.noteGuestTrack(pluginId, uid);
+  return uid;
+}
+
+/// 凭媒体口令向别的设备临时借用的上锁插件：不下载、不入库、不留痕。
+bool isGuestMusicPlugin(String pluginId) =>
+    InterconnectMusicHosts.instance?.isGuestPlugin(pluginId) ?? false;
 
 /// 服务器码率上限（kbps，0 = 原样）→ 插件取流音质档。只用于「在线插件音质」没单独设过时的
 /// 缺省值（`MusicHost.musicPluginQuality`）：在它独立出来之前两者共用一个设置，升级后听到的不变。

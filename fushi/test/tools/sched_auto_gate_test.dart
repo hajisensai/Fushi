@@ -29,6 +29,7 @@ import '../../tool/sched/sched_launch.dart'
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
 import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
+import '../../tool/sched/sched_remote_cloud.dart' show SchedCloudSigned;
 import '../../tool/test_flow/local_gate_lock.dart';
 import '../../tool/test_flow/local_gate_conclusion.dart';
 
@@ -135,6 +136,11 @@ class _World {
   final Map<int, Completer<int>> exits = <int, Completer<int>>{};
   final List<int> killed = <int>[];
 
+  /// The develop commit whose full run waits, and how often that was asked.
+  String? release;
+  SchedCloudSigned? looked;
+  int releaseAsked = 0;
+
   String get common => '${tmp.path}/common';
 
   AutoGateConfig config({int pollSeconds = 120, int maxRunning = 2}) =>
@@ -154,6 +160,10 @@ class _World {
       return _listJson(open);
     },
     allowlist: (AutoGateConfig _) async => _allow,
+    release: (AutoGateConfig _) async {
+      releaseAsked++;
+      return (sha: release, cloud: looked);
+    },
     launch: (AutoGateConfig _, AutoGateClaim claim, File _) async {
       started.add(claim);
       final int pid = 5000 + started.length;
@@ -832,6 +842,48 @@ void main() {
       },
     );
 
+    test('with the libraries cached the fast gate queues at once: every '
+        'shared job is a hint, of a full run only its units', () {
+      final Map<String, dynamic> raw =
+          (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single
+              as Map<String, dynamic>;
+      Set<String> hints(Map<String, String> checks) {
+        raw['statusCheckRollup'] = <Object?>[
+          <String, String>{
+            '__typename': 'CheckRun',
+            'name': 'plan',
+            'status': 'COMPLETED',
+            'conclusion': 'SUCCESS',
+          },
+          for (final MapEntry<String, String> e in checks.entries)
+            <String, String>{
+              '__typename': 'CheckRun',
+              'name': e.key,
+              'status': e.value,
+              if (e.value == 'COMPLETED') 'conclusion': 'SKIPPED',
+            },
+        ];
+        return AutoGatePr.fromJson(raw)!.queuedUnits;
+      }
+
+      const Map<String, String> fast = <String, String>{
+        'host-test-libs': 'COMPLETED',
+        r'unit-tests (${{ matrix.shard }})': 'COMPLETED',
+        'affected-tests (0/6)': 'IN_PROGRESS',
+        'affected-tests (1/6)': 'QUEUED',
+        'package-tests (rest)': 'QUEUED',
+        'browser-extension': 'QUEUED',
+        'build (analysis) / build': 'QUEUED',
+      };
+      expect(hints(fast), <String>{
+        'affected-tests (1/6)',
+        'package-tests (rest)',
+        'browser-extension',
+      });
+      expect(hints(<String, String>{...fast, unit: 'QUEUED'}), <String>{unit});
+      expect(hints(<String, String>{...fast, unit: 'IN_PROGRESS'}), isEmpty);
+    });
+
     test('only unambiguous queued checks for a valid shard are hints', () {
       final Map<String, dynamic> raw =
           (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single
@@ -942,6 +994,71 @@ void main() {
         expect(_numbers(w.started), <int>[3, 1, 1]);
       },
     );
+
+    test('the full run develop waits with: after every pull request, one at '
+        'a time, not again once it is settled', () async {
+      final SchedAutoGate g = w.gate()..configure(assist());
+      w.release = _sha(900);
+      w.open = <AutoGatePr>[
+        _pr(1, queued: <String>{unit}),
+      ];
+      await g.debugPoll();
+      // Seen queued once only: nothing of a pull request starts yet.
+      expect(w.started.single.release, isTrue);
+      expect(w.started.single.pr.sha, _sha(900));
+      expect(g.running, isEmpty, reason: 'no pull request to end it by');
+      expect(g.keepsAlive, isTrue);
+      expect(g.statusLines().join(), contains('release.yml of develop'));
+      await g.debugPoll();
+      expect(w.started.map((AutoGateClaim c) => c.release), <bool>[
+        true,
+        false,
+      ]);
+      await g.debugPoll();
+      expect(w.started, hasLength(2));
+      w.exits[5001]!.complete(1);
+      await pumpEventQueue();
+      w.open = <AutoGatePr>[];
+      await g.debugPoll();
+      expect(w.started, hasLength(2), reason: 'one shard of it was red');
+      w.release = _sha(901);
+      w.idle = false;
+      final int asked = w.releaseAsked;
+      await g.debugPoll();
+      expect(w.releaseAsked, asked);
+      w.idle = true;
+      await g.debugPoll();
+      expect(w.started.last.pr.sha, _sha(901));
+      g.configure(const AutoGateConfig.off('test'));
+      expect(w.killed, contains(5003));
+    });
+
+    test('what a look at the mailbox said is logged once and stays in the '
+        'status until the next look', () async {
+      const String why = 'the mailbox of cloud-1 has a session in it';
+      final SchedAutoGate g = w.gate()..configure(assist());
+      w.looked = (nodes: const <String>{}, refused: why);
+      await g.debugPoll();
+      w.looked = null;
+      await g.debugPoll();
+      expect(w.logs.where((String l) => l.contains(why)), hasLength(1));
+      expect(g.statusLines().join(), contains(why));
+      w.looked = (nodes: const <String>{'cloud-1'}, refused: null);
+      await g.debugPoll();
+      expect(g.statusLines().join(), isNot(contains(why)));
+    });
+
+    test('a whole merge gate daemon, or one that retires, runs none', () async {
+      w.release = _sha(900);
+      final SchedAutoGate full = w.gate()..configure(w.config());
+      await full.debugPoll();
+      final SchedAutoGate old = w.gate()
+        ..configure(assist())
+        ..retire();
+      await old.debugPoll();
+      expect(w.releaseAsked, 0);
+      expect(w.started, isEmpty);
+    });
 
     test('off: nothing is listed', () async {
       final SchedAutoGate g = w.gate();
@@ -1292,6 +1409,20 @@ void main() {
         <String>[
           'tool/local_gate.dart',
           '--pr=5202',
+          '--repo=hajisensai/Fushi',
+        ],
+      );
+    });
+
+    test('the full run of develop is named by nothing but the option', () {
+      expect(
+        autoGateCommand(
+          AutoGateConfig(checkout: '/src/Fushi', assistOnly: true),
+          AutoGateClaim.release(_sha(1)),
+        ),
+        <String>[
+          'tool/local_gate.dart',
+          '--assist-release',
           '--repo=hajisensai/Fushi',
         ],
       );

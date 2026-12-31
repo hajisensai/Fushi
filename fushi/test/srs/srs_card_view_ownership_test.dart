@@ -2,7 +2,7 @@
 //
 // - eo2pH56Ont / Z9APuG_imH：SelectionArea 以前包住整个视口（含释义 WebView 平台视图与留白），
 //   长按释义 / 留白时 Flutter 选中了最近的原生例句、平台视图拖动要等祖先识别器放弃。现在
-//   选区只包原生文字列，释义 WebView 是兄弟节点并自己声明手势（srsCardFaceGestureRecognizers）。
+//   选区只包原生文字列，释义 WebView 是兄弟节点并自己声明手势（webViewContentGestureRecognizers）。
 // - HrB0STYm3E：自动播放 / 重播清单与卡面画了什么不是同一来源。原生卡面现在都走
 //   srsFushiCardPlan；整面 WebView 卡面由页面上报可见发音（kSrsCardVisibleSoundsScript）。
 import 'dart:convert';
@@ -27,6 +27,7 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart' show SrsCardSelection;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/webview/webview_content_gestures.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show
         FushiCardBlock,
@@ -68,7 +69,7 @@ Map<String, String> _fields(Map<String, String> extra) => <String, String>{
   ...extra,
 };
 
-/// 释义 WebView 的替身：与生产平台视图声明同一组识别器（[srsCardFaceGestureRecognizers]）。
+/// 释义 WebView 的替身：与生产平台视图声明同一组识别器（[webViewContentGestureRecognizers]）。
 class _FakeDefs extends StatelessWidget {
   const _FakeDefs({required this.scrollsInPage, required this.log});
 
@@ -82,7 +83,9 @@ class _FakeDefs extends StatelessWidget {
     gestures: <Type, GestureRecognizerFactory>{
       LongPressGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-            LongPressGestureRecognizer.new,
+            () => LongPressGestureRecognizer(
+              duration: kWebViewContentLongPressDuration,
+            ),
             (LongPressGestureRecognizer r) =>
                 r.onLongPress = () => log.add('longPress'),
           ),
@@ -191,7 +194,7 @@ void main() {
 
     test('页内滚动：长按 + 横拖 + 纵拖；跟内容等高：不认领纵拖', () {
       expect(
-        typesOf(srsCardFaceGestureRecognizers(scrollsInPage: true)),
+        typesOf(webViewContentGestureRecognizers(claimsVerticalDrag: true)),
         <Type>{
           LongPressGestureRecognizer,
           HorizontalDragGestureRecognizer,
@@ -199,7 +202,7 @@ void main() {
         },
       );
       expect(
-        typesOf(srsCardFaceGestureRecognizers(scrollsInPage: false)),
+        typesOf(webViewContentGestureRecognizers(claimsVerticalDrag: false)),
         <Type>{LongPressGestureRecognizer, HorizontalDragGestureRecognizer},
       );
     });
@@ -213,7 +216,7 @@ void main() {
       final String head = src.substring(at, at + 600);
       expect(
         head,
-        contains('gestureRecognizers: srsCardFaceGestureRecognizers('),
+        contains('gestureRecognizers: webViewContentGestureRecognizers('),
         reason: '不声明时 Android 退化成空集合，平台视图抢不到长按 / 拖动',
       );
     });

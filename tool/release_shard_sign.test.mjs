@@ -282,6 +282,10 @@ test('签名命令：没开就什么都不签也不报错；开了只签绿的',
     assert.equal(r.stdout, '');
   }
   const pub = file('develop.pub', made.stdout);
+  const ready = (line) => cli('ready', `--public-line=${line}`).stdout.trim();
+  assert.equal(ready(made.stdout.trim()), 'ready');
+  assert.notEqual(ready(publicLine(key)), 'ready');
+  assert.notEqual(ready('ed25519 x'), 'ready');
   const s = JSON.parse(ask(green(1), pub).stdout);
   assert.deepEqual(proven([status(s)], { key: parsePublicKey(made.stdout) }), [1]);
   const red = ask(green(1, { exitCode: 1 }), pub);

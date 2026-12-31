@@ -971,6 +971,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 布局冻结（awLXfD49Ep / M8YDOqJ5Bm）。
       playbackHeldForLookup: _audiobook.playbackHeldForLookup,
       speed: ctrl.selectedSpeed,
+      relistenSpeed: ctrl.relistenSpeed,
       lyricsMasked: ReaderFushiSource.instance.lyricsBlur,
       clock: _ReaderLyricsClock(this),
       // 跳转记录的 ↶ / ↷：覆盖层顶栏右侧最前（覆盖层本身就是常驻 chrome）。

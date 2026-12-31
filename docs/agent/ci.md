@@ -215,7 +215,7 @@ Linux 静态 torrent bridge。规则：
 
 1. PR 的全量单测分片：已有。2026-12-31 起 PR 默认不跑全量，所以它现在只对带 `full-ci` 的 PR 起作用。
 2. develop 全量（`release.yml` 的 `tests`）：现在最占机器的一项，也是发包门在等的。调度器盯 develop 最新提交，优先于 PR 的活；先跑绿的分片在 `suite-timings-pick` 定矩阵时就去掉，一台托管机都不占；定完矩阵才跑绿的不算，托管照跑。只追最新提交，换了提交不打断手上那轮（同「不饿死」）。
-   信任根见下面「发包全量的签名分片」。GitHub 侧已会验签；主人电脑上的领活与签名还没接，公钥也还没有，所以现在仍全部在 GitHub 跑。
+   信任根见下面「发包全量的签名分片」。两侧都已接好，公钥还没有，所以现在仍全部在 GitHub 跑。
 3. PR 上的其余 Linux 检查，按 job 逐个接，不碰发包门。共用的东西只在被测提交的 workflow 里写一次，托管的 job 与主人电脑都读那一处。
    - 已接 `affected-tests`（6 片）、`package-tests`（3 组）、`browser-extension`（一份），三个 job 用同一份实现：主人这边 `fushi/tool/test_flow/shared_jobs.dart`（登记、摘要、哪些值得领）加 `local_gate.dart --assist-hosted` 里的一个领取循环，托管那边 `tool/ci_shard_reuse.py`。再接一个 job 只加登记和「怎么跑这一份」，不另抄协议。
    - 分成几份、按什么选测试写在 `main.yml` 顶上的 `env`。主人电脑领还在等机器的份，核对日志后写 `<job>/<i>-of-<n>`，描述里带摘要。托管那边查两次：`plan` 定矩阵时去掉已绿的份；等到机器后先查一次，绿了就此结束。`browser-extension` 不等 `plan`，只有后一次。
@@ -230,6 +230,12 @@ Linux 静态 torrent bridge。规则：
 发包门认的是「全量跑绿」。能写 commit status 的不止主人电脑，GitHub 又只记账号、不记机器，所以状态本身不算数，只当信封：里面的 Ed25519 签名验得过才算（拍板 `infra-release-assist-trust` = b）。
 
 - **谁签**：只有主人电脑上的调度器，而且要亲自核对过原始日志：退出码 0、实际执行数、跑的就是这个提交的快照、这一片的每个 suite 都绿。红的、不确定的不签也不写。
+- **什么时候领**：主人电脑上的调度器没有 PR 的份可跑、又有空位时，看 develop 最新一次 push 的 `release.yml`；只有定矩阵的 `suite-timings-pick` 还没开始才领（`local_gate.dart --assist-release`，逻辑在 `fushi/tool/test_flow/release_assist.dart`）。它一开始，签了也没用，正在跑的就停下。develop 上没有公钥，或公钥不是本机那把，连问都不问。
+- **在哪跑**：只用主人自己的 Linux 机器，和主人写明了信箱只有云机在写的云机（见下）。云机因此不算数时，调度器日志和 `dart tool/heavy.dart --status` 里会写一行 `cloud results are not signed for releases` 和原因，点名缺哪一项。一台能用的都没有时，不问 GitHub，也不建工作区。每个测试文件按 GitHub 的样子在 Linux 上跑一遍（`dist_test.dart --as-hosted`），跳过的测试也必须是 GitHub 自己跳过的；别人的机器、Windows 和 Mac 跑绿的不算，红过一次再绿的也不算。
+- **云机要主人写明才算**：能写信箱的人就能伪造云机传回的日志，所以默认一台都不算。在 `cloud.local.json`、`codex.local.json` 里各写各的 `"boxIsMachinesOnly": true`，意思是主人担保：**能写这个 `box` 仓库的，只有这些云机和本机的调度器；没有任何写代码的云端会话能访问它**，包括自己把 `FUSHI_CLOUD_BOX` 设成它的会话。要信箱单独用一个私有仓库，除云机的定时任务外，不给别的云环境授权。做不到就别写。
+  - 没写、写 `false`、配置读不出来，都不算；写了但 `box` 与 `sessionBox` 是同一个信箱，也不算。没填 `sessionBox` 不代表没有会话用它。
+  - 写了还要实测：信箱里有带会话位置名（`d<日期>x<8 位>`）的分支就不算，列不出分支也不算。领每一片之前查一次，跑完签名之前再查一次；签名前查出来的，云机跑的那片作废，主人自己的 Linux 机器跑的不受影响。
+  - 实测只是兜底：会话分支 7 天后会被清理，会话也可能不留位置名就写别的分支，查不出来不等于没人写过。真正的依据是主人那句担保和仓库的访问权限。
 - **签什么**：格式版本、仓库、提交 40 位 SHA、第几片 / 共几片、整套分片清单的 sha256、耗时表文件的 sha256。字节序列只在 `tool/release_shard_sign.mjs` 的 `messageOf` 定义一次，签与验共用，测试里有固定向量。改格式就换 `VERSION`。
 - **怎么验**：`release.yml` 的 `suite-timings-pick` 定矩阵时，从 develop 检出验签代码和公钥（不读被测提交里的），自己重算清单与耗时表。develop 的分法和被测提交自己的分法必须一致，否则剩下的片可能漏掉测试。验过的片不进矩阵，其余片改用签名里那张耗时表。
 - **照旧在 GitHub 跑**：没有公钥、读不到状态、缺字段、验不过、提交 / 片号 / 清单 / 耗时表对不上、表过期、哪一步超时。这些都不报错。包测试与 `checks` 从不去掉。

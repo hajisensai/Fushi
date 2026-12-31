@@ -441,6 +441,14 @@ final class _HostFeatures {
         () => _s.srsRemoteStoreProvider?.call(),
       );
 
+  // 远程永久删除不可恢复：口令在明文上被人听走就能冒充有授权的设备，必须 HTTPS。
+  late final InterconnectFeature<SrsRemoteStoreService> srsRemotePurge =
+      InterconnectFeature<SrsRemoteStoreService>(
+        'srsRemotePurge',
+        () => _s.srsRemoteStoreProvider?.call(),
+        tlsRequired: true,
+      );
+
   late final InterconnectFeature<ScreenOcrHost> screenOcr =
       InterconnectFeature<ScreenOcrHost>('screenOcr', () => _s._screenOcr);
 
@@ -1420,9 +1428,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             pluginRelayOwner,
             (
               InterconnectRequest r,
-              InterconnectOwnerCaller _,
+              InterconnectOwnerCaller caller,
               InterconnectPluginRelayHost host,
-            ) => _handlePluginRelayCatalog(host),
+            ) => _handlePluginRelayCatalog(r.raw, caller, host),
             methods: _kGet,
           ),
           _on(
@@ -1431,9 +1439,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             pluginRelayOwner,
             (
               InterconnectRequest r,
-              InterconnectOwnerCaller _,
+              InterconnectOwnerCaller caller,
               InterconnectPluginRelayHost host,
-            ) => _handlePluginRelayInvoke(r.raw, host),
+            ) => _handlePluginRelayInvoke(r.raw, caller, host),
             methods: _kPost,
           ),
           _on(
@@ -1442,9 +1450,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             pluginRelayOwner,
             (
               InterconnectRequest r,
-              InterconnectOwnerCaller _,
+              InterconnectOwnerCaller caller,
               InterconnectPluginRelayHost host,
-            ) => _handlePluginRelayCovers(r.raw, host),
+            ) => _handlePluginRelayCovers(r.raw, caller, host),
             methods: _kPost,
           ),
           _on(
@@ -1466,13 +1474,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
               _isPluginRelayStreamPath,
             ),
             f.pluginRelay,
-            InterconnectGate.ticket<InterconnectPluginRelayMediaTarget>(
+            InterconnectGate.ticket<_PluginRelayStream>(
               '插件中继流票',
               _admitPluginRelayStream,
             ),
             (
               InterconnectRequest r,
-              InterconnectTicket<InterconnectPluginRelayMediaTarget> t,
+              InterconnectTicket<_PluginRelayStream> t,
               InterconnectPluginRelayHost host,
             ) => _servePluginRelayStream(r.raw, t.grant, host),
             methods: _kGetHead,
@@ -1649,6 +1657,22 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
         ],
         routes: <InterconnectRoute<Object?>>[
+          // 永久删除：只认已配对设备自己的口令，逐台授权由服务现查（拍板 design-srs-remote-purge）。
+          _on(
+            const InterconnectPath.exact(kSrsRemotePurgePath),
+            f.srsRemotePurge,
+            InterconnectGate.pairedPeer(),
+            (
+              InterconnectRequest r,
+              InterconnectPairedCaller peer,
+              SrsRemoteStoreService review,
+            ) => handleSrsRemotePurgeRequest(
+              review,
+              r.raw,
+              peerToken: peer.peerToken,
+            ),
+            methods: const <String>{'GET', 'POST'},
+          ),
           // V2 的「复习关着」是协议里的业务状态，不是「没装」：回 503 + 机读码，新客户端据「404 而没有
           // 这个机读码」判断对端是不认 V2 的旧主机，两者不能混。所以这条路由不挂功能声明，由 handler 回
           // 协议规定的那一种。

@@ -476,7 +476,13 @@ class _MusicCdDetailPanelState extends ConsumerState<MusicCdDetailPanel>
               },
               child: RotationTransition(
                 turns: _spin,
-                child: _DiscFace(path: widget.discArtPath),
+                child: _DiscFace(
+                  path: widget.discArtPath,
+                  coverPath: rootRegistry.tryResolveNullable(
+                    widget.album.coverPath,
+                  ),
+                  embeddedFromPath: widget.embeddedCoverPath,
+                ),
               ),
             ),
           ),
@@ -773,13 +779,21 @@ class _CdPaletteState extends State<_CdPalette> {
 
 /// 唱片盘面：真实扫描图按量出的印刷区对正（[MusicDiscFace]），带投影。
 class _DiscFace extends StatelessWidget {
-  const _DiscFace({required this.path});
+  const _DiscFace({
+    required this.path,
+    required this.coverPath,
+    required this.embeddedFromPath,
+  });
 
   final String path;
+  final String? coverPath;
+  final String? embeddedFromPath;
 
   @override
   Widget build(BuildContext context) => MusicDiscFace(
     path: path,
+    coverPath: coverPath,
+    embeddedFromPath: embeddedFromPath,
     shadows: const <BoxShadow>[
       BoxShadow(
         color: Color(0x99000000),

@@ -44,6 +44,9 @@ class _Controller extends AudiobookPlayerController {
   double selectedSpeed = 1;
 
   @override
+  double? relistenSpeed;
+
+  @override
   BestKnownPositionMs get globalPosition => BestKnownPositionMs(ms);
 
   @override
@@ -223,6 +226,11 @@ void main() {
     await tester.pump();
     expect(_textIn('overview_left', '00:55'), findsOneWidget);
     expect(_textIn('overview_chapter_left', '00:25'), findsOneWidget);
+    ctrl.relistenSpeed = 1;
+    await tester.pump(_second);
+    await tester.pump();
+    expect(find.text('1.00x → 2.00x'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

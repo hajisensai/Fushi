@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_si
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
+import 'package:fushi_engine/media/greader/greader_service.dart';
 
 /// 数据页回调：在浏览器里打开 [url]（[newTab] = 新标签页）。
 typedef WebBrowserOpenUrl = void Function(Uri url, {bool newTab});
@@ -31,10 +32,12 @@ Widget buildWebBrowserDataPage(
   WebBrowserDataPage page, {
   required WebBrowserStore store,
   required PrefStore prefs,
+  required GReaderService feedsAccount,
   WebBrowserOpenUrl? onOpen,
 }) => switch (page) {
   WebBrowserDataPage.feeds => WebBrowserFeedsPage.news(
     prefs: prefs,
+    account: feedsAccount,
     onOpen: onOpen,
   ),
   WebBrowserDataPage.history => WebBrowserHistoryPage(
@@ -58,6 +61,7 @@ Future<void> openWebBrowserDataPage(
   WebBrowserDataPage page, {
   required WebBrowserStore store,
   required PrefStore prefs,
+  required GReaderService feedsAccount,
   WebBrowserOpenUrl? onOpen,
 }) => Navigator.of(context).push<void>(
   adaptivePageRoute<void>(
@@ -66,6 +70,7 @@ Future<void> openWebBrowserDataPage(
       page,
       store: store,
       prefs: prefs,
+      feedsAccount: feedsAccount,
       onOpen: onOpen,
     ),
   ),

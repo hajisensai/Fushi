@@ -5,6 +5,8 @@
 /// POST /api/srs/remote2/call         {g: 5, profile?, op, args, request?, col?, tz?}
 ///                                    → {profile, col, ids, rev, fp, tt, now, ts, rwkv, rk?, dev, result}
 /// GET  /api/srs/remote2/media/<名字>                                   → 字节
+/// GET  /api/srs/remote2/purge        → {allowed}                       （HTTPS + 已配对设备的专属口令）
+/// POST /api/srs/remote2/purge        {g: 5, profile, col, notes} → {purged, keptLibraries}（同上，且逐台授权）
 /// *    /api/srs/remote/*（V1）                                         → 426 upgrade_required（拍板 D31 的拒绝桩）
 /// ```
 /// `g` 不是 5（缺、类型不对、别的代——含第 4 代的旧客户端）→ 426 [SrsRemoteStoreError.upgradeRequired]，不碰库。`col` 是客户端握手时看到的
@@ -20,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
+import 'package:fushi_engine/srs/srs_trash.dart' show SrsTrashPurge;
 import 'package:shelf/shelf.dart' as shelf;
 
 shelf.Response _json(Object? body, {int status = 200}) => shelf.Response(
@@ -110,6 +113,55 @@ Future<shelf.Response> handleSrsRemoteStoreRequest(
     return _error(400, SrsRemoteStoreError.badRequest);
   } catch (e, stack) {
     engineLog.log('SrsRemoteStore.$op', e, stack);
+    return _error(500, 'internal');
+  }
+}
+
+/// 远程永久删除（[kSrsRemotePurgePath]）。[peerToken] 是门认出来的已配对设备自己的口令（端点表的 `pairedPeer` 门 +
+/// HTTPS）；有没有授权由 [SrsRemoteStoreService.purge] 每次现查。
+Future<shelf.Response> handleSrsRemotePurgeRequest(
+  SrsRemoteStoreService service,
+  shelf.Request request, {
+  required String peerToken,
+}) async {
+  try {
+    if (request.method == 'GET') {
+      return _json(<String, Object?>{
+        'allowed': await service.mayPurge(peerToken),
+      });
+    }
+    final Object? body = jsonDecode(await request.readAsString());
+    if (body is! Map) return _error(400, SrsRemoteStoreError.badRequest);
+    if (srsRemoteGenerationError(body[kSrsRemoteGenerationKey])
+        case final SrsRemoteStoreError e) {
+      return _error(e.status, e.code);
+    }
+    final Object? profile = body['profile'];
+    final Object? collection = body['col'];
+    final Object? notes = body['notes'];
+    if (profile is! String ||
+        collection is! String ||
+        notes is! List ||
+        notes.any((Object? id) => id is! String || id.isEmpty)) {
+      return _error(400, SrsRemoteStoreError.badRequest);
+    }
+    final SrsTrashPurge r = await service.purge(
+      peerToken: peerToken,
+      profile: profile,
+      collection: collection,
+      notes: notes.cast<String>(),
+    );
+    return _json(<String, Object?>{
+      'purged': r.notes,
+      'keptLibraries': r.keptLibraries,
+    });
+  } on SrsRemoteStoreError catch (e) {
+    if (e.detail != null) engineLog.log('SrsRemoteStore.purge', e);
+    return _error(e.status, e.code);
+  } on FormatException {
+    return _error(400, SrsRemoteStoreError.badRequest);
+  } catch (e, stack) {
+    engineLog.log('SrsRemoteStore.purge', e, stack);
     return _error(500, 'internal');
   }
 }

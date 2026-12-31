@@ -12,7 +12,6 @@ import '../helpers/dart_decl_ast.dart';
 
 /// 裸读但元素确实是字符串的：文件名:参数名。
 const Set<String> _readsStrings = <String>{
-  'ctl_dictionary_routes.dart:fields',
   'ctl_video_player_routes.dart:fields',
   'ctl_tts_routes.dart:pages',
   'ctl_video_subtitle_fill_routes.dart:bookUids',

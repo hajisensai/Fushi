@@ -113,6 +113,17 @@ void main() {
         ),
       );
 
+  Future<void> album(String uid, String title) => db
+      .into(db.musicAlbums)
+      .insert(
+        MusicAlbumsCompanion.insert(
+          albumUid: uid,
+          title: title,
+          addedAt: 1,
+          updatedAt: 1,
+        ),
+      );
+
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('music_host_module_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -294,6 +305,15 @@ void main() {
       403,
     );
     expect((await call('POST', 'playlists', ticket: ticket)).statusCode, 403);
+    // 同名同目录的另一版会借上锁这版的盘面图：读票能借，没读票的不能跟着拿到（BUG-7025）。
+    File('${tmp.path}/a/disc.jpg').writeAsBytesSync(<int>[0xff, 0xd8, 0xff, 4]);
+    await album('alb3', 'First Album');
+    await track('t3', path: '${tmp.path}/b/01.flac', albumUid: 'alb3');
+    const String shared = 'discs/alb3/art';
+    expect((await call('GET', 'discs', ticket: ticket)).statusCode, 200);
+    expect((await call('GET', shared, ticket: ticket)).statusCode, 200);
+    expect((await call('GET', shared)).statusCode, 404);
+    expect((await call('GET', 'discs/alb1/art')).statusCode, 404);
     final LibraryMediaResolver resolve = module.sessionResolver(
       ticket,
       await authority.authenticate(
@@ -1052,6 +1072,41 @@ void main() {
       (await _send(server, 'GET', '/api/library/music/covers/a:alb2')).status,
       404,
     );
+  });
+
+  test('光盘与盘面图：列出认得出的专辑、给图；私密的不给', () async {
+    final File art = File('${tmp.path}/a/disc.jpg')
+      ..writeAsBytesSync(<int>[0xff, 0xd8, 0xff, 4, 5]);
+    Future<Map<String, Object?>> discs() async =>
+        (jsonDecode(
+                  (await _send(server, 'GET', '/api/library/music/discs')).body,
+                )
+                as Map<dynamic, dynamic>)
+            .cast<String, Object?>();
+    const String image = '/api/library/music/discs/alb1/art';
+    // 还没列过也取得到（host 刚重启）。
+    final _Res r = await _send(server, 'GET', image);
+    expect(r.status, 200);
+    expect(r.bytes, art.readAsBytesSync());
+    final Map<String, Object?> item =
+        ((await discs())['items']! as List<Object?>).single!
+            as Map<String, Object?>;
+    expect(item['albumId'], 'alb1');
+    expect(item['art'], isA<String>());
+    expect(
+      (await _send(server, 'GET', '/api/library/music/discs/alb2/art')).status,
+      404,
+    );
+    // 同一父目录下同名的另一版借得到；借来的那版转为私密后就借不到了，不拿先前认出的给。
+    await album('alb3', 'First Album');
+    await track('t3', path: '${tmp.path}/b/01.flac', albumUid: 'alb3');
+    const String shared = '/api/library/music/discs/alb3/art';
+    expect((await discs())['items'], hasLength(2));
+    expect((await _send(server, 'GET', shared)).bytes, art.readAsBytesSync());
+    await db.setMediaPrivate(TagHostKind.musicAlbum, 'alb1', true);
+    expect((await _send(server, 'GET', shared)).status, 404);
+    expect((await discs())['items'], isEmpty);
+    expect((await _send(server, 'GET', image)).status, 404);
   });
 
   test('专辑标 NSFW：专辑与它的曲目都带标记；带记号的封面引用照样取得到', () async {

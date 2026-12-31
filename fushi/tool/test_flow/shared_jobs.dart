@@ -32,6 +32,11 @@ const Set<String> kSharedJobs = <String>{
   kExtensionJob,
 };
 
+/// Whether a check run of this name is a part of one of [kSharedJobs], or the
+/// whole of it. How many parts there are is the commit's to say, not asked here.
+bool isSharedCheck(String name) =>
+    kSharedJobs.any((String j) => name == j || name.startsWith('$j ('));
+
 final RegExp _inputsField = RegExp(r'(?:^|\s)inputs=([0-9a-f]{16})(?=\s|$)');
 
 class SharedJob {

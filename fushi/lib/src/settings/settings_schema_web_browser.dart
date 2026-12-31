@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/fushi_web_browser_page.dart'
+    show openFushiWebBrowser;
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_routes.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -12,6 +14,7 @@ import 'package:fushi/src/settings/settings_schema_web_browser_extension.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store_provider.dart';
+import 'package:fushi/src/web_browser/data/web_feeds_account_provider.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_strings.dart';
 import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/web_browser/web_browser_sites.dart';
@@ -24,6 +27,12 @@ Future<void> _openDataPage(SettingsContext c, WebBrowserDataPage page) =>
       page,
       store: c.ref.read(webBrowserStoreProvider),
       prefs: c.appModel.prefsRepo,
+      feedsAccount: c.ref.read(webFeedsAccountProvider),
+      // 从设置里进来的，后面没有浏览页可以导航：另开一个。
+      onOpen: page == WebBrowserDataPage.feeds
+          ? (Uri url, {bool newTab = false}) =>
+                unawaited(openFushiWebBrowser(c.context, url))
+          : null,
     );
 
 /// 「浏览」：标签页样式、滚动收起、搜索引擎、网页深色、默认桌面版、恢复标签页。
@@ -195,13 +204,21 @@ SettingsSection buildWebBrowserSection() {
   );
 }
 
-/// 「网站与数据」：按站点的权限与浏览数据清理。两行都只是打开浏览器自己的数据
+/// 「网站与数据」：网站订阅、按站点的权限与浏览数据清理。每行都只是打开浏览器自己的数据
 /// 页，与上面的浏览偏好分开放，免得「清除数据」夹在开关中间被误点。
 SettingsSection buildWebBrowserSiteDataSection() {
   return SettingsSection(
     id: 'web_browser.section.site_data',
     title: t.settings_web_browser_section_site_data,
     items: <SettingsItem>[
+      SettingsNavigationItem(
+        id: 'system.web_browser_feeds',
+        title: t.web_browser_feeds,
+        subtitle: t.web_browser_feeds_settings_hint,
+        icon: FushiIcons.subscriptions,
+        onTap: (SettingsContext c) =>
+            _openDataPage(c, WebBrowserDataPage.feeds),
+      ),
       SettingsNavigationItem(
         id: 'system.web_browser_site_settings',
         title: t.web_browser_settings_site_settings,

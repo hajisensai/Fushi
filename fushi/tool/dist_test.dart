@@ -82,6 +82,8 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 ///   --max-minutes=N  stop after N minutes (124); --concurrency=N  at most N
 ///   test processes per batch; --output-dir=DIR  run.log / batches.jsonl
 ///   (default .codex-test/dist/<runId>/)
+///   --as-hosted  every suite once and on Linux, as a shard on GitHub runs it
+///   (test_flow/release_assist.dart)
 ///   --priority=gate  the merge gate's class (sched_model.dart
 ///   SchedPriority): placed before every ordinary job; without the flag
 ///   the FUSHI_SCHED_PRIORITY variable (kSchedPriorityEnv), else normal.
@@ -201,6 +203,7 @@ Future<void> main(List<String> args) async {
           itest: o.itest,
           nodes: nodes,
           noLocal: o.noLocal,
+          asHosted: o.asHosted,
           remoteAllowed: remote,
           worktreeOnly:
               remote &&
@@ -507,6 +510,7 @@ class DistTestOptions {
     required this.itest,
     required this.analyze,
     required this.noLocal,
+    required this.asHosted,
     required this.package,
     required this.coverage,
     required this.coverageOut,
@@ -535,6 +539,9 @@ class DistTestOptions {
   final bool itest;
   final bool analyze;
   final bool noLocal;
+
+  /// Every suite once, on Linux.
+  final bool asHosted;
 
   /// Whose test/ this run covers: [kDistAppPackage] or `packages/<name>`.
   final String package;
@@ -588,6 +595,7 @@ class DistTestOptions {
     bool itest = false;
     bool analyze = false;
     bool noLocal = false;
+    bool asHosted = false;
     String package = kDistAppPackage;
     bool coverage = false;
     String? coverageOut;
@@ -632,6 +640,8 @@ class DistTestOptions {
         analyzer = arg.substring('--analyzer='.length);
       } else if (arg == '--no-local') {
         noLocal = true;
+      } else if (arg == '--as-hosted') {
+        asHosted = true;
       } else if (arg.startsWith('--max-minutes=')) {
         maxMinutes = int.tryParse(arg.substring('--max-minutes='.length)) ?? 0;
       } else if (arg.startsWith('--concurrency=')) {
@@ -726,6 +736,7 @@ class DistTestOptions {
       itest: itest,
       analyze: analyze,
       noLocal: noLocal,
+      asHosted: asHosted,
       package: package,
       coverage: coverage,
       coverageOut: coverageOut,

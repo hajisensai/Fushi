@@ -10,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/sync/remote_mine_result.dart';
@@ -26,7 +27,7 @@ List<FushiOp> buildAnkiCardOps(OpContext context) => buildAnkiCardOpsFor(
   anki: () => context.ref.read(ankiRepositoryProvider),
   // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
   lookup: (LookupQuery query) =>
-      context.appModel.dictionaryLookup.lookup(query),
+      context.ref.read(dictionaryLookupProvider).lookup(query),
 );
 
 /// 操作本体：仓库与查词按回调注入（测试给假仓库）。

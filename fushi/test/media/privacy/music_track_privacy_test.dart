@@ -99,9 +99,6 @@ void main() {
       'lib/src/media/music/music_remote_tracks.dart': '临时授权的定义与入库身份',
       'lib/src/media/music/music_session.dart': '重锁时把曲目清出队列',
       'lib/src/presence/presence_privacy.dart': 'Discord 动态闸，另并私密 / NSFW，更严',
-      'lib/src/ops/ctl_music_import_routes.dart': '本机控制通道的可见性',
-      'lib/src/ops/ctl_music_routes.dart': '本机控制通道的可见性',
-      'lib/src/ops/music_ctl_privacy.dart': '本机控制通道的可见性',
       'lib/src/sync/online_library_items.dart': '自己设备之间的同步范围',
       'lib/src/sync/settings_sync.dart': '自己设备之间的同步范围',
     };

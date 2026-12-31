@@ -29,6 +29,7 @@ import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_trash_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
@@ -37,6 +38,7 @@ import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_iptv_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_subtitle_transcript_ops.dart';
 import 'package:fushi_cli/src/ops/specs/voice_pack_ops.dart';
+import 'package:fushi_cli/src/ops/specs/web_feeds_ops.dart';
 import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
 /// `lib/src/ops/specs/` 里声明的**全部** [OpSpec]，按 `类名.成员名` 记。
@@ -147,6 +149,9 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'SrsDuplicateOps.merge': SrsDuplicateOps.merge,
   'SrsDuplicateOps.dismiss': SrsDuplicateOps.dismiss,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
+  'SrsTrashOps.list': SrsTrashOps.list,
+  'SrsTrashOps.restore': SrsTrashOps.restore,
+  'SrsTrashOps.purge': SrsTrashOps.purge,
   'SrsLookupOps.exposures': SrsLookupOps.exposures,
   'SrsRebuildOps.status': SrsRebuildOps.status,
   'SrsRebuildOps.start': SrsRebuildOps.start,
@@ -247,6 +252,12 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VideoCoverOps.frame': VideoCoverOps.frame,
   'VideoSubtitleTranscriptOps.read': VideoSubtitleTranscriptOps.read,
   'VideoSubtitleTranscriptOps.write': VideoSubtitleTranscriptOps.write,
+  'WebFeedsOps.status': WebFeedsOps.status,
+  'WebFeedsOps.sync': WebFeedsOps.sync,
+  'WebFeedsOps.articles': WebFeedsOps.articles,
+  'WebFeedsOps.mark': WebFeedsOps.mark,
+  'WebFeedsOps.signIn': WebFeedsOps.signIn,
+  'WebFeedsOps.signOut': WebFeedsOps.signOut,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
   'RestorePointOps.list': RestorePointOps.list,

@@ -32,6 +32,7 @@ import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
+import 'package:fushi_engine/srs/srs_remote_store.dart' show SrsCollectionOp;
 import 'package:fushi_engine/srs/srs_reposition.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,11 +53,13 @@ import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_reposition_dialog.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_deleted_notes_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/donation/srs_donation_exclusions.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart'
     show srsDonationExclusionsProvider;
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_remote_store_client.dart' show SrsRemoteStore;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -1970,6 +1973,17 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
   ];
 
   List<FushiToolbarItem> _overflowItems() => <FushiToolbarItem>[
+    // 远程复习的主机没有这个能力（旧版本）时不给入口。
+    if (switch (_session?.store) {
+      final SrsRemoteStore remote => remote.supports(SrsCollectionOp.trash),
+      _ => true,
+    })
+      FushiToolbarItem(
+        key: const ValueKey<String>('srs_browse_trash'),
+        icon: FushiIcons.delete,
+        label: t.srs_trash_title,
+        onPressed: _openTrash,
+      ),
     FushiToolbarItem(
       key: const ValueKey<String>('srs_browse_help'),
       icon: FushiIcons.help,
@@ -1982,6 +1996,13 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
       onPressed: () => unawaited(_refresh()),
     ),
   ];
+
+  void _openTrash() => srsRunLogged('SrsBrowse.trash', () async {
+    await _focusOwnership.guardOverlay(
+      () => srsPushPage<void>(context, (_) => const SrsDeletedNotesPage()),
+    );
+    if (mounted) await _refresh();
+  });
 
   void _openHelp() => srsRunLogged(
     'SrsBrowse.help',

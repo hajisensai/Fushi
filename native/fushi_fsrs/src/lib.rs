@@ -101,7 +101,8 @@ use training_set::TrainingSet;
 /// `ffsrs_store_optimizer_items` / `_calibration_items`），`ffsrs_fit` / `ffsrs_predict_tss` 改收句柄，加
 /// `ffsrs_training_set_new` / `_free` / `_view`。
 /// 17：上面两条分支合流，拒绝只有其中一边的旧库。
-pub const ABI_VERSION: i32 = 17;
+/// 18：读命令加 `trash`（已删除、内容还在的笔记），旧库没有它、「已删除笔记」页会报未知读命令。
+pub const ABI_VERSION: i32 = 18;
 
 /// 钉定的 fsrs-rs 源码版本，写进参数组的 algorithmRev：crates.io `fsrs = "=7.0.0"` 包内 `.cargo_vcs_info.json`
 /// 记的发布提交（与 GitHub tag v7.0.0 的 `47b8a16f…` 是同父的两个 bump 提交，只差 Cargo.toml / Cargo.lock）。

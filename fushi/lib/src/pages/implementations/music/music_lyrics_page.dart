@@ -4015,7 +4015,8 @@ class _DiscArtLookup extends StatefulWidget {
     required this.builder,
   });
 
-  /// 当前曲目所属的曲库专辑；插件 / 服务器曲目为 null（没有盘面图）。
+  /// 当前曲目所属的曲库专辑（已配对设备的曲目是那台设备上的专辑，盘面图由目录发布）；插件 /
+  /// 服务器曲目为 null（没有盘面图）。
   final String? albumUid;
 
   /// 当前曲目路径（现找盘面图用）。
@@ -4156,6 +4157,8 @@ class _SpinningDiscState extends State<_SpinningDisc>
           dimension: size,
           child: MusicDiscFace(
             path: discArt,
+            coverPath: widget.coverPath,
+            embeddedFromPath: widget.embeddedFromPath,
             turns: _turn,
             shadows: <BoxShadow>[
               BoxShadow(

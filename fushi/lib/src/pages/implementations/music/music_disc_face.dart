@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/music_disc_art.dart';
+import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 一张真盘面（专辑目录里的盘面扫描图，[MusicDiscArtIndex] 认出的本地文件），
@@ -17,18 +19,24 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 ///   极淡的白和两道细环读作透明塑料；投影也在轮毂处裁掉，孔里不是一团阴影；
 /// - 外缘一道细亮边，浅色盘面在浅色背景上也有轮廓。
 ///
+/// NSFW 专辑的盘面图跟着封面一起打模糊（[coverPath] / [embeddedFromPath] 是这张专辑的封面来源）。
+///
 /// 几何没量好之前整张透明，量好后淡入（同一张图量一次、进程内缓存，之后不再闪）。
 /// [turns] 给了就整张盘面绕印刷区圆心转（投影不转）。组件取约束里的短边作盘径、
 /// 在约束里居中。
 class MusicDiscFace extends StatefulWidget {
   const MusicDiscFace({
     required this.path,
+    required this.coverPath,
+    required this.embeddedFromPath,
     this.shadows = const <BoxShadow>[],
     this.turns,
     super.key,
   });
 
   final String path;
+  final String? coverPath;
+  final String? embeddedFromPath;
   final List<BoxShadow> shadows;
   final Animation<double>? turns;
 
@@ -38,6 +46,9 @@ class MusicDiscFace extends StatefulWidget {
 
 class _MusicDiscFaceState extends State<MusicDiscFace> {
   MusicDiscFaceGeometry? _geometry;
+
+  /// 图还没取到本机：先不去解码不存在的文件。
+  bool _waiting = false;
 
   @override
   void initState() {
@@ -55,11 +66,21 @@ class _MusicDiscFaceState extends State<MusicDiscFace> {
     final String path = widget.path;
     final MusicDiscFaceGeometryCache cache =
         MusicDiscFaceGeometryCache.instance;
-    _geometry = cache.peek(path);
+    _waiting = MusicDiscArtIndex.instance.awaitsFile(path);
+    _geometry = _waiting ? null : cache.peek(path);
     if (_geometry != null) return;
-    cache.load(path).then((MusicDiscFaceGeometry g) {
-      if (!mounted || widget.path != path) return;
-      setState(() => _geometry = g);
+    unawaited(_measure(path));
+  }
+
+  /// 已配对设备上的图先取到本机（取不到就一直透明，索引会把它撤下），再量几何。
+  Future<void> _measure(String path) async {
+    if (_waiting && !await MusicDiscArtIndex.instance.ensureFile(path)) return;
+    final MusicDiscFaceGeometry g = await MusicDiscFaceGeometryCache.instance
+        .load(path);
+    if (!mounted || widget.path != path) return;
+    setState(() {
+      _waiting = false;
+      _geometry = g;
     });
   }
 
@@ -72,8 +93,11 @@ class _MusicDiscFaceState extends State<MusicDiscFace> {
       builder: (BuildContext context, BoxConstraints c) {
         final double side = math.min(c.maxWidth, c.maxHeight);
         if (!side.isFinite || side <= 0) return const SizedBox.shrink();
+        if (_waiting) return const SizedBox.shrink();
         Widget print = _DiscPrint(
           path: widget.path,
+          coverPath: widget.coverPath,
+          embeddedFromPath: widget.embeddedFromPath,
           geometry: geometry,
           side: side,
           devicePixelRatio: dpr,
@@ -118,12 +142,16 @@ class _MusicDiscFaceState extends State<MusicDiscFace> {
 class _DiscPrint extends StatelessWidget {
   const _DiscPrint({
     required this.path,
+    required this.coverPath,
+    required this.embeddedFromPath,
     required this.geometry,
     required this.side,
     required this.devicePixelRatio,
   });
 
   final String path;
+  final String? coverPath;
+  final String? embeddedFromPath;
   final MusicDiscFaceGeometry geometry;
   final double side;
   final double devicePixelRatio;
@@ -147,17 +175,22 @@ class _DiscPrint extends StatelessWidget {
                 top: side / 2 - geometry.centerY * height,
                 width: width,
                 height: height,
-                child: Image(
-                  image: ResizeImage.resizeIfNeeded(
-                    decodeWidth,
-                    null,
-                    FileImage(File(path)),
+                child: MusicNsfwCover(
+                  coverPath: coverPath,
+                  embeddedFromPath: embeddedFromPath,
+                  showIcon: false,
+                  child: Image(
+                    image: ResizeImage.resizeIfNeeded(
+                      decodeWidth,
+                      null,
+                      FileImage(File(path)),
+                    ),
+                    fit: BoxFit.fill,
+                    excludeFromSemantics: true,
+                    // 扫描图损坏 / 被删时只剩透明部分与投影，不让解码失败冒成
+                    // FlutterError（BUG-2496）。
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
-                  fit: BoxFit.fill,
-                  excludeFromSemantics: true,
-                  // 扫描图损坏 / 被删时只剩透明部分与投影，不让解码失败冒成
-                  // FlutterError（BUG-2496）。
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),
             ],

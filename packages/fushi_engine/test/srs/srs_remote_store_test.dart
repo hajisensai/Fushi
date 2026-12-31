@@ -163,6 +163,7 @@ const Map<String, String> _kReadSkeletons = <String, String>{
       '{dropped:int,from:{id:str,tag:str},linked:int,to:{id:str,tag:str}}',
   'sourceTypeOf': '{type:{id:str,tag:str}}',
   'noteStates': 'map<{createdAt:int,deletedAt:null,tags:[str],type:str}>',
+  'trash': '{n:int,notes:list}',
   'editHistory':
       '[{at:int,device:str,key:str,tagAdded:str,value:null,writer:str}|{at:int,device:str,key:str,value:str,writer:str}]',
   'canonicalIds': '[str]',

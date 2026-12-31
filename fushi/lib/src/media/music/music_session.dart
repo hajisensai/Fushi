@@ -10,6 +10,8 @@ import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
     show InterconnectMusicHosts;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
     show MusicCoverSource;
+import 'package:fushi_engine/media/music/music_plugin_identity.dart'
+    show parseMusicPluginTrackPath;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show parseFushiHostMusicCoverPath, parseFushiHostMusicTrackPath;
 
@@ -842,6 +844,10 @@ class MusicSession extends ChangeNotifier {
   }
 
   bool _hostAuthorized(MusicPlayItem item) {
+    final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
+    if (plugin != null) {
+      return InterconnectMusicHosts.instance?.isGuestPluginOpen(plugin) == true;
+    }
     final String? host = parseFushiHostMusicTrackPath(item.path)?.hostId;
     return host != null &&
         InterconnectMusicHosts.instance?.canPlay(host, item.trackUid) == true;

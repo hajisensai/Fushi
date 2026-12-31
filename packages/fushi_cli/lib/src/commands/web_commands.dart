@@ -1,5 +1,6 @@
 import 'package:args/args.dart';
 
+import 'package:fushi_cli/src/commands/web_feeds_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
@@ -8,11 +9,11 @@ import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 /// 打开网址（只导航）、历史、书签与文件夹、网页广告拦截（总开关、内置过滤列表订阅、
 /// 立即更新、白名单），以及 AI 助手同一套通用联网搜索（`search` / `read`，app 侧
 /// `fushi/lib/src/ops/ctl_web_search_routes.dart`：发给「设置 › AI › 联网搜索」配的后端，
-/// 首次使用需 `--yes`，之后不再要）。app 没有自定义拦截规则 / 自定义列表地址，这里也没有。
+/// 首次使用需 `--yes`，之后不再要），还有 RSS 聚合服务（`feeds…`，[webFeedsCommands]）。app 没有自定义拦截规则 / 自定义列表地址，这里也没有。
 const List<CtlCommandGroup> webCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'web',
-    summary: '内置浏览器：打开网址 / 历史 / 书签 / 广告拦截；联网搜索 / 读结果页',
+    summary: '内置浏览器：打开网址 / 历史 / 书签 / RSS 聚合服务 / 广告拦截；联网搜索 / 读结果页',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'search',
@@ -150,6 +151,7 @@ const List<CtlCommandGroup> webCommandGroups = <CtlCommandGroup>[
         build: _buildAllowlistSet,
         render: renderWebAdblock,
       ),
+      ...webFeedsCommands,
     ],
   ),
 ];

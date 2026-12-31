@@ -524,7 +524,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
   /// 留白时 Flutter 赢下长按，落点下没有原生 Selectable，就按「夹到最近的 selectable」兜底
   /// 选中了上方的例句；平台视图要等这些识别器放弃（越过触摸阈值）才拿到拖动，释义滚动一顿
   /// 一跳。现在选区只包原生文字列（mainAxisSize.min，不含留白），释义 WebView 是它的兄弟、
-  /// 不在它的子树里；WebView 自己声明手势（[srsCardFaceGestureRecognizers]）。
+  /// 不在它的子树里；WebView 自己声明手势（`webViewContentGestureRecognizers`）。
   Widget _selectable(Widget child, {FocusNode? focusNode}) =>
       FushiSelectionArea(
         focusNode: focusNode ?? _selectionFocus,

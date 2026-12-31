@@ -9,13 +9,14 @@ use serde_json::json;
 use super::dispatch_tests::{T1, open};
 use super::sync_relay_tests::{relay, relay_segs};
 use super::sync_tests::{Dev, Loc, Opts, cmd, round, sync_all};
-use super::tests::{N1, N2, N3};
+use super::tests::{N1, N2, N3, decode, note};
 use crate::gen4::recut::{self, open_recut4_items, peek_recut4};
 use crate::gen4::relay::{open_relay4_items, peek_relay4};
 use crate::gen4::segment::NativeItem;
 use crate::store::ffi::ffsrs_store_close;
 use crate::store::gen4::files::GEN4_FILE;
 use crate::store::gen4::scrub::{DUE_KEY, SECURE_KEY};
+use crate::store::sync2::tests::{P, edit};
 use crate::sync2::id::Id;
 
 /// [dir] 里新代库文件与 WAL 中 [needle] 出现的次数（按字节）。
@@ -827,4 +828,81 @@ fn a_lookup_sentence_never_leaves_the_device_and_is_scrubbed() {
     );
     g4(a.h, "purge", T1 + 4, json!({"kind":"lookup","scope":"all"}));
     assert_eq!(bytes_carrying(&a.dir.0, "scrub-sentence-secret"), 0);
+}
+
+/// [d] 的 `trash {limit?, offset?}`：(总数, 这一段的笔记 ID)。
+fn trash(d: &Dev, page: serde_json::Value) -> (i64, Vec<String>) {
+    let mut req = json!({"q": "trash"});
+    for (k, v) in page.as_object().unwrap() {
+        req[k] = v.clone();
+    }
+    let (v, files) = cmd(d.h, "read", T1, req, &[]);
+    let (cols, rows) = decode(&files.iter().find(|(n, _)| n == "t").unwrap().1);
+    assert_eq!(cols[0], "id");
+    let ids = rows.into_iter().map(|r| r[0].clone()).collect();
+    (v["n"].as_i64().unwrap(), ids)
+}
+
+fn delete(d: &Dev, now: i64, note: &str, at: serde_json::Value) {
+    let items = json!([{"e": edit("note", note, "deleted", at), "note": note}]);
+    let (v, _) = cmd(
+        d.h,
+        "apply",
+        now,
+        json!({}),
+        &[items.to_string().into_bytes()],
+    );
+    assert_eq!(v["landed"], json!([true]), "{v}");
+}
+
+/// `trash`：只列删除了、内容还在的，最近删除的在前，按段取、总数不随段变；恢复的、彻底清除的不在里面（两台设备一样）；
+/// 与清除并发写的一起清掉；见过清除之后又写了内容的重新列出。
+#[test]
+fn trash_lists_deleted_notes_that_still_have_contents() {
+    let a = Dev::new("trasha");
+    let b = Dev::new("trashb");
+    let nt = |key: &str, v: serde_json::Value| json!({"e": edit("notetype", "NT", key, v), "note": null});
+    let mut items = vec![
+        json!({"e": {"t": "entity", "x": {"id": "NT", "p": P, "k": "notetype", "d": {"createdAt": 1, "ntKind": "standard"}}}, "note": null}),
+        nt("fieldDef/fa", json!({"name": "Expression", "ord": 0})),
+        nt(
+            "tmplDef/t1",
+            json!({"name": "A", "ord": 0, "front": "{{Expression}}"}),
+        ),
+    ];
+    items.extend([N1, N2, N3].map(|n| json!({"e": note(n, "NT", 10), "note": null})));
+    let blob = json!(items).to_string().into_bytes();
+    cmd(a.h, "apply", T1, json!({}), &[blob]);
+    for (i, n) in [N1, N2, N3].iter().enumerate() {
+        a.write(T1 + 1 + i as i64, n, "text");
+    }
+    assert_eq!(trash(&a, json!({})), (0, vec![]));
+    delete(&a, T1 + 10, N1, json!(T1 + 10));
+    delete(&a, T1 + 20, N3, json!(T1 + 20));
+    delete(&a, T1 + 30, N2, json!(T1 + 30));
+    let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(trash(&a, json!({})), (3, ids(&[N2, N3, N1])));
+    assert_eq!(trash(&a, json!({"limit": 2})), (3, ids(&[N2, N3])));
+    assert_eq!(trash(&a, json!({"limit": 2, "offset": 2})), (3, ids(&[N1])));
+    delete(&a, T1 + 40, N3, serde_json::Value::Null);
+    let mut loc = Loc::new();
+    sync_all(&[&a, &b], &mut loc, T1 + 41, Opts::default());
+    purge(&a, T1 + 50, N1);
+    assert_eq!(trash(&a, json!({})), (1, ids(&[N2])));
+
+    // b 还没收到清除时写的：清除照样管得到，两边都不列。
+    b.write(T1 + 51, N1, "written meanwhile");
+    sync_all(&[&a, &b], &mut loc, T1 + 52, Opts::default());
+    for d in [&a, &b] {
+        assert_eq!(trash(d, json!({})), (1, ids(&[N2])), "{}", d.device());
+    }
+    // b 见过清除之后又写：清除管不到，有内容可恢复了。
+    b.write(T1 + 60, N1, "written afterwards");
+    sync_all(&[&a, &b], &mut loc, T1 + 61, Opts::default());
+    for d in [&a, &b] {
+        let (n, mut listed) = trash(d, json!({}));
+        listed.sort();
+        assert_eq!((n, listed), (2, ids(&[N1, N2])), "{}", d.device());
+        assert_eq!(trash(d, json!({"ids": [N1, N3]})), (1, ids(&[N1])));
+    }
 }

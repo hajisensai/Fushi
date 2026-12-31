@@ -80,6 +80,7 @@ export 'src/ops/specs/srs_lookup_ops.dart';
 export 'src/ops/specs/srs_model_ops.dart';
 export 'src/ops/specs/srs_conflict_ops.dart';
 export 'src/ops/specs/srs_pending_ops.dart';
+export 'src/ops/specs/srs_trash_ops.dart';
 export 'src/ops/specs/srs_rebuild_ops.dart';
 export 'src/ops/specs/subscription_ops.dart';
 export 'src/ops/specs/tts_studio_ops.dart';
@@ -89,6 +90,7 @@ export 'src/ops/specs/video_discovery_ops.dart';
 export 'src/ops/specs/video_iptv_ops.dart';
 export 'src/ops/specs/video_subtitle_transcript_ops.dart';
 export 'src/ops/specs/voice_pack_ops.dart';
+export 'src/ops/specs/web_feeds_ops.dart';
 export 'src/ops/specs/web_search_ops.dart';
 export 'src/ops/op_undo_kit.dart';
 

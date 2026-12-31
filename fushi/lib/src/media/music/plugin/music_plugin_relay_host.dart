@@ -8,6 +8,9 @@
 ///
 /// 只中继 host 主人在「选择要共享的来源」里勾过的插件（`musicPlugin/<id>`，与来源共享同一份
 /// 勾选）：没勾的插件不进目录，按 id 直接调也当「不可用」。
+///
+/// 上了锁的插件不在这份目录里；主人在插件管理里单独允许过的，对方凭媒体口令换的读票经
+/// [guestView] 临时借用（拍板台 tDyEtCXue1），只能浏览与播放。
 library;
 
 import 'dart:async';
@@ -35,7 +38,30 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
        _sharedItems = sharedItems,
        _httpClientFactory = httpClientFactory,
        _resolver = resolver,
-       _addressBlocker = addressBlocker;
+       _addressBlocker = addressBlocker,
+       _guest = false;
+
+  AppMusicPluginRelayHost._guestOf(AppMusicPluginRelayHost base)
+    : _manager = base._manager,
+      _enabled = base._enabled,
+      _isOwnerDevicePeer = base._isOwnerDevicePeer,
+      _sharedItems = base._sharedItems,
+      _httpClientFactory = base._httpClientFactory,
+      _resolver = base._resolver,
+      _addressBlocker = base._addressBlocker,
+      _guest = true;
+
+  /// 这一面只给借用的上锁插件。
+  final bool _guest;
+
+  @override
+  late final InterconnectPluginRelayHost guestView = _guest
+      ? this
+      : AppMusicPluginRelayHost._guestOf(this);
+
+  Set<String> get _excluded => _guest
+      ? kMusicPluginGuestExcludedCapabilities
+      : kMusicPluginRelayExcludedCapabilities;
 
   final LocalMusicPluginManager Function() _manager;
   final Future<bool> Function() _enabled;
@@ -60,15 +86,16 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
   Future<List<Map<String, Object?>>> pluginRelayCatalog() async {
     final Set<String> shared = await _sharedItems();
     return <Map<String, Object?>>[
-      for (final InstalledMusicPlugin p in await _manager().listInstalled())
-        if (!_manager().isLocked(p.id) &&
-            p.usable &&
+      for (final InstalledMusicPlugin p
+          in _guest
+              ? await _manager().listGuestAllowed()
+              : await _manager().listInstalled())
+        if (p.usable &&
             p.info!.manifest.isMusic &&
-            shared.contains(_shareKey(p.id)))
+            (_guest ||
+                !_manager().isLocked(p.id) && shared.contains(_shareKey(p.id))))
           MusicPluginPackageInfo(
-            manifest: p.info!.manifest.withoutCapabilities(
-              kMusicPluginRelayExcludedCapabilities,
-            ),
+            manifest: p.info!.manifest.withoutCapabilities(_excluded),
             digest: p.info!.digest,
             signer: p.info!.signer,
             files: p.info!.files,
@@ -78,6 +105,9 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
 
   /// 本机已装、启用的插件实例；不可用折成 [kPluginRelayNotAvailable]。
   Future<MusicPluginInstance> _instance(String pluginId) async {
+    if (_guest) {
+      return _opening(() => _manager().guestInstance(pluginId));
+    }
     if (!(await _sharedItems()).contains(_shareKey(pluginId)) ||
         _manager().isLocked(pluginId)) {
       throw const InterconnectPluginRelayError(
@@ -85,7 +115,7 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
         '主人没有共享这个插件',
       );
     }
-    try {
+    return _opening(() async {
       final MusicPluginInstance instance = await _manager().instance(pluginId);
       if (_manager().isLocked(pluginId)) {
         throw const InterconnectPluginRelayError(
@@ -94,6 +124,14 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
         );
       }
       return instance;
+    });
+  }
+
+  Future<MusicPluginInstance> _opening(
+    Future<MusicPluginInstance> Function() open,
+  ) async {
+    try {
+      return await open();
     } on MusicPluginUnavailableException catch (e) {
       throw InterconnectPluginRelayError(kPluginRelayNotAvailable, e.message);
     } on MusicPluginException catch (e) {
@@ -107,7 +145,8 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
     String method,
     Map<String, Object?> args,
   ) async {
-    if (kMusicPluginRelayExcludedCapabilities.contains(method)) {
+    if (_excluded.contains(method) ||
+        (_guest && !musicPluginGuestMayCall(method, args))) {
       throw InterconnectPluginRelayError(kPluginRelayUnsupported, method);
     }
     final MusicPluginInstance inst = await _instance(pluginId);

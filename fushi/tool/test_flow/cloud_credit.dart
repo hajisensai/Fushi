@@ -162,6 +162,78 @@ CloudUnproven cloudUnproven(
   return CloudUnproven(used: used, ran: ran, why: why, unreadable: unreadable);
 }
 
+/// What the raw logs of the dist_test run in [dir] show for release.yml's sake
+/// (tool/release_shard_sign.mjs): the suites whose every test ran and passed on
+/// one of [nodes], skipping only what GitHub's own shard skips, and how many
+/// tests that were. Unlike [cloudCredit] no machine is taken at its word, and
+/// any red, whatever a second run said, any other machine and anything
+/// unreadable is in [why].
+({Set<String> passed, int ran, List<String> why}) provenGreen(
+  Directory dir, {
+  required Set<String> nodes,
+  required Map<String, Set<String>>? skippedByHosted,
+}) {
+  final Set<String> passed = <String>{};
+  final List<String> why = <String>[];
+  int ran = 0;
+  final File batches = File('${dir.path}/batches.jsonl');
+  for (final String line
+      in batches.existsSync() ? batches.readAsLinesSync() : <String>[]) {
+    if (line.trim().isEmpty) continue;
+    Object? entry;
+    try {
+      entry = jsonDecode(line);
+    } on FormatException {
+      entry = null;
+    }
+    if (entry is! Map<String, Object?> || entry['paths'] is! List<Object?>) {
+      why.add('an unreadable line in batches.jsonl');
+      continue;
+    }
+    final String node = '${entry['node']}';
+    final Object? outcome = entry['outcome'];
+    final Set<String> suites = <String>{
+      for (final Object? p in entry['paths']! as List<Object?>) '$p',
+    };
+    if (outcome == 'failed' || entry['purpose'] == 'rerun') {
+      why.add('red on $node: ${suites.take(3).join(', ')}');
+      continue;
+    }
+    // Ran nothing, or not to the end: its suites need another batch.
+    if (outcome != 'ok') continue;
+    if (!nodes.contains(node) || entry['exitCode'] != 0) {
+      why.add('$node, exit ${entry['exitCode']}: does not count');
+      continue;
+    }
+    final File events = File('${dir.path}/batch-${entry['batch']}.$node.jsonl');
+    final Map<String, List<String>> bars = _batchBars(
+      events,
+      suites,
+      skippedByHosted,
+    );
+    if (bars.isNotEmpty) {
+      why.addAll(<String>{for (final List<String> w in bars.values) ...w});
+      continue;
+    }
+    passed.addAll(suites);
+    ran += events.readAsLinesSync().where(_ranTest).length;
+  }
+  if (passed.isEmpty && why.isEmpty) why.add('nothing ran');
+  return (passed: passed, ran: ran, why: why);
+}
+
+bool _ranTest(String line) {
+  if (!line.startsWith('{')) return false;
+  try {
+    return switch (jsonDecode(line)) {
+      {'type': 'testDone', 'hidden': false, 'skipped': false} => true,
+      _ => false,
+    };
+  } on FormatException {
+    return false;
+  }
+}
+
 /// Why the [output] of a `dist_test --analyze` that ended with [exitCode] on
 /// [node] does not show the code to be clean; null when it does, or when
 /// [node] is no cloud machine. A red there, one ended for its memory and a log

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
@@ -11,6 +12,7 @@ import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_lookup_exposures.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
+import 'package:fushi_engine/srs/srs_trash.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 /// 复习（SRS）：牌组 / 笔记查询、统计、sync v2 冲突、重复笔记合并、批量改笔记的操作描述（spec
@@ -745,6 +747,107 @@ FushiOp srsPendingResolveOp(
         '${p['decision'] == 'delete' ? '删除' : '保留'}了 ${p['resolved']} 条待裁决笔记',
   ),
 );
+
+/// 已删除的笔记（srs_trash.dart）：清单、恢复（可撤销）、永久删除。与「已删除的笔记」页同一份实现。独占媒体不在这里当场
+/// 收：记成候选，由这份库下次维护时收。
+Iterable<FushiOp> srsTrashOps(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+}) sync* {
+  Future<List<String>> targets(SrsDbStore store, OpArgs args) async {
+    final bool all = args.boolean(SrsTrashOps.all) ?? false;
+    final List<String> notes = args.strings(SrsTrashOps.notes);
+    if (all == notes.isNotEmpty) {
+      throw const CtlFailure.badRequest(
+        '请选择全部已删除的笔记（all: true）或指定非空 notes，不能同时提供',
+      );
+    }
+    return all ? srsTrashIds(store) : notes.toSet().toList();
+  }
+
+  yield srsScopedSpec(SrsTrashOps.list, idPrefix, scopeParams).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final SrsTrashPage page = await store.trash(
+        limit: math.min(
+          args.integer(SrsTrashOps.limit) ?? 50,
+          SrsTrashOps.maxLimit,
+        ),
+        offset: args.integer(SrsTrashOps.offset) ?? 0,
+      );
+      final SrsDeckTree tree = await store.deckTree();
+      return <String, Object?>{
+        'total': page.total,
+        'notes': <Object?>[
+          for (final SrsTrashEntry e in page.entries)
+            <String, Object?>{
+              'id': e.noteId,
+              'label': e.label,
+              'deck': tree.effectiveDeckNameOf(
+                e.deckId ?? '',
+                fallback: store.defaultDeckId,
+              ),
+              'deletedAt': _trashMoment(e.deletedAt),
+              if (e.hasMedia) 'mediaKeptUntil': _trashMoment(e.mediaKeptUntil),
+            },
+        ],
+      };
+    },
+  );
+  yield srsScopedSpec(SrsTrashOps.restore, idPrefix, scopeParams).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final List<String> notes = await targets(store, args);
+      final SrsEditUndo undo = await srsRestoreTrashUndoable(store, notes);
+      srsCtlUndo[args] = undo;
+      return <String, Object?>{
+        'restored': undo.entityCount,
+        'skipped': notes.length - undo.entityCount,
+      };
+    },
+    undo: srsCtlEditUndo(
+      host,
+      ownedFields: const <String>{'note.${SrsFieldKeys.deleted}'},
+      show: (CtlCall call, Object? result) => _map(result),
+      describe: (Map<String, Object?> p) => '恢复了 ${p['restored']} 条已删除的笔记',
+    ),
+  );
+  yield srsScopedSpec(SrsTrashOps.purge, idPrefix, scopeParams).bind(
+    availability: availability,
+    gates: <OpParam, OpGateRule>{
+      // 清掉就找不回来，谁发起都要明说（同 `srs.rebuild.clear`）。
+      SrsTrashOps.confirm: OpGateRule(
+        refusal: () => const CtlFailure.rejected(
+          'confirmation_required: the user has to confirm erasing these notes '
+          'for good (confirm: true)',
+        ),
+      ),
+    },
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final List<String> notes = await targets(store, args);
+      final SrsTrashPurge r = await srsPurgeTrash(
+        store,
+        notes,
+        kept: (args.boolean(SrsTrashOps.keptLibraries) ?? false)
+            ? SrsPurgeKept.clear
+            : SrsPurgeKept.leave,
+      );
+      return <String, Object?>{
+        'purged': r.notes,
+        'skipped': notes.length - r.notes,
+        'keptLibraries': r.keptLibraries,
+      };
+    },
+  );
+}
+
+String _trashMoment(int ms) =>
+    DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toIso8601String();
 
 /// 牌组「出卡顺序」三项设置的寄存器键 → 操作参数。读、写、撤销的字段范围都从这里来。
 const Map<String, OpParam> kSrsDeckOrderFields = <String, OpParam>{

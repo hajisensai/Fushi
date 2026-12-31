@@ -47,6 +47,7 @@ class MusicDeviceLibrary {
     this.albums = const <MusicServerAlbum>[],
     this.artists = const <MusicServerArtist>[],
     this.tracks = const <MusicDeviceTrack>[],
+    this.discAlbumIds = const <String>{},
   });
 
   final MusicDeviceSource device;
@@ -56,6 +57,9 @@ class MusicDeviceLibrary {
   final List<MusicServerAlbum> albums;
   final List<MusicServerArtist> artists;
   final List<MusicDeviceTrack> tracks;
+
+  /// 其中的「光盘」专辑（从光盘添加的，或有盘面扫描图的）。
+  final Set<String> discAlbumIds;
 }
 
 /// 混进曲库专辑网格的一张远端专辑：用户打开了混排的服务器，或已配对设备（[device] 非空）。

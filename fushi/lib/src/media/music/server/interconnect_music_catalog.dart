@@ -5,6 +5,8 @@
 ///   走占位路径、起播时才向设备签票取流；用户自己点「加入音乐库 / 下载」才写库；
 /// - 目录的磁盘缓存是可清理的缓存区（[AppStorageArea.musicDeviceCatalogTemp]，每台设备一个
 ///   JSON，只有元数据）：设备离线时照样列得出来（标成离线），清掉后下次连上重新取；
+/// - 「光盘」与盘面图（拍板台 gY3P4b3h5q）：哪些专辑算光盘随目录一起取，盘面图要画时才下到同一缓存区；
+///   旧版本设备没有这个接口就当没有，设备离线时只画已经下过的；
 /// - 只读公开视图（上锁内容 host 不给，本次会话解锁的也不进来）；
 /// - 设备取消配对、不再提供音乐库、或用户在设置里关掉它时，连缓存一起删。
 library;
@@ -22,10 +24,13 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/music/music_disc_art.dart'
+    show MusicDiscArtIndex, MusicRemoteDiscArt;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show MusicRemoteTrackKind;
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/music_device_library.dart';
+import 'package:fushi/src/mining/serial_job_queue.dart' show BoundedJobLimiter;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -49,6 +54,7 @@ class _Catalog {
     required this.albums,
     required this.artists,
     required this.tracks,
+    this.discs = const RemoteMusicDiscs(),
   });
 
   final String name;
@@ -56,6 +62,16 @@ class _Catalog {
   final List<RemoteMusicAlbum> albums;
   final List<RemoteMusicArtist> artists;
   final List<RemoteMusicTrack> tracks;
+  final RemoteMusicDiscs discs;
+
+  _Catalog withDiscs(RemoteMusicDiscs discs) => _Catalog(
+    name: name,
+    fetchedAt: fetchedAt,
+    albums: albums,
+    artists: artists,
+    tracks: tracks,
+    discs: discs,
+  );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'v': _kCacheVersion,
@@ -64,6 +80,7 @@ class _Catalog {
     'albums': <Object?>[for (final RemoteMusicAlbum a in albums) a.toJson()],
     'artists': <Object?>[for (final RemoteMusicArtist a in artists) a.toJson()],
     'tracks': <Object?>[for (final RemoteMusicTrack t in tracks) t.toJson()],
+    'discs': discs.toJson(),
   };
 
   static _Catalog? fromJson(Object? j) {
@@ -86,6 +103,10 @@ class _Catalog {
       albums: list<RemoteMusicAlbum>('albums', RemoteMusicAlbum.fromJson),
       artists: list<RemoteMusicArtist>('artists', RemoteMusicArtist.fromJson),
       tracks: list<RemoteMusicTrack>('tracks', RemoteMusicTrack.fromJson),
+      discs: switch (j['discs']) {
+        final Map<String, Object?> d => RemoteMusicDiscs.fromJson(d),
+        _ => const RemoteMusicDiscs(),
+      },
     );
   }
 }
@@ -193,6 +214,9 @@ class InterconnectMusicCatalog extends ChangeNotifier {
     if (paired == null) {
       // 互联总开关关着：不显示，缓存留着，打开后接着用。
       _publish(const <MusicDeviceLibrary>[]);
+      MusicDiscArtIndex.instance.publishRemote(
+        const <String, MusicRemoteDiscArt>{},
+      );
       return;
     }
     final Set<String> hidden = _hidden();
@@ -219,6 +243,7 @@ class InterconnectMusicCatalog extends ChangeNotifier {
         // 还没探完时按上次的结论；从没探过的先当在线（点了走既有的播放失败提示）。
         ?_library(e.key, e.value, online: known[e.key] ?? true),
     ]);
+    await _publishDiscArt(dir);
     if (wanted.isEmpty) return;
 
     // 2. 探测；连得上且目录过期的重取。
@@ -238,11 +263,14 @@ class InterconnectMusicCatalog extends ChangeNotifier {
       }
       final _Catalog? old = _catalogs[s.hostId];
       final int now = _now().millisecondsSinceEpoch;
-      if (old != null && now - old.fetchedAt < catalogTtl.inMilliseconds) {
-        continue;
-      }
+      final bool current =
+          old != null && now - old.fetchedAt < catalogTtl.inMilliseconds;
+      // 目录没过期就不重取；上次对方还在认盘面图的，单独再问一次光盘。
+      if (current && !old.discs.pending) continue;
       try {
-        final _Catalog fresh = await _fetch(browser, old);
+        final _Catalog fresh = current
+            ? old.withDiscs(await browser.catalogDiscs())
+            : await _fetch(browser, old);
         _catalogs[s.hostId] = fresh;
         await _persist(_fileOf(dir, s.hostId), fresh);
       } on InterconnectMusicUnreachable {
@@ -258,7 +286,83 @@ class InterconnectMusicCatalog extends ChangeNotifier {
       for (final MapEntry<String, String> e in wanted.entries)
         ?_library(e.key, e.value, online: online[e.key] ?? false),
     ]);
+    await _publishDiscArt(dir);
   }
+
+  /// 盘面图同时最多下几张（唱片墙一屏几十张）。
+  final BoundedJobLimiter _discArtJobs = BoundedJobLimiter(4);
+
+  static Directory _discDirOf(Directory dir, String hostId) => Directory(
+    p.join(dir.path, 'discs', '${sha1.convert(utf8.encode(hostId))}'),
+  );
+
+  /// 盘面图的缓存文件名：专辑 + 版本标记，对方换了图就是另一个文件。
+  static String _discFileOf(RemoteMusicDisc d) =>
+      '${sha1.convert(utf8.encode('${d.albumId}\u0000${d.art}'))}';
+
+  /// 把各设备的盘面图交给 [MusicDiscArtIndex]；离线设备只给已经下过的。换掉 / 撤下的图顺手删。
+  Future<void> _publishDiscArt(Directory dir) async {
+    final Map<String, MusicRemoteDiscArt> out = <String, MusicRemoteDiscArt>{};
+    for (final MusicDeviceLibrary d in _devices) {
+      final String hostId = d.device.hostKey;
+      final Map<String, RemoteMusicDisc> wanted = <String, RemoteMusicDisc>{
+        for (final RemoteMusicDisc r
+            in _catalogs[hostId]?.discs.items ?? const [])
+          if (r.art != null) _discFileOf(r): r,
+      };
+      final Directory folder = _discDirOf(dir, hostId);
+      final Set<String> have = <String>{};
+      if (await folder.exists()) {
+        await for (final FileSystemEntity e in folder.list()) {
+          final String name = p.basename(e.path);
+          if (wanted.containsKey(name)) {
+            have.add(name);
+          } else if (e is File && p.extension(name) != '.tmp') {
+            await _delete(e);
+          }
+        }
+      }
+      for (final MapEntry<String, RemoteMusicDisc> e in wanted.entries) {
+        if (!d.device.online && !have.contains(e.key)) continue;
+        final String path = p.join(folder.path, e.key);
+        out.putIfAbsent(
+          e.value.albumId,
+          () => (
+            path: path,
+            fetch: () => _fetchDiscArt(d.device, e.value.albumId, path),
+          ),
+        );
+      }
+    }
+    MusicDiscArtIndex.instance.publishRemote(out);
+  }
+
+  Future<bool> _fetchDiscArt(
+    MusicDeviceSource device,
+    String albumId,
+    String path,
+  ) => _discArtJobs.run(() async {
+    try {
+      final Uint8List bytes = await _hosts
+          .browserHandle(device.hostKey, device.name)
+          .discArtBytes(albumId);
+      // 取图期间取消了配对 / 关掉了显示：不留它的图。
+      if (bytes.isEmpty || !_catalogs.containsKey(device.hostKey)) return false;
+      final File tmp = File('$path.tmp');
+      await tmp.parent.create(recursive: true);
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(path);
+      return true;
+    } on InterconnectMusicUnreachable {
+      return false;
+    } on InterconnectMusicHostError catch (e, st) {
+      ErrorLogService.instance.log('InterconnectMusicCatalog.discArt', e, st);
+      return false;
+    } on FileSystemException catch (e, st) {
+      ErrorLogService.instance.log('InterconnectMusicCatalog.discArt', e, st);
+      return false;
+    }
+  });
 
   Future<_Catalog> _fetch(
     InterconnectMusicBrowser browser,
@@ -291,6 +395,7 @@ class InterconnectMusicCatalog extends ChangeNotifier {
         for (final RemoteMusicTrack t in tracks)
           if (InterconnectMusicBrowser.playableOnHost(t)) t,
       ],
+      discs: await browser.catalogDiscs(),
     );
   }
 
@@ -380,6 +485,9 @@ class InterconnectMusicCatalog extends ChangeNotifier {
       albums: c.albums,
       artists: c.artists,
       tracks: c.tracks,
+      discAlbumIds: <String>{
+        for (final RemoteMusicDisc d in c.discs.items) d.albumId,
+      },
     );
   }
 
@@ -408,6 +516,7 @@ class InterconnectMusicCatalog extends ChangeNotifier {
     _catalogs.remove(hostId);
     _built.remove(hostId);
     await _delete(File(_fileOf(dir, hostId)));
+    await _deleteTree(_discDirOf(dir, hostId));
   }
 
   /// 不再要的设备（取消配对 / 关掉显示）：内存与缓存文件都删，不留别的设备的曲库信息。
@@ -424,6 +533,24 @@ class InterconnectMusicCatalog extends ChangeNotifier {
     };
     await for (final FileSystemEntity e in dir.list()) {
       if (e is File && !files.contains(p.basename(e.path))) await _delete(e);
+    }
+    final Directory discs = Directory(p.join(dir.path, 'discs'));
+    if (!await discs.exists()) return;
+    final Set<String> folders = <String>{
+      for (final String id in keep) p.basename(_discDirOf(dir, id).path),
+    };
+    await for (final FileSystemEntity e in discs.list()) {
+      if (e is Directory && !folders.contains(p.basename(e.path))) {
+        await _deleteTree(e);
+      }
+    }
+  }
+
+  static Future<void> _deleteTree(Directory d) async {
+    try {
+      await d.delete(recursive: true);
+    } on FileSystemException {
+      // 本来就没有 / 正被占用：下一轮再删。
     }
   }
 
@@ -444,6 +571,7 @@ MusicDeviceLibrary musicDeviceLibraryOf({
   required List<RemoteMusicAlbum> albums,
   required List<RemoteMusicArtist> artists,
   required List<RemoteMusicTrack> tracks,
+  Set<String> discAlbumIds = const <String>{},
 }) {
   // 旧版本设备的曲目不带署名艺人 id：按专辑艺人、再按署名与艺人名全等归类。
   final Map<String, String> artistOfAlbum = <String, String>{
@@ -461,6 +589,7 @@ MusicDeviceLibrary musicDeviceLibraryOf({
   return MusicDeviceLibrary(
     device: device,
     browser: browser,
+    discAlbumIds: discAlbumIds,
     albums: albums
         .map(InterconnectMusicBrowser.albumOfWire)
         .toList(growable: false),
