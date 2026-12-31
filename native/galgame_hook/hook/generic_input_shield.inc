@@ -118,7 +118,7 @@ bool GenericShieldRequestActiveForSurface(
   // part of the explicit risk acceptance rather than a reason to pre-arm an
   // unknown set of sampled APIs and risk a tail that can never drain.
   //
-  // BUG-6972：不以 g_header->lookup_enabled 门控。游戏内查词（AttachedGlyph /
+  // BUG-7004：不以 g_header->lookup_enabled 门控。游戏内查词（AttachedGlyph /
   // NativeGlyph）的发布本就由宿主按开关门控；而覆盖窗口左键护盾（BUG-2613，
   // Popup owner）恰恰服务于「关着游戏内查词、只用悬浮窗 + 桌面查词卡」的场景，
   // 宿主已以 require_enabled=false 发布，这里若看 lookup_enabled 会把整条护盾
@@ -138,7 +138,7 @@ bool GenericShieldRequestActiveForSurface(
   return true;
 }
 
-// BUG-6972：返回一笔「已结束（active_buttons==0）且指向本进程」的覆盖窗口 Popup
+// BUG-7004：返回一笔「已结束（active_buttons==0）且指向本进程」的覆盖窗口 Popup
 // 事务 id（否则 0）。供采样 / 缓冲 detour 吸收快击余波（down→up 在两次游戏采样之间
 // 走完时，GetAsyncKeyState 低位 0x0001 或已入队的 RawInput/DirectInput 事件）。
 uint64_t GenericCompletedPopupShieldTransactionId(

@@ -109,7 +109,7 @@ struct HunexGgeLookupRuntime {
   // same physical left-button bits. Once a lookup/popup press is owned, keep
   // those callers filtered until a neutral sample drains the transaction.
   std::atomic<uint8_t> sampled_input_latched_buttons{0u};
-  // BUG-6972：已消费过的覆盖窗口 Popup 事务 id，防止快击低位 0x0001 在 up 后
+  // BUG-7004：已消费过的覆盖窗口 Popup 事务 id，防止快击低位 0x0001 在 up 后
   // 漏给游戏、也防止同一笔事务被重复消费。
   std::atomic<uint64_t> seen_popup_shield_transaction_id{0u};
   fushi_voice_hook::hunex_lookup_core::ClickSampleState click_state;
@@ -430,7 +430,7 @@ uint32_t HunexGgeShieldButtonBit(int virtual_key) {
 
 bool HunexGgeLookupShieldRequestActiveForLeft() {
   const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
-  // BUG-6972：同 generic_input_shield.inc，不以 g_header->lookup_enabled 门控，
+  // BUG-7004：同 generic_input_shield.inc，不以 g_header->lookup_enabled 门控，
   // 否则关着游戏内查词、只用悬浮窗 + 桌面查词卡时左键护盾整条失效。
   if (!request.valid ||
       (request.active_buttons & fushi_voice_hook::kLookupShieldButtonLeft) ==
