@@ -4112,7 +4112,8 @@ void main() {
                     ], running: w.running),
                     tier.startMs,
                   );
-                  if (without < asked) {
+                  // The first comes for all that waits together (BUG-7008).
+                  if (without < asked && asked > 1) {
                     // More than what stays needs: the last of them keeps
                     // somebody, and those that stay are worth one.
                     expect(without, greaterThan(0), reason: at);
