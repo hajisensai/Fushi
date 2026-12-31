@@ -655,7 +655,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         unawaited(_load(item));
       }),
     );
-    // 等转录的纯文本歌词自动对时跑完（[MusicLyricsService.autoSyncResults]）：提示结果。
+    // 等转录的歌词自动对时跑完（[MusicLyricsService.autoSyncResults]）：提示结果。
     ownSubscription(
       _service.autoSyncResults.listen(
         (MusicLyricsAutoSyncEvent e) => _showAutoSyncOutcome(e.outcome),
@@ -943,7 +943,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           extras: _lyricsExtras,
           hasLyrics: _lyrics?.timeline.lines.isNotEmpty ?? false,
           offset: (_lyrics?.timeline.isSynced ?? false)
-              ? MusicLyricsOffsetControl(offsetMs: _offset, nudge: _nudgeOffset)
+              ? MusicLyricsOffsetControl(
+                  offsetMs: _offset,
+                  nudge: _nudgeOffset,
+                  autoSync: musicLyricsCanAutoSync(_lyrics?.timeline)
+                      ? () => unawaited(_autoSyncLyrics())
+                      : null,
+                )
               : null,
         ),
       ),
@@ -1103,7 +1109,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       error = e;
     }
     if (!mounted || _loadedUid != item.trackUid) return;
-    // 生效的是不是自动对时存下的 LRC（字幕工作台据此给逐行微调）：与时间轴同一次载入，
+    // 生效的是不是自动对时存下的（字幕工作台据此给逐行微调）：与时间轴同一次载入，
     // 换曲 / 换来源 / 对时 / 微调后都跟着这份时间轴走，不另存一份会过期的标记。
     final bool autoSynced =
         r?.source == MusicLyricsSource.user &&
@@ -2060,18 +2066,18 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// 纯文本歌词自动对时（拍板台 niQk_Ns4OV）：拿这首的生成字幕当时间参照逐行对时间，存成
-  /// 本地 LRC。还没有生成字幕时先开生成面板，转录落库后服务接着对（结果经
+  /// 歌词自动对时（拍板台 niQk_Ns4OV、vvXkGg78Ab）：拿这首的生成字幕当时间参照对时间，另存一份。
+  /// 还没有生成字幕时先开生成面板，转录落库后服务接着对（结果经
   /// [MusicLyricsService.autoSyncResults] 回来提示）。
   Future<void> _autoSyncLyrics() async {
     final MusicPlayItem? item = _engine.current;
-    final LyricTimeline? plain = _lyrics?.timeline;
-    if (item == null || _autoSyncing || !musicLyricsCanAutoSync(plain)) return;
+    final LyricTimeline? lyrics = _lyrics?.timeline;
+    if (item == null || _autoSyncing || !musicLyricsCanAutoSync(lyrics)) return;
     final MusicLyricsTrackRef ref = musicLyricsTrackRefOf(item);
     setState(() => _autoSyncing = true);
     final MusicLyricsAutoSyncOutcome outcome;
     try {
-      outcome = await _service.autoSyncPlainLyrics(ref, plain!);
+      outcome = await _service.autoSyncLyrics(ref, lyrics!);
     } on Object catch (e) {
       FushiToast.show(
         msg: t.music_lyrics_auto_sync_failed(error: e.toString()),
@@ -2086,7 +2092,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         _showAutoSyncOutcome(outcome);
         return;
       }
-      _service.autoSyncWhenGenerated(ref, plain);
+      _service.autoSyncWhenGenerated(ref, lyrics);
       FushiToast.show(
         msg: t.music_lyrics_auto_sync_waiting,
         severity: ToastSeverity.info,
@@ -2110,7 +2116,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         t.music_lyrics_auto_sync_unreliable,
         ToastSeverity.warning,
       ),
-      MusicLyricsAutoSyncStatus.noPlainLyrics => (
+      MusicLyricsAutoSyncStatus.noLines => (
         t.music_lyrics_auto_sync_no_lines,
         ToastSeverity.warning,
       ),
@@ -2132,7 +2138,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   List<AudioCue> _studioSecondary = const <AudioCue>[];
   SubtitleContentLanguage _studioLanguage = SubtitleContentLanguage.unknown;
 
-  /// 当前显示的歌词是自动对时存下的 LRC（工作台据此给逐行微调）。随 [_load] 与 [_lyrics]
+  /// 当前显示的歌词是自动对时存下的（工作台据此给逐行微调）。随 [_load] 与 [_lyrics]
   /// 一起更新。
   bool _lyricsAutoSynced = false;
 
@@ -2220,9 +2226,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       actions: VideoSubtitleStudioActions(
         toolset: VideoSubtitleStudioToolset.music,
         generate: _canGenerateSubtitles ? _generateSubtitles : null,
-        syncPlainText: _autoSyncLyrics,
+        syncLyrics: _autoSyncLyrics,
         // 工作台开着时会换曲、对完时间：可用与否按当前这份歌词现算。
-        canSyncPlainText: () => musicLyricsCanAutoSync(_lyrics?.timeline),
+        canSyncLyrics: () => musicLyricsCanAutoSync(_lyrics?.timeline),
         setCueStart: _studioSetCueStart,
         canSetCueStart: () => _lyricsAutoSynced,
       ),
@@ -3751,7 +3757,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           label: t.music_subtitle_generate,
           icon: FushiIcons.subtitles,
         ),
-      // 纯文本歌词（没有时间轴）：按这首的本机转录逐行对时（拍板台 niQk_Ns4OV）。
+      // 按这首的本机转录对时间：纯文本与时间不准的都能对（拍板台 niQk_Ns4OV、vvXkGg78Ab）。
       if (musicLyricsCanAutoSync(_lyrics?.timeline))
         FushiChoiceOption<int>(
           value: 7,

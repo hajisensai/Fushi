@@ -267,15 +267,24 @@ Set<String> get kLyricFileExtensions => <String>{
 /// 负缓存行的 format。
 const String kMusicLyricsNoneFormat = 'none';
 
-/// 自动对时结果的落库格式（`music_lyrics.format`）：`user` 行里只有它是 LRC——选来源存 TTML
-/// 或 ASS / SSA 原文——所以也据此认出「这份手动指定是对时得来的」。
+/// 纯文本歌词自动对时结果的落库格式（`music_lyrics.format`）：`user` 行里只有它是 LRC——选来源存
+/// TTML 或 ASS / SSA 原文。
 const String kMusicLyricsAutoSyncFormat = 'lrc';
+
+/// 本来就有时间轴的歌词重新对时的结果：正文是 TTML（译文、注音、对唱、逐字都在），格式名单立，才认得
+/// 出它是对时得来的。解析器不认识这个提示，按内容认出 TTML，旧版本与互联主机照样读得了。
+const String kMusicLyricsAutoSyncTimedFormat = 'autosync-ttml';
+
+/// 这份手动指定是自动对时得来的（[MusicLyricsSource.user] 行的 `format`）。
+bool musicLyricsFormatIsAutoSynced(String format) =>
+    format == kMusicLyricsAutoSyncFormat ||
+    format == kMusicLyricsAutoSyncTimedFormat;
 
 /// 手动指定（[MusicLyricsSource.user] 行）即将换成 [format] / [raw]（null = 清掉）：把现在那份留成
 /// [MusicLyricsSource.userPrevious]，用户随时换得回来——手动选的文件、在线搜到后选用的歌词都没有
 /// 别处可取。没有手动指定、内容没变时什么也不做。
 ///
-/// 自动对时的结果（[kMusicLyricsAutoSyncFormat]）是从别的歌词派生的，不顶掉已经留着的那份原件；
+/// 自动对时的结果（[musicLyricsFormatIsAutoSynced]）是从别的歌词派生的，不顶掉已经留着的那份原件；
 /// 换回的正好就是那份原件时例外（两份互换）。
 ///
 /// 本机选用（app `MusicLyricsService`）与互联 host 写回（`EngineMusicLibraryHost.chooseLyrics`）
@@ -305,7 +314,7 @@ Future<void> keepReplacedMusicLyrics(
   bool sameAs(MusicLyricRow row) =>
       format == row.format && raw != null && _bytesEqual(raw, row.raw);
   if (current == null || sameAs(current)) return;
-  if (current.format == kMusicLyricsAutoSyncFormat &&
+  if (musicLyricsFormatIsAutoSynced(current.format) &&
       kept != null &&
       !sameAs(kept)) {
     return;
