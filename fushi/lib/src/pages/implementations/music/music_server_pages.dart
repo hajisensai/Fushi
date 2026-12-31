@@ -1208,6 +1208,7 @@ class MusicServerAlbumBlockCard extends StatelessWidget {
     required this.album,
     required this.size,
     this.device,
+    this.discArtPath,
     super.key,
   });
 
@@ -1216,6 +1217,9 @@ class MusicServerAlbumBlockCard extends StatelessWidget {
 
   /// 见 [MusicServerAlbumCard.device]。
   final MusicDeviceSource? device;
+
+  /// 设备专辑的盘面扫描图（[MusicDiscArtIndex]）：给了就画「封面 + 唱片」，与本机专辑一样。
+  final String? discArtPath;
   final FushiCoverBlockSize size;
 
   @override
@@ -1249,6 +1253,15 @@ class MusicServerAlbumBlockCard extends StatelessWidget {
           ? const MusicPreviewBadge()
           : null,
       // 服务器（含 Apple Music）专辑只有封面图、没有盘面图来源：不画唱片。
+      disc: switch (discArtPath) {
+        final String path => musicDiscArtImage(
+          path,
+          coverPath: browser.coverUri(album.coverRef)?.toString(),
+          embeddedFromPath: null,
+        ),
+        null => null,
+      },
+      chip: discArtPath == null ? null : 'CD',
       onTap: () => _openServerAlbum(context, browser, album, device: device),
     ),
   );

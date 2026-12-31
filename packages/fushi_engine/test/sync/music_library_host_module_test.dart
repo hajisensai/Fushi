@@ -1054,6 +1054,34 @@ void main() {
     );
   });
 
+  test('光盘与盘面图：列出认得出的专辑、给图；私密的不给', () async {
+    final File art = File('${tmp.path}/a/disc.jpg')
+      ..writeAsBytesSync(<int>[0xff, 0xd8, 0xff, 4, 5]);
+    Future<Map<String, Object?>> discs() async =>
+        (jsonDecode(
+                  (await _send(server, 'GET', '/api/library/music/discs')).body,
+                )
+                as Map<dynamic, dynamic>)
+            .cast<String, Object?>();
+    const String image = '/api/library/music/discs/alb1/art';
+    // 还没列过也取得到（host 刚重启）。
+    final _Res r = await _send(server, 'GET', image);
+    expect(r.status, 200);
+    expect(r.bytes, art.readAsBytesSync());
+    final Map<String, Object?> item =
+        ((await discs())['items']! as List<Object?>).single!
+            as Map<String, Object?>;
+    expect(item['albumId'], 'alb1');
+    expect(item['art'], isA<String>());
+    expect(
+      (await _send(server, 'GET', '/api/library/music/discs/alb2/art')).status,
+      404,
+    );
+    await db.setMediaPrivate(TagHostKind.musicAlbum, 'alb1', true);
+    expect((await discs())['items'], isEmpty);
+    expect((await _send(server, 'GET', image)).status, 404);
+  });
+
   test('专辑标 NSFW：专辑与它的曲目都带标记；带记号的封面引用照样取得到', () async {
     Future<Object?> nsfwOf(String path, String id) async => _items(
       await _send(server, 'GET', '/api/library/music/$path'),

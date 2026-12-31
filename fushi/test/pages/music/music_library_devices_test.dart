@@ -76,6 +76,7 @@ void main() {
     tracks: <MusicDeviceTrack>[
       (row: _row('d1'), artistIds: const <String>['ar1']),
     ],
+    discAlbumIds: const <String>{'al1'},
   );
 
   Future<({_Catalog catalog, AppModel app})> pump(
@@ -160,6 +161,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Device Song d1'), findsOneWidget);
     await close(tester);
+  });
+
+  testWidgets('「光盘」页也列设备上的光盘专辑', (WidgetTester tester) async {
+    await pump(tester, online: true);
+    await section(tester, t.music_section_discs);
+    expect(
+      find.byKey(const ValueKey<String>('music-library-discs')),
+      findsOneWidget,
+    );
+    expect(find.text('Device Album'), findsWidgets);
   });
 
   testWidgets('设备离线：条目留着，点歌曲 / 专辑只提示并重新探测，不起播、不推页面', (

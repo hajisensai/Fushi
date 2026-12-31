@@ -259,6 +259,16 @@ abstract interface class InterconnectHostModule {
 - 兼容：解锁回应里 `playback: true` 才去申请，老 host 照旧到点停。client 侧播完、退出播放、放到合集外、
   本机重新上锁都放掉；到期后的播放同样不进历史 / 统计 / 缓存（合集里的曲目在申请时就标成临时曲目）。
 
+### 4.3.2 光盘与盘面图（拍板台 gY3P4b3h5q，2026-12-31）
+
+- `GET discs` → `{items: [{albumId, art?}], pending?}`：从光盘添加的专辑 + 目录里认得出盘面扫描图的专辑；`art` 是图的版本标记
+  （文件大小 + 修改时间）。`GET discs/<albumUid>/art` 给图，长边不超过 1600（带透明的给原图）。上锁 / 私密专辑不列也不给。
+- 认盘面图的规则只有一份（`fushi_engine` 的 `music_disc_art_scan.dart`），app 曲库、app 当 host、`fushi_server` 同用；差别只在谁解码：
+  app 用引擎的图片解码、结论与本机曲库共用落盘缓存，`fushi_server` 用原生图片内核、结论在进程里。文件名认得出的当场给；要按内容
+  判的（编号扫图）放后台，`pending` 为真，client 下次刷新再问一次。
+- client 随目录取 `discs`，图到要画时才下（同时最多 4 张）到目录缓存区的 `discs/`；设备离线只画下过的，取不到就照没有盘面图画。
+  旧版本 host 没有这条路由（404）当没有，不报错。取消配对 / 关掉显示连图一起删。
+
 ### 4.4 歌词
 
 - `GET …/tracks/<uid>/lyrics` 在 host 上跑**引擎层**解析（不联网），回

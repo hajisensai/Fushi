@@ -335,6 +335,28 @@ class InterconnectMusicBrowser
         RemoteMusicTrack.fromJson,
       );
 
+  /// 光盘专辑与盘面图标记。旧版本 host 没有这条路由，当没有。
+  Future<RemoteMusicDiscs> catalogDiscs() async {
+    try {
+      return RemoteMusicDiscs.fromJson(await _publicView._getJson('discs'));
+    } on InterconnectMusicHostError catch (e) {
+      if (e.status != 404) rethrow;
+      return const RemoteMusicDiscs();
+    }
+  }
+
+  /// 一张专辑的盘面图字节。
+  Future<Uint8List> discArtBytes(String albumId) async {
+    final String path = '$kRemoteMusicRoutePrefix/discs/${_seg(albumId)}/art';
+    final InterconnectMusicResponse res = await _publicView._read(
+      'GET',
+      path,
+      timeout: timeout,
+    );
+    _check(res, path);
+    return res.bytes;
+  }
+
   Future<List<RemoteMusicTrack>> catalogAlbumTracks(String albumId) async =>
       RemoteMusicPage.fromJson<RemoteMusicTrack>(
         await _publicView._getJson('albums/${_seg(albumId)}/tracks'),
