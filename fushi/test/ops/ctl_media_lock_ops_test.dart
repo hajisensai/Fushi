@@ -691,6 +691,10 @@ void main() {
   }
 
   setUp(() async {
+    // 平台门先于取游戏回答；这里要测的是锁，非 Windows 上也放行。
+    final bool Function() platform = gameOpsPlatformSupported;
+    gameOpsPlatformSupported = () => true;
+    addTearDown(() => gameOpsPlatformSupported = platform);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
@@ -719,10 +723,6 @@ void main() {
 
   tearDown(() async {
     MediaLockSession.instance.resetForTest();
-    // 平台门先于取游戏回答；这里要测的是锁，非 Windows 上也放行。
-    final bool Function() platform = gameOpsPlatformSupported;
-    gameOpsPlatformSupported = () => true;
-    addTearDown(() => gameOpsPlatformSupported = platform);
     MediaSource.clearDatabase(db);
     await db.close();
     try {

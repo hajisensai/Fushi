@@ -1,0 +1,17 @@
+## BUG-6950 · 控制通道与AI按条目键取书、字幕书、视频时不查媒体锁
+- **报告**：2026-12-31（PR #6031 自动安全审查的后续：该 PR 修了自己新增的三处，存量路由是同一写法）
+- **真实性**：✅ 真 bug。上锁（未解锁）的作品在列库里看不见，但知道键就照样读得出、改得动。根因是「键 → 行」没有共用入口，每个路由各自直接调库里的按键读口，要自己记得查锁，漏了也没有东西拦。行号以 50e36ab96507 为准：
+  - 有声书：`fushi/lib/src/ops/ctl_audiobook_routes.dart:256`、`:325`、`:442`、`:456`；
+  - 书签 / 收藏句 / 合集：`ctl_library_shelf.dart:116`、`:287`；改名 / 封面 / 归档：`ctl_library_manage_routes.dart:384`、`:548`、`:773`；
+  - 朗读：`ctl_tts_studio_routes.dart:70`、`ctl_tts_package_routes.dart:209`；漫画 OCR：`ctl_manga_ocr_routes.dart:114`；书的元数据与刮削：`ctl_book_metadata_routes.dart:495`、`ctl_library_scrape_routes.dart:145`；
+  - 视频：`ctl_disc_routes.dart:198`、`ctl_video_subtitle_fetch_routes.dart:113`，以及整理、播放队列、补字幕；作品组合设置：`ctl_profile_combo_routes.dart:34`；点名备份：`ctl_data_routes.dart` 的 `books` / `videos`；内容语言：`settings_flow_ops_content_language.dart`。
+  - 另一种漏法：查了锁但回答与「不存在」不同（409 对 404、同名合集冲突报出上锁合集的 id、占着某一集的上锁视频报出 uid），等于告诉对方「有这部，只是锁着」。
+- **[x] ① 已修复** — 新增唯一入口 `fushi/lib/src/ops/ctl_library_lookup.dart`（`CtlLibraryLookup`）：按键取书 / 字幕书 / 视频 / 合集，上锁与不存在回同一句 404；正文书与配对字幕书任一上锁都算，合集上锁带到成员。上面各处都改走它，作品图谱、合集成员、文件清单等同时过滤掉上锁的条目。音乐端点由 `music_ctl_privacy.dart` 判，不继承前台解锁会话（口径不变）。
+- **[x] ② 已加自动化测试** —
+  - `fushi/test/ops/ctl_media_lock_ops_test.dart`：从操作目录认出每个收作品键的操作，逐操作、逐作品种类断言「上锁的回答 = 不存在的回答」「解锁后不同」；没有样例也没有豁免理由的新操作直接红。另测清单过滤、书签 / 收藏句按 id 删、同名合集、撤销。
+  - `fushi/test/ops/ctl_library_lookup_guard_test.dart`：`lib/src/ops` 里直接调按键读口、或用不判锁的口径，只许在写明理由与处数的允许表里。
+  - 实测把 `video.subtitle.fetch` 改回直接读库，两道守卫都红。
+- **备注**：
+  - 本来就不该查锁的（理由也写在守卫的允许表里）：撤销还原（改名、封面、合集写入与排序、归档、刮削资料、导入）——改完再上锁也要能撤回；导入完成后回报自己刚写进去的键；对端书库清单标「本机已有」（清单另按锁过滤）。
+  - 口径不清、没有自行决定的，已上拍板台：`design-ctl-lock-session`（书 / 视频继承前台解锁、音乐不继承）、`design-ctl-lock-tasks`（后台任务清单、整理历史、正在播放要不要隐去上锁作品，关联 BUG-5198）。
+  - 不点名的整库备份照旧包含上锁作品，与设置页导出一致，锁标记随备份走。
