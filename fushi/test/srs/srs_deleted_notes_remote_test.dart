@@ -59,16 +59,14 @@ void main() {
     Future<T> io<T>(Future<T> Function() body) async =>
         (await tester.runAsync(body)) as T;
     Future<void> until(bool Function() done, String what) async {
-      await pumpRealUntil(
-        tester,
-        done,
-        what: what,
-        pumpStep: const Duration(milliseconds: 50),
-      );
+      // 等真实的读写时不推进假时钟：请求的超时按假时钟计，推快了会先到期。
+      await pumpRealUntil(tester, done, what: what);
       await tester.pump(const Duration(seconds: 1));
     }
 
     bool allowed = false;
+    // 专用端点收到的请求与回包。
+    final List<String> purgeCalls = <String>[];
     final (FushiDatabase db, SrsDbStore host, List<String> notes) = await io(
       () async {
         final (FushiDatabase db, SrsDbStore s) = await openSrsTestStore();
@@ -120,8 +118,12 @@ void main() {
                 r.method,
                 r.url.path,
               );
+        final String reply = await res.readAsString();
+        if (r.url.path == kSrsRemotePurgePath) {
+          purgeCalls.add('${r.method} ${res.statusCode} $reply');
+        }
         return http.Response.bytes(
-          utf8.encode(await res.readAsString()),
+          utf8.encode(reply),
           res.statusCode,
           headers: res.headers,
         );
@@ -164,11 +166,13 @@ void main() {
     addTearDown(tester.view.reset);
 
     await open();
+    expect(purgeCalls, <String>['GET 200 {"allowed":false}']);
     expect(_key('purge-all'), findsNothing);
     expect(find.textContaining(t.srs_trash_purge_needs_grant), findsOneWidget);
 
     allowed = true;
     await open();
+    expect(purgeCalls.last, 'GET 200 {"allowed":true}');
     expect(find.textContaining(t.srs_trash_purge_needs_grant), findsNothing);
     final Finder title = find.text(t.srs_trash_purge_title(n: 1));
     Future<void> purge(int i) async {
@@ -187,7 +191,11 @@ void main() {
     await purge(1);
     allowed = false;
     await tester.tap(find.text(t.srs_trash_purge).last);
-    await until(() => title.evaluate().isEmpty, 'closed');
+    await until(
+      () => purgeCalls.any((String c) => c.startsWith('POST 403')),
+      'refused',
+    );
+    expect(title, findsNothing);
     expect((await io(() => host.trash())).entries.single.noteId, notes[1]);
     expect(tester.takeException(), isNull);
 

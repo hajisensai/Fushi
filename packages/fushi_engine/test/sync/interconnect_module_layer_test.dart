@@ -678,7 +678,7 @@ void main() {
 
     test('同有同无的能力键：一项声明只求值一次，写进每个键', () async {
       const InterconnectCapabilityGroup g = InterconnectCapabilityGroup(
-        'g',
+        'grp',
         <String>['x', 'y'],
       );
       int topCalls = 0;
@@ -703,13 +703,13 @@ void main() {
       );
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"v2":true,"v1":true,"g":{"x":true,"y":true}}',
+        '{"v2":true,"v1":true,"grp":{"x":true,"y":true}}',
       );
       expect((topCalls, memberCalls), (1, 1));
       on = false;
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"g":{"x":false,"y":false}}',
+        '{"grp":{"x":false,"y":false}}',
         reason: '两个顶层键一起缺',
       );
       expect((topCalls, memberCalls), (2, 2));
@@ -759,7 +759,7 @@ void main() {
 
     test('能力分组：成员须声明、恰好一个提供者；分组按成员序、落在第一个提供者处', () async {
       const InterconnectCapabilityGroup g = InterconnectCapabilityGroup(
-        'g',
+        'grp',
         <String>['x', 'y'],
       );
       InterconnectCapability member(String key, Object? v) =>
@@ -829,7 +829,7 @@ void main() {
       );
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"first":1,"g":{"x":true,"y":false},"last":true}',
+        '{"first":1,"grp":{"x":true,"y":false},"last":true}',
       );
     });
   });

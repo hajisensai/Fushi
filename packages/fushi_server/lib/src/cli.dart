@@ -801,7 +801,7 @@ Future<ExitCode> _pair(
       if (!(await rt.db.getPairedPeers()).any(
         (FushiPairedPeerRow p) => p.peerId == rest[1],
       )) {
-        return io.fail(kExitFailure, tr('没有这个对端', 'No such peer'));
+        return io.fail(kExitFailure, tr('没有这台设备', 'No such peer'));
       }
       final bool granted = await InterconnectOwnerDeviceStore(
         rt.db,
