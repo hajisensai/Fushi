@@ -60,9 +60,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       '<section>:<offset> of the sentence in the book text',
   'lib/src/ops/ctl_srs_layout_routes.dart#_LayoutPlan.fieldDescriptions':
       'persistent note type field id',
-  // 「高级制卡」确认的往返：键是一次性随机标识，只在 Dart 与弹窗 WebView 之间走一个来回。
-  'lib/src/pages/implementations/dictionary_popup_webview.dart#DictionaryPopupWebViewState._confirmRequests':
-      'random one-shot token of one confirm round trip, removed when it ends',
   // 跳动数字：一个渲染对象里每个显示字符排好的字形，键就是那个字符。
   'lib/src/utils/components/fushi_counter_text.dart#_RenderCounter._glyphs':
       'single displayed character (glyph painter cache of one render object)',
