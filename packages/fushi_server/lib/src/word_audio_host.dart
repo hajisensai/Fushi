@@ -267,7 +267,10 @@ class ServerWordAudio {
     return _inFlight[key] ??= _fetchAndCache(
       key,
       url,
-    ).whenComplete(() => _inFlight.remove(key));
+    ).whenComplete(() {
+      // 块函数体：`=> remove(key)` 会把登记的这个 Future 自己交回去等，永远不完成。
+      _inFlight.remove(key);
+    });
   }
 
   Future<PublicWordAudioResponse> _fetchAndCache(String key, Uri url) async {

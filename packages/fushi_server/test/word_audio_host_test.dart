@@ -16,6 +16,7 @@ import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -45,9 +46,14 @@ void main() {
   setUp(() async {
     WordAudioSourceResolver.debugResetRemoteFailureCooldown();
     tmp = await Directory.systemTemp.createTemp('fushi_server_word_audio_');
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
+    // 与生产同一套装配：服务端的偏好登记表 + 根目录，路径类偏好才会存成逻辑路径。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      hostContext: serverDatabaseHostContext(paths),
+    );
+    rootRegistry.registerRoots(serverStorageRoots(paths));
     prefs = await ServerPrefs.open(db);
     store = LocalAudioLibraryStore(
       db: db,
