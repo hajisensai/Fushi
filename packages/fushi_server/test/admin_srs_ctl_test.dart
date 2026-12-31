@@ -715,6 +715,7 @@ void main() {
           case OpRisk.irreversible:
             expect(<String>{
               'server.srs.conflict.held.keep',
+              'server.srs.trash.purge',
               'server.srs.retained.delete',
               'server.srs.rebuild.start',
               'server.srs.rebuild.follow',

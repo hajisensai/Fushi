@@ -885,13 +885,17 @@ void main() {
       final String gone = await _addNote(env.ja, '魚');
       final String alive = await _addNote(env.ja, '犬');
       await env.ja.deleteNote(gone);
-      Future<OpInvocation> run(String op, Map<String, Object?> args) =>
-          invoker.invoke(
-            'server.srs.trash.$op',
-            <String, Object?>{'profile': kJa, ...args},
-            caller: OpCaller.model,
-            captureUndo: true,
-          );
+      Future<OpInvocation> run(
+        String op,
+        Map<String, Object?> args, {
+        Set<String> grantedGates = const <String>{},
+      }) => invoker.invoke(
+        'server.srs.trash.$op',
+        <String, Object?>{'profile': kJa, ...args},
+        caller: OpCaller.model,
+        captureUndo: true,
+        grantedGates: grantedGates,
+      );
       Future<List<String>> listed() async => <String>[
         for (final Object? n
             in _map(
@@ -924,11 +928,19 @@ void main() {
         throwsA(isA<CtlFailure>()),
         reason: '没有用户确认不能永久删除',
       );
+      await expectLater(
+        run('purge', <String, Object?>{'all': true, 'confirm': true}),
+        _failure(400),
+        reason: '模型不能替用户表态',
+      );
       expect(await listed(), <String>[gone]);
-      final OpInvocation purged = await run('purge', <String, Object?>{
-        'notes': <String>[gone, alive],
-        'confirm': true,
-      });
+      final OpInvocation purged = await run(
+        'purge',
+        <String, Object?>{
+          'notes': <String>[gone, alive],
+        },
+        grantedGates: const <String>{'confirm'},
+      );
       expect(_map(purged.result)['purged'], 1, reason: '没删除的不能清');
       expect(await listed(), isEmpty);
       expect((await env.ja.note(alive))!.deletedAt, isNull);
