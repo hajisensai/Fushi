@@ -215,6 +215,7 @@ const List<DiskProduct> _made = <DiskProduct>[
         'rph-chrome-',
         'fushi-yt-rec-',
         'official-manifest-',
+        'signed-shards-',
       ],
       TempMaker.mktemp: <String>[
         'fushi-mihon-build.',

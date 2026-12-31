@@ -144,39 +144,37 @@ class _MusicAdoptDialogState extends State<MusicAdoptDialog> {
       tone: FushiHeroTone.neutral,
     ),
     title: Text(t.music_adopt_title(count: widget.offers.length)),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(t.music_adopt_message),
-          const SizedBox(height: 8),
-          for (final MusicAdoptOffer o in widget.offers)
-            FushiListItem(
-              density: FushiListDensity.compact,
-              padding: EdgeInsets.zero,
-              titleMaxLines: 2,
-              title: Text(_folderName(o)),
-              subtitle: Text(
-                t.music_adopt_item(source: o.ownerLabel, count: o.trackCount),
-              ),
-            ),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(t.music_adopt_message),
+        const SizedBox(height: 8),
+        for (final MusicAdoptOffer o in widget.offers)
           FushiListItem(
-            key: const ValueKey<String>('music-adopt-remember'),
             density: FushiListDensity.compact,
             padding: EdgeInsets.zero,
             titleMaxLines: 2,
-            title: Text(t.music_adopt_remember),
-            subtitle: Text(t.music_adopt_remember_hint),
-            leading: ExcludeFocus(
-              child: IgnorePointer(
-                child: FushiCheckbox(value: _remember, onChanged: (_) {}),
-              ),
+            title: Text(_folderName(o)),
+            subtitle: Text(
+              t.music_adopt_item(source: o.ownerLabel, count: o.trackCount),
             ),
-            onTap: () => setState(() => _remember = !_remember),
           ),
-        ],
-      ),
+        FushiListItem(
+          key: const ValueKey<String>('music-adopt-remember'),
+          density: FushiListDensity.compact,
+          padding: EdgeInsets.zero,
+          titleMaxLines: 2,
+          title: Text(t.music_adopt_remember),
+          subtitle: Text(t.music_adopt_remember_hint),
+          leading: ExcludeFocus(
+            child: IgnorePointer(
+              child: FushiCheckbox(value: _remember, onChanged: (_) {}),
+            ),
+          ),
+          onTap: () => setState(() => _remember = !_remember),
+        ),
+      ],
     ),
     actions: <Widget>[
       FushiDialogAction(

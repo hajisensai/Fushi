@@ -486,7 +486,7 @@ class GReaderService {
   // ── 落盘 ─────────────────────────────────────────────────────────────
 
   void _load() {
-    if (_readJson(kGReaderAccountPref) case {
+    if (_decodeJson(_prefs.getPref(kGReaderAccountPref)) case {
       'server': final String server,
       'username': final String username,
       'password': final String password,
@@ -504,7 +504,7 @@ class GReaderService {
       return;
     }
     final String key = _keyOf(_account!);
-    if (_readJson(kGReaderCachePref) case {
+    if (_decodeJson(_prefs.getPref(kGReaderCachePref)) case {
       'account': final String owner,
       'subscriptions': final List<Object?> subscriptions,
       'unread': final Map<String, Object?> unread,
@@ -523,7 +523,7 @@ class GReaderService {
         _entries[e.id] = e;
       }
     }
-    if (_readJson(kGReaderPendingPref) case {
+    if (_decodeJson(_prefs.getPref(kGReaderPendingPref)) case {
       'account': final String owner,
       'edits': final List<Object?> edits,
     } when owner == key) {
@@ -540,8 +540,7 @@ class GReaderService {
     }
   }
 
-  Object? _readJson(String key) {
-    final Object? raw = _prefs.getPref(key);
+  static Object? _decodeJson(Object? raw) {
     if (raw is! String || raw.isEmpty) return null;
     try {
       return jsonDecode(raw);

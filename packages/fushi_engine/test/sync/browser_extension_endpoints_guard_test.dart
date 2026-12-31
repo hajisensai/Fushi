@@ -80,9 +80,10 @@ const doc = 'https://developer.chrome.com/docs/extensions/reference/api/x';
       // 按 token / peerId 找一行，或凭据本来就要全读。
       'packages/fushi_engine/lib/ai/agent/agent_session_archive.dart': 1,
       'packages/fushi_engine/lib/sync/interconnect_host_runtime.dart': 3,
-      'packages/fushi_engine/lib/sync/interconnect_owner_devices.dart': 1,
-      // `pair ls` 自己标出哪一行是浏览器扩展。
-      'packages/fushi_server/lib/src/cli.dart': 1,
+      'packages/fushi_engine/lib/sync/interconnect_owner_devices.dart': 2,
+      // `pair ls` 自己标出哪一行是浏览器扩展；`pair allow-note-purge` 按 peerId 找一行，
+      // 给不给由 setSrsPurgePeer 再判（只有「我的设备」给得了）。
+      'packages/fushi_server/lib/src/cli.dart': 2,
     };
     final Map<String, int> actual = <String, int>{};
     for (final String dir in <String>[

@@ -1,5 +1,7 @@
 // tests-for-changes: fushi/lib/**
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/webview/webview_content_gestures.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
 /// 正文 WebView（查词弹窗 / 复习卡面）的手势认领，在真实的平台视图渲染对象上量：
@@ -134,7 +138,6 @@ void main() {
   // 同一个毛病出过两次（BUG-536 弹窗、反馈 NOHiAfmVUx 复习卡），都是各页自己拼识别器、
   // 漏了时限。平台视图的识别器只许从共用的那一份取。
   test('守卫：WebView 的识别器只由 webViewContentGestureRecognizers 给', () {
-    final RegExp argument = RegExp(r'\bgestureRecognizers:\s*([\w<]+)');
     final RegExp factory = RegExp(r'Factory<\w*GestureRecognizer>\(');
     final List<String> users = <String>[];
     final List<String> offenders = <String>[];
@@ -143,11 +146,17 @@ void main() {
       if (path == 'lib/src/webview/webview_content_gestures.dart') continue;
       final String src = f.text;
       if (factory.hasMatch(src)) offenders.add('$path 自己拼识别器');
-      for (final RegExpMatch m in argument.allMatches(src)) {
-        if (m[1] == 'webViewContentGestureRecognizers') {
+      if (!src.contains('gestureRecognizers')) continue;
+      for (final Expression value in namedArgumentNodes(
+        parseString(content: src, throwIfDiagnostics: false).unit,
+        'gestureRecognizers',
+      )) {
+        if (value is MethodInvocation &&
+            isBareCall(value) &&
+            value.methodName.name == 'webViewContentGestureRecognizers') {
           users.add(path);
         } else {
-          offenders.add('$path 传了 ${m[1]}');
+          offenders.add('$path 传了 ${value.toSource()}');
         }
       }
     }

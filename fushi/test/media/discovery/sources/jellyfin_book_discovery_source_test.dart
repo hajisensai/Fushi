@@ -68,7 +68,8 @@ class _FakeJellyfin {
         'books': <Map<String, Object?>>[
           _entry('f-saga', 'Folder', '/data/books/Saga'),
           _entry('b-epub', 'Book', '/data/books/Kokoro.epub', name: 'こころ'),
-          _entry('b-mobi', 'Book', '/data/books/Old.mobi'),
+          _entry('b-mobi', 'Book', '/data/books/Kindle.mobi'),
+          _entry('b-lit', 'Book', '/data/books/Old.lit'),
           _entry(
             'a-one',
             'AudioBook',
@@ -149,12 +150,8 @@ class _FakeJellyfin {
         'TotalRecordCount': hits.length,
       });
     }
-    final RegExpMatch? item = RegExp(
-      r'^/Users/u1/Items/([^/]+)$',
-    ).firstMatch(uri.path);
-    if (item != null) {
+    if (uri.pathSegments case ['Users', 'u1', 'Items', final String id]) {
       if (itemStatus != 200) return http.Response('', itemStatus);
-      final String id = item.group(1)!;
       if (id == 'f-bocchan') {
         return _json(_entry(id, 'Folder', '/data/books/Bocchan'));
       }
@@ -168,12 +165,9 @@ class _FakeJellyfin {
         ],
       });
     }
-    final RegExpMatch? above = RegExp(
-      r'^/Items/([^/]+)/Ancestors$',
-    ).firstMatch(uri.path);
-    if (above != null) {
+    if (uri.pathSegments case ['Items', final String id, 'Ancestors']) {
       return _json(
-        ancestors[above.group(1)] ??
+        ancestors[id] ??
             <Map<String, Object?>>[
               <String, Object?>{'Type': 'CollectionFolder', 'Name': 'Books'},
             ],
@@ -245,10 +239,12 @@ void main() {
     expect(novels.map((DiscoveryEntry e) => e.title), <String>[
       'Saga',
       'こころ',
-      'Old.mobi',
+      'Kindle.mobi',
+      'Old.lit',
     ]);
     expect((novels[1] as DiscoveryResourceItem).isDownloadable, isTrue);
-    expect((novels[2] as DiscoveryResourceItem).isDownloadable, isFalse);
+    expect((novels[2] as DiscoveryResourceItem).isDownloadable, isTrue);
+    expect((novels[3] as DiscoveryResourceItem).isDownloadable, isFalse);
 
     final List<DiscoveryEntry> audio = await browse(
       DiscoveryMediaKind.audiobook,

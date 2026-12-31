@@ -87,6 +87,10 @@ const Map<String, int> _allowed = <String, int>{
   // checkout / its fushi/), the ssh transport a PATH name. PR #4821 brought
   // this file into the closure.
   'tool/test_flow/step_processes.dart': 2,
+  // listTestSuiteBytes: the suites on disk of the checkout a CI shard or
+  // update_suite_timings.dart runs in (from fushi/). The daemon's closure
+  // takes only the weighing from this file, on paths it is given.
+  'tool/test_flow/suite_timings.dart': 1,
 };
 
 void main() {

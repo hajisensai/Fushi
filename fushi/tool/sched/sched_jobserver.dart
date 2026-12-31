@@ -20,6 +20,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 /// The tokens of one compile.
 abstract class SchedJobserver {
@@ -185,7 +186,7 @@ class _Fifo implements SchedJobserver {
     if (n <= 0) return;
     final Pointer<Uint8> b = malloc<Uint8>(n);
     try {
-      b.asTypedList(n).fillRange(0, n, 0x2b);
+      b.asTypedListOutOfLine(n).fillRange(0, n, 0x2b);
       if (_write(_fd, b, n) != n) {
         throw FileSystemException('write failed', _path);
       }

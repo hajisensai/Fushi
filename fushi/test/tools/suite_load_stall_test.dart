@@ -783,12 +783,15 @@ void main() {
       final Directory dir = Directory.systemTemp.createTempSync('fushi_hung_');
       addTearDown(() => dir.deleteSync(recursive: true));
       final String tester = '${dir.path}/flutter_tester';
-      File('/bin/sleep').copySync(tester);
+      // bash，不是 sleep：Ubuntu 25.10 起（CI 是 26.04）/bin/sleep 是合一的 coreutils 程序，按
+      // argv[0] 认功能，改了名就立刻退出。
+      File('/bin/bash').copySync(tester);
       Process.runSync('chmod', <String>['+x', tester]);
-      final Process other = await Process.start(tester, <String>['60']);
+      const String waits = 'read -t 60';
+      final Process other = await Process.start(tester, <String>['-c', waits]);
       final Process p = await Process.start('sh', <String>[
         '-c',
-        '"$tester" 60; echo "ended \$?"',
+        '"$tester" -c "$waits"; echo "ended \$?"',
       ]);
       addTearDown(() {
         other.kill(ProcessSignal.sigkill);
@@ -809,7 +812,7 @@ void main() {
         isTrue,
         reason: '别的运行的',
       );
-    }, skip: Platform.isLinux ? false : '要一个能改名的 sleep');
+    }, skip: Platform.isLinux ? false : '要一个能改名的 bash');
 
     test('真的 flutter test：收掉卡住那份的 flutter_tester，它按名字记失败，'
         '后面的照跑', () async {

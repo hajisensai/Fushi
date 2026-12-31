@@ -71,6 +71,8 @@ _allowed = <String, ({int count, String why})>{
     count: 1,
     why: 'SRS Profile 离开通知按离开时刻排序展示（SrsProfileDeparture.byTime），不是断点',
   ),
+  '../packages/fushi_engine/lib/media/video/subtitle/subtitle_filename_language.dart':
+      (count: 1, why: '字幕标题里各语言名按出现的字符位置排序，`.at` 是下标，不是时刻'),
   '../packages/fushi_engine/lib/sync/local_library_host_service/progress_only.part.dart':
       (count: 1, why: '只存进度的记录清单（WebUI 管理页 #5063）按更新时刻新到旧排序展示，不是断点的合并'),
   '../packages/fushi_core/lib/src/database/migrations/v183/h1_progress.dart': (
