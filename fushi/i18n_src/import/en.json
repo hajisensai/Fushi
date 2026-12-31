@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Browse the other device's manga",
   "import_method_audiobook": "Audiobook",
   "import_method_audiobook_desc": "Opens Import book with the audio and subtitle section expanded",
-  "import_method_book_desc": "EPUB, PDF, text or subtitle books; audio can come along",
+  "import_method_book_desc": "EPUB, MOBI, PDF, text or subtitle books; audio can come along",
   "import_method_dict_download_desc": "Browse and download recommended dictionaries",
   "import_method_dict_files_desc": "Yomitan ZIP and other dictionary files",
   "import_method_dict_folder_desc": "Import every dictionary in a folder",

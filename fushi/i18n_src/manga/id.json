@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Ini sepertinya manga",
   "manga_import_direct": "Impor tanpa OCR",
   "manga_import_folder_as_source_hint": "Terus pindai folder ini untuk manga baru",
-  "manga_import_hint": "Pilih folder manga, arsip halaman .cbz/.zip, .pdf, atau file .mokuro.",
+  "manga_import_hint": "Pilih folder manga, arsip halaman .cbz/.zip/.epub/.mobi, .pdf, atau file .mokuro.",
   "manga_import_missing_input": "Pilih file atau folder manga terlebih dahulu.",
   "manga_import_mokuro_needs_folder": "File mokuro ini datang tanpa gambar halamannya (pemilih hanya menyerahkan salinan satu file itu). Pilih seluruh folder volume (file .mokuro atau .html gaya lama beserta folder gambar dan folder _ocr-nya), atau file .zip/.cbz-nya.",
   "manga_import_pick_file": "Pilih file manga",

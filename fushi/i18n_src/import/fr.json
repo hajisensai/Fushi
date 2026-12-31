@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Parcourir les mangas de l'autre appareil",
   "import_method_audiobook": "Livre audio",
   "import_method_audiobook_desc": "Ouvre Importer un livre avec la section audio et sous-titres développée",
-  "import_method_book_desc": "Livres EPUB, PDF, texte ou sous-titres ; l'audio peut être joint",
+  "import_method_book_desc": "Livres EPUB, MOBI, PDF, texte ou sous-titres ; l'audio peut être joint",
   "import_method_dict_download_desc": "Parcourir et télécharger les dictionnaires recommandés",
   "import_method_dict_files_desc": "Fichiers Yomitan ZIP et autres fichiers de dictionnaire",
   "import_method_dict_folder_desc": "Importer tous les dictionnaires d'un dossier",

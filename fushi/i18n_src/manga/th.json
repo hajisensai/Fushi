@@ -411,7 +411,7 @@
   "manga_import_detected_title": "นี่ดูเหมือนมังงะ",
   "manga_import_direct": "นำเข้าโดยไม่ใช้ OCR",
   "manga_import_folder_as_source_hint": "สแกนโฟลเดอร์นี้ต่อเนื่องเพื่อหามังงะใหม่",
-  "manga_import_hint": "เลือกโฟลเดอร์มังงะ, ไฟล์ .cbz/.zip, .pdf หรือไฟล์ .mokuro",
+  "manga_import_hint": "เลือกโฟลเดอร์มังงะ, ไฟล์ .cbz/.zip/.epub/.mobi, .pdf หรือไฟล์ .mokuro",
   "manga_import_missing_input": "เลือกไฟล์หรือโฟลเดอร์มังงะก่อน",
   "manga_import_mokuro_needs_folder": "ไฟล์ mokuro นี้มาโดยไม่มีภาพหน้า (ตัวเลือกไฟล์ส่งมาแค่สำเนาของไฟล์นั้นไฟล์เดียว) โปรดเลือกโฟลเดอร์ของทั้งเล่มแทน (.mokuro หรือ .html แบบเก่า พร้อมโฟลเดอร์ภาพและโฟลเดอร์ _ocr) หรือไฟล์ .zip/.cbz ของเล่มนั้น",
   "manga_import_pick_file": "เลือกไฟล์มังงะ",

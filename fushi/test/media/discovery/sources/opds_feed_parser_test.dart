@@ -352,11 +352,11 @@ void main() {
 
     test('只有不可导入格式时仍给出链接（宁可下下来，也别显示成空目录）', () {
       final OpdsPublicationEntry entry = entryWith(<OpdsAcquisitionLink>[
-        link(OpdsFileType.mobi),
+        link(OpdsFileType.fb2),
       ]);
       expect(
         entry.bestLinkFor(DiscoveryMediaKind.novel)!.fileType,
-        OpdsFileType.mobi,
+        OpdsFileType.fb2,
       );
     });
 

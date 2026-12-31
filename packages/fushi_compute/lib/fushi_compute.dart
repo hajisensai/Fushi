@@ -1,4 +1,4 @@
-/// native/fushi_compute 的 FFI 绑定。各域（归档 / 哈希 / 字体 / 图像 / 音乐分析 / OCR 后段 / TS 解复用 / 文本匹配 / 信号处理 / 解析 / 加密 / 学习统计派生 / Discord 动态）在 `src/<域>/`，
+/// native/fushi_compute 的 FFI 绑定。各域（归档 / Kindle 电子书 / 哈希 / 字体 / 图像 / 音乐分析 / OCR 后段 / TS 解复用 / 文本匹配 / 信号处理 / 解析 / 加密 / 学习统计派生 / Discord 动态）在 `src/<域>/`，
 /// 硬依赖、没有 Dart 回退：库或某域符号缺失时抛 [NativeLibraryUnavailableError]。
 library;
 
@@ -12,6 +12,7 @@ export 'src/hash/ffc_hash.dart';
 export 'src/image/fushi_compute_avif_animation.dart';
 export 'src/image/fushi_compute_bitmap_subtitle.dart';
 export 'src/image/fushi_compute_image.dart';
+export 'src/kindle/fushi_compute_kindle.dart';
 export 'src/linked_crates.dart';
 export 'src/music_analysis/fushi_compute_music_analysis.dart';
 export 'src/native_events/port_wakeup.dart';

@@ -6,5 +6,5 @@ Exec=fushi %U
 Icon=app.fushi.reader
 Terminal=false
 Categories=Education;Languages;
-MimeType=x-scheme-handler/fushi;application/epub+zip;
+MimeType=x-scheme-handler/fushi;application/epub+zip;application/x-mobipocket-ebook;application/vnd.amazon.ebook;application/vnd.amazon.mobi8-ebook;application/x-mobi8-ebook;
 StartupWMClass=app.fushi.reader

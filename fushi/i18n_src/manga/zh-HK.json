@@ -411,7 +411,7 @@
   "manga_import_detected_title": "這看起來是漫畫",
   "manga_import_direct": "直接導入",
   "manga_import_folder_as_source_hint": "以後自動掃描此資料夾裡的新漫畫",
-  "manga_import_hint": "選擇漫畫資料夾、.cbz/.zip 頁圖壓縮包、.pdf，或 .mokuro 檔案。",
+  "manga_import_hint": "選擇漫畫資料夾、.cbz/.zip/.epub/.mobi 頁圖壓縮包、.pdf，或 .mokuro 檔案。",
   "manga_import_missing_input": "請先選擇漫畫檔案或資料夾。",
   "manga_import_mokuro_needs_folder": "這個 mokuro 檔案沒帶上它的頁圖（檔案選擇器只交回了這一個檔案的副本）。請改選整卷資料夾（.mokuro 或舊版 .html，連同頁圖資料夾和 _ocr 資料夾），或把整卷打包成 .zip/.cbz 再匯入。",
   "manga_import_pick_file": "選擇漫畫檔案",

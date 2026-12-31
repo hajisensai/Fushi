@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Duyệt manga của thiết bị kia",
   "import_method_audiobook": "Sách nói",
   "import_method_audiobook_desc": "Mở Nhập sách với phần âm thanh và phụ đề được mở rộng",
-  "import_method_book_desc": "Sách EPUB, PDF, văn bản hoặc phụ đề; có thể kèm âm thanh",
+  "import_method_book_desc": "Sách EPUB, MOBI, PDF, văn bản hoặc phụ đề; có thể kèm âm thanh",
   "import_method_dict_download_desc": "Duyệt và tải các từ điển đề xuất",
   "import_method_dict_files_desc": "Tệp ZIP Yomitan và các tệp từ điển khác",
   "import_method_dict_folder_desc": "Nhập mọi từ điển trong một thư mục",
