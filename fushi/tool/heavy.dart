@@ -154,6 +154,7 @@ import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
+import 'test_flow/light_client.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/dist_plan.dart' show DistUnit;
@@ -164,7 +165,10 @@ import 'worktree_seed/hook_needs.dart';
 
 /// Its output may go to a file on a disk that is full, of all runs the one that
 /// makes room there.
-Future<void> main(List<String> args) => withLastingOutput(() => _main(args));
+Future<void> main(List<String> args) {
+  becomeLightClient('heavy', args);
+  return withLastingOutput(() => _main(args));
+}
 
 Future<void> _main(List<String> args) async {
   // Only arguments before the first separator belong to this client.
@@ -842,14 +846,14 @@ class _Heavy {
       '${parts.join(', ')}',
     );
     final Stopwatch sw = Stopwatch()..start();
-    final String script = Platform.script.toFilePath();
+    final List<String> self = selfCommand();
     // Each part a heavy run of its own, tied to all it starts
     // (test_flow/step_processes.dart).
     final StepProcesses steps = StepProcesses();
     Future<HeavyAnalyzePartResult> one(String part) async {
       final Process p = await steps.start(
-        Platform.resolvedExecutable,
-        <String>[script, ...own, '--', ...sdkCommand, part],
+        self.first,
+        <String>[...self.skip(1), ...own, '--', ...sdkCommand, part],
         environment: <String, String>{
           'FUSHI_HEAVY_ANALYZE_SPLIT': 'off',
           kHeavyAnalyzePartEnv: part,
@@ -1679,7 +1683,7 @@ class _Heavy {
       heavyI18nDart(
         command,
         checkout: root,
-        fallback: Platform.resolvedExecutable,
+        fallback: selfDart,
         isWindows: Platform.isWindows,
       ),
       hookFetchCommand(root: root, packageDir: _cwd),
@@ -1816,7 +1820,7 @@ class _LocalRun {
             dart: heavyI18nDart(
               command,
               checkout: checkout,
-              fallback: Platform.resolvedExecutable,
+              fallback: selfDart,
               isWindows: Platform.isWindows,
             ),
           )
@@ -1958,17 +1962,23 @@ class _LocalRun {
         }
         // Stopped while it was being started.
         if (_killed) unawaited(_steps.end(p));
-        final SuiteLoadGuard? loadGuard = report == null
+        late final SuiteLoadGuard? loadGuard;
+        loadGuard = report == null
             ? null
             : SuiteLoadGuard(
                 onStall: (List<String> suites) {
                   stderr.writeln(
                     'heavy: $label: '
-                    '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1)}',
+                    '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1, lostCompiler: loadGuard!.lostCompiler)}',
                   );
                   unawaited(_steps.end(p));
                 },
+                onHung: (List<String> tests) => stderr.writeln(
+                  'heavy: $label: '
+                  '${testHungMessage(tests, kTestHungLimit, endTestersUnder(p.pid))}',
+                ),
                 cpuTime: _steps.cpuTime ?? job?.cpuTime,
+                compiler: compilerWatchOf(p.pid, kills: readCgroupOomKills),
               );
         final JsonReportTail? follow = report == null
             ? null
@@ -2126,7 +2136,7 @@ Future<int> _linkPatchedPub(List<String> command, String checkout) async {
   final String dart = heavyI18nDart(
     command,
     checkout: checkout,
-    fallback: Platform.resolvedExecutable,
+    fallback: selfDart,
     isWindows: Platform.isWindows,
   );
   return _toStderr(dart, <String>[
@@ -2185,7 +2195,7 @@ Future<int> _genI18n(List<String> command, String checkout) async {
   final String dart = heavyI18nDart(
     command,
     checkout: checkout,
-    fallback: Platform.resolvedExecutable,
+    fallback: selfDart,
     isWindows: Platform.isWindows,
   );
   return _inherited(dart, <String>['$checkout/fushi/tool/gen_i18n.dart']);
@@ -2199,7 +2209,7 @@ Future<int> _genShaderBundles(List<String> command, String checkout) async {
   final String dart = heavyI18nDart(
     command,
     checkout: checkout,
-    fallback: Platform.resolvedExecutable,
+    fallback: selfDart,
     isWindows: Platform.isWindows,
   );
   return _toStderr(dart, <String>[

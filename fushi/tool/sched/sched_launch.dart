@@ -56,6 +56,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
 
+import '../test_flow/light_client.dart' show selfDart;
 import '../test_flow/heavy_budget.dart'
     show heavyLeaseSkipReason, kHeavyLeaseEnv;
 import '../test_flow/heavy_job.dart' show heavyStateDir;
@@ -970,7 +971,7 @@ String schedBehaviourHash(String toolDir) {
 String schedDartExecutable([Map<String, String>? environment]) {
   final Map<String, String> env = environment ?? Platform.environment;
   final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
-  final String self = Platform.resolvedExecutable;
+  final String self = selfDart;
   final String base = self.replaceAll(r'\', '/').split('/').last.toLowerCase();
   if (base == exe) return self;
   Directory d = File(self).parent;

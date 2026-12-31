@@ -97,6 +97,7 @@ void main() {
     SchedRemotesFn? remotesOf,
     int slots = 1,
     int? budgetMb,
+    SchedMemoryProbe? memoryProbe,
     bool compat = true,
     Duration probeEvery = const Duration(hours: 1),
     Duration busyBackoff = kSchedBusyBackoff,
@@ -151,6 +152,7 @@ void main() {
       localSlots: slots,
       localBudgetMb: budgetMb,
       budgetUnlimited: budgetMb == null,
+      memoryProbe: memoryProbe,
       compat: compat,
       scanEvery: scanEvery,
       probeEvery: probeEvery,
@@ -302,6 +304,62 @@ void main() {
     final String name = f.uri.pathSegments.last;
     return name.startsWith(kSchedGrantFilePrefix) && name.endsWith('.lock');
   }).toList();
+
+  group('the budget is what this machine really has left (BUG-7006)', () {
+    test('memory that others took is booked: the run waits, says why, and '
+        'starts when it is there', () async {
+      int free = 5000;
+      final List<String> log = <String>[];
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        place: schedPlace,
+        memoryProbe: (Set<int> _) => (freeMb: free, heldMb: 0),
+        onLog: log.add,
+      );
+      final SchedClient c = await connect();
+      final Future<SchedLease> next = c.lease(leaseReq('test', bookMb: 7680));
+      // 10000 - (5000 - 512), in steps of 256.
+      await _until(() => d.debugWorld().nodes.first.foreignBookedMb == 5376);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(d.debugWorld().running, isEmpty);
+      expect(
+        log.where((String l) => l.contains(' event memory ')).single,
+        contains('5376 of 10000 MB taken by what is no scheduled run'),
+      );
+      free = 9000;
+      final SchedLease got = await next.timeout(const Duration(seconds: 20));
+      await got.release();
+    });
+
+    test('what its own runs hold is theirs, not somebody else\'s', () async {
+      int free = 9500;
+      int held = 0;
+      Set<int> asked = <int>{};
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        place: schedPlace,
+        memoryProbe: (Set<int> holders) {
+          asked = holders;
+          return (freeMb: free, heldMb: held);
+        },
+      );
+      final SchedClient c = await connect();
+      final SchedLease one = await c.lease(leaseReq('one', bookMb: 6000));
+      free = 5500;
+      held = 4000;
+      await _until(() => asked.isNotEmpty);
+      expect(asked, <int>{pid}, reason: 'the client that runs it');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(d.debugWorld().nodes.first.foreignBookedMb, lessThan(1024));
+      final SchedLease two = await c
+          .lease(leaseReq('two', bookMb: 3000))
+          .timeout(const Duration(seconds: 20));
+      await one.release();
+      await two.release();
+    });
+  });
 
   group('grants held by their work (2026-11-30: a daemon that died left its '
       'grants running unseen and the next one granted them again)', () {

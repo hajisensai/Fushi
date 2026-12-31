@@ -712,7 +712,11 @@ const int kSchedProtocol = 1;
 /// [kSchedGrantTaken] also when its client says nothing
 /// (SchedJobHandle.localBegan). An older client's local tasks all go on, as
 /// they did.
-const int kSchedGeneration = 99;
+///
+/// 101: this machine's room is what is left of it now, by its control groups
+/// too, and what others hold is booked (BUG-7006); a run whose frontend_server was
+/// ended comes back without a verdict at once. No field changed.
+const int kSchedGeneration = 101;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'light_client.dart' show selfDart;
+
 import 'flutter_sdk_paths.dart';
 
 /// Locates the `flutter` / `dart` launchers the repo tools spawn.
@@ -34,7 +36,7 @@ class FlutterSdkExecutables {
   factory FlutterSdkExecutables.current({String? checkout}) =>
       FlutterSdkExecutables(
         environment: Platform.environment,
-        resolvedExecutable: Platform.resolvedExecutable,
+        resolvedExecutable: selfDart,
         isWindows: Platform.isWindows,
         fileExists: (String path) => File(path).existsSync(),
         recordedRoot: recordedSdkEntry(checkout ?? _checkoutOfCwd()),

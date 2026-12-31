@@ -40,6 +40,11 @@ heavy_through() {
   dart="$root/bin/cache/dart-sdk/bin/dart"
   [ -x "$dart" ] || dart="$dart.exe"
   [ -x "$dart" ] || return 125
+  # The compiled client, where there is a node to find or build it: from source each one that waits takes 300 MB.
+  if command -v node >/dev/null 2>&1 && [ -f "$repo/tool/claude_hooks/heavy_client.mjs" ]; then
+    (cd "${heavy_cwd:-$PWD}" && exec node "$(heavy_native_path "$repo/tool/claude_hooks/heavy_client.mjs")" heavy -- "$@")
+    return
+  fi
   (cd "${heavy_cwd:-$PWD}" && exec "$dart" "$(heavy_native_path "$repo/fushi/tool/heavy.dart")" -- "$@")
 }
 
