@@ -1084,7 +1084,7 @@ void main() {
       expect(ExitFlushRegistry.instance.inFlightCount, greaterThan(0));
       await ExitFlushRegistry.instance.flushAll();
       expect(
-        (await VideoProgressStore.of(db).read(key))?.positionMs,
+        (await VideoProgressStore.of(db).read(key)).positionMs,
         const Duration(minutes: 30).inMilliseconds,
       );
     });
