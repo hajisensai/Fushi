@@ -7,31 +7,12 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
-/// The `dart` this program was compiled with; empty: it is no compiled one.
-const String _builtWith = String.fromEnvironment('FUSHI_LIGHT_CLIENT_DART');
+import 'self_program.dart';
+
+export 'self_program.dart';
 
 /// heavy_client.mjs could not build it and says so.
 const bool _fromSource = bool.fromEnvironment('FUSHI_CLIENT_FROM_SOURCE');
-
-/// Whether this is a compiled client.
-const bool kLightClient = _builtWith != '';
-
-/// The `dart` this process runs on, for whatever it has another one do.
-/// [Platform.resolvedExecutable] is the client itself in a compiled one.
-String get selfDart => kLightClient ? _builtWith : Platform.resolvedExecutable;
-
-/// What starts this very program again.
-List<String> selfCommand() => <String>[
-  Platform.resolvedExecutable,
-  if (!kLightClient) Platform.script.toFilePath(),
-];
-
-/// The fushi/tool this program is of: a compiled one lies in the checkout's
-/// fushi/.dart_tool.
-String selfToolDir() {
-  final Directory at = File.fromUri(Platform.script).parent;
-  return kLightClient ? '${at.parent.path}/tool' : at.path;
-}
 
 /// Typed as `dart tool/<name>.dart ...`, this goes on as the compiled client,
 /// in the same process: the same pid, streams, directory and environment. Returns

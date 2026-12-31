@@ -208,13 +208,18 @@ test('选了配置：查词 / 制卡 / 查重 / 音频 / 在 Anki 中打开 / �
   await bg.send({ type: 'lookupAudio', request: { expression: '猫', reading: 'ねこ' } });
   await bg.send({ type: 'lookupAudioList', request: { expression: '猫', reading: 'ねこ' } });
   await bg.send({ type: 'openInAnki', expression: '猫', reading: 'ねこ' });
+  await bg.send({ type: 'cardMatches', expression: '猫', reading: 'ねこ' });
+  await bg.send({ type: 'cardOpen', note: { noteId: 1, noteCollection: 'c' } });
+  await bg.send({ type: 'mine', fields: { expression: '猫' }, sentence: '猫', overwriteNote: { noteId: 1, noteCollection: 'c' } });
+  await bg.send({ type: 'cardOverwriteUndo', note: { noteId: 1, noteCollection: 'c' } });
   // 复习标记按所选配置的复习：挖词目标 = 复习时卡制进那份配置的复习，标记也得查那份。
   await bg.send({ type: 'srsTermStatus', expression: '猫', reading: 'ねこ' });
   await bg.send({ type: 'srsTermStatusBatch', terms: [{ expression: '猫', reading: 'ねこ' }] });
   await bg.send({ type: 'srsOpenCard', cardId: 'c1', noteId: 'n1' });
   await bg.send({ type: 'favorite', toggle: false, expression: '猫', reading: 'ねこ' });
   for (const p of ['/api/lookup/dictionary', '/api/mine', '/api/duplicate', '/api/lookup/audio',
-    '/api/lookup/audio/list', '/api/anki/open', '/api/srs/term-status',
+    '/api/lookup/audio/list', '/api/anki/open', '/api/anki/matches', '/api/anki/note/open',
+    '/api/anki/overwrite', '/api/anki/overwrite/undo', '/api/srs/term-status',
     '/api/srs/term-status-batch', '/api/srs/open']) {
     assert.deepEqual(bg.api(p).map((c) => c.profile), [2], p);
   }

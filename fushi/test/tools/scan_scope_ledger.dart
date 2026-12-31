@@ -357,7 +357,9 @@ kUnscopedListings = <String, UnscopedListing>{
         'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
+  'fushi/tool/sched/sched_compile.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_jobserver.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_stats.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_auto_gate.dart': (
     sites: 1,

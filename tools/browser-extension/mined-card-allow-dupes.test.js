@@ -1,8 +1,8 @@
 // 反馈 E0sdqm4h-F / PR #2980 审查：浏览器扩展单击已制卡 ✓ 与 app 内同一判据——app 开着
 // 「允许重复」（/api/duplicate 回 allowDuplicates:true）时 bridge-shim 的 findMinedMatches 回
-// {mineNew:true}，popup.js 不弹「新增为重复卡 / 取消」、直接再制一张。右键 / 长按 ✓
-// （openChooser:true）以及任何拿不到这个位的情况（旧 app、请求失败）一律回 null：扩展列不出
-// 命中卡，popup.js 照旧问用户，绝不误制。
+// {mineNew:true}，popup.js 不弹面板、直接再制一张。本文件钉住**没有 /api/anki/matches 的
+// 旧 app**（404）：右键 / 长按 ✓（openChooser:true）以及拿不到这个位时一律回 null，popup.js
+// 照旧问用户，绝不误制。有这组端点的 app 见 mined-cards.test.js。
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -25,12 +25,15 @@ function loadShim(responder) {
   const windowObj = {};
   const ctx = { window: windowObj, chrome };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), ctx);
+  for (const file of ['mined-cards.js', 'bridge-shim.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), ctx);
+  }
   return { call: windowObj.flutter_inappwebview.callHandler, sent };
 }
 
 const dupReply = (data) => (msg) => (msg.type === 'duplicate'
-  ? { ok: true, status: 200, data } : null);
+  ? { ok: true, status: 200, data }
+  : msg.type === 'cardMatches' ? { ok: false, status: 404, data: null } : null);
 
 test('findMinedMatches：单击 + app 允许重复 → {mineNew:true}，查询带原词', async () => {
   const { call, sent } = loadShim(dupReply({ duplicate: true, allowDuplicates: true }));
@@ -42,7 +45,7 @@ test('findMinedMatches：单击 + app 允许重复 → {mineNew:true}，查询�
   assert.strictEqual(msg.reading, 'はしる');
 });
 
-test('findMinedMatches：右键 / 长按（openChooser:true）永远回 null，不发请求', async () => {
+test('findMinedMatches：右键 / 长按（openChooser:true）永远回 null，不问「允许重复」', async () => {
   const { call, sent } = loadShim(dupReply({ duplicate: true, allowDuplicates: true }));
   assert.strictEqual(await call('findMinedMatches', { expression: '猫', reading: '', openChooser: true }), null);
   assert.strictEqual(sent.filter((m) => m.type === 'duplicate').length, 0);

@@ -116,6 +116,7 @@ void main() {
       'collapse_dictionaries': PrefCodec.encode(false),
       'popup_compact_glossaries': PrefCodec.encode(true),
       'popup_auto_expand_dictionaries': PrefCodec.encode(0),
+      'src:reader_fushi:lookup_audio_volume': PrefCodec.encode(35),
     };
     final ProfileSettingsView view = ProfileSettingsView(
       profileId: 2,
@@ -144,6 +145,8 @@ void main() {
           '--fushi-collapse-dicts': ('1', '0'),
           '--fushi-compact-glossaries': ('0', '1'),
           '--fushi-auto-expand-rows': ('1', '0'),
+          // 反馈 X28C4x4Enr：查词音量（0..1）。
+          '--fushi-lookup-audio-volume': ('1.00', '0.35'),
           '--fushi-collapsed-dicts': ('[]', '[]'),
           '--fushi-expanded-dicts': ('[]', '["JMdict"]'),
           '--fushi-kanji-collapsed-dicts': ('[]', '[]'),

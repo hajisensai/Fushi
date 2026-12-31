@@ -37,7 +37,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../test_flow/light_client.dart' show selfDart;
+import '../test_flow/self_program.dart' show selfDart;
 import '../test_flow/heavy_worktree_key.dart' show heavyWorktreeKey;
 import '../test_flow/sha256_hex.dart';
 import '../test_flow/step_processes.dart';
