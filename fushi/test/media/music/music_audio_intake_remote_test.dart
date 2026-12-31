@@ -75,6 +75,7 @@ void main() {
             },
       );
       final MusicAudioIntakeResult r = await intake.adoptRemoteVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         videoSource: video,
         scanRoot: v,
         audioPaths: <String>[
@@ -113,6 +114,7 @@ void main() {
             },
       );
       await intake.adoptRemoteVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         videoSource: video,
         scanRoot: '$ns/srv/v',
         audioPaths: <String>['$ns/srv/v/OST/Disc 1/01.flac'],
@@ -142,6 +144,7 @@ void main() {
         },
       );
       await intake.adoptRemoteVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         videoSource: video,
         scanRoot: v,
         audioPaths: <String>['$v/OST/01.flac'],
@@ -186,6 +189,7 @@ void main() {
                   return null;
                 },
           ).adoptRemoteVideoSourceAudio(
+            consent: MusicAdoptConsent.given,
             videoSource: video,
             scanRoot: v,
             audioPaths: <String>[

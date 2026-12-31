@@ -801,6 +801,7 @@ void main() {
       );
       final List<({String rootPath, bool recursive})> registered =
           <({String rootPath, bool recursive})>[];
+      await db.setPref('music_adopt_discovered', 'always');
 
       final SourceScanSummary summary = await SourceLibraryScanner(
         db,
@@ -925,6 +926,7 @@ void main() {
       final SourceLibraryRow source = (await db.getMediaSourceById(sid))!;
       final List<({String rootPath, bool recursive})> registered =
           <({String rootPath, bool recursive})>[];
+      await db.setPref('music_adopt_discovered', 'always');
 
       final SourceScanSummary summary = await SourceLibraryScanner(
         db,

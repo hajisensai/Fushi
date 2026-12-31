@@ -79,6 +79,7 @@ void main() {
       );
 
       final MusicAudioIntakeResult r = await intake.adoptVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         owner: owner,
         audioPaths: <String>[
           at(<String>['Anime', 'Show', 'CDs', 'OST', '01.flac']),
@@ -105,6 +106,7 @@ void main() {
 
       registered.clear();
       final MusicAudioIntakeResult again = await intake.adoptVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         owner: owner,
         audioPaths: <String>[
           at(<String>['Anime', 'Drama', 'Disc1', '01.mp3']),
@@ -133,6 +135,7 @@ void main() {
             }) async => 'unreadable',
       );
       final MusicAudioIntakeResult r = await intake.adoptVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         owner: owner,
         audioPaths: <String>[
           at(<String>['Anime', 'A', '01.flac']),
@@ -171,6 +174,7 @@ void main() {
           },
         );
         await intake.adoptVideoSourceAudio(
+          consent: MusicAdoptConsent.given,
           owner: owner,
           audioPaths: <String>[dramaAudio],
           videoMediaDirs: <String>[
@@ -192,6 +196,7 @@ void main() {
         final int id = await autoId();
         dirs.clear();
         final MusicAudioIntakeResult r = await intake.adoptVideoSourceAudio(
+          consent: MusicAdoptConsent.given,
           owner: owner,
           audioPaths: const <String>[],
           videoMediaDirs: const <String>[],
@@ -208,6 +213,7 @@ void main() {
       test('a video now sits directly in the folder: retired', () async {
         final int id = await autoId();
         await intake.adoptVideoSourceAudio(
+          consent: MusicAdoptConsent.given,
           owner: owner,
           audioPaths: <String>[dramaAudio],
           videoMediaDirs: <String>[drama],
@@ -229,6 +235,7 @@ void main() {
         final int id = await autoId();
         await addMusicSource(at(<String>['Anime']));
         await intake.adoptVideoSourceAudio(
+          consent: MusicAdoptConsent.given,
           owner: owner,
           audioPaths: <String>[dramaAudio],
           videoMediaDirs: const <String>[],
@@ -241,6 +248,7 @@ void main() {
 
       test('folder still there but missing from this listing: kept', () async {
         await intake.adoptVideoSourceAudio(
+          consent: MusicAdoptConsent.given,
           owner: owner,
           audioPaths: const <String>[],
           videoMediaDirs: const <String>[],
@@ -254,6 +262,7 @@ void main() {
           'looks gone', () async {
         dirs.clear();
         await intake.adoptVideoSourceAudio(
+          consent: MusicAdoptConsent.given,
           owner: owner,
           audioPaths: const <String>[],
           videoMediaDirs: const <String>[],
@@ -276,6 +285,7 @@ void main() {
         registerSource: dbRegistrar(registered),
         dirExists: (_) => true,
       ).adoptVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         owner: owner,
         audioPaths: <String>[
           at(<String>['Anime', 'Drama', 'Disc1', '01.mp3']),
@@ -305,6 +315,7 @@ void main() {
           return null;
         },
       ).adoptVideoSourceAudio(
+        consent: MusicAdoptConsent.given,
         owner: owner,
         audioPaths: <String>[
           at(<String>['Anime', 'Drama', 'Disc1', '01.mp3']),
