@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T22:11:45Z",
+ "generatedAt": "2026-12-31T01:32:40Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7b70b93928aee1904235430caaabe5ccc22691fd",
-  "seq": 40854
+  "sha": "04877679b65ebf6f7e4f442e3b8651f71e4172f7",
+  "seq": 40882
  },
  "builds": [
   {
@@ -232,9 +232,11 @@
   }
  ],
  "pending": {
-  "headSha": "7b70b93928aee1904235430caaabe5ccc22691fd",
-  "headSeq": 40854,
+  "headSha": "04877679b65ebf6f7e4f442e3b8651f71e4172f7",
+  "headSeq": 40882,
   "prs": [
+   6047,
+   6045,
    6029,
    6043,
    6042,
@@ -256,6 +258,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "04877679b65ebf6f7e4f442e3b8651f71e4172f7",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 4837ee4e2 [skip ci]"
+   },
    {
     "sha": "7b70b93928aee1904235430caaabe5ccc22691fd",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 1a7efc1b3 [skip ci]"
@@ -304,20 +310,19 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740197"
+    "state": "none"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740112"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52878623520"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740112"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52878623520"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740112"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52878623520"
    }
   }
  },
@@ -626,6 +631,24 @@
    "mergedAt": "2026-12-30T21:30:35Z",
    "additions": 2241,
    "deletions": 72,
+   "labels": []
+  },
+  "6045": {
+   "number": 6045,
+   "title": "develop 剩余红、磁盘自动清理与调度器「加急」级",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T01:26:43Z",
+   "additions": 11188,
+   "deletions": 305,
+   "labels": []
+  },
+  "6047": {
+   "number": 6047,
+   "title": "规则：一项改动一条分支，云端会话多开分支不用请示",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T01:28:18Z",
+   "additions": 12,
+   "deletions": 0,
    "labels": []
   }
  }
