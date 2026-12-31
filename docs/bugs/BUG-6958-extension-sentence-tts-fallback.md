@@ -1,4 +1,4 @@
-## BUG-6879 · 浏览器插件制卡忽略例句 TTS 兜底发音
+## BUG-6958 · 浏览器插件制卡忽略例句 TTS 兜底发音
 - **报告**：2026-12-26（应用内反馈 `c9VxRj74GV`，Windows 11，3.4.2-debug.40234+40234：「设置了制卡tts例句兜底发音，用浏览器插件在网页制卡时没有句子音频加进卡片」）
 - **真实性**：✅ 真 bug。
   - **主根因**：`fushi/lib/src/anki/mining_chain.dart:77,322` 把「互联转发 `/api/mine/forward`（来源 Fushi 设备已在本地链制备过媒体）」与「浏览器扩展 `/api/mine` / 游戏串流（对端无本地制卡链）」混成了同一个 `MiningChainRole.host`，并在 `buildMiningChain` 的 `prepare()` 里写死 `if (role != MiningChainRole.local && role != MiningChainRole.remoteControl) return inner;`。浏览器扩展在网页制卡经 `/api/mine` → `hostMiningAnkiRepositoryProvider` / `SyncHostAssembly.hostMiningRepositoryForView` 落进 `MiningChainRole.host`，直接跳过了 `MiningSentenceTtsRepository`（与 `MiningLoudnessRepository`）。

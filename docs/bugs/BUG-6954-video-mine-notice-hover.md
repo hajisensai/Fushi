@@ -1,4 +1,4 @@
-## BUG-6877 · 悬停视频制卡气泡时撤销按钮上下闪动，撤销后下一张卡停表
+## BUG-6954 · 悬停视频制卡气泡时撤销按钮上下闪动，撤销后下一张卡停表
 - **报告** 2026-11-30，[GitHub #4704](https://github.com/hajisensai/Fushi/issues/4704)，反馈 hk4QnRKfp5。Windows 3.4.2+33142，视频制卡后鼠标移向左上角气泡准备撤销，气泡反复闪动。
 - **真实性** ✅ 真 bug。修前 `fushi/lib/src/pages/implementations/video_fushi/layout.part.dart:585-612,894` 将制卡提示盖在桌面控制条上。鼠标命中气泡时，下层 `third_party/media_kit_video/lib/media_kit_video_controls/src/controls/material_desktop.dart:1077-1085` 收到退出事件并收起顶栏。`video_fushi/volume_osd.part.dart:133-147,382-457` 让气泡跟着顶栏上移，鼠标重新命中下层又把顶栏唤回，气泡回到指针下方，鼠标静止也会重复进出。
   - `fushi/lib/src/utils/components/fushi_mine_notice_stack.dart:427-435,466-485` 悬停时暂停倒计时，撤销最后一张后直接卸载 MouseRegion，Flutter 不再派发退出事件。下一张卡会继承暂停。

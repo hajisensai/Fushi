@@ -584,7 +584,7 @@ window.fushiReader = Object.assign({
     this.clearImageLateAnchor();
     this._setRestoreCharAnchor(null);
     var vertical = this.isVertical();
-    // BUG-6879：首字从正文内边距内探测。若只按物理视口的 90% 翻，
+    // BUG-6959：首字从正文内边距内探测。若只按物理视口的 90% 翻，
     // 上一屏末尾露出的半行可能已经越过下一屏的首字，两个区间都没覆盖它。
     // padding 已含安全区和工具栏。保留原步长上限，同时让正文带至少重叠
     // 一行（竖排一列）；不足两行的小窗最多留一半，保证还能前进。

@@ -44,7 +44,7 @@ bool isContinuousReadingGap(DateTime start, DateTime now) {
   return d > Duration.zero && d <= kMaxReadingGap;
 }
 
-// BUG-6880：按落库时间戳的毫秒边界相减。逐窗截断 Duration 会在每次滚动、
+// BUG-6963：按落库时间戳的毫秒边界相减。逐窗截断 Duration 会在每次滚动、
 // 查词和整点拆桶时丢掉零头。同一个边界在前后两窗必须是同一个整数；
 // 空闲和断档的判定仍用原始时间。
 int _wallClockMs(DateTime start, DateTime end) =>

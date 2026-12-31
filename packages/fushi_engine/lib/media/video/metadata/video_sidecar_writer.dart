@@ -335,7 +335,7 @@ class VideoSidecarWriter {
           : await parent.resolveSymbolicLinks();
       return _isWithinOrEqual(realRoot, realParent);
     } on FileSystemException catch (error) {
-      // BUG-6876：部分 WinFsp 卷没有 Dart 要求的 DOS 卷名。任一端遇到
+      // BUG-6951：部分 WinFsp 卷没有 Dart 要求的 DOS 卷名。任一端遇到
       // ERROR_UNRECOGNIZED_VOLUME 时，两端都改用含设备名的最终路径。
       if (!Platform.isWindows || error.osError?.errorCode != 1005) rethrow;
       return windowsDirectoryWithinRoot(root.path, parent.path);

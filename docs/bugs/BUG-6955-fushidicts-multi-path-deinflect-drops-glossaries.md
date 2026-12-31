@@ -1,4 +1,4 @@
-## BUG-6878 · 查词多变形路径同词头先到先得导致主力词典释义被丢弃
+## BUG-6955 · 查词多变形路径同词头先到先得导致主力词典释义被丢弃
 - **报告**：2026-12-26（用户反馈 `https://rank.fushi.moe/dev/f/61jL1CRwc6`：查 `乗り越えられますように！` / `耐えられない` 时，首条 `乗り越える` / `耐える` 只显示 `被动形` 且仅剩 `Pixiv Light` / `類語辞典` 等 4 本词典，明鏡 / 新明解 / 大辞泉等 16+ 本主力日语词典整批消失；关掉那 4 本后主力词典与 `可能形或被动形` 全部恢复）
 - **真实性**：✅ 真 bug（回归自 `2417ef0dd7` / `BUG-6199`）。根因：
   1. `native/fushidicts/fushidicts_src/deinflector.cpp:99, 391` 按 key 字典序载入变形表：`ja.json` 的 `られる` 恒先走 `passive [v5]` 再走 `potential or passive [v1]`；`en.json` 的 `-s/-es` 恒先走 `3rd pers. sing. pres [v_base]` 再走 `plural [ns]`。

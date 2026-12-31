@@ -5631,7 +5631,7 @@ class VideoSourceScrapeCoordinator
         if (!plannedImageSlots.add(imageSlot)) continue;
         if (!downloads.containsKey(image.url)) {
           // 扩展名未知，但季图片的两个目录、分集无目标的图种都已确定。
-          // 下载期间目录可能离线，每次新下载前重查，只记住失败（BUG-6876）。
+          // 下载期间目录可能离线，每次新下载前重查，只记住失败（BUG-6951）。
           final Set<String> directories = <String>{
             for (final VideoSidecarTarget target in targets)
               for (final String path in target.imagePaths(image.kind))

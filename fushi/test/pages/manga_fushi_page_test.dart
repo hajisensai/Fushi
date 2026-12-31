@@ -1399,7 +1399,7 @@ void main() {
     expect(registry.running(bookKey), isNull);
   });
 
-  // BUG-6880：条漫顶上是一张长页时，下面的短切片在顶页不变的情况下滚进视口。旧实现只在
+  // BUG-6961：条漫顶上是一张长页时，下面的短切片在顶页不变的情况下滚进视口。旧实现只在
   // 顶页换了时才挪 OCR 窗口，那些切片识别过也没有文字层，点气泡查不到字。
   testWidgets('条漫：滚进视口的页立刻有文字层，不等顶页换', (WidgetTester tester) async {
     final InAppWebViewPlatform previous = InAppWebViewPlatform.instance!;

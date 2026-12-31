@@ -1313,7 +1313,7 @@ void main() {
     );
   });
 
-  group('下载前按实际 sidecar 目录预检（BUG-6876）', () {
+  group('下载前按实际 sidecar 目录预检（BUG-6951）', () {
     late _RecordingAssetDownloader downloader;
     late VideoSourceScrapeCoordinator coordinator;
 

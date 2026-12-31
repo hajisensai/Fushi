@@ -89,7 +89,7 @@ class _Harness {
 }
 
 void main() {
-  group('BUG-6880 阅读时长与位置更新频率无关', () {
+  group('BUG-6963 阅读时长与位置更新频率无关', () {
     test('千次滚动和一次翻页经过相同时间，实时读数和落库都相同', () async {
       final _Harness scroll = _Harness();
       final _Harness page = _Harness();

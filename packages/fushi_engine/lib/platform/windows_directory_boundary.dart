@@ -1,4 +1,4 @@
-/// Windows 虚拟盘上的真实目录边界（BUG-6876）。
+/// Windows 虚拟盘上的真实目录边界（BUG-6951）。
 library;
 
 import 'dart:ffi';

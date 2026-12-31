@@ -122,7 +122,7 @@ void main() {
     expect(clock.isRunning, isTrue);
   });
 
-  testWidgets('BUG-6878：拖选后继续阅读，切窗 20 秒，切回仍由 WebView2 持焦', (tester) async {
+  testWidgets('BUG-6956：拖选后继续阅读，切窗 20 秒，切回仍由 WebView2 持焦', (tester) async {
     final Map<String, StudySegmentsCompanion> rows =
         <String, StudySegmentsCompanion>{};
     DateTime now = DateTime(2026, 12, 4, 9);
@@ -175,7 +175,7 @@ void main() {
   });
 
   for (final int offset in <int>[-105, 105]) {
-    test('BUG-6882：失焦时偏移 $offset 字，回到原位时累计和已封段都不变', () async {
+    test('BUG-6964：失焦时偏移 $offset 字，回到原位时累计和已封段都不变', () async {
       final Map<String, StudySegmentsCompanion> rows =
           <String, StudySegmentsCompanion>{};
       DateTime now = DateTime(2026, 12, 4, 9);

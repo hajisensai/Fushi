@@ -92,7 +92,7 @@
       JSON.stringify(hides()));
 
   // Control: the reader really scrolling the strip still reports. At 100% the
-  // browser scrolls the strip itself (BUG-6879), which synthetic pointer events
+  // browser scrolls the strip itself (BUG-6960), which synthetic pointer events
   // cannot trigger, so move the page the way the compositor would. Real touch
   // input is covered by manga_webtoon_native_scroll_test.dart.
   var y2 = window.scrollY;

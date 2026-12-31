@@ -1,4 +1,4 @@
-## BUG-6879 · 手机端条漫滚动不如原生列表顺滑
+## BUG-6960 · 手机端条漫滚动不如原生列表顺滑
 - **报告**：2026-12-28（用户：手机上看已下载的条漫，滚动不如 Chimahon 顺滑）
 - **真实性**：✅ 真 bug。BUG-1701 为了不让捏合与滚动互抢，把 `touch-action:none` 加到条漫文档上，单指滚动从此由页内 JS 在主线程 `scrollBy` 模拟（`fushi/lib/src/media/manga/manga_overlay_html.dart` 的 `_panBy` / `_startFlick`），当时就注明惯性手感没有真机复测。后果：
   1. 滚动不经合成线程，页面主线程一忙就掉帧；快甩的滑行距离也比 Android 标准曲线短得多（按公式 8000 px/s 约 2700 对 7200 px）。

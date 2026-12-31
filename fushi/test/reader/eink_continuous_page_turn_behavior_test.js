@@ -138,7 +138,7 @@ function deliverScroll(reader) {
   assert.strictEqual(einkPages(env), 3, 'vertical-rl continuous steps count one page each');
 }
 
-// BUG-6879：一次翻屏的正文必须衔接；改变边距后仍只报一页，回翻走相反的步长。
+// BUG-6959：一次翻屏的正文必须衔接；改变边距后仍只报一页，回翻走相反的步长。
 for (const mode of ['horizontal-tb', 'vertical-rl']) {
   const env = makeEnv(mode);
   const reader = instantiate(env);
