@@ -532,6 +532,7 @@
   "manga_ocr_import_still_missing": "Er ontbreken nog $count bestand(en)",
   "manga_ocr_import_title": "Een gedownload model importeren",
   "manga_ocr_import_urls_copied": "Downloadlinks gekopieerd",
+  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
   "manga_ocr_lens_language_label": "Herkenningstaal",
   "manga_ocr_local_model": "Lokaal OCR-model",
   "manga_ocr_manager_cancel_book": "OCR voor deze manga annuleren",

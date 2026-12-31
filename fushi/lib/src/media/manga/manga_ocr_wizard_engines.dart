@@ -32,6 +32,8 @@ class MangaOcrWizardEngines {
     this.systemOcrRunner,
     this.initialEnginePreference,
     this.initialLensLanguage,
+    this.initialExplicitLensLanguage,
+    this.autoLensLanguage,
     this.lensLanguageSetter,
     this.localModel,
     this.localModelSetter,
@@ -71,6 +73,8 @@ class MangaOcrWizardEngines {
     systemOcrRunner: systemOcrRunner,
     initialEnginePreference: initialEnginePreference,
     initialLensLanguage: initialLensLanguage,
+    initialExplicitLensLanguage: initialExplicitLensLanguage,
+    autoLensLanguage: autoLensLanguage,
     lensLanguageSetter: lensLanguageSetter,
     localModel: localModel,
     localModelSetter: localModelSetter,
@@ -90,6 +94,8 @@ class MangaOcrWizardEngines {
       systemOcrRunner: systemOcrRunner,
       initialEnginePreference: initialEnginePreference,
       initialLensLanguage: initialLensLanguage,
+      initialExplicitLensLanguage: initialExplicitLensLanguage,
+      autoLensLanguage: autoLensLanguage,
       lensLanguageSetter: lensLanguageSetter,
       localModel: localModel ?? this.localModel,
       localModelSetter: localModelSetter,
@@ -120,8 +126,17 @@ class MangaOcrWizardEngines {
   /// 默认引擎偏好键；null 时向导按 `auto` 解析。
   final String? initialEnginePreference;
 
-  /// Lens 识别语言初值（偏好）；null = `ja`。
+  /// Google Lens 与系统 OCR 共用的已解析识别语言（显式覆盖 → 书语言 → 默认内容语言 → `ja`）；
+  /// null 时向导与探测按 `ja` 处理。
   final String? initialLensLanguage;
+
+  /// 用户显式设置的全局 OCR 识别语言偏好（`''` = 自动跟随书籍 / 默认语言）；
+  /// null（隔离测试未传入）时向导下拉回落显示 [initialLensLanguage]。
+  final String? initialExplicitLensLanguage;
+
+  /// 下拉选「自动」时的解析语言（书籍语言 → 全局默认内容语言 → `ja`，不看显式覆盖）。
+  /// 用户在向导里从某个显式语言切回「自动」时，立即按它跑而不受旧快照或异步落盘竞态影响。
+  final String? autoLensLanguage;
 
   /// 用户在向导里改语言时回写偏好；null（测试）= 不持久化。
   final void Function(String value)? lensLanguageSetter;

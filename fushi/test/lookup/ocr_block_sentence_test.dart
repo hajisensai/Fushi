@@ -85,6 +85,46 @@ void main() {
     expect(ocrBlockSentenceAt(block, indexOf(block, '公')), '我们去公园散步吧！');
   });
 
+  test(
+    'Hindi (Devanagari): wrapped lines get a space, danda splits sentences',
+    () {
+      const String block =
+          'मैं कल\nबाज़ार गया। तुम कहाँ\nजा रहे हो॥ आज अच्छा दिन है।';
+      expect(
+        ocrBlockSentenceAt(block, indexOf(block, 'बाज़ार')),
+        'मैं कल बाज़ार गया।',
+      );
+      expect(
+        ocrBlockSentenceAt(block, indexOf(block, 'जा')),
+        'तुम कहाँ जा रहे हो॥',
+      );
+      expect(
+        ocrBlockSentenceAt(block, indexOf(block, 'दिन')),
+        'आज अच्छा दिन है।',
+      );
+
+      // PR 1 coverage: nukta + matra word wrapping across lines & danda/double-danda split.
+      const String wrapped =
+          'पहला वाक्य। वह रोज़ किताबें\nपढ़ता है। शांति॥ अगला वाक्य।';
+      expect(
+        ocrBlockSentenceAt(wrapped, indexOf(wrapped, 'किताबें')),
+        'वह रोज़ किताबें पढ़ता है।',
+      );
+      expect(ocrBlockSentenceAt(wrapped, indexOf(wrapped, 'शांति')), 'शांति॥');
+      expect(
+        ocrBlockSentenceAt(wrapped, indexOf(wrapped, 'अगला')),
+        'अगला वाक्य।',
+      );
+
+      // Devanagari line-end hyphenation joins without inserting a bogus space.
+      const String hyphenated = 'वह विश्व-\nविद्यालय गया।';
+      expect(
+        ocrBlockSentenceAt(hyphenated, indexOf(hyphenated, 'विश्व')),
+        'वह विश्व-विद्यालय गया।',
+      );
+    },
+  );
+
   test('out-of-range index and empty block return null', () {
     expect(ocrBlockSentenceAt('', 0), isNull);
     expect(ocrBlockSentenceAt('あいう', -1), isNull);
@@ -159,6 +199,52 @@ void main() {
       expect(
         ocrBlockContinuationAfterLine(block, lineEnd: block.indexOf('\n')),
         ' weather today',
+      );
+    });
+
+    test('Devanagari: a wrapped line resumes with one space', () {
+      const String block = 'मैं कल\nबाज़ार गया।';
+      expect(
+        ocrBlockContinuationAfterLine(block, lineEnd: block.indexOf('\n')),
+        ' बाज़ार गया।',
+      );
+
+      const String wrapped = 'वह काम शुरू\nकर रहा है।';
+      expect(
+        ocrBlockContinuationAfterLine(wrapped, lineEnd: wrapped.indexOf('\n')),
+        ' कर रहा है।',
+      );
+
+      // lineEnd landing right on a Devanagari combining matra / anusvara still
+      // inserts a single space before the following Devanagari line.
+      const String aaMatraEnd = 'वह पढ़ता\nहै।';
+      final int aaBreak = aaMatraEnd.indexOf('\n');
+      expect(aaMatraEnd.codeUnitAt(aaBreak - 1), 0x093E); // vowel sign ा
+      expect(
+        ocrBlockContinuationAfterLine(aaMatraEnd, lineEnd: aaBreak),
+        ' है।',
+      );
+      const String matraEnd = 'वह किताबें\nपढ़ता है।';
+      final int lineBreak = matraEnd.indexOf('\n');
+      expect(matraEnd.codeUnitAt(lineBreak - 1), 0x0902); // anusvara ं
+      expect(
+        ocrBlockContinuationAfterLine(matraEnd, lineEnd: lineBreak),
+        ' पढ़ता है।',
+      );
+      final int matraE = matraEnd.indexOf('\u0947'); // vowel sign े in किताबें
+      expect(
+        ocrBlockContinuationAfterLine(matraEnd, lineEnd: matraE + 1),
+        ' ं पढ़ता है।',
+      );
+
+      // Devanagari line-end hyphenation omits the leading space.
+      const String hyphenated = 'विश्व-\nविद्यालय है।';
+      expect(
+        ocrBlockContinuationAfterLine(
+          hyphenated,
+          lineEnd: hyphenated.indexOf('\n'),
+        ),
+        'विद्यालय है।',
       );
     });
 

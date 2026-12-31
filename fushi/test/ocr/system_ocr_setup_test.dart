@@ -5,11 +5,16 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/ocr/system_ocr_error_text.dart';
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf;
 import 'package:fushi/src/utils/components/fushi_text_selection.dart'
     show FushiSelectableText;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
@@ -266,22 +271,132 @@ void main() {
       expect(calls.single.method, 'openPlayServicesSettings');
     });
 
-    test('recognize 报 MODEL_UNAVAILABLE → 带模型未就绪原因的异常', () async {
-      handle((MethodCall call) async {
-        throw PlatformException(code: 'MODEL_UNAVAILABLE');
-      });
-      const MethodChannelSystemOcr ocr = MethodChannelSystemOcr(
-        channel: channel,
-      );
-      await expectLater(
-        ocr.recognize(Uint8List(4), language: 'ja'),
-        throwsA(
-          isA<SystemOcrUnavailableException>().having(
-            (SystemOcrUnavailableException e) => e.reason,
-            'reason',
-            kSystemOcrModelUnavailableReason,
+    test(
+      'recognize 报 MODEL_UNAVAILABLE → Android 归模型未就绪，Apple 归语言不可用',
+      () async {
+        handle((MethodCall call) async {
+          throw PlatformException(code: 'MODEL_UNAVAILABLE');
+        });
+        const MethodChannelSystemOcr ocr = MethodChannelSystemOcr(
+          channel: channel,
+        );
+        await expectLater(
+          ocr.recognize(Uint8List(4), language: 'ja'),
+          throwsA(
+            isA<SystemOcrUnavailableException>().having(
+              (SystemOcrUnavailableException e) => e.reason,
+              'reason',
+              kSystemOcrModelUnavailableReason,
+            ),
           ),
+        );
+
+        for (final TargetPlatform apple in const <TargetPlatform>[
+          TargetPlatform.iOS,
+          TargetPlatform.macOS,
+        ]) {
+          debugDefaultTargetPlatformOverride = apple;
+          try {
+            // MODEL_UNAVAILABLE maps directly to model_unavailable regardless of
+            // platform (no defaultTargetPlatform remapping band-aid).
+            await expectLater(
+              ocr.recognize(Uint8List(4), language: 'hi'),
+              throwsA(
+                isA<SystemOcrUnavailableException>().having(
+                  (SystemOcrUnavailableException e) => e.reason,
+                  'reason',
+                  kSystemOcrModelUnavailableReason,
+                ),
+              ),
+            );
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    test(
+      'recognize 报 LANGUAGE_UNSUPPORTED / LANGUAGE_UNAVAILABLE 按原生码精确区分',
+      () async {
+        const MethodChannel channel = MethodChannel(
+          'app.fushi.test/system_ocr_lang_codes',
+        );
+        String codeToThrow = 'LANGUAGE_UNSUPPORTED';
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+              throw PlatformException(code: codeToThrow);
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null);
+        });
+        const MethodChannelSystemOcr ocr = MethodChannelSystemOcr(
+          channel: channel,
+        );
+        await expectLater(
+          ocr.recognize(Uint8List(4), language: 'hi'),
+          throwsA(
+            isA<SystemOcrUnavailableException>().having(
+              (SystemOcrUnavailableException e) => e.reason,
+              'reason',
+              kSystemOcrLanguageUnsupportedReason,
+            ),
+          ),
+        );
+        codeToThrow = 'LANGUAGE_UNAVAILABLE';
+        await expectLater(
+          ocr.recognize(Uint8List(4), language: 'hi'),
+          throwsA(
+            isA<SystemOcrUnavailableException>().having(
+              (SystemOcrUnavailableException e) => e.reason,
+              'reason',
+              kSystemOcrLanguageUnavailableReason,
+            ),
+          ),
+        );
+      },
+    );
+
+    test('Windows 缺语言包与 Apple 不支持语言给出平台准确文案（不串用 Windows 提示）', () {
+      LocaleSettings.setLocale(AppLocale.en);
+      final String hiLabel = contentLanguageLabelOf('hi');
+      final String jaLabel = contentLanguageLabelOf('ja');
+
+      final String winHi = systemOcrLanguageUnavailableMessage(' hi ');
+      expect(winHi, contains('Windows'));
+      expect(winHi, contains('Settings › Time & language › Language & region'));
+      expect(winHi, contains(hiLabel));
+      expect(systemOcrLanguageUnavailableMessage(''), contains(jaLabel));
+      expect(systemOcrLanguageUnavailableMessage(null), contains(jaLabel));
+
+      final String appleHi = systemOcrLanguageUnsupportedMessage(' hi ');
+      expect(appleHi, isNot(contains('Windows')));
+      expect(appleHi, contains('OS version'));
+      expect(appleHi, contains('Switch OCR engine'));
+      expect(appleHi, contains(hiLabel));
+      final String appleFallback = systemOcrLanguageUnsupportedMessage('');
+      expect(appleFallback, isNot(contains('Windows')));
+      expect(appleFallback, contains(jaLabel));
+      expect(systemOcrLanguageUnsupportedMessage(null), contains(jaLabel));
+
+      expect(
+        systemOcrLanguageErrorMessage(
+          kSystemOcrLanguageUnavailableReason,
+          'hi',
         ),
+        winHi,
+      );
+      expect(
+        systemOcrLanguageErrorMessage(
+          kSystemOcrLanguageUnsupportedReason,
+          'hi',
+        ),
+        appleHi,
+      );
+      expect(
+        systemOcrLanguageErrorMessage(kSystemOcrModelUnavailableReason, 'hi'),
+        isNull,
       );
     });
   });

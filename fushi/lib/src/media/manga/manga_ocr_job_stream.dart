@@ -24,6 +24,8 @@ import 'package:fushi/src/media/manga/ocr/manga_ai_ocr_stream.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
+    show normalizeMangaOcrCacheLanguage;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
     show resolveMangaOcrEngineSignature;
@@ -60,7 +62,8 @@ class MangaOcrJobSpec {
   /// 待识别的图片目录（已入库漫画就是它的 extractDir）。
   final String imageDirPath;
 
-  /// Lens 识别语言；其他引擎忽略。
+  /// Google Lens 与系统 OCR 共用的识别语言（也作大模型重读的期望语言）；
+  /// 本地 ONNX / 外部 CLI / 配对主机忽略。
   final String lensLanguage;
 
   /// 从哪一页开始跑。Lens 会绕回开头补齐前面的页，「当前页优先」正是靠它。
@@ -152,6 +155,13 @@ Stream<MangaOcrBackgroundEvent> mangaOcrBackgroundEvents(MangaOcrJobSpec spec) {
 MangaOcrJobFollower? mangaOcrJobFollower(MangaOcrJobSpec spec) {
   final MangaAiOcrRefiner? refiner = spec.engines.aiRefinerFactory?.call();
   if (refiner == null) return null;
+  if (spec.engine == MangaOcrEngineId.googleLens ||
+      spec.engine == MangaOcrEngineId.systemOcr) {
+    refiner.context = MangaAiOcrContext(
+      language: spec.lensLanguage,
+      title: spec.volumeTitle,
+    );
+  }
   return MangaAiOcrJobFollower(
     imageDirPath: spec.imageDirPath,
     refiner: refiner,
@@ -281,13 +291,14 @@ Stream<MangaOcrVolumeEvent> _perPageExecutor(
             );
     case MangaOcrEngineId.googleLens:
       final GoogleLensMangaOcrRunner lens = spec.engines.lensRunner!;
+      final String lensLang = normalizeMangaOcrCacheLanguage(spec.lensLanguage);
       return volume.imagePageEvents(
         startPage: spec.startPage,
         focus: spec.focus,
         recognize: (MangaOcrPageFile page) async => lens.recognizePageBytes(
           await page.file.readAsBytes(),
           relativeUrl: page.relativeUrl,
-          language: spec.lensLanguage,
+          language: lensLang,
         ),
       );
     case MangaOcrEngineId.systemOcr:

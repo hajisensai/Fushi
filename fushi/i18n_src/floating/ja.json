@@ -27,6 +27,7 @@
   "floating_ball_ocr_empty": "テキストを認識できませんでした",
   "floating_ball_ocr_failed": "画面 OCR に失敗しました",
   "floating_ball_ocr_language_pack_missing": "Windows に $language の文字認識がありません。「設定 → 時刻と言語 → 言語と地域」でその言語（光学式文字認識を含む）を追加してください",
+  "floating_ball_ocr_language_unsupported": "System text recognition doesn't support $language on this OS version. Switch OCR engine or update the system",
   "floating_ball_ocr_launch_blocked": "Fushi は画面キャプチャの確認画面を開けませんでした。システム設定で、バックグラウンド実行中のポップアップ表示を Fushi に許可してから、もう一度お試しください。",
   "floating_ball_ocr_lens_consent_needed": "先に Fushi で Google レンズを許可してから、画面 OCR をもう一度お試しください",
   "floating_ball_ocr_model_missing": "先に OCR モデルをダウンロードしてください：設定 › モデル › OCR",

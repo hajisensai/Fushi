@@ -532,6 +532,7 @@
   "manga_ocr_import_still_missing": "Masih kurang $count berkas",
   "manga_ocr_import_title": "Impor model yang sudah diunduh",
   "manga_ocr_import_urls_copied": "Tautan unduhan disalin",
+  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
   "manga_ocr_lens_language_label": "Bahasa pengenalan",
   "manga_ocr_local_model": "Model OCR lokal",
   "manga_ocr_manager_cancel_book": "Batalkan OCR untuk manga ini",

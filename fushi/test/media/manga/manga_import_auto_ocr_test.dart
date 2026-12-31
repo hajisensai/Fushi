@@ -12,6 +12,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -23,11 +24,17 @@ import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
+import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ocr/system_ocr_channel.dart'
+    show SystemOcrModelStatus;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
+import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -94,6 +101,37 @@ class _FakeOcrService implements MangaOcrService {
     String? volumeTitle,
     int startPage = 0,
   }) => const Stream<MangaOcrVolumeEvent>.empty();
+}
+
+class _FakeSystemOcrRunner implements SystemOcrMangaRunner {
+  @override
+  Future<bool> isAvailable() async => true;
+
+  @override
+  Future<SystemOcrModelStatus> modelStatus({required String language}) async =>
+      SystemOcrModelStatus.ready;
+
+  @override
+  Future<MokuroImage> recognizePageBytes(
+    Uint8List bytes, {
+    required String relativeUrl,
+    required String language,
+  }) async => MokuroImage(
+    url: relativeUrl,
+    size: const MokuroSize(10, 10),
+    blocks: const <MokuroBlock>[],
+  );
+
+  @override
+  Future<MokuroImage> recognizePagePixels(
+    OcrRgbaImage image, {
+    required String relativeUrl,
+    required String language,
+  }) async => MokuroImage(
+    url: relativeUrl,
+    size: const MokuroSize(10, 10),
+    blocks: const <MokuroBlock>[],
+  );
 }
 
 String _source(String path) => File(path).readAsStringSync();
@@ -229,6 +267,94 @@ void main() {
     expect(running.mangaJsonPath, p.join(bookDir, 'manga.json'));
     await registry.cancelAll();
   });
+
+  test(
+    '导入钩子：未设漫画 OCR 语言且默认内容语言或书语言为 hi 时，系统 OCR 走 hi（system_ocr_v2_hi）',
+    () async {
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
+      addTearDown(prefs.dispose);
+      await prefs.setDefaultContentLanguage('hi');
+
+      final String defaultLangBookKey = await importVolume(
+        'hindi_default_vol',
+        recognized: false,
+      );
+      final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
+      final StreamController<MangaOcrBackgroundEvent> events =
+          StreamController<MangaOcrBackgroundEvent>.broadcast();
+      addTearDown(events.close);
+      final List<MangaOcrJobSpec> specs = <MangaOcrJobSpec>[];
+
+      final int queued = await runAutoMangaOcrForImportedBook(
+        database: db,
+        imported: MangaImportedEvent(bookKey: defaultLangBookKey),
+        engines: MangaOcrWizardEngines(
+          service: _FakeOcrService(),
+          systemOcrRunner: _FakeSystemOcrRunner(),
+          initialLensLanguage: prefs.mangaOcrLensLanguage,
+        ),
+        registry: registry,
+        preference: MangaOcrEnginePreference.systemOcr,
+        lensLanguage: prefs.mangaOcrLensLanguage,
+        resolveLanguage: (String? lang) =>
+            prefs.mangaOcrLanguageFor(bookLanguage: lang),
+        buildEvents: (MangaOcrJobSpec spec) {
+          specs.add(spec);
+          return events.stream;
+        },
+      );
+      await pumpEventQueue();
+
+      expect(queued, 1);
+      expect(specs.single.engine, MangaOcrEngineId.systemOcr);
+      expect(specs.single.lensLanguage, 'hi');
+      expect(
+        specs.single.engine.languageSignature(specs.single.lensLanguage),
+        'system_ocr_v2_hi',
+      );
+      await registry.cancelAll();
+
+      // Per-book language also resolves to 'hi' when defaultContentLanguage is unset.
+      await prefs.setDefaultContentLanguage('');
+      final String bookLangKey = await importVolume(
+        'hindi_book_lang_vol',
+        recognized: false,
+      );
+      await (db.update(db.epubBooks)
+            ..where((EpubBooks tbl) => tbl.bookKey.equals(bookLangKey)))
+          .write(const EpubBooksCompanion(language: Value<String>('hi')));
+      specs.clear();
+
+      final int queuedBookLang = await runAutoMangaOcrForImportedBook(
+        database: db,
+        imported: MangaImportedEvent(bookKey: bookLangKey),
+        engines: MangaOcrWizardEngines(
+          service: _FakeOcrService(),
+          systemOcrRunner: _FakeSystemOcrRunner(),
+          initialLensLanguage: prefs.mangaOcrLanguageFor(bookLanguage: 'hi'),
+        ),
+        registry: registry,
+        preference: MangaOcrEnginePreference.systemOcr,
+        lensLanguage: prefs.mangaOcrLensLanguage,
+        resolveLanguage: (String? lang) =>
+            prefs.mangaOcrLanguageFor(bookLanguage: lang),
+        buildEvents: (MangaOcrJobSpec spec) {
+          specs.add(spec);
+          return events.stream;
+        },
+      );
+      await pumpEventQueue();
+
+      expect(queuedBookLang, 1);
+      expect(specs.single.lensLanguage, 'hi');
+      expect(
+        specs.single.engine.languageSignature(specs.single.lensLanguage),
+        'system_ocr_v2_hi',
+      );
+      await registry.cancelAll();
+    },
+  );
 
   test('导入钩子：自带文字层的卷不排；偏好是 Google Lens 也不排', () async {
     final MangaOcrJobRegistry registry = MangaOcrJobRegistry();

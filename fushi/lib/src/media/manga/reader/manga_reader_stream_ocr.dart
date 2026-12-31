@@ -75,13 +75,15 @@ Future<MangaStreamOcrSetup> prepareMangaStreamOcr({
   await engines.decideAiDefault?.call();
   final MangaAiOcrRefiner? refiner = engines.aiRefinerFactory?.call();
   if (refiner == null) return setup;
-  // 期望语言：字幕由调用方给（轨语言 + 视频标题）。漫画只有引擎是 Lens 时才用
-  // Lens 的识别语言——它是 Lens 自己的设置，对系统 OCR / 配对主机说明不了这本书
-  // 是什么语言；拿错语言会让「低置信度」按书写系统不符把整章都送出去。
+  // 期望语言：字幕由调用方给（轨语言 + 视频标题）。漫画在引擎是 Google Lens 或
+  // 系统 OCR 时共用用户的识别语言设置（配对主机 / 本地 ONNX 模型不读该项，不传
+  // 错语言以免「低置信度」按书写系统不符把整章都送出去）。
   refiner.context =
       aiContext ??
       MangaAiOcrContext(
-        language: setup.engine == MangaOcrEngineId.googleLens
+        language:
+            setup.engine == MangaOcrEngineId.googleLens ||
+                setup.engine == MangaOcrEngineId.systemOcr
             ? lensLanguage
             : null,
       );

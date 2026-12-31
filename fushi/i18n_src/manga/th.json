@@ -532,6 +532,7 @@
   "manga_ocr_import_still_missing": "ยังขาดอีก $count ไฟล์",
   "manga_ocr_import_title": "นำเข้าโมเดลที่ดาวน์โหลดไว้",
   "manga_ocr_import_urls_copied": "คัดลอกลิงก์ดาวน์โหลดแล้ว",
+  "manga_ocr_lens_language_auto": "Auto (follow book / default language)",
   "manga_ocr_lens_language_label": "ภาษาที่ใช้จดจำ",
   "manga_ocr_local_model": "โมเดล OCR ในเครื่อง",
   "manga_ocr_manager_cancel_book": "ยกเลิก OCR ของมังงะนี้",

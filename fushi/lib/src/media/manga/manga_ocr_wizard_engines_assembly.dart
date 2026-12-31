@@ -10,6 +10,8 @@ import 'package:fushi/src/media/manga/ocr/ocr_llm_default_consent.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show resolveMangaOcrLanguage;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -69,6 +71,7 @@ bool mangaAiOcrProviderReady(AppModel appModel) =>
 MangaOcrWizardEngines resolveMangaOcrWizardEngines({
   required BuildContext context,
   required FushiDatabase db,
+  String? bookLanguage,
   MangaOcrRemoteRunner? remoteRunnerOverride,
   bool? desktopOverride,
 }) {
@@ -91,7 +94,15 @@ MangaOcrWizardEngines resolveMangaOcrWizardEngines({
     lensRunner: GoogleLensMangaOcrService(),
     systemOcrRunner: SystemOcrMangaService(),
     initialEnginePreference: appModel.prefsRepo.mangaOcrEnginePreference,
-    initialLensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+    initialLensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+      bookLanguage: bookLanguage,
+    ),
+    initialExplicitLensLanguage:
+        appModel.prefsRepo.explicitMangaOcrLensLanguage,
+    autoLensLanguage: resolveMangaOcrLanguage(
+      bookLanguage: bookLanguage,
+      defaultContentLanguage: appModel.prefsRepo.defaultContentLanguage,
+    ),
     lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
     localModel: MangaOcrLocalModel.forPlatform(
       appModel.prefsRepo.mangaOcrLocalModel,
