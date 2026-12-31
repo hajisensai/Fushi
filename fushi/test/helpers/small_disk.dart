@@ -1,7 +1,7 @@
 // 一块真的很小的盘，用来复现「写满」：FileSystemException 的 ENOSPC 只有真文件系统给得出来。
 //
 // 两种：tmpfs（快，可以限制文件数），和真 ext4（镜像文件 loop 挂载）。tmpfs 上新建目录不占空间，
-// ext4 上要一个块：只在 tmpfs 上测过的「写满也能清」在真盘上一个都删不掉（BUG-6922）。
+// ext4 上要一个块：只在 tmpfs 上测过的「写满也能清」在真盘上一个都删不掉（BUG-6948）。
 // 需要挂载权限（root 或免密 sudo），没有时用 [smallDiskSkip] / [ext4DiskSkip] 写明跳过。
 import 'dart:io';
 import 'dart:typed_data';
