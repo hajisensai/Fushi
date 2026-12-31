@@ -44,7 +44,9 @@ class SchedUnavailable implements Exception {
 /// One entry's session with the scheduler; [client] changes when it
 /// reconnects.
 class SchedEntry {
-  SchedEntry._(this.purpose, this._client, this._log, this._connect);
+  SchedEntry._(this.purpose, this._client, this._log, this._connect) {
+    _client.since = _since;
+  }
 
   /// Connects for [purpose]. Throws [SchedUnavailable].
   static Future<SchedEntry> open(
@@ -71,6 +73,9 @@ class SchedEntry {
   final Future<SchedClient> Function() _connect;
   SchedClient _client;
 
+  /// When it was begun: what it asks a later scheduler for is as old.
+  final DateTime _since = DateTime.now();
+
   SchedClient get client => _client;
 
   /// Off mode's reason (CI, FUSHI_HEAVY=off, a parent's grant), else null.
@@ -92,29 +97,42 @@ class SchedEntry {
     } on Object {
       // Already gone.
     }
-    _client = await _dial(_connect);
+    _client = await _dial(_connect)
+      ..since = _since;
   }
 
   /// Runs a job through [body] (runSchedTestJob / runSchedSingleJob). A
   /// job the daemon's going away ended (the connection was [SchedClient.lost]
   /// and the job came back kSchedUnavailableExit) is answered by one
-  /// reconnect and one more run; the second such result stands. A 71 with
-  /// the connection intact is the command's own code and stands.
+  /// reconnect and one more run; the second such result stands. One that a
+  /// scheduler gave back for being replaced ([SchedClient.handedOver]) is no
+  /// such failure, however often that happens. A 71 with the connection intact
+  /// is otherwise the command's own code and stands.
   Future<int> runJob(Future<int> Function(SchedClient client) body) async {
-    final int first = await body(_client);
-    if (first != kSchedUnavailableExit || !_client.lost) return first;
-    try {
-      await reconnect('the scheduler went away during the job');
-    } on SchedUnavailable catch (e) {
-      _log('sched: $e');
-      return kSchedUnavailableExit;
+    bool lost = false;
+    while (true) {
+      final int code = await body(_client);
+      if (code != kSchedUnavailableExit) return code;
+      final bool given = _client.handedOver;
+      if (!given && (lost || !_client.lost)) return code;
+      if (!given) lost = true;
+      try {
+        await reconnect(
+          given
+              ? 'the scheduler is handing over'
+              : 'the scheduler went away during the job',
+        );
+      } on SchedUnavailable catch (e) {
+        _log('sched: $e');
+        return kSchedUnavailableExit;
+      }
     }
-    return body(_client);
   }
 
-  /// Queues [request] for local capacity. A [SchedFailed] (connection lost,
-  /// retiring daemon) reconnects and asks once more, with what is left of
-  /// [SchedLeaseRequest.waitMax]; a second one is [SchedUnavailable]. While
+  /// Queues [request] for local capacity. A [SchedFailed] (connection lost)
+  /// reconnects and asks once more, with what is left of
+  /// [SchedLeaseRequest.waitMax]; a second one is [SchedUnavailable]. A daemon
+  /// that is being replaced does not count, as in [runJob]. While
   /// queued, [callerGone] is asked every [every]: once it says so the
   /// connection closes (the daemon drops the request) and [HeavyCallerGone]
   /// is thrown. Also throws [SchedHopeless], [SchedSuperseded].
@@ -125,6 +143,7 @@ class SchedEntry {
     Duration every = kHeavyCallerCheckEvery,
   }) async {
     final Stopwatch waited = Stopwatch()..start();
+    bool lost = false;
     for (int attempt = 0; ; attempt++) {
       final Duration? limit = request.waitMax;
       final SchedLeaseRequest r = attempt == 0 || limit == null
@@ -135,7 +154,10 @@ class SchedEntry {
       try {
         return await _leaseWatched(r, onQueue, callerGone, every);
       } on SchedFailed catch (e) {
-        if (attempt > 0) throw SchedUnavailable(e.why);
+        if (!e.retiring) {
+          if (lost) throw SchedUnavailable(e.why);
+          lost = true;
+        }
         await reconnect(e.retiring ? 'the scheduler is handing over' : e.why);
       }
     }
