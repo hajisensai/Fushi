@@ -700,7 +700,7 @@ class SyncAssetPackageService {
     // 先记下来：写库后新行不再指着的、又落在本书目录里的，交给回收（[discardSupersededFiles]）。
     if (stopPlayback) await _playback?.releaseAudiobook(bookKey);
     final List<String> previousFiles = await registeredFilesOfBook(bookKey);
-    await _db.transaction(() async {
+    await _db.writeLockedTransaction(() async {
       await _assertReplaceable(
         bookKey,
         expected,
@@ -948,7 +948,7 @@ class SyncAssetPackageService {
     // 与 srt-backed 分支同纪律：写库段原子（BUG-2551）。半写下的 SrtBooks 行会让
     // 书架上的 standalone 占位卡永久消失，用户再没有第二次下载的入口。
     try {
-      await _db.transaction(() async {
+      await _db.writeLockedTransaction(() async {
         // BUG-3098：同 uid 已在本机（重新下载）→ 带 id 原位更新，不撞 UNIQUE(uid)。
         final SrtBookRow? existingSrt = await _db.getSrtBookByUid(uid);
         await _assertReplaceable(uid, expected, srtBook: existingSrt);
@@ -1344,7 +1344,7 @@ class SyncAssetPackageService {
           await _requireExtracted(staged.dir, <String>[
             srtPath,
           ], missingAtExport);
-          await _db.transaction(() async {
+          await _db.writeLockedTransaction(() async {
             await releaseSupersededVersions(
               staged.bookDir,
               keep: _keptBySubtitleRefresh(srtBook: local),
@@ -1443,7 +1443,7 @@ class SyncAssetPackageService {
           alignmentPath,
           srtPath,
         ], missingAtExport);
-        await _db.transaction(() async {
+        await _db.writeLockedTransaction(() async {
           // 只写字幕侧的列：audioRoot / audioPathsJson（用户的本机文件）原样不动。健康度是
           // 对齐质量的度量，跟着新对齐一起换。只剩配对行时先按配对行的登记补回 audiobooks
           // 行（音频照抄），再改字幕侧的列。

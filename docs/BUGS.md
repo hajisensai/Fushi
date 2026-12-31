@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5934 条。点号进各自文件。
+> 共 5936 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6971](bugs/BUG-6971-shared-scheduler-taken-by-unreleased-branch.md) | ✅ | ✅ | 未发布的分支一跑测试就顶掉正在服务的共用调度器 |
+| [BUG-6969](bugs/BUG-6969-sched-quick-and-keep-estimates.md) | ✅ | ✅ | 小作业按权重而不是按时间判，准备失败两处记账不一致 |
 | [BUG-6968](bugs/BUG-6968-video-quality-lock-lost-on-reconnect.md) | ✅ | ✅ | video-quality-lock-lost-on-reconnect |
 | [BUG-6967](bugs/BUG-6967-settings-masthead-scroll-progress.md) | ✅ | ✅ | 设置页页头完全收起后仍随滚轮补间重复重建 |
 | [BUG-6966](bugs/BUG-6966-android-popup-see-through-hcpp.md) | ✅ | ✅ | Android 自编包的查词弹窗没有底，词条直接叠在书页上 |

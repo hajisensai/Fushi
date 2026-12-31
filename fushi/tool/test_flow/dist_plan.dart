@@ -261,14 +261,14 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     programs: <String>{'cc'},
     directOnly: true,
     viaScripts: false,
-    since: 93,
+    since: 94,
   ),
   DistHostExecutable(
     capability: 'nm',
     programs: <String>{'nm'},
     directOnly: true,
     viaScripts: false,
-    since: 93,
+    since: 94,
   ),
   DistHostExecutable(
     capability: 'dbus-daemon',

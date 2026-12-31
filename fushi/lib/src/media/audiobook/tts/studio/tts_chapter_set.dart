@@ -695,7 +695,7 @@ Future<List<String>> commitTtsChapterPlan({
       if (hadSrt) await srt.rename(srtPrevious.path);
       try {
         await srtPart.rename(srtPath);
-        await db.transaction(() async {
+        await db.writeLockedTransaction(() async {
           if (registration != null &&
               await ttsRegistrationStamp(db, bookKey) != registration) {
             throw const TtsRenderFailure(kTtsAudiobookChangedCode);

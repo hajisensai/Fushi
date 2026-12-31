@@ -42,8 +42,10 @@ import 'sched_model.dart';
 import 'sched_protocol.dart'
     show SchedSubmitWire, kSchedMessageFields, schedMs, schedUnitToJson;
 import 'sched_proc.dart' show kDistPipeDrain;
-import 'sched_quick.dart' show kSchedQuickMost, schedKindQuick;
+import 'sched_quick.dart' show SchedPaces, kSchedQuickMost, schedKindQuick;
 import 'sched_remote_cloud.dart' show schedCloudId;
+import 'sched_stats.dart'
+    show kSchedMeasuredWindow, schedJournals, schedReadPaces;
 import 'sched_work.dart';
 
 typedef SessionMailbox = ({String desk, String box});
@@ -249,7 +251,9 @@ class SessionJob implements SchedJobHandle {
     this.local,
     this.timing = const SessionTiming(),
     Directory? records,
-  }) : _records = records ?? Directory('${heavyStateDir().path}/session-jobs') {
+    SchedPaces Function()? paces,
+  }) : _records = records ?? Directory('${heavyStateDir().path}/session-jobs'),
+       _readPaces = paces ?? _pacesHere {
     more(request.units);
   }
   final SessionMailbox mailbox;
@@ -260,6 +264,13 @@ class SessionJob implements SchedJobHandle {
   /// This machine's scheduler, when the units may run here.
   final SchedClient? local;
   final Directory _records;
+  final SchedPaces Function() _readPaces;
+  late final SchedPaces _paces = _readPaces();
+
+  static SchedPaces _pacesHere() => schedReadPaces(
+    schedJournals(heavyStateDir()),
+    since: DateTime.now().subtract(kSchedMeasuredWindow),
+  );
   SchedJobHandle? _here;
   @override
   final String id = schedCloudId();
@@ -380,7 +391,11 @@ class SessionJob implements SchedJobHandle {
   bool _quick(List<SchedUnit> units) =>
       schedKindQuick(request.kind) &&
       units.every((SchedUnit u) => _mayRunHere(u.id)) &&
-      units.fold<int>(0, (int ms, SchedUnit u) => ms + u.weightMs) <=
+      _paces.estimateMs(
+            units.fold<int>(0, (int ms, SchedUnit u) => ms + u.weightMs),
+            const <String>[kSchedLocalNode],
+            request.kind,
+          ) <=
           kSchedQuickMost.inMilliseconds;
 
   /// What is left of the wait asked for; null: no limit.

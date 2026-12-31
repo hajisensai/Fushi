@@ -998,6 +998,7 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, _home('orphan')),
         isDir: true,
+        unchanged: () async => true,
       ),
       isTrue,
     );
@@ -1006,6 +1007,7 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, 'audiobooks/users'),
         isDir: true,
+        unchanged: () async => true,
       ),
       isTrue,
       reason: '证明不了归 Fushi：留着，也不让调用方自己删',
@@ -1015,6 +1017,7 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, _home('B')),
         isDir: true,
+        unchanged: () async => true,
       ),
       isTrue,
     );
@@ -1023,10 +1026,18 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, 'elsewhere/x'),
         isDir: true,
+        unchanged: () async => true,
       ),
       isFalse,
     );
-    expect(await ledger.discard(ExternalPath('E:/x'), isDir: true), isFalse);
+    expect(
+      await ledger.discard(
+        ExternalPath('E:/x'),
+        isDir: true,
+        unchanged: () async => true,
+      ),
+      isFalse,
+    );
   });
 
   test('区域表：最长前缀、只认受管根、区域本身不算在区域里', () {
