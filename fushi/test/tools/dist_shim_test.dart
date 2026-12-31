@@ -713,7 +713,10 @@ void main() {
     File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
     // Left by a batch killed before its cleanup ran, where batches kept
     // their temp root before BUG-5971.
-    final Directory staleOld = Directory('${state.path}/tmp-1')
+    // Named after a process that is gone. Not pid 1: for root in a container that one is
+    // alive to `kill -0`, and what is alive is never swept.
+    final int gone = Process.runSync(bash, <String>['-c', ':']).pid;
+    final Directory staleOld = Directory('${state.path}/tmp-$gone')
       ..createSync(recursive: true);
     File('${staleOld.path}/leak').writeAsStringSync('x');
     // The node's declared scratch directory (DIST_SCRATCH_DIR, BUG-5982).
@@ -805,7 +808,8 @@ void main() {
 
     // A batch killed before its cleanup ran left its root here; the next
     // batch of this checkout sweeps it and reuses the same directory.
-    final Directory staleNew = Directory('${root.path}/tmp-1')..createSync();
+    final Directory staleNew = Directory('${root.path}/tmp-$gone')
+      ..createSync();
     File('${staleNew.path}/leak').writeAsStringSync('x');
     await runBatch();
     expect(sysTmp.listSync().whereType<Directory>().length, 1);
