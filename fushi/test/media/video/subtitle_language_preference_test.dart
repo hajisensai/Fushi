@@ -29,13 +29,39 @@ void main() {
       expect(normalizeSubtitleLanguageCode('yue'), 'zh');
       expect(normalizeSubtitleLanguageCode('eng'), 'en');
       expect(normalizeSubtitleLanguageCode('ger'), 'de');
+      expect(normalizeSubtitleLanguageCode('swe'), 'sv');
+      expect(normalizeSubtitleLanguageCode('hin'), 'hi');
+      expect(normalizeSubtitleLanguageCode('hi-IN'), 'hi');
+      expect(normalizeSubtitleLanguageCode('hi-Deva'), 'hi');
+      expect(normalizeSubtitleLanguageCode('hi-Latn'), 'hi');
+      expect(normalizeSubtitleLanguageCode('hi-FJ'), 'hi');
+      expect(normalizeSubtitleLanguageCode('hi-Deva-IN'), 'hi');
+    });
+
+    test('hi-* 子标签只放行合法 BCP-47 script/region，拒绝听障与非语言组合', () {
+      for (final String rejected in const <String>[
+        'hi-sdh',
+        'hi-cc',
+        'hi-forced',
+        'hi-en',
+        'hi-eng',
+        'hi-fi',
+        'hi-def',
+        'hi-res',
+      ]) {
+        expect(
+          normalizeSubtitleLanguageCode(rejected),
+          isNull,
+          reason: rejected,
+        );
+      }
     });
 
     test('空/空白 → null；不在别名表里的三字母原样返回（比错映射安全）', () {
       expect(normalizeSubtitleLanguageCode(null), isNull);
       expect(normalizeSubtitleLanguageCode(''), isNull);
       expect(normalizeSubtitleLanguageCode('   '), isNull);
-      expect(normalizeSubtitleLanguageCode('swe'), 'swe');
+      expect(normalizeSubtitleLanguageCode('gsw'), 'gsw');
     });
   });
 
@@ -224,6 +250,7 @@ void main() {
     test('主码 / 三字母码 → 母语名', () {
       expect(subtitleLanguageNativeName('ja'), '日本語');
       expect(subtitleLanguageNativeName('jpn'), '日本語');
+      expect(subtitleLanguageNativeName('hin'), 'हिन्दी');
       expect(subtitleLanguageNativeName('fr'), 'Français');
     });
 
@@ -335,12 +362,182 @@ void main() {
       expect(trackPreferenceLanguageCode('forced'), isNull);
       expect(trackPreferenceLanguageCode('eng'), 'en');
       expect(trackPreferenceLanguageCode('日本語'), 'ja');
+      expect(trackPreferenceLanguageCode('hin'), 'hi');
+      expect(trackPreferenceLanguageCode('hi'), 'hi');
+      expect(trackPreferenceLanguageCode('hindi'), 'hi');
+      expect(trackPreferenceLanguageCode('हिन्दी'), 'hi');
+      expect(trackPreferenceLanguageCode('हिंदी'), 'hi');
+      expect(
+        pickSubtitleSourceByPreference(
+          <SubtitleSource>[
+            emb(0, 'eng', 'ass', title: 'English'),
+            emb(1, null, 'subrip', title: 'Track 2 (हिन्दी)'),
+            emb(2, null, 'subrip', title: 'हिंदी Subtitles'),
+          ],
+          parseSubtitleLanguagePreferences('hin'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        1,
+        reason: '天城文组合记号不截断词，偏好 hin 命中标题含 हिन्दी 的轨',
+      );
+      expect(
+        pickSubtitleSourceByPreference(<SubtitleSource>[
+          const SubtitleSource.external(
+            externalPath: '/v/ep1.en.srt',
+            label: 'ep1.en.srt',
+          ),
+          const SubtitleSource.external(
+            externalPath: '/v/ep1.hin.srt',
+            label: 'ep1.hin.srt',
+          ),
+        ], parseSubtitleLanguagePreferences('हिंदी'))?.externalPath,
+        '/v/ep1.hin.srt',
+      );
       expect(
         pickSubtitleSourceByPreference(tracks, <String>['xx']),
         isNull,
         reason: '都不命中返回 null，调用方回退第一条文本轨',
       );
       expect(pickSubtitleSourceByPreference(tracks, const <String>[]), isNull);
+    });
+
+    test('听障 HI 标记与非 BCP-47 hi-* 子标签不劫持印地语轨偏好', () {
+      // hi-* BCP-47 白名单校验。
+      expect(trackPreferenceLanguageCode('hi-IN'), 'hi');
+      expect(trackPreferenceLanguageCode('hi-Deva'), 'hi');
+      expect(trackPreferenceLanguageCode('hi-Latn'), 'hi');
+      expect(trackPreferenceLanguageCode('hi-FJ'), 'hi');
+      expect(trackPreferenceLanguageCode('hi-Deva-IN'), 'hi');
+      for (final String bad in const <String>[
+        'hi-sdh',
+        'hi-cc',
+        'hi-forced',
+        'hi-en',
+        'hi-eng',
+        'hi-fi',
+        'hi-def',
+        'hi-res',
+        'hi-foo',
+      ]) {
+        expect(trackPreferenceLanguageCode(bad), isNull, reason: bad);
+      }
+
+      // 内封轨：Track 1 是 English (HI)，Track 2 是 Hindi；印地语偏好必须选 Track 2。
+      final List<SubtitleSource> embeddedHiConflict = <SubtitleSource>[
+        emb(1, 'eng', 'subrip', title: 'English (HI)'),
+        emb(2, 'hin', 'subrip', title: 'Hindi'),
+      ];
+      expect(
+        pickSubtitleSourceByPreference(
+          embeddedHiConflict,
+          parseSubtitleLanguagePreferences('hi'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        2,
+      );
+      expect(
+        pickSubtitleSourceByPreference(
+          embeddedHiConflict,
+          parseSubtitleLanguagePreferences('hindi'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        2,
+      );
+      expect(
+        pickSubtitleSourceByPreference(
+          embeddedHiConflict,
+          parseSubtitleLanguagePreferences('en'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        1,
+      );
+
+      // 扁平标签形态 `English (HI) eng` 同样不能被裸 HI 劫持成印地语。
+      final List<SubtitleSource> flatEmbedded = <SubtitleSource>[
+        const SubtitleSource.embedded(
+          streamIndex: 1,
+          language: 'eng',
+          codec: 'subrip',
+          label: 'English (HI) eng',
+        ),
+        const SubtitleSource.embedded(
+          streamIndex: 2,
+          language: null,
+          codec: 'subrip',
+          label: 'Hindi',
+        ),
+      ];
+      expect(
+        pickSubtitleSourceByPreference(flatEmbedded, <String>[
+          'hi',
+        ])?.streamIndex,
+        2,
+      );
+
+      // 外挂文件名里的听障标记与标题词 Hi 不命中印地语偏好。
+      const List<SubtitleSource> externalNonHindi = <SubtitleSource>[
+        SubtitleSource.external(
+          externalPath: '/v/Show.S01E01.en.hi.srt',
+          label: 'Show.S01E01.en.hi.srt',
+        ),
+        SubtitleSource.external(
+          externalPath: '/v/Movie.2024.1080p.WEB-DL.HI.srt',
+          label: 'Movie.2024.1080p.WEB-DL.HI.srt',
+        ),
+        SubtitleSource.external(
+          externalPath: '/v/Hi Score Girl - 01.en.srt',
+          label: 'Hi Score Girl - 01.en.srt',
+        ),
+        SubtitleSource.external(
+          externalPath: '/v/ep01.hi-sdh.srt',
+          label: 'ep01.hi-sdh.srt',
+        ),
+      ];
+      expect(
+        pickSubtitleSourceByPreference(externalNonHindi, <String>['hi']),
+        isNull,
+      );
+      expect(
+        pickSubtitleSourceByPreference(externalNonHindi, <String>['en'])?.label,
+        'Show.S01E01.en.hi.srt',
+      );
+      expect(
+        pickSubtitleSourceByPreference(
+          <SubtitleSource>[
+            ...externalNonHindi,
+            const SubtitleSource.external(
+              externalPath: '/v/ep01.hi.srt',
+              label: 'ep01.hi.srt',
+            ),
+          ],
+          <String>['hi'],
+        )?.label,
+        'ep01.hi.srt',
+      );
+
+      // 无 language tag 的听障标题也不命中印地语；含明确语言时仍命中该语言。
+      const List<SubtitleSource> labelOnly = <SubtitleSource>[
+        SubtitleSource.embedded(
+          streamIndex: 0,
+          codec: 'subrip',
+          label: '[HI] English',
+        ),
+        SubtitleSource.embedded(
+          streamIndex: 1,
+          codec: 'subrip',
+          label: 'HI - English',
+        ),
+        SubtitleSource.embedded(
+          streamIndex: 2,
+          codec: 'subrip',
+          label: 'Subtitles (HI)',
+        ),
+      ];
+      expect(pickSubtitleSourceByPreference(labelOnly, <String>['hi']), isNull);
+      expect(
+        pickSubtitleSourceByPreference(labelOnly, <String>['en'])?.streamIndex,
+        0,
+      );
     });
   });
 }

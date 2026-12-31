@@ -12,6 +12,8 @@ import 'package:test/test.dart';
 
 const String _ja = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
 const String _zh = '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思。';
+const String _hi =
+    'आज हम पुस्तकालय जाकर किताब पढ़ेंगे और फिर साथ में खाना खाएंगे।';
 const String _uk =
     'Одного разу лисиця побачила виноград і захотіла його скуштувати.';
 const String _fa = 'روزی روباهی انگورها را دید و خواست آنها را بخورد.';
@@ -50,6 +52,7 @@ void main() {
     for (final (String text, String tag) in <(String, String)>[
       (_ja, 'ja'),
       (_zh, 'zh'),
+      (_hi, 'hi'),
     ]) {
       test('$tag page with a large head (well-formed)', () {
         expect(
@@ -111,11 +114,46 @@ void main() {
       expect(_fromFile('book.fa.txt', _fa), 'fa');
       expect(_fromFile('book.fr.txt', _en), 'fr');
       expect(_fromFile('book.zh-Hant.txt', _zh), 'zh-Hant');
+      expect(_fromFile('book.hi-Deva.txt', _hi), 'hi-Deva');
+      expect(_fromFile('book.hin.srt', _hi), 'hi');
+      expect(_fromFile('Show [hi-Deva].srt', _hi), 'hi-Deva');
+      expect(_fromFile('Show [zh-Hans].hi.srt', _zh), 'zh-Hans');
+      expect(_fromFile('Show [en].hi.srt', _en), 'en');
+      expect(_fromFile('Show (English).hi.srt', _en), 'en');
+      expect(_fromFile('Show.S01E01.English.hi.srt', _en), 'en');
+      expect(_fromFile('Show.S01E01.nl.hi.srt', _en), 'nl');
+      expect(_fromFile('Show.S01E01.sv.hi.srt', _en), 'sv');
+      expect(_fromFile('Show.S01E01.ms.hi.srt', _en), 'ms');
+      expect(_fromFile('Show.S01E01.en.1080p.HI.srt', _en), 'en');
+      expect(_fromFile('Show.S01E01.en.2.hi.srt', _en), 'en');
+      expect(_fromFile('No.Game.No.Life.hi.srt', _hi), 'hi');
+      expect(_fromFile('It.2017.hi.srt', _hi), 'hi');
     });
+
+    test(
+      'HI / Hi-Fi / Hi-Def / invalid hi-* filenames stay untagged on Latin text',
+      () {
+        for (final String name in const <String>[
+          'ep01.hi-sdh.srt',
+          'ep01.hi-cc.srt',
+          'ep01.hi-forced.srt',
+          'Show [HI-EN].srt',
+          'ep01.hi-en.srt',
+          'Movie.Hi-Fi.srt',
+          'Show [Hi-Fi].srt',
+          'Movie.Hi-Def.srt',
+          'Movie.2024.1080p.WEB-DL.HI.srt',
+        ]) {
+          expect(_fromFile(name, _en), isNull, reason: name);
+        }
+      },
+    );
 
     test('a tag in another writing system loses to the text', () {
       expect(_fromFile('book.uk.txt', _ja), 'ja');
       expect(_fromFile('book.ja.txt', _zh), 'zh');
+      expect(_fromFile('book.en.txt', _hi), 'hi');
+      expect(_fromFile('book.hi.txt', _ja), 'ja');
       expect(_fromFile('book.fa.txt', _uk), 'ru');
       expect(_fromFile('book.sr-Latn.txt', _uk), 'ru');
     });
@@ -125,6 +163,11 @@ void main() {
           resolveSubtitleEvidenceLanguage(tagged: tagged, detected: detected);
       expect(resolve('uk', 'ru'), 'uk');
       expect(resolve('fa', 'ar'), 'fa');
+      expect(resolve('mr', 'hi'), 'mr');
+      expect(resolve('ne', 'hi'), 'ne');
+      expect(resolve('hi-Deva', 'hi'), 'hi-Deva');
+      expect(resolve('hi-Latn', 'en'), 'hi-Latn');
+      expect(resolve('en', 'hi'), 'hi');
       expect(resolve('sr', 'en'), 'sr');
       expect(resolve('sr', 'ru'), 'sr');
       expect(resolve('ja-JP', 'en'), 'en');

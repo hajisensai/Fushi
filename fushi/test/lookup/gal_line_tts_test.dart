@@ -303,6 +303,14 @@ void main() {
       'おか',
     ]);
     expect(splitTtsTextForInputLimit('短い', maxLength: 140), <String>['短い']);
+    expect(
+      splitTtsTextForInputLimit('पहला वाक्य। दूसरा वाक्य॥', maxLength: 15),
+      <String>['पहला वाक्य।', 'दूसरा वाक्य॥'],
+    );
+    expect(splitTtsTextForInputLimit('आज नमस्ते', maxLength: 8), <String>[
+      'आज नम',
+      'स्ते',
+    ]);
   });
 
   group('GalLineTtsPlayer', () {

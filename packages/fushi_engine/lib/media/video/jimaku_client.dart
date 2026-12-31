@@ -272,7 +272,7 @@ int? parseSubtitleEpisode(String fileName) {
   final int dot2 = stem.lastIndexOf('.');
   if (dot2 > 0) {
     final String tail = stem.substring(dot2 + 1);
-    if (_languageFromToken(tail) != null) {
+    if (_isJimakuLanguageToken(tail)) {
       stem = stem.substring(0, dot2);
     }
   }
@@ -366,47 +366,28 @@ List<JimakuEntry> parseJimakuEntries(String body, {bool strict = false}) {
   }
 }
 
+/// Jimaku 粗粒度语言白名单（底层识别与 `.hi` / `hi-*` / `[HI]` 消歧全部委托
+/// [detectSubtitleFilenameLanguage] 单一实现）。
+const Set<String> _kJimakuDetectedLanguages = <String>{
+  'ja',
+  'zh',
+  'en',
+  'ko',
+  'hi',
+};
+
+bool _isJimakuLanguageToken(String token) {
+  final String? code = parseSubtitleLanguageToken(token, knownOnly: true)?.code;
+  return code != null && _kJimakuDetectedLanguages.contains(code);
+}
+
 /// 从字幕文件名识别语言代码（客户端启发式，Jimaku 无服务端语言过滤）。纯函数。
 ///
-/// 识别两类信号，认不出一律返回 `null`（= 未知语言，绝不猜错、绝不藏候选）：
-/// 1. `*.<lang>.<ext>` 倒数第二段的语言后缀（asbplayer 同款），如 `ep01.ja.srt`；
-/// 2. 文件名里明确的语言标记，如 `[CHS]` / `简体` / `日本語` / `[JP]`。
-///
-/// 归一到大类语言代码：`ja` / `zh` / `en` / `ko`。其它/认不出 → `null`。
+/// 底层识别与 `.hi` / `hi-*` / `[HI]` 消歧统一走 [detectSubtitleFilenameLanguage]，
+/// 再投影到 Jimaku 粗粒度语言白名单：`ja` / `zh` / `en` / `ko` / `hi`；其它或认不出 → `null`。
 String? detectSubtitleLanguage(String fileName) {
-  final String lower = fileName.toLowerCase();
-
-  // ① 倒数第二段后缀（`name.<lang>.<ext>`）。
-  final List<String> parts = fileName.split('.');
-  if (parts.length >= 3) {
-    final String? byTag = _languageFromToken(parts[parts.length - 2]);
-    if (byTag != null) return byTag;
-  }
-
-  // ② 文件名里的显式语言标记（保守：只认明确标记）。
-  const Map<String, String> markers = <String, String>{
-    '日本語': 'ja',
-    '日语': 'ja',
-    '简体': 'zh',
-    '簡体': 'zh',
-    '繁體': 'zh',
-    '繁体': 'zh',
-    '中文': 'zh',
-    '英語': 'en',
-    '英语': 'en',
-    '한국어': 'ko',
-  };
-  for (final MapEntry<String, String> e in markers.entries) {
-    if (fileName.contains(e.key)) return e.value;
-  }
-  // 方括号 / 圆括号语言标记，如 [JP] / [CHS] / (ENG)。
-  for (final RegExpMatch m in RegExp(
-    r'[\[\(]([a-z\-]{2,5})[\]\)]',
-  ).allMatches(lower)) {
-    final String? byBracket = _languageFromToken(m.group(1)!);
-    if (byBracket != null) return byBracket;
-  }
-  return null;
+  final String? code = detectSubtitleFilenameLanguage(fileName)?.code;
+  return code != null && _kJimakuDetectedLanguages.contains(code) ? code : null;
 }
 
 /// 可选的 Jimaku 字幕语言代码（UI 选择器与设置项共用的单一真相源，顺序即展示顺序）。
@@ -448,40 +429,6 @@ int jimakuLanguageRank(String? language, {String? preferred}) {
     default:
       return 4; // 其它语言 / 认不出
   }
-}
-
-/// 把单个语言 token（如 `ja`/`chs`/`zh-cn`/`ja[cc]`）归一到大类代码；认不出返回 `null`。
-String? _languageFromToken(String rawToken) {
-  // 尾部方括号修饰（Netflix 抽轨常见的 `ja[cc]` / `en[sdh]`）不是语言的一部分，
-  // 剥掉再查表——否则整批 Netflix CC 日语字幕会被判成「语言未知」，既排不进
-  // ja 优先，也筛不到「日本語」。
-  final String token = rawToken
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'\[[^\]]*\]$'), '')
-      .trim();
-  if (token.isEmpty) return null;
-  const Map<String, String> table = <String, String>{
-    'ja': 'ja',
-    'jpn': 'ja',
-    'jp': 'ja',
-    'zh': 'zh',
-    'zho': 'zh',
-    'chi': 'zh',
-    'chs': 'zh',
-    'cht': 'zh',
-    'sc': 'zh',
-    'tc': 'zh',
-    'en': 'en',
-    'eng': 'en',
-    'ko': 'ko',
-    'kor': 'ko',
-  };
-  // 先整 token 命中（保留 chs/cht 这种连体码），再退到连字符前的主标签
-  // （zh-cn → zh，pt-br → pt）。
-  final String? whole = table[token];
-  if (whole != null) return whole;
-  return table[token.split('-').first];
 }
 
 /// 解析 Jimaku files 响应（JSON 数组）为 [JimakuFile] 列表。
