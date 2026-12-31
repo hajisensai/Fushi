@@ -21,8 +21,8 @@ import 'package:fushi_asr_subtitles/asr_subtitles.dart'
 import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
 import 'package:fushi_music/fushi_music.dart';
 
-/// 对时结果的落库格式（`music_lyrics.format`）。
-const String kMusicLyricsAutoSyncFormat = 'lrc';
+export 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
+    show kMusicLyricsAutoSyncFormat;
 
 /// 一次自动对时的结局。
 enum MusicLyricsAutoSyncStatus {
