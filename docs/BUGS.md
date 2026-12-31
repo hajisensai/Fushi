@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5913 条。点号进各自文件。
+> 共 5914 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6948](bugs/BUG-6948-disk-fills-from-reproducible-files.md) | ✅ | ✅ | 可再生产物与被杀的 git 传输把磁盘写满 |
 | [BUG-6946](bugs/BUG-6946-link-music-cover-missing.md) | ✅ | ✅ | 关系网与「同一作品」里的歌曲、专辑不显示封面 |
 | [BUG-6945](bugs/BUG-6945-dart-test-spellings-bypass-scheduler.md) | ✅ | ✅ | Dart 测试换个写法就不进调度器 |
 | [BUG-6944](bugs/BUG-6944-linux-screen-stays-awake-after-reading.md) | ✅ | ✅ | Linux 打开过书之后系统不再自动锁屏，直到退出 Fushi |

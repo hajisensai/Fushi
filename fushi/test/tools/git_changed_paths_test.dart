@@ -60,6 +60,29 @@ void main() {
       );
     });
 
+    test('with prefixes only what begins with one; untracked files are asked '
+        'for apart, without the ignored ones', () {
+      Directory('${repo.path}/fushi/tool').createSync(recursive: true);
+      for (final String f in <String>['heavy.dart', 'other.dart']) {
+        File('${repo.path}/fushi/tool/$f').writeAsStringSync('a');
+      }
+      final String a = commit('a');
+      for (final String f in <String>['heavy.dart', 'other.dart']) {
+        File('${repo.path}/fushi/tool/$f').writeAsStringSync('b');
+      }
+      expect(
+        gitChangedPathsBetween(repo.path, a, null, <String>[
+          'fushi/tool/heavy',
+          'docs/',
+        ]),
+        <String>['fushi/tool/heavy.dart'],
+      );
+      File('${repo.path}/.gitignore').writeAsStringSync('*.log\n');
+      File('${repo.path}/new 日.txt').writeAsStringSync('n');
+      File('${repo.path}/x.log').writeAsStringSync('n');
+      expect(gitUntrackedPaths(repo.path), <String>['.gitignore', 'new 日.txt']);
+    });
+
     test('a non-ASCII path is listed as itself', () {
       File('${repo.path}/a.txt').writeAsStringSync('a');
       final String a = commit('a');

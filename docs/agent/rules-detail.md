@@ -76,6 +76,12 @@
 - **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`——改开 PR。
 - **PR 头提交的信息里不许出现 `[skip ci]` 一类字样**（`[ci skip]`、`[no ci]`、`[skip actions]`、`[actions skip]`，连在正文里提一句也算）：GitHub 见到就不给这个提交建 pull_request 的 run（2026-12-07 #5002 实测：整条 PR 只剩 pr-merge-gate 一个 run）。本机门不受它影响，但托管那一边整条没有。只有推回 `develop` 的自动化提交才该带它。
 
+## 一项改动一条分支
+
+- **2026-12-31 拍板**（用户：「可以多开……为什么这种事情要我点头？？多开分支自己干啊」，随后要求其他云端会话也照此办）。起因：云端会话开工时被指定一条分支、不得推别的分支，于是同一时间只能开一个 PR，几项早已修好且互不相关的改动排在一个大 PR 后面等。
+- 做法：互不相关的改动各开 `claude/<主题>` 分支与 PR，都从最新 `origin/develop` 起；真有依赖的才叠在一起，并在 PR 描述里写明依赖哪个。用户点名要合成一批的（集成 PR）除外。
+- 许可只到「在本仓新建并推送自己的 `claude/` 分支、开 PR」。合并看作者、外部 PR 先问用户、不强推、不推别人的 PR 分支，都不变。
+
 ## CI 红了自动转交
 
 - 用户 2026-12-30：「只需要让他们红的时候，自动处理不就好了，如果58分钟内转会原会话（前提不是子代理的话）。超过丢反馈里面」。实现全在 `tool/claude_hooks/ci_red_watch.mjs`，装在用户目录（`~/.claude/hooks/`），不花 token 轮询。

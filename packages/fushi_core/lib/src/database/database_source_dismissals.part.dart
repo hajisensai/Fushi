@@ -121,7 +121,7 @@ extension SourceDismissalsDao on _$FushiDatabase {
       <int, MediaSourceRow>{
         for (final MediaSourceRow s in await (select(
           mediaSources,
-        )..where(($MediaSourcesTable t) => t.mediaKind.isIn(kinds))).get())
+        )..where(($MediaSourcesTable t) => t.mediaKind.isInKeys(kinds))).get())
           s.id: s,
       };
 
@@ -134,28 +134,23 @@ extension SourceDismissalsDao on _$FushiDatabase {
     if (uids.isEmpty || sources.isEmpty) return const <_DismissedUnit>[];
     final List<_DismissedUnit> units = <_DismissedUnit>[];
     final Set<(int, String)> known = <(int, String)>{};
-    final List<List<String>> chunks = _dismissalChunks(
-      uids.toList(growable: false),
-    ).toList(growable: false);
-    for (final List<String> part in chunks) {
-      for (final SourceEntryRow row
-          in await (select(sourceEntries)..where(
-                ($SourceEntriesTable t) =>
-                    t.mediaType.isIn(mediaTypes) &
-                    t.mediaUid.isIn(part) &
-                    t.entryRole.isIn(_kEntryRoles),
-              ))
-              .get()) {
-        if (!sources.containsKey(row.sourceId)) continue;
-        known.add((row.sourceId, row.relPath));
-        units.add((
-          sourceId: row.sourceId,
-          rel: row.relPath,
-          mediaType: row.mediaType,
-          uid: row.mediaUid!,
-          signature: row.unitSignature,
-        ));
-      }
+    for (final SourceEntryRow row
+        in await (select(sourceEntries)..where(
+              ($SourceEntriesTable t) =>
+                  t.mediaType.isInKeys(mediaTypes) &
+                  t.mediaUid.isInKeys(uids) &
+                  t.entryRole.isInKeys(_kEntryRoles),
+            ))
+            .get()) {
+      if (!sources.containsKey(row.sourceId)) continue;
+      known.add((row.sourceId, row.relPath));
+      units.add((
+        sourceId: row.sourceId,
+        rel: row.relPath,
+        mediaType: row.mediaType,
+        uid: row.mediaUid!,
+        signature: row.unitSignature,
+      ));
     }
     void addMember(String uid, int sourceId, String rel) {
       final MediaSourceRow? source = sources[sourceId];
@@ -191,23 +186,19 @@ extension SourceDismissalsDao on _$FushiDatabase {
     // 认领，都靠它认出来。书 / 漫画 / 有声书的行不记原件，靠 [recordImportedSourceFile]
     // 与扫描判重时留下的那一条。
     if (mediaTypes.contains(SourceLibraryKind.video.dbValue)) {
-      for (final List<String> part in chunks) {
-        for (final VideoBookRow row in await (select(
-          videoBookEntries,
-        )..where((t) => t.bookUid.isInKeys(part))).get()) {
-          videoBookFilePaths(
-            row,
-          ).forEach((StoredPath path) => addPath(row.bookUid, path));
-        }
+      for (final VideoBookRow row in await (select(
+        videoBookEntries,
+      )..where((t) => t.bookUid.isInKeys(uids))).get()) {
+        videoBookFilePaths(
+          row,
+        ).forEach((StoredPath path) => addPath(row.bookUid, path));
       }
     }
     if (mediaTypes.contains(SourceLibraryKind.game.dbValue)) {
-      for (final List<String> part in chunks) {
-        for (final GalgameRow row in await (select(
-          galgames,
-        )..where((t) => t.id.isInKeys(part))).get()) {
-          if (row.exePath case final StoredPath exe) addPath(row.id, exe);
-        }
+      for (final GalgameRow row in await (select(
+        galgames,
+      )..where((t) => t.id.isInKeys(uids))).get()) {
+        if (row.exePath case final StoredPath exe) addPath(row.id, exe);
       }
     }
     return units;
@@ -284,8 +275,8 @@ extension SourceDismissalsDao on _$FushiDatabase {
       await (update(sourceEntries)..where(
             ($SourceEntriesTable t) =>
                 t.entryRole.equals(kSourceEntryDismissedRole) &
-                t.mediaType.isIn(kBookRowSourceMediaTypes) &
-                t.mediaUid.isIn(returned),
+                t.mediaType.isInKeys(kBookRowSourceMediaTypes) &
+                t.mediaUid.isInKeys(returned),
           ))
           .write(
             SourceEntriesCompanion(
@@ -314,7 +305,7 @@ extension SourceDismissalsDao on _$FushiDatabase {
       await (update(sourceEntries)..where(
             ($SourceEntriesTable t) =>
                 t.sourceId.equals(id) &
-                t.relPath.isIn(rels) &
+                t.relPath.isInKeys(rels) &
                 t.entryRole.equals(kSourceEntryDismissedRole),
           ))
           .write(
@@ -368,20 +359,20 @@ extension SourceDismissalsDao on _$FushiDatabase {
     final Set<(int, String)> found = <(int, String)>{
       for (final SourceEntryRow mark in marks) (mark.sourceId, mark.relPath),
     };
-    for (final List<String> part in _dismissalChunks(<String>[
-      ...<String>{for (final SourceEntryRow mark in marks) ?mark.mediaUid},
-    ])) {
-      for (final SourceEntryRow row
-          in await (select(sourceEntries)..where(
-                ($SourceEntriesTable t) =>
-                    t.sourceId.equals(sourceId).not() &
-                    t.mediaType.equals(source!.mediaKind) &
-                    t.mediaUid.isIn(part) &
-                    t.entryRole.equals(kSourceEntryDismissedRole),
-              ))
-              .get()) {
-        if (found.add((row.sourceId, row.relPath))) marks.add(row);
-      }
+    final Set<String> uids = <String>{
+      for (final SourceEntryRow mark in marks) ?mark.mediaUid,
+    };
+    if (uids.isEmpty) return marks;
+    for (final SourceEntryRow row
+        in await (select(sourceEntries)..where(
+              ($SourceEntriesTable t) =>
+                  t.sourceId.equals(sourceId).not() &
+                  t.mediaType.equals(source!.mediaKind) &
+                  t.mediaUid.isInKeys(uids) &
+                  t.entryRole.equals(kSourceEntryDismissedRole),
+            ))
+            .get()) {
+      if (found.add((row.sourceId, row.relPath))) marks.add(row);
     }
     return marks;
   }
@@ -439,7 +430,7 @@ extension SourceDismissalsDao on _$FushiDatabase {
   Future<bool> _bookUidExists(String uid) async =>
       await (selectOnly(epubBooks)
             ..addColumns(<Expression<Object>>[epubBooks.uid])
-            ..where(epubBooks.uid.equals(uid))
+            ..where(epubBooks.uid.equalsIndexedKey(uid))
             ..limit(1))
           .getSingleOrNull() !=
       null;
@@ -530,10 +521,4 @@ List<(int, String)> _overlappingMembers(
     for (final MediaSourceRow other in all)
       if (other.id != source.id && other.mediaKind == source.mediaKind) other,
   ]);
-}
-
-Iterable<List<String>> _dismissalChunks(List<String> values) sync* {
-  for (int i = 0; i < values.length; i += 500) {
-    yield values.sublist(i, min(i + 500, values.length));
-  }
 }

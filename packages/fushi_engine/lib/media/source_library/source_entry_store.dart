@@ -22,7 +22,6 @@
 library;
 
 import 'package:drift/drift.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
 

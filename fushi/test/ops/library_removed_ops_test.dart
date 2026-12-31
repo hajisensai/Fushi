@@ -112,7 +112,7 @@ void main() {
       ),
     );
     final Map<String, Object?> before = await op.undo!.capture!(parsed);
-    final Object? result = await call(LibraryRemovedOps.restore, args);
+    final Object result = await call(LibraryRemovedOps.restore, args);
     expect(await db.dismissedSourceEntries(books), isEmpty);
     // b 在撤销之前已经被扫描重新导入。
     await db
@@ -158,7 +158,7 @@ void main() {
         ),
       );
       final Map<String, Object?> before = await op.undo!.capture!(parsed);
-      final Object? result = await call(LibraryRemovedOps.restore, args);
+      final Object result = await call(LibraryRemovedOps.restore, args);
       expect(await db.dismissedSourceEntries(books), isEmpty);
       return op.undo!.record(parsed, before, result).payload;
     }

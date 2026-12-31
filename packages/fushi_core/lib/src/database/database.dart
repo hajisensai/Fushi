@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:convert';
-import 'dart:math' show Random, max, min;
+import 'dart:math' show Random, max;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
@@ -72,15 +72,6 @@ import 'migrations/v191/runner.dart';
 import 'migrations/v192/runner.dart';
 import 'migrations/v193/runner.dart';
 import 'stat_calendar.dart';
-import 'media_source_util.dart'
-    show
-        decodeSourceConfig,
-        encodeSourceConfig,
-        kRemoteMangaIndexMetadata,
-        kSourceConfigMusicLockedKey,
-        musicAlbumNameKey,
-        musicTrackDirPrefix,
-        musicTrackPathKey;
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';

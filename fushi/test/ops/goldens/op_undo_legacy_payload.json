@@ -389,6 +389,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "library.removed.restore": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "library.source.add": {
     "empty": "superseded",
     "snapshot": "superseded",
