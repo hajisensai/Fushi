@@ -1,0 +1,15 @@
+## BUG-6968 · 未发布的分支一跑测试就顶掉正在服务的共用调度器
+- **报告**：2026-12-31（代理自查：当天 01:41、01:55、02:50 三次，分别是第 91、91、92 代的未发布分支）
+- **真实性**：✅ 真 bug。`fushi/tool/sched/sched_launch.dart` `schedScope`（旧代码 372 行）对 `FUSHI_SCHED_SCOPE=shared` 直接返回「共用」，不看代码是不是已发布的；`sched_client.dart` `_connectScope` 拿到「共用」后，见到代数比自己低的守护进程就让它退休并起自己的；`sched_daemon.dart` `_hello` 对代数不低于自己的退休请求一律照办。而云端会话给每条命令都设了 `shared`（`tool/cloud_session/start.sh` 旧 107 行、`environment.mjs` 旧 55 行），所以那里的任何分支只要升了代数就能接管。代数 23 定下的「只有已发布的代码能接管」只在没设这个变量时成立。
+  - 同代数、哈希不同的两份也分不出来：客户端只比代数，先占的那份一直占着。
+- **[x] ① 已修复** —
+  - 资格只看代码：`SchedScope.leads` 要求代数和行为哈希等于 `origin/develop` 的登记；登记从检出自己的仓库和部署副本（`$FUSHI_CLOUD_BASE/seed`）里取代数新的那份（`schedReleasedSources`）。`=shared` 只能让代数更旧的检出当客户端，其余照样私有并写明原因。
+  - 守护进程自己把关：已发布的在 `endpoint.json` 写 `released: true`，只给说明自己也是已发布的新代数让位（`_mayRetireFor`）；没写的，已发布的客户端不论代数都替换它。
+  - 云端会话不再设 `FUSHI_SCHED_SCOPE`；自己设了 `private` 的命令也照样拿到会话的机器配置。
+  - 第 93 代。线上消息字段没有变，委托协议号不变。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/sched_takeover_test.dart`（真 git 仓库、真守护进程：未发布的顶不掉、合并后自动换代、占着的未发布守护进程被替换、旧检出启动已发布的那份）、`sched_scope_test.dart`、`sched_daemon_test.dart`「a released scheduler makes room for released code only」「a shared scheduler that does not say that it is released is looked at」、`tool/claude_hooks/cloud_session.test.mjs`。
+- **备注**：
+  - 没选「共用调度器只从部署副本启动、客户端只连不换代」：开发机没有部署副本，合并后要另做一套升级；而且旧代码的客户端照样能让它退休，根因还在。
+  - 已经开着的云端会话，shell 里还留着 `FUSHI_SCHED_SCOPE=shared`。含本修复的检出不受影响；不含的旧分支碰到第 93 代的守护进程会报错退出，取消这个变量或合并 `develop` 即可。
+  - 在第 93 代进 `develop` 之前，正在服务的守护进程仍是旧代码，挡不住旧代码的分支。
+  - 变异验证：恢复 `shared` 直通、守护进程对更高代数一律让位、已发布的客户端不替换没标记的守护进程、转交作业前不核对、不看部署副本，五处各自改回旧逻辑，对应用例都变红。

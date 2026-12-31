@@ -360,7 +360,7 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   const clean = { PATH: 'keep', FUSHI_HEAVY_BUDGET_MB: '6500' };
   const env = { ...clean, FUSHI_CLOUD_TOKEN: 'secret', FUSHI_CLOUD_TOKEN_2: 'two', FUSHI_CLOUD_TOKEN_90: 'ninety' };
   for (const extra of [{ CI: 'true' }, { DIST_CHECKOUT: 'yes' }, { FUSHI_HEAVY_LEASE: '1' },
-    { FUSHI_HEAVY: 'off' }, { FUSHI_DIST_CONFIG: '/own' }, { FUSHI_SCHED_SCOPE: 'private' }]) {
+    { FUSHI_HEAVY: 'off' }, { FUSHI_DIST_CONFIG: '/own' }]) {
     const input = { ...env, ...extra };
     assert.equal(applySessionEnvironment(runner, input, home), false);
     assert.deepEqual(input, { ...clean, ...extra }, '跳过调度也不把凭据交给命令');
@@ -374,7 +374,11 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   assert.deepEqual(env, once);
   assert.equal(env.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.equal(env.FUSHI_HEAVY_BUDGET_MB, '6500');
-  assert.equal(env.FUSHI_SCHED_SCOPE, 'shared');
+  assert.ok(!('FUSHI_SCHED_SCOPE' in env), '用哪个调度器由检出自己的代码决定（BUG-6968）');
+  const alone = { ...clean, FUSHI_SCHED_SCOPE: 'private' };
+  assert.equal(applySessionEnvironment(runner, alone, home), true, '私有调度器照样要会话的机器配置');
+  assert.equal(alone.FUSHI_SCHED_SCOPE, 'private');
+  assert.equal(alone.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.ok(!Object.keys(env).some((k) => k.startsWith('FUSHI_CLOUD_TOKEN')));
   assert.equal(env.PATH.split(path.delimiter)[0], path.join(flutter, 'bin'));
   assert.equal(env.PATH.split(path.delimiter).at(-1), 'keep');
@@ -455,7 +459,7 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   assert.equal(applySessionEnvironment(runner, env, home), true);
   assert.equal(env.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.equal(env.FUSHI_HEAVY_BUDGET_MB, '12288');
-  assert.equal(env.FUSHI_SCHED_SCOPE, 'shared');
+  assert.ok(!('FUSHI_SCHED_SCOPE' in env));
   // Even a tool that enters the scheduler itself gets the configuration
   // in a fresh shell. The hook must not queue the orchestration twice.
   const response = JSON.parse(execFileSync(process.execPath, [path.join(hooks,'require_heavy_lease.mjs'),'--codex'], {
@@ -475,7 +479,7 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
     const result = execFileSync(process.execPath, [runner, 'flutter', 'test'], {
       cwd: seed, env: sandbox(home), encoding: 'utf8',
     });
-    assert.deepEqual(result.trim().split('\n'), [sessionWorkers(home), 'shared', '12288']);
+    assert.deepEqual(result.trim().split('\n'), [sessionWorkers(home), '', '12288']);
   }
   assert.equal(run('start.sh', 'claude', ENV), '', '本机 Claude 会话不被云端启动脚本接管');
   // More than a pipe holds: a script that ends without reading it fails its host's write (EPIPE), here every time.
@@ -498,6 +502,7 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   assert.match(claude, /fushi-handoff/);
   assert.match(readFileSync(shellEnv, 'utf8'), /export FUSHI_DIST_CONFIG=/);
   assert.match(readFileSync(shellEnv, 'utf8'), /unset FUSHI_CLOUD_TOKEN_2/);
+  assert.doesNotMatch(readFileSync(shellEnv, 'utf8'), /FUSHI_SCHED_SCOPE/);
   assert.doesNotMatch(claude, /cached seed/);
   if (!win) {
     // Cleaned up once a start, before the dependencies are prepared.
