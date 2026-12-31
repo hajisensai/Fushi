@@ -45,7 +45,8 @@ void main() {
         exitCode,
         0,
         reason:
-            '${exitCode == null ? 'node killed after 180 s\n' : ''}$out\n$err',
+            // 失败行在 stderr：放最前，CI 摘要截断时先丢的是逐条 ok。
+            '${exitCode == null ? 'node killed after 180 s\n' : ''}$err\n$out',
       );
       expect(out.toString(), contains('PASS popup entry head'));
     },

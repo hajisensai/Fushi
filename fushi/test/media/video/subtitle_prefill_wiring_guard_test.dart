@@ -72,8 +72,19 @@ void main() {
     test('番名与季号按刮削绑定核对（BUG-6822）', () {
       expect(
         methodBody(code, 'Future<VideoSubtitleTerms> _librarySubtitleTerms('),
-        contains('libraryVideoEpisodeBinding('),
+        allOf(
+          contains('_librarySubtitleSeasonFacts()'),
+          contains('directorySeason: facts.directorySeason'),
+          contains('bound: facts.bound'),
+        ),
         reason: '`Babylon 5 - 01` 的 5 是不是季号，文件名说明不了，要看它绑在第几季。',
+      );
+      expect(
+        methodBody(
+          code,
+          'Future<LibrarySubtitleSeasonFacts> _librarySubtitleSeasonFacts(',
+        ),
+        contains('librarySubtitleSeasonFacts('),
       );
       final String workbench = methodBody(
         code,

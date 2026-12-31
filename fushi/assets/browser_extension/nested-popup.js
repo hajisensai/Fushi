@@ -124,7 +124,7 @@
     window.sentenceContextPreviewEnabled = data.sentenceContextPreviewEnabled === true;
     if (data.i18nCtx && typeof data.i18nCtx === 'object') window.i18nCtx = data.i18nCtx;
     window.__hasChildPopup = false;
-    if (typeof window.resetSentenceContextMirror === 'function') window.resetSentenceContextMirror();
+    if (typeof window.setSentenceContextMirror === 'function') window.setSentenceContextMirror(0, 0);
     const theme = data.theme && typeof data.theme === 'object' ? data.theme : {};
     const zoom = Number(data.popupZoom) > 0 ? Number(data.popupZoom) : 1;
     host.style.zoom = String(zoom);

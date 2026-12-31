@@ -458,6 +458,7 @@ class TemperaSceneConfig {
     this.album,
     this.theme,
     this.font = LyricVisualizerFont.none,
+    this.fontWeight,
     this.animationScale = 1,
     this.inkHits = const <double>[],
   });
@@ -485,6 +486,9 @@ class TemperaSceneConfig {
 
   /// 画字用的字体（`LyricVisualizerContext.font`）。
   final LyricVisualizerFont font;
+
+  /// 主题指定的字重（`LyricVisualizerContext.themeFontWeight`）；null = 主题没指定。
+  final FontWeight? fontWeight;
 
   /// 主题强度倍数（folia `resolveAnimationScale`）：乘在镜头与逐字动势上。
   final double animationScale;
@@ -545,6 +549,7 @@ class TemperaEngine {
         !listEquals(prev.layerPlacements, next.layerPlacements) ||
         prev.theme != next.theme ||
         prev.font != next.font ||
+        prev.fontWeight != next.fontWeight ||
         prev.title != next.title ||
         prev.artist != next.artist ||
         prev.album != next.album) {
@@ -807,7 +812,7 @@ class TemperaEngine {
       _invalidate();
     }
     final TemperaSceneConfig c = _config;
-    _text.setFont(c.font, c.theme?.fontWeight);
+    _text.setFont(c.font, c.fontWeight);
     _stepDepthMix(elapsed);
     _builds = 0;
     final List<TemperaParagraph> paragraphs = c.program.paragraphs;

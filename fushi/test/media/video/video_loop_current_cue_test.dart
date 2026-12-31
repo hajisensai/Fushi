@@ -188,6 +188,67 @@ void main() {
       expect(bestKnownMs(c.resumePositionMs), _cue1Landing);
     });
 
+    test('位置停在句尾整点等落地：只回绕一次、只扣一次次数', () {
+      // 后句首尾相接 / 句后有空白。
+      for (final int nextStart in <int>[3000, 3500]) {
+        final (:VideoPlayerController c, actions: _) = _setUp();
+        addTearDown(c.dispose);
+        c.setCues(<AudioCue>[_cue(0, 2000, 3000), _cue(1, nextStart, 4000)]);
+        c.startCueLoop(times: 3);
+        for (int round = 1; round <= 2; round++) {
+          c.debugUpdateCueForPosition(2500);
+          for (int tick = 0; tick < 6; tick++) {
+            c.debugUpdateCueForPosition(3000);
+          }
+          expect(
+            seekBackendOf(c).commands,
+            hasLength(round),
+            reason: 'nextStart=$nextStart',
+          );
+          expect(c.loopRepeatsRemaining, 3 - round);
+          landSeek(c);
+        }
+      }
+    });
+
+    test('没有 seek 回报的后端：停在句尾整点同样只回绕一次', () {
+      final VideoPlayerController c = VideoPlayerController();
+      addTearDown(c.dispose);
+      c.setCues(<AudioCue>[_cue(0, 2000, 3000), _cue(1, 3500, 4000)]);
+      c.debugSetSubtitleEndHoldHooksForTesting(
+        isPlaying: () => true,
+        onPause: () async {},
+        onPlay: () async {},
+      );
+      c.startCueLoop(times: 3);
+      c.debugUpdateCueForPosition(2500);
+      c.debugUpdateCueForPosition(3000);
+      expect(c.loopRepeatsRemaining, 2);
+      final SeekIssue rewind = c.latestSeekIssue;
+      for (int tick = 0; tick < 5; tick++) {
+        c.debugUpdateCueForPosition(3000);
+      }
+      expect(rewind.isLatestOf(c), isTrue);
+      expect(c.loopRepeatsRemaining, 2);
+    });
+
+    test('重播本句在途：滞后的旧位置走过句尾不算播完一遍', () async {
+      final (:VideoPlayerController c, actions: _) = _setUp();
+      addTearDown(c.dispose);
+      c.startCueLoop(times: 3);
+      c.debugUpdateCueForPosition(2800);
+      await c.skipToCue(c.cues[1]);
+      c.debugUpdateCueForPosition(2950);
+      c.debugUpdateCueForPosition(3075);
+      expect(seekBackendOf(c).commands, hasLength(1), reason: '只有跳句那一次');
+      expect(c.loopRepeatsRemaining, 3);
+      landSeek(c);
+      c.debugUpdateCueForPosition(2200);
+      c.debugUpdateCueForPosition(3075);
+      expect(seekBackendOf(c).commands, hasLength(2));
+      expect(c.loopRepeatsRemaining, 2);
+    });
+
     test('前句中插入较短的字幕时，前导仍受那条较长前句的结束时刻约束', () {
       final (:VideoPlayerController c, actions: _) = _setUp();
       addTearDown(c.dispose);
@@ -234,6 +295,7 @@ void main() {
       c.debugUpdateCueForPosition(3200);
       expect(gen0.isLatestOf(c), isTrue);
 
+      landSeek(c);
       // 落回句首、重新进入句内 → 再次武装；这次句尾后是 gap（cue2 → cue3 之间）。
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(2900);
@@ -291,6 +353,7 @@ void main() {
       c.setLoopCurrentCue(true);
       c.debugUpdateCueForPosition(2500);
       await c.skipToCue(c.cues[3]);
+      landSeek(c);
       c.debugUpdateCueForPosition(6500); // 进入 cue3 → 武装
       SeekIssue gen = c.latestSeekIssue;
       c.debugUpdateCueForPosition(7200);

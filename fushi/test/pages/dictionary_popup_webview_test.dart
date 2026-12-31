@@ -177,15 +177,13 @@ void main() {
 
       expect(source, contains('final String beforeRenderJs = isLoadMore'));
       // BUG-297 / TODO-393：换词复用热槽 WebView 时，renderPopup 之前必须先 (a) 复位
-      // 视口滚动（热槽 DOM 残留旧滚动位置），(b) 归零 JS 句子上下文镜像标量（否则重建的
-      // 「上 N / 下 N」选择器据残留值着色，与已清的宿主草稿不一致）。断言三者顺序：
-      // __fushiResetPopupScroll → resetSentenceContextMirror → renderPopup。
+      // 视口滚动（热槽 DOM 残留旧滚动位置），(b) 推上宿主草稿的实际句数（否则重建的
+      // 「上 N / 下 N」选择器显示的不是会制进卡片的那几句）。断言三者顺序：
+      // __fushiResetPopupScroll → _sentenceContextJs() → renderPopup。
       final int scrollResetAt = source.indexOf(
         'window.__fushiResetPopupScroll();',
       );
-      final int mirrorResetAt = source.indexOf(
-        'window.resetSentenceContextMirror();',
-      );
+      final int mirrorResetAt = source.indexOf(r'${_sentenceContextJs()}');
       final int renderAt = source.indexOf('window.renderPopup();');
       expect(
         scrollResetAt,
@@ -198,8 +196,8 @@ void main() {
         mirrorResetAt,
         greaterThanOrEqualTo(0),
         reason:
-            'Fresh lookups must zero the JS sentence-context mirror so the '
-            'rebuilt picker matches the host-cleared draft (BUG-297).',
+            'A full render must carry the host draft counts so the rebuilt '
+            'picker shows what will land on the card (BUG-297).',
       );
       expect(renderAt, greaterThan(mirrorResetAt));
       expect(mirrorResetAt, greaterThan(scrollResetAt));

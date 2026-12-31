@@ -32,7 +32,8 @@
     overlayEnabled: true, dragDropEnabled: true, autoScroll: true,
     // overlayCues：覆盖层此刻要画的**全部**有效 cue（按轨内顺序，空数组 = 不显示）。ASS 常让两位
     // 说话人的台词时间重叠，单条 cue 的模型只能画出其中一句（反馈 -Rbr-U5FNr）。
-    overlayEl: null, overlayCues: [], dropHint: null,
+    // overlaySecondaryCount：overlayCues 末尾有几条来自副字幕轨（tick 按「主轨在前、副轨在后」拼）。
+    overlayEl: null, overlayCues: [], overlaySecondaryCount: 0, dropHint: null,
     // 覆盖层的两个子节点：文字层（fushiRenderCueText 只往这里写）与拖柄；overlayRenderedCues
     // 记文字层当前画的是哪几条 cue——tick 每 200ms 重摆位置，但只有 cue 集合换了才重建文本节点，
     // 否则用户刚拖出来的原生选区每 200ms 就被新文本节点冲掉一次（用户报「字幕选不了、复制不了」）。
@@ -53,7 +54,8 @@
     trackOffsets: Object.create(null),
     // 覆盖层防剧透模糊 / 全轨覆盖层 / 悬浮字幕自动查词。
     overlayAutoLookup: false,
-    overlayBlur: false, overlayAllTracks: false,
+    // overlayBlur：'none' / 'primary' / 'secondary' / 'both'（主副字幕分开模糊，反馈 5--0DoqVYw）。
+    overlayBlur: 'none', overlayAllTracks: false,
     overlayHovered: false, autoLookupLastX: -1, autoLookupLastY: -1,
     // 「用 Fushi 字幕替代站点原生字幕」：用预取的整集轨自绘一整句，并藏掉站点原生字幕。
     // 针对 YouTube 自动生成字幕——它是**逐词滚动**渲染的（DOM 里每帧多一个词），
@@ -311,7 +313,7 @@
     st.dragDropEnabled = SETTINGS.toggle(c, 'subtitleDragDropEnabled');
     st.autoScroll = SETTINGS.toggle(c, 'subtitleAutoScroll');
     st.overlayAutoLookup = SETTINGS.toggle(c, 'subtitleOverlayAutoLookup');
-    st.overlayBlur = SETTINGS.toggle(c, 'subtitleOverlayBlur');
+    st.overlayBlur = SETTINGS.select(c, 'subtitleOverlayBlur');
     st.overlayAllTracks = SETTINGS.toggle(c, 'subtitleOverlayAllTracks');
     st.overlayBackground = SETTINGS.toggle(c, 'subtitleOverlayBackground');
     st.replaceNative = SETTINGS.toggle(c, 'subtitleReplaceNative');
@@ -325,7 +327,7 @@
     if (st.overlayEl) { applyOverlayBackground(st.overlayEl); applyOverlayStyle(st.overlayEl); }
     if (!st.overlayEnabled) hideSubtitleOverlay();
     // 位置变了（另一标签页拖过 / options 页重置）立刻重摆，不等下一个 200ms tick。
-    else if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues);
+    else if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues, st.overlaySecondaryCount);
     syncNativeSubtitleReplacement();
   }
 
@@ -418,10 +420,8 @@
     // composed frame without duplicating the second line.
     var drawPrimary = isExternalLang(st.activeLang) || st.overlayAllTracks || replaceNativeEffective();
     var visible = drawPrimary ? active.map(function (i) { return st.cues[i]; }) : [];
-    if (st.overlayEnabled && secondaryKey && nowMs != null) {
-      visible = visible.concat(secondaryCues(nowMs, nowMs + 1));
-    }
-    updateSubtitleOverlay(visible);
+    var secondary = st.overlayEnabled && secondaryKey && nowMs != null ? secondaryCues(nowMs, nowMs + 1) : [];
+    updateSubtitleOverlay(visible.concat(secondary), secondary.length);
     st.currentIndex = active.length ? active[active.length - 1] : -1;
   }
 
@@ -544,11 +544,26 @@
     return st.overlayEl;
   }
 
-  // 防剧透模糊——覆盖层默认糊住，悬停即清晰。
+  // 画面上第 i 条 cue 属于副字幕轨吗（副轨的排在 overlayCues 末尾）。
+  function isSecondaryOverlayCue(i) {
+    return i >= st.overlayCues.length - st.overlaySecondaryCount;
+  }
+
+  // 防剧透模糊——选中的字幕默认糊住，悬停即清晰。画面上的字幕全在模糊范围内时整块（连底板）
+  // 一起糊、一起露；只命中一部分时按行打标记，由 CSS（content-css-overlay.css）糊住并在**那一行**
+  // 被悬停时放开：在主字幕上悬停查词，不得把还没想出来的译文一起露掉。
+  var OVERLAY_LINE_BLUR_CLASS = 'fushi-subtitle-overlay-line-blurred';
   function applyOverlayBlur(el) {
     if (!el || !el.style) return;
-    var blurred = st.overlayBlur && !st.overlayHovered;
-    try { el.style.filter = blurred ? 'blur(6px)' : ''; } catch (_) {}
+    var hits = st.overlayCues.map(function (_, i) {
+      return st.overlayBlur === 'both' ||
+        st.overlayBlur === (isSecondaryOverlayCue(i) ? 'secondary' : 'primary');
+    });
+    var whole = hits.length > 0 && hits.every(Boolean);
+    try { el.style.filter = whole && !st.overlayHovered ? 'blur(6px)' : ''; } catch (_) {}
+    st.overlayLineEls.forEach(function (line, i) {
+      line.className = 'fushi-subtitle-overlay-line' + (!whole && hits[i] ? ' ' + OVERLAY_LINE_BLUR_CLASS : '');
+    });
   }
 
   // 底色开关落成 data-bare 属性，样式在 content-css-overlay.css（去底板、去投影，只留描边字）。
@@ -673,6 +688,7 @@
 
   function hideSubtitleOverlay() {
     st.overlayCues = [];
+    st.overlaySecondaryCount = 0;
     st.overlayRenderedCues = [];
     st.overlayLineEls = [];
     unwatchOverlay();
@@ -703,8 +719,9 @@
     placeOverlay(el, rect, currentOverlayPos());
   }
 
-  // cues：此刻全部有效的 cue（activeCueIndicesAt 的结果，轨内顺序）；空数组 = 不显示。
-  function updateSubtitleOverlay(cues) {
+  // cues：此刻全部有效的 cue（activeCueIndicesAt 的结果，轨内顺序；副字幕轨的排在末尾，共
+  // secondaryCount 条）；空数组 = 不显示。
+  function updateSubtitleOverlay(cues, secondaryCount) {
     // 外挂轨恒显示；检测轨（站点自带字幕）默认不重复叠字，除非用户开了「全轨覆盖层」
     // （overlayAllTracks，配合防剧透模糊/悬浮字幕自动查词使用）或「替代原生字幕」——
     // 后者本来就是「原生藏掉、这里补上整句」，此时不叠字反而是空屏。
@@ -724,6 +741,7 @@
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     var el = ensureSubtitleOverlay();
     st.overlayCues = cues;
+    st.overlaySecondaryCount = secondaryCount;
     el.setAttribute('data-theme', resolveTheme());
     applyOverlayBackground(el);
     applyOverlayStyle(el);
@@ -923,7 +941,7 @@
       patch[OVERLAY_POS_KEY] = d.pos;
       try { chrome.storage.local.set(patch); } catch (_) {}
     }
-    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues);
+    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues, st.overlaySecondaryCount);
   }
 
   // ── 覆盖层缩放：右下角把手拖拽改底板大小（与查词弹窗右下角把手同一手势） ──
@@ -1059,7 +1077,7 @@
       }
     }
     overlayFitKey = null; // 尺寸变了（或被撤销）：下一次重摆必须重算自适应倍率
-    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues);
+    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues, st.overlaySecondaryCount);
   }
 
   // 双击把手：底板宽高回到「随内容」，位置不动。
@@ -1073,7 +1091,7 @@
     writeOverlayStyle(next);
     overlayFitKey = null;
     if (st.overlayEl) { SUB.applyFit(st.overlayEl, 1); overlayFitApplied = false; }
-    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues);
+    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues, st.overlaySecondaryCount);
   }
 
   // 落盘外观设置。与 options 页同一约定：整份回到默认就删键（而不是存一份等值副本），
@@ -2141,7 +2159,7 @@
     sync();
     // 全屏切换后播放器整体挪位（body transform/滚动锁很常见）：立刻重测重摆一次，
     // 不等下一个 200ms tick——重挂父级（fsEl↔html）也在这一步完成。
-    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues);
+    if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues, st.overlaySecondaryCount);
     // BUG-3143：站点常在 fullscreenchange **之后**才按新尺寸重排播放器（resize 回调 / 过渡动画），
     // 这一刻量到的还是旧矩形；再等两帧（布局落定）按新几何重摆，并把覆盖层挪到父级最后一个
     // 子节点——同为最高 z-index 时 DOM 靠后者在上，站点全屏后才插入的控件层不会再盖住缩放把手。
@@ -2149,7 +2167,7 @@
       if (!st.overlayEl || !st.overlayEl.parentNode) return;
       var parent = st.overlayEl.parentNode;
       if (parent.lastElementChild && parent.lastElementChild !== st.overlayEl) parent.appendChild(st.overlayEl);
-      if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues);
+      if (st.overlayCues.length) updateSubtitleOverlay(st.overlayCues, st.overlaySecondaryCount);
     };
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(function () { requestAnimationFrame(settle); });

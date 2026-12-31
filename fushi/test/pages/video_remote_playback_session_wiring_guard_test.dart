@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
 /// BUG-4436 页面接线守卫：互联远端视频每一集载入时经
 /// `InterconnectRemotePlaybackSession.startPositionFor` 走与 sweep 同一份三方判定，
 /// 实时上报经同一个会话。播放页依赖 libmpv，widget test 起不来；行为本身由

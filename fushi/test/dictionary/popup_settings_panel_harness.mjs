@@ -315,6 +315,16 @@ w.fushiSettingsChanged(false);
 return [other, cancelled, slider() !== h, writes(), w.__errors];`, (r) =>
   eq(r, ['700', '420', true, [], []], '只响应本次手势的取消，复原数值并允许宿主刷新'));
 
+// 拖把手 / 拖圆点写的是任意整数，滑杆按 step 吸附着画。按一下没拖：值没变、浏览器不发 change，
+// 手松开面板就得照常按宿主回包重画。
+add('slider-off-step-press', { height: 760, setup: 'window.__host.pos = 37;' }, `
+await ready(3); await openPanel(); await tab(1); const range = row('lookup.popup_nav_position').querySelector('input'); const shown = range.value;
+range.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 5, bubbles: true, composed: true }));
+w.dispatchEvent(new PointerEvent('pointerup', { pointerId: 5 }));
+row('nav').querySelectorAll('button')[2].click(); await sleep(150);
+return { shown, side: !!row('side'), position: !!row('lookup.popup_nav_position'), writes: writes(), pos: w.__host.pos, errors: w.__errors };`, (r) =>
+  eq(r, { shown: '35', side: false, position: false, writes: [['nav', 'off']], pos: 37, errors: [] }, '按一下不锁住面板，也不改原值'));
+
 add('refused-write-snaps-back', {}, `
 await ready(3); await openPanel(); await tab(2); w.__settings = ((real) => (q) => q.op === 'write' ? null : real(q))(w.__settings);
 const b = row('avg').querySelector('[role=switch]'); b.click(); await sleep(150);
@@ -357,8 +367,9 @@ await key(panel().querySelector('[role=tab]'), 'Escape'); return { page2, open: 
 (r) => eq(r, { page2: 'true', open: false, focus: true }, '方向键换页，Esc 只关面板'));
 
 // 扩展用的是从 popup.css 生成的 content.css，两份都要够大。
+// 制卡方案的名字由用户起，可以只有一个字：命中宽度不能靠文字撑。
 for (const host of ['doc', 'shadow']) {
-  add(`touch-targets-${host}`, { host, cls: 'fushi-m3e fushi-touch', height: 760 }, `
+  add(`touch-targets-${host}`, { host, cls: 'fushi-m3e fushi-touch', height: 760, setup: "NAMES['scheme:a'] = 'i';" }, `
 await ready(3); await openPanel(); const small = [];
 for (let i = 0; i < 4; i++) { await tab(i); for (const b of panel().querySelectorAll('button, input')) { const r = b.getBoundingClientRect();
   const after = getComputedStyle(b, '::after').inset === '-7px 0px' ? 14 : 0; if (r.height + after < 43.5 || r.width < 43.5) small.push(b.className + ' ' + r.width + 'x' + r.height); } }

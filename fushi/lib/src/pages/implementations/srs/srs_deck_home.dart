@@ -337,7 +337,14 @@ class _SrsHomeView extends _SrsHomeViewBase {
 
   Widget _todayPlan({required bool horizontal}) => FushiInputMemo(
     key: const ValueKey<String>('srs-home-today-memo'),
-    inputs: <Object?>[_srsTodayInputs(data), stats?.reviewFigures, horizontal],
+    inputs: <Object?>[
+      _srsTodayInputs(data),
+      // 只有一个牌组（含子牌组）时不写「从哪个开始」。
+      data.decks.length > 1,
+      stats?.reviewFigures,
+      stats?.dueTomorrow,
+      horizontal,
+    ],
     builder: (BuildContext context) => _SrsTodayPlan(
       key: const ValueKey<String>('srs-home-today'),
       data: data,
@@ -1365,11 +1372,8 @@ class _SrsDeckDetail extends StatelessWidget {
               if (showForecast) ...<Widget>[
                 Text(t.srs_home_forecast_title, style: small),
                 chart,
-                if (forecast != null && forecast.length > 1)
-                  Text(
-                    t.srs_home_forecast_tomorrow(n: forecast[1]),
-                    style: small,
-                  ),
+                if (d?.dueTomorrow case final int n)
+                  Text(t.srs_home_forecast_tomorrow(n: n), style: small),
               ],
               if (rwkvNow != null) ...<Widget>[
                 Text(t.srs_stats_rwkv_now_title, style: small),
@@ -1499,9 +1503,9 @@ class _SrsForecastCard extends StatelessWidget {
             ),
             if (forecast.isNotEmpty)
               _SrsForecastChart(values: forecast, today: stats.today),
-            if (forecast.length > 1)
+            if (stats.dueTomorrow case final int n)
               Text(
-                t.srs_home_forecast_tomorrow(n: forecast[1]),
+                t.srs_home_forecast_tomorrow(n: n),
                 style: context.fushiType.bodySmall.copyWith(color: muted),
               ),
           ],

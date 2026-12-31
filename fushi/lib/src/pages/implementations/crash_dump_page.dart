@@ -52,10 +52,7 @@ class _CrashDumpPageState extends State<CrashDumpPage> {
 
   /// 在系统资源管理器里打开 crashdumps 目录（Windows）。目录解析失败静默返回。
   Future<void> _openFolder() async {
-    final Directory? dir = CrashDumpLocator.resolveDumpDirectory(
-      isWindows: Platform.isWindows,
-      localAppData: Platform.environment['LOCALAPPDATA'],
-    );
+    final Directory? dir = CrashDumpLocator.currentPlatformDumpDirectory();
     if (dir == null) return;
     try {
       // 目录可能尚未创建（从未崩过）：先建再打开，避免 explorer 报路径不存在。

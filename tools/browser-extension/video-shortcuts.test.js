@@ -225,7 +225,6 @@ async function loadOptionsRuntime(initialSettings = {}) {
     'nfHideNext',
     'subtitlePauseOnLookup',
     'subtitleOverlayAutoLookup',
-    'subtitleOverlayBlur',
     'subtitleOverlayAllTracks',
     'subtitleHidden',
     ...shortcutSettingIds,

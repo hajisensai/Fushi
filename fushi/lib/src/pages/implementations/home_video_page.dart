@@ -2077,8 +2077,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 「已更新未看」行的订阅→合集解析输入（新 Drift 订阅：条目→任务、元数据身份→
   /// 刮削作品；旧 AniList JSON 订阅：anilistId），纯逻辑在
-  /// [subscribedVideoCollectionIds]。订阅数量是个位数到几十，逐订阅查条目/作品
-  /// 身份的开销可忽略，不值得为它加全表 DAO。
+  /// [subscribedVideoCollectionIds]。订阅数量是个位数到几十，逐订阅查条目的开销
+  /// 可忽略，不值得为它加全表 DAO。
   Future<Set<int>> _loadSubscribedCollectionIds(
     FushiDatabase db,
     AppModel appModel,
@@ -2088,24 +2088,29 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         .getVideoDownloadSubscriptions();
     final Map<String, List<VideoDownloadSubscriptionItemRow>>
     itemsBySubscription = <String, List<VideoDownloadSubscriptionItemRow>>{};
-    final Map<String, int> collectionIdByProviderIdentity = <String, int>{};
     for (final VideoDownloadSubscriptionRow sub in subscriptions) {
       itemsBySubscription[sub.subscriptionId] = await db
           .getVideoDownloadSubscriptionItems(sub.subscriptionId);
-      final String? provider = sub.metadataProvider;
-      final String? externalId = sub.externalId;
-      if (provider == null || externalId == null) continue;
-      final String key = providerIdentityKey(provider, externalId);
-      if (collectionIdByProviderIdentity.containsKey(key)) continue;
-      final VideoMetadataWorkRow? work = await db
-          .getVideoMetadataWorkByProviderIdentity(
-            provider: provider,
-            externalId: externalId,
-          );
-      if (work?.collectionId case final int cid) {
-        collectionIdByProviderIdentity[key] = cid;
-      }
     }
+    final Map<String, int> collectionIdByProviderIdentity = <String, int>{
+      for (final MapEntry<
+            ({String provider, String externalId}),
+            VideoMetadataWorkRow
+          >
+          work
+          in (await db.getVideoMetadataWorksByProviderIdentities(
+            <({String provider, String externalId})>[
+              for (final VideoDownloadSubscriptionRow sub in subscriptions)
+                if ((sub.metadataProvider, sub.externalId) case (
+                  final String provider,
+                  final String externalId,
+                ))
+                  (provider: provider, externalId: externalId),
+            ],
+          )).entries)
+        providerIdentityKey(work.key.provider, work.key.externalId):
+            ?work.value.collectionId,
+    };
     // 只取解析用得到的任务：订阅条目指向的（主键）+ 与订阅同一元数据身份的（v184
     // 身份索引），不拿全表（BUG-5873）。身份查询按 videoIdentityFold 筛（原样相等必然命中），精确比对在
     // [subscribedVideoCollectionIds] 里照旧做。

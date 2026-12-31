@@ -1737,7 +1737,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     if (link.lostFor case final Duration lost) {
       return (
         atMs: now - lost.inMilliseconds,
-        why: link.downWhy,
+        // Not CloudLink.downWhy: that says for how long, another each second.
+        why: 'the cloud machine went silent',
         kind: SchedCloudMiss.unasked,
       );
     }
@@ -1847,6 +1848,10 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 /// Never the other way: a reserve comes to a round that the first one's
 /// machines began, so what it needs is compiled there already, and the first
 /// one's machines are to run no code of its mailbox.
+///
+/// Every scheduler with both mailboxes has one, on one machine or several: a
+/// copy that another got ahead of fails ([CloudBox.copyFrom]), and the next
+/// look tells what is there.
 class SchedCloudNativeMirror {
   SchedCloudNativeMirror({
     required this.pools,
@@ -1930,6 +1935,7 @@ class SchedCloudNativeMirror {
                 origin,
                 e.key,
                 as: as,
+                expect: has[as] ?? '',
                 within: const Duration(minutes: 10),
               );
               log(

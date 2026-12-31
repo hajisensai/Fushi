@@ -1191,7 +1191,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 本页重建完之后 +1，详情页订阅它重算「继续阅读」（4h4uGUck4k）。书架映射重载
   /// 完（[_loadShelfMaps]）也 +1：详情页 hero 借的成员刮削资料 / 背景图
   /// （`collectionSeriesFallback`，含「获取各卷封面与横幅」贴上的横幅，BUG-6012）
-  /// 读的就是这些映射。
+  /// 读的就是这些映射。单本详情页同样订阅它重取书架侧状态
+  /// （[BookDetailPage.shelfChanges]）。
   final ValueNotifier<int> _memberInfoRevision = ValueNotifier<int>(0);
 
   void _bumpMemberInfoRevision() {
@@ -1229,6 +1230,14 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       fushiBooksProvider(JapaneseLanguage.instance),
       (_, __) => _bumpMemberInfoRevision(),
     );
+    // 导入 / 移除有声书只动字幕书单：详情页要换一张卡（[_shelfCardFor]）。漫画书架
+    // 没有字幕书卡。
+    if (!_mangaOnly) {
+      ref.listen<AsyncValue<List<SrtBook>>>(
+        srtBooksProvider,
+        (_, __) => _bumpMemberInfoRevision(),
+      );
+    }
     // 读完集的唯一驱动：[completedEpubBookKeysProvider] 是 `epub_books.completed_at`
     // 的 drift watch 流，任何写口（本页菜单 / 批量、阅读器读到末尾、ctl / AI ops、
     // 互联同步）写库后都会推新值。这里同步本页镜像并重绘（卡片角标 / 概览统计 /
@@ -4883,7 +4892,16 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         item: item,
         showShelfMenu: () async {
           if (!mounted) return;
-          await _showEpubItemMenu(item, fromDetailPage: true);
+          await _showEpubItemMenu(
+            _shelfCardFor(bookKey: bookKey)?.item ?? item,
+            fromDetailPage: true,
+          );
+        },
+        siblingTarget: (String key) {
+          final _DetailCard? card = mounted
+              ? _shelfCardFor(bookKey: key)
+              : null;
+          return card == null ? null : _mangaSeriesTarget(key, card.item);
         },
         // 刮削要打第三方 API，属「在线服务」模块（与书卡菜单 / 书详情页同一道门）。
         scrape: _moduleVisibility.isEnabled(ModuleId.services)
@@ -5126,147 +5144,117 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// EPUB / 漫画 / PDF 单本的元数据详情页（书卡菜单「详情」）。主按钮 = 点书卡
-  /// （[_openEpubCard]，漫画先进作品页）；刮削 = 书卡菜单同一个流程。书架侧状态
-  /// 每次按 mediaIdentifier 从当前可见列表现取，读完 / 改名回来即时反映。
+  /// （[_openEpubCard]，漫画先进作品页）；刮削 = 书卡菜单同一个流程。
   Future<void> _openEpubDetail(MediaItem item) async {
     Navigator.pop(context);
     await _pushEpubDetail(item);
   }
 
   /// 推 EPUB / 漫画 / PDF 单本的详情页（书卡菜单「详情」与点刮削过的书卡共用）。
-  Future<void> _pushEpubDetail(MediaItem item) async {
-    MediaItem current() {
-      for (final MediaItem it in _visibleEpubBooks) {
-        if (it.mediaIdentifier == item.mediaIdentifier) return it;
-      }
-      return item;
-    }
+  Future<void> _pushEpubDetail(MediaItem item) =>
+      _pushBookDetail((item: item, srt: null, book: item));
 
-    await _pushBookDetail(
-      snapshot: () {
-        final MediaItem it = current();
-        final String? bookKey = _parseBookKey(it.mediaIdentifier);
-        final bool completed =
-            bookKey != null && _completedBookKeys.contains(bookKey);
-        return BookDetailSnapshot.fromShelf(
-          title: mediaSource.getDisplayTitleFromMediaItem(it),
-          author: it.author,
-          cover: _bookDetailCover(it),
-          position: it.position,
-          duration: it.duration,
-          markedRead: completed,
-        );
-      },
-      loadDetail: () async {
-        final ItemScrapeKey? key = await itemScrapeKeyForBook(
-          appModel.database,
-          item,
-        );
-        return key == null
-            ? ItemScrapeDetail.empty
-            : ItemScrapeDetail.load(appModel.database, key);
-      },
-      onOpen: () => _openEpubCard(current()),
-      bookKey: _parseBookKey(item.mediaIdentifier) ?? '',
-      target: () => _BookMenuTarget.bookCard(
-        item: current(),
-        bookKey: _parseBookKey(item.mediaIdentifier) ?? '',
-        menuContext: null,
-        fromDetailPage: true,
-      ),
-      manage: () => _showEpubItemMenu(current(), fromDetailPage: true),
-      scrapeItem: current,
-      bannerKey: () => itemScrapeKeyForBook(appModel.database, item),
-    );
-  }
-
-  /// 字幕书 / 有声书单本的详情页（SRT 卡菜单「详情」）：刮削数据先认自己的
-  /// `(srt, uid)`，没有再退到配对 EPUB（与书架色块 [_itemScrapeKeyForSrt] 同口径）。
+  /// 字幕书 / 有声书单本的详情页（SRT 卡菜单「详情」）。
   Future<void> _openSrtDetail(BuildContext dialogContext, SrtBook book) async {
     Navigator.pop(dialogContext);
     await _pushSrtDetail(book);
   }
 
   /// 推字幕书 / 有声书单本的详情页（SRT 卡菜单「详情」与点刮削过的 SRT 卡共用）。
-  Future<void> _pushSrtDetail(SrtBook book) async {
-    SrtBook current() {
-      for (final SrtBook b in _visibleSrtBooks) {
-        if (b.uid == book.uid) return b;
-      }
-      return book;
-    }
+  Future<void> _pushSrtDetail(SrtBook book) => _pushBookDetail(
+    _shelfCardFor(bookKey: book.bookKey, srtUid: book.uid) ??
+        (item: _srtBookMediaItem(book), srt: book, book: null),
+  );
 
-    await _pushBookDetail(
-      snapshot: () {
-        final SrtBook b = current();
-        final MediaItem srtItem = _srtBookMediaItem(b);
-        final bool completed =
-            b.bookKey.isNotEmpty && _completedBookKeys.contains(b.bookKey);
-        return BookDetailSnapshot.fromShelf(
-          title: mediaSource.getDisplayTitleFromMediaItem(srtItem),
-          author: srtItem.author,
-          cover: _bookDetailCover(srtItem),
-          position: srtItem.position,
-          duration: srtItem.duration,
-          markedRead: completed,
-        );
-      },
-      loadDetail: () async {
-        final ItemScrapeDetail own = await ItemScrapeDetail.load(
-          appModel.database,
-          ItemScrapeKey(MediaKind.srt, book.uid),
-        );
-        if (!own.isEmpty || book.bookKey.isEmpty) return own;
-        final String? uid = await appModel.database.resolveEpubBookUid(
-          book.bookKey,
-        );
-        return uid == null || uid.isEmpty
-            ? own
-            : ItemScrapeDetail.load(
-                appModel.database,
-                ItemScrapeKey(MediaKind.epub, uid),
-              );
-      },
-      onOpen: () => _openSrtBook(current()),
-      bookKey: book.bookKey,
-      srtUid: book.uid,
-      target: () => _BookMenuTarget.srtCard(
-        book: current(),
-        item: _srtBookMediaItem(current()),
-        menuContext: null,
-        fromDetailPage: true,
-      ),
-      manage: () => _showSrtBookDialog(current(), fromDetailPage: true),
-      scrapeItem: () => _srtBookMediaItem(current()),
-      // 横幅写到详情页实际显示的那份资料上（与上面 loadDetail 同一个判据）：自己
-      // 没有刮削数据时是配对 EPUB 的，否则写到自己身上会把配对书的资料挡掉。
-      bannerKey: () async {
-        final ItemScrapeKey own = ItemScrapeKey(MediaKind.srt, book.uid);
-        if (book.bookKey.isEmpty ||
-            !(await ItemScrapeDetail.load(appModel.database, own)).isEmpty) {
-          return own;
-        }
-        final String? uid = await appModel.database.resolveEpubBookUid(
-          book.bookKey,
-        );
-        return uid == null || uid.isEmpty
-            ? own
-            : ItemScrapeKey(MediaKind.epub, uid);
-      },
-    );
+  /// 这本书此刻由书架上哪张卡代表：有配对有声书就是有声书卡（它顶替原书卡，
+  /// [ReaderFushiSource.audiobookShadowedBookKeys]），否则是书卡；[srtUid] 点名的字幕书
+  /// 还在就是它自己。导入 / 移除有声书会换卡，所以不存、每次现判。
+  ///
+  /// 数据源是**没筛过**的全量书单，不是 [_visibleEpubBooks] / [_visibleSrtBooks]：搜索词、
+  /// 标签、阅读状态只裁网格，不该让已经打开的详情页（或同系列的另一卷）找不到书。
+  _DetailCard? _shelfCardFor({required String bookKey, String? srtUid}) {
+    final List<SrtBook> srtBooks = _mangaOnly
+        ? const <SrtBook>[]
+        : ref.read(srtBooksProvider).valueOrNull ?? const <SrtBook>[];
+    final SrtBook? own = srtUid == null
+        ? null
+        : srtBooks.where((SrtBook b) => b.uid == srtUid).firstOrNull;
+    final String key = own?.bookKey ?? bookKey;
+    MediaItem? book;
+    SrtBook? paired;
+    if (key.isNotEmpty) {
+      final List<MediaItem>? books = ref
+          .read(fushiBooksProvider(JapaneseLanguage.instance))
+          .valueOrNull;
+      book = books
+          ?.where((MediaItem it) => _parseBookKey(it.mediaIdentifier) == key)
+          .firstOrNull;
+      final List<SrtBook> pairs = srtBooks
+          .where((SrtBook b) => b.bookKey == key)
+          .toList();
+      final String? source = book?.mediaSourceIdentifier;
+      final Set<String> shadowed = ReaderFushiSource.audiobookShadowedBookKeys(
+        pairs,
+        formatOf: (_) => source == null
+            ? null
+            : ReaderFushiSource.formatForMediaSourceKey(source),
+      );
+      if (shadowed.contains(key)) paired = pairs.first;
+    }
+    final SrtBook? srt = own ?? paired;
+    if (srt != null) {
+      return (item: _srtBookMediaItem(srt), srt: srt, book: book);
+    }
+    return book == null ? null : (item: book, srt: null, book: book);
   }
 
-  Future<void> _pushBookDetail({
-    required BookDetailSnapshot Function() snapshot,
-    required Future<ItemScrapeDetail> Function() loadDetail,
-    required Future<void> Function() onOpen,
-    required String bookKey,
-    required _BookMenuTarget Function() target,
-    required Future<void> Function() manage,
-    required MediaItem Function() scrapeItem,
-    required Future<ItemScrapeKey?> Function() bannerKey,
-    String? srtUid,
-  }) async {
+  /// 详情页的刮削资料与横幅挂在哪个条目上：字幕书先认自己的 `(srt, uid)`，没有资料再
+  /// 退到配对 EPUB（与书架色块 [_itemScrapeKeyForSrt] 同口径）。读资料与写横幅共用
+  /// 这一个判据，否则横幅写到自己身上会把配对书的资料挡掉。
+  Future<ItemScrapeKey?> _detailScrapeKey(
+    FushiDatabase db,
+    _DetailCard card,
+  ) async {
+    final SrtBook? srt = card.srt;
+    if (srt == null) return itemScrapeKeyForBook(db, card.item);
+    final ItemScrapeKey own = ItemScrapeKey(MediaKind.srt, srt.uid);
+    if (srt.bookKey.isEmpty ||
+        !(await ItemScrapeDetail.load(db, own)).isEmpty) {
+      return own;
+    }
+    final String? uid = await db.resolveEpubBookUid(srt.bookKey);
+    return uid == null || uid.isEmpty
+        ? own
+        : ItemScrapeKey(MediaKind.epub, uid);
+  }
+
+  /// 推单本详情页。[opened] 只定这本书的身份与首帧；之后页面上的每一项（书名、进度、
+  /// 动作、打开方式）都从 [_shelfCardFor] 现取。
+  Future<void> _pushBookDetail(_DetailCard opened) async {
+    final String bookKey =
+        opened.srt?.bookKey ?? _parseBookKey(opened.item.mediaIdentifier) ?? '';
+    final String? srtUid = opened.srt?.uid;
+    // 找不到只有两种：书刚被删（[BookDetailPage.exists] 随后让页面退出），或本页已经
+    // 销毁、读不了书单。两种都停在最后一次取到的那张卡。
+    _DetailCard last = opened;
+    _DetailCard card() => last = mounted
+        ? _shelfCardFor(bookKey: bookKey, srtUid: srtUid) ?? last
+        : last;
+    BookDetailSnapshot snapshot() {
+      final _DetailCard c = card();
+      final bool completed =
+          bookKey.isNotEmpty && _completedBookKeys.contains(bookKey);
+      return BookDetailSnapshot.fromShelf(
+        title: mediaSource.getDisplayTitleFromMediaItem(c.item),
+        // 有声书卡不带作者（真值在配对书上）。
+        author: c.item.author ?? c.book?.author,
+        cover: _bookDetailCover(c.item),
+        position: c.item.position,
+        duration: c.item.duration,
+        markedRead: completed,
+      );
+    }
+
     final FushiDatabase db = appModel.database;
     // 菜单里的动作先看本页还在不在：详情页开着时书架可能已经被切走。
     VoidCallback? guarded(VoidCallback? run) => run == null
@@ -5282,20 +5270,46 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         zoomFromCard: true,
         builder: (BuildContext context) => BookDetailPage(
           snapshot: snapshot,
-          loadDetail: loadDetail,
+          loadDetail: () async {
+            final ItemScrapeKey? key = await _detailScrapeKey(db, card());
+            return key == null
+                ? ItemScrapeDetail.empty
+                : ItemScrapeDetail.load(db, key);
+          },
           changes: _bookDetailChanges,
-          onOpen: onOpen,
+          shelfChanges: _memberInfoRevision,
+          onOpen: () {
+            final _DetailCard c = card();
+            return switch (c.srt) {
+              final SrtBook srt => _openSrtBook(srt),
+              null => _openEpubCard(c.item),
+            };
+          },
           loadExtras: () => loadBookDetailExtras(
             db,
             bookKey: bookKey,
             title: snapshot().title,
-            statKeys: <String>{?srtUid},
+            statKeys: <String>{?srtUid, ?card().srt?.uid},
           ),
           exists: () async =>
               (bookKey.isNotEmpty && await db.getEpubBook(bookKey) != null) ||
               (srtUid != null && await db.getSrtBookByUid(srtUid) != null),
           shelfActions: () {
-            final _BookMenuTarget t = target();
+            final _DetailCard c = card();
+            final SrtBook? srt = c.srt;
+            final _BookMenuTarget t = srt == null
+                ? _BookMenuTarget.bookCard(
+                    item: c.item,
+                    bookKey: bookKey,
+                    menuContext: null,
+                    fromDetailPage: true,
+                  )
+                : _BookMenuTarget.srtCard(
+                    book: srt,
+                    item: c.item,
+                    menuContext: null,
+                    fromDetailPage: true,
+                  );
             final _BookAudioEntries audio = _bookAudioEntries(
               t,
               _moduleVisibility,
@@ -5308,13 +5322,16 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               makeAudio: guarded(audio.makeAudiobook),
               track: guarded(_bookTrackingEntry(t, _moduleVisibility)),
               manage: () async {
-                if (mounted) await manage();
+                if (!mounted) return;
+                await (srt == null
+                    ? _showEpubItemMenu(c.item, fromDetailPage: true)
+                    : _showSrtBookDialog(srt, fromDetailPage: true));
               },
             );
           },
           onOpenSection: bookKey.isEmpty
               ? null
-              : (int section) => _openBookSection(scrapeItem(), section),
+              : (int section) => _openBookSection(card().item, section),
           onOpenFavorite: (FavoriteSentence f) =>
               FavoriteOriginNavigator.openFavoriteSentence(
                 context: context,
@@ -5351,9 +5368,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                     self: (kind: MediaLinkKind.book, key: bookKey),
                   ),
                 ),
-          onScrape: canScrape ? () => _scrapeBookItem(scrapeItem()) : null,
-          onBanner: () =>
-              _openBookBanner(key: bannerKey, title: snapshot().title),
+          onScrape: canScrape ? () => _scrapeBookItem(card().item) : null,
+          onBanner: () => _openBookBanner(
+            key: () => _detailScrapeKey(db, card()),
+            title: snapshot().title,
+          ),
         ),
       ),
     );
@@ -5395,14 +5414,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 详情页「同系列」点一卷：开那一卷自己的详情页。
   Future<void> _openDetailVolume(String bookKey) async {
-    for (final SrtBook book in _visibleSrtBooks) {
-      if (book.bookKey == bookKey) return _pushSrtDetail(book);
-    }
-    for (final MediaItem item in _visibleEpubBooks) {
-      if (_parseBookKey(item.mediaIdentifier) == bookKey) {
-        return _pushEpubDetail(item);
-      }
-    }
+    final _DetailCard? card = _shelfCardFor(bookKey: bookKey);
+    if (card != null) await _pushBookDetail(card);
   }
 
   /// 书 / 漫画 / 字幕书详情页「横幅…」：装配来源（在线来源跟刮削同一道「在线服务」
@@ -5626,6 +5639,11 @@ String _remoteSrtSelectionKey(RemoteAudiobookInfo book) =>
 bool _isRemoteSelectionKey(String key) =>
     key.startsWith(_kRemoteBookSelectionPrefix) ||
     key.startsWith(_kRemoteSrtSelectionPrefix);
+
+/// 详情页上代表一本书的那张书架卡（`_shelfCardFor`）：[item] 是卡片的条目（有声书 /
+/// 字幕书卡是 `_srtBookMediaItem`），[srt] 是字幕书那一行（书卡为 null），[book] 是配对
+/// 的书单条目（没有书行的字幕书为 null）。
+typedef _DetailCard = ({MediaItem item, SrtBook? srt, MediaItem? book});
 
 /// [srt]/[epub]/[remote] 恰有一个非空。「最近阅读」量纲不在槽里——由页面级
 /// `_lastReadAtByBookKey`（reader_positions.updatedAt）按 bookKey 查（BUG-777）。
