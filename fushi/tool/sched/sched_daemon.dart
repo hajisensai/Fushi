@@ -76,6 +76,7 @@ import '../test_flow/dist_fault_ledger.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_commands.dart' show heavyProjectId;
 import '../test_flow/heavy_project_consent.dart' show heavyProjectMayUpload;
+import '../test_flow/session_machine.dart' show isSessionMachine;
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
@@ -86,6 +87,7 @@ import 'sched_cloud_standing.dart';
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
 import 'sched_checkout_records.dart' show schedCheckoutPrepareMs;
+import 'sched_keep.dart';
 import 'sched_launch.dart';
 import 'sched_auto_gate.dart';
 import 'sched_model.dart';
@@ -645,9 +647,13 @@ class _Task {
   /// _Round.placeReclaimed).
   bool get preparing => !local && ranUs == 0 && !killed;
 
-  /// It is being stopped, and others have its units: nothing of its job is
-  /// left with it.
-  bool get givenUp => killed && units.isEmpty;
+  /// Others have its units and it is being stopped, or gets its slot ready for
+  /// whoever comes next ([SchedDaemon._stopTask]): nothing of its job is left
+  /// with it.
+  bool get givenUp => (killed || preparing) && units.isEmpty;
+
+  /// The commit its slot gets ready for; null for a guest's.
+  String? commit;
   RandomAccessFile? slotLock;
 
   /// The grant lock file this local task's holder takes (`hold`), null
@@ -941,6 +947,9 @@ class SchedSlotHolder {
   }
 }
 
+/// A batch on a cloud machine ([SchedDaemon._keptIdle]).
+typedef _CloudUse = ({String node, SchedUse use});
+
 class _Foreign {
   const _Foreign(this.slot, this.mb, this.label, this.pid);
   final int slot;
@@ -1017,6 +1026,7 @@ class SchedDaemon {
        localExecutables =
            localExecutables ??
            (() => schedProbeLocalExecutables(environment: environment)) {
+    attended = !isSessionMachine(launchEnv);
     final MemorySnapshot? memory = readMemorySnapshot();
     slots = localSlots ?? heavySlotCount(memory, env);
     budgetMb = budgetUnlimited
@@ -1026,6 +1036,9 @@ class SchedDaemon {
 
   final Directory stateDir;
   final Directory heavyDir;
+
+  /// [SchedNode.attended] of this machine.
+  late final bool attended;
 
   /// The daemon's own environment: [launchEnv] with FUSHI_HEAVY_DIR naming
   /// [heavyDir], the state it serves.
@@ -1723,6 +1736,9 @@ class SchedDaemon {
       journals.first,
       since: DateTime.now().subtract(kSchedMeasuredWindow),
     )) {
+      if (r.outcome != SchedTaskOutcome.reclaimed) {
+        _noteCloudUse(r.node, r.startedUs, r.endedUs);
+      }
       if (r.overheadMs case final int ms) _noteMs(_overheads, r.node, ms);
       if (r.prepareMs case final int ms) {
         _noteMs(r.fresh ? _freshPrepares : _prepares, r.node, ms);
@@ -1808,6 +1824,19 @@ class SchedDaemon {
       final int past = heavyPadMb(e.value);
       if (past > (out[e.key] ?? 0)) out[e.key] = past;
     }
+    if (node == kSchedLocalNode && !attended) {
+      // Nothing measures a batch here (test_flow/step_processes.dart: Windows
+      // does) nor holds it to a ceiling, and the job's own figure is no
+      // measurement: 7680 MB, where one in twenty took more than 10160 on the
+      // cloud machines, which are of the same kind as this one.
+      for (final SchedCloudProvider p in SchedCloudProvider.values) {
+        _measuredOn(p.prefix).forEach((String key, int mb) {
+          if (_peaks[kSchedLocalNode]?.containsKey(key) ?? false) return;
+          final int held = math.min(mb, budgetMb ?? mb);
+          if (held > (out[key] ?? 0)) out[key] = held;
+        });
+      }
+    }
     return out;
   }
 
@@ -1827,6 +1856,9 @@ class SchedDaemon {
       infra: infra,
       exitCode: exitCode,
     );
+    if (outcome != SchedTaskOutcome.reclaimed) {
+      _noteCloudUse(t.node, t.startedUs, _nowUs);
+    }
     final int? spawning =
         j != null &&
             t.kind == SchedJobKind.test &&
@@ -2490,6 +2522,7 @@ class SchedDaemon {
   /// leaves for having nothing to do (BUG-6491).
   void _expectNodes() {
     if (!drivesRemotes) return;
+    final Set<String> kept = _keptIdle();
     SchedWorld? world;
     for (final _RemoteNode n in _remotes.values) {
       final SchedRemote r = n.remote;
@@ -2504,7 +2537,58 @@ class SchedDaemon {
             schedWaitingFor(node, world.jobs, nodes: world.nodes) >
             Duration.zero;
       }
-      if (work) (r as SchedWakeable).expect();
+      if (work || kept.contains(n.name)) (r as SchedWakeable).expect();
+    }
+  }
+
+  /// The idle cloud machines worth keeping for what comes next
+  /// (sched_keep.dart).
+  Set<String> _keptIdle() {
+    if (!drivesRemotes || _retiring) return const <String>{};
+    final int now = _nowUs;
+    final Set<String> out = <String>{};
+    for (final SchedCloudProvider p in SchedCloudProvider.values) {
+      final List<_CloudUse>? uses = _cloudUses[p];
+      if (uses == null) continue;
+      uses.removeWhere(
+        (_CloudUse u) => now - u.use.toUs > kSchedKeepWindow.inMicroseconds,
+      );
+      final Map<String, int> last = <String, int>{};
+      for (final _CloudUse u in uses) {
+        last[u.node] = math.max(last[u.node] ?? 0, u.use.toUs);
+      }
+      int atWork = 0;
+      final Map<String, int> idle = <String, int>{};
+      for (final (_RemoteNode n, _) in _cloudNodes(p)) {
+        if (n.leaving != null || !n.healthy) continue;
+        if (_tasks.values.any((_Task t) => t.node == n.name)) {
+          atWork++;
+        } else if (last[n.name] case final int us) {
+          idle[n.name] = us;
+        }
+      }
+      out.addAll(
+        schedKept(
+          uses.map((_CloudUse u) => u.use),
+          idleSinceUs: idle,
+          atWork: atWork,
+          nowUs: now,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// What ran on the cloud machines of late, by provider.
+  final Map<SchedCloudProvider, List<_CloudUse>> _cloudUses =
+      <SchedCloudProvider, List<_CloudUse>>{};
+
+  void _noteCloudUse(String node, int fromUs, int toUs) {
+    if (SchedCloudProvider.ofNode(node) case final SchedCloudProvider p) {
+      (_cloudUses[p] ??= <_CloudUse>[]).add((
+        node: node,
+        use: (fromUs: fromUs, toUs: toUs),
+      ));
     }
   }
 
@@ -2989,8 +3073,26 @@ class SchedDaemon {
 
   /// Stops a running task: remote ones are killed, local ones are told to
   /// stop (the client still reports localDone).
+  ///
+  /// One whose slot is still getting ready only loses its units: what is done
+  /// there so far -- the packages, the libraries, the snapshot -- is the
+  /// machine's, not the job's, and whatever runs there next begins with it.
+  /// Stopped, it was done all over: 2026-12-31 two machines ended 158 s into
+  /// the 182 it takes, and began again from nothing 40 ms later for the next
+  /// job; nine of them the evening before, for a job sent again ten seconds
+  /// later. Going on is never longer for that one by more than getting from one
+  /// commit to another takes, and sooner by all that was done before.
   void _stopTask(_Task t, SchedTaskOutcome why) {
-    if (t.killed) return;
+    if (t.killed || t.givenUp) return;
+    if (_goesOnGettingReady(t)) {
+      t
+        ..stoppedAs = why
+        ..units.clear()
+        ..duplicateOf = null
+        ..estMs = t.prepareEstMs;
+      _jobs[t.job]?.tasks.remove(t.id);
+      return;
+    }
     t.killed = true;
     t.stoppedAs = why;
     if (t.local) {
@@ -3000,6 +3102,10 @@ class SchedDaemon {
       }
       return;
     }
+    _killRemote(t);
+  }
+
+  void _killRemote(_Task t) {
     final _RemoteNode? n = _remotes[t.node];
     if (n == null) return;
     unawaited(
@@ -3009,6 +3115,25 @@ class SchedDaemon {
             (Object e) => _log('${schedSlotLabel(t.node, t.slot)} kill: $e'),
           ),
     );
+  }
+
+  /// Whether [t], not needed any more, gets its slot ready all the same. Not a
+  /// guest's, whose snapshot may no longer be sent, nor the trial of a node that
+  /// kept failing, nor on one that is leaving or for a daemon that is.
+  bool _goesOnGettingReady(_Task t) =>
+      t.preparing &&
+      t.commit != null &&
+      !t.trial &&
+      !_retiring &&
+      _remotes[t.node]?.leaving == null;
+
+  /// Ends what gets ready for nobody ([_stopTask]) on [node], or anywhere.
+  void _stopGettingReady([String? node]) {
+    for (final _Task t in _tasks.values.toList()) {
+      if (t.killed || !t.givenUp || (node != null && t.node != node)) continue;
+      t.killed = true;
+      _killRemote(t);
+    }
   }
 
   void _finishTask(
@@ -3284,7 +3409,7 @@ class SchedDaemon {
   /// Whether anything waits for a slot to begin: pending, or booked on one
   /// that is still getting ready.
   bool get _anyUnbegun =>
-      _tasks.values.any((_Task t) => t.preparing) ||
+      _tasks.values.any((_Task t) => t.preparing && !t.givenUp) ||
       _jobs.values.any(
         (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
       );
@@ -3353,6 +3478,7 @@ class SchedDaemon {
     slots: slots,
     lightSlots: kLightSlotCount,
     memBudgetMb: budgetMb,
+    attended: attended,
     speed: _liveSpeed(kSchedLocalNode, now),
     loadMs: _loadMsOn(kSchedLocalNode, now),
     measuredMb: _measuredOn(kSchedLocalNode),
@@ -3439,7 +3565,17 @@ class SchedDaemon {
           },
           warm: <int, String>{
             for (int i = 0; i < n.remote.slots; i++)
-              if (n.remote.warmCommit(i) case final String c) i: c,
+              if (_tasks.values
+                          .where(
+                            (_Task t) =>
+                                t.node == n.name && t.slot == i && t.preparing,
+                          )
+                          .firstOrNull
+                          ?.commit ??
+                      n.remote.warmCommit(i)
+                  case final String c)
+                // Once it is free: what it is getting ready for.
+                i: c,
           },
         ),
     ];
@@ -4167,7 +4303,8 @@ class SchedDaemon {
             slotLock: lock,
           )
           ..trial = trial
-          ..prepareEstMs = p.prepareMs;
+          ..prepareEstMs = p.prepareMs
+          ..commit = local || j.snapshot!.guest ? null : j.snapshot!.commit;
     if (local && _restedHere(now)) {
       _speeds.remove(kSchedLocalNode);
       _loads.remove(kSchedLocalNode);
@@ -4784,13 +4921,30 @@ class SchedDaemon {
         t.prepareMs = ms;
         _noteMs(t.fresh ? _freshPrepares : _prepares, n.name, ms);
       }
-      if (t.preparing) _chooseUnits(t, j);
+      if (t.preparing && !t.givenUp) _chooseUnits(t, j);
+      final bool forNobody = t.givenUp;
       t.ranUs = _nowUs;
       n.busyStreak.remove(t.slot);
       n.neverReady.remove(t.slot);
       _prepared(j, n.name);
+      if (forNobody && !t.killed) {
+        _log(
+          '${schedSlotLabel(n.name, t.slot)} ${t.id} is ready, for whoever '
+          'comes next',
+        );
+        _finishTask(t, infra: 'ready with nothing left to run');
+        _kick();
+        return;
+      }
     } on SchedRemoteFailure catch (f) {
       late.cancel();
+      if (t.givenUp && !t.killed) {
+        // The snapshot's repository may be gone with its job: no word on the
+        // node. The next batch there finds out what is wrong with it.
+        _finishTask(t, infra: '${f.kind.name}: ${f.message}');
+        _kick();
+        return;
+      }
       if (!t.killed &&
           f.kind != SchedRemoteFailureKind.busy &&
           f.kind != SchedRemoteFailureKind.taken) {
@@ -5131,9 +5285,14 @@ class SchedDaemon {
     // At least that long: what is known of it from now on.
     t.prepareMs = limit.inMilliseconds;
     _noteMs(t.fresh ? _freshPrepares : _prepares, n.name, limit.inMilliseconds);
+    final bool forNobody = t.givenUp;
     _backToPending(j, t.units);
-    t.units.clear();
-    _stopTask(t, SchedTaskOutcome.infra);
+    t
+      ..units.clear()
+      ..killed = true
+      ..stoppedAs ??= SchedTaskOutcome.infra;
+    _killRemote(t);
+    if (forNobody) return;
     _send(j, 'note', <String, Object?>{
       'text':
           '${n.name}: not ready after ${limit.inMinutes} min; its units go '
@@ -5674,6 +5833,7 @@ class SchedDaemon {
         if (n.leaving != how) {
           n.leaving = how;
           _log('${n.name}: ${how.name} in the config once its work here ends');
+          _stopGettingReady(n.name);
         }
         continue;
       }
@@ -5728,7 +5888,10 @@ class SchedDaemon {
   void _ensureProbing() {
     if (!drivesRemotes) return;
     _probeTimer ??= Timer.periodic(probeEvery, (_) {
-      if (_sessions.isNotEmpty) _guard('probe', _probeAll);
+      // A machine is kept only by who still hears of it.
+      if (_sessions.isNotEmpty || _keptIdle().isNotEmpty) {
+        _guard('probe', _probeAll);
+      }
     });
     final int now = _nowUs;
     if (_remotes.values.any(
@@ -6042,6 +6205,7 @@ class SchedDaemon {
     if (_sessions.isEmpty &&
         _tasks.isEmpty &&
         _jobs.isEmpty &&
+        _keptIdle().isEmpty &&
         !(autoGate?.keepsAlive ?? false)) {
       _idleSinceUs ??= now;
       if (now - _idleSinceUs! >= idleExit.inMicroseconds) {
@@ -6071,6 +6235,7 @@ class SchedDaemon {
     if (_retiring || _stopped) return;
     _retiring = true;
     _log('retiring: $why');
+    _stopGettingReady();
     autoGate?.retire();
     SchedEndpoint.deleteIfOurs(stateDir, token);
     _releaseDaemonLock();
