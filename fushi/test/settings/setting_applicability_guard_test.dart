@@ -77,9 +77,8 @@ String? _referencedName(Expression e) => switch (e) {
 /// [e] 是不是 `SettingApplicability(...)` 构造（`const` / `new` 前缀的是
 /// [InstanceCreationExpression]，裸写的在未解析语法树里是无接收者的 [MethodInvocation]）。
 bool _constructsApplicability(Expression e) => switch (e) {
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme == _kApplicabilityType &&
-        constructorName.name == null,
+  InstanceCreationExpression() =>
+    constructedNameOf(e) == (type: _kApplicabilityType, constructor: null),
   MethodInvocation(:final SimpleIdentifier methodName) =>
     isBareCall(e) && methodName.name == _kApplicabilityType,
   _ => false,
@@ -87,8 +86,7 @@ bool _constructsApplicability(Expression e) => switch (e) {
 
 /// 构造调用的类型名（`const X(...)` / `X(...)`）；不是构造返回 null。
 String? _constructedType(AstNode? node) => switch (node) {
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme,
+  InstanceCreationExpression() => constructedNameOf(node).type,
   final MethodInvocation call when isBareCall(call) => call.methodName.name,
   _ => null,
 };

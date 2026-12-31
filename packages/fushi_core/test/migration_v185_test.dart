@@ -4,6 +4,7 @@
 //    新列为 NULL；仓层类型化入口读写往返。
 // 2. 受管文件触发器按新账本声明重建（`video_path` / `playlist_json` 进视频行的入队触发器）。
 // 3. 缓存根里的存量选择器副本搬进 `imported_videos`、整库改写、登记账本；系统已清掉的保留原值。
+//    从真实的 v182 / v183 / v184 结构各升一次：后面台阶才建的表这时还不存在。
 // 4. 互联配对列表：认领实体化 hostId（只认指纹 / 行内凭据证据）、全局回落凭据实体化后删键。
 import 'dart:convert';
 import 'dart:io';
@@ -13,7 +14,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_core/src/database/migrations/v185/pairing_credentials.dart';
 import 'package:fushi_core/src/database/migrations/v185/picked_video_copies.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:test/test.dart';
+
+import 'support/schema_snapshot.dart';
 
 const List<String> _videoBookTriggers = <String>[
   'managed_file_intake_video_book_ai',
@@ -48,6 +52,7 @@ Future<void> _downgradeTo184(FushiDatabase db) async {
     'ALTER TABLE video_download_subscriptions DROP COLUMN subtitle_pin_json',
   );
   await db.customStatement('DROP TABLE music_playlist_file_imports');
+  await db.customStatement('DROP TABLE video_directory_seasons');
   await db.customStatement('PRAGMA user_version = 184');
 }
 
@@ -383,6 +388,75 @@ void main() {
       expect(sql, contains('playlist_json'), reason: trigger);
     }
   });
+
+  // 搬盘与改库都在 v185 这一步做，库此刻只有到 v185 为止的表。[fileMoved] 是上次升级搬完文件、
+  // 没改成库就中断的样子：每次开库都从这里重来，必须能走到头。
+  for (final (int from, bool fileMoved) in <(int, bool)>[
+    (182, false),
+    (183, false),
+    (184, false),
+    (184, true),
+  ]) {
+    test(
+      '选择器副本：真实 v$from 结构的库${fileMoved ? '上次搬完文件就中断，再次' : ''}升到当前版',
+      () async {
+        final String support = p.join(tmp.path, 'support');
+        final String scratch = p.join(tmp.path, 'scratch');
+        const ManagedArea area = ManagedArea(
+          kPickedVideoCopiesArea,
+          StorageRootId.support,
+          'imported_videos',
+        );
+        final StorageRootTable roots = StorageRootTable(<StorageRootId, String>{
+          StorageRootId.support: support,
+          StorageRootId.scratch: scratch,
+        }, managedAreas: ManagedAreaTable(const <ManagedArea>[area]));
+        const String old = 'fushi-root://scratch/Inbox/a.mp4';
+        final String targetRel = v185PickedCopyTargetRel(
+          area,
+          'v1',
+          StoredPath.parse(old) as RootedPath,
+        );
+        final File source = File(p.join(scratch, 'Inbox', 'a.mp4'));
+        final File target = File(
+          p.joinAll(<String>[support, ...targetRel.split('/')]),
+        );
+        (fileMoved ? target : source)
+          ..createSync(recursive: true)
+          ..writeAsStringSync('A');
+
+        final String path = p.join(tmp.path, fushiDatabaseFileName);
+        createSchemaSnapshotDatabase(path, from);
+        final sqlite3.Database raw = sqlite3.sqlite3.open(path);
+        // v183 之前库里存本机绝对路径。
+        raw.execute(
+          'INSERT INTO video_books (book_uid, title, video_path) '
+          "VALUES ('v1', 'v1', ?)",
+          <Object?>[from < 183 ? source.path : old],
+        );
+        raw.close();
+
+        final FushiDatabase db = FushiDatabase(
+          tmp.path,
+          hostContext: DatabaseHostContext.forTests(
+            resolveRoots: () async => roots,
+          ),
+        );
+        addTearDown(db.close);
+        expect(await _userVersion(db), kFushiDbSchemaVersion);
+        expect(
+          (await db
+                  .customSelect('SELECT video_path FROM video_books')
+                  .getSingle())
+              .read<String>('video_path'),
+          StoredPath.inRoot(StorageRootId.support, targetRel).encode(),
+        );
+        expect(target.readAsStringSync(), 'A');
+        expect(source.existsSync(), isFalse);
+        expect(await db.select(db.videoDirectorySeasons).get(), isEmpty);
+      },
+    );
+  }
 
   test('选择器副本：搬完文件、改库前崩溃，重跑按旧值算出同一落点补改写', () async {
     final String support = p.join(tmp.path, 'support');

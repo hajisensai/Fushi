@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-3388：悬浮字幕多句时，上下文行的 per-range 降亮画刷（`SetDrawingEffect`）
 /// 曾在描边 / 投影遍之前就挂在 layout 上——drawing effect 会盖掉 DrawTextLayout
@@ -15,8 +16,7 @@ void main() {
     'windows/runner/floating_lyric_window.cpp',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
-  final int render = src.indexOf('void FloatingLyricWindow::Render()');
-  final String body = src.substring(render);
+  final String body = methodBody(src, 'void FloatingLyricWindow::Render()');
 
   test('描边遍之前清空 layout 上残留的 drawing effect', () {
     final int clear = body.indexOf(RegExp(r'SetDrawingEffect\(\s*nullptr,'));
@@ -30,11 +30,12 @@ void main() {
     final int outline = body.indexOf('for (const D2D1_POINT_2F& off : ring)');
     final int apply = body.indexOf('apply_line_effects();');
     expect(apply, greaterThan(outline), reason: '效果必须在描边遍画完之后才挂');
-    final String afterApply = body.substring(apply);
+
     expect(
       RegExp(
-        r'^apply_line_effects\(\);\s*render_target_->DrawTextLayout\(',
-      ).hasMatch(afterApply),
+            r'apply_line_effects\(\);\s*render_target_->DrawTextLayout\(',
+          ).matchAsPrefix(body, apply) !=
+          null,
       isTrue,
       reason: '挂效果后紧接的必须是填充遍 DrawTextLayout',
     );
@@ -47,11 +48,7 @@ void main() {
       ),
       isTrue,
     );
-    final int wheel = src.indexOf('case WM_MOUSEWHEEL: {');
-    final String wheelBlock = src.substring(
-      wheel,
-      src.indexOf('case WM_SIZE:', wheel),
-    );
+    final String wheelBlock = methodBody(src, 'case WM_MOUSEWHEEL:');
     expect(wheelBlock.contains('follow_current_line_ = false;'), isTrue);
   });
 }

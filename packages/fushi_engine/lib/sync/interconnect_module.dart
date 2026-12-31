@@ -13,10 +13,12 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_engine/sync/interconnect_credential_scope.dart';
 import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
+export 'package:fushi_engine/sync/interconnect_credential_scope.dart';
 export 'package:fushi_engine/sync/interconnect_denial.dart';
 
 /// 一个互联 host 功能。
@@ -359,6 +361,8 @@ bool _pathsOverlap(InterconnectPath a, InterconnectPath b) {
 ///
 /// 1. **认人**——Basic 凭据（无效 → 401 `unauthorized`），或免 Basic 的面上 URL 里的票据（无效 → 403
 ///    `invalid_ticket`），或显式声明的匿名面（配对引导 / 可达性探测）。没认出人的请求问不出任何功能状态。
+///    带作用域的凭据（签给浏览器扩展的）在这一步同时核对路径在不在作用域里（不在 → 403
+///    `credential_scope`）：由 [_authenticate] 一处判，默认拒绝，路由不声明也绕不开。
 /// 2. **功能在不在**（[InterconnectFeature.resolve]）→ 404 `not_available`。
 /// 3. **要不要 TLS**（[InterconnectFeature.tlsRequired]）→ 403 `https_required`。
 /// 4. **是不是已配对设备**（[InterconnectGate.pairedPeer] / [InterconnectGate.ownerDevice]）→ 403
@@ -375,7 +379,7 @@ bool _pathsOverlap(InterconnectPath a, InterconnectPath b) {
 abstract final class InterconnectGate<C> {
   const InterconnectGate._();
 
-  /// 任一有效 Basic 凭据（host 共享 token / 已配对设备 / legacy 行）。
+  /// 任一有效 Basic 凭据（host 共享 token / 已配对设备 / legacy 行；浏览器扩展的凭据只在它的作用域内）。
   static InterconnectGate<InterconnectCaller> credential() =>
       const _CredentialGate();
 
@@ -449,8 +453,13 @@ _admitInOrder<I extends Object, C, H extends Object, R>(
   InterconnectGateAuthority authority,
   R Function(C caller, H? host) grant,
 ) async {
-  final I? identity = await gate.identify(request, authority);
-  if (identity == null) return InterconnectRefused<R>._(gate.unidentified);
+  final I identity;
+  switch (await gate.identify(request, authority)) {
+    case InterconnectAdmitted<I>(:final I caller):
+      identity = caller;
+    case InterconnectRefused<I>(:final InterconnectDenial denial):
+      return InterconnectRefused<R>._(denial);
+  }
   H? host;
   if (feature != null) {
     host = feature.resolve();
@@ -475,10 +484,8 @@ abstract final class _OrderedGate<I extends Object, C>
     extends InterconnectGate<C> {
   const _OrderedGate() : super._();
 
-  /// 第 1 步没认出人时的拒绝。
-  InterconnectDenial get unidentified;
-
-  Future<I?> identify(
+  /// 第 1 步：认人，认不出（或凭据的作用域不含这条路径）即拒绝。Basic 凭据一律经 [_authenticate] 认。
+  Future<InterconnectAdmission<I>> identify(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
   );
@@ -541,13 +548,10 @@ abstract final class _BasicGate<C> extends _OrderedGate<InterconnectCaller, C> {
   const _BasicGate();
 
   @override
-  InterconnectDenial get unidentified => InterconnectDenial.unauthorized;
-
-  @override
-  Future<InterconnectCaller?> identify(
+  Future<InterconnectAdmission<InterconnectCaller>> identify(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
-  ) => authority.authenticate(request.raw);
+  ) => _authenticate(request.raw, request.path, authority);
 }
 
 final class _CredentialGate extends _BasicGate<InterconnectCaller> {
@@ -621,15 +625,18 @@ final class _TicketGate<T extends Object>
   String get kind => 'ticket($name)';
 
   @override
-  InterconnectDenial get unidentified => InterconnectDenial.invalidTicket;
-
-  @override
-  Future<InterconnectTicket<T>?> identify(
+  Future<InterconnectAdmission<InterconnectTicket<T>>> identify(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
   ) async {
     final T? grant = await validate(request);
-    return grant == null ? null : InterconnectTicket<T>._(grant);
+    return grant == null
+        ? InterconnectRefused<InterconnectTicket<T>>._(
+            InterconnectDenial.invalidTicket,
+          )
+        : InterconnectAdmitted<InterconnectTicket<T>>(
+            InterconnectTicket<T>._(grant),
+          );
   }
 
   @override
@@ -655,19 +662,24 @@ final class _QueryTicketGate
   String get kind => 'queryTicketOrCredential';
 
   @override
-  InterconnectDenial get unidentified => InterconnectDenial.unauthorized;
-
-  @override
-  Future<_QueryIdentity?> identify(
+  Future<InterconnectAdmission<_QueryIdentity>> identify(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
   ) async {
-    if (await validate(request.raw)) return const _QueryIdentity(null);
+    if (await validate(request.raw)) {
+      return const InterconnectAdmitted<_QueryIdentity>(_QueryIdentity(null));
+    }
     // 无效 / 缺省的 query 凭据落到 Basic。
-    final InterconnectCaller? caller = await authority.authenticate(
-      request.raw,
-    );
-    return caller == null ? null : _QueryIdentity(caller);
+    return switch (await _authenticate(request.raw, request.path, authority)) {
+      InterconnectAdmitted<InterconnectCaller>(
+        :final InterconnectCaller caller,
+      ) =>
+        InterconnectAdmitted<_QueryIdentity>(_QueryIdentity(caller)),
+      InterconnectRefused<InterconnectCaller>(
+        :final InterconnectDenial denial,
+      ) =>
+        InterconnectRefused<_QueryIdentity>._(denial),
+    };
   }
 
   @override
@@ -684,13 +696,12 @@ final class _AnonymousGate
   final String kind;
 
   @override
-  InterconnectDenial get unidentified => InterconnectDenial.unauthorized;
-
-  @override
-  Future<InterconnectAnonymous?> identify(
+  Future<InterconnectAdmission<InterconnectAnonymous>> identify(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
-  ) async => const InterconnectAnonymous._();
+  ) async => const InterconnectAdmitted<InterconnectAnonymous>(
+    InterconnectAnonymous._(),
+  );
 
   @override
   Future<InterconnectAdmission<InterconnectAnonymous>> elevate(
@@ -721,12 +732,33 @@ final class InterconnectRefused<C> extends InterconnectAdmission<C> {
   shelf.Response get response => _denialResponse(denial);
 }
 
+/// **全表唯一问 host「这条请求的 Basic 凭据是谁」的地方**：有效且作用域含 [path] 才放行，否则 401
+/// `unauthorized` / 403 `credential_scope`。每一条带凭据的路（各种门、405 分支、表外兜底）都经它，所以新增
+/// 路由默认就不对带作用域的凭据开放。
+Future<InterconnectAdmission<InterconnectCaller>> _authenticate(
+  shelf.Request raw,
+  String path,
+  InterconnectGateAuthority authority,
+) async {
+  final InterconnectCaller? caller = await authority.authenticate(raw);
+  if (caller == null) {
+    return const InterconnectRefused<InterconnectCaller>._(
+      InterconnectDenial.unauthorized,
+    );
+  }
+  return caller.scope.covers(path)
+      ? InterconnectAdmitted<InterconnectCaller>(caller)
+      : const InterconnectRefused<InterconnectCaller>._(
+          InterconnectDenial.credentialScope,
+        );
+}
+
 /// 判门要问 host 的三件事。[FushiSyncServer] 实现；测试可给假的。
 abstract interface class InterconnectGateAuthority {
   /// host 此刻是不是 HTTPS。
   bool get tlsEnabled;
 
-  /// 校验请求的 Basic 凭据；有效回调用方，没有 / 无效回 null。
+  /// 校验请求的 Basic 凭据；有效回调用方，没有 / 无效回 null。只由 [_authenticate] 调：作用域在那里核对。
   Future<InterconnectCaller?> authenticate(shelf.Request request);
 
   /// 把原始请求包成交给门与 handler 的 [InterconnectRequest]。
@@ -753,18 +785,20 @@ final class InterconnectAnonymous {
 const String kCapabilitiesCallerPairedPeerKey = 'callerPairedPeer';
 
 class InterconnectCaller {
-  /// [sharedCredential]：凭据是 host 的共享口令（多台设备共用）。
+  /// [sharedCredential]：凭据是 host 的共享口令（多台设备共用）。[scope]：它能到哪些端点。
   InterconnectCaller({
     required this.credentialFingerprint,
     required String password,
     required bool sharedCredential,
     required Future<String?> Function() pairedPeerIdentity,
+    this.scope = InterconnectCredentialScope.full,
   }) : _password = password,
        _sharedCredential = sharedCredential,
        _pairedPeerIdentity = pairedPeerIdentity;
 
   InterconnectCaller._from(InterconnectCaller other)
     : credentialFingerprint = other.credentialFingerprint,
+      scope = other.scope,
       _password = other._password,
       _sharedCredential = other._sharedCredential,
       _pairedPeerIdentity = other._pairedPeerIdentity,
@@ -772,6 +806,9 @@ class InterconnectCaller {
 
   /// 凭据的指纹（sha256 hex）。派生凭据（流票等）据此记签发者，凭据被吊销即连带作废（BUG-4393）。
   final String credentialFingerprint;
+
+  /// 这枚凭据能到哪些端点。门已经按它放行过（[_authenticate]），handler 不必再看。
+  final InterconnectCredentialScope scope;
 
   final String _password;
   final bool _sharedCredential;
@@ -1108,8 +1145,11 @@ class InterconnectModuleTable {
       case InterconnectRouteHit(:final InterconnectRoute<Object?> route):
         return route.serve(authority.request(raw, path), authority);
       case InterconnectRouteMethodNotAllowed():
-        if (method != 'OPTIONS' && await authority.authenticate(raw) == null) {
-          return _denialResponse(InterconnectDenial.unauthorized);
+        if (method != 'OPTIONS') {
+          if (await _authenticate(raw, path, authority)
+              case final InterconnectRefused<InterconnectCaller> refused) {
+            return refused.response;
+          }
         }
         return _denialResponse(InterconnectDenial.methodNotAllowed);
       case InterconnectRouteMiss():
@@ -1117,18 +1157,26 @@ class InterconnectModuleTable {
     }
   }
 
-  /// 表外兜底（WebDAV 文件树）的门：任一有效 Basic。表外没有路由可声明门，所以由表在这里判——拒绝回包
-  /// 与表内同一种。
+  /// 表外兜底（WebDAV 文件树）的门：有效且不限作用域的 Basic。表外没有路由可声明门，所以由表在这里判——拒绝
+  /// 回包与表内同一种。
+  ///
+  /// 带作用域的凭据永远进不了文件树：作用域里的路径落到这里 = 这台 host 没有这个端点（app 专有的功能），回
+  /// 404 `not_available`，不拿它当文件名去读写同步目录。
   static Future<InterconnectAdmission<InterconnectCaller>> admitOffTable(
     shelf.Request raw,
+    String path,
     InterconnectGateAuthority authority,
   ) async {
-    final InterconnectCaller? caller = await authority.authenticate(raw);
-    return caller == null
-        ? const InterconnectRefused<InterconnectCaller>._(
-            InterconnectDenial.unauthorized,
-          )
-        : InterconnectAdmitted<InterconnectCaller>(caller);
+    final InterconnectAdmission<InterconnectCaller> admission =
+        await _authenticate(raw, path, authority);
+    if (admission case InterconnectAdmitted<InterconnectCaller>(
+      :final InterconnectCaller caller,
+    ) when caller.scope != InterconnectCredentialScope.full) {
+      return const InterconnectRefused<InterconnectCaller>._(
+        InterconnectDenial.notAvailable,
+      );
+    }
+    return admission;
   }
 
   /// 解不出规范化路径的请求无从路由、也无从判门：统一回 400 `malformed_path`。

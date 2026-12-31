@@ -126,8 +126,12 @@ const OpParam kAiRouteScopeParam = OpParam.string(
   description:
       'How far the aiRoute choice goes, also asked from the user: "once" '
       '(default, only this call), "feature" (remember for this AI feature) or '
-      '"all" (remember for every AI feature). "all" never overrides a feature '
-      'the user decided separately, not even for this call.',
+      '"all" (every AI feature, also remembered). "all" decides this whole '
+      'call, including features the user decided separately before; those '
+      'saved separate choices stay as they were for later calls. Remembering '
+      '"api" makes Fushi ask the user in its own window and waits up to 2 '
+      'minutes; without their approval nothing is saved and this call does '
+      'not run.',
   enumValues: <String>['once', 'feature', 'all'],
 );
 
@@ -141,6 +145,10 @@ const String kAiRouteRequiredCode = 'ai_route_required';
 
 /// 用户选了外部 AI 自己做，而这个操作的主要工作就是 AI：不执行，指向读写操作。
 const String kAiRouteAgentCode = 'ai_route_agent';
+
+/// 外部 AI 要把「以后都用 API」长期记下来，而用户没有在 app 里点同意（拒绝、没人回答、
+/// 弹不出来）：什么都没存，这次的操作也没执行。
+const String kAiRouteNotConfirmedCode = 'ai_route_not_confirmed';
 
 /// 操作漏声明了会用到的 AI 功能，请求已拦下（HTTP 500）。与别的失败不同：处理器已经跑过，
 /// 规则那部分可能已经写下了，重试会再写一遍（[AiRouteUndeclaredFailure]）。
@@ -185,7 +193,7 @@ class AiRouteChoice {
   final String op;
   final CtlCallOrigin origin;
 
-  /// 这次的答案管的功能：没决定过的那几项；都决定过时是这次用到的全部。
+  /// 这次的答案管的功能：没决定过的那几项；都决定过、或范围是「全部」时是这次用到的全部。
   final List<String> features;
   final AiRoute route;
   final AiRouteScope scope;
@@ -199,9 +207,6 @@ abstract interface class OpAiRouteHost {
   /// 记住的决定：功能级 > 全部 > 未决定（null）。本次的答案由 [OpAiGate.resolve] 叠上去。
   AiRoute? resolve(String feature);
 
-  /// 用户给 [feature] 单独定过（不是跟着「全部」走的）。
-  bool decidedFor(String feature);
-
   AiFeatureRouteInfo describe(String feature);
 
   /// 这个宿主的操作目录里有没有 [op]：引擎共用的流程按 app 的操作写写回，换个宿主可能没有。
@@ -211,6 +216,7 @@ abstract interface class OpAiRouteHost {
   void settleFailed(Object error, StackTrace stack);
 
   /// 记下一次选择：每次都进操作记录，[AiRouteScope.feature] / [AiRouteScope.all] 另存决定。
+  /// 要长期用 API 而用户没在 app 里同意时抛 [kAiRouteNotConfirmedCode]，这次调用随之不执行。
   Future<void> remember(AiRouteChoice choice);
 }
 
@@ -333,10 +339,19 @@ final class AiCallContext {
        pending = outer.pending;
 
   static final Object _zoneKey = Object();
+  static final Object _callerKey = Object();
 
   static AiCallContext? get current => switch (Zone.current[_zoneKey]) {
     final AiCallContext context => context,
     _ => null,
+  };
+
+  /// 正在执行的这件事是谁发起的；不在任何调用里（app 的界面、后台任务）是
+  /// [CtlCallOrigin.app]。与 [current] 只差在撤销：撤销不受 AI 选择约束（[current] 为 null），
+  /// 但仍认得出是外部 AI 要撤的——把「用 API」长期存回去同样要用户点头。
+  static CtlCallOrigin get caller => switch (Zone.current[_callerKey]) {
+    final CtlCallOrigin origin => origin,
+    _ => CtlCallOrigin.app,
   };
 
   final CtlCallOrigin origin;
@@ -439,8 +454,10 @@ final class AiCallContext {
     );
   }
 
-  T run<T>(T Function() body) =>
-      runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: this});
+  T run<T>(T Function() body) => runZoned<T>(
+    body,
+    zoneValues: <Object, Object?>{_zoneKey: this, _callerKey: origin},
+  );
 
   /// 在 [context] 下执行；null（入队时不在任何调用里）等于 [detached]。
   static T runIn<T>(AiCallContext? context, T Function() body) =>
@@ -456,7 +473,13 @@ final class AiCallContext {
       : context.runGuarded(body, writes: writes);
 
   /// 以 app 自己的身份执行：不继承正在进行的外部调用。
-  static T detached<T>(T Function() body) =>
+  static T detached<T>(T Function() body) => runZoned<T>(
+    body,
+    zoneValues: <Object, Object?>{_zoneKey: null, _callerKey: null},
+  );
+
+  /// 撤销：不受 AI 选择约束，但记得是谁要撤的（[caller]）。
+  static T reverting<T>(T Function() body) =>
       runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: null});
 
   /// 把 [body] 绑在当前上下文上：以后在哪个 zone 里调都算这次调用的（任务的续跑口）。
@@ -541,15 +564,16 @@ final class OpAiGate {
         ask: true,
       );
     }
-    // 这次的答案管哪几项：还有没决定的就只管那几项（问的就是它们，已经定过的照旧，
-    // 用户也没被问到）；全都决定过，显式给出的才是整次覆盖。「全部」定的是没单独定过的，
-    // 不盖过单独定过的功能。
+    // 这次的答案管哪几项：说的是「全部」就管这次用到的每一项，以前单独定过的也按刚说的来
+    // （存下的单独决定不动，下次照旧，见宿主的 [OpAiRouteHost.remember]）；否则还有没决定的
+    // 就只管那几项（问的就是它们，已经定过的用户没被问到），全都决定过才是整次覆盖。
     final Set<String> answered = <String>{
       if (once != null)
-        for (final OpAiUse use in undecided.isEmpty ? needed : undecided)
-          if (scope != AiRouteScope.all ||
-              !(host?.decidedFor(use.feature) ?? false))
-            use.feature,
+        for (final OpAiUse use
+            in scope == AiRouteScope.all || undecided.isEmpty
+                ? needed
+                : undecided)
+          use.feature,
     };
     final Map<String, AiRoute> routes = <String, AiRoute>{
       ...inherited,

@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/foundation.dart' show Listenable, listEquals;
+import 'package:flutter/foundation.dart'
+    show Listenable, ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
@@ -29,6 +30,8 @@ import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
+    show SentenceContextCounts;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
@@ -42,7 +45,6 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction;
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/lookup_refine.dart';
@@ -1313,6 +1315,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onAppendSentence,
     this.onSetSentenceContext,
     this.onClearSentenceDraft,
+    this.sentenceContextCounts,
     this.onOpenAdvancedMining,
     this.miningDeckChoice = true,
     this.browseBridge,
@@ -1504,6 +1507,10 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 与 [onAppendSentence] 同生命周期：支持草稿的表面非空，纯查词页 null（不渲染清空入口）。
   final Future<int> Function()? onClearSentenceDraft;
 
+  /// 宿主草稿里前文 / 后文的实际句数，与 [onSetSentenceContext] 同有同无，见
+  /// [PopupSentenceBridge.contextCounts]。
+  final ValueListenable<SentenceContextCounts>? sentenceContextCounts;
+
   /// 「高级制卡」：弹窗点某词条「高级制卡」→ 宿主弹 app 原生顶层对话框。透传给 webview；
   /// null 时弹窗不渲染该按钮（宿主只在制卡模块开着时接线）。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
@@ -1658,6 +1665,34 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 层级开关（[swipeDismissible]）同时为真才挂 [SwipeDismissWrapper]。
   bool get _swipeActive => swipeDismissible && enableSwipeToClose;
 
+  /// 这一层要不要先试轻量排版引擎。引擎可能中途画不了、退回网页，「此刻由谁画」以
+  /// [_PopupLayoutEngineScope] 给的 `onLayoutFailed` 为准，不看这里。
+  bool get _wantsFushiLayout =>
+      !keepWebViewWarm &&
+      _hasRenderableResults &&
+      ReaderFushiSource.instance.popupRenderEngine == 'fushi_layout' &&
+      FushiLayoutRuntime.isAvailable;
+
+  /// 顶上那一行的鼠标 / 触控板横划由页面认（[kPopupHeadSwipeReleaseJs]）还是由 Flutter 的
+  /// [_BodySwipeDismissDetector] 认：网页画的那一行（有词条、且排版引擎没在画），指针归谁就
+  /// 由谁认，同一划不会关两层；其余状态那一行是 Flutter 的兜底条。
+  bool _pageOwnsHeadSwipe({required bool layoutActive}) =>
+      _hasRenderableResults &&
+      !layoutActive &&
+      !(debugHostOwnsPointer ?? hostOwnsDictionaryPopupPointerInput);
+
+  void Function(double dx)? _onWebHeadSwiped({required bool layoutActive}) =>
+      !(_swipeActive &&
+          _hasChrome &&
+          _pageOwnsHeadSwipe(layoutActive: layoutActive))
+      ? null
+      : (double dx) {
+          final double threshold = swipeDismissThreshold(
+            ReaderFushiSource.instance.dismissSwipeSensitivity,
+          );
+          if (dx.abs() > threshold) onDismiss();
+        };
+
   /// BUG-2770：触摸类指针的滑关是否生效。[_swipeActive] 为真时恒真（全指针都放行）。
   bool get _touchSwipeActive =>
       swipeDismissible &&
@@ -1732,7 +1767,14 @@ class DictionaryPopupLayer extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _PopupLayoutEngineScope(
+    enabled: _wantsFushiLayout,
+    result: result,
+    builder: _buildLayer,
+  );
+
+  /// [onLayoutFailed] 非空 = 词条此刻由排版引擎画，见 [_PopupLayoutEngineScope]。
+  Widget _buildLayer(BuildContext context, VoidCallback? onLayoutFailed) {
     final colorScheme = Theme.of(context).colorScheme;
     final fillColor = overrideFillColor ?? colorScheme.surface;
     // 搜索中 / 空结果的不透明盖板与面板实际底色同色系（[fushiPopupPanelColor]）。
@@ -1742,7 +1784,7 @@ class DictionaryPopupLayer extends StatelessWidget {
             ? fushiPopupPanelColor(context, fillColor)
             : fillColor);
 
-    final Widget body = _buildContent(context, coverColor);
+    final Widget body = _buildContent(context, coverColor, onLayoutFailed);
 
     final Widget surface = FushiPopupSurface(
       color: fillColor,
@@ -1774,7 +1816,10 @@ class DictionaryPopupLayer extends StatelessWidget {
     // BUG-2770：触摸半边的门控跟触摸开关走，不跟鼠标开关。
     final Widget content = _BodySwipeDismissDetector(
       enableSwipeToClose: _touchSwipeActive && _hasChrome,
-      mouseHeadExtent: _swipeActive && _hasChrome
+      mouseHeadExtent:
+          _swipeActive &&
+              _hasChrome &&
+              !_pageOwnsHeadSwipe(layoutActive: onLayoutFailed != null)
           ? kDictionaryPopupHeadHeight * _topBarScale
           : 0,
       onDismiss: onDismiss,
@@ -1939,7 +1984,11 @@ class DictionaryPopupLayer extends StatelessWidget {
       result != null &&
       (result!.entries.isNotEmpty || result!.kanjiResults.isNotEmpty);
 
-  Widget _buildBody(BuildContext context, Color fillColor) {
+  Widget _buildBody(
+    BuildContext context,
+    Color fillColor,
+    VoidCallback? onLayoutFailed,
+  ) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
     final bool hasRenderableResults = _hasRenderableResults;
@@ -1973,11 +2022,6 @@ class DictionaryPopupLayer extends StatelessWidget {
     // 拆后下一次换词退化为冷建 WebView2，BUG-094 的预热白白丢掉。「别露出热槽空白
     // 壳」的诉求改由下面的不透明「未找到」盖板满足，与搜索中盖板同一手法。
     if (hasRenderableResults || isSearching || keepWebViewWarm) {
-      final bool useFushiLayout =
-          !keepWebViewWarm &&
-          hasRenderableResults &&
-          ReaderFushiSource.instance.popupRenderEngine == 'fushi_layout' &&
-          FushiLayoutRuntime.isAvailable;
       // 页面的 `window.lookupPending`：查询状态（宿主传入的 isSearching = 控制器条目
       // 状态）× 本层此刻是否在屏上。停驻 / seed / 复位 ⇒ false，页面不起循环加载动画；
       // 复用热槽激活查词 ⇒ true（占位单例不变也会推，见 DictionaryPopupWebView）。
@@ -2039,6 +2083,7 @@ class DictionaryPopupLayer extends StatelessWidget {
                     onAppendSentence: onAppendSentence,
                     onSetSentenceContext: onSetSentenceContext,
                     onClearSentenceDraft: onClearSentenceDraft,
+                    contextCounts: sentenceContextCounts,
                   ),
             crossAppAudio: crossAppAudio,
             reading: null,
@@ -2056,6 +2101,9 @@ class DictionaryPopupLayer extends StatelessWidget {
               onRenderError: onRenderError,
               forwardScrollToHost: false,
               onTopPullReleased: null,
+              onSideSwipeReleased: _onWebHeadSwiped(
+                layoutActive: onLayoutFailed != null,
+              ),
             ),
             chrome: _chrome,
             input: onHostInputToken == null
@@ -2070,28 +2118,8 @@ class DictionaryPopupLayer extends StatelessWidget {
       );
       return Stack(
         children: [
-          if (useFushiLayout)
-            _PopupFushiLayoutFallbackHost(
-              result: result!,
-              resourceSource: resourceSource,
-              onTextSelected: onTextSelected,
-              onLinkClick: onLinkClick,
-              onMineEntry: mining == null
-                  ? null
-                  : (Map<String, String> fields) =>
-                        mining.begin().onMineEntry!(fields),
-              onRendered: onRendered,
-              onContentMetrics: onContentMetrics,
-              onRenderError: onRenderError,
-              fallbackWebView: webViewWidget,
-              // 轻量排版引擎不画词头行：控件由兜底条给，字号按钮也在这里。
-              head: _buildFallbackBar(
-                onZoom: ({required bool zoomIn}) =>
-                    DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
-                      zoomIn: zoomIn,
-                    ),
-              ),
-            )
+          if (onLayoutFailed != null)
+            _buildLayoutEngineView(onLayoutFailed, mining)
           else
             webViewWidget,
           // 搜索期且还没有词条时，用一层不透明主题色盖板（带进度条）盖住 WebView。
@@ -2132,6 +2160,40 @@ class DictionaryPopupLayer extends StatelessWidget {
       return FushiDeferredLoading(active: true, background: fillColor);
     }
     return _buildNoResultsPlaceholder(context, tokens);
+  }
+
+  /// 轻量排版引擎的内容。它不画词头行：控件由上方的兜底条给，字号按钮也在那里。
+  /// [mining] 与网页视图同一座桥：每次制卡各取一个会话。
+  Widget _buildLayoutEngineView(
+    VoidCallback onLayoutFailed,
+    PopupMiningBridge? mining,
+  ) {
+    final Widget? head = _buildFallbackBar(
+      onZoom: ({required bool zoomIn}) => DictionaryPopupLayoutViewState
+          .activeInstance
+          ?.zoomFontStep(zoomIn: zoomIn),
+    );
+    return Column(
+      children: <Widget>[
+        ?head,
+        Expanded(
+          child: DictionaryPopupLayoutView(
+            result: result!,
+            resourceSource: resourceSource,
+            onTextSelected: onTextSelected,
+            onLinkClick: onLinkClick,
+            onMineEntry: mining == null
+                ? null
+                : (Map<String, String> fields) =>
+                      mining.begin().onMineEntry!(fields),
+            onRendered: onRendered,
+            onContentMetrics: onContentMetrics,
+            onRenderError: onRenderError,
+            onFallbackToWebView: onLayoutFailed,
+          ),
+        ),
+      ],
+    );
   }
 
   /// 没有词条时把兜底条叠在 [body] 之上。
@@ -2213,33 +2275,34 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 结果页上方的一行词块（只在从词块 / 修改框点进来、且查到了的页上画）。
   /// 结构恒定：不画时是零尺寸的 [SizedBox]，下面的 WebView 永远在同一个树深度，
   /// 不会因为这一行的有无而被搬家重建（见 [popupWebViewOverflow] 同一条约束）。
+  ///
+  /// 出现 / 消失一次切到终态高度，不套尺寸动画：同列下方是 Expanded(WebView)，逐帧改
+  /// 高会让 Android 平台视图连发 setSize（BUG-6974）。进场动效由面板里的词块承担
+  /// （`FushiStaggeredEntrance` 只动透明度与位移）。
   Widget _buildRefineBar(BuildContext context) {
     final void Function(String query, String refineSource)? refine =
         onRefineQuery;
-    final bool show =
-        refine != null &&
-        refineSource.trim().isNotEmpty &&
-        _hasRenderableResults;
-    // 关动效时 duration 归零，SDK AnimatedSize 零时长会在布局中自我置脏，走 FushiAnimatedSize。
-    return FushiAnimatedSize(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      curve: FushiMotion.standard,
-      alignment: Alignment.topCenter,
-      child: show
-          ? LookupRefinePanel(
-              key: const ValueKey<String>('lookup-refine-bar'),
-              source: refineSource.trim(),
-              currentTerm: result?.searchTerm ?? '',
-              onQuery: refine,
-              compact: true,
-              tokenizer: refineTokenizer,
-            )
-          : const SizedBox(width: double.infinity),
+    if (refine == null ||
+        refineSource.trim().isEmpty ||
+        !_hasRenderableResults) {
+      return const SizedBox(width: double.infinity);
+    }
+    return LookupRefinePanel(
+      key: const ValueKey<String>('lookup-refine-bar'),
+      source: refineSource.trim(),
+      currentTerm: result?.searchTerm ?? '',
+      onQuery: refine,
+      compact: true,
+      tokenizer: refineTokenizer,
     );
   }
 
-  Widget _buildContent(BuildContext context, Color fillColor) {
-    Widget body = _buildBody(context, fillColor);
+  Widget _buildContent(
+    BuildContext context,
+    Color fillColor,
+    VoidCallback? onLayoutFailed,
+  ) {
+    Widget body = _buildBody(context, fillColor, onLayoutFailed);
     if (overlayWidget != null) {
       body = Stack(
         children: [
@@ -2278,7 +2341,8 @@ class DictionaryPopupLayer extends StatelessWidget {
 /// [swipeDismissThreshold]（灵敏度取 [dismissSwipeSensitivity]，与顶栏 wrapper / 716
 /// barrier 同源）判定：过了直接 [onDismiss]（关一层，与点 × 同一条路径），没过什么都不做。
 /// 双向水平（左右皆可）。鼠标只认从顶上 [mouseHeadExtent] 那一段（词头行）起手的
-/// 横拖，正文里的鼠标拖选不参与，避免框选触发关闭。
+/// 横拖，正文里的鼠标拖选不参与，避免框选触发关闭。那一行由网页画、指针又归 WebView 时
+/// 高度传 0，改由页面脚本认（[DictionaryPopupLayer._pageOwnsHeadSwipe]）。
 ///
 /// BUG-4925：这一划期间 WebView 选区变成了新的非空选区（长按选字后拖动、拖选区柄调整
 /// 范围）——收到子树冒泡的 [PopupSelectionChangedNotification]——本划作废、抬手不关。
@@ -2321,8 +2385,9 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
   /// null=尚未判轴，true=横拖关闭候选，false=纵向/斜向滚动（交还 WebView）。
   bool? _pointerIsHorizontal;
 
-  /// BUG-4925：本划进行中 WebView 选区变过（拖选区柄 / 长按选字），抬手不滑关。
-  bool _selectionChangedDuringGesture = false;
+  /// 本划已经用在别处：WebView 选区变过（拖选区柄 / 长按选字，BUG-4925）、或顶上那一行
+  /// 自己横滚了。抬手不滑关。
+  bool _strokeUsedElsewhere = false;
 
   double get _threshold =>
       swipeDismissThreshold(ReaderFushiSource.instance.dismissSwipeSensitivity);
@@ -2365,7 +2430,7 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
 
   void _finish(double accumulated) {
     final bool horizontal =
-        _pointerIsHorizontal == true && !_selectionChangedDuringGesture;
+        _pointerIsHorizontal == true && !_strokeUsedElsewhere;
     _clearTrackedPointer();
     if (horizontal && accumulated.abs() > _threshold) widget.onDismiss();
   }
@@ -2402,11 +2467,16 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
     _trackedPointer = null;
     _pointerStart = null;
     _pointerIsHorizontal = null;
-    _selectionChangedDuringGesture = false;
+    _strokeUsedElsewhere = false;
   }
 
-  bool _onSelectionChanged(PopupSelectionChangedNotification notification) {
-    if (_trackedPointer != null) _selectionChangedDuringGesture = true;
+  /// 页面选区变了 / 页面自己横滚了，或 Flutter 兜底条的按钮排横滚了：这一划另有用处。
+  bool _onStrokeUsed(Notification notification) {
+    final bool used =
+        notification is PopupSelectionChangedNotification ||
+        (notification is ScrollUpdateNotification &&
+            notification.metrics.axis == Axis.horizontal);
+    if (used && _trackedPointer != null) _strokeUsedElsewhere = true;
     return false;
   }
 
@@ -2421,8 +2491,8 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
       onPointerPanZoomStart: _onPanZoomStart,
       onPointerPanZoomUpdate: _onPanZoomUpdate,
       onPointerPanZoomEnd: _onPanZoomEnd,
-      child: NotificationListener<PopupSelectionChangedNotification>(
-        onNotification: _onSelectionChanged,
+      child: NotificationListener<Notification>(
+        onNotification: _onStrokeUsed,
         child: widget.child,
       ),
     );
@@ -2506,79 +2576,41 @@ class _ResizeGripPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// 在单次弹窗实例内优先挂载 [DictionaryPopupLayoutView]，若触发协议/宿主异常则无缝切换至
-/// 传入的 [fallbackWebView]，保证不丢失查词结果。
-class _PopupFushiLayoutFallbackHost extends StatefulWidget {
-  const _PopupFushiLayoutFallbackHost({
+/// 词条此刻由谁画的唯一真值，放在整层之上：正文挂哪个视图、词头行的横拖归谁认都从
+/// [builder] 的第二个参数派生。排版引擎在画时它是「画不了，退回网页」的回调；由网页画
+/// （引擎没启用，或这一次的 [result] 已经退回过）时是 null。
+///
+/// 退回按结果记：换了结果重新试排版引擎。只管状态，与设计系统无关。
+class _PopupLayoutEngineScope extends StatefulWidget {
+  const _PopupLayoutEngineScope({
+    required this.enabled,
     required this.result,
-    required this.fallbackWebView,
-    this.head,
-    this.resourceSource,
-    this.onTextSelected,
-    this.onLinkClick,
-    this.onMineEntry,
-    this.onRendered,
-    this.onContentMetrics,
-    this.onRenderError,
+    required this.builder,
   });
 
-  final DictionarySearchResult result;
-  final DictionaryPopupResourceSource? resourceSource;
-  final Widget fallbackWebView;
-
-  /// 画在排版引擎视图上方的控件条；退回 WebView 时不画（词头行在网页里）。
-  final Widget? head;
-  final DictionaryTextSelected? onTextSelected;
-  final void Function(String query, Rect localRect)? onLinkClick;
-  final Future<MinePopupResult> Function(Map<String, String> fields)?
-  onMineEntry;
-  final VoidCallback? onRendered;
-  final void Function(double contentHeight, double viewportHeight)?
-  onContentMetrics;
-  final VoidCallback? onRenderError;
+  final bool enabled;
+  final DictionarySearchResult? result;
+  final Widget Function(BuildContext context, VoidCallback? onLayoutFailed)
+  builder;
 
   @override
-  State<_PopupFushiLayoutFallbackHost> createState() =>
-      _PopupFushiLayoutFallbackHostState();
+  State<_PopupLayoutEngineScope> createState() =>
+      _PopupLayoutEngineScopeState();
 }
 
-class _PopupFushiLayoutFallbackHostState
-    extends State<_PopupFushiLayoutFallbackHost> {
-  bool _fellBack = false;
+class _PopupLayoutEngineScopeState extends State<_PopupLayoutEngineScope> {
+  DictionarySearchResult? _failedResult;
 
-  @override
-  void didUpdateWidget(_PopupFushiLayoutFallbackHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.result != widget.result && _fellBack) {
-      _fellBack = false;
-    }
+  bool get _failed => identical(_failedResult, widget.result);
+
+  void _onLayoutFailed() {
+    if (!mounted || _failed) return;
+    setState(() => _failedResult = widget.result);
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_fellBack) return widget.fallbackWebView;
-    final Widget view = DictionaryPopupLayoutView(
-      result: widget.result,
-      resourceSource: widget.resourceSource,
-      onTextSelected: widget.onTextSelected,
-      onLinkClick: widget.onLinkClick,
-      onMineEntry: widget.onMineEntry,
-      onRendered: widget.onRendered,
-      onContentMetrics: widget.onContentMetrics,
-      onRenderError: widget.onRenderError,
-      onFallbackToWebView: () {
-        if (mounted && !_fellBack) {
-          setState(() => _fellBack = true);
-        }
-      },
-    );
-    final Widget? head = widget.head;
-    if (head == null) return view;
-    return Column(
-      children: <Widget>[
-        head,
-        Expanded(child: view),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => widget.builder(
+    context,
+    widget.enabled && !_failed ? _onLayoutFailed : null,
+  );
 }

@@ -22,6 +22,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation, SwitchMember;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../support/app_host_test_assembly.dart';
 import '../helpers/stored_playlist_fixture.dart';
 
@@ -1038,58 +1040,48 @@ void main() {
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
 
-    String body(String source, String signature) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '找不到 $signature');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end);
-    }
+    final DartSource subtitles = DartSource(part);
+    final String upload = subtitles.bodyCode('_uploadRemoteSubtitleToHost');
 
     test('远端导入字幕在应用成功后上传 host', () {
       // 按路径导入抽成了 _importRemoteSubtitleFile（文件选择器与桌面 CLI
       // `video sub-import` 共用）：选择器必须经它导入，上传在它里面、应用成功之后。
       expect(
-        body(part, 'Future<void> _pickAndImportRemoteSubtitle('),
+        subtitles.bodyCode('_pickAndImportRemoteSubtitle'),
         contains('_importRemoteSubtitleFile(controller, path)'),
       );
-      final String importBody = body(
-        part,
-        'Future<bool> _importRemoteSubtitleFile(',
-      );
+      final String importBody = subtitles.bodyCode('_importRemoteSubtitleFile');
       expect(
         importBody,
         contains('if (applied) await _uploadRemoteSubtitleToHost(applyPath);'),
-      );
-      final String upload = body(
-        part,
-        'Future<void> _uploadRemoteSubtitleToHost(',
       );
       // BUG-2728：必须走带能力位门的 AsDefault 入口，不能直接调 live push 的
       // putRemoteVideoSubtitle（老 host 上会覆盖同名旧字幕）。
       expect(upload, contains('putRemoteVideoSubtitleAsDefault('));
       expect(upload, isNot(contains('putRemoteVideoSubtitle(')));
       // 「已设为默认」只在 host 确认新语义生效时提示；不支持时如实说只留本机。
-      final int applied = upload.indexOf('RemoteSubtitleDefaultUpload.applied');
-      final int unsupported = upload.indexOf(
-        'RemoteSubtitleDefaultUpload.hostUnsupported',
-      );
-      expect(applied, isNonNegative);
-      expect(unsupported, greaterThan(applied));
+      SwitchMember resultCase(String value) =>
+          nodesOf<SwitchMember>(
+            subtitles.body('_uploadRemoteSubtitleToHost'),
+          ).singleWhere(
+            (SwitchMember branch) => subtitles
+                .code(branch)
+                .startsWith('case RemoteSubtitleDefaultUpload.$value:'),
+          );
+      final SwitchMember applied = resultCase('applied');
+      final SwitchMember unsupported = resultCase('hostUnsupported');
+      expect(unsupported.offset, greaterThan(applied.offset));
       expect(
-        upload.substring(applied, unsupported),
+        subtitles.code(applied),
         contains('video_subtitle_host_upload_done'),
       );
       expect(
-        upload.substring(unsupported),
+        subtitles.code(unsupported),
         contains('video_subtitle_host_upload_unsupported'),
       );
     });
 
     test('开关关掉时不上传：进场门在任何上传调用之前', () {
-      final String upload = body(
-        part,
-        'Future<void> _uploadRemoteSubtitleToHost(',
-      );
       const String gate =
           'if (!appModel.prefsRepo.videoSubtitleAutoUploadToHost) return;';
       final int gateAt = upload.indexOf(gate);
@@ -1100,7 +1092,15 @@ void main() {
         lessThan(upload.indexOf('putRemoteVideoSubtitleAsDefault(')),
       );
       // 门之前不许有任何提示：关掉时既不上传也不提示「已设为默认」。
-      expect(upload.substring(0, gateAt), isNot(contains('_showOsd(')));
+      final int gateOffset =
+          subtitles.body('_uploadRemoteSubtitleToHost').offset + gateAt;
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(
+        subtitles.body('_uploadRemoteSubtitleToHost'),
+      )) {
+        if (call.methodName.name == '_showOsd') {
+          expect(call.offset, greaterThan(gateOffset));
+        }
+      }
       // 页面里只有这一处调上传入口，导入与重定时两条路径都经过同一道门。
       final String pageSources = Directory('lib/src/pages/implementations')
           .listSync(recursive: true)
@@ -1124,15 +1124,14 @@ void main() {
       // 自动对轴只看前几分钟，走对轴音源：整集音源优先，媒体服务器流再退到
       // 只裁前 N 分钟（BUG-3290 批次）；ASR 转录要整集，仍只认整集音源。
       expect(
-        body(part, 'Future<int?> _autoAlignSubtitle('),
+        subtitles.bodyCode('_autoAlignSubtitle'),
         contains('_resolveSubtitleAlignAudio()'),
         reason: '自动对轴要经统一对轴音源解析，远端才拿得到 host 裁的音轨',
       );
       // 波形视图是片长全程、按段抽（EUvw-RjUE4）：整集音源同样走整集音源解析（互联
       // 远端拿 host 裁的整集音轨），流再退到只拉被请求的那一段。
-      final String waveform = body(
-        part,
-        'Future<List<double>> _loadSubtitleWaveformSegment(',
+      final String waveform = subtitles.bodyCode(
+        '_loadSubtitleWaveformSegment',
       );
       expect(
         waveform,
@@ -1141,17 +1140,17 @@ void main() {
       );
       expect(waveform, contains('_streamAlignAudio'));
       expect(
-        body(part, 'Future<_SubtitleTimingAudio?> _resolveSubtitleAlignAudio('),
+        subtitles.bodyCode('_resolveSubtitleAlignAudio'),
         contains('return _resolveSubtitleTimingAudio();'),
         reason: '对轴音源先走整集音源解析，互联远端仍拿 host 裁的整集音轨',
       );
       expect(
-        body(part, 'Future<String?> _transcribeVideoSpeech('),
+        subtitles.bodyCode('_transcribeVideoSpeech'),
         contains('_resolveSubtitleTimingAudio()'),
         reason: 'ASR 转录只认整集音源，不能拿只裁前 N 分钟的流音频',
       );
       expect(
-        body(part, 'Future<void> _retimeSubtitleWithSpeechModel('),
+        subtitles.bodyCode('_retimeSubtitleWithSpeechModel'),
         // 可透传调用方的 `transcribe:`（桌面 CLI 无界面转录），音轨准备仍是同一条。
         matches(RegExp(r'_transcribeVideoSpeech\(\s*controller\b')),
         reason: '重定时与生成字幕共用当前音轨转录，再经统一音源解析',

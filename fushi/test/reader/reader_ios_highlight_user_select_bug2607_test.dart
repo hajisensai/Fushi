@@ -6,6 +6,7 @@ import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-2607：iOS 触屏阅读器里查词 / 长按划选 / 收藏句 / 搜索高亮全部不画。
 ///
@@ -36,11 +37,10 @@ void main() {
   /// 只截 `@media (pointer: coarse)` 块，避免被文件里别处（注释、其它选择器）的
   /// 同名片段假阳性命中。
   String coarseBlock(String css) {
-    final int start = css.indexOf('@media (pointer: coarse)');
+    final String code = maskComments(css);
+    final int start = code.indexOf('@media (pointer: coarse)');
     expect(start, isNonNegative, reason: '触屏门控块整个没了');
-    final int end = css.indexOf('\n}\n', start);
-    expect(end, greaterThan(start));
-    return css.substring(start, end + 3);
+    return balancedBlockFrom(code, start);
   }
 
   group('BUG-2607 iOS 触屏高亮不画', () {

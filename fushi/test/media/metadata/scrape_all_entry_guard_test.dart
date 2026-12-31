@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 void main() {
   test('视频 legacy 在线入口已下线，canonical 全部刮削留在视频来源页；书 / 漫画不再批量刮削', () {
     final String video = File(
@@ -77,15 +79,7 @@ void main() {
       'lib/src/media/metadata/book_metadata_scrape_facade.dart',
     ).readAsStringSync();
     expect(books, contains('BookMetadataScrapeFacade'));
-    final int applyStart = facade.indexOf(
-      'Future<BookMetadataApplyResult> applyToBook(',
-    );
-    final int applyEnd = facade.indexOf(
-      'Future<BookMetadataState> currentState(',
-    );
-    expect(applyStart, greaterThanOrEqualTo(0));
-    expect(applyEnd, greaterThan(applyStart));
-    final String apply = facade.substring(applyStart, applyEnd);
+    final String apply = DartSource(facade).bodyCode('applyToBook');
     expect(apply, contains('clearOverrideImage: false'));
     expect(apply, isNot(contains('clearOverrideImage: true')));
     // 游戏批量刮削走共享纯函数判据，恒不覆盖已有封面（书 / 漫画已无批量刮削）。

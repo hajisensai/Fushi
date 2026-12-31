@@ -15,6 +15,7 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// TODO-1317: 手机「长按没办法选中文本（书籍）」根因守卫。
 ///
@@ -69,9 +70,11 @@ void main() {
       // 拖选高亮只经 CSS Custom Highlight 门控 + highlightSelection（与 tap 同一
       // 高亮器）；实时逐帧渲染仅在 CSS Highlight 路径（无 DOM 变更）跑。
       expect(js, contains('renderSelectionHighlight: function'));
-      final int r = js.indexOf('renderSelectionHighlight: function');
-      final int rEnd = js.indexOf('beginRangeSelection: function');
-      final String renderBody = js.substring(r, rEnd);
+      final String renderBody = methodBody(
+        js,
+        'renderSelectionHighlight: function',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         renderBody,
         contains('window.__fushiCssHighlightsSupported'),
@@ -83,13 +86,31 @@ void main() {
         reason: '拖选复用 tap 的 highlightSelection 高亮器',
       );
 
-      // 拖选 helper 段（collectRangeBetween..endRangeSelection）不得触碰原生选区 API
-      // -- 那才会复活 1279 修掉的原生蓝选区、与 app 高亮叠成双选区。
-      final int start = js.indexOf('collectRangeBetween: function');
-      final int stop = js.indexOf('getSelectionRect: function');
-      expect(start, greaterThanOrEqualTo(0));
-      expect(stop, greaterThan(start));
-      final String dragHelpers = js.substring(start, stop);
+      // 分别检查拖选和手柄辅助函数，函数移动后也不能碰原生选区 API。
+      final String dragHelpers = <String>[
+        for (final String name in const <String>[
+          'collectRangeBetween',
+          'renderSelectionHighlight',
+          'beginRangeSelection',
+          'notifySelectionDragStarted',
+          'liveDragAnchor',
+          'updateRangeSelection',
+          'endRangeSelection',
+          '_selectionVertical',
+          'liveSelectionPoint',
+          'selectionEndpoints',
+          '_glyphRect',
+          'ensureSelectionHandles',
+          '_wireHandle',
+          'moveSelectionHandle',
+          'positionSelectionHandles',
+          'selectionHandlesRect',
+          'selectionHandlesBoxes',
+          'showSelectionHandles',
+          'hideSelectionHandles',
+        ])
+          methodBody(js, '$name: function', lexicon: SourceLexicon.js),
+      ].join('\n');
       expect(
         dragHelpers,
         isNot(contains('window.getSelection')),
@@ -112,23 +133,16 @@ void main() {
   group('命中测试分层：查词剔除词边界，选择不剔除', () {
     final String js = ReaderSelectionScripts.source();
 
-    String bodyOf(String open, String close) {
-      final int a = js.indexOf(open);
-      expect(a, greaterThanOrEqualTo(0), reason: '找不到 $open');
-      final int b = js.indexOf(close, a + open.length);
-      expect(b, greaterThan(a), reason: '找不到 $open 之后的 $close');
-      return js.substring(a, b);
-    }
-
     test('几何命中层存在且**不**做 scan 边界剔除', () {
       expect(
         js,
         contains('getSelectableCharacterAtPoint: function'),
         reason: '缺选择用的几何命中层',
       );
-      final String body = bodyOf(
+      final String body = methodBody(
+        js,
         'getSelectableCharacterAtPoint: function',
-        'getSentenceContext: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         body,
@@ -143,9 +157,10 @@ void main() {
     });
 
     test('查词命中仍在几何层之上剔除词边界（零回归）', () {
-      final String body = bodyOf(
+      final String body = methodBody(
+        js,
         'getCharacterAtPoint: function',
-        'getSelectableCharacterAtPoint: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         body,

@@ -15,6 +15,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 Dictionary _local(
   String name,
   int order, {
@@ -451,13 +453,10 @@ void main() {
       final String src = File(
         'lib/src/models/dictionary_maintenance_service.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      String body(String signature) {
-        final int start = src.indexOf(signature);
-        expect(start, greaterThanOrEqualTo(0), reason: signature);
-        return src.substring(start, src.indexOf('\n  }\n', start));
-      }
-
-      final String single = body('Future<void> deleteDictionary(Dictionary');
+      final DartSource service = DartSource(src);
+      final String single = service.bodyCode('deleteDictionary');
+      expect(single, contains('catalogHandoverOf('));
+      expect(single, contains('_dictRepo.deleteDictionaryMeta('));
       expect(
         single.indexOf('catalogHandoverOf('),
         lessThan(single.indexOf('_dictRepo.deleteDictionaryMeta(')),
@@ -467,7 +466,9 @@ void main() {
         single.indexOf('releaseCatalogRowsOf('),
         greaterThan(single.indexOf('_dictRepo.deleteDictionaryMeta(')),
       );
-      final String all = body('Future<void> deleteDictionaries() async {');
+      final String all = service.bodyCode('deleteDictionaries');
+      expect(all, contains('catalogHandoverOf('));
+      expect(all, contains('_dictRepo.clearDictionaryMetadata()'));
       expect(
         all.indexOf('catalogHandoverOf('),
         lessThan(all.indexOf('_dictRepo.clearDictionaryMetadata()')),

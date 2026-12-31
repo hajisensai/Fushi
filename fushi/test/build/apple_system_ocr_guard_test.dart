@@ -114,13 +114,15 @@ void main() {
     expect(dart, contains('rect.height > rect.width'));
   });
 
-  test('语言不受支持单独报 MODEL_UNAVAILABLE，不冒充识别失败', () {
-    // iOS 15 的 Vision 没有 CJK（那是 iOS 16 起的 revision 3）。报成
-    // RECOGNIZE_FAILED 会让用户去怀疑图片，而该做的是换引擎。
-    expect(swift, contains('code: "MODEL_UNAVAILABLE"'));
+  test('语言不受支持单独报 LANGUAGE_UNSUPPORTED，不冒充识别失败或 Android 缺模型', () {
+    // iOS 15 的 Vision 没有 CJK（那是 iOS 16 起的 revision 3），旧版系统也没有
+    // 印地语等新语言。报成 RECOGNIZE_FAILED 会让用户去怀疑图片，报成 MODEL_UNAVAILABLE
+    // 会误导成 Android Play 服务缺模型——该用独立错误码 LANGUAGE_UNSUPPORTED。
+    expect(swift, contains('code: "LANGUAGE_UNSUPPORTED"'));
+    expect(swift, isNot(contains('code: "MODEL_UNAVAILABLE"')));
     expect(swift, contains('code: "RECOGNIZE_FAILED"'));
     expect(swift, contains('code: "INVALID_IMAGE"'));
-    expect(dart, contains("error.code == 'MODEL_UNAVAILABLE'"));
+    expect(dart, contains("error.code == 'LANGUAGE_UNSUPPORTED'"));
     expect(swift, contains('supportedRecognitionLanguages()'));
   });
 
@@ -177,11 +179,11 @@ void main() {
 
   test('isAvailable 便宜作答：不做真识别、不触发下载', () {
     // Dart 侧会把这个答案缓存进一次能力探测（system_ocr_channel.dart 的接口文档）。
-    final int start = swift.indexOf('case "isAvailable":');
-    final int end = swift.indexOf('case "recognize":');
-    expect(start, greaterThan(-1));
-    expect(end, greaterThan(start));
-    final String body = swift.substring(start, end);
+    final String body = switchCaseBody(
+      swift,
+      'case "isAvailable":',
+      nextLabels: const ['\n    case ', 'default:'],
+    );
     expect(body, contains('supportedLanguages()'));
     expect(body, isNot(contains('VNImageRequestHandler')));
     expect(body, isNot(contains('perform(')));

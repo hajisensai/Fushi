@@ -323,6 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
+  "reader_vert_corner_quotes": "Guillemets en crochets d'angle",
   "reader_vert_kerning": "Crénage (vertical)",
   "reader_vert_text_orient": "Orientation du texte",
   "reader_vertical": "Vertical",

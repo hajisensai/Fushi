@@ -72,7 +72,7 @@ Future<V185UpgradeReport> runV185Upgrade({
   if (!await tableExists('music_playlist_file_imports')) {
     await migrator.createTable(db.musicPlaylistFileImports);
   }
-  await recreateManagedFileTriggers(db, migrator);
+  await recreateManagedFileTriggers(db, migrator, schemaVersion: 185);
   final V185PickedCopyReport pickedCopies = await adoptCachedPickedVideoCopies(
     db,
     await host.resolveRoots(),

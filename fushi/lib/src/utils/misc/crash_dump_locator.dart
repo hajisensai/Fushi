@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 
 /// TODO-607 P0-3：定位 native runner 写出的 Windows minidump（崩溃转储）。
 ///
@@ -21,8 +22,8 @@ import 'package:flutter/foundation.dart';
 class CrashDumpLocator {
   CrashDumpLocator._();
 
-  /// dump 目录相对 `%LOCALAPPDATA%` 的子路径（native 端 crash_dump.cpp 用同一
-  /// `%LOCALAPPDATA%\Fushi\crashdumps` 常量——两边硬钉，无 bundle id 推测）。
+  /// dump 目录（native 端 `ResolveCrashDumpDirectory` 用同一常量——两边硬钉，无
+  /// bundle id 推测），由 [resolveWindowsEvidencePath] 接到 `%LOCALAPPDATA%` 或测试根上。
   static const String _relativePath = r'Fushi\crashdumps';
 
   /// minidump 文件扩展名（小写，匹配不区分大小写）。
@@ -31,18 +32,28 @@ class CrashDumpLocator {
   /// 解析 crashdumps 目录（仅 Windows）。非 Windows、或 `LOCALAPPDATA` 缺失/为空
   /// 时返回 null（上层据此隐藏整个崩溃转储项）。
   ///
-  /// 纯函数：[isWindows] / [localAppData] 由调用方注入（生产传
-  /// `Platform.isWindows` / `Platform.environment['LOCALAPPDATA']`，诊断页「打开
-  /// 文件夹」也用它解析目录），单测注入临时目录。
+  /// 纯函数：参数由调用方注入（生产走 [currentPlatformDumpDirectory]），单测注入临时目录。
+  @visibleForTesting
   static Directory? resolveDumpDirectory({
-    bool isWindows = false,
-    String? localAppData,
+    required bool isWindows,
+    required String? localAppData,
+    required String? testRoot,
   }) {
-    if (!isWindows) return null;
-    final String? base = localAppData;
-    if (base == null || base.isEmpty) return null;
-    return Directory('$base\\$_relativePath');
+    final String? path = resolveWindowsEvidencePath(
+      _relativePath,
+      isWindows: isWindows,
+      localAppData: localAppData,
+      testRoot: testRoot,
+    );
+    return path == null ? null : Directory(path);
   }
+
+  /// 本进程的 crashdumps 目录（诊断页列表与「打开文件夹」共用）。
+  static Directory? currentPlatformDumpDirectory() => resolveDumpDirectory(
+    isWindows: Platform.isWindows,
+    localAppData: Platform.environment['LOCALAPPDATA'],
+    testRoot: Platform.environment[kNativeTestRootEnvironment],
+  );
 
   /// 列出 [dir] 下的所有 `.dmp` 文件，按修改时间**降序**（最近的崩溃在前）。
   ///
@@ -81,13 +92,10 @@ class CrashDumpLocator {
     return dumps;
   }
 
-  /// 便捷封装：用当前进程环境（Windows + `LOCALAPPDATA`）解析并列出 dump。
+  /// 便捷封装：用 [currentPlatformDumpDirectory] 解析并列出 dump。
   /// 非 Windows / 解析失败返回空列表。诊断区直接调它取列表。
   static List<File> listCurrentPlatformDumps() {
-    final Directory? dir = resolveDumpDirectory(
-      isWindows: Platform.isWindows,
-      localAppData: Platform.environment['LOCALAPPDATA'],
-    );
+    final Directory? dir = currentPlatformDumpDirectory();
     if (dir == null) return <File>[];
     return listDumps(dir);
   }

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show AdjacentStrings, SimpleStringLiteral;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +26,23 @@ import 'package:fushi_cli/fushi_cli.dart' show CtlCall, CtlFailure, CtlRoute;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
+
+bool _isCardCreationId(String value) {
+  const String prefix = 'card_creation.';
+  if (!value.startsWith(prefix) || value.length == prefix.length) return false;
+  for (int i = prefix.length; i < value.length; i++) {
+    final int u = value.codeUnitAt(i);
+    final bool ok =
+        (u >= 0x61 && u <= 0x7A) ||
+        (u >= 0x30 && u <= 0x39) ||
+        u == 0x5F ||
+        u == 0x2E;
+    if (!ok) return false;
+  }
+  return true;
+}
 
 List<SettingsItem> _allItems() => <SettingsItem>[
   for (final CtlBodyPage page in buildCtlAnkiBodyPages()) ...page.items,
@@ -53,12 +71,18 @@ void main() {
     });
 
     test('不与 schema 现有的 card_creation.* id 重复', () {
-      final String schema = File(
+      final DartSource schema = DartSource.file(
         'lib/src/settings/settings_schema_card_creation.dart',
-      ).readAsStringSync();
-      final Set<String> existing = RegExp(
-        r"'(card_creation\.[a-z0-9_.]+)'",
-      ).allMatches(schema).map((RegExpMatch m) => m.group(1)!).toSet();
+      );
+      final Set<String> existing = <String>{
+        for (final SimpleStringLiteral lit in nodesOf<SimpleStringLiteral>(
+          schema.unit,
+        ))
+          if (lit.parent is! AdjacentStrings && _isCardCreationId(lit.value))
+            lit.value,
+        for (final AdjacentStrings lit in nodesOf<AdjacentStrings>(schema.unit))
+          if (lit.stringValue case final String v when _isCardCreationId(v)) v,
+      };
       expect(existing, isNotEmpty);
       for (final SettingsItem item in _allItems()) {
         expect(existing, isNot(contains(item.id)), reason: item.id);

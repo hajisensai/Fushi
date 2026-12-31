@@ -35,6 +35,8 @@ String heavyCommandsJson() {
     'known': <String>[for (final HeavyScript s in kHeavyScripts) s.path],
     'dartTests': heavyDartTestsJson(),
     'workspace': kHeavyWorkspaceCommands,
+    'endless': <String, Object?>{'tasks': kHeavyEndlessTasks, 'options': kHeavyEndlessOptions},
+    'goals': <String, Object?>{for (final MapEntry<String, HeavyGoalTool> e in kHeavyGoalTools.entries) e.key: e.value.toJson()},
     'projects': kHeavyProjectCommands,
     'workspaceScripts': kHeavyWorkspaceScripts.toList()..sort(),
     'clients': kHeavyDartClients.toList()..sort(),
@@ -43,6 +45,9 @@ String heavyCommandsJson() {
     'guests': <Object?>[for (final HeavyGuestRepo g in kHeavyGuestRepos) g.toJson()],
   })}\n';
 }
+
+String _code(List<String> words) =>
+    words.isEmpty ? '—' : words.map((String s) => '`$s`').join('、');
 
 String heavyCommandsTable() {
   final StringBuffer out = StringBuffer()
@@ -53,10 +58,6 @@ String heavyCommandsTable() {
         ? (c.firstArg ?? '')
         : c.verbs.join(' / ');
     final List<String> alone = <String>[
-      if (c.devVerbs.isNotEmpty)
-        '${c.devVerbs.join(' / ')} 不带 ${c.releaseOptions.join(' / ')}',
-      if (c.targetedVerbs.isNotEmpty)
-        '${c.targetedVerbs.join(' / ')} 带名字过滤且不带 ${c.releaseOptions.first}',
       if (c.targetedOptions.isNotEmpty) '带 ${c.targetedOptions.first} 等定向参数',
     ];
     out.writeln(
@@ -109,6 +110,38 @@ String heavyCommandsTable() {
       in kHeavyWorkspaceCommands.entries) {
     out.writeln(
       '| `${e.key}` | ${e.value.isEmpty ? '直接调用' : e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln('其中不会自己结束的（监听、开发服务器、交互界面）不进队列，照原样直接跑。带数字或 `false` 的选项不算。')
+    ..writeln()
+    ..writeln('| 范围 | 任务名里的词（按 `:`、`-` 切开）或子命令 | 选项 |')
+    ..writeln('|---|---|---|');
+  for (final String key in <String>{
+    ...kHeavyEndlessTasks.keys,
+    ...kHeavyEndlessOptions.keys,
+    ...kHeavyGoalTools.keys,
+  }) {
+    final List<String> tasks = <String>[
+      ...?kHeavyEndlessTasks[key],
+      ...?kHeavyGoalTools[key]?.endless,
+    ];
+    final List<String> options = kHeavyEndlessOptions[key] ?? const <String>[];
+    if (tasks.isEmpty && options.isEmpty) continue;
+    final String scope = switch (key) {
+      '*' => '全部',
+      'script' => '包管理器的脚本',
+      _ => '`$key`',
+    };
+    out.writeln('| $scope | ${_code(tasks)} | ${_code(options)} |');
+  }
+  out.writeln();
+  for (final MapEntry<String, HeavyGoalTool> e in kHeavyGoalTools.entries) {
+    if (e.value.idle.isEmpty) continue;
+    out.writeln(
+      '`${e.key}` 只有 ${_code(e.value.idle)} 这些目标，或带 '
+      '${_code(e.value.idleOptions)} 时，不算重活。',
     );
   }
   out

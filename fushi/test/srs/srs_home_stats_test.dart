@@ -158,6 +158,7 @@ void main() {
         report(overdue: 1, perDay: const <int>[1, 2, 0, 0, 0, 0, 1]),
       );
       expect(s.forecast, <int>[2, 2, 0, 0, 0, 0, 1]);
+      expect(s.dueTomorrow, 2);
     });
   });
 
@@ -178,6 +179,7 @@ void main() {
         ),
       );
       expect(s.showsForecast, isFalse);
+      expect(s.dueTomorrow, isNull, reason: '预测里的 0 不代表明天没有卡');
       final SrsRwkvNow now = s.rwkvNow!;
       expect((now.total, now.due, now.near, now.safe), (10, 2, 3, 5));
       expect(now.ahead, <int>[1, 4, 6]);
@@ -189,6 +191,7 @@ void main() {
         report(rwkvNow: <Object?>[1, 0, 0, 0.0, null, List<int>.filled(20, 0)]),
       );
       expect(s.showsForecast, isTrue);
+      expect(s.dueTomorrow, s.forecast[1]);
       expect(s.rwkvNow!.ahead, isNull);
     });
 

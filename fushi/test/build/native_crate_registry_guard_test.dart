@@ -313,10 +313,13 @@ void main() {
     ]..sort();
     expect(members, isNotEmpty);
     final String cargo = read('native/fushi_ios_umbrella/Cargo.toml');
-    final String deps = cargo.substring(
-      cargo.indexOf('[dependencies]'),
-      cargo.indexOf('\n[', cargo.indexOf('[dependencies]') + 1),
-    );
+    final List<String> sections = cargo.split('\n');
+    final int dependencies = sections.indexOf('[dependencies]');
+    expect(dependencies, isNonNegative);
+    final String deps = sections
+        .skip(dependencies + 1)
+        .takeWhile((String line) => !line.startsWith('['))
+        .join('\n');
     final List<String> declared = <String>[
       for (final RegExpMatch m in RegExp(
         r'^(fushi_[a-z0-9_]+) = \{ path = "\.\./\1"',
@@ -481,10 +484,7 @@ void main() {
         'def registerFushiNativeCheck = { String taskName, String required ->',
       );
       expect(register, greaterThanOrEqualTo(0));
-      final String body = gradle.substring(
-        register,
-        gradle.indexOf('\n}\n', register),
-      );
+      final String body = balancedBlockFrom(gradle, register);
       expect(
         body,
         contains('fushiAndroidNativeLibs.findAll { it.required == required }'),
@@ -561,10 +561,7 @@ void main() {
         'def verifyFushiSourceBuiltNativeLibs = { Task mergeTask ->',
       );
       expect(verify, greaterThanOrEqualTo(0));
-      final String body = gradle.substring(
-        verify,
-        gradle.indexOf('\n}\n', verify),
-      );
+      final String body = balancedBlockFrom(gradle, verify);
       expect(
         body,
         contains(
@@ -647,7 +644,7 @@ void main() {
       final int missing = libs.indexOf('if (-not \$cargo) {', cargo);
       expect(missing, greaterThan(cargo));
       expect(
-        libs.substring(missing, missing + 60),
+        balancedBlockFrom(libs, missing),
         contains('throw'),
         reason: '缺 cargo 必须 throw',
       );
@@ -678,13 +675,15 @@ void main() {
       expect(release, greaterThanOrEqualTo(0), reason: '发布模式要单独一支');
       final int devBranch = boot.indexOf('\nelse\n', release);
       expect(devBranch, greaterThan(release));
+      final int end = boot.indexOf('\nfi\n', devBranch);
+      expect(end, greaterThan(devBranch));
       expect(
-        boot.substring(release, devBranch),
-        contains('bash tool/native_libs.sh --release'),
+        boot.indexOf('bash tool/native_libs.sh --release', release),
+        inInclusiveRange(release, devBranch - 1),
       );
       expect(
-        boot.substring(devBranch, boot.indexOf('\nfi\n', devBranch)),
-        contains('bash tool/native_libs.sh'),
+        boot.indexOf('bash tool/native_libs.sh', devBranch),
+        inInclusiveRange(devBranch, end - 1),
       );
       expect(boot, isNot(contains('build-env')), reason: '编库只在 native_libs.sh');
 
@@ -699,14 +698,16 @@ void main() {
       );
       final int cargo = sh.indexOf('! command -v cargo >/dev/null 2>&1; then');
       expect(cargo, greaterThanOrEqualTo(0));
+      final int cargoEnd = sh.indexOf('\n  fi', cargo);
+      expect(cargoEnd, greaterThan(cargo));
       expect(
-        sh.substring(cargo, sh.indexOf('\n  fi', cargo)),
-        contains('return 1'),
+        sh.indexOf('return 1', cargo),
+        inInclusiveRange(cargo, cargoEnd - 1),
         reason: '缺 cargo 必须失败',
       );
       expect(sh, contains(r'nc get "$crate" "build.$platform"'));
       expect(sh, contains(r'nc build-env "$crate" --with-id-audit-variant'));
-      expect(sh, contains(r'bash "native/$crate/$script"'));
+      expect(sh, contains(r'"native/$crate/$script"'));
       expect(sh, contains(r'nc stamp-write "$rel" "$tree"'));
       expect(
         sh,
@@ -1208,9 +1209,11 @@ void main() {
         'step "verify required native libs are in the bundle"',
       );
       expect(verify, greaterThanOrEqualTo(0));
+      final int unresolved = sh.indexOf('step "unresolved', verify);
+      expect(unresolved, greaterThan(verify));
       expect(
-        sh.substring(verify, sh.indexOf('step "unresolved', verify)),
-        isNot(contains('libfushi')),
+        sh.indexOf('libfushi', verify),
+        isNot(inInclusiveRange(verify, unresolved - 1)),
         reason: '出包核对不手写原生库的产物名',
       );
     });

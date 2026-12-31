@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 
 /// 关掉一只播放页自建的远端客户端：持有连接的（[RemoteVideoClientConnections]）`close`；
@@ -29,9 +30,10 @@ class RemoteClientTeardown {
   int get inFlightCount => _inFlight.length;
 
   /// 登记并启动一个会用到远端客户端的收尾操作；返回它自己的 future（错误照常传给
-  /// 调用方，登记只看它何时结束）。
+  /// 调用方，登记只看它何时结束）。同时登记进 [ExitFlushRegistry.track]：页面已经没了、
+  /// 收尾还在途时退出 app，关库前也等它（BUG-2251）。
   Future<T> track<T>(Future<T> Function() operation) {
-    final Future<T> result = operation();
+    final Future<T> result = ExitFlushRegistry.instance.track(operation());
     late final Future<void> settled;
     settled = result
         .then<void>((T _) {}, onError: (Object _) {})

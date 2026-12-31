@@ -6,13 +6,14 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/media/video/web_video_mode_chip.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 
 import '../../helpers/source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../helpers/web_video_controller_source.dart';
 
@@ -24,15 +25,6 @@ const String _appleChromePath =
     'lib/src/pages/implementations/video_fushi/apple_chrome.part.dart';
 const String _clipExportPath =
     'lib/src/pages/implementations/video_fushi/clip_export.part.dart';
-
-/// [src] 里从 [start] 起到 [end]（不含）的一段；找不到即失败。
-String _slice(String src, String start, String end) {
-  final int i = src.indexOf(start);
-  expect(i, greaterThanOrEqualTo(0), reason: 'missing $start');
-  final int j = src.indexOf(end, i + start.length);
-  expect(j, greaterThan(i), reason: 'missing $end after $start');
-  return src.substring(i, j);
-}
 
 void main() {
   group('档位名与一键切换', () {
@@ -107,11 +99,7 @@ void main() {
     });
 
     test('网页站入口只在本页播：拿不到底层合成落到制卡优先，不再换成内置网页播放器页 / 浏览器', () {
-      final String open = _slice(
-        webSource,
-        'Future<void> open(VideoBookRow row)',
-        'void _onWebCaptureSurfaceCreated(',
-      );
+      final String open = DartSource(webSource).bodyCode('open');
       expect(open, isNot(contains('WebVideoFushiPage')));
       expect(open, isNot(contains('fushiWebBrowserRoute')));
       expect(
@@ -123,11 +111,7 @@ void main() {
     });
 
     test('制卡优先 = 可捕获档会话（软件 DRM、非底层合成），截画面走 WebView 表面', () {
-      final String init = _slice(
-        webSource,
-        'Future<void> _initWebSource(',
-        'void _onWebState(',
-      );
+      final String init = DartSource(webSource).bodyCode('_initWebSource');
       expect(
         init,
         contains(
@@ -141,11 +125,9 @@ void main() {
     });
 
     test('制卡优先档的 WebView 是 Flutter 树里的纹理：播放器档里不接命中测试，控件收点击', () {
-      final String wrap = _slice(
+      final String wrap = DartSource(
         webSource,
-        'Widget _wrapWebVideoSurface(',
-        'Widget _buildWebReturnBar(',
-      );
+      ).bodyCode('_wrapWebVideoSurface');
       expect(
         wrap,
         contains('IgnorePointer(ignoring: hasVideo, child: surface)'),
@@ -154,11 +136,7 @@ void main() {
     });
 
     test('顶栏档位标识对两档都画，换档按站点记手动选择并原地重开本页', () {
-      final String chip = _slice(
-        webSource,
-        'Widget? _webHostingButton(',
-        'bool _webHostingAvailable(',
-      );
+      final String chip = DartSource(webSource).bodyCode('_webHostingButton');
       expect(chip, isNot(contains('widget.webSite != null')));
       // 档位标识两套外观（M3E 实心 / Apple 由玻璃胶囊供底）出自 chrome 契约。
       expect(chip, contains('_chromeSkin.webModeChip('));
@@ -167,16 +145,17 @@ void main() {
       ).readAsStringSync();
       expect('WebVideoModeChip('.allMatches(skin).length, 2);
       // M3E 顶栏与 Apple 右上玻璃胶囊都挂同一枚档位标识。
-      expect(chip, contains('Widget? _webHostingTopBarButton('));
+      final String topBar = DartSource(
+        webSource,
+      ).declarationCode('_webHostingTopBarButton');
+      expect(topBar, contains('Widget? _webHostingTopBarButton('));
+      expect(topBar, contains('_webHostingButton(desktop: desktop)'));
+      expect(topBar, isNot(contains('widget.webSite != null')));
       expect(
         maskComments(File(_appleChromePath).readAsStringSync()),
         contains('_driver.hostingButton(desktop: desktop)'),
       );
-      final String sw = _slice(
-        webSource,
-        'Future<void> _switchWebHosting(',
-        'Future<void> _runWebMineQueue(',
-      );
+      final String sw = DartSource(webSource).bodyCode('_switchWebHosting');
       expect(sw, contains('kWebVideoHostingManualBySitePrefKey'));
       expect(sw, contains('VideoFushiPage.neutralized('));
       expect(sw, contains('webHosting: target,'));
@@ -190,21 +169,13 @@ void main() {
     });
 
     test('选集列表上下文一路随制卡交接带过去、跑完带回原生播放器页', () {
-      final String run = _slice(
-        webSource,
-        'Future<void> _runWebMineQueue(',
-        'void _applyWebPendingRestore(',
-      );
+      final String run = DartSource(webSource).bodyCode('_runWebMineQueue');
       expect(
         run,
         contains('playlistCollectionId: widget.playlistCollectionId,'),
       );
       expect(run, contains('youtubePlaylistId: _streamBookYoutubePlaylistId,'));
-      final String back = _slice(
-        hostPage,
-        'Future<void> _returnToPlayer(',
-        'Future<void> _applyShaderTier(',
-      );
+      final String back = DartSource(hostPage).bodyCode('_returnToPlayer');
       expect(back, contains('webHosting: hosting,'));
       expect(
         back,
@@ -232,20 +203,21 @@ void main() {
     });
 
     test('内置网页播放器页只当制卡重放宿主：打开它的地方都是制卡交接', () {
-      final RegExp open = RegExp(r'WebVideoFushiPage\.neutralized\(');
       int sites = 0;
       for (final SourceFile f in dartSourcesUnder('lib')) {
-        final String code = f.masked;
-        for (final RegExpMatch m in open.allMatches(code)) {
-          // 静态工厂自身的定义不算调用点。
-          if (code.substring(m.start - 20, m.start).contains('static Widget')) {
+        if (!f.masked.contains('WebVideoFushiPage')) continue;
+        final DartSource file = DartSource(f.text);
+        for (final Expression call in callsNamed(
+          file.units.single,
+          'neutralized',
+        )) {
+          if (!call.toSource().startsWith('WebVideoFushiPage.neutralized(')) {
             continue;
           }
           sites++;
-          final String call = code.substring(m.start, m.start + 400);
           expect(
-            call,
-            contains('autoRunMineQueue: true'),
+            namedArgumentOf(call, 'autoRunMineQueue')?.toSource(),
+            'true',
             reason: '${f.path}：内置网页播放器页只能作为制卡重放宿主打开',
           );
         }
@@ -268,34 +240,26 @@ void main() {
     });
 
     test('WebView 持焦的键盘桥两档都接，走与 Flutter 持焦同一张动作表', () {
-      final String init = _slice(
-        webSource,
-        'Future<void> _initWebSource(',
-        'void _onWebState(',
-      );
+      final String init = DartSource(webSource).bodyCode('_initWebSource');
       expect(init, contains('onKeyToken: _onWebKeyToken,'));
-      final String token = _slice(
-        webSource,
-        'void _onWebKeyToken(String token)',
-        'Future<void> _toggleWebWindowFullscreen(',
-      );
+      final String token = DartSource(webSource).bodyCode('_onWebKeyToken');
       expect(token, contains('_buildVideoShortcutActions(controller)'));
       expect(token, isNot(contains('_webHosting')));
     });
 
     test('网页档动作门控只认 videoWebBackendSupportsShortcutAction，不分档', () {
-      final String actions = _slice(
+      final String actions = DartSource(
         playerPage,
-        'VideoPlayerShortcutActions _buildVideoShortcutActions(',
-        'ocrFrame:',
+      ).bodyCode('_buildVideoShortcutActions');
+      expect(
+        actions.indexOf('ocrFrame:'),
+        greaterThan(actions.indexOf('_driver.supportsShortcutAction(action)')),
       );
       // 页面只问来源 driver；网页档控制器的回答就是那一个判据（不看档位）。
       expect(actions, contains('_driver.supportsShortcutAction(action)'));
-      final String gate = _slice(
+      final String gate = DartSource(
         webSource,
-        'bool supportsShortcutAction(ShortcutAction action)',
-        'double? miningClipGainDb(',
-      );
+      ).bodyCode('supportsShortcutAction');
       expect(gate, contains('videoWebBackendSupportsShortcutAction(action)'));
       expect(gate, isNot(contains('_webHosting')));
       expect(actions, isNot(contains('_webHosting')));
@@ -305,11 +269,9 @@ void main() {
       ]) {
         expect(actions, contains(gated));
       }
-      final String all = _slice(
+      final String all = DartSource(
         playerPage,
-        'VideoPlayerShortcutActions _buildVideoShortcutActions(',
-        'void _handleVideoEscapeAction() {',
-      );
+      ).bodyCode('_buildVideoShortcutActions');
       expect(all, contains('ShortcutAction.videoPreviousChapter,'));
       expect(all, contains('ShortcutAction.videoNextChapter,'));
       expect(all, contains('seekBackward:'));
@@ -329,10 +291,12 @@ void main() {
     });
 
     test('截图快捷键与控制条截图钮同一条门：网页档不再一律 no-op', () {
-      final String actions = _slice(
+      final String actions = DartSource(
         playerPage,
-        'VideoPlayerShortcutActions _buildVideoShortcutActions(',
-        'ocrFrame:',
+      ).bodyCode('_buildVideoShortcutActions');
+      expect(
+        actions.indexOf('ocrFrame:'),
+        greaterThan(actions.indexOf('_saveScreenshot(withSubtitles: true)')),
       );
       // 不再一刀切 `screenshot: web ? unsupported : …`；只过单一门控 sourceGated。
       expect(
@@ -343,27 +307,25 @@ void main() {
       expect(actions, contains('screenshotSubtitled: sourceGated('));
       expect(actions, contains('_saveScreenshot(withSubtitles: false)'));
       expect(actions, contains('_saveScreenshot(withSubtitles: true)'));
-      final String save = _slice(
-        clipExport,
-        'Future<void> _saveScreenshot(',
-        'await controller?.screenshot()',
+      final String save = DartSource(clipExport).bodyCode('_saveScreenshot');
+      expect(
+        save.indexOf('await controller?.screenshot()'),
+        greaterThan(save.indexOf('_driver.frameCaptureUnavailableMessage(')),
       );
       expect(save, contains('!controller.canCaptureFrame'));
       expect(save, contains('_driver.frameCaptureUnavailableMessage('));
     });
 
     test('画质优先档截不到帧时指明要切到制卡优先', () {
-      final String msg = _slice(
+      final String msg = DartSource(
         webSource,
-        'String _webFrameCaptureUnavailableMessage(',
-        'Future<bool> _applyWebShaderTier(',
-      );
+      ).bodyCode('_webFrameCaptureUnavailableMessage');
       expect(msg, contains('WebVideoHosting.windowed'));
       expect(msg, contains('t.web_video_mode_capture_needed'));
-      final String ocr = _slice(
-        playerPage,
-        'void _ocrCurrentFrame()',
-        '_manualFrameOcrRequests.value++',
+      final String ocr = DartSource(playerPage).bodyCode('_ocrCurrentFrame');
+      expect(
+        ocr.indexOf('_manualFrameOcrRequests.value++'),
+        greaterThan(ocr.indexOf('_driver.frameCaptureUnavailableMessage(')),
       );
       expect(ocr, contains('_driver.frameCaptureUnavailableMessage('));
       // 网页档 driver 的说明就是这一条。
@@ -377,22 +339,16 @@ void main() {
     });
 
     test('选了超分但没挂上要报出来，不让面板选中态冒充已生效', () {
-      final String select = _slice(
+      final String select = DartSource(
         webSource,
-        'Future<void> _selectWebShaderTier(',
-        'Future<void> _initWebSource(',
-      );
+      ).bodyCode('_selectWebShaderTier');
       expect(select, contains('await _applyWebShaderTier()'));
       expect(select, contains('t.web_video_mode_shaders_failed'));
       expect(playerPage, isNot(contains('_webShaderActive')));
     });
 
     test('画质优先申请底层合成被拒时不再被当成可切的一档', () {
-      final String open = _slice(
-        webSource,
-        'Future<void> open(VideoBookRow row)',
-        'void _onWebCaptureSurfaceCreated(',
-      );
+      final String open = DartSource(webSource).bodyCode('open');
       expect(
         open,
         contains('qualityFirstAvailable = await acquireUnderlayComposition();'),

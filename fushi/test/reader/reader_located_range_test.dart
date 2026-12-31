@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show AssignmentExpression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_located_range_script.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
@@ -117,9 +119,14 @@ $cases
         "source: 'bookmark preserveSavedPosition=",
       );
       expect(branch, greaterThanOrEqualTo(0));
-      final int assign = page.indexOf('_jumpTargetSpan =', branch);
-      expect(assign, greaterThan(branch));
-      final String expr = page.substring(assign, page.indexOf(';', assign));
+      final DartSource dart = DartSource(page);
+      final assignment =
+          nodesOf<AssignmentExpression>(dart.body('_initBookInner')).firstWhere(
+            (a) =>
+                a.offset > branch &&
+                a.leftHandSide.toSource() == '_jumpTargetSpan',
+          );
+      final String expr = dart.code(assignment);
       expect(expr, contains('end: charAnchor + len'));
       expect(expr, contains('len > 0'), reason: '普通书签（无句长）不是某一句，不标');
     });
@@ -159,17 +166,18 @@ $cases
             'Scaffold.appBar 把 WebView 压矮一个横幅，而 dartPageHeight 仍是全窗 '
             'MediaQuery 高度，页底那一条排到 WebView 之外（「底下文字看不见」）',
       );
-      final int banner = page.indexOf("'reader_source_review_banner'");
-      expect(banner, greaterThanOrEqualTo(0));
-      expect(
-        page.substring(banner, page.indexOf('SourceReviewBanner(', banner)),
-        contains('height: _topChromeInset'),
+      final DartSource dart = DartSource(page);
+      final banner = callsNamed(dart.unit, 'Positioned').singleWhere(
+        (c) =>
+            namedArgumentOf(
+              c,
+              'key',
+            )?.toSource().contains("'reader_source_review_banner'") ==
+            true,
       );
-      final int content = page.indexOf('double get _contentTopInset =>');
-      expect(
-        page.substring(content, page.indexOf(';', content)),
-        contains('_topChromeInset'),
-      );
+      expect(namedArgumentOf(banner, 'height')?.toSource(), '_topChromeInset');
+      expect(dart.code(banner), contains('SourceReviewBanner('));
+      expect(dart.bodyCode('_contentTopInset'), contains('_topChromeInset'));
       expect(page, contains('double get popupTopReserve => _topChromeInset;'));
     });
   });

@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 
 /// BUG-439 source guard: the shelf batch-delete must count only books whose
@@ -14,31 +15,11 @@ void main() {
       () {
         final String source = readReaderHistorySource();
 
-        final int start = source.indexOf('Future<void> _batchDeleteConfirm(');
-        expect(
-          start,
-          isNonNegative,
-          reason: '_batchDeleteConfirm must exist in the shelf history page',
-        );
-        // 2026-10 体验优化：确认后的执行体拆进 `_runBatchDelete`（外层负责忙碌态
-        // 进度弹窗），计数门控随之搬家；窗口延伸到执行体结尾，不变量不变。
-        final int runner = source.indexOf(
-          'Future<void> _runBatchDelete(',
-          start + 1,
-        );
-        expect(
-          runner,
-          isNonNegative,
-          reason: 'batch delete runner must follow _batchDeleteConfirm',
-        );
-        final int end = source.indexOf('Future<void>', runner + 1);
-        final String body = end > start
-            ? source.substring(start, end)
-            : source.substring(start);
-
-        // BUG-3101 起 SRT 卡的删除收进 `ReaderFushiSource.deleteSrtShelfBook`（配对
-        // EPUB 的走 deleteBook、纯字幕书走 repo，只走一条路径）；以前 deleteBook 后再
-        // `repo.delete(uid…)` 一次，行已被级联删掉、回报 0 行，计数少算。
+        final DartSource history = DartSource.files(readerHistoryFiles());
+        final String confirm = history.bodyCode('_batchDeleteConfirm');
+        expect(confirm, contains('_runBatchDelete('));
+        final String body = history.bodyCode('_runBatchDelete');
+        expect(confirm, isNot(contains('await repo.delete(uid')));
         expect(
           body.contains('deleteSrtShelfBook('),
           isTrue,

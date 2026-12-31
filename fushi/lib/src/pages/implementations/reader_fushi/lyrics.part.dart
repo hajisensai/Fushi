@@ -289,6 +289,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       contentLanguage: _session.contentLanguage,
       verticalTextOrientation:
           ReaderFushiSource.readerSettings?.verticalTextOrientation ?? 'mixed',
+      verticalCornerQuotes:
+          ReaderFushiSource.instance.readerVerticalCornerQuotes,
       keyBridgeScript: webViewKeyBridgeScript(
         handlerName: 'onLyricsKey',
         keys: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
@@ -852,6 +854,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
     }
+    // 读选角表时可能已经退出页面：不再去加载字体。
+    if (!mounted || !_lyrics.mode) return;
     final LyricVisualizerFont? font = await _lyricsVisualizerFont();
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
@@ -871,12 +875,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                   const <Map<String, dynamic>>[])
             if (scope.admitsEntry(font)) font,
         ]);
-    return LyricVisualizerFont.ofChain(
-      contentFontFamilies(
-        languageTag: language,
-        platform: defaultTargetPlatform,
-        customFamilies: families,
-      ),
+    return LyricVisualizerFont.ofContent(
+      languageTag: language,
+      platform: defaultTargetPlatform,
+      coverage: await SystemFontCatalog.ensureCoverage(),
+      customFamilies: families,
     );
   }
 
@@ -907,10 +910,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     );
   }
 
-  /// 动画里按 Esc：查词弹窗先关，再退出动画（与 [resolveReaderBackStep] 同序）。
+  /// 动画里按 Esc：查词弹窗先逐层关，再退出动画（与 [resolveReaderBackStep] 同序）。
   void _backOutOfLyricsVisualizer() {
     if (isDictionaryShown) {
-      clearDictionaryResult();
+      _caretDismissTopPopup();
     } else {
       _closeLyricsVisualizer();
     }

@@ -1,11 +1,11 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../../tool/i18n_source.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-1320：超时长上限此前被并进 unsupportedRange，同章长选区被误报
 /// 「跨章或跨音频文件」。守卫三件事：
@@ -14,6 +14,9 @@ import '../../../tool/i18n_source.dart';
 /// ② 上限 = 300s（单一真相源常量），i18n 文案里的「5 分钟」与之同步；
 /// ③ 长片段的动态帧率按总帧数预算收敛（clipExportFps），提限不引爆临时盘。
 void main() {
+  final DartSource part = DartSource.file(
+    'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+  );
   group('classifyAudiobookClipSelection duration cap (BUG-1320)', () {
     AudiobookClipBoundaryResult classify(int durationMs) {
       return classifyAudiobookClipSelection(
@@ -100,20 +103,13 @@ void main() {
     });
 
     test('dispatcher routes tooLong to the dedicated toast, not 跨章 copy', () {
-      final String part = File(
-        'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      // tooLong 分支必须弹专属文案；不允许再把超长路由回 unsupported_range 文案。
-      final int caseAt = part.indexOf(
-        'case AudiobookClipBoundaryKind.tooLong:',
-      );
-      expect(
-        caseAt,
-        greaterThanOrEqualTo(0),
-        reason: 'dispatcher 必须显式处理 tooLong 分支',
-      );
-      final int caseEnd = part.indexOf('case ', caseAt + 1);
-      final String caseBody = part.substring(caseAt, caseEnd);
+      final SwitchMember tooLong =
+          nodesOf<SwitchMember>(part.body('_exportAudiobookClip')).singleWhere(
+            (SwitchMember member) => normalizeCode(
+              part.code(member),
+            ).startsWith('caseAudiobookClipBoundaryKind.tooLong:'),
+          );
+      final String caseBody = tooLong.statements.map(part.code).join('\n');
       expect(caseBody, contains('t.audiobook_export_clip_too_long'));
       expect(
         caseBody,
@@ -217,27 +213,26 @@ void main() {
   });
 
   group('dispatcher wiring keeps the tooLong window (BUG-1320)', () {
-    late final String part;
-    late final String pipeline;
-
-    setUpAll(() {
-      part = File(
-        'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      pipeline = File(
-        'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-    });
+    final DartSource pipeline = DartSource.file(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    );
 
     test(
       '_buildAudiobookClipPlan 用 audiobookClipPlanRange，而不是裸 return null',
       () {
         // 页面只算 span，窗口归公共构造器，且结果必须原样回传。
-        expect(
-          methodBody(part, '_buildAudiobookClipPlan({'),
-          contains('return buildAudiobookClipPlan('),
-        );
-        final String body = methodBody(pipeline, 'buildAudiobookClipPlan({');
+        final List<ReturnStatement> built =
+            nodesOf<ReturnStatement>(part.body('_buildAudiobookClipPlan'))
+                .where(
+                  (ReturnStatement r) =>
+                      r.expression?.toSource().startsWith(
+                        'buildAudiobookClipPlan(',
+                      ) ??
+                      false,
+                )
+                .toList();
+        expect(built, hasLength(1));
+        final String body = pipeline.bodyCode('buildAudiobookClipPlan');
         expect(
           containsIdentifierCall(body, 'audiobookClipPlanRange'),
           isTrue,
@@ -264,7 +259,7 @@ void main() {
     );
 
     test('_exportAudiobookClip 只在计划没窗口时才回落单句锚', () {
-      final String body = methodBody(part, 'void _exportAudiobookClip() {');
+      final String body = part.bodyCode('_exportAudiobookClip');
       expect(
         containsCodeLine(body, 'clipPlan.range ??'),
         isTrue,

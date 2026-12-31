@@ -17,15 +17,14 @@ import 'package:fushi_engine/ai/ai_feature.dart';
 Future<int> recordAiRouteChoice(
   FushiDatabase db,
   AiRouteChoice choice,
-  AiAgentRoutes before,
-  AiAgentRoutes after, {
+  AiRouteSaved saved, {
   required String sessionId,
   AiRouteOpMount mount = AiRouteOpMount.app,
   DateTime Function() clock = DateTime.now,
 }) {
   final OpUndoRecord? undo = choice.scope == AiRouteScope.once
       ? null
-      : aiRouteUndoRecord(before, after);
+      : aiRouteUndoRecord(saved.before, saved.after);
   return db.insertAiAgentAction(
     AiAgentActionsCompanion.insert(
       sessionId: sessionId,
@@ -38,8 +37,12 @@ Future<int> recordAiRouteChoice(
         'origin': choice.origin.name,
       }),
       risk: OpRisk.write.name,
-      // 选择是命令行 / MCP 的调用带来的，app 没有弹过确认。
-      confirmation: AiActionConfirmation.auto.dbValue,
+      // 选择是命令行 / MCP 的调用带来的：只有长期用 API 那种 app 弹过确认。
+      confirmation:
+          (saved.userConfirmed
+                  ? AiActionConfirmation.user
+                  : AiActionConfirmation.auto)
+              .dbValue,
       resultCode: 'ok',
       undoPayloadJson: Value<String?>(
         undo == null ? null : jsonEncode(undo.storagePayload),
@@ -51,10 +54,12 @@ Future<int> recordAiRouteChoice(
   );
 }
 
-/// 操作本体：宿主按参数注入，挂在哪一面由 [mount] 定。
+/// 操作本体：宿主按参数注入，挂在哪一面由 [mount] 定。[pendingView]：还没答的那一页给出去之前
+/// 过一遍（app 用它遮掉问完之后才上锁的作品）。
 List<FushiOp> buildAiRouteOpsFor({
   required AiAgentRouteHost host,
   AiRouteOpMount mount = AiRouteOpMount.app,
+  Future<Map<String, Object?>> Function(Map<String, Object?> page)? pendingView,
 }) => <FushiOp>[
   mount.list.bind(handler: (OpArgs args) async => _json(host)),
   mount.set.bind(
@@ -63,33 +68,39 @@ List<FushiOp> buildAiRouteOpsFor({
       final AiRoute route = AiRoute.fromWire(
         args.requiredText(AiRouteOps.route),
       )!;
-      final AiAgentRoutes routes = host.read();
-      await host.write(
-        feature == null
-            ? routes.withFallback(route)
-            : routes.withFeature(feature, route),
+      await _save(
+        host,
+        args,
+        (AiAgentRoutes now) => feature == null
+            ? now.withFallback(route)
+            : now.withFeature(feature, route),
       );
       return _json(host);
     },
-    undo: _undo(read: host.read, write: host.write),
+    undo: _undo(host),
   ),
   mount.clear.bind(
     handler: (OpArgs args) async {
       final AiFeature? feature = _featureOf(args, mount.feature);
-      await host.write(
-        feature == null
+      await _save(
+        host,
+        args,
+        (AiAgentRoutes now) => feature == null
             ? const AiAgentRoutes()
-            : host.read().withFeature(feature, null),
+            : now.withFeature(feature, null),
       );
       return _json(host);
     },
-    undo: _undo(read: host.read, write: host.write),
+    undo: _undo(host),
   ),
   mount.pending.bind(
-    handler: (OpArgs args) async => _pendingLog(args).page(
-      after: args.integer(AiRouteOps.pendingAfter) ?? 0,
-      limit: (args.integer(AiRouteOps.pendingLimit) ?? 50).clamp(1, 200),
-    ),
+    handler: (OpArgs args) async {
+      final Map<String, Object?> page = _pendingLog(args).page(
+        after: args.integer(AiRouteOps.pendingAfter) ?? 0,
+        limit: (args.integer(AiRouteOps.pendingLimit) ?? 50).clamp(1, 200),
+      );
+      return pendingView == null ? page : await pendingView(page);
+    },
   ),
   mount.pendingDone.bind(
     handler: (OpArgs args) async {
@@ -146,6 +157,16 @@ List<FushiOp> buildAiRouteOpsFor({
   ),
 ];
 
+/// 写入，并把写下那一刻的前后留给撤销：等用户确认期间别处的改动不算在这次头上。
+Future<void> _save(
+  AiAgentRouteHost host,
+  OpArgs args,
+  AiAgentRoutes Function(AiAgentRoutes now) change,
+) async {
+  final AiRouteSaved? saved = await host.save(change);
+  args.undoReceipt?.data['saved'] = saved;
+}
+
 AiPendingLog _pendingLog(OpArgs args) =>
     AiPendingLog.byId(args.requiredText(AiRouteOps.pendingId)) ??
     (throw const CtlFailure.notFound(
@@ -197,16 +218,20 @@ Map<String, Object?> _featureJson(
 ///
 /// 经 [OpUndo.record] 生成，与执行 [AiRouteOps.set] 时记的是同一种凭据。
 OpUndoRecord aiRouteUndoRecord(AiAgentRoutes before, AiAgentRoutes after) =>
-    _undo(read: () => after, write: (_) async {}).record(
+    _undoWith((_, _, _) => _receipt(before, after)).record(
       OpArgs.direct(
         AiRouteOps.set,
         body: const <String, Object?>{'route': 'api'},
       ),
-      <String, Object?>{'routes': before.toJson()},
+      const <String, Object?>{},
       null,
     );
 
-OpUndoRecord _receipt(AiAgentRoutes before, AiAgentRoutes after) {
+OpUndoRecord _receipt(
+  AiAgentRoutes before,
+  AiAgentRoutes after, {
+  bool userConfirmed = false,
+}) {
   final List<String> changed = after.changedKeys(before);
   Map<String, Object?> of(AiAgentRoutes routes) => <String, Object?>{
     for (final String key in changed) key: routes.routeAt(key)?.name,
@@ -215,6 +240,7 @@ OpUndoRecord _receipt(AiAgentRoutes before, AiAgentRoutes after) {
     payload: <String, Object?>{'before': of(before), 'after': of(after)},
     before: _summary(of(before)),
     after: _summary(of(after)),
+    userConfirmed: userConfirmed,
   );
 }
 
@@ -223,32 +249,50 @@ String _summary(Map<String, Object?> routes) => <String>[
     '${e.key}: ${e.value ?? '-'}',
 ].join(', ');
 
-OpUndo _undo({
-  required AiAgentRoutes Function() read,
-  required Future<void> Function(AiAgentRoutes routes) write,
+OpUndo _undo(AiAgentRouteHost host) => _undoWith((
+  OpArgs args,
+  Map<String, Object?> before,
+  Object? result,
+) {
+  final AiRouteSaved saved = args.undoReceipt!.data['saved']! as AiRouteSaved;
+  return _receipt(
+    saved.before,
+    saved.after,
+    userConfirmed: saved.userConfirmed,
+  );
+}, host: host);
+
+OpUndo _undoWith(
+  OpUndoRecord Function(OpArgs, Map<String, Object?>, Object?) record, {
+  AiAgentRouteHost? host,
 }) => OpUndo(
-  capture: (OpArgs args) async => <String, Object?>{'routes': read().toJson()},
-  record: (OpArgs args, Map<String, Object?> before, Object? result) =>
-      _receipt(AiAgentRoutes.fromJson(before['routes'] as String?), read()),
+  record: record,
   ownedFields: const <String>{'routes'},
   restore: ConditionalRestore((
     Map<String, Object?> payload,
     Set<String> fields,
   ) async {
     final Object? before = payload['before'], after = payload['after'];
-    if (before is! Map || after is! Map || !fields.contains('routes')) {
+    if (host == null ||
+        before is! Map ||
+        after is! Map ||
+        !fields.contains('routes')) {
       return const OpUndoOutcome.failed('撤销载荷不完整');
     }
-    AiAgentRoutes routes = read();
-    for (final MapEntry<Object?, Object?> e in after.entries) {
-      if (routes.routeAt('${e.key}')?.name != e.value) {
-        return const OpUndoOutcome.superseded('这个决定之后又改过，没有放回');
+    // 要放回的是「以后都用 API」而用户没点头时抛出来，由 [OpUndo.revert] 记成没撤成：记录
+    // 还在，之后仍能撤。
+    final AiRouteSaved? saved = await host.save((AiAgentRoutes now) {
+      for (final MapEntry<Object?, Object?> e in after.entries) {
+        if (now.routeAt('${e.key}')?.name != e.value) return null;
       }
-    }
-    for (final MapEntry<Object?, Object?> e in before.entries) {
-      routes = routes.withRouteAt('${e.key}', AiRoute.fromWire(e.value));
-    }
-    await write(routes);
-    return const OpUndoOutcome.done();
+      AiAgentRoutes next = now;
+      for (final MapEntry<Object?, Object?> e in before.entries) {
+        next = next.withRouteAt('${e.key}', AiRoute.fromWire(e.value));
+      }
+      return next;
+    });
+    return saved == null
+        ? const OpUndoOutcome.superseded('这个决定之后又改过，没有放回')
+        : const OpUndoOutcome.done();
   }),
 );

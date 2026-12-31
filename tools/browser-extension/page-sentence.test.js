@@ -235,6 +235,27 @@ test('BUG-6393：以句末标点收尾的长句（英文常超 200 字符）照�
   assert.strictEqual(runaway.windowObj.fushiMineContext().pageSentence, '');
 });
 
+test('印地语长句（>200 UTF-16 码元）以天城文句号 । / ॥ 收尾时照样入卡，无句末标点时丢弃', () => {
+  const base = 'यह एक लंबा हिंदी वाक्य है ';
+  const withDanda = base.repeat(10) + 'समाप्त।';
+  assert.ok(withDanda.length > 200, 'test fixture must exceed 200 UTF-16 code units');
+  const w1 = loadWorld({ sentence: withDanda });
+  w1.hover();
+  assert.strictEqual(w1.windowObj.fushiMineContext().pageSentence, withDanda);
+
+  const withDoubleDanda = base.repeat(10) + 'शांति॥';
+  assert.ok(withDoubleDanda.length > 200);
+  const w2 = loadWorld({ sentence: withDoubleDanda });
+  w2.hover();
+  assert.strictEqual(w2.windowObj.fushiMineContext().pageSentence, withDoubleDanda);
+
+  const noPunct = base.repeat(10) + 'बिना विराम';
+  assert.ok(noPunct.length > 200);
+  const w3 = loadWorld({ sentence: noPunct });
+  w3.hover();
+  assert.strictEqual(w3.windowObj.fushiMineContext().pageSentence, '');
+});
+
 test('优先级不夺权：有当前字幕行时例句仍来自字幕轨', async () => {
   const w = loadWorld();
   w.hover();

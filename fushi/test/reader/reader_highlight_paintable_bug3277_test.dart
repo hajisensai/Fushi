@@ -6,6 +6,7 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-3323：iOS / macOS 分页阅读器里长按拖选、查词、收藏、搜索高亮全部不画，只剩
 /// 选区手柄（issue #2108 图二）。
@@ -33,14 +34,16 @@ void main() {
 
   /// [source] 里 [anchor] 之后第一个 `document.createRange()` 之前必须出现助手调用。
   void expectPaintableBeforeRange(String source, String anchor, String where) {
-    final int at = source.indexOf(anchor);
+    final String code = maskJsComments(source);
+    final int at = code.indexOf(anchor);
     expect(at, isNonNegative, reason: '$where：找不到锚点 $anchor');
-    final int range = source.indexOf('document.createRange()', at);
+    final int range = code.indexOf('document.createRange()', at);
     expect(range, greaterThan(at), reason: '$where：锚点后没有 createRange');
-    final String between = source.substring(at, range);
+    final int ensure = code.indexOf('__fushiEnsureHighlightPaintable(', at);
+    expect(ensure, isNonNegative, reason: '$where：缺少绘制助手调用');
     expect(
-      between,
-      contains('__fushiEnsureHighlightPaintable('),
+      ensure,
+      lessThan(range),
       reason:
           '$where：建 Range 前必须先让文本可被 ::highlight 绘制（BUG-3323）；'
           '先建 Range 再搬节点会让这个活 Range 塌缩',
@@ -64,7 +67,11 @@ void main() {
 
   test('查词 / 拖选高亮：highlightSelection 建 Range 前先过助手', () {
     expectPaintableBeforeRange(
-      ReaderSelectionScripts.source(),
+      methodBody(
+        ReaderSelectionScripts.source(),
+        'highlightSelection: function',
+        lexicon: SourceLexicon.js,
+      ),
       'var ruby = this.rubyForNode(seg.node);',
       'highlightSelection',
     );

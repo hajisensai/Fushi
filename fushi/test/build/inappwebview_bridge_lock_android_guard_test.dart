@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Source guard for the Android bridge lock (BUG-3762, contract in
 /// `docs/specs/2026-10-23-dictionary-script-sandbox.md`). The lock lives in the
 /// vendored `flutter_inappwebview_android` plugin; losing any piece of it
@@ -20,16 +22,8 @@ String _methodBody(String source, String signature) {
   final int start = source.indexOf(signature);
   expect(start, isNonNegative, reason: 'missing method: $signature');
   final int open = source.indexOf('{', start);
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '{') depth++;
-    if (c == '}') {
-      depth--;
-      if (depth == 0) return source.substring(open, i + 1);
-    }
-  }
-  fail('unbalanced braces in $signature');
+  expect(open, isNonNegative, reason: signature);
+  return balancedBlockFrom(source.substring(open), 0, what: signature);
 }
 
 void main() {
@@ -159,11 +153,17 @@ void main() {
     // the raw Java entry point itself.
     final int wrapper = js.indexOf('_fushiBridge.callHandler = function()');
     expect(wrapper, isNonNegative);
-    final int wrapperEnd = js.indexOf(
-      'window.top != null && window.top !== window',
-      wrapper,
+    final int quote = js.lastIndexOf('"', wrapper);
+    expect(quote, isNonNegative);
+    final String script = RegExp(r'"((?:\\.|[^"\\])*)"')
+        .allMatches(maskComments(js), quote)
+        .map((RegExpMatch m) => m.group(1)!)
+        .join();
+    final String wrapperBody = methodBody(
+      script,
+      '_fushiBridge.callHandler = function()',
+      lexicon: SourceLexicon.js,
     );
-    final String wrapperBody = js.substring(wrapper, wrapperEnd);
     // The closure invoker, not the page-writable _fushiInvoke property
     // (closure-safe callHandler, see inappwebview_bridge_closure_safe_test.dart).
     expect(wrapperBody, contains('_fushiInvokeImpl('));

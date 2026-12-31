@@ -1,11 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show SizedBox;
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/browse/browse_unfinished_tasks.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+import '../../helpers/memory_prefs.dart';
+import '../../helpers/test_platform_services.dart';
 
 DownloadTaskEntry _task(DownloadTaskStatus status) => DownloadTaskEntry(
   id: status.name,
@@ -70,5 +76,55 @@ void main() {
     expect(loads, 3, reason: '卸下后不再读');
     await table.close();
     queue.dispose();
+  });
+
+  testWidgets('生产接线：任务表多一条未完成任务，角标跟着加', (WidgetTester tester) async {
+    final MemoryHost host = await openMemoryHost(tester: tester);
+    final AppModel app = AppModel(testPlatformServices());
+    wireMemoryHost(app, host);
+    app.wireLocalAudioForTesting(
+      prefsRepo: host.prefs,
+      databaseDirectory: host.appDirectory,
+    );
+    late WidgetRef ref;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref _) => app)],
+        child: Consumer(
+          builder: (BuildContext context, WidgetRef r, Widget? _) {
+            ref = r;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      final BrowseUnfinishedTaskCount count = BrowseUnfinishedTaskCount.ofApp(
+        appModel: app,
+        ref: ref,
+      );
+      final Completer<void> changed = Completer<void>();
+      count.addListener(() {
+        if (count.value == 1 && !changed.isCompleted) changed.complete();
+      });
+      await host.db.upsertVideoDownloadJob(
+        VideoDownloadJobsCompanion.insert(
+          jobId: 'job',
+          resourceProvider: 'nyaa',
+          selectedResourceId: 'resource',
+          magnetUri: const Value<String?>('magnet:?xt=urn:btih:job'),
+          mediaKind: 'tv',
+          title: 'Show',
+          backendKind: 'embedded',
+          fingerprint: 'embedded/default',
+          createdAt: 10,
+          updatedAt: 10,
+        ),
+      );
+      await changed.future.timeout(const Duration(seconds: 10));
+      expect(count.value, 1);
+      count.dispose();
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

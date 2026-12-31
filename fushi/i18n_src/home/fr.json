@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "Reprendre la configuration",
   "home_panel_panorama_hint": "Toutes vos couvertures et mots minés en un ciel 3D à explorer",
   "home_panel_panorama_title": "Panorama de la bibliothèque",
+  "home_pending_cards_notice": "Pas encore envoyées à Anki. Ouvrez pour les vérifier ou les envoyer.",
   "home_profile_chip_tooltip": "Profil par défaut : $name",
   "home_profile_menu_binding_note": "Les œuvres associées à un profil gardent le leur",
   "home_profile_menu_header": "Profil par défaut (si aucun n’est associé)",

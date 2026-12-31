@@ -768,7 +768,7 @@ let fushiPendingPageSentence = null; // 惰性缓存：null = 还没算过；字
 // 不能按同一条线丢掉（BUG-6393），只留一条防失控的上限。
 const FUSHI_PAGE_SENTENCE_MAX = 200;
 const FUSHI_PAGE_SENTENCE_PUNCTUATED_MAX = 1000;
-const FUSHI_PAGE_SENTENCE_END = /[。！？.!?][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›]*$/;
+const FUSHI_PAGE_SENTENCE_END = /[。！？.!?।॥][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›।॥]*$/;
 // YouTube 聊天栏里命中点所在的那一条消息（不含时间、用户名、徽章），不在消息正文里回 ''。
 // 一行聊天里时间 / 用户名 / 正文全是行内元素，按渲染块取句会把三者拼成一句；而一条消息本身就是
 // 完整的上下文，直接取整条。表情是 <img>：普通 emoji 用 alt 还原，频道自定义表情没有文字，略过。
@@ -1618,6 +1618,7 @@ async function fushiRunNetflixBatch(introGate) {
   document.body.style.cursor = 'none';
   // 放弃的句按失败计入总账（BUG-675 的教训：跳过必须可见可清点，不能静默消失）。
   let done = 0, fail = introSkipped, unconfigured = 0;
+  let unconfiguredNotice = null;
   const okIds = [];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const seekTo = (sec) => new Promise((resolve) => {
@@ -1760,7 +1761,9 @@ async function fushiRunNetflixBatch(introGate) {
       if (cls === 'done') { done++; okIds.push(q.id); }
       else {
         fail++;
-        if (cls === 'unconfigured') unconfigured++;
+        // 自带说明的（fushi_server）收尾时按它的说明报，不套「去 Fushi 里配 Anki」。
+        if (cls === 'unconfigured' && outcome.notice) unconfiguredNotice = outcome.notice;
+        else if (cls === 'unconfigured') unconfigured++;
         else if (outcome) await fushiRecordQueuedFailure(q.id, outcome);
       }
       window.fushiToast(fushiTr('gen_progress', { done: done + fail, total: items.length }), true);
@@ -1783,6 +1786,8 @@ async function fushiRunNetflixBatch(introGate) {
   fushiToastNetflixIntroSkipped(introSkipped);
   if (unconfigured > 0 && typeof window.fushiToast === 'function') {
     window.fushiToast(fushiTr('gen_partial_anki_unconfigured_kept', { kept: fail }));
+  } else if (unconfiguredNotice && typeof window.fushiToast === 'function') {
+    window.fushiToast(unconfiguredNotice);
   }
 }
 
@@ -3071,24 +3076,11 @@ function fushiShowConnectionFailure(resp) {
   const now = Date.now();
   if (now - fushiLastConnectionHintAt < 8000) return; // hover 连发时只提醒一次，避免刷屏
   fushiLastConnectionHintAt = now;
-  const c = resp && resp.connection;
-  let message = fushiTr('conn_api_off');
-  if (c && c.state === 'yomitan-conflict') {
-    message = fushiTr('conn_yomitan_conflict', { port: c.port || 19633 });
-  } else if (c && c.state === 'unauthorized') {
-    message = fushiTr('conn_unauthorized');
-  } else if (c && c.state === 'forbidden') {
-    message = fushiTr('conn_forbidden');
-  } else if (c && c.state === 'wrong-service') {
-    message = fushiTr('conn_wrong_service');
-  } else if (c && c.state === 'no-response') {
-    message = fushiTr('conn_no_response');
-  }
-  // unauthorized / wrong-service 两态的解法就在扩展设置页（核对 token / 恢复自动配置），
-  // 故把 toast 做成可点直达；其余两态（app 侧没开 API、Yomitan 抢端口）要去 Fushi app 或
-  // Yomitan 里改，开扩展设置页帮不上忙，保持不可点。
-  const settingsFixable =
-      !!c && (c.state === 'unauthorized' || c.state === 'wrong-service');
+  // 哪种失败说哪句、解法在不在扩展设置页（可点直达），判据全在 connection-diagnostics.js。诊断说服务
+  // 明明在时（超时后又恢复之类）如实说「请求失败」，不冤枉成「API 未开启」。
+  const f = window.FUSHI_CONNECTION.failure(resp);
+  const message = f ? f.text : fushiTr(resp && resp.connection ? 'conn_request_failed' : 'conn_api_off');
+  const settingsFixable = !!f && f.settings;
   try { window.fushiToast('⚠ ' + message, false, settingsFixable); } catch (_) {}
 }
 
@@ -3216,6 +3208,8 @@ function fushiSendLookup(term, anchorRect, cueWindow, fromSidePanel, lookupAncho
   try {
     // 原文振假名只在非空时带（空 / 无 = 旧消息形态逐字不变）。
     const hasRuby = Array.isArray(ruby) && ruby.length > 0;
+    // 词典图片 / 字体的配置还没拿到（页面加载时 Fushi 没开）：与查词并行再问一次，赶在渲染之前。
+    if (typeof window.__fushiEnsureDictMedia === 'function') window.__fushiEnsureDictMedia();
     chrome.runtime.sendMessage({ type: 'lookup', term, clientSentEpochMs, ...(hasRuby ? { ruby } : {}) }, (resp) => {
       fushiPending = false;
       const responseAt = performance.now();
@@ -3744,7 +3738,9 @@ function fushiRenderEntries(popupJson) {
   // 多句合一制卡：换词即新草稿（宿主计数 + popup.js 镜像同时归零，与 app 内换词注入同步）；
   // 「调整上下文」按钮只在整轨能定位当前句时渲染（DOM 采样伪轨没有上一句/下一句）。
   fushiSentenceCtx = { prev: 0, next: 0 };
-  if (typeof window.resetSentenceContextMirror === 'function') window.resetSentenceContextMirror();
+  if (typeof window.setSentenceContextMirror === 'function') {
+    window.setSentenceContextMirror(fushiSentenceCtx.prev, fushiSentenceCtx.next);
+  }
   window.sentenceContextPreviewEnabled = fushiLookupIsPageOrigin() || !!fushiCurrentCueLocation();
   window.i18nCtx = fushiCtxI18n();
   fushiBindPopupPerfContext(fushiLookupPerfContext);

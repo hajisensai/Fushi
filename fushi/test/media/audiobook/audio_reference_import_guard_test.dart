@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 /// 源码守卫（TODO-935 ①A）：「引用原文件（不复制）」只能在桌面生效，移动端零回归。
 ///
 /// 移动端 file_picker 返回的是 app 缓存里的临时副本，引用即指向会被系统清掉的
@@ -75,13 +77,10 @@ void main() {
     final String repo = read(
       '../packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart',
     );
-    final int start = repo.indexOf(
-      'Future<LocalFileDeleteReport> deleteAudiobookIdentity(',
-    );
-    expect(start, isNonNegative, reason: 'deleteAudiobookIdentity 不见了');
-    final int end = repo.indexOf('\n  }\n', start);
     expect(
-      recursiveDelete.hasMatch(repo.substring(start, end)),
+      recursiveDelete.hasMatch(
+        DartSource(repo).bodyCode('deleteAudiobookIdentity'),
+      ),
       isFalse,
       reason: 'deleteAudiobookIdentity 不得递归删目录：受管目录交给回收器，外部目录不删',
     );

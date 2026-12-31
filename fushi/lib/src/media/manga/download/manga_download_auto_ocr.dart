@@ -29,7 +29,7 @@ Future<MangaOcrRunningJob?> runAutoMangaOcrForDownloadedChapter({
   required MangaOcrWizardEngines engines,
   required MangaOcrJobRegistry registry,
   required MangaOcrEnginePreference preference,
-  required String lensLanguage,
+  required String? lensLanguage,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
 }) async {
   final List<Future<MangaOcrRunningJob?>>

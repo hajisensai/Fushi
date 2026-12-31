@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// BUG-2875：放大态（ZOOM>1）的左右滑。平移先吃掉位移，贴边后**没吃掉**的横向
 /// 余量才判 swipe 翻页；捏合缩回「看起来贴合」时残留的 101%~105% 不再让左右滑
 /// 永远翻不了页。
@@ -26,26 +28,11 @@ void main() {
     inlineSelectionJs: '',
   );
 
-  String section(String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
-  final String pan = section('  function _clampPan(){', '  // 方向键平移');
-  final String start = section(
-    '  var sx = 0, sy = 0, st = 0, spx = 0, has = false;',
-    '  // ── 触屏双指捏合缩放 ──',
-  );
-  // 抽到手势监听器注册块为止（`_end` 之后第一条 document 级监听器，不限事件
-  // 类型）：中间是本节共用的阈值 / 长按 / 落点 helper；监听器本身不抽，node
-  // 桩没有 DOM 事件。
-  final String end = section(
-    '  function _end(x, y){',
-    '\n  document.addEventListener(',
-  );
+  final MangaScript js = MangaScript(document);
+  final String pan = js.pan;
+  final String start = js.swipe;
+  // 注入松手判定和共用阈值、落点函数，Node 桩不注册 DOM 监听器。
+  final String end = js.release;
 
   /// 视口 412×860（竖屏手机）、RTL。`drag(dx)` = 按下 → 分 10 步 pointermove（每步
   /// 喂 `_panBy`）→ 松手，历时 300ms。

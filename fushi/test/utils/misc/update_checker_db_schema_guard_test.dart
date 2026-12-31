@@ -207,12 +207,8 @@ void main() {
     final String database = File(
       '../packages/fushi_core/lib/src/database/database.dart',
     ).readAsStringSync();
-    final int getterAt = database.indexOf('int get schemaVersion {');
-    expect(getterAt, isNonNegative, reason: 'schemaVersion getter 形状变了');
-    final String getter = database.substring(
-      getterAt,
-      database.indexOf(RegExp(r'\r?\n  \}\r?\n'), getterAt),
-    );
+    final String getter = DartSource(database).declarationCode('schemaVersion');
+    expect(getter, contains('int get schemaVersion'));
     expect(
       getter,
       contains('if (target == null) return kFushiDbSchemaVersion;'),

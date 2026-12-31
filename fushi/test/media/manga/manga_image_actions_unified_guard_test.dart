@@ -37,38 +37,19 @@ void main() {
   String read(String path) =>
       maskComments(File(path).readAsStringSync().replaceAll('\r\n', '\n'));
 
-  String slice(String source, String start, String end) {
-    final int s = source.indexOf(start);
-    expect(s, isNonNegative, reason: '找不到起始标记：$start');
-    final int e = source.indexOf(end, s + start.length);
-    expect(e, isNonNegative, reason: '找不到结束标记：$end');
-    return source.substring(s, e);
-  }
-
   // 落点动作（右键菜单 / 长按页图 / 图片动作 / 设为封面）归
   // MangaPageActionsController，页内 JS 消息归 MangaWebViewBridge（L4 第三轮）。
   const String actionsPath =
       'lib/src/media/manga/reader/page/manga_page_actions_controller.dart';
+  final DartSource actions = DartSource.file(actionsPath);
   const String bridgePath =
       'lib/src/media/manga/reader/page/manga_webview_bridge.dart';
 
-  String tail(String source, String start) {
-    final int s = source.indexOf(start);
-    expect(s, isNonNegative, reason: '找不到起始标记：$start');
-    return source.substring(s);
-  }
-
   test('漫画右键菜单的图片动作走全局图片动作实现', () {
-    final String source = read(actionsPath);
-
-    final String runner = slice(
-      source,
-      'Future<void> _runPageImageAction(',
-      'Future<void> _setPageAsCover(int pageIndex)',
-    );
+    final String runner = actions.bodyCode('_runPageImageAction');
     // 动作本体只有全局 runImageAction 一份：恰好一次、等它做完，原样传入动作与页图。
     final List<MethodInvocation> runs = _callsIn(
-      DartSource.file(actionsPath).body('_runPageImageAction'),
+      actions.body('_runPageImageAction'),
       'runImageAction',
     );
     expect(runs, hasLength(1));
@@ -89,10 +70,7 @@ void main() {
     );
     expect(runner, isNot(contains('CurrentPageFile')));
 
-    final String menu = tail(
-      source,
-      'Future<void> showContextMenu(String payloadJson)',
-    );
+    final String menu = actions.bodyCode('showContextMenu');
     // 只认调用形态，不认缩进：外层嵌套一变 `dart format` 就换缩进。
     expect(
       menu,
@@ -109,11 +87,7 @@ void main() {
     expect(menu, contains('_runPageImageAction(action.imageAction!, hitPage)'));
     expect(menu, contains('_setPageAsCover(hitPage)'));
     expect(menu, isNot(contains('CurrentPageFile')));
-    final String cover = slice(
-      source,
-      'Future<void> _setPageAsCover(int pageIndex)',
-      'Future<void> showContextMenu(',
-    );
+    final String cover = actions.bodyCode('_setPageAsCover');
     expect(
       cover,
       contains('await _host.pageActionsHostPageFileAt(pageIndex);'),
@@ -141,11 +115,7 @@ void main() {
       bridge,
       contains('unawaited(_actions.onPageLongPress(args[0] as String));'),
     );
-    final String handler = slice(
-      read(actionsPath),
-      'Future<void> onPageLongPress(String payloadJson)',
-      'MangaLookupSentence? _hitSentenceAt(',
-    );
+    final String handler = actions.bodyCode('onPageLongPress');
     expect(
       handler,
       contains('mangaHitPageIndex('),
@@ -167,12 +137,7 @@ void main() {
   });
 
   test('OCR 文本复制（反馈 hjUlprxxKI）：长按面板与右键菜单都按落点给复制项', () {
-    final String source = read(actionsPath);
-    final String longPress = slice(
-      source,
-      'Future<void> onPageLongPress(String payloadJson)',
-      'MangaLookupSentence? _hitSentenceAt(',
-    );
+    final String longPress = actions.bodyCode('onPageLongPress');
     expect(longPress, contains('_ocrCopyTextsAt(decoded)'));
     expect(longPress, contains('ImageSheetExtraAction('));
     expect(longPress, contains("id: 'manga_favorite_text'"));
@@ -180,20 +145,16 @@ void main() {
     expect(longPress, contains('t.manga_ocr_copy_text'));
     expect(longPress, contains('t.manga_ocr_copy_page_text'));
 
-    final String resolver = slice(
-      source,
-      '_MangaOcrCopyTexts _ocrCopyTextsAt(',
-      'Future<void> _runPageImageAction(',
-    );
+    final String resolver = actions.bodyCode('_ocrCopyTextsAt');
     // 文本真值在 Dart 侧按页 OCR 块算，与查词 / 朗读同一次分组，不读 DOM 文字。
     expect(resolver, contains('mangaSentenceGroupCopyText(image,'));
     expect(resolver, contains('mangaPageCopyText(image,'));
-    expect(resolver, contains('Clipboard.setData(ClipboardData(text: text))'));
-
-    final String menu = tail(
-      source,
-      'Future<void> showContextMenu(String payloadJson)',
+    expect(
+      actions.bodyCode('_copyOcrText'),
+      contains('Clipboard.setData(ClipboardData(text: text))'),
     );
+
+    final String menu = actions.bodyCode('showContextMenu');
     expect(menu, contains('_ocrCopyTextsAt(decoded)'));
     expect(menu, contains("decoded['selectedText']"));
     expect(menu, contains('value: _MangaContextAction.favoriteText'));

@@ -1,18 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
   test('desktop dictionary page actions use FushiIconButton', () {
-    final String source = File(
+    final String desktopActions = DartSource.file(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
-    ).readAsStringSync();
-    final String desktopActions = source.substring(
-      source.indexOf('List<Widget> _buildApplePageActions()'),
-      source.indexOf('Future<void> showDictionaryClearDialog()'),
-    );
+    ).bodyCode('_buildApplePageActions');
 
     expect(desktopActions, contains('FushiIconButton('));
     expect(desktopActions, isNot(contains('\n      IconButton(')));
@@ -46,11 +44,10 @@ void main() {
 
   test('reader history batch toolbar uses FushiIconButton actions', () {
     final String source = readReaderHistorySource();
-    final int barStart = source.indexOf('Widget _buildBatchActionBar()');
-    final int deleteStart = source.indexOf(
-      'Future<void> _batchDeleteConfirm()',
+    final String selectionBar = methodBody(
+      source,
+      'Widget _buildBatchActionBar()',
     );
-    final String selectionBar = source.substring(barStart, deleteStart);
 
     // #3803 起书架批量栏的按钮由共享的 BatchActionBar 按 BatchAction 表构建
     // （与多选态右键批量菜单共用一份动作定义），按钮组件钉在那份实现里。
@@ -65,12 +62,9 @@ void main() {
   });
 
   test('home dictionary compact toolbar uses FushiIconButton action', () {
-    final String source = File(
+    final String toolbar = DartSource.file(
       'lib/src/pages/implementations/home_dictionary_page.dart',
-    ).readAsStringSync();
-    final int toolbarStart = source.indexOf('Widget _buildSearchHeader(');
-    final int bodyStart = source.indexOf('Widget _buildBody()');
-    final String toolbar = source.substring(toolbarStart, bodyStart);
+    ).bodyCode('_buildSearchHeader');
 
     expect(toolbar, contains('FushiIconButton('));
     expect(toolbar, isNot(contains('\n              IconButton(')));

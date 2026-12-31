@@ -173,6 +173,8 @@ class _VideoControllerLookupTarget extends ControllerLookupTarget {
     if (_detached || !_s.mounted || !_s._caretOnSubtitleSurface) return;
     final DictionaryPopupWebViewState? popup = _s.caretTopPopupState;
     if (popup == null) return;
+    // 手柄接手光标：落点按手柄的来，不沿用触控板留下的。
+    _s._videoCaret.landing = PopupCaretLanding.text;
     await _s._videoCaret.transferToTopPopup(popup);
   }
 }

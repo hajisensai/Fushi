@@ -20,14 +20,15 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 假 file_picker：`result == null` 复现「用户点了取消」。
@@ -166,34 +167,35 @@ void main() {
         reason: '守卫的扫描目标没了（文件改名/挪窝）：先修扫描路径，别删守卫',
       );
 
-      // 必须用共享的等长掩码原语（手写的按行剥离既漏块注释，又会让「把断言
-      // 字面量塞进注释」骗过守卫，见 test/tools/source_guard_adoption_test.dart）。
-      final String code = maskComments(file.readAsStringSync());
+      final DartSource source = DartSource.file(file.path);
 
       // 锚点哨兵：单文件守卫的塌陷形态就是「读到了别的东西却照样绿」。
+      final FunctionDeclaration pickDecl =
+          source.declaration('pickRealFilePaths', kind: DeclKind.function)
+              as FunctionDeclaration;
       expect(
-        code,
-        contains('Future<List<String>> pickRealFilePaths('),
+        pickDecl.returnType?.toSource(),
+        'Future<List<String>>',
         reason: '扫到的不是那个 picker：守卫已经瞎了',
       );
+      final FunctionDeclaration fallbackDecl =
+          source.declaration('_fallbackPickFiles', kind: DeclKind.function)
+              as FunctionDeclaration;
       expect(
-        code,
-        contains('Future<List<String>> _fallbackPickFiles('),
+        fallbackDecl.returnType?.toSource(),
+        'Future<List<String>>',
         reason: '扫到的不是那个 picker：守卫已经瞎了',
       );
 
       // `const []` / `const <String>[]` / `const {}` / `const <String>{}` 全禁。
       // 这个文件是一层薄薄的选择器门面，它交出去的每个集合都会被调用方就地
       // sort / add；这里不留「哪些 const 是安全的」这种特例判断，一律不许有。
-      final RegExp constCollection = RegExp(
-        r'const\s*(<[^>\n]*>)?\s*[\[{]',
-        multiLine: true,
-      );
+      final CompilationUnit unit = source.unit;
       final List<String> offenders = <String>[];
-      for (final RegExpMatch m in constCollection.allMatches(code)) {
-        final int lineNo =
-            '\n'.allMatches(code.substring(0, m.start)).length + 1;
-        offenders.add('第 $lineNo 行：${m.group(0)!.trim()}');
+      for (final TypedLiteral literal in nodesOf<TypedLiteral>(unit)) {
+        if (!literal.isConst) continue;
+        final int lineNo = unit.lineInfo.getLocation(literal.offset).lineNumber;
+        offenders.add('第 $lineNo 行：${literal.toSource()}');
       }
 
       expect(

@@ -162,11 +162,8 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
   final AssignedDirectorySeasons assigned = await AssignedDirectorySeasons.load(
     db,
   );
-  final Map<String, int> assignedSeasons = assigned.isEmpty
-      ? const <String, int>{}
-      : assigned.seasonsOf(await db.allVideoBooks());
   if (wanted.any((VideoMetadataWorkKey k) => k.isCollection)) {
-    final Map<int, int> pins = await _pinFingerprints(db, assignedSeasons);
+    final Map<int, int> pins = await _pinFingerprints(db, assigned);
     final $MediaCollectionsTable t = db.mediaCollections;
     for (final TypedResult row
         in await (db.selectOnly(
@@ -196,6 +193,7 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
     for (final TypedResult row
         in await (db.selectOnly(t)..addColumns(<Expression<Object>>[
               t.bookUid,
+              t.videoPath,
               t.localAddedAt,
               t.importedAt,
             ]))
@@ -203,7 +201,9 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
       final String uid = row.read(t.bookUid)!;
       final int added = switch ((
         row.read(t.localAddedAt) ?? row.read(t.importedAt) ?? 0,
-        assignedSeasons[uid],
+        assigned.seasonOf(
+          row.readWithConverter<StoredPath?, String>(t.videoPath),
+        ),
       )) {
         (final int at, null) => at,
         (final int at, final int season) => _mix(
@@ -226,7 +226,7 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
 /// 合集 id → 它的成员此刻的手动指定（逐文件、按目录）的指纹；没有指定的合集不在表里。
 Future<Map<int, int>> _pinFingerprints(
   FushiDatabase db,
-  Map<String, int> assignedSeasons,
+  AssignedDirectorySeasons assigned,
 ) async {
   final $VideoEpisodeBindingOverridesTable pin =
       db.videoEpisodeBindingOverrides;
@@ -258,22 +258,33 @@ Future<Map<int, int>> _pinFingerprints(
       row.read(pin.episodeNumber)!,
     );
   }
-  if (assignedSeasons.isEmpty) return out;
-  for (final MediaCollectionItemRow member
-      in await (db.select(item)
-            ..where(
-              ($MediaCollectionItemsTable t) =>
-                  t.mediaType.equals(MediaKind.video.dbValue),
-            )
-            ..orderBy(<OrderingTerm Function($MediaCollectionItemsTable)>[
-              ($MediaCollectionItemsTable t) =>
-                  OrderingTerm(expression: t.entryKey),
-            ]))
+  if (assigned.isEmpty) return out;
+  final $VideoBooksTable book = db.videoBooks;
+  for (final TypedResult row
+      in await (db.selectOnly(item)
+            ..join(<Join>[
+              innerJoin(
+                book,
+                book.bookUid.equalsExp(item.entryKey),
+                useColumns: false,
+              ),
+            ])
+            ..addColumns(<Expression<Object>>[
+              item.collectionId,
+              item.entryKey,
+              book.videoPath,
+            ])
+            ..where(item.mediaType.equals(MediaKind.video.dbValue))
+            ..orderBy(<OrderingTerm>[OrderingTerm(expression: item.entryKey)]))
           .get()) {
-    if (assignedSeasons[member.entryKey] case final int season) {
-      out[member.collectionId] = _mixAssigned(
-        out[member.collectionId] ?? 17,
-        member.entryKey,
+    if (assigned.seasonOf(
+          row.readWithConverter<StoredPath?, String>(book.videoPath),
+        )
+        case final int season) {
+      final int collection = row.read(item.collectionId)!;
+      out[collection] = _mixAssigned(
+        out[collection] ?? 17,
+        row.read(item.entryKey)!,
         season,
       );
     }

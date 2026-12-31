@@ -188,6 +188,7 @@ class AppleMusicSourcesLayout extends StatefulWidget {
     required this.addKey,
     required this.onAdd,
     required this.padding,
+    this.leading,
     this.lyrics,
   });
 
@@ -203,6 +204,9 @@ class AppleMusicSourcesLayout extends StatefulWidget {
   final Key addKey;
   final VoidCallback onAdd;
   final EdgeInsets padding;
+
+  /// 列表最前跟着滚动的一块（null = 没有），见 `MusicOnlineSourcesView.leading`。
+  final Widget? leading;
 
   /// 「歌词来源」组（null = 本平台用不了插件歌词，不出这一组）。
   final Widget? lyrics;
@@ -347,6 +351,8 @@ class _AppleMusicSourcesLayoutState extends State<AppleMusicSourcesLayout> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                if (widget.leading case final Widget leading)
+                  FushiStaggeredEntrance(index: 0, child: leading),
                 FushiStaggeredEntrance(index: 0, child: sources),
                 if (lyrics != null)
                   FushiStaggeredEntrance(index: 1, child: lyrics),

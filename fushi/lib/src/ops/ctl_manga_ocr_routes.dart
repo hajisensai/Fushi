@@ -17,6 +17,7 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show hasGoogleLensDisclosure, recordGoogleLensDisclosureAccepted;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -193,9 +194,10 @@ class _MangaOcrHandlers {
     final Set<String> bookKeys = <String>{
       for (final MangaOcrRunningJob job in _registry.all) job.bookKey,
     };
+    final CtlLockedWorks locked = await CtlLockedWorks.load(_app.database);
     return <String, Object?>{
       'jobs': <Map<String, Object?>>[
-        for (final String bookKey in bookKeys) _jobJson(bookKey),
+        for (final String bookKey in bookKeys) locked.row(_jobJson(bookKey)),
       ],
     };
   }
@@ -236,6 +238,7 @@ class _MangaOcrHandlers {
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: navigator.context,
       db: _app.database,
+      bookLanguage: row.language,
     );
     if (engineChoice != null) {
       // 与整卷 OCR 向导同一组可选引擎、同一判据；只作用于本次任务（向导也不写偏好）。
@@ -304,16 +307,22 @@ class _MangaOcrHandlers {
     };
   }
 
+  /// OCR 任务没有自己的任务号：上锁作品的任务在 [status] 里给的是代号，这里认它。
   Future<Object?> cancel(CtlCall call) async {
-    final EpubBookRow row = await _mangaRow(call.requireString('key'));
+    final String raw = call.requireString('key');
+    final String bookKey =
+        CtlLockedWorks.keyOfHandle(raw) ?? (await _mangaRow(raw)).bookKey;
     final bool active =
-        _registry.running(row.bookKey) != null ||
-        _registry.queuedDirectories(row.bookKey).isNotEmpty;
+        _registry.running(bookKey) != null ||
+        _registry.queuedDirectories(bookKey).isNotEmpty;
     if (!active) throw const CtlFailure.conflict('这本漫画没有在跑的 OCR 任务');
-    await _registry.cancel(row.bookKey);
-    return <String, Object?>{
-      'key': LibraryCtlKey(LibraryCtlStore.book, row.bookKey).wire,
-      'cancelled': true,
-    };
+    await _registry.cancel(bookKey);
+    return (await CtlLockedWorks.load(_app.database)).row(
+      <String, Object?>{
+        'key': LibraryCtlKey(LibraryCtlStore.book, bookKey).wire,
+        'cancelled': true,
+      },
+      keep: const <String>{'cancelled'},
+    );
   }
 }

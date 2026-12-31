@@ -6,7 +6,7 @@
 /// 与 app 的 `_AppModelRemoteLookupService` 的挖词部分一一对应；差别都是服务端的
 /// 真实能力边界：
 /// * 沉浸制卡（截图 / 动图 / 句子音频要从视频流现裁）依赖 app 里的
-///   `ImmersionMiningEngine`，服务端不做 —— 回明确的失败原因；
+///   `ImmersionMiningEngine`，服务端不做 —— 回明确的失败原因与 [kServerImmersionUnsupportedCode]；
 /// * 没有 Anki 桌面程序：「在 Anki 中打开这个词」恒 failed，笔记类型模板读写与
 ///   collection.media 去重同 app 的同步客户端后端一样不支持（null / false）。
 library;
@@ -37,10 +37,14 @@ typedef ServerMineCard =
       AnkiMiningContext context,
     );
 
-/// 沉浸制卡在服务端不可用时回给对端的原因。
+/// 沉浸制卡在服务端不可用时回给对端的稳定分类码：扩展据此显示自己语言的说法。
+const String kServerImmersionUnsupportedCode = 'immersion_unsupported';
+
+/// 沉浸制卡在服务端不可用时回给对端的原因。会发来这种请求的只有浏览器扩展（app 自己裁好媒体再转发），所以只说
+/// 用户在那边做得到的事。
 String get kServerImmersionMiningUnsupported => tr(
-  '服务端不支持沉浸制卡（截图 / 动图 / 句子音频需在客户端裁好后用「制卡到服务端」转发）',
-  'The server does not support immersive mining (screenshots / animations / sentence audio must be trimmed on the client and forwarded with "mine to server")',
+  '这台服务端做不了带截图、动图或句子音频的卡，这类卡请连接电脑上的 Fushi 来制',
+  'This server cannot make cards with screenshots, animations or sentence audio. Connect to Fushi on your computer for these cards.',
 );
 
 /// 卡要去的那份复习库还在打开时，先等它这么久再答复：手机的待发队列把服务端回的失败记成「被拒收」、不再自动重发，
@@ -48,8 +52,9 @@ String get kServerImmersionMiningUnsupported => tr(
 const Duration kServerReviewOpenWait = Duration(seconds: 20);
 
 /// 把一次 [MineOutcome] 映射成 wire 结果，失败写进服务端日志（与 app 的
-/// `remoteMineResultFromOutcome` 同一语义：error 带原因、success 带部分成功的音频警告与
-/// 实际落卡牌组）。
+/// `remoteMineResultFromOutcome` 同一语义：error 带原因与分类码、success 带部分成功的音频警告与
+/// 实际落卡牌组）。落卡阶段的失败（没登录 / 同步客户端起不来 / 牌组缺失）是环境问题，标 transient：扩展据此不计
+/// 那一项的尝试次数，不会因为服务端没登录就把整条待生成队列移进失败分组。
 RemoteMineResult serverRemoteMineResult(
   MineOutcome outcome, {
   String source = 'ServerMining',
@@ -62,6 +67,8 @@ RemoteMineResult serverRemoteMineResult(
         result: outcome.result.name,
         message: reason,
         detail: outcome.errorDetail,
+        errorKind: RemoteMineErrorKind.transient,
+        errorCode: outcome.errorCode,
       );
     case MineResult.success:
       return RemoteMineResult.successOf(outcome);
@@ -70,6 +77,22 @@ RemoteMineResult serverRemoteMineResult(
     case MineResult.queued:
       return RemoteMineResult(result: outcome.result.name);
   }
+}
+
+/// 没点名落点的卡此刻落到哪（浏览器扩展制的卡都是，WebUI「连接浏览器扩展」据此说明）。
+final class ServerMiningDestination {
+  const ServerMiningDestination({required this.kind, required this.ready});
+
+  /// [kRemoteMiningKindAnki] / [kRemoteMiningKindReview]；null = 两边都没有可用的。
+  final String? kind;
+
+  /// 真落得下：Anki 已登录并选好牌组 / 笔记类型 / 字段，或有可用（含还在打开）的复习库。
+  final bool ready;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'destination': kind,
+    'ready': ready,
+  };
 }
 
 /// 互联制卡在服务端的落点分派（docs/specs/2026-11-05-server-srs-design.md §4.8）：
@@ -92,6 +115,7 @@ class ServerRemoteMiningService
     ServerSrsConfig Function()? srsConfig,
     AnkiSettings Function()? ankiSettings,
     bool Function()? ankiReady,
+    Future<bool> Function()? ankiConfigured,
     this.reviewOpenWait = kServerReviewOpenWait,
   }) : _mineCard = mineCard,
        _isDuplicateExpression = isDuplicateExpression,
@@ -99,7 +123,8 @@ class ServerRemoteMiningService
        _srs = srs,
        _srsConfig = srsConfig ?? (() => const ServerSrsConfig()),
        _ankiSettings = ankiSettings ?? (() => const AnkiSettings()),
-       _ankiReady = ankiReady ?? (() => mineCard != null);
+       _ankiReady = ankiReady ?? (() => mineCard != null),
+       _ankiConfigured = ankiConfigured ?? (() async => mineCard != null);
 
   /// 生产装配：Anki 走 [landing]（带了 `fushi-anki-sync` 才有），复习走 [srs]；词典外字从 [dictionaries]
   /// （服务端装了词典引擎时）落进媒体缓存。
@@ -120,6 +145,7 @@ class ServerRemoteMiningService
     // 登录过、拉到过牌组清单 = Anki 配好了（auto 据此判断）。
     ankiReady: () =>
         landing.available && landing.settings.availableDecks.isNotEmpty,
+    ankiConfigured: landing.miningConfigured,
   );
 
   /// 只有 Anki 落地的装配（测试与没有复习库的场合）。
@@ -141,6 +167,10 @@ class ServerRemoteMiningService
   final ServerSrsConfig Function() _srsConfig;
   final AnkiSettings Function() _ankiSettings;
   final bool Function() _ankiReady;
+
+  /// Anki 此刻真落得下卡（[ServerAnkiLanding.miningConfigured]）：比 [_ankiReady] 严，只用来如实说明，不参与
+  /// 选落点。
+  final Future<bool> Function() _ankiConfigured;
 
   /// 等还在打开的复习库多久（[kServerReviewOpenWait]；测试改短）。
   final Duration reviewOpenWait;
@@ -261,6 +291,25 @@ class ServerRemoteMiningService
         if (store == null) return srs?.isOpening(uid) ?? false;
         final SrsDeckTree tree = await store.deckTree();
         return tree.decks.any((SrsDeckView d) => tree.fullName(d.id) == deck);
+      },
+    );
+  }
+
+  /// 没点名落点的卡此刻落到哪、落不落得下。与真制卡同一个判定（[_upgradeRefusalFor] / [_resolve]）。
+  Future<ServerMiningDestination> defaultDestination() async {
+    if (_upgradeRefusalFor(null) != null) {
+      return const ServerMiningDestination(
+        kind: kRemoteMiningKindReview,
+        ready: false,
+      );
+    }
+    final String? kind = (await _resolve(null))?.kind;
+    return ServerMiningDestination(
+      kind: kind,
+      ready: switch (kind) {
+        null => false,
+        kRemoteMiningKindAnki => await _ankiConfigured(),
+        _ => true,
       },
     );
   }
@@ -391,6 +440,9 @@ class ServerRemoteMiningService
       result: MineResult.error.name,
       message: kServerImmersionMiningUnsupported,
       detail: 'immersion mining needs the app-side media pipeline',
+      // 再试也不会成功：排队的那一项直接进失败分组，不白跑三次。
+      errorKind: RemoteMineErrorKind.permanent,
+      errorCode: kServerImmersionUnsupportedCode,
     );
   }
 

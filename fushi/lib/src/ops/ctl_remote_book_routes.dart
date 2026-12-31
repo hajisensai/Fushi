@@ -14,6 +14,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart' show redactCtlSecrets;
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
@@ -552,13 +553,10 @@ class _RemoteBookCtl {
     if (task == null) {
       return const OpTaskStatus(terminal: true, summary: '任务已不在');
     }
-    return OpTaskStatus(
+    return (await CtlLockedWorks.load(deps.database())).taskStatus(
+      task.toJson(),
       terminal: task.isTerminal,
       succeeded: task.status == SettingsCliTaskStatus.done,
-      summary:
-          '${task.kind} ${task.status.name}'
-          '${task.error == null ? '' : ': ${task.error}'}',
-      data: task.toJson(),
     );
   }
 

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// PR#910 审查必修 ②（BUG-1419 症状回归守卫）：`onPointerCancel` 绝不前置坐标。
 ///
 /// 为什么在 fushi 侧做源码扫描：真值来源 `custom_platform_view.dart` 属 vendored fork
@@ -55,26 +57,8 @@ void main() {
   });
 
   test('onPointerCancel 只走按钮差分，坐标传 null', () {
-    const String cancelAnchor = 'onPointerCancel: (ev) {';
-    const String moveAnchor = 'onPointerMove: (ev) {';
-    expect(
-      cancelAnchor.allMatches(src).length,
-      1,
-      reason: 'onPointerCancel 锚点必须唯一，否则窗口会被同形 token 抢走',
-    );
-    expect(
-      moveAnchor.allMatches(src).length,
-      1,
-      reason: 'onPointerMove 锚点必须唯一，否则窗口会被同形 token 抢走',
-    );
-    final int start = src.indexOf(cancelAnchor);
-    final int end = src.indexOf(moveAnchor, start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: 'onPointerCancel 分支边界无法定位（onPointerMove 必须紧随其后）',
-    );
-    final String cancelBody = src.substring(start, end);
+    final DartSource page = DartSource(src);
+    final String cancelBody = page.code(page.namedArgument('onPointerCancel'));
 
     // 断言的关键字面量：'_syncMouseInput(null, ev.buttons);'
     expect(

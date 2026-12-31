@@ -149,7 +149,15 @@ class ImmersionMinePayload {
     sourceUrl: sourceUrl,
     clipStartMs: clipStartMs,
     clipEndMs: clipEndMs,
+    originalSentenceAudioMissed: fromVideoCue,
   );
+
+  /// 这句出自视频字幕行（请求带着字幕时间）：句子本来有人声，没截到原声时不拿合成音顶替
+  /// （[AnkiMiningContext.originalSentenceAudioMissed]，BUG-172）。取不到解码帧、又没有可裁
+  /// 原始流的站点也会带字幕时间，那种请求 [isImmersion] 为 false、走纯文本落卡，所以与它分开判。
+  bool get fromVideoCue =>
+      !pageOrigin &&
+      (cueStartMs != null || (clipStartMs != null && clipEndMs != null));
 
   static ImmersionMinePayload fromJson(Map<String, dynamic> json) {
     final Object? rawFields = json['fields'];

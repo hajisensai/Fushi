@@ -6,6 +6,8 @@ import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show kFushiMastheadActionExtent, kFushiMastheadActionGap;
 import 'package:material_ui/material_ui.dart';
 
 /// 页头 / 顶栏动作的统一自适应收纳（[fushiResolveHeaderActions]）：
@@ -95,6 +97,56 @@ void main() {
       ];
       expect(fushiHeaderCollapseOrder(actions), <int>[4, 3, 0, 1]);
     });
+
+    testWidgets(
+      '窄窗大字页头（collapsePinned）：alwaysVisible 也收，keepOnNarrowMasthead 不收',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        final BuildContext context = tester.element(find.byType(SizedBox));
+        FushiIconButton button(String name, {bool keep = false}) =>
+            FushiIconButton(
+              key: ValueKey<String>(name),
+              icon: Icons.add,
+              tooltip: name,
+              alwaysVisible: true,
+              keepOnNarrowMasthead: keep,
+              onTap: () {},
+            );
+        final List<Widget> actions = <Widget>[
+          button('search', keep: true),
+          button('pinned'),
+          FushiIconButton(icon: Icons.remove, tooltip: 'plain', onTap: () {}),
+        ];
+        final List<Widget> items = fushiResolveHeaderActions(
+          context,
+          actions: actions,
+          budget: 0,
+          collapsePinned: true,
+        ).items;
+        expect(items, hasLength(2), reason: '搜索 + ⋯');
+        expect(items.first.key, const ValueKey<String>('search'));
+        expect(fushiIsHeaderOverflowItem(items.last), isTrue);
+
+        expect(
+          fushiMastheadMinActionsExtent(
+            context,
+            FushiShellHeaderActions(actions: actions),
+            trailingExtent: 48,
+          ),
+          3 * kFushiMastheadActionExtent + 2 * kFushiMastheadActionGap,
+          reason: '搜索 + 主位 + ⋯ 都要排得下',
+        );
+        expect(
+          fushiMastheadMinActionsExtent(
+            context,
+            FushiShellHeaderActions(actions: actions.sublist(1)),
+            trailingExtent: 48,
+          ),
+          kFushiMastheadActionExtent,
+          reason: '没有恒外露的动作：照旧只保一格「⋯」',
+        );
+      },
+    );
 
     test('禁用的动作（回调随禁用置空）照样参与收纳：收纳顺序不随启用 / 禁用变', () {
       List<Widget> actions({required bool undoEnabled}) => <Widget>[

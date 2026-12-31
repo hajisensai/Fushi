@@ -310,7 +310,7 @@ class AiAgentToolbox
       argsJson: jsonEncode(redactAiAgentArgs(invocation.arguments)),
       risk: spec.risk.name,
       confirmation:
-          (invocation.confirmed
+          (invocation.confirmed || (undo?.userConfirmed ?? false)
                   ? AiActionConfirmation.user
                   : AiActionConfirmation.auto)
               .dbValue,

@@ -686,6 +686,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       onStateChange: _onStudyLifecycleChanged,
     );
     onTeardown(studyLifecycle.dispose);
+    // 开着网页视频直接退出 app：不走 dispose，由退出路径来取最后一笔（BUG-2251）。
+    final ExitFlushCallback exitFlush = ExitFlushRegistry.instance.register(
+      _flushForExit,
+    );
+    onTeardown(() => ExitFlushRegistry.instance.unregister(exitFlush));
     listenTo(_studyClockGate.manualPauseListenable, _onStudyManualPauseChanged);
     // 桌面查词窗被关掉：焦点不再「在本 app 的查词窗里」，计时门按真实失焦重判。
     GlobalLookupController.instance.addHiddenListener(_studyClockGate.sync);
@@ -822,13 +827,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     // 交接页没开跑就离开：停掉预起的静音采集（native 随即还原会话音量）。
     unawaited(_preStartedAudio?.source.stop());
     _preStartedAudio = null;
-    unawaited(_watchTracker?.stop());
+    // 当场写、不推迟：退出路径会等在途的写（[ExitFlushRegistry.track]，BUG-2251）。
+    unawaited(_watchTracker?.close());
+    _watchTracker = null;
     // 先摘监听再释放计时门。
     releaseResources();
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
     // 机器驱动的播放头不是用户的续播点，[_recordProgress] 自己会挡（[_playheadIsUsers]）。
-    unawaited(_flushPosition());
+    unawaited(ExitFlushRegistry.instance.track(_flushPosition()));
     final OverlayEntry? entry = _popupOverlayEntry;
     if (entry != null) {
       removeAndDisposeOwnedOverlayEntry(entry);
@@ -1213,6 +1220,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final int? pos = _state?.positionMs;
     if (pos == null) return;
     await _recordProgress(pos);
+  }
+
+  /// 进程退出 / 退后台的统一 flush（[ExitFlushRegistry]）：续播点与观看统计。**不停**采样：
+  /// 安卓失焦也走这里，本页没有「回前台重启采样」，停着的画面不再发快照来续。
+  Future<void> _flushForExit() async {
+    await Future.wait<void>(<Future<void>>[
+      _flushPosition(),
+      _watchTracker?.flushNow() ?? Future<void>.value(),
+    ]);
   }
 
   /// 每条站点播放快照都过一次（队列重放 / 制卡宿主页除外，见 [_playheadIsUsers]）：按需建 tracker、采样没在
@@ -2666,6 +2682,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       alignSubtitleToNext: noop,
       enterCaret: noop,
       // 网页档没有统计侧栏；停续计时与顶栏计时键同一入口。
+      showMediaInfo: noop,
       openStudyStatistics: noop,
       toggleStudyClock: _toggleStudyClockManualPause,
       escape: _onEscape,

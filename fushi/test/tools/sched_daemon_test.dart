@@ -221,6 +221,7 @@ void main() {
     HeavyKind kind = HeavyKind.test,
     String? urgent,
   }) => SchedLeaseRequest(
+    compile: heavyCompileForKind(kind),
     urgent: urgent,
     kind: kind,
     label: label,
@@ -7471,6 +7472,7 @@ void main() {
       final SchedClient c = await connect();
       final SchedLease l = await c.lease(
         SchedLeaseRequest(
+          compile: heavyCompileForKind(HeavyKind.analyze),
           kind: HeavyKind.analyze,
           label: 'analyze',
           cwd: tmp.path,

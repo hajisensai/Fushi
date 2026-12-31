@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A cloud environment's writing session (docs/agent/cloud-units.md).
-// Shared sessions submit through the handoff mailbox. Only standalone pools
-// launch machines here. Owner credentials stay on the owner machine.
+// A session that can launch machines schedules them itself (standalone). Shared
+// ones submit through the handoff mailbox. Owner credentials stay on the owner machine.
 //
 //   session.mjs --install [claude|codex]      setup.sh, once per environment
 //   session.mjs --configure [claude|codex]    start.sh, on every SessionStart; again once a mailbox is attached
@@ -53,6 +53,11 @@ export function withSession(settings, here = HERE, host = 'claude') {
   const start = quoted(path.join(here, 'start.sh'));
   replace('SessionStart', /^bash ".*\/tool\/cloud_session\/start\.sh"(?: claude| codex)?$/,
     `bash ${start} ${host}`, 600);
+  // Red CI finds its way back here, too (ci_red_watch.mjs, 3.). It reads no network: 20 s are plenty.
+  if (!codex) {
+    replace('PostToolUse', /ci_red_watch\.mjs"$/,
+      `node ${quoted(path.resolve(here, '..', 'claude_hooks', 'ci_red_watch.mjs'))}`, 20, 'Bash');
+  }
   return withHeavyHook(out, host, path.join(here, '..', 'claude_hooks'));
 }
 
@@ -132,7 +137,7 @@ function pool(env, prefix, required, { desk, box }) {
       /\/fushi-(?:cloud|codex)-box$/.test(slug(box))) {
     return { why: `${prefix}_BOX must be a dedicated session mailbox` };
   }
-  return { config: { machines, box, desk, sparing: true, countForCi: false } };
+  return { config: { machines, box, desk, sparing: false, countForCi: false } };
 }
 
 // Numbering starts with the original unsuffixed pair. Gaps are intentional:
@@ -286,15 +291,27 @@ function usable(provider, result, env, notes) {
   }
 }
 
-/** Who assigns this session's cloud jobs, and what the user should hear about it (never a value of a token). */
+/** True when the environment holds all it takes to launch machines from here. */
+function canLaunch(env) {
+  const at = { desk: '', box: env.FUSHI_CLOUD_BOX, tokenFile: '' };
+  if (!cloudConfig(env, at).why) return true;
+  return hasCodex(env) && !codexConfig(env, { desk: '', box: env.FUSHI_CODEX_BOX?.trim() }).why;
+}
+
+/**
+ * Who assigns this session's cloud jobs, and what the user should hear about it (never a value of a token).
+ * A cloud session uses its own scheduler. The one on the owner's machine is for that machine, and takes
+ * a session's jobs only when asked to, or when the environment cannot launch machines itself.
+ */
 export function schedulerMode(env, checkout) {
   const notes = [];
   if (!env.FUSHI_CLOUD_BOX?.trim()) return { shared: false, notes };
-  const asked = env.FUSHI_SESSION_SCHEDULER?.trim() || 'shared';
-  if (!['shared', 'standalone'].includes(asked)) {
-    notes.push('FUSHI_SESSION_SCHEDULER must be shared or standalone. Its value is ignored, the default is shared.');
+  const set = env.FUSHI_SESSION_SCHEDULER?.trim() || '';
+  if (set && !['shared', 'standalone'].includes(set)) {
+    notes.push('FUSHI_SESSION_SCHEDULER must be shared or standalone. Its value is ignored.');
   }
-  if (asked === 'standalone') return { shared: false, notes };
+  const own = set === 'standalone' || (set !== 'shared' && canLaunch(env));
+  if (own) return { shared: false, notes };
   // The commands run the checkout's own scheduler, not the seed's.
   if (!existsSync(path.join(checkout, 'fushi', 'tool', 'sched', 'sched_session_queue.dart'))) {
     notes.push(`${checkout} is too old for the owner's shared scheduler: merge develop and restart the session. ` +

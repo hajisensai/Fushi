@@ -16,7 +16,8 @@ import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 typedef ReaderSelectionImages = List<({int normOffset, Uint8List bytes})>;
 
 /// 选区菜单打开时一次捕获原始 payload 与收藏 / 批注的正文位置。歌词页无法
-/// 确认位置时只保留文字，不能用另一条查词 cue 或停在后台的正文章号代填。
+/// 确认章内位置时只保留文字与已知的章号，章号也说不清时留空，不能用另一条查词 cue 或
+/// 停在后台的正文章号代填。
 class ReaderMenuSelection {
   ReaderMenuSelection.body(this.data, int section)
     : sectionIndex = section,
@@ -26,11 +27,11 @@ class ReaderMenuSelection {
 
   ReaderMenuSelection.lyrics(
     this.data,
-    ({int sectionIndex, int offset, int length})? position,
+    ({int sectionIndex, ({int offset, int length})? span})? position,
   ) : sectionIndex = position?.sectionIndex,
-      offset = position?.offset,
-      length = position?.length,
-      canAnnotateInActionBar = position != null;
+      offset = position?.span?.offset,
+      length = position?.span?.length,
+      canAnnotateInActionBar = position?.span != null;
 
   final ReaderSelectionData data;
   final int? sectionIndex;

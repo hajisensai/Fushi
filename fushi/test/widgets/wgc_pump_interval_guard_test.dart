@@ -97,13 +97,13 @@ void main() {
         '../packages/flutter_inappwebview_windows/windows/custom_platform_view/frame_clock.h',
       ], 'frame_clock.h'),
     );
-    final int unavailable = clock.indexOf(
+    final String unavailable = switchCaseBody(
+      clock,
       'case CompositorWaitOutcome::kClockUnavailable:',
+      nextLabels: const <String>['case ', 'default:'],
     );
-    expect(unavailable, greaterThanOrEqualTo(0));
-    final int nextCase = clock.indexOf('case ', unavailable + 5);
     expect(
-      clock.substring(unavailable, nextCase).contains('WaitStopFor('),
+      unavailable.contains('WaitStopFor('),
       isTrue,
       reason:
           'an unavailable clock must fall back to waiting on the stop event',

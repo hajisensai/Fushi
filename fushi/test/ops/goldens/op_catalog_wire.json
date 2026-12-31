@@ -3963,7 +3963,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -4003,7 +4003,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8451,7 +8451,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8490,7 +8490,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8675,7 +8675,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8712,7 +8712,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8767,7 +8767,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8801,7 +8801,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8880,7 +8880,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8910,7 +8910,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -8998,7 +8998,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -9032,7 +9032,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -10358,7 +10358,7 @@
           {
             "name": "key",
             "type": "string",
-            "description": "Manga item key (book:...).",
+            "description": "Manga item key (book:...), or the key of a locked row in library.ocr.status.",
             "required": true
           }
         ]
@@ -10368,7 +10368,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "Manga item key (book:...)."
+            "description": "Manga item key (book:...), or the key of a locked row in library.ocr.status."
           }
         },
         "required": [
@@ -10425,7 +10425,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -10459,7 +10459,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -10476,7 +10476,7 @@
     "library.ocr.status": {
       "describe": {
         "id": "library.ocr.status",
-        "summary": "Manga OCR jobs: all running / queued, or one manga (key) with its pending part count.",
+        "summary": "Manga OCR jobs: all running / queued, or one manga (key) with its pending part count. A work locked in the app is listed as locked: true without its name; its key is a handle for library.ocr.cancel.",
         "method": "GET",
         "path": "/api/admin/library/ocr",
         "risk": "read",
@@ -10744,7 +10744,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -10795,7 +10795,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -11777,7 +11777,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -11803,7 +11803,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -17120,7 +17120,7 @@
     "settings.ai.route.set": {
       "describe": {
         "id": "settings.ai.route.set",
-        "summary": "Remember who does the AI part when an external AI operates Fushi, for one feature or for all of them (features decided separately keep their own choice). Only when the user said so; never choose for the user. Buttons in Fushi and background tasks are not affected.",
+        "summary": "Remember who does the AI part when an external AI operates Fushi, for one feature or for all of them (features decided separately keep their own choice). Only when the user said so; never choose for the user. route=api makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved. Buttons in Fushi and background tasks are not affected.",
         "method": "PUT",
         "path": "/api/admin/ai/routes",
         "risk": "write",
@@ -20846,7 +20846,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -20883,7 +20883,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -22167,7 +22167,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -22204,7 +22204,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -24056,7 +24056,7 @@
     "video.iptv.import": {
       "describe": {
         "id": "video.iptv.import",
-        "summary": "Import an IPTV / M3U channel list from a local file or an http(s) URL into the video library: one item per channel (streamed on open, nothing is downloaded) and one collection per group-title. Re-importing the same list only adds what is missing; channels no longer listed are kept and counted in `missing`. Channel logos are fetched in the background. A single HLS stream is not a channel list (`hls_stream`): use url.import. Undo removes only the channels and collections this import added and nobody has used since.",
+        "summary": "Import an IPTV / M3U channel list from a local file or an http(s) URL into the video library: one item per channel (streamed on open, nothing is downloaded) and one collection per group-title. Re-importing the same list also deletes the channels it no longer contains, with their tags (channels the user put in another collection stay): such a call first fails with `confirm_required`, naming them and changing nothing, until `removeMissing` is true. Channel logos are fetched in the background. A single HLS stream is not a channel list (`hls_stream`): use url.import. Undo puts deleted channels back with their tags and collections (within 30 days) and removes the channels and collections this import added and nobody has used since.",
         "method": "POST",
         "path": "/api/admin/video/iptv-import",
         "risk": "write",
@@ -24072,6 +24072,11 @@
             "name": "url",
             "type": "string",
             "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          },
+          {
+            "name": "removeMissing",
+            "type": "boolean",
+            "description": "Set to true only after the user agreed to delete the channels / collections named in the `confirm_required` error of the same call without it."
           }
         ]
       },
@@ -24085,6 +24090,10 @@
           "url": {
             "type": "string",
             "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          },
+          "removeMissing": {
+            "type": "boolean",
+            "description": "Set to true only after the user agreed to delete the channels / collections named in the `confirm_required` error of the same call without it."
           }
         },
         "required": []
@@ -24757,7 +24766,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -24787,7 +24796,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25157,7 +25166,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25195,7 +25204,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25400,7 +25409,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25430,7 +25439,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25518,7 +25527,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25579,7 +25588,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25742,7 +25751,7 @@
           {
             "name": "aiRouteScope",
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",
@@ -25823,7 +25832,7 @@
           },
           "aiRouteScope": {
             "type": "string",
-            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature). \"all\" never overrides a feature the user decided separately, not even for this call.",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (every AI feature, also remembered). \"all\" decides this whole call, including features the user decided separately before; those saved separate choices stay as they were for later calls. Remembering \"api\" makes Fushi ask the user in its own window and waits up to 2 minutes; without their approval nothing is saved and this call does not run.",
             "enum": [
               "once",
               "feature",

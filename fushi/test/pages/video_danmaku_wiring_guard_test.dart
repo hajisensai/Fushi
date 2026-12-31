@@ -357,6 +357,21 @@ void main() {
     expect(pageBindBody, contains('t.video_danmaku_manual_bind_empty'));
   });
 
+  test('source guard: manual bind is current while the same episode plays, '
+      'not while the same session lives', () {
+    final String body = DartSource.library(
+      'lib/src/pages/implementations/video_fushi/danmaku.part.dart',
+    ).bodyCode('_bindDanmakuEpisode', owner: '_VideoDanmaku');
+
+    // 同一集换档 / 换线路 / 断流重载会续一程新的 VideoEpisodeSession：按「同一程」判，
+    // 用户仍在看这一集，绑定却被当成换集丢掉（不换弹幕、不收侧栏、零提示）。
+    expect(body, isNot(contains('session.isCurrent')));
+    expect(
+      body.replaceAll(RegExp(r'\s+'), ' '),
+      contains('isCurrent: () => mounted && _danmakuEpisodeUid == episodeUid'),
+    );
+  });
+
   test(
     'BUG-1057 source guard: cached-episode load only re-matches on a genuine '
     'empty hit',

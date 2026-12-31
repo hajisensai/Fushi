@@ -33,6 +33,8 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 卡片与被点字形之间的间距（primaryLayer px），与控制器退化分支同值。
 const int _kCardGap = 4;
 
@@ -1097,25 +1099,21 @@ void main() {
         contains('_directSurfaceActive = result.directSurface;'),
         reason: 'direct→bitmap 降级必须恢复 dirty 重抓，不能保留陈旧 direct 状态',
       );
-      final int acquireAt = source.indexOf(
-        'Future<GalHookCaptureLease> acquireMiningCaptureLease()',
+      final String acquireBody = DartSource(
+        source,
+      ).bodyCode('acquireMiningCaptureLease');
+      final int suppressAt = acquireBody.indexOf(
+        'await GalHookTextOverlayChannel.galLookupSuspendForCapture(hit.seq)',
       );
-      final int suppressAt = source.indexOf(
-        'galLookupSuspendForCapture(hit.seq)',
-        acquireAt,
-      );
-      final int leaseAt = source.indexOf(
-        'return _GalIngameCaptureLease(',
-        suppressAt,
-      );
+      final int leaseAt = acquireBody.indexOf('return _GalIngameCaptureLease(');
+      expect(suppressAt, isNonNegative);
       expect(
-        acquireAt >= 0 && acquireAt < suppressAt && suppressAt < leaseAt,
-        isTrue,
+        leaseAt,
+        greaterThan(suppressAt),
         reason: '制卡截图 lease 只能在 hook suppress ack 后发放',
       );
       // BUG-2922 — 直连卡是独立顶层 HWND，按窗口捕获（WGC / PrintWindow）拍不进它；
       // 在 lease 里把它 hide 只会让卡片每次点制卡都消失一下。
-      final String acquireBody = source.substring(acquireAt, leaseAt);
       expect(
         acquireBody,
         isNot(contains('GlobalLookupChannel.hide(')),

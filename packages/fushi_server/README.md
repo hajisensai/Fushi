@@ -317,7 +317,7 @@ fushi_server init [--language en|zh] [--port N]  生成配置（--language 写�
 fushi_server serve [--scan] [--[no-]prune]   起服务（Ctrl-C / SIGTERM 优雅停）；--no-prune 对本进程所有扫描生效
 fushi_server scan [--[no-]prune] [--[no-]scrape]   扫描 libraries[] 入库，随后同步补刮（不起服务）
 fushi_server status                    打印库/配对概况
-fushi_server pair ls | revoke <peerId> --yes   已配对设备（ls 里标 `[我的设备]`；revoke 同时清掉标记）
+fushi_server pair ls | revoke <peerId> --yes   已配对设备（ls 里标 `[我的设备]`；revoke 同时清掉标记）；签给浏览器扩展的 token 也在这里（标 `[浏览器扩展]`），按 id 吊销
 fushi_server admin reset-token         重生成 admin_token
 fushi_server admin reset-tls           重签 TLS 证书（须先停服；旧版证书 Chrome 报 ERR_CERT_INVALID 时用，已配对设备需重新配对）
 fushi_server models status | pull <lang|ocr>   模型状态 / 拉取
@@ -445,6 +445,7 @@ WebUI「备份」页、`ctl backup schedule`、`fushi_server backup status` 都�
 fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> --yes | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
+fushi_server ctl pairing extensions [ls] | add [名字] | revoke <id> --yes   浏览器扩展的 token（见「连接浏览器扩展」）；add 只把 token 显示这一次
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge --yes]
                   连本机时相对路径按当前目录补全；配 --url 时、以及 WebUI / admin API 里都要写服务端上的绝对路径
 fushi_server ctl lib contents [ls] | contents rm book|video <id> --yes   服务端提供给配对设备的全部内容与来源；能删设备推送的，和已移除的库根留下的（库根里的原文件不删；同一本书若还在现有库根里，例如换了目录，下次扫描会重新入库，阅读进度从头开始）
@@ -465,7 +466,7 @@ fushi_server ctl sub [ls] | add '<json>' | check [id] | enable|disable <id> | rm
 fushi_server ctl models [ls] | pull <ja|…|ocr|ocr:key>
 fushi_server ctl anki [status] | sync | login --user u（密码读 stdin / FUSHI_ANKI_PASSWORD）| …
 fushi_server ctl srs [status] | profiles | add|remove|default <uid> | off | sync [<uid>]
-fushi_server ctl srs ankiconnect on|off                  AnkiConnect 监听开关（复习库，见下文「Fushi 复习」）
+fushi_server ctl srs ankiconnect on|off                  允许 Yomitan 等工具经 AnkiConnect 接口把卡加进这台服务端的 Fushi 复习（默认关；不往桌面 Anki 发卡，见下文「Fushi 复习」）
 fushi_server ctl srs config '<json>'                     其余复习库配置，同 PUT /api/admin/srs，如 '{"ankiConnect":{"bind":"0.0.0.0","apiKey":"…"}}'
 fushi_server ctl upload <文件…> --lib <id> [--path 目录]   分块断点续传（传完 scan）
 fushi_server ctl logs -f                                 跟随日志
@@ -516,6 +517,8 @@ fushi_server ctl ai                      # 看记住的决定；route-clear 忘�
 
 选 `agent` 时，补字幕、字幕校对和漫画识别照常出不经 AI 的结果，待判断的项放进 `aiPending`；助手会话与 AI 代发本身就是
 AI，直接拒绝（退出码 1，`ai_route_agent`）。WebUI、已配对设备、定时任务和下载 / 刮削后的后续不受影响；没配 `ai:` 段也不会问。
+`--ai-route-scope all` 这一次也管以前单独定过的功能，单独的决定本身不改。app 里长期记住 `api` 要在窗口里点一次确认，
+服务端没有窗口，照命令给的记。
 `ctl --interconnect` 直连时对端记不住选择，每次都要带 `--ai-route api`。
 
 **`downloads add` 的 .torrent 与文件选择**：`--torrent` 是 http(s) 地址时 CLI 自己下载（走
@@ -599,6 +602,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET status` / `GET logs` | 运行状态、最近 500 行日志 |
 | `GET pairing` / `DELETE pairing/peers/<id>` | 待输入 PIN + 已配对列表（每台带 `deviceKeyVerified` / `ownerDevice`，另有 `leaderboardLink` 开关状态）/ 吊销（同时清掉「我的设备」标记与设备钥匙指纹） |
 | `PUT pairing/peers/<id>/owner {owner}` | 标记 / 取消「我的设备」；配对时没证明设备钥匙的 peer 回 409 `device_key_unverified`，不存在的 peer 404 |
+| `GET pairing/extensions` / `POST pairing/extensions {name?}` / `DELETE pairing/extensions/<id>` | 浏览器扩展的 token（见「连接浏览器扩展」）：列表 `{tokens: [{id, name, createdAtMs}], connection: {running, tls, loopbackOnly, port, inContainer, publicUrls, ignoredUrls: [{url, reason}]}, mining: {destination, ready}}`，**不含 token**；`publicUrls` 是扩展可能用得上的公网地址，用不了的在 `ignoredUrls`（`path` 带路径 / `plain_http` 开着 TLS 却是 http / `ip_certificate` https + IP / `invalid`）；签发回 `{id, name, createdAtMs, token}`，token 只在这一次出现，没起名字（或名字里没有看得见的字符）时 `name` 为 null，名字超过 64 字或带控制字符回 400；吊销立即生效，没有这一枚 404。设备的 peerId 在这里删不掉，扩展的 id 在 `pairing/peers` 也删不掉 |
 | `GET|POST libraries` / `DELETE libraries/<id>` / `POST scan` | 库根管理（写回 yaml）/ 触发扫描（单飞） |
 | `GET library/contents` / `DELETE library/contents/books/<id>` / `DELETE library/contents/videos/<id>` | 库内容（WebUI「库 → 内容」）：服务端提供给配对设备的全部书 / 漫画 / PDF / 字幕书 / 视频，每条带 `source`（`root` 扫描根 + `libraryId` / `downloads` 代下载 / `removedRoot` 已移出配置的库根 / `device` 设备推送或 `import` 命令导入）、格式、进度、`deletable`。删除只收 `device` 与 `removedRoot` 来源（其余回 409 `not_device_content`：删了下次扫描会按源文件建回来；`removedRoot` 只删库里的条目，原文件不动；同一本书若还在现有库根里，例如换了目录，下次扫描会重新入库，阅读进度从头开始；视频按文件名认回观看进度），与 app 里「同时从 host 删除」同一份实现，写同步删除墓碑，其它已配对设备下次同步也会删除 |
 | `GET jobs` / `DELETE jobs/<id>` | 互联任务（ASR 等） |
@@ -618,6 +622,36 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET srs/retained` / `POST srs/retained/delete {confirm: true}` | 旧版本保留副本（换代迁移时原位封存的协议 3 `srs.db`）：`{copy: sealed|tombstone|absent|other, bytes, dueAtMs, due, error}` / 立即删除（不可撤销；先核对新代库，核对不过 409 `retained_copy_kept`、什么都不动；不带 `confirm: true` 400）。WebUI 复习页「删除保留副本」与 `ctl srs retained [status] | delete --yes` 走的就是它 |
 | `GET|PUT upload?library=<id>&path=<相对路径>` / `GET upload/folders?library=<id>` | 分块上传 / 库根下已有子目录（下节） |
 | `GET|PUT dictionaries` / `PUT dictionaries/order {names}` / `PATCH dictionaries/<名> {hidden}` / `DELETE dictionaries/<名>` / `GET dictionaries/lookup?q=` | 词典（WebUI「词典」页）：引擎状态（`engine.loadedCount` / `transformsLoaded` / `libraryPath`）+ 清单 / 正文为 Yomitan zip 的导入（同名视为更新；互联主机没在运行回 409，导入失败 422）/ 整份新顺序（必须恰好列全）/ 日语隐藏标记 / 删除 / 试查。改动与互联推送共用库锁，即时进引擎 |
+
+### 连接浏览器扩展
+
+浏览器里的 Fushi 扩展可以直接连服务端查词、制卡，不需要电脑上开着 Fushi app。WebUI →「配对」→「连接浏览器扩展」给出地址和 token：
+
+1. 装扩展：电脑上有 Fushi 就在它的「浏览器扩展」页按引导安装；没有的话，在 Chrome / Edge 的扩展管理页
+   （`chrome://extensions`）打开「开发者模式」，点「加载已解压的扩展程序」，选 Fushi 源码里的 `tools/browser-extension`
+   文件夹。这样装的扩展不会自动更新：更新源码后要在扩展管理页点一次重新加载。
+2. 给这个浏览器起个名字，点「签发 token」。token **只显示这一次**，丢了就吊销它再签一枚；每个浏览器签一枚，互不影响。
+3. 在扩展的设置页打开「高级 › 连接与诊断 › 高级连接设置」：地址整条填进「主机或地址」，token 填进「Token（API 密钥）」，
+   端口留空，点「保存并检测」。
+
+不开 WebUI 时用 `fushi_server ctl pairing extensions add [名字]` 签发，`fushi_server ctl pairing extensions` 看该填的地址与连不上的原因。
+
+**证书**：服务端默认用自签证书提供 HTTPS，而浏览器扩展只接受浏览器信任的证书——**在标签页里点过证书警告也没用**，扩展照样连不上。两种办法：
+
+- 前面挂反向代理（Caddy、nginx……）或 Tailscale Serve，用浏览器信任的证书，再把那个 https 地址填进「设置 › 远程访问」的公网地址
+  （`public_urls`），扩展就用它。代理的后端若是 HTTPS 自签证书，要让代理跳过校验。扩展只收根地址，不支持挂在子路径下。
+  检查证书受不受信任：用无痕窗口打开那个地址，不能有证书警告，地址栏也不能显示「不安全」（以前点过「继续前往」的
+  警告在普通窗口里不会再出现）。
+- 只在可信的家庭网络里用：设 `tls: false` 并重启，扩展用 `http://<服务端 IP>:38765`。这时所有设备的流量都不加密，
+  「仅 TLS 下可用」的功能（配置文件寄存、远程更新等）一并停用，已配对设备可能要重新填地址。WebUI 也从 https 变成
+  http：重启后要打开 `http://<服务端 IP>:38780/` 重新登录。
+
+**token 能做什么**：只到扩展自己用的那些接口（查词、制卡、词典媒体、扩展设置……）。库、同步数据、WebDAV 文件树、配对与设置一律 403
+`credential_scope`；它也不算「已配对设备」。吊销后立即 401，由它派生的词典图片与音频链接一起失效。数据库里存的不是 token
+本身，而是派生它的行密钥：拿 token 反推不出来，装回不认识扩展 token 的旧版时扩展一律 401（不会变成全权限口令），升回来照旧能用。
+
+**卡片落到哪**：同「制卡到已配对设备」的默认落点——登录了「Anki 落地」的同步账号就进 Anki，否则进 Fushi 复习；两边都没配好时只能查词。
+带截图、动图或句子音频的卡服务端还做不了，回 `errorKind: permanent`、`errorCode: immersion_unsupported`；这类卡请连接电脑上的 Fushi。
 
 ### 远程访问三项
 
@@ -842,7 +876,9 @@ Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互
   某份配置文件 / 牌组或 Anki 牌组（`POST /api/mine/targets` 列出可选项）。查重按卡要去的那份判。
   卡要去的那份还在打开时（刚启动、刚勾选）服务端先等它最多 20 秒，仍没好就回可重试的失败（`errorCode: srs_opening`），
   不会改落到别的配置文件或 Anki；AnkiConnect 这时回 503。已确定用不了的（加密 / 要升级 / 打开失败）才退回默认那份。
-- **AnkiConnect**：默认关。打开后 Yomitan 等可以往复习库加卡；只听本机时可以不设 key，监听局域网地址必须设 key。
+- **AnkiConnect 兼容接口**：默认关。打开后 Yomitan 等支持 AnkiConnect 的工具可以把卡加进**这台服务端的 Fushi 复习**。它不会把卡
+  发到你电脑上的桌面 Anki：卡要进桌面 Anki，走「Anki 落地」（登录 AnkiWeb 或自建同步服务器）。Fushi 浏览器扩展也不走这里，见「连接浏览器扩展」。
+  只听本机时可以不设 key，监听局域网地址必须设 key。
   共用 key 和各份专用 key 只要设了一个，所有请求（含本机）都必须带上其中一个，漏填会报 key 错误，不会落到默认那份。
   停止提供某份配置文件后，它的专用 key 不再算数（重新提供时接着用）：监听局域网地址而没有别的 key 时监听会关掉。
   把同一个 key 设给另一份或设成共用 key 时，停止提供的那份留下的会被删掉，重新提供后要给它另设。

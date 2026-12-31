@@ -40,6 +40,7 @@ function load({
   const sent = [];
   const enqueued = [];
   const toasts = [];
+  const toastSettings = []; // 与 toasts 逐条对应：这条提示点了会不会打开扩展设置
   const chrome = {
     runtime: {
       sendMessage: (msg, cb) => {
@@ -55,7 +56,7 @@ function load({
   };
   const windowObj = {
     fushiT: FUSHI_T,
-    fushiToast: (text) => toasts.push(text),
+    fushiToast: (text, sticky, openSettings) => { toasts.push(text); toastSettings.push(!!openSettings); },
     fushiEnqueue: (fields, sentence) => {
       enqueued.push({ fields, sentence });
       return enqueueResult;
@@ -71,10 +72,15 @@ function load({
   vm.runInContext(ADAPTERS, ctx);
   ctx.extractNetflixCueText = netflixCueText === undefined ? undefined : () => netflixCueText;
   ctx.netflixSubtitleContainer = netflixCueText === undefined ? undefined : () => ({});
+  // manifest 里与 bridge-shim 同一个 content script 世界的真实模块。
+  for (const f of ['connection-diagnostics.js', 'mine-outcome.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f });
+    if (ctx.FUSHI_CONNECTION) windowObj.FUSHI_CONNECTION = ctx.FUSHI_CONNECTION;
+  }
   vm.runInContext(SRC, ctx);
   return {
     call: windowObj.flutter_inappwebview.callHandler,
-    sent, enqueued, toasts, windowObj,
+    sent, enqueued, toasts, toastSettings, windowObj,
   };
 }
 
@@ -503,3 +509,23 @@ test('即时制卡成功但回带音频警告（如例句 TTS 失败）：toast 
   assert.strictEqual(ok, true);
   assert.deepStrictEqual(toasts, ['✓ ' + FUSHI_T('mine_done') + '\n⚠ 语音服务不可用']);
 });
+
+// 立即出卡失败时说真实原因：此前一律「制卡失败」，密钥错、服务端没有卡可落都看不出来。
+const HOST = { host: true, port: false, token: true };
+const onServer = (o) => ({
+  base: 'http://192.168.1.5:38765', port: 38765, manual: HOST, hostKind: 'server', target: 'server', reason: null, ...o,
+});
+for (const [name, mineResult, key, settings] of [
+  ['服务端没有卡可落（404）', { ok: false, status: 404, data: null, connection: onServer({ state: 'connected' }) }, 'mine_err_404_server', false],
+  ['服务端 Anki 没配好（notConfigured）', { ok: true, status: 200, data: { result: 'notConfigured' }, connection: onServer({ state: 'connected' }) }, 'mine_err_404_server', false],
+  ['服务端凭据被吊销（401）', { ok: false, status: 401, data: null, connection: onServer({ state: 'unauthorized' }) }, 'conn_unauthorized_server', true],
+  ['本机 app 密钥不对（401）', { ok: false, status: 401, data: null, connection: { state: 'unauthorized', target: 'auto' } }, 'mine_err_401', true],
+  ['本机 app 的 Anki 没配好', { ok: true, status: 200, data: { result: 'notConfigured' }, connection: { state: 'connected', target: 'auto' } }, 'mine_unconfigured', false],
+]) {
+  test('立即出卡失败说原因：' + name, async () => {
+    const { call, toasts, toastSettings } = load({ mineContext: bilibiliContext(), frame: null, mineResult });
+    assert.strictEqual(await call('mineEntry', FIELDS), false);
+    assert.deepStrictEqual(toasts, ['✗ ' + FUSHI_T(key)]);
+    assert.deepStrictEqual(toastSettings, [settings]);
+  });
+}

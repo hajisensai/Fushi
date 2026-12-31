@@ -3,6 +3,23 @@ import 'dart:ui';
 
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 
+/// Where the caret starts when a dictionary popup opens under it. The opener
+/// says which: the caret itself does not know what device drives it.
+enum PopupCaretLanding {
+  /// The first text of the result (keyboard, gamepad).
+  text('text'),
+
+  /// The entry's card button: ＋, or the ✓ it turns into once the card exists.
+  /// Falls back to [text] when the popup shows no card button. Used by the
+  /// phone touchpad, where every step costs a drag.
+  mineButton('mine');
+
+  const PopupCaretLanding(this.jsName);
+
+  /// The `landing` argument of `window.fushiCaret.enter` / `refresh`.
+  final String jsName;
+}
+
 /// JavaScript "char caret" for the reader: a single focused character inside the
 /// EPUB DOM that the keyboard/gamepad can step character-by-character, with a
 /// fixed-position focus ring drawn over it. The caret lives in JS because the
@@ -18,13 +35,22 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 /// This Dart class only builds the script and the `evaluateJavascript`
 /// invocation strings, and parses the small JSON status payloads returned by
 /// [moveInvocation] / [reanchorInvocation] / [enterInvocation].
+///
+/// Where the caret starts in a dictionary popup is the opener's choice, see
+/// [PopupCaretLanding].
 class ReaderCaretScripts {
   ReaderCaretScripts._();
 
   /// Activate the caret (restore remembered position if still visible, else the
   /// first visible character). Returns `{ok, rect}`.
-  static String enterInvocation() =>
-      'JSON.stringify(window.fushiCaret.enter())';
+  ///
+  /// A dictionary popup's opener may pass another [landing]; it wins over the
+  /// remembered position.
+  static String enterInvocation({PopupCaretLanding? landing}) =>
+      'JSON.stringify(window.fushiCaret.enter(${_landingArgument(landing)}))';
+
+  static String _landingArgument(PopupCaretLanding? landing) =>
+      landing == null ? '' : "'${landing.jsName}'";
 
   /// Deactivate the caret and hide the ring (keeps the remembered position).
   static String exitInvocation() => 'window.fushiCaret.exit()';
@@ -129,8 +155,9 @@ class ReaderCaretScripts {
   static String longPressInvocation() => 'window.fushiCaret.longPress()';
 
   /// Re-measure the ring after a relayout; re-anchors if the node detached.
-  static String refreshInvocation() =>
-      'JSON.stringify(window.fushiCaret.refresh())';
+  /// A popup re-anchors at [landing] when its content was replaced.
+  static String refreshInvocation({PopupCaretLanding? landing}) =>
+      'JSON.stringify(window.fushiCaret.refresh(${_landingArgument(landing)}))';
 
   /// Configure the ring colour and the chrome insets used for the
   /// "is on the current page" viewport test. [scopeSelector] (a CSS selector)
@@ -197,14 +224,19 @@ class ReaderCaretScripts {
     return null;
   }
 
-  // 互指注释（参照本仓 _jsStringLiteral 双实现先例）：本对象的字符模型 / 焦点环 JS 辅助与
-  // [ReaderLyricsCaretScripts]（window.fushiLyricsCaret）各自内联一份——两者注入**不同文档**、
-  // 运行时无共享对象，且两侧 source() 都是不可插值的 r"""...""" 原始串，无法经 Dart 常量收敛。
-  // 下列辅助与 reader_lyrics_caret 对应方法**逐字节相同**，改任一侧必须同步另一侧：_charLen /
-  // _charRect / _applyRingStyle / _rectJson / _prevIndex / _hideRing。故意分叉（各自特化，勿强行
-  // 同步）：_isStop（本文件含弹窗标点/scope/clickable 门控）、_ensureRing（ring id fushi-caret-ring
-  // vs fushi-lyrics-caret-ring）、_drawRing（本文件做视口 clamp）、_walker（本文件走 document.body
-  // 全文）。
+  // 互指注释（参照本仓 _jsStringLiteral 双实现先例）：`fushi/assets/reader_engine/caret.js`
+  // （window.fushiCaret，经 ReaderEngineAssets.script('caret') 载入）的字符模型 / 焦点环 JS
+  // 辅助与 [ReaderLyricsCaretScripts]（window.fushiLyricsCaret，内联原始串）各自维护一份——
+  // 两者注入**不同文档**、运行时无共享对象。下列辅助与 reader_lyrics_caret 对应方法**逐字节
+  // 相同**（由 `reader_caret_viewport_behavior_test.dart` 守卫），改任一侧必须同步另一侧：
+  // _segmentsOf / _initSegmenter / _cpStep / _isTrailSurrogate / _prevCpIndex /
+  // _isDevaConsonant / _isCombiningMark / _isClusterExtender / _isDevaConjunctExtend /
+  // _devaLinkBefore / _canMergeDevaAt / _fallbackStepBack / _fallbackClusterStart /
+  // _fallbackClusterEnd / _segClusterStart / _segClusterEnd / _clusterStart / _charLen /
+  // _prevIndex / _charRect / _applyRingStyle / _rectJson / _hideRing。故意分叉（各自特化，
+  // 勿强行同步）：_isStop（本文件含弹窗标点/scope/clickable 门控）、_ensureRing（ring id
+  // fushi-caret-ring vs fushi-lyrics-caret-ring）、_drawRing（本文件做视口 clamp）、_walker
+  // （本文件走 document.body 全文）。
   static String source() => ReaderEngineAssets.script('caret');
 }
 

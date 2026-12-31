@@ -8,6 +8,8 @@
 /// 裸调用（`x..setTorrentPaused(…)` 被认成顶层 helper），或者漏掉成员调用
 /// （`backend..pauseTorrent(id)` 不算绕过）。守卫一律经这里取接收者；
 /// `test/build/ast_receiver_guard_test.dart` 钉住 test/ 下的 AST 守卫不再直接读 `.target`。
+///
+/// 构造名同理有个未解析树的坑，一律经 [constructedNameOf] 取，见那里的说明。
 library;
 
 import 'package:analyzer/dart/ast/ast.dart';
@@ -38,3 +40,30 @@ Expression? chainReceiverOf(Expression node) => switch (node) {
   IndexExpression(:final bool isCascaded) when isCascaded => null,
   _ => receiverOf(node),
 };
+
+/// 构造表达式 [node] 构造的类名与命名构造名（无名构造为 null）。
+///
+/// 未解析的语法树分不清 `const Radius.circular(8)` 与 `const prefix.Card()`：两者都落成
+/// `NamedType(importPrefix: 前段, name: 后段)`、`constructorName.name` 为 null。直接读
+/// `constructorName.type.name` 会把前者认成在构造 `circular`，守卫就漏掉一切带
+/// `const` / `new` 的命名构造。按 Dart 命名约定消歧：前段是大写开头（允许前导 `_`）的是
+/// 类名，否则是 import 前缀。
+({String type, String? constructor}) constructedNameOf(
+  InstanceCreationExpression node,
+) {
+  final ConstructorName ctor = node.constructorName;
+  final String last = ctor.type.name.lexeme;
+  final String? prefix = ctor.type.importPrefix?.name.lexeme;
+  if (ctor.name == null && prefix != null && _looksLikeTypeName(prefix)) {
+    return (type: prefix, constructor: last);
+  }
+  return (type: last, constructor: ctor.name?.name);
+}
+
+bool _looksLikeTypeName(String name) {
+  for (final int unit in name.codeUnits) {
+    if (unit == 0x5F || unit == 0x24) continue;
+    return unit >= 0x41 && unit <= 0x5A;
+  }
+  return false;
+}

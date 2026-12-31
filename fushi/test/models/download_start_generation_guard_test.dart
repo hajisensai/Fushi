@@ -28,6 +28,8 @@
 // test/startup/database_session_test.dart（whileOpen / 资源回调 / SessionLane）。
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -100,14 +102,39 @@ final RegExp _privateFieldWrite = RegExp(
 );
 
 /// 握着某一代连接的运行时对象的类型：不许再有这些类型的裸可空字段。
-final RegExp _bareRuntimeField = RegExp(
-  r'^  (?:static )?(?:late )?(?:VideoDownloadPipelineService'
-  r'|VideoDownloadSubscriptionService|VideoDownloadJobsKeepAliveBinding'
-  r'|VideoSubtitleBackfillService|VideoSourceScrapeCoordinator'
-  r'|VideoDownloadPipelineRuntime|VideoDownloadBackendCache|TorrentBackend'
-  r'|VideoResourceRegistry|VideoSubtitleRegistry)\?? (_\w+)(?:;| =)',
-  multiLine: true,
-);
+const Set<String> _runtimeObjectTypes = <String>{
+  'VideoDownloadPipelineService',
+  'VideoDownloadSubscriptionService',
+  'VideoDownloadJobsKeepAliveBinding',
+  'VideoSubtitleBackfillService',
+  'VideoSourceScrapeCoordinator',
+  'VideoDownloadPipelineRuntime',
+  'VideoDownloadBackendCache',
+  'TorrentBackend',
+  'VideoResourceRegistry',
+  'VideoSubtitleRegistry',
+};
+
+/// 按语法树找出类里以 [_runtimeObjectTypes] 声明的私有字段名（getter / 方法不算）。
+List<String> _bareRuntimeFields(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> hits = <String>[];
+  for (final FieldDeclaration field in nodesOf<FieldDeclaration>(unit)) {
+    final TypeAnnotation? type = field.fields.type;
+    if (type is! NamedType || !_runtimeObjectTypes.contains(type.name.lexeme)) {
+      continue;
+    }
+    for (final VariableDeclaration v in field.fields.variables) {
+      if (v.name.lexeme.startsWith('_')) {
+        hits.add(v.name.lexeme);
+      }
+    }
+  }
+  return hits;
+}
 
 String _withoutEntryCaptures(String signature, String body) {
   String out = body;
@@ -127,6 +154,7 @@ void main() {
   final String source = File(
     'lib/src/models/download_center_host.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
+  final DartSource hostAst = DartSource(source);
 
   for (final String signature in _startupFlows) {
     test('$signature…：只用它那一代的连接与偏好仓库，每个 await 都经 '
@@ -207,16 +235,27 @@ void main() {
     // 把握着的那一代直接传下去的私有方法调用：`_name(…, <holder>, …)`（直接实参，不含
     // 嵌套调用，不含 `<holder>.database` 这种只传连接的）。
     Set<String> passesDown(Iterable<String> signatures, String holder) {
-      final RegExp call = RegExp(
-        r'\b(_[a-z]\w*)\(\s*(?:[^;{}()]*,\s*)?' + holder + r'\b(?!\.)',
-      );
-      return <String>{
-        for (final String signature in signatures)
-          for (final RegExpMatch m in call.allMatches(
-            maskCommentsAndStrings(methodBody(source, signature)),
-          ))
-            m.group(1)!,
-      };
+      final Set<String> called = <String>{};
+      for (final String methodName in names(signatures)) {
+        final FunctionBody body = hostAst.body(
+          methodName,
+          owner: 'DownloadCenterHost',
+        );
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(body)) {
+          final String callee = call.methodName.name;
+          if (!callee.startsWith('_') || callee.length < 2) continue;
+          final int second = callee.codeUnitAt(1);
+          if (second < 0x61 || second > 0x7A) continue;
+          final bool passesHolder = call.argumentList.arguments.any((
+            Argument arg,
+          ) {
+            final Expression expr = arg.argumentExpression.unParenthesized;
+            return expr is SimpleIdentifier && expr.name == holder;
+          });
+          if (passesHolder) called.add(callee);
+        }
+      }
+      return called;
     }
 
     expect(
@@ -350,10 +389,7 @@ void main() {
   test('流水线运行时握连接的对象只在登记槽位的工厂里构造，没有裸字段缓存它们', () {
     final String code = maskCommentsAndStrings(source);
     expect(
-      <String>[
-        for (final RegExpMatch m in _bareRuntimeField.allMatches(code))
-          m.group(1)!,
-      ],
+      _bareRuntimeFields(source),
       isEmpty,
       reason:
           '握着某一代连接的运行时对象不许用裸的可空字段缓存：放进 '
@@ -466,20 +502,20 @@ void main() {
     );
     expect(_privateFieldWrite.hasMatch('if (_a == _b) return;'), isFalse);
     expect(
-      _bareRuntimeField.hasMatch(
-        '  VideoDownloadPipelineService? _videoDownloadPipelineService;',
+      _bareRuntimeFields(
+        'class _C { VideoDownloadPipelineService? _videoDownloadPipelineService; }',
       ),
-      isTrue,
+      <String>['_videoDownloadPipelineService'],
     );
     expect(
-      _bareRuntimeField.hasMatch('  TorrentBackend? _videoDownloadBackend;'),
-      isTrue,
+      _bareRuntimeFields('class _C { TorrentBackend? _videoDownloadBackend; }'),
+      <String>['_videoDownloadBackend'],
     );
     expect(
-      _bareRuntimeField.hasMatch(
-        '  VideoDownloadPipelineService? get videoDownloadPipelineService =>',
+      _bareRuntimeFields(
+        'class _C { VideoDownloadPipelineService? get videoDownloadPipelineService => null; }',
       ),
-      isFalse,
+      isEmpty,
     );
   });
 }

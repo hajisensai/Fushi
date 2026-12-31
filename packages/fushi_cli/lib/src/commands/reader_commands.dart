@@ -557,6 +557,8 @@ CtlRequestSpec _buildOcrCancel(CtlCommandContext context) =>
 
 String _ocrLine(Map<Object?, Object?> job) {
   final StringBuffer out = StringBuffer('${job['key']}  ${job['state']}');
+  // 上锁（未解锁）的作品：键是只能用来取消任务的代号，另给一句说明。
+  if (job['title'] != null) out.write('  ${job['title']}');
   if (job['pagesTotal'] != null) {
     // 远程引擎先上传再识别，两段各自从 0 数起（BUG-3605）。
     final String phase = job['phase'] == 'uploading' ? ' 上传' : '';

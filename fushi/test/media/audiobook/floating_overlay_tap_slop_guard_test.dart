@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/source_guard.dart';
 
 /// Source-scan guard for TODO-1268 — 「点击悬浮字幕文字没反应」的**更深根因**。
 ///
@@ -21,18 +22,12 @@ void main() {
 
   String read() => File(base).readAsStringSync().replaceAll('\r\n', '\n');
 
-  /// setupDragListener 函数体（签名 → 紧随其后的 dragSlopPx helper 声明）。
   String dragListenerBody(String src) {
-    const String sig = 'protected void setupDragListener()';
-    final int at = src.indexOf(sig);
-    expect(at, greaterThanOrEqualTo(0), reason: 'setupDragListener 必须存在');
-    final int end = src.indexOf(' int dragSlopPx()', at);
     expect(
-      end,
-      greaterThan(at),
-      reason: 'TODO-1268：拖动阈值必须解析自集中的 dragSlopPx helper',
+      methodBody(src, ' int dragSlopPx()'),
+      contains('getScaledTouchSlop()'),
     );
-    return src.substring(at, end);
+    return methodBody(src, 'protected void setupDragListener()');
   }
 
   group('TODO-1268 悬浮窗 tap/drag 判别用平台 touch slop', () {

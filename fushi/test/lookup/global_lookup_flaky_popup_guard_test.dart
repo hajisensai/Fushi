@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-1079 / BUG-503 — app-external (Windows) global lookup popup "sometimes
 /// does not appear" root-cause guards (source scan).
 ///
@@ -69,9 +71,10 @@ void main() {
       expect(cpp.contains('void GlobalLookupWindow::PrewarmWebView('), isTrue);
       // Prewarm builds the window + WebView2 (EnsureWebView navigates host.html)
       // and shows it OFF-SCREEN without arming visible_/the dismiss hooks.
-      final int idx = cpp.indexOf('GlobalLookupWindow::PrewarmWebView(');
-      final int end = cpp.indexOf('\n}\n', idx);
-      final String body = cpp.substring(idx, end);
+      final String body = methodBody(
+        cpp,
+        'void GlobalLookupWindow::PrewarmWebView(',
+      );
       expect(body.contains('EnsureWebView()'), isTrue);
       expect(body.contains('OffscreenX()'), isTrue);
       expect(body.contains('visible_ = false'), isTrue);
@@ -163,7 +166,9 @@ void main() {
 
   group('D — reveal state is reset from zero every lookup', () {
     test('triggerSelectionLookup issues an unconditional hide() up front', () {
-      final String c = read('lib/src/lookup/global_lookup_controller.dart');
+      final String c = DartSource.file(
+        'lib/src/lookup/global_lookup_controller.dart',
+      ).bodyCode('_onHotKeyRouted');
       // 锚点只取前缀：这行日志后来带上了触发源标签（`FIRED (source=…)`，
       // TODO-1066 手柄/鼠标侧键触发）。守卫要钉的是「开火 → hide → 抓选区」这个
       // 顺序，不是那行日志的全文；用全等文本当锚点会让任何一次日志增补都变成假红。
@@ -175,13 +180,14 @@ void main() {
       expect(capture, greaterThan(fire));
       // The hide() reset must sit between the hotkey firing and selection
       // capture, so native + Dart reveal state collapse to known-hidden first.
-      final String prelude = c.substring(fire, capture);
-      // TODO-1233 — the reset hide now passes notify:false (between-lookups
-      // reset, not a user dismissal → must not fire overlayHidden). The
-      // unconditional-reset INTENT the guard protects is unchanged.
+      final int hide = c.indexOf(
+        'GlobalLookupChannel.hide(notify: false);',
+        fire,
+      );
+      expect(hide, greaterThan(fire));
       expect(
-        prelude.contains('GlobalLookupChannel.hide(notify: false);'),
-        isTrue,
+        hide,
+        lessThan(capture),
         reason: 'each lookup must reset reveal state before showAt re-arms it',
       );
     });

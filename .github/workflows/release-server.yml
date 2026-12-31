@@ -589,15 +589,18 @@ jobs:
           YAML
           build/fushi_server_linux/bundle/bin/fushi_server serve --config "$cfg/fushi_server.yaml" > "$cfg/serve.log" 2>&1 &
           pid=$!
-          trap 'kill $pid 2>/dev/null || true' EXIT
-          status="$(bash .github/scripts/server_smoke_status.sh "$pid" "$cfg/serve.log")"
+          # 从这里起任何一条语句失败，都由退出处理输出进程状态与 serve.log（BUG-6398）；
+          # 下面各判据只报自己的结论与响应正文。
+          source .github/scripts/server_smoke_status.sh
+          server_smoke_watch "$pid" "$cfg/serve.log"
+          status="$(server_smoke_status)"
           # 按 JSON 结构判（jq -e），不按字面排版 grep（排版一变就误判；build-multiplatform.yml 同一组冒烟）。
-          jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
-          models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
+          jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null || { echo "::error::embedded torrent engine not loaded"; exit 1; }
+          models="$(server_smoke_get /api/admin/models)"
           jq -e '[(.asr[]?, .ocrModels[]?) | objects | select(has("error"))] | length == 0' <<< "$models" > /dev/null \
             || { echo "::error::ASR / OCR model plan error (onnxruntime not loadable?)"; echo "$models"; exit 1; }
-          subs="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions)" || { echo "::error::subscriptions endpoint unreachable"; cat "$cfg/serve.log"; exit 1; }
-          jq -e '.supported == true' <<< "$subs" > /dev/null || { echo "::error::subscriptions capability not reported"; exit 1; }
+          subs="$(server_smoke_get /api/admin/subscriptions)"
+          jq -e '.supported == true' <<< "$subs" > /dev/null || { echo "::error::subscriptions capability not reported"; echo "$subs"; exit 1; }
           kill $pid; wait $pid || true
       # 用 **bundle 里那一份** .so 跑 packages/fushi_p2p 的真隧道测试（同进程两端点经直连
       # 地址互拨，不依赖外网）：验的是要发出去的文件能 dlopen、与 Dart 绑定的 ABI 对得上。
@@ -983,13 +986,23 @@ jobs:
           try {
             $ok = $false
             foreach ($i in 1..60) {
-              try { Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:48780/ | Out-Null; $ok = $true; break } catch { Start-Sleep -Milliseconds 500 }
+              if ($proc.HasExited) { throw "fushi_server exited before admin was ready" }
+              try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri http://127.0.0.1:48780/ | Out-Null; $ok = $true; break } catch { Start-Sleep -Milliseconds 500 }
             }
-            if (-not $ok) { Get-Content "$cfg/serve.log", "$cfg/serve.err"; throw "admin port never came up" }
-            $status = Invoke-RestMethod -Uri http://127.0.0.1:48780/api/admin/status -Headers @{ Authorization = 'Bearer ci-smoke-token' }
-            if ($status.downloads.backend -ne 'embedded') { Get-Content "$cfg/serve.log"; throw "embedded torrent engine not loaded: $($status.downloads | ConvertTo-Json)" }
-            $models = Invoke-RestMethod -Uri http://127.0.0.1:48780/api/admin/models -Headers @{ Authorization = 'Bearer ci-smoke-token' }
+            if (-not $ok) { throw "admin port never came up" }
+            $status = Invoke-RestMethod -TimeoutSec 30 -Uri http://127.0.0.1:48780/api/admin/status -Headers @{ Authorization = 'Bearer ci-smoke-token' }
+            if ($status.downloads.backend -ne 'embedded') { throw "embedded torrent engine not loaded: $($status.downloads | ConvertTo-Json)" }
+            $models = Invoke-RestMethod -TimeoutSec 30 -Uri http://127.0.0.1:48780/api/admin/models -Headers @{ Authorization = 'Bearer ci-smoke-token' }
             if ($models.asr | Where-Object { $_.error }) { throw "ASR plan error: $($models.asr | ConvertTo-Json)" }
+          } catch {
+            # 任何阶段失败都从这一处输出进程状态与日志（BUG-6398，同 linux job）。
+            $state = if ($proc.HasExited) { "exited, exit code $($proc.ExitCode)" } else { 'running' }
+            Write-Host "fushi_server smoke failed: pid=$($proc.Id), $state"
+            foreach ($log in "$cfg/serve.log", "$cfg/serve.err") {
+              Write-Host "--- $log"
+              Get-Content $log -ErrorAction Continue | Out-Host
+            }
+            throw
           } finally {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }

@@ -14,8 +14,12 @@
 /// 语言未知时一律返回 null，**不猜**——尤其不许兜底成日语（本 app 没有全局学习语言）。
 library;
 
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
-    show normalizeSubtitleLanguageCode, trackPreferenceLanguageCode;
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
+    show
+        normalizeSubtitleLanguageCode,
+        resolveSubtitleLabelLanguageCode,
+        subtitleLabelTokens,
+        trackPreferenceLanguageCode;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource;
 import 'package:fushi_engine/models/content_language.dart';
@@ -138,18 +142,13 @@ String? subtitleTokenLanguageCode(String? token) {
   return chineseScriptOfLanguageTag(token) != null ? 'zh' : null;
 }
 
-Iterable<String> _labelWords(String label) => label
-    .toLowerCase()
-    .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
-    .where((String w) => w.isNotEmpty);
-
 /// 轨标题 / 标签里表明的中文书写系统（`繁體中文` / `Simplified Chinese` / `CHT` /
 /// `中文 (Taiwan)`）。两种都出现（`简繁双语`）或都没有时返回 null。
 ChineseScript? chineseScriptOfLabel(String? label) {
   final String text = label ?? '';
   if (text.trim().isEmpty) return null;
   final Set<ChineseScript> seen = <ChineseScript>{};
-  for (final String word in _labelWords(text)) {
+  for (final String word in subtitleLabelTokens(text)) {
     final ChineseScript? script = chineseScriptOfLanguageTag(word);
     if (script != null) seen.add(script);
   }
@@ -165,10 +164,12 @@ ChineseScript? chineseScriptOfLabel(String? label) {
 
 String? _labelLanguageCode(String? label) {
   final String text = label ?? '';
-  for (final String word in _labelWords(text)) {
-    final String? code = subtitleTokenLanguageCode(word);
-    if (code != null) return code;
-  }
+  final String? code = resolveSubtitleLabelLanguageCode(
+    text,
+    extraTokenCode: (String word) =>
+        chineseScriptOfLanguageTag(word) != null ? 'zh' : null,
+  );
+  if (code != null) return code;
   if (chineseScriptOfLabel(text) != null || text.contains('中文')) return 'zh';
   return null;
 }

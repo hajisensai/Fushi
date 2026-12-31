@@ -1,6 +1,8 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：沉浸/锁屏 + 控制条淡出时 OS 光标在所有 chrome 上统一隐藏（TODO-318 / BUG-258）。
@@ -21,9 +23,10 @@ import 'video_fushi_page_source_corpus.dart';
 ///
 /// media_kit controls 跑不了 headless，故锁源码结构不变量。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   late String src;
   setUpAll(() {
-    src = readVideoFushiSource();
+    src = video.units.map(video.code).join('\n');
   });
 
   test('存在 OS 光标隐藏单一真相源 _cursorHidden（ValueNotifier）', () {
@@ -50,10 +53,7 @@ void main() {
       isTrue,
       reason: '应有光标隐藏统一胜出层构造器',
     );
-    final int start = src.indexOf('Widget _buildCursorOverlay()');
-    final int end = src.indexOf('Widget _buildVideoSideActionRail(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = video.bodyCode('_buildCursorOverlay');
     expect(
       body.contains('valueListenable: _cursorHidden'),
       isTrue,
@@ -71,15 +71,18 @@ void main() {
     );
 
     // 胜出层挂在 controls Stack 内，且排在右侧 rail / 侧栏 overlay 之后（front-most）。
-    // 注意 _buildCursorOverlay 定义在文件靠前，这里专门匹配 Stack 子节点挂载形态
-    // （`if (_isDesktopVideoControls) _buildCursorOverlay()`）以测真实绘制顺序。
-    final int railIdx = src.indexOf('_buildVideoSideActionRail(controller),');
-    final int panelIdx = src.indexOf(
+    final String controls = video.bodyCode('_buildVideoControlsInner');
+    final int railIdx = controls.indexOf(
+      '_buildVideoSideActionRail(controller),',
+    );
+    final int panelIdx = controls.indexOf(
       '_buildVideoSidePanelOverlay(controller),',
     );
-    final int overlayIdx = src.indexOf(
+    final int overlayIdx = controls.indexOf(
       'if (_isDesktopVideoControls) _buildCursorOverlay()',
     );
+    expect(railIdx, isNonNegative);
+    expect(panelIdx, isNonNegative);
     expect(
       overlayIdx,
       greaterThan(railIdx),
@@ -96,14 +99,7 @@ void main() {
     // TODO-364：光标隐藏逻辑从 _markControlsVisible 收敛进唯一派生函数
     // _applyControlsVisibilityFromMediaKit（控制条不可见且无 overlay 即隐藏光标，
     // 镜像 media_kit 的 hideMouseOnControlsRemoval，2s 由 media_kit 自己的 Timer 触发并推送）。
-    final int markIdx = src.indexOf(
-      'void _applyControlsVisibilityFromMediaKit() {',
-    );
-    final int markEnd = src.indexOf(
-      'void _markControlsVisible(bool visible) {',
-      markIdx,
-    );
-    final String mark = src.substring(markIdx, markEnd);
+    final String mark = video.bodyCode('_applyControlsVisibilityFromMediaKit');
     expect(
       mark.contains('_setCursorHidden(!visible && !_hasVideoOverlay)'),
       isTrue,
@@ -114,10 +110,7 @@ void main() {
     // BUG-2453 之前这两条靠同一处「按设备号滤掉合成 hover」实现；现在页面不再合成指针事件，
     // 到 _handleVideoControlsHover 的只可能是真实鼠标 → 它无条件唤回；键盘 / seek 走
     // _pokeControlsVisible 的信号路径，不经它、也不碰 _setCursorHidden。
-    final String hover = methodBody(
-      src,
-      'void _handleVideoControlsHover(PointerEvent event) {',
-    );
+    final String hover = video.bodyCode('_handleVideoControlsHover');
     expect(
       containsCodeLine(hover, '_setCursorHidden(false);'),
       isTrue,
@@ -130,7 +123,7 @@ void main() {
           '按设备号过滤不得回来：它存在的唯一理由是页面自己在造合成指针事件，'
           '而那正是 BUG-2453 幽灵悬停的来源',
     );
-    final String poke = methodBody(src, 'void _pokeControlsVisible()');
+    final String poke = video.bodyCode('_pokeControlsVisible');
     expect(
       containsIdentifierCall(poke, '_setCursorHidden'),
       isFalse,
@@ -143,12 +136,7 @@ void main() {
     );
 
     // 解锁沉浸时立即唤回光标。
-    final int lockIdx = src.indexOf('void _toggleImmersiveLock() {');
-    final int lockEnd = src.indexOf(
-      'VideoImmersiveMode get _videoImmersiveMode',
-      lockIdx,
-    );
-    final String lock = src.substring(lockIdx, lockEnd);
+    final String lock = video.bodyCode('_toggleImmersiveLock');
     expect(
       lock.contains('_setCursorHidden(false)'),
       isTrue,
@@ -161,14 +149,7 @@ void main() {
     // BUG-371：字幕列表是 push-aside 侧栏，不再纳入控制条可见性派生门控 gated
     // （控制条在被挤窄的画面上仍可用），但**光标**仍要在字幕列表打开时保持可见——靠
     // _hasVideoOverlay（含 _subtitleListVisible）+ 前置胜出层光标覆盖，而非靠 gated。
-    final int markIdx = src.indexOf(
-      'void _applyControlsVisibilityFromMediaKit() {',
-    );
-    final int markEnd = src.indexOf(
-      'void _markControlsVisible(bool visible) {',
-      markIdx,
-    );
-    final String mark = src.substring(markIdx, markEnd);
+    final String mark = video.bodyCode('_applyControlsVisibilityFromMediaKit');
     expect(
       mark.contains('_setCursorHidden(!visible && !_hasVideoOverlay)'),
       isTrue,
@@ -199,19 +180,24 @@ void main() {
     // 那会误把 theme builder 切进来。改为先定位 IgnorePointer 闭合处
     // (AdaptiveVideoControls)，再向前找**最近**的 `return ListenableBuilder(`，
     // 精确锚定 IgnorePointer 自己那层 ListenableBuilder。
-    final int end = src.indexOf('child: AdaptiveVideoControls(state),');
+    final FunctionBody controls = video.body('_buildVideoControlsInner');
+    final Expression adaptive = callsNamed(
+      controls,
+      'AdaptiveVideoControls',
+    ).single;
     expect(
-      end,
-      greaterThanOrEqualTo(0),
-      reason: 'IgnorePointer 块应闭合到 AdaptiveVideoControls',
+      sameCode(adaptive.toSource(), 'AdaptiveVideoControls(state)'),
+      isTrue,
     );
-    final int start = src.lastIndexOf('return ListenableBuilder(', end);
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '需有 media_kit controls 的 IgnorePointer ListenableBuilder',
+    final Expression gate = callsNamed(controls, 'IgnorePointer').singleWhere(
+      (Expression node) => namedArgumentOf(node, 'child') == adaptive,
     );
-    final String block = src.substring(start, end);
+    final Expression builder = callsNamed(controls, 'ListenableBuilder')
+        .where(
+          (Expression node) => node.offset < gate.offset && node.end > gate.end,
+        )
+        .last;
+    final String block = video.code(builder);
     expect(
       block.contains('_subtitleListVisible'),
       isFalse,

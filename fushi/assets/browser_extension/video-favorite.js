@@ -185,9 +185,12 @@
     if (href !== st.href) refresh(true);
     return send(msg).then(function (resp) {
       var parsed = parseResponse(resp);
-      var key = toastKey(kind, parsed);
-      toast((parsed.ok ? '' : '✗ ') + tr(key));
-      if (!parsed.ok) return null;
+      var text = tr(toastKey(kind, parsed));
+      if (!parsed.ok) {
+        toast('✗ ' + window.FUSHI_CONNECTION.remoteFailureText(resp, text));
+        return null;
+      }
+      toast(text);
       adopt(href, parsed);
       return parsed.favorite;
     });

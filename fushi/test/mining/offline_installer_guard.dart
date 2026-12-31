@@ -27,6 +27,9 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, Directive, NamespaceDirective;
 import 'package:flutter_test/flutter_test.dart';
 
 // 复用同款字符级注释剥除器，避免文档/行/块注释里的示例文字污染静态守卫。
@@ -51,14 +54,15 @@ String foldStringConcatenation(String source) {
 
 /// 源码里所有 `import` / `export` 的 URI（按出现顺序，去重保序）。
 List<String> directiveUris(String source) {
-  final RegExp directive = RegExp(
-    r'''^\s*(?:import|export)\s+(['"])([^'"]+)\1''',
-    multiLine: true,
-  );
+  final CompilationUnit unit = parseString(
+    content: source.replaceAll('\r\n', '\n'),
+    throwIfDiagnostics: false,
+  ).unit;
   final List<String> uris = <String>[];
-  for (final RegExpMatch m in directive.allMatches(source)) {
-    final String uri = m.group(2)!;
-    if (!uris.contains(uri)) uris.add(uri);
+  for (final Directive d in unit.directives) {
+    if (d is! NamespaceDirective) continue;
+    final String? uri = d.uri.stringValue;
+    if (uri != null && !uris.contains(uri)) uris.add(uri);
   }
   return uris;
 }

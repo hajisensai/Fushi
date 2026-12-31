@@ -133,7 +133,7 @@ void main() {
     );
     expect(wire, isNonNegative);
     expect(
-      step.substring(0, wire).lastIndexOf(r'if [ "$WIDGETS" = true ]; then'),
+      step.lastIndexOf(r'if [ "$WIDGETS" = true ]; then', wire),
       isNonNegative,
       reason: '扩展 entitlements 只在扩展描述文件通过对照后才接入',
     );
@@ -149,10 +149,10 @@ void main() {
     final int wire = step.indexOf(
       'echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements"',
     );
-    final String beforeWire = step.substring(0, wire);
+    expect(wire, isNonNegative);
     expect(
-      beforeWire.lastIndexOf(r'if [ "$WIRE_ENTITLEMENTS" = 1 ]; then'),
-      greaterThan(beforeWire.lastIndexOf('Delete :')),
+      step.lastIndexOf(r'if [ "$WIRE_ENTITLEMENTS" = 1 ]; then', wire),
+      greaterThan(step.lastIndexOf('Delete :', wire)),
     );
     // 扩展虚拟地址空间：只认描述文件里的 true；缺失时打 warning（不静默）。
     expect(step, contains(r'if [ "$EXTENDED_VA" = "true" ]; then'));

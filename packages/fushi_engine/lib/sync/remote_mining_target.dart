@@ -91,7 +91,7 @@ abstract interface class FushiRemoteMiningTargetService {
   /// `defaultDeck`：不点名牌组时卡落进的那个牌组全名（老主机不带）。
   Future<Map<String, Object?>> miningTargets();
 
-  /// [context] 同 [FushiRemoteMiningService.mineEntry]。
+  /// 同 [FushiRemoteMiningService.mineEntry]（含 context），另认请求点名的落点 [target]。
   Future<RemoteMineLanding> mineEntryTo({
     required Map<String, String> fields,
     required String sentence,

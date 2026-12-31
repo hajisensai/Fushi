@@ -66,22 +66,31 @@ class CastVoiceAssignment {
     CastLineKind kind,
     CastVoiceAssignment? base, {
     List<String> members = const <String>[],
+  }) => locateOver(speaker, kind, base, members: members)?.voice;
+
+  /// 同 [resolveOver]，并说明这份声音是本表的还是 [base] 的（`fromBase`）。
+  ({String voice, bool fromBase})? locateOver(
+    String speaker,
+    CastLineKind kind,
+    CastVoiceAssignment? base, {
+    List<String> members = const <String>[],
   }) {
-    if (kind == CastLineKind.narration) {
-      return narrationVoice ??
-          base?.narrationVoice ??
-          defaultVoice ??
-          base?.defaultVoice;
+    // 从细到粗，每一级是（本表的，[base] 的）。
+    final List<(String?, String?)> levels = <(String?, String?)>[
+      if (kind == CastLineKind.narration)
+        (narrationVoice, base?.narrationVoice)
+      else
+        for (final String who in <String>[speaker, ...members]) ...[
+          (byCharacterKind[who]?[kind], base?.byCharacterKind[who]?[kind]),
+          (byCharacter[who], base?.byCharacter[who]),
+        ],
+      (defaultVoice, base?.defaultVoice),
+    ];
+    for (final (String? own, String? inherited) in levels) {
+      if (own != null) return (voice: own, fromBase: false);
+      if (inherited != null) return (voice: inherited, fromBase: true);
     }
-    for (final String who in <String>[speaker, ...members]) {
-      final String? voice =
-          byCharacterKind[who]?[kind] ??
-          base?.byCharacterKind[who]?[kind] ??
-          byCharacter[who] ??
-          base?.byCharacter[who];
-      if (voice != null) return voice;
-    }
-    return defaultVoice ?? base?.defaultVoice;
+    return null;
   }
 
   /// 本表与 [base] 合起来的重试候选（本表在前，去重）。

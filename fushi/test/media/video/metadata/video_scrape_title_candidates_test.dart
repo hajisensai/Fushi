@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
+import '../../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('isEpisodeLabelTitle', () {
@@ -135,29 +136,15 @@ void main() {
       ).readAsStringSync();
       // 原盘分支的目录名取法在 `_discTitleCandidates` 里（BUG-6276），两个函数体
       // 都要守。
-      for (final (String marker, String bodyMarker) in <(String, String)>[
-        ('List<String> videoScrapeTitleCandidates(', 'rawValues'),
-        ('List<String> _discTitleCandidates(', 'releaseDerived'),
+      final DartSource coordinator = DartSource(source);
+      for (final (String name, String bodyMarker) in <(String, String)>[
+        ('videoScrapeTitleCandidates', 'rawValues'),
+        ('_discTitleCandidates', 'releaseDerived'),
       ]) {
-        final int start = source.indexOf(marker);
-        expect(start, isNonNegative, reason: '函数被改名了？同步更新本守卫的锚点');
-        // 收尾必须从**签名之后**找起：这个函数是具名参数，签名自己就以 `}) {`
-        // 收口，直接 indexOf('\\n}') 会停在参数列表那一行 —— 切出来的
-        // 「函数体」只剩签名四行，函数体里的违规写法整个落在窗口之外，守卫
-        // 静默放行（实际踩过：变异把 _pathSegmentFromEnd 换回 p.dirname，守卫
-        // 照样绿）。
-        final int open = source.indexOf(') {', start);
-        expect(open, greaterThan(start));
-        final int end = source.indexOf('\n}', open);
-        expect(end, greaterThan(open));
-        final String body = source.substring(open, end);
+        final String body = coordinator.bodyCode(name);
         // 窗口自校验：切出来的必须真是函数体。锚点再塌就当场报错，
         // 而不是变成一个恒真的空断言。
-        expect(
-          body,
-          contains(bodyMarker),
-          reason: '切出来的窗口不含函数体标记 —— 锚点失效了，本守卫已经什么都没在守',
-        );
+        expect(body, contains(bodyMarker), reason: '目标函数应包含候选词构造逻辑');
         expect(
           RegExp(r'\bp\.(dirname|basename)\s*\(').hasMatch(body),
           isFalse,
