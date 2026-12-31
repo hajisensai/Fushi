@@ -61,6 +61,7 @@ typedef PopupAppearanceInputs = ({
   double dictionaryFontSize,
   LookupSize popupSize,
   bool swipeToClose,
+  double lookupAudioVolumeGain,
   double wheelSpeed,
   bool instantScroll,
   double instantScrollWheelStep,
@@ -373,6 +374,9 @@ class BrowserExtensionHost {
       // 仅 JS 消费（content.js 据此决定是否给浮动弹窗启用水平拖关手势）。走 theme 传输通道
       // 与 --fushi-color-scheme 同法（那个也被当 data-theme 而非 CSS 值消费）。值 '1'/'0'。
       '--fushi-swipe-close': inputs.swipeToClose ? '1' : '0',
+      // 「查词音量」（0..1，非 CSS 变量）：扩展 word-audio-volume.js 按它放单词发音（反馈 X28C4x4Enr）。
+      '--fushi-lookup-audio-volume': inputs.lookupAudioVolumeGain
+          .toStringAsFixed(2),
       // BUG-1026：查词弹窗滚轮速度倍率下发给扩展 content.js（非 CSS 变量、仅 JS 消费）。
       // content.js fushiRender 读它设 window.__fushiPopupWheelSpeed（与 in-app 注入同名
       // 全局），popup.js 的 wheel factor 乘它。走 theme 通道与 --fushi-swipe-close 同法。
