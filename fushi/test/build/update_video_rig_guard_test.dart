@@ -16,6 +16,10 @@ import '../helpers/dart_decl_ast.dart';
 Map<String, dynamic> _json(String path) =>
     jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
 
+/// 派发条件里的那次调用：`if (_wants('…'))` 或 `if (await take('…'))`。
+Expression _dispatchCall(Expression condition) =>
+    condition is AwaitExpression ? condition.expression : condition;
+
 void main() {
   final Map<String, dynamic> registry =
       _json('tool/site_previews/scenes.json')['scenes'] as Map<String, dynamic>;
@@ -26,9 +30,9 @@ void main() {
   test('测试里派发的场景与登记一一对应', () {
     final Set<String> dispatched = <String>{
       for (final IfStatement s in nodesOf<IfStatement>(itest.unit))
-        if (s.expression case final MethodInvocation call
+        if (_dispatchCall(s.expression) case final MethodInvocation call
             when isBareCall(call) &&
-                const <String>{'_wants', 'uv'}.contains(call.methodName.name))
+                const <String>{'_wants', 'take'}.contains(call.methodName.name))
           stringValue(call.argumentList.arguments.single as Expression),
     };
     expect(dispatched, isNotEmpty);
@@ -91,7 +95,7 @@ void main() {
     }
   });
 
-  test('3D 短片的示例分镜：字段齐全，每个音效都有对应的合成函数', () {
+  test('3D 短片的示例分镜：字段齐全，正好一个查词段，每个音效都有出处', () {
     final Map<String, dynamic> spec = _json(
       'tool/update_video/film3d/sample.json',
     );
@@ -104,8 +108,8 @@ void main() {
         'titles',
         'wall',
         'pages',
-        'lookup',
         'features',
+        'recap',
         'outro',
         'sfx',
       ]),
@@ -119,11 +123,26 @@ void main() {
         );
       }
     }
+    expect(
+      (spec['features'] as List<dynamic>).where(
+        (Object? p) => (p! as Map<String, dynamic>).containsKey('word'),
+      ),
+      hasLength(1),
+      reason: '点字幕飞出立体字的那段，全片正好一个',
+    );
     final String sfx = File(
       'tool/update_video/film3d/sfx.py',
     ).readAsStringSync();
     for (final Object? cue in spec['sfx'] as List<dynamic>) {
       final String sound = (cue! as Map<String, dynamic>)['sound'] as String;
+      if (sound.startsWith('file:')) {
+        expect(
+          sound,
+          startsWith('file:foley/kenney-'),
+          reason: '实录音效只用确认过 CC0 的素材包',
+        );
+        continue;
+      }
       expect(sfx, contains('def $sound('), reason: '没有「$sound」这个音效');
     }
   });

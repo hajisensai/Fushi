@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/cli_output.dart' show jsonLine, tr;
+import 'package:fushi_cli/src/commands/ctl_json_input.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
@@ -22,6 +23,33 @@ const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
     commands: <CtlCommandSpec>[
       ..._sharedSrsCommands,
       _RetainedDelete('retained-delete'),
+      CtlCommandSpec(
+        name: 'model-layout',
+        summary: '看卡片模板的可视化布局、字段说明与可用取值（外部 AI 设计模板前先读它）',
+        summaryEn:
+            'Read the visual layout of card templates, field descriptions and allowed values',
+        usage: '<笔记类型名> [--template <模板名>]',
+        usageEn: '<note type name> [--template <name>]',
+        configure: _configureModelLayout,
+        op: SrsModelOps.layout,
+        call: _callModelLayout,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'update-model-layout',
+        summary:
+            '写卡片模板的可视化布局 / 字段说明（形状 {front, back, fieldDescriptions}，同 model-layout），可撤销',
+        summaryEn:
+            'Write the visual layout / field descriptions of a card template (undoable)',
+        usage:
+            '<笔记类型名> [--template <模板名>] --revision <r> (--set-file <json> | --set-json <json>)',
+        usageEn:
+            '<note type name> [--template <name>] --revision <r> (--set-file <json> | --set-json <json>)',
+        configure: _configureUpdateModelLayout,
+        op: SrsModelOps.updateLayout,
+        call: _callUpdateModelLayout,
+        render: renderCtlJson,
+      ),
       CtlCommandSpec(
         name: 'import-mined',
         summary: '把制卡历史导入当前 profile 的默认牌组（已导入过的跳过；需 --yes）',
@@ -1363,6 +1391,55 @@ CtlOpCall _readModel(CtlCommandContext c) {
     args: <String, Object?>{
       SrsModelOps.modelName.name: c.positional(0, '笔记类型名'),
       ..._profileArg(c),
+    },
+  );
+}
+
+void _configureModelLayout(ArgParser parser) =>
+    parser.addOption('template', help: '模板名；读时不给 = 全部，写时有多个模板就要给');
+
+CtlOpCall _callModelLayout(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    ..._readModel(c).args,
+    SrsModelOps.template.name: ?c.option('template'),
+  },
+);
+
+void _configureUpdateModelLayout(ArgParser parser) {
+  _configureModelLayout(parser);
+  addJsonInputOptions(parser, fileHelp: '从 JSON 文件读布局', jsonHelp: '直接给布局 JSON');
+  parser
+    ..addOption(
+      'revision',
+      help: 'model-layout 里这个模板的 revision（必填）；之后模板又改过就不写，重新读取再改',
+    )
+    ..addFlag(
+      'replace-code',
+      negatable: false,
+      help: '允许换掉手写 / 手改过的 HTML（会丢掉它，先问用户）',
+    )
+    ..addFlag('dry-run', negatable: false, help: '只校验，返回会改什么、哪些值没被采用');
+}
+
+CtlOpCall _callUpdateModelLayout(CtlCommandContext c) {
+  final ({Object? value})? input = readJsonInput(c);
+  if (input == null) {
+    throw const CtlUsageError('用 --set-file 或 --set-json 给布局');
+  }
+  if (input.value is! Map) throw const CtlUsageError('布局必须是 JSON 对象');
+  final String? revision = c.option('revision');
+  if (revision == null || revision.isEmpty) {
+    throw const CtlUsageError('缺少 --revision（model-layout 输出里这个模板的 revision）');
+  }
+  final bool dryRun = c.flag('dry-run');
+  return CtlOpCall(
+    recordUndo: !dryRun,
+    args: <String, Object?>{
+      ..._callModelLayout(c).args,
+      SrsModelOps.revision.name: revision,
+      SrsModelOps.layoutValue.name: input.value,
+      if (c.flag('replace-code')) SrsModelOps.replaceCode.name: true,
+      if (dryRun) SrsModelOps.dryRun.name: true,
     },
   );
 }

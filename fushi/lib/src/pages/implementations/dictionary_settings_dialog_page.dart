@@ -913,10 +913,7 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog>
     final DictStyleAiProviderResolver? injected = widget.resolveAiProvider;
     if (injected != null) return injected();
     final PreferencesRepository prefs = _appModel.prefsRepo;
-    return prefs.aiFeatureAssignments.resolve(
-      AiFeature.dictStyle,
-      prefs.aiProviders,
-    );
+    return prefs.resolveAiFeatureProvider(AiFeature.dictStyle);
   }
 
   Future<void> _runAi() async {
@@ -939,7 +936,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog>
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.dictStyle);
     try {
       final AiDictStyleSuggestion suggestion = await requestAiDictStyle(
         client: client,

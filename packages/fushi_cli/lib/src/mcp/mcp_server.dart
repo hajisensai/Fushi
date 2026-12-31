@@ -146,17 +146,26 @@ class McpTool {
 /// 一次工具调用的结果。
 class McpToolResult {
   /// 成功：[data] 以 JSON 文本放进 `content`，同时作为 `structuredContent`。
-  const McpToolResult.ok(this.data) : errorCode = null, errorMessage = null;
+  const McpToolResult.ok(this.data)
+    : errorCode = null,
+      errorMessage = null,
+      errorDetails = null;
 
   /// 工具执行失败（参数不对、对象不存在、用户拒绝……）：`isError: true`，让模型
   /// 看到原因自己换参数或停下。协议级错误（不认识的工具）不走这里，见
   /// [McpUnknownTool]。
-  const McpToolResult.error(String this.errorCode, [this.errorMessage])
-    : data = null;
+  const McpToolResult.error(
+    String this.errorCode, [
+    this.errorMessage,
+    this.errorDetails,
+  ]) : data = null;
 
   final Object? data;
   final String? errorCode;
   final String? errorMessage;
+
+  /// 给程序读的补充（操作失败的 `CtlFailure.details`）。
+  final Map<String, Object?>? errorDetails;
 
   bool get isError => errorCode != null;
 
@@ -165,6 +174,7 @@ class McpToolResult {
       final Map<String, Object?> error = <String, Object?>{
         'error': errorCode,
         if (errorMessage != null) 'message': errorMessage,
+        if (errorDetails != null) 'details': errorDetails,
       };
       return <String, Object?>{
         'content': <Object?>[

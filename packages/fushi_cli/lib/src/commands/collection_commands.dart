@@ -25,6 +25,7 @@ const List<CtlCommandSpec> collectionOrderCommandSpecs = <CtlCommandSpec>[
     usage: '<id>',
     configure: _configureSort,
     build: _buildSort,
+    aiEndpoints: <String>['POST /api/admin/library/collections/:id/sort'],
     render: _renderSort,
   ),
 ];

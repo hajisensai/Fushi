@@ -156,10 +156,8 @@ class PreferencesAiVideoIdentityAdvisor implements AiVideoIdentityAdvisor {
   final AiChatClient Function()? _clientFactory;
   final WebKnowledgeClient Function()? _webFactory;
 
-  AiProviderConfig? _provider() => _prefs.aiFeatureAssignments.resolve(
-    AiFeature.videoIdentify,
-    _prefs.aiProviders,
-  );
+  AiProviderConfig? _provider() =>
+      _prefs.resolveAiFeatureProvider(AiFeature.videoIdentify);
 
   @override
   String? get capabilityKey {
@@ -216,7 +214,9 @@ class PreferencesAiVideoIdentityAdvisor implements AiVideoIdentityAdvisor {
       referenceTitle: query.localTitles.firstOrNull,
       logTag: 'VideoSourceScrapeCoordinator.aiIdentity',
       logSubject: query.localTitles.join(' / '),
-      clientFactory: _clientFactory ?? AiChatClient.new,
+      clientFactory:
+          _clientFactory ??
+          (() => AiChatClient(feature: AiFeature.videoIdentify)),
       webFactory: () =>
           _webFactory?.call() ??
           WebKnowledgeClient(sites: _prefs.aiWebKnowledgeSites),

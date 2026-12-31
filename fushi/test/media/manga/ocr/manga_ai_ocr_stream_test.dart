@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
@@ -740,7 +741,7 @@ class _SteppedClients {
 }
 
 class _SteppedClient extends AiChatClient {
-  _SteppedClient(this.owner);
+  _SteppedClient(this.owner) : super(feature: AiFeature.mangaOcr);
 
   final _SteppedClients owner;
   final Completer<void> _closed = Completer<void>();
@@ -794,7 +795,7 @@ class _GatedClients {
 }
 
 class _GatedClient extends AiChatClient {
-  _GatedClient(this.owner);
+  _GatedClient(this.owner) : super(feature: AiFeature.mangaOcr);
 
   final _GatedClients owner;
   final Completer<void> _closed = Completer<void>();
@@ -822,7 +823,7 @@ class _GatedClient extends AiChatClient {
 
 /// 每次请求都以 [failure] 失败的客户端。
 class _FailingClient extends AiChatClient {
-  _FailingClient(this.failure);
+  _FailingClient(this.failure) : super(feature: AiFeature.mangaOcr);
 
   final String failure;
 

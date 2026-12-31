@@ -24,6 +24,7 @@ import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
@@ -38,6 +39,7 @@ import 'package:fushi_server/src/dictionary_host.dart'
     show ServerDictionaryHost;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_srs.dart';
 
 /// 常驻工具（每轮都带上）；其余经 `ops.search` → `ops.describe` 现取。
@@ -160,6 +162,8 @@ class ServerAgentToolbox implements AgentToolbox {
         invocation.name,
         invocation.arguments,
         caller: OpCaller.model,
+        // 用户在助手里说话就是在用 API：工具调用不受「外部 AI 操作时」的选择约束。
+        origin: CtlCallOrigin.assistant,
         grantedGates: gates,
         captureUndo: op.undo != null,
       );
@@ -309,10 +313,7 @@ class ServerAgentHistoryPruner {
 
 /// 服务端那一家 AI 是否指派给了 AI 助手（null = 没配 / 没配全）。
 AiProviderConfig? resolveServerAgentProvider(ServerAiSettings settings) =>
-    settings.aiFeatureAssignments.resolve(
-      AiFeature.agent,
-      settings.aiProviders,
-    );
+    settings.resolveAiFeatureProvider(AiFeature.agent);
 
 /// 装配服务端的 AI 助手 provider。[invoke] 现取：admin API 在 host 启动之后才建，
 /// 还没接上时报 `not_ready`。[srs] 现取复习库：给了才带复习库内容的操作
@@ -329,6 +330,7 @@ AgentAssistantHost createServerAgentAssistantHost({
   required ServerDictionaryHost? Function() dictionaries,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
+  ServerAiRoute? aiRoute,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
   Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
@@ -350,6 +352,7 @@ AgentAssistantHost createServerAgentAssistantHost({
         database: () => db,
         srs: srs,
         subscriptions: subscriptions,
+        aiRoute: aiRoute,
       ),
     );
   }

@@ -1,9 +1,13 @@
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/admin/server_op_parity.dart';
+import 'package:fushi_server/src/server_ai_route.dart';
+import 'package:fushi_server/src/server_prefs.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
@@ -20,7 +24,7 @@ bool _isAppSurface(String id) =>
     !id.startsWith('server.') && !id.startsWith('interconnect.');
 
 /// 服务端真实的操作目录：每项能力都给了（现取为 null 只影响可用性，不影响登记）。
-OpCatalog _serverCatalog() => buildServerAdminOpCatalog(
+OpCatalog _serverCatalog(ServerAiRoute aiRoute) => buildServerAdminOpCatalog(
   () => shelfAdminInvoke(
     (shelf.Request request) async => shelf.Response.ok('{}'),
   ),
@@ -30,6 +34,7 @@ OpCatalog _serverCatalog() => buildServerAdminOpCatalog(
   dictionaries: () => null,
   srs: () => null,
   subscriptions: () => null,
+  aiRoute: aiRoute,
 );
 
 void main() {
@@ -52,8 +57,16 @@ void main() {
     expect(keys.toSet().difference(appSurface), isEmpty, reason: '表里有已经不存在的操作');
   });
 
-  test('「接了」的服务端操作真在目录里；没接的 server.<id> 不在目录里', () {
-    final OpCatalog catalog = _serverCatalog();
+  test('「接了」的服务端操作真在目录里；没接的 server.<id> 不在目录里', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final OpCatalog catalog = _serverCatalog(
+      ServerAiRoute(
+        prefs: await ServerPrefs.open(db),
+        db: db,
+        provider: () => null,
+      ),
+    );
     for (final HostSlotEntry e in serverOpParity) {
       switch (e.slot) {
         case HostProvided<Object>(:final Object value):

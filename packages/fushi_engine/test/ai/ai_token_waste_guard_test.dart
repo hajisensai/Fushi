@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -194,6 +195,7 @@ void main() {
     Future<int> count(http.Response Function() reply) async {
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) async {
           calls++;

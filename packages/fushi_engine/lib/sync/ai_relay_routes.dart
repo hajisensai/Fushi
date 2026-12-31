@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
@@ -99,6 +100,10 @@ shelf.Response _heartbeatJson(
   Future<Map<String, Object?>> Function(Future<void> cancelled) compute,
 ) {
   final Completer<void> cancelled = Completer<void>();
+  // [compute] 等应答体被订阅才跑，那时已经不在请求的 zone 里了。
+  final Future<Map<String, Object?>> Function() work = AiCallContext.bound(
+    () => compute(cancelled.future),
+  );
   Timer? heartbeat;
   late final StreamController<List<int>> out;
   void stop() {
@@ -113,7 +118,7 @@ shelf.Response _heartbeatJson(
         kAiRelayHeartbeatInterval,
         (_) => out.add(_kHeartbeat),
       );
-      compute(cancelled.future).then<void>(
+      work().then<void>(
         (Map<String, Object?> reply) {
           heartbeat?.cancel();
           if (out.isClosed) return;

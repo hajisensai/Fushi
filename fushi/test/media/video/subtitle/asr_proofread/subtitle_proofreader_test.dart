@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -172,6 +173,7 @@ void main() {
 
   test('额度耗尽（真 AiChatClient 收到 402）：抛 quota_exhausted，不当成空修改缓存', () async {
     final AiChatClient client = AiChatClient(
+      feature: AiFeature.subtitleProofread,
       rateLimiter: AiRateLimiter(),
       client: MockClient(
         (http.Request request) async => http.Response(
@@ -213,6 +215,7 @@ void main() {
   test('模型回空正文（真 AiChatClient 的 empty_response）：当一次不合格回复重试，用量记未知', () async {
     int calls = 0;
     final AiChatClient client = AiChatClient(
+      feature: AiFeature.subtitleProofread,
       rateLimiter: AiRateLimiter(),
       client: MockClient((http.Request request) async {
         calls++;

@@ -14,6 +14,7 @@ const List<CtlCommandSpec> videoSubtitleFetchCommands = <CtlCommandSpec>[
     usage: '<bookUid>',
     configure: _configureFetch,
     build: _buildFetch,
+    aiEndpoints: <String>['POST /api/admin/video/subtitle-fetch'],
     render: _renderInstall,
   ),
   CtlCommandSpec(

@@ -161,6 +161,7 @@ void main() {
 
       aiRelaySettings: (() => settings),
       aiRelayClientFactory: (({Future<void>? cancelled}) => AiChatClient(
+        feature: AiFeature.agent,
         cancelled: cancelled,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) async {
@@ -180,6 +181,7 @@ void main() {
 
   AiChatClient client() {
     final AiChatClient c = AiChatClient(
+      feature: AiFeature.agent,
       rateLimiter: AiRateLimiter(),
       relayTransport: transport,
       // 互联主机提供商绝不能直连任何上游：这里一碰就判红。
@@ -469,6 +471,7 @@ void main() {
       prefs: prefs,
       aiRelaySettings: (() => settings),
       aiRelayClientFactory: (({Future<void>? cancelled}) => AiChatClient(
+        feature: AiFeature.agent,
         cancelled: cancelled,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) {
@@ -530,6 +533,7 @@ void main() {
           if (!hostCancelled.isCompleted) hostCancelled.complete();
         });
         return AiChatClient(
+          feature: AiFeature.agent,
           cancelled: cancelled,
           rateLimiter: AiRateLimiter(),
           client: MockClient(
@@ -580,7 +584,7 @@ void main() {
     addTearDown(old.stop);
     final _HttpTransport t = _HttpTransport(old, token);
     await expectLater(
-      AiChatClient(relayTransport: t).complete(
+      AiChatClient(feature: AiFeature.agent, relayTransport: t).complete(
         provider: _relayProvider(),
         messages: const <AiChatMessage>[AiChatMessage.user('hi')],
       ),
@@ -599,7 +603,10 @@ void main() {
     final AiRelayTransport? saved = aiRelayTransport;
     aiRelayTransport = null;
     addTearDown(() => aiRelayTransport = saved);
-    final AiChatClient bare = AiChatClient(rateLimiter: AiRateLimiter());
+    final AiChatClient bare = AiChatClient(
+      feature: AiFeature.agent,
+      rateLimiter: AiRateLimiter(),
+    );
     addTearDown(bare.close);
     await expectLater(
       bare.complete(

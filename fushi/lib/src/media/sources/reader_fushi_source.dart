@@ -608,6 +608,18 @@ class ReaderFushiSource extends ReaderMediaSource {
   MediaItem overrideTitleMediaItemForBookKey(String bookKey) =>
       overrideTitleMediaItemForIdentifier(mediaIdentifierFor(bookKey));
 
+  /// 从对端下载的书收养对端用户改过的书名（LWW：对端改名时刻 [updatedAt] 更晚才覆盖
+  /// 本机的，旧 host 不带时刻 → 0 = 本机没改过名才收）。
+  Future<void> adoptBookDisplayTitle({
+    required String bookKey,
+    required String title,
+    required int updatedAt,
+  }) => adoptOverrideTitleIfNewer(
+    item: overrideTitleMediaItemForBookKey(bookKey),
+    title: title,
+    updatedAt: updatedAt,
+  );
+
   @override
   Future<void> prepareResources() async {}
 

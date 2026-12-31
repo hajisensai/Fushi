@@ -237,11 +237,9 @@ class SitePreviewCursor {
           builder: (BuildContext context, Widget? child) => CustomPaint(
             size: Size.infinite,
             // 位置记的是全局坐标；Overlay 不一定贴着窗口左上（app 自绘标题栏下方才是
-            // Navigator），画之前换回 Overlay 自己的坐标，否则指针整体偏一个标题栏高。
-            painter: _CursorPainter(
-              _position.value - _overlayOrigin(),
-              _press.value,
-            ),
+            // Navigator），界面缩放时 Overlay 还整个被放大；画之前换回 Overlay 自己的
+            // 坐标，否则指针偏一个标题栏高、或按缩放倍数跑偏。
+            painter: _CursorPainter(_toOverlay(_position.value), _press.value),
           ),
         ),
       ),
@@ -261,11 +259,9 @@ class SitePreviewCursor {
   /// 位置（全局逻辑坐标）。
   Offset get position => _position.value;
 
-  Offset _overlayOrigin() {
+  Offset _toOverlay(Offset global) {
     final RenderObject? box = _overlay.context.findRenderObject();
-    return box is RenderBox && box.hasSize
-        ? box.localToGlobal(Offset.zero)
-        : Offset.zero;
+    return box is RenderBox && box.hasSize ? box.globalToLocal(global) : global;
   }
 
   /// 把指针条目挪回最上层（新弹出的弹窗 / 路由会压住它）。
@@ -377,14 +373,12 @@ class _CursorPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (press > 0) {
-      final double r = 6 + 22 * press;
+      final double r = 10 + 34 * press;
       canvas.drawCircle(
         at,
         r,
         Paint()
-          ..color = const Color(
-            0xFF3B82F6,
-          ).withValues(alpha: 0.45 * (1 - press))
+          ..color = const Color(0xFF3B82F6).withValues(alpha: 0.6 * (1 - press))
           ..style = PaintingStyle.fill,
       );
     }
@@ -401,7 +395,7 @@ class _CursorPainter extends CustomPainter {
       ..close();
     canvas.save();
     canvas.translate(at.dx, at.dy);
-    canvas.scale(s * 1.15);
+    canvas.scale(s * 1.6); // 比系统指针大：成片缩到手机上也要看得见点了哪
     canvas.drawPath(
       arrow.shift(const Offset(0.6, 1.2)),
       Paint()
@@ -443,6 +437,17 @@ class SitePreviewTimeline {
       'fromMs': fromMs,
       if (durationMs != null) 'durationMs': durationMs,
     });
+  }
+
+  /// 此刻在画面 [at] 处（0～1，相对窗口）点了 [word] 查词。后期把这三样写进成片文件，
+  /// 更新视频核对飞出来的立体字与录像里查的是不是同一个词、点击圈对没对准。
+  void markLookup(String word, Offset at) {
+    extra['lookup'] = <String, Object>{
+      'word': word,
+      'atMs': DateTime.now().difference(recording.startedAt).inMilliseconds,
+      'x': at.dx,
+      'y': at.dy,
+    };
   }
 
   /// 后期剪掉录制时间轴上 [fromMs, toMs) 这段（画面与混音同步剪）。

@@ -27,6 +27,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:drift/drift.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -409,7 +410,8 @@ class VideoLibraryScrapeSweep {
   }
 
   void _runDeferred() {
-    final Future<void> run = sweepRound().then<void>(
+    // 调度器自己的后台补刮，可能是外部 AI 那一批的收尾触发的：不继承那次调用。
+    final Future<void> run = AiCallContext.detached(sweepRound).then<void>(
       (_) {},
       onError: (Object error, StackTrace stack) =>
           engineLog.log('VideoLibraryScrapeSweep.deferred', error, stack),

@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -502,7 +503,7 @@ class _GatedAiClients {
 }
 
 class _GatedAiClient extends AiChatClient {
-  _GatedAiClient(this.owner);
+  _GatedAiClient(this.owner) : super(feature: AiFeature.mangaOcr);
 
   final _GatedAiClients owner;
   final Completer<void> _closed = Completer<void>();

@@ -8,6 +8,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_changes.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart'
+    show TtsCastReply, runTtsCastPasses;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
@@ -20,12 +22,21 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/ops/tts_cast_submission.dart' show kTtsCastLineFields;
 import 'package:fushi_audio/fushi_audio.dart' show Audiobook;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show EpubBookRow, StoredPath;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -34,14 +45,11 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 import 'package:image/image.dart' as img;
-import 'package:fushi_engine/tts/cast/cast_avatar.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
-import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
+import 'package:path/path.dart' as p;
 
 import '../helpers/real_until.dart';
+import '../helpers/setting_map_leak.dart';
 
 /// 有声书制作台（小说）的操作：`tts.studio.*`（声明 [TtsStudioOps]，实现
 /// `ctl_tts_studio_routes.dart`，判据与发起入口和制作台页面共用
@@ -171,17 +179,16 @@ TtsPlanSentence _s(int section, int matchStart, String text) => TtsPlanSentence(
 );
 
 /// 三章的书：第 0 章没有正文（封面），第 1 章两句（目录有章名），第 2 章一句。
-TtsStudioBook _book(String bookKey) {
+TtsStudioBook _book(String bookKey, [List<TtsPlanSentence>? sentences]) {
   final EpubBook book = EpubBook(
     title: 'Epub Title',
     chapters: <EpubChapter>[_chapter(0), _chapter(1), _chapter(2)],
     toc: <EpubTocItem>[EpubTocItem(label: 'First', href: 'c1.xhtml')],
   );
-  final TtsBookPlan plan = TtsBookPlan(<TtsPlanSentence>[
-    _s(1, 0, 'いち'),
-    _s(1, 10, 'にい'),
-    _s(2, 0, 'さんよん'),
-  ]);
+  final TtsBookPlan plan = TtsBookPlan(
+    sentences ??
+        <TtsPlanSentence>[_s(1, 0, 'いち'), _s(1, 10, 'にい'), _s(2, 0, 'さんよん')],
+  );
   return TtsStudioBook(
     row: _row(bookKey, 'epub'),
     book: book,
@@ -278,6 +285,9 @@ void main() {
   late List<TtsVoicePreset> presets;
   late bool aiAssigned;
 
+  /// 换掉书的正文（null = 默认那三句）。
+  late List<TtsPlanSentence>? sentences;
+
   /// 非空 = 选角表从磁盘读，书属于这个系列（空串 = 不属于任何系列）。
   late String? series;
 
@@ -295,6 +305,8 @@ void main() {
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
     tmp = Directory.systemTemp.createTempSync('tts_studio_ops');
+    enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
+    sentences = null;
     runner = _HangingRunner();
     queue = TtsRenderQueue(
       store: File(p.join(tmp.path, 'jobs.json')),
@@ -328,7 +340,7 @@ void main() {
         _ => null,
       },
       loadBook: (String bookKey) async =>
-          bookKey == 'gone' ? null : _book(bookKey),
+          bookKey == 'gone' ? null : _book(bookKey, sentences),
       existingAudiobook: (String _) async => existing,
       presets: () => presets,
       voiceCheck: _check,
@@ -373,6 +385,9 @@ void main() {
 
   tearDown(() async {
     await queue.close();
+    PrivateFingerprint.debugForget();
+    SettingMap.debugOverride = null;
+    enginePaths = const UninstalledEnginePaths();
     tmp.deleteSync(recursive: true);
   });
 
@@ -790,6 +805,34 @@ void main() {
           )
           as Map<Object?, Object?>;
 
+  /// 整本每一句现在的样子（行 id → 行）。
+  Future<Map<String, Map<Object?, Object?>>> readLines() async {
+    final Map<Object?, Object?> page =
+        await _call(
+              routes,
+              'GET',
+              _path('b1', '/cast/lines'),
+              query: const <String, String>{'all': 'true'},
+            )
+            as Map<Object?, Object?>;
+    return <String, Map<Object?, Object?>>{
+      for (final Object? l in page['lines']! as List<Object?>)
+        '${(l! as Map<Object?, Object?>)['lineId']}':
+            l as Map<Object?, Object?>,
+    };
+  }
+
+  /// 每句补上刚读到的指纹（没有的句子随便给一个）。
+  Future<List<Map<String, Object?>>> withRevs(
+    List<Map<String, Object?>> lines,
+  ) async {
+    final Map<String, Map<Object?, Object?>> now = await readLines();
+    return <Map<String, Object?>>[
+      for (final Map<String, Object?> l in lines)
+        <String, Object?>{'rev': now[l['line']]?['rev'] ?? 'none', ...l},
+    ];
+  }
+
   List<Object?> lineIds(Map<Object?, Object?> page) => <Object?>[
     for (final Object? l in page['lines']! as List<Object?>)
       (l! as Map<Object?, Object?>)['lineId'],
@@ -1126,35 +1169,36 @@ void main() {
     series = '';
     await seedCast();
     final String path = _path('b1', '/cast/lines');
-    Map<String, Object?> body(Map<String, String> lines) => <String, Object?>{
-      'lines': <Object?>[
-        for (final MapEntry<String, String> e in lines.entries)
-          <String, Object?>{'line': e.key, 'speaker': e.value},
-      ],
-    };
+    Future<Map<String, Object?>> body(Map<String, String> lines) async =>
+        <String, Object?>{
+          'lines': await withRevs(<Map<String, Object?>>[
+            for (final MapEntry<String, String> e in lines.entries)
+              <String, Object?>{'line': e.key, 'speaker': e.value},
+          ]),
+        };
     final Map<String, Object?> before = (await castStore.load('b1')).toJson();
     await expectLater(
-      () => _call(
+      () async => _call(
         routes,
         'PUT',
         path,
-        body: body(<String, String>{'1:10': 'Alice', '9:0': 'Alice'}),
+        body: await body(<String, String>{'1:10': 'Alice', '9:0': 'Alice'}),
       ),
       _failure(404),
     );
     await expectLater(
-      () => _call(
+      () async => _call(
         routes,
         'PUT',
         path,
-        body: body(<String, String>{'1:10': 'Alice', '2:0': 'Dave'}),
+        body: await body(<String, String>{'1:10': 'Alice', '2:0': 'Dave'}),
       ),
       _failure(400),
     );
     expect((await castStore.load('b1')).toJson(), before);
 
     final Map<String, Object?> batch = <String, Object?>{
-      ...body(<String, String>{
+      ...await body(<String, String>{
         '1:0': 'narrator',
         '1:10': 'アリス',
         '2:0': 'Dave',
@@ -1198,8 +1242,8 @@ void main() {
       expect(TtsStudioOps.assignments.description, contains(e.wire));
     }
     final String path = _path('b1', '/cast/lines');
-    Map<String, Object?> body(List<Map<String, Object?>> lines) =>
-        <String, Object?>{'lines': lines};
+    Future<Map<String, Object?>> body(List<Map<String, Object?>> lines) async =>
+        <String, Object?>{'lines': await withRevs(lines)};
     Future<Map<String, Object?>> emotions() async {
       final Map<Object?, Object?> page =
           (await _call(
@@ -1220,11 +1264,11 @@ void main() {
     final Map<String, Object?> before = (await castStore.load('b1')).toJson();
     for (final Object bad in <Object>['happy', '', 3]) {
       await expectLater(
-        () => _call(
+        () async => _call(
           routes,
           'PUT',
           path,
-          body: body(<Map<String, Object?>>[
+          body: await body(<Map<String, Object?>>[
             <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
             <String, Object?>{
               'line': '1:10',
@@ -1243,7 +1287,7 @@ void main() {
       TtsStudioOps.setLines,
       'PUT',
       path,
-      body(<Map<String, Object?>>[
+      await body(<Map<String, Object?>>[
         // 没给 emotion：情绪与强度都不动。
         <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
         <String, Object?>{'line': '1:10', 'speaker': 'Alice', 'emotion': 'joy'},
@@ -1259,7 +1303,7 @@ void main() {
       TtsStudioOps.setLines,
       'PUT',
       path,
-      body(<Map<String, Object?>>[
+      await body(<Map<String, Object?>>[
         <String, Object?>{
           'line': '1:10',
           'speaker': 'Alice',
@@ -1273,7 +1317,7 @@ void main() {
           TtsStudioOps.setLines,
           'PUT',
           path,
-          body(<Map<String, Object?>>[
+          await body(<Map<String, Object?>>[
             <String, Object?>{
               'line': '1:0',
               'speaker': 'Alice',
@@ -1291,6 +1335,549 @@ void main() {
     );
     expect((await undo.revert(clear.receipt)).status, OpUndoStatus.superseded);
     expect(await emotions(), <String, Object?>{'1:0': 'sadness'});
+  });
+
+  test('lines.set：必须带 rev；读取之后被改过的退回并附现状，其余照写；认不出的字段 400', () async {
+    series = '';
+    await seedCast();
+    final String path = _path('b1', '/cast/lines');
+    Future<Object?> put(Map<String, Object?> body) =>
+        _call(routes, 'PUT', path, body: body);
+    await expectLater(
+      () => put(<String, Object?>{
+        'lines': <Object?>[
+          <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
+        ],
+      }),
+      _failure(400),
+    );
+    await expectLater(() => put(<String, Object?>{}), _failure(400));
+    for (final String field in <String>['tone', 'nope']) {
+      await expectLater(
+        () async => put(<String, Object?>{
+          'lines': await withRevs(<Map<String, Object?>>[
+            <String, Object?>{'line': '1:0', 'speaker': 'Alice', field: 'x'},
+          ]),
+        }),
+        _failure(400),
+      );
+    }
+
+    final List<Map<String, Object?>> lines = await withRevs(
+      <Map<String, Object?>>[
+        <String, Object?>{'line': '1:0', 'speaker': 'unknown'},
+        <String, Object?>{'line': '1:10', 'speaker': 'Alice'},
+      ],
+    );
+    await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(1, 0, 'Bob'));
+    final Map<Object?, Object?> r =
+        await put(<String, Object?>{'lines': lines}) as Map<Object?, Object?>;
+    expect(r['set'], 1);
+    final Map<Object?, Object?> rejected =
+        (r['rejected']! as List<Object?>).single! as Map<Object?, Object?>;
+    expect(rejected['line'], '1:0');
+    expect(rejected['reason'], 'changed_since_read');
+    expect(rejected['current'], (await readLines())['1:0']);
+    final TtsCast stored = await castStore.load('b1');
+    expect(stored.lines['1:0']!.speaker, 'Bob');
+    expect(stored.lines['1:10']!.speaker, 'Alice');
+    // 单句声音 / 念法不算改了标注：写回保留它们，不必重读。
+    final String rev = '${(await readLines())['1:10']!['rev']}';
+    await castStore.update(
+      'b1',
+      (TtsCast c) => c.setLineOverrides(1, 10, voice: 'local', say: 'x'),
+    );
+    expect((await readLines())['1:10']!['rev'], rev);
+  });
+
+  group('lines.set 当标注存（外部 AI 自己标整章）', () {
+    final String path = _path('b1', '/cast/lines');
+
+    setUp(() {
+      series = '';
+      sentences = <TtsPlanSentence>[
+        _s(1, 0, '僕は振り向いた。'),
+        _s(1, 10, '「誰だ？」'),
+        _s(1, 20, '「私よ、昴くん」と少女が言った。'),
+        _s(1, 30, '「『星の本』は？」'),
+        _s(2, 0, '翌日。'),
+      ];
+    });
+
+    /// 一章的标注：角色、每句、收尾。
+    Future<Map<String, Object?>> chapter() async => <String, Object?>{
+      'annotation': true,
+      'characters': <Object?>[
+        <String, Object?>{
+          'op': 'add',
+          'name': 'スバル',
+          'aliases': <String>['昴', '僕'],
+          'gender': 'male',
+          'desc': '少し乱暴',
+          'pov': true,
+          'self': <String>['僕'],
+          'section': 1,
+        },
+        <String, Object?>{'op': 'add', 'name': 'エミリア', 'age': 'teen'},
+      ],
+      'lines': await withRevs(<Map<String, Object?>>[
+        <String, Object?>{
+          'line': '1:10',
+          'speaker': '僕',
+          'kind': 'shout',
+          'emotion': 'anger',
+          'intensity': 70,
+          'beat': 300,
+          'tone': '鋭く',
+          'confidence': 0.95,
+          'evidence': 'explicit',
+        },
+        <String, Object?>{
+          'line': '1:20',
+          'speaker': 'エミリア',
+          'confidence': 0.5,
+          'evidence': 'implicit',
+        },
+      ]),
+      'finishedSections': <String>['1'],
+    };
+
+    test('写下来的选角表与内置标注从同样的回答得到的一模一样', () async {
+      final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+          await edit(TtsStudioOps.setLines, 'PUT', path, await chapter());
+      expect(r.result['set'], 2);
+      expect(r.result['rejected'], isEmpty);
+      expect(r.result['characters'], 2);
+      expect(r.result['rejectedCharacters'], isEmpty);
+      expect(r.result['finishedSections'], <int>[1]);
+      expect(r.result['unlabelled'], 1);
+      // 把握 0.5 的那句 + 没标的那句。
+      expect(r.result['review'], 2);
+
+      final TtsCast stored = TtsCast();
+      final TtsCast builtIn = await runTtsCastPasses(
+        cast: TtsCast(),
+        bySection: <int, List<TtsPlanSentence>>{1: sentences!.sublist(0, 4)},
+        todo: const <int>[1],
+        substitutions: const <CastTextSubstitution>[],
+        ask: (String system, String user) async {
+          final TtsCastReply reply = (
+            text: jsonEncode(
+              user.contains('[lines to label]')
+                  ? <Object?>[
+                      <String, Object?>{
+                        'i': 2,
+                        's': '僕',
+                        'k': 'shout',
+                        'e': 'anger',
+                        'ei': 70,
+                        'beat': 300,
+                        'tone': '鋭く',
+                        'c': 0.95,
+                        'ev': 'explicit',
+                      },
+                      <String, Object?>{
+                        'i': 3,
+                        's': 'エミリア',
+                        'c': 0.5,
+                        'ev': 'implicit',
+                      },
+                    ]
+                  : <Object?>[
+                      <String, Object?>{
+                        'op': 'add',
+                        'name': 'スバル',
+                        'aliases': <String>['昴', '僕'],
+                        'gender': 'male',
+                        'desc': '少し乱暴',
+                        'pov': true,
+                        'self': <String>['僕'],
+                      },
+                      <String, Object?>{
+                        'op': 'add',
+                        'name': 'エミリア',
+                        'age': 'teen',
+                      },
+                    ],
+            ),
+            truncated: false,
+          );
+          return reply;
+        },
+        commit: (void Function(TtsCast target) apply) async {
+          apply(stored);
+          return stored;
+        },
+        onProgress: (int _, int _) {},
+        isCancelled: () => false,
+      );
+      expect((await castStore.load('b1')).toJson(), builtIn.toJson());
+
+      final Map<Object?, Object?> shown =
+          await _call(routes, 'GET', _path('b1', '/cast'))
+              as Map<Object?, Object?>;
+      expect(shown['narrators'], <Object?>[
+        <String, Object?>{
+          'section': 1,
+          'name': 'スバル',
+          'self': <String>['僕'],
+        },
+      ]);
+      expect((await readLines())['1:30'], containsPair('speaker', 'unknown'));
+
+      final OpUndo undo = opOf(TtsStudioOps.setLines).undo!;
+      expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+      expect((await castStore.load('b1')).toJson(), TtsCast().toJson());
+    });
+
+    test('dryRun：报告一样、什么都不写', () async {
+      final Map<String, Object?> body = await chapter();
+      final Map<Object?, Object?> dry =
+          await _call(
+                routes,
+                'PUT',
+                path,
+                body: <String, Object?>{...body, 'dryRun': true},
+              )
+              as Map<Object?, Object?>;
+      expect((await castStore.load('b1')).toJson(), TtsCast().toJson());
+      final Map<Object?, Object?> real =
+          await _call(routes, 'PUT', path, body: body) as Map<Object?, Object?>;
+      expect(dry, <Object?, Object?>{...real, 'dryRun': true});
+    });
+
+    test('用户手改过的句子不动；读取之后被改过的那一章不算标完', () async {
+      await castStore.update(
+        'b1',
+        (TtsCast c) => c.setUserSpeaker(1, 10, 'Bob'),
+      );
+      final Map<String, Object?> body = await chapter();
+      await castStore.update(
+        'b1',
+        (TtsCast c) => c.setUserSpeaker(1, 20, 'Bob'),
+      );
+      final Map<Object?, Object?> r =
+          await _call(routes, 'PUT', path, body: body) as Map<Object?, Object?>;
+      expect(
+        <Object?>[
+          for (final Object? e in r['rejected']! as List<Object?>)
+            '${(e! as Map<Object?, Object?>)['line']} '
+                '${(e as Map<Object?, Object?>)['reason']}',
+        ],
+        <String>['1:10 edited_by_user', '1:20 changed_since_read'],
+      );
+      expect(r['finishedSections'], isEmpty);
+      final TtsCast stored = await castStore.load('b1');
+      expect(stored.annotatedSections, isEmpty);
+      expect(stored.lines['1:10']!.speaker, 'Bob');
+      expect(stored.lines['1:20']!.speaker, 'Bob');
+      expect(stored.roster.keys, containsAll(<String>['スバル', 'エミリア']));
+    });
+
+    test('没收的角色列出原因；写错的字段整批拒绝；单句声音留着', () async {
+      final Map<Object?, Object?> r =
+          await _call(
+                routes,
+                'PUT',
+                path,
+                body: <String, Object?>{
+                  'characters': <Object?>[
+                    <String, Object?>{'op': 'add', 'name': '僕'},
+                    <String, Object?>{
+                      'op': 'merge',
+                      'name': 'スバル',
+                      'into': '誰か',
+                    },
+                    <String, Object?>{'op': 'rename', 'name': 'スバル'},
+                    <String, Object?>{'op': 'add', 'name': 'スバル'},
+                  ],
+                },
+              )
+              as Map<Object?, Object?>;
+      expect(r['characters'], 1);
+      expect(
+        <Object?>[
+          for (final Object? e in r['rejectedCharacters']! as List<Object?>)
+            (e! as Map<Object?, Object?>)['reason'],
+        ],
+        <String>['not_a_name', 'unknown_into', 'invalid'],
+      );
+      await castStore.update(
+        'b1',
+        (TtsCast c) => c.setLineOverrides(1, 10, voice: 'local', say: null),
+      );
+      Future<Object?> annotate(Map<String, Object?> line) async => _call(
+        routes,
+        'PUT',
+        path,
+        body: <String, Object?>{
+          'annotation': true,
+          'lines': await withRevs(<Map<String, Object?>>[
+            <String, Object?>{'line': '1:10', 'speaker': 'スバル', ...line},
+          ]),
+        },
+      );
+      for (final Map<String, Object?> bad in <Map<String, Object?>>[
+        <String, Object?>{'kind': 'narration'},
+        <String, Object?>{'evidence': 'guess'},
+        <String, Object?>{'confidence': 'high'},
+        <String, Object?>{'emotion': 'happy'},
+      ]) {
+        await expectLater(() => annotate(bad), _failure(400));
+      }
+      await annotate(<String, Object?>{'emotion': 'joy'});
+      final TtsCastLine line = (await castStore.load('b1')).lines['1:10']!;
+      expect(line.voice, 'local');
+      expect(line.emotion, CastEmotion.joy);
+      expect(line.source, TtsCastSource.llm);
+      await expectLater(
+        () => _call(
+          routes,
+          'PUT',
+          path,
+          body: <String, Object?>{
+            'finishedSections': <String>['9'],
+          },
+        ),
+        _failure(400, 'unknown_chapters'),
+      );
+    });
+
+    test('系列：认得别卷的角色，新角色学回系列', () async {
+      series = 's1';
+      await seriesStore.update(
+        's1',
+        (SeriesCastProfile s) =>
+            s.roster['レム'] = const TtsCastCharacter(name: 'レム'),
+      );
+      final Map<Object?, Object?> shown =
+          await _call(routes, 'GET', _path('b1', '/cast'))
+              as Map<Object?, Object?>;
+      expect(
+        (shown['characters']! as List<Object?>).single,
+        allOf(containsPair('name', 'レム'), containsPair('fromSeries', true)),
+      );
+      await _call(routes, 'PUT', path, body: await chapter());
+      expect(
+        (await seriesStore.load('s1')).roster.keys,
+        containsAll(<String>['レム', 'スバル', 'エミリア']),
+      );
+    });
+
+    test('隐私换词：给出去的是标记，交回来的标记还原成原名；假标记 400', () async {
+      SettingMap.debugOverride = SettingMap.parse(
+        'id\tsource\treplacement\nHERO\tスバル\t太郎\n',
+      );
+      sentences = <TtsPlanSentence>[_s(1, 0, '「スバル！」')];
+      await castStore.update('b1', (TtsCast c) {
+        c.roster['スバル'] = const TtsCastCharacter(
+          name: 'スバル',
+          description: 'スバルの口癖',
+        );
+        c.setUserSpeaker(1, 0, 'スバル');
+      });
+      final Object? cast = await _call(routes, 'GET', _path('b1', '/cast'));
+      final Map<String, Map<Object?, Object?>> lines = await readLines();
+      expect('${jsonEncode(cast)}${jsonEncode(lines)}', isNot(contains('スバル')));
+      expect(lines['1:0']!['speaker'], '[[SETTING_HERO]]');
+      await _call(
+        routes,
+        'PUT',
+        path,
+        body: <String, Object?>{
+          'lines': await withRevs(<Map<String, Object?>>[
+            <String, Object?>{'line': '1:0', 'speaker': '[[SETTING_HERO]]'},
+          ]),
+        },
+      );
+      expect((await castStore.load('b1')).lines['1:0']!.speaker, 'スバル');
+      await expectLater(
+        () async => _call(
+          routes,
+          'PUT',
+          path,
+          body: <String, Object?>{
+            'lines': await withRevs(<Map<String, Object?>>[
+              <String, Object?>{'line': '1:0', 'speaker': '[[SETTING_NOPE]]'},
+            ]),
+          },
+        ),
+        _failure(400),
+      );
+    });
+  });
+
+  test('隐私换词：占位标记放进每个可提交字段（含超长、连字），响应与随后读取都不露原词', () async {
+    SettingMap.debugOverride = leakSettingMap();
+    // 读磁盘上的选角表：默认夹具给的是内存里那份空的，写进去的读不回来。
+    series = '';
+    sentences = <TtsPlanSentence>[
+      _s(1, 0, '「$kLeakSecret！」'),
+      _s(1, 20, '「はい」'),
+    ];
+    final String path = _path('b1', '/cast/lines');
+    TtsCast clean() =>
+        TtsCast()
+          ..roster[kLeakSecret] = const TtsCastCharacter(name: kLeakSecret);
+    final List<String> leaks = <String>[];
+    Future<void> submit(String where, Map<String, Object?> body) async {
+      await castStore.save('b1', clean());
+      final Object? rev = (await readLines())['1:0']!['rev'];
+      final Map<String, Object?> sent = <String, Object?>{
+        ...body,
+        if (body['lines'] case final List<Map<String, Object?>> lines)
+          'lines': <Map<String, Object?>>[
+            for (final Map<String, Object?> l in lines)
+              <String, Object?>{'rev': rev, ...l},
+          ],
+      };
+      for (final bool dryRun in <bool>[true, false]) {
+        final String shown = await visibleOf(
+          () async => _call(
+            routes,
+            'PUT',
+            path,
+            body: <String, Object?>{...sent, 'dryRun': dryRun},
+          ),
+          jsonEncode,
+        );
+        final String after = jsonEncode(<Object?>[
+          await _call(routes, 'GET', _path('b1', '/cast')),
+          await readLines(),
+        ]);
+        for (final (String side, String text) in <(String, String)>[
+          ('响应', shown),
+          ('读取', after),
+        ]) {
+          final Set<String> found = leakedIn(text);
+          if (found.isNotEmpty) {
+            leaks.add('$where dryRun=$dryRun $side：$found');
+          }
+        }
+      }
+    }
+
+    for (final (int i, String text) in kLeakTexts.indexed) {
+      const Map<String, Object?> base = <String, Object?>{
+        'line': '1:0',
+        'speaker': kLeakMarker,
+      };
+      for (final bool annotation in <bool>[true, false]) {
+        for (final String field in <String>[
+          'line',
+          'rev',
+          'speaker',
+          ...kTtsCastLineFields,
+          text,
+        ]) {
+          await submit(
+            'lines.$field#$i annotation=$annotation',
+            <String, Object?>{
+              'annotation': annotation,
+              'lines': <Map<String, Object?>>[
+                <String, Object?>{...base, field: text},
+              ],
+            },
+          );
+        }
+        await submit('newCharacters#$i', <String, Object?>{
+          'annotation': annotation,
+          'newCharacters': <String>[text],
+          'lines': <Map<String, Object?>>[
+            <String, Object?>{...base, 'speaker': text},
+          ],
+        });
+      }
+      for (final String op in <String>['add', 'update', 'merge']) {
+        final Map<String, Object?> item = <String, Object?>{
+          'op': op,
+          'name': '太郎',
+          'into': kLeakMarker,
+          'pov': true,
+          'section': 1,
+        };
+        for (final String field in <String>[
+          'op',
+          'name',
+          'into',
+          'aliases',
+          'gender',
+          'age',
+          'desc',
+          'self',
+          'section',
+          text,
+        ]) {
+          await submit('characters.$op.$field#$i', <String, Object?>{
+            'characters': <Object?>[
+              <String, Object?>{
+                ...item,
+                field: field == 'aliases' || field == 'self'
+                    ? <String>[text]
+                    : text,
+              },
+            ],
+          });
+        }
+      }
+    }
+    expect(leaks, isEmpty, reason: leaks.join('\n'));
+    // 上面不是空跑：语气真的写进去、读得回占位标记；超长的截在原词之前。
+    for (final (String tone, String kept) in <(String, String)>[
+      (kLeakTexts[3], kLeakTexts[3]),
+      (kLeakTexts[4], kLeakTexts[4].replaceAll(kLeakMarker, '')),
+    ]) {
+      await submit('tone', <String, Object?>{
+        'annotation': true,
+        'lines': <Map<String, Object?>>[
+          <String, Object?>{
+            'line': '1:0',
+            'speaker': kLeakMarker,
+            'tone': tone,
+          },
+        ],
+      });
+      expect((await readLines())['1:0'], containsPair('tone', kept));
+      expect((await readLines())['1:0'], containsPair('speaker', kLeakMarker));
+    }
+    // 词表字段不还原：原词恰好是合法取值时，也不能借此探出来。
+    SettingMap.debugOverride = SettingMap.parse(
+      'id\tsource\treplacement\nSECRET\tshout\tx\nG\tfemale\tx\n',
+    );
+    await castStore.save('b1', TtsCast());
+    await expectLater(
+      () async => _call(
+        routes,
+        'PUT',
+        path,
+        body: <String, Object?>{
+          'annotation': true,
+          'lines': await withRevs(<Map<String, Object?>>[
+            <String, Object?>{
+              'line': '1:0',
+              'speaker': 'narrator',
+              'kind': kLeakMarker,
+            },
+          ]),
+        },
+      ),
+      _failure(400),
+    );
+    await _call(
+      routes,
+      'PUT',
+      path,
+      body: <String, Object?>{
+        'characters': <Object?>[
+          <String, Object?>{
+            'op': 'add',
+            'name': '太郎',
+            'gender': '[[SETTING_G]]',
+          },
+        ],
+      },
+    );
+    expect((await castStore.load('b1')).roster['太郎']!.gender, isNull);
   });
 
   group('角色头像', () {

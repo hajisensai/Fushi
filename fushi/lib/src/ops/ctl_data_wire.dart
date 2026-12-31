@@ -31,9 +31,12 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 /// 错误信息里可能夹带的凭据（媒体服务器 URL 上的 `api_key` / `X-Plex-Token`、
 /// `Authorization` 头回显等）统一抹掉后才回给终端。
 final RegExp _secretQueryPattern = RegExp(
-  r'((?:api_key|apikey|access_token|token|x-plex-token|x-emby-token|password|passwd|secret)=)[^&\s"]+',
+  r'((?:api_key|apikey|access_token|token|x-plex-token|x-emby-token|username|password|passwd|secret)=)[^&\s"]+',
   caseSensitive: false,
 );
+
+/// 地址里的 `用户名:口令@`（IPTV / WebDAV 列表常见）。
+final RegExp _userInfoPattern = RegExp(r'(://)[^/\s"@]+@');
 final RegExp _bearerPattern = RegExp(
   r'((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+',
   caseSensitive: false,
@@ -41,6 +44,7 @@ final RegExp _bearerPattern = RegExp(
 
 String redactCtlSecrets(String message) => message
     .replaceAllMapped(_secretQueryPattern, (Match m) => '${m.group(1)}***')
+    .replaceAllMapped(_userInfoPattern, (Match m) => '${m.group(1)}***@')
     .replaceAllMapped(_bearerPattern, (Match m) => '${m.group(1)}***');
 
 // ── 备份 ─────────────────────────────────────────────────────────────

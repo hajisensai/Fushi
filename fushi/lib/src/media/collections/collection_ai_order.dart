@@ -1,7 +1,9 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_collection_order_assistant.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -204,7 +206,9 @@ Future<CollectionAiOrderOutcome> runCollectionAiOrder({
     return const CollectionAiOrderOutcome(CollectionAiOrderStatus.noProvider);
   }
   final AiChatClient useClient =
-      client ?? clientFactory?.call() ?? AiChatClient();
+      client ??
+      clientFactory?.call() ??
+      AiChatClient(feature: AiFeature.collectionOrder);
   final WebKnowledgeClient web =
       webFactory?.call() ??
       WebKnowledgeClient(sites: settings.aiWebKnowledgeSites);
@@ -505,7 +509,8 @@ void scheduleAutomaticCollectionAiOrder({
   required FushiDatabase db,
   required Iterable<int> collectionIds,
   AiSettingsSource? settings,
-}) {
+}) => AiCallContext.detached(() {
+  // 后台任务，不继承触发它的那次调用（外部 AI 归组也会触发）。
   final AiSettingsSource? source = settings ?? _automaticSettings;
   if (source == null) return;
   if (resolveCollectionOrderAiProvider(source) == null) return;
@@ -515,14 +520,14 @@ void scheduleAutomaticCollectionAiOrder({
   ];
   if (ids.isEmpty) return;
   unawaited(_runAutomaticBatch(db, source, ids));
-}
+});
 
 Future<void> _runAutomaticBatch(
   FushiDatabase db,
   AiSettingsSource settings,
   List<int> ids,
 ) async {
-  final AiChatClient client = AiChatClient();
+  final AiChatClient client = AiChatClient(feature: AiFeature.collectionOrder);
   try {
     for (final int id in ids) {
       try {

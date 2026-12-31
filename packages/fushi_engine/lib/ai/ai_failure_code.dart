@@ -11,6 +11,7 @@
 /// 从不停批。
 library;
 
+import 'package:fushi_engine/ai/ai_agent_route.dart' show kAiHandedToAgentCode;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart'
@@ -37,6 +38,9 @@ enum AiFailureCode {
   reasoningUnsupported(kAiReasoningUnsupportedCode, stopsBatch: true),
   reasoningConflict(kAiReasoningConflictCode, stopsBatch: true),
   unsupportedProtocol(kAiTranscriptionUnsupportedProtocol, stopsBatch: true),
+
+  /// 这一问交给了外部 AI，没发请求：不是故障，按没有 AI 走规则。
+  handedToAgent(kAiHandedToAgentCode, stopsBatch: false),
 
   /// 本机一侧没预料到的失败（回复解析 / 落盘抛异常），原因已进错误日志。
   unexpected('unexpected', stopsBatch: false),

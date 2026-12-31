@@ -18,6 +18,7 @@ const CtlCommandGroup aiDownloadCommandGroup = CtlCommandGroup(
       usage: '<一句话...>',
       configure: _configureStart,
       build: _buildStart,
+      aiEndpoints: <String>['POST /api/admin/ai-download/sessions'],
       render: renderCtlAiDownloadSession,
     ),
     CtlCommandSpec(

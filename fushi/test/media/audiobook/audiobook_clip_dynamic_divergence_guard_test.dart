@@ -125,7 +125,7 @@ void main() {
         reason: 'M1：分歧时必须令 dynamicPlan = null 回退单句静态。',
       );
       expect(
-        body.contains('final _AudiobookClipDynamicPlan? dynamicPlan ='),
+        body.contains('final AudiobookClipPlan? dynamicPlan ='),
         isFalse,
         reason: 'M1：dynamicPlan 必须是可变局部（否则无法在分歧时置 null）。',
       );

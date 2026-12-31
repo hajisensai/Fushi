@@ -72,11 +72,12 @@ class SettingMap {
         throw FormatException('Invalid setting row', null, i + 1);
       }
       final String id = fields.first.trim();
-      final String source = fields[1];
+      // 存下来的文字都去过首尾空白；词条自己带空白的话，还原后一去空白就再也认不出来。
+      final String source = fields[1].trim();
       final String target = fields[2].trim();
       final String token = '[[SETTING_$id]]';
       if (!_id.hasMatch(id) ||
-          source.trim().isEmpty ||
+          source.isEmpty ||
           _reserved.hasMatch(source) ||
           _reserved.hasMatch(target) ||
           tokens.containsKey(source) ||
@@ -177,14 +178,48 @@ class SettingMap {
         expected.keys.every((String key) => expected[key] == actual[key]);
   }
 
+  /// 把**已还原**的 [text] 截到至多 [maxChars] 个字，切点落在受保护的词中间时退到这个词之前：
+  /// 切成半个的词再也认不出来，剩下的几个字就会原样露出去。
+  String clip(String text, int maxChars) {
+    if (text.length <= maxChars) return text;
+    int cut = maxChars;
+    for (final Match m in _sources?.allMatches(text) ?? const <Match>[]) {
+      if (m.start >= cut) break;
+      if (m.end > cut) cut = m.start;
+    }
+    return text.substring(0, cut);
+  }
+
+  /// [value] 里每段文字还原成原词之后，是否还遮得回同一个样子。标记前后的字与原词连成了
+  /// 另一个受保护的词时遮不回去（会露出半个词），这样的提交不能收。
+  bool restoresCleanly(Object? value) => switch (value) {
+    final String text => mask(restore(text, original: true)) == mask(text),
+    final Iterable<Object?> items => items.every(restoresCleanly),
+    final Map<Object?, Object?> map => map.values.every(restoresCleanly),
+    _ => true,
+  };
+
+  /// 整个 JSON 值里的文字都遮住（键不动）。
+  Object? maskJson(Object? value) => switch (value) {
+    final String text => mask(text),
+    final List<Object?> items => items.map(maskJson).toList(),
+    final Map<Object?, Object?> map => <String, Object?>{
+      for (final MapEntry<Object?, Object?> e in map.entries)
+        '${e.key}': maskJson(e.value),
+    },
+    _ => value,
+  };
+
   /// 本地直接换词（不经模型）。命中的条目没填回填词时抛 [FormatException]。
   String substitute(String text) => isEmpty ? text : restore(mask(text));
 
-  /// 结构化标注不是逐字稿，可省略原文，但不能从别的请求引入标记。
+  /// 结构化标注不是逐字稿，可省略原文，但不能从别的请求引入标记。[maxChars] = 字段名 → 存下来
+  /// 最多几个字：超长的在这里按 [clip] 截好，后面的解析就不会再把还原出来的词切开。
   Object? restoreJson(
     Object? value, {
     required String maskedSource,
     bool original = false,
+    Map<String, int> maxChars = const <String, int>{},
   }) {
     final Map<String, int> allowed = counts(maskedSource);
     Object? visit(Object? item) {
@@ -205,7 +240,14 @@ class SettingMap {
           if (result.containsKey(key)) {
             throw const FormatException('Duplicate restored key');
           }
-          result[key] = visit(entry.value);
+          final Object? restored = visit(entry.value);
+          result[key] = switch ((restored, maxChars[key])) {
+            (final String text, final int max) when original => clip(
+              text.trim(),
+              max,
+            ),
+            _ => restored,
+          };
         }
         return result;
       }

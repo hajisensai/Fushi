@@ -9,7 +9,7 @@
 library;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:fushi_cli/fushi_cli.dart' show OpInvoker;
+import 'package:fushi_cli/fushi_cli.dart' show CtlCallOrigin, OpInvoker;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_media_identity_assistant.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
@@ -47,7 +47,12 @@ LibraryCurator buildAppLibraryCurator({
       PreferencesAiVideoPlacementAdvisor(prefs);
   return LibraryCurator(
     db: db,
-    toolbox: AiAgentToolbox(invoker: invoker, database: db),
+    toolbox: AiAgentToolbox(
+      invoker: invoker,
+      database: db,
+      // 编排器是 app 自己的后台编排；外部 AI 发起的那一趟由外层调用的选择约束。
+      origin: CtlCallOrigin.app,
+    ),
     store: libraryCurateStoreOf(prefs),
     facts: DatabaseLibraryCurateFacts(
       db,

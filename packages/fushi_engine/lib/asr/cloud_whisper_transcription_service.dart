@@ -33,6 +33,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
@@ -324,7 +325,9 @@ class CloudWhisperTranscriptionService extends AsrTranscriptionService {
     this.cutSearchMs = 60 * 1000,
   }) : _resolveProvider = resolveProvider,
        _ffmpeg = ffmpeg,
-       _clientFactory = clientFactory ?? AiChatClient.new,
+       _clientFactory =
+           clientFactory ??
+           (() => AiChatClient(feature: AiFeature.cloudTranscription)),
        _jobsRootOverride = jobsRoot,
        super(
          // 父类构造要一个 backend，本服务把每个会用到它的方法都覆写了，ONNX

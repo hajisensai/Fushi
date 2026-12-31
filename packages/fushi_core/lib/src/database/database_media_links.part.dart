@@ -340,6 +340,41 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
     });
   }
 
+  /// 直接否决一对还没有任何行的条目（没先写成建议的「不相关」结论）：写一条墓碑，此后
+  /// 推断不再提。这一对已有行返回 null（用 [removeMediaLink]），否则返回写下的 id。
+  Future<MediaLinkId?> vetoMediaLinkPair(
+    MediaLinkEndpoint a,
+    MediaLinkEndpoint b, {
+    required String source,
+    required int at,
+  }) => transaction(() async {
+    final bool wrote = await proposeMediaLink(
+      relation: MediaLinkRelation.sameWork,
+      from: a,
+      to: b,
+      source: source,
+      at: at,
+    );
+    if (!wrote) return null;
+    final MediaLinkId id = mediaLinkIdFor(MediaLinkRelation.sameWork, a, b);
+    await removeMediaLink(id, at: at);
+    return id;
+  });
+
+  /// [vetoMediaLinkPair] 的反向：那条墓碑还是当时写下的样子才删掉（这一对回到「没有
+  /// 任何行」）。返回是否删了。
+  Future<bool> undoMediaLinkVeto(MediaLinkId id, {required int writtenAt}) =>
+      transaction(() async {
+        final MediaLinkRow? row = await mediaLinkById(id);
+        if (row == null ||
+            row.deletedAt != writtenAt ||
+            row.createdAt != writtenAt) {
+          return false;
+        }
+        await (delete(mediaLinks)..where((t) => _mediaLinkIdIs(t, id))).go();
+        return true;
+      });
+
   Expression<bool> _mediaLinkPairIs(
     $MediaLinksTable t,
     MediaLinkEndpoint a,

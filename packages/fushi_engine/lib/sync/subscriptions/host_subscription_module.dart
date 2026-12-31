@@ -68,6 +68,7 @@ class HostSubscriptionsInterconnectModule extends InterconnectHostModule {
   ];
 
   late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
+    origin: CtlCallOrigin.app,
     routes: () => _routes,
     presenter: const _InterconnectSubscriptionPresenter(),
   );

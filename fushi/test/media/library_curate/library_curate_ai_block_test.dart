@@ -2,6 +2,7 @@
 // key 任一项就不再生效；设置页读到的「此刻是否停用着」与编排器同一判据。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -86,6 +87,21 @@ void main() {
         aiModuleEnabled: true,
       ),
       isNot(base),
+    );
+  });
+
+  test('外部 AI 自己做的那一趟，指纹仍是真实配置的', () {
+    final String base = _config(_provider());
+    expect(
+      AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{
+          'libraryOrganize': AiRoute.agent,
+          'videoIdentify': AiRoute.agent,
+          'mediaLinks': AiRoute.agent,
+        },
+      ).run(() => _config(_provider())),
+      base,
     );
   });
 
