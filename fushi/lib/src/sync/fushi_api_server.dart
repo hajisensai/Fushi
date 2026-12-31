@@ -723,6 +723,26 @@ class FushiApiServer {
     return body(service);
   }
 
+  /// 已有卡片的查看 / 覆写 / 撤销（反馈 NRFGJuBBVY）：制卡 service 没有这项能力、或此刻的后端
+  /// 做不到时回 404，同 [_miningOr404] 只在这里判一遍。
+  Future<shelf.Response> _handleExistingCards(
+    RemoteLookupRoutes routes,
+    shelf.Request request,
+    FushiRemoteMiningService service,
+    String path,
+  ) async {
+    if (service case final FushiRemoteExistingCardService cards
+        when await cards.canManageExistingCards()) {
+      return routes.existingCards(
+        request,
+        cards,
+        path,
+        resolveButton: (String id) => _resolveMiningButton(service, id),
+      );
+    }
+    return shelf.Response.notFound('Existing cards unavailable');
+  }
+
   /// 反馈 biLEesNqWb：`/api/extension/profiles` → `{profiles:[{id,name}], activeProfileId}`。
   Future<shelf.Response> _handleExtensionProfiles() async {
     final ExtensionProfileApi? api = _profileApi;
@@ -798,13 +818,12 @@ class FushiApiServer {
       case kRemoteCardOverwriteUndoPath:
         return _miningOr404(
           _routesFor(services),
-          (FushiRemoteMiningService service) =>
-              _routesFor(services).existingCards(
-                request,
-                service,
-                path,
-                resolveButton: (String id) => _resolveMiningButton(service, id),
-              ),
+          (FushiRemoteMiningService service) => _handleExistingCards(
+            _routesFor(services),
+            request,
+            service,
+            path,
+          ),
         );
       case '/api/extension/favorite':
         return _handleExtensionFavorite(request);

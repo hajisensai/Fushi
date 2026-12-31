@@ -597,52 +597,48 @@ class RemoteLookupRoutes {
   }
 
   /// 反馈 NRFGJuBBVY：扩展对已有卡片的查看 / 覆写 / 撤销（[kRemoteExistingCardPaths]）。
-  /// 主机的挖词 service 没有这项能力、或此刻的制卡后端做不到 → 404，扩展照旧只问「新增为
-  /// 重复卡 / 取消」；非法 JSON / 缺字段 → 400。
+  /// 主机有没有这项能力由挂路由的那一层判（没有 → 404，扩展照旧只问「新增为重复卡 / 取消」），
+  /// 这里收到的 [cards] 恒可用；非法 JSON / 缺字段 → 400。
   Future<shelf.Response> existingCards(
     shelf.Request request,
-    FushiRemoteMiningService svc,
+    FushiRemoteExistingCardService cards,
     String path, {
     RemoteMiningButton? Function(String)? resolveButton,
   }) async {
-    if (svc case final FushiRemoteExistingCardService cards
-        when await cards.canManageExistingCards()) {
-      final Map<String, dynamic>? body = await readJsonObjectBody(request);
-      if (body == null) return shelf.Response(400, body: 'Invalid JSON');
-      final RemoteMiningButton? button = _resolveButton(body, resolveButton);
-      if (body.containsKey('miningButtonId') && button == null) {
-        return shelf.Response(409, body: 'mining_button_unavailable');
-      }
-      try {
-        return switch (path) {
-          kRemoteCardMatchesPath => jsonResponse(
-            await buildRemoteCardMatchesResponse(
-              body,
-              cards: cards,
-              button: button,
-            ),
-          ),
-          kRemoteCardOpenPath => jsonResponse(
-            await buildRemoteCardOpenResponse(body, cards: cards),
-          ),
-          kRemoteCardOverwritePath => jsonResponse(
-            await buildRemoteOverwriteResponse(
-              body,
-              cards: cards,
-              wordAudio: resolveMineWordAudio,
-              button: button,
-            ),
-          ),
-          kRemoteCardOverwriteUndoPath => jsonResponse(
-            await buildRemoteOverwriteUndoResponse(body, cards: cards),
-          ),
-          _ => shelf.Response.notFound('Unknown endpoint'),
-        };
-      } on FormatException catch (e) {
-        return shelf.Response(400, body: e.message);
-      }
+    final Map<String, dynamic>? body = await readJsonObjectBody(request);
+    if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    final RemoteMiningButton? button = _resolveButton(body, resolveButton);
+    if (body.containsKey('miningButtonId') && button == null) {
+      return shelf.Response(409, body: 'mining_button_unavailable');
     }
-    return shelf.Response.notFound('Existing cards unavailable');
+    try {
+      return switch (path) {
+        kRemoteCardMatchesPath => jsonResponse(
+          await buildRemoteCardMatchesResponse(
+            body,
+            cards: cards,
+            button: button,
+          ),
+        ),
+        kRemoteCardOpenPath => jsonResponse(
+          await buildRemoteCardOpenResponse(body, cards: cards),
+        ),
+        kRemoteCardOverwritePath => jsonResponse(
+          await buildRemoteOverwriteResponse(
+            body,
+            cards: cards,
+            wordAudio: resolveMineWordAudio,
+            button: button,
+          ),
+        ),
+        kRemoteCardOverwriteUndoPath => jsonResponse(
+          await buildRemoteOverwriteUndoResponse(body, cards: cards),
+        ),
+        _ => shelf.Response.notFound('Unknown endpoint'),
+      };
+    } on FormatException catch (e) {
+      return shelf.Response(400, body: e.message);
+    }
   }
 
   /// Issue #1409：查词弹窗 ↗「在 Anki 中打开这个词的卡」。回 `{outcome}` 三态名；
