@@ -435,7 +435,9 @@ void main() {
       final SchedJobHandle h = c.submit(jobReq(4, remote: false));
       final List<SchedJobEvent> ev = collect(h);
       await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
-      final int mine = ev.whereType<SchedRunLocal>().first.units.first;
+      final SchedRunLocal run = ev.whereType<SchedRunLocal>().first;
+      expect(h.localBegan(run.task), isTrue);
+      final int mine = run.units.first;
       h.more(
         const <SchedUnit>[],
         avoid: <int, String>{for (int i = 0; i < 4; i++) i: 'mac'},
@@ -476,15 +478,15 @@ void main() {
 
     test('its health: nothing of a private scheduler, and a record that '
         'cannot be written is in nobody\'s way', () async {
-      await startDaemon(released: false, healthEvery: Duration.zero);
-      expect(File('${tmp.path}/sched/health.json').existsSync(), isFalse);
-      Directory('${tmp.path}/other/health.json').createSync(recursive: true);
-      final List<String> said = <String>[];
       await startDaemon(
-        stateName: 'other',
+        stateName: 'dev',
+        released: false,
         healthEvery: Duration.zero,
-        onLog: said.add,
       );
+      expect(File('${tmp.path}/dev/health.json').existsSync(), isFalse);
+      Directory('${tmp.path}/sched/health.json').createSync(recursive: true);
+      final List<String> said = <String>[];
+      await startDaemon(healthEvery: Duration.zero, onLog: said.add);
       await _until(() => said.any((String l) => l.contains('health.json')));
       final SchedClient c = await connect();
       final SchedJobHandle h = c.submit(jobReq(1, remote: false));

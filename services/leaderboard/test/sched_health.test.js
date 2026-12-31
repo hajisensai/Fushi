@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeEnv } from './harness.js';
+import { DEVELOPER_ROLES } from '../src/roles.js';
 import { scanQueue } from '../scripts/feedback_queue.mjs';
 import { bodyOf, checkReport, lookAtBeat, plain, reconcile, stateDirOf, sweep, throughApi, unsent } from '../scripts/sched_health.mjs';
 
@@ -23,7 +24,7 @@ beforeEach(() => {
   const need = raw.prepare('PRAGMA table_info(accounts)').all()
     .filter((c) => c.notnull && c.dflt_value === null && !['id', 'nickname', 'role'].includes(c.name));
   const names = ['id', 'nickname', 'role', ...need.map((c) => c.name)];
-  const values = [REPORTER, 'dev', 'developer', ...need.map((c) => (/INT/i.test(c.type) ? 0 : c.name))];
+  const values = [REPORTER, 'dev', DEVELOPER_ROLES[0], ...need.map((c) => (/INT/i.test(c.type) ? 0 : c.name))];
   raw.prepare(`INSERT INTO accounts (${names.join(',')}) VALUES (${names.map(() => '?').join(',')})`).run(...values);
   db = { read: (sql) => raw.prepare(sql).all(), write: (sql) => { raw.exec(`BEGIN;${sql}COMMIT;`); } };
 });

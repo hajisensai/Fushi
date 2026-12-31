@@ -9,8 +9,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fake_async/fake_async.dart';
-
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_batch_logs.dart';
@@ -246,8 +244,12 @@ void main() {
   final List<String> logs = <String>[];
   void log(String line) => logs.add(line);
 
-  SshSchedRemote make(DistWorkerConfig config) => SshSchedRemote(
+  SshSchedRemote make(
+    DistWorkerConfig config, {
+    Duration pushStall = kDistPushStall,
+  }) => SshSchedRemote(
     config,
+    pushStall: pushStall,
     slotScript: _slotScript,
     workerFiles: _haveFiles,
     claims: claims,
@@ -393,19 +395,23 @@ void main() {
       );
 
       test('a push that makes no progress is told of as stalled, one that '
-          'gets there as there', () {
+          'gets there as there', () async {
+        node = make(
+          const DistWorkerConfig(
+            name: 'friend',
+            kind: DistWorkerKind.sshShim,
+            platform: DistPlatform.linux,
+            host: 'u@friend',
+          ),
+          pushStall: const Duration(milliseconds: 200),
+        );
         final List<bool> heard = <bool>[];
         node.onPushed = ({required bool stalled}) => heard.add(stalled);
         hang(_a);
-        fakeAsync((FakeAsync a) {
-          unawaited(node.prefetch(_snapA, log: log));
-          // The watch for silence goes by a real clock, the ceiling not.
-          a.elapse(kDistPrepareCeiling + const Duration(minutes: 1));
-          expect(heard, <bool>[true]);
-          unawaited(node.prefetch(_snapB, log: log));
-          a.elapse(const Duration(minutes: 1));
-          expect(heard, <bool>[true, false]);
-        });
+        await node.prefetch(_snapA, log: log);
+        expect(heard, <bool>[true]);
+        await node.prefetch(_snapB, log: log);
+        expect(heard, <bool>[true, false]);
       });
 
       test('a kill while the snapshot is being pushed ends the push', () async {

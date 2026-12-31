@@ -538,11 +538,13 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
     SchedProcessKill? killTree,
     DateTime Function()? clock,
     Duration outputDrain = kSchedOutputDrain,
+    Duration pushStall = kDistPushStall,
     DistExitLine Function()? exitLine,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
        _batchLogs = batchLogs,
        _outputDrain = outputDrain,
+       _pushStall = pushStall,
        _exitLine = exitLine ?? DistExitLine.fresh,
        _startGiven = start,
        _endGiven = killTree,
@@ -572,6 +574,9 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
 
   /// [kSchedOutputDrain]; tests shorten it.
   final Duration _outputDrain;
+
+  /// [kDistPushStall]; tests shorten it.
+  final Duration _pushStall;
 
   /// A new exit line for each step sent to a trusted worker (a fresh nonce,
   /// [DistExitLine.fresh]); tests fix it.
@@ -1375,7 +1380,7 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
         workingDirectory: snapshot.repoRoot,
         environment: <String, String>{'GIT_SSH_COMMAND': sshCommand},
         work: s.work,
-        stallAfter: kDistPushStall,
+        stallAfter: _pushStall,
         ceiling: kDistPrepareCeiling,
       );
     } on _Stopped {

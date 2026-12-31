@@ -287,7 +287,7 @@ void main() {
         schedHealthPlain(
           'cloud-3: https://h.example/x?token=abc said 401 for me@example.com '
           'in /home/someone/repo and C:\\Users\\Some One\\x; '
-          'key sk-ant-REDACTED',
+          'key ${'k3y' * 12}',
         ),
         'cloud-3: <url> said 401 for <address> in <path> and <path>; key <...>',
       );
