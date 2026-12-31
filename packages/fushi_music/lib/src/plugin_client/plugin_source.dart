@@ -65,6 +65,8 @@ class MusicPluginSource {
     final int generation = cache.generationOf(pluginId);
     final (MusicPluginRuntime inst, Object? v) = await _call(cap, args);
     final T result = await parse(inst, v);
+    // 借用的上锁插件不在本机留结果。
+    if (_manager.isGuest(pluginId)) return result;
     try {
       await cache.write(pluginId, key, v, generation: generation);
     } on FileSystemException catch (e) {
@@ -80,6 +82,7 @@ class MusicPluginSource {
     String key,
     Future<T> Function(MusicPluginRuntime inst, Object? v) parse,
   ) async {
+    if (_manager.isGuest(pluginId)) return null;
     final Object? raw = await _manager.resultCache.read(pluginId, key);
     if (raw == null) return null;
     final MusicPluginRuntime inst = await _manager.runtime(pluginId);
