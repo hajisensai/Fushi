@@ -38,7 +38,7 @@ class HomeNoticeDismissal {
     return total > 0 && (at == null || total > at);
   }
 
-  @visibleForTesting
+  /// 忘掉关闭记录；各提醒条的 `debugResetDismissed`（只给测试用）转到这里。
   void debugReset() => _dismissedAt = null;
 }
 
