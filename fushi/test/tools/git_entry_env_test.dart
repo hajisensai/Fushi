@@ -2743,6 +2743,13 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
           <String, RegExp>{
             'core.hookspath': RegExp(r'^\$\{repo\.path\}/no-hooks$'),
           },
+      // 临时仓库里的过滤器：测试自己写的 smudge.sh 只 echo / wc / cat，写到第三个文件后
+      // 失败，用来造「git 写到一半」；不碰 Dart。
+      'fushi/test/tools/git_transfer_test.dart': <String, RegExp>{
+        'filter.f.smudge': RegExp(r'^sh \$\{smudge\.path\}$'),
+        'filter.f.clean': RegExp(r'^cat$'),
+        'filter.f.required': RegExp(r'^true$'),
+      },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
       // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。
@@ -4679,6 +4686,8 @@ final RegExp _inertKey = RegExp(
   // 改名检测开关（true / false / copies），只影响 diff 列路径的方式。
   r'|diff\.renames'
   r'|http\.(?:lowspeedlimit|lowspeedtime)|receive\.autogc'
+  // 收到多少个对象以内就地解开而不存成包，只是个数目。
+  r'|fetch\.unpacklimit'
   // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
   // （只认关掉，见 [_inertOnlyAs]）。
   r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'

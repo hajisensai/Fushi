@@ -12,6 +12,9 @@ bash "$here/../cloud_units/setup.sh"
 # shellcheck source=../cloud_units/env.sh
 . "$here/../cloud_units/env.sh"
 seed=$FUSHI_CLOUD_BASE/seed
+# Nobody keeps anything here: a full disk is cleaned up more eagerly than
+# somebody's own (fushi/tool/disk/room.dart isSessionMachine).
+echo 'written by tool/cloud_session/setup.sh' > "$FUSHI_CLOUD_BASE/disposable-machine"
 node "$seed/tool/cloud_session/session.mjs" --install "$host"
 # Only a session with a Claude session mailbox can actually use handoff.
 {
