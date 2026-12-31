@@ -61,12 +61,13 @@ void main() {
     final Set<String> seen = <String>{};
     final List<String> missing = <String>[];
     for (final String scriptRoot in _kScriptRoots) {
-      for (final FileSystemEntity entity in Directory(
-        p.join(root, scriptRoot),
-      ).listSync(recursive: true, followLinks: false)) {
-        if (entity is! File || !RegExp(r'\.m?js$').hasMatch(entity.path)) {
-          continue;
-        }
+      for (final File entity
+          in Directory(p.join(root, scriptRoot))
+              .listSync(recursive: true, followLinks: false)
+              .whereType<File>()
+              .where(
+                (File f) => f.path.endsWith('.js') || f.path.endsWith('.mjs'),
+              )) {
         final String script = p.posix.joinAll(
           p.split(p.relative(entity.path, from: root)),
         );
