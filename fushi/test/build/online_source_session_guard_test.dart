@@ -6,6 +6,7 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
@@ -32,9 +33,6 @@ void main() {
   final Set<String> fullRuntimeTypes = fullRuntimeTypeClosure(
     'lib/src',
     const <String>{'MihonRuntime', 'AnimeMihonRuntime', 'LnReaderRuntime'},
-  );
-  final RegExp fullRuntimeType = RegExp(
-    '\\b(${(fullRuntimeTypes.toList()..sort()).join('|')})\\b',
   );
 
   /// 允许出现完整运行时类型的文件（相对 `lib/src/`）及理由。
@@ -84,10 +82,26 @@ void main() {
     for (final SourceFile file in dartSourcesUnder('lib/src')) {
       final String rel = file.path.replaceFirst('lib/src/', '');
       if (allowed.containsKey(rel)) continue;
-      final String code = file.masked;
-      for (final RegExpMatch m in fullRuntimeType.allMatches(code)) {
-        final int line = '\n'.allMatches(code.substring(0, m.start)).length + 1;
-        offenders.add('$rel:$line ${m.group(0)}');
+      if (!fullRuntimeTypes.any(file.text.contains)) continue;
+      final CompilationUnit unit = parseString(
+        content: file.text,
+        throwIfDiagnostics: false,
+      ).unit;
+      final Set<int> seenOffsets = <int>{};
+      for (final NamedType t in nodesOf<NamedType>(unit)) {
+        if (t.thisOrAncestorOfType<Comment>() != null) continue;
+        final String name = t.name.lexeme;
+        if (fullRuntimeTypes.contains(name) && seenOffsets.add(t.name.offset)) {
+          final int line = unit.lineInfo.getLocation(t.name.offset).lineNumber;
+          offenders.add('$rel:$line $name');
+        }
+      }
+      for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(unit)) {
+        if (id.thisOrAncestorOfType<Comment>() != null) continue;
+        if (fullRuntimeTypes.contains(id.name) && seenOffsets.add(id.offset)) {
+          final int line = unit.lineInfo.getLocation(id.offset).lineNumber;
+          offenders.add('$rel:$line ${id.name}');
+        }
       }
     }
     expect(
@@ -138,13 +152,18 @@ void main() {
       ).readAsStringSync(),
     );
     String body(String code, String header) {
-      final int start = code.indexOf(header);
-      expect(start, isNonNegative, reason: header);
-      return code.substring(start, code.indexOf('\n}\n', start));
+      final ClassDeclaration host = parseString(content: code).unit.declarations
+          .whereType<ClassDeclaration>()
+          .singleWhere(
+            (ClassDeclaration d) =>
+                d.namePart.typeName.lexeme == header.split(' ')[3],
+          );
+      expect(host.toSource(), startsWith(header));
+      return host.toSource();
     }
 
     final RegExp catalogue = RegExp(
-      r'\b(getFilters|getPopular|getLatest|search|getAnimeFilters|'
+      r'\b(?:getFilters|getPopular|getLatest|search|getAnimeFilters|'
       r'getPopularAnime|getLatestAnime|searchAnime|popular)\(',
     );
     for (final String host in <String>[

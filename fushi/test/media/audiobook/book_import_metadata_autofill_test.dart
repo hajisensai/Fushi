@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 /// Mirror of the production fill-only-if-empty gate: applies tag title/author to
 /// the current field values, returning the new (title, author). A non-empty
 /// field is never overwritten; a null tag never blanks an existing value.
@@ -95,10 +97,9 @@ void main() {
     });
 
     test('title fills via _autoFillTitle; author gated on .isEmpty', () {
-      final int start = source.indexOf('_tryExtractAudioMetadata() async');
-      expect(start, isNonNegative);
-      final int end = source.indexOf('\n  }', start);
-      final String body = source.substring(start, end);
+      final String body = DartSource(
+        source,
+      ).bodyCode('_tryExtractAudioMetadata');
       // BUG-668/TODO-1362: title now routes through the ImportTitleSource-aware
       // _autoFillTitle, which never clobbers a user-typed title and also
       // preserves a non-empty cross-source title -- a superset of the old

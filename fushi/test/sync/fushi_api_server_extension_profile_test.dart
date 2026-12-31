@@ -68,6 +68,7 @@ class _TaggedServices
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    bool originalSentenceAudioMissed = false,
   }) async {
     _served.add('$tag:mine');
     return const RemoteMineResult(result: 'success');

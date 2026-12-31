@@ -29,7 +29,7 @@ import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
-import '../test_flow/heavy_budget.dart' show HeavyKind;
+import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -683,7 +683,42 @@ const int kSchedProtocol = 1;
 /// suites looked at (BUG-6950, test_flow/suite_reads.dart). It is a line like
 /// any other to the daemon. The probes `cc` and `nm`. Message fields
 /// unchanged.
-const int kSchedGeneration = 94;
+///
+/// 96: compiling takes threads of this machine, one number for all of it
+/// (sched_compile.dart, BUG-6993): native work waits for one instead of starting
+/// whatever runs, and books its memory next to other compiles. A `lease` says
+/// how it compiles (`compile`), with how many cargos at once (`threads`), and
+/// whose step it is (`parent`); a grant's environment names the scheduler
+/// ([kSchedCompileEnv], [kSchedCompileStateEnv]), which serves such a step
+/// while it retires, too. A native lease without `compile` is an older
+/// client's: nothing says that it will not wait inside for another compile, so
+/// it does not wait for a thread and nothing waits for it to end
+/// (heavy_budget.dart heavyCompileUnsaid). Older daemons on the machine start
+/// native work as they did: what it books is seen, its threads are not.
+/// 97: a coding session's own pool may ask for its first machine for any work
+/// (sched_remote_cloud.dart _cloudMode, BUG-6992): `sparing` is what its config
+/// says, no longer always on. Message fields unchanged.
+///
+/// 98: a guest command's own machine is not held to what its reproduction
+/// elsewhere needs (sched_policy.dart _unitNeedsBar). A copy of the native
+/// libraries to another mailbox never puts back older ones
+/// (CloudBox.copyFrom), and an outage of the cloud keeps one reason for as
+/// long as it lasts (SchedCloudMissed). More names of credential files stay
+/// out of a guest's snapshot. Message fields unchanged.
+const int kSchedGeneration = 98;
+
+/// Where a step of granted work asks for its compiler threads
+/// (tool/compile_slot.py), in the environment of everything granted here:
+/// `<port>:<protocol>:<generation>:<token>` of the scheduler that granted it.
+/// Not endpoint.json: a retiring scheduler has none any more.
+const String kSchedCompileEnv = 'FUSHI_COMPILE_SCHED';
+
+/// That scheduler's state directory: where one that comes after it is found
+/// (endpoint.json), and what those without any take turns by.
+const String kSchedCompileStateEnv = 'FUSHI_COMPILE_STATE';
+
+/// The hello purpose of such a step.
+const String kSchedCompilePurpose = 'compile';
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;
@@ -805,6 +840,9 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'waitMaxMs',
     'via',
     'urgent',
+    'compile',
+    'threads',
+    'parent',
   ],
   'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
   'submit': <String>[
@@ -972,6 +1010,9 @@ Map<String, Object?> schedLeaseMessage({
   required Duration? waitMax,
   required String? via,
   String? urgent,
+  HeavyCompile? compile,
+  int? threads,
+  String? parent,
 }) => schedMessage('lease', <String, Object?>{
   'id': id,
   'kind': kind.name,
@@ -987,6 +1028,9 @@ Map<String, Object?> schedLeaseMessage({
   'waitMaxMs': waitMax?.inMilliseconds,
   'via': via,
   'urgent': urgent,
+  'compile': compile?.name,
+  'threads': threads,
+  'parent': parent,
 });
 
 /// A decoded `lease` message.
@@ -1006,6 +1050,9 @@ class SchedLeaseWire {
     required this.waitMax,
     required this.via,
     this.urgent,
+    this.compile,
+    this.threads = 1,
+    this.parent,
   });
 
   final String id;
@@ -1030,6 +1077,18 @@ class SchedLeaseWire {
   /// Why it goes first (sched_urgent.dart); null: it does not.
   final String? urgent;
 
+  /// How it compiles; null: not at all, or the client does not say
+  /// (heavy_budget.dart heavyCompileUnsaid).
+  final HeavyCompile? compile;
+
+  /// How many threads a [HeavyCompile.jobserver] one keeps while it runs: one
+  /// for each cargo it starts at the same time.
+  final int threads;
+
+  /// The grant (kHeavyLeaseEnv) it is a step of (tool/compile_slot.py): that
+  /// one waits for it meanwhile, and what it booked is this one's to use.
+  final String? parent;
+
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
   /// what the daemon compares, never the string as the client spelled it.
   SchedWorktree? get worktree =>
@@ -1050,6 +1109,15 @@ class SchedLeaseWire {
     waitMax: _ms(j['waitMaxMs']),
     via: j['via'] as String?,
     urgent: _reason(j['urgent']),
+    compile: switch (j['compile']) {
+      final String name => HeavyCompile.values.asNameMap()[name],
+      _ => null,
+    },
+    threads: switch (j['threads']) {
+      final int n when n > 1 => n,
+      _ => 1,
+    },
+    parent: j['parent'] as String?,
   );
 }
 

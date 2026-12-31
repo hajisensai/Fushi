@@ -58,10 +58,25 @@ class LyricVisualizerSubtitle extends StatelessWidget {
         fontWeight: FontWeight.w500,
       ),
       c.theme,
+      c.hostFont,
+    );
+    // 双行时第二行（译文）退一级：字号 0.88、透明度 0.82、主题没给字重时 w400。
+    final TextStyle secondaryStyle = settings.applyFont(
+      TextStyle(
+        fontSize: sizes.translation * kLyricVisualizerSecondarySubtitleSize,
+        color: c.palette.text.withValues(
+          alpha: 0.85 * kLyricVisualizerSecondarySubtitleOpacity,
+        ),
+        fontWeight:
+            c.theme?.fontWeight ?? kLyricVisualizerSecondarySubtitleWeight,
+      ),
+      c.theme,
+      c.hostFont,
     );
     final TextStyle upcomingStyle = settings.applyFont(
       TextStyle(fontSize: sizes.upcoming, color: c.palette.dimText),
       c.theme,
+      c.hostFont,
     );
     return LyricVisualizerFrameBuilder(
       context: c,
@@ -101,22 +116,7 @@ class LyricVisualizerSubtitle extends StatelessWidget {
                     textAlign: TextAlign.center,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    // 双行时第二行（译文）退一级：字号 0.88、透明度 0.82、主题没给字重时 w400。
-                    style: r == 0
-                        ? rowStyle
-                        : rowStyle.copyWith(
-                            fontSize:
-                                sizes.translation *
-                                kLyricVisualizerSecondarySubtitleSize,
-                            color: c.palette.text.withValues(
-                              alpha:
-                                  0.85 *
-                                  kLyricVisualizerSecondarySubtitleOpacity,
-                            ),
-                            fontWeight:
-                                c.theme?.fontWeight ??
-                                kLyricVisualizerSecondarySubtitleWeight,
-                          ),
+                    style: r == 0 ? rowStyle : secondaryStyle,
                   ),
                 ),
               if (lyricVisualizerIsReadableSubtitle(upcoming))

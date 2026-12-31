@@ -335,7 +335,7 @@ class _PendoloStageState extends State<_PendoloStage>
     final String key =
         '${measureWidth.round()}|${_c.fontScale}|${_tuning.activeScale}|'
         '${_c.font.key}|${base.fontWeight?.value}|${_c.subtitle.hashCode}|'
-        '${_c.theme?.fontWeight?.value}';
+        '${_c.themeFontWeight?.value}';
     if (key != _heightsKey) {
       _heights.clear();
       _heightsKey = key;

@@ -27,33 +27,11 @@ import '../helpers/source_guard.dart';
 
 /// 从连续 shell 源码里抽出 `_visibleViewportHeight` 的**函数字面量**（含函数体），
 /// 供 node 直接跑生产代码，而不是在测试里另抄一份。
-String _extractVisibleViewportHeightFn(String shell) {
-  const String marker = '_visibleViewportHeight: function(fallback) {';
-  // 在**剥掉 JS 注释**的语料上定位：本函数上方的说明注释里就写着这个函数名，
-  // 将来任何注释里出现同样的串都会让裸 indexOf 抠出一段假实现。maskJsComments
-  // 逐字节等长，下标可直接回原串切片，拿到的仍是真实现。
-  final String masked = maskJsComments(shell);
-  final int start = masked.indexOf(marker);
-  expect(
-    start,
-    greaterThan(0),
-    reason: '_visibleViewportHeight 被改名/删除，本测试已失去锚点',
-  );
-  final int braceIdx = masked.indexOf('{', start + marker.length - 1);
-  int depth = 0;
-  for (int i = braceIdx; i < masked.length; i++) {
-    final String ch = masked[i];
-    if (ch == '{') {
-      depth++;
-    } else if (ch == '}') {
-      depth--;
-      if (depth == 0) {
-        return 'function(fallback) ${shell.substring(braceIdx, i + 1)}';
-      }
-    }
-  }
-  fail('_visibleViewportHeight 函数体没有闭合');
-}
+String _extractVisibleViewportHeightFn(String shell) => methodBody(
+  shell,
+  '_visibleViewportHeight: function(fallback)',
+  lexicon: SourceLexicon.js,
+).replaceFirst('_visibleViewportHeight: ', '');
 
 void main() {
   late String continuous;
@@ -147,21 +125,11 @@ void main() {
               '以及 B6 的 _syncContinuousHeight（供 ResizeObserver / 图片解码 / 无缝章挂载刷新）。',
         );
 
-        // 用 indexOf 切函数体，不用跨行正则：`\n  },` 这种锚点写进正则字面量太容易
-        // 被转义/格式化搞坏，切片语义也更直白。
-        final int rStart = code.indexOf('beginStyleReanchor: function');
-        expect(
-          rStart,
-          greaterThan(0),
-          reason: 'beginStyleReanchor 锚点丢失，本守卫已失效',
+        final String body = methodBody(
+          continuous,
+          'beginStyleReanchor: function',
+          lexicon: SourceLexicon.js,
         );
-        final int rEnd = code.indexOf('\n  },', rStart);
-        expect(
-          rEnd,
-          greaterThan(rStart),
-          reason: 'beginStyleReanchor 函数体没有在预期缩进处闭合，本守卫已失效',
-        );
-        final String body = code.substring(rStart, rEnd);
         expect(
           RegExp(r'_applyContinuousHeight\(').allMatches(body).length,
           2,

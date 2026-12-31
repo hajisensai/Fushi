@@ -71,7 +71,9 @@ class FakeElement {
   getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0 }; }
 }
 
-function loadPopup({ queue }) {
+const PROFILES_OK = { ok: true, profiles: [{ id: 1, name: 'Default' }], activeProfileId: 1 };
+
+function loadPopup({ queue, profiles = PROFILES_OK }) {
   const attrs = i18nAttrsById();
   const els = new Map();
   const getEl = (id) => {
@@ -113,7 +115,7 @@ function loadPopup({ queue }) {
         if (msg && msg.type === 'connectionStatus') {
           setTimeout(() => cb({ ok: true, connection: { state: 'connected', port: 19633, manual: null } }), 0);
         } else if (msg && msg.type === 'fushiProfiles') {
-          setTimeout(() => cb({ ok: true, profiles: [{ id: 1, name: 'Default' }], activeProfileId: 1 }), 0);
+          setTimeout(() => cb(profiles), 0);
         } else {
           setTimeout(() => cb(null), 0);
         }
@@ -200,4 +202,27 @@ test('语言包到达后，脚本画的队列标题 / 配置下拉按新语言�
   assert.ok(!listText.includes('Cards to generate'), listText);
   const select = p.el('hp-profile-select').textContent;
   assert.ok(!select.includes('Follow Fushi'), select);
+});
+
+test('配置列表取不到：连上了但没有这个端点（服务端 / 旧 app）不说「未连接」；真没连上照旧', async () => {
+  const server = { state: 'connected', hostKind: 'server', manual: { host: true } };
+  for (const [reply, key] of [
+    [{ ok: false, status: 404, connection: server }, 'ap_profile_unsupported'],
+    [{ ok: false, status: 403, code: 'credential_scope', connection: server }, 'ap_profile_unsupported'],
+    [{ ok: false, status: 404, connection: { state: 'connected', manual: null } }, 'ap_profile_unsupported'],
+    [{ ok: false, status: 401, connection: { ...server, state: 'unauthorized' } }, 'ap_profile_unavailable'],
+    [{ ok: false, status: 404, connection: { ...server, state: 'wrong-service' } }, 'ap_profile_unavailable'],
+    [{ ok: false, error: 'Failed to fetch' }, 'ap_profile_unavailable'],
+    [null, 'ap_profile_unavailable'],
+  ]) {
+    const p = loadPopup({ queue: [], profiles: reply });
+    p.fireDomReady();
+    p.releaseLocale();
+    await settle();
+    assert.equal(p.el('hp-profile-status').hidden, false);
+    assert.equal(p.el('hp-profile-status').textContent, ZH[key], JSON.stringify(reply));
+  }
+  const ok = loadPopup({ queue: [] });
+  await settle();
+  assert.equal(ok.el('hp-profile-status').hidden, true);
 });

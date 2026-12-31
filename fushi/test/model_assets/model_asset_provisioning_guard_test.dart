@@ -49,8 +49,11 @@
 // 后 `stream.pipe(openWrite())` 的文件，本守卫红（判据自测里各有一例）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 
@@ -324,416 +327,230 @@ bool _downloadsToDisk(String code) =>
     _modelPrimitive.hasMatch(code) ||
     (_network.hasMatch(code) && _writesFile.hasMatch(code));
 
-final RegExp _providerClass = RegExp(
-  r'^(?:abstract\s+|base\s+|final\s+|sealed\s+|interface\s+)*class\s+\w+'
-  r'[^{]*\bextends\s+ModelAsset\b',
-);
-
 bool _isProvider(String code) =>
     RegExp(r'\bextends\s+ModelAsset\b').hasMatch(code);
 
-/// 一个顶层声明：[name] 为 null 表示指令（import 等）或认不出名字的声明。
-typedef _TopLevel = ({String? name, String code, String header});
+typedef _Unit = ({String name, String code});
 
-/// 把（已抹掉注释的）源码切成顶层声明：在括号深度 0 处的 `;` 或收回深度 0 的 `}`
-/// 处断开。切分看抹掉字符串内容的骨架，免得字符串里的括号干扰。
-List<_TopLevel> _topLevelDeclarations(String source) {
-  final String code = _code(source);
-  final String skeleton = _DartScrubber(source, blankStrings: true).run();
-  final List<_TopLevel> out = <_TopLevel>[];
-  int depth = 0;
-  int start = 0;
-  void cut(int end) {
-    final String header = skeleton
-        .substring(start, end)
-        .trim()
-        .replaceFirst(RegExp(r'^(?:@[\w.]+(?:\([^)]*\))?\s*)+'), '');
-    if (header.isNotEmpty) {
-      out.add((
-        name: _declarationName(header),
-        code: code.substring(start, end),
-        header: header,
-      ));
-    }
-    start = end;
-  }
-
-  for (int i = 0; i < skeleton.length; i++) {
-    final String c = skeleton[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      depth--;
-      if (depth == 0 && c == '}') {
-        // `}` 后紧跟 `;`（集合字面量收尾）的留给那个 `;` 一起断。
-        final int next = skeleton.indexOf(RegExp(r'\S'), i + 1);
-        if (next < 0 || skeleton[next] != ';') cut(i + 1);
-      }
-    } else if (c == ';' && depth == 0) {
-      cut(i + 1);
+/// 初始化列表项里构造时立即求值的部分（AST 版）：抹掉所有函数字面量（构造时只建闭包、
+/// 不执行），以及不被调用 / 不作为接收者的私有标识符（给私有字段接线、撕下引用）。
+String _eagerInitializerCode(DartSource parsed, ConstructorInitializer init) {
+  final AstNode root = init is ConstructorFieldInitializer
+      ? init.expression
+      : init;
+  final List<String> chars = parsed.code(root).split('');
+  final int base = root.offset;
+  void blank(AstNode node) {
+    final int from = node.offset - base;
+    final int to = node.end - base;
+    for (int k = from; k < to && k < chars.length; k++) {
+      if (k >= 0 && chars[k] != '\n') chars[k] = ' ';
     }
   }
-  cut(skeleton.length);
-  return out;
+
+  for (final FunctionExpression fn in nodesOf<FunctionExpression>(root)) {
+    blank(fn);
+  }
+  for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(root)) {
+    if (!id.name.startsWith('_')) continue;
+    final AstNode? parent = id.parent;
+    final bool isInvokedOrDereferenced =
+        (parent is MethodInvocation &&
+            (parent.methodName == id || receiverOf(parent) == id)) ||
+        (parent is FunctionExpressionInvocation && parent.function == id) ||
+        (parent is PropertyAccess && receiverOf(parent) == id) ||
+        (parent is PrefixedIdentifier && parent.prefix == id) ||
+        (parent is IndexExpression && receiverOf(parent) == id) ||
+        (parent is PostfixExpression &&
+            parent.operand == id &&
+            parent.operator.lexeme == '!');
+    if (!isInvokedOrDereferenced) blank(id);
+  }
+  return chars.join();
 }
-
-String? _declarationName(String header) {
-  if (RegExp(r'^(?:import|export|part|library)\b').hasMatch(header)) {
-    return null;
-  }
-  final RegExpMatch? type = RegExp(
-    r'^(?:abstract\s+|base\s+|final\s+|sealed\s+|interface\s+)*'
-    r'(?:class|mixin|enum|typedef|extension(?:\s+type)?)\s+(\w+)',
-  ).firstMatch(header);
-  if (type != null) return type.group(1);
-  // 返回 / 参数类型里的函数类型 `T Function(...)` 先抹成一个类型名，免得把它的
-  // 参数表当成声明名后面那个 `(`（`Stream<X> Function() tearOff() => ...`）。
-  final String flat = header.replaceAll(
-    RegExp(r'\bFunction\s*(?:<[^<>]*>)?\s*\((?:[^()]|\([^()]*\))*\)\??'),
-    'Fn',
-  );
-  final int stop = flat.indexOf(RegExp(r'[(={;]'));
-  final String prefix = stop < 0 ? flat : flat.substring(0, stop);
-  return RegExp(r'(\w+)\s*(?:<[^<>]*>)?\s*$').firstMatch(prefix)?.group(1);
-}
-
-/// provider 类体拆成成员（构造 / 字段 / 方法 / getter，各算一个声明）。
-List<_TopLevel> _classMembers(_TopLevel cls) {
-  final String skeleton = _DartScrubber(cls.code, blankStrings: true).run();
-  final int open = skeleton.indexOf('{');
-  final int close = skeleton.lastIndexOf('}');
-  if (open < 0 || close <= open) return const <_TopLevel>[];
-  return <_TopLevel>[
-    for (final _TopLevel m in _topLevelDeclarations(
-      cls.code.substring(open + 1, close),
-    ))
-      if (m.name != null) m,
-  ];
-}
-
-/// [member] 是不是类 [className] 的构造函数（含命名构造 / factory / const）。
-bool _isConstructor(String className, _TopLevel member) => RegExp(
-  '^(?:const\\s+|factory\\s+|external\\s+)*$className(?:\\.\\w+)?\\s*\\(',
-).hasMatch(member.header);
-
-/// 把构造函数拆成两半：
-/// - `fields`：初始化列表里给私有字段赋的值，各算一个以字段名命名的声明——私有字段
-///   的「定义」就是这些赋值：别的成员调 `_download(...)` 时，可达闭包里要带上构造里
-///   塞给它的下载流；
-/// - `entry`：构造时就执行的部分——参数表 + 初始化列表里立即求值的部分（见
-///   [_eagerInitializer]）+ 构造体；factory / 无初始化列表的构造就是整段。按入口判。
-({List<_TopLevel> fields, String entry}) _splitConstructor(_TopLevel ctor) {
-  final String code = ctor.code;
-  final String skel = _DartScrubber(code, blankStrings: true).run();
-  final int open = skel.indexOf('(');
-  if (open < 0) return (fields: const <_TopLevel>[], entry: code);
-  int depth = 0;
-  int i = open;
-  for (; i < skel.length; i++) {
-    final String c = skel[i];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') {
-      depth--;
-      if (depth == 0) break;
-    }
-  }
-  final int colon = skel.indexOf(RegExp(r'\S'), i + 1);
-  if (colon < 0 || skel[colon] != ':') {
-    return (fields: const <_TopLevel>[], entry: code);
-  }
-  // 初始化列表到构造体 `{` / 结尾 `;` 为止，按深度 0 的逗号切段。深度 0 的 `{` 前
-  // 若是闭包参数表 `(...)`（左括号前不是标识符）或 `async` / `sync*`，算闭包体。
-  bool closureBody(int brace) {
-    final String before = skel.substring(0, brace).trimRight();
-    if (RegExp(r'(?:\basync\*?|\bsync\*)$').hasMatch(before)) return true;
-    if (!before.endsWith(')')) return false;
-    int d = 0;
-    for (int k = before.length - 1; k >= 0; k--) {
-      if (before[k] == ')') d++;
-      if (before[k] == '(') {
-        d--;
-        if (d == 0) {
-          final String lead = before.substring(0, k).trimRight();
-          return lead.isEmpty || !RegExp(r'[\w$>]$').hasMatch(lead);
-        }
-      }
-    }
-    return false;
-  }
-
-  final List<_TopLevel> out = <_TopLevel>[];
-  final List<String> eager = <String>[];
-  int start = colon + 1;
-  void cut(int end) {
-    final String segment = code.substring(start, end);
-    final RegExpMatch? m = RegExp(
-      r'^\s*(?:this\.)?(_\w+)\s*=(?!=)',
-    ).firstMatch(skel.substring(start, end));
-    if (m != null) {
-      out.add((name: m.group(1), code: segment, header: m.group(0)!.trim()));
-    }
-    eager.add(_eagerInitializer(segment));
-    start = end + 1;
-  }
-
-  ({List<_TopLevel> fields, String entry}) done(int bodyStart) => (
-    fields: out,
-    entry:
-        '${code.substring(0, colon)}\n${eager.join(',\n')}\n'
-        '${code.substring(bodyStart)}',
-  );
-
-  depth = 0;
-  for (int k = colon + 1; k < skel.length; k++) {
-    final String c = skel[k];
-    if (c == '{' && depth == 0 && !closureBody(k)) {
-      cut(k);
-      return done(k);
-    }
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      depth--;
-    } else if (depth == 0 && (c == ',' || c == ';')) {
-      cut(k);
-      if (c == ';') return done(k);
-    }
-  }
-  cut(skel.length);
-  return done(skel.length);
-}
-
-/// [skel] 里 [open] 处括号的配对下标；配不上返回 -1。
-int _matchingBracket(String skel, int open) {
-  int depth = 0;
-  for (int i = open; i < skel.length; i++) {
-    final String c = skel[i];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') {
-      depth--;
-      if (depth == 0) return i;
-    }
-  }
-  return -1;
-}
-
-/// 初始化列表的一段（`_x = expr` / `super(...)` / `assert(...)`）里构造时立即求值的
-/// 部分：抹掉函数字面量（`(..) => ..` / `(..) {..}`，构造时只造出闭包、不执行）和
-/// 不被调用的私有名（赋值左侧、撕下的引用 `_x = _downloadOnce`），剩下的调用
-/// （`_x = _grab()`、`super(_grab())`）照入口判。
-String _eagerInitializer(String segment) {
-  final String skel = _DartScrubber(segment, blankStrings: true).run();
-  final List<String> out = segment.split('');
-  void blank(int from, int to) {
-    for (int k = from; k < to && k < out.length; k++) {
-      if (out[k] != '\n') out[k] = ' ';
-    }
-  }
-
-  for (int i = 0; i < skel.length; i++) {
-    if (skel[i] != '(') continue;
-    final String lead = skel.substring(0, i).trimRight();
-    // `f(` / `f<T>(` 是调用，不是参数表。
-    if (RegExp(r'[\w$]$').hasMatch(lead) ||
-        (lead.endsWith('>') && !lead.endsWith('=>'))) {
-      continue;
-    }
-    final int close = _matchingBracket(skel, i);
-    if (close < 0) break;
-    final RegExpMatch? after = RegExp(
-      r'^\s*(?:async\*?|sync\*)?\s*(=>|\{)',
-    ).firstMatch(skel.substring(close + 1));
-    if (after == null) continue;
-    int end;
-    if (after.group(1) == '{') {
-      end = _matchingBracket(skel, close + 1 + after.end - 1) + 1;
-      if (end <= 0) end = skel.length;
-    } else {
-      // 箭头体到同层的 `,` / `;` 或收回外层的右括号为止。
-      int depth = 0;
-      end = skel.length;
-      for (int k = close + 1 + after.end; k < skel.length; k++) {
-        final String c = skel[k];
-        if (c == '(' || c == '[' || c == '{') depth++;
-        if (c == ')' || c == ']' || c == '}') {
-          if (depth == 0) {
-            end = k;
-            break;
-          }
-          depth--;
-        }
-        if (depth == 0 && (c == ',' || c == ';')) {
-          end = k;
-          break;
-        }
-      }
-    }
-    blank(i, end);
-    i = end - 1;
-  }
-  return out.join().replaceAllMapped(
-    RegExp(r'\b_\w+\b(?!\s*(?:\(|<[^<>;]*>\s*\(|\.|\?\.|!|\[))'),
-    (Match m) => ' ' * m.group(0)!.length,
-  );
-}
-
-/// 构造的显示名：`Class` / `Class.named`。
-String _constructorName(String className, _TopLevel ctor) =>
-    RegExp(
-      '^(?:const\\s+|factory\\s+|external\\s+)*($className(?:\\.\\w+)?)',
-    ).firstMatch(ctor.header)?.group(1) ??
-    className;
-
-/// provider 的 `install` 覆写带不带 `@visibleForOverriding`（库外直调靠它报警）。
-bool _installMarkedVisibleForOverriding(_TopLevel member) => RegExp(
-  r'@visibleForOverriding\b[^;{]*?\binstall\s*\(',
-).hasMatch(member.code);
 
 /// provider 文件里绕过 `install` 的下载入口：返回下载到盘的入口名。
-///
-/// 一个 provider 文件里，下载唯一的合法入口是 `extends ModelAsset` 类的 `install`
-/// 成员（管理器经 `ensure` 调它，单飞 / 进度 / 取消都在那一层）。provider 的构造
-/// 在构造时就执行，按入口判；只有初始化列表里给私有字段接线的部分（函数字面量、
-/// 撕下的引用）免检——字段的初始化单独成一个声明，别的成员调那个字段时一并判
-/// （见 [_splitConstructor]）。其余能从外面调到的声明都是入口：公开的顶层声明、
-/// 别的类整体、provider 类里除 `install` / 构造以外的公开成员（含 static）。
-/// 每个入口连同它经私有名（顶层私有声明、provider 类的私有成员）
-/// 能走到的全部声明一起判——公开函数转调 `install` 也在用的私有下载流、provider
-/// 类里另开一个公开 static 自己下载，都算绕过。
 List<String> _bypassDownloads(String source) {
-  final List<_TopLevel> units = <_TopLevel>[];
-  final Set<_TopLevel> roots = <_TopLevel>{};
-  final List<_TopLevel> installs = <_TopLevel>[];
-  // 构造体 / factory：构造时就执行，不论公开私有都按入口判（私有构造由同文件的
-  // 公开入口调到，而 `Class._(` 不是 `_name` 形式，闭包走不到它）。
-  final List<_TopLevel> constructorEntries = <_TopLevel>[];
-  for (final _TopLevel d in _topLevelDeclarations(source)) {
-    if (d.name == null) continue;
-    if (!_providerClass.hasMatch(d.header)) {
-      units.add(d);
+  final DartSource parsed = DartSource(source);
+  final List<_Unit> units = <_Unit>[];
+  final Set<_Unit> roots = <_Unit>{};
+  final List<_Unit> installs = <_Unit>[];
+  final List<_Unit> constructorEntries = <_Unit>[];
+
+  for (final CompilationUnitMember d in parsed.unit.declarations) {
+    if (d is ClassDeclaration &&
+        d.extendsClause?.superclass.name.lexeme == 'ModelAsset') {
+      final String className = d.namePart.typeName.lexeme;
+      for (final ClassMember m in nodesOf<ClassMember>(d)) {
+        switch (m) {
+          case ConstructorDeclaration():
+            final List<String> eagerParts = <String>[
+              parsed.code(m.parameters),
+              for (final ConstructorInitializer init in m.initializers)
+                _eagerInitializerCode(parsed, init),
+              parsed.code(m.body),
+            ];
+            for (final ConstructorFieldInitializer init
+                in m.initializers.whereType<ConstructorFieldInitializer>()) {
+              if (init.fieldName.name.startsWith('_')) {
+                units.add((
+                  name: init.fieldName.name,
+                  code: parsed.code(init.expression),
+                ));
+              }
+            }
+            final String ctorName = m.name == null
+                ? className
+                : '$className.${m.name!.lexeme}';
+            constructorEntries.add((
+              name: ctorName,
+              code: eagerParts.join('\n'),
+            ));
+          case MethodDeclaration():
+            final _Unit u = (name: m.name.lexeme, code: parsed.code(m));
+            units.add(u);
+            if (m.name.lexeme == 'install' && !m.isStatic) {
+              roots.add(u);
+              installs.add(u);
+            }
+          case FieldDeclaration():
+            for (final VariableDeclaration v in m.fields.variables) {
+              units.add((name: v.name.lexeme, code: parsed.code(v)));
+            }
+          case PrimaryConstructorBody():
+            break;
+        }
+      }
       continue;
     }
-    for (final _TopLevel m in _classMembers(d)) {
-      if (_isConstructor(d.name!, m)) {
-        final ({List<_TopLevel> fields, String entry}) parts =
-            _splitConstructor(m);
-        units.addAll(parts.fields);
-        constructorEntries.add((
-          name: _constructorName(d.name!, m),
-          code: parts.entry,
-          header: m.header,
-        ));
-        continue;
-      }
-      units.add(m);
-      if (m.name == 'install' && !m.header.startsWith('static')) {
-        roots.add(m);
-        installs.add(m);
-      }
+    switch (d) {
+      case FunctionDeclaration():
+        units.add((name: d.name.lexeme, code: parsed.code(d)));
+      case TopLevelVariableDeclaration():
+        for (final VariableDeclaration v in d.variables.variables) {
+          units.add((name: v.name.lexeme, code: parsed.code(v)));
+        }
+      case ClassDeclaration():
+        units.add((name: d.namePart.typeName.lexeme, code: parsed.code(d)));
+      case MixinDeclaration():
+        units.add((name: d.name.lexeme, code: parsed.code(d)));
+      case EnumDeclaration():
+        units.add((name: d.namePart.typeName.lexeme, code: parsed.code(d)));
+      case ExtensionDeclaration() when d.name != null:
+        units.add((name: d.name!.lexeme, code: parsed.code(d)));
+      case ExtensionTypeDeclaration():
+        units.add((name: d.namePart.typeName.lexeme, code: parsed.code(d)));
+      case TypeAlias():
+        units.add((name: d.name.lexeme, code: parsed.code(d)));
+      default:
+        break;
     }
   }
-  final Map<String, List<_TopLevel>> privates = <String, List<_TopLevel>>{};
-  for (final _TopLevel u in units) {
-    if (u.name!.startsWith('_')) {
-      (privates[u.name!] ??= <_TopLevel>[]).add(u);
+
+  final Map<String, List<_Unit>> privates = <String, List<_Unit>>{};
+  for (final _Unit u in units) {
+    if (u.name.startsWith('_')) {
+      (privates[u.name] ??= <_Unit>[]).add(u);
     }
   }
-  // 同文件里直接调（或撕下）`.install`：install 是公开名，按私有名展开走不到它，
-  // 这里显式接上 provider 的 install。
   final RegExp installCall = RegExp(r'\.install\b');
-  String closure(_TopLevel entry) {
-    final Set<_TopLevel> reached = <_TopLevel>{entry};
-    final List<_TopLevel> frontier = <_TopLevel>[entry];
+  String closure(_Unit entry) {
+    final Set<_Unit> reached = <_Unit>{entry};
+    final List<_Unit> frontier = <_Unit>[entry];
     while (frontier.isNotEmpty) {
-      final _TopLevel d = frontier.removeLast();
+      final _Unit d = frontier.removeLast();
       for (final RegExpMatch m in RegExp(r'\b_\w+').allMatches(d.code)) {
-        for (final _TopLevel target
-            in privates[m.group(0)] ?? const <_TopLevel>[]) {
+        for (final _Unit target in privates[m.group(0)] ?? const <_Unit>[]) {
           if (reached.add(target)) frontier.add(target);
         }
       }
       if (installCall.hasMatch(d.code)) {
-        for (final _TopLevel target in installs) {
+        for (final _Unit target in installs) {
           if (reached.add(target)) frontier.add(target);
         }
       }
     }
-    return reached.map((_TopLevel d) => d.code).join('\n');
+    return reached.map((_Unit d) => d.code).join('\n');
   }
 
   return <String>[
-    for (final _TopLevel c in constructorEntries)
-      if (_downloadsToDisk(closure(c))) c.name!,
-    for (final _TopLevel u in units)
-      if (!u.name!.startsWith('_') &&
+    for (final _Unit c in constructorEntries)
+      if (_downloadsToDisk(closure(c))) c.name,
+    for (final _Unit u in units)
+      if (!u.name.startsWith('_') &&
           !roots.contains(u) &&
           _downloadsToDisk(closure(u)))
-        u.name!,
+        u.name,
   ];
-}
-
-/// 类声明头里的超类型名（`extends` / `with` / `implements` / `on` 之后，去掉泛型实参）。
-Set<String> _superTypes(String header) {
-  String head = header;
-  final int brace = head.indexOf('{');
-  if (brace >= 0) head = head.substring(0, brace);
-  for (String prev = ''; prev != head;) {
-    prev = head;
-    head = head.replaceAll(RegExp(r'<[^<>]*>'), '');
-  }
-  final RegExpMatch? clause = RegExp(
-    r'\b(?:extends|with|implements|on)\b',
-  ).firstMatch(head);
-  if (clause == null) return const <String>{};
-  return <String>{
-    for (final RegExpMatch m in RegExp(
-      r'\b\w+\b',
-    ).allMatches(head.substring(clause.start)))
-      if (!const <String>{
-        'extends',
-        'with',
-        'implements',
-        'on',
-      }.contains(m.group(0)))
-        m.group(0)!,
-  };
 }
 
 /// 没标 `@visibleForOverriding` 的 `install` 覆写：返回 `路径 类名`。
-///
-/// 范围是 [sources] 里**全部** `ModelAsset` 子类型——直接或经中间类间接
-/// `extends` / `with` / `implements`（跨文件按类名求闭包）——不只本文件自己下载到盘
-/// 的 provider：把下载委托出去的 provider 一样能被库外拿具体类型直调 install，而
-/// analyzer 只看被调元素自己的注解。
 List<String> _openInstalls(Map<String, String> sources) {
-  final List<({String path, _TopLevel cls, Set<String> supers})>
-  types = <({String path, _TopLevel cls, Set<String> supers})>[
-    for (final MapEntry<String, String> file in sources.entries)
-      for (final _TopLevel d in _topLevelDeclarations(file.value))
-        if (d.name != null &&
-            RegExp(
-              r'^(?:abstract\s+|base\s+|final\s+|sealed\s+|interface\s+|mixin\s+)*'
-              r'(?:class|mixin)\s',
-            ).hasMatch(d.header))
-          (path: file.key, cls: d, supers: _superTypes(d.header)),
-  ];
+  final List<({String path, String name, AstNode node, Set<String> supers})>
+  types = <({String path, String name, AstNode node, Set<String> supers})>[];
+  for (final MapEntry<String, String> file in sources.entries) {
+    if (!file.value.contains('class ') && !file.value.contains('mixin ')) {
+      continue;
+    }
+    final DartSource parsed = DartSource(file.value);
+    for (final CompilationUnitMember d in parsed.unit.declarations) {
+      switch (d) {
+        case ClassDeclaration():
+          types.add((
+            path: file.key,
+            name: d.namePart.typeName.lexeme,
+            node: d,
+            supers: <String>{
+              if (d.extendsClause != null)
+                d.extendsClause!.superclass.name.lexeme,
+              for (final NamedType t
+                  in d.withClause?.mixinTypes ?? const <NamedType>[])
+                t.name.lexeme,
+              for (final NamedType t
+                  in d.implementsClause?.interfaces ?? const <NamedType>[])
+                t.name.lexeme,
+            },
+          ));
+        case MixinDeclaration():
+          types.add((
+            path: file.key,
+            name: d.name.lexeme,
+            node: d,
+            supers: <String>{
+              for (final NamedType t
+                  in d.onClause?.superclassConstraints ?? const <NamedType>[])
+                t.name.lexeme,
+              for (final NamedType t
+                  in d.implementsClause?.interfaces ?? const <NamedType>[])
+                t.name.lexeme,
+            },
+          ));
+        default:
+          break;
+      }
+    }
+  }
   final Set<String> assets = <String>{'ModelAsset'};
   for (bool grew = true; grew;) {
     grew = false;
-    for (final ({String path, _TopLevel cls, Set<String> supers}) t in types) {
-      if (t.supers.any(assets.contains) && assets.add(t.cls.name!)) {
+    for (final ({String path, String name, AstNode node, Set<String> supers}) t
+        in types) {
+      if (t.supers.any(assets.contains) && assets.add(t.name)) {
         grew = true;
       }
     }
   }
   return <String>[
-    for (final ({String path, _TopLevel cls, Set<String> supers}) t in types)
+    for (final ({String path, String name, AstNode node, Set<String> supers}) t
+        in types)
       if (t.supers.any(assets.contains))
-        for (final _TopLevel m in _classMembers(t.cls))
-          if (m.name == 'install' &&
-              !m.header.startsWith('static') &&
-              !_installMarkedVisibleForOverriding(m))
-            '${t.path} ${t.cls.name}',
+        for (final MethodDeclaration m in nodesOf<MethodDeclaration>(t.node))
+          if (m.name.lexeme == 'install' &&
+              !m.isStatic &&
+              !m.metadata.any(
+                (Annotation a) => a.name.name == 'visibleForOverriding',
+              ))
+            '${t.path} ${t.name}',
   ];
 }
 

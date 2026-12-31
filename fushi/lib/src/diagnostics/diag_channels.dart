@@ -68,6 +68,7 @@ class NativeEvidenceChannel {
   File? resolve({
     required bool isWindows,
     required String? localAppData,
+    String? testRoot,
     bool isLinux = false,
     String? xdgCacheHome,
     String? home,
@@ -77,6 +78,7 @@ class NativeEvidenceChannel {
         relativePath,
         isWindows: true,
         localAppData: localAppData,
+        testRoot: testRoot,
       );
     }
     final String? linuxRelative = linuxCacheRelativePath;
@@ -94,6 +96,7 @@ class NativeEvidenceChannel {
     return resolve(
       isWindows: Platform.isWindows,
       localAppData: env['LOCALAPPDATA'],
+      testRoot: env[kNativeTestRootEnvironment],
       isLinux: Platform.isLinux,
       xdgCacheHome: env['XDG_CACHE_HOME'],
       home: env['HOME'],
@@ -166,14 +169,50 @@ const List<NativeEvidenceChannel> kNativeEvidenceChannels =
       codeIntegrityChannel,
     ];
 
-/// `%LOCALAPPDATA%\<relative>`（仅 Windows；非 Windows / LOCALAPPDATA 缺失或为空返回 null）。
+/// native 端认的测试根环境变量（`crash_dump.cpp` / `wgc_log.cpp` 的 `GetEnvironmentVariableW`）。
+/// 只认环境变量：native 看不到同名 dart-define，只用 dart-define 隔离时它仍写在
+/// `%LOCALAPPDATA%` 下，读取端也得去那里找。
+const String kNativeTestRootEnvironment = 'FUSHI_TEST_ROOT';
+
+/// Windows 原生证据（文件或目录）的路径。[relative] 以 `Fushi\` 开头。与 native 写入端同一
+/// 判据：设了测试根（[testRoot]，[kNativeTestRootEnvironment] 的值）时是
+/// `<测试根>\logs\native\<Fushi 之下的部分>`，否则是 `%LOCALAPPDATA%\<relative>`。
+/// 非 Windows、或两个根都没有时返回 null。
+///
+/// 读取端必须跟着写入端走：读完要清空，只看 `%LOCALAPPDATA%` 会让测试实例读走并清掉
+/// 安装版的证据，自己的反而读不到（BUG-6905）。
+String? resolveWindowsEvidencePath(
+  String relative, {
+  required bool isWindows,
+  required String? localAppData,
+  required String? testRoot,
+}) {
+  assert(relative.startsWith(_kWindowsEvidencePrefix), relative);
+  if (!isWindows) return null;
+  if (testRoot != null && testRoot.isNotEmpty) {
+    return '$testRoot\\logs\\native\\'
+        '${relative.substring(_kWindowsEvidencePrefix.length)}';
+  }
+  if (localAppData == null || localAppData.isEmpty) return null;
+  return '$localAppData\\$relative';
+}
+
+const String _kWindowsEvidencePrefix = r'Fushi\';
+
+/// [resolveWindowsEvidencePath] 的文件形式。
 File? resolveLocalAppDataFile(
   String relative, {
   required bool isWindows,
   required String? localAppData,
+  required String? testRoot,
 }) {
-  if (!isWindows || localAppData == null || localAppData.isEmpty) return null;
-  return File('$localAppData\\$relative');
+  final String? path = resolveWindowsEvidencePath(
+    relative,
+    isWindows: isWindows,
+    localAppData: localAppData,
+    testRoot: testRoot,
+  );
+  return path == null ? null : File(path);
 }
 
 /// Linux 用户缓存目录，与 native `g_get_user_cache_dir()` 同一判定：`XDG_CACHE_HOME`
@@ -228,6 +267,7 @@ bool foldNativeEvidenceChannel(
   NativeEvidenceChannel channel, {
   required bool isWindows,
   required String? localAppData,
+  String? testRoot,
   required ErrorLogService sink,
   bool isLinux = false,
   String? xdgCacheHome,
@@ -236,6 +276,7 @@ bool foldNativeEvidenceChannel(
   final File? file = channel.resolve(
     isWindows: isWindows,
     localAppData: localAppData,
+    testRoot: testRoot,
     isLinux: isLinux,
     xdgCacheHome: xdgCacheHome,
     home: home,
@@ -266,6 +307,7 @@ Future<void> foldNativeEvidence() async {
         channel,
         isWindows: isWindows,
         localAppData: env['LOCALAPPDATA'],
+        testRoot: env[kNativeTestRootEnvironment],
         isLinux: isLinux,
         xdgCacheHome: env['XDG_CACHE_HOME'],
         home: env['HOME'],

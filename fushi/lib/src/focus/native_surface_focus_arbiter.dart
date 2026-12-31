@@ -46,9 +46,14 @@ abstract final class NativeSurfaceFocusArbiter {
   /// 引擎侧是一次空操作的 `SetFocus`，代价可忽略。
   static bool reclaimViewFocus(BuildContext? context) {
     if (context == null || !context.mounted) return false;
-    if (!DesktopForegroundGuard.isMainWindowForeground()) return false;
-    final FlutterView? view = View.maybeOf(context);
+    return reclaimFlutterViewFocus(View.maybeOf(context));
+  }
+
+  /// 直接为已持有的 [view] 请求 OS 键盘焦点（供 `State.dispose` 等 context 已失活、
+  /// 无法再向上查 [View.maybeOf] 的退场路径使用）。守卫与 [reclaimViewFocus] 同源。
+  static bool reclaimFlutterViewFocus(FlutterView? view) {
     if (view == null) return false;
+    if (!DesktopForegroundGuard.isMainWindowForeground()) return false;
     requestViewFocus(view);
     return true;
   }

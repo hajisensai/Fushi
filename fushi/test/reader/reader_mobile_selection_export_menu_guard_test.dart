@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
 import 'package:test/test.dart';
-import '../helpers/reader_engine_sources.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-1366：手机拖选选区菜单补「导出片段」守卫（自绘拖选 TODO-1317/BUG-624 的遗留缺口）。
 ///
@@ -18,13 +20,6 @@ import '../helpers/reader_engine_sources.dart';
 ///
 /// 真机触屏 WebView 才能跑真手势 + 菜单，故用 Dart 源码扫描钉死契约（与既有
 /// reader_longpress_selection_menu_guard / reader_mobile_context_menu_order_guard 同法）。
-String _between(String src, String startMarker, String endMarker) {
-  final int start = src.indexOf(startMarker);
-  final int end = src.indexOf(endMarker, start + startMarker.length);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-  expect(end, greaterThan(start), reason: '找不到 $endMarker（在 $startMarker 之后）');
-  return src.substring(start, end);
-}
 
 void main() {
   final String chrome = File(
@@ -33,11 +28,11 @@ void main() {
 
   group('① 手机拖选菜单补「导出片段」（同桌面 i18n key + 同音频门控）', () {
     test('_handleSelectionMenu 菜单项含 export + 查词 + 复制', () {
-      final String body = _between(
-        chrome,
-        'Future<void> _handleSelectionMenu(',
-        'Future<void> _clearReaderAppSelection(',
-      );
+      final String body = <String>[
+        '_handleSelectionMenu',
+        '_buildSelectionActionBar',
+        '_runSelectionAction',
+      ].map(DartSource(chrome).bodyCode).join('\n');
       expect(body, contains("'export'"), reason: '缺「导出片段」操作项');
       expect(
         body,
@@ -52,11 +47,11 @@ void main() {
     });
 
     test('switch export 分支复用后端 _exportAudiobookClip（经 selection-data 变体）', () {
-      final String body = _between(
-        chrome,
-        'Future<void> _handleSelectionMenu(',
-        'Future<void> _clearReaderAppSelection(',
-      );
+      final String body = <String>[
+        '_handleSelectionMenu',
+        '_buildSelectionActionBar',
+        '_runSelectionAction',
+      ].map(DartSource(chrome).bodyCode).join('\n');
       expect(body, contains("case 'export':"));
       expect(
         body,
@@ -70,11 +65,9 @@ void main() {
 
   group('② 拖选导出从 app 选区 payload 填状态（无原生选区）', () {
     test('_exportAudiobookClipFromSelectionData 填状态 + 走既有导出链', () {
-      final String body = _between(
+      final String body = DartSource(
         chrome,
-        'Future<void> _exportAudiobookClipFromSelectionData(',
-        'Future<void> _hideReaderSelectionHandles(',
-      );
+      ).bodyCode('_exportAudiobookClipFromSelectionData');
       expect(
         body,
         contains(
@@ -92,11 +85,9 @@ void main() {
 
   group('③ 桌面 / 原生选区路径零回归', () {
     test('_fillLookupStateFromNativeSelection 仍抽取原生选区夹带插图', () {
-      final String body = _between(
+      final String body = DartSource(
         chrome,
-        'Future<ReaderSelectionData?> _fillLookupStateFromNativeSelection(',
-        'Future<void> _fillLookupStateFromSelectionData(',
-      );
+      ).bodyCode('_fillLookupStateFromNativeSelection');
       expect(
         body,
         contains(
@@ -107,11 +98,9 @@ void main() {
     });
 
     test('桌面文字右键菜单仍 isWindowsPlatform 门控 + 走原生选区导出', () {
-      final String body = _between(
+      final String body = DartSource(
         chrome,
-        'Future<void> _showReaderTextContextMenu(',
-        'Future<void> _handleSelectionMenu(',
-      );
+      ).bodyCode('_showReaderTextContextMenu');
       expect(body, contains('isWindowsPlatform'), reason: '桌面右键菜单门控不得回退');
       expect(
         body,
@@ -123,27 +112,18 @@ void main() {
 
   group('④ 点空白取消残留拖选（自然清除路径）', () {
     test('onTapEmpty 清除 app 自绘选区', () {
-      final String webview = readReaderSources(
-        dart: const <String>[
-          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-        ],
+      final DartSource web = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
       );
-      final String chromePart = File(
-        'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
-      ).readAsStringSync();
-      final String handler = _between(
-        webview,
-        'case ReaderTapEmpty():',
-        'case ReaderVnBlankTap():',
+      final String handler = web.code(
+        nodesOf<SwitchMember>(
+          web.units.single,
+        ).singleWhere((m) => m.toSource().startsWith('case ReaderTapEmpty():')),
       );
       // 空白单击语义收口在 _handleReaderBlankTap（GitHub #3088：单击查词关闭时
       // 点正文也走它）。
       expect(handler, contains('_handleReaderBlankTap('));
-      final String body = _between(
-        chromePart,
-        'void _handleReaderBlankTap(',
-        'void _handleVnBlankTap()',
-      );
+      final String body = DartSource(chrome).bodyCode('_handleReaderBlankTap');
       expect(
         body,
         contains('_clearReaderAppSelection()'),

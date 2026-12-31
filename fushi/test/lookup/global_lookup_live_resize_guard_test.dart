@@ -25,19 +25,20 @@ void main() {
 
   test('① grip mousedown 先武装 live-fit 再进模态循环', () {
     // 先抹掉注释：被注释掉的 `// beginLiveResize();` 不算调用（变异实测抓过这条）。
-    final String code = maskComments(host);
-    final int grip = code.indexOf('function createResizeGrip() {');
-    expect(grip, isNot(-1));
-    final int arm = code.indexOf('beginLiveResize();', grip);
-    final int post = code.indexOf("postToHost('beginWindowResize', []);", grip);
+    final String code = methodBody(
+      host,
+      'function createResizeGrip()',
+      lexicon: SourceLexicon.js,
+    );
+    final int arm = code.indexOf('beginLiveResize();');
+    final int post = code.indexOf("postToHost('beginWindowResize', []);");
     expect(arm, isNot(-1), reason: 'grip mousedown 必须调用 beginLiveResize()');
     expect(post, isNot(-1));
     expect(arm < post, isTrue, reason: '武装必须在进模态循环之前');
     // 两者之间不得再有别的 postToHost（武装必须紧贴模态循环入口）。
-    final String between = code.substring(arm, post);
     expect(
-      between.contains('postToHost('),
-      isFalse,
+      code.indexOf('postToHost(', arm),
+      post,
       reason: '武装与进模态循环之间不得插其它 host 消息',
     );
   });
@@ -61,23 +62,29 @@ void main() {
   });
 
   test('③ WM_EXITSIZEMOVE 先 endLiveResize 再回报 windowMoved', () {
-    final int exit = window.indexOf('case WM_EXITSIZEMOVE: {');
-    expect(exit, isNot(-1));
-    final int end = window.indexOf('__globalLookupHost.endLiveResize();', exit);
-    final int moved = window.indexOf('"handler\\":\\"windowMoved\\"', exit);
+    final String code = maskComments(window);
+    final String exit = balancedBlockFrom(
+      code,
+      code.indexOf('case WM_EXITSIZEMOVE: {'),
+    );
+    final int end = exit.indexOf('__globalLookupHost.endLiveResize();');
+    final int moved = exit.indexOf(r'"handler\":\"windowMoved\"');
     expect(end, isNot(-1), reason: '松手必须解除 host 的 live-fit');
     expect(moved, isNot(-1));
     expect(end < moved, isTrue, reason: '先解除后回报：Dart 重排到达时 host 必须已不在 live 态');
   });
 
   test('④ renderStack 自己解除武装', () {
-    final String code = maskComments(host);
-    final int render = code.indexOf('function renderStack(payload) {');
-    expect(render, isNot(-1));
-    final int end = code.indexOf('endLiveResize();', render);
+    final String code = methodBody(
+      host,
+      'function renderStack(payload)',
+      lexicon: SourceLexicon.js,
+    );
+    final int end = code.indexOf('endLiveResize();');
+    final int measure = code.indexOf('applyOriginFloor(');
     expect(end, isNot(-1));
     expect(
-      end - render < 400,
+      end < measure,
       isTrue,
       reason: 'endLiveResize 必须在 renderStack 开头（Dart 权威 frame 接管前）',
     );

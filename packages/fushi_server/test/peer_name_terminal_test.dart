@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
@@ -127,6 +128,49 @@ void main() {
     expect(code, 0);
     expect(out.text.toString(), contains('peer-1'));
     expectOneSafeLine(out.text.toString());
+  });
+
+  test('fushi_server pair ls：签给浏览器扩展的那一行标出来，设备的不标', () async {
+    final CommandHarness h = await CommandHarness.create();
+    addTearDown(h.dispose);
+    await Directory(p.join(h.dataDir, 'support')).create(recursive: true);
+    final FushiDatabase db = h.openDb();
+    await db.upsertPairedPeer(
+      FushiPairedPeersCompanion.insert(
+        peerId: 'peer-1',
+        token: 'tok',
+        pairedAtMs: 1,
+      ),
+    );
+    final String token = (await insertBrowserExtensionToken(
+      db,
+      name: 'Chrome',
+      now: DateTime.now(),
+    )).token;
+    final List<String> stored = <String>[
+      for (final FushiPairedPeerRow row in await db.getPairedPeers()) row.token,
+    ];
+    await db.close();
+    final _Capture out = _Capture();
+    final int code = await IOOverrides.runZoned(
+      () => runFushiServerCli(<String>['-c', h.configFile.path, 'pair', 'ls']),
+      stdout: () => out,
+    );
+    expect(code, 0);
+    final List<String> lines = const LineSplitter().convert('${out.text}');
+    final RegExp mark = RegExp(r'\[(浏览器扩展|browser extension)\]');
+    expect(
+      lines.singleWhere((String l) => l.contains('legacy-extension-')),
+      contains(mark),
+    );
+    expect(
+      lines.singleWhere((String l) => l.contains('peer-1')),
+      isNot(contains(mark)),
+    );
+    for (final String secret in <String>[token, ...stored]) {
+      if (secret == 'tok') continue; // 设备行的假口令，短到会撞上普通单词。
+      expect('${out.text}', isNot(contains(secret)));
+    }
   });
 
   group('ctl', () {

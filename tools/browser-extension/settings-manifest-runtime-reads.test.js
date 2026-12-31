@@ -207,3 +207,19 @@ test('toggle / toggleDefault：显式布尔优先，其余回落描述表缺省�
   // 不可枚举：生成器 / Object.keys 只看到 JSON 区块里的四节。
   assert.deepStrictEqual(Object.keys(MANIFEST), ['toggles', 'selects', 'subtitleStyle', 'videoShortcuts']);
 });
+
+test('select / selectDefault：取值表内的字符串优先，存量布尔 true 读成 legacyTrue，其余回落缺省；未知键直接抛', () => {
+  for (const [key, spec] of Object.entries(MANIFEST.selects)) {
+    assert.strictEqual(MANIFEST.selectDefault(key), spec.default);
+    for (const saved of [undefined, {}, { [key]: '' }, { [key]: 3 }, { [key]: false }]) {
+      assert.strictEqual(MANIFEST.select(saved, key), spec.default, key);
+    }
+    assert.strictEqual(MANIFEST.select({ [key]: true }, key), spec.legacyTrue || spec.default, key);
+    if (!spec.options) continue;
+    assert.ok(spec.options.includes(spec.default), key);
+    for (const option of spec.options) assert.strictEqual(MANIFEST.select({ [key]: option }, key), option);
+    assert.strictEqual(MANIFEST.select({ [key]: 'bogus' }, key), spec.default);
+  }
+  assert.strictEqual(MANIFEST.select({ subtitleOverlayBlur: true }, 'subtitleOverlayBlur'), 'both');
+  assert.throws(() => MANIFEST.select({}, 'noSuchSelect'), /unknown select/);
+});

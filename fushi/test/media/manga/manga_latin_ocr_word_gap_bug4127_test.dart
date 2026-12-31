@@ -59,8 +59,10 @@ void main() {
 
   /// `<p class="ocr-box">` 内部的子节点序列：字格 span 的文字 / 字格之间的裸文本。
   List<Map<String, String>> itemsOf(String html) {
-    final int open = html.indexOf('>', html.indexOf('<p class="ocr-box"')) + 1;
-    final String inner = html.substring(open, html.indexOf('</p>', open));
+    final String inner = RegExp(
+      r'<p class="ocr-box"[^>]*>(.*?)</p>',
+      dotAll: true,
+    ).firstMatch(html)!.group(1)!;
     return <Map<String, String>>[
       for (final RegExpMatch m in RegExp(
         r'<span class="ocr-char"[^>]*>([^<]*)</span>|([^<]+)',
@@ -135,11 +137,20 @@ void main() {
       expect(mangaJoinOcrText(<String>['LET-', 'TER']), 'LETTER');
       expect(mangaJoinOcrText(<String>['日本語の', '勉強です。']), '日本語の勉強です。');
       expect(mangaJoinOcrText(<String>['。', 'OK']), '。OK');
+      expect(mangaJoinOcrText(<String>['नमस्ते', 'दुनिया']), 'नमस्ते दुनिया');
+      expect(
+        mangaJoinOcrText(<String>['मैं कल गया।', 'तुम आओ']),
+        'मैं कल गया। तुम आओ',
+      );
 
       final String html = htmlOf(
         blockOf(<String>['IT IS BEEN SO', 'LONG SINCE']),
       );
       expect(html, contains('data-manga-sentence="IT IS BEEN SO LONG SINCE"'));
+      final String hindiHtml = htmlOf(
+        blockOf(<String>['मैं कल', 'बाज़ार गया।'], supplyRegions: false),
+      );
+      expect(hindiHtml, contains('data-manga-sentence="मैं कल बाज़ार गया।"'));
     });
 
     test('点词保留词界并扫描完整词组（executes reader selection script via node）', () async {

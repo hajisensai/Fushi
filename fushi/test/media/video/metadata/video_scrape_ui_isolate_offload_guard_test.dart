@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../../helpers/dart_decl_ast.dart';
 
 /// BUG-2577 源码守卫：「按作品归类 + 刮削」导入在手机上整机冻结 / 被系统杀掉，
 /// 根因是几段十万级数据的解析、建索引与打分全跑在 UI isolate 上。修复后这些
@@ -114,17 +115,12 @@ void main() {
     late String src;
     setUpAll(() => src = page.readAsStringSync());
 
-    String bodyOf(String signature) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-      final int next = src.indexOf('\n  void ', start + signature.length);
-      return src.substring(start, next < 0 ? src.length : next);
-    }
-
     test(
       '_onLibraryUidSetChanged is throttled instead of refreshing per row',
       () {
-        final String body = bodyOf('void _onLibraryUidSetChanged()');
+        final String body = DartSource(
+          src,
+        ).declarationCode('_onLibraryUidSetChanged');
         expect(body.contains('_libraryUidSetRefreshInterval'), isTrue);
         expect(
           body.contains('_refresh()'),

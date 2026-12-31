@@ -37,6 +37,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
 import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart';
+import 'package:fushi/src/media/downloads/download_action_feedback.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
 import 'package:fushi/src/pages/implementations/download_relocate_dialog.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
@@ -541,17 +542,17 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     controller.animateTo(target);
   }
 
+  /// 任务动作用的下载管线；没有时抛，由任务面板的失败提示 / 批量报告告诉用户。
+  VideoDownloadPipelineService get _requirePipeline => requireDownloadPipeline(
+    ref.read(downloadCenterProvider).full.videoDownloadPipelineService,
+  );
+
   /// 下载任务「改名 / 移动」（TODO-1961-c+d）：从任务绑定的后端现取保存位置与
   /// 文件列表 → 用户在对话框里选 → 交给管线 [VideoDownloadPipelineService.relocateJob]
   /// （引擎先动、成了再迁库）。三种结局分开提示：引擎失败什么都没变；库失败是
   /// 磁盘已动、库还指着旧路径，用户必须知道。
   Future<void> _relocateDownloadJob(VideoDownloadJobRow job) async {
-    final VideoDownloadPipelineService? pipeline = ref
-        .read(appProvider)
-        .downloadCenter
-        .full
-        .videoDownloadPipelineService;
-    if (pipeline == null) return;
+    final VideoDownloadPipelineService pipeline = _requirePipeline;
     final VideoDownloadJobDetails details = await pipeline.loadJobDetails(
       job.jobId,
     );
@@ -596,12 +597,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   Future<void> _importDownloadJobWhileDownloading(
     VideoDownloadJobRow job,
   ) async {
-    final VideoDownloadPipelineService? pipeline = ref
-        .read(downloadCenterProvider)
-        .full
-        .videoDownloadPipelineService;
-    if (pipeline == null) return;
-    final VideoDownloadEarlyImport outcome = await pipeline
+    final VideoDownloadEarlyImport outcome = await _requirePipeline
         .importWhileDownloading(job.jobId);
     if (!mounted) return;
     _showDownloadSnack(switch (outcome) {
@@ -1064,49 +1060,21 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           .full
           .videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
-        await ref
-            .read(appProvider)
-            .downloadCenter
-            .full
-            .videoDownloadPipelineService
-            ?.retryJob(job.jobId);
+        await _requirePipeline.retryJob(job.jobId);
       },
       // 继续 / 停做种 / 续做种都是整批形态：批量
       // 整批共用一次后端枚举（HBK-AUDIT-025）。
       onResume: (List<VideoDownloadJobRow> jobs) async =>
-          await ref
-              .read(appProvider)
-              .downloadCenter
-              .full
-              .videoDownloadPipelineService
-              ?.resumeJobs(_jobIds(jobs)) ??
-          const <String, Object>{},
+          _requirePipeline.resumeJobs(_jobIds(jobs)),
       onCancel: (VideoDownloadJobRow job) async {
-        await ref
-            .read(appProvider)
-            .downloadCenter
-            .full
-            .videoDownloadPipelineService
-            ?.cancelJob(job.jobId);
+        await _requirePipeline.cancelJob(job.jobId);
       },
       // 已完成仍做种的任务：停 / 续做种，走任务
       // 自己绑定的后端（BUG-5072）。
       onPauseSeeding: (List<VideoDownloadJobRow> jobs) async =>
-          await ref
-              .read(appProvider)
-              .downloadCenter
-              .full
-              .videoDownloadPipelineService
-              ?.pauseSeedingJobs(_jobIds(jobs)) ??
-          const <String, Object>{},
+          _requirePipeline.pauseSeedingJobs(_jobIds(jobs)),
       onResumeSeeding: (List<VideoDownloadJobRow> jobs) async =>
-          await ref
-              .read(appProvider)
-              .downloadCenter
-              .full
-              .videoDownloadPipelineService
-              ?.resumeSeedingJobs(_jobIds(jobs)) ??
-          const <String, Object>{},
+          _requirePipeline.resumeSeedingJobs(_jobIds(jobs)),
       onPairAudiobook: (VideoDownloadJobRow job) async {
         await _pairDownloadedAudiobook(job);
       },
@@ -1131,12 +1099,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           .full
           .torrentNetworkIssue,
       onSetPriority: (VideoDownloadJobRow job, int priority) async {
-        final pipeline = ref
-            .read(appProvider)
-            .downloadCenter
-            .full
-            .videoDownloadPipelineService;
-        await pipeline?.setJobPriority(job.jobId, priority);
+        await _requirePipeline.setJobPriority(job.jobId, priority);
       },
       locationLoader: (VideoDownloadJobRow job) async {
         final pipeline = ref

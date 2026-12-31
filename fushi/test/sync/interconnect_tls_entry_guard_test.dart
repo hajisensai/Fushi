@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 
@@ -10,6 +11,7 @@ import 'sync_settings_schema_source_corpus.dart';
 /// TOFU 指纹）、或把发现列表配对退回 v1 明文直连，analyze / 现有 sync 单测都不会
 /// 红。此守卫在最强可落地层（源码切片）钉住三条接线。
 void main() {
+  final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
   late String source;
 
   setUpAll(() {
@@ -71,15 +73,10 @@ void main() {
   });
 
   test('gap②：_toggleUrl 用 copyWith 保留 TOFU 指纹/展示名', () {
-    final int start = source.indexOf(
-      'Future<void> _toggleUrl(int index) async {',
+    final String toggle = schema.bodyCode(
+      '_toggleUrl',
+      owner: '_FushiServerConfigWidgetState',
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '_toggleUrl 丢失');
-    final int end = source.indexOf(
-      'Future<void> _deleteUrl(int index) async {',
-    );
-    expect(end, greaterThan(start));
-    final String toggle = source.substring(start, end);
     expect(
       toggle.contains('u.copyWith(enabled: !u.enabled)'),
       isTrue,
@@ -93,13 +90,7 @@ void main() {
   });
 
   test('发现列表配对走 v2：探测 scheme → 共享 _runPairingV2，老 host 回落 v1', () {
-    final int start = source.indexOf(
-      'Future<void> _connectToDevice(FushiDevice device) async {',
-    );
-    expect(start, greaterThanOrEqualTo(0), reason: '_connectToDevice 丢失');
-    final int end = source.indexOf('String _pairDeniedMessage(String body) {');
-    expect(end, greaterThan(start));
-    final String connect = source.substring(start, end);
+    final String connect = schema.bodyCode('_connectToDevice');
     // scheme 选择 + 探测（TXT tls 标志 + /api/ping 定案）。
     expect(
       connect.contains('await probeDiscoveredPairingEndpointDetailed('),

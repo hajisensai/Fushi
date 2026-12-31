@@ -421,6 +421,7 @@ jobs:
           /fushi/test/pages/
           /fushi/test_driver/
           /fushi/tool/
+          /native/*/src/parse/fold.rs
           /packages/*/pubspec.yaml
           /packages/*/lib/
           /third_party/*/pubspec.yaml

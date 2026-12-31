@@ -9,6 +9,8 @@ import 'package:analyzer/dart/ast/ast.dart'
         ClassDeclaration,
         FieldDeclaration,
         MethodDeclaration,
+        NamedType,
+        TypeAnnotation,
         VariableDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -72,6 +74,42 @@ Set<String> _overriddenMembers(ClassDeclaration cls) {
   return out;
 }
 
+/// [type] 是非空具名类型 [name]。
+bool _isNonNullType(TypeAnnotation? type, String name) =>
+    type is NamedType && type.name.lexeme == name && type.question == null;
+
+/// [type] 是 `Future<bool>`（内外都非空）。
+bool _isFutureBool(TypeAnnotation? type) {
+  if (!_isNonNullType(type, 'Future')) return false;
+  final List<TypeAnnotation>? args =
+      (type! as NamedType).typeArguments?.arguments;
+  return args != null &&
+      args.length == 1 &&
+      _isNonNullType(args.single, 'bool');
+}
+
+/// 基类里同时声明了 `bool get supports<X>` 与 `Future<bool> probe<X>()` 的能力名 `<X>`。
+Set<String> _capabilityPairs(ClassDeclaration cls) {
+  final Set<String> supports = <String>{};
+  final Set<String> probes = <String>{};
+  for (final MethodDeclaration m in nodesOf<MethodDeclaration>(cls)) {
+    final String name = m.name.lexeme;
+    if (m.isGetter &&
+        _isNonNullType(m.returnType, 'bool') &&
+        name.startsWith('supports') &&
+        name.length > 'supports'.length) {
+      supports.add(name.substring('supports'.length));
+    } else if (!m.isGetter &&
+        !m.isSetter &&
+        _isFutureBool(m.returnType) &&
+        name.startsWith('probe') &&
+        name.length > 'probe'.length) {
+      probes.add(name.substring('probe'.length));
+    }
+  }
+  return probes.intersection(supports);
+}
+
 /// [source] 里所有 `class Name extends DelegatingAnkiRepository` 的类及其 `@override` 成员集。
 Map<String, Set<String>> _delegatingSubclasses(String source) {
   final DartSource ast = DartSource(source);
@@ -104,23 +142,17 @@ void main() {
 
   test('装饰器子类改了静态能力位就必须同时覆盖对应探测', () {
     expect(baseFile.existsSync(), isTrue, reason: '找不到 BaseAnkiRepository');
-    final String baseSource = baseFile.readAsStringSync();
+    final ClassDeclaration baseClass =
+        DartSource.file(baseFile.path).typeDeclaration('BaseAnkiRepository')
+            as ClassDeclaration;
 
     // 基类里成对的 supports<X> / probe<X>。
-    final Set<String> pairs = <String>{
-      for (final RegExpMatch m in RegExp(
-        r'Future<bool>\s+probe(\w+)\(',
-      ).allMatches(baseSource))
-        if (RegExp(
-          'bool\\s+get\\s+supports${m.group(1)}\\b',
-        ).hasMatch(baseSource))
-          m.group(1)!,
-    };
-    // 空壳自检：至少有重排与媒体维护两对，解析不出来说明正则失效、守卫恒绿。
+    final Set<String> pairs = _capabilityPairs(baseClass);
+    // 空壳自检：至少有重排与媒体维护两对，解析不出来说明 AST 提取失效、守卫恒绿。
     expect(
       pairs,
       containsAll(<String>['DeckReposition', 'MediaMaintenance']),
-      reason: '只解析出 $pairs，基类成对能力的正则大概率没匹配上',
+      reason: '只解析出 $pairs，基类成对能力的声明提取大概率没匹配上',
     );
 
     // 装饰器基类本身必须两者都委派（否则子类不覆盖时连 inner 都问不到）。

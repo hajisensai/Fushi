@@ -19,6 +19,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   const double userBase = 75;
@@ -147,13 +148,7 @@ void main() {
     ).readAsStringSync();
 
     test('_paddingFor 的底部基线走真相源，不得退回裸 max(userBase, scaledMarginV)', () {
-      final int fn = src.indexOf('EdgeInsets _paddingFor(');
-      expect(fn, greaterThanOrEqualTo(0));
-      // 方法体结束 = 第 2 列独占一行的 `}`：dart format 把多参数签名的 `}) {` 也放在
-      // 第 2 列，裸 `\n  }` 会误停在参数列表尾。
-      final int fnEnd = src.indexOf(RegExp(r'\n  \}\r?\n'), fn);
-      expect(fnEnd, greaterThan(fn));
-      final String body = src.substring(fn, fnEnd);
+      final String body = DartSource(src).bodyCode('_paddingFor');
       expect(
         body,
         contains('resolveBottomBaseline('),
@@ -171,11 +166,7 @@ void main() {
     });
 
     test('_positionKey 的基线桶判据也走同一个真相源', () {
-      final int fn = src.indexOf('String _positionKey(');
-      expect(fn, greaterThanOrEqualTo(0));
-      final int fnEnd = src.indexOf(RegExp(r'\n  \}\r?\n'), fn);
-      expect(fnEnd, greaterThan(fn));
-      final String body = src.substring(fn, fnEnd);
+      final String body = DartSource(src).bodyCode('_positionKey');
       expect(
         body,
         contains('isBaselineBucketMarginV('),

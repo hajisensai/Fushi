@@ -69,10 +69,17 @@ void main() {
       final String code = _stripHashComments(
         _read('native/fushi_torrent/CMakeLists.txt'),
       );
-      final int start = code.indexOf('if(ANDROID)');
-      expect(start, isNonNegative);
-      final int end = code.indexOf('endif()', start);
-      final String android = code.substring(start, end);
+      final Iterable<String> lines = code
+          .split('\n')
+          .map((String line) => line.trim());
+      final Iterable<String> section = lines.skipWhile(
+        (String line) => line != 'if(ANDROID)',
+      );
+      expect(section, isNotEmpty);
+      expect(section, contains('endif()'));
+      final String android = section
+          .takeWhile((String line) => line != 'endif()')
+          .join('\n');
       expect(
         android.contains('-Wl,--exclude-libs,ALL'),
         isTrue,

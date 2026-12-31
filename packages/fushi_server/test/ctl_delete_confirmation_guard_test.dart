@@ -61,6 +61,7 @@ void main() {
         'backup rm',
         'profiles rm',
         'pairing revoke',
+        'pairing extensions revoke',
         'device-backups rm',
         'progress-only rm',
         'jobs rm',

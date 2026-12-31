@@ -332,8 +332,8 @@ mixin AnkiNoteComposer {
   /// 此前这段两级 firstWhereOrNull 在 AnkiConnect / AnkiDroid / AnkiMobile 三个
   /// mine 路径各复制一份；解析结果的 `name` 现在还要随 [MineOutcome.success] 带回
   /// 成功 toast（toast 不再从 `selectedDeckName` 字段猜——旧存档只有 id 时它是
-  /// null，但按 id 照样落卡成功，表现为「已添加到『』」空引号）。
-  @protected
+  /// null，但按 id 照样落卡成功，表现为「已添加到『』」空引号）。服务端也用它说明「此刻落不落得下
+  /// 卡」，所以是公开的。
   AnkiDeck? resolveSelectedDeck(AnkiSettings settings) =>
       settings.availableDecks.firstWhereOrNull(
         (AnkiDeck d) => d.id == settings.selectedDeckId,

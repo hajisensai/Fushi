@@ -46,9 +46,7 @@ void main() {
       );
       expect(
         src,
-        contains(
-          '_controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout',
-        ),
+        contains('_controlLayoutNotifier.value = _prefs.videoControlLayout'),
       );
       // BUG-391 r4/r5 (TODO-771)：control bar 从
       // ValueListenableBuilder<VideoControlLayout> 改为 ListenableBuilder +

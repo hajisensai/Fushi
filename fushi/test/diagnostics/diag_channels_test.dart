@@ -19,6 +19,7 @@ void main() {
           r'Fushi\x.log',
           isWindows: false,
           localAppData: r'C:\x',
+          testRoot: null,
         ),
         isNull,
       );
@@ -27,6 +28,7 @@ void main() {
           r'Fushi\x.log',
           isWindows: true,
           localAppData: null,
+          testRoot: null,
         ),
         isNull,
       );
@@ -35,6 +37,7 @@ void main() {
           r'Fushi\x.log',
           isWindows: true,
           localAppData: '',
+          testRoot: null,
         ),
         isNull,
       );
@@ -46,8 +49,80 @@ void main() {
           r'Fushi\x.log',
           isWindows: true,
           localAppData: r'C:\ad',
+          testRoot: null,
         )?.path,
         r'C:\ad\Fushi\x.log',
+      );
+    });
+
+    test('设了测试根（非空）→ <测试根>/logs/native，不看 LOCALAPPDATA', () {
+      for (final String? local in <String?>[r'C:\ad', null]) {
+        expect(
+          resolveLocalAppDataFile(
+            r'Fushi\crashdumps\x.log',
+            isWindows: true,
+            localAppData: local,
+            testRoot: r'D:\it',
+          )?.path,
+          r'D:\it\logs\native\crashdumps\x.log',
+        );
+      }
+      expect(
+        resolveLocalAppDataFile(
+          r'Fushi\x.log',
+          isWindows: true,
+          localAppData: r'C:\ad',
+          testRoot: '',
+        )?.path,
+        r'C:\ad\Fushi\x.log',
+        reason: '空变量按没设处理，与 native 的 len == 0 同一判据',
+      );
+      expect(
+        resolveLocalAppDataFile(
+          r'Fushi\x.log',
+          isWindows: false,
+          localAppData: r'C:\ad',
+          testRoot: r'D:\it',
+        ),
+        isNull,
+      );
+    });
+
+    test('测试根下的目录段与两处 native 写入端源码一致', () {
+      List<String> segmentsOf(String path, String signature) =>
+          RegExp(r'L"\\\\([A-Za-z0-9_.]+)"')
+              .allMatches(
+                maskComments(
+                  methodBody(File(path).readAsStringSync(), signature),
+                ),
+              )
+              .map((RegExpMatch m) => m.group(1)!)
+              .toList();
+      String dartPath(String relative) => resolveLocalAppDataFile(
+        relative,
+        isWindows: true,
+        localAppData: null,
+        testRoot: 'R',
+      )!.path;
+      expect(
+        dartPath(r'Fushi\crashdumps'),
+        <String>[
+          'R',
+          ...segmentsOf(
+            'windows/runner/crash_dump.cpp',
+            'bool ResolveTestCrashDumpDirectory(wchar_t* dir)',
+          ),
+        ].join(r'\'),
+      );
+      expect(
+        dartPath(wgcCaptureChannel.relativePath),
+        <String>[
+          'R',
+          ...segmentsOf(
+            '../packages/flutter_inappwebview_windows/windows/utils/wgc_log.cpp',
+            'std::wstring TestLogFilePath()',
+          ),
+        ].join(r'\'),
       );
     });
   });
@@ -227,6 +302,34 @@ void main() {
       );
       expect(hang.readAsStringSync(), isEmpty);
       expect(wgc.readAsStringSync(), isEmpty);
+    });
+
+    test('设了测试根：折入测试根下的证据，LOCALAPPDATA 下安装版的原样留着', () {
+      final File installed = seed(hangWatchdogChannel, 'installed stalled');
+      final String root = '${tmp.path}/testroot';
+      final File own = hangWatchdogChannel.resolve(
+        isWindows: true,
+        localAppData: tmp.path,
+        testRoot: root,
+      )!;
+      own.parent.createSync(recursive: true);
+      own.writeAsStringSync('own stalled');
+      expect(
+        foldNativeEvidenceChannel(
+          hangWatchdogChannel,
+          isWindows: true,
+          localAppData: tmp.path,
+          testRoot: root,
+          sink: ErrorLogService.instance,
+        ),
+        isTrue,
+      );
+      expect(
+        ErrorLogService.instance.entries.single.error,
+        endsWith('own stalled'),
+      );
+      expect(own.readAsStringSync(), isEmpty);
+      expect(installed.readAsStringSync(), 'installed stalled');
     });
 
     test('非 Windows 不折入', () {

@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 游戏内嵌查词冷启动预热：会话开门时把静态段先送进卡片宿主页，首查不再现场
 /// 建窗 + 灌几十 MB 静态段。宿主侧行为由 `global_lookup_host_test.mjs` 覆盖，这里钉
 /// Dart 侧脚本形状与两条记账 / 触发纪律。
@@ -34,13 +36,9 @@ void main() {
   });
 
   test('预热在平台调用完成且路由仍有效之后才记账', () {
-    final String source = File(
+    final String body = DartSource.file(
       'lib/src/lookup/global_lookup_controller.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf('Future<void> _prewarmHostStatic(');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('\n  }\n', start);
-    final String body = source.substring(start, end);
+    ).bodyCode('_prewarmHostStatic');
     final int render = body.indexOf('GlobalLookupChannel.render(');
     final int valid = body.indexOf('GlobalLookupChannel.isRouteValid(route)');
     final int commit = body.indexOf('_hostStaticRevisions.commit(');
@@ -50,21 +48,19 @@ void main() {
   });
 
   test('只在门刚打开、没有卡片也没有排队查词时预热', () {
-    final String source = File(
+    final DartSource source = DartSource.file(
       'lib/src/lookup/gal_ingame_lookup_controller.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf('void _prewarmCardIfIdle()');
-    expect(start, isNonNegative);
-    final String body = source.substring(
-      start,
-      source.indexOf('\n  }\n', start),
     );
+    final String body = source.bodyCode('_prewarmCardIfIdle');
     expect(body, contains('_activeRoute != null'));
     expect(body, contains('_pendingLookup != null'));
     expect(body, contains('++_lookupRouteEpoch'));
     expect(
-      source,
-      contains('if (admitted && nativeAccepted) _prewarmCardIfIdle();'),
+      hasStatement(
+        source.body('_syncProviderAdmissionTarget'),
+        'if (admitted && nativeAccepted) _prewarmCardIfIdle();',
+      ),
+      isTrue,
     );
   });
 
@@ -76,17 +72,9 @@ void main() {
       overlay,
       contains('GlobalLookupController.instance.prewarmDesktopStatic()'),
     );
-    final String controller = File(
+    final String body = DartSource.file(
       'lib/src/lookup/global_lookup_controller.dart',
-    ).readAsStringSync();
-    final int start = controller.indexOf(
-      'Future<void> prewarmDesktopStatic() async {',
-    );
-    expect(start, isNonNegative);
-    final String body = controller.substring(
-      start,
-      controller.indexOf('\n  }\n', start),
-    );
+    ).bodyCode('prewarmDesktopStatic');
     final int showing = body.indexOf('GlobalLookupChannel.isShowing()');
     final int prewarm = body.indexOf('_prewarmHostStatic(');
     expect(showing, isNonNegative);

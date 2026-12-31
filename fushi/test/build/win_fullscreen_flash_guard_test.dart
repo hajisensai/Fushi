@@ -133,9 +133,12 @@ void main() {
         isTrue,
       );
 
-      final int exitAt = body.indexOf('} else {');
-      expect(exitAt, isNonNegative);
-      final String enter = body.substring(0, exitAt);
+      final int branch = body.indexOf('if (fullscreen) {');
+      expect(branch, isNonNegative);
+      final String enter = balancedBlockFrom(body, 0, openSearchFrom: branch);
+      final int exitAt = enter.length;
+      expect(body.startsWith(' else {', exitAt), isTrue);
+
       expect(
         enter.contains('ShowWindow('),
         isFalse,
@@ -428,10 +431,10 @@ void main() {
       );
       final int claimAt = titleBar.indexOf('OpaqueWindowContentClaim(');
       expect(claimAt, isNonNegative, reason: 'the root frame declares');
-      final String claimCall = titleBar.substring(
-        claimAt,
-        titleBar.indexOf(');', claimAt),
-      );
+      final String claimCall = enclosingCall(
+        titleBar,
+        claimAt + 'OpaqueWindowContentClaim('.length,
+      ).text;
       expect(
         claimCall.contains('enabled: underlay || frameColor.a >= 1.0'),
         isTrue,

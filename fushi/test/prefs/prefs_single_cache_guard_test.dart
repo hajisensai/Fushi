@@ -5,6 +5,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show FieldDeclaration, NamedType, TypeAnnotation, VariableDeclaration;
 import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -30,10 +32,19 @@ import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
+
+bool _isStringKeyedMapType(TypeAnnotation? type) {
+  if (type is! NamedType || type.name.lexeme != 'Map') return false;
+  final List<TypeAnnotation>? args = type.typeArguments?.arguments;
+  if (args == null || args.isEmpty) return false;
+  final TypeAnnotation first = args.first;
+  return first is NamedType && first.name.lexeme == 'String';
+}
 
 /// 偏好只有一份进程内缓存、「整体换了一份」只有一个事件（架构重构 F2 / F4）。
 ///
@@ -499,13 +510,14 @@ void main() {
       // 五个视图（偏好仓库、主题、媒体源、阅读器设置、服务端）以前各存一份整表副本，字段
       // 名各不相同（_prefCache / _prefs / _preferences / _cache）。按字段名禁写不住，所以钉
       // 「这些文件里以 String 为键的私有 Map 字段只有名单上这几个」，名单上的都不是偏好值。
-      final RegExp mapField = RegExp(
-        r'^\s+(?:static\s+|late\s+|final\s+)*Map<String,[^;=()]*?\s(_\w+)\s*(?:=|;)',
-        multiLine: true,
-      );
       const Map<String, Set<String>> allowed = <String, Set<String>>{
-        // 调用方显式换上的别的配置的快照（applyPrefsSnapshot），不跟 live 偏好走。
-        'lib/src/reader/reader_settings.dart': <String>{'_detached'},
+        // `_detached`：调用方显式换上的别的配置的快照（applyPrefsSnapshot），不跟 live 偏好走；
+        // `_faceWeightCache`：字体文件头 (mtime, size) → FontFaceWeight 缓存，不是偏好值
+        // （值类型是记录且折行，旧正则认不出，迁 AST 后一并纳入登记）。
+        'lib/src/reader/reader_settings.dart': <String>{
+          '_detached',
+          '_faceWeightCache',
+        },
         'lib/src/media/media_source.dart': <String>{},
         'lib/src/models/preferences_repository.dart': <String>{},
         // 背景图文件是否存在的探测结果、旧主题键的替换表：都不是偏好行。
@@ -516,9 +528,14 @@ void main() {
         '../packages/fushi_server/lib/src/server_prefs.dart': <String>{},
       };
       for (final MapEntry<String, Set<String>> e in allowed.entries) {
+        final DartSource ast = DartSource.file(e.key);
         final Set<String> actual = <String>{
-          for (final RegExpMatch m in mapField.allMatches(_code(File(e.key))))
-            m.group(1)!,
+          for (final FieldDeclaration field in nodesOf<FieldDeclaration>(
+            ast.unit,
+          ))
+            if (_isStringKeyedMapType(field.fields.type))
+              for (final VariableDeclaration v in field.fields.variables)
+                if (v.name.lexeme.startsWith('_')) v.name.lexeme,
         };
         expect(
           actual,

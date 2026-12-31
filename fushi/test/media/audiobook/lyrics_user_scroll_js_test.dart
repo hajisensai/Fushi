@@ -6,6 +6,8 @@ import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
+import 'package:html/parser.dart' as html;
+import '../../helpers/source_guard.dart';
 
 /// 反馈 0rvPl6s6tR：歌词模式没碰屏幕也会「自动对齐中断、弹出跟随音频」。根因是「免判窗口（150 ms）之外的
 /// scroll 一律算用户手动滚」——设备忙时自动跟随那一帧的 scroll 事件迟到、视口变化 / 重排钳位也发 scroll，
@@ -48,14 +50,6 @@ String _doc() => LyricsModeHtml.generate(
   theme: _theme,
 );
 
-String _between(String doc, String start, String end) {
-  final int from = doc.indexOf(start);
-  if (from < 0) throw StateError('生成文档里找不到 $start');
-  final int to = doc.indexOf(end, from);
-  if (to < 0) throw StateError('生成文档里找不到 $end');
-  return doc.substring(from, to + end.length);
-}
-
 Future<void> _runJs(String code) async {
   final Directory dir = Directory.systemTemp.createTempSync('lyrics-scroll-');
   try {
@@ -72,11 +66,25 @@ Future<void> _runJs(String code) async {
 
 void main() {
   test('没有用户输入的 scroll 不进浏览态（迟到的程序化滚动 / 重排）；触摸、指针拖动、键盘才算', () async {
-    final String js = _between(
-      _doc(),
+    final String script = html
+        .parse(_doc())
+        .querySelectorAll('script')
+        .map((e) => e.text)
+        .join('\n');
+    final int start = anchorIndex(
+      script,
       'var _LY_USER_INPUT_MS',
-      "_lyBrowseDiag('ignored-scroll', now);\n  }\n}, {passive: true, capture: true});",
+      lexicon: SourceLexicon.js,
     );
+    final EnclosingCall listener = enclosingCallOf(
+      script,
+      "'scroll', function()",
+      searchFrom: start,
+    );
+    expect(listener.name, 'document.addEventListener');
+    expect(listener.text, contains("_lyBrowseDiag('ignored-scroll', now)"));
+    expect(listener.text, contains('{passive: true, capture: true}'));
+    final String js = script.substring(start, listener.end);
     await _runJs('''
 const assert = require('node:assert/strict');
 const listeners = {};

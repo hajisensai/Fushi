@@ -226,6 +226,7 @@ void main() {
       final SeekIssue first = c.latestSeekIssue;
       expect(c.loopRepeatsRemaining, 1);
       expect(c.loopRepeatTimes, 2, reason: 'N 不随回绕变');
+      landSeek(c);
 
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100); // 第 2 次（最后一次）回绕
@@ -234,6 +235,7 @@ void main() {
       expect(c.loopCurrentCue, isFalse);
       expect(c.loopRepeatsRemaining, isNull);
       expect(c.loopRepeatTimes, isNull);
+      landSeek(c);
 
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100); // 最后一遍播完：不再回绕
@@ -280,6 +282,7 @@ void main() {
         c.debugUpdateCueForPosition(2500);
         c.debugUpdateCueForPosition(3100);
         expect(previous.isLatestOf(c), isFalse, reason: '第 $i 次回绕');
+        landSeek(c);
         previous = c.latestSeekIssue;
       }
       expect(c.loopCurrentCue, isTrue);

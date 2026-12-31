@@ -67,17 +67,16 @@ String readerEngineModeJs(ReaderViewMode mode) {
 List<String> readerEngineShellStageModules() {
   final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
   final String install = ReaderEngineAssets.file(manifest.entry);
-  final int modeStart = install.indexOf(
-    'window.__fushiEngineModeModules.forEach',
-  );
-  if (modeStart < 0) {
+  const String modeMarker = 'window.__fushiEngineModeModules.forEach';
+  if (!install.contains(modeMarker)) {
     throw StateError('install.js no longer runs __fushiEngineModeModules');
   }
+  final String beforeModes = install.split(modeMarker).first;
   final List<String> names = <String>[
     for (final RegExpMatch m in RegExp(
       r'^\s*M\.(\w+)\(C, K\);',
       multiLine: true,
-    ).allMatches(install.substring(0, modeStart)))
+    ).allMatches(beforeModes))
       m.group(1)!,
   ];
   for (final String name in names) {
@@ -150,11 +149,14 @@ String readerEngineMarkedSection(String name, String marker) {
   final String source = ReaderEngineAssets.file(name);
   final String begin = '// BEGIN $marker';
   final String end = '// END $marker';
-  final int start = source.indexOf(begin);
-  if (start < 0) throw StateError('$name.js has no "$begin"');
-  final int stop = source.indexOf(end, start);
-  if (stop < 0) throw StateError('$name.js has no "$end" after "$begin"');
-  return source.substring(start, stop + end.length);
+  final List<String> parts = source.split(begin);
+  if (parts.length < 2) throw StateError('$name.js has no "$begin"');
+  final String afterBegin = parts.sublist(1).join(begin);
+  final List<String> tail = afterBegin.split(end);
+  if (tail.length < 2) {
+    throw StateError('$name.js has no "$end" after "$begin"');
+  }
+  return '$begin${tail.first}$end';
 }
 
 /// 只装 core 与无缝换章模块的跑手用：无缝换章挂章 / 晋升时要用书籍样式协调层，两个模块按

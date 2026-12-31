@@ -1,9 +1,11 @@
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// Windows 触屏（Surface）视频页的滑动手势：桌面控制条在 touch / stylus 指针下
@@ -11,6 +13,7 @@ import 'video_fushi_page_source_corpus.dart';
 /// [TouchSwipeGestureLayer]），鼠标拖动一律不进这些识别器。用真实 touch / mouse
 /// 指针拖动驱动生产组件。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   const Size surfaceSize = Size(800, 600);
   const Duration mediaDuration = Duration(minutes: 20);
   const Duration base = Duration(minutes: 5);
@@ -281,19 +284,9 @@ void main() {
   });
 
   group('页面接线', () {
-    final String corpus = readVideoFushiSource();
-    String desktopTheme() {
-      final int start = corpus.indexOf(
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = corpus.indexOf('Duration _resolveTouchSeekDelta(', start);
-      expect(end, greaterThan(start));
-      return corpus.substring(start, end).replaceAll(RegExp(r'\s+'), '');
-    }
-
+    final FunctionBody desktop = video.body('_desktopControlsTheme');
     test('桌面主题开启触屏横滑 / 竖滑，复用移动端 resolver / HUD / 回调', () {
-      final String body = desktopTheme();
+      final String body = video.code(desktop).replaceAll(RegExp(r'\s+'), '');
       for (final String wiring in <String>[
         'touchSeekGesture:true,',
         'horizontalSeekResolver:_resolveTouchSeekDelta,',
@@ -310,13 +303,15 @@ void main() {
     });
 
     test('移动端主题与桌面触屏共用同一个横滑 resolver', () {
-      final String flat = corpus.replaceAll(RegExp(r'\s+'), '');
-      expect(
-        'horizontalSeekResolver:_resolveTouchSeekDelta,'
-            .allMatches(flat)
-            .length,
-        2,
-      );
+      for (final FunctionBody theme in <FunctionBody>[
+        desktop,
+        video.body('_mobileControlsTheme'),
+      ]) {
+        expect(
+          namedArgumentIn(theme, 'horizontalSeekResolver').toSource(),
+          '_resolveTouchSeekDelta',
+        );
+      }
     });
   });
 }

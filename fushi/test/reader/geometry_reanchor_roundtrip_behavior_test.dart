@@ -6,6 +6,7 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// Executes the real paginated shell against an explicitly modeled DOM.
 ///
@@ -66,15 +67,10 @@ void main() {
 String _productionFixtureSource(File jsTest) {
   // 生产注入的进度组装（落库的 char_offset 就从这里来），原样执行。
   final String engine = ReaderEngineBundle.assemble(ReaderViewMode.paginated);
-  final int progressStart = engine.indexOf(
+  final String progressSource = methodBody(
+    engine,
     'window.fushiProgressDetails = function()',
-  );
-  final int progressEnd = engine.indexOf('\n  };', progressStart);
-  expect(progressStart, greaterThanOrEqualTo(0));
-  expect(progressEnd, greaterThan(progressStart));
-  final String progressSource = engine.substring(
-    progressStart,
-    progressEnd + 5,
+    lexicon: SourceLexicon.js,
   );
   return '''
 const runCases = require(${jsonEncode(jsTest.absolute.path)});
@@ -87,7 +83,7 @@ ${readerEngineShellStageJs(ReaderViewMode.paginated)}
   installProgressAssembly(window);
 }
 function installProgressAssembly(window) {
-$progressSource
+$progressSource;
 }
 runCases(installProductionShell).catch(error => {
   console.error(error);

@@ -1,10 +1,10 @@
 // 「点一个字 → 查哪个词」在空格分词文本（拉丁 / 阿拉伯含波斯 / 希伯来 / 西里尔 /
-// 希腊 / 亚美尼亚 / 格鲁吉亚）上的取词规则。
+// 希腊 / 亚美尼亚 / 格鲁吉亚 / 天城文）上的取词规则。
 //
 // 日语分词器 [JapaneseLanguage.wordFromIndex] 从被点字起向后做词典最长匹配：
 // 这对日文成立，对空格分词语言却会从单词中间起查——点 "world" 的 'r' 查的是 "rld…"，
-// 点波斯语 "مسئول" 的 'ئ' 查的是 "ئول…"，匹配不到就退化成单个字母。截屏识字、
-// 视频字幕与悬浮字幕点词最容易踩到。
+// 点波斯语 "مسئول" 的 'ئ' 查的是 "ئول…"，点印地语 "किताबें" 的 'ता' 查的是 "ताबें…"，
+// 匹配不到就退化成单个字。截屏识字、视频字幕与悬浮字幕点词最容易踩到。
 //
 // 字母集复用全仓唯一真相 [spaceDelimitedLetterClass]（`lookup_text.dart`，与
 // `word_scan.cpp` / `selection.js` 逐区间对齐），再加拉丁扩展与 ASCII 数字；
@@ -14,20 +14,27 @@ library;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 /// 空格分词词内字符：全仓统一的 [spaceDelimitedLetterClass]（含阿拉伯 / 波斯 / 希伯来 /
-/// 西里尔 / 希腊 / 亚美尼亚 / 格鲁吉亚 / 拉丁）、其余拉丁脚本字母与 ASCII 数字。
+/// 西里尔 / 希腊 / 亚美尼亚 / 格鲁吉亚 / 天城文 / 拉丁）、其余拉丁脚本字母与 ASCII 数字。
 final RegExp _latinWordCharRegExp = RegExp(
   '^(?:[\\p{Script=Latin}0-9]|$spaceDelimitedLetterClass)',
   unicode: true,
 );
 
-/// 组合附加符（NFD 的 é = e + U+0301、阿拉伯语 harakat 音符等）：本身不是字母，但属于前一个字母。
+/// 组合附加符（NFD 的 é = e + U+0301、阿拉伯语 harakat 音符、天城文组合符等）：
+/// 本身不是字母，但属于前一个字母。
 final RegExp _combiningMarkRegExp = RegExp(r'^\p{M}', unicode: true);
 
-/// 波斯语半空格（ZWNJ，如 `می‌خواهم`、`کتاب‌ها`）：夹在词内字母之间时视作同一词。
+/// 词内零宽非连接 / 连接符：波斯语半空格（ZWNJ `U+200C`，如 `می‌خواهم`、`کتاب‌ها`）
+/// 与天城文连字控制符（ZWJ `U+200D` / ZWNJ `U+200C`，如 `क्‍ष`、`र्‍य`、`श्रीमान्‌`）。
+/// 只在两侧都是词内字符时算词内，不作为词首/词尾，也不把 Emoji ZWJ 序列判成单词。
 const String _zwnjChar = '\u200C';
+const String _zwjChar = '\u200D';
+
+bool _isJoinerChar(String unit) => unit == _zwnjChar || unit == _zwjChar;
 
 /// 一个字位簇（或单个 UTF-16 码元）是否是空格分词语言的词字符（拉丁 / 阿拉伯含波斯 /
-/// 希伯来 / 西里尔 / 希腊 / 亚美尼亚 / 格鲁吉亚字母或 ASCII 数字）。CJK / 空白 / 标点恒为 false。
+/// 希伯来 / 西里尔 / 希腊 / 亚美尼亚 / 格鲁吉亚 / 天城文字母或 ASCII 数字）。
+/// CJK / 空白 / 标点恒为 false。
 bool isLatinWordGrapheme(String grapheme) {
   if (grapheme.isEmpty) return false;
   return _latinWordCharRegExp.hasMatch(grapheme);
@@ -39,7 +46,7 @@ bool _isLatinWordUnit(String text, int i) {
       _combiningMarkRegExp.hasMatch(unit)) {
     return true;
   }
-  if (unit == _zwnjChar && i > 0 && i + 1 < text.length) {
+  if (_isJoinerChar(unit) && i > 0 && i + 1 < text.length) {
     final String prev = text[i - 1];
     final String next = text[i + 1];
     return (_latinWordCharRegExp.hasMatch(prev) ||
@@ -120,10 +127,10 @@ int latinGraphemeWordStart(List<String> graphemes, int index) {
   while (start > 0 && _isLatinWordUnit(text, start - 1)) {
     start--;
   }
-  // 起点不能停在组合附加符或 ZWNJ 上（它属于更前面那个非词字）。
+  // 起点不能停在组合附加符或 ZWNJ / ZWJ 上（它属于更前面那个非词字）。
   while (start <= index &&
       (_combiningMarkRegExp.hasMatch(text[start]) ||
-          text[start] == _zwnjChar)) {
+          _isJoinerChar(text[start]))) {
     start++;
   }
   if (start >= text.length || !_latinWordCharRegExp.hasMatch(text[start])) {

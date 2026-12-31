@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// 振假名三态 `toggle`（对齐 Hoshi Reader iOS FuriganaMode.toggle）的行为级守卫：
 /// 用 node 执行 `reader_furigana_toggle_reveal_behavior_test.js`，它从
@@ -49,7 +50,11 @@ void main() {
   test(
     'selectText reveals before lookup and never for hover (source guard)',
     () {
-      final String src = readReaderSources(engine: const <String>['selection']);
+      final String src = methodBody(
+        readerEngineFile('selection'),
+        'selectText: function',
+        lexicon: SourceLexicon.js,
+      );
       final int reveal = src.indexOf(
         'var hiddenRuby = this._hiddenFuriganaRubyAt(x, y);',
       );
@@ -58,9 +63,21 @@ void main() {
       );
       expect(reveal, greaterThanOrEqualTo(0));
       expect(lookup, greaterThan(reveal), reason: '揭示判断必须在取字查词之前');
-      final String between = src.substring(reveal - 40, lookup);
-      expect(between, contains('if (!fromHover) {'), reason: '悬停查词不得揭示振假名');
-      expect(between, contains("classList.add('furigana-revealed')"));
+      final String revealBlock = methodBody(
+        src,
+        'if (!fromHover)',
+        lexicon: SourceLexicon.js,
+      );
+      expect(
+        revealBlock,
+        contains('var hiddenRuby = this._hiddenFuriganaRubyAt(x, y);'),
+        reason: '悬停查词不得揭示振假名',
+      );
+      expect(revealBlock, contains("classList.add('furigana-revealed')"));
+      expect(
+        src.indexOf(revealBlock) + revealBlock.length,
+        lessThanOrEqualTo(lookup),
+      );
     },
   );
 }

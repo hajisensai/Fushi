@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:html/parser.dart' as html;
+import '../../helpers/source_guard.dart';
 
 /// BUG-3368：歌词页复用阅读器的选区脚本，查词高亮有三条绘制路径——
 /// `::highlight(fushi-selection)`、旧引擎的 `.fushi-dict-highlight` 包裹、以及
@@ -12,9 +14,11 @@ import 'package:fushi_audio/fushi_audio.dart';
 /// 类名从真实选区脚本里抽，脚本以后再加高亮类也会被这里咬住。
 void main() {
   final String script = ReaderSelectionScripts.source();
-  final int from = script.indexOf('highlightSelection: function');
-  final int to = script.indexOf('getMatchableOffset: function', from);
-  final String highlightBody = script.substring(from, to);
+  final String highlightBody = methodBody(
+    script,
+    'highlightSelection: function',
+    lexicon: SourceLexicon.js,
+  );
 
   final Set<String> classes = <String>{
     for (final RegExpMatch m in RegExp(
@@ -49,7 +53,7 @@ void main() {
       fontSize: 24,
       vertical: vertical,
     );
-    return doc.substring(doc.indexOf('<style>'), doc.indexOf('</style>'));
+    return maskCssComments(html.parse(doc).querySelector('style')!.text);
   }
 
   test('选区脚本挂的高亮类名能抽出来（含 ruby 专用类）', () {

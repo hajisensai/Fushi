@@ -246,11 +246,8 @@ void main() {
     });
 
     test('例句编辑与裁音共用草稿，确认后回点选定的制卡按钮', () {
-      String functionBody(String name) {
-        final int start = js.indexOf('function $name(');
-        expect(start, greaterThanOrEqualTo(0));
-        return js.substring(start, js.indexOf('\n}\n', start));
-      }
+      String functionBody(String name) =>
+          methodBody(js, 'function $name(', lexicon: SourceLexicon.js);
 
       final String edit = functionBody('buildSentenceEditButton');
       final String panel = functionBody('openCrossAppAudioPanel');

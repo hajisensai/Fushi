@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {
@@ -9,16 +10,9 @@ void main() {
       final String source = readReaderPageSource();
       // 2026-10-04 覆盖层架构：歌词有自己的 WebView（[_buildLyricsWebView]），它的
       // onLoadStop 只走歌词 finalize；正文 WebView 的 onLoadStop 不再有歌词分支。
-      final String lyricsWebView = _sectionSource(
-        source,
-        '  Widget _buildLyricsWebView() {',
-        '    // 文档就绪前保持透明',
-      );
-      final String onLoadStop = _sectionSource(
-        lyricsWebView,
-        '      onLoadStop: (InAppWebViewController controller, WebUri? url) async {',
-        // 下一个具名实参；回调折到下一行时冒号后不再紧跟 `(`。
-        '      onReceivedError:',
+      final DartSource reader = DartSource.files(readerFushiPageFiles());
+      final String onLoadStop = reader.code(
+        namedArgumentIn(reader.body('_buildLyricsWebView'), 'onLoadStop'),
       );
 
       expect(
@@ -32,11 +26,7 @@ void main() {
       );
       expect(finalizeCall, isNonNegative);
 
-      final String finalize = _functionSource(
-        source,
-        '  Future<bool> _finalizeLyricsDocumentIfReady(',
-        '  Future<void> _onChapterLoadComplete(',
-      );
+      final String finalize = reader.bodyCode('_finalizeLyricsDocumentIfReady');
       final int guardCall = finalize.indexOf('_isLoadedLyricsDocument(');
       final int completeCall = finalize.indexOf('_onLyricsDocumentReady(');
       expect(guardCall, isNonNegative);
@@ -47,11 +37,7 @@ void main() {
         reason: '旧 EPUB 正文页的 onLoadStop 可能在进入歌词模式后晚到，必须先过滤。',
       );
 
-      final String guard = _functionSource(
-        source,
-        '  Future<bool> _isLoadedLyricsDocument(',
-        '  Future<void> _onChapterLoadComplete(',
-      );
+      final String guard = reader.bodyCode('_isLoadedLyricsDocument');
       expect(guard, contains('window.__lyricsSetCue'));
       expect(guard, contains("document.getElementById('lc')"));
       expect(guard, contains('window.__fushiLyricsLoadGeneration'));
@@ -77,20 +63,4 @@ void main() {
       expect(source, isNot(contains('bool _lyricsDocumentLoadInFlight')));
     },
   );
-}
-
-String _sectionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

@@ -28,19 +28,17 @@ void main() {
   /// 已词法掩码的「主壳 + 全部 part」合并语料（注释位置留等长空白）。
   late String source;
 
-  /// 注入 JS 的 setup 段窗口（同样落在掩码语料上）。
+  /// install.js 中负责绑定手势监听器的 install 函数。
   late String setupScript;
 
   setUpAll(() {
     // TODO-589 batch8: setup 脚本(pointermove/wheel 边界)已搬到
     // reader_fushi/webview.part.dart，改读「主壳 + 全部 part」合并语料。
     source = maskCommentsAndScriptLines(readReaderPageSource());
-    // setup 段不是任何一个函数体，没有结构边界可用，只能靠两条**真代码**语句夹出来；
-    // 但因为语料已掩码，这两个标记不可能锚到注释里的同名文本上。
-    setupScript = _between(
-      source,
-      'function _fushiSwipeTurnsPage() {',
-      'window.fushiProgressDetails = function()',
+    setupScript = methodBody(
+      readerEngineFile('install'),
+      'install: function(C)',
+      lexicon: SourceLexicon.js,
     );
   });
 
@@ -233,7 +231,7 @@ void main() {
       // 分页侧无关）；把分页侧改回旧裸符号判据时 21 条 wheel 守卫全绿 = 零覆盖。
       // PR#912：`_handlePagedWheelTick` / `_isTrackpadWheel` 已提成
       // `readerEngineFile('wheel_paged')` 常量（正文引擎与 spread 双页文档拼同一份），
-      // 于是它不再落在 `setupScript` 这个 `_between` 窗口里 —— 窗口改成整份掩码语料，
+      // 于是它不再落在 `setupScript` 这个 install 函数里 —— 窗口改成整份掩码语料，
       // 由 [methodBody] 的花括号配对给出真实边界。
       final String tick = methodBody(
         source,
@@ -432,19 +430,6 @@ void main() {
       },
     );
   });
-}
-
-/// 在**已掩码**的 [source] 上夹出 `[start, end)` 之间的窗口。
-///
-/// 只用于 setup 段这种「不是任何函数体、没有结构边界」的区间；有函数体/调用可锚的一律
-/// 用 [methodBody] / [enclosingCallOf]。两个标记必须是真代码语句——语料已掩码，注释里
-/// 的同名文本不会被锚上。
-String _between(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
 
 /// `document.addEventListener('<event>', function(e) { ... })` 的**回调体**窗口。

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/win32_interactivity_guard.dart';
 
@@ -53,22 +55,15 @@ void main() {
     host = File('windows/runner/flutter_window.cpp').readAsStringSync();
   });
 
-  /// Returns the body of `signature { ... }`, brace-matched, so an assertion
-  /// about "inside function X" cannot be satisfied by a match elsewhere.
   String functionBody(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNot(-1), reason: 'missing $signature');
-    int i = source.indexOf('{', start);
-    expect(i, isNot(-1), reason: 'no opening brace after $signature');
-    int depth = 0;
-    for (int j = i; j < source.length; j++) {
-      if (source[j] == '{') depth++;
-      if (source[j] == '}') {
-        depth--;
-        if (depth == 0) return source.substring(i, j + 1);
-      }
-    }
-    fail('unbalanced braces after $signature');
+    final String code = maskComments(source);
+    final int start = code.indexOf(signature);
+    expect(start, isNonNegative, reason: 'missing $signature');
+    return balancedBlockFrom(
+      code,
+      maskCommentsAndStrings(source).indexOf('{', start),
+      what: signature,
+    );
   }
 
   int countOf(String haystack, String needle) =>
@@ -255,9 +250,10 @@ void main() {
       );
       // 建窗现在收口在 ApplyToolbarVisibility()（它同时管自动隐藏），
       // 返回值语义不变：false = 期望显示却没能上屏。
-      final int show = applier.indexOf('if (!ApplyToolbarVisibility()');
-      expect(show, isNot(-1), reason: '建窗结果必须被检查，不能忽略');
-      final String afterShow = applier.substring(show);
+      final String afterShow = methodBody(
+        applier,
+        'if (!ApplyToolbarVisibility()',
+      );
       expect(
         afterShow.contains('pass_through_ = false;'),
         isTrue,
@@ -309,14 +305,7 @@ void main() {
             '穿透态 catch fill 的守门条件必须存在，且只在'
             'hook 台词 + 穿透态下生效（歌词条 / 非穿透态整窗兜底已经可点）',
       );
-      // 结构锚，不用固定字符窗口：块尾取下一段「高亮底色」的注释，往里插几行
-      // 合法代码不会让守卫错位。
-      final int blockEnd = render.indexOf(
-        '// Highlight range background.',
-        catchFill,
-      );
-      expect(blockEnd, greaterThan(catchFill), reason: '找不到 catch fill 块的结构尾锚');
-      final String block = render.substring(catchFill, blockEnd);
+      final String block = balancedBlockFrom(render, catchFill);
       // 行盒必须来自 DirectWrite 自己的排版（HitTestTextRange 全文范围），
       // 不能手算——手算行高会和有注音时 SetLineSpacing 加高后的真实行盒漂移。
       expect(
@@ -414,12 +403,9 @@ void main() {
     });
 
     test('the toolbar window is never mouse-transparent', () {
-      final int create = toolbar.indexOf('CreateWindowExW(');
-      expect(create, isNot(-1));
-      final String flags = toolbar.substring(
-        create,
-        toolbar.indexOf('kWindowClassName', create),
-      );
+      final String flags = RegExp(
+        r'\bCreateWindowExW\s*\(\s*[^,]+,\s*kWindowClassName\s*,',
+      ).allMatches(maskCommentsAndStrings(toolbar)).single.group(0)!;
       expect(
         flags.contains('WS_EX_TRANSPARENT'),
         isFalse,
@@ -489,12 +475,7 @@ void main() {
         required String dartExecutor,
         required String executorRegisterCall,
       }) {
-        final int tableStart = toolbarHeader.indexOf('$tableName[');
-        expect(tableStart, greaterThan(0), reason: 'missing table $tableName');
-        final String table = toolbarHeader.substring(
-          tableStart,
-          toolbarHeader.indexOf('};', tableStart),
-        );
+        final String table = methodBody(toolbarHeader, '$tableName[');
         final List<String> found = RegExp(
           '"([a-zA-Z]+)"',
         ).allMatches(table).map((RegExpMatch m) => m.group(1)!).toList();
@@ -528,16 +509,13 @@ void main() {
         // 有声书的 togglePassThrough / toggleTransparency 就是这么绿着的：画得出、
         // 点得到、按下去什么也不发生。所以在「channel 有 case」之上再要求
         // 「注册方真的把这个 handler 传进去了」。
-        final int registerAt = dartExecutor.indexOf(executorRegisterCall);
-        expect(
-          registerAt,
-          isNonNegative,
-          reason: '找不到 $executorRegisterCall 的注册点，判据会退化成恒真',
-        );
-        final String registration = dartExecutor.substring(
-          registerAt,
-          dartExecutor.indexOf('\n    );', registerAt),
-        );
+        final MethodInvocation registration =
+            nodesOf<MethodInvocation>(
+              DartSource(dartExecutor).unit,
+            ).singleWhere(
+              (MethodInvocation call) =>
+                  call.toSource().startsWith(executorRegisterCall),
+            );
         for (final String action in expected) {
           final bool nativelyHandled = dispatcher.contains('== "$action"');
           if (nativelyHandled) continue;
@@ -548,9 +526,9 @@ void main() {
           );
           // channel 的字段名是 `_on<Action 首字母大写>`，注册参数名去掉下划线。
           final String handler =
-              'on${action[0].toUpperCase()}${action.substring(1)}:';
+              'on${action[0].toUpperCase()}${action.substring(1)}';
           expect(
-            registration.contains(handler),
+            namedArgumentNodes(registration, handler).isNotEmpty,
             isTrue,
             reason:
                 'Slot "$action" 画得出、点得到，但注册方没给 $handler —— '

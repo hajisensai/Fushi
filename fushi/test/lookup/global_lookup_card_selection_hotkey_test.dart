@@ -117,11 +117,10 @@ void main() {
       final String cpp = maskComments(
         readRaw('windows/runner/global_lookup_window.cpp'),
       );
-      final int at = cpp.indexOf(
+      final String body = methodBody(
+        cpp,
         'void GlobalLookupWindow::LookupOverlaySelection(',
       );
-      expect(at, greaterThanOrEqualTo(0));
-      final String body = cpp.substring(at, cpp.indexOf('\n}', at));
       expect(body, contains('!selection_present_ || !IsShowing()'));
       // 脚本入队 ≠ 接手：host 取不到可查的字（选区已清 / 只选中空白或注音）时
       // 必须回 false 让这次按键退回前台抓取，否则 selection_present_ 停在 true，

@@ -466,6 +466,73 @@ void main() {
     await _teardown(tester);
   });
 
+  // 写完之后还要重读来源（插件目录要等配对设备应答），这段时间切走同样不能漏通知。
+  testWidgets('来源页：开关写完、重读来源途中切走，照样通知宿主且不抛', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1600);
+    addTearDown(tester.view.reset);
+    final FakeMusicPluginRelay relay = FakeMusicPluginRelay();
+    final _Env env = await _env(tester, relay: relay);
+    int changed = 0;
+    await tester.pumpWidget(
+      _host(env.app, MusicOnlineSourcesView(onChanged: () => changed++)),
+    );
+    final Finder toggle = find.descendant(
+      of: find.byKey(
+        const ValueKey<String>('music-source-toggle-$kYoutubeMusicSourceKey'),
+      ),
+      matching: find.byType(Switch),
+    );
+    await pumpRealUntil(
+      tester,
+      () => toggle.evaluate().isNotEmpty,
+      what: '来源列表读完',
+    );
+
+    final int listsBefore = relay.listCalls;
+    relay.gate = Completer<void>();
+    await tester.tap(toggle);
+    await pumpRealUntil(
+      tester,
+      () => relay.listCalls > listsBefore,
+      what: '开关写完、重读卡在配对设备的插件目录上',
+    );
+    expect(MusicPreferences(env.prefs).musicYoutubeEnabled, isTrue);
+    expect(changed, 0);
+    await tester.pumpWidget(_host(env.app, const SizedBox.shrink()));
+    expect(find.byType(MusicOnlineSourcesView), findsNothing);
+
+    relay.gate!.complete();
+    await pumpRealUntil(tester, () => changed > 0, what: '宿主收到来源变更通知');
+    expect(changed, 1);
+    expect(tester.takeException(), isNull);
+    await _teardown(tester);
+  });
+
+  testWidgets('来源页：首次读来源途中切走不抛', (WidgetTester tester) async {
+    final FakeMusicPluginRelay relay = FakeMusicPluginRelay()
+      ..gate = Completer<void>();
+    final _Env env = await _env(tester, relay: relay);
+    await tester.pumpWidget(_host(env.app, const MusicOnlineSourcesView()));
+    await pumpRealUntil(
+      tester,
+      () => relay.listCalls > 0,
+      what: '首次读来源卡在配对设备的插件目录上',
+    );
+    await tester.pumpWidget(_host(env.app, const SizedBox.shrink()));
+
+    relay.gate!.complete();
+    // 视图已卸载，读完没有可见结果：多转几轮让它的尾活跑完。
+    await pumpRealUntil(
+      tester,
+      () => relay.gate!.isCompleted,
+      what: '放行插件目录',
+      minRounds: 20,
+    );
+    expect(tester.takeException(), isNull);
+    await _teardown(tester);
+  });
+
   testWidgets('推荐「全部」：换数据源（如 Apple Music 换地区）后服务器那排专辑按新来源重新拉取', (
     WidgetTester tester,
   ) async {

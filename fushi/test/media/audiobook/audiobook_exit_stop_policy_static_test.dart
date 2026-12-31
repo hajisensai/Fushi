@@ -1,6 +1,8 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-702 源码守卫：有声书「退出即停（默认）/ 后台续播（可选）」。
@@ -54,15 +56,39 @@ void main() {
   test(
     'exit-stop is guarded by the pref, not unconditional (keeps TODO-291)',
     () {
-      final String dispose = disposeBody();
-      // stop 必须落在偏好门控内：不得有无条件（顶层、非 if 内）的 stop 调用，
-      // 否则后台续播开关失效（破坏 TODO-291 阶段2 的后台续播）。
-      final int stopIdx = dispose.indexOf('audiobookSession.stop()');
-      expect(stopIdx, greaterThanOrEqualTo(0));
-      final String beforeStop = dispose.substring(0, stopIdx);
+      final FunctionBody dispose = readerDart.body(
+        'dispose',
+        owner: '_ReaderFushiPageState',
+      );
+      // 唯一的会话停止调用必须在带后台播放偏好的分支内。
+      final IfStatement guard = nodesOf<IfStatement>(dispose).singleWhere(
+        (IfStatement branch) =>
+            countExpressions(
+              branch.expression,
+              '!appModel.prefsRepo.audiobookBackgroundPlay',
+            ) ==
+            1,
+      );
+      // 按「接收者末段是 audiobookSession 的 stop()」认，不按整条表达式逐字比：换个接收者
+      // 写法（`this.appModel…` / `host.audiobookSession`）的无条件 stop 同样要数到。
+      List<MethodInvocation> sessionStops(AstNode scope) => <MethodInvocation>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(scope))
+          if (call.methodName.name == 'stop' &&
+              switch (receiverOf(call)) {
+                SimpleIdentifier(:final String name) =>
+                  name == 'audiobookSession',
+                PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+                  identifier.name == 'audiobookSession',
+                PropertyAccess(:final SimpleIdentifier propertyName) =>
+                  propertyName.name == 'audiobookSession',
+                _ => false,
+              })
+            call,
+      ];
+      expect(sessionStops(dispose), hasLength(1));
       expect(
-        beforeStop.contains('!appModel.prefsRepo.audiobookBackgroundPlay'),
-        isTrue,
+        sessionStops(guard.thenStatement),
+        hasLength(1),
         reason:
             'stop 必须在 !audiobookBackgroundPlay 门控内，'
             '不能无条件 stop（开启后台续播时应保留会话继续播）',

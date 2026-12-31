@@ -17,14 +17,20 @@
 //                                                                         tool/bootstrap.sh run on every machine
 //   node tool/claude_hooks/ci_red_watch.mjs --sweep --checkout <dir> [--dry-run]    (task: install_ci_red_sweep.ps1)
 //
-// Not in a cloud session (claude.ai/code): its machine pauses a few minutes after the turn, and this poll with it.
-// There the session turns on Auto-fix, which GitHub's events drive (CLAUDE.md); 2. covers those PRs like any other.
+//  3. In a cloud session (claude.ai/code) the machine pauses a few minutes after the turn, and a hook's poll with it;
+//     a background command of the session keeps it up and wakes the conversation when it ends. So there the hook only
+//     notes the PR and, unless one runs, asks the session to start
+//       node tool/claude_hooks/ci_red_watch.mjs --wait [<PR>...]
+//     in the background. That polls everything noted and ends at the first thing to do: a red, or, for the PRs it
+//     was given by number, all green (whoever merges waits for that). What is left stays noted for the next one.
+//     No PR subscription, no Auto-fix: those wake the session for every bot comment. tool/cloud_session/session.mjs
+//     registers the hook there. 2. covers those PRs like any other.
 //
 // Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
 
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -34,7 +40,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 5;
+const VERSION = 6;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -47,6 +53,8 @@ const SETTLE_MS = 5 * 60_000;
 /** Claude Code ends an asyncRewake hook at its timeout. An active conversation may be watched this long. */
 const HOOK_TIMEOUT_S = 6 * 3600;
 const STATE_DIR = path.join(os.homedir(), '.claude', 'state', 'ci_red_watch');
+/** The longest a background command of a session may run is two hours. */
+const WAIT_LIMIT_MS = 115 * 60_000;
 const BAD = new Set(['failure', 'timed_out', 'startup_failure']);
 
 /** @typedef {{ name: string, url: string, jobs: string[], at: number, workflow?: number, created?: string }} Red */
@@ -392,11 +400,147 @@ async function hook() {
   const targets = targetsOf(command, JSON.stringify(input.tool_response ?? ''), cwd)
     .filter((target) => isOurs(target.dir));
   if (targets.length === 0) return 0;
+  if (process.env.CLAUDE_CODE_REMOTE === 'true') {
+    const said = noteForWaiter(targets, STATE_DIR);
+    if (said) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: said } }));
+    return 0;
+  }
   const seen = await Promise.all(targets.slice(-3).map((target) => watch(target, input.transcript_path).catch(() => null)));
   const reports = seen.filter((report) => report !== null);
   if (reports.length === 0) return 0;
   process.stderr.write([...new Set(reports)].join('\n\n'));
   return 2;
+}
+
+// ---- cloud session ----
+
+const notesIn = (stateDir) => path.join(stateDir, 'watch');
+
+/** @param {{ kind: string, pr?: number, branch?: string }} target */
+const noteFile = (stateDir, target) => path.join(notesIn(stateDir),
+  `${target.kind === 'merge' ? 'develop' : 'pr'}-${String(target.pr ?? target.branch).replace(/[^\w.-]/g, '_')}.json`);
+
+/** Whether a `--wait` of this machine runs. */
+function waiterRuns(stateDir) {
+  const { pid, at } = readJson(path.join(stateDir, 'waiter.json')) ?? {};
+  // It writes at every round: a number that another process got since does not count.
+  if (!Number.isInteger(pid) || pid === process.pid || !(Date.now() - at < 4 * POLL_MS)) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Notes what was sent to GitHub for `--wait`.
+ * @param {ReturnType<typeof targetsOf>} targets @param {string} stateDir
+ * @returns {string | null} What the session has to do, null when a waiter runs or there is nothing to watch.
+ */
+export function noteForWaiter(targets, stateDir) {
+  let noted = false;
+  for (const target of targets) {
+    const branch = target.pr === undefined ? target.branch ?? branchOf(target.dir) : undefined;
+    if (target.pr === undefined && (!branch || branch === 'develop' || branch === 'main')) continue;
+    const item = { ...target, ...(branch ? { branch } : {}) };
+    const file = noteFile(stateDir, item);
+    writeJson(file, { ...item, green: readJson(file)?.green, added: Date.now() });
+    noted = true;
+  }
+  if (!noted || waiterRuns(stateDir)) return null;
+  return `CI of what was just sent is not watched yet. Start this once, as a background command with timeout 7200000: node "${fileURLToPath(import.meta.url)}" --wait\n` +
+    'It ends when there is something to do. Until then do not poll, subscribe to the PR or report on its checks.';
+}
+
+/**
+ * One look at everything noted.
+ * @param {Api} api @param {string} stateDir
+ * @returns {Promise<{ reports: string[], left: number }>} What the session has to act on and how much is still open.
+ */
+export async function lookAtNotes(api, stateDir, now = Date.now()) {
+  const dir = notesIn(stateDir);
+  const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => path.join(dir, name)) : [];
+  const reports = [];
+  let left = 0;
+  await each(files, async (file) => {
+    const note = readJson(file);
+    if (note === null) return;
+    // Pushed again meanwhile: that note is newer than what was found out here.
+    const drop = () => { if (readJson(file)?.added === note.added) rmSync(file, { force: true }); };
+    const age = now - note.added;
+    try {
+      const it = await resolveTarget(note, api);
+      if (it === null) {
+        // In a cloud session the PR is opened a moment after the push.
+        if (age > SETTLE_MS) drop();
+        else left++;
+        return;
+      }
+      const state = path.join(stateDir, `${it.key}.json`);
+      const before = readJson(state);
+      const { reds, active, any } = await checksOf(api, it.sha);
+      const mine = it.develop ? await newOnDevelop(api, reds) : reds;
+      const where = it.develop ? `PR #${it.pr} 合进 develop 后（${it.sha.slice(0, 12)}）` : `PR #${it.pr}（${it.sha.slice(0, 12)}）`;
+      if (mine.length > 0) {
+        if (before?.sha === it.sha && (before.told || before.feedback)) {
+          left++; // said already; the next push changes the commit
+        } else if (before?.told && !note.green) {
+          // Fixed once and red again: for the feedback processing. A merge task (green) sees its PRs through.
+          writeJson(state, { ...before, sha: it.sha, feedback: true });
+          drop();
+        } else {
+          writeJson(state, { sha: it.sha, told: now });
+          reports.push(`${where} CI 红：\n${describe(mine)}`);
+        }
+      } else if (!active && (any ? age > 60_000 : age > SETTLE_MS)) {
+        drop();
+        rmSync(state, { force: true });
+        if (note.green) reports.push(any ? `${where} CI 全绿。` : `${where} 没有任何检查在跑。`);
+      } else {
+        left++;
+      }
+    } catch {
+      left++; // GitHub is unreachable now and then; the next round asks again.
+    }
+  });
+  return { reports, left };
+}
+
+/** @param {number[]} prs PRs whose green counts, too. */
+async function waitForChecks(prs) {
+  for (const pr of prs) {
+    const note = { kind: 'pr', dir: '.', pr, green: true, added: Date.now() - 60_000 };
+    writeJson(noteFile(STATE_DIR, note), note);
+  }
+  if (waiterRuns(STATE_DIR)) {
+    console.log('已有一个在看，新加的由它一起看。');
+    return;
+  }
+  const own = path.join(STATE_DIR, 'waiter.json');
+  try {
+    for (const start = Date.now(); ;) {
+      writeJson(own, { pid: process.pid, at: Date.now() });
+      const { reports, left } = await lookAtNotes(gh, STATE_DIR);
+      if (reports.length > 0) {
+        console.log(`【CI 有结果，自动转回】不是用户发的消息，不带任何新授权。\n${reports.join('\n')}\n` +
+          '红的：先读失败日志定根因，修完推到同一个分支（已合进 develop 的另开 PR），不重跑碰运气、不放宽断言；与改动无关的说明依据并登记。' +
+          (left > 0 ? `\n还有 ${left} 项没出结果：处理完再在后台起一次 --wait，不带 PR 号。` : ''));
+        return;
+      }
+      if (left === 0) {
+        console.log('要看的都有结论了，没有要处理的。不用向用户汇报这一条。');
+        return;
+      }
+      if (Date.now() - start > WAIT_LIMIT_MS) {
+        console.log(`还有 ${left} 项没出结果：在后台再起一次 --wait，不带 PR 号。不用向用户汇报这一条。`);
+        return;
+      }
+      await sleep(POLL_MS);
+    }
+  } finally {
+    if (readJson(own)?.pid === process.pid) rmSync(own, { force: true });
+  }
 }
 
 // ---- sweep ----
@@ -575,6 +719,8 @@ if (process.argv[1]?.endsWith(HOOK_FILE)) {
   const valueOf = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
   if (args.includes('--install')) {
     if (!args.includes('--if-maintainer') || await wanted(os.homedir(), gh).catch(() => false)) install(os.homedir());
+  } else if (args.includes('--wait')) {
+    await waitForChecks(args.filter((arg) => /^#?\d+$/.test(arg)).map((arg) => Number(arg.replace('#', ''))));
   } else if (args.includes('--sweep')) {
     const checkout = valueOf('--checkout');
     if (!checkout) throw new Error('--sweep needs --checkout <dir>');

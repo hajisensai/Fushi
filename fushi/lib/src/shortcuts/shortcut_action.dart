@@ -658,6 +658,7 @@ enum ShortcutAction {
   // 识别一次当前画面（反馈 X3ozgOAx8v）：正在播放先暂停，再对当前帧 OCR、原位铺可点
   // 的字查词——不依赖「暂停时自动识别」范围（默认关）。画面上的硬字幕 / 招牌只能靠它查。
   videoOcrFrame(ShortcutScope.video, 'video_ocr_frame'),
+  videoMediaInfo(ShortcutScope.video, 'video_media_info'),
   videoToggleShaderCompare(ShortcutScope.video, 'video_toggle_shader_compare'),
   videoToggleFavoriteSentence(
     ShortcutScope.video,
@@ -1133,6 +1134,15 @@ enum ShortcutAction {
     ShortcutAction.readerLookupAtCursor => scope.channels.difference(
       const <ShortcutChannel>{ShortcutChannel.gamepad},
     ),
+    // 复习页「只关词典」仅在查词弹窗可见时生效，弹窗可见时全屏要么命中弹窗层、
+    // 要么命中全屏 barrier，两条路径都经 SrsCardLookupHost 的弹窗输入桥按
+    // ShortcutSurface.srsReview 解析，因此支持鼠标侧键关词典；复习页其余动作
+    // （翻面 / 评分）仍不开放鼠标通道，避免设置页出现无消费者的死项。
+    ShortcutAction.srsReviewDismissDict => const <ShortcutChannel>{
+      ShortcutChannel.keyboard,
+      ShortcutChannel.gamepad,
+      ShortcutChannel.mouse,
+    },
     _ => scope.channels,
   };
 

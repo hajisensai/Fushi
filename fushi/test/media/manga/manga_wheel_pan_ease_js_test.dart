@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// BUG-2834：放大态（ZOOM>1）的滚轮平移也是无极滚动——一格分帧缓动到 _panBy
 /// 钳好的落点，连拨累加，外部改 PAN 就让位，贴边仍按 BUG-1760 进翻页累计。
 ///
@@ -24,19 +26,9 @@ void main() {
     inlineSelectionJs: '',
   );
 
-  String section(String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
-  final String pan = section('  function _clampPan(){', '  // 方向键平移');
-  final String wheel = section(
-    '    var _wheelLock = false;',
-    '  // ── 抑制原生拖拽残影',
-  );
+  final MangaScript js = MangaScript(document);
+  final String pan = js.pan;
+  final String wheel = js.wheel;
 
   /// 生产三段 + 最小桩：rAF 排队、flush() 逐帧推进。视口 1000x800、ZOOM 2，
   /// 可平移区间 X∈[-1000,0]、Y∈[-800,0]。
@@ -65,7 +57,6 @@ function flush(n){
 }
 function wheel(dy){ wheelHandler({deltaY:dy,deltaX:0,deltaMode:0,ctrlKey:false,metaKey:false,preventDefault(){}}); }
 $pan
-if (!IS_WEBTOON) {
 $wheel
 $body
 ''';

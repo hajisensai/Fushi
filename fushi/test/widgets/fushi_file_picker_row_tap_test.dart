@@ -4,12 +4,13 @@
 // These tests guard the component contract (whole-row tap fires onTap, trailing
 // icon taps stay scoped to the icon) plus a source-scan guard that the import
 // dialog rows actually pass onTap so they can't silently regress to icon-only.
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   Widget buildSubject(Widget child) {
@@ -91,38 +92,37 @@ void main() {
   // 2026-11 导入对话框第二版：每个文件选择是共享拼贴色块（ImportPickBlock /
   // ImportPickTile），整块可点——方法体里必须给色块 onTap。
   group('import dialog pick blocks pass onTap (source guard)', () {
-    String methodBody(String source, String methodName) {
-      final int start = source.indexOf('Widget $methodName()');
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $methodName');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end);
-    }
-
-    void expectTappableBlock(String body) {
-      expect(body, matches(RegExp(r'ImportPick(Block|Tile)\(')));
-      expect(body, contains('onTap:'));
+    void expectTappableBlock(DartSource source, String row) {
+      final List<Expression> picks = <Expression>[
+        for (final String name in <String>['ImportPickBlock', 'ImportPickTile'])
+          ...callsNamed(
+            source.body(row),
+            name,
+          ).where((Expression call) => namedArgumentOf(call, 'onTap') != null),
+      ];
+      expect(picks, isNotEmpty, reason: '$row needs a tappable pick');
     }
 
     test('book_import_dialog picks are all tappable', () {
-      final String source = File(
+      final DartSource source = DartSource.file(
         'lib/src/media/audiobook/book_import_dialog.dart',
-      ).readAsStringSync();
+      );
       for (final String row in <String>[
         '_epubRow',
         '_subtitleRow',
         '_audioRow',
         '_coverRow',
       ]) {
-        expectTappableBlock(methodBody(source, row));
+        expectTappableBlock(source, row);
       }
     });
 
     test('audiobook_import_dialog picks are tappable', () {
-      final String source = File(
+      final DartSource source = DartSource.file(
         'lib/src/media/audiobook/audiobook_import_dialog.dart',
-      ).readAsStringSync();
-      expectTappableBlock(methodBody(source, '_audioSourceRow'));
-      expectTappableBlock(methodBody(source, '_alignmentRow'));
+      );
+      expectTappableBlock(source, '_audioSourceRow');
+      expectTappableBlock(source, '_alignmentRow');
     });
   });
 }

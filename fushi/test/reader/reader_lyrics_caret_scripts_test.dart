@@ -131,8 +131,120 @@ void main() {
         }
       },
     );
+
+    test(
+      'steps whole Devanagari grapheme clusters inside a cue (Intl.Segmenter + fallback)',
+      () async {
+        final String? node = _resolveNode();
+        if (node == null) {
+          markTestSkipped('node not found on PATH');
+          return;
+        }
+        final Directory dir = Directory.systemTemp.createTempSync(
+          'lyrics_caret_devanagari',
+        );
+        final File js = File('${dir.path}${Platform.pathSeparator}h.js')
+          ..writeAsStringSync(
+            'var window = {}; var document = '
+            '{ contains: function() { return true; } };\n'
+            '${ReaderLyricsCaretScripts.source()}\n$_devanagariHarness',
+          );
+        try {
+          final ProcessResult r = await Process.run(node, <String>[js.path]);
+          expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+          expect('${r.stdout}', contains('DEVA_OK'));
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      },
+    );
   });
 }
+
+const String _devanagariHarness = r'''
+var origIntl = globalThis.Intl;
+var realSeg = new origIntl.Segmenter(undefined, { granularity: 'grapheme' });
+var devaSplitRe = /(?=[\u0915-\u0939\u0958-\u095F])/g;
+var preIcu74Intl = {
+  Segmenter: function() {
+    this.segment = function(text) {
+      var list = [];
+      for (var seg of realSeg.segment(text)) {
+        var offset = seg.index;
+        var parts = seg.segment.split(devaSplitRe).filter(Boolean);
+        for (var part of parts) {
+          list.push({ segment: part, index: offset, input: text });
+          offset += part.length;
+        }
+      }
+      return {
+        containing: function(i) {
+          if (i < 0 || i >= text.length) return undefined;
+          return list.find(function(s) {
+            return i >= s.index && i < s.index + s.segment.length;
+          });
+        }
+      };
+    };
+  }
+};
+
+for (var mode of ['icu74', 'pre-icu74', 'fallback']) {
+  var c = window.fushiLyricsCaret;
+  c._graphemeSegmenter = undefined;
+  c._segHasGb9c = false;
+  c._segText = null;
+  c._segs = null;
+  globalThis.Intl = mode === 'icu74' ? origIntl : (mode === 'pre-icu74' ? preIcu74Intl : {});
+
+  var textNode = { textContent: 'हिन्दी नमस्ते स्त्रीं क\u094D\u093Cष क\u094D\u0951ष क\u094D\u200D\u093Cष a\uDC00b' };
+  var cueEl = {};
+  c._cues = function() { return [cueEl]; };
+  c._walker = function() {
+    return {
+      currentNode: null,
+      nextNode: function() {
+        if (this.currentNode === textNode) return null;
+        this.currentNode = textNode;
+        return textNode;
+      },
+      previousNode: function() { return null; }
+    };
+  };
+
+  var first = c._firstStopInCue(cueEl);
+  if (!first || first.offset !== 0) throw new Error('first stop failed');
+  c.cueIndex = 0;
+  c.node = first.node;
+  c.offset = first.offset;
+
+  var fwd = [textNode.textContent.slice(c.offset, c.offset + c._charLen(textNode.textContent, c.offset))];
+  var next;
+  while ((next = c._stepInCue(true))) {
+    c.node = next.node;
+    c.offset = next.offset;
+    fwd.push(textNode.textContent.slice(c.offset, c.offset + c._charLen(textNode.textContent, c.offset)));
+  }
+  var want = ['हि', 'न्दी', 'न', 'म', 'स्ते', 'स्त्रीं', 'क\u094D\u093Cष', 'क\u094D\u0951ष', 'क\u094D\u200D\u093Cष', 'a', '\uDC00', 'b'];
+  if (JSON.stringify(fwd) !== JSON.stringify(want)) {
+    throw new Error(mode + ' fwd ' + JSON.stringify(fwd));
+  }
+
+  var bwd = [textNode.textContent.slice(c.offset, c.offset + c._charLen(textNode.textContent, c.offset))];
+  var prev;
+  while ((prev = c._stepInCue(false))) {
+    c.node = prev.node;
+    c.offset = prev.offset;
+    bwd.push(textNode.textContent.slice(c.offset, c.offset + c._charLen(textNode.textContent, c.offset)));
+  }
+  bwd.reverse();
+  if (JSON.stringify(bwd) !== JSON.stringify(want)) {
+    throw new Error(mode + ' bwd ' + JSON.stringify(bwd));
+  }
+}
+globalThis.Intl = origIntl;
+console.log('DEVA_OK');
+''';
 
 const String _moveHarness = r'''
 var c = window.fushiLyricsCaret;
