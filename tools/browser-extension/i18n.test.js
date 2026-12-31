@@ -273,16 +273,18 @@ test('popup 目录文案：扩展 POPUP_TOC_KEYS 与 app popupTocI18nJs() 名字
     'app 新增 / 改了 window.i18nToc* 文案时，i18n.js 的 POPUP_TOC_KEYS 要同步');
 });
 
-test('popup 目录文案：扩展各语言字典的值与 fushi/i18n_src/popup 一致（由同步脚本派生）', () => {
+test('popup 文案：扩展各语言字典的值与 fushi/i18n_src 一致（由同步脚本派生）', async () => {
+  const { appPopupDict } = await import('./scripts/sync-app-popup-strings.mjs');
   const en = loadEn();
   const { i18n } = loadI18n();
-  const keys = [...Object.values(i18n.POPUP_TOC_KEYS), ...Object.values(i18n.POPUP_HEAD_KEYS)];
+  const keys = [...Object.values(i18n.POPUP_TOC_KEYS), ...Object.values(i18n.POPUP_HEAD_KEYS),
+    ...Object.values(i18n.POPUP_MINED_KEYS)];
   const tags = ['en'].concat(fs.readdirSync(LOCALES).filter((f) => f.endsWith('.json'))
     .map((f) => f.replace(/\.json$/, '')));
   const drift = [];
   for (const tag of tags) {
     const dict = tag === 'en' ? en : loadDict(tag);
-    const app = JSON.parse(fs.readFileSync(path.join(APP_I18N_SRC, 'popup', tag + '.json'), 'utf8'));
+    const app = appPopupDict(tag);
     for (const k of keys) {
       if (typeof app[k] !== 'string') drift.push(tag + ':' + k + ' app 侧缺键');
       else if (dict[k] !== app[k]) drift.push(tag + ':' + k);
@@ -306,6 +308,21 @@ test('popup 目录文案：window.i18nToc* 跟当前扩展语言，占位符原�
     const v = h.sandbox['i18nToc' + name];
     assert.ok(typeof v === 'string' && v && !v.startsWith('popup_'), name + ' 没解析成文案: ' + v);
   }
+});
+
+// 已制卡 ✓ 的提示与操作面板（反馈 NRFGJuBBVY）：扩展此前没注入，非中文用户看到的是 popup.js 里的
+// 中文回落。popup.js 新用一条 window.i18nMined* 而扩展漏接就红。
+test('已制卡面板文案：popup.js 用到的 window.i18nMined* 扩展都有，跟当前扩展语言', async () => {
+  const popup = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
+  const used = new Set([...popup.matchAll(/window\.i18n(Mined\w+)/g)].map((m) => m[1]));
+  assert.ok(used.size >= 10);
+  const h = loadI18n({ stored: { appLocale: 'ja' } });
+  await flush();
+  assert.deepStrictEqual([...used].filter((n) => !(n in h.i18n.POPUP_MINED_KEYS)), []);
+  for (const [name, key] of Object.entries(h.i18n.POPUP_MINED_KEYS)) {
+    assert.strictEqual(h.sandbox['i18n' + name], loadDict('ja')[key], name);
+  }
+  assert.ok(h.sandbox.i18nMinedMultipleMatches.includes('{count}'));
 });
 
 // 词条头按钮文案（window.__fushiHeaderLabels）：app 侧 popupHeadLabels() 的键是 PopupHeaderButton 的

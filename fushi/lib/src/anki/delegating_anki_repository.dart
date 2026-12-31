@@ -122,6 +122,19 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
       inner.undoMainDefinitionSwap(swap);
 
   @override
+  bool get canUndoOverwrite => inner.canUndoOverwrite;
+
+  @override
+  Future<Map<String, String>?> readMinedNoteFields(AnkiNoteHandle note) =>
+      inner.readMinedNoteFields(note);
+
+  @override
+  Future<void> writeMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => inner.writeMinedNoteFields(note, fields);
+
+  @override
   Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) =>
       inner.overwriteNoteTypeName(note);
 

@@ -162,7 +162,12 @@ enum PopupBridge {
     PopupExtensionRoute.none,
   ),
   openInAnki('openInAnki', PopupBridgeGroup.mining, PopupExtensionRoute.all),
-  updateEntry('updateEntry', PopupBridgeGroup.mining, PopupExtensionRoute.none),
+  updateEntry('updateEntry', PopupBridgeGroup.mining, PopupExtensionRoute.all),
+  undoUpdateEntry(
+    'undoUpdateEntry',
+    PopupBridgeGroup.mining,
+    PopupExtensionRoute.all,
+  ),
   duplicateCheck(
     'duplicateCheck',
     PopupBridgeGroup.mining,
@@ -271,12 +276,12 @@ enum PopupBridge {
   findMinedMatches(
     'findMinedMatches',
     PopupBridgeGroup.mining,
-    PopupExtensionRoute.relay,
+    PopupExtensionRoute.all,
   ),
   openMinedNote(
     'openMinedNote',
     PopupBridgeGroup.mining,
-    PopupExtensionRoute.none,
+    PopupExtensionRoute.all,
   ),
   swapMainDefinition(
     'swapMainDefinition',
