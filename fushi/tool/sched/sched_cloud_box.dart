@@ -693,8 +693,9 @@ class CloudBox {
         <String>[
           // Whatever a session's own git is set to: what a push here goes on
           // top of is known, and asking the mailbox for more took each of them
-          // two seconds.
-          if (args.first == 'push') ...<String>['-c', 'push.negotiate=false'],
+          // two seconds. Only a push reads it.
+          '-c',
+          'push.negotiate=false',
           ...args,
         ],
         workingDirectory: at ?? repo,
