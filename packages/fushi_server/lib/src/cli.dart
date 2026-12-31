@@ -752,6 +752,7 @@ Future<ExitCode> _pair(
       final Set<String> owners = await ownerDevices.ownerDevicePeerIds();
       final Map<String, String> deviceKeys = await ownerDevices
           .deviceKeyFingerprints();
+      final Set<String> purgers = await ownerDevices.srsPurgePeerIds();
       for (final FushiPairedPeerRow peer in peers) {
         final String at = DateTime.fromMillisecondsSinceEpoch(
           peer.pairedAtMs,
@@ -762,6 +763,7 @@ Future<ExitCode> _pair(
           '${terminalCell(peer.peerId)}  ${terminalCell(peer.deviceName ?? '-')}  '
           '${peer.lastSeenIp ?? '-'}  paired $at'
           '${owner ? tr('  [我的设备]', '  [my device]') : ''}'
+          '${purgers.contains(peer.peerId) ? tr('  [可永久删除笔记]', '  [may erase notes]') : ''}'
           // 签给浏览器扩展的凭据不是设备，但在这里也列出来：离线时要吊销它得先看得到 id。
           '${isBrowserExtensionPeerId(peer.peerId) ? tr('  [浏览器扩展]', '  [browser extension]') : ''}',
         );
@@ -786,12 +788,51 @@ Future<ExitCode> _pair(
       }
       io.out.writeln(tr('已吊销 ${rest[1]}', 'Revoked ${rest[1]}'));
       return kExitOk;
+    // 只在这台机器的命令行上给（拍板 design-srs-remote-purge 选 c）：管理接口、WebUI 与 `ctl` 都没有这个开关，服务端的
+    // AI 助手也就替不了主人授权。
+    case 'allow-note-purge' || 'deny-note-purge':
+      final bool allow = sub.startsWith('allow');
+      if (rest.length < 2) {
+        return io.fail(
+          kExitUsage,
+          tr('用法: pair $sub <peerId>', 'Usage: pair $sub <peerId>'),
+        );
+      }
+      if (!(await rt.db.getPairedPeers()).any(
+        (FushiPairedPeerRow p) => p.peerId == rest[1],
+      )) {
+        return io.fail(kExitFailure, tr('没有这个对端', 'No such peer'));
+      }
+      final bool granted = await InterconnectOwnerDeviceStore(
+        rt.db,
+      ).setSrsPurgePeer(rest[1], allow);
+      if (allow && !granted) {
+        return io.fail(
+          kExitFailure,
+          tr(
+            '只能授权给「我的设备」：先用 ctl pairing owner ${rest[1]} on 标记它',
+            'Only one of your own devices can be allowed; mark it first with: ctl pairing owner ${rest[1]} on',
+          ),
+        );
+      }
+      io.out.writeln(
+        granted
+            ? tr(
+                '${rest[1]} 现在可以在远程复习里永久删除这台主机上的笔记（不能恢复）',
+                '${rest[1]} can now permanently erase notes on this host from remote review (cannot be undone)',
+              )
+            : tr(
+                '${rest[1]} 不能永久删除这台主机上的笔记',
+                '${rest[1]} cannot permanently erase notes on this host',
+              ),
+      );
+      return kExitOk;
     default:
       return io.fail(
         kExitUsage,
         tr(
-          '用法: pair ls | pair revoke <peerId> --yes',
-          'Usage: pair ls | pair revoke <peerId> --yes',
+          '用法: pair ls | pair revoke <peerId> --yes | pair allow-note-purge <peerId> | pair deny-note-purge <peerId>',
+          'Usage: pair ls | pair revoke <peerId> --yes | pair allow-note-purge <peerId> | pair deny-note-purge <peerId>',
         ),
       );
   }

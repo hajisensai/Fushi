@@ -2181,6 +2181,7 @@ void main() {
       'pairing: GET /api/host/addresses → credential @hostId',
       'videoRemote: POST /api/video-remote/* → pairedPeer @videoRemote',
       'leaderboardLink: POST /api/interconnect/leaderboard-link → ownerDevice @leaderboardLink+tls',
+      'srsRemoteStore: GET/POST /api/srs/remote2/purge → pairedPeer @srsRemotePurge+tls',
       'srsRemoteStore: * /api/srs/remote/* → credential @srsRemoteStore',
       'screenOcr: * /api/ocr/screen → credential @screenOcr',
       'aiRelay: * /api/ai/relay/* → credential @aiRelay',

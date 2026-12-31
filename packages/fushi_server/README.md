@@ -824,6 +824,10 @@ host 开关三道门；开关关着回 403，能力位 `liveLibrary.profileTrans
 - 只有配对时证明过设备钥匙的设备能标（升级前配对的 / 旧版客户端要升级后重新配对）；重新配对会清掉
   旧标记，吊销同时清掉标记与指纹。标记与指纹落 `preferences` 表（`interconnect_owner_device_peers` /
   `interconnect_peer_device_keys`），与 app 同键同形、同一份实现。
+- 「我的设备」还可以再单独授权**远程永久删除笔记**（默认不行）：停掉 `serve` 后在这台机器上跑
+  `pair allow-note-purge <peerId>`（收回用 `pair deny-note-purge <peerId>`，`pair ls` 看得到谁有）。它只在本机命令行
+  给，WebUI 与 `ctl` 没有；要 TLS；取消标记、吊销或重新配对都会收回。落 `preferences` 表的
+  `interconnect_srs_purge_peers`，与 app 同键。
 - 总闸默认开（与 app「允许已配对设备自动登录我的账户」同一默认）：真正的门是逐台的手动标记，
   不标任何设备时这条端点对谁都是 403。
 

@@ -47,6 +47,10 @@ const int kSrsRemoteWireGeneration = 5;
 /// V2 调用的端点（`POST`，请求体见 [srsRemoteCallBody]）。
 const String kSrsRemoteCallPath = '${kSrsRemoteStoreV2PathPrefix}call';
 
+/// 远程永久删除「已删除的笔记」的专用端点（拍板 design-srs-remote-purge 选 c），不在操作表里：`GET` 问这台设备有没有
+/// 授权，`POST` 清除。门与授权见 `SrsRemoteStoreService.purge`。
+const String kSrsRemotePurgePath = '${kSrsRemoteStoreV2PathPrefix}purge';
+
 /// 一次 V2 调用的请求体：[fields]（`op` / `args` / `profile` / `request` / `col` / `tz`）补上本构建的线格式代号
 /// （[kSrsRemoteGenerationKey] = [kSrsRemoteWireGeneration]）。
 ///

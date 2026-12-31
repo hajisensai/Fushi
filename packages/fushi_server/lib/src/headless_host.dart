@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
@@ -601,6 +602,7 @@ class HeadlessHost {
       onPublished: () => _server?.notifySrsChanged(),
       series: _videoSeries,
       deviceName: () => config.deviceName,
+      mayPurge: InterconnectOwnerDeviceStore(db).isSrsPurgePeerToken,
       rwkvHttpClient: _srsRwkvHttpClient,
       migration: _srsMigration ?? const SrsNativeGen4MigrationBackend(),
     );

@@ -92,7 +92,7 @@ Future<SrsEditUndo> srsRestoreTrashUndoable(
 /// 彻底清除 [noteIds]（用户已确认，不能撤销，同步到全部设备），独占的媒体随后回收：给了 [mediaRoot] 就当场收，没给的
 /// 记成候选、由这份库下次维护时收（没有媒体目录的宿主）。
 ///
-/// 只收本机的库：清除不能恢复，远程复习的客户端不能替主机做（内核命令策略 `SrsKernelOpPolicy.remote`）。
+/// 只收本机的库：清除不能恢复，远程复习的客户端只有经主机主人逐台授权后才能请主机代做（`SrsRemoteStoreService.purge`）。
 Future<SrsTrashPurge> srsPurgeTrash(
   SrsDbStore store,
   Iterable<String> noteIds, {

@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/cli_positionals.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
@@ -229,6 +230,44 @@ void main() {
         kExitOk,
       );
       expect(await peers(), <String>{'tablet'});
+    });
+
+    test('pair allow-note-purge：只授给「我的设备」，deny 收回', () async {
+      final FushiDatabase db = h.openDb();
+      final InterconnectOwnerDeviceStore devices = InterconnectOwnerDeviceStore(
+        db,
+      );
+      for (final String id in <String>['phone', 'friend']) {
+        await db.upsertPairedPeer(
+          FushiPairedPeersCompanion.insert(
+            peerId: id,
+            token: 'tok-$id',
+            pairedAtMs: 1,
+          ),
+        );
+        await devices.setDeviceKeyFingerprint(id, 'key-$id');
+      }
+      await devices.setOwnerDevicePeer('phone', true);
+      await db.close();
+      Future<Set<String>> allowed() async {
+        final FushiDatabase db = h.openDb();
+        try {
+          return await InterconnectOwnerDeviceStore(db).srsPurgePeerIds();
+        } finally {
+          await db.close();
+        }
+      }
+
+      Future<int> pair(String verb, String id) =>
+          cli(<String>['pair', verb, id]);
+      expect(await pair('allow-note-purge', 'friend'), kExitFailure);
+      expect(await pair('allow-note-purge', 'nobody'), kExitFailure);
+      expect(await cli(<String>['pair', 'allow-note-purge']), kExitUsage);
+      expect(await allowed(), isEmpty);
+      expect(await pair('allow-note-purge', 'phone'), kExitOk);
+      expect(await allowed(), <String>{'phone'});
+      expect(await pair('deny-note-purge', 'phone'), kExitOk);
+      expect(await allowed(), isEmpty);
     });
 
     test('leaderboard logout：没 --yes 账户文件还在', () async {
