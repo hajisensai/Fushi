@@ -27,9 +27,8 @@ DistPlatform distHostPlatform() => Platform.isWindows
     ? DistPlatform.macos
     : DistPlatform.linux;
 
-/// Platforms a manual pin (dist_affinity.json) or an integration test
-/// (dist_itests.json) may name: a Linux pin would strand its suite in every
-/// config without a Linux worker, and integration tests have no Linux path.
+/// Platforms a manual pin (dist_affinity.json) may name: a Linux pin would
+/// strand its suite in every config without a Linux worker.
 const Set<DistPlatform> kDistPinnablePlatforms = <DistPlatform>{
   DistPlatform.windows,
   DistPlatform.macos,
@@ -3102,6 +3101,15 @@ const String kDistItestManifestPath = 'tool/test_flow/dist_itests.json';
 /// once per run (start-up plus the test, 10-40 s measured), not a build.
 const int kDistItestWeightMs = 40000;
 
+/// Platforms an integration test (dist_itests.json) may name: every desktop
+/// the app is built for. Each is a unit of its own, so one without a worker
+/// is reported not run beside the others' results.
+const Set<DistPlatform> kDistItestPlatforms = <DistPlatform>{
+  DistPlatform.windows,
+  DistPlatform.macos,
+  DistPlatform.linux,
+};
+
 /// The generated entry every distributed integration test is built into
 /// (tool/dist_test/itest_entry.sh; git-ignored).
 const String kDistItestEntryPath = 'integration_test/.dist/entry.dart';
@@ -3128,7 +3136,7 @@ Map<String, Set<DistPlatform>> readDistItests(String text) {
     }
     final Set<DistPlatform> platforms = <DistPlatform>{
       for (final Object? p in entry['platforms']! as List<Object?>)
-        kDistPinnablePlatforms.firstWhere(
+        kDistItestPlatforms.firstWhere(
           (DistPlatform d) => d.name == p,
           orElse: () =>
               throw FormatException('${e.key}: unknown platform "$p"'),

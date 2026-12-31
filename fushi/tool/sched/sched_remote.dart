@@ -381,7 +381,7 @@ abstract class SchedRemote {
   /// Owner cap on test processes per batch (workers.local.json concurrency).
   int? get concurrency;
 
-  /// Whether the node can run itest batches (trusted macOS with `itest`).
+  /// Whether the node can run itest batches (trusted, with `itest`).
   bool get runsItests;
 
   /// The commit slot [slot] holds checked out and prepared, if any. Read

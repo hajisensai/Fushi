@@ -21,14 +21,16 @@
 #                           (the coordinator merges them; nothing else of
 #                           this machine's files leaves it).
 #
-# itest mode (macOS only; Windows integration tests run on the coordinator's
-# own machine through tool/run_windows_itest.ps1): the app is built once per
+# itest mode (macOS and Linux; Windows integration tests run on the
+# coordinator's own machine through tool/run_windows_itest.ps1): the app is built once per
 # checkout state from the generated entry (itest_entry.sh), then each file is
 # one `flutter drive` launch of that binary, off-screen (FUSHI_TEST_HIDDEN),
 # under a fresh data root (FUSHI_TEST_ROOT) so it never sees the owner's own
 # Fushi data. stdout then carries one `{"type":"fushiItest",...}` line per
 # file (exit code, wall time, base64 output tail), which the coordinator turns
-# into events; drive's own output goes to stderr. worker_shim.sh only ever
+# into events; drive's own output goes to stderr. A Linux worker has no
+# desktop: each launch gets an X server (Xvfb) and a session bus of its own,
+# which end with it. worker_shim.sh only ever
 # passes a number here, so this mode is out of reach through the shim.
 set -uo pipefail
 # The worker scripts' directory (installed: ~/.fushi-worker, the official
@@ -65,10 +67,29 @@ itest=
 if [ "$concurrency" = itest ]; then
   itest=1
   concurrency=0
-  if [ "$(uname -s)" != Darwin ]; then
-    echo "error: itest mode runs on macOS workers only" >&2
-    exit 2
-  fi
+  # What `flutter build` / `-d` call this platform, the app that build
+  # leaves, and what a launch of it runs under.
+  itest_under=()
+  case "$(uname -s)" in
+    Darwin)
+      itest_os=macos
+      itest_app=build/macos/Build/Products/Debug/fushi.app ;;
+    Linux)
+      itest_os=linux
+      case "$(uname -m)" in aarch64|arm64) itest_arch=arm64 ;; *) itest_arch=x64 ;; esac
+      itest_app=build/linux/$itest_arch/debug/bundle/fushi
+      for t in xvfb-run dbus-run-session; do
+        command -v "$t" > /dev/null || {
+          echo "toolchain: no $t on this worker, which integration tests need" >&2
+          exit 78
+        }
+      done
+      itest_under=(env -u WAYLAND_DISPLAY GDK_BACKEND=x11
+        xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session --) ;;
+    *)
+      echo "error: itest mode runs on macOS and Linux workers only" >&2
+      exit 2 ;;
+  esac
 fi
 case "$concurrency" in
   ''|*[!0-9]*) echo "error: bad concurrency '$concurrency'" >&2; exit 2 ;;
@@ -293,7 +314,7 @@ run_child() {
 rc=0
 if [ -n "$itest" ]; then
   entry=integration_test/.dist/entry.dart
-  app=build/macos/Build/Products/Debug/fushi.app
+  app=$itest_app
   log="$tmp/itest.log"
   mkdir -p "$(dirname "$entry")"
   if ! bash tool/dist_test/itest_entry.sh > "$tmp/entry.new"; then
@@ -309,7 +330,7 @@ if [ -n "$itest" ]; then
   if [ "$(cat "$state/itest-built" 2>/dev/null)" != "$stamp" ]; then
     rm -f "$state/itest-built"
     echo "== building $app" >&2
-    run_child flutter build macos --debug --no-pub -t "$entry" > "$log" 2>&1
+    run_child flutter build "$itest_os" --debug --no-pub -t "$entry" > "$log" 2>&1
     status=$?
     cat "$log" >&2
     if [ "$status" -eq 0 ]; then
@@ -330,7 +351,8 @@ if [ -n "$itest" ]; then
       echo "== $f" >&2
       FUSHI_TEST_HIDDEN=1 FUSHI_TEST_ROOT="$root" \
         FUSHI_TEST_RUN_ID="dist-itest-$$" FUSHI_DIST_ITEST="$f" \
-        run_child flutter drive --no-pub -d macos \
+        run_child ${itest_under[@]+"${itest_under[@]}"} \
+        flutter drive --no-pub -d "$itest_os" \
         --driver=test_driver/integration_test.dart -t "$entry" \
         "--use-application-binary=$app" > "$log" 2>&1
       status=$?

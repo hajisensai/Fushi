@@ -4,6 +4,7 @@
 // command: the request in SSH_ORIGINAL_COMMAND, the owner's settings under
 // FUSHI_WORKER_HOME.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -561,6 +562,135 @@ void main() {
         expect(r.exitCode, 2, reason: '${bad.join(' ')}\n${r.stderr}');
       }
     },
+  );
+
+  test(
+    'worker_run.sh itest on Linux: one build, each launch under an X server '
+    'and a session bus of its own; without them it is no verdict',
+    () async {
+      final Directory co = Directory('${home.path}/co');
+      installWorkerScript('worker_run.sh', co);
+      File(
+        'tool/dist_test/itest_entry.sh',
+      ).copySync('${co.path}/fushi/tool/dist_test/itest_entry.sh');
+      const List<String> files = <String>[
+        'integration_test/a_test.dart',
+        'integration_test/b_test.dart',
+      ];
+      for (final String f in files) {
+        File('${co.path}/fushi/$f')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('void main() {}');
+      }
+      File('${co.path}/fushi/tool/test_flow/dist_itests.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'itests': <String, Object?>{
+              for (final String f in files)
+                f: <String, Object?>{
+                  'platforms': <String>['linux'],
+                },
+            },
+          }),
+        );
+      final Directory state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+      final Directory scratch = Directory('${home.path}/scratch')..createSync();
+      final Directory bin = Directory('${home.path}/itest-bin')..createSync();
+      final File calls = File('${home.path}/calls');
+      void program(String name, String body) {
+        final String path = '${bin.path}/$name';
+        File(path).writeAsStringSync('#!/usr/bin/env bash\n$body');
+        Process.runSync('chmod', <String>['+x', path]);
+      }
+
+      // Each says it is there and runs what it was given, as the real ones.
+      program(
+        'xvfb-run',
+        'while [ "\$1" != dbus-run-session ]; do shift; done\n'
+            'UNDER=x "\$@"\n',
+      );
+      program('dbus-run-session', 'shift\nUNDER="\$UNDER-bus" "\$@"\n');
+      // b_test is red.
+      program(
+        'flutter',
+        'echo "\$1 \${UNDER-bare} \${FUSHI_DIST_ITEST-} '
+            '\${FUSHI_TEST_ROOT:+root} \$*" >> "${calls.path}"\n'
+            '[ "\${FUSHI_DIST_ITEST-}" != ${files.last} ]\n',
+      );
+
+      Future<({int code, String out, String err})> batch(String path) async {
+        final Process p = await Process.start(
+          bash,
+          <String>['${co.path}/fushi/tool/dist_test/worker_run.sh', 'itest'],
+          environment: workerScriptEnv(<String, String>{
+            'PATH': path,
+            'DIST_TENURE': _runA,
+            'DIST_SCRATCH_DIR': scratch.path,
+            'DIST_SCRATCH_MIN_MB': '1',
+          }),
+        );
+        final Future<String> out = p.stdout.transform(utf8.decoder).join();
+        final Future<String> err = p.stderr.transform(utf8.decoder).join();
+        p.stdin.write('${files.join('\n')}\n');
+        try {
+          await p.stdin.close();
+        } on SocketException {
+          // Turned down before it read the files.
+        }
+        return (code: await p.exitCode, out: await out, err: await err);
+      }
+
+      final ({int code, String out, String err}) r = await batch(
+        '${bin.path}:${Platform.environment['PATH']}',
+      );
+      expect(r.code, 1, reason: r.err);
+      final List<String> ran = calls.readAsLinesSync();
+      expect(ran, hasLength(3), reason: ran.join('\n'));
+      expect(ran.first, startsWith('build bare'));
+      expect(ran.first, contains('build linux --debug --no-pub'));
+      for (int i = 0; i < files.length; i++) {
+        expect(ran[i + 1], startsWith('drive x-bus ${files[i]} root'));
+        expect(ran[i + 1], contains('-d linux'));
+        expect(
+          ran[i + 1],
+          matches(
+            RegExp(
+              '--use-application-binary='
+              r'build/linux/(x64|arm64)/debug/bundle/fushi$',
+            ),
+          ),
+        );
+      }
+      final List<Map<String, Object?>> reports = <Map<String, Object?>>[
+        for (final String l in const LineSplitter().convert(r.out))
+          if (l.startsWith('{"type":"fushiItest"'))
+            jsonDecode(l) as Map<String, Object?>,
+      ];
+      expect(
+        <Object?>[for (final Map<String, Object?> m in reports) m['exitCode']],
+        <int>[0, 1],
+      );
+
+      // No X server on the machine: exit 78 before anything is built.
+      calls.deleteSync();
+      final Directory bare = Directory('${home.path}/bare')..createSync();
+      for (final String tool in <String>['bash', 'uname', 'dirname', 'env']) {
+        final String at = '${Process.runSync('which', <String>[tool]).stdout}'
+            .trim();
+        Link('${bare.path}/$tool').createSync(at);
+      }
+      Link('${bare.path}/flutter').createSync('${bin.path}/flutter');
+      final ({int code, String out, String err}) none = await batch(bare.path);
+      expect(none.code, 78, reason: none.err);
+      expect(none.err, contains('toolchain: no xvfb-run'));
+      expect(calls.existsSync(), isFalse);
+    },
+    skip: Platform.isLinux ? false : 'the Linux half of worker_run.sh itest',
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test('worker_run.sh gives each batch its own TMPDIR in the node\'s scratch '
