@@ -457,6 +457,40 @@ void main() {
       );
     });
 
+    test('只有手机触控板让光标停在制卡按钮；键盘 / 手柄停在正文首字', () {
+      final String remote = video.declarationCode('_runRemoteCaretStep');
+      expect(
+        remote,
+        contains(
+          'const PopupCaretLanding landing = PopupCaretLanding.mineButton;',
+        ),
+      );
+      expect(
+        'landing: landing'.allMatches(remote).length,
+        2,
+        reason: '进光标与之后每一步都要带落点',
+      );
+      expect(
+        'PopupCaretLanding.mineButton'.allMatches(src).length,
+        1,
+        reason: '键盘 / 手柄入口不传落点，用默认的正文首字',
+      );
+
+      // 每一步都记下是谁在驱动，换设备后不沿用上一个的落点。
+      final String run = video.declarationCode('_runVideoCaretAction');
+      expect(
+        run,
+        contains('PopupCaretLanding landing = PopupCaretLanding.text'),
+      );
+      expect(run, contains('_videoCaret.landing = landing;'));
+      final String result = video.declarationCode('enterResult');
+      expect(
+        result,
+        contains('_videoCaret.landing = PopupCaretLanding.text;'),
+        reason: '手柄「进入结果」不经 _runVideoCaretAction，自己定落点',
+      );
+    });
+
     test('手柄只接管弹窗面上的光标；主面输入归手柄查词模式 / 注册表', () {
       final String gp = video.bodyCode('_handleCaretGamepadButton');
       expect(

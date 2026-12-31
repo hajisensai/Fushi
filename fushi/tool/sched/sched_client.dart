@@ -429,6 +429,15 @@ abstract class SchedJobHandle {
     String? infra,
   });
 
+  /// Takes local [task] ([SchedRunLocal]) on: from now until its [localDone]
+  /// something of the client's runs there. False: it was taken back meanwhile
+  /// (the job is over, or nobody took it for too long), and nothing may start.
+  ///
+  /// A slot handed out and never begun is nobody's: [cancel] and the end of
+  /// the job give it back by themselves, whoever ignored it, and so does the
+  /// scheduler after [kSchedGrantTaken].
+  bool localBegan(String task);
+
   /// Adds units (reruns of red suites elsewhere, retries of a local batch
   /// that got no fair run): [avoid] = unit id -> the node it must not go to
   /// again. Allowed after SchedJobDone (the job goes on).
@@ -1559,6 +1568,14 @@ class _DaemonClient implements SchedClient {
         );
       case 'granted':
         _leases.remove(id);
+        final String? path = m['hold'] as String?;
+        final SchedGrantHold? hold = SchedGrantHold.take(path);
+        if (hold == null && SchedGrantHold.takenBack(path)) {
+          p.done.completeError(
+            const SchedFailed('the scheduler took the slot back'),
+          );
+          return;
+        }
         p.done.complete(
           _DaemonLease(
             this,
@@ -1566,7 +1583,7 @@ class _DaemonClient implements SchedClient {
             m['slot'] as int?,
             schedMs(m['waitedMs']) ?? Duration.zero,
             schedStringMap(m['env']),
-            SchedGrantHold.take(m['hold'] as String?),
+            hold,
           ),
         );
       case 'hopeless':
@@ -1644,12 +1661,14 @@ class _DaemonJob implements SchedJobHandle {
             final int seq = _doneSeqs.removeFirst();
             if (seq < _moreSent) return;
           }
+          if (e is SchedRunLocal && !_granted.containsKey(e.task)) return;
           sink.add(e);
           // SchedJobDone leaves the job open (more() / cancel() follow);
           // only an end closes the stream.
           if (e is SchedJobEnded) {
             _finished = true;
             sink.close();
+            cancel();
             _client._jobs.remove(id);
             unawaited(_ctl.close());
           }
@@ -1661,15 +1680,20 @@ class _DaemonJob implements SchedJobHandle {
   final _DaemonClient _client;
   @override
   final String id;
-  final StreamController<SchedJobEvent> _ctl =
-      StreamController<SchedJobEvent>();
+  // What nobody listens to any more, nobody runs.
+  late final StreamController<SchedJobEvent> _ctl =
+      StreamController<SchedJobEvent>(onCancel: cancel);
   final Queue<int> _doneSeqs = Queue<int>();
   int _moreSent = 0;
   bool _finished = false;
 
-  /// The grants of local tasks still running here, held until their
+  /// The grant files of the local tasks handed to this job and not begun.
+  final Map<String, String?> _granted = <String, String?>{};
+
+  /// The local tasks that were begun, each with its grant, until their
   /// [localDone] (SchedGrantHold).
-  final Map<String, SchedGrantHold> _holds = <String, SchedGrantHold>{};
+  final Map<String, SchedGrantHold?> _begun = <String, SchedGrantHold?>{};
+  bool _cancelled = false;
   bool _endedAdded = false;
 
   @override
@@ -1693,8 +1717,9 @@ class _DaemonJob implements SchedJobHandle {
           ),
         );
       case 'runLocal':
-        final SchedGrantHold? hold = SchedGrantHold.take(m['hold'] as String?);
-        if (hold != null) _holds[task] = hold;
+        // [cancel] gave it back already: the scheduler had not read that yet.
+        if (_cancelled) return;
+        _granted[task] = m['hold'] as String?;
         _event(
           SchedRunLocal(
             task: task,
@@ -1755,6 +1780,17 @@ class _DaemonJob implements SchedJobHandle {
   }
 
   @override
+  bool localBegan(String task) {
+    if (_begun.containsKey(task)) return true;
+    if (!_granted.containsKey(task)) return false;
+    final String? path = _granted.remove(task);
+    final SchedGrantHold? hold = SchedGrantHold.take(path);
+    if (hold == null && SchedGrantHold.takenBack(path)) return false;
+    _begun[task] = hold;
+    return true;
+  }
+
+  @override
   void localDone(
     String task, {
     int? exitCode,
@@ -1762,7 +1798,8 @@ class _DaemonJob implements SchedJobHandle {
     int? peakMb,
     String? infra,
   }) {
-    _holds.remove(task)?.release();
+    _granted.remove(task);
+    _begun.remove(task)?.release();
     _client._send(
       schedMessage('localDone', <String, Object?>{
         'id': id,
@@ -1798,10 +1835,19 @@ class _DaemonJob implements SchedJobHandle {
     );
   }
 
+  /// Says which local tasks were begun and go on until their [localDone]: any
+  /// other one, also one still on its way here, is over with this.
   @override
   void cancel() {
-    if (_finished) return;
-    _client._send(schedMessage('cancel', <String, Object?>{'id': id}));
+    if (_cancelled || (_finished && _granted.isEmpty)) return;
+    _cancelled = true;
+    _granted.clear();
+    _client._send(
+      schedMessage('cancel', <String, Object?>{
+        'id': id,
+        'begun': _begun.keys.toList(),
+      }),
+    );
   }
 }
 
@@ -1919,7 +1965,7 @@ class _DeferredJob implements SchedJobHandle {
           if (e is SchedJobEnded) _finished = true;
           _ctl.add(e);
         }, onDone: () => unawaited(_ctl.close()));
-        return x.handle;
+        return _handle = x.handle;
       },
       onError: (Object e, StackTrace st) {
         _finished = true;
@@ -1937,6 +1983,7 @@ class _DeferredJob implements SchedJobHandle {
   final StreamController<SchedJobEvent> _ctl =
       StreamController<SchedJobEvent>();
   late final Future<SchedJobHandle> _inner;
+  SchedJobHandle? _handle;
   bool _finished = false;
 
   @override
@@ -1952,6 +1999,10 @@ class _DeferredJob implements SchedJobHandle {
       }
     }, onError: (Object _) {}),
   );
+
+  // What it is asked of came through the handle.
+  @override
+  bool localBegan(String task) => _handle?.localBegan(task) ?? false;
 
   @override
   void localDone(
@@ -2064,6 +2115,9 @@ class _OffJob implements SchedJobHandle {
     _ctl.add(last);
     unawaited(_ctl.close());
   }
+
+  @override
+  bool localBegan(String task) => _live.contains(task);
 
   @override
   void localDone(

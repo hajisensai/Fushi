@@ -452,6 +452,8 @@ import 'package:fushi/src/platform/mobile/android_picture_in_picture.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
+import 'package:fushi/src/reader/reader_caret_scripts.dart'
+    show PopupCaretLanding;
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderPanelSwitcher, readerSideSheetWidth;
 import 'package:fushi/src/media/video/video_danmaku_controller.dart';

@@ -117,10 +117,16 @@ bool GenericShieldRequestActiveForSurface(
   // KnownUncovered/Faulted conclusion), never Verified; this micro-window is
   // part of the explicit risk acceptance rather than a reason to pre-arm an
   // unknown set of sampled APIs and risk a tail that can never drain.
+  //
+  // BUG-7004：不以 g_header->lookup_enabled 门控。游戏内查词（AttachedGlyph /
+  // NativeGlyph）的发布本就由宿主按开关门控；而覆盖窗口左键护盾（BUG-2613，
+  // Popup owner）恰恰服务于「关着游戏内查词、只用悬浮窗 + 桌面查词卡」的场景，
+  // 宿主已以 require_enabled=false 发布，这里若看 lookup_enabled 会把整条护盾
+  // 静默关死。与 smash_fzmedia_lookup.inc 及 ProcessGenericLookupInputShield 同口径。
   if (!request.valid ||
       (request.active_buttons & fushi_voice_hook::kLookupShieldButtonLeft) ==
           0 ||
-      g_header == nullptr || g_header->lookup_enabled == 0) {
+      g_header == nullptr) {
     return false;
   }
   if (!GenericShieldTargetIsCurrentProcess(request)) {
@@ -130,6 +136,22 @@ bool GenericShieldRequestActiveForSurface(
     return false; // invalid target is a stability fault: fail open
   }
   return true;
+}
+
+// BUG-7004：返回一笔「已结束（active_buttons==0）且指向本进程」的覆盖窗口 Popup
+// 事务 id（否则 0）。供采样 / 缓冲 detour 吸收快击余波（down→up 在两次游戏采样之间
+// 走完时，GetAsyncKeyState 低位 0x0001 或已入队的 RawInput/DirectInput 事件）。
+uint64_t GenericCompletedPopupShieldTransactionId(
+    const fushi_voice_hook::LookupShieldRequestSnapshot &request) {
+  if (!request.valid ||
+      request.owner_kind != fushi_voice_hook::kLookupShieldOwnerPopup ||
+      request.transaction_id == 0 ||
+      (request.active_buttons & fushi_voice_hook::kLookupShieldButtonLeft) !=
+          0) {
+    return 0;
+  }
+  return GenericShieldTargetIsCurrentProcess(request) ? request.transaction_id
+                                                      : 0;
 }
 
 void MarkGenericShieldObserved(uint32_t surface) {
@@ -190,10 +212,13 @@ SHORT WINAPI Detour_GenericGetAsyncKeyState(int virtual_key) {
   const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
   const bool active = GenericShieldRequestActiveForSurface(
       request, fushi_voice_hook::kLookupShieldSurfaceKeyState);
+  const uint64_t active_tx = active ? request.transaction_id : 0u;
+  const uint64_t completed_popup_tx =
+      active ? 0u : GenericCompletedPopupShieldTransactionId(request);
   AcquireSRWLockExclusive(&g_generic_shield_state_lock);
   fushi_voice_hook::FilterSampledLeftButtonState(
       active, true, reinterpret_cast<int16_t *>(&state),
-      &g_generic_get_async_key_state_latch);
+      &g_generic_get_async_key_state_latch, active_tx, completed_popup_tx);
   ReleaseSRWLockExclusive(&g_generic_shield_state_lock);
   return state;
 }
@@ -284,9 +309,13 @@ UINT WINAPI Detour_GenericGetRawInputData(HRAWINPUT raw_handle, UINT command,
   const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
   const bool active = GenericShieldRequestActiveForSurface(
       request, fushi_voice_hook::kLookupShieldSurfaceRawInputData);
+  const uint64_t active_tx = active ? request.transaction_id : 0u;
+  const uint64_t completed_popup_tx =
+      active ? 0u : GenericCompletedPopupShieldTransactionId(request);
   AcquireSRWLockExclusive(&g_generic_shield_state_lock);
   fushi_voice_hook::FilterRawInputLeftButtonFlags(
-      active, &raw->data.mouse.usButtonFlags, &g_generic_raw_input_data_latch);
+      active, &raw->data.mouse.usButtonFlags, &g_generic_raw_input_data_latch,
+      active_tx, completed_popup_tx);
   ReleaseSRWLockExclusive(&g_generic_shield_state_lock);
   return result;
 }
@@ -310,6 +339,9 @@ UINT WINAPI Detour_GenericGetRawInputBuffer(PRAWINPUT data, PUINT size,
   const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
   const bool active = GenericShieldRequestActiveForSurface(
       request, fushi_voice_hook::kLookupShieldSurfaceRawInputBuffer);
+  const uint64_t active_tx = active ? request.transaction_id : 0u;
+  const uint64_t completed_popup_tx =
+      active ? 0u : GenericCompletedPopupShieldTransactionId(request);
   AcquireSRWLockExclusive(&g_generic_shield_state_lock);
   PRAWINPUT current = data;
   bool mouse_observed = false;
@@ -318,7 +350,7 @@ UINT WINAPI Detour_GenericGetRawInputBuffer(PRAWINPUT data, PUINT size,
       mouse_observed = true;
       fushi_voice_hook::FilterRawInputLeftButtonFlags(
           active, &current->data.mouse.usButtonFlags,
-          &g_generic_raw_input_buffer_latch);
+          &g_generic_raw_input_buffer_latch, active_tx, completed_popup_tx);
     }
     constexpr size_t kRawInputAlignment = sizeof(uint64_t);
     const size_t aligned_size = (static_cast<size_t>(current->header.dwSize) +
@@ -507,6 +539,9 @@ HRESULT STDMETHODCALLTYPE Detour_GenericDirectInputGetDeviceData(
   const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
   const bool active = GenericShieldRequestActiveForSurface(
       request, fushi_voice_hook::kLookupShieldSurfaceDirectInputBuffered);
+  const uint64_t active_tx = active ? request.transaction_id : 0u;
+  const uint64_t completed_popup_tx =
+      active ? 0u : GenericCompletedPopupShieldTransactionId(request);
   AcquireSRWLockExclusive(&g_generic_shield_state_lock);
   auto *record = FindGenericDirectInputDeviceLocked(device);
   if (record == nullptr ||
@@ -531,8 +566,19 @@ HRESULT STDMETHODCALLTYPE Detour_GenericDirectInputGetDeviceData(
       memcpy(&data, source + sizeof(DWORD), sizeof(data));
       const bool left = offset == DIMOFS_BUTTON0;
       const bool down = left && (data & 0x80u) != 0;
-      if (active && left)
+      if (active && left) {
         record->buffered_latch.owned = true;
+        record->buffered_latch.speculative = false;
+        if (active_tx != 0u) {
+          record->buffered_latch.seen_transaction_id = active_tx;
+        }
+      } else if (down && !record->buffered_latch.owned &&
+                 fushi_voice_hook::HasUnconsumedCompletedPopupTransaction(
+                     active, completed_popup_tx, record->buffered_latch)) {
+        record->buffered_latch.seen_transaction_id = completed_popup_tx;
+        record->buffered_latch.owned = true;
+        record->buffered_latch.speculative = false;
+      }
       const bool suppress = left && (active || record->buffered_latch.owned);
       if (suppress) {
         if (!down && record->buffered_latch.owned) {

@@ -91,6 +91,7 @@ import 'package:fushi/src/pages/implementations/stat_summary.dart'
 import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show pendingMineCountProvider, pendingMineRecentProvider;
+import 'package:fushi/src/pages/implementations/home_pending_cards_notice.dart';
 import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart'
     show openPendingMinesPage;
@@ -2070,6 +2071,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 child: _buildOnboardingCard(appModel),
               )
             : null;
+        // 有卡还没发到 Anki 时的提醒（反馈 f-HOLYvC4T）；没有时不占地方。
+        final Widget pendingCardsNotice = HomePendingCardsNoticeSlot(
+          widgetPlaced: visible.any(
+            (HomeWidgetItem e) => e.kind == HomeWidgetKind.pendingCards,
+          ),
+          onOpen: () => openPendingMinesPage(Navigator.of(context)),
+        );
         int fullIndexOf(List<HomeWidgetItem> full, int visibleIndex) =>
             full.indexWhere(
               (HomeWidgetItem e) => e.slot == visible[visibleIndex].slot,
@@ -2170,6 +2178,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           page = _buildRedesignedDashboard(
             tokens: tokens,
             appModel: appModel,
+            pendingCardsNotice: pendingCardsNotice,
             onboardingCard: onboardingCard,
             body: body,
             resumeFab: resumeFab,
@@ -2208,6 +2217,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                       kHibikiPackageName) ...<Widget>[
                 _FushiMigrationBanner(appModel: appModel),
               ],
+              pendingCardsNotice,
               if (onboardingCard != null) ...<Widget>[
                 onboardingCard,
                 SizedBox(height: tokens.spacing.card),
@@ -2544,6 +2554,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Widget _buildRedesignedDashboard({
     required FushiDesignTokens tokens,
     required AppModel appModel,
+    required Widget pendingCardsNotice,
     required Widget? onboardingCard,
     required Widget body,
     required Widget? resumeFab,
@@ -2571,6 +2582,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     Platform.isAndroid &&
                     appModel.packageInfo.packageName != kHibikiPackageName)
                   _FushiMigrationBanner(appModel: appModel),
+                pendingCardsNotice,
                 if (onboardingCard != null) ...<Widget>[
                   onboardingCard,
                   SizedBox(height: tokens.spacing.card),

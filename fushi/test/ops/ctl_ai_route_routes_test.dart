@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -22,8 +23,12 @@ void main() {
   late PreferencesRepository prefs;
   late AiAgentRouteHost host;
   late Map<String, FushiOp> ops;
+  late List<AiRouteApiRequest> asked;
+  late Future<AiRouteApiAnswer> Function() answer;
 
   setUp(() async {
+    asked = <AiRouteApiRequest>[];
+    answer = () async => AiRouteApiAnswer.approved;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
@@ -31,6 +36,10 @@ void main() {
       prefs: () => prefs,
       database: () => db,
       ops: () => ops.keys.toSet(),
+      confirmApi: (AiRouteApiRequest request) {
+        asked.add(request);
+        return answer();
+      },
     );
     ops = <String, FushiOp>{
       for (final FushiOp op in buildAiRouteOpsFor(host: host)) op.id: op,
@@ -41,6 +50,7 @@ void main() {
   Future<Map<String, Object?>> run(
     String id, [
     Map<String, Object?> args = const <String, Object?>{},
+    CtlCallOrigin origin = CtlCallOrigin.mcp,
   ]) async {
     final FushiOp op = ops[id]!;
     return (await op.route.invoke(
@@ -48,11 +58,150 @@ void main() {
             method: op.route.method,
             path: op.route.pattern,
             body: args,
-            origin: CtlCallOrigin.mcp,
+            origin: origin,
           ),
         ))!
         as Map<String, Object?>;
   }
+
+  /// 与操作目录同一条路：执行并记下撤销凭据。
+  Future<OpUndoRecord> runRecorded(String id, Map<String, Object?> args) async {
+    final OpInvocation done = await OpInvoker(
+      OpCatalog.build(<CtlRoute>[
+        for (final FushiOp op in ops.values) op.route,
+      ], const <OpDescription>[]),
+    ).invoke(id, args, origin: CtlCallOrigin.cli, captureUndo: true);
+    return done.undo!;
+  }
+
+  final Matcher notConfirmed = throwsA(
+    isA<CtlFailure>()
+        .having((CtlFailure f) => f.status, 'status', 422)
+        .having((CtlFailure f) => f.code, 'code', kAiRouteNotConfirmedCode),
+  );
+
+  group('长期记住用 API 要用户在 app 里点头', () {
+    const Map<String, Object?> allApi = <String, Object?>{'route': 'api'};
+    const Map<String, Object?> allAgent = <String, Object?>{'route': 'agent'};
+
+    for (final CtlCallOrigin origin in CtlCallOrigin.values) {
+      if (origin == CtlCallOrigin.app) continue;
+      for (final AiRouteApiAnswer no in AiRouteApiAnswer.values) {
+        if (no == AiRouteApiAnswer.approved) continue;
+        test('${origin.name} / ${no.name}：不写入', () async {
+          answer = () async => no;
+          await expectLater(
+            run('settings.ai.route.set', allApi, origin),
+            notConfirmed,
+          );
+          expect(asked.single.origin, origin);
+          expect(asked.single.grant.all, isTrue);
+          expect(prefs.aiAgentRoutes.isEmpty, isTrue);
+        });
+      }
+    }
+
+    test('只有长期用 API 才问：外部 AI 自己做、已经是 API、app 里点的都不问', () async {
+      await run('settings.ai.route.set', allAgent);
+      await run('settings.ai.route.clear');
+      expect(asked, isEmpty);
+      await run('settings.ai.route.set', allApi, CtlCallOrigin.app);
+      expect(asked, isEmpty);
+      expect(prefs.aiAgentRoutes.fallback, AiRoute.api);
+      await run('settings.ai.route.set', allApi);
+      expect(asked, isEmpty, reason: '本来就是，没有新的决定');
+    });
+
+    test('随操作带来的选择：记住要问，只这一次不问；没同意就抛、不记录', () async {
+      AiRouteChoice choice(AiRouteScope scope) => AiRouteChoice(
+        op: 'tts.manga.annotate',
+        origin: CtlCallOrigin.cli,
+        features: const <String>['mangaAudio'],
+        route: AiRoute.api,
+        scope: scope,
+      );
+      answer = () async => AiRouteApiAnswer.expired;
+      await host.remember(choice(AiRouteScope.once));
+      expect(asked, isEmpty);
+      await expectLater(
+        host.remember(choice(AiRouteScope.feature)),
+        notConfirmed,
+      );
+      expect(asked.single.grant.all, isFalse);
+      expect(asked.single.grant.features, <AiFeature>[AiFeature.mangaAudio]);
+      await expectLater(host.remember(choice(AiRouteScope.all)), notConfirmed);
+      expect(prefs.aiAgentRoutes.isEmpty, isTrue);
+      expect(await db.select(db.aiAgentActions).get(), hasLength(1));
+    });
+
+    test('清掉单独定的「外部 AI 自己做」会跟上全部的 API：也要问', () async {
+      await prefs.setAiAgentRoutes(
+        const AiAgentRoutes()
+            .withFallback(AiRoute.api)
+            .withFeature(AiFeature.mangaOcr, AiRoute.agent),
+      );
+      answer = () async => AiRouteApiAnswer.declined;
+      const Map<String, Object?> ocr = <String, Object?>{'feature': 'mangaOcr'};
+      await expectLater(run('settings.ai.route.clear', ocr), notConfirmed);
+      expect(asked.single.grant.features, <AiFeature>[AiFeature.mangaOcr]);
+      expect(prefs.aiAgentRoutes.byFeature[AiFeature.mangaOcr], AiRoute.agent);
+    });
+
+    test('外部 AI 撤销回「用 API」同样要问；用户自己在 app 里撤不问', () async {
+      await prefs.setAiAgentRoutes(
+        const AiAgentRoutes().withFallback(AiRoute.api),
+      );
+      final OpUndoRecord record = await runRecorded(
+        'settings.ai.route.set',
+        allAgent,
+      );
+      expect(record.userConfirmed, isFalse);
+      final OpUndo undo = ops['settings.ai.route.set']!.undo!;
+      answer = () async => AiRouteApiAnswer.unavailable;
+      final OpUndoOutcome refused = await AiCallContext(
+        origin: CtlCallOrigin.cli,
+      ).run(() => undo.revert(record.storagePayload));
+      expect(refused.status, OpUndoStatus.failed);
+      expect(prefs.aiAgentRoutes.fallback, AiRoute.agent);
+      expect(asked, hasLength(1));
+
+      final OpUndoOutcome mine = await undo.revert(record.storagePayload);
+      expect(mine.status, OpUndoStatus.done);
+      expect(prefs.aiAgentRoutes.fallback, AiRoute.api);
+      expect(asked, hasLength(1));
+    });
+
+    test('等用户点的时候别处改了：按那时的现状写，撤销也只算这次的', () async {
+      final Completer<AiRouteApiAnswer> user = Completer<AiRouteApiAnswer>();
+      answer = () => user.future;
+      final Future<OpUndoRecord> pending = runRecorded(
+        'settings.ai.route.set',
+        allApi,
+      );
+      await pumpEventQueue();
+      expect(prefs.aiAgentRoutes.isEmpty, isTrue, reason: '点之前什么都不写');
+      expect(asked.single.stillNeeded(), isTrue);
+      await prefs.setAiAgentRoutes(
+        const AiAgentRoutes().withFeature(AiFeature.mangaOcr, AiRoute.agent),
+      );
+      user.complete(AiRouteApiAnswer.approved);
+      final OpUndoRecord record = await pending;
+      expect(record.userConfirmed, isTrue);
+      expect(asked.single.stillNeeded(), isFalse);
+      expect(jsonDecode(prefs.aiAgentRoutes.toJson()), <String, Object?>{
+        '_default': 'api',
+        'mangaOcr': 'agent',
+      });
+      final OpUndo undo = ops['settings.ai.route.set']!.undo!;
+      expect(
+        (await undo.revert(record.storagePayload)).status,
+        OpUndoStatus.done,
+      );
+      expect(jsonDecode(prefs.aiAgentRoutes.toJson()), <String, Object?>{
+        'mangaOcr': 'agent',
+      });
+    });
+  });
 
   test('偏好只存本机：不备份、不同步、不进 Profile', () {
     const String key = 'ai_agent_routes';
@@ -151,26 +300,29 @@ void main() {
     expect(rows.first.argsJson, contains('tts.manga.annotate'));
   });
 
-  test('外部 AI 声明的选择不记成「经你确认」：app 没弹过确认', () async {
-    for (final CtlCallOrigin origin in CtlCallOrigin.values.where(
-      (CtlCallOrigin o) => o.isExternalAi,
-    )) {
+  test('操作记录：只有 app 弹过确认的那次记成「经你确认」', () async {
+    for (final (AiRoute route, AiRouteScope scope) in <(AiRoute, AiRouteScope)>[
+      (AiRoute.api, AiRouteScope.once),
+      (AiRoute.agent, AiRouteScope.all),
+      (AiRoute.api, AiRouteScope.all),
+    ]) {
       await host.remember(
         AiRouteChoice(
           op: 'tts.manga.annotate',
-          origin: origin,
+          origin: CtlCallOrigin.mcp,
           features: const <String>['mangaAudio'],
-          route: AiRoute.api,
-          scope: AiRouteScope.all,
+          route: route,
+          scope: scope,
         ),
       );
     }
     final List<AiAgentActionRow> rows = await db
         .select(db.aiAgentActions)
         .get();
-    expect(rows, hasLength(2));
-    expect(rows.map((AiAgentActionRow r) => r.confirmation).toSet(), <String>{
+    expect(rows.map((AiAgentActionRow r) => r.confirmation), <String>[
       AiActionConfirmation.auto.dbValue,
-    });
+      AiActionConfirmation.auto.dbValue,
+      AiActionConfirmation.user.dbValue,
+    ]);
   });
 }

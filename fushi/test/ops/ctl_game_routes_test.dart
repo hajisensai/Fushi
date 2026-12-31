@@ -63,11 +63,12 @@ TexthookerLineEntry _line(
   String? backend,
   String? resourceId,
   bool owned = false,
+  DateTime? at,
 }) => TexthookerLineEntry(
   id: id,
   text: text,
   source: TexthookerLineSource.values.first,
-  receivedAt: _t0,
+  receivedAt: at ?? _t0,
   textThreadKey: 't1',
   audioStatus: audio,
   audioBackend: backend,
@@ -93,6 +94,20 @@ List<CtlRoute> _gameRoutes(_FakeHost host) {
 }
 
 class _FakeHost implements GameCtlHost {
+  /// 上锁游戏的 exe。
+  Set<String> lockedExes = <String>{};
+  Map<int, String> exeByPid = <int, String>{};
+
+  /// [attach] / [startOcr] 之后数据的归属。
+  GalHookCaptureOrigin? attachedOrigin;
+
+  @override
+  Future<GameCtlExePredicate?> lockedGameExes() async =>
+      lockedExes.isEmpty ? null : lockedExes.contains;
+
+  @override
+  String? executableOfWindow(ExternalWindowInfo window) => exeByPid[window.pid];
+
   bool isWindows = true;
   bool gamesModuleEnabled = true;
   bool readonly = false;
@@ -144,6 +159,7 @@ class _FakeHost implements GameCtlHost {
         boundWindow: window,
         gamePid: window.pid,
       ),
+      origins: <GalHookCaptureOrigin>[?attachedOrigin],
     );
   }
 
@@ -183,6 +199,7 @@ class _FakeHost implements GameCtlHost {
         ocrRegion: region,
         ocrBinarize: binarize,
       ),
+      origins: <GalHookCaptureOrigin>[?attachedOrigin],
     );
     return null;
   }
@@ -1257,6 +1274,185 @@ void main() {
               as Map<String, Object?>;
       expect(empty['current'], isNull);
       expect(empty['hint'], contains('尚未选择'));
+    });
+
+    // 上锁的游戏先玩、随后换到（或停在）别处：t0 起是上锁的那款。
+    const String lockedExe = r'D:\g\secret\game.exe';
+    const String openExe = r'D:\g\open\game.exe';
+    final DateTime later = _t0.add(const Duration(minutes: 5));
+    GalHookEvent event(DateTime at, String title) => GalHookEvent(
+      id: at.millisecondsSinceEpoch,
+      timestamp: at,
+      severity: GalHookEventSeverity.info,
+      stage: 'window',
+      code: 'window.bound',
+      summary: 'Bound game window',
+      details: <String, Object?>{'title': title},
+    );
+    final GalHookCaptureOrigin lockedOrigin = GalHookCaptureOrigin(
+      since: _t0,
+      executable: lockedExe,
+    );
+
+    Future<void> expectContentRefused(_FakeHost host) async {
+      for (final String path in <String>['text', 'threads', 'tracks']) {
+        await expectLater(
+          _call(_gameRoutes(host), 'GET', '/api/admin/game/$path'),
+          _status(409),
+          reason: path,
+        );
+      }
+    }
+
+    test('正在玩的是上锁的游戏：状态只报在不在跑，台词、线程不给；还能停', () async {
+      final _FakeHost host = _FakeHost()
+        ..lockedExes = <String>{lockedExe}
+        ..snap = GameCtlSessionSnapshot(
+          state: const GalHookSessionState(
+            phase: GalHookSessionPhase.running,
+            launchExe: lockedExe,
+          ),
+          textThreads: <TexthookerTextThread>[_thread('t1', native: 77)],
+          selectedThreadKey: 't1',
+          sessionLines: <TexthookerLineEntry>[_line('l1', '秘密の台詞')],
+          origins: <GalHookCaptureOrigin>[lockedOrigin],
+        );
+      final Map<String, Object?> status =
+          await _call(_gameRoutes(host), 'GET', '/api/admin/game/status')
+              as Map<String, Object?>;
+      expect(status.keys, <String>['session']);
+      final Map<String, Object?> session =
+          status['session']! as Map<String, Object?>;
+      expect(session['active'], isTrue);
+      expect(session['locked'], isTrue);
+      expect(session.containsKey('executable'), isFalse);
+      expect(session.containsKey('window'), isFalse);
+      await expectContentRefused(host);
+      await _call(_gameRoutes(host), 'POST', '/api/admin/game/stop');
+    });
+
+    test('停了也一样：身份清了，缓冲里还是那款上锁游戏的台词和事件', () async {
+      final _FakeHost host = _FakeHost()
+        ..lockedExes = <String>{lockedExe}
+        ..snap = GameCtlSessionSnapshot(
+          state: const GalHookSessionState(),
+          textThreads: <TexthookerTextThread>[_thread('t1', native: 77)],
+          sessionLines: <TexthookerLineEntry>[_line('l1', '秘密の台詞')],
+          events: <GalHookEvent>[event(_t0, '秘密の窓')],
+          origins: <GalHookCaptureOrigin>[lockedOrigin],
+        );
+      final Map<String, Object?> status =
+          await _call(_gameRoutes(host), 'GET', '/api/admin/game/status')
+              as Map<String, Object?>;
+      expect(status.keys, <String>['session']);
+      expect((status['session']! as Map<String, Object?>)['locked'], isTrue);
+      await expectContentRefused(host);
+
+      // 解锁之后同一份缓冲照常读得到。
+      host.lockedExes = <String>{};
+      expect(
+        '${await _call(_gameRoutes(host), 'GET', '/api/admin/game/text')}',
+        contains('秘密の台詞'),
+      );
+    });
+
+    test('换到没上锁的游戏：这一局照给，上一款留下的台词、线程、事件滤掉', () async {
+      final _FakeHost host = _FakeHost()
+        ..lockedExes = <String>{lockedExe}
+        ..snap = GameCtlSessionSnapshot(
+          state: const GalHookSessionState(),
+          sessionLines: <TexthookerLineEntry>[
+            _line('l1', '秘密の台詞'),
+            _line('l2', 'open line', at: later),
+          ],
+          events: <GalHookEvent>[event(_t0, '秘密の窓'), event(later, 'open win')],
+          origins: <GalHookCaptureOrigin>[
+            lockedOrigin,
+            GalHookCaptureOrigin(since: later, executable: openExe),
+          ],
+        );
+      for (final (String path, String kept) in <(String, String)>[
+        ('text?', 'open line'),
+        ('status?', 'open win'),
+      ]) {
+        final String said =
+            '${await _call(_gameRoutes(host), 'GET', '/api/admin/game/${path.replaceAll('?', '')}', query: path == 'text?' ? <String, String>{'limit': '9'} : const <String, String>{})}';
+        expect(said, contains(kept), reason: path);
+        expect(said, isNot(contains('秘密')), reason: path);
+      }
+    });
+
+    test('附着 / 开 OCR / 启动被拒：上锁游戏的窗口标题与阶段都不给，句柄照给', () async {
+      const ExternalWindowInfo window = ExternalWindowInfo(
+        hwnd: 5,
+        title: '秘密の窓',
+        pid: 100,
+      );
+      _FakeHost host() => _FakeHost()
+        ..lockedExes = <String>{lockedExe}
+        ..exeByPid = <int, String>{100: lockedExe}
+        ..attachedOrigin = lockedOrigin
+        ..windows = <ExternalWindowInfo>[window];
+      for (final String path in <String>['attach', 'ocr/start']) {
+        final Map<String, Object?> out =
+            await _call(
+                  _gameRoutes(host()),
+                  'POST',
+                  '/api/admin/game/$path',
+                  body: <String, Object?>{'hwnd': 5},
+                )
+                as Map<String, Object?>;
+        expect(out['ok'], isTrue, reason: path);
+        expect(out.containsKey('stages'), isFalse, reason: path);
+        expect((out['window']! as Map<String, Object?>)['hwnd'], 5);
+        expect('$out', isNot(contains('秘密')), reason: path);
+      }
+      final _FakeHost listing = host();
+      expect(
+        '${await _call(_gameRoutes(listing), 'GET', '/api/admin/game/windows')}',
+        allOf(contains('hwnd: 5'), isNot(contains('秘密'))),
+      );
+
+      // 正在跑上锁的游戏时想启动另一款：拒绝的话里不说是哪款；预检没过也不带阶段。
+      final _FakeHost running = host()
+        ..snap = GameCtlSessionSnapshot(
+          state: const GalHookSessionState(
+            phase: GalHookSessionPhase.running,
+            launchExe: lockedExe,
+            boundWindow: window,
+          ),
+          origins: <GalHookCaptureOrigin>[lockedOrigin],
+        );
+      await expectLater(
+        _call(
+          _gameRoutes(running),
+          'POST',
+          '/api/admin/game/launch',
+          body: <String, Object?>{'id': 'g1'},
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure e) => e.status, 'status', 409)
+              .having(
+                (CtlFailure e) => e.message,
+                'message',
+                isNot(contains('secret')),
+              ),
+        ),
+      );
+      running.launchReport = const GameCtlLaunchReport.preflight(
+        GameCtlLaunchPreflight.helperMissing,
+      );
+      final Map<String, Object?> refused =
+          await _call(
+                _gameRoutes(running),
+                'POST',
+                '/api/admin/game/launch',
+                body: <String, Object?>{'id': 'g1', 'replace': true},
+              )
+              as Map<String, Object?>;
+      expect(refused.containsKey('stages'), isFalse);
+      expect('${refused['session']}', isNot(contains('秘密')));
     });
   });
 

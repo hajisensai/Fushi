@@ -1371,8 +1371,7 @@ class _TestJob {
 
   void _on(SchedJobEvent e) {
     if (_over) {
-      // A local task the daemon still hands out after the end gets none.
-      if (e is SchedRunLocal) _handle.localDone(e.task);
+      // A local task handed out after the end is not begun, and so goes back.
       return;
     }
     switch (e) {
@@ -1383,6 +1382,7 @@ class _TestJob {
       case SchedRunLocal():
         // Registered now, before anything is awaited: a stop that comes
         // while it prepares or waits for the worktree lock reaches it.
+        if (!_handle.localBegan(e.task)) return;
         final SchedLocalTask task = SchedLocalTask(e.task);
         _localTasks[e.task] = task;
         late final Future<void> flow;
@@ -2897,10 +2897,8 @@ Future<_SingleOutcome> _singleRound(
 
   final StreamSubscription<SchedJobEvent> sub = handle.events.listen(
     (SchedJobEvent e) {
-      if (done.isCompleted) {
-        if (e is SchedRunLocal) handle.localDone(e.task);
-        return;
-      }
+      // A local task handed out after the end is not begun: it goes back.
+      if (done.isCompleted) return;
       switch (e) {
         case SchedQueued():
           final String line = _queuedLine(e);
@@ -2909,6 +2907,7 @@ Future<_SingleOutcome> _singleRound(
         case SchedRunLocal():
           // Registered now: a stop that comes while it prepares or waits
           // for the worktree lock reaches it.
+          if (!handle.localBegan(e.task)) return;
           final SchedLocalTask task = SchedLocalTask(e.task);
           localTask = task;
           localFlow = runLocal(e, task);

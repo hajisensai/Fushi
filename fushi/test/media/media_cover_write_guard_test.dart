@@ -166,8 +166,9 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         '把旧封面备份进 undo_backups/video_cover。',
   ),
   'lib/src/media/video/iptv_import_undo.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    'IPTV 导入撤销：派生 VideoStorage.coversDir 只为读 CoverMetaStore 判用户换过封面。',
+    CoverDeriverRole.writesViaService,
+    'IPTV 导入撤销：派生 VideoStorage.coversDir 只为读写 CoverMetaStore；放回被删频道的封面'
+        '走 applyCoverFile，唯一的裸 copy 是删之前把封面备份进 undo_backups/video_iptv。',
   ),
   'lib/src/media/video/scraper/cover_scraper_service.dart': (
     CoverDeriverRole.writesViaService,

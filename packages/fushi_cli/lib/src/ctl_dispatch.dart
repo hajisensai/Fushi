@@ -119,7 +119,8 @@ abstract final class CliOutcome {
     'not_found' ||
     'bad_request' ||
     'conflict' ||
-    'unsupported' => error.message ?? error.code,
+    'unsupported' ||
+    kAiRouteNotConfirmedCode => error.message ?? error.code,
     kAiRouteRequiredCode || kAiRouteAgentCode => describeAiRouteRefusal(error)!,
     kCtlErrorRejected => 'Fushi 拒绝：${error.message ?? '不支持的目标'}',
     kCtlErrorUnauthorized => '控制通道鉴权失败（token 不匹配）',

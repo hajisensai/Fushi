@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/shortcuts/dictionary_caret_controller.dart';
 
 /// Recording fake host: lets us assert which host seams the controller drives
@@ -35,6 +36,36 @@ class _FakeCaretHost implements DictionaryCaretHost {
 
   @override
   void caretExitPrimaryRing() => exitPrimaryRingCount++;
+}
+
+/// Popup WebView state that records where each caret call asked to land.
+class _FakePopup implements DictionaryPopupWebViewState {
+  final List<String> calls = <String>[];
+
+  @override
+  Future<void> caretInit() async {}
+
+  @override
+  Future<String> caretEnter({
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
+    calls.add('enter ${landing.name}');
+    return 'moved';
+  }
+
+  @override
+  Future<void> caretRefresh({
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
+    calls.add('refresh ${landing.name}');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  String toString({DiagnosticLevel minLevel = DiagnosticLevel.info}) =>
+      '_FakePopup';
 }
 
 void main() {
@@ -142,6 +173,54 @@ void main() {
       c.onDictionaryPopupRendered(0); // index != topVisiblePopupIndex
 
       expect(host.setStateCount, 0);
+    });
+  });
+
+  group('DictionaryCaretController.landing', () {
+    test('keyboard / gamepad default: popups open on the first text', () async {
+      final popup = _FakePopup();
+      final host = _FakeCaretHost(topPopup: popup, topIndex: 0);
+      final c = DictionaryCaretController(host)..surface = CaretSurface.video;
+
+      c.onDictionaryPopupRendered(0);
+      await pumpEventQueue();
+
+      expect(popup.calls, <String>['enter text']);
+      expect(c.onPopup, isTrue);
+    });
+
+    test('the driver of the cursor decides for every popup it opens', () async {
+      final popup = _FakePopup();
+      final host = _FakeCaretHost(topPopup: popup, topIndex: 0);
+      final c = DictionaryCaretController(host)
+        ..surface = CaretSurface.video
+        ..landing = PopupCaretLanding.mineButton;
+
+      c.onDictionaryPopupRendered(0);
+      await pumpEventQueue();
+      // A link followed inside the card re-renders the same popup.
+      c.onDictionaryPopupRendered(0);
+      await pumpEventQueue();
+      expect(popup.calls, <String>['enter mineButton', 'refresh mineButton']);
+
+      // A nested lookup opens a new layer on top.
+      final nested = _FakePopup();
+      host
+        ..topPopup = nested
+        ..topIndex = 1;
+      c.onDictionaryPopupRendered(1);
+      await pumpEventQueue();
+      expect(nested.calls, <String>['enter mineButton']);
+
+      // The keyboard takes the cursor over: its own default applies again.
+      final byKeyboard = _FakePopup();
+      host
+        ..topPopup = byKeyboard
+        ..topIndex = 2;
+      c.landing = PopupCaretLanding.text;
+      c.onDictionaryPopupRendered(2);
+      await pumpEventQueue();
+      expect(byKeyboard.calls, <String>['enter text']);
     });
   });
 }

@@ -101,6 +101,9 @@ class FakeHandle implements SchedJobHandle {
   Stream<SchedJobEvent> get events => _events.stream;
 
   @override
+  bool localBegan(String task) => true;
+
+  @override
   void localDone(
     String task, {
     int? exitCode,

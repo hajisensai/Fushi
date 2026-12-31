@@ -215,9 +215,9 @@ const Set<String> videoRemoteSeekStepSizes = <String>{'short', 'long'};
 /// is: on the subtitle `enter` starts it (pausing playback) on the first
 /// visible character, `left` / `right` step one character back / forward in
 /// reading order, `up` / `down` move a line, `activate` looks the character
-/// up (the card opens and the cursor moves into it); inside the card the same
-/// steps move through it, `activate` presses what the cursor is on (the ＋
-/// button mines) and `longPress` is the card's long press. `back` closes the
+/// up (the card opens and the cursor moves onto its ＋ / ✓ button, or onto the
+/// first text when it shows none); inside the card the same steps move through
+/// it, `activate` presses what the cursor is on (the ＋ button mines) and `longPress` is the card's long press. `back` closes the
 /// top card, or leaves the cursor (resuming playback it paused).
 const Set<String> videoRemoteCaretActions = <String>{
   'enter',

@@ -22,7 +22,18 @@ struct LeftButtonShieldLatch {
   // 真实采样坐实的。推测上的 latch 不该把 applied_seq 永久扣住——见
   // AbandonSpeculativeLeftButtonLatch。
   bool speculative = false;
+  // BUG-7004：本输入面已经处理过的最近一笔 Popup 事务 id。用于吸收「down→up 在
+  // 游戏两帧采样之间走完」后残留在 GetAsyncKeyState 低位 0x0001 或缓冲队列里的
+  // 快击余波；同一笔 id 只消费一次，且随 latch 退役保留，绝不重放。
+  uint64_t seen_transaction_id = 0;
 };
+
+inline bool HasUnconsumedCompletedPopupTransaction(
+    bool request_active, uint64_t completed_popup_transaction_id,
+    const LeftButtonShieldLatch &latch) {
+  return !request_active && completed_popup_transaction_id != 0 &&
+         completed_popup_transaction_id != latch.seen_transaction_id;
+}
 
 struct InputShieldFilterResult {
   bool supported = false;
@@ -135,7 +146,9 @@ inline void ObserveLeftButtonNeutralTail(bool request_active,
 // leaves every non-left virtual key untouched at the detour call site.
 inline InputShieldFilterResult
 FilterSampledLeftButtonState(bool request_active, bool has_press_edge,
-                             int16_t *state, LeftButtonShieldLatch *latch) {
+                             int16_t *state, LeftButtonShieldLatch *latch,
+                             uint64_t active_transaction_id = 0,
+                             uint64_t completed_popup_transaction_id = 0) {
   InputShieldFilterResult out;
   if (state == nullptr || latch == nullptr)
     return out;
@@ -145,6 +158,10 @@ FilterSampledLeftButtonState(bool request_active, bool has_press_edge,
   const bool down = (raw & 0x8000u) != 0;
   const bool pressed = has_press_edge && (raw & 0x0001u) != 0;
   const bool signal = down || pressed;
+
+  if (request_active && active_transaction_id != 0) {
+    latch->seen_transaction_id = active_transaction_id;
+  }
 
   if (request_active && signal) {
     latch->owned = true;
@@ -179,6 +196,19 @@ FilterSampledLeftButtonState(bool request_active, bool has_press_edge,
       } else {
         latch->release_seen = true;
       }
+    }
+  } else if (has_press_edge &&
+             HasUnconsumedCompletedPopupTransaction(
+                 request_active, completed_popup_transaction_id, *latch)) {
+    // BUG-7004：快击（down→up 落在两次采样之间）结束后，GetAsyncKeyState 低位
+    // 0x0001 仍会留到下一次调用。只吞「此刻未按住、仅有低位边沿」的余波并记下
+    // 事务 id，不挂 owned（键已松、低位已被本次原始调用清掉）；若此刻高位 0x8000
+    // 为真则说明用户已经在别处按下了新键，只退役旧 id 不吞新键。
+    latch->seen_transaction_id = completed_popup_transaction_id;
+    if (!down && pressed) {
+      const uint16_t filtered = static_cast<uint16_t>(raw & ~0x0001u);
+      *state = static_cast<int16_t>(filtered);
+      out.changed = filtered != raw;
     }
   }
   out.pending = latch->owned;
@@ -286,7 +316,9 @@ inline constexpr uint16_t kRawMouseLeftButtonUp = 0x0002u;
 
 inline InputShieldFilterResult
 FilterRawInputLeftButtonFlags(bool request_active, uint16_t *button_flags,
-                              LeftButtonShieldLatch *latch) {
+                              LeftButtonShieldLatch *latch,
+                              uint64_t active_transaction_id = 0,
+                              uint64_t completed_popup_transaction_id = 0) {
   InputShieldFilterResult out;
   if (button_flags == nullptr || latch == nullptr)
     return out;
@@ -312,6 +344,17 @@ FilterRawInputLeftButtonFlags(bool request_active, uint16_t *button_flags,
     // `left == false` 分支，不置 release_seen。另外三条采样路径每次都会置，所以单独看
     // 无害；但五处是同一个形状，一起收口。
     latch->speculative = false;
+    if (active_transaction_id != 0) {
+      latch->seen_transaction_id = active_transaction_id;
+    }
+  } else if (down && !latch->owned &&
+             HasUnconsumedCompletedPopupTransaction(
+                 request_active, completed_popup_transaction_id, *latch)) {
+    // BUG-7004：排在 RawInput 队列里的覆盖窗口快击在 WM_LBUTTONUP 之后才被游戏读到。
+    // 接管这笔 down 并把事务 id 标为已消费，配对的 up 由 latch->owned 一并吞掉。
+    latch->seen_transaction_id = completed_popup_transaction_id;
+    latch->owned = true;
+    latch->speculative = false;
   }
   const bool suppress = request_active || latch->owned;
   if (suppress && signal) {
@@ -333,7 +376,9 @@ FilterRawInputLeftButtonFlags(bool request_active, uint16_t *button_flags,
 template <typename Event>
 inline InputShieldFilterResult FilterDirectInputBufferedLeftButton(
     bool request_active, Event *events, size_t *event_count,
-    uint32_t button0_offset, LeftButtonShieldLatch *latch) {
+    uint32_t button0_offset, LeftButtonShieldLatch *latch,
+    uint64_t active_transaction_id = 0,
+    uint64_t completed_popup_transaction_id = 0) {
   InputShieldFilterResult out;
   if (events == nullptr || event_count == nullptr || latch == nullptr) {
     return out;
@@ -349,6 +394,15 @@ inline InputShieldFilterResult FilterDirectInputBufferedLeftButton(
       latch->owned = true;
       // 被真实采样坐实：不再是推测（BUG-2140）。花括号必须有，理由见
       // FilterSampledLeftButtonState 处。
+      latch->speculative = false;
+      if (active_transaction_id != 0) {
+        latch->seen_transaction_id = active_transaction_id;
+      }
+    } else if (down && !latch->owned &&
+               HasUnconsumedCompletedPopupTransaction(
+                   request_active, completed_popup_transaction_id, *latch)) {
+      latch->seen_transaction_id = completed_popup_transaction_id;
+      latch->owned = true;
       latch->speculative = false;
     }
     const bool suppress = left && (request_active || latch->owned);
