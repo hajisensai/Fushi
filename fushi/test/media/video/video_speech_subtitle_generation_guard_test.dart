@@ -178,7 +178,8 @@ void main() {
     expect(retiming, isNot(contains('if (!mounted) return;')));
     expect(retiming, contains('identical(_controller, controller)'));
     expect(retiming, contains('loadSeq.isEpisodeCurrent'));
-    expect('if (!isCurrent()) return;'.allMatches(retiming), hasLength(3));
+    // 重定时写盘后、记下「识别字幕」后、应用远端字幕后、导入本地字幕后。
+    expect('if (!isCurrent()) return;'.allMatches(retiming), hasLength(4));
 
     // 完整管线与「仅本机转录」同口径：两个入口（工作台内嵌面板、菜单里的管线面板）
     // 都把播放器当前音轨交给目标解析，管线识别这条轨（批量 / 无播放上下文按语言挑）。

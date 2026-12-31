@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "다른 기기의 만화 둘러보기",
   "import_method_audiobook": "오디오북",
   "import_method_audiobook_desc": "오디오 및 자막 섹션이 펼쳐진 상태로 도서 가져오기를 엽니다",
-  "import_method_book_desc": "EPUB, PDF, 텍스트 또는 자막 도서. 오디오도 함께 가져올 수 있습니다",
+  "import_method_book_desc": "EPUB, MOBI, PDF, 텍스트 또는 자막 도서. 오디오도 함께 가져올 수 있습니다",
   "import_method_dict_download_desc": "추천 사전 둘러보기 및 다운로드",
   "import_method_dict_files_desc": "Yomitan ZIP 및 기타 사전 파일",
   "import_method_dict_folder_desc": "폴더 안의 모든 사전 가져오기",

@@ -112,12 +112,22 @@ pub fn dart_lower_str(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
-    s.chars()
-        .map(|c| {
-            // 表的码点都是合法标量值（生成器断言不跨 BMP、代理码元不入表）。
-            char::from_u32(dart_lower_code_point(c as u32)).unwrap_or(c)
-        })
-        .collect()
+    s.chars().map(dart_lower_char).collect()
+}
+
+fn dart_lower_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    // 表的码点都是合法标量值（生成器断言不跨 BMP、代理码元不入表）。
+    char::from_u32(dart_lower_code_point(c as u32)).unwrap_or(c)
+}
+
+/// `a.toLowerCase() == b.toLowerCase()`，不建小写副本，遇到第一处不同就停。
+pub fn dart_lower_eq(a: &str, b: &str) -> bool {
+    a.chars()
+        .map(dart_lower_char)
+        .eq(b.chars().map(dart_lower_char))
 }
 
 #[cfg(test)]

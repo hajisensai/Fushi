@@ -39,7 +39,7 @@ void main() {
     test('await 前快照 cue 句 + 加粗偏移成局部 final', () {
       for (final String snapshot in [
         'final String snapshotCueSentence =',
-        'final int? snapshotSentenceOffset = _selection.sentenceOffset',
+        'final int? snapshotSentenceOffset =',
       ]) {
         expect(
           prepared.indexOf(snapshot),
@@ -47,6 +47,13 @@ void main() {
           reason: snapshot,
         );
       }
+      expect(
+        variableInitializerIn(
+          mining.body('_prepareMiningContext'),
+          'snapshotSentenceOffset',
+        ).toSource(),
+        '_mining.draft.isLocked ? null : _selection.sentenceOffset',
+      );
     });
 
     test('await 之后不再读会被并发查词改写的共享可变成员', () {

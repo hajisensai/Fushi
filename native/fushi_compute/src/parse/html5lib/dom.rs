@@ -1,11 +1,60 @@
 //! `dom.dart` 里解析器用得到的那部分节点语义（arena 表示）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::{ParseFailure, Res};
+use super::{LIMIT_REACHED, Limits, ParseFailure, Res};
 
 pub type NodeId = usize;
+
+/// 一个节点（含堆上的名字、属性表与子节点表）按多少字节记账。
+const NODE_BYTES: usize = 192;
+/// 一条属性除键值文字之外按多少字节记账。
+const ATTR_BYTES: usize = 128;
+
+/// 分词器与树共用的用量计。没设上限时只计数，永远不拒绝。
+#[derive(Debug, Default)]
+pub(super) struct Meter {
+    limits: Cell<Option<Limits>>,
+    steps: Cell<u64>,
+    bytes: Cell<u64>,
+}
+
+impl Meter {
+    pub fn set_limits(&self, limits: Limits) {
+        self.limits.set(Some(limits));
+    }
+
+    /// 记下走过 [n] 个元素的查找。
+    pub fn step(&self, n: usize) {
+        self.steps.set(self.steps.get().saturating_add(n as u64));
+    }
+
+    /// 记下要占的 [n] 字节。
+    pub fn charge(&self, n: usize) {
+        self.bytes.set(self.bytes.get().saturating_add(n as u64));
+    }
+
+    pub fn check(&self) -> Res<()> {
+        match self.limits.get() {
+            Some(l) if self.bytes.get() > l.bytes || self.steps.get() > l.steps => {
+                Err(LIMIT_REACHED)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// 要占 [n] 字节：记账并查上限，在分配**之前**调。
+    pub fn reserve(&self, n: usize) -> Res<()> {
+        self.charge(n);
+        self.check()
+    }
+
+    /// 要新建一条键值共 [text] 字节的属性。
+    pub fn reserve_attribute(&self, text: usize) -> Res<()> {
+        self.reserve(ATTR_BYTES + text)
+    }
+}
 
 /// 元素的 `namespaceUri`。`TreeBuilder(true)` 下元素只会落在这三个命名空间。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +97,13 @@ impl AttrKey {
                 ..
             } => format!("{p}:{name}"),
             AttrKey::Name { name, .. } => (*name).to_string(),
+        }
+    }
+
+    fn text_len(&self) -> usize {
+        match self {
+            AttrKey::Plain(s) => s.len(),
+            AttrKey::Name { .. } => 0,
         }
     }
 
@@ -100,6 +156,28 @@ impl AttrMap {
         self.entries.len()
     }
 
+    /// 复制一份：先记账、查上限，再分配。
+    pub(super) fn copy(&self, meter: &Meter) -> Res<AttrMap> {
+        meter.step(self.len());
+        for (k, v) in &self.entries {
+            meter.reserve_attribute(k.text_len() + v.len())?;
+        }
+        Ok(self.clone())
+    }
+
+    /// 把 [other] 里自己没有的属性接在后面（重复的 `<html>` / `<body>`）。逐个线性查找，所以每次都记步。
+    pub(super) fn merge_absent(&mut self, other: &AttrMap, meter: &Meter) -> Res<()> {
+        for (k, v) in &other.entries {
+            meter.step(self.len() + 1);
+            meter.check()?;
+            if self.position(k).is_none() {
+                meter.reserve_attribute(k.text_len() + v.len())?;
+                self.entries.push((k.clone(), v.clone()));
+            }
+        }
+        Ok(())
+    }
+
     /// treebuilder.dart `_mapEquals` / parser.dart `isMatchingFormattingElement` 的属性比较。
     pub fn equals(&self, other: &AttrMap) -> bool {
         if self.len() != other.len() {
@@ -143,6 +221,7 @@ pub struct Node {
 #[derive(Debug)]
 pub struct Dom {
     pub nodes: Vec<Node>,
+    pub(super) meter: Rc<Meter>,
 }
 
 fn range_error() -> ParseFailure {
@@ -150,17 +229,41 @@ fn range_error() -> ParseFailure {
 }
 
 impl Dom {
-    pub(super) fn new() -> Dom {
+    pub(super) fn new(meter: Rc<Meter>) -> Dom {
         Dom {
             nodes: vec![Node {
                 kind: NodeKind::Document,
                 parent: None,
                 children: Vec::new(),
             }],
+            meter,
         }
     }
 
+    /// 记下一次走过 [n] 个元素的查找。
+    pub(super) fn count_steps(&self, n: usize) {
+        self.meter.step(n);
+    }
+
+    /// 建这棵树走过的步数（[super::Limits::steps]）。
+    pub fn steps(&self) -> u64 {
+        self.meter.steps.get()
+    }
+
+    /// 这棵树的节点与属性占多少字节，不含文字（[super::Limits::bytes]）。
+    pub fn bytes(&self) -> u64 {
+        self.meter.bytes.get()
+    }
+
+    /// 复制一份 [id] 的属性表。
+    pub(super) fn copy_attrs(&self, id: NodeId) -> Res<Attrs> {
+        let copy = self.attrs(id).borrow().copy(&self.meter)?;
+        Ok(Rc::new(RefCell::new(copy)))
+    }
+
+    /// 一个 token 只建固定几个节点，超没超由解析器逐个 token 查；成批建节点的地方自己查。
     pub(super) fn add(&mut self, kind: NodeKind) -> NodeId {
+        self.meter.charge(NODE_BYTES);
         self.nodes.push(Node {
             kind,
             parent: None,
@@ -196,22 +299,22 @@ impl Dom {
     }
 
     /// `Element.clone(false)`：同名同命名空间、属性表复制一份。
-    pub(super) fn clone_element(&mut self, id: NodeId) -> NodeId {
+    pub(super) fn clone_element(&mut self, id: NodeId) -> Res<NodeId> {
         let (name, ns, attrs) = match &self.nodes[id].kind {
-            NodeKind::Element { name, ns, attrs } => (
-                name.clone(),
-                *ns,
-                Rc::new(RefCell::new(attrs.borrow().clone())),
-            ),
+            NodeKind::Element { name, ns, .. } => {
+                self.meter.reserve(name.len())?;
+                (name.clone(), *ns, self.copy_attrs(id)?)
+            }
             _ => unreachable!("clone_element() on a non-element"),
         };
-        self.new_element(name, ns, attrs)
+        Ok(self.new_element(name, ns, attrs))
     }
 
     /// `Node.remove()`：`parentNode?.nodes.remove(this)`——摘掉父列表里的第一次出现，
     /// **不**清 `parentNode`。
     pub(super) fn detach(&mut self, id: NodeId) {
         if let Some(p) = self.nodes[id].parent {
+            self.count_steps(self.nodes[p].children.len() / 8);
             let list = &mut self.nodes[p].children;
             if let Some(i) = list.iter().position(|&c| c == id) {
                 list.remove(i);
@@ -221,6 +324,7 @@ impl Dom {
 
     /// `parent.nodes.remove(node)`（`ListProxy.remove`：第一次出现，不动 `parentNode`）。
     pub(super) fn remove_child(&mut self, parent: NodeId, id: NodeId) {
+        self.count_steps(self.nodes[parent].children.len() / 8);
         let list = &mut self.nodes[parent].children;
         if let Some(i) = list.iter().position(|&c| c == id) {
             list.remove(i);
@@ -251,6 +355,7 @@ impl Dom {
     }
 
     pub(super) fn index_of_child(&self, parent: NodeId, id: NodeId) -> isize {
+        self.count_steps(self.nodes[parent].children.len() / 8);
         self.nodes[parent]
             .children
             .iter()
@@ -278,16 +383,19 @@ impl Dom {
     }
 
     /// `Node.reparentChildren(newParent)`：`newParent.nodes.addAll(nodes); nodes.clear()`。
-    pub(super) fn reparent_children(&mut self, from: NodeId, to: NodeId) {
+    pub(super) fn reparent_children(&mut self, from: NodeId, to: NodeId) -> Res<()> {
         let list = self.nodes[from].children.clone();
         for &n in list.iter().rev() {
+            // 逐个从旧父摘下，合起来是平方级。
             self.set_parent(n, to);
+            self.meter.check()?;
         }
         self.nodes[to].children.extend_from_slice(&list);
         let rest = std::mem::take(&mut self.nodes[from].children);
         for n in rest {
             self.nodes[n].parent = None;
         }
+        Ok(())
     }
 
     pub(super) fn is_text(&self, id: NodeId) -> bool {

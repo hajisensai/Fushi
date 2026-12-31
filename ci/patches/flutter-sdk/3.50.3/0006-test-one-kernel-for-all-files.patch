@@ -24,7 +24,7 @@
          // The frontend server exits with a 253 error code when we shutdown due to a signal.
          // Don't treat this as an error if we're in the middle of the shutdown sequence.
 -        if (code != 0 && !_shutdownHooks.isShuttingDown) {
-+        // Fushi SDK patch (BUG-7019): nor when shutdown() ended it.
++        // Fushi SDK patch (BUG-7027): nor when shutdown() ended it.
 +        if (code != 0 && !identical(started, _endedServer) && !_shutdownHooks.isShuttingDown) {
            throwToolExit('The Dart compiler exited unexpectedly.');
          }
@@ -40,7 +40,7 @@
 +
 +  /// The compiler [shutdown] ended: its exit is no surprise. (The test
 +  /// runner ends it after a compile error, and the first test, whose zone
-+  /// started it, failed to load for that. Fushi SDK patch, BUG-7019.)
++  /// started it, failed to load for that. Fushi SDK patch, BUG-7027.)
 +  Process? _endedServer;
  }
  
@@ -77,7 +77,7 @@
  
 +  /// The test files of this run.
 +  ///
-+  /// Fushi SDK patch (ci/patches/flutter-sdk, BUG-7019): they are compiled into
++  /// Fushi SDK patch (ci/patches/flutter-sdk, BUG-7027): they are compiled into
 +  /// ONE kernel that every test process loads, instead of one whole-program
 +  /// kernel each. Each test's kernel holds everything the test reaches: ~430
 +  /// MB for any test of the app, so 200 test files wrote 85 GB, and

@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5992 条。点号进各自文件。
+> 共 5994 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7027](bugs/BUG-7027-flutter-test-kernel-per-file.md) | ✅ | ✅ | flutter-test-kernel-per-file |
+| [BUG-7026](bugs/BUG-7026-sgre-repacked-voice-archive.md) | ✅ | ✅ | 命运石之门（SGRE）装第三方配音补丁后，游戏有声但取不到语音 |
 | [BUG-7025](bugs/BUG-7025-music-disc-art-visibility.md) | ✅ | ✅ | 互联盘面图：没解锁的设备能取到上锁专辑的扫描图 |
 | [BUG-7024](bugs/BUG-7024-shared-pool-double-wake-and-idle-hold.md) | ✅ | ✅ | 共用云机池：一个号叫两台、空机器被整池占住、占用者认错 |
 | [BUG-7023](bugs/BUG-7023-audiobook-relisten-stuck-at-normal-speed.md) | ✅ | ✅ | 有声书往回跳后一直是 1 倍速，倍速按钮却还显示原来的倍速 |

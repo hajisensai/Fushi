@@ -128,6 +128,14 @@ abstract interface class CloudPool {
   /// a release ([schedCloudSigned]). Never taken for granted: no other entry
   /// says it, and this machine cannot find it out.
   bool get boxIsMachinesOnly;
+
+  /// The owner's word (`"signWithSessions": true`) that the logs of these
+  /// machines count for a release although sessions write to [box] too, and
+  /// run their code on the machines: a session of the owner's that forges a
+  /// log can get a red commit signed, and the owner takes that on. Then
+  /// neither [boxIsMachinesOnly] nor the branches of a session matter
+  /// ([schedCloudSigned]). Never taken for granted either.
+  bool get signWithSessions;
   String configPath(String workers);
   List<String> get wakeSpec;
   DateTime changed(String workers);
@@ -142,6 +150,7 @@ typedef _CloudMode = ({
   bool sparing,
   bool countForCi,
   bool boxIsMachinesOnly,
+  bool signWithSessions,
 });
 
 _CloudMode _cloudMode(Map<Object?, Object?> json) {
@@ -149,6 +158,7 @@ _CloudMode _cloudMode(Map<Object?, Object?> json) {
   final Object count = json['countForCi'] ?? true;
   final Object sparing = json['sparing'] ?? false;
   final Object only = json['boxIsMachinesOnly'] ?? false;
+  final Object shared = json['signWithSessions'] ?? false;
   if (count is! bool) {
     throw DistConfigError('"countForCi" must be true or false');
   }
@@ -158,12 +168,16 @@ _CloudMode _cloudMode(Map<Object?, Object?> json) {
   if (only is! bool) {
     throw DistConfigError('"boxIsMachinesOnly" must be true or false');
   }
+  if (shared is! bool) {
+    throw DistConfigError('"signWithSessions" must be true or false');
+  }
   if (desk == null) {
     return (
       desk: null,
       sparing: sparing,
       countForCi: count,
       boxIsMachinesOnly: only,
+      signWithSessions: shared,
     );
   }
   if (desk is! String || !kCloudDesk.hasMatch(desk)) {
@@ -174,6 +188,7 @@ _CloudMode _cloudMode(Map<Object?, Object?> json) {
     sparing: sparing,
     countForCi: false,
     boxIsMachinesOnly: false,
+    signWithSessions: false,
   );
 }
 
@@ -199,6 +214,7 @@ class SchedCloudConfig implements CloudPool {
     required this.accounts,
     this.countForCi = true,
     this.boxIsMachinesOnly = false,
+    this.signWithSessions = false,
     this.desk,
     this.sparing = false,
     this.sessionBox,
@@ -243,6 +259,8 @@ class SchedCloudConfig implements CloudPool {
   final bool countForCi;
   @override
   final bool boxIsMachinesOnly;
+  @override
+  final bool signWithSessions;
 
   /// Both written by tool/cloud_session/ for a session that writes code in
   /// the cloud: it shares the mailbox and its machines, and has one to work on
@@ -280,6 +298,7 @@ class SchedCloudConfig implements CloudPool {
       sparing: mode.sparing,
       countForCi: mode.countForCi,
       boxIsMachinesOnly: mode.boxIsMachinesOnly,
+      signWithSessions: mode.signWithSessions,
       machines: machines,
       box: text('box'),
       accounts: accounts,
@@ -345,7 +364,8 @@ typedef SchedCloudSigned = ({Set<String> nodes, String? refused});
 /// By the configs alone, those of [schedCloudAssistNodeNames] that may count
 /// for a release: of each pool whose mailbox is declared to be its machines'
 /// ([CloudPool.boxIsMachinesOnly]) and is not the sessions' as far as is known
-/// ([SchedCloudConfig.sessionsUse]). None at all when cloud.local.json cannot
+/// ([SchedCloudConfig.sessionsUse]), and of each that is to count with sessions
+/// in it ([CloudPool.signWithSessions]). None at all when cloud.local.json cannot
 /// be read: whose mailbox is whose is not known then. What they have run
 /// counts only by [schedCloudSignedNow].
 SchedCloudSigned schedCloudSigned(String? workersConfig) {
@@ -358,7 +378,8 @@ SchedCloudSigned schedCloudSigned(String? workersConfig) {
 /// [schedCloudSigned], with the mailboxes themselves looked at now
 /// ([branches], [cloudBoxBranches]): one with a desk in it has had a session
 /// write there, whatever the config says, and one that cannot be listed may
-/// have.
+/// have. Not looked at where sessions may write
+/// ([CloudPool.signWithSessions]).
 Future<SchedCloudSigned> schedCloudSignedNow(
   String? workersConfig, {
   Future<Iterable<String>> Function(String box) branches = cloudBoxBranches,
@@ -368,6 +389,10 @@ Future<SchedCloudSigned> schedCloudSignedNow(
   );
   final List<CloudPool> pools = <CloudPool>[];
   for (final CloudPool pool in by.pools) {
+    if (pool.signWithSessions) {
+      pools.add(pool);
+      continue;
+    }
     String? why;
     try {
       if (cloudHasDesk(await branches(pool.box))) {
@@ -422,8 +447,13 @@ List<String> _machines(CloudPool pool) => <String>[
     if (!pool.countForCi) continue;
     final String names = _machines(pool).join(', ');
     final String file = File(pool.configPath(workers)).uri.pathSegments.last;
-    if (!pool.boxIsMachinesOnly) {
-      why.add('$file does not say "boxIsMachinesOnly": true for $names');
+    if (pool.signWithSessions) {
+      pools.add(pool);
+    } else if (!pool.boxIsMachinesOnly) {
+      why.add(
+        '$file does not say "boxIsMachinesOnly": true '
+        '(or "signWithSessions": true) for $names',
+      );
     } else if (claude?.sessionsUse(pool.box) ?? false) {
       why.add(
         'the mailbox of $names is also the "sessionBox" of '
@@ -531,6 +561,8 @@ class SchedCodexConfig implements CloudPool {
   bool get countForCi => _mode.countForCi;
   @override
   bool get boxIsMachinesOnly => _mode.boxIsMachinesOnly;
+  @override
+  bool get signWithSessions => _mode.signWithSessions;
   @override
   String? get desk => _mode.desk;
   @override

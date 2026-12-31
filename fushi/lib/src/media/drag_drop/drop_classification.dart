@@ -1,4 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart' show isHttpUrl;
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_audio/fushi_audio_core.dart'
     show AudiobookStorage, orderAudiobookFiles;
@@ -12,7 +13,8 @@ import 'package:fushi_engine/tts/package/audiobook_package.dart'
     show kAudiobookPackageExtension;
 import 'package:path/path.dart' as p;
 
-/// 书籍扩展名（不带点，小写）。= epub + pdf + TextToEpub.supportedExtensions。
+/// 书籍扩展名（不带点，小写）。= EPUB 容器（含 Kindle 书，[kEpubContainerExtensionsNoDot]）+ pdf
+/// + TextToEpub.supportedExtensions。
 ///
 /// `pdf` 在列：PDF 是 `EpubBooks.format` 的三种书身份之一（`ImportCarrier.pdf` →
 /// `PdfImporter`），导入对话框的文件选择器一直认它。此前只有这份拖放白名单漏了，
@@ -20,8 +22,8 @@ import 'package:path/path.dart' as p;
 ///
 /// 有声书包（[kAudiobookPackageExtension]）拖进来同样归书（书籍导入框转给它的导入页），但不在
 /// 这份表里：收件箱与来源扫描按这份表收普通书，不会导有声书包。
-const Set<String> kDragBookExtensions = <String>{
-  'epub',
+final Set<String> kDragBookExtensions = <String>{
+  ...kEpubContainerExtensionsNoDot,
   'pdf',
   'txt',
   'html',
@@ -122,9 +124,9 @@ const Set<String> kDragImageArchiveProbeExtensions = <String>{'zip'};
 /// 也纳入同一个判据（与 [kDragImageArchiveProbeExtensions] 同一个 `isImageArchive`），
 /// 图片型 EPUB 直接归漫画；文字 EPUB 判据为假，照旧归书（不收窄漫画库拖文字书
 /// 自动导去书架的既有能力）。
-const Set<String> kDragMangaSurfaceProbeExtensions = <String>{
+final Set<String> kDragMangaSurfaceProbeExtensions = <String>{
   ...kDragImageArchiveProbeExtensions,
-  'epub',
+  ...kEpubContainerExtensionsNoDot,
 };
 
 /// 落点偏好漫画时**直接**归漫画的扩展名（不带点，小写）：`pdf`。

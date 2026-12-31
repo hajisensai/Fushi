@@ -1,11 +1,26 @@
+// 「源码里没有人再单认 .epub」扫下面四棵源码树的全部 Dart 文件。
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_cli/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
+import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
+import 'package:fushi/src/media/import/android_open_with.dart';
+import 'package:fushi/src/media/import/external_book.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
+import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
 import 'package:fushi_engine/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/manga/manga_archive_probe.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 
 /// BUG-1789 结构守卫：「哪些文件算一本书」在仓库里被**手抄了四份**，四份必须同时认。
 ///
@@ -31,7 +46,10 @@ void main() {
   /// 不含 `mokuro` / `cbz` / `zip`——那些是漫画载体，走漫画流程；也不含
   /// `TextToEpub.supportedExtensions`（txt/html/…），那些要先转成 EPUB，只有书籍
   /// 框和拖放认，扫描器有意不认（目录里的散装 txt 不该被当书批量导入）。
-  const Set<String> singleFileBookExts = <String>{'epub', 'pdf'};
+  final Set<String> singleFileBookExts = <String>{
+    ...kEpubContainerExtensionsNoDot,
+    'pdf',
+  };
 
   group('单文件书格式的三份入口白名单必须同步', () {
     test('拖放白名单认全部单文件书格式', () {
@@ -71,7 +89,14 @@ void main() {
       final String source = dialog.readAsStringSync();
       final DartSource picker = DartSource(source);
       final String block = picker.code(picker.initializer('_bookExtensions'));
-      for (final String ext in singleFileBookExts) {
+      expect(
+        block,
+        contains('...kEpubContainerExtensionsNoDot'),
+        reason: 'EPUB 容器（含 mobi / azw3）从登记源派生，不手抄。',
+      );
+      for (final String ext in singleFileBookExts.difference(
+        kEpubContainerExtensionsNoDot,
+      )) {
         expect(
           block,
           contains("'$ext'"),
@@ -80,6 +105,73 @@ void main() {
               '根本选不中这个文件。',
         );
       }
+    });
+  });
+
+  group('EPUB 容器只有一个登记源', () {
+    test('其余入口都收得下 mobi / azw / azw3', () {
+      final Map<String, Set<String>> surfaces = <String, Set<String>>{
+        '漫画载体': kMangaCarrierFileExtensions,
+        '漫画定性探测': kAmbiguousMangaArchiveExtensions,
+        '压缩包里的书': kBookArchiveMemberExtensions,
+        '系统打开方式': kExternalBookOpenExtensions,
+        '安卓打开方式': kAndroidOpenWithExtensions,
+        '有声书素材正文': audiobookMaterialContentExtensions(),
+        'OPDS 可导入': <String>{
+          for (final OpdsFileType type in OpdsFileType.values)
+            if (type.importable) type.extension,
+          // OPDS 的 AZW 与 AZW3 共用一种 MIME，落盘统一叫 .azw3。
+          '.azw',
+        },
+      };
+      for (final MapEntry<String, Set<String>> surface in surfaces.entries) {
+        expect(
+          surface.value,
+          containsAll(kEpubContainerExtensions),
+          reason: '${surface.key}漏了 EPUB 容器里的某种扩展名',
+        );
+      }
+    });
+
+    test('源码里没有人再单认 .epub', () {
+      // 「这是不是一本 EPUB 类的书」一律问 isEpubContainerPath：单写 `== '.epub'` 的入口会把
+      // Kindle 书当成不认识的文件（或当文本转成乱码）。下面登记的是真的只指 zip 的 EPUB。
+      const Map<String, String> allowed = <String, String>{
+        'fushi/lib/src/media/kavita/kavita_book_service.dart':
+            '服务端给的 EPUB 下载补扩展名',
+        'fushi/lib/src/sync/external_reader_import/hoshi_backup_books.dart':
+            'Hoshi 备份包里的书只会是 EPUB',
+      };
+      final RegExp literal = RegExp(
+        r"""(==|!=)\s*'\.epub'|[eE]xt(ension)?\s*(==|!=)\s*'epub'|endsWith\('\.epub'\)|'\.epub'\s*=>""",
+      );
+      final List<String> offenders = <String>[];
+      for (final String dir in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+        '../packages/fushi_server/lib',
+        '../packages/fushi_cli/lib',
+      ]) {
+        for (final SourceFile source in dartSourcesUnder(dir)) {
+          final String path = p.posix.normalize(
+            p.posix.join('fushi', source.path),
+          );
+          if (allowed.containsKey(path)) continue;
+          final List<String> lines = source.text.split('\n');
+          for (int i = 0; i < lines.length; i++) {
+            final String line = lines[i].trimLeft();
+            if (line.startsWith('//') || !literal.hasMatch(line)) continue;
+            // DB 列 / 偏好里的 format、mediaType 值，不是文件扩展名。
+            if (RegExp(
+              r'format|mediaType|media_type|media_kind',
+            ).hasMatch(line)) {
+              continue;
+            }
+            offenders.add('$path:${i + 1}: $line');
+          }
+        }
+      }
+      expect(offenders, isEmpty);
     });
   });
 

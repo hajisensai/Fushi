@@ -263,6 +263,13 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     since: 94,
   ),
   DistHostExecutable(
+    capability: 'cxx',
+    programs: <String>{'c++'},
+    directOnly: true,
+    viaScripts: false,
+    since: 113,
+  ),
+  DistHostExecutable(
     capability: 'nm',
     programs: <String>{'nm'},
     directOnly: true,

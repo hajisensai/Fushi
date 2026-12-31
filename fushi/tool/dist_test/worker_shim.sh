@@ -72,7 +72,7 @@
 #                      compile checks pinned to this machine's own (default
 #                      0). For a machine its owner uses (BUG-6915: test
 #                      batches held one's disk at ~400 MB/s; a batch now
-#                      writes one kernel, not one per file, BUG-7019). The
+#                      writes one kernel, not one per file, BUG-7027). The
 #                      scheduler reads it from hello
 #   AUTO_UPDATE        1 lets the requester ask for `update` (default 0:
 #                      the installed scripts change only when the owner

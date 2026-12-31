@@ -44,7 +44,7 @@ IDE（VS Code `dart.flutterSdkPath` / Android Studio 的 Flutter SDK path）指�
 
 ## 3.50.3
 
-- **0006（BUG-7019）**：`flutter test` 一次给了多个测试文件时，把它们编进**一份** kernel，不再每个文件各写一份整程序 kernel
+- **0006（BUG-7027）**：`flutter test` 一次给了多个测试文件时，把它们编进**一份** kernel，不再每个文件各写一份整程序 kernel
   （app 的任何测试都约 430 MB，200 个文件就是 85 GB）。每个文件照旧有自己的 `flutter_tester` 进程和自己的 listener 库，
   总入口只按环境变量 `FUSHI_FLUTTER_TEST_ENTRY` 选调哪个 listener。只有一个文件、开了 VM service（覆盖率 / 调试）、集成测试、
   预编译 kernel 时不合编；合编失败就退回逐个编，只有写坏的那个文件红。`fushi/tool/test_flow/suite_reads.c` 靠同一个变量认

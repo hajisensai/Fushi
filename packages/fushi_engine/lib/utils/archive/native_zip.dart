@@ -175,6 +175,13 @@ class ZipExtractionCap {
   /// 到目前为止已经完整解出的字节数。
   int get expandedBytes => _expandedBytes;
 
+  /// 还能解出多少字节（总量口径）。不经 zip 条目解出内容的容器（Kindle 书由原生库整批写盘）
+  /// 拿它当自己的上限，写完用 [addExpanded] 记账。
+  int get remainingBytes => maxTotalBytes - _expandedBytes;
+
+  /// 记下别的容器已经解出的 [bytes] 字节。
+  void addExpanded(int bytes) => _expandedBytes += bytes;
+
   void _checkDeclared(ArchiveFile file) {
     if (file.size > maxEntryBytes) {
       throw ZipExtractionLimitException(

@@ -100,7 +100,7 @@ Fushi 打开另一个视频 → 复用已开窗口打开播放页，不起第二
 
 ## 外部打开书 / 漫画（2026-10-14）
 
-同一条链路也接书：资源管理器右键 `.epub` / `.pdf` / `.txt` / `.cbz` / `.cbr` /
+同一条链路也接书：资源管理器右键 `.epub` / `.mobi` / `.azw` / `.azw3` / `.pdf` / `.txt` / `.cbz` / `.cbr` /
 `.cb7` / `.mokuro` →「打开方式 → Fushi」，或 `fushi.exe "<书>"`。
 
 - **原生层不变**：Windows `FirstFileArgFromCommandLine` / `WM_COPYDATA` 与 Linux

@@ -72,6 +72,24 @@ pub struct ParseFailure(pub &'static str);
 
 pub(crate) type Res<T> = Result<T, ParseFailure>;
 
+/// 解析不可信输入时的上限。
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// 节点与属性最多占多少字节（[Dom::bytes] 的口径），在建节点、复制属性**之前**查。未闭合的格式元素会在
+    /// 后面每个块里连属性一起重新打开一遍，占用可以远多于输入。文字不在内：它不会超过输入的长度。
+    pub bytes: u64,
+    /// 在打开元素栈、格式元素表、子节点表与属性表里最多查找多少步。这些查找都是线性的，嵌套越深越贵。
+    pub steps: u64,
+}
+
+/// 超过 [Limits]。
+pub const LIMIT_REACHED: ParseFailure = ParseFailure("limit reached");
+
+/// 同 [parse_document]，超过 [limits] 时报 [LIMIT_REACHED]。
+pub fn parse_document_within(input: &str, limits: Limits) -> Result<Dom, ParseFailure> {
+    parser::Parser::new(input).within(limits).parse()
+}
+
 /// `package:html` 的 `parse(input)`：document 解析，返回整棵树（下标 0 为 Document）。
 pub fn parse_document(input: &str) -> Result<Dom, ParseFailure> {
     parser::Parser::new(input).parse()

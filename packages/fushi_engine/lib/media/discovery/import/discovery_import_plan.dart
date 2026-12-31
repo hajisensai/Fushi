@@ -8,6 +8,7 @@ library;
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_pick.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
@@ -264,7 +265,7 @@ DiscoveryImportPlan classifyDiscoveryFile(
   switch (kind) {
     case DiscoveryMediaKind.novel:
       final String ext = _ext(filePath);
-      if (ext == '.epub') return ImportEpubPlan(filePath);
+      if (isEpubContainerPath(filePath)) return ImportEpubPlan(filePath);
       if (ext == '.pdf') return ImportPdfPlan(filePath);
       if (_isText(filePath)) return ConvertTextPlan(filePath);
       return const UnsupportedPlan(DiscoveryImportBlocker.unknownFileType);
@@ -311,7 +312,7 @@ DiscoveryImportPlan classifyDiscoveryDirectory(
     case DiscoveryMediaKind.novel:
       final List<DiscoveryImportPlan> children = <DiscoveryImportPlan>[
         for (final String path in paths)
-          if (_ext(path) == '.epub')
+          if (isEpubContainerPath(path))
             ImportEpubPlan(path)
           else if (_ext(path) == '.pdf')
             ImportPdfPlan(path)
@@ -328,7 +329,7 @@ DiscoveryImportPlan classifyDiscoveryDirectory(
       final List<String> subtitles = <String>[];
       final List<String> audio = <String>[];
       for (final String path in paths) {
-        if (content == null && _ext(path) == '.epub') {
+        if (content == null && isEpubContainerPath(path)) {
           content = path;
         } else if (_isSubtitle(path)) {
           subtitles.add(path);

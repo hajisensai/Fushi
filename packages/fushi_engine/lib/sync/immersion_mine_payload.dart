@@ -149,11 +149,20 @@ class ImmersionMinePayload {
   AnkiMiningContext get textContext => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
-    subtitleTracks: subtitleTracks,
+    subtitleTracks: subtitleTracks?.withoutCues,
     documentTitle: documentTitle,
     sourceUrl: sourceUrl,
     clipStartMs: clipStartMs,
     clipEndMs: clipEndMs,
+    subtitleTimings: switch ((clipStartMs, clipEndMs)) {
+      (final int start, final int end) =>
+        AnkiHandlebarRenderer.encodeSubtitleTimings(
+          subtitleTracks?.cues ?? const <SubtitleCueTiming>[],
+          clipStartMs: start,
+          clipEndMs: end,
+        ),
+      _ => '',
+    },
     originalSentenceAudioMissed: fromVideoCue,
   );
 

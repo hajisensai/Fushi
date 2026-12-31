@@ -411,7 +411,7 @@
   "manga_import_detected_title": "マンガのようです",
   "manga_import_direct": "OCRなしでインポート",
   "manga_import_folder_as_source_hint": "このフォルダを継続スキャンして新しいマンガを検出",
-  "manga_import_hint": "マンガフォルダ、.cbz/.zipページアーカイブ、.pdf、または.mokuroファイルを選択してください。",
+  "manga_import_hint": "マンガフォルダ、.cbz/.zip/.epub/.mobiページアーカイブ、.pdf、または.mokuroファイルを選択してください。",
   "manga_import_missing_input": "まずマンガファイルまたはフォルダを選択してください。",
   "manga_import_mokuro_needs_folder": "この mokuro ファイルにはページ画像が付いていません（ピッカーがそのファイル 1 つのコピーしか渡しませんでした）。代わりに巻のフォルダー全体（.mokuro または旧形式の .html と、その画像フォルダーおよび _ocr フォルダー）か、それをまとめた .zip/.cbz を選んでください。",
   "manga_import_pick_file": "マンガファイルを選択",

@@ -937,7 +937,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       "Automatic metadata can't use TMDB. Add a key in Settings → Media and metadata.",
   '书籍': 'Books',
   '含漫画与有声书': 'Includes manga and audiobooks',
-  '页图目录': 'image folders',
+  '页图目录、纯图 EPUB / MOBI / AZW3': 'image folders, image-only EPUB / MOBI / AZW3',
   '音频目录，可带 epub / 字幕': 'Audio folder, optionally with an EPUB / subtitles',
   '更多': 'More',
   '放弃': 'Discard',

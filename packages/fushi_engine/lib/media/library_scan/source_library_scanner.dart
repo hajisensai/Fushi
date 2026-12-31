@@ -42,6 +42,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show
         kSubtitleScriptSniffRemoteBytes,
@@ -140,7 +141,12 @@ export 'package:fushi_engine/media/library_scan/library_scan_host.dart'
 /// 它（`ImportCarrier.pdf` → `PdfImporter`）。此前这份扫描白名单只有 `epub`，于是
 /// 「导入文件夹」把目录里每一份 PDF 静默跳过——不报错、不计数，看起来像扫描漏掉了
 /// 文件（用户实报）。导入分流见 [SourceLibraryScanner._importBooks]。
-const Set<String> kScanBookExtensions = <String>{'epub', 'pdf'};
+///
+/// EPUB 那一段取自 [kEpubContainerExtensions]（含 Kindle 书），不手抄。
+final Set<String> kScanBookExtensions = <String>{
+  ...kEpubContainerExtensionsNoDot,
+  'pdf',
+};
 
 /// 漫画 manifest 扩展名白名单（小写、不带点）。页图目录不靠扩展名代表整卷，
 /// 由 [planScanFromFileList] 按目录结构另行归组。
@@ -4919,6 +4925,12 @@ class SourceLibraryScanner {
       case ImportCarrier.audiobookPackage:
       case ImportCarrier.epub:
       case ImportCarrier.text:
+        // 有加密的 Kindle 书在定性探测里也只是「不是漫画」：按失败记账，来源里看得到原因。
+        final KindleBookRejectedException? locked =
+            carrier == ImportCarrier.epub
+            ? await kindleBookRejection(localPath)
+            : null;
+        if (locked != null) throw locked;
         _log(
           'SourceLibraryScanner skip non-manga file in manga source '
           '($carrier): $localPath',

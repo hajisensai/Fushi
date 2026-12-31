@@ -22,8 +22,8 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 /// 表现为「下载进度跑到 100% 然后导入失败」。
 ///
 /// [importable] 标记本仓当前**导入器**是否吃得下该格式（不是「能不能下载」）：
-/// `.mobi`/`.azw3`/`.fb2` 能下载但进不了书架。它只用于**同一条目多格式时的择优**，
-/// 不用于隐藏条目——只供 mobi 的书库如果被整个滤掉，用户看到的是「空目录」，
+/// `.fb2` 能下载但进不了书架。它只用于**同一条目多格式时的择优**，
+/// 不用于隐藏条目——只供 fb2 的书库如果被整个滤掉，用户看到的是「空目录」，
 /// 比「下下来读不了」更难排查。
 enum OpdsFileType {
   epub(
@@ -60,13 +60,13 @@ enum OpdsFileType {
     mediaType: 'application/x-mobipocket-ebook',
     extension: '.mobi',
     kind: DiscoveryMediaKind.novel,
-    importable: false,
+    importable: true,
   ),
   azw3(
     mediaType: 'application/vnd.amazon.ebook',
     extension: '.azw3',
     kind: DiscoveryMediaKind.novel,
-    importable: false,
+    importable: true,
   ),
   fb2(
     mediaType: 'text/fb2+xml',
@@ -105,6 +105,7 @@ enum OpdsFileType {
     'application/x-cbr': OpdsFileType.cbr,
     'application/vnd.comicbook+rar': OpdsFileType.cbr,
     'application/x-mobi8-ebook': OpdsFileType.azw3,
+    'application/vnd.amazon.mobi8-ebook': OpdsFileType.azw3,
     'application/x-fictionbook+xml': OpdsFileType.fb2,
     'application/fb2+zip': OpdsFileType.fb2,
   };

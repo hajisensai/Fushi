@@ -290,7 +290,7 @@ $body
 
   // The compiler of a `dart test` reads the imports, which the key has. It is
   // told by what it is: a word among its arguments anybody's has.
-  // ci/patches/flutter-sdk 0006 (BUG-7019): the test files of a run share one
+  // ci/patches/flutter-sdk 0006 (BUG-7027): the test files of a run share one
   // kernel, and the process is told which of them it runs.
   test('which suite a flutter_tester of a shared kernel runs', () async {
     final String tester = '${tmp.path}/flutter_tester';

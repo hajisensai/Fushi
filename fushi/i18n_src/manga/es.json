@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Esto parece ser manga",
   "manga_import_direct": "Importar sin OCR",
   "manga_import_folder_as_source_hint": "Seguir escaneando esta carpeta en busca de nuevo manga",
-  "manga_import_hint": "Elija una carpeta de manga, un archivo .cbz/.zip de páginas, un .pdf o un archivo .mokuro.",
+  "manga_import_hint": "Elija una carpeta de manga, un archivo .cbz/.zip/.epub/.mobi de páginas, un .pdf o un archivo .mokuro.",
   "manga_import_missing_input": "Elija un archivo o carpeta de manga primero.",
   "manga_import_mokuro_needs_folder": "Este archivo mokuro llegó sin sus imágenes de página (el selector solo entregó una copia de ese archivo). Elija en su lugar la carpeta del volumen completo (el .mokuro o el .html antiguo junto con su carpeta de imágenes y la carpeta _ocr), o un .zip/.cbz de ella.",
   "manga_import_pick_file": "Elegir archivo de manga",

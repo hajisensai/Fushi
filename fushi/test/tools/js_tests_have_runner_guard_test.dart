@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_mask.dart';
+
 /// `test/` 下的 `*_test.js` / `*_test.mjs` 要由某份 Dart 测试用 node 跑起来：全量测试只收
 /// `*_test.dart`，没人启动的 JS 测试永远不红。
 ///
@@ -35,9 +37,7 @@ void main() {
     String unix(File f) => f.path.replaceAll(r'\', '/');
     final String code = <String>[
       for (final File f in files)
-        if (unix(f).endsWith('_test.dart'))
-          for (final String line in f.readAsLinesSync())
-            if (!line.trimLeft().startsWith('//')) line,
+        if (unix(f).endsWith('_test.dart')) maskComments(f.readAsStringSync()),
     ].join('\n');
     final List<String> orphans = <String>[
       for (final File f in files)

@@ -107,9 +107,7 @@ Future<SrtBookReimportOutcome> appendToSrtBook({
     added: added,
   );
 
-  final Directory tmp = await Directory.systemTemp.createTemp(
-    'fushi_srt_append',
-  );
+  final Directory tmp = await createScratchTemp('fushi_srt_append');
   try {
     final String stem = p.basenameWithoutExtension(book.srtPath);
     final File subtitle = File(

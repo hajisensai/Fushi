@@ -9,9 +9,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::dom::{AttrKey, AttrMap, Dom, NodeId, NodeKind, Ns};
+use super::dom::{AttrKey, AttrMap, Dom, Meter, NodeId, NodeKind, Ns};
 use super::tokenizer::{Doctype, StartTag, State, Token, Tokenizer, ascii_lower};
-use super::{ParseFailure, Res};
+use super::{Limits, ParseFailure, Res};
 use crate::parse::dart_lower::dart_lower_str;
 
 fn state_error() -> ParseFailure {
@@ -443,6 +443,9 @@ pub enum CompatMode {
     LimitedQuirks,
 }
 
+/// 攒着的一段表格文字除内容之外按多少字节记账。
+const TABLE_TEXT_BYTES: usize = 48;
+
 pub struct Parser {
     tokenizer: Tokenizer,
     // TreeBuilder
@@ -463,13 +466,16 @@ pub struct Parser {
     // InTableTextPhase
     table_text_original_phase: Option<Phase>,
     table_text_tokens: Vec<String>,
+    /// 不可信输入的用量计；没设上限时与 `package:html` 一样什么都不拒绝。
+    meter: Rc<Meter>,
 }
 
 impl Parser {
     pub fn new(input: &str) -> Parser {
+        let meter = Rc::<Meter>::default();
         Parser {
-            tokenizer: Tokenizer::new(input),
-            dom: Dom::new(),
+            tokenizer: Tokenizer::new(input).with_meter(Rc::clone(&meter)),
+            dom: Dom::new(Rc::clone(&meter)),
             open: Vec::new(),
             afe: Vec::new(),
             head_pointer: None,
@@ -483,7 +489,17 @@ impl Parser {
             drop_newline: false,
             table_text_original_phase: None,
             table_text_tokens: Vec::new(),
+            meter,
         }
+    }
+
+    pub fn within(self, limits: Limits) -> Parser {
+        self.meter.set_limits(limits);
+        self
+    }
+
+    fn check_limits(&self) -> Res<()> {
+        self.meter.check()
     }
 
     pub fn parse(mut self) -> Res<Dom> {
@@ -580,6 +596,7 @@ impl Parser {
             Scope::Select => (SELECT, &[], true),
         };
         for &node in self.open.iter().rev() {
+            self.dom.count_steps(1);
             let hit = match target {
                 Target::Name(n) => self.name(node) == n,
                 Target::Node(t) => node == t,
@@ -601,24 +618,32 @@ impl Parser {
         self.element_in_scope(Target::Name(name), variant)
     }
 
-    fn nodes_equal(&self, a: NodeId, b: NodeId) -> bool {
-        self.dom.ns(a) == self.dom.ns(b)
+    fn nodes_equal(&self, a: NodeId, b: NodeId) -> Res<bool> {
+        Ok(self.dom.ns(a) == self.dom.ns(b)
             && self.name(a) == self.name(b)
-            && self
-                .dom
-                .attrs(a)
-                .borrow()
-                .equals(&self.dom.attrs(b).borrow())
+            && self.attrs_equal(a, b)?)
+    }
+
+    /// 属性多时是平方级、值长时要逐字节比：先记步、查上限，再比。
+    fn attrs_equal(&self, a: NodeId, b: NodeId) -> Res<bool> {
+        let (a, b) = (self.dom.attrs(a).borrow(), self.dom.attrs(b).borrow());
+        if a.len() == b.len() {
+            let text: usize = a.entries.iter().map(|(_, v)| v.len() / 32).sum();
+            self.meter
+                .step(a.len().saturating_mul(a.len()).saturating_add(text));
+            self.meter.check()?;
+        }
+        Ok(a.equals(&b))
     }
 
     /// `ActiveFormattingElements.add`（Noah's Ark：标记后第 3 个同样的元素把最早那个挤掉）。
-    fn afe_add(&mut self, node: Option<NodeId>) {
+    fn afe_add(&mut self, node: Option<NodeId>) -> Res<()> {
         if let Some(n) = node {
             let mut equal_count = 0;
             let mut victim = None;
             for &e in self.afe.iter().rev() {
                 let Some(e) = e else { break };
-                if self.nodes_equal(e, n) {
+                if self.nodes_equal(e, n)? {
                     equal_count += 1;
                 }
                 if equal_count == 3 {
@@ -631,6 +656,7 @@ impl Parser {
             }
         }
         self.afe.push(node);
+        Ok(())
     }
 
     fn reconstruct_active_formatting_elements(&mut self) -> Res<()> {
@@ -663,7 +689,7 @@ impl Parser {
                 .copied()
                 .flatten()
                 .ok_or(ParseFailure("TypeError: null entry"))?;
-            let attrs = Rc::new(RefCell::new(self.dom.attrs(e).borrow().clone()));
+            let attrs = self.dom.copy_attrs(e)?;
             let mut clone_token = StartTag::with_data(self.name(e), attrs);
             clone_token.namespace = Some(self.dom.ns(e));
             let element = self.insert_element(&clone_token)?;
@@ -795,6 +821,7 @@ impl Parser {
             .iter()
             .rev()
             .copied()
+            .inspect(|_| self.dom.count_steps(1))
             .find(|&e| self.name(e) == "table");
         match last_table {
             Some(t) => match self.dom.nodes[t].parent {
@@ -824,6 +851,9 @@ impl Parser {
         if self.name(e) == "annotation-xml" && self.dom.ns(e) == MATHML {
             let attrs = self.dom.attrs(e).borrow();
             let enc = attrs.get_plain("encoding").map(ascii_lower);
+            // 每个 token 都问一次当前节点。
+            self.meter
+                .step(attrs.len() + enc.as_ref().map_or(0, |e| e.len() / 16));
             matches!(enc.as_deref(), Some("text/html" | "application/xhtml+xml"))
         } else {
             self.tuple_in(e, HTML_INTEGRATION_POINT_ELEMENTS)
@@ -872,6 +902,9 @@ impl Parser {
             let Some(mut token) = self.tokenizer.next_token(cdata_allowed)? else {
                 break;
             };
+            // 每个 token 都可能按 id 把两张表各找几遍（比对整数，便宜）；按名字走的在各处自己记。
+            self.dom.count_steps(self.open.len() / 8 + self.afe.len());
+            self.check_limits()?;
             loop {
                 let local = if self.in_foreign_content(&token) {
                     Phase::InForeignContent
@@ -948,6 +981,7 @@ impl Parser {
     fn reset_insertion_mode(&mut self) {
         let first = self.open.first().copied();
         for &node in self.open.iter().rev() {
+            self.dom.count_steps(1);
             let last = Some(node) == first;
             // fragment 解析之外 innerHTML 为 null：根节点的 nodeName 是 null，哪个分支都不中。
             let node_name: Option<&str> = if last { None } else { Some(self.name(node)) };
@@ -990,13 +1024,21 @@ impl Parser {
     /// `Phase.startTagHtml`。
     fn start_tag_html(&mut self, token: &StartTag) -> Res<bool> {
         let root = self.open_at(0)?;
-        let root_attrs = Rc::clone(self.dom.attrs(root));
-        let entries = token.data.borrow().entries.clone();
-        for (k, v) in entries {
-            root_attrs.borrow_mut().put_if_absent(k, v);
-        }
+        self.merge_attributes(root, token)?;
         self.first_start_tag = false;
         Ok(false)
+    }
+
+    /// 重复的 `<html>` / `<body>`：把新属性并进已有的那个元素。
+    fn merge_attributes(&self, element: NodeId, token: &StartTag) -> Res<()> {
+        let attrs = self.dom.attrs(element);
+        // 元素与建它的 token 共用一张表；并进自己等于没变。
+        if Rc::ptr_eq(attrs, &token.data) {
+            return Ok(());
+        }
+        attrs
+            .borrow_mut()
+            .merge_absent(&token.data.borrow(), &self.meter)
     }
 
     fn pop_open_elements_until(&mut self, name: &str) -> Res<()> {
@@ -1132,11 +1174,11 @@ impl Parser {
             }
             P::InTable => {
                 self.enter_table_text();
-                self.table_text_tokens.push(data.clone());
+                self.push_table_text(data)?;
                 Ok(false)
             }
             P::InTableText => {
-                self.table_text_tokens.push(data.clone());
+                self.push_table_text(data)?;
                 Ok(false)
             }
             P::InTableBody | P::InRow => self.process_space_characters(P::InTable, data),
@@ -1191,13 +1233,13 @@ impl Parser {
             P::InTable => {
                 self.enter_table_text();
                 if data != "\0" {
-                    self.table_text_tokens.push(data.clone());
+                    self.push_table_text(data)?;
                 }
                 Ok(false)
             }
             P::InTableText => {
                 if data != "\0" {
-                    self.table_text_tokens.push(data.clone());
+                    self.push_table_text(data)?;
                 }
                 Ok(false)
             }
@@ -1318,7 +1360,7 @@ impl Parser {
                     self.clear_stack_to_table_row_context()?;
                     self.insert_element(t)?;
                     self.phase = P::InCell;
-                    self.afe_add(None);
+                    self.afe_add(None)?;
                     Ok(false)
                 }
                 "caption" | "col" | "colgroup" | "tbody" | "tfoot" | "thead" | "tr" => {
@@ -1719,11 +1761,7 @@ impl Parser {
                 } else {
                     self.frameset_ok = false;
                     let body = self.open_at(1)?;
-                    let body_attrs = Rc::clone(self.dom.attrs(body));
-                    let entries = t.data.borrow().entries.clone();
-                    for (k, v) in entries {
-                        body_attrs.borrow_mut().put_if_absent(k, v);
-                    }
+                    self.merge_attributes(body, t)?;
                 }
                 Ok(false)
             }
@@ -1786,12 +1824,13 @@ impl Parser {
                 };
                 let nodes: Vec<NodeId> = self.open.iter().rev().copied().collect();
                 for node in nodes {
-                    let n = self.name(node).to_string();
-                    if stop_names.contains(&n.as_str()) {
-                        self.process_end_tag(self.phase, &n)?;
+                    self.dom.count_steps(1);
+                    let n = self.name(node);
+                    if let Some(&stop) = stop_names.iter().find(|&&s| s == n) {
+                        self.process_end_tag(self.phase, stop)?;
                         break;
                     }
-                    if self.is_special(node) && !["address", "div", "p"].contains(&n.as_str()) {
+                    if self.is_special(node) && !["address", "div", "p"].contains(&n) {
                         break;
                     }
                 }
@@ -1848,7 +1887,7 @@ impl Parser {
             "applet" | "marquee" | "object" => {
                 self.reconstruct_active_formatting_elements()?;
                 self.insert_element(t)?;
-                self.afe_add(None);
+                self.afe_add(None)?;
                 self.frameset_ok = false;
                 Ok(false)
             }
@@ -2035,7 +2074,7 @@ impl Parser {
             .map(str::to_string)
             .unwrap_or_else(|| "This is a searchable index. Enter search keywords: ".to_string());
         self.process_characters(Phase::InBody, &mut prompt)?;
-        let mut attributes = t.data.borrow().clone();
+        let mut attributes = t.data.borrow().copy(&self.meter)?;
         attributes.remove(&AttrKey::Plain("action".to_string()));
         attributes.remove(&AttrKey::Plain("prompt".to_string()));
         attributes.set(AttrKey::Plain("name".to_string()), "isindex".to_string());
@@ -2054,21 +2093,14 @@ impl Parser {
         let mut matching: Vec<NodeId> = Vec::new();
         for &node in self.afe.iter().rev() {
             let Some(node) = node else { break };
-            if self.dom.ns(node) == self.dom.ns(element)
-                && self.name(node) == self.name(element)
-                && self
-                    .dom
-                    .attrs(node)
-                    .borrow()
-                    .equals(&self.dom.attrs(element).borrow())
-            {
+            if self.nodes_equal(node, element)? {
                 matching.push(node);
             }
         }
         if matching.len() == 3 {
             self.afe_remove(*matching.last().unwrap());
         }
-        self.afe_add(Some(element));
+        self.afe_add(Some(element))?;
         Ok(())
     }
 
@@ -2193,6 +2225,7 @@ impl Parser {
             _ => {
                 let nodes: Vec<NodeId> = self.open.iter().rev().copied().collect();
                 for node in nodes {
+                    self.dom.count_steps(1 + name.len() / 32);
                     if self.name(node) == name {
                         self.generate_implied_end_tags(Some(name))?;
                         self.last_open()?;
@@ -2233,6 +2266,9 @@ impl Parser {
         let mut outer_loop_counter = 0;
         while outer_loop_counter < 8 {
             outer_loop_counter += 1;
+            // 下面按 id 在两张表里各找十来遍。
+            self.dom.count_steps(self.open.len() + self.afe.len());
+            self.check_limits()?;
 
             let formatting_element = self.element_in_active_formatting_elements(name);
             let fe = match formatting_element {
@@ -2250,6 +2286,7 @@ impl Parser {
             let afe_index = self.open_index_of(fe);
             let mut furthest_block = None;
             for &element in self.open.iter().skip(afe_index.max(0) as usize) {
+                self.dom.count_steps(1);
                 if self.is_special(element) {
                     furthest_block = Some(element);
                     break;
@@ -2288,7 +2325,7 @@ impl Parser {
                 if last_node == furthest_block {
                     bookmark = self.afe_index_of(node) + 1;
                 }
-                let clone = self.dom.clone_element(node);
+                let clone = self.dom.clone_element(node)?;
                 let ai = self.afe_index_of(node);
                 if ai < 0 {
                     return Err(range_error());
@@ -2319,8 +2356,8 @@ impl Parser {
                 self.dom.append(common_ancestor, last_node);
             }
 
-            let clone = self.dom.clone_element(fe);
-            self.dom.reparent_children(furthest_block, clone);
+            let clone = self.dom.clone_element(fe)?;
+            self.dom.reparent_children(furthest_block, clone)?;
             self.dom.append(furthest_block, clone);
 
             self.afe_remove(fe);
@@ -2341,6 +2378,13 @@ impl Parser {
     }
 
     // ---- InTablePhase ----------------------------------------------------
+
+    /// 表格里的文字先攒着。每个字符引用都是单独一段，按段记账。
+    fn push_table_text(&mut self, data: &str) -> Res<()> {
+        self.meter.reserve(TABLE_TEXT_BYTES)?;
+        self.table_text_tokens.push(data.to_string());
+        Ok(())
+    }
 
     fn enter_table_text(&mut self) {
         let original = self.phase;
@@ -2365,7 +2409,7 @@ impl Parser {
             "html" => self.start_tag_html(t),
             "caption" => {
                 self.clear_stack_to_table_context()?;
-                self.afe_add(None);
+                self.afe_add(None)?;
                 self.insert_element(t)?;
                 self.phase = Phase::InCaption;
                 Ok(false)

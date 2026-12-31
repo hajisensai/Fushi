@@ -767,9 +767,13 @@ const int kSchedProtocol = 1;
 /// that its mailbox is the machines' alone (`boxIsMachinesOnly`), and no
 /// session has a branch there. Message fields unchanged.
 ///
-/// 112: the jobserver writes its tokens through package:fushi_ffi_view's
-/// out-of-line view, as the pipes of 28 do. Message fields unchanged.
-const int kSchedGeneration = 112;
+/// 112: or where the owner says that it counts with sessions writing there
+/// (`signWithSessions`). Message fields unchanged.
+///
+/// 113: the jobserver writes its tokens through package:fushi_ffi_view's
+/// out-of-line view, as the pipes of 28 do; the node probe also looks for
+/// `c++` (`cxx`). Message fields unchanged.
+const int kSchedGeneration = 113;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

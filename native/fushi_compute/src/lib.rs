@@ -5,7 +5,7 @@
 //!
 //! ABI 约定（Dart 侧见 packages/fushi_compute）：
 //! - 导出符号一律 `ffc_<域>_<动作>`，`#[no_mangle] pub extern "C"`；每个域一个模块文件
-//!   （`archive.rs` / `font.rs` / `galcal.rs` / `hash.rs` / `image.rs` / `music_analysis.rs` / `ocr.rs` / `ocrline.rs` / `presence.rs` / `signal.rs` / `stats.rs` / `text.rs` / `ts.rs`），互不依赖；
+//!   （`archive.rs` / `font.rs` / `galcal.rs` / `hash.rs` / `image.rs` / `kindle/` / `music_analysis.rs` / `ocr.rs` / `ocrline.rs` / `presence.rs` / `signal.rs` / `stats.rs` / `text.rs` / `ts.rs`），互不依赖；
 //!   `dart.rs` 是共用的 Dart 数值语义复刻（`max` / `min` / `clamp` / `compareTo` / `List.sort`）。
 //! - 数据走原始缓冲区（指针 + 长度），不走 JSON：这些接口按块 / 像素 / 字符批量调用，
 //!   编码开销会吃掉收益（fushi_fsrs 实测逐次 JSON 往返 25～30 µs）。
@@ -45,6 +45,7 @@ pub mod font;
 pub mod galcal;
 pub mod hash;
 pub mod image;
+pub mod kindle;
 pub mod legacy_text;
 pub mod music_analysis;
 pub mod ocr;
@@ -112,6 +113,13 @@ pub mod status {
 
         /// Discord 动态：客户端没启动（`ffc_presence_set` 在 `ffc_presence_start` 之前 / `ffc_presence_stop` 之后）。
         PRESENCE_NOT_STARTED = -440 => "presence_not_started";
+
+        /// Kindle 书：有 DRM 加密（本库不解密）。
+        KINDLE_ENCRYPTED = -450 => "kindle_encrypted";
+        /// Kindle 书：不是 MOBI / KF8 容器，或是没做的变体（KFX、Topaz、印刷复刻版、未知压缩）。
+        KINDLE_UNSUPPORTED = -451 => "kindle_unsupported";
+        /// Kindle 书：解出的内容超过上限。
+        KINDLE_TOO_LARGE = -452 => "kindle_too_large";
     }
 }
 

@@ -48,65 +48,74 @@ const String _home = 'packages/fushi_engine/lib/sync/host_identity.dart';
 ///   / 设置页的「地址归属」闸门，读写的正是行上记的 hostId（学地址、并组、锚点认领、
 ///   ping 核对），身份层就建在这些标签之上。
 /// - `copyWith` 的 `hostId ?? this.hostId`。
-const Map<String, ({int count, String why})> _allowed =
-    <String, ({int count, String why})>{
-      'fushi/lib/src/models/dictionary_repository.dart': (
-        count: 2,
-        why: '远端词典目录行的 hostId 列（已是身份键）',
-      ),
-      'fushi/lib/src/pages/implementations/dictionary_dialog_page.dart': (
-        count: 1,
-        why: '远端词典目录行的 hostId 列（已是身份键）',
-      ),
-      'fushi/lib/src/pages/implementations/dictionary_manager_panels.dart': (
-        count: 2,
-        why: '远端词典目录行的 hostId 列（已是身份键）',
-      ),
-      'fushi/lib/src/pages/implementations/home_video_page.dart': (
-        count: 1,
-        why: 'VideoRemoteTarget.hostId（只为 HostIdIdentity 造）',
-      ),
-      'fushi/lib/src/pages/implementations/music/music_plugin_pages.dart': (
-        count: 1,
-        why: '音乐插件 hostRef，不是互联配对行',
-      ),
-      'fushi/lib/src/pages/implementations/srs/srs_deck_home_paired.dart': (
-        count: 1,
-        why: '已解析的配对目标 hostId',
-      ),
-      'fushi/lib/src/profile/remote_dictionary_profile_meta.dart': (
-        count: 1,
-        why: '远端词典 profile 元数据列（已是身份键）',
-      ),
-      'fushi/lib/src/sync/interconnect_link_pairing.dart': (
-        count: 1,
-        why: '配对链接并组闸门：比较行标签与链接自带 hostId',
-      ),
-      'fushi/lib/src/sync/interconnect_peer_addresses.dart': (
-        count: 7,
-        why: '配对写入层：学地址 / 并组 / 锚点认领 / ping 核对读写行标签',
-      ),
-      'fushi/lib/src/sync/remote_dictionary_catalog_service.dart': (
-        count: 1,
-        why: '远端词典目录行的 hostId 列（已是身份键）',
-      ),
-      'fushi/lib/src/sync/sync_repository.dart': (
-        count: 1,
-        why: 'FushiClientUrl.copyWith 的 hostId ?? this.hostId',
-      ),
-      'fushi/lib/src/sync/sync_settings_schema/interconnect.part.dart': (
-        count: 1,
-        why: '地址归属闸门：冲突行必带行标签 hostId',
-      ),
-      'packages/fushi_engine/lib/ai/ai_provider_config.dart': (
-        count: 1,
-        why: 'AI provider 配置相等比较（已存的 hostId）',
-      ),
-      'packages/fushi_engine/lib/ai/ai_key_rotation.dart': (
-        count: 1,
-        why: 'AI provider 配置指纹的一个分量（中继目标里已存的 hostId，没指派为空串），不判是哪台 host',
-      ),
-    };
+const Map<String, ({int count, String why})>
+_allowed = <String, ({int count, String why})>{
+  'fushi/lib/src/media/music/music_session.dart': (
+    count: 1,
+    why: '互联曲目路径里的 host 键与播放来源的 hostRef 相比，不是配对行',
+  ),
+  'fushi/lib/src/media/music/server/interconnect_music_client.dart': (
+    count: 2,
+    why:
+        '曲目路径与 InterconnectMusicHostStatus 里已判定的 host 键（InterconnectHostRef.key）',
+  ),
+  'fushi/lib/src/models/dictionary_repository.dart': (
+    count: 2,
+    why: '远端词典目录行的 hostId 列（已是身份键）',
+  ),
+  'fushi/lib/src/pages/implementations/dictionary_dialog_page.dart': (
+    count: 1,
+    why: '远端词典目录行的 hostId 列（已是身份键）',
+  ),
+  'fushi/lib/src/pages/implementations/dictionary_manager_panels.dart': (
+    count: 2,
+    why: '远端词典目录行的 hostId 列（已是身份键）',
+  ),
+  'fushi/lib/src/pages/implementations/home_video_page.dart': (
+    count: 1,
+    why: 'VideoRemoteTarget.hostId（只为 HostIdIdentity 造）',
+  ),
+  'fushi/lib/src/pages/implementations/music/music_plugin_pages.dart': (
+    count: 1,
+    why: '音乐插件 hostRef，不是互联配对行',
+  ),
+  'fushi/lib/src/pages/implementations/srs/srs_deck_home_paired.dart': (
+    count: 1,
+    why: '已解析的配对目标 hostId',
+  ),
+  'fushi/lib/src/profile/remote_dictionary_profile_meta.dart': (
+    count: 1,
+    why: '远端词典 profile 元数据列（已是身份键）',
+  ),
+  'fushi/lib/src/sync/interconnect_link_pairing.dart': (
+    count: 1,
+    why: '配对链接并组闸门：比较行标签与链接自带 hostId',
+  ),
+  'fushi/lib/src/sync/interconnect_peer_addresses.dart': (
+    count: 7,
+    why: '配对写入层：学地址 / 并组 / 锚点认领 / ping 核对读写行标签',
+  ),
+  'fushi/lib/src/sync/remote_dictionary_catalog_service.dart': (
+    count: 1,
+    why: '远端词典目录行的 hostId 列（已是身份键）',
+  ),
+  'fushi/lib/src/sync/sync_repository.dart': (
+    count: 1,
+    why: 'FushiClientUrl.copyWith 的 hostId ?? this.hostId',
+  ),
+  'fushi/lib/src/sync/sync_settings_schema/interconnect.part.dart': (
+    count: 1,
+    why: '地址归属闸门：冲突行必带行标签 hostId',
+  ),
+  'packages/fushi_engine/lib/ai/ai_provider_config.dart': (
+    count: 1,
+    why: 'AI provider 配置相等比较（已存的 hostId）',
+  ),
+  'packages/fushi_engine/lib/ai/ai_key_rotation.dart': (
+    count: 1,
+    why: 'AI provider 配置指纹的一个分量（中继目标里已存的 hostId，没指派为空串），不判是哪台 host',
+  ),
+};
 
 bool _generated(String path) =>
     path.endsWith('.g.dart') ||

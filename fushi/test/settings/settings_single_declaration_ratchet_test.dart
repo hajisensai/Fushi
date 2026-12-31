@@ -463,13 +463,15 @@ const Set<String> _schemaBodyPages = <String>{
 const Map<String, int> _schemaBodySearchEntries = <String, int>{
   'ai': 2,
   // 31：#5054 加了「Anki 应用」行（card_creation.anki.app），Anki 分组仍是手搭 body。
-  'cardCreation': 31,
+  // 33：语音识别字幕的标签（开关与名字）两行加在同一个分组里。
+  'cardCreation': 33,
   'cardCreation/card_creation.connection.open': 9,
   'cardCreation/card_creation.fields.open': 1,
   'cardCreation/card_creation.lapis.open': 6,
   'cardCreation/card_creation.maintenance.open': 4,
   'downloads': 9,
-  'downloads/downloads.advanced': 18,
+  // 20：不给共享 IP 名单里的地址上传（开关与名单地址）两行，与引擎的其它行同一个手搭 body。
+  'downloads/downloads.advanced': 20,
   'downloads/downloads.connection': 3,
   'downloads/downloads.routing': 2,
   'downloads/downloads.trackers': 2,
@@ -487,7 +489,7 @@ const Map<String, int> _ctlBodyPages = <String, int>{
   'Card creation › Anki › Anki': 8,
   'Card creation › Anki › AnkiConnect': 9,
   'Card creation › Anki › Deck': 14,
-  'Card creation › Anki › Default tags': 6,
+  'Card creation › Anki › Default tags': 8,
   'Card creation › Anki › Lapis card style': 9,
   'Card creation › Anki › Anki media storage optimization': 4,
   'Card creation › Anki › Field mappings': 3,
@@ -495,7 +497,7 @@ const Map<String, int> _ctlBodyPages = <String, int>{
   'Downloads': 13,
   'Downloads › External qBittorrent': 4,
   'Downloads › Tracker subscription': 3,
-  'Downloads › Engine and seeding': 18,
+  'Downloads › Engine and seeding': 20,
   'Online services › Jimaku': 2,
   'Online services › OpenSubtitles': 7,
   'Online services › SubDL': 2,

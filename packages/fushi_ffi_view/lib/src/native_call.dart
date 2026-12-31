@@ -107,6 +107,15 @@ abstract final class FfiStatus {
   /// fushi_compute Discord 动态：客户端没启动（`ffc_presence_set` 在 start 之前 / stop 之后）。
   static const int computePresenceNotStarted = -440;
 
+  /// fushi_compute Kindle 电子书：有加密（DRM），不解密。
+  static const int computeKindleEncrypted = -450;
+
+  /// fushi_compute Kindle 电子书：KFX / Topaz / 印刷复刻版，或不是 Kindle 书。
+  static const int computeKindleUnsupported = -451;
+
+  /// fushi_compute Kindle 电子书：展开后超过上限。
+  static const int computeKindleTooLarge = -452;
+
   /// 公共段码的名字（日志 / 异常消息用）；专属码与未知码原样给数字。
   static String describe(int status) => switch (status) {
     ok => 'ok',
@@ -140,6 +149,9 @@ abstract final class FfiStatus {
     computeUpscaleNotCached => 'upscale result not cached',
     computeUpscaleUnsupported => 'upscale tier unsupported',
     computePresenceNotStarted => 'presence client not started',
+    computeKindleEncrypted => 'encrypted Kindle book',
+    computeKindleUnsupported => 'unsupported Kindle book',
+    computeKindleTooLarge => 'Kindle book too large',
     _ => 'status $status',
   };
 }

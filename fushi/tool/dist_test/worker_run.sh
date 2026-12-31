@@ -144,7 +144,7 @@ pid=
 #
 # It sits in the node's scratch directory, never in the checkout:
 # flutter_tools writes the batch's whole-program kernel there (~450 MB; one per
-# test FILE before BUG-7019, and twice each before BUG-6915, so a batch of 200
+# test FILE before BUG-7027, and twice each before BUG-6915, so a batch of 200
 # files streamed 85-170 GB of throwaway data through it), and the
 # suites' own SQLite files and fsyncs live there too. On self-linux, whose
 # checkout disk is a virtual disk mounted with online discard, that stream

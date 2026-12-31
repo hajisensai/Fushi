@@ -56,12 +56,10 @@ void main() {
         final String path = file.path;
         if (_notUserText.contains(path)) continue;
         scanned++;
-        final List<String> lines = file.text.split('\n');
+        final List<String> lines = file.masked.split('\n');
         for (int i = 0; i < lines.length; i++) {
           final String line = lines[i];
-          if (line.trimLeft().startsWith('//') || !_cjk.hasMatch(line)) {
-            continue;
-          }
+          if (!_cjk.hasMatch(line)) continue;
           for (final RegExpMatch m in _literal.allMatches(line)) {
             final String text = m.group(0)!;
             if (!_cjk.hasMatch(text)) continue;
