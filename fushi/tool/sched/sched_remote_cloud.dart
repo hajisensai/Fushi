@@ -567,6 +567,12 @@ SchedCloudWake schedCodexFire(
   }
 };
 
+/// Where it says why the machine that [session] was to be did not come.
+String schedCloudWhereToLook(String? session) => session == null
+    ? 'its session is not known'
+    : 'open its session to see why (auto mode may have refused to start it): '
+          '$session';
+
 /// Before a machine asked for has answered, it is not asked for again: a
 /// cold one installs Flutter first. As long as the ask is good for.
 const Duration kSchedCloudWakePatience = kCloudWakeKept;
@@ -627,12 +633,18 @@ class SchedCloudArrivals {
         : Duration(milliseconds: all[all.length ~/ 2]);
   }
 
-  /// Half as long again as the slowest; never past when it may be asked for
-  /// again.
+  /// Half as long again as the slowest, and no more than twice the usual: one
+  /// that once took long is no reason to take those that never come for being
+  /// on their way. Never past when it may be asked for again.
   Duration get late {
     final List<int> all = _read();
     if (all.isEmpty) return kSchedCloudArrival;
-    final Duration d = Duration(milliseconds: all.reduce(math.max) * 3 ~/ 2);
+    final Duration d = Duration(
+      milliseconds: math.min(
+        all.reduce(math.max) * 3 ~/ 2,
+        usual.inMilliseconds * 2,
+      ),
+    );
     if (d < _patience) return _patience;
     return d > kSchedCloudWakePatience ? kSchedCloudWakePatience : d;
   }
@@ -1154,7 +1166,7 @@ class CloudLink {
     } on Object catch (e) {
       c
         ..said('fushi-cloud: the snapshot was not sent: $e\n', error: true)
-        ..finish(1);
+        ..finish(e is CloudNotSent ? kCloudNotSentExit : 1);
     } finally {
       _sending.remove(c);
       _watch();
@@ -1284,7 +1296,15 @@ class _Collect implements StreamConsumer<List<int>> {
 /// A machine's record of being asked for: when last, how many times in a row
 /// without an answer, why it was refused, and whether only its owner can
 /// change that.
-typedef _Asked = ({int askedMs, int tries, String? why, bool owner});
+typedef _Asked = ({
+  int askedMs,
+  int tries,
+  String? why,
+  bool owner,
+
+  /// The session it was said to begin (schedClaudeSession).
+  String? session,
+});
 
 /// Machine [CloudLink.machine] as a node: SshSchedRemote over [link], made
 /// anew for every machine that takes the place ([CloudOut.boot]), since the
@@ -1444,7 +1464,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     final CloudOut? up = link.up;
     if (up == null) {
       if (!_waking) _wantedMs = null;
-      return SchedProbe(reachable: false, why: '${link.downWhy}${_asked()}');
+      return SchedProbe(reachable: false, why: _asked() ?? link.downWhy);
     }
     _answered(up);
     if (up.boot != _boot && !_onNode) {
@@ -1610,12 +1630,13 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
           // Generation 79/80 persisted subscription 403s as six-hour
           // owner failures. Reclassify them even before a token rotates.
           owner: m['owner'] == true && m['why'] != 'the trigger answered 403',
+          session: m['session'] is String ? m['session'] as String : null,
         );
       }
     } on Object {
       // None yet.
     }
-    return (askedMs: 0, tries: 0, why: null, owner: false);
+    return (askedMs: 0, tries: 0, why: null, owner: false, session: null);
   }
 
   void _write({
@@ -1623,6 +1644,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     required int tries,
     String? why,
     bool owner = false,
+    String? session,
   }) {
     try {
       record.parent.createSync(recursive: true);
@@ -1632,6 +1654,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
           'tries': tries,
           'why': why,
           if (owner) 'owner': true,
+          'session': ?session,
         }),
       );
     } on FileSystemException {
@@ -1639,14 +1662,26 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     }
   }
 
-  String _asked() {
+  /// What became of the one asked for last; null: none was, since a machine
+  /// was here. Said instead of [CloudLink.downWhy], which is about the machine
+  /// before it: 2026-12-31 one whose session had ended at once read "ended
+  /// (nothing to do for a while)".
+  String? _asked() {
     final _Asked r = _read();
-    if (r.tries == 0) return '';
+    if (r.tries == 0) return null;
     // When, not how long ago: the same as long as nothing new happens.
     final DateTime at = DateTime.fromMillisecondsSinceEpoch(r.askedMs);
     String two(int n) => '$n'.padLeft(2, '0');
-    return '; asked for at ${two(at.hour)}:${two(at.minute)}'
-        '${r.why == null ? '' : ': ${r.why}'}';
+    final String asked = 'asked for at ${two(at.hour)}:${two(at.minute)}';
+    if (r.why case final String why) return '$asked: $why';
+    final Duration late = arrivals.late;
+    final bool due =
+        _clock().millisecondsSinceEpoch - r.askedMs < late.inMilliseconds;
+    if (due) return '$asked, not here yet';
+    // Neither the trigger's "accepted" nor a run that "succeeded" says that it
+    // came: the session may have been kept from starting the worker.
+    return '$asked, did not come in ${late.inMinutes} min; '
+        '${schedCloudWhereToLook(r.session)}';
   }
 
   @override
@@ -1710,6 +1745,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
       last.tries > 0 &&
       _clock().millisecondsSinceEpoch - last.askedMs <
           kSchedCloudWakePatience.inMilliseconds;
+
+  /// The session that the one asked for last was to be, when it is known.
+  String? get session => _read().session;
 
   @override
   SchedCloudMissed? get missed {
@@ -1812,7 +1850,15 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
         if (!current()) return;
         final SchedClaudeAccounts? pool = accounts;
         if (pool != null) {
-          final bool sent = await pool.fire(current: current, log: log);
+          final bool sent = await pool.fire(
+            current: current,
+            log: log,
+            began: (String session) {
+              if (current()) {
+                _write(askedMs: now, tries: tries, session: session);
+              }
+            },
+          );
           if (!current()) return;
           if (!sent) {
             // A definite refusal spends no slot. Credential replacement or

@@ -1088,6 +1088,7 @@ class _VideoPagePlaybackRemote
   /// 与盘菜单键位 / 遥控器同一条路径（[_VideoFushiPageState._runDiscNavigation] 里的
   /// `controller.discMenuKey`），只是失败不弹 OSD、带回给调用方；同样不唤起控制栏。
   @override
+  @startsPlayback
   Future<void> discMenuKey(VideoDiscMenuKey key) async {
     final VideoPlayerController controller = _requireController();
     if (!controller.isBlurayNavigationSession) {

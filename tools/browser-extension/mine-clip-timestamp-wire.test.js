@@ -69,6 +69,20 @@ function loadBackground() {
   };
 }
 
+test('来源网址（w64VNcTngq）：录屏卡与立即出卡都把 sourceUrl 发给 /api/mine，没有就不发', async () => {
+  for (const msg of [mineClipMsg(), { type: 'mine', fields: { expression: 'x' }, sentence: '' }]) {
+    const bg = loadBackground();
+    bg.send(Object.assign({}, msg, { sourceUrl: 'https://example.com/v' }));
+    await flush();
+    const body = bg.posts.map((p) => p.body).find((b) => b && b.fields);
+    assert.strictEqual(body.sourceUrl, 'https://example.com/v', msg.type);
+    const bare = loadBackground();
+    bare.send(msg);
+    await flush();
+    assert.ok(!('sourceUrl' in bare.posts.map((p) => p.body).find((b) => b && b.fields)), msg.type);
+  }
+});
+
 function mineClipMsg(extra) {
   return Object.assign({
     type: 'mineClip', fields: { expression: '走る' }, sentence: '彼は走る',

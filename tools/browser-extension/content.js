@@ -1404,13 +1404,15 @@ window.fushiMineContext = function () {
   // BUG-676（TODO-1361 ③）：入队即抓当前网飞剧名（此刻在正确剧集页），随卡持久化 → 生成时发给
   // 服务端当 documentTitle（Anki 视频名字段）。YouTube 走服务端解析标题，无需在此抓。
   const documentTitle =
-      site === 'netflix' && typeof netflixDocumentTitle === 'function'
-          ? netflixDocumentTitle()
+      site === 'netflix' && typeof fushiCardSourceTitle === 'function'
+          ? fushiCardSourceTitle()
           : '';
   // 多句合一：草稿选了上下文且整轨能定位当前句 → 合成句（'\n' 连接）+ 时间窗并集。
   // `window`（当前句）保持不变：cueStartMs / mineAtMs / {clip-timestamp} 仍指当前句。
   const composed = fushiComposedContext();
   return {
+    // 卡片来源网址：点击那一刻的地址，随队列项冻结（批量生成时早已离开这页）。
+    sourceUrl: typeof fushiCardSourceUrl === 'function' ? fushiCardSourceUrl() : '',
     window: w,
     // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：这里保留主
     // 字幕流，它就是主字幕；取制卡句时间窗内这条流的原文——多句合一时是合成句，否则是当前
@@ -1463,10 +1465,13 @@ window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
   const youtubeId = ctx.youtubeId;
   const netflixId = ctx.netflixId;
   const documentTitle = ctx.documentTitle;
+  // 隐身窗口：队列写在磁盘上、之后可能在别的窗口生成，记下来源是隐身的，生成时照样不带标题 /
+  // 网址 / 统计身份，也不让 app 按视频 id 查回标题。
+  const privateSource = typeof fushiIsPrivateWindow === 'function' && fushiIsPrivateWindow();
   // 统计身份在点击那一刻冻结：批量生成时早已离开这页（反馈 PtsjrnVmH9）。
   let study = null;
   try {
-    const tracker = window.fushiStudyTracker;
+    const tracker = privateSource ? null : window.fushiStudyTracker;
     study = tracker && typeof tracker.identity === 'function' ? tracker.identity() : null;
   } catch (_) { study = null; }
   // 边距与「立即出卡」那条路同源（`fushiClipWindowWithMargin`）——两条路裁的是同一句话，
@@ -1489,6 +1494,8 @@ window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
     youtubeId: youtubeId,
     netflixId: netflixId,
     documentTitle: documentTitle,
+    ...(ctx.sourceUrl ? { sourceUrl: ctx.sourceUrl } : {}),
+    ...(privateSource ? { privateSource: true } : {}),
     // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
     secondarySubtitle: ctx.secondarySubtitle || '',
     primarySubtitle: ctx.primarySubtitle || '',
@@ -1735,7 +1742,9 @@ async function fushiRunNetflixBatch(introGate) {
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
                 ...(q.overwriteNote ? { overwriteNote: q.overwriteNote } : {}),
-                documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },
+                ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
+                privateSource: q.privateSource === true,
+                documentTitle: q.documentTitle || (typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '') },
               (resp) => {
                 try { if (chrome.runtime.lastError) return resolve(null); } catch (_) { return resolve(null); }
                 resolve(fushiClassifyMineResp(resp));

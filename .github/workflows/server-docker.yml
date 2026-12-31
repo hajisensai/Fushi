@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'packages/fushi_server/docker/**'
       - '.github/workflows/server-docker.yml'
@@ -24,11 +25,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: server-docker-${{ github.ref }}
-  cancel-in-progress: true
+  group: server-docker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   image:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

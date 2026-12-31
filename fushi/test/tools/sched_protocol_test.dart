@@ -1404,6 +1404,8 @@ final Map<String, String> _released = <String, String>{
   '1/99': _fields99,
   '1/100': _fields99,
   '1/101': _fields99,
+  '1/102': _fields99,
+  '1/103': _fields99,
 };
 
 /// `cancel` says which local tasks go on.

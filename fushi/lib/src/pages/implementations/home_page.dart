@@ -1069,7 +1069,7 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: ref.read(localAudioProvider).entries,
+      localAudioEntries: ref.read(localAudioProvider).global.entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       onPostRun: ref.read(syncHostProvider).refreshAfterSyncRun,
       onReport: ref.read(syncHostProvider).presentSyncPrompts,

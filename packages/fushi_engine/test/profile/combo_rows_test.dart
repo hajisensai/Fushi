@@ -95,6 +95,87 @@ void main() {
     expect(d.document.splits, isEmpty);
   });
 
+  group('后来从别的叶子里分出来的叶子（carvedFrom）', () {
+    const SettingKey kAudio = SettingKey('pref', 'audio_sources');
+    const SettingKey kAudioMark = SettingKey(
+      kComboSyntheticCategory,
+      'split:audio',
+    );
+    const SettingKey kOtherMark = SettingKey(
+      kComboSyntheticCategory,
+      'split:other',
+    );
+    final SettingsTree carved = SettingsTree(
+      roots: const <SettingsNode>[
+        SettingsNode.leaf(
+          id: 'audio',
+          carvedFrom: 'other',
+          matchers: <SettingKeyMatcher>[
+            SettingKeyMatcher(
+              category: 'pref',
+              keys: <String>{'audio_sources'},
+            ),
+          ],
+        ),
+        SettingsNode.leaf(id: 'other'),
+      ],
+      fallbackLeafId: 'other',
+      isExcluded: (SettingKey k) => k.category == kComboSyntheticCategory,
+    );
+
+    test('分出来之前写的组合：原叶子拆了，新叶子的键照样算单独设置', () {
+      final DecodedComboRows d = decodeComboRows(carved, <SettingKey, String>{
+        kRole: 'named',
+        kOtherMark: '1',
+        kOther: 'grid',
+        kAudio: '["en"]',
+      });
+      expect(d.document.splits, <String, Map<SettingKey, String>>{
+        'other': <SettingKey, String>{kOther: 'grid'},
+        'audio': <SettingKey, String>{kAudio: '["en"]'},
+      });
+    });
+
+    test('分出来之前写的组合里新叶子的键没设置过：读成「拆了、未设置」，不改成继承', () {
+      final DecodedComboRows d = decodeComboRows(carved, <SettingKey, String>{
+        kRole: 'named',
+        kOtherMark: '1',
+        kOther: 'grid',
+      });
+      expect(d.document.isSplit('audio'), isTrue);
+      expect(d.document.splits['audio'], isEmpty);
+    });
+
+    test('之后写的组合显式记下新叶子在继承，往返不变', () {
+      final Map<SettingKey, String> rows = encodeComboRows(
+        carved,
+        ComboDocument(<String, Map<SettingKey, String>>{
+          'other': <SettingKey, String>{kOther: 'grid'},
+        }),
+        role: ComboRole.named,
+      );
+      expect(rows[kAudioMark], kComboSplitInherit);
+      expect(decodeComboRows(carved, rows).document.splitLeafIds, <String>{
+        'other',
+      });
+    });
+
+    test('只拆了新叶子：不牵连原叶子，也不写多余标记', () {
+      final Map<SettingKey, String> rows = encodeComboRows(
+        carved,
+        ComboDocument(<String, Map<SettingKey, String>>{
+          'audio': <SettingKey, String>{kAudio: '["en"]'},
+        }),
+        role: ComboRole.named,
+      );
+      expect(rows.containsKey(kOtherMark), isFalse);
+      expect(rows[kAudioMark], kComboSplitOwn);
+      expect(decodeComboRows(carved, rows).document.splitLeafIds, <String>{
+        'audio',
+      });
+    });
+  });
+
   test('默认组合存全量值：解码得值、不当差异；不能按差异编码', () {
     final DecodedComboRows d = decodeComboRows(tree, <SettingKey, String>{
       kRole: 'default',

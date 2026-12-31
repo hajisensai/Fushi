@@ -124,6 +124,7 @@ void main() {
       String eventName = 'push',
       String? before,
       String? after,
+      String? rangeBase,
     }) async {
       final File f = File(p.join(tmp.path, 'event.json'))
         ..writeAsStringSync(
@@ -143,6 +144,7 @@ void main() {
           'GITHUB_REPOSITORY': 'owner/repo',
           'GITHUB_API_URL': apis.baseUrl,
           'GITHUB_TOKEN': 'gh-token',
+          'PUSH_RANGE_BASE': rangeBase ?? '',
           'FEEDBACK_CI_TOKEN': token,
           'FEEDBACK_API_BASE': feedbackBase ?? '${apis.baseUrl}/',
           'NO_PROXY': '127.0.0.1,localhost',
@@ -406,6 +408,41 @@ void main() {
         );
         await runPush('main', tail20(), before: before, after: after);
         await runPush('develop', tail20(), before: '0' * 40, after: after);
+        expect(apis.compareRanges, isEmpty);
+      });
+
+      test('排队中被取代的 push：从上一次跑完的头提交起补全', () async {
+        final String examined = 'd' * 40;
+        apis.compareCommits = <Map<String, Object?>>[
+          <String, Object?>{
+            'sha': b,
+            'commit': <String, Object?>{'message': 'Feedback: replaced1'},
+          },
+          <String, Object?>{
+            'sha': a,
+            'commit': <String, Object?>{'message': 'x'},
+          },
+        ];
+        final ProcessResult r = await runPush(
+          'develop',
+          <Map<String, Object?>>[commit(a, 'x')],
+          before: before,
+          after: after,
+          rangeBase: examined,
+        );
+        expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+        expect(apis.compareRanges, <String>['$examined...$after']);
+        expect(plans(r).single['ids'], <String>['replaced1']);
+
+        // 上一次 push 自己跑完了：范围就是事件自己的，不多查。
+        apis.compareRanges.clear();
+        await runPush(
+          'develop',
+          <Map<String, Object?>>[commit(a, 'x')],
+          before: before,
+          after: after,
+          rangeBase: before,
+        );
         expect(apis.compareRanges, isEmpty);
       });
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { clientCommand, clientKey, clientOf } from './heavy_client.mjs';
+import { clientCommand, clientKey, clientOf, place } from './heavy_client.mjs';
 
 /** A checkout with a client of three files, one of them in a package of its own, and an SDK whose `dart` writes [says]
  * to the `-o` it is given, or fails. [edits]: a source somebody changes meanwhile. */
@@ -116,4 +117,22 @@ test('what cannot be built, or is from before this, runs from source and does no
   assert.deepEqual(clientCommand('heavy', old.dir, old.dart, ['--', 'x'], old.env),
     [old.dart, '-DFUSHI_CLIENT_FROM_SOURCE=true', path.join(old.dir, 'fushi', 'tool', 'heavy.dart'), '--', 'x']);
   assert.throws(() => clientOf('../bad', old.dir, old.dart, old.env));
+});
+
+test('a good client somebody runs is not replaced by the same one, a broken one is', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'heavy-client-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const at = (name, body) => {
+    writeFileSync(path.join(dir, name), body);
+    return path.join(dir, name);
+  };
+  const sum = at('sum', createHash('sha256').update('built').digest('hex'));
+  const to = path.join(dir, 'client');
+  place(at('first', 'built'), to, sum);
+  const { ino } = statSync(to);
+  place(at('second', 'built'), to, sum);
+  assert.equal(statSync(to).ino, ino);
+  writeFileSync(to, 'cut short');
+  place(at('third', 'built'), to, sum);
+  assert.equal(readFileSync(to, 'utf8'), 'built');
 });

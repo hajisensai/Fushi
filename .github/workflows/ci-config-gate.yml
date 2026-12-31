@@ -18,6 +18,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'rust-toolchain.toml'
       - 'fushi/.fvmrc'
@@ -69,11 +70,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   guards:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     # 两片使用同一提交的耗时表和完整候选清单，按文件均衡。非 Flutter 检查只执行一次。
     strategy:
@@ -104,7 +106,7 @@ jobs:
       - name: Run Claude hook tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: bash
-        run: node --test tool/claude_hooks/*.test.mjs
+        run: node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs
       - name: Validate unified release policy
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: pwsh
@@ -125,6 +127,10 @@ jobs:
       - name: Reuse PR results unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/ci_reuse_pr_results_test.py
+      # push 检查的比较基线（history-guard.yml / feedback-link.yml）。
+      - name: Push range base unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/push_range_base_test.py
       - name: Release gate unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/release_gate_test.py

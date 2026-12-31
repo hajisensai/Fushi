@@ -40,10 +40,10 @@ on:
 permissions:
   contents: read
 
-# 对账以最新 develop 为准：新 push 来了，旧的那轮没意义。
+# 对账以最新 develop 为准：排队中的旧一轮被新 push 取代；正在跑的跑完，否则连续合入时它一次都跑不完。
 concurrency:
   group: bug-feedback-sync
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   sync:

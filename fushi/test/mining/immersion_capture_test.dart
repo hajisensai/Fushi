@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
@@ -26,6 +27,52 @@ ImmersionMinePayload _payload({Uint8List? shot}) => ImmersionMinePayload(
 
 void main() {
   group('buildImmersionRequest', () {
+    test('隐身来源：标题 / 网址带了也丢弃，不用站名或查回来的标题补', () {
+      for (final bool private in <bool>[true, false]) {
+        final ImmersionMinePayload p = ImmersionMinePayload.fromJson(
+          <String, dynamic>{
+            'fields': <String, String>{'expression': '走る'},
+            'sentence': 's',
+            'documentTitle': 'YouTube',
+            'sourceUrl': 'https://example.com/v',
+            'netflixVideoId': '81',
+            'clipStartMs': 1000,
+            'clipEndMs': 3000,
+            if (private) 'privateSource': true,
+          },
+        );
+        final ImmersionMiningRequest req = buildImmersionRequest(
+          p,
+          ImmersionCaptureResult(gifBytes: Uint8List.fromList(<int>[1])),
+          audioExpected: false,
+        );
+        expect(p.privateSource, private);
+        expect(req.documentTitle, private ? isNull : 'YouTube');
+        expect(req.sourceUrl, private ? isNull : 'https://example.com/v');
+        expect(p.textContext.documentTitle, private ? isNull : 'YouTube');
+        expect(p.cardTitle('站点查回的标题'), private ? isNull : '站点查回的标题');
+      }
+    });
+
+    test('沉浸卡的每个落卡请求都经 payload.cardTitle 取标题', () {
+      int requests = 0;
+      for (final String path in <String>[
+        'lib/src/mining/immersion_payload_mining.dart',
+        'lib/src/mining/immersion_capture.dart',
+      ]) {
+        final String source = File(path).readAsStringSync();
+        for (final String request
+            in source.split(RegExp(r'\bImmersionMiningRequest\(')).skip(1)) {
+          requests++;
+          final RegExpMatch? title = RegExp(
+            r'documentTitle: (\S+)',
+          ).firstMatch(request);
+          expect(title?.group(1), contains('.cardTitle('), reason: path);
+        }
+      }
+      expect(requests, 3);
+    });
+
     // 拍板台 design-di6Ket2Np7-web-queue：扩展上报的主字幕原文进落卡请求。
     test('扩展 /api/mine 的 subtitleTracks 原样进 request', () {
       const SubtitleTrackTexts tracks = SubtitleTrackTexts(primary: '走る');
