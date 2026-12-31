@@ -24,6 +24,12 @@ bool get _live => Platform.environment['FUSHI_YT_LIVE_ITEST'] == '1';
 
 /// 只捕获制卡 context 的假 Anki repo（不连真 Anki——验的是「从直播流抽出的媒体」）。
 class _CaptureRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? captured;
 
   /// 落卡那一刻封面 / 句子音频的字节数。引擎落卡后就删掉本张卡的私有临时目录
