@@ -10,14 +10,18 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
+import 'package:fushi_music/fushi_music.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_local_playlists.dart';
 import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -188,6 +192,62 @@ List<FushiOp> _buildPlaylistEditOps(
       },
       availability: music,
     ),
+    write(MusicPlaylistOps.importFile, (OpArgs args) async {
+      final FushiDatabase db = database();
+      final String path = p.normalize(
+        args.requiredText(MusicPlaylistOps.filePath),
+      );
+      if (!p.isAbsolute(path) ||
+          !kMusicPlaylistFileExtensions.any(
+            (String ext) => p.extension(path).toLowerCase() == '.$ext',
+          )) {
+        throw const CtlFailure.badRequest('请指定 .m3u 或 .m3u8 文件的绝对路径');
+      }
+      await requireCtlMusicPaths(db, <String>[path]);
+      final File file = File(path);
+      if (!await file.exists()) throw CtlFailure.notFound('歌单文件不存在');
+      final MusicPlaylistFile playlist;
+      try {
+        await requireCtlMusicPaths(db, <String>[
+          await file.resolveSymbolicLinks(),
+        ]);
+        playlist = parseMusicPlaylistFile(
+          await file.readAsBytes(),
+          baseDir: p.dirname(path),
+        );
+      } on MusicScanWireError {
+        throw const CtlFailure.badRequest('无法解析歌单文件');
+      } on FileSystemException {
+        throw const CtlFailure.badRequest('无法读取歌单文件');
+      }
+      return db.transaction(() async {
+        final result = await importMusicPlaylistFileManually(
+          db,
+          path: path,
+          file: playlist,
+          now: _now(),
+        );
+        if (result.outcome == MusicPlaylistImportOutcome.imported) {
+          final content = (await db.getMusicPlaylistContent(
+            result.playlistUid,
+          ))!;
+          // 路径尾段也可能匹配到锁定曲目，整笔回滚，不把隐藏曲目写入可见歌单。
+          final visibility = await MediaVisibility.load(db);
+          if (content.entries.any(
+            (e) => visibility.hidesMusicTrack(e.trackUid),
+          )) {
+            throw CtlFailure.notFound('歌单中有不可用的曲目');
+          }
+          _record(args, result.playlistUid, before: null, after: content);
+        }
+        return <String, Object?>{
+          'outcome': result.outcome.name,
+          if (result.outcome != MusicPlaylistImportOutcome.noMatches)
+            'uid': result.playlistUid,
+          'matched': result.matched,
+        };
+      });
+    }, _PlaylistField.created),
     write(MusicPlaylistOps.create, (OpArgs args) async {
       final FushiDatabase db = database();
       final List<String> tracks = args.strings(MusicPlaylistOps.initialTracks);
