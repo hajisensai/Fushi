@@ -250,9 +250,35 @@ SubtitleLanguageTarget? resolveSubtitleLanguageTarget({
   return stated;
 }
 
-/// 从 [sources] 里挑最符合 [target] 的一条（[matchSubtitleTarget] 档次最好、同档取
-/// 原序第一条）；[accept] 过滤不可用的源。[target] 为 null 或没有任何一条是目标语言
-/// 时返回 null（调用方保持原有兜底）。
+/// 轨标题 / 标签里表明的语言码（认不出返回 null）。供 [matchSubtitleTarget] 与内封
+/// 字幕自动挑轨判别「是不是多语种混杂」共用。
+String? subtitleSourceLanguageCode(SubtitleSource source) =>
+    subtitleTokenLanguageCode(source.language) ??
+    _labelLanguageCode(source.label);
+
+final RegExp _forcedOrSignsWordPattern = RegExp(
+  r'\b(forced|signs|songs)\b',
+  caseSensitive: false,
+);
+
+final RegExp _fullDialogueWordPattern = RegExp(
+  r'\b(full|dialogue)\b',
+  caseSensitive: false,
+);
+
+/// 这条内封字幕轨是不是强制字幕 / 看板歌词轨（而非完整对白轨）。同语言有多条轨时
+/// 优先选完整对白轨。
+bool isForcedOrSignsSubtitleSource(SubtitleSource source) {
+  if (source.isForced) return true;
+  final String label = source.label;
+  if (_fullDialogueWordPattern.hasMatch(label)) return false;
+  if (_forcedOrSignsWordPattern.hasMatch(label)) return true;
+  return label.contains('屏幕字') || label.contains('看板');
+}
+
+/// 从 [sources] 里挑最符合 [target] 的一条（[matchSubtitleTarget] 档次最好；同档内
+/// 非强制 / 非看板轨优先，再取原序第一条）；[accept] 过滤不可用的源。[target] 为
+/// null 或没有任何一条是目标语言时返回 null。
 SubtitleSource? pickSubtitleSourceForTarget(
   Iterable<SubtitleSource> sources,
   SubtitleLanguageTarget? target, {
@@ -261,6 +287,7 @@ SubtitleSource? pickSubtitleSourceForTarget(
   if (target == null) return null;
   SubtitleSource? best;
   SubtitleTargetMatch bestMatch = SubtitleTargetMatch.none;
+  bool bestForced = true;
   for (final SubtitleSource s in sources) {
     if (accept != null && !accept(s)) continue;
     final SubtitleTargetMatch match = matchSubtitleTarget(
@@ -268,10 +295,16 @@ SubtitleSource? pickSubtitleSourceForTarget(
       languageTag: s.language,
       label: s.label,
     );
-    if (match.index < bestMatch.index) {
+    if (match == SubtitleTargetMatch.none) continue;
+    final bool forced = isForcedOrSignsSubtitleSource(s);
+    final bool better =
+        match.index < bestMatch.index ||
+        (match == bestMatch && bestForced && !forced);
+    if (better) {
       best = s;
       bestMatch = match;
-      if (match == SubtitleTargetMatch.exact) break;
+      bestForced = forced;
+      if (match == SubtitleTargetMatch.exact && !forced) break;
     }
   }
   return best;

@@ -6327,6 +6327,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   appModel.prefsRepo.videoSubtitlePreferredLanguages,
                 ),
                 languageTag: _subtitleLanguageTag,
+                audioLanguageTag: urls.defaultAudioLanguage ?? '',
               )
             : null;
         final String? startupSub =
@@ -6485,6 +6486,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           backendOffersDefault: urls.subtitleUrl != null,
           selectionRestored: subtitleResolved,
           hasPreresolvedCues: hasPreresolvedCues,
+          backendDefaultRejectedByLanguage:
+              !remoteBackendDefaultSubtitleAllowedByLanguage(
+                fileName: urls.subtitleFileName,
+                preferences: parseSubtitleLanguagePreferences(
+                  appModel.prefsRepo.videoSubtitlePreferredLanguages,
+                ),
+                languageTag: _subtitleLanguageTag,
+                audioLanguageTag: urls.defaultAudioLanguage ?? '',
+              ),
         );
         // TODO-1000：YouTube 等预解析好 cue（timedtext→AudioCue）时直接用，跳过
         // subtitleUrl 下载+解析（YouTube XML 字幕现有解析器不识别）。
@@ -7845,11 +7855,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String? sidecarPath = await findSidecarSubtitle(
       videoPath,
       langCode: _subtitleLanguageTag,
-      fallbackLanguage: () async =>
-          audioSubtitleLanguageTarget(
-            (await probeEmbeddedSubtitleTracks(videoPath)).audioLanguages,
-          )?.tag ??
-          '',
+      fallbackLanguage: () async {
+        final EmbeddedSubtitleTrackProbeResult probe =
+            await probeEmbeddedSubtitleTracks(videoPath);
+        return resolveEmbeddedAudioLanguageTarget(
+              audioTracks: probe.audioTracks,
+              fallbackLanguages: probe.audioLanguages,
+              preferredAudioTrackId: _currentAudioTrackId,
+            )?.tag ??
+            '';
+      },
     );
     if (sidecarPath == null) return null;
     try {
@@ -8198,6 +8213,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           appModel.prefsRepo.videoSubtitlePreferredLanguages,
         ),
         subtitleLanguageTag: _subtitleLanguageTag,
+        preferredAudioTrackId: _currentAudioTrackId,
         preserveSubtitlesForSameMedia: preserveSubtitles,
         subtitleRestore: restores == null
             ? null

@@ -206,26 +206,73 @@ RemoteBackendDefaultSubtitlePlan planRemoteBackendDefaultSubtitle({
   required bool backendOffersDefault,
   required bool selectionRestored,
   required bool hasPreresolvedCues,
+  bool backendDefaultRejectedByLanguage = false,
 }) {
   if (!backendOffersDefault) return RemoteBackendDefaultSubtitlePlan.none;
-  if (selectionRestored || hasPreresolvedCues) {
+  if (selectionRestored ||
+      hasPreresolvedCues ||
+      backendDefaultRejectedByLanguage) {
     return RemoteBackendDefaultSubtitlePlan.listOnly;
   }
   return RemoteBackendDefaultSubtitlePlan.apply;
 }
 
+/// 纯函数：远端后端默认外挂字幕（[fileName]）在已知语言偏好 / 目标语言 / 音轨语言下
+/// 是否允许起播自动挂上（不跨语言兜底）。
+///
+/// 文件名不含可识别的语言标记（如 `episode01.srt`）或所有语言意图全空时返回 true
+/// （保持原有自动挂上行为）；文件名明确标了语言（如 `Show.eng.srt`）且与期望语言不符
+/// 时返回 false（调用方降级为 [RemoteBackendDefaultSubtitlePlan.listOnly]，仍列在菜单
+/// 里供手动选用，只是不自动弹出）。
+bool remoteBackendDefaultSubtitleAllowedByLanguage({
+  required String? fileName,
+  required List<String> preferences,
+  String languageTag = '',
+  String audioLanguageTag = '',
+}) {
+  final String trimmed = (fileName ?? '').trim();
+  if (trimmed.isEmpty) return true;
+  final SubtitleLanguageTarget? target =
+      SubtitleLanguageTarget.parse(languageTag) ??
+      SubtitleLanguageTarget.parse(audioLanguageTag);
+  if (preferences.isEmpty && target == null) return true;
+
+  // 提取扩展名前最后一段语言标记（如 `Show.eng.srt` → `eng`、`Ep01.zh-Hant.ass` → `zh-Hant`）。
+  final String base = p.basenameWithoutExtension(trimmed);
+  final int dot = base.lastIndexOf('.');
+  if (dot < 0 || dot == base.length - 1) return true;
+  final String token = base.substring(dot + 1);
+  if (subtitleTokenLanguageCode(token) == null) return true;
+
+  final SubtitleSource probe = SubtitleSource.external(
+    externalPath: trimmed,
+    label: trimmed,
+  );
+  if (pickSubtitleSourceByPreference(<SubtitleSource>[probe], preferences) !=
+      null) {
+    return true;
+  }
+  if (target != null &&
+      matchSubtitleTarget(target, languageTag: token) !=
+          SubtitleTargetMatch.none) {
+    return true;
+  }
+  return false;
+}
+
 /// 纯函数：远端一集**没有持久化字幕选择**时，起播自动挂哪条字幕轨（反馈 wCQIR4Pvz9）。
 ///
-/// 优先级（高到低），返回 null = 都不命中，调用方落回后端默认外挂字幕
-/// （`RemoteVideoStreamUrls.subtitleUrl`，[planRemoteBackendDefaultSubtitle]）：
+/// 优先级（高到低），返回 null = 不自动挂任何轨：
 /// 1. **app 的主字幕语言偏好**（[preferences]，`parseSubtitleLanguagePreferences`
 ///    解析过的条目）——与本地视频自动抽内封轨同一套判据
 ///    （[pickSubtitleSourceByPreference]），按条目顺序找第一条命中的轨；
-/// 2. **本视频的目标语言**（[languageTag]，`ja` / `zh-Hant` …，见
-///    `subtitle_language_target.dart`）最匹配的轨——与本地内封轨自动挑选同一判据，
-///    中文先挑繁 / 简对上的；
-/// 3. **服务器的默认标记**（[RemoteVideoEmbeddedSubtitleTrack.isDefault]，Jellyfin /
-///    Emby `IsDefault`）——此前远端完全不看它，服务器标了默认的内嵌字幕起播也不显示。
+/// 2. **本视频的目标语言 / 音频语言**（[languageTag] 优先，空则退用
+///    [audioLanguageTag]）最匹配的轨——与本地内封轨自动挑选同一判据，中文先挑
+///    繁 / 简对上的，同档非强制 / 非看板轨优先；
+/// 3. **不跨语言兜底**：只要 [preferences] 非空或目标 / 音频语言已知，前两步都没命中
+///    就返回 null（保持无字幕，不再回退服务器的异语 `IsDefault` 轨）；
+/// 4. 仅当偏好、目标语言、音频语言全部未知时，尊重服务器的默认标记
+///    （[RemoteVideoEmbeddedSubtitleTrack.isDefault]，Jellyfin / Emby `IsDefault`）。
 ///
 /// 只考虑能转文本的轨（[RemoteVideoEmbeddedSubtitleTrack.isText]）：与本地自动抽取
 /// 只挑文本轨一致，图形轨仍需用户手选。
@@ -233,6 +280,7 @@ RemoteVideoEmbeddedSubtitleTrack? pickRemoteStartupSubtitleTrack(
   List<RemoteVideoEmbeddedSubtitleTrack> tracks, {
   required List<String> preferences,
   String languageTag = '',
+  String audioLanguageTag = '',
 }) {
   final List<RemoteVideoEmbeddedSubtitleTrack> text =
       <RemoteVideoEmbeddedSubtitleTrack>[
@@ -249,15 +297,17 @@ RemoteVideoEmbeddedSubtitleTrack? pickRemoteStartupSubtitleTrack(
         label: remoteSubtitleTrackPreferenceLabel(text[i]),
         language: text[i].language,
         codec: text[i].codec,
+        isDefault: text[i].isDefault,
       ),
   ];
+  final SubtitleLanguageTarget? target =
+      SubtitleLanguageTarget.parse(languageTag) ??
+      SubtitleLanguageTarget.parse(audioLanguageTag);
   final SubtitleSource? hit =
       pickSubtitleSourceByPreference(sources, preferences) ??
-      pickSubtitleSourceForTarget(
-        sources,
-        SubtitleLanguageTarget.parse(languageTag),
-      );
+      pickSubtitleSourceForTarget(sources, target);
   if (hit != null) return text[hit.streamIndex!];
+  if (preferences.isNotEmpty || target != null) return null;
   for (final RemoteVideoEmbeddedSubtitleTrack t in text) {
     if (t.isDefault) return t;
   }

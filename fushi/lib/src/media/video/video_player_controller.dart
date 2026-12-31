@@ -3982,8 +3982,11 @@ class VideoPlayerController extends ChangeNotifier
     List<String> preferredSubtitleLanguages = const <String>[],
     // 本视频的目标语言标签（`ja` / `zh-Hant` …，见 subtitle_language_target.dart）：
     // 偏好都没命中时按它挑最匹配的文本轨（中文先挑繁 / 简对上的）；空串 = 语言未知，
-    // 退用音轨语言，再不行才取第一条文本轨（旧行为）。
+    // 退用当前音轨语言；有语言意图但无匹配轨时保持关闭，不再跨语言兜底。
     String subtitleLanguageTag = '',
+    // 用户 / 合集记忆的音轨 id（libmpv 1-based 如 `'2'`）：用于双语容器里确定实际
+    // 播放音轨的语言，避免误取第 0 条音轨。
+    String? preferredAudioTrackId,
     // 同一集无感热恢复（如远端流中断后静默重载）：保留当前已加载的主/副字幕 cue、
     // 双语拆分、手改覆盖、图形字幕时间表、章节与 A-B 循环，不重复清空/闪烁。
     bool preserveSubtitlesForSameMedia = false,
@@ -4812,6 +4815,7 @@ class VideoPlayerController extends ChangeNotifier
       onEmbeddedSubtitleAutoLoad: onEmbeddedSubtitleAutoLoad,
       preferredSubtitleLanguages: preferredSubtitleLanguages,
       subtitleLanguageTag: subtitleLanguageTag,
+      preferredAudioTrackId: preferredAudioTrackId,
     );
   }
 
@@ -4892,6 +4896,7 @@ class VideoPlayerController extends ChangeNotifier
     onEmbeddedSubtitleAutoLoad,
     required List<String> preferredSubtitleLanguages,
     required String subtitleLanguageTag,
+    String? preferredAudioTrackId,
   }) async {
     // 自动恢复的身份：这次载入的恢复票；载入时没带票的只能按「没换过源」判。
     final SubtitleTrackPick autoPick = restore == null
@@ -4924,6 +4929,7 @@ class VideoPlayerController extends ChangeNotifier
           onResult: onEmbeddedSubtitleAutoLoad,
           preferredLanguages: preferredSubtitleLanguages,
           languageTag: subtitleLanguageTag,
+          preferredAudioTrackId: preferredAudioTrackId,
         ),
       );
     }
@@ -5237,6 +5243,7 @@ class VideoPlayerController extends ChangeNotifier
     void Function(DefaultEmbeddedSubtitleLoadResult result)? onResult,
     List<String> preferredLanguages = const <String>[],
     String languageTag = '',
+    String? preferredAudioTrackId,
   }) async {
     // 桌面走系统 ffmpeg、移动端走捆绑 ffmpeg-kit（见 resolveFfmpegBackend），两端都能
     // 抽内封字幕，故不再按平台门控（早先「移动端无 ffmpeg」的限制已随捆绑解除）。
@@ -5263,6 +5270,7 @@ class VideoPlayerController extends ChangeNotifier
             isStillCurrent: () => _isCurrentLoad(player, loadToken),
             langCode: languageTag,
             preferredLanguages: preferredLanguages,
+            preferredAudioTrackId: preferredAudioTrackId,
             cancel: _embeddedTextExtractCancel?.future,
             onExtractionStarted: (SubtitleSource chosen) {
               if (!_isCurrentLoad(player, loadToken)) return;
@@ -5308,6 +5316,12 @@ class VideoPlayerController extends ChangeNotifier
           return;
         case DefaultEmbeddedSubtitleLoadStatus.noTextTrack:
           debugPrint('[video-embedded-sub] no text-capable embedded track');
+          onResult?.call(result);
+          return;
+        case DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack:
+          debugPrint(
+            '[video-embedded-sub] no embedded track matches target language',
+          );
           onResult?.call(result);
           return;
         case DefaultEmbeddedSubtitleLoadStatus.emptyCues:
@@ -7945,6 +7959,7 @@ typedef EmbeddedSubtitleAutoLoader =
       required bool Function() isStillCurrent,
       String langCode,
       List<String> preferredLanguages,
+      String? preferredAudioTrackId,
       Future<void>? cancel,
       void Function(SubtitleSource chosen)? onExtractionStarted,
     });

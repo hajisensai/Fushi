@@ -469,6 +469,31 @@ void main() {
         isNull,
       );
       expect(pickSubtitleSourceForTarget(embedded, null), isNull);
+
+      // 同语言多条轨：优先完整对白轨，避开 forced / Signs & Songs。
+      final List<SubtitleSource> jpnMulti = <SubtitleSource>[
+        const SubtitleSource.embedded(
+          streamIndex: 0,
+          label: '内封 0: jpn / Signs & Songs / ass',
+          language: 'jpn',
+          codec: 'ass',
+          isForced: true,
+        ),
+        const SubtitleSource.embedded(
+          streamIndex: 1,
+          label: '内封 1: jpn / Full Subtitles / ass',
+          language: 'jpn',
+          codec: 'ass',
+        ),
+      ];
+      expect(
+        pickSubtitleSourceForTarget(
+          jpnMulti,
+          const SubtitleLanguageTarget('ja'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        1,
+      );
     });
 
     test('ffmpeg 日志里的音轨语言成为最后一条证据', () {
@@ -524,6 +549,23 @@ void main() {
           preferences: const <String>[],
         )?.streamIndex,
         3,
+      );
+      // 目标语言 / 音频语言是日语、容器内没有日语轨 → 不回退英语默认轨
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          languageTag: 'ja',
+        ),
+        isNull,
+      );
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        ),
+        isNull,
       );
     });
 
