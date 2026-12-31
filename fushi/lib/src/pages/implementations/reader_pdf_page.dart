@@ -791,6 +791,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
               engines: resolveMangaOcrWizardEngines(
                 context: context,
                 db: appModel.database,
+                bookLanguage: _bookRow?.language,
               ),
             );
           },

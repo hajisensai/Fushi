@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
-
 import 'video_fushi_page_source_corpus.dart';
 
 /// Source guard for video mining context.
@@ -12,23 +12,19 @@ import 'video_fushi_page_source_corpus.dart';
 /// clip and GIF must use that lookup cue, not whatever cue is current later.
 void main() {
   // TODO-590 batch13: `_lookupAt` 已搬进 lookup_favorite.part.dart，改读合并语料。
+  final DartSource video = DartSource.files(videoFushiPageFiles());
+  final DartSource mining = DartSource.file(
+    'lib/src/mining/immersion_mining_engine.dart',
+  );
   late String src;
   // TODO-1000: 沉浸制卡引擎（ImmersionMiningEngine）接手了媒体降级阶梯 / 无音频中止 /
   // AnkiMiningContext 组装（原在 _mineVideoCard 里）。守卫按重构后真实位置分层扫：
   // shell（_mineVideoCard）扫 OSD/中止接线，engine 扫抽取器编排。行为不变，只是搬了家。
   late String engine;
   setUpAll(() {
-    src = readVideoFushiSource();
+    src = video.units.map(video.code).join('\n');
     engine = readImmersionMiningEngineSource();
   });
-
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
 
   test('video mining caches the cue at subtitle lookup time', () {
     expect(
@@ -37,15 +33,7 @@ void main() {
       reason: 'Video mining needs the subtitle cue from the original lookup.',
     );
 
-    // TODO-590 batch13: `_lookupAt` 搬进 lookup_favorite.part.dart；end marker
-    // 钉 part 里紧跟 `_lookupAt` 的下一个方法 `_pauseForLookup`，精确夹住
-    // `_lookupAt` 体（合并语料把 part 拼末尾，留主壳的 marker 在 start 前会切片失败）。
-    // c51：`_refreshVideoSentenceFavorite` 改成同步读收藏镜像后签名变了，
-    // 不再拿它当 end marker。
-    final String lookup = region(
-      'Future<int> _lookupAt(',
-      'void _pauseForLookup(',
-    );
+    final String lookup = video.declarationCode('_lookupAt');
     // BUG-966: 查词那一刻快照锚定 cue，解析收口到顶层纯函数 resolveVideoLookupAnchorCue
     // （overrideCue > currentCue > 按位置解析），不再在 _lookupAt 体里内联三元。
     expect(
@@ -70,9 +58,8 @@ void main() {
 
     // 纯函数在 override / currentCue 皆 null（字幕 gap / 末句后）时按播放位置独立解析
     // 最近一条 cue（TODO-104b / BUG-188），否则制卡缺真实句子音频（绝无 TTS）。
-    final String anchorFn = region(
-      'AudioCue? resolveVideoLookupAnchorCue(',
-      'int resolveMiningCueIndexForPosition(',
+    final String anchorFn = video.declarationCode(
+      'resolveVideoLookupAnchorCue',
     );
     expect(
       anchorFn.contains('resolveMiningCueForPosition('),
@@ -86,14 +73,7 @@ void main() {
     // TODO-270 E：制卡 cue / 区间 / 文本解析收口到 _resolveVideoMiningRange（onMineEntry
     // 与 onUpdateEntry 共用，避免两份漂移），守卫锚点随之搬到该 helper。语义：查词草稿
     // 合并，当前 cue 走 lookup 缓存兜底（字幕列表多选入口已整条删除）。
-    // TODO-590 batch14: `_resolveVideoMiningRange` / `onMineEntry` 体 / `_mineVideoCard`
-    // 等制卡方法已搬进 lookup_mining.part.dart；合并语料把主壳排在 part 前，所以
-    // end marker 必须用 part 内紧跟 `_resolveVideoMiningRange` 的 `_onMineEntryImpl`
-    // 签名（旧 `onMineEntry(` 已变主壳里的瘦转发器、位于 start 之前会切片失败）。
-    final String resolve = region(
-      '_resolveVideoMiningRange(VideoPlayerController controller) {',
-      'Future<MinePopupResult> _onMineEntryImpl(',
-    );
+    final String resolve = video.declarationCode('_resolveVideoMiningRange');
     // 查词草稿路径：当前 cue lookup 缓存（不漂移）→ currentCue → 按位置解析多段兜底，
     // 覆盖未经查词捕获 / 制卡瞬间字幕又消失的边界（TODO-104b / BUG-188，保证句子音频非空）。
     expect(
@@ -127,13 +107,8 @@ void main() {
     );
 
     // onMineEntry 把解析结果喂给落卡链路 _mineVideoCard（单句/多句同一出口）。
-    // TODO-590 batch14: onMineEntry 体搬进 part 的 `_onMineEntryImpl`；end marker
-    // 改用 part 内紧随其后的 `_onUpdateEntryImpl` 签名（旧 `TODO-270 D：覆盖` 文案
-    // 跟着 onUpdateEntry 瘦转发器留在主壳，位于 start 之前会切片失败）。
-    final String mine = region(
-      'Future<MinePopupResult> _onMineEntryImpl(',
-      'Future<MinePopupResult> _onUpdateEntryImpl(',
-    );
+    expect(video.bodyCode('_onMineEntryImpl'), contains('_driver.mineEntry('));
+    final String mine = video.declarationCode('_mineFromPlayerMedia');
     expect(mine, contains('_resolveVideoMiningRange(controller)'));
     expect(mine, contains('clipStartMs: range.clipStartMs'));
     expect(mine, contains('clipEndMs: range.clipEndMs'));
@@ -170,10 +145,7 @@ void main() {
       reason: '页面 dispose 或换集后不得再清新页面/新集的制卡草稿。',
     );
 
-    final String record = region(
-      'Future<void> _recordMinedSentenceForVideo(',
-      'String? composeVideoMiningDocumentTitle(',
-    );
+    final String record = video.declarationCode('_recordMinedSentenceForVideo');
     expect(record, isNot(contains('_lastLookupCue')));
     expect(record, isNot(contains('_title ??')));
     expect(record, isNot(contains('_favoriteSectionIndex')));
@@ -184,10 +156,11 @@ void main() {
       reason: '历史落库只能使用冻结的集定位。',
     );
 
-    final String update = region(
-      'Future<MinePopupResult> _onUpdateEntryImpl(',
-      'String? _videoMiningDocumentTitle()',
+    expect(
+      video.bodyCode('_onUpdateEntryImpl'),
+      contains('_driver.updateEntry('),
     );
+    final String update = video.declarationCode('_updateFromPlayerMedia');
     final int updateAwait = update.indexOf('await _mineVideoCard(');
     final int updateGuard = update.indexOf(
       'if (!mounted || _playingEpisodeScope != queuedEpisode) return result;',
@@ -205,13 +178,7 @@ void main() {
   test('_mineVideoCard extracts the passed [clipStartMs, clipEndMs] range', () {
     // 落卡链路把区间端点喂给真实的 ffmpeg 抽取器（单句 = cue 时间窗）。
     // TODO-270 D：返回类型改为 Future<MinePopupResult>（成功带回 note id）。
-    // TODO-590 batch14: `_mineVideoCard` 搬进 lookup_mining.part.dart，部内紧随其后
-    // 的是 `_recordMinedSentenceForVideo`；end marker 改用它（`_handleBackOrExit` 留主壳、
-    // 在合并语料里排在 part 之前，会切片失败）。
-    final String mineCard = region(
-      'Future<MinePopupResult> _mineVideoCard(',
-      'Future<void> _recordMinedSentenceForVideo(',
-    );
+    final String mineCard = video.declarationCode('_mineVideoCard');
     // TODO-1000: shell 把区间端点原样喂进沉浸引擎请求（clipStartMs/clipEndMs 直传），
     // 引擎再把 req.clipStartMs/req.clipEndMs 绑到真实音频抽取器 extractAudioSegmentViaFfmpeg。
     expect(
@@ -253,10 +220,7 @@ void main() {
       // TODO-1000: 无音频中止判据搬进沉浸引擎（req.requireAudio && req.hasRange &&
       // audioPath == null → 返回 aborted），shell 的 _mineVideoCard 据 res.aborted 出
       // 可追踪 OSD（含底层 ffmpeg 摘要）并中止。分层扫 engine（中止判据）+ shell（surface）。
-      final String mineCard = region(
-        'Future<MinePopupResult> _mineVideoCard(',
-        'Future<void> _recordMinedSentenceForVideo(',
-      );
+      final String mineCard = video.declarationCode('_mineVideoCard');
       final String engineNorm = engine.replaceAll(RegExp(r'\s+'), ' ');
       // 引擎：有区间却抽不出音频（audioPath==null）须被显式处理（中止），而非静默落空。
       // TODO-1303：中止判据扩到「区间抽取 或 provided-bytes 路径」——
@@ -290,14 +254,15 @@ void main() {
         ),
         reason: '缺音频中止走 aborted 信号回 shell，且必须带出根因（不得退回常量）。',
       );
+      final String landing = video.bodyCode('_landVideoMine');
       // shell：res.aborted → 用户可见 OSD（复用现有 i18n card_export_failed_detail）。
       expect(
-        mineCard,
+        landing,
         contains('res.aborted'),
         reason: '抽段失败须被 shell 显式处理（据 aborted），而非静默落空。',
       );
       expect(
-        mineCard,
+        landing,
         contains('card_export_failed_detail'),
         reason: '抽段失败须给用户可见的 OSD 提示（复用现有 i18n，不静默）。',
       );
@@ -321,7 +286,7 @@ void main() {
         reason: '封面抽取器的失败摘要必须按来源传回视频制卡路径（BUG-1205）。',
       );
       expect(
-        mineCard,
+        landing,
         contains(r'sentence audio export failed: $audioFailure'),
         reason: '用户可见错误应含实际 executable/fallback/0xC000007B 等摘要。',
       );
@@ -337,10 +302,7 @@ void main() {
       // 远端制卡格式改造把 `await _gif(...)` 变成传给 extractAnimatedClipWithFallback 的
       // `extractor: _gif`，全文件再无 `_gif(` 形态，indexOf 返回 -1，守卫在**代码改对了
       // 的那一刻**炸掉。锚点绑实现细节 = 每次重构都要还一次债；绑方法体则与调用形态无关。
-      final String tryGifBody = methodBody(
-        engine,
-        'Future<String?> tryGif() async',
-      );
+      final String tryGifBody = mining.bodyCode('tryGif');
       expect(tryGifBody, isNotEmpty, reason: '引擎必须有 tryGif 方法；守卫锚点失效请同步更新本测试。');
       expect(
         tryGifBody,
@@ -351,10 +313,7 @@ void main() {
       // `_audio = audioExtractor ?? …` 赋值与 `final AudioExtractor _audio;` 声明，
       // 无调用形态），只是 GIF 那条 expect 先失败、执行不到这里所以没暴露——
       // 一个测试里串多个定长窗口断言时，后面的失效会被前面的掩盖。
-      final String audioBody = methodBody(
-        engine,
-        'Future<String?> _resolveAudioPath(',
-      );
+      final String audioBody = mining.bodyCode('_resolveAudioPath');
       expect(
         audioBody,
         isNotEmpty,
@@ -372,9 +331,7 @@ void main() {
       // video-30：落卡拆到 `_commit`（文件里排在 `_mineNow` 前面，也有一句
       // `AnkiMiningContext context = card.context!`），全文件 indexOf 会命中它而误红；
       // 锚到抽取段 `_mineNow` 的方法体，比的才是「中止」与「构造 context」的先后。
-      final String mineNowCompact = compactCode(
-        methodBody(engine, 'Future<_PreparedCard> _mineNow('),
-      );
+      final String mineNowCompact = compactCode(mining.bodyCode('_mineNow'));
       expect(
         mineNowCompact,
         isNotEmpty,
@@ -392,8 +349,8 @@ void main() {
         greaterThan(engineAbortIdx),
         reason: '缺音频中止必须发生在组 AnkiMiningContext / repo.mineEntry 之前。',
       );
-      final int shellAbortIdx = mineCard.indexOf('if (res.aborted)');
-      final int shellOutcomeIdx = mineCard.indexOf('res.outcome!');
+      final int shellAbortIdx = landing.indexOf('if (res.aborted)');
+      final int shellOutcomeIdx = landing.indexOf('res.outcome!');
       expect(shellAbortIdx, greaterThanOrEqualTo(0));
       expect(
         shellOutcomeIdx,
@@ -434,10 +391,7 @@ void main() {
     );
     // shell 在点击时立即启动当前帧截图，并把冻结的 Future 作为最后兜底喂进引擎；
     // 不能等任务真正出队后再读 controller，否则换集/销毁会截错或访问已释放播放器。
-    final String mineCard = region(
-      'Future<MinePopupResult> _mineVideoCard(',
-      'Future<void> _recordMinedSentenceForVideo(',
-    );
+    final String mineCard = video.declarationCode('_mineVideoCard');
     expect(
       mineCard,
       contains('stillFallback: () => currentFrameSnapshot'),
@@ -468,24 +422,21 @@ void main() {
       contains('bool degradedToStill'),
       reason: '须显式跟踪「动图降级为静态」状态，作为提示判据。',
     );
-    final String mineCard = region(
-      'Future<MinePopupResult> _mineVideoCard(',
-      'Future<void> _recordMinedSentenceForVideo(',
-    );
+    final String landing = video.bodyCode('_landVideoMine');
     expect(
-      mineCard,
+      landing,
       contains('res.degradedToStill && mounted'),
       reason: '降级提示须据引擎回传状态 + mounted 守卫，避免向已销毁页面 _showOsd。',
     );
     expect(
-      mineCard,
+      landing,
       contains('card_cover_degraded_to_static'),
       reason: '降级为静态图须给用户可见 OSD（不再只 debugPrint 静默吞掉）。',
     );
     // BUG-1205：并行化后按来源取封面侧摘要（原 gifFailure 靠 onFailure 首次调用取，
     // 顺序已不可靠）。守的意图不变：降级 OSD 要携带封面失败的底层摘要。
     expect(
-      mineCard,
+      landing,
       contains('reason: coverFailure ??'),
       reason: 'OSD 应携带封面（GIF）失败的底层 ffmpeg 诊断摘要，最贴近根因。',
     );
@@ -496,10 +447,15 @@ void main() {
     // 音量/亮度同款左上角小角标，太轻易忽略。根因修复=保留 OSD 通道但制卡成功用
     // 突出（居中、更大、停留更久）变体。文案仍同源 describeMineOutcome →
     // card_exported(deck:)/card_overwritten(deck:)。
-    final String mineImpl = region(
-      'Future<MinePopupResult> _onMineEntryImpl(',
-      'Future<void> _recordMinedSentenceForVideo(',
+    expect(
+      callsNamed(video.body('_mineFromPlayerMedia'), '_mineVideoCard'),
+      isNotEmpty,
     );
+    expect(
+      callsNamed(video.body('_mineVideoCard'), '_landVideoMine'),
+      isNotEmpty,
+    );
+    final String mineImpl = video.bodyCode('_landVideoMine');
     // 成功消息仍由 describeMineOutcome 统一产出（含牌组名）。
     expect(
       mineImpl.contains('describeMineOutcome('),
@@ -521,9 +477,15 @@ void main() {
   test('BUG-3319：图形字幕暂停 OCR 查词带 mpv 真实时间窗锚点进制卡', () {
     // 根因：图形轨（PGS）没有 Dart 侧 cue，OCR 层点字以前传 null 锚点 →
     // `_lastLookupCue = null` → 制卡区间 0..0：无句子音频、无同步片段、封面抽片头黑帧。
-    final String overlay = region(
-      'Widget _buildGraphicSubtitleOcrOverlay(',
-      'Widget _buildGraphicSubtitleOcrProgressOverlay(',
+    expect(
+      callsNamed(
+        video.body('_buildGraphicSubtitleOcrOverlay'),
+        '_buildGraphicSubtitleOcrOverlayWith',
+      ),
+      isNotEmpty,
+    );
+    final String overlay = video.declarationCode(
+      '_buildGraphicSubtitleOcrOverlayWith',
     );
     expect(
       overlay,
@@ -531,10 +493,7 @@ void main() {
       reason: 'OCR 查词不能再以 null 锚点进 _handleSubtitleLookupTap。',
     );
     expect(overlay, contains('_handleGraphicSubtitleOcrLookupTap('));
-    final String tap = methodBody(
-      src,
-      'Future<void> _handleGraphicSubtitleOcrLookupTap(',
-    );
+    final String tap = video.bodyCode('_handleGraphicSubtitleOcrLookupTap');
     expect(tap, isNotEmpty);
     final int anchorIdx = tap.indexOf('controller.currentGraphicSubtitleCue(');
     final int lookupIdx = tap.indexOf('_handleSubtitleLookupTap(');
@@ -556,7 +515,14 @@ void main() {
       reason: 'mpv 锚点优先，猜的区间只在 mpv 无在屏字幕时兜底。',
     );
     expect(
-      compactCode(tap.substring(lookupIdx)),
+      compactCode(
+        video.code(
+          callsNamed(
+            video.body('_handleGraphicSubtitleOcrLookupTap'),
+            '_handleSubtitleLookupTap',
+          ).single,
+        ),
+      ),
       contains(compactCode('globalRect, effectiveAnchor,)')),
       reason: '锚点作为 overrideCue 透传，经 _lastLookupCue 进制卡区间。',
     );
@@ -567,10 +533,7 @@ void main() {
     );
 
     // 无区间（mpv 报无在屏字幕）时的封面锚点：当前位置，而不是 0。
-    final String resolve = region(
-      '_resolveVideoMiningRange(VideoPlayerController controller) {',
-      'Future<MinePopupResult> _onMineEntryImpl(',
-    );
+    final String resolve = video.declarationCode('_resolveVideoMiningRange');
     expect(
       compactCode(resolve),
       contains(
@@ -583,10 +546,7 @@ void main() {
     );
 
     // 引擎：没有时间窗就不去抽「字幕起点」帧（否则在 0.000s 抽出黑帧，且挡住当前帧兜底）。
-    final String startFrame = methodBody(
-      engine,
-      'Future<String?> tryStartFrame() async',
-    );
+    final String startFrame = mining.bodyCode('tryStartFrame');
     expect(startFrame, isNotEmpty);
     expect(
       startFrame,

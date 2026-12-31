@@ -1,12 +1,11 @@
-import 'dart:io';
-
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/pages/implementations/jimaku_subtitle_dialog.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 
 /// Jimaku 对话框两栏布局重构的回归测试。
@@ -187,17 +186,9 @@ void main() {
   test(
     'BUG-1509: search paints loading frame before persistence and network',
     () {
-      final String source =
-          // 搜索状态机住在面板文件（2026-08 字幕工作台改造），对话框只剩壳。
-          File(
-            'lib/src/pages/implementations/subtitle_search_panel.dart',
-          ).readAsStringSync();
-      final int methodStart = source.indexOf('Future<void> _search() async {');
-      final int methodEnd = source.indexOf(
-        'Future<void> _selectSeries(',
-        methodStart,
-      );
-      final String search = source.substring(methodStart, methodEnd);
+      final String search = DartSource.file(
+        'lib/src/pages/implementations/subtitle_search_panel.dart',
+      ).bodyCode('_search');
 
       final int searchingState = search.indexOf('_searching = true;');
       final int paintFrame = search.indexOf(

@@ -1933,7 +1933,8 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
       pattern: _ocr,
       summary:
           'Manga OCR jobs: all running / queued, or one manga (key) with its '
-          'pending part count.',
+          'pending part count. A work locked in the app is listed as locked: '
+          'true without its name; its key is a handle for library.ocr.cancel.',
       params: const <OpParam>[
         OpParam.string('key', description: 'Manga item key (book:...).'),
       ],
@@ -1985,7 +1986,9 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
       params: const <OpParam>[
         OpParam.string(
           'key',
-          description: 'Manga item key (book:...).',
+          description:
+              'Manga item key (book:...), or the key of a locked row in '
+              'library.ocr.status.',
           required: true,
         ),
       ],

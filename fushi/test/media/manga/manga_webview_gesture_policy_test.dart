@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview_ios/flutter_inappwebview_ios.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/pubspec_lock.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 反馈 P2jQzOBBag（iOS 27.2 / 分页模式 / 3.3.0 24555）：双击缩放几乎总是先弹
 /// 控制层，只有快速三击才偶尔放大。
@@ -80,16 +81,16 @@ void main() {
       src,
       contains('const bool kMangaWebViewPreventGestureDelay = true;'),
     );
-    final int webView = src.indexOf(
-      "key: const ValueKey<String>('manga_webview')",
+    final DartSource ast = DartSource(src);
+    final args = ast.namedArgumentsOfCallWith(
+      ast.body('_buildWebViewSurface'),
+      'key',
+      "const ValueKey<String>('manga_webview')",
     );
-    expect(webView, greaterThan(0), reason: '漫画正文 WebView 锚点没找到');
-    final int settings = src.indexOf('initialSettings:', webView);
-    expect(settings, greaterThan(webView));
-    // 必须是这一个 InAppWebView 构造的参数（锚点与 initialSettings 之间）。
+    expect(args, contains('initialSettings'));
     expect(
-      src.substring(webView, settings),
-      contains('preventGestureDelay: kMangaWebViewPreventGestureDelay'),
+      args['preventGestureDelay']?.toSource(),
+      'kMangaWebViewPreventGestureDelay',
     );
   });
 

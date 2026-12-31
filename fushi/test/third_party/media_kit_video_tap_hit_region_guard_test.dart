@@ -1,6 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-1073 / BUG-498 源码守卫（vendored media_kit 补丁，移动版 material.dart）：
 /// 「单击唤控制栏」的 tap 命中区必须覆盖**整个画面**，与防边缘误触竖滑的
@@ -20,80 +21,31 @@ import 'package:test/test.dart';
 ///
 /// 真实竞技场时序 / 命中几何 headless 跑不了，故锁 vendored 源码结构不变量。
 void main() {
-  final File mobile = File(
+  final controls = DartSource.file(
     '../third_party/media_kit_video/lib/media_kit_video_controls/src/controls/material.dart',
   );
+  final build = controls.body('build', owner: '_MaterialVideoControlsState');
+  final layers = callsNamed(
+    build,
+    'Positioned',
+  ).where((e) => e.toSource().startsWith('Positioned.fill('));
+  final Expression tap = callsNamed(build, 'GestureDetector').singleWhere(
+    (e) => namedArgumentOf(e, 'onTap')?.toSource() == '_handleSurfaceTap',
+  );
+  late final Expression drag = layers.singleWhere(
+    (e) =>
+        namedArgumentOf(e, 'bottom')?.toSource() ==
+        '16.0 + subtitleVerticalShiftOffset',
+  );
 
-  late String src;
-  setUpAll(() {
-    expect(
-      mobile.existsSync(),
-      isTrue,
-      reason: 'vendored media_kit material.dart 必须存在',
+  test('全画面 tap 层不施加底部内缩', () {
+    final layer = layers.singleWhere(
+      (e) => identical(namedArgumentOf(e, 'child'), tap),
     );
-    src = mobile.readAsStringSync().replaceAll('\r\n', '\n');
+    expect(namedArgumentOf(layer, 'bottom'), isNull);
   });
-
-  test('承载 onTap 的手势层不再对 tap 命中区施 bottom 内缩（全画面命中）', () {
-    final int onTapIdx = src.indexOf('onTap: _handleSurfaceTap');
-    expect(
-      onTapIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'toggle 控制栏必须仍走全画面层的 onTap（_handleSurfaceTap）',
-    );
-
-    // 锚定承载 onTap 的那个 Positioned.fill 的起点（onTap 之前最近的 Positioned.fill）。
-    final int tapLayerStart = src.lastIndexOf('Positioned.fill(', onTapIdx);
-    expect(
-      tapLayerStart,
-      greaterThanOrEqualTo(0),
-      reason: 'onTap 必须挂在一个 Positioned.fill 手势层里',
-    );
-
-    // 该 tap 层从起点到 onTap 之间**不得**再出现 bottom 内缩
-    // （尤其不得含 subtitleVerticalShiftOffset）——命中区必须是全画面。
-    final String tapLayerHead = src.substring(tapLayerStart, onTapIdx);
-    expect(
-      tapLayerHead.contains('subtitleVerticalShiftOffset'),
-      isFalse,
-      reason: 'TODO-1073：tap 命中层不得再对底部施 subtitleVerticalShiftOffset 内缩',
-    );
-    expect(
-      RegExp(r'bottom:\s*16\.0').hasMatch(tapLayerHead),
-      isFalse,
-      reason: 'TODO-1073：tap 命中层不得再施 16px 底部内缩（那是拖动层的边缘 buffer）',
-    );
-  });
-
-  test('边缘拖动 buffer 迁到独立 inset 拖动层（保留 16px + shift 内缩且 translucent）', () {
-    // 仍须存在一个带底部 buffer 的 inset 层承载竖滑/横滑（不回退边缘误触初衷）。
-    final int dragBottomIdx = src.indexOf(
-      'bottom: 16.0 + subtitleVerticalShiftOffset,',
-    );
-    expect(
-      dragBottomIdx,
-      greaterThanOrEqualTo(0),
-      reason: '拖动层必须保留 16px + subtitleVerticalShiftOffset 边缘 buffer',
-    );
-
-    final int dragLayerStart = src.lastIndexOf(
-      'Positioned.fill(',
-      dragBottomIdx,
-    );
-    expect(
-      dragLayerStart,
-      greaterThanOrEqualTo(0),
-      reason: 'inset 拖动层应为一个 Positioned.fill',
-    );
-
-    // 该 inset 层里应有拖动识别器，且**不得**承载 onTap（tap 已迁走）。
-    final int nextPositioned = src.indexOf('Positioned.fill(', dragBottomIdx);
-    final int dragLayerEnd = nextPositioned >= 0
-        ? nextPositioned
-        : src.indexOf('if (mount)', dragBottomIdx);
-    expect(dragLayerEnd, greaterThan(dragBottomIdx), reason: 'inset 拖动层应有明确终点');
-    final String dragLayer = src.substring(dragLayerStart, dragLayerEnd);
-
+  test('边缘拖动 buffer 迁到独立 inset 拖动层', () {
+    final String dragLayer = drag.toSource();
     expect(
       dragLayer.contains('onHorizontalDragUpdate'),
       isTrue,
@@ -120,58 +72,13 @@ void main() {
   });
 
   test('inset 拖动层必须嵌在全画面 tap 层内部，而不是作为上层 sibling 截断 hit test', () {
-    final int onTapIdx = src.indexOf('onTap: _handleSurfaceTap');
     expect(
-      onTapIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'toggle 控制栏必须仍走全画面层的 onTap（_handleSurfaceTap）',
-    );
-
-    final int tapGestureStart = src.lastIndexOf('GestureDetector(', onTapIdx);
-    expect(
-      tapGestureStart,
-      greaterThanOrEqualTo(0),
-      reason: 'onTap 必须挂在全画面 GestureDetector 上',
-    );
-    final int tapGestureEnd = _balancedInvocationEnd(src, tapGestureStart);
-    expect(
-      tapGestureEnd,
-      greaterThan(onTapIdx),
-      reason: '无法定位承载 onTap 的 GestureDetector 结尾',
-    );
-
-    final int dragBottomIdx = src.indexOf(
-      'bottom: 16.0 + subtitleVerticalShiftOffset,',
-    );
-    expect(
-      dragBottomIdx,
-      greaterThanOrEqualTo(0),
-      reason: '拖动层必须保留 16px + subtitleVerticalShiftOffset 边缘 buffer',
-    );
-
-    expect(
-      dragBottomIdx,
-      inInclusiveRange(tapGestureStart, tapGestureEnd),
+      callsNamed(tap, 'Positioned'),
+      contains(same(drag)),
       reason:
           'Flutter Stack hit test 命中上层子节点后不会继续命中后面的 sibling；'
           'inset 拖动层若作为 full-screen onTap 层之上的 sibling，会挡住画面中部 tap，'
           '导致 iOS 只能在 inset 外的上下边缘唤出控制栏。',
     );
   });
-}
-
-int _balancedInvocationEnd(String source, int invocationStart) {
-  final int open = source.indexOf('(', invocationStart);
-  if (open < 0) return -1;
-  var depth = 0;
-  for (var i = open; i < source.length; i++) {
-    final String char = source[i];
-    if (char == '(') {
-      depth++;
-    } else if (char == ')') {
-      depth--;
-      if (depth == 0) return i;
-    }
-  }
-  return -1;
 }

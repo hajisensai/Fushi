@@ -4,13 +4,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show kSettingsRowTitleMaxLines;
 import 'package:analyzer/dart/ast/ast.dart'
-    show Expression, SimpleStringLiteral;
+    show
+        Expression,
+        ListLiteral,
+        MethodInvocation,
+        VariableDeclaration,
+        SimpleStringLiteral,
+        SwitchMember;
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
+String _action(String source, String label) {
+  final DartSource sheet = DartSource(source);
+  final Expression action =
+      callsNamed(sheet.body('_buildActionRow'), '_actionBtn').singleWhere(
+        (Expression call) =>
+            sameCode(namedArgumentOf(call, 'label')?.toSource() ?? '', label),
+      );
+  return sheet.code(action);
+}
+
 void main() {
+  late final DartSource reader = DartSource.files(readerFushiPageFiles());
+  String readerCase(String method, String label) => compactCode(
+    reader.code(
+      nodesOf<SwitchMember>(reader.body(method)).singleWhere(
+        (SwitchMember m) =>
+            normalizeCode(reader.code(m)).startsWith('case$label:'),
+      ),
+    ),
+  );
   test('reader quick settings owns the in-book settings hierarchy', () {
     final String source = File(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
@@ -32,11 +57,7 @@ void main() {
     final String source = File(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
-    final String mainSource = _between(
-      source,
-      '  Widget _buildMainPage(BuildContext context, ThemeData theme)',
-      '  Widget _buildSubPage(BuildContext context, ThemeData theme)',
-    );
+    final String mainSource = DartSource(source).bodyCode('_buildMainPage');
 
     // 手机/窄窗折叠：主页只剩「阅读进度 + 分类导航行 + 动作行」。
     expect(mainSource, isNot(contains('_buildAppearanceInline')));
@@ -85,11 +106,8 @@ void main() {
 
     // TODO-802/774：主题选择器从已删的「外观」组并入「布局与显示」子页顶部；
     // TODO-801：CSS 行也在 layout 子页（仅 extractDir 可用时）。
-    final String layoutDetailSource = _between(
-      source,
-      '  Widget _buildLayoutDetail()',
-      '  Widget _buildLocationSection(ThemeData theme)',
-    );
+    final DartSource sheet = DartSource(source);
+    final String layoutDetailSource = sheet.bodyCode('_buildLayoutDetail');
     expect(
       layoutDetailSource,
       contains('_buildThemeSelectorSection()'),
@@ -97,31 +115,28 @@ void main() {
     );
     // layout schema 行可能先赋给局部变量再放进 children，按空白无关的代码形态
     // 匹配调用，并要求它真的进了渲染树（直接内联或经局部变量）。
-    final String compactLayoutDetail = compactCode(layoutDetailSource);
-    final RegExpMatch? layoutContentCall = RegExp(
-      r'(?:final(?:Widget)?(\w+)=)?_buildReaderGroupContent\(ReaderGroup\.layout,',
-    ).firstMatch(compactLayoutDetail);
-    expect(
-      layoutContentCall,
-      isNotNull,
-      reason: 'layout 子页详情渲染 layout schema 行',
-    );
-    final String? layoutContentLocal = layoutContentCall!.group(1);
-    if (layoutContentLocal != null) {
+    final MethodInvocation layout =
+        nodesOf<MethodInvocation>(sheet.body('_buildLayoutDetail')).singleWhere(
+          (MethodInvocation call) =>
+              call.methodName.name == '_buildReaderGroupContent' &&
+              call.argumentList.arguments.first.toSource() ==
+                  'ReaderGroup.layout',
+        );
+    final ListLiteral children =
+        namedArgumentIn(sheet.body('_buildLayoutDetail'), 'children')
+            as ListLiteral;
+    if (layout.parent case VariableDeclaration local) {
+      expect(local.isFinal, isTrue);
       expect(
-        compactLayoutDetail,
-        contains('children:<Widget>['),
-        reason: 'layout 子页详情以 Column children 组装各 section',
-      );
-      final String childrenTail = compactLayoutDetail.substring(
-        compactLayoutDetail.indexOf('children:<Widget>['),
-      );
-      expect(
-        RegExp(
-          '[\\[,]${RegExp.escape(layoutContentLocal)},',
-        ).hasMatch(childrenTail),
-        isTrue,
+        children.elements.map((e) => e.toSource()),
+        contains(local.name.lexeme),
         reason: 'layout schema 行赋给局部变量后必须放进 children 渲染',
+      );
+    } else {
+      expect(
+        children.elements,
+        contains(layout),
+        reason: 'layout schema 行须在 children 中渲染',
       );
     }
     expect(
@@ -136,22 +151,18 @@ void main() {
     );
 
     // 主题选择器卡用主题专用 context（换肤后还 _syncThemeSelection）。
-    final String themeSectionSource = _between(
+    final String themeSectionSource = DartSource(
       source,
-      '  Widget _buildThemeSelectorSection(',
-      '  Widget _buildBookCssEditorRow()',
-    );
+    ).bodyCode('_buildThemeSelectorSection');
     expect(
       themeSectionSource,
       contains('buildThemeSelector(_themeSettingsContext())'),
     );
 
     // CSS 编辑入口行本身仍保留打开 BookCssEditorPage + 返回后整章重排的逻辑。
-    final String cssRowSource = _between(
+    final String cssRowSource = DartSource(
       source,
-      '  Widget _buildBookCssEditorRow()',
-      '  Widget _buildLayoutDetail()',
-    );
+    ).bodyCode('_buildBookCssEditorRow');
     expect(cssRowSource, contains('book_css_editor_edit_css'));
     expect(
       cssRowSource,
@@ -168,11 +179,9 @@ void main() {
 
     // TODO-802 可达性：歌词模式布局子页也露出主题选择器 + CSS 行，否则删外观组后
     // 歌词模式将完全够不到主题/CSS。
-    final String lyricsSource = _between(
+    final String lyricsSource = DartSource(
       source,
-      '  Widget _buildLyricsDisplaySection()',
-      '  Widget _buildLyricsMarginSection()',
-    );
+    ).bodyCode('_buildLyricsDisplaySection');
     expect(
       lyricsSource,
       contains('_buildThemeSelectorSection()'),
@@ -208,26 +217,21 @@ void main() {
     final String sharedSheetSource = File(
       'lib/src/settings/master_detail_settings_sheet.dart',
     ).readAsStringSync();
-    final String headerSource = _between(
+    final String headerSource = DartSource(
       sharedSheetSource,
-      'class FushiSettingsSubPageHeader',
-      'class FushiMasterDetailSettingsSheet',
-    );
+    ).typeCode('FushiSettingsSubPageHeader');
     // 音画同步连发键 2026-11 抽到共享步进器（快捷设置与歌词模式同步面板共用，
     // 反馈 G5xYgLcp4p）：从步进器文件读它。
     final String stepperSource = File(
       'lib/src/media/audiobook/audiobook_av_sync_stepper.dart',
     ).readAsStringSync();
-    final String favoriteActionSource = _between(
+    final String favoriteActionSource = DartSource(
       source,
-      'class _InBookIconButton',
-      'class AudiobookVolumeRow',
-    );
-    final String repeatActionSource = _between(
-      stepperSource,
-      'class AudiobookRepeatIconButton',
-      stepperSource.length,
-    );
+    ).typeCode('_InBookIconButton');
+    final DartSource stepper = DartSource(stepperSource);
+    final String repeatActionSource =
+        stepper.typeCode('AudiobookRepeatIconButton') +
+        stepper.typeCode('_AudiobookRepeatIconButtonState');
 
     expect(source, contains('FushiIconButton('));
     expect(source, contains('class _InBookIconButton'));
@@ -252,11 +256,9 @@ void main() {
       isNot(contains('constraints: const BoxConstraints(minWidth: 32')),
     );
 
-    final String inBookSource = _between(
+    final String inBookSource = DartSource(
       source,
-      '  Widget _buildSearchSection(ThemeData theme)',
-      'class _InBookTocRow',
-    );
+    ).typeCode('_ReaderQuickSettingsSheetState');
     expect(inBookSource, contains('FushiIconButton('));
     expect(inBookSource, isNot(contains('FilledButton.tonal(')));
     expect(inBookSource, isNot(contains('VisualDensity.compact')));
@@ -334,10 +336,9 @@ void main() {
       final String source = File(
         'lib/src/settings/master_detail_settings_sheet.dart',
       ).readAsStringSync();
-      final String headerSource = source.substring(
-        source.indexOf('class FushiSettingsSubPageHeader'),
-        source.indexOf('class FushiMasterDetailSettingsSheet'),
-      );
+      final String headerSource = DartSource(
+        source,
+      ).typeCode('FushiSettingsSubPageHeader');
 
       expect(headerSource, contains('Theme.of(context).textTheme.titleMedium'));
       expect(headerSource, isNot(contains('fontSize: 17')));
@@ -348,11 +349,9 @@ void main() {
     final String source = File(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
-    final String actionRowSource = _between(
+    final String actionRowSource = DartSource(
       source,
-      '  Widget _buildActionRow(BuildContext context)',
-      '  Widget _actionBtn(',
-    );
+    ).bodyCode('_buildActionRow');
 
     // 根因：spaceAround 只分配正余白，子项固有宽度（标签+固定内边距）超出可用
     // 宽度时照样溢出。修复改为每个按钮 Expanded 均分槽位，且不再用 spaceAround。
@@ -369,18 +368,13 @@ void main() {
 
     // 标签在槽位内也要安全降级：短 CJK 标签可换成两行完整显示，
     // 极端长标签仍用 ellipsis 兜底，避免把 Column 无限撑高。
-    final String lyricsActionSource = _between(
+    final String lyricsActionSource = _action(
       source,
-      'label: widget.lyricsMode ? t.book_mode : t.lyrics_mode',
-      'label: t.action_exit',
+      'widget.lyricsMode ? t.book_mode : t.lyrics_mode',
     );
     expect(lyricsActionSource, contains('widget.onToggleLyricsMode!()'));
 
-    final String actionBtnSource = _between(
-      source,
-      '  Widget _actionBtn(',
-      'class _InBookTocRow',
-    );
+    final String actionBtnSource = DartSource(source).bodyCode('_actionBtn');
     expect(actionBtnSource, contains('overflow: TextOverflow.ellipsis'));
     expect(actionBtnSource, contains('maxLines: 2'));
   });
@@ -390,11 +384,7 @@ void main() {
     final String source = File(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
-    final String exitActionSource = _between(
-      source,
-      'label: t.action_exit',
-      '  Widget _actionBtn(',
-    );
+    final String exitActionSource = _action(source, 't.action_exit');
 
     expect(
       exitActionSource,
@@ -475,11 +465,9 @@ void main() {
       // sheet 暴露 chapterLabel 入参，承载阅读器页面反查出的当前章节名。
       expect(source, contains('final String? chapterLabel;'));
 
-      final String progressSource = _between(
+      final String progressSource = DartSource(
         source,
-        '  Widget _buildProgressSection(ThemeData theme)',
-        '  Widget _buildAudioProgressLine(',
-      );
+      ).bodyCode('_buildProgressSection');
       // 阅读进度区块在数字进度行之上额外渲染书名（epubBook.title）与章节名。
       expect(progressSource, contains('widget.epubBook?.title'));
       expect(progressSource, contains('widget.chapterLabel'));
@@ -494,12 +482,14 @@ void main() {
   );
 
   test('all platforms share side sheets, audiobook panel included', () {
-    final String source = readReaderPageSource();
-    final String route = _between(
-      source,
-      '  Future<void> _showAppearanceSheet(',
-      '  Widget _buildQuickSettingsSheet(',
-    );
+    final String route = const <String>[
+      '_showAppearanceSheet',
+      '_openReaderPanel',
+      '_readerPanelSwitcher',
+      '_buildReaderPanelContent',
+      '_presentSideSheet',
+      '_closeSideSheetForWebViewPointer',
+    ].map((String method) => reader.bodyCode(method)).join('\n');
     // 2026-09-27：手机的有声书面板也走右侧侧栏，不再有底部抽屉分支。
     expect(route, isNot(contains('readerAudiobookUsesSideSheet(')));
     expect(route, contains('showReaderSideSheet<void>('));
@@ -583,12 +573,7 @@ void main() {
     final String source = File(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
-    final int tocIndex = source.indexOf('class _InBookTocRow');
-    expect(tocIndex, isNonNegative, reason: 'Missing _InBookTocRow class');
-    final int nextClassIndex = source.indexOf('class ', tocIndex + 1);
-    final String tocSource = nextClassIndex >= 0
-        ? source.substring(tocIndex, nextClassIndex)
-        : source.substring(tocIndex);
+    final String tocSource = DartSource(source).typeCode('_InBookTocRow');
 
     // 2026-10 导航重做：TOC 行委托给 ReaderTocRow（reader_navigation_widgets.dart）
     // 渲染章节名，行数上限是它的 titleMaxLines 常量。
@@ -647,9 +632,8 @@ void main() {
     // The reader page routes the new readerOpenNavigation shortcut into
     // _showAppearanceSheet(initialSubPage: 'location') so Ctrl+F lands on the
     // navigation sub-page (search / char-jump / TOC / bookmarks / favorites).
-    final String readerSource = readReaderPageSource();
     final String openAppearance = compactCode(
-      methodBody(readerSource, 'Future<void> _showAppearanceSheet('),
+      reader.declarationCode('_showAppearanceSheet'),
     );
     expect(
       openAppearance,
@@ -663,16 +647,9 @@ void main() {
       contains("switch(initialSubPage){'location'=>_kReaderPanelNavigation,"),
     );
     expect(openAppearance, contains('await_openReaderPanel(kind,'));
-    final String panelContent = methodBody(
-      readerSource,
-      'Widget _buildReaderPanelContent(',
-    );
-    final String navigationContent = compactCode(
-      _between(
-        panelContent,
-        'case _kReaderPanelNavigation:',
-        'case _kReaderPanelAudiobook',
-      ),
+    final String navigationContent = readerCase(
+      '_buildReaderPanelContent',
+      '_kReaderPanelNavigation',
     );
     expect(navigationContent, contains('return_buildQuickSettingsSheet('));
     expect(
@@ -683,16 +660,13 @@ void main() {
     );
     expect(navigationContent, contains("initialSubPage:'location',"));
     expect(
-      compactCode(methodBody(readerSource, 'Widget _buildQuickSettingsSheet(')),
+      compactCode(reader.bodyCode('_buildQuickSettingsSheet')),
       contains('initialSubPage:initialSubPage,'),
       reason: '组装 sheet 时必须把 initialSubPage 透传下去',
     );
-    final String navigationShortcut = compactCode(
-      _between(
-        readerSource,
-        'case ShortcutAction.readerOpenNavigation:',
-        'case ShortcutAction.readerOpenGallery:',
-      ),
+    final String navigationShortcut = readerCase(
+      '_executeShortcutAction',
+      'ShortcutAction.readerOpenNavigation',
     );
     expect(
       navigationShortcut,
@@ -704,14 +678,4 @@ void main() {
 
 String _withoutSharedIconButton(String source) {
   return source.replaceAll('FushiIconButton(', 'FushiSharedIconControl(');
-}
-
-String _between(String source, Object start, Object end) {
-  final int startIndex = start is int ? start : source.indexOf(start as String);
-  final int endIndex = end is int
-      ? end
-      : source.indexOf(end as String, startIndex);
-  expect(startIndex, isNonNegative, reason: 'Missing source marker: $start');
-  expect(endIndex, isNonNegative, reason: 'Missing source marker: $end');
-  return source.substring(startIndex, endIndex);
 }

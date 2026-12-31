@@ -17,6 +17,8 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_original_layout.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 const BookOriginalLayout _verticalRtl = BookOriginalLayout(
   writingMode: 'vertical-rl',
   spreadDirection: 'rtl',
@@ -179,14 +181,17 @@ void main() {
     });
 
     test('登记前先确认页面仍挂载（解析期间关掉阅读器不能留下死登记）', () {
-      final int enter = page.indexOf(
+      final String init = DartSource(page).bodyCode('_initBookInner');
+      final int enter = init.indexOf(
         '_settings?.enterBookLayout(this, _session.book!.originalLayout);',
       );
-      final int parsed = page.indexOf("_openTrace.mark('parsed');");
-      final String between = page.substring(parsed, enter);
+      final int parsed = init.indexOf("_openTrace.mark('parsed');");
+      expect(parsed, isNonNegative);
+      final int guard = init.indexOf('if (!mounted) return;', parsed);
+      expect(guard, greaterThan(parsed));
       expect(
-        between,
-        contains('if (!mounted) return;'),
+        guard,
+        lessThan(enter),
         reason: 'dispose 已先跑过 leaveBookLayout，卸载后再登记会永久劫持生效值',
       );
     });

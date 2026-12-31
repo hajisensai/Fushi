@@ -293,7 +293,7 @@ final LyricVisualizerEntry lumiereVisualizerEntry = LyricVisualizerEntry(
 LumiereGlyphStyle lumiereGlyphStyleFor(
   LyricVisualizerContext c,
   TextStyle base,
-) => lumiereGlyphStyleOf(c.applyThemeFont(base), c.theme?.fontWeight);
+) => lumiereGlyphStyleOf(c.applyThemeFont(base), c.themeFontWeight);
 
 /// [themed]（已套主题字体）的字族 + 主题字重 [themeWeight]（null 时 w500）。
 LumiereGlyphStyle lumiereGlyphStyleOf(

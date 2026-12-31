@@ -714,9 +714,11 @@ void main() {
       final Map<String, Object?> args = <String, Object?>{
         ...await _cases[op]!.setUp(env),
         ...extra,
-        'aiRoute': 'api',
-        'aiRouteScope': 'all',
       };
+      // 用户在设置里定过「全部用 API」。
+      await env.prefs.setAiAgentRoutes(
+        const AiAgentRoutes().withFallback(AiRoute.api),
+      );
       await expectLater(
         env.call(op, args),
         throwsA(
@@ -734,8 +736,6 @@ void main() {
         ),
       );
       expect(env.net.aiRequests, 0);
-      // 选择已经记住：再来一次还是缺同意，不是缺选择。
-      expect(env.prefs.aiAgentRoutes.fallback, AiRoute.api);
     });
 
     needsConsent('tts.manga.annotate', param: 'consentUpload');
@@ -771,12 +771,31 @@ void main() {
         env.call('tts.studio.cast.annotate', <String, Object?>{
           ...await _novel(env),
           'aiRoute': 'api',
-          'aiRouteScope': 'all',
         }),
         fails('consent_required'),
       );
       expect(env.net.aiRequests, 0);
-      expect(env.prefs.aiAgentRoutes.fallback, AiRoute.api);
+    });
+
+    run('要以后都用 API，用户在 app 里没同意：不记住、不执行', (AiRouteE2eEnv env) async {
+      final Map<String, Object?> novel = await _novel(env);
+      final NavigatorState navigator = env.model.navigatorKey.currentState!;
+      for (final String scope in <String>['feature', 'all']) {
+        final Future<void> refused = expectLater(
+          env.call('tts.studio.cast.annotate', <String, Object?>{
+            ...novel,
+            'consentUpload': true,
+            'aiRoute': 'api',
+            'aiRouteScope': scope,
+          }),
+          fails(kAiRouteNotConfirmedCode),
+        );
+        await env.until(navigator.canPop, what: '弹出确认');
+        navigator.pop(false);
+        await refused;
+        expect(env.prefs.aiAgentRoutes.isEmpty, isTrue);
+      }
+      expect(env.net.aiRequests, 0);
     });
 
     run('选外部 AI：读句子、自己标、写回，全程零请求', (AiRouteE2eEnv env) async {

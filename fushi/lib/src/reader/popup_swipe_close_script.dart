@@ -195,6 +195,87 @@ bool popupSideSwipeDismissAllowed({
   return dx is num && dx.isFinite && dx.abs() > threshold;
 }
 
+/// 应用内弹窗里鼠标 / 触控板从词头行起手的横拖关闭识别 JS。
+///
+/// 词头行画在网页里，指针归 WebView 的平台（macOS / Linux 等，`hostOwnsWebViewPointerInput`
+/// 为 false）上 Flutter 收不到那一行的鼠标与触控板，只能在页面里认；指针先到 Flutter 的平台
+/// 不注入，由 `_BodySwipeDismissDetector` 认，两条路互斥。触摸不在此列：触摸照常进 Flutter
+/// 指针树，再认一次就会一划关两层。
+///
+/// 口径与 `_BodySwipeDismissDetector` 的鼠标半边一致：只认从当前词头行（`.entry-header.is-active`）
+/// 起手，位移过 8px 才判轴，|dx| > 1.5|dy| 才算横划，判成纵向后不反悔；这一划改动了选区、或让
+/// 词头自己横向滚动了就作废。鼠标用屏幕坐标，不随页面 CSS zoom 变；横向滚轮没有抬手事件，停下
+/// 来（含惯性）才算一划结束，免得惯性尾巴落到下一层弹窗上再关一层。只上报
+/// `sideSwipeReleased(种类, dx)`，开关与阈值由 [PopupLayoutBridge.onSideSwipeReleased] 的宿主判。
+const String kPopupHeadSwipeReleaseJs = '''
+(function(){
+  if(window.__fushiHeadSwipeInstalled) return;
+  window.__fushiHeadSwipeInstalled = true;
+  var WHEEL_IDLE_MS = 120;
+  var drag = null, wheel = null, wheelTimer = null;
+  function selText(){
+    var sel = window.getSelection && window.getSelection();
+    return sel && !sel.isCollapsed ? String(sel) : '';
+  }
+  function within(target, selector){
+    return !!(target && target.closest && target.closest(selector));
+  }
+  function begin(kind, e){
+    return { kind: kind, dx: 0, dy: 0, axis: null, sel: selText(),
+      voided: !within(e.target, '.entry-header.is-active') };
+  }
+  function moveTo(stroke, dx, dy){
+    stroke.dx = dx;
+    stroke.dy = dy;
+    if(stroke.axis !== null || dx * dx + dy * dy < 64) return;
+    stroke.axis = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'x' : 'y';
+  }
+  function finish(stroke){
+    if(stroke.voided || stroke.axis !== 'x') return;
+    var sel = selText();
+    if(sel !== '' && sel !== stroke.sel) return;
+    if(window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+      window.flutter_inappwebview.callHandler('sideSwipeReleased', stroke.kind, stroke.dx);
+    }
+  }
+  var options = {capture: true, passive: true};
+  window.addEventListener('pointerdown', function(e){
+    if(e.pointerType !== 'mouse') return;
+    drag = e.button === 0 ? begin('mouse', e) : null;
+    if(drag) { drag.x = e.screenX; drag.y = e.screenY; }
+  }, options);
+  window.addEventListener('pointermove', function(e){
+    if(!drag || e.pointerType !== 'mouse') return;
+    if(!(e.buttons & 1)) { drag = null; return; }
+    moveTo(drag, e.screenX - drag.x, e.screenY - drag.y);
+  }, options);
+  window.addEventListener('pointerup', function(e){
+    if(!drag || e.pointerType !== 'mouse') return;
+    var stroke = drag;
+    drag = null;
+    moveTo(stroke, e.screenX - stroke.x, e.screenY - stroke.y);
+    finish(stroke);
+  }, options);
+  window.addEventListener('pointercancel', function(){ drag = null; }, options);
+  window.addEventListener('wheel', function(e){
+    if(e.ctrlKey || e.shiftKey || e.deltaMode !== 0) return;
+    if(!wheel) wheel = begin('trackpad', e);
+    moveTo(wheel, wheel.dx - e.deltaX, wheel.dy - e.deltaY);
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(function(){
+      var stroke = wheel;
+      wheel = null;
+      finish(stroke);
+    }, WHEEL_IDLE_MS);
+  }, options);
+  document.addEventListener('scroll', function(e){
+    if(!within(e.target, '.entry-header')) return;
+    if(drag) drag.voided = true;
+    if(wheel) wheel.voided = true;
+  }, options);
+})();
+''';
+
 /// BUG-4925：应用内查词弹窗的「选区变了」上报脚本。
 ///
 /// 应用内弹窗的正文横滑由 Flutter 侧 `_BodySwipeDismissDetector` 只看指针轨迹识别，

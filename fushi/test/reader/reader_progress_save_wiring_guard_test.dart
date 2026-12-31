@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// TODO-736 接线守卫（源码扫描）：锁住 B-1（样式重锚两阶段编排）/ B-3（settle 尾沿去抖）
@@ -28,20 +30,12 @@ void main() {
   );
 
   /// 切 [src] 里名为 [name] 的方法体（从签名到下一处 `\n  }` 顶层闭合）。
-  String methodBody(String src, String signature) {
-    final int idx = src.indexOf(signature);
-    expect(idx, greaterThanOrEqualTo(0), reason: '找不到方法 $signature');
-    final int end = src.indexOf('\n  }', idx);
-    expect(end, greaterThan(idx), reason: '找不到方法 $signature 的体结尾');
-    return src.substring(idx, end);
-  }
 
   group('B-3：settle 尾沿去抖接进 _handleReaderScroll（在落库刷新之前）', () {
     test('_handleReaderScroll 把回传交给位置机，由它判 settle 窗；页面不自己采样', () {
-      final String body = methodBody(
+      final String body = DartSource(
         navigation,
-        'void _handleReaderScroll() {',
-      );
+      ).bodyCode('_handleReaderScroll');
       expect(
         body,
         contains('ScrollReported('),
@@ -59,10 +53,7 @@ void main() {
 
   group('落库门控：_refreshProgress 无条件落库（B-4 已删）', () {
     test('_refreshProgress 把样本交给位置机落库，且不再有 B-4 伪归零门控', () {
-      final String body = methodBody(
-        navigation,
-        'Future<void> _refreshProgress() async {',
-      );
+      final String body = DartSource(navigation).bodyCode('_refreshProgress');
       expect(
         body,
         contains('ViewportSampled('),
@@ -121,10 +112,9 @@ void main() {
     });
 
     test('_reanchorForStyleChange 用样式专入口 + 编排 + 开 settle 窗', () {
-      final int idx = chrome.indexOf('Future<void> _reanchorForStyleChange(');
-      expect(idx, greaterThanOrEqualTo(0));
-      final int end = chrome.indexOf('\n  }\n', idx);
-      final String body = chrome.substring(idx, end < 0 ? chrome.length : end);
+      final String body = DartSource(
+        chrome,
+      ).bodyCode('_reanchorForStyleChange');
       expect(
         body,
         contains('runUiScaleReanchorOrchestration'),
@@ -159,17 +149,11 @@ void main() {
     // 开 settle 窗，故连续模式 reflow 归零 scroll 裸奔经 _handleReaderScroll 落库
     // progress≈0 → 滚动模式历史记录恒回章首（TODO-724 回归再现）。三条 reanchor-commit 路径
     // 必须统一武装 B-3 窗；撤掉任一打点 → 转红。
-    String reanchorBody(String signature) {
-      final int idx = chrome.indexOf(signature);
-      expect(idx, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-      final int end = chrome.indexOf('\n  }\n', idx);
-      return chrome.substring(idx, end < 0 ? chrome.length : end);
-    }
 
     test('_reanchorContinuousAfterRestore 的 commit 开 settle 窗', () {
-      final String body = reanchorBody(
-        'Future<void> _reanchorContinuousAfterRestore() {',
-      );
+      final String body = DartSource(
+        chrome,
+      ).bodyCode('_reanchorContinuousAfterRestore');
       expect(
         body,
         contains('commitUiScaleReanchorInvocation'),
@@ -185,9 +169,9 @@ void main() {
     });
 
     test('_reanchorContinuousForUiScale 的 commit 开 settle 窗', () {
-      final String body = reanchorBody(
-        'Future<void> _reanchorContinuousForUiScale() {',
-      );
+      final String body = DartSource(
+        chrome,
+      ).bodyCode('_reanchorContinuousForUiScale');
       expect(
         body,
         contains('commitUiScaleReanchorInvocation'),

@@ -114,13 +114,16 @@ bool heavyGuestPrivatePath(String name) {
         'credentials.json',
         'credentials.toml',
         'id_ed25519',
+        'id_ed25519_sk',
         'id_rsa',
+        'id_dsa',
         'id_ecdsa',
+        'id_ecdsa_sk',
         'service-account.json',
       }.contains(file) ||
       file.startsWith('.env.') ||
       RegExp(
-        r'(?:_secret\.dart|\.local\.json|\.(?:key|p12|pfx|pem|jks|keystore))$',
+        r'(?:_secret\.dart|\.local\.json|\.(?:key|p8|p12|pkcs12|pfx|pem|ppk|pvk|jks|jceks|keystore))$',
       ).hasMatch(file);
 }
 

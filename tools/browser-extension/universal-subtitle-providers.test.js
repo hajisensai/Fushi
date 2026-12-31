@@ -1087,7 +1087,7 @@ test('97pds8EODm：设置页切换开关即时重算已到的 ASR 轨并通知�
     ["We're no strangers to", 'love. You know the rules']);
   // 无关键变化不得触发重算。
   notified.length = 0;
-  h.changeStorage({ subtitleOverlayBlur: { newValue: true } });
+  h.changeStorage({ subtitleOverlayBlur: { newValue: 'both' } });
   assert.deepStrictEqual(notified, []);
 });
 

@@ -172,6 +172,156 @@ void main() {
     }
   });
 
+  // 直链、转录这类来源不能暂停，只能取消；取消归「管理」动作，来源占没占主操作位
+  // 都得在菜单与详情里够得着。
+  group('通用取消与来源自带主操作', () {
+    DownloadTaskEntry cancellable({
+      required VoidCallback onCancel,
+      DownloadTaskQuickAction? quick,
+      List<DownloadTaskMenuAction> menu = const <DownloadTaskMenuAction>[],
+      Future<void> Function()? pause,
+    }) => DownloadTaskEntry(
+      id: 'a',
+      title: 'Task a',
+      kind: DownloadTaskKind.transcribe,
+      status: DownloadTaskStatus.active,
+      progress: 0.4,
+      actions: DownloadTaskActions(
+        pause: pause,
+        cancel: () async => onCancel(),
+      ),
+      builder: (BuildContext context) => DownloadTaskCard(
+        taskId: 'a',
+        title: 'Task a',
+        status: 'Running',
+        progress: 0.4,
+        quickAction: quick,
+        menuActions: menu,
+      ),
+    );
+    final Finder derivedPrimary = find.byKey(
+      const ValueKey<String>('download-task-quick-cancel-a'),
+    );
+    final Finder detailPrimary = find.byKey(
+      const ValueKey<String>('download-task-detail-quick-a'),
+    );
+
+    testWidgets('来源自带无关主操作：行菜单与详情里都能取消', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      int cancelled = 0;
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[
+          cancellable(
+            onCancel: () => cancelled++,
+            quick: DownloadTaskQuickAction(
+              key: const ValueKey<String>('own-read'),
+              icon: Icons.book,
+              tooltip: 'Read along',
+              onPressed: () {},
+            ),
+          ),
+        ]),
+      );
+      await _pumpPastTransitions(tester);
+      expect(find.byKey(const ValueKey<String>('own-read')), findsOneWidget);
+      expect(derivedPrimary, findsNothing);
+
+      await openDownloadDetail(tester, 'a');
+      expect(
+        find.descendant(of: detailPrimary, matching: find.text('Read along')),
+        findsOneWidget,
+      );
+      expect(downloadDetailAction('a', 'cancel'), findsOneWidget);
+      await tester.tap(downloadDetailAction('a', 'cancel'));
+      await _pumpPastTransitions(tester);
+      expect(cancelled, 1);
+
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+      await tester.tap(downloadRowMenuItem('a', 'cancel'));
+      await _pumpPastTransitions(tester);
+      expect(cancelled, 2);
+    });
+
+    testWidgets('来源没给主操作：取消就是行尾主操作，详情不画第二颗', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      int cancelled = 0;
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[cancellable(onCancel: () => cancelled++)]),
+      );
+      await _pumpPastTransitions(tester);
+      await tester.tap(derivedPrimary);
+      await _pumpPastTransitions(tester);
+      expect(cancelled, 1);
+
+      await openDownloadDetail(tester, 'a');
+      expect(
+        find.descendant(
+          of: detailPrimary,
+          matching: find.text(t.dialog_cancel),
+        ),
+        findsOneWidget,
+      );
+      expect(downloadDetailAction('a', 'cancel'), findsNothing);
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+    });
+
+    testWidgets('能暂停的来源：主操作是暂停，取消在菜单', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[
+          cancellable(onCancel: () {}, pause: () async {}),
+        ]),
+      );
+      await _pumpPastTransitions(tester);
+      expect(
+        find.byKey(const ValueKey<String>('download-task-quick-pause-a')),
+        findsOneWidget,
+      );
+      expect(derivedPrimary, findsNothing);
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+    });
+
+    testWidgets('来源自己把取消当主操作并放进菜单（漫画）：不重复', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      int own = 0;
+      int derived = 0;
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[
+          cancellable(
+            onCancel: () => derived++,
+            pause: () async {},
+            quick: DownloadTaskQuickAction(
+              icon: Icons.close,
+              tooltip: t.dialog_cancel,
+              onPressed: () => own++,
+            ),
+            menu: <DownloadTaskMenuAction>[
+              DownloadTaskMenuAction(
+                id: 'cancel',
+                icon: Icons.close,
+                label: t.dialog_cancel,
+                onSelected: () => own++,
+              ),
+            ],
+          ),
+        ]),
+      );
+      await _pumpPastTransitions(tester);
+      await openDownloadDetail(tester, 'a');
+      expect(detailPrimary, findsOneWidget);
+      expect(downloadDetailAction('a', 'cancel'), findsNothing);
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+      await tester.tap(downloadRowMenuItem('a', 'cancel'));
+      await _pumpPastTransitions(tester);
+      expect(own, 1);
+      expect(derived, 0);
+    });
+  });
+
   testWidgets('「需要处理」的重试只重试那些任务', (WidgetTester tester) async {
     _viewport(tester, const Size(1280, 1000));
     final List<String> retried = <String>[];

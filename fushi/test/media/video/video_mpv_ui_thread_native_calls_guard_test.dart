@@ -61,41 +61,36 @@ void main() {
     expect(patch.existsSync(), isTrue, reason: 'media_kit 补丁路径变了，同步更新本守卫');
     final String source = patch.readAsStringSync();
 
-    String body(String signature) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '补丁里找不到 $signature');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end);
-    }
+    final DartSource native = DartSource(source);
 
-    final String getAsync = body('Future<String> getPropertyAsync(');
+    final String getAsync = native.bodyCode('getPropertyAsync');
     expect(getAsync, contains('_queuePropertyRead('));
     expect(getAsync, isNot(contains('mpv_get_property_string(')));
-    final String queueRead = body('Future<String?> _queuePropertyRead(');
+    final String queueRead = native.bodyCode('_queuePropertyRead');
     expect(queueRead, contains('mpv_get_property_async('));
     expect(queueRead, isNot(contains('mpv_get_property_string(')));
 
     // 公开 setProperty 委托给带结果码的 setPropertyWithResult（BUG-4911），写本身
     // 必须走异步（同步分支只留给 configuration.async=false）。
     expect(
-      body('Future<void> setProperty('),
+      native.bodyCode('setProperty'),
       contains('await setPropertyWithResult('),
     );
-    final String setProperty = body('Future<int> setPropertyWithResult(');
+    final String setProperty = native.bodyCode('setPropertyWithResult');
     expect(
       setProperty,
       contains('mpv_set_property_async('),
       reason: '公开 setProperty 必须走异步写（同步分支只留给 configuration.async=false）',
     );
 
-    final String command = body('Future<int> commandWithResult(');
+    final String command = native.bodyCode('commandWithResult');
     expect(command, contains('mpv_command_async('));
     expect(command, isNot(contains('mpv.mpv_command(')));
 
     expect(source, contains('MPV_EVENT_GET_PROPERTY_REPLY'));
     expect(source, contains('_commandResultRequests.remove('));
     expect(
-      body('Future<void> dispose('),
+      native.bodyCode('dispose'),
       contains('_completePendingAsyncRequests()'),
       reason: 'dispose 必须收掉挂起的异步请求，否则等回包的调用方永远挂着',
     );
@@ -121,21 +116,20 @@ void main() {
       'mpv.mpv_hook_continue(',
     ];
 
-    ({int start, int end}) span(String signature, String closing) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '补丁里找不到 $signature');
-      return (start: start, end: source.indexOf(closing, start));
+    final DartSource native = DartSource(source);
+    ({int start, int end}) span(String name) {
+      final node = native.body(name);
+      return (start: node.offset, end: node.end);
     }
 
     for (final String method in <String>[
-      'Future<void> _handler(',
-      'Future<void> _runHook(',
-      'Future<void> _runOnLoadHook(',
-      'Future<void> _runOnUnloadHook(',
+      '_handler',
+      '_runHook',
+      '_runOnLoadHook',
+      '_runOnUnloadHook',
     ]) {
-      final ({int start, int end}) s = span(method, '\n  }\n');
-      final String body = source.substring(s.start, s.end);
-      if (method == 'Future<void> _handler(') {
+      final String body = native.bodyCode(method);
+      if (method == '_handler') {
         // 切片必须盖住整个分发函数（含末尾的钩子分支），否则后面的断言是空壳。
         expect(body, contains('MPV_EVENT_HOOK'));
         expect(body, contains('MPV_FORMAT_NONE'));
@@ -151,8 +145,8 @@ void main() {
 
     // 钩子注册 / 放行只许在辅助 isolate 的顶层函数里。
     final List<({int start, int end})> offThread = <({int start, int end})>[
-      span('void _hookAddLoadUnload(', '\n}\n'),
-      span('void _hookContinue(', '\n}\n'),
+      span('_hookAddLoadUnload'),
+      span('_hookContinue'),
     ];
     for (final String call in <String>[
       'mpv.mpv_hook_add(',
@@ -171,9 +165,8 @@ void main() {
         at = source.indexOf(call, at + 1);
       }
     }
-    final ({int start, int end}) d = span('Future<void> dispose(', '\n  }\n');
     expect(
-      source.substring(d.start, d.end),
+      native.bodyCode('dispose'),
       contains('_offThreadNativeCalls'),
       reason: '销毁句柄前必须等辅助 isolate 上的钩子放行跑完',
     );
@@ -210,9 +203,7 @@ void main() {
       at = source.indexOf(call, at + 1);
     }
 
-    final int d = source.indexOf('Future<void> dispose(');
-    expect(d, isNonNegative);
-    final String dispose = source.substring(d, source.indexOf('\n  }\n', d));
+    final String dispose = DartSource(source).bodyCode('dispose');
     expect(dispose, contains('compute('));
     expect(dispose, contains('_terminateDestroy,'));
     // 销毁仍须排在辅助 isolate 上的钩子放行 / 截帧之后。
@@ -233,14 +224,9 @@ void main() {
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync(),
     );
-    final int at = controller.indexOf(
-      'Future<OcrRgbaImage?> captureFrameWithSubtitles(',
-    );
-    expect(at, isNonNegative, reason: '找不到 captureFrameWithSubtitles');
-    final String capture = controller.substring(
-      at,
-      controller.indexOf('\n  }\n', at),
-    );
+    final String capture = DartSource(
+      controller,
+    ).bodyCode('captureFrameWithSubtitles');
     expect(capture, contains('_captureNativeFrame('));
     expect(
       capture,
@@ -258,11 +244,9 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    final int s = patch.indexOf(
-      'Future<NativeScreenshotResult> screenshotWithResult(',
-    );
-    expect(s, isNonNegative, reason: '补丁里找不到 screenshotWithResult(');
-    final String screenshot = patch.substring(s, patch.indexOf('\n  }\n', s));
+    final String screenshot = DartSource(
+      patch,
+    ).bodyCode('screenshotWithResult');
     expect(screenshot, contains('compute('));
     expect(
       screenshot,
@@ -282,23 +266,13 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    String slice(String signature, String closing) {
-      final int s = patch.indexOf(signature);
-      expect(s, isNonNegative, reason: '补丁里找不到 $signature');
-      return patch.substring(s, patch.indexOf(closing, s));
-    }
+    final DartSource native = DartSource(patch);
 
-    final String screenshot = slice(
-      'Future<NativeScreenshotResult> screenshotWithResult(',
-      '\n  }\n',
-    );
+    final String screenshot = native.bodyCode('screenshotWithResult');
     expect(screenshot, contains('lock.synchronized(capture)'));
-    final String capture = slice(
-      'Future<_CapturedScreenshot?> capture()',
-      '\n    }\n',
-    );
+    final String capture = native.bodyCode('capture');
     expect(capture, contains('compute(\n        _screenshotRaw,'));
-    final String raw = slice('_CapturedScreenshot? _screenshotRaw(', '\n}\n');
+    final String raw = native.bodyCode('_screenshotRaw');
     for (final String encode in <String>['encodeJpg(', 'encodePng(']) {
       expect(capture.contains(encode), isFalse, reason: '编码不许在锁内');
       expect(raw.contains(encode), isFalse, reason: '取帧 isolate 不许顺带编码');

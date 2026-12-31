@@ -9,6 +9,7 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart';
 import 'package:fushi/src/ai/mcp/ai_mcp_access.dart';
 import 'package:fushi/src/ai/mcp/ai_mcp_tool_host.dart';
 import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart';
+import 'package:fushi/src/ai/mcp/external_ai_confirm.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
@@ -776,16 +777,16 @@ void main() {
       final Completer<AiMcpConfirmOutcome> first =
           Completer<AiMcpConfirmOutcome>();
       int shown = 0;
-      final Future<AiMcpConfirmOutcome> a = enqueueAiMcpConfirmation(
-        _confirmRequest(const McpCancellation.never()),
+      final Future<AiMcpConfirmOutcome> a = enqueueExternalAiConfirm(
+        const McpCancellation.never(),
         () {
           shown++;
           return first.future;
         },
       );
       final McpCancellationSource source = McpCancellationSource();
-      final Future<AiMcpConfirmOutcome> b = enqueueAiMcpConfirmation(
-        _confirmRequest(source),
+      final Future<AiMcpConfirmOutcome> b = enqueueExternalAiConfirm(
+        source,
         () async {
           shown++;
           return AiMcpConfirmOutcome.approved;

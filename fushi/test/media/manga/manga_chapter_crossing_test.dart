@@ -8,6 +8,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 跨章两条回归（用户反馈 qMRtA75fhO）：
 ///
@@ -26,13 +27,7 @@ void main() {
     'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
   ).readAsStringSync();
 
-  String body(String signature, String nextSignature) {
-    final int start = navSource.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: signature);
-    final int end = navSource.indexOf(nextSignature, start);
-    expect(end, greaterThan(start), reason: nextSignature);
-    return navSource.substring(start, end);
-  }
+  final DartSource navigation = DartSource(navSource);
 
   group('BUG-3221 换章期间的翻页输入', () {
     test('换章开始时清空队列：撞到章尾之前攒下的步数不会在新章上继续消费', () async {
@@ -114,18 +109,12 @@ void main() {
     });
 
     test('接线：turn 换章中早退；switchToChapter 置位后立刻清队列', () {
-      final String turn = body(
-        'Future<void> turn(String dir) async {',
-        'Future<void> _applyTurnStep(int delta) async {',
-      );
+      final String turn = navigation.bodyCode('turn');
       final int guard = turn.indexOf('if (_switchingChapter) return;');
       expect(guard, greaterThanOrEqualTo(0));
       expect(turn.indexOf('_turnQueue.enqueue('), greaterThan(guard));
 
-      final String switchBody = body(
-        'Future<void> switchToChapter(',
-        'Future<void> goToAdjacentChapter(',
-      );
+      final String switchBody = navigation.bodyCode('switchToChapter');
       final int flag = switchBody.indexOf('_switchingChapter = true;');
       final int clear = switchBody.indexOf('_turnQueue.clear();');
       expect(flag, greaterThanOrEqualTo(0));
@@ -162,10 +151,7 @@ void main() {
 
   group('BUG-3222 翻回上一章直接落在末页', () {
     test('换章往回翻：末页作为装载起始页传下去，装好后不再二次跳页', () {
-      final String switchBody = body(
-        'Future<void> switchToChapter(',
-        'Future<void> goToAdjacentChapter(',
-      );
+      final String switchBody = navigation.bodyCode('switchToChapter');
       expect(
         switchBody,
         isNot(contains('jumpToPage(')),
@@ -179,14 +165,7 @@ void main() {
       );
       expect(switchBody, contains('explicitInitialPage: initialPage,'));
 
-      final int openStart = loaderSource.indexOf(
-        'Future<void> openShelfChapter({',
-      );
-      expect(openStart, greaterThanOrEqualTo(0));
-      final String open = loaderSource.substring(
-        openStart,
-        loaderSource.indexOf('Future<bool> _openStreamingChapter({', openStart),
-      );
+      final String open = DartSource(loaderSource).bodyCode('openShelfChapter');
       expect(open, contains('landOnLastPage ? kMangaLandOnLastPage : 0'));
       expect(loaderSource, contains('clampMangaChapterStart('));
       expect(loaderSource, contains('restoredPage = landing.page;'));

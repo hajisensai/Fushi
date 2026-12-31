@@ -1777,6 +1777,7 @@ double _estimateHeaderActionsWidth(
 bool fushiIsCollapsibleHeaderAction(Widget item) =>
     _isHeaderActionButton(item) &&
     !(item as FushiIconButton).alwaysVisible &&
+    !item.keepOnNarrowMasthead &&
     item.selected != true;
 
 /// 是不是一颗「动作」按钮：有点击回调，或显式禁用（`enabled: false`，回调常随
@@ -1787,10 +1788,12 @@ bool _isHeaderActionButton(Widget item) =>
     item is FushiIconButton && (item.onTap != null || !item.enabled);
 
 /// 标了 [FushiIconButton.alwaysVisible]、但派生得出菜单项的动作（是动作按钮、
-/// 不在选中态）：平时恒外露，只有 `collapsePinned` 的窄位才在最后收。
+/// 不在选中态）：平时恒外露，只有 `collapsePinned` 的窄位才在最后收；标了
+/// [FushiIconButton.keepOnNarrowMasthead] 的连窄位也不收。
 bool _isPinnedHeaderAction(Widget item) =>
     _isHeaderActionButton(item) &&
     (item as FushiIconButton).alwaysVisible &&
+    !item.keepOnNarrowMasthead &&
     item.selected != true;
 
 /// [actions] 里可收纳动作的收纳顺序（最先收的在前）：
@@ -1933,6 +1936,29 @@ bool _debugCheckHeaderActions(List<Widget> actions) {
     'only FushiIconButton can collapse into the overflow menu.',
   );
   return true;
+}
+
+/// 页头大字顶栏窄窗档里，动作组最少要占的宽：一格「⋯」，加上恒外露的动作
+/// （[FushiIconButton.keepOnNarrowMasthead]）；有恒外露的动作时并进本组的主位
+/// （[trailingExtent]）也算上——几颗要一起看得见，不能靠横滑露出来。标题据此决定
+/// 缩字号 / 换行，把这段宽让出来。
+double fushiMastheadMinActionsExtent(
+  BuildContext context,
+  Widget? actions, {
+  double trailingExtent = 0,
+}) {
+  const double cell = kFushiMastheadActionExtent + kFushiMastheadActionGap;
+  if (actions is! FushiShellHeaderActions) return kFushiMastheadActionExtent;
+  final int kept = actions
+      .resolvedActions(context)
+      .where(
+        (Widget item) => item is FushiIconButton && item.keepOnNarrowMasthead,
+      )
+      .length;
+  if (kept == 0) return kFushiMastheadActionExtent;
+  return kFushiMastheadActionExtent +
+      kept * cell +
+      (trailingExtent > 0 ? trailingExtent + kFushiMastheadActionGap : 0);
 }
 
 /// 页头 / 顶栏动作行的**唯一**自适应收纳判据（[FushiPageHeader]、外壳动作组

@@ -20,9 +20,28 @@ void main() {
         // 没有末尾裸数字的照旧看文件名，绑定改不了它。
         ('/v/Show S03E02.mkv', (1, 26), 'Show', 3),
         ('/v/[Sub] One Piece - 1100.mkv', (21, 200), 'One Piece', null),
+        // 路径只看文件名。
+        ('/v/Fate/Zero - 05.mkv', null, 'Zero', null),
       ]) {
     test('$path 绑在 $bound', () {
       expect(videoSubtitleTerms(path, directorySeason: null, bound: bound), (
+        series: series,
+        season: season,
+      ));
+    });
+  }
+
+  // 媒体服务器、互联来源给的是标题，里面的斜杠是名字的一部分。
+  for (final (String title, String series, int? season)
+      in <(String, String, int?)>[
+        ('Fate/Zero', 'Fate/Zero', null),
+        ('Fate/Zero - 05', 'Fate/Zero', null),
+        ('Fate/stay night S02E03', 'Fate/stay night', 2),
+        ('Ranma 1/2', 'Ranma 1/2', null),
+        ('Show 2 - 03', 'Show 2', null),
+      ]) {
+    test('标题 $title', () {
+      expect(videoSubtitleTermsOfTitle(title), (
         series: series,
         season: season,
       ));

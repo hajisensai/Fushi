@@ -91,7 +91,9 @@ const List<CtlCommandGroup> settingsAiCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'route-set',
-        summary: '记住由谁做：api = 用 API，agent = 外部 AI 自己做；--feature 只管一个功能',
+        summary:
+            '记住由谁做：api = 用 API（要在 Fushi 里点一次确认），agent = 外部 AI 自己做；'
+            '--feature 只管一个功能',
         usage: '<api|agent>',
         configure: configureAiRouteFeature,
         op: AiRouteOps.set,

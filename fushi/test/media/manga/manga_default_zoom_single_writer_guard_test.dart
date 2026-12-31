@@ -2,9 +2,11 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../helpers/source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-2782：「默认缩放」偏好（`manga_zoom_percent`）只能由设置项写。
 ///
@@ -40,40 +42,35 @@ void main() {
     final String bridge = File(
       'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
     ).readAsStringSync();
-    final int handler = bridge.indexOf("handlerName: 'onMangaZoomChanged'");
-    expect(handler, greaterThan(0));
-    final int next = bridge.indexOf('addJavaScriptHandler(', handler);
-    return bridge.substring(handler, next);
+    final DartSource ast = DartSource(bridge);
+    return ast.code(
+      ast.namedArgumentsOfCallWith(
+        ast.unit,
+        'handlerName',
+        "'onMangaZoomChanged'",
+      )['callback']!,
+    );
   }
 
   String settingsSource() => File(
     'lib/src/media/manga/reader/page/manga_reader_settings_controller.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
-  String hostZoomBody() {
-    final String page = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int start = page.indexOf(
-      'void webViewHostZoomReported(int percent) {',
-    );
-    expect(start, greaterThan(0));
-    return page.substring(start, page.indexOf('\n  }', start));
-  }
+  final DartSource host = DartSource.file(
+    'lib/src/media/manga/reader/manga_fushi_page.dart',
+  );
+  final FunctionBody zoom = host.body('webViewHostZoomReported');
 
   test('漫画页的缩放回调不再持久化', () {
     final String handler = bridgeHandler();
     expect(handler, contains('_host.webViewHostZoomReported('));
-    final String body = hostZoomBody();
+    final String body = host.code(zoom);
     // 会话倍率归 MangaReaderSettingsController（L4 第三轮 2/2）：页面只转交。
     expect(body, contains('_settings.noteZoomReported(percent)'));
-    final String note = settingsSource().substring(
-      settingsSource().indexOf('bool noteZoomReported(int percent) {'),
-    );
-    expect(
-      note.substring(0, note.indexOf('\n  }')),
-      contains('_zoomPercent = percent'),
-    );
+    final String note = DartSource(
+      settingsSource(),
+    ).bodyCode('noteZoomReported');
+    expect(note, contains('_zoomPercent = percent'));
     for (final String code in <String>[handler, body, note]) {
       expect(code, isNot(contains('Persist')));
       expect(code, isNot(contains('setMangaZoomPercent')));
@@ -87,17 +84,16 @@ void main() {
     // kDebugMode 后面。
     expect(bridgeHandler(), isNot(contains('setState(')));
     expect(bridgeHandler(), isNot(contains('webViewHostChanged(')));
-    final String body = hostZoomBody();
-    final Iterable<RegExpMatch> rebuilds = RegExp(
-      r'setState\(',
-    ).allMatches(body);
-    for (final RegExpMatch rebuild in rebuilds) {
-      final int lineStart = body.lastIndexOf('\n', rebuild.start) + 1;
+    final String body = host.code(zoom);
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(zoom)) {
+      if (call.methodName.name != 'setState') continue;
+      final IfStatement guard = call.thisOrAncestorOfType<IfStatement>()!;
       expect(
-        body.substring(lineStart, rebuild.start),
+        guard.expression.toSource(),
         contains('kDebugMode'),
         reason: '缩放回调里的 setState 必须只在 debug 下发生',
       );
+      expect(guard.thenStatement, same(call.parent));
     }
     expect(body, isNot(contains('setState(() => _zoomPercent')));
   });
@@ -121,9 +117,9 @@ void main() {
       ),
     );
     // BUG-2845：改缩放方式（选「适应屏幕」）也要把会话缩放回到默认值。
-    final int decl = page.indexOf('final bool resetSessionZoom =');
-    expect(decl, greaterThan(0));
-    final String condition = page.substring(decl, page.indexOf(';', decl));
+    final String condition = DartSource(
+      page,
+    ).initializer('resetSessionZoom').toSource();
     expect(condition, contains('prefs.zoomStart != _preferences.zoomStart'));
     expect(condition, contains('prefs.scaleType != _preferences.scaleType'));
   });

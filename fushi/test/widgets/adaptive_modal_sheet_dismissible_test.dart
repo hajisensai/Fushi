@@ -1,11 +1,12 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 反馈 NrRPRDTprI：移动端「设备端语音转录」弹层点到遮罩 / 下拉就关闭，关闭即
 /// 暂停并释放转录会话。[adaptiveModalSheet] 补 `isDismissible`：false 时点遮罩
@@ -107,17 +108,24 @@ void main() {
   test('转录弹层移动端分支以 isDismissible: false 打开', () {
     // 移动端分支在桌面测试宿主上走不到（isDesktopPlatform 读 Platform），
     // 这里钉住调用参数。
-    final String source = File(
+    final DartSource ast = DartSource.file(
       'lib/src/media/audiobook/asr_transcribe_sheet.dart',
-    ).readAsStringSync();
-    final RegExp call = RegExp(
-      r'adaptiveModalSheet<String>\(([^;]*?)\);',
-      dotAll: true,
     );
-    final Iterable<RegExpMatch> matches = call.allMatches(source);
-    expect(matches, isNotEmpty);
-    for (final RegExpMatch m in matches) {
-      expect(m.group(1), contains('isDismissible: false'));
+    final List<MethodInvocation> calls = <MethodInvocation>[
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(ast.unit))
+        if (call.methodName.name == 'adaptiveModalSheet' &&
+            call.typeArguments?.arguments.length == 1 &&
+            call.typeArguments!.arguments.single.toSource() == 'String')
+          call,
+    ];
+    expect(calls, isNotEmpty);
+    for (final MethodInvocation call in calls) {
+      final Expression? isDismissible = namedArgumentOf(call, 'isDismissible');
+      expect(
+        isDismissible is BooleanLiteral && !isDismissible.value,
+        isTrue,
+        reason: 'adaptiveModalSheet<String> 必须传 isDismissible: false',
+      );
     }
   });
 }

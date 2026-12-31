@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-916 源码守卫（vendored media_kit 补丁，移动版 material.dart）：
 /// 「显示控制条」必须走 `GestureDetector.onTap`（手势竞技场裁决后才触发），
 /// **不得**退回到裸 `Listener(onPointerDown: ... => onTap())` / `_handlePointerDown`
@@ -53,12 +55,7 @@ void main() {
       reason: 'TODO-916：控制条 toggle 必须迁到竞技场裁决后的 onTap',
     );
     // BUG-3517：_handleSurfaceTap 只在按下落在控件区时续命，其余照常委托 onTap()。
-    final int surfaceTap = src.indexOf('void _handleSurfaceTap()');
-    expect(surfaceTap, greaterThanOrEqualTo(0));
-    final String surfaceTapBody = src.substring(
-      surfaceTap,
-      src.indexOf('\n  }\n', surfaceTap),
-    );
+    final String surfaceTapBody = DartSource(src).bodyCode('_handleSurfaceTap');
     expect(
       surfaceTapBody.contains('onTap();'),
       isTrue,

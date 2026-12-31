@@ -4,19 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('production character geometry rejects empty WebKit caret origins', () {
     final String shell = readerEngineModeJs(ReaderViewMode.paginated);
     // BUG-3431：characterAnchorRect 在空 caret 盒时委托给 characterGlyphRect（量起点那个字
     // 自己的字形盒），两者要一起取出来跑；只取前者会在 node 里撞 `not a function`。
-    String property(String name) {
-      final int start = shell.indexOf('$name: function(range) {');
-      final int end = shell.indexOf('\n  },', start);
-      expect(start, isNonNegative, reason: '$name missing from the shell');
-      expect(end, greaterThan(start));
-      return shell.substring(start, end + 4);
-    }
+    String property(String name) =>
+        methodBody(shell, '$name: function(range)', lexicon: SourceLexicon.js);
 
     final String object =
         '{${property('characterAnchorRect')},\n'

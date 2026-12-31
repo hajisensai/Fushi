@@ -1439,7 +1439,7 @@ class MusicCoverStorageOwner extends CoverStorageOwner {
   static const String kWireKind = 'musicCover';
 
   @override
-  StorageArea get area => AppStorageArea.musicCovers;
+  StorageArea get area => EngineStorageArea.musicCovers;
 
   @override
   String get wireKind => kWireKind;

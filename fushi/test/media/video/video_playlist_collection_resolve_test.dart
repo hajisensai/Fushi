@@ -14,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 FushiDatabase _memoryDb() {
@@ -161,30 +162,33 @@ void main() {
     String read(String rel) => compactCode(File(rel).readAsStringSync());
 
     test('调用方未给合集 id 时由共享入口解析后再推路由', () {
-      final String src = read(
+      final DartSource src = DartSource.file(
         'lib/src/pages/implementations/home_video_page.dart',
       );
-      final int start = src.indexOf('Future<void>openLocalVideoBook({');
-      expect(start, greaterThanOrEqualTo(0));
-      // 归档分支先推详情页并返回。定位播放器自己的 push，防止把详情页的
-      // mounted 检查当成异步解析合集之后的检查。
-      final int player = src.indexOf('VideoFushiPage.neutralized(', start);
-      expect(player, greaterThan(start));
-      final int push = src.lastIndexOf('Navigator.push(', player);
-      expect(push, greaterThan(start));
-      final String head = src.substring(start, push);
+      final String body = compactCode(src.bodyCode('openLocalVideoBook'));
       expect(
-        head,
-        endsWith(
+        body,
+        contains(
           'playlistCollectionId??awaitresolveVideoPlaylistCollectionId('
-          'repo:repo,bookUid:bookUid);if(!context.mounted)return;await',
+          'repo:repo,bookUid:bookUid);if(!context.mounted)return;awaitNavigator.push(',
         ),
       );
-      final int end = src.indexOf(')', player);
-      expect(end, greaterThan(player));
+      final push = callsNamed(
+        src.body('openLocalVideoBook'),
+        'push',
+      ).singleWhere((call) => callsNamed(call, 'neutralized').isNotEmpty);
+      final player = callsNamed(push, 'neutralized').singleWhere(
+        (call) => call.toSource().startsWith('VideoFushiPage.neutralized('),
+      );
       expect(
-        src.substring(player, end),
-        contains('playlistCollectionId:collectionId,'),
+        namedArgumentOf(player, 'playlistCollectionId')?.toSource(),
+        'collectionId',
+      );
+      expect(
+        body,
+        contains(
+          'if(!context.mounted)return;await${compactCode(src.code(push))}',
+        ),
       );
     });
 

@@ -51,6 +51,7 @@ AppPopupBridgeHost testPopupHost({
           onScrolledToBottom: onScrolledToBottom,
           forwardScrollToHost: false,
           onTopPullReleased: null,
+          onSideSwipeReleased: null,
           onContentMetrics: null,
         ),
 );

@@ -1,8 +1,11 @@
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   // Regression: in lyrics mode the WebView holds LyricsModeHtml, which has no
   // fushiReader paginator. A keyboard/gamepad/volume page-turn funnels through
   // _paginate(); without an early bail it no-ops in JS, is misread as a page
@@ -11,14 +14,7 @@ void main() {
   // must bail on _lyrics.mode before touching the paginator — the single choke
   // point the swipe handlers (onSwipe/onBoundarySwipe) already guard.
   test('_paginate bails in lyrics mode before invoking the paginator', () {
-    final String source = readReaderPageSource();
-
-    final String paginate = _functionSource(
-      source,
-      // TODO-737: _paginate 签名改多行（加 {int throttleMs = 0}），标记收窄到方法首行。
-      '  Future<void> _paginate(',
-      '  // ── Image Viewer',
-    );
+    final String paginate = readerPage.declarationCode('_paginate');
 
     expect(
       paginate,
@@ -36,12 +32,4 @@ void main() {
       reason: 'the _lyrics.mode guard must precede the paginator invocation',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

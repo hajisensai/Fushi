@@ -54,7 +54,7 @@ ${host === 'doc' ? `document.documentElement.style.zoom = '${zoom}';` : `
 const host = document.getElementById('fushi-popup-host');
 host.style.cssText = 'position:fixed;left:0;top:0;width:${width / zoom}px;height:${height / zoom}px;overflow-y:auto;zoom:${zoom};background:#fff';
 const shadow = host.attachShadow({ mode: 'open' });
-shadow.innerHTML = '<style>' + ${esc(JSON.stringify(css))} + '#entries-container{position:static!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;zoom:1!important}</style><div id="entries-container" class="${cls}"></div>';
+shadow.innerHTML = '<style>#entries-container{--background-color:#fff;--text-color:#222}' + ${esc(JSON.stringify(css))} + '#entries-container{position:static!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;zoom:1!important}</style><div id="entries-container" class="${cls}"></div>';
 window.__fushiRoot = shadow;`}
 </script>
 <script>${esc(read(path.join(dir, 'dict-media.js')))}</script>
@@ -306,6 +306,31 @@ add('icons-flip', {}, `
 await ready(3); const a = btn('top').innerHTML; d.documentElement.className = 'fushi-apple'; await sleep(80);
 return { changed: a !== btn('top').innerHTML, sf: !!btn('top').querySelector('.fushi-sf-icon') };`,
 (r) => eq(r, { changed: true, sf: true }, 'Apple 字形'));
+
+// 反馈 fypA6aWBRE：跳转按钮不许再铺一条整宽白底。外层透明、不接点击，只有胶囊自己有底色、接点击，
+// 胶囊旁边的正文点得到；M3E 与墨水屏、收起与展开都一样。
+const SKIN_CHECK = `
+await ready(3);
+const look = () => {
+  const p = bar().querySelector('.fushi-nav-pill');
+  const r = p.getBoundingClientRect();
+  const hit = (x, y) => { const e = root().elementFromPoint(x, y); return !!e && bar().contains(e); };
+  const y = (r.top + r.bottom) / 2;
+  return {
+    bar: [w.getComputedStyle(bar()).backgroundColor, w.getComputedStyle(bar()).borderTopWidth],
+    solid: w.getComputedStyle(p, '::before').backgroundColor !== 'rgba(0, 0, 0, 0)',
+    inside: hit((r.left + r.right) / 2, y), beside: hit(r.left - 12, y), above: hit((r.left + r.right) / 2, r.top - 12),
+  };
+};
+const folded = look(); await open(); return { folded, opened: look() };`;
+for (const host of ['doc', 'shadow']) {
+  for (const cls of ['fushi-m3e', 'eink']) {
+    add(`no-full-width-bar-${cls}-${host}`, { host, cls, width: 420 }, SKIN_CHECK, (r) => {
+      const want = { bar: ['rgba(0, 0, 0, 0)', '0px'], solid: true, inside: true, beside: false, above: false };
+      eq(r.folded, want, '收起'); eq(r.opened, want, '展开');
+    });
+  }
+}
 
 const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);
 const driver = await launchChromeDriver();

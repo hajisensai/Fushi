@@ -128,6 +128,9 @@ test('background：显式明暗随查词请求带 colorScheme；auto 不带', as
   sandbox.globalThis = sandbox;
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(BG_SRC, sandbox, { filename: 'background.js' });
   const ask = (msg) => new Promise((resolve) => { sandbox._onMessage(msg, { tab: { id: 1 } }, resolve); });
   await ask({ type: 'lookup', term: '世界' });
@@ -561,6 +564,9 @@ function loadBackgroundForStudy(opts) {
   sandbox.globalThis = sandbox;
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(BG_SRC, sandbox, { filename: 'background.js' });
   const ask = (msg, tabId) => new Promise((resolve) => {
     sandbox._onMessage(msg, tabId == null ? {} : { tab: { id: tabId } }, resolve);

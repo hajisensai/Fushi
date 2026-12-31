@@ -14,7 +14,10 @@ import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
+import 'package:html/parser.dart' as html_parser;
+
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/source_guard.dart';
 
 /// 歌词模式反馈批次：BUG-3279（竖排查词弹窗）/ BUG-3280（WebKit 竖排长句扫过
 /// 消失）/ BUG-3281（标点字形与正文不一致）/ BUG-3282（滚动掉帧）以及每本书
@@ -293,14 +296,17 @@ void main() {
     test('滚轮横竖排都接管成无极缓动，不再一格一跳', () {
       for (final bool vertical in <bool>[true, false]) {
         final String html = _html(vertical: vertical);
-        final int at = html.indexOf(
-          "window.addEventListener('wheel', function(e)",
-        );
-        expect(at, isNonNegative, reason: 'vertical=$vertical');
-        final String handler = html.substring(
-          at,
-          html.indexOf('}, {passive: false});', at),
-        );
+        final String script = html_parser
+            .parse(html)
+            .querySelectorAll('script')
+            .map((e) => e.text)
+            .join('\n');
+        final String handler = enclosingCallOf(
+          script,
+          "'wheel', function(e)",
+        ).text;
+        expect(handler, startsWith('window.addEventListener('));
+        expect(handler, contains('{passive: false}'));
         expect(handler, contains('e.preventDefault();'));
         expect(handler, contains('_lyWheelTarget += px;'));
         expect(handler, contains('requestAnimationFrame(_lyWheelFrame)'));
@@ -308,10 +314,15 @@ void main() {
         final int direct = handler.indexOf(
           '_lySetAxisPos(s, _lyAxisPos(s) + px)',
         );
-        expect(direct, isNonNegative);
         expect(
-          handler.substring(0, direct),
-          contains('if (window.__lyricsReduceMotion ||'),
+          direct,
+          greaterThan(
+            anchorIndex(
+              handler,
+              'if (window.__lyricsReduceMotion ||',
+              lexicon: SourceLexicon.js,
+            ),
+          ),
         );
         // 不再只给竖排注册（横排原生滚轮同样逐格停顿）。
         expect(
@@ -325,10 +336,18 @@ void main() {
         contains('function __lyricsWheelStep(cur, target, dtMs, tauMs)'),
       );
       // 程序化回中接管时停掉在途滚轮动画。
-      final int center = html.indexOf('function scrollToCenter(');
+      final String center = methodBody(
+        html_parser
+            .parse(html)
+            .querySelectorAll('script')
+            .map((e) => e.text)
+            .join('\n'),
+        'function scrollToCenter(',
+        lexicon: SourceLexicon.js,
+      );
       expect(
-        html.substring(center, html.indexOf('var diff', center)),
-        contains('_lyWheelStop();'),
+        anchorIndex(center, '_lyWheelStop();', lexicon: SourceLexicon.js),
+        lessThan(anchorIndex(center, 'var diff', lexicon: SourceLexicon.js)),
       );
     });
   });

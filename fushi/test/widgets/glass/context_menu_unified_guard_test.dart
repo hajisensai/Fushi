@@ -91,7 +91,7 @@ ArgumentList? _argsOf(AstNode node) => switch (node) {
 /// `A.named(…)` 在未解析语法树里是接收者为 `A` 的 [MethodInvocation]。
 String? _constructedType(AstNode node) {
   if (node is InstanceCreationExpression) {
-    return node.constructorName.type.name.lexeme;
+    return constructedNameOf(node).type;
   }
   if (node is MethodInvocation) {
     if (isBareCall(node)) return node.methodName.name;
@@ -225,7 +225,7 @@ class _Corpus {
     for (final InstanceCreationExpression c
         in nodesOf<InstanceCreationExpression>(f.unit)) {
       callsByName
-          .putIfAbsent(c.constructorName.type.name.lexeme, () => <_CallSite>[])
+          .putIfAbsent(constructedNameOf(c).type, () => <_CallSite>[])
           .add(_CallSite(f, c.argumentList));
     }
   }

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2901：截屏识字的选取层点一个字就被拆掉（`onSelectionTap` 末尾 `finishFlow()`），
 /// 查下一个词得重新截屏、重新过授权框；选取层本身整屏压暗 + 每行实线框，满屏蓝框
 /// 盖住要读的字。
@@ -24,22 +26,12 @@ void main() {
   ).readAsStringSync();
   final String machine = File('$root/ScreenOcrSession.kt').readAsStringSync();
 
-  String body(String src, String start, String end) {
-    final int from = src.indexOf(start);
-    expect(from, isNonNegative, reason: '找不到 $start');
-    final int to = src.indexOf(end, from + start.length);
-    expect(to, greaterThan(from), reason: '找不到 $end');
-    return src.substring(from, to);
-  }
+  String body(String src, String start) => methodBody(src, start);
 
   test(
     'tapping a glyph launches the popup with a session and keeps the flow',
     () {
-      final String tap = body(
-        service,
-        'private void onSelectionTap',
-        'private void setSelectionHidden',
-      );
+      final String tap = body(service, 'private void onSelectionTap');
       expect(tap, contains('BackgroundActivityLauncher.start(this, intent)'));
       expect(
         tap,
@@ -63,7 +55,6 @@ void main() {
       final String receiver = body(
         service,
         'private final BroadcastReceiver lookupReceiver',
-        'private static ScreenOcrLookupEvent lookupEventOf',
       );
       expect(receiver, contains('session.onLookupEvent('));
       expect(
@@ -78,23 +69,27 @@ void main() {
         isNot(contains('private long sessionId')),
         reason: '会话号只有状态机一份，Service 不留第二份',
       );
-      // 终点用函数自己的兜底 return：签名里的参数就带 @Nullable，拿它当终点
-      // 只会切出签名一行。
+
       final String mapping = body(
         service,
         'private static ScreenOcrLookupEvent lookupEventOf',
-        'return null;',
       );
       expect(mapping, contains('ACTION_LOOKUP_SHOWN.equals(action)'));
       expect(mapping, contains('ACTION_LOOKUP_CLOSED.equals(action)'));
       expect(mapping, contains('ACTION_LOOKUP_LEFT.equals(action)'));
+      for (final String action in <String>[
+        'ACTION_LOOKUP_SHOWN',
+        'ACTION_LOOKUP_CLOSED',
+        'ACTION_LOOKUP_LEFT',
+      ]) {
+        expect(
+          mapping.indexOf('return null;'),
+          greaterThan(mapping.indexOf('$action.equals(action)')),
+        );
+      }
       expect(service, contains('ContextCompat.RECEIVER_NOT_EXPORTED'));
 
-      final String hide = body(
-        service,
-        'private void setSelectionHidden',
-        'private void removeSelectionView',
-      );
+      final String hide = body(service, 'private void setSelectionHidden');
       expect(hide, contains('FLAG_NOT_TOUCHABLE'));
       expect(hide, contains('FLAG_NOT_FOCUSABLE'));
       expect(hide, contains('updateViewLayout'));
@@ -106,18 +101,18 @@ void main() {
     () {
       // 查词窗 configChanges 含 orientation|screenSize，在它里面转屏不会走 LEFT：选取层
       // 必须自己记住截屏时的几何，变了就收尾，不把竖屏定格帧盖到横屏上。
-      final String capture = body(
-        service,
-        'private void startCapture',
-        'captureThread = new HandlerThread',
-      );
+      final String capture = body(service, 'private void startCapture');
       expect(capture, contains('session.onCaptureStarted('));
-      expect(capture, contains('displayRotation()'));
-      final String config = body(
-        service,
-        'public void onConfigurationChanged',
-        'public void onDestroy',
+      expect(
+        capture.indexOf('captureThread = new HandlerThread'),
+        greaterThan(capture.indexOf('session.onCaptureStarted(')),
       );
+      expect(
+        capture.indexOf('captureThread = new HandlerThread'),
+        greaterThan(capture.indexOf('displayRotation()')),
+      );
+      expect(capture, contains('displayRotation()'));
+      final String config = body(service, 'public void onConfigurationChanged');
       expect(
         config,
         contains('session.onConfigurationChanged(currentScreenIdentity())'),
@@ -125,15 +120,14 @@ void main() {
       final String identity = body(
         service,
         'private ScreenOcrSelectionSession.ScreenIdentity currentScreenIdentity',
-        'private String label',
       );
       expect(identity, contains('realScreenBounds()'));
-      expect(identity, contains('getRotation()'));
-      final String closed = body(
-        machine,
-        'ScreenOcrLookupEvent.CLOSED ->',
-        'ScreenOcrLookupEvent.LEFT ->',
+      expect(identity, contains('displayRotation()'));
+      expect(
+        body(service, 'private int displayRotation'),
+        contains('getRotation()'),
       );
+      final String closed = body(machine, 'ScreenOcrLookupEvent.CLOSED ->');
       expect(
         closed.indexOf('matchesCapture(current)'),
         lessThan(closed.indexOf('setHidden(false)')),
@@ -145,24 +139,24 @@ void main() {
   test('the popup feeds its lifecycle to the reporter state machine', () {
     expect(activity, contains('const val EXTRA_SCREEN_OCR_SESSION'));
     expect(
-      body(activity, 'override fun onCreate', 'override fun'),
+      body(activity, 'override fun onCreate'),
       contains('screenOcrReporter.onCreate('),
     );
     expect(
-      body(activity, 'override fun onNewIntent', 'private fun'),
+      body(activity, 'override fun onNewIntent'),
       contains('screenOcrReporter.onNewIntent('),
       reason: '别的入口复用查词窗时，原截图会话必须收尾',
     );
     expect(
-      body(activity, 'override fun onResume', 'override'),
+      body(activity, 'override fun onResume'),
       contains('screenOcrReporter.onResume()'),
     );
     expect(
-      body(activity, 'override fun onPause', 'override'),
+      body(activity, 'override fun onPause'),
       contains('screenOcrReporter.onPause(isFinishing)'),
     );
     expect(
-      body(activity, 'override fun onStop', 'private fun'),
+      body(activity, 'override fun onStop'),
       contains('screenOcrReporter.onStop(isFinishing)'),
     );
     expect(
@@ -170,11 +164,7 @@ void main() {
       isNot(contains('private var screenOcrSession')),
       reason: '会话号只有 ScreenOcrLookupReporter 一份',
     );
-    final String send = body(
-      activity,
-      'private fun reportScreenOcr',
-      'override fun onDestroy',
-    );
+    final String send = body(activity, 'private fun reportScreenOcr');
     expect(send, contains('ScreenOcrService.ACTION_LOOKUP_SHOWN'));
     expect(send, contains('ScreenOcrService.ACTION_LOOKUP_CLOSED'));
     expect(send, contains('ScreenOcrService.ACTION_LOOKUP_LEFT'));
@@ -201,11 +191,7 @@ void main() {
   test('a dead popup process cannot strand the hidden overlay', () {
     // 选取层隐藏后，:popup 进程崩了就发不出 CLOSED / LEFT：只能靠 Binder 死亡通知收尾，
     // 否则选取层永远藏着、流程锁不解、悬浮球回不来。
-    final String shown = body(
-      machine,
-      'ScreenOcrLookupEvent.SHOWN ->',
-      'ScreenOcrLookupEvent.CLOSED ->',
-    );
+    final String shown = body(machine, 'ScreenOcrLookupEvent.SHOWN ->');
     final int watch = shown.indexOf('watchLookupToken(token)');
     expect(watch, isNonNegative);
     expect(
@@ -215,43 +201,41 @@ void main() {
     );
     expect(service, contains('token.linkToDeath('));
     expect(service, contains('session.onLookupProcessDied()'));
-    final String finish = body(
-      service,
-      'private void finishFlow()',
-      'stopSelf()',
-    );
+    final String finish = body(service, 'private void finishFlow()');
     expect(finish, contains('session.reset()'));
     expect(finish, contains('unwatchLookupToken()'));
+    expect(
+      finish.indexOf('stopSelf()'),
+      greaterThan(finish.indexOf('session.reset()')),
+    );
+    expect(
+      finish.indexOf('stopSelf()'),
+      greaterThan(finish.indexOf('unwatchLookupToken()')),
+    );
     expect(activity, contains('putBinder(ScreenOcrService.EXTRA_LOOKUP_TOKEN'));
   });
 
   test(
     'recognition finishing after the flow ended does not show an overlay',
     () {
-      final String recognize = body(
-        service,
-        'private void recognize',
-        'private static List<ScreenOcrLayout.Line> toLines',
-      );
-      final int success = recognize.indexOf('addOnSuccessListener');
-      final int guard = recognize.indexOf('if (stale(flow))', success);
-      expect(guard, greaterThan(success));
+      final String recognize = body(service, 'private void recognizeWithMlKit');
+      expect(recognize, contains('addOnSuccessListener'));
+      expect(recognize, contains('showRecognized('));
+      final String show = body(service, 'private void showRecognized');
+      final int guard = show.indexOf('if (stale(flow))');
+      expect(guard, isNonNegative);
       // 过期 = 流程已收尾，或已换成下一次流程（BUG-4790：通知上取消后识别器晚到的结果）。
       expect(
         service,
         contains('return finished || !recognition.isCurrent(flow);'),
       );
-      expect(recognize.indexOf('showSelection(lines)'), greaterThan(guard));
+      expect(show.indexOf('showSelection(lines)'), greaterThan(guard));
     },
   );
 
   test('the selection layer draws the frozen frame without dimming or a box '
       'around every line', () {
-    final String draw = body(
-      service,
-      'protected void onDraw',
-      'private float topInset',
-    );
+    final String draw = body(service, 'protected void onDraw');
     expect(draw, contains('canvas.drawBitmap(frame'));
     expect(draw, isNot(contains('dimPaint')));
     expect(service, isNot(contains('0x33000000')));
@@ -266,21 +250,15 @@ void main() {
   // 反馈 Z0JMfFZXQ9：满屏文字时「点空白处关闭」没有空白可点，点哪都查词。顶部提示条
   // 带 ✕、整条是关闭按钮，且必须先于行命中判断（否则压在它下面的行照样查词）。
   test('the top hint chip closes the selection layer before any line hit', () {
-    final String tap = body(
-      service,
-      'private void onSelectionTap',
-      'private void setSelectionHidden',
-    );
+    final String tap = body(service, 'private void onSelectionTap');
     final int close = tap.indexOf('selectionView.hitsCloseChip(rawX, rawY)');
     final int hit = tap.indexOf('ScreenOcrLayout.hitLine(');
     expect(close, isNonNegative, reason: '点顶部 ✕ 条要收尾');
     expect(hit, greaterThan(close), reason: '关闭条优先于压在它下面的文字行');
-    expect(tap.substring(close, hit), contains('finishFlow()'));
-    final String chip = body(
-      service,
-      'private void drawCloseChip',
-      'boolean hitsCloseChip',
-    );
+    final String closeBlock = balancedBlockFrom(tap, close);
+    expect(close + closeBlock.length, lessThanOrEqualTo(hit));
+    expect(closeBlock, contains('finishFlow()'));
+    final String chip = body(service, 'private void drawCloseChip');
     // 命中区补足 48dp 触控目标，文字过长省略号截断而不是把 ✕ 挤出屏。
     expect(chip, contains('CLOSE_MIN_TOUCH_DP'));
     expect(chip, contains('TextUtils.ellipsize'));

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchPatternCase;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 
 /// PR#914 阻塞②：per-book 统计（`statistics_*.json`）的两条调用点必须与全量 sweep
 /// 一样分通道。
@@ -28,15 +31,18 @@ void main() {
       // syncExitedBookOnChannel。互联通道在里面直接走 live 进度、不再写 per-book
       // 统计文件（host 从不读回）；云通道的门控断言跟着落到这个函数上。通道分叉是
       // 对 SyncRemoteChannel 的穷尽 switch（架构重构 B1），互联分支是 LiveHostChannel。
-      final String body = _functionSource(
-        _readSource('lib/src/sync/sync_auto_trigger.dart'),
-        'Future<SyncConflict?> syncExitedBookOnChannel({',
-        'Future<void> _runAutoSync({',
+      final DartSource trigger = DartSource.file(
+        'lib/src/sync/sync_auto_trigger.dart',
       );
-      final String interconnectBranch = _functionSource(
-        body,
-        'case LiveHostChannel(',
-        'final ChannelSyncFlags flags',
+      final String body = trigger.bodyCode('syncExitedBookOnChannel');
+      final String interconnectBranch = trigger.code(
+        nodesOf<SwitchPatternCase>(
+          trigger.body('syncExitedBookOnChannel'),
+        ).singleWhere(
+          (SwitchPatternCase branch) => branch.guardedPattern.pattern
+              .toSource()
+              .startsWith('LiveHostChannel('),
+        ),
       );
       expect(
         interconnectBranch,
@@ -70,24 +76,16 @@ void main() {
       // 应用逻辑已从对话框 State 的 _applyChoices 抽成顶层
       // applySyncCompareChoices，供设置页对话框与控制通道（`fushi_cli sync
       // compare`）共用。守卫跟着走两段：对话框必须委托给它，门控断言落在它身上。
-      final String source = _readSource(
+      final DartSource source = DartSource.file(
         'lib/src/sync/sync_compare_dialog.dart',
       );
-      final String dialogApply = _functionSource(
-        source,
-        '  Future<void> _applyChoices() async {',
-        '  Future<void> _downloadRemoteOnlyFromRow(',
-      );
+      final String dialogApply = source.bodyCode('_applyChoices');
       expect(
         dialogApply,
         contains('await applySyncCompareChoices('),
         reason: '对话框的应用必须走共享实现，不得在 State 里另抄一份门控',
       );
-      final String body = _functionSource(
-        source,
-        'Future<SyncCompareApplyResult> applySyncCompareChoices({',
-        'Future<bool> _applyLiveProgressChoice({',
-      );
+      final String body = source.bodyCode('applySyncCompareChoices');
 
       expect(
         body,
@@ -117,11 +115,12 @@ void main() {
       // 退出书仍把 per-book 统计 PUT 给互联 host」这条路径不再可写（逐项禁用的文件箱
       // 操作名由 sync_remote_channel_guard_test 钉住）。这里钉两半：文件箱接口确有这条
       // 通道（否则上面两条守卫在守一个不存在的路径），互联会话不是文件箱。
-      final String syncBackend = _readSource('lib/src/sync/sync_backend.dart');
-      final String fileBox = _functionSource(
-        syncBackend,
-        'abstract class SyncBackend extends SyncRemote {',
-        '\n}\n',
+      final String fileBox = DartSource.file(
+        'lib/src/sync/sync_backend.dart',
+      ).typeCode('SyncBackend');
+      expect(
+        fileBox,
+        contains('abstract class SyncBackend extends SyncRemote'),
       );
       expect(fileBox, contains('Future<void> updateStatsFile({'));
       expect(fileBox, contains('Future<SyncFileTrio> listSyncFiles('));
@@ -137,22 +136,18 @@ void main() {
       // BUG-4004 之后三件套装配收敛到 sync_utils 的 syncFileTrioFromFiles（各后端
       // listSyncFiles 与快照 trioFor 的唯一装配点）。链路两跳都钉：mixin 的
       // listSyncFiles 必须委托给它，它必须把 statistics_ 前缀解进 statistics 槽。
-      final String listSyncFiles = _functionSource(
-        _readSource('lib/src/sync/webdav_path_backend_mixin.dart'),
-        'Future<SyncFileTrio> listSyncFiles(String folderId) async {',
-        '\n  }\n',
-      );
+      final String listSyncFiles = DartSource.file(
+        'lib/src/sync/webdav_path_backend_mixin.dart',
+      ).bodyCode('listSyncFiles');
       expect(
         listSyncFiles,
         contains('return syncFileTrioFromFiles(files);'),
         reason: 'mixin 的 listSyncFiles 必须走唯一装配点，否则 statistics 槽来源不明',
       );
 
-      final String assemble = _functionSource(
-        _readSource('lib/src/sync/sync_utils.dart'),
-        'SyncFileTrio syncFileTrioFromFiles(',
-        '\n);\n',
-      );
+      final String assemble = DartSource.file(
+        'lib/src/sync/sync_utils.dart',
+      ).bodyCode('syncFileTrioFromFiles');
       expect(
         assemble,
         contains("statistics: findSyncFileByPrefix(files, 'statistics_')"),
@@ -166,14 +161,4 @@ String _readSource(String relativePath) {
   final File file = File(relativePath);
   expect(file.existsSync(), isTrue, reason: '源文件不存在：$relativePath');
   return file.readAsStringSync().replaceAll('\r\n', '\n');
-}
-
-/// 切出 [start] 到 [end] 之间的函数体。两个标记都必须存在，否则守卫会静默扫空区间、
-/// 让负向断言真空通过（与 `interconnect_channel_consumers_test` 同一范式）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: '缺起始标记：$start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: '缺结束标记：$end');
-  return source.substring(startIndex, endIndex);
 }

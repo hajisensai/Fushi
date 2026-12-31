@@ -2,11 +2,26 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        ArgumentList,
+        AstNode,
+        Comment,
+        CompilationUnit,
+        Expression,
+        FunctionDeclaration,
+        MethodDeclaration,
+        MethodInvocation,
+        SimpleIdentifier;
+import 'package:analyzer/dart/ast/token.dart' show Token;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 反馈 3aFpRYC6a1 / jYEPxVSrts / iH6RY1kqQn：关了「制卡提示」开关仍在弹。
@@ -131,103 +146,89 @@ void main() {
   });
 
   group('源码守卫：制卡结果只从过开关的出口说', () {
-    /// 出现在调用实参里就说明这是一条制卡结果通知。
-    const List<String> mineMarkers = <String>[
-      'mineToastSeverity(',
-      'mineToastPalette(',
-      'describeMineOutcome(',
-      'described.',
-      'MineToastStatus.',
-      't.card_duplicate',
-      't.card_exported',
-      't.card_overwritten',
-      't.card_mining_pending',
-      't.video_remote_mined',
-      't.anki_pending_mine_queued',
-    ];
+    const Set<String> mineCallMarkers = <String>{
+      'mineToastSeverity',
+      'mineToastPalette',
+      'describeMineOutcome',
+    };
+    const Set<String> mineReceiverMarkers = <String>{
+      'described',
+      'MineToastStatus',
+    };
+    const Set<String> mineI18nKeys = <String>{
+      'card_duplicate',
+      'card_exported',
+      'card_overwritten',
+      'card_mining_pending',
+      'video_remote_mined',
+      'anki_pending_mine_queued',
+    };
 
-    int matchingParen(String masked, int open) {
-      int depth = 0;
-      for (int i = open; i < masked.length; i++) {
-        final String c = masked[i];
-        if (c == '(') depth++;
-        if (c == ')') {
-          depth--;
-          if (depth == 0) return i;
-        }
-      }
-      return masked.length - 1;
-    }
-
-    /// [callee] 每一次调用的实参源码（注释与字符串内容已掩掉）。
-    Iterable<({int offset, String args})> callArgs(
-      String masked,
-      RegExp callee,
-    ) sync* {
-      for (final RegExpMatch m in callee.allMatches(masked)) {
-        final int open = m.end - 1;
-        yield (
-          offset: m.start,
-          args: masked.substring(open, matchingParen(masked, open) + 1),
-        );
-      }
-    }
-
-    /// `_showMineOsd` 本身就是那个出口，它内部的 `_showOsd` 豁免。
-    (int, int)? showMineOsdBody(String masked) {
-      final int start = masked.indexOf('void _showMineOsd(');
-      if (start < 0) return null;
-      final int open = masked.indexOf('{', start);
-      int depth = 0;
-      for (int i = open; i < masked.length; i++) {
-        if (masked[i] == '{') depth++;
-        if (masked[i] == '}') {
-          depth--;
-          if (depth == 0) return (open, i);
+    /// 实参的 token 流里第一处制卡结果标记（注释不在流里，插值里的代码在）。i18n key
+    /// 按前缀认：`t.card_exported(deck: …)` 与 `t.card_exported_no_deck` 都是。
+    String? findMineMarker(ArgumentList args) {
+      final Token end = args.endToken;
+      for (Token t = args.beginToken; t != end; t = t.next!) {
+        final String name = t.lexeme;
+        final String next = t.next!.lexeme;
+        if (next == '(' && mineCallMarkers.contains(name)) return '$name(';
+        if (next != '.') continue;
+        if (mineReceiverMarkers.contains(name)) return '$name.';
+        if (name == 't') {
+          final String key = t.next!.next!.lexeme;
+          if (mineI18nKeys.any(key.startsWith)) return 't.$key';
         }
       }
       return null;
     }
 
+    /// `_showMineOsd` 本身就是那个出口，它内部的 `_showOsd` 豁免。
+    bool isInsideShowMineOsd(AstNode node) {
+      for (AstNode? p = node.parent; p != null; p = p.parent) {
+        if (p is MethodDeclaration && p.name.lexeme == '_showMineOsd') {
+          return true;
+        }
+        if (p is FunctionDeclaration && p.name.lexeme == '_showMineOsd') {
+          return true;
+        }
+      }
+      return false;
+    }
+
     test('lib/ 下没有直接 FushiToast.show / _showOsd 说制卡结果', () {
-      // `FushiToast.show(`，但不是 `showMine(`。
-      final RegExp toastShow = RegExp(r'FushiToast\s*\.\s*show\s*\(');
-      final RegExp osdShow = RegExp(r'(?<![\w])_showOsd\s*\(');
       final List<String> offenders = <String>[];
       int scannedToastCalls = 0;
       for (final SourceFile f in dartSourcesUnder('lib')) {
-        final String masked = f.maskedCode;
-        final (int, int)? exempt = showMineOsdBody(masked);
-        for (final (RegExp, String) callee in <(RegExp, String)>[
-          (toastShow, 'FushiToast.show'),
-          (osdShow, '_showOsd'),
-        ]) {
-          for (final ({int offset, String args}) call in callArgs(
-            masked,
-            callee.$1,
-          )) {
-            if (callee.$2 == 'FushiToast.show') scannedToastCalls++;
-            if (exempt != null &&
-                call.offset > exempt.$1 &&
-                call.offset < exempt.$2) {
-              continue;
-            }
-            final String? hit = mineMarkers
-                .where(call.args.contains)
-                .cast<String?>()
-                .firstWhere((_) => true, orElse: () => null);
-            if (hit != null) {
-              final int line =
-                  '\n'.allMatches(masked.substring(0, call.offset)).length + 1;
-              offenders.add('${f.path}:$line ${callee.$2}(… $hit …)');
-            }
+        if (!f.text.contains('FushiToast') && !f.text.contains('_showOsd')) {
+          continue;
+        }
+        final CompilationUnit unit = f.unit;
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+          if (call.thisOrAncestorOfType<Comment>() != null) continue;
+          final Expression? recv = receiverOf(call);
+          final String? calleeLabel;
+          if (call.methodName.name == 'show' &&
+              recv is SimpleIdentifier &&
+              recv.name == 'FushiToast') {
+            calleeLabel = 'FushiToast.show';
+            scannedToastCalls++;
+          } else if (call.methodName.name == '_showOsd') {
+            calleeLabel = '_showOsd';
+          } else {
+            continue;
+          }
+          if (isInsideShowMineOsd(call)) continue;
+          final String? hit = findMineMarker(call.argumentList);
+          if (hit != null) {
+            final int line = unit.lineInfo.getLocation(call.offset).lineNumber;
+            offenders.add('${f.path}:$line $calleeLabel(… $hit …)');
           }
         }
       }
       expect(
         scannedToastCalls,
         greaterThan(300),
-        reason: '扫描面失效（路径 / 正则变了）会让守卫恒绿',
+        reason: '扫描面失效（路径 / AST 判据变了）会让守卫恒绿',
       );
       expect(
         offenders,

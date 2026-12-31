@@ -1,9 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_screenshot_filename.dart';
 
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('videoScreenshotBaseName', () {
@@ -104,93 +105,124 @@ void main() {
   });
 
   group('_saveScreenshot 源码守卫', () {
-    final String page = readVideoFushiSource();
-    final int start = page.indexOf(
-      'Future<void> _saveScreenshot({bool withSubtitles',
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
     );
-    late final String body;
 
-    setUpAll(() {
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '两条截图快捷键必须仍汇到同一个 _saveScreenshot',
-      );
-      final int end = page.indexOf('String _screenshotSourceOf({', start);
-      expect(end, greaterThan(start), reason: '_saveScreenshot 后续方法边界应稳定可截取');
-      body = page.substring(start, end);
-    });
+    final FunctionBody save = page.body('_saveScreenshot');
+    final FunctionBody shortcuts = page.body('_buildVideoShortcutActions');
+    final FunctionBody dialog = page.body('_saveScreenshotViaDialog');
+    final FunctionBody compose = page.body('_composeScreenshotWithSubtitles');
+    final FunctionBody frame = page.body('_composeSubtitleFrame');
+    final FunctionBody clipboard = page.body('_copyScreenshotToClipboard');
+    final FunctionBody directory = page.body('_writeScreenshotToDirectory');
 
-    test('桌面保存对话框和移动分享临时文件都使用新截图 basename', () {
-      expect(body.contains('videoScreenshotBaseName('), isTrue);
-      expect(body.contains('uniqueVideoScreenshotBaseName('), isTrue);
+    test('桌面保存和移动分享使用同一去重文件名，MIME 跟随扩展名', () {
       expect(
-        body.contains('fileName: uniqueName'),
-        isTrue,
-        reason: '桌面 save dialog 默认名必须来自新命名 helper',
+        callsNamed(
+          variableInitializerIn(save, 'screenshotName'),
+          'videoScreenshotBaseName',
+        ),
+        hasLength(1),
       );
       expect(
-        body.contains("mimeType: extension == 'png'"),
-        isTrue,
-        reason: '带字幕截图产物是 PNG，分享的 MIME 必须跟着扩展名走',
+        callsNamed(
+          variableInitializerIn(dialog, 'uniqueName'),
+          'uniqueVideoScreenshotBaseName',
+        ),
+        hasLength(1),
       );
+      final Expression picker = callsNamed(dialog, 'saveFile').single;
+      expect(namedArgumentOf(picker, 'fileName')?.toSource(), 'uniqueName');
+      final Expression share = callsNamed(dialog, 'shareFiles').single;
+      expect(namedArgumentOf(share, 'subject')?.toSource(), 'uniqueName');
       expect(
-        body.contains('subject: uniqueName'),
-        isTrue,
-        reason: '移动端分享 subject 必须与临时文件 basename 一致',
-      );
-    });
-
-    test('三种去向各有一条真实分支', () {
-      expect(body.contains('VideoScreenshotDestination.clipboard'), isTrue);
-      expect(body.contains('VideoScreenshotDestination.directory'), isTrue);
-      expect(body.contains('VideoScreenshotDestination.ask'), isTrue);
-      expect(
-        body.contains('copyImageToClipboard('),
-        isTrue,
-        reason: '剪贴板分支必须真的调用写剪贴板入口，而不是只改个偏好',
-      );
-      expect(
-        body.contains('uniqueVideoScreenshotPath('),
-        isTrue,
-        reason: '直写目录分支必须走与对话框同一套重名计数后缀，否则连按会互相覆盖',
-      );
-      expect(
-        body.contains('t.video_screenshot_directory_unset'),
-        isTrue,
-        reason: '目录没设过必须提示并退回对话框，不能静默把文件丢到未知位置',
+        namedArgumentIn(share, 'mimeType').toSource(),
+        "extension == 'png' ? 'image/png' : 'image/jpeg'",
       );
     });
 
-    test('带字幕截图走 Dart 侧合成，不靠打开 libmpv 字幕', () {
-      expect(body.contains('composeScreenshotWithOverlays('), isTrue);
-      expect(
-        body.contains('_clipExportSubtitleRenderer()'),
-        isTrue,
-        reason: '字幕外观必须复用片段导出那套渲染器，不另起一套',
+    test('剪贴板、直写目录、询问三种去向分别执行，未设目录回退到对话框', () {
+      final SwitchStatement destinations = nodesOf<SwitchStatement>(
+        save,
+      ).single;
+      SwitchMember destination(String name) => destinations.members.singleWhere(
+        (SwitchMember member) => member.toSource().startsWith(
+          'case VideoScreenshotDestination.$name:',
+        ),
       );
       expect(
-        body.contains('sub-visibility'),
-        isFalse,
-        reason: '字幕由 Flutter overlay 画，截图合成不得去动 libmpv 的字幕可见性',
+        callsNamed(destination('clipboard'), '_copyScreenshotToClipboard'),
+        hasLength(1),
       );
+      expect(callsNamed(clipboard, 'copyImageToClipboard'), hasLength(1));
+      expect(
+        callsNamed(destination('ask'), '_saveScreenshotViaDialog'),
+        hasLength(1),
+      );
+      final IfStatement empty = nodesOf<IfStatement>(destination('directory'))
+          .singleWhere(
+            (IfStatement branch) =>
+                branch.expression.toSource() == 'directory.isEmpty',
+          );
+      expect(
+        countExpressions(
+          empty.thenStatement,
+          't.video_screenshot_directory_unset',
+        ),
+        1,
+      );
+      expect(
+        callsNamed(empty.thenStatement, '_saveScreenshotViaDialog'),
+        hasLength(1),
+      );
+      expect(
+        callsNamed(empty.elseStatement!, '_writeScreenshotToDirectory'),
+        hasLength(1),
+      );
+      expect(callsNamed(directory, 'uniqueVideoScreenshotPath'), hasLength(1));
+    });
+
+    test('带字幕截图复用片段渲染器并走 Dart 合成，不打开 libmpv 字幕', () {
+      expect(callsNamed(save, '_composeScreenshotWithSubtitles'), hasLength(1));
+      final Expression render = callsNamed(
+        compose,
+        '_composeSubtitleFrame',
+      ).single;
+      expect(countExpressions(render, '_clipExportSubtitleRenderer()'), 1);
+      expect(callsNamed(frame, 'composeScreenshotWithOverlays'), hasLength(1));
     });
 
     test('两条快捷键分别接到同一执行体的两种参数', () {
-      expect(
-        page.contains('_saveScreenshot(withSubtitles: false)'),
-        isTrue,
-        reason: '不带字幕那条必须显式传 false，语义不靠默认值隐含',
-      );
-      expect(page.contains('_saveScreenshot(withSubtitles: true)'), isTrue);
+      for (final bool subtitled in <bool>[false, true]) {
+        final String action = subtitled ? 'screenshotSubtitled' : 'screenshot';
+        expect(
+          countExpressions(
+            namedArgumentIn(shortcuts, action),
+            '_saveScreenshot(withSubtitles: $subtitled)',
+          ),
+          1,
+          reason: action,
+        );
+      }
     });
 
-    test('旧的固定 hibiki_视频名.jpg 默认名不再保留', () {
-      expect(
-        body.contains('hibiki_\${p.basenameWithoutExtension'),
-        isFalse,
-        reason: '旧命名同一视频多次截图默认同名，会覆盖/混淆',
-      );
+    test('截图处理链不改原生字幕可见性，也不回退到固定文件名', () {
+      for (final FunctionBody body in <FunctionBody>[
+        save,
+        compose,
+        frame,
+        page.body('_snapshotMiningSubtitles'),
+        clipboard,
+        directory,
+        dialog,
+      ]) {
+        expect(page.code(body), isNot(contains('sub-visibility')));
+        expect(
+          page.code(body),
+          isNot(contains(r'hibiki_${p.basenameWithoutExtension')),
+        );
+      }
     });
   });
 }

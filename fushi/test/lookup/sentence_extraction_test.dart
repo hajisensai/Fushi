@@ -201,6 +201,29 @@ void main() {
             'from the reader; re-sync the trailing-closer table',
       );
     });
+
+    test('Devanagari danda (।) and double danda (॥) terminate sentences', () {
+      const String text =
+          'पहला वाक्य। दूसरा वाक्य किताबें पढ़ता है। तीसरा॥ चौथा।';
+      final int selStart = text.indexOf('किताबें');
+      final SentenceExtractionResult res = extractSentenceAt(
+        text,
+        selStart,
+        'किताबें'.length,
+      );
+      expect(res.sentence, 'दूसरा वाक्य किताबें पढ़ता है।');
+      expect(
+        res.sentence.substring(res.selStart, res.selStart + res.selLen),
+        'किताबें',
+      );
+      final int thirdStart = text.indexOf('तीसरा');
+      final SentenceExtractionResult third = extractSentenceAt(
+        text,
+        thirdStart,
+        'तीसरा'.length,
+      );
+      expect(third.sentence, 'तीसरा॥');
+    });
   });
 }
 

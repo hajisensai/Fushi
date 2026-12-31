@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// 「下拉 = 手动同步」的接线守卫。
 ///
 /// 需求：书架 / 视频 / 词典三页下拉刷新时，除了刷新互联远端列表，还要跑一遍云备份 +
@@ -24,60 +26,39 @@ import 'package:test/test.dart';
 void main() {
   String read(String path) => File(path).readAsStringSync();
 
-  /// 截取 [src] 中从 [signature] 开始、长度 [span] 的片段（够覆盖一个短方法体）。
-  String bodyAfter(String src, String signature, {int span = 700}) {
-    final int start = src.indexOf(signature);
-    expect(start, isNonNegative, reason: '找不到 $signature');
-    final int end = (start + span) > src.length ? src.length : start + span;
-    return src.substring(start, end);
-  }
-
-  final Map<String, ({String file, String signature})> pullEntries =
-      <String, ({String file, String signature})>{
+  final Map<String, ({String file, String method})> pullEntries =
+      <String, ({String file, String method})>{
         '书架': (
           file: 'lib/src/pages/implementations/reader_history/remote.part.dart',
-          signature: 'Future<void> _pullToRefreshBooks() async {',
+          method: '_pullToRefreshBooks',
         ),
         '视频': (
           file: 'lib/src/pages/implementations/home_video_page.dart',
-          signature: 'Future<void> _pullToRefresh() async {',
+          method: '_pullToRefresh',
         ),
         '词典': (
           file: 'lib/src/pages/implementations/home_dictionary_page.dart',
-          signature: 'Future<void> _pullToRefreshDictionary() async {',
+          method: '_pullToRefreshDictionary',
         ),
       };
 
   /// 下拉专用入口 `runPullToRefreshSync` 的函数体（三页共用，下拉的 announce 口径在这里）。
-  /// 截到顶层函数的闭合 `}` 为止，避免下一个函数里的同名参数让断言误绿。
-  String pullEntryBody() {
-    final String span = bodyAfter(
-      read('lib/src/sync/manual_sync_ui.dart'),
-      'Future<ManualSyncOutcome> runPullToRefreshSync({',
-      span: 1200,
-    );
-    // 块体以列首 `}` 收尾；2026-11-10 模块门下沉到同步层后它成了表达式体
-    // （`}) => runManualSyncWithFeedback(...)`），以列首 `);` 收尾。取先出现的那个。
-    final List<int> ends = <int>[
-      span.indexOf('\n}\n'),
-      span.indexOf('\n);\n'),
-    ].where((int i) => i >= 0).toList()..sort();
-    final int end = ends.isEmpty ? -1 : ends.first;
-    expect(end, isNonNegative, reason: '找不到 runPullToRefreshSync 的函数结尾');
-    return span.substring(0, end);
-  }
+  final String pullEntry = DartSource.file(
+    'lib/src/sync/manual_sync_ui.dart',
+  ).bodyCode('runPullToRefreshSync');
 
-  pullEntries.forEach((String page, ({String file, String signature}) e) {
+  pullEntries.forEach((String page, ({String file, String method}) e) {
+    final String pageBody = DartSource.file(e.file).bodyCode(e.method);
     test(
       '$page页下拉刷新经 runPullToRefreshSync 调用共享的 runManualSyncWithFeedback',
       () {
         expect(
-          bodyAfter(read(e.file), e.signature),
+          pageBody,
           contains('runPullToRefreshSync('),
           reason: '$page页下拉必须跑手动同步（经下拉专用入口），而不只是刷列表',
         );
         expect(
-          pullEntryBody(),
+          pullEntry,
           contains('runManualSyncWithFeedback('),
           reason: '下拉入口必须落到共享同步外壳，而不是另起一份同步实现',
         );
@@ -86,20 +67,19 @@ void main() {
 
     test('$page页下拉不弹「同步未配置」噪音', () {
       expect(
-        bodyAfter(read(e.file), e.signature),
+        pageBody,
         contains('runPullToRefreshSync('),
         reason: '$page页下拉必须走下拉专用入口，静默口径只在那里写一次',
       );
-      final String body = pullEntryBody();
       expect(
-        body,
+        pullEntry,
         contains('announceNotConfigured: false'),
         reason:
             '没配同步后端的用户每次下拉都被弹一句「同步不可用」是纯噪音；'
             '此时下拉应静默退化成纯列表刷新',
       );
       expect(
-        body,
+        pullEntry,
         contains('announceBusy: false'),
         reason: '已有同步在飞时用户下拉，数据照样会更新，不该再打断他',
       );
@@ -120,7 +100,7 @@ void main() {
     final String src = read(
       'lib/src/sync/sync_settings_schema/actions.part.dart',
     );
-    final String body = bodyAfter(src, 'Future<void> _syncNow() async {');
+    final String body = DartSource(src).bodyCode('_syncNow');
     expect(body, contains('runManualSyncWithFeedback('));
     expect(
       src,
@@ -198,7 +178,7 @@ void main() {
     final String src = read(
       'lib/src/pages/implementations/home_dictionary_page.dart',
     );
-    final String body = bodyAfter(src, 'Widget _buildBody() {', span: 500);
+    final String body = DartSource(src).bodyCode('_buildBody');
     final int queryReturn = body.indexOf('return _buildQueryBody();');
     final int refreshStart = body.indexOf('RefreshIndicator(');
     expect(queryReturn, isNonNegative);

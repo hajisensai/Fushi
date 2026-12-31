@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart'
     show TorrentNetworkIssue;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart';
+import 'package:fushi/src/media/downloads/download_action_feedback.dart';
 import 'package:fushi/src/media/downloads/video_download_job_display.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -568,15 +569,7 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
     if (_busyJobIds.contains(job.jobId)) return;
     setState(() => _busyJobIds.add(job.jobId));
     try {
-      await action(job);
-    } on Object catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          FushiSnackBar(
-            content: Text(t.download_task_action_failed(error: '$error')),
-          ),
-        );
-      }
+      await runDownloadAction(context, () => action(job));
     } finally {
       if (mounted) setState(() => _busyJobIds.remove(job.jobId));
     }

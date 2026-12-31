@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "ตั้งค่าต่อ",
   "home_panel_panorama_hint": "ปกทั้งหมดและคำที่เก็บไว้รวมเป็นท้องฟ้า 3 มิติที่สำรวจได้",
   "home_panel_panorama_title": "ภาพรวมคลังสื่อ",
+  "home_pending_cards_notice": "ยังไม่ได้ส่งไปยัง Anki เปิดเพื่อดูหรือส่ง",
   "home_profile_chip_tooltip": "โปรไฟล์เริ่มต้น: $name",
   "home_profile_menu_binding_note": "ผลงานที่ผูกกับโปรไฟล์จะยังใช้โปรไฟล์ของตัวเอง",
   "home_profile_menu_header": "โปรไฟล์เริ่มต้น (ใช้เมื่อไม่มีการผูกไว้)",

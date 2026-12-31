@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-1742 接线守卫：VN 模式下**非 sasayaki 书**的有声书自动跟随。
 ///
 /// 分叉在 [AudiobookBridge.highlight]：cue 的 textFragmentId 能被
@@ -24,21 +26,14 @@ void main() {
     'lib/src/media/audiobook/audiobook_bridge.dart',
   ).readAsStringSync();
 
-  final int start = source.indexOf('  static Future<void> highlight(');
-  final int end = source.indexOf(
-    '  static Future<void> resetImagePauseAnchor(',
-  );
-
+  final DartSource bridge = DartSource(source);
   test('方法边界可定位（防守卫因重命名失效）', () {
     expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'AudiobookBridge.highlight 丢失',
+      bridge.body('highlight').end,
+      lessThan(bridge.body('resetImagePauseAnchor').offset),
     );
-    expect(end, greaterThan(start));
   });
-
-  final String body = source.substring(start, end);
+  final String body = bridge.bodyCode('highlight');
 
   test('非 sasayaki 分支优先走 VN 的 highlightSelectorCue', () {
     expect(

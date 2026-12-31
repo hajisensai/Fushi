@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-1981：Hook 台词浮窗的 HWND 被外部 WM_CLOSE / teardown 销毁后，旧
 /// `FloatingLyricWindow` 对象仍跨 gal 会话复用。契约与姊妹窗
 /// `global_lookup_dead_window_recreate_guard_test.dart` 完全对齐：
@@ -24,62 +26,8 @@ import 'package:test/test.dart';
 ///
 /// 浮窗真弹出依赖 native Direct2D + 桌面合成，headless 测不了，故用源码扫描钉住。
 void main() {
-  /// 注释必须先剥掉再扫：本文件钉的判据（尤其第 5 条的**否定**断言）在注释里
-  /// 也会以自然语言形式出现，不剥就会被注释那份先命中，断言退化成恒真空转。
-  String maskComments(String src) {
-    final StringBuffer out = StringBuffer();
-    bool inLine = false;
-    bool inBlock = false;
-    bool inString = false;
-    for (int i = 0; i < src.length; i++) {
-      final String c = src[i];
-      final String next = i + 1 < src.length ? src[i + 1] : '';
-      if (inLine) {
-        if (c == '\n') {
-          inLine = false;
-          out.write(c);
-        }
-        continue;
-      }
-      if (inBlock) {
-        if (c == '*' && next == '/') {
-          inBlock = false;
-          i++;
-        }
-        continue;
-      }
-      if (inString) {
-        if (c == r'\') {
-          i++;
-          continue;
-        }
-        if (c == '"') inString = false;
-        out.write(c);
-        continue;
-      }
-      if (c == '/' && next == '/') {
-        inLine = true;
-        continue;
-      }
-      if (c == '/' && next == '*') {
-        inBlock = true;
-        i++;
-        continue;
-      }
-      if (c == '"') inString = true;
-      out.write(c);
-    }
-    return out.toString();
-  }
-
-  /// 取顶层函数体（到第一个位于行首的 `}` 为止），再压掉空白。
-  String functionBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature（改名了？）');
-    final int end = src.indexOf('\n}', start);
-    expect(end, greaterThan(start), reason: '$signature 的函数体没有正常闭合');
-    return src.substring(start, end).replaceAll(RegExp(r'\s+'), '');
-  }
+  String functionBody(String src, String signature) =>
+      methodBody(src, signature).replaceAll(RegExp(r'\s+'), '');
 
   late String cpp;
   late String compact;

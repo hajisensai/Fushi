@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-049 wiring guard (source scan, sibling of reader_live_settings_guard).
 ///
 /// The three font targets are independent ONLY if each renderer reads its own
@@ -153,14 +155,7 @@ void main() {
     final String page = read(
       'lib/src/pages/implementations/custom_fonts_page.dart',
     );
-    final int start = page.indexOf('Future<void> _initializeFonts()');
-    // 读/写目录状态经 ReaderSettings.fontLibraryState / 顶层
-    // persistCustomFontState（与扩展字体端点共用）；页面里的初始化区间到 _save()
-    // 为止，其间仍不得碰 ref.watch 驱动的 appModel。
-    final int end = page.indexOf('Future<void> _save()');
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String initAndRead = page.substring(start, end);
+    final String initAndRead = DartSource(page).bodyCode('_initializeFonts');
     expect(initAndRead.contains('appModelNoUpdate.database'), isTrue);
     expect(
       initAndRead.contains('appModel.database'),

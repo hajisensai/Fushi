@@ -877,7 +877,12 @@ SchedOutlet schedUnitOutlet(
   if (never != null) {
     return SchedOutlet.never(
       never,
-      noNode: schedNoConfiguredNode(unit, nodes, guestTools: job.guestTools),
+      noNode: schedNoConfiguredNode(
+        unit,
+        nodes,
+        guest: job.kind == SchedJobKind.guest,
+        guestTools: job.guestTools,
+      ),
     );
   }
   final List<String> why = <String>[];
@@ -924,13 +929,16 @@ bool _congestedOnly(SchedJob job, SchedNode node) {
 /// whatever job it belongs to. The one structural judgment: a suite the
 /// config has no node for at all may be left to CI (sched_dist_job.dart,
 /// dist_plan.dart DistNoWorker.forUnit); a node that exists but is
-/// unavailable to this job, or right now, never makes it so.
+/// unavailable to this job, or right now, never makes it so. [guest]: it is
+/// one of a [SchedJobKind.guest] job.
 bool schedNoConfiguredNode(
   SchedUnit unit,
   List<SchedNode> nodes, {
+  bool guest = false,
   Set<String> guestTools = const <String>{},
 }) => !nodes.any(
-  (SchedNode n) => _unitNeedsBar(unit, n, guestTools: guestTools) == null,
+  (SchedNode n) =>
+      _unitNeedsBar(unit, n, guest: guest, guestTools: guestTools) == null,
 );
 
 /// The nodes that may run some pending unit of [job] now, by the same
@@ -2023,6 +2031,7 @@ String? _memoryLimitBar(SchedJob job, SchedNode node) {
 String? _unitNeedsBar(
   SchedUnit unit,
   SchedNode node, {
+  required bool guest,
   required Set<String> guestTools,
 }) {
   if (node.cloud) {
@@ -2036,9 +2045,13 @@ String? _unitNeedsBar(
   if (node.ownPlatformOnly && (ps == null || ps.length > 1)) {
     return 'its owner keeps it for what only ${node.platform.name} can run';
   }
-  // The guest reproduction's tools are checked by _nodeBar against
-  // dedicated probes. Only other requirements apply to the original
-  // command as well (e.g. ctest here does not need make or a compiler).
+  // A guest unit's capabilities are what its reproduction on another machine
+  // starts (sched_work.dart schedWorkNeeds). Here the command runs as typed,
+  // with the caller's own programs: `py -m unittest` needs no `python3`, and
+  // heavy.dart has seen that it starts (heavy_command_check.dart).
+  if (guest && node.local) return null;
+  // The toolchains among them are checked by _nodeBar against dedicated
+  // probes.
   final Set<String> lacking = distLacking(
     guestTools.isEmpty
         ? unit.capabilities
@@ -2057,7 +2070,12 @@ String? _unitBar(
   SchedNode node, {
   bool avoid = true,
 }) {
-  final String? needs = _unitNeedsBar(unit, node, guestTools: job.guestTools);
+  final String? needs = _unitNeedsBar(
+    unit,
+    node,
+    guest: job.kind == SchedJobKind.guest,
+    guestTools: job.guestTools,
+  );
   if (needs != null) return needs;
   if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
     return 'avoided (failed it there)';

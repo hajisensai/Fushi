@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart' show methodBody, SourceLexicon;
+
 /// TODO-1184 / TODO-1185 守卫（源码扫描，不依赖真机/真浏览器）。两份扩展镜像
 /// （随 app 打包的 `assets/` 与真源 `tools/`）都守，且必须逐字节一致。
 ///
@@ -77,9 +79,15 @@ void main() {
                 '${content.parent.path} notConfigured 判据应在 success||duplicate 之后',
           );
           expect(
-            src
-                .substring(doneBranchIdx, notConfiguredIdx)
-                .contains("cls: 'done'"),
+            methodBody(
+              methodBody(
+                src,
+                'function fushiMineOutcome(',
+                lexicon: SourceLexicon.js,
+              ),
+              "if (r === 'success' || r === 'duplicate')",
+              lexicon: SourceLexicon.js,
+            ).contains("cls: 'done'"),
             isTrue,
             reason:
                 '${content.parent.path} success||duplicate 块内未归 done（duplicate 会滞留=队列永不清根因）',

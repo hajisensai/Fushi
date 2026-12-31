@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,15 +35,74 @@ struct RectD {
 // ── OCR 结果整形 ───────────────────────────────────────────────────────────
 
 // Windows OCR 把日文 / 中文按词（常常是逐字）拆成 OcrWord，OcrLine.Text 在每个词之间
-// 插空格（「日 本 語」）。行文本自己拼：交界两侧都是非 ASCII（CJK）时直接相连，否则
-// 插一个空格（英文单词、日英混排的边界保留空格）。按交界字符而不是整词判断，
-// 「AI技術」「技術AI」这种混写词也拼得对。UTF-16 代理对的两个单元都 >= 0x80，
-// 按非 ASCII 处理（扩展区汉字正是 CJK）。
-inline bool IsAsciiUnit(wchar_t unit) { return unit < 0x80; }
+// 插空格（「日 本 語」）。行文本自己拼：只有交界至少一侧是「用空格分词的文字」（ASCII、
+// 带重音拉丁、西里尔、希腊、谚文、天城文、阿拉伯……）时才插一个空格，其余直接相连。
+// 判据只列前者：中日文行里会出现的符号（・ · ♪ ★ ① → × Ⅱ ○ ♥ …）列不完，列漏一个就在
+// 日文中间插出空格；而用空格分词的文字都有固定的码段。按交界字符而不是整词判断，
+// 「AI技術」「技術AI」这种混写词也拼得对。
+inline bool IsSpaceDelimitedUnit(wchar_t unit) {
+  const auto c = static_cast<uint32_t>(unit);
+  return c < 0x80 ||                                   // ASCII
+         c == 0xAA || c == 0xB5 || c == 0xBA ||        // ª µ º
+         (c >= 0xC0 && c <= 0x02AF && c != 0xD7 && c != 0xF7) ||  // 拉丁扩展 / IPA（× ÷ 是符号）
+         (c >= 0x0300 && c <= 0x036F) ||               // 组合附加符（NFD 的 é 以它结尾）
+         (c >= 0x0370 && c <= 0x0DFF) ||  // 希腊 / 西里尔 / 亚美尼亚 / 希伯来 / 阿拉伯 / 天城文等印度系
+         (c >= 0x10A0 && c <= 0x177F) ||  // 格鲁吉亚 / 谚文字母 / 埃塞俄比亚 / 切罗基 / 加拿大音节等
+         (c >= 0x1800 && c <= 0x18FF) ||  // 蒙古文 / 加拿大音节扩展
+         (c >= 0x1C80 && c <= 0x1FFF) ||  // 西里尔 / 格鲁吉亚 / 吠陀 / 音标 / 拉丁 / 希腊扩展
+         (c >= 0x2C60 && c <= 0x2DFF) ||  // 拉丁扩展 C / 科普特 / 提非纳 / 埃塞俄比亚扩展
+         (c >= 0x3130 && c <= 0x318F) ||  // 谚文兼容字母
+         (c >= 0xA640 && c <= 0xA69F) ||  // 西里尔扩展 B
+         (c >= 0xA720 && c <= 0xA7FF) ||  // 拉丁扩展 D
+         (c >= 0xA8E0 && c <= 0xA8FF) ||  // 天城文扩展
+         (c >= 0xA960 && c <= 0xA97F) ||  // 谚文字母扩展 A
+         (c >= 0xAB00 && c <= 0xD7FF) ||  // 埃塞俄比亚 / 拉丁扩展 E / 谚文音节
+         (c >= 0xFB00 && c <= 0xFDFF) ||  // 拉丁 / 希伯来 / 阿拉伯表现形式
+         (c >= 0xFE70 && c <= 0xFEFE) ||  // 阿拉伯表现形式 B
+         (c >= 0xFFA0 && c <= 0xFFDC);    // 半角谚文
+}
+
+// 不用空格分词的文字与它们自己的标点（中日文 / 假名 / 全角 / 泰老缅高棉 / 扩展区汉字）。
+// 只用来在两个中性符号相接时找它们各属于哪边的文字（见 NeedsSpaceBetween）。
+inline bool IsSpaceFreeScriptUnit(wchar_t unit) {
+  const auto c = static_cast<uint32_t>(unit);
+  return !IsSpaceDelimitedUnit(unit) &&
+         ((c >= 0x2E80 && c <= 0x9FFF) ||  // CJK 部首 / 标点 / 假名 / 注音 / 圈符 / 汉字
+          (c >= 0xF900 && c <= 0xFAFF) ||  // CJK 兼容汉字
+          (c >= 0xFE10 && c <= 0xFE1F) ||  // 竖排标点
+          (c >= 0xFE30 && c <= 0xFE6F) ||  // CJK 兼容形式 / 小写变体
+          (c >= 0xFF00 && c <= 0xFFEF) ||  // 全角 ASCII / 标点 / 半角片假名 / 全角符号
+          (c >= 0x0E00 && c <= 0x0EFF) ||  // 泰文 / 老挝文
+          (c >= 0x1000 && c <= 0x109F) ||  // 缅甸文
+          (c >= 0x1780 && c <= 0x17FF) ||  // 高棉文
+          (c >= 0xD800 && c <= 0xDFFF) ||  // Windows UTF-16 代理对（扩展区汉字等）
+          (c >= 0x20000 && c <= 0x3FFFF));  // UTF-32（Linux）扩展区汉字
+}
+
+// — ― ‥ …：连写成一条线，相接时不拆开（「だって――」「Wait……what」）。
+inline bool IsDashOrLeader(wchar_t unit) {
+  const auto c = static_cast<uint32_t>(unit);
+  return c == 0x2014 || c == 0x2015 || c == 0x2025 || c == 0x2026;
+}
 
 inline bool IsSpaceUnit(wchar_t unit) {
   return unit == L' ' || unit == L'\t' || unit == L'\r' || unit == L'\n' ||
          unit == 0x3000;  // 全角空格
+}
+
+// 从交界往里走，跳过中性符号后遇到的第一个字符是不是「用空格分词的文字」；先遇到空白、
+// 中日文或走到头都不是。
+template <typename Iterator>
+bool NeutralRunBelongsToSpacedText(Iterator it, Iterator end) {
+  for (; it != end; ++it) {
+    if (IsSpaceUnit(*it) || IsSpaceFreeScriptUnit(*it)) {
+      return false;
+    }
+    if (IsSpaceDelimitedUnit(*it)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 inline bool NeedsSpaceBetween(const std::wstring& previous,
@@ -55,7 +115,16 @@ inline bool NeedsSpaceBetween(const std::wstring& previous,
   if (IsSpaceUnit(tail) || IsSpaceUnit(head)) {
     return false;
   }
-  return IsAsciiUnit(tail) || IsAsciiUnit(head);
+  if (IsSpaceDelimitedUnit(tail) || IsSpaceDelimitedUnit(head)) {
+    return true;
+  }
+  if (IsSpaceFreeScriptUnit(tail) || IsSpaceFreeScriptUnit(head) ||
+      (IsDashOrLeader(tail) && IsDashOrLeader(head))) {
+    return false;
+  }
+  // 两个中性符号相接（“Hello”|“world”）：两边都贴着用空格分词的文字才是词界。
+  return NeutralRunBelongsToSpacedText(previous.rbegin(), previous.rend()) &&
+         NeutralRunBelongsToSpacedText(next.begin(), next.end());
 }
 
 // 同时记下每个词在拼好的行文本里的起点（UTF-16 码元下标，与 Dart String 下标同口径）；
@@ -119,11 +188,29 @@ inline std::wstring AsciiLowerString(const std::wstring& value) {
   return out;
 }
 
-// BCP-47 主标签（「ja-JP」→「ja」、「zh-Hans-CN」→「zh」），小写。
+inline std::wstring TrimAsciiWhitespace(const std::wstring& value) {
+  size_t start = 0;
+  while (start < value.size() &&
+         (value[start] == L' ' || value[start] == L'\t' ||
+          value[start] == L'\r' || value[start] == L'\n')) {
+    ++start;
+  }
+  size_t end = value.size();
+  while (end > start &&
+         (value[end - 1] == L' ' || value[end - 1] == L'\t' ||
+          value[end - 1] == L'\r' || value[end - 1] == L'\n')) {
+    --end;
+  }
+  return value.substr(start, end - start);
+}
+
+// BCP-47 主标签（「ja-JP」→「ja」、「zh-Hans-CN」→「zh」），去首尾空白并小写。
 inline std::wstring PrimarySubtag(const std::wstring& tag) {
-  const size_t dash = tag.find_first_of(L"-_");
-  return AsciiLowerString(dash == std::wstring::npos ? tag
-                                                     : tag.substr(0, dash));
+  const std::wstring trimmed = TrimAsciiWhitespace(tag);
+  const size_t dash = trimmed.find_first_of(L"-_");
+  return AsciiLowerString(dash == std::wstring::npos
+                              ? trimmed
+                              : trimmed.substr(0, dash));
 }
 
 // Dart 送来的是主标签（`ja`），本机识别器的标签带地区（`ja-JP`、`zh-Hans-CN`）。
@@ -131,16 +218,19 @@ inline std::wstring PrimarySubtag(const std::wstring& tag) {
 // （= LANGUAGE_UNAVAILABLE：本机没装这门语言的 OCR 组件）。
 inline int PickRecognizerLanguage(const std::vector<std::wstring>& available,
                                   const std::wstring& requested) {
-  const std::wstring wanted = AsciiLowerString(requested);
+  const std::wstring wanted = AsciiLowerString(TrimAsciiWhitespace(requested));
   if (wanted.empty()) {
     return -1;
   }
   for (size_t i = 0; i < available.size(); ++i) {
-    if (AsciiLowerString(available[i]) == wanted) {
+    if (AsciiLowerString(TrimAsciiWhitespace(available[i])) == wanted) {
       return static_cast<int>(i);
     }
   }
   const std::wstring wanted_primary = PrimarySubtag(wanted);
+  if (wanted_primary.empty()) {
+    return -1;
+  }
   for (size_t i = 0; i < available.size(); ++i) {
     if (PrimarySubtag(available[i]) == wanted_primary) {
       return static_cast<int>(i);

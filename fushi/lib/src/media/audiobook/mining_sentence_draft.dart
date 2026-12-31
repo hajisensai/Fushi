@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 
@@ -90,6 +91,12 @@ class MiningDraftSnapshot {
   final String? _currentEdit;
 }
 
+/// 草稿里前文 / 后文此刻各有几句（见 [MiningSentenceDraft.contextCounts]）。
+typedef SentenceContextCounts = ({int prev, int next});
+
+/// 没有任何上下文句。
+const SentenceContextCounts kNoSentenceContext = (prev: 0, next: 0);
+
 /// 会话级「查词窗口多句合一制卡」草稿缓冲（TODO-393 句子上下文再设计）。
 ///
 /// 数据模型语义（TODO-393 取代 TODO-382 的「单按钮逐句追加」；TODO-405 弹窗 UI 改➕➖
@@ -151,7 +158,19 @@ class MiningSentenceDraft {
       ..clear()
       ..addAll(snapshot._removedContext);
     _currentEdit = snapshot._currentEdit;
+    _publishContextCounts();
   }
+
+  final ValueNotifier<SentenceContextCounts> _contextCounts =
+      ValueNotifier<SentenceContextCounts>(kNoSentenceContext);
+
+  /// 前文 / 后文各有几句（含被移除的，同 [length]）。查词弹窗「上 N 句 / 下 N 句」的显示只跟
+  /// 着它：弹窗不自己加减，草稿在哪里变（弹窗、「高级制卡」对话框、制卡成功后清空、换词），
+  /// 每一层弹窗显示的都是真正会写进卡片的那几句。
+  ValueListenable<SentenceContextCounts> get contextCounts => _contextCounts;
+
+  void _publishContextCounts() =>
+      _contextCounts.value = (prev: _prev.length, next: _next.length);
 
   /// 当前句的手改文本；null = 没改过。
   String? get currentSentenceEdit => _currentEdit;
@@ -196,6 +215,7 @@ class MiningSentenceDraft {
       for (final MiningDraftSentence e in next)
         if (e.sentence.trim().isNotEmpty) _withStoredEdit(e),
     ];
+    _publishContextCounts();
   }
 
   /// 宿主重新解析出来的条目贴回已有的手改文本（见 [_contextEdits] 的键选择说明）。
@@ -302,6 +322,7 @@ class MiningSentenceDraft {
     _contextEdits.clear();
     _removedContext.clear();
     _currentEdit = null;
+    _publishContextCounts();
   }
 
   /// 把「上 N 句 + 当前句 + 下 N 句」按阅读顺序合成最终 sentence 字段文本。

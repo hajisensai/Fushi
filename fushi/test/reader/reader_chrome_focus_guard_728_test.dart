@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-728 source-scan focus guards (TODO-700 invariant must not regress):
@@ -45,11 +47,7 @@ void main() {
   });
 
   test('_toggleChrome only flips chrome + insets + focus reclaim', () {
-    final int start = chrome.indexOf('void _toggleChrome()');
-    expect(start, isNonNegative);
-    final int end = chrome.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = maskComments(chrome.substring(start, end));
+    final String body = DartSource(chrome).bodyCode('_toggleChrome');
     expect(body, contains('_showChrome = !_showChrome'));
     expect(body, contains('_applyChromeInsets()'));
     // 底栏是本页自己的 chrome，不是压在页上的覆盖层：必须用自证的 chromeToggled，
@@ -72,11 +70,8 @@ void main() {
     ).readAsStringSync();
     // 判据已抽成顶层纯函数 readerCanOwnFocus（页面的 _canOwnReaderFocus 只做委托）；
     // 其 switch 以两格缩进的 `}` 收尾，切片仍覆盖全部 case。
-    final int start = page.indexOf('bool readerCanOwnFocus(');
-    expect(start, isNonNegative);
-    final int end = page.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = maskComments(page.substring(start, end));
+    final DartSource dart = DartSource(page);
+    final String body = dart.bodyCode('readerCanOwnFocus');
 
     final int chromeCase = body.indexOf(
       'case FocusReclaimCause.chromeToggled:',
@@ -92,14 +87,12 @@ void main() {
       reason: 'chromeToggled 必须在自己的分支里 return，不得 fall-through 到严格组',
     );
     // chromeToggled 分支体：到下一个 case 为止，必须是无条件 return true。
-    final int chromeBodyStart =
-        chromeCase + 'case FocusReclaimCause.chromeToggled:'.length;
-    final int nextCase = body.indexOf(
-      'case FocusReclaimCause.',
-      chromeBodyStart,
-    );
-    expect(nextCase, greaterThan(chromeBodyStart));
-    final String branch = body.substring(chromeBodyStart, nextCase).trim();
+    final SwitchMember member =
+        nodesOf<SwitchMember>(dart.body('readerCanOwnFocus')).singleWhere(
+          (m) =>
+              m.toSource().startsWith('case FocusReclaimCause.chromeToggled:'),
+        );
+    final String branch = member.statements.single.toSource();
     expect(
       branch,
       'return true;',
@@ -110,11 +103,7 @@ void main() {
   });
 
   test('top-progress tap GestureDetector has no Focus wrapper', () {
-    final int start = chrome.indexOf('Widget _buildTopProgressBar()');
-    expect(start, isNonNegative);
-    final int end = chrome.indexOf('// ── Theme Colors', start);
-    expect(end, greaterThan(start));
-    final String body = maskComments(chrome.substring(start, end));
+    final String body = DartSource(chrome).bodyCode('_buildTopProgressBar');
     expect(body, contains('HitTestBehavior.opaque'));
     // 与点正文空白 / 快捷键同一个收放入口；不是 focus 节点，仍是纯指针面。
     expect(body, contains('onTap: _toggleControlBar,'));

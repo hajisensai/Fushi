@@ -73,9 +73,10 @@ void main() {
           greaterThanOrEqualTo(0),
           reason: '脚本里找不到 $arch 的清单块，守卫锚点失效',
         );
-        final int end = src.indexOf(')', start);
-        expect(end, greaterThan(start));
-        final String block = src.substring(start, end);
+        final String block = RegExp(
+          "'$arch' = @"
+          r'\(([^)]*)\)',
+        ).allMatches(src).single.group(1)!;
 
         final List<String> fromScript = RegExp(
           r"'([^']+\.[A-Za-z0-9]+)'",
@@ -121,18 +122,23 @@ void main() {
       });
     }
   });
+  String helperSection(String cmake) {
+    final List<String> lines = cmake.split('\n');
+    final int head = lines.indexWhere(
+      (String l) => l.startsWith('# === galgame hook helper 随包普通文件'),
+    );
+    expect(head, isNonNegative, reason: '找不到 galgame helper CMake 段');
+    final Iterable<String> section = lines
+        .skip(head + 1)
+        .takeWhile((String l) => !l.startsWith('# === '));
+    return section
+        .where((String l) => !l.trimLeft().startsWith('#'))
+        .join('\n');
+  }
 
   test('本地 Windows 构建同样走普通文件安装且无新 dist 时清旧 helper (BUG-1881)', () {
     final String src = windowsCmake.readAsStringSync();
-    final int start = src.indexOf('# === galgame hook helper 随包普通文件');
-    final int end = src.indexOf('# === Magpie', start);
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 galgame helper CMake 段',
-    );
-    expect(end, greaterThan(start), reason: '找不到 galgame helper CMake 段结束');
-    final String block = src.substring(start, end);
+    final String block = helperSection(src);
 
     expect(block, contains('install_into_bundle.ps1'));
     expect(block, contains('-AllowMissingDistribution'));
@@ -163,14 +169,7 @@ void main() {
   /// 所以判断只能是 generator expression，不能在 configure 期算好再写死。
   test('陈旧 dist 的宽容按配置门控，只有 Debug 拿得到 (BUG-1880)', () {
     final String src = windowsCmake.readAsStringSync();
-    final int start = src.indexOf('# === galgame hook helper 随包普通文件');
-    final int end = src.indexOf('# === Magpie', start);
-    // 注释里也会写到这个开关名，断言只看真正传参的那几行。
-    final String code = src
-        .substring(start, end)
-        .split('\n')
-        .where((String line) => !line.trimLeft().startsWith('#'))
-        .join('\n');
+    final String code = helperSection(src);
 
     expect(
       code,
@@ -476,7 +475,16 @@ void main() {
     final int end = src.indexOf('[Files]', start);
     expect(end, greaterThan(start), reason: '[InstallDelete] 之后应有 [Files]');
     expect(
-      src.substring(start, end).contains(r'{app}\galgame_helper'),
+      src
+          .split('\n')
+          .skipWhile((String line) => line.trim() != '[InstallDelete]')
+          .skip(1)
+          .takeWhile((String line) => !RegExp(r'^\[[A-Za-z]').hasMatch(line))
+          .any(
+            (String line) =>
+                !line.trimLeft().startsWith(';') &&
+                line.contains(r'{app}\galgame_helper'),
+          ),
       isTrue,
       reason:
           '升级时不清掉旧 galgame_helper：用户一旦删过 installed.sha256，'

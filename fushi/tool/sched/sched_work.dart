@@ -517,7 +517,9 @@ Set<String> schedGuestCloudTools(SchedWork? work) {
       const <String>{};
 }
 
-/// The capabilities a node needs for [work] (dist_plan.dart).
+/// The capabilities a node needs for [work] (dist_plan.dart). Those of a guest
+/// command are its reproduction's, and bind other machines only
+/// (sched_policy.dart _unitNeedsBar).
 Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
   // Not the node of a guest's prepare scripts: only a cloud machine runs
   // those (worker_guest.sh, no verdict without it), and this machine must

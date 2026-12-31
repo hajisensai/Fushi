@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -24,16 +25,9 @@ void main() {
   final String corpus = readReaderPageSource();
 
   group('断点 A：阅读计时 flush 不按字数拒写（时长与字数同段）', () {
-    String flush() => _functionSource(
-      maskComments(
-        File(
-          'lib/src/pages/implementations/reader_fushi/controllers/'
-          'reader_study_clock_controller.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
-      ),
-      '  Future<void> flush() async {',
-      '\n  }\n',
-    );
+    String flush() => DartSource.file(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart',
+    ).bodyCode('flush', owner: 'ReaderStudyClockController');
 
     test('旧「必须有字数」守卫不得回归', () {
       final String body = flush();
@@ -92,12 +86,9 @@ void main() {
   group('断点 B：字数只经 ReadUnitLedger，恢复不播种，显式跳句 leave', () {
     final String masked = maskComments(corpus);
 
+    final DartSource reader = DartSource.files(readerFushiPageFiles());
     test('_refreshProgress 只经账本记字（经开始方式门交给 _readLedger）', () {
-      final String body = _functionSource(
-        masked,
-        '  Future<void> _refreshProgress() async {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_refreshProgress');
       // BUG-3100：落定经 arriveReadUnitThroughStartGate（先喂门再 arrive），账本
       // 仍是 _readLedger；门与顺序的细节由
       // reader_study_clock_start_mode_wiring_guard_static_test 钉。
@@ -114,11 +105,7 @@ void main() {
     });
 
     test('_onRestoreComplete 不播种任何水位', () {
-      final String body = _functionSource(
-        masked,
-        '  void _onRestoreComplete({required bool revealed}) {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_onRestoreComplete');
       for (final String stale in <String>[
         'sessionWatermarkAfterRestore(',
         'computeCharWatermark(',
@@ -154,11 +141,7 @@ void main() {
 
     test('reader 实现 onExplicitCueJump → _readLedger.leave()（跳过的段落不算已读）', () {
       expect(masked, contains('void _handleExplicitCueJump(AudioCue cue)'));
-      final String handler = _functionSource(
-        masked,
-        '  void _handleExplicitCueJump(AudioCue cue) {',
-        '\n  }\n',
-      );
+      final String handler = reader.bodyCode('_handleExplicitCueJump');
       expect(
         handler,
         contains('_readLedger.leave();'),
@@ -170,11 +153,7 @@ void main() {
       final String controller = File(
         'lib/src/media/audiobook/audiobook_controller.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      final String skipToCue = _functionSource(
-        controller,
-        '  Future<void> skipToCue(',
-        '\n  /// 播放指定 cue 单句后暂停',
-      );
+      final String skipToCue = DartSource(controller).bodyCode('skipToCue');
       final int jumpIdx = skipToCue.indexOf('onExplicitCueJump?.call(cue);');
       // BUG-3798：物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途，架构重构 H4）。
       final int seekIdx = skipToCue.indexOf('await _seekTo(');
@@ -203,14 +182,4 @@ void main() {
       );
     });
   });
-}
-
-/// 从 [start] 标记切到其后的第一个 [end] 标记（与
-/// `reader_paginate_lyrics_guard_static_test.dart` 同范式）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

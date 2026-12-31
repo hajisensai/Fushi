@@ -564,4 +564,37 @@ for (const writingMode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
     }
   }
 }
+test('VN mode_vn.js sentenceDelimiters splits Devanagari danda (। / ॥) sentences', () => {
+  const f = fixture();
+  const delimMatch = sources.vn.match(/sentenceDelimiters:\s*'([^']*)'/);
+  assert(delimMatch, 'missing sentenceDelimiters in mode_vn.js');
+  const text = 'यह पहला वाक्य है। दूसरा वाक्य॥ तीसरा वाक्य।';
+  const items = Array.from(text).map((char, idx) => ({
+    char,
+    chapterRawStart: idx,
+    chapterRawEnd: idx + 1,
+  }));
+  const emitted = [];
+  const vnHost = {
+    sentenceDelimiters: delimMatch[1],
+    preserveDialogue: true,
+    buildTextItems: () => items,
+    sentenceSegmenterBoundaryIndexes: () => null,
+    pushSentenceUnit: (units, all, start, end) => {
+      const s = all.slice(start, end).map((x) => x.char).join('').trim();
+      if (s) {
+        units.push(s);
+        emitted.push(s);
+      }
+    },
+  };
+  const buildSentenceUnits = f.fn('vn', 'buildSentenceUnits');
+  const units = Array.from(buildSentenceUnits.call(vnHost, []));
+  assert.deepEqual(units, [
+    'यह पहला वाक्य है।',
+    'दूसरा वाक्य॥',
+    'तीसरा वाक्य।',
+  ]);
+  assert.deepEqual(emitted, units);
+});
 console.log(`all assertions passed (${count} scenarios)`);

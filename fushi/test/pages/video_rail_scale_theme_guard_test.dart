@@ -1,85 +1,108 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
-/// 源码守卫（TODO-388 / TODO-604 / TODO-635）：屏幕左 / 右浮动 rail 按钮吃「界面大小」+「主题」，
-/// 与其它控件一致。
+/// 源码守卫（TODO-388 / TODO-604 / M3E 46% 暗圆底）：屏幕左 / 右浮动 rail 按钮吃
+/// 「界面大小」+「固定亮前景」，并按设计系统走 [_VideoChromeSkin.sideRailButton]。
 ///
-/// 历史回归：rail 按钮硬编码 `Colors.black` 背景 + `Colors.white` 图标，且 [IconButton]
-/// 不传 `iconSize` → 永远默认 24px、既不随 appUiScale 缩放也不随主题色变（与底栏 / 顶栏 /
-/// 侧边锁按钮不一致）。修复后图标尺寸走 [_videoControlIconSize]（base × _videoUiScale），
-/// 图标色走 [_videoChromeColorScheme] 的 `cs.primary`。
-///
-/// TODO-635：用户要求去掉 rail 按钮外层圆形半透明背景（`Material(surface@0.55)`），
-/// 只留裸图标浮在画面上（IconButton 自带 InkWell 涟漪，不丢点击反馈）。守卫断言 rail
-/// 体内不再有 surface@0.55 的 Material 圆底 / CircleBorder。
-///
-/// TODO-604：图标色从 `cs.onSurface`（中性前景）改为 `cs.primary`（主题强调色），与底栏 /
-/// 顶栏按钮的 `buttonBarButtonColor: cs.primary` 同源——此前侧浮条按钮看上去「没吃到主题
-/// 配色」、与底 / 顶栏不一致。
+/// - M3E 浮动工具栏撤掉整屏黑幕后，裸白图标在纯白画面下会隐身；改为低调的 46%
+///   中性半透明暗圆底（[videoM3eSideRailBackdropColor]）+ 固定纯白字形，不切彩色选中态。
+///   **这改掉了 TODO-635「去掉圆底、只留裸图标」的旧决定**，依据是 2026-12-31 的拍板卡
+///   pr6060（选 a：加半透明暗圆底，但按钮不缩小，上锁后同一列等大）；
+/// - 尺寸只有 [VideoM3eSideRailButton] 一个来源，字形走 [_videoControlIconSize]，不跟
+///   控制条密度档缩小；解锁钮走同一个出口；
+/// - Cupertino（Apple）保留 [VideoGlassSurface] 透明液态玻璃圆钮 + [_videoControlIconSize]
+///   + 固定白字形。
 void main() {
-  // TODO-590 batch16: _buildVideoSideRailFor / _videoWithSubtitlePanel 都已搬到
-  // video_fushi/layout.part.dart，故读「主壳 + 全部 part」合并语料；两锚点在 part 内相邻
-  // （中间仅夹 _mergeRailSafeAreaPadding），合并语料保持原顺序，rail 体切片范围不变。
-  late String src;
+  late DartSource ast;
   setUpAll(() {
-    src = readVideoFushiSource();
+    ast = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
   });
 
-  String railForBody() {
-    final int start = src.indexOf('Widget _buildVideoSideRailFor(');
-    expect(start, greaterThan(0), reason: '应有 _buildVideoSideRailFor');
-    final int end = src.indexOf('Widget _videoWithSubtitlePanel(', start);
-    expect(end, greaterThan(start));
-    return src.substring(start, end);
-  }
-
-  test('rail 图标尺寸走 _videoControlIconSize（吃 appUiScale，不再默认 24px）', () {
-    final String body = railForBody();
+  test('_buildVideoSideRailFor 经 _chromeSkin.sideRailButton 分派两套设计系统', () {
+    final String body = ast.declarationCode('_buildVideoSideRailFor');
     expect(
-      body.contains('iconSize: _videoControlIconSize'),
+      body.contains('_chromeSkin.sideRailButton('),
       isTrue,
-      reason:
-          'rail IconButton 必须显式传 iconSize: _videoControlIconSize（吃缩放，TODO-388）',
+      reason: 'rail 按钮应走 _chromeSkin.sideRailButton，避免在页面里按设计系统分支',
     );
-  });
-
-  test('rail 图标走 chrome 固定亮色强调色（不再硬编码黑白）', () {
-    final String body = railForBody();
-    // UI 巡检 PR-4：cs.primary 在浅色 / eink 主题下是深色，裸图标压画面不可读。
-    // BUG-3413（2026-10-14）：胶囊里的按钮前景改为跟随 app 日间 / 深色模式，而 rail
-    // 是**裸压画面**的单钮、没有胶囊垫底，所以固定取 chrome 中性亮前景常量。
-    expect(
-      body.contains('color: videoChromeNeutralForeground'),
-      isTrue,
-      reason: 'rail 裸压画面的图标应恒用 videoChromeNeutralForeground（不随日间模式变暗）',
-    );
-    expect(
-      body.contains('Colors.black.withValues(alpha: 0.42)'),
-      isFalse,
-      reason: 'rail 不应再硬编码黑色背景（TODO-388）',
-    );
-    expect(
-      body.contains('color: Colors.white'),
-      isFalse,
-      reason: 'rail 不应再硬编码白色图标（TODO-388）',
-    );
-  });
-
-  // TODO-635：去掉 rail 按钮外层圆形半透明 `Material(surface@0.55)` 背景，只留裸
-  // 图标浮在画面上（IconButton 自带 InkWell 涟漪，不丢点击反馈）。防回潮守卫：rail
-  // 体内不得再出现 surface@0.55 的 Material 圆底，也不得用 CircleBorder 圆形容器。
-  test('TODO-635：rail 按钮无 surface@0.55 圆形 Material 背景', () {
-    final String body = railForBody();
     expect(
       body.contains('cs.surface.withValues(alpha: 0.55)'),
       isFalse,
-      reason: 'TODO-635：rail 按钮不应再包 surface@0.55 的 Material 圆底（用户要求去背景）',
+      reason: 'rail 的圆底只有 46% 中性黑一种，不得退回旧的 surface@0.55 主题色圆底',
     );
     expect(
       body.contains('shape: const CircleBorder()'),
       isFalse,
-      reason: 'TODO-635：rail 按钮不应再用 CircleBorder 圆形背景容器',
+      reason: 'rail 不应再用 CircleBorder 圆形背景容器',
     );
   });
+
+  test('解锁钮与侧栏别的按钮同一个出口（同列等大）', () {
+    final String lock = ast.declarationCode('_buildLockToggleButton');
+    expect(lock.contains('_chromeSkin.sideRailButton('), isTrue);
+    expect(lock.contains('prominent: true'), isTrue);
+    expect(
+      lock.contains('iconSize:'),
+      isFalse,
+      reason: '解锁钮不得自带尺寸，否则上锁后同一列大小不一',
+    );
+  });
+
+  test('M3E sideRailButton 走 VideoM3eSideRailButton + 顶 / 底栏同源字形尺寸', () {
+    final String m3e = ast.declarationCode(
+      'sideRailButton',
+      owner: '_VideoM3eChromeSkin',
+    );
+    expect(m3e.contains('VideoM3eSideRailButton('), isTrue);
+    expect(
+      m3e.contains('iconSize: s._videoControlIconSize'),
+      isTrue,
+      reason: '字形与顶 / 底栏同源、吃界面缩放，不得缩小',
+    );
+    expect(
+      m3e.contains('s._m3eButtonExtent'),
+      isFalse,
+      reason: '侧栏单钮用拇指点，不跟控制条按钮的 40 与密度档缩小',
+    );
+    expect(m3e.contains('selected:'), isFalse, reason: 'M3E 侧栏按钮保持低调，不切彩色选中态');
+    expect(m3e.contains('tone:'), isFalse, reason: 'M3E 侧栏按钮保持低调，不上 tonal 彩色块');
+  });
+
+  test(
+    'Cupertino sideRailButton 保持 VideoGlassSurface + _videoControlIconSize + 白前景',
+    () {
+      final String apple = ast.declarationCode(
+        'sideRailButton',
+        owner: '_VideoAppleChromeSkin',
+      );
+      expect(
+        apple.contains('VideoGlassSurface('),
+        isTrue,
+        reason: 'Cupertino 侧栏按钮应保持 VideoGlassSurface 玻璃圆钮',
+      );
+      expect(
+        apple.contains('iconSize: s._videoControlIconSize'),
+        isTrue,
+        reason: 'Cupertino 侧栏按钮必须显式传 iconSize: s._videoControlIconSize（吃缩放）',
+      );
+      expect(
+        apple.contains('color: videoChromeNeutralForeground'),
+        isTrue,
+        reason: 'Cupertino 侧栏按钮图标应恒用 videoChromeNeutralForeground',
+      );
+      expect(
+        apple.contains('Colors.black.withValues(alpha: 0.42)'),
+        isFalse,
+        reason: 'rail 不应再硬编码黑色背景（TODO-388）',
+      );
+      expect(
+        apple.contains('color: Colors.white'),
+        isFalse,
+        reason: 'rail 不应再硬编码白色图标（TODO-388）',
+      );
+    },
+  );
 }

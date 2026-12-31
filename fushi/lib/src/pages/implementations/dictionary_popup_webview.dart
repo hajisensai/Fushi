@@ -31,6 +31,7 @@ import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
     show AdvancedMiningSubmission;
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
@@ -54,6 +55,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
         DictionaryPopupShortcutRouting,
         dictionaryPopupRealmHooks,
         kPopupSearchingPlaceholderResult;
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
+    show SentenceContextCounts, kNoSentenceContext;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart';
@@ -637,6 +640,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.popupHostAction => !(chrome?.isEmpty ?? true),
     PopupBridge.popupHostScroll => layout?.forwardScrollToHost ?? false,
     PopupBridge.topPullReleased => layout?.onTopPullReleased != null,
+    PopupBridge.sideSwipeReleased => layout?.onSideSwipeReleased != null,
     PopupBridge.popupContentResized => layout?.onContentMetrics != null,
     PopupBridge.hostInputToken =>
       input != null ||
@@ -667,7 +671,6 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.sourceStripLookup ||
     PopupBridge.cardTextInput ||
     PopupBridge.popupZoomFontStep ||
-    PopupBridge.sideSwipeReleased ||
     PopupBridge.sentenceContextPreview ||
     PopupBridge.openSentenceContextModal => false,
   };
@@ -860,7 +863,11 @@ final class PopupSentenceBridge {
     required this.onAppendSentence,
     required this.onSetSentenceContext,
     required this.onClearSentenceDraft,
-  });
+    required this.contextCounts,
+  }) : assert(
+         (onSetSentenceContext == null) == (contextCounts == null),
+         '能加减句的宿主必须给出草稿的实际句数，否则弹窗显示不出真正会制进卡片的上下文',
+       );
 
   /// TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把当前正查的这一句追加进会话级
   /// 制卡草稿缓冲。popup 点「+句」按钮经 `appendSentence` JS 处理器触发本回调；宿主
@@ -890,9 +897,13 @@ final class PopupSentenceBridge {
   final Future<int> Function(int prevCount, int nextCount)?
   onSetSentenceContext;
 
+  /// 宿主草稿里前文 / 后文此刻的实际句数。弹窗「上 N 句 / 下 N 句」只显示它：变了就推，
+  /// 每次全量重推也带上，页面不自己加减、不自己归零。与 [onSetSentenceContext] 同有同无。
+  final ValueListenable<SentenceContextCounts>? contextCounts;
+
   /// TODO-382「+句」可撤销：popup 点「清空已加句子」经 `clearSentenceDraft` JS
-  /// 处理器触发本回调，宿主清空草稿并回传清空后句数（恒 0），popup 据此把所有「+句」
-  /// 角标归零。非空才在 popup 渲染清空入口（与 [onAppendSentence] 同生命周期）。
+  /// 处理器触发本回调，宿主清空草稿并回传清空后句数（恒 0）；计数随 [contextCounts] 归零。
+  /// 非空才在 popup 渲染清空入口（与 [onAppendSentence] 同生命周期）。
   final Future<int> Function()? onClearSentenceDraft;
 }
 
@@ -915,6 +926,7 @@ final class PopupLayoutBridge {
     required this.onScrolledToBottom,
     required this.forwardScrollToHost,
     required this.onTopPullReleased,
+    required this.onSideSwipeReleased,
     required this.onRendered,
     required this.onContentMetrics,
     required this.onRenderError,
@@ -929,6 +941,10 @@ final class PopupLayoutBridge {
   /// ListView 走同一台状态机（[WebViewScrollNotificationBridge]）。
   final bool forwardScrollToHost;
   final VoidCallback? onTopPullReleased;
+
+  /// 鼠标 / 触控板从网页词头行横划完了，参数是横向位移（逻辑像素，左负右正）。只有指针归
+  /// WebView 的平台会来（[kPopupHeadSwipeReleaseJs]）；要不要关由宿主按开关与阈值判。
+  final void Function(double dx)? onSideSwipeReleased;
 
   /// Fired after the popup content finishes rendering (the `popupRendered` JS
   /// handler). Used by the reader to hand the char-level cursor to this popup.
@@ -1132,6 +1148,7 @@ class DictionaryPopupWebViewState
   /// 的可见性通知。
   final ValueNotifier<bool> _onStage = ValueNotifier<bool>(true);
   ValueListenable<bool>? _tickerMode;
+  FlutterView? _attachedView;
 
   bool get _ownsShortcuts =>
       widget.host.shortcutRouting == DictionaryPopupShortcutRouting.webView;
@@ -1177,7 +1194,7 @@ class DictionaryPopupWebViewState
       ),
     );
     _bindHostChrome();
-    onTeardown(_unbindHostChrome);
+    _bindSentenceContext();
   }
 
   // ── 打开着的弹窗跟着设置变 ─────────────────────────────────────────
@@ -1224,11 +1241,14 @@ class DictionaryPopupWebViewState
 
   // ── 词头行里归宿主的控件（[PopupChromeBridge]）──────────────────────
 
+  // 订阅各占 [StateResourceScope] 的一个槽位：重挂、撤掉、随本 State 释放都只走那一处。
   static const Object _kHostChromeSlot = #hostChrome;
+  static const Object _kAnkiTargetSlot = #ankiMiningTarget;
+  static const Object _kProfileTargetSlot = #profileMiningTarget;
+  static const Object _kSentenceContextSlot = #sentenceContext;
 
   Listenable? _chromeListenable;
-  final List<ProviderSubscription<Object?>> _miningTargetWatches =
-      <ProviderSubscription<Object?>>[];
+  bool _watchesMiningTarget = false;
 
   /// 上次推给页面的 `fushiSetHostChrome` 实参（JSON）；文档换代时清空。
   String? _lastSentChromeJson;
@@ -1244,34 +1264,56 @@ class DictionaryPopupWebViewState
       listenTo(_chromeListenable, _pushHostChrome, slot: _kHostChromeSlot);
     }
     final bool watch = chrome?.miningTargetSwitch ?? false;
-    if (watch == _miningTargetWatches.isNotEmpty) return;
-    for (final ProviderSubscription<Object?> sub in _miningTargetWatches) {
-      sub.close();
+    if (watch == _watchesMiningTarget) return;
+    _watchesMiningTarget = watch;
+    if (!watch) {
+      releaseSlot(_kAnkiTargetSlot);
+      releaseSlot(_kProfileTargetSlot);
+      return;
     }
-    _miningTargetWatches.clear();
-    if (!watch) return;
-    _miningTargetWatches
-      ..add(
-        ref.listenManual<AnkiUiState>(
-          ankiViewModelProvider,
-          (_, _) => _pushHostChrome(),
-        ),
-      )
-      ..add(
-        ref.listenManual<ProfileUiState>(
-          profileViewModelProvider,
-          (_, _) => _pushHostChrome(),
-        ),
-      );
+    onTeardown(
+      ref
+          .listenManual<AnkiUiState>(
+            ankiViewModelProvider,
+            (_, _) => _pushHostChrome(),
+          )
+          .close,
+      slot: _kAnkiTargetSlot,
+    );
+    onTeardown(
+      ref
+          .listenManual<ProfileUiState>(
+            profileViewModelProvider,
+            (_, _) => _pushHostChrome(),
+          )
+          .close,
+      slot: _kProfileTargetSlot,
+    );
   }
 
-  void _unbindHostChrome() {
-    releaseSlot(_kHostChromeSlot);
-    _chromeListenable = null;
-    for (final ProviderSubscription<Object?> sub in _miningTargetWatches) {
-      sub.close();
-    }
-    _miningTargetWatches.clear();
+  // ── 句子上下文的计数（[PopupSentenceBridge.contextCounts]）──────────
+
+  ValueListenable<SentenceContextCounts>? _contextCounts;
+
+  void _bindSentenceContext() {
+    final ValueListenable<SentenceContextCounts>? counts =
+        widget.host.sentences?.contextCounts;
+    if (identical(counts, _contextCounts)) return;
+    _contextCounts = counts;
+    listenTo(counts, _pushSentenceContext, slot: _kSentenceContextSlot);
+    _pushSentenceContext();
+  }
+
+  void _pushSentenceContext() {
+    if (_ready) _controller?.evaluateJavascript(source: _sentenceContextJs());
+  }
+
+  /// 草稿此刻的句数；宿主没有草稿时是 0 / 0（页面也不画加减句）。
+  String _sentenceContextJs() {
+    final SentenceContextCounts counts =
+        _contextCounts?.value ?? kNoSentenceContext;
+    return 'window.setSentenceContextMirror && '
+        'window.setSentenceContextMirror(${counts.prev}, ${counts.next});';
   }
 
   /// 弹窗自己补的宿主动作：切换制卡目标（配置 / 牌组，用户建议 #fiwDIpFep7）。两个视图模型
@@ -1341,6 +1383,13 @@ class DictionaryPopupWebViewState
 
   @override
   void dispose() {
+    // 仍处于在屏态就卸载（低内存模式关层不停驻、parkedRealms 淘汰、清栈等）：
+    // 若该 WebView 握着 OS 键盘焦点，用挂载期缓存的视图句柄把 OS 焦点交回 FlutterView，
+    // 避免在已失活的 context 上查 View.maybeOf。
+    if (widget.layerOnScreen) {
+      NativeSurfaceFocusArbiter.reclaimFlutterViewFocus(_attachedView);
+    }
+    _attachedView = null;
     _menuDismiss.detach();
     super.dispose();
   }
@@ -2309,9 +2358,11 @@ JSON.stringify((function(){
     }
   }
 
-  Future<String> caretEnter() async {
+  Future<String> caretEnter({
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
     final Object? raw = await _controller?.evaluateJavascript(
-      source: ReaderCaretScripts.enterInvocation(),
+      source: ReaderCaretScripts.enterInvocation(landing: landing),
     );
     return ReaderCaretScripts.moveStatus(raw);
   }
@@ -2841,9 +2892,11 @@ JSON.stringify((function(){
     }
   }
 
-  Future<void> caretRefresh() async {
+  Future<void> caretRefresh({
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
     await _controller?.evaluateJavascript(
-      source: ReaderCaretScripts.refreshInvocation(),
+      source: ReaderCaretScripts.refreshInvocation(landing: landing),
     );
   }
 
@@ -3002,6 +3055,7 @@ JSON.stringify((function(){
     final bool rebuildButtons = _syncBridgeCapabilities(oldWidget.host);
     _bindHostChrome();
     _pushHostChrome();
+    _bindSentenceContext();
     if (rebuildButtons || oldWidget.result != widget.result) {
       _pushResults(forceFull: rebuildButtons);
     } else if (widget.lookupSession != _lastPushedSession &&
@@ -3063,7 +3117,18 @@ JSON.stringify((function(){
             'window.__fushiSetBrowseBridge($bridgeJson);',
       );
     }
-    if (oldWidget.layerOnScreen != widget.layerOnScreen) _syncOnStage();
+    if (oldWidget.layerOnScreen != widget.layerOnScreen) {
+      _syncOnStage();
+      // 弹窗层离屏（嵌套层关栈后转入 parkedRealms 停驻、热槽隐藏、或对话框压下）：
+      // Windows 上 BUG-3858 后点击弹窗不再抢回 Flutter 焦点，OS 焦点留在 Chromium 子窗；
+      // 而离屏后下方 _setHostInputBridge 会把停驻层的键表清空为 []，不收回 OS 焦点就会
+      // 导致后续按键（如嵌套查词逐层关到最后一层再按 Esc）全部落进屏外停驻 WebView 被丢弃。
+      // 在此单点经 NativeSurfaceFocusArbiter 交回 FlutterView，覆盖全部弹窗宿主且保持
+      // BUG-1619 主窗前台不变量；ViewFocusDirection.undefined 只恢复已有焦点记忆，不抢对话框。
+      if (oldWidget.layerOnScreen && !widget.layerOnScreen) {
+        NativeSurfaceFocusArbiter.reclaimViewFocus(context);
+      }
+    }
     if (oldWidget.host.shortcutRouting != widget.host.shortcutRouting) {
       _syncOwnRegistration();
     }
@@ -3111,6 +3176,7 @@ JSON.stringify((function(){
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _attachedView = View.maybeOf(context);
     final ValueListenable<bool> tickerMode = TickerMode.getNotifier(context);
     if (!identical(tickerMode, _tickerMode)) {
       _tickerMode = tickerMode;
@@ -3378,12 +3444,10 @@ JSON.stringify((function(){
           window.__fushiArticleHold && window.__fushiArticleHold();
           window.__fushiResetPopupScroll();
           window.__fushiPendingScrollTop = ${pendingScrollTop.toStringAsFixed(1)};
-          // BUG-297 / TODO-393：换词复用常驻热槽 WebView 时只重注入 lookupEntries 不重载
-          // 页面，popup.js 句子上下文镜像标量（sentenceCtxPrev/Next）不会自动归零。宿主
-          // 已在换词处清空草稿（reader/video 的 _miningDraft.clear()），这里同步把 JS 镜像
-          // 归零，使 renderPopup() 重建的「上 N / 下 N」选择器回到 0/0 默认态、清空按钮隐藏，
-          // 与已清的草稿一致——杜绝视觉显示「已选上 2 句」但实际只制当前句的串味。
-          window.resetSentenceContextMirror();
+          // BUG-297 / TODO-393：全量重推带上宿主草稿的实际句数。换词时宿主已清空草稿，推的
+          // 就是 0 / 0；同一次查词里的重推（原地跳转、能力变化、嵌套层）草稿还在，归零会让
+          // 卡片带上界面没显示的句子。
+          ${_sentenceContextJs()}
           // TODO-645 / BUG-358：词典选择（{selected-glossary}）同样一次性。换词复用热槽
           // WebView 时 selectedDictionaries 不像页面刷新那样自动归零，renderPopup 重建 DOM 后
           // 残留的 summary label 引用已失效，必须整体清空回到无选中态，否则下一张卡静默带上
@@ -4036,6 +4100,9 @@ JSON.stringify((function(){
         );
         controller.evaluateJavascript(source: _topPullReleaseJs);
         controller.evaluateJavascript(source: _selectionChangeReportJs);
+        if (!hostOwnsDictionaryPopupPointerInput) {
+          controller.evaluateJavascript(source: kPopupHeadSwipeReleaseJs);
+        }
         // TODO-1353: 装一次 Ctrl+滚轮缩放监听（幂等 guard；warm 热槽也只装一次）。
         controller.evaluateJavascript(source: _zoomWheelJs);
         controller.evaluateJavascript(
@@ -4424,6 +4491,21 @@ JSON.stringify((function(){
         ErrorLogService.instance,
         () {
           widget.host.layout?.onTopPullReleased?.call();
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.sideSwipeReleased => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.sideSwipeReleased',
+        null,
+        ErrorLogService.instance,
+        () {
+          final Object? dx = args.length > 1 ? args[1] : null;
+          if (dx is num && dx.isFinite) {
+            widget.host.layout?.onSideSwipeReleased?.call(dx.toDouble());
+          }
           return null;
         },
       );
@@ -5338,7 +5420,6 @@ JSON.stringify((function(){
     PopupBridge.sourceStripLookup ||
     PopupBridge.cardTextInput ||
     PopupBridge.popupZoomFontStep ||
-    PopupBridge.sideSwipeReleased ||
     PopupBridge.sentenceContextPreview ||
     PopupBridge.openSentenceContextModal => (args) => null,
   };

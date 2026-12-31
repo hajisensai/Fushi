@@ -106,10 +106,7 @@ void main() {
 
     test('钩子生命周期以 HookWanted 为准（登记表算「要装着」）', () {
       final String thread = compactCode(
-        hookSource.substring(
-          hookSource.indexOf('void HookThreadMain()'),
-          hookSource.indexOf('DWORD EnsureHookThread()'),
-        ),
+        methodBody(hookSource, 'void HookThreadMain()'),
       );
       final String hookWanted = compactCode(
         methodBody(hookSource, 'bool HookWanted()'),
@@ -124,10 +121,15 @@ void main() {
       );
       expect(
         thread.contains(
-          'if(hook!=nullptr&&!HookWanted()){UnhookWindowsHookEx(hook);',
+          'if(hook!=nullptr&&!HookWanted()){'
+          'if(!ClearCompletedOverlayClickShieldTransaction()){'
+          'disarm_timer=SetTimer(nullptr,0,kDisarmGraceMs,nullptr);continue;}'
+          'UnhookWindowsHookEx(hook);',
         ),
         isTrue,
-        reason: '登记着覆盖窗口时不许卸钩',
+        reason:
+            '登记着覆盖窗口时不许卸钩；已结束的 Popup 事务没从共享内存清掉也不许卸'
+            '（否则下一次真正点游戏的那一下会被当成快击余波吞掉）',
       );
       expect(
         thread.contains(
@@ -148,10 +150,7 @@ void main() {
 
   group('runner: WH_MOUSE_LL 回调', () {
     final String hookProc = compactCode(
-      hookSource.substring(
-        hookSource.indexOf('LRESULT CALLBACK HookProc('),
-        hookSource.indexOf('void HookThreadMain()'),
-      ),
+      methodBody(hookSource, 'LRESULT CALLBACK HookProc('),
     );
 
     test('左键 down 在 g_target 闸门之前发布护盾请求；up 在闸门之前发布 release', () {
@@ -174,14 +173,56 @@ void main() {
         isTrue,
         reason: '只有左键（首期只拥有裸左击，与 v19 一致）',
       );
-      final int end = hookProc.indexOf('EndOverlayClickShieldTransaction();');
+      final int end = hookProc.indexOf(
+        'DeferEndOverlayClickShieldTransaction();',
+      );
       expect(end, greaterThanOrEqualTo(0));
       expect(end, lessThan(targetGate));
       expect(
         hookProc.contains(
-          'if(wparam==WM_LBUTTONUP){EndAttachedGlyphTransaction(info->pt);EndOverlayClickShieldTransaction();}',
+          'if(wparam==WM_LBUTTONUP){EndAttachedGlyphTransaction(info->pt);DeferEndOverlayClickShieldTransaction();}',
         ),
         isTrue,
+        reason: 'BUG-6972：up 必须延后到回调返回 win32k 更新物理键态之后再发 release',
+      );
+      final String thread = compactCode(
+        methodBody(hookSource, 'void HookThreadMain()'),
+      );
+      expect(thread.contains('msg.message==kThreadEndOverlayShield'), isTrue);
+      expect(
+        thread.contains(
+          'if(SettleOverlayClickShieldRelease(expected_id)){'
+          'overlay_release_id=expected_id;'
+          'if(overlay_release_timer==0){overlay_release_timer='
+          'SetTimer(nullptr,0,kOverlayReleasePollMs,nullptr);}}',
+        ),
+        isTrue,
+        reason: '左键还没真正松开时要等下一拍，不能只凭消息排在后面就撤护盾',
+      );
+      expect(
+        thread.contains(
+          'if(!SettleOverlayClickShieldRelease(overlay_release_id)){'
+          'KillTimer(nullptr,overlay_release_timer);',
+        ),
+        isTrue,
+        reason: '短定时器了结后必须停掉',
+      );
+      final String settle = compactCode(
+        methodBody(hookSource, 'bool SettleOverlayClickShieldRelease('),
+      );
+      expect(
+        settle.contains(
+          'g_overlay_transaction_id.load(std::memory_order_relaxed)!=expected_id){returnfalse;}',
+        ),
+        isTrue,
+        reason: '延迟 release 必须核对 expected_id，防止旧 up 误关新一笔按下',
+      );
+      expect(
+        settle.contains(
+          'returnReconcileOverlayClickShieldTransactionWithPhysicalState();',
+        ),
+        isTrue,
+        reason: '与丢 up 对账共用同一处「物理左键松开了才 release」的判据',
       );
     });
 
@@ -212,10 +253,18 @@ void main() {
       final int windowFromPoint = begin.indexOf('OverlayClickShieldGameAt(pt)');
       expect(gate, greaterThanOrEqualTo(0));
       expect(windowFromPoint, greaterThan(gate));
-      // 新 down 先结束旧事务（丢 up / release 发布失败的兜底）。
+      // 新 down 先结束旧事务（丢 up / 延迟 release 尚未出队 / release 发布失败）。
       expect(
         begin.indexOf('EndOverlayClickShieldTransaction()'),
         lessThan(windowFromPoint),
+      );
+      // BUG-6972：非覆盖窗口的真实按下必须清除上一笔已结束 Popup 事务的 id，
+      // 防止新游戏点击被注入侧误当成快击余波。
+      expect(
+        begin.contains(
+          'if(game==nullptr){ClearCompletedOverlayClickShieldTransaction();return;}',
+        ),
+        isTrue,
       );
       // release 补不上时旧事务必须保留：Begin 里只有「新 down 发布成功」这一条
       // 路能覆盖 id，绝不能先清零——新 down 不落在覆盖窗口上时旧请求就永远停在
@@ -251,9 +300,16 @@ void main() {
       );
       expect(
         end.contains(
-          'TryPublishOverlayClickShieldTransaction(game,id,false)==0){',
+          'TryPublishOverlayClickShieldTransaction(game,id,false)!=0;',
         ),
         isTrue,
+      );
+      expect(
+        end.contains(
+          'g_overlay_completed_transaction_id.store(id,std::memory_order_relaxed);',
+        ),
+        isTrue,
+        reason: 'release 发布成功后记录已结束事务 id，供下一次非覆盖点击清理',
       );
       // 写者忙 → 事务保留（否则请求槽永远停在 down）；gate 已关 / 槽位已被别的
       // owner 或事务接管 → release 永远发不出去或只会盖掉别人的 down，按 attached
@@ -411,6 +467,50 @@ void main() {
         reason: '槽位已被别的 owner / 事务接管',
       );
     });
+
+    test('BUG-6972：非覆盖点击清理已结束 Popup 事务（回调安全、仅清匹配已结束槽）', () {
+      final String header = compactCode(readerHeader);
+      expect(
+        header.contains(
+          'uint32_tTryClearCompletedOverlayClickShieldTransaction(HWNDgame,uint64_tcompleted_transaction_id);',
+        ),
+        isTrue,
+      );
+      final String body = compactCode(
+        methodBody(
+          readerSource,
+          'uint32_t VoiceHookReader::TryClearCompletedOverlayClickShieldTransaction(',
+        ),
+      );
+      expect(body.contains('MappingLifetimeSharedmapping(st);'), isTrue);
+      expect(body.contains('st.mutex'), isFalse);
+      expect(body.contains('IsWindow('), isFalse);
+      expect(body.contains('GetWindowThreadProcessId('), isFalse);
+      expect(
+        body.contains(
+          'stable.owner_kind!=fushi_voice_hook::kLookupShieldOwnerPopup||stable.transaction_id!=completed_transaction_id||stable.active_buttons!=0',
+        ),
+        isTrue,
+        reason: '只清理仍持有该笔已结束 Popup 事务的槽位，不覆盖活跃请求或其它 owner',
+      );
+      expect(
+        body.contains('0,0u,false,stable.seq);'),
+        isTrue,
+        reason: '写入 transaction_id=0、active_buttons=0 退役快击余波，且只写在刚读到的那一代上',
+      );
+      final String close = compactCode(
+        methodBody(readerSource, 'void CloseLocked(ReaderState& st)'),
+      );
+      final int retire = close.indexOf(
+        'RetireOverlayClickShieldBeforeUnmap(st.header);',
+      );
+      expect(retire, greaterThanOrEqualTo(0));
+      expect(
+        retire,
+        lessThan(close.indexOf('UnmapViewOfFile(st.header);')),
+        reason: '会话先关、游戏还开着时，槽里不许留着按下或已结束的 Popup 事务',
+      );
+    });
   });
 
   group('runner: 四类窗口的登记与撤销', () {
@@ -552,42 +652,103 @@ void main() {
       );
     });
 
-    test('通用护盾 / HUNEX / smash 的激活判定不按 owner_kind 区分', () {
-      final String generic = compactCode(
-        methodBody(genericShield, 'bool GenericShieldRequestActiveForSurface('),
-      );
-      expect(
-        generic.contains('owner_kind'),
-        isFalse,
-        reason: '通用护盾一旦开始按 owner 拒收，覆盖窗口请求就静默失效',
-      );
-      expect(generic.contains('kLookupShieldButtonLeft'), isTrue);
-      final String hunex = compactCode(
-        methodBody(
-          hunexRuntime,
-          'bool HunexGgeLookupShieldRequestActiveForLeft()',
-        ),
-      );
-      expect(hunex.contains('owner_kind'), isFalse);
-      expect(hunex.contains('GetCurrentProcessId()'), isTrue);
-      final String smash = compactCode(
-        methodBody(
-          smashLookup,
-          'bool SmashFzmediaLookupShieldRequestTargets(HWND game)',
-        ),
-      );
-      expect(smash.contains('owner_kind'), isFalse);
-    });
+    test(
+      '通用护盾 / HUNEX / smash 的激活判定不按 owner_kind 区分、且不被 lookup_enabled 关死',
+      () {
+        final String generic = compactCode(
+          methodBody(
+            genericShield,
+            'bool GenericShieldRequestActiveForSurface(',
+          ),
+        );
+        expect(
+          generic.contains('owner_kind'),
+          isFalse,
+          reason: '通用护盾一旦开始按 owner 拒收，覆盖窗口请求就静默失效',
+        );
+        expect(
+          generic.contains('lookup_enabled'),
+          isFalse,
+          reason: 'BUG-6972：关着游戏内查词、只用悬浮窗/桌面查词卡时护盾仍须生效',
+        );
+        expect(generic.contains('kLookupShieldButtonLeft'), isTrue);
+        final String hunex = compactCode(
+          methodBody(
+            hunexRuntime,
+            'bool HunexGgeLookupShieldRequestActiveForLeft()',
+          ),
+        );
+        expect(hunex.contains('owner_kind'), isFalse);
+        expect(
+          hunex.contains('lookup_enabled'),
+          isFalse,
+          reason: 'BUG-6972：HUNEX 左键护盾同样不得被 lookup_enabled 关死',
+        );
+        expect(hunex.contains('GetCurrentProcessId()'), isTrue);
+        final String smash = compactCode(
+          methodBody(
+            smashLookup,
+            'bool SmashFzmediaLookupShieldRequestTargets(HWND game)',
+          ),
+        );
+        expect(smash.contains('owner_kind'), isFalse);
+        expect(smash.contains('lookup_enabled'), isFalse);
+
+        // BUG-6972：通用护盾采样 / 缓冲 detour 与 HUNEX 均接入快击余波消费。
+        final String genericCompact = compactCode(genericShield);
+        expect(
+          genericCompact.contains('GenericCompletedPopupShieldTransactionId('),
+          isTrue,
+        );
+        final String asyncDetour = compactCode(
+          methodBody(
+            genericShield,
+            'SHORT WINAPI Detour_GenericGetAsyncKeyState(int virtual_key)',
+          ),
+        );
+        expect(asyncDetour.contains('completed_popup_tx'), isTrue);
+        final String rawDataDetour = compactCode(
+          methodBody(
+            genericShield,
+            'UINT WINAPI Detour_GenericGetRawInputData(',
+          ),
+        );
+        expect(rawDataDetour.contains('completed_popup_tx'), isTrue);
+        final String rawBufDetour = compactCode(
+          methodBody(
+            genericShield,
+            'UINT WINAPI Detour_GenericGetRawInputBuffer(',
+          ),
+        );
+        expect(rawBufDetour.contains('completed_popup_tx'), isTrue);
+        final String diDataDetour = compactCode(
+          methodBody(
+            genericShield,
+            'HRESULT STDMETHODCALLTYPE Detour_GenericDirectInputGetDeviceData(',
+          ),
+        );
+        expect(diDataDetour.contains('completed_popup_tx'), isTrue);
+        final String hunexMustConsume = compactCode(
+          methodBody(
+            hunexRuntime,
+            'bool HunexGgeUnknownLeftButtonMustConsume(',
+          ),
+        );
+        expect(
+          hunexMustConsume.contains(
+            'HunexGgeConsumeCompletedPopupShieldForLeft(runtime,raw)',
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 
   // 反馈 -AynHxzwNe / 4c0IeCpSjb：中键 / 侧键与键盘在 LL 钩子里直接吞掉（被吞的事件
   // 不进任何输入队列、不更新异步键态，所有采样读法同时生效），不走注入侧护盾。
   group('runner: 中键 / 侧键改投与键盘护盾', () {
     final String hookProc = compactCode(
-      hookSource.substring(
-        hookSource.indexOf('LRESULT CALLBACK HookProc('),
-        hookSource.indexOf('HWND KeyboardShieldCardTarget()'),
-      ),
+      methodBody(hookSource, 'LRESULT CALLBACK HookProc('),
     );
 
     test('覆盖窗口上的中键 / 侧键 down 在 g_target 闸门之前吞掉并改投，up 成对', () {

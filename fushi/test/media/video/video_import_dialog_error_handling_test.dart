@@ -1,14 +1,32 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:drift/native.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/glass_unwrap.dart';
+
+String _enclosingDeclarationName(AstNode node) {
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    switch (p) {
+      case MethodDeclaration():
+        return p.name.lexeme;
+      case FunctionDeclaration() when p.parent is CompilationUnit:
+        return p.name.lexeme;
+      case ConstructorDeclaration():
+        return <String>[?ownerOf(p), ?p.name?.lexeme].join('.');
+      default:
+        break;
+    }
+  }
+  return '<file-scope>';
+}
 
 /// BUG-1117 守卫：VideoImportDialog 四个导入方法（_doImport / _importStreamUrl /
 /// _importPlaylistFromPath / _pickFolder）此前是 `try{}finally{}` 无 catch，
@@ -127,13 +145,11 @@ void main() {
   });
 
   group('source guard: all import methods route through runImport', () {
-    late String source;
+    late DartSource source;
 
     setUpAll(() {
       // 测试 cwd 是 fushi/；源码相对路径稳定（范式同 video_import_dialog_busy_guard_test）。
-      source = File(
-        'lib/src/media/video/video_import_dialog.dart',
-      ).readAsStringSync();
+      source = DartSource.file('lib/src/media/video/video_import_dialog.dart');
     });
 
     // _importPlaylistFromPath 依赖拖入路径，widget 测试驱动不到，靠源码扫描
@@ -145,9 +161,13 @@ void main() {
       'VideoImportDialog.importPlaylist', // _importPlaylistFromPath（拖入 m3u8）
     ]) {
       test('import method routes through runImport with tag $tag', () {
-        // dart format 可能折行，故用允许空白的正则而非裸 contains。
+        final bool hasTag = namedArgumentNodes(source.unit, 'logTag').any(
+          (Expression expr) =>
+              (expr is SimpleStringLiteral && expr.value == tag) ||
+              (expr is AdjacentStrings && expr.stringValue == tag),
+        );
         expect(
-          RegExp("logTag:\\s*'${RegExp.escape(tag)}',").hasMatch(source),
+          hasTag,
           isTrue,
           reason:
               '导入方法必须以 logTag $tag 走 ImportFlowMixin.runImport 模板'
@@ -175,23 +195,10 @@ void main() {
           // 撤销新建时持有同一维护闸门，在封面临界区退出后释放 lease。
           'withVideoCreationLock',
         };
-        // `(?:<[^>]*>)?` 是必需的：泛型函数 `Future<T> _foo<T>(` 的名字与 `(` 之间
-        // 夹着类型参数，少了它整条声明匹配不到，归属会退回 <file-scope>。
-        final RegExp declaration = RegExp(
-          r'^ {0,2}(?:static )?(?:[\w<>?,]+ )+(\w+)\s*(?:<[^>]*>)?\s*[({]',
-        );
-        final Set<String> finallyOwners = <String>{};
-        String current = '<file-scope>';
-        for (final String line in source.split('\n')) {
-          // 形参行（`Future<T> Function(bool x) action,`）与声明行同形，靠尾逗号
-          // 区分：真声明行以 `{` 或 `(` 收尾，形参行以 `,` 收尾。
-          final String trimmedEnd = line.trimRight();
-          final RegExpMatch? decl = trimmedEnd.endsWith(',')
-              ? null
-              : declaration.firstMatch(line);
-          if (decl != null) current = decl.group(1)!;
-          if (line.contains('} finally {')) finallyOwners.add(current);
-        }
+        final Set<String> finallyOwners = <String>{
+          for (final TryStatement stmt in nodesOf<TryStatement>(source.unit))
+            if (stmt.finallyBlock != null) _enclosingDeclarationName(stmt),
+        };
         expect(
           finallyOwners,
           allowedFinallyFunctions,
@@ -200,18 +207,40 @@ void main() {
               '不要手写 try/finally（BUG-1117 回归风险）。'
               '实际=$finallyOwners 登记=$allowedFinallyFunctions',
         );
+        bool callsErrorLog(AstNode scope) =>
+            nodesOf<MethodInvocation>(scope).any(
+              (MethodInvocation m) =>
+                  m.methodName.name == 'log' &&
+                  sameCode(
+                    receiverOf(m)?.toSource() ?? '',
+                    'ErrorLogService.instance',
+                  ),
+            );
         expect(
-          source.contains('ErrorLogService.instance.log('),
+          callsErrorLog(source.unit),
           isFalse,
           reason: '导入错误日志统一由 runImport 模板落，不在本文件手写',
         );
         // 模板体内 catch 在 finally 之前、且落日志 + toast——锁在 mixin 源码上。
-        final String mixinSource = File(
+        final DartSource mixinSource = DartSource.file(
           'lib/src/media/import/import_flow_mixin.dart',
-        ).readAsStringSync();
+        );
+        final FunctionBody runImportBody = mixinSource.body(
+          'runImport',
+          owner: 'ImportFlowMixin',
+        );
+        final bool hasCatchThenFinally = nodesOf<TryStatement>(runImportBody)
+            .any(
+              (TryStatement t) =>
+                  t.finallyBlock != null &&
+                  t.catchClauses.any(
+                    (CatchClause c) =>
+                        c.exceptionType == null && callsErrorLog(c.body),
+                  ),
+            );
         expect(
-          mixinSource.indexOf('} catch (e, stack) {'),
-          allOf(isNonNegative, lessThan(mixinSource.indexOf('} finally {'))),
+          hasCatchThenFinally,
+          isTrue,
           reason:
               'runImport 模板必须 catch 后 finally（catch 落日志/提示、'
               'finally 复位 importing）',

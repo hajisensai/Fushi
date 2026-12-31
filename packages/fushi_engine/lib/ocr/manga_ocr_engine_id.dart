@@ -15,6 +15,31 @@ library;
 /// 等需要编译期常量的地方用，[MangaOcrEngineId.localOnnx] 登记的就是它。
 const String kLocalOnnxSignaturePrefix = 'local-onnx-';
 
+const Set<String> _kNonSpecificOcrCacheLanguageSubtags = <String>{
+  'und',
+  'mul',
+  'zxx',
+  'mis',
+  'all',
+};
+
+/// Normalize any OCR language tag (`hi`, `hi-IN`, `hi-in`, `HI_Deva`, `zh-Hans`,
+/// `ja-JP`, ...) into the canonical lowercased primary subtag used for Google
+/// Lens wire requests and per-page OCR cache signatures (`system_ocr_v2_<lang>`,
+/// `google-lens-v2-niratan-<lang>`).
+///
+/// Empty, non-specific (`und`/`mul`/`zxx`/`mis`/`all`/`multi`), or malformed
+/// tags fall back to [fallback].
+String normalizeMangaOcrCacheLanguage(String? raw, {String fallback = 'ja'}) {
+  final String trimmed = raw?.trim().toLowerCase() ?? '';
+  if (trimmed.isEmpty) return fallback;
+  final String primary = trimmed.split(RegExp(r'[-_]')).first;
+  final bool looksLikeLanguage =
+      RegExp(r'^[a-z]{2,3}$').hasMatch(primary) &&
+      !_kNonSpecificOcrCacheLanguageSubtags.contains(primary);
+  return looksLikeLanguage ? primary : fallback;
+}
+
 /// 逐页缓存的磁盘格式（冻结持久化名，见 `manga_ocr_page_cache_store.dart`）。
 ///
 /// 两种格式是历史遗留：本地 ONNX 存识别原始结果（[pageResultByName]，按页名命名，
@@ -94,11 +119,14 @@ enum MangaOcrEngineId {
   bool get runsPerPage => pageCache != null;
 
   /// 按语言定签名的引擎在 [language] 下的缓存目录名 / manga.json 引擎签名。
+  ///
+  /// 统一经 [normalizeMangaOcrCacheLanguage] 归一，确保向导、阅读器、库页、自动 OCR
+  /// 对 `hi` / `hi-IN` / `hi-in` / `zh-Hans` / `ja-JP` 产出同一份缓存目录签名。
   String languageSignature(String language) {
     if (signatureScope != MangaOcrSignatureScope.language) {
       throw StateError('$name has no language-scoped signature');
     }
-    return '$signaturePrefix$language';
+    return '$signaturePrefix${normalizeMangaOcrCacheLanguage(language)}';
   }
 
   /// wire 名 → 引擎；不认识（旧版本 / 手改 / `auto`）返回 null。

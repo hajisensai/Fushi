@@ -224,12 +224,12 @@ test('换词重渲染：草稿归零、popup 镜像归零、门控只在整轨�
   const h = loadContent({ currentTime: 4.2 });
   withTrack(h);
   h.windowObj.fushiSetSentenceContext(1, 1);
-  let mirrorReset = 0;
-  h.windowObj.resetSentenceContextMirror = () => { mirrorReset++; };
+  const pushed = [];
+  h.windowObj.setSentenceContextMirror = (prev, next) => { pushed.push([prev, next]); };
   h.windowObj.renderPopup = () => {};
   // fushiRenderEntries 是 content.js 顶层函数声明（隔离世界全局），不挂在 window 上。
   assert.strictEqual(h.ctx.fushiRenderEntries('[]'), true);
-  assert.strictEqual(mirrorReset, 1, '换词必须把 popup.js 的上/下计数镜像归零');
+  assert.deepStrictEqual(pushed, [[0, 0]], '换词后推给 popup.js 的上/下计数是已清空的草稿');
   assert.strictEqual(h.windowObj.fushiSentenceContextPreview({}).total, 0, '宿主计数也归零');
   assert.strictEqual(h.windowObj.sentenceContextPreviewEnabled, true, '整轨可定位 → 渲染「调整上下文」按钮');
   assert.strictEqual(h.windowObj.embedMedia, true,

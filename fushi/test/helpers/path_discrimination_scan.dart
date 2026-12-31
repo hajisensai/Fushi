@@ -40,6 +40,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
+
 /// 一处路径判别原语：所在声明（登记表的键）、原语名、源码形状与语法节点。
 final class PathDiscrimination {
   PathDiscrimination(this.declaration, this.op, this.node)
@@ -163,7 +165,7 @@ final class _Scan extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    if (node.constructorName.type.name.lexeme == 'RegExp' &&
+    if (constructedNameOf(node).type == 'RegExp' &&
         !_isInertPattern(_positional(node.argumentList))) {
       _hit(node, 'RegExp');
     }
@@ -252,7 +254,7 @@ bool _isInertArgument(Expression e) {
         (!_isAbsolute(text) && !_dotDotSegment.hasMatch(text));
   }
   if (x is InstanceCreationExpression &&
-      x.constructorName.type.name.lexeme == 'RegExp') {
+      constructedNameOf(x).type == 'RegExp') {
     return _isInertPattern(_positional(x.argumentList));
   }
   if (x is MethodInvocation && _isRegExpCall(x)) {

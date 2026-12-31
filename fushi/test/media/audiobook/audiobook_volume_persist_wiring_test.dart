@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 /// 源码守卫（BUG-031）：控制器侧的音量持久化原语必须与 speed 同型存在——
 /// `onVolumePersist` 回调、`setVolume` 触发它、`load` 应用 `initialVolume`。
 /// 运行期 `setVolume` 需真实 just_audio player，单测不便驱动，故用源码守卫钉死
@@ -17,10 +19,7 @@ void main() {
     // load 接受并应用初值。
     expect(src, contains('initialVolume'));
     // setVolume 体内触发 persist（钳值后比对 prev，同 speed）。
-    final int setVolumeStart = src.indexOf('Future<void> setVolume(');
-    expect(setVolumeStart, isNonNegative);
-    final int setVolumeEnd = src.indexOf('\n  }', setVolumeStart);
-    final String setVolumeBody = src.substring(setVolumeStart, setVolumeEnd);
+    final String setVolumeBody = DartSource(src).bodyCode('setVolume');
     expect(
       setVolumeBody,
       contains('onVolumePersist'),

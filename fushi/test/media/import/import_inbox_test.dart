@@ -3,10 +3,11 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// 拍板台 nLXhu0d7gV：iOS「文件」App 收件箱——收走本域认的文件 / 目录，留下不认的。
 void main() {
@@ -237,20 +238,14 @@ void main() {
       'lib/src/pages/implementations/media_sources_view.dart',
     ).readAsStringSync();
 
-    String bodyOf(String signature) {
-      final int start = view.indexOf(signature);
-      expect(start, isNot(-1), reason: '找不到 $signature');
-      // 方法体到第一个两格缩进的右花括号为止。
-      final int end = view.indexOf('\n  }\n', start);
-      return view.substring(start, end == -1 ? view.length : end);
-    }
+    final DartSource inbox = DartSource(view);
 
     test('视频：批次移走后不因页面卸载半途返回，成功才打标记，先续导遗留批次', () {
-      final String body = bodyOf('Future<void> _importInboxIntoDataRoot(');
+      final String body = inbox.bodyCode('_importInboxIntoDataRoot');
       final int take = body.indexOf('ImportInbox.takeBatch(');
       expect(take, isNot(-1));
       expect(
-        body.substring(take).contains('mounted'),
+        body.indexOf('mounted', take) >= 0,
         isFalse,
         reason: '文件已经移出收件箱，此时返回就会让批次卡在用户看不见的地方',
       );
@@ -260,19 +255,19 @@ void main() {
     });
 
     test('书 / 漫画原地扫收件箱子目录，不移文件', () {
-      final String body = bodyOf('Future<void> _importInboxInPlace(');
+      final String body = inbox.bodyCode('_importInboxInPlace');
       expect(body, isNot(contains('takeBatch')));
       expect(body, contains('ImportInbox.kindFolder('));
     });
 
     test('重入保护：入口同步置忙，且计入 isBusy', () {
-      final String entry = bodyOf('Future<void> importFromInbox()');
+      final String entry = inbox.bodyCode('importFromInbox');
       final int check = entry.indexOf('if (isBusy) return;');
       final int set = entry.indexOf('_inboxImporting = true');
       expect(check, isNot(-1));
       expect(set, greaterThan(check));
       expect(
-        entry.substring(check, set).contains('await'),
+        'await'.allMatches(entry, check).any((Match m) => m.start < set),
         isFalse,
         reason: '检查与置忙之间有 await 就挡不住连点',
       );

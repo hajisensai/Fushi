@@ -4,8 +4,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:analyzer/dart/ast/ast.dart'
-    show Expression, SimpleStringLiteral;
+    show Expression, SimpleStringLiteral, MapLiteralEntry, SetOrMapLiteral;
 
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 防回归守卫：默认图标=文字、Windows 运行时切换通道存在、设置页跨平台。
@@ -255,25 +256,22 @@ void main() {
     final String prefs = read('lib/src/utils/misc/app_icon_preferences.dart');
     // 数 presetIconAssets 里真实的条目数，而不是「包含某字符串」——后者在
     // map 里多塞一档时不会红。
-    final int mapStart = prefs.indexOf(
-      'const Map<String, String> presetIconAssets',
-    );
+    final DartSource source = DartSource(prefs);
     expect(
-      mapStart,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 presetIconAssets 定义',
+      source.declarationCode('presetIconAssets'),
+      contains('const Map<String, String> presetIconAssets'),
     );
-    final int mapEnd = prefs.indexOf('};', mapStart);
-    final String body = prefs.substring(mapStart, mapEnd);
-    final List<String> keys = RegExp(
-      r"'([a-z_0-9]+)':",
-    ).allMatches(body).map((RegExpMatch m) => m.group(1)!).toList();
-    expect(keys, <String>[
+    final SetOrMapLiteral assets =
+        source.initializer('presetIconAssets') as SetOrMapLiteral;
+    final MapLiteralEntry entry = assets.elements.single as MapLiteralEntry;
+    expect(
+      stringValue(entry.key),
       'default',
-    ], reason: 'presetIconAssets 应只保留 default 一档，实际: $keys');
+      reason: 'presetIconAssets 应只保留 default 一档',
+    );
     expect(
-      body.contains('assets/meta/launcher_icon_squircle.png'),
-      isTrue,
+      stringValue(entry.value),
+      'assets/meta/launcher_icon_squircle.png',
       reason: 'default 预设预览应指向 squircle 资源',
     );
 
@@ -321,12 +319,10 @@ void main() {
       'android/app/src/main/java/app/fushi/reader/IconSwitchHelper.java',
     );
     // ALIAS_KEYS 只剩 default：数真实条目，不用「不包含某串」这种反向断言。
-    final int keysStart = helper.indexOf('ALIAS_KEYS = Arrays.asList(');
-    expect(keysStart, greaterThanOrEqualTo(0));
-    final String keysBody = helper.substring(
-      keysStart,
-      helper.indexOf(');', keysStart),
+    final String keysBody = maskComments(
+      initializerExpression(helper, 'ALIAS_KEYS')!,
     );
+    expect(keysBody, startsWith('Arrays.asList('));
     final List<String> keys = RegExp(
       r'"([a-z_0-9]+)"',
     ).allMatches(keysBody).map((RegExpMatch m) => m.group(1)!).toList();
@@ -340,12 +336,10 @@ void main() {
       isTrue,
       reason: '必须提供老用户迁移逻辑，把启用的退役 alias 迁回 default',
     );
-    final int retiredStart = helper.indexOf('RETIRED_ALIASES = Arrays.asList(');
-    expect(retiredStart, greaterThanOrEqualTo(0));
-    final String retiredBody = helper.substring(
-      retiredStart,
-      helper.indexOf(');', retiredStart),
+    final String retiredBody = maskComments(
+      initializerExpression(helper, 'RETIRED_ALIASES')!,
     );
+    expect(retiredBody, startsWith('Arrays.asList('));
     for (final String alias in <String>[
       '.MainActivityFushiMinimal',
       '.MainActivityFushiTransparent',

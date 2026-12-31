@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, SwitchMember;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
 
@@ -27,25 +30,16 @@ void main() {
       // onPointerSeek 在正文 router 的 switch 里落地，处理体在 _onBodyPointerSeek。
       seekBody = readerJsEventCaseBody(corpus, 'ReaderPointerSeek');
 
-      // 「位置型动作」分支体（花括号配对取整块），用于结构性断言：controller 门控必须
-      // 关在这个分支**里面**，不能挡住后面的通用派发。
-      final int b = seekBody.indexOf('if (isSeekToClickedSentenceButton(');
-      expect(b, greaterThanOrEqualTo(0), reason: '位置型动作分支必须存在');
-      final int open = seekBody.indexOf('{', b);
-      expect(open, greaterThanOrEqualTo(0));
-      int depth = 0;
-      int close = open;
-      for (int k = open; k < seekBody.length; k++) {
-        if (seekBody[k] == '{') depth++;
-        if (seekBody[k] == '}') {
-          depth--;
-          if (depth == 0) {
-            close = k;
-            break;
-          }
-        }
-      }
-      seekBranch = seekBody.substring(open, close + 1);
+      final DartSource web = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      );
+      final IfStatement branch =
+          nodesOf<IfStatement>(web.body('_onBodyPointerSeek')).singleWhere(
+            (s) => s.expression.toSource().startsWith(
+              'isSeekToClickedSentenceButton(',
+            ),
+          );
+      seekBranch = web.code(branch.thenStatement);
     });
 
     // BUG-2031：本条**加强**了原来的不变式。原守卫钉的是「seekBody 里出现
@@ -71,18 +65,17 @@ void main() {
       );
     });
 
-    test('关词典语义仍在（弹窗可见才关整栈），只是搬进了通用执行体', () {
-      // 语义没丢：readerDismissDict 的分支体必须仍然「仅弹窗可见时 clearDictionaryResult」。
-      final int c = corpus.indexOf('case ShortcutAction.readerDismissDict:');
-      expect(
-        c,
-        greaterThanOrEqualTo(0),
-        reason: '通用执行体必须仍有 readerDismissDict 分支，否则鼠标键关不掉词典',
+    test('关词典语义仍在（弹窗可见才逐层关闭顶层），只是搬进了通用执行体', () {
+      // 语义没丢：readerDismissDict 的分支体必须仍然「仅弹窗可见时逐层关」；
+      // `_caretDismissTopPopup` 转发到 dismissTopPopup 由 universal_back_test 守着。
+      final DartSource caret = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/caret.part.dart',
       );
-      final int nextCase = corpus.indexOf('case ShortcutAction.', c + 1);
-      final String branch = corpus.substring(
-        c,
-        nextCase > c ? nextCase : corpus.length,
+      final String branch = caret.code(
+        nodesOf<SwitchMember>(caret.units.single).singleWhere(
+          (m) =>
+              m.toSource().startsWith('case ShortcutAction.readerDismissDict:'),
+        ),
       );
       expect(
         branch.contains('isDictionaryShown'),
@@ -90,9 +83,9 @@ void main() {
         reason: '仅在弹窗可见时关，无弹窗不消费',
       );
       expect(
-        branch.contains('clearDictionaryResult()'),
+        branch.contains('_caretDismissTopPopup()'),
         isTrue,
-        reason: '与键盘 Esc/readerDismissDict 同语义关整栈',
+        reason: '与键盘 Esc/readerDismissDict 同语义逐层关闭顶层弹窗',
       );
     });
 
@@ -127,10 +120,9 @@ void main() {
     // 「弹窗可见」这半边由 barrier 的 onNonPrimaryButtonDown 承接，其落地判据是
     // dictionaryPopupForwardedActions。少了这条，Windows 上侧键关词典整条失效。
     test('弹窗可见那半边由转发动作覆盖（readerDismissDict 必须在转发集合里）', () {
-      final int start = pageSrc.indexOf('get dictionaryPopupForwardedActions');
-      expect(start, greaterThanOrEqualTo(0), reason: 'reader 必须声明转发动作集合');
-      final int end = pageSrc.indexOf('};', start);
-      final String body = pageSrc.substring(start, end);
+      final String body = DartSource(
+        pageSrc,
+      ).bodyCode('dictionaryPopupForwardedActions');
       expect(
         body.contains('ShortcutAction.readerDismissDict'),
         isTrue,
@@ -146,21 +138,11 @@ void main() {
 
   group('症② 键盘关词典可靠性：指针唤出弹窗后收回 Flutter 焦点', () {
     test('popupRendered 判据分支存在且门控正确（收回正文节点）', () {
-      final int start = pageSrc.indexOf(
-        'bool _canOwnReaderFocus(FocusReclaimCause cause)',
-      );
-      expect(start, greaterThanOrEqualTo(0), reason: '应有统一焦点判据，含指针弹窗回收分支');
-      final int end = pageSrc.indexOf('\n  }', start);
-      final String body = pageSrc.substring(start, end);
+      final String body = DartSource(pageSrc).bodyCode('_canOwnReaderFocus');
       // 判据已抽成纯函数 readerCanOwnFocus（矩阵单测见
       // test/pages/reader_lyrics_key_bridge_test.dart）；页面只做委托。
       expect(body.contains('readerCanOwnFocus('), isTrue, reason: '页面判据委托给纯函数');
-      final int pure = pageSrc.indexOf('bool readerCanOwnFocus(');
-      expect(pure, greaterThanOrEqualTo(0));
-      final String pureBody = pageSrc.substring(
-        pure,
-        pageSrc.indexOf('\n}\n', pure),
-      );
+      final String pureBody = DartSource(pageSrc).bodyCode('readerCanOwnFocus');
       expect(
         pureBody.contains(
           'case FocusReclaimCause.popupRendered:\n      return dictionaryShown;',
@@ -183,16 +165,9 @@ void main() {
     });
 
     test('onDictionaryPopupRendered 仅在指针路径(CaretSurface.none)调回收 helper', () {
-      final int start = pageSrc.indexOf(
-        'void onDictionaryPopupRendered(int index) {',
-      );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'reader 必须覆写 onDictionaryPopupRendered 接入焦点回收',
-      );
-      final int end = pageSrc.indexOf('\n  }', start);
-      final String body = pageSrc.substring(start, end);
+      final String body = DartSource(
+        pageSrc,
+      ).bodyCode('onDictionaryPopupRendered');
       // 光标/手柄唤出（surface != none）时 controller 会 transfer 光标、_focusNode 本就
       // 持焦，此处不介入以免与 transfer 竞争、不回归 BUG-136。
       expect(

@@ -5,6 +5,7 @@ import 'dart:io' show Directory;
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -31,7 +32,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/stats/study_lookup_recorder.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
-    show SentenceContextSlot;
+    show SentenceContextCounts, SentenceContextSlot;
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
@@ -279,6 +280,10 @@ mixin DictionaryPageMixin {
   /// 草稿，返回清空后的句数（恒 0）。默认 null = 不支持（与 [onAppendSentenceToDraft]
   /// 对称，纯查词页不渲染清空入口）。视频页覆写返回非空闭包清掉 [MiningSentenceDraft]。
   Future<int> Function()? get onClearSentenceDraftToDraft => null;
+
+  /// 本表面草稿里前文 / 后文的实际句数，弹窗的计数只显示它。与
+  /// [onSetSentenceContextToDraft] 同有同无（[PopupSentenceBridge.contextCounts]）。
+  ValueListenable<SentenceContextCounts>? get sentenceContextCounts => null;
 
   /// Niratan「制卡前调整·选择句子上下文」（视频/首页查词车道）：弹窗打开模态时拉取当前
   /// 草稿真实上下文句 + 当前正查句 + 词偏移做预览。默认 null = 不支持（纯查词页无草稿）。
@@ -892,7 +897,17 @@ mixin DictionaryPageMixin {
     );
   }
 
-  Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
+  Future<MinePopupResult> onMineEntry(Map<String, String> fields) =>
+      mineTextEntry(fields);
+
+  /// 纯文本制卡（卡图 / 应用外声音按宿主来源补上）。[originalSentenceAudioMissed]：这句本来
+  /// 有原声但没取到（app 内浏览器的视频字幕行、画面受保护），原样写进 [AnkiMiningContext]，
+  /// 不拿合成音顶替（BUG-172）。
+  @protected
+  Future<MinePopupResult> mineTextEntry(
+    Map<String, String> fields, {
+    bool originalSentenceAudioMissed = false,
+  }) async {
     final repo = ref.read(ankiRepositoryProvider);
     MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(fields);
     // 拍板 EuOLprw_dV（选 b）：开了「制卡时框选截图」就先推出框选页，用户框好再制；
@@ -918,7 +933,13 @@ mixin DictionaryPageMixin {
     final ({String path, Directory dir})? audio =
         await _prepareMiningSentenceAudio(repo, overrides);
     try {
-      return await _mineEntryWithCover(repo, fields, cover?.path, audio?.path);
+      return await _mineEntryWithCover(
+        repo,
+        fields,
+        cover?.path,
+        audio?.path,
+        originalSentenceAudioMissed: originalSentenceAudioMissed,
+      );
     } finally {
       if (cover != null) unawaited(deleteScreenOcrCardDir(cover.dir));
       if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
@@ -932,12 +953,14 @@ mixin DictionaryPageMixin {
     Map<String, String> fields, {
     required String? coverPath,
     required String? sentenceAudioPath,
+    bool originalSentenceAudioMissed = false,
   }) {
     final CardSourceLink? sourceLink = miningCardSourceLink;
     return AnkiMiningContext(
       sentence: fields['sentence'] ?? '',
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
+      originalSentenceAudioMissed: originalSentenceAudioMissed,
       source: miningSource,
       // 有库内定位（回到出处）时标题取出处的标题；否则取宿主给的来源标题（app 内浏览器
       // = 当前网页标题，其余默认 null）。
@@ -953,12 +976,14 @@ mixin DictionaryPageMixin {
     BaseAnkiRepository repo,
     Map<String, String> fields,
     String? coverPath,
-    String? sentenceAudioPath,
-  ) async {
+    String? sentenceAudioPath, {
+    required bool originalSentenceAudioMissed,
+  }) async {
     final AnkiMiningContext miningContext = _cardMiningContext(
       fields,
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
+      originalSentenceAudioMissed: originalSentenceAudioMissed,
     );
     showMinePendingToast(fields);
     final MineOutcome outcome = await repo.mineEntry(
@@ -1855,6 +1880,7 @@ mixin DictionaryPageMixin {
             onAppendSentence: onAppendSentenceToDraft,
             onSetSentenceContext: onSetSentenceContextToDraft,
             onClearSentenceDraft: onClearSentenceDraftToDraft,
+            sentenceContextCounts: sentenceContextCounts,
             // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
             // 不画在弹窗 WebView 内）；确认制卡回该层 WebView 精确点中该词条的「+」并带上
             // 覆盖项。只跟制卡模块走——纯查词页也有（对话框只有卡组分区）。

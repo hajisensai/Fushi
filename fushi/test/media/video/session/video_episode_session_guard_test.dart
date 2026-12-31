@@ -2,9 +2,20 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        VariableDeclarationList,
+        VariableDeclaration,
+        CompilationUnit,
+        MethodDeclaration,
+        Expression,
+        PrefixExpression,
+        PostfixExpression,
+        SimpleIdentifier;
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:test/test.dart';
 
+import '../../../helpers/dart_decl_ast.dart';
 import '../../../helpers/source_corpus.dart';
 
 /// 架构重构 H2 的守卫：「现在是哪一程起播」是 [VideoEpisodeSession] 对象，本集状态挂在
@@ -39,31 +50,22 @@ void main() {
     );
   });
 
-  /// [all] 里名为 [name] 的函数体（从签名到下一个同缩进的函数声明）。
-  String bodyOf(String signature) {
-    final int at = all.indexOf(signature);
-    expect(at, isNonNegative, reason: '找不到 $signature');
-    final RegExpMatch? next = RegExp(
-      r'\n  (?:Future<[^\n]*>|void|bool|int|String\??) _\w+\(',
-    ).firstMatch(all.substring(at + signature.length));
-    return all.substring(
-      at,
-      next == null ? all.length : at + signature.length + next.start,
-    );
-  }
+  final DartSource video = DartSource.files(
+    pageFiles.map((File f) => f.path).toList(),
+  );
 
   test('每个起播入口都自己开一程；开一程的地方是登记清单', () {
     // 起播入口 → 它在函数体里开的那一程。新增一条起播路径：在入口开一程并登记到这里；
     // 不开就复用了上一程（上一集在途的任务不作废、本集状态不换新）。
     const Map<String, String> entries = <String, String>{
-      'Future<void> _init() async {': '_episodeSlot.open(',
-      'Future<void> _relinkMissingResource(': '_episodeSlot.open(',
-      'Future<void> _openRemoteEpisode(': '_episodeSlot.open(',
-      'Future<void> _bindWebEpisode(': '_episodeSlot.open(',
+      '_init': '_episodeSlot.open(',
+      '_relinkMissingResource': '_episodeSlot.open(',
+      '_openRemoteEpisode': '_episodeSlot.open(',
+      '_bindWebEpisode': '_episodeSlot.open(',
     };
     entries.forEach((String signature, String open) {
       expect(
-        open.allMatches(bodyOf(signature)).length,
+        open.allMatches(video.bodyCode(signature)).length,
         1,
         reason: '$signature 应恰好开一程',
       );
@@ -76,7 +78,7 @@ void main() {
     // 同一集重载（换档 / 换线路 / 断流换线路）只有一个入口，经槽位按发起时那一程续。
     expect(
       '_episodeSlot.reload('
-          .allMatches(bodyOf('Future<bool> _reloadRemoteEpisode('))
+          .allMatches(video.bodyCode('_reloadRemoteEpisode'))
           .length,
       1,
     );
@@ -122,20 +124,27 @@ void main() {
       );
     }
     // 起播处不手写复位：新一程 = 新状态对象。
-    final int at = all.indexOf('Future<void> _loadRemoteStream(');
-    expect(at, isNonNegative);
-    final String body = all.substring(
-      at,
-      all.indexOf('_separatedAudio.runLoad', at),
-    );
-    expect(
-      RegExp(
-        r'(?:_episode|seq\.state)\.(remoteSubtitlePath = null|remoteSidecarSubtitlePaths\.clear\(\)|'
-        r'remoteSubtitleUserDismissed = false|youtubeVariantsResolved = false|'
-        r'selectedYoutubeVariantIndex = -1)',
-      ).hasMatch(body),
-      isFalse,
-    );
+    final load = video.body('_loadRemoteStream');
+    final int run = callsNamed(load, 'runLoad')
+        .firstWhere(
+          (Expression call) =>
+              call.toSource().startsWith('_separatedAudio.runLoad'),
+        )
+        .offset;
+    final Set<String> resets = <String>{
+      for (final String receiver in <String>['_episode', 'seq.state'])
+        for (final String reset in <String>[
+          'remoteSubtitlePath = null',
+          'remoteSidecarSubtitlePaths.clear()',
+          'remoteSubtitleUserDismissed = false',
+          'youtubeVariantsResolved = false',
+          'selectedYoutubeVariantIndex = -1',
+        ])
+          '$receiver.$reset',
+    };
+    for (final Expression e in nodesOf<Expression>(load)) {
+      if (e.offset < run) expect(resets, isNot(contains(e.toSource())));
+    }
   });
 
   test('视频页不再有手工比较的任务计数器：只认最后一次的任务走 VideoEpisodeTask', () {
@@ -143,12 +152,24 @@ void main() {
     // [RemotePlaybackInstance]（属于开出它的那一程，停止上报 / 释放各认领一次），
     // 不再是整数实例号。
     const Map<String, String> allowed = <String, String>{};
-    final Set<String> found = <String>{
-      for (final RegExpMatch m in RegExp(
-        r'^\s+(?:static )?int (_\w*(?:Seq|Generation|Epoch|Token|Serial|Nonce))\b',
-        multiLine: true,
-      ).allMatches(all))
-        m.group(1)!,
+    final RegExp counter = RegExp(
+      r'^_\w*(?:Seq|Generation|Epoch|Token|Serial|Nonce)$',
+    );
+    final List<VariableDeclarationList> lists = [
+      for (final CompilationUnit unit in video.units)
+        for (final VariableDeclarationList list
+            in nodesOf<VariableDeclarationList>(unit))
+          if (list.type?.toSource() == 'int') list,
+    ];
+    final Set<String> found = {
+      for (final VariableDeclarationList list in lists)
+        for (final VariableDeclaration v in list.variables)
+          if (counter.hasMatch(v.name.lexeme)) v.name.lexeme,
+      for (final CompilationUnit unit in video.units)
+        for (final MethodDeclaration method in nodesOf<MethodDeclaration>(unit))
+          if (method.returnType?.toSource() == 'int' &&
+              counter.hasMatch(method.name.lexeme))
+            method.name.lexeme,
     };
     expect(
       found.difference(allowed.keys.toSet()),
@@ -161,16 +182,21 @@ void main() {
       reason: '计数器已删：把它从这张清单里一起删掉',
     );
     // 「先记下一个整数，await 后再比」这种写法本身不许出现在视频页（上面的例外按名字放行）。
-    final Iterable<RegExpMatch> captures = RegExp(
-      r'final int \w+ = (?:\+\+)?(_\w+)(?:\+\+)?;',
-    ).allMatches(all);
-    final Set<String> captured = <String>{
-      for (final RegExpMatch m in captures)
-        if (RegExp(
-          r'(?:Seq|Generation|Epoch|Token|Serial|Nonce)$',
-        ).hasMatch(m.group(1)!))
-          m.group(1)!,
-    };
+    final Set<String> captured = <String>{};
+    for (final VariableDeclarationList list in lists.where(
+      (list) => list.isFinal,
+    )) {
+      for (final VariableDeclaration variable in list.variables) {
+        final Expression? value = switch (variable.initializer) {
+          PrefixExpression e when e.operator.lexeme == '++' => e.operand,
+          PostfixExpression e when e.operator.lexeme == '++' => e.operand,
+          final Expression? other => other,
+        };
+        if (value is SimpleIdentifier && counter.hasMatch(value.name)) {
+          captured.add(value.name);
+        }
+      }
+    }
     expect(captured.difference(allowed.keys.toSet()), isEmpty);
   });
 

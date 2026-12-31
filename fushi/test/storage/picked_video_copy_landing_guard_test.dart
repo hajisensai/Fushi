@@ -58,10 +58,11 @@ void main() {
       for (final StorageArea a in landing) a.id,
     };
     for (final String column in <String>['video_path', 'playlist_json']) {
-      final StoredPathColumn spec = kStoredPathColumns.singleWhere(
-        (StoredPathColumn c) =>
-            c.of(db).tableName == 'video_books' && c.of(db).name == column,
-      );
+      final StoredPathColumn spec = storedPathColumnsAt(kFushiDbSchemaVersion)
+          .singleWhere(
+            (StoredPathColumn c) =>
+                c.of(db).tableName == 'video_books' && c.of(db).name == column,
+          );
       expect(spec.ledger, isNotNull, reason: column);
       expect(spec.ledger!.owner, ManagedFileOwnerKind.videoBook);
       expect(spec.ledger!.areas, want, reason: column);

@@ -6,6 +6,7 @@
 //
 // 操作清单不手写：从生产操作目录里按参数名认出「收作品键」的操作，每一个都要么在 [_cases]
 // 里有调用样例，要么在 [_exempt] 里写明为什么不查锁——新加的操作两边都没有就红。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,6 +24,21 @@ import 'package:fushi_engine/profile/combo/settings_tree.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/library_curate/library_curate_run.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
+import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
+import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
+import 'package:fushi/src/media/video/disc/disc_session_remote.dart';
+import 'package:fushi/src/media/video/video_playback_remote.dart';
+import 'package:fushi/src/ops/ctl_audiobook_routes.dart';
+import 'package:fushi/src/ops/ctl_library_tasks.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
+import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/ops/ctl_remote_book_routes.dart';
+import 'package:fushi/src/settings/settings_cli_tasks.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
+import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
@@ -74,7 +90,7 @@ final RegExp _workIdPattern = RegExp(
 /// 收了上面那些名字、但不按键取书 / 字幕书 / 视频的操作前缀。
 const Map<String, String> _exemptPrefixes = <String, String>{
   'settings.': 'key 是设置项键，不是作品',
-  'music.': '音乐自己的口径（music_ctl_privacy.dart，不继承前台解锁会话），各有测试',
+  'music.': '曲目 / 专辑 / 歌单的键，同一份 MediaVisibility，各有测试',
   'srs.': 'collection / key 是复习集与卡片字段',
   'web.': 'key 是网页书签 / 历史',
   'downloads.': 'target 是下载目标',
@@ -89,12 +105,12 @@ const Map<String, String> _exempt = <String, String>{
   'peer.book.download': 'id 是对端书库的条目，锁由对端判、列表已另过滤',
   'backup.received.export': 'to 是导出路径',
   'online.source.set-pref': 'key 是来源设置项',
-  'ai.pending.done': 'keys 是待办清单里的条目号，不是作品；清单内容同后台任务，待拍板',
+  'ai.pending.done': 'keys 是待办清单里的条目号，不是作品；上锁作品的那一份只剩份号',
   'video.player.volume': 'volume 是播放音量',
   'people.same': 'other 是人物节点',
   'game.thread.select': 'key 是文本线程键',
   'disc.session.key': 'key 是遥控器按键',
-  'online.manga-download.list': 'book 只过滤下载任务清单；后台任务清单带不带上锁作品待拍板（BUG 文件）',
+  'online.manga-download.list': 'book 只过滤下载任务清单；点名上锁作品 = 没有它的任务（下面「后台任务」）',
   'audiobook.export.transcript':
       'job 是转录任务、audio 是文件：上锁作品的由 ctl_audiobook_export_routes_test.dart 钉住',
   'video.library.files': 'work 只过滤清单，清单本身已去掉上锁作品（清单用例里有）',
@@ -683,6 +699,8 @@ void main() {
   late FushiDatabase db;
   late Directory temp;
   late OpCatalog catalog;
+  late ProviderContainer container;
+  late PreferencesRepository prefs;
 
   Future<void> seed() async {
     await seedBook(db, 'plain');
@@ -762,7 +780,7 @@ void main() {
     gameOpsPlatformSupported = () => true;
     addTearDown(() => gameOpsPlatformSupported = platform);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    final PreferencesRepository prefs = PreferencesRepository(db);
+    prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     MediaSource.setDatabase(db);
     temp = await Directory.systemTemp.createTemp('fushi_lock_ops_');
@@ -776,7 +794,7 @@ void main() {
         );
     final _Model model = _Model(db, prefs, temp)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: temp);
-    final ProviderContainer container = ProviderContainer(
+    container = ProviderContainer(
       overrides: <Override>[
         appProvider.overrideWith((Ref _) => model),
         platformServicesProvider.overrideWithValue(testPlatformServices()),
@@ -1130,4 +1148,481 @@ void main() {
     expect(await undo(sorted), OpUndoStatus.done);
     expect(await order(), before);
   });
+
+  // ── 不点名作品的清单与任务 ─────────────────────────────────────────────
+
+  /// 上锁那几部在回答里会露出的样子（键、标题、文件名、合集名、正文）。
+  final RegExp leak = RegExp('locked-(?:book|manga|srt|video|game)|secret|秘密');
+
+  Future<void> lockAll() async {
+    for (final (TagHostKind kind, String key) in <(TagHostKind, String)>[
+      (TagHostKind.epub, 'locked-book'),
+      (TagHostKind.epub, 'locked-manga'),
+      (TagHostKind.epub, 'locked-srt-body'),
+      (TagHostKind.srt, 'locked-srt'),
+      (TagHostKind.srt, 'locked-book-pair'),
+      (TagHostKind.video, 'locked-video'),
+      (TagHostKind.game, 'locked-game'),
+      (TagHostKind.collection, collectionTagEntryKey(_lockedCollection)),
+    ]) {
+      await db.setMediaLocked(kind, key, true);
+    }
+  }
+
+  /// 操作 → 它起的、已经失败的任务号。
+  Map<String, String> failedTasks = const <String, String>{};
+
+  /// 每一种后台任务 / 运行记录 / 正在播放都有一条属于上锁作品的。
+  Future<void> seedActivity() async {
+    final Completer<Map<String, Object?>> attached =
+        Completer<Map<String, Object?>>();
+    LibraryCtlTaskRegistry.instance.start(
+      kind: 'attach',
+      key: 'book:locked-book',
+      run: (_) => attached.future,
+      describe: (Object e) => '$e',
+    );
+    addTearDown(() => attached.complete(const <String, Object?>{}));
+    final CtlOnlineTask novel = CtlOnlineTaskRegistry.instance.start(
+      kind: 'novel',
+      title: 'locked-book',
+      total: 3,
+    );
+    addTearDown(
+      () => CtlOnlineTaskRegistry.instance.finish(novel, status: 'done'),
+    );
+    final VideoRemoteJob job =
+        videoRemoteJobs.start(
+            kind: VideoRemoteJobKind.transcribe,
+            bookUid: 'locked-video',
+          )
+          ..onCancel = (() {})
+          ..update(phase: 'reading', detail: 'locked-video.mkv');
+    addTearDown(() => job.fail('failed', 'x'));
+
+    final _LockedPlayer player = _LockedPlayer();
+    videoPlaybackRemotes.register(player);
+    addTearDown(() => videoPlaybackRemotes.unregister(player));
+    final _LockedReader reader = _LockedReader();
+    readerSessionRemotes.register(reader);
+    addTearDown(() => readerSessionRemotes.unregister(reader));
+
+    // 失败的任务：报错文字与结果里带着书名、路径。
+    final SettingsCliTask peer = SettingsCliTaskRegistry.instance.start(
+      kind: kRemoteBookDownloadTaskKind,
+      run: (SettingsCliTask t) async {
+        t.detail.addAll(<String, Object?>{
+          'title': 'locked-book',
+          'key': 'book:locked-book',
+        });
+        throw StateError('locked-book.epub: bad');
+      },
+    );
+    final MangaAudioPackageTask package = MangaAudioPackageTasks.instance.start(
+      kind: MangaAudioPackageTaskKind.export,
+      path: p.join(temp.path, 'locked-book.fushi'),
+      claims: <String>{mangaPackageBookClaim('locked-book')},
+      run: (_) async => throw StateError('locked-book.m4b: bad'),
+    );
+    await Future.wait(<Future<void>>[peer.whenDone, package.whenDone]);
+    failedTasks = <String, String>{
+      RemoteBookOps.download.id: peer.id.value,
+      AudiobookPackageOps.export.id: package.id.value,
+    };
+
+    final StreamController<MangaOcrBackgroundEvent> events =
+        StreamController<MangaOcrBackgroundEvent>();
+    container
+        .read(mangaOcrJobRegistryProvider)
+        .start(
+          job: MangaOcrBackgroundJob(
+            bookKey: 'locked-manga',
+            managedDirectory: p.join(temp.path, 'secret-volume'),
+            engine: MangaOcrEngineId.localOnnx,
+            events: events.stream,
+            title: 'locked-manga',
+          ),
+          mangaJsonPath: p.join(temp.path, 'manga.json'),
+        );
+
+    await db
+        .into(db.mangaDownloadJobs)
+        .insert(
+          MangaDownloadJobsCompanion.insert(
+            jobId: 'dl-1',
+            kind: 'chapter',
+            bookKey: 'locked-manga',
+            chapterKey: 'c1',
+            runtime: 'mihon',
+            title: 'locked-manga',
+            chapterTitle: '秘密の章',
+            status: const Value<String>('paused'),
+            createdAt: 1,
+            updatedAt: 1,
+          ),
+        );
+
+    final int runId = await db
+        .into(db.libraryOrganizeRuns)
+        .insert(
+          LibraryOrganizeRunsCompanion.insert(
+            domain: 'books',
+            trigger: 'manual',
+            startedAt: 1,
+            status: 'done',
+          ),
+        );
+    for (final (String kind, String name, Map<String, Object?> payload)
+        in <(String, String, Map<String, Object?>)>[
+          (
+            'add_members',
+            'open',
+            <String, Object?>{
+              'members': <Object?>[
+                <String, Object?>{
+                  't': 'epub',
+                  'k': await db.resolveEpubBookUid('locked-book'),
+                },
+              ],
+            },
+          ),
+          ('create', 'secret', const <String, Object?>{}),
+          (
+            'proposal',
+            'open',
+            <String, Object?>{
+              'proposal': 'removeMembers',
+              'state': 'pending',
+              'members': <Object?>[
+                <String, Object?>{
+                  't': 'video',
+                  'k': 'locked-video',
+                  'title': 'locked-video',
+                },
+              ],
+            },
+          ),
+        ]) {
+      await db
+          .into(db.libraryOrganizeChanges)
+          .insert(
+            LibraryOrganizeChangesCompanion.insert(
+              runId: runId,
+              kind: kind,
+              collectionName: name,
+              collectionType: 'series',
+              source: 'ai',
+              confidence: 'high',
+              payloadJson: jsonEncode(payload),
+            ),
+          );
+    }
+    await prefs.setLibraryCurateState(
+      LibraryCurateState(
+        runs: <LibraryCurateRun>[
+          LibraryCurateRun(
+            id: 1,
+            trigger: LibraryCurateTrigger.manual,
+            startedAt: 1,
+            status: LibraryCurateRunStatus.done,
+            target: 'locked-video',
+            stages: const <LibraryCurateStageResult>[],
+            pendingItems: <LibraryCuratePendingItem>[
+              const LibraryCuratePendingItem(
+                stage: LibraryCurateStage.scrapeBooks,
+                kind: 'book_scrape_pending',
+                title: 'locked-book',
+                ref: 'book:locked-book',
+              ),
+            ],
+          ),
+        ],
+      ).encode(),
+    );
+    final bool Function() asr = audiobookCtlAsrSupported;
+    audiobookCtlAsrSupported = () => true;
+    addTearDown(() => audiobookCtlAsrSupported = asr);
+    File(AppStorageArea.audiobookTranscribeJobs.pathUnder(temp.path))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode(<Object?>[
+          <String, Object?>{
+            'id': 'tj-1',
+            'title': 'locked-book',
+            'audioPaths': <String>[p.join(temp.path, 'a.mp3')],
+            'targetBookKey': 'locked-book',
+            'createdAt': 1,
+            'updatedAt': 1,
+            'status': 'failed',
+            'error': 'locked-book.mp3: bad',
+          },
+        ]),
+      );
+  }
+
+  /// 不给参数就能读的操作：清单、任务、状态、正在播放。
+  List<FushiOp> overviews() => <FushiOp>[
+    for (final FushiOp op in catalog.ops)
+      if ((op.risk == OpRisk.read || op.route.method == 'GET') &&
+          !op.route.pattern.contains(':') &&
+          !op.params.any((OpParam q) => q.required))
+        op,
+  ];
+
+  Future<Map<String, String>> readAll() async => <String, String>{
+    for (final FushiOp op in overviews())
+      op.id: await answer(op.id, const <String, Object?>{}),
+  };
+
+  test('目录里每个不点名就能读的操作：上锁后不带出上锁作品，新加的没登记就红', () async {
+    await seedActivity();
+    final Map<String, String> open = await readAll();
+    final Set<String> showing = <String>{
+      for (final MapEntry<String, String> e in open.entries)
+        if (leak.hasMatch(e.value)) e.key,
+    };
+    expect(
+      <String>[
+        for (final String id in open.keys)
+          if (!showing.contains(id) &&
+              !_noWorks.containsKey(id) &&
+              !_noWorksPrefixes.keys.any(id.startsWith))
+            '$id  ${open[id]!.substring(0, open[id]!.length.clamp(0, 160))}',
+      ],
+      isEmpty,
+      reason:
+          '新的清单 / 状态类操作：回答里会带作品的，用 CtlLockedWorks.row 遮上锁的，并在 '
+          'seedActivity 里播一条属于上锁作品的；不带作品的在 _noWorks 里写明理由',
+    );
+    expect(
+      _noWorks.keys.where(
+        (String id) => !open.containsKey(id) || showing.contains(id),
+      ),
+      isEmpty,
+      reason: '登记过期：操作没了，或它其实带作品',
+    );
+
+    await lockAll();
+    final Map<String, String> locked = await readAll();
+    expect(<String>[
+      for (final MapEntry<String, String> e in locked.entries)
+        if (leak.hasMatch(e.value)) '${e.key}  ${e.value}',
+    ], isEmpty);
+
+    MediaLockSession.instance.unlock();
+    final Map<String, String> again = await readAll();
+    expect(
+      <String>[
+        for (final String id in showing)
+          if (!leak.hasMatch(again[id]!)) id,
+      ],
+      isEmpty,
+      reason: '解锁后与没上锁时一样看得见',
+    );
+  });
+
+  test('上锁作品的后台任务照列、只剩状态，拿清单给的句柄照样取消得了', () async {
+    await seedActivity();
+    await lockAll();
+    const Map<String, String> lists = <String, String>{
+      'library.audiobook.tasks': 'tasks',
+      'library.audiobook.jobs': 'jobs',
+      'library.ocr.status': 'jobs',
+      'online.task.list': 'tasks',
+      'online.manga-download.list': 'jobs',
+      'video.job.list': 'jobs',
+      'task.list': 'tasks',
+    };
+    final Map<String, Map<String, Object?>> rows =
+        <String, Map<String, Object?>>{};
+    for (final MapEntry<String, String> e in lists.entries) {
+      final List<Object?> all =
+          asMap(await run(e.key, const <String, Object?>{}))[e.value]!
+              as List<Object?>;
+      final Map<String, Object?> row = rows[e.key] = asMap(
+        all.lastWhere((Object? r) => asMap(r)['locked'] == true),
+      );
+      expect(row['title'], kCtlLockedWorkTitle, reason: e.key);
+      expect(row['status'] ?? row['state'], isNotNull, reason: e.key);
+    }
+    Future<Map<String, Object?>> act(
+      String op,
+      Map<String, Object?> args,
+    ) async => asMap(await run(op, args));
+    String idOf(String list) => '${rows[list]!['id']}';
+
+    expect(
+      (await act('library.audiobook.task-cancel', <String, Object?>{
+        'id': idOf('library.audiobook.tasks'),
+      }))['cancelRequested'],
+      isTrue,
+    );
+    expect(
+      (await act('online.task.cancel', <String, Object?>{
+        'id': idOf('online.task.list'),
+      }))['cancelRequested'],
+      isTrue,
+    );
+    expect(
+      (await act('video.job.cancel', <String, Object?>{
+        'id': idOf('video.job.list'),
+      }))['locked'],
+      isTrue,
+    );
+
+    // OCR 没有任务号，用代号；代号取消得了任务，但问不出作品内容。
+    final String handle = '${rows['library.ocr.status']!['key']}';
+    expect(handle, isNot(matches(leak)));
+    expect(
+      await answer('library.item.get', <String, Object?>{'key': handle}),
+      isNot(contains('locked-manga')),
+    );
+    expect(
+      (await act('library.ocr.cancel', <String, Object?>{
+        'key': handle,
+      }))['cancelled'],
+      isTrue,
+    );
+
+    // 按键问上锁作品的下载 = 没有；按清单给的代号问才列。
+    Future<int> downloads(Object? book) async =>
+        ((await act('online.manga-download.list', <String, Object?>{
+                  'book': book,
+                }))['jobs']!
+                as List<Object?>)
+            .length;
+    expect(await downloads('locked-manga'), 0);
+    expect(await downloads(rows['online.manga-download.list']!['bookKey']), 1);
+  });
+
+  test('长任务读数的一句话说明也不带出上锁作品（报错里有书名和路径）', () async {
+    await seedActivity();
+    Future<OpTaskStatus> Function(String) reader(String id) =>
+        catalog.ops.firstWhere((FushiOp op) => op.id == id).taskStatus!;
+    for (final MapEntry<String, String> e in failedTasks.entries) {
+      expect(
+        (await reader(e.key)(e.value)).summary,
+        contains('locked-book'),
+        reason: '${e.key}：没上锁时报错照给，否则下面的断言没有意义',
+      );
+    }
+    await lockAll();
+    for (final MapEntry<String, String> e in failedTasks.entries) {
+      final OpTaskStatus status = await reader(e.key)(e.value);
+      expect(status.terminal, isTrue, reason: e.key);
+      expect(status.summary, isNot(matches(leak)), reason: e.key);
+      expect(jsonEncode(status.data), isNot(matches(leak)), reason: e.key);
+    }
+  });
+
+  test('正在播放 / 阅读的是上锁作品：只报状态、照样能控制，读内容的不给；中途上锁也撤得回', () async {
+    await seedActivity();
+    final OpInvocation rate = await OpInvoker(catalog).invoke(
+      'playback.rate',
+      <String, Object?>{'rate': 1.5},
+      captureUndo: true,
+    );
+    await lockAll();
+    final Map<String, Object?> now = asMap(
+      await run('playback.status', const <String, Object?>{}),
+    );
+    expect(now['title'], kCtlLockedWorkTitle);
+    expect(now['speed'], 1.5);
+    expect(now.containsKey('cue'), isFalse);
+    expect(
+      asMap(await run('video.player.volume', <String, Object?>{'volume': 30})),
+      <String, Object?>{'volume': 30.0},
+    );
+    for (final String op in <String>[
+      'video.player.subtitle.list',
+      'video.player.audio.list',
+    ]) {
+      expect(
+        await answer(op, const <String, Object?>{}),
+        startsWith('409'),
+        reason: op,
+      );
+    }
+    final OpUndoOutcome undone = await rate.op.undo!.revert(
+      jsonDecode(jsonEncode(rate.undo!.storagePayload)) as Map<String, Object?>,
+    );
+    expect(undone.status, OpUndoStatus.done);
+    expect(
+      asMap(await run('playback.status', const <String, Object?>{}))['speed'],
+      1.0,
+    );
+    final Map<String, Object?> reading = asMap(
+      await run('library.reader.status', const <String, Object?>{}),
+    );
+    expect(reading['title'], kCtlLockedWorkTitle);
+    expect(reading['page'], 3);
+  });
+}
+
+/// 不点名就能读、回答里不会有作品的操作。
+const Map<String, String> _noWorks = <String, String>{};
+const Map<String, String> _noWorksPrefixes = <String, String>{};
+
+/// 正在放上锁视频的播放页。
+class _LockedPlayer
+    implements
+        VideoPlaybackRemote,
+        VideoPlayerRemoteControl,
+        VideoDiscRemoteControl {
+  double _rate = 1;
+
+  @override
+  String get activeBookUid => 'locked-video';
+
+  @override
+  VideoPlaybackSnapshot snapshot() => VideoPlaybackSnapshot(
+    title: 'locked-video',
+    bookUid: activeBookUid,
+    positionMs: 1000,
+    durationMs: 9000,
+    playing: true,
+    speed: _rate,
+    cue: '秘密の台詞',
+    volume: 50,
+    subtitleSource: '/v/locked-video.srt',
+  );
+
+  @override
+  VideoDiscSessionSnapshot discSession() => const VideoDiscSessionSnapshot(
+    bookUid: 'locked-video',
+    title: 'locked-video',
+    discType: VideoDiscType.bluray,
+    remote: false,
+    navigationSupported: true,
+    menuStarting: false,
+    menuActive: true,
+    titleReady: true,
+  );
+
+  @override
+  Future<void> setRate(double rate) async => _rate = rate;
+
+  @override
+  Future<double> setVolume(double volume) async => volume;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('测试不该用到 ${invocation.memberName}');
+}
+
+/// 正在读上锁漫画的阅读页。
+class _LockedReader implements ReaderSessionRemote {
+  @override
+  ReaderSessionSnapshot snapshot() => const ReaderSessionSnapshot(
+    kind: ReaderSessionKind.manga,
+    bookKey: 'locked-manga',
+    title: 'locked-manga',
+    contentReady: true,
+    pageIndex: 2,
+    pageCount: 10,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('测试不该用到 ${invocation.memberName}');
 }

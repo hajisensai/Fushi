@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "متابعة الإعداد",
   "home_panel_panorama_hint": "كل الأغلفة والكلمات المستخرجة في سماء ثلاثية الأبعاد يمكنك استكشافها",
   "home_panel_panorama_title": "بانوراما المكتبة",
+  "home_pending_cards_notice": "لم تُرسل إلى Anki بعد. افتحها لمراجعتها أو إرسالها.",
   "home_profile_chip_tooltip": "الملف الافتراضي: $name",
   "home_profile_menu_binding_note": "الأعمال المرتبطة بملف تعريف تستخدم ملفها الخاص",
   "home_profile_menu_header": "الملف الافتراضي (يُستخدم عند عدم وجود ربط)",

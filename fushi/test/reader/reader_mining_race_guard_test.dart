@@ -9,7 +9,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///
 /// 两条不变量必须保持，否则 race 复发：
 /// 1. `_prepareMiningContext` 在第一个 await（`extractAudioSegment`，让出事件循环数百
-///    ms）**之前**把所有要进 [AnkiMiningContext] 的共享可变成员快照成局部 final；await
+///    ms）**之前**经 `_captureMiningInputs` 把所有要进 [AnkiMiningContext] 的共享可变成员快照成局部 final；await
 ///    之后不得再读 `currentCueSentence` / 选区快照句偏移 `_selection.sentenceOffset`（否则并发查词改写后，
 ///    第一张卡读到第二个词的值）。
 /// 2. `onMineFromPopup` / `onUpdateFromPopup` 经制卡串行队列执行，杜绝快速连制两张卡时
@@ -20,77 +20,59 @@ String _stripLineComments(String code) => maskCommentsAndScriptLines(code);
 
 void main() {
   late String source;
-  late int prepareStart;
-  late int prepareEnd;
+  late String prepared;
   late int extractAwaitIndex;
+  final DartSource mining = DartSource.file(
+    'lib/src/pages/implementations/reader_fushi/mining.part.dart',
+  );
 
   setUpAll(() {
     source = readReaderPageSource();
-
-    // 签名带可选的「高级制卡」覆盖项参数（#2150），按声明前缀定位，不钉参数表。
-    prepareStart = source.indexOf('_ReaderMiningInputs _captureMiningInputs(');
-    expect(
-      prepareStart,
-      greaterThanOrEqualTo(0),
-      reason: '必须能定位 _prepareMiningContext。',
-    );
-
-    // _prepareMiningContext 之后第一个出现的方法签名作为函数体的结束边界。
-    prepareEnd = source.indexOf(
-      'Future<MinePopupResult> _onMineFromPopupInner',
-      prepareStart,
-    );
-    expect(
-      prepareEnd,
-      greaterThan(prepareStart),
-      reason: '必须能定位 _prepareMiningContext 的函数体结束边界。',
-    );
-
-    extractAwaitIndex = source.indexOf(
+    prepared = mining.bodyCode('_prepareMiningContext');
+    extractAwaitIndex = prepared.indexOf(
       'await TtsChannel.instance.extractAudioSegment',
-      prepareStart,
     );
-    expect(extractAwaitIndex, greaterThan(prepareStart));
-    expect(
-      extractAwaitIndex,
-      lessThan(prepareEnd),
-      reason: 'extractAudioSegment await 必须在 _prepareMiningContext 函数体内。',
-    );
+    expect(extractAwaitIndex, isNonNegative);
   });
 
   group('TODO-644 制卡并发 race 守卫', () {
     test('await 前快照 cue 句 + 加粗偏移成局部 final', () {
-      final String preAwait = source.substring(prepareStart, extractAwaitIndex);
-      expect(
-        preAwait,
-        contains('final String snapshotCueSentence ='),
-        reason: 'cue 句必须在 extractAudioSegment await 之前快照。',
-      );
-      expect(
-        preAwait,
-        contains(
-          'final int? snapshotSentenceOffset = _selection.sentenceOffset',
-        ),
-        reason: '加粗偏移必须在 extractAudioSegment await 之前快照。',
-      );
+      // 快照收在同步的 _captureMiningInputs 里（高级制卡在提交那一刻就取），
+      // _prepareMiningContext 在 await 之前拿到它。
+      expect(mining.body('_captureMiningInputs').isAsynchronous, isFalse);
+      final String captured = mining.bodyCode('_captureMiningInputs');
+      for (final String snapshot in [
+        'final String snapshotCueSentence =',
+        'final int? snapshotSentenceOffset = _selection.sentenceOffset',
+      ]) {
+        expect(captured, contains(snapshot), reason: snapshot);
+      }
+      for (final String field in [
+        ':snapshotCueSentence',
+        ':snapshotSentenceOffset',
+      ]) {
+        expect(
+          prepared.indexOf(field),
+          inInclusiveRange(0, extractAwaitIndex - 1),
+          reason: field,
+        );
+      }
     });
 
     test('await 之后不再读会被并发查词改写的共享可变成员', () {
       // 只扫真实代码（剥掉 // 注释），避免「不再读 currentCueSentence」这类说明性
       // 注释误命中。
-      final String postAwaitCode = _stripLineComments(
-        source.substring(extractAwaitIndex, prepareEnd),
-      );
+      final String postAwaitCode = _stripLineComments(prepared);
       expect(
-        postAwaitCode,
-        isNot(contains('currentCueSentence')),
+        postAwaitCode.indexOf('currentCueSentence', extractAwaitIndex),
+        -1,
         reason:
             'extractAudioSegment await 之后读 currentCueSentence 会拿到并发查词改写后的'
             '第二个词的值；必须用 await 前的 snapshotCueSentence。',
       );
       expect(
-        postAwaitCode,
-        isNot(contains('_selection.sentenceOffset')),
+        postAwaitCode.indexOf('_selection.sentenceOffset', extractAwaitIndex),
+        -1,
         reason:
             'extractAudioSegment await 之后读 _selection.sentenceOffset 会拿到并发查词改写后'
             '的值；必须用 await 前的 snapshotSentenceOffset。',
@@ -98,17 +80,16 @@ void main() {
     });
 
     test('AnkiMiningContext 用快照值构造，不读共享可变成员', () {
-      final int ctxIndex = source.indexOf(
+      final int ctxIndex = prepared.indexOf(
         'final AnkiMiningContext miningContext = AnkiMiningContext(',
-        prepareStart,
       );
-      expect(
-        ctxIndex,
-        greaterThan(extractAwaitIndex),
-        reason: 'AnkiMiningContext 在 await 之后构造。',
+      expect(ctxIndex, greaterThan(extractAwaitIndex));
+      final String ctxBlock = mining.code(
+        callsNamed(
+          mining.body('_prepareMiningContext'),
+          'AnkiMiningContext',
+        ).single,
       );
-      final int ctxEnd = source.indexOf(');', ctxIndex);
-      final String ctxBlock = source.substring(ctxIndex, ctxEnd);
       expect(
         ctxBlock,
         contains('cueSentence: snapshotCueSentence.isNotEmpty'),

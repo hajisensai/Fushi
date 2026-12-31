@@ -38,11 +38,21 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        CompilationUnit,
+        ConstructorDeclaration,
+        FunctionDeclaration,
+        MethodDeclaration,
+        MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_guard.dart';
 
 /// 封面目的地派生标记：三岛目录/文件名的唯一派生入口。
 final RegExp kCoverDestMarker = RegExp(
@@ -156,8 +166,9 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         '把旧封面备份进 undo_backups/video_cover。',
   ),
   'lib/src/media/video/iptv_import_undo.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    'IPTV 导入撤销：派生 VideoStorage.coversDir 只为读 CoverMetaStore 判用户换过封面。',
+    CoverDeriverRole.writesViaService,
+    'IPTV 导入撤销：派生 VideoStorage.coversDir 只为读写 CoverMetaStore；放回被删频道的封面'
+        '走 applyCoverFile，唯一的裸 copy 是删之前把封面备份进 undo_backups/video_iptv。',
   ),
   'lib/src/media/video/scraper/cover_scraper_service.dart': (
     CoverDeriverRole.writesViaService,
@@ -305,21 +316,33 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
       ),
 };
 
-/// [path] 里出现裸写调用的函数名集合（判据与 BUG-1394 的逐函数名单同一套：
-/// 先等长掩码注释，再按「缩进 ≤2 的声明行」归属行到函数）。
+String _enclosingFunctionName(AstNode node) {
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    if (p is MethodDeclaration) return p.name.lexeme;
+    if (p is FunctionDeclaration && p.parent is CompilationUnit) {
+      return p.name.lexeme;
+    }
+    if (p is ConstructorDeclaration) {
+      return declarationName(p) ?? '<file-scope>';
+    }
+  }
+  return '<file-scope>';
+}
+
+/// [path] 里出现裸写调用的函数名集合（按语法树归属到外层成员 / 顶层函数声明，
+/// 注释与字符串里的同名文本不构成 AST 调用节点）。
 Set<String> _rawWriteFunctionsIn(String path) {
-  final RegExp declaration = RegExp(
-    r'^ {0,2}(?:static )?(?:[\w<>?,]+ )+(\w+)\s*[({]',
-  );
-  final List<String> lines = maskComments(
-    File(path).readAsStringSync(),
-  ).split('\n');
+  final CompilationUnit unit = DartSource.file(path).unit;
   final Set<String> found = <String>{};
-  String current = '<file-scope>';
-  for (final String line in lines) {
-    final RegExpMatch? decl = declaration.firstMatch(line);
-    if (decl != null) current = decl.group(1)!;
-    if (kRawWrite.hasMatch(line)) found.add(current);
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    final String name = call.methodName.name;
+    final bool isRawWrite =
+        name == 'writeAsBytes' ||
+        name == 'openWrite' ||
+        ((name == 'copy' || name == 'rename') && !isBareCall(call));
+    if (isRawWrite) {
+      found.add(_enclosingFunctionName(call));
+    }
   }
   return found;
 }
@@ -541,33 +564,9 @@ void main() {
       '../packages/fushi_engine/lib/media/video/video_cover_extractor.dart':
           <String>{},
     };
-    final RegExp rawWrite = RegExp(
-      r'writeAsBytes\(|\.copy\(|\.rename\(|openWrite\(',
-    );
-    // 顶层声明 / 类成员声明的行首标识（`static Future<void> applyCoverBytes({`、
-    // `Future<String?> downloadVideoCoverToPath({` 等）：缩进 ≤2 且缩进之后**立刻**
-    // 是标识符，取 `(` / `{` 前的最后一个标识符为函数名。缩进阈值把函数体里的
-    // `if (...) {` / `} catch (_) {` 这类控制流挡在外面（它们缩进 ≥4，且行首不是
-    // 「类型 空格 名字」的形状）。
-    final RegExp declaration = RegExp(
-      r'^ {0,2}(?:static )?(?:[\w<>?,]+ )+(\w+)\s*[({]',
-    );
 
     allowedRawWriters.forEach((String path, Set<String> allowed) {
-      // 先等长掩码再按行切：块注释与串里的 `//` 都掩得掉，且列宽与原文一致，
-      // 所以 declaration 正则仍能在掩码行上正确匹配（代码本身原样保留）。
-      final List<String> lines = maskComments(
-        File(path).readAsStringSync(),
-      ).split('\n');
-      final Set<String> found = <String>{};
-      String current = '<file-scope>';
-      for (final String line in lines) {
-        final RegExpMatch? decl = declaration.firstMatch(line);
-        if (decl != null) current = decl.group(1)!;
-        if (rawWrite.hasMatch(line)) {
-          found.add(current);
-        }
-      }
+      final Set<String> found = _rawWriteFunctionsIn(path);
       expect(
         found,
         allowed,

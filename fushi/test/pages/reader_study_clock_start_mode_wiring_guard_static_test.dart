@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -11,16 +12,12 @@ import 'reader_fushi_page_source_corpus.dart';
 void main() {
   final String corpus = maskComments(readReaderPageSource());
 
-  String body(String signature) {
-    final int start = corpus.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-    final int end = corpus.indexOf('\n  }\n', start);
-    return corpus.substring(start, end);
-  }
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
+  final DartSource clock = DartSource.files(readerFushiControllerFiles());
 
   test('initState 按设置建开始方式门，暂停旗只读门', () {
     expect(
-      body('  void initState() {'),
+      reader.bodyCode('initState', owner: '_ReaderFushiPageState'),
       contains(
         'startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
       ),
@@ -38,7 +35,7 @@ void main() {
   });
 
   test('进度落定先喂门再 arrive（BUG-3100：打开那页翻走时计入）', () {
-    final String refresh = body('  Future<void> _refreshProgress() async {');
+    final String refresh = reader.bodyCode('_refreshProgress');
     expect(refresh, contains('arriveReadUnitThroughStartGate('));
     expect(refresh, contains('ledger: _readLedger,'));
     expect(refresh, contains('gate: _studyClock.startGate,'));
@@ -51,12 +48,12 @@ void main() {
   });
 
   test('喂门的两处只在门放行后经统一判据起表', () {
-    expect(body('  void autoStartOnTurn() {'), contains('_startFromGate();'));
+    expect(clock.bodyCode('autoStartOnTurn'), contains('_startFromGate();'));
     expect(
-      body('  void noteAudiobookPlaying(bool playing) {'),
+      clock.bodyCode('noteAudiobookPlaying'),
       contains('startGate.noteAudiobookPlaying(playing)'),
     );
-    final String start = body('  void _startFromGate() {');
+    final String start = clock.bodyCode('_startFromGate');
     expect(start, contains('ensure();'));
     expect(start, contains('sync();'));
     expect(start, isNot(contains('.start()')));
@@ -64,7 +61,7 @@ void main() {
 
   test('手动停 / 续经门翻旗', () {
     expect(
-      body('  void toggleManualPause() {'),
+      clock.bodyCode('toggleManualPause'),
       contains('startGate.toggleManualPause()'),
     );
   });
@@ -75,27 +72,16 @@ void main() {
     final String reading = File(
       'lib/src/settings/settings_schema_reading.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int provider = reading.indexOf(
-      'List<SettingsItem> buildStudyClockItems() {',
+    expect(
+      DartSource(reading).bodyCode('buildStudyClockItems'),
+      contains("id: 'reading.stats_clock_start_mode'"),
     );
-    expect(provider, greaterThanOrEqualTo(0));
-    final int providerEnd = reading.indexOf('\n}\n', provider);
-    final int item = reading.indexOf("id: 'reading.stats_clock_start_mode'");
-    expect(item, greaterThan(provider));
-    expect(item, lessThan(providerEnd), reason: '必须由 buildStudyClockItems 提供');
 
     final String general = File(
       'lib/src/settings/settings_schema_general.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int section = general.indexOf("id: 'general.section.study_clock'");
-    final int use = general.indexOf('...buildStudyClockItems()', section);
-    expect(section, greaterThanOrEqualTo(0));
-    expect(use, greaterThan(section));
-    final int nextSection = general.indexOf('SettingsSection(', section + 1);
-    expect(
-      nextSection == -1 || nextSection > use,
-      isTrue,
-      reason: '必须落在学习计时分组内',
-    );
+    final String section = DartSource(general).bodyCode('_studyClockSection');
+    expect(section, contains("id: 'general.section.study_clock'"));
+    expect(section, contains('...buildStudyClockItems()'));
   });
 }

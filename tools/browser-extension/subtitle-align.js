@@ -444,7 +444,8 @@
         toast(tr('align_toast_done', { offset: (act.offsetMs >= 0 ? '+' : '') + (act.offsetMs / 1000).toFixed(1) + 's' }));
         return { ok: true, offsetMs: act.offsetMs };
       }
-      toast(tr(act.kind === 'offline' ? 'align_toast_offline' : 'align_toast_low_confidence'));
+      toast(act.kind === 'offline'
+        ? g.FUSHI_CONNECTION.remoteFailureText(resp, tr('align_toast_offline')) : tr('align_toast_low_confidence'));
       return { ok: false, reason: act.kind };
     });
   }

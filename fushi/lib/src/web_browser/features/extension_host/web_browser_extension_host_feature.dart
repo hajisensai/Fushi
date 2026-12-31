@@ -477,9 +477,10 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
     );
   }
 
-  /// 扩展查词弹窗里制卡的媒体素材：向 [tab] 页要扩展「立即出卡」同一份素材。没有媒体
-  /// （普通网页、DRM 画面、页面没装整栈 / 超时）返回 null，弹窗照常走纯文本制卡。只取素材、
-  /// 不制卡——落卡归查词宿主的本机制卡链。公开给测试。
+  /// 扩展查词弹窗里制卡的媒体素材：向 [tab] 页要扩展「立即出卡」同一份素材。没有素材
+  /// （普通网页、页面没装整栈 / 超时）返回 null，弹窗照常走纯文本制卡；字幕行取不到媒体
+  /// （DRM 画面）的返回值见 [webBrowserLookupMinePayload]。只取素材、不制卡——落卡归查词
+  /// 宿主的本机制卡链。公开给测试。
   @visibleForTesting
   Future<ImmersionMinePayload?> lookupMinePayload(
     WebBrowserTab tab,

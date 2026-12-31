@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -7,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/cover_ui/landscape_cover_image.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1298 守卫：合集详情页 hero 是宽幅槽（整屏宽 × 400~600 高，约 2.7:1），
 /// 而它的图源 `MediaCollections.coverPath` 一个列同时承载两种朝向——导入抽帧的
@@ -119,10 +120,7 @@ void main() {
   test('合集详情页 hero 封面走 PortraitCoverImage 封面卡，不得回退裸 cover — BUG-1298', () {
     const String pagePath =
         'lib/src/pages/implementations/media_collection_detail_page.dart';
-    final String page = _functionSource(
-      File(pagePath).readAsStringSync(),
-      'Widget _buildHero(',
-    );
+    final String page = DartSource.file(pagePath).bodyCode('_buildHero');
     expect(
       page,
       contains('CollectionDetailHero('),
@@ -136,22 +134,20 @@ void main() {
 
     const String layoutPath =
         'lib/src/media/collections/collection_detail_layout.dart';
-    final String layout = File(layoutPath).readAsStringSync();
-    final String hero = layout.substring(
-      layout.indexOf('class CollectionDetailHero '),
-      layout.indexOf('class CollectionHeroBadgeChips '),
-    );
+    final DartSource layout = DartSource.file(layoutPath);
+    const String owner = 'CollectionDetailHero';
+    final String hero = layout.typeCode(owner);
     // 封面卡（2:3 框）只负责外框，图本身由 _buildCoverContent 画（两栏 / 紧凑
     // hero 共用）；两段都要过：卡走 content、content 走 PortraitCoverImage。
-    final String coverCard = _functionSource(hero, 'Widget? _buildCoverCard(');
+    final String coverCard = layout.bodyCode('_buildCoverCard', owner: owner);
     expect(
       coverCard,
       contains('_buildCoverContent()'),
       reason: 'hero 封面卡必须复用 _buildCoverContent，不得另画一份图',
     );
-    final String coverContent = _functionSource(
-      hero,
-      'Widget? _buildCoverContent(',
+    final String coverContent = layout.bodyCode(
+      '_buildCoverContent',
+      owner: owner,
     );
     expect(
       coverContent,
@@ -160,7 +156,7 @@ void main() {
           'hero 封面卡必须经 PortraitCoverImage 按朝向分流；直接 Image(...) '
           '会把横版截帧 / 竖版海报按错误槽向硬裁（BUG-1298 / BUG-1299）',
     );
-    final String backdrop = _functionSource(hero, 'Widget _buildBackdrop(');
+    final String backdrop = layout.bodyCode('_buildBackdrop', owner: owner);
     expect(
       backdrop,
       contains('MediaDetailBackdrop('),
@@ -260,18 +256,4 @@ Future<Uint8List> _solidPngBytes(WidgetTester tester, int w, int h) async {
   });
   expect(bytes, isNotNull, reason: 'PNG 生成失败，测试无效');
   return bytes!;
-}
-
-/// 截取从 [startToken] 起到下一个顶层 `  Widget xxx(` 方法定义之前的源码片段。
-String _functionSource(String source, String startToken) {
-  final int start = source.indexOf(startToken);
-  expect(start, isNonNegative, reason: 'missing $startToken');
-  final RegExp nextWidget = RegExp(r'\n  Widget [_A-Za-z0-9]+\(');
-  final RegExpMatch? next = nextWidget.firstMatch(
-    source.substring(start + startToken.length),
-  );
-  final int end = next == null
-      ? source.length
-      : start + startToken.length + next.start + 1;
-  return source.substring(start, end);
 }

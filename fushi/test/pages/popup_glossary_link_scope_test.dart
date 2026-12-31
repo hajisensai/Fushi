@@ -131,20 +131,11 @@ void main() {
       'no blanket gloss-sc span/div CSS rule (BUG-520)', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
 
-    // Source filter present and wired into setStructuredContentElementStyle.
-    expect(
-      js.contains('function isFlowEscapingStructuredContentStyle'),
-      isTrue,
-      reason:
-          'popup.js must define the flow-escape source filter '
-          '(root fix for BUG-435/478/519)',
+    final String setterBody = methodBody(
+      js,
+      'function setStructuredContentElementStyle(',
+      lexicon: SourceLexicon.js,
     );
-    final int setterIdx = js.indexOf(
-      'function setStructuredContentElementStyle',
-    );
-    expect(setterIdx, greaterThanOrEqualTo(0));
-    final int setterEnd = js.indexOf('\n}', setterIdx);
-    final String setterBody = js.substring(setterIdx, setterEnd);
     expect(
       setterBody.contains('isFlowEscapingStructuredContentStyle'),
       isTrue,
@@ -156,11 +147,11 @@ void main() {
     // The filter must drop float and absolute/fixed/sticky position, and it
     // must NOT special-case relative (position:relative stays in the flow and
     // is legitimately used by dictionaries for glyph nudges).
-    final int filterIdx = js.indexOf(
-      'function isFlowEscapingStructuredContentStyle',
+    final String filterBody = methodBody(
+      js,
+      'function isFlowEscapingStructuredContentStyle(',
+      lexicon: SourceLexicon.js,
     );
-    final int filterEnd = js.indexOf('\n}', filterIdx);
-    final String filterBody = js.substring(filterIdx, filterEnd);
     expect(
       filterBody.contains("'float'"),
       isTrue,

@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "Continue setup",
   "home_panel_panorama_hint": "All your covers and mined words as one 3D sky you can explore",
   "home_panel_panorama_title": "Library panorama",
+  "home_pending_cards_notice": "Not sent to Anki yet. Open to review or send them.",
   "home_profile_chip_tooltip": "Default profile: $name",
   "home_profile_menu_binding_note": "Works bound to a profile still use their own",
   "home_profile_menu_header": "Default profile (used when nothing is bound)",

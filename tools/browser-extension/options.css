@@ -548,7 +548,9 @@ summary:focus-visible {
   background: var(--primary-soft);
 }
 
+/* 标题与端点会写出完整地址（https://很长的主机名），窄栏里任意处可断，不把卡片撑出侧栏。 */
 .connection {
+  overflow-wrap: anywhere;
   padding: 16px;
   border: 1px solid color-mix(in oklch, var(--outline) 62%, transparent);
   border-radius: var(--radius);
@@ -608,23 +610,22 @@ summary:focus-visible {
 
 .connection code {
   display: block;
-  overflow: hidden;
   padding: 8px 11px;
   border-radius: 10px;
   color: var(--text);
   background: var(--surface-muted);
   font: 12px/1.4 "Cascadia Code", "SFMono-Regular", monospace;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 状态卡里的「恢复自动配置」：只在它能解决当前状态时出现（options.js refreshConnection），整宽贴在端点下方。 */
-.connection-restore {
+.connection .connection-restore {
   display: block;
   width: 100%;
   margin-top: 10px;
+  padding-block: 8px;
+  white-space: normal;
 }
-.connection-restore[hidden] { display: none; }
+.connection .connection-restore[hidden] { display: none; }
 
 /* 标准图标按钮（M3 standard icon button：40 触控区、24 图标、悬停状态层）；按下时图标转一下。 */
 .icon-button {
@@ -765,6 +766,13 @@ summary:focus-visible {
   margin: -2px 0 0;
   color: var(--muted);
   font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.field-error {
+  margin: -2px 0 0;
+  color: var(--md-sys-color-error);
+  font-size: 12px;
   line-height: 1.5;
 }
 
