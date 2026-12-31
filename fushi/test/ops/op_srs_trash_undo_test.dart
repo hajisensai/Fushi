@@ -8,7 +8,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
