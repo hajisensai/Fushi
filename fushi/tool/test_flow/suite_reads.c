@@ -1899,7 +1899,9 @@ static ssize_t slurp(const char *p, char *buf, size_t cap) {
 }
 
 // Which suite a flutter_tester runs: the listener flutter_tools wrote next to
-// the kernel it was given imports the test file by its file:// URL.
+// the kernel it was given imports the test file by its file:// URL. A kernel
+// of all the run's test files (ci/patches/flutter-sdk 0006, BUG-7019) has one
+// listener each beside it, listener_<n>.dart, and the process is told its <n>.
 static void name_suite(char *cmdline, ssize_t n) {
   static char src[256 * 1024];
   for (char *a = cmdline; a < cmdline + n; a += strlen(a) + 1) {
@@ -1909,7 +1911,17 @@ static void name_suite(char *cmdline, ssize_t n) {
     if (len >= sizeof listener) continue;
     memcpy(listener, a, len - 5);
     listener[len - 5] = 0;
-    if (slurp(listener, src, sizeof src) <= 0) continue;
+    // Not of this process when a suite started this flutter_tester and the
+    // variable is that suite's: then there is no such file beside the kernel.
+    const char *entry = getenv("FUSHI_FLUTTER_TEST_ENTRY");
+    char own[PATH_MAX];
+    int m = entry && *entry && strspn(entry, "0123456789") == strlen(entry)
+                ? snprintf(own, sizeof own, "%.*s_%s.dart", (int)(len - 10),
+                           listener, entry)
+                : 0;
+    if (!(m > 0 && (size_t)m < sizeof own && slurp(own, src, sizeof src) > 0) &&
+        slurp(listener, src, sizeof src) <= 0)
+      continue;
     char *at = src;
     while ((at = strstr(at, "import 'file://")) != NULL) {
       at += 8;
