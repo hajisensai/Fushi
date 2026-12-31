@@ -15,6 +15,12 @@ import 'package:image/image.dart' as img;
 /// 制卡低清流；清晰流抽不出来时回落低清流，不让整张卡失败。
 
 class _Repo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   Uint8List? cover;
 
   @override

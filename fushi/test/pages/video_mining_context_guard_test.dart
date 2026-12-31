@@ -263,11 +263,11 @@ void main() {
       // `req.requireAudio && audioPath == null && (req.hasRange || viaProvidedBytes)`
       // （Netflix 录制片段无 range 但有 providedCoverBytes 也要中止）。谓词随之改写。
       // 高级制卡：用户为这张卡明确选了「不要音频」（`omitAudio`）时没有「缺」可言，
-      // 判据多一个 `!req.omitAudio`；其余来源（omitAudio 恒 false）照旧中止。
+      // 没有字段要句子音频时同理（BUG-6981），两者合成引擎里的 `omitAudio`；其余照旧中止。
       expect(
         engineNorm,
         contains(
-          'req.requireAudio && !req.omitAudio && audioPath == null && '
+          'req.requireAudio && !omitAudio && audioPath == null && '
           '(req.hasRange || viaProvidedBytes)',
         ),
         reason: '抽段失败（有区间应带音频却 audioPath==null）须显式中止，而非静默落空。',

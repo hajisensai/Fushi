@@ -6,13 +6,11 @@
 //
 // 操作清单不手写：从生产操作目录里按参数名认出「收作品键」的操作，每一个都要么在 [_cases]
 // 里有调用样例，要么在 [_exempt] 里写明为什么不查锁——新加的操作两边都没有就红。
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart' show DiagnosticLevel;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show GlobalKey, Locale, NavigatorState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -623,7 +621,7 @@ class _Model extends BookMetaTestModel {
   _Model(super.db, super.prefs, super.thumbs);
 
   @override
-  final GlobalKey<NavigatorState> navigatorKey = _NavigatorKey();
+  final GlobalKey<NavigatorState> navigatorKey = const _NavigatorKey();
 
   @override
   Locale get appLocale => const Locale('ja');
@@ -642,7 +640,7 @@ class _Model extends BookMetaTestModel {
 }
 
 class _NavigatorKey extends GlobalKey<NavigatorState> {
-  _NavigatorKey() : super.constructor();
+  const _NavigatorKey() : super.constructor();
 
   @override
   NavigatorState? get currentState => _Navigator();
@@ -1049,6 +1047,32 @@ void main() {
         true,
       );
     }
+  });
+
+  test('清空收藏句：上锁作品的留着、不计数，解锁后才清得掉', () async {
+    final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
+    for (final String key in <String>['locked-book', 'plain']) {
+      await repo.add(
+        FavoriteSentence(
+          text: '$key の文',
+          bookTitle: key,
+          bookKey: key,
+          createdAt: DateTime(2026),
+        ),
+      );
+    }
+    await db.setMediaLocked(TagHostKind.epub, 'locked-book', true);
+    Future<Object?> clear() async => asMap(
+      await run('library.favorite.clear', <String, Object?>{'confirm': true}),
+    )['cleared'];
+
+    expect(await clear(), 1);
+    expect((await repo.getAll()).single.bookKey, 'locked-book');
+    // 再清一次：回答与「本来就没有收藏句」一样。
+    expect(await clear(), 0);
+    MediaLockSession.instance.unlock();
+    expect(await clear(), 1);
+    expect(await repo.getAll(), isEmpty);
   });
 
   test('上锁的合集占着名字：新建 / 改名撞上时不报出它的 id，也不复用它', () async {

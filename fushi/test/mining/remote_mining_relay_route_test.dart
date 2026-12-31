@@ -25,6 +25,12 @@ import '../helpers/source_guard.dart';
 /// `test/utils/net/ffmpeg_relay_route_e2e_test.dart`。
 class _FakeRepo implements BaseAnkiRepository {
   @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
+  @override
   Future<MineOutcome> mineEntry({
     required String rawPayloadJson,
     required AnkiMiningContext context,
