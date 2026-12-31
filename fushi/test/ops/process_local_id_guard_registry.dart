@@ -531,6 +531,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'lyric line index of the open track',
   'lib/src/media/music/mpv_music_output_backend.dart#MpvMusicOutputBackend._serverLoudness':
       'persistent track uid (music server)',
+  'lib/src/media/music/music_adopt_offers.dart#MusicAdoptOffers._pending':
+      'video source id + music folder path',
   'lib/src/media/music/music_disc_art.dart#MusicDiscArtIndex._byRoot':
       'album folder path',
   'lib/src/media/music/music_disc_art.dart#MusicDiscFaceGeometryCache._done':
