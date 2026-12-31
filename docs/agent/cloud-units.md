@@ -4,13 +4,15 @@
 
 - **自动接活**：调度器把它当远程节点，有活就叫一台，叫来后连着做，闲了自己退；还替 GitHub 跑排着队的单测分片，跑绿了由本机标绿，GitHub 就不再跑那一片；
 - **手动跑全量**：开几台，各跑几片，只报告红绿，不产生 commit status；
-- **在云端写代码**：会话通过转交信箱把作业提交到开发机的共用调度器，见[下一节](#在云端写代码的会话)。
+- **在云端写代码**：会话用自己的调度器起云机器；没配起机器的凭据时，才经转交信箱把作业交给开发机的共用调度器，见[下一节](#在云端写代码的会话)。
 
 ## 在云端写代码的会话
 
 > 代码见 `tool/cloud_session/`、`fushi/tool/sched/sched_remote_cloud.dart` 和 `fushi/tool/cloud_handoff.dart`。`tool/claude_hooks/cloud_session.test.mjs` 使用本地 Git 信箱和临时目录覆盖安装、启动和换 shell。两种云端写代码环境仍需真机验证，尤其是 hook 加载、信箱写权限和拉起新机器。
 
-**Claude 和 Codex 会话共用开发机上的 CI 调度器。** 开发机照常配置机器池，并按[转交说明](#权限与干不了的事)设置 `sessionBox` 和计划任务。会话只需把 `FUSHI_CLOUD_BOX` 设为这个私有转交仓库的 GitHub 地址，确保能读写它。无需在会话中设置 `FUSHI_CODEX_BOX`、`FUSHI_CODEX_ENV`、触发令牌、机器数或本机登录凭据。开发机、会话的 seed 和 Fushi 检出都要包含共享模式代码。启动时发现工作检出太旧（没有 `sched_session_queue.dart`）就不切到共享模式，提示先合并 `develop`，这期间仍用会话自己配的池。会话里另开的旧检出只在会话机器上跑。会话环境不设 `FUSHI_SCHED_SCOPE`：会话机器上用共用还是私有调度器，由每个检出的代码是不是已发布的决定，部署副本 `seed` 也算登记来源（[heavy-lease.md](heavy-lease.md) §3，BUG-6971）。改了调度器的分支自动用私有的，照样能用云机。
+**云端会话用自己的调度器，开发机上的调度器只管开发机（2026-12-31 用户拍板）。** 会话环境里配齐了起机器的凭据（下面「独立调度模式」的表）就默认走独立模式，不经开发机。凭据不全、或显式设 `FUSHI_SESSION_SCHEDULER=shared` 时，才走本节下面说的共用模式。
+
+**共用模式：会话把作业交给开发机上的 CI 调度器。** 开发机照常配置机器池，并按[转交说明](#权限与干不了的事)设置 `sessionBox` 和计划任务。会话只需把 `FUSHI_CLOUD_BOX` 设为这个私有转交仓库的 GitHub 地址，确保能读写它。无需在会话中设置 `FUSHI_CODEX_BOX`、`FUSHI_CODEX_ENV`、触发令牌、机器数或本机登录凭据。开发机、会话的 seed 和 Fushi 检出都要包含共享模式代码。启动时发现工作检出太旧（没有 `sched_session_queue.dart`）就不切到共享模式，提示先合并 `develop`，这期间仍用会话自己配的池。会话里另开的旧检出只在会话机器上跑。会话环境不设 `FUSHI_SCHED_SCOPE`：会话机器上用共用还是私有调度器，由每个检出的代码是不是已发布的决定，部署副本 `seed` 也算登记来源（[heavy-lease.md](heavy-lease.md) §3，BUG-6971）。改了调度器的分支自动用私有的，照样能用云机。
 
 - 已信任的 hook 仍把普通重活命令交给 `heavy.dart`。可外派的 Fushi 测试、分析、编译检查和原生作业经 `sched_session_queue.dart` 提交。每个请求用独立分支原子发布作业描述和去除本机密钥改动的源码树，不带 Git 历史。几分钟以内、会话机器此刻就能开跑的测试和分析先在会话机器上跑，不绕信箱。转交信箱会接收未提交源码和测试输出，禁止填任一 CI 信箱。
 - **与 CI 共用机器池，前提是转交信箱只有本人能写。** 两个信箱是分开的，机器不分：会话作业跑在替 CI 记绿的同一批云机器上，同一个系统用户，也共用机器上跨批次保留的东西（原生库、依赖缓存）。能写转交信箱的人就能在那些机器上执行代码，进而影响 CI 的结果，所以它和本仓的推送权限同等看待，不要给别人或别的自动化写权限。
@@ -40,9 +42,9 @@ bash "$base/seed/tool/cloud_session/setup.sh" codex
 
 Codex 在 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）登记 `SessionStart` 和 `PreToolUse`。**自行检查并信任这两个 hook**，安装器不代为信任、不修改权限策略。Claude 的用户级设置见下一节。开始会话时先更新环境自己的 `seed`，不更新工作仓库。
 
-### 可选的独立调度模式
+### 独立调度模式（云端会话的默认）
 
-只有开发机离线且需要自行启动云机器时，才在会话设置 `FUSHI_SESSION_SCHEDULER=standalone` 并按下表配置。只配 Codex 独立信箱时沿用原行为。取值只认 `shared`（默认）和 `standalone`，写错时启动提示会说明并按默认处理。共享模式忽略下表中除 `FUSHI_CLOUD_BOX` 外的变量，启动提示列出被忽略的变量名。独立模式中每家使用单独的会话信箱，机器也与开发机的 CI 分开。两家都按工作量叫机器（`sparing: true`），闲置 20 分钟自行退出，只负责开发作业（`countForCi: false`）。每家的机器上限可设为 1～16 台，分别默认 4 台。不要把本机的登录文件、签名、发布或 CI 凭据带入云端。
+按下表配齐任一家就默认启用，不用另设变量。`FUSHI_SESSION_SCHEDULER=standalone` 强制启用，`shared` 改走开发机的共用调度器。只配 Codex 独立信箱时沿用原行为。取值只认 `shared` 和 `standalone`，写错时启动提示会说明并按没设处理。Codex 还要会话机器上有它的命令行才算配齐。共享模式忽略下表中除 `FUSHI_CLOUD_BOX` 外的变量，启动提示列出被忽略的变量名。独立模式中每家使用单独的会话信箱，机器也与开发机的 CI 分开。两家都按工作量叫机器（`sparing: true`），闲置 20 分钟自行退出，只负责开发作业（`countForCi: false`）。每家的机器上限可设为 1～16 台，分别默认 4 台。不要把本机的登录文件、签名、发布或 CI 凭据带入云端。
 
 | 使用的算力 | 会话环境变量 | 前提 |
 |---|---|---|
@@ -81,7 +83,7 @@ FUSHI_SESSION_FRESH=1 bash /opt/fushi-cloud/seed/tool/cloud_session/start.sh cla
 
 ### CI 红了怎么叫醒云端会话
 
-开 PR 后由会话给它开启 Auto-fix，本机那套红灯钩子在云端不装。前提是仓库装了 Claude GitHub App。原因与分工见[细则](rules-detail.md#ci-红了自动转交)。
+和本机同一个钩子 `ci_red_watch.mjs`，由 Setup script 登记、从预装检出运行。它只记下推送和合并，会话在后台起一次 `--wait` 统一看，有红才叫。登记随环境缓存重建生效（见上），在那之前会话自己起 `--wait`。原因与分工见[细则](rules-detail.md#ci-红了自动转交)。
 
 ### 权限与干不了的事
 

@@ -17,7 +17,11 @@ import '../test_flow/dist_plan.dart'
         kDistMemHeavySuiteMb,
         kDistTestBatchBaseMb;
 import '../test_flow/heavy_budget.dart'
-    show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
+    show
+        HeavyCompile,
+        HeavyBudgetShare,
+        defaultHeavyBudgetMb,
+        kHeavyBudgetShare;
 import '../test_flow/heavy_history.dart'
     show heavyBookFromPeaks, kHeavyMeasuredMaxSamples;
 import '../test_flow/heavy_worktree_key.dart';
@@ -358,6 +362,8 @@ class SchedNode {
     this.foreignBookedMb = 0,
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
+    this.compileThreads,
+    this.compileOthers = 0,
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
@@ -556,6 +562,13 @@ class SchedNode {
     if (room == null) return budget;
     return budget == null || room < budget ? room : budget;
   }
+
+  /// This machine's compiler threads (sched_compile.dart SchedCompilePool);
+  /// null: not counted (a remote node has one job a slot). [compileOthers] of
+  /// them are neither free nor a running compile's own
+  /// ([SchedRunning.threads]): lent out, or another scheduler's.
+  final int? compileThreads;
+  final int compileOthers;
 
   /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
   final double speed;
@@ -1015,6 +1028,8 @@ class SchedJob {
     this.memScope,
     this.analyzesTrees = false,
     this.light = false,
+    this.compile,
+    this.threads = 1,
     this.worktreeExclusive,
     this.localCopies,
     this.copyPrepareMs = 0,
@@ -1129,6 +1144,12 @@ class SchedJob {
   /// Analyze: may use a light lane.
   final bool light;
 
+  /// How it compiles on this machine; null: not at all.
+  final HeavyCompile? compile;
+
+  /// The compiler threads it needs to start there ([HeavyCompile.waits]).
+  final int threads;
+
   /// Worktree root when its local runs write build/ (HeavyNeed
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
   final SchedWorktree? worktreeExclusive;
@@ -1231,10 +1252,15 @@ class SchedRunning {
     this.duplicateOf,
     this.preparing,
     this.guest = false,
+    this.threads = 0,
   });
 
   /// Of a [SchedJobKind.guest] job ([SchedNode.guestMost]).
   final bool guest;
+
+  /// The compiler threads that are its own while it runs: of a compile that
+  /// waited for one (HeavyCompile.waits), else 0.
+  final int threads;
 
   final String task;
   final String job;

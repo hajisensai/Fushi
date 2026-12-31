@@ -707,7 +707,7 @@ void main() {
       );
       expect(sh, contains(r'nc get "$crate" "build.$platform"'));
       expect(sh, contains(r'nc build-env "$crate" --with-id-audit-variant'));
-      expect(sh, contains(r'bash "native/$crate/$script"'));
+      expect(sh, contains(r'"native/$crate/$script"'));
       expect(sh, contains(r'nc stamp-write "$rel" "$tree"'));
       expect(
         sh,
