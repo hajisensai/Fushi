@@ -71,8 +71,10 @@ void main() {
     'novel_kf8.azw3',
   ]) {
     test('$name 导成文字书：书名、章节、封面、目录都在', () async {
+      final String path = p.join(root.path, name);
+      File(_sample(name)).copySync(path);
       final LibraryCtlImportResult result = (await importer().importAll(
-        <String>[_sample(name)],
+        <String>[path],
       )).single;
       expect(
         result.status,
