@@ -23,6 +23,13 @@ on:
         default: all
         type: choice
         options: [all, windows, macos, ios, server, android]
+      # 会话机器没有设备时，用它在 GitHub 的 Windows 机器 / 安卓模拟器上跑真 app 集成测试
+      # （docs/agent/integration-testing.md）。校验与执行都在 ci/run-named-itests.sh。
+      itests:
+        description: 'Windows / Android: space-separated file names under fushi/integration_test/ to run instead of the Android smoke'
+        required: false
+        default: ''
+        type: string
   schedule:
     # 每天 UTC 18:41（北京时间 02:41）在默认分支 develop 上整轮跑一次（路径门的兜底）。
     - cron: '41 18 * * *'
@@ -99,7 +106,8 @@ on:
 # Cancel a superseded PR run (4 build jobs incl. 2 expensive macOS runners) when
 # the PR is force-pushed; keep pushes and manual-dispatch runs to completion.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 手动触发按平台分组：同一分支上先后要 Windows 与安卓，两轮并行，不互相排队 / 顶掉。
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.inputs.platform }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -312,7 +320,8 @@ jobs:
     #   2. 决定让它成为硬门（去掉 continue-on-error）——软门放回 PR 上仍是纯开销。
     # 夜间 schedule 整轮与 PR 都不跑它：仍然只在人手动 dispatch 时跑。
     if: github.event_name == 'workflow_dispatch' && (github.event.inputs.platform == 'all' || github.event.inputs.platform == 'android')
-    continue-on-error: true
+    # 点名跑的测试是要拿结果的，红了就是红。
+    continue-on-error: ${{ !github.event.inputs.itests }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: checkout
@@ -453,12 +462,13 @@ jobs:
         if: ${{ !cancelled() && steps.kvm.outcome == 'success' && steps.android_libs.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
+          ITESTS: ${{ github.event.inputs.itests }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_6
-          script: bash ci/comprehensive-test.sh --platform=android --only=appSmoke
+          script: ${{ github.event.inputs.itests && 'bash ci/run-named-itests.sh android' || 'bash ci/comprehensive-test.sh --platform=android --only=appSmoke' }}
       # The comprehensive runner now streams flutter-drive output to the console,
       # but also upload the full report (per-command stdout/stderr logs + report
       # .json + screenshots) so a failure is debuggable without re-running.
@@ -469,7 +479,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-comprehensive-report
-          path: .codex-test/comprehensive/
+          path: |
+            .codex-test/comprehensive/
+            .codex-test/named-itests/
           if-no-files-found: ignore
 
   # 无头服务端（packages/fushi_server）随包原生库的门。
@@ -1149,3 +1161,4 @@ jobs:
     uses: ./.github/workflows/_build-windows.yml
     with:
       mode: pr
+      itests: ${{ github.event.inputs.itests }}

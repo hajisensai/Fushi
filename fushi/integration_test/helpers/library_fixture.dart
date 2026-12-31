@@ -189,13 +189,50 @@ Future<bool> seedDictionary(WidgetTester tester) async {
   return installed;
 }
 
+/// 装一本只含 [terms]（词形 → 读音）的生成词典，经生产导入路径。
+Future<void> seedTermDictionary(
+  WidgetTester tester,
+  Map<String, String> terms, {
+  String title = 'FushiTermFixture',
+}) async {
+  final AppModel appModel = await readyAppModel(tester);
+  final Directory cacheDir = await getTemporaryDirectory();
+  final File file = File('${cacheDir.path}/$title.zip');
+  await _writeDictionaryZip(
+    file,
+    title: title,
+    terms: <List<dynamic>>[
+      for (final (int i, MapEntry<String, String> e) in terms.entries.indexed)
+        <dynamic>[
+          e.key,
+          e.value,
+          '',
+          '',
+          0,
+          <String>['${e.key} glossary'],
+          i,
+          '',
+        ],
+    ],
+  );
+  final ValueNotifier<String> progress = ValueNotifier<String>('');
+  try {
+    await appModel.dictionaryMaintenance.importDictionary(
+      file: file,
+      progressNotifier: progress,
+      onImportSuccess: () {},
+    );
+  } finally {
+    progress.dispose();
+  }
+  expect(
+    appModel.dictRepo.dictionaries.any((d) => d.name == title),
+    isTrue,
+    reason: '生成词典 $title 须装上：${progress.value}',
+  );
+}
+
 Future<File> writeGeneratedDictionary(File file) async {
-  final Map<String, dynamic> index = <String, dynamic>{
-    'title': 'FushiGeneratedTestDict',
-    'format': 3,
-    'revision': 'generated-test-1',
-    'sequenced': false,
-  };
   final List<List<dynamic>> termBank = <List<dynamic>>[
     <dynamic>[
       'testword',
@@ -219,9 +256,28 @@ Future<File> writeGeneratedDictionary(File file) async {
     ],
   ];
 
+  return _writeDictionaryZip(
+    file,
+    title: 'FushiGeneratedTestDict',
+    terms: termBank,
+  );
+}
+
+Future<File> _writeDictionaryZip(
+  File file, {
+  required String title,
+  required List<List<dynamic>> terms,
+}) async {
   final Archive archive = Archive()
-    ..addFile(_jsonFile('index.json', index))
-    ..addFile(_jsonFile('term_bank_1.json', termBank));
+    ..addFile(
+      _jsonFile('index.json', <String, dynamic>{
+        'title': title,
+        'format': 3,
+        'revision': 'generated-test-1',
+        'sequenced': false,
+      }),
+    )
+    ..addFile(_jsonFile('term_bank_1.json', terms));
   final List<int> zipBytes = ZipEncoder().encode(archive)!;
   file.parent.createSync(recursive: true);
   await file.writeAsBytes(zipBytes, flush: true);

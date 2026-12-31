@@ -14,7 +14,8 @@
 //     `MineOutcome.notConfigured()`（= toast「Anki 尚未配置。请打开 Anki 设置并点击获取」）。
 //
 // Windows 桌面端 `PlatformServices.createAnkiRepository` 就是 `AnkiConnectRepository.new`
-// （platform_services.dart），不用碰 `useAnkiConnectOnMobile`。
+// （platform_services.dart），不用碰 `useAnkiConnectOnMobile`；手机端默认是 AnkiDroid /
+// AnkiMobile，这里先走设置页「改用 AnkiConnect」的同一条切换路径。
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,16 @@ Future<void> configureFakeAnkiConnect(
   final ProviderContainer container = ProviderScope.containerOf(
     tester.element(find.byType(MaterialApp).first),
   );
+  final PlatformServices platform = container.read(platformServicesProvider);
+  if (platform.offersMobileAnkiConnectChoice) {
+    // 与 anki_settings_page.dart 切换后端的三步一致：持久化 → 运行时选择 → 重建仓库。
+    await container
+        .read(ankiViewModelProvider.notifier)
+        .updateUseAnkiConnectOnMobile(true);
+    platform.setUseAnkiConnectOnMobile(true);
+    container.invalidate(ankiRepositoryProvider);
+    await tester.pump();
+  }
   final AnkiViewModel vm = container.read(ankiViewModelProvider.notifier);
 
   // 设置页两个文本框的 setter：host 会经 normalizeAnkiConnectHostInput 规范化，

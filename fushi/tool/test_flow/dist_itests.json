@@ -1,5 +1,17 @@
 {
   "itests": {
+    "integration_test/advanced_mining_dismiss_reader_test.dart": {
+      "platforms": [
+        "windows",
+        "macos"
+      ]
+    },
+    "integration_test/advanced_mining_dismiss_video_test.dart": {
+      "platforms": [
+        "windows",
+        "macos"
+      ]
+    },
     "integration_test/app_smoke_test.dart": {
       "platforms": [
         "windows",
