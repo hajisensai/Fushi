@@ -97,7 +97,7 @@
             </label>
           </div>
           <details class="more" id="moreLookup">
-            <summary><span class="more-label" data-i18n="opt_more_options">更多选项</span><span class="more-count">7</span><span class="more-chevron msr-slot" data-fushi-icon="expand_more" data-fushi-icon-size="20" aria-hidden="true"></span></summary>
+            <summary><span class="more-label" data-i18n="opt_more_options">更多选项</span><span class="more-count">8</span><span class="more-chevron msr-slot" data-fushi-icon="expand_more" data-fushi-icon-size="20" aria-hidden="true"></span></summary>
             <div class="setting-list">
               <label class="setting-row" for="scanDelay">
                 <span class="setting-copy">
@@ -113,6 +113,14 @@
                   <small data-i18n="opt_popupFontSize_desc">查词框里的字号（10–40 像素），只影响浏览器。留空则跟随 Fushi 的词典字号。</small>
                 </span>
                 <input class="size-input" id="popupFontSize" type="number" min="10" max="40" step="1"
+                       inputmode="numeric" placeholder="跟随 Fushi" data-i18n-placeholder="opt_popupFontSize_placeholder">
+              </label>
+              <label class="setting-row" for="wordAudioVolume">
+                <span class="setting-copy">
+                  <strong data-i18n="opt_wordAudioVolume_title">查词音量</strong>
+                  <small data-i18n="opt_wordAudioVolume_desc">单词发音的音量（0–100%），只影响浏览器。留空则跟随 Fushi 的查词音量；连接 Fushi 服务端时留空为 100%。</small>
+                </span>
+                <input class="size-input" id="wordAudioVolume" type="number" min="0" max="100" step="5"
                        inputmode="numeric" placeholder="跟随 Fushi" data-i18n-placeholder="opt_popupFontSize_placeholder">
               </label>
               <label class="setting-row" for="touchLookupTap">
@@ -861,6 +869,7 @@
   <script src="fushi-defaults.js"></script>
   <script src="auto-config.js"></script>
   <script src="popup-size.js"></script>
+  <script src="word-audio-volume.js"></script>
   <script src="video-shortcuts.js"></script>
   <script src="subtitle-mask.js"></script>
   <script src="connection-diagnostics.js"></script>

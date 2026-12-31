@@ -221,6 +221,7 @@ async function loadSettings() {
   }
   await loadPopupSize(saved);
   await loadPopupFontSize();
+  await loadWordAudioVolume();
   await loadScanDelay();
   await loadShortcutKeys();
 }
@@ -410,6 +411,33 @@ async function loadPopupFontSize() {
   const store = await chrome.storage.local.get([POPUP_FONT_KEY]);
   fillPopupFontSize(store[POPUP_FONT_KEY]);
   on('popupFontSize', 'change', submitPopupFontSize);
+}
+
+// ── 查词音量（只作用于浏览器的可选覆盖，见 word-audio-volume.js）──
+function fillWordAudioVolume(value) {
+  const input = $('wordAudioVolume');
+  if (!input || document.activeElement === input) return;
+  const percent = fushiNormalizeWordAudioVolume(value);
+  input.value = percent === null ? '' : String(percent);
+}
+
+async function submitWordAudioVolume() {
+  const input = $('wordAudioVolume');
+  const raw = input.value.trim();
+  if (raw === '') {
+    await chrome.storage.local.remove(FUSHI_WORD_AUDIO_VOLUME_KEY);
+  } else {
+    const percent = Math.min(100, Math.max(0, Math.round(Number(raw)))); // type=number：raw 必是数
+    input.value = String(percent);
+    await chrome.storage.local.set({ [FUSHI_WORD_AUDIO_VOLUME_KEY]: percent });
+  }
+  toast(tr('opt_toast_updated', { name: tr('opt_wordAudioVolume_title') }));
+}
+
+async function loadWordAudioVolume() {
+  const store = await chrome.storage.local.get([FUSHI_WORD_AUDIO_VOLUME_KEY]);
+  fillWordAudioVolume(store[FUSHI_WORD_AUDIO_VOLUME_KEY]);
+  on('wordAudioVolume', 'change', submitWordAudioVolume);
 }
 
 // ── 悬停扫描延迟（反馈 L4Vhk0hOjM，content.js / side-panel.js fushiNormalizeScanDelay 读）──
@@ -687,6 +715,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (select) select.value = changes[spec.key].newValue || spec.fallback;
   }
   if (changes.popupSizeFromApp) fillPopupSizeInputs(changes.popupSizeFromApp.newValue);
+  if (changes[FUSHI_WORD_AUDIO_VOLUME_KEY]) fillWordAudioVolume(changes[FUSHI_WORD_AUDIO_VOLUME_KEY].newValue);
   if (changes[POPUP_FONT_KEY]) fillPopupFontSize(changes[POPUP_FONT_KEY].newValue);
   if (changes.scanDelay) fillScanDelay(changes.scanDelay.newValue);
   if (changes.scanModifier) syncScanDelayEnabled();

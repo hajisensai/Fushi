@@ -559,6 +559,8 @@ function applyFushiPopupDisplayPrefs(theme) {
     for (const [jsGlobal, themeKey, type] of fushiPopupDisplaySettings) {
         window[jsGlobal] = fushiDecodePopupSetting(type, theme[themeKey]);
     }
+    // 查词音量走同一条下发通道，但浏览器可以另设，由 word-audio-volume.js 合成最终值。
+    if (typeof fushiApplyAppWordAudioVolume === 'function') fushiApplyAppWordAudioVolume(theme);
 }
 
 // 弹窗开着时改了设置：词条本身要不要重画。头部按钮或决定词条样子的那几项变了才要；颜色、尺寸、

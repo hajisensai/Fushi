@@ -47,6 +47,7 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `material.css` | 扩展页 | 表面材质层（options / 工具栏菜单 / 字幕侧边栏）：两套外观风格 `extensionStyle`——M3E（缺省，与 Fushi 本体同一套 Material 3 Expressive）与液态玻璃——共用一份规则，形状 / 材质 / 动效全取 `theme.css` 的风格 token；与配色正交 |
 | `icons.js` | 隔离 + 扩展页 | Material Symbols Rounded 图标子集（内联 SVG 路径表，不加载图标字体）：`fushiIcon(name)` / 静态页 `data-fushi-icon` 槽位；只收录界面真用到的字形 |
 | `popup-size.js` | 隔离 + 扩展页 | 查词弹窗尺寸盒的唯一决策器（纯函数）：扩展独立尺寸覆盖 + 视口不足时的收敛 + 只作用于浏览器的词典字号覆盖 `popupFontSize`（缺省跟随 Fushi 下发的 zoom）；页面弹窗与侧边栏弹窗共用 |
+| `word-audio-volume.js` | 隔离 + 扩展页 | 单词发音音量（`window.lookupAudioVolume` 的唯一写入点）：缺省跟随 app 的「查词音量」（theme 的 `--fushi-lookup-audio-volume`，0..1；fushi_server / 旧 app 不下发 = 100%），浏览器可另设 `wordAudioVolume`（0–100，清空 = 跟随） |
 | `vendor/` | — | `popup.{js,css,html}`+`selection.js` = app 查词弹窗原样拷贝（上游 `fushi/assets/popup/`）；`dict-media.js` 允许扩展分叉；`content.css` 由生成器产出；`action-popup.*` 扩展独有 |
 | `scripts/` | 开发 | `generate-content-css.mjs`（popup.css → 零特异性重根 content.css）、`sync-mirrors.mjs`（镜像同步）、`i18n-fixture.js`（测试共用壳：译文装载） |
 
