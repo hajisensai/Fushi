@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
-    show kMusicLyricsNoneFormat;
+    show MusicLyricsSource, kMusicLyricsNoneFormat;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
     show musicAlbumEmbeddedCoverPath;
 import 'package:path/path.dart' as p;
@@ -198,7 +198,11 @@ Future<MusicMoreAlbums?> loadMusicMoreAlbums(
 Future<Set<String>> loadMusicTracksWithLyrics(
   FushiDatabase db,
   Iterable<String> trackUids,
-) => db.musicTracksWithLyrics(trackUids, noneFormat: kMusicLyricsNoneFormat);
+) => db.musicTracksWithLyrics(
+  trackUids,
+  noneFormat: kMusicLyricsNoneFormat,
+  previousSource: MusicLyricsSource.userPrevious,
+);
 
 final RegExp _uriScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.\-]+://');
 

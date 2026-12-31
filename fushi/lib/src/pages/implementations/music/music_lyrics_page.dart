@@ -78,6 +78,9 @@ import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_vie
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
     show pushAiSettingsPage;
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show pickSystemFilePath;
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_learning.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_candidate_scoring.dart'
     show LyricsScript;
@@ -87,7 +90,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart'
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
-    show MusicLyricsSource, pickCdgCompanion;
+    show MusicLyricsSource, kLyricFileExtensions, pickCdgCompanion;
 import 'package:fushi/src/media/music/music_clip_source.dart';
 import 'package:fushi/src/media/music/music_mining_origin.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -1896,30 +1899,62 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     List<MusicLyricsCandidate> candidates = await _service.localCandidates(ref);
     if (!mounted) return;
     if (candidates.isEmpty) {
-      final List<MusicLyricsCandidate>? found = await _runOnlineSearch(
-        () => _service.searchOnline(ref),
-      );
-      if (found == null) return;
-      candidates = found;
+      // 在线查询失败（错误已显示在歌词区）也照样往下：还能从文件选。
+      candidates =
+          await _runOnlineSearch(() => _service.searchOnline(ref)) ??
+          const <MusicLyricsCandidate>[];
     }
     if (!mounted) return;
-    final MusicLyricsCandidate? picked = await showFushiChoiceDialog(
-      context: _themedContext,
-      title: t.music_lyrics_choose_source,
-      icon: FushiIcons.lyrics,
-      message: candidates.isEmpty ? t.music_lyrics_no_candidates : null,
-      options: <FushiChoiceOption<MusicLyricsCandidate>>[
-        for (final MusicLyricsCandidate c in candidates)
-          FushiChoiceOption<MusicLyricsCandidate>(
-            value: c,
-            label: musicLyricsCandidateTitle(c.source, c.label),
-            subtitle: musicLyricsCandidateSubtitle(c, withTiming: true),
-          ),
-      ],
-    );
+    // 不留痕的曲目（主机上临时解锁的）存不下手动指定：不给「从文件选择」。
+    final bool canPickFile = MusicTrackPrivacy.pathMayLeaveTrace(ref.path);
+    final ({MusicLyricsCandidate? candidate})? choice =
+        await showFushiChoiceDialog(
+          context: _themedContext,
+          title: t.music_lyrics_choose_source,
+          icon: FushiIcons.lyrics,
+          message: candidates.isEmpty ? t.music_lyrics_no_candidates : null,
+          options: <FushiChoiceOption<({MusicLyricsCandidate? candidate})>>[
+            for (final MusicLyricsCandidate c in candidates)
+              FushiChoiceOption<({MusicLyricsCandidate? candidate})>(
+                value: (candidate: c),
+                label: musicLyricsCandidateTitle(c.source, c.label),
+                subtitle: musicLyricsCandidateSubtitle(c, withTiming: true),
+              ),
+            if (canPickFile)
+              FushiChoiceOption<({MusicLyricsCandidate? candidate})>(
+                value: (candidate: null),
+                label: t.music_lyrics_pick_file,
+                subtitle: t.music_lyrics_pick_file_hint,
+                icon: FushiIcons.folderOpen,
+              ),
+          ],
+        );
+    if (choice == null || !mounted) return;
+    final MusicLyricsCandidate? picked =
+        choice.candidate ?? await _pickLyricsFile(ref);
     if (picked == null) return;
     await _service.choose(item.trackUid, picked);
     await _afterSourceChanged(item);
+  }
+
+  /// 「从文件选择」：选中的歌词 / 字幕文件读成候选；取消返回 null，文件用不了提示后返回 null。
+  Future<MusicLyricsCandidate?> _pickLyricsFile(MusicLyricsTrackRef ref) async {
+    final String? path = await pickSystemFilePath(
+      context: _themedContext,
+      allowedExtensions: kLyricFileExtensions,
+    );
+    if (path == null) return null;
+    final MusicLyricsCandidate? candidate = await _service.fileCandidate(
+      ref,
+      path,
+    );
+    if (candidate == null) {
+      FushiToast.show(
+        msg: t.music_lyrics_pick_file_unusable,
+        severity: ToastSeverity.error,
+      );
+    }
+    return candidate;
   }
 
   /// 「搜索在线歌词」：先让用户改关键词（默认填曲目元数据；YouTube 翻唱、视频标题与歌名
