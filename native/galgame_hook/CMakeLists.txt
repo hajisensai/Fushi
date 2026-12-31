@@ -174,6 +174,7 @@ add_library(fushi_voice_hook SHARED
   "hook/adapters/sgre_profile.h"
   "include/sgre_family.h"
   "hook/adapters/sgre_voice_archive.h"
+  "hook/adapters/sgre_voice_archive_parts.h"
   "hook/adapters/sgre_voice_binding.h"
   "hook/adapters/leaf_aquaplus_profile.h"
   "hook/adapters/leaf_aquaplus_lookup.h"
@@ -1041,6 +1042,11 @@ target_compile_definitions(fushi_sgre_adapter_test PRIVATE
   UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(fushi_sgre_adapter_test PRIVATE bcrypt)
 add_test(NAME fushi_sgre_adapter_test COMMAND fushi_sgre_adapter_test)
+add_executable(fushi_sgre_voice_archive_test
+  "tests/sgre_voice_archive_test.cpp")
+target_include_directories(fushi_sgre_voice_archive_test PRIVATE "hook")
+add_test(NAME fushi_sgre_voice_archive_test
+  COMMAND fushi_sgre_voice_archive_test)
 # BUG-2136 层原点：纯像素求解（host 侧算法，与 host_executable_digest 同一范式——
 # 需要被测的 host 逻辑放 include/，runner 用相对路径 include 真相源）。
 add_executable(fushi_layer_origin_pixels_test

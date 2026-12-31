@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "尚未登录任何服务器",
   "jellyfin_servers_signed_in_title": "已登录的服务器",
   "jellyfin_settings_hint": "服务器上的视频会出现在媒体库中，点击直接串流播放。",
+  "jellyfin_settings_hint_books": "服务器上的书籍库会出现在书和漫画的「媒体服务器」里，点下载后存到本机并加入书架",
   "jellyfin_settings_title": "媒体服务器（Jellyfin / Emby）",
   "jellyfin_show_in_library_hint": "把媒体服务器条目混排进首页、系列与全部视频。关闭后只在「媒体服务器」分区浏览。",
   "jellyfin_show_in_library_title": "在视频库中混排显示",

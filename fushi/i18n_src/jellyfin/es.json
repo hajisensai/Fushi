@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Aún no hay ningún servidor con sesión iniciada",
   "jellyfin_servers_signed_in_title": "Servidores con sesión iniciada",
   "jellyfin_settings_hint": "Los vídeos del servidor aparecen en la biblioteca de vídeos y se transmiten directamente.",
+  "jellyfin_settings_hint_books": "Las bibliotecas de libros del servidor aparecen en Servidores multimedia, dentro de Libros y Manga. Lo que descargues se guarda en este dispositivo y se añade a la estantería",
   "jellyfin_settings_title": "Servidor de medios (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Mezcla los elementos de los servidores multimedia en Inicio, Series y Todos los vídeos. Desactivado: solo se exploran en la sección Servidores multimedia.",
   "jellyfin_show_in_library_title": "Mostrar en la biblioteca de vídeo",

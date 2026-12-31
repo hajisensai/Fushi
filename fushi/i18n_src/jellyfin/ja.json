@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "ログイン済みのサーバーはまだありません",
   "jellyfin_servers_signed_in_title": "ログイン済みのサーバー",
   "jellyfin_settings_hint": "サーバー上の動画が動画ライブラリに表示され、直接ストリーミングされます。",
+  "jellyfin_settings_hint_books": "サーバーの書籍ライブラリは、本とマンガの「メディアサーバー」に表示されます。ダウンロードすると端末に保存され、本棚に追加されます",
   "jellyfin_settings_title": "メディアサーバー (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "メディアサーバーの項目をホーム、シリーズ、すべての動画に混ぜて表示します。オフにすると「メディアサーバー」セクションでのみ閲覧できます。",
   "jellyfin_show_in_library_title": "動画ライブラリに表示",

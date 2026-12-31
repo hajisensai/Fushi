@@ -1737,6 +1737,16 @@ class SyncRepository implements InterconnectPairingSource {
   /// 字段区分，缺字段 = Jellyfin。
   static const _keyJellyfinServers = 'sync_jellyfin_servers';
 
+  /// 媒体服务器列表的偏好键：给要在登录 / 登出时跟着刷新的消费方挂监听用。
+  static const String mediaServersPrefKey = _keyJellyfinServers;
+
+  /// [mediaServersPrefKey] 的原始值 → Jellyfin 家族服务器（偏好已在内存里时同步可读）。
+  static List<JellyfinServerConfig> decodeJellyfinServers(String? raw) =>
+      <JellyfinServerConfig>[
+        for (final MediaServerConfig s in _decodeMediaServers(raw ?? ''))
+          if (s is JellyfinServerConfig) s,
+      ];
+
   /// 已登录的全部媒体服务器（Jellyfin 家族 + Plex，按添加顺序）；未配置 → 空列表。
   ///
   /// 与 Jellyfin 共用 [_keyJellyfinServers]（键名冻结不改）：每项按

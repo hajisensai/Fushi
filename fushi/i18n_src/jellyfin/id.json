@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Belum ada server yang masuk",
   "jellyfin_servers_signed_in_title": "Server yang sudah masuk",
   "jellyfin_settings_hint": "Video di server ditampilkan di perpustakaan video dan streaming langsung.",
+  "jellyfin_settings_hint_books": "Pustaka buku di server muncul di server media pada Buku dan Manga. Unduhan disimpan di perangkat ini dan ditambahkan ke rak",
   "jellyfin_settings_title": "Server media (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Campurkan item server media ke Beranda, Serial, dan Semua video. Mati: jelajahi hanya di bagian Server media.",
   "jellyfin_show_in_library_title": "Tampilkan di pustaka video",

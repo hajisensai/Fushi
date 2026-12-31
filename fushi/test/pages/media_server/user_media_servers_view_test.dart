@@ -3,11 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
+import 'package:fushi/src/media/discovery/user_servers/jellyfin_book_discovery_source.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/manga/manga_library_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart';
 import 'package:fushi/src/pages/implementations/media_server/user_media_servers_view.dart';
+import 'package:fushi/src/sync/jellyfin_video_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 
@@ -35,7 +37,29 @@ void main() {
             : null,
       );
 
+  const JellyfinServerConfig jellyfin = JellyfinServerConfig(
+    serverUrl: 'http://nas:8096',
+    username: 'u',
+    userId: 'u1',
+    accessToken: 'tok',
+    serverName: 'NAS',
+  );
+
   group('hasUserMediaServers（页签门）', () {
+    test('有书籍库的 Jellyfin：书和漫画都出页签', () {
+      for (final UserMediaServersDomain d in UserMediaServersDomain.values) {
+        expect(
+          hasUserMediaServers(
+            d,
+            kavita: const <KavitaServerConfig>[],
+            audiobookshelf: const <AudiobookshelfServerConfig>[],
+            jellyfin: const <JellyfinServerConfig>[jellyfin],
+          ),
+          isTrue,
+        );
+      }
+    });
+
     test('没配 / 只有不可用的服务器：书、漫画都没有页签', () {
       for (final UserMediaServersDomain d in UserMediaServersDomain.values) {
         expect(
@@ -43,6 +67,7 @@ void main() {
             d,
             kavita: const <KavitaServerConfig>[],
             audiobookshelf: const <AudiobookshelfServerConfig>[],
+            jellyfin: const <JellyfinServerConfig>[],
           ),
           isFalse,
         );
@@ -53,6 +78,7 @@ void main() {
             audiobookshelf: <AudiobookshelfServerConfig>[
               abs('a', signedIn: false),
             ],
+            jellyfin: const <JellyfinServerConfig>[],
           ),
           isFalse,
           reason: '没 API key 的 Kavita、未登录的 ABS 都不算',
@@ -66,6 +92,7 @@ void main() {
           UserMediaServersDomain.book,
           kavita: <KavitaServerConfig>[kavita('1')],
           audiobookshelf: const <AudiobookshelfServerConfig>[],
+          jellyfin: const <JellyfinServerConfig>[],
         ),
         isTrue,
       );
@@ -74,6 +101,7 @@ void main() {
           UserMediaServersDomain.book,
           kavita: const <KavitaServerConfig>[],
           audiobookshelf: <AudiobookshelfServerConfig>[abs('a')],
+          jellyfin: const <JellyfinServerConfig>[],
         ),
         isTrue,
       );
@@ -85,6 +113,7 @@ void main() {
           UserMediaServersDomain.manga,
           kavita: const <KavitaServerConfig>[],
           audiobookshelf: <AudiobookshelfServerConfig>[abs('a')],
+          jellyfin: const <JellyfinServerConfig>[],
         ),
         isFalse,
       );
@@ -93,6 +122,7 @@ void main() {
           UserMediaServersDomain.manga,
           kavita: <KavitaServerConfig>[kavita('1')],
           audiobookshelf: const <AudiobookshelfServerConfig>[],
+          jellyfin: const <JellyfinServerConfig>[],
         ),
         isTrue,
       );
@@ -100,7 +130,7 @@ void main() {
   });
 
   group('userMediaServerRows', () {
-    testWidgets('书：可用 Kavita + 已登录 ABS；漫画：只有 Kavita', (
+    testWidgets('书：可用 Kavita + 已登录 ABS + Jellyfin；漫画没有 ABS', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -113,27 +143,34 @@ void main() {
         abs('a'),
         abs('b', signedIn: false),
       ];
+      final List<JellyfinServerConfig> j = <JellyfinServerConfig>[jellyfin];
       expect(
         userMediaServerRows(
           context,
           UserMediaServersDomain.book,
           kavita: k,
           audiobookshelf: a,
+          jellyfin: j,
           apiFor: (_) => null,
         ).map((MediaServerListRowData r) => r.id),
-        <String>['kavita-1', 'abs-a'],
+        <String>['kavita-1', 'abs-a', jellyfinBookSourceIdFor(jellyfin)],
       );
       final List<MediaServerListRowData> manga = userMediaServerRows(
         context,
         UserMediaServersDomain.manga,
         kavita: k,
         audiobookshelf: a,
+        jellyfin: j,
         apiFor: (_) => null,
       );
       expect(manga.map((MediaServerListRowData r) => r.id), <String>[
         'kavita-1',
+        jellyfinBookSourceIdFor(jellyfin),
       ]);
-      expect(manga.single.kindLabel, 'Kavita');
+      expect(manga.map((MediaServerListRowData r) => r.kindLabel), <String>[
+        'Kavita',
+        'Jellyfin',
+      ]);
     });
   });
 

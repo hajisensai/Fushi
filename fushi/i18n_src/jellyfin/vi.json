@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Chưa đăng nhập máy chủ nào",
   "jellyfin_servers_signed_in_title": "Máy chủ đã đăng nhập",
   "jellyfin_settings_hint": "Video trên máy chủ sẽ hiển thị trong thư viện video và phát trực tiếp.",
+  "jellyfin_settings_hint_books": "Thư viện sách trên máy chủ hiện trong mục máy chủ đa phương tiện của Sách và Manga. Nội dung tải về được lưu trên thiết bị này và thêm vào kệ sách",
   "jellyfin_settings_title": "Máy chủ phương tiện (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Trộn các mục của máy chủ phương tiện vào Trang chủ, Series và Tất cả video. Tắt: chỉ duyệt chúng trong phần Máy chủ phương tiện.",
   "jellyfin_show_in_library_title": "Hiện trong thư viện video",

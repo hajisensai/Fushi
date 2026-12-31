@@ -45,11 +45,26 @@ final class DiscoveryCompanionFile {
     required this.url,
     required this.fileName,
     this.headers = const <String, String>{},
-  });
+    this.required = false,
+  }) : text = null;
+
+  /// 内容已经在手里的随附文件（源从接口拿到的歌词 / 字幕文本），落盘时直接写。
+  const DiscoveryCompanionFile.text({
+    required String this.text,
+    required this.fileName,
+  }) : url = '',
+       headers = const <String, String>{},
+       required = false;
 
   final String url;
   final String fileName;
   final Map<String, String> headers;
+
+  /// 非 null = 不发请求，把它按 UTF-8 写成文件（[url] 为空）。
+  final String? text;
+
+  /// 缺了它这个条目就不完整（分成多个音频的有声书）：下不下来整个任务失败，不入库半本。
+  final bool required;
 }
 
 /// HTTP 直链：交给 HTTP 下载队列。
@@ -60,13 +75,22 @@ final class DiscoveryHttpPayload extends DiscoveryPayload {
     this.fileName,
     this.sizeBytes,
     this.companions = const <DiscoveryCompanionFile>[],
+    this.subdirectory,
   });
 
   final String url;
 
-  /// 与主文件一起下到同一目录、入库时和主文件一并分类的随附文件（字幕 / 正文 EPUB）。
-  /// 尽力而为：随附文件下不下来不影响主文件。
+  /// 与主文件一起下到同一目录、入库时和主文件一并分类的随附文件（字幕 / 正文 EPUB /
+  /// 同一本书的其余音频）。尽力而为：随附文件下不下来不影响主文件，除非它是
+  /// [DiscoveryCompanionFile.required]。
   final List<DiscoveryCompanionFile> companions;
+
+  /// 下到落点目录下的这个子目录里（净化后的单级目录名）；null = 直接放落点目录。
+  ///
+  /// 服务器上文件名只在自己的文件夹里唯一（每本书都有 `01.mp3`、每部漫画都有
+  /// `Vol 01.cbz`）的源要给它：都堆在一个目录里，后下的会被当成「已经下过」而导入
+  /// 前一本。多个音频的有声书还靠目录名起书名。
+  final String? subdirectory;
 
   /// 该直链要求的额外请求头（Referer/UA 防盗链等）。
   final Map<String, String> headers;

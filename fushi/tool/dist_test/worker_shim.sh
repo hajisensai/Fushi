@@ -70,10 +70,10 @@
 #   ALLOW_BUILD        0 turns compile checks (`build`) off (default 1)
 #   OWN_PLATFORM_ONLY  1: only work no other platform can do -- the tests and
 #                      compile checks pinned to this machine's own (default
-#                      0). For a machine its owner uses: each test file of a
-#                      `flutter test` streams its whole-program kernel
-#                      (~420 MB) to the disk, which held one at ~400 MB/s
-#                      (BUG-6915). The scheduler reads it from hello
+#                      0). For a machine its owner uses (BUG-6915: test
+#                      batches held one's disk at ~400 MB/s; a batch now
+#                      writes one kernel, not one per file, BUG-7019). The
+#                      scheduler reads it from hello
 #   AUTO_UPDATE        1 lets the requester ask for `update` (default 0:
 #                      the installed scripts change only when the owner
 #                      reruns worker_setup or runs `shim update` by hand)

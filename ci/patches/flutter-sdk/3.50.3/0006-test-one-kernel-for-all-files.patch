@@ -1,0 +1,287 @@
+--- a/packages/flutter_tools/lib/src/compile.dart
++++ b/packages/flutter_tools/lib/src/compile.dart
+@@ -1002,7 +1002,7 @@ class DefaultResidentCompiler implements ResidentCompiler {
+       ...?_filterExtraFrontEndOptions(extraFrontEndOptions),
+     ];
+     _logger.printTrace(command.join(' '));
+-    _server = await _processManager.start(command);
++    final Process started = _server = await _processManager.start(command);
+     _server?.stdout
+         .transform(utf8LineDecoder)
+         .listen(
+@@ -1010,7 +1010,8 @@ class DefaultResidentCompiler implements ResidentCompiler {
+           onDone: () {
+             // when outputFilename future is not completed, but stdout is closed
+             // process has died unexpectedly.
+-            if (_stdoutHandler.compilerOutput?.isCompleted == false &&
++            if (!identical(started, _endedServer) &&
++                _stdoutHandler.compilerOutput?.isCompleted == false &&
+                 !_shutdownHooks.isShuttingDown) {
+               _stdoutHandler.compilerOutput?.complete();
+               throwToolExit('The Dart compiler exited unexpectedly.');
+@@ -1025,7 +1026,8 @@ class DefaultResidentCompiler implements ResidentCompiler {
+       _server?.exitCode.then((int code) {
+         // The frontend server exits with a 253 error code when we shutdown due to a signal.
+         // Don't treat this as an error if we're in the middle of the shutdown sequence.
+-        if (code != 0 && !_shutdownHooks.isShuttingDown) {
++        // Fushi SDK patch (BUG-7019): nor when shutdown() ended it.
++        if (code != 0 && !identical(started, _endedServer) && !_shutdownHooks.isShuttingDown) {
+           throwToolExit('The Dart compiler exited unexpectedly.');
+         }
+       }),
+@@ -1218,9 +1220,15 @@ class DefaultResidentCompiler implements ResidentCompiler {
+       return 0;
+     }
+     _logger.printTrace('killing pid ${server.pid}');
++    _endedServer = server;
+     server.kill();
+     return server.exitCode;
+   }
++
++  /// The compiler [shutdown] ended: its exit is no surprise. (The test
++  /// runner ends it after a compile error, and the first test, whose zone
++  /// started it, failed to load for that. Fushi SDK patch, BUG-7019.)
++  Process? _endedServer;
+ }
+ 
+ /// Convert a file URI into a multi-root scheme URI if provided, otherwise
+--- a/packages/flutter_tools/lib/src/test/flutter_platform.dart
++++ b/packages/flutter_tools/lib/src/test/flutter_platform.dart
+@@ -72,6 +72,7 @@ FlutterPlatform installHook({
+   Uri? projectRootDirectory,
+   InternetAddressType serverType = .IPv4,
+   String? testAssetDirectory,
++  List<Uri> testFiles = const <Uri>[],
+   TestTimeRecorder? testTimeRecorder,
+   TestWrapper testWrapper = const TestWrapper(),
+   bool updateGoldens = false,
+@@ -105,6 +106,7 @@ FlutterPlatform installHook({
+     precompiledDillPath: precompiledDillPath,
+     projectRootDirectory: projectRootDirectory,
+     testAssetDirectory: testAssetDirectory,
++    testFiles: testFiles,
+     testTimeRecorder: testTimeRecorder,
+     updateGoldens: updateGoldens,
+     watcher: watcher,
+@@ -315,6 +317,7 @@ class FlutterPlatform extends PlatformPlugin {
+     this.precompiledDillPath,
+     this.projectRootDirectory,
+     this.testAssetDirectory,
++    this.testFiles = const <Uri>[],
+     this.testTimeRecorder,
+     this.updateGoldens,
+     this.watcher,
+@@ -370,6 +373,93 @@ class FlutterPlatform extends PlatformPlugin {
+   /// dill file from previous runs, if possible.
+   TestCompiler? compiler;
+ 
++  /// The test files of this run.
++  ///
++  /// Fushi SDK patch (ci/patches/flutter-sdk, BUG-7019): they are compiled into
++  /// ONE kernel that every test process loads, instead of one whole-program
++  /// kernel each. Each test's kernel holds everything the test reaches: ~430
++  /// MB for any test of the app, so 200 test files wrote 85 GB, and
++  /// serializing it cost ~2 s per file. Nothing else changes: every test file
++  /// still has a flutter_tester process and a listener library of its own;
++  /// the kernel's main() only calls the main() of the listener the process is
++  /// told to run (kSharedKernelEntryVariable).
++  final List<Uri> testFiles;
++
++  /// Where the shared kernel and its sources are, until [close].
++  Directory? _sharedKernelDir;
++
++  /// The shared kernel; completes with null when there is none and each test
++  /// is compiled on its own: with one test file, a VM service (coverage and
++  /// debugging look at the libraries of the isolate, which must be the ones
++  /// of its test), an integration test, a precompiled kernel -- or when it
++  /// does not compile, so that only the tests at fault fail, each with its
++  /// own errors.
++  late final Future<({String path, Map<String, int> entries})?> _sharedKernel =
++      _compileSharedKernel();
++
++  static String _sharedKernelKey(FileSystem fs, String testPath) => fs.path.canonicalize(testPath);
++
++  Future<({String path, Map<String, int> entries})?> _compileSharedKernel() async {
++    final ToolContext(:FileSystem fs, :Logger logger) = _toolContext;
++    if (testFiles.length < 2 ||
++        enableVmService! ||
++        _isIntegrationTest ||
++        precompiledDillPath != null ||
++        precompiledDillFiles != null) {
++      return null;
++    }
++    final Directory dir = _sharedKernelDir = fs.systemTempDirectory.createTempSync(
++      'flutter_test_listener.',
++    );
++    final entries = <String, int>{};
++    final imports = StringBuffer();
++    final cases = StringBuffer();
++    for (final Uri uri in testFiles) {
++      // A test file may be named with a query (`a_test.dart?name=x`).
++      final String testPath = fs.path.fromUri(Uri(scheme: uri.scheme, path: uri.path));
++      final String key = _sharedKernelKey(fs, testPath);
++      // One that is not there is left to its own compilation, which says so.
++      if (entries.containsKey(key) || !fs.file(testPath).existsSync()) {
++        continue;
++      }
++      final int entry = entries[key] = entries.length;
++      dir
++          .childFile('listener_$entry.dart')
++          .writeAsStringSync(_generateTestMain(testUrl: fs.path.toUri(fs.path.absolute(testPath))));
++      imports.writeln("import 'listener_$entry.dart' as test_$entry;");
++      cases.writeln("    case '$entry':\n      test_$entry.main();");
++    }
++    final File main = dir.childFile('listener.dart')
++      ..writeAsStringSync('''
++import 'dart:io';  // flutter_ignore: dart_io_import
++
++$imports
++void main() {
++  final String? entry = Platform.environment['$kSharedKernelEntryVariable'];
++  switch (entry) {
++$cases    default:
++      throw StateError('No test \$entry in this kernel');
++  }
++}
++''');
++    logger.printTrace('compiling ${entries.length} test files into one kernel');
++    switch (await _testCompiler.compile(main.uri)) {
++      case TestCompilerComplete(:final String outputPath):
++        return (path: outputPath, entries: entries);
++      case TestCompilerFailure():
++        logger.printStatus('The test files do not compile together; compiling each on its own.');
++        return null;
++    }
++  }
++
++  /// Lazily instantiated, so it is built only if it is actually used.
++  TestCompiler get _testCompiler => compiler ??= TestCompiler(
++    debuggingOptions.buildInfo,
++    flutterProject,
++    toolContext: _toolContext,
++    testTimeRecorder: testTimeRecorder,
++  );
++
+   // Each time loadChannel() is called, we spin up a local WebSocket server,
+   // then spin up the engine in a subprocess. We pass the engine a Dart file
+   // that connects to our WebSocket server, then we proxy JSON messages from
+@@ -476,7 +566,7 @@ class FlutterPlatform extends PlatformPlugin {
+     throw Exception('Failed to compile $expression');
+   }
+ 
+-  TestDevice _createTestDevice(int ourTestCount) {
++  TestDevice _createTestDevice(int ourTestCount, {int? sharedKernelEntry}) {
+     if (_isIntegrationTest) {
+       return IntegrationTestTestDevice(
+         id: ourTestCount,
+@@ -509,6 +599,7 @@ class FlutterPlatform extends PlatformPlugin {
+       compileExpression: _compileExpressionService,
+       fontConfigManager: _fontConfigManager,
+       nativeAssetsBuilder: nativeAssetsBuilder,
++      sharedKernelEntry: sharedKernelEntry,
+     );
+   }
+ 
+@@ -644,7 +735,11 @@ class FlutterPlatform extends PlatformPlugin {
+       // If mapping is provided, look kernel file from mapping.
+       // If all fails, create a "listener" dart that invokes actual test.
+       String? mainDart;
+-      if (precompiledDillPath != null) {
++      final ({String path, Map<String, int> entries})? sharedKernel = await _sharedKernel;
++      final int? sharedKernelEntry = sharedKernel?.entries[_sharedKernelKey(fs, testPath)];
++      if (sharedKernelEntry != null) {
++        mainDart = sharedKernel!.path;
++      } else if (precompiledDillPath != null) {
+         mainDart = precompiledDillPath;
+         initializeExpressionCompiler(testPath);
+       } else if (precompiledDillFiles != null) {
+@@ -654,14 +749,7 @@ class FlutterPlatform extends PlatformPlugin {
+ 
+         // Integration test device takes care of the compilation.
+         if (integrationTestDevice == null) {
+-          // Lazily instantiate compiler so it is built only if it is actually used.
+-          compiler ??= TestCompiler(
+-            debuggingOptions.buildInfo,
+-            flutterProject,
+-            toolContext: _toolContext,
+-            testTimeRecorder: testTimeRecorder,
+-          );
+-          switch (await compiler!.compile(fs.file(mainDart).uri)) {
++          switch (await _testCompiler.compile(fs.file(mainDart).uri)) {
+             case TestCompilerComplete(:final String outputPath):
+               mainDart = outputPath;
+             case TestCompilerFailure(:final String? error):
+@@ -677,7 +765,10 @@ class FlutterPlatform extends PlatformPlugin {
+       }
+ 
+       logger.printTrace('test $ourTestCount: starting test device');
+-      final TestDevice testDevice = _createTestDevice(ourTestCount);
++      final TestDevice testDevice = _createTestDevice(
++        ourTestCount,
++        sharedKernelEntry: sharedKernelEntry,
++      );
+       final Stopwatch? testTimeRecorderStopwatch = testTimeRecorder?.start(TestTimePhases.Run);
+       final remoteChannelCompleter = Completer<StreamChannel<String>>();
+       unawaited(
+@@ -864,6 +955,11 @@ class FlutterPlatform extends PlatformPlugin {
+       await compiler!.dispose();
+       compiler = null;
+     }
++    try {
++      _sharedKernelDir?.deleteSync(recursive: true);
++    } on FileSystemException catch (error) {
++      _toolContext.logger.printTrace('failed to delete the shared test kernel: $error');
++    }
+     await _fontConfigManager.dispose();
+   }
+ }
+--- a/packages/flutter_tools/lib/src/test/flutter_tester_device.dart
++++ b/packages/flutter_tools/lib/src/test/flutter_tester_device.dart
+@@ -23,6 +23,10 @@ import '../vmservice.dart';
+ import 'font_config_manager.dart';
+ import 'test_device.dart';
+ 
++/// The environment variable that tells a flutter_tester process which test of
++/// a shared kernel to run (Fushi SDK patch, see FlutterPlatform.testFiles).
++const kSharedKernelEntryVariable = 'FUSHI_FLUTTER_TEST_ENTRY';
++
+ /// Implementation of [TestDevice] with the Flutter Tester over a [Process].
+ class FlutterTesterTestDevice extends TestDevice {
+   FlutterTesterTestDevice({
+@@ -42,6 +46,7 @@ class FlutterTesterTestDevice extends TestDevice {
+     required this.compileExpression,
+     required this.fontConfigManager,
+     required this.nativeAssetsBuilder,
++    this.sharedKernelEntry,
+   }) : assert(!debuggingOptions.startPaused || enableVmService),
+        _gotProcessVmServiceUri = enableVmService
+            ? Completer<Uri?>()
+@@ -65,6 +70,10 @@ class FlutterTesterTestDevice extends TestDevice {
+   final FontConfigManager fontConfigManager;
+   final TestCompilerNativeAssetsBuilder? nativeAssetsBuilder;
+ 
++  /// Which test of a shared kernel this process runs (FlutterPlatform's
++  /// kernel for all test files); null for a kernel of one test.
++  final int? sharedKernelEntry;
++
+   late final _ddsLauncher = DartDevelopmentService(logger: logger);
+   final Completer<Uri?> _gotProcessVmServiceUri;
+   final _exitCode = Completer<int>();
+@@ -135,6 +144,7 @@ class FlutterTesterTestDevice extends TestDevice {
+       'FLUTTER_TEST': flutterTest,
+       'FONTCONFIG_FILE': fontConfigManager.fontConfigFile.path,
+       'SERVER_PORT': _server!.port.toString(),
++      if (sharedKernelEntry != null) kSharedKernelEntryVariable: '$sharedKernelEntry',
+       'APP_NAME': flutterProject?.manifest.appName ?? '',
+       if (debuggingOptions.enableImpeller == ImpellerStatus.enabled)
+         'FLUTTER_TEST_IMPELLER': 'true',
+--- a/packages/flutter_tools/lib/src/test/runner.dart
++++ b/packages/flutter_tools/lib/src/test/runner.dart
+@@ -187,6 +187,7 @@ interface class FlutterTestRunner {
+       projectRootDirectory: fs.currentDirectory.uri,
+       serverType: serverType,
+       testAssetDirectory: testAssetDirectory,
++      testFiles: testFiles,
+       testTimeRecorder: testTimeRecorder,
+       testWrapper: testWrapper,
+       updateGoldens: updateGoldens,

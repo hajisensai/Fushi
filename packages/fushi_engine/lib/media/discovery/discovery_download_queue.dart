@@ -141,6 +141,9 @@ class DiscoveryDownloadTask {
   int receivedBytes = 0;
   int? totalBytes;
 
+  /// 这一条由几个必需文件拼成：单个文件的总量不是整条的总量，不报百分比。
+  bool _multiFile = false;
+
   /// 失败原因（status == failed / waitingRetry 时非空）。
   String? error;
 
@@ -387,9 +390,17 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
         ),
       };
       if (task._cancelRequested) throw const _DiscoveryDownloadCancelled();
+      task._multiFile = http.companions.any(
+        (DiscoveryCompanionFile companion) => companion.required,
+      );
 
+      final String? subdirectory = http.subdirectory;
+      final String directory = subdirectory == null
+          ? task.destinationDir
+          : '${task.destinationDir}${Platform.pathSeparator}'
+                '${sanitizeDiscoveryFileName(subdirectory)}';
       final File destination = File(
-        '${task.destinationDir}${Platform.pathSeparator}'
+        '$directory${Platform.pathSeparator}'
         '${_resolveFileName(task.item, http)}',
       );
       File file;
@@ -397,15 +408,15 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
         // 上一轮已下完但导入失败的重试路径：不重下，直接重导。
         task.skippedDownload = true;
         task.receivedBytes = await destination.length();
-        task.totalBytes = task.receivedBytes;
+        task.totalBytes = task._multiFile ? null : task.receivedBytes;
         file = destination;
       } else {
-        await Directory(task.destinationDir).create(recursive: true);
+        await Directory(directory).create(recursive: true);
         file = await _download(task, http, destination);
       }
       task.filePath = file.path;
       if (task._cancelRequested) throw const _DiscoveryDownloadCancelled();
-      task.companionPaths = await _fetchCompanions(task, http);
+      task.companionPaths = await _fetchCompanions(task, http, directory);
       if (task._cancelRequested) throw const _DiscoveryDownloadCancelled();
 
       try {
@@ -424,18 +435,25 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   }
 
   /// 随附文件（字幕 / EPUB）：小文件，下不下来就跳过，不让它拖垮主文件。
+  ///
+  /// 必需的随附文件（[DiscoveryCompanionFile.required]，同一本书的其余音频）例外：它的
+  /// 失败就是任务的失败，体积也计入进度（总量未知，UI 只显示已收字节）。
   Future<List<String>> _fetchCompanions(
     DiscoveryDownloadTask task,
     DiscoveryHttpPayload payload,
+    String directory,
   ) async {
     final List<String> paths = <String>[];
     for (final DiscoveryCompanionFile companion in payload.companions) {
       final File destination = File(
-        '${task.destinationDir}${Platform.pathSeparator}'
+        '$directory${Platform.pathSeparator}'
         '${sanitizeDiscoveryFileName(companion.fileName)}',
       );
       try {
-        if (!await destination.exists()) {
+        final String? text = companion.text;
+        if (text != null) {
+          await destination.writeAsString(text, flush: true);
+        } else if (!await destination.exists()) {
           await _download(
             task,
             DiscoveryHttpPayload(
@@ -444,11 +462,15 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
               fileName: companion.fileName,
             ),
             destination,
-            trackProgress: false,
+            trackProgress: companion.required,
+            receivedBefore: task.receivedBytes,
           );
+        } else if (companion.required) {
+          task.receivedBytes += await destination.length();
         }
         paths.add(destination.path);
       } catch (_) {
+        if (companion.required && !task._cancelRequested) rethrow;
         // 随附文件是锦上添花；用户取消由调用方在返回后检查。
       }
       if (task._cancelRequested) break;
@@ -466,6 +488,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
     DiscoveryHttpPayload payload,
     File destination, {
     bool trackProgress = true,
+    int receivedBefore = 0,
   }) async {
     try {
       return await _downloadOnce(
@@ -473,6 +496,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
         payload,
         destination,
         trackProgress: trackProgress,
+        receivedBefore: receivedBefore,
       );
     } on DownloadGatewayChallengeRequired catch (challenge) {
       final DownloadGatewayChallengeSolver? solver = _challengeSolver;
@@ -502,6 +526,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
         ),
         destination,
         trackProgress: trackProgress,
+        receivedBefore: receivedBefore,
       );
     }
   }
@@ -511,6 +536,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
     DiscoveryHttpPayload payload,
     File destination, {
     required bool trackProgress,
+    int receivedBefore = 0,
   }) async {
     final DiscoveryDownloadOpen open;
     HttpClient? client;
@@ -537,8 +563,8 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
         sizeHint: payload.sizeBytes,
         onProgress: (int received, int? total) {
           if (!trackProgress) return;
-          task.receivedBytes = received;
-          task.totalBytes = total;
+          task.receivedBytes = receivedBefore + received;
+          task.totalBytes = task._multiFile ? null : total;
           _notifyProgress();
         },
       );
