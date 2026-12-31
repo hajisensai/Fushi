@@ -93,6 +93,7 @@ class SubtitleTranscriptService {
   SubtitleTranscriptService({
     required this.videos,
     required this.audiobookJobAudio,
+    required this.isHidden,
     Future<Directory> Function()? asrJobsRoot,
     Future<Directory> Function()? imageSubtitlesDirectory,
     this.loadStyleReference = loadSubtitleStyleReference,
@@ -104,6 +105,10 @@ class SubtitleTranscriptService {
 
   /// 有声书转录任务的音频文件；没有这个任务返回 null。
   final Future<List<String>?> Function(String jobId) audiobookJobAudio;
+
+  /// 这份稿是不是属于一部看不见的作品（库里的视频 [bookUid]，或 [files] 里任一媒体文件所在的
+  /// 作品上了锁）：是就与稿子不存在同一句回答。撤销（[revert]）不问。
+  final Future<bool> Function({String? bookUid, List<String> files}) isHidden;
   final Future<Directory> Function() _asrJobsRoot;
 
   /// 图形字幕识别稿所在的目录。
@@ -120,33 +125,41 @@ class SubtitleTranscriptService {
     final Directory root = await _asrJobsRoot();
     if (selector.transcriptId case final String id
         when ImageSubtitleTranscript.isId(id)) {
-      return _ImageTranscript(
-        await ImageSubtitleTranscript.openById(
-              await _imageSubtitlesDirectory(),
-              id,
-            ) ??
-            (throw SubtitleTranscriptRefused(
-              SubtitleTranscriptProblem.notFound,
-              '没有图形字幕识别稿 $id',
-            )),
-      );
+      final ImageSubtitleTranscript? found =
+          await ImageSubtitleTranscript.openById(
+            await _imageSubtitlesDirectory(),
+            id,
+          );
+      if (found == null ||
+          await isHidden(
+            bookUid: found.bookUid,
+            files: <String>[?found.videoPath],
+          )) {
+        throw SubtitleTranscriptRefused(
+          SubtitleTranscriptProblem.notFound,
+          '没有图形字幕识别稿 $id',
+        );
+      }
+      return _ImageTranscript(found);
     }
     if (selector.transcriptId case final String id) {
-      return _AsrTranscript(
-        await asrTranscriptJobById(root, id) ??
-            (throw SubtitleTranscriptRefused(
-              SubtitleTranscriptProblem.notFound,
-              '没有已完成的语音转录稿 $id',
-            )),
-      );
+      final AsrTranscriptJob? found = await asrTranscriptJobById(root, id);
+      if (found == null || await isHidden(files: found.state.audioPaths)) {
+        throw SubtitleTranscriptRefused(
+          SubtitleTranscriptProblem.notFound,
+          '没有已完成的语音转录稿 $id',
+        );
+      }
+      return _AsrTranscript(found);
     }
     if (selector.audiobookJobId case final String id) {
-      final List<String> audio =
-          await audiobookJobAudio(id) ??
-          (throw SubtitleTranscriptRefused(
-            SubtitleTranscriptProblem.notFound,
-            '没有这个转录任务：$id',
-          ));
+      final List<String>? audio = await audiobookJobAudio(id);
+      if (audio == null || await isHidden(files: audio)) {
+        throw SubtitleTranscriptRefused(
+          SubtitleTranscriptProblem.notFound,
+          '没有这个转录任务：$id',
+        );
+      }
       return _AsrTranscript(
         await asrTranscriptJobForAudio(root, audio) ??
             (throw SubtitleTranscriptRefused(
@@ -157,6 +170,9 @@ class SubtitleTranscriptService {
     }
     final AppVideoSubtitleTarget target;
     try {
+      if (await isHidden(bookUid: selector.bookUid)) {
+        throw AppVideoSubtitleTargetNotFound('book ${selector.bookUid}');
+      }
       target = await videos.resolveBook(selector.bookUid!);
     } on AppVideoSubtitleTargetNotFound catch (e) {
       throw SubtitleTranscriptRefused(

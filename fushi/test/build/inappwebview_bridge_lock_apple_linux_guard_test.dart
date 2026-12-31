@@ -65,7 +65,7 @@ void main() {
         'function _fushiPostToNative(handlerName, argsJson)',
       );
       expect(post, contains("body['_fushiBridgeToken'] = _fushiBridgeToken;"));
-      expect(post, contains('return _postMessage(body);'));
+      expect(post, contains('_postMessage(body)'));
       // Both the lock request and ordinary calls go through the token helper.
       expect(js, contains("_fushiPostToNative('_fushiLockBridge', '[]')"));
       expect(

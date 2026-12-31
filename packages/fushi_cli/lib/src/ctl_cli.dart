@@ -141,12 +141,14 @@ void _usage(ArgParser parser, List<CtlCommandGroup> groups, StringSink sink) {
     ..writeln(parser.usage);
 }
 
-/// CLI 入口。所有外部依赖都可注入，便于测试。
+/// CLI 入口。所有外部依赖都可注入，便于测试。[appInstallRoots] 是找已安装 app 的目录，
+/// 缺省为本机真实安装位置（[defaultFushiAppInstallRoots]），测试必须给出。
 Future<ExitCode> runFushiCli(
   List<String> args, {
   Map<String, String>? environment,
   String? operatingSystem,
   String? cliExecutable,
+  List<String>? appInstallRoots,
   StringSink? out,
   StringSink? err,
   CtlProcessStarter starter = startDetachedProcess,
@@ -202,6 +204,7 @@ Future<ExitCode> runFushiCli(
     environment: env,
     operatingSystem: os,
     cliExecutable: cliExecutable ?? Platform.resolvedExecutable,
+    appInstallRoots: appInstallRoots,
     explicitApp: results['app'] as String?,
     allowLaunch: results['launch'] as bool,
     timeout: Duration(seconds: timeoutSeconds),
@@ -242,6 +245,7 @@ class _Cli {
     required this.environment,
     required this.operatingSystem,
     required this.cliExecutable,
+    required this.appInstallRoots,
     required this.explicitApp,
     required this.allowLaunch,
     required this.timeout,
@@ -273,6 +277,7 @@ class _Cli {
   final Map<String, String> environment;
   final String operatingSystem;
   final String cliExecutable;
+  final List<String>? appInstallRoots;
   final String? explicitApp;
   final bool allowLaunch;
   final Duration timeout;
@@ -557,6 +562,7 @@ class _Cli {
         operatingSystem: operatingSystem,
         cliExecutable: cliExecutable,
         explicitPath: explicitApp,
+        installRoots: appInstallRoots,
       );
       if (app == null) {
         throw const _CliFailure(

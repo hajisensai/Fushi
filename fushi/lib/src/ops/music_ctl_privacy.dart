@@ -24,6 +24,17 @@ Future<MusicTrackRow> requireCtlMusicTrack(
   return track;
 }
 
+/// 作品图谱里的音乐端点（专辑或曲目，给一个）是不是上锁的；与上面同一口径，不认解锁会话。
+Future<bool> ctlMusicWorkLocked(
+  FushiDatabase db, {
+  String? trackUid,
+  String? albumUid,
+}) async {
+  final MediaLockSnapshot locks = await MediaLockSnapshot.load(db);
+  return (trackUid != null && locks.isMusicTrackLocked(trackUid)) ||
+      (albumUid != null && locks.isMusicAlbumLocked(albumUid));
+}
+
 /// 批量问「控制通道看不看得到」：上锁专辑 / 来源 / 插件里的曲目与远程条目一律藏，不继承前台的
 /// 解锁会话（与 [requireCtlMusicTrack] 同一口径，读一次快照判一批）。
 class CtlMusicVisibility {

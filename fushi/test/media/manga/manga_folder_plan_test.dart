@@ -209,7 +209,7 @@ void main() {
       expect(plan.isEmpty, isFalse);
     });
 
-    test('卷目录与 .mokuro 都按小写字典序，与枚举顺序无关', () {
+    test('卷目录与 .mokuro 都按自然序，与枚举顺序无关', () {
       final String root = p.join('library', 'series');
       final MangaFolderPlan plan = planMangaFolders(
         rootPath: root,
@@ -230,6 +230,32 @@ void main() {
       expect(plan.mokuroPaths, <String>[
         p.join(root, 'mk', 'a.mokuro'),
         p.join(root, 'mk', 'Z.mokuro'),
+      ]);
+    });
+
+    test('没补零的卷号按数值排：2 在 10 前面', () {
+      final String root = p.join('library', 'series');
+      final MangaFolderPlan plan = planMangaFolders(
+        rootPath: root,
+        filePaths: <String>[
+          for (final int volume in <int>[10, 2, 1]) ...<String>[
+            p.join(root, 'book $volume', '001.jpg'),
+            p.join(root, 'mk', '$volume.mokuro'),
+            p.join(root, 'zip', '$volume.cbz'),
+          ],
+        ],
+      );
+
+      expect(plan.imageFolders, <String>[
+        for (final int volume in <int>[1, 2, 10]) p.join(root, 'book $volume'),
+      ]);
+      expect(plan.mokuroPaths, <String>[
+        for (final int volume in <int>[1, 2, 10])
+          p.join(root, 'mk', '$volume.mokuro'),
+      ]);
+      expect(plan.carrierPaths, <String>[
+        for (final int volume in <int>[1, 2, 10])
+          p.join(root, 'zip', '$volume.cbz'),
       ]);
     });
 

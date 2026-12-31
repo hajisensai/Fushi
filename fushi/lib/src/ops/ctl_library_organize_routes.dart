@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -58,7 +59,18 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
         final OrganizeTrigger trigger = call.optString('trigger') == 'auto'
             ? OrganizeTrigger.auto
             : OrganizeTrigger.manual;
-        final List<String> entryKeys = call.stringList('entryKeys');
+        // 点名的条目里上锁（未解锁）的当作不在库里：整理器对认不出的键本来就略过。
+        final MediaVisibility visibility = await MediaVisibility.load(
+          database(),
+        );
+        final List<String> entryKeys = <String>[
+          for (final String key in call.stringList('entryKeys'))
+            // 成员行键是 `mediaType NUL entryKey`（[LibraryOrganizeFacts]）。
+            if (!visibility.hidesWork(
+              key: key.substring(key.lastIndexOf('\u0000') + 1),
+            ))
+              key,
+        ];
         if (!rulesOnly && resolveLibraryOrganizeAiProvider(p) == null) {
           throw const CtlFailure.rejected(
             '没有给「AI 整理库」指派提供商（或 AI 模块已关闭）：先在 设置 › 模型 › LLM 里指派',

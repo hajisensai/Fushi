@@ -44,6 +44,7 @@ import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show isGameCollectionMemberVisible;
 import 'package:fushi/src/pages/implementations/tag_management_page.dart'
     show kTagPresetColors;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
@@ -100,11 +101,16 @@ class LibraryCtlShelf {
     required FushiDatabase db,
     required GalgameRepository galgameRepo,
     required LibraryFinishTracking finishTracking,
+    CtlLibraryLookup? lookup,
   }) : _db = db,
+       _lookup = lookup ?? CtlLibraryLookup(db),
        _games = galgameRepo,
        _finishTracking = finishTracking;
 
   final FushiDatabase _db;
+
+  /// 按键取作品（判锁；撤销还原给不判锁的那个）。
+  final CtlLibraryLookup _lookup;
   final GalgameRepository _games;
 
   /// Finished / watched marks set here reach media tracking through this.
@@ -112,27 +118,19 @@ class LibraryCtlShelf {
 
   // ── 条目键 → 各域身份 ─────────────────────────────────────────────────
 
-  Future<EpubBookRow> _requireBook(LibraryCtlKey key) async {
-    final EpubBookRow? row = await _db.getEpubBook(key.id);
-    if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-    return row;
-  }
+  Future<EpubBookRow> _requireBook(LibraryCtlKey key) =>
+      _lookup.requireBook(key.id);
 
-  Future<SrtBook> _requireSrt(LibraryCtlKey key) async {
-    final SrtBook? book = await SrtBookRepository(_db).findByUid(key.id);
-    if (book == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-    return book;
-  }
+  Future<SrtBook> _requireSrt(LibraryCtlKey key) => _lookup.requireSrt(key.id);
 
-  Future<VideoBookRow> _requireVideo(LibraryCtlKey key) async {
-    final VideoBookRow? row = await VideoBookRepository(
-      _db,
-    ).getByBookUid(key.id);
-    if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
-    return row;
-  }
+  Future<VideoBookRow> _requireVideo(LibraryCtlKey key) =>
+      _lookup.requireVideo(key.id);
+
+  /// 成员的线上键（[memberWireKeys]）是不是上锁（未解锁）的作品；认不出的键不算。
+  Future<bool> hidesKey(String wire) => _lookup.hidesWire(wire);
 
   Future<GalgameEntry> _requireGame(LibraryCtlKey key) async {
+    await _lookup.rejectHidden(key);
     if (!_games.isLoaded) await _games.load();
     for (final GalgameEntry game in _games.games) {
       if (game.id == key.id) return game;
@@ -264,9 +262,27 @@ class LibraryCtlShelf {
     if (!_games.isLoaded) await _games.load();
     final List<GalgameEntry> games = _games.games;
     // 上锁（未解锁）的成员与库页一样不可见（[MediaVisibility] 唯一入口）。
-    final MediaVisibility lock = await MediaVisibility.load(_db);
+    final MediaVisibility lock = await _lookup.visibility();
+    // 正文书与配对的字幕书任一上锁，两种成员行都不算可见。
+    final Set<String> hiddenBookKeys = <String>{
+      if (lock.hidesAnything)
+        for (final SrtBook book in srtBooks)
+          if (book.bookKey.isNotEmpty &&
+              lock.hidesReading(bookKey: book.bookKey, srtUid: book.uid))
+            book.bookKey,
+    };
+    final Set<String> hiddenByPair = <String>{
+      for (final SrtBook book in srtBooks)
+        if (hiddenBookKeys.contains(book.bookKey)) book.uid,
+      for (final EpubBookRow row in bookRows)
+        if (hiddenBookKeys.contains(row.bookKey)) ...<String>[
+          row.uid,
+          row.bookKey,
+        ],
+    };
     return (String mediaType, String entryKey) =>
         !lock.hidesCollectionMember(mediaType, entryKey) &&
+        !hiddenByPair.contains(entryKey) &&
         switch (MediaKind.tryParse(mediaType)) {
           MediaKind.video => video(mediaType, entryKey),
           MediaKind.game => isGameCollectionMemberVisible(
@@ -284,12 +300,8 @@ class LibraryCtlShelf {
 
   Future<MediaCollectionRow> _requireCollection(int id) async {
     persistedCollectionCtlId(id);
-    final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
-    // 上锁（未解锁）的合集对控制通道 / AI 就像不存在：不列、不给详情、不让改。
-    if (row == null || (await MediaVisibility.load(_db)).hidesCollection(id)) {
-      throw CtlFailure.notFound('没有 id=$id 的合集');
-    }
-    return row;
+    return await _lookup.collection(id) ??
+        (throw CtlFailure.notFound('没有 id=$id 的合集'));
   }
 
   /// [members] 是可见成员数（[collectionMemberVisibility]）；`manualOrder` = 成员
@@ -325,7 +337,7 @@ class LibraryCtlShelf {
             item.collectionId,
       };
     }
-    final MediaVisibility lock = await MediaVisibility.load(_db);
+    final MediaVisibility lock = await _lookup.visibility();
     final List<MediaCollectionRow> rows = <MediaCollectionRow>[
       for (final MediaCollectionRow row in await _db.getAllMediaCollections())
         if (!lock.hidesCollection(row.id)) row,
@@ -349,13 +361,15 @@ class LibraryCtlShelf {
     final List<MediaCollectionItemRow> items = await _db.getCollectionItems(id);
     final CollectionMemberVisibility isVisible =
         await collectionMemberVisibility();
-    final MediaVisibility lock = await MediaVisibility.load(_db);
+    final CtlLibraryLookup lookup = await _lookup.pinned();
+    final MediaVisibility lock = await lookup.visibility();
     final List<Map<String, Object?>> members = <Map<String, Object?>>[];
     final List<LibraryCtlKey?> keys = await keysForMembers(memberKeysOf(items));
     for (final (int i, MediaCollectionItemRow item) in items.indexed) {
       // 上锁成员连行都不列（标题 / 键都会泄露它的存在）。
       if (lock.hidesCollectionMember(item.mediaType, item.entryKey)) continue;
       final LibraryCtlKey? key = keys[i];
+      if (key != null && await lookup.hides(key)) continue;
       members.add(<String, Object?>{
         'key': key?.wire,
         'mediaType': item.mediaType,
@@ -381,12 +395,12 @@ class LibraryCtlShelf {
   Future<String?> _titleOf(LibraryCtlKey key) async {
     switch (key.store) {
       case LibraryCtlStore.book:
-        final EpubBookRow? row = await _db.getEpubBook(key.id);
+        final EpubBookRow? row = await _lookup.book(key.id);
         return row == null
             ? null
             : displayTitleForBook(bookKey: row.bookKey, rawTitle: row.title);
       case LibraryCtlStore.srt:
-        final SrtBook? book = await SrtBookRepository(_db).findByUid(key.id);
+        final SrtBook? book = await _lookup.srt(key.id);
         return book == null
             ? null
             : displayTitleForBook(
@@ -395,9 +409,7 @@ class LibraryCtlShelf {
                 rawTitle: book.title,
               );
       case LibraryCtlStore.video:
-        final VideoBookRow? row = await VideoBookRepository(
-          _db,
-        ).getByBookUid(key.id);
+        final VideoBookRow? row = await _lookup.video(key.id);
         return row == null ? null : displayTitleForVideo(row);
       case LibraryCtlStore.game:
         if (!_games.isLoaded) await _games.load();
@@ -423,6 +435,7 @@ class LibraryCtlShelf {
     }
     final MediaCollectionRow? existing = await _db
         .getMediaCollectionByNaturalKey(trimmed, type);
+    if (existing != null) await _rejectHiddenClash(existing);
     final int id = await _db.createMediaCollection(
       trimmed,
       collectionType: type,
@@ -435,6 +448,13 @@ class LibraryCtlShelf {
     };
   }
 
+  /// 名字被一个上锁（未解锁）的合集占着：只说用不了，不给它的 id，也不复用它。
+  Future<void> _rejectHiddenClash(MediaCollectionRow clash) async {
+    if (await _lookup.collection(clash.id) == null) {
+      throw const CtlFailure.conflict('这个合集名已被占用，换一个');
+    }
+  }
+
   Future<Map<String, Object?>> renameCollection(int id, String name) async {
     final String trimmed = name.trim();
     if (trimmed.isEmpty) throw const CtlFailure.badRequest('合集名不能为空');
@@ -444,6 +464,7 @@ class LibraryCtlShelf {
       row.collectionType,
     );
     if (clash != null && clash.id != id) {
+      await _rejectHiddenClash(clash);
       throw CtlFailure.conflict('已有同名合集（id=${clash.id}）');
     }
     await _db.renameMediaCollection(id, trimmed);
@@ -545,7 +566,7 @@ class LibraryCtlShelf {
   Future<MediaRef> memberRefFor(LibraryCtlKey key) async {
     switch (key.store) {
       case LibraryCtlStore.book:
-        final EpubBookRow? row = await _db.getEpubBook(key.id);
+        final EpubBookRow? row = await _lookup.book(key.id);
         return MediaRef(
           kind: MediaKind.epub,
           entryKey: row == null || row.uid.isEmpty ? key.id : row.uid,
@@ -573,6 +594,10 @@ class LibraryCtlShelf {
     };
     final List<CollectionMemberKey> leaving = <CollectionMemberKey>[];
     for (final LibraryCtlKey key in keys) {
+      if (await _lookup.hides(key)) {
+        results.add(<String, Object?>{'key': key.wire, 'status': 'absent'});
+        continue;
+      }
       final MediaRef ref = await memberRefFor(key);
       final CollectionMemberKey member = (
         mediaType: ref.dbMediaType,
@@ -1041,7 +1066,10 @@ class LibraryCtlShelf {
     final BookmarkRow? row = await (_db.select(
       _db.bookmarks,
     )..where(($BookmarksTable t) => t.id.equals(id))).getSingleOrNull();
-    if (row == null) throw CtlFailure.notFound('没有 id=$id 的书签');
+    if (row == null ||
+        (await _lookup.visibility()).hidesWork(key: row.bookUid)) {
+      throw CtlFailure.notFound('没有 id=$id 的书签');
+    }
     await BookmarkRepository(_db).removeBookmarkById(id);
     return <String, Object?>{'deleted': true, 'id': id, 'label': row.label};
   }
@@ -1089,10 +1117,18 @@ class LibraryCtlShelf {
     return f.bookTitle;
   }
 
+  static bool _hidesFavorite(MediaVisibility lock, FavoriteSentence f) => lock
+      .hidesFavorite(source: f.source, bookKey: f.bookKey, title: f.bookTitle);
+
+  /// 收藏句（上锁作品的不给）；[key] 非空时只给这个条目的。
   Future<List<FavoriteSentence>> _favorites(LibraryCtlKey? key) async {
-    final List<FavoriteSentence> all = await FavoriteSentenceRepository(
-      _db,
-    ).getAll();
+    final MediaVisibility lock = await _lookup.visibility();
+    final List<FavoriteSentence> all = <FavoriteSentence>[
+      for (final FavoriteSentence f in await FavoriteSentenceRepository(
+        _db,
+      ).getAll())
+        if (!_hidesFavorite(lock, f)) f,
+    ];
     if (key == null) return all;
     final Set<String> ids = await _favoriteIdentities(key);
     return all
@@ -1121,7 +1157,9 @@ class LibraryCtlShelf {
     final FavoriteSentence? hit = (await repo.getAll())
         .where((FavoriteSentence f) => f.id == id)
         .firstOrNull;
-    if (hit == null) throw CtlFailure.notFound('没有 id=$id 的收藏句');
+    if (hit == null || _hidesFavorite(await _lookup.visibility(), hit)) {
+      throw CtlFailure.notFound('没有 id=$id 的收藏句');
+    }
     await repo.removeById(id);
     return <String, Object?>{'deleted': true, 'id': id, 'text': hit.text};
   }
@@ -1219,7 +1257,7 @@ class LibraryCtlShelf {
                 : DateTime.fromMillisecondsSinceEpoch(restoreCompletedAt),
             positionMs: restorePositionMs,
           );
-          final VideoBookRow? row = await _db.getVideoBookByBookUid(key.id);
+          final VideoBookRow? row = await _lookup.video(key.id);
           if (row != null && completed) {
             await _finishTracking.onVideosWatched(<String>[key.id]);
           }
@@ -1239,7 +1277,7 @@ class LibraryCtlShelf {
             localUids: <String>[key.id],
           );
         }
-        final VideoBookRow? after = await _db.getVideoBookByBookUid(key.id);
+        final VideoBookRow? after = await _lookup.video(key.id);
         return <String, Object?>{
           'key': key.wire,
           'completed': completed,
@@ -1252,7 +1290,7 @@ class LibraryCtlShelf {
     final String bookKey = key.store == LibraryCtlStore.book
         ? key.id
         : (await _requireSrt(key)).bookKey;
-    final EpubBookRow? after = await _db.getEpubBook(bookKey);
+    final EpubBookRow? after = await _lookup.book(bookKey);
     return <String, Object?>{
       'key': key.wire,
       'completed': completed,
