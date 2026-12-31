@@ -735,7 +735,8 @@ const int kSchedProtocol = 1;
 /// `lease` and `submit`), as `failed` with `retiring`; that one asks the next
 /// scheduler, as often as it takes, and keeps its place in the queue. What an
 /// older client asked for is run to its end by the scheduler it asked, as
-/// before.
+/// before. Schedulers of one machine read the mailbox each by a ref of its own,
+/// and what cannot be read here says nothing of the cloud machine (BUG-7016).
 const int kSchedGeneration = 104;
 
 /// Where a step of granted work asks for its compiler threads

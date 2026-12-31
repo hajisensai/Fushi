@@ -8202,10 +8202,12 @@ void main() {
       // An older client says no `sinceMs`: it would ask again once only.
       final SchedClient b = await connect();
       final Future<int> old = runs(b, jobReq(1));
-      Completer<void> next = Completer<void>();
+      SchedDaemon d = d1;
       int dials = 0;
       Future<SchedClient> dial() async {
-        if (dials++ > 1) await next.future;
+        dials++;
+        // As a client starts one where there is none.
+        await _until(() => !d.retiring, what: 'a scheduler');
         return connect();
       }
 
@@ -8218,20 +8220,19 @@ void main() {
       });
       final Future<SchedLease> lease = leases.lease(leaseReq('l'));
       // With the one that runs.
-      await _until(() => d1.debugWorld().jobs.length == 4);
+      await _until(() => d1.debugWorld().jobs.length == 4, what: 'all asked');
       final Set<int> since = <int>{
         for (final SchedJob j in d1.debugWorld().jobs) j.submittedUs,
       };
-      SchedDaemon d = d1;
       // The last has room for them.
       for (final int slots in <int>[1, 3]) {
         await replace(d);
         d = await startDaemon(slots: slots);
-        await _until(() => d.debugWorld().nodes.first.foreignSlots == 1);
-        next.complete();
-        next = Completer<void>();
         if (slots > 1) break;
-        await _until(() => d.debugWorld().jobs.length == 2);
+        await _until(
+          () => d.debugWorld().jobs.length == 2,
+          what: 'both with the next one',
+        );
         expect(
           since,
           containsAll(<int>[
@@ -8465,10 +8466,11 @@ Duration? _noEta(
 Future<void> _until(
   bool Function() cond, {
   Duration timeout = const Duration(seconds: 10),
+  String what = 'condition',
 }) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!cond()) {
-    if (sw.elapsed > timeout) fail('condition not met within $timeout');
+    if (sw.elapsed > timeout) fail('$what not met within $timeout');
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
 }

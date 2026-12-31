@@ -1648,7 +1648,7 @@ void main() {
     // What a daemon of the same number may not know. Each is one more thing
     // that has to be right when it is dropped (the test below).
     expect(kSchedDelegateOptional, <String, Set<String>>{
-      'submit': <String>{'urgent'},
+      'submit': <String>{'urgent', 'sinceMs'},
       'cancel': <String>{'begun'},
     });
     expect(
