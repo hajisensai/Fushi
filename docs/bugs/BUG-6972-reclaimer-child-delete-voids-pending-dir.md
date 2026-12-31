@@ -1,4 +1,4 @@
-## BUG-6971 · reclaimer-child-delete-voids-pending-dir
+## BUG-6972 · reclaimer-child-delete-voids-pending-dir
 - **报告**：2026-12-31（排查 BUG-6970 时读代码推断，单独复现）
 - **真实性**：✅ 真 bug。`packages/fushi_engine/lib/foundation/managed_file_keeper.dart` 的 `_reclaimOneLocked` 用「目录修改时刻晚于释放时刻」判「释放后又被写过」并作废待删，但回收器自己删掉目录里的一项同样会刷新它。edbd2d2a502 只在一轮之内排成「先目录后文件」，下面几种先后仍会漏：目录在这一轮开始之后、或选出文件之后才释放；目录上一轮改名失败、这一轮排在文件之后重试；目录里的子目录改名成墓碑之后、删掉之前目录才释放。另外 `managed_file_ledger.dart` 的 `adoptOrphans` / `releaseUnreferenced` 先读钟再等写锁，等锁期间回收器删子项也会让修改时刻晚于释放时刻
 - **[x] ① 已修复** — 落在待删目录里面的条目不单独回收（`ManagedFileLedger.insidePendingDir`，选页时与拿到写锁后各核对一次），等目录有结果再处理；删墓碑本身与收空书目录也移进写锁；交回与登记孤儿（`adoptOrphans`）的释放时刻在拿到写锁之后取，与库触发器同口径。回收器自己的动作因此一定早于罩着它的目录的释放，修改时刻更晚只可能是别人写的，「真有新内容不删」的判据不放宽

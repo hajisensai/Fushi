@@ -27,7 +27,7 @@ final RegExp _noOpWrite = RegExp(
 
 /// 事务里一律要先拿写锁的文件：受管文件账本与回收器。它们的事务几乎都是「读账本 → 按读到的
 /// 写」，延迟事务升级写锁时撞上别的连接持锁会立刻抛 `database is locked`、不等锁，交回的
-/// 待删就丢了（BUG-6971）。哪条恰好第一句是写也不例外，免得以后在前面加一句读。
+/// 待删就丢了（BUG-6972）。哪条恰好第一句是写也不例外，免得以后在前面加一句读。
 const List<String> _writeLockedOnly = <String>[
   'packages/fushi_core/lib/src/database/managed_file_ledger.dart',
   'packages/fushi_engine/lib/foundation/managed_file_keeper.dart',

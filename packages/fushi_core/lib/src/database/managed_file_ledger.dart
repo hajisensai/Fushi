@@ -42,7 +42,7 @@
 ///
 /// 这里的事务一律用 [FushiDatabase.writeLockedTransaction]：延迟事务先读后写，升级写锁时
 /// SQLite 不走 busy handler，别的连接（弹窗进程、命令行、服务端）正持锁就立刻抛
-/// `database is locked`，不等锁（BUG-6971）。守卫 `write_lock_single_impl_guard_test.dart`。
+/// `database is locked`，不等锁（BUG-6972）。守卫 `write_lock_single_impl_guard_test.dart`。
 library;
 
 import 'dart:convert';
@@ -1081,7 +1081,7 @@ final class ManagedFileLedger {
   /// [keys] 里落在某个待删目录里面的（不含目录自己）。
   ///
   /// 它们不单独回收：删掉目录里的一项会刷新目录的修改时刻，之后轮到这个目录时，与「释放后
-  /// 有新内容写进来」就分不开了，目录作废、里面没登记的东西再没人删（BUG-6971）。等目录有了
+  /// 有新内容写进来」就分不开了，目录作废、里面没登记的东西再没人删（BUG-6972）。等目录有了
   /// 结果再处理：整个收走时它们跟着走，目录作废 / 复活后它们照常单独回收。
   Future<Set<ManagedFileKey>> insidePendingDir(
     Iterable<ManagedFileKey> keys,
