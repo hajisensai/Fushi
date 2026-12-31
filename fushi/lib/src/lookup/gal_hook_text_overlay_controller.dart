@@ -1596,6 +1596,8 @@ class GalHookTextOverlayController extends ChangeNotifier
         slotTooltips: ocrToolbar ? _ocrSlotTooltips : _slotTooltips,
         slotLabels: ocrToolbar ? _ocrSlotLabels : _slotLabels,
         toolbarLabels: _readToolbarLabels(),
+        captionIdleMode: _readTextIdleMode(),
+        captionIdleMotion: _motionEnabled(),
         ocrToolbar: ocrToolbar,
         ocrPaused: ocrPaused,
       );
@@ -2001,6 +2003,14 @@ class GalHookTextOverlayController extends ChangeNotifier
     return stored is bool
         ? stored
         : PreferencesRepository.galHookToolbarAutoHideDefault;
+  }
+
+  int _readTextIdleMode() {
+    final Object? stored = _readPreference(
+      'gal_hook_text_idle_mode',
+      PreferencesRepository.galHookTextIdleModeDefault,
+    );
+    return PreferencesRepository.galHookTextIdleModeOf(stored);
   }
 
   bool _readToolbarLabels() {
@@ -3244,6 +3254,14 @@ class GalHookTextOverlayController extends ChangeNotifier
     );
   }
 
+  /// 原生浮窗此刻该不该做淡变：与主窗同一判据（墨水屏 / 系统减弱动态 → 不做）。
+  bool _motionEnabled() {
+    final BuildContext? context = _appModel?.navigatorKey.currentContext;
+    return context != null && context.mounted
+        ? fushiMotionEnabled(context)
+        : !(_currentTheme()?.extension<FushiEinkTheme>()?.einkMode ?? false);
+  }
+
   /// 在台词浮窗底部闪一枚提示胶囊。浮窗没开着就不闪——主窗 toast 照旧说过了。
   Future<void> _flashCaptionNotice({
     required String text,
@@ -3254,11 +3272,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     if (!_started || !_visible) return;
     final ThemeData? theme = _currentTheme();
     final GalHookNoticeColors colors = galHookNoticeColors(theme, tone: tone);
-    final BuildContext? context = _appModel?.navigatorKey.currentContext;
-    // 动效降级与主窗同一判据（墨水屏 / 系统减弱动态 → 0，瞬间出现与消失）。
-    final bool motion = context != null && context.mounted
-        ? fushiMotionEnabled(context)
-        : !(theme?.extension<FushiEinkTheme>()?.einkMode ?? false);
+    final bool motion = _motionEnabled();
     try {
       await GalHookTextOverlayChannel.flashNotice(
         text: text,

@@ -1087,8 +1087,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       _lookupCharIndex = null;
       _loopLines = null;
     });
-    // 换曲：上一首选的前后文行属于旧时间轴。
-    _miningDraft.clear();
+    // 换曲：上一首选的（锁定的也一样）前后文行属于旧时间轴。
+    _miningDraft.reset();
     // 换曲：旧歌词上的手柄查词光标作废（模式仍开着时下一次输入落到新歌词的当前行）。
     _lookupCursor.clear();
     MusicLyricsResolution? r;
@@ -1319,6 +1319,29 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  @override
+  ValueListenable<bool> get sentenceContextLocked => _miningDraft.locked;
+
+  /// 锁定 / 解锁当前上下文（换曲时连锁一起丢）。
+  Future<void> _setContextLocked(bool locked) async {
+    final MusicLyricLineWindow? line = _lookupWindow;
+    final LyricTimeline? timeline = _timeline;
+    if (!locked) {
+      _miningDraft.unlock();
+    } else if (line != null && timeline != null) {
+      _miningDraft.lock(
+        MiningDraftSentence(
+          sentence: line.text,
+          rubySpans: musicLyricSentenceRubySpans(
+            timeline.lines[line.lineIndex].syllables,
+            line.text,
+          ),
+          audioRange: _musicLineRange(line),
+        ),
+      );
+    }
+  }
+
   /// 高级制卡「上 N 句 / 下 N 句」：以查词那一行为锚取相邻主行（整体替换），返回上下文
   /// 行数。每行的音频区间是它自己的曲目时间窗，不经文本匹配推断。
   Future<int> _setMiningContext(int prevCount, int nextCount) async {
@@ -1396,6 +1419,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 removed: removed,
               );
             },
+        setLocked: _setContextLocked,
       ),
       audio: AdvancedMiningAudioSection(
         describe: (int startDeltaMs, int endDeltaMs) async {

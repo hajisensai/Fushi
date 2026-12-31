@@ -749,6 +749,34 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     });
 
+    testWidgets('锁定上下文：立即生效、句子改不动，取消不撤销锁定', (WidgetTester tester) async {
+      host.contextLocked = false;
+      await open(tester, host.videoPage());
+      await tester.tap(find.text(t.popup_ctx_prev_plus));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(t.popup_ctx_lock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.popup_ctx_lock));
+      await tester.pumpAndSettle();
+      expect(host.contextLocked, isTrue);
+      expect(find.text(t.popup_ctx_locked_hint), findsOneWidget);
+
+      final int before = host.setContextCalls.length;
+      await tester.ensureVisible(find.text(t.popup_ctx_prev_plus));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.popup_ctx_prev_plus), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.popup_ctx_cancel));
+      await tester.pumpAndSettle();
+      expect(host.setContextCalls.length, before);
+      expect(host.contextLocked, isTrue);
+    });
+
+    testWidgets('旧宿主的预览没有 locked：不画锁定开关', (WidgetTester tester) async {
+      await open(tester, host.videoPage());
+      expect(find.text(t.popup_ctx_lock), findsNothing);
+    });
+
     testWidgets('取消：上下文还原到打开时的快照，试听停止', (WidgetTester tester) async {
       await open(tester, host.videoPage());
       await tester.tap(find.text(t.popup_ctx_next_plus));

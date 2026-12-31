@@ -186,6 +186,7 @@ class AdvancedMiningSentenceSection {
     required this.setContext,
     this.editSentence,
     this.removeSentence,
+    this.setLocked,
   });
 
   /// `{prev:[str], current:str, currentOffset:int?, next:[str], prevRemoved:[bool],
@@ -193,6 +194,11 @@ class AdvancedMiningSentenceSection {
   /// （[buildSentenceContextPreview]）。`prev`/`next` 为生效文本（清空文字 = `''`，
   /// 音频保留），`prevOriginal`/`nextOriginal` 逐位给原句；旧宿主可能不给后两者。
   final Future<Map<String, Object?>> Function() fetchPreview;
+
+  /// 锁定 / 解锁当前上下文（[MiningSentenceDraft.lock]，拍板台 gclRWg-hGa）：锁定后后面查的
+  /// 词都用这一段。null = 这个表面没有。锁没锁由预览的 `locked` 给出；预览里没有这个键的
+  /// 宿主（旧版电脑端）不支持，对话框不画开关。
+  final Future<void> Function(bool locked)? setLocked;
 
   /// 整体设置「上 prev 句 / 下 next 句」，返回上下文句总数。
   final Future<int> Function(int prev, int next) setContext;

@@ -1,4 +1,4 @@
-// tests-for-changes: fushi/lib/src/ops/ctl_locked_works.dart
+// tests-for-changes: fushi/lib/src/ops/*
 
 import 'dart:io';
 

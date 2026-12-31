@@ -613,7 +613,7 @@ test('background：查词 / 制卡带上本标签页正在统计的视频；别�
 });
 
 test('YouTube 批量制卡：队列项入队时冻结的 study 随 /api/mine 发出；content 入队与 Netflix 回放都带它', () => {
-  assert.match(BG_SRC, /youtubeVideoId: q\.youtubeId,[\s\S]{0,400}study: \{ mediaKey: q\.study\.mediaKey/);
+  assert.match(BG_SRC, /youtubeVideoId: q\.youtubeId,[\s\S]{0,900}study: q\.study &&[^\n]*\n\s*\? \{ mediaKey: q\.study\.mediaKey/);
   const CONTENT_SRC = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
   assert.match(CONTENT_SRC, /tracker\.identity\(\)/, 'fushiEnqueue 要在点击那一刻冻结统计身份');
   assert.match(CONTENT_SRC, /\.\.\.\(study \? \{ study: study \} : \{\}\)/);

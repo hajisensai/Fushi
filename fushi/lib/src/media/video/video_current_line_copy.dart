@@ -6,7 +6,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 ///
 /// 同时显示、按 [cuesShowAsOneSentence] 属于同一句的多行（ASS 把一句拆成几条起止相同的
 /// Dialogue，反馈 rLCxUJ-2i4）合成一句（[joinSimultaneousCueText]）；不同的句之间以换行
-/// 连接。全部按显示顺序（画面自上而下）排。
+/// 连接。逐帧招牌字的几层叠画只算一条（[foldSignRuns]）。全部按显示顺序（画面自上而下）排。
 ///
 /// 句间空隙里没有在显示的句子时，回落到 [fallback]（页面按播放位置解析出的刚播完那句，
 /// 与收藏 / 制卡取句同一判据），并按它所在字幕流 [cues] 补齐与它同时显示的其它行。
@@ -17,7 +17,7 @@ String? videoCurrentLineCopyText({
   AudioCue? fallback,
 }) {
   final List<List<AudioCue>> sentences = <List<AudioCue>>[];
-  for (final AudioCue cue in orderCuesTopToBottom(activeCues)) {
+  for (final AudioCue cue in orderCuesTopToBottom(foldSignRuns(activeCues))) {
     if (cue.text.trim().isEmpty) continue;
     List<AudioCue>? home;
     for (final List<AudioCue> sentence in sentences) {

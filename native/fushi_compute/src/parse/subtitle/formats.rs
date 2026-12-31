@@ -2,7 +2,7 @@
 //! `parseString`）。输入是去掉编码层后的 UTF-16 文本。
 
 use super::dart::*;
-use super::markup::{Markup, ass_color_to_argb, parse_markup, strip_html_tags};
+use super::markup::{Markup, SignRun, ass_color_to_argb, parse_markup, strip_html_tags};
 
 /// 一条 cue 的解析结果（bookKey / chapterHref / sentenceIndex 等由 Dart 侧按下标补齐）。
 pub struct Cue {
@@ -638,6 +638,7 @@ pub fn parse_ass(content: &[u16], include_drawings: bool) -> DResult<AssResult> 
         });
     }
     mark_per_char_split_effects(&mut cues);
+    mark_sign_runs(&mut cues);
     Ok(AssResult {
         styles: style_objects,
         cues,
@@ -727,6 +728,69 @@ fn mark_per_char_split_effects(cues: &mut [Cue]) {
     for (k, &(i, _)) in candidates.iter().enumerate() {
         if hit[k] {
             cues[i].markup.effect = true;
+        }
+    }
+}
+
+/// 逐帧招牌字的相邻两帧之间最多空多少毫秒：ASS 时间精度是 10ms，按帧率换算时相邻帧的
+/// 终点 / 起点可能各舍入到差一格。真的再说一遍的台词之间隔的是静默，远大于这个数。
+const SIGN_FRAME_GAP_MS: i64 = 10;
+
+/// 逐帧招牌字（es5nO0TAgR，见 [Markup::sign_run]）：同一 Style、同一正文、都带位置
+/// （`\pos` / `\move`），时间上首尾相接（或重叠，多层描边）的事件是同一条招牌字的各帧。
+///
+/// - 不带位置的台词一律不参与：连着说两遍的「はい」是两句话。
+/// - 起点全相同的几条是叠层 / 同屏多份，不是逐帧，仍归各消费端原有的同时显示规则管。
+/// - 单字的特效事件（逐字拆开的歌词）不参与：同一行里重复的字是正文，不能并掉。
+///
+/// `cues` 已按 start 升序；每条只看同键的上一段，O(N)。
+fn mark_sign_runs(cues: &mut [Cue]) {
+    use std::collections::HashMap;
+
+    struct Run {
+        members: Vec<usize>,
+        end: i64,
+    }
+    let mut runs: Vec<Run> = Vec::new();
+    {
+        let mut open: HashMap<(i32, &[u16]), usize> = HashMap::new();
+        for (i, c) in cues.iter().enumerate() {
+            let m = &c.markup;
+            if m.plain_text.is_empty()
+                || (m.pos.is_none() && m.mv.is_none())
+                || (m.effect && is_single_grapheme(&m.plain_text))
+            {
+                continue;
+            }
+            let key = (c.style_id, m.plain_text.as_slice());
+            if let Some(&r) = open.get(&key) {
+                let run = &mut runs[r];
+                if c.start_ms <= run.end.saturating_add(SIGN_FRAME_GAP_MS) {
+                    run.members.push(i);
+                    run.end = run.end.max(c.end_ms);
+                    continue;
+                }
+            }
+            open.insert(key, runs.len());
+            runs.push(Run {
+                members: vec![i],
+                end: c.end_ms,
+            });
+        }
+    }
+    for run in runs {
+        let head = run.members[0];
+        let start_ms = cues[head].start_ms;
+        if run.members.iter().all(|&i| cues[i].start_ms == start_ms) {
+            continue;
+        }
+        let sign_run = SignRun {
+            head: head as u32,
+            start_ms,
+            end_ms: run.end,
+        };
+        for i in run.members {
+            cues[i].markup.sign_run = Some(sign_run);
         }
     }
 }
@@ -936,6 +1000,70 @@ mod tests {
         ]
         .iter()
         .map(|(t, e)| (t.to_string(), *e))
+        .collect();
+        assert_eq!(got, want);
+    }
+
+    /// es5nO0TAgR：逐帧招牌字标成同一段；普通台词、断开的重复、别的样式、叠层、逐字歌词不标。
+    #[test]
+    fn ass_sign_runs() {
+        let src = concat!(
+            "[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n",
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n",
+            "Style: Text,Arial,60\nStyle: Sign,Arial,60\n\n",
+            "[Events]\nFormat: Layer, Start, End, Style, Text\n",
+            // 三帧首尾相接，中间差一个时间格也算；第一帧有两层。
+            "Dialogue: 0,0:00:01.00,0:00:01.04,Sign,{\\pos(1,1)}紧拥\n",
+            "Dialogue: 1,0:00:01.00,0:00:01.04,Sign,{\\pos(1,1)\\bord4}紧拥\n",
+            "Dialogue: 0,0:00:01.04,0:00:01.08,Sign,{\\pos(2,1)}紧拥\n",
+            "Dialogue: 0,0:00:01.09,0:00:01.13,Sign,{\\move(2,1,9,9)}紧拥\n",
+            // 同时在屏的另一条招牌字各算各的。
+            "Dialogue: 0,0:00:01.04,0:00:01.20,Sign,{\\pos(5,5)}感动\n",
+            // 隔了一会儿再出现：另一条。
+            "Dialogue: 0,0:00:03.00,0:00:03.04,Sign,{\\pos(1,1)}紧拥\n",
+            // 没有位置的台词，说两遍就是两句。
+            "Dialogue: 0,0:00:05.00,0:00:06.00,Text,はい\n",
+            "Dialogue: 0,0:00:06.00,0:00:07.00,Text,はい\n",
+            // 同文但样式不同。
+            "Dialogue: 0,0:00:08.00,0:00:09.00,Text,{\\pos(1,1)}看板\n",
+            "Dialogue: 0,0:00:09.00,0:00:10.00,Sign,{\\pos(1,1)}看板\n",
+            // 起点相同的叠层不是逐帧。
+            "Dialogue: 0,0:00:11.00,0:00:12.00,Sign,{\\pos(1,1)}叠层\n",
+            "Dialogue: 1,0:00:11.00,0:00:12.00,Sign,{\\pos(1,1)}叠层\n",
+            // 逐字歌词：同一行里重复的字。
+            "Dialogue: 0,0:00:13.00,0:00:14.00,Text,{\\pos(100,900)}ら\n",
+            "Dialogue: 0,0:00:13.50,0:00:14.50,Text,{\\pos(200,900)}ら\n",
+        );
+        let r = parse_ass(&w(src), false).unwrap();
+        let got: Vec<(String, Option<(u32, i64, i64)>)> = r
+            .cues
+            .iter()
+            .map(|c| {
+                (
+                    String::from_utf16_lossy(&c.markup.plain_text),
+                    c.markup.sign_run.map(|s| (s.head, s.start_ms, s.end_ms)),
+                )
+            })
+            .collect();
+        let run = Some((0, 1000, 1130));
+        let want: Vec<(String, Option<(u32, i64, i64)>)> = [
+            ("紧拥", run),
+            ("紧拥", run),
+            ("紧拥", run),
+            ("感动", None),
+            ("紧拥", run),
+            ("紧拥", None),
+            ("はい", None),
+            ("はい", None),
+            ("看板", None),
+            ("看板", None),
+            ("叠层", None),
+            ("叠层", None),
+            ("ら", None),
+            ("ら", None),
+        ]
+        .iter()
+        .map(|(t, s)| (t.to_string(), *s))
         .collect();
         assert_eq!(got, want);
     }

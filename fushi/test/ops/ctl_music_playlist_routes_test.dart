@@ -1,5 +1,7 @@
 // 本地歌单的操作：列表排序（反馈 E6JyQQf6Qy）、增删改与曲目（BUG-5123 第三批）。真库，
 // 经路由 / 进程内调用器调用。
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -172,6 +174,79 @@ void _editTests() {
       )..where(($MusicPlaylistsTable t) => t.playlistUid.equals(uid))).write(
         const MusicPlaylistsCompanion(rulesJson: Value<String?>('{}')),
       );
+
+  group('手动导入歌单', () {
+    const String id = 'music.playlist.import';
+    late File file;
+    setUp(() async {
+      final Directory dir = await Directory.systemTemp.createTemp(
+        'playlist-import-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      file = File('${dir.path}/Night Drive.M3U8');
+    });
+
+    test('按列表顺序创建快照，重复导入不覆盖，首次导入可撤销', () async {
+      await file.writeAsString(
+        '#EXTM3U\n#PLAYLIST:Night\nt-2.flac\nmissing.flac\nt-1.flac\n',
+      );
+      final args = <String, Object?>{'path': file.path};
+      final first = await run(id, args);
+      expect(first.value['outcome'], 'imported');
+      final String uid = first.value['uid']! as String;
+      expect(first.value['matched'], 2);
+      expect((await db.getMusicPlaylist(uid))!.name, 'Night');
+      expect(await uidsOf(uid), <String>['t-2', 't-1']);
+      await file.writeAsString('t-4.flac\n');
+      final again = await run(id, args);
+      expect(again.value['outcome'], 'alreadyImported');
+      expect(again.value['uid'], uid);
+      expect(await uidsOf(uid), <String>['t-2', 't-1']);
+      expect(await revert(id, first.undo!), OpUndoStatus.done);
+      expect(await db.getMusicPlaylist(uid), isNull);
+    });
+
+    test('用户编辑过导入的快照后，撤销不会删除它', () async {
+      await file.writeAsString('t-1.flac\n');
+      final imported = await run(id, <String, Object?>{'path': file.path});
+      expect(imported.value['outcome'], 'imported');
+      final String uid = imported.value['uid']! as String;
+      await db.addMusicPlaylistEntries(uid, <String>[
+        't-2',
+      ], at: DateTime.now().millisecondsSinceEpoch + 1);
+      expect(await revert(id, imported.undo!), OpUndoStatus.superseded);
+      expect(await uidsOf(uid), <String>['t-1', 't-2']);
+    });
+
+    test('没有匹配时不创建空歌单，锁定曲目不随可见曲目导入', () async {
+      final args = <String, Object?>{'path': file.path};
+      final int before = (await db.listMusicPlaylists()).length;
+      await file.writeAsString('unknown.flac\n');
+      expect((await run(id, args)).value, <String, Object?>{
+        'outcome': 'noMatches',
+        'matched': 0,
+      });
+      await db.setMediaLocked(TagHostKind.musicAlbum, 'al-2', true);
+      await file.writeAsString('t-1.flac\nt-3.flac\n');
+      await expectLater(run(id, args), fails(404));
+      expect(await db.listMusicPlaylists(), hasLength(before));
+    });
+
+    test('拒绝相对路径、错误扩展名和不存在的文件', () async {
+      await expectLater(
+        run(id, <String, Object?>{'path': 'local.m3u'}),
+        fails(400),
+      );
+      await expectLater(
+        run(id, <String, Object?>{'path': '${file.path}.txt'}),
+        fails(400),
+      );
+      await expectLater(
+        run(id, <String, Object?>{'path': file.path}),
+        fails(404),
+      );
+    });
+  });
 
   test('新建带曲目；撤销删掉它；之后又加过歌就不删', () async {
     const String id = 'music.playlist.create';

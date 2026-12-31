@@ -763,6 +763,7 @@ function fushiOnNetflixTracks(msg) {
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data) return;
   if (e.data.__fushiNf === 'cuesFailed') { fushiOnFullEpisodeCuesFailed(e.data); return; }
+  if (e.data.__fushiNf === 'meta') { fushiOnNetflixMeta(e.data); return; }
   if (e.data.__fushiNf === 'tracks') { fushiOnNetflixTracks(e.data); return; }
   if (e.data.__fushiNf !== 'cues') return;
   fushiOnFullEpisodeCues(e.data);

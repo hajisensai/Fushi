@@ -26,7 +26,7 @@
 // 没配 secret → ::notice 后退出；读取不全时不写入，登记不全时退出非零。
 //
 // 环境：GITHUB_EVENT_NAME / GITHUB_EVENT_PATH / GITHUB_REPOSITORY / GITHUB_API_URL /
-//       GITHUB_TOKEN / FEEDBACK_CI_TOKEN / FEEDBACK_API_BASE
+//       GITHUB_TOKEN / FEEDBACK_CI_TOKEN / FEEDBACK_API_BASE / PUSH_RANGE_BASE
 //
 // 用法：
 //   node tool/feedback_link.mjs             读事件、查 PR、登记
@@ -98,10 +98,15 @@ export function pushCommits(eventName, event) {
  * 一次推 76 个，漏了 4 条）。返回需要经 compare 补全时的 {before, after}，否则 null。
  * main 不补全：main 的 push 是正式版同步，compare 会带出 develop 上早已登记过的全部提交，
  * 而 compare 结果没有 distinct 字段可滤。
+ *
+ * [rangeBase]：上一次跑完的 run 的头提交（tool/push_range_base.py）。它早于 event.before 时，中间那些
+ * push 的 run 排队中被取代、一条都没登记，由这次从它起一并补上。
  * @returns {{before: string, after: string} | null}
  */
-export function compareRange(branch, event) {
+export function compareRange(branch, event, rangeBase = '') {
   if (branch !== 'develop' || !event) return null;
+  if (SHA_RE.test(rangeBase) && !/^0+$/.test(rangeBase) && rangeBase !== event.before
+      && SHA_RE.test(event.after || '')) return { before: rangeBase, after: event.after };
   const n = Array.isArray(event.commits) ? event.commits.length : 0;
   if (n < PUSH_EVENT_COMMIT_CAP && !(event.size > n)) return null;
   const before = typeof event.before === 'string' ? event.before : '';
@@ -341,7 +346,7 @@ async function main(argv) {
     return;
   }
   const github = githubClient();
-  const range = compareRange(push.branch, event);
+  const range = compareRange(push.branch, event, process.env.PUSH_RANGE_BASE);
   if (range) {
     try {
       push.commits = await compareCommits(github, range, event);

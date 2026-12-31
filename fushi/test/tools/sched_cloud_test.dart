@@ -517,6 +517,74 @@ void main() {
       expect((await inbox())?.stay, kCloudStay);
     });
 
+    // 2026-12-31: the scheduler that was being replaced and the new one read
+    // the same word in the same second.
+    test('一份信箱仓库几个调度器同时取：谁都取得到，不留下只供一次的 ref（BUG-7016）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final List<CloudBox> both = <CloudBox>[
+        for (int i = 0; i < 4; i++) end('pc'),
+      ];
+      for (int beat = 0; beat < 8; beat++) {
+        await cloud.publish(out, <String, String>{
+          'beat': await cloud.store('$beat'),
+        });
+        final List<String> read = await Future.wait(<Future<String>>[
+          for (final CloudBox b in both)
+            b.fetch(out).then((Map<String, String> f) => b.read(f['beat']!)),
+        ]);
+        expect(read, everyElement('$beat'));
+      }
+      final String refs = gitAt(<String>[
+        'for-each-ref',
+        '--format=%(refname)',
+      ], at: '${tmp.path}/pc.git');
+      expect(refs, 'refs/cloud/$out');
+      // One of a process that ended in the middle goes with the next to start.
+      gitAt(<String>[
+        'update-ref',
+        'refs/cloud-take/1/2-3',
+        'refs/cloud/$out',
+      ], at: '${tmp.path}/pc.git');
+      await end('pc').fetch(out);
+      expect(
+        gitAt(<String>[
+          'for-each-ref',
+          'refs/cloud-take',
+        ], at: '${tmp.path}/pc.git'),
+        isEmpty,
+      );
+    });
+
+    test('它又说了话、只是本机读不出来：机器还在，进行中的步骤不断（BUG-7016）', () async {
+      final CloudBox cloud = end('cloud');
+      await say(cloud, machine());
+      final CloudLink l = link();
+      final CloudSchedRemote node = over(l, _Machine());
+      expect((await node.probe()).reachable, isTrue);
+      final Future<({int code, String err, String out})> step = call(l, 'true');
+      // No git can write a ref under a file of that name.
+      final Directory refs = Directory('${tmp.path}/pc.git/refs/cloud-take');
+      if (refs.existsSync()) refs.deleteSync(recursive: true);
+      File(refs.path).writeAsStringSync('');
+      await say(cloud, machine());
+      await expectLater(l.look(), throwsA(isA<CloudUnread>()));
+      expect((await node.probe()).reachable, isTrue);
+      File(refs.path).deleteSync();
+      bool over_ = false;
+      unawaited(step.whenComplete(() => over_ = true));
+      await l.look();
+      expect(over_, isFalse);
+      // The mailbox itself does not answer: nothing is known of it.
+      Directory(mailbox()).renameSync('${tmp.path}/away.git');
+      expect(
+        (await node.probe()).why,
+        startsWith('the mailbox: git ls-remote failed'),
+      );
+      await l.close();
+      expect((await step).code, 255);
+    });
+
     test('按它自己说的该走了：给活之前先看一眼（BUG-6491）', () async {
       await say(end('cloud'), machine(leavesIn: Duration.zero));
       final CloudLink l = link();
@@ -886,7 +954,7 @@ void main() {
         hasLength(1),
       );
 
-      // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
+      // 本机没有信箱里那份（别处推的，或已被清掉）：只把它的目录取来垫底。
       final String other = '${tmp.path}/other';
       gitAt(<String>['init', '--quiet', other]);
       gitAt(<String>['config', 'user.name', 't'], at: other);
@@ -901,7 +969,115 @@ void main() {
         within: const Duration(minutes: 1),
       );
       final String tip = (await box.tips())[cloudBranch(1, CloudLeg.code)]!;
-      expect(gitAt(<String>['rev-list', tip], at: other), tip);
+      expect(
+        gitAt(<String>['rev-list', tip], at: mailbox()).split('\n'),
+        hasLength(2),
+      );
+    });
+
+    // 2026-12-31：共用调度器上每个会话作业的快照都在一个只有它自己的仓库里，
+    // 找不到共同基底，193 MB 整份推给每一台机器，14 台同时推，全都超时。
+    test('刚取来的仓库里没有基底：先要基底的目录，只传变了的；同一份快照发给'
+        '第二台机器时一个文件都不再传', () async {
+      final String repo = '${tmp.path}/repo';
+      gitAt(<String>['init', '--quiet', repo]);
+      gitAt(<String>['config', 'user.name', 't'], at: repo);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
+      for (int i = 0; i < 40; i++) {
+        File('$repo/$i.txt').writeAsStringSync('file $i');
+      }
+      gitAt(<String>['add', '.'], at: repo);
+      gitAt(<String>['commit', '--quiet', '-m', '1'], at: repo);
+      await end('here').publishSnapshot(
+        cloudBranch(1, CloudLeg.code),
+        gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: repo),
+        at: repo,
+        within: const Duration(minutes: 1),
+      );
+      File('$repo/7.txt').writeAsStringSync('changed');
+      gitAt(<String>['commit', '--quiet', '-am', '2'], at: repo);
+      final String fresh = '${tmp.path}/fresh.git';
+      gitAt(<String>['init', '--quiet', '--bare', fresh]);
+      gitAt(<String>[
+        'fetch',
+        '--quiet',
+        '--depth=1',
+        Uri.directory(repo).toString(),
+        'HEAD',
+      ], at: fresh);
+      final String tree = gitAt(<String>[
+        'rev-parse',
+        'FETCH_HEAD^{tree}',
+      ], at: fresh);
+      int objects() {
+        int n = 0;
+        for (final String l in gitAt(<String>[
+          'count-objects',
+          '-v',
+        ], at: mailbox()).split('\n')) {
+          if (RegExp(r'^(?:count|in-pack): (\d+)$').firstMatch(l)
+              case final RegExpMatch m) {
+            n += int.parse(m[1]!);
+          }
+        }
+        return n;
+      }
+
+      Future<int> send(int machine) async {
+        final int before = objects();
+        await end('session').publishSnapshot(
+          cloudBranch(machine, CloudLeg.code),
+          tree,
+          at: fresh,
+          within: const Duration(minutes: 1),
+        );
+        final String tip = (await end(
+          'here',
+        ).tips())[cloudBranch(machine, CloudLeg.code)]!;
+        expect(
+          gitAt(<String>['rev-parse', '$tip^{tree}'], at: mailbox()),
+          tree,
+        );
+        return objects() - before;
+      }
+
+      expect(await send(2), 3, reason: '一个文件、它的目录、一个提交');
+      expect(await send(3), 0);
+      expect(await send(1), 0);
+    });
+
+    test('一次只发一份，按来的先后；不等了的让开，失败的不挡后面', () async {
+      final CloudUplink line = CloudUplink();
+      final List<String> order = <String>[];
+      int now = 0;
+      Future<void> send(String name, {Object? fails}) => line.turn(() async {
+        expect(++now, 1);
+        order.add(name);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        now--;
+        if (fails != null) throw fails;
+      });
+      final Completer<void> stop = Completer<void>();
+      final List<int> before = <int>[];
+      final Future<void> a = send('a');
+      final Future<void> b = send('b', fails: CloudNotSent('408'));
+      final Future<void> gone = line.turn(
+        () async => order.add('gone'),
+        stop: stop.future,
+        waits: before.add,
+      );
+      final Future<void> c = send('c');
+      final Future<void> left = expectLater(
+        gone,
+        throwsA(isA<CloudBoxGaveUp>()),
+      );
+      stop.complete();
+      await expectLater(b, throwsA(isA<CloudNotSent>()));
+      await Future.wait(<Future<void>>[a, c, left]);
+      expect(order, <String>['a', 'b', 'c']);
+      expect(before, <int>[2]);
+      await send('d');
+      expect(order.last, 'd');
     });
 
     test('刚启动时看到的旧状态不算机器在', () async {
@@ -1108,6 +1284,16 @@ void main() {
       now = now.subtract(const Duration(minutes: 12));
       await comes(codex(5), 5, const Duration(minutes: 13));
       expect(of.late, kSchedCloudWakePatience);
+
+      // One that once took long does not hold up what is late by a machine that
+      // never comes: twice the usual is enough (2026-12-31).
+      final SchedCloudArrivals others = SchedCloudArrivals(
+        File('${tmp.path}/outlier.json'),
+      );
+      for (final int s in <int>[274, 242, 542, 238, 277, 240]) {
+        others.came(Duration(seconds: s));
+      }
+      expect(others.late, const Duration(seconds: 548));
 
       // Asked for twice, refused, or the other provider's: nothing learned.
       final List<int> before = <int>[of.usual.inSeconds, of.late.inSeconds];
@@ -2361,6 +2547,7 @@ class _RevokeAtCommit extends CloudBox {
     String? at,
     Duration? within,
     String? objects,
+    String? lent,
     Future<void>? stop,
     void Function()? heard,
   }) async {
@@ -2371,6 +2558,7 @@ class _RevokeAtCommit extends CloudBox {
       at: at,
       within: within,
       objects: objects,
+      lent: lent,
       stop: stop,
       heard: heard,
     );
