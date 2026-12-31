@@ -43,7 +43,7 @@ press it reported must get its release. Upstream broke this in four places:
 
 Drop with the rest of this overlay once upstream fixes the same points.
 
-## Absolute pointers are not gamepads (BUG-7016)
+## Absolute pointers are not gamepads (BUG-7019)
 
 `linux/gamepad_filter.h`, used by `open_gamepad`: the kernel gives a
 `/dev/input/jsN` to every device with absolute X / Y, so the USB tablet of a
