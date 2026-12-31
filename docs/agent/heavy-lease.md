@@ -153,6 +153,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 | `ci/comprehensive-test.ps1` | 自己进 | every test of the app |
 | `tool/remote_adapt/build_packages.ps1` | 自己进 | calls heavy.dart |
 | `ci/*integration-test.sh` | 自己进 | its flutter build; the emulator it starts stays |
+| `ci/run-named-itests.sh` | 自己进 | integration tests by name on a CI runner or an emulator |
 | `ci/emulator-test.sh` | 自己进 | its flutter build; the emulator it starts stays |
 | `script/build_and_run.sh` | 自己进 | its flutter build; the app it launches stays |
 | `tool/analyze_standalone.sh` | 自己进 | dart analyze of every standalone package |

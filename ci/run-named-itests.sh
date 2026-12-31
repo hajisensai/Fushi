@@ -7,6 +7,8 @@
 # 不拼进任何命令串。每个文件各跑一次，全跑完再给总结局；日志在 .codex-test/named-itests/。
 set -euo pipefail
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tool/heavy_enter.sh"
+
 platform="${1:?usage: run-named-itests.sh <windows|android>}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 case "$platform" in windows | android) ;; *)
@@ -45,7 +47,7 @@ for name in "${names[@]}"; do
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File tool/run_windows_itest.ps1 \
       -Visible -EvidenceRoot "$(cygpath -w "$logs/$platform-${name%.dart}")" "$target" 2>&1 | tee "$log" || code=$?
   else
-    dart "$root/fushi/tool/heavy.dart" -- flutter drive --no-pub --driver=test_driver/integration_test.dart --target="$target" 2>&1 | tee "$log" || code=$?
+    heavy_run flutter drive --no-pub --driver=test_driver/integration_test.dart --target="$target" 2>&1 | tee "$log" || code=$?
   fi
   echo "::endgroup::"
   echo "[named-itest] $platform $name exit=$code"

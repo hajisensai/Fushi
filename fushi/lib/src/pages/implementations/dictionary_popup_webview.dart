@@ -2650,7 +2650,12 @@ JSON.stringify((function(){
             functionBody:
                 'return await (window.fushiPopupMineEntryByIndex'
                 ' ? window.fushiPopupMineEntryByIndex('
-                '$idx, null, ${jsonEncode(slot)}, ${jsonEncode(id)}) : false);',
+                'entryIndex, null, slot, confirmId) : false);',
+            arguments: <String, dynamic>{
+              'entryIndex': idx,
+              'slot': slot,
+              'confirmId': id,
+            },
           )
           .then<bool>(
             (CallAsyncJavaScriptResult? result) {

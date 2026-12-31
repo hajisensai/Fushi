@@ -359,6 +359,11 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
     'its flutter build; the emulator it starts stays',
   ),
   HeavyScript(
+    'ci/run-named-itests.sh',
+    HeavyScriptEntry.self,
+    'integration tests by name on a CI runner or an emulator',
+  ),
+  HeavyScript(
     'ci/emulator-test.sh',
     HeavyScriptEntry.self,
     'its flutter build; the emulator it starts stays',

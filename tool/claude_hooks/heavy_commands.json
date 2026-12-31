@@ -239,6 +239,7 @@
     "ci/comprehensive-test.ps1",
     "tool/remote_adapt/build_packages.ps1",
     "ci/*integration-test.sh",
+    "ci/run-named-itests.sh",
     "ci/emulator-test.sh",
     "script/build_and_run.sh",
     "tool/analyze_standalone.sh",
@@ -980,6 +981,10 @@
     },
     {
       "path": "ci/*integration-test.sh",
+      "kind": null
+    },
+    {
+      "path": "ci/run-named-itests.sh",
       "kind": null
     },
     {

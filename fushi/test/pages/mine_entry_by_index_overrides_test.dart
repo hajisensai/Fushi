@@ -548,10 +548,7 @@ class _MineController extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     if (functionBody.contains('fushiPopupMineEntryByIndex')) {
-      final RegExpMatch id = RegExp(
-        r', "([0-9a-f]+)"\) : false',
-      ).firstMatch(functionBody)!;
-      return harness.click(id[1]!);
+      return harness.click(arguments['confirmId'] as String);
     }
     return null;
   }
