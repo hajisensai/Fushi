@@ -183,7 +183,7 @@ void main() {
           'if(wparam==WM_LBUTTONUP){EndAttachedGlyphTransaction(info->pt);DeferEndOverlayClickShieldTransaction();}',
         ),
         isTrue,
-        reason: 'BUG-6972：up 必须延后到回调返回 win32k 更新物理键态之后再发 release',
+        reason: 'BUG-7004：up 必须延后到回调返回 win32k 更新物理键态之后再发 release',
       );
       final String thread = compactCode(
         methodBody(hookSource, 'void HookThreadMain()'),
@@ -258,7 +258,7 @@ void main() {
         begin.indexOf('EndOverlayClickShieldTransaction()'),
         lessThan(windowFromPoint),
       );
-      // BUG-6972：非覆盖窗口的真实按下必须清除上一笔已结束 Popup 事务的 id，
+      // BUG-7004：非覆盖窗口的真实按下必须清除上一笔已结束 Popup 事务的 id，
       // 防止新游戏点击被注入侧误当成快击余波。
       expect(
         begin.contains(
@@ -468,7 +468,7 @@ void main() {
       );
     });
 
-    test('BUG-6972：非覆盖点击清理已结束 Popup 事务（回调安全、仅清匹配已结束槽）', () {
+    test('BUG-7004：非覆盖点击清理已结束 Popup 事务（回调安全、仅清匹配已结束槽）', () {
       final String header = compactCode(readerHeader);
       expect(
         header.contains(
@@ -669,7 +669,7 @@ void main() {
         expect(
           generic.contains('lookup_enabled'),
           isFalse,
-          reason: 'BUG-6972：关着游戏内查词、只用悬浮窗/桌面查词卡时护盾仍须生效',
+          reason: 'BUG-7004：关着游戏内查词、只用悬浮窗/桌面查词卡时护盾仍须生效',
         );
         expect(generic.contains('kLookupShieldButtonLeft'), isTrue);
         final String hunex = compactCode(
@@ -682,7 +682,7 @@ void main() {
         expect(
           hunex.contains('lookup_enabled'),
           isFalse,
-          reason: 'BUG-6972：HUNEX 左键护盾同样不得被 lookup_enabled 关死',
+          reason: 'BUG-7004：HUNEX 左键护盾同样不得被 lookup_enabled 关死',
         );
         expect(hunex.contains('GetCurrentProcessId()'), isTrue);
         final String smash = compactCode(
@@ -694,7 +694,7 @@ void main() {
         expect(smash.contains('owner_kind'), isFalse);
         expect(smash.contains('lookup_enabled'), isFalse);
 
-        // BUG-6972：通用护盾采样 / 缓冲 detour 与 HUNEX 均接入快击余波消费。
+        // BUG-7004：通用护盾采样 / 缓冲 detour 与 HUNEX 均接入快击余波消费。
         final String genericCompact = compactCode(genericShield);
         expect(
           genericCompact.contains('GenericCompletedPopupShieldTransactionId('),

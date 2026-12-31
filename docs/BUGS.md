@@ -46,11 +46,24 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5955 条。点号进各自文件。
+> 共 5969 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7005](bugs/BUG-7005-music-lookup-swipe-close-keeps-paused.md) | ✅ | ✅ | 音乐歌词页查词弹窗逐层关或滑动关掉后不续播 |
+| [BUG-7004](bugs/BUG-7004-gal-overlay-click-shield-lookup-disabled.md) | ✅ | ✅ | 关闭游戏内查词时点击查词卡内部会穿透推进 galgame 文本 |
+| [BUG-7003](bugs/BUG-7003-srs-card-lookup-popup-input-bridge-missing.md) | ✅ | ✅ | SRS 卡面查词弹窗未接入输入回传桥且关词典未开放鼠标通道 |
+| [BUG-7002](bugs/BUG-7002-shortcut-mouse-recorder-no-pointer-claim.md) | ✅ | ✅ | 快捷键设置页鼠标录制未认领指针，按侧键同步触发外层返回退出设置页 |
+| [BUG-7001](bugs/BUG-7001-reader-manga-esc-dismiss-all-popup-layers.md) | ✅ | ✅ | 阅读器与漫画页 Esc/关闭词典一次清整栈与视频页逐层关闭不统一 |
+| [BUG-7000](bugs/BUG-7000-windows-parked-dict-popup-os-focus-trap.md) | ✅ | ✅ | Windows 嵌套查词弹窗退入停驻槽后 OS 焦点卡死导致 Esc 失效 |
+| [BUG-6999](bugs/BUG-6999-extension-sends-raw-token-when-host-capability-unknown.md) | ✅ | ✅ | 扩展问不出词典媒体该用哪种凭据时，把原 token 交给页面拼进图片地址 |
+| [BUG-6998](bugs/BUG-6998-extension-errors-point-server-users-to-app-settings.md) | ✅ | ✅ | 浏览器扩展连 fushi_server 或手动地址出错时，提示仍叫人去本机 Fushi 的设置里找 |
+| [BUG-6997](bugs/BUG-6997-popup-source-toggle-per-frame-webview-resize.md) | ✅ | ✅ | 应用外查词展开 / 收起句子时逐帧改 WebView 高度，快捷跳转按钮条停顿与分步跳变 |
+| [BUG-6996](bugs/BUG-6996-extension-http-only-cannot-reach-https-server.md) | ✅ | ✅ | 浏览器扩展只会说 http，连不上放在 https 后面的 fushi_server |
+| [BUG-6995](bugs/BUG-6995-popup-nav-m3e-opaque-white-bar.md) | ✅ | ✅ | Fushi 设计系统下快捷跳转按钮条铺整宽白底、两侧露出白色空白 |
+| [BUG-6994](bugs/BUG-6994-subagent-wait-cap-hides-backlog.md) | ✅ | ✅ | subagent-wait-cap-hides-backlog |
 | [BUG-6993](bugs/BUG-6993-native-builds-had-no-machine-wide-limit.md) | ✅ | ✅ | 几个工作区同时备原生库时整机没有并发与内存上限 |
+| [BUG-6992](bugs/BUG-6992-session-pool-never-asks-first-machine.md) | ✅ | ✅ | session-pool-never-asks-first-machine |
 | [BUG-6987](bugs/BUG-6987-android-check-download-cut-rebuilt-elsewhere.md) | ✅ | ✅ | 安卓编译检查因下载依赖断网失败，整个在另一台机器从头再编 |
 | [BUG-6986](bugs/BUG-6986-inprocess-json-cli-hijacks-test-stdout.md) | ✅ | ✅ | fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑 |
 | [BUG-6985](bugs/BUG-6985-ctl-favorite-clear-deletes-locked.md) | ✅ | ✅ | AI / 命令行清空收藏句会连上锁作品的一起删掉 |
@@ -60,10 +73,11 @@
 | [BUG-6981](bugs/BUG-6981-video-card-rereads-whole-file.md) | ✅ | ✅ | 视频制卡先整份读视频算指纹，不要的图片 / 音频也照抽 |
 | [BUG-6980](bugs/BUG-6980-manga-volume-order-not-natural.md) | ✅ | ✅ | 漫画导入：卷 / 系列按字典序排，全角数字的页名也排错 |
 | [BUG-6979](bugs/BUG-6979-windows-card-face-webview-blank.md) | 🚧 | 🚧 | Windows 复习卡释义与笔记编辑器释义预览空白，根因未定位 |
-| [BUG-6978](bugs/BUG-6978-auto-reposition-skips-unpositioned.md) | 🚧 | 🚧 | 自动按词频重排只给新制的卡记位置，其余没有位置的新卡一直排在最后 |
+| [BUG-6978](bugs/BUG-6978-auto-reposition-skips-unpositioned.md) | ✅ | ✅ | 自动按词频重排只给新制的卡记位置，其余没有位置的新卡一直排在最后（误报：复习侧没有自动重排） |
 | [BUG-6977](bugs/BUG-6977-gal-kirikiri-direct-card-term-highlight-single-char.md) | ✅ | ✅ | KiriKiri 游戏内查词弹卡后，台词只亮点中的一个字 |
 | [BUG-6976](bugs/BUG-6976-fushi-review-work-tags.md) | ✅ | ✅ | 制到 Fushi 复习的卡没有附加作品的自定义标签 |
 | [BUG-6975](bugs/BUG-6975-linux-popup-mine-reply-lost.md) | ✅ | ✅ | Linux 查词弹窗制卡成功却提示导出失败 |
+| [BUG-6974](bugs/BUG-6974-lookup-refine-row-per-frame-webview-resize.md) | ✅ | ✅ | 换词词块行出现 / 切换时逐帧改同列 WebView 的高度 |
 | [BUG-6973](bugs/BUG-6973-card-fingerprint-bluray-episode-virtual-path.md) | ✅ | ✅ | card-fingerprint-bluray-episode-virtual-path |
 | [BUG-6972](bugs/BUG-6972-reclaimer-child-delete-voids-pending-dir.md) | ✅ | ✅ | reclaimer-child-delete-voids-pending-dir |
 | [BUG-6971](bugs/BUG-6971-shared-scheduler-taken-by-unreleased-branch.md) | ✅ | ✅ | 未发布的分支一跑测试就顶掉正在服务的共用调度器 |
@@ -1145,7 +1159,7 @@
 | [BUG-5586](bugs/BUG-5586-landscape-phone-chrome.md) | ✅ | ✅ | 横屏手机：外壳按宽取档给了桌面页头 / 展开侧栏，快捷键页工具区挤没列表 |
 | [BUG-5585](bugs/BUG-5585-android-migrate-case-collision.md) | ✅ | ✅ | Android 书库移到外部：只差大小写的文件在目标上互相覆盖，校验照过、删源后永久丢失 |
 | [BUG-5584](bugs/BUG-5584-feedback-link-push-commits-truncated.md) | ✅ | ✅ | feedback-link-push-commits-truncated |
-| [BUG-5583](bugs/BUG-5583-idle-page-continuous-frames.md) | 🚧 | 🚧 | 页面静止时仍以接近屏幕刷新率持续出帧（视频库页 / 视频合集页） |
+| [BUG-5583](bugs/BUG-5583-idle-page-continuous-frames.md) | 🚧 | ✅ | 页面静止时仍以接近屏幕刷新率持续出帧（视频库页 / 视频合集页） |
 | [BUG-5582](bugs/BUG-5582-route-transition-covered-page-full-replay.md) | ✅ | ✅ | 打开 / 返回二级页（视频合集等）转场掉帧：被盖住的那一页每帧整页重放绘制 |
 | [BUG-5581](bugs/BUG-5581-import-cycle-626-donation-subtitle-fill.md) | 🚧 | 🚧 | import-cycle-626-donation-subtitle-fill |
 | [BUG-5580](bugs/BUG-5580-manga-epub-raster-spine.md) | ✅ | ✅ | spine 直接引用位图的漫画 EPUB 打不开、导不进（no readable chapters） |
@@ -3895,7 +3909,7 @@
 | [BUG-2254](bugs/BUG-2254-jellyfin-fnos-x-emby-auth.md) | ✅ | ✅ | 飞牛影视 Jellyfin 兼容层要求 X-Emby-Authorization 认证头 |
 | [BUG-2253](bugs/BUG-2253-gal-japanese-locale-auto-by-default.md) | ✅ | ✅ | 游戏日文转区默认自动，没选过就替用户改了启动方式 |
 | [BUG-2252](bugs/BUG-2252-opensubtitles-key-stub-double-quotes.md) | ✅ | ✅ | CI 注入 OpenSubtitles key 生成双引号字面量，analyze 门必红 |
-| [BUG-2251](bugs/BUG-2251-video-tracker-dispose-unawaited-write.md) | 🚧 | 🚧 | VideoWatchTracker.dispose 在 dispose 里发起无人 await 的 DB 写 |
+| [BUG-2251](bugs/BUG-2251-video-tracker-dispose-unawaited-write.md) | ✅ | ✅ | VideoWatchTracker.dispose 在 dispose 里发起无人 await 的 DB 写 |
 | [BUG-2250](bugs/BUG-2250-reader-brightness-selector.md) | ✅ | ✅ | 阅读器主题卡遗漏日间跟随系统夜间选择器 |
 | [BUG-2249](bugs/BUG-2249-reader-gallery-blur.md) | ✅ | ✅ | 插图画廊未同步正文图片模糊设置 |
 | [BUG-2248](bugs/BUG-2248-audiobook-narrow-transport.md) | ✅ | ✅ | 有声书窄屏封面挤压播放按钮导致越界 |

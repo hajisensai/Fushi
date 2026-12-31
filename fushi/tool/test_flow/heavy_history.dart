@@ -63,6 +63,7 @@ class HeavyHistoryEntry {
     this.cwd,
     this.via,
     this.scope,
+    this.run,
     this.hereWhy,
   });
 
@@ -115,6 +116,10 @@ class HeavyHistoryEntry {
   /// the whole run.
   final String? scope;
 
+  /// Which command it was, for a kind whose [label] does not tell
+  /// (heavy_workspace_run.dart heavyWorkspaceRunOf).
+  final String? run;
+
   /// Why no other machine could take this test / analyze / compile check
   /// (heavy_offload.dart whyHere); null for any other run. Written, never read
   /// back: for whoever looks at what this machine spent its time on.
@@ -138,6 +143,7 @@ class HeavyHistoryEntry {
     if (cwd != null) 'cwd': cwd,
     if (via != null) 'via': via,
     if (scope != null) 'scope': scope,
+    if (run != null) 'run': run,
     if (hereWhy != null) 'hereWhy': hereWhy,
   };
 
@@ -190,6 +196,7 @@ class HeavyHistoryEntry {
       cwd: dir is String ? dir : null,
       via: tool is String ? tool : null,
       scope: j['scope'] is String ? j['scope']! as String : null,
+      run: j['run'] is String ? j['run']! as String : null,
     );
   }
 }
@@ -290,6 +297,10 @@ const Duration kHeavyMeasuredWindow = Duration(days: 14);
 /// nothing about the class.
 const Duration kHeavyMeasuredMinRun = Duration(seconds: 20);
 
+/// What the scope of a class that compiles nothing begins with
+/// (heavy_workspace_run.dart): its shortest run is a whole one.
+const String kHeavyScriptScope = 'script:';
+
 /// What runs book by the [peaks] measured for their class (oldest first):
 /// the 95th percentile of the newest [kHeavyMeasuredMaxSamples] plus a
 /// tenth, rounded up to 256 MB; null with fewer than
@@ -340,7 +351,8 @@ List<HeavyHistoryEntry> _classRuns(
           e.scope == scope &&
           (staticMb == null || e.bookingClassMb == staticMb) &&
           e.peakMb != null &&
-          e.ran >= kHeavyMeasuredMinRun &&
+          (e.ran >= kHeavyMeasuredMinRun ||
+              (scope?.startsWith(kHeavyScriptScope) ?? false)) &&
           !e.at.isBefore(since) &&
           e.at.isBefore(now))
         e,

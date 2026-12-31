@@ -149,6 +149,7 @@ import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_offload.dart';
 import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
+import 'test_flow/heavy_workspace_run.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
 import 'test_flow/heavy_urgent.dart';
@@ -282,7 +283,24 @@ Future<void> _main(List<String> args) async {
   final List<String> asTyped = workspace || guest != null
       ? sdk.command
       : withDefaultTestConcurrency(sdk.command);
-  final HeavyNeed classified = workspace
+  final List<HeavyHistoryEntry> recent = readHeavyHistory(
+    heavyStateDir(),
+    since: DateTime.now().subtract(kHeavyMeasuredWindow),
+  );
+  // One that no other machine may take: nothing but this one's history says
+  // how long it is (_guest asks its own).
+  final String? localRun = workspace && guest == null
+      ? heavyWorkspaceRunOf(asTyped, cwd: Directory.current.absolute.path)
+      : null;
+  final String? scriptScope = localRun == null
+      ? null
+      : heavyScriptTestScope(asTyped);
+  final HeavyNeed classified = localRun != null
+      ? heavyWorkspaceNeed(
+          scriptTest: scriptScope != null,
+          takes: heavyRunTakes(recent, localRun),
+        )
+      : workspace
       ? heavyNeedFor(HeavyKind.guest)
       : guest == null
       ? heavyNeedOf(asTyped)
@@ -381,11 +399,7 @@ Future<void> _main(List<String> args) async {
       // A coordinator's peak is that of every library it had built at once.
       : classified.kind == HeavyKind.native
       ? compile?.name
-      : null;
-  final List<HeavyHistoryEntry> recent = readHeavyHistory(
-    heavyStateDir(),
-    since: DateTime.now().subtract(kHeavyMeasuredWindow),
-  );
+      : scriptScope;
   final HeavyLocalBook book = heavyLocalBook(
     recent,
     kind: classified.kind.name,
@@ -505,6 +519,7 @@ Future<void> _main(List<String> args) async {
     bookMeasured: compile == HeavyCompile.coordinator || book.authoritative,
     compile: compile,
     memScope: memScope,
+    localRun: localRun,
     remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
     maxMinutes: maxMinutes,
@@ -557,6 +572,7 @@ class _Heavy {
     required this.bookMeasured,
     required this.compile,
     required this.memScope,
+    required this.localRun,
     required this.remoteTestMemScope,
     required this.waitMax,
     required this.maxMinutes,
@@ -609,6 +625,9 @@ class _Heavy {
   /// What part of its kind this run is, for memory (heavy_offload.dart
   /// heavyAnalyzeScope); null: the kind as a whole.
   final String? memScope;
+
+  /// [HeavyHistoryEntry.run].
+  final String? localRun;
 
   /// A test's memory class on another node (heavy_budget.dart testMemScope
   /// with its -j only, not this machine's concurrency); null: not a test.
@@ -924,6 +943,7 @@ class _Heavy {
         capMb: commandCapMb,
         cwd: checkout ?? guest?.root,
         scope: memScope,
+        run: localRun,
         hereWhy: _hereWhy,
       ),
     );

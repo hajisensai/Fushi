@@ -1163,6 +1163,43 @@ void main() {
     await until(() => local.jobs.length == 2);
     expect(shared.jobs, hasLength(3));
   });
+
+  test('一批里只有几份本机跑不了：只送走那几份，其余当场在本机跑', () async {
+    await queue.beat();
+    local.free = true;
+    final SessionJob a = start(
+      request(units: const <int>[1, 2, 3], weightMs: 500),
+    );
+    await until(() => local.jobs.isNotEmpty);
+    local.jobs.single.stream
+      ..add(const SchedUnplaceable(units: <int>[2], why: 'platform linux'))
+      ..add(
+        const SchedRunLocal(
+          task: 't',
+          units: <int>[1, 3],
+          slot: 0,
+          childEnvironment: <String, String>{},
+        ),
+      );
+    // Sent while the others run here, not after them.
+    await until(() => shared.jobs.isNotEmpty);
+    expect(shared.jobs.single.request.units.map((SchedUnit u) => u.id), <int>[
+      2,
+    ]);
+    expect(said[a]!.whereType<SchedRunLocal>().single.units, <int>[1, 3]);
+    expect(said[a]!.whereType<SchedUnplaceable>(), isEmpty);
+    expect(local.jobs.single.cancelled, isFalse);
+    shared.jobs.single
+      ..ran(<int>[2])
+      ..stream.add(const SchedJobDone());
+    local.jobs.single.stream.add(const SchedJobDone());
+    await until(() => over(a));
+    expect(endOf(a), isNull);
+    expect(said[a]!.whereType<SchedRemoteDone>(), hasLength(1));
+    expect(said[a]!.whereType<SchedJobDone>(), hasLength(1));
+    expect(local.jobs, hasLength(1));
+    expect(shared.jobs, hasLength(1));
+  });
 }
 
 typedef _Json = Map<String, Object?>;

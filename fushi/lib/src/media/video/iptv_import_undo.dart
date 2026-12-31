@@ -112,7 +112,7 @@ Future<Map<String, Object?>> backUpIptvRemoval({
 
 /// [backUpIptvRemoval] 存下的那一份。
 class _RemovalBackup {
-  const _RemovalBackup(this.log, this.covers);
+  _RemovalBackup(this.log, this.covers);
 
   /// 凭据里没有 `removed` 时为 null；备份不在 / 对不上抛 [IptvRemovalBackupMissing]。
   static Future<_RemovalBackup?> read(Object? removed) async {

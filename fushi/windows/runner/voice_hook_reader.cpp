@@ -365,7 +365,7 @@ void ResetLookupCursorsLocked(ReaderState& st, const SharedHeader* h) {
   }
 }
 
-// BUG-6972 — 解除映射前退役覆盖窗口（Popup）留在请求槽里的事务。Fushi 可以在游戏还
+// BUG-7004 — 解除映射前退役覆盖窗口（Popup）留在请求槽里的事务。Fushi 可以在游戏还
 // 开着时关掉会话：之后宿主再也够不着这块共享内存，槽里若停在「按下」，游戏的左键会被
 // 一直藏掉；停在「已结束」，下一次真正点游戏的那一下会被当成快击余波吞掉。
 // 调用方持 mapping_lifetime 独占端，因此没有覆盖窗口回调正在写。
