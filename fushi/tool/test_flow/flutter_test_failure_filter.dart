@@ -1,10 +1,15 @@
 import 'dart:convert';
 
+/// What one suite of a run did: its non-hidden tests, [skipped] of the
+/// [completed] ones without running, and their time together.
+typedef FlutterSuiteCount = ({int completed, int skipped, int ms});
+
 class FlutterTestRunSummary {
   const FlutterTestRunSummary({
     required this.errors,
     required this.success,
     required this.testsCompleted,
+    this.suites = const <String, FlutterSuiteCount>{},
   });
 
   final List<FlutterTestErrorEvent> errors;
@@ -15,6 +20,9 @@ class FlutterTestRunSummary {
 
   /// Number of non-hidden `testDone` events observed.
   final int testsCompleted;
+
+  /// [testsCompleted] by the path of the suite, as the reporter gives it.
+  final Map<String, FlutterSuiteCount> suites;
 
   /// One verdict over several sequential `flutter test` runs (batches): green
   /// only when every batch reached `done: success`; a batch without a verdict
@@ -28,6 +36,21 @@ class FlutterTestRunSummary {
       }
       if (run.success == false) success = false;
     }
+    final Map<String, FlutterSuiteCount> suites = <String, FlutterSuiteCount>{};
+    for (final FlutterTestRunSummary run in runs) {
+      for (final MapEntry<String, FlutterSuiteCount> e in run.suites.entries) {
+        final FlutterSuiteCount c = e.value;
+        suites.update(
+          e.key,
+          (FlutterSuiteCount o) => (
+            completed: o.completed + c.completed,
+            skipped: o.skipped + c.skipped,
+            ms: o.ms + c.ms,
+          ),
+          ifAbsent: () => c,
+        );
+      }
+    }
     return FlutterTestRunSummary(
       errors: <FlutterTestErrorEvent>[
         for (final FlutterTestRunSummary run in runs) ...run.errors,
@@ -37,6 +60,7 @@ class FlutterTestRunSummary {
         0,
         (int sum, FlutterTestRunSummary run) => sum + run.testsCompleted,
       ),
+      suites: suites,
     );
   }
 
@@ -128,10 +152,13 @@ class FlutterTestErrorEvent {
 }
 
 class _TestInfo {
-  const _TestInfo({required this.name, required this.suiteId});
+  const _TestInfo({required this.name, required this.suiteId, this.at});
 
   final String name;
   final int? suiteId;
+
+  /// The reporter's clock when it started.
+  final int? at;
 }
 
 FlutterTestRunSummary parseFlutterTestJsonEvents(Iterable<String> lines) {
@@ -140,6 +167,7 @@ FlutterTestRunSummary parseFlutterTestJsonEvents(Iterable<String> lines) {
   final List<_RawErrorEvent> rawErrors = <_RawErrorEvent>[];
   final Map<int, List<String>> printsByTest = <int, List<String>>{};
   final Set<int> hiddenTestIds = <int>{};
+  final Map<String, FlutterSuiteCount> suites = <String, FlutterSuiteCount>{};
   int testsCompleted = 0;
   bool? success;
 
@@ -171,6 +199,7 @@ FlutterTestRunSummary parseFlutterTestJsonEvents(Iterable<String> lines) {
             tests[id] = _TestInfo(
               name: (test['name'] as String?) ?? '<unnamed test>',
               suiteId: test['suiteID'] as int?,
+              at: decoded['time'] is int ? decoded['time'] as int : null,
             );
             if (_isHiddenTestName((test['name'] as String?) ?? '')) {
               hiddenTestIds.add(id);
@@ -184,6 +213,18 @@ FlutterTestRunSummary parseFlutterTestJsonEvents(Iterable<String> lines) {
             (testId is int && hiddenTestIds.contains(testId));
         if (!hidden) {
           testsCompleted++;
+          final _TestInfo? test = testId is int ? tests[testId] : null;
+          final String? suite = suitePaths[test?.suiteId];
+          if (suite != null) {
+            final FlutterSuiteCount c =
+                suites[suite] ?? (completed: 0, skipped: 0, ms: 0);
+            final Object? time = decoded['time'];
+            suites[suite] = (
+              completed: c.completed + 1,
+              skipped: c.skipped + (decoded['skipped'] == true ? 1 : 0),
+              ms: c.ms + (time is int ? time - (test?.at ?? time) : 0),
+            );
+          }
         }
       case 'print':
         // Buffered, not rendered yet: a passing test's chatter must stay out of
@@ -231,6 +272,7 @@ FlutterTestRunSummary parseFlutterTestJsonEvents(Iterable<String> lines) {
     errors: errors,
     success: success,
     testsCompleted: testsCompleted,
+    suites: suites,
   );
 }
 

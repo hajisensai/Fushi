@@ -26,8 +26,11 @@ import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/local_gate.dart' show GateVerdict, verdictFromReds;
 import '../../tool/test_flow/local_gate_baseline.dart';
+import '../../tool/test_flow/suite_reads.dart' show kSuiteReadsEvent;
+import '../../tool/test_flow/suite_results.dart' show SuiteMemory;
 import '../../tool/test_flow/suite_timings.dart' show kSuiteTimingsPath;
 import '../helpers/real_until.dart';
+import '../helpers/suite_checkout.dart';
 
 // ------------------------------------------------------------ fake client
 
@@ -2373,6 +2376,131 @@ void main() {
       );
       expect(code, 64);
       expect(printed.last, contains('only paths under test/'));
+    });
+  });
+
+  group('suites with a green that holds', () {
+    late SuiteCheckout checkout;
+    late Directory store;
+
+    setUp(() {
+      checkout = SuiteCheckout(Directory(repo));
+      makeRepo();
+      store = Directory('${tmp.path}/suites');
+    });
+
+    /// Runs the four suites on a node; the units it was given, by path.
+    Future<({int code, List<String> given, String verdict})> go({
+      Set<String> red = const <String>{},
+      bool record = true,
+      String? snapshotTree,
+      void Function(SuiteMemory m)? then,
+    }) async {
+      final SuiteMemory memory = await checkout.memory(
+        store,
+        package: 'packages/demo',
+      );
+      final List<String> given = <String>[];
+      final FakeClient client = FakeClient((FakeHandle h) {
+        given.addAll(h.request.units.map((SchedUnit u) => u.path));
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          // Green on the other machine: the red was the first one's own.
+          h.remoteBatch('t2', 'm2', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+        };
+        h.remoteBatch(
+          't1',
+          'm1',
+          h.unitIds,
+          red: red,
+          extraLines: <String>[
+            if (record)
+              suiteReadsLine(
+                <String>[
+                  'P\t1\tdocs/note.md\n',
+                  for (final String p in given)
+                    'L\tx\nT\tfile:///n/packages/demo/$p\nR\t1\n',
+                ].join(),
+              ),
+          ],
+        );
+      });
+      printed.clear();
+      final int code = await runSchedTestJob(
+        client,
+        spec(),
+        out: printed.add,
+        err: printed.add,
+        local: FakeLocal(),
+        source: (String root, void Function(String line) log) async =>
+            SchedJobSource(
+              snapshot: SchedSnapshot(
+                repoRoot: root,
+                commit: 'c0ffee0000000000000000000000000000000000',
+                base: 'base',
+                tree: snapshotTree ?? memory.tree,
+              ),
+              flutterVersion: '3.50.0',
+            ),
+        memory: memory,
+      ).timeout(const Duration(seconds: 20));
+      then?.call(memory);
+      memory.remember();
+      return (code: code, given: given, verdict: printed.last);
+    }
+
+    test('are not submitted; the verdict says how many ran', () async {
+      final ({int code, List<String> given, String verdict}) first = await go();
+      expect(first.code, 0);
+      expect(first.given, hasLength(4));
+      expect(first.verdict, isNot(contains('from cache')));
+      expect(runLog(), isNot(contains(kSuiteReadsEvent)));
+
+      checkout.write('packages/demo/test/b_test.dart', '// edited\n');
+      final ({int code, List<String> given, String verdict}) second =
+          await go();
+      expect(second.code, 0);
+      expect(second.given, <String>['test/b_test.dart']);
+      expect(
+        second.verdict,
+        startsWith('DIST TEST VERDICT: PASSED - 4 of 4 suites, 4 tests ran'),
+      );
+      expect(
+        second.verdict,
+        endsWith('; 3 suite(s) from cache (3 tests), 1 suite(s) run (1 tests)'),
+      );
+
+      final ({int code, List<String> given, String verdict}) third = await go();
+      expect(third.code, 0);
+      expect(third.given, isEmpty, reason: 'nothing to submit');
+      expect(third.verdict, contains('PASSED - 4 of 4 suites, 4 tests'));
+      expect(third.verdict, contains('4 suite(s) from cache'));
+
+      checkout.write('docs/note.md', 'every one of them read it');
+      expect((await go()).given, hasLength(4));
+    });
+
+    test('a red one runs again, though another machine had it green', () async {
+      final ({int code, List<String> given, String verdict}) first = await go(
+        red: <String>{'test/a_test.dart'},
+      );
+      expect(first.code, isNot(0));
+      final ({int code, List<String> given, String verdict}) second = await go(
+        red: <String>{'test/a_test.dart'},
+      );
+      expect(second.given, <String>['test/a_test.dart']);
+      expect(second.code, isNot(0));
+      expect(second.verdict, contains('FAILED'));
+      expect(second.verdict, contains('3 suite(s) from cache'));
+    });
+
+    test('nothing is remembered of a run without records, or of a snapshot '
+        'of another tree', () async {
+      await go(record: false);
+      expect((await go(snapshotTree: 'other')).given, hasLength(4));
+      expect((await go()).given, hasLength(4));
+      expect((await go()).given, isEmpty);
     });
   });
 

@@ -678,7 +678,12 @@ const int kSchedProtocol = 1;
 /// says so (sched_launch.dart SchedScope.leads, [kSchedRetireReleased],
 /// BUG-6971). A small job is told by its weights at the speed measured, which
 /// tasks.jsonl keeps (BUG-6969). Message fields unchanged.
-const int kSchedGeneration = 93;
+///
+/// 94: a batch's event stream ends with a `fushiReads` line, what each of its
+/// suites looked at (BUG-6950, test_flow/suite_reads.dart). It is a line like
+/// any other to the daemon. The probes `cc` and `nm`. Message fields
+/// unchanged.
+const int kSchedGeneration = 94;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

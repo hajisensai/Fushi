@@ -49,6 +49,8 @@ import '../test_flow/hosted_queue.dart'
         kGreenUnitReason,
         kMovedUnitFile,
         kMovedUnitReason;
+import '../test_flow/suite_reads.dart';
+import '../test_flow/suite_results.dart';
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
@@ -495,6 +497,17 @@ class SchedTestPlan {
 
   /// Suite path -> weight (also the set of known suites for timings).
   final Map<String, int> weights;
+
+  /// This plan without the suites [paths].
+  SchedTestPlan without(Set<String> paths) => SchedTestPlan(
+    units: <DistUnit>[
+      for (final DistUnit u in units)
+        if (!paths.contains(u.path)) u,
+    ],
+    weights: weights,
+    excluded: excluded,
+    spawning: spawning,
+  );
 }
 
 /// Plans [spec]'s placements (dist_test's planning: discovery, measured
@@ -848,7 +861,9 @@ const SchedFailed kSchedJobStreamClosed = SchedFailed(
 /// [copies] has the checkouts for the ones that find the worktree taken
 /// (default, without a [local]: [_localCopies]);
 /// [source] makes the snapshot remote batches run (default
-/// [schedJobSource]).
+/// [schedJobSource]). [memory]: the suites it has a green of that holds for
+/// this tree are not run and counted as passed (the verdict says how many),
+/// and it is given what passes here.
 Future<int> runSchedTestJob(
   SchedClient client,
   SchedTestJobSpec spec, {
@@ -859,6 +874,7 @@ Future<int> runSchedTestJob(
   SchedSourceMaker source = schedJobSource,
   Map<String, DistPlatform> platforms = const <String, DistPlatform>{},
   File? faults,
+  SuiteMemory? memory,
 }) async {
   final String runId = schedRunId();
   final Directory dir = Directory(
@@ -870,12 +886,33 @@ Future<int> runSchedTestJob(
     err ?? stderr.writeln,
   );
   try {
-    final SchedTestPlan plan;
+    SchedTestPlan plan;
     try {
       plan = planSchedTest(spec);
     } on SchedPlanError catch (e) {
       log.err(e.message);
       return kSchedUsageExit;
+    }
+    final Map<String, SuiteGreen> remembered =
+        memory?.lookUp(plan.units) ?? const <String, SuiteGreen>{};
+    if (remembered.isNotEmpty) {
+      log.say(
+        '${remembered.length} of ${plan.units.length} suite(s) not run again: '
+        'none of their inputs changed since they passed '
+        '(fushi/tool/test_flow/suite_results.dart; --no-cache runs them all)',
+      );
+      File('${dir.path}/from-cache.txt').writeAsStringSync(
+        <String>[
+          for (final MapEntry<String, SuiteGreen> e in remembered.entries)
+            '${e.key}\t${e.value.tests}\t${e.value.at.toIso8601String()}\t'
+                '${e.value.node}\n',
+        ].join(),
+      );
+      if (remembered.length == plan.units.length) {
+        log.say(rememberedVerdict(remembered));
+        return kHeavyOkExit;
+      }
+      plan = plan.without(remembered.keys.toSet());
     }
     _printPlan(log, plan.units);
     if (plan.excluded.isNotEmpty) {
@@ -895,6 +932,11 @@ Future<int> runSchedTestJob(
         'may run it and this one is left out (no snapshot / not offloadable)',
       );
       return kSchedUnplaceableExit;
+    }
+    if (memory != null && src != null && src.snapshot.tree != memory.tree) {
+      // Edited since the run began, or a file the snapshot holds at HEAD:
+      // what the other machines run is not what the keys are of.
+      memory.drop('the snapshot is of another tree');
     }
     final SchedTestWork work = SchedTestWork(
       package: spec.package,
@@ -956,10 +998,30 @@ Future<int> runSchedTestJob(
       log: log,
       platforms: platforms,
       faults: faults,
+      memory: memory,
+      remembered: <String, int>{
+        for (final MapEntry<String, SuiteGreen> e in remembered.entries)
+          e.key: e.value.tests,
+      },
     ).run();
   } finally {
     log.close();
   }
+}
+
+/// The verdict of a run every suite of which has a green that holds.
+String rememberedVerdict(Map<String, SuiteGreen> greens) {
+  final DistRunVerdict v = DistRunVerdict(
+    results: const <DistBatchResult>[],
+    requested: greens.keys.toList(),
+    remembered: <String, int>{
+      for (final MapEntry<String, SuiteGreen> e in greens.entries)
+        e.key: e.value.tests,
+    },
+  );
+  return 'DIST TEST VERDICT: PASSED - ${v.suitesRan} of ${v.requested.length} '
+      'suites, ${v.testsCompleted} tests ran on 0 worker(s) in 0s'
+      '${v.rememberedNote}';
 }
 
 /// The checkouts of [repoRoot]'s repository on this machine for local batches
@@ -1131,6 +1193,8 @@ class _TestJob {
     required this.log,
     required this.platforms,
     required this.faults,
+    this.memory,
+    this.remembered = const <String, int>{},
   }) : filtered = distTestFilterActive(spec.flutterArgs);
 
   final SchedClient client;
@@ -1150,6 +1214,13 @@ class _TestJob {
 
   /// The ledger of reds that were a machine's own; null: none is kept.
   final File? faults;
+
+  /// Who is told which suites passed; null: nobody.
+  final SuiteMemory? memory;
+
+  /// The suites not in [plan] because [memory] has a green of them, and their
+  /// tests.
+  final Map<String, int> remembered;
 
   late final SchedJobHandle _handle;
   final Map<int, _Unit> _units = <int, _Unit>{};
@@ -1398,6 +1469,27 @@ class _TestJob {
       platform: _platformOf(e.node),
     );
     _owe(t.units);
+  }
+
+  /// The suites batch [r] shows to have passed; a red whose suite is not known
+  /// is everyone's.
+  static List<String> _passedIn(DistBatchResult r) {
+    if (r.infraError != null) return const <String>[];
+    final Set<String> red = failedSuitesOf(r).toSet();
+    final Set<String> files = r.files.toSet();
+    if (r.failure != null &&
+        (red.isEmpty ||
+            r.summary.errors.any(
+              (FlutterTestErrorEvent e) =>
+                  matchKnownSuite(e.suitePath, files) == null,
+            ))) {
+      return const <String>[];
+    }
+    final Set<String> missing = r.missingSuites.toSet();
+    return <String>[
+      for (final String f in r.files)
+        if (!red.contains(f) && !missing.contains(f)) f,
+    ];
   }
 
   /// Batch [r] is no result (it broke off, or is a second copy), but a test
@@ -1755,6 +1847,9 @@ class _TestJob {
     String? infraError,
     int? peakMb,
   }) {
+    final ({List<String> lines, List<SuiteReads> reads}) split =
+        splitSuiteReads(lines);
+    lines = split.lines;
     final List<String> files = <String>[for (final int id in ids) _path(id)];
     final bool rerun = _isRerun(ids);
     final DistBatchResult r = DistBatchResult(
@@ -1775,6 +1870,10 @@ class _TestJob {
     final bool live = ids.any(_pending.contains);
     if (!live || r.infraError != null) _speaksAgainst(ids, r);
     final String? failure = r.failure;
+    final List<String> passed = _passedIn(r);
+    for (final String path in failedSuitesOf(r)) {
+      memory?.red(path);
+    }
     log.batch(
       batch: batch,
       task: task,
@@ -1805,21 +1904,12 @@ class _TestJob {
         _owe(ids);
       } else {
         if (!ids.any(_isFirst)) _credit(ids);
-        // Only what this batch shows to have passed; a red whose suite is not
-        // known is everyone's.
-        final Set<String> red = failedSuitesOf(r).toSet();
-        if (failure == null ||
-            (red.isNotEmpty &&
-                r.summary.errors.every(
-                  (FlutterTestErrorEvent e) =>
-                      matchKnownSuite(e.suitePath, files.toSet()) != null,
-                ))) {
+        if (passed.isNotEmpty) {
           _settle(batch, task, node, <int>[
             for (final int id in ids)
-              if (!red.contains(_path(id)) &&
-                  !r.missingSuites.contains(_path(id)))
-                id,
+              if (passed.contains(_path(id))) id,
           ]);
+          memory?.passedIn(r, passed, split.reads);
         }
       }
     }
@@ -2293,9 +2383,12 @@ class _TestJob {
                 (DistNoWorker n) => n.leftToCi && n.unit == u.unit,
               ))
             u.unit.path,
+        ...remembered.keys,
       ],
       noWorker: _noWorker,
+      remembered: remembered,
     );
+    memory?.complete = true;
     _writeTimings(out, _results, plan.weights.keys.toSet());
     if (spec.coverage) {
       _writeCoverage(
@@ -2362,10 +2455,12 @@ class _TestJob {
                 '${verdict.testsCompleted} tests ran on '
                 '${<String>{for (final DistBatchResult r in _results) r.worker, for (final RecoveredSuites p in _recovered) p.worker}.length} '
                 'worker(s) in ${_wall.elapsed.inSeconds}s'
+                '${verdict.rememberedNote}'
                 '${verdict.leftToCi.isEmpty ? '' : '; ${verdict.leftToCi.length} suite(s) not run here, no worker can run them (left to CI): '
                           '${verdict.leftToCi.take(5).map((DistNoWorker n) => '${n.unit.path} needs ${n.unit.label}').join(', ')}'}'
           : 'DIST TEST VERDICT: FAILED - $failure '
-                '(tests completed: ${verdict.testsCompleted})'
+                '(tests completed: ${verdict.testsCompleted}'
+                '${verdict.rememberedNote})'
                 '${machineOnly ? '; every red is its machine\'s own, see "Red suites re-run on another machine"' : ''}',
     );
     _end.complete(code);

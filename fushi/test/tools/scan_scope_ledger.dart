@@ -299,9 +299,18 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '列的是临时目录里 git init 的 fixture 仓库的钩子目录（安装器报出的路径），不是本仓库',
   ),
+  'fushi/test/tools/sched_takeover_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/shallow_fetch_guard.dart': (
     sites: 1,
     reason: 'git ls-files -s 的工作目录由调用方传入（仓库根），由本文件声明的 ** 覆盖',
+  ),
+  'fushi/test/tools/suite_git_test.dart': (
+    sites: 1,
+    reason: '交给 gitTold 判断的 git 命令行样本（字符串数据），一条都不执行',
+  ),
+  'fushi/test/tools/suite_inputs_test.dart': (
+    sites: 2,
+    reason: '列的是测试自己建的 fixture 目录；另一处是 git 命令行样本（字符串数据），不执行',
   ),
   'fushi/test/tools/test_entry_test.dart': (
     sites: 1,
@@ -348,7 +357,8 @@ kUnscopedListings = <String, UnscopedListing>{
         'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
-  'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_daemon.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_stats.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_auto_gate.dart': (
     sites: 1,
     reason:
@@ -442,6 +452,13 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _toolRuntime,
   ),
+  'fushi/tool/test_flow/suite_inputs.dart': (
+    sites: 1,
+    reason:
+        'CheckoutContent.readCheckout 对调用方给的 checkout 取索引（git ls-files -s）；'
+        '工具读的仓库文件由调用它的测试各自声明',
+  ),
+  'fushi/tool/test_flow/suite_results.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/tests_for_changes.dart': (
     sites: 2,
     reason:
@@ -501,6 +518,16 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     reason:
         '守 local_gate 的 analyze 复用键：递归扫 fushi/ 与 packages/ 的全部 Dart 源码与 pubspec，'
         '断言没有 import / part / path 依赖伸进 docs/、.github/、.claude/（这些路径不进 analyze 键）',
+  ),
+  'fushi/test/tools/dart_directives_test.dart': (
+    globs: <String>{'**/*.dart'},
+    reason: '指令扫描器与 analyzer 对全仓每个 Dart 文件逐一比对，哪里新增一种写法都要查',
+  ),
+  'fushi/test/tools/suite_inputs_checkout_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '取全仓库的文件清单，逐个原生库、逐个登记资产核对绿结果缓存的输入规则；'
+        '产生方的清单（native_crates.py、pubspec、gen_i18n）能指到仓库任何地方',
   ),
   'fushi/test/helpers/scan_scope_check.dart': (
     globs: <String>{'**'},

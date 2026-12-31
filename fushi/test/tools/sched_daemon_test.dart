@@ -8229,7 +8229,7 @@ class _FakeRemote implements SchedRemote {
     if (readyThrows case final Object thrown) {
       readies.add(snapshot.commit);
       if (readyTakes case final Duration d) await Future<void>.delayed(d);
-      throw thrown;
+      Error.throwWithStackTrace(thrown, StackTrace.current);
     }
     readies.add(snapshot.commit);
     if (readyTakes case final Duration d) await Future<void>.delayed(d);
