@@ -2041,10 +2041,18 @@ window.fushiSelection = {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return el && el.closest ? el.closest('[data-cue-id]') : null;
   },
+  // text[i] 是不是句末标点。英文句点夹在数字 / 小写字母前（NO.11、3.5、example.com），或夹在
+  // 两个大写字母之间（U.S.A）时不是句末。与 popup/selection.js、Dart isSentenceDelimiterAt 同义。
+  isSentenceDelimiterAt: function(text, i) {
+    if (!this.sentenceDelimiters.includes(text[i])) return false;
+    if (text[i] !== '.') return true;
+    var next = text[i + 1] || '';
+    return !(/[0-9a-z]/.test(next) || (/[A-Z]/.test(next) && /[A-Z]/.test(text[i - 1] || '')));
+  },
   hasSentenceDelimiter: function(text) {
     if (!text) return false;
     for (var i = 0; i < text.length; i++) {
-      if (this.sentenceDelimiters.includes(text[i])) return true;
+      if (this.isSentenceDelimiterAt(text, i)) return true;
     }
     return false;
   },
@@ -2693,7 +2701,7 @@ window.fushiSelection = {
       var text = node.textContent;
       var foundStart = false;
       for (var i = limit - 1; i >= 0; i--) {
-        if (this.sentenceDelimiters.includes(text[i])) {
+        if (this.isSentenceDelimiterAt(text, i)) {
           partsBefore.push(text.slice(i + 1, limit));
           sStartNode = node;
           sStartOffset = i + 1;
@@ -2728,7 +2736,7 @@ window.fushiSelection = {
       var afterText = node.textContent;
       var foundEnd = false;
       for (var j = start; j < afterText.length; j++) {
-        if (this.sentenceDelimiters.includes(afterText[j])) {
+        if (this.isSentenceDelimiterAt(afterText, j)) {
           var end = j + 1;
           while (end < afterText.length && this.trailingSentenceChars.includes(afterText[end])) end++;
           partsAfter.push(afterText.slice(start, end));

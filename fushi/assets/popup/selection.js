@@ -727,6 +727,15 @@ window.fushiSelection = {
         return null;
     },
 
+    // text[i] 是不是句末标点。英文句点夹在数字 / 小写字母前（NO.11、3.5、example.com），或夹在
+    // 两个大写字母之间（U.S.A）时不是句末。与 reader_engine/selection.js 的同名函数同义。
+    isSentenceDelimiterAt(text, i) {
+        if (!this.sentenceDelimiters.includes(text[i])) return false;
+        if (text[i] !== '.') return true;
+        const next = text[i + 1] || '';
+        return !(/[0-9a-z]/.test(next) || (/[A-Z]/.test(next) && /[A-Z]/.test(text[i - 1] || '')));
+    },
+
     // BUG-6393：取句时从 [startNode] 出发向前 / 向后走到下一个文本节点的步进器，走到句子不可能
     // 越过的地方返回 null。
     //
@@ -773,7 +782,7 @@ window.fushiSelection = {
             const text = node.textContent;
             let foundStart = false;
             for (let i = limit - 1; i >= 0; i--) {
-                if (this.sentenceDelimiters.includes(text[i])) {
+                if (this.isSentenceDelimiterAt(text, i)) {
                     partsBefore.push(text.slice(i + 1, limit));
                     foundStart = true;
                     break;
@@ -794,7 +803,7 @@ window.fushiSelection = {
             const text = node.textContent;
             let foundEnd = false;
             for (let i = start; i < text.length; i++) {
-                if (this.sentenceDelimiters.includes(text[i])) {
+                if (this.isSentenceDelimiterAt(text, i)) {
                     let end = i + 1;
                     while (end < text.length) {
                         if (!this.trailingSentenceChars.includes(text[end])) break;

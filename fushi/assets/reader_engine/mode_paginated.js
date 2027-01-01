@@ -918,10 +918,10 @@ window.fushiReader = Object.assign({
     var bodyRight = context.axis === 'xr' ? document.body.getBoundingClientRect().right : 0;
     for (var n = 0; n < nodes.length; n++) {
       range.selectNodeContents(nodes[n]);
-      // 每节点只量一次矩形：首矩形就是 getRect(range) 的结果（同一个 getClientRects()[0]，
-      // 没有矩形才退回包围盒），不再让 getRect 重量一遍。
+      // 每节点只量一次矩形：落点矩形与 getRect(range) 同一判据（firstPaintedRect，没有矩形才
+      // 退回包围盒），不再让 getRect 重量一遍。
       var rects = range.getClientRects();
-      var progressRect = rects[0] || range.getBoundingClientRect();
+      var progressRect = this.firstPaintedRect(rects) || range.getBoundingClientRect();
       var nodeStartEdge = progressRect && progressRect.width > 0 && progressRect.height > 0
         ? this.turnSpanWithin(context.axis, progressRect, bodyRight).start + currentScroll
         : null;
