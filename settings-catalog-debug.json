@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1051,
+ "count": 1052,
  "settings": [
   {
    "key": "appearance.language",
@@ -16509,6 +16509,26 @@
     }
    ],
    "default": "false"
+  },
+  {
+   "key": "lookup.popup_nav_size",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Jump button size",
+    "zh-CN": "跳转按钮大小"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Jumping through results",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
+   },
+   "description": {
+    "en": "Smaller covers less of the text, larger is easier to hit",
+    "zh-CN": "调小少挡内容，调大更好点"
+   },
+   "min": 70.0,
+   "max": 200.0,
+   "default": 100.0
   },
   {
    "key": "lookup.popup_nav_position",
