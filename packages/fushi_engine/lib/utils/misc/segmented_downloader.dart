@@ -262,6 +262,11 @@ class SegmentedDownloadSourceUnusableException extends HttpException {
 /// `If-Range`，服务器自己会把过期断点降级成 200（本类据此丢弃该片重下），不会拼出
 /// 一个下完 9.5 GB 才在 sha256 上发现是坏的包。
 ///
+/// ## 慢连接重连
+///
+/// 一直有数据、但明显慢于其它连接的那条会被断开重连，已收字节保留（见
+/// [_SlowConnectionDetector]）。[bodyTimeout] 只管完全没数据的情况。
+///
 /// ## 取够就断
 ///
 /// 一片取到 [DownloadPart.length] 字节就跳出 `await for`（取消订阅断连），绝不把整包
@@ -376,6 +381,8 @@ class SegmentedDownloader {
   /// 各来源的校验子（来源 URL → 强 ETag / Last-Modified）。按来源分开记：不同镜像
   /// 的 ETag 本来就不同，拿 A 的校验子去 B 做 If-Range 只会被当成换包。
   final Map<String, String> _validators = <String, String>{};
+
+  final _SlowConnectionDetector _slowDetector = _SlowConnectionDetector();
 
   Future<File> download() async {
     if (await destination.exists()) return destination;
@@ -557,7 +564,8 @@ class SegmentedDownloader {
     StackTrace? lastStack;
     bool sourcesUnusable = true;
     final Set<String> failedHere = <String>{};
-    for (int attempt = 0; attempt < maxAttemptsPerPart; attempt++) {
+    int attempt = 0;
+    while (attempt < maxAttemptsPerPart) {
       _throwIfCancelled();
       final DownloadSource source = _ledger.pick(
         part.sources,
@@ -582,6 +590,14 @@ class SegmentedDownloader {
         rethrow;
       } on SegmentedDownloadResourceChangedException {
         rethrow;
+      } on _SlowConnectionException {
+        // 不是失败：不占尝试次数、不退避、不冷却来源，从断点换一条连接接着下。低速样本
+        // 照记，有别的来源时下一次自然派给更快的那家。
+        _ledger.recordSuccess(
+          source.url,
+          bytes: _store.receivedOf(part.index) - before,
+          elapsed: _now() - startedAt,
+        );
       } on Exception catch (e, st) {
         lastError = e;
         lastStack = st;
@@ -608,6 +624,7 @@ class SegmentedDownloader {
         if (attempt + 1 < maxAttemptsPerPart) {
           await _backOff(priorAttempts + attempt);
         }
+        attempt += 1;
       } finally {
         _ledger.release(source.url);
       }
@@ -729,6 +746,8 @@ class SegmentedDownloader {
 
       int written = alreadyDone;
       int sinceFlush = 0;
+      final Duration bodyStartedAt = _now();
+      _slowDetector.start(part.index, bodyStartedAt);
 
       Stream<List<int>> body = response.stream;
       if (bodyTimeout != null) body = body.timeout(bodyTimeout!);
@@ -765,6 +784,14 @@ class SegmentedDownloader {
             sinceFlush = 0;
           }
           if (written >= part.length) break; // 取够就断连，不读整包
+          if (_slowDetector.shouldReconnect(
+            part.index,
+            bytes: take,
+            remaining: part.length - written,
+            now: _now(),
+          )) {
+            throw const _SlowConnectionException();
+          }
         }
       } on SegmentedDownloadCancelledException {
         rethrow;
@@ -796,7 +823,12 @@ class SegmentedDownloader {
       }
 
       await _flushAndPersist(part.index, written);
+      _slowDetector.recordFinished(
+        bytes: written - alreadyDone,
+        elapsed: _now() - bodyStartedAt,
+      );
     } finally {
+      _slowDetector.stop(part.index);
       hasher?.close();
     }
   }
@@ -1023,6 +1055,91 @@ class _ProgressStore {
       // 进度落盘失败只影响续传效率，不该中断正在进行的下载。
     }
   }
+}
+
+/// 这条连接明显偏慢，换一条接着下（见 [_SlowConnectionDetector]）。不出本文件。
+class _SlowConnectionException implements Exception {
+  const _SlowConnectionException();
+}
+
+/// 判定「这条连接该断开重连吗」。只做**相对**比较：整体网速慢时大家一起慢，重连没有
+/// 用，不该触发；只有一条明显落后于别的连接，才说明问题在这条连接自己身上。
+///
+/// 每条连接按 [window] 量一次平均速度，低于参照速度的 1/[slowFactor] 判慢。参照取其它
+/// 在飞连接的中位数；在飞的不足两条时（收尾阶段），补上最近下完的那些片的速度。
+///
+/// 三道限制防止白白重连：每片最多 [maxReconnectsPerPart] 次；剩余部分一个 [window] 内
+/// 就能下完的不断；凑不出两个参照样本的不判。
+class _SlowConnectionDetector {
+  static const Duration window = Duration(seconds: 10);
+  static const int slowFactor = 4;
+  static const int maxReconnectsPerPart = 3;
+  static const int _finishedSamples = 8;
+
+  final Map<int, Duration> _windowStart = <int, Duration>{};
+  final Map<int, int> _windowBytes = <int, int>{};
+
+  /// 在飞连接（片序号 → 最近一个窗口的字节/秒）。
+  final Map<int, double> _live = <int, double>{};
+  final Queue<double> _finished = Queue<double>();
+  final Map<int, int> _reconnects = <int, int>{};
+
+  void start(int part, Duration now) {
+    _windowStart[part] = now;
+    _windowBytes[part] = 0;
+  }
+
+  void stop(int part) {
+    _windowStart.remove(part);
+    _windowBytes.remove(part);
+    _live.remove(part);
+  }
+
+  void recordFinished({required int bytes, required Duration elapsed}) {
+    if (bytes <= 0 || elapsed <= Duration.zero) return;
+    _finished.addLast(_speed(bytes, elapsed));
+    if (_finished.length > _finishedSamples) _finished.removeFirst();
+  }
+
+  bool shouldReconnect(
+    int part, {
+    required int bytes,
+    required int remaining,
+    required Duration now,
+  }) {
+    final int total = _windowBytes[part]! + bytes;
+    final Duration elapsed = now - _windowStart[part]!;
+    if (elapsed < window) {
+      _windowBytes[part] = total;
+      return false;
+    }
+    final double speed = _speed(total, elapsed);
+    _live[part] = speed;
+    start(part, now);
+
+    final double? reference = _referenceFor(part);
+    if (reference == null || speed * slowFactor >= reference) return false;
+    if (remaining <= speed * window.inSeconds) return false;
+    final int reconnects = _reconnects[part] ?? 0;
+    if (reconnects >= maxReconnectsPerPart) return false;
+    _reconnects[part] = reconnects + 1;
+    return true;
+  }
+
+  double? _referenceFor(int part) {
+    final List<double> samples = <double>[
+      for (final MapEntry<int, double> e in _live.entries)
+        if (e.key != part) e.value,
+    ];
+    if (samples.length < 2) samples.addAll(_finished);
+    if (samples.length < 2) return null;
+    samples.sort();
+    // 偶数个取偏低的那个：宁可少断，不误断。
+    return samples[(samples.length - 1) ~/ 2];
+  }
+
+  static double _speed(int bytes, Duration elapsed) =>
+      bytes * Duration.microsecondsPerSecond / elapsed.inMicroseconds;
 }
 
 /// 一次取片尝试走到了哪一步：失败时据此区分「连不上」与「传到一半断了」

@@ -842,6 +842,177 @@ void main() {
       expect(dest().existsSync(), isFalse);
     });
 
+    group('慢连接重连', () {
+      // 每片 1000 字节。[bytesPerSecond] 按「片起点, 第几次连接」给速度；每秒到一块，
+      // 时间是虚拟的。返回每片收到的 Range，按序。
+      Future<List<String>> run({
+        required int partCount,
+        required int Function(int part, int connection) bytesPerSecond,
+      }) async {
+        final Uint8List body = _payload(partCount * 1000);
+        final List<String> ranges = <String>[];
+        final Map<int, int> connections = <int, int>{};
+        Duration now = Duration.zero;
+
+        Stream<List<int>> stream(int start, int end, int speed) async* {
+          int at = start;
+          while (at <= end) {
+            now += const Duration(seconds: 1);
+            final int to = math.min(at + speed, end + 1);
+            yield body.sublist(at, to);
+            at = to;
+          }
+        }
+
+        final File out = await SegmentedDownloader(
+          plan: DownloadPlan.ranged(
+            urls: const <String>['https://a/pack.zip'],
+            totalBytes: body.length,
+            partSize: 1000,
+          ),
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          concurrency: 1,
+          maxAttemptsPerPart: 1,
+          retryBackoff: (int _) => Duration.zero,
+          monotonicClock: () => now,
+          open: (Uri _, Map<String, String> headers) async {
+            final String range = headers['range']!;
+            ranges.add(range);
+            final RegExpMatch m = RegExp(
+              r'bytes=(\d+)-(\d+)',
+            ).firstMatch(range)!;
+            final int start = int.parse(m.group(1)!);
+            final int end = int.parse(m.group(2)!);
+            final int index = start ~/ 1000;
+            final int connection = connections[index] =
+                (connections[index] ?? 0) + 1;
+            return ResumableDownloadResponse(
+              statusCode: 206,
+              headers: <String, String>{
+                'content-range': 'bytes $start-$end/${body.length}',
+              },
+              stream: stream(start, end, bytesPerSecond(index, connection)),
+            );
+          },
+        ).download();
+        expect(out.readAsBytesSync(), body);
+        return ranges;
+      }
+
+      test('收尾只剩一条慢连接：断开重连，从断点续，不占失败次数', () async {
+        final List<String> ranges = await run(
+          partCount: 3,
+          bytesPerSecond: (int part, int connection) =>
+              part == 2 && connection == 1 ? 5 : 100,
+        );
+        expect(ranges, <String>[
+          'bytes=0-999',
+          'bytes=1000-1999',
+          'bytes=2000-2999',
+          'bytes=2050-2999',
+        ]);
+      });
+
+      test('整体都慢：不重连', () async {
+        final List<String> ranges = await run(
+          partCount: 3,
+          bytesPerSecond: (int _, int _) => 5,
+        );
+        expect(ranges, hasLength(3));
+      });
+
+      test('重连后仍慢：最多重连 3 次，之后照常下完', () async {
+        final List<String> ranges = await run(
+          partCount: 3,
+          bytesPerSecond: (int part, int _) => part == 2 ? 5 : 100,
+        );
+        expect(ranges, hasLength(3 + 3));
+      });
+
+      test('马上就下完的慢连接不断', () async {
+        final List<String> ranges = await run(
+          partCount: 3,
+          // 每秒 24 字节（低于 100 的 1/4）需要 42 秒；前几次重连用完后不再断，
+          // 且任何一次重连时剩余都超过一个窗口的量。
+          bytesPerSecond: (int part, int _) => part == 2 ? 24 : 100,
+        );
+        final Iterable<int> starts = ranges
+            .where((String r) => r.endsWith('-2999'))
+            .map((String r) => int.parse(r.substring(6, r.indexOf('-'))));
+        for (final int start in starts.skip(1)) {
+          expect(3000 - start, greaterThan(24 * 10));
+        }
+      });
+
+      test('多条同时在下：只断明显落后的那条', () async {
+        final Uint8List body = _payload(6000);
+        final Map<String, StreamController<List<int>>> open =
+            <String, StreamController<List<int>>>{};
+        final List<String> ranges = <String>[];
+        Duration now = Duration.zero;
+        Completer<void> advanced = Completer<void>();
+        final Completer<void> reconnected = Completer<void>();
+
+        final Future<File> job = SegmentedDownloader(
+          plan: DownloadPlan.ranged(
+            urls: const <String>['https://a/pack.zip'],
+            totalBytes: 6000,
+            partSize: 2000,
+          ),
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          concurrency: 3,
+          monotonicClock: () => now,
+          onProgress: (int received, int _) {
+            if (received > 0 && !advanced.isCompleted) advanced.complete();
+          },
+          open: (Uri _, Map<String, String> headers) async {
+            final String range = headers['range']!;
+            ranges.add(range);
+            final StreamController<List<int>> c = StreamController<List<int>>();
+            open[range] = c;
+            if (ranges.length == 4) reconnected.complete();
+            return ResumableDownloadResponse(
+              statusCode: 206,
+              headers: <String, String>{
+                'content-range': '${range.replaceFirst('=', ' ')}/6000',
+              },
+              stream: c.stream,
+            );
+          },
+        ).download();
+
+        Future<void> send(String range, int from, int to) async {
+          advanced = Completer<void>();
+          open[range]!.add(body.sublist(from, to));
+          await advanced.future;
+        }
+
+        while (open.length < 3) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        // 先各送一块，确认三条都已开始计时，再推进时钟。
+        await send('bytes=0-1999', 0, 10);
+        await send('bytes=2000-3999', 2000, 2010);
+        await send('bytes=4000-5999', 4000, 4001);
+        now += const Duration(seconds: 10);
+        await send('bytes=0-1999', 10, 1000);
+        await send('bytes=2000-3999', 2010, 3000);
+        await send('bytes=4000-5999', 4001, 4010);
+        await reconnected.future;
+        expect(ranges.last, 'bytes=4010-5999');
+
+        open['bytes=0-1999']!.add(body.sublist(1000, 2000));
+        open['bytes=2000-3999']!.add(body.sublist(3000, 4000));
+        open['bytes=4010-5999']!.add(body.sublist(4010, 6000));
+        expect((await job).readAsBytesSync(), body);
+        expect(ranges, hasLength(4));
+      });
+    });
+
     test('整包还在前进时，一片连续超时只排回队尾，不判整包失败（BUG-7043）', () async {
       final Uint8List body = _payload(100);
       final StreamController<List<int>> part0 = StreamController<List<int>>();
