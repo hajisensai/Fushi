@@ -299,6 +299,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
   ),
+  'fushi/test/tools/flutter_test_shared_kernel_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/tools/git_hooks_install_atomic_test.dart': (
     sites: 1,
     reason: '列的是临时目录里 git init 的 fixture 仓库的钩子目录（安装器报出的路径），不是本仓库',

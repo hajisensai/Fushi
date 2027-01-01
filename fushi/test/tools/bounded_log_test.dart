@@ -75,6 +75,11 @@ void main() {
     // file opened in append mode (never written), or a log of one run's own
     // directory (bounded by the run).
     const Set<String> perRunLogs = <String>{
+      // .codex-test/flutter-test/flutter_test.jsonl of one
+      // flutter_test_failures.dart run, emptied when the run starts. The
+      // verdict and the suite timings are read from all of it: it must not be
+      // halved.
+      'tool/test_flow/test_groups.dart',
       // .codex-test/dist/<runId>/run.log, batches.jsonl, <what>.<node>.log
       'tool/sched/sched_dist_job.dart',
       // GitHub Actions' $GITHUB_ENV / $GITHUB_PATH command files (one line

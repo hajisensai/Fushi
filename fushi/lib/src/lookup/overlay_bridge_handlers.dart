@@ -69,6 +69,12 @@ typedef OverlayMiningHandler =
 /// 各处不各自经它取偏好仓库（`app_model_domain_access_ratchet_test`）。
 PreferencesRepository _prefsOf(AppModel model) => model.prefsRepo;
 
+/// 截屏识字制卡时会不会先让用户框选画面（卡片带图、且每次「+」都推框选页）。
+bool screenOcrMineMayAskForFrame(AppModel model) {
+  final PreferencesRepository prefs = _prefsOf(model);
+  return prefs.screenOcrCardImage && prefs.screenOcrCardFrameOnMine;
+}
+
 /// 每张浮窗卡片的能力。Windows、macOS、Linux 的原生路由负责区分即时回执
 /// 和等 Dart 回包的请求，后者由 [maybeHandleOverlayDeferredBridge] 实现。
 /// 与 JS 的按钮偏好（例如关闭制卡模块）分开：这里回答宿主有没有这条调用路径。
