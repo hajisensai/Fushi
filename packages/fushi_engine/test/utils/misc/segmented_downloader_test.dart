@@ -1604,7 +1604,7 @@ void main() {
       expect(out.readAsBytesSync(), body);
     });
 
-    test('断网时各片同时落进度：进度文件完整，记下每一片（BUG-7043）', () async {
+    test('断网时各片同时落进度：进度文件完整，记下每一片（BUG-7043-update-segment-timeout-drops-progress）', () async {
       const int count = 16;
       const int partBytes = 1000;
       final Uint8List body = _payload(count * partBytes);
