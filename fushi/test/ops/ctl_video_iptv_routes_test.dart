@@ -336,7 +336,18 @@ void main() {
 
     final OpUndoOutcome outcome = await undo(done);
     expect(outcome.status, OpUndoStatus.done, reason: outcome.message);
-    expect(await dump(), before);
+    final Map<String, List<String>> after = await dump();
+    // A 离开这次新建的合集要留移出墓碑：合集可能已经同步出去，没有它对端会把成员并回来。
+    expect(
+      after.remove(db.collectionMemberTombstones.actualTableName),
+      <Matcher>[
+        allOf(
+          contains('collection_name: tv, '),
+          contains('entry_key: ${uids['A']}, '),
+        ),
+      ],
+    );
+    expect(after, before);
     expect(cover.readAsBytesSync(), fakeJpegBytes());
     expect(
       (await VideoProgressStore.of(
