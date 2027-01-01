@@ -91,13 +91,17 @@ begin
 end;
 
 { A drive or share root, a relative path or a folder holding the program can
-  only mean a damaged setting. }
+  only mean a damaged setting. Right under the user's own folder (or the OneDrive
+  folder, or wherever Documents lives) "documents" is the real Documents folder. }
 function IsUsableDataRoot(const Root: String): Boolean;
 begin
   Result := (Length(Root) > 3) and
     ((Copy(Root, 2, 2) = ':\') or (Copy(Root, 1, 2) = '\\')) and
     (Pos('\..', Root) = 0) and
     (not IsSameOrAncestorDir(Root, ExpandConstant('{app}'))) and
+    (not IsSameOrAncestorDir(Root, GetEnv('USERPROFILE'))) and
+    (not IsSameOrAncestorDir(Root, GetEnv('OneDrive'))) and
+    (not IsSameOrAncestorDir(Root, ExtractFileDir(ExpandConstant('{#FushiDocumentsDir}')))) and
     DirExists(Root);
 end;
 
@@ -123,6 +127,10 @@ begin
     if Root <> '' then
     begin
       if not IsUsableDataRoot(Root) then
+        Exit;
+      { Settings can name a folder this library was never in (copied from another
+        computer, a different disk under the same letter). The database proves it. }
+      if not FileExists(AddBackslash(Root) + 'support\fushi.db') then
         Exit;
       DataFolder := Root;
       AddDataTarget(AddBackslash(Root) + 'documents');
@@ -297,33 +305,43 @@ begin
   RemoveDir(Dir);
 end;
 
+{ A folder that cannot be looked at counts as a link: links are never entered. }
+function IsLink(const Dir: String): Boolean;
+var
+  Rec: TFindRec;
+begin
+  Result := True;
+  if FindFirst(Dir, Rec) then
+  begin
+    Result := (Rec.Attributes and ReparsePoint) <> 0;
+    FindClose(Rec);
+  end;
+end;
+
 { Returns the first folder that could not be removed completely, or ''. }
 function DeleteUserData(): String;
 var
   Index: Integer;
   Target: String;
-  Rec: TFindRec;
 begin
   Result := '';
   DeletedBytes := 0;
   for Index := 0 to GetArrayLength(DataTargets) - 1 do
   begin
     Target := DataTargets[Index];
-    if FindFirst(Target, Rec) then
-    begin
-      FindClose(Rec);
-      if (Rec.Attributes and ReparsePoint) <> 0 then
-        RemoveDir(Target)
-      else
-        DeleteDataTree(LongPath(Target));
-    end;
+    if IsLink(Target) then
+      RemoveDir(Target)
+    else
+      DeleteDataTree(LongPath(Target));
     if DirExists(Target) then
     begin
       Log('Data not fully deleted: ' + Target);
       if Result = '' then
         Result := Target;
     end;
-    { The container goes only when nothing else is left in it. }
-    RemoveDir(ExtractFileDir(Target));
+    { The container goes only when nothing else is left in it. RemoveDir takes a
+      link away even when the folder behind it is not empty, so links stay. }
+    if not IsLink(ExtractFileDir(Target)) then
+      RemoveDir(ExtractFileDir(Target));
   end;
 end;

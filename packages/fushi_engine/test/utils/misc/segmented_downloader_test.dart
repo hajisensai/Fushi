@@ -1604,6 +1604,87 @@ void main() {
       expect(out.readAsBytesSync(), body);
     });
 
+    test('断网时各片同时落进度：进度文件完整，记下每一片（BUG-7043）', () async {
+      const int count = 16;
+      const int partBytes = 1000;
+      final Uint8List body = _payload(count * partBytes);
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = body;
+      final List<StreamController<List<int>>> live =
+          <StreamController<List<int>>>[];
+      await expectLater(
+        SegmentedDownloader(
+          plan: DownloadPlan.ranged(
+            urls: const <String>['https://a/pack.zip'],
+            totalBytes: body.length,
+            partSize: partBytes,
+            version: 'v1',
+          ),
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          concurrency: count,
+          maxAttemptsPerPart: 1,
+          retryBackoff: (int _) => Duration.zero,
+          open: (Uri uri, Map<String, String> headers) async {
+            final ResumableDownloadResponse r = await host.open(uri, headers);
+            unawaited(r.stream.drain<void>());
+            final int index = live.length;
+            if (index >= count) throw const SocketException('offline');
+            final StreamController<List<int>> c = StreamController<List<int>>();
+            live.add(c);
+            // 位数各不相同，叠写出来的 JSON 必然是坏的。
+            c.add(body.sublist(0, 1 + index * index));
+            if (live.length == count) {
+              Timer(const Duration(milliseconds: 50), () {
+                for (final StreamController<List<int>> s in live) {
+                  s.addError(const SocketException('offline'));
+                  unawaited(s.close());
+                }
+              });
+            }
+            return ResumableDownloadResponse(
+              statusCode: r.statusCode,
+              headers: r.headers,
+              stream: c.stream,
+            );
+          },
+        ).download(),
+        throwsA(isA<SegmentedDownloadPartException>()),
+      );
+      expect(await SegmentedDownloader.hasSavedProgress(progress()), isTrue);
+      final Map<String, dynamic> saved =
+          json.decode(await progress().readAsString()) as Map<String, dynamic>;
+      expect(saved['parts'], hasLength(count));
+    });
+
+    test('续不上的旧进度当场删掉，不被当成已收过字节', () async {
+      await progress().writeAsString(
+        json.encode(<String, Object?>{
+          'version': 1,
+          'totalBytes': 200,
+          'planVersion': 'old',
+          'parts': <String, int>{'0': 50},
+        }),
+      );
+      expect(await SegmentedDownloader.hasSavedProgress(progress()), isTrue);
+      await expectLater(
+        SegmentedDownloader(
+          plan: onePlan(100),
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          concurrency: 1,
+          maxAttemptsPerPart: 1,
+          retryBackoff: (int _) => Duration.zero,
+          open: (Uri _, Map<String, String> _) async =>
+              throw const SocketException('offline'),
+        ).download(),
+        throwsA(isA<SegmentedDownloadPartException>()),
+      );
+      expect(await SegmentedDownloader.hasSavedProgress(progress()), isFalse);
+    });
+
     test('正文中途断流：已写前缀记成已收，重试从断点续，进度不超过总长', () async {
       final Uint8List body = _payload(200);
       final _FakeHost host = _FakeHost()

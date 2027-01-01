@@ -413,9 +413,16 @@ begin
   Md3StyleScene(SetupHeader.Scene, 0, True, WizardForm.ControlsFlipped);
 end;
 
-{ Shown by NextButtonClick next to the path it is about. }
+{ Shown by NextButtonClick next to the path it is about. An update keeps its
+  folder locked only while that folder works: gone (another drive) or not writable,
+  the text asks for a different one, so let the user pick it. }
 procedure ShowLocationProblems(const ProgramProblem, DataProblem: String);
 begin
+  if ProgramProblem <> '' then
+  begin
+    WizardForm.DirEdit.ReadOnly := False;
+    WizardForm.DirBrowseButton.Visible := True;
+  end;
   ProgramError.Caption := ProgramProblem;
   DataError.Caption := DataProblem;
   LayoutStartPage();

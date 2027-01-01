@@ -39,14 +39,24 @@ begin
     Log('UninstallString not updated; Windows will show the stock uninstaller.');
 end;
 
+{ Package managers append their own silent switches to UninstallString: nobody is
+  there to answer, so the screens stay away and the data is kept. }
 function HasUninstallUiSwitch(): Boolean;
 var
   Index: Integer;
 begin
   Result := False;
   for Index := 1 to ParamCount do
+  begin
+    if (CompareText(ParamStr(Index), '/VERYSILENT') = 0) or
+      (CompareText(ParamStr(Index), '/SUPPRESSMSGBOXES') = 0) then
+    begin
+      Result := False;
+      Exit;
+    end;
     if CompareText(ParamStr(Index), '/FUSHIUI') = 0 then
       Result := True;
+  end;
 end;
 
 procedure StyleChoices();

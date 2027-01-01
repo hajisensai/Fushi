@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 
 /// 守卫：卸载界面的「连数据一起删除」只删 Fushi 自己建的目录，且默认保留。
 ///
@@ -50,6 +51,33 @@ void main() {
     );
   });
 
+  test('a chosen folder must be provably a Fushi data folder', () {
+    final String usable = block(
+      read('uninstall_data.iss'),
+      'function IsUsableDataRoot(const Root: String): Boolean;',
+    );
+    // `<个人文件夹>\documents` 就是用户自己的「文档」（Windows 不分大小写）。
+    for (final String own in <String>[
+      "ExpandConstant('{app}')",
+      "GetEnv('USERPROFILE')",
+      "GetEnv('OneDrive')",
+      "ExtractFileDir(ExpandConstant('{#FushiDocumentsDir}'))",
+    ]) {
+      expect(usable, contains('(not IsSameOrAncestorDir(Root, $own)) and'));
+    }
+    expect(
+      block(
+        read('uninstall_data.iss'),
+        'function ReadDataLocations(): Integer;',
+      ),
+      contains(
+        'if not FileExists(AddBackslash(Root) + '
+        "'${AppPaths.dataRootSupportChild}\\$fushiDatabaseFileName') then Exit;",
+      ),
+      reason: '设置里的路径可能来自别的电脑：没有主库就不算 Fushi 的数据',
+    );
+  });
+
   test('a library mixed into Documents is never offered', () {
     final String code = block(
       read('uninstall_data.iss'),
@@ -93,6 +121,25 @@ void main() {
       contains(r"DelTree(Dir + '\*', False, True, False);"),
       reason: 'files of one folder at a time, no blanket recursion',
     );
+    final String all = block(
+      read('uninstall_data.iss'),
+      'function DeleteUserData(): String;',
+    );
+    expect(
+      all,
+      contains(
+        'if IsLink(Target) then RemoveDir(Target) else '
+        'DeleteDataTree(LongPath(Target));',
+      ),
+    );
+    expect(
+      all,
+      contains(
+        'if not IsLink(ExtractFileDir(Target)) then '
+        'RemoveDir(ExtractFileDir(Target));',
+      ),
+      reason: 'RemoveDirectory 删联接不看里面空不空',
+    );
   });
 
   test('data is deleted only after the user picked it', () {
@@ -121,6 +168,22 @@ void main() {
       ),
     );
     expect(RegExp(r'DeleteUserData\(\)').allMatches(ui).length, 1);
+  });
+
+  test('silent switches win over the UI switch', () {
+    final String code = block(
+      read('uninstall_ui.iss'),
+      'function HasUninstallUiSwitch(): Boolean;',
+    );
+    expect(
+      code,
+      contains(
+        "if (CompareText(ParamStr(Index), '/VERYSILENT') = 0) or "
+        "(CompareText(ParamStr(Index), '/SUPPRESSMSGBOXES') = 0) then "
+        'begin Result := False; Exit; end;',
+      ),
+      reason: '包管理器会在 UninstallString 后面追加自己的静默开关',
+    );
   });
 
   test('Windows opens this UI, quiet removal keeps its own command', () {

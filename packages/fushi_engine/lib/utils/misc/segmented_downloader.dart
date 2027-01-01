@@ -410,6 +410,9 @@ class SegmentedDownloader {
     }
     await _preparePartFile();
     _receivedTotal = _store.receivedTotal(plan);
+    // 续不上的旧进度（版本 / 切法变了、读不出来）当场删掉：留着的话 [hasSavedProgress]
+    // 会把它当成「已经收到过字节」，调用方于是一直不肯改走单流。
+    if (_receivedTotal == 0) await _deleteQuietly(progressFile);
     _peakReceived = _receivedTotal;
     onProgress?.call(_receivedTotal, plan.totalBytes);
 
@@ -1017,6 +1020,10 @@ class _ProgressStore {
     }
   }
 
+  /// 落盘排队：断网时各片几乎同时失败、各落一次进度，并发写同一个文件会把两份 JSON
+  /// 叠在一起，读出来是坏的，整份进度作废。
+  final _AsyncLock _persistLock = _AsyncLock();
+
   int receivedOf(int index) => _received[index] ?? 0;
 
   void setReceived(int index, int value) => _received[index] = value;
@@ -1033,11 +1040,17 @@ class _ProgressStore {
     File file,
     DownloadPlan plan,
     Map<String, String> validators,
-  ) async {
+  ) {
     this.validators = Map<String, String>.of(validators);
+    return _persistLock.run(() => _write(file, plan));
+  }
+
+  /// 先写临时文件再改名：写到一半被杀也留着上一份完整的进度。
+  Future<void> _write(File file, DownloadPlan plan) async {
     try {
       await file.parent.create(recursive: true);
-      await file.writeAsString(
+      final File staged = File('${file.path}.tmp');
+      await staged.writeAsString(
         json.encode(<String, Object?>{
           'version': _formatVersion,
           'totalBytes': plan.totalBytes,
@@ -1051,6 +1064,7 @@ class _ProgressStore {
           },
         }),
       );
+      await staged.rename(file.path);
     } catch (_) {
       // 进度落盘失败只影响续传效率，不该中断正在进行的下载。
     }
