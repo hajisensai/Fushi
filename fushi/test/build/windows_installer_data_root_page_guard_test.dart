@@ -7,12 +7,12 @@ import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
 
 import '../helpers/source_guard.dart';
 
-/// 源码守卫：Windows 安装器「数据存储位置」页与 app 首启消费之间的契约。
+/// 源码守卫：Windows 安装器「书库和数据」一行与 app 首启消费之间的契约。
 ///
 /// 两侧靠一个文件名 + 一个位置（`{app}\data_root.bootstrap`）握手，任何一侧改了另一侧
 /// 就静默失效（安装器写了没人读 / app 等一个永远不会出现的文件）——所以把握手点钉死：
 ///  - iss 里的常量与 Dart 常量同值；
-///  - 页面只在全新安装、非静默时出现（`ShouldSkipPage` 走 `WizardSilent` + `IsFreshInstall`）；
+///  - 这一行只在全新安装、非静默时出现（`InitializeWizard` 走 `WizardSilent` + `IsFreshInstall`）；
 ///  - `IsFreshInstall` 的卸载键从 `[Setup] AppId` 派生（手抄会漏掉 `{{`→`{` 转义，
 ///    真值尾部是 `}}`），并兼看新旧两个平台 support 根；
 ///  - 下一步校验：绝对路径 + 可写预检 + 与安装目录不重合/不嵌套 + 目标下无既有
@@ -24,7 +24,7 @@ import '../helpers/source_guard.dart';
 /// （`release-desktop.yml` 没有 `pull_request` 触发），源码守卫是唯一的门。历史教训是
 /// 早期版本只断言「函数体里出现过这些调用」，把 `and` 改成 `or`、把 `Result := False`
 /// 改成 `Result := True`、删掉 `Exit;` 全都保持全绿。所以：条件用**折叠空白后的整式**
-/// 比对，每条校验都断言其后真的跟着 `Result := False;`，早退都断言 `if ... then Exit;`
+/// 比对，每条校验都断言其后真的给出问题文案，早退都断言 `if ... then Exit;`
 /// 成对出现，跨语句的时序用下标比大小。
 ///
 /// `[Code]` 段先按 **Pascal 词法**掩码（[_maskPascalComments]：`{ }` 块注释、`(* *)`、
@@ -117,40 +117,32 @@ void main() {
     );
   });
 
-  test('data root page exists and is only offered on a fresh, non-silent '
-      'install', () {
-    final String code = readCode();
-    expect(
-      code.contains('CreateInputDirPage(wpSelectDir'),
-      isTrue,
-      reason: 'the data root page must follow the install dir page',
+  test('the data row is only offered on a fresh, non-silent install', () {
+    final String init = _collapse(
+      block(readCode(), 'procedure InitializeWizard();'),
     );
-
-    final String skip = block(
-      code,
-      'function ShouldSkipPage(PageID: Integer): Boolean;',
-    );
-    expect(skip.contains('DataRootPage.ID'), isTrue);
     expect(
-      skip.contains(
-        'DataRootPageOffered := (not WizardSilent()) and IsFreshInstall()',
+      init.contains(
+        'DataRootOffered := (not WizardSilent()) and IsFreshInstall();',
       ),
       isTrue,
       reason:
-          'silent installs must skip the page (Inno aborts the whole '
-          'install when a ClickThrough NextButtonClick returns False) and the '
-          'decision must be remembered for ssPostInstall (the uninstall key '
-          'exists by then)',
+          'silent installs must not validate a path nobody chose (a False from '
+          'NextButtonClick aborts the whole install), upgrades must not be '
+          'asked again, and the decision must be remembered for ssPostInstall '
+          '(the uninstall key exists by then)',
     );
-    // 效果断言：算出来的 DataRootPageOffered 必须真的驱动跳过与否。少了这条，
-    // `Result := False;`（=每次升级都弹这页）保持全绿。
     expect(
-      _collapse(skip).contains('Result := not DataRootPageOffered;'),
-      isTrue,
-      reason:
-          'the skip decision must be exactly "not DataRootPageOffered"; '
-          'anything else re-offers the page on upgrades/reinstalls',
+      'DataRootOffered :='.allMatches(readCode()).length,
+      1,
+      reason: 'one decision, made once',
     );
+    final String layout = _maskPascalComments(
+      File('windows/installer/md3_layout.iss').readAsStringSync(),
+    );
+    for (final String control in <String>['DataEdit', 'DataBrowse']) {
+      expect(layout, contains('$control.Visible := DataRootOffered;'));
+    }
   });
 
   test('uninstall key derives from [Setup] AppId and both support roots are '
@@ -203,15 +195,11 @@ void main() {
     );
   });
 
-  test('NextButtonClick validates the data root page and every check really '
-      'rejects', () {
-    final String next = block(
+  test('the data root is validated and every problem really blocks', () {
+    final String branch = block(
       readCode(),
-      'function NextButtonClick(CurPageID: Integer): Boolean;',
+      'function DataRootProblem(const DataRoot: String): String;',
     );
-    final int dataRootBranch = next.indexOf('CurPageID = DataRootPage.ID');
-    expect(dataRootBranch, greaterThan(0));
-    final String branch = next.substring(dataRootBranch);
 
     // 顺序即语义：绝对路径预检必须排在最前——空串 / 相对路径会让后面三条校验落到
     // 当前盘根或 setup 工作目录上「通过」，引导文件照写，直到 app 侧才被无声丢弃。
@@ -264,35 +252,41 @@ void main() {
           'absolute path precheck must accept UNC paths (\\\\server\\share)',
     );
 
-    // 效果断言：每条校验之后必须真的 `Result := False;`，且这一段里不许出现
-    // `Result := True`。只断言「条件出现过」时，把四处 False 全改成 True 也是全绿。
+    // 效果断言：每条校验之后必须真的给出问题文案；空文案 = 放行。
     for (int i = 0; i < starts.length; i++) {
       final int end = i + 1 < starts.length ? starts[i + 1] : branch.length;
-      bool rejects(String needle) =>
-          needle.allMatches(branch, starts[i]).any((Match m) => m.end <= end);
+      final String section = branch.substring(starts[i], end);
       expect(
-        rejects('Result := False;'),
-        isTrue,
-        reason:
-            'check "${conditions[i]}" must reject with Result := False; '
-            'a MsgBox alone only annoys the user and lets the value through',
+        section,
+        contains("Result := CustomMessage('FushiErrData"),
+        reason: 'check "${conditions[i]}" must report a problem',
       );
-      expect(
-        rejects('Result := True'),
-        isFalse,
-        reason: 'check "${conditions[i]}" must not re-allow the value',
-      );
+      expect(section, isNot(contains("Result := ''")));
     }
-    // 前三条各自 Exit;（后面还有校验），最后一条是分支末尾，靠 end 收口。
+    // 前三条各自 Exit;（后面还有校验），最后一条靠 end 收口。
     expect(
-      'Exit;'
-          .allMatches(branch)
-          .where((Match m) => m.end <= starts.last)
-          .length,
+      'Exit;'.allMatches(branch).length,
       starts.length - 1,
       reason:
           'every non-final check must Exit; after rejecting — otherwise a '
           'later check can run on a value an earlier one already rejected',
+    );
+
+    final String next = _collapse(
+      block(
+        readCode(),
+        'function NextButtonClick(CurPageID: Integer): Boolean;',
+      ),
+    );
+    expect(
+      next,
+      contains(
+        'if DataRootOffered then DataProblem := DataRootProblem('
+        'RemoveBackslashUnlessRoot(Trim(DataEdit.Text))); '
+        "if (ProgramProblem = '') and (DataProblem = '') then Exit; "
+        'Result := False;',
+      ),
+      reason: 'a problem in either row must keep Setup on the page',
     );
   });
 
@@ -302,16 +296,11 @@ void main() {
     // `if ... then` 和它的 `Exit;` 必须成对：只断言 if 行时，删掉 Exit; 保持全绿，
     // 而那意味着每一次安装（含升级、含静默）都写引导文件。
     expect(
-      RegExp(r'if not DataRootPageOffered then\s+Exit;').hasMatch(write),
+      RegExp(r'if not DataRootOffered then\s+Exit;').hasMatch(write),
       isTrue,
       reason:
           'the write must bail out when the page was never shown; the `if` '
           'without its `Exit;` writes the bootstrap on every install',
-    );
-    expect(
-      RegExp(r'if DataRootPage = nil then\s+Exit;').hasMatch(write),
-      isTrue,
-      reason: 'do not dereference the page object on an implicit invariant',
     );
     expect(
       RegExp(r"if Target = '' then\s+Exit;").hasMatch(write),
