@@ -19,6 +19,7 @@ import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
 import 'test_flow/test_entry.dart';
 import 'test_flow/test_file_shards.dart';
+import 'test_flow/test_groups.dart';
 
 /// Both hosted app shard jobs resolve the workspace before generating i18n.
 /// Do not repeat that resolution (including example packages) in each batch.
@@ -142,17 +143,21 @@ Future<void> main(List<String> args) async {
   final File jsonLog = File('${outputDir.path}/flutter_test.jsonl');
   final File stderrLog = File('${outputDir.path}/flutter_test_stderr.log');
 
-  // A shard can run as several sequential `flutter test` processes
-  // (--max-suites-per-run, balanced by suite time, see splitIntoBatches);
-  // every other run is one batch of "no explicit files". Each batch's events
-  // are appended to the same log, each starting with the reporter's own
-  // `start` event.
+  // A shard runs as several batches (--max-suites-per-run, balanced by suite
+  // time, see splitIntoBatches); every other run is one batch of "no explicit
+  // files". With --experimental-faster-testing one `flutter test` compiles the
+  // shard and runs each batch in a flutter_tester of its own, --testers of them
+  // at a time (test_flow/test_groups.dart); otherwise each batch is a
+  // `flutter test` of its own, one after another. Each batch's events are
+  // appended to the same log, each starting with the reporter's own `start`
+  // event.
   final List<List<String>> batches = options.fileShard == null
       ? <List<String>>[<String>[]]
       : _shardBatches(
           options.fileShard!,
           timingsPath: options.suiteTimingsPath,
           maxSuitesPerRun: options.maxSuitesPerRun,
+          testers: options.testers,
           sharedLinuxVm:
               Platform.isLinux &&
               options.flutterTestArgs.contains('--experimental-faster-testing'),
@@ -172,11 +177,41 @@ Future<void> main(List<String> args) async {
     );
   }
 
-  final IOSink logSink = jsonLog.openWrite();
+  final bool oneCompile =
+      batches.length > 1 && testArgs.contains('--experimental-faster-testing');
+  // The groups write it themselves.
+  final IOSink? logSink = oneCompile ? null : jsonLog.openWrite();
   final IOSink stderrSink = stderrLog.openWrite();
   final List<FlutterTestRunSummary> summaries = <FlutterTestRunSummary>[];
   int exitCode = 0;
-  for (int i = 0; i < batches.length; i++) {
+  if (oneCompile) {
+    final File groupsFile = File('${outputDir.path}/test_groups.json');
+    writeTestGroups(groupsFile, batches, testers: options.testers);
+    final TestGroupOutput groups = TestGroupOutput(
+      batches,
+      logFile: jsonLog,
+      say: stdout.writeln,
+    );
+    final _TestRun run = await _runFlutterTest(
+      <String>[
+        'test',
+        '--reporter',
+        'json',
+        ...testArgs,
+        for (final List<String> batch in batches) ...batch,
+      ],
+      logSink: logSink,
+      stderrSink: stderrSink,
+      verbose: options.verboseOutput,
+      groups: groups,
+      environment: <String, String>{
+        kTestGroupsVariable: groupsFile.absolute.path,
+      },
+    );
+    exitCode = run.exitCode;
+    summaries.addAll(groups.close());
+  }
+  for (int i = 0; i < batches.length && !oneCompile; i++) {
     if (batches.length > 1) {
       stdout.writeln(
         'Batch ${i + 1}/${batches.length}: '
@@ -199,7 +234,7 @@ Future<void> main(List<String> args) async {
     summaries.add(run.summary);
     if (exitCode == 0) exitCode = run.exitCode;
   }
-  await logSink.close();
+  await logSink?.close();
   await stderrSink.close();
   final int? peak = _peakMb;
   await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
@@ -286,12 +321,15 @@ typedef _TestRun = ({
 });
 
 /// One test process: its stdout lines go to [logSink] (and are returned for
-/// parsing), its stderr to [stderrSink] and our own stderr.
+/// parsing), its stderr to [stderrSink] and our own stderr. With [groups] the
+/// lines go there instead.
 Future<_TestRun> _runFlutterTest(
   List<String> flutterArgs, {
-  required IOSink logSink,
+  required IOSink? logSink,
   required IOSink stderrSink,
   required bool verbose,
+  TestGroupOutput? groups,
+  Map<String, String>? environment,
 }) async {
   // Under the runner of the package this was started in (the app and Flutter
   // packages: flutter test; pure Dart packages: dart test) -- the one rule of
@@ -313,6 +351,7 @@ Future<_TestRun> _runFlutterTest(
     final Process process = await steps.start(
       command.first,
       command.skip(1).toList(),
+      environment: environment,
       shellOnWindows: true,
     );
     final SuiteLoadGuard guard = SuiteLoadGuard(
@@ -324,8 +363,10 @@ Future<_TestRun> _runFlutterTest(
     const Duration reportInterval = Duration(minutes: 1);
     final Timer? progress = Platform.environment['GITHUB_ACTIONS'] == 'true'
         ? Timer.periodic(reportInterval, (_) {
-            final String? line = guard.watch.quietProgress(reportInterval);
-            if (line != null) stderr.writeln(line);
+            final List<String> quiet = groups == null
+                ? <String>[?guard.watch.quietProgress(reportInterval)]
+                : groups.quietProgress(reportInterval);
+            quiet.forEach(stderr.writeln);
           })
         : null;
     final List<String> jsonLines = <String>[];
@@ -338,9 +379,14 @@ Future<_TestRun> _runFlutterTest(
         .transform(const LineSplitter())
         .listen(
           (String line) {
+            if (groups != null) {
+              groups.addLine(line);
+              if (verbose) stdout.writeln(line);
+              return;
+            }
             jsonLines.add(line);
             guard.watch.addLine(line);
-            logSink.writeln(line);
+            logSink!.writeln(line);
             if (verbose) {
               stdout.writeln(line);
             }
@@ -393,7 +439,7 @@ Future<_TestRun> _runFlutterTest(
 Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   List<String> baseArgs,
   List<String> files, {
-  required IOSink logSink,
+  required IOSink? logSink,
   required IOSink stderrSink,
   required bool verbose,
 }) async {
@@ -467,6 +513,7 @@ class _FlutterTestFailureOptions {
     required this.fileShard,
     required this.waitMaxMinutes,
     required this.maxSuitesPerRun,
+    required this.testers,
     required this.suiteTimingsPath,
   });
 
@@ -480,14 +527,29 @@ class _FlutterTestFailureOptions {
   /// default) waits in the queue until admitted.
   final int waitMaxMinutes;
 
-  /// With `--file-shard`: run the shard as sequential `flutter test` processes
-  /// of at most this many suites each (see [splitIntoBatches]); 0 = one run.
+  /// With `--file-shard`: run the shard as batches of at most this many suites,
+  /// each in a process of its own (see [splitIntoBatches]); 0 = one run.
   final int maxSuitesPerRun;
+
+  /// With `--max-suites-per-run` and `--experimental-faster-testing`: how many
+  /// of those processes run at a time (test_flow/test_groups.dart). By default
+  /// what the environment says ([_testersIn]).
+  final int testers;
 
   /// With `--file-shard`: the timing table the partition is balanced by
   /// (test_flow/suite_timings.dart); null = the checked-in one. Every shard
   /// of one run must be given the same table.
   final String? suiteTimingsPath;
+
+  /// main.yml runs this program of whatever pull request it tests, and an older
+  /// one would hand an option it does not know on to `flutter test`.
+  static int _testersIn(Map<String, String> environment) {
+    final String raw = environment['FUSHI_UNIT_TESTERS'] ?? '1';
+    final int? testers = int.tryParse(raw);
+    if (testers != null && testers > 0) return testers;
+    stderr.writeln('Invalid FUSHI_UNIT_TESTERS: $raw');
+    exit(kHeavyUsageExit);
+  }
 
   static _FlutterTestFailureOptions parse(List<String> args) {
     String outputDir = '../.codex-test/flutter-test';
@@ -497,6 +559,7 @@ class _FlutterTestFailureOptions {
     TestFileShard? fileShard;
     int waitMaxMinutes = 0;
     int maxSuitesPerRun = 0;
+    int testers = _testersIn(Platform.environment);
     String? suiteTimingsPath;
 
     for (final String arg in args) {
@@ -536,6 +599,14 @@ class _FlutterTestFailureOptions {
           exit(kHeavyUsageExit);
         }
         maxSuitesPerRun = parsed;
+      } else if (arg.startsWith('--testers=')) {
+        final String raw = arg.substring('--testers='.length);
+        final int? parsed = int.tryParse(raw);
+        if (parsed == null || parsed < 1) {
+          stderr.writeln('Invalid --testers value: $raw');
+          exit(kHeavyUsageExit);
+        }
+        testers = parsed;
       } else if (arg.startsWith('--suite-timings=')) {
         suiteTimingsPath = arg.substring('--suite-timings='.length);
         if (!File(suiteTimingsPath).existsSync()) {
@@ -561,6 +632,17 @@ class _FlutterTestFailureOptions {
       exit(kHeavyUsageExit);
     }
 
+    if (testers > 1 &&
+        (maxSuitesPerRun == 0 ||
+            !flutterTestArgs.contains('--experimental-faster-testing'))) {
+      // Without them there is nothing to run side by side.
+      stderr.writeln(
+        '--testers needs --max-suites-per-run and '
+        '--experimental-faster-testing',
+      );
+      exit(kHeavyUsageExit);
+    }
+
     return _FlutterTestFailureOptions(
       outputDir: outputDir,
       verboseOutput: verboseOutput,
@@ -569,6 +651,7 @@ class _FlutterTestFailureOptions {
       fileShard: fileShard,
       waitMaxMinutes: waitMaxMinutes,
       maxSuitesPerRun: maxSuitesPerRun,
+      testers: testers,
       suiteTimingsPath: suiteTimingsPath,
     );
   }
@@ -585,6 +668,7 @@ List<List<String>> _shardBatches(
   TestFileShard shard, {
   required String? timingsPath,
   required int maxSuitesPerRun,
+  required int testers,
   required bool sharedLinuxVm,
 }) {
   final TestFilePartition partition = appTestFilePartition(
@@ -613,11 +697,17 @@ List<List<String>> _shardBatches(
           selected,
           partition.weights,
           maxSuitesPerRun,
+          testers: testers,
           sharedLinuxVm: sharedLinuxVm,
           startsProcess: (String path) =>
               distSuiteStartsProcess(File(path).readAsStringSync()),
         )
       : <List<String>>[selected];
+  // Longest first: with several testers the batches end close together.
+  batches.sort(
+    (List<String> a, List<String> b) =>
+        partition.predictedMs(b).compareTo(partition.predictedMs(a)),
+  );
   if (batches.length > 1) {
     stdout.writeln(
       'Batches (predicted suite-minutes): '

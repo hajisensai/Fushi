@@ -708,7 +708,7 @@ abstract final class WindowsUpdateHandoff {
     );
   }
 
-  /// [runningCodeVersionDefine] 默认就是编译进本份 `app.so` 的常量，生产路径无需
+  /// [runningCodeVersionDefine] 默认就是编译进本份 `app.so` 的版本（[fushiReleasedBuildVersion]），生产路径无需
   /// 传参；测试用它注入任意「运行中代码版本」。空串 = 未注入 = 该证据不可用。
   /// [isUpdateInProgress] 由 Windows 侧传入（检查更新互斥量 / launcher 进程存活）：
   /// 若当前尚未装到目标版本、但上一轮更新交接仍在运行中，对账静默返回 null，
@@ -716,7 +716,7 @@ abstract final class WindowsUpdateHandoff {
   static Future<WindowsUpdateHandoffResult?> reconcile({
     required File markerFile,
     required String currentVersion,
-    String runningCodeVersionDefine = kFushiBuildVersionDefine,
+    String? runningCodeVersionDefine,
     DateTime? now,
     bool Function(WindowsUpdateHandoffRecord record)? isUpdateInProgress,
   }) async {
@@ -745,7 +745,7 @@ abstract final class WindowsUpdateHandoff {
     // 产物同体，是唯一伪造不了的证据。没有它的历史版本/本地构建行为与旧判据完全
     // 一致。
     final String? runningCodeVersion = normalizeFushiBuildVersion(
-      runningCodeVersionDefine,
+      runningCodeVersionDefine ?? fushiReleasedBuildVersion,
     );
     // 「这条提示是不是已经弹过」的幂等键。优先用代码版本：它来自 `app.so`，
     // `currentVersion` 来自 exe 版本资源，半更新态下两者会指向不同的构建，而这个

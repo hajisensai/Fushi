@@ -214,6 +214,36 @@ void main() {
         }
       },
     );
+
+    test('several testers: no batch is what the others wait for, unless it is '
+        'one suite', () {
+      final Map<String, int> weights = <String, int>{
+        for (int i = 0; i < 40; i++) 'p$i': 500,
+        for (int i = 0; i < 300; i++) 'o$i': 60,
+        'long': 9000,
+      };
+      final List<String> files = weights.keys.toList();
+      final int total = weights.values.reduce((int a, int b) => a + b);
+      List<List<String>> plan(int testers) => planShardBatches(
+        files,
+        weights,
+        150,
+        sharedLinuxVm: true,
+        startsProcess: (String p) => p.startsWith('p'),
+        testers: testers,
+      );
+      int longest(List<List<String>> batches) => batches
+          .where((List<String> b) => b.length > 1)
+          .map(
+            (List<String> b) =>
+                b.fold<int>(0, (int ms, String f) => ms + weights[f]!),
+          )
+          .reduce((int a, int b) => a > b ? a : b);
+      expect(longest(plan(1)), 20000);
+      expect(plan(4).expand((List<String> b) => b), unorderedEquals(files));
+      // A tenth more: batches differ by a suite.
+      expect(longest(plan(4)), lessThanOrEqualTo(total ~/ 8 * 11 ~/ 10));
+    });
   });
 
   group('the real test/ tree', () {

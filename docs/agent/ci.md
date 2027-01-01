@@ -131,7 +131,7 @@ Linux 静态 torrent bridge。规则：
 |---|---|---|
 | 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 点名改动文件的守卫（整条路径，或目录常量拼文件名）+ 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
 | 全量 | `unit-tests` 16 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 带 `full-ci` 标签；进 `main` 的 PR；手动 dispatch；改动清单取不到。改了原生 / 插件集合 / pubspec / `fushi/tool/` / workflow 自身的 PR 2026-12-31 起**不再**自动跑：它跑快门 + 全部包测试 + R8，日志标出「Beyond the fast gate」（本机门对这类 PR 和 fork PR 照旧跑全量） |
-| 合并后 | `release.yml` 的 9 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（PR 上已在同一内容跑绿的部分除外） |
+| 合并后 | `release.yml` 的 9 片单测 + analyze + 3 片包测试 | `develop` / `main` 每次 push（PR 上已在同一内容跑绿的部分除外） |
 
 - **合并后不重跑 PR 已跑绿的内容（2026-12-22）**：`release.yml` 的 `suite-timings-pick` 跑 `tool/ci_reuse_pr_results.py`。
   合并提交的 tree 与 PR 头完全相同、PR 头不落后于 develop、且托管 `main.yml` 在那个头上真的跑绿了，就跳过对应部分：
@@ -148,9 +148,47 @@ Linux 静态 torrent bridge。规则：
   - 包测试会读 `fushi/android/`、`tool/`、`ci/`，这些路径改动时跑全部包测试；这条 `all_packages` 判据由本机门从同一行读取，托管判全量时本机门也跑全部包。
 - **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建（独立 job），默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml`（合并后 `release.yml`）编，三处都监听 `.cargo/config.toml`。
 - **iOS 发布的两次出包没有合并**：签名那次会按描述文件删 entitlement，缺小组件描述文件时还会摘掉小组件扩展，拿它的归档改成侧载包会改变侧载用户拿到的功能。
-- **加分片，不在片内并行（2026-12-30）**：瓶颈是测试步骤本身（全量 9 片时每片 20～27 分钟，准备约 2.5 分钟）。单测 9 → 16 片，快门 `affected-tests` 4 → 6 片；包测试按文件数把最大、第二大的包各放一台，其余一台。试过一片同时跑两批：12 片时多数 11～16 分钟，但两个测试进程加编译器用到 20～25 GB（16 GB 内存 + 11 GB 交换），有一片的 runner 失去响应、一片因换页超时，所以撤掉。
+- **加分片（2026-12-30）**：瓶颈是测试步骤本身（全量 9 片时每片 20～27 分钟，准备约 2.5 分钟）。单测 9 → 16 片，快门 `affected-tests` 4 → 6 片；包测试按文件数把最大、第二大的包各放一台，其余一台（2027-01-01 起 `release.yml` 也这样分）。
+- **一片编一次、几个进程一起跑（2027-01-01）**：见下一节。
 - **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`plan` 只读选一次耗时表（优先沿用最早的 `unit-tests/table`），各片按同一快照分区。第 0 片通过后若仍无记录才写入，和本机门并发时只共享同一 digest 的结果；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时 `ci-required` 内的 `units-green` 步骤（无检出，只读状态，分片总数来自矩阵）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-pr)。
 - **Claude 云端机器**：配好后默认替 GitHub 跑排着队的单测分片，由主人的电脑核对事件日志后写单元状态，托管分片随之跳过；手动跑全量只报告（[cloud-units.md](cloud-units.md)）。
+
+### 一片编一次、几个进程一起跑（2027-01-01）
+
+`--experimental-faster-testing` 把一批 suite 编成一个 dill，放进同一个 `flutter_tester`；里面所有 engine 共用一条 UI 线程，
+所以一批只用得上 4 核里的 1 核多，起子进程、等网络的 suite 更只有两成。12-30 试过同时跑两批 `flutter test`，内存到 20～25 GB
+撤掉了：每个 `flutter test` 编完都不关编译器，3～4 GB 一直占着，而且每批各编一次（4 批约 4 分钟）。
+
+现在一片只有一个 `flutter test`：整片编一次（约 75 秒，峰值 4.4 GB），编译器退出，再同时起 4 个 `flutter_tester`，一个跑完就领
+下一批。补丁是 `ci/patches/flutter-sdk` 的 0007，包装器参数 `--testers=4`，拆输出在 `fushi/tool/test_flow/test_groups.dart`。
+
+- **实测**（4 核 16 GB 的云端机器，9 片里的第 3 片，7914 条用例，表上 22.8 分钟）：连编译 8.9 分钟，编完后 7.3 分钟，整机最高用到 11 GB。
+- **每批最多 75 个文件是为了内存**：进程从约 1.1 GB 起，跑一个文件涨一点。每批 150 个时同一片最高用到 14.6 GB，只剩 1.5 GB，还慢 50 秒。
+  调大前先量内存。
+- **隔离没变**：每批仍是自己的进程，原生崩溃只丢一批，没跑完的批没有结论，按红算。
+- **一批不许拖住整片**：预测时间超过「每个进程该跑的一半」的批再切开。以前起子进程的 suite 全在一批，最长的一批 9.9 分钟。
+- **片数仍是 9**：按当天的表，9 片最慢的一片 7.5 分钟，16 片也要 7.1 分钟，因为最长的一个 suite（`sched_session_queue_test.dart`）就是
+  7.1 分钟，再加片没有用。仓库在个人账号下，同时能用的托管机有限（免费档 20 台），发包时还有各平台的包要编。
+- 在本机量之前先把主机测试库备齐：缺 `fushi_compute` 时有两条用例会一直等到 10 分钟超时，看上去像并行卡死。
+- 事件日志按批整段写，所以 `flutter_test.jsonl` 里看不出先后交错；每个 suite 的耗时仍是它自己的。正在跑的批边跑边写
+  `flutter_test.group-<n>.jsonl`，跑完并入；作业撞上时限时这几份还在，跟着 `unit-test-events-*` 一起上传。
+
+**耗时表取最近 3 次绿的中位数**（`fushi/tool/test_flow/suite_timings.dart`）：原来一次测量直接盖掉旧值。有个 suite 挂死到超时，
+表上成了 41 分钟，于是下一轮它独占一片、1 分钟跑完，另外 8 片各多背 3.5 分钟。现在有失败用例的、进程崩了没跑完的都不计入，单次偏慢也
+不会改变分片。从没绿过的 suite 先记红的那次，第一次绿就替换；旧表里的值说不清绿红，同样处理（表里 `green` 一节只有绿的）。
+
+**2027-01-01 的时间账**（改前是 run 53083306016，改后是按上面实测推算的，托管机 4 个进程同时跑满时可能更慢，等真实 run 核对）：
+
+| 部分 | 改前 | 改后 |
+|---|---|---|
+| 单测最慢一片 | 39.6 分钟 | 约 12 分钟（准备 2.5 + 编译 1.5 + 测试 7.5） |
+| 包测试 | 全绿时约 36 分钟（一台顺序跑） | 三台，最慢的约 16 分钟（`fushi_engine` 本身 12.5） |
+| `checks` | 10.5 分钟 | 不变 |
+
+`fushi_engine` 现在是最长的一台，4 核已经跑满，要再快只能把它按文件拆到两台。
+
+调度器那几份随机模拟（`sched_urgent_*`）和连真 git 的测试没有改短：前者是实打实的计算、热点分散，后者等的是真进程，现在都和别的批
+同时跑，不再各占一整段时间。
 
 ## 过期 run：谁撤、什么时候撤、怎么不饿死（2026-12-31）
 
@@ -231,6 +269,8 @@ Linux 静态 torrent bridge。规则：
 
 - **谁签**：只有主人电脑上的调度器，而且要亲自核对过原始日志：退出码 0、实际执行数、跑的就是这个提交的快照、这一片的每个 suite 都绿。红的、不确定的不签也不写。
 - **什么时候领**：主人电脑上的调度器没有 PR 的份可跑、又有空位时，看 develop 最新一次 push 的 `release.yml`；只有定矩阵的 `suite-timings-pick` 还没开始才领（`local_gate.dart --assist-release`，逻辑在 `fushi/tool/test_flow/release_assist.dart`）。它一开始，签了也没用，正在跑的就停下。develop 上没有公钥，或公钥不是本机那把，连问都不问。
+  - 所以平时省不到时间：push 之后约 16 秒 `suite-timings-pick` 就开始了，主人电脑来不及领，更来不及跑完一片。只有 GitHub 排队很久时
+    才用得上。要它真的省时间，得让每一片开跑前各查一次自己的签名（像 PR 全量的 `unit_status_ci.dart`），这是另一项改动。
 - **在哪跑**：只用主人自己的 Linux 机器，和主人写明了算数的云机（见下）。云机因此不算数时，调度器日志和 `dart tool/heavy.dart --status` 里会写一行 `cloud results are not signed for releases` 和原因，点名缺哪一项。一台能用的都没有时，不问 GitHub，也不建工作区。每个测试文件按 GitHub 的样子在 Linux 上跑一遍（`dist_test.dart --as-hosted`），跳过的测试也必须是 GitHub 自己跳过的；别人的机器、Windows 和 Mac 跑绿的不算，红过一次再绿的也不算。
 - **云机要主人写明才算**：能写信箱的人就能伪造云机传回的日志，所以默认一台都不算。在 `cloud.local.json`、`codex.local.json` 里各写各的 `"boxIsMachinesOnly": true`，意思是主人担保：**能写这个 `box` 仓库的，只有这些云机和本机的调度器；没有任何写代码的云端会话能访问它**，包括自己把 `FUSHI_CLOUD_BOX` 设成它的会话。要信箱单独用一个私有仓库，除云机的定时任务外，不给别的云环境授权。做不到就别写；合用信箱的看下一条。
   - 没写、写 `false`、配置读不出来，都不算；写了但 `box` 与 `sessionBox` 是同一个信箱，也不算。没填 `sessionBox` 不代表没有会话用它。

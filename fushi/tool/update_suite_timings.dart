@@ -16,8 +16,9 @@ import 'test_flow/suite_timings.dart';
 /// * `--shards`: the shard count the prediction at the end is printed for
 ///   (default 4).
 ///
-/// Suites measured in the logs replace their old entry; suites no longer on
-/// disk are dropped; the rest keep their previous time. Arguments are `.jsonl`
+/// A suite's time is the median of its last [kSuiteTimingRuns] green runs;
+/// one with a failed test, or that was cut off, keeps what it had
+/// ([addSuiteTimings]). Suites no longer on disk are dropped. Arguments are `.jsonl`
 /// files or directories searched recursively for them.
 ///
 /// CI runs this after every full run on develop (release.yml `suite-timings`
@@ -51,7 +52,9 @@ Future<void> main(List<String> args) async {
 
   final Map<String, int> bytes = listTestSuiteBytes();
   final Map<String, int> timings = readSuiteTimings(File(tablePath))
-    ..removeWhere((String path, int _) => !bytes.containsKey(path));
+    ..removeWhere((String path, _) => !bytes.containsKey(path));
+  final Map<String, List<int>> greenTimings = readGreenTimings(File(tablePath))
+    ..removeWhere((String path, _) => !timings.containsKey(path));
 
   final List<File> logs = <File>[
     for (final String arg in inputs)
@@ -80,9 +83,12 @@ Future<void> main(List<String> args) async {
       bytes.keys.toSet(),
     );
     stdout.writeln('${log.path}: ${durations.length} suites');
-    for (final MapEntry<String, int> e in durations.entries) {
-      timings[e.key] = roundSuiteTiming(e.value);
-    }
+    addSuiteTimings(
+      timings,
+      greenTimings,
+      durations,
+      green: greenSuitesFromEvents(_readEvents(log), bytes.keys.toSet()),
+    );
     measured += durations.length;
     final Map<String, Set<String>> skipped = suiteSkipsFromEvents(
       _readEvents(log),
@@ -103,6 +109,7 @@ Future<void> main(List<String> args) async {
     out,
     timings,
     hostedSkips: timings.keys.every(skipsRead.contains) ? skips : null,
+    greenTimings: greenTimings,
   );
 
   final Map<String, int> weights = suiteShardWeights(bytes, timings);

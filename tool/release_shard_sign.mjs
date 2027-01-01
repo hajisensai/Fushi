@@ -44,6 +44,8 @@ import { pathToFileURL } from 'node:url';
 
 export const VERSION = 'v1';
 export const PUBLIC_KEY_FILE = 'tool/release_shard_key.pub';
+// The parts of release.yml's tests matrix that are no unit shard, `checks` aside.
+const PACKAGE_PARTS = ['packages-largest', 'packages-second', 'packages-rest'];
 const CONTEXT = /^release-shards\/(\d{1,3})-of-(\d{1,3})$/;
 const DESCRIPTION = /^v1 table=(\d{1,20}) sig=([A-Za-z0-9_-]{86})$/;
 const SPKI = Buffer.from('302a300506032b6570032100', 'hex');
@@ -359,7 +361,7 @@ function main([command, ...rest]) {
           if (!d) return console.log('no proven shard');
           console.log(`::notice title=Signed shards::${total - d.left.length} of ${total} shards proven by our own machines, table ${d.artifact}; left: ${d.left.join(',') || 'none'}`);
           output([
-            `parts=${JSON.stringify(['packages', ...d.left.map(String), 'checks'])}`,
+            `parts=${JSON.stringify([...PACKAGE_PARTS, ...d.left.map(String), 'checks'])}`,
             `artifact=${d.artifact}`,
             ...(d.left.length === 0 ? ['units=none'] : []),
           ]);

@@ -281,10 +281,12 @@ exit 1
         condition,
         contains("needs.tests.outputs.settings_catalog == 'uploaded'"),
       );
-      expect(
-        condition,
-        contains("needs.tests.outputs.packages_passed == 'passed'"),
-      );
+      for (final String group in <String>['largest', 'second', 'rest']) {
+        expect(
+          condition,
+          contains("needs.tests.outputs.packages_${group}_passed == 'passed'"),
+        );
+      }
       expect(condition, contains("needs.build.result == 'success'"));
       expect(condition, isNot(contains('needs.tests.result !=')));
       expect(condition, contains("github.event_name == 'push'"));
@@ -293,6 +295,22 @@ exit 1
       // 写权限只给发布 job，跑全量单测的 tests job 仍只读。
       expect(publishJob, contains('    permissions:\n      contents: write\n'));
       expect(_jobBlock(release, 'tests'), isNot(contains('contents: write')));
+    });
+
+    test('发布 job 上方的说明点全了门控要求的每一片包测试', () {
+      final String release = read('.github/workflows/release.yml');
+      final Set<String> required = <String>{
+        for (final RegExpMatch m in RegExp(
+          r"needs\.tests\.outputs\.packages_(\w+)_passed == 'passed'",
+        ).allMatches(release))
+          m[1]!,
+      };
+      final RegExpMatch? told = RegExp(
+        r'^  #.*三片包测试（packages-([\w /]+)）',
+        multiLine: true,
+      ).firstMatch(release);
+      expect(required, hasLength(3));
+      expect(told?[1]?.split(' / ').toSet(), required);
     });
 
     test('导出器写的文件名与发布脚本读的一致', () {

@@ -319,16 +319,15 @@ Future<({String digest, List<List<String>> shards})> _partition(
   return (digest: p['digest'] as String, shards: shards);
 }
 
-/// Suites per test process. A hosted shard takes 400; its runner has swap, a
-/// cloud machine has 16 GB and none, and the test process and its compiler
-/// grow with every suite: with 400, two of the nine shards lost their test
-/// process with about 1 GB left (2026-12-23).
-const int kCloudSuitesPerRun = 200;
+/// Suites per test process, as on the hosted runners. A cloud machine has 16 GB
+/// and no swap, and the test process grows with every suite: with 400, two of
+/// the nine shards lost theirs with about 1 GB left (2026-12-23).
+const int kCloudSuitesPerRun = 75;
 
 /// The unit-tests job's test command (main.yml "Run unit tests"; the guard
 /// test/tools/cloud_units_test.dart compares the two) without its
-/// `--suite-timings` (the checked-in table is the default) and with batches of
-/// [kCloudSuitesPerRun].
+/// `--suite-timings` (the checked-in table is the default), and one batch at a
+/// time: what the hosted job has in FUSHI_UNIT_TESTERS.
 List<String> cloudUnitCommand({required int index, required int total}) =>
     <String>[
       'run',

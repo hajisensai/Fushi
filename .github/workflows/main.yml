@@ -764,8 +764,9 @@ jobs:
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
   # 2026-12-30 由 9 片改 16 片：瓶颈是测试步骤，9 片时每片 20～27 分钟，准备只占约 2.5 分钟。
-  # 不在一片里同时跑两批：两个测试进程加编译器用到 20～25 GB（16 GB 内存 + 11 GB 交换），
-  # 有的 runner 直接失去响应（run 52708318074、52714429655），日志也留不下来。
+  # 一片里同时跑两批 `flutter test` 用到 20～25 GB（16 GB 内存 + 11 GB 交换），有的 runner 直接失去响应
+  # （run 52708318074、52714429655）：每个都留着自己的编译器（3～4 GB）不放。2027-01-01 起整片只编一次、
+  # 编完编译器就退出，再同时跑 4 批。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   # 每片是一个工作单元：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
   # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
@@ -953,14 +954,17 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       run: sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p
-    # --experimental-faster-testing：本片所有 suite 编成一个 dill、在同一个 flutter_tester
+    # --experimental-faster-testing：本片所有 suite 编成一个 dill、在常驻的 flutter_tester
     # 里各起一个轻量 engine，省掉逐文件串行编译（每文件 1.4–2.3 s），单片 32–46 min → 14–17 min。
     # * PR #2422 时它随机 SIGSEGV（exit 245），根因是 Dart VM 的 JIT 去优化把分配下沉的
     #   Pointer.asTypedList 视图物化成错地址；本仓一律经 package:fushi_ffi_view 建视图绕开
     #   （守卫 fushi/test/build/ffi_typed_list_view_guard_test.dart）。
     # * --concurrency=1：轻量 engine 共用 flutter_tester 唯一的 UI 线程，并发只会让同步重活的
-    #   suite 饿死邻居、撞 30 s 超时（默认并发 2 时 8 片里 5 片因此红），换不来并行。
-    # * --max-suites-per-run=400：一片拆成几个依次跑的 flutter test 进程，为的是隔离——原生崩溃
+    #   suite 饿死邻居、撞 30 s 超时（默认并发 2 时 8 片里 5 片因此红），换不来并行。并行靠下一条。
+    # * FUSHI_UNIT_TESTERS=4（等于 --testers=4；写成环境变量是因为这里跑的是 PR 头，旧分支的包装器
+    #   不认这个参数）：整片只编译一次，编译器退出，再同时起 4 个 flutter_tester 各跑一批
+    #   （ci/patches/flutter-sdk 0007）。实测与内存见 docs/agent/ci.md「一片编一次、几个进程一起跑」。
+    # * --max-suites-per-run=75：一批一个进程，为的是隔离——原生崩溃
     #   只带走一批，某个 suite 漏下的定时器 / 句柄随本批进程退出释放。**不是**因为进程内越跑越慢：
     #   2026-12-08（run 48191363145）逐 suite 实测 / 表值之比每批都约 1.0，后两批 13 分钟、前两批
     #   5.5 分钟只是当时按路径顺序切批，重的 test/srs、test/tools 全落在末尾；现在按耗时均衡切批
@@ -970,11 +974,12 @@ jobs:
       if: ${{ !cancelled() && steps.unit.outputs.run == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
+        FUSHI_UNIT_TESTERS: '4'
       id: tests
       working-directory: fushi
       run: |
         ulimit -c unlimited
-        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
+        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=75 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
     # Flutter GPU 测试（标签 flutter-gpu）要 Impeller + Flutter GPU 开着的 flutter_tester：它在 Linux 上
     # 走 Vulkan，GitHub runner 没有 GPU，用 Mesa 的软件 Vulkan（lavapipe）。上面的分片不带这两个开关
     # （--enable-impeller 会把全部测试换成 Impeller 渲染），这些文件在那里自行跳过、在这里真跑；
@@ -1041,7 +1046,8 @@ jobs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: unit-test-events-${{ matrix.shard }}
-        path: .codex-test/flutter-test/flutter_test.jsonl
+        # flutter_test.group-<n>.jsonl：被强行结束时还没跑完的批（fushi/tool/test_flow/test_groups.dart）。
+        path: .codex-test/flutter-test/flutter_test*.jsonl
         if-no-files-found: warn
         retention-days: 14
 
@@ -1058,14 +1064,14 @@ jobs:
         import json
         from pathlib import Path
 
-        path = Path('.codex-test/flutter-test/flutter_test.jsonl')
-        if not path.is_file():
+        paths = sorted(Path('.codex-test/flutter-test').glob('flutter_test*.jsonl'))
+        if not paths:
             print('No test event log was produced.')
             raise SystemExit(0)
         # A batched shard (--max-suites-per-run) appends several runs to one
         # log; test IDs restart at each run's `start` event.
         runs = [[]]
-        for line in path.read_text(encoding='utf-8').splitlines():
+        for line in (l for p in paths for l in p.read_text(encoding='utf-8').splitlines()):
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:

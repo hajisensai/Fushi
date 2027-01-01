@@ -326,6 +326,7 @@ import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_theme_cross_fade.dart';
+import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/restricted/mihon_feature.dart';
 
 Color? _savedSplashColor;
@@ -434,6 +435,8 @@ void runFushiApp([List<String> args = const <String>[]]) {
       // 第一步（守卫 test/startup/headless_launch_entry_guard_test.dart）。
       await holdHeadlessLaunchUntilUi(binding: binding);
       StartupTimeline.mark('binding+headless-gate');
+      // 转正的包：发布名在随包标签里，必须先于日志头、更新对账等第一个问版本号的人。
+      await loadFushiReleaseLabel();
       // 只在 debug 下生效：build 里读了没订阅的状态就报错。
       AppStateReadAudit.install();
       final bool hiddenTestMode =
