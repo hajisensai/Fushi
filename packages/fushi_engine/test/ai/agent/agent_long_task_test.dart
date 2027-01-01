@@ -731,6 +731,12 @@ void main() {
       );
     });
 
+    test('系统提示：语法、翻译这类学习问题直接回答，不因为没有对应工具拒绝', () {
+      final String prompt = agentSystemPrompt(null);
+      expect(prompt, contains('grammar and sentence analysis'));
+      expect(prompt, contains('never a reason to refuse'));
+    });
+
     test('降级协议：系统提示带 plan__update 完整 schema，JSON 动作同一管线', () async {
       final _Llm llm = _Llm(<AiChatTurn>[
         _reply(
