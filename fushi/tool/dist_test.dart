@@ -32,6 +32,7 @@ import 'test_flow/heavy_offload.dart'
         heavyOffloadConfig,
         heavySourcesRead,
         parseDistTestArgs;
+import 'test_flow/heavy_scope.dart';
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
@@ -222,6 +223,35 @@ Future<void> main(List<String> args) async {
           urgent: urgent,
         );
   if (o.dryRun) exit(_dryRun(o, test));
+  // A change in progress runs its own tests (test_flow/heavy_scope.dart); what
+  // the scheduler starts for CI is nobody's change.
+  if (!o.itest &&
+      o.buildCommand == null &&
+      test?.assistHosted != true &&
+      test?.watchGreen != true) {
+    String? refused;
+    try {
+      refused = heavyScopeCheck(
+        root: repoRoot,
+        cwd: o.analyze
+            ? '$repoRoot/${o.analyzeJob!.dir}'
+            : '$repoRoot/${o.package}',
+        kind: o.analyze ? HeavyScopeKind.analyze : HeavyScopeKind.test,
+        targets: o.analyze
+            ? heavyTargets(o.analyzeJob!.command, 'analyze')
+            : o.paths,
+        broad: heavyBroadReason(args, Platform.environment),
+        environment: Platform.environment,
+        stateDir: heavyStateDir(),
+      );
+    } on FormatException catch (e) {
+      refused = e.message;
+    }
+    if (refused != null) {
+      stderr.writeln('dist_test: $refused');
+      exit(kSchedUsageExit);
+    }
+  }
 
   // Everything this run starts here (a local batch's flutter_tester, a
   // build) ends with this process, however it ends: the Job's kill-on-close
@@ -647,6 +677,9 @@ class DistTestOptions {
       } else if (arg.startsWith('--concurrency=')) {
         final int? n = int.tryParse(arg.substring('--concurrency='.length));
         concurrency = n != null && n >= 1 ? n : null;
+      } else if (arg == kHeavyBroadOption ||
+          arg.startsWith('$kHeavyBroadOption=')) {
+        // heavyBroadReason reads it.
       } else if (isUrgentOption(arg)) {
         urgent = heavyUrgentOption(<String>[arg]);
       } else if (arg.startsWith('--priority=')) {

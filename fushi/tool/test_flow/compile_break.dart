@@ -7,8 +7,11 @@
 /// 2027-01-01 a run of 470 suites spent 46 minutes on sixteen machines, 389
 /// machine minutes, to say one line 318 times.
 ///
-/// The second suite that fails at one place outside itself says it: no other
-/// result is worth waiting for until that line is fixed.
+/// So the first suite that fails at a line of the app or of a package ends the
+/// job: it cannot become green. That is about when the batch's one compile for
+/// all fails, and no compile of its own before the batches go out could say it
+/// sooner. A file under `test/` may be one suite's own helper: two have to fail
+/// there.
 // tests-for-changes: fushi/test/tools/compile_break_test.dart
 library;
 
@@ -33,8 +36,10 @@ class CompileBreak {
 class CompileBreakWatch {
   CompileBreakWatch({this.suitesNeeded = 2});
 
-  /// One suite may be the only user of a helper that is broken.
+  /// Of a file under `test/`.
   final int suitesNeeded;
+
+  static final RegExp _tests = RegExp(r'(^|/)(test|integration_test)/');
 
   final Map<String, Set<String>> _suitesAt = <String, Set<String>>{};
 
@@ -67,7 +72,7 @@ class CompileBreakWatch {
       if (_same(suite, place.replaceFirst(RegExp(r':\d+:\d+$'), ''))) continue;
       final Set<String> at = _suitesAt[place] ??= <String>{};
       at.add(suite);
-      if (at.length >= suitesNeeded) {
+      if (at.length >= suitesNeeded || !_tests.hasMatch(place)) {
         return CompileBreak(place, m[2]!.trim(), at.toList());
       }
     }

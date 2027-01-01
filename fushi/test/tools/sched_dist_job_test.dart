@@ -703,7 +703,7 @@ void main() {
   });
 
   group('test jobs', () {
-    test('code that does not compile ends the job at the second suite that '
+    test('code that does not compile ends the job at the first suite that '
         'says so; a gate waits for every suite (2027-01-01: 389 machine '
         'minutes for one line)', () async {
       makeRepo();
