@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T20:10:16Z",
+ "generatedAt": "2027-01-01T03:38:56Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "99af8b20b9f62bbc8454659f16c97ae039596a21",
-  "seq": 41932
+  "sha": "951dadaaf50b89326e7d1bfdcd50dbf8092edad2",
+  "seq": 41980
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "99af8b20b9f62bbc8454659f16c97ae039596a21",
-  "headSeq": 41932,
+  "headSha": "951dadaaf50b89326e7d1bfdcd50dbf8092edad2",
+  "headSeq": 41980,
   "prs": [
+   6213,
    6212,
    6211,
    6162,
@@ -406,6 +407,10 @@
   ],
   "direct": [
    {
+    "sha": "6a7be9215d6655039245411536689b1a6569c294",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
     "sha": "99af8b20b9f62bbc8454659f16c97ae039596a21",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on efa007e72 [skip ci]"
    },
@@ -578,19 +583,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907870"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306016"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907902"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306015"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907902"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306015"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907902"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306015"
    }
   }
  },
@@ -2296,6 +2301,15 @@
    "mergedAt": "2026-12-31T19:46:55Z",
    "additions": 32,
    "deletions": 4,
+   "labels": []
+  },
+  "6213": {
+   "number": 6213,
+   "title": "集成：3.5.0 测试版前的修复、补译与公告",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T03:38:02Z",
+   "additions": 5046,
+   "deletions": 1858,
    "labels": []
   }
  }
