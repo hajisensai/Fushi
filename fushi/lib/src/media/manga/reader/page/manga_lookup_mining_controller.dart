@@ -877,7 +877,7 @@ final class MangaLookupMiningController {
       return MinePopupResult.failed(outcome, message: described.message);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.onMineFromPopup', e, stack);
-      return const MinePopupResult();
+      return MinePopupResult.error(e);
     } finally {
       // 后端在 mineEntry / 审阅草稿落地时已把卡图读走（草稿库自己拷一份），临时裁图
       // 到这里就没人要了；与阅读器句子音频临时目录同一处理。

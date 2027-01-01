@@ -5069,11 +5069,6 @@ $liveConfigJs
     );
   }
 
-  /// 回看卡片时改卡的结果要回到这个弹窗，不提前收。
-  @override
-  bool get minesWithoutPopup =>
-      _mining.review == null && super.minesWithoutPopup;
-
   /// 本页键盘焦点的单一所有者：所有「把焦点收回正文 [_focusNode]」的回收都走它，
   /// 判据集中在 [_canOwnReaderFocus]。
   ///

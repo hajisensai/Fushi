@@ -8,7 +8,8 @@ import 'package:fushi/src/lookup/source_line_sentence.dart';
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi/src/anki/source_review_session.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, nonVirtual;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -859,11 +860,19 @@ mixin DictionaryPageMixin {
     return inputs == null ? miningCardImage : inputs.cardImage;
   }
 
+  /// 正在回看哪张卡；不是回看为 null。默认读路由上的 [SourceReviewScope]，会话另有来路的
+  /// 宿主覆写。
+  @protected
+  SourceReviewSession? get miningReviewSession =>
+      SourceReviewScope.read(context);
+
   /// 点下「制卡」之后不用再问用户什么、写卡也不再需要弹窗：偏好是「制卡后关闭」时可以当场
   /// 收起弹窗（[MineSettlement.settleOnSubmit]）。去向没定要弹选择、开了「制卡时框选」要出
-  /// 框选页的照旧等结果。
+  /// 框选页的照旧等结果；回看卡片时改卡的结果要回到这个弹窗，也等。
   @protected
+  @nonVirtual
   bool get minesWithoutPopup =>
+      miningReviewSession == null &&
       !asksMiningDestination(ref.read(ankiRepositoryProvider)) &&
       (miningCardImage == null ||
           !screenOcrCardFrameNeeded(
@@ -1268,7 +1277,10 @@ mixin DictionaryPageMixin {
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
-    return MinePopupResult(ankiConnect: r.ankiConnect, note: r.note);
+    // 没动卡也没失败 = 用户在操作单里取消了。
+    return r.ankiConnect
+        ? MinePopupResult.success(note: r.note)
+        : const MinePopupResult.cancelled();
   }
 
   /// BUG-3492：卡还在后台写入 Anki 时的覆盖请求（弹窗显示「已加入」时再点 ✓ / 从

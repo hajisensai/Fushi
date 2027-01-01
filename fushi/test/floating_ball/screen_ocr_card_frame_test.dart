@@ -140,7 +140,10 @@ void main() {
       'noteId': null,
       'cancelled': true,
     });
-    expect(const MinePopupResult().toJson().containsKey('cancelled'), isFalse);
+    expect(
+      const MinePopupResult.told().toJson().containsKey('cancelled'),
+      isFalse,
+    );
   });
 
   test('popup.js：cancelled 回包放回「+」，不走失败提示', () {

@@ -135,7 +135,6 @@ void main() {
     expect(enqueue, greaterThan(0));
     for (final String needle in <String>[
       'advancedSession?.lookupFrame',
-      '_snapshotMiningSubtitles(controller, stillFrameAtMs)',
       // 图片方式 / 不要音频 / 不要图片 / 打码统一经覆盖项解析口（与主机侧沉浸制卡同一个）。
       'resolveVideoMiningMediaChoice(',
       'advancedSession?.takeSnapshotCovering(',
@@ -145,6 +144,21 @@ void main() {
       expect(at, lessThan(enqueue), reason: '$needle 必须在入队前同步读取');
     }
     final String compact = compactCode(maskComments(body));
+    // 卡图字幕与画面时刻由提交那一刻冻结好传进来：组包之后才取，弹窗早关了、视频已续播，
+    // 取到的是后来那句。
+    expect(compact, isNot(contains('_snapshotMiningSubtitles(')));
+    expect(compact, isNot(contains('controller.positionMs')));
+    expect(compact, contains('requiredMiningStillOverlay?stillOverlay,'));
+    final String captured = compactCode(
+      maskComments(
+        methodBody(src, '_VideoMiningInputs? _captureMiningInputs('),
+      ),
+    );
+    expect(
+      captured,
+      contains('_snapshotMiningSubtitles(controller,range.stillFrameAtMs)'),
+    );
+    expect(captured, contains('viewedAtMs:_viewedFrameMs(controller)'));
     expect(compact, contains('omitAudio:omitAudio,'));
     expect(compact, contains('omitCover:omitCover,'));
     expect(compact, contains('stillOverlay:overlay,'));

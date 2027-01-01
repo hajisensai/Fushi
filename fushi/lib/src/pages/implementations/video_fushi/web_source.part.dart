@@ -2941,10 +2941,11 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     _webAudioUserChosen = true;
   }
 
-  /// 画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡。
+  /// 没有本地媒体源，画面也归站点：提交时不截图、不取字幕叠层。
   @override
   bool get minesFromPlayerMedia => false;
 
+  /// 画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡。
   @override
   Future<MinePopupResult> mineEntry(
     Map<String, String> fields, {

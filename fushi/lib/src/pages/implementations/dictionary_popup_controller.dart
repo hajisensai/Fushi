@@ -596,8 +596,8 @@ class DictionaryPopupController extends ChangeNotifier {
   bool isLookupOnScreen(DictionaryPopupLookup lookup) =>
       lookup.entry.visible && isCurrentLookup(lookup.entry, lookup.generation);
 
-  /// 那一次查词还没被别的词顶掉：它那一层还在栈里、没换词（关弹窗时停驻的热槽也算）。
-  /// 制卡据此判断句子草稿还归不归自己。
+  /// 那一次查词还没结束：它那一层还在栈里、没换词；只是暂时没翻出来（对话框期间隐身）也算。
+  /// 关弹窗不算——非热槽层出栈，热槽复位时换了代次。制卡据此判断句子草稿还归不归自己。
   bool holdsLookup(DictionaryPopupLookup lookup) =>
       isCurrentLookup(lookup.entry, lookup.generation);
 

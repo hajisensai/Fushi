@@ -1,6 +1,10 @@
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 
+/// 从点下「+」到内容送到宿主手上的上限（查重 + 取音 + 组字段），应用内弹窗、应用外查词窗与
+/// 「高级制卡」回点共用。到点还没送来就不会来了：如实报失败，并放开为它留着的页面。
+const Duration kMineDeliveryTimeout = Duration(seconds: 45);
+
 /// 查词弹窗发起的一次制卡怎样收尾：发起它的是哪一次查词、卡被收下后弹窗怎么办。
 ///
 /// 制卡 / 覆写要等裁音频、截图、写 Anki，结果回来时用户可能已经关掉弹窗、查了下一个词

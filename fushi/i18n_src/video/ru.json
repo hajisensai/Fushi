@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (через Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "Видео закрыто или сменилось — карточка не создана",
   "video_mine_in_progress": "Создаётся карточек: $count…",
   "video_mine_overwrite_cancelled": "Карточка не сохранена; перезапись отменена",
   "video_mine_overwrite_cancelled_episode": "Серия сменилась; перезапись отменена",

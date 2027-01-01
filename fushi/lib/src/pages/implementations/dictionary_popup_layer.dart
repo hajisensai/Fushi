@@ -973,7 +973,7 @@ Widget parkedRealmPopupLayer({
           ) {},
       onLinkClick: (String query, Rect localRect) {},
       onMineEntry: (Map<String, String> fields) async =>
-          const MinePopupResult(),
+          MinePopupResult.error(),
       onDuplicateCheck: (String expression, String reading, _) async => false,
     ),
   );

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
@@ -5,6 +7,7 @@ import 'package:fushi/src/lookup/overlay_mine_tickets.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/toast_severity.dart';
 
 /// 应用外查词窗：点了「+」就关窗 / 换词，那张卡仍按点下时的例句与委托落地，没落成要说。
 void main() {
@@ -79,7 +82,7 @@ void main() {
   testWidgets('页面被拆、内容一直没来：到点报一次失败', (WidgetTester tester) async {
     send('begin');
     send('commit');
-    await tester.pump(OverlayMineTickets.deliveryTimeout);
+    await tester.pump(kMineDeliveryTimeout);
     expect(messages, hasLength(1));
     expect(tickets.isNotEmpty, isFalse);
   });
@@ -89,8 +92,48 @@ void main() {
     send('commit');
     send('end', failed: true);
     expect(messages, hasLength(1));
-    await tester.pump(OverlayMineTickets.deliveryTimeout);
+    await tester.pump(kMineDeliveryTimeout);
     expect(messages, hasLength(1));
+  });
+
+  testWidgets('窗口还开着：过了时限也不判失败，可能正在页内面板里选', (WidgetTester tester) async {
+    send('begin');
+    await tester.pump(kMineDeliveryTimeout * 2);
+    expect(messages, isEmpty);
+    expect(tickets.claim(payload()), isNotNull);
+    send('end');
+  });
+
+  test('「制卡中」停得比送达时限久', () {
+    expect(
+      mineNoticeDwell(MineToastStatus.pending, hasAction: false),
+      greaterThan(kMineDeliveryTimeout),
+    );
+  });
+
+  test('卡片页面送完再拆时放行的桥，与宿主放行的是同一份', () {
+    final String js = File(
+      'assets/popup/global_lookup_host.js',
+    ).readAsStringSync();
+    final String list = RegExp(
+      r'var DELIVERING_BRIDGES = new Set\(\[([^\]]*)\]\)',
+    ).firstMatch(js)!.group(1)!;
+    expect(
+      RegExp(
+        r"'(\w+)'",
+      ).allMatches(list).map((RegExpMatch m) => m.group(1)).toSet(),
+      PopupBridge.values
+          .where(OverlayMineTickets.servesMining)
+          .map((PopupBridge b) => b.wireName)
+          .toSet(),
+    );
+    expect(
+      js,
+      contains(
+        'var MINE_DELIVERY_TIMEOUT_MS = '
+        '${kMineDeliveryTimeout.inMilliseconds};',
+      ),
+    );
   });
 
   test('路由作废后只放行制卡要用的桥', () {

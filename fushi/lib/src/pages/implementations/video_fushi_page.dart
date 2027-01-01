@@ -116,6 +116,7 @@ import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
 // 只取语义枚举与调色板：视频页的通知一律走左上角 _showOsd，不得用 FushiToast
 // （BUG-931 有守卫），故刻意不 import 整套 toast API。
+import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart' show FushiToastCapsule;
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
@@ -10881,10 +10882,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
       AdvancedMiningSubmission(isCurrent, capture: _captureMiningInputs);
 
-  /// 回看卡片时改卡的结果要回到这个弹窗，不提前收。
+  /// 换集时会话随页面参数传过来，不一定在路由上。
   @override
-  bool get minesWithoutPopup =>
-      _sourceReviewSession == null && super.minesWithoutPopup;
+  SourceReviewSession? get miningReviewSession => _sourceReviewSession;
 
   @override
   Future<QueuedOverwriteReply> onQueueOverwrite(Map<String, String> fields) =>

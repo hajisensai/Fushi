@@ -232,11 +232,13 @@ class _ConfirmRequest {
     this.handoff, {
     required this.prepareFields,
   }) : run = null,
+       host = null,
        fields = const <String, String>{},
        foreignResult = null;
 
   _ConfirmRequest.tap({
     required _MineRun this.run,
+    required AppPopupBridgeHost this.host,
     required this.handoff,
     required this.fields,
     required bool this.foreignResult,
@@ -258,6 +260,13 @@ class _ConfirmRequest {
 
   /// 一键「+」：点下那一刻取定的宿主出口与查词身份。
   final _MineRun? run;
+
+  /// 一键「+」：点下时这一层接着的宿主。走完之前页面按它的制卡能力走
+  /// （[_DeliveringPopupBridgeHost]）。
+  final AppPopupBridgeHost? host;
+
+  /// 一键「+」：内容迟迟不来时收尾的定时器（[kMineDeliveryTimeout]）。
+  Timer? deadline;
 
   /// 一键「+」：是哪个词（`expression` / `reading`）。
   final Map<String, String> fields;
@@ -287,6 +296,24 @@ class _ConfirmRequest {
   }
 }
 
+/// 有「+」还没走完时，这一层向页面申报的能力：此刻挂着的宿主，加上点下那一刻的制卡能力。
+///
+/// 提交之后弹窗可能已经停驻，挂的是什么都不接的空壳；照空壳申报，页面正要送的覆盖、查重、
+/// 已制卡操作就会在 JS 那头被当成「宿主没有这根桥」直接丢掉。桥的实现本来就按点下时的宿主走
+/// （[_MineRun]），申报跟它用同一个来源。
+final class _DeliveringPopupBridgeHost implements PopupBridgeHost {
+  const _DeliveringPopupBridgeHost(this.current, this.atTap);
+
+  final PopupBridgeHost current;
+  final List<PopupBridgeHost> atTap;
+
+  @override
+  bool supports(PopupBridge bridge) =>
+      current.supports(bridge) ||
+      (bridge.group == PopupBridgeGroup.mining &&
+          atTap.any((PopupBridgeHost h) => h.supports(bridge)));
+}
+
 /// 一次制卡此刻要走的宿主出口，与「发起它的那次查词还在不在屏上」。
 typedef _MineRun = ({PopupMiningBridge? mining, MineOriginOnScreen onScreen});
 
@@ -302,15 +329,33 @@ typedef PrepareMineFields =
 /// 拍板台 pr5240a），供 popup.js 把刚制的这张标记为「最新可改」第三态，再点 ✓ 时把
 /// 整个句柄（`noteId` + `noteCollection`）原样送回 `updateEntry` 覆盖而非新建——宿主按
 /// 收藏比对，切换过 Anki 应用 / profile 的旧句柄被拒绝。失败/重复/未配置时为 `null`。
+///
+/// 没有「空结果」：每个构造都说清了结局。没被收下的只有三种——[MinePopupResult.failed]（必带
+/// 原因，由弹窗或 [MineFailureNotice] 说一次）、[MinePopupResult.told]（宿主自己已经说过）、
+/// [MinePopupResult.cancelled]（用户自己放弃）。漏说原因的写法编不过，卡就不会悄悄没了。
 class MinePopupResult {
-  const MinePopupResult({
-    this.ankiConnect = false,
-    this.note,
-    this.duplicate = false,
-  }) : queued = false,
-       cancelled = false,
-       message = null,
-       landed = null;
+  /// 卡已经落进 Anki（或覆盖好了）；[note] 是后端回的句柄，没回为 null。
+  const MinePopupResult.success({this.note})
+    : ankiConnect = true,
+      duplicate = false,
+      queued = false,
+      cancelled = false,
+      hostReported = false,
+      message = null,
+      landed = null;
+
+  /// 没被收下，而原因宿主**已经自己提示过**（OSD / toast / 页面上的结果行）：弹窗不再说第二遍。
+  ///
+  /// [duplicate] 见同名字段。页面可能已经不在、提示没说出口的，不是这一种，用
+  /// [MinePopupResult.failed]。
+  const MinePopupResult.told({this.duplicate = false})
+    : ankiConnect = false,
+      note = null,
+      queued = false,
+      cancelled = false,
+      hostReported = true,
+      message = null,
+      landed = null;
 
   /// 制卡请求已接下、在后台进行（在线视频：抽媒体要时间，弹窗不陪着等）。
   ///
@@ -325,6 +370,7 @@ class MinePopupResult {
       duplicate = false,
       queued = true,
       cancelled = false,
+      hostReported = false,
       message = null,
       landed = null;
 
@@ -341,10 +387,11 @@ class MinePopupResult {
       duplicate = false,
       queued = true,
       cancelled = false,
+      hostReported = false,
       message = null,
       landed = landing.then<MinePopupResult>(
         (MinePopupResult r) => r,
-        onError: (Object _, StackTrace _) => const MinePopupResult(),
+        onError: (Object _, StackTrace _) => const MinePopupResult.told(),
       );
 
   /// 用户自己放弃了这次制卡（截屏识字「制卡时框选」页点了「×」，拍板 EuOLprw_dV）。
@@ -356,6 +403,7 @@ class MinePopupResult {
       duplicate = false,
       queued = false,
       cancelled = true,
+      hostReported = false,
       message = null,
       landed = null;
 
@@ -366,7 +414,7 @@ class MinePopupResult {
   /// 按钮翻回「+」，诱导用户再制一张。判据只在这里。
   factory MinePopupResult.mined(MineOutcome outcome) {
     if (outcome.result != MineResult.queued) {
-      return MinePopupResult(ankiConnect: true, note: outcome.note);
+      return MinePopupResult.success(note: outcome.note);
     }
     final Future<MineOutcome>? landed = outcome.landed;
     if (landed == null) return const MinePopupResult.queued();
@@ -374,7 +422,10 @@ class MinePopupResult {
       landed.then(
         (MineOutcome o) => o.result == MineResult.success
             ? MinePopupResult.mined(o)
-            : MinePopupResult.failed(o),
+            : MinePopupResult.failed(
+                o,
+                message: describeMineOutcome(o).message,
+              ),
       ),
     );
   }
@@ -382,7 +433,7 @@ class MinePopupResult {
   /// BUG-1915：一次**未成功**的制卡结果。
   ///
   /// 此前所有失败结局（重复 / 未配置 / 出错 / addNote 响应丢失）都被压成同一个
-  /// `const MinePopupResult()`，弹窗只能看到 `ankiConnect:false`，于是它无法区分
+  /// 空结果，弹窗只能看到 `ankiConnect:false`，于是它无法区分
   /// 「Anki 明说这张卡已经在库里」和「这次 addNote 的结果根本不知道」。
   ///
   /// 两者该走相反的动作：
@@ -398,14 +449,27 @@ class MinePopupResult {
   /// 漏一处就是漏一个用户可见的表面——用户实报的正是被漏掉的视频页。
   ///
   /// [message] 是给用户看的失败原因（`describeMineOutcome(...).message`，已本地化），
-  /// 弹窗在制卡按钮旁就地显示它；不传则弹窗退回通用的「导出卡片失败」。
-  MinePopupResult.failed(MineOutcome outcome, {this.message})
-    : ankiConnect = false,
+  /// 弹窗在制卡按钮旁就地显示它，弹窗已不在就由 [MineFailureNotice.settle] 提示。必传：
+  /// 内容已经交给宿主，这里不说就没有别人会说。
+  MinePopupResult.failed(MineOutcome outcome, {required String message})
+    : message = message.isEmpty ? t.card_export_failed : message,
+      ankiConnect = false,
       note = null,
       duplicate = outcome.result == MineResult.duplicate,
       queued = false,
       cancelled = false,
+      hostReported = false,
       landed = null;
+
+  /// 后端还没给出结局就出错的一次失败（抛异常、前提不满足）。[cause] 是能给用户看的细节，
+  /// 没有就只说「导出卡片失败」。
+  MinePopupResult.error([Object? cause])
+    : this.failed(
+        const MineOutcome(MineResult.error),
+        message: cause == null
+            ? t.card_export_failed
+            : t.card_export_failed_detail(reason: '$cause'),
+      );
 
   /// 旧 `isAnkiConnect` 语义：true 表示制卡后可同步刷新 ✓ 状态。
   final bool ankiConnect;
@@ -431,10 +495,13 @@ class MinePopupResult {
   /// 见 [MinePopupResult.cancelled]。
   final bool cancelled;
 
+  /// 见 [MinePopupResult.told]。
+  final bool hostReported;
+
   /// 见 [MinePopupResult.queuedLanding]：后台写入的结局（没有为 null）；永不以错误完成。
   final Future<MinePopupResult>? landed;
 
-  /// 失败原因（仅 [MinePopupResult.failed] 传入时非空），见那里。
+  /// 失败原因（仅 [MinePopupResult.failed] 非空），见那里。
   ///
   /// 弹窗发起的制卡，失败**只在弹窗里**说一次（宿主只在被收下时弹 toast）：此前
   /// 宿主另弹一条 Flutter toast、弹窗再冒一个不带原因的「导出卡片失败。」，同一次失败
@@ -454,6 +521,7 @@ class MinePopupResult {
     if (duplicate) 'duplicate': true,
     if (queued) 'queued': true,
     if (cancelled) 'cancelled': true,
+    if (hostReported) MineFailureNotice.hostReportedKey: true,
     if (message != null && message!.isNotEmpty) 'message': message,
   };
 
@@ -1746,7 +1814,7 @@ class DictionaryPopupWebViewState
       // 中止、异常、用户取消覆写都必须归还保留的资源。
       handoff?.captured();
       handoff?.settled(landed: landed);
-      request?.settle(const MinePopupResult());
+      request?.settle(const MinePopupResult.told());
       request?.trip?.hostFinished(detached: handoff?.detached ?? false);
       // 有结果要说的早已把「制卡中」换成了结果；还挂着的是没有下文的。宿主还在后台写
       // 就等它写完。
@@ -1936,6 +2004,8 @@ class DictionaryPopupWebViewState
     unawaited(_evaluateCaretBootstrap(controller, generation));
     unawaited(_applyPopupViewportSize());
     _ready = true;
+    // 载入期间宿主换过的能力此刻补上；没换过是 no-op。
+    _offerBridgeCapabilities();
     // 先于结果：词头行一出来就带着宿主的控件，不先画一行再补按钮。
     _pushHostChrome();
     unawaited(_pushInstantScrollPreference());
@@ -2749,7 +2819,7 @@ JSON.stringify((function(){
   /// 超时**只盖到宿主接手为止**——宿主的 Dart 代码一旦在跑（可能在等用户从「已有卡」
   /// 操作单里选），桥就已经回过话了，再计时只会制造假失败。判据见
   /// [ConfirmMineRoundTrip]。
-  static const Duration _kMineRoundTripTimeout = Duration(seconds: 45);
+  static const Duration _kMineRoundTripTimeout = kMineDeliveryTimeout;
 
   /// 在路上的「高级制卡」确认，按一次性随机标识存（[_newConfirmToken]）。热槽可以复用：
   /// 超时的旧回点和其间的普通「+」都不能命中另一笔请求。往返结束即删。
@@ -2829,7 +2899,7 @@ JSON.stringify((function(){
       case 'end':
         final _ConfirmRequest? request = _confirmRequests[id];
         if (request == null || request.trip != null) return;
-        _confirmRequests.remove(id);
+        _forgetTap(id);
         if (!request.claimed) {
           final bool failed = raw['failed'] == true;
           // 弹窗还在、页面也说了就不说第二遍。
@@ -2838,6 +2908,27 @@ JSON.stringify((function(){
         }
         _signalMinesDelivered();
     }
+  }
+
+  /// 一键「+」走完了（或放弃了）：销掉登记，页面能力降回此刻这一层真正接着的。
+  void _forgetTap(String id) {
+    _confirmRequests.remove(id)?.deadline?.cancel();
+    if (mounted && _offerBridgeCapabilities()) _pushResults(forceFull: true);
+  }
+
+  void _armDeliveryDeadline(String id, _ConfirmRequest request) {
+    request.deadline = Timer(kMineDeliveryTimeout, () {
+      // 已经到宿主手上的由宿主收尾，等页面说 end。
+      if (!identical(_confirmRequests[id], request) || request.claimed) return;
+      // 弹窗还开着：用户看得到按钮在转，也可能正在选覆盖哪张，不替他判失败。
+      if (!request.announced && request.run!.onScreen()) {
+        _armDeliveryDeadline(id, request);
+        return;
+      }
+      _forgetTap(id);
+      _closeUndelivered(request, failed: true);
+      _signalMinesDelivered();
+    });
   }
 
   void _beginTapSubmission(String id, Map<dynamic, dynamic> raw) {
@@ -2864,8 +2955,9 @@ JSON.stringify((function(){
       );
       handoff = null;
     }
-    _confirmRequests[id] = _ConfirmRequest.tap(
+    final _ConfirmRequest request = _ConfirmRequest.tap(
       run: _beginMine(),
+      host: widget.host,
       handoff: handoff,
       fields: <String, String>{
         'expression': raw['expression']?.toString() ?? '',
@@ -2873,6 +2965,8 @@ JSON.stringify((function(){
       },
       foreignResult: widget.resourceSource != null,
     );
+    _confirmRequests[id] = request;
+    _armDeliveryDeadline(id, request);
   }
 
   /// 条件允许就现在收起弹窗，并说一声「制卡中」——弹窗没了，页内按钮的状态也看不见了。
@@ -2935,7 +3029,7 @@ JSON.stringify((function(){
     request.handoff
       ?..captured()
       ..settled(landed: false);
-    request.settle(const MinePopupResult());
+    request.settle(const MinePopupResult.told());
     final String term = request.fields['expression'] ?? '';
     if (failed) {
       MineFailureNotice.settle(
@@ -2956,6 +3050,7 @@ JSON.stringify((function(){
     final List<_ConfirmRequest> lost = <_ConfirmRequest>[];
     _confirmRequests.removeWhere((String _, _ConfirmRequest request) {
       if (request.trip != null) return false;
+      request.deadline?.cancel();
       if (!request.claimed) lost.add(request);
       return true;
     });
@@ -3024,7 +3119,7 @@ JSON.stringify((function(){
   // 落盘外字等准备步骤也可能失败。过期的回点已经报过错，不再画第二条提示。
   Map<String, Object?> _failedConfirmation(Object? raw) {
     if (raw is! Map || raw['__fushiConfirmId'] == null) {
-      return const MinePopupResult().toJson();
+      return MinePopupResult.error().toJson();
     }
     final _ConfirmRequest? request = _confirmRequests[raw['__fushiConfirmId']];
     final _MineRun? tapped = request?.run;
@@ -3433,30 +3528,44 @@ JSON.stringify((function(){
 
   /// 只有能力集合改变才重新下发，宿主在 build 中重建的闭包不影响能力。
   /// 输入与布局独立同步；尤其不能因翻页后撤掉触底回调而丢失滚动位。
-  bool _syncBridgeCapabilities(AppPopupBridgeHost previous) {
-    final AppPopupBridgeHost host = widget.host;
-    if (!_ready || identical(previous, host)) return false;
-    bool changed = false;
-    bool rebuildButtons = false;
-    for (final PopupBridge bridge in PopupBridge.values) {
-      if (previous.supports(bridge) == host.supports(bridge)) continue;
-      changed = true;
-      if (bridge.group != PopupBridgeGroup.layout &&
-          bridge.group != PopupBridgeGroup.input) {
-        rebuildButtons = true;
-        break;
-      }
-    }
-    if (changed) {
-      _controller!.evaluateJavascript(source: popupBridgeCapsScript(host));
-    }
-    return rebuildButtons;
+  ///
+  /// 比的是页面手里那一份（[_offeredBridges]）与现在该给的，不比新旧 widget：还有「+」没走完时
+  /// 该给的不只由 widget 决定，走完了再降回去也没有新 widget 可比。返回要不要重画按钮。
+  /// [freshDocument]：刚载入的文档，什么能力都还没收到，必发一次。
+  bool _offerBridgeCapabilities({InAppWebViewController? freshDocument}) {
+    final InAppWebViewController? controller =
+        freshDocument ?? (_ready ? _controller : null);
+    if (controller == null) return false;
+    if (freshDocument != null) _offeredBridges = null;
+    final PopupBridgeHost host =
+        _DeliveringPopupBridgeHost(widget.host, <PopupBridgeHost>[
+          for (final _ConfirmRequest request in _confirmRequests.values)
+            if (request.host case final AppPopupBridgeHost atTap) atTap,
+        ]);
+    final Set<PopupBridge> offer = <PopupBridge>{
+      for (final PopupBridge bridge in PopupBridge.values)
+        if (host.supports(bridge)) bridge,
+    };
+    final Set<PopupBridge>? offered = _offeredBridges;
+    if (offered != null && setEquals(offered, offer)) return false;
+    _offeredBridges = offer;
+    controller.evaluateJavascript(source: popupBridgeCapsScript(host));
+    return offered != null &&
+        PopupBridge.values.any(
+          (PopupBridge bridge) =>
+              offered.contains(bridge) != offer.contains(bridge) &&
+              bridge.group != PopupBridgeGroup.layout &&
+              bridge.group != PopupBridgeGroup.input,
+        );
   }
+
+  /// 已经下发给当前页面文档的能力；null = 还没发过。
+  Set<PopupBridge>? _offeredBridges;
 
   @override
   void didUpdateWidget(DictionaryPopupWebView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final bool rebuildButtons = _syncBridgeCapabilities(oldWidget.host);
+    final bool rebuildButtons = _offerBridgeCapabilities();
     _bindHostChrome();
     _pushHostChrome();
     _bindSentenceContext();
@@ -4490,9 +4599,7 @@ JSON.stringify((function(){
         // Inject the same char caret as the reader (selection.js, a head script,
         // has already defined window.fushiSelection by load-stop). It stays
         // dormant until the reader hands it the cursor on lookup.
-        controller.evaluateJavascript(
-          source: popupBridgeCapsScript(widget.host),
-        );
+        _offerBridgeCapabilities(freshDocument: controller);
         controller.evaluateJavascript(source: _topPullReleaseJs);
         controller.evaluateJavascript(source: _selectionChangeReportJs);
         if (!hostOwnsDictionaryPopupPointerInput) {
@@ -5123,15 +5230,14 @@ JSON.stringify((function(){
         ErrorLogService.instance.log('DictPopupWebview.mineEntry', e, stack);
         if (args.isNotEmpty) return _failedConfirmation(args.first);
       }
-      return const MinePopupResult().toJson();
+      return MinePopupResult.error().toJson();
     },
 
-    // BUG-3652 续：失败回包到达时发起制卡的按钮已被重渲染摘掉（同一层换了词 /
-    // 原地跳转 / 热槽复用），popup.js 不画提示，回这条桥让宿主 toast 一次。
+    // 一键「+」的登记：点下 / 提交 / 走完，见 [_onMineSubmission]。
     PopupBridge.mineSubmission => (args) {
       try {
         _onMineSubmission(args.isNotEmpty ? args[0] : null);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log(
           'DictPopupWebview.mineSubmission',
           e,
@@ -5141,6 +5247,8 @@ JSON.stringify((function(){
       return null;
     },
 
+    // BUG-3652 续：失败回包到达时发起制卡的按钮已被重渲染摘掉（同一层换了词 /
+    // 原地跳转 / 热槽复用），popup.js 不画提示，回这条桥让宿主 toast 一次。
     PopupBridge.mineFailureUnseen => (args) {
       try {
         MineFailureNotice.reportUnseen(args.isNotEmpty ? args[0] : null);
@@ -5228,7 +5336,7 @@ JSON.stringify((function(){
         );
         if (args.isNotEmpty) return _failedConfirmation(args.first);
       }
-      return const MinePopupResult().toJson();
+      return MinePopupResult.error().toJson();
     },
 
     // BUG-3492：卡还在后台写入时的覆盖请求 → 宿主排队，落地后自动覆盖。与
@@ -5353,7 +5461,7 @@ JSON.stringify((function(){
           final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
           final fieldsRaw = data['fields'];
           if (note == null || fieldsRaw is! Map) {
-            return const MinePopupResult().toJson();
+            return MinePopupResult.error().toJson();
           }
           // 覆写同样带上本次「高级制卡」的覆盖项（媒体类调整照样生效；
           // 卡组覆盖对覆写无效——卡留在原卡组）。
@@ -5397,7 +5505,7 @@ JSON.stringify((function(){
           return _failedConfirmation((args.first as Map)['fields']);
         }
       }
-      return const MinePopupResult().toJson();
+      return MinePopupResult.error().toJson();
     },
 
     PopupBridge.miningSchemeDecks => (args) async {
@@ -5454,22 +5562,23 @@ JSON.stringify((function(){
         false,
         ErrorLogService.instance,
         () async {
-          if (args.isNotEmpty &&
-              args[0] is Map &&
-              widget.host.mining?.onDuplicateCheck != null) {
+          if (args.isNotEmpty && args[0] is Map) {
             final data = args[0] as Map;
             final expression = data['expression']?.toString() ?? '';
             final reading = data['reading']?.toString() ?? '';
             if (expression.isEmpty) return false;
             final Object? overrides = data['overrides'];
-            return (_miningFor(expression, reading)?.onDuplicateCheck ??
-                widget.host.mining!.onDuplicateCheck!)(
-              expression,
-              reading,
-              overrides is Map
-                  ? MiningRequestOverrides.fromJson(overrides)
-                  : null,
-            );
+            return await _miningFor(
+                  expression,
+                  reading,
+                )?.onDuplicateCheck?.call(
+                  expression,
+                  reading,
+                  overrides is Map
+                      ? MiningRequestOverrides.fromJson(overrides)
+                      : null,
+                ) ??
+                false;
           }
           return false;
         },

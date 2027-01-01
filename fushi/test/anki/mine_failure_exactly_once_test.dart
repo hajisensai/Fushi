@@ -195,7 +195,7 @@ Widget _host(DictionaryPopupController controller) {
                           ) {},
                       onLinkClick: (String _, Rect __) {},
                       onMineEntry: (Map<String, String> _) async =>
-                          const MinePopupResult(),
+                          const MinePopupResult.told(),
                       mineSettlement: MineSettlement(
                         captureOrigin: () =>
                             controller.captureLookupOnScreen(entry),
@@ -346,13 +346,14 @@ void main() {
 
     test('被收下 / 没有原因 / 已报过的结果不 toast', () {
       for (final Map<String, Object?> reply in <Map<String, Object?>>[
-        const MinePopupResult(
-          ankiConnect: true,
+        const MinePopupResult.success(
           note: AnkiNoteHandle(collection: 'test', noteId: 1),
         ).toJson(),
         const MinePopupResult.queued().toJson(),
         // 已制卡操作单里用户取消：没有要说的话。
-        const MinePopupResult().toJson(),
+        const MinePopupResult.cancelled().toJson(),
+        const MinePopupResult.told().toJson(),
+        const MinePopupResult.told(duplicate: true).toJson(),
         <String, Object?>{'ankiConnect': false, 'hostReported': true},
       ]) {
         expect(

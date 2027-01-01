@@ -27,6 +27,12 @@ typedef _VideoMiningInputs = ({
   /// 提交那一刻的画面；弹窗随后就关、视频续播，制卡时再截就不是这一帧了。null = 制卡时按原来
   /// 的来源取（高级制卡的锁帧 / 不要图片 / 没有可截的画面）。
   Future<Uint8List?>? frame,
+
+  /// 提交那一刻屏幕上的字幕，叠进卡图用；设置不叠 / 不要图片 / 没有字幕时为 null。
+  MiningStillOverlay? stillOverlay,
+
+  /// 提交那一刻看着的画面在哪（没有字幕区间的卡按它回跳）。
+  int? viewedAtMs,
   String episodeScope,
 });
 
@@ -488,12 +494,13 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final AudioCue? anchor =
         _lockedMiningCue ?? _lastLookupCue ?? controller.currentCue;
     final _UntimedAudioAnchor? untimed = _untimedAudioAnchorFor(_lastLookupCue);
+    final VideoMiningRange range = applyVideoMiningOverrides(
+      _resolveVideoMiningRange(controller),
+      overrides,
+    );
     return (
       controller: controller,
-      range: applyVideoMiningOverrides(
-        _resolveVideoMiningRange(controller),
-        overrides,
-      ),
+      range: range,
       lookupCue: _lastLookupCue,
       sentence: _videoMiningText(controller, anchor).sentence,
       sentenceWindow: anchor == null
@@ -506,6 +513,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
       episodeScope: _playingEpisodeScope,
       untimedPending: untimed?.pendingRefinement == null ? null : untimed,
       frame: _captureLookupFrame(controller, overrides),
+      stillOverlay:
+          !_driver.minesFromPlayerMedia || (overrides?.omitImage ?? false)
+          ? null
+          : _snapshotMiningSubtitles(controller, range.stillFrameAtMs),
+      viewedAtMs: _viewedFrameMs(controller),
     );
   }
 
@@ -536,6 +548,12 @@ extension _VideoLookupMining on _VideoFushiPageState {
         );
   }
 
+  /// 提交之后、裁媒体之前换了视频或离开了播放页：那段媒体已经抽不到了。
+  static MinePopupResult _mediaGoneMineFailure() => MinePopupResult.failed(
+    const MineOutcome(MineResult.error),
+    message: t.video_mine_cancelled_media_changed,
+  );
+
   /// 人声检测没跑完的等它跑完，把占位区间换成检测结果；其余原样返回。
   Future<_VideoMiningInputs> _settledInputs(
     _VideoMiningInputs inputs,
@@ -562,6 +580,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       episodeScope: inputs.episodeScope,
       untimedPending: null,
       frame: inputs.frame,
+      stillOverlay: inputs.stillOverlay,
+      viewedAtMs: inputs.viewedAtMs,
     );
   }
 
@@ -604,8 +624,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
   }) async {
     if (fields is AdvancedMineFields) fields.handoff.reserveMedia();
     final VideoPlayerController? controller = _controller;
-    if (controller == null || !_discExtractionAllowed(controller)) {
-      return const MinePopupResult();
+    if (controller == null) return MinePopupResult.error();
+    // 原盘不让抽取的原因已经报过 OSD。
+    if (!_discExtractionAllowed(controller)) {
+      return const MinePopupResult.told();
     }
 
     // 「高级制卡」为这张卡做的调整：必须在首个 await 之前同步读完——视频车道的对话框
@@ -622,11 +644,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
     if (inputs?.untimedPending case final _UntimedAudioAnchor anchor) {
       inputs = await _settledInputs(inputs!, anchor, overrides);
       if (!mounted || !identical(_controller, controller)) {
-        return const MinePopupResult();
+        return _mediaGoneMineFailure();
       }
     }
     if (inputs == null || !identical(inputs.controller, controller)) {
-      return const MinePopupResult();
+      return _mediaGoneMineFailure();
     }
     final VideoMiningRange range = inputs.range;
     final String queuedEpisode = inputs.episodeScope;
@@ -675,6 +697,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
       frozenCurrentFrame: inputs.frame,
+      stillOverlay: inputs.stillOverlay,
+      viewedAtMs: inputs.viewedAtMs,
       awaitLocalLanding: awaitLocalLanding,
       historySnapshot: recordHistory ? historySnapshot : null,
       // 在线视频后台制卡：卡在弹窗返回之后才落地，历史行跟着落地时再写。
@@ -736,8 +760,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
   ) async {
     if (fields is AdvancedMineFields) fields.handoff.reserveMedia();
     final VideoPlayerController? controller = _controller;
-    if (controller == null || !_discExtractionAllowed(controller)) {
-      return const MinePopupResult();
+    if (controller == null) return MinePopupResult.error();
+    // 原盘不让抽取的原因已经报过 OSD。
+    if (!_discExtractionAllowed(controller)) {
+      return const MinePopupResult.told();
     }
 
     // 同 [_onMineEntryImpl]：覆盖项在首个 await 之前同步读完。
@@ -750,11 +776,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
     if (inputs?.untimedPending case final _UntimedAudioAnchor anchor) {
       inputs = await _settledInputs(inputs!, anchor, overrides);
       if (!mounted || !identical(_controller, controller)) {
-        return const MinePopupResult();
+        return _mediaGoneMineFailure();
       }
     }
     if (inputs == null || !identical(inputs.controller, controller)) {
-      return const MinePopupResult();
+      return _mediaGoneMineFailure();
     }
     final VideoMiningRange range = inputs.range;
     final String queuedEpisode = inputs.episodeScope;
@@ -770,6 +796,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
       frozenCurrentFrame: inputs.frame,
+      stillOverlay: inputs.stillOverlay,
+      viewedAtMs: inputs.viewedAtMs,
       updateNote: note,
     );
     if (result.ankiConnect) {
@@ -855,9 +883,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
         controller: controller,
         episodeScope: inputs.episodeScope,
         frame: frame,
-        stillOverlay: omitCover
-            ? null
-            : _snapshotMiningSubtitles(controller, range.stillFrameAtMs),
+        stillOverlay: inputs.stillOverlay,
+        viewedAtMs: inputs.viewedAtMs,
         repo: ref.read(ankiRepositoryProvider),
       ),
     );
@@ -963,7 +990,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       overrides: request.overrides,
       updateNote: note,
       frozenCurrentFrame: request.frame,
-      frozenStillOverlay: request.stillOverlay,
+      stillOverlay: request.stillOverlay,
+      viewedAtMs: request.viewedAtMs,
       detachedFromDialog: true,
     );
   }
@@ -998,6 +1026,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
     String? cueSentence,
     SubtitleTrackTexts? subtitleTracks,
     required Future<bool> speechSubtitle,
+    required MiningStillOverlay? stillOverlay,
+    required int? viewedAtMs,
     MiningRequestOverrides? overrides,
     AnkiNoteHandle? updateNote,
     VideoMiningHistorySnapshot? historySnapshot,
@@ -1009,14 +1039,16 @@ extension _VideoLookupMining on _VideoFushiPageState {
     void Function(String code)? onFailure,
     Future<void> Function()? writeFieldsMedia,
     Future<Uint8List?>? frozenCurrentFrame,
-    MiningStillOverlay? frozenStillOverlay,
     bool detachedFromDialog = false,
     bool awaitLocalLanding = true,
   }) async {
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       onFailure?.call('video_extraction_unavailable');
-      return const MinePopupResult();
+      // 原盘不让抽取的原因已经报过 OSD。
+      return controller == null
+          ? MinePopupResult.error()
+          : const MinePopupResult.told();
     }
     // 调用方等不等这张卡（见 [resolveVideoMineDispatch]）。覆盖已有卡片 / 回看会话要拿到
     // 落卡结果才有意义，恒等待；查词弹窗的新制卡不等（反馈 OeS0m8tLHc：弹窗立刻关、
@@ -1114,7 +1146,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // being viewed now; it must not accidentally link to the start of the film.
     final int sourceStartMs = clipEndMs > clipStartMs
         ? clipStartMs
-        : (controller.positionMs ?? clipStartMs);
+        : (viewedAtMs ?? clipStartMs);
     final int sourceEndMs = clipEndMs > clipStartMs ? clipEndMs : sourceStartMs;
     Future<CardSourceLink?> resolveSourceLink() async {
       final String? fingerprint;
@@ -1211,11 +1243,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
                     } catch (_) {}
                     return null;
                   });
-    final MiningStillOverlay? overlay = detachedFromDialog
-        ? frozenStillOverlay
-        : omitCover
-        ? null
-        : _snapshotMiningSubtitles(controller, stillFrameAtMs);
+    final MiningStillOverlay? overlay = omitCover ? null : stillOverlay;
     // 反馈 OeS0m8tLHc：不陪等的制卡（后台 / 看完再制）失败时，弹窗早就关了、视频在播，
     // 结果卡上的「重试」是唯一的重来入口。用这一次冻结的全部输入（字段 / 区间 / 覆盖项 /
     // 点击当下那一帧）重跑；换集 / 换播放器后区间对不上现在的媒体，不重跑、说一声。
@@ -1251,7 +1279,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 onFailure: onFailure,
                 writeFieldsMedia: writeFieldsMedia,
                 frozenCurrentFrame: currentFrameSnapshot,
-                frozenStillOverlay: overlay,
+                stillOverlay: overlay,
+                viewedAtMs: viewedAtMs,
                 detachedFromDialog: true,
                 awaitLocalLanding: awaitLocalLanding,
               ),
@@ -1543,7 +1572,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
           overwriteKey,
           overwriteAddId,
           fields,
-          const MinePopupResult(),
+          MinePopupResult.error(error),
           failureReason: '$error',
         ),
       );
@@ -1616,30 +1645,37 @@ extension _VideoLookupMining on _VideoFushiPageState {
     String? expression,
     VoidCallback? retry,
   }) {
+    // 结局由谁说：遥控制卡（silent）与页面已关、但有人等着结果的，随结果带回去；其余（页面还在，
+    // 或不陪等的后台制卡）在这里说——后台那张没有别人会说。
+    final bool hostSpeaks = !silent && (mounted || retry != null);
     // BUG-296 / TODO-390：应带句子音频却抽取失败 → 显式 OSD + 中止，不建无音频卡。
     if (res.aborted) {
       onFailure?.call(res.abortReason ?? 'sentence_audio_export_failed');
-      if (mounted && !silent) {
-        final String message = t.card_export_failed_detail(
-          reason:
-              res.abortReason ??
-              (audioFailure == null
-                  ? 'sentence audio export failed'
-                  : 'sentence audio export failed: $audioFailure'),
+      final String message = t.card_export_failed_detail(
+        reason:
+            res.abortReason ??
+            (audioFailure == null
+                ? 'sentence audio export failed'
+                : 'sentence audio export failed: $audioFailure'),
+      );
+      if (!hostSpeaks) {
+        return MinePopupResult.failed(
+          const MineOutcome(MineResult.error),
+          message: message,
         );
-        // 不陪等的制卡（[retry] 非空）：弹窗早关了，结果卡带「重试」。
-        if (retry != null) {
-          _showMineOsd(
-            message,
-            MineToastStatus.failed,
-            retry: retry,
-            term: expression,
-          );
-        } else {
-          _showOsd(message, severity: ToastSeverity.error);
-        }
       }
-      return const MinePopupResult();
+      // 不陪等的制卡（[retry] 非空）：弹窗早关了，结果卡带「重试」。
+      if (retry != null) {
+        _showMineOsd(
+          message,
+          MineToastStatus.failed,
+          retry: retry,
+          term: expression,
+        );
+      } else {
+        _showOsd(message, severity: ToastSeverity.error);
+      }
+      return const MinePopupResult.told();
     }
     // W2a：动图降级为静态帧时可感知 OSD（原因取 GIF 失败摘要，最贴近根因）。
     if (res.degradedToStill && mounted && !silent) {
@@ -1658,17 +1694,22 @@ extension _VideoLookupMining on _VideoFushiPageState {
     if (staged) {
       // 看完再制卡：只是进了待制卡列表。统计 / 历史等写入 Anki 时再记。
       if (outcome.result == MineResult.success) unawaited(_onVideoMineStaged());
-      return const MinePopupResult();
+      return const MinePopupResult.told();
     }
-    final MinePopupResult result =
-        outcome.result == MineResult.success ||
-            outcome.result == MineResult.queued
-        ? MinePopupResult.mined(outcome)
-        : MinePopupResult.failed(outcome);
     // 牌组名由后端随成功结果带回（outcome.deckName，BUG-1549）。
     // overwrite=true（updateNote 非空）→ 收口产 card_overwritten + record=false；
     // 新制 → card_exported + record=true（消息/记账判定统一在 describeMineOutcome）。
     final described = describeMineOutcome(outcome, overwrite: overwrite);
+    final bool accepted =
+        outcome.result == MineResult.success ||
+        outcome.result == MineResult.queued;
+    final MinePopupResult result = accepted
+        ? MinePopupResult.mined(outcome)
+        : hostSpeaks
+        ? MinePopupResult.told(
+            duplicate: outcome.result == MineResult.duplicate,
+          )
+        : MinePopupResult.failed(outcome, message: described.message);
     // 新制成功计入视频统计（dictionarySourceType=video）；覆盖 record=false 故不记账。
     // 本页覆写了 onMineEntry、绕过基类成功分支，故在此显式记账（与 mixin 的
     // recordMined 同一次 DB 写入）。用点击时冻结的库与归属：后台制卡落地时页面可能
@@ -1679,9 +1720,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // State 的 `mounted`，不是 `context.mounted`：后台落地时页面可能早已 unmount，
     // 那时连取 `context` 都会抛（debug FlutterError / release 空检查），落地回调
     // （写制卡历史）就跟着没了，还会记一条假失败。
-    if (!mounted) return result;
+    if (!mounted && accepted) return result;
     // 手机遥控出卡（silent）：结果回给手机，电脑这边不弹 OSD。
-    if (silent) return result;
+    if (!hostSpeaks) return result;
     // TODO-971：制卡成功（card_exported / card_overwritten，含牌组名）走突出 OSD——
     // 居中、更大、停留更久，区别于音量/亮度小角标，避免用户「制卡了没反馈」。
     // describeMineOutcome 早就算出了 status，此前只被拿去选 prominent 布尔、颜色
@@ -1831,6 +1872,7 @@ class _QueuedVideoOverwrite {
     required this.episodeScope,
     required this.frame,
     required this.stillOverlay,
+    required this.viewedAtMs,
     required this.repo,
   });
 
@@ -1851,6 +1893,7 @@ class _QueuedVideoOverwrite {
   /// 排队时的查词画面（高级制卡锁帧或当时截图）；不要图片时 null。
   final Future<Uint8List?>? frame;
   final MiningStillOverlay? stillOverlay;
+  final int? viewedAtMs;
 
   /// 排队时的 Anki 仓库：落地时页面可能已经关了，不经 `ref` 读。
   final BaseAnkiRepository repo;

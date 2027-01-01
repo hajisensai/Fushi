@@ -68,22 +68,15 @@ final class OverlayMineTicket {
   /// 宿主写完（或没写成）：[reply] 是回给页面的结果。
   void settled(Map<String, Object?> reply) => _finish(
     reply['ankiConnect'] == true
-        ? MinePopupResult(
-            ankiConnect: true,
-            note: AnkiNoteHandle.fromMap(reply),
-          )
+        ? MinePopupResult.success(note: AnkiNoteHandle.fromMap(reply))
         : reply['queued'] == true
         ? const MinePopupResult.queued()
-        : const MinePopupResult(),
+        : const MinePopupResult.told(),
   );
 }
 
 /// 应用外查词窗在途的提交，由控制器持有，不随窗口收起 / 换词作废。
 final class OverlayMineTickets {
-  /// 从点下「+」到内容送来的上限（查重 + 取音），与应用内「高级制卡」回点同一个值。卡片的
-  /// iframe 可能在这期间被拆掉，那就再也没有下文，到点如实报失败。
-  static const Duration deliveryTimeout = Duration(seconds: 45);
-
   final Map<String, OverlayMineTicket> _tickets = <String, OverlayMineTicket>{};
 
   /// 制卡途中页面会用到的桥：窗口已经收起、它那次查词已经作废时，只要还有没送完的提交就照常
@@ -119,11 +112,7 @@ final class OverlayMineTickets {
         if (_tickets.containsKey(id)) return;
         final OverlayMineTicket ticket = open(raw);
         _tickets[id] = ticket;
-        // 到点没送来就报失败；已经认领的只是收走登记（页面可能没来得及说 end 就被拆了）。
-        ticket._deadline = Timer(
-          deliveryTimeout,
-          () => _drop(id, failed: true),
-        );
+        _armDeadline(id, ticket);
       case 'commit':
         final OverlayMineTicket? ticket = _tickets[id];
         if (ticket == null || !ticket.pending.settlesOnSubmit) return;
@@ -151,6 +140,20 @@ final class OverlayMineTickets {
     }
   }
 
+  /// 到点没送来就报失败；已经认领的只是收走登记（页面可能没来得及说 end 就被拆了）。
+  void _armDeadline(String id, OverlayMineTicket ticket) {
+    ticket._deadline = Timer(kMineDeliveryTimeout, () {
+      // 窗口还开着：用户看得到按钮在转，也可能正在页内面板里选覆盖哪张，不替他判失败。
+      if (!ticket._claimed &&
+          !ticket._closedEarly &&
+          ticket.pending.originOnScreen()) {
+        _armDeadline(id, ticket);
+        return;
+      }
+      _drop(id, failed: true);
+    });
+  }
+
   void _drop(String id, {required bool failed}) {
     final OverlayMineTicket? ticket = _tickets.remove(id);
     ticket?._deadline?.cancel();
@@ -166,7 +169,7 @@ final class OverlayMineTickets {
         term: ticket._term,
       );
     }
-    ticket._finish(const MinePopupResult());
+    ticket._finish(const MinePopupResult.told());
   }
 
   /// 送来的制卡 / 覆写内容（[fields]）属于哪一次提交；不带标识或已经认领过的返回 null。

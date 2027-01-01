@@ -64,8 +64,7 @@ void main() {
     test('落地成功：结局原样交出', () async {
       final MinePopupResult r = MinePopupResult.queuedLanding(
         Future<MinePopupResult>.value(
-          const MinePopupResult(
-            ankiConnect: true,
+          const MinePopupResult.success(
             note: AnkiNoteHandle(
               collection: AnkiNoteHandle.fushiReviewCollection,
               noteId: 42,
@@ -84,8 +83,7 @@ void main() {
     test('外部或未知收藏的同号笔记不关联本地复习卡，查词事件仍保留', () async {
       const Map<String, String> fields = <String, String>{'expression': '鯨'};
       for (final String? collection in <String?>['com.ichi2.anki', null]) {
-        final MinePopupResult accepted = MinePopupResult(
-          ankiConnect: true,
+        final MinePopupResult accepted = MinePopupResult.success(
           note: AnkiNoteHandle(collection: collection, noteId: 42),
         );
         final LookupMinedCard card = accepted.lookupMinedCard(fields)!;
@@ -129,7 +127,7 @@ void main() {
       return calls;
     }
 
-    const MinePopupResult landed = MinePopupResult(ankiConnect: true);
+    const MinePopupResult landed = MinePopupResult.success();
 
     // 反馈 Pj1CjbIZel：此前只有「新制」接了，给已有卡的词再制一张（已有卡操作）不关弹窗。
     for (final _Outlet outlet in _Outlet.values) {
@@ -170,8 +168,8 @@ void main() {
           for (final AfterMiningPopupAction action
               in AfterMiningPopupAction.values) {
             for (final MinePopupResult rejected in const <MinePopupResult>[
-              MinePopupResult(),
-              MinePopupResult(duplicate: true),
+              MinePopupResult.told(),
+              MinePopupResult.told(duplicate: true),
               MinePopupResult.cancelled(),
             ]) {
               expect(await run(outlet, rejected, action), isEmpty);
@@ -228,7 +226,7 @@ void main() {
 
   // BUG-6937：覆写要等整张卡落地，这期间用户可能已经关掉弹窗、查了下一个词。
   group('在途的制卡落地时只作用于发起它的那次查词', () {
-    const MinePopupResult landed = MinePopupResult(ankiConnect: true);
+    const MinePopupResult landed = MinePopupResult.success();
 
     DictionaryPopupEntry lookup(DictionaryPopupController c, String term) =>
         c.beginTop(

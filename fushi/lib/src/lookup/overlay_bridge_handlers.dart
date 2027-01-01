@@ -903,10 +903,7 @@ Future<void> _handleMineBridge(
         // 回包是 JSON（popup.js 形状）：后台写入的落地结局不在里面，只有同步落卡带句柄。
         // 与应用内制卡走同一收藏判据，不能把外部收藏的同号笔记关联到本地复习库。
         final MinePopupResult result = reply['ankiConnect'] == true
-            ? MinePopupResult(
-                ankiConnect: true,
-                note: AnkiNoteHandle.fromMap(reply),
-              )
+            ? MinePopupResult.success(note: AnkiNoteHandle.fromMap(reply))
             : const MinePopupResult.queued();
         onLookupMined?.call(result.lookupMinedCard(accepted)!);
       }
