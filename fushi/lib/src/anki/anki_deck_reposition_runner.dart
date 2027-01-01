@@ -156,7 +156,7 @@ class AnkiDeckRepositionRunner {
   /// （都有「Default」），而撤销按牌组名挑最近一份快照，混在一起会挑到另一边的。
   static const String kSrsSnapshotFolder = 'srs_reposition';
 
-  final BaseAnkiRepository _repository;
+  final NewCardRepositionTarget _repository;
   final AnkiFrequencyBatchLookup _lookup;
   final Future<String> Function() _frequencySignature;
   final Future<Directory> Function() _snapshotDirectory;
@@ -176,6 +176,9 @@ class AnkiDeckRepositionRunner {
 
   bool get isSupported => _repository.supportsDeckReposition;
 
+  /// 自动重排只许写本机刚制的卡（[NewCardRepositionTarget.repositionCanOverwriteProgress]）；false = 可以整组重排。
+  bool get autoOnlyFreshCards => _repository.repositionCanOverwriteProgress;
+
   static Future<Directory> _defaultSnapshotDirectory(String folder) async {
     final Directory support = await AppPaths.supportRootDirectory();
     final Directory dir = Directory(
@@ -193,8 +196,8 @@ class AnkiDeckRepositionRunner {
   /// ——在读卡、算 rank 之前就挡掉，不白跑一整组词典查询。
   ///
   /// [onlyNoteIds] 非 null = 只给这些 note 的卡找位置、其余卡一张都不写
-  /// （[planFreshCardInsertions]；自动重排必须这样调，见 [apply]）。null = 整组重排
-  /// （手动路径，用户看过预览）。
+  /// （[planFreshCardInsertions]；[autoOnlyFreshCards] 的那一端自动重排必须这样调，见 [apply]）。
+  /// null = 整组重排（手动路径；Fushi 复习的自动重排也走它）。
   Future<AnkiRepositionPlan?> plan({
     required String deckName,
     required AnkiSettings settings,
@@ -392,10 +395,10 @@ class AnkiDeckRepositionRunner {
     AnkiRepositionOnProgress? onProgress,
     bool auto = false,
   }) async {
-    // 自动路径（无人值守、没有预览）只许写本机刚制的卡：已有新卡可能已在别的设备上
+    // 自动路径（无人值守、没有预览）在 Anki 上只许写本机刚制的卡：已有新卡可能已在别的设备上
     // 学过、只是还没同步过来，改它的位置会刷新修改时间，同步时把那边的学习进度覆盖掉
     // （反馈 aA3fKlAm45）。不带可写集合的计划在这里直接拒绝，而不是指望调用方记得。
-    if (auto && plan.writableCardIds == null) {
+    if (auto && autoOnlyFreshCards && plan.writableCardIds == null) {
       throw StateError(
         'Automatic reposition must be limited to freshly mined cards '
         '(plan(onlyNoteIds: ...)); refusing to rewrite existing cards.',

@@ -843,6 +843,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'show_remote_entries',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'srs_anki_migration_settings',
+  // bool（默认 false）：Fushi 复习「制卡后自动按词频重排新卡」，只排「新卡顺序 = 按位置」的牌组（SrsAutoRepositioner）；
+  // Anki 的同类开关在 AnkiSettings.autoRepositionEnabled，互相独立。非凭据、跨设备。
+  'srs_auto_reposition',
   // String（JSON 数组 [{name, query}]，SrsBrowseSavedView）：复习卡片浏览器里用户存的视图
   // （名字 + Anki 搜索语法）。缺省 '' = 没有。非凭据、跨设备（随 Profile / 备份；不进复习同步）。
   'srs_browse_saved_views',

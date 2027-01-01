@@ -5563,6 +5563,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  // Fushi 复习「制卡后自动按词频重排新卡」：只排「新卡顺序 = 按位置」的牌组（SrsAutoRepositioner）。与 Anki 的
+  // 同名开关（AnkiSettings.autoRepositionEnabled）互相独立。默认关：它会改掉手动排好的位置，并产生同步记录。
+  bool get srsAutoReposition => prefOf<bool>('srs_auto_reposition', false);
+
+  Future<void> setSrsAutoReposition({required bool value}) async {
+    await setPref('srs_auto_reposition', value);
+    notifyListeners();
+  }
+
   // 挖词目标 = Fushi 复习时，卡落进哪个 SRS 牌组 / 用哪个笔记类型（SRS 实体 id；
   // 空串 = 默认牌组 / 内置 Fushi 卡片）。id 自带 profileUid，随 Profile 快照走。
   String get srsMiningDeckId => prefOf<String>('srs_mining_deck_id', '');
