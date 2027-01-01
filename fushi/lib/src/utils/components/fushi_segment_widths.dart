@@ -263,12 +263,15 @@ class RenderFushiSegmentRow extends RenderBox
     return _widthsFor(segments, constraints.minWidth, fill: true);
   }
 
+  /// 各段文字都不截断的最小整行宽（收光首选内边距之后）。再窄就只能压文字，
+  /// 宿主据此决定改成横滚（面板页签 `ReaderPanelTabs`）。
   @override
   double computeMinIntrinsicWidth(double height) {
     final List<RenderBox> segments = _segments;
     double sum = _gaps(segments.length);
-    for (final RenderBox c in segments) {
-      sum += c.getMinIntrinsicWidth(height);
+    for (int i = 0; i < segments.length; i++) {
+      final double w = segments[i].getMaxIntrinsicWidth(double.infinity);
+      sum += _extrasInIntrinsic ? math.max(0, w - _extraAt(i)) : w;
     }
     return sum;
   }

@@ -357,6 +357,25 @@ final List<_Control> _controls = <_Control>[
     ),
   ),
   _Control(
+    'AdaptiveSettingsStepperGridRow',
+    (_) => AdaptiveSettingsStepperGridRow(
+      cells: <SettingsStepperCell>[
+        for (final String side in <String>['Top', 'Bottom', 'Left', 'Right'])
+          SettingsStepperCell(
+            id: side,
+            label: side,
+            semanticLabel: '$side margin',
+            value: 4,
+            step: 1,
+            min: 0,
+            max: 50,
+            format: (double v) => v.toStringAsFixed(0),
+            onChanged: _noop,
+          ),
+      ],
+    ),
+  ),
+  _Control(
     'AdaptiveSettingsSliderRow',
     (_) => AdaptiveSettingsSliderRow(
       title: 'Volume',
@@ -556,10 +575,10 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   // Apple 滑条（竖直时按列宽缩圆钮）/ 区间滑条、Apple 分段
   // 主形态与分段控件本体（FushiIntrinsicSize）。
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': 5,
-  // 设置行、分段行、分段条、Apple 选择行（FushiIntrinsicSize /
+  // 设置行、分段行、分段条、Apple 选择行、步进网格行（FushiIntrinsicSize /
   // settingsRowIntrinsicSize）；MD3 选择行的下拉、滑条行的 trailing 与紧凑档
   // 标题都在 AdaptiveSettingsRow 之内。
-  'lib/src/utils/components/settings_shared.dart': 7,
+  'lib/src/utils/components/settings_shared.dart': 8,
 };
 
 final RegExp _layoutBuilderCall = RegExp(r'\bLayoutBuilder\(');

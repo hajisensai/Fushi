@@ -106,12 +106,12 @@ void main() {
 
     expect(source, contains('class VideoQuickSettingsSheet'));
     // 2026-10 重设计（对齐阅读器「阅读设置」面板）：顶部分类页签复用共享的
-    // LibrarySectionTabs（与阅读器 / 库页同一个分区导航组件），手机与桌面同一结构；
+    // ReaderPanelControlledTabs（与小说 / 漫画 / 音乐面板同一个分段组件），手机与桌面同一结构；
     // 不再有「宽窗分栏 / 窄窗 push」两套外壳，也不再有带徽标的大标题页头。
     expect(
       source,
-      contains('LibrarySectionTabs<String>.controlled('),
-      reason: 'categories must use the shared section tabs',
+      contains('ReaderPanelControlledTabs('),
+      reason: 'categories must use the shared panel tabs',
     );
     expect(
       source,
@@ -152,7 +152,7 @@ void main() {
     expect(
       // 去掉空白与尾逗号再比：dart format 按行宽决定是否拆行加尾逗号。
       source.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')'),
-      contains("labelKey:ValueKey<String>('video-settings-cat-\${cat.id}')"),
+      contains("key:ValueKey<String>('video-settings-cat-\${cat.id}')"),
       reason: 'category tabs keep their stable id keys',
     );
     // 详情按选中 id KeyedSubtree，防 Element 复用副作用。
@@ -283,7 +283,7 @@ void main() {
 
     expect(
       source,
-      contains('LibrarySectionTabs<String>.controlled('),
+      contains('ReaderPanelControlledTabs('),
       reason: 'categories render in the shared top section tabs',
     );
     expect(

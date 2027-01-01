@@ -229,7 +229,7 @@ String videoControlItemLabel(
     case VideoControlItem.ocrFrame:
       return t.video_control_ocr_frame;
     case VideoControlItem.statistics:
-      return t.video_stats_title;
+      return t.media_stats_title;
     case VideoControlItem.studyTimer:
       return t.video_control_study_timer;
     case VideoControlItem.volume:

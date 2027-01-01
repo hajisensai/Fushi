@@ -180,6 +180,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         // 查词弹窗换成歌词页主题：Apple 深色档当场生效（app 已是深色时宿主主题
         // 不变、不会发布通知）；MD3 封面取色到达后经宿主通知再换一次。
         _syncDictionaryTheme();
+        _syncPanelInset();
         // 当前句成为歌词模式的第一个阅读单元（此刻不入账，翻走才计）；阅读位置 /
         // 进度读数随即归它所有。
         _settleLyricsCue(_audiobook.controller!);
@@ -197,6 +198,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         notifyPopupBodyWebViewChanged();
         // 查词弹窗立即回到阅读器主题（不等覆盖层卸载后宿主再发布）。
         _syncDictionaryTheme();
+        _syncPanelInset();
         await _exitLyricsMode();
         await _resolveAndApplyProfile(appModelNoUpdate.database);
       }
@@ -1377,7 +1379,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         ReaderHeaderAction(
           icon: FushiIcons.subtitles,
           label: t.video_subtitle_list,
-          onPressed: () => unawaited(showAudiobookCueList(context, ctrl)),
+          onPressed: () => unawaited(_openAudiobookCues()),
         ),
       // 「跳转记录」是布局里的一颗歌词按钮（[LyricsControlItem.jumpHistory]，出厂
       // 在「更多」），不再另外追加，免得 ⋯ 里出现两条。

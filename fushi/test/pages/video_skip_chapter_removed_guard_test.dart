@@ -39,7 +39,7 @@ void main() {
 
     test('shared chapter features stay wired', () {
       expect(src, contains('_buildChapterMarkersOverlay(controller)'));
-      expect(src, contains('_buildChapterSidePanel'));
+      expect(src, contains('_buildChapterList'));
       expect(src, contains('controller.seekToChapter(chapter.index)'));
     });
   });

@@ -8,37 +8,33 @@ import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// 阅读器里的章节抽屉（左侧侧栏，对齐 Mihon / Mangatan 的章节抽屉）。
+/// 阅读器导航面板的「章节」段。
 ///
 /// 列表本体复用作品页那一份 [MangaChapterList]（两处对「已读怎么显示、当前章怎么
-/// 高亮、排序哪个方向」的答案必须一致）。抽屉自己只管三件事：
+/// 高亮、排序哪个方向」的答案必须一致）。本段自己只管三件事：
 ///
 /// - **排序**：新→旧 / 旧→新切换，初值与回写都走全局偏好
 ///   （`manga_chapter_list_newest_first`，作品页同一份）。
-/// - **定位**：打开即把当前章滚进视口；顶栏另有「跳到当前章节 / 顶部 / 底部」。
+/// - **定位**：打开即把当前章滚进视口；顶行另有「跳到当前章节 / 顶部 / 底部」。
 /// - **快速滚动**：可拖动的滚动条，几百话的表直接拖到想去的地方。
 ///
-/// 列表用懒建的 sliver 形态（[MangaChapterList.sliver]）：上千话的在线源以前一开
-/// 抽屉就把每一话都建出来、全部排版（gap-mangamisc-5）。当前章行还没建时由
+/// 列表用懒建的 sliver 形态（[MangaChapterList.sliver]）：上千话的在线源以前一打开
+/// 就把每一话都建出来、全部排版（gap-mangamisc-5）。当前章行还没建时由
 /// [WorkItemListState.jumpTo] 按已建行的行高估位置再精确对齐。
 ///
-/// 顶栏动作默认全部平铺，抽屉放不下时按优先级（排序 > 当前章 > 顶部 > 底部）
+/// 顶行动作默认全部平铺，放不下时按优先级（排序 > 当前章 > 顶部 > 底部）
 /// 从低往高收进「⋯」，测宽与回差复用 [FushiTopBarOverflowFit]。
-class MangaChapterDrawer extends StatefulWidget {
-  const MangaChapterDrawer({
+class MangaChapterPane extends StatefulWidget {
+  const MangaChapterPane({
     required this.entry,
     required this.states,
     required this.initialNewestFirst,
     required this.onChapterTap,
-    required this.onClose,
     super.key,
     this.currentChapterKey,
     this.downloadedChapterKeys = const <String>{},
@@ -56,17 +52,16 @@ class MangaChapterDrawer extends StatefulWidget {
   /// 用户切了排序：宿主写回偏好。
   final ValueChanged<bool>? onNewestFirstChanged;
   final void Function(OnlineMangaChapter chapter) onChapterTap;
-  final VoidCallback onClose;
 
   @override
-  State<MangaChapterDrawer> createState() => _MangaChapterDrawerState();
+  State<MangaChapterPane> createState() => _MangaChapterPaneState();
 }
 
-/// 抽屉标题至少留的宽度（「章节」两三个字）；动作按钮先保它。
-const double _kDrawerTitleMinWidth = 72;
+/// 顶行左侧的当前排序至少留的宽度；动作按钮先保它。
+const double _kSortLabelMinWidth = 72;
 
-class _MangaChapterDrawerState extends State<MangaChapterDrawer>
-    with StateResourceScope<MangaChapterDrawer> {
+class _MangaChapterPaneState extends State<MangaChapterPane>
+    with StateResourceScope<MangaChapterPane> {
   final ScrollController _scroll = ScrollController();
   final GlobalKey<WorkItemListState> _list = GlobalKey<WorkItemListState>(
     debugLabel: 'manga_chapter_rows',
@@ -198,14 +193,14 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
     final ThemeData theme = Theme.of(context);
     final Color foreground = theme.colorScheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints box) {
           final List<FushiToolbarItem> actions = _actions;
-          // 预算 = 整行 - 关闭钮 - 标题保底。
+          // 预算 = 整行 - 排序文字保底。
           final int visible = _fit.visibleFor(
             groups: <List<FushiToolbarItem>>[actions],
-            budget: box.maxWidth - 48 - _kDrawerTitleMinWidth,
+            budget: box.maxWidth - _kSortLabelMinWidth,
           );
           final List<FushiToolbarItem> shown = actions.sublist(0, visible);
           final List<FushiToolbarItem> folded = actions.sublist(visible);
@@ -213,8 +208,12 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
             children: <Widget>[
               Expanded(
                 child: Text(
-                  t.mihon_chapters_title,
-                  style: theme.textTheme.titleMedium,
+                  _newestFirst
+                      ? t.online_work_sort_newest
+                      : t.online_work_sort_oldest,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: foreground,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -227,12 +226,6 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
                   selectedForeground: theme.colorScheme.onSecondaryContainer,
                 ),
               FushiToolbarOverflowButton(items: folded, foreground: foreground),
-              FushiIconButtonControl(
-                key: const ValueKey<String>('manga_chapter_drawer_close'),
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                onPressed: widget.onClose,
-                icon: const FushiIcon(FushiIcons.close),
-              ),
             ],
           );
         },
@@ -247,12 +240,11 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _header(context),
-        const FushiDividerControl(height: 1),
         Expanded(
           child: MangaChapterFastScrollbar(
             controller: _scroll,
             thumbVisibility: true,
-            // 进场窗口：开抽屉时首屏几行错峰淡入，之后（含跳到几百话外的当前章）
+            // 进场窗口：打开时首屏几行错峰淡入，之后（含跳到几百话外的当前章）
             // 直接显示，不让滚出来的每一行都再淡入一次。换序重开窗口。
             child: FushiEntranceScope(
               replayKey: _newestFirst,

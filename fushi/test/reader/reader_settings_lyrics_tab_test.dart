@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -13,15 +14,16 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../helpers/glass_unwrap.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 
-/// 2026-10 阅读设置侧板：「歌词模式」专属分页——歌词模式下置首、按任务分三组、
-/// 版式与边距默认折叠，「当前行高亮色」开关真写穿偏好并触发实时样式更新。
+/// 阅读设置「听书」页的歌词部分：歌词模式下打开直接落歌词子页（按任务分组、版式与
+/// 边距默认折叠），「当前行高亮色」开关真写穿偏好并触发实时样式更新；返回后是「听书」
+/// 页本身。
 Future<AppModel> _testAppModel(WidgetTester tester, FushiDatabase db) async {
   final ThemeNotifier themeNotifier = ThemeNotifier(db, () => const TextTheme())
     ..loadFromPrefsSnapshot(<String, String>{
@@ -47,7 +49,7 @@ Future<AppModel> _testAppModel(WidgetTester tester, FushiDatabase db) async {
 }
 
 void main() {
-  testWidgets('歌词模式：歌词页置首、三组控件、版式默认折叠、高亮色写穿偏好', (WidgetTester tester) async {
+  testWidgets('歌词模式：直达歌词子页、版式默认折叠、高亮色写穿偏好、返回到听书页', (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(1000, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final FushiDatabase db = FushiDatabase.forTesting(
@@ -98,34 +100,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final TabBar tabBar = tester.widget<TabBar>(
-      glassUnwrap<TabBar>(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-          matching: find.byType(TabBar),
-        ),
-      ),
-    );
-    expect(tabBar.controller!.index, 0);
-    expect(
+    final ReaderPanelTabs<int> tabBar = tester.widget<ReaderPanelTabs<int>>(
       find.descendant(
         of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-        matching: find.text(t.lyrics_mode),
+        matching: find.byType(ReaderPanelTabs<int>),
       ),
-      findsOneWidget,
-      reason: '歌词模式下「歌词模式」页置首并默认选中',
+    );
+    expect(
+      tabBar.tabs[tabBar.selected].label,
+      t.settings_destination_listening,
+      reason: '歌词子页住在「听书」页里',
     );
     expect(
       find.text(t.reader_panel_tab_layout),
       findsNothing,
       reason: '歌词页不读正文排版项',
     );
-
-    // 模式切换行 + 三组。
     expect(
-      find.byKey(const ValueKey<String>('fushi_lyrics_mode_toggle')),
+      find.byKey(const ValueKey<String>('reader-settings-sub-page')),
       findsOneWidget,
     );
+
     expect(find.text(t.reader_panel_lyrics_section_text), findsOneWidget);
     expect(find.text(t.lyrics_font_size), findsOneWidget);
     expect(find.text(t.lyrics_text_color), findsOneWidget);
@@ -133,10 +128,13 @@ void main() {
     expect(find.text(t.lyrics_blur), findsOneWidget);
 
     // 版式与边距默认折叠：边距行不入树，点标题展开。
-    expect(find.text(t.margin_top), findsNothing);
+    final Finder margins = find.byKey(
+      const ValueKey<String>('reader_lyrics_margins'),
+    );
+    expect(margins, findsNothing);
     await tester.tap(find.text(t.reader_panel_lyrics_section_layout));
     await tester.pumpAndSettle();
-    expect(find.text(t.margin_top), findsOneWidget);
+    expect(margins, findsOneWidget);
     expect(find.text(t.lyrics_vertical_writing), findsOneWidget);
 
     // 当前行高亮色：开 = 写入不透明自定义色并触发实时样式更新；关 = 回哨兵 0。
@@ -169,6 +167,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(ReaderFushiSource.instance.lyricsSweep, isFalse);
     expect(styleChanges, greaterThan(before));
+
+    // 返回：子页收起，回到「听书」页，模式切换行在那里。
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('reader-settings-sub-page')),
+        matching: find.byIcon(FushiIcons.back),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('reader-settings-sub-page')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('fushi_lyrics_mode_toggle')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -207,8 +222,7 @@ void main() {
                     onExitReader: () {},
                     ref: ref,
                     isFushiReader: true,
-                    // 2026-10-09（#2024）起有声书面板不再有「设置」子页签，高亮组在
-                    // 「阅读设置 › 有声书」页（与阅读器快捷键同一入口：直开 audiobook 子页）。
+                    // 高亮组在「听书」页；sheet 形态的 audiobook 子页是同一份内容。
                     initialSubPage: 'audiobook',
                     onStyleChanged: () async => styleChanges++,
                     onThemeChanged: () async {},
@@ -227,12 +241,18 @@ void main() {
 
     // 底色：关 → 偏好落 false。
     expect(ReaderFushiSource.instance.audioHighlightBackground, isTrue);
+    await tester.ensureVisible(
+      switchIn('reader_audio_highlight_background').first,
+    );
     await tester.tap(switchIn('reader_audio_highlight_background').first);
     await tester.pumpAndSettle();
     expect(ReaderFushiSource.instance.audioHighlightBackground, isFalse);
 
     // 字色：开 → 写入不透明颜色；关 → 回哨兵 0。
     expect(ReaderFushiSource.instance.audioHighlightTextColor, 0);
+    await tester.ensureVisible(
+      switchIn('reader_audio_highlight_text_color').first,
+    );
     await tester.tap(switchIn('reader_audio_highlight_text_color').first);
     await tester.pumpAndSettle();
     final int stored = ReaderFushiSource.instance.audioHighlightTextColor;
@@ -248,74 +268,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(ReaderFushiSource.instance.lyricsSweep, isFalse);
     expect(styleChanges, greaterThanOrEqualTo(4));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('书籍模式：没有有声书时不出歌词页，默认落「主题与字体」并有实时预览', (WidgetTester tester) async {
-    await tester.binding.setSurfaceSize(const Size(1000, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final FushiDatabase db = FushiDatabase.forTesting(
-      DatabaseConnection(NativeDatabase.memory()),
-    );
-    final AppModel model = await _testAppModel(tester, db);
-    final ReaderSettings? previous = ReaderFushiSource.readerSettings;
-    ReaderFushiSource.readerSettings = ReaderSettings(db)
-      ..applyPrefsSnapshot(const <String, String>{});
-    addTearDown(() => ReaderFushiSource.readerSettings = previous);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          platformServicesProvider.overrideWithValue(testPlatformServices()),
-          appProvider.overrideWith((Ref ref) => model),
-        ],
-
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          // 与生产三个入口同一装配：歌词高亮色的 flutter_colorpicker 仍是旧 SDK
-          // Material（hex 输入框要旧 Material 祖先），靠根上的兼容桥读到主题。
-          builder: (BuildContext context, Widget? child) =>
-              LegacyDesignCompatibility(child: child!),
-          home: Scaffold(
-            body: Consumer(
-              builder: (BuildContext context, WidgetRef ref, _) =>
-                  ReaderQuickSettingsSheet(
-                    controller: null,
-                    toc: const [],
-                    readerProgress: const (1, 3),
-                    onJumpSection: (_, __) async {},
-                    onExitReader: () {},
-                    ref: ref,
-                    isFushiReader: true,
-                    onToggleLyricsMode: () {},
-                    readerPaperColors: () => (
-                      bg: const Color(0xFFF2E8D5),
-                      fg: const Color(0xFF333333),
-                    ),
-                    presentation:
-                        ReaderQuickSettingsPresentation.sideSheetAppearance,
-                    onStyleChanged: () async {},
-                    onThemeChanged: () async {},
-                  ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    // 没有有声书（controller null）且不在歌词模式：歌词页不出现。
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-        matching: find.text(t.lyrics_mode),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('reader_settings_preview')),
-      findsOneWidget,
-    );
-    expect(find.text(t.reader_theme), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

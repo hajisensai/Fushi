@@ -282,10 +282,13 @@ void main() {
         reason: 'atEnd 时已校验通过的 end 必须钳到 total（-1 保持 -1）',
       );
       expect(
-        body.contains("return read + ',' + total + ',' + off + ',' + end;"),
+        body.contains(
+          "return read + ',' + total + ',' + off + ',' + end "
+          "+ (held >= 0 ? ',1' : '');",
+        ),
         isTrue,
         reason:
-            '返回 current,total,start,end 四段（getLastVisibleCharOffset 是三种 mode 都有的'
+            '返回 current,total,start,end 四段，持几何锚时再追加第五段 1（getLastVisibleCharOffset 是三种 mode 都有的'
             '宿主契约，没有「不追加」的旧 shell）',
       );
     });

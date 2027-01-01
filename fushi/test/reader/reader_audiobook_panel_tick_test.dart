@@ -81,12 +81,11 @@ const Duration _second = Duration(seconds: 1);
 const String _cover = 'assets/browser_extension/icon-128.png';
 
 Finder _part(String id) => find.byKey(ValueKey<String>('fushi_audiobook_$id'));
-Finder _textIn(String id, String text) =>
-    find.descendant(of: _part(id), matching: find.text(text));
+String _text(WidgetTester tester, String id) =>
+    tester.widget<Text>(_part(id)).data!;
 FushiSlider _slider(WidgetTester tester) =>
     tester.widget<FushiSlider>(_part('panel_slider'));
-String _time(WidgetTester tester) =>
-    tester.widget<ReaderStatNumber>(_part('time')).value;
+String _time(WidgetTester tester) => tester.widget<Text>(_part('time')).data!;
 
 Widget _host(
   _Controller? ctrl, {
@@ -137,20 +136,17 @@ Future<_Controller> _mount(
 void main() {
   setUpAll(() => LocaleSettings.setLocale(AppLocale.en));
 
-  testWidgets('走时只动进度、时间和概览数字，不重建封面、来源、章节和其他控件', (WidgetTester tester) async {
+  testWidgets('走时只动进度条与读数，不重建封面、来源、章节和其他控件', (WidgetTester tester) async {
     final _Controller ctrl = await _mount(tester);
     const List<String> fixed = <String>[
       'now_playing',
       'cover',
-      'hero_chapter',
       'panel_play',
-      'panel_speed',
-      'overview_card',
-      'overview_listened',
-      'overview_left',
-      'overview_chapter_left',
+      'tool_speed',
+      'sleep_timer',
+      'tool_follow',
       'source_card',
-      'chapters',
+      'list',
     ];
     for (final String id in fixed) {
       expect(_part(id), findsOneWidget, reason: id);
@@ -191,10 +187,9 @@ void main() {
     expect(counts[const ValueKey<String>('fushi_audiobook_panel_slider')], 2);
     expect(_time(tester), '00:12');
     expect(_slider(tester).value, closeTo(0.1, 0.0001));
-    expect(_textIn('remaining', '-01:48'), findsOneWidget);
-    expect(_textIn('overview_listened', '10.0%'), findsOneWidget);
-    expect(_textIn('overview_left', '01:48'), findsOneWidget);
-    expect(_textIn('overview_chapter_left', '00:48'), findsOneWidget);
+    expect(_text(tester, 'remaining'), '01:48 left');
+    expect(_text(tester, 'percent'), '10.0%');
+    expect(_text(tester, 'chapter_left'), '00:48 left');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -218,14 +213,16 @@ void main() {
     ctrl.audiobook.alignmentPath = 'next.srt';
     await tester.pump(_second);
     expect(find.text('next.srt'), findsOneWidget);
+    await tester.tap(_part('source_toggle'));
+    await tester.pumpAndSettle();
     ctrl.audioFiles[0] = File('new.mp3');
     await tester.pump(_second);
-    expect(find.text('new.mp3'), findsOneWidget);
+    expect(find.text('1  new.mp3'), findsOneWidget);
     ctrl.selectedSpeed = 2;
     await tester.pump(_second);
     await tester.pump();
-    expect(_textIn('overview_left', '00:55'), findsOneWidget);
-    expect(_textIn('overview_chapter_left', '00:25'), findsOneWidget);
+    expect(_text(tester, 'remaining'), '00:55 left');
+    expect(_text(tester, 'chapter_left'), '00:25 left');
     ctrl.relistenSpeed = 1;
     await tester.pump(_second);
     await tester.pump();
@@ -238,21 +235,20 @@ void main() {
     AudiobookSleepTimer.now = () => tester.binding.clock.now();
     addTearDown(() => AudiobookSleepTimer.now = DateTime.now);
     await _mount(tester);
-    final Finder chip = find.byKey(
-      const ValueKey<String>('fushi_audiobook_sleep_timer'),
-    );
-    bool selected() => tester.widget<FushiChoiceChip>(chip).selected;
+    final Finder tool = _part('sleep_timer');
+    final Finder preset = _part('sleep_15');
     void shows(String text) => expect(
-      find.descendant(of: chip, matching: find.text(text)),
+      find.descendant(of: tool, matching: find.text(text)),
       findsOneWidget,
     );
-    expect(selected(), isFalse);
-    tester.widget<FushiChoiceChip>(chip).onSelected!(true);
+    bool selected() => tester.widget<FushiChoiceChip>(preset).selected;
+    await tester.tap(tool);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(t.stat_format_minutes(n: 15)));
+    expect(selected(), isFalse);
+    await tester.tap(preset);
     await tester.pumpAndSettle();
     expect(selected(), isTrue);
-    shows(t.reader_audiobook_sleep_remaining(n: 15));
+    shows(t.stat_format_minutes(n: 15));
 
     int panels = 0;
     final previous = debugOnRebuildDirtyWidget;
@@ -264,13 +260,13 @@ void main() {
     } finally {
       debugOnRebuildDirtyWidget = previous;
     }
-    shows(t.reader_audiobook_sleep_remaining(n: 14));
+    shows(t.stat_format_minutes(n: 14));
     expect(panels, 0);
 
     await tester.pump(const Duration(minutes: 14));
     await tester.pump();
     expect(selected(), isFalse);
-    shows(t.reader_audiobook_sleep_timer);
+    shows(t.reader_audiobook_tool_timer);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -284,14 +280,14 @@ void main() {
     await tester.pump(_second);
     await tester.pump();
     expect(_slider(tester).ticks, <double>[.25]);
-    expect(_textIn('overview_chapter_left', '00:20'), findsOneWidget);
+    expect(_text(tester, 'chapter_left'), '00:20 left');
     ctrl.ms = 30000;
     await tester.pump(_second);
-    expect(_part('overview_chapter_left'), findsNothing);
+    expect(_part('chapter_left'), findsNothing);
     ctrl.ms = 5000;
     await tester.pump(_second);
     await tester.pump();
-    expect(_textIn('overview_chapter_left', '00:25'), findsOneWidget);
+    expect(_text(tester, 'chapter_left'), '00:25 left');
     // 整书 cue 在控制器上可直接换代，不一定另发通知。
     ctrl.setAllBookCues(<AudioCue>[
       ctrl.allBookCuesSnapshot.first,
@@ -303,7 +299,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('拖动预览不改实际概览，松手才 seek，换控制器、刷新周期和显隐都生效', (
+  testWidgets('拖动时进度条与读数跟手指，松手才 seek，换控制器、刷新周期和显隐都生效', (
     WidgetTester tester,
   ) async {
     final _Controller ctrl = await _mount(tester);
@@ -316,7 +312,7 @@ void main() {
     await tester.pump(_second);
     await tester.pump();
     expect(_time(tester), '01:00');
-    expect(_textIn('overview_left', '01:48'), findsOneWidget);
+    expect(_text(tester, 'remaining'), '01:00 left');
     _slider(tester).onChangeEnd!(.75);
     await tester.pump();
     expect(ctrl.sought, 90000);

@@ -43,6 +43,29 @@ class FushiColorSwatch extends StatelessWidget {
   final Color? borderColor;
   final Widget? overlay;
 
+  /// 宽 [width]、带文字标签 [label] 的色卡实际占的宽：标签单行排，比色块宽时按标签
+  /// 撑开。行容器据此声明尾部占宽，才知道放不放得下。
+  static double widthWithLabel(
+    BuildContext context, {
+    required double width,
+    required String label,
+  }) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: DefaultTextStyle.of(
+          context,
+        ).style.merge(FushiDesignTokens.of(context).type.metadata),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final double labelWidth = painter.width.ceilToDouble();
+    painter.dispose();
+    return math.max(width, labelWidth);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) return _buildApple(context);

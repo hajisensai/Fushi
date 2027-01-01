@@ -386,7 +386,7 @@ void main() {
     expect(destinationSource, contains('lookup'));
     expect(schemaSource, contains('sectionFor(ReaderGroup.lookup'));
     expect(sheetSource, contains("page: 'lookup'"));
-    expect(sheetSource, contains('ReaderGroup.lookup'));
+    expect(sheetSource, contains('ReaderSettingsTab.lookup'));
 
     // 旧写法是 `substring(anchor, anchor + 520)` / `+ 360` 三个定长字符窗口：
     // 被守的那一项多写两行属性，`group:` 就漂出窗口、断言凭空变假；项变短又会把
@@ -472,7 +472,15 @@ void main() {
     expect(actionsSource, contains('Widget buildThemeSelector'));
     // 旧锚点把**实参写法** `_themeSettingsContext()` 也写进了契约；契约只是
     // 「快捷面板复用共享主题选择器」。
-    expect(containsIdentifierCall(sheetSource, 'buildThemeSelector'), isTrue);
+    // 面板经「主题色」折叠行用它。
+    expect(containsIdentifierCall(sheetSource, 'ReaderThemeColorRow'), isTrue);
+    expect(
+      containsIdentifierCall(
+        readNormalizedSource('lib/src/reader/reader_theme_color_row.dart'),
+        'buildThemeSelector',
+      ),
+      isTrue,
+    );
     expect(sheetSource, isNot(contains('TtuReaderSettings.availableThemes')));
     expect(
       containsIdentifierCall(sheetSource, 'buildReaderThemeChip'),

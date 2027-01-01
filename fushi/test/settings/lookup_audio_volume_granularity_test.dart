@@ -30,7 +30,7 @@ import '../helpers/shortcut_scope.dart';
 
 /// 查词音量滑条粒度（飞书 row57「查词音量的滑条也改成和有声书音量一样的」）：
 /// 旧实现 divisions: 20（0–100% 共 20 档）= 拖动和方向键都是 5% 一跳，标题无读数。
-/// 新契约与有声书音量行（TODO-037 / AudiobookVolumeRow）同款：拖动 1% 一档
+/// 新契约与有声书音量行（TODO-037 / AudiobookVolumeSlider）同款：拖动 1% 一档
 /// （divisions 100），键盘/手柄左右键 5% 一步（经 SettingsSliderItem.step 与档位
 /// 解耦），标题带实时百分比读数 `查词音量 (95%)`（titleReadout，裸 title 不变）。
 /// 持久化 key（lookup_audio_volume）/默认值（100）/播放链路（lookupAudioVolumeGain

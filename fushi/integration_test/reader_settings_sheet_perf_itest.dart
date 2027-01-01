@@ -167,7 +167,7 @@ void main() {
               for (int i = 0; i < 2; i++) {
                 for (final ReaderSettingsTab which in <ReaderSettingsTab>[
                   ReaderSettingsTab.layout,
-                  ReaderSettingsTab.gestures,
+                  ReaderSettingsTab.controls,
                   ReaderSettingsTab.lookup,
                   ReaderSettingsTab.appearance,
                 ]) {
@@ -204,9 +204,9 @@ void main() {
               debugPrint('[sheet-perf] $tag stepper not found');
             }
 
-            await goTab(ReaderSettingsTab.gestures);
+            await goTab(ReaderSettingsTab.controls);
             final Finder slider = find.descendant(
-              of: page(ReaderSettingsTab.gestures),
+              of: page(ReaderSettingsTab.controls),
               matching: find.byType(FushiSlider),
             );
             if (slider.evaluate().isNotEmpty) {

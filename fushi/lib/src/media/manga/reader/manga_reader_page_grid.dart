@@ -1,9 +1,8 @@
-/// 漫画阅读器的「全部页面」缩略图网格（2026-10 重设计）：一屏看完整卷 / 整章的
-/// 页，点一页跳过去。
+/// 漫画阅读器导航面板的「页面」段：一屏看完整卷 / 整章的缩略图，点一页跳过去。
 ///
 /// 卡片走共享卡片体系：[shelfCoverCard]（点击 / 焦点 / Enter 激活 / 按压下沉）+
 /// [ShelfCoverFrame]（封面圆角 / 投影 / 内描边，MD3 与 Apple 各自的口径）+
-/// [FushiHoverLift]（桌面悬停上浮）；当前屏上的页用强调色描边圈出。网格在
+/// [FushiHoverLift]（桌面悬停上浮）；页码写在格子左下角，当前屏上的页用强调色描边圈出。网格在
 /// [FushiEntranceScope] 里经 [fushiStaggeredItemBuilder] 错峰进场（墨水屏 / 减弱
 /// 动态效果下瞬间出现）。打开时滚到当前页附近。
 ///
@@ -16,10 +15,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -32,28 +28,6 @@ abstract interface class MangaPageGridPrefetcher implements Listenable {
 
   /// 面板关了：撤掉所有还在排队的请求，之后的 [requestPages] 不再发请求。
   void stop();
-}
-
-/// 打开页面网格；返回用户点中的 0-based 页号，关掉返回 null。
-///
-/// [thumbnail] 只给已经在盘上的页图（同步、不发请求），返回 null 的格子画页码
-/// 占位；要让没取到的页也能预览，传 [prefetcher]，页落盘后格子自动换成页图。
-Future<int?> showMangaPageGridSheet({
-  required BuildContext context,
-  required int pageCount,
-  required Set<int> currentPages,
-  required ImageProvider? Function(int pageIndex) thumbnail,
-  MangaPageGridPrefetcher? prefetcher,
-}) {
-  return adaptiveModalSheet<int>(
-    context: context,
-    builder: (BuildContext context) => MangaPageGridSheet(
-      pageCount: pageCount,
-      currentPages: currentPages,
-      thumbnail: thumbnail,
-      prefetcher: prefetcher,
-    ),
-  );
 }
 
 /// 可见行之外往下（阅读方向）至少多预取几行；实际取 max(本值, 一屏行数)。
@@ -98,47 +72,44 @@ List<int> mangaPageGridPrefetchOrder({
   return order;
 }
 
-/// 网格格子的目标宽（逻辑像素）：手机竖屏一行 3–4 格，桌面一行 6–9 格。
-const double kMangaPageGridCellTargetWidth = 112;
+/// 网格格子的目标宽（逻辑像素）：400 宽的侧板一行 4 格，窄手机 3 格。
+const double kMangaPageGridCellTargetWidth = 80;
 
 /// 格子宽高比（页图大致是 B6 / A5 的竖长方形）。
 const double kMangaPageGridCoverAspect = 0.7;
 
-/// 页码标签占的最小高度（系统字号放大时按 [TextScaler] 放宽，见 [_mangaPageGridLabelHeight]）。
-const double kMangaPageGridLabelHeight = 24;
-
-double _mangaPageGridLabelHeight(BuildContext context) {
-  final TextStyle? style = Theme.of(context).textTheme.labelMedium;
-  final double fontSize = style?.fontSize ?? 12.0;
-  final double lineHeight =
-      MediaQuery.textScalerOf(context).scale(fontSize) *
-      (style?.height ?? 1.35);
-  return math.max(kMangaPageGridLabelHeight, (lineHeight + 6).ceilToDouble());
-}
-
-const double _kGridSpacing = 12;
-const double _kGridPadding = 20;
+const double _kGridSpacing = 8;
+const double _kGridPadding = 16;
 const double _kGridTopPadding = 4;
 
-class MangaPageGridSheet extends StatefulWidget {
-  const MangaPageGridSheet({
+class MangaPageGridPane extends StatefulWidget {
+  const MangaPageGridPane({
     super.key,
     required this.pageCount,
     required this.currentPages,
     required this.thumbnail,
-    this.prefetcher,
+    required this.onSelect,
+    this.createPrefetcher,
   });
 
   final int pageCount;
   final Set<int> currentPages;
   final ImageProvider? Function(int pageIndex) thumbnail;
-  final MangaPageGridPrefetcher? prefetcher;
+
+  /// 点中的 0-based 页号。
+  final ValueChanged<int> onSelect;
+
+  /// 每次挂载现建一个预取方、卸载即停：[MangaPageGridPrefetcher.stop] 不可逆，切到
+  /// 别的分段再切回来得是新的。null / 返回 null = 页图本就在盘上，不预取。
+  final MangaPageGridPrefetcher? Function()? createPrefetcher;
 
   @override
-  State<MangaPageGridSheet> createState() => _MangaPageGridSheetState();
+  State<MangaPageGridPane> createState() => _MangaPageGridPaneState();
 }
 
-class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
+class _MangaPageGridPaneState extends State<MangaPageGridPane> {
+  late final MangaPageGridPrefetcher? _prefetcher = widget.createPrefetcher
+      ?.call();
   ScrollController? _controller;
   int? _controllerColumns;
   double _rowExtent = 1;
@@ -149,7 +120,7 @@ class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
 
   @override
   void dispose() {
-    widget.prefetcher?.stop();
+    _prefetcher?.stop();
     _controller?.removeListener(_requestVisiblePages);
     _controller?.dispose();
     super.dispose();
@@ -157,7 +128,7 @@ class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
 
   /// 按当前滚动位置算可见行，变了就把「可见优先」的页表交给预取方。
   void _requestVisiblePages() {
-    final MangaPageGridPrefetcher? prefetcher = widget.prefetcher;
+    final MangaPageGridPrefetcher? prefetcher = _prefetcher;
     final ScrollController? controller = _controller;
     final int? columns = _controllerColumns;
     if (prefetcher == null ||
@@ -194,7 +165,7 @@ class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
 
   /// 布局完（有了视口尺寸）再算第一次可见区；列数变了也重算。
   void _schedulePrefetch() {
-    if (widget.prefetcher == null || _prefetchScheduled) return;
+    if (_prefetcher == null || _prefetchScheduled) return;
     _prefetchScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((Duration _) {
       _prefetchScheduled = false;
@@ -223,52 +194,41 @@ class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return FushiModalSheetFrame(
-      title: t.manga_reader_page_grid,
-      subtitle: '${widget.pageCount} ${t.manga_series_page_count}',
-      maxHeightFactor: 0.86,
-      body: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double width = constraints.maxWidth - 2 * _kGridPadding;
-          final int columns = math.max(
-            3,
-            ((width + _kGridSpacing) /
-                    (kMangaPageGridCellTargetWidth + _kGridSpacing))
-                .floor(),
-          );
-          final double cellWidth =
-              (width - (columns - 1) * _kGridSpacing) / columns;
-          final double labelHeight = _mangaPageGridLabelHeight(context);
-          final double cellHeight =
-              cellWidth / kMangaPageGridCoverAspect + labelHeight;
-          _rowExtent = cellHeight + _kGridSpacing;
-          final ScrollController controller = _controllerFor(
-            columns,
-            _rowExtent,
-          );
-          return FushiEntranceScope(
-            child: GridView.builder(
-              key: const ValueKey<String>('manga_page_grid'),
-              controller: controller,
-              shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(
-                _kGridPadding,
-                _kGridTopPadding,
-                _kGridPadding,
-                _kGridPadding,
-              ),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisSpacing: _kGridSpacing,
-                crossAxisSpacing: _kGridSpacing,
-                mainAxisExtent: cellHeight,
-              ),
-              itemCount: widget.pageCount,
-              itemBuilder: fushiStaggeredItemBuilder(_buildCell),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth - 2 * _kGridPadding;
+        final int columns = math.max(
+          3,
+          ((width + _kGridSpacing) /
+                  (kMangaPageGridCellTargetWidth + _kGridSpacing))
+              .floor(),
+        );
+        final double cellWidth =
+            (width - (columns - 1) * _kGridSpacing) / columns;
+        final double cellHeight = cellWidth / kMangaPageGridCoverAspect;
+        _rowExtent = cellHeight + _kGridSpacing;
+        final ScrollController controller = _controllerFor(columns, _rowExtent);
+        return FushiEntranceScope(
+          child: GridView.builder(
+            key: const ValueKey<String>('manga_page_grid'),
+            controller: controller,
+            padding: const EdgeInsets.fromLTRB(
+              _kGridPadding,
+              _kGridTopPadding,
+              _kGridPadding,
+              _kGridPadding,
             ),
-          );
-        },
-      ),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: _kGridSpacing,
+              crossAxisSpacing: _kGridSpacing,
+              mainAxisExtent: cellHeight,
+            ),
+            itemCount: widget.pageCount,
+            itemBuilder: fushiStaggeredItemBuilder(_buildCell),
+          ),
+        );
+      },
     );
   }
 
@@ -278,9 +238,9 @@ class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
       index: index,
       current: widget.currentPages.contains(index),
       image: widget.thumbnail(index),
-      onTap: () => Navigator.of(context).pop(index),
+      onTap: () => widget.onSelect(index),
     );
-    final MangaPageGridPrefetcher? prefetcher = widget.prefetcher;
+    final MangaPageGridPrefetcher? prefetcher = _prefetcher;
     if (prefetcher == null) return cell(context);
     // 预取的页落盘后只重画格子，不重建整张网格（不重放错峰进场）。
     return ListenableBuilder(
@@ -306,18 +266,10 @@ class _MangaPageGridCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color accent = roles.accent;
-    final Color muted = roles.secondaryLabel;
     final BorderRadius coverRadius = shelfCoverRadius(context);
     final ImageProvider? provider = image;
-    final Widget placeholder = Center(
-      child: Text(
-        '${index + 1}',
-        style: theme.textTheme.titleMedium?.copyWith(color: muted),
-      ),
-    );
     return FushiHoverLift(
       builder: (BuildContext context, bool _) => shelfCoverCard(
         onTap: onTap,
@@ -325,74 +277,93 @@ class _MangaPageGridCell extends StatelessWidget {
           label: '${index + 1}',
           selected: current,
           button: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Expanded(
-                // 当前页：强调色描边圈（外扩 3 + 间隙 2）；其余格子同一结构、
-                // 描边透明，选中切换时不增删父包装层。
-                child: AnimatedContainer(
-                  duration: fushiMotionDuration(context, FushiMotion.short),
-                  curve: FushiMotion.standard,
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.all(
-                      Radius.circular(coverRadius.topLeft.x + 3),
-                    ),
-                    border: Border.all(
-                      color: current ? accent : Colors.transparent,
-                      width: 2.5,
-                    ),
-                  ),
-                  child: ShelfCoverFrame(
-                    // 预取的页到了：占位淡出换成页图。
-                    child: AnimatedSwitcher(
-                      duration: fushiMotionDuration(
-                        context,
-                        FushiMotion.medium,
-                      ),
-                      switchInCurve: FushiMotion.standard,
-                      child: provider == null
-                          ? KeyedSubtree(
-                              key: const ValueKey<String>('placeholder'),
-                              child: placeholder,
-                            )
-                          : Image(
-                              key: const ValueKey<String>('image'),
-                              image: provider,
-                              fit: BoxFit.cover,
-                              width: double.infinity,
-                              height: double.infinity,
-                              gaplessPlayback: true,
-                              errorBuilder:
-                                  (
-                                    BuildContext context,
-                                    Object error,
-                                    StackTrace? stack,
-                                  ) => placeholder,
-                            ),
-                    ),
-                  ),
-                ),
+          // 当前页：强调色描边圈（外扩 3 + 间隙 2）；其余格子同一结构、描边透明，
+          // 选中切换时不增删父包装层。
+          child: AnimatedContainer(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            curve: FushiMotion.standard,
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.all(
+                Radius.circular(coverRadius.topLeft.x + 2),
               ),
-              SizedBox(
-                height: _mangaPageGridLabelHeight(context),
-                child: Center(
-                  child: Text(
-                    '${index + 1}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: current ? accent : muted,
-                      fontWeight: current ? FontWeight.w700 : FontWeight.w500,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
+              border: Border.all(
+                color: current ? accent : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+            child: ShelfCoverFrame(
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  // 预取的页到了：占位淡出换成页图。
+                  AnimatedSwitcher(
+                    duration: fushiMotionDuration(context, FushiMotion.medium),
+                    switchInCurve: FushiMotion.standard,
+                    child: provider == null
+                        ? const SizedBox.expand(
+                            key: ValueKey<String>('placeholder'),
+                          )
+                        : Image(
+                            key: const ValueKey<String>('image'),
+                            image: provider,
+                            fit: BoxFit.cover,
+                            width: double.infinity,
+                            height: double.infinity,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, __, ___) =>
+                                const SizedBox.expand(),
+                          ),
+                  ),
+                  PositionedDirectional(
+                    start: 4,
+                    bottom: 4,
+                    end: 4,
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: _PageNumber(number: index + 1, current: current),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 格子左下角的页码：页图有深有浅，所以带底色；当前页用强调色底。大字号下缩进格宽。
+class _PageNumber extends StatelessWidget {
+  const _PageNumber({required this.number, required this.current});
+
+  final int number;
+  final bool current;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: current
+              ? roles.accent
+              : theme.colorScheme.surface.withValues(alpha: 0.86),
+          borderRadius: const BorderRadius.all(Radius.circular(6)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          child: Text(
+            '$number',
+            maxLines: 1,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: current ? roles.onAccent : theme.colorScheme.onSurface,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ),

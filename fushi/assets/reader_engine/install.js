@@ -1065,13 +1065,17 @@ install: function(C) {
     // 读到哪里以锚为准，落库的字符偏移与进度都报锚；这一页是几何补偿不是阅读，不报
     // 可见终点（-1 = Dart 不 arrive）。安卓切后台时系统栏让排版在后台临时缩水，旧实现
     // 把临时页首字落库，进程在后台被回收后重开就退到前一页（BUG-3446）。
+    // 持锚期间（含页首恰好等于锚）第五段报 1：还在读同一处，只是排版换了。宿主据此只更新
+    // 当前单元的边界，不把换排版当成翻走了一页去计字数。
     var held = r.heldReadingAnchorCharOffset();
-    if (held >= 0 && held !== off && !atEnd) {
+    if (held >= 0 && held !== off) {
       off = held;
-      read = r.exploredCharsThroughCharOffset(held);
-      end = -1;
+      if (!atEnd) {
+        read = r.exploredCharsThroughCharOffset(held);
+        end = -1;
+      }
     }
-    return read + ',' + total + ',' + off + ',' + end;
+    return read + ',' + total + ',' + off + ',' + end + (held >= 0 ? ',1' : '');
   };
   // BUG-213: 章内原生滚动（连续模式 window 滚动 / 分页模式触摸/trackpad/键盘箭头
   // 落 body 的原生滚动）没有进度回传通道，进度条要等 10s 轮询或翻章才更新。这里给

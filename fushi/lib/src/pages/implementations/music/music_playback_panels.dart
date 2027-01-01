@@ -46,7 +46,6 @@ List<MusicSidePanel> musicPlaybackPanels({
       label: t.music_queue_title,
       builder: (BuildContext _) => MusicPanelSheet.single(
         title: t.music_queue_title,
-        icon: FushiIcons.playlist,
         builder: (BuildContext _) => MusicQueuePanel(engine: engine),
       ),
     ),
@@ -62,7 +61,6 @@ List<MusicSidePanel> musicPlaybackPanels({
             final List<MusicSoundTab> now = musicSoundTabs(engine);
             return MusicPanelSheet(
               title: t.music_sound_title,
-              icon: FushiIcons.barChart,
               subtitle: engine.current?.title,
               initialTab: soundTab?.name,
               tabs: <MusicPanelTab>[

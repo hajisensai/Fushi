@@ -60,7 +60,7 @@ void main() {
         final int inFlightReturn = function.indexOf(
           mode == 'mode_paginated'
               ? 'if (inFlight) return;'
-              : 'if (inFlight || charOffset < 0) return;',
+              : 'if (hold) this._queueHeldAnchorLanding(hold);',
         );
         expect(bottomInsetWrite, greaterThanOrEqualTo(0));
         expect(
@@ -71,7 +71,7 @@ void main() {
         expect(
           inFlightReturn,
           greaterThan(reset),
-          reason: '重锚在飞 / 无锚点早返回也必须先重算图片 max 盒',
+          reason: '重锚在飞 / 无锚点时也必须先重算图片 max 盒，再谈落锚',
         );
       }
     },

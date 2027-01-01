@@ -52,7 +52,7 @@ void main() {
   });
 
   for (final String method in <String>[
-    'Future<void> _reloadWithCurrentSettings() async',
+    'Future<void> _reloadWithCurrentSettings({bool forViewport = false}) async',
   ]) {
     test('$method 不把旧文档快照写进新章恢复锚', () {
       final String code = maskComments(methodBody(corpus, method));

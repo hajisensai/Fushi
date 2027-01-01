@@ -331,8 +331,20 @@ List<String> _takeOperands(
       '$usage',
     );
   }
+  for (final String operand in operands) {
+    if (_mangledByMsys.hasMatch(operand)) {
+      throw I18nUsageError(
+        'Error: $flag got "$operand": Git Bash rewrote a leading "/" into its '
+        'install path. Re-run with MSYS_NO_PATHCONV=1, or use --set-file.',
+      );
+    }
+  }
   return operands;
 }
+
+/// Git Bash (MSYS) turns an argument such as `/ $total chars` into
+/// `C:/Program Files/Git/ $total chars` before the tool ever sees it.
+final RegExp _mangledByMsys = RegExp(r'^[A-Za-z]:/(?:[^/]+/)*Git/');
 
 /// Result of running the op list against one language's table, in memory.
 final class I18nApplyResult {

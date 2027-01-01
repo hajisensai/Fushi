@@ -50,6 +50,7 @@ class ReaderEngineConfig {
     required this.initialProgress,
     required this.initialCharOffset,
     required this.initialCharOffsetEnd,
+    this.initialAnchorHeld = false,
     required this.initialFragment,
     required this.layout,
     required this.blurImages,
@@ -138,6 +139,10 @@ class ReaderEngineConfig {
   final double initialProgress;
   final int initialCharOffset;
   final int initialCharOffsetEnd;
+
+  /// 这次装载只是给同一处换排版（让位 / 拖窗口让双页变单页）：恢复锚继续作为几何持锚，
+  /// 之后再换排版仍从它出发，不从新排版的页首重新采样。
+  final bool initialAnchorHeld;
   final String? initialFragment;
 
   // ── 版面几何 ──────────────────────────────────────────────────────
@@ -221,6 +226,7 @@ class ReaderEngineConfig {
     'initialProgress': initialProgress,
     'initialCharOffset': initialCharOffset,
     'initialCharOffsetEnd': initialCharOffsetEnd,
+    'initialAnchorHeld': initialAnchorHeld,
     'initialFragment': initialFragment,
     ...layout.toJson(),
     'blurImages': blurImages,

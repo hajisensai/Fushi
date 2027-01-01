@@ -22,7 +22,7 @@ import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
 ///
 /// 修复 = 让宽、高用**同一个 1px 容差**判定（消除「宽零容差」这个特例）。真正的
 /// 旋转 / 窗口 resize 宽度大变（远 > 1px）仍照常重排，零破坏。返回 `(width, height)`
-/// 两个布尔，调用方据此分别决定整章重载（宽变）或原地重排（高变）。
+/// 两个布尔；任一为真就按新视口原地重排（`updatePageSize`）。
 ({bool width, bool height}) readerViewportNeedsRepaginate({
   required double width,
   required double height,
@@ -274,6 +274,16 @@ final class ReaderViewportController {
 
   /// TODO-690 / BUG-399：resize 的尾沿防抖。拖拽停手后最终尺寸落一次重排；dispose 取消。
   Timer? _resizeDebounce;
+
+  // ── 换排版期间的阅读锚 ───────────────────────────────────────────
+
+  /// 引擎在侧板让位前采到的阅读锚（章内学习单位偏移）；不在让位中或采不到为 -1。让位
+  /// 让自动双页变单页时要整章重载，那时进度回传正被挡着，恢复目标取它。
+  int resizeAnchor = -1;
+
+  /// 正在进行的这次装载只是给同一处换排版：恢复锚要继续持有（`initialAnchorHeld`）。
+  /// 每次装载开始时由发起方写。
+  bool holdRestoredAnchor = false;
 
   /// setup 脚本把 [size] 作为 JS 分页的权威宽高下发（BUG-111）。
   void notePaginatedSize(Size size) => _paginatedSize = size;

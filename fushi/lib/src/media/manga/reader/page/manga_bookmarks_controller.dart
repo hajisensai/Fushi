@@ -1,5 +1,5 @@
 /// 漫画阅读页的书签（L4 拆漫画页 State 第三轮）：本书书签列表、当前屏上的那条、
-/// 加 / 删、书签面板与跳到书签。
+/// 加 / 删、导航面板「书签」段的数据与跳到书签。
 ///
 /// 原先散在 `_MangaFushiPageState` 里（`_bookmarkBookUid` / `_bookmarks` 两个字段，
 /// `_reloadBookmarks`、`_bookmarkOnScreen`、`_bookmarkChapterName`、
@@ -23,13 +23,13 @@ import 'package:fushi_audio/fushi_audio.dart' show Bookmark, BookmarkRepository;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:material_ui/material_ui.dart' show BuildContext, ImageProvider;
 
-/// 书签控制器向页面要的东西：页面还在不在、弹面板用的 context、当前屏位置与
+/// 书签控制器向页面要的东西：页面还在不在、弹编辑框用的 context、当前屏位置与
 /// 跳转命令。章上下文（书架条目、当前章键）由 [MangaBookmarkChapterContext] 给。
 abstract interface class MangaBookmarksHost {
   /// 页面还挂着（`State.mounted`）。
   bool get bookmarksHostAlive;
 
-  /// 弹书签面板用的 context。
+  /// 弹编辑框 / 删除确认用的 context。
   BuildContext get bookmarksHostContext;
 
   /// 正文（manga.json）已装好：没装好时不判「屏上书签」、不加书签。
@@ -217,46 +217,42 @@ class MangaBookmarksController {
     await saveBookmarkTextEdit(_database, bookmark, edit);
   }
 
-  /// 书签面板：只列本书的书签（在线条目其它章的也列出）。
-  Future<void> showSheet() async {
-    final String? bookUid = _bookUid;
-    if (bookUid == null || !_host.bookmarksHostAlive) return;
-    final BookmarkRepository repo = BookmarkRepository(_database);
-    await showMangaBookmarkSheet(
-      context: _host.bookmarksHostContext,
-      load: () async {
-        await reload();
-        return _items;
-      },
-      onScreen: onScreen,
-      toggleCurrent: toggle,
-      onDelete: (Bookmark bookmark) async {
-        final int? id = bookmark.id;
-        if (id == null || !await _confirmRemoval(bookmark)) return;
-        try {
-          await repo.removeBookmarkById(id);
-        } on Object catch (error, stack) {
-          ErrorLogService.instance.log(
-            'MangaFushiPage.removeBookmark',
-            error,
-            stack,
-          );
-        }
-      },
-      onEdit: _edit,
-      onSelect: (Bookmark bookmark) => unawaited(_jumpTo(bookmark)),
-      titleOf: _autoTitle,
-      // 缩略图只给当前章的书签：其它章的页图不在当前 payload 里。
-      thumbnailOf: (Bookmark bookmark) =>
-          bookmark.chapterKey == _chapter.shelfChapterKey
-          ? _host.bookmarksHostPageThumbnail(bookmark.sectionIndex)
-          : null,
-    );
+  /// 导航面板「书签」段的数据与动作：只列本书的书签（在线条目其它章的也列出）。
+  MangaBookmarkPaneActions get paneActions => MangaBookmarkPaneActions(
+    canToggle: _host.bookmarksHostContentLoaded,
+    load: () async {
+      await reload();
+      return _items;
+    },
+    onScreen: onScreen,
+    toggleCurrent: toggle,
+    onDelete: _delete,
+    onEdit: _edit,
+    titleOf: _autoTitle,
+    // 缩略图只给当前章的书签：其它章的页图不在当前 payload 里。
+    thumbnailOf: (Bookmark bookmark) =>
+        bookmark.chapterKey == _chapter.shelfChapterKey
+        ? _host.bookmarksHostPageThumbnail(bookmark.sectionIndex)
+        : null,
+  );
+
+  Future<void> _delete(Bookmark bookmark) async {
+    final int? id = bookmark.id;
+    if (id == null || !await _confirmRemoval(bookmark)) return;
+    try {
+      await BookmarkRepository(_database).removeBookmarkById(id);
+    } on Object catch (error, stack) {
+      ErrorLogService.instance.log(
+        'MangaFushiPage.removeBookmark',
+        error,
+        stack,
+      );
+    }
   }
 
   /// 跳到书签：同章（或本地卷）跳页；在线其它章先存当前章进度再换章落页；章已不在
   /// 列表里给提示、不跳。
-  Future<void> _jumpTo(Bookmark bookmark) => guardMangaChapterNavigation(
+  Future<void> jumpTo(Bookmark bookmark) => guardMangaChapterNavigation(
     'bookmarkJump',
     () => _jumpToUnguarded(bookmark),
     mounted: () => _host.bookmarksHostAlive,
