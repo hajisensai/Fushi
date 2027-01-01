@@ -8,7 +8,8 @@
 #
 # 判据只有下面 windows_only 这一份，认整条用例被平台门挡掉的全部写法：文件头
 # `@TestOn`、用例 / 分组的 `testOn:`、`skip: !Platform.isWindows` 与
-# `skip: Platform.isWindows ? false : ...`。以前只认文件头，逐条加门的用例
+# `skip: Platform.isWindows ? false : ...`，以及用例开头的
+# `if (!Platform.isWindows) return;` / `markTestSkipped(`（在 Linux 上什么都没验就算过）。以前只认文件头，逐条加门的用例
 # （如 ctl_library_routes_test.dart）在 CI 上仍是零执行。同时放行 linux 的不算。
 # `--match` 从 stdin 读一份测试源码，是就退出 0：build-multiplatform.yml 用它决定
 # 改到的测试要不要开 Windows job。
@@ -33,7 +34,8 @@ windows_only="(?m)(?:^@TestOn\($selector"
 windows_only+="|${gate}testOn:$selector"
 windows_only+="|${gate}skip:\s*!\s*Platform\.isWindows\b"
 windows_only+="|${gate}skip:\s*!\s*\((?![^)]*isLinux)[^)]*Platform\.isWindows\b"
-windows_only+="|${gate}skip:\s*Platform\.isWindows\s*\?\s*(?:false|null)\b)"
+windows_only+="|${gate}skip:\s*Platform\.isWindows\s*\?\s*(?:false|null)\b"
+windows_only+="|^[ \t]+if\s*\(\s*!\s*Platform\.isWindows\s*\)\s*\{?\s*(?:return;|markTestSkipped\())"
 
 case "${1:-}" in
   --match) exec grep -zqP "$windows_only" ;;
