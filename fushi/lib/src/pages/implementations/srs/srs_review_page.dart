@@ -2014,14 +2014,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     return hit?.scope == ShortcutScope.srsReview ? hit : null;
   }
 
-  /// 页面级返回（[PopScope]）：查词弹窗开着时先关一层、不退出复习页。根上「返回上一级」的
-  /// 键盘 / 手柄 / 鼠标兜底与 Android 系统返回都经 [Navigator.maybePop] 到这里，与其他模块的
-  /// 逐级退出一致（反馈 wJmcCQBVn1）。
-  void _onPopInvoked(bool didPop, Object? result) {
-    if (didPop) return;
-    _lookup.closeTop();
-  }
-
   /// 会翻面 / 评分（换卡）的动作：查词弹窗开着时一律不执行。
   static bool _flipsOrRates(ShortcutAction action) => switch (action) {
     ShortcutAction.srsReviewPrimary ||
@@ -2675,80 +2667,69 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // primaryFocus 往上派发 GamepadButtonIntent。
     // 复习答题页单独取背景（拍板台 xxbbL0j15l）：默认继承复习模块（牌组总览），
     // 可在「外观 › 页面背景 › 复习」里单独换图或关掉。
-    // 查词弹窗开着时页面级返回先关一层（[_onPopInvoked]）：弹窗挂在根 Overlay、不是路由，
-    // 不拦的话根上的「返回上一级」/ 系统返回会连页带弹窗一起退出复习（反馈 wJmcCQBVn1）。
-    return ListenableBuilder(
-      listenable: _lookup,
-      builder: (BuildContext context, Widget? child) => PopScope<Object?>(
-        canPop: !_lookup.isOpen,
-        onPopInvokedWithResult: _onPopInvoked,
-        child: child!,
-      ),
-      child: FushiBackdropPage(
-        page: PageBackdropPage.srsReview,
-        child: Actions(
-          actions: <Type, Action<Intent>>{
-            GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
-              onInvoke: (GamepadButtonIntent intent) =>
-                  _handleGamepadButton(intent.button),
-            ),
-          },
-          child: Focus(
-            focusNode: _focusNode,
-            autofocus: true,
-            onKeyEvent: _onKey,
-            child: FushiPageScaffold(
-              title: _title,
-              masthead: false,
-              header: floating ? const SizedBox.shrink() : null,
-              materialHeader: floating ? null : _buildTopBar(context),
-              actions: floating ? const <Widget>[] : _buildAppleActions(),
-              headerBottom:
-                  !floating &&
-                      !_finished &&
-                      ref.watch(srsReviewShowCountsProvider)
-                  ? SrsCountTriple(
-                      newCount: _newCount,
-                      learnCount: _learnCount,
-                      reviewCount: _reviewCount,
-                      reviewMinutesLeft: _reviewMinutesLeft,
-                      reviewEstimated: _reviewEstimated,
-                      reviewEligible: _reviewEligible,
-                      dense: true,
-                    )
-                  : null,
-              body: Builder(
-                builder: (BuildContext context) => _withFloatingChrome(
-                  context,
-                  floating: floating,
-                  child: Padding(
-                    // 正文从浮动页头底下开始：整面 WebView 的卡面滚不到页头下面，整体让位。
-                    // 原生 Fushi 卡面例外：铺到页头底下、把让位高度当滚动内边距（见
-                    // [SrsFushiCardView.topInset]），往下翻页头收起后不留一条空带。
-                    padding: EdgeInsets.only(
-                      top: _cardScrollsUnderHeader
-                          ? 0
-                          : MediaQuery.paddingOf(context).top,
-                    ),
-                    child: AnimatedSwitcher(
-                      duration: fushiMotionDuration(
-                        context,
-                        FushiMotion.medium,
+    // 查词弹窗开着时页面级返回先关一层、不退出复习（反馈 wJmcCQBVn1）：由卡面查词宿主
+    // [SrsCardLookupHost] 拦，复习与浏览预览同一份。
+    return FushiBackdropPage(
+      page: PageBackdropPage.srsReview,
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
+            onInvoke: (GamepadButtonIntent intent) =>
+                _handleGamepadButton(intent.button),
+          ),
+        },
+        child: Focus(
+          focusNode: _focusNode,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: FushiPageScaffold(
+            title: _title,
+            masthead: false,
+            header: floating ? const SizedBox.shrink() : null,
+            materialHeader: floating ? null : _buildTopBar(context),
+            actions: floating ? const <Widget>[] : _buildAppleActions(),
+            headerBottom:
+                !floating &&
+                    !_finished &&
+                    ref.watch(srsReviewShowCountsProvider)
+                ? SrsCountTriple(
+                    newCount: _newCount,
+                    learnCount: _learnCount,
+                    reviewCount: _reviewCount,
+                    reviewMinutesLeft: _reviewMinutesLeft,
+                    reviewEstimated: _reviewEstimated,
+                    reviewEligible: _reviewEligible,
+                    dense: true,
+                  )
+                : null,
+            body: Builder(
+              builder: (BuildContext context) => _withFloatingChrome(
+                context,
+                floating: floating,
+                child: Padding(
+                  // 正文从浮动页头底下开始：整面 WebView 的卡面滚不到页头下面，整体让位。
+                  // 原生 Fushi 卡面例外：铺到页头底下、把让位高度当滚动内边距（见
+                  // [SrsFushiCardView.topInset]），往下翻页头收起后不留一条空带。
+                  padding: EdgeInsets.only(
+                    top: _cardScrollsUnderHeader
+                        ? 0
+                        : MediaQuery.paddingOf(context).top,
+                  ),
+                  child: AnimatedSwitcher(
+                    duration: fushiMotionDuration(context, FushiMotion.medium),
+                    switchInCurve: FushiMotion.enter,
+                    switchOutCurve: FushiMotion.exit,
+                    child: KeyedSubtree(
+                      // 读首张卡期间与出卡后同一棵子树（'review'）：卡面平台视图在读库的同时
+                      // 就开始创建，不在数据到了之后才冷建（见 [_buildBody]）。
+                      key: ValueKey<String>(
+                        _error != null
+                            ? 'error'
+                            : _finished
+                            ? 'finished'
+                            : 'review',
                       ),
-                      switchInCurve: FushiMotion.enter,
-                      switchOutCurve: FushiMotion.exit,
-                      child: KeyedSubtree(
-                        // 读首张卡期间与出卡后同一棵子树（'review'）：卡面平台视图在读库的同时
-                        // 就开始创建，不在数据到了之后才冷建（见 [_buildBody]）。
-                        key: ValueKey<String>(
-                          _error != null
-                              ? 'error'
-                              : _finished
-                              ? 'finished'
-                              : 'review',
-                        ),
-                        child: _buildBody(context),
-                      ),
+                      child: _buildBody(context),
                     ),
                   ),
                 ),

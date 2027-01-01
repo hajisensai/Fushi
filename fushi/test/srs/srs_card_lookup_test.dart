@@ -271,6 +271,30 @@ void main() {
     });
   }
 
+  // BUG-7054：浏览预览这类只挂宿主、自己没有返回判断的页面，返回曾连页带弹窗一起退出。
+  testWidgets('宿主自己拦返回：逐层关弹窗，关完才放行离开页面', (WidgetTester tester) async {
+    final SrsCardLookupController lookup = await pumpCard(tester, answer: true);
+    final ModalRoute<Object?> route = ModalRoute.of(
+      tester.element(find.byType(SrsFushiCardView)),
+    )!;
+    expect(route.popDisposition, isNot(RoutePopDisposition.doNotPop));
+    for (final String term in <String>['図書館', '図書館']) {
+      await lookup.pushNested(term, const Rect.fromLTWH(40, 200, 20, 20));
+      await settlePopup(tester);
+    }
+    expect(lookup.debugVisibleDepth, 2);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(lookup.debugVisibleDepth, 1);
+    expect(route.popDisposition, RoutePopDisposition.doNotPop);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(lookup.isOpen, isFalse);
+    expect(route.popDisposition, isNot(RoutePopDisposition.doNotPop));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   // 反馈 hbre3AQKXS：原生卡面查词后卡面上没有被查词的高亮（WebView 卡面有）。
   testWidgets('原生区：查到结果后卡面高亮被查词（注音段 + 普通字），关弹窗后清掉', (
     WidgetTester tester,
