@@ -1214,18 +1214,30 @@ bool readerScrollCaretFollowAllowed({
   return continuousMode && caretActive && caretOnReader;
 }
 
+/// 全屏歌词动画里点的字：命中的 cue、已换算到页面坐标的字矩形，以及查词起点在动画里的位置
+/// （时间轴行下标与整句里的 UTF-16 下标，高亮用）。
+typedef ReaderVisualizerTap = ({
+  AudioCue cue,
+  Rect pageRect,
+  int timelineIndex,
+  int start,
+});
+
 /// 查词弹窗按竖排（当前列左 / 右侧避让）还是横排（上 / 下避让）定位。
 ///
 /// 歌词覆盖层的排版方向是**独立**偏好 `lyrics_vertical_writing`，与正文
 /// `writing_mode` 无关（正文默认竖排、歌词默认横排）。旧判据只看正文、并在歌词
 /// 模式下一律按横排处理——歌词竖排时被查的词跨列（一半在列底、一半在下一列顶）
 /// 时选区矩形纵贯整屏，上下两侧都没空间，弹窗被压成一条细缝、位置随剩余空间上下
-/// 跳（BUG-3279）。歌词模式必须按歌词自己的方向判。
+/// 跳（BUG-3279）。歌词模式必须按歌词自己的方向判。全屏歌词动画（[visualizerShown]）里能
+/// 点的字都是横排气泡，不看歌词页的排向。
 bool readerPopupVerticalWriting({
   required bool lyricsMode,
   required bool lyricsVerticalWriting,
   required String? writingMode,
+  bool visualizerShown = false,
 }) {
+  if (visualizerShown) return false;
   if (lyricsMode) return lyricsVerticalWriting;
   return writingMode?.startsWith('vertical') ?? false;
 }
@@ -2751,6 +2763,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     lyricsMode: _lyrics.mode,
     lyricsVerticalWriting: ReaderFushiSource.instance.lyricsVerticalWriting,
     writingMode: _settings?.writingMode,
+    visualizerShown: _lyrics.visualizerShown,
   );
 
   // 进程级注册的撤销（BUG-5604）：都在 initState 登记，挂载半途抛错时随
@@ -5158,6 +5171,7 @@ $liveConfigJs
     Rect selectionRect, {
     LookupOrigin origin = LookupOrigin.explicit,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
+    ReaderVisualizerTap? visualizerTap,
   }) async {
     prunePopupStack(0);
     final int highlightCount = await searchDictionaryResult(
@@ -5167,7 +5181,11 @@ $liveConfigJs
       origin: origin,
       rubySpans: rubySpans,
     );
-    await _highlightAndShowPopup(highlightCount, selectionRect);
+    await _highlightAndShowPopup(
+      highlightCount,
+      selectionRect,
+      visualizerTap: visualizerTap,
+    );
     return highlightCount;
   }
 

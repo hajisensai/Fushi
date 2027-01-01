@@ -627,7 +627,39 @@ void main() {
         expect(link.lookupAt(const Offset(795, 595)), isFalse);
         expect(link.lookupAt(avatar), isFalse);
         expect(hits, isEmpty);
+        // 查到词之后宿主送回的高亮：画在这几个字后面，返回整个词的外框（摆弹窗用）。
+        final LyricVisualizerTextMark mark = LyricVisualizerTextMark(
+          timelineIndex: book().lines.indexWhere(
+            (LyricLine l) => l.text == 'せりふ2',
+          ),
+          start: 1,
+          end: 3,
+        );
+        final Finder canvas = find.byWidgetPredicate(
+          (Widget w) => w is CustomPaint && w.painter is CappellaPainter,
+        );
+        PaintPattern marked(Rect rect) => paints
+          ..something(
+            (Symbol method, List<dynamic> args) =>
+                method == #drawRRect &&
+                ((args[0] as RRect).width - rect.width).abs() <
+                    rect.width / 2 &&
+                ((args[1] as Paint).color.a - kCappellaLookupMarkOpacity)
+                        .abs() <
+                    0.05,
+          );
+        final Rect word = link.markLookup(mark)!;
+        await tester.pump();
+        expect(word.contains(chars['せりふ2#1']!), isTrue);
+        expect(word.contains(chars['せりふ2#2']!), isTrue);
+        expect(word.contains(chars['せりふ2#0']!), isFalse);
+        expect(word.contains(chars['せりふ2#3']!), isFalse);
+        expect(canvas, marked(word));
+        expect(link.markLookup(null), isNull);
+        await tester.pump();
+        expect(canvas, isNot(marked(word)));
         await tester.pumpWidget(const SizedBox());
+        expect(link.markLookup(mark), isNull, reason: '卸载即撤');
         expect(link.lookupAt(chars['せりふ2#2']!), isFalse, reason: '卸载即撤');
       }
     });
