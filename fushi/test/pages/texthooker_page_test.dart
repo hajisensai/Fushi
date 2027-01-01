@@ -1400,6 +1400,28 @@ void main() {
       expect(lookedUp(shared), contains('晴れ'));
     });
 
+    testWidgets('BUG-7054：查词时按返回先关弹窗，关掉后才放行离开页面', (WidgetTester tester) async {
+      final SharedLookupPopupHost shared = await pumpWithSharedHost(tester);
+      final ModalRoute<Object?> route = ModalRoute.of(
+        tester.element(find.byType(TexthookerPage)),
+      )!;
+      TexthookerService.instance.appendLine('今日は晴れ');
+      await tester.pump(const Duration(seconds: 1));
+      expect(route.popDisposition, isNot(RoutePopDisposition.doNotPop));
+      await tester.tapAt(shapedGraphemeCenter(tester, '晴'));
+      await pumpFrames(tester);
+      bool open() =>
+          shared.controller.hasVisiblePopup || shared.controller.isSearchingUi;
+      expect(open(), isTrue);
+      expect(route.popDisposition, RoutePopDisposition.doNotPop);
+
+      await tester.binding.handlePopRoute();
+      await pumpFrames(tester);
+      expect(open(), isFalse);
+      expect(route.popDisposition, isNot(RoutePopDisposition.doNotPop));
+      expect(find.byType(TexthookerPage), findsOneWidget);
+    });
+
     testWidgets('关掉跟随实时（在回看历史）时不自动查词', (WidgetTester tester) async {
       final SharedLookupPopupHost shared = await pumpWithSharedHost(tester);
       await tester.tap(find.byKey(const ValueKey<String>('game-auto-lookup')));

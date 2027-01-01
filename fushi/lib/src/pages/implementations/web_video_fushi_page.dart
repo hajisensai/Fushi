@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/lookup/lookup_popup_pop_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -2505,6 +2506,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
   }
 
+  /// 返回键关一层（[LookupPopupPopScope]）；只有搜索期占位时没有可见层，撤掉它。
+  void _dismissTopPopup() {
+    final int top = _popup.lastVisibleIndex;
+    _popNestedPopupAt(top < 0 ? 0 : top);
+  }
+
   void _onDismissBarrierTap(Offset globalPos) {
     final SubtitleCharHit? hit = _subtitleHitTester.hitTest(
       globalPos,
@@ -3342,7 +3349,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     return WindowFullscreenHost(
       child: FushiTitleBarContentFullscreenScope(
         enabled: _fullscreen.site,
-        child: page,
+        // 查词弹窗挂在根 Overlay：开着时返回先关一层，不离开本页。
+        child: LookupPopupPopScope(
+          popup: _popup,
+          isOpen: () => _popup.hasVisiblePopup || _popup.isSearchingUi,
+          closeTop: _dismissTopPopup,
+          child: page,
+        ),
       ),
     );
   }

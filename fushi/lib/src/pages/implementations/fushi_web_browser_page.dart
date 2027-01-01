@@ -3115,6 +3115,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
               child: SrsCardLookupHost(
                 controller: _lookup,
                 lookupEventSource: SrsLookupSource.other,
+                pageOwnsBack: true,
                 // 制卡来源：调用时现读前台标签页（无痕页返回 null，卡片不带来源）。
                 cardSource: () {
                   final WebBrowserTab? active = _tabs.activeTab;

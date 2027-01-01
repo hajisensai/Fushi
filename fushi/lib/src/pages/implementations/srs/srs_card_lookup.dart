@@ -21,6 +21,7 @@ import 'dart:ui' show BoxHeightStyle;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/lookup/lookup_popup_pop_scope.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -342,9 +343,14 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
     this.cardSource,
     this.inputSurface = ShortcutSurface.appRoot,
     this.forwardedActions = const <ShortcutAction>{ShortcutAction.globalBack},
+    this.pageOwnsBack = false,
   });
 
   final SrsCardLookupController controller;
+
+  /// 页面自己有返回阶梯、且已把「先关查词弹窗」排在最前（app 内浏览器）：宿主不再拦返回，
+  /// 免得一次退两级。默认由宿主拦（[LookupPopupPopScope]）。
+  final bool pageOwnsBack;
 
   /// 这块卡面上的查词记成哪个来源（spec 2026-12-11「实现契约 B」）：复习页 = [SrsLookupSource.srsReview]
   /// （训练按泄漏规则只取作答之后的），卡片浏览预览与 app 内浏览器 = [SrsLookupSource.other]。
@@ -801,7 +807,14 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   Widget build(BuildContext context) {
     return SrsCardLookupScope(
       controller: widget.controller,
-      child: widget.child,
+      child: widget.pageOwnsBack
+          ? widget.child
+          : LookupPopupPopScope(
+              popup: widget.controller,
+              isOpen: () => widget.controller.isOpen,
+              closeTop: _closeTop,
+              child: widget.child,
+            ),
     );
   }
 }
