@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "التلاشي المتقاطع للمقاطع بلا فواصل أيضًا",
   "music_crossfade_disabled_direct": "متوقف مع الإخراج المباشر للعتاد",
   "music_crossfade_disabled_exclusive": "متوقف أثناء تفعيل الإخراج الحصري",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "إيقاف",
   "music_crossfade_title": "التلاشي المتقاطع",
   "music_desktop_lyrics_hint": "عرض سطر الكلمات الحالي في نافذة عائمة دائمًا في المقدمة أثناء تشغيل الموسيقى",

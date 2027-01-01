@@ -142,7 +142,7 @@
   "onboarding_online_services_ready": "毋須註冊",
   "onboarding_online_services_server": "連接現有伺服器",
   "onboarding_online_services_servers": "這些服務沒有統一註冊頁面。請填寫現有伺服器的地址，以及服務管理員提供的帳戶或金鑰；沒有伺服器可略過。",
-  "onboarding_online_services_subdl": "用於查找電影與劇集的英文及多語種字幕。註冊免費 SubDL 帳户後在面板生成 API 密鑰，填入設定並開啟字幕來源。",
+  "onboarding_online_services_subdl": "用於查找電影與劇集的英文及多語種字幕。註冊免費 SubDL 帳戶後在面板生成 API 密鑰，填入設定並開啟字幕來源。",
   "onboarding_online_services_title": "網上服務（可選）",
   "onboarding_online_services_tmdb": "此版本已內置 TMDB 金鑰，用於資料補缺及後備。只有需要自己的配額時才設定個人金鑰。",
   "onboarding_online_services_tmdb_missing": "此版本未內置 TMDB 金鑰。如需 TMDB 後備資料，請申請 API 金鑰並填入設定；MAL / Jikan 仍可使用。",

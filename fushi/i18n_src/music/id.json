@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Crossfade juga trek tanpa jeda",
   "music_crossfade_disabled_direct": "Mati saat output hardware langsung",
   "music_crossfade_disabled_exclusive": "Mati saat output eksklusif aktif",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Mati",
   "music_crossfade_title": "Crossfade",
   "music_desktop_lyrics_hint": "Tampilkan baris lirik saat ini di jendela mengambang yang selalu di atas saat musik diputar",

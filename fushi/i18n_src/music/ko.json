@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "갭리스 트랙에도 크로스페이드",
   "music_crossfade_disabled_direct": "하드웨어 직접 출력 시 꺼짐",
   "music_crossfade_disabled_exclusive": "독점 출력이 켜져 있는 동안 꺼짐",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "끔",
   "music_crossfade_title": "크로스페이드",
   "music_desktop_lyrics_hint": "음악 재생 중 현재 가사 줄을 항상 위에 떠 있는 창에 표시합니다",

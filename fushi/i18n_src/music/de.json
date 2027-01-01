@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Auch lückenlose Titel überblenden",
   "music_crossfade_disabled_direct": "Aus bei direkter Hardwareausgabe",
   "music_crossfade_disabled_exclusive": "Aus, solange die exklusive Ausgabe aktiv ist",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Aus",
   "music_crossfade_title": "Überblenden",
   "music_desktop_lyrics_hint": "Zeigt die aktuelle Liedtextzeile während der Musikwiedergabe in einem schwebenden, immer obenliegenden Fenster",

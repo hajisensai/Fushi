@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "ครอสเฟดแทร็กแบบไม่มีช่องว่างด้วย",
   "music_crossfade_disabled_direct": "ปิดเมื่อใช้เอาต์พุตตรงไปยังฮาร์ดแวร์",
   "music_crossfade_disabled_exclusive": "ปิดขณะเปิดเอาต์พุตแบบเอกสิทธิ์",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "ปิด",
   "music_crossfade_title": "ครอสเฟด",
   "music_desktop_lyrics_hint": "แสดงเนื้อเพลงบรรทัดปัจจุบันในหน้าต่างลอยที่อยู่ด้านบนเสมอขณะเล่นเพลง",

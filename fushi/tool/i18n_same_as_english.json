@@ -1,0 +1,717 @@
+{
+  "ai_settings_title": {
+    "en": "AI",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "ai_web_knowledge_ann": {
+    "en": "Anime News Network",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "ai_web_knowledge_tvmaze": {
+    "en": "TVmaze",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_transcribe_accel_directml": {
+    "en": "DirectML",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_irodori_local_backend_cpu": {
+    "en": "CPU",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_aivis_speech": {
+    "en": "AivisSpeech",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_azure": {
+    "en": "Microsoft Azure",
+    "locales": [
+      "ja"
+    ]
+  },
+  "audiobook_tts_provider_edge": {
+    "en": "Microsoft Edge",
+    "locales": [
+      "ja"
+    ]
+  },
+  "audiobook_tts_provider_elevenlabs": {
+    "en": "ElevenLabs",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_fish_audio": {
+    "en": "Fish Audio",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_google_cloud": {
+    "en": "Google Cloud",
+    "locales": [
+      "ja",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_gpt_sovits": {
+    "en": "GPT-SoVITS",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_ms_translator": {
+    "en": "Microsoft Translator",
+    "locales": [
+      "ja"
+    ]
+  },
+  "audiobook_tts_provider_sharevox": {
+    "en": "SHAREVOX",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_unsloth_studio": {
+    "en": "Unsloth Studio",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_voicepeak": {
+    "en": "VOICEPEAK",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_provider_voicevox": {
+    "en": "VOICEVOX",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "audiobook_tts_voicevox_local_accel_cpu": {
+    "en": "CPU",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "design_system_glass": {
+    "en": "Cupertino",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "dialog_ok": {
+    "en": "OK",
+    "locales": [
+      "ja"
+    ]
+  },
+  "dict_style_tab_code": {
+    "en": "CSS",
+    "locales": [
+      "ja"
+    ]
+  },
+  "discord_presence_name_fushi": {
+    "en": "Fushi",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "extension_nsfw_badge": {
+    "en": "NSFW",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "floating_ball_action_ai": {
+    "en": "AI",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "game_metadata_igdb_client_id": {
+    "en": "IGDB Client ID",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "game_metadata_igdb_client_secret": {
+    "en": "IGDB Client Secret",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "game_text_source_websocket": {
+    "en": "WebSocket",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "interconnect_netcheck_addr_ok": {
+    "en": "${kind} · ${ms} ms",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "interconnect_netcheck_kind_lan": {
+    "en": "LAN IPv4",
+    "locales": [
+      "ja"
+    ]
+  },
+  "interconnect_netcheck_kind_lan_v6": {
+    "en": "LAN IPv6",
+    "locales": [
+      "ja"
+    ]
+  },
+  "interconnect_netcheck_lan_title": {
+    "en": "LAN IPv4",
+    "locales": [
+      "ja"
+    ]
+  },
+  "interconnect_peer_address_kind_ipv6": {
+    "en": "IPv6",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "kavita_source_name": {
+    "en": "Kavita",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "library_view_audiobookshelf": {
+    "en": "Audiobookshelf",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "manga_ocr_engine_google_lens": {
+    "en": "Google Lens",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "manga_reader_tab_ocr": {
+    "en": "OCR",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "manga_reader_tap_kindle": {
+    "en": "Kindle",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "manga_tap_zone_layout_kindle": {
+    "en": "Kindle",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "mining_audio_format_aac": {
+    "en": "AAC",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "mining_audio_format_mp3": {
+    "en": "MP3",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "mining_audio_pad_readout": {
+    "en": "${ms} ms",
+    "locales": [
+      "ja"
+    ]
+  },
+  "mining_image_quality_hd": {
+    "en": "HD",
+    "locales": [
+      "ja"
+    ]
+  },
+  "music_dlsite_section_title": {
+    "en": "DLsite",
+    "locales": [
+      "ja"
+    ]
+  },
+  "music_hi_res_badge": {
+    "en": "Hi-Res",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_lyrics_backdrop_kind_mv": {
+    "en": "MV",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_quality_hires": {
+    "en": "Hi-Res",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_quality_lossless_hint": {
+    "en": "FLAC 16 bit / 44.1 kHz",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_replaygain_title": {
+    "en": "ReplayGain",
+    "locales": [
+      "ja"
+    ]
+  },
+  "music_signal_path_bit_perfect": {
+    "en": "Bit-perfect",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_signal_path_dsp": {
+    "en": "DSP",
+    "locales": [
+      "ja"
+    ]
+  },
+  "music_signal_stage_replay_gain": {
+    "en": "ReplayGain",
+    "locales": [
+      "ja"
+    ]
+  },
+  "music_theme_song_role_ed": {
+    "en": "ED",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_theme_song_role_op": {
+    "en": "OP",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "music_track_mv_badge": {
+    "en": "MV",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "onboarding_review_anki_title": {
+    "en": "Anki",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "plex_token_label": {
+    "en": "X-Plex-Token",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "reader_render_engine_webview": {
+    "en": "WebView",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "restore_points_app_version": {
+    "en": "Fushi $version",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "settings_free_software_github_releases": {
+    "en": "GitHub Releases",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "settings_manga_ocr_section_title": {
+    "en": "OCR",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "shelf_block_video_kind_tv": {
+    "en": "TV",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "shortcut_gamepad_brand_playstation": {
+    "en": "PlayStation",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "shortcut_gamepad_brand_switch": {
+    "en": "Nintendo Switch",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "shortcut_gamepad_brand_xbox": {
+    "en": "Xbox",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "srs_mining_target_anki": {
+    "en": "Anki",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "srs_stats_calibration_fsrs": {
+    "en": "FSRS",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "srs_stats_calibration_rwkv": {
+    "en": "RWKV",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "srs_stats_source_anki": {
+    "en": "Anki",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "stat_hourly_band_pdf": {
+    "en": "PDF",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "status_monitor_cpu": {
+    "en": "CPU",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "storage_recovery_kind_epub": {
+    "en": "EPUB",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "storage_recovery_kind_pdf": {
+    "en": "PDF",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "sync_backend_dropbox": {
+    "en": "Dropbox",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "sync_backend_ftp": {
+    "en": "FTP",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "sync_backend_google_drive": {
+    "en": "Google Drive",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "sync_backend_onedrive": {
+    "en": "OneDrive",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "sync_backend_sftp": {
+    "en": "SFTP",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "sync_backend_webdav": {
+    "en": "WebDAV",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "unit_kbps": {
+    "en": "kbps",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "unit_milliseconds": {
+    "en": "ms",
+    "locales": [
+      "ja"
+    ]
+  },
+  "unit_pixels": {
+    "en": "px",
+    "locales": [
+      "ja"
+    ]
+  },
+  "url": {
+    "en": "URL",
+    "locales": [
+      "ja"
+    ]
+  },
+  "video_filter_spec_dvd": {
+    "en": "DVD",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_filter_spec_hdr": {
+    "en": "HDR",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_filter_spec_uhd_bluray": {
+    "en": "UHD Blu-ray",
+    "locales": [
+      "ja"
+    ]
+  },
+  "video_iptv_title": {
+    "en": "IPTV",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_metadata_provider_bangumi": {
+    "en": "Bangumi",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_metadata_provider_tmdb": {
+    "en": "TMDB",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_opensubtitles_settings_title": {
+    "en": "OpenSubtitles",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_opensubtitles_user_agent": {
+    "en": "User-Agent",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_setting_mpv_group_hdr": {
+    "en": "HDR",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_setting_torrent_dht": {
+    "en": "DHT",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "video_subtitle_ai_segmenter_moss": {
+    "en": "MOSS",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  },
+  "widget_label_provider_anki": {
+    "en": "AnkiDroid",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-HK"
+    ]
+  }
+}
