@@ -775,7 +775,8 @@ void main() {
     );
     expect(await session.followAudiobookPosition('b', 2000), isFalse);
     expect(await session.followAudiobookPosition('a', 2000), isTrue);
-    expect(session.controller!.currentCue?.startMs, 2000);
+    await pumpEventQueue();
+    expect(bestKnownMs(session.controller!.globalPosition), 2000);
     await session.stop();
     expect(await session.followAudiobookPosition('a', 0), isFalse);
   });

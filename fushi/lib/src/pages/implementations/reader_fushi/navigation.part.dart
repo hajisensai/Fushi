@@ -135,27 +135,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       case RestoreSurface.spread:
         _onSpreadReady();
     }
-    if (_deferredLanding != null) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => unawaited(_replayDeferredLanding()),
-      );
+    // 恢复期间到达的外部落地此刻裁决：位置还是恢复目标，没有被新一轮取样挪动过。
+    if (_deferredLanding case final ReaderPosition landed) {
+      _onExternalLanding(landed);
     }
-  }
-
-  /// 恢复期间到达的外部落地（[_deferredLanding]）在恢复落定后再裁决一次。库里已经不是
-  /// 那一行（之后又有写入）就作废：新的写入自己会裁决。
-  Future<void> _replayDeferredLanding() async {
-    final ReaderPosition? landed = _deferredLanding;
-    if (landed == null || !mounted) return;
-    final ReaderPosition? current = await ReaderProgressStore(
-      appModelNoUpdate.database,
-    ).findByBookUid(landed.bookUid);
-    if (!mounted || !identical(landed, _deferredLanding)) return;
-    if (current?.updatedAt != landed.updatedAt) {
-      _deferredLanding = null;
-      return;
-    }
-    _onExternalLanding(landed);
   }
 
   /// 图片双页（spread）文档就绪：spread 路径只发 `spreadReady`、从不发
@@ -1593,8 +1576,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
   /// 别的写者（互联 / 云同步 / Kavita）落到本书的位置。按进度仓的同一条裁决：本页
   /// 还停在会话最后看见的位置（用户没动过）就跟过去；动过就保持，下一次落库按同一
-  /// 规则胜出。恢复在飞 / 正文没就绪时位置还没定，记进 [_deferredLanding]，恢复落定后再
-  /// 裁决（[_replayDeferredLanding]）。位置不归视口管（有声书跟读 / 歌词模式、临时浏览）
+  /// 规则胜出。恢复在飞 / 正文没就绪时位置还没定，记进 [_deferredLanding]，恢复落定时再
+  /// 裁决（[_onRestoreSucceeded]）。位置不归视口管（有声书跟读 / 歌词模式、临时浏览）
   /// 时不跳，基线也不动——没动过的位置照样不会在关书时盖掉外部落地。
   void _onExternalLanding(ReaderPosition landed) {
     final ReaderProgressSession? session = _session.progress;

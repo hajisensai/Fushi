@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
@@ -216,10 +217,9 @@ class DiscoveryHost extends ChangeNotifier {
   }
 
   /// 不下载就在线播放 [item]（[MediaDiscoverySource.canStream] 为真的条目）：返回本机那本书，
-  /// 没有就建。`created` = 这次新建的。
-  Future<({SrtBook book, bool created})> streamAudiobook(
-    DiscoveryResourceItem item,
-  ) async {
+  /// 没有就建。`created` = 这次建的那本的落点，null = 本来就有。
+  Future<({SrtBook book, StandaloneSubtitleBookImport? created})>
+  streamAudiobook(DiscoveryResourceItem item) async {
     final JellyfinServerConfig? server = _jellyfinOf(item);
     final JellyfinApi? api = server == null
         ? null
@@ -237,9 +237,9 @@ class DiscoveryHost extends ChangeNotifier {
         );
     final String itemId = jellyfinBookItemIdOf(item);
     final SrtBook? existing = await service.findExisting(itemId);
-    return existing != null
-        ? (book: existing, created: false)
-        : (book: await service.create(itemId), created: true);
+    if (existing != null) return (book: existing, created: null);
+    final StandaloneSubtitleBookImport made = await service.create(itemId);
+    return (book: made.book, created: made);
   }
 
   /// 发现页源注册表（懒建，app 生命周期常驻）。不内置任何源，全部由用户

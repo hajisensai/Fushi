@@ -17,7 +17,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.d
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart'
     show importAudiobookshelfSubtitleBook;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
-    show StandaloneSubtitleBookProgress;
+    show StandaloneSubtitleBookImport, StandaloneSubtitleBookProgress;
 import 'package:fushi_engine/media/import/generated_book_language.dart'
     show BookLanguageEvidence;
 import 'package:fushi_engine/media/music/server/jellyfin_music_parse.dart'
@@ -81,7 +81,7 @@ class JellyfinAudiobookStreamService {
   }
 
   /// 建书并登记归属。
-  Future<SrtBook> create(
+  Future<StandaloneSubtitleBookImport> create(
     String itemId, {
     StandaloneSubtitleBookProgress? onProgress,
   }) async {
@@ -89,9 +89,9 @@ class JellyfinAudiobookStreamService {
     final List<RemoteAudioTrack> tracks = await _items.audioTracks(itemId);
     if (tracks.isEmpty) throw JellyfinNoAudioTracks(itemId);
     final File? lyrics = await _stageLyrics(itemId, item);
-    final SrtBook book;
+    final StandaloneSubtitleBookImport imported;
     try {
-      book = await importAudiobookshelfSubtitleBook(
+      imported = await importAudiobookshelfSubtitleBook(
         db: db,
         repo: _books,
         bindings: RemoteAudioBindingRepository(db),
@@ -122,10 +122,10 @@ class JellyfinAudiobookStreamService {
         accountId: accountId,
         itemId: itemId,
       ),
-      book.uid,
+      imported.book.uid,
       tracks: tracks,
     );
-    return book;
+    return imported;
   }
 
   /// 同步歌词 → 暂存目录里的 `.lrc`；没有 / 没有时间轴为 null。取不到不挡播放。

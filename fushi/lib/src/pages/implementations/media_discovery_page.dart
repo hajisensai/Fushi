@@ -5,6 +5,7 @@ import 'package:collection/collection.dart' show mergeSort;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart'
@@ -875,9 +876,8 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     MediaItem? book;
     String? failure;
     try {
-      final ({SrtBook book, bool created}) opened = await _host.streamAudiobook(
-        item,
-      );
+      final ({SrtBook book, StandaloneSubtitleBookImport? created}) opened =
+          await _host.streamAudiobook(item);
       book = await ReaderFushiSource.instance.mediaItemForBookKey(
         opened.book.bookKey,
       );

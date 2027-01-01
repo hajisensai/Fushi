@@ -1,8 +1,9 @@
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
-    show rollbackStandaloneSubtitleBook;
+    show StandaloneSubtitleBookImport, rollbackStandaloneSubtitleBook;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -37,9 +38,8 @@ List<FushiOp> buildDiscoveryStreamOpsFor({
   required OpGate discovery,
   required DiscoveryResourceItem? Function(String id) resultOf,
   required bool Function(DiscoveryResourceItem item) canStream,
-  required Future<({SrtBook book, bool created})> Function(
-    DiscoveryResourceItem item,
-  )
+  required Future<({SrtBook book, StandaloneSubtitleBookImport? created})>
+  Function(DiscoveryResourceItem item)
   stream,
 }) => <FushiOp>[
   DiscoveryStreamOps.stream.bind(
@@ -56,7 +56,8 @@ List<FushiOp> buildDiscoveryStreamOpsFor({
       if (!canStream(item)) {
         throw CtlFailure.rejected('结果 $id 不是服务器上的有声书，不能在线播放');
       }
-      final ({SrtBook book, bool created}) opened = await stream(item);
+      final ({SrtBook book, StandaloneSubtitleBookImport? created}) opened =
+          await stream(item);
       final EpubBookRow? body = await database().getEpubBook(
         opened.book.bookKey,
       );
@@ -64,8 +65,9 @@ List<FushiOp> buildDiscoveryStreamOpsFor({
         'id': id,
         'key': 'book:${opened.book.bookKey}',
         'title': opened.book.title,
-        'created': opened.created,
-        if (opened.created && body != null)
+        'created': opened.created != null,
+        // 正文换进了原有的行（同名旧书的内容丢了）：那是用户的书，撤销不删它。
+        if (opened.created?.body?.restored == false && body != null)
           'creation': <String, Object?>{
             'srtUid': opened.book.uid,
             'bookKey': body.bookKey,
@@ -122,7 +124,7 @@ Future<bool> _undo(FushiDatabase db, Object? creation) async {
       db: db,
       repo: SrtBookRepository(db),
       uid: srtUid,
-      bookKey: bookKey,
+      body: BookImportLanding(bookKey: bookKey, restored: false),
       savedBook: true,
       persistDir: null,
     );

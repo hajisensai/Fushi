@@ -48,7 +48,7 @@ void main() {
       await reader.settle(rounds: 12);
       await reader.close();
       await tester.runAsync(ExitFlushRegistry.instance.flushAll);
-      final ReaderPosition at = (await tester.runAsync(
+      final ReaderPositionRow at = (await tester.runAsync<ReaderPositionRow?>(
         () => reader.db.getReaderPosition('u'),
       ))!;
       expect(at.sectionIndex, 3);
@@ -82,7 +82,7 @@ void main() {
     await reader.settle(rounds: 12);
     await reader.close();
     await tester.runAsync(ExitFlushRegistry.instance.flushAll);
-    final ReaderPosition at = (await tester.runAsync(
+    final ReaderPositionRow at = (await tester.runAsync<ReaderPositionRow?>(
       () => reader.db.getReaderPosition('u'),
     ))!;
     expect(asked, <String>['u']);

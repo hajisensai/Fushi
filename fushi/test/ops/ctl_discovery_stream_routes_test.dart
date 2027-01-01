@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi/src/ops/ctl_discovery_stream_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -18,6 +20,7 @@ void main() {
   late FushiDatabase db;
   late FushiOp op;
   bool created = true;
+  bool restored = false;
 
   const DiscoveryResourceItem audio = DiscoveryResourceItem(
     sourceId: 's',
@@ -36,6 +39,7 @@ void main() {
 
   setUp(() {
     created = true;
+    restored = false;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     op = buildDiscoveryStreamOpsFor(
       database: () => db,
@@ -67,7 +71,16 @@ void main() {
           );
           await SrtBookRepository(db).save(book);
         }
-        return (book: book, created: created);
+        return (
+          book: book,
+          created: created
+              ? StandaloneSubtitleBookImport(
+                  book: book,
+                  cuesNotSplit: null,
+                  body: BookImportLanding(bookKey: 'Momo', restored: restored),
+                )
+              : null,
+        );
       },
     ).single;
   });
@@ -112,6 +125,10 @@ void main() {
     ).recordLocalPosition(await SrtBookRepository(db).stateKeyOf('srt1'), 500);
     expect((await undo(result)).status, OpUndoStatus.superseded);
     expect(await db.getSrtBookByUid('srt1'), isNotNull);
+
+    restored = true;
+    final Map<String, Object?> replaced = await call('r1');
+    expect(replaced.containsKey('creation'), isFalse, reason: '正文换进了用户原有的行');
 
     created = false;
     final Map<String, Object?> held = await call('r1');

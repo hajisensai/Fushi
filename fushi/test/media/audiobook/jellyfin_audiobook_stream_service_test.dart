@@ -150,7 +150,7 @@ void main() {
   });
 
   test('单文件：歌词成字幕、绑定与归属都记下，再点一次还是这本', () async {
-    final SrtBook book = await service.create('momo');
+    final SrtBook book = (await service.create('momo')).book;
     expect(book.title, 'Momo');
     expect(book.author, 'Ende');
     expect(book.audioPaths ?? const <String>[], isEmpty, reason: '没有下载');
@@ -177,7 +177,7 @@ void main() {
 
   test('整个文件夹：按文件名自然序成一条时间轴，没有字幕也能建；封面取不到不算错', () async {
     coverOk = false;
-    final SrtBook book = await service.create('folder');
+    final SrtBook book = (await service.create('folder')).book;
     final RemoteAudioBinding binding = (await RemoteAudioBindingRepository(
       db,
     ).get(book.uid))!;

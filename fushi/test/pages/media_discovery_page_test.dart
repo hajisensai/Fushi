@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart'
     show JellyfinNoAudioTracks;
 import 'package:fushi_audio/fushi_audio.dart' show SrtBook;
@@ -148,9 +149,8 @@ class _FakeDiscovery extends DiscoveryHost {
   final List<String> streamed = <String>[];
 
   @override
-  Future<({SrtBook book, bool created})> streamAudiobook(
-    DiscoveryResourceItem item,
-  ) async {
+  Future<({SrtBook book, StandaloneSubtitleBookImport? created})>
+  streamAudiobook(DiscoveryResourceItem item) async {
     streamed.add(item.id);
     throw const JellyfinNoAudioTracks('x');
   }
@@ -310,13 +310,14 @@ void main() {
     List<DiscoveryMediaKind>? kinds,
     VoidCallback? onManageSources,
     DiscoveryShelfSnapshot? shelf,
+    GlobalKey<NavigatorState>? navigator,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => appModel)],
         child: TranslationProvider(
           child: MaterialApp(
-            navigatorKey: FushiToast.navigatorKey,
+            navigatorKey: navigator,
             home: Scaffold(
               body: MediaDiscoveryPage(
                 kinds: kinds ?? <DiscoveryMediaKind>[kind],
@@ -752,7 +753,10 @@ void main() {
     );
     service = MediaDiscoveryService(sources: <MediaDiscoverySource>[server]);
     appModel = _FakeAppModel(service);
-    await pumpPage(tester);
+    final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+    FushiToast.navigatorKey = navigator;
+    addTearDown(() => FushiToast.navigatorKey = GlobalKey<NavigatorState>());
+    await pumpPage(tester, navigator: navigator);
     await tester.enterText(
       find.byKey(const ValueKey<String>('discovery_search_field')),
       'server',

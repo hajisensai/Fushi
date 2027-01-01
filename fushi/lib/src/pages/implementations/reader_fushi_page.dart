@@ -4766,7 +4766,7 @@ $liveConfigJs
 
   Completer<bool>? _restoreCompleter;
 
-  /// 恢复在飞 / 正文没就绪时到达的外部落地，落定后再裁决（`_replayDeferredLanding`）。
+  /// 恢复在飞 / 正文没就绪时到达的外部落地，落定时再裁决（`_onRestoreSucceeded`）。
   ReaderPosition? _deferredLanding;
 
   // ── Audiobook Cue Wiring ──────────────────────────────────────────

@@ -155,6 +155,26 @@ void main() {
   Future<int?> pageOf(String uid) async =>
       (await db.getBookPosition(uid))?.sectionIndex;
 
+  /// 绕过进度仓直接改库里那一行（单卷漫画的位置是它那一章的状态）：恢复备份 / 重置的样子。
+  Future<void> rewriteRow(
+    String uid, {
+    required int page,
+    required int at,
+    int fraction = 0,
+  }) async {
+    final int rows =
+        await (db.update(
+          db.mangaChapterStates,
+        )..where(($MangaChapterStatesTable t) => t.bookUid.equals(uid))).write(
+          MangaChapterStatesCompanion(
+            lastPage: Value<int>(page),
+            lastFraction: Value<int>(fraction),
+            updatedAt: Value<int>(at),
+          ),
+        );
+    expect(rows, 1);
+  }
+
   Future<MediaServerBookSyncReport> cycle() => sync.reconcile();
 
   group('页式书', () {
@@ -267,11 +287,8 @@ void main() {
       final String uid = await addBook('m');
       await read(uid, 60, _t0 - 5000);
       await cycle();
-      await db.customStatement(
-        'UPDATE reader_positions SET section_index = 41, updated_at = ? '
-        'WHERE book_uid = ?',
-        <Object?>[_t0 - 90000, uid],
-      );
+      await rewriteRow(uid, page: 41, at: _t0 - 90000);
+      expect(await pageOf(uid), 41);
       await cycle();
       expect(server.states['item-m']!.ticks, 60 * 10000);
       expect(await pageOf(uid), 60);
@@ -281,27 +298,26 @@ void main() {
       final String uid = await addBook('m');
       await read(uid, 60, _t0 - 5000);
       await cycle();
-      await db.customStatement(
-        'DELETE FROM reader_positions WHERE book_uid = ?',
-        <Object?>[uid],
-      );
+      await (db.delete(
+        db.mangaChapterStates,
+      )..where(($MangaChapterStatesTable t) => t.bookUid.equals(uid))).go();
+      expect(await pageOf(uid), isNull);
       await cycle();
       expect(await pageOf(uid), 60);
     });
 
-    test('本机重置成未读（位置换算不了）→ 服务器没动就不把旧位置捡回来', () async {
+    test('本机重置成未读 → 照常推开头，不把服务器的旧位置捡回来', () async {
       final String uid = await addBook('m');
       await read(uid, 60, _t0 - 5000);
       await cycle();
-      await db.customStatement(
-        'UPDATE reader_positions SET section_index = -1, '
-        'norm_char_offset = 0, char_offset = -1, updated_at = ? '
-        'WHERE book_uid = ?',
-        <Object?>[_t0 - 10, uid],
-      );
+      await rewriteRow(uid, page: 0, fraction: -1, at: _t0 - 10);
       await cycle();
-      expect(await pageOf(uid), -1);
-      expect(server.states['item-m']!.ticks, 60 * 10000);
+      expect(await pageOf(uid), 0);
+      expect(
+        server.states['item-m']!.ticks,
+        lessThan(10000),
+        reason: '还在第一页（0 会被服务器当成没读过）',
+      );
     });
 
     test('写回的时刻晚于服务器原有的那条', () async {

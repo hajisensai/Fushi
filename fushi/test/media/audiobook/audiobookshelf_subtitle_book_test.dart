@@ -111,7 +111,7 @@ void main() {
       policy: const DuplicatePolicy.suffix(),
       tempDir: work,
     ),
-  ))!;
+  ))!.book;
 
   testWidgets('导入：cue 按音轨切成本地时间，音频路径为空，绑定写入', (WidgetTester tester) async {
     final SrtBook book = await importIt(
@@ -158,7 +158,7 @@ void main() {
         policy: const DuplicatePolicy.suffix(),
         tempDir: work,
       ),
-    ))!;
+    ))!.book;
 
     expect(book.bookKey, isNotEmpty, reason: '阅读器要有正文才打得开');
     expect(book.srtPath, isEmpty);

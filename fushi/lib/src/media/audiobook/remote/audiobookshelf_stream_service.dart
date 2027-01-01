@@ -176,7 +176,7 @@ class AudiobookshelfStreamService {
         ? item.title
         : '${item.title} – ${episode.title}';
     try {
-      return await importAudiobookshelfSubtitleBook(
+      return (await importAudiobookshelfSubtitleBook(
         db: db,
         repo: _books,
         bindings: _bindings,
@@ -197,7 +197,7 @@ class AudiobookshelfStreamService {
         persistCover: (Directory persistDir) =>
             _persistCover(persistDir, item.id),
         onProgress: onProgress,
-      );
+      )).book;
     } catch (_) {
       await _discardStagedSubtitle(staged);
       rethrow;
