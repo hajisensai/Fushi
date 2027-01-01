@@ -9141,16 +9141,26 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 自动加载挑中的内封文本轨要整轨抽取：显示「正在读取完整字幕」+ 取消入口。
-  void _handleEmbeddedSubtitleAutoLoadPending(SubtitleSource source) {
+  /// 显示与撤下成对：这次读取一结束（[settled]，含被用户改选作废）就撤，只撤自己那一行。
+  void _handleEmbeddedSubtitleAutoLoadPending(
+    SubtitleSource source,
+    Future<void> settled,
+  ) {
     final String? videoPath = _currentVideoPath;
     if (!mounted || videoPath == null) return;
-    _rebuild(() {
-      _primaryEmbeddedFullLoad = _EmbeddedTextFullLoad(
-        label: source.label,
-        videoPath: videoPath,
-        selectSeq: null,
-      );
-    });
+    final _EmbeddedTextFullLoad load = _EmbeddedTextFullLoad(
+      label: source.label,
+      videoPath: videoPath,
+      selectSeq: null,
+    );
+    _rebuild(() => _primaryEmbeddedFullLoad = load);
+    unawaited(
+      settled.then((_) {
+        if (mounted && identical(_primaryEmbeddedFullLoad, load)) {
+          _rebuild(() => _primaryEmbeddedFullLoad = null);
+        }
+      }),
+    );
   }
 
   /// 自动挑的那条轨已由播放器解码顶着显示
@@ -9166,11 +9176,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required VideoTrackRestores? restores,
   }) {
     if (!mounted) return;
-    // 自动加载的读取状态到此结束（用户手选的那份 selectSeq 非 null，不归这里清）。
-    if (_primaryEmbeddedFullLoad?.selectSeq == null &&
-        _primaryEmbeddedFullLoad != null) {
-      _rebuild(() => _primaryEmbeddedFullLoad = null);
-    }
     final SubtitleSource? loadedSource =
         result.status == DefaultEmbeddedSubtitleLoadStatus.loaded
         ? result.source
