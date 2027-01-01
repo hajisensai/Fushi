@@ -74,7 +74,9 @@ Future<void> showAdvancedMiningDialog({
   required BuildContext context,
   required AdvancedMiningCapabilities capabilities,
 }) async {
-  capabilities.handoff?.holdDraft(capabilities.sections.sentence?.draft);
+  capabilities.handoff
+    ?..holdDraft(capabilities.sections.sentence?.draft)
+    ..dialogOpened();
   final void Function(bool open)? onSidePanelChanged =
       capabilities.sections.onSidePanelChanged;
   try {
@@ -114,8 +116,12 @@ Future<void> showAdvancedMiningDialog({
     }
   } finally {
     // 先让路由消失。BUG-2627：回点与媒体交接结束之前不能拆掉原弹窗。
-    await capabilities.handoff?.releaseAfterDismissal();
-    await capabilities.sections.onClosed?.call();
+    try {
+      await capabilities.handoff?.releaseAfterDismissal();
+      await capabilities.sections.onClosed?.call();
+    } finally {
+      capabilities.handoff?.dialogFinished();
+    }
   }
 }
 

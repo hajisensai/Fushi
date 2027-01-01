@@ -230,6 +230,7 @@ const context = loadPopup({
     snapshotSelection,
     clearSelectionSnapshot,
     buildMinePayload,
+    freezeMineInputs,
     setSelection(sel) { __testSelection = sel; },
     state() { return { text: lastSelection, html: lastSelectionHtml, spans: lastSelectionSpans }; },
   `,
@@ -361,8 +362,11 @@ function buildScreen() {
 // ⑥ 源级：buildMinePayload 只在纯文本就是这次快照时带上 HTML，并把它作为 wire 键上报。
 {
   const build = String(api.buildMinePayload);
-  assert.ok(/const popupSelectionHtml = popupSelectionText && popupSelectionText === lastSelection\s*\?\s*lastSelectionHtml\s*:\s*'';/.test(build),
-    'buildMinePayload must tie popupSelectionHtml to the same snapshot as popupSelectionText');
+  const freeze = String(api.freezeMineInputs);
+  assert.ok(/selectionHtml: popupSelectionText && popupSelectionText === lastSelection\s*\?\s*lastSelectionHtml\s*:\s*'',/.test(freeze),
+    'freezeMineInputs must tie selectionHtml to the same snapshot as popupSelectionText');
+  assert.ok(/const popupSelectionHtml = frozen\.selectionHtml;/.test(build),
+    'buildMinePayload must send the html frozen at submit time, not the live selection');
   assert.ok(/\n\s+popupSelectionHtml,\n/.test(build), 'buildMinePayload must send popupSelectionHtml');
 }
 

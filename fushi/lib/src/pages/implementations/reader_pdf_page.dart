@@ -1484,7 +1484,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       return MinePopupResult.failed(outcome, message: described.message);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.onMineFromPopup', e, stack);
-      return const MinePopupResult();
+      return MinePopupResult.error(e);
     } finally {
       // 卡图已由 repo 拷进 Anki 媒体库，临时目录用完即删。
       if (tempDir != null) {

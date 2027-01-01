@@ -1313,7 +1313,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     FushiToast.show(msg: t.web_video_mine_queued(count: _minePending));
     // 卡还没真落地：不把弹窗按钮画成 ✓（弹窗侧「未知结局不重画」契约，TODO-448）。
-    return const MinePopupResult();
+    return const MinePopupResult.told();
   }
 
   /// 覆盖最新那张卡：没有可裁的媒体，只覆盖字段，句子补上被查的那句。

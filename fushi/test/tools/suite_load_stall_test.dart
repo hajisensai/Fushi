@@ -17,6 +17,7 @@ import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/pre_push_selection.dart' show descendantPids;
 import '../../tool/test_flow/suite_load_stall.dart';
 import '../helpers/host_commands.dart';
+import '../helpers/nested_flutter_project.dart';
 import '../helpers/real_until.dart';
 import '../helpers/source_mask.dart';
 
@@ -816,35 +817,30 @@ void main() {
 
     test('真的 flutter test：收掉卡住那份的 flutter_tester，它按名字记失败，'
         '后面的照跑', () async {
-      final String? flutter = Platform.environment['FLUTTER_ROOT'];
-      if (flutter == null) {
+      if (!Platform.environment.containsKey('FLUTTER_ROOT')) {
         markTestSkipped('要由 flutter test 起');
         return;
       }
-      final Directory dir = Directory.systemTemp.createTempSync('fushi_hung_');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final NestedFlutterProject project = await NestedFlutterProject.create();
+      addTearDown(project.delete);
       const String head =
           "import 'dart:async';\n"
           "import 'package:flutter_test/flutter_test.dart';\n";
-      final File hangs = File('${dir.path}/a_test.dart')
-        ..writeAsStringSync(
-          "${head}void main() => test('hangs', "
-          '() => Completer<void>().future, timeout: Timeout.none);\n',
-        );
-      final File next = File('${dir.path}/b_test.dart')
-        ..writeAsStringSync("${head}void main() => test('next', () {});\n");
-      final Process p = await Process.start(
-        '$flutter/bin/flutter${Platform.isWindows ? '.bat' : ''}',
-        <String>[
-          'test',
-          '--no-pub',
-          '--concurrency=1',
-          '--reporter=json',
-          hangs.path,
-          next.path,
-        ],
-        runInShell: Platform.isWindows,
-      );
+      project
+          .file('test/a_test.dart')
+          .writeAsStringSync(
+            "${head}void main() => test('hangs', "
+            '() => Completer<void>().future, timeout: Timeout.none);\n',
+          );
+      project
+          .file('test/b_test.dart')
+          .writeAsStringSync("${head}void main() => test('next', () {});\n");
+      final Process p = await project.startTest(const <String>[
+        '--concurrency=1',
+        '--reporter=json',
+        'test/a_test.dart',
+        'test/b_test.dart',
+      ]);
       addTearDown(() => killProcessTree(p.pid));
       unawaited(p.stderr.drain<void>());
       final SuiteLoadWatch seen = SuiteLoadWatch(hungLimit: Duration.zero);

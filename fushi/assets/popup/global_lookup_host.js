@@ -932,7 +932,8 @@
       // A parked physical realm can still finish an old font/bridge Promise.
       // It has no logical frame owner, so forwarding would relabel stale work
       // with whichever monotonic id acquires the realm next.
-      if (!record.active || (message && (
+      noteMineSubmission(record, message);
+      if ((!record.active && !deliversMine(record, message)) || (message && (
           message.handler === 'pinLookup' || message.handler === 'unpinLookup' ||
           (lookupPinned && message.handler === 'tapOutside')))) {
         // The frame adapter stores its Promise resolver before postMessage.
@@ -1403,6 +1404,9 @@
       descriptor: descriptor,
       active: !standby,
       wrappedPost: null,
+      // 点了「+」还没走完的提交标识（popup.js beginMineSubmission）。
+      mineSubmissions: new Set(),
+      deliveryTimer: null,
       loaded: false,
       contentReady: false,
       revealReady: false,
@@ -1438,6 +1442,8 @@
 
     iframe.addEventListener('load', function () {
       record.loaded = true;
+      // 换了文档，旧文档里没走完的提交不会再有下文（宿主到点报失败）。
+      record.mineSubmissions.clear();
       // A navigation creates a fresh iframe realm even though the host record
       // survives. Re-apply static settings from the host-level revision cache
       // before rendering the current dynamic payload.
@@ -1857,6 +1863,97 @@
     // Replenish only after this acquired child has had a chance to paint.
     scheduleStandbyRefill(layer);
     return record;
+  }
+
+  // 点了「+」之后卡片马上被关掉 / 换掉：制卡内容还在这个页面里组（查重、取音），拆了它卡就
+  // 没了。这样的卡片先藏起来、退出栈（不参与布局、复用与选区），页面留着把内容送完再拆。
+  // 宿主那头的提交登记（OverlayMineTickets）同样不随窗口作废。
+  var deliveringRecords = new Map();
+  var deliveringSeq = 0;
+  var DELIVERING_ID_PREFIX = '__global-lookup-delivering-';
+  // 与宿主的送达上限（kMineDeliveryTimeout）同一个值、同一个起点（藏起来时报 held，之后
+  // commit 两头都重新算）：到点宿主已报失败，页面没有再留的理由。
+  var MINE_DELIVERY_TIMEOUT_MS = 45000;
+  var DELIVERING_BRIDGES = new Set([
+    'mineSubmission', 'duplicateCheck', 'overwriteTargetNoteId',
+    'findMinedMatches', 'resolveWordAudio', 'queryLocalAudio',
+    'listWordAudioSources', 'getDictAsset', 'dictStorage', 'mineEntry',
+    'updateEntry', 'queueOverwrite', 'mineFailureUnseen',
+  ]);
+
+  function noteMineSubmission(record, message) {
+    if (!message || typeof message !== 'object' ||
+        message.handler !== 'mineSubmission') {
+      return;
+    }
+    var submission = Array.isArray(message.args) ? message.args[0] : null;
+    if (!submission || typeof submission.id !== 'string') {
+      return;
+    }
+    if (submission.phase === 'begin' && record.active) {
+      record.mineSubmissions.add(submission.id);
+    } else if (submission.phase === 'commit') {
+      if (deliveringRecords.has(record.id)) {
+        armDeliveryTimeout(record);
+      }
+    } else if (submission.phase === 'end') {
+      record.mineSubmissions.delete(submission.id);
+      if (!record.mineSubmissions.size && deliveringRecords.has(record.id)) {
+        // 这条 end 自己还要先转发出去。
+        setTimerSafe(function () {
+          releaseDelivering(record);
+        }, 0);
+      }
+    }
+  }
+
+  function deliversMine(record, message) {
+    return deliveringRecords.has(record.id) && !!message &&
+        typeof message === 'object' && DELIVERING_BRIDGES.has(message.handler);
+  }
+
+  function holdForDelivery(record) {
+    forgetRecordSelection(record);
+    stopRecordCallbacks(record);
+    var oldId = record.id;
+    record.active = false;
+    record.id = DELIVERING_ID_PREFIX + (++deliveringSeq);
+    // 在途的回包（查重、取音、写卡结果）仍要回到这个页面。
+    bridgeRoutes.forEach(function (route) {
+      if (route.frameId === oldId) {
+        route.frameId = record.id;
+      }
+    });
+    record.shell.className = 'global-lookup-frame-delivering';
+    record.shell.setAttribute('data-frame-id', record.id);
+    record.shell.setAttribute(ATTR_CONTENT_READY, 'false');
+    record.shell.setAttribute(ATTR_REVEAL_READY, 'false');
+    record.shell.style.position = 'absolute';
+    record.shell.style.left = '-100000px';
+    record.shell.style.top = '-100000px';
+    record.shell.style.visibility = 'hidden';
+    record.shell.style.opacity = '0';
+    record.shell.style.pointerEvents = 'none';
+    frameSources.delete(record.iframe);
+    deliveringRecords.set(record.id, record);
+    armDeliveryTimeout(record);
+    record.mineSubmissions.forEach(function (id) {
+      postToHost('mineSubmission', [{ phase: 'held', id: id }], record.route);
+    });
+  }
+
+  function armDeliveryTimeout(record) {
+    clearTimerSafe(record.deliveryTimer);
+    record.deliveryTimer = setTimerSafe(function () {
+      releaseDelivering(record);
+    }, MINE_DELIVERY_TIMEOUT_MS);
+  }
+
+  function releaseDelivering(record) {
+    if (deliveringRecords.delete(record.id)) {
+      clearTimerSafe(record.deliveryTimer);
+      destroyRecord(record);
+    }
   }
 
   function parkRecord(record, layer) {
@@ -2913,7 +3010,8 @@
       for (var candidateIndex = toRemove.length - 1;
            candidateIndex >= 0; candidateIndex--) {
         var candidate = frames.get(toRemove[candidateIndex]);
-        if (candidate && candidate.parentIndex >= 0) {
+        if (candidate && candidate.parentIndex >= 0 &&
+            !candidate.mineSubmissions.size) {
           parkCandidate = candidate;
           break;
         }
@@ -2926,7 +3024,9 @@
       if (!record) {
         continue;
       }
-      if (record !== parkCandidate) {
+      if (record.mineSubmissions.size) {
+        holdForDelivery(record);
+      } else if (record !== parkCandidate) {
         destroyRecord(record);
       }
     }
@@ -4342,7 +4442,8 @@
       var route = bridgeRoutes.get(globalId);
       if (route) {
         bridgeRoutes.delete(globalId);
-        var win = frameWindowOf(frames.get(route.frameId));
+        var win = frameWindowOf(
+            frames.get(route.frameId) || deliveringRecords.get(route.frameId));
         if (win && typeof win.__fushiBridgeResolve === 'function') {
           try {
             // Keep the originating route visible through the Promise microtask

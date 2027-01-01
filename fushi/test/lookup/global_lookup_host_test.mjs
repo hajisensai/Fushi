@@ -3942,4 +3942,85 @@ function flushTimers() {
   assert.strictEqual(frame.style.height, '100%');
 }
 
+// 嵌套卡上点了「+」马上查下一个词：那张卡的页面还在查重、取音，必须送完内容再拆。
+{
+  const deliveringOf = (document) =>
+    document.getElementById('global-lookup-host-layer').children.filter(
+      (c) => c.className === 'global-lookup-frame-delivering');
+  const setup = () => {
+    const env = freshHost({ withTimers: true });
+    env.host.renderStack({
+      popups: [descriptor('frame-0', -1), descriptor('frame-1', 0)],
+    });
+    const iframe = shellsOf(env.document)[1].children.find(
+      (c) => c.tagName === 'IFRAME');
+    const post = (handler, args, id) => iframe.contentWindow.chrome.webview
+      .postMessage({ handler, args, __bridgeId: id });
+    return Object.assign(env, { iframe, post });
+  };
+  const submission = (phase) => [{ phase, id: 'a1' }];
+  const runTimers = (ms) => {
+    for (const timer of pendingTimers.filter((t) => t.ms === ms)) {
+      pendingTimers.splice(pendingTimers.indexOf(timer), 1);
+      timer.fn();
+    }
+  };
+
+  const { host, document, window, iframe, post } = setup();
+  post('mineSubmission', submission('begin'), 1);
+  post('duplicateCheck', [{ expression: '語' }], 2);
+  const duplicateCheckId = hostPostLog.at(-1).__bridgeId;
+  host.retainStack(['frame-0']);
+  assert.strictEqual(shellsOf(document).length, 1, 'the card leaves the stack');
+  assert.strictEqual(deliveringOf(document).length, 1, 'its page stays alive');
+  assert.strictEqual(deliveringOf(document)[0].style.visibility, 'hidden');
+  const held = hostPostLog.filter((m) => m.handler === 'mineSubmission').at(-1);
+  assert.strictEqual(held.args[0].phase, 'held',
+    'the host restarts its deadline from the same moment');
+  assert.strictEqual(held.args[0].id, 'a1');
+  // 关掉前发出的查重，回包仍回到这个页面。
+  window.__fushiBridgeResolve(duplicateCheckId, 'false');
+  assert.deepStrictEqual(iframe.contentWindow._bridgeResolved.at(-1),
+    { id: 2, value: 'false' });
+  // 同一个 id 又来了新卡：两边的回包不串。
+  host.renderStack({
+    popups: [descriptor('frame-0', -1), descriptor('frame-1', 0)],
+  });
+  hostPostLog = [];
+  post('mineEntry', [{ expression: '語' }], 3);
+  assert.strictEqual(hostPostLog.at(-1).handler, 'mineEntry',
+    'the mined content still reaches the host');
+  window.__fushiBridgeResolve(hostPostLog.at(-1).__bridgeId, '{}');
+  assert.deepStrictEqual(iframe.contentWindow._bridgeResolved.at(-1),
+    { id: 3, value: '{}' });
+  // 已经关掉的卡不能再关窗、再查词。
+  hostPostLog = [];
+  post('tapOutside', [], 4);
+  assert.strictEqual(hostPostLog.length, 0);
+  post('mineSubmission', submission('end'), 5);
+  assert.strictEqual(hostPostLog.at(-1).args[0].phase, 'end');
+  runTimers(0);
+  assert.strictEqual(deliveringOf(document).length, 0, 'torn down after end');
+
+  // 页面自己没了下文：到宿主的送达时限一起收走。
+  const stuck = setup();
+  stuck.post('mineSubmission', submission('begin'), 1);
+  stuck.host.retainStack(['frame-0']);
+  // 藏起来之后才提交：两头都重新计时，旧的那个定时器作废。
+  const before = pendingTimers.find((t) => t.ms === 45000).id;
+  stuck.post('mineSubmission', submission('commit'), 2);
+  const after = pendingTimers.filter((t) => t.ms === 45000);
+  assert.strictEqual(after.length, 1);
+  assert.notStrictEqual(after[0].id, before);
+  runTimers(45000);
+  assert.strictEqual(deliveringOf(stuck.document).length, 0);
+
+  // 走完了的卡照旧停用复用。
+  const done = setup();
+  done.post('mineSubmission', submission('begin'), 1);
+  done.post('mineSubmission', submission('end'), 2);
+  done.host.retainStack(['frame-0']);
+  assert.strictEqual(deliveringOf(done.document).length, 0);
+}
+
 console.log('global_lookup_host_test: PASS');

@@ -16,8 +16,13 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show asksMiningDestination;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/lookup/main_window_excursion.dart';
+import 'package:fushi/src/lookup/overlay_mine_tickets.dart';
+import 'package:fushi_anki/fushi_anki.dart' show MiningRequestOverrides;
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/overlay_auto_read.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
@@ -1954,11 +1959,68 @@ class GlobalLookupController {
   MineSettlement _mineSettlementFor(
     GlobalLookupRoute origin,
     (int, String)? card,
-    ModuleId? hostModule,
-  ) => MineSettlement(
-    captureOrigin: () => _mineOriginProbe(origin, card),
-    onAccepted: _afterMineAcceptedFor(origin, hostModule),
-  );
+    ModuleId? hostModule, {
+    bool asksUser = false,
+  }) {
+    final OverlayMiningHandler? handler = _currentMiningHandler;
+    return MineSettlement(
+      captureOrigin: () => _mineOriginProbe(origin, card),
+      onAccepted: _afterMineAcceptedFor(origin, hostModule),
+      settleOnSubmit: () {
+        final AppModel? model = _appModel;
+        if (asksUser || model == null) return false;
+        final PreferencesRepository prefs = model.prefsRepo;
+        return ReaderFushiSource.instance
+                .afterMiningPopupAction(afterMiningRowFor(origin, hostModule))
+                .closesPopup &&
+            !asksMiningDestination(model.miningAnkiRepository) &&
+            // 截屏识字的委托可能还要用户框选画面。
+            !(handler != null &&
+                prefs.screenOcrCardImage &&
+                prefs.screenOcrCardFrameOnMine);
+      },
+    );
+  }
+
+  /// 点下「+」还没写完的卡。不随关窗 / 换词清掉：见 [OverlayMineTickets]。
+  final OverlayMineTickets _mineTickets = OverlayMineTickets();
+
+  void _onMineSubmission(Map<String, Object?> message) {
+    final Object? args = message['args'];
+    final Object? raw = args is List && args.isNotEmpty ? args.first : null;
+    if (raw is! Map) return;
+    _mineTickets.onSubmission(raw.cast<Object?, Object?>(), (
+      Map<Object?, Object?> begin,
+    ) {
+      final GlobalLookupRoute route = GlobalLookupChannel.currentRoute;
+      final (int, String)? card = _lookupEventKeyForMessage(message);
+      return OverlayMineTicket(
+        fields: <String, String>{
+          'expression': begin['expression']?.toString() ?? '',
+          'reading': begin['reading']?.toString() ?? '',
+        },
+        sentenceContext: _miningSentence,
+        miningHandler: _currentMiningHandler,
+        sentenceAudio: _currentSentenceAudio,
+        pending: _mineSettlementFor(
+          route,
+          card,
+          _currentHostModule,
+          asksUser: preMineSentenceEditRequested(<String, String>{
+            MiningRequestOverrides.wireKey:
+                begin[MiningRequestOverrides.wireKey]?.toString() ?? '',
+          }),
+        ).begin(),
+        preMineSentenceEditor: _mineSentenceEditorFor(route),
+        onLookupMined: _lookupMinedFor(card),
+      );
+    });
+  }
+
+  PreMineSentenceEditor? _mineSentenceEditorFor(GlobalLookupRoute route) =>
+      _preMineSentenceEditAvailable(route) && !canTypeInCard
+      ? _editMineSentenceInMainWindow
+      : null;
 
   /// [origin]（某次制卡派发时捕获的查词 route）那张卡此刻还在不在屏上，判据同
   /// [_mineOriginProbe]。后台写卡落地时用（pr4413-mine-fail-closed-card）：卡已关
@@ -2481,7 +2543,18 @@ class GlobalLookupController {
   }
 
   void _onRoutedJsMessage(OverlayReverseEvent event) {
-    if (!_acceptsRoute(event.route) || event.message == null) {
+    if (event.message == null) return;
+    if (!_acceptsRoute(event.route)) {
+      // 点了制卡就关窗 / 换词：那张卡的查重、取音、内容仍从这条已作废的路由送来。
+      final PopupBridge? bridge = PopupBridge.fromWire(
+        event.message!['handler'],
+      );
+      if (_mineTickets.isNotEmpty && OverlayMineTickets.servesMining(bridge)) {
+        GlobalLookupChannel.runWithRoute(
+          event.route,
+          () => _onJsMessage(event.message!),
+        );
+      }
       return;
     }
     final GlobalLookupRoute route = event.route.lookupEpoch == 0
@@ -2860,7 +2933,18 @@ class GlobalLookupController {
       }
       return;
     }
-    // 由共享处理器回复原生层等候的异步请求，保留当前查词的路由和制卡上下文。
+    if (bridge == PopupBridge.mineSubmission) {
+      _onMineSubmission(message);
+      return;
+    }
+    final (:OverlayMineTicket? ticket, :bool rejected) = _mineTickets.claimFor(
+      bridge,
+      message,
+      resolveBridge: GlobalLookupChannel.resolveBridge,
+    );
+    if (rejected) return;
+    // 由共享处理器回复原生层等候的异步请求，保留当前查词的路由和制卡上下文；点下「+」时登记过的
+    // 制卡用登记时的那份（此刻可能已经是下一次查词）。
     if (maybeHandleOverlayDeferredBridge(
       model: _appModel,
       handler: bridge,
@@ -2868,9 +2952,14 @@ class GlobalLookupController {
       resolveBridge: GlobalLookupChannel.resolveBridge,
       // UIA 捕获的前台句即句子上下文：制卡 `{sentence}` 用它兜底（JS 不发
       // sentence）。与句子横幅同一 `_currentSentence`（嵌套子查词无句 → ''）。
-      sentenceContext: _miningSentence,
-      miningHandler: _currentMiningHandler,
-      sentenceAudio: _currentSentenceAudio,
+      sentenceContext: ticket?.sentenceContext ?? _miningSentence,
+      miningHandler: ticket == null
+          ? _currentMiningHandler
+          : ticket.miningHandler,
+      sentenceAudio: ticket == null
+          ? _currentSentenceAudio
+          : ticket.sentenceAudio,
+      ticket: ticket,
       // BUG-3652 续：本消息在发起它的查词 route 的 zone 里派发；回包时这张卡还在屏上
       // ⇔ 那条 route 仍是当前 route 且未作废（关窗、换词都会作废它），卡也没被单独关掉。
       mineSettlement: _mineSettlementFor(
@@ -2880,15 +2969,15 @@ class GlobalLookupController {
       ),
       // 反馈 uEnwXmBIR0：「编辑例句后制卡」。Windows / macOS 在卡里改（[canTypeInCard]）；
       // Linux 的编辑框借主窗弹。游戏内查词卡（galCard）画在游戏画面里，两样都不给。
-      preMineSentenceEditor:
-          _preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute) &&
-              !canTypeInCard
-          ? _editMineSentenceInMainWindow
-          : null,
+      preMineSentenceEditor: ticket == null
+          ? _mineSentenceEditorFor(GlobalLookupChannel.currentRoute)
+          : ticket.preMineSentenceEditor,
       cardTextInput: _cardTextInputAvailable(GlobalLookupChannel.currentRoute)
           ? GlobalLookupChannel.setCardTextInput
           : null,
-      onLookupMined: _lookupMinedFor(_lookupEventKeyForMessage(message)),
+      onLookupMined: ticket == null
+          ? _lookupMinedFor(_lookupEventKeyForMessage(message))
+          : ticket.onLookupMined,
       settingsSurface: GlobalLookupChannel.currentRoute.source == 'galCard'
           ? LookupPopupSettingsSurface.gameCard
           : LookupPopupSettingsSurface.overlay,

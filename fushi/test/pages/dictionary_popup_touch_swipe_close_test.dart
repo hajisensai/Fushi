@@ -63,7 +63,7 @@ void main() {
                 (String text, Rect rect, List<Object?> _, String __) {},
             onLinkClick: (String query, Rect rect) {},
             onMineEntry: (Map<String, String> fields) async =>
-                const MinePopupResult(),
+                const MinePopupResult.told(),
             onDuplicateCheck: (String expression, String reading, _) async =>
                 false,
           ),

@@ -1048,7 +1048,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         term: fields['expression'],
         reading: fields['reading'],
       );
-      return const MinePopupResult();
+      return const MinePopupResult.told();
     }
     final Map<String, String> effectiveFields = Map<String, String>.from(fields)
       ..['sentence'] = sentence;
@@ -1095,7 +1095,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         term: fields['expression'],
         reading: fields['reading'],
       );
-      return const MinePopupResult();
+      return const MinePopupResult.told();
     }
     final MineOutcome outcome = result.outcome!;
     final described = describeMineOutcome(

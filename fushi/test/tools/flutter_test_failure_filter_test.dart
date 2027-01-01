@@ -263,6 +263,41 @@ void main() {
       expect(rendered, isNot(contains('setup line 0')));
     });
 
+    test('the exception is there however much the test prints after it', () {
+      final String dump = <String>[
+        '══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══════════',
+        'The following TestFailure was thrown running a test:',
+        'Expected: <4>',
+        for (int i = 0; i < 40; i++) 'a long actual $i',
+        '',
+        'When the exception was thrown, this was the stack:',
+        '#0      fail (package:matcher/expect.dart:1:1)',
+        '#1      main.<anonymous closure> (the_test.dart:7:5)',
+        '═' * 100,
+      ].join('\n');
+      final List<String> events = <String>[
+        '{"type":"testStart","test":{"id":1,"name":"goes on","suiteID":0}}',
+        for (int i = 0; i < 60; i++)
+          '{"type":"print","testID":1,"message":"setup line $i"}',
+        '{"type":"print","testID":1,"message":${jsonEncode(dump)}}',
+        '{"type":"error","testID":1,"error":"Test failed. See exception logs above.","stackTrace":""}',
+        for (int i = 0; i < 60; i++)
+          '{"type":"print","testID":1,"message":"later line $i"}',
+        '{"type":"testDone","testID":1,"result":"failure"}',
+        '{"type":"done","success":false}',
+      ];
+
+      final String rendered = renderFlutterTestFailureSummary(
+        parseFlutterTestJsonEvents(events),
+      );
+
+      expect(rendered, contains('--- exception ---'));
+      expect(rendered, contains('Expected: <4>'));
+      expect(rendered, contains('the_test.dart:7:5'));
+      expect(rendered, isNot(contains('setup line')));
+      expect(rendered, contains('later line 59'));
+    });
+
     test('minimumTests can pin a baseline so a shrunken run fails', () {
       final FlutterTestRunSummary summary = parseFlutterTestJsonEvents(<String>[
         '{"type":"testStart","test":{"id":1,"name":"real test"}}',

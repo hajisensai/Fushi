@@ -28,6 +28,10 @@ abstract class DictionaryPopupRealmState<W extends ConsumerStatefulWidget>
   /// 真的执行了。目录菜单 / 搜索条开着时上 / 下一个词条改走菜单移动 / 跳命中，就靠这一处。
   Future<bool> runPopupAction(String actionId);
 
+  /// 页面里还有点了制卡、内容没送出来的请求时非 null，送完时完成。这期间拆掉这一层，
+  /// 那张卡就没了（`DictionaryPopupController` 停驻到它完成）。
+  Future<void>? get undeliveredMines => null;
+
   /// 开 / 关总目录。
   void toggleTableOfContents();
 
