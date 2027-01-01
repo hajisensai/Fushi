@@ -12,6 +12,21 @@ import '../../helpers/bundled_libmpv.dart';
 /// process loads the bundled libmpv (`helpers/bundled_libmpv.dart`) with null
 /// audio/video outputs.
 void main() {
+  // 中继对 native 只能回一个裸 502，真正的原因只在它自己的日志里；mpv 为什么打不开
+  // 只在它的日志里。失败时两份都要带上，不然远端节点上红了只剩一句 LOAD_FAILED。
+  final List<String> relayLog = <String>[];
+  setUp(() {
+    relayLog.clear();
+    final void Function(String) oldSink = appNativeProxyLogSink;
+    appNativeProxyLogSink = relayLog.add;
+    addTearDown(() => appNativeProxyLogSink = oldSink);
+  });
+  String why(ProcessResult result, int requests) =>
+      'origin requests: $requests\n'
+      'probe stdout: ${result.stdout}\n'
+      'probe stderr: ${result.stderr}\n'
+      'relay log:\n${relayLog.join('\n')}';
+
   test(
     'installed libmpv loads media through the authenticated app relay',
     () async {
@@ -63,12 +78,13 @@ void main() {
         environment: <String, String>{
           'FUSHI_PROBE_LIBMPV': bundledLibmpvPath(),
           'FUSHI_PROBE_PROXY': relay.endpoint.toString(),
+          ..._noBypass,
         },
       );
       expect(
         result.exitCode,
         0,
-        reason: 'libmpv did not report FILE_LOADED: ${result.stdout}',
+        reason: 'libmpv did not report FILE_LOADED\n${why(result, requests)}',
       );
       expect(requests, greaterThan(0));
     },
@@ -130,13 +146,14 @@ void main() {
         environment: <String, String>{
           'FUSHI_PROBE_LIBMPV': bundledLibmpvPath(),
           'FUSHI_PROBE_PROXY': relay.endpoint.toString(),
+          ..._noBypass,
           'FUSHI_PROBE_URL': playbackUrl,
         },
       );
       expect(
         result.exitCode,
         0,
-        reason: 'libmpv did not report FILE_LOADED: ${result.stdout}',
+        reason: 'libmpv did not report FILE_LOADED\n${why(result, requests)}',
       );
       expect(requests, greaterThan(0));
     },
@@ -240,6 +257,7 @@ void main() {
         environment: <String, String>{
           'FUSHI_PROBE_LIBMPV': bundledLibmpvPath(),
           'FUSHI_PROBE_PROXY': relay.endpoint.toString(),
+          ..._noBypass,
           'FUSHI_PROBE_URL': 'http://127.0.0.1:${origin.port}/Videos/42/stream',
         },
       );
@@ -247,8 +265,8 @@ void main() {
         result.exitCode,
         0,
         reason:
-            'libmpv did not play seamlessly to end: '
-            'stdout=${result.stdout} stderr=${result.stderr}',
+            'libmpv did not play seamlessly to end\n'
+            '${why(result, streamRedirects + v1Hits + v2Hits)}',
       );
       expect(streamRedirects, greaterThanOrEqualTo(2));
       expect(v1Hits, greaterThanOrEqualTo(1));
@@ -258,6 +276,13 @@ void main() {
     timeout: const Timeout(Duration(seconds: 40)),
   );
 }
+
+/// 探针进程当的是 app 进程：app 在交出中继之前已经把 NO_PROXY 移走
+/// （`native_player_no_proxy_test.dart` 验那一步），节点自己的 NO_PROXY 不该带进来。
+const Map<String, String> _noBypass = <String, String>{
+  'NO_PROXY': '',
+  'no_proxy': '',
+};
 
 Uint8List _probeWav({int durationSeconds = 1}) {
   // 16kHz 16-bit mono = 32000 bytes/s；durationSeconds=1 时与旧 16044 字节完全兼容（0.5s）。
@@ -290,27 +315,37 @@ m.mpv_command.argtypes = [c.c_void_p, c.POINTER(c.c_char_p)]
 m.mpv_terminate_destroy.argtypes = [c.c_void_p]
 class Event(c.Structure):
     _fields_ = [('event_id', c.c_int), ('error', c.c_int), ('reply_userdata', c.c_uint64), ('data', c.c_void_p)]
+class Log(c.Structure):
+    _fields_ = [('prefix', c.c_char_p), ('level', c.c_char_p), ('text', c.c_char_p)]
+m.mpv_request_log_messages.argtypes = [c.c_void_p, c.c_char_p]
 m.mpv_wait_event.argtypes = [c.c_void_p, c.c_double]
 m.mpv_wait_event.restype = c.POINTER(Event)
 h = m.mpv_create()
 try:
-    for k,v in [('ao','null'), ('vo','null'), ('terminal','no'), ('msg-level','all=no')]:
+    for k,v in [('ao','null'), ('vo','null'), ('terminal','no')]:
         assert m.mpv_set_option_string(h, k.encode(), v.encode()) >= 0
+    assert m.mpv_request_log_messages(h, b'v') >= 0
     assert m.mpv_initialize(h) >= 0
     assert m.mpv_set_property_string(h, b'http-proxy', os.environ['FUSHI_PROBE_PROXY'].encode()) >= 0
     url = os.environ.get('FUSHI_PROBE_URL', 'http://native-source.invalid/probe.wav')
     args = (c.c_char_p * 3)(b'loadfile', url.encode(), None)
     assert m.mpv_command(h, args) >= 0
     loaded = False
+    log = []
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
         e = m.mpv_wait_event(h, .25).contents
+        if e.event_id == 2:
+            l = c.cast(e.data, c.POINTER(Log)).contents
+            log.append(f"[{l.prefix.decode()}] {l.text.decode('utf-8', 'replace').rstrip()}")
         if e.event_id == 8:
             loaded = True
             break
         if e.event_id == 7:
             break
     print('FILE_LOADED' if loaded else 'LOAD_FAILED')
+    if not loaded:
+        print('\n'.join(log[-40:]).encode('ascii', 'replace').decode())
     assert loaded
 finally:
     m.mpv_terminate_destroy(h)

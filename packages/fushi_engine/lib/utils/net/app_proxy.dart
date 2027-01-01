@@ -308,6 +308,26 @@ void _installAppProxy(HttpClient client, {String? legacyUserProxy}) {
   _installManualProxyCredentials(client, legacyUserProxy: legacyUserProxy);
 }
 
+/// app 把继承来的 `no_proxy` 从进程环境移走之后存放它的变量（进程内的 libmpv 会按
+/// `no_proxy` 绕开应用内中继，见 app 侧 `inherited_proxy_bypass.dart`）。
+const String kInheritedNoProxyVariable = 'FUSHI_INHERITED_NO_PROXY';
+
+/// [environment] 里用户设的绕过规则；两种拼写都有时小写优先，与
+/// [HttpClient.findProxyFromEnvironment] 一致。没设 → null。
+String? inheritedNoProxy(Map<String, String> environment) =>
+    environment['no_proxy'] ?? environment['NO_PROXY'];
+
+/// 代理裁决用的环境：[environment] 的副本，被移走的绕过规则放回 `no_proxy`。移走之后才
+/// 起的 isolate 读到的是改过的进程环境，只有经这里才看得到用户的规则。
+Map<String, String> appProxyEnvironment(Map<String, String> environment) {
+  final String? moved = environment[kInheritedNoProxyVariable];
+  return <String, String>{
+    ...environment,
+    if (moved != null && inheritedNoProxy(environment) == null)
+      'no_proxy': moved,
+  };
+}
+
 /// env 里有没有给代理（`https_proxy` / `http_proxy`，大小写不敏感）。
 bool _hasEnvProxy(Map<String, String> environment) =>
     environment.keys.any((String k) {
@@ -557,9 +577,9 @@ String resolveAppProxyDirective(
         ? 'DIRECT'
         : 'PROXY $normalizedUserProxy';
   }
-  final Map<String, String> environment = <String, String>{
-    ...Platform.environment,
-  };
+  final Map<String, String> environment = appProxyEnvironment(
+    Platform.environment,
+  );
   // env 变量优先：用户显式 set 的不该被 GUI 系统代理覆盖。仅当 env 没给代理时才补 GUI
   // 系统代理——调用方显式给的那一份优先，否则取 [primeAppProxy] 缓存（TODO-704），
   // 缓存过期按平台刷新（#1514）。
