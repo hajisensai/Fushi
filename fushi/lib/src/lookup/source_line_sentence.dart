@@ -37,3 +37,28 @@ Map<String, String> withSourceLineSentence(
     'sentence': resolveMineSentence(fields, sentence),
   };
 }
+
+/// 「出自原文那一行」的宿主（悬浮字幕 / 截屏识字、独立查词窗）一次制卡读走的东西。高级制卡在
+/// 提交那一刻取一份，弹窗把字段送回来时按它补例句，不回读宿主：期间可能已经查了别的词。
+final class SourceLineMiningInputs {
+  const SourceLineMiningInputs({
+    required this.baseTerm,
+    required this.sourceQuery,
+    required this.sentence,
+  });
+
+  final String baseTerm;
+  final String sourceQuery;
+  final String sentence;
+
+  Map<String, String> apply(
+    Map<String, String> fields, {
+    required int layerIndex,
+  }) => withSourceLineSentence(
+    fields,
+    layerIndex: layerIndex,
+    baseTerm: baseTerm,
+    sourceQuery: sourceQuery,
+    sentence: sentence,
+  );
+}

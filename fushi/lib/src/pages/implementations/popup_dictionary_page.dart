@@ -33,8 +33,10 @@ import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart'
     show DictionaryPopupMiningTargetButton;
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult;
+    show AdvancedMineFields, MinePopupResult;
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
@@ -662,12 +664,21 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 不补；判据是「基础层当前查询串**等于**最近一次出自这行的查询串」
   /// （[_sourceLineQuery]），后退回原词条时自然又成立。
   Map<String, String> _withSourceSentence(Map<String, String> fields) =>
-      withSourceLineSentence(
-        fields,
-        layerIndex: 0,
-        baseTerm: _popup.entries.isEmpty ? '' : _popup.entries.first.searchTerm,
-        sourceQuery: _sourceLineQuery,
-        sentence: _sourceSentence,
+      (AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields) ??
+              _captureMiningInputs())
+          .apply(fields, layerIndex: 0);
+
+  SourceLineMiningInputs _captureMiningInputs() => SourceLineMiningInputs(
+    baseTerm: _popup.entries.isEmpty ? '' : _popup.entries.first.searchTerm,
+    sourceQuery: _sourceLineQuery,
+    sentence: _sourceSentence,
+  );
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
       );
 
   @override

@@ -10,7 +10,11 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/source_line_sentence.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
+    show AdvancedMineFields;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
@@ -218,15 +222,23 @@ class _FloatingLyricLookupHostState
     int index,
     DictionaryPopupController controller,
     Map<String, String> fields,
-  ) => withSourceLineSentence(
-    fields,
-    layerIndex: index,
-    baseTerm: controller.entries.isEmpty
-        ? ''
-        : controller.entries.first.searchTerm,
+  ) =>
+      (AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields) ??
+              _captureMiningInputs())
+          .apply(fields, layerIndex: index);
+
+  SourceLineMiningInputs _captureMiningInputs() => SourceLineMiningInputs(
+    baseTerm: _popup.entries.isEmpty ? '' : _popup.entries.first.searchTerm,
     sourceQuery: _sourceQuery,
     sentence: _sourceSentence,
   );
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
+      );
 
   @override
   String? get popupBaseSentence => _sourceSentence;

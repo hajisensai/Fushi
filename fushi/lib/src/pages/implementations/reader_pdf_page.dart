@@ -34,6 +34,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
@@ -104,6 +106,13 @@ class ReaderPdfPage extends BaseSourcePage {
   @override
   BaseSourcePageState<ReaderPdfPage> createState() => _ReaderPdfPageState();
 }
+
+/// 一次制卡从页面读走的东西：被查那句、它在句中的位置、当时那一页（栅格化成卡图）。
+typedef _PdfMiningInputs = ({
+  String sentence,
+  int sentenceOffset,
+  int pageIndex,
+});
 
 class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     implements ReaderAudiobookView {
@@ -1368,6 +1377,19 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     Map<String, String> fields,
   ) => _mineFromPopup(fields, overwriteNote: note);
 
+  _PdfMiningInputs _captureMiningInputs() => (
+    sentence: _lastSentence,
+    sentenceOffset: _lastSentenceOffset,
+    pageIndex: _currentPageIndex,
+  );
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
+      );
+
   /// [overwriteNote] 非空 = 覆写那张卡：不计入制卡统计，也不给「撤销」（撤销 = 删卡，
   /// 会把被覆写的旧卡一并删掉）。
   Future<MinePopupResult> _mineFromPopup(
@@ -1377,14 +1399,18 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     Directory? tempDir;
     try {
-      final String sentence = _lastSentence.isNotEmpty
-          ? _lastSentence
+      // 高级制卡用提交那一刻冻结的；一键「+」当场取。
+      final _PdfMiningInputs inputs =
+          AdvancedMineFields.inputsOf<_PdfMiningInputs>(fields) ??
+          _captureMiningInputs();
+      final String sentence = inputs.sentence.isNotEmpty
+          ? inputs.sentence
           : (fields['sentence'] ?? '');
 
       // 当前页栅格化成临时 PNG 当卡图；失败则无图落卡（不阻断制卡）。
       String? coverPath;
-      final int sentenceOffset = _lastSentenceOffset;
-      final Future<Uint8List?> image = _renderCurrentPagePng();
+      final int sentenceOffset = inputs.sentenceOffset;
+      final Future<Uint8List?> image = _renderPagePng(inputs.pageIndex);
       if (fields is AdvancedMineFields) fields.handoff.captured();
       final Uint8List? pagePng = await image;
       if (pagePng != null) {
@@ -1492,14 +1518,14 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   ///
   /// 运行期失败（[Exception]）记日志、返回 null（这页没图）；[Error]（编码库 `fushi_compute`
   /// 加载失败的 `NativeLibraryUnavailableError`、编程错误）原样上抛，与 [renderPdfPage] 同一口径。
-  Future<Uint8List?> _renderCurrentPagePng() async {
+  Future<Uint8List?> _renderPagePng(int pageIndex) async {
     try {
       if (!_pdfController.isReady) return null;
       final List<PdfPage> pages = _pdfController.pages;
-      if (_currentPageIndex < 0 || _currentPageIndex >= pages.length) {
+      if (pageIndex < 0 || pageIndex >= pages.length) {
         return null;
       }
-      final PdfPage page = pages[_currentPageIndex];
+      final PdfPage page = pages[pageIndex];
       // 栅格化 + 编码与导入同一条引擎路径（编码在后台 isolate）。
       return await renderPdfPage(
         page,

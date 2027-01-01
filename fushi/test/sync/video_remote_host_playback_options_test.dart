@@ -52,7 +52,10 @@ void main() {
     test('快照不声明能力，新命令明确回 action_unsupported', () async {
       final _FakePlayer player = _FakePlayer(full: false);
       await connect(player);
-      expect(snapshot['capabilities'], isEmpty);
+      // 冻结制卡输入是电脑端自己的能力，与播放器绑定有没有新回调无关。
+      expect(snapshot['capabilities'], <String>[
+        videoRemoteCapabilityMineFreeze,
+      ]);
       for (final Map<String, dynamic> body in <Map<String, dynamic>>[
         <String, dynamic>{'action': 'volume', 'volume': 50},
         <String, dynamic>{'action': 'episode', 'episodeIndex': 1},
@@ -92,6 +95,7 @@ void main() {
           videoRemoteCapabilityVolume,
           videoRemoteCapabilityEpisodes,
           videoRemoteCapabilitySubtitleTracks,
+          videoRemoteCapabilityMineFreeze,
         ]),
       );
       expect(snapshot['volume'], 80);

@@ -42,7 +42,11 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show shouldShowLookupDismissBarrier;
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show DictionaryPopupWebViewState, MinePopupResult, QueuedOverwriteReply;
+    show
+        AdvancedMineFields,
+        DictionaryPopupWebViewState,
+        MinePopupResult,
+        QueuedOverwriteReply;
 import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/remote_cover_image.dart';
 import 'package:fushi/src/sync/video_remote_client.dart';
@@ -70,6 +74,7 @@ import 'package:fushi_engine/sync/video_remote_service.dart'
         videoRemoteActionUnsupported,
         videoRemoteCapabilityCaret,
         videoRemoteCapabilityEpisodes,
+        videoRemoteCapabilityMineFreeze,
         videoRemoteCaretMaxCount,
         videoRemoteCaretMoves,
         videoRemoteCapabilityOpenVideo,
@@ -107,6 +112,9 @@ class VideoRemotePage extends ConsumerStatefulWidget {
   @override
   ConsumerState<VideoRemotePage> createState() => VideoRemotePageState();
 }
+
+/// 一次遥控制卡在提交那一刻定下的：哪次查词，以及电脑冻结的那份输入的编号（旧版电脑没有）。
+typedef _RemoteMiningInputs = ({String? contextId, Future<String?> frozenId});
 
 /// 本页的状态与行为：协议、会话与查词在这里；画面是 `video_remote/` 下的
 /// [VideoRemoteScaffold]（纯展示），build 把快照投影成它的不可变数据、把它的
@@ -1164,6 +1172,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       final String? previous = _lookupContextId;
       _clearLookupContext();
       final Map<String, dynamic> begun;
+      if (_frozen case final Future<void> frozen) await frozen;
       try {
         begun = await _client.call('lookupBegin', <String, dynamic>{
           ..._session,
@@ -1269,6 +1278,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   }
 
   Future<void> _sendLookupEnd(String contextId, {bool resume = true}) async {
+    if (_frozen case final Future<void> frozen) await frozen;
     await _client.call('lookupEnd', <String, dynamic>{
       'contextId': contextId,
       'requestId': _client.requestId(),
@@ -1446,6 +1456,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     final String? contextId = _lookupContextId;
     try {
       if (contextId == null) throw const VideoRemoteError('lookup_expired');
+      if (_frozen case final Future<void> frozen) await frozen;
       final Map<String, dynamic> result = await _client
           .call('lookupContext', <String, dynamic>{
             ...args,
@@ -1582,7 +1593,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   /// 拒绝（lookup_expired / mining_busy …）就是结局，不能被 task_missing 盖掉。
   @override
   Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
-    final String? contextId = _lookupContextId;
+    final _RemoteMiningInputs inputs =
+        AdvancedMineFields.inputsOf<_RemoteMiningInputs>(fields) ??
+        _captureMiningInputs();
+    final String? contextId = inputs.contextId;
     final int generation = _generation;
     if (contextId == null) {
       _showMineFailure(const VideoRemoteError('lookup_expired'));
@@ -1597,6 +1611,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     try {
       final Map<String, dynamic> task = await _runRemoteMine(
         contextId,
+        await inputs.frozenId,
         await _portableMineFields(fields),
         generation,
       );
@@ -1614,8 +1629,46 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     }
   }
 
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
+      );
+
+  /// 上下文草稿在电脑上：提交那一刻就让电脑把这张卡的句子与区间定下来，字段随后再送。
+  /// 之后的换词 / 改上下文 / 结束查词都排在它后面发（[_frozen]）。旧版电脑没有这个动作，
+  /// 仍只认提交时的那次查词：已经换了词就报「查词已结束」，不会写成后来的句子。
+  _RemoteMiningInputs _captureMiningInputs() {
+    final String? contextId = _lookupContextId;
+    if (contextId == null ||
+        !capabilities.contains(videoRemoteCapabilityMineFreeze)) {
+      return (contextId: contextId, frozenId: Future<String?>.value());
+    }
+    final Future<String?> frozenId = _client
+        .call('lookupContext', <String, dynamic>{
+          'contextId': contextId,
+          'requestId': _client.requestId(),
+          'action': 'freeze',
+        })
+        .then((Map<String, dynamic> reply) => reply['frozenId'] as String?);
+    // 失败由制卡那边报（它 await 的是 frozenId）；这里只管先后。
+    late final Future<void> settled;
+    void done() {
+      if (identical(_frozen, settled)) _frozen = null;
+    }
+
+    settled = frozenId.then<void>((_) => done(), onError: (Object _) => done());
+    _frozen = settled;
+    return (contextId: contextId, frozenId: frozenId);
+  }
+
+  /// 在途的冻结请求；没有就是 null。
+  Future<void>? _frozen;
+
   Future<Map<String, dynamic>> _runRemoteMine(
     String contextId,
+    String? frozenId,
     Map<String, String> fields,
     int generation,
   ) async {
@@ -1625,6 +1678,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     try {
       task = await _client.call('mine', <String, dynamic>{
         'contextId': contextId,
+        'frozenId': ?frozenId,
         'requestId': requestId,
         'fields': <String, dynamic>{
           'rawFields': fields,

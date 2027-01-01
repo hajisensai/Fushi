@@ -2071,6 +2071,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }) => _lookup.buildAdvancedMiningSections();
 
   @override
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _lookup.captureMiningInputs(),
+      );
+
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) =>
       _lookup.mine(fields);
 

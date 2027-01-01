@@ -79,7 +79,7 @@ void main() {
     final int firstAwait = code.indexOf('await');
     expect(code.indexOf('overrides?.mosaic'), inInclusiveRange(0, firstAwait));
     expect(
-      code.indexOf(':_advancedMiningStill;'),
+      code.indexOf(':inputs.previewStill;'),
       inInclusiveRange(0, firstAwait),
     );
     expect(code.contains('mosaic:mosaic,previewStill:previewStill,'), isTrue);

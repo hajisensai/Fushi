@@ -80,8 +80,10 @@ import 'package:fushi/src/media/video/web_mine_auto_status.dart';
 import 'package:fushi/src/media/video/web_mine_queue_dialog.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show DictionaryPopupRealmKeyWebView, MinePopupResult;
+    show AdvancedMineFields, DictionaryPopupRealmKeyWebView, MinePopupResult;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -359,6 +361,10 @@ typedef WebVideoDebugSnapshot = ({
   String videoKey,
   bool listVisible,
 });
+
+/// 一次制卡从页面读走的东西：被查那句，以及按锚点字幕冻结的时间窗与所在视频（没有锚点 =
+/// 纯字段制卡）。
+typedef _WebMiningInputs = ({String sentence, WebVideoMineSnapshot? snapshot});
 
 class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     with DictionaryPageMixin, StateResourceScope<WebVideoFushiPage>
@@ -1294,14 +1300,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 才退回队列。
   @override
   Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
-    final AudioCue? cue = _lastLookupCue ?? _controller.currentCue;
-    final VideoBookRow? row = _row;
-    if (cue == null || row == null) {
+    final _WebMiningInputs inputs = _miningInputsOf(fields);
+    final WebVideoMineSnapshot? snapshot = inputs.snapshot;
+    if (snapshot == null) {
       return super.onMineEntry(
-        withVideoMiningSentence(fields, _lastLookupSentence.trim()),
+        withVideoMiningSentence(fields, inputs.sentence),
       );
     }
-    if (await _mineLocalCue(fields, cue, row)) {
+    if (await _mineLocalCue(snapshot.withFields(fields))) {
       FushiToast.show(msg: t.web_video_mine_background);
       return const MinePopupResult.queued();
     }
@@ -1317,17 +1323,35 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     Map<String, String> fields,
   ) => super.onUpdateEntry(
     note,
-    withVideoMiningSentence(fields, _lastLookupSentence.trim()),
+    withVideoMiningSentence(fields, _miningInputsOf(fields).sentence),
   );
+
+  /// 高级制卡用提交那一刻冻结的；一键「+」当场取。
+  _WebMiningInputs _miningInputsOf(Map<String, String> fields) =>
+      AdvancedMineFields.inputsOf<_WebMiningInputs>(fields) ??
+      _captureMiningInputs();
+
+  _WebMiningInputs _captureMiningInputs() {
+    final AudioCue? cue = _lastLookupCue ?? _controller.currentCue;
+    final VideoBookRow? row = _row;
+    return (
+      sentence: _lastLookupSentence.trim(),
+      snapshot: cue == null || row == null
+          ? null
+          : _localMineSnapshot(cue, row),
+    );
+  }
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
+      );
 
   /// 本页一句制卡（弹窗 / 顶层查词窗口）的分流：YouTube 在后台直裁（返回 true，结局由 toast
   /// 报），其它站点入队（返回 false 时已入队）。
-  Future<bool> _mineLocalCue(
-    Map<String, String> fields,
-    AudioCue cue,
-    VideoBookRow row,
-  ) async {
-    final WebVideoMineSnapshot snapshot = _localMineSnapshot(fields, cue, row);
+  Future<bool> _mineLocalCue(WebVideoMineSnapshot snapshot) async {
     final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId == null) {
       await _enqueueMine(snapshot);
@@ -1344,11 +1368,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 本页弹窗制一句卡的快照：句子是查词那一刻被点的那句（[resolveVideoMiningText]），时间窗
   /// 与主 / 副字幕原文按锚点 cue 取，都换到播放器轴。
-  WebVideoMineSnapshot _localMineSnapshot(
-    Map<String, String> fields,
-    AudioCue cue,
-    VideoBookRow row,
-  ) {
+  /// 弹窗字段随后才到（[WebVideoMineSnapshot.withFields]）。
+  WebVideoMineSnapshot _localMineSnapshot(AudioCue cue, VideoBookRow row) {
     final int delayMs = _controller.delayMsForCue(cue);
     final ({String sentence, String? cueSentence}) text =
         resolveVideoMiningText(
@@ -1361,9 +1382,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         );
     return _mineSnapshot(
       row: row,
-      fields: fields,
-      sentence:
-          withVideoMiningSentence(fields, text.sentence)['sentence'] ?? '',
+      fields: const <String, String>{},
+      sentence: text.sentence,
       cueSentence: text.cueSentence,
       startMs: cue.startMs,
       endMs: cue.endMs,
