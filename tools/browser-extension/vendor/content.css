@@ -4812,8 +4812,8 @@
     position: relative;
     flex: 0 0 auto;
     box-sizing: border-box;
-    width: var(--fushi-nav-hit, 28px);
-    height: var(--fushi-nav-btn, 28px);
+    width: var(--fushi-nav-hit, 36px);
+    height: var(--fushi-nav-btn, 36px);
     margin: 0;
     padding: 0 var(--fushi-nav-bleed-right, 0px) 0 var(--fushi-nav-bleed-left, 0px);
     border: 0;
@@ -4836,8 +4836,8 @@
 }
 
 .fushi-nav-btn > svg {
-    width: var(--fushi-nav-icon, 18px);
-    height: var(--fushi-nav-icon, 18px);
+    width: var(--fushi-nav-icon, 20px);
+    height: var(--fushi-nav-icon, 20px);
     flex: 0 0 auto;
     transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
     pointer-events: none;

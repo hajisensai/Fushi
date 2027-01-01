@@ -77,6 +77,7 @@ class LookupPopupPreviewLook {
     required this.nav,
     required this.navLeft,
     required this.navPosition,
+    required this.navSize,
     required this.navGroups,
     required this.pinned,
     required this.wrap,
@@ -92,6 +93,7 @@ class LookupPopupPreviewLook {
     nav: prefs.popupNavDisplay,
     navLeft: prefs.popupNavLeft,
     navPosition: prefs.popupNavPosition / 100,
+    navSize: prefs.popupNavSize / 100,
     navGroups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).length,
     pinned: prefs.popupHeaderButtons.zone(PopupHeaderButtonTier.pinned).length,
     wrap: prefs.popupHeaderOverflowWrap,
@@ -105,6 +107,9 @@ class LookupPopupPreviewLook {
 
   /// 跳转按钮的上下位置，0 = 最上，1 = 最下。
   final double navPosition;
+
+  /// 跳转按钮的大小倍率，1 = 默认。
+  final double navSize;
 
   /// 留着几组跳转按钮；0 = 没有按钮。
   final int navGroups;
@@ -125,6 +130,7 @@ class LookupPopupPreviewLook {
       other.nav == nav &&
       other.navLeft == navLeft &&
       other.navPosition == navPosition &&
+      other.navSize == navSize &&
       other.navGroups == navGroups &&
       other.pinned == pinned &&
       other.wrap == wrap &&
@@ -136,6 +142,7 @@ class LookupPopupPreviewLook {
     nav,
     navLeft,
     navPosition,
+    navSize,
     navGroups,
     pinned,
     wrap,
@@ -608,9 +615,10 @@ class _MiniPopupPainter extends CustomPainter {
     // 跳转按钮：收起是边上的小把手，一直展开是一条竖胶囊，正文让出它的宽。
     final bool navShown = look.nav != PopupNavDisplay.off && look.navGroups > 0;
     final bool navOpen = navShown && look.nav == PopupNavDisplay.open;
-    final double navWidth = navOpen ? 7 * u : 3 * u;
+    final double nu = u * look.navSize;
+    final double navWidth = navOpen ? 9 * nu : 5 * nu;
     final double navHeight = math.min(
-      navOpen ? 13.0 * u * look.navGroups : 11 * u,
+      navOpen ? 16.0 * nu * look.navGroups : 12 * nu,
       size.height - 4,
     );
     final double gutter = navOpen ? navWidth + 3 * u : 0;
@@ -646,7 +654,7 @@ class _MiniPopupPainter extends CustomPainter {
               nx + navWidth / 2,
               top + navHeight * (i + 0.5) / (look.navGroups * 2),
             ),
-            1.2 * u,
+            1.2 * nu,
             Paint()..color = accent,
           );
         }

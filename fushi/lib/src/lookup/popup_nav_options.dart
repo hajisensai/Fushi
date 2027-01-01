@@ -18,6 +18,13 @@ enum PopupNavDisplay {
 /// 上下位置那一行的设置 id：在弹窗里拖把手写的就是它（popup.js `NAV_POSITION_SETTING`）。
 const String kPopupNavPositionSettingId = 'lookup.popup_nav_position';
 
+/// 大小那一行的设置 id。
+const String kPopupNavSizeSettingId = 'lookup.popup_nav_size';
+
+/// 大小的上下限（百分比）；popup.js `NAV_SIZE_MIN` / `NAV_SIZE_MAX` 是同一对数。
+const int kPopupNavSizeMin = 70;
+const int kPopupNavSizeMax = 200;
+
 /// 跳转按钮的三组。[wire] 是 popup.js `NAV_GROUPS` 里的名字。
 enum PopupNavGroup {
   dictionary('dictionary'),
@@ -60,6 +67,14 @@ const PrefKey<bool> kPopupNavLeftPref = PrefKey<bool>(
 const PrefKey<int> kPopupNavPositionPref = PrefKey<int>(
   'popup_nav_position',
   defaultValue: 50,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 跳转按钮的大小，百分比：100 = 把手 24×48、展开的按钮 36（触屏 48）。
+const PrefKey<int> kPopupNavSizePref = PrefKey<int>(
+  'popup_nav_size',
+  defaultValue: 100,
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );

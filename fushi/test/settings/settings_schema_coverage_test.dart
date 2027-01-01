@@ -1226,6 +1226,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump buttons on the': 'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump button position': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump button size': 'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Previous / next dictionary':
       'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Previous / next entry': 'test/dictionary/popup_nav_buttons_test.dart',

@@ -1409,6 +1409,26 @@ SettingsSection _popupNavSection() {
         },
         defaultValue: false,
       ),
+      SettingsSliderItem(
+        id: kPopupNavSizeSettingId,
+        title: t.popup_nav_size,
+        subtitle: t.popup_nav_size_hint,
+        icon: FushiIcons.zoomIn,
+        reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 27),
+        visibleParentId: 'lookup.popup_nav_buttons',
+        visible: shown,
+        min: kPopupNavSizeMin.toDouble(),
+        max: kPopupNavSizeMax.toDouble(),
+        divisions: (kPopupNavSizeMax - kPopupNavSizeMin) ~/ 10,
+        titleReadout: true,
+        value: (SettingsContext c) => c.prefs.popupNavSize.toDouble(),
+        label: (double value) => '${value.round()}%',
+        onChanged: (SettingsContext c, double value) async {
+          await c.prefs.setPopupNavSize(value.round());
+          c.refresh();
+        },
+        defaultValue: kPopupNavSizePref.defaultValue.toDouble(),
+      ),
       // 弹窗里按住按钮上下拖改的也是它；这里给键盘与触屏一个不用拖把手的办法。
       SettingsSliderItem(
         id: kPopupNavPositionSettingId,

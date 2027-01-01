@@ -56,6 +56,11 @@ const List<PopupSetting<Object>> kPopupDisplaySettings = <PopupSetting<Object>>[
     themeKey: '--fushi-popup-nav-position',
     read: _popupNavPosition,
   ),
+  PopupSetting<int>(
+    jsGlobal: 'popupNavSize',
+    themeKey: '--fushi-popup-nav-size',
+    read: _popupNavSize,
+  ),
   // 下发「不要的组」而不是「要的组」：旧 app 不下发时扩展照旧画全部三组。
   PopupSetting<List<String>>(
     jsGlobal: 'popupNavHiddenGroups',
@@ -110,6 +115,7 @@ const Set<String> kPopupLayoutOnlyGlobals = <String>{
   'popupNavAlwaysOpen',
   'popupNavLeft',
   'popupNavPosition',
+  'popupNavSize',
   'popupNavHiddenGroups',
 };
 
@@ -127,6 +133,8 @@ bool _popupNavLeft(PreferencesRepository p, List<Dictionary> _) =>
     p.popupNavLeft;
 int _popupNavPosition(PreferencesRepository p, List<Dictionary> _) =>
     p.popupNavPosition;
+int _popupNavSize(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupNavSize;
 List<String> _popupNavHiddenGroups(
   PreferencesRepository p,
   List<Dictionary> _,
