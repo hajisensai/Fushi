@@ -628,6 +628,7 @@ const String _keyPrefix =
 const String _relativeKey = '对已知在根下的文件（自己列出来的目录树、已解析的路径）取相对键，不判归属';
 const String _textRegex = '由运行期文本拼的正则（XHTML 片段、注音词表、文件名模式），不是路径';
 const String _hrefSlash = 'href / 归档条目名去前导或尾随 `/` 的规范化，不判归属';
+const String _hrefSplit = '书内引用按 `#` / `?` 切出路径与锚点，不判归属';
 const String _truncate = '按下标截断文本 / 文件名（扩展名、句子、长度上限、父目录），不是前缀比较';
 const String _scheme = '路径的 URI scheme 判别（`anime-source://`、`sftp://`），不是目录归属';
 const String _textRewrite = '文本 / 标识符的替换改写（去分隔符、折空白、去标签、换占位符），不是路径';
@@ -653,6 +654,10 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r"replaceFirst(RegExp('^/'))",
       r"RegExp('^/')",
     ], _hrefSlash),
+    // BUG-7055：切开书内引用的 `路径#锚点?查询`，只取分隔符左边，不判归属。
+    'splitEpubReference': _Use(<String>[r'substring(0, hash)'], _hrefSplit),
+    '_storedHrefPathCandidates': _Use(<String>[r'substring(0, i)'], _hrefSplit),
+    'tocHrefFragment': _Use(<String>[r'substring(0, hash)'], _hrefSplit),
     'normalizeSelfClosingRawTextTags': _Use(<String>[
       r"contains('/>')",
     ], _textSearch),

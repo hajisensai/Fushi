@@ -112,6 +112,49 @@ void main() {
       },
     );
 
+    test('file names with a literal # resolve everywhere (BUG-7055)', () {
+      final EpubBook book = EpubParser.parseSync(
+        _encodeArchive(<ArchiveFile>[
+          _textFile('META-INF/container.xml', _containerXml),
+          _textFile(
+            'OEBPS/content.opf',
+            _opfWithNav.replaceAll('第1章', 'part%231'),
+          ),
+          _textFile(
+            'OEBPS/nav.xhtml',
+            _navXhtmlEncoded.replaceAll(
+              '%E7%AC%AC1%E7%AB%A0.xhtml',
+              'part%231.xhtml#sec%202',
+            ),
+          ),
+          _textFile('OEBPS/part#1.xhtml', _chapterXhtml),
+          _textFile('OEBPS/p#1.css', 'a{}'),
+        ]),
+        extractDir.path,
+      );
+      final String href = book.chapters.single.href;
+      expect(href, 'OEBPS/part#1.xhtml');
+      expect(book.readResource(href), isNotNull);
+      expect(book.readResource('OEBPS/p#1.css'), isNotNull);
+      expect(book.mediaType(href), 'application/xhtml+xml');
+
+      final String toc = book.toc.single.href!;
+      expect(toc, 'OEBPS/part#1.xhtml#sec%202');
+      expect(book.chapterIndexForHref(toc), 0);
+      expect(book.chapterIndexForHref(href), 0);
+      bool isChapter(String path) => book.chapterIndexForHref(path) >= 0;
+      expect(tocHrefFragment(toc, isChapterPath: isChapter), 'sec 2');
+      expect(tocHrefFragment(href, isChapterPath: isChapter), isNull);
+
+      final ({int chapterIndex, String? fragment})? link = book
+          .resolveInternalLink(
+            'https://fushi.local/epub/OEBPS/part%231.xhtml#sec%202',
+          );
+      expect(link?.chapterIndex, 0);
+      expect(link?.fragment, 'sec 2');
+      expect(resolveImageHref(href, 'i%231%3F.png?v=1#x'), 'OEBPS/i#1?.png');
+    });
+
     test('invalid UTF-8 escapes keep the raw reference', () {
       expect(tocHrefFragment('c.xhtml#%FF'), '%FF');
       expect(resolveImageHref('c.xhtml', 'image%FF.jpg'), 'image%FF.jpg');
