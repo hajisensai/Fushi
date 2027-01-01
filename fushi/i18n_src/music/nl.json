@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Ook naadloze nummers laten overvloeien",
   "music_crossfade_disabled_direct": "Uit bij directe hardware-uitvoer",
   "music_crossfade_disabled_exclusive": "Uit zolang exclusieve uitvoer aan staat",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Uit",
   "music_crossfade_title": "Crossfade",
   "music_desktop_lyrics_hint": "Toon de huidige songtekstregel in een zwevend venster dat altijd bovenop blijft terwijl muziek speelt",

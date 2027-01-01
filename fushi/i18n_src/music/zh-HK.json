@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "連續曲目也淡入",
   "music_crossfade_disabled_direct": "硬件直出時已停用",
   "music_crossfade_disabled_exclusive": "獨佔輸出時已停用",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "曲目之間淡入淡出；開啟後不再 bit-perfect，獨佔輸出時自動停用。",
   "music_crossfade_off": "關",
   "music_crossfade_title": "交叉淡入",
   "music_desktop_lyrics_hint": "播放音樂時在置頂浮動視窗裏顯示目前歌詞",

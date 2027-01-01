@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Boşluksuz parçalarda da çapraz geçiş",
   "music_crossfade_disabled_direct": "Doğrudan donanım çıkışında kapalı",
   "music_crossfade_disabled_exclusive": "Özel çıkış açıkken kapalı",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Kapalı",
   "music_crossfade_title": "Çapraz geçiş",
   "music_desktop_lyrics_hint": "Müzik çalarken geçerli şarkı sözü satırını her zaman üstte duran yüzen bir pencerede göster",

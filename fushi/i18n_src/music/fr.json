@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Fondu enchaîné aussi sur les pistes sans blanc",
   "music_crossfade_disabled_direct": "Désactivé avec la sortie matérielle directe",
   "music_crossfade_disabled_exclusive": "Désactivé quand la sortie exclusive est active",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Désactivé",
   "music_crossfade_title": "Fondu enchaîné",
   "music_desktop_lyrics_hint": "Affiche la ligne de paroles en cours dans une fenêtre flottante toujours au premier plan pendant la lecture",

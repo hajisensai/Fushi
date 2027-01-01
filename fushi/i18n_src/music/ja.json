@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "ギャップレスのトラックにもクロスフェード",
   "music_crossfade_disabled_direct": "ハードウェア直接出力中はオフ",
   "music_crossfade_disabled_exclusive": "排他出力がオンの間はオフ",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "曲間をフェードでつなぎます。オンにすると bit-perfect ではなくなり、排他出力では自動的にオフになります。",
   "music_crossfade_off": "オフ",
   "music_crossfade_title": "クロスフェード",
   "music_desktop_lyrics_hint": "音楽の再生中、現在の歌詞の行を常に最前面のフローティングウィンドウに表示します",
