@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T10:56:43Z",
+ "generatedAt": "2027-01-01T11:08:03Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f963007dab91f0d721517329c47d96954257ba9a",
-  "seq": 42066
+  "sha": "7cf5b54ef003932ac6e933de83947159ad233244",
+  "seq": 42081
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "f963007dab91f0d721517329c47d96954257ba9a",
-  "headSeq": 42066,
+  "headSha": "7cf5b54ef003932ac6e933de83947159ad233244",
+  "headSeq": 42081,
   "prs": [
+   6234,
    6237,
    6236,
    6233,
@@ -637,20 +638,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918937"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993277"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918865"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993225"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918865"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993225"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918865"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993225"
    }
   }
  },
@@ -2518,6 +2519,15 @@
    "mergedAt": "2027-01-01T10:21:18Z",
    "additions": 788,
    "deletions": 390,
+   "labels": []
+  },
+  "6234": {
+   "number": 6234,
+   "title": "feat(jellyfin): 书、漫画、有声书进度双向同步，有声书可在线听",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T11:00:18Z",
+   "additions": 31594,
+   "deletions": 531,
    "labels": []
   },
   "6236": {
