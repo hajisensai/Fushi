@@ -420,7 +420,8 @@
           transfer.push(c.audio.buffer, c.video.buffer);
         }
       });
-      win.postMessage(reply, win.location.origin, transfer);
+      // 自投一律用 targetOrigin '/'（BUG-769，同 netflix-bridge.js）。
+      win.postMessage(reply, '/', transfer);
     });
   }
 

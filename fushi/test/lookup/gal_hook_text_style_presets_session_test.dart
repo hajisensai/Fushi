@@ -223,7 +223,14 @@ void main() {
     preferences['gal_hook_text_font_size'] = 30.0;
     store.bookJson = GalHookTextStylePresetBook(
       presets: <GalHookTextStylePreset>[
-        GalHookTextStylePreset(id: 'p1', name: '大字', style: _sized(60)),
+        GalHookTextStylePreset(
+          id: 'p1',
+          name: '大字',
+          style: GalHookTextStyle.fromJson(const <String, Object?>{
+            'gal_hook_text_font_size': 60.0,
+            'gal_hook_text_idle_mode': 2,
+          }),
+        ),
       ],
     ).encode();
 
@@ -237,6 +244,8 @@ void main() {
 
     await controller.activateStylePreset('p1');
     expect(lastArgs('updateStyle')['fontSize'], 60.0);
+    // 「平时收起台词」不在 updateStyle 里，另推一条；漏推要到下次 show 才跟上。
+    expect(lastArgs('setCaptionIdle')['captionIdleMode'], 2);
     expect(controller.stylePresetBook.games, const <String, String>{
       _keyB: 'p1',
     });

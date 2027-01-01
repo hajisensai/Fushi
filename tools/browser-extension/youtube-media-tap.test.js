@@ -103,10 +103,10 @@ test('挂到页面上：透传 append，按视频 id 应答，广告中不给', 
   let ad = false;
   const player = { classList: { contains: () => ad }, getVideoData: () => ({ video_id: 'vid' }) };
   const win = {
-    MediaSource, SourceBuffer, URL: URLMock, location: { origin: 'https://www.youtube.com' },
+    MediaSource, SourceBuffer, URL: URLMock,
     document: { querySelector: (q) => (/video/.test(q) ? video : player) },
     addEventListener: (_t, fn) => listeners.push(fn),
-    postMessage: (m) => posted.push(m),
+    postMessage: (m, target) => { assert.strictEqual(target, '/'); posted.push(m); },
   };
   install(win);
   const ms = new win.MediaSource();

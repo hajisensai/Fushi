@@ -124,8 +124,16 @@ class SuiteCheckout {
   }
 
   /// Its inputs. [add]: whether git's index is brought to what is there.
-  Future<SuiteInputs> inputs({bool add = true}) async {
-    if (add) return (await SuiteInputs.openCheckout(path, tree()))!;
+  /// [edgeCache]: a file outside the checkout that remembers between openings,
+  /// as the one of a real run does.
+  Future<SuiteInputs> inputs({bool add = true, File? edgeCache}) async {
+    if (add) {
+      return (await SuiteInputs.openCheckout(
+        path,
+        tree(),
+        edgeCache: edgeCache,
+      ))!;
+    }
     // As heavyWorkingTree does it: another index, this one left alone.
     final Map<String, String> other = <String, String>{
       'GIT_INDEX_FILE': '$path/.git/other-index',
