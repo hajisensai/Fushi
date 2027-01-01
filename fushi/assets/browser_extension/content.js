@@ -973,7 +973,7 @@ function fushiRequestPageClips(videoId, windows) {
     };
     const timer = setTimeout(() => done([]), 3000);
     window.addEventListener('message', onMessage);
-    window.postMessage({ __fushiYoutubeMedia: 'request', id: id, videoId: videoId, windows: windows }, location.origin);
+    window.postMessage({ __fushiYoutubeMedia: 'request', id: id, videoId: videoId, windows: windows }, '/');
   });
 }
 function fushiBufferToBase64(buffer) {
