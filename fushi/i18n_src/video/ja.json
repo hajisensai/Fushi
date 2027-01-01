@@ -76,7 +76,7 @@
   "video_audio_track_empty": "切り替え可能な音声トラックがありません",
   "video_audio_track_fallback_muxed": "音声ストリームが拒否されたため、音声付きの互換ストリーム（低画質）に切り替えました",
   "video_audio_track_load_failed": "音声ストリームを読み込めないため、音が出ません。ソースにアクセスを拒否されました。しばらくしてからもう一度お試しください。",
-  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
+  "video_audio_track_switch_failed": "音声トラックを切り替えられませんでした：$label",
   "video_audio_track_switched": "音声トラック：$label",
   "video_auto_play_next_cancel": "キャンセル",
   "video_auto_play_next_countdown": "${seconds} 秒後に次のエピソード",
