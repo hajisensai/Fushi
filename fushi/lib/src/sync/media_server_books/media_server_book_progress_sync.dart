@@ -13,7 +13,8 @@
 /// 只有一侧动过取那一侧；两侧都动过（含从没对过）取较新的，经 [resolvePositionLww]，这里不
 /// 另写比较。例外与边界：
 ///
-/// - 从没对过、本机还停在开头：取服务器的。「打开看了一眼」不是比服务器更新的阅读。
+/// - 从没对过、本机停在开头（有声书：这次从开头起播）：取更远的一侧。「打开看了一眼」不是
+///   比服务器更新的阅读，而断网从头听了很久的也不能被服务器上更靠前的旧位置盖掉。
 /// - 本机的戳比上次对齐时还旧（或位置没了）：库被旧备份换掉了，基线作废，按两侧都动过判。
 /// - 有声书起播时没等到服务器答复（[MediaServerBookProgressSync.noteOpening]）：之后按起播
 ///   那一刻的本机位置判，不让起播后自动存的旧位置因为戳新就赢。
@@ -369,7 +370,7 @@ final class MediaServerBookProgressSync {
     if (remote != null && _adopts(link, side, opening, remote, now)) {
       if (link.host == MediaServerLinkHost.audiobook &&
           _isPlaying(side.progressKey) &&
-          (opening == null ||
+          ((opening == null && !_openedFresh(link)) ||
               !await _seekPlaying(side.progressKey, side.audioMsOf!(remote)))) {
         report.pending = true;
         return;
@@ -398,18 +399,35 @@ final class MediaServerBookProgressSync {
     await _push(account, gateway, link, side, local, states, remote, report);
   }
 
-  /// 起播时没等到答复、到现在还从那里接着放的那本书的起播位置；用户已经自己挪到别处
-  /// （或听了一阵）时不再算，按此刻的位置判。从没对过又从开头起播的不设限：没有「接着读」
-  /// 可言，开头不会比服务器的位置更新。
+  /// 起播时没等到答复、到现在还从那里接着放的那本书的起播位置；离开起播点（自己挪的，或听了
+  /// 一阵）之后就是真听过的进度，按此刻的位置判。
   _Opening? _openingOf(MediaServerBookLink link, _LocalSide side) {
     final _Opening? opening = _openings[link.key];
     final int? audioMs = side.audioMs;
     if (opening == null || audioMs == null) return null;
-    final bool fromStart =
-        link.syncedServerMark == null && opening.positionMs <= _kAudioStartMs;
     final bool still = (audioMs - opening.positionMs).abs() <= _kStillOpeningMs;
-    return fromStart || still ? opening : null;
+    return still ? opening : null;
   }
+
+  /// 本机这份进度是从没对过、从开头起步的：此刻就停在开头，或这次是从开头起播的有声书。
+  bool _startedFresh(
+    MediaServerBookLink link,
+    _LocalSide side,
+    MediaServerPosition local,
+  ) {
+    if (link.syncedServerMark != null) return false;
+    final int? audioMs = side.audioMs;
+    if (audioMs == null) return local.value == 0;
+    return audioMs <= _kAudioStartMs || _openedFresh(link);
+  }
+
+  /// 这次是从没对过、从开头起播的有声书：答复到了就跟过去，不看已经放了多久。
+  bool _openedFresh(MediaServerBookLink link) =>
+      link.syncedServerMark == null &&
+      switch (_openings[link.key]) {
+        final _Opening opening => opening.positionMs <= _kAudioStartMs,
+        null => false,
+      };
 
   /// 取不取服务器的位置（见库文档「判定」）。
   bool _adopts(
@@ -428,13 +446,15 @@ final class MediaServerBookProgressSync {
     if (change != _LocalChange.baselineVoid && !_remoteMoved(link, remote)) {
       return false;
     }
-    if (!heard || local == null || change == _LocalChange.none) return true;
-    final bool atStart = switch (opening?.positionMs ?? side.audioMs) {
-      final int ms => ms <= _kAudioStartMs,
-      null => local.value == 0,
-    };
-    if (link.syncedServerMark == null && atStart) return true;
-    return _remoteWins(local, stamp, remote, now);
+    if (local == null) return true;
+    // 从头起步的本机进度，戳新只说明刚打开过：两侧都不带戳交给同一个比较器，取更远的，
+    // 谁已经读到的都不丢。服务器上已读完、本机又真听了一阵的是重听，不算接着读。
+    if (_startedFresh(link, side, local) &&
+        (opening != null || side.audioMs == null || !remote.position.atEnd)) {
+      return _remoteWins(local, 0, remote, 0, now);
+    }
+    if (!heard || change == _LocalChange.none) return true;
+    return _remoteWins(local, stamp, remote, remote.state.playedAtMs, now);
   }
 
   Future<void> _push(
@@ -493,13 +513,14 @@ final class MediaServerBookProgressSync {
     MediaServerPosition local,
     int localStamp,
     MediaServerRemotePosition remote,
+    int remoteStamp,
     int now,
   ) {
     final ({int positionMs, int updatedAtMs}) winner = resolvePositionLww(
       localPositionMs: local.value,
       localUpdatedAtMs: localStamp,
       remotePositionMs: remote.position.value,
-      remoteUpdatedAtMs: remote.state.playedAtMs,
+      remoteUpdatedAtMs: remoteStamp,
       nowMs: now,
     );
     return winner.positionMs == remote.position.value;

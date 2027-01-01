@@ -4766,9 +4766,6 @@ $liveConfigJs
 
   Completer<bool>? _restoreCompleter;
 
-  /// 恢复在飞 / 正文没就绪时到达的外部落地，落定时再裁决（`_onRestoreSucceeded`）。
-  ReaderPosition? _deferredLanding;
-
   // ── Audiobook Cue Wiring ──────────────────────────────────────────
 
   /// TODO-291 阶段2：实现 [ReaderAudiobookView.onReaderCueChanged]。由 session 的

@@ -274,6 +274,15 @@ void main() {
       expect(await pageOf(uid), 60);
     });
 
+    test('从没对过、断网读到比服务器远 → 推上去，服务器的旧位置不盖本机的', () async {
+      final String uid = await addBook('m');
+      server.put('item-m', 10 * 10000, _t0 - 90000);
+      await read(uid, 50, _t0 - 10);
+      expect((await cycle()).pushed, 1);
+      expect(await pageOf(uid), 50);
+      expect(server.states['item-m']!.ticks, 50 * 10000);
+    });
+
     test('对过之后用户翻回开头 → 照常推', () async {
       final String uid = await addBook('m');
       server.put('item-m', 60 * 10000, _t0 - 9000);
@@ -499,6 +508,38 @@ void main() {
         final MediaServerBookSyncReport report = await cycle();
         expect(seeks, isEmpty);
         expect(report.pushed, 1);
+      });
+
+      for (final bool still in <bool>[true, false]) {
+        test('从没对过、断网从头听到比服务器远（${still ? '还在播' : '已停'}）→ 推上去，不拽回旧位置', () async {
+          key = await addAudiobook();
+          store = AudiobookStateStore(db);
+          server.put('t1', 10000 * 10000, _t0 - 90000);
+          await sync.noteOpening('srt1');
+          playing = still;
+          await hear(140000);
+          now = DateTime.now().millisecondsSinceEpoch + 1000;
+          final MediaServerBookSyncReport report = await cycle();
+          expect((report.adopted, report.pushed), (0, 1));
+          expect(seeks, isEmpty);
+          expect((await store.position(key)).positionMs, 140000);
+          expect(server.states['t2']!.ticks, 80000 * 10000);
+        });
+      }
+
+      test('服务器上早已听完、断网从头重听了一阵 → 按新旧判，不跳到末尾', () async {
+        key = await addAudiobook();
+        store = AudiobookStateStore(db);
+        server
+          ..put('t1', 0, _t0 - 90000, played: true)
+          ..put('t2', 0, _t0 - 90000, played: true);
+        await sync.noteOpening('srt1');
+        playing = true;
+        await hear(100000);
+        now = DateTime.now().millisecondsSinceEpoch + 1000;
+        expect((await cycle()).pushed, 1);
+        expect(seeks, isEmpty);
+        expect((await store.position(key)).positionMs, 100000);
       });
 
       test('从没对过又从开头起播：放了一阵也照样跳到服务器的位置', () async {

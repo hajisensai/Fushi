@@ -750,15 +750,15 @@ final class ReaderProgressSession {
     this.bookUid,
     this._anchorOf,
     this._base,
-    void Function(ReaderPosition landed)? onExternalLanding,
+    this._onExternalLanding,
   ) {
-    if (onExternalLanding != null) {
+    if (_onExternalLanding != null) {
       _landings = _store.landings
           .where(
             (ReaderProgressLanding l) =>
                 l.position.bookUid == bookUid && !l.fromSession(this),
           )
-          .listen((ReaderProgressLanding l) => onExternalLanding(l.position));
+          .listen((ReaderProgressLanding l) => _deliver(l.position));
     }
   }
 
@@ -769,11 +769,31 @@ final class ReaderProgressSession {
   final ReaderAnchorOf _anchorOf;
   ReaderProgressMark _base;
   StreamSubscription<ReaderProgressLanding>? _landings;
+  final void Function(ReaderPosition landed)? _onExternalLanding;
+
+  /// 页面位置还没定（恢复在飞 / 正文没装好）时到达、等着裁决的外部落地，见 [defer]。
+  ReaderPosition? _deferred;
+
+  void _deliver(ReaderPosition landed) {
+    _deferred = null;
+    _onExternalLanding?.call(landed);
+  }
+
+  /// 外部落地 [landed] 到达时页面还没有位置可裁决：留着，位置定下来时 [deliverDeferred]
+  /// 再交一次。更新的落地、会话自己写进去的位置都让它作废。
+  void defer(ReaderPosition landed) => _deferred = landed;
+
+  /// 页面的位置定下来了：把 [defer] 留下的外部落地再交给会话的回调裁决；没有就不做事。
+  void deliverDeferred() {
+    final ReaderPosition? landed = _deferred;
+    if (landed != null) _deliver(landed);
+  }
 
   /// 会话结束（页面销毁 / 换书重开）：不再收外部落地。
   Future<void> close() async {
     final StreamSubscription<ReaderProgressLanding>? landings = _landings;
     _landings = null;
+    _deferred = null;
     await landings?.cancel();
   }
 
@@ -805,6 +825,8 @@ final class ReaderProgressSession {
     // 让位给外部落地；用户真的挪了位置才会胜出。
     switch (outcome) {
       case ReaderProgressWritten(:final ReaderPosition position):
+        _deferred = null;
+        _base = ReaderProgressMark.of(position);
       case ReaderProgressAligned(current: final ReaderPosition position):
         _base = ReaderProgressMark.of(position);
       case ReaderProgressKept():
