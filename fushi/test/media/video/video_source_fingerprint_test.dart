@@ -254,6 +254,82 @@ void main() {
       });
     });
 
+    test('本机制卡还在查文件状态时就取消：计算归制卡，不打断、取消方不等', () async {
+      // 停机恰在制卡查文件状态的那几毫秒里（发包门 run 53117713217）：只数已并进计算的
+      // 等待方，就会打断制卡要的那次计算，停机还得等它停下。
+      final File file = await File(
+        '${directory.path}/asking.mkv',
+      ).writeAsBytes(List<int>.filled(1024, 4));
+      final FileStat real = await file.stat();
+      Completer<FileStat>? held;
+      await IOOverrides.runZoned<Future<void>>(() async {
+        final g = gatedCompute();
+        final VideoSourceFingerprint hashes = VideoSourceFingerprint(
+          compute: g.compute,
+        );
+        final VideoFingerprintCancellation token =
+            VideoFingerprintCancellation();
+        final Future<String> host = hashes.fingerprint(
+          file.path,
+          cancel: token,
+        );
+        await pumpEventQueue();
+        final Completer<FileStat> stat = held = Completer<FileStat>();
+        final Future<String> local = hashes.fingerprint(file.path);
+        await pumpEventQueue();
+        token.cancel();
+        await expectLater(
+          host,
+          throwsA(isA<VideoFingerprintCancelledException>()),
+        );
+        expect(g.runs.single.isCancelled, isFalse, reason: '本机制卡要的就是它');
+        stat.complete(real);
+        await pumpEventQueue();
+        expect(g.runs, hasLength(1), reason: '并进那一次，不再整份读一遍');
+        g.release.complete();
+        expect(await local, 'a' * 64);
+      }, stat: (String _) => held?.future ?? Future<FileStat>.value(real));
+    });
+
+    test('为查文件状态的调用留着的计算，它没并进来就打断，等停下才结束', () async {
+      final File file = await File(
+        '${directory.path}/gone.mkv',
+      ).writeAsBytes(List<int>.filled(1024, 5));
+      final FileStat real = await file.stat();
+      Completer<FileStat>? held;
+      await IOOverrides.runZoned<Future<void>>(() async {
+        final g = gatedCompute();
+        final VideoSourceFingerprint hashes = VideoSourceFingerprint(
+          compute: g.compute,
+        );
+        final VideoFingerprintCancellation token =
+            VideoFingerprintCancellation();
+        final Future<String> host = hashes.fingerprint(
+          file.path,
+          cancel: token,
+        );
+        await pumpEventQueue();
+        final Completer<FileStat> stat = held = Completer<FileStat>();
+        bool ended = false;
+        final Future<void> local = expectLater(
+          hashes.fingerprint(file.path),
+          throwsA(isA<FileSystemException>()),
+        ).then((_) => ended = true);
+        token.cancel();
+        await expectLater(
+          host,
+          throwsA(isA<VideoFingerprintCancelledException>()),
+        );
+        expect(g.runs.single.isCancelled, isFalse);
+        stat.completeError(const FileSystemException('gone'));
+        await pumpEventQueue();
+        expect(g.runs.single.isCancelled, isTrue, reason: '没人要了');
+        expect(ended, isFalse, reason: '计算还开着文件');
+        g.settle.complete();
+        await local;
+      }, stat: (String _) => held?.future ?? Future<FileStat>.value(real));
+    });
+
     test('两个可取消的等待方：都撤走才打断', () async {
       final File file = await File(
         '${directory.path}/two.mkv',
