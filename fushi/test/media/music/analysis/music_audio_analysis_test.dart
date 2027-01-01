@@ -40,7 +40,7 @@ void main() {
       expect(a.bpm, 120);
       expect(a.beatsPerBar, 3);
       expect(a.durationMs, 58);
-      expect(a.pipelineVersion, 3);
+      expect(a.pipelineVersion, 4);
       expect(a.formatVersion, 4);
       expect(a.beatTimesMs, <int>[0, 500, 1000, 1500]);
       expect(a.downbeatTimesMs, <int>[0, 1500]);
@@ -153,7 +153,7 @@ void main() {
         isNull,
       );
       expect(
-        MusicAudioAnalysis.tryParse(g, expectedPipelineVersion: 3),
+        MusicAudioAnalysis.tryParse(g, expectedPipelineVersion: 4),
         isNotNull,
       );
     });

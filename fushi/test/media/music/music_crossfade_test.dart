@@ -839,8 +839,9 @@ void main() {
         transition: const MusicTransition.planned(plan),
       );
       await feed(a, <double>[31]);
-      expect(a.log.sublist(a.log.length - 2), <String>[
+      expect(a.log.sublist(a.log.length - 3), <String>[
         'disarm',
+        'next:null',
         'arm:180000:8000',
       ]);
       expect(

@@ -131,6 +131,9 @@ Future<void> _settle() async {
 }
 
 void main() {
+  // 面板文案读界面语言。
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _Backend backend;
   late _FakeService service;
   late MusicPlayerEngine engine;
