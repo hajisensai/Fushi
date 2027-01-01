@@ -174,17 +174,9 @@ void main() {
   }
 
   // 桌面 / Apple 包由 release.yml 把 release-desktop.yml 开起来编，要不要编的清单在脚本里，语义同 push paths。
-  final RegExpMatch inputs = RegExp(
-    r'^DESKTOP_INPUTS = \[\n(.*?)^\]',
-    multiLine: true,
-    dotAll: true,
-  ).firstMatch(File('../tool/release_desktop_start.py').readAsStringSync())!;
   pushPaths['release-desktop.yml'] = <_FilterEntry>[
-    for (final RegExpMatch m in RegExp(
-      r'^    "([^"]+)",$',
-      multiLine: true,
-    ).allMatches(inputs.group(1)!))
-      _FilterEntry('release_desktop_start.py', 0, m.group(1)!),
+    for (final String path in desktopReleasePaths())
+      _FilterEntry('release_desktop_start.py', 0, path),
   ];
   allFilterEntries.addAll(pushPaths['release-desktop.yml']!);
 
