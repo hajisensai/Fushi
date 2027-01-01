@@ -1033,7 +1033,28 @@ function fushiQueueKey(q) {
 // 状态只有两个标量；句子文本、时间窗并集每次按整轨现算（fushiComposeCueContext，纯函数，
 // 与 Dart joinMinedSentences / mergeMiningAudioRanges 逐字对齐）。制卡成功即归零（一次性
 // 草稿，与 app 内 _miningDraft.clear() 同事件）；换词重渲染也归零。
-let fushiSentenceCtx = { prev: 0, next: 0 };
+//
+// 草稿是**可变对象**，每层弹窗一份：`fushiSentenceCtx` 指向「此刻这段代码替哪一层办事」的那份
+// （第一层恒为 fushiRootSentenceDraft；嵌套层由 nested-popup-host.js 在同步调用期间换上）。
+// 写草稿只有 fushiWriteSentenceDraft 一个口，写完就把句数推给画着它的那一层，「⋯」菜单里的
+// 数字因此总等于真正写进卡片的句数。异步动作（入队 / 立即制卡）先记下自己那份草稿，落定后
+// 归零的才是它，不是恰好轮到的别层。
+function fushiCreateSentenceDraft(mirror) {
+  return { prev: 0, next: 0, mirror: mirror };
+}
+const fushiRootSentenceDraft = fushiCreateSentenceDraft(function (prev, next) {
+  if (typeof window.setSentenceContextMirror === 'function') window.setSentenceContextMirror(prev, next);
+});
+let fushiSentenceCtx = fushiRootSentenceDraft;
+window.fushiCurrentSentenceDraft = function () { return fushiSentenceCtx; };
+// 整体替换 draft 的内容；value 不带 edited 即丢掉手改的句子。
+function fushiWriteSentenceDraft(draft, value) {
+  draft.prev = fushiCtxCount(value && value.prev);
+  draft.next = fushiCtxCount(value && value.next);
+  if (value && typeof value.edited === 'string') draft.edited = value.edited;
+  else delete draft.edited;
+  draft.mirror(draft.prev, draft.next);
+}
 // popup.js 的句子上下文弹层文案表（app 内由 Dart 按 app 语言注入 window.i18nCtx；扩展里每次
 // 渲染按当前扩展语言现取，切语言即生效）。
 function fushiCtxI18n() {
@@ -1078,15 +1099,19 @@ function fushiComposedContext() {
   return fushiComposeCueContext(loc.cues, loc.idx, fushiSentenceCtx.prev, fushiSentenceCtx.next);
 }
 // popup.js `setSentenceContext` 契约：整体替换「上 prev / 下 next」，回传实际拿到的上下文
-// 句总数（轨首/轨尾封顶后）。
+// 句总数。记下的也是封顶后的句数：到了轨首/轨尾（或没有整轨）加不上，显示的数字就不动。
 window.fushiSetSentenceContext = function (prev, next) {
-  fushiSentenceCtx = { prev: fushiCtxCount(prev), next: fushiCtxCount(next) };
-  const c = fushiComposedContext();
+  const loc = fushiCurrentCueLocation();
+  const c = loc && typeof fushiComposeCueContext === 'function'
+    ? fushiComposeCueContext(loc.cues, loc.idx, fushiCtxCount(prev), fushiCtxCount(next)) : null;
+  fushiWriteSentenceDraft(fushiSentenceCtx,
+    { prev: c ? c.prev.length : 0, next: c ? c.next.length : 0 });
   return c ? c.prev.length + c.next.length : 0;
 };
-window.fushiClearSentenceDraft = function () {
+// draft：异步制卡落定后归零自己那份（fushiCurrentSentenceDraft 事先取的）；不传即当前这份。
+window.fushiClearSentenceDraft = function (draft) {
   if (typeof window.fushiResetRegion === 'function') window.fushiResetRegion();
-  fushiSentenceCtx = { prev: 0, next: 0 };
+  fushiWriteSentenceDraft(draft || fushiSentenceCtx, null);
   return 0;
 };
 // 与 app 内 `onSentenceContextPreview*` 同形：{prev:[str], current, currentOffset, next:[str], total}
@@ -1209,7 +1234,8 @@ window.fushiOpenSentenceContextModal = function (args) {
   const t = fushiCtxI18n();
   fushiCloseSentenceContextModal();
   fushiCtxModalOnClose = args && typeof args.onClose === 'function' ? args.onClose : null;
-  const snap = { ...fushiSentenceCtx };
+  const draft = fushiSentenceCtx;
+  const snap = { prev: draft.prev, next: draft.next, edited: draft.edited };
   const dark = fushiResolveTheme() === 'dark';
   const host = document.createElement('div');
   host.id = 'fushi-ctx-modal-host';
@@ -1340,7 +1366,7 @@ window.fushiOpenSentenceContextModal = function (args) {
       busy = true;
       try {
         window.fushiSetSentenceContext(
-          Math.max(0, fushiSentenceCtx.prev + dPrev), Math.max(0, fushiSentenceCtx.next + dNext));
+          Math.max(0, draft.prev + dPrev), Math.max(0, draft.next + dNext));
       } finally { busy = false; }
       render();
     };
@@ -1370,13 +1396,13 @@ window.fushiOpenSentenceContextModal = function (args) {
   const foot = el('div', 'foot');
   const cancel = el('button', 'ghost', t.cancel);
   cancel.onclick = function () {
-    fushiSentenceCtx = snap;
+    fushiWriteSentenceDraft(draft, snap);
     fushiCloseSentenceContextModal();
   };
   const confirm = el('button', 'primary', t.confirm);
   confirm.onclick = function () {
     if (confirm.disabled) return;
-    if (edited !== null) fushiSentenceCtx = { ...fushiSentenceCtx, edited };
+    if (edited !== null) fushiWriteSentenceDraft(draft, { prev: draft.prev, next: draft.next, edited });
     fushiCloseSentenceContextModal();
     if (args && typeof args.onConfirm === 'function') args.onConfirm(entryIndex);
     else if (typeof window.fushiPopupMineEntryByIndex === 'function') window.fushiPopupMineEntryByIndex(entryIndex);
@@ -1406,7 +1432,7 @@ window.fushiOpenSentenceContextModal = function (args) {
     nextPlus.disabled = row.hidden || p.nextAtMax === true;
     nextMinus.disabled = next.length <= 0;
   }
-  bg.addEventListener('click', function (e) { if (e.target === bg) { fushiSentenceCtx = snap; fushiCloseSentenceContextModal(); } });
+  bg.addEventListener('click', function (e) { if (e.target === bg) { fushiWriteSentenceDraft(draft, snap); fushiCloseSentenceContextModal(); } });
   // 模态开着时按键不能漏给宿主页：Netflix/YouTube 把空格/方向键/数字键都绑成播放快捷键，
   // 用户在模态里按 Esc/空格本意是操作模态，不是让视频跳进度。host 在 shadow 之外、
   // document 之前的冒泡路径上，这里截住即可（宿主页 capture 阶段的监听截不住，接受）。
@@ -1414,7 +1440,7 @@ window.fushiOpenSentenceContextModal = function (args) {
     host.addEventListener(type, function (e) {
       e.stopPropagation();
       if (type === 'keydown' && e.key === 'Escape') {
-        fushiSentenceCtx = snap;
+        fushiWriteSentenceDraft(draft, snap);
         fushiCloseSentenceContextModal();
       }
     });
@@ -1525,6 +1551,7 @@ window.fushiIsEntryQueued = function (fields) {
 // 同步取，保证记下的是点击那一刻的句子与时间。
 // overwriteNote 非空 = 生成时覆写那张已有的卡，而不是新建。
 window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
+  const draft = fushiSentenceCtx;
   const ctx = window.fushiMineContext();
   const w = ctx.window;
   if (!w) return { ok: false, reason: 'no-cue' };
@@ -1592,7 +1619,7 @@ window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
   }
   void fushiAttachPageClips();
   // 一次性草稿：入队落盘才归零（与 app 内制卡成功后 _miningDraft.clear() 同事件）。
-  if (!res.duplicate) fushiSentenceCtx = { prev: 0, next: 0 };
+  if (!res.duplicate) fushiWriteSentenceDraft(draft, null);
   return res;
 };
 // 跨标签/重载同步：storage 变了就刷新内存镜像 + 计数。
@@ -3810,10 +3837,7 @@ function fushiRenderEntries(popupJson) {
   window.embedMedia = true;
   // 多句合一制卡：换词即新草稿（宿主计数 + popup.js 镜像同时归零，与 app 内换词注入同步）；
   // 「调整上下文」按钮只在整轨能定位当前句时渲染（DOM 采样伪轨没有上一句/下一句）。
-  fushiSentenceCtx = { prev: 0, next: 0 };
-  if (typeof window.setSentenceContextMirror === 'function') {
-    window.setSentenceContextMirror(fushiSentenceCtx.prev, fushiSentenceCtx.next);
-  }
+  fushiWriteSentenceDraft(fushiRootSentenceDraft, null);
   window.sentenceContextPreviewEnabled = fushiLookupIsPageOrigin() || !!fushiCurrentCueLocation();
   window.i18nCtx = fushiCtxI18n();
   fushiBindPopupPerfContext(fushiLookupPerfContext);
