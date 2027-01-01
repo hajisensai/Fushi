@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -283,32 +284,59 @@ Map<String, Object?> _issueJson(SourceScrapeIssue issue) => <String, Object?>{
   if (issue.scopeSourceId != null) 'scope': issue.scopeSourceId,
 };
 
-/// 刮削报告的 wire 形状（计数 + 警告 / 错误原文）。
-Map<String, Object?> ctlVideoReportJson(SourceScrapeReport report) =>
-    <String, Object?>{
-      'sourceIds': report.sourceIds,
-      'totalWorks': report.totalWorks,
-      'succeededWorks': report.succeededWorks,
-      'failedWorks': report.failedWorks,
-      'pendingConfirmations': report.pendingConfirmations,
-      'nfoWritten': report.nfoWritten,
-      'imagesWritten': report.imagesWritten,
-      'cancelled': report.cancelled,
-      'warnings': report.warnings.map(_issueJson).toList(),
-      'errors': report.errors.map(_issueJson).toList(),
-    };
+/// [_issueJson]，上锁作品的问题只留「有这么一条」；范围级的说不清是哪部，只遮原文。
+Map<String, Object?> _lockedIssueJson(
+  SourceScrapeIssue issue,
+  CtlLockedWorks locked,
+) => issue.isScopeLevel
+    ? <String, Object?>{
+        ..._issueJson(issue),
+        'message': locked.batchText(issue.message),
+      }
+    : locked.row(_issueJson(issue));
 
-Map<String, Object?> ctlVideoProgressJson(VideoSourceScrapeProgress progress) =>
-    <String, Object?>{
-      'phase': progress.phase.name,
-      'running': progress.isRunning,
-      'sourceId': progress.sourceId,
-      'source': progress.sourceLabel,
-      'work': progress.currentWorkTitle,
-      'current': progress.current,
-      'total': progress.total,
-      'message': progress.message,
-    };
+/// 刮削报告的 wire 形状（计数 + 警告 / 错误原文）。
+Map<String, Object?> ctlVideoReportJson(
+  SourceScrapeReport report,
+  CtlLockedWorks locked,
+) => <String, Object?>{
+  'sourceIds': report.sourceIds,
+  'totalWorks': report.totalWorks,
+  'succeededWorks': report.succeededWorks,
+  'failedWorks': report.failedWorks,
+  'pendingConfirmations': report.pendingConfirmations,
+  'nfoWritten': report.nfoWritten,
+  'imagesWritten': report.imagesWritten,
+  'cancelled': report.cancelled,
+  'warnings': <Object?>[
+    for (final SourceScrapeIssue i in report.warnings)
+      _lockedIssueJson(i, locked),
+  ],
+  'errors': <Object?>[
+    for (final SourceScrapeIssue i in report.errors)
+      _lockedIssueJson(i, locked),
+  ],
+};
+
+Map<String, Object?> ctlVideoProgressJson(
+  VideoSourceScrapeProgress progress,
+  CtlLockedWorks locked,
+) => locked.row(
+  <String, Object?>{
+    'phase': progress.phase.name,
+    'running': progress.isRunning,
+    'sourceId': progress.sourceId,
+    'source': progress.sourceLabel,
+    'work': progress.currentWorkTitle,
+    'current': progress.current,
+    'total': progress.total,
+    // 说到哪一部时由 row 判；批次收尾的报错没有作品，原文照样可能带片名。
+    'message': progress.currentWorkTitle == null
+        ? locked.batchText(progress.message)
+        : progress.message,
+  },
+  keep: const <String>{'sourceId', 'source'},
+);
 
 // ── 刮削待确认（app 内确认框与 CLI 共用同一个待决状态） ─────────────────────
 

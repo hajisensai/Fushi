@@ -85,6 +85,7 @@ void main() {
           () => <List<Map<String, Object?>>>[
             graphicSubtitleOcrAiPendingItem(
               jobId: 'j1',
+              bookUid: 'video/x',
               source: 'embedded:3',
             ).writeBack,
           ],

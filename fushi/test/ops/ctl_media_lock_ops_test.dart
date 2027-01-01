@@ -1325,6 +1325,17 @@ void main() {
           ),
         );
 
+    // 整源刮削失败：报错里带着出错那部的路径，运行记录上没有是哪部。
+    await db.insertVideoSourceScrapeRun(
+      VideoSourceScrapeRunsCompanion.insert(
+        scope: 'all',
+        status: 'failed',
+        lastError: const Value<String?>('/v/locked-video.mkv: bad'),
+        startedAt: 1,
+        updatedAt: 1,
+      ),
+    );
+
     // 打开过、收藏过一句；给上锁的游戏存过 Hook 码（标签缺省是 exe 文件名）。
     await db.upsertMediaOpenHistory(
       MediaOpenHistoryCompanion.insert(
@@ -1360,7 +1371,8 @@ void main() {
             domain: 'books',
             trigger: 'manual',
             startedAt: 1,
-            status: 'done',
+            status: 'failed',
+            error: const Value<String?>('locked-book.epub: bad'),
           ),
         );
     for (final (String kind, String name, Map<String, Object?> payload)
@@ -2001,7 +2013,6 @@ const Map<String, String> _checkedIn = <String, String>{
   'stats.summary': 'test/media/privacy/visible_stat_facts_guard_test.dart',
   'stats.sessions': 'test/media/privacy/visible_stat_facts_guard_test.dart',
   'online.episode-download.list': 'lib/src/ops/ctl_online_routes.dart',
-  'video.scrape.status': 'lib/src/ops/ctl_video_routes.dart',
   'video.scrape.confirmation': 'lib/src/ops/ctl_video_routes.dart',
   'video.library.audit': 'lib/src/ops/ctl_video_organize_routes.dart',
   'video.subtitle.fill.status':

@@ -7,9 +7,13 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 
 import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
+import 'package:fushi/src/ops/ctl_video_player_routes.dart';
+import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -147,6 +151,57 @@ void main() {
     }
     expect(scanned, greaterThan(20));
     expect(offenders, isEmpty);
+  });
+
+  test('刮削报告：上锁作品的问题只留一条，整个来源的报错不给原文', () {
+    const String secret = '秘密の一話';
+    final SourceScrapeReport report = SourceScrapeReport(
+      sourceIds: const <int>[],
+      errors: <SourceScrapeIssue>[
+        const SourceScrapeIssue(
+          workTitle: secret,
+          message: '/v/a.mkv: bad',
+          workKey: 'video:video/a: b',
+        ),
+        const SourceScrapeIssue(workTitle: 'open', message: 'boom'),
+        SourceScrapeIssue.scope(
+          sourcelessLocalVideoScrapeScope,
+          message: '/v/a.mkv: bad',
+        ),
+      ],
+    );
+    final Map<String, Object?> json = ctlVideoReportJson(report, locked);
+    expect('$json', isNot(anyOf(contains(secret), contains('/v/a.mkv'))));
+    expect(json['errors'], hasLength(3));
+    expect('$json', contains('boom'));
+    expect(
+      '${ctlVideoReportJson(report, CtlLockedWorks.none)}',
+      contains('/v/a.mkv'),
+    );
+  });
+
+  test('刮削进度：批次收尾的报错没有作品，有上锁的就不给原文', () {
+    const VideoSourceScrapeProgress failed = VideoSourceScrapeProgress(
+      phase: VideoSourceScrapePhase.failed,
+      message: '/v/a.mkv: bad',
+    );
+    expect(
+      ctlVideoProgressJson(failed, locked)['message'],
+      kCtlLockedBatchText,
+    );
+    expect(
+      ctlVideoProgressJson(failed, CtlLockedWorks.none)['message'],
+      '/v/a.mkv: bad',
+    );
+  });
+
+  test('图形字幕重读交给外部 AI：带着视频的键，上锁后认得出来', () {
+    final AiPendingItem item = graphicSubtitleOcrAiPendingItem(
+      jobId: 'j1',
+      bookUid: 'video/a: b',
+      source: '/v/秘密.sup',
+    );
+    expect(locked.names(item.input), isTrue);
   });
 
   test('交给外部 AI 判断的那一份：问完之后才上锁的只剩份号', () {

@@ -113,7 +113,11 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
             'changes': r.changes,
             'proposals': r.proposals,
             'requests': r.requests,
-            if (r.error != null) 'error': r.error,
+            if (r.error != null)
+              // 只有失败那一种带原文，其余是固定短码。
+              'error': r.status == LibraryOrganizeStatus.failed
+                  ? (await CtlLockedWorks.load(database())).batchText(r.error)
+                  : r.error,
             if (r.handedOver.isNotEmpty) 'handedOver': r.handedOver.toList(),
           },
           failed: r.status == LibraryOrganizeStatus.failed && r.changes == 0,
@@ -139,7 +143,10 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
               'status': h.run.status,
               'startedAt': h.run.startedAt,
               'requests': h.run.requestCount,
-              if (h.run.error != null) 'error': h.run.error,
+              if (h.run.error != null)
+                'error': h.run.status == LibraryOrganizeStatus.failed.name
+                    ? locked.batchText(h.run.error)
+                    : h.run.error,
               'changes': <Object?>[
                 for (final LibraryOrganizeChangeRow c in h.changes)
                   // 动了上锁作品的那一条照列，不说是哪部、归进了哪个合集。

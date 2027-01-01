@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
     show VideoSourceScrapeWork;
 
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/video/video_ocr_cli_consent.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
@@ -304,7 +305,10 @@ void main() {
         SourceScrapeIssue(workTitle: 'W', message: 'boom', workKey: 'book:x'),
       ],
     );
-    final Map<String, Object?> json = ctlVideoReportJson(report);
+    final Map<String, Object?> json = ctlVideoReportJson(
+      report,
+      CtlLockedWorks.none,
+    );
     expect(json['totalWorks'], 2);
     expect(json['failedWorks'], 1);
     expect(json['errors'], <Object?>[
@@ -323,7 +327,7 @@ void main() {
         const SourceScrapeIssue(workTitle: 'W', message: 'boom'),
       ],
     );
-    expect(ctlVideoReportJson(report)['errors'], <Object?>[
+    expect(ctlVideoReportJson(report, CtlLockedWorks.none)['errors'], <Object?>[
       <String, Object?>{
         'work': '',
         'message': 'no provider',
