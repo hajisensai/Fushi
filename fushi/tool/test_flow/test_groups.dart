@@ -34,18 +34,35 @@ void writeTestGroups(
 /// reporter stream, as if it had been a run of its own. Test IDs restart in
 /// each, so they must never mix; the log gets one group after another, each
 /// beginning with its `start` event (suite_timings.dart reads it that way).
+///
+/// A group that runs has a log of its own ([groupLog]), written line by line
+/// and moved into the log when it ends: a job that is killed at its time limit
+/// leaves what every group did until then.
 class TestGroupOutput {
   TestGroupOutput(
     this.groups, {
-    required this.log,
+    required this.logFile,
     required this.say,
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now {
+    logFile.writeAsStringSync('');
+    for (int i = 0; i < groups.length; i++) {
+      // Of an earlier run that was killed.
+      if (groupLog(logFile, i).existsSync()) groupLog(logFile, i).deleteSync();
+    }
+  }
 
   final List<List<String>> groups;
 
-  /// Takes the lines of the event log.
-  final void Function(String line) log;
+  /// The event log.
+  final File logFile;
+
+  /// The log of group [group] while it runs, beside [logFile]. The workflows
+  /// upload `flutter_test*.jsonl`.
+  static File groupLog(File logFile, int group) => File(
+    '${logFile.path.replaceFirst(RegExp(r'\.jsonl$'), '')}'
+    '.group-$group.jsonl',
+  );
 
   /// Takes the progress, a line when a group starts and when it ends.
   final void Function(String line) say;
@@ -68,11 +85,11 @@ class TestGroupOutput {
     }
     final RegExpMatch? of = _line.firstMatch(line);
     if (of == null) {
-      log(line);
+      logFile.writeAsStringSync('$line\n', mode: FileMode.append);
       return;
     }
     _start(int.parse(of[1]!))
-      ..lines.add(of[2]!)
+      ..log.writeStringSync('${of[2]!}\n')
       ..watch.addLine(of[2]!);
   }
 
@@ -100,14 +117,25 @@ class TestGroupOutput {
       'Batch ${group + 1}/${groups.length}: '
       '${groups[group].length} test files',
     );
-    return _RunningGroup(_now(), SuiteLoadWatch(now: _now));
+    return _RunningGroup(
+      _now(),
+      SuiteLoadWatch(now: _now),
+      groupLog(logFile, group).openSync(mode: FileMode.write),
+    );
   });
 
   void _end(int group, String how) {
     final _RunningGroup run = _running.remove(group)!;
-    run.lines.forEach(log);
+    run.log.closeSync();
+    final File of = groupLog(logFile, group);
+    logFile.writeAsBytesSync(
+      of.readAsBytesSync(),
+      mode: FileMode.append,
+      flush: true,
+    );
     final FlutterTestRunSummary summary = _ended[group] =
-        parseFlutterTestJsonEvents(run.lines);
+        parseFlutterTestJsonEvents(of.readAsLinesSync());
+    of.deleteSync();
     final double minutes = _now().difference(run.started).inSeconds / 60;
     say(
       'Batch ${group + 1}/${groups.length} ended ($how): '
@@ -118,9 +146,9 @@ class TestGroupOutput {
 }
 
 class _RunningGroup {
-  _RunningGroup(this.started, this.watch);
+  _RunningGroup(this.started, this.watch, this.log);
 
   final DateTime started;
   final SuiteLoadWatch watch;
-  final List<String> lines = <String>[];
+  final RandomAccessFile log;
 }
