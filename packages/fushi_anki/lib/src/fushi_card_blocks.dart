@@ -719,21 +719,32 @@ List<FushiCardItem> fushiCardDefaultItems(FushiCardSide side) =>
     ? kFushiCardDefaultFrontItems
     : kFushiCardDefaultBackItems;
 
-/// 选项关掉时从区块原文里去掉的那一段。
-String? _optionalPart(Enum block, String option) => switch ((block, option)) {
-  (FushiCardBlock.reading, kFushiOptPitch) =>
+/// 选项关掉时从区块原文里去掉的那一段；早先几版默认模板写法不同的，旧写法列在后面（存着旧
+/// 模板的卡片布局照样认得出、关得掉）。
+List<String> _optionalParts(Enum block, String option) => switch ((
+  block,
+  option,
+)) {
+  (FushiCardBlock.reading, kFushiOptPitch) => <String>[
     '{{#PitchPosition}}<span class="fc-pitch-tags">{{PitchPosition}}</span>{{/PitchPosition}}',
-  (FushiCardBlock.reading, kFushiOptAudio) =>
+  ],
+  (FushiCardBlock.reading, kFushiOptAudio) => <String>[
     '{{#TermAudio}}<span class="fc-audio">{{TermAudio}}</span>{{/TermAudio}}',
-  (FushiCardBlock.reading, kFushiOptFreq) =>
+  ],
+  (FushiCardBlock.reading, kFushiOptFreq) => <String>[
+    '{{#FrequencyRank}}<span class="fc-chip fc-chip--freq" data-fc-rank="{{FrequencyRank}}">{{FrequencyRank}}</span>{{/FrequencyRank}}',
     '{{#FrequencyRank}}<span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span>{{/FrequencyRank}}',
-  (FushiCardBlock.sentence, kFushiOptTranslation) =>
+  ],
+  (FushiCardBlock.sentence, kFushiOptTranslation) => <String>[
     '{{#SentenceTranslation}}<div class="fc-translation" lang="">{{SentenceTranslation}}</div>{{/SentenceTranslation}}',
-  (FushiCardBlock.sentence, kFushiOptAudio) =>
+  ],
+  (FushiCardBlock.sentence, kFushiOptAudio) => <String>[
     '{{#SentenceAudio}}<span class="fc-audio">{{SentenceAudio}}</span>{{/SentenceAudio}}',
-  (FushiCardFrontBlock.prompt, kFushiOptPitch) =>
+  ],
+  (FushiCardFrontBlock.prompt, kFushiOptPitch) => <String>[
     '<div class="fc-front-pitch">{{PitchPosition}}</div>',
-  _ => null,
+  ],
+  _ => const <String>[],
 };
 
 /// 词频 / 来源的标签元素。
@@ -791,8 +802,9 @@ String _blockSnippetFrom(String base, Enum block, Map<String, String> options) {
     if (v == null) continue;
     attrs.write(' data-fc-opt-${o.name}="${_escape(v)}"');
     if (o.kind == FushiCardOptionKind.toggle && v == '0') {
-      final String? part = _optionalPart(block, o.name);
-      if (part != null) s = s.replaceAll(part, '');
+      for (final String part in _optionalParts(block, o.name)) {
+        s = s.replaceAll(part, '');
+      }
     }
     if (o.name == kFushiOptLabel) {
       s = s.replaceFirst(_labelElement(block, ''), _labelElement(block, v));

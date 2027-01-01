@@ -35,11 +35,12 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardFrontBlock,
         FushiCardHtmlItem,
         FushiCardItem,
+        hasFrequencyRank,
         kFushiOptAudio,
         kFushiOptFreq,
-        kFushiOptStrokes,
         kFushiOptLabel,
         kFushiOptPitch,
+        kFushiOptStrokes,
         kFushiOptTranslation;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 import 'package:material_ui/material_ui.dart';
@@ -891,7 +892,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
         // 平均词频（聚合）：关了「显示词频」或读音区块的词频角标不出；下方明细区在时不重复。
         if (s.appearance.showFrequency &&
             (opts?.flag(kFushiOptFreq) ?? true) &&
-            srsFieldFilled(f['FrequencyRank']) &&
+            hasFrequencyRank(f['FrequencyRank']) &&
             !_plan.shows(FushiCardBlock.frequency))
           _Chip(
             key: const ValueKey<String>('srs-fushi-frequency-aggregate'),

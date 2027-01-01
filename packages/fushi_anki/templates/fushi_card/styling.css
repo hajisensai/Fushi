@@ -201,6 +201,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 查不到词频时字段里是排序用的占位数（kFrequencyRankPlaceholder）：不是给人看的词频，不出标签。 */
+.fc-chip--freq[data-fc-rank="9999999"] {
+  display: none;
+}
+
 /* 词频序位：前缀一个三格柱图标（纯 CSS，不依赖字体） */
 .fc-chip--freq::before {
   content: "";
@@ -919,7 +924,7 @@
 /* 词频跟随查词的「词频聚合」（宿主类 fushi-srs-freq-aggregate）：聚合且有平均值时只留读音行的
    平均值，否则只留按词典合并的明细区，两者不同时出现（与原生卡面同一规则）。宿主类挂在 body 与
    卡面根节点上；Anki 里没有宿主类 = 明细。 */
-.fushi-srs-freq-aggregate .fc-back:has(.fc-reading-row .fc-chip--freq) .fc-meta-row--freq,
+.fushi-srs-freq-aggregate .fc-back:has(.fc-reading-row .fc-chip--freq:not([data-fc-rank="9999999"])) .fc-meta-row--freq,
 body:not(.fushi-srs-freq-aggregate) .fc-back:has(.fc-meta-row--freq) .fc-reading-row .fc-chip--freq {
   display: none;
 }
