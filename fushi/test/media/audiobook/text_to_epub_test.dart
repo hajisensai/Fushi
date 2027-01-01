@@ -26,7 +26,7 @@ Future<EpubZipReader> _convertText(
     file: file,
     title: title,
     language: language,
-    split: TextBookSplit.byChapter,
+    chapterRule: TextChapterRule.automatic,
     author: author,
   );
   return EpubZipReader(bytes);
@@ -335,7 +335,7 @@ void main() {
         content: '﻿一行目\r\n二行目\r\n\r\n<タグ> & 次',
         title: '貼り付け',
         language: BookLanguageEvidence.none,
-        split: TextBookSplit.byChapter,
+        chapterRule: TextChapterRule.automatic,
       ),
     );
     final String chapter = reader['OEBPS/chapter-1.xhtml']!;
@@ -566,7 +566,7 @@ void main() {
         content: content,
         title: '大きい本',
         language: BookLanguageEvidence.none,
-        split: TextBookSplit.byChapter,
+        chapterRule: TextChapterRule.automatic,
       );
     });
     expect(
@@ -582,7 +582,7 @@ void main() {
         file: file,
         title: '大きい本',
         language: BookLanguageEvidence.none,
-        split: TextBookSplit.byChapter,
+        chapterRule: TextChapterRule.automatic,
       ),
     );
     expect(

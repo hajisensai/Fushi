@@ -1,0 +1,6 @@
+## BUG-7038 · TXT 书不存卷章层级与章节写法，重新导入恢复时章节与阅读位置错位
+- **报告**：2027-01-01（应用内反馈 6pVYxy1cZg；拍板：根本性修复，两样都随书存）
+- **真实性**：✅ 真 bug。① `packages/fushi_engine/lib/epub/epub_importer.dart` 的 `buildTocJson` 只写顶层目录项，卷下的章丢了：书籍详情页、伴屏、追踪话数、OPF 坏了时的回退打开都只看到卷。② 用户在导入框选的章节写法（`TextChapterRule`）转完就扔；正文丢了之后再导入同一份 TXT（`placeUnderResolvedTitle` 换进原条目），`textBookSplitFor` 只能从章节文件名猜「按章 / 按字数」，写法退回自动，自定义正则 / 符号分的书章数变了，按「第几章 + 章内字数」存的位置指到别处。
+- **[x] ① 已修复** — 目录编解码收成 `epub_toc_json.dart` 一份（带 `children`），四处读者都改走它；章节写法写进书包 OPF（`fushi:text-chapter-rule`），导入时落到 `epub_books.text_chapter_rule`（v194），重新导入由 `textChapterRuleFor` 取回。书包自己带着写法，互联、云同步、服务端不另加字段。详情页目录按卷折叠。
+- **[x] ② 已加自动化测试** — `packages/fushi_core/test/migration_v194_test.dart`、`packages/fushi_engine/test/epub/epub_toc_json_test.dart`、`fushi/test/media/audiobook/text_to_epub_chapters_test.dart`（五种写法重新导入、老书、对端导入）、`fushi/test/reader/txt_reimport_position_test.dart`（真 Chrome，三种 view mode 停在原来那一句）、`fushi/test/sync/backup_merge_text_chapter_rule_test.dart`、`fushi/test/media/detail/book_detail_data_test.dart`、`fushi/test/pages/book_detail_page_test.dart`、`fushi/test/second_screen/companion_toc_entries_test.dart`。
+- **备注**：v194 之前导入的书没存写法，恢复时与以前一样推断，恢复后补记。恢复时一律用存着的写法，导入框里这次选的不算数（换了就会错位）。

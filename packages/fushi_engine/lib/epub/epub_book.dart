@@ -18,6 +18,8 @@ import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/reader_resource_host.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
+    show TextChapterRule;
 import 'package:fushi_engine/storage/path_containment.dart';
 
 class EpubBook {
@@ -35,6 +37,7 @@ class EpubBook {
     this.pageProgressionDirection,
     this.primaryWritingMode,
     this.series,
+    this.textChapterRule,
   }) : _chapters = chapters,
        _toc = toc,
        _resources = resources;
@@ -68,6 +71,9 @@ class EpubBook {
 
   /// OPF 声明的系列（`belongs-to-collection` / `calibre:series`），没有为 null。
   final EpubSeries? series;
+
+  /// 由 TXT 转来的书用的章节写法（在 OPF 里），别的书为 null。
+  final TextChapterRule? textChapterRule;
 
   /// spine 章节、目录与资源表。打开后只有一种变化：[adoptTrailingChapters]
   /// （网页小说书阅读中途 spine 末尾长出新章）整体换成更长的新表，已有章节的

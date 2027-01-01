@@ -5280,14 +5280,15 @@ class SourceEntryRow extends DataClass implements Insertable<SourceEntryRow> {
   /// 相对来源根，`/` 分隔；整根是一卷时为 `.`。
   final String relPath;
 
-  /// `primary` / `sidecar` / `rejected` / `dismissed`（用户从库里移除了，扫描跳过；各列在
-  /// 这种行上的用法见 `database_source_dismissals.part.dart`）。
+  /// `primary` / `sidecar` / `rejected` / `duplicate`（就是库里的某一条、但本来源没有认领权）/
+  /// `dismissed`（用户从库里移除了，扫描跳过；各列在这种行上的用法见
+  /// `database_source_dismissals.part.dart`）。
   final String entryRole;
 
   /// `book` / `manga` / `audiobook` / `video` / `music` / `game`。
   final String mediaType;
 
-  /// `primary` / `sidecar` 必填：条目的库身份（文本形态）。
+  /// `primary` / `sidecar` / `duplicate` 必填：条目的库身份（文本形态）。
   final String? mediaUid;
 
   /// 只在 `primary` 上：归组单元全部成员 `(rel, size, mtime)` 的签名。
@@ -22237,6 +22238,17 @@ class $EpubBooksTable extends EpubBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _textChapterRuleMeta = const VerificationMeta(
+    'textChapterRule',
+  );
+  @override
+  late final GeneratedColumn<String> textChapterRule = GeneratedColumn<String>(
+    'text_chapter_rule',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _sourceMetadataMeta = const VerificationMeta(
     'sourceMetadata',
   );
@@ -22360,6 +22372,7 @@ class $EpubBooksTable extends EpubBooks
     chapterCount,
     chaptersJson,
     tocJson,
+    textChapterRule,
     sourceMetadata,
     importedAt,
     localAddedAt,
@@ -22451,6 +22464,15 @@ class $EpubBooksTable extends EpubBooks
       context.handle(
         _tocJsonMeta,
         tocJson.isAcceptableOrUnknown(data['toc_json']!, _tocJsonMeta),
+      );
+    }
+    if (data.containsKey('text_chapter_rule')) {
+      context.handle(
+        _textChapterRuleMeta,
+        textChapterRule.isAcceptableOrUnknown(
+          data['text_chapter_rule']!,
+          _textChapterRuleMeta,
+        ),
       );
     }
     if (data.containsKey('source_metadata')) {
@@ -22581,6 +22603,10 @@ class $EpubBooksTable extends EpubBooks
         DriftSqlType.string,
         data['${effectivePrefix}toc_json'],
       ),
+      textChapterRule: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}text_chapter_rule'],
+      ),
       sourceMetadata: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_metadata'],
@@ -22654,7 +22680,15 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
   final StoredPath? extractDir;
   final int chapterCount;
   final String chaptersJson;
+
+  /// 目录：`[{title, href, children?}]`，卷下的章在 `children` 里（叶子不写这个键）。
+  /// 编解码只在引擎 `epub_toc_json.dart`；更早导入的书只有顶层。
   final String? tocJson;
+
+  /// v194：这本书由 TXT 转来时用的章节写法（JSON，编解码见引擎 `TextChapterRule.encode`
+  /// / `tryDecode`）。正文丢了、拿原 TXT 再导入恢复时按它重新分章，章号与阅读位置才
+  /// 不变。NULL = 不是 TXT 转的，或 v194 之前导入。
+  final String? textChapterRule;
   final String? sourceMetadata;
 
   /// 条目的**原始入库时刻**（毫秒）：跨设备保留、用户可见——书架「导入时间」排序、
@@ -22737,6 +22771,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     required this.chapterCount,
     required this.chaptersJson,
     this.tocJson,
+    this.textChapterRule,
     this.sourceMetadata,
     required this.importedAt,
     this.localAddedAt,
@@ -22770,6 +22805,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     map['chapters_json'] = Variable<String>(chaptersJson);
     if (!nullToAbsent || tocJson != null) {
       map['toc_json'] = Variable<String>(tocJson);
+    }
+    if (!nullToAbsent || textChapterRule != null) {
+      map['text_chapter_rule'] = Variable<String>(textChapterRule);
     }
     if (!nullToAbsent || sourceMetadata != null) {
       map['source_metadata'] = Variable<String>(sourceMetadata);
@@ -22818,6 +22856,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       tocJson: tocJson == null && nullToAbsent
           ? const Value.absent()
           : Value(tocJson),
+      textChapterRule: textChapterRule == null && nullToAbsent
+          ? const Value.absent()
+          : Value(textChapterRule),
       sourceMetadata: sourceMetadata == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceMetadata),
@@ -22859,6 +22900,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       chapterCount: serializer.fromJson<int>(json['chapterCount']),
       chaptersJson: serializer.fromJson<String>(json['chaptersJson']),
       tocJson: serializer.fromJson<String?>(json['tocJson']),
+      textChapterRule: serializer.fromJson<String?>(json['textChapterRule']),
       sourceMetadata: serializer.fromJson<String?>(json['sourceMetadata']),
       importedAt: serializer.fromJson<int>(json['importedAt']),
       localAddedAt: serializer.fromJson<int?>(json['localAddedAt']),
@@ -22885,6 +22927,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       'chapterCount': serializer.toJson<int>(chapterCount),
       'chaptersJson': serializer.toJson<String>(chaptersJson),
       'tocJson': serializer.toJson<String?>(tocJson),
+      'textChapterRule': serializer.toJson<String?>(textChapterRule),
       'sourceMetadata': serializer.toJson<String?>(sourceMetadata),
       'importedAt': serializer.toJson<int>(importedAt),
       'localAddedAt': serializer.toJson<int?>(localAddedAt),
@@ -22909,6 +22952,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     int? chapterCount,
     String? chaptersJson,
     Value<String?> tocJson = const Value.absent(),
+    Value<String?> textChapterRule = const Value.absent(),
     Value<String?> sourceMetadata = const Value.absent(),
     int? importedAt,
     Value<int?> localAddedAt = const Value.absent(),
@@ -22930,6 +22974,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     chapterCount: chapterCount ?? this.chapterCount,
     chaptersJson: chaptersJson ?? this.chaptersJson,
     tocJson: tocJson.present ? tocJson.value : this.tocJson,
+    textChapterRule: textChapterRule.present
+        ? textChapterRule.value
+        : this.textChapterRule,
     sourceMetadata: sourceMetadata.present
         ? sourceMetadata.value
         : this.sourceMetadata,
@@ -22963,6 +23010,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           ? data.chaptersJson.value
           : this.chaptersJson,
       tocJson: data.tocJson.present ? data.tocJson.value : this.tocJson,
+      textChapterRule: data.textChapterRule.present
+          ? data.textChapterRule.value
+          : this.textChapterRule,
       sourceMetadata: data.sourceMetadata.present
           ? data.sourceMetadata.value
           : this.sourceMetadata,
@@ -23001,6 +23051,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           ..write('chapterCount: $chapterCount, ')
           ..write('chaptersJson: $chaptersJson, ')
           ..write('tocJson: $tocJson, ')
+          ..write('textChapterRule: $textChapterRule, ')
           ..write('sourceMetadata: $sourceMetadata, ')
           ..write('importedAt: $importedAt, ')
           ..write('localAddedAt: $localAddedAt, ')
@@ -23016,7 +23067,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     bookKey,
     uid,
     title,
@@ -23027,6 +23078,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     chapterCount,
     chaptersJson,
     tocJson,
+    textChapterRule,
     sourceMetadata,
     importedAt,
     localAddedAt,
@@ -23037,7 +23089,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     completedStampAt,
     sourceId,
     isbn,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -23052,6 +23104,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           other.chapterCount == this.chapterCount &&
           other.chaptersJson == this.chaptersJson &&
           other.tocJson == this.tocJson &&
+          other.textChapterRule == this.textChapterRule &&
           other.sourceMetadata == this.sourceMetadata &&
           other.importedAt == this.importedAt &&
           other.localAddedAt == this.localAddedAt &&
@@ -23075,6 +23128,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
   final Value<int> chapterCount;
   final Value<String> chaptersJson;
   final Value<String?> tocJson;
+  final Value<String?> textChapterRule;
   final Value<String?> sourceMetadata;
   final Value<int> importedAt;
   final Value<int?> localAddedAt;
@@ -23097,6 +23151,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     this.chapterCount = const Value.absent(),
     this.chaptersJson = const Value.absent(),
     this.tocJson = const Value.absent(),
+    this.textChapterRule = const Value.absent(),
     this.sourceMetadata = const Value.absent(),
     this.importedAt = const Value.absent(),
     this.localAddedAt = const Value.absent(),
@@ -23120,6 +23175,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     required int chapterCount,
     required String chaptersJson,
     this.tocJson = const Value.absent(),
+    this.textChapterRule = const Value.absent(),
     this.sourceMetadata = const Value.absent(),
     required int importedAt,
     this.localAddedAt = const Value.absent(),
@@ -23149,6 +23205,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Expression<int>? chapterCount,
     Expression<String>? chaptersJson,
     Expression<String>? tocJson,
+    Expression<String>? textChapterRule,
     Expression<String>? sourceMetadata,
     Expression<int>? importedAt,
     Expression<int>? localAddedAt,
@@ -23172,6 +23229,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       if (chapterCount != null) 'chapter_count': chapterCount,
       if (chaptersJson != null) 'chapters_json': chaptersJson,
       if (tocJson != null) 'toc_json': tocJson,
+      if (textChapterRule != null) 'text_chapter_rule': textChapterRule,
       if (sourceMetadata != null) 'source_metadata': sourceMetadata,
       if (importedAt != null) 'imported_at': importedAt,
       if (localAddedAt != null) 'local_added_at': localAddedAt,
@@ -23197,6 +23255,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Value<int>? chapterCount,
     Value<String>? chaptersJson,
     Value<String?>? tocJson,
+    Value<String?>? textChapterRule,
     Value<String?>? sourceMetadata,
     Value<int>? importedAt,
     Value<int?>? localAddedAt,
@@ -23220,6 +23279,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       chapterCount: chapterCount ?? this.chapterCount,
       chaptersJson: chaptersJson ?? this.chaptersJson,
       tocJson: tocJson ?? this.tocJson,
+      textChapterRule: textChapterRule ?? this.textChapterRule,
       sourceMetadata: sourceMetadata ?? this.sourceMetadata,
       importedAt: importedAt ?? this.importedAt,
       localAddedAt: localAddedAt ?? this.localAddedAt,
@@ -23268,6 +23328,9 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     }
     if (tocJson.present) {
       map['toc_json'] = Variable<String>(tocJson.value);
+    }
+    if (textChapterRule.present) {
+      map['text_chapter_rule'] = Variable<String>(textChapterRule.value);
     }
     if (sourceMetadata.present) {
       map['source_metadata'] = Variable<String>(sourceMetadata.value);
@@ -23318,6 +23381,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
           ..write('chapterCount: $chapterCount, ')
           ..write('chaptersJson: $chaptersJson, ')
           ..write('tocJson: $tocJson, ')
+          ..write('textChapterRule: $textChapterRule, ')
           ..write('sourceMetadata: $sourceMetadata, ')
           ..write('importedAt: $importedAt, ')
           ..write('localAddedAt: $localAddedAt, ')
@@ -120009,6 +120073,7 @@ typedef $$EpubBooksTableCreateCompanionBuilder =
       required int chapterCount,
       required String chaptersJson,
       Value<String?> tocJson,
+      Value<String?> textChapterRule,
       Value<String?> sourceMetadata,
       required int importedAt,
       Value<int?> localAddedAt,
@@ -120033,6 +120098,7 @@ typedef $$EpubBooksTableUpdateCompanionBuilder =
       Value<int> chapterCount,
       Value<String> chaptersJson,
       Value<String?> tocJson,
+      Value<String?> textChapterRule,
       Value<String?> sourceMetadata,
       Value<int> importedAt,
       Value<int?> localAddedAt,
@@ -120125,6 +120191,11 @@ class $$EpubBooksTableFilterComposer
 
   ColumnFilters<String> get tocJson => $composableBuilder(
     column: $table.tocJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get textChapterRule => $composableBuilder(
+    column: $table.textChapterRule,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -120256,6 +120327,11 @@ class $$EpubBooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get textChapterRule => $composableBuilder(
+    column: $table.textChapterRule,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get sourceMetadata => $composableBuilder(
     column: $table.sourceMetadata,
     builder: (column) => ColumnOrderings(column),
@@ -120371,6 +120447,11 @@ class $$EpubBooksTableAnnotationComposer
   GeneratedColumn<String> get tocJson =>
       $composableBuilder(column: $table.tocJson, builder: (column) => column);
 
+  GeneratedColumn<String> get textChapterRule => $composableBuilder(
+    column: $table.textChapterRule,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get sourceMetadata => $composableBuilder(
     column: $table.sourceMetadata,
     builder: (column) => column,
@@ -120472,6 +120553,7 @@ class $$EpubBooksTableTableManager
                 Value<int> chapterCount = const Value.absent(),
                 Value<String> chaptersJson = const Value.absent(),
                 Value<String?> tocJson = const Value.absent(),
+                Value<String?> textChapterRule = const Value.absent(),
                 Value<String?> sourceMetadata = const Value.absent(),
                 Value<int> importedAt = const Value.absent(),
                 Value<int?> localAddedAt = const Value.absent(),
@@ -120494,6 +120576,7 @@ class $$EpubBooksTableTableManager
                 chapterCount: chapterCount,
                 chaptersJson: chaptersJson,
                 tocJson: tocJson,
+                textChapterRule: textChapterRule,
                 sourceMetadata: sourceMetadata,
                 importedAt: importedAt,
                 localAddedAt: localAddedAt,
@@ -120518,6 +120601,7 @@ class $$EpubBooksTableTableManager
                 required int chapterCount,
                 required String chaptersJson,
                 Value<String?> tocJson = const Value.absent(),
+                Value<String?> textChapterRule = const Value.absent(),
                 Value<String?> sourceMetadata = const Value.absent(),
                 required int importedAt,
                 Value<int?> localAddedAt = const Value.absent(),
@@ -120540,6 +120624,7 @@ class $$EpubBooksTableTableManager
                 chapterCount: chapterCount,
                 chaptersJson: chaptersJson,
                 tocJson: tocJson,
+                textChapterRule: textChapterRule,
                 sourceMetadata: sourceMetadata,
                 importedAt: importedAt,
                 localAddedAt: localAddedAt,

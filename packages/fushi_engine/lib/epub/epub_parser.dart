@@ -16,6 +16,8 @@ import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/isbn.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
+    show TextChapterRule, kTextChapterRuleMetaName;
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 
 /// EPUB 本身的 zip 容器坏了：下载被截断（缺中央目录 / 尾记录）、条目 CRC 不符、
@@ -430,6 +432,9 @@ class EpubParser {
       pageProgressionDirection: pageProgressionDirection,
       primaryWritingMode: primaryWritingMode,
       series: parseEpubSeries(opfXml),
+      textChapterRule: TextChapterRule.tryDecode(
+        _namedMeta(opfXml, kTextChapterRuleMetaName),
+      ),
     );
   }
 
@@ -1299,6 +1304,16 @@ class EpubParser {
           : null;
       final String normalized = (value ?? '').trim().toLowerCase();
       if (normalized.isNotEmpty) return normalized;
+    }
+    return null;
+  }
+
+  /// `<meta name="[name]" content="…"/>` 的 content，没有为 null。
+  static String? _namedMeta(XmlDocument opf, String name) {
+    for (final XmlElement meta in _elements(opf, 'meta')) {
+      if (meta.getAttribute('name') == name) {
+        return meta.getAttribute('content');
+      }
     }
     return null;
   }

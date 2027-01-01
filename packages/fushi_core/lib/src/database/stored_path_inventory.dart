@@ -691,6 +691,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'author',
     'chapters_json',
     'toc_json',
+    'text_chapter_rule',
     'source_metadata',
     'language',
     'format',

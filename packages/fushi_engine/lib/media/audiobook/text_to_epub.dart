@@ -9,17 +9,17 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart' as xml;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
-import 'package:fushi_engine/media/audiobook/text_book_split.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_rule_resolver.dart';
 import 'package:fushi_engine/media/import/generated_book_language.dart';
 // 调用方都要组语言证据，跟着本库一起出去。
 export 'package:fushi_engine/media/import/generated_book_language.dart'
     show BookLanguageEvidence;
 // 调用方都要说清怎么分章，同样跟着本库出去。
-export 'package:fushi_engine/media/audiobook/text_book_split.dart'
-    show TextBookSplit, textBookSplitFor;
 export 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
     show TextChapterFormat, TextChapterRule;
+export 'package:fushi_engine/media/audiobook/text_chapter_rule_resolver.dart'
+    show textChapterRuleFor;
 
 /// Converts plain text files (TXT, HTML, MD, etc.) into valid EPUB 3 bytes
 /// suitable for import via [EpubImporter].
@@ -62,14 +62,13 @@ class TextToEpub {
   /// 必填：文件名上的语言标记在这里自动补进去，正文文字判定在 [convertText] 里做，
   /// 判不出就标「未知」（见 [resolveGeneratedBookLanguage]），绝不默认日语。
   ///
-  /// [split] 决定怎么分章，入库的调用方一律用 [textBookSplitFor] 取。
-  /// [chapterRule] 是用户在导入时选的标题写法，按章切时才生效。
+  /// [chapterRule] 决定怎么分章，入库的调用方一律用 [textChapterRuleFor] 取；只对 `txt`
+  /// 生效，随书写进 OPF。
   static Future<Uint8List> convert({
     required File file,
     required String title,
     required BookLanguageEvidence language,
-    required TextBookSplit split,
-    TextChapterRule chapterRule = TextChapterRule.automatic,
+    required TextChapterRule chapterRule,
     String? author,
   }) async {
     final String content = await readTextWithEncoding(file);
@@ -78,7 +77,6 @@ class TextToEpub {
       content: content,
       title: title,
       language: language.withSourceFileName(file.path),
-      split: split,
       chapterRule: chapterRule,
       author: author,
       extension: ext,
@@ -91,8 +89,7 @@ class TextToEpub {
     required String content,
     required String title,
     required BookLanguageEvidence language,
-    required TextBookSplit split,
-    TextChapterRule chapterRule = TextChapterRule.automatic,
+    required TextChapterRule chapterRule,
     String? author,
     String extension = 'txt',
   }) => runIsolateWithRoots<Uint8List>(
@@ -100,7 +97,6 @@ class TextToEpub {
       content: content,
       title: title,
       language: language,
-      split: split,
       chapterRule: chapterRule,
       author: author,
       extension: extension,
@@ -119,13 +115,15 @@ class TextToEpub {
     required String content,
     required String title,
     required BookLanguageEvidence language,
-    required TextBookSplit split,
-    TextChapterRule chapterRule = TextChapterRule.automatic,
+    required TextChapterRule chapterRule,
     String? author,
     String extension = 'txt',
   }) {
     final String ext = extension.toLowerCase();
-    if (ext == 'txt' && split == TextBookSplit.byChapter) {
+    final Map<String, String> metadata = <String, String>{
+      if (ext == 'txt') kTextChapterRuleMetaName: chapterRule.encode(),
+    };
+    if (ext == 'txt') {
       final List<String> lines = textBookLines(content);
       final List<TextHeading> headings = detectTextHeadings(
         lines,
@@ -137,6 +135,7 @@ class TextToEpub {
           title: title,
           language: language,
           author: author,
+          metadata: metadata,
         );
       }
     }
@@ -165,6 +164,7 @@ class TextToEpub {
       uidPrefix: _kUidPrefix,
       language: bookLanguage,
       chapterXhtmls: chapterXhtmls,
+      metadata: metadata,
     );
   }
 
@@ -214,6 +214,7 @@ class TextToEpub {
     required String title,
     required BookLanguageEvidence language,
     required String? author,
+    required Map<String, String> metadata,
   }) {
     final String? bookLanguage = resolveGeneratedBookLanguage(
       language,
@@ -255,6 +256,7 @@ class TextToEpub {
         title: title,
         languageTag: bookLanguage,
         author: author,
+        metadata: metadata,
         manifest: documents,
         spine: <String>[for (final EpubManifestItem d in documents) d.id],
         toc: toc,

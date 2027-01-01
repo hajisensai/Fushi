@@ -27,6 +27,8 @@ import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
+import 'package:fushi_engine/epub/epub_book.dart' show EpubTocItem;
+import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show VideoLibraryMembership, loadVideoLibraryMembership;
@@ -970,7 +972,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       ];
       entriesKind = CompanionEntriesKind.chapters;
     } else if (row != null && record.kind != CompanionLibraryItemKind.manga) {
-      entries = _tocEntries(row, position?.sectionIndex);
+      entries = tocEntries(row, position?.sectionIndex);
       entriesKind = CompanionEntriesKind.chapters;
     } else {
       entries = const <CompanionEntrySource>[];
@@ -996,14 +998,13 @@ class AppCompanionLibraryData implements CompanionLibraryData {
 
   /// TOC entries mapped onto spine sections (by href), the current one = the
   /// last entry at or before the saved section.
-  static List<CompanionEntrySource> _tocEntries(
+  @visibleForTesting
+  static List<CompanionEntrySource> tocEntries(
     EpubBookRow row,
     int? sectionIndex,
   ) {
-    final String? tocJson = row.tocJson;
-    if (tocJson == null || tocJson.isEmpty) {
-      return const <CompanionEntrySource>[];
-    }
+    final List<EpubTocItem> toc = decodeEpubTocJson(row.tocJson);
+    if (toc.isEmpty) return const <CompanionEntrySource>[];
     final Map<String, int> sectionByHref = <String, int>{};
     try {
       final List<dynamic> chapters =
@@ -1012,18 +1013,20 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         final Object? href = (chapters[i] as Map<String, dynamic>)['href'];
         if (href is String) sectionByHref[href] = i;
       }
-      final List<dynamic> toc = jsonDecode(tocJson) as List<dynamic>;
       final List<({String title, int? section})> items =
-          <({String title, int? section})>[
-            for (final dynamic e in toc)
-              (
-                title: ((e as Map<String, dynamic>)['title'] as String?) ?? '',
-                section:
-                    sectionByHref[((e['href'] as String?) ?? '')
-                        .split('#')
-                        .first],
-              ),
-          ];
+          <({String title, int? section})>[];
+      // 伴屏的条目是一张平表：卷与它下面的章按显示顺序排。
+      void collect(List<EpubTocItem> nodes) {
+        for (final EpubTocItem e in nodes) {
+          items.add((
+            title: e.label,
+            section: sectionByHref[(e.href ?? '').split('#').first],
+          ));
+          collect(e.children);
+        }
+      }
+
+      collect(toc);
       int current = -1;
       if (sectionIndex != null) {
         for (int i = 0; i < items.length; i++) {

@@ -3,19 +3,28 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/epub/epub_toc_json.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart';
+import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart';
+import 'package:fushi_engine/sync/epub_repackage.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 
 import '../../helpers/epub_zip_reader.dart';
 
 const String _title = '死亡万花筒';
+
+const TextChapterRule _bySize = TextChapterRule(TextChapterFormat.none);
 
 String _para(int n) => '　　林秋石看了看第$n扇门，<犹豫> & 沉默。';
 
@@ -39,13 +48,13 @@ String _bookText({int paragraphs = 40}) => <String>[
 
 Uint8List _convert(
   String text, {
-  TextBookSplit split = TextBookSplit.byChapter,
+  TextChapterRule rule = TextChapterRule.automatic,
   String extension = 'txt',
 }) => TextToEpub.convertText(
   content: text,
   title: _title,
   language: BookLanguageEvidence.none,
-  split: split,
+  chapterRule: rule,
   extension: extension,
 );
 
@@ -168,9 +177,7 @@ void main() {
     const String plain = '没有标题的一段。\n\n又一段。';
     expect(
       EpubZipReader(_convert(plain))['OEBPS/nav.xhtml'],
-      EpubZipReader(
-        _convert(plain, split: TextBookSplit.bySize),
-      )['OEBPS/nav.xhtml'],
+      EpubZipReader(_convert(plain, rule: _bySize))['OEBPS/nav.xhtml'],
     );
     expect(
       EpubZipReader(_convert(_bookText(), extension: 'csv')).names,
@@ -184,7 +191,6 @@ void main() {
         content: '甲乙\n\n== 起 ==\n正文\n== 落 ==\n正文\n第1章 无关',
         title: _title,
         language: BookLanguageEvidence.none,
-        split: TextBookSplit.byChapter,
         chapterRule: rule,
       ),
     )['OEBPS/nav.xhtml']!;
@@ -205,38 +211,150 @@ void main() {
       rootRegistry.localPathOrEmpty(row.extractDir),
     ).deleteSync(recursive: true);
 
-    test('库里没有这本书，或有且能打开：按章切', () async {
-      expect(await textBookSplitFor(db, _title), TextBookSplit.byChapter);
-      await importBook(_convert(_bookText(), split: TextBookSplit.bySize));
-      expect(await textBookSplitFor(db, _title), TextBookSplit.byChapter);
+    test('库里没有这本书，或有且能打开：用这次选的写法', () async {
+      const TextChapterRule chosen = TextChapterRule.custom('^==');
+      expect(await textChapterRuleFor(db, _title, chosen: chosen), chosen);
+      await importBook(_convert(_bookText(), rule: _bySize));
+      expect(await textChapterRuleFor(db, _title, chosen: chosen), chosen);
+      expect(await textChapterRuleFor(db, _title), TextChapterRule.automatic);
     });
 
     test('再导入一次是另一本，原书的章节结构不动', () async {
       final EpubBookRow old = await importBook(
-        _convert(_bookText(), split: TextBookSplit.bySize),
+        _convert(_bookText(), rule: _bySize),
       );
       final EpubBookRow added = await importBook(_convert(_bookText()));
       expect(added.bookKey, isNot(old.bookKey));
       final EpubBookRow after = (await db.getEpubBook(old.bookKey))!;
       expect(after.uid, old.uid);
       expect(after.chaptersJson, old.chaptersJson);
+      expect(after.textChapterRule, old.textChapterRule);
     });
 
-    for (final TextBookSplit split in TextBookSplit.values) {
-      test('正文丢了的书重新导入时保持原来的分法（${split.name}）', () async {
-        final String text = _bookText(paragraphs: 3000);
-        final EpubBookRow old = await importBook(_convert(text, split: split));
-        expect(chaptersOf(old).length, greaterThan(1));
-        loseFiles(old);
+    /// 丢掉正文，再从没有写法可选的入口（服务端 / CLI / 下载入库）导入同一份 TXT。
+    Future<EpubBookRow> reimport(EpubBookRow old, String text) async {
+      loseFiles(old);
+      final File txt = File(p.join(tmp.path, '$_title.txt'))
+        ..writeAsStringSync(text);
+      expect(await importDiscoveryText(db, txt.path), old.bookKey);
+      return (await db.getEpubBook(old.bookKey))!;
+    }
 
-        final TextBookSplit chosen = await textBookSplitFor(db, _title);
-        expect(chosen, split);
-        final EpubBookRow restored = await importBook(
-          _convert(text, split: chosen),
-        );
+    const String custom = r'^【.+】$|"\\&<';
+    for (final TextChapterRule rule in const <TextChapterRule>[
+      TextChapterRule.automatic,
+      TextChapterRule(TextChapterFormat.counted),
+      TextChapterRule(TextChapterFormat.symbol),
+      TextChapterRule.custom(custom),
+      _bySize,
+    ]) {
+      test('正文丢了的书重新导入：章节、目录与写法都不变（${rule.format.name}）', () async {
+        final String text = <String>[
+          for (int i = 1; i <= 3; i++) ...<String>[
+            '☆、符号$i',
+            '第$i章 计数$i',
+            '【自定$i】',
+            for (int k = 0; k < 900; k++) _para(k),
+          ],
+        ].join('\n');
+        final EpubBookRow old = await importBook(_convert(text, rule: rule));
+        expect(TextChapterRule.tryDecode(old.textChapterRule), rule);
+        expect(chaptersOf(old).length, greaterThan(1));
+
+        final EpubBookRow restored = await reimport(old, text);
         expect(restored.uid, old.uid);
         expect(restored.chaptersJson, old.chaptersJson);
+        expect(restored.tocJson, old.tocJson);
+        expect(restored.textChapterRule, old.textChapterRule);
       });
+    }
+
+    test('v194 之前导入的书没存写法：结果与以前一样，恢复后补记用过的写法', () async {
+      final String text = _bookText(paragraphs: 3000);
+      for (final TextChapterRule rule in const <TextChapterRule>[
+        TextChapterRule.automatic,
+        _bySize,
+      ]) {
+        final EpubBookRow book = await importBook(_convert(text, rule: rule));
+        await db.updateEpubBookChapters(
+          book.bookKey,
+          chapterCount: book.chapterCount,
+          chaptersJson: book.chaptersJson,
+          textChapterRule: const Value<String?>(null),
+        );
+        final EpubBookRow restored = await reimport(book, text);
+        expect(restored.chaptersJson, book.chaptersJson);
+        expect(TextChapterRule.tryDecode(restored.textChapterRule), rule);
+        await db.deleteEpubBook(book.bookKey);
+      }
+    });
+
+    test('正文换成不是 TXT 转的 EPUB 后不再带着旧写法', () async {
+      final EpubBookRow old = await importBook(_convert(_bookText()));
+      loseFiles(old);
+      final EpubBookRow restored = await importBook(
+        _convert('<p>甲</p>', extension: 'html'),
+      );
+      expect(restored.uid, old.uid);
+      expect(restored.textChapterRule, isNull);
+    });
+  });
+
+  test('库里的目录与包里一样分级；OPF 坏了按库里的目录打开，卷还在', () async {
+    final EpubBookRow row = await importBook(_convert(_bookText()));
+    final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
+    expect(
+      row.tocJson,
+      encodeEpubTocJson(EpubParser.parseFromExtracted(dir).toc),
+    );
+    expect(decodeEpubTocJson(row.tocJson)[1].children, hasLength(2));
+
+    File(p.join(dir, 'OEBPS', 'content.opf')).writeAsStringSync('<broken');
+    final OpenedEpubBook opened = OpenedEpubBook.openSync(
+      root: EpubExtractRoot(dir),
+      stored: row,
+      untitledTitle: '',
+    );
+    expect(opened.source, EpubOpenSource.storedMetadata);
+    expect(encodeEpubTocJson(opened.book.toc), row.tocJson);
+  });
+
+  test('互联 / 云同步 / 服务端传的书包带着写法：对端导入后目录与写法一致', () async {
+    final EpubBookRow row = await importBook(
+      _convert(_bookText(), rule: const TextChapterRule.custom('^第.章')),
+    );
+    final String package = p.join(tmp.path, 'peer.epub');
+    expect(
+      await repackageExtractedEpub(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        package,
+      ),
+      isTrue,
+    );
+    final FushiDatabase peer = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    addTearDown(peer.close);
+    EpubStorage.debugBaseDirectoryOverride = p.join(tmp.path, 'peer');
+    final EpubBookRow received = (await peer.getEpubBook(
+      await EpubImporter.importFromFile(db: peer, filePath: package),
+    ))!;
+    expect(received.textChapterRule, row.textChapterRule);
+    expect(received.tocJson, row.tocJson);
+    expect(received.chaptersJson, row.chaptersJson);
+  });
+
+  test('写法的存法：读不懂的当没存过', () {
+    for (final String? bad in <String?>[
+      null,
+      '',
+      '[]',
+      '{"format":"future"}',
+      '{"format":"custom"}',
+      '{"format":"custom","pattern":""}',
+      '{"format":3}',
+    ]) {
+      expect(TextChapterRule.tryDecode(bad), isNull, reason: '$bad');
     }
   });
 }

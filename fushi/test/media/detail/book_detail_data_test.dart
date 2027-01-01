@@ -91,6 +91,74 @@ void main() {
     });
   });
 
+  group('分卷的目录', () {
+    List<BookTocEntry> entries(List<Object?> toc, {int? current}) =>
+        bookTocEntries(
+          chaptersJson: jsonEncode(<Object?>[
+            for (int i = 0; i < 6; i++) <String, Object?>{'href': 'c$i.xhtml'},
+          ]),
+          tocJson: jsonEncode(toc),
+          characters: const <int>[1, 10, 100, 1000, 10000, 100000],
+          currentSection: current,
+          completed: false,
+        );
+    Map<String, Object?> item(
+      String title,
+      String href, [
+      List<Object?> children = const <Object?>[],
+    ]) => <String, Object?>{
+      'title': title,
+      'href': href,
+      if (children.isNotEmpty) 'children': children,
+    };
+
+    test('章挂在卷下：卷的字数含全卷，读到的章与它的卷都是「当前」', () {
+      final List<BookTocEntry> e = entries(<Object?>[
+        item('序', 'c0.xhtml'),
+        item('第一卷', 'c1.xhtml', <Object?>[
+          item('第1章', 'c2.xhtml'),
+          item('第2章', 'c3.xhtml'),
+        ]),
+        item('第二卷', 'c4.xhtml', <Object?>[item('第3章', 'c5.xhtml')]),
+      ], current: 3);
+      expect(
+        e.map((BookTocEntry x) => (x.title, x.depth, x.characters, x.state)),
+        <Object>[
+          ('序', 0, 1, BookTocState.read),
+          ('第一卷', 0, 1110, BookTocState.current),
+          ('第1章', 1, 100, BookTocState.read),
+          ('第2章', 1, 1000, BookTocState.current),
+          ('第二卷', 0, 110000, BookTocState.unread),
+          ('第3章', 1, 100000, BookTocState.unread),
+        ],
+      );
+    });
+
+    test('卷与第一章同一个文件时两行都留；整章一个文件的小节不出行', () {
+      final List<BookTocEntry> e = entries(<Object?>[
+        item('第一卷', 'c0.xhtml', <Object?>[
+          item('第1章', 'c0.xhtml#a'),
+          item('第2章', 'c1.xhtml', <Object?>[
+            item('一', 'c1.xhtml#a'),
+            item('二', 'c1.xhtml#b'),
+          ]),
+        ]),
+      ]);
+      expect(
+        e.map((BookTocEntry x) => (x.title, x.depth, x.sectionIndex)),
+        <Object>[('第一卷', 0, 0), ('第1章', 1, 0), ('第2章', 1, 1)],
+      );
+    });
+
+    test('卷名不指向正文：不出行，章提到顶层', () {
+      final List<BookTocEntry> e = entries(<Object?>[
+        item('第一卷', 'missing.xhtml', <Object?>[item('第1章', 'c0.xhtml')]),
+      ]);
+      expect(e.single.title, '第1章');
+      expect(e.single.depth, 0);
+    });
+  });
+
   test('漫画只给读过的页：没读到的页不进数据（防剧透）', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);

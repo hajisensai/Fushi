@@ -1755,17 +1755,19 @@ mixin _FushiDbContentMisc
   /// 避免为了改两列而把无关列一起重写。
   ///
   /// [tocJson]：解压树整棵换掉时（就地恢复，UXtYShn4Yj）目录 href 必须与新树同一次
-  /// 写入；默认 absent = 不动目录列。
+  /// 写入；默认 absent = 不动目录列。[textChapterRule]（新树的分章写法）同理。
   Future<void> updateEpubBookChapters(
     String bookKey, {
     required int chapterCount,
     required String chaptersJson,
     Value<String?> tocJson = const Value.absent(),
+    Value<String?> textChapterRule = const Value.absent(),
   }) => (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
     EpubBooksCompanion(
       chapterCount: Value(chapterCount),
       chaptersJson: Value(chaptersJson),
       tocJson: tocJson,
+      textChapterRule: textChapterRule,
     ),
   );
 
