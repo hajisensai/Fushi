@@ -24,7 +24,7 @@ String _failed(String suite, String error) => jsonEncode(<String, Object?>{
 });
 
 const String _shared =
-    "../packages/fushi_engine/lib/a.dart:188:51: Error: A value of type "
+    '../packages/fushi_engine/lib/a.dart:188:51: Error: A value of type '
     "'String?' can't be returned.";
 
 void main() {
