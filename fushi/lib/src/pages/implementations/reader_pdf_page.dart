@@ -310,10 +310,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // 对已清空的会话是 no-op。
     appModel.audiobookHost.audiobookSession.detachReader(this);
     _stopAudiobookUnlessBackground('ReaderPdf.disposeStopAudiobook');
-    // 崩溃 / 异常拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose
-    // 是同步的，这里**一笔 DB 写都不许发起**——无人 await 的事务与随后的
-    // `db.close()` 互等。关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），
-    // detach 只停表，攒下的写和最后的位置一起交给退出汇合点统一 await。
+    // 硬拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose 是同步的，没人能
+    // await 这里的写，一律经 [ExitFlushRegistry.run]——当场落库，退出路径等它写完。关书
+    // 不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），detach 只停表。
     // 时钟为空 = 本页从没开始计时，整段跳过。
     _studyClockGate.dispose();
     _studyClock?.detach();
@@ -324,7 +323,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     _tapGeneration++;
     _ocrCache.dispose();
     unawaited(_ocrSession?.close());
-    ExitFlushRegistry.instance.defer(_flushPosition);
+    ExitFlushRegistry.instance.run(_flushPosition);
     super.dispose();
   }
 
@@ -399,7 +398,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       idleTimeout: appModel.prefsRepo.readingIdleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(pdf)', e, st),
-      deferWrite: ExitFlushRegistry.instance.defer,
+      handOffWrite: ExitFlushRegistry.instance.run,
     );
     // 建表时已在后台 / 已被盖住就不起表（BUG-3994）。
     _studyClockGate.sync();

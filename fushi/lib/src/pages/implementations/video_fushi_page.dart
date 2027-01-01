@@ -8912,7 +8912,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               onWriteError: (Object e, StackTrace st) => ErrorLogService
                   .instance
                   .log('StudyClock.write(video)', e, st),
-              deferWrite: ExitFlushRegistry.instance.defer,
+              handOffWrite: ExitFlushRegistry.instance.run,
             ),
             // 已看过的片内区间并集按视频身份持久化：只给字幕字数判「看过没」（次日
             // 重看不再计字；时长照计）。

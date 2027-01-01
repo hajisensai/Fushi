@@ -418,7 +418,7 @@ void main() {
       expect(
         dispose,
         contains(
-          'ExitFlushRegistry.instance.defer(_flushPositionAndTrackingReport);',
+          'ExitFlushRegistry.instance.run(_flushPositionAndTrackingReport);',
         ),
       );
     });

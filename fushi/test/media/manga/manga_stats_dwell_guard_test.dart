@@ -169,7 +169,7 @@ void main() {
     }
     expect(
       dispose,
-      contains('ExitFlushRegistry.instance.defer(_flushPosition);'),
+      contains('ExitFlushRegistry.instance.run(_flushPosition);'),
       reason: '最后一次位置落盘改为登记到退出汇合点，由退出路径统一 await',
     );
     // 进程退出登记的是 _flushForExit（只落盘）：桌面点 X 不触发 dispose。
