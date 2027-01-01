@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6005 条。点号进各自文件。
+> 共 6006 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7039](bugs/BUG-7039-mine-lost-when-popup-changes.md) | ✅ | ✅ | 点制卡后马上关弹窗或查下一个词，这张卡没做成也没有提示 |
 | [BUG-7037](bugs/BUG-7037-native-player-no-proxy-bypasses-relay.md) | ✅ | ✅ | 用户环境设了 NO_PROXY 时，播放器绕开应用内中继直连 |
 | [BUG-7036](bugs/BUG-7036-ci-windows-gated-cases-never-run.md) | ✅ | ✅ | ci-windows-gated-cases-never-run |
 | [BUG-7035](bugs/BUG-7035-windows-nvidia-d3d11-driver-null-critical-section.md) | 🚧 | 🚧 | Windows 上 NVIDIA D3D11 驱动里访问冲突闪退 |
