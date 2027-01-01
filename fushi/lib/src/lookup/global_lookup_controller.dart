@@ -16,7 +16,6 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
     show asksMiningDestination;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
@@ -1969,15 +1968,12 @@ class GlobalLookupController {
       settleOnSubmit: () {
         final AppModel? model = _appModel;
         if (asksUser || model == null) return false;
-        final PreferencesRepository prefs = model.prefsRepo;
         return ReaderFushiSource.instance
                 .afterMiningPopupAction(afterMiningRowFor(origin, hostModule))
                 .closesPopup &&
             !asksMiningDestination(model.miningAnkiRepository) &&
             // 截屏识字的委托可能还要用户框选画面。
-            !(handler != null &&
-                prefs.screenOcrCardImage &&
-                prefs.screenOcrCardFrameOnMine);
+            !(handler != null && screenOcrMineMayAskForFrame(model));
       },
     );
   }
