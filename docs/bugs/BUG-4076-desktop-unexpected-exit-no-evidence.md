@@ -34,3 +34,7 @@
     - 仍区分不了：WER 被关掉的系统上的 `__fastfail` / 栈溢出（不经 SEH 过滤器、也不进事件日志）；用户在任务管理器里结束「启动后卡住」的进程（`LocalDirectoryAssetStore.listChildren` 在主 isolate 上 `listSync` + 逐项 `lengthSync` / `statSync`，host 目录文件多时可能卡 UI，但看门狗 10 秒才抓 dump，用户 5–10 秒就结束的话也不会留 `hangRecovered`）。按「不为凑结论而改」不动代码。
     - 缺的证据：用户本机 `%LOCALAPPDATA%` 下 Fushi 崩溃转储目录里的 minidump（「诊断 → 崩溃转储」上传）；`Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'}` 里 Fushi 的条目，以及 WER 服务（`WerSvc`）是否被禁用；用户确认这些次是自己闪退还是卡住后手动结束。取证侧的缺口：wevtutil 查询成功但零命中时不留任何记录，报告里分不出「查过、没有」与「没查」，下一步可补一条诊断。
 - **续报（2026-12-22，应用内反馈 #Hkh57N50bV、#YKsDkHlf_E，3.4.2）**：两台不同的 Windows 机器，多个进程非正常结束，都没有 crash_summary、Windows 错误报告、会话结束或退出意图记录。已排除「第二实例转交后退出被误报」（第二实例在建引擎前退出，不写会话标记）。#YKsDkHlf_E 有两次看门狗记录进程 5.9～8.3 秒没被调度，当时空闲内存约 1.6～1.8 GB。真崩溃还是被强杀仍分不出；已追问反馈人。
+- **续报（2026-12-30～2027-01-01 整批，3.4.2-debug.40247 / 40390 / 40431）**：应用内反馈 LU8CRFf70G、aG2c-F4wuz、ufTM09Idgq、kQKEqDSWQ3、3XMdUHIimI（日志连续重叠，是同一台机器）、maUKH2babT、8juu5pEfns、xolJOyV7PV，共四台 Windows。形态同前：没有 `crash_summary`、Windows 错误报告、会话结束记录、退出意图。
+  - 第一台从 40247 到 40431 的约 30 次会话，除更新交接外**每一次**都没有正常结束，其中一半 `lastLifecycle` 停在 `launching`；有内存采样的几次一直采到下次启动前 30～100 秒。系统提交内存 45～49 / 51GB。maUKH2babT 连着 6 次也都是这样。
+  - 已核对不成立的：退出链第一步就同步写退出意图，40390 上也确实有过正常退出后没有误报的会话（8juu5pEfns 的 12-27 那次）；标记改常驻句柄（BUG-6879）晚于 40247，不是它引入的。
+  - 仍分不出是外部强杀还是进程自己没了。LaJCHZwKrQ 不同：Windows 记了 `Application Hang 1002`，当时系统提交内存 59 / 60GB、Fushi 私有提交 5.6GB（运行 29 小时，停在书架页），没有卡顿转储，不知道内存被谁占着。

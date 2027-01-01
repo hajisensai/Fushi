@@ -168,6 +168,32 @@ void main() {
     });
   });
 
+  // ── dispose：关库不是「词典变了」 ──────────────────────────────────────
+
+  test('关库销毁仓库不报词典变更，重开后装载才报', () async {
+    await repo.persistDictionary(_dict(name: 'A'));
+    final DictionaryRepository closing = DictionaryRepository(db);
+    await closing.loadFromDb();
+    expect(closing.lookupFilters, isNotNull);
+
+    int changes = 0;
+    void onChanged() => changes++;
+    DictionaryRepository.dictionariesRevision.addListener(onChanged);
+    addTearDown(
+      () => DictionaryRepository.dictionariesRevision.removeListener(onChanged),
+    );
+
+    closing.dispose();
+    // 监听者（词典页的翻阅会话）收到就会去读仓库，而此刻这一代已经没有仓库了。
+    expect(changes, 0);
+
+    final DictionaryRepository reopened = DictionaryRepository(db);
+    addTearDown(reopened.dispose);
+    await reopened.loadFromDb();
+    expect(changes, greaterThan(0));
+    expect(reopened.dictionaries.map((Dictionary d) => d.name), <String>['A']);
+  });
+
   // ── BUG-3662: cross-process metadata reload ─────────────────────────
 
   group('reloadMetadataIfChangedInDb (BUG-3662)', () {
