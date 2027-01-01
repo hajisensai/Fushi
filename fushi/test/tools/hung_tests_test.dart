@@ -2,11 +2,13 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/hung_tests.dart';
+import '../../tool/test_flow/step_processes.dart' show kStepTermGrace;
 
 Map<String, Object?> _suite(int id, String file) => <String, Object?>{
   'type': 'suite',
@@ -98,6 +100,59 @@ void main() {
     expect(b.green, isTrue);
     expect(b.rest, <String>['test/never_test.dart']);
     expect(parseFlutterTestJsonEvents(b.lines).success, isTrue);
+  });
+
+  test('what was ended may take its whole grace to go: the one that hung is '
+      'still named, those beside it are no red', () {
+    for (final int took in <int>[0, 3, 5, 8, 10]) {
+      final TimedOutBatch b = TimedOutBatch.of(
+        _ended,
+        <String>['test/hangs_test.dart', 'test/beside_test.dart'],
+        _lines(<Map<String, Object?>>[
+          _suite(0, 'hangs_test.dart'),
+          _start(1, 0, 'waits', 35),
+          _suite(1, 'beside_test.dart'),
+          _start(2, 1, 'just began', 590),
+          _done(1, 'error', 600),
+          _done(2, 'error', 600),
+          <String, Object?>{
+            'type': 'done',
+            'success': false,
+            'time': (600 + took) * 1000,
+          },
+        ]),
+      )!;
+      expect(b.hung.keys, <String>['test/hangs_test.dart'], reason: '$took s');
+      expect(b.decided, isEmpty, reason: '$took s');
+      expect(b.rest, <String>['test/beside_test.dart'], reason: '$took s');
+    }
+  });
+
+  test('a red of long before the end stays one', () {
+    final TimedOutBatch b = TimedOutBatch.of(
+      _ended,
+      <String>['test/red_test.dart'],
+      _lines(<Map<String, Object?>>[
+        _suite(0, 'red_test.dart'),
+        _start(1, 0, 'is wrong', 35),
+        _done(1, 'failure', 36),
+        <String, Object?>{'type': 'done', 'success': false, 'time': 600000},
+      ]),
+    )!;
+    expect(b.decided, <String>['test/red_test.dart']);
+    expect(b.green, isFalse);
+  });
+
+  test('the worker\'s grace is the one of its script', () {
+    final List<int> said = <int>[
+      for (final RegExpMatch m in RegExp(
+        r'WP_KILL_GRACE:-(\d+)',
+      ).allMatches(File('tool/dist_test/worker_proc.sh').readAsStringSync()))
+        int.parse(m[1]!),
+    ];
+    expect(said, <int>[kWorkerTermGrace.inSeconds]);
+    expect(kBatchEnding, greaterThan(kWorkerTermGrace));
+    expect(kBatchEnding, greaterThan(kStepTermGrace));
   });
 
   test('a test nobody reports the end of hangs just the same', () {

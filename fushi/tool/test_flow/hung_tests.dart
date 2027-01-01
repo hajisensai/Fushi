@@ -12,12 +12,24 @@ library;
 
 import 'dart:convert';
 
+import 'step_processes.dart' show kStepTermGrace;
 import 'suite_load_stall.dart' show kTestHungLimit;
 import 'suite_timings.dart' show matchKnownSuite;
 
 /// How a batch ended at its limit is said to have been
 /// (`infraError`, `SchedRemoteResult.infra`): `<this> 12 min and was killed`.
 const String kBatchTimedOut = 'timed out after';
+
+/// How long a batch on a worker gets between TERM and KILL: WP_KILL_GRACE of
+/// dist_test/worker_proc.sh.
+const Duration kWorkerTermGrace = Duration(seconds: 10);
+
+/// From TERM to the last word of what was ended, at most: the longer of the two
+/// graces and something for the last lines. A test that failed of itself in this
+/// time is taken for one that was ended, and its suite runs again.
+final Duration kBatchEnding =
+    (kWorkerTermGrace > kStepTermGrace ? kWorkerTermGrace : kStepTermGrace) +
+    const Duration(seconds: 3);
 
 /// The suites of a batch ended at its limit, each in one of three.
 class TimedOutBatch {
@@ -126,8 +138,8 @@ class TimedOutBatch {
           if (t == null) break;
           final bool failed = e['result'] != 'success';
           // Ending flutter ends its testers: what ran then is reported as an
-          // error at once.
-          if (failed && end - at(e) < _kEnding.inMilliseconds) {
+          // error, and flutter may take its time to go itself.
+          if (failed && end - at(e) <= kBatchEnding.inMilliseconds) {
             ended(id);
           } else if (failed) {
             red.add(t.suite);
@@ -209,6 +221,4 @@ class TimedOutBatch {
       green: green,
     );
   }
-
-  static const Duration _kEnding = Duration(seconds: 2);
 }

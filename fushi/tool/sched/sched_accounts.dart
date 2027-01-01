@@ -20,6 +20,23 @@ const Duration kSchedAccountWindow = Duration(hours: 24);
 const int kSchedWasteMinutes = 30;
 const double kSchedWasteShare = 0.4;
 
+/// The checkout [source] (a directory in it, or itself) is in, by its whole
+/// path: two of the same name are two.
+String schedAccountTree(String source) {
+  final List<String> parts = source
+      .replaceAll(r'\', '/')
+      .replaceFirst(RegExp(r'/+$'), '')
+      .split('/');
+  for (int n = parts.length; n > 1; n--) {
+    final String dir = parts.take(n).join('/');
+    if (FileSystemEntity.typeSync('$dir/.git') !=
+        FileSystemEntityType.notFound) {
+      return dir;
+    }
+  }
+  return parts.join('/');
+}
+
 /// A task as the accounts need it: the journal's line.
 class SchedAccountEntry {
   const SchedAccountEntry({
@@ -107,10 +124,16 @@ class SchedAccount {
   bool get wasteful =>
       wasted >= kSchedWasteMinutes * 60000 && share >= kSchedWasteShare;
 
-  String get name => branch == null ? tree : '$tree ($branch)';
+  /// Its last part, for people.
+  String get shortTree => tree.split('/').last;
 
-  String get line =>
-      '$name: ${_min(total)} machine min = ${_min(ranMs)} work + '
+  String get line => _line(shortTree);
+
+  /// By its whole path, where another has the same name.
+  String get fullLine => _line(tree);
+
+  String _line(String shown) =>
+      '$shown${branch == null ? '' : ' ($branch)'}: ${_min(total)} machine min = ${_min(ranMs)} work + '
       '${_min(startMs)} getting ready + ${_min(wasted)} for nothing'
       '${wasted == 0 ? '' : ' (${<String>[for (final MapEntry<String, int> w in wastedMs.entries.toList()..sort((MapEntry<String, int> a, MapEntry<String, int> b) => b.value - a.value)) '${w.key} ${_min(w.value)}'].join(', ')})'}'
       '; waited ${_min(waitedMs)} min';
@@ -206,10 +229,15 @@ List<String> schedAccountLines(List<SchedAccount> accounts, {int most = 6}) {
     for (final SchedAccount a in accounts)
       if (!a.wasteful) a,
   ];
+  final Map<String, int> named = <String, int>{};
+  for (final SchedAccount a in accounts) {
+    named.update(a.shortTree, (int n) => n + 1, ifAbsent: () => 1);
+  }
+  String line(SchedAccount a) => named[a.shortTree] == 1 ? a.line : a.fullLine;
   return <String>[
     'machine time by checkout, last ${kSchedAccountWindow.inHours} h:',
-    for (final SchedAccount a in bad) '  WASTEFUL ${a.line}',
-    for (final SchedAccount a in rest.take(most)) '  ${a.line}',
+    for (final SchedAccount a in bad) '  WASTEFUL ${line(a)}',
+    for (final SchedAccount a in rest.take(most)) '  ${line(a)}',
     if (rest.length > most) '  ... ${rest.length - most} more',
   ];
 }
@@ -217,7 +245,7 @@ List<String> schedAccountLines(List<SchedAccount> accounts, {int most = 6}) {
 /// What a checkout over the limits hears when it submits; null under them.
 String? schedWasteNote(SchedAccount? a) => a == null || !a.wasteful
     ? null
-    : 'THIS CHECKOUT WASTES MACHINE TIME: ${a.line}. '
+    : 'THIS CHECKOUT WASTES MACHINE TIME: ${a.fullLine}. '
           '${(a.wastedMs[kSchedWasteAgain] ?? 0) * 2 > a.wasted ? 'The same tests were red three times or more: run only the ones that failed, and fix them before the next run' : 'Runs that are stopped or cut off count: send one run of the tests you changed and let it end'}';
 
 /// The entries of [journals] since [since]; lines without a checkout (older

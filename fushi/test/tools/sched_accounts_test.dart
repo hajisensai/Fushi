@@ -104,6 +104,29 @@ void main() {
     }
   });
 
+  test('two checkouts of one name are two, and told apart', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('accounts_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final String root = tmp.path.replaceAll(r'\', '/');
+    for (final String at in <String>['one', 'two']) {
+      Directory('$root/$at/wt/fushi').createSync(recursive: true);
+      File('$root/$at/wt/.git').writeAsStringSync('gitdir: x');
+    }
+    expect(schedAccountTree('$root/one/wt/fushi'), '$root/one/wt');
+    expect(schedAccountTree('$root/one/wt/'), '$root/one/wt');
+    expect(schedAccountTree('/nowhere/at/all'), '/nowhere/at/all');
+    final List<SchedAccount> accounts = schedAccounts(<SchedAccountEntry>[
+      _task('$root/one/wt', 'j1', SchedTaskOutcome.infra, mins: 40),
+      _task('$root/two/wt', 'j1', SchedTaskOutcome.ok),
+      _task('$root/two/other', 'j1', SchedTaskOutcome.ok),
+    ]);
+    expect(accounts, hasLength(3));
+    final String lines = schedAccountLines(accounts).join('\n');
+    expect(lines, contains('WASTEFUL $root/one/wt ('));
+    expect(lines, contains('  $root/two/wt ('));
+    expect(lines, contains('  other ('));
+  });
+
   test('a set of files is one whatever its order', () {
     expect(schedWorkSet(<String>['b', 'a']), schedWorkSet(<String>['a', 'b']));
     expect(

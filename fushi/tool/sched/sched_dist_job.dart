@@ -1884,6 +1884,24 @@ class _TestJob {
     }
   }
 
+  /// Unit [id], which had no turn in its batch, once more, for what it was for:
+  /// the red it is to confirm, the batch that is held for it.
+  _Unit _againFor(int id) {
+    final _Unit was = _units[id]!;
+    final _Unit unit = _add(
+      was.unit,
+      was.purpose == _Purpose.first ? _Purpose.retry : was.purpose,
+      red: was.red,
+      origin: was.origin,
+    );
+    if (_heldByRetry.remove(id) case final _Held held
+        when held.retries.remove(id)) {
+      held.retries.add(unit.id);
+      _heldByRetry[unit.id] = held;
+    }
+    return unit;
+  }
+
   /// One batch came back (local or remote).
   void _accept({
     required int batch,
@@ -1898,14 +1916,18 @@ class _TestJob {
     String? infraError,
     int? peakMb,
   }) {
-    final TimedOutBatch? cut = TimedOutBatch.of(infraError, <String>[
-      for (final int id in ids) _path(id),
-    ], lines);
+    // Coverage is written when the run ends: of one that was ended there is
+    // none, not of the suites that were through either, so all run again.
+    final TimedOutBatch? cut = spec.coverage
+        ? null
+        : TimedOutBatch.of(infraError, <String>[
+            for (final int id in ids) _path(id),
+          ], lines);
     if (cut != null) {
       final List<_Unit> again = <_Unit>[
         for (final int id in ids)
           if (cut.rest.contains(_path(id)) && _pending.remove(id))
-            _add(_units[id]!.unit, _Purpose.retry, origin: _units[id]!.origin),
+            _againFor(id),
       ];
       log.say(
         '[$node] batch $batch: $infraError: '

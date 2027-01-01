@@ -78,7 +78,7 @@ import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_commands.dart' show heavyProjectId;
 import '../test_flow/heavy_project_consent.dart' show heavyProjectMayUpload;
 import '../test_flow/heavy_scope_rule.dart';
-import '../test_flow/hung_tests.dart' show kBatchTimedOut;
+import '../test_flow/hung_tests.dart' show TimedOutBatch, kBatchTimedOut;
 import '../test_flow/session_machine.dart' show isSessionMachine;
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
@@ -1956,6 +1956,11 @@ class SchedDaemon {
       since: DateTime.now().subtract(kSchedMeasuredWindow),
     );
     _peakStore.seed(journals, window: kSchedMeasuredWindow);
+    _spent.addAll(
+      readSchedAccounts(<File>[
+        journals.first,
+      ], since: DateTime.now().subtract(kSchedAccountWindow)),
+    );
     _refreshPeaks();
     // Only the daemon that writes this journal sends batches elsewhere.
     for (final SchedTaskRecord r in readSchedTasks(
@@ -2098,11 +2103,12 @@ class SchedDaemon {
         plain: t.units.length - spawning,
       ));
     }
+    final String? tree = j == null ? null : schedAccountTree(j.source);
     final Map<String, Object?> line = <String, Object?>{
       'job': t.job,
       // Whose it was (sched_accounts.dart).
-      'tree': j == null ? null : _treeOf(j.source),
-      'branch': j == null ? null : heavyBranchOf(j.source),
+      'tree': ?tree,
+      'branch': tree == null ? null : heavyBranchOf(tree),
       'set': j == null || t.kind != SchedJobKind.test || j.isLease
           ? null
           : schedWorkSet(<String>[
@@ -2138,6 +2144,9 @@ class SchedDaemon {
       'prepareMs': t.prepareMs,
       'fresh': t.fresh && t.prepareMs != null ? true : null,
     }..removeWhere((String _, Object? v) => v == null);
+    if (SchedAccountEntry.fromJson(line) case final SchedAccountEntry e) {
+      _spent.add(e);
+    }
     try {
       appendBoundedLog(
         File('${stateDir.path}/tasks.jsonl'),
@@ -2148,19 +2157,16 @@ class SchedDaemon {
     }
   }
 
-  static String _treeOf(String source) => source
-      .split(RegExp(r'[/\\]'))
-      .lastWhere(
-        (String s) => s.isNotEmpty && s != 'fushi',
-        orElse: () => source,
-      );
+  /// The last day's tasks, as the accounts need them: the journal's at the
+  /// start, and each one that ended since.
+  final List<SchedAccountEntry> _spent = <SchedAccountEntry>[];
 
   /// The accounts of the last day (sched_accounts.dart).
-  List<SchedAccount> _accounts() => schedAccounts(
-    readSchedAccounts(<File>[
-      File('${stateDir.path}/tasks.jsonl'),
-    ], since: DateTime.now().subtract(kSchedAccountWindow)),
-  );
+  List<SchedAccount> _accounts() {
+    final int since = _nowUs - kSchedAccountWindow.inMicroseconds;
+    _spent.removeWhere((SchedAccountEntry e) => e.endedUs < since);
+    return schedAccounts(_spent);
+  }
 
   /// Runs [body]; an exception is logged (never silently dropped).
   void _guard(String what, void Function() body) {
@@ -2834,7 +2840,7 @@ class SchedDaemon {
         'text': schedBehindNote(s.generation),
       });
     }
-    final String tree = _treeOf(j.source);
+    final String tree = schedAccountTree(j.source);
     final String? waste = schedWasteNote(
       _accounts().where((SchedAccount a) => a.tree == tree).firstOrNull,
     );
@@ -5601,6 +5607,8 @@ class SchedDaemon {
     if (work is SchedGuestWork) n.guestWarm.remove(work.repo);
     final SchedRemoteResult r;
     String? lastEvent;
+    // What a test run says of its suites and tests, without what they print.
+    final List<String> told = <String>[];
     // `flutter test` says its first event before it compiles anything.
     bool began() =>
         lastEvent != null ||
@@ -5624,6 +5632,11 @@ class SchedDaemon {
         onLine: (String line) {
           if (line.startsWith('{')) {
             lastEvent = line;
+            if (j.kind == SchedJobKind.test &&
+                !line.contains('"type":"print"') &&
+                !line.contains('"type":"error"')) {
+              told.add(line);
+            }
             loadMs ??= schedFirstTestMs(line);
           }
           faults.add(line);
@@ -5738,6 +5751,7 @@ class SchedDaemon {
       // Ended at its time limit: a test that hangs, as a rule, and no other
       // machine makes it end (hung_tests.dart). The client knows the suites
       // from their lines and asks for those again that had not had their turn.
+      // When none hung, it is the machine that is too slow.
       final _Job? open = _jobs[j.key];
       if (infra != null &&
           infra.startsWith(kBatchTimedOut) &&
@@ -5746,7 +5760,17 @@ class SchedDaemon {
           open != null &&
           !open.ended &&
           j.session.generation >= kSchedTimedOutDone) {
-        _noteNodeHealth(t, n, _NodeHealth.none);
+        final TimedOutBatch? cut = TimedOutBatch.of(
+          infra,
+          <String>[for (final int id in t.units) ?j.units[id]?.path],
+          <String>[...told, ?lastEvent],
+        );
+        _noteNodeHealth(
+          t,
+          n,
+          cut?.hung.isNotEmpty ?? false ? _NodeHealth.none : _NodeHealth.failed,
+          why: infra,
+        );
         _finishTask(t, infra: infra, peakMb: peak);
         _resolved(j, t);
         _send(j, 'remoteDone', <String, Object?>{
