@@ -170,6 +170,8 @@
     PublishingFinished: 'Publishing Finished',
     Cancelled: 'Cancelled',
     OnHiatus: 'On Hiatus',
+    STUB: 'STUB',
+    Inactive: 'Inactive',
   };
   var FilterTypes = {
     TextInput: 'Text',
@@ -180,6 +182,114 @@
   };
   var defaultCover =
     'https://github.com/lnreader/lnreader-plugins/blob/master/public/static/coverNotAvailable.webp?raw=true';
+
+  // ── @libs/pluginError ─────────────────────────────────────────────────────
+  //
+  // 与上游 lnreader-plugins 的 src/lib/pluginError.ts 同语义：插件用它把「404 / 限流 /
+  // 被人机验证拦下」抛成带 `code` 的错误，message 就是给用户看的那句话。
+
+  var PluginError = {
+    Captcha: 'Captcha error, please open in webview',
+    Cloudflare: 'Cloudflare is blocking requests. Try again later.',
+    RateLimited: 'Too many requests (429). Please try again later.',
+    NotFound: 'Content not found (404), it may have been removed from this source.',
+    NovelNotFound: 'Novel not found (404), it may have been removed from this source.',
+    ChapterNotFound: 'Chapter not found (404), it may have been removed from this source.',
+    AuthRequired: 'Authentication required. Please log in via WebView.',
+    EmptyContent: 'No readable content was found.',
+    InvalidResponse: 'Invalid response from source.',
+    NetworkError: 'Could not reach site, please try to open in webview.',
+  };
+  var pluginErrorCodes = Object.keys(PluginError).map(function (key) {
+    return PluginError[key];
+  });
+  var pluginErrorByStatus = {
+    401: PluginError.AuthRequired,
+    403: PluginError.Cloudflare,
+    404: PluginError.NotFound,
+    429: PluginError.RateLimited,
+    503: PluginError.Cloudflare,
+  };
+  var challengeTitles = [
+    'bot verification',
+    'you are being redirected...',
+    'un instant...',
+    'one moment...',
+    'just a moment...',
+    'redirecting...',
+    'attention required! | cloudflare',
+  ];
+
+  function isAppStoreRedirect(url) {
+    return /^https?:\/\/(?:play\.google\.com|apps\.apple\.com)(?:[/?#]|$)/i.test(str(url));
+  }
+
+  /** 去掉 `www.` 和顶级域的主机名：站点换顶级域不算跳到别的站。 */
+  function hostnameBase(url) {
+    var match = /^https?:\/\/([^/?#]+)/i.exec(str(url));
+    var parts = (match ? match[1] : '').toLowerCase().replace(/^www\./, '').split('.');
+    if (parts.length > 1) parts.pop();
+    return parts.join('.');
+  }
+
+  function createPluginError(code, options) {
+    options = options || {};
+    var error = new Error(options.message || code);
+    error.name = 'PluginError';
+    error.code = code;
+    if (options.status !== undefined) error.status = options.status;
+    if (options.url) error.url = options.url;
+    return error;
+  }
+
+  function httpError(status, message, url) {
+    var code = pluginErrorByStatus[status] || PluginError.NetworkError;
+    var fallback =
+      code === PluginError.NetworkError && status
+        ? 'Could not reach site (' + status + '), please try to open in webview.'
+        : code;
+    return createPluginError(code, { status: status, message: message || fallback, url: url });
+  }
+
+  function checkResponse(response, options) {
+    options = options || {};
+    if (response.ok || (options.search && response.status === 404)) return response;
+    var url = response.url || undefined;
+    if (response.status === 404 && options.notFoundCode) {
+      throw createPluginError(options.notFoundCode, { status: 404, message: options.message, url: url });
+    }
+    throw httpError(response.status, options.message, url);
+  }
+
+  function isChallengeHtml(html, requestUrl, responseUrl) {
+    if (isAppStoreRedirect(responseUrl)) return false;
+    var requested = hostnameBase(requestUrl);
+    var responded = hostnameBase(responseUrl);
+    if (requested && responded && requested !== responded) return true;
+    var match = /<title[^>]*>([^<]*)<\/title>/i.exec(str(html));
+    var title = match ? match[1].trim().toLowerCase() : '';
+    return !!title && (challengeTitles.indexOf(title) >= 0 || /\bcloudflare\b/i.test(title));
+  }
+
+  function assertNoChallenge(html, requestUrl, responseUrl, message) {
+    if (isAppStoreRedirect(responseUrl)) {
+      throw createPluginError(PluginError.InvalidResponse, {
+        message: message || 'Site redirected to an app store; content is unavailable on the web.',
+        url: responseUrl,
+      });
+    }
+    if (isChallengeHtml(html, requestUrl, responseUrl)) {
+      throw createPluginError(PluginError.Captcha, {
+        status: 403,
+        message: message,
+        url: responseUrl || requestUrl,
+      });
+    }
+  }
+
+  function isPluginError(error) {
+    return error instanceof Error && pluginErrorCodes.indexOf(error.code) >= 0;
+  }
 
   function isUrlAbsolute(url) {
     return typeof url === 'string' && /^[a-z][a-z\d+\-.]*:\/\//i.test(url);
@@ -248,6 +358,15 @@
       '@libs/fetch': fetchLib,
       '@libs/novelStatus': { NovelStatus: NovelStatus },
       '@libs/filterInputs': { FilterTypes: FilterTypes },
+      '@libs/pluginError': {
+        PluginError: PluginError,
+        createPluginError: createPluginError,
+        httpError: httpError,
+        checkResponse: checkResponse,
+        isChallengeHtml: isChallengeHtml,
+        assertNoChallenge: assertNoChallenge,
+        isPluginError: isPluginError,
+      },
       '@libs/defaultCover': { defaultCover: defaultCover },
       '@libs/isAbsoluteUrl': { isUrlAbsolute: isUrlAbsolute },
       '@libs/aes': { gcm: libs.gcm },
@@ -255,7 +374,7 @@
       urlencode: { encode: encodeURIComponent, decode: decodeURIComponent },
       // 上游 app 的包表里没有它（返回 undefined），两个插件因此坏掉；按其源码
       // 语义补上。
-      '@/types/constants': { defaultCover: defaultCover, NovelStatus: NovelStatus },
+      '@/types/constants': { defaultCover: defaultCover, NovelStatus: NovelStatus, PluginError: PluginError },
     };
     return function require(name) {
       if (name === '@libs/storage') {
