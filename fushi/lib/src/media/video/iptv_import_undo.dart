@@ -308,13 +308,13 @@ Future<IptvImportRevert> _revertInTransaction(
   final Map<int, List<CollectionMemberKey>> reorder =
       <int, List<CollectionMemberKey>>{};
   for (final _ImportedCollection c in imported) {
-    if (c.digest != null) continue; // 新建合集随频道行删空而自删。
     final Set<String> now = <String>{
       for (final MediaCollectionItemRow i
           in members[c.id] ?? const <MediaCollectionItemRow>[])
         if (added(c, i)) i.entryKey,
     };
-    // 本来就在库里、这次重新加进合集的频道：只移出合集，行不动。
+    // 本来就在库里、这次重新加进合集的频道：只移出合集，行不动。新建的合集也要移：它随成员
+    // 移空而自删，只删新建的频道行还剩着这些，合集就留了下来。
     final List<String> rejoined = <String>[
       for (final String uid in c.added)
         if (!digests.containsKey(uid)) uid,
