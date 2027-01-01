@@ -69,7 +69,7 @@ void main() {
     printOnFailure('${r.stdout}\n${r.stderr}');
     final TestGroupOutput out = TestGroupOutput(
       paths,
-      log: (_) {},
+      logFile: File(p.join(dir.path, 'flutter_test.jsonl')),
       say: (_) {},
     );
     const LineSplitter().convert('${r.stdout}').forEach(out.addLine);

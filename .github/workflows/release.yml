@@ -953,7 +953,8 @@ jobs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: unit-test-events-${{ matrix.part }}
-        path: .codex-test/flutter-test/flutter_test.jsonl
+        # flutter_test.group-<n>.jsonl：被强行结束时还没跑完的批（fushi/tool/test_flow/test_groups.dart）。
+        path: .codex-test/flutter-test/flutter_test*.jsonl
         if-no-files-found: warn
         retention-days: 14
 
@@ -1098,8 +1099,8 @@ jobs:
   # 2026-11-25 起默认分支是 develop，这条理由已不成立，但同 run 发布仍更简单。）
   # - 写权限只给这个 job（tests 仍只读）；artifact 取本 run 的，不需要跨 run 的 actions: read。
   # - needs tests 但用 !cancelled()：tests 是矩阵，任一单测分片红都会让裸 needs 跳过本 job。门控
-  #   分别要求 checks 分片分析通过并成功上传，以及 packages 分片的包测试成功。
-  #   其他单测分片不会设置这两项输出（ci_step_independence 规则 7）。
+  #   分别要求 checks 分片分析通过并成功上传，以及三片包测试（packages-largest / second / rest）各自成功。
+  #   这四项输出各由一片写，单测分片一项都不写（ci_step_independence 规则 7）。
   # - 也 needs build：发布要等本 workflow 全部跑检查的 job（规则 9）；暂停调试版发布时
   #   build 被跳过，那是 run 要求的跳过，照发（写成暂停表达式取反 `!!(…)`：
   #   check_release_policy.ps1 要求每处引用都是同一个 debug 暂停表达式）。

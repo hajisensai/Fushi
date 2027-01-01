@@ -297,6 +297,22 @@ exit 1
       expect(_jobBlock(release, 'tests'), isNot(contains('contents: write')));
     });
 
+    test('发布 job 上方的说明点全了门控要求的每一片包测试', () {
+      final String release = read('.github/workflows/release.yml');
+      final Set<String> required = <String>{
+        for (final RegExpMatch m in RegExp(
+          r"needs\.tests\.outputs\.packages_(\w+)_passed == 'passed'",
+        ).allMatches(release))
+          m[1]!,
+      };
+      final RegExpMatch? told = RegExp(
+        r'^  #.*三片包测试（packages-([\w /]+)）',
+        multiLine: true,
+      ).firstMatch(release);
+      expect(required, hasLength(3));
+      expect(told?[1]?.split(' / ').toSet(), required);
+    });
+
     test('导出器写的文件名与发布脚本读的一致', () {
       final String exporter = read(
         'fushi/test/settings/settings_catalog_export_test.dart',

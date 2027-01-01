@@ -59,46 +59,48 @@ Map<String, int> readSuiteTimings(File file) {
 /// 2026-12-31 the same suite took 137 to 696 s in nine runs.
 const int kSuiteTimingRuns = 3;
 
-/// The key of the last [kSuiteTimingRuns] measured times, beside `suites`.
-const String _kRecentKey = 'recent';
+/// The key of the last [kSuiteTimingRuns] green times, beside `suites`.
+const String _kGreenKey = 'green';
 
-/// The last measured times of every suite, oldest first. A suite of a table
-/// that does not say has the one in `suites`.
-Map<String, List<int>> readRecentTimings(File file) {
-  final Map<String, List<int>> recent = <String, List<int>>{
-    for (final MapEntry<String, int> e in readSuiteTimings(file).entries)
-      e.key: <int>[e.value],
-  };
-  if (!file.existsSync()) return recent;
+/// The last green times of every suite, oldest first. Not in it: a suite whose
+/// time in `suites` is of a red run, or of a table written before green ones
+/// were told apart (2027-01-01). Nobody can say of those that they are right,
+/// so the first green run replaces them.
+Map<String, List<int>> readGreenTimings(File file) {
+  if (!file.existsSync()) return <String, List<int>>{};
   final Object? decoded = jsonDecode(file.readAsStringSync());
-  final Object? runs = decoded is Map ? decoded[_kRecentKey] : null;
-  if (runs is! Map<String, Object?>) return recent;
-  for (final MapEntry<String, Object?> e in runs.entries) {
-    final Object? times = e.value;
-    if (times is List<Object?> &&
-        times.isNotEmpty &&
-        times.every((Object? t) => t is int) &&
-        recent.containsKey(e.key)) {
-      recent[e.key] = times.cast<int>();
-    }
-  }
-  return recent;
+  final Object? runs = decoded is Map ? decoded[_kGreenKey] : null;
+  if (runs is! Map<String, Object?>) return <String, List<int>>{};
+  return <String, List<int>>{
+    for (final MapEntry<String, Object?> e in runs.entries)
+      if (e.value case final List<Object?> times
+          when times.isNotEmpty && times.every((Object? t) => t is int))
+        e.key: times.cast<int>().toList(),
+  };
 }
 
-/// [recent] with the suites measured now: [durations] of those in [green].
-/// A suite with a failed test is not measured, unless nothing is known of it: a
-/// test that hangs until its time limit made one suite weigh 41 minutes, which
-/// then had a shard for itself in which it took one (2026-12-31).
+/// [timings] and [greenTimings] with the suites measured now: [durations], of
+/// which those in [green] count. One with a failed test, or that was cut off,
+/// is only the time of a suite nothing is known of, until its first green run:
+/// a test that hangs until its time limit made one suite weigh 41 minutes,
+/// which then had a shard for itself in which it took one (2026-12-31).
 void addSuiteTimings(
-  Map<String, List<int>> recent,
+  Map<String, int> timings,
+  Map<String, List<int>> greenTimings,
   Map<String, int> durations, {
   required Set<String> green,
 }) {
   for (final MapEntry<String, int> e in durations.entries) {
-    final List<int>? before = recent[e.key];
-    if (before != null && !green.contains(e.key)) continue;
-    final List<int> now = <int>[...?before, roundSuiteTiming(e.value)];
-    recent[e.key] = now.sublist(math.max(0, now.length - kSuiteTimingRuns));
+    final int ms = roundSuiteTiming(e.value);
+    if (!green.contains(e.key)) {
+      timings.putIfAbsent(e.key, () => ms);
+      continue;
+    }
+    final List<int> now = <int>[...?greenTimings[e.key], ms];
+    final List<int> last = greenTimings[e.key] = now.sublist(
+      math.max(0, now.length - kSuiteTimingRuns),
+    );
+    timings[e.key] = medianSuiteTiming(last);
   }
 }
 
@@ -107,39 +109,72 @@ void addSuiteTimings(
 int medianSuiteTiming(List<int> times) =>
     (times.toList()..sort())[times.length ~/ 2];
 
-/// The suites of one event stream in which no test failed, read like
-/// [suiteDurationsFromEvents].
+/// The suites of one event stream that ran to their end with no test failed,
+/// read like [suiteDurationsFromEvents]. To its end: the run says that it is
+/// done, or as many tests are as the suite has. Of a process that crashed the
+/// suites it was in are short, and all they had done was green.
 Set<String> greenSuitesFromEvents(
   Iterable<Map<String, Object?>> events,
   Set<String> knownSuites,
 ) {
   final Map<int, String?> suites = <int, String?>{};
-  final Map<int, String?> tests = <int, String?>{};
-  final Set<String> seen = <String>{};
+  final Map<int, int> tests = <int, int>{};
+  final Map<int, int> expected = <int, int>{};
+  final Map<int, int> completed = <int, int>{};
+  final Set<String> green = <String>{};
   final Set<String> red = <String>{};
+  bool ended = false;
+  void closeRun() {
+    for (final MapEntry<int, int> e in completed.entries) {
+      final String? suite = suites[e.key];
+      if (suite != null && (ended || e.value == expected[e.key])) {
+        green.add(suite);
+      }
+    }
+    suites.clear();
+    tests.clear();
+    expected.clear();
+    completed.clear();
+    ended = false;
+  }
+
   for (final Map<String, Object?> event in events) {
     switch (event) {
       case {'type': 'start'}:
-        suites.clear();
-        tests.clear();
+        closeRun();
       case {
         'type': 'suite',
         'suite': {'id': final int id, 'path': final String path},
       }:
         suites[id] = matchKnownSuite(path, knownSuites);
       case {
+        'type': 'group',
+        'group': {
+          'suiteID': final int suite,
+          'parentID': null,
+          'testCount': final int count,
+        },
+      }:
+        expected[suite] = count;
+      case {
         'type': 'testStart',
         'test': {'id': final int id, 'suiteID': final int suite},
       }:
-        tests[id] = suites[suite];
+        tests[id] = suite;
       case {'type': 'testDone', 'testID': final int id}:
-        final String? suite = tests[id];
+        final int? suite = tests[id];
         if (suite == null) continue;
-        seen.add(suite);
-        if (event['result'] != 'success') red.add(suite);
+        // Hidden: loading, setUpAll and tearDownAll, which no count has.
+        completed[suite] =
+            (completed[suite] ?? 0) + (event['hidden'] == true ? 0 : 1);
+        final String? path = suites[suite];
+        if (event['result'] != 'success' && path != null) red.add(path);
+      case {'type': 'done', 'success': bool _}:
+        ended = true;
     }
   }
-  return seen.difference(red);
+  closeRun();
+  return green.difference(red);
 }
 
 /// The key of the tests the hosted shards skip, beside `suites`.
@@ -205,12 +240,12 @@ Map<String, Set<String>> suiteSkipsFromEvents(
 
 /// Writes [timings] sorted by path, one suite per line (diff-friendly);
 /// [hostedSkips] ([readHostedSkips]) likewise, the suites that skip something,
-/// and [recent] ([readRecentTimings]), those with more than one time.
+/// and [greenTimings] ([readGreenTimings]).
 void writeSuiteTimings(
   File file,
   Map<String, int> timings, {
   Map<String, Set<String>>? hostedSkips,
-  Map<String, List<int>> recent = const <String, List<int>>{},
+  Map<String, List<int>> greenTimings = const <String, List<int>>{},
 }) {
   final List<String> paths = timings.keys.toList()..sort();
   final StringBuffer out = StringBuffer('{\n  "suites": {\n');
@@ -237,11 +272,7 @@ void writeSuiteTimings(
         if (e.value.isNotEmpty) e.key: e.value.toList()..sort(),
     });
   }
-  final Map<String, List<Object>> several = <String, List<Object>>{
-    for (final MapEntry<String, List<int>> e in recent.entries)
-      if (e.value.length > 1) e.key: e.value,
-  };
-  if (several.isNotEmpty) section(_kRecentKey, several);
+  if (greenTimings.isNotEmpty) section(_kGreenKey, greenTimings);
   out.write('\n}\n');
   file.writeAsStringSync(out.toString());
 }
