@@ -804,7 +804,10 @@ const int kSchedProtocol = 1;
 /// 121: a suite no machine here can run whole because some of its tests need
 /// another system runs the rest of them on Linux, and still counts as not run
 /// (sched_dist_job.dart). Message fields unchanged.
-const int kSchedGeneration = 121;
+///
+/// 122: building the desktop mihon sidecar is heavy work of its own
+/// (test_flow/heavy_commands.dart). Message fields unchanged.
+const int kSchedGeneration = 122;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
