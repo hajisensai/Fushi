@@ -147,6 +147,10 @@ jobs:
       - name: Release promote unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/release_promote_test.py
+      # iOS 构建 job 的步骤顺序与 IPA 校验。以前只在 iOS 构建里跑，改了 workflow 要到发包才红。
+      - name: iOS SDK check unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 ci/ios_sdk_test.py
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
