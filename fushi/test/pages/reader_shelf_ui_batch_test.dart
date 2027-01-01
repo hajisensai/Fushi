@@ -112,7 +112,6 @@ void main() {
   test('有声书面板不再有「设置」页签，播放设置在阅读设置「听书」页', () {
     final String panel = _code('lib/src/reader/reader_audiobook_panel.dart');
     expect(containsIdentifier(panel, 'settingsBuilder'), isFalse);
-    expect(containsIdentifier(panel, 'ReaderPanelTabs'), isFalse);
     expect(
       <String>[
         for (final ReaderSettingsSectionSpec s in kReaderSettingsSections)

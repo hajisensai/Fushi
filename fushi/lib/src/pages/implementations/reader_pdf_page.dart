@@ -23,6 +23,7 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/epub/book_file_location.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -38,6 +39,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
     show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
+import 'package:fushi/src/reader/reader_audiobook_list.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/models/app_model.dart'
@@ -1351,6 +1353,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                             // 书架迷你条与媒体通知里），不放一颗点了没反应的齿轮。
                             showSettingsButton: false,
                             onOpenSettings: () {},
+                            onOpenCueList: () =>
+                                unawaited(_showAudiobookCues(controller)),
                           ),
                     ),
                   ),
@@ -1359,6 +1363,28 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             ),
     );
   }
+
+  /// 字幕列表：PDF 阅读器没有有声书面板，同一份列表放进弹层。
+  Future<void> _showAudiobookCues(AudiobookPlayerController controller) =>
+      adaptiveModalSheet<void>(
+        context: context,
+        builder: (BuildContext sheetContext) => FushiModalSheetFrame(
+          title: t.video_subtitle_list,
+          leadingIcon: FushiIcons.subtitles,
+          maxHeightFactor: 0.82,
+          body: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: ReaderAudiobookList(
+              tab: ReaderAudiobookListTab.cues,
+              controller: controller,
+              onCue: (AudioCue cue) {
+                Navigator.of(sheetContext).pop();
+                unawaited(jumpToAudiobookCue(controller, cue));
+              },
+            ),
+          ),
+        ),
+      );
 
   // ── Phase 4：制卡 ─────────────────────────────────────────────────────
 

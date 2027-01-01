@@ -99,11 +99,7 @@ void main() {
             onOpenSettings: () {},
             omitKeys: omit,
           ),
-          AudiobookMiniPlayer(
-            controller: controller,
-            showPlayButton: true,
-            omitKeys: omit,
-          ),
+          AudiobookMiniPlayer(controller: controller, omitKeys: omit),
         ]) {
           await pump(tester, bar, apple: apple);
           for (final AudiobookBarKey key in AudiobookBarKey.values) {

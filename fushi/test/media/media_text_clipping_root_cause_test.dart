@@ -1,10 +1,9 @@
 // 视频字幕、波形对轴、有声书跳转、歌词外壳与卡拉 OK 在窄屏 / 系统大字号下文字不裁切
 // （PR #5431）。
-import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
-import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
+import 'package:fushi/src/reader/reader_audiobook_list.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_apple.dart'
     show kLyricsPlayerAppleTextStyles;
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart';
@@ -346,53 +345,53 @@ void main() {
         },
       );
 
-      testWidgets(
-        'Audiobook cue jump dialog scales row extent and clamps dialog '
-        'size at textScaler 2.0',
-        (WidgetTester tester) async {
-          await tester.binding.setSurfaceSize(const Size(360, 560));
-          addTearDown(() => tester.binding.setSurfaceSize(null));
-          final AudiobookPlayerController controller =
-              AudiobookPlayerController();
-          addTearDown(controller.dispose);
-          final List<AudioCue> cues = <AudioCue>[
-            for (int i = 0; i < 6; i++)
-              _makeCue(
-                'Audiobook cue $i with two lines of text at large text scale',
-                startMs: i * 10000,
-                endMs: (i + 1) * 10000,
-                index: i,
-              ),
-          ];
-          controller.setAllBookCues(cues);
+      testWidgets('Audiobook cue list scales row extent at textScaler 2.0', (
+        WidgetTester tester,
+      ) async {
+        await tester.binding.setSurfaceSize(const Size(360, 560));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final AudiobookPlayerController controller =
+            AudiobookPlayerController();
+        addTearDown(controller.dispose);
+        final List<AudioCue> cues = <AudioCue>[
+          for (int i = 0; i < 6; i++)
+            _makeCue(
+              'Audiobook cue $i with two lines of text at large text scale',
+              startMs: i * 10000,
+              endMs: (i + 1) * 10000,
+              index: i,
+            ),
+        ];
+        controller.setAllBookCues(cues);
 
-          late BuildContext hostContext;
+        Future<double> extentAt(double scale) async {
           await tester.pumpWidget(
             _testApp(
               size: const Size(360, 560),
-              textScaler: const TextScaler.linear(2.0),
+              textScaler: TextScaler.linear(scale),
               home: Scaffold(
-                body: Builder(
-                  builder: (BuildContext context) {
-                    hostContext = context;
-                    return const SizedBox.expand();
-                  },
+                body: ReaderAudiobookList(
+                  tab: ReaderAudiobookListTab.cues,
+                  controller: controller,
+                  onCue: (_) {},
                 ),
               ),
             ),
           );
-          unawaited(showAudiobookCueList(hostContext, controller));
           await tester.pumpAndSettle();
-
           expect(tester.takeException(), isNull);
-          final ListView list = tester.widget<ListView>(find.byType(ListView));
-          expect(list.itemExtent, greaterThan(76));
-          final Rect tileRect = tester.getRect(
-            find.byKey(const ValueKey<String>('audiobook_jump_cue_0')),
-          );
-          expect(tileRect.right, lessThanOrEqualTo(360));
-        },
-      );
+          return tester
+              .widget<SliverFixedExtentList>(find.byType(SliverFixedExtentList))
+              .itemExtent;
+        }
+
+        final double normal = await extentAt(1);
+        expect(await extentAt(2), greaterThan(normal * 1.5));
+        final Rect tileRect = tester.getRect(
+          find.byKey(const ValueKey<String>('audiobook_jump_cue_0')),
+        );
+        expect(tileRect.right, lessThanOrEqualTo(360));
+      });
 
       test(
         'LyricsShellAppleNarrowLayout scales header, scrubber and bar at 2.0x',

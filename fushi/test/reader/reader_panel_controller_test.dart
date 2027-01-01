@@ -55,6 +55,19 @@ void main() {
     expect(holds.length, 4, reason: '会话结束后不再跟种类');
   });
 
+  test('openKind 跟着正显示的面板走，关掉后为 null（迷你播放条让位的唯一判据）', () {
+    final List<String?> seen = <String?>[];
+    panel.openKind.addListener(() => seen.add(panel.openKind.value));
+    panel.tryBeginSession();
+    expect(panel.openKind.value, isNull, reason: '还没推路由');
+    final ValueNotifier<String> kind = ValueNotifier<String>('audiobook');
+    panel.attach(kind);
+    panel.switchTo('navigation');
+    panel.switchTo('audiobook');
+    panel.endSession(kind);
+    expect(seen, <String?>['audiobook', 'navigation', 'audiobook', null]);
+  });
+
   test('统计侧板开会话不停表；attach 前结束不碰停表', () {
     panel.tryBeginSession();
     final ValueNotifier<String> early = ValueNotifier<String>('settings');

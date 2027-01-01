@@ -57,7 +57,6 @@ Widget _surface(
     ),
     _Surface.miniPlayer => AudiobookMiniPlayer(
       controller: controller,
-      showPlayButton: true,
       skipActionSeconds: skipActionSeconds,
       invertSkip: invertSkip,
     ),

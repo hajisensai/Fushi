@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 ///   （BUG-969）与顶部 chrome「被遮挡」的判据。[tryBeginSession] 必须在第一个 await
 ///   之前调，[endSession] 放 finally（异常也复位）。
 /// - **原地换内容**（[switchTo]）：面板开着时只改种类，路由不动、内容交叉淡入。
+/// - **此刻显示哪一类**（[openKind]）：底部迷你播放条在有声书面板开着时让位，看它。
 /// - **停表**：导航 / 有声书 / 设置压着正文期间持有阅读时钟的一层停表（BUG-2208），
 ///   统计侧板不停表（它自己画实时秒表）——按当前种类实时持有 / 释放，切换种类时跟着
 ///   变（[kindHoldsClock] 判种类，[holdModal] 执行）。
@@ -31,6 +32,7 @@ class ReaderPanelController {
   bool _sessionOpen = false;
   bool _sideSheetOpen = false;
   ValueNotifier<String>? _kind;
+  final ValueNotifier<String?> _openKind = ValueNotifier<String?>(null);
   bool _holdsClock = false;
 
   /// 面板会话开着（含推路由前的 DB 读阶段）。
@@ -38,6 +40,9 @@ class ReaderPanelController {
 
   /// 当前压在正文之上的是透明遮罩侧抽屉（BUG-2276）。
   bool get sideSheetOpen => _sideSheetOpen;
+
+  /// 正显示的面板种类；没开面板为 null。面板关掉（任何退出路径）或原地换种类时通知。
+  ValueListenable<String?> get openKind => _openKind;
 
   /// 当前会话是否持有阅读时钟的一层停表。
   @visibleForTesting
@@ -62,6 +67,7 @@ class ReaderPanelController {
   void attach(ValueNotifier<String> kind) {
     _kind = kind;
     _syncClockHold(kind.value);
+    _openKind.value = kind.value;
     kind.addListener(_onKindChanged);
   }
 
@@ -71,12 +77,15 @@ class ReaderPanelController {
     kind.removeListener(_onKindChanged);
     if (identical(_kind, kind)) _kind = null;
     _syncClockHold(null);
+    _openKind.value = null;
     _sessionOpen = false;
   }
 
   void _onKindChanged() {
     final ValueNotifier<String>? kind = _kind;
-    if (kind != null) _syncClockHold(kind.value);
+    if (kind == null) return;
+    _syncClockHold(kind.value);
+    _openKind.value = kind.value;
   }
 
   /// 按种类 [kind] 持有 / 释放一层停表；null = 会话结束。
