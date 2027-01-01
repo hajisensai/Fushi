@@ -1383,7 +1383,7 @@ packages:
       path: ".dart_tool/fushi_patched/liquid_glass_widgets"
       relative: true
     source: path
-    version: "1.30.0"
+    version: "1.32.1"
   listen:
     dependency: transitive
     description:

@@ -46,6 +46,7 @@ class GlassFocusRegion extends StatefulWidget {
     this.canRequestFocus = true,
     this.autofocus = false,
     this.semanticLabel,
+    this.semanticsIdentifier,
     this.isButton = false,
     this.isSlider = false,
     this.tracksSelection = false,
@@ -87,6 +88,7 @@ class GlassFocusRegion extends StatefulWidget {
         canRequestFocus = false,
         autofocus = false,
         semanticLabel = null,
+        semanticsIdentifier = null,
         isButton = false,
         isSlider = false,
         tracksSelection = false,
@@ -149,6 +151,10 @@ class GlassFocusRegion extends StatefulWidget {
   /// name, on a single node. Leave it null when [child] should name the
   /// control itself (e.g. a list tile's title and subtitle).
   final String? semanticLabel;
+
+  /// A stable identifier for this region's semantics node, for UI test
+  /// automation. Never announced. If null, no identifier is set.
+  final String? semanticsIdentifier;
 
   /// Whether this region should announce as a button to screen readers.
   final bool isButton;
@@ -399,26 +405,35 @@ class _GlassFocusRegionState extends State<GlassFocusRegion> {
     super.dispose();
   }
 
-  /// Wraps [child] in the iOS 26-style focus ring [Stack] when [isFocused]
-  /// is true and [widget.shape] is non-null.
+  /// Wraps [child] in a stable [Stack] whose iOS 26-style focus ring is mounted
+  /// only when [isFocused] is true and [widget.shape] is non-null.
+  ///
+  /// Keeping the [Stack] mounted across focus transitions (rather than swapping
+  /// bare [child] with a [Stack]) preserves [child]'s [Element] and any active
+  /// gesture recognizers when focus highlight mode flips mid-tap — e.g., when
+  /// touching a clear button right after hardware keyboard input (#684).
+  /// [StackFit.passthrough] forwards tight and loose constraints identically to
+  /// returning [child] directly.
   ///
   /// Shared between interactive and observe mode to eliminate duplication.
   Widget _buildRing(bool isFocused, Widget child) {
-    if (!isFocused || widget.shape == null) return child;
+    if (widget.shape == null) return child;
     return Stack(
       clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
       children: [
         child,
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: GlassFocusRingPainter(
-                color: CupertinoTheme.of(context).primaryColor,
-                shape: widget.shape!,
+        if (isFocused)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: GlassFocusRingPainter(
+                  color: CupertinoTheme.of(context).primaryColor,
+                  shape: widget.shape!,
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -495,6 +510,7 @@ class _GlassFocusRegionState extends State<GlassFocusRegion> {
           : (widget.isSelected ? true : null),
       toggled: widget.toggled,
       label: hasSemanticLabel ? widget.semanticLabel : null,
+      identifier: widget.semanticsIdentifier,
       value: widget.semanticValue,
       increasedValue: widget.semanticIncreasedValue,
       decreasedValue: widget.semanticDecreasedValue,
