@@ -2724,13 +2724,15 @@ void main() {
       jobCommit: <String, String>{'J': 'c'},
     );
     const Map<int, String> ready = <int, String>{0: 'c'};
-    SchedNode node(int i, {int? overheadMs, double speed = 1}) => _remote(
-      'cloud-$i',
-      slots: 1,
-      warm: ready,
-      speed: speed,
-      overheadMs: overheadMs,
-    );
+    SchedNode node(int i, {int? overheadMs, int? loadMs, double speed = 1}) =>
+        _remote(
+          'cloud-$i',
+          slots: 1,
+          warm: ready,
+          speed: speed,
+          overheadMs: overheadMs,
+          loadMs: loadMs,
+        );
 
     int weight(SchedWorld w) => schedPlace(w, extras: warm).first.units.fold(
       0,
@@ -2760,6 +2762,56 @@ void main() {
       expect(weight(world(3000)), 25000, reason: 'an ssh node: as before');
       expect(weight(world(27000)), 108000);
       expect(weight(world(600000)), 120000, reason: 'bounded');
+    });
+
+    test('a small run is not spread over every free machine, each compiling '
+        'the app for a few files (2027-01-01: 196 batches of one file)', () {
+      ({int batches, int machineS, int doneS}) place(int files, {int? load}) {
+        const int startMs = 20000 + 48000;
+        final List<SchedPlacement> placed = schedPlace(
+          _world(
+            <SchedNode>[
+              for (int i = 0; i < 16; i++)
+                node(i, overheadMs: 20000, loadMs: load),
+            ],
+            <SchedJob>[
+              _job(
+                'J',
+                remoteAllowed: true,
+                localAllowed: false,
+                pending: _units(files, 2000, from: 0),
+              ),
+            ],
+          ),
+          extras: warm,
+        );
+        final List<int> ms = <int>[
+          for (final SchedPlacement p in placed)
+            startMs + 2000 * p.units.length,
+        ];
+        expect(
+          placed.fold(0, (int n, SchedPlacement p) => n + p.units.length),
+          files,
+        );
+        return (
+          batches: placed.length,
+          machineS: ms.fold(0, (int a, int b) => a + b) ~/ 1000,
+          doneS: ms.reduce((int a, int b) => a > b ? a : b) ~/ 1000,
+        );
+      }
+
+      for (final int files in <int>[40, 85]) {
+        final before = place(files);
+        final after = place(files, load: 48000);
+        printOnFailure('$files files: before $before, after $after');
+        expect(after.batches, lessThanOrEqualTo(files * 2 ~/ 60 + 1));
+        expect(after.machineS, lessThan(before.machineS * 0.8));
+        expect(
+          after.doneS,
+          lessThan(before.doneS + 68),
+          reason: 'at most one start later',
+        );
+      }
     });
 
     test('memory still says how many: the floor goes under it', () {

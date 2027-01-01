@@ -304,11 +304,16 @@ class SchedRemoteDone extends SchedJobEvent {
     required this.node,
     required this.exitCode,
     required this.ran,
+    this.infra,
   });
   final String task;
   final String node;
   final int exitCode;
   final Duration ran;
+
+  /// It was ended at its time limit: why, and its lines are all there is. Its
+  /// units are the client's to settle or to ask for again.
+  final String? infra;
 }
 
 /// A remote batch announced by [SchedRemoteStarted] ended without a
@@ -1769,6 +1774,7 @@ class _DaemonJob implements SchedJobHandle {
             node: '${m['node']}',
             exitCode: m['exitCode'] as int? ?? -1,
             ran: schedMs(m['ranMs']) ?? Duration.zero,
+            infra: m['infra'] as String?,
           ),
         );
       case 'remoteLost':

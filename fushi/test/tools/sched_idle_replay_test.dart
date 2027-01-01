@@ -15,7 +15,7 @@
 // they did that day whatever the policy asked for. "Before" is the policy of
 // generation 90 alone. In the real rounds this machine did take one file at the
 // start (ext7: 128 s of it, df7: 86 s): their jobs had a limit to how long they
-// wait, which the ones here have not, so it stays idle all through. Of ext7, the
+// wait, which the ones here have not, so it stays all but idle. Of ext7, the
 // biggest round, about 9% is what the policy is worth, not the difference to
 // the real 1102 s.
 import 'dart:math' as math;
@@ -157,8 +157,9 @@ void main() {
     says('ext7', was, is_);
     expect(was.wallS['J'], inInclusiveRange(700, 1102));
     expect(is_.wallS['J'], lessThan(was.wallS['J']! * 0.93));
-    // Not what happened: see the top of this file.
-    expect(was.localS, 0);
+    // Not what happened: see the top of this file. One batch at most, since
+    // the compile on the far machines counts (schedBatchStartMs).
+    expect(was.localS, lessThan(was.wallS['J']! * 0.1));
     expect(is_.localS, greaterThan(is_.wallS['J']! * 0.8));
   });
 

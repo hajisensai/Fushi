@@ -23,6 +23,7 @@ import '../test_flow/dist_results.dart'
 import '../test_flow/flutter_sdk_executables.dart';
 import '../test_flow/heavy_budget.dart' show kDefaultTestConcurrency;
 import '../test_flow/host_native_libs.dart';
+import '../test_flow/hung_tests.dart' show kBatchTimedOut;
 import '../test_flow/step_processes.dart';
 import '../test_flow/suite_reads.dart' show SuiteReadsRecorder;
 import '../test_flow/heavy_job.dart' show readCgroupOomKills;
@@ -722,7 +723,7 @@ class _LocalBatch implements SchedLocalBatch {
       exitCode: exitCode,
       lines: lines,
       infraError: timedOut
-          ? 'timed out after ${timeout.inMinutes} min and was killed'
+          ? '$kBatchTimedOut ${timeout.inMinutes} min and was killed'
           : load?.lostCompiler != null
           ? '$kCompilerKilled (${load!.lostCompiler}) and the run was ended'
           : load?.stalledSuites != null

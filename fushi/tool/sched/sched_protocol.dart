@@ -795,7 +795,12 @@ const int kSchedProtocol = 1;
 /// 119: a client asks test_flow/heavy_scope.dart whether its run is about its
 /// change; the daemon asks for the older ones (heavy_scope_rule.dart). Message
 /// fields unchanged.
-const int kSchedGeneration = 119;
+///
+/// 120: a batch ended at its time limit says which of its suites hung
+/// (`remoteDone.infra`, test_flow/hung_tests.dart); the journal says whose a
+/// task was and `--status` adds it up (sched_accounts.dart); a batch's compile
+/// is part of what it has to be worth (sched_policy.dart schedBatchStartMs).
+const int kSchedGeneration = 120;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
@@ -896,7 +901,13 @@ const Set<String> kSchedDelegateMessages = <String>{
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
   'submit': <String>{'urgent', 'sinceMs'},
   'cancel': <String>{'begun'},
+  'remoteDone': <String>{'infra'},
 };
+
+/// From this client generation on a batch ended at its time limit is over
+/// (`remoteDone` with `infra`): an older one is told it was lost, and its units
+/// go to another machine.
+const int kSchedTimedOutDone = 120;
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -1010,7 +1021,9 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'remoteStarted': <String>['id', 'task', 'node', 'slot', 'units'],
   'remoteLine': <String>['id', 'task', 'line'],
   'note': <String>['id', 'text'],
-  'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
+  // infra: it was ended, at its time limit; its lines say which suites came
+  // to a verdict, and the client asks for the others again.
+  'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs', 'infra'],
   'remoteLost': <String>['id', 'task', 'node', 'why'],
   'unplaceable': <String>['id', 'units', 'why', 'noNode', 'stalled'],
   'jobDone': <String>['id', 'seq'],

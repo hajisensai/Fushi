@@ -87,8 +87,8 @@
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
 //    DistSuiteQueue.take (pinned first, heaviest first, at least one). At
-//    least so long that the node's own overhead (SchedNode.overheadMs) is
-//    no more than [kSchedOverheadShare] of it, but never past the time all
+//    least so long that its start ([schedBatchStartMs]: the way there, the
+//    compile) is no more than [kSchedOverheadShare] of it, but never past the time all
 //    pending work can be done in ([_Round.drainMs]): the last batches must
 //    not outlast the rest (BUG-6447). A
 //    node on trial after a quarantine (SchedNode.trialOnly) gets one unit.
@@ -255,8 +255,18 @@ Duration schedPrepareLimit(
 
 const Duration kSchedPrepareLeast = Duration(minutes: 20);
 
-/// The most of a test batch's time a node's own overhead may take
-/// ([SchedNode.overheadMs]), as long as [kSchedFloorMost] allows.
+/// What a batch of [job] on [node] takes besides its tests, however many it
+/// has: the way there and back ([SchedNode.overheadMs]) and, for tests, the one
+/// compile of them all ([SchedNode.loadMs]). Left out, the compile made every
+/// free machine take its few suites of a small run and compile the app for
+/// them: 2027-01-01 batches of 1 to 8 files took 2.6 minutes each, as one of 40
+/// did.
+int schedBatchStartMs(SchedJob job, SchedNode node) =>
+    (node.overheadMs ?? 0) +
+    (job.kind == SchedJobKind.test ? node.loadMs ?? 0 : 0);
+
+/// The most of a test batch's time its start may take
+/// ([schedBatchStartMs]), as long as [kSchedFloorMost] allows.
 const double kSchedOverheadShare = 0.25;
 
 /// The longest a batch is made for that alone, whatever was measured.
@@ -265,11 +275,10 @@ const Duration kSchedFloorMost = Duration(minutes: 2);
 /// The shortest a batch on [node] should be when all pending work can be done
 /// in [drainMs]: never under [kDistMinBatchWall], which is all of it for a
 /// node whose overhead is small or not known.
-Duration schedBatchFloor(SchedNode node, double drainMs) {
-  final int? overhead = node.overheadMs;
+Duration schedBatchFloor(SchedJob job, SchedNode node, double drainMs) {
   final int least = kDistMinBatchWall.inMilliseconds;
-  if (overhead == null) return kDistMinBatchWall;
-  double ms = overhead / kSchedOverheadShare;
+  if (node.overheadMs == null) return kDistMinBatchWall;
+  double ms = schedBatchStartMs(job, node) / kSchedOverheadShare;
   if (ms > kSchedFloorMost.inMilliseconds) {
     ms = kSchedFloorMost.inMilliseconds.toDouble();
   }
@@ -2679,7 +2688,7 @@ List<SchedUnit> _cut(
   final Duration maxWall = job.assistHosted
       ? kDistProbeWall
       : kDistMaxBatchWall;
-  final Duration floor = schedBatchFloor(node, drainMs);
+  final Duration floor = schedBatchFloor(job, node, drainMs);
   final int budget = exclusive
       ? remaining
       : distChunkBudgetMs(
@@ -3581,11 +3590,20 @@ class _Round {
       )) {
         continue;
       }
-      slots.addAll(
-        _slotsFrom(n, runs, world.nowUs, commit, <SchedJob>[
-          for (final _JobState o in sharing) o.job,
-        ], prepareFor: s.job),
-      );
+      // [_slotsFrom] leaves the compile out: who asks for machines has it in
+      // their pace ([_paceOf]).
+      final int compileMs = schedBatchStartMs(s.job, n) - (n.overheadMs ?? 0);
+      slots.addAll(<({double fromMs, double speed})>[
+        for (final ({double fromMs, double speed}) at in _slotsFrom(
+          n,
+          runs,
+          world.nowUs,
+          commit,
+          <SchedJob>[for (final _JobState o in sharing) o.job],
+          prepareFor: s.job,
+        ))
+          (fromMs: at.fromMs + compileMs, speed: at.speed),
+      ]);
     }
     return _drainMs(
       sharing.fold<double>(0, (double ms, _JobState o) => ms + o.unbegunMs),
@@ -3631,7 +3649,7 @@ class _Round {
         slots.add((
           fromMs:
               (left < 0 ? 0.0 : left / 1000.0) +
-              (n.overheadMs ?? 0) +
+              schedBatchStartMs(s.job, n) +
               (r.job == s.job.id
                   ? 0
                   : schedPrepareMs(n, r.slot, extras.jobCommit[s.job.id])),
@@ -3649,7 +3667,7 @@ class _Round {
       return false;
     }
     return _drainMs(s.unbegunMs.toDouble(), slots) <=
-        ready + (node.overheadMs ?? 0);
+        ready + schedBatchStartMs(s.job, node);
   }
 
   /// The best slot for [s]'s next batch right now, or null.
