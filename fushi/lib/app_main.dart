@@ -1010,6 +1010,8 @@ Future<void> _initialiseMain(
       if (Platform.isAndroid) {
         final SrsWriteRelayHost srsRelayHost = SrsWriteRelayHost(
           resolveMiner: appModel.srsRelayMiner,
+          // 本进程的写入执行方：转交来的新卡同样触发复习的自动重排。
+          writer: appModel.srsNoteWriter,
         );
         unawaited(
           SrsWriteRelayHostChannel.install(

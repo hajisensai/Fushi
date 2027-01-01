@@ -329,6 +329,33 @@ class SeriesCastStore {
     );
   }
 
+  /// 有头像从 [bookKey] 起用的系列。逐份档案看：系列关联可能是按合集推断的，不在关联表里。
+  Future<List<String>> keysWithAvatarsFrom(String bookKey) async {
+    if (!await root.exists()) return const <String>[];
+    final List<String> keys = <String>[];
+    await for (final FileSystemEntity entity in root.list()) {
+      if (entity is! File || !entity.path.endsWith('.series-cast.json')) {
+        continue;
+      }
+      final SeriesCastProfile? profile;
+      try {
+        profile = SeriesCastProfile.fromJson(
+          jsonDecode(await entity.readAsString()),
+        );
+      } on FormatException {
+        continue;
+      }
+      if (profile != null &&
+          profile.voices.avatars.values.any(
+            (List<CastAvatar> list) =>
+                list.any((CastAvatar a) => !a.isPending && a.book == bookKey),
+          )) {
+        keys.add(profile.seriesKey);
+      }
+    }
+    return keys;
+  }
+
   Future<Map<String, String>> _readLinks() async {
     final File f = _linksFile;
     if (!await f.exists()) return <String, String>{};

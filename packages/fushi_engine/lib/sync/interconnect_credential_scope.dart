@@ -32,6 +32,7 @@ const Set<String> kBrowserExtensionEndpoints = <String>{
   '/api/lookup/lemmas',
   '/api/media/dictionary',
   '/api/mine',
+  '/api/mine/preview',
   '/api/ocr/image',
   '/api/srs/open',
   '/api/srs/term-status',

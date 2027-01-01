@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Sin pistas de audio intercambiables",
   "video_audio_track_fallback_muxed": "Se rechazó la pista de audio; se cambió a una pista compatible con sonido (menor calidad)",
   "video_audio_track_load_failed": "No se pudo cargar la pista de audio: no hay sonido. La fuente rechazó el acceso; inténtelo más tarde.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Pista de audio: $label",
   "video_auto_play_next_cancel": "Cancelar",
   "video_auto_play_next_countdown": "Siguiente episodio en ${seconds} s",

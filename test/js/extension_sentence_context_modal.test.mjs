@@ -3,7 +3,7 @@
 // app 内这个模态是 Flutter 原生顶层对话框（SentenceContextDialog）；扩展没有原生宿主，
 // content.js 把它画在宿主页顶层的独立 shadow host 里（不在查词弹窗容器内——BUG-763/766
 // 「画在弹窗内被尺寸/半透明约束」的教训）。这里断言：
-//   · 打开即渲染前文/当前句（所查词 <mark> 高亮）/后文 + 计数；
+//   · 打开即渲染成卡例句（所查词 <mark> 高亮）；
 //   · ± 按钮整体替换宿主草稿并重绘（轨首/轨尾封顶后对应「+」禁用）；
 //   · 「确认制卡」关窗并回点该词条的制卡按钮（fushiPopupMineEntryByIndex(entryIndex)），
 //     草稿保留给制卡消费；
@@ -74,12 +74,9 @@ function modal(win) {
   return {
     host,
     root,
-    // 三段字幕、文本编辑器和实时预览共享样式；按语义分别验证。
-    boxes: () => [...root.querySelectorAll("div.box:not([aria-live])")].map((b) => b.textContent),
-    current: () => root.querySelector("div.box.cur:not([aria-live])"),
     editor: root.querySelector("textarea"),
     preview: () => root.querySelector('[aria-live="polite"]').textContent,
-    count: () => root.querySelector(".count").textContent,
+    mark: () => root.querySelector('[aria-live="polite"] mark').textContent,
     button: (label) => {
       const b = [...root.querySelectorAll("button")].find((x) => x.textContent === label);
       assert.ok(b, "缺按钮 " + label);
@@ -89,25 +86,23 @@ function modal(win) {
   };
 }
 
-test("打开：前文/当前句(高亮所查词)/后文 + 计数；确认制卡回点该词条并保留草稿", () => {
+test("打开：成卡例句(高亮所查词)跟着加减句走；确认制卡回点该词条并保留草稿", () => {
   const win = createWorld();
   const mined = [];
   win.fushiPopupMineEntryByIndex = (idx) => { mined.push(idx); return true; };
   win.fushiOpenSentenceContextModal({ entryIndex: 2, matched: "当前" });
   let m = modal(win);
   assert.ok(m, "模态必须挂在宿主页顶层（独立 shadow host）");
-  assert.deepStrictEqual(m.boxes(), ["（无）", "第三句 当前", "（无）"]);
-  assert.strictEqual(m.current().querySelector("mark").textContent, "当前", "所查词高亮");
-  assert.strictEqual(m.count(), "已选择 0 句");
+  assert.strictEqual(m.preview(), "第三句 当前");
+  assert.strictEqual(m.mark(), "当前", "所查词高亮");
 
   m.button("前加一句").click();
   m = modal(win);
-  assert.deepStrictEqual(m.boxes(), ["第二句", "第三句 当前", "（无）"]);
-  assert.strictEqual(m.count(), "已选择 1 句");
+  assert.strictEqual(m.preview(), "第二句\n第三句 当前");
   m.button("后加一句").click();
   m.button("后加一句").click(); // 轨尾只剩一句：封顶
   m = modal(win);
-  assert.deepStrictEqual(m.boxes(), ["第二句", "第三句 当前", "第四句"]);
+  assert.strictEqual(m.preview(), "第二句\n第三句 当前\n第四句");
   assert.strictEqual(m.button("后加一句").disabled, true, "到轨尾「+」禁用（诚实反馈）");
   assert.strictEqual(m.button("前加一句").disabled, false);
 
@@ -191,7 +186,6 @@ test("编辑句子后加前后文：预览与确认一致，取消恢复先前�
   m.button("后加一句").click();
   const sentence = "第二句\n用户 <修正>\n第四句";
   assert.strictEqual(m.preview(), sentence);
-  assert.strictEqual(m.current().querySelector("mark").textContent, "当前");
   assert.strictEqual(mined.length, 0);
   m.button("确认制卡").click();
   assert.strictEqual(mined.length, 1);

@@ -250,6 +250,8 @@ class _FushiAppleCalendar extends StatelessWidget {
               cupertino.datePickerStandaloneMonth(month),
           ],
           weekdayNames: l10n.narrowWeekdays,
+          previousMonthLabel: l10n.previousMonthTooltip,
+          nextMonthLabel: l10n.nextMonthTooltip,
           surfaceStyle: GlassSurfaceStyle.solid,
           onDateTimeChanged: onChanged,
         ),

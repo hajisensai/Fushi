@@ -167,6 +167,7 @@ void main() {
     for (final String id in _srsEntries) {
       expect(entry(id).isVisible(ctx), isFalse, reason: id);
     }
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isFalse);
     for (final String id in _sharedEntries) {
       expect(entry(id).isVisible(ctx), isTrue, reason: id);
     }
@@ -198,7 +199,8 @@ void main() {
     // 卡型：两种挖词目标都生效（复习按内置 / 自建类型的开关字段设）。它是 schema 声明项
     // （cardCreationCardTypeItem），不是正文搜索条目，按分组里的项判可见。
     expect(navVisible(ctx, 'card_creation.anki.card_type'), isTrue);
-    // 复习没有「制卡后自动重排」：出卡直接按卡上的词频名次排（牌组「新卡顺序」）。
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isTrue);
+    // Anki 的「制卡后自动重排」不管复习的卡：复习有自己的开关。
     expect(entry('card_creation.anki.reposition_auto').isVisible(ctx), isFalse);
     expect(navVisible(ctx, 'card_creation.media.open'), isTrue);
 
@@ -212,6 +214,7 @@ void main() {
     for (final String id in _srsEntries) {
       expect(entry(id).isVisible(ctx), isFalse, reason: id);
     }
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isFalse);
   });
 
   testWidgets('复习模块关着：目标偏好即使是 Fushi 复习也不影响 Anki 项', (
@@ -242,6 +245,7 @@ void main() {
     for (final String id in _srsEntries) {
       expect(entry(id).isVisible(ctx), isFalse, reason: id);
     }
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isFalse);
   });
 
   // #ZWr6B6u_RM：空的「待发卡片」行不能以零尺寸行混进分段分组当组尾——入不入列由

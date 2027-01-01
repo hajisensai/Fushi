@@ -879,8 +879,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
       ((String, String) d) => d.$1 == choices.resolved.deckId,
     );
     return <Widget>[
-      // 没有「制卡后自动重排」：复习出卡直接按卡上的词频名次排（牌组设置「新卡顺序」），
-      // 手动重排只为「按位置」的牌组与没有名次的卡写位置。
       SettingsSearchTarget(
         id: 'card_creation.anki.reposition',
         child: _buildDeckRepositionRow(

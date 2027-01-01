@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "일부 폴더를 읽지 못했습니다: $paths",
   "srs_ankiconnect_hint": "복습 모듈이 켜져 있으면 AnkiConnect 도구(Yomitan, asbplayer 등)가 http://127.0.0.1:$port를 AnkiConnect 주소로 사용해 카드를 Fushi 복습에 바로 추가할 수 있습니다.",
   "srs_ankiconnect_title": "Fushi 복습용 AnkiConnect",
+  "srs_auto_reposition_hint": "새 카드 순서가 '위치순'인 복습 덱에만 적용됩니다. 마지막 카드를 만든 뒤 약 30초 후 해당 덱의 새 카드를 빈도순으로 재정렬합니다. 빈도 출처는 수동 재정렬과 같으며, 직접 정한 위치는 덮어씁니다. Anki 자동 재정렬과는 별개의 설정입니다.",
+  "srs_auto_reposition_title": "카드 생성 후 새 카드를 빈도순으로 자동 재정렬",
   "srs_browse_batch_actions": "작업",
   "srs_browse_bury_toggle": "덮어두기 / 덮어두기 해제",
   "srs_browse_card_type_set": "카드 유형 설정",

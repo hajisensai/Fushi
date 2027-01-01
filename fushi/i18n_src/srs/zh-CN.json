@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "有些文件夹读取不了：$paths",
   "srs_ankiconnect_hint": "开启复习模块后，AnkiConnect 工具（Yomitan、asbplayer 等）可把 AnkiConnect 地址填成 http://127.0.0.1:$port，卡片直接进 Fushi 复习。",
   "srs_ankiconnect_title": "AnkiConnect（Fushi 复习）",
+  "srs_auto_reposition_hint": "只对「新卡顺序」为「按位置」的复习牌组生效：最后一张卡制好约 30 秒后，按词频重排该牌组的新卡，词频来源与「按词频重排新卡」相同，手动排好的位置会被改掉。与 Anki 的自动重排开关互不影响。",
+  "srs_auto_reposition_title": "制卡后自动按词频重排新卡",
   "srs_browse_batch_actions": "批量操作",
   "srs_browse_bury_toggle": "搁置 / 取消搁置",
   "srs_browse_card_type_set": "设置卡型",

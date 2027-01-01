@@ -65,6 +65,7 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client
 import 'package:fushi/src/media/music/apple_music/apple_music_output_backend.dart'
     show appleMusicBackendRoute;
 import 'package:fushi/src/media/music/music_crossfade.dart';
+import 'package:fushi/src/media/music/music_smart_transition.dart';
 import 'package:fushi/src/media/music/music_routing_backend.dart';
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_audio_effects_host.dart';
@@ -460,6 +461,12 @@ class MusicHost extends ChangeNotifier
       lyricsFor: live.timelineFor,
       setLyricsWanted: live.setStudyWanted,
     );
+    // 智能衔接：只在设置选了它、正在放、这一处真是边界时才分析当前与下一首。会话是进程级的，
+    // 不注销；它挂在引擎的监听上，与引擎同寿命。
+    MusicSmartTransitionController(
+      engine: engine,
+      platform: musicOutputPlatformOfHost(),
+    );
     return session;
   }
 
@@ -734,8 +741,15 @@ class MusicHost extends ChangeNotifier
         (MusicDsdPcmRate r) => r.hz == musicPrefs.musicDsdPcmRate,
         orElse: () => MusicDsdPcmRate.khz176,
       ),
-      crossfade: Duration(milliseconds: musicPrefs.musicCrossfadeMs),
+      crossfade: switch (musicPrefs.musicTransitionMode) {
+        MusicTransitionMode.off => Duration.zero,
+        MusicTransitionMode.crossfade || MusicTransitionMode.smart => Duration(
+          milliseconds: musicPrefs.musicCrossfadeMs,
+        ),
+      },
       crossfadeContinuous: musicPrefs.musicCrossfadeContinuous,
+      smartTransition:
+          musicPrefs.musicTransitionMode == MusicTransitionMode.smart,
       effects: musicAudioEffects,
     );
   }
@@ -845,6 +859,11 @@ class MusicHost extends ChangeNotifier
 
   Future<void> setMusicDsdPcmRate(int value) async {
     await _musicPrefs.setMusicDsdPcmRate(value);
+    await musicSession.engine.reapplySettings();
+  }
+
+  Future<void> setMusicTransitionMode(MusicTransitionMode value) async {
+    await _musicPrefs.setMusicTransitionMode(value);
     await musicSession.engine.reapplySettings();
   }
 

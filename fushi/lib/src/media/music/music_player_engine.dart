@@ -489,7 +489,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 断点续播：打开 [item] 时从哪开始放（[intent] 见 [EpisodeStartIntent]；判定在
   /// `music_resume.dart`，读库在 `MusicSession`，引擎不碰数据库）。null = 一律从头。
   /// 只在要出声的打开、后端能从曲内起播（[MusicBackendCapabilities.startAt]）且不是自管
-  /// 队列时调；无缝 / 交叉淡入推进到的下一首不经打开，一律从头。
+  /// 队列时调；无缝 / 交叉淡入推进到的下一首不经打开，不查断点。
   Future<Duration> Function(MusicPlayItem item, EpisodeStartIntent intent)?
   resolveStartPosition;
 
@@ -660,25 +660,72 @@ class MusicPlayerEngine extends ChangeNotifier {
     ),
   );
 
-  /// 当前 → 下一首这一处衔接是否交叉淡入（设计 §7.2）：设置开了、没有「播完本曲停」、
-  /// 而且是真边界（专辑连续 / CUE 拆轨默认不淡入，见 [musicTransitionCrossfades]）。
-  /// 独占等输出侧的停用由后端判（[musicCrossfadeAvailability]）。
-  bool get crossfadeToNext {
+  /// 当前 → 下一首这一处怎么接（设计 §7.2）：设置开了、没有「播完本曲停」、而且是真边界
+  /// （专辑连续 / CUE 拆轨默认不淡入，见 [musicTransitionCrossfades]）才叠着响；智能衔接有了
+  /// 这一处的方案就照方案。独占等输出侧的停用由后端判（[musicCrossfadeAvailability]）。
+  MusicTransition get transitionToNext {
     final MusicPlayItem? from = current;
     final MusicPlayItem? to = next;
-    if (from == null || to == null || _stopAfterCurrent) return false;
+    if (from == null || to == null || _stopAfterCurrent) {
+      return MusicTransition.gapless;
+    }
     final MusicOutputSettings s = _baseSettings();
-    if (s.crossfade <= Duration.zero) return false;
-    return musicTransitionCrossfades(
-      from,
-      to,
-      albumOrder: _context == MusicQueueContext.album && !_shuffled,
-      includeContinuous: s.crossfadeContinuous,
-    );
+    if (s.crossfade <= Duration.zero ||
+        !musicTransitionCrossfades(
+          from,
+          to,
+          albumOrder: _context == MusicQueueContext.album && !_shuffled,
+          // 智能衔接不碰本来就连着的曲目。
+          includeContinuous: s.crossfadeContinuous && !s.smartTransition,
+        )) {
+      return MusicTransition.gapless;
+    }
+    final MusicMixPlan? plan = smartTransition?.plan;
+    return plan == null
+        ? MusicTransition.crossfade
+        : MusicTransition.planned(plan);
   }
 
-  /// 最近一次发给后端的 [crossfadeToNext]（设置变了才重发「下一首」）。
-  bool _sentCrossfadeNext = false;
+  /// 此刻该为哪一处选衔接点（[MusicSmartTransitionController] 读）；智能衔接没开、这一处本来
+  /// 就无缝、后端没有预排下一首（播完停 / 试听 / A-B 循环）或单曲循环时为 null。
+  ({MusicPlayItem from, MusicPlayItem to})? get smartTransitionPair {
+    final MusicPlayItem? from = current;
+    final MusicPlayItem? to = _upcomingForBackend;
+    if (from == null ||
+        to == null ||
+        _repeat == MusicRepeatMode.one ||
+        !_baseSettings().smartTransition ||
+        !transitionToNext.crossfades) {
+      return null;
+    }
+    return (from: from, to: to);
+  }
+
+  MusicSmartTransition? _smartTransition;
+
+  /// 智能衔接对当前这一处的结论；没开 / 不适用 / 是别的一处的为 null。
+  MusicSmartTransition? get smartTransition {
+    final MusicSmartTransition? s = _smartTransition;
+    if (s == null ||
+        s.fromUid != current?.trackUid ||
+        s.toUid != next?.trackUid ||
+        _repeat == MusicRepeatMode.one ||
+        !_baseSettings().smartTransition) {
+      return null;
+    }
+    return s;
+  }
+
+  /// 收下选好的方案（或没有方案的原因）；后端已预排好的下一首按新的方式重排（来得及的话）。
+  Future<void> setSmartTransition(MusicSmartTransition? value) async {
+    if (value == _smartTransition) return;
+    _smartTransition = value;
+    notifyListeners();
+    await _syncNext();
+  }
+
+  /// 最近一次发给后端的 [transitionToNext]（变了才重发「下一首」）。
+  MusicTransition _sentTransition = MusicTransition.gapless;
 
   /// 区间试听（[MusicRangePreview]）期间按住当前曲：后端不预排下一首，播到文件末尾只报
   /// [MusicBackendCompleted]，不会无缝 / 交叉淡入推进到队列下一首（反馈 l8XrV_IfXH）。
@@ -707,11 +754,11 @@ class MusicPlayerEngine extends ChangeNotifier {
   }
 
   Future<void> _sendNext(MusicOutputBackend backend) {
-    final bool crossfade = crossfadeToNext;
-    _sentCrossfadeNext = crossfade;
+    final MusicTransition transition = transitionToNext;
+    _sentTransition = transition;
     return backend.replaceNext(
       _recordSentNext(_upcomingForBackend, reset: false),
-      crossfadeNext: crossfade,
+      transition: transition,
     );
   }
 
@@ -728,7 +775,7 @@ class MusicPlayerEngine extends ChangeNotifier {
       return;
     }
     final MusicPlayItem? want = _upcomingForBackend;
-    if (identical(want, _sentNext) && crossfadeToNext == _sentCrossfadeNext) {
+    if (identical(want, _sentNext) && transitionToNext == _sentTransition) {
       return;
     }
     await _sendNext(backend);
@@ -894,13 +941,13 @@ class MusicPlayerEngine extends ChangeNotifier {
         // 起点还没落地：openPair 回来后后端先报的过渡位置不能当断点写（同断点续播）。
         if (startFrom > Duration.zero) _resumeTarget = startFrom;
       }
-      final bool crossfade = crossfadeToNext;
-      _sentCrossfadeNext = crossfade;
+      final MusicTransition transition = transitionToNext;
+      _sentTransition = transition;
       await backend.openPair(
         item,
         _recordSentNext(_upcomingForBackend, reset: true),
         play: play,
-        crossfadeNext: crossfade,
+        transition: transition,
         startAt: startFrom,
       );
     } on MusicTrackOpenException catch (e) {
@@ -1495,8 +1542,8 @@ class MusicPlayerEngine extends ChangeNotifier {
     final MusicOutputBackend? backend = _backend;
     if (backend != null) {
       await backend.applySettings(currentSettings);
-      // 交叉淡入开关 / 「连续曲目也淡入」变了：这一处衔接的方式跟着变（还来得及的话）。
-      if (!_ended && current != null && crossfadeToNext != _sentCrossfadeNext) {
+      // 歌曲衔接方式 / 「连续曲目也淡入」变了：这一处衔接的方式跟着变（还来得及的话）。
+      if (!_ended && current != null && transitionToNext != _sentTransition) {
         await _sendNext(backend);
       }
     }
@@ -1578,7 +1625,10 @@ class MusicPlayerEngine extends ChangeNotifier {
           _wantPlay = playing;
         }
         notifyListeners();
-      case MusicBackendAdvanced(:final String? trackUid):
+      case MusicBackendAdvanced(
+        :final String? trackUid,
+        :final Duration position,
+      ):
         // 后端已经无缝切到我们预排的下一首（以实际出声为准）：推进队列、补新的下一首。
         // 后端报了曲目就按曲目对位（切换期内队列可能被重排 / 编辑过）。
         _advanceIndexFor(trackUid);
@@ -1588,6 +1638,7 @@ class MusicPlayerEngine extends ChangeNotifier {
         _needsReopen = false;
         _lastError = null;
         _zeroPosition(completed: true);
+        _position = position;
         _duration = item?.playbackDuration;
         if (item != null) _announceStarted(item);
         notifyListeners();

@@ -76,6 +76,7 @@
   "video_audio_track_empty": "ไม่มีแทร็กเสียงที่สลับได้",
   "video_audio_track_fallback_muxed": "สตรีมเสียงถูกปฏิเสธ จึงสลับไปใช้สตรีมที่เข้ากันได้ซึ่งมีเสียง (คุณภาพต่ำกว่า)",
   "video_audio_track_load_failed": "โหลดสตรีมเสียงไม่ได้ — ไม่มีเสียง แหล่งปฏิเสธการเข้าถึง ลองอีกครั้งภายหลัง",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "แทร็กเสียง: $label",
   "video_auto_play_next_cancel": "ยกเลิก",
   "video_auto_play_next_countdown": "เล่นตอนถัดไปในอีก ${seconds} วินาที",

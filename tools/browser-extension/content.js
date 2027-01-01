@@ -1030,13 +1030,17 @@ function fushiWriteSentenceDraft(draft, value) {
 function fushiCtxI18n() {
   return {
     adjust: fushiTr('ctx_adjust'),
-    eyebrow: fushiTr('ctx_eyebrow'),
     title: fushiTr('ctx_title'),
-    count: fushiTr('ctx_count'),
-    boxPrev: fushiTr('ctx_box_prev'),
-    boxCurrent: fushiTr('ctx_box_current'),
-    boxNext: fushiTr('ctx_box_next'),
-    boxEmpty: fushiTr('ctx_box_empty'),
+    tabSentence: fushiTr('ctx_tab_sentence'),
+    tabFields: fushiTr('ctx_tab_fields'),
+    preview: fushiTr('ctx_preview'),
+    fieldsHint: fushiTr('ctx_fields_hint'),
+    fieldsGenerated: fushiTr('ctx_fields_generated'),
+    fieldsPick: fushiTr('ctx_fields_pick'),
+    fieldsLoading: fushiTr('ctx_fields_loading'),
+    fieldsFailed: fushiTr('ctx_fields_failed'),
+    fieldsUnmapped: fushiTr('ctx_fields_unmapped'),
+    fieldsUnavailable: fushiTr('ctx_fields_unavailable'),
     prevMinus: fushiTr('ctx_prev_minus'),
     prevPlus: fushiTr('ctx_prev_plus'),
     nextMinus: fushiTr('ctx_next_minus'),
@@ -1106,8 +1110,11 @@ window.fushiSentenceContextPreview = function (args) {
 
 // BUG-763/766 的扩展版：「调整上下文」模态画在**宿主页顶层**（独立 shadow host，不在查词
 // 弹窗容器内），不受弹窗表面尺寸/半透明约束——与 app 内改成原生顶层对话框是同一个决定。
-// 镜像 SentenceContextDialog：前文/当前句（高亮所查词）/后文 + 四个 ± + 取消（还原开窗时
-// 的快照）/ 确认制卡（回点该词条的制卡按钮 fushiPopupMineEntryByIndex，复用全部制卡逻辑）。
+// 两页（拍板台 w64VNcTngq-ui 方案 b），窗口高度固定，切页与字段多少都不改变它：
+//   · 「例句」：改句子 + 四个 ±，下面是成卡例句（高亮所查词）；
+//   · 「卡片字段」：挑哪些字段显示、改这一张卡的值（fushiCtxFieldsPage）。
+// 取消还原开窗时的快照；确认制卡回点该词条的制卡按钮（fushiPopupMineEntryByIndex，复用全部
+// 制卡逻辑），改过的字段作这一笔的覆盖项带过去。
 let fushiCtxModalHost = null;
 let fushiCtxModalOnClose = null;
 // M3E 版「调整上下文」对话框（扩展缺省风格；用户 2026-10-06「浏览器扩展也统一成 m3e」）：
@@ -1116,6 +1123,19 @@ let fushiCtxModalOnClose = null;
 // 入场是 M3E 弹簧（缩放 + 淡入），系统「减弱动态效果」时一律关掉。颜色 / 形状 / 字阶 / 动效全读
 // content.css 重根到 #fushi-ctx-modal-host 上的 --md-sys-*（经 shadow 继承），缺席时用 c 里的
 // --fushi-* 同色系兜底。
+//
+// 两种外观共用的骨架：卡片高度固定，标题 / 分页 / 底部按钮不动，只有中间一页滚动；窗口矮时整体跟着收，
+// 底部按钮始终看得见。
+const FUSHI_CTX_CARD_LAYOUT = 'display:flex;flex-direction:column;height:min(620px,88vh);overflow:hidden;';
+const FUSHI_CTX_PAGES_LAYOUT =
+  '[hidden]{display:none!important}' +
+  '.eyebrow,.title{flex:none}' +
+  '.title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '.pages{flex:1;min-height:0;overflow:auto;padding:0 2px 4px;margin:0 -2px;scrollbar-width:thin}' +
+  '.chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}' +
+  '.auto{display:flex;gap:12px;padding:10px 4px;margin-top:12px}' +
+  '.auto b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}' +
+  '.hint{margin:12px 4px 0;font-size:13px}';
 function fushiCtxModalM3eCss(dark, c) {
   const sys = function (name, fallback) { return 'var(--md-sys-' + name + ',' + fallback + ')'; };
   const mix = function (col, pct) { return 'color-mix(in oklch,' + col + ' ' + pct + ',transparent)'; };
@@ -1149,20 +1169,34 @@ function fushiCtxModalM3eCss(dark, c) {
       'font-family:' + sys('typescale-font', 'system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif') + ';' +
       'font-size:14px;line-height:20px;color-scheme:' + (dark ? 'dark' : 'light') + ';' +
       'animation:fushi-ctx-scrim-in ' + effects + ' both}' +
-    '.card{width:min(560px,100%);max-height:88vh;overflow:auto;padding:24px;' +
+    '@keyframes fushi-ctx-page-in{from{opacity:0;transform:translateY(8px)}}' +
+    '.card{width:min(560px,100%);' + FUSHI_CTX_CARD_LAYOUT + 'padding:24px;' +
       'border-radius:' + sys('shape-corner-extra-large', '28px') + ';color:' + onSurface + ';background:' + surfaceHigh + ';' +
       'box-shadow:' + sys('elevation-level3', '0 1px 3px rgba(0,0,0,.2),0 4px 8px 3px rgba(0,0,0,.1)') + ';' +
       'animation:fushi-ctx-dialog-in ' + springSpatial + ' both}' +
     '.eyebrow{' + labelLarge + 'color:' + primary + '}' +
     '.title{font-size:' + sys('typescale-headline-small-size', '24px') + ';line-height:' +
       sys('typescale-headline-small-line-height', '32px') + ';font-weight:' + sys('typescale-weight-regular', '400') + ';margin:4px 0}' +
-    '.count{font-size:' + sys('typescale-body-medium-size', '14px') + ';color:' + onVariant + ';margin-bottom:8px}' +
+    FUSHI_CTX_PAGES_LAYOUT +
+    '.tabs{display:flex;flex:none;margin-top:8px;border-bottom:1px solid ' + sys('color-outline-variant', mix(c.text, '16%')) + '}' +
+    '.tabs button{flex:1;min-height:44px;padding:0 8px;border-radius:0;color:' + onVariant + ';box-shadow:inset 0 0 ' + primary + '}' +
+    '.tabs button:hover{background:' + mix(onSurface, '8%') + '}' +
+    '.tabs button[aria-selected=true]{color:' + primary + ';box-shadow:inset 0 -3px ' + primary + '}' +
+    '.tabs button:focus-visible{outline-offset:-3px}' +
+    '.page{animation:fushi-ctx-page-in ' + effects + ' both}' +
+    '.chips button{min-height:32px;padding:0 14px;border-radius:' + small + ';box-shadow:inset 0 0 0 1px ' + sys('color-outline', mix(c.text, '40%')) + '}' +
+    '.chips button:hover{background:' + mix(onSurface, '8%') + '}' +
+    '.chips button[aria-pressed=true]{color:' + onSecondaryC + ';background:' + secondaryC + ';box-shadow:none}' +
+    '.auto{color:' + onVariant + ';border-top:1px solid ' + sys('color-outline-variant', mix(c.text, '16%')) + '}' +
+    '.auto b{color:' + onSurface + ';font-weight:inherit}' +
+    '.hint{color:' + onVariant + '}' +
     '.label{' + labelLarge + 'color:' + onVariant + ';margin:16px 4px 6px}' +
     '.box{margin:0;padding:12px 16px;border-radius:' + sys('shape-corner-large', '16px') + ';min-height:48px;' +
       'font-size:' + sys('typescale-body-large-size', '16px') + ';line-height:' + sys('typescale-body-large-line-height', '24px') + ';' +
       'white-space:pre-wrap;word-break:break-word;background:' + surfaceHighest + '}' +
     '.box.cur{background:' + primaryC + ';color:' + onPrimaryC + '}' +
-    '.box.empty{color:' + onVariant + ';font-style:italic}' +
+    'textarea.box{display:block;width:100%;font-family:inherit;border:0;color:inherit;resize:vertical;outline:none}' +
+    'textarea.box:focus-visible{outline:3px solid ' + primary + ';outline-offset:-3px}' +
     'mark{background:' + primary + ';color:' + onPrimary + ';border-radius:' + xsmall + ';padding:0 3px}' +
     'button{font:inherit;' + labelLarge + 'min-height:40px;padding:0 24px;border:0;border-radius:' + full + ';' +
       'color:inherit;background:transparent;cursor:pointer;outline:none;' +
@@ -1178,7 +1212,7 @@ function fushiCtxModalM3eCss(dark, c) {
     '.row button:hover:not(:disabled){background:color-mix(in oklch,' + onSecondaryC + ' 8%,' + secondaryC + ')}' +
     '.row button:active:not(:disabled){border-radius:' + xsmall + ';background:color-mix(in oklch,' + onSecondaryC + ' 10%,' + secondaryC + ')}' +
     '.row button:disabled{background:' + mix(onSurface, '12%') + '}' +
-    '.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:24px}' +
+    '.foot{display:flex;flex:none;justify-content:flex-end;gap:8px;margin-top:16px}' +
     // 文字按钮（取消）/ 填充按钮（确认）。
     '.ghost{color:' + primary + ';padding:0 12px}' +
     '.ghost:hover:not(:disabled){background:' + mix(primary, '8%') + '}' +
@@ -1187,7 +1221,7 @@ function fushiCtxModalM3eCss(dark, c) {
     '.primary:hover:not(:disabled){background:color-mix(in oklch,' + onPrimary + ' 8%,' + primary + ');' +
       'box-shadow:' + sys('elevation-level1', '0 1px 2px rgba(0,0,0,.18),0 1px 3px 1px rgba(0,0,0,.08)') + '}' +
     '.primary:active:not(:disabled){background:color-mix(in oklch,' + onPrimary + ' 10%,' + primary + ');border-radius:' + small + '}' +
-    '@media (prefers-reduced-motion:reduce){.bg,.card{animation:none}button{transition:none}}';
+    '@media (prefers-reduced-motion:reduce){.bg,.card,.page{animation:none}button{transition:none}}';
 }
 function fushiCloseSentenceContextModal() {
   if (fushiCtxModalHost) {
@@ -1197,6 +1231,120 @@ function fushiCloseSentenceContextModal() {
   const onClose = fushiCtxModalOnClose;
   fushiCtxModalOnClose = null;
   if (onClose) onClose();
+}
+// 「调整制卡」的「卡片字段」页。有哪些字段、照映射会填什么都由主机给（POST /api/mine/preview，与落卡
+// 同一条渲染管线、按卡真正落进的那一处的映射），扩展不存映射。第一次翻到这页才问；回「例句」页改了
+// 句子再翻回来会重问，已改的字段保留。
+// 取值规则与应用内「高级制卡」一致（AdvancedMiningController.editedFieldValues）：只带显示着、能改、
+// 且与自动内容不同的字段；清空 = 回到自动填。
+const FUSHI_CTX_FIELDS_KEY = 'fushiCtxVisibleFields';
+function fushiCtxFieldsPage(o) {
+  const el = o.el;
+  const t = o.t;
+  const status = el('div', 'hint');
+  status.setAttribute('role', 'status');
+  const chips = el('div', 'chips');
+  const list = el('div');
+  const hint = el('div', 'hint', t.fieldsHint);
+  for (const node of [status, chips, list, hint]) o.page.appendChild(node);
+  let rows = [];
+  let loadedFor = null;
+  let request = 0;
+  function say(text) { status.textContent = text; status.hidden = !text; }
+  function refresh() {
+    const any = rows.some(function (r) { return r.shown; });
+    for (const r of rows) {
+      r.chip.setAttribute('aria-pressed', String(r.shown));
+      r.node.hidden = !r.shown;
+    }
+    chips.hidden = !rows.length;
+    hint.hidden = !rows.length || !any;
+    if (rows.length) say(any ? '' : t.fieldsPick);
+  }
+  function build(fields, remembered) {
+    chips.textContent = '';
+    list.textContent = '';
+    rows = fields.map(function (f) {
+      const r = { name: f.name, auto: f.value, input: null,
+        shown: Array.isArray(remembered) ? remembered.indexOf(f.name) >= 0 : f.suggested === true };
+      r.chip = el('button', '', f.name);
+      r.chip.onclick = function () {
+        r.shown = !r.shown;
+        refresh();
+        const patch = {};
+        patch[FUSHI_CTX_FIELDS_KEY] = rows.filter(function (x) { return x.shown; }).map(function (x) { return x.name; });
+        void chrome.storage.local.set(patch);
+      };
+      chips.appendChild(r.chip);
+      if (f.generatedAtMining === true) {
+        r.node = el('div', 'auto');
+        r.node.appendChild(el('b', '', f.name));
+        r.node.appendChild(el('span', '', t.fieldsGenerated));
+      } else {
+        r.node = el('div');
+        r.node.appendChild(el('div', 'label', f.name));
+        r.input = el('textarea', 'box');
+        r.input.rows = Math.min(6, Math.max(1, Math.ceil(f.value.length / 44)));
+        r.input.setAttribute('dir', 'auto');
+        r.input.setAttribute('aria-label', f.name);
+        r.input.value = f.value;
+        r.node.appendChild(r.input);
+      }
+      list.appendChild(r.node);
+      return r;
+    });
+    refresh();
+  }
+  // 同一组字段只换自动内容：没改过的跟着变，改过的留着，输入框不重建。
+  function update(fields) {
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.input && r.input.value === r.auto) r.input.value = fields[i].value;
+      r.auto = fields[i].value;
+    }
+  }
+  async function ask(sentence) {
+    // 先同步取完这一层弹窗的语境：回包到的时候当前草稿可能已经换了层。
+    const ctx = window.fushiMineContext();
+    const payload = await o.buildPayload();
+    if (!payload) return null;
+    return chrome.runtime.sendMessage({
+      type: 'minePreview', fields: payload, sentence: sentence,
+      primarySubtitle: ctx.primarySubtitle, secondarySubtitle: ctx.secondarySubtitle,
+    });
+  }
+  return {
+    async show(sentence) {
+      if (loadedFor === sentence) return;
+      const mine = ++request;
+      if (!rows.length) { refresh(); say(t.fieldsLoading); }
+      let resp = null;
+      let stored = null;
+      try {
+        resp = await ask(sentence);
+        stored = await chrome.storage.local.get([FUSHI_CTX_FIELDS_KEY]);
+      } catch (_) { /* 扩展刚更新 / 通道断开：按没取到处理 */ }
+      if (mine !== request) return;
+      const fields = resp && resp.ok && resp.data ? resp.data.fields : null;
+      if (!Array.isArray(fields)) {
+        // 已经列出来的字段（和改了一半的内容）不收走；下次翻到这页再问。
+        if (!rows.length) say(window.FUSHI_CONNECTION && window.FUSHI_CONNECTION.endpointMissing(resp) ? t.fieldsUnavailable : t.fieldsFailed);
+        return;
+      }
+      loadedFor = sentence;
+      const same = rows.length === fields.length && rows.every(function (r, i) { return r.name === fields[i].name && !r.input === (fields[i].generatedAtMining === true); });
+      if (same && rows.length) update(fields);
+      else build(fields, stored ? stored[FUSHI_CTX_FIELDS_KEY] : null);
+      if (!fields.length) say(t.fieldsUnmapped);
+    },
+    overrides() {
+      const values = {};
+      for (const r of rows) {
+        if (r.shown && r.input && r.input.value.trim() && r.input.value.trim() !== r.auto.trim()) values[r.name] = r.input.value;
+      }
+      return Object.keys(values).length ? { fields: values } : null;
+    },
+  };
 }
 window.fushiOpenSentenceContextModal = function (args) {
   const entryIndex = args && typeof args.entryIndex === 'number' ? args.entryIndex : 0;
@@ -1242,7 +1390,8 @@ window.fushiOpenSentenceContextModal = function (args) {
       'display:flex;align-items:center;justify-content:center;' +
       'font:14px/1.55 system-ui,"Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",sans-serif;' +
       'color-scheme:' + (dark ? 'dark' : 'light') + '}' +
-    '.card{width:min(560px,100%);max-height:88vh;overflow:auto;padding:22px 22px 18px;border-radius:24px;' +
+    '@keyframes fushi-ctx-page-in{from{opacity:0;transform:translateY(8px)}}' +
+    '.card{width:min(560px,100%);' + FUSHI_CTX_CARD_LAYOUT + 'padding:22px 22px 18px;border-radius:24px;' +
       'color:' + text + ';border:1px solid ' + edge + ';' +
       'background-color:' + mix(surface, dark ? '66%' : '72%') + ';' +
       'background-image:linear-gradient(180deg,' + sheen + ',transparent 38%);' +
@@ -1250,13 +1399,26 @@ window.fushiOpenSentenceContextModal = function (args) {
       '-webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8)}' +
     '.eyebrow{font-size:12px;font-weight:600;letter-spacing:.04em;color:' + primary + '}' +
     '.title{font-size:19px;font-weight:700;line-height:1.3;margin:2px 0}' +
-    '.count{font-size:12px;color:' + muted + ';margin-bottom:6px}' +
+    FUSHI_CTX_PAGES_LAYOUT +
+    // 分页：与四个 ± 同一种槽，选中的那段浮起一层玻璃。
+    '.tabs{display:flex;flex:none;gap:2px;margin-top:10px;padding:3px;border-radius:999px;background:' + mix(text, dark ? '9%' : '6%') + '}' +
+    '.tabs button{flex:1;min-height:38px;padding:0 8px;color:' + muted + '}' +
+    '.tabs button[aria-selected=true]{color:' + text + ';background:' + mix(surface, dark ? '60%' : '92%') + ';' +
+      'box-shadow:inset 0 1px 0 ' + hl + ',0 1px 3px rgba(0,0,0,.14)}' +
+    '.tabs button:focus-visible{box-shadow:0 0 0 3px ' + ring + '}' +
+    '.page{animation:fushi-ctx-page-in .2s ease both}' +
+    '.chips button{min-height:32px;padding:0 13px;background:' + mix(text, dark ? '9%' : '6%') + '}' +
+    '.chips button[aria-pressed=true]{color:' + onPrimary + ';background:' + primary + '}' +
+    '.auto{color:' + muted + ';border-top:1px solid ' + edge + '}' +
+    '.auto b{color:' + text + ';font-weight:inherit}' +
+    '.hint{color:' + muted + '}' +
     '.label{font-size:12px;font-weight:600;color:' + muted + ';margin:12px 4px 5px}' +
     '.box{margin:0;padding:10px 14px;border-radius:16px;min-height:42px;' +
       'white-space:pre-wrap;word-break:break-word;background:' + mix(text, dark ? '9%' : '5.5%') + '}' +
     '.box.cur{background:' + mix(primarySoft, dark ? '78%' : '70%') + ';' +
       'box-shadow:inset 0 0 0 1px ' + mix(primary, '28%') + ',0 0 0 3px ' + mix(primary, '12%') + '}' +
-    '.box.empty{color:' + muted + ';font-style:italic}' +
+    'textarea.box{display:block;width:100%;font:inherit;border:0;color:inherit;resize:vertical;outline:none}' +
+    'textarea.box:focus-visible{box-shadow:0 0 0 3px ' + ring + '}' +
     'mark{background:' + mix(primary, '26%') + ';color:inherit;border-radius:5px;padding:0 2px;' +
       'box-shadow:inset 0 -2px 0 ' + mix(primary, '70%') + '}' +
     'button{font:inherit;font-size:13px;font-weight:600;min-height:38px;padding:0 16px;border:0;border-radius:999px;' +
@@ -1272,7 +1434,7 @@ window.fushiOpenSentenceContextModal = function (args) {
     '.row button:hover:not(:disabled){background:' + mix(surface, dark ? '55%' : '88%') + ';' +
       'box-shadow:inset 0 1px 0 ' + hl + ',0 1px 3px rgba(0,0,0,.12)}' +
     '.row button:focus-visible{box-shadow:0 0 0 3px ' + ring + '}' +
-    '.foot{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}' +
+    '.foot{display:flex;flex:none;justify-content:flex-end;gap:10px;margin-top:14px}' +
     '.ghost{background:' + mix(surface, dark ? '30%' : '50%') + ';box-shadow:inset 0 1px 0 ' + hl + ',inset 0 0 0 1px ' + edge + '}' +
     '.ghost:hover:not(:disabled){background:' + mix(surface, dark ? '50%' : '84%') + '}' +
     '.ghost:focus-visible{box-shadow:inset 0 1px 0 ' + hl + ',0 0 0 3px ' + ring + '}' +
@@ -1284,7 +1446,7 @@ window.fushiOpenSentenceContextModal = function (args) {
     '@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.card{background-color:' + surface + '}}' +
     '@media (prefers-reduced-transparency:reduce){.card{background-color:' + surface + ';background-image:none;' +
       '-webkit-backdrop-filter:none;backdrop-filter:none}.bg{background:rgba(0,0,0,.55)}}' +
-    '@media (prefers-reduced-motion:reduce){button{transition:none}button:active:not(:disabled){transform:none}}'
+    '@media (prefers-reduced-motion:reduce){.page{animation:none}button{transition:none}button:active:not(:disabled){transform:none}}'
   );
   shadow.appendChild(style);
   const bg = document.createElement('div');
@@ -1316,18 +1478,50 @@ window.fushiOpenSentenceContextModal = function (args) {
   let busy = false;
   // 保留弹层骨架和操作按钮：加减只更新预览，不能清空 card 后重建焦点所在按钮。
   card.appendChild(el('div', 'eyebrow', t.adjust));
-  card.appendChild(el('div', 'title', t.title));
-  const count = el('div', 'count');
-  card.appendChild(count);
-  card.appendChild(el('div', 'label', t.boxPrev));
-  const prevBox = el('div', 'box');
-  card.appendChild(prevBox);
-  card.appendChild(el('div', 'label', t.boxCurrent));
-  const cur = el('div', 'box cur');
-  card.appendChild(cur);
-  card.appendChild(el('div', 'label', t.boxNext));
-  const nextBox = el('div', 'box');
-  card.appendChild(nextBox);
+  card.appendChild(el('div', 'title', matched || t.title));
+  const tabs = el('div', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  card.appendChild(tabs);
+  const pages = el('div', 'pages');
+  card.appendChild(pages);
+  const mkPage = function (id, label) {
+    const tab = el('button', '', label);
+    tab.id = id + '-tab';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', id);
+    const page = el('div', 'page');
+    page.id = id;
+    page.setAttribute('role', 'tabpanel');
+    page.setAttribute('aria-labelledby', tab.id);
+    tabs.appendChild(tab);
+    pages.appendChild(page);
+    return { tab: tab, page: page };
+  };
+  const sentencePage = mkPage('fushi-ctx-sentence', t.tabSentence);
+  const fieldsPage = mkPage('fushi-ctx-fields', t.tabFields);
+  const both = [sentencePage, fieldsPage];
+  const fields = fushiCtxFieldsPage({ page: fieldsPage.page, el: el, t: t, buildPayload: function () {
+    if (args && typeof args.buildPayload === 'function') return args.buildPayload(entryIndex);
+    return typeof window.fushiPopupBuildMinePayloadByIndex === 'function'
+      ? window.fushiPopupBuildMinePayloadByIndex(entryIndex) : null;
+  } });
+  const select = function (chosen) {
+    for (const p of both) {
+      const on = p === chosen;
+      p.page.hidden = !on;
+      p.tab.setAttribute('aria-selected', String(on));
+      p.tab.tabIndex = on ? 0 : -1;
+    }
+    pages.scrollTop = 0;
+    if (chosen === fieldsPage) void fields.show(preview.textContent);
+  };
+  for (const p of both) p.tab.onclick = function () { select(p); };
+  tabs.addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const other = sentencePage.page.hidden ? sentencePage : fieldsPage;
+    select(other);
+    other.tab.focus();
+  });
   const row = el('div', 'row');
   const mk = function (label, dPrev, dNext) {
     const b = el('button', '', label);
@@ -1347,19 +1541,19 @@ window.fushiOpenSentenceContextModal = function (args) {
   const prevMinus = mk(t.prevMinus, -1, 0);
   const nextPlus = mk(t.nextPlus, 0, 1);
   const nextMinus = mk(t.nextMinus, 0, -1);
-  card.appendChild(row);
 
   // Keep manual edits separate from the original cue used for clip timing.
   const editor = el('textarea', 'box');
   editor.rows = 3;
   editor.setAttribute('dir', 'auto');
-  editor.setAttribute('aria-label', t.boxCurrent);
-  editor.style.cssText = 'width:100%;font:inherit;color:inherit;resize:vertical';
+  editor.setAttribute('aria-label', t.tabSentence);
   const preview = el('div', 'box cur');
   preview.setAttribute('aria-live', 'polite');
-  card.appendChild(editor);
-  card.appendChild(el('div', 'label', t.eyebrow));
-  card.appendChild(preview);
+  sentencePage.page.appendChild(el('div', 'label', t.tabSentence));
+  sentencePage.page.appendChild(editor);
+  sentencePage.page.appendChild(row);
+  sentencePage.page.appendChild(el('div', 'label', t.preview));
+  sentencePage.page.appendChild(preview);
   let edited = typeof snap.edited === 'string' ? snap.edited : null;
   editor.oninput = () => { edited = editor.value; render(); };
 
@@ -1373,9 +1567,11 @@ window.fushiOpenSentenceContextModal = function (args) {
   confirm.onclick = function () {
     if (confirm.disabled) return;
     if (edited !== null) fushiWriteSentenceDraft(draft, { prev: draft.prev, next: draft.next, edited });
+    // 改过的字段只随这一笔：popup.js 把它放进这张卡的 miningOverrides，主机落卡时整段替换。
+    const overrides = fields.overrides();
     fushiCloseSentenceContextModal();
-    if (args && typeof args.onConfirm === 'function') args.onConfirm(entryIndex);
-    else if (typeof window.fushiPopupMineEntryByIndex === 'function') window.fushiPopupMineEntryByIndex(entryIndex);
+    if (args && typeof args.onConfirm === 'function') args.onConfirm(entryIndex, overrides);
+    else if (typeof window.fushiPopupMineEntryByIndex === 'function') window.fushiPopupMineEntryByIndex(entryIndex, overrides);
   };
   foot.appendChild(cancel);
   foot.appendChild(confirm);
@@ -1385,17 +1581,11 @@ window.fushiOpenSentenceContextModal = function (args) {
     const p = window.fushiSentenceContextPreview({ matched: matched });
     const prev = Array.isArray(p.prev) ? p.prev : [];
     const next = Array.isArray(p.next) ? p.next : [];
-    count.textContent = String(t.count).replace('%d', String(prev.length + next.length));
-    prevBox.className = prev.length ? 'box' : 'box empty';
-    prevBox.textContent = prev.length ? prev.join('\n') : t.boxEmpty;
     const original = typeof p.current === 'string' ? p.current : fushiPageSentence();
-    renderCurrent(cur, original);
     const value = edited === null ? original : edited;
     if (editor.value !== value) editor.value = value;
-    preview.textContent = window.fushiMiningDraft.compose(prev, value, next);
+    renderCurrent(preview, window.fushiMiningDraft.compose(prev, value, next));
     confirm.disabled = !value.trim();
-    nextBox.className = next.length ? 'box' : 'box empty';
-    nextBox.textContent = next.length ? next.join('\n') : t.boxEmpty;
     row.hidden = typeof p.current !== 'string';
     prevPlus.disabled = row.hidden || p.prevAtMax === true;
     prevMinus.disabled = prev.length <= 0;
@@ -1417,6 +1607,7 @@ window.fushiOpenSentenceContextModal = function (args) {
   }
   host.tabIndex = -1;
   render();
+  select(sentencePage);
   (document.fullscreenElement || document.body).appendChild(host);
   fushiCtxModalHost = host;
   try { host.focus(); } catch (_) {}

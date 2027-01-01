@@ -17,6 +17,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -86,10 +87,12 @@ void main() {
     }
     final Directory tmp = Directory.systemTemp.createTempSync('txt_pos_');
     EpubStorage.debugBaseDirectoryOverride = tmp.path;
+    enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(() async {
       await db.close();
       EpubStorage.debugBaseDirectoryOverride = null;
+      enginePaths = const UninstalledEnginePaths();
       tmp.deleteSync(recursive: true);
     });
     final String text = <String>[

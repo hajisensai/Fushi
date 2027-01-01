@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Einige Ordner konnten nicht gelesen werden: $paths",
   "srs_ankiconnect_hint": "Bei aktiviertem Wiederholungsmodul können AnkiConnect-Tools (Yomitan, asbplayer und andere) http://127.0.0.1:$port als AnkiConnect-Adresse verwenden, um Karten direkt zur Fushi-Wiederholung hinzuzufügen.",
   "srs_ankiconnect_title": "AnkiConnect für Fushi-Wiederholung",
+  "srs_auto_reposition_hint": "Gilt nur für Wiederholungsstapel, deren neue Karten nach Position geordnet sind. Etwa 30 Sekunden nach der letzten erstellten Karte werden die neuen Karten des Stapels nach Häufigkeit geordnet, mit derselben Häufigkeitsquelle wie beim manuellen Ordnen; von Hand gesetzte Positionen werden überschrieben. Unabhängig vom entsprechenden Schalter für Anki.",
+  "srs_auto_reposition_title": "Neue Karten nach dem Erstellen automatisch nach Häufigkeit ordnen",
   "srs_browse_batch_actions": "Aktionen",
   "srs_browse_bury_toggle": "Zurückstellen / wiederherstellen",
   "srs_browse_card_type_set": "Kartentyp festlegen",

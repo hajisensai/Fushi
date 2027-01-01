@@ -297,7 +297,12 @@ void main() {
     late final MusicCrossfadeTiming timing;
     try {
       await xf.applySettings(settings);
-      await xf.openPair(from, to, play: false, crossfadeNext: true);
+      await xf.openPair(
+        from,
+        to,
+        play: false,
+        transition: MusicTransition.crossfade,
+      );
       final MpvMusicOutputBackend a = instances.created.first;
       final Stopwatch sw = Stopwatch()..start();
       while (a.audibleMediaDuration == null ||
@@ -518,7 +523,7 @@ void main() {
           instanceFactory: instances.call,
           platform: MusicOutputPlatform.windows,
         );
-        // 引擎判衔接：同一整轨、段首尾相接 → 不是边界 → crossfadeNext=false。
+        // 引擎判衔接：同一整轨、段首尾相接 → 不是边界 → 无缝。
         final MusicPlayItem t1 = _item(
           't1',
           full,
@@ -603,10 +608,10 @@ void main() {
           _item('a', toneA, durationMs: 6000, album: 'x'),
           _item('b', toneB, durationMs: 6000, album: 'y'),
           play: true,
-          crossfadeNext: true,
+          transition: MusicTransition.crossfade,
         );
         await rec.waitFor(() => rec.count<MusicBackendAdvanced>() >= 1);
-        await xf.replaceNext(null, crossfadeNext: true);
+        await xf.replaceNext(null, transition: MusicTransition.crossfade);
         await rec.waitFor(() => rec.count<MusicBackendCompleted>() >= 1);
         expect(
           await (instances.created.first.debugPlayer.platform! as NativePlayer)
@@ -669,7 +674,7 @@ void main() {
       itemA ?? _item('a', a, durationMs: 9000, album: 'x'),
       itemB ?? _item('b', b, durationMs: 9000, album: 'y'),
       play: true,
-      crossfadeNext: true,
+      transition: MusicTransition.crossfade,
     );
     // 真值：前一首出声位置到达淡出起点的墙钟时刻（用 A 的位置事件外推）。
     await rec.waitFor(
@@ -950,7 +955,7 @@ void main() {
           _item('a', toneA, durationMs: 6000, album: 'x'),
           _item('b', toneB, durationMs: 6000, album: 'y'),
           play: true,
-          crossfadeNext: true,
+          transition: MusicTransition.crossfade,
         );
         await rec.waitFor(() => rec.count<MusicBackendAdvanced>() >= 1);
         final MusicSignalPathSnapshot snap = (await xf.readSignalPath())!;
@@ -990,7 +995,7 @@ void main() {
           _item('a', longA, durationMs: 9000, album: 'x'),
           _item('b', longB, durationMs: 9000, album: 'y'),
           play: true,
-          crossfadeNext: true,
+          transition: MusicTransition.crossfade,
         );
         await rec.waitFor(
           () => rec.events_.any(
@@ -1184,7 +1189,7 @@ void main() {
           _item('a', a, durationMs: 30000, album: 'x'),
           _item('b', b, durationMs: 30000, album: 'y'),
           play: true,
-          crossfadeNext: true,
+          transition: MusicTransition.crossfade,
         );
         await Future<void>.delayed(const Duration(seconds: 2));
         await sample('single (0–?s)', const Duration(seconds: 8));

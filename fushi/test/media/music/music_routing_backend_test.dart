@@ -37,10 +37,12 @@ class _FakeBackend implements MusicOutputBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
-    log.add('open:${current.trackUid}+${next?.trackUid}:$play:$crossfadeNext');
+    log.add(
+      'open:${current.trackUid}+${next?.trackUid}:$play:${transition.crossfades}',
+    );
     if (failOpen.contains(current.trackUid)) {
       throw MusicTrackOpenException(
         MusicBackendFailed(
@@ -57,8 +59,8 @@ class _FakeBackend implements MusicOutputBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
-  }) async => log.add('next:${next?.trackUid}:$crossfadeNext');
+    MusicTransition transition = MusicTransition.gapless,
+  }) async => log.add('next:${next?.trackUid}:${transition.crossfades}');
 
   @override
   Future<void> play() async => log.add('play');
@@ -137,9 +139,9 @@ void main() {
       _item('a'),
       _item('b'),
       play: true,
-      crossfadeNext: true,
+      transition: MusicTransition.crossfade,
     );
-    await plain.replaceNext(_item('c'), crossfadeNext: true);
+    await plain.replaceNext(_item('c'), transition: MusicTransition.crossfade);
     await plain.pause();
     await plain.seek(const Duration(seconds: 3));
     await plain.setAbLoop(Duration.zero, const Duration(seconds: 1));
@@ -179,7 +181,7 @@ void main() {
       _item('a'),
       _item('am:x'),
       play: true,
-      crossfadeNext: true,
+      transition: MusicTransition.crossfade,
     );
     expect(mpv.log, <String>['open:a+null:true:false']);
     expect(router.activeRoute, kMusicDefaultBackendRoute);
@@ -248,7 +250,7 @@ void main() {
     expect(events.single, isA<MusicBackendCompleted>());
     expect(hosted.log, isEmpty);
 
-    await router.replaceNext(_item('b'), crossfadeNext: true);
+    await router.replaceNext(_item('b'), transition: MusicTransition.crossfade);
     expect(mpv.log.last, 'next:b:true');
   });
 

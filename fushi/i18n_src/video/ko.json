@@ -76,6 +76,7 @@
   "video_audio_track_empty": "전환 가능한 오디오 트랙 없음",
   "video_audio_track_fallback_muxed": "오디오 스트림이 거부되어 소리가 있는 호환 스트림(낮은 화질)으로 전환했습니다",
   "video_audio_track_load_failed": "오디오 스트림을 불러올 수 없어 소리가 나지 않습니다. 소스가 접근을 거부했습니다. 나중에 다시 시도하세요.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "오디오 트랙: $label",
   "video_auto_play_next_cancel": "취소",
   "video_auto_play_next_countdown": "${seconds}초 후 다음 에피소드",

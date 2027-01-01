@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "有些資料夾無法讀取：$paths",
   "srs_ankiconnect_hint": "開啟複習模組後，AnkiConnect 工具（Yomitan、asbplayer 等）可把 AnkiConnect 位址填成 http://127.0.0.1:$port，卡片直接進入 Fushi 複習。",
   "srs_ankiconnect_title": "AnkiConnect（Fushi 複習）",
+  "srs_auto_reposition_hint": "只對「新卡順序」為「按位置」的複習牌組生效：最後一張卡製好約 30 秒後，按詞頻重排該牌組的新卡，詞頻來源與「按詞頻重排新卡」相同，手動排好的位置會被改掉。與 Anki 的自動重排開關互不影響。",
+  "srs_auto_reposition_title": "製卡後自動按詞頻重排新卡",
   "srs_browse_batch_actions": "批次操作",
   "srs_browse_bury_toggle": "擱置 / 取消擱置",
   "srs_browse_card_type_set": "設定卡型",

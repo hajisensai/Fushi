@@ -592,7 +592,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'music_apple_music_enabled',
   // String（默认 'jp'）：Apple Music catalog 的 storefront（两位小写国家码）。
   'music_apple_music_storefront',
-  // int（默认 0 = 关）：交叉淡入时长毫秒（设计 §7.2）。
+  // int（默认 0 = 没设过）：交叉淡入时长毫秒（设计 §7.2）；开没开看 music_transition_mode。
   // bool（默认 false）：专辑连续曲目 / CUE 拆轨也交叉淡入（设计 §7.2）。
   'music_crossfade_continuous',
   'music_crossfade_ms',
@@ -680,6 +680,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'music_server_max_bitrate',
   // double（默认 1.0）：音乐播放速度（变速不变调）。
   'music_speed',
+  // String（缺省按 music_crossfade_ms 推）：歌曲衔接 off / crossfade / automix
+  // （MusicTransitionMode.wire，music_transition.dart）。
+  'music_transition_mode',
   // bool（默认 false）：VGMdb 补充（社区镜像 vgmdb.info，无官方 API，频率保守、可关）。
   'music_vgmdb_enabled',
   // bool（默认 false）：打开全屏歌词动画时给还没有 AI 主题的歌自动生成一份
@@ -843,6 +846,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'show_remote_entries',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'srs_anki_migration_settings',
+  // bool（默认 false）：Fushi 复习「制卡后自动按词频重排新卡」，只排「新卡顺序 = 按位置」的牌组（SrsAutoRepositioner）；
+  // Anki 的同类开关在 AnkiSettings.autoRepositionEnabled，互相独立。非凭据、跨设备。
+  'srs_auto_reposition',
   // String（JSON 数组 [{name, query}]，SrsBrowseSavedView）：复习卡片浏览器里用户存的视图
   // （名字 + Anki 搜索语法）。缺省 '' = 没有。非凭据、跨设备（随 Profile / 备份；不进复习同步）。
   'srs_browse_saved_views',

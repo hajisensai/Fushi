@@ -3265,7 +3265,7 @@ void main() {
     'books completed shows the same yearly total on Today and the next language ring page',
     (WidgetTester tester) async {
       useSize(tester, const Size(1280, 900));
-      await LocaleSettings.setLocale(AppLocale.en);
+      LocaleSettings.setLocale(AppLocale.en);
       await db.insertProfile(
         ProfilesCompanion.insert(name: 'Reader', createdAt: 1, updatedAt: 1),
       );

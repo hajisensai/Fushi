@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Sommige mappen konden niet worden gelezen: $paths",
   "srs_ankiconnect_hint": "Met de herhalingsmodule aan kunnen AnkiConnect-tools (Yomitan, asbplayer en andere) http://127.0.0.1:$port als AnkiConnect-adres gebruiken om kaarten rechtstreeks aan Fushi-herhaling toe te voegen.",
   "srs_ankiconnect_title": "AnkiConnect voor Fushi-herhaling",
+  "srs_auto_reposition_hint": "Geldt alleen voor herhaalstapels waarvan de nieuwe kaarten op positie zijn geordend. Ongeveer 30 seconden na de laatst gemaakte kaart worden de nieuwe kaarten van de stapel op frequentie geordend, met dezelfde frequentiebron als bij handmatig ordenen; handmatig ingestelde posities worden overschreven. Staat los van de schakelaar voor Anki.",
+  "srs_auto_reposition_title": "Nieuwe kaarten na het maken automatisch op frequentie ordenen",
   "srs_browse_batch_actions": "Acties",
   "srs_browse_bury_toggle": "Begraven / niet meer begraven",
   "srs_browse_card_type_set": "Kaarttype instellen",

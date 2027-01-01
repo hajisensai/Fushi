@@ -301,6 +301,9 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
               ? null
               : selecting
               ? () => setState(_selected.clear)
+              : _entries.length >= _total
+              // 都在手上：只是选中，不置忙、不重读。置忙的话选中后的按钮先以禁用露面，点了没反应。
+              ? () => setState(_selectListed)
               : () => _act('selectAll', _selectAll),
         ),
       if (_canPurge && _entries.isNotEmpty && !selecting)
@@ -326,8 +329,11 @@ class _SrsDeletedNotesPageState extends ConsumerState<SrsDeletedNotesPage> {
       _entries = <SrsTrashEntry>[..._entries, ...page.entries];
       _total = page.total;
     }
-    _selected.addAll(_entries.map((SrsTrashEntry e) => e.noteId));
+    _selectListed();
   }
+
+  void _selectListed() =>
+      _selected.addAll(_entries.map((SrsTrashEntry e) => e.noteId));
 
   @override
   Widget build(BuildContext context) {

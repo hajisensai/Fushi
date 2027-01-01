@@ -24,16 +24,19 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_new_card_positions.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
+import 'package:fushi/src/srs/srs_new_card_reposition_target.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+
+export 'package:fushi/src/srs/srs_new_card_reposition_target.dart'
+    show srsRepositionRoleFields;
 
 /// 打开 SRS 制卡所需的 store + 媒体目录（模块关着 / 打开失败时为 null）。
 ///
@@ -118,7 +121,11 @@ Future<void> recordLookupInStore(
 
 /// 在本进程的库上直接写（主进程）。
 final class LocalSrsNoteWriter implements SrsNoteWriter {
-  const LocalSrsNoteWriter();
+  const LocalSrsNoteWriter({this.onMined});
+
+  /// 新建的卡落库之后（只在成功时）：制卡后自动重排从这里接。在制卡的返回路径上，必须同步、廉价。
+  final void Function(SrsMiner miner, AnkiSettings settings, String deckName)?
+  onMined;
 
   @override
   Future<MineOutcome> mine(
@@ -126,11 +133,20 @@ final class LocalSrsNoteWriter implements SrsNoteWriter {
     required AnkiSettings settings,
     required String rawPayloadJson,
     required AnkiMiningContext context,
-  }) => miner.mine(
-    settings: settings,
-    rawPayloadJson: rawPayloadJson,
-    context: context,
-  );
+  }) async {
+    final MineOutcome outcome = await miner.mine(
+      settings: settings,
+      rawPayloadJson: rawPayloadJson,
+      context: context,
+    );
+    final String? deckName = outcome.deckName;
+    if (outcome.result == MineResult.success &&
+        deckName != null &&
+        deckName.isNotEmpty) {
+      onMined?.call(miner, settings, deckName);
+    }
+    return outcome;
+  }
 
   @override
   Future<MineOutcome> overwrite(
@@ -187,9 +203,9 @@ typedef SrsBackgroundMineReporter =
 /// - 「回到出处改卡」：先在复习里找带这个出处的笔记；复习里没有才交给 Anki——出处
 ///   链接可能来自切换前制进 Anki 的卡，那张卡本来就在 Anki 里。
 /// - 新卡按词频重排：走复习（[listNewCards] / [setNewCardPositions] 读写卡片的
-///   新卡位置，见 [SrsDbStore.newCardsInDeck]），只有手动重排。复习不需要制卡后自动重排：
-///   牌组「新卡顺序 = 按词频」时出卡直接按卡上的词频名次排；手动重排写的位置用于
-///   「新卡顺序 = 按位置」的牌组，以及按词频时没有名次的卡。
+///   新卡位置，见 [SrsDbStore.newCardsInDeck]）。牌组「新卡顺序 = 按词频」时出卡直接按
+///   卡上的词频名次排；重排写的位置用于「新卡顺序 = 按位置」的牌组，以及按词频时没有
+///   名次的卡。制卡后自动重排见 [supportsAutoReposition]。
 /// - Anki 专属能力（建笔记类型 / 牌组、改模板样式、媒体去重、同步片段模板探测）：
 ///   在此模式下关闭（能力位为 false / 明确报不可用），设置页对应入口已隐藏。
 /// - 只读写本机偏好的设置读写（loadSettings / saveSettings / updateSettings /
@@ -370,6 +386,17 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         ? null
         : MiningFieldMappings(store: MiningCardStore.review, byField: byField);
   }
+
+  /// 落复习的卡列复习笔记类型的字段；复习不可用 = 答不出，原因由真正的制卡报。
+  @override
+  Future<List<MinedFieldPreview>?> previewMinedCard({
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+  }) async => (await _probeMiner())?.previewCard(
+    settings: await inner.loadSettings(),
+    payload: payload,
+    context: context,
+  );
 
   // ------------------------------------------------------------ 制卡 / 查重
 
@@ -1041,128 +1068,36 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   @override
   Future<bool> probeDeckReposition() async => true;
 
-  /// 复习出卡按牌组「新卡顺序」直接读卡上的词频名次，刚挖的卡立刻就在对的位置：不需要
-  /// 制卡后改写新卡位置（那样每挖一个词都要同步一批位置修改记录）。
+  /// 复习不经 Anki 的自动重排（[AnkiSettings.autoRepositionEnabled]）：「新卡顺序」缺省按词频，出卡直接读卡上的
+  /// 名次，刚挖的卡立刻就在对的位置；选「按位置」的牌组另有独立开关，挂在写入执行方上（`SrsAutoRepositioner`，
+  /// [LocalSrsNoteWriter.onMined]），所有制卡入口与辅助进程转交来的写入都经过它。
   @override
   bool get supportsAutoReposition => false;
 
-  /// [deckName]（复习牌组全名，含子牌组）里的新卡，形状对齐 AnkiConnect `cardsInfo`：
-  /// 整数 id = [SrsIds.ankiNumericId]，`due` = 此刻的出卡位置（从没排过的卡是临时编号，
-  /// `hasStoredPosition` 为 false），`fields` 只给重排取 rank 用的三种角色（见
-  /// [srsRepositionRoleFields]）。
-  @override
-  Future<List<AnkiCardInfo>> listNewCards(String deckName) async {
-    final SrsMiner miner = await _requireMiner();
-    final Map<String, String> Function(SrsNoteTypeView type) mappingOf =
-        await miner.miningFieldMappingLookup();
-    final List<SrsNewCardEntry> entries = await miner.store.newCardsInDeck(
-      deckName,
-      fieldsOf: (SrsNoteTypeView type) =>
-          srsRepositionRoleFields(type, mappingOf(type)),
-    );
-    return <AnkiCardInfo>[
-      for (final SrsNewCardEntry e in entries)
-        AnkiCardInfo(
-          cardId: SrsIds.ankiNumericId(e.card.id),
-          noteId: SrsIds.ankiNumericId(e.noteId),
-          ord: e.ord,
-          due: e.position,
-          hasStoredPosition: e.card.newPosition != null,
-          type: 0,
-          queue: e.card.suspended ? -1 : 0,
-          modelName: e.noteType.name,
-          deckName: deckName,
-          fields: e.fields,
-        ),
-    ];
-  }
+  /// 读写都落在这份复习库上（[SrsNewCardRepositionTarget]，自动重排用的是同一份实现）。
+  late final SrsNewCardRepositionTarget _reposition =
+      SrsNewCardRepositionTarget(_requireMiner);
 
-  /// 写回前重校验只要 id：只读卡片缓存的 ID 列，不读笔记、不物化。
   @override
-  Future<Set<int>> newCardIdsIn(String deckName) async {
-    final SrsMiner miner = await _requireMiner();
-    return <int>{
-      for (final String id in await miner.store.newCardIdsInDeck(deckName))
-        SrsIds.ankiNumericId(id),
-    };
-  }
+  bool get repositionCanOverwriteProgress =>
+      _reposition.repositionCanOverwriteProgress;
 
-  /// 复习的新卡位置只是排序键、每改一张就是一条要同步的修改记录：只移动必须移动的卡
-  /// （[srsMinimalMovePositions]），不像 Anki 那样每次连续重编 1..N。
+  @override
+  Future<List<AnkiCardInfo>> listNewCards(String deckName) =>
+      _reposition.listNewCards(deckName);
+
+  @override
+  Future<Set<int>> newCardIdsIn(String deckName) =>
+      _reposition.newCardIdsIn(deckName);
+
   @override
   List<int> assignNewCardPositions(List<AnkiCardInfo> ordered) =>
-      srsMinimalMovePositions(<int?>[
-        for (final AnkiCardInfo c in ordered)
-          c.hasStoredPosition ? c.due : null,
-      ]);
+      _reposition.assignNewCardPositions(ordered);
 
-  /// 写回新卡位置。此刻已不是新卡（学过了 / 删了）或找不到的卡记进 failures、不写。
   @override
   Future<AnkiCardDueWriteResult> setNewCardPositions(
     List<AnkiCardDueUpdate> updates,
-  ) async {
-    if (updates.isEmpty) {
-      return const AnkiCardDueWriteResult(
-        written: 0,
-        failures: <int, String>{},
-      );
-    }
-    final SrsMiner miner = await _requireMiner();
-    final Map<String, int> positions = <String, int>{};
-    final Map<String, int> handleOf = <String, int>{};
-    final Map<int, String> failures = <int, String>{};
-    final List<String?> ids = await miner.store.cardIdsForAnkiNumericIds(<int>[
-      for (final AnkiCardDueUpdate u in updates) u.cardId,
-    ]);
-    for (int i = 0; i < updates.length; i++) {
-      final AnkiCardDueUpdate u = updates[i];
-      final String? id = ids[i];
-      if (id == null) {
-        failures[u.cardId] = 'card not found in Fushi review';
-        continue;
-      }
-      positions[id] = u.due;
-      handleOf[id] = u.cardId;
-    }
-    final Set<String> accepted = await miner.store.setNewCardPositions(
-      positions,
-    );
-    for (final String id in positions.keys) {
-      if (!accepted.contains(id)) {
-        failures[handleOf[id]!] = 'card is no longer new';
-      }
-    }
-    return AnkiCardDueWriteResult(written: accepted.length, failures: failures);
-  }
-}
-
-/// 重排取 rank 用的字段（Lapis 字段名 → 字段 ID，表达式一定在内、没有对应字段时是 null）：按笔记类型**实际制卡用的映射**（[mapping]，fieldId →
-/// 制卡占位符）找出表达式 / 读音 / 词频序三种角色落在哪个字段，以 Lapis 字段名
-/// （`Expression` / `ExpressionReading` / `FreqSort`）交出去。`resolveNoteFieldRoles`
-/// 的 Lapis 兜底按这些名字认，于是内置类型改过字段名、自建类型字段叫「正面 / 单词」
-/// 都能认出词形，而不是落到「第一个字段」或整批判无词频。表达式没有映射时退到
-/// 类型的词形字段，再退到第一个字段。
-Map<String, String?> srsRepositionRoleFields(
-  SrsNoteTypeView noteType,
-  Map<String, String> mapping,
-) {
-  String? byToken(String token) {
-    for (final SrsFieldDef f in noteType.fields) {
-      if ((mapping[f.id] ?? '').contains(token)) return f.id;
-    }
-    return null;
-  }
-
-  final String? reading = byToken('{reading}');
-  final String? rank = byToken('{frequency-harmonic-rank}');
-  return <String, String?>{
-    'Expression':
-        byToken('{expression}') ??
-        noteType.effectiveTermFieldId ??
-        noteType.fields.firstOrNull?.id,
-    'ExpressionReading': ?reading,
-    'FreqSort': ?rank,
-  };
+  ) => _reposition.setNewCardPositions(updates);
 }
 
 /// 出处笔记读自本机复习库里的 [noteId] 那条（[AnkiSourceNote.location]）：在本机，没有对端。

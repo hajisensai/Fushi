@@ -711,6 +711,37 @@ class SrsMiner with AnkiNoteComposer {
     );
   }
 
+  /// 新建一张卡时各字段会填什么（[AnkiNoteComposer.previewCardFields]）：落点、映射与 [_mine] 同一套
+  /// 解析，只渲染，不落卡、不存媒体。
+  Future<List<MinedFieldPreview>> previewCard({
+    required AnkiSettings settings,
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+  }) async {
+    final MiningRequestOverrides? overrides = payload.overrides;
+    final SrsResolvedMiningDestination target =
+        await resolveSrsMiningDestination(
+          store,
+          destination,
+          requestedDeckName: overrides?.deckName,
+          requestedNoteTypeName: overrides?.noteTypeName,
+        );
+    return previewCardFields(
+      preparedGlossaries: await _offloadedGlossaries(payload),
+      settings: settings.copyWith(
+        fieldMappings: _effectiveMappingFor(
+          target.noteType,
+          target.destination ?? await _canonicalDestination(),
+          settings,
+          overrides,
+        ),
+      ),
+      payload: payload,
+      context: context,
+      fieldNames: _fieldNamesFor(target.noteType),
+    );
+  }
+
   /// 现存笔记 [noteId] 被覆写（[overwrite]）/ 出处改卡（[prepareFieldsFor]）时实际用的
   /// 字段映射：按**它自己的**笔记类型解析，与那两处渲染同一套（内置 Lapis 用内置映射），
   /// 与当前制卡落点选了哪种类型无关。不存在 / 已删为 null。
@@ -1061,6 +1092,27 @@ class SrsMiner with AnkiNoteComposer {
     }
   }
 
+  /// 大段释义的样式裁剪放到后台做；小卡返回 null，由渲染就地裁剪（不值得起 isolate）。
+  Future<MiningGlossaries?> _offloadedGlossaries(
+    AnkiMiningPayload payload,
+  ) async {
+    final MiningGlossaries input = (
+      combined: payload.glossary,
+      first: payload.glossaryFirst,
+      singles: payload.singleGlossaries,
+    );
+    final int chars =
+        input.combined.length +
+        input.first.length +
+        input.singles.values.fold<int>(
+          0,
+          (int total, String html) => total + html.length,
+        );
+    return chars < 32768
+        ? null
+        : _prepareGlossaries(store.core.address, store.core.libraryPath, input);
+  }
+
   /// 与 Anki 同步客户端同一形状：四路媒体并发准备，交给 [renderMediaPayload] 统一渲染。
   Future<RenderedMinedFields> _render({
     required AnkiSettings settings,
@@ -1081,20 +1133,7 @@ class SrsMiner with AnkiNoteComposer {
       );
     }
 
-    // Overlap CSS parsing with the four media requests. Avoid spawning an
-    // isolate for small/plain cards and let the composer handle those inline.
-    final MiningGlossaries input = (
-      combined: payload.glossary,
-      first: payload.glossaryFirst,
-      singles: payload.singleGlossaries,
-    );
-    final int chars =
-        input.combined.length +
-        input.first.length +
-        input.singles.values.fold<int>(
-          0,
-          (int total, String html) => total + html.length,
-        );
+    // Overlap CSS parsing with the four media requests.
     final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
       context.coverPath != null
           ? addFile(context.coverPath!)
@@ -1104,16 +1143,13 @@ class SrsMiner with AnkiNoteComposer {
           : Future<String?>.value(),
       storeWordAudio(payload.audio),
       buildDictionaryMediaTags(payload.dictionaryMedia, dictionaryMedia),
-      if (chars >= 32768)
-        _prepareGlossaries(store.core.address, store.core.libraryPath, input),
+      _offloadedGlossaries(payload),
     ]);
     final String? cover = results[0] as String?;
     final String? sentenceAudio = results[1] as String?;
     final AudioFetchOutcome audio = results[2]! as AudioFetchOutcome;
     return renderMediaPayload(
-      preparedGlossaries: results.length > 4
-          ? results[4] as MiningGlossaries
-          : null,
+      preparedGlossaries: results[4] as MiningGlossaries?,
       settings: settings,
       payload: payload,
       context: context,

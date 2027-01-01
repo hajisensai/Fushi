@@ -1,6 +1,9 @@
 //! 输入 PCM：Dart 经统一 FFmpeg 后端把音轨解成 44.1 kHz 立体声 s16le 的临时 raw 文件
 //! （`-ac 2 -ar 44100 -f s16le`），这里整份读进来；分析用的 22.05 kHz 单声道由
 //! [decimate_to_analysis_rate] 降采样（htdemucs 要原始的 44.1 kHz 立体声）。
+//!
+//! 不跑 htdemucs 时不需要 44.1 kHz 立体声：调用方直接解成 22.05 kHz 单声道（[read_s16le_mono]），临时文件与
+//! 内存都只有四分之一。
 
 use std::io::Read;
 use std::path::Path;
@@ -54,6 +57,32 @@ pub(crate) fn from_s16le_stereo(bytes: &[u8]) -> StereoPcm {
         right.push(f32::from(i16::from_le_bytes([f[2], f[3]])) / 32768.0);
     }
     StereoPcm { left, right }
+}
+
+/// 一次分析的输入。
+pub(crate) enum PcmInput<'a> {
+    /// 44.1 kHz 立体声（能跑 htdemucs）。
+    Stereo(&'a StereoPcm),
+    /// 22.05 kHz 单声道（分析采样率；跑不了 htdemucs）。
+    Mono(Vec<f32>),
+}
+
+impl<'a> From<&'a StereoPcm> for PcmInput<'a> {
+    fn from(pcm: &'a StereoPcm) -> Self {
+        Self::Stereo(pcm)
+    }
+}
+
+/// 读 22.05 kHz 单声道 s16le raw 文件（超过 [MAX_SECONDS] 的部分不读）。
+pub(crate) fn read_s16le_mono(path: &Path) -> std::io::Result<Vec<f32>> {
+    let file = std::fs::File::open(path)?;
+    let cap = (MAX_SECONDS * super::features::SAMPLE_RATE * 2) as u64;
+    let mut bytes = Vec::new();
+    file.take(cap).read_to_end(&mut bytes)?;
+    Ok(bytes
+        .chunks_exact(2)
+        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
+        .collect())
 }
 
 /// 抗混叠低通的抽头数（奇数，线性相位，群延迟 (N−1)/2 个输入样本——居中卷积，不引入延迟）。

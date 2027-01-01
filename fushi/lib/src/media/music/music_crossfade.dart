@@ -159,29 +159,56 @@ const Duration kMusicCrossfadeEndGuard = Duration(milliseconds: 50);
 /// 交叉淡入太短就不做（< 200 ms 听起来只是一刀切）。
 const Duration kMusicCrossfadeMinLength = Duration(milliseconds: 200);
 
-/// 一次交叉淡入的时间参数（都是**媒体时间**：前一首的 [fadeStart]，两路共用 [fadeLength]）。
+/// 一次衔接的时间参数（都是**媒体时间**）。
 @immutable
 class MusicCrossfadeTiming {
   const MusicCrossfadeTiming({
     required this.fadeStart,
     required this.fadeLength,
-  });
+    Duration? fadeIn,
+    this.entry = Duration.zero,
+    this.keepTail = false,
+  }) : fadeIn = fadeIn ?? fadeLength;
 
+  /// 前一首放到这里时后一首出声，也是前一首淡出的起点。
   final Duration fadeStart;
+
+  /// 两首一起响多久（= 前一首的淡出长度），之后前一首不再出声。
   final Duration fadeLength;
+
+  /// 后一首的淡入长度。
+  final Duration fadeIn;
+
+  /// 后一首从曲内哪里进来。
+  final Duration entry;
+
+  /// 前一首自己已经在淡出，不再给它加淡出。
+  final bool keepTail;
+
+  /// 同一处衔接换了后一首：只留前一首的部分（进入点是为原来那首选的）。
+  MusicCrossfadeTiming forOtherNext() => MusicCrossfadeTiming(
+    fadeStart: fadeStart,
+    fadeLength: fadeLength,
+    keepTail: keepTail,
+  );
 
   @override
   bool operator ==(Object other) =>
       other is MusicCrossfadeTiming &&
       other.fadeStart == fadeStart &&
-      other.fadeLength == fadeLength;
+      other.fadeLength == fadeLength &&
+      other.fadeIn == fadeIn &&
+      other.entry == entry &&
+      other.keepTail == keepTail;
 
   @override
-  int get hashCode => Object.hash(fadeStart, fadeLength);
+  int get hashCode =>
+      Object.hash(fadeStart, fadeLength, fadeIn, entry, keepTail);
 
   @override
   String toString() =>
-      'MusicCrossfadeTiming(start: $fadeStart, length: $fadeLength)';
+      'MusicCrossfadeTiming(start: $fadeStart, length: $fadeLength, '
+      'fadeIn: $fadeIn, entry: $entry, keepTail: $keepTail)';
 }
 
 /// 纯函数：前一首时长 [from]、下一首时长 [to]（未知可空）、设置时长 [crossfade]（墙钟）、
@@ -205,14 +232,38 @@ MusicCrossfadeTiming? musicCrossfadeTiming({
   return MusicCrossfadeTiming(fadeStart: start, fadeLength: length);
 }
 
+/// 纯函数：智能衔接的方案 → 时间参数；和前一首的真实时长 [from] 对不上为 null。
+MusicCrossfadeTiming? musicPlannedTiming(
+  MusicMixPlan plan, {
+  required Duration from,
+}) {
+  if (plan.exit <= Duration.zero ||
+      plan.overlap < kMusicCrossfadeMinLength ||
+      plan.exit + plan.overlap > from + kMusicCrossfadeEndGuard) {
+    return null;
+  }
+  return MusicCrossfadeTiming(
+    fadeStart: plan.exit,
+    fadeLength: plan.overlap,
+    fadeIn: plan.fadeIn,
+    entry: plan.entry,
+    keepTail: plan.keepTail,
+  );
+}
+
 /// 交叉淡入要求单个输出实例额外提供的能力（[MpvMusicOutputBackend] 实现；测试给替身）。
 abstract interface class MusicCrossfadeInstance implements MusicOutputBackend {
   /// 之后加载的每个文件都装 [musicCrossfadeAf] 滤镜（关 = 什么都不装）。
   set crossfadeFiltersEnabled(bool value);
 
-  /// 作为交叉淡入的「下一首」预加载（暂停）：它加载时淡入 [fadeIn]（媒体时间）。
+  /// 作为交叉淡入的「下一首」预加载（暂停）：从 [startAt] 进来、淡入 [fadeIn]（媒体时间；0 =
+  /// 不淡入）。
   @startsPlayback
-  Future<void> openIncoming(MusicPlayItem item, {required Duration fadeIn});
+  Future<void> openIncoming(
+    MusicPlayItem item, {
+    required Duration fadeIn,
+    Duration startAt = Duration.zero,
+  });
 
   /// 正在出声的曲目加载时装了交叉淡入滤镜。
   bool get audibleHasCrossfadeFilters;
@@ -241,9 +292,12 @@ int _monotonicMicros() => _kMonotonic.elapsedMicroseconds;
 
 /// 一次已排定、还没开始的交叉淡入。
 class _Plan {
-  _Plan(this.next);
+  _Plan(this.next, this.transition);
 
   MusicPlayItem next;
+
+  /// 引擎定的接法（一定是叠着响的那几种）。
+  final MusicTransition transition;
   MusicCrossfadeTiming? timing;
 
   /// 前一首的淡出已排进滤镜。
@@ -255,6 +309,18 @@ class _Plan {
 
   /// 预加载完成后立刻启动（到点时还没加载完）。
   bool startWhenReady = false;
+
+  /// 每次 [reset] 加一：在途的 [MusicCrossfadeBackend._arm] 回来时据此知道自己作废了。
+  int epoch = 0;
+
+  /// 从头再排（位置 / 时长设置变了）。
+  void reset() {
+    epoch++;
+    armed = false;
+    timing = null;
+    preloading = false;
+    startWhenReady = false;
+  }
 }
 
 /// 双实例交叉淡入后端。交叉淡入不可用（关 / 独占 / 硬件直出）时只有一个实例，所有调用
@@ -298,6 +364,9 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
 
   _Plan? _plan;
 
+  /// 从当时的位置已经来不及叠、改排成无缝的那一处。用户再拖动时按新位置重新排。
+  _Plan? _deferred;
+
   /// 计划丢掉了、但淡出已锁定没撤的那一首的淡出起点。它没放完、又回到锁定线之前（A-B 循环
   /// 绕回、往回拖）时要撤掉，否则每次经过都会再淡出一遍（BUG-7033）。
   Duration? _leftoverFadeStart;
@@ -316,6 +385,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   final List<(int, double)> _overlapIn = <(int, double)>[];
   Duration? _overlapFadeStart;
   Duration? _overlapFadeLength;
+  Duration _overlapEntry = Duration.zero;
   List<double> _lastOverlapOffsetsMs = const <double>[];
 
   /// 启动补偿（微秒）：后一首比理想时刻晚出声的量（设备起播延迟，WASAPI 共享实测稳定在
@@ -454,6 +524,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   // ── 调度 ────────────────────────────────────────────────────────────────
 
   void _onPrimaryPts(double pts) {
+    final double? previousPts = _lastPts;
     _lastPts = pts;
     if (_outgoing != null) _overlapIn.add((_clock(), pts));
     final Duration? leftover = _leftoverFadeStart;
@@ -470,6 +541,16 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     final MusicCrossfadeTiming timing = plan.timing!;
     final double startS = timing.fadeStart.inMicroseconds / 1e6;
     final double remainingWallS = (startS - pts) / _speed - _startLeadUs / 1e6;
+    if (remainingWallS < 0 &&
+        previousPts != null &&
+        pts - previousPts > _kJumpSeconds &&
+        _incoming == null &&
+        !plan.preloading) {
+      // 不是放到这里的，是跳过来的（拖动之后还会先收到一两个旧位置的采样，按旧位置排了）：按
+      // 现在的位置重新排，不立刻切走。
+      unawaited(_unarrange(plan));
+      return;
+    }
     if (_incoming == null &&
         !plan.preloading &&
         remainingWallS <= kPreloadLead.inMicroseconds / 1e6) {
@@ -487,34 +568,59 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     }
   }
 
+  /// 相邻两个采样隔这么远、中间又没经过预加载 = 跳过来的（正常每秒 10–20 个采样）。
+  static const double _kJumpSeconds = 0.5;
+
+  /// 撤掉这一处已经做的安排（预加载、淡出），留着计划等下一个采样重新排。
+  Future<void> _unarrange(_Plan plan) async {
+    final bool touched = plan.armed || plan.arming;
+    plan.reset();
+    final MusicCrossfadeInstance? incoming = _incoming;
+    _incoming = null;
+    await _disposeInstance(incoming);
+    if (touched) await _primary?.disarmFadeOut();
+  }
+
   /// 排前一首的淡出；排不了（没装滤镜 / 时长未知 / 太短 / 太晚）就退回 gapless。
   Future<void> _arm(_Plan plan, double pts) async {
     final MusicCrossfadeInstance? primary = _primary;
     if (primary == null) return;
     plan.arming = true;
+    final int epoch = plan.epoch;
     try {
       final Duration? from = primary.audibleMediaDuration;
-      final MusicCrossfadeTiming? timing =
-          !primary.audibleHasCrossfadeFilters ||
-              primary.advancePending ||
-              from == null
-          ? null
-          : musicCrossfadeTiming(
-              from: from,
-              to: plan.next.playbackDuration,
-              crossfade: _settings.crossfade,
-              speed: _speed,
-            );
+      final bool possible =
+          primary.audibleHasCrossfadeFilters && !primary.advancePending;
+      final MusicMixPlan? mix = plan.transition.plan;
+      MusicCrossfadeTiming? timing;
+      if (possible && from != null) {
+        if (mix != null) timing = musicPlannedTiming(mix, from: from);
+        // 没有方案，或已经过了方案的离开点（方案来晚了 / 用户拖到后面去听）：曲尾固定长度
+        // 交叉淡入。
+        if (timing == null || !_beforeLock(pts, timing.fadeStart)) {
+          timing = musicCrossfadeTiming(
+            from: from,
+            to: plan.next.playbackDuration,
+            crossfade: _settings.crossfade,
+            speed: _speed,
+          );
+        }
+      }
       if (timing == null || !_beforeLock(pts, timing.fadeStart)) {
         // 退回：下一首照常排进主实例的 gapless 播放列表。
-        if (identical(_plan, plan)) _plan = null;
+        if (!identical(_plan, plan) || plan.epoch != epoch) return;
+        _plan = null;
+        _deferred = plan;
         await primary.replaceNext(plan.next);
         return;
       }
-      await primary.armFadeOut(
-        start: timing.fadeStart,
-        length: timing.fadeLength,
-      );
+      if (!timing.keepTail) {
+        await primary.armFadeOut(
+          start: timing.fadeStart,
+          length: timing.fadeLength,
+        );
+      }
+      if (plan.epoch != epoch) return;
       _leftoverFadeStart = null;
       plan.timing = timing;
       plan.armed = true;
@@ -538,21 +644,31 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
 
   Future<void> _preload(_Plan plan) async {
     plan.preloading = true;
+    final MusicPlayItem next = plan.next;
+    final MusicCrossfadeTiming timing = plan.timing!;
+    bool current() =>
+        identical(_plan, plan) &&
+        identical(plan.next, next) &&
+        identical(plan.timing, timing);
     final MusicCrossfadeInstance inst = _create();
     inst.crossfadeFiltersEnabled = true;
     await inst.applySettings(_settings);
     try {
-      await inst.openIncoming(plan.next, fadeIn: plan.timing!.fadeLength);
+      await inst.openIncoming(
+        next,
+        fadeIn: timing.fadeIn,
+        startAt: timing.entry,
+      );
     } on MusicTrackOpenException {
       // 下一首取流失败：同上，前一首放完时在主实例里再开一次（仍失败由主实例报）。
-      if (identical(_plan, plan)) {
+      if (current()) {
         _dropIncomingForHandoff(inst);
       } else {
         await _disposeInstance(inst);
       }
       return;
     }
-    if (!identical(_plan, plan) || _incoming != null) {
+    if (!current() || _incoming != null) {
       await _disposeInstance(inst);
       return;
     }
@@ -582,19 +698,33 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     _previousEnded = false;
     _primary = incoming;
     _outgoing = ended ? null : old;
+    final MusicCrossfadeTiming? timing = plan.timing;
     if (!ended) {
-      old?.onAudiblePts = (double pts) => _overlapOut.add((_clock(), pts));
+      // 离开点在曲中时，前一首淡完还有没放的内容：重叠结束就释放，不等它跑到文件尾。
+      final double end = timing == null
+          ? double.infinity
+          : (timing.fadeStart + timing.fadeLength + kMusicCrossfadeEndGuard)
+                    .inMicroseconds /
+                1e6;
+      old?.onAudiblePts = (double pts) {
+        _overlapOut.add((_clock(), pts));
+        if (pts >= end && identical(_outgoing, old)) {
+          unawaited(_finishOverlap());
+        }
+      };
     }
     incoming.onAudiblePts = _onPrimaryPts;
     _overlapOut.clear();
     _overlapIn.clear();
-    _overlapFadeStart = plan.timing?.fadeStart;
-    _overlapFadeLength = plan.timing?.fadeLength;
+    _overlapFadeStart = timing?.fadeStart;
+    _overlapFadeLength = timing?.fadeLength;
+    _overlapEntry = timing?.entry ?? Duration.zero;
+    _deferred = null;
     _lastPts = null;
     _primaryPlaying = true;
     // 先启动（对齐只看这一下），收尾放后面。
     await incoming.play();
-    _emit(MusicBackendAdvanced(plan.next.trackUid));
+    _emit(MusicBackendAdvanced(plan.next.trackUid, _overlapEntry));
     await _disposeInstance(stale);
     if (ended) await _disposeInstance(old);
   }
@@ -657,13 +787,15 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   Duration get debugStartLead => Duration(microseconds: _startLeadUs);
 
   /// 重叠期内，每个后一首采样时刻用前一首相邻两采样线性插值，比「前一首超过淡出起点的量」
-  /// 与「后一首的位置」之差。
+  /// 与「后一首越过进入点的量」之差。
   List<double> _alignmentOffsetsMs() {
     final Duration? start = _overlapFadeStart;
     if (start == null || _overlapOut.length < 2) return const <double>[];
     final double startS = start.inMicroseconds / 1e6;
     final List<double> out = <double>[];
-    for (final (int at, double vb) in _overlapIn) {
+    final double entryS = _overlapEntry.inMicroseconds / 1e6;
+    for (final (int at, double pts) in _overlapIn) {
+      final double vb = pts - entryS;
       if (vb <= 0.02) continue;
       (int, double)? lo;
       (int, double)? hi;
@@ -735,15 +867,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
         }
       } else if (prev.crossfade != settings.crossfade && _canDisarm(plan)) {
         // 时长改了：重新排（下一个采样按新时长排）。
-        if (plan.armed) await _primary?.disarmFadeOut();
-        final MusicCrossfadeInstance? incoming = _incoming;
-        _incoming = null;
-        await _disposeInstance(incoming);
-        plan
-          ..armed = false
-          ..timing = null
-          ..preloading = false
-          ..startWhenReady = false;
+        await _unarrange(plan);
       }
     }
     final MusicCrossfadeInstance primary = _ensurePrimary();
@@ -764,7 +888,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     final int gen = ++_openGen;
@@ -773,14 +897,15 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     if (gen != _openGen) return;
     _leftoverFadeStart = null;
     _handoff = null;
+    _deferred = null;
     _lastPts = null;
     final MusicCrossfadeInstance primary = _ensurePrimary();
     final bool enabled = _enabled;
     primary.crossfadeFiltersEnabled = enabled;
-    if (enabled && crossfadeNext && next != null) {
+    if (enabled && transition.crossfades && next != null) {
       await primary.openPair(current, null, play: play, startAt: startAt);
       if (gen != _openGen) return;
-      _plan = _Plan(next);
+      _plan = _Plan(next, transition);
     } else {
       await primary.openPair(current, next, play: play, startAt: startAt);
     }
@@ -789,11 +914,12 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async {
     final MusicCrossfadeInstance primary = _ensurePrimary();
     final _Plan? plan = _plan;
     _handoff = null;
+    _deferred = null;
     if (plan != null && !_canDisarm(plan)) {
       // 淡出已锁定：这次衔接仍按交叉淡入，只换「下一首」是谁（或取消 = 淡出后停）。
       if (next == null) {
@@ -801,7 +927,9 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
         return;
       }
       if (next == plan.next) return;
-      plan.next = next;
+      plan
+        ..next = next
+        ..timing = plan.timing?.forOtherNext();
       final MusicCrossfadeInstance? incoming = _incoming;
       _incoming = null;
       plan
@@ -811,9 +939,12 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
       return;
     }
     if (plan != null) await _dropPlan(disarm: true);
-    if (_enabled && crossfadeNext && next != null && !primary.advancePending) {
+    if (_enabled &&
+        transition.crossfades &&
+        next != null &&
+        !primary.advancePending) {
       await primary.replaceNext(null);
-      final _Plan created = _Plan(next);
+      final _Plan created = _Plan(next, transition);
       _plan = created;
       final double? pts = _lastPts;
       if (pts != null) await _arm(created, pts);
@@ -838,18 +969,22 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     await _collapse();
     _startTimer?.cancel();
     _startTimer = null;
+    final MusicCrossfadeInstance? primary = _primary;
     final _Plan? plan = _plan;
-    if (plan != null) {
-      // 预加载按新位置重新算（可能离曲尾远了）。
-      final MusicCrossfadeInstance? incoming = _incoming;
-      _incoming = null;
-      plan
-        ..preloading = false
-        ..startWhenReady = false;
-      await _disposeInstance(incoming);
-    }
+    final _Plan? deferred = _deferred;
+    _deferred = null;
     _lastPts = null;
-    await _primary?.seek(position);
+    if (plan != null) {
+      // 整处按新位置重新排：拖到衔接点之后去听尾奏的，不能立刻被切走。
+      await _unarrange(plan);
+    } else if (deferred != null &&
+        _enabled &&
+        primary != null &&
+        !primary.advancePending) {
+      await primary.replaceNext(null);
+      _plan = deferred..reset();
+    }
+    await primary?.seek(position);
   }
 
   /// AB 循环只作用在出声的主实例上；换曲目时引擎显式关（新主实例收到的就是「关」）。
@@ -864,6 +999,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     await _dropPlan(disarm: false);
     _leftoverFadeStart = null;
     _handoff = null;
+    _deferred = null;
     await _primary?.stop();
   }
 

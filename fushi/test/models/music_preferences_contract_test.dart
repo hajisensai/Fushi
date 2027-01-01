@@ -9,6 +9,7 @@ import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
 import 'package:fushi/src/media/music/music_adopt_offers.dart'
     show MusicAdoptMode;
 import 'package:fushi/src/media/music/music_preferences.dart';
+import 'package:fushi/src/media/music/music_transition.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kKnownPreferenceKeys;
@@ -98,6 +99,7 @@ const Set<String> kExpectedMusicPreferenceKeys = <String>{
   'music_speed',
   'music_subsonic_servers',
   'music_subtitle_vocal_separation',
+  'music_transition_mode',
   'music_vgmdb_enabled',
   'music_visualizer_ai_theme_auto',
   'music_visualizer_background',
@@ -238,7 +240,8 @@ void main() {
         expect(target.musicVolume, 100.0);
         expect(target.musicSpeed, 1.0);
         expect(target.musicDsdPcmRate, 176400);
-        expect(target.musicCrossfadeMs, 0);
+        expect(target.musicTransitionMode, MusicTransitionMode.off);
+        expect(target.musicCrossfadeMs, kMusicDefaultCrossfadeMs);
         expect(target.musicCrossfadeContinuous, isFalse);
       }
     });
@@ -331,11 +334,12 @@ void main() {
         await music.setMusicVolume(75.0);
         await music.setMusicSpeed(1.25);
         await music.setMusicDsdPcmRate(352800);
+        await music.setMusicTransitionMode(MusicTransitionMode.smart);
         await music.setMusicCrossfadeMs(3000);
         await music.setMusicCrossfadeContinuous(true);
 
-        // Every written DB row matches the exact expected key set (all 73 writable keys;
-        // the 74th key `music_lyrics_blur_inactive` is legacy read-only).
+        // Every written DB row matches the exact expected key set (all 74 writable keys;
+        // the 75th key `music_lyrics_blur_inactive` is legacy read-only).
         final Map<String, String> allRows = await db.getAllPrefs();
         final Set<String> writtenMusicKeys = allRows.keys
             .where((String k) => k.startsWith('music_'))
@@ -480,6 +484,7 @@ void main() {
         expect(fresh.musicVolume, 75.0);
         expect(fresh.musicSpeed, 1.25);
         expect(fresh.musicDsdPcmRate, 352800);
+        expect(fresh.musicTransitionMode, MusicTransitionMode.smart);
         expect(fresh.musicCrossfadeMs, 3000);
         expect(fresh.musicCrossfadeContinuous, isTrue);
       },
@@ -552,6 +557,23 @@ void main() {
       },
     );
 
+    test('老用户的歌曲衔接：没存过三选一时按旧的交叉淡入时长推，不改写存储', () async {
+      final MusicPreferences music = MusicPreferences(repo);
+      expect(music.musicTransitionMode, MusicTransitionMode.off);
+      await repo.setPref('music_crossfade_ms', 6000);
+      expect(music.musicTransitionMode, MusicTransitionMode.crossfade);
+      expect(music.musicCrossfadeMs, 6000);
+      await repo.setPref('music_crossfade_ms', 0);
+      expect(music.musicTransitionMode, MusicTransitionMode.off);
+      // 选了「关」之后，留着的时长不再把它推回「交叉淡入」。
+      await repo.setPref('music_crossfade_ms', 6000);
+      await music.setMusicTransitionMode(MusicTransitionMode.off);
+      expect(music.musicTransitionMode, MusicTransitionMode.off);
+      // 认不出的值（以后的版本写的）按没存过处理。
+      await repo.setPref('music_transition_mode', 'something_new');
+      expect(music.musicTransitionMode, MusicTransitionMode.crossfade);
+    });
+
     test(
       'read-only snapshot allows reads and rejects writes with InvariantError',
       () async {
@@ -580,7 +602,7 @@ void main() {
     test(
       'every MusicPreferences key is registered and inventory invariants hold',
       () {
-        expect(kExpectedMusicPreferenceKeys, hasLength(74));
+        expect(kExpectedMusicPreferenceKeys, hasLength(75));
         for (final String key in kExpectedMusicPreferenceKeys) {
           expect(
             isKnownPreferenceKey(key),
@@ -629,6 +651,7 @@ void main() {
           'music_volume',
           'music_speed',
           'music_crossfade_ms',
+          'music_transition_mode',
           'music_eq_enabled',
           'music_play_opens_player',
           'music_adopt_discovered',

@@ -26,7 +26,10 @@ const Object _workCancelledKey = #fushiWorkCancelled;
 /// 当前工作的取消信号（[runCancellableWork] 里的代码，含它经操作目录、回调间接调到的）；
 /// 不在可取消的工作里为 null。建 AI 客户端时交给 `AiChatClient(cancelled: …)`。
 Future<void>? get currentWorkCancelled =>
-    Zone.current[_workCancelledKey] as Future<void>?;
+    switch (Zone.current[_workCancelledKey]) {
+      final Future<void> cancelled => cancelled,
+      _ => null,
+    };
 
 /// 跑 [body]，里面建的客户端都能从 [currentWorkCancelled] 接到 [cancelled]。嵌在另一件
 /// 可取消的工作里时，外面那件取消也算取消。[cancelled] 为 null 时直接跑。

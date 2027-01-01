@@ -347,6 +347,12 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   }) async => null;
 
   @override
+  Future<List<MinedFieldPreview>?> previewMinedCard({
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+  }) async => null;
+
+  @override
   Future<bool> updateNoteTypeStyling(String modelName, String css) =>
       _client.updateNoteTypeStyling(modelName, css);
 

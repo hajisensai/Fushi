@@ -54,7 +54,7 @@ class _Backend implements MusicOutputBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     openPlays.add(play);
@@ -66,7 +66,7 @@ class _Backend implements MusicOutputBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async {}
 
   @override

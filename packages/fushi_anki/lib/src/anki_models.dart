@@ -636,6 +636,7 @@ class AnkiSettings {
   final bool repositionRareFirst;
 
   /// 制卡成功后自动按词频重排该牌组的新卡（防抖批量、静默）。
+  /// 只管 Anki；Fushi 复习有自己的开关（偏好 `srs_auto_reposition`）。
   /// 默认关：它会在用户没有点任何按钮的情况下写 Anki 的新卡位置，
   /// 必须是显式选择而不是升级送的。仅 AnkiConnect 后端真正生效
   /// （[BaseAnkiRepository.supportsDeckReposition]）。

@@ -328,13 +328,14 @@ flutter_tester 有 94 个差 1 ULP，旧实现自己在两个宿主上也不一�
 |---|---|
 | `ffc_mana_start(post, port)` | 启动工作线程（幂等）；`post` = `NativeApi.postCObject`、`port` = `SendPort.nativePort`。换端口 = 旧 isolate 没了：它排队的任务丢掉、在跑的取消，事件只发提交者的端口 |
 | `ffc_mana_configure(ort, beat_this, htdemucs, threads, backend)` | 配置可选模型；有模型时经 `upscale::runtime` 接上本进程那份 ORT；`backend` 与超分同码（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK / 4 CUDA），失败退 CPU 并发一次 `EVENT_BACKEND_FALLBACK` |
-| `ffc_mana_submit(token, pcm, out, flags)` / `ffc_mana_cancel(token)` | 排队一首（44.1 kHz 立体声 s16le raw）/ 取消 |
+| `ffc_mana_submit(token, pcm, out, flags)` / `ffc_mana_cancel(token)` | 排队一首（44.1 kHz 立体声 s16le raw；带 `SUBMIT_MONO_22K` 时是 22.05 kHz 单声道，且不跑 htdemucs）/ 取消 |
 | `ffc_mana_analyze_file(pcm, out, flags)` | 同步分析（无头 / 测试） |
+| `ffc_mana_plan_transition(from, to, from_duration_ms, fallback_ms, *plan)` | 歌曲衔接「智能衔接」的选点：读两份 `.fma`，出一个衔接方案或退回原因（`mix_profile.rs` / `mix_plan.rs`，[设计](../../docs/specs/2027-01-01-music-smart-transition-design.md)） |
 | `ffc_mana_format_version()` / `ffc_mana_pipeline_version()` / `ffc_mana_last_error` | 版本与错误 |
 
 三步：DSP（总跑：包络、Ellis 动态规划跟拍、HPSS 鼓点）→ Beat This!（模型在时换拍点）→ htdemucs（模型在时
 换鼓点 / 人声，分离途中每秒左右写一次部分结果，`FLAG_STEMS_PARTIAL` + `stems_until_ms`），每步写一次完整结果。
-`.fma` 现为 v2（加重音段），读侧兼容 v1（重音按中性值）；旧管线版本的结果照样读、再补算。
+`.fma` 现为 v4（v2 加重音段、v3 加分开的两段中频、v4 加 100 ms 一帧的绝对响度），读侧兼容旧版；旧管线版本的结果照样读、再补算。
 模型（MIT）按需下载、不随包。真文件手动验证：
 `FUSHI_MANA_PCM=<s16le> [FUSHI_MANA_ORT=… FUSHI_MANA_BEAT_THIS=… FUSHI_MANA_HTDEMUCS=…] cargo test --profile quick --lib real_file_sanity -- --nocapture`。
 

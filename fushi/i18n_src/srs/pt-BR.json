@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Algumas pastas não puderam ser lidas: $paths",
   "srs_ankiconnect_hint": "Com o módulo de revisão ativo, ferramentas AnkiConnect (Yomitan, asbplayer e outras) podem usar http://127.0.0.1:$port como endereço do AnkiConnect para adicionar cartões direto à revisão do Fushi.",
   "srs_ankiconnect_title": "AnkiConnect para a revisão do Fushi",
+  "srs_auto_reposition_hint": "Só afeta os baralhos de revisão cujos cartões novos são ordenados por posição. Cerca de 30 segundos após o último cartão criado, os cartões novos do baralho são reordenados por frequência, com a mesma fonte da reordenação manual; as posições definidas à mão são substituídas. É independente da opção equivalente do Anki.",
+  "srs_auto_reposition_title": "Reordenar automaticamente os cartões novos por frequência após criar",
   "srs_browse_batch_actions": "Ações",
   "srs_browse_bury_toggle": "Ocultar / reexibir",
   "srs_browse_card_type_set": "Definir tipo de cartão",

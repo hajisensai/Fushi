@@ -541,6 +541,41 @@ void main() {
       );
     });
 
+    // BUG-7050：上限属于 mpv 配置，换到上限低的配置再换回来，用户的音量要还在。
+    test('lowering the limit never changes the wanted volume', () async {
+      final VideoPlayerController c = trackedVideoController();
+      addTearDown(c.dispose);
+      Future<void> limit(int max) =>
+          c.applyMpvConfig(VideoMpvConfig.defaults.copyWith(volumeMax: max));
+
+      await limit(200);
+      await c.setVolume(180);
+      await limit(100);
+      expect(c.requestedVolume, 100);
+      expect(c.wantedVolume, 180);
+
+      // 顶在上限上再加音量等于没动；静音来回也不改。
+      await c.adjustVolume(5);
+      expect(await c.toggleMute(), 0);
+      expect(await c.toggleMute(), 100);
+      expect(c.wantedVolume, 180);
+      await limit(200);
+      expect(c.requestedVolume, 180);
+
+      // 静音时换配置，取消静音按新上限出声。
+      await c.toggleMute();
+      await limit(150);
+      expect(await c.toggleMute(), 150);
+      await limit(200);
+      expect(c.requestedVolume, 180);
+
+      // 上限压着时用户自己调低，就是他的新选择。
+      await limit(100);
+      await c.setVolume(60);
+      await limit(200);
+      expect(c.requestedVolume, 60);
+    });
+
     // TODO-433：静音真生效 + 独立「静音前音量」字段，根因修复
     // ① 静音期间调音量不污染静音前音量 ② 取消静音恢复到静音前值
     // ③ 静音期间加音量从 0 起、正确解除静音。

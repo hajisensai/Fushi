@@ -11,6 +11,10 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.d
 Uint8List _golden() =>
     File('test/media/music/analysis/fixtures/golden.fma').readAsBytesSync();
 
+/// 同一份结果的 v3 布局（没有末尾的响度段）。
+Uint8List _goldenV3() =>
+    File('test/media/music/analysis/fixtures/golden_v3.fma').readAsBytesSync();
+
 /// 同一份结果的 v2 布局（没有分开的两段中频；Rust `reads_version_2_files_with_merged_mids` 读同一个文件）。
 Uint8List _goldenV2() =>
     File('test/media/music/analysis/fixtures/golden_v2.fma').readAsBytesSync();
@@ -37,7 +41,7 @@ void main() {
       expect(a.beatsPerBar, 3);
       expect(a.durationMs, 58);
       expect(a.pipelineVersion, 3);
-      expect(a.formatVersion, 3);
+      expect(a.formatVersion, 4);
       expect(a.beatTimesMs, <int>[0, 500, 1000, 1500]);
       expect(a.downbeatTimesMs, <int>[0, 1500]);
       expect(a.hitTimesMs, <int>[10, 510, 1010]);
@@ -91,6 +95,20 @@ void main() {
       expect(a.drumHits[1].strength, closeTo(0.5, 0.01));
     });
 
+    test('v4 只在末尾多一段响度：其余与 v3 读出来一样，截断在响度段里判无效', () {
+      final MusicAudioAnalysis v3 = MusicAudioAnalysis.tryParse(_goldenV3())!;
+      final MusicAudioAnalysis v4 = MusicAudioAnalysis.tryParse(_golden())!;
+      expect(v3.formatVersion, 3);
+      expect(v4.beatTimesMs, v3.beatTimesMs);
+      expect(v4.bpm, v3.bpm);
+      final Uint8List g = _golden();
+      expect(g.length, greaterThan(_goldenV3().length));
+      expect(
+        MusicAudioAnalysis.tryParse(Uint8List.sublistView(g, 0, g.length - 4)),
+        isNull,
+      );
+    });
+
     test('reads version-2 files with merged mids', () {
       final MusicAudioAnalysis a = MusicAudioAnalysis.tryParse(_goldenV2())!;
       expect(a.formatVersion, 2);
@@ -117,7 +135,7 @@ void main() {
       expect(a.beats.every((LyricVisualizerBeat b) => !b.hasAccents), isTrue);
       expect(a.beats[0].lowShare, closeTo(1 / 3, 1e-9));
       // 不认识的新布局照样拒。
-      final Uint8List future = Uint8List.fromList(_goldenV1())..[4] = 4;
+      final Uint8List future = Uint8List.fromList(_goldenV1())..[4] = 5;
       expect(MusicAudioAnalysis.tryParse(future), isNull);
     });
 

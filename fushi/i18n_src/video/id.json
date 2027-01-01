@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Tidak ada trek audio yang bisa dialihkan",
   "video_audio_track_fallback_muxed": "Stream audio ditolak; beralih ke stream kompatibel yang bersuara (kualitas lebih rendah)",
   "video_audio_track_load_failed": "Tidak dapat memuat stream audio — tidak ada suara. Sumber menolak akses; coba lagi nanti.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Trek audio: $label",
   "video_auto_play_next_cancel": "Batal",
   "video_auto_play_next_countdown": "Episode berikutnya dalam ${seconds}d",

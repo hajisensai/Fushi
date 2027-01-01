@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Değiştirilebilir ses parçası yok",
   "video_audio_track_fallback_muxed": "Ses akışı reddedildi; sesli uyumlu bir akışa geçildi (daha düşük kalite)",
   "video_audio_track_load_failed": "Ses akışı yüklenemedi; ses yok. Kaynak erişimi reddetti; daha sonra tekrar deneyin.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Ses izi: $label",
   "video_auto_play_next_cancel": "İptal",
   "video_auto_play_next_countdown": "Sonraki bölüm ${seconds} sn içinde",

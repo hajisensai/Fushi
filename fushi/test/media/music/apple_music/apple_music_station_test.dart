@@ -99,7 +99,7 @@ class _ExternalBackend implements MusicExternalQueueBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     log.add('open:${current.trackUid}+${next?.trackUid}');
@@ -109,7 +109,7 @@ class _ExternalBackend implements MusicExternalQueueBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async => log.add('next:${next?.trackUid}');
   @override
   Future<void> skipToNext() async => log.add('skip');
