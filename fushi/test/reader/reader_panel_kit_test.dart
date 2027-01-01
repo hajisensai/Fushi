@@ -107,19 +107,20 @@ void main() {
   testWidgets('material tabs scroll instead of truncating, selected revealed', (
     WidgetTester tester,
   ) async {
-    Widget host(String selected, double width) => _host(
-      SizedBox(
-        width: width,
-        child: ReaderPanelTabs<String>(
-          tabs: <ReaderPanelTab<String>>[
-            for (final String v in <String>['a', 'b', 'c', 'd', 'e', 'f'])
-              ReaderPanelTab<String>(value: v, label: 'Category $v'),
-          ],
-          selected: selected,
-          onChanged: (_) {},
-        ),
-      ),
-    );
+    Widget host(String selected, double width, {String prefix = 'Category '}) =>
+        _host(
+          SizedBox(
+            width: width,
+            child: ReaderPanelTabs<String>(
+              tabs: <ReaderPanelTab<String>>[
+                for (final String v in <String>['a', 'b', 'c', 'd', 'e', 'f'])
+                  ReaderPanelTab<String>(value: v, label: '$prefix$v'),
+              ],
+              selected: selected,
+              onChanged: (_) {},
+            ),
+          ),
+        );
     await tester.pumpWidget(host('a', 300));
     await tester.pumpAndSettle();
     for (final String v in <String>['a', 'f']) {
@@ -137,7 +138,7 @@ void main() {
     expect(find.text('Category f').hitTestable(), findsOneWidget);
 
     // 放得下时恰好铺满，不留可滚余量。
-    await tester.pumpWidget(host('a', 780));
+    await tester.pumpWidget(host('a', 780, prefix: ''));
     await tester.pumpAndSettle();
     final ScrollableState scroll = tester.state<ScrollableState>(
       find.descendant(

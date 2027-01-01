@@ -1879,7 +1879,8 @@ void main() {
     final Rect tabsRect = tester.getRect(
       find.descendant(
         of: find.byKey(const ValueKey<String>('video-settings-tabs')),
-        matching: find.byKey(const ValueKey<String>('reader_panel_tabs')),
+        // 量可见区：测试字体下七段放不下，整排在这个视口里横滚。
+        matching: find.byType(SingleChildScrollView),
       ),
     );
     expect(tabsRect.left, closeTo(28, 1.5));
