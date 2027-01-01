@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "Не просмотрено: $n",
   "media_server_items_empty": "Нет элементов",
   "media_server_items_load_failed": "Не удалось загрузить элементы с сервера",
-  "media_server_libraries_title": "Библиотеки",
+  "media_server_manage": "Управление серверами",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "Сменить маршрут",
   "media_server_row_view_all": "Показать все",

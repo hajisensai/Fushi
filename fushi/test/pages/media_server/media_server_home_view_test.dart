@@ -88,9 +88,13 @@ void main() {
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
-    expect(find.text(t.media_server_libraries_title), findsOneWidget);
+    // 左栏按类型分组列库，没有单独的「媒体库」大图网格。
+    expect(find.text(t.video_discovery_category_movie), findsOneWidget);
+    expect(find.text(t.video_discovery_category_tv), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('media-server-library-lib-movies')),
+      find.byKey(
+        const ValueKey<String>('media-server-rail-library-lib-movies'),
+      ),
       findsOneWidget,
     );
     expect(
@@ -241,7 +245,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.byKey(const ValueKey<String>('media-server-library-lib-movies')),
+      find.byKey(
+        const ValueKey<String>('media-server-rail-library-lib-movies'),
+      ),
       findsOneWidget,
     );
     expect(
@@ -278,19 +284,23 @@ void main() {
 
     expect(browser.listLibrariesCalls, 2);
     expect(
-      find.byKey(const ValueKey<String>('media-server-library-lib-movies')),
+      find.byKey(
+        const ValueKey<String>('media-server-rail-library-lib-movies'),
+      ),
       findsOneWidget,
     );
   });
 
-  testWidgets('点库卡进库网格（parentId = 库 id）', (WidgetTester tester) async {
+  testWidgets('点左栏的库：右侧就地换成片单，不跳页；点「首页」换回来', (WidgetTester tester) async {
     browser.libraries.add(movies);
     browser.children['lib-movies'] = fakeMovies(1);
 
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('media-server-library-lib-movies')),
+      find.byKey(
+        const ValueKey<String>('media-server-rail-library-lib-movies'),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -299,6 +309,191 @@ void main() {
     );
     expect(grid.parentId, 'lib-movies');
     expect(grid.title, '动画电影');
+    expect(grid.embedded, isTrue);
+    expect(
+      Navigator.of(tester.element(find.byType(MediaServerHomeView))).canPop(),
+      isFalse,
+      reason: '没有压新路由',
+    );
+    expect(
+      find.byKey(const ValueKey<String>('media-server-grid-card-movie-0')),
+      findsOneWidget,
+    );
+
+    // 刷新只重拉眼前的片单，不把用户踢回首页、不重取媒体库。
+    final int before = browser.requests.length;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('media-server-home-refresh')),
+    );
+    await tester.pumpAndSettle();
+    expect(browser.requests.length, greaterThan(before));
+    expect(browser.listLibrariesCalls, 1);
+    expect(find.byType(MediaServerGridView), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('media-server-rail-home')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaServerGridView), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('media-server-home-row-lib-movies')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('宽屏页头常驻搜索框：输入就地出结果，换词重搜，清空回到原来那一项', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    browser.libraries.add(movies);
+    browser.children['lib-movies'] = fakeMovies(1);
+    browser.searchResults.addAll(fakeMovies(2, prefix: 'hit'));
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('media-server-rail-library-lib-movies'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder field = find.byKey(
+      const ValueKey<String>('media-server-home-search-field'),
+    );
+    await tester.enterText(field, '猫');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '猫猫');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(
+      <String?>[
+        for (final FakePageRequest r in browser.requests)
+          if (r.kind == 'search') r.query,
+      ],
+      <String>['猫', '猫猫'],
+    );
+    expect(
+      find.byKey(const ValueKey<String>('media-server-grid-card-hit-0')),
+      findsOneWidget,
+    );
+
+    await tester.enterText(field, '');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<MediaServerGridView>(find.byType(MediaServerGridView))
+          .parentId,
+      'lib-movies',
+    );
+  });
+
+  testWidgets('矮窗里搜索首页 0 条但还有更多：自动续扫到命中，不停在骨架', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 420);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    browser.libraries.add(movies);
+    final List<MediaServerItem> hits = fakeMovies(1, prefix: 'hit');
+    browser.searchPager = (int start, int limit) => MediaServerPage(
+      items: start == 0 ? const <MediaServerItem>[] : hits,
+      totalCount: 61,
+      startIndex: start,
+      nextStartIndex: start == 0 ? 60 : 61,
+    );
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('media-server-home-search-field')),
+      '猫',
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('media-server-grid-card-hit-0')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('库内换排序重置分页，排序控件不重挂', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    browser.libraries.add(movies);
+    browser.children['lib-movies'] = fakeMovies(3);
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('media-server-rail-library-lib-movies'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder sort = find.byKey(
+      const ValueKey<String>('media-server-grid-sort'),
+    );
+    final Element before = tester.element(sort);
+    await tester.tap(
+      find.descendant(
+        of: sort,
+        matching: find.text(t.media_server_sort_date_added),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(browser.requests.last.sort, MediaServerSort.dateAdded);
+    expect(browser.requests.last.startIndex, 0);
+    expect(tester.element(sort), same(before));
+  });
+
+  testWidgets('点服务器名出菜单：切服务器 / 切线路 / 管理服务器', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final FakeMediaServerBrowser other = FakeMediaServerBrowser(
+      serverId: 'fake:other',
+      displayName: 'Other Server',
+      serverUrl: 'http://other:8096',
+    );
+    final List<String> log = <String>[];
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaServerHomeView(
+              session: MediaServerSession(
+                browser: browser,
+                play: (BuildContext _, MediaServerPlayRequest __) {},
+              ),
+              servers: <MediaServerBrowser>[browser, other],
+              onSwitchServer: (MediaServerBrowser b) => log.add(b.serverId),
+              routeUrls: const <String>[
+                'http://fake:8096',
+                'https://wan.example.com',
+              ],
+              onSwitchRoute: (BuildContext _, String url) => log.add(url),
+              onManageServers: () => log.add('manage'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> pick(Finder item) async {
+      await tester.tap(find.text('Fake Server').first);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    await pick(find.text('Other Server'));
+    await pick(find.text('https://wan.example.com'));
+    await pick(find.text(t.media_server_manage));
+    expect(log, <String>['fake:other', 'https://wan.example.com', 'manage']);
   });
 
   testWidgets('BUG-3329：最新行的电影短按进详情；继续观看里的电影短按直接续播', (
@@ -455,13 +650,11 @@ void main() {
         apple,
       );
       final Rect search = tester.getRect(
-        find.byKey(const ValueKey<String>('media-server-home-search')),
+        find.byKey(const ValueKey<String>('media-server-home-refresh')),
       );
       expect(search.top, greaterThanOrEqualTo(statusBar));
-      // 正文让位跟着页头实测高度走：「媒体库」标题不被页头盖住。
-      final Rect libraries = tester.getRect(
-        find.text(t.media_server_libraries_title),
-      );
+      // 正文让位跟着页头实测高度走：左栏 / 分段的「首页」不被页头盖住。
+      final Rect libraries = tester.getRect(find.text(t.nav_home).first);
       expect(libraries.top, greaterThanOrEqualTo(search.bottom));
     });
   }

@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "$n belum ditonton",
   "media_server_items_empty": "Tidak ada item",
   "media_server_items_load_failed": "Tidak dapat memuat item dari server",
-  "media_server_libraries_title": "Pustaka",
+  "media_server_manage": "Kelola server",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "Ganti rute",
   "media_server_row_view_all": "Lihat semua",

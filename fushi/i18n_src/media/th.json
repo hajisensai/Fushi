@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "ยังไม่ดู $n ตอน",
   "media_server_items_empty": "ไม่มีรายการ",
   "media_server_items_load_failed": "โหลดรายการจากเซิร์ฟเวอร์ไม่ได้",
-  "media_server_libraries_title": "คลัง",
+  "media_server_manage": "จัดการเซิร์ฟเวอร์",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "สลับเส้นทาง",
   "media_server_row_view_all": "ดูทั้งหมด",

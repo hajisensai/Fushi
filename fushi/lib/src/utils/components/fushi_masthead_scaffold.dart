@@ -90,6 +90,9 @@ const double kFushiMastheadRestOffset = 12;
 /// `titleInBody` 页头（一排裸图标）的行高：一个图标按钮的命中区。
 const double kFushiMastheadBareRowExtent = kMinInteractiveDimension;
 
+/// 页头常驻输入框（[FushiMastheadHeader.trailingField]）的最大宽。
+const double kFushiMastheadFieldWidth = 440;
+
 /// `titleRevealOffset` 给定时，页名从该偏移起在这段距离内淡入。
 const double _kTitleRevealDistance = kFushiMastheadBareRowExtent;
 
@@ -329,6 +332,8 @@ class FushiMastheadHeader extends StatelessWidget {
     this.dragKey,
     this.actions = const <Widget>[],
     this.badge,
+    this.onTitleTap,
+    this.trailingField,
     this.subtitle,
     this.bottom,
     this.titleTier = FushiPageTitleTier.page,
@@ -364,6 +369,14 @@ class FushiMastheadHeader extends StatelessWidget {
   /// 右侧动作（图标按钮原样；平铺，放不下按优先级收进「⋯」）。
   final List<Widget> actions;
   final FushiMastheadBadgeBuilder? badge;
+
+  /// 点页名（与 [badge] 里的菜单钮同一动作，如媒体服务器的「切换服务器」菜单）。
+  /// 只是给指针的捷径：键盘 / 读屏走 [badge] 里那枚真按钮。
+  final VoidCallback? onTitleTap;
+
+  /// 页名与动作组之间的常驻输入框（宽屏的页内搜索），最宽
+  /// [kFushiMastheadFieldWidth]。调用方自己决定窄窗下不给、改放一枚搜索图标。
+  final Widget? trailingField;
 
   /// 页名下一行。
   final Widget? subtitle;
@@ -443,6 +456,18 @@ class FushiMastheadHeader extends StatelessWidget {
     final FushiMastheadBadgeBuilder? badge = this.badge;
     final Widget? subtitle = this.subtitle;
     final Widget? bottom = this.bottom;
+    final VoidCallback? onTitleTap = this.onTitleTap;
+    final Widget tappableTitle = onTitleTap == null
+        ? titleBox
+        : MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onTap: onTitleTap,
+              child: titleBox,
+            ),
+          );
+    final Widget? field = trailingField;
     final Widget titleColumn = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -452,7 +477,7 @@ class FushiMastheadHeader extends StatelessWidget {
           // 中线。按底边对齐时比页名盒高的徽标会把页名整个往下推。
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Flexible(child: titleBox),
+            Flexible(child: tappableTitle),
             if (badge != null) ...<Widget>[
               const SizedBox(width: 12),
               _centerOnLine(anchor, badge(context, compact, p)),
@@ -467,11 +492,15 @@ class FushiMastheadHeader extends StatelessWidget {
         final double leadWidth = lead == null
             ? 0
             : kFushiMastheadActionExtent + 14;
+        final double fieldWidth = field == null
+            ? 0
+            : math.min(kFushiMastheadFieldWidth, constraints.maxWidth * 0.36);
         final double budget = math.max(
           0,
           constraints.maxWidth -
               leadWidth -
               14 -
+              (field == null ? 0 : fieldWidth + 14) -
               fushiHeaderTitleFloor(context, constraints.maxWidth),
         );
         return Row(
@@ -482,6 +511,10 @@ class FushiMastheadHeader extends StatelessWidget {
               const SizedBox(width: 14),
             ],
             Expanded(child: titleColumn),
+            if (field != null) ...<Widget>[
+              const SizedBox(width: 14),
+              SizedBox(width: fieldWidth, child: _centerOnLine(anchor, field)),
+            ],
             if (actions.isNotEmpty) ...<Widget>[
               const SizedBox(width: 14),
               ConstrainedBox(
@@ -668,6 +701,8 @@ class FushiMastheadFrame extends StatefulWidget {
     this.titleRevealOffset,
     this.leading,
     this.badge,
+    this.onTitleTap,
+    this.trailingField,
     this.subtitle,
     this.bottom,
     this.extendBodyBehindHeader = true,
@@ -695,6 +730,12 @@ class FushiMastheadFrame extends StatefulWidget {
   final ValueListenable<double>? titleRevealOffset;
   final Widget? leading;
   final FushiMastheadBadgeBuilder? badge;
+
+  /// 见 [FushiMastheadHeader.onTitleTap] / [FushiMastheadHeader.trailingField]。
+  /// 与 [badge] 一样只在 M3E 页头画：Apple 大标题导航栏的调用方把这两件事放进
+  /// [actions]。
+  final VoidCallback? onTitleTap;
+  final Widget? trailingField;
   final Widget? subtitle;
   final Widget? bottom;
 
@@ -1247,6 +1288,8 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
                 dragKey: widget.dragKey,
                 actions: widget.actions,
                 badge: widget.badge,
+                onTitleTap: widget.onTitleTap,
+                trailingField: widget.trailingField,
                 subtitle: widget.subtitle,
                 bottom: widget.bottom,
               ),
@@ -1454,6 +1497,9 @@ class FushiMastheadScaffold extends StatelessWidget {
     this.titleInBody = false,
     this.titleRevealOffset,
     this.leading,
+    this.badge,
+    this.onTitleTap,
+    this.trailingField,
     this.subtitle,
     this.bottom,
     this.extendBodyBehindHeader = true,
@@ -1486,6 +1532,11 @@ class FushiMastheadScaffold extends StatelessWidget {
   final Key? dragKey;
   final Widget? leading;
 
+  /// 见 [FushiMastheadFrame.badge] / [FushiMastheadFrame.onTitleTap]。
+  final FushiMastheadBadgeBuilder? badge;
+  final VoidCallback? onTitleTap;
+  final Widget? trailingField;
+
   /// 页名下一行（见 [FushiMastheadHeader.subtitle]）；[titleInBody] 时不画。
   final Widget? subtitle;
   final Widget? bottom;
@@ -1512,6 +1563,9 @@ class FushiMastheadScaffold extends StatelessWidget {
         titleInBody: titleInBody,
         titleRevealOffset: titleRevealOffset,
         leading: leading,
+        badge: badge,
+        onTitleTap: onTitleTap,
+        trailingField: trailingField,
         subtitle: subtitle,
         bottom: bottom,
         extendBodyBehindHeader: extendBodyBehindHeader,

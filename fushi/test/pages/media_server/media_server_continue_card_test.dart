@@ -346,7 +346,7 @@ void main() {
       );
       expect(
         watched.subtitle,
-        '${t.video_stat_completed} · 2020 · ${t.collection_relation_movie}',
+        '${t.video_stat_completed} · 2020 · ${t.shelf_block_video_kind_movie}',
       );
       expect(watched.completed, isTrue);
     });
@@ -470,7 +470,10 @@ void main() {
       find.descendant(of: card, matching: find.byType(AspectRatio)).first,
     );
     // 封面即卡片（shelfCoverCard）的透明卡边仍占 1px 描边宽，缩略图比卡槽窄 2。
-    expect(thumb.width, closeTo(kMediaServerContinueCardWidth, 2));
+    expect(
+      thumb.width,
+      closeTo(mediaServerContinueCardWidth(tester.element(card)), 2),
+    );
     expect(thumb.width / thumb.height, closeTo(16 / 9, 0.01));
     expect(find.descendant(of: card, matching: find.text('葬送的芙莉莲')), findsOne);
     final ShelfCardMeta meta = tester.widget(
