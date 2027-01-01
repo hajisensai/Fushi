@@ -110,9 +110,21 @@ void main() {
 
     // The bundle is made before any test runs: without one of these there is no
     // green suite, whatever it reads.
-    test('an asset, font, directory, license or shader a pubspec names '
-        'is gone', () async {
-      c.write('fushi/pubspec.yaml', '''
+    // 一种资源一条用例：每看一次要开好几个 git，全放一条里在慢的机器上跑不进时限。
+    group('what a pubspec names', () {
+      const List<String> named = <String>[
+        'fushi/assets/one.txt',
+        'fushi/assets/deep/x.txt',
+        'fushi/assets/2.0x/scaled.png',
+        'fushi/shaders/a.frag',
+        'fushi/assets/f.ttf',
+        'packages/eng/lib/data/of_eng.txt',
+        'packages/eng/data/own.txt',
+        'packages/eng/L2',
+      ];
+
+      setUp(() {
+        c.write('fushi/pubspec.yaml', '''
 name: fushi
 flutter:
   assets:
@@ -128,34 +140,30 @@ flutter:
       fonts:
         - asset: assets/f.ttf
 ''');
-      c.write(
-        'packages/eng/pubspec.yaml',
-        'name: eng\nflutter:\n  assets: [data/own.txt]\n  licenses: [L2]\n',
-      );
-      final List<String> named = <String>[
-        'fushi/assets/one.txt',
-        'fushi/assets/deep/x.txt',
-        'fushi/assets/2.0x/scaled.png',
-        'fushi/shaders/a.frag',
-        'fushi/assets/f.ttf',
-        'packages/eng/lib/data/of_eng.txt',
-        'packages/eng/data/own.txt',
-        'packages/eng/L2',
-      ];
+        c.write(
+          'packages/eng/pubspec.yaml',
+          'name: eng\nflutter:\n  assets: [data/own.txt]\n  licenses: [L2]\n',
+        );
+        for (final String f in named) {
+          c.write(f, '1');
+        }
+      });
+
       for (final String f in named) {
-        c.write(f, '1');
+        test('$f is gone', () => changes(() => c.delete(f)));
       }
-      for (final String f in named) {
-        await changes(() => c.delete(f));
-        c.write(f, '1');
-      }
+
       // What is in them only whoever reads it depends on; not so a shader.
-      await changes(
-        () => c.write('fushi/assets/one.txt', 'edited'),
-        changed: false,
-      );
-      await changes(() => c.write('fushi/shaders/a.frag', 'edited'));
-      await changes(() => c.write('fushi/shaders/included.glsl', '1'));
+      test('an asset is edited', () async {
+        await changes(
+          () => c.write('fushi/assets/one.txt', 'edited'),
+          changed: false,
+        );
+      });
+      test('a shader is edited, or what it may include', () async {
+        await changes(() => c.write('fushi/shaders/a.frag', 'edited'));
+        await changes(() => c.write('fushi/shaders/included.glsl', '1'));
+      });
     });
 
     test('assets nobody can read off a pubspec: no key', () async {
