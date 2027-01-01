@@ -703,6 +703,81 @@ void main() {
   });
 
   group('test jobs', () {
+    test('a batch ended at its limit: the suite that hung is red and not run '
+        'again, those without a turn are (2027-01-01: three machines, ten '
+        'minutes each)', () async {
+      makeRepo();
+      Map<String, Object?> test_(
+        int id,
+        int suite,
+        int ms,
+      ) => <String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{'id': id, 'name': 'waits', 'suiteID': suite},
+        'time': ms,
+      };
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          h
+            ..remoteBatch('t2', 'cloud-2', <int>[
+              for (final SchedUnit u in units) u.id,
+            ])
+            ..emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRemoteStarted(
+            task: 't1',
+            node: 'cloud-1',
+            slot: 0,
+            units: h.unitIds,
+          ),
+        );
+        for (final Map<String, Object?> e in <Map<String, Object?>>[
+          <String, Object?>{'type': 'start', 'time': 0},
+          <String, Object?>{
+            'type': 'suite',
+            'suite': <String, Object?>{'id': 0, 'path': '/w/test/a_test.dart'},
+            'time': 1,
+          },
+          test_(1, 0, 35000),
+          <String, Object?>{
+            'type': 'testDone',
+            'testID': 1,
+            'result': 'error',
+            'hidden': false,
+            'skipped': false,
+            'time': 609000,
+          },
+        ]) {
+          h.emit(SchedRemoteLine('t1', jsonEncode(e)));
+        }
+        h
+          ..emit(
+            const SchedRemoteDone(
+              task: 't1',
+              node: 'cloud-1',
+              exitCode: 143,
+              ran: Duration(minutes: 10),
+              infra: 'timed out after 10 min and was killed',
+            ),
+          )
+          ..emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), kHeavyRedExit);
+      final FakeHandle h = client.handles.single;
+      expect(
+        <String>[
+          for (final ({List<SchedUnit> units, Map<int, String> avoid}) m
+              in h.mores)
+            for (final SchedUnit u in m.units) u.path,
+        ],
+        <String>['test/b_test.dart', 'test/c_test.dart', 'test/d_test.dart'],
+        reason: 'not the one that hung',
+      );
+      expect(runLog(), contains('test/a_test.dart HUNG at "waits"'));
+      expect(printed.join('\n'), contains('It hung: still running after'));
+    });
+
     test('code that does not compile ends the job at the first suite that '
         'says so; a gate waits for every suite (2027-01-01: 389 machine '
         'minutes for one line)', () async {
@@ -2121,6 +2196,164 @@ void main() {
         }
       });
     }
+
+    test('a coverage batch ended at its time limit runs again whole: its '
+        'coverage was never written', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(
+        infra: 'timed out after 10 min',
+        infraAfterTests: true,
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(
+            units.map((SchedUnit u) => u.path),
+            unorderedEquals(local.started.single.files),
+          );
+          h
+            ..remoteBatch('r1', 'self-mac', <int>[
+              for (final SchedUnit u in units) u.id,
+            ])
+            ..emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(coverage: true), local: local), 0);
+      expect(client.handles.single.mores, hasLength(1));
+    });
+
+    /// Batch [task] of [ids] on [node], ended at its limit when only the first
+    /// suite was through.
+    void endedBatch(FakeHandle h, String task, String node, List<int> ids) {
+      h.emit(SchedRemoteStarted(task: task, node: node, slot: 0, units: ids));
+      for (final Map<String, Object?> e in <Map<String, Object?>>[
+        <String, Object?>{'type': 'start', 'time': 0},
+        <String, Object?>{
+          'type': 'suite',
+          'suite': <String, Object?>{'id': 0, 'path': h.pathOf(ids.first)},
+          'time': 1,
+        },
+        <String, Object?>{
+          'type': 'group',
+          'group': <String, Object?>{
+            'id': 50,
+            'suiteID': 0,
+            'parentID': null,
+            'testCount': 1,
+          },
+          'time': 1,
+        },
+        <String, Object?>{
+          'type': 'testStart',
+          'test': <String, Object?>{'id': 1, 'name': 'works', 'suiteID': 0},
+          'time': 2,
+        },
+        <String, Object?>{
+          'type': 'testDone',
+          'testID': 1,
+          'result': 'success',
+          'hidden': false,
+          'skipped': false,
+          'time': 3,
+        },
+        <String, Object?>{'type': 'done', 'success': false, 'time': 600000},
+      ]) {
+        h.emit(SchedRemoteLine(task, jsonEncode(e)));
+      }
+      h.emit(
+        SchedRemoteDone(
+          task: task,
+          node: node,
+          exitCode: 143,
+          ran: const Duration(minutes: 10),
+          infra: 'timed out after 10 min and was killed',
+        ),
+      );
+    }
+
+    test('a retry ended at its limit hands the batch held for it on to the '
+        'next one', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(
+        stalled: true,
+        infra: 'suite load stalled (test/c_test.dart) and was killed',
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          final List<int> ids = <int>[for (final SchedUnit u in units) u.id];
+          if (h.mores.length == 1) {
+            expect(ids, hasLength(2));
+            endedBatch(h, 'r1', 'self-mac', ids);
+            return;
+          }
+          expect(ids, hasLength(1));
+          expect(avoid, <int, String>{ids.single: 'self-mac'});
+          h
+            ..remoteBatch('r2', 'cloud-2', ids)
+            ..emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(printed.last, contains('PASSED - 4 of 4 suites, 4 tests'));
+      expect(
+        batches().where(
+          (Map<String, Object?> b) => b['purpose'] == 'recovered',
+        ),
+        hasLength(1),
+      );
+    });
+
+    test(
+      'a re-run without a turn in its batch is still the re-run of its red',
+      () async {
+        makeRepo();
+        final Set<String> red = <String>{
+          'test/a_test.dart',
+          'test/b_test.dart',
+        };
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            final List<int> ids = <int>[for (final SchedUnit u in units) u.id];
+            if (ids.isEmpty) return;
+            switch (h.mores.where((m) => m.units.isNotEmpty).length) {
+              case 1:
+                expect(ids, hasLength(2));
+                endedBatch(h, 'r1', 'cloud-2', ids);
+              case 2:
+                expect(ids, hasLength(1));
+                h.remoteBatch('r2', 'cloud-3', ids, red: red);
+              default:
+                h.emit(SchedUnplaceable(units: ids, why: 'no more machines'));
+            }
+          };
+          h.remoteBatch('t1', 'cloud-1', h.unitIds, red: red);
+        });
+        expect(await runTest(client, spec()), kHeavyRedExit);
+        expect(
+          runLog(),
+          contains('re-run of test/b_test.dart (red on cloud-1): redOnBoth'),
+        );
+        expect(
+          batches().where((Map<String, Object?> b) => b['purpose'] == 'retry'),
+          isEmpty,
+        );
+      },
+    );
 
     test('a batch that timed out goes to another node, whatever its suites '
         'say of their test process', () async {

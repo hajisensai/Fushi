@@ -7420,6 +7420,80 @@ void main() {
       expect(p.statusLines().first, contains(kSchedPrivateRemoteWhy));
     });
 
+    test(
+      'a batch ended at its time limit is over, once, and its job says '
+      'whose the time was (2027-01-01: fourteen went on to another machine)',
+      () async {
+        final _FakeRemote one = _FakeRemote('r1')
+          ..says.add('{"type":"start","time":0}')
+          ..runFault = () => 'timed out after 10 min and was killed';
+        final SchedDaemon d = await startDaemon(
+          remotes: <SchedRemote>[one, _FakeRemote('r2')],
+          place:
+              (
+                SchedWorld w, {
+                SchedWorldExtras extras = const SchedWorldExtras(),
+              }) => <SchedPlacement>[
+                for (final SchedPlacement p in schedPlace(w, extras: extras))
+                  if (p.node == 'r1') p,
+              ],
+        );
+        final SchedClient c = await connect();
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(2, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        final int runs = one.runCount;
+        expect(
+          ev.whereType<SchedRemoteDone>().map((SchedRemoteDone e) => e.infra),
+          everyElement('timed out after 10 min and was killed'),
+        );
+        expect(ev.whereType<SchedRemoteDone>(), hasLength(runs));
+        expect(ev.whereType<SchedRemoteLost>(), isEmpty);
+        final List<String> status = d.statusLines();
+        final int at = status.indexWhere(
+          (String l) => l.startsWith('machine time by checkout'),
+        );
+        expect(at, isNonNegative);
+        expect(status[at + 1], contains('machine min ='));
+        // Kept as tasks end, not read again for every submission.
+        File('${d.stateDir.path}/tasks.jsonl').deleteSync();
+        expect(d.statusLines(), contains(status[at + 1]));
+      },
+    );
+
+    for (final bool hung in <bool>[true, false]) {
+      test('a batch ended at its time limit speaks against the machine only if '
+          'no test hung ($hung)', () async {
+        final _FakeRemote one = _FakeRemote('r1')
+          ..says.addAll(<String>[
+            '{"type":"start","time":0}',
+            '{"suite":{"id":0,"path":"/w/test/u0_test.dart"},'
+                '"type":"suite","time":1}',
+            '{"test":{"id":1,"name":"waits","suiteID":0},'
+                '"type":"testStart","time":${hung ? 2000 : 590000}}',
+            '{"testID":1,"result":"error","hidden":false,"skipped":false,'
+                '"type":"testDone","time":600000}',
+          ])
+          ..runFault = () => 'timed out after 10 min and was killed';
+        await startDaemon(remotes: <SchedRemote>[one]);
+        final SchedClient c = await connect();
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(one.runCount, 1);
+        expect(
+          SchedRemoteNodeStore(
+            Directory('${tmp.path}/remote-nodes'),
+            node: 'r1',
+            address: 'fake:r1',
+          ).read().state.infraStreak,
+          hung ? 0 : 1,
+        );
+      });
+    }
+
     test('an analyze of the whole app from a change branch ends at once when '
         'its client is too old to ask itself; not a directory, not an '
         'integration branch', () async {

@@ -1185,6 +1185,7 @@ _Json? _encode(SchedJobEvent e) => switch (e) {
     'node': e.node,
     'code': e.exitCode,
     'ms': e.ran.inMilliseconds,
+    'infra': ?e.infra,
   },
   SchedRemoteLost() => <String, Object?>{
     't': 'lost',
@@ -1220,6 +1221,7 @@ SchedJobEvent _decode(_Json j) {
       node: node(),
       exitCode: j['code']! as int,
       ran: Duration(milliseconds: j['ms']! as int),
+      infra: j['infra'] as String?,
     ),
     'lost' => SchedRemoteLost(task: task(), node: node(), why: why()),
     'no' => SchedUnplaceable(

@@ -56,6 +56,7 @@ import '../test_flow/dist_plan.dart'
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import '../test_flow/step_processes.dart' show StepProcesses;
+import '../test_flow/hung_tests.dart' show kBatchTimedOut;
 import 'sched_cloud_box.dart' show kCloudNotSentExit, kCloudSending;
 import 'sched_batch_logs.dart';
 import 'sched_model.dart' show schedSlotLabel;
@@ -1843,7 +1844,7 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
     final Timer limit = Timer(timeout, () {
       unawaited(
         end(
-          'timed out after ${timeout.inSeconds >= 120 ? '${timeout.inMinutes} min' : '${timeout.inSeconds}s'} '
+          '$kBatchTimedOut ${timeout.inSeconds >= 120 ? '${timeout.inMinutes} min' : '${timeout.inSeconds}s'} '
           'and was killed',
         ),
       );
