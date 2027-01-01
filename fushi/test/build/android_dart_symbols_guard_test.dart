@@ -120,7 +120,7 @@ void main() {
       expect(s['uses'], startsWith('actions/upload-artifact@'));
       expect(
         s['with']['name'],
-        r"android-dart-symbols-${{ steps.channel.outputs.release_sequence }}"
+        r'android-dart-symbols-${{ steps.channel.outputs.release_sequence }}'
         r"${{ inputs.part != 'combined' && format('-{0}', inputs.part) || '' }}",
       );
       expect(s['with']['path'], 'fushi/build/android-dart-symbols/');
