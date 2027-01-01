@@ -7,6 +7,7 @@ import 'package:drift/drift.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcBgraEncoding;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_content_restore.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -80,6 +81,27 @@ class PdfImporter {
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
     int? sourceId,
   }) async {
+    final BookImportLanding landing = await landFromPath(
+      db: db,
+      filePath: filePath,
+      fileName: fileName,
+      title: title,
+      policy: policy,
+      sourceId: sourceId,
+    );
+    return landing.bookKey;
+  }
+
+  /// [importFromPath]，并说明落到的是新建的行还是就地恢复的原有行（同
+  /// [EpubImporter.landFromPath]）：导入之后还要转成漫画等、失败要撤的调用方用它。
+  static Future<BookImportLanding> landFromPath({
+    required FushiDatabase db,
+    required String filePath,
+    required String fileName,
+    required String title,
+    DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    int? sourceId,
+  }) async {
     // 跳过策略（批量 / 后台）先判重再开 PDF：已在库的卷不再白白打开文档、栅格化封面。
     await precheckSkippedDuplicate(
       db: db,
@@ -100,19 +122,17 @@ class PdfImporter {
       await document.dispose();
     }
 
-    return recordBookImportSource(
-      db,
-      path: filePath,
-      bookKey: await persistRendered(
-        db: db,
-        filePath: filePath,
-        title: title,
-        policy: policy,
-        pageCount: pageCount,
-        coverPng: coverPng,
-        sourceId: sourceId,
-      ),
+    final BookImportLanding landing = await persistRendered(
+      db: db,
+      filePath: filePath,
+      title: title,
+      policy: policy,
+      pageCount: pageCount,
+      coverPng: coverPng,
+      sourceId: sourceId,
     );
+    await recordBookImportSource(db, path: filePath, bookKey: landing.bookKey);
+    return landing;
   }
 
   /// [importFromPath] 的落盘落库段（PDF 已打开过、页数与封面字节已在手）。
@@ -128,7 +148,7 @@ class PdfImporter {
   ///
   /// 公开只为测试（PDF 栅格化要 pdfium，单测里起不来）。
   @visibleForTesting
-  static Future<String> persistRendered({
+  static Future<BookImportLanding> persistRendered({
     required FushiDatabase db,
     required String filePath,
     required String title,
@@ -232,7 +252,11 @@ class PdfImporter {
             },
       );
       // 就地恢复不是新导入：不写「added」活动事件。
-      if (placed.restored) return placed.bookKey;
+      final BookImportLanding landing = BookImportLanding(
+        bookKey: placed.bookKey,
+        restored: placed.restored,
+      );
+      if (landing.restored) return landing;
 
       // 与 EpubImporter 一致：写一条「added」活动事件喂首页时间轴。best-effort。
       try {
@@ -247,7 +271,7 @@ class PdfImporter {
         engineLog.log('PdfImporter.addActivityEvent', e, StackTrace.current);
       }
 
-      return placed.bookKey;
+      return landing;
     } catch (e) {
       // 回滚：删掉可能已插入的行，以及**本次自己建的**目录——暂存目录，和已经落位
       // 但行没插成的书目录。别人的目录（活行的、孤儿的）从头到尾没被写过。

@@ -62,7 +62,7 @@ DiscoveryDomainImporters buildProductionDiscoveryImporters({
     transcribeAudiobook: transcribeAudiobook,
     importMangaArchive: (String archivePath) =>
         importDiscoveryMangaArchive(db, archivePath),
-    importMangaPdf: (String filePath) => guardDiscoveryPdfImport(
+    importMangaPdf: (String filePath) => guardDiscoveryImport(
       () => importMangaFromPdf(
         db: db,
         pdfPath: filePath,

@@ -62,6 +62,7 @@
   "discovery_column_seeders": "Seeder",
   "discovery_column_size": "Kích thước",
   "discovery_content_hint_manga": "Nghi là manga",
+  "discovery_download_as_book": "Import as a book instead",
   "discovery_download_challenge_hint": "Đang hoàn tất xác minh của trang. Tải xuống sẽ tự bắt đầu khi xác minh thành công.",
   "discovery_download_challenge_open_browser": "Mở trong trình duyệt",
   "discovery_download_challenge_required": "Trang yêu cầu xác minh người dùng",

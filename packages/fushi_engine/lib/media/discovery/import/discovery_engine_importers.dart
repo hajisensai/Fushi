@@ -30,23 +30,22 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
+import 'package:fushi_engine/media/manga/manga_storage.dart'
+    show MangaImportException;
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart'
     show PdfDocumentUnreadableException, PdfiumUnavailableException;
 
 /// EPUB：`EpubImporter.importFromPath`。
-Future<String?> importDiscoveryEpub(FushiDatabase db, String filePath) async {
-  try {
-    return await EpubImporter.importFromPath(
-      db: db,
-      filePath: filePath,
-      fileName: discoveryImportFileName(filePath),
-      policy: const DuplicatePolicy.skip(),
+Future<String?> importDiscoveryEpub(FushiDatabase db, String filePath) =>
+    guardDiscoveryImport(
+      () => EpubImporter.importFromPath(
+        db: db,
+        filePath: filePath,
+        fileName: discoveryImportFileName(filePath),
+        policy: const DuplicatePolicy.skip(),
+      ),
     );
-  } on DuplicateImportCancelledException {
-    return null;
-  }
-}
 
 /// 文本：`TextToEpub.convert` → `EpubImporter.import`（与书导入对话框同路）。
 Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
@@ -71,7 +70,7 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
 
 /// PDF：`PdfImporter.importFromPath`，同名已在库跳过（返回 null）。
 Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) =>
-    guardDiscoveryPdfImport(
+    guardDiscoveryImport(
       () => PdfImporter.importFromPath(
         db: db,
         filePath: filePath,
@@ -81,18 +80,21 @@ Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) =>
       ),
     );
 
-/// 自动入库一份 PDF 的失败分类（当书、当漫画同一套）：同名跳过返回 null。
+/// 自动入库一份 EPUB / PDF / 漫画图包的失败分类（当书、当漫画同一套）：同名跳过返回 null。
 ///
 /// 确定性失败在这里分类成 [DiscoveryImportBlockedException]（下载管线据此落终态、不进退避重试）：
 /// - 本宿主没有 PDFium（钩子不适用 / 动态库加载失败）→ [DiscoveryImportBlocker.unsupportedOnThisHost]；
 /// - PDF 本身打不开（损坏 / 加密 / 没有页，[PdfDocumentUnreadableException]）→
-///   [DiscoveryImportBlocker.documentUnreadable]。
+///   [DiscoveryImportBlocker.documentUnreadable]；EPUB / 图包结构损坏（[FormatException]）、
+///   图包里没有可用的页（其余 [MangaImportException]）同此；
+/// - 当漫画导入的 EPUB 是文字书 → [DiscoveryImportBlocker.notManga]；
+/// - 加密图包没拿到口令 → [DiscoveryImportBlocker.archivePasswordRequired]。
 /// 其余异常（磁盘写满、数据库忙）原样抛，由调用方按可重试处理。
-Future<String?> guardDiscoveryPdfImport(
-  Future<String> Function() importPdf,
+Future<String?> guardDiscoveryImport(
+  Future<String> Function() importDocument,
 ) async {
   try {
-    return await importPdf();
+    return await importDocument();
   } on DuplicateImportCancelledException {
     return null;
   } on PdfiumUnavailableException catch (e) {
@@ -105,6 +107,25 @@ Future<String?> guardDiscoveryPdfImport(
       DiscoveryImportBlocker.documentUnreadable,
       e.reason,
     );
+  } on MangaArchiveNotMangaException catch (e) {
+    throw DiscoveryImportBlockedException(
+      DiscoveryImportBlocker.notManga,
+      e.message,
+    );
+  } on MangaArchivePasswordException {
+    throw const DiscoveryImportBlockedException(
+      DiscoveryImportBlocker.archivePasswordRequired,
+    );
+  } on MangaImportException catch (e) {
+    throw DiscoveryImportBlockedException(
+      DiscoveryImportBlocker.documentUnreadable,
+      e.message,
+    );
+  } on FormatException catch (e) {
+    throw DiscoveryImportBlockedException(
+      DiscoveryImportBlocker.documentUnreadable,
+      e.message,
+    );
   }
 }
 
@@ -115,18 +136,14 @@ Future<String?> guardDiscoveryPdfImport(
 Future<String?> importDiscoveryMangaArchive(
   FushiDatabase db,
   String archivePath,
-) async {
-  try {
-    return await MangaArchiveImporter.importArchive(
-      db: db,
-      archivePath: archivePath,
-      title: discoveryImportStem(archivePath),
-      policy: const DuplicatePolicy.skip(),
-    );
-  } on DuplicateImportCancelledException {
-    return null;
-  }
-}
+) => guardDiscoveryImport(
+  () => MangaArchiveImporter.importArchive(
+    db: db,
+    archivePath: archivePath,
+    title: discoveryImportStem(archivePath),
+    policy: const DuplicatePolicy.skip(),
+  ),
+);
 
 /// 有声书：正文（EPUB/文本）先入库拿 bookKey，再 `alignAndPersistAudiobook`
 /// （与对话框 `_importEpubWithAlignment` 同路，进度/文案省略）。

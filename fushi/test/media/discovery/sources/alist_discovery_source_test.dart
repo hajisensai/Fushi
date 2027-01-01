@@ -23,6 +23,43 @@ AListDiscoverySource _source(MockClient client) => AListDiscoverySource(
 );
 
 void main() {
+  test('mangaOption：EPUB / PDF 可选当漫画；漫画页里列出来的默认就按漫画导入', () async {
+    final AListDiscoverySource source = _source(
+      MockClient(
+        (http.Request request) async => _json(<String, dynamic>{
+          'code': 200,
+          'message': 'success',
+          'data': <String, dynamic>{
+            'content': <Map<String, dynamic>>[
+              for (final String name in <String>['a.epub', 'b.PDF', 'c.cbz'])
+                <String, dynamic>{'name': name, 'is_dir': false, 'size': 1},
+            ],
+            'total': 3,
+          },
+        }),
+      ),
+    );
+    Future<List<DiscoveryMangaOption>> options(DiscoveryMediaKind kind) async {
+      final ProviderBatchResult<DiscoveryResultPage> result = await source
+          .browse(DiscoveryRequest(kind: kind, path: '/'));
+      return <DiscoveryMangaOption>[
+        for (final DiscoveryEntry e in result.items.single.entries)
+          (e as DiscoveryResourceItem).mangaOption,
+      ];
+    }
+
+    expect(await options(DiscoveryMediaKind.novel), <DiscoveryMangaOption>[
+      DiscoveryMangaOption.offered,
+      DiscoveryMangaOption.offered,
+      DiscoveryMangaOption.unavailable,
+    ]);
+    expect(await options(DiscoveryMediaKind.manga), <DiscoveryMangaOption>[
+      DiscoveryMangaOption.chosen,
+      DiscoveryMangaOption.chosen,
+      DiscoveryMangaOption.unavailable,
+    ]);
+  });
+
   test('browse:目录/文件分形,分页由 total 决定,文件 payload 留待 resolve', () async {
     Map<String, dynamic>? capturedBody;
     final AListDiscoverySource source = _source(

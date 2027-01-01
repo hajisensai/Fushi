@@ -62,6 +62,7 @@
   "discovery_column_seeders": "Seeders",
   "discovery_column_size": "Grootte",
   "discovery_content_hint_manga": "Vermoedelijke manga",
+  "discovery_download_as_book": "Import as a book instead",
   "discovery_download_challenge_hint": "De verificatie van de site wordt voltooid. De download start automatisch zodra die is geslaagd.",
   "discovery_download_challenge_open_browser": "Openen in browser",
   "discovery_download_challenge_required": "Site vereist menselijke verificatie",

@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
+import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -240,6 +241,36 @@ void main() {
     );
     final EpubBookRow? book = await db.getEpubBook(audiobooks.single.bookKey);
     expect(book?.sourceId, isNotNull);
+  });
+
+  test('同名书的文件已丢：扫描把正文换进原条目，对齐失败不删用户那一行（BUG-7041）', () async {
+    final File txt = File(p.join(tmp.path, 'neko.txt'))
+      ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n');
+    final Uint8List epub = await TextToEpub.convert(
+      file: txt,
+      title: 'Neko',
+      language: BookLanguageEvidence.none,
+      split: TextBookSplit.byChapter,
+    );
+    final String bookKey = await EpubImporter.import(
+      db: db,
+      bytes: epub,
+      fileName: 'Neko.epub',
+    );
+    final EpubBookRow before = (await db.getEpubBook(bookKey))!;
+    Directory(
+      rootRegistry.localPathOrEmpty(before.extractDir),
+    ).deleteSync(recursive: true);
+
+    _write(p.join(root.path, 'Neko', 'Neko.epub'), epub);
+    _writeText(p.join(root.path, 'Neko', 'neko.srt'), _kSrt);
+    _write(p.join(root.path, 'Neko', 'neko.mp3'));
+    // 有声书持久目录的位置被一个文件占着：正文落库之后，对齐落盘这一步失败。
+    _write((await AudiobookStorage.persistDirOf(bookKey)).path);
+    final ScanSummary summary = await scan();
+
+    expect(summary.errors, isNotEmpty);
+    expect((await db.getEpubBook(bookKey))?.uid, before.uid);
   });
 
   test('书目录删掉后重扫回收那本，留下的照旧；持久目录一并回收、库根音频不碰', () async {

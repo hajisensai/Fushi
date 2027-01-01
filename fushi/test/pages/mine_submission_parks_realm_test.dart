@@ -58,6 +58,22 @@ void main() {
     c.dismissAt(0);
     expect(c.parkedRealms, isEmpty);
   });
+
+  testWidgets('页面拆掉后不再算挂着：弹窗栈取不到它', (WidgetTester tester) async {
+    final DictionaryPopupController c = DictionaryPopupController(
+      lowMemory: true,
+    );
+    addTearDown(c.dispose);
+    final DictionaryPopupEntry entry = open(c);
+    final _RealmState realm = await mount(tester, entry.webViewKey);
+    realm.busy = Completer<void>().future;
+    expect(entry.webViewKey.mountedRealm, same(realm));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(entry.webViewKey.mountedRealm, isNull);
+    c.dismissAt(0);
+    expect(c.parkedRealms, isEmpty);
+  });
 }
 
 class _Realm extends ConsumerStatefulWidget {

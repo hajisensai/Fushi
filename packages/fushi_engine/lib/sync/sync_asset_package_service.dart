@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/dictionary/dictionary_install.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart'
@@ -1136,7 +1137,7 @@ class SyncAssetPackageService {
             BookLanguageEvidence.none,
             sampleText: <String>[for (final AudioCue cue in bodyCues) cue.text],
           );
-    final String? createdBodyKey = priorBody != null
+    final BookImportLanding? landedBody = priorBody != null
         ? null
         : await importGeneratedSubtitleBody(
             db: _db,
@@ -1148,7 +1149,7 @@ class SyncAssetPackageService {
             audioPaths: playableAudioPaths,
             policy: const DuplicatePolicy.suffix(),
           );
-    final String bodyKey = priorBody?.bookKey ?? createdBodyKey!;
+    final String bodyKey = priorBody?.bookKey ?? landedBody!.bookKey;
 
     // 与 srt-backed 分支同纪律：写库段原子（BUG-2551）。半写下的 SrtBooks 行会让
     // 书架上的 standalone 占位卡永久消失，用户再没有第二次下载的入口。
@@ -1230,7 +1231,7 @@ class SyncAssetPackageService {
         _refuseWhilePlaying(uid);
       });
     } catch (_) {
-      if (createdBodyKey != null) await _deleteGeneratedBody(createdBodyKey);
+      if (landedBody != null) await _rollBackGeneratedBody(landedBody);
       rethrow;
     }
     staged.commit();
@@ -1267,12 +1268,12 @@ class SyncAssetPackageService {
       ..tokenTiming = CueTokenTiming.tryParseJson(_cueTokenTimingJson(cue));
   }
 
-  /// 撤掉一本刚生成、还没被任何 SrtBooks 行引用的正文（行；解包目录是这一行的受管文件，
+  /// 撤掉一本刚生成、还没被任何 SrtBooks 行引用的正文（只撤本次新建的行；解包目录是这一行的受管文件，
   /// 删行触发器释放引用、由回收器删，BUG-5825）。失败只留痕：调用方正在把原始错误往上抛，
   /// 清理失败不能盖掉它。
-  Future<void> _deleteGeneratedBody(String bookKey) async {
+  Future<void> _rollBackGeneratedBody(BookImportLanding body) async {
     try {
-      await _db.deleteEpubBook(bookKey);
+      await body.rollBack(_db);
     } catch (e, stack) {
       engineLog.log('SyncAssetPackageService.deleteGeneratedBody', e, stack);
     }

@@ -28,7 +28,7 @@ enum DiscoveryMangaOption {
   /// 可以选；没选就照 [DiscoveryResourceItem.kind] 入库。
   offered,
 
-  /// 用户选了（[DiscoveryResourceItem.asManga]）。
+  /// 当漫画导入：用户选了（[DiscoveryResourceItem.asManga]），或它就是在漫画页里列出来的。
   chosen,
 }
 
@@ -170,14 +170,25 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
     this.mangaOption = DiscoveryMangaOption.unavailable,
   });
 
-  /// 同一份资源，下完当漫画导入。只对 [DiscoveryMangaOption.offered] 的条目有意义。
-  DiscoveryResourceItem asManga() {
-    assert(mangaOption != DiscoveryMangaOption.unavailable);
+  /// 同一份资源，下完当漫画导入。只对给得出这个选择的条目有意义。
+  DiscoveryResourceItem asManga() =>
+      _importedAs(DiscoveryMediaKind.manga, DiscoveryMangaOption.chosen);
+
+  /// 撤回「当漫画导入」：同一份 EPUB / PDF 当书导入。漫画页里列出的条目也一样归书——
+  /// 它本来就不是漫画。
+  DiscoveryResourceItem asBook() =>
+      _importedAs(DiscoveryMediaKind.novel, DiscoveryMangaOption.offered);
+
+  DiscoveryResourceItem _importedAs(
+    DiscoveryMediaKind kind,
+    DiscoveryMangaOption mangaOption,
+  ) {
+    assert(this.mangaOption != DiscoveryMangaOption.unavailable);
     return DiscoveryResourceItem(
       sourceId: sourceId,
       title: title,
       id: id,
-      kind: DiscoveryMediaKind.manga,
+      kind: kind,
       payloadKind: payloadKind,
       payload: payload,
       sizeBytes: sizeBytes,
@@ -193,7 +204,7 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
       trusted: trusted,
       remake: remake,
       contentHint: contentHint,
-      mangaOption: DiscoveryMangaOption.chosen,
+      mangaOption: mangaOption,
     );
   }
 

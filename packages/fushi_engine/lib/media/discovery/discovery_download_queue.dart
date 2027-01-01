@@ -22,6 +22,8 @@ import 'package:fushi_cli/fushi_cli.dart'
     show ProcessLocalId, ProcessLocalTable;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/discovery/download_gateway_challenge.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
+    show DiscoveryImportBlockedException, DiscoveryImportBlocker;
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -74,6 +76,9 @@ class DiscoveryImportOutcome {
   /// 落库。与「0 条新增 = 已在库被跳过」区分开，任务行据此说「转录中」而不是
   /// 「已导入 0」。
   final bool deferred;
+
+  /// 导入跑完了却没有新条目：同一本已经在库里。
+  bool get alreadyInLibrary => importedCount == 0 && !deferred;
 }
 
 /// 任务生命周期状态。[waitingRetry] 不是终态也不占执行位（语义同 mokuro 队列）。
@@ -95,9 +100,10 @@ final ProcessLocalTable<DiscoveryDownloadTask> _detachedTasks =
 class DiscoveryDownloadTask {
   DiscoveryDownloadTask._({
     required this.taskId,
-    required this.item,
+    required DiscoveryResourceItem item,
     required this.destinationDir,
-  }) : createdAt = DateTime.now().millisecondsSinceEpoch;
+  }) : _item = item,
+       createdAt = DateTime.now().millisecondsSinceEpoch;
 
   /// Unique queue entry identity, including repeated downloads of one resource.
   /// 队列只活在进程内：id 由队列的登记表发（带进程纪元），重启后旧 id 查不到。
@@ -117,6 +123,8 @@ class DiscoveryDownloadTask {
     int receivedBytes = 0,
     int? totalBytes,
     String? filePath,
+    DiscoveryImportOutcome? importOutcome,
+    DiscoveryImportBlocker? importBlocker,
   }) {
     return _detachedTasks.add(
         (ProcessLocalId id) => DiscoveryDownloadTask._(
@@ -128,10 +136,16 @@ class DiscoveryDownloadTask {
       ..status = status
       ..receivedBytes = receivedBytes
       ..totalBytes = totalBytes
-      ..filePath = filePath;
+      ..filePath = filePath
+      ..importOutcome = importOutcome
+      ..importBlocker = importBlocker
+      .._importFailed = importBlocker != null;
   }
 
-  final DiscoveryResourceItem item;
+  /// 要下的资源，连同用户选的入库方式（[DiscoveryResourceItem.mangaOption]）：重试原样
+  /// 保留，只有 [DiscoveryDownloadQueue.retryAsBook] 换掉它。
+  DiscoveryResourceItem get item => _item;
+  DiscoveryResourceItem _item;
 
   /// 落盘目录（按媒体域由组装点决定）。
   final String destinationDir;
@@ -146,6 +160,19 @@ class DiscoveryDownloadTask {
 
   /// 失败原因（status == failed / waitingRetry 时非空）。
   String? error;
+
+  /// 自动入库被挡下的稳定原因码（UI 翻译）；null = 不是这类失败，只有 [error] 原文。
+  DiscoveryImportBlocker? importBlocker;
+
+  /// 文件已经下完，失败出在入库这一步。
+  bool _importFailed = false;
+
+  /// 选了「当漫画导入」却没导进去：原样重试还是同一个结果，可以改当书导入
+  /// （[DiscoveryDownloadQueue.retryAsBook]）。
+  bool get canRetryAsBook =>
+      status == DiscoveryDownloadStatus.failed &&
+      _importFailed &&
+      item.mangaOption == DiscoveryMangaOption.chosen;
 
   /// 失败是因为下载网关要求人机验证且没能通过（BUG-4354）：回挑战的网关 URL。
   /// UI 据此显示「站点要求人机验证」并提供「在浏览器中打开」，而不是只报 403。
@@ -320,6 +347,13 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
     _pump();
   }
 
+  /// 当漫画导入失败的任务改当书导入：就地复活同一任务，已下完的文件直接重导。
+  void retryAsBook(DiscoveryDownloadTask task) {
+    if (!task.canRetryAsBook) return;
+    task._item = task.item.asBook();
+    retry(task);
+  }
+
   /// 批量复活一切失败/取消任务。返回真正复活的任务数。
   int retryAllFailed() {
     int revived = 0;
@@ -342,6 +376,8 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
     task.status = DiscoveryDownloadStatus.queued;
     task.autoRetries = 0;
     task.error = null;
+    task.importBlocker = null;
+    task._importFailed = false;
     task.challengeUrl = null;
     task.receivedBytes = 0;
     task.totalBytes = null;
@@ -426,6 +462,10 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
       } catch (e) {
         // 导入失败不自动重试：同一份坏数据重跑不会变好。
         failureRetryable = false;
+        task._importFailed = true;
+        task.importBlocker = e is DiscoveryImportBlockedException
+            ? e.blocker
+            : null;
         rethrow;
       }
     } catch (e) {

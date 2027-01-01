@@ -13,6 +13,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_chapter_probe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
+import 'package:fushi_engine/epub/book_import_landing.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -54,6 +55,7 @@ class StandaloneSubtitleBookImport {
   const StandaloneSubtitleBookImport({
     required this.book,
     required this.cuesNotSplit,
+    required this.body,
   });
 
   /// 落库的字幕书。
@@ -63,6 +65,10 @@ class StandaloneSubtitleBookImport {
   /// 全书时间（BUG-5957）。null = cue 已正确归文件或不需要归。字幕书没有健康度列，
   /// 调用方必须把它报给用户 / 写进任务结果。
   final CueFileSplitFailed? cuesNotSplit;
+
+  /// 正文 EPUB 落到了哪一行；null = 没有正文。之后还要失败回滚的调用方把它交给
+  /// [rollbackStandaloneSubtitleBook]。
+  final BookImportLanding? body;
 }
 
 /// 导入一本独立字幕书，返回落库的 [SrtBook] 与 cue 归文件的结果
@@ -161,11 +167,11 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
     sampleText: <String>[for (final AudioCue cue in cues) cue.text],
   );
 
-  String bookKey = '';
+  BookImportLanding? body;
   if (cues.isNotEmpty || subtitlePath == null) {
     try {
       report(0.3, StandaloneSubtitleBookStep.buildingEpub);
-      bookKey = await importGeneratedSubtitleBody(
+      body = await importGeneratedSubtitleBody(
         db: db,
         uid: uid,
         title: title,
@@ -179,7 +185,7 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
             report(0.5, StandaloneSubtitleBookStep.importingEpub),
       );
       fushiDebugPrint(
-        '[fushi-import] subtitleBook: EPUB import done, key=$bookKey',
+        '[fushi-import] subtitleBook: EPUB import done, key=${body.bookKey}',
       );
     } on DuplicateImportCancelledException {
       // 取消/跳过必须冒泡到顶层中止整次导入，不能被吞成 bookKey='' 继续。
@@ -194,6 +200,8 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
       rethrow;
     }
   }
+
+  final String bookKey = body?.bookKey ?? '';
 
   // 正文 EPUB 此时已经落库。之后任何一步（持久化字幕 / 音频、封面、落 SrtBook 与
   // cue）失败都要撤掉已落的东西再抛：否则库里留一条没有 SrtBook 的正文孤儿行，
@@ -274,14 +282,18 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
       );
     }
     report(1, StandaloneSubtitleBookStep.done);
-    return StandaloneSubtitleBookImport(book: book, cuesNotSplit: cuesNotSplit);
+    return StandaloneSubtitleBookImport(
+      book: book,
+      cuesNotSplit: cuesNotSplit,
+      body: body,
+    );
   } catch (e, stack) {
     engineLog.log('importStandaloneSubtitleBook.persist', e, stack);
     await rollbackStandaloneSubtitleBook(
       db: db,
       repo: repo,
       uid: uid,
-      bookKey: bookKey,
+      body: body,
       savedBook: savedBook,
       persistDir: persistDir,
     );
@@ -290,7 +302,7 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
 }
 
 /// [importStandaloneSubtitleBook] 正文落库之后失败时的回滚：删已落的 `SrtBook`
-/// （[savedBook]）与正文 EPUB 行，把这本书的持久目录 [persistDir] 交给回收器。每步各自
+/// （[savedBook]）与本次新建的正文 EPUB 行（[body]；就地恢复的原有行留着），把这本书的持久目录 [persistDir] 交给回收器。每步各自
 /// 记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚失败不能盖掉导入失败的真实
 /// 原因）。建书成功后外层再失败（如远端绑定写不进去）也走这里，保证同一种回滚只有一份
 /// 实现。
@@ -302,7 +314,7 @@ Future<void> rollbackStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
   required String uid,
-  required String bookKey,
+  required BookImportLanding? body,
   required bool savedBook,
   required Directory? persistDir,
 }) async {
@@ -313,9 +325,9 @@ Future<void> rollbackStandaloneSubtitleBook({
       engineLog.log('importStandaloneSubtitleBook.rollbackSrtBook', e, stack);
     }
   }
-  if (bookKey.isNotEmpty) {
+  if (body != null) {
     try {
-      await db.deleteEpubBook(bookKey);
+      await body.rollBack(db);
     } catch (e, stack) {
       engineLog.log('importStandaloneSubtitleBook.rollbackEpub', e, stack);
     }
@@ -342,7 +354,7 @@ Future<void> rollbackStandaloneSubtitleBook({
 bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
     bookKey.isNotEmpty && !isPairedSrtBookRow(uid: uid, bookKey: bookKey);
 
-/// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文的 bookKey。
+/// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文落到的行。
 ///
 /// 本机导入（[importStandaloneSubtitleBook]）与互联收包（对端发来的独立字幕书包
 /// 不带正文，收端按同一份 cue 再生成）共用这一份。阅读器按**文本相等**把 cue 配回
@@ -354,7 +366,7 @@ bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
 /// 音频（流式书）传空。
 ///
 /// [language]：正文的内容语言（[resolveGeneratedBookLanguage] 的结果，null = 未知）。
-Future<String> importGeneratedSubtitleBody({
+Future<BookImportLanding> importGeneratedSubtitleBody({
   required FushiDatabase db,
   required String uid,
   required String title,
@@ -378,7 +390,7 @@ Future<String> importGeneratedSubtitleBody({
       outputPath: epub.path,
     );
     onConverted?.call();
-    return await EpubImporter.importFromPath(
+    return await EpubImporter.landFromPath(
       db: db,
       filePath: epub.path,
       fileName: '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub',
