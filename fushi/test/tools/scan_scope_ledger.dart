@@ -102,6 +102,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/media/audiobook/text_split_anchor_remap_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/media/audiobook/tts/studio/tts_chapter_set_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -227,6 +231,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '列 ReaderEngineAssets.directory（lib 里的常量，经 package import 追不到），由本文件声明的 fushi/assets/reader_engine/** 覆盖',
   ),
+  'fushi/test/srs/srs_mining_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/srs/srs_anki_migration_real_bench_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -364,6 +369,8 @@ kUnscopedListings = <String, UnscopedListing>{
         'Platform.script 求出的 fushi/），追不到根；i18n_literal_table_test 只为 '
         'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
+  // 生成结果的机器级缓存目录。
+  'fushi/tool/gen_i18n.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_compile.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 1, reason: _toolRuntime),
