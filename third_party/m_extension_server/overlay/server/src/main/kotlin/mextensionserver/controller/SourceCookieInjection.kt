@@ -8,42 +8,10 @@ import eu.kanade.tachiyomi.network.interceptor.CLOUDFLARE_CLEARANCE_COOKIE
 import eu.kanade.tachiyomi.network.interceptor.ClearanceUserAgents
 import eu.kanade.tachiyomi.source.online.HttpSource
 import fi.iki.elonen.NanoHTTPD
+import mextensionserver.model.HostSession
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import java.util.Base64
-
-/**
- * Request header carrying the cookies the host wants this call to run with
- * (BUG-2425).
- *
- * A dedicated header rather than the standard `Cookie:` one, for two reasons
- * that both surfaced in review after the first attempt used `Cookie:`:
- *
- * 1. A flat `name=value` string drops domain, path, `secure`, `hostOnly` and
- *    expiry. OkHttp's jar folds `secure` and `hostOnly` into cookie *identity*,
- *    so an injected entry missing them coexists with the one the site set
- *    itself, and both go out as `session=stale; session=fresh` — a server
- *    taking the first value gets the dead one.
- * 2. `Cookie:` travels next to `User-Agent:`, and the host's transport sends one
- *    whether it means to or not: `dart:io`'s HttpClient defaults `userAgent` to
- *    `Dart/x.y (dart:io)` and writes it unconditionally. While this class keyed
- *    off the standard `User-Agent:` header, every bridge call rewrote the
- *    source's global UA to that string, so sites that gate on UA kept refusing a
- *    signed-in user.
- *
- * Payload is base64(UTF-8 JSON array) — the same shape as [SET_COOKIE_HEADER],
- * so one codec serves both directions.
- */
-const val COOKIE_HEADER = "X-Fushi-Cookies"
-
-/**
- * Request header listing the hosts that let the host's browser through without issuing a
- * `cf_clearance` (BUG-6386), as base64(UTF-8 JSON array) of `{host, userAgent}`.
- *
- * A clearance carries its User-Agent on the cookie in [COOKIE_HEADER]; here the User-Agent
- * *is* the whole credential, so there is no cookie to carry it.
- */
-const val BROWSER_PASS_HEADER = "X-Fushi-Browser-Passes"
 
 /**
  * Response header carrying the cookies a call left in the source's jar.
@@ -57,7 +25,9 @@ const val SET_COOKIE_HEADER = "X-Fushi-Set-Cookie"
 /**
  * The source UA the host wants applied, on its own header.
  *
- * Never the transport's `User-Agent:` — see [COOKIE_HEADER] point 2. The host
+ * Never the transport's `User-Agent:`: `dart:io`'s HttpClient writes
+ * `Dart/x.y (dart:io)` there unconditionally, and while this class keyed off
+ * that header every bridge call rewrote the source's UA to it. The host
  * currently never sends this one, which is exactly the intent: the source keeps
  * whatever UA it chose for itself.
  */
@@ -103,7 +73,10 @@ object SourceCookieInjection {
         }
 
     /**
-     * Parses [COOKIE_HEADER] into the source's jar, preserving every attribute.
+     * Puts the request's [HostSession] into the source's jar, preserving every
+     * attribute: a flat `name=value` string would drop domain, path, `secure`
+     * and `hostOnly`, which OkHttp's jar folds into cookie *identity*, so a stale
+     * and a fresh copy of one cookie would go out side by side.
      *
      * Domains arrive as the browser recorded them, so a session cookie scoped to
      * a login subdomain stays scoped there instead of being widened to the
@@ -115,15 +88,15 @@ object SourceCookieInjection {
      * request (and be reported back as if it were still good).
      */
     fun injectRequestCookies(
-        session: NanoHTTPD.IHTTPSession,
+        session: HostSession?,
         source: Any?,
     ) {
         val network = networkOf(source) ?: return
         applyHostSession(
             network,
             domainOf(source),
-            headerOf(session, COOKIE_HEADER)?.let(::decodeHostCookies).orEmpty(),
-            headerOf(session, BROWSER_PASS_HEADER)?.let(::decodeBrowserPasses).orEmpty(),
+            session?.cookies?.let(::decodeHostCookies).orEmpty(),
+            session?.browserPasses?.let(::decodeBrowserPasses).orEmpty(),
         )
     }
 
@@ -236,7 +209,7 @@ object SourceCookieInjection {
     /** Inverse of [encodeCookies]; a malformed payload means "no cookies". */
     fun decodeCookies(raw: String): List<Cookie> = decodeHostCookies(raw).map { it.cookie }
 
-    /** Decodes [BROWSER_PASS_HEADER] into host -> User-Agent; malformed means none. */
+    /** Decodes [HostSession.browserPasses] into host -> User-Agent; malformed means none. */
     fun decodeBrowserPasses(raw: String): Map<String, String> =
         try {
             val nodes = jsonMapper.readTree(String(Base64.getDecoder().decode(raw), Charsets.UTF_8))
