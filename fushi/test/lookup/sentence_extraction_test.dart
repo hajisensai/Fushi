@@ -64,6 +64,18 @@ void main() {
       expect(r.selLen, 2);
     });
 
+    test('a period inside a token does not end the sentence', () {
+      String at(String text, int i) => extractSentenceAt(text, i, 1).sentence;
+      expect(at('前。これはNO.11の部屋だ。次。', 4), 'これはNO.11の部屋だ。');
+      expect(
+        at('It costs 3.5 dollars. Next one.', 14),
+        'It costs 3.5 dollars.',
+      );
+      expect(at('In the U.S.A. today. Next.', 3), 'In the U.S.A.');
+      expect(at('He left.Then she came.', 2), 'He left.');
+      expect(at('終わり.次の文。', 1), '終わり.');
+    });
+
     test('latin sentence with . delimiter', () {
       const String text = 'First one. Second word here. Third.';
       final int selStart = text.indexOf('word');

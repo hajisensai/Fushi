@@ -46,22 +46,57 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6022 条。点号进各自文件。
+> 共 6057 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7089](bugs/BUG-7089-srs-trash-select-all-dead-button.md) | ✅ | ✅ | 已删除的笔记：点全选后马上点恢复或永久删除没反应 |
+| [BUG-7088](bugs/BUG-7088-develop-guards-red-after-0101-merges.md) | 🚧 | 🚧 | 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的 |
+| [BUG-7087](bugs/BUG-7087-update-segment-timeout-drops-progress.md) | ✅ | ✅ | 更新下载中途网络卡一下，进度归零从头重下 |
+| [BUG-7086](bugs/BUG-7086-selected-row-foreground-contrast.md) | ✅ | ✅ | 选中行文字与底色撞色（视频章节、制作台步骤、快捷键侧栏、声音列表） |
+| [BUG-7085](bugs/BUG-7085-music-volume-slider-no-end-inset.md) | ✅ | ✅ | 音乐播放条的音量滑杆顶到弹层右边缘 |
+| [BUG-7084](bugs/BUG-7084-jellyfin-book-sync-silent-when-item-gone.md) | ✅ | ✅ | Jellyfin 上改名 / 移动文件后书类进度静默停止同步 |
+| [BUG-7083](bugs/BUG-7083-theme-card-label-corner-clipped.md) | ✅ | ✅ | 主题卡名称的首尾字被圆角切掉一角 |
+| [BUG-7082](bugs/BUG-7082-jellyfin-book-sync-retries-401.md) | ✅ | ✅ | Jellyfin 书类进度同步在登录失效后每 15 分钟一直重试 |
+| [BUG-7081](bugs/BUG-7081-disc-menu-eof-latch-pause-seeks-zero.md) | ✅ | ✅ | 从原盘菜单进正片后，按暂停直接跳回 0:00 |
+| [BUG-7080](bugs/BUG-7080-card-menu-clipped-long-press-lost.md) | ✅ | ✅ | 卡片右键菜单显示不全，长按不再出抽屉 / 面板 |
+| [BUG-7079](bugs/BUG-7079-develop-guards-red-0101.md) | 🚧 | 🚧 | develop 上 11 个守卫套件与 analyze 既有红 |
+| [BUG-7078](bugs/BUG-7078-server-gate-unused-imports.md) | 🚧 | 🚧 | fushi_server gate：三处多余 import 让 server 检查一直红 |
+| [BUG-7077](bugs/BUG-7077-srs-purge-rebuilds-alias-table-per-note.md) | ✅ | ✅ | srs-purge-rebuilds-alias-table-per-note |
+| [BUG-7076](bugs/BUG-7076-popup-webview-creation-failure.md) | ✅ | ✅ | Windows 上网页视图建不起来时查词一片空白，没有任何提示 |
 | [BUG-7075](bugs/BUG-7075-mihon-sidecar-orphan-after-exit.md) | ✅ | ✅ | macOS / Linux 上 Fushi 退出后，漫画源的 Java 进程还留在后台占满 CPU |
 | [BUG-7074](bugs/BUG-7074-hidden-library-in-continue-row.md) | ✅ | ✅ | 关掉的 Jellyfin / Emby 媒体库，里面的节目还出现在首页「继续」 |
 | [BUG-7073](bugs/BUG-7073-lnreader-plugin-error-module-missing.md) | ✅ | ✅ | LNReader 官方索引里 46 个插件装上就报「Module not available」，完全不能用 |
+| [BUG-7072](bugs/BUG-7072-split-cour-sorted-after-later-seasons.md) | ✅ | ✅ | 一季分两段的动画按总集号命名时，后半段被折到后面几季 |
 | [BUG-7071](bugs/BUG-7071-rate-limit-shown-as-storage-full.md) | ✅ | ✅ | 云盘请求太频繁被限流，界面却说云端空间已满 |
 | [BUG-7070](bugs/BUG-7070-network-image-cache-200-cap.md) | ✅ | ✅ | 远程封面磁盘缓存只留 200 张，封面多的书架每次进去都重新下载 |
+| [BUG-7069](bugs/BUG-7069-pitch-field-duplicate-positions.md) | ✅ | ✅ | 多本音调词典时卡片里同一个音调重复 |
+| [BUG-7068](bugs/BUG-7068-manga-crop-lost-without-suggestions.md) | ✅ | ✅ | 高级制卡里裁了漫画页，卡片仍是整页 |
+| [BUG-7067](bugs/BUG-7067-linux-anki-media-path-sandbox.md) | ✅ | ✅ | Linux 上 Anki 读不到媒体路径，制卡全部失败 |
+| [BUG-7066](bugs/BUG-7066-pdf-restore-drifts-back.md) | ✅ | ✅ | PDF 每次重开都回到更前面的一页 |
+| [BUG-7065](bugs/BUG-7065-audiobook-follow-lands-wrong-page.md) | ✅ | ✅ | 听书时个别句子让页面多翻一页，下一句又翻回来 |
+| [BUG-7064](bugs/BUG-7064-sentence-splits-inside-token.md) | ✅ | ✅ | 英文句点夹在 NO.11、3.5 里也被当成句末 |
+| [BUG-7063](bugs/BUG-7063-subtitle-body-rebuild-overlap.md) | ✅ | ✅ | 同一本字幕书并发重建正文，书内锚点被搬两次 |
 | [BUG-7062](bugs/BUG-7062-screen-ocr-kept-session-late-frames.md) | ✅ | ✅ | screen-ocr-kept-session-late-frames |
+| [BUG-7061](bugs/BUG-7061-sonnet-grain-odd-point-count.md) | ✅ | ✅ | 歌词动画「商籁」开后期颗粒时，部分窗口大小下每帧报错、画面出不来 |
+| [BUG-7060](bugs/BUG-7060-txt-rechapter-cast-lines-shift.md) | ✅ | ✅ | TXT 书换分章写法后，朗读选角里逐句指定的角色对到别的句子 |
+| [BUG-7059](bugs/BUG-7059-txt-rechapter-audiobook-cue-chapter-href.md) | ✅ | ✅ | TXT 书换分章写法后，有声书字幕的章节文件名还指着旧章 |
 | [BUG-7058](bugs/BUG-7058-db-create-not-atomic.md) | ✅ | ✅ | 首次建库半路被杀，之后再也打不开 |
 | [BUG-7057](bugs/BUG-7057-mihon-sidecar-login-session-header-overflow.md) | ✅ | ✅ | mihon-sidecar-login-session-header-overflow |
 | [BUG-7056](bugs/BUG-7056-android-permission-result-null-callback.md) | ✅ | ✅ | Android 从系统设置页返回时闪退：权限插件调用空回调 |
+| [BUG-7055](bugs/BUG-7055-epub-href-literal-hash.md) | ✅ | ✅ | EPUB 里文件名带 # 或 ? 的章节、图片打不开，目录跳转落错 |
+| [BUG-7054](bugs/BUG-7054-lookup-back-leaves-page.md) | ✅ | ✅ | 制卡重放页、texthooker、卡片浏览预览里查词时按返回，直接离开页面 |
+| [BUG-7053](bugs/BUG-7053-music-crossfade-seek-past-fade-start.md) | ✅ | ✅ | 开着交叉淡入时拖到歌尾，会立刻切到下一首 |
+| [BUG-7052](bugs/BUG-7052-review-mining-hand-edited-fields-dropped.md) | ✅ | ✅ | 制卡落进 Fushi 复习时，落卡前手改的字段不生效 |
+| [BUG-7051](bugs/BUG-7051-audio-track-choice-saved-when-switch-failed.md) | ✅ | ✅ | 切音轨失败时，没生效的选择已经存下来 |
+| [BUG-7050](bugs/BUG-7050-video-volume-lowered-by-config-limit.md) | ✅ | ✅ | 切到音量上限更低的配置，用户存的音量被压低且不恢复 |
+| [BUG-7049](bugs/BUG-7049-lyric-animation-lookup-highlight.md) | ✅ | ✅ | lyric-animation-lookup-highlight |
 | [BUG-7048](bugs/BUG-7048-popup-head-meta-toggle-layout.md) | ✅ | ✅ | 宽查词页里点开词频 / 音调来源后显示不全，音调药丸收起后整枚消失 |
+| [BUG-7047](bugs/BUG-7047-jellyfin-book-recheck-outlives-page.md) | ✅ | ✅ | 打开过书或漫画页后每次切回窗口都会问一遍 Jellyfin |
 | [BUG-7046](bugs/BUG-7046-shared-dir-movies-extras-unowned.md) | ✅ | ✅ | shared-dir-movies-extras-unowned |
 | [BUG-7045](bugs/BUG-7045-music-library-masthead-never-collapses.md) | ✅ | ✅ | music-library-masthead-never-collapses |
+| [BUG-7044](bugs/BUG-7044-jellyfin-mark-played-jumps-to-end.md) | ✅ | ✅ | 在 Jellyfin 上点「标为已播放」把本机跳到末尾 |
+| [BUG-7043](bugs/BUG-7043-gal-same-moment-callsite-duplicate-lines.md) | ✅ | ✅ | 同一系统绘字函数的两个调用点同时送来同一句，工作台每句出现两遍 |
 | [BUG-7042](bugs/BUG-7042-fingerprint-stop-before-join.md) | ✅ | ✅ | 互联 host 停机恰逢本机制卡查文件状态：制卡要的指纹计算被打断，停机还等它停下 |
 | [BUG-7041](bugs/BUG-7041-pdf-manga-rollback-deletes-restored-book.md) | ✅ | ✅ | 就地恢复的同名书被后续步骤失败的回滚删掉 |
 | [BUG-7040](bugs/BUG-7040-nested-flutter-test-wipes-running-assets.md) | ✅ | ✅ | nested-flutter-test-wipes-running-assets |

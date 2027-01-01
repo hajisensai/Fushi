@@ -25,6 +25,7 @@ import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi/src/srs/srs_auto_reposition.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -268,6 +269,46 @@ void main() {
     expect(src.data['start'], 120);
     expect(src.title, 'Snow Country');
     expect(note.deckId, store.defaultDeckId);
+  });
+
+  test('落卡前的字段预览按复习笔记类型列字段；按字段名手改的值落进复习卡（BUG-7052）', () async {
+    final SrsMiningAnkiRepository repo = repoFor(_FakeAnki());
+    final Map<String, Object?> raw =
+        jsonDecode(_payload('雪', 'ゆき')) as Map<String, Object?>;
+    final List<MinedFieldPreview> fields = (await repo.previewMinedCard(
+      payload: AnkiMiningPayload.fromJson(raw),
+      context: bookContext(),
+    ))!;
+    final Map<String, MinedFieldPreview> byName = <String, MinedFieldPreview>{
+      for (final MinedFieldPreview f in fields) f.name: f,
+    };
+    expect(byName.keys.where((String n) => n.contains('fld')), isEmpty);
+    final MinedFieldPreview word = fields.singleWhere(
+      (MinedFieldPreview f) => f.value == '雪',
+    );
+    final MinedFieldPreview meaning = fields.firstWhere(
+      (MinedFieldPreview f) => f.suggested && !f.generatedAtMining,
+    );
+    expect(meaning.value, contains('snow'));
+    expect(fields.any((MinedFieldPreview f) => f.generatedAtMining), isTrue);
+    expect(
+      media.root.existsSync() ? media.root.listSync() : <Object>[],
+      isEmpty,
+    );
+
+    final MineOutcome out = await repo.mineEntry(
+      rawPayloadJson: jsonEncode(<String, Object?>{
+        ...raw,
+        MiningRequestOverrides.wireKey: jsonEncode(<String, Object?>{
+          'fields': <String, String>{meaning.name: '手改的释义'},
+        }),
+      }),
+      context: bookContext(),
+    );
+    expect(out.result, MineResult.success);
+    final SrsNoteView note = await noteOf('雪', 'ゆき');
+    expect(note.fields.values, contains('手改的释义'));
+    expect(note.field(fid('Expression')), word.value);
   });
 
   test('附加作品的自定义标签：复习新卡也带上，覆写不带（BUG-6976）', () async {
@@ -1690,6 +1731,143 @@ void main() {
         expect(again.changed, 0);
       }, timeout: const Timeout(Duration(minutes: 5)));
 
+      group('制卡后自动重排（独立开关）', () {
+        late bool enabled;
+        late int resolved;
+        late List<Object> failures;
+        late SrsAutoRepositioner auto;
+        late SrsMiningAnkiRepository mining;
+
+        setUp(() {
+          enabled = true;
+          resolved = 0;
+          failures = <Object>[];
+          auto = SrsAutoRepositioner(
+            resolveMiner: (String uid, SrsMiningDestination destination) async {
+              expect(uid, store.profileUid);
+              resolved++;
+              return SrsMiner(
+                store: store,
+                media: media,
+                destination: destination,
+              );
+            },
+            isEnabled: () => enabled,
+            onFailure: (String deck, Object error, StackTrace? stack) =>
+                failures.add(error),
+            debounce: const Duration(hours: 1),
+            runnerFor: (NewCardRepositionTarget target) =>
+                AnkiDeckRepositionRunner(
+                  target,
+                  snapshotDirectory: () async => snapshots,
+                ),
+          );
+          addTearDown(auto.dispose);
+          mining = SrsMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
+            inner: inner,
+            miner: () async => SrsMiner(store: store, media: media),
+            writer: LocalSrsNoteWriter(
+              onMined: (SrsMiner miner, AnkiSettings settings, String deck) =>
+                  auto.notifyMined(
+                    miner,
+                    settings.copyWith(
+                      repositionSource: AnkiRepositionSource.field,
+                    ),
+                    deck,
+                  ),
+            ),
+          );
+        });
+
+        Future<void> orderByPosition() => store.editFields(
+          SrsEntityKind.deck,
+          store.defaultDeckId,
+          <String, Object?>{
+            SrsFieldKeys.deckNewOrder: SrsNewCardOrder.position.wire,
+          },
+        );
+
+        Future<int?> positionOf(String noteId) async =>
+            (await store.cardsOfNote(noteId)).single.newPosition;
+
+        test('按位置的牌组：一批制卡只重排一次，连同以前没排过位置的卡；再制一张只写它自己', () async {
+          await orderByPosition();
+          final String old = await mineRanked(repo, '雪', 'ゆき', 300);
+          final String a = await mineRanked(mining, '上手', 'じょうず', 400);
+          final String b = await mineRanked(mining, '犬', 'いぬ', 200);
+          expect(await positionOf(a), isNull, reason: '防抖没到期');
+          await auto.flushNow();
+          expect(failures, isEmpty);
+          expect(await expressionsInOrder(), <String>['犬', '雪', '上手']);
+          expect(await nextExpression(), '犬');
+          final Iterable<File> written = snapshots.listSync().whereType<File>();
+          expect(written, hasLength(1), reason: '两次制卡合并成一次重排');
+          final (int?, int?, int?) before = (
+            await positionOf(old),
+            await positionOf(a),
+            await positionOf(b),
+          );
+
+          final String c = await mineRanked(mining, '猫', 'ねこ', 250);
+          await auto.flushNow();
+          expect(await expressionsInOrder(), <String>['犬', '猫', '雪', '上手']);
+          expect(await positionOf(c), isNotNull);
+          expect((
+            await positionOf(old),
+            await positionOf(a),
+            await positionOf(b),
+          ), before);
+        });
+
+        test('开关关着（默认）：不排队、不写位置', () async {
+          enabled = false;
+          await orderByPosition();
+          final String id = await mineRanked(mining, '雪', 'ゆき', 300);
+          await auto.flushNow();
+          expect(resolved, 0);
+          expect(await positionOf(id), isNull);
+        });
+
+        test('防抖期间关掉开关：这一批不写', () async {
+          await orderByPosition();
+          final String id = await mineRanked(mining, '雪', 'ゆき', 300);
+          enabled = false;
+          await auto.flushNow();
+          expect(await positionOf(id), isNull);
+        });
+
+        test('按词频的牌组（默认）不写位置', () async {
+          final String id = await mineRanked(mining, '雪', 'ゆき', 300);
+          await auto.flushNow();
+          expect(await positionOf(id), isNull);
+          expect(snapshots.listSync(), isEmpty);
+          expect(failures, isEmpty);
+        });
+
+        test('后台制卡写完同样触发', () async {
+          await orderByPosition();
+          final List<String> mined = <String>[];
+          final SrsMiningAnkiRepository background = SrsMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
+            inner: inner,
+            miner: () async => SrsMiner(store: store, media: media),
+            backgroundMining: () => true,
+            writer: LocalSrsNoteWriter(
+              onMined: (SrsMiner _, AnkiSettings _, String deck) =>
+                  mined.add(deck),
+            ),
+          );
+          final MineOutcome queued = await background.mineEntry(
+            rawPayloadJson: _payload('雪', 'ゆき'),
+            context: bookContext(),
+          );
+          expect(queued.result, MineResult.queued);
+          await SrsMiningAnkiRepository.debugBackgroundIdle();
+          expect(mined, <String>[await deckName()]);
+        });
+      });
+
       test('写回时已不是新卡 / 找不到的进 failures、不写', () async {
         await mineRanked(repo, '雪', 'ゆき', 300);
         final AnkiCardInfo card = (await repo.listNewCards(
@@ -1957,7 +2135,7 @@ void main() {
         srsEnabled: true,
         target: SrsMiningTarget.srs,
       )).read(ankiRepositoryProvider);
-      // 复习出卡直接按词频名次排，不需要制卡后改写新卡位置：SRS 层外面不再有自动重排。
+      // 复习的自动重排挂在写入执行方上（SrsAutoRepositioner），SRS 层外面没有 Anki 那层自动重排。
       expect(
         repo,
         isA<MiningSentenceTtsRepository>().having(

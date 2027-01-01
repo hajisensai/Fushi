@@ -185,7 +185,9 @@ class _VideoPagePlaybackRemote
       throw const VideoRemoteFailure('unsupported', '光盘菜单阶段不能切音轨');
     }
     // 设置面板「音频」分类同一入口（切轨 + 系列 / 本集持久化 + OSD）。
-    await _state._selectAudioTrack(controller, track);
+    if (!await _state._selectAudioTrack(controller, track)) {
+      throw VideoRemoteFailure('failed', '音轨 $id 没切上');
+    }
   }
 
   @override

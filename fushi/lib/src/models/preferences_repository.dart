@@ -5563,6 +5563,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  // Fushi 复习「制卡后自动按词频重排新卡」：只排「新卡顺序 = 按位置」的牌组（SrsAutoRepositioner）。与 Anki 的
+  // 同名开关（AnkiSettings.autoRepositionEnabled）互相独立。默认关：它会改掉手动排好的位置，并产生同步记录。
+  bool get srsAutoReposition => prefOf<bool>('srs_auto_reposition', false);
+
+  Future<void> setSrsAutoReposition({required bool value}) async {
+    await setPref('srs_auto_reposition', value);
+    notifyListeners();
+  }
+
   // 挖词目标 = Fushi 复习时，卡落进哪个 SRS 牌组 / 用哪个笔记类型（SRS 实体 id；
   // 空串 = 默认牌组 / 内置 Fushi 卡片）。id 自带 profileUid，随 Profile 快照走。
   String get srsMiningDeckId => prefOf<String>('srs_mining_deck_id', '');
@@ -8604,20 +8613,24 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 字数目标周期（日 / 周二选一，反馈 CjIr9RGSCe）。缺省 / 未知值 = daily。
-  StudyGoalPeriod get readingGoalPeriod => StudyGoalPeriod.fromWire(
-    prefOrNull<String>('reading_goal_period', defaultValue: 'daily'),
+  StudyGoalPeriod get readingGoalPeriod => StudyGoalId.chars.periodOrDefault(
+    StudyGoalPeriod.fromWire(
+      prefOrNull<String>('reading_goal_period', defaultValue: 'daily'),
+    ),
   );
 
   Future<void> setReadingGoalPeriod(StudyGoalPeriod value) async {
-    await setPref('reading_goal_period', value.wire);
+    await setPref(
+      'reading_goal_period',
+      StudyGoalId.chars.periodOrDefault(value).wire,
+    );
     notifyListeners();
   }
 
   /// 旧偏好里当前周期生效的字数目标值（0 = 未设）。迁移源，目标代码读 [studyGoals]。
-  int get readingGoalActiveChars => switch (readingGoalPeriod) {
-    StudyGoalPeriod.weekly => readingGoalWeeklyChars,
-    StudyGoalPeriod.daily || StudyGoalPeriod.monthly => readingGoalDailyChars,
-  };
+  int get readingGoalActiveChars => readingGoalPeriod == StudyGoalPeriod.weekly
+      ? readingGoalWeeklyChars
+      : readingGoalDailyChars;
 
   /// 分支期偏好 `reading_goal_language`（只算某语言，'' = 全部）：2026-11 起语言
   /// 跟着每条目标走，只在迁移旧目标时读一次（[studyGoals]）。

@@ -10,6 +10,7 @@ import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_existing_card.dart';
+import 'package:fushi_engine/sync/remote_mine_preview.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -485,6 +486,23 @@ class RemoteLookupRoutes {
             ? null
             : await service.lookupAudio(request.withChoice(null)));
     return found == null ? null : remoteAudioLookupToDataUri(found);
+  }
+
+  /// `POST /api/mine/preview`（[buildRemoteMinePreviewResponse]）：落卡前列各字段的值。主机没有
+  /// 这项能力由挂路由的那一层判（404，扩展据此说明要更新）。
+  Future<shelf.Response> minePreview(
+    shelf.Request request,
+    FushiRemoteMinePreviewService preview,
+  ) async {
+    final Map<String, dynamic>? body = await readJsonObjectBody(request);
+    if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    try {
+      return jsonResponse(
+        await buildRemoteMinePreviewResponse(body, preview: preview),
+      );
+    } on FormatException {
+      return shelf.Response(400, body: 'Missing fields');
+    }
   }
 
   /// `POST /api/mine/targets`（§4.8）：主机能让手机挑的落点。只有互联 host 提供；主机不支持挑时端点表

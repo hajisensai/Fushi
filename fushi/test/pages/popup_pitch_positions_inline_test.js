@@ -45,6 +45,17 @@ function entry(text) {
   // Case 2: 单个音调没有分隔符。
   assert.strictEqual(sb.constructPitchPositionInlineHtml([dict('d1', [1])]), entry(1));
 
+  // 反馈 g6FChvnRaz：两本词典的音调集合部分重叠时，同一个音调只列一次。
+  {
+    const overlap = [dict('d1', [2, 0]), dict('d2', [2]), dict('d3', [0, 1])];
+    const expected = [entry(2), entry(0), entry(1)];
+    assert.strictEqual(sb.constructPitchPositionInlineHtml(overlap), expected.join('・'));
+    assert.strictEqual(
+      sb.constructPitchPositionHtml(overlap),
+      '<ul>' + expected.map(e => `<li>${e}</li>`).join('') + '</ul>',
+    );
+  }
+
   // Case 3: 空输入 / 全空组都是 ''，字段按空跳过。
   assert.strictEqual(sb.constructPitchPositionInlineHtml([]), '');
   assert.strictEqual(sb.constructPitchPositionInlineHtml(null), '');

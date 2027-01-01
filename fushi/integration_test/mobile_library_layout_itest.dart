@@ -75,7 +75,7 @@ void main() {
       debugPrint(
         '[mobile-layout] resource picker visible=${picker.evaluate().length}',
       );
-      // 内容域是页头大标题：整排一个焦点停靠点，只认左右方向键。
+      // 内容域是页头大标题下面那一排：整排一个焦点停靠点，只认左右方向键。
       expect(
         await driver.selectSegment(picker, BrowseDomain.video),
         isTrue,

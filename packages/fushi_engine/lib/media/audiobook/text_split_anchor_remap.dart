@@ -2,8 +2,9 @@
 ///
 /// 怎么分章都不增删正文（标题也在正文里，`TextToEpub`），所以「全书第几个字」不变：旧章的
 /// 边界由原行 `chapters_json` 的每章字数给出，不需要已经丢掉的旧正文。阅读位置、书签、
-/// 收藏、制卡历史、TTS 断点走 [remapBookBodyAnchors]；有声书 cue 的 `fushi-cue://` 位置与
-/// TTS 断点用的是可匹配字符口径，经新正文的 [ChapterTextMap] 换算。
+/// 收藏、制卡历史、TTS 断点走 [remapBookBodyAnchors]；有声书 cue 的 `fushi-cue://` 位置、
+/// TTS 断点与朗读选角的逐句指定用的是可匹配字符口径，经新正文的 [ChapterTextMap] 换算；
+/// cue 自带的章节文件名跟着换成新章的。
 ///
 /// 先算（[planTextSplit]，只读新树）再写（[applyTextSplit]，在恢复正文的那个事务里）。
 library;
@@ -20,6 +21,7 @@ import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_rule_resolver.dart';
+import 'package:fushi_engine/tts/cast/text_split_cast_remap.dart';
 
 /// 每章字数 → 每章起点（全书偏移）。
 List<int> _startsOf(List<int> counts) {
@@ -44,12 +46,17 @@ int _sectionAt(List<int> starts, int global) {
 /// 可匹配字符口径下：新正文每章的长度、每个旧章起点的全书偏移。
 typedef MatchableSplit = ({List<int> lengths, List<int> oldStarts});
 
+/// 两种切法各章的文件名（href），按章序；读不到的为 null。
+typedef SplitHrefs = ({List<String?> before, List<String?> after});
+
 /// 同一份正文、两种切法之间的坐标换算。
-final class TextSplitRemapper extends BodyAnchorRemapper {
+final class TextSplitRemapper extends BodyAnchorRemapper
+    implements CastSectionRemapper {
   TextSplitRemapper({
     required this.before,
     required this.after,
     required this.matchable,
+    this.hrefs = (before: const <String?>[], after: const <String?>[]),
   }) : _beforeStarts = _startsOf(before),
        _afterStarts = _startsOf(after),
        _matchableStarts = _startsOf(matchable.lengths);
@@ -60,6 +67,7 @@ final class TextSplitRemapper extends BodyAnchorRemapper {
 
   /// 同一对切法的可匹配字符口径。
   final MatchableSplit matchable;
+  final SplitHrefs hrefs;
   final List<int> _beforeStarts;
   final List<int> _afterStarts;
   final List<int> _matchableStarts;
@@ -104,6 +112,39 @@ final class TextSplitRemapper extends BodyAnchorRemapper {
       offset: global - _matchableStarts[target],
       sameSentence: true,
     );
+  }
+
+  @override
+  ({int section, int offset})? castPositionOf(int section, int offset) =>
+      switch (remapMatchable(section, offset)) {
+        final RemappedBodyOffset to => (section: to.section, offset: to.offset),
+        null => null,
+      };
+
+  @override
+  int get castSectionCount => after.length;
+
+  @override
+  List<int> castSourcesOf(int section) {
+    final int start = _afterStarts[section];
+    final int end = start + after[section];
+    return <int>[
+      for (int old = 0; old < before.length; old++)
+        if (_beforeStarts[old] < end &&
+            _beforeStarts[old] + before[old] > start)
+          old,
+    ];
+  }
+
+  /// cue 自带的章节文件名 [href] 换成它现在所在的章；[moved] 是它的正文位置迁到的章，没有
+  /// 正文位置的按那一章的开头算。不是旧切法里的文件名（字幕导入的默认值等）原样返回。
+  String cueHref(String href, int? moved) {
+    final int old = hrefs.before.indexOf(href);
+    if (old < 0) return href;
+    final int? to = moved ?? remap(old, 0)?.section;
+    return to == null || to >= hrefs.after.length
+        ? href
+        : hrefs.after[to] ?? href;
   }
 }
 
@@ -151,22 +192,28 @@ Future<TextSplitPlan> planTextSplit({
     return const TextSplitUnchanged();
   }
   final List<int> afterStarts = _startsOf(characterCounts);
+  final (
+    :MatchableSplit matchable,
+    :List<String> hrefs,
+  ) = await _readMatchableSplit(newTree, <(int, int)>[
+    for (final int start in _startsOf(before))
+      switch (_sectionAt(afterStarts, start)) {
+        final int section => (section, start - afterStarts[section]),
+      },
+  ]);
   return TextSplitMoved(
     TextSplitRemapper(
       before: before,
       after: characterCounts,
-      matchable: await _readMatchableSplit(newTree, <(int, int)>[
-        for (final int start in _startsOf(before))
-          switch (_sectionAt(afterStarts, start)) {
-            final int section => (section, start - afterStarts[section]),
-          },
-      ]),
+      matchable: matchable,
+      hrefs: (before: _storedHrefs(existing.chaptersJson), after: hrefs),
     ),
   );
 }
 
-/// 按 [remapper] 迁 [existing] 的全部位置与有声书 cue。在调用方的事务里跑：任何一处失败
-/// 都抛出，由事务整体回滚——旧章字数已经被新的盖掉，只迁一半就再也补不回来。
+/// 按 [remapper] 迁 [existing] 在库里的全部位置与有声书 cue。在调用方的事务里跑：任何一处
+/// 失败都抛出，由事务整体回滚——旧章字数已经被新的盖掉，只迁一半就再也补不回来。选角表是
+/// 文件，另走 [remapCastsAfterTextSplit]。
 Future<void> applyTextSplit({
   required FushiDatabase db,
   required EpubBookRow existing,
@@ -193,6 +240,14 @@ bool _sameCounts(List<int> a, List<int> b) {
   }
   return true;
 }
+
+/// 原行每章的文件名（[_storedCounts] 已经确认过是一张章节表）。
+List<String?> _storedHrefs(String chaptersJson) => <String?>[
+  for (final Object? chapter in jsonDecode(chaptersJson) as List<Object?>)
+    chapter is Map<String, Object?> && chapter['href'] is String
+        ? chapter['href']! as String
+        : null,
+];
 
 /// 原行每章的字数；没有字数返回 null。旧口径记的按新总数 [total] 折算。
 List<int>? _storedCounts(String chaptersJson, {required int total}) {
@@ -234,21 +289,26 @@ Future<void> _remapCues(
   TextSplitRemapper remapper,
 ) async {
   final List<AudioCueRow> rows = await db.getCuesForBook(bookKey);
-  if (!rows.any(
-    (AudioCueRow r) => SubtitleRematchCodec.tryDecode(r.textFragmentId) != null,
-  )) {
-    return;
-  }
-  await db.replaceCuesForBook(bookKey, <AudioCuesCompanion>[
-    for (final AudioCueRow row in rows)
+  bool changed = false;
+  final List<AudioCuesCompanion> moved = <AudioCuesCompanion>[];
+  for (final AudioCueRow row in rows) {
+    final String fragment = _movedFragment(row.textFragmentId, remapper);
+    final String href = remapper.cueHref(
+      row.chapterHref,
+      SubtitleRematchCodec.tryDecode(fragment)?.sectionIndex,
+    );
+    changed =
+        changed || fragment != row.textFragmentId || href != row.chapterHref;
+    moved.add(
       // 去掉行号：cue 的版本按行号认（[FushiDatabase.audioCueVersion]），换过就得是新行。
+      // 句号（sentenceIndex）是整本书的序号，与章无关，不动。
       row
-          .copyWith(
-            textFragmentId: _movedFragment(row.textFragmentId, remapper),
-          )
+          .copyWith(textFragmentId: fragment, chapterHref: href)
           .toCompanion(true)
           .copyWith(id: const Value<int>.absent()),
-  ]);
+    );
+  }
+  if (changed) await db.replaceCuesForBook(bookKey, moved);
 }
 
 String _movedFragment(String raw, TextSplitRemapper remapper) {
@@ -269,7 +329,7 @@ String _movedFragment(String raw, TextSplitRemapper remapper) {
 }
 
 /// [oldStarts] 是旧章起点在新正文里的（章, 学习单位偏移）。原生调用，放后台 isolate。
-Future<MatchableSplit> _readMatchableSplit(
+Future<({MatchableSplit matchable, List<String> hrefs})> _readMatchableSplit(
   String extractDir,
   List<(int, int)> oldStarts,
 ) => runIsolateWithRoots(() {
@@ -283,11 +343,14 @@ Future<MatchableSplit> _readMatchableSplit(
   ];
   final List<int> starts = _startsOf(lengths);
   return (
-    lengths: lengths,
-    oldStarts: <int>[
-      for (final (int section, int offset) in oldStarts)
-        starts[section] +
-            (maps[section]?.matchableFrom(StudyOffset(offset)).value ?? 0),
-    ],
+    matchable: (
+      lengths: lengths,
+      oldStarts: <int>[
+        for (final (int section, int offset) in oldStarts)
+          starts[section] +
+              (maps[section]?.matchableFrom(StudyOffset(offset)).value ?? 0),
+      ],
+    ),
+    hrefs: <String>[for (final EpubChapter c in book.chapters) c.href],
   );
 }, debugName: 'text-split-cues');

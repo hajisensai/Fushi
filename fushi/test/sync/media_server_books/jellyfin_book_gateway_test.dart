@@ -107,6 +107,20 @@ void main() {
     ]);
   });
 
+  test('401：读 / 写 / 音轨表都报「登录被拒」，与连不上分开', () async {
+    final JellyfinBookGateway gateway = _gateway(
+      (_) async => http.Response('', 401),
+    );
+    for (final Future<Object?> Function() request
+        in <Future<Object?> Function()>[
+          () => gateway.readStates(<String>['i']),
+          () => gateway.write(_write),
+          () => gateway.audioTracks('i'),
+        ]) {
+      await expectLater(request(), throwsA(isA<MediaServerSignInRejected>()));
+    }
+  });
+
   test('写：两条路径都没有 → 不收进度；500 照常抛', () async {
     await expectLater(
       _gateway((_) async => http.Response('', 404)).write(_write),
@@ -118,10 +132,10 @@ void main() {
     );
   });
 
-  test('音轨：条目没了 → 空表', () async {
+  test('音轨：条目没了 → null（与还没扫描完的空表分开）', () async {
     expect(
       await _gateway((_) async => http.Response('', 404)).audioTracks('x'),
-      isEmpty,
+      isNull,
     );
   });
 

@@ -8,11 +8,10 @@ import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// 2026-10-25 条目菜单重设计（用户拍板「手机 B + 桌面 D + E」）。同一份分组
-/// 动作由承载容器决定排法，本文件钉住三种呈现的可观察行为：
-/// * 窄屏 → 底部抽屉：主动作大色块 + 4 列图标宫格 + 删除描边按钮；
-/// * 宽屏 → 双栏对话框：左栏封面 / 标题 / 主动作 / 删除，右栏按组分节；
-/// * 鼠标右键（有锚点）→ 指针处菜单，「设置」组收进子菜单。
+/// 条目菜单三种呈现的可观察行为（同一份分段，承载容器决定排法）：
+/// * 窄屏 → 底部抽屉；
+/// * 宽屏 → 居中面板：左封面，右标题 / 分组卡 / 删除与主动作；
+/// * 鼠标右键（有锚点）→ 指针处菜单，低频项收进「更多」。
 void main() {
   const Key coverKey = ValueKey<String>('item-cover');
 
@@ -196,8 +195,8 @@ void main() {
     });
   });
 
-  group('desktop: two-pane dialog (D)', () {
-    testWidgets('cover and title on the left, grouped sections on the right', (
+  group('desktop: centered panel', () {
+    testWidgets('cover on the left, title and grouped cards on the right', (
       WidgetTester tester,
     ) async {
       final ImageProvider cover = await preparedCover(tester, 200, 300);
@@ -210,50 +209,41 @@ void main() {
 
       expect(find.byType(Dialog), findsOneWidget);
       final Rect coverRect = tester.getRect(find.byKey(coverKey));
-      // 封面卡按自身 2:3 比例。
+      // 封面按自身 2:3 比例。
       expect(coverRect.width / coverRect.height, closeTo(2 / 3, 0.02));
-      // 标题在封面下方（左栏纵排）。
+      final Rect title = tester.getRect(find.text('Item title'));
+      expect(title.left, greaterThan(coverRect.right));
+      for (final String label in <String>[
+        'Rename',
+        'Add to collection',
+        'Tags',
+        'Delete',
+        'READ',
+      ]) {
+        final Rect rect = tester.getRect(find.text(label));
+        expect(rect.left, greaterThan(coverRect.right), reason: label);
+        expect(rect.top, greaterThan(title.bottom), reason: label);
+      }
+      // 内容类动作直接摆出来，其余收进「更多」。
+      expect(find.text('Quick 0'), findsOneWidget);
+      expect(find.text('Edit CSS'), findsNothing);
+      // 命中区 ≥ 48dp。
       expect(
-        tester.getTopLeft(find.text('Item title')).dy,
-        greaterThan(coverRect.bottom),
+        tester
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.text('Rename'),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
+            )
+            .height,
+        greaterThanOrEqualTo(48),
       );
-      // 分组标题与行在左栏右侧。
-      final double sectionX = tester
-          .getTopLeft(find.text(t.item_actions_group_organize))
-          .dx;
-      expect(sectionX, greaterThan(coverRect.right));
-      expect(find.text(t.item_actions_group_progress), findsOneWidget);
-      expect(find.text(t.item_actions_group_settings), findsOneWidget);
-      // 宽屏右栏（用户 2026-11-05 重排）：分组自上而下排、左缘对齐；组内动作
-      // 按行铺成三列网格——整理组前三项同一行、左到右，第四项另起一行。
-      final Offset settingsLabel = tester.getTopLeft(
-        find.text(t.item_actions_group_settings),
-      );
-      // 设置节在整理节正下方（同一左栏线附近，不再另起一列）。
-      expect(settingsLabel.dx, lessThan(sectionX + 24));
-      expect(
-        settingsLabel.dy,
-        greaterThan(
-          tester.getTopLeft(find.text(t.item_actions_group_organize)).dy,
-        ),
-      );
-      // 比格子（InkWell）而不是文字：长标签折两行时文字垂直居中会上移。
-      Rect cell(String label) => tester.getRect(
-        find
-            .ancestor(of: find.text(label), matching: find.byType(InkWell))
-            .first,
-      );
-      final Rect rename = cell('Rename');
-      final Rect addTo = cell('Add to collection');
-      final Rect tags = cell('Tags');
-      expect(addTo.top, closeTo(rename.top, 1));
-      expect(tags.top, closeTo(rename.top, 1));
-      expect(addTo.left, greaterThan(rename.right));
-      expect(tags.left, greaterThan(addTo.right));
-      // 格子命中区 ≥ 48dp；同一行等高。
-      expect(rename.height, greaterThanOrEqualTo(48));
-      expect(tags.height, closeTo(addTo.height, 0.5));
       // 开着的开关类动作行尾打勾。
+      await tester.tap(find.text(t.item_menu_more));
+      await tester.pumpAndSettle();
       expect(
         find.descendant(
           of: find
@@ -266,6 +256,8 @@ void main() {
         ),
         findsOneWidget,
       );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       // 不垫封面模糊。
       expect(find.byType(ImageFiltered), findsNothing);
       expect(tester.takeException(), isNull);
@@ -283,7 +275,7 @@ void main() {
       final Rect coverRect = tester.getRect(find.byKey(coverKey));
       expect(coverRect.width / coverRect.height, closeTo(16 / 9, 0.05));
       expect(
-        tester.getTopLeft(find.text(t.item_actions_group_organize)).dx,
+        tester.getTopLeft(find.text('Item title')).dx,
         greaterThan(coverRect.right),
       );
       expect(tester.takeException(), isNull);
@@ -614,6 +606,6 @@ void main() {
       ),
     );
     expect(find.byType(Dialog), findsOneWidget);
-    expect(find.text(t.item_actions_group_organize), findsOneWidget);
+    expect(find.byTooltip('Close'), findsOneWidget);
   });
 }

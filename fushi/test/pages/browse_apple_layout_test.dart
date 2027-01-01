@@ -67,9 +67,9 @@ void main() {
         page,
         contains("part 'browse/apple/apple_browse_layout.part.dart';"),
       );
-      // M3E 的页头（内容域大标题 + 右上页签分段）仍在主文件的 _buildHeader 里，
+      // M3E 的页头（页签大标题 + 二级连体按钮）仍在主文件的 _buildHeader 里，
       // 且只在分派之后的 M3E 外壳里接线。
-      expect(page, contains('tier: _tierTabs(controller, tabs)'));
+      expect(page, contains(': _tierTabs(controller, tabs)'));
       expect(
         page.indexOf('chrome: _buildHeader(controller, tabs)'),
         greaterThan(dispatch),
@@ -88,7 +88,8 @@ void main() {
       expect(apple, contains('_buildTabBody'));
       expect(page, contains('_handOffFrom(BrowseTab.discover, delta)'));
       // 二级分段只走设计系统组件，不出裸 SegmentedButton / Material chip。
-      expect(apple, contains('LibrarySectionTabs<Object>('));
+      expect(apple, contains('_sectionBar(current)'));
+      expect(page, contains('LibrarySectionTabs<Object>('));
       expect(apple, isNot(contains(RegExp(r'SegmentedButton<'))));
       expect(apple, isNot(contains('FushiSelectableChip')));
     });

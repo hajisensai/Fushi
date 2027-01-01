@@ -95,6 +95,7 @@ function load(options = {}) {
     },
   };
   if (options.clip !== undefined) sandbox.fushiClipSource = () => options.clip;
+  sandbox.fushiPageClipFor = async (id, startMs, endMs) => ({ id, startMs, endMs });
   if (options.site) sandbox.fushiSite = () => options.site;
   if (options.frame !== undefined) sandbox.fushiCaptureVideoFrame = () => options.frame;
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
@@ -255,9 +256,10 @@ test('制卡素材：普通站点带当前帧；YouTube 不取帧', async () => 
   assert.strictEqual(g.title, 'テスト動画');
 
   const yt = load({ clip: { kind: 'youtube', id: 'abc', mode: 'queue' }, site: 'youtube', frame: { base64: 'QUJD' } });
-  const y = await yt.message({ type: 'fushiRemoteMineContext' });
+  const y = await yt.message({ type: 'fushiRemoteMineContext', clipStartMs: 10, clipEndMs: 20 });
   assert.strictEqual(y.clip.kind, 'youtube');
   assert.strictEqual(y.screenshotBase64, undefined);
+  assert.deepStrictEqual({ ...y.pageClip }, { id: 'abc', startMs: 10, endMs: 20 }, '页面已缓冲的那一句随素材带回');
 });
 
 test('制卡素材：B 站稿件在页面里取 playurl 响应体', async () => {

@@ -2123,6 +2123,7 @@ void main() {
       'lookup: GET/HEAD /api/media/dictionary → queryTicketOrCredential @dictionaryMedia',
       'mining: POST /api/mine → credential @mining',
       'mining: POST /api/mine/targets → credential @miningTargets',
+      'mining: POST /api/mine/preview → credential @minePreview',
       'mining: POST /api/mine/forward → credential @mining',
       'mining: POST /api/anki/note-type/* → credential @mining',
       'mining: POST /api/anki/source/* → credential @sourceNotes',

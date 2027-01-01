@@ -414,3 +414,18 @@ players created by third-party packages, and not in each backend.
 Regression test: `fushi/test/third_party/media_kit_sidecar_autoload_test.dart`
 (real libmpv; `FUSHI_TEST_LIBMPV` or a Windows Debug build). Keep unless
 upstream makes auto-loading opt-in.
+
+## BUG-7081: `completed` follows `eof-reached` back to false
+
+`lib/src/player/native/player/real.dart` only handled `eof-reached` = true.
+`PlayerState.completed` was cleared by `seek()` / `open()` alone, so playback
+that left the end any other way kept it set, and the next `play()` /
+`playOrPause()` restarted from zero. A Blu-ray menu does exactly that: its
+one-second clip ends without pausing, then the disc VM starts the movie inside
+the same load. `_onEndOfFileLeft` now clears `completed` when mpv reports
+`eof-reached` = false, and restores `playing` when mpv never paused at the end
+(no `pause` change arrives in that case). Pressing play while really at the end
+still restarts the media.
+
+Regression test: `fushi/test/third_party/media_kit_eof_left_test.dart` (real
+libmpv). Remove when upstream handles `eof-reached` = false.

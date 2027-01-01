@@ -116,7 +116,7 @@ void main() {
           bookUid: uid,
           compactDatabase: false,
         ),
-        throwsStateError,
+        throwsA(isA<VideoNotDownloadedCopyException>()),
         reason: folder,
       );
       expect(file.existsSync(), isTrue, reason: folder);

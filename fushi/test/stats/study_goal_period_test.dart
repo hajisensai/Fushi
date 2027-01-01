@@ -25,11 +25,62 @@ void main() {
     test('missing / unknown wire falls back to daily', () {
       expect(StudyGoalPeriod.fromWire(null), StudyGoalPeriod.daily);
       expect(StudyGoalPeriod.fromWire(''), StudyGoalPeriod.daily);
-      expect(StudyGoalPeriod.fromWire('yearly'), StudyGoalPeriod.daily);
+      expect(StudyGoalPeriod.fromWire('fortnightly'), StudyGoalPeriod.daily);
     });
   });
 
   group('studyGoalWindowStart / Contains', () {
+    test(
+      'year follows statistical today at the reset hour and includes leap day',
+      () {
+        const StatCalendar calendar = StatCalendar(
+          dayResetHour: 4,
+          weekStartDay: DateTime.sunday,
+        );
+        const StudyGoalPeriod year = StudyGoalPeriod.yearly;
+        final String before = calendar.dateKeyOf(DateTime(2025, 1, 1, 3, 59));
+        final String after = calendar.dateKeyOf(DateTime(2025, 1, 1, 4));
+        expect(
+          studyGoalWindowStart(year, before, calendar: calendar),
+          '2024-01-01',
+        );
+        expect(
+          studyGoalWindowEnd(year, before, calendar: calendar),
+          '2024-12-31',
+        );
+        expect(
+          studyGoalWindowDays(year, before, calendar: calendar),
+          hasLength(366),
+        );
+        expect(
+          studyGoalWindowDays(year, after, calendar: calendar),
+          hasLength(365),
+        );
+        expect(
+          studyGoalWindowContains(
+            year,
+            before,
+            '2024-02-29',
+            calendar: calendar,
+          ),
+          isTrue,
+        );
+        expect(
+          studyGoalWindowContains(year, after, before, calendar: calendar),
+          isFalse,
+        );
+        expect(
+          studyGoalWindowContains(
+            year,
+            after,
+            '2025-01-02',
+            calendar: calendar,
+          ),
+          isFalse,
+        );
+      },
+    );
+
     test('daily = the day itself', () {
       expect(
         studyGoalWindowStart(

@@ -405,7 +405,8 @@ void main() {
       // isGlassDesign 分派；M3E 分支原样搬进 MaterialLibraryLayout，Apple 分支
       // 是方案 A 的分区胶囊行、不属 M3E 页签收敛）：这类外壳查它的 M3E 版面。
       final String topBarSource = entry.key == '下载'
-          ? methodBody(src, 'Widget _buildHeader(')
+          ? methodBody(src, 'Widget _buildHeader(') +
+                methodBody(src, 'Widget _tierTabs(')
           : src.contains('LibraryLayout<')
           ? '$src\n${File(materialLibraryLayout).readAsStringSync()}'
           : src;

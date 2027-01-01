@@ -388,6 +388,21 @@ const Map<String, String> _kMinimalSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'OPTIONS /api/mine/targets':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'HEAD /api/mine/preview': '401 / 405',
+  'POST /api/mine/preview':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'DELETE /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'PROPFIND /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'MKCOL /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'OPTIONS /api/mine/preview':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/mine/forward':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/mine/forward': '401 / 405',
@@ -1794,6 +1809,21 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'OPTIONS /api/mine/targets':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'HEAD /api/mine/preview': '401 / 405',
+  'POST /api/mine/preview':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'DELETE /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'PROPFIND /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'MKCOL /api/mine/preview':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'OPTIONS /api/mine/preview':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/mine/forward':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/mine/forward': '401 / 405',
@@ -2814,6 +2844,7 @@ const List<String> _kProbePaths = <String>[
   '/api/lookup',
   '/api/mine',
   '/api/mine/targets',
+  '/api/mine/preview',
   '/api/mine/forward',
   '/api/mine/other',
   '/api/anki/note-type/x',

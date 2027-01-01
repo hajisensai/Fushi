@@ -29,7 +29,7 @@ class _FakeBackend implements MusicOutputBackend {
     log.add('settings:${s.replayGain.name}:${s.gapless}');
   }
 
-  /// 每次 openPair / replaceNext 带的 crossfadeNext。
+  /// 每次 openPair / replaceNext 带的衔接方式（是否交叉淡入）。
   final List<bool> crossfadeFlags = <bool>[];
 
   @override
@@ -37,12 +37,12 @@ class _FakeBackend implements MusicOutputBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     this.current = current;
     this.next = next;
-    crossfadeFlags.add(crossfadeNext);
+    crossfadeFlags.add(transition.crossfades);
     startAts.add(startAt);
     log.add('open:${current.trackUid}+${next?.trackUid}');
   }
@@ -53,10 +53,10 @@ class _FakeBackend implements MusicOutputBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async {
     this.next = next;
-    crossfadeFlags.add(crossfadeNext);
+    crossfadeFlags.add(transition.crossfades);
     log.add('next:${next?.trackUid}');
   }
 

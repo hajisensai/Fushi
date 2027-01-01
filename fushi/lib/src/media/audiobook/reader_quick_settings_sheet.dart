@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fushi/src/settings/lookup_popup_preview_row.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
@@ -14,8 +15,6 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dar
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart'
     show LyricsControlsStyle;
 import 'package:fushi/src/media/audiobook/audiobook_av_sync_stepper.dart';
-import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
-import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:intl/intl.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -35,11 +34,12 @@ import 'package:fushi/src/reader/favorite_highlight_color_dot.dart';
 import 'package:fushi/src/reader/highlight_stroke_preview.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
+import 'package:fushi/src/reader/reader_navigation_hero.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
-import 'package:fushi/src/reader/reader_settings_preview.dart';
 import 'package:fushi/src/reader/reader_settings_side_dialog.dart';
+import 'package:fushi/src/reader/reader_theme_color_row.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderSideSheet;
@@ -51,8 +51,6 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
-import 'package:fushi/src/settings/settings_schema_listening.dart'
-    show buildAudiobookImagePauseItem;
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -67,9 +65,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/pages/shared/library_section_tabs.dart';
-import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_color.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -87,12 +84,12 @@ enum ReaderQuickSettingsPresentation {
   /// 桌面端右侧抽屉「导航」：阅读进度 + 书内搜索 + 按字数跳转 + 章节列表 + 收藏。
   sideSheetNavigation,
 
-  /// 桌面端右侧抽屉「设置」：布局显示 / 阅读操作 / 查词 三个标签页，布局页末尾
-  /// 是歌词模式切换。有声书不在这里（见 [audiobookPanel]）。
+  /// 「阅读设置」面板：外观 / 排版 / 操作 / 听书 / 查词。有声书的传输与章节不在这里
+  /// （见 [audiobookPanel]）。
   sideSheetAppearance,
 
-  /// 桌面端居中「有声书」面板（Niratan Sasayaki 形态）：封面 + 书名 + 进度条 +
-  /// 播放控制，下接「资源 / 章节 / 设置」分段。
+  /// 「有声书」面板（[ReaderAudiobookPanel]）：正在播放、传输键与播放工具，下接
+  /// 「章节 / 字幕」列表，底部是音频与字幕来源。
   audiobookPanel,
 }
 
@@ -124,6 +121,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.readerCharOffset,
     required this.ref,
     this.pageProgress,
+    this.chapterCharProgress,
     this.onThemeChanged,
     this.favoriteSentences = const [],
     this.favoritePositionLabel,
@@ -135,11 +133,13 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.resolveBookmarkPage,
     this.openBookmarks = false,
     this.openPositionJump = false,
+    this.openAudiobookCues = false,
     this.onAddBookmark,
     this.onDeleteBookmark,
     this.onEditBookmark,
     this.onJumpToBookmark,
     this.bookmarkChapterLabel,
+    this.bookmarkPositionLabel,
     this.showMediaNotification = true,
     this.onToggleMediaNotification,
     this.showFloatingLyric = false,
@@ -186,7 +186,6 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.onClose,
     this.coverPath,
     this.nsfw,
-    this.readerPaperColors,
     super.key,
   });
 
@@ -201,6 +200,9 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// 读到哪一条。
   final int? readerCharOffset;
   final (int current, int total)? pageProgress;
+
+  /// 本章已读字数 / 总字数；目录当前章那一行的行尾百分比。null = 还没算出来。
+  final (int current, int total)? chapterCharProgress;
 
   /// 跳到目录条目。[fragment] 是该条目的章内锚（[TtuTocEntry.fragment]），
   /// 同一 spine 章下的多个目录项只有它能区分，为 null 时就是跳到章首。
@@ -244,6 +246,9 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// 与 [autofocusSearch] 不同：不聚焦搜索框（不弹软键盘）。
   final bool openPositionJump;
 
+  /// 有声书面板（[ReaderQuickSettingsPresentation.audiobookPanel]）直接落在「字幕」页。
+  final bool openAudiobookCues;
+
   /// 在当前页加书签并落库，返回带 id 的书签；拿不到位置时 null。为 null（书没有
   /// 稳定 uid）时整段书签不出现，「收藏」页只显示收藏句（旧形态）。
   final Future<Bookmark?> Function()? onAddBookmark;
@@ -257,6 +262,10 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
 
   /// 书签行标题（章节名，按阅读器的目录反查）；null 时用书签存的 [Bookmark.label]。
   final String Function(Bookmark bookmark)? bookmarkChapterLabel;
+
+  /// 书签行「在全书哪里」（如 `55.9%`），与 [favoritePositionLabel] 同一口径；返回
+  /// null 时该行不显示。
+  final String? Function(Bookmark bookmark)? bookmarkPositionLabel;
   final bool showMediaNotification;
   final VoidCallback? onToggleMediaNotification;
   final bool showFloatingLyric;
@@ -324,7 +333,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   final VoidCallback? onOpenStatistics;
 
   /// 设置侧板初始分页（页面记忆上次打开的 tab id；空串 / 未知 id 按
-  /// [readerSettingsInitialTab] 落默认页）。
+  /// [readerSettingsInitialLanding] 落默认页）。
   final String initialSideSheetTab;
 
   /// 定向入口请求的分页（如 Aa → 更多歌词设置），优先于上次记忆；普通入口为 null。
@@ -378,11 +387,6 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     ),
     null => child,
   };
-
-  /// 阅读器当前主题解析出的纸色 / 正文色（设置侧板「实时预览」卡用；面板的
-  /// Theme 是 app 主题，读不到 ecru 之类的阅读纸色）。每次 build 现取，换主题后
-  /// 预览随之变色。null = 退回 app 主题的 surface / onSurface。
-  final ({Color bg, Color fg}) Function()? readerPaperColors;
 
   @override
   State<ReaderQuickSettingsSheet> createState() =>
@@ -842,7 +846,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     _ReaderNavTab.search => t.reader_nav_tab_search,
   };
 
-  /// 「导航」侧板（宽窗贴左 / 窄窗底部 sheet）：页头下固定「阅读进度」卡 + 分页
+  /// 「导航」侧板（宽窗贴左 / 窄窗底部 sheet）：页头下固定色块 + 分页
   /// 标签（目录 / 收藏 / 搜索），每页各自滚动。目录打开即滚到当前章那一行；当前章
   /// 整行高亮（[_InBookTocRow]）；搜索结果带命中前后文（[_InBookSearchResultRow]）。
   Widget _buildNavigationSideSheet(BuildContext context, ThemeData theme) {
@@ -897,8 +901,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             constraints.maxHeight < kReaderNavCompactHeroBelow;
         return ReaderSideSheet(
           title: t.section_navigation,
-          icon: FushiIcons.books,
-          subtitle: widget.epubBook?.title,
           onClose: _sideSheetClose(context),
           scrollable: false,
           bottom: Column(
@@ -916,11 +918,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   duration: fushiMotionDuration(context, FushiMotion.medium),
                   curve: FushiMotion.release,
                   alignment: Alignment.topCenter,
-                  child: _buildNavProgressCard(
-                    context,
-                    theme,
-                    compact: compact,
-                  ),
+                  child: _buildNavProgressCard(context, compact: compact),
                 ),
               ),
               if (_buildJumpHistoryEntry(context) case final Widget entry)
@@ -941,30 +939,17 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                     tokens.spacing.page,
                     tokens.spacing.gap / 2,
                   ),
-                  // 页签按值受控（值 = 页序号）：选中段跟随 TabController（横滑
-                  // 翻页回写），点段 animateTo，页面仍由下方 TabBarView 跟手切换。
-                  child: ListenableBuilder(
-                    listenable: controller,
-                    builder: (BuildContext context, _) => ReaderPanelTabs<int>(
-                      key: const ValueKey<String>('fushi_nav_tabs'),
-                      padding: EdgeInsets.zero,
-                      selected: controller.index,
-                      onChanged: controller.animateTo,
-                      tabs: <ReaderPanelTab<int>>[
-                        for (final (int i, _ReaderNavTab tab)
-                            in _navTabs.indexed)
-                          ReaderPanelTab<int>(
-                            value: i,
-                            key: ValueKey<String>('reader-nav-tab-${tab.name}'),
-                            label: _navTabLabel(tab),
-                            icon: switch (tab) {
-                              _ReaderNavTab.contents => FushiIcons.toc,
-                              _ReaderNavTab.favorites => FushiIcons.star,
-                              _ReaderNavTab.search => FushiIcons.search,
-                            },
-                          ),
-                      ],
-                    ),
+                  child: ReaderPanelControlledTabs(
+                    key: const ValueKey<String>('fushi_nav_tabs'),
+                    controller: controller,
+                    padding: EdgeInsets.zero,
+                    tabs: <({String label, Key? key})>[
+                      for (final _ReaderNavTab tab in _navTabs)
+                        (
+                          label: _navTabLabel(tab),
+                          key: ValueKey<String>('reader-nav-tab-${tab.name}'),
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -1007,23 +992,23 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         SizedBox(
           key: const ValueKey<String>('fushi_nav_favorites_segments'),
           width: double.infinity,
-          child: adaptiveSegmentedButton<_ReaderFavoritesSegment>(
-            context: context,
-            segments: <ButtonSegment<_ReaderFavoritesSegment>>[
-              ButtonSegment<_ReaderFavoritesSegment>(
+          child: ReaderPanelTabs<_ReaderFavoritesSegment>(
+            // 列表行的底色比文字各外扩半格，页签对齐的是上面的色块。
+            padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap / 2),
+            showIcons: false,
+            tabs: <ReaderPanelTab<_ReaderFavoritesSegment>>[
+              ReaderPanelTab<_ReaderFavoritesSegment>(
                 value: _ReaderFavoritesSegment.bookmarks,
-                label: Text(t.reader_nav_segment_bookmarks),
+                label: t.reader_nav_segment_bookmarks,
               ),
-              ButtonSegment<_ReaderFavoritesSegment>(
+              ReaderPanelTab<_ReaderFavoritesSegment>(
                 value: _ReaderFavoritesSegment.favorites,
-                label: Text(t.reader_nav_segment_favorites),
+                label: t.reader_nav_segment_favorites,
               ),
             ],
-            selected: <_ReaderFavoritesSegment>{_favoritesSegment},
-            onSelectionChanged: (Set<_ReaderFavoritesSegment> v) {
-              if (v.isEmpty) return;
-              setState(() => _favoritesSegment = v.first);
-            },
+            selected: _favoritesSegment,
+            onChanged: (_ReaderFavoritesSegment v) =>
+                setState(() => _favoritesSegment = v),
           ),
         ),
         SizedBox(height: tokens.spacing.gap + tokens.spacing.gap / 2),
@@ -1075,18 +1060,21 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool onPage = _currentPageBookmark != null;
     final DateFormat fmt = DateFormat('MM/dd HH:mm');
-    final Widget toggle = FushiFilledButton.tonalIcon(
+    final Widget toggle = FushiListItem(
       key: const ValueKey<String>('fushi_nav_bookmark_toggle'),
-      onPressed: _bookmarkBusy
+      onTap: _bookmarkBusy
           ? null
           : () => unawaited(_toggleCurrentPageBookmark()),
-      icon: FushiIcon(
+      leading: FushiIcon(
         onPage
             ? FushiIcons.filled(FushiIcons.bookmark)
             : FushiIcons.bookmarkAdd,
-        size: 18,
+        size: 22,
       ),
-      label: Text(onPage ? t.reader_bookmark_remove : t.reader_bookmark_add),
+      title: Text(
+        onPage ? t.reader_bookmark_remove : t.reader_nav_bookmark_add_here,
+      ),
+      titleMaxLines: 2,
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1104,35 +1092,41 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             ),
           )
         else
-          for (final (int i, Bookmark bookmark) in _bookmarks.indexed)
-            Padding(
-              padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-              child: FushiStaggeredEntrance(
-                index: i + 1,
-                child: _InBookBookmarkRow(
-                  key: ValueKey<String>(
-                    'in_book_bookmark_${bookmark.id ?? bookmark.createdAt.millisecondsSinceEpoch}',
+          ReaderPanelCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final (int i, Bookmark bookmark) in _bookmarks.indexed)
+                  FushiStaggeredEntrance(
+                    index: i + 1,
+                    child: _InBookBookmarkRow(
+                      key: ValueKey<String>(
+                        'in_book_bookmark_${bookmark.id ?? bookmark.createdAt.millisecondsSinceEpoch}',
+                      ),
+                      title: _bookmarkTitle(bookmark),
+                      note: bookmark.note,
+                      meta: _bookmarkMetaLabel(bookmark, fmt),
+                      position: widget.bookmarkPositionLabel?.call(bookmark),
+                      // 正文批注不走书签编辑（它的内容整段在 label 里，见
+                      // [isReaderAnnotation]）。
+                      onEdit:
+                          widget.onEditBookmark == null ||
+                              isReaderAnnotation(bookmark.label)
+                          ? null
+                          : () => unawaited(_editBookmark(bookmark)),
+                      onJump: widget.onJumpToBookmark == null
+                          ? null
+                          : () async {
+                              Navigator.of(context).pop();
+                              await widget.onJumpToBookmark?.call(bookmark);
+                            },
+                      onDelete: () => unawaited(_deleteBookmark(bookmark)),
+                    ),
                   ),
-                  title: _bookmarkTitle(bookmark),
-                  note: bookmark.note,
-                  meta: _bookmarkMetaLabel(bookmark, fmt),
-                  // 正文批注不走书签编辑（它的内容整段在 label 里，见
-                  // [isReaderAnnotation]）。
-                  onEdit:
-                      widget.onEditBookmark == null ||
-                          isReaderAnnotation(bookmark.label)
-                      ? null
-                      : () => unawaited(_editBookmark(bookmark)),
-                  onJump: widget.onJumpToBookmark == null
-                      ? null
-                      : () async {
-                          Navigator.of(context).pop();
-                          await widget.onJumpToBookmark?.call(bookmark);
-                        },
-                  onDelete: () => unawaited(_deleteBookmark(bookmark)),
-                ),
-              ),
+              ],
             ),
+          ),
       ],
     );
   }
@@ -1168,37 +1162,27 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 歌词模式：搜索页搜的是字幕（音频 cue），不是正文。
   bool get _cueSearchActive => widget.lyricsCueSearch != null;
 
-  /// 搜索页：书内搜索（结果带上下文）+ 按字数跳转；歌词模式下是字幕搜索。还没搜
-  /// 过时给一句用法提示。
+  /// 搜索页：书内搜索（结果带上下文）+ 按字数跳转；歌词模式下是字幕搜索。用法
+  /// 写在输入框的提示里，不再另放空态图。
   Widget _buildNavSearchPage(ThemeData theme) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool canSearch =
         _cueSearchActive ||
         (widget.epubBook != null && widget.onSearchJump != null);
-    final bool hasResults = _cueSearchActive
-        ? _cueSearchResult.hits.isNotEmpty
-        : _searchResults.isNotEmpty;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (canSearch) _buildSearchSection(theme),
-        if (canSearch &&
-            !_isSearching &&
-            !hasResults &&
-            !_searchFailed &&
-            _searchController.text.trim().isEmpty)
-          ReaderPanelEmpty(
-            icon: FushiIcons.manageSearch,
-            message: _cueSearchActive
-                ? t.lyrics_search_empty_hint
-                : t.reader_nav_search_empty_hint,
-          ),
-        if (widget.onJumpToCharOffset != null) ...<Widget>[
-          SizedBox(height: tokens.spacing.gap * 2),
-          _buildCharJumpSection(theme),
+    return Padding(
+      // 与上面的色块同一条左右缘（页边距给列表行留了半格外扩）。
+      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap / 2),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (canSearch) _buildSearchSection(theme),
+          if (widget.onJumpToCharOffset != null) ...<Widget>[
+            SizedBox(height: tokens.spacing.gap),
+            _buildCharJumpSection(theme),
+          ],
         ],
-      ],
+      ),
     );
   }
 
@@ -1211,167 +1195,240 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     return ReaderPanelEmpty(icon: icon, message: message);
   }
 
-  /// 导航页头下的「阅读进度」hero（[ReaderNavProgressHero]）：当前章名 + 全书
-  /// 百分比 + 波浪全书进度条 + 章 / 页 / 字数读数（有声书在场时加一行音频进度）。
-  /// [compact] = 矮面板单行档。
-  Widget _buildNavProgressCard(
-    BuildContext context,
-    ThemeData theme, {
-    bool compact = false,
-  }) {
+  /// 导航页头下的色块：封面、章名、第几章 · 第几页、全书百分比，读数行是字数与音频
+  /// 时间。缺哪项就不画哪项；章名缺失时标题用「阅读进度」。[compact] = 矮面板单行档。
+  Widget _buildNavProgressCard(BuildContext context, {bool compact = false}) {
     final (int, int)? rp = widget.readerProgress;
     final (int, int)? cp = widget.charProgress;
     final (int, int)? pp = widget.pageProgress;
     final double? fraction = cp != null && cp.$2 > 0
-        ? (cp.$1 / cp.$2).clamp(0.0, 1.0)
+        ? cp.$1 / cp.$2
         : rp != null && rp.$2 > 0
-        ? ((rp.$1 + 1) / rp.$2).clamp(0.0, 1.0)
+        ? (rp.$1 + 1) / rp.$2
         : null;
-    final String? chapter = widget.chapterLabel?.trim();
-    final NumberFormat count = NumberFormat.decimalPattern();
-    // 百分比只出现一个（hero 大数字）；读数行只报位置，不再重复百分比。
-    final List<String> readouts = <String>[
+    final String chapter = widget.chapterLabel?.trim() ?? '';
+    final AudiobookPlayerController? ctrl = widget.controller;
+    final String position = <String>[
       if (rp != null && rp.$2 > 0)
         t.reader_nav_progress_chapter(current: rp.$1 + 1, total: rp.$2),
       if (pp != null && pp.$2 > 0)
         t.page_progress(current: pp.$1, total: pp.$2),
-      if (cp != null && cp.$2 > 0)
-        t.reader_nav_progress_chars(
-          current: count.format(cp.$1),
-          total: count.format(cp.$2),
-        ),
-    ];
-    final AudiobookPlayerController? ctrl = widget.controller;
+    ].join(' · ');
     if (fraction == null &&
-        (chapter == null || chapter.isEmpty) &&
-        readouts.isEmpty &&
+        chapter.isEmpty &&
+        position.isEmpty &&
         ctrl == null) {
       return const SizedBox.shrink();
     }
+    final NumberFormat count = NumberFormat.decimalPattern();
+    final String? cover = widget.coverPath;
     return widget._nsfwScope(
-      ReaderNavProgressHero(
+      ReaderNavigationHero(
+        title: chapter.isEmpty ? t.reading_progress : chapter,
+        subtitle: position,
+        cover: cover == null
+            ? null
+            : Image(
+                image: resizedFileImage(File(cover), width: 160),
+                fit: BoxFit.cover,
+                errorBuilder: (BuildContext context, _, __) => ColoredBox(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                ),
+              ),
         fraction: fraction,
-        chapter: chapter,
-        fallbackTitle: t.reading_progress,
-        caption: t.reader_nav_progress_book,
-        readouts: readouts,
-        coverPath: widget.coverPath,
-        compact: compact,
-        footer: ctrl == null ? null : _buildAudioProgressLine(theme, ctrl),
+        percentDecimals: 1,
         jumpMarks: widget.bookJumpMarks?.call(),
+        compact: compact,
+        footer: <Widget>[
+          if (cp != null && cp.$2 > 0)
+            Text(
+              t.reader_nav_progress_chars(
+                current: count.format(cp.$1),
+                total: count.format(cp.$2),
+              ),
+            ),
+          if (ctrl != null)
+            ListenableBuilder(
+              listenable: ctrl,
+              builder: (BuildContext context, _) => Text(
+                t.reader_nav_progress_audio(
+                  // 汇点：导航色块里的音频时间显示。
+                  position: FushiTimeFormat.clock(
+                    Duration(milliseconds: ctrl.globalPosition.sinkMs),
+                  ),
+                  duration: FushiTimeFormat.clock(ctrl.totalDuration),
+                ),
+                key: const ValueKey<String>('reader_nav_progress_audio'),
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  /// 本次打开设置侧板出现的标签页（打开时定型：切歌词 / 书籍模式会关掉面板重开）。
-  /// 信息架构（按任务分组、常用置顶、高级折叠）见 reader_settings_ia.dart。
+  /// 本次打开设置面板出现的标签页（打开时定型：切歌词 / 书籍模式会关掉面板重开）。
+  /// 每一行放在哪一页、哪一小节见 [kReaderSettingsSections]。
   late final List<ReaderSettingsTab> _settingsTabs = readerSettingsTabs(
     lyricsMode: widget.lyricsMode,
     listeningEnabled: _listeningEnabled,
-    lyricsAvailable:
-        widget.onToggleLyricsMode != null &&
-        (widget.controller != null || widget.lyricsMode),
   );
+
+  /// 本书能进歌词模式（已加载有声书），或正在歌词模式里。
+  bool get _lyricsAvailable =>
+      widget.onToggleLyricsMode != null &&
+      (widget.controller != null || widget.lyricsMode);
+
+  /// 设置面板当前打开的子页；null = 停在标签页本身。
+  ReaderSettingsSubPage? _settingsSubPage;
+
+  /// 面板落点写回会话记忆：停在子页时记子页的 id，下次打开直接回到那里。
+  void _rememberSettingsLanding(ReaderSettingsTab tab) {
+    final String id = _settingsSubPage?.id ?? tab.id;
+    if (id == _sideSheetTab) return;
+    _sideSheetTab = id;
+    widget.onSideSheetTabChanged?.call(id);
+  }
+
+  void _openSettingsSubPage(ReaderSettingsSubPage? page) {
+    final TabController? controller = _sideSheetTabController;
+    if (controller == null) {
+      // sheet 形态没有标签栏，子页与分类子页同一层。
+      setState(() => _subPage = page?.id);
+      return;
+    }
+    setState(() => _settingsSubPage = page);
+    _rememberSettingsLanding(_settingsTabs[controller.index]);
+  }
 
   TabController _ensureSideSheetTabController() {
     final TabController? existing = _sideSheetTabController;
     if (existing != null) return existing;
     final List<ReaderSettingsTab> tabs = _settingsTabs;
-    final ReaderSettingsTab initial = readerSettingsInitialTab(
+    final ReaderSettingsLanding landing = readerSettingsInitialLanding(
       tabs,
       remembered: _sideSheetTab,
       lyricsMode: widget.lyricsMode,
+      lyricsAvailable: _lyricsAvailable,
       requested: widget.requestedSideSheetTab,
     );
+    _settingsSubPage = landing.subPage;
+    final int initialIndex = tabs.indexOf(landing.tab);
     final TabController controller = TabController(
       length: tabs.length,
-      initialIndex: tabs.indexOf(initial),
+      initialIndex: initialIndex,
       animationDuration: fushiMotionDuration(context, FushiMotion.medium),
       vsync: this,
     );
+    int settled = initialIndex;
     controller.addListener(() {
       // 点标签时动画开始、结束各通知一次，只认落定后那次；滑动切页只通知落定。
-      if (controller.indexIsChanging) return;
-      final String id = tabs[controller.index].id;
-      if (id == _sideSheetTab) return;
-      // 换页由 TabBarView 自己完成，这里只记账、交给页面记忆，不必重建整个面板。
-      _sideSheetTab = id;
-      widget.onSideSheetTabChanged?.call(id);
+      if (controller.indexIsChanging || controller.index == settled) return;
+      settled = controller.index;
+      // 换页由 TabBarView 自己完成；离开的页若开着子页，收回到标签页本身。
+      if (_settingsSubPage != null) setState(() => _settingsSubPage = null);
+      _rememberSettingsLanding(tabs[settled]);
     });
     return _sideSheetTabController = controller;
   }
 
-  /// 「阅读设置」侧板（宽窗贴边 / 窄窗底部 sheet，外壳见 [showReaderSideSheet]）：
-  /// 标题下固定一条标签栏——主题与字体 / 排版 / 翻页与手势 / 有声书 / 查词 /
-  /// 歌词模式（按任务分组，[readerSettingsTabs]）。每页各自滚动、切走再切回保留
-  /// 滚动位置；页内常用小节展开置顶、高级小节默认折叠（[kReaderSettingsSections]）。
-  /// 有声书的传输（播放 / 上下句 / 章节）在它自己的面板
-  /// （[ReaderQuickSettingsPresentation.audiobookPanel]），播放设置在本面板「有声书」页。
+  /// 「阅读设置」面板（宽窗贴边 / 窄窗底部 sheet，外壳见 [showReaderSideSheet]）：
+  /// 标题下固定一条标签栏——外观 / 排版 / 操作 / 听书 / 查词。每页各自滚动、切走再
+  /// 切回保留滚动位置；成套的项（歌词外观、按钮布局）收在页内子页
+  /// （[ReaderSettingsSubPage]）。
   Widget _buildAppearanceSideSheet(BuildContext context, ThemeData theme) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<ReaderSettingsTab> tabs = _settingsTabs;
     final TabController controller = _ensureSideSheetTabController();
     return ReaderSideSheet(
       title: t.reader_settings_section,
-      icon: FushiIcons.settings,
-      subtitle: widget.lyricsMode ? t.lyrics_mode : widget.epubBook?.title,
       headerActions: const <Widget>[ReaderSettingsSideButton()],
       onClose: _sideSheetClose(context),
       scrollable: false,
-      // 与库页 / 下载页同一个分区导航组件：整排是单个焦点停靠点（方向键 / 手柄
-      // 左右切页），按文案取宽、放不下横向滚动（桌面可鼠标拖），并与下方
-      // TabBarView 共用同一个 controller，横滑时指示器跟手。
-      bottom: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            // 首个页签文字与标题左缘对齐（标题左留白 20 = 4 + tab 自带的 16）。
-            padding: EdgeInsetsDirectional.only(
-              start: tokens.spacing.gap / 2,
-              end: tokens.spacing.gap / 2,
+      // 与漫画 / 视频 / 音乐面板同一个分段组件；与下方 TabBarView 共用 controller。
+      bottom: ReaderPanelControlledTabs(
+        key: const ValueKey<String>('fushi_side_sheet_tabs'),
+        controller: controller,
+        tabs: <({String label, Key? key})>[
+          for (final ReaderSettingsTab tab in tabs)
+            (
+              label: tab.label,
+              key: ValueKey<String>('reader-settings-tab-${tab.id}'),
             ),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: LibrarySectionTabs<String>.controlled(
-                key: const ValueKey<String>('fushi_side_sheet_tabs'),
-                tabs: <LibrarySectionTab<String>>[
-                  for (final ReaderSettingsTab tab in tabs)
-                    LibrarySectionTab<String>(value: tab.id, label: tab.label),
-                ],
-                controller: controller,
-                focusIdPrefix: 'reader-settings-tab',
-              ),
-            ),
-          ),
-          const FushiDividerControl(height: 1),
         ],
       ),
       child: TabBarView(
         controller: controller,
         children: <Widget>[
-          // 每页一个独立滚动视图（PageStorageKey 记住各自的滚动位置）；页面离屏即
-          // 卸载，切换时整棵内容子树重建，不会复用上一页同位置 Element 的
-          // Switch / Segmented 动画副作用。
           for (final ReaderSettingsTab tab in tabs)
-            _withPinnedPreview(
-              tab,
-              SingleChildScrollView(
-                key: PageStorageKey<String>('fushi_side_sheet_tab_${tab.id}'),
-                padding: ReaderSideSheet.defaultPadding.copyWith(
-                  top: tokens.spacing.gap + tokens.spacing.gap / 2,
-                ),
-                // 内容自成重绘边界：SingleChildScrollView 的子树不是边界，滚动每帧
-                // 都要把整页设置重录一遍；隔开后滚动只平移已录好的层。Android 上
-                // 面板压在 Hybrid Composition 的正文 WebView 之上，每帧 UI 线程省下
-                // 的这段直接决定滚动跟不跟手。
-                child: RepaintBoundary(
-                  child: _buildSettingsTabContent(context, tab),
-                ),
-              ),
-            ),
+            _buildSettingsTabPage(context, tab),
         ],
       ),
+    );
+  }
+
+  /// 一个标签页：它自己，或它打开着的子页（换场淡入淡出）。
+  Widget _buildSettingsTabPage(BuildContext context, ReaderSettingsTab tab) {
+    final ReaderSettingsSubPage? open = _settingsSubPage;
+    final ReaderSettingsSubPage? subPage =
+        open != null &&
+            readerSettingsHomeTab(
+                  open.tab,
+                  listeningTab: _settingsTabs.contains(
+                    ReaderSettingsTab.listening,
+                  ),
+                ) ==
+                tab
+        ? open
+        : null;
+    return AnimatedSwitcher(
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      switchInCurve: FushiMotion.enter,
+      switchOutCurve: FushiMotion.exit,
+      // 两页都铺满：默认的松约束 Stack 会把短页缩成内容高、竖向居中。
+      layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
+        fit: StackFit.expand,
+        children: <Widget>[...previous, ?current],
+      ),
+      child: KeyedSubtree(
+        key: ValueKey<String>(subPage?.id ?? tab.id),
+        child: subPage == null
+            ? _withPinnedPreview(
+                tab,
+                _settingsScroll(id: tab.id, child: _buildSettingsSections(tab)),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: ReaderSideSheet.defaultPadding.left,
+                    ),
+                    child: FushiSettingsSubPageHeader(
+                      key: const ValueKey<String>('reader-settings-sub-page'),
+                      title: subPage.title,
+                      onBack: () => _openSettingsSubPage(null),
+                    ),
+                  ),
+                  Expanded(
+                    child: _settingsScroll(
+                      id: subPage.id,
+                      child: _buildSettingsSections(tab, subPage: subPage),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  /// 一页的滚动视图（PageStorageKey 记住各自的滚动位置）。
+  Widget _settingsScroll({required String id, required Widget child}) {
+    return SingleChildScrollView(
+      key: PageStorageKey<String>('fushi_side_sheet_tab_$id'),
+      padding: ReaderSideSheet.defaultPadding,
+      // 内容自成重绘边界：SingleChildScrollView 的子树不是边界，滚动每帧都要把整页
+      // 设置重录一遍；隔开后滚动只平移已录好的层。Android 上面板压在 Hybrid
+      // Composition 的正文 WebView 之上，每帧 UI 线程省下的这段直接决定滚动跟不跟手。
+      child: RepaintBoundary(child: child),
     );
   }
 
@@ -1393,178 +1450,225 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  /// 一个设置标签页的内容：面板自绘块（预览 / 主题 / 歌词专属控件）+ 该页的
-  /// schema 小节（[buildReaderSettingsSections]）。各块错峰进场
-  /// （[FushiEntranceScope]，墨水屏 / 减弱动态效果下瞬时出现）。
-  Widget _buildSettingsTabContent(BuildContext context, ReaderSettingsTab tab) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final List<Widget> blocks = switch (tab) {
-      ReaderSettingsTab.lyrics => _buildLyricsTabBlocks(context),
-      _ => <Widget>[
-        if (tab == ReaderSettingsTab.appearance) ...<Widget>[
-          if (!widget.lyricsMode)
-            Padding(
-              padding: EdgeInsets.only(bottom: tokens.spacing.gap * 2),
-              child: _buildReaderPreview(),
-            ),
-          _buildThemeSelectorSection(),
-        ],
-        // 有声书的播放设置（音量 / 速度 / 延迟 / 插图暂停 / 跳转方式 / 播放条 /
-        // 换音频）置于「有声书」页顶：它们原在有声书面板的「设置」子页签，与本页
-        // 重复入口，2026-10-09 起只留这一处（面板只剩章节）。
-        if (tab == ReaderSettingsTab.listening)
-          _buildAudiobookSettingsSection(Theme.of(context)),
-        _buildReaderTabSchema(tab),
-        if (tab == ReaderSettingsTab.appearance && widget.extractDir != null)
-          _buildBookCssEditorSection(),
-      ],
-    };
-    return FushiEntranceScope(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          for (final (int i, Widget block) in blocks.indexed)
-            FushiStaggeredEntrance(index: i, child: block),
-        ],
-      ),
-    );
-  }
-
-  /// 某标签页的 schema 小节（常用展开 / 高级折叠），按设计系统选渲染器。
-  Widget _buildReaderTabSchema(ReaderSettingsTab tab) {
+  /// [tab] 页（或它的子页）的全部小节：schema 项与面板自绘行按 [kReaderSettingsSections]
+  /// 排好，交给设计系统的设置渲染器（各小节错峰进场也在那里）。
+  Widget _buildSettingsSections(
+    ReaderSettingsTab tab, {
+    ReaderSettingsSubPage? subPage,
+  }) {
     final SettingsContext settingsContext = _settingsContext();
-    // 预览已经钉在页顶（[_withPinnedPreview]），不在滚动的小节里再画一份。
-    final Map<ReaderGroup, List<SettingsItem>> items =
-        <ReaderGroup, List<SettingsItem>>{
-          for (final MapEntry<ReaderGroup, List<SettingsItem>> group
-              in collectReaderItems(settingsContext).entries)
-            group.key: <SettingsItem>[
-              for (final SettingsItem item in group.value)
-                if (item.id != kLookupPopupPreviewItemId) item,
-            ],
-        };
-    return _buildSettingsDestinationContent(
-      settingsContext,
-      SettingsDestination(
+    return resolveSettingsRenderer(context).buildDetailContent(
+      settingsContext: settingsContext,
+      destination: SettingsDestination(
         id: SettingsDestinationId.readerQuickSettings,
         title: tab.label,
         icon: FushiIcons.settings,
         sections: buildReaderSettingsSections(
-          items,
+          <SettingsItem>[
+            for (final List<SettingsItem> group in collectReaderItems(
+              settingsContext,
+            ).values)
+              for (final SettingsItem item in group)
+                // 预览钉在页顶（[_withPinnedPreview]），不在滚动的小节里再画一份。
+                if (item.id != kLookupPopupPreviewItemId) item,
+            ..._panelItems(),
+          ],
           tab,
-          listeningTab: _settingsTabs.contains(ReaderSettingsTab.listening),
+          subPage: subPage,
+          listeningTab: _listeningEnabled,
+          onOpenSubPage: _openSettingsSubPage,
         ),
       ),
+      shrinkWrap: true,
+      // 横向留白由本面板外层 padding 统一提供，渲染器不再自带缩进（TODO-1321）。
+      insetHorizontally: false,
+      // 窄面板里行首图标挤掉标题，只留文字。
+      showIcons: false,
     );
   }
 
-  /// 「主题与字体」页顶的实时预览卡：阅读纸色 + 正文色画一段样文，字号 / 字重 /
-  /// 行高 / 横竖排随设置即时变化（schema 行改值经 SettingsContext.refresh 重建本
-  /// 面板，预览随之重读 [ReaderFushiSource] 的现值）。
-  Widget _buildReaderPreview() {
-    final ({Color bg, Color fg})? paper = widget.readerPaperColors?.call();
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return ReaderSettingsPreviewCard(
-      sample: t.reader_panel_preview_sample,
-      label: t.reader_panel_preview_title,
-      background: paper?.bg ?? cs.surface,
-      foreground: paper?.fg ?? cs.onSurface,
-      readerFontSize: _src.readerFontSize,
-      lineHeight: _src.readerLineHeight,
-      fontWeight: _src.readerFontWeight,
-      vertical: _src.readerWritingMode.startsWith('vertical'),
+  /// 面板自绘的行（[ReaderPanelItemIds]）。它们要驱动阅读页的副作用，写不成纯偏好的
+  /// schema 项；放在哪里仍由 [kReaderSettingsSections] 决定，这里只管长什么样、何时出现。
+  List<SettingsItem> _panelItems() {
+    final AudiobookPlayerController? ctrl = widget.controller;
+    SettingsItem item(
+      String id,
+      Widget Function() row, {
+      bool visible = true,
+    }) => SettingsCustomItem(
+      id: id,
+      visible: (SettingsContext _) => visible,
+      builder: (SettingsContext _) => row(),
     );
-  }
 
-  /// 「歌词模式」页：模式切换置顶，其后是歌词页专属控件按任务分三组——
-  /// 文字与颜色（字号 / 文字色 / 当前行高亮色）、版式与边距（竖排 / 四边距，
-  /// 默认折叠）、听力（模糊）。这些都不是 schema 项：它们写歌词专属的
-  /// `setLyrics*`，并经 onStyleChanged / onLyricsReload 实时作用到歌词页。
-  List<Widget> _buildLyricsTabBlocks(BuildContext context) {
-    return <Widget>[
-      if (widget.onToggleLyricsMode != null)
-        AdaptiveSettingsSection(
-          children: <Widget>[
-            AdaptiveSettingsNavigationRow(
-              key: const ValueKey<String>('fushi_lyrics_mode_toggle'),
-              title: widget.lyricsMode ? t.book_mode : t.lyrics_mode,
-              subtitle: widget.lyricsMode
-                  ? t.reader_panel_lyrics_exit_hint
-                  : t.reader_panel_lyrics_switch_hint,
-              icon: widget.lyricsMode
-                  ? FushiIcons.readingMode
-                  : FushiIcons.lyrics,
-              showIcon: true,
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.onToggleLyricsMode!();
-              },
-            ),
-          ],
-        ),
-      AdaptiveSettingsSection(
-        key: const ValueKey<String>('reader_panel_lyrics_text'),
-        title: t.reader_panel_lyrics_section_text,
-        children: <Widget>[
-          _lyricsFontSizeRow(),
-          _buildLyricsTextColorRow(context),
-          _buildLyricsHighlightColorRow(context),
-          _lyricsSweepRow(),
-          _lyricsSkippedTextRow(),
-        ],
+    final bool listening = _listeningEnabled;
+    final bool lyrics = _lyricsAvailable;
+    return <SettingsItem>[
+      item(
+        ReaderPanelItemIds.brightness,
+        () => buildBrightnessSelector(_themeSettingsContext()),
       ),
-      AdaptiveSettingsSection(
-        key: const ValueKey<String>('reader_panel_lyrics_layout'),
-        title: t.reader_panel_lyrics_section_layout,
-        titlePlacement: SettingsSectionTitlePlacement.inside,
-        collapsible: true,
-        initiallyExpanded: false,
-        children: <Widget>[_lyricsVerticalRow(), ..._lyricsMarginRows()],
+      item(ReaderPanelItemIds.paper, _paperRow),
+      item(
+        ReaderPanelItemIds.themeColor,
+        () => ReaderThemeColorRow(settingsContext: _themeSettingsContext()),
       ),
-      AdaptiveSettingsSection(
-        key: const ValueKey<String>('reader_panel_lyrics_listening'),
-        title: t.reader_panel_lyrics_section_listening,
-        children: <Widget>[
-          _lyricsBlurRow(),
-          // 插图提示方式 + 停留秒数（「图片暂停」是全局听书设置，与「有声书」页的
-          // 那一行是同一个 schema 定义）。
-          _lyricsIllustrationCueRow(),
-          ..._imagePauseRows(),
-        ],
+      item(
+        ReaderPanelItemIds.bookCss,
+        _buildBookCssEditorRow,
+        visible: widget.extractDir != null,
       ),
-      // 播放控件布局（新版 / 经典）：MD3 与 Apple 两套设计系统都读它。
-      AdaptiveSettingsSection(
-        key: const ValueKey<String>('reader_panel_lyrics_controls'),
-        children: <Widget>[_lyricsControlsStyleRow()],
+      item(
+        ReaderPanelItemIds.importAudiobook,
+        _importAudiobookRow,
+        visible: listening && ctrl == null && widget.onAudioImport != null,
       ),
-      if (widget.onOpenLyricsControlLayout != null)
-        AdaptiveSettingsSection(
-          children: <Widget>[
-            AdaptiveSettingsNavigationRow(
-              key: const ValueKey<String>('reader_lyrics_control_layout'),
-              title: t.lyrics_control_layout,
-              subtitle: t.lyrics_control_layout_hint,
-              icon: FushiIcons.dashboardCustomize,
-              showIcon: true,
-              onTap: () {
-                // 先关设置面板再开编辑器：编辑器是同一外壳的侧板，叠两层没意义。
-                Navigator.of(context).pop();
-                widget.onOpenLyricsControlLayout!();
-              },
-            ),
-          ],
-        ),
+      item(
+        ReaderPanelItemIds.avSync,
+        () => _buildDelaySection(ctrl!),
+        visible: listening && ctrl != null,
+      ),
+      item(
+        ReaderPanelItemIds.skipAction,
+        _buildSkipActionSection,
+        visible: listening && ctrl != null,
+      ),
+      item(
+        ReaderPanelItemIds.highlightBackground,
+        _audioHighlightBackgroundRow,
+        visible: listening,
+      ),
+      item(
+        ReaderPanelItemIds.highlightTextColor,
+        () => _buildAudioHighlightTextColorRow(context),
+        visible: listening,
+      ),
+      item(
+        ReaderPanelItemIds.highlightSweep,
+        _lyricsSweepRow,
+        visible: listening || lyrics,
+      ),
+      item(ReaderPanelItemIds.lyricsToggle, _lyricsToggleRow, visible: lyrics),
+      item(
+        ReaderPanelItemIds.lyricsFontSize,
+        _lyricsFontSizeRow,
+        visible: lyrics,
+      ),
+      item(
+        ReaderPanelItemIds.lyricsTextColor,
+        () => _buildLyricsTextColorRow(context),
+        visible: lyrics,
+      ),
+      item(
+        ReaderPanelItemIds.lyricsHighlightColor,
+        () => _buildLyricsHighlightColorRow(context),
+        visible: lyrics,
+      ),
+      item(
+        ReaderPanelItemIds.lyricsSkippedText,
+        _lyricsSkippedTextRow,
+        visible: lyrics,
+      ),
+      item(
+        ReaderPanelItemIds.lyricsVertical,
+        _lyricsVerticalRow,
+        visible: lyrics,
+      ),
+      item(ReaderPanelItemIds.lyricsMargins, _lyricsMarginRow, visible: lyrics),
+      item(ReaderPanelItemIds.lyricsBlur, _lyricsBlurRow, visible: lyrics),
+      item(
+        ReaderPanelItemIds.lyricsIllustrationCue,
+        _lyricsIllustrationCueRow,
+        visible: lyrics,
+      ),
+      item(
+        ReaderPanelItemIds.lyricsControlsStyle,
+        _lyricsControlsStyleRow,
+        visible: lyrics,
+      ),
+      item(
+        ReaderPanelItemIds.lyricsControlLayout,
+        _lyricsControlLayoutRow,
+        visible: lyrics && widget.onOpenLyricsControlLayout != null,
+      ),
+      item(
+        ReaderPanelItemIds.mediaNotification,
+        _mediaNotificationRow,
+        visible: listening,
+      ),
+      item(
+        ReaderPanelItemIds.floatingLyric,
+        _floatingLyricRow,
+        visible: listening,
+      ),
+      item(
+        ReaderPanelItemIds.floatingLyricFontSize,
+        _floatingLyricFontSizeRow,
+        visible: listening,
+      ),
+      item(
+        ReaderPanelItemIds.floatingLyricClickLookup,
+        _floatingLyricClickLookupRow,
+        visible: listening,
+      ),
     ];
   }
 
+  /// 纸色只列当前明暗那一组：另一组此刻改了也看不出效果。
+  Widget _paperRow() {
+    return ListenableBuilder(
+      listenable: _appModel,
+      builder: (BuildContext context, Widget? _) => buildReaderPaperSelector(
+        _themeSettingsContext(),
+        dark: widget.ref.read(themeProvider).isDarkMode,
+      ),
+    );
+  }
+
+  /// 没挂有声书时的导入入口；挂上之后重新导入在有声书面板。
+  Widget _importAudiobookRow() {
+    return AdaptiveSettingsNavigationRow(
+      key: const ValueKey<String>('reader_settings_import_audiobook'),
+      title: t.audiobook_import,
+      onTap: () {
+        Navigator.pop(context);
+        widget.onAudioImport!();
+      },
+    );
+  }
+
+  Widget _lyricsToggleRow() {
+    return AdaptiveSettingsNavigationRow(
+      key: const ValueKey<String>('fushi_lyrics_mode_toggle'),
+      title: widget.lyricsMode ? t.book_mode : t.reader_panel_lyrics_switch,
+      subtitle: widget.lyricsMode
+          ? t.reader_panel_lyrics_exit_hint
+          : t.reader_panel_lyrics_switch_hint,
+      onTap: () {
+        Navigator.of(context).pop();
+        widget.onToggleLyricsMode!();
+      },
+    );
+  }
+
+  Widget _lyricsControlLayoutRow() {
+    return AdaptiveSettingsNavigationRow(
+      key: const ValueKey<String>('reader_lyrics_control_layout'),
+      title: t.lyrics_control_layout,
+      subtitle: t.lyrics_control_layout_hint,
+      onTap: () {
+        // 先关设置面板再开编辑器：编辑器是同一外壳的侧板，叠两层没意义。
+        Navigator.of(context).pop();
+        widget.onOpenLyricsControlLayout!();
+      },
+    );
+  }
+
   /// 桌面端居中「有声书」面板：外壳与章节列表在 [ReaderAudiobookPanel]；播放设置
-  /// （音量 / 速度 / 延迟等）在「阅读设置 › 有声书」页（[_buildSettingsTabContent]）。
+  /// （音画同步 / 跳过操作等）在「阅读设置 › 听书」页。
   Widget _buildAudiobookPanel(BuildContext context, ThemeData theme) {
     return ReaderSideSheet(
       title: t.section_audiobook,
-      subtitle: widget.chapterLabel,
-      icon: FushiIcons.audiobook,
       scrollable: false,
       onClose: _sideSheetClose(context),
       child: _buildAudiobookPanelBody(context),
@@ -1578,6 +1682,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   Widget _buildAudiobookPanelInner() {
     return ReaderAudiobookPanel(
       controller: widget.controller,
+      openCues: widget.openAudiobookCues,
       toc: widget.toc,
       currentSection: widget.readerProgress?.$1,
       currentCharOffset: widget.readerCharOffset,
@@ -1616,7 +1721,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double sectionGap = tokens.spacing.gap + tokens.spacing.gap / 2;
     // TODO-725（手机/窄窗折叠）/ TODO-802：主页只剩「阅读进度 + 分类导航行 + 动作
-    // 行」。「外观」组已删，主题选择器并入 layout 子页顶部（见 _buildLayoutDetail）。
+    // 行」。「外观」组已删，明暗 / 纸色 / 主题色在 layout 子页顶部（见 [_subPageContent]）。
     // 导航置首：location → layout → behavior → lookup → [audiobook]。
     final List<Widget> navigationRows = [
       _categoryTile(
@@ -1692,38 +1797,51 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  /// 某分类的详情内容（不含返回页头）。窄窗 push 子页与宽窗右 pane 共用。
+  /// 某分类的详情内容（不含返回页头）。内容与设置面板的标签页同一份
+  /// （[_buildSettingsSections]）；本形态的「布局」分类合了「外观」与「排版」两页。
   Widget _subPageContent(String page) {
+    final ReaderSettingsSubPage? subPage = ReaderSettingsSubPage.byId(page);
+    if (subPage != null) {
+      return _buildSettingsSections(
+        readerSettingsHomeTab(subPage.tab, listeningTab: _listeningEnabled),
+        subPage: subPage,
+      );
+    }
     switch (page) {
       case 'layout':
-        // Lyrics mode keeps its bespoke font/margin controls — those are not
-        // schema items (they write lyrics-only `setLyrics*` setters) — but still
-        // exposes the theme selector + book-CSS row via _buildLyricsDisplaySection
-        // so the theme/CSS stay reachable after the appearance group was dropped
-        // (TODO-802 reachability).
-        return widget.lyricsMode
-            ? _buildLyricsDisplaySection()
-            : _buildLayoutDetail();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            _buildSettingsSections(ReaderSettingsTab.appearance),
+            if (widget.lyricsMode)
+              _buildSettingsSections(
+                readerSettingsHomeTab(
+                  ReaderSettingsSubPage.lyrics.tab,
+                  listeningTab: _listeningEnabled,
+                ),
+                subPage: ReaderSettingsSubPage.lyrics,
+              )
+            else
+              _buildSettingsSections(ReaderSettingsTab.layout),
+          ],
+        );
       case 'behavior':
-        return _buildReaderGroupContent(
-          ReaderGroup.behavior,
-          t.settings_destination_reading_controls,
-        );
+        return _buildSettingsSections(ReaderSettingsTab.controls);
       case 'lookup':
-        return _buildReaderGroupContent(
-          ReaderGroup.lookup,
-          t.settings_destination_lookup,
-        );
+        return _buildSettingsSections(ReaderSettingsTab.lookup);
       case 'location':
         return _buildLocationSection(Theme.of(context));
       case 'audiobook':
-        return _buildAudiobookSettingsSection(Theme.of(context));
+        return _buildSettingsSections(ReaderSettingsTab.listening);
       default:
         return const SizedBox.shrink();
     }
   }
 
   String _subPageTitle(String page) {
+    final ReaderSettingsSubPage? subPage = ReaderSettingsSubPage.byId(page);
+    if (subPage != null) return subPage.title;
     switch (page) {
       case 'layout':
         return t.section_layout;
@@ -1740,8 +1858,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     }
   }
 
-  /// 把某个 [ReaderGroup] 投影成 schema 渲染内容。写路径走 schema item 的
-  /// `setReaderPref*` + notify helper，与本面板的 `_updateSetting` 落同一存储。
+  /// 设置项渲染用的上下文。写路径走 schema item 的 `setReaderPref*` + notify helper，
+  /// 与本面板的 `_updateSetting` 落同一存储。
   ///
   /// 实时更新由 notify helper 经 `ReaderFushiSource` 的回调驱动，且是按 key
   /// 精确的：CSS-only key 走 `notifyReaderSettingsChanged`（=
@@ -1752,32 +1870,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// setState 重读 live 值即可。
   SettingsContext _settingsContext() {
     return createSettingsContext(ref: widget.ref);
-  }
-
-  Widget _buildReaderGroupContent(ReaderGroup group, String title) {
-    final SettingsContext settingsContext = _settingsContext();
-    return _buildSettingsDestinationContent(
-      settingsContext,
-      buildReaderGroupDestination(settingsContext, group, title),
-    );
-  }
-
-  Widget _buildSettingsDestinationContent(
-    SettingsContext settingsContext,
-    SettingsDestination destination,
-  ) {
-    // 按设计系统选渲染器（Apple（玻璃）→ GlassSettingsRenderer、MD3 →
-    // MaterialSettingsRenderer），与设置主页 / 视频面板同一判据。
-    final SettingsRenderer renderer = resolveSettingsRenderer(context);
-    return renderer.buildDetailContent(
-      settingsContext: settingsContext,
-      destination: destination,
-      shrinkWrap: true,
-      // 本面板已在外层 SingleChildScrollView 提供横向 padding（widePanePadding /
-      // narrowPadding）；让渲染器别再自带横向缩进，否则 schema 投影子页（布局 / 阅读
-      // 控制 / 查词）会双重缩进、比 bespoke 的「导航 / 有声书」子页更窄（TODO-1321）。
-      insetHorizontally: false,
-    );
   }
 
   /// 主题行专用 [SettingsContext]：换肤后除 setState 外还要 `_syncThemeSelection`
@@ -1795,34 +1887,11 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     await widget.onThemeChanged?.call();
   }
 
-  /// 主题选择器卡。TODO-802：「外观」组删除后，主题（阅读纸张配色，改的也是阅读
-  /// 显示）并入「布局与显示」子页顶部；普通布局子页与歌词模式子页共用此卡，保证
-  /// 删外观组后主题仍可达。主题行用专门的 [_themeSettingsContext]（换肤后还要
-  /// `_syncThemeSelection` 落 reader 设置 + 触发词典/歌词联动）。
-  Widget _buildThemeSelectorSection() {
-    // 主题卡与下方 layout schema section 并列同一 Column（见 _buildLayoutDetail）。
-    // schema section 现走 buildDetailContent(insetHorizontally:false)，横向留白全部
-    // 由本面板外层 padding 统一提供，schema 正文不再自带横向缩进；主题卡也裸放（无额
-    // 外 Padding）即可与配置行、以及同面板 bespoke 的「导航 / 有声书」子页左右等宽、
-    // 同为宽版（BUG-545/546 的等宽仍成立，只是统一到更宽的外层 padding 宽度，TODO-1321）。
-    return AdaptiveSettingsSection(
-      children: <Widget>[
-        buildThemeSelector(_themeSettingsContext()),
-        buildBrightnessSelector(_themeSettingsContext()),
-        buildReaderPaperSelector(_themeSettingsContext(), dark: false),
-        buildReaderPaperSelector(_themeSettingsContext(), dark: true),
-      ],
-    );
-  }
-
-  /// 「编辑书籍 CSS」入口行。归类语义对齐：CSS 改的是排版（字号/行高/边距等同
-  /// 一维度），属「布局与显示」组而非「外观」，故随 layout 子页渲染（窄窗 push
-  /// 子页 + 宽窗右 pane 共用）。仅当书籍解压目录可用（`extractDir != null`）时
-  /// 出现；点击打开 [BookCssEditorPage]，返回后整章重排以应用新 CSS。
+  /// 「编辑书籍 CSS」入口行，仅当书籍解压目录可用（`extractDir != null`）时出现；
+  /// 点击打开 [BookCssEditorPage]，返回后整章重排以应用新 CSS。
   Widget _buildBookCssEditorRow() {
     return AdaptiveSettingsNavigationRow(
       title: t.book_css_editor_edit_css,
-      icon: FushiIcons.code,
       onTap: () async {
         await Navigator.push(
           context,
@@ -1833,41 +1902,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         );
         await _reloadLayoutLive();
       },
-    );
-  }
-
-  /// 「编辑书籍 CSS」入口行的外层 section。与主题卡（`_buildThemeSelectorSection`）
-  /// 同构：普通布局子页与歌词模式子页里，它与走 `buildDetailContent` 的 schema
-  /// section（layout 配置项组）并列同一 Column。schema 正文现走
-  /// `insetHorizontally:false`、不再自带横向缩进，横向留白由本面板外层 padding 统一
-  /// 提供，故 CSS 入口条裸放 section 即与配置行等宽（BUG-573），且与 bespoke 的
-  /// 「导航 / 有声书」子页同为宽版（TODO-1321）。
-  Widget _buildBookCssEditorSection() {
-    // 与 _buildThemeSelectorSection 同理：CSS 入口条裸放即可与上方 layout 配置行、
-    // 以及 bespoke 的「导航 / 有声书」子页左右等宽、同为宽版。横向留白由本面板外层
-    // padding 统一提供，schema 正文经 insetHorizontally:false 不再自带横向缩进
-    // （BUG-573 的等宽仍成立，统一到更宽的外层 padding 宽度，TODO-1321）。
-    return AdaptiveSettingsSection(
-      children: <Widget>[_buildBookCssEditorRow()],
-    );
-  }
-
-  /// 「布局与显示」子页详情：主题选择器（TODO-802 并入）→ layout schema 行 →
-  /// 可选「编辑书籍 CSS」行。窄窗 push 子页与宽窗右 pane 共用（经
-  /// [_subPageContent] 的 'layout' 分支）。
-  Widget _buildLayoutDetail() {
-    final Widget layoutContent = _buildReaderGroupContent(
-      ReaderGroup.layout,
-      t.section_layout,
-    );
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        _buildThemeSelectorSection(),
-        layoutContent,
-        if (widget.extractDir != null) _buildBookCssEditorSection(),
-      ],
     );
   }
 
@@ -2061,57 +2095,85 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             t.book_search,
             padding: EdgeInsets.only(bottom: tokens.spacing.gap),
           ),
-        Row(
-          children: [
-            Expanded(
-              child: FushiTextField(
-                controller: _searchController,
-                autofocus: widget.autofocusSearch,
-                hintText: t.book_search_hint,
-                prefixIcon: navPanel
-                    ? FushiIcon(
-                        FushiIcons.search,
-                        size: 20,
-                        color: fushiNeutralSecondaryForeground(context),
-                      )
-                    : null,
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: tokens.spacing.rowHorizontal,
-                  vertical: tokens.spacing.rowVertical,
-                ),
-                style: theme.textTheme.bodyLarge,
-                onSubmitted: (_) => _doSearch(),
-              ),
+        if (navPanel)
+          FushiTextField(
+            controller: _searchController,
+            autofocus: widget.autofocusSearch,
+            hintText: _cueSearchActive
+                ? t.lyrics_search_empty_hint
+                : t.reader_nav_search_hint,
+            textInputAction: TextInputAction.search,
+            prefixIcon: FushiIcon(
+              FushiIcons.search,
+              size: 20,
+              color: fushiNeutralSecondaryForeground(context),
             ),
-            SizedBox(width: tokens.spacing.gap),
-            SizedBox.square(
-              dimension: 48,
-              child: Center(
-                child: _isSearching
-                    ? SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: adaptiveIndicator(
-                          context: context,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : FushiIconButton(
-                        icon: FushiIcons.forward,
-                        size: 22,
-                        // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
-                        // Apple：强调色实心圆。
-                        backgroundColor: FushiRoleColors.of(context).accent,
-                        enabledColor: FushiRoleColors.of(context).onAccent,
-                        shapeBorder: fushiFieldActionShape(context),
-                        padding: EdgeInsets.all(tokens.spacing.gap + 4),
-                        tooltip: t.search,
-                        onTap: _doSearch,
+            suffixIcon: _isSearching
+                ? Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: SizedBox.square(
+                      dimension: 20,
+                      child: adaptiveIndicator(
+                        context: context,
+                        strokeWidth: 2,
                       ),
+                    ),
+                  )
+                : FushiIconButton(
+                    icon: FushiIcons.forward,
+                    size: 20,
+                    padTouchTarget: true,
+                    tooltip: t.search,
+                    onTap: _doSearch,
+                  ),
+            style: theme.textTheme.bodyLarge,
+            onSubmitted: (_) => _doSearch(),
+          )
+        else
+          Row(
+            children: [
+              Expanded(
+                child: FushiTextField(
+                  controller: _searchController,
+                  autofocus: widget.autofocusSearch,
+                  hintText: t.book_search_hint,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: tokens.spacing.rowHorizontal,
+                    vertical: tokens.spacing.rowVertical,
+                  ),
+                  style: theme.textTheme.bodyLarge,
+                  onSubmitted: (_) => _doSearch(),
+                ),
               ),
-            ),
-          ],
-        ),
+              SizedBox(width: tokens.spacing.gap),
+              SizedBox.square(
+                dimension: 48,
+                child: Center(
+                  child: _isSearching
+                      ? SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: adaptiveIndicator(
+                            context: context,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : FushiIconButton(
+                          icon: FushiIcons.forward,
+                          size: 22,
+                          // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
+                          // Apple：强调色实心圆。
+                          backgroundColor: FushiRoleColors.of(context).accent,
+                          enabledColor: FushiRoleColors.of(context).onAccent,
+                          shapeBorder: fushiFieldActionShape(context),
+                          padding: EdgeInsets.all(tokens.spacing.gap + 4),
+                          tooltip: t.search,
+                          onTap: _doSearch,
+                        ),
+                ),
+              ),
+            ],
+          ),
         if (_cueSearchActive && _cueSearchResult.hits.isNotEmpty)
           ..._buildCueSearchResults(theme, navPanel: navPanel)
         else if (!_cueSearchActive && _searchResults.isNotEmpty) ...[
@@ -2266,22 +2328,11 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         widget.presentation ==
         ReaderQuickSettingsPresentation.sideSheetNavigation;
     final NumberFormat count = NumberFormat.decimalPattern();
-
-    final Widget body = Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (navPanel)
-          ReaderPanelSectionLabel(
-            t.jump_to_char,
-            trailing: hasProgress
-                ? Text(
-                    t.reader_nav_progress_chars(
-                      current: count.format(current),
-                      total: count.format(total),
-                    ),
-                  )
-                : null,
-          )
+          ReaderPanelSectionLabel(t.jump_to_char)
         else ...[
           SettingsSectionHeader(
             t.jump_to_char,
@@ -2302,7 +2353,13 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
               child: FushiTextField(
                 controller: _charJumpController,
                 keyboardType: TextInputType.number,
-                hintText: t.jump_to_char_hint,
+                // 导航侧板：现在读到第几字写在框里，总字数写在框尾。
+                hintText: navPanel && hasProgress
+                    ? count.format(current)
+                    : t.jump_to_char_hint,
+                suffixIcon: navPanel && hasProgress
+                    ? _charJumpTotal(theme, count.format(total))
+                    : null,
                 contentPadding: EdgeInsets.symmetric(
                   horizontal: tokens.spacing.rowHorizontal,
                   vertical: tokens.spacing.rowVertical,
@@ -2320,7 +2377,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   size: 22,
                   backgroundColor: theme.colorScheme.secondaryContainer,
                   enabledColor: theme.colorScheme.onSecondaryContainer,
-                  shapeBorder: fushiFieldActionShape(context),
+                  shapeBorder: navPanel
+                      ? const CircleBorder()
+                      : fushiFieldActionShape(context),
                   padding: EdgeInsets.all(tokens.spacing.gap + 4),
                   tooltip: t.jump_to_char,
                   onTap: () => _doCharJump(context),
@@ -2331,19 +2390,26 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         ),
       ],
     );
-    if (!navPanel) return body;
-    // 导航侧板：按字数跳转收进一张内卡，和上面的搜索结果分开。
-    return ReaderPanelCard(
-      key: const ValueKey<String>('reader_nav_char_jump_card'),
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.gap + 4,
-        tokens.spacing.gap + 4,
-        tokens.spacing.gap,
-        tokens.spacing.gap + 4,
-      ),
-      child: body,
-    );
   }
+
+  /// 框尾的「/ 总字数」。不用 `suffixText`：输入框空着且没聚焦时 Material 会把它藏掉。
+  /// 系统大字号下缩进上限宽度，给输入留出位置。
+  Widget _charJumpTotal(ThemeData theme, String total) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 150),
+    child: Padding(
+      padding: const EdgeInsetsDirectional.only(start: 4, end: 14),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerEnd,
+        child: Text(
+          t.reader_nav_chars_total(total: total),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: fushiNeutralSecondaryForeground(context),
+          ),
+        ),
+      ),
+    ),
+  );
 
   void _doCharJump(BuildContext context) {
     final String text = _charJumpController.text.trim();
@@ -2467,6 +2533,19 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
+  /// 当前章读到哪（`92%`）：按本章字数，字数还没算出来时按章内页码；都没有就不显示。
+  String? get _currentChapterPercent {
+    for (final (int, int)? p in <(int, int)?>[
+      widget.chapterCharProgress,
+      widget.pageProgress,
+    ]) {
+      if (p != null && p.$2 > 0) {
+        return '${(p.$1 / p.$2 * 100).clamp(0, 100).round()}%';
+      }
+    }
+    return null;
+  }
+
   Widget _buildCurrentTocSection(BuildContext context, ThemeData theme) {
     final List<TtuTocEntry> toc = widget.toc;
     // BUG-2545：目录是 spine 的**稀疏**映射（同一章横跨多个 xhtml 只有头一个进
@@ -2529,6 +2608,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                 : i < currentRow
                 ? ReaderTocRowState.read
                 : ReaderTocRowState.unread,
+            progress: i == currentRow ? _currentChapterPercent : null,
             foldable: hasFoldableChildren(i),
             expanded: hasFoldableChildren(i) && isExpanded(i),
             onToggleExpanded: hasFoldableChildren(i)
@@ -2574,53 +2654,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  Widget _buildVolumeSection(AudiobookPlayerController ctrl) {
-    return AudiobookVolumeRow(
-      volume: ctrl.volume,
-      onChanged: (double v) {
-        ctrl.setVolume(v);
-        setState(() {});
-      },
-    );
-  }
-
-  Widget _buildSpeedSection(AudiobookPlayerController ctrl) {
-    return ListenableBuilder(
-      listenable: ctrl,
-      builder: (context, _) {
-        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-        final double current = ctrl.selectedSpeed;
-        final String readout = AudiobookSpeedSlider.format(
-          current,
-          relisten: ctrl.relistenSpeed,
-        );
-        return AdaptiveSettingsRow(
-          title: '${t.playback_speed} ($readout)',
-          icon: FushiIcons.speed,
-          controlBelow: true,
-          trailing: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 与歌词模式倍速面板同一个组件（范围 / 吸附 / 步进只写一处）。
-              AudiobookSpeedSlider(speed: current, onChanged: ctrl.setSpeed),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FushiIconButton(
-                  icon: FushiIcons.restart,
-                  size: 18,
-                  enabled: (current - 1.0).abs() >= 0.001,
-                  padding: EdgeInsets.all(tokens.spacing.gap / 2),
-                  onTap: () => ctrl.setSpeed(1),
-                  tooltip: t.av_sync_reset,
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildDelaySection(AudiobookPlayerController ctrl) {
     // 步进 / 读数 / 归零与歌词模式同步面板同一个组件（只写一处）；新值交给
     // setDelayMs（夹取 + 立即重查高亮 + 写偏好）。
@@ -2660,181 +2693,65 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  /// 歌词模式页「听力」组里的「图片暂停」行：渲染全局听书设置那一项
-  /// （[buildAudiobookImagePauseItem]，拍板台 SKqOPc00k6：所有书共用、不再逐书存），
-  /// 与「有声书」页经 schema 投影出来的那一行同一个定义、同一个偏好。
-  List<Widget> _imagePauseRows() =>
-      resolveSettingsRenderer(context).buildSectionRows(
-        settingsContext: _settingsContext(),
-        section: SettingsSection(
-          items: <SettingsItem>[buildAudiobookImagePauseItem()],
-        ),
-      );
+  // 下面四行的开关不是 schema 项：每个都要驱动阅读页副作用（媒体通知发布 / 清除、
+  // 悬浮字幕显示 + 权限申请、字幕样式实时重推），纯偏好项做不到。没开书时的全局
+  // 「听书」页保留同名的纯偏好开关。
 
-  /// Bespoke audiobook overlay toggles. Not schema items: each toggle drives a
-  /// reader-page side effect (media-notification publish/clear, floating-lyric
-  /// overlay show/hide + permission request, live floating-lyric restyle) that
-  /// a preference-only schema item cannot perform. The global Listening page
-  /// keeps the plain preference toggles for the no-reader-open case.
-  Widget _buildPlayBarToggle() {
-    return AdaptiveSettingsSection(
-      children: [
-        AdaptiveSettingsSwitchRow(
-          title: t.show_media_notification,
-          subtitle: t.show_media_notification_hint,
-          value: _localShowMediaNotification,
-          onChanged: (_) {
-            widget.onToggleMediaNotification?.call();
-            setState(() {
-              _localShowMediaNotification = !_localShowMediaNotification;
-            });
-          },
-        ),
-        AdaptiveSettingsSwitchRow(
-          title: t.show_floating_lyric,
-          subtitle: t.floating_lyric_hint,
-          value: _localShowFloatingLyric,
-          onChanged: (_) async {
-            final bool ok = await widget.onToggleFloatingLyric?.call() ?? false;
-            if (ok && mounted) {
-              setState(() {
-                _localShowFloatingLyric = !_localShowFloatingLyric;
-              });
-            }
-          },
-        ),
-        AdaptiveSettingsStepperRow(
-          title: t.floating_lyric_font_size,
-          value: _localFloatingLyricFontSize,
-          step: 1,
-          min: 8,
-          max: 64,
-          format: (double value) => '${value.round()}',
-          onChanged: (double value) {
-            widget.onFloatingLyricFontSizeChanged?.call(value);
-            setState(() => _localFloatingLyricFontSize = value);
-          },
-        ),
-        AdaptiveSettingsSwitchRow(
-          title: t.floating_lyric_click_lookup,
-          subtitle: t.floating_lyric_click_lookup_hint,
-          value: _localFloatingLyricClickLookup,
-          onChanged: (_) {
-            final bool value = !_localFloatingLyricClickLookup;
-            widget.onFloatingLyricClickLookupChanged?.call(value);
-            setState(() => _localFloatingLyricClickLookup = value);
-          },
-        ),
-      ],
+  Widget _mediaNotificationRow() {
+    return AdaptiveSettingsSwitchRow(
+      title: t.show_media_notification,
+      subtitle: t.show_media_notification_hint,
+      value: _localShowMediaNotification,
+      onChanged: (_) {
+        widget.onToggleMediaNotification?.call();
+        setState(() {
+          _localShowMediaNotification = !_localShowMediaNotification;
+        });
+      },
     );
   }
 
-  Widget _buildAudiobookSettingsSection(ThemeData theme) {
-    // The audiobook overlay toggles persist via AppModel but need reader-page
-    // side effects, so they are rendered bespoke (not via the schema). With no
-    // audiobook loaded, the toggles are the entire sub-page.
-    if (widget.controller == null) {
-      // 高亮样式是纯偏好，没装有声书时也能先调好。
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _buildAudioHighlightStyleSection(context),
-          _buildPlayBarToggle(),
-        ],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Runtime transport controls — read live state off `widget.controller`,
-        // not preferences, so they stay bespoke (not schema items).
-        AdaptiveSettingsSection(
-          children: [
-            _buildVolumeSection(widget.controller!),
-            _buildSpeedSection(widget.controller!),
-            _buildDelaySection(widget.controller!),
-            _buildSkipActionSection(),
-          ],
-        ),
-        _buildAudioHighlightStyleSection(context),
-        _buildPlayBarToggle(),
-        if (widget.onAudioImport != null ||
-            widget.onOpenAudiobookStudio != null)
-          AdaptiveSettingsSection(
-            children: [
-              // Action row, not navigation: a leading icon + state-layer ripple
-              // signals tappability (MD3 list-item convention, same as the
-              // other rows in this sheet); the tap closes the sheet and runs the
-              // audio-import callback rather than opening a subpage, so there is
-              // no trailing chevron (plain AdaptiveSettingsRow, not
-              // NavigationRow which would force a chevron_right).
-              if (widget.onAudioImport != null)
-                AdaptiveSettingsRow(
-                  // 这一行现在换的是音频**与**字幕两半（[SrtBookReimportDialog]），
-                  // 不再只是「替换音频文件」。
-                  title: t.srt_book_reimport,
-                  icon: FushiIcons.swap,
-                  showIcon: true,
-                  onTap: () {
-                    Navigator.pop(context);
-                    widget.onAudioImport!();
-                  },
-                ),
-              // 有声书工作室（BUG-5827）：已有音频的书也能进（替换提醒、重新生成所选、
-              // 补未配音句子、导出）。同一动作行约定：关面板再跑回调，不带 chevron。
-              if (widget.onOpenAudiobookStudio != null)
-                AdaptiveSettingsRow(
-                  key: const ValueKey<String>(
-                    'fushi_audiobook_settings_studio_row',
-                  ),
-                  title: t.audiobook_studio_title,
-                  subtitle: t.audiobook_studio_hint,
-                  icon: FushiIcons.audiobook,
-                  showIcon: true,
-                  onTap: () {
-                    Navigator.pop(context);
-                    widget.onOpenAudiobookStudio!();
-                  },
-                ),
-            ],
-          ),
-      ],
+  Widget _floatingLyricRow() {
+    return AdaptiveSettingsSwitchRow(
+      title: t.show_floating_lyric,
+      subtitle: t.floating_lyric_hint,
+      value: _localShowFloatingLyric,
+      onChanged: (_) async {
+        final bool ok = await widget.onToggleFloatingLyric?.call() ?? false;
+        if (ok && mounted) {
+          setState(() {
+            _localShowFloatingLyric = !_localShowFloatingLyric;
+          });
+        }
+      },
     );
   }
 
-  /// 歌词模式的「布局与显示」子页详情。TODO-802 可达性修复：删「外观」组后，歌词
-  /// 模式以前经外观组才够得到的主题选择器 + 编辑书籍 CSS 行，现随歌词布局子页一并
-  /// 露出（主题在最前，其次歌词字号/边距等专属控件，最后 extractDir 可用时的 CSS
-  /// 行），否则歌词模式将完全够不到主题/CSS。歌词字号/边距是歌词专属设置（写
-  /// 歌词-only `setLyrics*` setter），非 schema 项，故保持 bespoke。
-  Widget _buildLyricsDisplaySection() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        _buildThemeSelectorSection(),
-        _buildLyricsMarginSection(),
-        if (widget.extractDir != null) _buildBookCssEditorSection(),
-      ],
+  Widget _floatingLyricFontSizeRow() {
+    return AdaptiveSettingsStepperRow(
+      title: t.floating_lyric_font_size,
+      value: _localFloatingLyricFontSize,
+      step: 1,
+      min: 8,
+      max: 64,
+      format: (double value) => '${value.round()}',
+      onChanged: (double value) {
+        widget.onFloatingLyricFontSizeChanged?.call(value);
+        setState(() => _localFloatingLyricFontSize = value);
+      },
     );
   }
 
-  /// 歌词专属字号 / 文字色 / 高亮色 / 四边距控件（歌词-only `setLyrics*` setter，
-  /// 非 schema）。窄窗 sheet 形态的歌词布局子页用它；设置侧板的「歌词模式」页把
-  /// 同一批行按任务拆成三组（[_buildLyricsTabBlocks]）。
-  Widget _buildLyricsMarginSection() {
-    return AdaptiveSettingsSection(
-      children: [
-        AdaptiveSettingsRow(title: t.lyrics_font_size_hint),
-        _lyricsVerticalRow(),
-        _lyricsBlurRow(),
-        _lyricsFontSizeRow(),
-        _buildLyricsTextColorRow(context),
-        _buildLyricsHighlightColorRow(context),
-        _lyricsSweepRow(),
-        _lyricsSkippedTextRow(),
-        ..._lyricsMarginRows(),
-      ],
+  Widget _floatingLyricClickLookupRow() {
+    return AdaptiveSettingsSwitchRow(
+      title: t.floating_lyric_click_lookup,
+      subtitle: t.floating_lyric_click_lookup_hint,
+      value: _localFloatingLyricClickLookup,
+      onChanged: (_) {
+        final bool value = !_localFloatingLyricClickLookup;
+        widget.onFloatingLyricClickLookupChanged?.call(value);
+        setState(() => _localFloatingLyricClickLookup = value);
+      },
     );
   }
 
@@ -2870,8 +2787,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   Widget _lyricsFontSizeRow() {
-    return _numberStepper(
-      label: t.lyrics_font_size,
+    return AdaptiveSettingsStepperRow(
+      title: t.lyrics_font_size,
       value: _src.lyricsFontSize,
       step: 1,
       min: 8,
@@ -2885,37 +2802,63 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  List<Widget> _lyricsMarginRows() {
-    Widget margin(
+  /// 歌词页四边距：与正文边距同一种两列步进网格。
+  Widget _lyricsMarginRow() {
+    SettingsStepperCell cell(
+      String id,
       String label,
+      String name,
       double value,
       Future<void> Function(double) write,
-    ) {
-      return _numberStepper(
-        label: label,
-        value: value,
-        step: 1,
-        min: 0,
-        max: 30,
-        format: (double v) => '${v.round()}',
-        onChanged: (double v) {
-          write(v);
-          setState(() {});
-          widget.onStyleChanged?.call();
-        },
-      );
-    }
+    ) => SettingsStepperCell(
+      id: id,
+      label: label,
+      semanticLabel: name,
+      value: value,
+      step: 1,
+      min: 0,
+      max: 30,
+      format: (double v) => '${v.round()}',
+      onChanged: (double v) {
+        write(v);
+        setState(() {});
+        widget.onStyleChanged?.call();
+      },
+    );
 
-    return <Widget>[
-      margin(t.margin_top, _src.lyricsMarginTop, _src.setLyricsMarginTop),
-      margin(
-        t.margin_bottom,
-        _src.lyricsMarginBottom,
-        _src.setLyricsMarginBottom,
-      ),
-      margin(t.margin_left, _src.lyricsMarginLeft, _src.setLyricsMarginLeft),
-      margin(t.margin_right, _src.lyricsMarginRight, _src.setLyricsMarginRight),
-    ];
+    return AdaptiveSettingsStepperGridRow(
+      key: const ValueKey<String>('reader_lyrics_margins'),
+      cells: <SettingsStepperCell>[
+        cell(
+          'lyrics_margin_top',
+          t.reader_panel_margin_top,
+          t.margin_top,
+          _src.lyricsMarginTop,
+          _src.setLyricsMarginTop,
+        ),
+        cell(
+          'lyrics_margin_bottom',
+          t.reader_panel_margin_bottom,
+          t.margin_bottom,
+          _src.lyricsMarginBottom,
+          _src.setLyricsMarginBottom,
+        ),
+        cell(
+          'lyrics_margin_left',
+          t.reader_panel_margin_left,
+          t.margin_left,
+          _src.lyricsMarginLeft,
+          _src.setLyricsMarginLeft,
+        ),
+        cell(
+          'lyrics_margin_right',
+          t.reader_panel_margin_right,
+          t.margin_right,
+          _src.lyricsMarginRight,
+          _src.setLyricsMarginRight,
+        ),
+      ],
+    );
   }
 
   /// 歌词「当前行高亮色」（BUG：歌词模式高亮颜色无法修改）。开关 = 是否用自定义色
@@ -3131,29 +3074,20 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  /// 有声书「当前句高亮」样式组：正文底色开关、正文字色、歌词逐字渐变。三项
-  /// 正交，能组合出「底色 + 原字色」（默认）、「只变字色、无底色」、「底色 +
-  /// 字色」，歌词模式另可关掉渐变只留纯色。底色的颜色本身仍在主题编辑器里调。
-  Widget _buildAudioHighlightStyleSection(BuildContext context) {
-    return AdaptiveSettingsSection(
-      key: const ValueKey<String>('reader_audio_highlight_style'),
-      title: t.audiobook_highlight_section,
-      children: <Widget>[
-        AdaptiveSettingsSwitchRow(
-          key: const ValueKey<String>('reader_audio_highlight_background'),
-          title: t.audiobook_highlight_background,
-          subtitle: t.audiobook_highlight_background_hint,
-          value: _src.audioHighlightBackground,
-          onChanged: (bool enabled) async {
-            await _src.setAudioHighlightBackground(enabled);
-            if (!mounted) return;
-            setState(() {});
-            widget.onStyleChanged?.call();
-          },
-        ),
-        _buildAudioHighlightTextColorRow(context),
-        _lyricsSweepRow(),
-      ],
+  /// 有声书当前句的正文底色开关。底色、字色、逐字扫过三项正交，能组合出「底色 +
+  /// 原字色」（默认）、「只变字色」、「底色 + 字色」；底色的颜色本身仍在主题编辑器里调。
+  Widget _audioHighlightBackgroundRow() {
+    return AdaptiveSettingsSwitchRow(
+      key: const ValueKey<String>('reader_audio_highlight_background'),
+      title: t.audiobook_highlight_background,
+      subtitle: t.audiobook_highlight_background_hint,
+      value: _src.audioHighlightBackground,
+      onChanged: (bool enabled) async {
+        await _src.setAudioHighlightBackground(enabled);
+        if (!mounted) return;
+        setState(() {});
+        widget.onStyleChanged?.call();
+      },
     );
   }
 
@@ -3212,26 +3146,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   },
             )
           : null,
-    );
-  }
-
-  Widget _numberStepper({
-    required String label,
-    required double value,
-    required double step,
-    required double min,
-    required double max,
-    required String Function(double) format,
-    required ValueChanged<double> onChanged,
-  }) {
-    return AdaptiveSettingsStepperRow(
-      title: label,
-      value: value,
-      step: step,
-      min: min,
-      max: max,
-      format: format,
-      onChanged: onChanged,
     );
   }
 
@@ -3446,6 +3360,7 @@ class _InBookTocRow extends StatelessWidget {
     required this.entry,
     this.level = 0,
     this.state = ReaderTocRowState.unread,
+    this.progress,
     this.onTap,
     this.foldable = false,
     this.expanded = false,
@@ -3457,6 +3372,9 @@ class _InBookTocRow extends StatelessWidget {
   /// 层级（0 = 顶层），见 [readerTocHierarchy]。
   final int level;
   final ReaderTocRowState state;
+
+  /// 当前章的章内进度。
+  final String? progress;
   final VoidCallback? onTap;
 
   /// 有子节可折叠时，行尾给一个展开 / 收起箭头（旋转动画）。
@@ -3466,7 +3384,7 @@ class _InBookTocRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 视觉见 [ReaderTocRow]：层级缩进 + 引导线、当前章色块 + M3E 形状图标、
+    // 视觉见 [ReaderTocRow]：层级缩进 + 引导线、当前章整行色块 + 章内进度、
     // 已读淡化；章节名最多 [ReaderTocRow.titleMaxLines] 行（TODO-1055）。
     return ReaderTocRow(
       title: entry.label.isEmpty ? t.untitled_chapter : entry.label,
@@ -3476,6 +3394,7 @@ class _InBookTocRow extends StatelessWidget {
       foldable: foldable,
       expanded: expanded,
       onToggleExpanded: onToggleExpanded,
+      trailing: progress,
       foldKey: ValueKey<String>('fushi_toc_fold_${entry.label}'),
       onTap: onTap,
     );
@@ -3656,14 +3575,15 @@ class _InBookFavoriteRow extends StatelessWidget {
   }
 }
 
-/// 书签行：引文卡（正文 = 标题，下接备注，元信息 = 页码 · 时间）；整卡点击跳转，右下
-/// 编辑 / 删除。
+/// 书签行：标题，下接备注与「页码 · 时间」，行尾是全书位置与编辑 / 删除；整行点击
+/// 跳转。备注是用户写的内容，全文显示。
 class _InBookBookmarkRow extends StatelessWidget {
   const _InBookBookmarkRow({
     required this.title,
     required this.meta,
     required this.onDelete,
     this.note,
+    this.position,
     this.onEdit,
     this.onJump,
     super.key,
@@ -3672,37 +3592,52 @@ class _InBookBookmarkRow extends StatelessWidget {
   final String title;
   final String? note;
   final String meta;
+
+  /// 在全书哪里（`55.9%`）；null = 算不出来，不显示。
+  final String? position;
   final VoidCallback? onEdit;
   final VoidCallback? onJump;
   final VoidCallback onDelete;
 
+  /// 备注不截断：只是个不会碰到的上限（[Text] 的 null 会回落到行组件的两行）。
+  static const int _noteMaxLines = 1000;
+
   @override
   Widget build(BuildContext context) {
-    return ReaderQuoteCard(
-      text: title,
-      maxLines: isReaderAnnotation(title) ? null : 2,
-      note: note,
-      meta: meta,
+    final String noteText = note?.trim() ?? '';
+    return FushiListItem(
       onTap: onJump,
-      focusIdPrefix: 'reader-bookmark',
-      actions: <Widget>[
-        if (onEdit != null) ...<Widget>[
-          _InBookIconButton(
-            materialIcon: FushiIcons.edit,
-            cupertinoIcon: CupertinoIcons.pencil,
-            tooltip: t.reader_bookmark_edit,
-            onPressed: onEdit!,
-          ),
-          SizedBox(width: FushiDesignTokens.of(context).spacing.gap),
+      title: Text(title),
+      titleMaxLines: isReaderAnnotation(title) ? null : 2,
+      subtitle: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (noteText.isNotEmpty) Text(noteText, maxLines: _noteMaxLines),
+          Text(meta),
         ],
-        _InBookIconButton(
-          materialIcon: FushiIcons.delete,
-          cupertinoIcon: CupertinoIcons.delete,
-          tooltip: t.reader_bookmark_delete,
-          destructive: true,
-          onPressed: onDelete,
-        ),
-      ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (position case final String label)
+            Text(label, style: Theme.of(context).textTheme.labelMedium),
+          if (onEdit case final VoidCallback edit)
+            _InBookIconButton(
+              materialIcon: FushiIcons.edit,
+              cupertinoIcon: CupertinoIcons.pencil,
+              tooltip: t.reader_bookmark_edit,
+              onPressed: edit,
+            ),
+          _InBookIconButton(
+            materialIcon: FushiIcons.delete,
+            cupertinoIcon: CupertinoIcons.delete,
+            tooltip: t.reader_bookmark_delete,
+            destructive: true,
+            onPressed: onDelete,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -3778,60 +3713,6 @@ class _InBookIconButton extends StatelessWidget {
       ),
       padding: EdgeInsets.zero,
       onTap: onPressed,
-    );
-  }
-}
-
-/// 有声书音量行：拖动按 1% 一档吸附，键盘 / 手柄左右键单按 5% 一步。
-///
-/// 粒度拆成两个常量：拖动要「细」（1% 档位足够精修不同书的响度差异），但
-/// 方向键 / D-pad 若也按 1% 走，0–200% 全程要按 200 下，单按步进就退化成
-/// 不可用 —— 所以按键步进固定 5%（仍比旧的 10% 细一倍），经
-/// [AdaptiveSettingsSliderRow.step] 与拖动档位解耦。200 档刻度点过密时
-/// Material Slider 自动不画（SDK 阈值 trackWidth/divisions >= 3*tickWidth），
-/// 轨道保持干净；Cupertino 滑条本就不画刻度。
-///
-/// 独立成公开 widget（而非 sheet 私有方法）是为了让行为测试不实例化
-/// [AudiobookPlayerController]（其构造即持有 just_audio 平台播放器，
-/// headless 测试不可用）就能直接 pump 验证步进 / 档位 / 读数。
-class AudiobookVolumeRow extends StatelessWidget {
-  const AudiobookVolumeRow({
-    required this.volume,
-    required this.onChanged,
-    super.key,
-  });
-
-  /// 音量上限（200%，与 [AudiobookPlayerController.setVolume] 的 clamp 一致）。
-  /// 范围 / 档位 / 步进的唯一口径在 [AudiobookVolumeSlider]（漫画有声播放条的音量
-  /// 弹层同用）。
-  static const double maxVolume = AudiobookVolumeSlider.maxVolume;
-
-  /// 拖动吸附档数：0–200% 共 200 档 = 1% 一档。
-  static const int sliderDivisions = AudiobookVolumeSlider.sliderDivisions;
-
-  /// 键盘 / 手柄左右键单按步进：5%。
-  static const double keyStep = AudiobookVolumeSlider.keyStep;
-
-  /// 当前音量（0.0–2.0，1.0 = 100%）。
-  final double volume;
-
-  /// 音量变化回调（已按档位吸附 / 步进对齐的值）。
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final double value = volume.clamp(0.0, maxVolume);
-    final String percentLabel = AudiobookVolumeSlider.format(value);
-    return AdaptiveSettingsSliderRow(
-      // 与速度行同款的标题实时读数：1%/5% 的细步进没有可见读数等于白调。
-      title: '${t.audio_volume} ($percentLabel)',
-      icon: FushiIcons.volumeUp,
-      value: value,
-      max: maxVolume,
-      divisions: sliderDivisions,
-      label: percentLabel,
-      step: keyStep,
-      onChanged: onChanged,
     );
   }
 }

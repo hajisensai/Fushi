@@ -470,6 +470,7 @@ import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_script_manager.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
+import 'package:fushi/src/media/video/audio_track_choice_commit.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
     show
@@ -527,6 +528,7 @@ import 'package:fushi/src/media/video/video_foreground_layers.dart'
 import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/media/video/video_chapter_panel.dart';
+import 'package:fushi/src/media/video/video_navigation_panel.dart';
 import 'package:fushi/src/media/video/audio_energy_probe.dart';
 import 'package:fushi/src/media/video/waveform_envelope_cache.dart';
 import 'package:fushi/src/media/video/subtitle_auto_align.dart';
@@ -1855,6 +1857,9 @@ abstract class VideoFushiTestHooks {
   /// 在站点页面里求值（取证：页面只留画面的 style 在不在、`<video>` 实际解码尺寸）。
   Future<String?> debugWebEvalJs(String js);
 
+  /// 当前页已缓冲的 YouTube 音画（制卡直裁用的同一条取法，[WebVideoSession.pageMediaClip]）。
+  Future<PageMediaClip?> debugWebPageMediaClip(int startMs, int endMs);
+
   /// 网页档当前的播放方式（「制卡优先」/「画质优先」）；非网页档为 null。
   WebVideoHosting? get debugWebHosting;
 
@@ -2352,6 +2357,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   Future<String?> debugWebEvalJs(String js) => _driver.debugEvalJs(js);
+
+  @override
+  Future<PageMediaClip?> debugWebPageMediaClip(int startMs, int endMs) =>
+      _driver.debugPageMediaClip(startMs, endMs);
 
   @override
   WebVideoHosting? get debugWebHosting => _driver.debugWebHosting;
@@ -4398,6 +4407,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 多集换集时复用同一值（用户选了日语音轨，每集都用日语）。
   String? _currentAudioTrackId;
 
+  /// 在途的选音轨：切上了才落库（[_selectAudioTrack]）。
+  final AudioTrackChoiceCommit _audioChoiceCommit = AudioTrackChoiceCommit();
+
   /// HLS 画质（TODO-1158）：当前视频若是 HLS master playlist（m3u8 直链，含多档码率
   /// variant），[_episode.hlsMasterUri] 记 master URL、[_episode.hlsVariants] 是解析出的档位（高到低
   /// 排序）、[_episode.selectedHlsVariantIndex] 是当前选中档（-1=自动/master ABR）。非 HLS /
@@ -5301,6 +5313,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _flushAllForProcessExit() async {
     await _flushPersistedVideoSpeed();
     await _flushPersistedVideoVolume();
+    await _audioChoiceCommit.flush();
     await _controller?.flushPosition();
     await _watchTracker?.stop();
   }
@@ -6883,11 +6896,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           collectionId: widget.playlistCollectionId,
         ) ??
         100.0;
-    // 上限随 mpv 配置的「音量上限」；controller 开片时还会按同一上限再 clamp 一次。
-    final double max = VideoMpvConfig.decode(
-      appModel.prefsRepo.videoMpvConfig,
-    ).volumeMax.toDouble();
-    return v.clamp(0.0, max).toDouble();
+    // 不按当前 mpv 配置的音量上限收：那是播放器输出的事（[VideoPlayerController.maxVolume]），
+    // 在这里收会让上限低的配置改掉用户存的音量。
+    return clampVideoVolumeToCeiling(v);
   }
 
   /// 远端视频起播字幕调轴：host 下发值（[info].delayMs@delayUpdatedAtMs）与本地
@@ -9501,6 +9512,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _cancelHoverLeaveResume();
     _volumePersistDebounce?.cancel();
     unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoVolume()));
+    unawaited(ExitFlushRegistry.instance.track(_audioChoiceCommit.flush()));
     _speedPersistDebounce?.cancel();
     unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoSpeed()));
     // 先把根 Overlay 浮层 entry 摘除/释放，再 clear 浮层栈：entry 一旦移除就不会再被
@@ -11404,7 +11416,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       toggleAbLoop: () => _runWhenImmersiveAllowsShortcuts(_toggleAbLoop),
       // 内封章节上/下一章（TODO-424，默认 PageUp/PageDown）：seek 到相邻章起点，
       // 无章节时 controller no-op。与跳句同范式（BUG-2030）：只续命、不唤起；章节**面板**
-      // 里点条目仍 poke（那是指针交互，见 [_buildChapterSidePanel]）。直播频道没有章节，
+      // 里点条目仍 poke（那是指针交互，见 [_buildChapterList]）。直播频道没有章节，
       // 同一对键换上一台 / 下一台。
       previousChapter: sourceGated(
         ShortcutAction.videoPreviousChapter,
@@ -13256,7 +13268,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.ocrFrame:
         return t.video_control_ocr_frame;
       case VideoControlItem.statistics:
-        return t.video_stats_title;
+        return t.media_stats_title;
       // 文案是「按下去会怎样」（同小说计时键）。
       case VideoControlItem.studyTimer:
         return _studyClockManualPaused.value
@@ -14527,13 +14539,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoMpvConfig cfg = VideoMpvConfig.decode(_prefs.videoMpvConfig);
     await controller.applyMpvConfig(cfg);
     if (!mounted || !identical(controller, _controller)) return;
-    // 「音量上限」调低时 controller 已把音量收进新上限：显示与持久化跟上。
-    final double target = controller.requestedVolume;
-    if (_playbackVolume > target) {
-      _playbackVolume = target;
-      _queuePersistVideoVolume(target);
-    }
-    _syncVolumeDisplay(controller.muted ? 0.0 : target);
+    // 音量上限变了，实际音量跟着变：显示跟上。用户存的音量不动（上限不是他调的音量）。
+    _syncVolumeDisplay(controller.muted ? 0.0 : controller.requestedVolume);
     final List<String> paths = cfg.highQuality
         ? await resolveEnabledShaderPaths(
             decodeEnabledShaders(_prefs.videoShadersEnabled),

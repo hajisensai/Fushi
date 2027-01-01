@@ -26,7 +26,6 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/media_source.dart';
 import '../../helpers/test_platform_services.dart';
-import '../../helpers/glass_unwrap.dart';
 import '../../helpers/theme_fixture.dart';
 
 AppModel _testAppModel({FushiDatabase? database}) {
@@ -109,7 +108,7 @@ void main() {
                       ref: ref,
                       isFushiReader: true,
                       lyricsMode: lyricsMode,
-                      // 主题与明暗住在「主题与字体」页（歌词模式默认落「歌词模式」页）。
+                      // 主题与明暗住在「外观」页（歌词模式默认落歌词子页）。
                       initialSideSheetTab: 'appearance',
                       presentation:
                           ReaderQuickSettingsPresentation.sideSheetAppearance,
@@ -133,7 +132,9 @@ void main() {
       expect(brightnessRow, findsOneWidget);
       expect(
         tester.getTopLeft(brightnessRow).dy,
-        greaterThan(tester.getTopLeft(find.text(t.reader_theme)).dy),
+        greaterThan(
+          tester.getTopLeft(find.text(t.reader_panel_section_color)).dy,
+        ),
       );
       // 272 宽抽屉里三段图标条放不进行宽 55%，按分段行的唯一判据
       // （settingsSegmentedPlacement）换到标题下方并撑满整行：整条须完整落在
@@ -233,7 +234,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text(t.reader_theme), findsOneWidget);
+    expect(find.text(t.reader_panel_theme_color), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
       findsOneWidget,
@@ -243,24 +244,12 @@ void main() {
     );
     expect(tester.getRect(close).right, lessThanOrEqualTo(320));
 
-    // 272 宽放不下全部页签时进入「前 N 段 + 更多」溢出档：「查词」页签可能
-    // 收进末尾的「更多」菜单，从菜单里同样能切过去。
-    final Finder tabs = find.byKey(
-      const ValueKey<String>('fushi_side_sheet_tabs'),
+    // 最窄的面板里五段也都在，直接点得到（不收进「更多」）。
+    final Finder lookupTab = find.byKey(
+      const ValueKey<String>('reader-settings-tab-lookup'),
     );
-    final Finder lookupTab = find.descendant(
-      of: tabs,
-      matching: find.text(t.settings_destination_lookup),
-    );
-    if (lookupTab.hitTestable().evaluate().isEmpty) {
-      await tester.tap(
-        find.descendant(of: tabs, matching: find.byIcon(Icons.expand_more)),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(t.settings_destination_lookup).last);
-    } else {
-      await tester.tap(lookupTab);
-    }
+    await tester.ensureVisible(lookupTab);
+    await tester.tap(lookupTab);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text(t.auto_read_on_lookup), findsOneWidget);
@@ -348,7 +337,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // TODO-802：主题选择器并入「布局与显示」子页顶部（外观组已删）。
-    expect(find.text(t.reader_theme), findsOneWidget);
+    // 主题色平时只占一行，点开才出色卡。
+    expect(find.byType(FushiThemePresetCard), findsNothing);
+    await tester.ensureVisible(find.text(t.reader_panel_theme_color));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.reader_panel_theme_color));
+    await tester.pumpAndSettle();
     expect(find.byType(FushiThemePresetCard), findsWidgets);
     // TODO-774：字号/行高（schema 投影）也在 layout 子页。
     expect(find.text(t.reader_font_size), findsOneWidget);
@@ -405,26 +399,23 @@ void main() {
     // 「设置」抽屉：标题下一条标签栏把分类摊平同屏切换（导航 / 有声书不在这里，
     // 它们各有自己的 presentation），默认落在第一组「布局显示」上。不再用分段条。
     expect(find.byType(FushiSegmentedStrip<String>), findsNothing);
-    final TabBar tabBar = tester.widget<TabBar>(
-      glassUnwrap<TabBar>(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-          matching: find.byType(TabBar),
-        ),
+    final ReaderPanelTabs<int> tabBar = tester.widget<ReaderPanelTabs<int>>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
+        matching: find.byType(ReaderPanelTabs<int>),
       ),
     );
-    // 2026-10 侧板重设计：按任务分组（主题与字体 / 排版 / 翻页与手势 / 有声书 /
-    // 查词），默认落「主题与字体」。
+    // 外观 / 排版 / 操作 / 听书 / 查词，默认落「外观」。
     expect(tabBar.tabs, hasLength(5));
-    expect(tabBar.controller!.index, 0);
-    expect(find.text(t.reader_panel_tab_appearance), findsWidgets);
+    expect(tabBar.selected, 0);
+    expect(find.text(t.settings_destination_appearance), findsWidgets);
     // 导航分类被排除（它是 sideSheetNavigation 的地盘）。
     expect(find.text(t.reading_progress), findsNothing);
     // 抽屉是同屏切换、没有 push：既无返回箭头，也不该出现带 chevron 的导航行
-    // （歌词模式那一行是唯一例外，它在 layout 组末尾且是「切模式」而非 push）。
+    // （正文字体、高亮样式这类打开整页的行除外）。
     expect(find.byIcon(FushiIcons.back), findsNothing);
-    // 默认组即 layout：主题行直接可见，不需要再点一层。
-    expect(find.text(t.reader_theme), findsOneWidget);
+    // 主题色行直接可见，不需要再点一层。
+    expect(find.text(t.reader_panel_theme_color), findsOneWidget);
     expect(find.byType(AdaptiveSettingsSegmentedRow<Object>), findsWidgets);
   });
 
@@ -465,19 +456,19 @@ void main() {
 
     // 上次停在「查词」：直接落在该页，不回写。
     expect(find.text(t.auto_read_on_lookup), findsOneWidget);
-    expect(find.text(t.reader_theme), findsNothing);
+    expect(find.text(t.reader_panel_theme_color), findsNothing);
     expect(changes, isEmpty);
 
     // 点击标签：动画开始 / 结束两次通知只回写一次。
     await tester.tap(
       find.descendant(
         of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-        matching: find.text(t.reader_panel_tab_appearance),
+        matching: find.text(t.settings_destination_appearance),
       ),
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text(t.reader_theme), findsOneWidget);
+    expect(find.text(t.reader_panel_theme_color), findsOneWidget);
     expect(find.text(t.auto_read_on_lookup), findsNothing);
     expect(changes, <String>['appearance']);
 
@@ -491,7 +482,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text(t.reader_theme), findsNothing);
+    expect(find.text(t.reader_panel_theme_color), findsNothing);
     expect(changes, <String>['appearance', 'layout']);
   });
 

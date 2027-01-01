@@ -941,7 +941,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           key: const ValueKey<String>('home-study-card'),
           // 总览里混了每周 / 每月目标时不叫「今日目标」（与系统小组件同一规则）。
           title: !overview
-              ? t.stat_today
+              ? shown?.id == StudyGoalId.booksCompleted
+                    ? t.home_language_goals_mixed_title
+                    : t.stat_today
               : goals.every(
                   (StudyGoalProgress g) =>
                       g.goal.period == StudyGoalPeriod.daily,
@@ -1219,8 +1221,15 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         final bool reached = split
             ? goal.todayState.reached
             : goal.state.reached;
-        final String figureValue = hasShare ? text.todayValue : text.value;
-        final String figureUnit = hasShare
+        final bool books = goal.id == StudyGoalId.booksCompleted;
+        final String figureValue = books
+            ? studyGoalValueLabel(goal, input)
+            : hasShare
+            ? text.todayValue
+            : text.value;
+        final String? figureUnit = books
+            ? null
+            : hasShare
             ? '/ ${text.todayShare} ${t.study_goal_today_word}'
             : '/ ${text.target}';
         // 小格（矮于 96）放不下柱条：小字换成进度差（设计 C）「落后 11.3K · 还剩 3 天」。
@@ -1238,7 +1247,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         // 矮格（一行高）只留环 + 大字；周 / 月目标在够宽时仍带一行进度差（设计 C：
         // 大字已是「12 / 20 今天」，小字「按计划」）。
         final bool paceOnly =
-            !lines && split && box.maxWidth >= _kTodayGoalLabelMinWidth;
+            !lines &&
+            (split || books) &&
+            box.maxWidth >= _kTodayGoalLabelMinWidth;
         final Widget head = Semantics(
           key: ValueKey<String>('home-today-goal-${goal.goal.id}'),
           container: true,
@@ -1440,7 +1451,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         final bool split = g.splitsPeriod;
         final StudyGoalState state = split ? g.todayState : g.state;
         final bool rest = state == StudyGoalState.restDay;
-        final String value = split
+        final String value = g.id == StudyGoalId.booksCompleted
+            ? studyGoalBookProgressLabel(g)
+            : split
             ? text.todayLine
             : switch (state) {
                 StudyGoalState.restDay => text.status,
@@ -1849,7 +1862,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
 
   /// 「语言目标」格（设计 A，mockup 第三屏）：[item] 那种语言（null = 全部语言）的
   /// 目标环（[studyGoalRingSlots]：每个周期至多一条时固定日 / 周 / 月三格，空周期是
-  /// 空环 +「—」；某周期有几条时一条目标一个环、最多三个、环下写度量短名），底下一行
+  /// 空环 +「—」；有年目标时只画有目标的环，每页最多三个），底下一行
   /// 是「今日 6.2k / 10k」（第一条目标）。一行高、或矮到环不足
   /// [_kLanguageGoalsMinRing] 时换成紧凑样子：每条目标一个小环 + 数值 / 目标 + 度量，并排放不下才分页。整块是这种语言的颜色（色块外观的底色、分区卡外观的环色，
   /// [studyGoalHue]），标题「日本語 目标」。没有这种语言的目标时是「为 X 添加目标」，
@@ -1983,21 +1996,57 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           dual: size < _kDualRingMinSize,
         );
 
+        // 大环与紧凑行共用翻页逻辑。年目标排在月目标之后，不能被三环上限截掉。
+        List<StudyGoalProgress> occupied(List<StudyGoalRingSlot> entries) =>
+            <StudyGoalProgress>[
+              for (final StudyGoalRingSlot slot in entries) ?slot.progress,
+            ];
+        Widget paged(
+          List<StudyGoalRingSlot> entries,
+          int perPage,
+          Widget Function(List<StudyGoalRingSlot>, BoxConstraints) row,
+        ) {
+          if (entries.length <= perPage) return row(entries, box);
+          final int pages = (entries.length / perPage).ceil();
+          final int page = (_languageGoalsPage[slotKey] ?? 0).clamp(
+            0,
+            pages - 1,
+          );
+          List<StudyGoalRingSlot> part(int i) =>
+              entries.skip(i * perPage).take(perPage).toList();
+          return HomeTodayGoalPager(
+            key: ValueKey<String>('home-language-goals-pager/$slotKey'),
+            count: pages,
+            page: page,
+            dotColor: strong,
+            dotLabel: (int i) => t.home_today_goal_page(
+              goal: <String>[
+                for (final StudyGoalProgress g in occupied(part(i)))
+                  studyGoalProgressLabel(g, input),
+              ].join(', '),
+            ),
+            onPageChanged: (int i) => _languageGoalsPage[slotKey] = i,
+            pageBuilder: (BuildContext context, int i) => LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints pageBox) =>
+                  row(part(i), pageBox),
+            ),
+          );
+        }
+
+        final List<StudyGoalProgress> shown = occupied(slots);
         // 环的大小随格子：等分的宽与（扣掉环下标签、底行后的）高里取小的。
         const double labelExtent = 18;
         const double lineExtent = 22;
-        final double byWidth =
-            (box.maxWidth - 8.0 * (slots.length + 1)) / slots.length;
+        final int columns = math.min(slots.length, kStudyGoalRingSlots);
+        final double byWidth = (box.maxWidth - 8.0 * (columns + 1)) / columns;
         final double byHeight =
             box.maxHeight - labelExtent - (dense ? 0 : lineExtent);
         final double fitted = math.min(byWidth, byHeight);
         // 窄而高（1 列 × 2 行）：三个环并排时标签全成省略号，改成一行一条目标。
         if (!oneRow &&
-            slots.length > 1 &&
-            box.maxWidth / slots.length < _kLanguageGoalsRingColumn) {
-          final List<StudyGoalProgress> shown = <StudyGoalProgress>[
-            for (final StudyGoalRingSlot slot in slots) ?slot.progress,
-          ];
+            slots.length == columns &&
+            columns > 1 &&
+            box.maxWidth / columns < _kLanguageGoalsRingColumn) {
           if (box.maxHeight >= shown.length * _kLanguageGoalsRowMin) {
             final double rowHeight = math.min(
               box.maxHeight / shown.length,
@@ -2025,54 +2074,24 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             );
           }
         }
-        // 一行高的格子（用户 2026-11 拍板）或环放不下 → 紧凑样子；两行起照旧三环。
+        // 一行高的格子或环放不下 → 紧凑样子。顺序与大环相同，只跳过空环。
         if (oneRow || fitted < _kLanguageGoalsMinRing) {
-          // 一行高：挑了几条就并排几条（环 + 已完成 / 目标 + 度量），放不下时分页
-          // 可滑（与「今日」格同一个 [HomeTodayGoalPager]）；自动挑的按日 → 周 → 月
-          // 取该语言的目标（与两行起的环位同一上限）。
-          final List<StudyGoalProgress> shown = picked
-              ? goals
-              : studyGoalProgressByPeriod(
-                  goals,
-                ).take(kStudyGoalRingSlots).toList();
           final bool showLanguage = studyGoalsSharedLanguage(shown) == null;
-          final int perPage = math.max(
-            1,
-            (box.maxWidth / _kLanguageGoalsCompactMinWidth).floor(),
-          );
-          Widget row(List<StudyGoalProgress> part, BoxConstraints rowBox) =>
-              _languageGoalsCompact(
-                context,
-                part,
-                input,
-                ring: ring,
-                box: rowBox,
-                showLanguage: showLanguage,
-              );
-          if (shown.length <= perPage) return row(shown, box);
-          final int pages = (shown.length / perPage).ceil();
-          final int page = (_languageGoalsPage[slotKey] ?? 0).clamp(
-            0,
-            pages - 1,
-          );
-          List<StudyGoalProgress> part(int i) =>
-              shown.skip(i * perPage).take(perPage).toList();
-          return HomeTodayGoalPager(
-            key: ValueKey<String>('home-language-goals-pager/$slotKey'),
-            count: pages,
-            page: page,
-            dotColor: strong,
-            dotLabel: (int i) => t.home_today_goal_page(
-              goal: <String>[
-                for (final StudyGoalProgress g in part(i))
-                  studyGoalProgressLabel(g, input),
-              ].join(', '),
-            ),
-            onPageChanged: (int i) => _languageGoalsPage[slotKey] = i,
-            pageBuilder: (BuildContext context, int i) => LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints pageBox) =>
-                  row(part(i), pageBox),
-            ),
+          final int perPage = (box.maxWidth / _kLanguageGoalsCompactMinWidth)
+              .floor()
+              .clamp(1, kStudyGoalRingSlots);
+          return paged(
+            slots.where((StudyGoalRingSlot s) => s.progress != null).toList(),
+            perPage,
+            (List<StudyGoalRingSlot> part, BoxConstraints rowBox) =>
+                _languageGoalsCompact(
+                  context,
+                  occupied(part),
+                  input,
+                  ring: ring,
+                  box: rowBox,
+                  showLanguage: showLanguage,
+                ),
           );
         }
         // 大格里环跟着放大（环下最多三行字），不缩在一大块中间。
@@ -2127,6 +2146,13 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                if (g != null && !dense && g.id == StudyGoalId.booksCompleted)
+                  Text(
+                    studyGoalStatusLabel(g),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: caption,
+                  ),
                 // 周 / 月目标：今天的份额（「12 / 20 今天」/「休息日」/「本周已完成」）。
                 if (g != null && !dense && g.splitsPeriod)
                   Text(
@@ -2143,24 +2169,21 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           );
         }
 
-        return FittedBox(
-          fit: BoxFit.scaleDown,
-          child: SizedBox(
-            width: box.maxWidth,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  // 环顶对齐：有的环下多一行「今天」。
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    for (final StudyGoalRingSlot slot in slots)
-                      Flexible(child: slotView(slot)),
-                  ],
-                ),
-              ],
+        return paged(
+          slots,
+          kStudyGoalRingSlots,
+          (List<StudyGoalRingSlot> part, BoxConstraints rowBox) => FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: rowBox.maxWidth,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  for (final StudyGoalRingSlot slot in part)
+                    Flexible(child: slotView(slot)),
+                ],
+              ),
             ),
           ),
         );

@@ -131,7 +131,16 @@ function loadContent() {
   vm.runInContext("fushiHost = fushiMarkSessionHost(document.createElement('div')); fushiHost.id = 'fushi-host'; document.body.appendChild(fushiHost); fushiMarkPausedForLookup(video);", ctx);
   const base = document.getElementById('fushi-host');
   const modal = () => document.getElementById('fushi-ctx-modal-host');
-  const buttons = () => descendants(modal().shadowRoot).filter((node) => node.tagName === 'BUTTON');
+  const inModal = () => descendants(modal().shadowRoot);
+  // 「例句」页的四个 ± 与底部两个按钮；分页与字段挑选按钮另取。
+  const buttons = () => inModal().filter((node) => node.tagName === 'BUTTON'
+    && node.getAttribute('role') !== 'tab' && node.getAttribute('aria-pressed') === null);
+  const tabs = () => inModal().filter((node) => node.getAttribute('role') === 'tab');
+  const pages = () => inModal().filter((node) => node.getAttribute('role') === 'tabpanel');
+  const chips = () => inModal().filter((node) => node.getAttribute('aria-pressed') !== null);
+  const inputs = () => Object.fromEntries(pages().flatMap(descendants)
+    .filter((node) => node.tagName === 'TEXTAREA').map((node) => [node.getAttribute('aria-label'), node]));
+  const status = () => inModal().find((node) => node.getAttribute('role') === 'status');
   const clickButton = (index) => {
     const button = buttons()[index];
     assert.equal(button.disabled, false);
@@ -140,7 +149,7 @@ function loadContent() {
     return dispatch(button, 'click');
   };
   const preview = () => window.fushiSentenceContextPreview({ matched: '当前' });
-  return { ctx, window, document, video, base, modal, buttons, clickButton, preview };
+  return { ctx, window, document, video, base, modal, buttons, clickButton, preview, tabs, pages, chips, inputs, status };
 }
 
 test('上下文四个 ± 经 document capture 点击仍调整句子，保留底层查词和暂停', () => {
@@ -245,4 +254,119 @@ test('page-only draft permits editing without a subtitle track and cancel never 
   editor.oninput();
   dispatch(h.buttons()[4], 'click');
   assert.equal(h.window.fushiMineContext().contextSentence, null);
+});
+
+// ── 「例句」「卡片字段」两页（拍板台 w64VNcTngq-ui 方案 b）──
+const FIELDS = [
+  { name: 'Expression', value: '楽しい' },
+  { name: 'MainDefinition', value: '<b>fun</b>', suggested: true },
+  { name: 'Picture', value: '', generatedAtMining: true },
+];
+const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+// reply：主机对 minePreview 的回包（background 转交的形状）；store：chrome.storage.local。
+function withHost(h, reply, store = {}) {
+  const asked = [];
+  h.ctx.chrome.runtime.sendMessage = (msg) => {
+    if (msg.type !== 'minePreview') return undefined;
+    asked.push(msg);
+    return Promise.resolve(typeof reply === 'function' ? reply(msg) : reply);
+  };
+  h.ctx.chrome.storage.local.get = (_keys, cb) => { if (cb) cb(store); return Promise.resolve(store); };
+  h.ctx.chrome.storage.local.set = (patch) => { Object.assign(store, patch); return Promise.resolve(); };
+  h.window.FUSHI_CONNECTION = require('./connection-diagnostics.js');
+  h.window.fushiPopupBuildMinePayloadByIndex = (index) => Promise.resolve({ expression: '楽しい', index: String(index) });
+  return { asked, store };
+}
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test('两页：先看例句，翻到字段页才问主机；切页不重建、窗口高度固定', async () => {
+  const h = loadContent();
+  const host = withHost(h, { ok: true, status: 200, data: { fields: FIELDS } });
+  h.window.fushiOpenSentenceContextModal({ matched: '当前', entryIndex: 2 });
+  assert.deepEqual(h.pages().map((p) => p.hidden), [false, true]);
+  assert.equal(host.asked.length, 0);
+  const css = h.modal().shadowRoot.children[0].textContent;
+  assert.match(css, /\.card\{[^}]*[;{]height:min\(620px,88vh\)/);
+  assert.match(css, /\.pages\{[^}]*overflow:auto/);
+
+  const skeleton = h.modal().shadowRoot.children[1].children[0].children;
+  const before = [...skeleton];
+  dispatch(h.tabs()[1], 'click');
+  await settle();
+  assert.deepEqual([...skeleton], before);
+  assert.deepEqual(h.pages().map((p) => p.hidden), [true, false]);
+  assert.deepEqual(h.tabs().map((n) => n.getAttribute('aria-selected')), ['false', 'true']);
+  assert.equal(host.asked.length, 1);
+  assert.deepEqual(plain(host.asked[0].fields), { expression: '楽しい', index: '2' });
+  assert.equal(host.asked[0].sentence, '当前句');
+
+  // 没挑过：只默认显示释义；媒体字段不给输入框。
+  assert.deepEqual(h.chips().map((c) => [c.textContent, c.getAttribute('aria-pressed')]),
+    [['Expression', 'false'], ['MainDefinition', 'true'], ['Picture', 'false']]);
+  assert.equal(h.inputs().MainDefinition.value, '<b>fun</b>');
+  assert.equal(h.inputs().Picture, undefined);
+
+  // 没改句子来回切页不重问；改了才重问，改过的字段保留、没改的跟着换。
+  h.inputs().MainDefinition.value = '手改';
+  dispatch(h.tabs()[0], 'click');
+  dispatch(h.tabs()[1], 'click');
+  await settle();
+  assert.equal(host.asked.length, 1);
+  dispatch(h.tabs()[0], 'click');
+  h.clickButton(0);
+  h.ctx.chrome.runtime.sendMessage = ((old) => (msg) => {
+    void old(msg);
+    return Promise.resolve({ ok: true, status: 200, data: { fields: FIELDS.map((f) => ({ ...f, value: f.value && f.value + '2' })) } });
+  })(h.ctx.chrome.runtime.sendMessage);
+  dispatch(h.tabs()[1], 'click');
+  await settle();
+  assert.equal(host.asked[1].sentence, '第二句\n当前句');
+  assert.equal(h.inputs().MainDefinition.value, '手改');
+  assert.equal(h.inputs().Expression.value, '楽しい2');
+});
+
+test('字段页：只带显示着且改过的字段，挑的字段记住', async () => {
+  const h = loadContent();
+  const host = withHost(h, { ok: true, status: 200, data: { fields: FIELDS } });
+  let got = 'none';
+  const open = async () => {
+    h.window.fushiOpenSentenceContextModal({ matched: '当前', onConfirm: (_i, overrides) => { got = overrides; } });
+    dispatch(h.tabs()[1], 'click');
+    await settle();
+  };
+  await open();
+  dispatch(h.chips()[0], 'click');
+  assert.deepEqual(plain(host.store.fushiCtxVisibleFields), ['Expression', 'MainDefinition']);
+  h.inputs().Expression.value = 'たのしい';
+  h.inputs().MainDefinition.value = '100%+1';
+  dispatch(h.chips()[1], 'click');
+  dispatch(h.buttons()[5], 'click');
+  assert.deepEqual(plain(got), { fields: { Expression: 'たのしい' } }, '收起来的字段不带');
+
+  await open();
+  assert.deepEqual(h.chips().map((c) => c.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+  assert.equal(h.inputs().Expression.value, '楽しい', '上一张卡的改动不留到下一张');
+  h.inputs().Expression.value = '  ';
+  dispatch(h.buttons()[5], 'click');
+  assert.equal(got, null, '清空 = 照映射自动填');
+});
+
+test('字段页：旧版 Fushi、取不到、没设字段各说各的，例句照常能制卡', async () => {
+  for (const [reply, key] of [
+    [{ ok: false, status: 404 }, 'ctx_fields_unavailable'],
+    [{ ok: true, status: 200, data: { fields: null } }, 'ctx_fields_failed'],
+    [null, 'ctx_fields_failed'],
+    [{ ok: true, status: 200, data: { fields: [] } }, 'ctx_fields_unmapped'],
+  ]) {
+    const h = loadContent();
+    h.window.fushiT = (k) => k;
+    withHost(h, reply);
+    let confirmed = false;
+    h.window.fushiOpenSentenceContextModal({ onConfirm: (_i, overrides) => { confirmed = overrides === null; } });
+    dispatch(h.tabs()[1], 'click');
+    await settle();
+    assert.equal(h.status().textContent, key);
+    dispatch(h.buttons()[5], 'click');
+    assert.equal(confirmed, true);
+  }
 });

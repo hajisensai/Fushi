@@ -3261,6 +3261,107 @@ void main() {
     );
   });
 
+  testWidgets(
+    'books completed shows the same yearly total on Today and the next language ring page',
+    (WidgetTester tester) async {
+      useSize(tester, const Size(1280, 900));
+      LocaleSettings.setLocale(AppLocale.en);
+      await db.insertProfile(
+        ProfilesCompanion.insert(name: 'Reader', createdAt: 1, updatedAt: 1),
+      );
+      final DateTime now = DateTime.now();
+      for (int i = 0; i < 8; i++) {
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: 'book-$i',
+            title: 'Book $i',
+            epubPath: '/abs/$i.epub',
+            extractDir: rootRegistry.toStored('/abs/$i'),
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: now.millisecondsSinceEpoch,
+            language: Value<String?>(i == 7 ? 'en' : 'ja-JP'),
+            completedAt: Value<DateTime?>(now),
+          ),
+        );
+      }
+      await prefs.setStudyGoals(<StudyGoal>[
+        goalRecord(
+          'books',
+          StudyGoalId.booksCompleted,
+          30,
+          period: StudyGoalPeriod.yearly,
+          language: 'ja',
+        ),
+        goalRecord('d', StudyGoalId.chars, 1000, language: 'ja'),
+        goalRecord(
+          'w',
+          StudyGoalId.total,
+          60,
+          period: StudyGoalPeriod.weekly,
+          language: 'ja',
+        ),
+        goalRecord(
+          'm',
+          StudyGoalId.reading,
+          600,
+          period: StudyGoalPeriod.monthly,
+          language: 'ja',
+        ),
+      ]);
+      await prefs.setHomeTodayMainGoal('books');
+      await storeHomeLayout(
+        wide: const <HomeWidgetItem>[
+          HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
+          HomeWidgetItem(
+            HomeWidgetKind.languageGoals,
+            HomeWidgetSize(3, 2),
+            language: 'ja',
+          ),
+        ],
+      );
+      await tester.pumpWidget(buildApp());
+      await pumpDashboard(tester);
+      final Finder focus = find.byKey(
+        const ValueKey<String>('home-today-goal-books'),
+      );
+      final String label = tester.widget<Semantics>(focus).properties.label!;
+      expect(label, contains('7 / 30 books (23%)'));
+      expect(label, contains('23 books'));
+      expect(find.byType(StudyGoalDayStrip), findsNothing);
+      final Finder pager = find.byKey(
+        const ValueKey<String>('home-language-goals-pager/ja'),
+      );
+      await tester.tap(
+        find.descendant(
+          of: pager,
+          matching: find.byKey(const ValueKey<String>('home-today-goal-dot-1')),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final Finder ring = find.descendant(
+        of: pager,
+        matching: find.byType(StudyGoalRing),
+      );
+      expect(
+        tester.widget<StudyGoalRing>(ring).fraction,
+        closeTo(7 / 30, 0.001),
+      );
+      expect(
+        find.descendant(
+          of: pager,
+          matching: find.byWidgetPredicate(
+            (Widget widget) =>
+                widget is Semantics && widget.properties.label == label,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('「语言目标」格：日 / 周 / 月三环度量不同时环下带度量名；达成的环画对勾', (
     WidgetTester tester,
   ) async {

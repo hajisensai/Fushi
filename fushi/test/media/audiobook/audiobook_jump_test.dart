@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
+import 'package:fushi/src/reader/reader_audiobook_list.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
 
@@ -78,10 +81,27 @@ void main() {
     final List<AudioCue> cues = <AudioCue>[_line(0), _line(1)];
     controller.setAllBookCues(cues);
     controller.setChapterCues(<AudioCue>[cues.first]);
+    int opened = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: AudiobookPlayBar(controller: controller, onOpenSettings: () {}),
+          body: Column(
+            children: <Widget>[
+              AudiobookPlayBar(
+                controller: controller,
+                onOpenSettings: () {},
+                onOpenCueList: () => opened++,
+              ),
+              Expanded(
+                child: ReaderAudiobookList(
+                  tab: ReaderAudiobookListTab.cues,
+                  controller: controller,
+                  onCue: (AudioCue cue) =>
+                      unawaited(jumpToAudiobookCue(controller, cue)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -95,11 +115,35 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey<String>('audiobook_jump_cues')));
     await tester.pumpAndSettle();
+    expect(opened, 1, reason: '字幕列表由宿主打开，条上不再弹对话框');
     expect(find.text('1:00'), findsOneWidget);
     await tester.tap(find.text('Line 1'));
     await tester.pumpAndSettle();
     expect(controller.target, same(cues.last));
     expect(controller.reveal, isTrue);
     expect(tester.takeException(), isNull);
+
+    // 列表关掉的那一拍控制器换了书：旧句不再属于它，不跳。
+    controller.target = null;
+    controller.setAllBookCues(<AudioCue>[_line(0)]);
+    await jumpToAudiobookCue(controller, cues.last);
+    expect(controller.target, isNull);
+  });
+
+  testWidgets('宿主没给字幕列表入口时条上没有那颗键', (WidgetTester tester) async {
+    final _JumpController controller = _JumpController();
+    addTearDown(controller.dispose);
+    controller.setAllBookCues(<AudioCue>[_line(0)]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AudiobookPlayBar(controller: controller, onOpenSettings: () {}),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('audiobook_jump_cues')),
+      findsNothing,
+    );
   });
 }

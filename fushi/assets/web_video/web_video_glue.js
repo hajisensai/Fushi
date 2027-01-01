@@ -896,6 +896,11 @@
         return 'tainted';
       }
     },
+    // YouTube：页面已缓冲的那一句音画（providers 的 fushiPageClipFor），JSON 串；没有为 ''。
+    pageClip: function (videoId, startMs, endMs) {
+      return fushiPageClipFor(videoId, startMs, endMs)
+        .then(function (c) { return c ? JSON.stringify(c) : ''; });
+    },
     selectNetflixTrack: selectNetflixTrack,
     // 取一条占位轨（lazyTextTracks 列出的）：'requested' = 已请求，整轨随后 {type:'track'} 到、失败
     // {type:'trackFailed'} 到；'not-lazy' = 已不是占位（整轨已到 / 换了视频），调用方按现有轨处理。

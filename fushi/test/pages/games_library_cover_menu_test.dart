@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -207,15 +208,35 @@ void main() {
 
       // 与书/视频卡同款对话框骨架（不再是手搓 SimpleDialog）。
       expect(find.byType(MediaItemDialogFrame), findsOneWidget);
+      // 收进「编辑信息 / 排序 / 更多」的逐个展开，合起来一项不少。
+      final Finder frame = find.byType(MediaItemDialogFrame);
+      final Set<String> shown = <String>{};
+      void collect() {
+        for (final Text text in tester.widgetList<Text>(
+          find.descendant(of: frame, matching: find.byType(Text)),
+        )) {
+          shown.add(text.data ?? '');
+        }
+      }
+
+      collect();
+      for (final String key in <String>[
+        'item_menu_edit_group',
+        'item_menu_sort_group',
+        'item_menu_more',
+      ]) {
+        final Finder row = find.byKey(ValueKey<String>(key));
+        if (row.evaluate().isEmpty) continue;
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        collect();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      }
       for (final String label in menuLabels()) {
-        expect(
-          find.descendant(
-            of: find.byType(MediaItemDialogFrame),
-            matching: find.text(label),
-          ),
-          findsOneWidget,
-          reason: '长按菜单缺「$label」（须与溢出菜单同源同项）',
-        );
+        expect(shown, contains(label), reason: '长按菜单缺「$label」（须与溢出菜单同源同项）');
       }
     });
   }

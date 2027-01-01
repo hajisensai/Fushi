@@ -86,6 +86,22 @@ int? firstLookupCharIndex(String text) =>
 /// ('。！？.!?।॥\n\r'): the char AFTER one of these starts a new sentence.
 const String kSentenceDelimiters = '。！？.!?।॥\n\r';
 
+final RegExp _digitOrLower = RegExp('[0-9a-z]');
+final RegExp _upper = RegExp('[A-Z]');
+
+/// Whether `text[i]` ends a sentence. A `.` glued to a following digit or
+/// lowercase letter (`NO.11`, `3.5`, `example.com`) or sitting between two
+/// capitals (`U.S.A`) does not. Same rule as `isSentenceDelimiterAt` in
+/// reader_engine/selection.js and popup/selection.js.
+bool isSentenceDelimiterAt(String text, int i) {
+  final String char = text[i];
+  if (!kSentenceDelimiters.contains(char)) return false;
+  if (char != '.' || i + 1 >= text.length) return true;
+  final String next = text[i + 1];
+  if (_digitOrLower.hasMatch(next)) return false;
+  return !(_upper.hasMatch(next) && i > 0 && _upper.hasMatch(text[i - 1]));
+}
+
 /// Trailing closing punctuation pulled INTO the sentence after its terminating
 /// delimiter. Byte-identical to `fushiSelection.trailingSentenceChars`
 /// ('。、！？…‥」』）)】〉》〕｝}］]।॥').
@@ -105,7 +121,7 @@ const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕�
   // nearest preceding delimiter (or at buffer start when none is found).
   int sentenceStart = 0;
   for (int i = start - 1; i >= 0; i--) {
-    if (kSentenceDelimiters.contains(text[i])) {
+    if (isSentenceDelimiterAt(text, i)) {
       sentenceStart = i + 1;
       // The closing punctuation right after that delimiter belongs to the
       // PREVIOUS sentence (the forward walk below swallows it into its end), so
@@ -125,7 +141,7 @@ const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕�
   // punctuation. When none is found the sentence runs to the buffer end.
   int sentenceEnd = len;
   for (int j = end; j < len; j++) {
-    if (kSentenceDelimiters.contains(text[j])) {
+    if (isSentenceDelimiterAt(text, j)) {
       int e = j + 1;
       while (e < len && kTrailingSentenceChars.contains(text[e])) {
         e++;
@@ -150,7 +166,7 @@ int previousSentenceStart(String text, int cursor) {
   int anchor = cursor - 1;
   while (anchor > 0 &&
       kTrailingSentenceChars.contains(text[anchor]) &&
-      !kSentenceDelimiters.contains(text[anchor])) {
+      !isSentenceDelimiterAt(text, anchor)) {
     anchor--;
   }
   return sentenceBoundsAt(text, anchor, anchor).start;

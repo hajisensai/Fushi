@@ -13,9 +13,9 @@
 /// | 有声书 | 毫秒 × 10^4 | 到毫秒 |
 /// | 其它文字格式（MOBI、TXT…） | 网页端打不开，不会自己写 | 按 EPUB 的口径写，同为近似 |
 ///
-/// 「已读且没有位置」（网页端手动标记已读时 ticks 清成 0）按到末尾算；ticks 为 0 又没有
-/// 已读 = 服务器没有位置。本机停在开头时写 1 tick：写 0 会被当成「没有位置」，在已读的条目上
-/// 还会被当成「到末尾」。
+/// 「已读且没有位置」（手动标记已读、或服务器自己判定听完时 ticks 清成 0）只说明**读完过**，
+/// 不是位置：本机停在哪里不受影响（[serverRecordOf]）。ticks 为 0 又没有已读 = 服务器没有
+/// 记录。本机停在开头时写 1 tick：写 0 会被当成「没有位置」。
 library;
 
 import 'package:fushi_audio/fushi_audio_core.dart'
@@ -65,7 +65,11 @@ final class MediaServerBookState {
   /// 服务器记的最后播放时刻（epoch 毫秒）；0 = 没有。网页端只在打开时刷新它，翻页不刷新。
   final int playedAtMs;
 
-  bool get hasPosition => ticks > 0 || played;
+  /// 动过：有位置，或标过已读。
+  bool get hasRecord => ticks > 0 || played;
+
+  /// 标了已读、没有位置。
+  bool get isReadMarkOnly => played && ticks == 0;
 
   /// 这条记录的样子：变了就是有人（别的设备、网页端、手动标记）动过。时刻不够用——网页端
   /// 翻页只改 ticks。
@@ -78,6 +82,12 @@ typedef MediaServerPosition = ({int value, bool atEnd});
 /// 服务器一侧的位置：折算到整本之后的 [position]、所属记录 [state]。
 typedef MediaServerRemotePosition = ({
   MediaServerPosition position,
+  MediaServerBookState state,
+});
+
+/// 服务器一侧此刻的记录。[position] 为 null = 只标了读完，没说停在哪里。
+typedef MediaServerRemoteRecord = ({
+  MediaServerPosition? position,
   MediaServerBookState state,
 });
 
@@ -219,64 +229,73 @@ int serverPositionToAudiobook(
   for (final RemoteAudioTrack t in tracks) t.durationMs,
 ], localDurationsMs);
 
-/// 服务器一侧此刻的位置；没有记录时为 null。
+/// 服务器一侧此刻的记录；什么都没有时为 null。
 ///
 /// 分成多个条目的有声书：每个条目各有一份记录，取最近播放的那个（[resolvePositionLww]，
-/// 与别处同一条规则），折算到整本时间轴。
-MediaServerRemotePosition? serverPositionOf(
+/// 与别处同一条规则），折算到整本时间轴。其中「标了已读、没有位置」的那些：
+///
+/// - 全部条目都这样，或最近的是最后一条 = 整本读完，没有位置；
+/// - 前面没有听到一半的条目 = 顺着听完了这一条，停在它的末尾（下一条的开头）；
+/// - 前面还有听到一半的 = 隔着手动标记了后面的一条，不是位置，不看它。
+MediaServerRemoteRecord? serverRecordOf(
   MediaServerBookLink link,
   Map<String, MediaServerBookState> states, {
   required int nowMs,
 }) {
   if (link.unit != MediaServerPositionUnit.audio) {
     final MediaServerBookState? state = states[link.itemId];
-    if (state == null || !state.hasPosition) return null;
-    final bool atEnd = state.played && state.ticks == 0;
-    final int value = link.unit == MediaServerPositionUnit.page
-        ? state.ticks ~/ _kTicksPerUnit
-        : state.ticks.clamp(0, kMediaServerFractionScale);
+    if (state == null || !state.hasRecord) return null;
+    if (state.isReadMarkOnly) return (position: null, state: state);
+    final bool fraction = link.unit == MediaServerPositionUnit.fraction;
+    final int value = fraction
+        ? state.ticks.clamp(0, kMediaServerFractionScale)
+        : state.ticks ~/ _kTicksPerUnit;
     return (
       position: (
-        value: atEnd && link.unit == MediaServerPositionUnit.fraction
-            ? kMediaServerFractionScale
-            : value,
-        atEnd:
-            atEnd ||
-            (link.unit == MediaServerPositionUnit.fraction &&
-                value >= kMediaServerFractionScale),
+        value: value,
+        atEnd: fraction && value >= kMediaServerFractionScale,
       ),
       state: state,
     );
   }
-  MediaServerRemotePosition? latest;
+  final bool allRead = link.tracks.every(
+    (RemoteAudioTrack t) => states[t.ino]?.isReadMarkOnly ?? false,
+  );
+  bool halfHeardBefore = false;
+  ({int value, MediaServerBookState state})? latest;
   for (final RemoteAudioTrack track in link.tracks) {
     final MediaServerBookState? state = states[track.ino];
-    if (state == null || !state.hasPosition) continue;
-    final int value = state.played && state.ticks == 0
+    if (state == null || !state.hasRecord) continue;
+    if (state.isReadMarkOnly && halfHeardBefore) continue;
+    halfHeardBefore = halfHeardBefore || (state.ticks > 0 && !state.played);
+    final int value = state.isReadMarkOnly
         ? track.endOffsetMs
         : track.startOffsetMs +
               (state.ticks ~/ _kTicksPerUnit).clamp(0, track.durationMs);
-    final MediaServerRemotePosition candidate = (
-      position: (
-        value: value,
-        atEnd: value >= _totalMs(link.tracks) - kMediaServerAudioEndSlackMs,
-      ),
-      state: state,
-    );
-    final MediaServerRemotePosition? held = latest;
+    final ({int value, MediaServerBookState state})? held = latest;
     if (held == null ||
         resolvePositionLww(
-              localPositionMs: held.position.value,
+              localPositionMs: held.value,
               localUpdatedAtMs: held.state.playedAtMs,
               remotePositionMs: value,
               remoteUpdatedAtMs: state.playedAtMs,
               nowMs: nowMs,
             ).positionMs ==
             value) {
-      latest = candidate;
+      latest = (value: value, state: state);
     }
   }
-  return latest;
+  if (latest == null) return null;
+  final int total = _totalMs(link.tracks);
+  return (
+    position: allRead || (latest.state.isReadMarkOnly && latest.value >= total)
+        ? null
+        : (
+            value: latest.value,
+            atEnd: latest.value >= total - kMediaServerAudioEndSlackMs,
+          ),
+    state: latest.state,
+  );
 }
 
 /// 一次写回：哪个条目写成什么样。[playedAtMs] 为 null 时不改。

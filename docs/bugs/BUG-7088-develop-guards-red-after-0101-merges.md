@@ -1,0 +1,11 @@
+## BUG-7088 · 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的
+- **报告**：2027-01-01（PR #6238 的 CI，run 53132066565，合并基是 develop `7cf5b54ef00`）
+- **真实性**：✅ 真红，来自 develop。下列文件都不在 #6238 的改动里，没有在 develop 上单独复跑。
+  - `op_undo_contract_coverage_test`：`online.discovery.stream`（`packages/fushi_cli/lib/src/ops/specs/discovery_stream_ops.dart:17`）可撤销，但没有条件撤销的行为测试。
+  - `app_model_domain_access_ratchet_test`：`fushi/lib/src/ops/ctl_discovery_stream_routes.dart` 经 `appModel.discoveryHost` 直取 2 处，应改用 `discoveryHostProvider`。
+  - `literal_slice_ratchet_guard_test`：`text_split_anchor_remap_test.dart:86`、`book_import_dialog_text_chapter_rule_test.dart:70`、`txt_reimport_position_test.dart:122` 各有 1 处按文本锚切片。
+  - `git_entry_env_test`：`fushi/tool/test_flow/heavy_scope_rule.dart:32` 的局部变量叫 `git`，与同文件第 79 行转发 git 参数的函数 `git` 同名，被守卫当成「包装没有被直接调用」。
+  - `flutter analyze`：`fushi/tool/test_flow/heavy_scope_rule.dart:59` 直接用 `Isolate.run`；`fushi/test/tools/compile_break_test.dart:38` 不必要的双引号。
+- **[ ] ① 未修复** —
+- **[ ] ② 未加自动化测试** — 现有守卫就是测试，修好即绿。
+- **备注**：#6238 自己带的红（托盘面板直取 `themeNotifier`、多余导入、就绪判断）已在该 PR 内修掉，不在此列。

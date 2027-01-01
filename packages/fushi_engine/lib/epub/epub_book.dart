@@ -551,7 +551,9 @@ class EpubBook {
   /// [EpubChapter.href] / [EpubTocItem.href]: extract-root relative with the
   /// path part percent-decoded once at the parse boundary
   /// ([decodeEpubHrefComponent]), optionally followed by a `#fragment` / `?query`
-  /// that is ignored here. It is never decoded again: a chapter file literally
+  /// that is ignored here. A file name may itself contain `#` / `?`, so the cut
+  /// is the first one whose left side is a chapter (BUG-7055). It is never
+  /// decoded again: a chapter file literally
   /// named `part%201.xhtml` is stored as `part%201.xhtml`, and a second decode
   /// would point it at `part 1.xhtml`. A raw markup / URL reference must go
   /// through the parser or [resolveInternalLink] instead of this method. Only
@@ -574,11 +576,15 @@ class EpubBook {
   /// matched exactly.
   int chapterIndexForHref(String? href) {
     if (href == null) return -1;
-    final String target = _canonicalEpubPath(href);
-    if (target.isEmpty) return -1;
-
     final _ChapterPathIndex index = _chapterPathIndex;
-    return index.exact[target] ?? index.folded[target.toLowerCase()] ?? -1;
+    for (final String candidate in _storedHrefPathCandidates(href)) {
+      final String target = _canonicalEpubPath(candidate);
+      if (target.isEmpty) continue;
+      final int? found =
+          index.exact[target] ?? index.folded[target.toLowerCase()];
+      if (found != null) return found;
+    }
+    return -1;
   }
 
   /// TODO-807：章节 [index] 是否为 EPUB 导航/目录文档（见 [EpubChapter.isNav]）。
@@ -627,9 +633,8 @@ class EpubBook {
 /// - `ch.xhtml`             + `p%201.png#f`       => `p 1.png`
 String resolveImageHref(String chapterHref, String src) {
   final String chapterDir = p.posix.dirname(normalizeHref(chapterHref));
-  final String path = src.trim().split('#').first.split('?').first;
   return p.posix.normalize(
-    p.posix.join(chapterDir, decodeEpubHrefComponent(path)),
+    p.posix.join(chapterDir, splitEpubReference(src).path),
   );
 }
 
@@ -1133,14 +1138,36 @@ String _expandSelfClosingRawTextTag(String tag) {
 /// `characters` **直接相加**。对拍守卫见 `fushi/test/stats/study_char_count_parity_test.dart`。
 const int kChapterCharCountCaliber = 4;
 
-String normalizeHref(String href) => href
-    .trim()
-    .replaceAll('\\', '/')
-    .replaceFirst(RegExp('^/'), '')
-    .split('#')
-    .first
-    .split('?')
-    .first;
+/// **已解码**的书内路径 → 资源表的键：只统一斜杠、去掉首个 `/` 与首尾空白。
+///
+/// 不在这里切 `#fragment` / `?query`：解码之后，文件名里的 `#` / `?`（引用里写成
+/// `%23` / `%3F`）与 URL 分隔符已经分不清，再切就把真实文件名截断（BUG-7055）。分隔符在
+/// 原始引用上、解码之前切（[splitEpubReference]）；带锚点的已存目录 href 由
+/// [EpubBook.chapterIndexForHref] / [tocHrefFragment] 对着章节表切。
+String normalizeHref(String path) =>
+    path.trim().replaceAll('\\', '/').replaceFirst(RegExp('^/'), '');
+
+/// 书里写的原始引用（`href` / `src`，未解码）切成解码后的路径与仍是原文的 `#fragment`
+/// （含 `#`，没有为空串）；`?query` 丢掉。先切分隔符再解码，次序不能反。
+({String path, String fragment}) splitEpubReference(String raw) {
+  final String trimmed = raw.trim();
+  final int hash = trimmed.indexOf('#');
+  final String base = hash < 0 ? trimmed : trimmed.substring(0, hash);
+  return (
+    path: decodeEpubHrefComponent(base.split('?').first),
+    fragment: hash < 0 ? '' : trimmed.substring(hash),
+  );
+}
+
+/// [href]（已解码路径，后面可能接 `#锚` / `?query`）里每个可能的路径：从左到右每个
+/// `#` / `?` 之前，最后是整串。文件名可能含这两个字符，切在哪里只有章节表知道。
+Iterable<String> _storedHrefPathCandidates(String href) sync* {
+  for (int i = 1; i < href.length; i++) {
+    final String c = href[i];
+    if (c == '#' || c == '?') yield href.substring(0, i);
+  }
+  yield href;
+}
 
 final RegExp _nonAsciiHrefText = RegExp(r'[^\x00-\x7f]+');
 
@@ -1186,9 +1213,21 @@ String decodeEpubHrefComponent(String raw) {
 /// [EpubBook.chapterAnchorCharOffsets]），两条路径必须给出同一个 id，否则目录跳转和点
 /// 书里的内链会落在不同地方。href 是不可信输入，percent 转义坏了就退回原文，绝不因此
 /// 丢掉整条目录项。
-String? tocHrefFragment(String? href) {
+///
+/// [isChapterPath]：一段已解码路径是不是书里的章。文件名里可能真有 `#`（`a#b.xhtml#s`），
+/// 锚点从第一个「左边正好是一章」的 `#` 之后开始，一个都不是就没有锚点。不给时按第一个
+/// `#` 切。
+String? tocHrefFragment(
+  String? href, {
+  bool Function(String path)? isChapterPath,
+}) {
   if (href == null) return null;
-  final int hash = href.indexOf('#');
+  int hash = href.indexOf('#');
+  if (isChapterPath != null && hash >= 0) {
+    while (hash >= 0 && !isChapterPath(href.substring(0, hash))) {
+      hash = href.indexOf('#', hash + 1);
+    }
+  }
   if (hash < 0 || hash + 1 >= href.length) return null;
   return decodeEpubHrefComponent(href.substring(hash + 1));
 }

@@ -7,7 +7,8 @@
 //!    DSP 的），最后一次交完整结果。
 //!
 //! 已有结果（`prior`）里由模型算出的部分不重算、也不会被这次的 DSP 结果盖掉：只补缺的那一步。
-//! 拍点只在 prior 的管线版本不旧于当前时才算定稿（旧版没有按 logit 算的重音，Beat This! 要再跑一次）；
+//! 拍点只在 prior 的管线版本不旧于 `BEATS_STEP_VERSION` 时才算定稿（更旧的没有按 logit 算的重音，Beat This! 要
+//! 再跑一次；只改了 DSP 部分的版本升级不重跑模型）；
 //! 分离结果只在不是部分结果时才算定稿。
 //!
 //! 模型用请求的执行器跑（[ModelPaths::backend]）；建会话失败在 [models::open_session] 里退回 CPU，
@@ -21,11 +22,12 @@ use super::beats::{self, ChunkPrediction};
 use super::drums::{self, DrumHit};
 use super::features::{self, ENV_HOP, MelBand, SAMPLE_RATE};
 use super::format::{
-    self, Analysis, FLAG_BEATS_MODEL, FLAG_DRUMLESS, FLAG_DRUMS_MODEL, FLAG_STEMS_PARTIAL,
-    FLAG_VOCAL_MODEL, PIPELINE_VERSION,
+    self, Analysis, BEATS_STEP_VERSION, FLAG_BEATS_MODEL, FLAG_DRUMLESS, FLAG_DRUMS_MODEL,
+    FLAG_STEMS_PARTIAL, FLAG_VOCAL_MODEL,
 };
+use super::mix_profile;
 use super::models::{self, BeatThis, Htdemucs, ModelKind, SeparationProgress};
-use super::pcm::{INPUT_RATE, StereoPcm, decimate_to_analysis_rate};
+use super::pcm::{INPUT_RATE, PcmInput, StereoPcm, decimate_to_analysis_rate};
 use super::vocal;
 use crate::upscale::runtime::Backend;
 
@@ -130,17 +132,36 @@ fn set_hits(a: &mut Analysis, hits: &[DrumHit]) {
     a.hit_kind = hits.iter().map(|h| h.kind).collect();
 }
 
-/// 整首分析。返回最终结果（已经经 [Sink::publish] 交出）。
-pub(crate) fn analyze(
-    pcm: &StereoPcm,
+/// 已有的人声包络对到 [frames] 帧：两种输入格式（44.1 kHz 降采样 / 直接 22.05 kHz）的帧数最多差一两帧。
+fn fit_frames(series: &[f32], frames: usize) -> Vec<f32> {
+    let mut v = series.to_vec();
+    v.resize(frames, series.last().copied().unwrap_or(0.0));
+    v
+}
+
+/// 整首分析。返回最终结果（已经经 [Sink::publish] 交出）。输入是 22.05 kHz 单声道时不跑 htdemucs
+/// （[PcmInput]）。
+pub(crate) fn analyze<'a>(
+    pcm: impl Into<PcmInput<'a>>,
     models: &ModelPaths,
     prior: Option<Analysis>,
     sink: &mut dyn Sink,
 ) -> Result<Analysis, String> {
     // ---- 1. DSP ----
     sink.progress(STAGE_DSP, 0);
-    let mono44 = pcm.mono();
-    let mono22 = decimate_to_analysis_rate(&mono44);
+    // htdemucs 那一步要原始的 44.1 kHz；不跑它就不留。
+    let (mono22, stereo, duration_ms) = match pcm.into() {
+        PcmInput::Stereo(p) => {
+            let mono44 = p.mono();
+            let mono22 = decimate_to_analysis_rate(&mono44);
+            let stereo = models.htdemucs.is_some().then_some((p, mono44));
+            (mono22, stereo, p.duration_ms())
+        }
+        PcmInput::Mono(m) => {
+            let ms = (m.len() as u64 * 1000 / SAMPLE_RATE as u64) as u32;
+            (m, None, ms)
+        }
+    };
     if sink.cancelled() {
         return Err(CANCELLED.into());
     }
@@ -150,6 +171,7 @@ pub(crate) fn analyze(
         return Err(CANCELLED.into());
     }
     let spec = features::bt_spectrogram(&mono22, &|| sink.cancelled()).ok_or(CANCELLED)?;
+    let loudness_db = mix_profile::loudness_db(&mono22);
     drop(mono22);
     let bank = features::bt_filterbank();
     sink.progress(STAGE_DSP, 450);
@@ -188,21 +210,25 @@ pub(crate) fn analyze(
         beats_per_bar: meter,
         beats_ms: grid.beats.iter().map(|t| format::ms(*t)).collect(),
         downbeats_ms: grid.downbeats.iter().map(|t| format::ms(*t)).collect(),
-        duration_ms: pcm.duration_ms(),
+        duration_ms,
+        loudness_db,
         ..Default::default()
     };
     set_hits(&mut a, &hits);
     let dsp = a.clone();
     // 已有的模型结果原样留下。
     let mut beats_final = false;
-    if let Some(p) = prior.as_ref().filter(|p| p.frames() == a.frames()) {
+    if let Some(p) = prior
+        .as_ref()
+        .filter(|p| p.frames().abs_diff(a.frames()) <= 2)
+    {
         if p.flags & FLAG_BEATS_MODEL != 0 {
             a.flags |= FLAG_BEATS_MODEL;
             a.bpm = p.bpm;
             a.beats_per_bar = p.beats_per_bar;
             a.beats_ms = p.beats_ms.clone();
             a.downbeats_ms = p.downbeats_ms.clone();
-            beats_final = p.pipeline_version >= PIPELINE_VERSION
+            beats_final = p.pipeline_version >= BEATS_STEP_VERSION
                 && p.accents.impact.len() == p.beats_ms.len();
             if beats_final {
                 a.accents = p.accents.clone();
@@ -217,7 +243,7 @@ pub(crate) fn analyze(
             }
             if p.flags & FLAG_VOCAL_MODEL != 0 {
                 a.flags |= FLAG_VOCAL_MODEL;
-                a.vocal = p.vocal.clone();
+                a.vocal = fit_frames(&p.vocal, a.frames());
                 a.vocal_onsets_ms = p.vocal_onsets_ms.clone();
             }
         }
@@ -259,7 +285,7 @@ pub(crate) fn analyze(
     // ---- 3. htdemucs ----
     let want_stems =
         a.flags & (FLAG_DRUMS_MODEL | FLAG_VOCAL_MODEL) != FLAG_DRUMS_MODEL | FLAG_VOCAL_MODEL;
-    if let (Some(path), true) = (&models.htdemucs, want_stems) {
+    if let (Some(path), Some((pcm, mono44)), true) = (&models.htdemucs, &stereo, want_stems) {
         sink.progress(STAGE_STEMS, 0);
         let before = a.clone();
         let result = with_fallback(
@@ -273,7 +299,7 @@ pub(crate) fn analyze(
                     models.threads,
                     backend,
                     pcm,
-                    &mono44,
+                    mono44,
                     &dsp,
                     &mut a,
                     sink,
@@ -711,6 +737,41 @@ pub(crate) mod tests {
         assert_eq!(old.beats_ms, vec![1, 2, 3]);
         assert_eq!(old.accents.impact.len(), 3);
         assert_eq!(old.accents.track_scale, 1.0, "few beats are flat");
+    }
+
+    #[test]
+    fn low_rate_mono_input_matches_the_stereo_path_and_keeps_model_results() {
+        let pcm = synthetic_song(20.0, 120.0);
+        let mut sink = Collect::new();
+        let full = analyze(&pcm, &ModelPaths::default(), None, &mut sink).unwrap();
+        let mono = decimate_to_analysis_rate(&pcm.mono());
+        let again = analyze(
+            PcmInput::Mono(mono.clone()),
+            &ModelPaths::default(),
+            None,
+            &mut sink,
+        );
+        assert_eq!(again.unwrap(), full);
+        assert_eq!(full.loudness_db.len(), 200);
+
+        // 帧数差一两帧（重采样器不同）时，已有的模型结果不丢。
+        let mut prior = full.clone();
+        prior.flags = FLAG_BEATS_MODEL | FLAG_DRUMS_MODEL | FLAG_VOCAL_MODEL;
+        prior.beats_ms = vec![1, 2, 3];
+        prior.accents = Accents::neutral(3);
+        prior.pipeline_version = BEATS_STEP_VERSION;
+        let short = mono[..mono.len() - 300].to_vec();
+        let kept = analyze(
+            PcmInput::Mono(short),
+            &ModelPaths::default(),
+            Some(prior),
+            &mut sink,
+        )
+        .unwrap();
+        assert_ne!(kept.frames(), full.frames());
+        assert_eq!(kept.vocal.len(), kept.frames());
+        assert_eq!(kept.beats_ms, vec![1, 2, 3]);
+        assert_ne!(kept.flags & FLAG_VOCAL_MODEL, 0);
     }
 
     #[test]

@@ -103,7 +103,7 @@ All user-visible strings are already localized and formatted in Dart.
   },
 
   "goals": [                        // only goals the user configured (target > 0)
-    { "id": "total|reading|listening|watching|reviews|mined|chars",
+    { "id": "total|reading|listening|watching|reviews|mined|chars|booksCompleted",
       "label": "Immersion", "value": "45m", "target": "3h", "frac": 0.25, "done": false }
   ],
 
@@ -277,9 +277,13 @@ Notes on the numbers:
   entirely (and `due` is 0, `enabled` false); only `ankiPackage` is present for `anki`
   (`com.ichi2.anki`, native resolves/launches it). The reviews goal is omitted unless
   the provider is `fushi`.
-- `goals[]` contains only configured goals (>0) in this order: total, reading,
-  listening, watching, reviews, mined, chars. Mined-today comes from
-  `mining_statistics` (same as the stats pages).
+- `goals[]` contains configured goals in record order. Mined-today comes from
+  `mining_statistics` (same as the stats pages). `booksCompleted` counts marked books for
+  the selected profile and language from the start of the calendar month or year.
+  Only this metric accepts `yearly`. Render `compact`, `pct` and `status` from the
+  snapshot. Books use a single period ring (`splits = false`) with the remaining
+  count and suggested pace in `status`. The rollover block applies the next
+  statistical day's window, including January 1.
 - `vocab`: newest 12 across mined sentences and favorite words, one entry per
   (term, reading); definitions/sentences are plain text (markup stripped, definition
   max 200 code points). Privacy flags only travel in `privacy`; the content is always

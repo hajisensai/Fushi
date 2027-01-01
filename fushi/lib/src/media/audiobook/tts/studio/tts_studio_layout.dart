@@ -240,9 +240,8 @@ class _StepNavItem<S extends Enum> extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color ink = selected
-        ? scheme.onSecondaryContainer
-        : tokens.surfaces.onVariant;
+    // 选中行的图标色跟选中底是一对，由行组件给。
+    final Color? ink = selected ? null : tokens.surfaces.onVariant;
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.spacing.gap / 4),
       child: FushiListItem(

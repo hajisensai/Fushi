@@ -104,7 +104,7 @@ Future<void> _activateTab(
   await _pumpFrames(tester);
 }
 
-/// 浏览页的页签分段（右上角）与「下载」的 任务 / 订阅 大标题都是整排一个焦点停靠点，
+/// 浏览页的页签分段（大标题）与「下载」的 任务 / 订阅 按钮都是整排一个焦点停靠点，
 /// 只认左右方向键。
 Future<void> _selectSegment(
   WidgetTester tester,

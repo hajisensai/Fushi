@@ -23,6 +23,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/anki/auto_reposition_failure.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/corpus/library_corpus_service.dart';
 import 'package:fushi/src/media/library_finish_marks.dart';
@@ -191,6 +192,7 @@ import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
+import 'package:fushi/src/srs/srs_auto_reposition.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
 import 'package:fushi/src/srs/srs_write_relay_channel.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
@@ -1560,10 +1562,28 @@ class AppModel
 
   SrsNoteWriter? _relaySrsNoteWriter;
 
+  /// 在本进程的复习库上直接写；新卡落库后交给复习的自动重排（独立开关，默认关）。
+  late final SrsNoteWriter _localSrsNoteWriter = LocalSrsNoteWriter(
+    onMined: (SrsMiner miner, AnkiSettings settings, String deckName) =>
+        (_srsAutoReposition ??= _createSrsAutoReposition()).notifyMined(
+          miner,
+          settings,
+          deckName,
+        ),
+  );
+
+  SrsAutoRepositioner? _srsAutoReposition;
+
+  SrsAutoRepositioner _createSrsAutoReposition() => SrsAutoRepositioner(
+    resolveMiner: srsRelayMiner,
+    isEnabled: () => prefsRepo.srsAutoReposition,
+    onFailure: reportAutoRepositionFailure,
+  );
+
   SrsNoteWriter _selectSrsNoteWriter() {
     final SrsStorageHost? host = _srsStorageHost;
     if (!Platform.isAndroid || host == null || host.isMainProcess) {
-      return const LocalSrsNoteWriter();
+      return _localSrsNoteWriter;
     }
     return _relaySrsNoteWriter ??= RelaySrsNoteWriter(
       transport: srsWriteRelayForward,
@@ -6096,6 +6116,15 @@ class AppModel
           seekPlaying: (String progressKey, int positionMs) => audiobookHost
               .audiobookSession
               .followAudiobookPosition(progressKey, positionMs),
+          // 启动时那一轮可能比首帧还早，那时浮条没有地方画。
+          onNotice: (MediaServerBookSyncNotice notice) => unawaited(
+            WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
+              (_) => FushiToast.show(
+                msg: mediaServerBookSyncNoticeText(notice),
+                toastLength: Toast.LENGTH_LONG,
+              ),
+            ),
+          ),
         )..start(),
       );
   late final OwnedSlot<MediaServerBookSyncService> _mediaServerBookSyncSlot =
@@ -6870,6 +6899,7 @@ class AppModel
     // dispose 是同步的，只能投递出去。这里不是关连接（与改造前一致）：连接、它名下的后台
     // 工作、与它同寿命的 SRS 存储都留给持有方——生产退出链此前已经 closeDatabase 整代关完
     // （这里就是空操作），测试 seam 接的连接归测试。下面只剩进程级的常驻服务。
+    _srsAutoReposition?.dispose();
     unawaited(_session?.detach());
     unawaited(_processLifetime.close());
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、

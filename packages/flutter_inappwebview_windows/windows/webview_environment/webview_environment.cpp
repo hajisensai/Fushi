@@ -4,6 +4,7 @@
 #include <wil/wrl.h>
 
 #include "../utils/log.h"
+#include "../utils/test_mute.h"
 #include "webview_environment.h"
 
 #include "webview_environment_manager.h"
@@ -88,6 +89,7 @@ namespace flutter_inappwebview_plugin
     }
 
     auto options = Make<CoreWebView2EnvironmentOptions>();
+    std::wstring arguments;
     if (settings) {
       if (settings->additionalBrowserArguments.has_value()) {
         // 哨兵只给本插件看（决定 InAppWebView 用窗口宿主），不交给 WebView2：见
@@ -96,9 +98,7 @@ namespace flutter_inappwebview_plugin
         const std::string browserArguments =
           StripWindowedHostingSentinel(settings->additionalBrowserArguments.value(), sentinel);
         windowedHosting = sentinel;
-        if (!browserArguments.empty()) {
-          options->put_AdditionalBrowserArguments(utf8_to_wide(browserArguments).c_str());
-        }
+        arguments = utf8_to_wide(browserArguments);
       }
       if (settings->allowSingleSignOnUsingOSPrimaryAccount.has_value()) {
         options->put_AllowSingleSignOnUsingOSPrimaryAccount(settings->allowSingleSignOnUsingOSPrimaryAccount.value());
@@ -117,6 +117,10 @@ namespace flutter_inappwebview_plugin
         }
         options4->SetCustomSchemeRegistrations(static_cast<UINT32>(registrations.size()), registrations.data());
       }
+    }
+    arguments = WithTestMute(std::move(arguments));
+    if (!arguments.empty()) {
+      options->put_AdditionalBrowserArguments(arguments.c_str());
     }
 
     // See in_app_webview.cpp: WebView2 needs COM initialized on the calling

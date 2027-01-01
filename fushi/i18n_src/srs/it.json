@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Alcune cartelle non sono leggibili: $paths",
   "srs_ankiconnect_hint": "Con il modulo di ripasso attivo, gli strumenti AnkiConnect (Yomitan, asbplayer e altri) possono usare http://127.0.0.1:$port come indirizzo AnkiConnect per aggiungere carte direttamente al ripasso di Fushi.",
   "srs_ankiconnect_title": "AnkiConnect per il ripasso di Fushi",
+  "srs_auto_reposition_hint": "Vale solo per i mazzi di ripasso le cui nuove carte sono ordinate per posizione. Circa 30 secondi dopo l'ultima carta creata, le nuove carte del mazzo vengono riordinate per frequenza, con la stessa fonte del riordino manuale; le posizioni impostate a mano vengono sovrascritte. È indipendente dall'impostazione equivalente per Anki.",
+  "srs_auto_reposition_title": "Riordina automaticamente le nuove carte per frequenza dopo la creazione",
   "srs_browse_batch_actions": "Azioni",
   "srs_browse_bury_toggle": "Accantona / ripristina",
   "srs_browse_card_type_set": "Imposta tipo di carta",

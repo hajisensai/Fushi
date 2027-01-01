@@ -12,6 +12,7 @@ import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dar
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
     show MusicAssRenderPreference;
 import 'package:fushi/src/media/music/music_resume.dart';
+import 'package:fushi/src/media/music/music_transition.dart';
 import 'package:fushi/src/models/preferences_store.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
@@ -908,8 +909,24 @@ final class MusicPreferences implements Listenable {
     _store.notifyPreferenceListeners();
   }
 
-  /// 交叉淡入时长（毫秒；0 = 关，默认关，设计 §7.2）。
-  int get musicCrossfadeMs => _store.prefOf<int>('music_crossfade_ms', 0);
+  /// 歌曲衔接：关 / 交叉淡入 / 智能衔接（默认关）。没存过时按旧的交叉淡入时长推
+  /// （[MusicTransitionMode.fromPrefs]）。
+  MusicTransitionMode get musicTransitionMode => MusicTransitionMode.fromPrefs(
+    _store.prefOrNull<String>('music_transition_mode'),
+    legacyMs: _store.prefOf<int>('music_crossfade_ms', 0),
+  );
+
+  Future<void> setMusicTransitionMode(MusicTransitionMode value) async {
+    await _store.setPref('music_transition_mode', value.wire);
+    _store.notifyPreferenceListeners();
+  }
+
+  /// 交叉淡入时长（毫秒，设计 §7.2）：只表示长度，开没开看 [musicTransitionMode]。没设过（或
+  /// 旧值 0 = 关）为 [kMusicDefaultCrossfadeMs]。
+  int get musicCrossfadeMs {
+    final int ms = _store.prefOf<int>('music_crossfade_ms', 0);
+    return ms > 0 ? ms : kMusicDefaultCrossfadeMs;
+  }
 
   Future<void> setMusicCrossfadeMs(int value) async {
     await _store.setPref('music_crossfade_ms', value);

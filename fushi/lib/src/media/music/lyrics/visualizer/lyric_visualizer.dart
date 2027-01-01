@@ -607,22 +607,60 @@ class LyricVisualizerTextHit {
   final Rect globalRect;
 }
 
-/// 宿主按全局坐标请样式查词的通道：查词弹窗开着时整屏盖着一层遮罩，点按到不了样式，宿主把
-/// 落点经这里转过来。能逐字点的样式在场时 [attach]；没有样式接着时一律当作没点中字。
-class LyricVisualizerLookupLink {
-  bool Function(Offset globalPosition)? _lookupAt;
+/// 歌词动画里正在查的词：[LyricTimeline.lines] 下标与它在整句（[LyricVisualizerTextHit.text]）
+/// 里的 UTF-16 区间。
+@immutable
+class LyricVisualizerTextMark {
+  const LyricVisualizerTextMark({
+    required this.timelineIndex,
+    required this.start,
+    required this.end,
+  });
 
-  void attach(bool Function(Offset globalPosition) lookupAt) =>
-      _lookupAt = lookupAt;
+  final int timelineIndex;
+  final int start;
+  final int end;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LyricVisualizerTextMark &&
+      other.timelineIndex == timelineIndex &&
+      other.start == start &&
+      other.end == end;
+
+  @override
+  int get hashCode => Object.hash(timelineIndex, start, end);
+}
+
+/// 能逐字点的样式接给宿主的一头（见 [LyricVisualizerLookupLink]）。
+abstract interface class LyricVisualizerLookupTarget {
+  /// [globalPosition] 处有字就发起查词并返回 true。
+  bool lookupAt(Offset globalPosition);
+
+  /// 高亮正在查的词（null = 去掉），返回它的全局矩形（跨行取各行合起来的外框）；
+  /// 这句不在画面上时为 null。
+  Rect? markLookup(LyricVisualizerTextMark? mark);
+}
+
+/// 宿主与样式之间的查词通道。查词弹窗开着时整屏盖着一层遮罩，点按到不了样式，宿主把落点经
+/// 这里转过来；查到词之后宿主再把命中的范围送回样式高亮，并拿词的位置摆弹窗。能逐字点的样式
+/// 在场时 [attach]；没有样式接着时一律当作没点中字。
+class LyricVisualizerLookupLink {
+  LyricVisualizerLookupTarget? _target;
+
+  void attach(LyricVisualizerLookupTarget target) => _target = target;
 
   /// 只撤自己那份：换样式的过渡期里新样式可能已经接上了。
-  void detach(bool Function(Offset globalPosition) lookupAt) {
-    if (_lookupAt == lookupAt) _lookupAt = null;
+  void detach(LyricVisualizerLookupTarget target) {
+    if (identical(_target, target)) _target = null;
   }
 
-  /// [globalPosition] 处有字就发起查词（经 [LyricVisualizerContext.onLookup]）并返回 true。
+  /// 见 [LyricVisualizerLookupTarget.lookupAt]（经 [LyricVisualizerContext.onLookup] 发起）。
   bool lookupAt(Offset globalPosition) =>
-      _lookupAt?.call(globalPosition) ?? false;
+      _target?.lookupAt(globalPosition) ?? false;
+
+  /// 见 [LyricVisualizerLookupTarget.markLookup]。
+  Rect? markLookup(LyricVisualizerTextMark? mark) => _target?.markLookup(mark);
 }
 
 /// 宿主交给样式的全部输入（folia 的 `VisualizerSharedProps`）。时间不在这里：样式用

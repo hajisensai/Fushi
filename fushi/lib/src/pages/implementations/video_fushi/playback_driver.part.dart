@@ -197,12 +197,13 @@ abstract class _VideoPlaybackDriver {
 
   // ── 音轨 ──
 
-  /// 选中音轨之后的记忆与提示（本机播放器：落库 / 上报 host；网页档：音轨 id 是站点的，
+  /// 音轨切上之后的记忆，[bookUid] / [progressKey] 是选的当时那一集的（本机播放器：落库 /
+  /// 上报 host；网页档：音轨 id 是站点的，
   /// 只记「用户亲手选过」）。
   Future<void> rememberAudioTrack(
     AudioTrack track, {
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   });
 
   // ── 制卡 ──
@@ -370,6 +371,9 @@ abstract class _VideoPlaybackDriver {
 
   int get debugVideoHeight;
   Future<String?> debugEvalJs(String js);
+
+  /// 网页档页面已缓冲的 YouTube 音画；播放器档为 null。
+  Future<PageMediaClip?> debugPageMediaClip(int startMs, int endMs);
 
   /// 网页档当前的播放方式（「制卡优先」/「画质优先」）；播放器档为 null。
   WebVideoHosting? get debugWebHosting;
@@ -584,11 +588,12 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   Future<void> rememberAudioTrack(
     AudioTrack track, {
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   }) => _state._persistAudioTrackChoice(
     track,
+    driver: this,
     bookUid: bookUid,
-    generation: generation,
+    progressKey: progressKey,
   );
 
   @override
@@ -736,6 +741,10 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
 
   @override
   Future<String?> debugEvalJs(String js) async => null;
+
+  @override
+  Future<PageMediaClip?> debugPageMediaClip(int startMs, int endMs) async =>
+      null;
 
   @override
   WebVideoHosting? get debugWebHosting => null;

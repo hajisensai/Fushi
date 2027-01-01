@@ -45,6 +45,15 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 这里，对应视频的字幕来源。
 MusicPreferences _musicPrefs(SettingsContext c) => MusicPreferences(c.prefs);
 
+MusicCrossfadeAvailability _musicCrossfadeAvailability(SettingsContext c) =>
+    musicCrossfadeAvailability(
+      c.appModel.musicHost.musicSession.engine.currentSettings,
+      platform: musicOutputPlatformOfHost(),
+    );
+
+bool _musicCrossfadeChosen(SettingsContext c) =>
+    _musicPrefs(c).musicTransitionMode == MusicTransitionMode.crossfade;
+
 SettingsDestination buildMusicDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.music,
@@ -106,21 +115,60 @@ SettingsDestination buildMusicDestination() {
             onChanged: (SettingsContext c, MusicResumeMode v) =>
                 c.appModel.musicHost.setMusicResumeMode(v),
           ),
-          // 交叉淡入（设计 §7.2）：双 libmpv 实例、逐样本等功率曲线；独占 / 硬件直出时
-          // 后端自动停用（musicCrossfadeAvailability），这里与信号路径面板都标出来。
-          SettingsSliderItem(
-            id: 'music.crossfade',
-            title: t.music_crossfade_title,
-            subtitle: t.music_crossfade_hint,
+          // 歌曲衔接（设计 §7.2）：交叉淡入 = 双 libmpv 实例、逐样本等功率曲线；智能衔接 = 同一套
+          // 执行，位置由分析结果选（music_smart_transition.dart）。独占 / 硬件直出时后端自动
+          // 停用（musicCrossfadeAvailability），这里与信号路径面板都标出来。
+          SettingsSegmentedItem<MusicTransitionMode>(
+            id: 'music.transition',
+            title: t.music_transition_title,
+            subtitleBuilder: (SettingsContext c) =>
+                switch (_musicCrossfadeAvailability(c)) {
+                  MusicCrossfadeAvailability.disabledByExclusive =>
+                    t.music_crossfade_disabled_exclusive,
+                  MusicCrossfadeAvailability.disabledByDirectDevice =>
+                    t.music_crossfade_disabled_direct,
+                  MusicCrossfadeAvailability.off ||
+                  MusicCrossfadeAvailability.available => switch (_musicPrefs(
+                    c,
+                  ).musicTransitionMode) {
+                    MusicTransitionMode.off => t.music_transition_off_hint,
+                    MusicTransitionMode.crossfade => t.music_crossfade_hint,
+                    MusicTransitionMode.smart => t.music_transition_smart_hint,
+                  },
+                },
             icon: FushiIcons.playlist,
-            min: 0,
+            options: <SettingsSegmentOption<MusicTransitionMode>>[
+              SettingsSegmentOption<MusicTransitionMode>(
+                value: MusicTransitionMode.off,
+                label: t.music_transition_off,
+              ),
+              SettingsSegmentOption<MusicTransitionMode>(
+                value: MusicTransitionMode.crossfade,
+                label: t.music_crossfade_title,
+              ),
+              SettingsSegmentOption<MusicTransitionMode>(
+                value: MusicTransitionMode.smart,
+                label: t.music_transition_smart,
+              ),
+            ],
+            defaultValue: MusicTransitionMode.off,
+            selected: (SettingsContext c) => _musicPrefs(c).musicTransitionMode,
+            onChanged: (SettingsContext c, MusicTransitionMode v) =>
+                c.appModel.musicHost.setMusicTransitionMode(v),
+          ),
+          SettingsSliderItem(
+            id: 'music.crossfade_length',
+            title: t.music_crossfade_length_title,
+            icon: FushiIcons.timer,
+            min: 1,
             max: 12,
-            divisions: 12,
-            defaultValue: 0,
+            divisions: 11,
+            defaultValue: kMusicDefaultCrossfadeMs / 1000,
             titleReadout: true,
             commitOnRelease: true,
-            label: (double v) =>
-                v.round() == 0 ? t.music_crossfade_off : '${v.round()} s',
+            visibleParentId: 'music.transition',
+            visible: _musicCrossfadeChosen,
+            label: (double v) => '${v.round()} s',
             value: (SettingsContext c) =>
                 _musicPrefs(c).musicCrossfadeMs / 1000,
             onChanged: (SettingsContext c, double v) =>
@@ -129,29 +177,14 @@ SettingsDestination buildMusicDestination() {
           SettingsSwitchItem(
             id: 'music.crossfade_continuous',
             title: t.music_crossfade_continuous_title,
-            subtitleBuilder: (SettingsContext c) =>
-                switch (musicCrossfadeAvailability(
-                  c.appModel.musicHost.musicSession.engine.currentSettings,
-                  platform: musicOutputPlatformOfHost(),
-                )) {
-                  MusicCrossfadeAvailability.disabledByExclusive =>
-                    t.music_crossfade_disabled_exclusive,
-                  MusicCrossfadeAvailability.disabledByDirectDevice =>
-                    t.music_crossfade_disabled_direct,
-                  MusicCrossfadeAvailability.off ||
-                  MusicCrossfadeAvailability.available =>
-                    t.music_crossfade_continuous_hint,
-                },
+            subtitle: t.music_crossfade_continuous_hint,
             icon: FushiIcons.playlist,
             defaultValue: false,
-            visibleParentId: 'music.crossfade',
-            visible: (SettingsContext c) => _musicPrefs(c).musicCrossfadeMs > 0,
-            // 交叉淡入开启但处于独占 / 硬件直出时置灰，原因见副标题。
+            visibleParentId: 'music.transition',
+            visible: _musicCrossfadeChosen,
+            // 处于独占 / 硬件直出时置灰，原因见「歌曲衔接」的副标题。
             enabled: (SettingsContext c) =>
-                musicCrossfadeAvailability(
-                  c.appModel.musicHost.musicSession.engine.currentSettings,
-                  platform: musicOutputPlatformOfHost(),
-                ) ==
+                _musicCrossfadeAvailability(c) ==
                 MusicCrossfadeAvailability.available,
             value: (SettingsContext c) =>
                 _musicPrefs(c).musicCrossfadeContinuous,

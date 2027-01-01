@@ -628,6 +628,7 @@ const String _keyPrefix =
 const String _relativeKey = '对已知在根下的文件（自己列出来的目录树、已解析的路径）取相对键，不判归属';
 const String _textRegex = '由运行期文本拼的正则（XHTML 片段、注音词表、文件名模式），不是路径';
 const String _hrefSlash = 'href / 归档条目名去前导或尾随 `/` 的规范化，不判归属';
+const String _hrefSplit = '书内引用按 `#` / `?` 切出路径与锚点，不判归属';
 const String _truncate = '按下标截断文本 / 文件名（扩展名、句子、长度上限、父目录），不是前缀比较';
 const String _scheme = '路径的 URI scheme 判别（`anime-source://`、`sftp://`），不是目录归属';
 const String _textRewrite = '文本 / 标识符的替换改写（去分隔符、折空白、去标签、换占位符），不是路径';
@@ -653,6 +654,10 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r"replaceFirst(RegExp('^/'))",
       r"RegExp('^/')",
     ], _hrefSlash),
+    // BUG-7055：切开书内引用的 `路径#锚点?查询`，只取分隔符左边，不判归属。
+    'splitEpubReference': _Use(<String>[r'substring(0, hash)'], _hrefSplit),
+    '_storedHrefPathCandidates': _Use(<String>[r'substring(0, i)'], _hrefSplit),
+    'tocHrefFragment': _Use(<String>[r'substring(0, hash)'], _hrefSplit),
     'normalizeSelfClosingRawTextTags': _Use(<String>[
       r"contains('/>')",
     ], _textSearch),
@@ -662,6 +667,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
         'GeneratedBodyLayout.fromChapterHtmls': _Use(<String>[
           r'indexOf(needle)',
         ], _textSearch),
+      },
+  '../packages/fushi_engine/lib/media/audiobook/text_split_anchor_remap.dart':
+      <String, _Use>{
+        'TextSplitRemapper.cueHref': _Use(<String>[
+          r'indexOf(href)',
+        ], '在旧分章的章名列表里按整串相等找下标，不判路径归属'),
       },
   '../packages/fushi_engine/lib/epub/epub_parser.dart': <String, _Use>{
     'EpubParser._relHref': _Use(<String>[r'relative(absPath)'], _relativeKey),
@@ -762,7 +773,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(_ReaderNavTab.search)',
     ], _listIndex),
     '_ReaderQuickSettingsSheetState._ensureSideSheetTabController': _Use(
-      <String>[r'indexOf(initial)'],
+      <String>[r'indexOf(landing.tab)'],
       _listIndex,
     ),
     '_ReaderQuickSettingsSheetState._recolorFavorite': _Use(<String>[
@@ -796,6 +807,11 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   'lib/src/media/manga/reader/manga_control_layout_editor.dart': <String, _Use>{
     'MangaControlLayoutEditor._showMoveMenu': _Use(<String>[
       r'indexOf(item)',
+    ], _listIndex),
+  },
+  'lib/src/media/manga/reader/manga_navigation_panel.dart': <String, _Use>{
+    '_MangaNavigationPanelState.didChangeDependencies': _Use(<String>[
+      r'indexOf(widget.initialTab)',
     ], _listIndex),
   },
   'lib/src/media/manga/reader/manga_reader_bookmarks.dart': <String, _Use>{
@@ -955,12 +971,9 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
     ], _keyPrefix),
   },
   'lib/src/reader/reader_settings_ia.dart': <String, _Use>{
-    'ReaderSettingsSectionSpec.claims': _Use(<String>[
+    'ReaderSettingsItemFamily.claims': _Use(<String>[
       r'startsWith(prefix)',
     ], _keyPrefix),
-    'ReaderSettingsSectionSpec.rankOf': _Use(<String>[
-      r'indexOf(itemId)',
-    ], _listIndex),
   },
   'lib/src/sync/backup_service.dart': <String, _Use>{
     'BackupService._addFileRelativeToRoot': _Use(<String>[

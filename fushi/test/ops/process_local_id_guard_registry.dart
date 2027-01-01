@@ -434,6 +434,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'chapter key from the web source',
   'lib/src/media/music/analysis/music_audio_analysis_service.dart#MusicAudioAnalysisService._notifiers':
       'track identity (path / uid)',
+  'lib/src/media/music/analysis/music_audio_analysis_service.dart#MusicAudioAnalysisService._wants':
+      'owner object (by identity) -> track identity',
   'lib/src/media/music/apple_music/apple_music_favorites.dart#AppleMusicFavorites._ratings':
       'Apple Music song id (remote)',
   'lib/src/media/music/asr/music_asr_subtitle_sink.dart#MusicAsrSubtitleSink._slots':
@@ -557,6 +559,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'render cache key',
   'lib/src/media/music/lyrics/visualizer/modes/tilt/tilt_scene.dart#TiltScene._plans':
       'lyric line index of the open track',
+  'lib/src/media/music/mpv_music_output_backend.dart#MpvMusicOutputBackend._fadeInFor':
+      'persistent track uid',
   'lib/src/media/music/mpv_music_output_backend.dart#MpvMusicOutputBackend._serverLoudness':
       'persistent track uid (music server)',
   'lib/src/media/music/music_adopt_offers.dart#MusicAdoptOffers._pending':
@@ -818,6 +822,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'owner token object (in-process identity)',
   // Linux 卡面回环服务：键是登记卡面时 Random.secure 取的 128 位令牌，只认本进程这一个
   // 服务、进程重启即作废（就是要它作废），不是自增号。
+  'lib/src/srs/srs_auto_reposition.dart#SrsAutoRepositioner._libraries':
+      'persistent library uid',
   'lib/src/srs/srs_card_loopback_server.dart#SrsCardLoopbackServer._origins':
       'secure-random card face token',
   'lib/src/srs/srs_card_loopback_server.dart#SrsCardLoopbackServer._routes':
@@ -874,6 +880,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'media server account id (Jellyfin user id, persisted setting)',
   'lib/src/sync/media_server_books/media_server_book_progress_sync.dart#MediaServerBookProgressSync._openings':
       'MediaServerBookLink.key (persisted link: host kind + book uid)',
+  'lib/src/sync/media_server_books/media_server_book_progress_sync.dart#MediaServerBookProgressSync._rejected':
+      'persistent media server account id',
   'lib/src/sync/media_server_books/media_server_book_sync_service.dart#MediaServerBookSyncService._gateways':
       'media server account id (Jellyfin user id, persisted setting)',
   'lib/src/sync/remote_dictionary_reachability.dart#RemoteDictionaryReachability._hosts':

@@ -126,15 +126,13 @@ void main() {
     );
   });
 
-  test('没有位置 ≠ 开头；已读且没有位置 = 末尾；停在开头写 1 tick', () {
+  test('没有位置 ≠ 开头；已读且没有位置 = 只是读完过；停在开头写 1 tick', () {
     final MediaServerBookLink link = _link(MediaServerPositionUnit.fraction);
-    MediaServerRemotePosition? of(MediaServerBookState s) => serverPositionOf(
-      link,
-      <String, MediaServerBookState>{'i': s},
-      nowMs: 9,
-    );
+    MediaServerRemoteRecord? of(MediaServerBookState s) =>
+        serverRecordOf(link, <String, MediaServerBookState>{'i': s}, nowMs: 9);
     expect(of(_state(0)), isNull);
-    expect(of(_state(0, played: true))!.position.atEnd, isTrue);
+    final MediaServerRemoteRecord read = of(_state(0, played: true))!;
+    expect((read.position, read.state.played), (null, true));
     expect(of(_state(5000000, played: true))!.position, (
       value: 5000000,
       atEnd: false,
@@ -160,7 +158,7 @@ void main() {
           'a': _state(300000000, id: 'a', at: 100),
           'b': _state(50000000, id: 'b', at: 200),
         };
-    expect(serverPositionOf(link, states, nowMs: 1000)!.position.value, 65000);
+    expect(serverRecordOf(link, states, nowMs: 1000)!.position!.value, 65000);
     final List<MediaServerBookWrite> writes = serverWritesFor(
       link,
       (value: 70000, atEnd: false),
@@ -171,5 +169,46 @@ void main() {
       (itemId: 'b', ticks: 100000000, markPlayed: false, playedAtMs: 300),
       (itemId: 'a', ticks: 0, markPlayed: true, playedAtMs: null),
     ]);
+  });
+
+  group('分文件有声书里「已读、没有位置」的条目', () {
+    final MediaServerBookLink link = _link(
+      MediaServerPositionUnit.audio,
+      tracks: _tracks,
+    );
+    int? at(MediaServerBookState a, MediaServerBookState b) => serverRecordOf(
+      link,
+      <String, MediaServerBookState>{'a': a, 'b': b},
+      nowMs: 1000,
+    )?.position?.value;
+
+    test('顺着听完一条 = 停在它的末尾', () {
+      expect(
+        at(_state(0, id: 'a', at: 100, played: true), _state(0, id: 'b')),
+        _tracks.first.endOffsetMs,
+      );
+    });
+
+    test('整个文件夹标成已读（各条时刻可能不齐）= 没有位置', () {
+      for (final (int, int) stamps in <(int, int)>[(100, 101), (101, 100)]) {
+        expect(
+          at(
+            _state(0, id: 'a', at: stamps.$1, played: true),
+            _state(0, id: 'b', at: stamps.$2, played: true),
+          ),
+          isNull,
+        );
+      }
+    });
+
+    test('前面听到一半，单独把后面那条标成已读 = 仍是听到一半的位置', () {
+      expect(
+        at(
+          _state(300000000, id: 'a', at: 100),
+          _state(0, id: 'b', at: 200, played: true),
+        ),
+        30000,
+      );
+    });
   });
 }

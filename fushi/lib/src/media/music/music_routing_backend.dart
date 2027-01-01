@@ -197,7 +197,7 @@ class MusicRoutingBackend implements MusicExternalQueueBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     final int gen = ++_gen;
@@ -216,7 +216,7 @@ class MusicRoutingBackend implements MusicExternalQueueBackend {
       current,
       sameNext ? next : null,
       play: play,
-      crossfadeNext: sameNext && crossfadeNext,
+      transition: sameNext ? transition : MusicTransition.gapless,
       startAt: startAt,
     );
   }
@@ -224,7 +224,7 @@ class MusicRoutingBackend implements MusicExternalQueueBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async {
     final String? active = _active;
     if (active == null) return;
@@ -232,7 +232,7 @@ class MusicRoutingBackend implements MusicExternalQueueBackend {
     _crossNext = sameNext ? null : next;
     await _children[active]?.replaceNext(
       sameNext ? next : null,
-      crossfadeNext: sameNext && crossfadeNext,
+      transition: sameNext ? transition : MusicTransition.gapless,
     );
   }
 

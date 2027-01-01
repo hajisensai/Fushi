@@ -267,8 +267,19 @@ void main() {
         compactCode(maskComments(methodBody(page, 'Future<Object?> _js('))),
         contains('_session?.evaluate(expression)'),
       );
+      // 会话里所有要等页面回答的调用都走 _tracked（命令、取页面已缓冲的音画）。
+      for (final String call in <String>[
+        'Future<Object?> evaluate(',
+        'Future<PageMediaClip?> pageMediaClip(',
+      ]) {
+        expect(
+          compactCode(maskComments(methodBody(session, call))),
+          contains('_tracked('),
+          reason: call,
+        );
+      }
       final String js = compactCode(
-        maskComments(methodBody(session, 'Future<Object?> evaluate(')),
+        maskComments(methodBody(session, 'Future<Object?> _tracked(')),
       );
       // 每次调用一个局部 Completer 登记进 _inflight、结束即移出；不在长寿 future 上挂监听
       // （表面不死时那些监听只增不减）。

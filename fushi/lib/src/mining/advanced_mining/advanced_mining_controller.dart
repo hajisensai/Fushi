@@ -1562,12 +1562,12 @@ class AdvancedMiningController extends ChangeNotifier {
     MiningImageCrop? crop;
     if (manga != null) {
       final Rect? rect = cropRect;
-      final MangaCropSuggestions? s = cropSuggestions;
       if (cropChoice == MangaCropChoice.none) {
         omitImage = true;
-      } else if (rect != null && s != null) {
+      } else if (rect != null && !mangaLoading) {
+        // 预选建议算不出来（检测失败 / 读不到尺寸）不影响用户自己框的范围。
         crop = MiningImageCrop(
-          pageIndex: s.pageIndex,
+          pageIndex: manga.pageIndex,
           left: rect.left,
           top: rect.top,
           right: rect.right,

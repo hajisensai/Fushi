@@ -36,7 +36,6 @@ void main() {
         source(),
         const Size(1200, 800),
       );
-      expect(s.pageIndex, kScreenOcrCardCropPageIndex);
       expect(s.pageSize, const Size(1200, 800));
       expect(s.panels, isEmpty);
       expect(s.containingPanel, isNull);

@@ -54,6 +54,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
+import '../helpers/item_menu.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
@@ -516,6 +517,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// 展开菜单里的一组，核对里面的动作，再按 Esc 收回。
+  Future<void> expectBehind(
+    WidgetTester tester,
+    String rowKey,
+    List<String> labels,
+  ) async {
+    final Finder row = find.byKey(ValueKey<String>(rowKey));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    for (final String label in labels) {
+      expect(find.text(label), findsOneWidget, reason: '$rowKey 里缺「$label」');
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  }
+
   // 反馈 Lf32nO2gRK（BUG 见 docs/bugs）：首页「最近添加」卡画的是刮削作品海报 +
   // 作品名，长按 / 右键菜单头部却只认视频自身 coverPath（为空 → 胶片占位）和原始
   // 文件名。菜单头部必须与打开它的那张卡同一图源、同一标题。
@@ -671,8 +690,11 @@ void main() {
     );
     expect(find.byType(FushiDialogFrame), findsOneWidget);
     expect(find.text(t.tag_label), findsOneWidget);
-    expect(find.text(t.video_rename), findsOneWidget);
-    expect(find.text(t.srt_import_pick_cover), findsOneWidget);
+    await expectBehind(tester, 'item_menu_edit_group', <String>[
+      t.video_rename,
+      t.srt_import_pick_cover,
+    ]);
+    // 「字幕与刮削」里只有一项可用时直接摆出那一项。
     expect(find.text(t.video_import_pick_subtitle), findsOneWidget);
     expect(find.text(t.video_scrape_info), findsNothing);
     expect(t.video_import_pick_subtitle, isNot(contains('srt')));
@@ -759,7 +781,9 @@ void main() {
 
       expect(find.text(t.batch_selected_count(n: 1)), findsNothing);
       expect(find.byType(FushiDialogFrame), findsOneWidget);
-      expect(find.text(t.video_rename), findsOneWidget);
+      await expectBehind(tester, 'item_menu_edit_group', <String>[
+        t.video_rename,
+      ]);
       expect(find.text(t.add_to_collection), findsOneWidget);
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -781,14 +805,16 @@ void main() {
     expect(find.byType(MediaItemDialogFrame), findsOneWidget);
     expect(find.byType(FushiDialogFrame), findsNothing);
     // 2026-11-20 #4b 统一骨架：整理组平铺标签 / 加入合集，重命名与封面收进
-    // 「编辑信息 ›」，选字幕收进工作台「字幕与刮削 ›」——副文字列出子项。
+    // 「编辑信息 ›」，选字幕收进工作台「字幕与刮削 ›」，行上不列子项。
     expect(find.text(t.tag_label), findsOneWidget);
     expect(find.text(t.add_to_collection), findsOneWidget);
     expect(find.text(t.media_stats_action), findsOneWidget);
-    expect(find.text(t.item_menu_video_workbench), findsOneWidget);
-    expect(find.textContaining(t.video_rename), findsOneWidget);
-    expect(find.textContaining(t.srt_import_pick_cover), findsOneWidget);
-    expect(find.textContaining(t.video_import_pick_subtitle), findsOneWidget);
+    await expectBehind(tester, 'item_menu_edit_group', <String>[
+      t.video_rename,
+      t.srt_import_pick_cover,
+    ]);
+    // 「字幕与刮削」里只有一项可用时直接摆出那一项。
+    expect(find.text(t.video_import_pick_subtitle), findsOneWidget);
     expect(find.text(t.video_scrape_info), findsNothing);
     expect(find.text(t.dialog_delete), findsOneWidget);
   });
@@ -891,6 +917,7 @@ void main() {
       findsOneWidget,
       reason: '菜单本身仍要弹出，缺的只是这一条动作',
     );
+    await revealItemMenuAction(tester, t.media_file_location_open);
     expect(find.text(t.media_file_location_open), findsNothing);
   });
 
@@ -941,20 +968,16 @@ void main() {
 
       await openCardMenu(tester, videoCard('video/liz'));
 
-      // MD3 管理菜单的列表行现在是分段行（_Md3SegmentRow，取代 FushiListItem）；
-      // 快捷动作是 _QuickActionButton。两者都是私有类，按类型名区分。
+      expect(await revealItemMenuAction(tester, t.collection_rescrape), isTrue);
+      // 普通行，不占快捷动作那一排。
       Finder ancestorNamed(String typeName) => find.ancestor(
         of: find.text(t.collection_rescrape),
         matching: find.byWidgetPredicate(
           (Widget w) => w.runtimeType.toString() == typeName,
         ),
       );
-      expect(
-        ancestorNamed('_Md3SegmentRow'),
-        findsOneWidget,
-        reason: '做成列表行而不是快捷 chip：最长的标签不该压少整格 chip 的列数',
-      );
-      expect(ancestorNamed('_QuickActionButton'), findsNothing);
+      expect(ancestorNamed('_ContextMenuRow'), findsOneWidget);
+      expect(ancestorNamed('_ItemQuickButton'), findsNothing);
     });
 
     testWidgets('没有刮削 controller 时不画重刮入口', (WidgetTester tester) async {
@@ -965,6 +988,7 @@ void main() {
       await openCardMenu(tester, videoCard('video/liz'));
 
       expect(find.byType(FushiDialogFrame), findsOneWidget);
+      await revealItemMenuAction(tester, t.collection_rescrape);
       expect(find.text(t.collection_rescrape), findsNothing);
     });
 
@@ -1022,6 +1046,7 @@ void main() {
           findsOneWidget,
           reason: '菜单本身仍要弹出，缺的只是这一条动作',
         );
+        await revealItemMenuAction(tester, t.collection_rescrape);
         expect(find.text(t.collection_rescrape), findsNothing);
       });
     });
@@ -1035,6 +1060,7 @@ void main() {
 
       await openCardMenu(tester, videoCard('video/1'));
 
+      await revealItemMenuAction(tester, t.collection_rescrape);
       expect(find.text(t.collection_rescrape), findsOneWidget);
     });
 
@@ -1051,6 +1077,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await openCardMenu(tester, videoCard('video/liz'));
+      await revealItemMenuAction(tester, t.collection_rescrape);
       final Finder entry = find.text(t.collection_rescrape);
       expect(entry, findsOneWidget);
       await (db.update(
@@ -1082,6 +1109,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await openCardMenu(tester, videoCard('video/1'));
+      await revealItemMenuAction(tester, t.srt_import_pick_cover);
       expect(
         find.text(t.srt_import_pick_cover),
         findsOneWidget,
@@ -1120,6 +1148,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await openCardMenu(tester, videoCard('video/1'));
+      await revealItemMenuAction(tester, t.srt_import_pick_cover);
       expect(find.text(t.srt_import_pick_cover), findsOneWidget);
       expect(find.text(t.video_cover_online_search), findsNothing);
     });
@@ -1150,6 +1179,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await openCardMenu(tester, videoCard('video/mkv'));
+      await revealItemMenuAction(tester, t.srt_import_pick_cover);
       expect(find.text(t.srt_import_pick_cover), findsOneWidget);
       expect(find.text(t.video_cover_from_frame), findsOneWidget);
       expect(
@@ -1162,6 +1192,7 @@ void main() {
       expect(find.byType(FushiDialogFrame), findsNothing);
 
       await openCardMenu(tester, videoCard('video/bdep'));
+      await revealItemMenuAction(tester, t.srt_import_pick_cover);
       expect(
         find.text(t.srt_import_pick_cover),
         findsOneWidget,
@@ -1213,6 +1244,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await openCardMenu(tester, videoCard('video/mkv'));
+      await revealItemMenuAction(tester, t.video_cover_from_frame);
       await tester.tap(find.text(t.video_cover_from_frame));
       final Finder confirm = find.byKey(
         const ValueKey<String>('video-frame-cover-confirm'),
@@ -1267,6 +1299,7 @@ void main() {
     await openCardMenu(tester, videoCard('video/1'));
 
     expect(find.byType(FushiDialogFrame), findsOneWidget);
+    await revealItemMenuAction(tester, t.video_watch_progress_clear);
     expect(find.text(t.video_watch_progress_clear), findsNothing);
   });
 
@@ -1291,6 +1324,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await openCardMenu(tester, videoCard('video/1'));
+    await revealItemMenuAction(tester, t.video_watch_progress_clear);
     expect(find.text(t.video_watch_progress_clear), findsOneWidget);
 
     await tester.tap(find.text(t.video_watch_progress_clear));

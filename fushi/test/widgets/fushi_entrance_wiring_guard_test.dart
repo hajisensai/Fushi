@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 2026-10 动效重做的接入面守卫：PR #1905 只给书架散书网格接了错峰进场，
 /// 用户实测「视频那块手感还是之前那样、设置页也要做」（2026-10-04）。这里钉住
 /// 视频库（墙格 / 全部视频网格 / 首页横滚行）与设置（分类列表 / 详情分组）都在
@@ -130,8 +132,8 @@ void main() {
       'lib/src/media/video/subtitle/video_subtitle_generate_sheet.dart',
       'lib/src/media/video/subtitle/video_subtitle_glossary_page.dart',
       'lib/src/media/video/subtitle/remote_video_subtitle_sheet.dart',
-      // 2026-10-25 条目长按 / 右键菜单重设计：抽屉宫格 / 双栏分组列表 / 右键菜单行。
-      'lib/src/pages/implementations/media_item_dialog_page.dart',
+      // 条目菜单的三种形态（右键菜单 / 宽屏面板 / 窄屏抽屉）。
+      'lib/src/pages/implementations/media_item_context_menu.part.dart',
       // 2026-10-27 用户 BT 站设置区：站点卡列表。
       'lib/src/pages/implementations/bt_site_settings_section.dart',
       // 2026-10-27 发现作品详情页「获取途径」面板：渠道组 / 组内命中。
@@ -155,13 +157,11 @@ void main() {
     final String home = read('$root/media_server_home_view.dart');
     expect(home, contains('FushiEntranceScope('));
     expect(home, contains('MediaServerRow('));
-    final String shared = read('$root/media_server_widgets.dart');
-    final int row = shared.indexOf('class MediaServerRow ');
-    expect(row, isNonNegative);
+    final String row = DartSource.file(
+      '$root/media_server_widgets.dart',
+    ).typeCode('MediaServerRow');
     expect(
-      'FushiStaggeredEntrance('.allMatches(
-        shared.substring(row, shared.indexOf('\nclass ', row)),
-      ),
+      'FushiStaggeredEntrance('.allMatches(row),
       hasLength(greaterThanOrEqualTo(2)),
       reason: '行标题与行内每张卡都要逐项错峰',
     );

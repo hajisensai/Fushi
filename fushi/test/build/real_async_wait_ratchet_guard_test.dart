@@ -157,7 +157,6 @@ const Map<String, int> _ledger = <String, int>{
   'test/pages/kavita_book_series_page_test.dart': 4,
   'test/pages/manga_fushi_page_test.dart': 6,
   'test/pages/media_server/media_server_continue_card_test.dart': 2,
-  'test/pages/media_server/media_server_library_card_test.dart': 3,
   'test/pages/media_source_row_busy_scope_test.dart': 1,
   'test/pages/music/music_hidden_tracks_masthead_test.dart': 1,
   'test/pages/music/music_server_album_library_test.dart': 5,

@@ -356,6 +356,14 @@ const int kVideoVolumeMaxDefault = 100;
 /// [VideoMpvConfig.volumeMax] 的合法取值（百分比）。mpv `volume-max` 下限就是 100。
 const List<int> kVideoVolumeMaxValues = <int>[100, 150, 200];
 
+/// 各档上限里最高的一档：用户想要的音量（不随当前上限变）的取值上界。
+const double kVideoVolumeMaxCeiling = 200;
+
+/// 把存盘 / 传入的音量收进 0..[kVideoVolumeMaxCeiling]。当前配置的上限由播放器另外收，
+/// 不在存取时收——那会把上限当成用户的选择存回去。
+double clampVideoVolumeToCeiling(double volume) =>
+    volume.clamp(0.0, kVideoVolumeMaxCeiling).toDouble();
+
 /// mpv `tone-mapping` 的合法取值（本 app 暴露的子集）。
 const Set<String> kHdrToneMappingValues = <String>{
   'auto',

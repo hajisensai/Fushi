@@ -15,6 +15,8 @@
 ///
 /// - 从没对过、本机停在开头（有声书：这次从开头起播）：取更远的一侧。「打开看了一眼」不是
 ///   比服务器更新的阅读，而断网从头听了很久的也不能被服务器上更靠前的旧位置盖掉。
+/// - 服务器只标了读完、没有位置（手动「标为已播放」）：只给本机补上读完标记，位置不动；标记
+///   比本机最后一次阅读新，就当两边已一致，不再把旧位置推上去。
 /// - 本机的戳比上次对齐时还旧（或位置没了）：库被旧备份换掉了，基线作废，按两侧都动过判。
 /// - 有声书起播时没等到服务器答复（[MediaServerBookProgressSync.noteOpening]）：之后按起播
 ///   那一刻的本机位置判，不让起播后自动存的旧位置因为戳新就赢。
@@ -51,7 +53,18 @@ abstract interface class MediaServerBookGateway {
   Future<MediaServerBookState> write(MediaServerBookWrite write);
 
   /// 有声书条目（单个音频，或「整个文件夹当一本」的文件夹）的音轨表，按本机播放顺序。
-  Future<List<RemoteAudioTrack>> audioTracks(String itemId);
+  /// 空表 = 服务器还没扫描完；null = 条目不在了。
+  Future<List<RemoteAudioTrack>?> audioTracks(String itemId);
+}
+
+/// 服务器不认这个账号的登录凭据了（401：令牌被吊销、改了密码）。重试没有用，要重新登录。
+final class MediaServerSignInRejected implements Exception {
+  const MediaServerSignInRejected(this.cause);
+
+  final Object cause;
+
+  @override
+  String toString() => 'the media server rejected the sign-in: $cause';
 }
 
 /// 服务器太旧，没有写进度的接口（Jellyfin 10.8 及更早）：只能拉，不能推。
@@ -72,6 +85,12 @@ final class MediaServerBookSyncReport {
 
   /// 还有没推上去的本机位置（断网、服务器出错、正在播放）：要再来一轮。
   bool pending = false;
+
+  /// 这一轮里服务器开始拒绝登录凭据的账号 id（每个登录会话只报一次）。
+  final List<String> signInRejected = <String>[];
+
+  /// 这一轮才发现服务器上找不到的书的书名（每本只报一次）。
+  final List<String> goneTitles = <String>[];
 }
 
 /// 见库文档。
@@ -112,6 +131,11 @@ final class MediaServerBookProgressSync {
   /// 服务器太旧、不收进度的账号（本次运行内不再试）。
   final Set<String> _readOnlyAccounts = <String>{};
 
+  /// 登录凭据被拒的账号 → 当时那个接口实例。重新登录后接口实例会换，拒绝随之作废；在那之前
+  /// 这个账号休眠，与登出同样对待，不再逐轮重试。
+  final Map<String, MediaServerBookGateway> _rejected =
+      <String, MediaServerBookGateway>{};
+
   /// 推不上去、而且等多久都推不上去的本机位置（服务器没有这个条目、结构换算不了、服务器
   /// 不收）：归属键 → 当时的戳。同一个位置不再被 [dirtyKeys] 反复报出来；整轮对账照旧看它。
   final Map<String, int> _unpushable = <String, int>{};
@@ -142,7 +166,7 @@ final class MediaServerBookProgressSync {
   Future<Set<String>> dirtyKeys() async {
     final List<MediaServerBookLink> links = <MediaServerBookLink>[
       for (final MediaServerBookLink link in await _links.all())
-        if (_gatewayFor(link) != null) link,
+        if (_usableGateway(link) != null) link,
     ];
     final Map<String, int> stamps = await _localStamps(links);
     return <String>{
@@ -152,6 +176,15 @@ final class MediaServerBookProgressSync {
             stamps[link.key] != _unpushable[link.key])
           link.key,
     };
+  }
+
+  static String _accountOf(MediaServerBookLink link) =>
+      '${link.provider}:${link.accountId}';
+
+  /// 归属所在账号此刻能用的接口；登出了、或凭据被拒之后还没重新登录时为 null。
+  MediaServerBookGateway? _usableGateway(MediaServerBookLink link) {
+    final MediaServerBookGateway? gateway = _gatewayFor(link);
+    return identical(gateway, _rejected[_accountOf(link)]) ? null : gateway;
   }
 
   /// 各归属本机位置的戳；没有位置的不在结果里。
@@ -195,16 +228,22 @@ final class MediaServerBookProgressSync {
         <String, List<MediaServerBookLink>>{};
     for (final MediaServerBookLink link in await _links.all()) {
       if (onlyKeys != null && !onlyKeys.contains(link.key)) continue;
-      (byAccount['${link.provider}:${link.accountId}'] ??=
-              <MediaServerBookLink>[])
-          .add(link);
+      (byAccount[_accountOf(link)] ??= <MediaServerBookLink>[]).add(link);
     }
     for (final MapEntry<String, List<MediaServerBookLink>> account
         in byAccount.entries) {
-      final MediaServerBookGateway? gateway = _gatewayFor(account.value.first);
+      final MediaServerBookGateway? gateway = _usableGateway(
+        account.value.first,
+      );
       if (gateway == null) continue;
       try {
         await _reconcileAccount(account.key, gateway, account.value, report);
+      } on MediaServerSignInRejected catch (e, stack) {
+        // 并行的另一轮可能已经报过。
+        if (identical(_rejected[account.key], gateway)) continue;
+        _rejected[account.key] = gateway;
+        report.signInRejected.add(account.value.first.accountId);
+        _onError(e, stack);
       } on Exception catch (e, stack) {
         // 连不上 / 服务器报错：这个账号整体留到下一轮。
         report.pending = true;
@@ -222,17 +261,18 @@ final class MediaServerBookProgressSync {
   ) async {
     final List<MediaServerBookLink> ready = <MediaServerBookLink>[];
     final List<MediaServerBookLink> unreachable = <MediaServerBookLink>[];
+    final List<MediaServerBookLink> gone = <MediaServerBookLink>[];
     for (final MediaServerBookLink link in links) {
       if (link.unit != MediaServerPositionUnit.audio ||
           link.tracks.isNotEmpty) {
         ready.add(link);
         continue;
       }
-      final List<RemoteAudioTrack> tracks = await gateway.audioTracks(
+      final List<RemoteAudioTrack>? tracks = await gateway.audioTracks(
         link.itemId,
       );
-      if (tracks.isEmpty) {
-        unreachable.add(link);
+      if (tracks == null || tracks.isEmpty) {
+        (tracks == null ? gone : unreachable).add(link);
         continue;
       }
       final MediaServerBookLink known = link.withTracks(tracks);
@@ -243,17 +283,26 @@ final class MediaServerBookProgressSync {
       <String>[for (final MediaServerBookLink link in ready) ..._itemIds(link)],
     );
     final Map<String, int> stamps = await _localStamps(links);
-    for (final MediaServerBookLink link in ready) {
-      // 服务器上没有这个条目了（删了、挪了、没权限）：归属留着，条目回来就接着同步。
+    for (MediaServerBookLink link in ready) {
+      // 服务器上没有这个条目了（删了、改名 / 挪了位置、没权限）。文件夹里的文件改过名的还
+      // 认得出来；认不出来的归属留着，条目回来就接着同步。
       if (!_itemIds(link).every(states.containsKey)) {
-        unreachable.add(link);
-        continue;
+        final MediaServerBookLink? renamed = await _renamedTracks(
+          gateway,
+          link,
+        );
+        if (renamed == null) {
+          gone.add(link);
+          continue;
+        }
+        link = renamed;
+        states.addAll(await gateway.readStates(_itemIds(link)));
       }
       // 先按整批读到的状态筛：绝大多数条目两边都没动，不值得每本再拿锁、再请求一次。
       if (!_diverged(
         link,
         stamps[link.key],
-        serverPositionOf(link, states, nowMs: _nowMs()),
+        serverRecordOf(link, states, nowMs: _nowMs()),
       )) {
         _openings.remove(link.key);
         continue;
@@ -262,16 +311,54 @@ final class MediaServerBookProgressSync {
         if (!await _syncOne(account, gateway, link, report)) {
           unreachable.add(link);
         }
+      } on MediaServerSignInRejected {
+        rethrow;
       } on Exception catch (e, stack) {
         report.pending = true;
         _onError(e, stack);
       }
     }
-    for (final MediaServerBookLink link in unreachable) {
+    for (final MediaServerBookLink link in gone) {
+      if (link.syncedServerMark == link.goneMark) continue;
+      await _links.markGone(link);
+      if (await _titleOf(link) case final String title) {
+        report.goneTitles.add(title);
+      }
+    }
+    for (final MediaServerBookLink link in unreachable.followedBy(gone)) {
       _openings.remove(link.key);
       if (stamps[link.key] case final int stamp) _unpushable[link.key] = stamp;
     }
   }
+
+  /// 条目 id 由路径算出：文件夹还在、里面的文件改过名时，按顺序逐个时长相同就是原来那些
+  /// 文件，把归属里的音轨表换成新的。对不上返回 null。
+  Future<MediaServerBookLink?> _renamedTracks(
+    MediaServerBookGateway gateway,
+    MediaServerBookLink link,
+  ) async {
+    if (link.unit != MediaServerPositionUnit.audio) return null;
+    final List<RemoteAudioTrack>? now = await gateway.audioTracks(link.itemId);
+    if (now == null || now.length != link.tracks.length) return null;
+    for (int i = 0; i < now.length; i++) {
+      if ((now[i].durationMs - link.tracks[i].durationMs).abs() > 1000) {
+        return null;
+      }
+    }
+    final MediaServerBookLink renamed = link.withTracks(now);
+    await _links.saveTracks(renamed);
+    return renamed;
+  }
+
+  Future<String?> _titleOf(MediaServerBookLink link) async =>
+      switch (link.host) {
+        MediaServerLinkHost.book => (await _db.getEpubBookByUid(
+          link.hostUid,
+        ))?.title,
+        MediaServerLinkHost.audiobook => (await SrtBookRepository(
+          _db,
+        ).findByUid(link.hostUid))?.title,
+      };
 
   static List<String> _itemIds(MediaServerBookLink link) =>
       link.unit == MediaServerPositionUnit.audio
@@ -295,17 +382,17 @@ final class MediaServerBookProgressSync {
   static bool _diverged(
     MediaServerBookLink link,
     int? stamp,
-    MediaServerRemotePosition? remote,
+    MediaServerRemoteRecord? remote,
   ) => switch (_localChange(link, stamp)) {
-    _LocalChange.none => _remoteMoved(link, remote),
+    _LocalChange.none => _remoteMoved(link, remote?.state),
     _LocalChange.moved => true,
     _LocalChange.baselineVoid => stamp != null || remote != null,
   };
 
   static bool _remoteMoved(
     MediaServerBookLink link,
-    MediaServerRemotePosition? remote,
-  ) => remote != null && remote.state.mark != link.syncedServerMark;
+    MediaServerBookState? remote,
+  ) => remote != null && remote.mark != link.syncedServerMark;
 
   /// 返回 false = 这本书的结构与服务器的记法换算不了。
   Future<bool> _syncOne(
@@ -346,18 +433,41 @@ final class MediaServerBookProgressSync {
     );
     if (!_itemIds(link).every(states.containsKey)) return;
     final int now = _nowMs();
-    final MediaServerRemotePosition? remote = serverPositionOf(
+    final MediaServerRemoteRecord? record = serverRecordOf(
       link,
       states,
       nowMs: now,
     );
     final int? stamp = side.hasPosition ? side.stamp : null;
-    if (!_diverged(link, stamp, remote)) {
+    if (!_diverged(link, stamp, record)) {
       _openings.remove(link.key);
       return;
     }
 
     final MediaServerPosition? local = side.position;
+    final MediaServerPosition? remotePosition = record?.position;
+    final MediaServerRemotePosition? remote = remotePosition == null
+        ? null
+        : (position: remotePosition, state: record!.state);
+    if (record != null &&
+        remote == null &&
+        _readMarkWins(link, side, stamp, record.state)) {
+      _openings.remove(link.key);
+      if (side.bookKey case final String bookKey) {
+        final int at = record.state.playedAtMs;
+        await _db.markEpubBookCompletedIfUnset(
+          bookKey,
+          DateTime.fromMillisecondsSinceEpoch(at > 0 && at < now ? at : now),
+        );
+      }
+      await _links.markSynced(
+        link,
+        localAt: stamp,
+        serverMark: record.state.mark,
+      );
+      report.adopted++;
+      return;
+    }
     if (remote != null && local != null && _samePlace(link, local, remote)) {
       _openings.remove(link.key);
       await _links.markSynced(
@@ -397,7 +507,36 @@ final class MediaServerBookProgressSync {
       _unpushable[link.key] = side.stamp;
       return;
     }
-    await _push(account, gateway, link, side, local, states, remote, report);
+    await _push(
+      account,
+      gateway,
+      link,
+      side,
+      local,
+      states,
+      record?.state,
+      report,
+    );
+  }
+
+  /// 服务器上「读完了」的标记要不要接下来（并就此算两边一致）：没接过、且本机之后没有再读。
+  /// 本机在它之后读过是重读，位置照常推；从没对过、停在开头的只是打开看了一眼，不算重读。
+  bool _readMarkWins(
+    MediaServerBookLink link,
+    _LocalSide side,
+    int? stamp,
+    MediaServerBookState remote,
+  ) {
+    final _LocalChange change = _localChange(link, stamp);
+    if (change == _LocalChange.moved && !_remoteMoved(link, remote)) {
+      return false;
+    }
+    if (change == _LocalChange.none || stamp == null) return true;
+    final int? audioMs = side.audioMs;
+    final bool atStart = audioMs == null
+        ? side.position?.value == 0
+        : audioMs <= _kAudioStartMs;
+    return (!link.aligned && atStart) || remote.playedAtMs >= stamp;
   }
 
   /// 起播时没等到答复、到现在还从那里接着放的那本书的起播位置；离开起播点（自己挪的，或听了
@@ -416,7 +555,7 @@ final class MediaServerBookProgressSync {
     _LocalSide side,
     MediaServerPosition local,
   ) {
-    if (link.syncedServerMark != null) return false;
+    if (link.aligned) return false;
     final int? audioMs = side.audioMs;
     if (audioMs == null) return local.value == 0;
     return audioMs <= _kAudioStartMs || _openedFresh(link);
@@ -424,7 +563,7 @@ final class MediaServerBookProgressSync {
 
   /// 这次是从没对过、从开头起播的有声书：答复到了就跟过去，不看已经放了多久。
   bool _openedFresh(MediaServerBookLink link) =>
-      link.syncedServerMark == null &&
+      !link.aligned &&
       switch (_openings[link.key]) {
         final _Opening opening => opening.positionMs <= _kAudioStartMs,
         null => false,
@@ -444,7 +583,8 @@ final class MediaServerBookProgressSync {
         : opening.stampMs != 0 || opening.positionMs != 0;
     final int stamp = opening?.stampMs ?? side.stamp;
     final _LocalChange change = _localChange(link, heard ? stamp : null);
-    if (change != _LocalChange.baselineVoid && !_remoteMoved(link, remote)) {
+    if (change != _LocalChange.baselineVoid &&
+        !_remoteMoved(link, remote.state)) {
       return false;
     }
     if (local == null) return true;
@@ -465,13 +605,13 @@ final class MediaServerBookProgressSync {
     _LocalSide side,
     MediaServerPosition local,
     Map<String, MediaServerBookState> states,
-    MediaServerRemotePosition? remote,
+    MediaServerBookState? remote,
     MediaServerBookSyncReport report,
   ) async {
     // 时刻必须晚于服务器现有的那条：分成多个条目的有声书靠它认「最近在听哪一条」，别的
     // 设备也靠它判新旧。
     final int playedAt = _stampAfter(
-      remote?.state.playedAtMs ?? 0,
+      remote?.playedAtMs ?? 0,
       side.stamp,
       _nowMs(),
     );
@@ -569,6 +709,7 @@ final class MediaServerBookProgressSync {
     return _LocalSide(
       lock: syncBookResource(book.bookKey),
       progressKey: book.bookKey,
+      bookKey: book.bookKey,
       stamp: position?.updatedAt ?? 0,
       hasPosition: position != null,
       position: position == null
@@ -620,6 +761,7 @@ final class MediaServerBookProgressSync {
     return _LocalSide(
       lock: 'media-server-audio:$progressKey',
       progressKey: progressKey,
+      bookKey: book.bookKey,
       stamp: position.updatedAtMs,
       hasPosition: _hasAudioPosition(position),
       audioMs: position.positionMs,
@@ -661,6 +803,7 @@ final class _LocalSide {
   const _LocalSide({
     required this.lock,
     required this.progressKey,
+    required this.bookKey,
     required this.stamp,
     required this.hasPosition,
     required this.position,
@@ -671,6 +814,9 @@ final class _LocalSide {
 
   final String lock;
   final String progressKey;
+
+  /// 读完标记（`EpubBooks.completedAt`）挂在哪一行；没有正文的有声书为 null。
+  final String? bookKey;
   final int stamp;
 
   /// 本机有没有位置；有也可能换算不了（[position] 仍为 null，如重置成未读的行）。

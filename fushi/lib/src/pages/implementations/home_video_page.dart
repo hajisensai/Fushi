@@ -4985,6 +4985,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     VideoBookRow book, {
     required ImageProvider? Function() cover,
     required String title,
+    VoidCallback? onPlay,
     bool selectable = false,
   }) {
     final Future<void> menu = showMediaItemActions<void>(
@@ -4996,6 +4997,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           book,
           cover: cover(),
           title: title,
+          onPlay: onPlay ?? () => unawaited(_open(book)),
           selectable: selectable,
         ),
       ),
@@ -5010,16 +5012,38 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     VideoBookRow book, {
     required ImageProvider? cover,
     required String title,
+    required VoidCallback onPlay,
     bool selectable = false,
   }) {
+    final int episodeCount = playlistEpisodeCount(book.playlistJson);
+    final double? progress =
+        videoWatchFraction(
+          completed: book.completedAt != null,
+          currentEpisode: book.currentEpisode,
+          episodeCount: episodeCount,
+        ) ??
+        _bookPositionFraction(book);
+    final bool watching =
+        book.completedAt == null &&
+        (book.currentEpisode > 0 || book.lastPositionMs > 0);
     return MediaItemDialogFrame(
       cover: _menuCoverFor(cover),
       coverBackdrop: cover,
       coverMaterial: ShelfCoverMaterial.glossyPoster,
       nsfw: MediaNsfwTarget.video(book.bookUid),
       title: title,
-      // 不放「继续播放」主按钮：点卡本身就是播放，菜单里再放一个是重复入口
-      // （#3803 用户拍板）。主操作行 = 选择 / 标记已看 / 观看统计（单集没有
+      // 右键菜单不放「继续播放」：旁边那张卡点一下就是它（#3803 用户拍板）；盖住
+      // 卡片的面板与抽屉照稿放。原件已删的归档条目放不了，都不放。
+      showLaunchAction: book.archivedAt == null,
+      launchInMenu: false,
+      launchLabel: watching ? t.item_menu_continue_watching : t.dialog_play,
+      onLaunch: () {
+        Navigator.pop(dialogContext);
+        onPlay();
+      },
+      progressLabel: _buildCardWatchMeta(book, episodeCount: episodeCount),
+      progress: progress,
+      // 快捷动作 = 选择 / 标记已看 / 观看统计（单集没有
       // 详情页与作品页，作品级入口在合集菜单上）。
       // 统一三库页卡菜单次序：重命名 → 封面/刮削 → 媒体特有 → 加入合集 →
       // 标签 → 删除（与书卡/游戏卡同一约定；「标签」原在首位，移到合集后）。
@@ -8070,6 +8094,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         onContinue: () =>
             _openSlot(target, playlistCollectionId: collection.id),
         progressLabel: _continueCollectionSecondaryText(candidate),
+        progress:
+            _slotPositionFraction(target) ?? completedCount / members.length,
       ),
       cloud: target.local == null,
       remoteArt: remoteArt,
@@ -8146,6 +8172,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         book,
         cover: () => _bookPosterProvider(book),
         title: title,
+        onPlay: () => unawaited(_open(book, playlistCollectionId: cid)),
       ),
       tags: _videoBookTagChips(book.bookUid),
       secondaryText: playlist
@@ -9401,6 +9428,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           onContinue: () =>
               _openSlot(target, playlistCollectionId: collection.id),
           progressLabel: progress.label,
+          progress: progress.started || progress.completed > 0
+              ? progress.completed / group.items.length
+              : null,
         ),
       );
     }
@@ -10731,6 +10761,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                           label: t.batch_select,
                           icon: FushiIcons.checklist,
                           group: DialogActionGroup.organize,
+                          slot: ItemMenuSlot.primary,
                           onPressed: () {
                             Navigator.pop(dialogContext);
                             _enterSelectionWith(
@@ -11390,6 +11421,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     String? title,
     VoidCallback? onContinue,
     String? progressLabel,
+    double? progress,
   }) async {
     // 右键锚点只在同步派发期间可读：先取下来，下面 await 取成员后仍弹在指针处。
     final Offset? anchor = activeContextMenuAnchor;
@@ -11690,6 +11722,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       launchLabel: onContinue == null ? null : t.item_menu_continue_watching,
       onLaunch: onContinue,
       progressLabel: progressLabel,
+      progress: progress,
     );
   }
 
@@ -12234,7 +12267,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUid: row.bookUid,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('HomeVideoPage.deleteLocalCopy', e, stack);
       if (mounted) {
         FushiToast.show(
@@ -12718,6 +12751,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       book,
       cover: () => coverOverride?.call() ?? _localCoverProvider(book),
       title: displayTitle,
+      onPlay: () =>
+          unawaited(_open(book, playlistCollectionId: playlistCollectionId)),
       selectable: selectable,
     );
     final List<_VideoTagChip> tags = _videoBookTagChips(book.bookUid);

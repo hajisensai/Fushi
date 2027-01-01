@@ -16,6 +16,10 @@ enum FushiListDensity { standard, compact }
 /// tonalPill = 形状同 pill、底色一律用柔和的 secondaryContainer（紧挨着正文长时间
 /// 停留的列表：强调色实底太抢眼），对话框里也铺：选中的是「现在到了哪一行」，不是
 /// 菜单式单选，不改成行尾对勾。
+///
+/// 选中底随形状 / 设计系统变，前景由行组件配好、经 IconTheme / DefaultTextStyle 给
+/// 子件：调用点在选中态不要自己写颜色（主色实底上写 onSecondaryContainer 看不清，
+/// BUG-7086）；行里有单选框、状态色这类自带颜色的件就用 tonalPill。
 enum FushiListItemSelectedShape { fill, pill, tonalPill }
 
 /// 行所在的「分段卡」（每行自成一张圆角卡，见 `AdaptiveSettingsSection` 的 MD3

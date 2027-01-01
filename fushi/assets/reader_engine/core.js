@@ -28,6 +28,8 @@ R.INTERFACE = [
   // ── 生命周期 / 恢复 ──
   'initialize',
   'updatePageSize',
+  'beginViewportResize',
+  'endViewportResize',
   'restoreProgress',
   'restoreToCharOffset',
   'jumpToFragment',
@@ -110,7 +112,7 @@ R.INTERFACE = [
 
 /**
  * 不分页的 mode（连续 / VN）对分页专有能力的明确语义：没有页、没有翻页动画、没有跟手
- * 与卷页，跨页句与几何持锚都不存在。由这两个 mode 在组合时显式并入。
+ * 与卷页，跨页句不存在。由这两个 mode 在组合时显式并入。
  */
 R.unpagedSemantics = function() {
   return {
@@ -130,8 +132,7 @@ R.unpagedSemantics = function() {
     audioCuePageSplit: function() { return null; },
     revealAudioCueTail: function() { return null; },
     dropAudioCueTail: function() {},
-    heldReadingAnchorCharOffset: function() { return -1; },
-    // 没有几何持锚（上一项恒 -1）时宿主不会调它；语义仍明确：偏移之前的字数，钳到章总数。
+    // 几何持锚时进度按锚报：偏移之前的字数，钳到章总数。
     exploredCharsThroughCharOffset: function(charOffset) {
       return Math.min(charOffset, this.chapterCharTotal());
     },
@@ -862,9 +863,17 @@ R.sharedMethods = function(C) {
   createWalker: function(rootNode) {
     return R.bodyTextWalker(rootNode || document.body);
   },
+  // 一组行盒里第一个真有面积的；都没有面积时给第一个（折叠 / 不可见的，由调用方按零尺寸处理），
+  // 空列表给 undefined。句子从行首起排时，WebKit 会先报一个留在上一行（上一栏 / 上一页）末尾的
+  // 零宽矩形，拿它当落点会把听书翻到错的页（反馈 AIm4f112jP）。
+  firstPaintedRect: function(rects) {
+    for (var i = 0; i < rects.length; i++) {
+      if (rects[i].width > 0 && rects[i].height > 0) return rects[i];
+    }
+    return rects[0];
+  },
   getRect: function(target) {
-    var rect = target.getClientRects()[0];
-    return rect || target.getBoundingClientRect();
+    return this.firstPaintedRect(target.getClientRects()) || target.getBoundingClientRect();
   },
   // 节点偏移表就是章内文本索引的 offsets（正文没变时重复调用不再走章）。
   buildNodeOffsets: function() {
@@ -1869,6 +1878,12 @@ R.imageBox = (function() {
     matches: function(box) {
       var target = style();
       return !target || entries(box).every(function(e) { return target.getPropertyValue(e[0]) === e[1]; });
+    },
+    // 已生效的上限，按固定顺序。
+    applied: function() {
+      var target = style();
+      return !target ? [] : ['--fushi-image-max-width', '--fushi-image-max-height']
+          .map(function(name) { return target.getPropertyValue(name); });
     },
     set: function(box) {
       var target = style();

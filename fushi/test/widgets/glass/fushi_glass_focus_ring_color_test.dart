@@ -23,7 +23,7 @@ import '../../helpers/source_corpus.dart';
 /// Apple 设计系统下键盘焦点环跟随主题强调色，不是写死的系统蓝。
 ///
 /// 库的所有控件共用 `GlassFocusRegion` 画环，取色那一行由
-/// `ci/patches/hosted/liquid_glass_widgets-1.30.0/` 改成主题主色；cupertino_ui 的
+/// `ci/patches/hosted/liquid_glass_widgets-1.32.1/` 改成主题主色；cupertino_ui 的
 /// `CupertinoButton` 要逐处传 `focusColor`（末尾的源码守卫）。
 void main() {
   final ColorScheme scheme = ColorScheme.fromSeed(

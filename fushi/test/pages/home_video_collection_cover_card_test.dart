@@ -27,6 +27,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/item_menu.dart';
 import '../helpers/path_matchers.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
@@ -226,8 +227,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text(t.rename_collection),
-      findsOneWidget,
+      await revealItemMenuAction(tester, t.rename_collection),
+      isTrue,
       reason: '触屏长按合集卡必须保留上下文菜单',
     );
     expect(

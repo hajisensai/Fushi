@@ -40,6 +40,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/item_menu.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
@@ -245,6 +246,7 @@ void main() {
 
   Future<void> renameViaMenu(WidgetTester tester, int id, String name) async {
     await openCardMenu(tester, id);
+    await revealItemMenuAction(tester, t.rename_collection);
     await activate(tester, find.text(t.rename_collection));
     await tester.enterText(find.byType(EditableText), name);
     // 输入框里的回车经输入法回报为「完成」动作（onSubmitted），不是硬件键事件。
@@ -364,7 +366,23 @@ void main() {
     final String otherName = movedName == 'Alpha' ? 'Beta' : 'Alpha';
     final String movedKey = 's:$_type:$movedName';
     await openCardMenu(tester, moved);
-    await activate(tester, find.text(t.library_reorder_action));
+    // 「排序」组里的第一项也叫「排序」：先进这一组，再认组里的那一行。
+    await activate(
+      tester,
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('item_menu_sort_group')),
+        matching: find.text(t.item_menu_sort_group),
+      ),
+    );
+    await activate(
+      tester,
+      find.descendant(
+        of: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == '_ItemActionRow',
+        ),
+        matching: find.text(t.library_reorder_action),
+      ),
+    );
     final FushiReorderableGrid grid = tester.widget<FushiReorderableGrid>(
       find.byKey(const ValueKey<String>('home_video_reorder_grid')),
     );

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/painting.dart' show EdgeInsets;
 import 'package:flutter/services.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show
@@ -915,8 +916,25 @@ class ReaderPaginationScripts {
       '&& !window.fushiReader.pageTurnBusy() '
       '&& window.fushiProgressDetails ? window.fushiProgressDetails() : null';
 
-  static String updatePageSizeInvocation(double width, double height) =>
-      'window.fushiReader && window.fushiReader.updatePageSize($width, $height)';
+  /// 正文视口变了：宽、高与四边 chrome 预留一次下发，引擎只重排一次并按阅读锚落回。
+  static String updatePageSizeInvocation(
+    double width,
+    double height, {
+    required EdgeInsets chromeInsets,
+  }) =>
+      'window.fushiReader && window.fushiReader.updatePageSize($width, $height, '
+      '${chromeInsets.top}, ${chromeInsets.bottom}, '
+      '${chromeInsets.left}, ${chromeInsets.right})';
+
+  /// 即将主动改正文区尺寸（侧板让位）：在旧排版上先采阅读锚，并挡住重排期间的进度回传。
+  /// 返回锚字的章内偏移（拿不到为 -1）。必须配对 [endViewportResizeInvocation]。
+  static String beginViewportResizeInvocation() =>
+      'window.fushiReader ? window.fushiReader.beginViewportResize() : -1';
+
+  /// 尺寸最终没变时放开 [beginViewportResizeInvocation] 的挡板；已被 updatePageSize
+  /// 接手时为空操作。
+  static String endViewportResizeInvocation() =>
+      'window.fushiReader && window.fushiReader.endViewportResize()';
 
   static ReaderNavigationDirection? navigationDirectionForKey(
     LogicalKeyboardKey key, {

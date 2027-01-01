@@ -29,6 +29,26 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
+/// 智能衔接对接下来这一处的结论（没开 / 不适用为 null）。
+String? musicSmartTransitionLabel(MusicSmartTransition? s) => switch (s) {
+  null => null,
+  MusicSmartTransition(:final MusicMixPlan plan) => switch (plan.tier) {
+    MusicMixTier.beatmatched => t.music_smart_transition_beatmatched,
+    MusicMixTier.bar => t.music_smart_transition_bar,
+    MusicMixTier.ownFade => t.music_smart_transition_own_fade,
+    MusicMixTier.trim => t.music_smart_transition_trim,
+  },
+  final MusicSmartTransition other => switch (other.state) {
+    MusicSmartTransitionState.analyzing => t.music_smart_transition_analyzing,
+    MusicSmartTransitionState.notLocal => t.music_smart_transition_not_local,
+    MusicSmartTransitionState.noPoint => t.music_smart_transition_no_point,
+    MusicSmartTransitionState.length => t.music_smart_transition_length,
+    MusicSmartTransitionState.powerSave => t.music_smart_transition_power_save,
+    MusicSmartTransitionState.failed ||
+    MusicSmartTransitionState.planned => t.music_smart_transition_failed,
+  },
+};
+
 /// 纯函数：一环的显示名。
 String musicSignalStageLabel(MusicSignalStage stage) => switch (stage) {
   MusicSignalStage.systemMixer => t.music_signal_stage_system_mixer,
@@ -176,7 +196,9 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
             MusicCrossfadeAvailability.disabledByDirectDevice =>
               t.music_crossfade_disabled_direct,
             MusicCrossfadeAvailability.off ||
-            MusicCrossfadeAvailability.available => null,
+            MusicCrossfadeAvailability.available => musicSmartTransitionLabel(
+              _engine.smartTransition,
+            ),
           },
         ),
       _Stage(

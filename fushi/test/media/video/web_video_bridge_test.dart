@@ -101,6 +101,7 @@ void main() {
         kWebVideoNetflixBridgeAsset,
       ]);
       expect(webVideoBridgeAssetsForHost('m.youtube.com'), <String>[
+        kWebVideoYoutubeMediaTapAsset,
         kWebVideoYoutubeBridgeAsset,
       ]);
       expect(webVideoBridgeAssetsForHost('www.hulu.jp'), <String>[
@@ -148,6 +149,7 @@ void main() {
 
       expect(kWebVideoNetflixHosts.toSet(), hostsOf('netflix-bridge.js'));
       expect(kWebVideoYoutubeHosts.toSet(), hostsOf('youtube-bridge.js'));
+      expect(kWebVideoYoutubeHosts.toSet(), hostsOf('youtube-media-tap.js'));
       expect(kWebVideoStreamBridgeHosts.toSet(), hostsOf('stream-bridge.js'));
     });
   });

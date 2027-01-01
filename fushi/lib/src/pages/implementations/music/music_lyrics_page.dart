@@ -68,8 +68,7 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart
         MusicAudioAnalysisService,
         MusicAudioAnalysisSnapshot,
         MusicAudioAnalysisTarget;
-import 'package:fushi/src/media/music/music_remote_media.dart'
-    show musicItemResolvesStream;
+import 'package:fushi/src/media/music/analysis/music_audio_analysis_target.dart';
 import 'package:fushi/src/models/app_model.dart'
     show AppModel, dictionaryLookupProvider, musicHostProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -194,23 +193,6 @@ import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
-
-/// 播放项 → 整首音频分析的目标；本机没有这个文件的（插件 / 网络来源 / 服务器曲库 / 试听片段）
-/// 为 null，全屏歌词动画退回歌词包络。
-MusicAudioAnalysisTarget? musicAudioAnalysisTargetOf(MusicPlayItem? item) {
-  if (item == null || item.isPreview || item.path.isEmpty) return null;
-  if (musicItemResolvesStream(item) || item.path.contains('://')) return null;
-  final int? start = item.startMs;
-  final int? end = item.endMs;
-  return MusicAudioAnalysisTarget(
-    trackUid: item.trackUid,
-    path: item.path,
-    cueStartMs: start,
-    durationMs: start != null && end != null && end > start
-        ? end - start
-        : null,
-  );
-}
 
 /// 播放项旁同名 `.cdg`（CD+G，设计 §9.2）：CUE 曲目不认（一份整轨对应的是整张盘）。
 /// 列目录用同步 API（与歌词 sidecar 同一口径；异步 `Directory.list` 在 widget 测试的
@@ -895,7 +877,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         builder: (BuildContext _) => MusicPanelSheet.single(
           title: t.music_lyrics_title,
           subtitle: _engine.current?.title,
-          icon: FushiIcons.subtitles,
           builder: (BuildContext _) => MusicLyricsSourceBody(
             changes: Listenable.merge(<Listenable>[_engine, _lyricsExtras]),
             options: _sourceActionOptions,
@@ -911,7 +892,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           builder: (BuildContext _) => MusicPanelSheet.single(
             title: t.music_lyrics_search_in_track,
             subtitle: _engine.current?.title,
-            icon: FushiIcons.search,
             // 面板开着时可能切了歌：搜的永远是切到这块时正在显示的歌词。
             builder: (BuildContext _) => MusicLyricsSearchSheet(
               timeline: _lyrics?.timeline ?? timeline,
@@ -969,15 +949,32 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 动画里点中的字 → 与歌词行点字同一条查词链路。
-  void _onVisualizerLookup(LyricVisualizerTextHit hit) {
+  Future<void> _onVisualizerLookup(LyricVisualizerTextHit hit) async {
     final LyricTimeline? timeline = _timeline;
     if (timeline == null || hit.timelineIndex >= timeline.lines.length) return;
-    unawaited(
-      _onLookup(
-        musicVisualizerLookupHit(hit, timeline.lines[hit.timelineIndex]),
+    final KaraokeLookupHit at = musicVisualizerLookupHit(
+      hit,
+      timeline.lines[hit.timelineIndex],
+    );
+    _visualizerLookup.markLookup(null);
+    final int matched = await _onLookup(at);
+    if (!mounted || matched <= 0 || !dictionaryPopupShown) return;
+    // 查词起点换回气泡文字的下标（气泡文字去掉了行首空白）。
+    final int start =
+        musicLyricsLookupStart(at) - (at.charIndexInLine - hit.charIndex);
+    _visualizerLookup.markLookup(
+      LyricVisualizerTextMark(
+        timelineIndex: hit.timelineIndex,
+        start: start,
+        end:
+            start +
+            musicLyricsLookupTerm(at).characters.take(matched).string.length,
       ),
     );
   }
+
+  final LyricVisualizerLookupLink _visualizerLookup =
+      LyricVisualizerLookupLink();
 
   /// 页内有层可退时的返回（Esc / 系统返回 / 动画里的退出）：查词弹窗先逐层关，再退出
   /// 纯净 MV / 歌词动画。
@@ -1095,7 +1092,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       artist: item?.artist,
       album: item?.album,
       onExit: _backOut,
-      onLookup: _onVisualizerLookup,
+      onLookup: (LyricVisualizerTextHit hit) =>
+          unawaited(_onVisualizerLookup(hit)),
+      lookupLink: _visualizerLookup,
       onOpenSettings: () => unawaited(_openPanel(_kPanelVisualizer)),
       onSeek: (int ms) => unawaited(_engine.seek(Duration(milliseconds: ms))),
     );
@@ -1252,6 +1251,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _miningDraft.clear();
     // 副屏查词页上为本页打开的查词还开着时暂停归它，关它时再续播。
     _lookupHolds.release(PlaybackHoldReason.lookup);
+    _visualizerLookup.markLookup(null);
     super.onAllPopupsDismissed();
   }
 

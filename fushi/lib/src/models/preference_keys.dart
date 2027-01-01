@@ -592,7 +592,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'music_apple_music_enabled',
   // String（默认 'jp'）：Apple Music catalog 的 storefront（两位小写国家码）。
   'music_apple_music_storefront',
-  // int（默认 0 = 关）：交叉淡入时长毫秒（设计 §7.2）。
+  // int（默认 0 = 没设过）：交叉淡入时长毫秒（设计 §7.2）；开没开看 music_transition_mode。
   // bool（默认 false）：专辑连续曲目 / CUE 拆轨也交叉淡入（设计 §7.2）。
   'music_crossfade_continuous',
   'music_crossfade_ms',

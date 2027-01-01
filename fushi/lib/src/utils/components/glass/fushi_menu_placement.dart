@@ -12,6 +12,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 /// - 上下都放不下整张时放到左右；
 /// - 左右也没有地方，就在较宽裕的一侧限高、里面滚动。
 ///
+/// 长列表（下拉）上下有一侧还算宽裕（[_kRoomyHeight]）就留在那一侧滚动；卡片的条目菜单
+/// 要一眼看全，传 `preferWhole`：只要左右摆得下就整张放到侧面（BUG-7080）。
+///
 /// **任何情况都不盖住触发器**，也不为了多露几行而平移过去压住它。
 
 /// 菜单与触发器之间的间距。
@@ -31,6 +34,7 @@ GlassAnchorPlacement fushiMenuPlacement({
   required Size size,
   required Rect bounds,
   Rect? region,
+  bool preferWhole = false,
 }) {
   final bool point =
       trigger.width <= kFushiMenuPointExtent &&
@@ -55,7 +59,7 @@ GlassAnchorPlacement fushiMenuPlacement({
   if (!fitsBelow &&
       !fitsAbove &&
       math.max(left, right) >= size.width &&
-      (point || math.max(below, above) < _kRoomyHeight)) {
+      (point || preferWhole || math.max(below, above) < _kRoomyHeight)) {
     final bool toRight = right >= size.width;
     final double top = trigger.top.clamp(
       bounds.top,
@@ -103,6 +107,7 @@ class FushiMenuPlacementLayout extends SingleChildLayoutDelegate {
     required this.width,
     required this.padding,
     this.region,
+    this.preferWhole = false,
   });
 
   final Rect trigger;
@@ -112,6 +117,9 @@ class FushiMenuPlacementLayout extends SingleChildLayoutDelegate {
   final EdgeInsets padding;
   final Rect? region;
 
+  /// 见 [fushiMenuPlacement]：上下摆不全就整张放到侧面，不留在上下滚动。
+  final bool preferWhole;
+
   Rect _bounds(Size size) => padding.deflateRect(Offset.zero & size);
 
   GlassAnchorPlacement _place(Size size, double height) => fushiMenuPlacement(
@@ -119,6 +127,7 @@ class FushiMenuPlacementLayout extends SingleChildLayoutDelegate {
     size: Size(width, height),
     bounds: _bounds(size),
     region: region,
+    preferWhole: preferWhole,
   );
 
   @override
@@ -148,7 +157,8 @@ class FushiMenuPlacementLayout extends SingleChildLayoutDelegate {
       trigger != oldDelegate.trigger ||
       width != oldDelegate.width ||
       padding != oldDelegate.padding ||
-      region != oldDelegate.region;
+      region != oldDelegate.region ||
+      preferWhole != oldDelegate.preferWhole;
 }
 
 /// 标出一条工具条 / 播放条：里面的按钮弹出菜单时，菜单让开整条，不压在条身上。

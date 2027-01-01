@@ -39,12 +39,12 @@ StudyGoalId _parseMetric(String raw) =>
       'metric 取 ${StudyGoalId.values.map((StudyGoalId m) => m.wire).join(' / ')}',
     ));
 
-StudyGoalPeriod _parsePeriod(String raw) {
-  for (final StudyGoalPeriod p in StudyGoalPeriod.values) {
+StudyGoalPeriod _parsePeriod(String raw, StudyGoalId metric) {
+  for (final StudyGoalPeriod p in metric.supportedPeriods) {
     if (p.wire == raw.trim()) return p;
   }
   throw ArgumentError(
-    'period 取 ${StudyGoalPeriod.values.map((StudyGoalPeriod p) => p.wire).join(' / ')}',
+    '${metric.wire} 目标的 period 取 ${metric.supportedPeriods.map((StudyGoalPeriod p) => p.wire).join(' / ')}',
   );
 }
 
@@ -70,9 +70,12 @@ String? _parseLanguage(String raw, StudyGoalId metric) {
 }
 
 /// `all` / 空 = 每天；否则逗号分隔的 ISO 星期（1 = 周一 … 7 = 周日）。
-Set<int> _parseDays(String raw) {
+Set<int> _parseDays(String raw, StudyGoalId metric) {
   final String text = raw.trim();
   if (text.isEmpty || text == 'all') return const <int>{};
+  if (!metric.supportsActiveWeekdays) {
+    throw ArgumentError('${metric.wire} 目标不分生效日，days 只能是 all');
+  }
   final Set<int> days = <int>{};
   for (final String part in text.split(',')) {
     final int? d = int.tryParse(part.trim());
@@ -121,11 +124,11 @@ Future<Map<String, Object?>> addStudyGoalForCli(
     id: newStudyGoalId(),
     metric: metric,
     period: fields['period'] == null
-        ? StudyGoalPeriod.daily
-        : _parsePeriod(fields['period']!),
+        ? metric.defaultPeriod
+        : _parsePeriod(fields['period']!, metric),
     target: _parseTarget(targetRaw),
     language: _parseLanguage(fields['language'] ?? '', metric),
-    activeWeekdays: _parseDays(fields['days'] ?? ''),
+    activeWeekdays: _parseDays(fields['days'] ?? '', metric),
   );
   await prefs.addStudyGoal(goal);
   final String? position = fields['position'];
@@ -149,12 +152,16 @@ Future<Map<String, Object?>> updateStudyGoalForCli(
   final String? languageRaw = fields['language'];
   final StudyGoal next = current.copyWith(
     metric: metric,
-    period: fields['period'] == null ? null : _parsePeriod(fields['period']!),
+    period: fields['period'] == null
+        ? null
+        : _parsePeriod(fields['period']!, metric),
     target: fields['target'] == null ? null : _parseTarget(fields['target']!),
     language: languageRaw == null
         ? null
         : () => _parseLanguage(languageRaw, metric),
-    activeWeekdays: fields['days'] == null ? null : _parseDays(fields['days']!),
+    activeWeekdays: fields['days'] == null
+        ? null
+        : _parseDays(fields['days']!, metric),
   );
   if (next != current) await prefs.updateStudyGoal(next);
   final String? position = fields['position'];

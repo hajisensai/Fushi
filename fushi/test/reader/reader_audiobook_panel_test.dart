@@ -6,9 +6,8 @@ import 'package:fushi/src/reader/reader_audiobook_panel.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
-/// 有声书侧板（2026-10 重设计）：正在播放卡 + 章节列表；章节页顶部是收听概览与
-/// 「对齐与转录」卡（资源操作）。2026-10-09 起不再有「设置」页签（播放设置并进
-/// 「阅读设置 › 有声书」页）。
+/// 有声书侧板没挂音频时的形态：导入空状态 + 章节列表 + 底部「音频与字幕」。挂着真实
+/// 控制器的部分见 reader_audiobook_panel_controls_test.dart。
 Widget _host(Widget child, {Size size = const Size(400, 800)}) => MaterialApp(
   home: Scaffold(
     body: Center(
@@ -42,25 +41,16 @@ ReaderAudiobookPanel _panel({
 void main() {
   setUpAll(() => LocaleSettings.setLocale(AppLocale.zhCn));
 
-  testWidgets('面板没有页签栏（「设置」页签已移除，只剩章节）', (tester) async {
-    await tester.pumpWidget(_host(_panel(onImport: () {})));
+  Future<void> openSource(WidgetTester tester) async {
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi_audiobook_source_toggle')),
+    );
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('fushi_audiobook_tab_button_settings')),
-      findsNothing,
-    );
-    expect(find.byType(ReaderPanelTabs<String>), findsNothing);
-    expect(
-      find.byKey(const ValueKey<String>('fushi_audiobook_tab_chapters')),
-      findsOneWidget,
-    );
-  });
+  }
 
-  testWidgets('无控制器：正在播放卡给导入入口，没有句子页签', (tester) async {
+  testWidgets('无控制器：空状态给导入入口，没有分段', (tester) async {
     await tester.pumpWidget(_host(_panel(onImport: () {})));
     await tester.pump();
-    // 正在播放卡（无控制器时的空态）给导入入口；章节页的「对齐与转录」卡也有
-    // 一个导入按钮（059b4bd7f36），所以按卡片限定范围。
     expect(
       find.descendant(
         of: find.byType(ReaderPanelEmpty),
@@ -69,9 +59,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.byKey(
-        const ValueKey<String>('fushi_audiobook_tab_button_sentences'),
-      ),
+      find.byKey(const ValueKey<String>('reader_panel_tabs')),
       findsNothing,
     );
   });
@@ -93,24 +81,28 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.textContaining(t.reader_audiobook_current_chapter),
-      findsOneWidget,
+      tester
+          .widgetList<ReaderPanelListItem>(find.byType(ReaderPanelListItem))
+          .where((ReaderPanelListItem row) => row.current)
+          .map((ReaderPanelListItem row) => row.title),
+      <String>['第一話'],
     );
     await tester.tap(find.text('第二話'));
     await tester.pumpAndSettle();
     expect(jumped, 7);
   });
 
-  testWidgets('章节页顶部：对齐与转录卡按回调显隐（2026-10-06 从设置页挪来）', (tester) async {
+  testWidgets('底部「音频与字幕」收起时只有一行，展开后操作按回调显隐', (tester) async {
     await tester.pumpWidget(
       _host(_panel(onImport: () {}, onPickAlignment: () {})),
     );
     await tester.pumpAndSettle();
-    expect(find.text(t.reader_audiobook_section_tools), findsOneWidget);
+    expect(find.text(t.reader_audiobook_source_title), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('fushi_audiobook_source_card')),
-      findsOneWidget,
+      find.byKey(const ValueKey<String>('fushi_audiobook_panel_alignment')),
+      findsNothing,
     );
+    await openSource(tester);
     expect(
       find.byKey(const ValueKey<String>('fushi_audiobook_panel_alignment')),
       findsOneWidget,
@@ -121,12 +113,13 @@ void main() {
     );
   });
 
-  testWidgets('工具卡的「有声书工作室」按回调显隐，点了先关面板再开（BUG-5827）', (tester) async {
+  testWidgets('「有声书工作室」按回调显隐，点了先关面板再开（BUG-5827）', (tester) async {
     final Finder studio = find.byKey(
       const ValueKey<String>('fushi_audiobook_panel_studio'),
     );
     await tester.pumpWidget(_host(_panel(onImport: () {})));
     await tester.pumpAndSettle();
+    await openSource(tester);
     expect(studio, findsNothing, reason: '没有回调（不能进工作室）就不画');
 
     int opened = 0;
@@ -157,7 +150,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey<String>('push_panel')));
     await tester.pumpAndSettle();
-    expect(find.text(t.reader_audiobook_section_tools), findsOneWidget);
+    await openSource(tester);
     expect(studio, findsOneWidget);
     expect(
       find.descendant(
@@ -208,7 +201,7 @@ void main() {
     expect(vertical, hasLength(1));
 
     final Finder list = find.byKey(
-      const ValueKey<String>('fushi_audiobook_chapters'),
+      const ValueKey<String>('fushi_audiobook_list'),
     );
     for (int i = 0; i < 40; i++) {
       // 落点永远在面板底部（章节列表区域）。

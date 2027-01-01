@@ -263,6 +263,7 @@ class GlassSettingsRenderer implements SettingsRenderer {
     bool shrinkWrap = false,
     bool insetHorizontally = true,
     bool consumeTopPadding = false,
+    bool showIcons = true,
   }) {
     // 宽屏主从右窗格：与 push 出来的子页同一个 kit 壳（不画返回钮）。
     if (showDetailHeader && !shrinkWrap && scrollController == null) {

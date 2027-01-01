@@ -598,5 +598,23 @@ function cueParagraph(texts) {
   passed++;
 })();
 
+// CASE 15（反馈 -0EmSzVTaa）：英文句点夹在 NO.11 / 3.5 / U.S.A 中间不是句末；后面是空白、
+// 中日文或大写新句时仍是句末。
+(function case15_period_inside_token_is_not_a_sentence_end() {
+  const sel = loadFushiSelection(buildDocument(makeElement('p')));
+  const sentenceAt = (text, offset) => {
+    const p = makeElement('p');
+    const node = makeText(text, p);
+    return loadFushiSelection(buildDocument(p)).getSentenceContext(node, offset).sentence;
+  };
+  assert.strictEqual(sentenceAt('前。これはNO.11の部屋だ。次。', 4), 'これはNO.11の部屋だ。');
+  assert.strictEqual(sentenceAt('It costs 3.5 dollars. Next one.', 14), 'It costs 3.5 dollars.');
+  assert.strictEqual(sentenceAt('In the U.S.A. today. Next.', 3), 'In the U.S.A.');
+  assert.strictEqual(sentenceAt('He left.Then she came.', 2), 'He left.');
+  assert.strictEqual(sentenceAt('終わり.次の文。', 1), '終わり.');
+  assert.strictEqual(sel.isSentenceDelimiterAt('end.', 3), true);
+  passed++;
+})();
+
 console.log('passed ' + passed + ' cases');
 console.log('all assertions passed');

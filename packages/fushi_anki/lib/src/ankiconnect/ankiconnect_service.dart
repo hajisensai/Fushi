@@ -36,11 +36,15 @@ class AnkiConnectService {
   /// Whether this endpoint runs on the same machine and can read a local path
   /// passed to AnkiConnect's `storeMediaFile`.
   ///
-  /// Defaults to "the host is loopback". A headless server may reach the user's
+  /// Defaults to "the host is loopback", except on Linux: Fushi and Anki are
+  /// both commonly Flatpaks there, and a sandbox has its own `/tmp`, so the path
+  /// Fushi staged the file at does not exist for Anki and the whole card fails.
+  /// Neither side can see whether the other is sandboxed. A headless server may reach the user's
   /// computer through a tunnel that ends on its own loopback, where that guess
   /// is wrong, so it passes `sharesFilesystem: false` and always sends bytes.
   bool get canReadLocalMediaPaths =>
-      _sharesFilesystem ?? ankiConnectHostIsLoopback(host);
+      _sharesFilesystem ??
+      (!Platform.isLinux && ankiConnectHostIsLoopback(host));
 
   final bool? _sharesFilesystem;
 

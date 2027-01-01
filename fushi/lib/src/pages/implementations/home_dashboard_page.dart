@@ -210,6 +210,7 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart';
+import 'package:fushi/src/stats/study_goal_book_completions.dart';
 import 'package:fushi/src/stats/study_goals.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalLanguageScope, StudyGoalUnit, loadStudyGoalMediaLanguages;
@@ -734,6 +735,7 @@ class _HomeDashboardSnapshot {
     required this.memberSortIndex,
     required this.videoDurationMsByPath,
     required this.goalMediaLanguages,
+    required this.completedBooks,
     required this.minedByDay,
   });
 
@@ -760,6 +762,7 @@ class _HomeDashboardSnapshot {
 
   /// 媒体身份 → 内容语言（限定了语言的目标按它过滤分子）。
   final Map<String, String> goalMediaLanguages;
+  final Map<String, DateTime> completedBooks;
 
   /// 统计日 → 制卡数（制卡目标的分子，与小组件同口径）。
   final Map<String, int> minedByDay;
@@ -1008,6 +1011,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 目标分子用的媒体语言表与制卡日表（随快照加载，改目标后 [_reloadGoalData] 重载）。
   Map<String, String> _goalMediaLanguages = const <String, String>{};
   Map<String, int> _minedByDay = const <String, int>{};
+  Map<String, DateTime> _completedBooks = const <String, DateTime>{};
+  final HomeDashboardMemo<WidgetGoalsInput> _goalsInputMemo =
+      HomeDashboardMemo<WidgetGoalsInput>();
 
   /// 一行高「语言目标」格（挑了几条目标）滑到第几页：slot 键 → 页号。只在本页内记。
   final Map<String, int> _languageGoalsPage = <String, int>{};
@@ -1207,6 +1213,17 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       ref.read(preferencesRepositoryProvider),
       _onPrefsChangedForRemoteGate,
     );
+    // 从设置或 CLI 首次添加本数目标时，旧快照未查询读完标记。
+    bool needsBooks = hasStudyGoalBooks(
+      ref.read(preferencesRepositoryProvider).studyGoals,
+    );
+    listenTo(ref.read(preferencesRepositoryProvider), () {
+      final bool next = hasStudyGoalBooks(
+        ref.read(preferencesRepositoryProvider).studyGoals,
+      );
+      if (next && !needsBooks) _scheduleReload();
+      needsBooks = next;
+    });
     // 更新计数器在构造时就订阅了更新源：随清单释放（BUG-5604）。
     final HomeUpdateCount updateCount = HomeUpdateCount(
       ref.read(appUpdatesProvider).feed,
@@ -1452,6 +1469,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final Future<Map<String, String>> goalMediaF = loadStudyGoalMediaLanguages(
       db,
     );
+    final Future<Map<String, DateTime>> completedBooksF =
+        StudyGoalBookSource(db).forGoals(
+          ref.read(preferencesRepositoryProvider).studyGoals,
+          profileId: profileId,
+        );
     final Future<Map<String, int>> minedByDayF = loadStudyMinedByDay(
       db,
       statWindow,
@@ -1552,6 +1574,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         if ((e.value.durationMs ?? 0) > 0) e.key: e.value.durationMs!,
     };
 
+    final Map<String, DateTime> completedBooks = await completedBooksF;
     // 切配置后又发起了新一轮：这轮结果属于旧 Profile，丢弃（快照也不写）。
     if (generation != _loadGeneration) return;
     final _HomeDashboardSnapshot snapshot = _HomeDashboardSnapshot(
@@ -1569,6 +1592,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       memberSortIndex: memberSortIndex,
       videoDurationMsByPath: durationByPath,
       goalMediaLanguages: await goalMediaF,
+      completedBooks: completedBooks,
       minedByDay: await minedByDayF,
     );
     _snapshots[db] = snapshot;
@@ -1595,6 +1619,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _memberSortIndex = s.memberSortIndex;
     _videoDurationMsByPath = s.videoDurationMsByPath;
     _goalMediaLanguages = s.goalMediaLanguages;
+    _completedBooks = s.completedBooks;
     _minedByDay = s.minedByDay;
   }
 
@@ -4382,6 +4407,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Future<void> _reloadGoalData() async {
     if (!mounted) return;
     final AppModel appModel = ref.read(appProvider);
+    final int generation = _loadGeneration;
+    final Map<String, DateTime> completedBooks =
+        await StudyGoalBookSource(appModel.database).forGoals(
+          ref.read(preferencesRepositoryProvider).studyGoals,
+          profileId: _shownProfileId,
+        );
     final Map<String, String> media = await loadStudyGoalMediaLanguages(
       appModel.database,
     );
@@ -4389,8 +4420,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       appModel.database,
       _statWindow,
     );
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
+      _completedBooks = completedBooks;
       _goalMediaLanguages = media;
       _minedByDay = mined;
     });
@@ -4398,27 +4430,41 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 目标输入（与 Android「目标」小组件同一装配）。
   WidgetGoalsInput _studyGoalsInput() {
-    final AppModel appModel = ref.read(appProvider);
-    return buildStudyGoalsInput(
-      prefs: appModel.prefsRepo,
-      goals: appModel.prefsRepo.studyGoals,
-      mediaLanguages: _goalMediaLanguages,
-      daily: _goalDailyRows,
-      window: _statWindow,
-      minedByDay: _minedByDay,
-      rememberImmersion:
-          (
-            StudyGoalLanguageScope scope,
-            WidgetImmersionInput Function() compute,
-          ) =>
-              (_languageImmersionMemos[scope.language ?? ''] ??=
-                      HomeDashboardMemo<WidgetImmersionInput>())
-                  .get(<Object?>[
-                    ..._goalDayDeps,
-                    scope.mediaLanguages,
-                    scope.fallbackLanguage,
-                    scope.onlyLanguage,
-                  ], compute),
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    final List<StudyGoal> goals = prefs.studyGoals;
+    return _goalsInputMemo.get(
+      <Object?>[
+        ..._goalDayDeps,
+        _completedBooks,
+        _goalMediaLanguages,
+        _minedByDay,
+        encodeStudyGoals(goals),
+        prefs.defaultContentLanguage,
+        prefs.readingGoalTextUnit,
+        t,
+      ],
+      () => buildStudyGoalsInput(
+        prefs: prefs,
+        goals: goals,
+        completedBooks: _completedBooks,
+        mediaLanguages: _goalMediaLanguages,
+        daily: _goalDailyRows,
+        window: _statWindow,
+        minedByDay: _minedByDay,
+        rememberImmersion:
+            (
+              StudyGoalLanguageScope scope,
+              WidgetImmersionInput Function() compute,
+            ) =>
+                (_languageImmersionMemos[scope.language ?? ''] ??=
+                        HomeDashboardMemo<WidgetImmersionInput>())
+                    .get(<Object?>[
+                      ..._goalDayDeps,
+                      scope.mediaLanguages,
+                      scope.fallbackLanguage,
+                      scope.onlyLanguage,
+                    ], compute),
+      ),
     );
   }
 

@@ -1,4 +1,4 @@
-/// 音乐详情页（本地专辑 / 歌单 / 单曲）共用的外壳与区块（设计稿 2026-12-30）：版式是
+/// 音乐详情页（本地与在线的专辑 / 歌单、单曲、在线艺人）共用的外壳与区块（设计稿 2026-12-30）：版式是
 /// 书籍详情页同一套三栏（[BookDetailLayout]），左 = 封面与动作，中 = 曲目，右 = 收听记录
 /// 与资料。没有横幅色块、水印大字与歪封面。
 ///
@@ -26,6 +26,8 @@ import 'package:fushi/src/media/detail/work_detail_sections.dart'
     show WorkDetailScaffold;
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_view_style.dart';
+import 'package:fushi/src/pages/implementations/music/music_collection_view.dart'
+    show MusicAvatar;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
     show MusicFloatingBarHost;
@@ -35,15 +37,20 @@ import 'package:fushi/src/pages/implementations/music/music_track_row_surface.da
     show MusicTrackPanelScope;
 import 'package:fushi/src/stats/study_goals.dart' show formatStudyGoalDuration;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiSearchField;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiIconButtonControl;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
@@ -62,9 +69,12 @@ class MusicDetailScaffold extends StatelessWidget {
     required this.body,
     this.coverPath,
     this.embeddedFromPath,
+    this.replayKey,
     super.key,
   });
 
+  /// 变化时（切页签）重放进场。
+  final Object? replayKey;
   final String title;
 
   /// 取色用的封面。
@@ -81,7 +91,10 @@ class MusicDetailScaffold extends StatelessWidget {
           WorkDetailScaffold(
             title: title,
             coverImage: tint,
-            child: FushiEntranceScope(child: Builder(builder: body)),
+            child: FushiEntranceScope(
+              replayKey: replayKey,
+              child: Builder(builder: body),
+            ),
           ),
     ),
   );
@@ -95,9 +108,12 @@ class MusicDetailPlayButtons extends StatelessWidget {
     this.shuffleKey,
     this.onShuffle,
     this.shuffle = true,
+    this.label,
     super.key,
   });
 
+  /// 播放键上的字，缺省「播放」。
+  final String? label;
   final Key playKey;
   final VoidCallback? onPlay;
   final Key? shuffleKey;
@@ -111,7 +127,7 @@ class MusicDetailPlayButtons extends StatelessWidget {
         child: MediaDetailPrimaryButton(
           buttonKey: playKey,
           icon: FushiIcons.play,
-          label: t.music_play_all,
+          label: label ?? t.music_play_all,
           onPressed: onPlay,
         ),
       ),
@@ -160,13 +176,34 @@ Future<void> runMusicDetailAction(
   }
 }
 
-/// 「曲目 N 首」+ 右侧的排法切换（[styles] 不足两种时不出）。
-class MusicDetailTracksHeading extends StatelessWidget {
+/// 「在歌单里找」：输入框由页面持有（定位到正在播时要清它）。
+@immutable
+class MusicDetailFind {
+  const MusicDetailFind({
+    required this.controller,
+    required this.focusNode,
+    required this.hintText,
+    required this.onChanged,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String hintText;
+  final ValueChanged<String> onChanged;
+}
+
+/// 标题行窄于它时，找歌收成图标、排法收成一颗切换键。
+const double kMusicDetailHeadingNarrowWidth = 560;
+
+/// 「曲目 N 首」+ 右侧的找歌与排法切换（[styles] 不足两种时不出）。
+class MusicDetailTracksHeading extends StatefulWidget {
   const MusicDetailTracksHeading({
     required this.count,
     required this.kind,
     required this.current,
     this.styles = const <MusicViewStyle>[],
+    this.summary,
+    this.find,
     super.key,
   });
 
@@ -174,6 +211,149 @@ class MusicDetailTracksHeading extends StatelessWidget {
   final MusicViewKind kind;
   final MusicViewStyle current;
   final List<MusicViewStyle> styles;
+
+  /// 代替「N 首」的那句（「找到 3 首」「已加载 1000 / 3011 首」）。
+  final String? summary;
+  final MusicDetailFind? find;
+
+  @override
+  State<MusicDetailTracksHeading> createState() =>
+      _MusicDetailTracksHeadingState();
+}
+
+class _MusicDetailTracksHeadingState extends State<MusicDetailTracksHeading> {
+  /// 窄屏的找歌框是否展开。
+  bool _finding = false;
+
+  void _toggleFind(MusicDetailFind find) {
+    final bool open = !(_finding || find.controller.text.isNotEmpty);
+    setState(() => _finding = open);
+    if (open) return;
+    find.focusNode.unfocus();
+    if (find.controller.text.isEmpty) return;
+    find.controller.clear();
+    find.onChanged('');
+  }
+
+  Widget _field(MusicDetailFind find, {required bool autofocus}) =>
+      FushiSearchField(
+        key: const ValueKey<String>('music-detail-find'),
+        controller: find.controller,
+        focusNode: find.focusNode,
+        hintText: find.hintText,
+        autofocus: autofocus,
+        hideAssistWhenFilled: true,
+        onChanged: find.onChanged,
+        onSubmitted: find.onChanged,
+        onClear: () {
+          find.controller.clear();
+          find.onChanged('');
+        },
+      );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 28, bottom: 8),
+    child: LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final ColorScheme cs = Theme.of(context).colorScheme;
+        final FushiTypography type = context.fushiType;
+        final bool narrow = box.maxWidth < kMusicDetailHeadingNarrowWidth;
+        final MusicDetailFind? find = widget.find;
+        final bool finding =
+            find != null && (_finding || find.controller.text.isNotEmpty);
+        final Widget row = ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Wrap(
+                  spacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        t.music_detail_tracks_heading,
+                        style: type.titleLarge.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      widget.summary ??
+                          t.music_tracks_count(count: widget.count),
+                      key: const ValueKey<String>('music-detail-summary'),
+                      style: type.bodyMedium.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (find != null)
+                narrow
+                    ? FushiIconButtonControl(
+                        key: const ValueKey<String>('music-detail-find-toggle'),
+                        tooltip: find.hintText,
+                        isSelected: finding,
+                        onPressed: () => _toggleFind(find),
+                        icon: const FushiIcon(FushiIcons.search),
+                      )
+                    : SizedBox(
+                        width: 232,
+                        child: _field(find, autofocus: false),
+                      ),
+              if (widget.styles.length > 1) ...<Widget>[
+                if (!narrow && find != null) const SizedBox(width: 12),
+                MusicDetailStylePicker(
+                  kind: widget.kind,
+                  current: widget.current,
+                  styles: widget.styles,
+                  compact: narrow,
+                ),
+              ],
+            ],
+          ),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            row,
+            if (find != null)
+              FushiAnimatedSize(
+                duration: fushiMotionDuration(context, FushiMotion.short),
+                curve: FushiMotion.standard,
+                alignment: Alignment.topCenter,
+                child: narrow && finding
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _field(find, autofocus: true),
+                      )
+                    : const SizedBox(width: double.infinity),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// 排法切换：分段；[compact]（窄屏）收成一颗「点了换成另一种」的图标键。
+class MusicDetailStylePicker extends StatelessWidget {
+  const MusicDetailStylePicker({
+    required this.kind,
+    required this.current,
+    required this.styles,
+    required this.compact,
+    super.key,
+  });
+
+  final MusicViewKind kind;
+  final MusicViewStyle current;
+  final List<MusicViewStyle> styles;
+  final bool compact;
 
   static (IconData, String) _face(MusicViewStyle style, MusicViewKind kind) =>
       switch (style) {
@@ -193,60 +373,120 @@ class MusicDetailTracksHeading extends StatelessWidget {
         ),
       };
 
+  void _set(MusicViewStyle style) =>
+      unawaited(MusicViewStyleStore.instance.set(kind, style));
+
+  @override
+  Widget build(BuildContext context) {
+    if (compact) {
+      final MusicViewStyle next = styles.firstWhere(
+        (MusicViewStyle s) => s != current,
+      );
+      final (IconData icon, String label) = _face(next, kind);
+      return FushiIconButtonControl(
+        key: const ValueKey<String>('music-detail-style-toggle'),
+        tooltip: label,
+        onPressed: () => _set(next),
+        icon: FushiIcon(icon),
+      );
+    }
+    return SizedBox(
+      width: 112,
+      child: adaptiveSegmentedButton<MusicViewStyle>(
+        context: context,
+        segments: <ButtonSegment<MusicViewStyle>>[
+          for (final MusicViewStyle s in styles)
+            ButtonSegment<MusicViewStyle>(
+              value: s,
+              tooltip: _face(s, kind).$2,
+              icon: FushiIcon(
+                _face(s, kind).$1,
+                key: ValueKey<String>('music-detail-style-${s.prefValue}'),
+                semanticLabel: _face(s, kind).$2,
+              ),
+            ),
+        ],
+        selected: <MusicViewStyle>{current},
+        onSelectionChanged: (Set<MusicViewStyle> picked) => _set(picked.single),
+      ),
+    );
+  }
+}
+
+/// 右栏里的一行：小图（歌手是正圆）+ 名字 + 可选副行 + 行尾小字。
+class MusicDetailLinkRow extends StatelessWidget {
+  const MusicDetailLinkRow({
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.trailing,
+    this.coverPath,
+    this.round = false,
+    super.key,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? trailing;
+  final String? coverPath;
+  final bool round;
+  final VoidCallback? onTap;
+
+  static const double _cover = 42;
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
-    return Padding(
-      padding: const EdgeInsets.only(top: 28, bottom: 8),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
+    final String? subtitle = this.subtitle;
+    final String? trailing = this.trailing;
+    return BookDetailTap(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           children: <Widget>[
-            Semantics(
-              header: true,
-              child: Text(
-                t.music_detail_tracks_heading,
-                style: type.titleLarge.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: cs.onSurface,
-                ),
-              ),
+            SizedBox.square(
+              dimension: _cover,
+              child: round
+                  ? MusicAvatar(coverPath: coverPath)
+                  : MusicCover(
+                      coverPath: coverPath,
+                      title: title,
+                      size: _cover,
+                      borderRadius: FushiM3eShape.smallRadius,
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                t.music_tracks_count(count: count),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: type.bodyMedium.copyWith(color: cs.onSurfaceVariant),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.bodyLarge.copyWith(color: cs.onSurface),
+                  ),
+                  if (subtitle != null && subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.bodySmall.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                ],
               ),
             ),
-            if (styles.length > 1)
-              SizedBox(
-                width: 112,
-                child: adaptiveSegmentedButton<MusicViewStyle>(
-                  context: context,
-                  segments: <ButtonSegment<MusicViewStyle>>[
-                    for (final MusicViewStyle s in styles)
-                      ButtonSegment<MusicViewStyle>(
-                        value: s,
-                        tooltip: _face(s, kind).$2,
-                        icon: FushiIcon(
-                          _face(s, kind).$1,
-                          key: ValueKey<String>(
-                            'music-detail-style-${s.prefValue}',
-                          ),
-                          semanticLabel: _face(s, kind).$2,
-                        ),
-                      ),
-                  ],
-                  selected: <MusicViewStyle>{current},
-                  onSelectionChanged: (Set<MusicViewStyle> picked) => unawaited(
-                    MusicViewStyleStore.instance.set(kind, picked.single),
-                  ),
-                ),
+            if (trailing != null) ...<Widget>[
+              const SizedBox(width: 12),
+              Text(
+                trailing,
+                style: type.bodySmall.copyWith(color: cs.onSurfaceVariant),
               ),
+            ],
           ],
         ),
       ),
@@ -366,28 +606,58 @@ class MusicPlaylistMosaic extends StatelessWidget {
   }
 }
 
-/// 「XX 的其他专辑」：横排封面。
-class MusicMoreAlbumsSection extends StatelessWidget {
-  const MusicMoreAlbumsSection({
-    required this.more,
-    required this.onOpen,
-    required this.onOpenArtist,
+/// 横排封面里的一张专辑。
+@immutable
+class MusicDetailAlbumCard {
+  const MusicDetailAlbumCard({
+    required this.key,
+    required this.title,
+    required this.onTap,
+    this.caption,
+    this.coverPath,
+    this.embeddedFromPath,
+    this.wrap,
+  });
+
+  final Key key;
+  final String title;
+  final VoidCallback onTap;
+
+  /// 年份。
+  final String? caption;
+  final String? coverPath;
+  final String? embeddedFromPath;
+
+  /// 给整张卡再包一层（右键菜单）。
+  final Widget Function(Widget card)? wrap;
+}
+
+/// 标题 + 一横排专辑封面（「XX 的其他专辑」、艺人页热门曲下面的专辑）。
+class MusicDetailAlbumStrip extends StatelessWidget {
+  const MusicDetailAlbumStrip({
+    required this.title,
+    required this.albums,
+    this.trailingKey,
+    this.onViewAll,
     super.key,
   });
 
-  final MusicMoreAlbums more;
-  final void Function(MusicAlbumRow album, String? embeddedCoverPath) onOpen;
-  final VoidCallback onOpenArtist;
+  final String title;
+  final List<MusicDetailAlbumCard> albums;
+  final Key? trailingKey;
+
+  /// null = 不出「查看全部」。
+  final VoidCallback? onViewAll;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
       BookDetailSectionTitle(
-        t.music_detail_more_albums(artist: more.artist),
-        trailing: more.artistInLibrary ? t.music_sources_view_all : null,
-        trailingKey: const ValueKey<String>('music-more-albums-all'),
-        onTrailing: more.artistInLibrary ? onOpenArtist : null,
+        title,
+        trailing: onViewAll == null ? null : t.music_sources_view_all,
+        trailingKey: trailingKey,
+        onTrailing: onViewAll,
       ),
       HorizontalDragScrollable(
         child: SingleChildScrollView(
@@ -395,12 +665,12 @@ class MusicMoreAlbumsSection extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              for (final (int i, MusicAlbumRow a) in more.albums.indexed)
+              for (final (int i, MusicDetailAlbumCard a) in albums.indexed)
                 Padding(
                   padding: EdgeInsetsDirectional.only(start: i == 0 ? 0 : 16),
                   child: FushiStaggeredEntrance(
                     index: i,
-                    child: _card(context, a),
+                    child: a.wrap?.call(_card(context, a)) ?? _card(context, a),
                   ),
                 ),
             ],
@@ -410,22 +680,21 @@ class MusicMoreAlbumsSection extends StatelessWidget {
     ],
   );
 
-  Widget _card(BuildContext context, MusicAlbumRow album) {
+  Widget _card(BuildContext context, MusicDetailAlbumCard album) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
-    final String? embedded = more.embeddedCovers[album.albumUid];
-    final String? date = album.releaseDate;
+    final String? caption = album.caption;
     return SizedBox(
       width: 148,
       child: BookDetailTap(
-        key: ValueKey<String>('music-more-album-${album.albumUid}'),
-        onTap: () => onOpen(album, embedded),
+        key: album.key,
+        onTap: album.onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             MusicCover(
-              coverPath: rootRegistry.tryResolveNullable(album.coverPath),
-              embeddedFromPath: embedded,
+              coverPath: album.coverPath,
+              embeddedFromPath: album.embeddedFromPath,
               title: album.title,
               size: 148,
               borderRadius: FushiM3eShape.smallRadius,
@@ -440,9 +709,9 @@ class MusicMoreAlbumsSection extends StatelessWidget {
                 color: cs.onSurface,
               ),
             ),
-            if (date != null && date.length >= 4)
+            if (caption != null)
               Text(
-                date.substring(0, 4),
+                caption,
                 style: type.bodySmall.copyWith(color: cs.onSurfaceVariant),
               ),
           ],
@@ -450,6 +719,41 @@ class MusicMoreAlbumsSection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 「XX 的其他专辑」。
+class MusicMoreAlbumsSection extends StatelessWidget {
+  const MusicMoreAlbumsSection({
+    required this.more,
+    required this.onOpen,
+    required this.onOpenArtist,
+    super.key,
+  });
+
+  final MusicMoreAlbums more;
+  final void Function(MusicAlbumRow album, String? embeddedCoverPath) onOpen;
+  final VoidCallback onOpenArtist;
+
+  @override
+  Widget build(BuildContext context) => MusicDetailAlbumStrip(
+    title: t.music_detail_more_albums(artist: more.artist),
+    trailingKey: const ValueKey<String>('music-more-albums-all'),
+    onViewAll: more.artistInLibrary ? onOpenArtist : null,
+    albums: <MusicDetailAlbumCard>[
+      for (final MusicAlbumRow a in more.albums)
+        MusicDetailAlbumCard(
+          key: ValueKey<String>('music-more-album-${a.albumUid}'),
+          title: a.title,
+          caption: switch (a.releaseDate) {
+            final String date when date.length >= 4 => date.substring(0, 4),
+            _ => null,
+          },
+          coverPath: rootRegistry.tryResolveNullable(a.coverPath),
+          embeddedFromPath: more.embeddedCovers[a.albumUid],
+          onTap: () => onOpen(a, more.embeddedCovers[a.albumUid]),
+        ),
+    ],
+  );
 }
 
 /// 单曲页的歌词预览：四行；这首正在放时跟着唱到的那一行走。

@@ -182,7 +182,7 @@ lib/src/pages/implementations/galgame_home_page.dart	7
 lib/src/pages/implementations/game_stream_library_page.dart	2
 lib/src/pages/implementations/games_library_page.dart	15
 lib/src/pages/implementations/history_reader_page.dart	2
-lib/src/pages/implementations/home_dashboard_page.dart	24
+lib/src/pages/implementations/home_dashboard_page.dart	22
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	12
@@ -281,7 +281,7 @@ lib/src/pages/implementations/video_fushi/remote_disc_buffering.part.dart	2
 lib/src/pages/implementations/video_fushi/sentence_audio_source.part.dart	2
 lib/src/pages/implementations/video_fushi/subtitle.part.dart	34
 lib/src/pages/implementations/video_fushi/web_source.part.dart	16
-lib/src/pages/implementations/video_fushi_page.dart	78
+lib/src/pages/implementations/video_fushi_page.dart	77
 lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	33

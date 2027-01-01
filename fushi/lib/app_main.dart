@@ -242,6 +242,7 @@ import 'package:fushi/src/media/video/subtitle/subtitle_generate_link_launch.dar
 import 'package:fushi/src/platform/source_url_channel.dart';
 import 'package:fushi/src/platform/desktop/desktop_ctl_host.dart';
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
+import 'package:fushi/src/platform/desktop/desktop_tray_panel.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show isDesktopSystemBallPlatform;
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
@@ -1009,6 +1010,8 @@ Future<void> _initialiseMain(
       if (Platform.isAndroid) {
         final SrsWriteRelayHost srsRelayHost = SrsWriteRelayHost(
           resolveMiner: appModel.srsRelayMiner,
+          // 本进程的写入执行方：转交来的新卡同样触发复习的自动重排。
+          writer: appModel.srsNoteWriter,
         );
         unawaited(
           SrsWriteRelayHostChannel.install(
@@ -1523,6 +1526,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       onEntry: (DesktopTrayEntry entry) => unawaited(_runTrayEntry(entry)),
       onHiddenToTray: _onHiddenToTray,
       onCloseRequested: () => unawaited(_chooseTrayAction()),
+      onContinue: (String link) =>
+          unawaited(handleIncomingUrl(data: link, isInitial: false)),
+      // 图标要等 [_syncDesktopTray]（就绪后才跑）推过菜单才挂上，所以能悬停就已就绪。
+      onPanelRefresh: () =>
+          unawaited(ref.read(desktopTrayPanelProvider).refresh()),
     );
     onTeardown(DesktopTray.instance.detach);
     // BUG-2259：macOS 的「退出应用」不是「关窗口」。window_manager 的

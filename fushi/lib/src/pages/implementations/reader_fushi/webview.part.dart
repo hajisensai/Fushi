@@ -942,6 +942,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       initialCharOffset: _position.state.target.charOffset,
       // BUG-461: 收藏句跳转的句尾锚（连续模式横排整句对齐进可见区）；非跳转/无句长 = -1。
       initialCharOffsetEnd: _position.state.target.charOffsetEnd,
+      initialAnchorHeld: _viewport.holdRestoredAnchor,
       initialFragment: _position.state.target.fragment,
       layout: _readerLayoutGeometry(s),
       blurImages: s.blurImages,

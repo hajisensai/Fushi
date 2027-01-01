@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "Dagelijks",
   "stat_goal_period_monthly": "Maandelijks",
   "stat_goal_period_weekly": "Wekelijks",
+  "stat_goal_period_yearly": "Jaarlijks",
   "stat_goal_progress": "$read / $goal tekens",
   "stat_goal_progress_words": "$read / $goal woorden",
   "stat_goal_set": "Doel instellen",

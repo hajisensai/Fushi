@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "บางโฟลเดอร์อ่านไม่ได้: $paths",
   "srs_ankiconnect_hint": "เมื่อเปิดโมดูลทบทวน เครื่องมือ AnkiConnect (Yomitan, asbplayer และอื่น ๆ) สามารถใช้ http://127.0.0.1:$port เป็นที่อยู่ AnkiConnect เพื่อเพิ่มการ์ดเข้าสู่ทบทวน Fushi โดยตรง",
   "srs_ankiconnect_title": "AnkiConnect สำหรับทบทวน Fushi",
+  "srs_auto_reposition_hint": "มีผลเฉพาะเด็คทบทวนที่เรียงการ์ดใหม่ตามตำแหน่ง ประมาณ 30 วินาทีหลังสร้างการ์ดใบสุดท้าย การ์ดใหม่ในเด็คจะถูกจัดลำดับใหม่ตามความถี่ โดยใช้แหล่งความถี่เดียวกับการจัดลำดับด้วยตนเอง และจะเขียนทับตำแหน่งที่ตั้งไว้เอง แยกจากการตั้งค่าแบบเดียวกันของ Anki",
+  "srs_auto_reposition_title": "จัดลำดับการ์ดใหม่ตามความถี่อัตโนมัติหลังสร้างการ์ด",
   "srs_browse_batch_actions": "การกระทำ",
   "srs_browse_bury_toggle": "ฝัง / เลิกฝัง",
   "srs_browse_card_type_set": "ตั้งประเภทการ์ด",

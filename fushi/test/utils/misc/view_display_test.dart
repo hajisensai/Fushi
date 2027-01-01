@@ -2,7 +2,7 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
-// tests-for-changes: ci/patches/hosted/liquid_glass_widgets-1.30.0/**
+// tests-for-changes: ci/patches/hosted/liquid_glass_widgets-1.32.1/**
 
 import 'dart:io';
 import 'dart:ui' show Display, FlutterView, FragmentProgram, PlatformDispatcher;

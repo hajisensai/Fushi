@@ -76,6 +76,29 @@ void main() {
     expect(_painted(tester), closeTo(0.37, 0.001));
   });
 
+  testWidgets('books completed uses the same period percentage as widgets', (
+    WidgetTester tester,
+  ) async {
+    final StudyGoalProgress progress = StudyGoalProgress(
+      goal: StudyGoal(
+        id: 'books',
+        metric: StudyGoalId.booksCompleted,
+        period: StudyGoalPeriod.yearly,
+        target: 30,
+      ),
+      value: 8,
+      target: 30,
+    );
+    await _pump(
+      tester,
+      StudyGoalRing.progress(progress, color: color, track: track),
+    );
+    // Rounding 26.66% would disagree with the widget snapshot and semantics.
+    expect(find.text('26%'), findsOneWidget);
+    expect(_painted(tester), closeTo(8 / 30, 0.001));
+    expect(progress.splitsPeriod, isFalse);
+  });
+
   testWidgets('not started: empty arc and 0%', (WidgetTester tester) async {
     await _pump(
       tester,

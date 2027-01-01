@@ -26,6 +26,7 @@ import 'package:fushi/src/srs/srs_term_status_bridge.dart'
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsTermQuery;
 import 'package:fushi_engine/sync/remote_existing_card.dart';
+import 'package:fushi_engine/sync/remote_mine_preview.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -89,6 +90,7 @@ const Set<String> _kExtensionSeenPaths = <String>{
   '/api/lookup/audio/list',
   '/api/lookup/lemmas',
   '/api/mine',
+  kRemoteMinePreviewPath,
   '/api/duplicate',
   '/api/anki/open',
   ...kRemoteExistingCardPaths,
@@ -110,6 +112,7 @@ const Set<String> _kProfileScopedPaths = <String>{
   '/api/lookup/audio',
   '/api/lookup/audio/list',
   '/api/mine',
+  kRemoteMinePreviewPath,
   '/api/duplicate',
   '/api/anki/open',
   ...kRemoteExistingCardPaths,
@@ -787,6 +790,16 @@ class FushiApiServer {
             onMined: _reportMineStudyActivity,
             resolveButton: (String id) => _resolveMiningButton(service, id),
           ),
+        );
+      case kRemoteMinePreviewPath:
+        return _miningOr404(
+          _routesFor(services),
+          (FushiRemoteMiningService service) async => switch (service) {
+            final FushiRemoteMinePreviewService preview => _routesFor(
+              services,
+            ).minePreview(request, preview),
+            _ => shelf.Response.notFound('Preview unavailable'),
+          },
         );
       case '/api/mine/forward':
         return _miningOr404(

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_mask.dart';
 
 void main() {
   test('all reader engines expose a physical terminal predicate', () {
@@ -40,10 +41,21 @@ void main() {
       contains('var read = atEnd ? total : Math.round(p * total);'),
       reason: '只有真实末端变 100%，中间页仍保留原字符级进度',
     );
-    // BUG-3429 的「持几何锚时报锚」只在非末端生效：末端的 total 钳位不得被锚覆盖。
+    // BUG-3429 的「持几何锚时报锚」：末端也报锚的字符偏移（下次恢复回到读的那个字），
+    // 但进度与终点只在非末端改写，末端的 total 钳位不得被锚覆盖。
     expect(
-      webview,
-      contains('if (held >= 0 && held !== off && !atEnd) {'),
+      compactCode(webview),
+      contains(
+        compactCode('''
+    if (held >= 0 && held !== off) {
+      off = held;
+      if (!atEnd) {
+        read = r.exploredCharsThroughCharOffset(held);
+        end = -1;
+      }
+    }
+'''),
+      ),
       reason: '持锚改写进度只许发生在非末端，真实末页仍报 100%',
     );
     expect(

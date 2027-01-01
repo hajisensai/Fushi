@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/lookup/lookup_popup_pop_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -1359,7 +1360,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     unawaited(
       _mineYoutubeCueInBackground(
-        await snapshot.directPayload(youtubeId),
+        snapshot,
+        youtubeId,
         () => _enqueueMine(snapshot),
       ),
     );
@@ -1419,12 +1421,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final int sentenceStartMs = miningClipTimeMs(startMs, delayMs);
     final int sentenceEndMs = miningClipTimeMs(endMs, delayMs);
+    final String href = _state?.href.isNotEmpty == true
+        ? _state!.href
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     return WebVideoMineSnapshot(
       bookUid: widget.bookUid,
       videoKey: _trackSel.videoKey,
-      href: _state?.href.isNotEmpty == true
-          ? _state!.href
-          : rootRegistry.localPathOrEmpty(row.videoPath),
+      href: href,
       documentTitle: _barTitle(row),
       fields: fields,
       sentence: sentence,
@@ -1441,6 +1444,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       sentenceEndMs: sentenceEndMs,
       clipStartMs: window.clipStartMs,
       clipEndMs: window.clipEndMs,
+      pageClip:
+          _session?.pageMediaClip(
+            href,
+            startMs: window.clipStartMs,
+            endMs: window.clipEndMs,
+          ) ??
+          Future<PageMediaClip?>.value(),
     );
   }
 
@@ -1452,15 +1462,16 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// YouTube 后台直裁的结局只剩 toast 能告诉用户（弹窗早已收下）；拿不到媒体退回队列，与取
   /// 媒体无关的失败（Anki 未配置 / 落卡失败等）当场报失败。
   Future<void> _mineYoutubeCueInBackground(
-    ImmersionMinePayload payload,
+    WebVideoMineSnapshot snapshot,
+    String youtubeId,
     Future<void> Function() enqueue,
   ) async {
     final RemoteMineResult? res;
     try {
       res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _appModel.syncHost
+        mineDirect: () async => _appModel.syncHost
             .createRemoteMiningService()
-            .mineImmersion(payload),
+            .mineImmersion(await snapshot.directPayload(youtubeId)),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -1474,8 +1485,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         FushiToast.showMine(
           msg: t.card_export_failed,
           status: MineToastStatus.failed,
-          term: payload.fields['expression'],
-          reading: payload.fields['reading'],
+          term: snapshot.fields['expression'],
+          reading: snapshot.fields['reading'],
         );
       }
       return;
@@ -1487,15 +1498,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       FushiToast.showMine(
         msg: t.card_duplicate,
         status: MineToastStatus.duplicate,
-        term: payload.fields['expression'],
-        reading: payload.fields['reading'],
+        term: snapshot.fields['expression'],
+        reading: snapshot.fields['reading'],
       );
     } else if (res.result == 'success') {
       FushiToast.showMine(
         msg: t.card_exported(deck: res.deckName ?? ''),
         status: MineToastStatus.added,
-        term: payload.fields['expression'],
-        reading: payload.fields['reading'],
+        term: snapshot.fields['expression'],
+        reading: snapshot.fields['reading'],
       );
       // 与队列落卡同一笔统计（[_mineQueuedRow]）：改走直裁不该让 YouTube 的卡不再计数。
       unawaited(recordMined());
@@ -1505,8 +1516,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           reason: res.message ?? res.detail ?? res.result,
         ),
         status: MineToastStatus.failed,
-        term: payload.fields['expression'],
-        reading: payload.fields['reading'],
+        term: snapshot.fields['expression'],
+        reading: snapshot.fields['reading'],
       );
     }
   }
@@ -2505,6 +2516,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
   }
 
+  /// 返回键关一层（[LookupPopupPopScope]）；只有搜索期占位时没有可见层，撤掉它。
+  void _dismissTopPopup() {
+    final int top = _popup.lastVisibleIndex;
+    _popNestedPopupAt(top < 0 ? 0 : top);
+  }
+
   void _onDismissBarrierTap(Offset globalPos) {
     final SubtitleCharHit? hit = _subtitleHitTester.hitTest(
       globalPos,
@@ -3342,7 +3359,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     return WindowFullscreenHost(
       child: FushiTitleBarContentFullscreenScope(
         enabled: _fullscreen.site,
-        child: page,
+        // 查词弹窗挂在根 Overlay：开着时返回先关一层，不离开本页。
+        child: LookupPopupPopScope(
+          popup: _popup,
+          isOpen: () => _popup.hasVisiblePopup || _popup.isSearchingUi,
+          closeTop: _dismissTopPopup,
+          child: page,
+        ),
       ),
     );
   }

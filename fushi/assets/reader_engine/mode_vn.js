@@ -1022,6 +1022,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
         this.watchLateImages();
         this.buildScreens();
         this.renderInitialScreen();
+        window.addEventListener('resize', () => this._onNativeViewportResized());
         this.notifyRestoreComplete();
       })
       .catch((error) => {
@@ -2384,6 +2385,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     }).length;
     return sharedRootCount <= 1 ? unit.renderRoot : unit.mediaNode;
   },
+  // items[i] 是不是句末标点：判据与取句共用 fushiSelection.isSentenceDelimiterAt（NO.11 的句点不断）。
+  isSentenceEndItem: function(items, i) {
+    if (this.sentenceDelimiters.indexOf(items[i].char) < 0) return false;
+    var prev = i > 0 ? items[i - 1].char : ' ';
+    var next = i + 1 < items.length ? items[i + 1].char : '';
+    return window.fushiSelection.isSentenceDelimiterAt(prev + items[i].char + next, prev.length);
+  },
   buildSentenceUnits: function(standaloneUnits) {
     var items = this.buildTextItems();
     if (!items.length) return [];
@@ -2422,7 +2430,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       } else if (this.preserveDialogue && (char === '」' || char === '』')) {
         if (dialogueDepth > 0) dialogueDepth -= 1;
         if (dialogueDepth === 0) split = true;
-      } else if (this.sentenceDelimiters.indexOf(char) >= 0 && (!this.preserveDialogue || dialogueDepth === 0)) {
+      } else if (this.isSentenceEndItem(items, i) && (!this.preserveDialogue || dialogueDepth === 0)) {
         split = true;
       } else if (!this.preserveDialogue && segmenterBoundaries && segmenterBoundaries.has(i + 1)) {
         split = true;
@@ -3776,6 +3784,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   // 可选 anchorCharOffset（BUG-2261 样式重锚用）：给了就落到覆盖该字符偏移的屏，
   // 查无 / 没给才退回按重切前的进度比例选屏。
   //
+  // heldCharOffset（可用盒变了时）：内容没变的屏照样原地保留，变了才落到覆盖它的屏。
+  //
   // 没给 anchorCharOffset 的重切（可用盒变了 / 迟到的图片）不改 CSS、不改正文：重切后
   // 当前屏如果还是同一片内容（screenSliceKey 相同），屏上的 DOM 就是对的，原地保留——
   // renderScreen 会清选区、清逐字显现并把整屏直接补完，工具栏一开一关就打断正在显现的
@@ -3825,7 +3835,55 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       : this.screens);
     this.assignScreenProgressAnchors();
   },
-  refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens) {
+  // 换排版时的阅读锚：当前屏的首字符，直到用户换到别的屏为止（screen = 上次落定的那一屏，
+  // 不是它就说明换过了）。按进度比例选屏在这里不成立——VN 的进度是屏尾，屏一变窄就会落到原屏
+  // 的最后一截，跳过前半；逐次重采首字符则每轮退一点。
+  _geometryHold: null,
+  _currentScreenRecord: function() {
+    return (this.screens && this.screens[this.currentScreenIndex]) || null;
+  },
+  _holdGeometryAnchor: function() {
+    var screen = this._currentScreenRecord();
+    if (!screen) return null;
+    if (!this._geometryHold || this._geometryHold.screen !== screen) {
+      this._geometryHold = {
+        charOffset: this.screenStartCharCount(screen), screen: screen, reflowed: false
+      };
+    }
+    return this._geometryHold;
+  },
+  heldReadingAnchorCharOffset: function() {
+    var hold = this._geometryHold;
+    return hold && hold.reflowed && hold.screen === this._currentScreenRecord()
+      ? hold.charOffset : -1;
+  },
+  _refitForGeometry: function() {
+    this._refitInnerSize = window.innerWidth + 'x' + window.innerHeight;
+    var hold = this._holdGeometryAnchor();
+    if (!hold) return;
+    this.refitScreensToCurrentViewport(undefined, false, hold.charOffset);
+    hold.screen = this._currentScreenRecord();
+    hold.reflowed = true;
+  },
+  // 屏盒跟着原生视口走（100vw / 100vh），宿主报尺寸时 WebView 可能还没变到位，那次切屏用的是
+  // 旧盒。等视口真的到了宿主报过的尺寸再切一次；拖窗口途中两者对不上，不逐帧重切。
+  _onNativeViewportResized: function() {
+    if (!this._currentScreenRecord()) return;
+    var style = document.documentElement.style;
+    var width = parseFloat(style.getPropertyValue('--page-width'));
+    var height = parseFloat(style.getPropertyValue('--reader-viewport-height'));
+    if (!(Math.abs(window.innerWidth - width) <= 1) ||
+        !(Math.abs(window.innerHeight - height) <= 1)) return;
+    if (this._refitInnerSize === window.innerWidth + 'x' + window.innerHeight) return;
+    this._refitForGeometry();
+  },
+  // 宿主要改正文区尺寸（侧板让位）：VN 没有会被重排带走的滚动位，采锚即可，不用挡回传。
+  beginViewportResize: function() {
+    var hold = this._holdGeometryAnchor();
+    return hold ? hold.charOffset : -1;
+  },
+  endViewportResize: function() {},
+  refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens, heldCharOffset) {
     if (!this.screens || !this.screens.length) return;
     var before = this.screens[this.currentScreenIndex];
     var progress = this.calculateProgress();
@@ -3845,6 +3903,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
         return;
       }
       if (rebuildBaseScreens) anchor = this.screenStartCharCount(before);
+      else if (heldCharOffset !== undefined) anchor = heldCharOffset;
     }
     var locate = () => {
       var index = this.screenIndexForCharOffset(anchor === undefined ? -1 : anchor);
@@ -3858,11 +3917,14 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   // 边距/主题等纯 CSS 设置在 VN 下退出重进才生效。VN 没有滚动轴，「落位」= 按新 CSS
   // 重切屏后翻到原来那一屏的字符偏移；没有 _reanchorPending 旗要置（VN 不回传 scroll）。
   beginStyleReanchor: function(styleEl, css) {
-    var charOffset = this.getFirstVisibleCharOffset();
+    // 正持着锚（侧板开着改字号）就沿用，理由同分页 shell。
+    var held = this.heldReadingAnchorCharOffset();
+    var charOffset = held >= 0 ? held : this.getFirstVisibleCharOffset();
     if (styleEl) styleEl.textContent = css;
     if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
     if (!(charOffset >= 0)) return -1;
     this._styleReanchorOffset = charOffset;
+    this._styleReanchorHeld = held >= 0 ? this._geometryHold : null;
     return charOffset;
   },
   commitStyleReanchor: function() {
@@ -3870,19 +3932,27 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     this._styleReanchorOffset = undefined;
     if (!(off >= 0)) return false;
     this.refitScreensToCurrentViewport(off);
+    if (this._styleReanchorHeld) {
+      this._styleReanchorHeld.screen = this._currentScreenRecord();
+      this._styleReanchorHeld = null;
+    }
     return true;
   },
-  updatePageSize: function(width, height) {
+  // 四边 inset 可省；为什么与宽高一次下发见分页 shell（这里分两次就是整章切两遍屏）。
+  updatePageSize: function(width, height, topPx, bottomPx, leftPx, rightPx) {
     // BUG-1688：原实现整个忽略入参，`--page-width/--page-height` 于是永远是 VN
     // 从没写过的空值，量尺只能退回 100vw/100vh。这里与分页 shell 的 updatePageSize
     // 写同一组变量（含 `--reader-viewport-height`），再按新盒重切屏。
     var w = Math.round(Number(width) || 0);
     var h = Math.round(Number(height) || 0);
+    if (topPx !== undefined) {
+      window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
+    }
     window.__fushiReaderGeometry.pageBox(w, h, h);
     if (window.__fushiApplyReaderMargins) {
       window.__fushiApplyReaderMargins(w, h);
     }
-    this.refitScreensToCurrentViewport();
+    this._refitForGeometry();
   },
   getFirstVisibleCharOffset: function() {
     var screen = this.screens && this.screens[this.currentScreenIndex];
@@ -3907,7 +3977,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 变量，所以首次内容就绪的补发也在这里短路。
     if (window.__fushiReaderGeometry.chromeInsetsAre(topPx, bottomPx, leftPx, rightPx)) return null;
     window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
-    this.refitScreensToCurrentViewport();
+    this._refitForGeometry();
     return null;
   },
   // BUG-1742：VN 在 detachChapterSource 里把整章正文搬进一个**游离**的 div

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/study_goal_edit_sheet.dart';
@@ -23,6 +24,7 @@ import 'package:fushi/src/srs/srs_home_stats.dart'
 import 'package:fushi/src/srs/srs_providers.dart'
     show miningDestinationProvider;
 import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi/src/stats/study_goal_book_completions.dart';
 import 'package:fushi/src/stats/study_goal_groups.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/stats/study_goals.dart';
@@ -35,7 +37,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsRow;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StatCalendar;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, StatCalendar, kActiveProfileIdPrefKey;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
 
@@ -154,6 +157,7 @@ String studyGoalRowTitle(StudyGoal goal, StudyGoalUnitChoice unitChoice) {
     StudyGoalPeriod.daily => t.study_goal_target_per_day(unit: target),
     StudyGoalPeriod.weekly => t.study_goal_target_per_week(unit: target),
     StudyGoalPeriod.monthly => t.study_goal_target_per_month(unit: target),
+    StudyGoalPeriod.yearly => t.study_goal_target_per_year(unit: target),
   };
   return t.settings_study_goals_row_title(metric: metric, target: perPeriod);
 }
@@ -619,13 +623,11 @@ SettingsSegmentedItem<StudyGoalSwipeScope> _swipeItem() {
   );
 }
 
-/// 设置 › 目标行首进度环的数据：统计日面、媒体语言表、制卡日表**每个页面只加载一次**
+/// 设置 › 目标行首进度环的数据：统计日面、媒体语言表、制卡日表由各行共享
 /// （挂在所在的设置详情页上，[of]），目标增删改后用同一份数据现算（与首页 / 小组件
 /// 同一个纯函数 [computeStudyGoals]）。复习数读复习首页那份统计（内置 SRS 时才有）。
 class StudyGoalSettingsProgress extends ChangeNotifier {
-  StudyGoalSettingsProgress._(this._appModel) {
-    unawaited(_load());
-  }
+  StudyGoalSettingsProgress._(this._appModel);
 
   /// [context] 所在页面的那一份（同一页的各行共用；换页 / 重新进入重新加载）。
   static StudyGoalSettingsProgress of(BuildContext context, AppModel appModel) {
@@ -654,15 +656,85 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
 
   bool get loaded => _window != null;
 
+  Map<String, DateTime> _books = const <String, DateTime>{};
+  StreamSubscription<void>? _changes;
+  StreamSubscription<void>? _profile;
+  Timer? _boundary;
+  int _generation = 0;
+
+  // 只在有读完目标且行在屏时跟踪同步、归属和跨日。首次新增目标时也要取数。
+  @override
+  void addListener(VoidCallback listener) {
+    final bool first = !hasListeners;
+    super.addListener(listener);
+    if (first) {
+      _prefs.addListener(_onPreferences);
+      _onPreferences();
+    }
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      _prefs.removeListener(_onPreferences);
+      _stopWatching();
+      _generation++;
+      _window = null;
+    }
+  }
+
+  void _stopWatching() {
+    unawaited(_changes?.cancel());
+    unawaited(_profile?.cancel());
+    _changes = null;
+    _profile = null;
+    _boundary?.cancel();
+  }
+
+  void _onPreferences() {
+    final bool books = hasStudyGoalBooks(_prefs.studyGoals);
+    if (books == (_changes != null) &&
+        _window?.calendar == _prefs.statCalendar) {
+      return;
+    }
+    if (books) {
+      final FushiDatabase db = _appModel.database;
+      _changes ??= watchHomeDataChanges(db).listen((_) => unawaited(_load()));
+      _profile ??= db
+          .watchPrefChanged(kActiveProfileIdPrefKey)
+          .listen((_) => unawaited(_load()));
+    } else {
+      _stopWatching();
+    }
+    unawaited(_load());
+  }
+
   Future<void> _load() async {
     final FushiDatabase db = _appModel.database;
+    final int generation = ++_generation;
     final StatWindow window = StatWindow(DateTime.now(), _prefs.statCalendar);
+    final List<StudyGoal> goals = _prefs.studyGoals;
+    final int profileId = await db.resolveActiveProfileId();
     final StatFacts facts = await loadRawStatFacts(
       db,
       use: StatRawUse.studyGoals,
+      profileId: profileId,
     );
     final Map<String, String> media = await loadStudyGoalMediaLanguages(db);
     final Map<String, int> mined = await loadStudyMinedByDay(db, window);
+    final Map<String, DateTime> books = await StudyGoalBookSource(
+      db,
+    ).forGoals(goals, profileId: profileId);
+    if (generation != _generation) return;
+    _boundary?.cancel();
+    if (_changes != null) {
+      _boundary = Timer(
+        window.untilNextBoundary(window.now),
+        () => unawaited(_load()),
+      );
+    }
+    _books = books;
     _daily = facts.daily;
     _media = media;
     _mined = mined;
@@ -683,7 +755,8 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
     final StatWindow window = loaded.calendar == calendar
         ? loaded
         : StatWindow(loaded.now, calendar);
-    final String key = '$calendar|${encodeStudyGoals(goals)}';
+    final String key =
+        '$calendar|${_prefs.defaultContentLanguage}|${_prefs.readingGoalTextUnit}|${encodeStudyGoals(goals)}';
     if (key != _goalsKey) {
       _goalsKey = key;
       final WidgetGoalsInput input = buildStudyGoalsInput(
@@ -693,6 +766,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
         daily: _daily,
         window: window,
         minedByDay: _mined,
+        completedBooks: _books,
       );
       _byId = <String, StudyGoalProgress>{
         for (final StudyGoalProgress p in computeStudyGoals(
@@ -714,6 +788,9 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   /// 「· 12 / 20 today」（与主屏幕小组件同一个紧凑
   /// 格式化：单位已在行标题里，这里不重复；精度足以区分 9,950 与 10K）。
   String valueLabelOf(StudyGoalProgress p) {
+    if (p.id == StudyGoalId.booksCompleted) {
+      return '${studyGoalBookProgressLabel(p)} · ${studyGoalStatusLabel(p)}';
+    }
     final ({String value, String target}) pair = studyGoalCompactPair(
       p.value,
       p.target,
@@ -828,7 +905,8 @@ final SettingsCliList studyGoalsCliList = SettingsCliList(
     ),
     const SettingsCliParam(
       'period',
-      help: 'daily / weekly / monthly（缺省 daily）',
+      help:
+          'booksCompleted 用 monthly / yearly（缺省 yearly），其余 daily / weekly / monthly（缺省 daily）',
       required: false,
     ),
     const SettingsCliParam(
@@ -843,7 +921,7 @@ final SettingsCliList studyGoalsCliList = SettingsCliList(
     ),
     const SettingsCliParam(
       'days',
-      help: '生效日：逗号分隔的 1–7（1 = 周一）；all = 每天（缺省）',
+      help: '生效日：逗号分隔的 1–7（1 = 周一）；all = 每天（缺省，booksCompleted 只能用 all）',
       required: false,
     ),
     const SettingsCliParam('position', help: '移到第几位（0 = 最前）', required: false),

@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Không thể đọc một số thư mục: $paths",
   "srs_ankiconnect_hint": "Khi bật mô-đun ôn tập, các công cụ AnkiConnect (Yomitan, asbplayer và các công cụ khác) có thể dùng http://127.0.0.1:$port làm địa chỉ AnkiConnect để thêm thẻ thẳng vào Ôn tập Fushi.",
   "srs_ankiconnect_title": "AnkiConnect cho Ôn tập Fushi",
+  "srs_auto_reposition_hint": "Chỉ áp dụng cho bộ thẻ ôn tập có thẻ mới xếp theo vị trí. Khoảng 30 giây sau khi tạo thẻ cuối cùng, thẻ mới trong bộ được sắp xếp lại theo tần suất, dùng cùng nguồn tần suất với lần sắp xếp thủ công; các vị trí tự đặt sẽ bị ghi đè. Độc lập với tùy chọn tương tự của Anki.",
+  "srs_auto_reposition_title": "Tự động sắp xếp lại thẻ mới theo tần suất sau khi tạo",
   "srs_browse_batch_actions": "Thao tác",
   "srs_browse_bury_toggle": "Hoãn / bỏ hoãn",
   "srs_browse_card_type_set": "Đặt loại thẻ",

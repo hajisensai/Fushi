@@ -65,14 +65,12 @@ Rect expandMangaTextRect(Rect text, {double factor = kMangaTextAreaExpansion}) {
 /// 组装对话框的预选建议。[panels] 为空（模型不可用 / 条漫 / 检测失败）时没有分镜一级；
 /// [textRect] 为 null（拿不到 OCR 位置）时也没有外扩框——对话框退回整页。
 MangaCropSuggestions computeMangaCropSuggestions({
-  required int pageIndex,
   required Size pageSize,
   List<Rect> panels = const <Rect>[],
   Rect? textRect,
 }) {
   final Rect? text = textRect == null || textRect.isEmpty ? null : textRect;
   return MangaCropSuggestions(
-    pageIndex: pageIndex,
     pageSize: pageSize,
     panels: List<Rect>.unmodifiable(panels),
     containingPanel: text == null ? null : mangaContainingPanel(panels, text),

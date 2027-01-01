@@ -213,13 +213,14 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
       await controller.setVolume(clamped);
     }
     if (persist) {
-      _playbackVolume = clamped;
-      _queuePersistVideoVolume(clamped);
+      // 存用户想要的音量，不是收进上限之后的：上限属于 mpv 配置，会随配置切换。
+      _playbackVolume = controller.wantedVolume;
+      _queuePersistVideoVolume(_playbackVolume);
     }
   }
 
   void _queuePersistVideoVolume(double volume) {
-    _pendingVolumePersist = volume.clamp(0.0, _maxVideoVolume).toDouble();
+    _pendingVolumePersist = volume;
     _volumePersistDebounce?.cancel();
     _volumePersistDebounce = Timer(const Duration(milliseconds: 350), () {
       unawaited(_flushPersistedVideoVolume());

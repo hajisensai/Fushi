@@ -65,6 +65,10 @@ bool musicTrackRowSurfaceActive(BuildContext context) =>
 /// 曲目行条带圆角（平滑圆角下由 [shellShape] 再放大）。
 const double kMusicTrackRowRadius = 16;
 
+/// 曲目行分成「标题」「专辑」两列时各占几份。
+const int kMusicRowTitleFlex = 6;
+const int kMusicRowColumnFlex = 5;
+
 /// 相邻两行之间的缝（条带上下各让一半）。
 const double kMusicTrackRowGap = 4;
 
@@ -359,10 +363,12 @@ class MusicTrackRowSurface extends StatefulWidget {
     super.key,
     this.subtitle,
     this.subtitleWidget,
+    this.column,
     this.leading,
     this.ordinal,
     this.coverPath,
     this.embeddedFromPath,
+    this.beforeDuration = const <Widget>[],
     this.durationText,
     this.badges = const <Widget>[],
     this.trailing = const <Widget>[],
@@ -384,6 +390,9 @@ class MusicTrackRowSurface extends StatefulWidget {
   /// 给了就代替 [subtitle]，字样仍套副行的字号与颜色。
   final Widget? subtitleWidget;
 
+  /// 标题右边单独的一列（专辑名），行够宽时调用方才给；空串照样占住这一列。
+  final String? column;
+
   /// 起始侧的封面小图（悬停 / 焦点 / 按下时抬起偏转）。与 [ordinal] 同时给时
   /// 序号在前、封面在后。
   final Widget? leading;
@@ -397,13 +406,16 @@ class MusicTrackRowSurface extends StatefulWidget {
   /// 没有 [coverPath] 时从这个音频文件取内嵌封面取色（本地曲目）。
   final String? embeddedFromPath;
 
+  /// 时长左边的控件（MV 键）：只有部分行有，放在时长后面会把那几行的时长挤歪。
+  final List<Widget> beforeDuration;
+
   /// 时长文字（已格式化），等宽数字画在行尾动作前；null 不画。
   final String? durationText;
 
   /// 紧跟标题的小标记（VIP / 试听 / 无损等），原样传入。
   final List<Widget> badges;
 
-  /// 行尾控件（MV 键、「⋯」菜单、拖拽把手……），按序排在时长之后。
+  /// 行尾控件（「⋯」菜单、拖拽把手……），按序排在时长之后。
   final List<Widget> trailing;
 
   final VoidCallback? onTap;
@@ -605,6 +617,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
     final String? ordinal = widget.ordinal;
     final Widget? leading = widget.leading;
     final String? durationText = widget.durationText;
+    final String? column = widget.column;
     return Row(
       children: <Widget>[
         if (ordinal != null)
@@ -647,6 +660,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
           ),
         SizedBox(width: tokens.spacing.gap * 1.25),
         Expanded(
+          flex: column == null ? 1 : kMusicRowTitleFlex,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -687,6 +701,19 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
             ],
           ),
         ),
+        if (column != null) ...<Widget>[
+          SizedBox(width: tokens.spacing.gap),
+          Expanded(
+            flex: kMusicRowColumnFlex,
+            child: Text(
+              column,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodyMedium.copyWith(color: secondary),
+            ),
+          ),
+        ],
+        ...widget.beforeDuration,
         if (durationText != null) ...<Widget>[
           SizedBox(width: tokens.spacing.gap),
           Text(

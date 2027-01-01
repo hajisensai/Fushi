@@ -1291,6 +1291,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       _state._rebuild(() => _state._currentAudioTrackId = current);
     }
     if (_webAudioUserChosen ||
+        _state._audioChoiceCommit.isChoosing ||
         state.siteAudioTracks.isEmpty ||
         _webAudioAutoVideoKey == state.videoKey) {
       return;
@@ -2257,7 +2258,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     if (youtubeId != null) {
       _state._trackBackgroundMine(
         _mineWebYoutubeCue(
-          await snapshot.directPayload(youtubeId),
+          snapshot,
+          youtubeId,
           () => _enqueueWebMine(snapshot),
         ),
       );
@@ -2301,12 +2303,13 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     required int clipEndMs,
   }) {
     final WebVideoPlaybackState? state = _session?.lastState;
+    final String href = state != null && state.href.isNotEmpty
+        ? state.href
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     return WebVideoMineSnapshot(
       bookUid: _state._activeBookUid,
       videoKey: _webTrackSel.videoKey,
-      href: state != null && state.href.isNotEmpty
-          ? state.href
-          : rootRegistry.localPathOrEmpty(row.videoPath),
+      href: href,
       documentTitle: row.title,
       fields: fields,
       sentence: sentence,
@@ -2317,6 +2320,13 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       sentenceEndMs: sentenceEndMs,
       clipStartMs: clipStartMs,
       clipEndMs: clipEndMs,
+      pageClip:
+          _session?.pageMediaClip(
+            href,
+            startMs: clipStartMs,
+            endMs: clipEndMs,
+          ) ??
+          Future<PageMediaClip?>.value(),
     );
   }
 
@@ -2333,9 +2343,11 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   /// YouTube 后台制卡的结局只剩 OSD 能告诉用户（弹窗早已画了「已加入」）。直裁拿不到媒体退回
   /// 制卡队列（[enqueue] 自己报「已入队」）；与取媒体无关的失败（Anki 未配置 / 落卡失败等）
-  /// 或连入队也失败则抛出，由 [_state._trackBackgroundMine] 报错并记日志。
+  /// 或连入队也失败则抛出，由 [_state._trackBackgroundMine] 报错并记日志。等页面交出已缓冲的音画
+  /// 也在这里等，不让点下「制卡」的弹窗陪着等。
   Future<void> _mineWebYoutubeCue(
-    ImmersionMinePayload payload,
+    WebVideoMineSnapshot snapshot,
+    String youtubeId,
     Future<void> Function() enqueue,
   ) async {
     // 统计用发起时冻结的库与归属：直裁要等流解析 + 裁剪，落卡时可能已经换集 / 离页。
@@ -2343,9 +2355,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     final ({String bookKey, String title}) statIdentity =
         _state._studyStatsIdentity;
     final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-      mineDirect: () => _state.appModel.syncHost
+      mineDirect: () async => _state.appModel.syncHost
           .createRemoteMiningService()
-          .mineImmersion(payload),
+          .mineImmersion(await snapshot.directPayload(youtubeId)),
       enqueue: enqueue,
       onFallback: (String reason) => ErrorLogService.instance.log(
         'VideoFushi.web',
@@ -2936,7 +2948,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   Future<void> rememberAudioTrack(
     AudioTrack track, {
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   }) async {
     _webAudioUserChosen = true;
   }
@@ -3113,6 +3125,14 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   @override
   Future<String?> debugEvalJs(String js) async => _session?.evaluateRaw(js);
+
+  @override
+  Future<PageMediaClip?> debugPageMediaClip(int startMs, int endMs) async =>
+      _session?.pageMediaClip(
+        _session?.lastState?.href ?? '',
+        startMs: startMs,
+        endMs: endMs,
+      );
 
   @override
   WebVideoHosting? get debugWebHosting => _webHosting;

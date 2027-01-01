@@ -113,6 +113,7 @@ import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
@@ -6279,7 +6280,7 @@ extension DictionaryPopupRealmKeyWebView
   }
 }
 
-/// 网页视图建不起来时弹窗里的说明：占位文字，与设计系统无关。
+/// 网页视图建不起来时弹窗里的说明：占位文字，选区外观归 [FushiSelectableText]。
 class _PopupWebViewUnavailable extends StatelessWidget {
   const _PopupWebViewUnavailable({required this.detail});
 
@@ -6292,7 +6293,7 @@ class _PopupWebViewUnavailable extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(16),
       child: SingleChildScrollView(
-        child: SelectableText.rich(
+        child: FushiSelectableText.rich(
           TextSpan(
             text: Translations.of(context).popup_webview_unavailable,
             style: theme.textTheme.bodyMedium,

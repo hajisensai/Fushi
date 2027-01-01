@@ -1909,6 +1909,7 @@ class NativePlayer extends PlatformPlayer {
       if (prop.ref.name.cast<Utf8>().toDartString() == 'pause' &&
           prop.ref.format == generated.mpv_format.MPV_FORMAT_FLAG) {
         final playing = prop.ref.data.cast<Int8>().value == 0;
+        _corePaused = !playing;
         if (isPlayingStateChangeAllowed) {
           state = state.copyWith(playing: playing);
           if (!playingController.isClosed) {
@@ -2361,6 +2362,8 @@ class NativePlayer extends PlatformPlayer {
           if (!trackController.isClosed) {
             trackController.add(Track());
           }
+        } else {
+          _onEndOfFileLeft();
         }
       }
       if (prop.ref.name.cast<Utf8>().toDartString() == 'video-params' &&
@@ -3311,6 +3314,31 @@ class NativePlayer extends PlatformPlayer {
   /// We set [isPlayingStateChangeAllowed] to `false` at the start of [open] to prevent this unwanted change & set it to `true` at the end of [open].
   /// While [isPlayingStateChangeAllowed] is `false`, any change to [state.playing] & [stream.playing] is ignored.
   bool isPlayingStateChangeAllowed = false;
+
+  /// Fushi patch (BUG-7081): mpv's own `pause`, tracked even while
+  /// [isPlayingStateChangeAllowed] is `false`. Starts `true` like the `pause`
+  /// property every player is created with.
+  bool _corePaused = true;
+
+  /// Fushi patch (BUG-7081): mpv reports `eof-reached` = false, i.e. playback
+  /// left the end without [seek] / [open] (a disc menu starting the movie, a
+  /// raw `seek` / `frame-back-step` command). [PlayerState.completed] must
+  /// follow, or the next [play] / [playOrPause] restarts from zero.
+  void _onEndOfFileLeft() {
+    if (!state.completed) return;
+    state = state.copyWith(completed: false);
+    if (!completedController.isClosed) {
+      completedController.add(false);
+    }
+    // Reaching the end reported `playing: false`. If mpv never paused there, it
+    // is playing again now and no `pause` change will arrive to say so.
+    if (!_corePaused && isPlayingStateChangeAllowed && !state.playing) {
+      state = state.copyWith(playing: true);
+      if (!playingController.isClosed) {
+        playingController.add(true);
+      }
+    }
+  }
 
   /// A flag to prevent changes to [state.buffering] due to `pause` causing `core-idle` to be `true`.
   ///

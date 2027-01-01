@@ -918,10 +918,10 @@ window.fushiReader = Object.assign({
     var bodyRight = context.axis === 'xr' ? document.body.getBoundingClientRect().right : 0;
     for (var n = 0; n < nodes.length; n++) {
       range.selectNodeContents(nodes[n]);
-      // 每节点只量一次矩形：首矩形就是 getRect(range) 的结果（同一个 getClientRects()[0]，
-      // 没有矩形才退回包围盒），不再让 getRect 重量一遍。
+      // 每节点只量一次矩形：落点矩形与 getRect(range) 同一判据（firstPaintedRect，没有矩形才
+      // 退回包围盒），不再让 getRect 重量一遍。
       var rects = range.getClientRects();
-      var progressRect = rects[0] || range.getBoundingClientRect();
+      var progressRect = this.firstPaintedRect(rects) || range.getBoundingClientRect();
       var nodeStartEdge = progressRect && progressRect.width > 0 && progressRect.height > 0
         ? this.turnSpanWithin(context.axis, progressRect, bodyRight).start + currentScroll
         : null;
@@ -1231,6 +1231,7 @@ window.fushiReader = Object.assign({
       // 重算即回到「图片本来就在」的落点。旧实现在这里什么都不登记 → 精确锚恢复（退出重进 /
       // 收藏跳转 / 有声书 seek 落中段）在图文混排章完全裸奔，位置漂了还会被落库。
       this.registerImageLateAnchor({charOffset: charOffset});
+      this._holdRestoredAnchor(charOffset);
     }
     this._settleAndNotify();
   },
@@ -1517,7 +1518,7 @@ window.fushiReader = Object.assign({
           anchor.atEnd ? this.contentLastPageScroll(context) : hint);
       } else {
         // 保留 BUG-2205 防跳字校验，不能靠强留页号把锚字跳过去。
-        this.scrollToCharOffset(anchor.charOffset, hint);
+        this._landOnHeldAnchor(anchor.charOffset, hint);
       }
     } finally {
       if (this._geometryReanchorToken === token) {
@@ -1525,6 +1526,42 @@ window.fushiReader = Object.assign({
         this._setReanchorPending(false);
       }
     }
+  },
+  // 持锚字落页。hint 的「差一页以内保原页」只兜页边界舍入抖动；侧板让位、拖窗口会让每页字数
+  // 差很多，保下来的那一页可能根本不含锚字，这时按锚字自己所在的页落。
+  _landOnHeldAnchor: function(charOffset, hint) {
+    this.scrollToCharOffset(charOffset, hint);
+    if (charOffset > 0 && !this.charOffsetOnCurrentPage(charOffset)) {
+      this.scrollToCharOffset(charOffset);
+    }
+  },
+  // 为了换排版而重载的文档（C.initialAnchorHeld，如侧板开合让自动双页变成单页）：恢复锚就是
+  // 上一份文档的持锚，接着持有，否则下一次换排版会从临时页首重新采样、每轮退一点。
+  _holdRestoredAnchor: function(charOffset) {
+    if (C.initialAnchorHeld !== true || charOffset !== C.initialCharOffset) return;
+    var context = this.getScrollContext();
+    var scroll = this.getPagePosition(context);
+    this._geometryReanchorAnchor = {
+      charOffset: charOffset, hasTextAnchor: true, atEnd: false,
+      page: context.pageSize > 0 ? Math.round(scroll / context.pageSize) : null,
+      scroll: scroll
+    };
+  },
+  // 宿主要改正文区尺寸（侧板让位）：在旧排版上先采锚并挡住进度回传，随后 WebView 变宽窄，
+  // 再由 updatePageSize 一次落定。尺寸最终没变时用 endViewportResize 放开。
+  beginViewportResize: function() {
+    if (this._reanchorPending === true) return this.heldReadingAnchorCharOffset();
+    var anchor = this._captureGeometryReanchorAnchor();
+    if (!anchor) return -1;
+    this._geometryReanchorToken = { anchor: anchor, waiting: true };
+    this._setReanchorPending(true);
+    return anchor.hasTextAnchor ? anchor.charOffset : -1;
+  },
+  endViewportResize: function() {
+    var token = this._geometryReanchorToken;
+    if (!token || !token.waiting) return;
+    this._geometryReanchorToken = null;
+    this._setReanchorPending(false);
   },
   _queueGeometryReanchor: function(anchor) {
     if (!anchor) return;
@@ -1580,8 +1617,6 @@ window.fushiReader = Object.assign({
   // 原页，与 setChromeInsets 的成熟重锚同源），配分页 2 参 scrollToCharOffset(off, hint)。
   // 连续 shell 的对应版本另用 _readContinuousScroll（内容轴 raw scroll），各自 this 解析。
   beginStyleReanchor: function(styleEl, css) {
-    // 显式样式变化开启新基线；在飞回调仍持有旧锚完成这次补偿，不取消其 token。
-    this._geometryReanchorAnchor = null;
     if (!this.didInitialize) { if (styleEl) styleEl.textContent = css; return -1; }
     if (this._reanchorPending === true) {
       if (styleEl) styleEl.textContent = css;
@@ -1589,7 +1624,12 @@ window.fushiReader = Object.assign({
       this._resetImageMaxVars();
       return -1;
     }
-    var charOffset = this.getFirstVisibleCharOffset();
+    // 正持着几何锚（侧板开着改字号）就沿用它：临时页首比用户读到的位置靠前，逐次重采会
+    // 每改一档退一点。逻辑页属于旧样式，换完由 commit 按新排版重记。
+    var held = this._geometryReanchorAnchor;
+    if (held && !held.hasTextAnchor) held = null;
+    this._geometryReanchorAnchor = null;
+    var charOffset = held ? held.charOffset : this.getFirstVisibleCharOffset();
     // reflow 前记页内位置作 hint：分页 ±1 列时 scrollToCharOffset 保持原页
     // （getPagePosition 是分页专属；连续 shell 版改用内容轴 scroll）。
     var hint = this.getPagePosition(this.getScrollContext());
@@ -1601,17 +1641,28 @@ window.fushiReader = Object.assign({
     this._setReanchorPending(true);
     this._styleReanchorOffset = charOffset;
     this._styleReanchorHint = hint;
+    this._styleReanchorHeld = held;
     return charOffset;
   },
   commitStyleReanchor: function() {
     var off = this._styleReanchorOffset;
     if (off === undefined || off < 0) return false;
     var hint = this._styleReanchorHint;
+    var held = this._styleReanchorHeld;
     try {
-      this.scrollToCharOffset(off, hint);
+      if (held) {
+        this._landOnHeldAnchor(off, hint);
+        var context = this.getScrollContext();
+        held.scroll = this.getPagePosition(context);
+        held.page = context.pageSize > 0 ? Math.round(held.scroll / context.pageSize) : null;
+        this._geometryReanchorAnchor = held;
+      } else {
+        this.scrollToCharOffset(off, hint);
+      }
     } finally {
       this._styleReanchorOffset = undefined;
       this._styleReanchorHint = undefined;
+      this._styleReanchorHeld = undefined;
       this._setReanchorPending(false);
     }
     return true;
@@ -1650,6 +1701,7 @@ window.fushiReader = Object.assign({
   },
   _alignLateAnchorCharOffset: function(charOffset) {
     this.scrollToCharOffset(charOffset);
+    this._holdRestoredAnchor(charOffset);
   },
   _alignLateAnchorProgress: function(progress) {
     var rctx = this.getScrollContext();
@@ -1708,15 +1760,26 @@ window.fushiReader = Object.assign({
       window.fushiReader.notifyRestoreFailed(restoreError);
     });
   },
-  updatePageSize: function(cssWidth, cssHeight) {
+  // 宽、高与四边 inset（可省）在同一次调用里写完，只重排一次：宽窄变了，底栏形态（读数并不
+  // 并进播放条）和它的预留往往跟着变，分两次下发就是两次重排。
+  updatePageSize: function(cssWidth, cssHeight, topPx, bottomPx, leftPx, rightPx) {
     // TODO-734：newViewportHeight = 纯 V（Math.round(cssHeight)），newHeight = V + O。
     var newViewportHeight = Math.round(cssHeight);
     var newHeight = newViewportHeight + K.bottomOverlapPx;
     var newWidth = Math.round(cssWidth);
-    if (newHeight === this.pageHeight && newWidth === this.pageWidth) return;
+    if (newHeight === this.pageHeight && newWidth === this.pageWidth &&
+        (topPx === undefined || this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx))) {
+      this.endViewportResize();
+      return;
+    }
     // 与 inset 变化共用精确语义锚，不能退回节点粒度 progress（高度往返会再量化）。
-    var inFlight = this._reanchorPending === true;
+    // beginViewportResize 置的旗等的就是这一次，不算别的重锚在飞。
+    var token = this._geometryReanchorToken;
+    var inFlight = this._reanchorPending === true && !(token && token.waiting);
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
+    if (topPx !== undefined) {
+      window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
+    }
     window.__fushiReaderGeometry.pageBox(newWidth, newViewportHeight, newHeight);
     window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
     this._snapMultiColumnMargin();

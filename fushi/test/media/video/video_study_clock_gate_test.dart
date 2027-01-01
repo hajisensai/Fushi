@@ -171,7 +171,16 @@ void main() {
     test('统计侧栏：视频口径、宿主外壳不画重复页头；完整记录进统计中心观看页签', () {
       final String stats = _read('$_videoParts/study_stats.part.dart');
       expect(stats, contains('media: ReaderStatsMedia.video,'));
-      expect(stats, contains('showHeader: false,'));
+      // 页头（标题 + ×）由共用面板画；面板没有自己的路由，× 走侧板的关闭。
+      expect(stats, contains('onClose: _hideVideoSidePanel,'));
+      final String shell = _read('$_videoParts/side_panel.part.dart');
+      final int headerless = shell.indexOf('final bool headerless =');
+      expect(headerless, greaterThanOrEqualTo(0));
+      expect(
+        shell.substring(headerless, shell.indexOf(';', headerless)),
+        contains('kind == _VideoSidePanelKind.statistics'),
+        reason: '外壳再画一份标题就是两行「统计」',
+      );
       expect(
         stats,
         contains('StatisticsCenterPage(initialTab: StatsCenterTab.video)'),

@@ -1256,6 +1256,22 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
+  // 歌曲衔接 off / crossfade / automix（MusicTransitionMode.wire）；没存过为 null，按
+  // music_crossfade_ms 推。
+  PrefKey<String?>(
+    'music_transition_mode',
+    defaultValue: null,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // Fushi 复习「制卡后自动按词频重排新卡」，只排「新卡顺序 = 按位置」的牌组
+  // （SrsAutoRepositioner）；与 AnkiSettings.autoRepositionEnabled 互相独立。
+  PrefKey<bool>(
+    'srs_auto_reposition',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
 ];
 
 /// 路径类偏好键。另有两处登记带形态：下载根两键在 `SyncRepository.prefKeyDefs`（设备本地），

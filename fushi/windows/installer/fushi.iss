@@ -70,25 +70,20 @@ SetupIconFile=..\runner\resources\app_icon.ico
 ; 控制面板「应用和功能」里的图标同样取 app 自己的，不留 Inno 默认。
 UninstallDisplayIcon={app}\fushi.exe
 
-; MD3 surface tokens and DPI-specific brand artwork. Native button drawing and
-; page layout live in md3_controls.iss / md3_layout.iss; older Inno keeps its UI.
-#if VER >= EncodeVer(6,7,0)
-WizardStyle=modern dynamic windows11 hidebevels
-WizardBackColor=#FEF7FF
-WizardBackColorDynamicDark=#141218
-WizardImageBackColor=#FEF7FF
-WizardImageBackColorDynamicDark=#141218
-; 页眉标记是带 alpha 的 PNG：底色不跟背景一致就会在页眉右上角露出一个色块。
-WizardSmallImageBackColor=#FEF7FF
-WizardSmallImageBackColorDynamicDark=#141218
-WizardImageAlphaFormat=defined
-WizardImageFile=assets\wizard_hero_164x314.png,assets\wizard_hero_192x386.png,assets\wizard_hero_246x492.png,assets\wizard_hero_328x628.png
-WizardImageFileDynamicDark=assets\wizard_hero_dark_164x314.png,assets\wizard_hero_dark_192x386.png,assets\wizard_hero_dark_246x492.png,assets\wizard_hero_dark_328x628.png
-WizardSmallImageFile=assets\wizard_mark_55.png,assets\wizard_mark_64.png,assets\wizard_mark_83.png,assets\wizard_mark_110.png,assets\wizard_mark_138.png
-WizardSmallImageFileDynamicDark=assets\wizard_mark_dark_55.png,assets\wizard_mark_dark_64.png,assets\wizard_mark_dark_83.png,assets\wizard_mark_dark_110.png,assets\wizard_mark_dark_138.png
-#else
-WizardStyle=modern
+; 界面由 md3_controls.iss（自绘控件）、md3_layout.iss（安装）、uninstall_ui.iss（卸载）画，
+; 依赖 6.7 的 StyleElements / IsDarkInstallMode / 底色指令；CI 钉 6.7.3。
+#if (VER < EncodeVer(6,7,0)) || (VER >= EncodeVer(7,0,0))
+  #error Inno Setup 6.7.x is required
 #endif
+WizardStyle=modern dynamic windows11 hidebevels
+; 与 md3_controls.iss 的 Md3Surface 同值。
+WizardBackColor=#F6F3FC
+WizardBackColorDynamicDark=#18151D
+; 首页同时管安装位置、数据位置和选项，所以每次都要出现；确认页并进了首页。
+DisableDirPage=no
+DisableReadyPage=yes
+; 卸载时保留数据的话，默认目录里会剩下缓存；重装不该为此再问一次。
+DirExistsWarning=no
 
 ; 语言选择（issue #2716：旧版只有简体中文，非中文系统的用户看到整屏中文）。
 ; - LanguageDetectionMethod=uilanguage：按 Windows **显示语言**挑 [Languages] 里的项
@@ -167,15 +162,16 @@ Name: "vietnamese"; MessagesFile: "languages\Vietnamese.isl"
 ; 配合 [Icons] 的 Check: ShouldCreateDesktopIcon，仅在快捷方式尚不存在时创建，
 ; 应用内静默更新（/VERYSILENT，用户看不到向导、无法取消）不会重写已存在的 .lnk，
 ; 桌面图标位置得以保留（BUG-1014）。
-; CreateDesktopIcon / AdditionalIcons 是每个 .isl 自带的标准自定义消息，随语言切换。
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+; 选项页不显示：首页「更多选项」的开关经 ApplyTaskSwitches（md3_layout.iss）写回这里。
+; CreateDesktopIcon 是每个 .isl 自带的标准自定义消息，随语言切换。
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 ; 可选：把 Fushi 注册为视频文件的「打开方式」候选（不抢占系统默认播放器，
 ; 只在资源管理器右键「打开方式」里出现 Fushi，并支持拖视频到 fushi.exe）。
-Name: "videoassoc"; Description: "{cm:FushiTaskVideoAssoc}"; GroupDescription: "{cm:FushiTaskGroupFileAssoc}"
+Name: "videoassoc"; Description: "{cm:FushiTaskVideo}"
 ; 同上，书 / 漫画文件（扩展名与 lib/src/media/import/external_book.dart 的
 ; kExternalBookOpenExtensions 逐一对应，守卫 test/media/import/external_book_test.dart）。
-Name: "bookassoc"; Description: "{cm:FushiTaskBookAssoc}"; GroupDescription: "{cm:FushiTaskGroupFileAssoc}"
+Name: "bookassoc"; Description: "{cm:FushiTaskBook}"
 
 [InstallDelete]
 ; BUG-1449：galgame helper 现在以**普通文件**随包发在 {app}\voice_hook\<arch>\，
@@ -210,6 +206,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\fushi_shell_thumbs.dll";
 ; 在下次重启时删除，不在 {app} 留垃圾。（升级时的占用由 [Code] FushiSetAsideThumbnailHandler 处理。）
 ; 本地构建的 Release 目录可能没有它（只有 release-desktop.yml 构建并核对它在场），故 skipifsourcedoesntexist。
 Source: "{#SourceDir}\fushi_shell_thumbs.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist
+; 海兔：安装界面用临时解出的一份，卸载界面用装进 {app} 的一份。
+Source: "assets\umiushi.png"; Flags: dontcopy
+Source: "assets\umiushi.png"; DestDir: "{app}"; DestName: "uninstall_umiushi.png"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Fushi"; Filename: "{app}\fushi.exe"
@@ -698,11 +697,14 @@ begin
   end;
 end;
 
+var
+  { The component another program holds; md3_layout.iss shows it. }
+  LockedComponent: String;
+
 { Runs after the user confirms install, before file copy — the last hook where
   we can still release file locks. Empty result string = proceed. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Locked: String;
   NL: String;
 begin
   Result := '';
@@ -727,8 +729,8 @@ begin
     而玩家的游戏里可能有没存档的进度，为了装个更新把它杀掉是不可接受的破坏。
     所以查出占用就在**复制任何文件之前**中止，让用户自己存档退出——这一步返回非空
     字符串，Inno 会显示它并干净地放弃本次安装，磁盘保持完整旧版本。 }
-  Locked := LockedGalHookComponent(ExpandConstant('{app}'));
-  if Locked <> '' then
+  LockedComponent := LockedGalHookComponent(ExpandConstant('{app}'));
+  if LockedComponent <> '' then
   begin
     { NL 走变量而不是把 #13#10 直接写进串联式：ISPP 会把**行首**的 `#` 当成
       预处理指令，跨行拼接时以 #13#10 开头的续行会直接编译失败。 }
@@ -738,7 +740,7 @@ begin
       这里中止，版本卡了五天，BUG-1708）。把占用者写死成游戏会让用户对着一个根本没开的
       东西找问题。只陈述事实：哪个文件被占用、它为什么会被别的进程持有、怎么放开。
       文案按语言取自 messages.iss（issue #2716）。 }
-    Result := CustomMessage('FushiLockedHead') + NL + Locked + NL + NL +
+    Result := CustomMessage('FushiLockedHead') + NL + LockedComponent + NL + NL +
       CustomMessage('FushiLockedBody') + NL + NL +
       CustomMessage('FushiLockedNoChange');
     { 本次不装了：磁盘保持旧版，不再挡用户启动。 }
@@ -756,11 +758,11 @@ begin
   Result := not FileExists(ExpandConstant('{userdesktop}\Fushi.lnk'));
 end;
 
-// ── 数据存储位置（全新安装向导页）──────────────────────────────────────────
+// ── 数据存储位置（全新安装时首页的第二行）──────────────────────────────────────────
 // 安装目录 ({app}) 与数据目录是两回事：书库/漫画/视频封面字幕/词典/数据库全落数据根，
 // 体积可能远大于程序本身。旧行为是 app 首启无条件用默认根（<Documents>\Fushi\data +
 // %APPDATA%\Fushi\Fushi），用户只能装完再去「设置 → 数据存储位置」整树迁移 + 重启。
-// 这里在全新安装时多问一页；用户的选择经 {app}\data_root.bootstrap 一次性交给 app
+// 这里在全新安装时多给一行；用户的选择经 {app}\data_root.bootstrap 一次性交给 app
 // （lib/src/storage/installer_data_root_bootstrap.dart 首启消费后删除、之后唯一真相源
 // 仍是 app 自己的 data_root 偏好）。安装器只是一次性写者，不是第二个配置来源。
 //
@@ -770,10 +772,9 @@ const
   DataRootBootstrapFileName = 'data_root.bootstrap';
 
 var
-  DataRootPage: TInputDirWizardPage;
-  { ShouldSkipPage 里判定并记住「本次真的向用户展示了数据目录页」。ssPostInstall 时卸载键
-    已经写好，届时再调 IsFreshInstall 恒为 False，所以必须在页面阶段落下这个标记。 }
-  DataRootPageOffered: Boolean;
+  { 这次是否真的让用户选了数据目录。ssPostInstall 时卸载键已经写好，届时再调
+    IsFreshInstall 恒为 False，所以在建界面时就要记下来。 }
+  DataRootOffered: Boolean;
 
 { Inno 卸载键：HKCU（PrivilegesRequired=lowest）\...\Uninstall\<AppId>_is1。AppId 直接
   经 ISPP 从 Setup 段取，再让 ExpandConstant 做双左括号 → 单左括号的转义——Setup 段里
@@ -805,12 +806,6 @@ begin
   Result := Pos(Lowercase(AddBackslash(A)), Lowercase(AddBackslash(B))) = 1;
 end;
 
-// MD3 tokens and native control drawing (Inno Setup 6.6+).
-#if (VER >= EncodeVer(6,6,0)) && (VER < EncodeVer(7,0,0))
-  #define Md3Chrome
-#endif
-
-#ifdef Md3Chrome
 { 标题栏染色。Inno 自己的 includetitlebar 修饰符要 7.0，我们钉的是 6.7.3，
   所以走 DWM：Win11 (build 22000+) 允许直接指定标题栏底色/字色/边框色。
   在更老的系统上这几个属性未知，DwmSetWindowAttribute 返回 E_INVALIDARG 就完事，
@@ -818,60 +813,6 @@ end;
 function DwmSetWindowAttribute(Wnd: THandle; Attr: Integer; var Value: Integer;
   Size: Integer): Integer;
   external 'DwmSetWindowAttribute@dwmapi.dll stdcall';
-
-{ 按当前明暗取 MD3 色。两套都取自 app 同源的 MD3 baseline 色板，与 [Setup] 段的
-  WizardBackColor（#FEF7FF / #141218）同一族。 }
-function Md3Primary(): TColor;
-begin
-  if IsDarkInstallMode then
-    Result := StrToColor('#D0BCFF')
-  else
-    Result := StrToColor('#6750A4');
-end;
-
-function Md3OnSurface(): TColor;
-begin
-  if IsDarkInstallMode then
-    Result := StrToColor('#E6E0E9')
-  else
-    Result := StrToColor('#1D1B20');
-end;
-
-function Md3SurfaceContainer(): TColor;
-begin
-  if IsDarkInstallMode then
-    Result := StrToColor('#2B2930')
-  else
-    Result := StrToColor('#F3EDF7');
-end;
-
-function Md3Surface(): TColor;
-begin
-  { 与 [Setup] 段的 WizardBackColor / WizardBackColorDynamicDark 同值。 }
-  if IsDarkInstallMode then
-    Result := StrToColor('#141218')
-  else
-    Result := StrToColor('#FEF7FF');
-end;
-
-{ 把标题栏也拉进 MD3：底色接上页面 surface，标题文字用 onSurface，边框用同色
-  以免露出一圈系统默认的亮边。
-  TColor 本身就是 COLORREF（0x00BBGGRR），可以直接喂给 DWM，不用换字节序。
-  三个属性号：34=BORDER_COLOR，35=CAPTION_COLOR，36=TEXT_COLOR，均 Win11 起支持；
-  返回值不检查——老系统上失败就是保持原生标题栏，这正是想要的降级。 }
-procedure Md3StyleTitleBar(Wnd: THandle);
-var
-  Caption, Text, Border: Integer;
-begin
-  Caption := Md3Surface;
-  Text := Md3OnSurface;
-  Border := Md3Surface;
-  DwmSetWindowAttribute(Wnd, 35, Caption, SizeOf(Caption));
-  DwmSetWindowAttribute(Wnd, 36, Text, SizeOf(Text));
-  DwmSetWindowAttribute(Wnd, 34, Border, SizeOf(Border));
-end;
-
-#endif
 
 function Md3UiFontName(const Fallback: String): String;
 var
@@ -891,41 +832,42 @@ begin
     Result := Fallback;
 end;
 
-#ifdef Md3Chrome
 #include "md3_controls.iss"
+
+{ 把标题栏也拉进同一底色，标题文字用 onSurface，边框用同色以免露出一圈系统默认的亮边。
+  TColor 本身就是 COLORREF（0x00BBGGRR），可以直接喂给 DWM，不用换字节序。
+  三个属性号：34=BORDER_COLOR，35=CAPTION_COLOR，36=TEXT_COLOR，均 Win11 起支持；
+  返回值不检查——老系统上失败就是保持原生标题栏，这正是想要的降级。 }
+procedure Md3StyleTitleBar(Wnd: THandle);
+var
+  Caption, Text, Border: Integer;
+begin
+  Caption := Md3Surface;
+  Text := Md3OnSurface;
+  Border := Md3Surface;
+  DwmSetWindowAttribute(Wnd, 35, Caption, SizeOf(Caption));
+  DwmSetWindowAttribute(Wnd, 36, Text, SizeOf(Text));
+  DwmSetWindowAttribute(Wnd, 34, Border, SizeOf(Border));
+end;
+
 #include "md3_layout.iss"
-#endif
+#include "uninstall_data.iss"
+#include "uninstall_ui.iss"
 
 procedure InitializeWizard();
 begin
-#ifdef Md3Chrome
-  ApplyMd3Chrome();
-#endif
-  DataRootPageOffered := False;
-  DataRootPage := CreateInputDirPage(wpSelectDir,
-    CustomMessage('FushiDataRootCaption'),
-    CustomMessage('FushiDataRootDescription'),
-    CustomMessage('FushiDataRootNote1') + #13#10 +
-    CustomMessage('FushiDataRootNote2'),
-    False, 'Fushi');
-  DataRootPage.Add(CustomMessage('FushiDataRootLabel'));
-#ifdef Md3Chrome
-  Md3LayoutDataRootPage();
-#endif
-  DataRootPage.Values[0] := ExpandConstant('{userdocs}\Fushi');
+  { 静默安装（/SILENT、/VERYSILENT：无人值守部署、app 内自更新）没人回答这一行，
+    校验不过会让整个安装中止。静默 = 不问、不写引导文件，app 按默认根走。 }
+  DataRootOffered := (not WizardSilent()) and IsFreshInstall();
+  CreateSetupUi();
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := False;
-  if (DataRootPage <> nil) and (PageID = DataRootPage.ID) then
-  begin
-    { 静默安装（/SILENT、/VERYSILENT：无人值守部署、app 内自更新）没人回答这页，
-      Inno 仍会逐页 ClickThrough——NextButtonClick 返回 False 会整个安装中止。
-      静默 = 不问、不写引导文件，app 按默认根走，与改动前逐字节一致。 }
-    DataRootPageOffered := (not WizardSilent()) and IsFreshInstall();
-    Result := not DataRootPageOffered;
-  end;
+  { 静默安装没有界面，任务取 /TASKS 与上次的选择，由 Inno 自己处理。 }
+  Result := (PageID = wpSelectTasks) and not WizardSilent();
+  if Result then
+    ApplyTaskSwitches();
 end;
 
 { ssPostInstall：把用户选的数据目录交给 app。默认值也照写——「选的是不是默认位置」由
@@ -935,13 +877,9 @@ var
   Lines: TArrayOfString;
   Target: String;
 begin
-  if not DataRootPageOffered then
+  if not DataRootOffered then
     Exit;
-  { DataRootPageOffered 只可能在 ShouldSkipPage 里被置真，那时 DataRootPage 必非 nil；
-    显式再判一次，别让这条隐式不变式成为一次改动就能踩穿的解引用。 }
-  if DataRootPage = nil then
-    Exit;
-  Target := RemoveBackslashUnlessRoot(Trim(DataRootPage.Values[0]));
+  Target := RemoveBackslashUnlessRoot(Trim(DataEdit.Text));
   if Target = '' then
     Exit;
   SetArrayLength(Lines, 1);
@@ -1032,6 +970,7 @@ begin
   CloseFushiInstallGate();
 
   WriteDataRootBootstrap();
+  RegisterUninstallUi();
   CleanupStaleElevatedInstallLogs();
 
   // 旧名可执行文件：Inno 只覆盖同名文件，改了名的旧 exe 不清就会与 fushi.exe
@@ -1155,84 +1094,74 @@ begin
     RemoveDir(Dir);
 end;
 
+{ 数据目录的问题文案；'' = 可以用。 }
+function DataRootProblem(const DataRoot: String): String;
+begin
+  Result := '';
+  { 绝对路径预检，必须排在其余三条业务校验之前。数据目录的编辑框允许清空、
+    也照收相对路径，Inno 不校验它，而下面三条业务校验对这两种
+    输入**全部放行**（Inno 6.7.3 实测，不是推断）：
+      AddBackslash('') = ''           → 子目录探测变成相对路径 'documents'，DirExists 假
+      IsSameOrAncestorDir 两向         → 都假
+      DirExists('') = False，但 ForceDirectories('') = True，SaveStringToFile 也成功
+                                      → InstallDirWritable('') 返回 True
+    后果：空串一路走到 WriteDataRootBootstrap，被那里的空串兜底 Exit 掉——不写坏数据，
+    但用户的选择被**静默丢弃**；相对路径更糟，安装器会在 setup 自己的工作目录（用户的
+    下载目录）里真建出一个目录、写探针、再把相对路径原样写进引导文件，直到 app 侧
+    installer_data_root_bootstrap.dart 的绝对路径判定才被丢掉，而那条拒绝路径是无声的。
+    路径合法性不能整层下放给 app：这里就得判死并告诉用户。
+    判据：盘符路径 X:\...（含盘符根 X:\，长度 3）或 UNC \\server\share。正斜杠写法
+    C:/Fushi 也判非法——Inno 的目录选择框只产出反斜杠，手打正斜杠给明确报错，
+    好过一路放行到 app 再无声丢弃。 }
+if (Length(DataRoot) < 3)
+    or ((Copy(DataRoot, 2, 2) <> ':\') and (Copy(DataRoot, 1, 2) <> '\\')) then
+  begin
+    Result := CustomMessage('FushiErrDataAbsolute');
+    Exit;
+  end;
+    { 数据目录与安装目录不得相同或互相包含：自动更新 / 安装回滚会整体处理安装目录，
+    数据压在下面会被一起清；反过来安装目录落在数据根里则迁移会拒绝（含运行中 exe）。
+    app 侧 installer_data_root_bootstrap.dart 首启再做一次同样的双向判定。 }
+if IsSameOrAncestorDir(DataRoot, WizardDirValue)
+    or IsSameOrAncestorDir(WizardDirValue, DataRoot) then
+  begin
+    Result := CustomMessage('FushiErrDataOverlap');
+    Exit;
+  end;
+    { app 会在所选目录下派生 documents\ 与 support\ 两棵私有子树并整树接管（子目录名的
+    真相源是 Dart 侧 AppPaths.dataRootDocumentsChild / dataRootSupportChild，源码守卫
+    把两侧绑在一起，改了 Dart 常量这里会当场变红而不是静默放行）；用户自己的
+    目录里已经有同名子目录（典型：把 D:\Downloads 选成数据根）就不能选——否则之后的
+    数据根迁移会把用户文件当 Fushi 数据整树搬走 / 删掉。app 首启同样拒绝（targetNotEmpty），
+    这里提前拦，别让用户装完才发现选择被丢弃。 }
+if DirExists(AddBackslash(DataRoot) + 'documents')
+    or DirExists(AddBackslash(DataRoot) + 'support') then
+  begin
+    Result := CustomMessage('FushiErrDataReserved');
+    Exit;
+  end;
+  if not InstallDirWritable(DataRoot) then
+    Result := CustomMessage('FushiErrDataWrite');
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  DataRoot: String;
+  ProgramProblem, DataProblem: String;
 begin
   Result := True;
-  if CurPageID = wpSelectDir then
-  begin
-    if not InstallDirWritable(WizardDirValue) then
-    begin
-      MsgBox(CustomMessage('FushiErrNotWritable') + #13#10 + WizardDirValue + #13#10#13#10
-        + FmtMessage(CustomMessage('FushiErrWritableHint'),[ExpandConstant('{localappdata}\Fushi')]) + #13#10#13#10
-        + CustomMessage('FushiErrInstallAdminHint'),
-        mbError, MB_OK);
-      Result := False;
-    end;
-  end
-  else if (DataRootPage <> nil) and (CurPageID = DataRootPage.ID) then
-  begin
-    DataRoot := RemoveBackslashUnlessRoot(Trim(DataRootPage.Values[0]));
-    { 绝对路径预检，必须排在其余三条业务校验之前。TInputDirWizardPage 的编辑框允许清空、
-      也照收相对路径，Inno 对自定义页的取值不做任何自动校验，而下面三条业务校验对这两种
-      输入**全部放行**（Inno 6.7.3 实测，不是推断）：
-        AddBackslash('') = ''           → 子目录探测变成相对路径 'documents'，DirExists 假
-        IsSameOrAncestorDir 两向         → 都假
-        DirExists('') = False，但 ForceDirectories('') = True，SaveStringToFile 也成功
-                                        → InstallDirWritable('') 返回 True
-      后果：空串一路走到 WriteDataRootBootstrap，被那里的空串兜底 Exit 掉——不写坏数据，
-      但用户的选择被**静默丢弃**；相对路径更糟，安装器会在 setup 自己的工作目录（用户的
-      下载目录）里真建出一个目录、写探针、再把相对路径原样写进引导文件，直到 app 侧
-      installer_data_root_bootstrap.dart 的绝对路径判定才被丢掉，而那条拒绝路径是无声的。
-      路径合法性不能整层下放给 app：这里就得判死并告诉用户。
-      判据：盘符路径 X:\...（含盘符根 X:\，长度 3）或 UNC \\server\share。正斜杠写法
-      C:/Fushi 也判非法——Inno 的目录选择框只产出反斜杠，手打正斜杠给明确报错，
-      好过一路放行到 app 再无声丢弃。 }
-    if (Length(DataRoot) < 3)
-      or ((Copy(DataRoot, 2, 2) <> ':\') and (Copy(DataRoot, 1, 2) <> '\\')) then
-    begin
-      MsgBox(CustomMessage('FushiErrDataRootNotAbsolute') + #13#10#13#10
-        + CustomMessage('FushiErrCurrentValue') + #13#10 + DataRoot,
-        mbError, MB_OK);
-      Result := False;
-      Exit;
-    end;
-    { 数据目录与安装目录不得相同或互相包含：自动更新 / 安装回滚会整体处理安装目录，
-      数据压在下面会被一起清；反过来安装目录落在数据根里则迁移会拒绝（含运行中 exe）。
-      app 侧 installer_data_root_bootstrap.dart 首启再做一次同样的双向判定。 }
-    if IsSameOrAncestorDir(DataRoot, WizardDirValue)
-      or IsSameOrAncestorDir(WizardDirValue, DataRoot) then
-    begin
-      MsgBox(CustomMessage('FushiErrDataRootOverlap') + #13#10
-        + FmtMessage(CustomMessage('FushiErrInstallFolder'), [WizardDirValue]) + #13#10
-        + FmtMessage(CustomMessage('FushiErrDataFolder'), [DataRoot]) + #13#10#13#10
-        + FmtMessage(CustomMessage('FushiErrSeparateFolderHint'),[ExpandConstant('{userdocs}\Fushi')]),
-        mbError, MB_OK);
-      Result := False;
-      Exit;
-    end;
-    { app 会在所选目录下派生 documents\ 与 support\ 两棵私有子树并整树接管（子目录名的
-      真相源是 Dart 侧 AppPaths.dataRootDocumentsChild / dataRootSupportChild，源码守卫
-      把两侧绑在一起，改了 Dart 常量这里会当场变红而不是静默放行）；用户自己的
-      目录里已经有同名子目录（典型：把 D:\Downloads 选成数据根）就不能选——否则之后的
-      数据根迁移会把用户文件当 Fushi 数据整树搬走 / 删掉。app 首启同样拒绝（targetNotEmpty），
-      这里提前拦，别让用户装完才发现选择被丢弃。 }
-    if DirExists(AddBackslash(DataRoot) + 'documents')
-      or DirExists(AddBackslash(DataRoot) + 'support') then
-    begin
-      MsgBox(CustomMessage('FushiErrDataRootReserved') + #13#10 + DataRoot + #13#10#13#10
-        + CustomMessage('FushiErrDataRootReservedHint'),
-        mbError, MB_OK);
-      Result := False;
-      Exit;
-    end;
-    if not InstallDirWritable(DataRoot) then
-    begin
-      MsgBox(CustomMessage('FushiErrDataNotWritable') + #13#10 + DataRoot + #13#10#13#10
-        + FmtMessage(CustomMessage('FushiErrWritableHint'),[ExpandConstant('{userdocs}\Fushi')]),
-        mbError, MB_OK);
-      Result := False;
-    end;
-  end;
+  if CurPageID <> wpSelectDir then
+    Exit;
+  ProgramProblem := '';
+  DataProblem := '';
+  if not InstallDirWritable(WizardDirValue) then
+    ProgramProblem := CustomMessage('FushiErrProgramDir');
+  if DataRootOffered then
+    DataProblem := DataRootProblem(RemoveBackslashUnlessRoot(Trim(DataEdit.Text)));
+  if (ProgramProblem = '') and (DataProblem = '') then
+    Exit;
+  Result := False;
+  if WizardSilent() then
+    MsgBox(WizardDirValue + #13#10 + ProgramProblem, mbError, MB_OK)
+  else
+    ShowLocationProblems(ProgramProblem, DataProblem);
 end;

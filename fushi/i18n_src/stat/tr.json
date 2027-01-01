@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "Günlük",
   "stat_goal_period_monthly": "Aylık",
   "stat_goal_period_weekly": "Haftalık",
+  "stat_goal_period_yearly": "Yıllık",
   "stat_goal_progress": "$read / $goal karakter",
   "stat_goal_progress_words": "$read / $goal kelime",
   "stat_goal_set": "Hedef belirle",

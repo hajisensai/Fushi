@@ -16,9 +16,12 @@ import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
     show TextChapterRule;
 import 'package:fushi_engine/media/audiobook/text_split_anchor_remap.dart';
+import 'package:fushi_engine/tts/cast/text_split_cast_remap.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
     show recordBookImportSource;
 import 'package:meta/meta.dart';
@@ -251,6 +254,7 @@ class EpubImporter {
           // 章节元数据、各张位置表、cue 与书目录同进同退：旧章边界只在原行里有一份，
           // 元数据先落了库、位置却没迁完，就再也算不回来。
           bool placed = false;
+          CastSplitRemap? casts;
           try {
             await db.transaction(() async {
               await writeRestoredBookMetadata(
@@ -278,6 +282,18 @@ class EpubImporter {
                 liveExtractDirs: const <String>[],
               );
               placed = true;
+              // 选角表是文件，不随事务回滚：放在最后写，之后只剩提交。
+              if (split case TextSplitMoved(
+                :final TextSplitRemapper remapper,
+              )) {
+                casts = await remapCastsAfterTextSplit(
+                  root: await enginePaths.areaDirectory(
+                    EngineStorageArea.ttsCast,
+                  ),
+                  bookKey: existing.bookKey,
+                  remapper: remapper,
+                );
+              }
             });
           } catch (_) {
             // 目录已经换上、提交却失败：搬回暂存，书回到「正文丢了、可恢复」。
@@ -288,6 +304,7 @@ class EpubImporter {
                 liveExtractDirs: const <String>[],
               );
             }
+            await casts?.undo();
             rethrow;
           }
           if (split is TextSplitUnmappable) onPositionsUncertain?.call();

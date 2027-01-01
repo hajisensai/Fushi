@@ -2717,20 +2717,22 @@ function pitchPositionEntries(pitches) {
         return [];
     }
 
-    const entries = [];
+    // 各词典的音调集合常常只是部分重叠（一本标 [2][0]、另一本只标 [2]），整组比对合不掉，
+    // 所以按条目去重：同一个音调只列一次，顺序取首次出现（反馈 g6FChvnRaz）。
+    const entries = new Set();
     const entry = text => `<span style="display:inline;"><span>[</span><span>${text}</span><span>]</span></span>`;
     pitches.forEach(pitchGroup => {
         pitchGroup.pitchPositions.forEach(pos => {
-            entries.push(entry(pos));
+            entries.add(entry(pos));
         });
         (pitchGroup.patterns || []).forEach(pattern => {
-            entries.push(entry(escapePitchText(pattern)));
+            entries.add(entry(escapePitchText(pattern)));
         });
         (pitchGroup.transcriptions || []).forEach(ipa => {
-            entries.push(entry(escapePitchText(ipa)));
+            entries.add(entry(escapePitchText(ipa)));
         });
     });
-    return entries;
+    return [...entries];
 }
 
 // Yomitan-named {phonetic-transcriptions}: ONLY the IPA transcriptions, for
@@ -17145,8 +17147,8 @@ function __fushiRenderSettings() {
     __fushiSettingsArrowKeys(tabs);
     node.appendChild(tabs);
 
-    // 面板盖住了弹窗，改了什么看不见：每一页都带缩小图。
-    node.appendChild(__fushiSettingsPreview(data));
+    // 缩小图只在调大小的那一页出现，不在每一页常驻。
+    if (page.items.some((item) => item.id === data.size.widthId)) node.appendChild(__fushiSettingsPreview(data));
     if (page.zones) node.appendChild(__fushiSettingsZones(page.zones));
     for (const item of page.items) node.appendChild(__fushiSettingsRow(item));
 

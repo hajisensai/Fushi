@@ -186,7 +186,7 @@
   function receive(event) {
     const message = event.data;
     if (!message || message.__fushiPopupFrame !== true) return;
-    if (!['render', 'reply', 'hasChild', 'mine', 'highlight', 'sentenceContext'].includes(message.type)) return;
+    if (!['render', 'reply', 'hasChild', 'mine', 'minePayload', 'highlight', 'sentenceContext'].includes(message.type)) return;
     if (message.type === 'render') {
       render(message.data);
     } else if (message.type === 'reply') {
@@ -211,9 +211,14 @@
       if (window.fushiSelection && Number.isInteger(message.length) && message.length > 0) {
         window.fushiSelection.highlightSelection(message.length);
       }
+    } else if (message.type === 'minePayload') {
+      Promise.resolve(typeof window.fushiPopupBuildMinePayloadByIndex === 'function'
+        ? window.fushiPopupBuildMinePayloadByIndex(message.entryIndex) : null)
+        .then(function (payload) { send({ type: 'minePayload', payload }); },
+          function () { send({ type: 'minePayload', payload: null }); });
     } else if (Number.isInteger(message.entryIndex) && message.entryIndex >= 0 &&
         typeof window.fushiPopupMineEntryByIndex === 'function') {
-      window.fushiPopupMineEntryByIndex(message.entryIndex);
+      window.fushiPopupMineEntryByIndex(message.entryIndex, message.miningOverrides || null);
     }
   }
   window.addEventListener('message', function (event) {

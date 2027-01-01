@@ -137,7 +137,7 @@ CapturedSentenceContext? splitCapturedContext({
 /// 标点（再吞掉其后的闭括号），所以一段切到缓冲尾的句子含句末标点 = 它是完整的。
 bool _containsDelimiter(String text, int from, int to) {
   for (int i = from; i < to; i++) {
-    if (kSentenceDelimiters.contains(text[i])) return true;
+    if (isSentenceDelimiterAt(text, i)) return true;
   }
   return false;
 }

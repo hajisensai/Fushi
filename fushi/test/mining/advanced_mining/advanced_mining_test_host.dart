@@ -234,7 +234,6 @@ class FakeAdvancedMiningHost {
   );
 
   static const MangaCropSuggestions mangaSuggestions = MangaCropSuggestions(
-    pageIndex: 46,
     pageSize: Size(1640, 2320),
     panels: <Rect>[
       Rect.fromLTRB(0.03, 0.03, 0.97, 0.28),
@@ -254,6 +253,7 @@ class FakeAdvancedMiningHost {
     bool downloadable = true,
     AdvancedMiningCropSource source = AdvancedMiningCropSource.mangaPage,
   }) => AdvancedMiningMangaImageSection(
+    pageIndex: 46,
     source: source,
     loadPage: () async => pageBytes,
     loadSuggestions: () async {
@@ -395,6 +395,7 @@ class FakeAdvancedMiningHost {
   AdvancedMiningCapabilities mangaPage({
     bool modelAvailable = true,
     Uint8List? pageBytes,
+    MangaCropSuggestions? suggestions = mangaSuggestions,
     AdvancedMiningCropSource source = AdvancedMiningCropSource.mangaPage,
   }) => capabilities(
     deck: deck(),
@@ -402,6 +403,7 @@ class FakeAdvancedMiningHost {
     manga: manga(
       modelAvailable: modelAvailable,
       pageBytes: pageBytes,
+      suggestions: suggestions,
       source: source,
     ),
   );

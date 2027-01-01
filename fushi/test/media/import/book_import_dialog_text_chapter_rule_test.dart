@@ -16,6 +16,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
 import 'package:material_ui/material_ui.dart';
@@ -51,11 +52,13 @@ void main() {
     LocaleSettings.setLocale(AppLocale.en);
     root = Directory.systemTemp.createTempSync('txt_rule_dialog_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
+    enginePaths = FixedEnginePaths(documents: root, support: root, temp: root);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
   });
   tearDown(() async {
     await db.close();
     EpubStorage.debugBaseDirectoryOverride = null;
+    enginePaths = const UninstalledEnginePaths();
     root.deleteSync(recursive: true);
   });
 
@@ -187,29 +190,8 @@ void main() {
         what: '书换进原条目',
         realStep: const Duration(milliseconds: 10),
       );
-      // 位置在换树之后才迁：等写法列更新、位置落到新坐标。
-      // 自动：6 个标题，第一处标题之前的「【一】」自成一章。
-      final int chapters = pickAnother ? 7 : 3;
-      final TextChapterRule rule = pickAnother
-          ? TextChapterRule.automatic
-          : stored;
-      await pumpRealUntilAsync(
-        tester,
-        () async =>
-            await tester.runAsync(() async {
-              final EpubBookRow row = (await db.getEpubBook(old.bookKey))!;
-              final ReaderPosition pos = (await ReaderProgressStore(
-                db,
-              ).findByBookUid(old.uid))!;
-              return row.chapterCount == chapters &&
-                  TextChapterRule.tryDecode(row.textChapterRule) == rule &&
-                  (pos.sectionIndex, pos.charOffset) ==
-                      (counted ? markerIn(row) : was);
-            }) ??
-            false,
-        what: '$chapters 章、写法存下、位置仍在标记句',
-        realStep: const Duration(milliseconds: 10),
-      );
+      // 换树与迁位置在同一个事务里，事务里还要写选角文件、得靠 pump 推进：先等界面报完成，
+      // 再读库（在 runAsync 里等一个没提交的事务会互相等死）。
       final Finder warned = find.textContaining(
         t.book_import_positions_uncertain,
       );
@@ -219,6 +201,22 @@ void main() {
       } else {
         await until(tester, warned);
       }
+      // 自动：6 个标题，第一处标题之前的「【一】」自成一章。
+      await tester.runAsync(() async {
+        final EpubBookRow row = (await db.getEpubBook(old.bookKey))!;
+        final ReaderPosition pos = (await ReaderProgressStore(
+          db,
+        ).findByBookUid(old.uid))!;
+        expect(row.chapterCount, pickAnother ? 7 : 3);
+        expect(
+          TextChapterRule.tryDecode(row.textChapterRule),
+          pickAnother ? TextChapterRule.automatic : stored,
+        );
+        expect((
+          pos.sectionIndex,
+          pos.charOffset,
+        ), counted ? markerIn(row) : was);
+      });
       await tester.pump(const Duration(seconds: 5));
       expect(
         (await tester.runAsync(() => db.getAllEpubBooks()))!,

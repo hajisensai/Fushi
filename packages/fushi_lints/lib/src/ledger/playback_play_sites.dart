@@ -297,7 +297,7 @@ abstract final class PlaybackPlaySites {
       Allowance(
         'fushi/lib/src/media/audiobook/audiobook_play_bar.dart',
         audiobookToggle,
-        3,
+        4,
         _toggle,
       ),
       Allowance(

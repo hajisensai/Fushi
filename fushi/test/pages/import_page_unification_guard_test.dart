@@ -250,7 +250,7 @@ void main() {
       );
     });
 
-    test('内容域 / 任务·订阅是页头大标题，不再是正文上的分段或第二排页签', () {
+    test('内容域 / 任务·订阅是页头的二级一排，不再是正文上的分段或第三排页签', () {
       expect(browse, isNot(contains('FushiSegmentedStrip')));
       // 2026-12-25 重设计：「来源 / 扩展」分段整个去掉，换成在线源左栏三节
       // （已装来源 / 扩展目录 / 仓库，browse_online_rail.dart）。
@@ -279,13 +279,17 @@ void main() {
         RegExp(r'_BrowseSwipeSections<T>\(').allMatches(seam),
         hasLength(1),
       );
-      expect(browse, isNot(contains('secondary: true')), reason: '不得再长出第二排页签');
+      expect(
+        'secondary: true'.allMatches(browse),
+        hasLength(1),
+        reason: '二级一排只有 _sectionBar 一处，不得再长出第三排页签',
+      );
       for (final String key in <String>[
         "'browse-sources-domain-picker'",
         "'downloads-resource-type-picker'",
         "'browse-downloads-section-picker'",
       ]) {
-        expect(browse, contains(key), reason: '大标题一排保留稳定 key：$key');
+        expect(browse, contains(key), reason: '二级一排保留稳定 key：$key');
       }
     });
   });

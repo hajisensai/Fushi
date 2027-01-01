@@ -31,18 +31,31 @@ class JellyfinBookGateway implements MediaServerBookGateway {
   bool? _legacyWrite;
 
   @override
-  Future<List<RemoteAudioTrack>> audioTracks(String itemId) async {
+  Future<List<RemoteAudioTrack>?> audioTracks(String itemId) =>
+      _signedIn(() async {
+        try {
+          return await _items.audioTracks(itemId);
+        } on JellyfinApiException catch (e) {
+          if (e.statusCode == 404) return null;
+          rethrow;
+        }
+      });
+
+  /// 401 在这一处换成 [MediaServerSignInRejected]：它不是「这次没成」，再试多少次都一样。
+  static Future<T> _signedIn<T>(Future<T> Function() request) async {
     try {
-      return await _items.audioTracks(itemId);
+      return await request();
     } on JellyfinApiException catch (e) {
-      // 条目没了：与「没有音轨」同样跳过，不拖住同一账号下别的书。
-      if (e.statusCode == 404) return const <RemoteAudioTrack>[];
+      if (e.statusCode == 401) throw MediaServerSignInRejected(e);
       rethrow;
     }
   }
 
   @override
-  Future<Map<String, MediaServerBookState>> readStates(
+  Future<Map<String, MediaServerBookState>> readStates(List<String> itemIds) =>
+      _signedIn(() => _readStates(itemIds));
+
+  Future<Map<String, MediaServerBookState>> _readStates(
     List<String> itemIds,
   ) async {
     final Set<String> wanted = itemIds.toSet();
@@ -67,7 +80,10 @@ class JellyfinBookGateway implements MediaServerBookGateway {
   }
 
   @override
-  Future<MediaServerBookState> write(MediaServerBookWrite write) async {
+  Future<MediaServerBookState> write(MediaServerBookWrite write) =>
+      _signedIn(() => _write(write));
+
+  Future<MediaServerBookState> _write(MediaServerBookWrite write) async {
     final Object? answer = await _post(write.itemId, <String, Object?>{
       'PlaybackPositionTicks': write.ticks,
       if (write.markPlayed) 'Played': true,
@@ -81,7 +97,7 @@ class JellyfinBookGateway implements MediaServerBookGateway {
         answer.containsKey('PlaybackPositionTicks')) {
       return _stateOf(write.itemId, answer);
     }
-    return (await readStates(<String>[write.itemId]))[write.itemId] ??
+    return (await _readStates(<String>[write.itemId]))[write.itemId] ??
         (throw const FormatException('the written item is gone'));
   }
 

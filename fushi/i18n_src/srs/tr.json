@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Bazı klasörler okunamadı: $paths",
   "srs_ankiconnect_hint": "Tekrar modülü açıkken AnkiConnect araçları (Yomitan, asbplayer ve diğerleri), kartları doğrudan Fushi tekrarına eklemek için AnkiConnect adresi olarak http://127.0.0.1:$port kullanabilir.",
   "srs_ankiconnect_title": "Fushi tekrarı için AnkiConnect",
+  "srs_auto_reposition_hint": "Yalnızca yeni kartları konuma göre sıralanan tekrar destelerinde geçerlidir. Son kart oluşturulduktan yaklaşık 30 saniye sonra destenin yeni kartları, elle sıralamayla aynı sıklık kaynağı kullanılarak yeniden sıralanır; elle belirlenen konumların üzerine yazılır. Anki için olan benzer ayardan bağımsızdır.",
+  "srs_auto_reposition_title": "Kart oluşturduktan sonra yeni kartları sıklığa göre otomatik sırala",
   "srs_browse_batch_actions": "Eylemler",
   "srs_browse_bury_toggle": "Göm / gömmeyi kaldır",
   "srs_browse_card_type_set": "Kart türünü ayarla",

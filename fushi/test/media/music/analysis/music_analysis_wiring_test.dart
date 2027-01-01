@@ -4,11 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart';
+import 'package:fushi/src/media/music/analysis/music_audio_analysis_target.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/pages/implementations/music/music_analysis_models_dialog.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
-import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
-    show musicAudioAnalysisTargetOf;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 

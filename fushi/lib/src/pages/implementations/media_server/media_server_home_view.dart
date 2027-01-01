@@ -11,8 +11,6 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_routes
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_widgets.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_grid_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/browse_rail.dart';
@@ -301,24 +299,46 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final bool masthead = shellRedesignActive(context) && !apple;
-    // 搜索框与左栏同一断点出现：窄屏 / Apple / 墨水屏仍是一枚搜索图标。
-    final bool field =
-        masthead && MediaQuery.sizeOf(context).width >= kBrowseRailBreakpoint;
-    final List<Widget> actions = _headerActions(searchButton: !field);
+    return FushiSkinSwitch(
+      // Apple 导航栏不画徽标：状态与地址排在大标题下一行，菜单并进动作组。
+      apple: (BuildContext context) => _page(
+        context,
+        subtitle: _statusLine(tokens),
+        actions: <Widget>[
+          if (_hasMenu) _serverMenu(icon: const FushiIcon(FushiIcons.swap)),
+          ..._headerActions(searchButton: true),
+        ],
+      ),
+      material: (BuildContext context) {
+        // 搜索框与左栏同一断点出现：窄屏 / 墨水屏仍是一枚搜索图标。
+        final bool field =
+            shellRedesignActive(context) &&
+            MediaQuery.sizeOf(context).width >= kBrowseRailBreakpoint;
+        return _page(
+          context,
+          trailingField: field ? _searchField() : null,
+          actions: _headerActions(searchButton: !field),
+        );
+      },
+    );
+  }
+
+  /// 两套外观共用的页面骨架；页头里放什么由 [build] 按外观给。
+  Widget _page(
+    BuildContext context, {
+    required List<Widget> actions,
+    Widget? subtitle,
+    Widget? trailingField,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool menu = _hasMenu;
     return MediaServerPageShell(
       title: _browser.displayName,
       badge: (BuildContext context, bool _, double _) => _titleBadge(menu),
       onTitleTap: menu ? () => _menuKey.currentState?.showButtonMenu() : null,
-      trailingField: field ? _searchField() : null,
-      // Apple 导航栏不画徽标：状态与地址排在大标题下一行，菜单并进动作组。
-      subtitle: apple ? _statusLine(tokens) : null,
-      actions: <Widget>[
-        if (apple && menu) _serverMenu(icon: const FushiIcon(FushiIcons.swap)),
-        ...actions,
-      ],
+      trailingField: trailingField,
+      subtitle: subtitle,
+      actions: actions,
       legacyHeader: FushiPageHeader.customTitle(
         title: _buildTitle(context, tokens),
         padding: EdgeInsets.fromLTRB(

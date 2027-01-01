@@ -530,6 +530,18 @@ void main() {
       expect(o.crop, isNull);
     });
 
+    test('预选建议算不出来时，自己框的范围照样带进卡片（反馈 aYZU5t3gm2）', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(host.mangaPage(suggestions: null)),
+      );
+      expect(c.cropChoice, MangaCropChoice.wholePage);
+      c.setCropRect(const Rect.fromLTRB(0.1, 0.2, 0.5, 0.6));
+      final MiningImageCrop crop = c.buildOverrides().crop!;
+      expect(crop.pageIndex, 46);
+      expect(crop.left, closeTo(0.1, 1e-9));
+      expect(crop.bottom, closeTo(0.6, 1e-9));
+    });
+
     test('在图上动框 → 自定义；Tab 切到所在分镜 → 记成所在分镜', () async {
       final AdvancedMiningController c = await loaded(
         AdvancedMiningController(host.mangaPage()),

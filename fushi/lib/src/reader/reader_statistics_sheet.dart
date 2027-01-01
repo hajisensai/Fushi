@@ -1,30 +1,19 @@
-/// 阅读器内「书内统计」右侧侧栏；漫画阅读器与视频播放页共用同一件
-/// （[ReaderStatsMedia]：书按字数、漫画按页数、视频按播放时间换位置卡 / 预计读完 /
-/// 指标卡的单位，其余骨架与视觉完全一致）。
+/// 阅读器「统计」面板：小说阅读器、漫画阅读器与视频播放页共用同一件
+/// （[ReaderStatsMedia]：书按字数、漫画按页数、视频按播放时间换单位，页头、色块、
+/// 顺序完全一样）。外壳与其它阅读器面板同一个 [ReaderSideSheet]（一行标题 + ×）。
 ///
-/// 由 `_openReadingStatistics` 经 `showReaderSideSheet` 从右贴边滑出（与导航 /
-/// 设置 / 有声书同一容器，用户 2026-09-13 拍板：不再弹居中对话框）。自上而下：
+/// 自上而下（2027-01-01 面板重设计）：
 ///
-///  1. 标题「书内统计」+ 书名；
-///  2. 「本次阅读」hero 卡（2026-10 M3 Expressive 重设计）：大号实时秒表 + 计时态 +
-///     暂停 / 继续键（[onTogglePause]，与状态行计时块同一入口
-///     `ReaderStudyClockController.toggleManualPause`）；本次字数 / 字时；
-///  3. 阅读位置卡：本章 / 全书 `已读 / 总字数` + 百分比 + 进度条（读口
-///     [ReaderStatisticsSheet.progress]，与状态行同源）；
-///  4. 今天（本书）指标卡：时长 / 字数 / 查词 / 制卡；
-///  5. 近 7 天迷你柱状图（本书每日字数，复用统计中心 [StatBarChartPainter]）；
-///  6. 本书累计指标卡：时长 / 字数；
-///  7. 预计读完指标卡：本章还需 / 全书还需（剩余字数 ÷ 速度，[readerFinishCph]）；
-///  8. 「打开完整记录 →」跳统计中心阅读 tab。
-///
-/// 指标卡网格按可用宽度自适应列数（[readerStatMetricColumns]：右侧栏 400 / 窄屏
-/// 底板 2 列，宽底板 4 列）；各块在 [FushiEntranceScope] 内错峰进场。
-///
-/// 视觉（2026-10 统一面板语言）：卡片 / 大数字 / 进度 / 分组标题全部取
-/// `reader_panel_chrome_kit.dart`——hero 是 primaryContainer 饱和色块、阅读位置与预计
-/// 读完是 tertiary 分区、其余中性卡；时长 / 字数 / 字时 / 百分比用
-/// [ReaderStatNumber] Display 级数字；进度走 [ReaderPanelProgress]（M3E 波浪 /
-/// Apple 细线）；暂停键在 M3E 下圆角方 ↔ 圆形状变形。Apple 保持分组卡语汇。
+///  1. 主色块 [ReaderPanelHero]：本次阅读 / 观看 · 计时态 + 实时秒表 + 暂停 / 继续键
+///     （[ReaderStatisticsSheet.onTogglePause]，与状态行计时块同一入口
+///     `ReaderStudyClockController.toggleManualPause`）+ 两个读数（字、字/时；漫画
+///     页、页/时）。够高时钉在顶上不随内容滚，矮面板（手机横屏 / 半屏 sheet）随滚；
+///  2. 阅读 / 观看位置：每行标签 + 百分比、进度条、「已读 / 总量」+「还需 X」（读口
+///     [ReaderStatisticsSheet.progress]，与状态行同源）。估不出时间的行不写「还需」；
+///  3. 今日：时长 / 量 / 查词 / 制卡，一张卡一排；
+///  4. 近 7 天：柱上直接标数值、今天高亮，没有坐标轴；
+///  5. 累计：时长 / 量；
+///  6. 「打开完整记录」跳统计中心。
 ///
 /// 账本只在 `StudyClock` 一本，本层不持有任何会话累计副本——会话读数是每秒采样
 /// 的函数（同底部状态行）。今日 / 累计按**本书**身份从统一事实面 `loadStatFacts`
@@ -35,6 +24,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -42,18 +32,14 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart' show StudySessionTotals;
 import 'package:fushi_core/fushi_core.dart' show LookupMiningCounterRow;
 
+import 'package:fushi/src/reader/reader_desktop_chrome.dart'
+    show ReaderSideSheet;
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_stats_position.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
-    show
-        StatBarChartPainter,
-        StatDayData,
-        statCharsValue,
-        statCountAxisScale,
-        statDurationAxisScale,
-        statMsValue;
+    show formatStatCharsAxis, formatStatDurationAxis;
 import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/stats/stat_format.dart' show formatStatTime;
 import 'package:fushi/src/pages/implementations/stat_trends.dart'
@@ -63,13 +49,18 @@ import 'package:fushi/src/reader/reader_status_footer.dart'
 import 'package:fushi_engine/stats/stat_facts.dart'
     show StatFact, statFactBelongsToBook;
 import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_counter_text.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiDividerControl;
 import 'package:fushi/src/reader/reader_panel_skin.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -264,10 +255,13 @@ int? videoRemainingMs({
   return (left / (speed > 0 ? speed : 1)).round();
 }
 
+/// 内容区至少这么高时主色块钉在顶上；更矮（手机横屏、半屏 sheet）时它随内容一起
+/// 滚，不把下面的卡片挤没。
+const double kReaderStatsPinnedHeroMinHeight = 480;
+
 class ReaderStatisticsSheet extends StatefulWidget {
   const ReaderStatisticsSheet({
     super.key,
-    required this.bookTitle,
     required this.sessionTotals,
     required this.loadBookTotals,
     required this.progress,
@@ -276,7 +270,7 @@ class ReaderStatisticsSheet extends StatefulWidget {
     this.media = ReaderStatsMedia.book,
     this.sessionPages,
     this.playbackSpeed,
-    this.showHeader = true,
+    this.onClose,
     this.tick = const Duration(seconds: 1),
   });
 
@@ -289,10 +283,9 @@ class ReaderStatisticsSheet extends StatefulWidget {
   /// 当前倍速读口（视频；本集剩余按它折成真实时长）。null = 1×。
   final double Function()? playbackSpeed;
 
-  /// 画自带的标题行 + 关闭键。宿主外壳已有页头（视频侧板）时传 false。
-  final bool showHeader;
-
-  final String bookTitle;
+  /// 页头 ×。null = 关掉自己所在的路由（小说 / 漫画的侧栏路由）；视频面板是页内
+  /// 浮层、没有自己的路由，由宿主传。
+  final VoidCallback? onClose;
 
   /// 会话累计读口（每 [tick] 采样一次，账本在 StudyClock）。
   final StudySessionTotals Function() sessionTotals;
@@ -321,6 +314,10 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet>
     with StateResourceScope<ReaderStatisticsSheet> {
   ReaderBookStatTotals? _book;
   Object? _lastSnapshot;
+
+  /// 面板高度跨过 [kReaderStatsPinnedHeroMinHeight]（拖高 sheet）时主色块换位置，
+  /// 状态与焦点跟着走。
+  final GlobalKey _heroKey = GlobalKey();
 
   @override
   void initState() {
@@ -403,117 +400,36 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet>
   }
 
   /// 位置卡的行（书：本章 / 全书字数；漫画：本章页 / 章序；视频：本集时间 / 集序）。
-  /// 漫画 / 视频的第二行总数 ≤ 1（单章、单集）时不画——「1 / 1」没有信息量。
-  List<_PositionSpec> _positionRows(ReaderPositionSnapshot pos) {
+  /// 漫画 / 视频的第二行总数 ≤ 1（单章、单集）时不画——「1 / 1」没有信息量；它们没有
+  /// 可信的预计时间，[_PositionSpec.remainingMs] 留 null，不写「还需」。
+  List<_PositionSpec> _positionRows(
+    StudySessionTotals session,
+    ReaderBookStatTotals book,
+    ReaderPositionSnapshot pos,
+  ) {
     switch (widget.media) {
       case ReaderStatsMedia.book:
+        final double? cph = readerFinishCph(session: session, book: book);
+        int? remaining(int? current, int? total) => estimateFinishMs(
+          remainingChars: readerRemainingChars(current: current, total: total),
+          cph: cph,
+        );
         return <_PositionSpec>[
           (
             label: t.reader_stats_position_chapter,
             current: pos.chapterCurrent,
             total: pos.chapterTotal,
-            keyPrefix: 'chapter',
+            keySuffix: 'chapter',
             text: _charsProgress,
+            remainingMs: remaining(pos.chapterCurrent, pos.chapterTotal),
           ),
           (
             label: t.reader_stats_position_book,
             current: pos.bookCurrent,
             total: pos.bookTotal,
-            keyPrefix: 'book',
+            keySuffix: 'book',
             text: _charsProgress,
-          ),
-        ];
-      case ReaderStatsMedia.manga:
-        return <_PositionSpec>[
-          (
-            label: t.reader_stats_position_chapter,
-            current: pos.chapterCurrent,
-            total: pos.chapterTotal,
-            keyPrefix: 'chapter',
-            text: (int c, int n) => t.reader_stats_position_progress_pages(
-              current: formatGroupedInt(c),
-              total: formatGroupedInt(n),
-            ),
-          ),
-          if ((pos.bookTotal ?? 0) > 1)
-            (
-              label: t.reader_stats_position_chapters,
-              current: pos.bookCurrent,
-              total: pos.bookTotal,
-              keyPrefix: 'book',
-              text: (int c, int n) => t.reader_stats_position_progress_chapters(
-                current: '$c',
-                total: '$n',
-              ),
-            ),
-        ];
-      case ReaderStatsMedia.video:
-        return <_PositionSpec>[
-          (
-            label: t.video_stats_position_episode,
-            current: pos.chapterCurrent,
-            total: pos.chapterTotal,
-            keyPrefix: 'chapter',
-            text: (int c, int n) =>
-                '${formatStatClock(c)} / ${formatStatClock(n)}',
-          ),
-          if ((pos.bookTotal ?? 0) > 1)
-            (
-              label: t.video_stats_position_series,
-              current: pos.bookCurrent,
-              total: pos.bookTotal,
-              keyPrefix: 'book',
-              text: (int c, int n) =>
-                  t.video_stats_position_episodes(current: '$c', total: '$n'),
-            ),
-        ];
-    }
-  }
-
-  static String _charsProgress(int current, int total) =>
-      t.reader_stats_position_progress(
-        current: formatGroupedInt(current),
-        total: formatGroupedInt(total),
-      );
-
-  /// 「预计读完 / 看完」格子（值 null = 显示「—」）。
-  List<_Metric> _finishMetrics(
-    StudySessionTotals session,
-    ReaderBookStatTotals book,
-    ReaderPositionSnapshot pos,
-  ) {
-    String fmt(int? ms) => ms == null ? '—' : formatStatTime(ms);
-    switch (widget.media) {
-      case ReaderStatsMedia.book:
-        final double? cph = readerFinishCph(session: session, book: book);
-        return <_Metric>[
-          (
-            icon: Icons.bookmark_outline,
-            label: t.reader_stats_remaining_chapter,
-            value: fmt(
-              estimateFinishMs(
-                remainingChars: readerRemainingChars(
-                  current: pos.chapterCurrent,
-                  total: pos.chapterTotal,
-                ),
-                cph: cph,
-              ),
-            ),
-            key: 'fushi_reader_stats_finish_chapter',
-          ),
-          (
-            icon: Icons.menu_book_outlined,
-            label: t.reader_stats_remaining_book,
-            value: fmt(
-              estimateFinishMs(
-                remainingChars: readerRemainingChars(
-                  current: pos.bookCurrent,
-                  total: pos.bookTotal,
-                ),
-                cph: cph,
-              ),
-            ),
-            key: 'fushi_reader_stats_finish_book',
+            remainingMs: remaining(pos.bookCurrent, pos.bookTotal),
           ),
         ];
       case ReaderStatsMedia.manga:
@@ -525,273 +441,277 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet>
         // 当前页还没翻走，本章剩余 = 总页数 − 当前页 + 1。
         final int? current = pos.chapterCurrent;
         final int? total = pos.chapterTotal;
-        final int? remaining = current == null || total == null
+        final int? pagesLeft = current == null || total == null
             ? null
             : (total - current + 1).clamp(0, total);
-        return <_Metric>[
+        return <_PositionSpec>[
           (
-            icon: Icons.bookmark_outline,
-            label: t.reader_stats_remaining_chapter,
-            value: fmt(
-              remaining == null || msPerPage == null
-                  ? null
-                  : (remaining * msPerPage).round(),
+            label: t.reader_stats_position_chapter,
+            current: current,
+            total: total,
+            keySuffix: 'chapter',
+            text: (int c, int n) => t.reader_stats_position_progress_pages(
+              current: formatGroupedInt(c),
+              total: formatGroupedInt(n),
             ),
-            key: 'fushi_reader_stats_finish_chapter',
+            remainingMs: pagesLeft == null || msPerPage == null
+                ? null
+                : (pagesLeft * msPerPage).round(),
           ),
+          if ((pos.bookTotal ?? 0) > 1)
+            (
+              label: t.reader_stats_position_chapters,
+              current: pos.bookCurrent,
+              total: pos.bookTotal,
+              keySuffix: 'book',
+              text: (int c, int n) => t.reader_stats_position_progress_chapters(
+                current: '$c',
+                total: '$n',
+              ),
+              remainingMs: null,
+            ),
         ];
       case ReaderStatsMedia.video:
-        return <_Metric>[
+        return <_PositionSpec>[
           (
-            icon: FushiIcons.video,
-            label: t.video_stats_remaining_episode,
-            value: fmt(
-              videoRemainingMs(
-                positionMs: pos.chapterCurrent,
-                durationMs: pos.chapterTotal,
-                speed: widget.playbackSpeed?.call() ?? 1,
-              ),
+            label: t.video_stats_position_episode,
+            current: pos.chapterCurrent,
+            total: pos.chapterTotal,
+            keySuffix: 'chapter',
+            text: (int c, int n) =>
+                '${formatStatClock(c)} / ${formatStatClock(n)}',
+            remainingMs: videoRemainingMs(
+              positionMs: pos.chapterCurrent,
+              durationMs: pos.chapterTotal,
+              speed: widget.playbackSpeed?.call() ?? 1,
             ),
-            key: 'fushi_reader_stats_finish_chapter',
           ),
+          if ((pos.bookTotal ?? 0) > 1)
+            (
+              label: t.video_stats_position_series,
+              current: pos.bookCurrent,
+              total: pos.bookTotal,
+              keySuffix: 'book',
+              text: (int c, int n) =>
+                  t.video_stats_position_episodes(current: '$c', total: '$n'),
+              remainingMs: null,
+            ),
         ];
     }
   }
+
+  static String _charsProgress(int current, int total) =>
+      t.reader_stats_position_progress(
+        current: formatGroupedInt(current),
+        total: formatGroupedInt(total),
+      );
 
   /// 今日 / 累计卡的「量」那一格：书 = 字数；漫画 = 页数；视频 = 字幕字数。
   _Metric _amountMetric({
     required int chars,
     required int pages,
     required String key,
-  }) {
-    switch (widget.media) {
-      case ReaderStatsMedia.book:
-        return (
-          icon: Icons.notes_outlined,
-          label: t.stat_metric_chars,
-          value: formatGroupedInt(chars),
-          key: key,
-        );
-      case ReaderStatsMedia.manga:
-        return (
-          icon: FushiIcons.manga,
-          label: t.stat_metric_pages,
-          value: formatGroupedInt(pages),
-          key: key,
-        );
-      case ReaderStatsMedia.video:
-        return (
-          icon: FushiIcons.subtitles,
-          label: t.stat_metric_subtitle_chars,
-          value: formatGroupedInt(chars),
-          key: key,
-        );
-    }
-  }
+  }) => switch (widget.media) {
+    ReaderStatsMedia.book => (
+      label: t.stat_metric_chars,
+      value: formatGroupedInt(chars),
+      key: key,
+    ),
+    ReaderStatsMedia.manga => (
+      label: t.stat_metric_pages,
+      value: formatGroupedInt(pages),
+      key: key,
+    ),
+    ReaderStatsMedia.video => (
+      label: t.stat_metric_subtitle_chars,
+      value: formatGroupedInt(chars),
+      key: key,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final StudySessionTotals session = widget.sessionTotals();
     final ReaderBookStatTotals book = _book ?? kEmptyReaderBookStatTotals;
     final ReaderPositionSnapshot pos = widget.progress();
     final bool video = widget.media == ReaderStatsMedia.video;
-    final TextStyle muted = theme.textTheme.bodyMedium!.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
+    final Widget hero = KeyedSubtree(
+      key: _heroKey,
+      child: readerPanelStagger(
+        0,
+        _SessionHero(
+          session: session,
+          title: video
+              ? t.video_stats_session_title
+              : t.reader_stats_session_title,
+          readings: _sessionReadings(session),
+          onTogglePause: widget.onTogglePause,
+        ),
+      ),
     );
     // 每块内容是一个错峰进场项：侧栏滑入的同时卡片自上而下依次浮起。
     final List<Widget> blocks = <Widget>[
-      _SessionHero(
-        session: session,
-        title: video
-            ? t.video_stats_session_title
-            : t.reader_stats_session_title,
-        readings: _sessionReadings(session),
-        onTogglePause: widget.onTogglePause,
-      ),
-      _PositionCard(
+      _StatsGroup(
         title: video ? t.video_stats_position : t.reader_stats_position,
-        rows: _positionRows(pos),
+        padding: const EdgeInsets.fromLTRB(14, 2, 14, 2),
+        first: true,
+        child: _PositionRows(rows: _positionRows(session, book, pos)),
       ),
-      _MetricSection(
+      _StatsGroup(
         key: const ValueKey<String>('fushi_reader_stats_today'),
         title: t.stat_today,
-        metrics: <_Metric>[
-          (
-            icon: Icons.schedule_outlined,
-            label: t.stat_metric_time,
-            value: formatStatTime(book.todayMs),
-            key: 'fushi_reader_stats_today_time',
-          ),
-          _amountMetric(
-            chars: book.todayChars,
-            pages: book.todayPages,
-            key: 'fushi_reader_stats_today_chars',
-          ),
-          (
-            icon: Icons.manage_search_outlined,
-            label: t.stat_lookup,
-            value: '${book.todayLookups}',
-            key: 'fushi_reader_stats_today_lookups',
-          ),
-          (
-            icon: FushiIcons.ankiCard,
-            label: t.stat_mined,
-            value: '${book.todayCards}',
-            key: 'fushi_reader_stats_today_cards',
-          ),
-        ],
-      ),
-      ReaderPanelCard(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            ReaderPanelSectionLabel(
-              t.reader_stats_last_7_days,
-              padding: const EdgeInsets.only(bottom: 12),
+        child: _MetricCells(
+          singleRow: true,
+          metrics: <_Metric>[
+            (
+              label: t.stat_metric_time,
+              value: formatStatTime(book.todayMs),
+              key: 'fushi_reader_stats_today_time',
             ),
-            // 书按字数画；漫画 / 视频的字数稀疏（只有 OCR / 字幕才有），按时长画。
-            _WeekChart(
-              days: book.last7Days,
-              byTime: widget.media != ReaderStatsMedia.book,
+            _amountMetric(
+              chars: book.todayChars,
+              pages: book.todayPages,
+              key: 'fushi_reader_stats_today_chars',
+            ),
+            (
+              label: t.stat_lookup,
+              value: '${book.todayLookups}',
+              key: 'fushi_reader_stats_today_lookups',
+            ),
+            (
+              label: t.stat_mined,
+              value: '${book.todayCards}',
+              key: 'fushi_reader_stats_today_cards',
             ),
           ],
         ),
       ),
-      _MetricSection(
+      _StatsGroup(
+        title: t.reader_stats_last_7_days,
+        // 书按字数画；漫画 / 视频的字数稀疏（只有 OCR / 字幕才有），按时长画。
+        child: _WeekChart(
+          days: book.last7Days,
+          byTime: widget.media != ReaderStatsMedia.book,
+        ),
+      ),
+      _StatsGroup(
         key: const ValueKey<String>('fushi_reader_stats_all'),
         title: video ? t.video_stats_video_total : t.reader_stats_book_total,
-        metrics: <_Metric>[
-          (
-            icon: Icons.schedule_outlined,
-            label: t.stat_metric_time,
-            value: formatStatTime(book.allMs),
-            key: 'fushi_reader_stats_all_time',
-          ),
-          _amountMetric(
-            chars: book.allChars,
-            pages: book.allPages,
-            key: 'fushi_reader_stats_all_chars',
-          ),
-        ],
+        child: _MetricCells(
+          metrics: <_Metric>[
+            (
+              label: t.stat_metric_time,
+              value: formatStatTime(book.allMs),
+              key: 'fushi_reader_stats_all_time',
+            ),
+            _amountMetric(
+              chars: book.allChars,
+              pages: book.allPages,
+              key: 'fushi_reader_stats_all_chars',
+            ),
+          ],
+        ),
       ),
-      _MetricSection(
-        title: video
-            ? t.video_stats_time_to_finish
-            : t.reader_stats_time_to_finish,
-        tone: ReaderPanelCardTone.tertiary,
-        metrics: _finishMetrics(session, book, pos),
-      ),
-      Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: FushiPressScale(
-          child: FushiTextButton.icon(
-            key: const ValueKey<String>('fushi_reader_stats_full'),
-            onPressed: widget.onOpenFullRecords,
-            icon: const FushiIcon(Icons.chevron_right, size: 18),
-            iconAlignment: IconAlignment.end,
-            label: Text(t.reader_stats_full_records_open),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: FushiPressScale(
+            child: FushiTextButton.icon(
+              key: const ValueKey<String>('fushi_reader_stats_full'),
+              onPressed: widget.onOpenFullRecords,
+              icon: const FushiIcon(FushiIcons.chevronRight, size: 18),
+              iconAlignment: IconAlignment.end,
+              label: Text(t.reader_stats_full_records_open),
+            ),
           ),
         ),
       ),
     ];
-    final Widget body = FushiEntranceScope(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            for (int i = 0; i < blocks.length; i++) ...<Widget>[
-              if (i > 0) const SizedBox(height: 12),
-              readerPanelStagger(i, blocks[i]),
-            ],
-          ],
+    return ReaderSideSheet(
+      title: t.media_stats_title,
+      scrollable: false,
+      onClose: widget.onClose ?? () => Navigator.of(context).maybePop(),
+      child: FushiEntranceScope(
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final bool pinned =
+                constraints.maxHeight >= kReaderStatsPinnedHeroMinHeight;
+            final Widget scroll = SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                kReaderPanelInset,
+                pinned ? 0 : 4,
+                kReaderPanelInset,
+                24,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (!pinned) ...<Widget>[hero, const SizedBox(height: 12)],
+                  for (final (int i, Widget block) in blocks.indexed)
+                    readerPanelStagger(i + 1, block),
+                ],
+              ),
+            );
+            if (!pinned) return scroll;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    kReaderPanelInset,
+                    4,
+                    kReaderPanelInset,
+                    12,
+                  ),
+                  child: hero,
+                ),
+                Expanded(child: scroll),
+              ],
+            );
+          },
         ),
       ),
-    );
-    if (!widget.showHeader) return body;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      video ? t.video_stats_title : t.reader_stats_title,
-                      key: const ValueKey<String>('fushi_side_sheet_title'),
-                      style: theme.textTheme.titleLarge,
-                    ),
-                    if (widget.bookTitle.trim().isNotEmpty)
-                      Text(
-                        widget.bookTitle,
-                        style: muted,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                  ],
-                ),
-              ),
-              Semantics(
-                identifier: 'fushi.reader.side_sheet.close',
-                child: FushiIconButtonControl(
-                  key: const ValueKey<String>('fushi_reader_stats_close'),
-                  icon: const FushiIcon(Icons.close),
-                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                  onPressed: () => Navigator.of(context).maybePop(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(child: body),
-      ],
     );
   }
 }
 
-/// 有色卡（emphasis / tertiary）内的小标题：取卡面前景色，不用 primary（饱和
-/// 色块上 primary 字对比不足）；中性卡与 Apple 走共享 [ReaderPanelSectionLabel]。
-Widget _cardHeading(
-  BuildContext context,
-  String label,
-  ReaderPanelCardTone tone, {
-  EdgeInsets padding = EdgeInsets.zero,
-}) {
-  if (ReaderPanelSkin.of(context).resolveTone(tone) ==
-      ReaderPanelCardTone.neutral) {
-    return ReaderPanelSectionLabel(label, padding: padding);
-  }
-  final ThemeData theme = Theme.of(context);
-  return Padding(
-    padding: padding,
-    child: Text(
-      label,
-      style: theme.textTheme.labelLarge?.copyWith(
-        color: ReaderPanelCard.foregroundFor(
-          context,
-          tone,
-        ).withValues(alpha: 0.8),
-        fontWeight: FontWeight.w700,
+/// 一组：小标题 + 中性卡。
+class _StatsGroup extends StatelessWidget {
+  const _StatsGroup({
+    super.key,
+    required this.title,
+    required this.child,
+    this.padding = const EdgeInsets.fromLTRB(14, 12, 14, 12),
+    this.first = false,
+  });
+
+  final String title;
+  final Widget child;
+  final EdgeInsets padding;
+
+  /// 第一组离主色块近一点。
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      ReaderPanelSectionLabel(
+        title,
+        padding: EdgeInsets.fromLTRB(4, first ? 4 : 16, 4, 7),
       ),
-    ),
+      ReaderPanelCard(padding: padding, child: child),
+    ],
   );
 }
 
-/// 本次阅读 hero：Display 级实时秒表 + 计时态 + 形状变形的暂停 / 继续键，下挂
-/// 本次字数 / 字时两个大数字。
-///
-/// M3E 是 primaryContainer 饱和大色块（[ReaderPanelCardTone.emphasis]），Apple
-/// 是分组卡 + 强调色按钮。颜色全部取当前主题，歌词模式注入的封面取色主题照样生效。
-/// hero 下挂的一个读数（值 + 单位）。
+/// 主色块下挂的一个读数（值 + 单位）。
 typedef _Reading = ({String key, String value, String unit});
 
+/// 本次阅读主色块：计时态 + 秒表 + 形状变形的暂停 / 继续键，下挂两个读数。
+///
+/// 颜色全部取当前主题，歌词模式注入的封面取色主题照样生效。
 class _SessionHero extends StatelessWidget {
   const _SessionHero({
     required this.session,
@@ -807,102 +727,91 @@ class _SessionHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme cs = theme.colorScheme;
-    const ReaderPanelCardTone tone = ReaderPanelCardTone.emphasis;
-    final Color onSurface = ReaderPanelCard.foregroundFor(context, tone);
-    // 有色卡上取卡面前景的淡色；Apple 不画彩色卡（按中性卡取次要文字色）。
-    final Color subtle =
-        ReaderPanelSkin.of(context).resolveTone(tone) ==
-            ReaderPanelCardTone.neutral
-        ? FushiRoleColors.of(context).secondaryLabel
-        : cs.onPrimaryContainer.withValues(alpha: 0.72);
-    final Color dot = session.active
-        ? FushiRoleColors.of(context).accent
-        : subtle;
-    final Duration fade = fushiMotionDuration(context, FushiMotion.short);
-    // 单位取自带数字的现有文案（17 种语言都是「$n 单位」形态），不新增 i18n key。
-    return ReaderPanelCard(
+    final FushiTypography type = context.fushiType;
+    final Color fg = ReaderPanelHero.foregroundOf(context);
+    final Color secondary = ReaderPanelHero.secondaryOf(context);
+    final String state = session.active
+        ? t.reader_stats_clock_running
+        : t.reader_stats_clock_paused;
+    return ReaderPanelHero(
       key: const ValueKey<String>('fushi_reader_stats_hero'),
-      tone: tone,
-      padding: const EdgeInsets.fromLTRB(20, 16, 16, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      headline: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  title,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: subtle,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+          AnimatedSwitcher(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: <Widget>[...previous, if (current != null) current],
+            ),
+            child: Text(
+              '$title · $state',
+              key: ValueKey<String>(
+                'fushi_reader_stats_state_${session.active}',
               ),
-              AnimatedContainer(
-                duration: fade,
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 6),
-              AnimatedSwitcher(
-                duration: fade,
-                child: Text(
-                  session.active
-                      ? t.reader_stats_clock_running
-                      : t.reader_stats_clock_paused,
-                  key: ValueKey<String>(
-                    'fushi_reader_stats_state_${session.active}',
-                  ),
-                  style: theme.textTheme.labelLarge?.copyWith(color: subtle),
-                ),
-              ),
-            ],
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodySmall.copyWith(color: secondary),
+            ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: ReaderStatNumber(
-                    key: const ValueKey<String>('fushi_reader_stats_clock'),
-                    value: formatStatClock(session.durationMs),
-                    color: onSurface,
-                  ),
-                ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: FushiCounterText(
+              formatStatClock(session.durationMs),
+              key: const ValueKey<String>('fushi_reader_stats_clock'),
+              style: type.displaySmall.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w700,
+                height: 1.15,
               ),
-              const SizedBox(width: 12),
-              Semantics(
-                identifier: 'fushi.reader.stats.toggle_pause',
-                child: _SessionPauseButton(
-                  key: const ValueKey<String>('fushi_reader_stats_pause'),
-                  active: session.active,
-                  onPressed: onTogglePause,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 28,
-            runSpacing: 12,
-            children: <Widget>[
-              for (final _Reading r in readings)
-                ReaderStatNumber(
-                  key: ValueKey<String>(r.key),
-                  value: r.value,
-                  unit: r.unit,
-                  color: onSurface,
-                  large: false,
-                ),
-            ],
+            ),
           ),
         ],
       ),
+      trailing: Semantics(
+        identifier: 'fushi.reader.stats.toggle_pause',
+        child: _SessionPauseButton(
+          key: const ValueKey<String>('fushi_reader_stats_pause'),
+          active: session.active,
+          onPressed: onTogglePause,
+        ),
+      ),
+      footer: <Widget>[
+        // 两个读数挨着排（不两端对齐）；大字号放不下就折行。
+        Wrap(
+          spacing: 26,
+          runSpacing: 4,
+          children: <Widget>[
+            for (final _Reading r in readings)
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: <Widget>[
+                    FushiCounterText(
+                      r.value,
+                      key: ValueKey<String>(r.key),
+                      style: type.titleLarge.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      r.unit,
+                      style: type.bodySmall.copyWith(color: secondary),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -916,20 +825,23 @@ class _SessionPauseButton extends StatelessWidget {
     required this.onPressed,
   });
 
+  static const double _size = 50;
+
   final bool active;
   final VoidCallback onPressed;
 
   String get _tooltip =>
       active ? t.reader_stats_clock_pause : t.reader_stats_clock_resume;
 
-  IconData get _icon => active ? Icons.pause_rounded : Icons.play_arrow_rounded;
+  IconData get _icon => active ? FushiIcons.pause : FushiIcons.play;
 
   @override
   Widget build(BuildContext context) => FushiSkinSwitch(
     material: _buildMaterial,
     apple: (_) => FushiPressScale(
       child: FushiIconButtonControl.filled(
-        icon: FushiIcon(_icon),
+        icon: FushiIcon(_icon, fill: 1),
+        constraints: const BoxConstraints.tightFor(width: _size, height: _size),
         tooltip: _tooltip,
         onPressed: onPressed,
       ),
@@ -952,7 +864,8 @@ class _SessionPauseButton extends StatelessWidget {
         icon,
         key: ValueKey<IconData>(icon),
         color: cs.onPrimary,
-        size: 28,
+        size: 26,
+        fill: 1,
       ),
     );
     return FushiPressScale(
@@ -969,12 +882,12 @@ class _SessionPauseButton extends StatelessWidget {
             curve: FushiMotion.release,
             builder: (BuildContext context, double pill, Widget? child) {
               final OutlinedBorder shape = FushiMorphBorder(
-                radius: 16,
+                radius: 17,
                 startPill: pill,
                 endPill: pill,
               );
               return SizedBox.square(
-                dimension: 56,
+                dimension: _size,
                 child: DecoratedBox(
                   decoration: ShapeDecoration(color: cs.primary, shape: shape),
                   child: Material(
@@ -997,343 +910,347 @@ class _SessionPauseButton extends StatelessWidget {
   }
 }
 
-/// 阅读位置卡：本章 / 全书两行，两行百分比同一字级；M3E 下是
-/// tertiaryContainer 色块 + 波浪进度，Apple 下分组卡 + 细线进度。
-/// 位置卡的一行：标签 + 当前 / 总数 + 「当前 / 总数」文案的格式化（单位随媒体）。
+/// 位置卡的一行：标签 + 当前 / 总数 + 「当前 / 总数」文案的格式化（单位随媒体）+
+/// 预计还需时长（null = 估不出，不显示）。
 typedef _PositionSpec = ({
   String label,
   int? current,
   int? total,
-  String keyPrefix,
+  String keySuffix,
   String Function(int current, int total) text,
+  int? remainingMs,
 });
 
-class _PositionCard extends StatelessWidget {
-  const _PositionCard({required this.title, required this.rows});
+class _PositionRows extends StatelessWidget {
+  const _PositionRows({required this.rows});
 
-  final String title;
   final List<_PositionSpec> rows;
 
   @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      for (final (int i, _PositionSpec row) in rows.indexed) ...<Widget>[
+        if (i > 0) const FushiDividerControl(height: 1),
+        _PositionRow(row),
+      ],
+    ],
+  );
+}
+
+/// 位置一行：`本章 … 92%` / 进度条 / `6,038 / 6,596 字 … 还需 1 分钟`。两行的百分比
+/// 同一字级：并排比较的读数字号不一会被读成「排版出错」（2026-10-09 反馈）。
+class _PositionRow extends StatelessWidget {
+  const _PositionRow(this.row);
+
+  final _PositionSpec row;
+
+  @override
   Widget build(BuildContext context) {
-    const ReaderPanelCardTone tone = ReaderPanelCardTone.tertiary;
-    return ReaderPanelCard(
-      tone: tone,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+    final FushiTypography type = context.fushiType;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final double? ratio = readerProgressRatio(
+      current: row.current,
+      total: row.total,
+    );
+    final int? remainingMs = row.remainingMs;
+    final TextStyle small = type.bodySmall.copyWith(
+      color: roles.secondaryLabel,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 11),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _cardHeading(
-            context,
-            title,
-            tone,
-            padding: const EdgeInsets.only(bottom: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  row.label,
+                  style: type.bodyMedium.copyWith(color: roles.label),
+                ),
+              ),
+              const SizedBox(width: 12),
+              FushiCounterText(
+                ratio == null ? '—' : '${(ratio * 100).round()}%',
+                key: ValueKey<String>(
+                  'fushi_reader_stats_${row.keySuffix}_pct',
+                ),
+                style: _valueStyle(context),
+              ),
+            ],
           ),
-          for (int i = 0; i < rows.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(height: 16),
-            _PositionRow(
-              label: rows[i].label,
-              current: rows[i].current,
-              total: rows[i].total,
-              keyPrefix: rows[i].keyPrefix,
-              text: rows[i].text,
-              tone: tone,
-            ),
-          ],
+          const SizedBox(height: 7),
+          // 平直条：两行叠在一张小卡里，波浪会抢过数字（设计稿）。
+          FushiLinearProgressIndicator(
+            key: ValueKey<String>('fushi_reader_stats_${row.keySuffix}_bar'),
+            value: ratio ?? 0,
+            minHeight: 5,
+            wavy: false,
+            // 墨水屏的 secondaryContainer 就是纸色，轨道会看不见。
+            backgroundColor: isEinkTheme(context)
+                ? roles.accent.withValues(alpha: 0.3)
+                : null,
+            borderRadius: const BorderRadius.all(Radius.circular(3)),
+            semanticsLabel: row.label,
+            semanticsValue: ratio == null ? null : '${(ratio * 100).round()}%',
+          ),
+          const SizedBox(height: 6),
+          // 大字号 / 长译文一行放不下时「还需」折到下一行。
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
+            children: <Widget>[
+              Text(
+                ratio == null ? '—' : row.text(row.current!, row.total!),
+                key: ValueKey<String>(
+                  'fushi_reader_stats_${row.keySuffix}_text',
+                ),
+                style: small,
+              ),
+              if (remainingMs != null)
+                Text(
+                  t.reader_stats_time_left(time: formatStatTime(remainingMs)),
+                  key: ValueKey<String>(
+                    'fushi_reader_stats_finish_${row.keySuffix}',
+                  ),
+                  style: small,
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
 }
 
-/// 一个指标：图标 + 读数 + 标签，[key] 挂在读数 Text 上（测试 / 探针用）。
-typedef _Metric = ({IconData icon, String label, String value, String key});
+/// 卡内读数（百分比 / 今日 / 累计）的字样。
+TextStyle _valueStyle(BuildContext context) =>
+    context.fushiType.titleMedium.copyWith(
+      color: FushiRoleColors.of(context).label,
+      fontWeight: FontWeight.w700,
+      height: 1.3,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
 
-/// 指标卡网格的列数（纯函数，便于测试）：宽 ≥ 520 且指标多于 2 个时 4 列，否则
-/// 2 列。右侧栏（400）与窄屏底板（360~520）都是 2 列；宽底板 4 列一行排下。
-int readerStatMetricColumns(double width, int count) =>
-    width >= 520 && count > 2 ? 4 : 2;
+/// 一个指标：读数 + 标签，[key] 挂在读数 Text 上（测试 / 探针用）。
+typedef _Metric = ({String label, String value, String key});
 
-/// 指标卡网格：按可用宽自适应列数（[readerStatMetricColumns]），卡片等宽、行内
-/// 等高（[IntrinsicHeight]），读数长到放不下时缩字而不截断。
-class _MetricSection extends StatelessWidget {
-  const _MetricSection({
-    super.key,
-    required this.title,
-    required this.metrics,
-    this.tone = ReaderPanelCardTone.neutral,
-  });
+/// 一张卡里的几个指标。[singleRow] 时按各自自然宽排成一行、两端对齐（今日四格）；
+/// 一行真放不下（大字号、长译文）或不要求单行（累计两格）时排成等宽两列。
+class _MetricCells extends StatelessWidget {
+  const _MetricCells({required this.metrics, this.singleRow = false});
 
-  final String title;
+  static const double _gap = 12;
+
   final List<_Metric> metrics;
-  final ReaderPanelCardTone tone;
+  final bool singleRow;
 
   @override
   Widget build(BuildContext context) {
-    const double gap = 8;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final TextStyle value = _valueStyle(context);
+    final TextStyle label = context.fushiType.bodySmall.copyWith(
+      color: FushiRoleColors.of(context).secondaryLabel,
+    );
+    Widget cell(_Metric m) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        ReaderPanelSectionLabel(
-          title,
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            m.value,
+            key: ValueKey<String>(m.key),
+            maxLines: 1,
+            style: value,
+          ),
         ),
-        LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final int columns = readerStatMetricColumns(
-              constraints.maxWidth,
-              metrics.length,
-            );
-            final List<Widget> rows = <Widget>[];
-            for (int start = 0; start < metrics.length; start += columns) {
-              final int end = (start + columns).clamp(0, metrics.length);
-              rows.add(
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (int i = start; i < start + columns; i++) ...<Widget>[
-                        if (i > start) const SizedBox(width: gap),
-                        Expanded(
-                          child: i < end
-                              ? _MetricTile(metric: metrics[i], tone: tone)
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (int r = 0; r < rows.length; r++) ...<Widget>[
-                  if (r > 0) const SizedBox(height: gap),
-                  rows[r],
-                ],
-              ],
-            );
-          },
-        ),
+        Text(m.label, style: label),
       ],
     );
-  }
-}
-
-class _MetricTile extends StatelessWidget {
-  const _MetricTile({required this.metric, required this.tone});
-
-  final _Metric metric;
-  final ReaderPanelCardTone tone;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FushiRoleColors roles = FushiRoleColors.of(context);
-    final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    final bool tinted =
-        ReaderPanelSkin.of(context).resolveTone(tone) !=
-        ReaderPanelCardTone.neutral;
-    final Color accent = tinted ? fg : roles.accent;
-    final Color label = tinted
-        ? fg.withValues(alpha: 0.75)
-        : roles.secondaryLabel;
-    return ReaderPanelCard(
-      tone: tone,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          FushiIcon(metric.icon, size: 20, color: accent),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              metric.value,
-              key: ValueKey<String>(metric.key),
-              maxLines: 1,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                color: fg,
-                fontWeight: FontWeight.w700,
-                height: 1.1,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        if (singleRow &&
+            _naturalWidth(context, value, label) <= constraints.maxWidth) {
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[for (final _Metric m in metrics) cell(m)],
+          );
+        }
+        return Column(
+          children: <Widget>[
+            for (int i = 0; i < metrics.length; i += 2) ...<Widget>[
+              if (i > 0) const SizedBox(height: _gap),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(child: cell(metrics[i])),
+                  const SizedBox(width: _gap),
+                  Expanded(
+                    child: i + 1 < metrics.length
+                        ? cell(metrics[i + 1])
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            metric.label,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(color: label),
-          ),
-        ],
-      ),
+            ],
+          ],
+        );
+      },
     );
   }
+
+  /// 各格自然宽之和 + 最小间距。
+  double _naturalWidth(BuildContext context, TextStyle value, TextStyle label) {
+    final TextStyle base = DefaultTextStyle.of(context).style;
+    final TextPainter painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    double widthOf(String text, TextStyle style) {
+      painter
+        ..text = TextSpan(text: text, style: base.merge(style))
+        ..layout();
+      return painter.width;
+    }
+
+    double total = _gap * (metrics.length - 1);
+    for (final _Metric m in metrics) {
+      total += math
+          .max(widthOf(m.value, value), widthOf(m.label, label))
+          .ceilToDouble();
+    }
+    painter.dispose();
+    return total;
+  }
 }
 
-/// 近 7 天每日字数迷你柱状图：复用统计中心的 [StatBarChartPainter]（同一纵轴
-/// 刻度 / 横轴标签口径）与 [StatChartEntrance]（柱高进场，减弱动态效果时直接到位）。
+/// 近 7 天迷你柱状图：七根柱子，柱上直接标数值、没数据的日子只留一道底线，末柱是
+/// 今天（[ReaderBookStatTotals] 的约定）用强调色。没有坐标轴；柱高进场走
+/// [StatChartEntrance]（减弱动态效果时直接到位）。
 class _WeekChart extends StatelessWidget {
   const _WeekChart({required this.days, this.byTime = false});
+
+  static const double _maxBarHeight = 58;
+  static const double _minBarHeight = 3;
+  static const double _barWidth = 24;
 
   final List<ReaderBookDayStat> days;
 
   /// 按时长画（漫画 / 视频）；false = 按字数（书）。
   final bool byTime;
 
+  int _valueOf(ReaderBookDayStat d) => byTime ? d.ms : d.chars;
+
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool empty = days.every(
-      (ReaderBookDayStat d) => (byTime ? d.ms : d.chars) <= 0,
+    final FushiTypography type = context.fushiType;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final int peak = days.fold<int>(
+      0,
+      (int m, ReaderBookDayStat d) => math.max(m, _valueOf(d)),
     );
-    if (empty) {
-      return SizedBox(
-        height: 48,
-        child: Center(
-          child: Text(
-            t.stat_no_data,
-            key: const ValueKey<String>('fushi_reader_stats_week_empty'),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+    if (peak <= 0) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          t.stat_no_data,
+          key: const ValueKey<String>('fushi_reader_stats_week_empty'),
+          textAlign: TextAlign.center,
+          style: type.bodyMedium.copyWith(color: roles.secondaryLabel),
         ),
       );
     }
-    final List<StatDayData> data = <StatDayData>[
-      for (final ReaderBookDayStat d in days)
-        StatDayData(dateKey: d.dateKey)
-          ..chars = d.chars
-          ..ms = d.ms,
-    ];
-    final TextStyle labelStyle = theme.textTheme.labelSmall!.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    return SizedBox(
+    return StatChartEntrance(
       key: const ValueKey<String>('fushi_reader_stats_week_chart'),
-      height: 128,
-      child: StatChartEntrance(
-        replayKey: Object.hashAll(
-          days.map((ReaderBookDayStat d) => byTime ? d.ms : d.chars),
-        ),
-        builder: (BuildContext context, double progress) => CustomPaint(
-          size: Size.infinite,
-          painter: StatBarChartPainter(
-            textScaler: MediaQuery.textScalerOf(context),
-            data: data,
-            progress: progress,
-            labelEvery: 2,
-            valueOf: byTime ? statMsValue : statCharsValue,
-            axisScaleOf: byTime ? statDurationAxisScale : statCountAxisScale,
-            barColor: FushiRoleColors.of(context).accent,
-            barRadius: Radius.circular(
-              ReaderPanelSkin.of(context).chartBarRadius,
+      replayKey: Object.hashAll(days.map(_valueOf)),
+      builder: (BuildContext context, double progress) => Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          for (final (int i, ReaderBookDayStat d) in days.indexed) ...<Widget>[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: _bar(
+                context,
+                d,
+                today: i == days.length - 1,
+                height: math.max(
+                  _minBarHeight,
+                  _valueOf(d) / peak * _maxBarHeight * progress,
+                ),
+              ),
             ),
-            labelColor: theme.colorScheme.onSurfaceVariant,
-            labelStyle: labelStyle,
-          ),
-        ),
+          ],
+        ],
       ),
     );
   }
-}
 
-/// 阅读位置一行：`本章 / 1,842 / 4,930 字 … 37%` + 统一进度条
-/// （[ReaderPanelProgress]：M3E 波浪 / Apple 细线）。本章与全书两行的百分比同一
-/// 字级（headlineMedium）：两个读数并排比较，字号不一会被读成「全书更重要 / 排版
-/// 出错」（2026-10-09 反馈：「本章 42%」与「全书 7%」字号不一致）。
-class _PositionRow extends StatelessWidget {
-  const _PositionRow({
-    required this.label,
-    required this.current,
-    required this.total,
-    required this.keyPrefix,
-    required this.text,
-    required this.tone,
-  });
-
-  final String label;
-  final int? current;
-  final int? total;
-  final String keyPrefix;
-  final String Function(int current, int total) text;
-  final ReaderPanelCardTone tone;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
-    final double? ratio = readerProgressRatio(current: current, total: total);
-    final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    final Color secondary = skin.toneSecondary(fg);
-    final bool tertiaryCard =
-        skin.resolveTone(tone) == ReaderPanelCardTone.tertiary;
-    final Color? progressColor = tertiaryCard
-        ? theme.colorScheme.tertiary
-        : null;
-    // 轨道取卡面前景的淡色：secondaryContainer 在 tertiaryContainer 卡面上几乎
-    // 看不见（2026-10-09 反馈截图：只剩一截悬空的波浪）。
-    final Color? trackColor = tertiaryCard ? fg.withValues(alpha: 0.16) : null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: <Widget>[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    label,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    ratio == null ? '—' : text(current!, total!),
-                    key: ValueKey<String>(
-                      'fushi_reader_stats_${keyPrefix}_text',
-                    ),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: secondary,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+  Widget _bar(
+    BuildContext context,
+    ReaderBookDayStat day, {
+    required bool today,
+    required double height,
+  }) {
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Radius top = Radius.circular(
+      ReaderPanelSkin.of(context).chartBarRadius,
+    );
+    final bool eink = isEinkTheme(context);
+    final int value = _valueOf(day);
+    final TextStyle style = context.fushiType.labelSmall.copyWith(
+      color: today ? roles.label : roles.secondaryLabel,
+      fontWeight: today ? FontWeight.w700 : null,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    Widget label(String text, {Key? key}) => FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, key: key, maxLines: 1, style: style),
+    );
+    return MergeSemantics(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (value > 0) ...<Widget>[
+            label(
+              byTime
+                  ? formatStatDurationAxis(value)
+                  : formatStatCharsAxis(value),
+              key: ValueKey<String>('fushi_reader_stats_week_${day.dateKey}'),
+            ),
+            const SizedBox(height: 3),
+          ],
+          Container(
+            width: _barWidth,
+            height: height,
+            decoration: BoxDecoration(
+              // 今天实心；其余日子用淡一档的强调色，墨水屏没有中间色，画成空心。
+              color: today
+                  ? roles.accent
+                  : eink
+                  ? null
+                  : roles.accent.withValues(alpha: 0.5),
+              border: eink && !today ? Border.all(color: roles.accent) : null,
+              borderRadius: BorderRadius.vertical(
+                top: top,
+                bottom: const Radius.circular(3),
               ),
             ),
-            const SizedBox(width: 12),
-            ReaderStatNumber(
-              key: ValueKey<String>('fushi_reader_stats_${keyPrefix}_pct'),
-              value: ratio == null ? '—' : '${(ratio * 100).round()}%',
-              color: fg,
-              large: false,
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        ReaderPanelProgress(
-          key: ValueKey<String>('fushi_reader_stats_${keyPrefix}_bar'),
-          value: ratio ?? 0,
-          color: progressColor,
-          trackColor: trackColor,
-          semanticsLabel: label,
-        ),
-      ],
+          ),
+          const SizedBox(height: 6),
+          label(today ? t.home_today : _monthDay(day.dateKey)),
+        ],
+      ),
     );
   }
+
+  /// `2026-12-30` → `12-30`。
+  static String _monthDay(String dateKey) =>
+      dateKey.length >= 10 ? dateKey.substring(5) : dateKey;
 }

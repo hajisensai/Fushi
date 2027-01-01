@@ -12,8 +12,9 @@ import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.dart';
 
 /// 结果文件布局版本（= native `format::FORMAT_VERSION`）。v2 加了每拍重音段与 track_scale / 分离进度；
-/// v3 在文件尾加了分开的两段中频（lowMid / upperMid）。
-const int kMusicAudioAnalysisFormatVersion = 3;
+/// v3 在文件尾加了分开的两段中频（lowMid / upperMid）；v4 再加一段绝对响度（只给 native 的歌曲衔接选点用，
+/// 这里不取）。
+const int kMusicAudioAnalysisFormatVersion = 4;
 
 /// 仍能读的最老布局（v1：没有重音段，按中性值补）。
 const int kMusicAudioAnalysisOldestFormatVersion = 1;
@@ -149,6 +150,9 @@ class MusicAudioAnalysis implements LyricVisualizerAudio {
     if (bytes.length < (hasSplitMids ? midsStart + 2 * f : accentsEnd)) {
       return null;
     }
+    final int loudStart = _align4(midsStart + 2 * f);
+    final int loud = version >= 4 ? u32(60) : 0;
+    if (loud > 0 && bytes.length < loudStart + loud) return null;
     Uint8List? splitMid(int i) => hasSplitMids
         ? Uint8List.sublistView(
             bytes,

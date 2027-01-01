@@ -9,10 +9,13 @@ const Duration kUpdatePerAttemptTimeout = Duration(seconds: 8);
 const Duration _kDownloadDiagnosticsInterval = Duration(milliseconds: 500);
 
 /// 多线程分片下载默认并发连接数（TODO-596）。clamp 1..[_kMaxDownloadConnections]。
-/// 镜像/GitHub 对象存储共享出口 IP 易触发 429/403 限流，4 是经验上「加速明显但不易被
-/// 限流」的折中；首版硬编码不暴露设置（YAGNI）。
+/// 8 条、切 16 片是用户 2027-01-01 定的。来源因并发限流（429）时那一片排回队尾退避
+/// 重试，不会拖垮整包（见 [SegmentedDownloader]）。硬编码，不暴露设置。
 const int _kDefaultDownloadConnections =
     SegmentedDownloader.kDefaultDownloadConcurrency;
+
+/// 每条连接平均分到几片：8 条连接切 16 片，先下完的接着领，不在末尾退成一条慢连接。
+const int _kDefaultPartsPerConnection = 2;
 
 /// 单个分片的最小字节数（默认 4 MiB）。文件 < 2*minSegment 时多线程无收益、反而多付
 /// 握手开销，门控退化单连接（见 [DownloadPlan.forConnections]）。
@@ -380,6 +383,7 @@ Future<File> downloadUpdateAsset({
   required List<String> candidateUrls,
   required UpdateDownloadOpen openUrl,
   int connectionCount = _kDefaultDownloadConnections,
+  int partsPerConnection = _kDefaultPartsPerConnection,
   int minSegmentBytes = _kDefaultMinSegmentBytes,
   String? pinnedCandidateUrl,
   void Function(double value)? onProgress,
@@ -429,6 +433,7 @@ Future<File> downloadUpdateAsset({
     candidateUrls: candidateUrls,
     openUrl: openUrl,
     connectionCount: connectionCount,
+    partsPerConnection: partsPerConnection,
     minSegmentBytes: minSegmentBytes,
     pinnedCandidateUrl: pinnedCandidateUrl,
     onProgress: reportProgress,
@@ -468,7 +473,8 @@ Future<File> _downloadUpdateAssetUncoalesced({
   required Directory updatesDir,
   required List<String> candidateUrls,
   required UpdateDownloadOpen openUrl,
-  int connectionCount = 1,
+  required int connectionCount,
+  required int partsPerConnection,
   int minSegmentBytes = _kDefaultMinSegmentBytes,
   String? pinnedCandidateUrl,
   void Function(double value)? onProgress,
@@ -541,12 +547,15 @@ Future<File> _downloadUpdateAssetUncoalesced({
       DownloadPlan.partCountForConnections(
             totalBytes: knownSize,
             connectionCount: connectionCount,
+            partsPerConnection: partsPerConnection,
             minPartBytes: minSegmentBytes,
           ) >
           1;
   // 探针结论同时喂给分片账本与单流退路：探针已经为某个来源白等过一次首字节超时，
   // 分片阶段与单流阶段都不再为它付第二次。
   DownloadSourceProbeReport? probe;
+  // 分片进度被作废、改走单流从头下：如实报给界面（「从头重下」），不装作全新下载。
+  bool segmentedProgressDiscarded = false;
   if (connectionCount > 1 &&
       sizePermitsSegmentation &&
       await _resumeOffsetForPart(
@@ -582,15 +591,21 @@ Future<File> _downloadUpdateAssetUncoalesced({
         openUrl: openUrl,
         metadata: segMetadata,
         connectionCount: connectionCount,
+        partsPerConnection: partsPerConnection,
         minSegmentBytes: minSegmentBytes,
         cancellation: cancellation,
         onProgress: onProgress,
         onDiagnostics: onDiagnostics,
+        onProgressDiscarded: () => segmentedProgressDiscarded = true,
       );
       if (segmented != null) return segmented;
-      // null = 门控退化或分片失败（分片半截已丢弃）：落下方单流逐个候选。
+      // null = 分不了片（分片半截已丢弃）：落下方单流逐个候选。
     } on UpdateDownloadCancelledException {
       rethrow;
+    } on _SegmentedUpdateStalledException catch (stalled) {
+      // 网络断了，已下的片留在盘上：报失败，下次从这里续。此时退单流只会把进度清零。
+      onSourceFailure?.call(candidateUrls.first, stalled.cause, stalled.stack);
+      Error.throwWithStackTrace(stalled.cause, stalled.stack);
     } catch (e, stack) {
       if (cancellation?.isCancelled ?? false) {
         throw const UpdateDownloadCancelledException();
@@ -598,6 +613,7 @@ Future<File> _downloadUpdateAssetUncoalesced({
       // 完整性错（大小 / sha256 不符，引擎已删坏档）：记一笔，走单流逐源重下。分片计划
       // 把多家来源的字节拼进同一个文件，认不出是哪家给了坏字节；只有逐源单流能把一个
       // 坏镜像隔离出来，让健康的来源把包下对。
+      segmentedProgressDiscarded = true;
       failures.add(
         UpdateDownloadAttemptFailure(
           url: candidateUrls.first,
@@ -646,6 +662,7 @@ Future<File> _downloadUpdateAssetUncoalesced({
         resumeOffset: resumeOffset,
         onProgress: onProgress,
         onDiagnostics: onDiagnostics,
+        restarted: segmentedProgressDiscarded,
       );
     } on Exception catch (e, stack) {
       // 只接业务失败（网络 / HTTP / 文件）：原生库加载失败（校验哈希走原生）换下一个镜像也一样，
@@ -776,7 +793,10 @@ Future<File> _downloadCandidateSingle({
     firstByteTimeout: _dlTimeouts.firstByte,
     bodyTimeout: _dlTimeouts.body,
     onMeta: (ResumableDownloadMetaInfo info) {
-      resumeOutcome = info.resumeOutcome;
+      resumeOutcome =
+          restarted && info.resumeOutcome == DownloadResumeOutcome.none
+          ? DownloadResumeOutcome.restartedFromZero
+          : info.resumeOutcome;
       if (info.resumeOutcome == DownloadResumeOutcome.restartedFromZero) {
         speedStartBytes = 0;
       }
@@ -866,7 +886,16 @@ File _segmentedPartFile(_UpdateDownloadStagingPaths stagingPaths) =>
 File _segmentedProgressFile(_UpdateDownloadStagingPaths stagingPaths) =>
     File('${stagingPaths.partFile.path}.segments.json');
 
-/// 丢弃分片路径的半截与进度（退单流前 / 换包后）。
+/// 分片下载因网络不通停下，已下的片仍然有效、留在盘上等下次续传（BUG-7087）。
+/// [cause] 是真正的网络错误，调用方原样抛给界面。
+class _SegmentedUpdateStalledException implements Exception {
+  const _SegmentedUpdateStalledException(this.cause, this.stack);
+  final Object cause;
+  final StackTrace stack;
+}
+
+/// 丢弃分片路径的半截与进度。只在它们**确实没用了**时调：来源分不了片、服务端换包。
+/// 网络不通不算，见 [_SegmentedUpdateStalledException]。
 Future<void> _discardSegmentedProgress(
   _UpdateDownloadStagingPaths stagingPaths,
 ) async {
@@ -917,9 +946,11 @@ Map<String, int> _updateSourcePreference(
 /// [probe] 是调用方按偏好档逐档并发做完的探针（[probeDownloadSources]），原样交给引擎
 /// 当选源账本的初始状态：连不上 / 分不了片的来源一开始就降档，每个来源最多付一次首字节
 /// 超时。偏好序里第一个回 206 的来源定下总长；各来源的校验子来自探针，没探到的由引擎在
-/// 各自首个 206 上记下。返回 null = 不适合 / 没成功分片，调用方退单流：
-/// 没有来源支持 Range、总长未知、切不出多片、某片所有来源与重试耗尽、下到一半服务端
-/// 换包。用户取消 → 抛 [UpdateDownloadCancelledException]，半截与进度留着下次续。
+/// 各自首个 206 上记下。返回 null = 分不了片，调用方退单流：没有来源支持 Range、总长
+/// 未知、切不出多片、下到一半服务端换包、还没收到任何字节就失败；已收的进度若因此作废，
+/// 先回调 [onProgressDiscarded]。已经收到字节后网络不通 → 抛
+/// [_SegmentedUpdateStalledException]，半截与进度留着下次续，不退单流。
+/// 用户取消 → 抛 [UpdateDownloadCancelledException]，同样留着。
 /// 完整性（大小 / sha256）不符 → 引擎删档并抛错。
 Future<File?> _downloadSegmented({
   required UpdateAsset asset,
@@ -932,26 +963,43 @@ Future<File?> _downloadSegmented({
   required UpdateDownloadOpen openUrl,
   required _UpdateDownloadMetadata? metadata,
   required int connectionCount,
+  required int partsPerConnection,
   required int minSegmentBytes,
+  required void Function() onProgressDiscarded,
   UpdateDownloadCancellation? cancellation,
   void Function(double value)? onProgress,
   UpdateDownloadDiagnosticsCallback? onDiagnostics,
 }) async {
+  Future<bool> hasSavedProgress() => SegmentedDownloader.hasSavedProgress(
+    _segmentedProgressFile(stagingPaths),
+  );
+  Future<void> discardProgress() async {
+    if (await hasSavedProgress()) onProgressDiscarded();
+    await _discardSegmentedProgress(stagingPaths);
+  }
+
   final List<String> probeOrder = <String>[...candidateUrls]
     ..sort(
       (String a, String b) =>
           (sourcePreference[a] ?? 0).compareTo(sourcePreference[b] ?? 0),
     );
   final String? probedUrl = probe.firstRangedIn(probeOrder);
-  if (probedUrl == null) return null; // 没有来源回 206：分不了片。
-  final RangedDownloadProbe probed = probe.ranged[probedUrl]!;
+  // 没有来源回 206。有来源明说不支持 Range、或盘上没有可续的片 → 分不了片，退单流。
+  // 只是此刻全连不上而盘上有上次的片 → 照原计划续，别把它们丢给从零开始的单流。
+  if (probedUrl == null &&
+      (probe.rangeUnsupported.isNotEmpty || !await hasSavedProgress())) {
+    await discardProgress();
+    return null;
+  }
+  final RangedDownloadProbe? probed = probe.ranged[probedUrl];
   final int? total =
-      probed.totalBytes ?? asset.sizeBytes ?? metadata?.sizeBytes;
+      probed?.totalBytes ?? asset.sizeBytes ?? metadata?.sizeBytes;
   if (total == null || total <= 0) return null;
   final DownloadPlan plan = DownloadPlan.forConnections(
     urls: candidateUrls,
     totalBytes: total,
     connectionCount: connectionCount,
+    partsPerConnection: partsPerConnection,
     minPartBytes: minSegmentBytes,
     sha256: asset.sha256Digest,
     version: version,
@@ -964,14 +1012,14 @@ Future<File?> _downloadSegmented({
     name: asset.name,
     url: asset.url,
     sizeBytes: asset.sizeBytes ?? total,
-    etag: probed.validator ?? metadata?.etag,
+    etag: probed?.validator ?? metadata?.etag,
     lastModified: metadata?.lastModified,
     sha256Digest: asset.sha256Digest,
   );
   await segMetadata.write(stagingPaths.metadataFile);
 
   // 诊断里的「来源」= 最近一次领片的那家（多来源并拉时随账本派片变化）。
-  String activeUrl = probedUrl;
+  String activeUrl = probedUrl ?? probeOrder.first;
   final Stopwatch stopwatch = Stopwatch()..start();
   var lastDiagnosticsMs = -_kDownloadDiagnosticsInterval.inMilliseconds;
   int? startedBytes;
@@ -1042,10 +1090,15 @@ Future<File?> _downloadSegmented({
     if (cancellation?.isCancelled ?? false) {
       throw const UpdateDownloadCancelledException();
     }
-    // 某片所有重试耗尽 / 服务端换包：丢掉分片半截，退单流整体重下。
+    if (e is SegmentedDownloadPartException &&
+        !e.sourcesUnusable &&
+        await hasSavedProgress()) {
+      throw _SegmentedUpdateStalledException(e.cause, stack);
+    }
+    // 来源分不了片 / 服务端换包 / 一个字节都没收到：丢掉分片半截，退单流整体重下。
     ErrorLogService.instance.log('UpdateChecker.segmentFailed', e, stack);
     debugPrint('[Fushi] segmented download failed, fall back single: $e');
-    await _discardSegmentedProgress(stagingPaths);
+    await discardProgress();
     return null;
   }
 

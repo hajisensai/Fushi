@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Beberapa folder tidak dapat dibaca: $paths",
   "srs_ankiconnect_hint": "Dengan modul ulasan aktif, alat AnkiConnect (Yomitan, asbplayer, dan lainnya) dapat memakai http://127.0.0.1:$port sebagai alamat AnkiConnect untuk menambahkan kartu langsung ke ulasan Fushi.",
   "srs_ankiconnect_title": "AnkiConnect untuk ulasan Fushi",
+  "srs_auto_reposition_hint": "Hanya berlaku untuk dek ulasan yang kartu barunya diurutkan menurut posisi. Sekitar 30 detik setelah kartu terakhir dibuat, kartu baru di dek itu diurutkan ulang menurut frekuensi dengan sumber yang sama seperti pengurutan manual; posisi yang diatur sendiri akan ditimpa. Terpisah dari pengaturan serupa untuk Anki.",
+  "srs_auto_reposition_title": "Urutkan ulang kartu baru menurut frekuensi secara otomatis setelah dibuat",
   "srs_browse_batch_actions": "Tindakan",
   "srs_browse_bury_toggle": "Kubur / batalkan kubur",
   "srs_browse_card_type_set": "Atur tipe kartu",

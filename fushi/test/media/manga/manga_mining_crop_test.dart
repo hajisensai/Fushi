@@ -113,12 +113,10 @@ void main() {
 
     test('有分镜 + 文本位置：分镜、所在分镜、外扩框齐全', () {
       final MangaCropSuggestions s = computeMangaCropSuggestions(
-        pageIndex: 3,
         pageSize: size,
         panels: panels,
         textRect: text,
       );
-      expect(s.pageIndex, 3);
       expect(s.pageSize, size);
       expect(s.panels, panels);
       expect(s.containingPanel, panels[0]);
@@ -128,7 +126,6 @@ void main() {
 
     test('没有分镜（模型不可用 / 条漫）：只有外扩框', () {
       final MangaCropSuggestions s = computeMangaCropSuggestions(
-        pageIndex: 0,
         pageSize: size,
         textRect: text,
       );
@@ -139,7 +136,6 @@ void main() {
 
     test('拿不到 OCR 位置：整页（什么框都不给）', () {
       final MangaCropSuggestions s = computeMangaCropSuggestions(
-        pageIndex: 0,
         pageSize: size,
         panels: panels,
       );
