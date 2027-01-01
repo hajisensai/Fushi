@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T09:10:52Z",
+ "generatedAt": "2027-01-01T09:15:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "25537e99654c1c74d5daf4462edf4779f0a41398",
-  "seq": 42024
+  "sha": "33d1cab03daca787fb8f20d46ece5b410d996807",
+  "seq": 42026
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "25537e99654c1c74d5daf4462edf4779f0a41398",
-  "headSeq": 42024,
+  "headSha": "33d1cab03daca787fb8f20d46ece5b410d996807",
+  "headSeq": 42026,
   "prs": [
+   6226,
    6225,
    6224,
    6223,
@@ -618,19 +619,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423455"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713217"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423405"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713212"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423405"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713212"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423405"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713212"
    }
   }
  },
@@ -2444,6 +2445,15 @@
    "mergedAt": "2027-01-01T09:00:26Z",
    "additions": 293,
    "deletions": 62,
+   "labels": []
+  },
+  "6226": {
+   "number": 6226,
+   "title": "fix(mining): 迟到的内容不再重复写卡，提交时重新给足送达时限（BUG-7039 后补）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T09:12:41Z",
+   "additions": 239,
+   "deletions": 60,
    "labels": []
   }
  }
