@@ -270,6 +270,24 @@ void main() {
     expect(note.deckId, store.defaultDeckId);
   });
 
+  test('制卡前按字段名手改的值落进复习卡，没改的照映射填（BUG-7052）', () async {
+    final Map<String, Object?> raw =
+        jsonDecode(_payload('雪', 'ゆき')) as Map<String, Object?>;
+    final MineOutcome out = await repoFor(_FakeAnki()).mineEntry(
+      rawPayloadJson: jsonEncode(<String, Object?>{
+        ...raw,
+        MiningRequestOverrides.wireKey: jsonEncode(<String, Object?>{
+          'fields': <String, String>{'MainDefinition': '手改的释义'},
+        }),
+      }),
+      context: bookContext(),
+    );
+    expect(out.result, MineResult.success);
+    final SrsNoteView note = await noteOf('雪', 'ゆき');
+    expect(note.field(fid('MainDefinition')), '手改的释义');
+    expect(note.field(fid('Expression')), '雪');
+  });
+
   test('附加作品的自定义标签：复习新卡也带上，覆写不带（BUG-6976）', () async {
     final Future<List<String>> Function(CardSourceLink)? previous =
         AnkiNoteComposer.workTagNames;
