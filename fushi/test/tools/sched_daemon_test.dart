@@ -2263,6 +2263,8 @@ void main() {
               waitMax: const Duration(minutes: 3),
               jobsMs: const <int>[20000, 281000],
             );
+            // It is sent away in a round of its own.
+            await _until(() => ended(jobs) > 0);
             // What stays is half of the batch's job and the 20 s: four minutes
             // at six times what they weigh. With the job that goes, whose kind
             // comes again, it is 32: enough where one is of use in 8 (BUG-7008).
