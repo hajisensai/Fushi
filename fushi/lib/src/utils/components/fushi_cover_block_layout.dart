@@ -664,8 +664,12 @@ class SliverFushiCoverBlocks extends StatelessWidget {
     this.layout,
     this.uniformAfterHero = false,
     this.hoverBleed = 0,
+    this.listKey,
     super.key,
   });
+
+  /// 挂在按行懒建的那个列表上，配 [rowOf] 把某一块滚进视口用。
+  final Key? listKey;
 
   /// 调用点 sliver 外两侧的页边距：悬停放大可以越进去，不再往行里额外留边
   /// （见 [computeFushiCoverBlockPlacement]）。
@@ -691,26 +695,35 @@ class SliverFushiCoverBlocks extends StatelessWidget {
   /// 行数上限（[fushiCoverBlockRowsCapped] 的口径）；排不下的条目不画。null = 全画。
   final int? maxRows;
 
+  /// 行宽 [width] 下的排布。
+  List<FushiCoverBlockRow> _rowsFor(double width) {
+    final List<FushiCoverBlockRow> plan = computeFushiCoverBlockPlacement(
+      width: width,
+      itemCount: itemCount,
+      layout: layout,
+      targetWidth: targetWidth,
+      spacing: spacing,
+      narrowTargetWidth: narrowTargetWidth,
+      isWideItem: isWideItem,
+      uniformAfterHero: uniformAfterHero,
+      hoverBleed: hoverBleed,
+    ).rows;
+    final int? cap = maxRows;
+    return cap == null ? plan : fushiCoverBlockRowsCapped(plan, cap);
+  }
+
+  /// 行宽 [width] 下第 [index] 块排在第几行；没画出来为 -1。
+  int rowOf(int index, double width) => _rowsFor(width).indexWhere(
+    (FushiCoverBlockRow row) =>
+        row.cells.any((FushiCoverBlockCell cell) => cell.index == index),
+  );
+
   @override
   Widget build(BuildContext context) {
     final ShellBlockArrangement arrangement = shellBlockArrangementOf(context);
     return FushiSliverWidthBuilder(
       builder: (BuildContext context, double width) {
-        final List<FushiCoverBlockRow> plan = computeFushiCoverBlockPlacement(
-          width: width,
-          itemCount: itemCount,
-          layout: layout,
-          targetWidth: targetWidth,
-          spacing: spacing,
-          narrowTargetWidth: narrowTargetWidth,
-          isWideItem: isWideItem,
-          uniformAfterHero: uniformAfterHero,
-          hoverBleed: hoverBleed,
-        ).rows;
-        final int? cap = maxRows;
-        final List<FushiCoverBlockRow> rows = cap == null
-            ? plan
-            : fushiCoverBlockRowsCapped(plan, cap);
+        final List<FushiCoverBlockRow> rows = _rowsFor(width);
         // 行高在排布里已经定死：滚动几何直接用它，不让 [SliverList] 按已建行的
         // 平均高推算总长——首行（加大块）进出缓存区时推算值会变，滚动条拇指跟着
         // 跳；宽度变了重排后已建行的旧偏移也不会再触发滚动位置修正。
@@ -721,6 +734,7 @@ class SliverFushiCoverBlocks extends StatelessWidget {
           total += extentOf(r);
         }
         return SliverVariedExtentList(
+          key: listKey,
           itemExtentBuilder: (int r, SliverLayoutDimensions _) =>
               r < rows.length ? extentOf(r) : null,
           delegate: _BlockRowsDelegate(
