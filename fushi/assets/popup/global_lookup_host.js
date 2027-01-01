@@ -1406,6 +1406,7 @@
       wrappedPost: null,
       // 点了「+」还没走完的提交标识（popup.js beginMineSubmission）。
       mineSubmissions: new Set(),
+      deliveryTimer: null,
       loaded: false,
       contentReady: false,
       revealReady: false,
@@ -1870,7 +1871,8 @@
   var deliveringRecords = new Map();
   var deliveringSeq = 0;
   var DELIVERING_ID_PREFIX = '__global-lookup-delivering-';
-  // 与宿主的送达上限（kMineDeliveryTimeout）同一个值：到点宿主已报失败，页面没有再留的理由。
+  // 与宿主的送达上限（kMineDeliveryTimeout）同一个值、同一个起点（藏起来时报 held，之后
+  // commit 两头都重新算）：到点宿主已报失败，页面没有再留的理由。
   var MINE_DELIVERY_TIMEOUT_MS = 45000;
   var DELIVERING_BRIDGES = new Set([
     'mineSubmission', 'duplicateCheck', 'overwriteTargetNoteId',
@@ -1890,6 +1892,10 @@
     }
     if (submission.phase === 'begin' && record.active) {
       record.mineSubmissions.add(submission.id);
+    } else if (submission.phase === 'commit') {
+      if (deliveringRecords.has(record.id)) {
+        armDeliveryTimeout(record);
+      }
     } else if (submission.phase === 'end') {
       record.mineSubmissions.delete(submission.id);
       if (!record.mineSubmissions.size && deliveringRecords.has(record.id)) {
@@ -1930,13 +1936,22 @@
     record.shell.style.pointerEvents = 'none';
     frameSources.delete(record.iframe);
     deliveringRecords.set(record.id, record);
-    setTimerSafe(function () {
+    armDeliveryTimeout(record);
+    record.mineSubmissions.forEach(function (id) {
+      postToHost('mineSubmission', [{ phase: 'held', id: id }], record.route);
+    });
+  }
+
+  function armDeliveryTimeout(record) {
+    clearTimerSafe(record.deliveryTimer);
+    record.deliveryTimer = setTimerSafe(function () {
       releaseDelivering(record);
     }, MINE_DELIVERY_TIMEOUT_MS);
   }
 
   function releaseDelivering(record) {
     if (deliveringRecords.delete(record.id)) {
+      clearTimerSafe(record.deliveryTimer);
       destroyRecord(record);
     }
   }

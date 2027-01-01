@@ -266,7 +266,7 @@ class _ConfirmRequest {
   final AppPopupBridgeHost? host;
 
   /// 一键「+」：内容迟迟不来时收尾的定时器（[kMineDeliveryTimeout]）。
-  Timer? deadline;
+  MineDeliveryDeadline? deadline;
 
   /// 一键「+」：是哪个词（`expression` / `reading`）。
   final Map<String, String> fields;
@@ -2896,6 +2896,7 @@ JSON.stringify((function(){
         final _ConfirmRequest? request = _confirmRequests[id];
         if (request == null) return;
         _settleOnSubmit(request, overwrite: raw['overwrite'] == true);
+        request.deadline?.restart();
       case 'end':
         final _ConfirmRequest? request = _confirmRequests[id];
         if (request == null || request.trip != null) return;
@@ -2917,18 +2918,16 @@ JSON.stringify((function(){
   }
 
   void _armDeliveryDeadline(String id, _ConfirmRequest request) {
-    request.deadline = Timer(kMineDeliveryTimeout, () {
-      // 已经到宿主手上的由宿主收尾，等页面说 end。
-      if (!identical(_confirmRequests[id], request) || request.claimed) return;
-      // 弹窗还开着：用户看得到按钮在转，也可能正在选覆盖哪张，不替他判失败。
-      if (!request.announced && request.run!.onScreen()) {
-        _armDeliveryDeadline(id, request);
-        return;
-      }
-      _forgetTap(id);
-      _closeUndelivered(request, failed: true);
-      _signalMinesDelivered();
-    });
+    request.deadline = MineDeliveryDeadline(
+      visible: () => !request.announced && request.run!.onScreen(),
+      onExpired: () {
+        // 已经到宿主手上的由宿主收尾，等页面说 end。
+        if (request.claimed) return;
+        _forgetTap(id);
+        _closeUndelivered(request, failed: true);
+        _signalMinesDelivered();
+      },
+    );
   }
 
   void _beginTapSubmission(String id, Map<dynamic, dynamic> raw) {

@@ -3974,6 +3974,10 @@ function flushTimers() {
   assert.strictEqual(shellsOf(document).length, 1, 'the card leaves the stack');
   assert.strictEqual(deliveringOf(document).length, 1, 'its page stays alive');
   assert.strictEqual(deliveringOf(document)[0].style.visibility, 'hidden');
+  const held = hostPostLog.filter((m) => m.handler === 'mineSubmission').at(-1);
+  assert.strictEqual(held.args[0].phase, 'held',
+    'the host restarts its deadline from the same moment');
+  assert.strictEqual(held.args[0].id, 'a1');
   // 关掉前发出的查重，回包仍回到这个页面。
   window.__fushiBridgeResolve(duplicateCheckId, 'false');
   assert.deepStrictEqual(iframe.contentWindow._bridgeResolved.at(-1),
@@ -4002,6 +4006,12 @@ function flushTimers() {
   const stuck = setup();
   stuck.post('mineSubmission', submission('begin'), 1);
   stuck.host.retainStack(['frame-0']);
+  // 藏起来之后才提交：两头都重新计时，旧的那个定时器作废。
+  const before = pendingTimers.find((t) => t.ms === 45000).id;
+  stuck.post('mineSubmission', submission('commit'), 2);
+  const after = pendingTimers.filter((t) => t.ms === 45000);
+  assert.strictEqual(after.length, 1);
+  assert.notStrictEqual(after[0].id, before);
   runTimers(45000);
   assert.strictEqual(deliveringOf(stuck.document).length, 0);
 

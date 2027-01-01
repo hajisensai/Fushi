@@ -11,5 +11,6 @@
   - 制卡结果能写成「没成、也没原因」的空值，弹窗关了就没人说。`MinePopupResult` 去掉无名构造：没成的只有「失败（必带原因）」「宿主已说过」「用户放弃」。
   - 应用内没有送达时限，应用外查词窗的嵌套卡被关时页面当场拆掉。两边共用 `kMineDeliveryTimeout`；`global_lookup_host.js` 把还在送内容的卡片藏起来，送完再拆。
   - 视频卡图字幕与画面时刻在组包后才取；回看卡片时漫画会提前关弹窗（判据收进两个宿主基类，标 `@nonVirtual`）。
+  - 送达时限收成 `MineDeliveryDeadline`：从提交或弹窗离开屏幕起给足一整段，应用外嵌套卡藏起来时报 `held` 让两头同一起点；应用外带标识却认领不到的内容一律拒收（`OverlayMineTickets.claimFor`），报过失败的卡不会再悄悄写进去。
   - 测试另见 `test/pages/mine_popup_result_mined_test.dart`、`test/pages/mining_review_keeps_popup_test.dart`、`test/lookup/global_lookup_host_test.mjs`、`test/pages/video_advanced_mining_wiring_guard_test.dart`。
 - **备注**：安卓应用外查词窗（`:popup` 进程）不提前关窗：窗口一关进程里就没有 Activity / 服务，系统可能冻结或杀掉它，卡会丢；那里仍等卡写完再关。真机未复测。
