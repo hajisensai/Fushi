@@ -1500,7 +1500,7 @@ class DictionaryPopupWebViewState
       size: prefs.popupNavSize / 100,
       groups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).toSet(),
       touch: isMobilePlatform,
-      scale: ref.read(appProvider).themeNotifier.appUiScale,
+      scale: ref.read(themeProvider).appUiScale,
     );
   }
 

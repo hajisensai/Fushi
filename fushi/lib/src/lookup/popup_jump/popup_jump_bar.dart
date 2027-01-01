@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 滚轮停多久才真正跳过去。
 const Duration kPopupJumpWheelSettle = Duration(milliseconds: 250);
@@ -54,7 +55,7 @@ class _JumpStyle implements FushiSkinStyle {
     required this.surface,
     required this.border,
     required this.radius,
-    required this.shadow,
+    required this.shadows,
   });
 
   factory _JumpStyle.of(BuildContext context) => fushiStyleBySkin<_JumpStyle>(
@@ -66,7 +67,7 @@ class _JumpStyle implements FushiSkinStyle {
         surface: eink ? scheme.surface : scheme.surfaceContainerHigh,
         border: eink ? scheme.onSurface : scheme.outlineVariant,
         radius: 22,
-        shadow: !eink,
+        shadows: eink ? const <BoxShadow>[] : _shadows(context),
       );
     },
     apple: () {
@@ -75,7 +76,7 @@ class _JumpStyle implements FushiSkinStyle {
         surface: apple.secondaryGroupedBackground,
         border: apple.separator,
         radius: 14,
-        shadow: true,
+        shadows: _shadows(context),
       );
     },
   );
@@ -84,7 +85,17 @@ class _JumpStyle implements FushiSkinStyle {
   final Color surface;
   final Color border;
   final double radius;
-  final bool shadow;
+
+  /// 空 = 没有阴影（墨水屏）。
+  final List<BoxShadow> shadows;
+
+  static List<BoxShadow> _shadows(BuildContext context) => <BoxShadow>[
+    BoxShadow(
+      color: FushiRoleColors.of(context).shadow.withValues(alpha: 0.18),
+      blurRadius: 8,
+      offset: const Offset(0, 2),
+    ),
+  ];
 }
 
 /// @design dual —— MD3：surfaceContainerHigh 全圆角胶囊；Apple：系统材质面板圆角 14；墨水屏走
@@ -641,15 +652,7 @@ class _PopupJumpBarState extends State<PopupJumpBar> {
           color: style.surface,
           borderRadius: corners,
           border: Border.all(color: style.border),
-          boxShadow: style.shadow
-              ? <BoxShadow>[
-                  BoxShadow(
-                    color: roles.shadow.withValues(alpha: 0.18),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
+          boxShadow: style.shadows,
         ),
         child: ClipRRect(borderRadius: corners, child: content),
       ),
@@ -734,7 +737,8 @@ class _DictionaryTabs extends StatefulWidget {
   State<_DictionaryTabs> createState() => _DictionaryTabsState();
 }
 
-class _DictionaryTabsState extends State<_DictionaryTabs> {
+class _DictionaryTabsState extends State<_DictionaryTabs>
+    with StateResourceScope<_DictionaryTabs> {
   final ScrollController _scroll = ScrollController();
 
   double get _extent =>
@@ -764,7 +768,7 @@ class _DictionaryTabsState extends State<_DictionaryTabs> {
   }
 
   void _revealCurrent({required bool animate}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted || !_scroll.hasClients || widget.state.dictIndex < 0) return;
       final ScrollPosition position = _scroll.position;
       final double start = widget.state.dictIndex * _extent;
@@ -915,7 +919,8 @@ class _JumpButton extends StatefulWidget {
   State<_JumpButton> createState() => _JumpButtonState();
 }
 
-class _JumpButtonState extends State<_JumpButton> {
+class _JumpButtonState extends State<_JumpButton>
+    with StateResourceScope<_JumpButton> {
   Timer? _hold;
   bool _repeated = false;
   bool _hovered = false;
@@ -958,7 +963,7 @@ class _JumpButtonState extends State<_JumpButton> {
     if (notify) {
       widget.onHolding?.call(false);
     } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) widget.onHolding?.call(false);
       });
     }
