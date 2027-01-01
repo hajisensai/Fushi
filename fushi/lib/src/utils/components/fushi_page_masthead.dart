@@ -161,22 +161,10 @@ class FushiMastheadSwitchHeadline extends InheritedWidget {
   const FushiMastheadSwitchHeadline({
     required this.headline,
     required super.child,
-    this.peers = false,
     super.key,
   });
 
   final bool headline;
-
-  /// 并列标题：各项都是这一页的标题（「浏览」的内容域 视频 / 漫画 / 书 / 游戏）——
-  /// 同字号、无「/」分隔，只用颜色标出当前项（墨水屏加下划线）。墨水屏没有页头大字
-  /// 形态，这一档在那里同样生效。
-  final bool peers;
-
-  static bool peersOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<FushiMastheadSwitchHeadline>()
-          ?.peers ??
-      false;
 
   static bool of(BuildContext context) =>
       context
@@ -186,7 +174,7 @@ class FushiMastheadSwitchHeadline extends InheritedWidget {
 
   @override
   bool updateShouldNotify(FushiMastheadSwitchHeadline oldWidget) =>
-      oldWidget.headline != headline || oldWidget.peers != peers;
+      oldWidget.headline != headline;
 }
 
 /// 手机 / 窄窗（MD3 含横屏手机，见 [FushiPageTitleMetrics.isCompact]）。
@@ -619,26 +607,6 @@ TextStyle fushiMastheadTitleStyle(
 /// 字面中心）都取这里，两边各取一档会让图标与标题上下错开。
 TextStyle fushiMastheadHeadlineStyle(BuildContext context) =>
     fushiMastheadTitleStyle(context, compact: true);
-
-/// 并列标题（[FushiMastheadSwitchHeadline.peers]）的字阶：字号取
-/// [FushiPageTitleMetrics.peersFontSize]，其余（字重、字距、用户的页面标题样式）同
-/// [fushiMastheadHeadlineStyle]。
-TextStyle fushiMastheadPeersStyle(BuildContext context) {
-  final TextStyle base = fushiMastheadHeadlineStyle(context);
-  final double target = FushiPageTitleMetrics.forCompact(
-    fushiMastheadCompact(context),
-  ).peersFontSize;
-  return base.copyWith(
-    fontSize:
-        (base.fontSize ?? FushiPageTitleMetrics.phone.titleFontSize) *
-        target /
-        FushiPageTitleMetrics.phone.titleFontSize,
-  );
-}
-
-/// 并列标题相邻两项的间距。
-double fushiMastheadPeersGap(BuildContext context) =>
-    fushiMastheadCompact(context) ? 20 : 26;
 
 /// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）未选项的字号：
 /// 选中项直接用页名字阶（[fushiMastheadTitleStyle]，与其它模块页的页名一模一样，
@@ -1114,57 +1082,6 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
   /// 那一项看着是选中的、却点不回去（BUG-4706）。默认 true：点当前项不回调。
   final bool selectedIsCurrent;
 
-  /// 并列标题（[FushiMastheadSwitchHeadline.peers]）。
-  Widget _buildPeers(BuildContext context) {
-    final TextStyle style = fushiMastheadPeersStyle(context);
-    final double gap = fushiMastheadPeersGap(context);
-    double natural = gap * (tabs.length - 1);
-    for (final LibrarySectionTab<T> tab in tabs) {
-      natural += fushiMastheadTextWidth(context, tab.label, style);
-    }
-    FushiHeaderCrampScope.maybeOf(context)?.reportTitleNaturalWidth(natural);
-    List<Widget> items(FushiTitleFit fit) => <Widget>[
-      for (final LibrarySectionTab<T> tab in tabs)
-        _MastheadSwitchItem(
-          // 宽窄档字号不同（[FushiPageTitleMetrics.peersFontSize]）：换档时字号要当帧
-          // 到位，跟着颜色一起补间会比上面算好的宽更大、越出。
-          key: ValueKey<(T, double?)>((tab.value, style.fontSize)),
-          label: tab.label,
-          labelKey: tab.labelKey,
-          selected: tab.value == selected,
-          selectedColor: fushiPageTitleColorOf(context),
-          idleColor: Theme.of(context).colorScheme.onSurfaceVariant,
-          underline: isEinkTheme(context),
-          wrap: fit.wrap,
-          fitScale: fit.scale,
-          style: style,
-          onTap: () {
-            if (!selectedIsCurrent || tab.value != selected) {
-              onChanged(tab.value);
-            }
-          },
-        ),
-    ];
-    // 与页名同一套让位（[FushiPageTitleMetrics.fitTitle]）：先整排缩字号（≤ 15%），
-    // 还放不下就折到下一行；不藏、不截断、不横滑。
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final FushiTitleFit fit = FushiPageTitleMetrics.fitTitle(
-          natural: natural,
-          room: constraints.maxWidth,
-        );
-        final double spacing = gap * fit.scale;
-        return fit.wrap
-            ? Wrap(spacing: spacing, children: items(fit))
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: spacing,
-                children: items(fit),
-              );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) {
@@ -1175,9 +1092,6 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
         fill: false,
         selectedIsCurrent: selectedIsCurrent,
       );
-    }
-    if (FushiMastheadSwitchHeadline.peersOf(context)) {
-      return _buildPeers(context);
     }
     final bool headline = FushiMastheadSwitchHeadline.of(context);
     final bool compact = fushiMastheadCompact(context) && !headline;
@@ -1211,6 +1125,9 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
         tabs[i].label,
         tabs[i].value == selected ? selectedStyle : idleStyle,
       );
+      if (tabs[i].badge > 0) {
+        natural += _MastheadTabBadge.extent(context, tabs[i].badgeText);
+      }
       if (i > 0) {
         natural +=
             fushiMastheadTextWidth(context, '/', separatorStyle) +
@@ -1230,6 +1147,8 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
       return _MastheadSwitchItem(
         label: tabs[i].label,
         labelKey: tabs[i].labelKey,
+        badge: tabs[i].badge > 0 ? tabs[i].badgeText : null,
+        badgeLabel: tabs[i].badgeLabel,
         selected: isSelected,
         selectedColor: selectedColor,
         wrap: wrap,
@@ -1323,16 +1242,15 @@ class _MastheadSwitchItem extends StatefulWidget {
     required this.onTap,
     this.wrap = false,
     this.fitScale = 1,
-    this.idleColor,
-    this.underline = false,
-    super.key,
+    this.badge,
+    this.badgeLabel,
   });
 
-  /// 未选中项的颜色；null = 正文色 26%（悬停 60%）。
-  final Color? idleColor;
+  /// 角标上的字；null 不画。
+  final String? badge;
 
-  /// 选中项加下划线（墨水屏的并列标题：不能只靠深浅区分）。
-  final bool underline;
+  /// 角标的完整读法，只进语义。
+  final String? badgeLabel;
 
   final String label;
   final Key? labelKey;
@@ -1364,9 +1282,24 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
     final Color onSurface = fushiMastheadPaletteOf(context).ink;
     final Color color = widget.selected
         ? widget.selectedColor
-        : widget.idleColor != null
-        ? (_hovered ? onSurface : widget.idleColor!)
         : onSurface.withValues(alpha: _hovered ? 0.6 : 0.26);
+    final String? badge = widget.badge;
+    final Widget label = Text(
+      widget.label,
+      key: widget.labelKey,
+      maxLines: widget.wrap ? null : 1,
+      softWrap: widget.wrap,
+      // 字距是定长、不经 textScaler：跟着字号一起缩，画出来才是上面算好的宽。
+      style: TextStyle(
+        letterSpacing: switch (widget.style.letterSpacing) {
+          final double spacing => spacing * widget.fitScale,
+          null => null,
+        },
+      ),
+      textScaler: widget.fitScale == 1
+          ? null
+          : _FitTextScaler(MediaQuery.textScalerOf(context), widget.fitScale),
+    );
     // 一个按钮一个语义节点：名称、选中、点按都挂在这一层，子树（文字、手势）
     // 不再各出节点，不靠 MergeSemantics 合并。
     return Semantics(
@@ -1374,7 +1307,9 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
       button: true,
       selected: widget.selected,
       inMutuallyExclusiveGroup: true,
-      label: widget.label,
+      label: badge == null
+          ? widget.label
+          : '${widget.label}, ${widget.badgeLabel ?? badge}',
       onTap: widget.onTap,
       excludeSemantics: true,
       child: Semantics(
@@ -1394,33 +1329,75 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
                 motion.effectsDefault.duration,
               ),
               curve: motion.effectsDefault.curve,
-              style: widget.style.copyWith(
-                color: color,
-                decoration: widget.underline && widget.selected
-                    ? TextDecoration.underline
-                    : null,
-                decorationColor: color,
-              ),
-              child: Text(
-                widget.label,
-                key: widget.labelKey,
-                maxLines: widget.wrap ? null : 1,
-                softWrap: widget.wrap,
-                // 字距是定长、不经 textScaler：跟着字号一起缩，画出来才是上面算好的宽。
-                style: TextStyle(
-                  letterSpacing: switch (widget.style.letterSpacing) {
-                    final double spacing => spacing * widget.fitScale,
-                    null => null,
-                  },
-                ),
-                textScaler: widget.fitScale == 1
-                    ? null
-                    : _FitTextScaler(
-                        MediaQuery.textScalerOf(context),
-                        widget.fitScale,
-                      ),
-              ),
+              style: widget.style.copyWith(color: color),
+              child: badge == null
+                  ? label
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: <Widget>[
+                        if (widget.wrap) Flexible(child: label) else label,
+                        _MastheadTabBadge(text: badge, scale: widget.fitScale),
+                      ],
+                    ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 大字切换项右边的角标（「下载」的未完成任务数）：主色小胶囊，与大字同一条基线。
+/// Apple 分段与 M3 TabBar 画不了它，数字并进文案
+/// （[LibrarySectionTab.labelWithBadge]）。
+class _MastheadTabBadge extends StatelessWidget {
+  const _MastheadTabBadge({required this.text, required this.scale});
+
+  final String text;
+
+  /// 与所在大字同比例缩（[FushiTitleFit.scale]）。
+  final double scale;
+
+  static const double _gap = 6;
+  static const double _padding = 6;
+
+  static TextStyle _style(BuildContext context) => context
+      .fushiType
+      .labelMedium
+      .tabular
+      .copyWith(fontWeight: FontWeight.w700, letterSpacing: 0);
+
+  /// 含左边间距的整宽（未缩放）。
+  static double extent(BuildContext context, String text) =>
+      _gap +
+      _padding * 2 +
+      fushiMastheadTextWidth(context, text, _style(context));
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: _gap * scale),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: scheme.primary,
+          shape: const StadiumBorder(),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: _padding * scale,
+            vertical: scale,
+          ),
+          child: Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            style: _style(context).copyWith(color: scheme.onPrimary),
+            textScaler: scale == 1
+                ? null
+                : _FitTextScaler(MediaQuery.textScalerOf(context), scale),
           ),
         ),
       ),
@@ -1944,7 +1921,7 @@ class FushiAppleSectionSegments<T extends Object> extends StatelessWidget {
       for (final LibrarySectionTab<T> tab in tabs)
         () {
           final TextPainter painter = TextPainter(
-            text: TextSpan(text: tab.label, style: style),
+            text: TextSpan(text: tab.labelWithBadge, style: style),
             textDirection: TextDirection.ltr,
             textScaler: scaler,
             maxLines: 1,
@@ -1977,7 +1954,7 @@ class FushiAppleSectionSegments<T extends Object> extends StatelessWidget {
       positionBuilder: position,
       items: <PopupMenuEntry<int>>[
         for (final int i in hidden)
-          PopupMenuItem<int>(value: i, child: Text(tabs[i].label)),
+          PopupMenuItem<int>(value: i, child: Text(tabs[i].labelWithBadge)),
       ],
     );
     if (picked != null) onChanged(tabs[picked].value);
@@ -1989,7 +1966,7 @@ class FushiAppleSectionSegments<T extends Object> extends StatelessWidget {
         for (final int i in visible)
           ButtonSegment<T>(
             value: tabs[i].value,
-            label: Text(tabs[i].label, key: tabs[i].labelKey),
+            label: Text(tabs[i].labelWithBadge, key: tabs[i].labelKey),
           ),
       ],
       selected: <T>{selected},

@@ -502,10 +502,9 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_download_progress.dart': 1,
   // 「浏览」页正文的左栏外壳：按正文宽判左栏 / chip，整页组件，不进对话框。
   'lib/src/utils/components/browse_rail.dart': 1,
-  // 第二处是页头 tier 版式：按页宽判标题与页签分段同一行还是各占一行。
   // 「在线源」工具行：按正文宽把筛选摆成下拉还是收进搜索框尾，整页组件，不进对话框。
   'lib/src/utils/components/fushi_flat_list.dart': 1,
-  'lib/src/utils/components/fushi_floating_chrome.dart': 2,
+  'lib/src/utils/components/fushi_floating_chrome.dart': 1,
   'lib/src/utils/components/fushi_floating_toolbar.dart': 1,
   'lib/src/utils/components/fushi_logo_title.dart': 2,
   'lib/src/utils/components/fushi_m3e_player.dart': 4,
@@ -518,9 +517,7 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_mine_notice_card.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar_apple.part.dart': 1,
-  // 其中一处是「浏览」的并列标题按可用宽缩字号 / 折行，只由页头
-  // （FushiFloatingChromeBar）画。
-  'lib/src/utils/components/fushi_page_masthead.dart': 4,
+  'lib/src/utils/components/fushi_page_masthead.dart': 3,
   'lib/src/utils/components/fushi_poster_block.dart': 1,
   'lib/src/utils/components/fushi_reorderable_grid.dart': 1,
   'lib/src/utils/components/fushi_search.dart': 1,

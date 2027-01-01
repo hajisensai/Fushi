@@ -67,8 +67,8 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeController,
         FushiFloatingChromeInset,
         FushiFloatingChromeOverlay,
-        FushiFloatingChromeScope;
-import 'package:fushi/src/utils/components/fushi_tier_tabs.dart';
+        FushiFloatingChromeScope,
+        FushiFloatingChromeSoloTitle;
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/i18n/strings.g.dart';
@@ -100,10 +100,10 @@ part 'browse/apple/apple_browse_layout.part.dart';
 
 /// 「浏览」页：发现 / 在线源 / 下载。
 ///
-/// **层级（2026-12-25 重设计，`docs/specs/2026-12-25-browse-redesign.md`）**：页面
-/// 大标题是**内容域**（视频 / 漫画 / 书 / 游戏；下载页签则是 任务 / 订阅），三个页签是
-/// 右上角的小分段（[FushiTierTabs]，下载带未完成任务数角标）；每个页签正文左侧是共用
-/// 的左栏（[BrowseRailScaffold]，窄屏变横滑 chip）。发现与在线源共用一份内容域选择，
+/// **层级（2027-01-01 用户拍板，与视频库同一套页头）**：页面大标题是三个页签
+/// （发现 / 在线源 / 下载，当前项大、其余变淡，下载带未完成任务数角标）；下面一行连体
+/// 按钮是内容域（视频 / 漫画 / 书 / 游戏；下载页签则是 任务 / 订阅）；每个页签正文左侧
+/// 是共用的左栏（[BrowseRailScaffold]，窄屏变横滑 chip）。发现与在线源共用一份内容域选择，
 /// 来回切保持不变。状态全在 [BrowseSelection]。
 ///
 /// 2026-09-27 由「下载」模块改名而来（持久化键 `module_downloads_enabled` 冻结），
@@ -162,10 +162,10 @@ Widget debugBrowseSwipeSections<T extends Object>({
   onEdgeOverscroll: onEdgeOverscroll ?? (int _) {},
 );
 
-/// 页面大标题此刻的一排（内容域，或下载的 任务 / 订阅）。Fushi / 墨水屏画成并列
-/// 大标题，Apple 画成分段（见 [_BrowsePageState._titleTabs]）。
-class _BrowseTitleTabs {
-  const _BrowseTitleTabs({
+/// 当前页签的二级一排（内容域，或下载的 任务 / 订阅）：Fushi 画成大标题下面的连体
+/// 按钮组，墨水屏是页签行，Apple 画成分段（见 [_BrowsePageState._sectionTabs]）。
+class _BrowseSectionTabs {
+  const _BrowseSectionTabs({
     required this.key,
     required this.focusIdPrefix,
     required this.tabs,
@@ -385,9 +385,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
 
   /// 一个页签此刻的大标题一排；没有可见域时为 null。域名文案与顺序见
   /// `browse_domain.dart`。
-  _BrowseTitleTabs? _titleTabs(BrowseTab tab) {
+  _BrowseSectionTabs? _sectionTabs(BrowseTab tab) {
     final AppModel appModel = ref.read(appProvider);
-    _BrowseTitleTabs? domains(
+    _BrowseSectionTabs? domains(
       List<BrowseDomain> visible, {
       required String key,
       required String focusIdPrefix,
@@ -395,7 +395,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       // 当前域在渲染期回落到第一个可见域：用户在设置里关掉当前域后本页可能仍挂着。
       final BrowseDomain? selected = _selection.domainIn(visible);
       if (selected == null) return null;
-      return _BrowseTitleTabs(
+      return _BrowseSectionTabs(
         key: ValueKey<String>(key),
         focusIdPrefix: focusIdPrefix,
         tabs: <LibrarySectionTab<Object>>[
@@ -421,7 +421,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
         key: 'browse-sources-domain-picker',
         focusIdPrefix: 'browse-sources-domain',
       ),
-      BrowseTab.downloads => _BrowseTitleTabs(
+      BrowseTab.downloads => _BrowseSectionTabs(
         key: const ValueKey<String>('browse-downloads-section-picker'),
         focusIdPrefix: 'browse-downloads-section',
         tabs: <LibrarySectionTab<Object>>[
@@ -850,16 +850,16 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     if (mounted) await _refreshExecutionDevice();
   }
 
-  /// 右上角的页签分段；[tabs] 只有一个时也画（它告诉用户这里是哪一页）。
-  FushiTierTabs<BrowseTab> _tierTabs(
+  /// 一级：三个页签写成页面大标题（与库页「媒体库 / 在线」同一个组件）。
+  Widget _tierTabs(
     TabController controller,
     List<BrowseTab> tabs, {
     bool slide = true,
-  }) => FushiTierTabs<BrowseTab>(
+  }) => LibrarySectionTabs<BrowseTab>(
     key: const ValueKey<String>('browse-tier-tabs'),
-    tabs: <FushiTierTab<BrowseTab>>[
+    tabs: <LibrarySectionTab<BrowseTab>>[
       for (final BrowseTab tab in tabs)
-        FushiTierTab<BrowseTab>(
+        LibrarySectionTab<BrowseTab>(
           value: tab,
           label: _tabLabel(tab),
           badge: tab == BrowseTab.downloads ? _unfinished.value : 0,
@@ -870,7 +870,22 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     onChanged: (BrowseTab tab) =>
         _selectTab(controller, tabs.indexOf(tab), slide: slide),
     focusIdPrefix: 'browse-tab',
+    floating: true,
   );
+
+  /// 二级：当前页签的内容域 / 任务·订阅；只有一段时不画（同库页）。
+  Widget? _sectionBar(BrowseTab current) {
+    final _BrowseSectionTabs? section = _sectionTabs(current);
+    if (section == null || section.tabs.length < 2) return null;
+    return LibrarySectionTabs<Object>(
+      key: section.key,
+      tabs: section.tabs,
+      selected: section.selected,
+      onChanged: section.onSelect,
+      focusIdPrefix: section.focusIdPrefix,
+      secondary: true,
+    );
+  }
 
   /// [slide] = false：不横滑、直接到位（Apple 的 macOS 档是交叉淡入）。
   void _selectTab(TabController controller, int index, {bool slide = true}) {
@@ -890,10 +905,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     _selectTab(controller, _controllerTabs.indexOf(BrowseTab.discover));
   }
 
-  /// 页头（[FushiFloatingChromeBar]，与库页外壳同一份浮动顶栏）：大标题 = 内容域
-  /// （下载则是 任务 / 订阅），右上角 = 页签分段 + 动作组；窄屏分段换到第一行、大标题
-  /// 第二行（[FushiFloatingChromeBar.tier]）。独立 push 进来（无 home 壳）时左边多一枚
-  /// 返回键。
+  /// 页头（[FushiFloatingChromeBar]，与库页外壳同一份浮动顶栏）：第一行大标题 = 三个
+  /// 页签 + 右侧动作组，第二行 = 当前页签的二级连体按钮。独立 push 进来（无 home 壳）时
+  /// 左边多一枚返回键。
   ///
   /// 页头动作只有窄屏「下载」页签的下载设置由本页给（宽屏时「添加任务」与设置都在
   /// 列表的搜索行里，见 [DownloadTaskBrowser]）；发现各域的动作由各
@@ -943,7 +957,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
                 actions: FushiShellHeaderActions(actions: actions),
               );
             }
-            final _BrowseTitleTabs? title = _titleTabs(current);
             return FushiFloatingChromeBar(
               slot: _actionsSlot,
               padding: shellTitle
@@ -954,23 +967,38 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
                   : FushiRouteBackButton(
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
-              tier: _tierTabs(controller, tabs),
-              tabs: title == null
-                  ? const SizedBox.shrink()
-                  : LibrarySectionTabs<Object>(
-                      key: title.key,
-                      tabs: title.tabs,
-                      selected: title.selected,
-                      onChanged: title.onSelect,
-                      focusIdPrefix: title.focusIdPrefix,
-                      floating: true,
-                    ),
+              // 只剩一个页签时不画切换，页签位置改放它的名字（同库页）。
+              tabs: tabs.length < 2
+                  ? FushiFloatingChromeSoloTitle(title: _tabLabel(current))
+                  : _tierTabs(controller, tabs),
+              secondary: _sectionBar(current),
             );
           },
         );
       },
     );
   }
+
+  /// 顶栏下面单独一行的二级（墨水屏）。
+  Widget _buildSectionRow(TabController controller, List<BrowseTab> tabs) =>
+      ListenableBuilder(
+        listenable: controller,
+        builder: (BuildContext context, Widget? _) {
+          final Widget? bar = _sectionBar(
+            tabs[controller.index.clamp(0, tabs.length - 1)],
+          );
+          if (bar == null) return const SizedBox.shrink();
+          return Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: FushiDesignTokens.of(context).spacing.page,
+            ),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: bar,
+            ),
+          );
+        },
+      );
 
   /// 「下载」页签：任务 / 订阅两段（可横滑切换）。
   Widget _buildDownloadsTab() {
@@ -1182,28 +1210,37 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
                   // 与库页外壳（[MediaLibraryShell]）同一份页头大字顶栏。
                   masthead: true,
                   chrome: _buildHeader(controller, tabs),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScroll,
-                    // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
-                    // 变化时触发），用来给隐藏页签关焦点。
-                    child: AnimatedBuilder(
-                      animation: controller,
-                      builder: (BuildContext context, Widget? _) => TabBarView(
-                        // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
-                        // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
-                        // 的「来源」）建出来再跳走——白建一个页签还被保活。
-                        key: ValueKey<String>(
-                          tabs.map((BrowseTab tab) => tab.name).join(','),
-                        ),
-                        controller: controller,
-                        children: <Widget>[
-                          for (final BrowseTab tab in tabs)
-                            _BrowseTabKeepAlive(
-                              key: ValueKey<BrowseTab>(tab),
-                              active: tabs[controller.index] == tab,
-                              child: _buildTabBody(tab),
+                  // 墨水屏没有页头大字，二级由这一层画在顶栏下面；页头大字顶栏里它自己
+                  // 不画（[FushiFloatingChromeBar.secondary]）。
+                  child: FushiFloatingChromeOverlay(
+                    nestedGap: 0,
+                    opaqueChrome: true,
+                    masthead: true,
+                    chrome: _buildSectionRow(controller, tabs),
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
+                      // 变化时触发），用来给隐藏页签关焦点。
+                      child: AnimatedBuilder(
+                        animation: controller,
+                        builder: (BuildContext context, Widget? _) =>
+                            TabBarView(
+                              // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
+                              // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
+                              // 的「来源」）建出来再跳走——白建一个页签还被保活。
+                              key: ValueKey<String>(
+                                tabs.map((BrowseTab tab) => tab.name).join(','),
+                              ),
+                              controller: controller,
+                              children: <Widget>[
+                                for (final BrowseTab tab in tabs)
+                                  _BrowseTabKeepAlive(
+                                    key: ValueKey<BrowseTab>(tab),
+                                    active: tabs[controller.index] == tab,
+                                    child: _buildTabBody(tab),
+                                  ),
+                              ],
                             ),
-                        ],
                       ),
                     ),
                   ),
