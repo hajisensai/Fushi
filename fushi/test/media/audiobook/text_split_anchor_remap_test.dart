@@ -50,7 +50,11 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  Future<EpubBookRow> import(TextChapterRule rule, {String? text}) async {
+  Future<EpubBookRow> import(
+    TextChapterRule rule, {
+    String? text,
+    void Function()? onUncertain,
+  }) async {
     final String key = await EpubImporter.import(
       db: db,
       bytes: TextToEpub.convertText(
@@ -60,6 +64,7 @@ void main() {
         chapterRule: rule,
       ),
       fileName: '$_title.epub',
+      onPositionsUncertain: onUncertain,
     );
     return (await db.getEpubBook(key))!;
   }
@@ -178,6 +183,16 @@ void main() {
         ),
         cue(1, ''),
       ]);
+      await db.setTtsResumePoint(
+        bookKey: old.bookKey,
+        section: was.section,
+        matchStart: was.matchable,
+        offsetMs: 300,
+        audioKey: 'a',
+      );
+      final TtsResumePointRow heard = (await db.getTtsResumePoint(
+        old.bookKey,
+      ))!;
       final ({int count, int maxId}) version = await db.audioCueVersion(
         old.bookKey,
       );
@@ -216,6 +231,11 @@ void main() {
         (hit.sectionIndex, hit.normCharStart, hit.normCharEnd),
         (at.section, at.matchable, at.matchable + length),
       );
+      final TtsResumePointRow resume = (await db.getTtsResumePoint(
+        old.bookKey,
+      ))!;
+      expect((resume.section, resume.matchStart), (at.section, at.matchable));
+      expect((resume.offsetMs, resume.updatedAt), (300, heard.updatedAt));
       expect(cues.last.textFragmentId, isEmpty);
       expect(await db.audioCueVersion(old.bookKey), isNot(version));
     });
@@ -337,6 +357,7 @@ void main() {
     final TextSplitRemapper remapper = TextSplitRemapper(
       before: <int>[10, 10],
       after: <int>[5, 5, 0, 10],
+      matchable: (lengths: <int>[8, 8, 0, 16], oldStarts: <int>[0, 16]),
     );
     (int, int)? to(int section, int offset) =>
         switch (remapper.remap(section, offset)) {
@@ -349,5 +370,173 @@ void main() {
     expect(to(1, 0), (3, 0));
     expect(to(1, 99), (3, 10));
     expect(to(2, 0), isNull);
+    (int, int)? matchable(int section, int offset) =>
+        switch (remapper.remapMatchable(section, offset)) {
+          final RemappedBodyOffset o => (o.section, o.offset),
+          null => null,
+        };
+    expect(matchable(0, 7), (0, 7));
+    expect(matchable(0, 8), (1, 0));
+    expect(matchable(1, 3), (3, 3));
+    expect(matchable(2, 0), isNull);
+  });
+
+  /// 把库里的每章字数改成旧口径（v4 之前按别的规则数，和现在差几个字）；[counted] 为
+  /// false 时连字数也没有。
+  Future<EpubBookRow> asOldCaliber(
+    EpubBookRow book, {
+    bool counted = true,
+  }) async {
+    final List<Object?> chapters = jsonDecode(book.chaptersJson) as List;
+    await db.updateEpubBookChapters(
+      book.bookKey,
+      chapterCount: book.chapterCount,
+      chaptersJson: jsonEncode(<Object?>[
+        for (final (int i, Object? c) in chapters.indexed)
+          if (c case final Map<String, Object?> chapter)
+            <String, Object?>{
+              ...chapter,
+              'charCaliber': 1,
+              'characters': counted
+                  ? (chapter['characters']! as int) + 7 * (i + 1)
+                  : 0,
+            },
+      ]),
+    );
+    return (await db.getEpubBook(book.bookKey))!;
+  }
+
+  test('旧口径的字数、写法没变：读到章首的老书恢复后还在章首', () async {
+    for (final TextChapterRule rule in const <TextChapterRule>[
+      _custom,
+      TextChapterRule.automatic,
+    ]) {
+      final EpubBookRow book = await asOldCaliber(await import(rule));
+      for (final int section in <int>[1, book.chapterCount - 1]) {
+        expect(
+          await reread(book, rule: rule, text: _text(), from: (section, 0)),
+          (section, 0),
+        );
+        await asOldCaliber(book);
+      }
+      await db.deleteEpubBook(book.bookKey);
+    }
+  });
+
+  test('换了写法又没有旧字数：位置不动，告诉调用方可能不准', () async {
+    for (final bool counted in <bool>[true, false]) {
+      final EpubBookRow book = await asOldCaliber(
+        await import(_custom),
+        counted: counted,
+      );
+      lose(book);
+      int told = 0;
+      await import(TextChapterRule.automatic, onUncertain: () => told++);
+      expect(told, counted ? 0 : 1);
+      await db.deleteEpubBook(book.bookKey);
+    }
+  });
+
+  group('中途失败：库与书目录都停在恢复之前，再导入一次照样迁对', () {
+    for (final (String what, String? trigger) in const <(String, String?)>[
+      ('制卡历史', 'BEFORE UPDATE ON mined_sentences'),
+      ('TTS 断点', 'BEFORE UPDATE ON tts_resume_points'),
+      ('有声书 cue', 'BEFORE INSERT ON audio_cues'),
+      ('换目录', null),
+    ]) {
+      test(what, () async {
+        final EpubBookRow old = await import(_custom);
+        final ({int section, int study, int matchable}) was = markerIn(old);
+        final ReaderProgressStore store = ReaderProgressStore(db);
+        await store.commit(
+          LocalProgressWrite(
+            bookUid: old.uid,
+            sectionIndex: was.section,
+            normCharOffset: 1,
+            charAnchor: ReaderCharAnchor.exact(was.study),
+          ),
+        );
+        await db.addMinedSentence(
+          source: kStatSourceBook,
+          dateKey: '2026-01-01',
+          sentence: _marker,
+          bookKey: old.bookKey,
+          sectionIndex: was.section,
+          normCharOffset: was.study,
+          normCharLength: _marker.length,
+        );
+        await db.setTtsResumePoint(
+          bookKey: old.bookKey,
+          section: was.section,
+          matchStart: was.matchable,
+          offsetMs: 0,
+          audioKey: 'a',
+        );
+        await db.replaceCuesForBook(old.bookKey, <AudioCuesCompanion>[
+          AudioCuesCompanion.insert(
+            bookKey: old.bookKey,
+            chapterHref: 'c',
+            sentenceIndex: 0,
+            textFragmentId: SubtitleRematchCodec.encodeHit(
+              sectionIndex: was.section,
+              normCharStart: was.matchable,
+              normCharEnd: was.matchable + _marker.length,
+            ),
+            cueText: _marker,
+            startMs: 0,
+            endMs: 900,
+            audioFileIndex: 0,
+          ),
+        ]);
+        lose(old);
+        // 换目录失败：书目录的位置被一个文件占着。
+        final File blocker = File(dirOf(old));
+        if (trigger == null) {
+          blocker.writeAsStringSync('x');
+        } else {
+          await db.customStatement(
+            "CREATE TRIGGER injected $trigger "
+            "BEGIN SELECT RAISE(ABORT, 'injected'); END",
+          );
+        }
+        Future<List<Object?>> snapshot() async => <Object?>[
+          for (final String table in <String>[
+            'epub_books',
+            'reader_positions',
+            'mined_sentences',
+            'tts_resume_points',
+            'audio_cues',
+          ])
+            for (final row
+                in await db.customSelect('SELECT * FROM $table').get())
+              row.data,
+        ];
+        final List<Object?> before = await snapshot();
+
+        await expectLater(
+          import(TextChapterRule.automatic),
+          throwsA(isA<Exception>()),
+        );
+        expect(await snapshot(), before);
+        expect(Directory(dirOf(old)).existsSync(), isFalse);
+        expect(
+          tmp.listSync().whereType<Directory>().where(
+            (Directory d) => d.path.contains('.tmp-'),
+          ),
+          isEmpty,
+        );
+
+        if (trigger == null) {
+          blocker.deleteSync();
+        } else {
+          await db.customStatement('DROP TRIGGER injected');
+        }
+        final EpubBookRow now = await import(TextChapterRule.automatic);
+        expect(now.uid, old.uid);
+        final ({int section, int study, int matchable}) at = markerIn(now);
+        final ReaderPosition pos = (await store.findByBookUid(old.uid))!;
+        expect((pos.sectionIndex, pos.charOffset), (at.section, at.study));
+      });
+    }
   });
 }

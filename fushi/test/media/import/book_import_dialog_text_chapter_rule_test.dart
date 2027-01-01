@@ -1,5 +1,6 @@
 // 正文丢了的 TXT 书在导入框里重新导入：默认选中它存着的写法，看到的章就是导入得到的章；
 // 改选就按改选的来并存下，读到的位置不丢。走真对话框 + 真识别 + 真导入。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -8,6 +9,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
 import 'package:fushi/src/media/import/text_chapter_section.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -103,20 +105,44 @@ void main() {
     realStep: const Duration(milliseconds: 10),
   );
 
-  for (final bool pickAnother in <bool>[false, true]) {
-    testWidgets(pickAnother ? '改选：按改选的切并存下，位置跟到新章' : '默认：存着的写法，位置不变', (
-      WidgetTester tester,
-    ) async {
+  for (final (String what, bool pickAnother, bool counted)
+      in const <(String, bool, bool)>[
+        ('默认：存着的写法，位置不变', false, true),
+        ('改选：按改选的切并存下，位置跟到新章', true, true),
+        ('改选、老书没有每章字数：位置不动，提示可能不准', true, false),
+      ]) {
+    testWidgets(what, (WidgetTester tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1000, 1600);
       addTearDown(tester.view.reset);
+      final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+      FushiToast.navigatorKey = navigator;
+      addTearDown(FushiToast.debugReset);
       final EpubBookRow old = (await tester.runAsync(lostBook))!;
+      final (int, int) was = (await tester.runAsync(() async {
+        if (!counted) {
+          await db.updateEpubBookChapters(
+            old.bookKey,
+            chapterCount: old.chapterCount,
+            chaptersJson: jsonEncode(<Object?>[
+              for (final Object? c in jsonDecode(old.chaptersJson) as List)
+                if (c case final Map<String, Object?> chapter)
+                  <String, Object?>{...chapter}..remove('characters'),
+            ]),
+          );
+        }
+        final ReaderPosition pos = (await ReaderProgressStore(
+          db,
+        ).findByBookUid(old.uid))!;
+        return (pos.sectionIndex, pos.charOffset!);
+      }))!;
       // 文件名与书名不同：默认写法跟着书名走，不看文件名。
       final File txt = File(p.join(root.path, 'download.txt'))
         ..writeAsStringSync(text);
       await tester.pumpWidget(
         TranslationProvider(
           child: MaterialApp(
+            navigatorKey: navigator,
             home: Scaffold(
               body: Center(
                 child: BookImportDialog(
@@ -178,12 +204,22 @@ void main() {
               ).findByBookUid(old.uid))!;
               return row.chapterCount == chapters &&
                   TextChapterRule.tryDecode(row.textChapterRule) == rule &&
-                  (pos.sectionIndex, pos.charOffset) == markerIn(row);
+                  (pos.sectionIndex, pos.charOffset) ==
+                      (counted ? markerIn(row) : was);
             }) ??
             false,
         what: '$chapters 章、写法存下、位置仍在标记句',
         realStep: const Duration(milliseconds: 10),
       );
+      final Finder warned = find.textContaining(
+        t.book_import_positions_uncertain,
+      );
+      if (counted) {
+        await until(tester, find.textContaining(t.srt_import_success));
+        expect(warned, findsNothing);
+      } else {
+        await until(tester, warned);
+      }
       await tester.pump(const Duration(seconds: 5));
       expect(
         (await tester.runAsync(() => db.getAllEpubBooks()))!,

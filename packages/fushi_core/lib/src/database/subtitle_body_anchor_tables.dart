@@ -24,7 +24,11 @@ enum SubtitleBodyAnchorTable {
   favoriteWords('favorite_words'),
 
   /// 制卡历史（键 = 正文 bookKey；书域来源；学习单位偏移 + 长度）。
-  minedSentences('mined_sentences');
+  minedSentences('mined_sentences'),
+
+  /// TTS 朗读断点（键 = 正文 bookKey；章列名是 `section`；句首是**可匹配字符**偏移，不是
+  /// 学习单位）。
+  ttsResumePoints('tts_resume_points');
 
   const SubtitleBodyAnchorTable(this.sqlName);
 
@@ -32,7 +36,7 @@ enum SubtitleBodyAnchorTable {
   final String sqlName;
 }
 
-/// 有 `section_index` 列、但**不**随字幕书正文重建迁移的表，及原因。
+/// 有章列（`section_index` / `section`）、但**不**随字幕书正文重建迁移的表，及原因。
 const Map<String, String> kSubtitleBodyAnchorTablesNotRemapped =
     <String, String>{
       'progress_only_books':

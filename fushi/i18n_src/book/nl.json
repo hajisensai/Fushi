@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "Je kunt alleen met audio importeren: kies er een ondertitelbestand voor en bij het importeren wordt uit de ondertitels een boek gegenereerd.",
   "book_import_no_book_transcribe_action": "Transcriberen en boek genereren",
   "book_import_no_book_transcribe_hint": "Je kunt alleen met audio importeren: transcribeer het op het apparaat en bij het importeren wordt uit het transcript een boek gegenereerd.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Kies een bestand, of transcribeer het uit de audio",
   "book_import_subtitle_row_hint_plain": "Synchroniseert de tekst met de audio om mee te lezen",
   "book_language_action": "Inhoudstaal",

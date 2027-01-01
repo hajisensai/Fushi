@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "Anda bisa mengimpor hanya dengan audio: pilih file subtitel untuknya dan buku akan dibuat dari subtitel saat Anda mengimpor.",
   "book_import_no_book_transcribe_action": "Transkripsi dan buat buku",
   "book_import_no_book_transcribe_hint": "Anda bisa mengimpor hanya dengan audio: transkripsi di perangkat dan buku akan dibuat dari transkrip saat Anda mengimpor.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Pilih file, atau transkripsi dari audio",
   "book_import_subtitle_row_hint_plain": "Menyelaraskan teks dengan audio untuk membaca sambil mendengarkan",
   "book_language_action": "Bahasa konten",
