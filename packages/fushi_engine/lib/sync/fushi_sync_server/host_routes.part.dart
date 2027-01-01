@@ -416,6 +416,15 @@ final class _HostFeatures {
         },
       );
 
+  late final InterconnectFeature<FushiRemoteMinePreviewService> minePreview =
+      InterconnectFeature<FushiRemoteMinePreviewService>(
+        'minePreview',
+        () => switch (_s._lookupRoutes.mining) {
+          final FushiRemoteMinePreviewService preview => preview,
+          _ => null,
+        },
+      );
+
   late final InterconnectFeature<FushiRemoteSourceNoteService> sourceNotes =
       InterconnectFeature<FushiRemoteSourceNoteService>(
         'sourceNotes',
@@ -665,6 +674,14 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.miningTargets,
             (InterconnectRequest r, FushiRemoteMiningTargetService targeted) =>
                 _lookupRoutes.miningTargets(targeted),
+            methods: _kPost,
+          ),
+          // 浏览器扩展「调整制卡」列字段用：只渲染，不落卡。
+          _of(
+            const InterconnectPath.exact(kRemoteMinePreviewPath),
+            f.minePreview,
+            (InterconnectRequest r, FushiRemoteMinePreviewService preview) =>
+                _lookupRoutes.minePreview(r.raw, preview),
             methods: _kPost,
           ),
           _of(

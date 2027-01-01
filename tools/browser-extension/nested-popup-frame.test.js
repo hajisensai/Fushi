@@ -24,13 +24,14 @@ function world() {
   };
   const parent = { postMessage(data, origin) { sent.push({ data, origin }); } };
   const port = { postMessage(data) { sent.push({ data, channel: 'port' }); }, start() {} };
-  let renders = 0, cssData = null, displayPrefsTheme = null, mediaRoot = null, autoReadOptions = null, minedIndex = null, highlighted = null;
+  let renders = 0, cssData = null, displayPrefsTheme = null, mediaRoot = null, autoReadOptions = null, minedIndex = null, minedOverrides = null, highlighted = null;
   const window = {
     parent,
     addEventListener(name, handler) { windowListeners[name] = handler; },
     renderPopup() { renders++; },
     fushiAutoReadFirstEntry(_entries, options) { autoReadOptions = options; },
-    fushiPopupMineEntryByIndex(index) { minedIndex = index; },
+    fushiPopupMineEntryByIndex(index, overrides) { minedIndex = index; minedOverrides = overrides; },
+    fushiPopupBuildMinePayloadByIndex: index => Promise.resolve({ expression: 'e' + index }),
     fushiSelection: { highlightSelection(length) { highlighted = length; } },
   };
   const context = vm.createContext({ window, document, console,
@@ -53,7 +54,7 @@ function world() {
     get renders() { return renders; }, get cssData() { return cssData; },
     get displayPrefsTheme() { return displayPrefsTheme; },
     get mediaRoot() { return mediaRoot; }, get autoReadOptions() { return autoReadOptions; },
-    get minedIndex() { return minedIndex; }, get highlighted() { return highlighted; } };
+    get minedIndex() { return minedIndex; }, get minedOverrides() { return minedOverrides; }, get highlighted() { return highlighted; } };
 }
 
 test('frame bootstraps its private root and bridge before shared popup scripts', () => {
@@ -163,6 +164,19 @@ test('frame activation, Escape and modal mine dispatch do not rerender the dicti
   w.receive({ type: 'mine', entryIndex: -1 });
   assert.equal(w.minedIndex, 2);
   assert.equal(w.renders, 0);
+});
+
+test('「调整制卡」问这一层的制卡载荷、带着改过的字段确认', async () => {
+  const w = world();
+  w.receive({ type: 'minePayload', entryIndex: 3 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.sent.at(-1).channel, 'port');
+  assert.deepEqual(JSON.parse(JSON.stringify(w.sent.at(-1).data)),
+    { __fushiPopupFrame: true, type: 'minePayload', payload: { expression: 'e3' } });
+  const overrides = { fields: { Hint: '手改' } };
+  w.receive({ type: 'mine', entryIndex: 3, miningOverrides: overrides });
+  assert.equal(w.minedIndex, 3);
+  assert.equal(w.minedOverrides, overrides);
 });
 
 // 用户 2026-10-04：查词弹窗不要右上角的关闭钮。本层只靠 Esc / 点本层外 / 鼠标离开逐层关闭。

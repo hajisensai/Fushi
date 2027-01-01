@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/forwarded_mine_materialize.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+import 'package:fushi_engine/sync/remote_mine_preview.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
@@ -98,6 +99,11 @@ String? ankiConnectionReason(String? errorCode) => switch (errorCode) {
   _ => null,
 };
 
+/// 只渲染字段预览，不碰任何 Anki。
+final class _FieldPreviewComposer with AnkiNoteComposer {
+  const _FieldPreviewComposer();
+}
+
 /// 没点名落点的卡此刻落到哪（浏览器扩展制的卡都是，WebUI「连接浏览器扩展」据此说明）。
 final class ServerMiningDestination {
   const ServerMiningDestination({
@@ -133,6 +139,7 @@ class ServerRemoteMiningService
     implements
         FushiRemoteMiningService,
         FushiRemoteMiningTargetService,
+        FushiRemoteMinePreviewService,
         FushiRemoteMiningAvailability {
   ServerRemoteMiningService({
     ServerMineCard? mineCard,
@@ -192,6 +199,7 @@ class ServerRemoteMiningService
     isDuplicateInAnki: landing.isDuplicate,
     openInAnki: landing.openWord,
     writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
+    ankiSettings: () => landing.settings,
   );
 
   final ServerMineCard? _mineCard;
@@ -412,6 +420,33 @@ class ServerRemoteMiningService
       target: target,
       ownDeck: withDeck.own,
     );
+  }
+
+  /// 没点名落点的卡此刻落到哪，就按那里的字段映射渲染（与真制卡同一个判定）。复习库升级中 / 还在打开
+  /// 时答不出（null），原因由真正的制卡说。
+  @override
+  Future<List<MinedFieldPreview>?> previewMine(
+    ImmersionMinePayload payload,
+  ) async {
+    if (_upgradeRefusalFor(null) != null) return null;
+    final RemoteMiningResolution? to = await _resolve(null);
+    if (to == null) return const <MinedFieldPreview>[];
+    final AnkiMiningPayload card = AnkiMiningPayload.fromJson(payload.fields);
+    final AnkiSettings settings = _ankiSettings();
+    if (to.kind == kRemoteMiningKindAnki) {
+      return const _FieldPreviewComposer().previewCardFields(
+        settings: settings.forRequest(card.overrides),
+        payload: card,
+        context: payload.textContext,
+      );
+    }
+    return _srs!
+        .minerFor(to.profile!)
+        ?.previewCard(
+          settings: settings,
+          payload: card,
+          context: payload.textContext,
+        );
   }
 
   @override

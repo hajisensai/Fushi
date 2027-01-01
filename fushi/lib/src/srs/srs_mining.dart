@@ -387,6 +387,17 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         : MiningFieldMappings(store: MiningCardStore.review, byField: byField);
   }
 
+  /// 落复习的卡列复习笔记类型的字段；复习不可用 = 答不出，原因由真正的制卡报。
+  @override
+  Future<List<MinedFieldPreview>?> previewMinedCard({
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+  }) async => (await _probeMiner())?.previewCard(
+    settings: await inner.loadSettings(),
+    payload: payload,
+    context: context,
+  );
+
   // ------------------------------------------------------------ 制卡 / 查重
 
   @override

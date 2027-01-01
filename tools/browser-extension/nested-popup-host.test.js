@@ -446,3 +446,21 @@ test('本层草稿变化经端口推给本层 iframe，不推给别层', () => {
   assert.deepEqual(pushes(first), []);
   assert.deepEqual({ ...h.context.fushiSentenceCtx }, { prev: 2, next: 1 }, '第一层草稿不动');
 });
+
+test('「调整制卡」：字段页问发起那一层要制卡载荷，确认把改过的字段带回那一层', async () => {
+  const h = harness();
+  h.api.open('子'); h.replyLookup(0);
+  const child = h.frames[0];
+  let modal = null;
+  h.window.fushiOpenSentenceContextModal = args => { modal = args; };
+  h.call(child, 'openSentenceContextModal', [{ entryIndex: 1, matched: '子' }]);
+  const payload = modal.buildPayload(1);
+  assert.deepEqual(JSON.parse(JSON.stringify(child.messages.at(-1))), { __fushiPopupFrame: true, type: 'minePayload', entryIndex: 1 });
+  h.portEvent(child, { type: 'minePayload', payload: { expression: '子' } });
+  assert.deepEqual(await payload, { expression: '子' });
+  modal.onConfirm(1, { fields: { Hint: '手改' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(child.messages.at(-1))),
+    { __fushiPopupFrame: true, type: 'mine', entryIndex: 1, miningOverrides: { fields: { Hint: '手改' } } });
+  modal.onConfirm(1, null);
+  assert.equal('miningOverrides' in child.messages.at(-1), false);
+});

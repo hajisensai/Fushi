@@ -10,6 +10,7 @@ class _HostRemoteLookupService
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
         FushiRemoteExistingCardService,
+        FushiRemoteMinePreviewService,
         FushiRemoteSourceNoteService,
         FushiRemoteHistoryService {
   const _HostRemoteLookupService(this._assembly, [this._view]);
@@ -75,6 +76,14 @@ class _HostRemoteLookupService
     // TODO-1303：回带诊断 + 失败写错误日志（单一真相：remoteMineResultFromOutcome）。
     return remoteMineResultFromOutcome(outcome);
   }
+
+  /// 与 [mineEntry] 同一个仓库：卡会落进哪里，就列那里的字段。
+  @override
+  Future<List<MinedFieldPreview>?> previewMine(ImmersionMinePayload payload) =>
+      _miningRepository.previewMinedCard(
+        payload: AnkiMiningPayload.fromJson(payload.fields),
+        context: payload.textContext,
+      );
 
   @override
   Future<RemoteMineResult> mineForwarded(ForwardedMinePayload payload) async {

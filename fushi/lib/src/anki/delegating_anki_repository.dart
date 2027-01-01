@@ -292,6 +292,12 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   }) => inner.effectiveFieldMappings(overrides: overrides, into: into);
 
   @override
+  Future<List<MinedFieldPreview>?> previewMinedCard({
+    required AnkiMiningPayload payload,
+    required AnkiMiningContext context,
+  }) => inner.previewMinedCard(payload: payload, context: context);
+
+  @override
   Future<bool> updateNoteTypeStyling(String modelName, String css) =>
       inner.updateNoteTypeStyling(modelName, css);
 

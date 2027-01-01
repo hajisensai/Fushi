@@ -271,22 +271,44 @@ void main() {
     expect(note.deckId, store.defaultDeckId);
   });
 
-  test('制卡前按字段名手改的值落进复习卡，没改的照映射填（BUG-7052）', () async {
+  test('落卡前的字段预览按复习笔记类型列字段；按字段名手改的值落进复习卡（BUG-7052）', () async {
+    final SrsMiningAnkiRepository repo = repoFor(_FakeAnki());
     final Map<String, Object?> raw =
         jsonDecode(_payload('雪', 'ゆき')) as Map<String, Object?>;
-    final MineOutcome out = await repoFor(_FakeAnki()).mineEntry(
+    final List<MinedFieldPreview> fields = (await repo.previewMinedCard(
+      payload: AnkiMiningPayload.fromJson(raw),
+      context: bookContext(),
+    ))!;
+    final Map<String, MinedFieldPreview> byName = <String, MinedFieldPreview>{
+      for (final MinedFieldPreview f in fields) f.name: f,
+    };
+    expect(byName.keys.where((String n) => n.contains('fld')), isEmpty);
+    final MinedFieldPreview word = fields.singleWhere(
+      (MinedFieldPreview f) => f.value == '雪',
+    );
+    final MinedFieldPreview meaning = fields.firstWhere(
+      (MinedFieldPreview f) => f.suggested && !f.generatedAtMining,
+    );
+    expect(meaning.value, contains('snow'));
+    expect(fields.any((MinedFieldPreview f) => f.generatedAtMining), isTrue);
+    expect(
+      media.root.existsSync() ? media.root.listSync() : <Object>[],
+      isEmpty,
+    );
+
+    final MineOutcome out = await repo.mineEntry(
       rawPayloadJson: jsonEncode(<String, Object?>{
         ...raw,
         MiningRequestOverrides.wireKey: jsonEncode(<String, Object?>{
-          'fields': <String, String>{'MainDefinition': '手改的释义'},
+          'fields': <String, String>{meaning.name: '手改的释义'},
         }),
       }),
       context: bookContext(),
     );
     expect(out.result, MineResult.success);
     final SrsNoteView note = await noteOf('雪', 'ゆき');
-    expect(note.field(fid('MainDefinition')), '手改的释义');
-    expect(note.field(fid('Expression')), '雪');
+    expect(note.fields.values, contains('手改的释义'));
+    expect(note.field(fid('Expression')), word.value);
   });
 
   test('附加作品的自定义标签：复习新卡也带上，覆写不带（BUG-6976）', () async {
