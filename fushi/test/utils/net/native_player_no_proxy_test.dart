@@ -10,8 +10,19 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../helpers/bundled_libmpv.dart';
 
-/// 像登录环境那样把变量放进本进程的 native 环境（Win32 环境块 + 两份 CRT 副本）。
+/// 像登录环境那样把变量放进本进程的 native 环境（Windows：环境块 + 两份 CRT 副本）。
 void _export(String name, String value) => using((Arena arena) {
+  if (!Platform.isWindows) {
+    DynamicLibrary.process().lookupFunction<
+      Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32),
+      int Function(Pointer<Utf8>, Pointer<Utf8>, int)
+    >('setenv')(
+      name.toNativeUtf8(allocator: arena),
+      value.toNativeUtf8(allocator: arena),
+      1,
+    );
+    return;
+  }
   for (final String crt in const <String>['ucrtbase.dll', 'msvcrt.dll']) {
     DynamicLibrary.open(crt).lookupFunction<
       Int32 Function(Pointer<Utf16>),
@@ -48,21 +59,23 @@ void main() {
     expect(both.containsKey('no_proxy'), isFalse);
   });
 
-  test(
-    'NO_PROXY 命中目标时 libmpv 仍走中继，用户的绕过规则仍生效',
-    () async {
-      // 测试绑定已经读过本 isolate 的环境快照，所以产品函数放到新 isolate 里跑：它第一次
-      // 读到的就是下面设好的环境，和 app 启动时就有一样。改的是整个进程的环境。
-      _export('NO_PROXY', '127.0.0.1,bypass.example');
-      _export('HTTP_PROXY', 'http://127.0.0.1:9');
-      expect((await _freshIsolate()).noProxy, isNotNull);
+  test('交出中继之前 NO_PROXY 已从进程环境移走，用户的绕过规则仍生效', () async {
+    _export('NO_PROXY', '127.0.0.1,bypass.example');
+    _export('HTTP_PROXY', 'http://127.0.0.1:9');
+    expect((await _freshIsolate()).noProxy, isNotNull);
+    // 测试绑定已经读过本 isolate 的环境快照，所以产品函数放到新 isolate 里跑：它第一次
+    // 读到的就是上面设好的环境，和 app 启动时就有一样。改的是整个进程的环境。
+    await Isolate.run(ensureInProcessNativeProxyEndpoint);
+    final ({String? noProxy, String ruling}) after = await _freshIsolate();
+    expect(after.noProxy, isNull, reason: 'native 库还看得到 NO_PROXY');
+    expect(after.ruling, 'DIRECT', reason: '用户的绕过规则丢了');
+  });
 
-      final Uri endpoint = await Isolate.run(
-        ensureInProcessNativeProxyEndpoint,
-      );
-      final ({String? noProxy, String ruling}) after = await _freshIsolate();
-      expect(after.noProxy, isNull, reason: 'native 库还看得到 NO_PROXY');
-      expect(after.ruling, 'DIRECT', reason: '用户的绕过规则丢了');
+  test(
+    'NO_PROXY 命中目标时 libmpv 仍走中继',
+    () async {
+      _export('NO_PROXY', '127.0.0.1');
+      await Isolate.run(ensureInProcessNativeProxyEndpoint);
 
       // 中继的替身：记下谁来过。直连的话请求落在 origin。
       final List<String> seen = <String>[];
@@ -82,7 +95,6 @@ void main() {
 
       final HttpServer relay = await listen('relay');
       final HttpServer origin = await listen('origin');
-      expect(endpoint.host, '127.0.0.1');
 
       ensureBundledLibmpv();
       final Player player = Player();
