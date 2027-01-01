@@ -1,4 +1,4 @@
-## BUG-7043 · 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的
+## BUG-7088 · 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的
 - **报告**：2027-01-01（PR #6238 的 CI，run 53132066565，合并基是 develop `7cf5b54ef00`）
 - **真实性**：✅ 真红，来自 develop。下列文件都不在 #6238 的改动里，没有在 develop 上单独复跑。
   - `op_undo_contract_coverage_test`：`online.discovery.stream`（`packages/fushi_cli/lib/src/ops/specs/discovery_stream_ops.dart:17`）可撤销，但没有条件撤销的行为测试。
