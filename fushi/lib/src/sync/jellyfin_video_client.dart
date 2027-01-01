@@ -30,6 +30,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
@@ -1511,23 +1512,31 @@ class JellyfinApi {
   /// 「继续观看」（GET /Users/{uid}/Items/Resume）：服务器端有断点的视频叶子。
   Future<JellyfinItemsPage> resume({
     required String userId,
+    String? parentId,
     int limit = 20,
   }) async {
-    final Map<String, Object?> json = await _getJson(
-      '/Users/$userId/Items/Resume',
-      <String, String>{'Limit': '$limit', 'MediaTypes': 'Video'},
-    );
+    final Map<String, Object?> json =
+        await _getJson('/Users/$userId/Items/Resume', <String, String>{
+          if (parentId != null) 'ParentId': parentId,
+          'Limit': '$limit',
+          'MediaTypes': 'Video',
+        });
     return parseItemsPage(json);
   }
 
   /// 「接下来看」（GET /Shows/NextUp）：每部在看的剧的下一集。
   Future<JellyfinItemsPage> nextUp({
     required String userId,
+    String? parentId,
     int limit = 20,
   }) async {
     final Map<String, Object?> json = await _getJson(
       '/Shows/NextUp',
-      <String, String>{'UserId': userId, 'Limit': '$limit'},
+      <String, String>{
+        'UserId': userId,
+        if (parentId != null) 'ParentId': parentId,
+        'Limit': '$limit',
+      },
     );
     return parseItemsPage(json);
   }
@@ -3339,18 +3348,65 @@ class JellyfinVideoClient
   @override
   Future<List<MediaServerItem>> listResume({
     int limit = kMediaServerRowLimit,
-  }) => _rowOrEmpty(
-    '/Items/Resume',
-    () async => (await api.resume(userId: userId, limit: limit)).items,
-  );
+  }) async {
+    final List<List<MediaServerItem>> rows = await _enabledLibraryRows(
+      '/Items/Resume',
+      (String? parentId) async => (await api.resume(
+        userId: userId,
+        parentId: parentId,
+        limit: limit,
+      )).items,
+    );
+    final List<MediaServerItem> merged = _interleave(rows);
+    // 服务器给的每一行都按最近播放排；几个库合起来后要再排一次。
+    if (rows.length > 1) {
+      mergeSort<MediaServerItem>(
+        merged,
+        compare: (MediaServerItem a, MediaServerItem b) =>
+            (b.lastPlayedAtMs ?? 0).compareTo(a.lastPlayedAtMs ?? 0),
+      );
+    }
+    return merged.take(limit).toList();
+  }
 
   @override
   Future<List<MediaServerItem>> listNextUp({
     int limit = kMediaServerRowLimit,
-  }) => _rowOrEmpty(
-    '/Shows/NextUp',
-    () async => (await api.nextUp(userId: userId, limit: limit)).items,
-  );
+  }) async => _interleave(
+    await _enabledLibraryRows(
+      '/Shows/NextUp',
+      (String? parentId) async => (await api.nextUp(
+        userId: userId,
+        parentId: parentId,
+        limit: limit,
+      )).items,
+    ),
+  ).take(limit).toList();
+
+  /// 跨库的装饰行（继续观看 / 接下来看）也只看用户启用的库（[libraryIds]）：端点默认跨整台服务器，
+  /// 不带 ParentId 会把用户关掉的库里的条目带回来。没点名库时照旧问一次整台服务器。
+  Future<List<List<MediaServerItem>>> _enabledLibraryRows(
+    String what,
+    Future<List<JellyfinItem>> Function(String? parentId) fetch,
+  ) => Future.wait(<Future<List<MediaServerItem>>>[
+    for (final String? parentId
+        in libraryIds.isEmpty ? const <String?>[null] : libraryIds)
+      _rowOrEmpty(what, () => fetch(parentId)),
+  ]);
+
+  /// 几个库各出一条轮流排，截断时不会只剩第一个库的；同一条目只留一次。
+  static List<MediaServerItem> _interleave(List<List<MediaServerItem>> rows) {
+    final Set<String> seen = <String>{};
+    final int longest = rows.fold<int>(
+      0,
+      (int n, List<MediaServerItem> row) => math.max(n, row.length),
+    );
+    return <MediaServerItem>[
+      for (int i = 0; i < longest; i++)
+        for (final List<MediaServerItem> row in rows)
+          if (i < row.length && seen.add(row[i].id)) row[i],
+    ];
+  }
 
   @override
   Future<List<MediaServerItem>> listLatest({
