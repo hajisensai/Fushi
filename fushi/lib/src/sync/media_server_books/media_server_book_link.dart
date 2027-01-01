@@ -88,14 +88,20 @@ final class MediaServerBookLink {
   final int? syncedLocalAt;
 
   /// 上次两边一致时服务器那条记录的样子（位置 + 已读 + 时刻），见
-  /// `MediaServerBookState.mark`。
+  /// `MediaServerBookState.mark`；或 [goneMark]。
   final String? syncedServerMark;
+
+  /// [syncedServerMark] 取这个值 = 条目在服务器上找不到了，已经告诉过用户。
+  String get goneMark => '$itemId|gone';
 
   /// 进程内唯一键（锁、去重用）。
   String get key => keyOf(host, hostUid);
 
   static String keyOf(MediaServerLinkHost host, String hostUid) =>
       '${host.dbValue}:$hostUid';
+
+  /// 两边的位置对齐过没有。
+  bool get aligned => syncedLocalAt != null;
 
   MediaServerBookLink withTracks(List<RemoteAudioTrack> tracks) =>
       MediaServerBookLink(
@@ -196,6 +202,19 @@ final class MediaServerBookLinkRepository {
     return true;
   });
 
+  /// 服务器上找不到这个条目了，已经告诉过用户：记在服务器那一侧的基线里，重启后不再提。
+  /// 条目回来时它的记录与这个不同，照「服务器那边动过」重新对齐；本机一侧的基线不动。
+  Future<void> markGone(MediaServerBookLink link) =>
+      _db.updateMediaServerBookLink(
+        MediaServerBookLinksCompanion(
+          hostKind: Value<String>(link.host.dbValue),
+          hostUid: Value<String>(link.hostUid),
+          syncedServerMark: Value<String?>(link.goneMark),
+        ),
+        itemId: link.itemId,
+        accountId: link.accountId,
+      );
+
   /// 记下问到的音轨表。
   Future<void> saveTracks(MediaServerBookLink link) =>
       _db.updateMediaServerBookLink(
@@ -204,16 +223,19 @@ final class MediaServerBookLinkRepository {
         accountId: link.accountId,
       );
 
-  /// 两边此刻一致。归属期间改过的（改归属 / 删书）不写。
+  /// 两边此刻一致。归属期间改过的（改归属 / 删书）不写。[localAt] 为 null = 本机没有位置
+  /// （服务器只标了读完），仍算从没对齐过。
   Future<void> markSynced(
     MediaServerBookLink link, {
-    required int localAt,
+    required int? localAt,
     required String serverMark,
   }) => _db.updateMediaServerBookLink(
     MediaServerBookLinksCompanion(
       hostKind: Value<String>(link.host.dbValue),
       hostUid: Value<String>(link.hostUid),
-      syncedLocalAt: Value<int?>(localAt),
+      syncedLocalAt: localAt == null
+          ? const Value<int?>.absent()
+          : Value<int?>(localAt),
       syncedServerMark: Value<String?>(serverMark),
     ),
     itemId: link.itemId,

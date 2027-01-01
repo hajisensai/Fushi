@@ -1,6 +1,9 @@
 {
   "jellyfin_auto_list_hint": "オフ: 動画ページを開いてもメディアサーバーにリクエストを送りません。動画ライブラリで引っ張って更新すると手動で一覧表示できます。非常に大きなサーバーでは、自動列挙がスクレイピングのように見えて不正利用検知に引っかかることがあるため、オフを推奨します。",
   "jellyfin_auto_list_title": "動画を開いたときに自動で一覧表示",
+  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
+  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
+  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
   "jellyfin_host_lookup_hint": "このデバイスではホスト名を解決できませんでした。Android と iOS は .local や Windows のコンピューター名を解決できません。代わりにサーバーの IP アドレスを使ってください（例：http://192.168.1.10:8096）。",
   "jellyfin_libraries_hint": "何も選ばないとすべての動画ライブラリを一覧表示します。実際に見るライブラリだけに絞ると、巨大なサーバーが丸ごと列挙されるのを防げます。",
   "jellyfin_libraries_load_failed": "ライブラリ一覧を読み込めませんでした",

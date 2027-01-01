@@ -57,11 +57,11 @@ bool hasUserMediaServers(
         audiobookshelfTabServers(audiobookshelf).isNotEmpty);
 
 /// 书 / 漫画页在场期间，回到前台就重问各台 Jellyfin 有没有书籍库：库是用户在服务器那边
-/// 建的，切回来正是它可能刚出现的时候。
-final _jellyfinBookRecheckProvider = Provider<void>((Ref ref) {
+/// 建的，切回来正是它可能刚出现的时候。页面走了就不再听（两个 provider 都 autoDispose）。
+final _jellyfinBookRecheckProvider = Provider.autoDispose<void>((Ref ref) {
   final AppLifecycleListener lifecycle = AppLifecycleListener(
     onResume: () => unawaited(
-      ref.read(discoveryHostProvider).jellyfinBookServers.recheck(),
+      ref.read(discoveryHostProvider).jellyfinBookServers.recheckOnResume(),
     ),
   );
   ref.onDispose(lifecycle.dispose);
@@ -69,9 +69,9 @@ final _jellyfinBookRecheckProvider = Provider<void>((Ref ref) {
 
 /// 库页壳订阅的「该域有没有媒体服务器」：设置里增删 / 登录登出服务器后
 /// （`prefsRepo` / `discoveryHost` 通知经 [AppModel] 转发）页签随之出现 / 消失。
-final userMediaServersAvailableProvider =
-    Provider.family<bool, UserMediaServersDomain>((
-      Ref ref,
+final userMediaServersAvailableProvider = Provider.autoDispose
+    .family<bool, UserMediaServersDomain>((
+      AutoDisposeRef<bool> ref,
       UserMediaServersDomain domain,
     ) {
       ref.watch(_jellyfinBookRecheckProvider);

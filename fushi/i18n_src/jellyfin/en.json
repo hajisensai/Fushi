@@ -1,6 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Off: entering the video page sends no request to the media server; pull to refresh in the video library to list items manually. Recommended for very large servers, where automatic enumeration looks like scraping and can trip abuse detection.",
   "jellyfin_auto_list_title": "Auto-list items on entering Video",
+  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
+  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
+  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
   "jellyfin_host_lookup_hint": "This device could not resolve the host name. Android and iOS cannot resolve .local or Windows computer names; use the server's IP address instead (for example http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Select nothing to list every video library. Narrowing to the libraries you actually watch keeps huge servers from being enumerated in full.",
   "jellyfin_libraries_load_failed": "Could not load the library list",
