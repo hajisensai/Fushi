@@ -431,7 +431,36 @@ void main() {
       });
     });
 
-    test('连写标记走子串兜底，但不拿别的语言名里的字母凑', () {
+    test('片名里恰好含着三字母语言码的词不算语言', () {
+      for (final (String name, String preference) in <(String, String)>[
+        ('Nothing But Love - 01.srt', 'hin'),
+        ('Digital Girl.ass', 'ita'),
+        ('Thailand Trip.ass', 'thai'),
+        ('England 1984.ass', 'eng'),
+        ('Polar Bear.ass', 'pol'),
+      ]) {
+        expect(
+          subtitleSourceMatchesPreference(ext(name), preference),
+          isFalse,
+          reason: '$name / $preference',
+        );
+      }
+      // 不是语言的部分仍按子串找（字幕组名、forced）。
+      expect(
+        subtitleSourceMatchesPreference(ext('[NekoSubs] Show.ass'), 'neko'),
+        isTrue,
+      );
+    });
+
+    test('连写标记整词拆得开才认，不拿别的语言名里的字母凑', () {
+      expect(
+        subtitleSourceMatchesPreference(ext('Show CHSJPN.ass'), 'chs'),
+        isTrue,
+      );
+      expect(
+        subtitleSourceMatchesPreference(ext('Show ENGHIN.ass'), 'hin'),
+        isTrue,
+      );
       expect(
         subtitleSourceMatchesPreference(ext('Show CHSJPN.ass'), 'jpn'),
         isTrue,
