@@ -79,7 +79,7 @@ void main() {
     ),
   );
 
-  testWidgets('界面缩放 0.5 下成员卡右键菜单贴住点击点（BUG-781）', (WidgetTester tester) async {
+  testWidgets('界面缩放 0.5 下成员卡右键菜单紧挨这张卡（BUG-781）', (WidgetTester tester) async {
     // 固定视口，几何可复现；缩放 0.5 时缩放画布为视口 2 倍。
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1200, 900);
@@ -95,6 +95,7 @@ void main() {
     final Size view = tester.view.physicalSize / tester.view.devicePixelRatio;
     final Offset screenCenter = Offset(view.width / 2, view.height / 2);
     Offset? clickGlobal;
+    Rect? cardRect;
     for (int i = 1; i <= count; i++) {
       final Finder f = find.byKey(ValueKey<String>('member-k$i'));
       if (f.evaluate().isEmpty) continue;
@@ -102,6 +103,7 @@ void main() {
       if (clickGlobal == null ||
           (c - screenCenter).distance < (clickGlobal - screenCenter).distance) {
         clickGlobal = c;
+        cardRect = tester.getRect(f);
       }
     }
     expect(clickGlobal, isNotNull, reason: '应有成员卡渲染');
@@ -130,21 +132,16 @@ void main() {
       reason: '右键应弹出成员上下文菜单（含「移出合集」）',
     );
 
-    // 成员菜单已统一走条目菜单入口 showMediaItemActions：右键在指针处弹的是
-    // 条目右键菜单路由（不再是 showFushiMenu 的 PopupMenuItem），其内容即
-    // [MediaItemDialogFrame]，由布局委托以换算后的锚点为左上角摆放。取它的渲染
-    // 左上角（真实屏幕坐标）应贴近点击点。
+    // 右键卡片 = 抬起卡片的菜单，摆在卡片旁边、不盖住它。两个矩形都是真实屏幕坐标：
+    // 缩放没换算对时菜单会偏离约点击坐标的一半（数百像素）。
     final Finder menuPanel = find.byType(MediaItemDialogFrame);
     expect(menuPanel, findsOneWidget);
-    final Offset menuTopLeft = tester.getTopLeft(menuPanel);
-
-    final double dist = (menuTopLeft - clickGlobal).distance;
+    final Rect menu = tester.getRect(menuPanel);
+    expect(menu.overlaps(cardRect!), isFalse, reason: '不盖住卡片');
     expect(
-      dist,
-      lessThan(48.0),
-      reason:
-          '缩放 0.5 下菜单应贴住点击点（globalToLocal 修复）；'
-          '修复前会偏离约点击坐标的一半（数百像素），实测偏移=$dist',
+      menu.overlaps(cardRect.inflate(24)),
+      isTrue,
+      reason: '缩放 0.5 下菜单应紧挨卡片：菜单 $menu，卡片 $cardRect',
     );
   });
 }

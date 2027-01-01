@@ -12,6 +12,8 @@ import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
+import '../helpers/item_menu.dart';
+
 /// 三库页统一合集上下文菜单的**行为**守卫（破坏性分支优先）。
 ///
 /// 该弹窗是书/视频/游戏三页共用的唯一合集菜单，含「删除合集」这条不可撤销动作，
@@ -505,6 +507,7 @@ void main() {
       injectDeleteMembers: false,
     );
 
+    await revealItemMenuAction(tester, t.collection_sort_by_title);
     expect(find.text(t.collection_sort_by_title), findsOneWidget);
     expect(find.text(t.collection_sort_by_imported), findsOneWidget);
     await tester.tap(find.text(t.collection_sort_by_title));

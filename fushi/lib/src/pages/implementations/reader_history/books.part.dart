@@ -1057,13 +1057,23 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     VoidCallback? removeFromCollection,
     bool fromDetailPage = false,
   }) async {
+    final MediaItem item = _srtBookMediaItem(book);
+    final double? fraction = _srtBookHasProgress(book)
+        ? _menuReadFraction(item)
+        : null;
     await showMediaItemActions(
       context: context,
       builder: (ctx) => MediaItemDialogPage(
-        item: _srtBookMediaItem(book),
+        item: item,
         isHistory: true,
         nsfw: MediaNsfwTarget.srtBook(book.uid),
-        showLaunchAction: false,
+        // 与书卡同一条规则：右键菜单不放主动作；正文还没生成的字幕书打不开，也不放。
+        showLaunchAction: !fromDetailPage && book.bookKey.isNotEmpty,
+        launchInMenu: false,
+        launchLabel: _menuReadLabel(fraction ?? 0),
+        onLaunch: () => unawaited(_openSrtBook(book)),
+        progressLabel: fraction == null ? null : _menuProgressLabel(fraction),
+        progress: fraction != null && fraction > 0 ? fraction : null,
         // TODO-1094：SRT 无自选封面且未关联 EPUB 封面时，长按对话框显示与网格
         // `_buildSrtCover` 同判据的占位图标（耳机/字幕），而非整块隐藏封面区。
         coverFallbackIcon: isEpubBackedAudiobookSrt(book)

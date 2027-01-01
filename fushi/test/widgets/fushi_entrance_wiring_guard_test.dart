@@ -131,8 +131,8 @@ void main() {
       'lib/src/media/video/subtitle/video_subtitle_generate_sheet.dart',
       'lib/src/media/video/subtitle/video_subtitle_glossary_page.dart',
       'lib/src/media/video/subtitle/remote_video_subtitle_sheet.dart',
-      // 2026-10-25 条目长按 / 右键菜单重设计：抽屉宫格 / 双栏分组列表 / 右键菜单行。
-      'lib/src/pages/implementations/media_item_dialog_page.dart',
+      // 条目菜单的三种形态（右键菜单 / 宽屏面板 / 窄屏抽屉）。
+      'lib/src/pages/implementations/media_item_context_menu.part.dart',
       // 2026-10-27 用户 BT 站设置区：站点卡列表。
       'lib/src/pages/implementations/bt_site_settings_section.dart',
       // 2026-10-27 发现作品详情页「获取途径」面板：渠道组 / 组内命中。

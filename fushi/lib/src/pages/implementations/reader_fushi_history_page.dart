@@ -31,6 +31,7 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show BookSourceRefresh, SourceLibraryScanner;
 import 'package:fushi_engine/media/source_library/book_source_condition.dart';
@@ -2517,10 +2518,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       );
     }
 
-    VoidCallback openerOf(MediaItem item) => () async {
-      final MediaSource source = item.getMediaSource(appModel: appModel);
-      await appModel.openMedia(ref: ref, mediaSource: source, item: item);
-    };
+    VoidCallback openerOf(MediaItem item) =>
+        () => unawaited(_openShelfItem(item));
 
     final ({int columns, double cardWidth}) layout = _shelfCardLayout(
       constraints,
@@ -4851,8 +4850,16 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     VoidCallback? removeFromCollection,
     bool fromDetailPage = false,
   }) async {
+    // 右键锚点只在同步派发期间可读：先取下来，下面 await 查页数后仍弹在卡片上。
+    final Offset? anchor = activeContextMenuAnchor;
+    final RenderRepaintBoundary? source = activeContextMenuSource;
+    final String? pages = await _itemPageProgress(item);
+    if (!mounted) return;
+    final double fraction = _menuReadFraction(item);
     await showMediaItemActions(
       context: context,
+      anchor: anchor,
+      source: source,
       builder: (_) => MediaItemDialogPage(
         item: item,
         isHistory: isHistory,
@@ -4860,10 +4867,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           final String bookKey => MediaNsfwTarget.book(bookKey),
           null => null,
         },
-        // 不放「继续阅读」主按钮：点卡本身负责阅读，菜单里再放一个是重复入口
-        // （与视频卡同一口径，#3803 用户拍板）。
-        showLaunchAction: false,
-        progressLabel: _itemMenuProgressLabel(item),
+        // 右键菜单不放「继续阅读」：旁边那张卡点一下就是它（#3803 用户拍板）；盖住
+        // 卡片的面板与抽屉照稿放。作品页上已经有自己的阅读按钮。
+        showLaunchAction: !fromDetailPage,
+        launchInMenu: false,
+        launchLabel: _menuReadLabel(fraction),
+        onLaunch: () => unawaited(_openShelfItem(item)),
+        progressLabel: _menuProgressLabel(fraction),
+        progress: fraction > 0 ? fraction : null,
+        progressDetail: pages,
         // 合集语境的「移出合集」由登记表排在整理段最前（[BookMenuAction]）。
         extraActions: (MediaItem it) => _epubExtraActions(
           it,
@@ -4877,18 +4889,48 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     }
   }
 
-  /// 菜单头部的进度行：作者 · 已读百分比（与书卡进度条同一份 [_itemReadFraction]）。
-  String _itemMenuProgressLabel(MediaItem item) {
+  /// 直接进阅读器继续读（首页「继续阅读」卡与条目菜单的主动作同一条路）。
+  Future<void> _openShelfItem(MediaItem item) => appModel.openMedia(
+    ref: ref,
+    mediaSource: item.getMediaSource(appModel: appModel),
+    item: item,
+  );
+
+  /// 条目菜单里的阅读比例，与书卡进度条同一份 [_itemReadFraction]。
+  double _menuReadFraction(MediaItem item) {
     final String? bookKey = _parseBookKey(item.mediaIdentifier);
-    final bool completed =
-        bookKey != null && _completedBookKeys.contains(bookKey);
-    final int percent = (_itemReadFraction(item, completed: completed) * 100)
-        .round();
-    final String? author = item.author;
-    return <String>[
-      if (author != null && author.isNotEmpty) author,
-      '$percent%',
-    ].join(' · ');
+    return _itemReadFraction(
+      item,
+      completed: bookKey != null && _completedBookKeys.contains(bookKey),
+    );
+  }
+
+  /// 条目菜单的进度文字：读到 N%；没读过 / 读完了写状态。
+  String _menuProgressLabel(double fraction) =>
+      switch (shelfReadPercent(fraction)) {
+        final int percent => t.online_work_read_percent(n: percent),
+        null => _readProgressLabel(fraction),
+      };
+
+  String _menuReadLabel(double fraction) =>
+      fraction > 0 && fraction < 1 ? t.book_continue_reading : t.dialog_read;
+
+  /// 「第 N / M 页」，只给进度单位真的是页的书：本地漫画与 PDF。在线漫画的
+  /// 比例按章算，小说没有固定页数，都返回 null。
+  Future<String?> _itemPageProgress(MediaItem item) async {
+    if (item.position <= 0) return null;
+    final bool manga = _isMangaItem(item);
+    if (!manga && item.mediaSourceIdentifier != ReaderPdfSource.kUniqueKey) {
+      return null;
+    }
+    if (manga) {
+      final String? bookKey = _parseBookKey(item.mediaIdentifier);
+      if (bookKey == null || await _isOnlineManga(bookKey)) return null;
+    }
+    return t.book_detail_progress_page(
+      page: item.position,
+      total: item.duration,
+    );
   }
 
   /// 漫画作品页的目标。作品页「管理本卷」开的就是本页的 [_showEpubItemMenu]——

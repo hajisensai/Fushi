@@ -1,96 +1,216 @@
 part of 'media_item_dialog_page.dart';
 
 // ---------------------------------------------------------------------------
-// 统一条目菜单（2026-11-20 #4b，设计稿 fushi/build/feedback_1120_design #i4b）
+// 条目菜单：右键菜单、窄屏抽屉、宽屏面板（2027-01-01 设计稿）
 // ---------------------------------------------------------------------------
 //
-// 书 / 漫画、视频、游戏、合集的右键菜单与手机长按底部面板共用这一套骨架，四种
-// 媒体只负责往 [ItemMenuSlot] 里填数据：
+// 三种形态共用 [_ItemMenuModel] 分好的段与次序，只有排版不同：
 //
-//   头部（封面 · 标题 · 进度）
-//   主操作行（大号「继续」+ 至多 3 个带文字的常用操作）
-//   工作台入口（媒体专属，副行显示状态）
-//   整理（「编辑信息 ›」簇 · 平铺项 · 「排序 ›」簇）
-//   开关行（私密 / NSFW，看得出当前开关）
-//   更多 ›（二级菜单，副文字列出里面有哪些项）
-//   危险操作（单独一段，红色）
+//   快捷动作（至多 3 个）· 内容（有声 / 字幕 / 识别文字……）
+//   整理（「编辑信息 ›」· 平铺项 · 「排序 ›」）· 隐私 · 其它（「更多 ›」）· 删除
 //
-// 键盘：↑ / ↓ 在行间移动，主操作行里 ← / → 左右移动；子菜单行上 → / Enter 进
-// 二级菜单，← / Esc 返回；最外层 Esc 关菜单。桌面右键二级菜单浮在行旁；长按
-// 卡片、手机底部面板与放不下的窄窗口里改成面板内下钻（同一份数据）。
+// 键盘：菜单与抽屉里 ↑ / ↓ 逐行走、→ / Enter 进二级菜单、← / Esc 返回；面板是两列
+// 卡片，方向键按位置走、Enter 进、Esc 返回。右键菜单的二级菜单浮在行旁，其余形态
+// （以及旁边放不下时）在原处换成那一页，外框高度不变。
 
-/// 分好段的菜单数据（右键菜单与底部面板共用）。
+/// 菜单的三种形态（对应 [MediaItemActionsLayout]）。
+enum _ItemMenuForm { menu, sheet, panel }
+
+/// 一行：普通动作，或一组收起来的动作（[children] 非空）。
+@immutable
+class _ItemMenuEntry {
+  const _ItemMenuEntry.action(DialogAction this.action)
+    : key = null,
+      icon = null,
+      label = null,
+      children = const <DialogAction>[];
+
+  const _ItemMenuEntry.cluster({
+    required String this.key,
+    required IconData this.icon,
+    required String this.label,
+    required this.children,
+  }) : action = null;
+
+  /// 一组动作：没有就不占行，只有一个就直接画那一个。
+  static List<_ItemMenuEntry> collapse(
+    String key,
+    IconData icon,
+    String label,
+    List<DialogAction> children,
+  ) => switch (children) {
+    <DialogAction>[] => const <_ItemMenuEntry>[],
+    <DialogAction>[final DialogAction only] => <_ItemMenuEntry>[
+      _ItemMenuEntry.action(only),
+    ],
+    _ => <_ItemMenuEntry>[
+      _ItemMenuEntry.cluster(
+        key: key,
+        icon: icon,
+        label: label,
+        children: children,
+      ),
+    ],
+  };
+
+  final DialogAction? action;
+  final String? key;
+  final IconData? icon;
+  final String? label;
+  final List<DialogAction> children;
+}
+
+/// 分好段的菜单数据，三种形态共用。
 class _ItemMenuModel {
   _ItemMenuModel._({
-    required this.primary,
-    required this.workbench,
-    required this.edit,
+    required this.quick,
+    required this.content,
     required this.organize,
-    required this.sort,
-    required this.toggles,
-    required this.more,
+    required this.privacy,
+    required this.tail,
     required this.danger,
   });
 
-  factory _ItemMenuModel.of(MediaItemDialogFrame frame) {
+  factory _ItemMenuModel.of(MediaItemDialogFrame frame, _ItemMenuForm form) {
     final List<DialogAction> all = <DialogAction>[
       ...frame.quickActions,
       ...frame.listActions,
     ];
     List<DialogAction> inSlot(ItemMenuSlot slot) =>
         all.where((DialogAction a) => a.menuSlot == slot).toList();
-    final List<DialogAction> primaryAll = inSlot(ItemMenuSlot.primary);
-    final List<DialogAction> edit = inSlot(ItemMenuSlot.edit);
-    final List<DialogAction> sort = inSlot(ItemMenuSlot.sort);
-    final List<DialogAction> organizeAll = inSlot(ItemMenuSlot.organize);
-    final int clusterRows = (edit.isEmpty ? 0 : 1) + (sort.isEmpty ? 0 : 1);
+    final List<DialogAction> primary = inSlot(ItemMenuSlot.primary);
+    final List<DialogAction> quick = primary
+        .take(MediaItemDialogFrame.primaryMax)
+        .toList();
+    final List<DialogAction> plain = inSlot(ItemMenuSlot.organize);
+    // 抽屉与面板的快捷动作一排三格：差一个时由「整理」的头一项（加入合集）补上。
+    if (form != _ItemMenuForm.menu &&
+        quick.length == MediaItemDialogFrame.primaryMax - 1 &&
+        plain.isNotEmpty) {
+      quick.add(plain.removeAt(0));
+    }
+    final List<_ItemMenuEntry> edit = _ItemMenuEntry.collapse(
+      'item_menu_edit_group',
+      FushiIcons.edit,
+      t.dialog_edit_info,
+      inSlot(ItemMenuSlot.edit),
+    );
+    final List<_ItemMenuEntry> sort = _ItemMenuEntry.collapse(
+      'item_menu_sort_group',
+      FushiIcons.swapVert,
+      t.item_menu_sort_group,
+      inSlot(ItemMenuSlot.sort),
+    );
     final int room = math.max(
       0,
-      MediaItemDialogFrame.organizeMaxRows - clusterRows,
+      MediaItemDialogFrame.organizeMaxRows - edit.length - sort.length,
     );
     final List<DialogAction> overflow = <DialogAction>[
-      ...primaryAll.skip(MediaItemDialogFrame.primaryMax),
-      ...organizeAll.skip(room),
+      ...primary.skip(MediaItemDialogFrame.primaryMax),
+      ...plain.skip(room),
       ...inSlot(ItemMenuSlot.more),
     ];
+    // 「更多」里按分组排：整理 → 内容 → 进度 → 设置，同组保持原顺序。
+    final List<DialogAction> more = <DialogAction>[
+      for (final DialogActionGroup group in DialogActionGroup.values)
+        ...overflow.where((DialogAction a) => a.group == group),
+    ];
+    final List<DialogAction> content = inSlot(ItemMenuSlot.workbench);
+    final List<DialogAction> aside = <DialogAction>[];
+    if (form == _ItemMenuForm.panel) {
+      // 面板放得下更多行：内容卡补到三行，再把一个低频项摆到「更多」旁边。
+      for (final DialogAction action in more.toList()) {
+        if (content.length >= _panelContentRows) break;
+        if (action.group != DialogActionGroup.content) continue;
+        content.add(action);
+        more.remove(action);
+      }
+      for (final DialogAction action in more) {
+        if (action.slot != ItemMenuSlot.more) continue;
+        aside.add(action);
+        more.remove(action);
+        break;
+      }
+    }
     return _ItemMenuModel._(
-      primary: primaryAll.take(MediaItemDialogFrame.primaryMax).toList(),
-      workbench: inSlot(ItemMenuSlot.workbench),
-      edit: edit,
-      organize: organizeAll.take(room).toList(),
-      sort: sort,
-      toggles: inSlot(
-        ItemMenuSlot.toggle,
-      ).whereType<DialogToggleAction>().toList(),
-      // 「更多」里按分组排：整理 → 内容 → 进度 → 设置，同组保持原顺序。
-      more: <DialogAction>[
-        for (final DialogActionGroup group in DialogActionGroup.values)
-          ...overflow.where((DialogAction a) => a.group == group),
+      quick: quick,
+      content: <_ItemMenuEntry>[
+        for (final DialogAction action in content)
+          if (action is DialogWorkbenchAction && action.children.isNotEmpty)
+            ..._ItemMenuEntry.collapse(
+              'item_menu_workbench',
+              action.icon,
+              action.label,
+              action.children,
+            )
+          else
+            _ItemMenuEntry.action(action),
       ],
-      danger: frame.dangerActions,
+      organize: <_ItemMenuEntry>[
+        ...edit,
+        for (final DialogAction action in plain.take(room))
+          _ItemMenuEntry.action(action),
+        ...sort,
+      ],
+      privacy: <_ItemMenuEntry>[
+        for (final DialogAction action in inSlot(ItemMenuSlot.toggle))
+          _ItemMenuEntry.action(action),
+      ],
+      tail: <_ItemMenuEntry>[
+        for (final DialogAction action in aside) _ItemMenuEntry.action(action),
+        ..._ItemMenuEntry.collapse(
+          'item_menu_more',
+          FushiIcons.moreHoriz,
+          t.item_menu_more,
+          more,
+        ),
+      ],
+      danger: <_ItemMenuEntry>[
+        for (final DialogDangerAction action in frame.dangerActions)
+          _ItemMenuEntry.action(action),
+      ],
     );
   }
 
-  final List<DialogAction> primary;
-  final List<DialogAction> workbench;
-  final List<DialogAction> edit;
-  final List<DialogAction> organize;
-  final List<DialogAction> sort;
-  final List<DialogToggleAction> toggles;
-  final List<DialogAction> more;
-  final List<DialogDangerAction> danger;
+  static const int _panelContentRows = 3;
 
-  bool get hasOrganize =>
-      edit.isNotEmpty || organize.isNotEmpty || sort.isNotEmpty;
+  final List<DialogAction> quick;
+  final List<_ItemMenuEntry> content;
+  final List<_ItemMenuEntry> organize;
+  final List<_ItemMenuEntry> privacy;
+  final List<_ItemMenuEntry> tail;
+  final List<_ItemMenuEntry> danger;
+
+  /// 右键菜单用分隔线隔开的几段。
+  List<List<_ItemMenuEntry>> get menuSections =>
+      _nonEmpty(<List<_ItemMenuEntry>>[
+        content,
+        organize,
+        privacy,
+        <_ItemMenuEntry>[...tail, ...danger],
+      ]);
+
+  /// 抽屉里的几张卡。
+  List<List<_ItemMenuEntry>> get sheetCards => _nonEmpty(<List<_ItemMenuEntry>>[
+    content,
+    <_ItemMenuEntry>[...organize, ...privacy, ...tail],
+    danger,
+  ]);
+
+  /// 面板里的几张卡（删除在底部，不在卡里）。
+  List<List<_ItemMenuEntry>> get panelCards =>
+      _nonEmpty(<List<_ItemMenuEntry>>[content, organize, privacy, tail]);
+
+  static List<List<_ItemMenuEntry>> _nonEmpty(
+    List<List<_ItemMenuEntry>> sections,
+  ) => sections.where((List<_ItemMenuEntry> s) => s.isNotEmpty).toList();
 }
 
-/// 一组子项的副文字：列出里面有哪些项（去掉与簇名相同的那一项）。
-String _itemMenuSummary(List<DialogAction> actions, {String? except}) => actions
-    .map((DialogAction a) => a.label)
-    .where((String label) => label != except)
-    .join(' · ');
+/// 打开一组收起来的动作；[origin] 是打开它的那一行，返回时把焦点还给它。
+typedef _OpenItemMenuPage =
+    void Function(String title, List<DialogAction> actions, FocusNode origin);
 
-/// 面板内下钻的一页（手机底部面板的二级菜单）。
+/// 在原处换上的二级页。
 class _ItemMenuPage {
   const _ItemMenuPage({
     required this.title,
@@ -100,41 +220,51 @@ class _ItemMenuPage {
 
   final String title;
   final List<DialogAction> actions;
-
-  /// 打开本页的那一行：返回时把焦点还给它。
   final FocusNode origin;
 }
 
-/// 菜单行的最小高度：鼠标点的 40，手指点的 48。
-class _ItemMenuDensity extends InheritedWidget {
-  const _ItemMenuDensity({required this.row, required super.child});
+/// 行的密度：鼠标点的 40，手指点的 48；面板与抽屉的图标用主色，菜单里是中性色。
+class _ItemMenuRowStyle extends InheritedWidget {
+  const _ItemMenuRowStyle({
+    required this.minHeight,
+    required this.accentIcons,
+    required super.child,
+  });
 
-  final double row;
+  final double minHeight;
+  final bool accentIcons;
 
-  static double rowOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_ItemMenuDensity>()?.row ?? 40;
+  static ({double minHeight, bool accentIcons}) of(BuildContext context) {
+    final _ItemMenuRowStyle? style = context
+        .dependOnInheritedWidgetOfExactType<_ItemMenuRowStyle>();
+    return (
+      minHeight: style?.minHeight ?? 40,
+      accentIcons: style?.accentIcons ?? false,
+    );
+  }
 
   @override
-  bool updateShouldNotify(_ItemMenuDensity oldWidget) => oldWidget.row != row;
+  bool updateShouldNotify(_ItemMenuRowStyle oldWidget) =>
+      oldWidget.minHeight != minHeight || oldWidget.accentIcons != accentIcons;
 }
 
-/// 统一条目菜单本体。[floating] = 浮在页面上的定宽面板（右键菜单、抬起卡片旁边的菜单），
-/// 否则铺满手机底部面板。[flyout] = 二级菜单浮在行旁（鼠标、且旁边放得下），否则在面板内
-/// 下钻、行高给到 48。
+/// 条目菜单本体，按 [form] 排版。[flyout] = 二级菜单浮在行旁（鼠标、且旁边放得下），
+/// 否则在原处换页。
 class _ItemMenuPanel extends StatefulWidget {
   const _ItemMenuPanel({
     required this.frame,
     required this.aspect,
     required this.flyout,
-    required this.floating,
+    required this.form,
   });
 
   final MediaItemDialogFrame frame;
   final double? aspect;
   final bool flyout;
-  final bool floating;
+  final _ItemMenuForm form;
 
-  static const double width = 320;
+  /// 右键菜单的宽度。
+  static const double width = 324;
 
   /// 主菜单旁边摆得下二级菜单的最小窗口宽度。
   static const double flyoutMinWidth =
@@ -149,33 +279,36 @@ class _ItemMenuPanel extends StatefulWidget {
 
 class _ItemMenuPanelState extends State<_ItemMenuPanel> {
   _ItemMenuPage? _page;
-  final FocusNode _bodyNode = FocusNode(
-    debugLabel: 'item_menu_body',
+  final FocusNode _pageNode = FocusNode(
+    debugLabel: 'item_menu_page',
     skipTraversal: true,
   );
 
+  MediaItemDialogFrame get _frame => widget.frame;
+
   @override
   void dispose() {
-    _bodyNode.dispose();
+    _pageNode.dispose();
     super.dispose();
   }
 
   void _openPage(String title, List<DialogAction> actions, FocusNode origin) {
     // Apple 的行是库组件，不收外部焦点节点：返回时还给打开它的那个焦点。
-    final bool attached = origin.context != null;
-    final FocusNode back = attached
+    final FocusNode back = origin.context != null
         ? origin
         : FocusManager.instance.primaryFocus ?? origin;
     setState(
       () => _page = _ItemMenuPage(title: title, actions: actions, origin: back),
     );
-    if (attached) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _page == null) return;
-      for (final FocusNode node in _bodyNode.traversalDescendants) {
-        node.requestFocus();
-        return;
+    // 面板装不下时由对话框滚动：换页后从头看起。
+    if (widget.form == _ItemMenuForm.panel) {
+      Scrollable.maybeOf(context)?.position.jumpTo(0);
+    }
+    _focusAfterBuild(() {
+      for (final FocusNode node in _pageNode.traversalDescendants) {
+        return node;
       }
+      return null;
     });
   }
 
@@ -183,14 +316,22 @@ class _ItemMenuPanelState extends State<_ItemMenuPanel> {
     final _ItemMenuPage? page = _page;
     if (page == null) return;
     setState(() => _page = null);
-    page.origin.requestFocus();
+    _focusAfterBuild(() => page.origin);
+  }
+
+  /// 换页这一帧焦点的可用性才变，等它落定再移焦点。
+  void _focusAfterBuild(FocusNode? Function() target) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) target()?.requestFocus();
+    });
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (_page == null || event is KeyUpEvent) return KeyEventResult.ignored;
     final LogicalKeyboardKey key = event.logicalKey;
     if (key == LogicalKeyboardKey.escape ||
-        key == LogicalKeyboardKey.arrowLeft) {
+        (key == LogicalKeyboardKey.arrowLeft &&
+            widget.form != _ItemMenuForm.panel)) {
       _closePage();
       return KeyEventResult.handled;
     }
@@ -199,214 +340,750 @@ class _ItemMenuPanelState extends State<_ItemMenuPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final MediaItemDialogFrame frame = widget.frame;
-    final _ItemMenuModel model = _ItemMenuModel.of(frame);
-    final _ItemMenuPage? page = _page;
-    final Widget main = _buildMain(context, model);
-    final Widget content = page == null
-        ? main
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // 主菜单保持挂载（行的焦点节点还在，返回时焦点回到打开它的那一行），
-              // 只是不占位、不进焦点链。
-              Offstage(child: ExcludeFocus(child: main)),
-              _buildPage(context, page),
-            ],
-          );
-    final Widget body = _ItemMenuDensity(
-      row: widget.flyout ? 40 : 48,
+    final _ItemMenuModel model = _ItemMenuModel.of(_frame, widget.form);
+    final bool panel = widget.form == _ItemMenuForm.panel;
+    final Widget content = switch (widget.form) {
+      _ItemMenuForm.menu => _buildMenu(context, model),
+      _ItemMenuForm.sheet => _buildSheet(context, model),
+      _ItemMenuForm.panel => _buildPanel(context, model),
+    };
+    final Widget body = _ItemMenuRowStyle(
+      minHeight: widget.flyout ? 40 : 48,
+      accentIcons: widget.form != _ItemMenuForm.menu,
       child: Focus(
-        focusNode: _bodyNode,
+        skipTraversal: true,
+        canRequestFocus: false,
         onKeyEvent: _onKey,
         child: Shortcuts(
-          shortcuts: const <ShortcutActivator, Intent>{
-            SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
-            SingleActivator(LogicalKeyboardKey.arrowUp): PreviousFocusIntent(),
-          },
+          shortcuts: panel
+              ? const <ShortcutActivator, Intent>{}
+              : const <ShortcutActivator, Intent>{
+                  SingleActivator(LogicalKeyboardKey.arrowDown):
+                      NextFocusIntent(),
+                  SingleActivator(LogicalKeyboardKey.arrowUp):
+                      PreviousFocusIntent(),
+                },
           child: FocusTraversalGroup(
             policy: OrderedTraversalPolicy(),
-            child: Padding(
-              padding: EdgeInsets.all(widget.floating ? 6 : 12),
-              child: content,
-            ),
+            child: FushiEntranceScope(child: content),
           ),
         ),
       ),
     );
-    if (!widget.floating) return body;
-    return SizedBox(
-      width: _ItemMenuPanel.width,
-      child: _ItemMenuSurface(child: SingleChildScrollView(child: body)),
+    return body;
+  }
+
+  /// [main] 与换上来的二级页叠在一起：主页保持挂载与占位（外框高度不变，行的焦点
+  /// 节点也还在），只是不画、不接收输入。
+  Widget _withPage(Widget main, Widget Function(_ItemMenuPage page) build) {
+    final _ItemMenuPage? page = _page;
+    return Stack(
+      children: <Widget>[
+        Visibility(
+          visible: page == null,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: ExcludeFocus(excluding: page != null, child: main),
+        ),
+        if (page != null)
+          Positioned.fill(
+            child: Focus(
+              focusNode: _pageNode,
+              child: FushiEntranceScope(
+                key: ValueKey<String>('item_menu_page_${page.title}'),
+                child: SingleChildScrollView(child: build(page)),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
-  Widget _buildMain(BuildContext context, _ItemMenuModel model) {
-    final MediaItemDialogFrame frame = widget.frame;
-    final bool flyout = widget.flyout;
+  Widget _row(_ItemMenuEntry entry) => _ItemMenuEntryRow(
+    entry: entry,
+    flyout: widget.flyout,
+    opensWithArrow: widget.form != _ItemMenuForm.panel,
+    onOpenPage: _openPage,
+  );
+
+  Widget _card(List<Widget> rows) => _ItemMenuCard(rows: rows);
+
+  Widget _launchButton({required double height}) {
+    return SizedBox(
+      width: double.infinity,
+      child: FushiFilledButton.icon(
+        key: const ValueKey<String>('item_menu_launch'),
+        onPressed: _frame.onLaunch,
+        style: FilledButton.styleFrom(
+          minimumSize: Size(0, height),
+          textStyle: Theme.of(context).textTheme.titleMedium,
+        ),
+        icon: const FushiIcon(FushiIcons.play, size: 20, fill: 1),
+        label: Text(
+          _frame.launchLabel!,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
+  }
+
+  /// 换上来的那一页：返回行 + 各项。[columns] 列并排（宽屏面板一屏看得全）。
+  Widget _pageCards(_ItemMenuPage page, {int columns = 1}) {
+    Widget rowOf(DialogAction action) => _ItemActionRow(action: action);
+    final Widget back = _ItemMenuBackRow(
+      title: page.title,
+      onPressed: _closePage,
+    );
+    if (columns == 1) {
+      return FushiStaggeredEntrance(
+        index: 0,
+        child: _card(<Widget>[back, ...page.actions.map(rowOf)]),
+      );
+    }
+    final int half = (page.actions.length + 1) ~/ 2;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FushiStaggeredEntrance(index: 0, child: back),
+        const SizedBox(height: _cardGap),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: _cardGap,
+          children: <Widget>[
+            for (final (int i, Iterable<DialogAction> part)
+                in <Iterable<DialogAction>>[
+                  page.actions.take(half),
+                  page.actions.skip(half),
+                ].indexed)
+              Expanded(
+                child: FushiStaggeredEntrance(
+                  index: i + 1,
+                  child: _card(part.map(rowOf).toList()),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static const double _cardGap = 12;
+
+  // -- 右键菜单 ---------------------------------------------------------------
+
+  Widget _buildMenu(BuildContext context, _ItemMenuModel model) {
+    final bool launch = _frame._hasLaunch && _frame.launchInMenu;
     int index = 0;
     Widget enter(Widget child) =>
         FushiStaggeredEntrance(index: index++, child: child);
-    Widget submenu({
-      required IconData icon,
-      required String label,
-      required List<DialogAction> actions,
-      String? subtitle,
-      Key? key,
-    }) => _ItemSubmenuRow(
-      key: key,
-      icon: icon,
-      label: label,
-      subtitle: subtitle ?? _itemMenuSummary(actions, except: label),
-      actions: actions,
-      flyout: flyout,
-      onOpenPage: _openPage,
-    );
-    Widget plain(DialogAction action) => _ContextMenuRow(
-      icon: action.icon,
-      label: action.label,
-      subtitle: action.subtitle,
-      onPressed: action.onPressed,
-      selected: action.selected,
-    );
-    final List<Widget> organizeRows = <Widget>[
-      if (model.edit.length == 1) plain(model.edit.single),
-      if (model.edit.length > 1)
-        submenu(
-          key: const ValueKey<String>('item_menu_edit_group'),
-          icon: FushiIcons.edit,
-          label: t.dialog_edit_info,
-          actions: model.edit,
-        ),
-      for (final DialogAction action in model.organize) plain(action),
-      if (model.sort.length == 1) plain(model.sort.single),
-      if (model.sort.length > 1)
-        submenu(
-          key: const ValueKey<String>('item_menu_sort_group'),
-          icon: FushiIcons.dragIndicator,
-          label: t.item_menu_sort_group,
-          actions: model.sort,
-        ),
-    ];
-    final bool hasPrimary = frame._hasLaunch || model.primary.isNotEmpty;
-    final List<Widget> children = <Widget>[
-      enter(_ItemMenuHeader(frame: frame, aspect: widget.aspect)),
-      if (hasPrimary)
-        enter(
+    const EdgeInsets padding = EdgeInsets.all(10);
+    final Widget main = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        enter(_ItemMenuHeader(frame: _frame, aspect: widget.aspect)),
+        if (launch || model.quick.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(2, 0, 2, 6),
-            child: _ItemMenuPrimaryRow(
-              launchLabel: frame._hasLaunch ? frame.launchLabel : null,
-              onLaunch: frame._hasLaunch ? frame.onLaunch : null,
-              actions: model.primary,
+            padding: const EdgeInsets.only(bottom: 6),
+            child: enter(
+              _ItemQuickActions(
+                launchLabel: launch ? _frame.launchLabel : null,
+                onLaunch: launch ? _frame.onLaunch : null,
+                actions: model.quick,
+                gap: 6,
+              ),
+            ),
+          ),
+        for (final (int i, List<_ItemMenuEntry> section)
+            in model.menuSections.indexed) ...<Widget>[
+          if (i > 0) const _MenuDivider(),
+          for (final _ItemMenuEntry entry in section) enter(_row(entry)),
+        ],
+      ],
+    );
+    return SizedBox(
+      width: _ItemMenuPanel.width,
+      child: _ItemMenuSurface(
+        child: _withPage(
+          SingleChildScrollView(
+            child: Padding(padding: padding, child: main),
+          ),
+          (_ItemMenuPage page) => Padding(
+            padding: padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                FushiStaggeredEntrance(
+                  index: 0,
+                  child: _ItemMenuBackRow(
+                    title: page.title,
+                    onPressed: _closePage,
+                  ),
+                ),
+                const _MenuDivider(),
+                for (final (int i, DialogAction action) in page.actions.indexed)
+                  FushiStaggeredEntrance(
+                    index: i + 1,
+                    child: _ItemActionRow(action: action),
+                  ),
+              ],
             ),
           ),
         ),
-      for (final DialogAction action in model.workbench)
-        enter(
-          Padding(
-            padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
-            child: _ItemWorkbenchRow(
-              action: action,
-              flyout: flyout,
-              onOpenPage: _openPage,
-            ),
-          ),
-        ),
-      if (model.hasOrganize) ...<Widget>[
-        _ItemMenuSectionLabel(text: t.item_actions_group_organize),
-        for (final Widget row in organizeRows) enter(row),
-      ],
-      if (model.toggles.isNotEmpty) ...<Widget>[
-        if (model.hasOrganize || hasPrimary) const _MenuDivider(),
-        for (final DialogToggleAction action in model.toggles)
-          enter(_ItemToggleRow(key: ValueKey(action.label), action: action)),
-      ],
-      if (model.more.isNotEmpty) ...<Widget>[
-        if (model.toggles.isEmpty && (model.hasOrganize || hasPrimary))
-          const _MenuDivider(),
-        enter(
-          submenu(
-            key: const ValueKey<String>('item_menu_more'),
-            icon: FushiIcons.moreHoriz,
-            label: t.item_menu_more,
-            actions: model.more,
-          ),
-        ),
-      ],
-      if (model.danger.isNotEmpty) ...<Widget>[
-        const _MenuDivider(),
-        for (final DialogDangerAction action in model.danger)
-          enter(
-            action.enabled
-                ? _ContextMenuRow(
-                    icon: action.icon,
-                    label: action.label,
-                    onPressed: action.onPressed,
-                    destructive: !action.muted,
-                  )
-                : _ContextMenuDisabledRow(action: action),
-          ),
-      ],
-    ];
-    return FushiEntranceScope(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
       ),
     );
   }
 
-  Widget _buildPage(BuildContext context, _ItemMenuPage page) {
-    return FushiEntranceScope(
-      key: ValueKey<String>('item_menu_page_${page.title}'),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          FushiStaggeredEntrance(
-            index: 0,
-            child: _ItemMenuBackRow(title: page.title, onPressed: _closePage),
+  // -- 窄屏抽屉 ---------------------------------------------------------------
+
+  Widget _buildSheet(BuildContext context, _ItemMenuModel model) {
+    const EdgeInsets padding = EdgeInsets.fromLTRB(16, 4, 16, 16);
+    return _withPage(
+      SingleChildScrollView(
+        child: Padding(
+          padding: padding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _stackedBody(model, model.sheetCards),
           ),
-          const _MenuDivider(),
-          for (int i = 0; i < page.actions.length; i++)
-            FushiStaggeredEntrance(
-              index: i + 1,
-              child: _ContextMenuRow(
-                icon: page.actions[i].icon,
-                label: page.actions[i].label,
-                subtitle: page.actions[i].subtitle,
-                onPressed: page.actions[i].onPressed,
-                selected: page.actions[i].selected,
+        ),
+      ),
+      (_ItemMenuPage page) =>
+          Padding(padding: padding, child: _pageCards(page)),
+    );
+  }
+
+  /// 单栏排法：头部、主动作、快捷动作、分组卡依次往下。抽屉与窄面板共用。
+  List<Widget> _stackedBody(
+    _ItemMenuModel model,
+    List<List<_ItemMenuEntry>> cards,
+  ) {
+    final List<Widget> blocks = <Widget>[
+      _ItemStackedHeader(frame: _frame, aspect: widget.aspect),
+      if (_frame._hasLaunch) _launchButton(height: 52),
+      if (model.quick.isNotEmpty) _ItemQuickActions(actions: model.quick),
+      for (final List<_ItemMenuEntry> card in cards)
+        _card(card.map(_row).toList()),
+    ];
+    return <Widget>[
+      for (final (int i, Widget block) in blocks.indexed)
+        Padding(
+          padding: EdgeInsets.only(
+            bottom: i == blocks.length - 1 ? 0 : (i == 0 ? 16 : 10),
+          ),
+          child: FushiStaggeredEntrance(index: i, child: block),
+        ),
+    ];
+  }
+
+  // -- 宽屏面板 ---------------------------------------------------------------
+
+  /// 左右两栏至少要这么宽，窄于它按单栏排。
+  static const double _panelSplitMinWidth = 440;
+  static const double _panelCoverWidth = 264;
+  static const double _panelCoverHeight = 374;
+
+  Widget _buildPanel(BuildContext context, _ItemMenuModel model) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool roomy = constraints.maxWidth >= 700;
+        final double pad = roomy ? 28 : 20;
+        final double gap = roomy ? 32 : 20;
+        final double inner = constraints.maxWidth - pad * 2;
+        final bool cover = _frame.cover != null;
+        final bool split = cover && inner >= _panelSplitMinWidth;
+        final double coverWidth = (inner * 0.33).clamp(160, _panelCoverWidth);
+        final Widget body;
+        if (cover && !split) {
+          body = _withPage(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _stackedBody(model, <List<_ItemMenuEntry>>[
+                ...model.panelCards,
+                if (model.danger.isNotEmpty) model.danger,
+              ]),
+            ),
+            _pageCards,
+          );
+        } else {
+          final Widget detail = _buildPanelDetail(
+            context,
+            model,
+            width: split ? inner - coverWidth - gap : inner,
+          );
+          body = split
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    SizedBox(
+                      width: coverWidth,
+                      child: FushiStaggeredEntrance(
+                        index: 0,
+                        child: _buildPanelCover(context, coverWidth),
+                      ),
+                    ),
+                    SizedBox(width: gap),
+                    Expanded(child: detail),
+                  ],
+                )
+              : detail;
+        }
+        return Stack(
+          children: <Widget>[
+            Padding(padding: EdgeInsets.all(pad), child: body),
+            PositionedDirectional(
+              top: pad - 12,
+              end: pad - 12,
+              child: FushiIconButton(
+                icon: FushiIcons.close,
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                onTap: () => Navigator.of(context).maybePop(),
               ),
             ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPanelCover(BuildContext context, double width) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Center(
+        child: _frame._buildCoverCard(
+          context,
+          aspect: widget.aspect,
+          maxWidth: width,
+          maxHeight: math.min(
+            _panelCoverHeight,
+            MediaQuery.sizeOf(context).height * 0.5,
+          ),
+          radius: 6,
+        ),
+      ),
+      if (_frame._hasProgress) ...<Widget>[
+        const SizedBox(height: 18),
+        _ItemProgress(frame: _frame),
+      ],
+    ],
+  );
+
+  Widget _buildPanelDetail(
+    BuildContext context,
+    _ItemMenuModel model, {
+    required double width,
+  }) {
+    final FushiRoleColors colors = FushiRoleColors.of(context);
+    final TextTheme text = Theme.of(context).textTheme;
+    final String? author = _frame.author;
+    // 两列放得下「图标 + 文字 + 开关」才分列；放大字号后按字宽退回一列。
+    final int columns =
+        (width - _cardGap) / 2 >=
+            MediaQuery.textScalerOf(context).scale(1) * 196
+        ? 2
+        : 1;
+    final bool launch = _frame._hasLaunch;
+    final bool footer = launch || model.danger.isNotEmpty;
+    final List<Widget> danger = <Widget>[
+      for (final _ItemMenuEntry entry in model.danger)
+        _ItemDangerButton(action: entry.action! as DialogDangerAction),
+    ];
+    final Widget main = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (model.quick.isNotEmpty) ...<Widget>[
+          FushiStaggeredEntrance(
+            index: 1,
+            child: _ItemQuickActions(actions: model.quick),
+          ),
+          const SizedBox(height: 16),
+        ],
+        _buildPanelCards(model.panelCards, columns: columns),
+        if (footer) ...<Widget>[
+          const SizedBox(height: _cardGap),
+          FushiStaggeredEntrance(
+            index: 2 + model.panelCards.length,
+            child: width >= 380 || !launch
+                ? Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: danger,
+                        ),
+                      ),
+                      if (launch) ...<Widget>[
+                        const SizedBox(width: _cardGap),
+                        SizedBox(
+                          width: math.min(230, width * 0.55),
+                          child: _launchButton(height: 48),
+                        ),
+                      ],
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[_launchButton(height: 48), ...danger],
+                  ),
+          ),
+        ],
+      ],
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FushiStaggeredEntrance(
+          index: 0,
+          child: Padding(
+            // 让开右上角的关闭按钮。
+            padding: const EdgeInsetsDirectional.only(end: 40),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // 菜单是卡片长标题「看全名」的去处，不截断（TODO-2490）。
+                Text(
+                  _frame.title,
+                  key: const ValueKey<String>('item_menu_title'),
+                  style: (text.headlineSmall ?? const TextStyle()).copyWith(
+                    color: colors.label,
+                    fontWeight: FontWeight.w800,
+                    height: 1.3,
+                  ),
+                ),
+                if (author != null && author.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Text(
+                    author,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: (text.bodyMedium ?? const TextStyle()).copyWith(
+                      color: colors.secondaryLabel,
+                    ),
+                  ),
+                ],
+                if (_frame.cover == null && _frame._hasProgress) ...<Widget>[
+                  const SizedBox(height: 12),
+                  _ItemProgress(frame: _frame),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        _withPage(
+          main,
+          (_ItemMenuPage page) =>
+              _pageCards(page, columns: page.actions.length > 4 ? columns : 1),
+        ),
+      ],
+    );
+  }
+
+  /// 分组卡按次序放进当前较短的那一列。
+  Widget _buildPanelCards(
+    List<List<_ItemMenuEntry>> cards, {
+    required int columns,
+  }) {
+    final List<List<Widget>> lanes = List<List<Widget>>.generate(
+      columns,
+      (_) => <Widget>[],
+    );
+    final List<int> rows = List<int>.filled(columns, 0);
+    for (final (int i, List<_ItemMenuEntry> card) in cards.indexed) {
+      int lane = 0;
+      for (int c = 1; c < columns; c++) {
+        if (rows[c] < rows[lane]) lane = c;
+      }
+      rows[lane] += card.length;
+      if (lanes[lane].isNotEmpty) {
+        lanes[lane].add(const SizedBox(height: _cardGap));
+      }
+      lanes[lane].add(
+        FushiStaggeredEntrance(
+          index: i + 2,
+          child: _card(card.map(_row).toList()),
+        ),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: _cardGap,
+      children: <Widget>[
+        for (final List<Widget> lane in lanes)
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: lane,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 面板底部的删除类按钮；此刻不可用时灰掉并在下面写明原因。
+class _ItemDangerButton extends StatelessWidget {
+  const _ItemDangerButton({required this.action});
+
+  final DialogDangerAction action;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget button = FushiTextButton.icon(
+      onPressed: action.enabled ? action.onPressed : null,
+      destructive: !action.muted,
+      icon: FushiIcon(action.icon, size: 20),
+      label: Text(action.label, maxLines: 2, overflow: TextOverflow.ellipsis),
+    );
+    if (action.enabled) return button;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        button,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: _DangerActionDisabledNote(action: action),
+        ),
+      ],
+    );
+  }
+}
+
+/// 进度：左文字、右补充，下面一条进度条；没有的数据不画。
+class _ItemProgress extends StatelessWidget {
+  const _ItemProgress({required this.frame});
+
+  final MediaItemDialogFrame frame;
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiRoleColors colors = FushiRoleColors.of(context);
+    final TextStyle style =
+        Theme.of(context).textTheme.bodySmall ?? const TextStyle();
+    final String? detail = frame.progressDetail;
+    final double? progress = frame.progress;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          spacing: 8,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                frame.progressLabel ?? '',
+                key: const ValueKey<String>('item_menu_progress'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: style.copyWith(
+                  color: colors.label,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (detail != null)
+              Flexible(
+                child: Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: colors.secondaryLabel),
+                ),
+              ),
+          ],
+        ),
+        if (progress != null) ...<Widget>[
+          const SizedBox(height: 7),
+          FushiLinearProgressIndicator(
+            key: const ValueKey<String>('item_menu_progress_bar'),
+            value: progress.clamp(0, 1),
+            minHeight: 5,
+            wavy: false,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 抽屉 / 窄面板的头部：小封面 + 全名 + 作者 + 进度。
+class _ItemStackedHeader extends StatelessWidget {
+  const _ItemStackedHeader({required this.frame, required this.aspect});
+
+  final MediaItemDialogFrame frame;
+  final double? aspect;
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiRoleColors colors = FushiRoleColors.of(context);
+    final TextTheme text = Theme.of(context).textTheme;
+    final String? author = frame.author;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: <Widget>[
+          if (frame.cover != null) ...<Widget>[
+            frame._buildCoverCard(
+              context,
+              aspect: aspect,
+              maxWidth: (aspect ?? 0) > 1 ? 104 : 64,
+              maxHeight: 91,
+              radius: 6,
+            ),
+            const SizedBox(width: 16),
+          ],
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  frame.title,
+                  key: const ValueKey<String>('item_menu_title'),
+                  style: (text.titleMedium ?? const TextStyle()).copyWith(
+                    color: colors.label,
+                    fontWeight: FontWeight.w800,
+                    height: 1.35,
+                  ),
+                ),
+                if (author != null && author.isNotEmpty)
+                  Text(
+                    author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: (text.bodySmall ?? const TextStyle()).copyWith(
+                      color: colors.secondaryLabel,
+                    ),
+                  ),
+                if (frame._hasProgress) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _ItemProgress(frame: frame),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// 右键菜单与二级菜单的 MD3 面板：surfaceContainer 圆角 20 + 投影。Apple 的面板由
-/// 库的菜单自己画（[_AppleItemMenu]）。
+/// 右键菜单与二级菜单的面板。Apple 的右键菜单由库自己画（[_AppleItemMenu]）；墨水屏
+/// 没有投影和灰阶，靠一圈描边分出边界。
 class _ItemMenuSurface extends StatelessWidget {
   const _ItemMenuSurface({required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainer,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(20)),
-    ),
-    elevation: 3,
-    shadowColor: Colors.black.withValues(alpha: 0.5),
-    surfaceTintColor: Colors.transparent,
-    clipBehavior: Clip.antiAlias,
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool eink = isEinkTheme(context);
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(24)),
+        side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
+      ),
+      elevation: eink ? 0 : 8,
+      shadowColor: Colors.black.withValues(alpha: 0.5),
+      surfaceTintColor: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+}
+
+/// 面板与抽屉里的一张分组卡：几行叠在一块实色圆角底上，行间从文字左缘起一条细线。
+class _ItemMenuCard extends StatelessWidget {
+  const _ItemMenuCard({required this.rows});
+
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final _ItemMenuFill style = _ItemMenuFill.of(context);
+    return Material(
+      color: style.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(20)),
+        side: style.side,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (final (int i, Widget row) in rows.indexed) ...<Widget>[
+              if (i > 0) const _MenuDivider(vertical: 0, start: 46),
+              row,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 分组卡与快捷动作块的底：Fushi 与墨水屏取 surfaceContainerHighest（墨水屏描边），
+/// Apple 取二级分组底 / 次级填充。
+@immutable
+class _ItemMenuFill implements FushiSkinStyle {
+  const _ItemMenuFill({
+    required this.card,
+    required this.tile,
+    required this.tileSelected,
+    required this.tileRadius,
+    this.side = BorderSide.none,
+  });
+
+  factory _ItemMenuFill.of(BuildContext context) =>
+      fushiStyleBySkin<_ItemMenuFill>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _ItemMenuFill(
+            card: scheme.surfaceContainerHighest,
+            tile: scheme.surfaceContainerHighest,
+            tileSelected: scheme.secondaryContainer,
+            tileRadius: 16,
+            side: isEinkTheme(context)
+                ? BorderSide(color: scheme.outline)
+                : BorderSide.none,
+          );
+        },
+        apple: () {
+          final FushiAppleColors palette = appleColorsOf(context);
+          return _ItemMenuFill(
+            card: palette.secondaryGroupedBackground,
+            tile: palette.secondaryFill,
+            tileSelected: palette.fill,
+            tileRadius: 12,
+          );
+        },
+      );
+
+  final Color card;
+  final Color tile;
+  final Color tileSelected;
+  final double tileRadius;
+  final BorderSide side;
 }
 
 /// Apple 的条目右键菜单：同一份 [_ItemMenuModel]，整张菜单是库的 `GlassMenu`，
@@ -437,155 +1114,129 @@ class _AppleItemMenu extends StatelessWidget {
   }
 
   List<Widget> _items(BuildContext context) {
-    final _ItemMenuModel model = _ItemMenuModel.of(frame);
-    final bool checks =
-        model.toggles.isNotEmpty ||
-        model.organize.any((DialogAction a) => a.selected);
-    Widget plain(DialogAction action, {bool? column}) => fushiGlassMenuKeepOpen(
-      fushiGlassMenuRow(
-        context,
-        icon: action.icon,
-        label: action.label,
-        subtitle: action.subtitle,
-        checkColumn: column ?? checks,
-        checked: action.selected,
-        onTap: action.onPressed,
-      ),
+    final _ItemMenuModel model = _ItemMenuModel.of(frame, _ItemMenuForm.menu);
+    final List<List<_ItemMenuEntry>> sections = model.menuSections;
+    final bool checks = sections.any(
+      (List<_ItemMenuEntry> section) => section.any((_ItemMenuEntry entry) {
+        final DialogAction? action = entry.action;
+        return action is DialogToggleAction || (action?.selected ?? false);
+      }),
     );
-    Widget submenu(
-      String key,
-      IconData icon,
-      String label,
-      List<DialogAction> actions,
-    ) {
-      final bool column = actions.any((DialogAction a) => a.selected);
-      return fushiGlassMenuRow(
-        context,
-        key: ValueKey<String>(key),
-        icon: icon,
-        label: label,
-        subtitle: _itemMenuSummary(actions, except: label),
-        checkColumn: checks,
-        onTap: null,
-        submenu: <Widget>[
-          for (final DialogAction action in actions)
-            plain(action, column: column),
-        ],
-      );
-    }
-
-    final bool hasPrimary = frame._hasLaunch || model.primary.isNotEmpty;
+    final bool launch = frame._hasLaunch && frame.launchInMenu;
+    final bool stacked = _ItemQuickActions.stacks(
+      context,
+      width: 300,
+      count: model.quick.length,
+    );
     return <Widget>[
       fushiGlassMenuContent(
-        height: 72,
+        height:
+            18 + math.max(60, MediaQuery.textScalerOf(context).scale(1) * 56),
         child: _ItemMenuHeader(frame: frame, aspect: aspect),
       ),
-      if (hasPrimary)
+      if (launch || model.quick.isNotEmpty)
         fushiGlassMenuContent(
-          height: 64,
+          height:
+              6 +
+              (launch ? _ItemQuickActions.heightOf(context) : 0) +
+              (launch && model.quick.isNotEmpty ? 6 : 0) +
+              (model.quick.isEmpty
+                  ? 0
+                  : _ItemQuickActions.heightOf(context, stacked: stacked)),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-            child: _ItemMenuPrimaryRow(
-              launchLabel: frame._hasLaunch ? frame.launchLabel : null,
-              onLaunch: frame._hasLaunch ? frame.onLaunch : null,
-              actions: model.primary,
+            child: _ItemQuickActions(
+              launchLabel: launch ? frame.launchLabel : null,
+              onLaunch: launch ? frame.onLaunch : null,
+              actions: model.quick,
+              gap: 6,
+              labelLines: 1,
+              stacked: stacked,
             ),
           ),
         ),
-      for (final DialogAction action in model.workbench)
-        if (action is DialogWorkbenchAction && action.children.isNotEmpty)
-          submenu(
-            'item_menu_workbench',
-            action.icon,
-            action.label,
-            action.children,
-          )
-        else
-          fushiGlassMenuContent(
-            height: fushiGlassMenuRow(
-              context,
-              label: action.label,
-              // 有状态要读的行先留出副标题的高度，读回来不顶动下面的行。
-              subtitle:
-                  action.subtitle != null ||
-                      (action is DialogWorkbenchAction &&
-                          action.loadStatus != null)
-                  ? action.label
-                  : null,
-              onTap: null,
-            ).height,
-            child: _ItemWorkbenchRow(
-              action: action,
-              flyout: true,
-              checkColumn: checks,
-              onOpenPage: (_, _, _) {},
-            ),
-          ),
-      if (model.hasOrganize) ...<Widget>[
-        fushiGlassMenuLabel(context, t.item_actions_group_organize),
-        if (model.edit.length == 1) plain(model.edit.single),
-        if (model.edit.length > 1)
-          submenu(
-            'item_menu_edit_group',
-            FushiIcons.edit,
-            t.dialog_edit_info,
-            model.edit,
-          ),
-        for (final DialogAction action in model.organize) plain(action),
-        if (model.sort.length == 1) plain(model.sort.single),
-        if (model.sort.length > 1)
-          submenu(
-            'item_menu_sort_group',
-            FushiIcons.dragIndicator,
-            t.item_menu_sort_group,
-            model.sort,
-          ),
-      ],
-      if (model.toggles.isNotEmpty) ...<Widget>[
-        if (model.hasOrganize || hasPrimary) const GlassMenuDivider(),
-        for (final DialogToggleAction action in model.toggles)
-          fushiGlassMenuContent(
-            height: fushiGlassMenuRow(
-              context,
-              label: action.label,
-              onTap: null,
-            ).height,
-            child: _ItemToggleRow(
-              key: ValueKey<String>(action.label),
-              action: action,
-            ),
-          ),
-      ],
-      if (model.more.isNotEmpty) ...<Widget>[
-        if (model.toggles.isEmpty && (model.hasOrganize || hasPrimary))
-          const GlassMenuDivider(),
-        submenu(
-          'item_menu_more',
-          FushiIcons.moreHoriz,
-          t.item_menu_more,
-          model.more,
-        ),
-      ],
-      if (model.danger.isNotEmpty) ...<Widget>[
-        const GlassMenuDivider(),
-        for (final DialogDangerAction action in model.danger)
-          fushiGlassMenuKeepOpen(
-            fushiGlassMenuRow(
-              context,
-              icon: action.icon,
-              label: action.label,
-              subtitle: action.enabled ? null : action.disabledReason,
-              checkColumn: checks,
-              destructive: action.enabled && !action.muted,
-              onTap: action.enabled ? action.onPressed : null,
-            ),
-          ),
+      for (final (int i, List<_ItemMenuEntry> section)
+          in sections.indexed) ...<Widget>[
+        if (i > 0) const GlassMenuDivider(),
+        for (final _ItemMenuEntry entry in section)
+          _item(context, entry, checks: checks),
       ],
     ];
   }
+
+  Widget _item(
+    BuildContext context,
+    _ItemMenuEntry entry, {
+    required bool checks,
+  }) {
+    final DialogAction? action = entry.action;
+    if (action == null) {
+      final bool column = entry.children.any((DialogAction a) => a.selected);
+      return fushiGlassMenuRow(
+        context,
+        key: ValueKey<String>(entry.key!),
+        icon: entry.icon,
+        label: entry.label!,
+        checkColumn: checks,
+        onTap: null,
+        submenu: <Widget>[
+          for (final DialogAction child in entry.children)
+            _plain(context, child, checks: column),
+        ],
+      );
+    }
+    if (action is DialogToggleAction) {
+      return fushiGlassMenuContent(
+        height: fushiGlassMenuRow(
+          context,
+          label: action.label,
+          onTap: null,
+        ).height,
+        child: _ItemToggleRow(
+          key: ValueKey<String>(action.label),
+          action: action,
+        ),
+      );
+    }
+    return _plain(context, action, checks: checks);
+  }
+
+  Widget _plain(
+    BuildContext context,
+    DialogAction action, {
+    required bool checks,
+  }) {
+    final DialogDangerAction? danger = action is DialogDangerAction
+        ? action
+        : null;
+    final bool enabled = danger?.enabled ?? true;
+    return fushiGlassMenuKeepOpen(
+      fushiGlassMenuRow(
+        context,
+        key: action is DialogWorkbenchAction
+            ? const ValueKey<String>('item_menu_workbench')
+            : null,
+        icon: action.icon,
+        label: action.label,
+        // 只有「为什么点不了」写出来，其余说明不占第二行。
+        subtitle: danger?.disabledReason,
+        checkColumn: checks,
+        checked: action.selected,
+        destructive: danger != null && enabled && !danger.muted,
+        trailing: action is DialogWorkbenchAction
+            ? FushiIcon(
+                FushiIcons.chevronRight,
+                size: 16,
+                color: appleColorsOf(context).tertiaryLabel,
+              )
+            : null,
+        onTap: enabled ? action.onPressed : null,
+      ),
+    );
+  }
 }
 
-/// 头部：小封面 + 标题（两行）+ 进度行。
+/// 右键菜单头部：小封面 + 标题（两行）+ 进度。
 class _ItemMenuHeader extends StatelessWidget {
   const _ItemMenuHeader({required this.frame, required this.aspect});
 
@@ -594,24 +1245,22 @@ class _ItemMenuHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final _ItemMenuHeaderStyle headerStyle = _ItemMenuHeaderStyle.of(
-      context,
-      frame,
-    );
+    final FushiRoleColors colors = FushiRoleColors.of(context);
+    final TextTheme text = Theme.of(context).textTheme;
     final String? line = frame.progressLabel ?? frame.author;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
       child: Row(
         children: <Widget>[
           if (frame.cover != null) ...<Widget>[
             frame._buildCoverCard(
               context,
               aspect: aspect,
-              maxWidth: 34,
-              maxHeight: 48,
-              radius: 6,
+              maxWidth: (aspect ?? 0) > 1 ? 72 : 42,
+              maxHeight: 60,
+              radius: 4,
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
           ],
           Expanded(
             child: Column(
@@ -625,7 +1274,10 @@ class _ItemMenuHeader extends StatelessWidget {
                     key: const ValueKey<String>('item_menu_title'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: headerStyle.title,
+                    style: (text.titleSmall ?? const TextStyle()).copyWith(
+                      color: colors.label,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 if (line != null && line.isNotEmpty)
@@ -634,7 +1286,9 @@ class _ItemMenuHeader extends StatelessWidget {
                     key: const ValueKey<String>('item_menu_progress'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: headerStyle.progress,
+                    style: (text.bodySmall ?? const TextStyle()).copyWith(
+                      color: colors.secondaryLabel,
+                    ),
                   ),
               ],
             ),
@@ -645,42 +1299,47 @@ class _ItemMenuHeader extends StatelessWidget {
   }
 }
 
-class _ItemMenuSectionLabel extends StatelessWidget {
-  const _ItemMenuSectionLabel({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => FushiSkinSwitch(
-    apple: (BuildContext context) => fushiGlassMenuLabel(context, text),
-    material: _buildMaterial,
-  );
-
-  Widget _buildMaterial(BuildContext context) {
-    final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
-      child: Text(
-        text,
-        style: (Theme.of(context).textTheme.labelSmall ?? const TextStyle())
-            .copyWith(color: color, fontWeight: FontWeight.w800),
-      ),
-    );
-  }
-}
-
-/// 主操作行：大号「继续」（主色实心）+ 至多 3 个带文字的常用操作（图标在上、
-/// 文字在下）。行内 ← / → 左右移动焦点。
-class _ItemMenuPrimaryRow extends StatelessWidget {
-  const _ItemMenuPrimaryRow({
-    required this.launchLabel,
-    required this.onLaunch,
+/// 快捷动作一排（至多三格），右键菜单里上面还可以有一条主动作。格子够宽时图标与
+/// 文字并排，不够宽时图标在上、文字在下。行内 ← / → 左右移动焦点。
+class _ItemQuickActions extends StatelessWidget {
+  const _ItemQuickActions({
     required this.actions,
+    this.launchLabel,
+    this.onLaunch,
+    this.gap = 8,
+    this.labelLines = 2,
+    this.stacked,
   });
 
+  final List<DialogAction> actions;
   final String? launchLabel;
   final VoidCallback? onLaunch;
-  final List<DialogAction> actions;
+  final double gap;
+
+  /// 文字最多几行；高度定死的地方（Apple 菜单）只给一行。
+  final int labelLines;
+
+  /// 图标在上、文字在下；null = 按实际宽度自己定。外面要先算高度的（Apple 菜单）传
+  /// 算高度时用的那个结论，两边才对得上。
+  final bool? stacked;
+
+  /// [count] 格平分 [width] 后，文字是否得放到图标下面。
+  static bool stacks(
+    BuildContext context, {
+    required double width,
+    required int count,
+  }) =>
+      count > 0 &&
+      (width - 8 * (count - 1)) / count <
+          MediaQuery.textScalerOf(context).scale(1) * 136;
+
+  /// 一格在只有一行字时的高度。
+  static double heightOf(BuildContext context, {bool stacked = false}) {
+    final double scale = MediaQuery.textScalerOf(context).scale(1);
+    return stacked
+        ? math.max(60, 32 + 22 * scale)
+        : math.max(44, 16 + 22 * scale);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -691,136 +1350,374 @@ class _ItemMenuPrimaryRow extends StatelessWidget {
         SingleActivator(LogicalKeyboardKey.arrowRight): NextFocusIntent(),
         SingleActivator(LogicalKeyboardKey.arrowLeft): PreviousFocusIntent(),
       },
-      child: SizedBox(
-        height: 58,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 4,
-          children: <Widget>[
-            if (launch != null && onLaunch != null)
-              Expanded(
-                flex: 16,
-                child: _ItemPrimaryButton(
-                  key: const ValueKey<String>('item_menu_launch'),
-                  icon: FushiIcons.play,
-                  label: launch,
-                  onPressed: onLaunch,
-                  filled: true,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final bool stacked =
+              this.stacked ??
+              stacks(
+                context,
+                width: constraints.maxWidth,
+                count: actions.length,
+              );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: <Widget>[
+              if (launch != null && onLaunch != null)
+                ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: heightOf(context)),
+                  child: _ItemQuickButton(
+                    key: const ValueKey<String>('item_menu_launch'),
+                    icon: FushiIcons.play,
+                    label: launch,
+                    onPressed: onLaunch,
+                    filled: true,
+                    labelLines: 1,
+                  ),
                 ),
-              ),
-            for (final DialogAction action in actions)
-              Expanded(
-                flex: 10,
-                child: _ItemPrimaryButton(
-                  icon: action.icon,
-                  label: action.label,
-                  onPressed: action.onPressed,
-                  selected: action.selected,
+              if (actions.isNotEmpty)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: gap,
+                    children: <Widget>[
+                      for (final DialogAction action in actions)
+                        Expanded(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: heightOf(context, stacked: stacked),
+                            ),
+                            child: _ItemQuickButton(
+                              icon: action.icon,
+                              label: action.label,
+                              onPressed: action.onPressed,
+                              selected: action.selected,
+                              stacked: stacked,
+                              labelLines: labelLines,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-class _ItemPrimaryButton extends StatelessWidget {
-  const _ItemPrimaryButton({
+class _ItemQuickButton extends StatelessWidget {
+  const _ItemQuickButton({
     required this.icon,
     required this.label,
     required this.onPressed,
+    required this.labelLines,
     this.filled = false,
     this.selected = false,
+    this.stacked = false,
     super.key,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
+  final int labelLines;
+
+  /// 主动作：主色实心。Apple 菜单里不着强调色（iOS 菜单顶部那排动作的样式）。
   final bool filled;
   final bool selected;
 
+  /// 图标在上、文字在下。
+  final bool stacked;
+
   @override
-  Widget build(BuildContext context) {
-    final _QuickActionStyle style = _QuickActionStyle.of(
-      context,
-      filled: filled,
-      selected: selected,
+  Widget build(BuildContext context) => FushiTooltip(
+    message: label,
+    child: FushiSkinSwitch(apple: _buildApple, material: _buildMaterial),
+  );
+
+  Widget _buildApple(BuildContext context) {
+    final _ItemMenuFill fill = _ItemMenuFill.of(context);
+    final Color color = FushiRoleColors.of(context).label;
+    return FushiPlainButton(
+      onPressed: onPressed,
+      fill: selected ? fill.tileSelected : fill.tile,
+      borderRadius: BorderRadius.all(Radius.circular(fill.tileRadius)),
+      child: _semantics(
+        button: false,
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: _content(context, icon: color, text: color),
+        ),
+      ),
     );
-    final bool tile = style.axis == Axis.vertical;
-    final Color background = style.background;
-    final Color foreground = style.foreground;
-    final TextTheme text = Theme.of(context).textTheme;
-    final Widget content = !tile
-        ? Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              FushiIcon(icon, size: 20, color: foreground),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: (text.labelLarge ?? const TextStyle()).copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          )
-        : Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              FushiIcon(icon, size: 20, color: foreground),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style.stackedLabel,
-              ),
-            ],
-          );
-    return FushiTooltip(
-      message: label,
-      child: FushiSkinSwitch(
-        apple: (BuildContext context) => FushiPlainButton(
-          onPressed: onPressed,
-          fill: background,
-          borderRadius: style.radius,
-          child: Semantics(
-            selected: selected,
-            label: label,
-            excludeSemantics: true,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Center(widthFactor: 1, heightFactor: 1, child: content),
+  }
+
+  Widget _buildMaterial(BuildContext context) {
+    final _ItemMenuFill fill = _ItemMenuFill.of(context);
+    final FushiRoleColors colors = FushiRoleColors.of(context);
+    return FushiPressScale(
+      child: Material(
+        color: filled
+            ? colors.accent
+            : (selected ? fill.tileSelected : fill.tile),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(fill.tileRadius)),
+          side: filled ? BorderSide.none : fill.side,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          hoverColor: _ItemMenuStateLayer.hover(context),
+          focusColor: _ItemMenuStateLayer.focus(context),
+          child: _semantics(
+            button: true,
+            child: _content(
+              context,
+              icon: filled ? colors.onAccent : colors.accent,
+              text: filled ? colors.onAccent : colors.label,
             ),
           ),
         ),
-        material: (BuildContext context) => FushiPressScale(
-          child: Material(
-            color: background,
-            shape: RoundedRectangleBorder(borderRadius: style.radius),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onPressed,
-              focusColor: style.stateOverlay,
-              hoverColor: style.stateOverlay,
-              splashFactory: style.splashFactory,
-              child: Semantics(
-                button: true,
-                selected: selected,
-                label: label,
-                excludeSemantics: true,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: content,
+      ),
+    );
+  }
+
+  Widget _semantics({required bool button, required Widget child}) => Semantics(
+    button: button,
+    selected: selected,
+    label: label,
+    excludeSemantics: true,
+    child: child,
+  );
+
+  Widget _content(
+    BuildContext context, {
+    required Color icon,
+    required Color text,
+  }) {
+    final TextTheme theme = Theme.of(context).textTheme;
+    final Widget caption = Text(
+      label,
+      maxLines: labelLines,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style:
+          ((stacked ? theme.labelMedium : theme.labelLarge) ??
+                  const TextStyle())
+              .copyWith(color: text, fontWeight: FontWeight.w700),
+    );
+    final Widget glyph = FushiIcon(
+      this.icon,
+      size: 20,
+      color: icon,
+      fill: filled || selected ? 1 : null,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: stacked
+          ? Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: <Widget>[glyph, caption],
+            )
+          : Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: <Widget>[
+                glyph,
+                Flexible(child: caption),
+              ],
+            ),
+    );
+  }
+}
+
+/// 悬停 / 聚焦的中性状态层：不铺主色调容器。
+abstract final class _ItemMenuStateLayer {
+  static Color hover(BuildContext context) =>
+      FushiRoleColors.of(context).label.withValues(alpha: 0.06);
+
+  static Color focus(BuildContext context) =>
+      FushiRoleColors.of(context).label.withValues(alpha: 0.14);
+}
+
+/// 一行：按 [entry] 画普通动作、子菜单或删除项。
+class _ItemMenuEntryRow extends StatelessWidget {
+  const _ItemMenuEntryRow({
+    required this.entry,
+    required this.flyout,
+    required this.opensWithArrow,
+    required this.onOpenPage,
+  });
+
+  final _ItemMenuEntry entry;
+  final bool flyout;
+  final bool opensWithArrow;
+  final _OpenItemMenuPage onOpenPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final DialogAction? action = entry.action;
+    if (action != null) return _ItemActionRow(action: action);
+    return _ItemSubmenuRow(
+      key: ValueKey<String>(entry.key!),
+      icon: entry.icon!,
+      label: entry.label!,
+      actions: entry.children,
+      flyout: flyout,
+      opensWithArrow: opensWithArrow,
+      onOpenPage: onOpenPage,
+    );
+  }
+}
+
+/// 一个动作的行，按动作种类挑样子。
+class _ItemActionRow extends StatelessWidget {
+  const _ItemActionRow({required this.action});
+
+  final DialogAction action;
+
+  @override
+  Widget build(BuildContext context) => switch (action) {
+    final DialogToggleAction toggle => _ItemToggleRow(
+      key: ValueKey<String>(toggle.label),
+      action: toggle,
+    ),
+    final DialogWorkbenchAction workbench => _ItemWorkbenchRow(
+      action: workbench,
+    ),
+    DialogDangerAction(enabled: false) => _ContextMenuDisabledRow(
+      action: action as DialogDangerAction,
+    ),
+    _ => _ContextMenuRow(
+      icon: action.icon,
+      label: action.label,
+      hint: action.subtitle,
+      onPressed: action.onPressed,
+      selected: action.selected,
+      destructive: switch (action) {
+        DialogDangerAction(:final bool muted) => !muted,
+        _ => false,
+      },
+    ),
+  };
+}
+
+/// 菜单、抽屉与面板共用的一行：图标 + 文字 + 行尾。Apple 走库的菜单行。
+class _ContextMenuRow extends StatelessWidget {
+  const _ContextMenuRow({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.trailing,
+    this.selected = false,
+    this.destructive = false,
+    this.emphasized = false,
+    this.focusNode,
+    this.onHover,
+    this.hint,
+    super.key,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final Widget? trailing;
+
+  /// 开着：行尾一个勾，不给整行上色。
+  final bool selected;
+  final bool destructive;
+  final bool emphasized;
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onHover;
+
+  /// 补充说明：只进悬停提示与读屏。
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget row = FushiSkinSwitch(
+      apple: (BuildContext context) => MouseRegion(
+        onEnter: (_) => onHover?.call(true),
+        onExit: (_) => onHover?.call(false),
+        child: fushiGlassMenuRow(
+          context,
+          icon: icon,
+          label: label,
+          onTap: onPressed,
+          destructive: destructive,
+          checked: selected,
+          trailing: trailing,
+        ),
+      ),
+      material: _buildMaterial,
+    );
+    final String? hint = this.hint;
+    return hint == null ? row : FushiTooltip(message: hint, child: row);
+  }
+
+  Widget _buildMaterial(BuildContext context) {
+    final ({double minHeight, bool accentIcons}) style = _ItemMenuRowStyle.of(
+      context,
+    );
+    final FushiRoleColors colors = FushiRoleColors.of(context);
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        focusNode: focusNode,
+        onHover: onHover,
+        onTap: onPressed,
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        hoverColor: _ItemMenuStateLayer.hover(context),
+        focusColor: _ItemMenuStateLayer.focus(context),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: style.minHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: <Widget>[
+                FushiIcon(
+                  icon,
+                  size: 20,
+                  color: destructive
+                      ? colors.destructive
+                      : (style.accentIcons
+                            ? colors.accent
+                            : colors.secondaryLabel),
                 ),
-              ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        (Theme.of(context).textTheme.bodyMedium ??
+                                const TextStyle())
+                            .copyWith(
+                              color: destructive
+                                  ? colors.destructive
+                                  : colors.label,
+                              fontWeight: emphasized
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                  ),
+                ),
+                if (selected && trailing == null)
+                  FushiIcon(FushiIcons.check, size: 18, color: colors.accent),
+                if (trailing != null) ...<Widget>[
+                  const SizedBox(width: 8),
+                  trailing!,
+                ],
+              ],
             ),
           ),
         ),
@@ -829,24 +1726,12 @@ class _ItemPrimaryButton extends StatelessWidget {
   }
 }
 
-/// 工作台入口：主色调的一整行，左图标 + 名称、右边状态副行 + chevron。
-/// 带子项（[DialogWorkbenchAction.children]）时是一个子菜单行，否则点了打开
-/// 工作台页（[DialogAction.onPressed]）。状态先显示同步给的 [subtitle]，
-/// [DialogWorkbenchAction.loadStatus] 回来后换成真实进度。
+/// 工作台入口：普通一行 + 行尾箭头。状态先取同步给的 [DialogAction.subtitle]，
+/// [DialogWorkbenchAction.loadStatus] 回来后换成真实进度，写进悬停提示与读屏。
 class _ItemWorkbenchRow extends StatefulWidget {
-  const _ItemWorkbenchRow({
-    required this.action,
-    required this.flyout,
-    required this.onOpenPage,
-    this.checkColumn = false,
-  });
+  const _ItemWorkbenchRow({required this.action});
 
-  final DialogAction action;
-
-  /// Apple 菜单里同组有可勾选项：让出对勾列，文字左缘对齐。
-  final bool checkColumn;
-  final bool flyout;
-  final void Function(String, List<DialogAction>, FocusNode) onOpenPage;
+  final DialogWorkbenchAction action;
 
   @override
   State<_ItemWorkbenchRow> createState() => _ItemWorkbenchRowState();
@@ -859,11 +1744,8 @@ class _ItemWorkbenchRowState extends State<_ItemWorkbenchRow> {
   void initState() {
     super.initState();
     _status = widget.action.subtitle;
-    final DialogAction action = widget.action;
-    if (action is DialogWorkbenchAction) {
-      final Future<String?> Function()? load = action.loadStatus;
-      if (load != null) unawaited(_load(load));
-    }
+    final Future<String?> Function()? load = widget.action.loadStatus;
+    if (load != null) unawaited(_load(load));
   }
 
   Future<void> _load(Future<String?> Function() load) async {
@@ -871,7 +1753,7 @@ class _ItemWorkbenchRowState extends State<_ItemWorkbenchRow> {
     try {
       status = await load();
     } on Object catch (error, stack) {
-      // 状态只是副行提示：读不到就保留同步文案，但要留痕，不静默。
+      // 状态只是补充说明：读不到就保留同步文案，但要留痕，不静默。
       FlutterError.reportError(
         FlutterErrorDetails(
           exception: error,
@@ -886,159 +1768,26 @@ class _ItemWorkbenchRowState extends State<_ItemWorkbenchRow> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final DialogAction action = widget.action;
-    final List<DialogAction> children = action is DialogWorkbenchAction
-        ? action.children
-        : const <DialogAction>[];
-    final bool emphasized =
-        action is! DialogWorkbenchAction || action.emphasized;
-    if (children.isNotEmpty) {
-      return _ItemSubmenuRow(
-        key: const ValueKey<String>('item_menu_workbench'),
-        icon: action.icon,
-        label: action.label,
-        subtitle: _status ?? _itemMenuSummary(children),
-        actions: children,
-        flyout: widget.flyout,
-        onOpenPage: widget.onOpenPage,
-        workbench: true,
-        workbenchEmphasized: emphasized,
-      );
-    }
-    return _ItemWorkbenchTile(
-      key: const ValueKey<String>('item_menu_workbench'),
-      icon: action.icon,
-      label: action.label,
-      status: _status,
-      emphasized: emphasized,
-      checkColumn: widget.checkColumn,
-      onPressed: action.onPressed,
-    );
-  }
+  Widget build(BuildContext context) => _ContextMenuRow(
+    key: const ValueKey<String>('item_menu_workbench'),
+    icon: widget.action.icon,
+    label: widget.action.label,
+    // 没有状态时提示就是名称本身：状态异步回来不增减外层，行的按压与焦点不断。
+    hint: _status ?? widget.action.label,
+    onPressed: widget.action.onPressed,
+    trailing: const _ItemMenuChevron(),
+  );
 }
 
-/// 工作台行的外观（主色调容器；[emphasized] 为 false 时是中性底色的同级次要行，
-/// 见 [DialogWorkbenchAction.emphasized]）。子菜单形态与直达形态共用。
-class _ItemWorkbenchTile extends StatelessWidget {
-  const _ItemWorkbenchTile({
-    required this.icon,
-    required this.label,
-    required this.status,
-    required this.onPressed,
-    this.emphasized = true,
-    this.checkColumn = false,
-    this.focusNode,
-    this.onHover,
-    super.key,
-  });
-
-  final IconData icon;
-  final String label;
-  final String? status;
-  final VoidCallback onPressed;
-  final bool emphasized;
-  final bool checkColumn;
-  final FocusNode? focusNode;
-  final ValueChanged<bool>? onHover;
+class _ItemMenuChevron extends StatelessWidget {
+  const _ItemMenuChevron();
 
   @override
-  Widget build(BuildContext context) =>
-      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
-
-  Widget _buildApple(BuildContext context) => fushiGlassMenuRow(
-    context,
-    icon: icon,
-    label: label,
-    subtitle: status,
-    checkColumn: checkColumn,
-    onTap: onPressed,
-    trailing: FushiIcon(
-      FushiIcons.chevronRight,
-      size: 16,
-      color: appleColorsOf(context).tertiaryLabel,
-    ),
+  Widget build(BuildContext context) => FushiIcon(
+    FushiIcons.chevronRight,
+    size: 18,
+    color: FushiRoleColors.of(context).menuChevron,
   );
-
-  Widget _buildMaterial(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color background = emphasized
-        ? scheme.primaryContainer
-        : scheme.surfaceContainerHighest;
-    final Color foreground = emphasized
-        ? scheme.onPrimaryContainer
-        : scheme.onSurface;
-    final Color secondary = emphasized
-        ? scheme.onPrimaryContainer.withValues(alpha: 0.78)
-        : scheme.onSurfaceVariant;
-    final TextTheme text = Theme.of(context).textTheme;
-    final String? status = this.status;
-    return FushiPressScale(
-      child: Material(
-        color: background,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(14)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          focusNode: focusNode,
-          onHover: onHover,
-          onTap: onPressed,
-          child: Semantics(
-            button: true,
-            label: status == null ? label : '$label, $status',
-            excludeSemantics: true,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: math.max(44, _ItemMenuDensity.rowOf(context)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    FushiIcon(icon, size: 20, color: foreground),
-                    const SizedBox(width: 10),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      style: (text.labelLarge ?? const TextStyle()).copyWith(
-                        color: foreground,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        status ?? '',
-                        key: const ValueKey<String>(
-                          'item_menu_workbench_status',
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: (text.bodySmall ?? const TextStyle()).copyWith(
-                          color: secondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    FushiIcon(
-                      FushiIcons.chevronRight,
-                      size: 18,
-                      color: secondary,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 开关行（私密 / NSFW）：打开时读当前有效状态，点一下直接拨动并落库，菜单
@@ -1129,7 +1878,7 @@ class _ItemToggleRowState extends State<_ItemToggleRow> {
             trailing: ExcludeFocus(
               child: IgnorePointer(
                 child: SizedBox(
-                  height: 24,
+                  height: 26,
                   child: FittedBox(
                     child: FushiSwitch(
                       key: ValueKey<String>(
@@ -1164,7 +1913,6 @@ class _ItemMenuBackRow extends StatelessWidget {
       label: title,
       onPressed: onPressed,
       emphasized: true,
-      autofocus: true,
     );
   }
 }
@@ -1173,32 +1921,26 @@ class _ItemMenuBackRow extends StatelessWidget {
 ///
 /// [flyout]：悬停、点按、Enter 或 → 打开紧贴本行的浮出二级菜单（右侧放不下时
 /// 翻到左侧，纵向夹在屏幕内），焦点移进二级菜单首项；← / Esc 收起并把焦点还给
-/// 本行。否则（长按卡片、手机底部面板、窄窗口）点了在面板内下钻。
+/// 本行。否则（抽屉、面板、窄窗口）点了在原处换页。
 class _ItemSubmenuRow extends StatefulWidget {
   const _ItemSubmenuRow({
     required this.icon,
     required this.label,
-    required this.subtitle,
     required this.actions,
     required this.flyout,
     required this.onOpenPage,
-    this.workbench = false,
-    this.workbenchEmphasized = true,
+    this.opensWithArrow = true,
     super.key,
   });
 
   final IconData icon;
   final String label;
-  final String? subtitle;
   final List<DialogAction> actions;
   final bool flyout;
-  final void Function(String, List<DialogAction>, FocusNode) onOpenPage;
+  final _OpenItemMenuPage onOpenPage;
 
-  /// 画成工作台外观（[_ItemWorkbenchTile]）而不是普通菜单行。
-  final bool workbench;
-
-  /// [workbench] 时传给 [_ItemWorkbenchTile.emphasized]。
-  final bool workbenchEmphasized;
+  /// → 也打开它。两列卡片里 → 要留给左右移动。
+  final bool opensWithArrow;
 
   @override
   State<_ItemSubmenuRow> createState() => _ItemSubmenuRowState();
@@ -1290,35 +2032,20 @@ class _ItemSubmenuRowState extends State<_ItemSubmenuRow> {
 
   @override
   Widget build(BuildContext context) {
-    final Color chevron = FushiRoleColors.of(context).menuChevron;
-    final Widget row = widget.workbench
-        ? _ItemWorkbenchTile(
-            icon: widget.icon,
-            label: widget.label,
-            status: widget.subtitle,
-            emphasized: widget.workbenchEmphasized,
-            onPressed: _activate,
-            focusNode: _rowFocus,
-            onHover: _onHoverRow,
-          )
-        : _ContextMenuRow(
-            icon: widget.icon,
-            label: widget.label,
-            subtitle: widget.subtitle,
-            focusNode: _rowFocus,
-            onPressed: _activate,
-            onHover: _onHoverRow,
-            trailing: FushiIcon(
-              FushiIcons.chevronRight,
-              size: 18,
-              color: chevron,
-            ),
-          );
     final Widget anchored = Shortcuts(
-      shortcuts: const <ShortcutActivator, Intent>{
-        SingleActivator(LogicalKeyboardKey.arrowRight): ActivateIntent(),
+      shortcuts: <ShortcutActivator, Intent>{
+        if (widget.opensWithArrow)
+          const SingleActivator(LogicalKeyboardKey.arrowRight):
+              const ActivateIntent(),
       },
-      child: row,
+      child: _ContextMenuRow(
+        icon: widget.icon,
+        label: widget.label,
+        focusNode: _rowFocus,
+        onPressed: _activate,
+        onHover: _onHoverRow,
+        trailing: const _ItemMenuChevron(),
+      ),
     );
     if (!widget.flyout) return anchored;
     return OverlayPortal(
@@ -1423,13 +2150,7 @@ class _ItemSubmenuRowState extends State<_ItemSubmenuRow> {
                   for (int i = 0; i < widget.actions.length; i++)
                     FushiStaggeredEntrance(
                       index: i,
-                      child: _ContextMenuRow(
-                        icon: widget.actions[i].icon,
-                        label: widget.actions[i].label,
-                        subtitle: widget.actions[i].subtitle,
-                        onPressed: widget.actions[i].onPressed,
-                        selected: widget.actions[i].selected,
-                      ),
+                      child: _ItemActionRow(action: widget.actions[i]),
                     ),
                 ],
               ),
@@ -1497,127 +2218,4 @@ class _SubmenuLayout extends SingleChildLayoutDelegate {
       row != oldDelegate.row ||
       padding != oldDelegate.padding ||
       flip != oldDelegate.flip;
-}
-
-/// 上下文菜单头部字样的契约。Apple：iOS 27 菜单顶部标题 13pt semibold
-/// secondaryLabel（不抢菜单行的视觉）、进度行 tertiaryLabel；M3E：titleSmall 粗体
-/// onSurface、进度行沿用作者行的色。
-@immutable
-class _ItemMenuHeaderStyle implements FushiSkinStyle {
-  const _ItemMenuHeaderStyle({required this.title, required this.progress});
-
-  factory _ItemMenuHeaderStyle.of(
-    BuildContext context,
-    MediaItemDialogFrame frame,
-  ) => fushiStyleBySkin<_ItemMenuHeaderStyle>(
-    context,
-    material: () {
-      final TextTheme textTheme = Theme.of(context).textTheme;
-      return _ItemMenuHeaderStyle(
-        title: (textTheme.titleSmall ?? const TextStyle()).copyWith(
-          color: Theme.of(context).colorScheme.onSurface,
-          fontWeight: FontWeight.w700,
-        ),
-        progress: (textTheme.bodySmall ?? const TextStyle()).copyWith(
-          color: frame._authorStyle(context).color,
-        ),
-      );
-    },
-    apple: () {
-      final FushiAppleColors palette = appleColorsOf(context);
-      return _ItemMenuHeaderStyle(
-        title: context.fushiType.bodySmall.copyWith(
-          fontWeight: FontWeight.w600,
-          color: palette.secondaryLabel,
-          letterSpacing: 0,
-        ),
-        progress: context.fushiType.bodySmall.copyWith(
-          color: palette.tertiaryLabel,
-          letterSpacing: 0,
-        ),
-      );
-    },
-  );
-
-  final TextStyle title;
-  final TextStyle progress;
-}
-
-/// 菜单顶部横排快捷动作的样式契约。
-///
-/// - Apple：iOS 27 上下文菜单顶部那排横排动作——一律 secondaryFill 圆角底（选中
-///   加深成 fill）、图标在上文字在下、label 色，不着强调色（「继续」也一样）；
-///   悬停 / 焦点 tertiaryFill、无水波。
-/// - M3E：强调动作 primary 实底横排（图标 + 文字），其余 surfaceContainerLowest
-///   （选中 secondaryContainer）竖排小块。
-@immutable
-class _QuickActionStyle implements FushiSkinStyle {
-  const _QuickActionStyle({
-    required this.axis,
-    required this.background,
-    required this.foreground,
-    required this.stackedLabel,
-    required this.radius,
-    required this.stateOverlay,
-    required this.splashFactory,
-  });
-
-  factory _QuickActionStyle.of(
-    BuildContext context, {
-    required bool filled,
-    required bool selected,
-  }) => fushiStyleBySkin<_QuickActionStyle>(
-    context,
-    material: () {
-      final ColorScheme scheme = Theme.of(context).colorScheme;
-      final Color foreground = filled
-          ? scheme.onPrimary
-          : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
-      return _QuickActionStyle(
-        axis: filled ? Axis.horizontal : Axis.vertical,
-        background: filled
-            ? scheme.primary
-            : (selected
-                  ? scheme.secondaryContainer
-                  : scheme.surfaceContainerLowest),
-        foreground: foreground,
-        stackedLabel:
-            (Theme.of(context).textTheme.labelSmall ?? const TextStyle())
-                .copyWith(color: foreground),
-        radius: const BorderRadius.all(Radius.circular(16)),
-        stateOverlay: filled ? null : scheme.secondaryContainer,
-        splashFactory: null,
-      );
-    },
-    apple: () {
-      final FushiAppleColors palette = appleColorsOf(context);
-      return _QuickActionStyle(
-        axis: Axis.vertical,
-        background: selected ? palette.fill : palette.secondaryFill,
-        foreground: palette.label,
-        stackedLabel: context.fushiType.labelMedium.copyWith(
-          color: palette.label,
-          letterSpacing: 0,
-        ),
-        radius: const BorderRadius.all(Radius.circular(12)),
-        stateOverlay: palette.tertiaryFill,
-        splashFactory: NoSplash.splashFactory,
-      );
-    },
-  );
-
-  /// 图标与文字的排列方向：竖排小块（图标在上、文字在下）或横排。
-  final Axis axis;
-  final Color background;
-  final Color foreground;
-
-  /// 竖排小块的文字样式。
-  final TextStyle stackedLabel;
-  final BorderRadius radius;
-
-  /// 悬停 / 焦点状态层色；null = 主题默认。
-  final Color? stateOverlay;
-
-  /// 水波；null = 主题默认。
-  final InteractiveInkFeatureFactory? splashFactory;
 }

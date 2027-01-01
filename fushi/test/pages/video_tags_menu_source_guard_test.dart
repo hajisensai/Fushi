@@ -166,7 +166,7 @@ void main() {
       );
     });
 
-    test('长按面板含五项管理动作且不含播放动作', () {
+    test('长按面板含五项管理动作；播放只进面板与抽屉，右键菜单不放', () {
       final String menuBody = _videoMenuBody(src);
 
       expect(menuBody.contains('_editTags(book)'), isTrue);
@@ -175,9 +175,9 @@ void main() {
       expect(menuBody.contains('_pickSubtitle(book)'), isTrue);
       expect(menuBody.contains('_confirmDelete(book)'), isTrue);
       expect(
-        menuBody.contains('_open(book)'),
-        isFalse,
-        reason: '播放仍由卡片点击负责，长按面板不放播放按钮',
+        menuBody.contains('launchInMenu: false'),
+        isTrue,
+        reason: '右键菜单旁边就是那张卡，不再放一个播放按钮（#3803）',
       );
       expect(menuBody.contains('dialog_read'), isFalse);
     });

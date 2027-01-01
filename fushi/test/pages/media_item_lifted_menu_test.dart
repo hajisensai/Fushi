@@ -197,8 +197,8 @@ void main() {
         find.byKey(ValueKey<String>('item_menu_submenu_${t.item_menu_more}')),
         findsNothing,
       );
-      // 主菜单让位给这一页，不是叠在它上面。
-      expect(find.text('Rename'), findsNothing);
+      // 主菜单让位给这一页（只占着位置让高度不变，不画、点不到），不是叠在它上面。
+      expect(find.text('Rename').hitTestable(), findsNothing);
       expect(rowOf('Export').height, greaterThanOrEqualTo(48));
       final Rect menu = tester.getRect(find.byType(MediaItemDialogFrame));
       expect(

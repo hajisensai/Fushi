@@ -28,12 +28,8 @@ void main() {
     for (final DialogWorkbenchAction a in actions) a.label,
   ];
 
-  List<bool> emphasis(List<DialogWorkbenchAction> actions) => <bool>[
-    for (final DialogWorkbenchAction a in actions) a.emphasized,
-  ];
-
   group('bookCardAudioWorkbenchActions', () {
-    test('小说（EPUB）：导入有声书在上（主色），制作有声书紧随（同级、中性色）', () {
+    test('小说（EPUB）：导入有声书在上，制作有声书紧随（同级）', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         importAudiobook: () => fired.add('import'),
         makeAudiobook: () => fired.add('make'),
@@ -42,7 +38,6 @@ void main() {
         t.audiobook_import,
         t.audiobook_studio_title,
       ]);
-      expect(emphasis(actions), <bool>[true, false]);
       // 两项都在工作台落点（不进「更多」）、同一内容组。
       for (final DialogWorkbenchAction a in actions) {
         expect(a.menuSlot, ItemMenuSlot.workbench);
@@ -53,15 +48,14 @@ void main() {
       expect(fired, <String>['import', 'make']);
     });
 
-    test('小说（PDF，只能挂有声书、不能 TTS 制作）：只有导入，且是主色', () {
+    test('小说（PDF，只能挂有声书、不能 TTS 制作）：只有导入', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         importAudiobook: () => fired.add('import'),
       );
       expect(labels(actions), <String>[t.audiobook_import]);
-      expect(emphasis(actions), <bool>[true]);
     });
 
-    test('漫画：导入有声漫画在上（主色），有声漫画工作台紧随（同级，带进度副行）', () async {
+    test('漫画：导入有声漫画在上，有声漫画工作台紧随（同级，带进度）', () async {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         importMangaAudio: () => fired.add('import'),
         openMangaWorkbench: () => fired.add('workbench'),
@@ -71,7 +65,6 @@ void main() {
         t.manga_audio_import,
         t.manga_audio_workbench_title,
       ]);
-      expect(emphasis(actions), <bool>[true, false]);
       expect(actions[0].subtitle, isNull);
       expect(actions[1].subtitle, t.manga_audio_workbench_not_started);
       expect(await actions[1].loadStatus!(), '已识别 12 句');
@@ -83,15 +76,14 @@ void main() {
       expect(fired, <String>['import', 'workbench']);
     });
 
-    test('漫画、听书模块关闭（没有导入入口）：只剩工作台，仍是主色', () {
+    test('漫画、听书模块关闭（没有导入入口）：只剩工作台', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         openMangaWorkbench: () => fired.add('workbench'),
       );
       expect(labels(actions), <String>[t.manga_audio_workbench_title]);
-      expect(emphasis(actions), <bool>[true]);
     });
 
-    test('有声书卡（BUG-5827）：重新导入占「导入」位在上（主色），制作有声书紧随', () {
+    test('有声书卡（BUG-5827）：重新导入占「导入」位在上，制作有声书紧随', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         reimportAudiobook: () => fired.add('reimport'),
         makeAudiobook: () => fired.add('make'),
@@ -100,7 +92,6 @@ void main() {
         t.srt_book_reimport,
         t.audiobook_studio_title,
       ]);
-      expect(emphasis(actions), <bool>[true, false]);
       for (final DialogWorkbenchAction a in actions) {
         expect(a.menuSlot, ItemMenuSlot.workbench);
       }
@@ -109,7 +100,7 @@ void main() {
       expect(fired, <String>['reimport', 'make']);
     });
 
-    test('有声书卡：移除有声书排在重新导入之后、制作之前，中性色', () {
+    test('有声书卡：移除有声书排在重新导入之后、制作之前', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         reimportAudiobook: () => fired.add('reimport'),
         removeAudiobook: () => fired.add('remove'),
@@ -120,15 +111,13 @@ void main() {
         t.audiobook_card_remove,
         t.audiobook_studio_title,
       ]);
-      expect(emphasis(actions), <bool>[true, false, false]);
     });
 
-    test('纯字幕书卡（不能进工作室）：只有重新导入，且是主色', () {
+    test('纯字幕书卡（不能进工作室）：只有重新导入', () {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         reimportAudiobook: () => fired.add('reimport'),
       );
       expect(labels(actions), <String>[t.srt_book_reimport]);
-      expect(emphasis(actions), <bool>[true]);
     });
 
     test('都不可用：一项都不出', () {
@@ -205,16 +194,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Color tileColor(WidgetTester tester, String label) => tester
-        .widget<Material>(
-          find
-              .ancestor(of: find.text(label), matching: find.byType(Material))
-              .first,
-        )
-        .color!;
-
     testWidgets('小说卡：两项有声入口都在菜单第一层，导入在制作之上、都在「更多」之前；'
-        '导入主色、制作中性色', (WidgetTester tester) async {
+        '两项同样中性、不铺主色', (WidgetTester tester) async {
       await openMenu(
         tester,
         bookCardAudioWorkbenchActions(
@@ -231,24 +212,20 @@ void main() {
       final Rect launch = tester.getRect(
         find.byKey(const ValueKey<String>('item_menu_launch')),
       );
-      final Rect organize = tester.getRect(
-        find.text(t.item_actions_group_organize),
-      );
+      final Rect organize = tester.getRect(find.text('加入合集'));
       expect(launch.bottom, lessThanOrEqualTo(importRect.top));
       expect(importRect.bottom, lessThanOrEqualTo(makeRect.top));
       expect(makeRect.bottom, lessThanOrEqualTo(organize.top));
-      // 有声入口不在「更多」里：「更多」行的副行摘要只列收进去的项（「查看插画」），
-      // 两个有声标签各只出现一次（就是工作台行本身）。
-      expect(find.textContaining('查看插画'), findsOne);
-      expect(find.textContaining(t.audiobook_import), findsOne);
-      expect(find.textContaining(t.audiobook_studio_title), findsOne);
-
+      // 主色整块只给「继续阅读」（2027-01-01 菜单设计稿），有声入口是普通行。
       final ColorScheme scheme = Theme.of(tester.element(import)).colorScheme;
-      expect(tileColor(tester, t.audiobook_import), scheme.primaryContainer);
-      expect(
-        tileColor(tester, t.audiobook_studio_title),
-        scheme.surfaceContainerHighest,
-      );
+      for (final Finder row in <Finder>[import, make]) {
+        for (final Material material in tester.widgetList<Material>(
+          find.ancestor(of: row, matching: find.byType(Material)),
+        )) {
+          expect(material.color, isNot(scheme.primaryContainer));
+          expect(material.color, isNot(scheme.primary));
+        }
+      }
 
       await tester.tap(import);
       expect(fired, <String>['import']);
@@ -269,7 +246,9 @@ void main() {
         find.text(t.manga_audio_workbench_title),
       );
       expect(importRect.bottom, lessThanOrEqualTo(workbenchRect.top));
-      expect(find.text('已识别 12 句'), findsOne);
+      // 进度只进悬停提示与读屏，行上不画灰色小字。
+      expect(find.text('已识别 12 句'), findsNothing);
+      expect(find.byTooltip('已识别 12 句'), findsOne);
       await tester.tap(find.text(t.manga_audio_workbench_title));
       expect(fired, <String>['workbench']);
       expect(tester.takeException(), isNull);
