@@ -38,7 +38,11 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show LocalVideoFileDeleteHooks, isDownloadedPeerVideoCopy;
 import 'package:fushi_engine/media/video/video_work_companions.dart'
-    show videoWorkCompanionBookUids;
+    show
+        VideoWorkDeletionPlan,
+        videoWorkCompanionBookUids,
+        videoWorkDeletionPlan;
+import 'package:fushi/src/media/video/metadata/video_local_index_rebuild.dart';
 import 'package:fushi/src/startup/media_handle_registry.dart';
 import 'package:fushi/src/sync/local_file_delete_feedback.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -103,12 +107,10 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
   // 跟着一起删，否则正片没了、特典行和特典文件原样留下（fuQcFmZZxb / BUG-3817）。
   // 「只删本机副本、成员行保留」（removeFromCollections: false）的作品仍在，不扩。
   final List<String> requested = bookUids.toList(growable: false);
-  final List<String> targetUids = removeFromCollections
-      ? <String>[
-          ...requested,
-          ...await videoWorkCompanionBookUids(database, requested),
-        ]
-      : requested;
+  final VideoWorkDeletionPlan? plan = removeFromCollections
+      ? await videoWorkDeletionPlan(database, requested)
+      : null;
+  final List<String> targetUids = <String>[...requested, ...?plan?.companions];
   LocalFileDeleteReport report = const LocalFileDeleteReport();
   if (decision.deleteStatistics) {
     await _deleteStatisticsForVideos(
@@ -199,6 +201,14 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
         stack,
       );
     }
+  }
+  // 与同目录其余作品共用的特典留下了，但原来挂着的作品行已随删除级联掉：立刻重新索引，
+  // 挂给留下的作品，不让它们在系列墙上各自成卡直到下次启动。
+  if (plan != null && plan.keptSharedExtras.isNotEmpty) {
+    await reindexLocalVideoSources(
+      database,
+      logSource: 'VideoLibraryDelete.rebindSharedExtras',
+    );
   }
   return (deleted: deleted, failed: failed, localFiles: report);
 }
