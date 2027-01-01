@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Thiết bị đã ghép nối từ chối thông tin xác thực của máy này — hãy ghép nối lại để tiếp tục đồng bộ.",
   "sync_err_peer_unreachable": "Không thể kết nối thiết bị đã ghép nối - có thể ngoại tuyến hoặc không chạy Fushi.",
   "sync_err_quota": "Bộ nhớ đám mây đã đầy (đã đạt giới hạn).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Quyền đồng bộ đã thay đổi — vui lòng đăng nhập lại Google để tiếp tục đồng bộ.",
   "sync_err_sign_in_cancelled": "Đã hủy đăng nhập.",
   "sync_err_timeout": "Kết nối quá thời gian — máy chủ không phản hồi kịp.",

@@ -3,6 +3,7 @@ import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:googleapis_auth/googleapis_auth.dart' as auth;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/google_drive_handler.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 
@@ -235,6 +236,60 @@ void main() {
     test('裸 SyncBackendError 的兜底行为不变（原文可见，不吞信息）', () {
       final SyncBackendError error = SyncBackendError('some backend detail');
       expect(friendlySyncErrorDetail(error), equals('some backend detail'));
+    });
+  });
+
+  group('限流不说成空间满', () {
+    test('OneDrive 429（正文带 quota）→ 请求太频繁', () {
+      const String message =
+          'OneDrive upload failed: HTTP 429 {"error":{"code":'
+          '"activityLimitReached","message":"The request quota was exceeded."}}';
+      // 重试用尽后类型会换成普通 SyncBackendError，只剩文字可认，两种都要认出来。
+      for (final Object error in <Object>[
+        SyncTransientHttpError(message, statusCode: 429),
+        SyncBackendError(message),
+      ]) {
+        expect(friendlySyncError(error), t.sync_err_rate_limited);
+      }
+    });
+
+    test('只有状态码、正文什么都没说的 429 也认', () {
+      expect(
+        friendlySyncError(SyncTransientHttpError('busy', statusCode: 429)),
+        t.sync_err_rate_limited,
+      );
+    });
+
+    test('Google Drive 按分钟的请求配额 → 请求太频繁', () {
+      expect(
+        friendlySyncError(
+          SyncBackendError(
+            "status: 403, message: Quota exceeded for quota metric 'Queries'",
+          ),
+        ),
+        t.sync_err_rate_limited,
+      );
+    });
+
+    test('真正的空间满照旧', () {
+      for (final String message in <String>[
+        'WebDAV PUT failed: HTTP 507 Insufficient Storage',
+        'OneDrive upload failed: HTTP 507 {"error":{"code":"quotaLimitReached"}}',
+        '403 {"reason": "storageQuotaExceeded"}',
+      ]) {
+        expect(
+          friendlySyncError(SyncBackendError(message)),
+          t.sync_err_quota,
+          reason: message,
+        );
+      }
+    });
+
+    test('消息里碰巧有 507 / 429 这串数字不算', () {
+      expect(
+        friendlySyncErrorDetail(SyncBackendError('item 45078 / 14290 broken')),
+        'item 45078 / 14290 broken',
+      );
     });
   });
 }

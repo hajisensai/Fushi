@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "The paired device rejected this device's credentials — pair again to resume syncing.",
   "sync_err_peer_unreachable": "Can't reach the Fushi Interconnect server - it may be offline or not running Fushi.",
   "sync_err_quota": "Cloud storage is full (quota reached).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Sync permissions changed — please sign in to Google again to continue syncing.",
   "sync_err_sign_in_cancelled": "Sign-in cancelled.",
   "sync_err_timeout": "Connection timed out — the server did not respond in time. Check your network or proxy settings.",

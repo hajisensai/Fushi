@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "페어링된 기기가 이 기기의 자격 증명을 거부했습니다. 동기화를 재개하려면 다시 페어링하세요.",
   "sync_err_peer_unreachable": "페어링된 기기에 연결할 수 없습니다 - 오프라인이거나 Fushi가 실행 중이 아닐 수 있습니다.",
   "sync_err_quota": "클라우드 저장소가 가득 찼습니다 (할당량 초과).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "동기화 권한이 변경되었습니다. 동기화를 계속하려면 Google에 다시 로그인해 주세요.",
   "sync_err_sign_in_cancelled": "로그인을 취소했습니다.",
   "sync_err_timeout": "연결 시간 초과 — 서버가 제때 응답하지 않았습니다.",

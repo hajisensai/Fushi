@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Das gekoppelte Gerät hat die Anmeldedaten dieses Geräts abgelehnt — koppeln Sie erneut, um die Synchronisierung fortzusetzen.",
   "sync_err_peer_unreachable": "Das gekoppelte Gerät ist nicht erreichbar – es ist möglicherweise offline oder Fushi läuft nicht.",
   "sync_err_quota": "Cloud-Speicher ist voll (Kontingent erreicht).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Synchronisierungsberechtigungen geändert — bitte melde dich erneut bei Google an, um die Synchronisierung fortzusetzen.",
   "sync_err_sign_in_cancelled": "Anmeldung abgebrochen.",
   "sync_err_timeout": "Zeitüberschreitung – der Server hat nicht rechtzeitig geantwortet.",

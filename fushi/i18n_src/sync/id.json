@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Perangkat yang dipasangkan menolak kredensial perangkat ini — pasangkan ulang untuk melanjutkan sinkronisasi.",
   "sync_err_peer_unreachable": "Tidak bisa menjangkau perangkat pasangan - mungkin offline atau Fushi tidak berjalan.",
   "sync_err_quota": "Penyimpanan cloud penuh (kuota tercapai).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Izin sinkronisasi berubah — silakan masuk ke Google lagi untuk melanjutkan sinkronisasi.",
   "sync_err_sign_in_cancelled": "Masuk dibatalkan.",
   "sync_err_timeout": "Koneksi habis waktu — server tidak merespons tepat waktu.",

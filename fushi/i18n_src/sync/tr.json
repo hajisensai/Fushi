@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Eşleştirilmiş cihaz bu cihazın kimlik bilgilerini reddetti — eşitlemeye devam etmek için yeniden eşleştirin.",
   "sync_err_peer_unreachable": "Eşleştirilmiş cihaza ulaşılamıyor — çevrimdışı olabilir veya Fushi çalışmıyor olabilir.",
   "sync_err_quota": "Bulut depolama dolu (kota doldu).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Senkronizasyon izinleri değişti — senkronizasyona devam etmek için Google'a tekrar giriş yapın.",
   "sync_err_sign_in_cancelled": "Oturum açma iptal edildi.",
   "sync_err_timeout": "Bağlantı zaman aşımına uğradı — sunucu zamanında yanıt vermedi.",

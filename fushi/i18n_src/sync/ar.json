@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "رفض الجهاز المقترن بيانات اعتماد هذا الجهاز — أعد الإقتران لاستئناف المزامنة.",
   "sync_err_peer_unreachable": "لا يمكن الوصول إلى الجهاز المقترن - قد يكون غير متصل أو لا يعمل عليه Fushi.",
   "sync_err_quota": "التخزين السحابي ممتلئ (تم بلوغ الحصة).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "تغيرت صلاحيات المزامنة — يرجى تسجيل الدخول إلى Google مرة أخرى لمتابعة المزامنة.",
   "sync_err_sign_in_cancelled": "تم إلغاء تسجيل الدخول.",
   "sync_err_timeout": "انتهت مهلة الاتصال — لم يستجب الخادم في الوقت المحدد.",

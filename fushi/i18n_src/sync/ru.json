@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Сопряжённое устройство отклонило учётные данные этого устройства — выполните сопряжение заново, чтобы продолжить синхронизацию.",
   "sync_err_peer_unreachable": "Не удаётся связаться с сопряжённым устройством — возможно, оно не в сети или на нём не запущено Fushi.",
   "sync_err_quota": "Облачное хранилище заполнено (достигнут лимит).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Права синхронизации изменились — войдите в Google повторно для продолжения синхронизации.",
   "sync_err_sign_in_cancelled": "Вход отменён.",
   "sync_err_timeout": "Истекло время ожидания — сервер не ответил вовремя.",
