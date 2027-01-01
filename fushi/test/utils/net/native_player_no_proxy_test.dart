@@ -10,8 +10,6 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../helpers/bundled_libmpv.dart';
 
-const String _kWindowsOnly = '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
-
 /// 像登录环境那样把变量放进本进程的 native 环境（Win32 环境块 + 两份 CRT 副本）。
 void _export(String name, String value) => using((Arena arena) {
   for (final String crt in const <String>['ucrtbase.dll', 'msvcrt.dll']) {
@@ -99,7 +97,7 @@ void main() {
       expect(seen, isNotEmpty);
       expect(seen, everyElement('relay'));
     },
-    skip: Platform.isWindows ? null : _kWindowsOnly,
+    skip: Platform.isWindows ? null : '随包 libmpv 只有 Windows 版能在测试进程里直接加载',
     timeout: const Timeout(Duration(seconds: 60)),
   );
 }
