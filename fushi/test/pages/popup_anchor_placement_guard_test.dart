@@ -60,8 +60,13 @@ void main() {
       );
       expect(
         method,
-        contains('Positioned('),
-        reason: '非空 anchor 用 Positioned(left/top) 定位',
+        contains('_framedCard('),
+        reason: '算出的矩形交给 _framedCard 定位',
+      );
+      expect(
+        page.bodyCode('_framedCard'),
+        contains('KeyboardAvoidingPositioned('),
+        reason: '_framedCard 按矩形落位',
       );
     });
 
