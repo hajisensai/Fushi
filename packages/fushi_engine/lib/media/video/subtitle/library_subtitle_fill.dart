@@ -29,6 +29,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_track.dart'
     show bitmapSubtitleCodecOf;
 import 'package:fushi_engine/media/video/bluray/bluray_episode.dart'
@@ -693,8 +694,9 @@ class LibrarySubtitleFill {
         notes.add('download: ${built.reason}');
       } else {
         // 判缺已经按语言判过了：库里的别种语言选择不挡这次下载。
-        final SubtitleBackfillResult result = await service.backfill(
-          target.withoutExistingSubtitleBlock(),
+        final SubtitleBackfillResult result = await runCancellableWork(
+          cancel.whenCancelled,
+          () => service.backfill(target.withoutExistingSubtitleBlock()),
         );
         if (result.installed) {
           downloaded = result.installedPath;

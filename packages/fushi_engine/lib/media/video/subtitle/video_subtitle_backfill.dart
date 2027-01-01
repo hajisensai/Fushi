@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_cli/fushi_cli.dart' show AiWriteBack;
 import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAskTarget;
 import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -809,7 +810,11 @@ SubtitleBackfillReorder aiSubtitleBackfillReorder({
     final AiProviderConfig? provider = resolveProvider();
     if (provider == null || candidates.length < 2) return candidates;
     final AiChatClient client =
-        clientFactory?.call() ?? AiChatClient(feature: AiFeature.videoSearch);
+        clientFactory?.call() ??
+        AiChatClient(
+          feature: AiFeature.videoSearch,
+          cancelled: currentWorkCancelled,
+        );
     // 在后台库工作里（自动补字幕）：库开始关就放弃在途的重排请求。
     final void Function() unlink = DatabaseWorkToken.abortOnCancel(
       client.close,

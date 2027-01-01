@@ -5,6 +5,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
@@ -119,11 +120,11 @@ Future<void> runLibraryOrganizeInteractive({
   }
   if (!await ensureLibraryOrganizeConsent(context, prefs)) return;
   if (!context.mounted) return;
-  bool cancelled = false;
+  final WorkCancelToken cancel = WorkCancelToken();
   final FushiProgressDialogHandle handle = showFushiProgressDialog(
     context: context,
     title: t.library_organize_action,
-    onCancel: () => cancelled = true,
+    onCancel: cancel.cancel,
     cancelLabel: t.library_organize_cancel,
   );
   LibraryOrganizeResult? result;
@@ -138,7 +139,7 @@ Future<void> runLibraryOrganizeInteractive({
           domain,
           trigger: OrganizeTrigger.manual,
           onlyEntryKeys: onlyEntryKeys,
-          isCancelled: () => cancelled,
+          cancel: cancel,
           onProgress: (int done, int total) {
             handle.progress.value = total == 0 ? null : done / total;
             handle.message.value = t.library_organize_progress(
@@ -449,18 +450,18 @@ Future<void> runLibraryCurateInteractive({
     ),
   );
   if (go != true || !context.mounted) return;
-  bool cancelled = false;
+  final WorkCancelToken cancel = WorkCancelToken();
   final FushiProgressDialogHandle handle = showFushiProgressDialog(
     context: context,
     title: t.library_curate_run_action,
-    onCancel: () => cancelled = true,
+    onCancel: cancel.cancel,
     cancelLabel: t.library_organize_cancel,
   );
   LibraryCurateRun? run;
   try {
     run = await curator.run(
       trigger: LibraryCurateTrigger.manual,
-      isCancelled: () => cancelled,
+      cancel: cancel,
       onProgress: (LibraryCurateStage stage, int index, int total) {
         handle.progress.value = total == 0 ? null : index / total;
         handle.message.value = libraryCurateStageLabel(stage);

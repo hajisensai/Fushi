@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/library_curate/library_curator.dart';
 import 'package:fushi_engine/media/links/media_link_inference.dart';
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart'
@@ -446,10 +447,14 @@ void main() {
         curator: curator,
         entered: entered,
         release: release,
-        manual: ({bool cancelled = false}) => curator.run(
-          trigger: LibraryCurateTrigger.manual,
-          isCancelled: () => cancelled && entered.isCompleted,
-        ),
+        manual: ({bool cancelled = false}) {
+          final WorkCancelToken cancel = WorkCancelToken();
+          if (cancelled) unawaited(entered.future.then((_) => cancel.cancel()));
+          return curator.run(
+            trigger: LibraryCurateTrigger.manual,
+            cancel: cancel,
+          );
+        },
       );
     }
 
