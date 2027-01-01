@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T10:02:27Z",
+ "generatedAt": "2027-01-01T10:29:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "ecba4c2a45c78197782e68e60d3cd11ee0460dfe",
-  "seq": 42032
+  "sha": "26fec745f3d998ff435d925b20915ec5edabc7ac",
+  "seq": 42056
  },
  "builds": [
   {
@@ -225,9 +225,12 @@
   }
  ],
  "pending": {
-  "headSha": "ecba4c2a45c78197782e68e60d3cd11ee0460dfe",
-  "headSeq": 42032,
+  "headSha": "26fec745f3d998ff435d925b20915ec5edabc7ac",
+  "headSeq": 42056,
   "prs": [
+   6233,
+   6227,
+   6231,
    6230,
    6229,
    6226,
@@ -420,6 +423,18 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "26fec745f3d998ff435d925b20915ec5edabc7ac",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 4c39e26fd [skip ci]"
+   },
+   {
+    "sha": "48f4232ece929dbdaf8dd93b15e36ec32756a28d",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 155ce3d18 [skip ci]"
+   },
+   {
+    "sha": "b0ea4c2783f1235d8e479ee521776c0ae51431df",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on ecba4c2a4 [skip ci]"
+   },
    {
     "sha": "25537e99654c1c74d5daf4462edf4779f0a41398",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 49262bd0d [skip ci]"
@@ -621,19 +636,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067411"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943529"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067511"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943582"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067511"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943582"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067511"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943582"
    }
   }
  },
@@ -2458,6 +2473,15 @@
    "deletions": 60,
    "labels": []
   },
+  "6227": {
+   "number": 6227,
+   "title": "feat(txt): TXT 的卷章层级和分章写法随书保存（BUG-7038）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T10:12:23Z",
+   "additions": 28253,
+   "deletions": 430,
+   "labels": []
+  },
   "6229": {
    "number": 6229,
    "title": "fix: 修发包门全量测试的 8 条红",
@@ -2474,6 +2498,24 @@
    "mergedAt": "2027-01-01T09:54:10Z",
    "additions": 1826,
    "deletions": 254,
+   "labels": []
+  },
+  "6231": {
+   "number": 6231,
+   "title": "perf(tool): 编不过的测试作业立即停，落后的检出不再悄悄起私有调度器",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T10:05:34Z",
+   "additions": 530,
+   "deletions": 13,
+   "labels": []
+  },
+  "6233": {
+   "number": 6233,
+   "title": "fix: 发包门剩下的两条红（Chrome 测试时限、互联停机打断制卡 BUG-7042）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T10:21:18Z",
+   "additions": 788,
+   "deletions": 390,
    "labels": []
   }
  }
