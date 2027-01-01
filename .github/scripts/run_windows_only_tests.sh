@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# 跑仓库里所有只在 Windows 上执行的测试文件（文件头 `@TestOn(...)` 里写了 windows、
-# 不是 `!windows`）。
+# 跑仓库里所有「有用例只在 Windows 上执行、Linux 上不执行」的测试文件。
 #
-# 为什么要单独一步：PR 快门与 develop 全量都在 Linux 上跑，这些文件在那里整份跳过；
+# 为什么要单独一步：PR 快门与 develop 全量都在 Linux 上跑，这些用例在那里跳过；
 # Windows job 以前只跑几个点名的原生包，`@TestOn('windows')` 的文件在 CI 上一次都
-# 没执行过（BUG-5651 返修）。清单不手抄，每次从文件头现推：新加一个 Windows 专属
-# 测试文件，下一次 Windows job 就会跑它。
+# 没执行过（BUG-5651 返修）。清单不手抄，每次从源码现推：新加一个 Windows 专属
+# 用例，下一次 Windows job 就会跑它。
+#
+# 判据只有下面 windows_only 这一份，认整条用例被平台门挡掉的全部写法：文件头
+# `@TestOn`、用例 / 分组的 `testOn:`、`skip: !Platform.isWindows` 与
+# `skip: Platform.isWindows ? false : ...`。以前只认文件头，逐条加门的用例
+# （如 ctl_library_routes_test.dart）在 CI 上仍是零执行。同时放行 linux 的不算。
+# `--match` 从 stdin 读一份测试源码，是就退出 0：build-multiplatform.yml 用它决定
+# 改到的测试要不要开 Windows job。
 #
 # 每个包用哪个 runner 与 fushi/tool/test_flow/test_entry.dart 同一条规则：pubspec
 # 依赖 Flutter SDK 的用 `flutter test`，纯 Dart 包用 `dart test`。
@@ -19,15 +25,39 @@
 # （多半是匹配写坏了）。
 set -euo pipefail
 
+# 整份文件当一行匹配（grep -z），门可以折行写；行首只许空白与收尾括号（或同一行的
+# test( / group( 开头），注释和字符串里的同样文字不算。
+gate="^(?:[ \t})\],]*|[ \t]*(?:test|testWidgets|group)\((?:'[^'\n]*'|\"[^\"\n]*\"),[ \t]*)"
+selector="\s*['\"](?![^'\"]*linux)(?:[^'\"]*[^!'\"])?windows"
+windows_only="(?m)(?:^@TestOn\($selector"
+windows_only+="|${gate}testOn:$selector"
+windows_only+="|${gate}skip:\s*!\s*Platform\.isWindows\b"
+windows_only+="|${gate}skip:\s*!\s*\((?![^)]*isLinux)[^)]*Platform\.isWindows\b"
+windows_only+="|${gate}skip:\s*Platform\.isWindows\s*\?\s*(?:false|null)\b)"
+
+case "${1:-}" in
+  --match) exec grep -zqP "$windows_only" ;;
+  --list | '') ;;
+  *)
+    echo "usage: $0 [--list | --match < test.dart]" >&2
+    exit 2
+    ;;
+esac
+
 cd "$(git rev-parse --show-toplevel)"
 
 mapfile -t files < <(
-  grep -rlE "^@TestOn\(['\"]([^'\"]*[^!'\"])?windows" --include='*_test.dart' \
+  grep -rlzP "$windows_only" --include='*_test.dart' \
     fushi/test packages/*/test | sort
 )
 if [ "${#files[@]}" -eq 0 ]; then
-  echo "::error::no @TestOn windows test files found (pattern broken?)"
+  echo "::error::no Windows-only test files found (pattern broken?)"
   exit 1
+fi
+
+if [ "${1:-}" = --list ]; then
+  printf '%s\n' "${files[@]}"
+  exit 0
 fi
 
 declare -A by_package=()

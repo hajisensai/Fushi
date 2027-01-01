@@ -586,11 +586,11 @@ jobs:
           cmake --build fushi\build\windows\x64 --config Debug --target fushi_windows_game_stream_input_gate
           if ($LASTEXITCODE -ne 0) { throw "game-stream input regression failed ($LASTEXITCODE)" }
 
-      # 文件头 `@TestOn(...windows...)` 的测试在 Linux 上的快门 / 全量里整份跳过，只有这里
+      # 只许在 Windows 上跑的用例（文件头或逐条加的平台门）在 Linux 上的快门 / 全量里跳过，只有这里
       # 会执行（BUG-5651 返修：fushi_engine 的原子写 / POSIX 改名测试此前在 CI 上零执行）。
-      # 清单由脚本从文件头现推，新加的 Windows 专属测试文件自动纳入；放在原生 DLL 都编好、
+      # 清单由脚本从源码现推，新加的 Windows 专属用例自动纳入；放在原生 DLL 都编好、
       # FUSHI_COMPUTE_LIB 已写进环境之后。
-      - name: Run Windows-only Dart / Flutter tests (@TestOn windows)
+      - name: Run Windows-only Dart / Flutter tests
         if: ${{ !cancelled() && steps.native_store.outcome == 'success' && env.FUSHI_COMPUTE_LIB != '' && env.FUSHI_RWKV_LIB != '' && env.FUSHI_MUSIC_LIB != '' && env.FUSHI_CORPUS_LIB != '' && inputs.mode == 'pr' }}
         shell: bash
         run: bash .github/scripts/run_windows_only_tests.sh
