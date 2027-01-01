@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:fushi/src/utils/cover_image.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
@@ -40,7 +39,6 @@ import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiGlobalRectOf, fushiMenuOverlayLocalPosition;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -49,7 +47,7 @@ import 'package:fushi/src/utils/components/batch_action_bar.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassMenuDivider, GlassMenuItem;
+    show GlassMenuDivider;
 
 part 'media_item_context_menu.part.dart';
 
