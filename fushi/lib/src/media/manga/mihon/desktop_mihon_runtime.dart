@@ -146,10 +146,9 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     _ => null,
   };
 
-  /// [headers]（会话的鉴权头）再加上 [source] 站点的登录 cookie。
+  /// 请求体 [body] 再加上 [source] 站点的登录 cookie（[kMihonHostSessionField]）。
   ///
-  /// sidecar 的 `DalvikHandler` 把收到的 `Cookie:` 头解析后灌进该源的 okhttp
-  /// jar，域取自 `source.getBaseUrl()`——所以这里必须用**同一个 baseUrl** 挑
+  /// sidecar 把收到的登录态灌进该源的 okhttp jar，域取自 `source.getBaseUrl()`——所以这里必须用**同一个 baseUrl** 挑
   /// cookie，否则注进去的条目域对不上，等于没注。
   ///
   /// 交出的是**整站**的 cookie 连同各自真实的域，而不是「对 baseUrl 生效的那些」：
@@ -160,35 +159,34 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   /// 源的 UA 不在这里改：sidecar 只对浏览器过了验证的站换成那个浏览器的 UA
   /// （`ClearanceUserAgentInterceptor`），其余请求保持源自己选的。UA 或随 `cf_clearance`
   /// 走（[MangaCookie.userAgent]），或在站点没发放行 cookie 时单独走
-  /// [kMihonBrowserPassHeader]。
+  /// `browserPasses`。
   ///
   /// 放行归宿主所有：sidecar 按每次调用收到的这两份整体替换该站的旧放行，宿主删掉的
   /// 不会留在它的内存 jar 里继续发。
-  Future<Map<String, String>> _headersFor(
-    Map<String, String> headers,
+  Future<String> _bodyFor(
+    Map<String, Object?> body,
     MihonSource? source,
   ) async {
     final Uri? base = _sourceBaseUri(source);
-    if (base == null) return headers;
+    if (base == null) return jsonEncode(body);
     await _cookies.ensureLoadedBestEffort();
-    final List<MangaCookie> cookies = _cookies.cookiesForSite(base.host);
-    if (cookies.isNotEmpty) {
-      headers[kMihonCookieHeader] = encodeMihonCookieWire(cookies);
-    }
-    final List<MangaBrowserPass> passes = _cookies.passesForSite(base.host);
-    if (passes.isNotEmpty) {
-      headers[kMihonBrowserPassHeader] = encodeMihonBrowserPassWire(passes);
-    }
-    return headers;
+    final Map<String, Object?>? session = encodeMihonHostSession(
+      cookies: _cookies.cookiesForSite(base.host),
+      passes: _cookies.passesForSite(base.host),
+    );
+    return jsonEncode(<String, Object?>{
+      ...body,
+      kMihonHostSessionField: ?session,
+    });
   }
 
-  /// 测试缝：直接跑生产的请求头构造，不必先把 JVM sidecar 拉起来。
+  /// 测试缝：直接跑生产的请求体构造，不必先把 JVM sidecar 拉起来。
   ///
   /// 暴露的是**同一个函数**而不是一份复制品——注入规则一旦在测试里另写一遍，
   /// 两边就能各自正确、合起来还是不发 cookie。
   @visibleForTesting
-  Future<Map<String, String>> debugRequestHeaders(MihonSource? source) =>
-      _headersFor(<String, String>{}, source);
+  Future<String> debugRequestBody(MihonSource? source) =>
+      _bodyFor(<String, Object?>{}, source);
 
   /// 测试缝：同上，跑生产的响应 cookie 吸收。
   @visibleForTesting
@@ -245,7 +243,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   /// 在宿主的浏览器里解 Cloudflare 挑战，把拿到的整站 cookie 写进 [_cookies]。
   ///
   /// [userAgent]（sidecar 发出的 UA）在桌面用不上：放行只认解题浏览器自己的 UA，浏览器冒充不了别的引擎（BUG-6386），所以是 sidecar 改用浏览器的。
-  /// 写进的是同一个 jar 实例，下一次调用 [_headersFor] 就会把新 cookie 与 UA 注入
+  /// 写进的是同一个 jar 实例，下一次调用 [_bodyFor] 就会把新 cookie 与 UA 注入
   /// sidecar，不需要重启子进程。
   @override
   Future<void> solveCloudflare(Uri uri, {String? userAgent}) async {
@@ -392,13 +390,13 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     final _SidecarSession session = await _ensureSession();
     final http.Request request =
         http.Request('POST', session.uri('/source-image'))
-          ..headers.addAll(await _headersFor(session.headers, source))
-          ..body = jsonEncode(<String, Object?>{
+          ..headers.addAll(session.headers)
+          ..body = await _bodyFor(<String, Object?>{
             'apkSha256': apkSha256,
             'sourceId': source.id,
             'url': url,
             'preferences': mihonBridgePreferences(source, preferences),
-          });
+          }, source);
     final http.StreamedResponse response = await _http
         .send(request)
         .timeout(kMihonSourceImageHeaderTimeout);
@@ -902,8 +900,8 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       final http.Response response = await _http
           .post(
             session.uri(path),
-            headers: await _headersFor(session.headers, source),
-            body: jsonEncode(body),
+            headers: session.headers,
+            body: await _bodyFor(body, source),
           )
           .timeout(kMihonBridgeRequestTimeout);
       // 先吸收 cookie 再判状态码：源返回 403 往往正是「会话过期并换发了新

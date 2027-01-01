@@ -56,7 +56,7 @@ class DalvikHandler {
                     MihonInvoker.preparePreferences(dataBody, selectedSource)
                     // Host-owned login session; see [SourceCookieInjection].
                     val domain = SourceCookieInjection.domainOf(selectedSource)
-                    SourceCookieInjection.injectRequestCookies(session, selectedSource)
+                    SourceCookieInjection.injectRequestCookies(dataBody.hostSession, selectedSource)
                     SourceCookieInjection.applyRequestUserAgent(session, selectedSource)
                     try {
                         if (dataBody.method == "getVideoList") {

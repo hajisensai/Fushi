@@ -733,41 +733,60 @@ void main() {
           cookieJar: store,
         );
 
-    test('把整站 cookie 以结构化头交出去（含子域，域原样保留）', () async {
+    /// 生产请求体里的登录态字段；没带时是空表。
+    Future<Map<String, Object?>> hostSession(
+      MihonCookieJar store,
+      MihonSource source,
+    ) async {
+      final Map<String, Object?> body =
+          jsonDecode(await runtimeWith(store).debugRequestBody(source))
+              as Map<String, Object?>;
+      return (body[kMihonHostSessionField] as Map<String, Object?>?) ??
+          <String, Object?>{};
+    }
+
+    test('把整站 cookie 随请求体交出去（含子域，域原样保留）', () async {
       final MihonCookieJar store = jar();
       await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'abc', domain: 'member.bookwalker.jp'),
         cookie('pref', value: 'p'),
       ]);
 
-      final Map<String, String> headers = await runtimeWith(
-        store,
-      ).debugRequestHeaders(source);
+      final Map<String, Object?> session = await hostSession(store, source);
 
       // 回归：曾经按「对 baseUrl 生效」筛选，只作用在登录子域上的会话 cookie
       // 一条都发不出去——表现正是「登录了但还是锁着」。
       final List<MangaCookie> sent = decodeMihonCookieWire(
-        headers[kMihonCookieHeader]!,
+        session['cookies']! as String,
       );
       expect(
         sent.map((MangaCookie c) => '${c.name}@${c.domain}').toSet(),
         <String>{'session@member.bookwalker.jp', 'pref@bookwalker.jp'},
       );
-      // 回归：不再借用标准 `Cookie:` 头（它是有损的，且与传输层 UA 同处一组）。
-      expect(headers.containsKey('Cookie'), isFalse);
     });
 
-    test('没有该站 cookie 时不发 cookie 头', () async {
+    test('登录后 cookie 再多也整份送到：装在请求体里，不受请求头 8 KB 上限（BUG-7057）', () async {
+      final MihonCookieJar store = jar();
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
+        for (int i = 0; i < 40; i++) cookie('c$i', value: 'v' * 300),
+      ]);
+
+      final Map<String, Object?> session = await hostSession(store, source);
+
+      final String cookies = session['cookies']! as String;
+      expect(cookies.length, greaterThan(8192));
+      expect(decodeMihonCookieWire(cookies), hasLength(40));
+    });
+
+    test('没有该站 cookie 时不带 cookie', () async {
       final MihonCookieJar store = jar();
       await store.replaceForSite('cmoa.jp', <MangaCookie>[
         cookie('other', domain: 'cmoa.jp'),
       ]);
 
-      final Map<String, String> headers = await runtimeWith(
-        store,
-      ).debugRequestHeaders(source);
+      final Map<String, Object?> session = await hostSession(store, source);
 
-      expect(headers.containsKey(kMihonCookieHeader), isFalse);
+      expect(session.containsKey('cookies'), isFalse);
     });
 
     test('浏览器被直接放行：没有任何 cookie 也把放行身份交给 sidecar', () async {
@@ -778,14 +797,12 @@ void main() {
         cookies: const <MangaCookie>[],
       );
 
-      final Map<String, String> headers = await runtimeWith(
-        store,
-      ).debugRequestHeaders(source);
+      final Map<String, Object?> session = await hostSession(store, source);
 
-      expect(headers.containsKey(kMihonCookieHeader), isFalse);
+      expect(session.containsKey('cookies'), isFalse);
       expect(
         jsonDecode(
-          utf8.decode(base64Decode(headers[kMihonBrowserPassHeader]!)),
+          utf8.decode(base64Decode(session['browserPasses']! as String)),
         ),
         <Object>[
           <String, Object?>{
@@ -802,18 +819,16 @@ void main() {
         cookie('session'),
       ]);
 
-      final Map<String, String> headers = await runtimeWith(
-        store,
-      ).debugRequestHeaders(source);
+      final Map<String, Object?> session = await hostSession(store, source);
 
       // 先钉住「这条路真的跑起来了」，否则下面的否定断言在功能整个缺失时
       // 也照样为真，是个空壳。
-      expect(headers.containsKey(kMihonCookieHeader), isTrue);
+      expect(session.containsKey('cookies'), isTrue);
       // 回归：sidecar 曾经把**收到的任何 UA** 当成「设这个源的 UA」，而
       // `dart:io` 的 HttpClient 无条件带 `User-Agent: Dart/x.y (dart:io)`
       // （宿主这里根本控制不到），于是每次调用都把源的 UA 改写成 Dart。
-      // 现在源 UA 只走这个专用头，宿主不发即不改写。
-      expect(headers.containsKey('X-Fushi-Source-User-Agent'), isFalse);
+      // 登录态里因此也不带源 UA。
+      expect(session.keys, <String>['cookies']);
     });
 
     test('baseUrl 解析不出 host 的源不注入，也不炸', () async {
@@ -829,11 +844,9 @@ void main() {
         cookie('session'),
       ]);
 
-      final Map<String, String> headers = await runtimeWith(
-        store,
-      ).debugRequestHeaders(hostless);
+      final Map<String, Object?> session = await hostSession(store, hostless);
 
-      expect(headers.containsKey(kMihonCookieHeader), isFalse);
+      expect(session.containsKey('cookies'), isFalse);
     });
 
     test('响应回传的 cookie 被并回宿主 jar（会话轮转不掉登录）', () async {
