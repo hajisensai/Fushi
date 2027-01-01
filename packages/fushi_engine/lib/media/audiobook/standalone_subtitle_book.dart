@@ -305,12 +305,12 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
 /// （[savedBook]）与本次新建的正文 EPUB 行（[body]；就地恢复的原有行留着），把这本书的持久目录 [persistDir] 交给回收器。每步各自
 /// 记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚失败不能盖掉导入失败的真实
 /// 原因）。建书成功后外层再失败（如远端绑定写不进去）也走这里，保证同一种回滚只有一份
-/// 实现。
+/// 实现。返回每一步是否都做成了。
 ///
 /// 磁盘上不直接删任何东西（受管区域只有回收器一家删，BUG-5825）：删掉的行的解包目录与
 /// 持久目录由删行触发器释放、回收器删；行还没落就失败时持久目录没人登记，经
 /// [discardIntoManagedReclaim] 以待删交给回收器。
-Future<void> rollbackStandaloneSubtitleBook({
+Future<bool> rollbackStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
   required String uid,
@@ -318,10 +318,12 @@ Future<void> rollbackStandaloneSubtitleBook({
   required bool savedBook,
   required Directory? persistDir,
 }) async {
+  bool complete = true;
   if (savedBook) {
     try {
       await repo.delete(uid);
     } catch (e, stack) {
+      complete = false;
       engineLog.log('importStandaloneSubtitleBook.rollbackSrtBook', e, stack);
     }
   }
@@ -329,6 +331,7 @@ Future<void> rollbackStandaloneSubtitleBook({
     try {
       await body.rollBack(db);
     } catch (e, stack) {
+      complete = false;
       engineLog.log('importStandaloneSubtitleBook.rollbackEpub', e, stack);
     }
   }
@@ -336,6 +339,7 @@ Future<void> rollbackStandaloneSubtitleBook({
     try {
       await discardIntoManagedReclaim(db, persistDir.path, isDir: true);
     } catch (e, stack) {
+      complete = false;
       engineLog.log(
         'importStandaloneSubtitleBook.rollbackPersistDir',
         e,
@@ -343,6 +347,7 @@ Future<void> rollbackStandaloneSubtitleBook({
       );
     }
   }
+  return complete;
 }
 
 /// 字幕书的正文 EPUB 是否由 cue 生成（独立字幕书的正文）。

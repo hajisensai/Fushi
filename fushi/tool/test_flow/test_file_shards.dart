@@ -9,6 +9,8 @@ library;
 
 import 'dart:math' as math;
 
+import 'dist_plan.dart' show SuiteLoad;
+
 /// A parsed `--file-shard=<index>/<total>` value.
 class TestFileShard {
   const TestFileShard(this.index, this.total);
@@ -49,28 +51,6 @@ List<String> selectTestFileShard(
   Map<String, int> fileWeights,
   TestFileShard shard,
 ) => partitionTestFiles(fileWeights, shard.total)[shard.index];
-
-/// What a suite keeps busy beside its own tester, and so which suites it shares
-/// a batch with.
-enum SuiteLoad {
-  /// Nothing.
-  tester,
-
-  /// Processes it waits for: the tester is idle while they run.
-  processes,
-
-  /// A browser, which answers by the clock: page timers, frames, a real click.
-  browser;
-
-  /// The places of how many testers a batch of these takes, so that while it
-  /// runs no more cores are asked for than there are.
-  ///
-  /// Measured on four cores (2027-01-01): a tester keeps 1.0 to 1.3 of them
-  /// busy, and the 68 browser suites with their browsers 0.6 on average, but 1.3
-  /// for one time in ten, and all through the longest (one page script that
-  /// computes). Beside three testers that is 5 cores; beside two it is 4.
-  int get testers => this == browser ? 2 : 1;
-}
 
 /// A batch of a shard and the load of its suites.
 typedef ShardBatch = ({List<String> files, SuiteLoad load});

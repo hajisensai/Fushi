@@ -172,6 +172,7 @@ void main() {
     expect((link.hostUid, link.itemId), (book.uid, 'momo'));
     expect((await service.findExisting('momo'))!.uid, book.uid);
     expect(await service.findExisting('folder'), isNull);
+    expect(File(book.srtPath).existsSync(), isTrue, reason: '歌词跟着书留存');
     expect(work.listSync(), isEmpty, reason: '暂存的歌词已收走');
   });
 

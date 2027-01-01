@@ -231,7 +231,7 @@ Future<void> main(List<String> args) async {
       test?.watchGreen != true) {
     String? refused;
     try {
-      refused = heavyScopeCheck(
+      refused = await heavyScopeCheck(
         root: repoRoot,
         cwd: o.analyze
             ? '$repoRoot/${o.analyzeJob!.dir}'

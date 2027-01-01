@@ -35,7 +35,7 @@ void main() {
     expect(b?.place, '../packages/fushi_engine/lib/a.dart:188:51');
     expect('$b', contains("A value of type 'String?'"));
     expect(
-      w.addLine(_failed('test/a_test.dart', "lib/b.dart:1:2: Error: x")),
+      w.addLine(_failed('test/a_test.dart', 'lib/b.dart:1:2: Error: x')),
       isNotNull,
     );
   });

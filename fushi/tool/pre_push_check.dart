@@ -635,7 +635,7 @@ Future<void> main(List<String> args) async {
       // The root of the run, as the other entries find it.
       final String? checkout = locateCheckoutRoot();
       if (checkout == null) break;
-      refused = heavyScopeCheck(
+      refused = await heavyScopeCheck(
         root: checkout,
         cwd: checkout,
         kind: kind,

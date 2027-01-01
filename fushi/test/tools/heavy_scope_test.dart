@@ -15,7 +15,7 @@ Set<String> _suites(int n) => <String>{
 
 void main() {
   const Map<String, String> none = <String, String>{};
-  String? refusal({
+  Future<String?> refusal({
     HeavyScopeKind kind = HeavyScopeKind.test,
     Set<String> suites = const <String>{},
     String? branch = 'claude/fix',
@@ -29,40 +29,49 @@ void main() {
     analyzesApp: kind == HeavyScopeKind.analyze,
     broad: broad,
     environment: env,
-    change: () => HeavyChange(branch: branch, changed: changed),
+    change: () async => HeavyChange(branch: branch, changed: changed),
     allowed: (String b, String w) => log?.add('$b: $w'),
   );
 
   test('a change in progress runs its own tests, not hundreds, and no analyze '
-      'of the app (2027-01-01: twenty-one sessions did, all day)', () {
-    final String? many = refusal(suites: _suites(340));
+      'of the app (2027-01-01: twenty-one sessions did, all day)', () async {
+    final String? many = await refusal(suites: _suites(340));
     expect(many, contains('REFUSED: 340 suites, 340 of them not about'));
     expect(many, contains('fushi/test/mine_test.dart'), reason: 'what to run');
     expect(
-      refusal(kind: HeavyScopeKind.analyze),
+      await refusal(kind: HeavyScopeKind.analyze),
       contains('REFUSED: an analyze of the whole app'),
     );
     for (final String branch in <String>['claude/fix', 'codex/fix', 'mine']) {
       expect(
-        refusal(suites: _suites(340), branch: branch, broad: 'all green first'),
+        await refusal(
+          suites: _suites(340),
+          branch: branch,
+          broad: 'all green first',
+        ),
         contains('integ/<name>'),
         reason: 'no reason opens a change branch: $branch',
       );
     }
   });
 
-  test('what the change is about runs, however much it is', () {
-    expect(refusal(suites: _suites(kHeavyUnrelatedSuites)), isNull);
-    expect(refusal(suites: _suites(300), changed: _suites(270)), isNull);
+  test('what the change is about runs, however much it is', () async {
+    expect(await refusal(suites: _suites(kHeavyUnrelatedSuites)), isNull);
+    expect(await refusal(suites: _suites(300), changed: _suites(270)), isNull);
   });
 
-  test('who integrates says why, and it is written down', () {
+  test('who integrates says why, and it is written down', () async {
     for (final String? branch in <String?>['integ/a', 'develop', null]) {
       final List<String> log = <String>[];
       final Set<String> all = _suites(340);
-      expect(refusal(suites: all, branch: branch), contains('--broad='));
+      expect(await refusal(suites: all, branch: branch), contains('--broad='));
       expect(
-        refusal(suites: all, branch: branch, broad: 'merge of 12', log: log),
+        await refusal(
+          suites: all,
+          branch: branch,
+          broad: 'merge of 12',
+          log: log,
+        ),
         isNull,
       );
       expect(log, hasLength(1));
@@ -100,14 +109,14 @@ void main() {
     );
   });
 
-  test('CI and the merge gate run everything as before', () {
+  test('CI and the merge gate run everything as before', () async {
     for (final Map<String, String> env in <Map<String, String>>[
       <String, String>{'CI': 'true'},
       <String, String>{'GITHUB_ACTIONS': 'true'},
       <String, String>{kSchedPriorityEnv: 'gate'},
     ]) {
-      expect(refusal(suites: _suites(3000), env: env), isNull);
-      expect(refusal(kind: HeavyScopeKind.analyze, env: env), isNull);
+      expect(await refusal(suites: _suites(3000), env: env), isNull);
+      expect(await refusal(kind: HeavyScopeKind.analyze, env: env), isNull);
     }
   });
 
@@ -147,18 +156,21 @@ void main() {
     });
     tearDown(() => tmp.deleteSync(recursive: true));
 
-    String? check(HeavyScopeKind kind, List<String> targets, {String? broad}) =>
-        heavyScopeCheck(
-          root: root,
-          cwd: '$root/fushi',
-          kind: kind,
-          targets: targets,
-          broad: broad,
-          environment: none,
-          stateDir: Directory('$root/state'),
-        );
+    Future<String?> check(
+      HeavyScopeKind kind,
+      List<String> targets, {
+      String? broad,
+    }) => heavyScopeCheck(
+      root: root,
+      cwd: '$root/fushi',
+      kind: kind,
+      targets: targets,
+      broad: broad,
+      environment: none,
+      stateDir: Directory('$root/state'),
+    );
 
-    test('the whole suite by directory, by no name and file by file', () {
+    test('the whole suite by directory, by no name and file by file', () async {
       for (final List<String> targets in <List<String>>[
         const <String>[],
         const <String>['test'],
@@ -166,35 +178,44 @@ void main() {
         <String>[for (int i = 0; i < 60; i++) 'test/s${i}_test.dart'],
       ]) {
         expect(
-          check(HeavyScopeKind.test, targets),
+          await check(HeavyScopeKind.test, targets),
           contains('fushi/test/new_test.dart'),
           reason: '$targets',
         );
       }
       expect(
-        check(HeavyScopeKind.test, const <String>['test/new_test.dart']),
+        await check(HeavyScopeKind.test, const <String>['test/new_test.dart']),
         isNull,
       );
     });
 
-    test('analyze: the app and what holds most of it; not a directory', () {
-      for (final String t in <String>['.', '', '../fushi', root]) {
+    test(
+      'analyze: the app and what holds most of it; not a directory',
+      () async {
+        for (final String t in <String>['.', '', '../fushi', root]) {
+          expect(
+            await check(HeavyScopeKind.analyze, <String>[if (t.isNotEmpty) t]),
+            isNotNull,
+            reason: t,
+          );
+        }
         expect(
-          check(HeavyScopeKind.analyze, <String>[if (t.isNotEmpty) t]),
-          isNotNull,
-          reason: t,
+          await check(HeavyScopeKind.analyze, const <String>['lib']),
+          isNull,
         );
-      }
-      expect(check(HeavyScopeKind.analyze, const <String>['lib']), isNull);
-      for (int i = 0; i <= kHeavyAnalyzeFiles; i++) {
-        put('fushi/lib/f$i.dart');
-      }
-      expect(check(HeavyScopeKind.analyze, const <String>['lib']), isNotNull);
-      expect(
-        check(HeavyScopeKind.analyze, const <String>['lib/a.dart']),
-        isNull,
-      );
-    });
+        for (int i = 0; i <= kHeavyAnalyzeFiles; i++) {
+          put('fushi/lib/f$i.dart');
+        }
+        expect(
+          await check(HeavyScopeKind.analyze, const <String>['lib']),
+          isNotNull,
+        );
+        expect(
+          await check(HeavyScopeKind.analyze, const <String>['lib/a.dart']),
+          isNull,
+        );
+      },
+    );
 
     test('the scheduler says no to the same runs of an older checkout, and how '
         'to get up to date', () async {
@@ -213,10 +234,14 @@ void main() {
       expect(await old(const <String>[], analyze: true), isNull);
     });
 
-    test('--status shows what was let through today', () {
+    test('--status shows what was let through today', () async {
       git(<String>['checkout', '-qb', 'integ/x']);
       expect(
-        check(HeavyScopeKind.test, const <String>[], broad: 'merge of 12'),
+        await check(
+          HeavyScopeKind.test,
+          const <String>[],
+          broad: 'merge of 12',
+        ),
         isNull,
       );
       final Directory state = Directory('$root/state');

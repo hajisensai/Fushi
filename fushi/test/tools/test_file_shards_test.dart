@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_plan.dart'
-    show distSuiteExcludedWhole, distSuiteStartsProcess;
+    show SuiteLoad, distSuiteExcludedWhole, distSuiteStartsProcess;
 import '../../tool/test_flow/suite_timings.dart';
 import '../../tool/test_flow/test_file_shards.dart';
 import '../../tool/test_flow/unit_status.dart' show kUnitExcludeTags;

@@ -82,7 +82,7 @@ void main() {
     final FlutterTestRunSummary s = parseFlutterTestJsonEvents(b.lines);
     expect(s.success, isFalse);
     expect(s.errors.single.testName, 'waits');
-    expect('${s.errors.single.error}', contains('still running after 574 s'));
+    expect(s.errors.single.error, contains('still running after 574 s'));
   });
 
   test('without one that hung, those that ended are green', () {

@@ -54,13 +54,26 @@ List<String> gitChangedPathsBetween(
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
   );
+  return _pathsOf(r, <String>['diff', from, ?to]);
+}
+
+/// [gitChangedPathsBetween] of [from] and the working tree, for who must not
+/// stand still while git runs (the scheduler).
+Future<List<String>> gitChangedPathsSince(String root, String from) async {
+  final ProcessResult r = await Process.run(
+    'git',
+    <String>['diff', '--name-only', '--no-renames', '-z', from, '--'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
+  return _pathsOf(r, <String>['diff', from]);
+}
+
+/// The paths that [r] lists; a [ProcessException] of [what] when git failed.
+List<String> _pathsOf(ProcessResult r, List<String> what) {
   if (r.exitCode != 0) {
-    throw ProcessException(
-      'git',
-      <String>['diff', from, ?to],
-      '${r.stderr}'.trim(),
-      r.exitCode,
-    );
+    throw ProcessException('git', what, '${r.stderr}'.trim(), r.exitCode);
   }
   return parseChangedPaths('${r.stdout}');
 }
@@ -75,13 +88,17 @@ List<String> gitUntrackedPaths(String root) {
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
   );
-  if (r.exitCode != 0) {
-    throw ProcessException(
-      'git',
-      const <String>[],
-      'untracked files: ${r.stderr}'.trim(),
-      r.exitCode,
-    );
-  }
-  return parseChangedPaths('${r.stdout}');
+  return _pathsOf(r, const <String>['(untracked files)']);
+}
+
+/// [gitUntrackedPaths] for who must not stand still while git runs.
+Future<List<String>> gitUntrackedPathsLater(String root) async {
+  final ProcessResult r = await Process.run(
+    'git',
+    <String>['ls-files', '--others', '--exclude-standard', '-z'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
+  return _pathsOf(r, const <String>['(untracked files)']);
 }

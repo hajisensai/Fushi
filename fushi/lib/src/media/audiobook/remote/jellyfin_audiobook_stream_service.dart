@@ -103,7 +103,6 @@ class JellyfinAudiobookStreamService {
         author: jellyfinText(item['AlbumArtist']),
         language: BookLanguageEvidence.none,
         subtitlePath: lyrics?.path,
-        adoptSubtitleFile: lyrics != null,
         subtitleOrigin: lyrics == null
             ? RemoteAudioBinding.subtitleOriginNone
             : RemoteAudioBinding.subtitleOriginServer(itemId),
@@ -112,9 +111,8 @@ class JellyfinAudiobookStreamService {
         persistCover: (Directory dir) => _persistCover(dir, item, tracks),
         onProgress: onProgress,
       );
-    } catch (_) {
-      await _discard(lyrics);
-      rethrow;
+    } finally {
+      await _discard(lyrics?.parent);
     }
     await registrar.registerAudiobook(
       MediaServerItemOrigin(
@@ -128,9 +126,11 @@ class JellyfinAudiobookStreamService {
     return imported;
   }
 
-  /// 同步歌词 → 暂存目录里的 `.lrc`；没有 / 没有时间轴为 null。取不到不挡播放。
+  /// 同步歌词 → 自己一个一次性目录里的 `.lrc`，用完连目录一起 [_discard]；没有 / 没有时间轴
+  /// 为 null。取不到不挡播放。建书时复制进持久目录（几 KB），不要求与它同卷。
   Future<File?> _stageLyrics(String itemId, Map<String, Object?> item) async {
     if (item['IsFolder'] == true || item['HasLyrics'] != true) return null;
+    Directory? work;
     try {
       final MusicServerLyrics? lyrics = parseJellyfinLyrics(
         await api.getDecodedJson(
@@ -138,20 +138,23 @@ class JellyfinAudiobookStreamService {
         ),
       );
       if (lyrics == null || !lyrics.synced) return null;
-      final Directory dir = _tempDir ?? await AudiobookStorage.stagingDir();
-      final File file = File(p.join(dir.path, 'jellyfin_$itemId.lrc'));
-      return await file.writeAsString(lyrics.toRaw().text, flush: true);
+      const String prefix = 'fushi_jellyfin_lyrics_';
+      work = await (_tempDir?.createTemp(prefix) ?? createScratchTemp(prefix));
+      return await File(
+        p.join(work.path, 'lyrics.lrc'),
+      ).writeAsString(lyrics.toRaw().text, flush: true);
     } on Exception catch (e, stack) {
       engineLog.log('JellyfinAudiobookStreamService.lyrics', e, stack);
+      await _discard(work);
       return null;
     }
   }
 
-  /// 建书失败后删掉还留在暂存目录里的歌词；删不掉只记日志，不盖掉真正的原因。
-  Future<void> _discard(File? staged) async {
-    if (staged == null) return;
+  /// 删掉歌词的一次性目录；删不掉只记日志，不盖掉建书的结果。
+  Future<void> _discard(Directory? work) async {
+    if (work == null) return;
     try {
-      if (staged.existsSync()) await staged.delete();
+      await work.delete(recursive: true);
     } on FileSystemException catch (e, stack) {
       engineLog.log('JellyfinAudiobookStreamService.discard', e, stack);
     }

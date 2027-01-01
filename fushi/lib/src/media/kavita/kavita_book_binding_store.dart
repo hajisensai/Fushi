@@ -10,37 +10,11 @@ library;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart'
-    show
-        AdoptedProgressWrite,
-        DecidedAgainst,
-        LocalProgressWrite,
-        ReaderCharAnchor,
-        ReaderProgressStore;
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
-
-/// 「采用 Kavita 服务器进度」的那一次写入（开书对账与后台对账共用，裁决只此一份）。
-///
-/// 时间戳用服务器的 `lastModifiedUtc`（那次进度真实发生的时刻），不是本机现在：用「现在」
-/// 会把这本书顶到「最近阅读」最前，并在互联同步（按 updatedAt 后写者赢）里压过另一台设备
-/// 在这之后真实读过的进度。服务器时刻不晚于本地行（或服务器没给时刻）时取本地行 +1——只让
-/// 新行严格新于旧行。决定是对着 [decidedAgainst]（决策时读到的本地行）做的：写入时它若已被
-/// 别的写者改写，放弃（比较后写入）。Kavita 只有页码：章内分数与精确锚都归零。
-AdoptedProgressWrite _serverProgressWrite({
-  required String bookUid,
-  required int page,
-  required DateTime? serverAt,
-  required ReaderPositionRow? decidedAgainst,
-}) => AdoptedProgressWrite(
-  bookUid: bookUid,
-  sectionIndex: page,
-  normCharOffset: 0,
-  charAnchor: ReaderCharAnchor.none,
-  sourceStamp: serverAt?.millisecondsSinceEpoch ?? 0,
-  raiseAboveLocal: true,
-  guard: DecidedAgainst(decidedAgainst?.updatedAt ?? 0),
-);
+import 'package:fushi/src/sync/external_progress_adoption.dart';
 
 class KavitaBookBindingStore {
   KavitaBookBindingStore({required FushiDatabase db, int Function()? nowMs})
@@ -65,6 +39,11 @@ class KavitaBookBindingStore {
   /// 采用服务器停着的 [page]：写成本地位置并记成一致的页。决定是对着 [decidedAgainst] 做
   /// 的，写入时本地已被别的写者改写就作废，返回 false。
   ///
+  /// 时间戳用服务器的 `lastModifiedUtc`（那次进度真实发生的时刻），不是本机现在：用「现在」
+  /// 会把这本书顶到「最近阅读」最前，并在互联同步（按 updatedAt 后写者赢）里压过另一台设备
+  /// 在这之后真实读过的进度。服务器时刻不晚于本地行（或服务器没给时刻）时取本地行 +1——只让
+  /// 新行严格新于旧行。Kavita 只有页码：章内分数与精确锚都归零。
+  ///
   /// [section] 是这一页在阅读器里落在的章（被并进后一章的单图片章没有自己的页），缺省同
   /// [page]。[audioBehind] = 有声书还没跟过来（或还没核对过），见
   /// [KavitaBookBinding.audioBehind]。
@@ -75,13 +54,15 @@ class KavitaBookBindingStore {
     required bool audioBehind,
     required DateTime? serverAt,
     required ReaderPositionRow? decidedAgainst,
-  }) async => (await ReaderProgressStore(_db).commit(
-    _serverProgressWrite(
-      bookUid: row.uid,
-      page: section ?? page,
-      serverAt: serverAt,
-      decidedAgainst: decidedAgainst,
-    ),
+  }) async => (await adoptExternalProgress(
+    _db,
+    bookUid: row.uid,
+    sectionIndex: section ?? page,
+    normCharOffset: 0,
+    charAnchor: ReaderCharAnchor.none,
+    sourceStamp: serverAt?.millisecondsSinceEpoch ?? 0,
+    decidedAgainst: decidedAgainst?.updatedAt ?? 0,
+    raiseAboveLocal: true,
     alongside: () => _recordSync(
       row.bookKey,
       pulled: true,

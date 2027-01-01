@@ -65,9 +65,8 @@ void main() {
   (int, int) markerIn(EpubBookRow row) {
     final EpubBook book = EpubParser.parseFromExtracted(dirOf(row));
     for (int s = 0; s < book.chapters.length; s++) {
-      final String plain = book.chapterPlainText(s);
-      final int at = plain.indexOf(marker);
-      if (at >= 0) return (s, countStudyChars(plain.substring(0, at)));
+      final List<String> around = book.chapterPlainText(s).split(marker);
+      if (around.length > 1) return (s, countStudyChars(around.first));
     }
     fail('标记句不见了');
   }

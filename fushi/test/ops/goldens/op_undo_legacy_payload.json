@@ -605,6 +605,12 @@
     "scoped": "failed",
     "byId": "failed"
   },
+  "online.discovery.stream": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
   "online.episode-download.pause": {
     "empty": "backend",
     "snapshot": "backend",
