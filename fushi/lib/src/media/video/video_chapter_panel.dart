@@ -126,7 +126,7 @@ class _VideoChapterPanelState extends State<VideoChapterPanel>
     return ListView.builder(
       controller: _autoScroller.controller,
       padding: pill
-          ? const EdgeInsets.fromLTRB(4, 4, 4, 16)
+          ? const EdgeInsets.fromLTRB(12, 4, 12, 16)
           : const EdgeInsets.symmetric(vertical: 8),
       itemCount: chapters.length,
       itemBuilder: (BuildContext _, int i) {
@@ -144,7 +144,8 @@ class _VideoChapterPanelState extends State<VideoChapterPanel>
           minHeight: VideoPanelAutoScroller.rowExtent,
           selected: selected,
           selectedShape: pill
-              ? FushiListItemSelectedShape.pill
+              // 默认外观的 pill 铺强调色实底，配不上这里的 onSecondaryContainer 字。
+              ? FushiListItemSelectedShape.tonalPill
               : FushiListItemSelectedShape.fill,
           titleMaxLines: 2,
           title: Text(

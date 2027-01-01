@@ -90,6 +90,8 @@ void main() {
       );
       expect(row('Body').selected, isTrue);
       expect(row('Intro').selected, isFalse);
+      // pill 在默认外观铺强调色实底，配 onSecondaryContainer 的字看不清。
+      expect(row('Body').selectedShape, FushiListItemSelectedShape.tonalPill);
       expect(row('Body').leading, isNull);
       expect(find.byIcon(Icons.play_arrow), findsNothing);
     },

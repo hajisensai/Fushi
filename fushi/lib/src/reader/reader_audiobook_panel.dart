@@ -537,7 +537,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                   padding: const EdgeInsets.fromLTRB(20, 12, 4, 12),
                 )
               : ReaderPanelTabs<ReaderAudiobookListTab>(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 4, 8),
+                  padding: const EdgeInsets.fromLTRB(
+                    kReaderPanelInset,
+                    4,
+                    4,
+                    8,
+                  ),
                   tabs: <ReaderPanelTab<ReaderAudiobookListTab>>[
                     ReaderPanelTab<ReaderAudiobookListTab>(
                       value: ReaderAudiobookListTab.chapters,
@@ -574,7 +579,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
 
   /// 没挂音频：只给导入入口。
   Widget _buildEmptyHero() => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+    padding: const EdgeInsets.fromLTRB(
+      kReaderPanelInset,
+      4,
+      kReaderPanelInset,
+      12,
+    ),
     child: ReaderPanelCard(
       tone: ReaderPanelCardTone.emphasis,
       child: ReaderPanelEmpty(
@@ -595,7 +605,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     final String? coverPath = widget.coverPath;
     final int durMs = ctrl.totalDuration.inMilliseconds;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsets.fromLTRB(
+        kReaderPanelInset,
+        4,
+        kReaderPanelInset,
+        12,
+      ),
       child: ReaderPanelHero(
         key: const ValueKey<String>('fushi_audiobook_now_playing'),
         cover: coverPath == null
@@ -698,6 +713,9 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
       key: const ValueKey<String>('fushi_audiobook_panel_slider'),
       value: durMs > 0 ? (ms / durMs).clamp(0.0, 1.0) : 0.0,
       ticks: ticks,
+      // 坐在主色块上：轨道用色块的前景色，默认的灰底槽压在蓝底上发黑。
+      activeColor: fg,
+      inactiveColor: fg.withValues(alpha: 0.22),
       year2023: false,
       label: _formatDuration(Duration(milliseconds: ms)),
       onChangeStart: durMs > 0 ? drag : null,
@@ -778,7 +796,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
       onPressed: onPressed,
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: const EdgeInsets.fromLTRB(
+        kReaderPanelInset,
+        0,
+        kReaderPanelInset,
+        10,
+      ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Row(
@@ -930,7 +953,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
               ? const SizedBox(width: double.infinity)
               : Padding(
                   key: ValueKey<_PlaybackTool>(open),
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(
+                    kReaderPanelInset,
+                    0,
+                    kReaderPanelInset,
+                    12,
+                  ),
                   child: ReaderPanelCard(
                     padding: const EdgeInsets.all(14),
                     child: switch (open) {
@@ -1040,7 +1068,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     final VoidCallback? onSwitch = widget.onSwitchTtsVoice;
     if (tts == null || onSwitch == null) return null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(
+        kReaderPanelInset,
+        0,
+        kReaderPanelInset,
+        8,
+      ),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         child: FushiPressScale(

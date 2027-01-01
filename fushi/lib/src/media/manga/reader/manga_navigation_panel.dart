@@ -350,7 +350,12 @@ class _MangaNavigationPanelState extends State<MangaNavigationPanel>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              padding: const EdgeInsets.fromLTRB(
+                kReaderPanelInset,
+                4,
+                kReaderPanelInset,
+                12,
+              ),
               child: FushiAnimatedSize(
                 duration: fushiMotionDuration(context, FushiMotion.medium),
                 curve: FushiMotion.release,

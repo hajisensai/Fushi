@@ -30,7 +30,7 @@ import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/reader/reader_navigation_hero.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
-    show ReaderPanelHero;
+    show ReaderPanelHero, kReaderPanelInset;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -182,7 +182,12 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
             children: <Widget>[
               if (playing != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  padding: const EdgeInsets.fromLTRB(
+                    kReaderPanelInset,
+                    4,
+                    kReaderPanelInset,
+                    8,
+                  ),
                   child: FushiAnimatedSize(
                     duration: fushiMotionDuration(context, FushiMotion.medium),
                     curve: FushiMotion.release,

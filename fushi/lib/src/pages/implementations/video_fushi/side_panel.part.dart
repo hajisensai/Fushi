@@ -284,10 +284,11 @@ extension _VideoSidePanel on _VideoFushiPageState {
     final ReaderPanelSwitcher? switcher = _videoPanelSwitcher(kind);
     final bool member = switcher != null;
     // 设置面板顶上就是分类页签，不画大标题页头（反馈 nGxUGtYot9）；字幕 / 音频
-    // 只有一个分组，同样不画——切换条本身已经标明当前面板。统计面板自带与阅读器
-    // 同一个页头（`ReaderStatisticsSheet` 的 [ReaderSideSheet]），外壳不再画第二份。
+    // 只有一个分组，同样不画——切换条本身已经标明当前面板。导航与统计面板自带
+    // 与阅读器同一个页头（[ReaderSideSheet]），外壳不再画第二份。
     final bool headerless =
         kind == _VideoSidePanelKind.settings ||
+        kind == _VideoSidePanelKind.chapters ||
         kind == _VideoSidePanelKind.statistics ||
         kind == _VideoSidePanelKind.subtitle ||
         kind == _VideoSidePanelKind.audio;
@@ -295,10 +296,7 @@ extension _VideoSidePanel on _VideoFushiPageState {
     final Widget panel = VideoTranslucentSidePanel(
       key: member ? const ValueKey<String>('video-switchable-panel') : null,
       title: headerless ? null : _videoSidePanelTitle(kind),
-      // 导航面板的标题不带图标徽标（与阅读器 / 音乐的导航面板一致）。
-      icon: kind == _VideoSidePanelKind.chapters
-          ? null
-          : _videoSidePanelIcon(kind),
+      icon: _videoSidePanelIcon(kind),
       width: _videoSidePanelWidth(kind),
       alignment: panelState.alignment,
       // 切换条成员手机竖屏都改贴底面板（与阅读器设置面板同一判据）。

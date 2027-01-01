@@ -236,6 +236,7 @@ extension _VideoChapter on _VideoFushiPageState {
           ? null
           : resizedFileImage(File(cover), width: 160),
       chapters: _buildChapterList(controller),
+      onClose: _hideVideoSidePanel,
     );
   }
 

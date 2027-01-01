@@ -638,7 +638,12 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet>
             final bool pinned =
                 constraints.maxHeight >= kReaderStatsPinnedHeroMinHeight;
             final Widget scroll = SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(16, pinned ? 0 : 4, 16, 24),
+              padding: EdgeInsets.fromLTRB(
+                kReaderPanelInset,
+                pinned ? 0 : 4,
+                kReaderPanelInset,
+                24,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -653,7 +658,12 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(
+                    kReaderPanelInset,
+                    4,
+                    kReaderPanelInset,
+                    12,
+                  ),
                   child: hero,
                 ),
                 Expanded(child: scroll),

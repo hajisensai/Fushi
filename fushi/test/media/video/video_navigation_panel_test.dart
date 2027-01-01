@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_navigation_panel.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 视频导航面板：色块报第几集、看到哪、还剩多久；没有总时长时不画进度。
@@ -14,6 +15,7 @@ void main() {
     VideoPlayerController controller, {
     int? episode,
     double height = 800,
+    VoidCallback? onClose,
   }) async {
     await tester.binding.setSurfaceSize(Size(400, height));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -25,6 +27,7 @@ void main() {
               controller: controller,
               title: 'Ep title',
               episode: episode,
+              onClose: onClose ?? () {},
               episodeCount: episode == null ? null : 12,
               chapters: const SizedBox.expand(key: Key('list')),
             ),
@@ -56,6 +59,19 @@ void main() {
     controller.debugSetPositionForTesting(1430000);
     await tester.pumpAndSettle();
     expect(find.textContaining('100'), findsOneWidget);
+  });
+
+  testWidgets('与其他模块的导航同一个页头，× 由页面关面板', (WidgetTester tester) async {
+    final VideoPlayerController controller = VideoPlayerController();
+    addTearDown(controller.dispose);
+    int closed = 0;
+    await pump(tester, controller, onClose: () => closed++);
+    final ReaderPanelHeader header = tester.widget<ReaderPanelHeader>(
+      find.byType(ReaderPanelHeader),
+    );
+    expect(header.title, t.section_navigation);
+    header.onClose!();
+    expect(closed, 1);
   });
 
   testWidgets('没有总时长 / 单个视频：不画进度、不报第几集', (WidgetTester tester) async {

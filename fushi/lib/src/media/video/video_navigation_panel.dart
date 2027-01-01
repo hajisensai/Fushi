@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/reader/reader_navigation_hero.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -67,12 +68,13 @@ class _VideoPlaybackSelectorState<T> extends State<VideoPlaybackSelector<T>>
   Widget build(BuildContext context) => widget.builder(context, _value);
 }
 
-/// 色块 + 「章节」+ 章节列表（[chapters]）。
+/// 页头 + 色块 + 「章节」+ 章节列表（[chapters]）。
 class VideoNavigationPanel extends StatelessWidget {
   const VideoNavigationPanel({
     required this.controller,
     required this.title,
     required this.chapters,
+    required this.onClose,
     this.episode,
     this.episodeCount,
     this.cover,
@@ -87,6 +89,9 @@ class VideoNavigationPanel extends StatelessWidget {
   final int? episodeCount;
   final ImageProvider? cover;
   final Widget chapters;
+
+  /// 面板是页内浮层，没有自己的路由可退，关闭由页面执行。
+  final VoidCallback onClose;
 
   Widget _hero(
     BuildContext context,
@@ -140,35 +145,51 @@ class VideoNavigationPanel extends StatelessWidget {
       final bool compact =
           constraints.maxHeight.isFinite &&
           constraints.maxHeight < kReaderNavCompactHeroBelow;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: FushiAnimatedSize(
-              duration: fushiMotionDuration(context, FushiMotion.medium),
-              curve: FushiMotion.release,
-              alignment: Alignment.topCenter,
-              child: VideoPlaybackSelector<({int? position, int? duration})>(
-                controller: controller,
-                select: (VideoPlayerController c) => (
-                  position: _seconds(c.positionMs),
-                  duration: _seconds(c.durationMs),
+      return ReaderSideSheet(
+        title: t.section_navigation,
+        onClose: onClose,
+        scrollable: false,
+        bottom: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                kReaderPanelInset,
+                4,
+                kReaderPanelInset,
+                0,
+              ),
+              child: FushiAnimatedSize(
+                duration: fushiMotionDuration(context, FushiMotion.medium),
+                curve: FushiMotion.release,
+                alignment: Alignment.topCenter,
+                child: VideoPlaybackSelector<({int? position, int? duration})>(
+                  controller: controller,
+                  select: (VideoPlayerController c) => (
+                    position: _seconds(c.positionMs),
+                    duration: _seconds(c.durationMs),
+                  ),
+                  builder:
+                      (
+                        BuildContext context,
+                        ({int? position, int? duration}) at,
+                      ) => _hero(context, at, compact: compact),
                 ),
-                builder:
-                    (
-                      BuildContext context,
-                      ({int? position, int? duration}) at,
-                    ) => _hero(context, at, compact: compact),
               ),
             ),
-          ),
-          ReaderPanelSectionLabel(
-            t.video_chapters,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          ),
-          Expanded(child: chapters),
-        ],
+            ReaderPanelSectionLabel(
+              t.video_chapters,
+              padding: const EdgeInsets.fromLTRB(
+                kReaderPanelInset + 4,
+                12,
+                kReaderPanelInset + 4,
+                4,
+              ),
+            ),
+          ],
+        ),
+        child: chapters,
       );
     },
   );
