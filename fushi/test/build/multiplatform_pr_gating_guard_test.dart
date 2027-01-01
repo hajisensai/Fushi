@@ -627,6 +627,7 @@ void main() {
         'macos',
       },
       '.github/scripts/run_windows_only_tests.sh': <String>{'windows'},
+      '.github/scripts/windows_only_tests.sh': <String>{'windows'},
       for (final String platform in apps)
         '.github/workflows/_build-$platform.yml': <String>{platform},
       for (final String platform in <String>['macos', 'windows'])
@@ -672,39 +673,48 @@ void main() {
     expect(wrong, isEmpty, reason: wrong.join('\n'));
   });
 
-  test('desktop reuse needs a complete set and a verified producer on develop', () {
+  test('desktop reuse is per crate and needs a verified develop producer', () {
     const action = './.github/actions/setup-fushi-native';
-    final YamlMap build = actionDirectSteps(
-      action,
-      null,
-    ).namedStep('Build and verify the packaged libraries');
+    final List<YamlMap> direct = actionDirectSteps(action, null);
+    final YamlMap plan = direct.singleWhere((YamlMap s) => s['id'] == 'plan');
+    // 合并请求可以用 develop 编好的；发布只收核实过生产方的那份，手动发版也收
+    // （键就是源码，和 push 现编的是同一份输入）。
+    expect(
+      plan['env']['MAY_REUSE'],
+      r"${{ inputs.mode == 'pr' || inputs.desktop-push == 'true' }}",
+    );
+    expect(plan['env']['PACKAGED_HIT'], r'${{ inputs.packaged-hit }}');
+    expect(
+      plan['run'],
+      contains(
+        r'if [ "$PACKAGED_HIT" = true ] && [ "$MAY_REUSE" = true ]; then',
+      ),
+    );
+    expect(
+      plan['run'],
+      contains(r'tool/native_release_store.py restore "$PLATFORM" "$store"'),
+    );
+    final YamlMap build = direct.namedStep(
+      'Build and verify the packaged libraries',
+    );
     final String body = build['run'] as String;
-    expect(
-      build['env']['REUSE_DEVELOP'],
-      r"${{ inputs.mode == 'release' && inputs.desktop-push == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}",
-    );
-    expect(build['env']['PACKAGED_HIT'], r'${{ inputs.packaged-hit }}');
-    expect(
-      body,
-      contains(
-        r'if [ "$PACKAGED_HIT" = true ] && { [ "$BUILD_MODE" = pr ] || [ "$REUSE_DEVELOP" = true ]; }; then',
-      ),
-    );
-    expect(
-      body,
-      contains(r'if [ "$reuse" = true ] && [ "$crate" != fushi_p2p ]; then'),
-    );
-    expect(
-      body,
-      contains(
-        r'if [ "$BUILD_MODE" = release ] && [ "$PACKAGED_HIT" != true ]',
-      ),
-    );
-    expect(body, contains(r'cp "$store/$plain" "$plain"'));
-    expect(body, contains(r'cp "$plain" "$store/$plain"'));
+    expect(build['env']['REUSED'], r'${{ steps.plan.outputs.reused }}');
+    expect(body, contains(r'if [[ "$REUSED" == *" $crate "* ]]; then'));
     expect(body, contains(r'host-test-checks "$PLATFORM"'));
     expect(body, contains(r'bash "$verify" "$plain" absent'));
-    expect(body, contains(r'verify_abi.py "$PLATFORM" --packaged'));
+    // 入库排在全部校验之后，且只收发布编译参数编出的库。
+    final int verified = body.indexOf(r'verify_abi.py "$PLATFORM" --packaged');
+    final int staged = body.indexOf(
+      r'tool/native_release_store.py stage "$PLATFORM" "$STORE"',
+    );
+    expect(verified, greaterThan(0));
+    expect(staged, greaterThan(verified));
+    expect(
+      body,
+      contains(
+        r'if [ "$failed" = 0 ] && [ "$compiled" = true ] && [ "$BUILD_MODE" = release ]; then',
+      ),
+    );
     expect(script, contains(r'list --host-build "$platform"'));
     expect(script, contains(r'paths="$(crate_paths "$crate")"'));
     for (final platform in ['windows', 'macos']) {
@@ -735,7 +745,7 @@ void main() {
         final store = steps.singleWhere((s) => s['id'] == 'packaged_store');
         expect(
           store['with']['require-desktop-push'],
-          r"${{ inputs.mode == 'release' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}",
+          r"${{ inputs.mode == 'release' }}",
         );
         expect(
           use['with']['desktop-push'],
@@ -759,8 +769,27 @@ void main() {
           expect(saves, isEmpty);
         } else {
           expect(saves.single['if'], contains("github.event_name == 'push'"));
+          expect(
+            saves.single['if'],
+            contains("steps.native_build.outputs.packaged-new == 'true'"),
+          );
           expect(saves.single['with']['path'], store['with']['path']);
         }
+      }
+    }
+  });
+
+  test('the packaged entry keeps its name when one crate changes', () {
+    // 名字里带源码键时，改一个 crate 就整组重编；源码键只在件里的 KEYS.json 逐个比。
+    for (final String platform in <String>['windows', 'macos']) {
+      final List<String> shared = nativeStoreNameInputs(script);
+      expect(shared, isNotEmpty);
+      for (final String crate in nativeCrates(_repo, <String>[
+        'list',
+        '--host-build',
+        platform,
+      ])) {
+        expect(shared, isNot(contains('native/$crate')), reason: crate);
       }
     }
   });
@@ -780,8 +809,6 @@ void main() {
         '.event == "push"',
         '.head_branch == "develop"',
         '.head_repository.id == .repository.id',
-        '.conclusion == "success"',
-        '.status == "completed"',
       ]) {
         expect(body, contains(predicate));
       }
@@ -821,12 +848,14 @@ unzip() {
         'foreign',
         'branch',
         'other-workflow',
-        'failed',
+        'untrusted-run',
+        'pull-request',
         'manual',
         'tag',
         'corrupt',
         'extra',
       ]) {
+        final hit = <String>{'hit', 'manual', 'tag'}.contains(scenario);
         final result = Process.runSync(
           resolveBash(),
           ['restore.sh'],
@@ -843,6 +872,8 @@ unzip() {
             'REQUIRE_DESKTOP_PUSH': 'true',
             'GITHUB_EVENT_NAME': scenario == 'manual'
                 ? 'workflow_dispatch'
+                : scenario == 'pull-request'
+                ? 'pull_request'
                 : 'push',
             'GITHUB_REF': scenario == 'tag'
                 ? 'refs/tags/v1'
@@ -851,7 +882,7 @@ unzip() {
             'BRANCH': scenario == 'branch' ? 'main' : 'develop',
             'PRODUCER': scenario == 'other-workflow'
                 ? 'fixture/repo/.github/workflows/main.yml'
-                : scenario == 'failed'
+                : scenario == 'untrusted-run'
                 ? ''
                 : 'fixture/repo/.github/workflows/release-desktop.yml',
             'PAYLOAD': scenario,
@@ -861,12 +892,12 @@ unzip() {
         final out = File('${tmp.path}/output-$scenario').readAsLinesSync();
         expect(
           out,
-          scenario == 'hit' ? ['desktop-push=true', 'hit=true'] : ['hit=false'],
+          hit ? ['desktop-push=true', 'hit=true'] : ['hit=false'],
           reason: scenario,
         );
         expect(
           File('${tmp.path}/dest-$scenario/lib').existsSync(),
-          scenario == 'hit',
+          hit,
           reason: scenario,
         );
       }
@@ -1441,6 +1472,21 @@ Map<String, List<String>> _namesInputsByKey(
   }
   if (inputs.isEmpty) throw StateError('names.sh $platform 分支没有 tree_hash 调用');
   return inputs;
+}
+
+/// 不带 `--inputs` 时进入 packaged 名字的路径：脚本把 PACKAGED 收成共享输入的那一行，加上
+/// PACKAGED_INPUTS。那一行没了就是又把源码哈希进名字。
+List<String> nativeStoreNameInputs(String script) {
+  final RegExpMatch? narrowed = RegExp(
+    r'^  \[ "\$inputs_only" = true \] \|\| PACKAGED=\(([^)]*)\)$',
+    multiLine: true,
+  ).firstMatch(script);
+  final RegExpMatch? common = RegExp(
+    r'^PACKAGED_INPUTS=\(([^)]*)\)$',
+    multiLine: true,
+  ).firstMatch(script);
+  if (narrowed == null || common == null) return <String>[];
+  return '${common[1]} ${narrowed[1]}'.split(' ');
 }
 
 /// `names.sh` 里 `  <platform>)` 到下一个 `;;` 之间的文本。

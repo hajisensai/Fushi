@@ -92,6 +92,7 @@ on:
       - 'pubspec.lock'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
       - 'tool/native_crates.py'
+      - 'tool/native_release_store.py'
       # suite-timings-pick 用它判定这次 push 能不能沿用 PR 的绿结果。
       - 'tool/ci_reuse_pr_results.py'
       - '!packages/fushi_server/**'

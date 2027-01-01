@@ -62,8 +62,9 @@ class _GitHub {
       return '';
     }
     final String path = args.last.substring('repos/$_repo/'.length);
-    if (path == 'commits/develop')
+    if (path == 'commits/develop') {
       return jsonEncode(<String, String>{'sha': _tip});
+    }
     if (path == 'contents/fushi/pubspec.yaml?ref=$_tip') {
       return 'name: fushi\nversion: 3.5.0+1372\n';
     }

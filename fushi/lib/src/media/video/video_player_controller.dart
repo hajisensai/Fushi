@@ -4462,7 +4462,7 @@ class VideoPlayerController extends ChangeNotifier
     // Resolve every HLS segment, redirect and external audio request in Dart.
     // Configure before loadfile so its first request uses the same policy.
     _setDiscLoadStage('proxy-setup');
-    final Uri nativeProxy = await ensureAppNativeProxyEndpoint();
+    final Uri nativeProxy = await ensureInProcessNativeProxyEndpoint();
     if (!_isCurrentLoad(player, loadToken)) return;
     final dynamic nativePlayer = player.platform;
     try {

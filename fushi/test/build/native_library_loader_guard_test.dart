@@ -176,8 +176,11 @@ const Set<String> _systemLibraries = <String>{
   'iphlpapi.dll',
   'kernel32.dll',
   'libc.so',
+  // 两份 C 运行库各有自己的环境变量副本，NO_PROXY 要从两份里都移走（BUG-7037）。
+  'msvcrt.dll',
   'ntdll.dll',
   'rstrtmgr.dll',
+  'ucrtbase.dll',
   'user32.dll',
 };
 

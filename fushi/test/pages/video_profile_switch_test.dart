@@ -485,6 +485,7 @@ void main() {
           .onMpvConfigChanged(VideoMpvConfig.defaults.copyWith(volumeMax: 150))
           .then((_) => applied = true),
     );
+    // 屏障：要证的就是「它返回时已经下发」，所以等返回，不等音量上限变。
     await pumpRealUntil(tester, () => applied, what: '设置面板改的配置写完');
     expect(controller.maxVolume, 150);
   });

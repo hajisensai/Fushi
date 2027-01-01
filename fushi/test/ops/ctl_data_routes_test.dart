@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/ops/*
 import 'dart:io';
 
 import 'package:fushi/src/ops/ctl_download_wire.dart';

@@ -20,7 +20,7 @@ const List<({String file, String function, String step})> _sites =
     <({String file, String function, String step})>[
       (
         file: '$_engine/foundation/managed_file_keeper.dart',
-        function: '_reclaimPage',
+        function: '_reclaimBatch',
         step: '_reclaimOneLocked(',
       ),
       (

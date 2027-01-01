@@ -1,33 +1,32 @@
-// tests-for-changes: fushi/lib/src/pages/**
+// tests-for-changes: fushi/lib/src/**
 // 守卫：每个能开「高级制卡」的宿主都在按下「制卡」那一刻冻结输入。
 //
 // 高级制卡可以提交后马上关窗（#5991），弹窗把字段送回宿主之前还隔着查重与取音；其间锁定、
 // 解锁、换词都会改草稿。宿主若等字段到了才读草稿，第一张卡就会写成后来的句子。
-import 'dart:io';
-
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
-import '../../helpers/source_guard.dart' show maskComments;
+import '../../helpers/source_corpus.dart';
 
 /// 能开「高级制卡」的宿主：混入 `DictionaryPageMixin` 或继承 `BaseSourcePageState` 的类
 /// （类名 → 所在文件）。新宿主自动在内，不用登记。
 final Map<String, String> _hosts = <String, String>{
-  for (final FileSystemEntity e in Directory(
-    'lib/src',
-  ).listSync(recursive: true))
-    if (e is File && e.path.endsWith('.dart'))
-      for (final RegExpMatch m in _hostClass.allMatches(
-        maskComments(e.readAsStringSync()),
-      ))
-        m.group(1)!: e.path.replaceAll(r'\', '/'),
+  for (final SourceFile f in dartSourcesUnder('lib/src'))
+    if (f.masked.contains('DictionaryPageMixin') ||
+        f.masked.contains('BaseSourcePageState'))
+      for (final ClassDeclaration c in DartSource(
+        f.text,
+      ).unit.declarations.whereType<ClassDeclaration>())
+        if (_opensAdvancedMining(c)) c.namePart.typeName.lexeme: f.path,
 };
 
-final RegExp _hostClass = RegExp(
-  r'class (\w+)(?:<[^{]*?>)?\s+extends\s+'
-  r'(?:BaseSourcePageState\b[^{]*|[^{]*?\bwith\b[^{]*?\bDictionaryPageMixin\b[^{]*)\{',
-);
+bool _opensAdvancedMining(ClassDeclaration c) =>
+    c.extendsClause?.superclass.name.lexeme == 'BaseSourcePageState' ||
+    (c.withClause?.mixinTypes.any(
+          (NamedType m) => m.name.lexeme == 'DictionaryPageMixin',
+        ) ??
+        false);
 
 /// 持有草稿的文件 → 它的库。
 const Map<String, String> _draftHosts = <String, String>{
@@ -46,13 +45,8 @@ void main() {
     final RegExp creates = RegExp(r'=\s*MiningSentenceDraft\(\)');
     expect(
       <String>{
-        for (final FileSystemEntity e in Directory(
-          'lib/src/pages',
-        ).listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              creates.hasMatch(e.readAsStringSync()))
-            e.path.replaceAll(r'\', '/'),
+        for (final SourceFile f in dartSourcesUnder('lib/src/pages'))
+          if (creates.hasMatch(f.masked)) f.path,
       },
       _draftHosts.keys.toSet(),
       reason: '草稿的宿主要在 createMiningHandoff 的 capture 里连草稿一起冻结，再登记到这里',

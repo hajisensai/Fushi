@@ -56,6 +56,7 @@ on:
       # 原生库登记表（native/crates.json，已在 native/** 里）的读取实现：四个平台 job 的随包 /
       # 缺库语义（CMake、Xcode 构建阶段）与持久库件名（names.sh）都经它读登记表。
       - 'tool/native_crates.py'
+      - 'tool/native_release_store.py'
       - 'tool/native_atomic.ps1'
       - '.cargo/**'
       - 'tool/vendored_binaries.json'
@@ -90,6 +91,7 @@ on:
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/run_windows_only_tests.sh'
+      - '.github/scripts/windows_only_tests.sh'
       - '.github/scripts/check_glibc_baseline.sh'
       - '.github/scripts/server_smoke_status.sh'
       - '.github/scripts/server_path_filter.py'
@@ -196,7 +198,7 @@ jobs:
             /.github/actions/setup-fushi-rust/
             /rust-toolchain.toml
             /.github/scripts/server_path_filter.py
-            /.github/scripts/run_windows_only_tests.sh
+            /.github/scripts/windows_only_tests.sh
             /tool/native_crates.py
             /native/crates.json
             /native/*/Cargo.toml
@@ -266,11 +268,11 @@ jobs:
           native_ios="$(native_route ios ios)"
           native_server="$(native_route server linux)"
 
-          windows_tests='^\.github/scripts/run_windows_only_tests\.sh$'
+          windows_tests='^\.github/scripts/(run_)?windows_only_tests\.sh$'
           while IFS= read -r f; do
             case "$f" in *_test.dart) ;; *) continue ;; esac
             content=$(git show "HEAD:$f" 2>/dev/null) || continue
-            if bash .github/scripts/run_windows_only_tests.sh --match <<< "$content"; then
+            if bash .github/scripts/windows_only_tests.sh --match <<< "$content"; then
               windows_tests="$windows_tests|^${f//./[.]}\$"
             else
               # 1 = 不是；别的退出码是判据自己坏了，不能当成「不是」。

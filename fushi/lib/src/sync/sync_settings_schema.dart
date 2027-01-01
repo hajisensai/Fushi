@@ -152,7 +152,6 @@ import 'package:fushi/src/sync/interconnect_role.dart'
         kInterconnectRemoteDebugApplicability,
         kManualSyncApplicability;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi/src/sync/webdav_sync_backend.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
