@@ -124,6 +124,9 @@ void main() {
       greaterThan(acquire),
     );
     expect(reader, isNot(contains('frames.clear()')));
+    // 定格之后到达的帧也要取走归还，不能先返回：没取走的帧占满槽，保持会话的下一次
+    // 截屏就等不到新帧（BUG-7062）。
+    expect(reader.substring(0, acquire), isNot(contains('return')));
     expect(
       methodBody(service, 'private void finishCapture()'),
       contains('frames.current()'),
