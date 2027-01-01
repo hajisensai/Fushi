@@ -64,27 +64,49 @@ $body
     return at;
   }
 
-  Future<SuiteReads> record(String script) async {
+  /// What each of [scripts] looked at, in their order: one recorder (which is
+  /// compiled) for all of them, a log for each.
+  Future<List<SuiteReads>> recordEach(List<String> scripts) async {
     final SuiteReadsRecorder? r = await SuiteReadsRecorder.begin(
       c.path,
       dart: false,
     );
-    if (r == null) fail('this machine cannot record (no C compiler?)');
-    final ProcessResult ran = await Process.run(
-      'bash',
-      <String>['-c', script],
-      workingDirectory: '${c.path}/fushi',
-      environment: <String, String>{
-        ...r.environment,
-        // As a flutter_tester sets it for all it starts.
-        'FUSHI_READS_LOG': '${r.environment['FUSHI_READS_DIR']}/suite.reads',
-      },
-    );
-    expect(ran.exitCode, 0, reason: '${ran.stderr}');
-    final SuiteReads all = SuiteReads();
-    splitSuiteReads(await r.finish()).reads.forEach(all.addAll);
-    return all;
+    if (r == null) {
+      // A test that timed out runs on behind its tearDown.
+      fail(
+        tmp.existsSync()
+            ? 'this machine cannot record (no C compiler?)'
+            : 'this test is over already (timed out?): its checkout is gone',
+      );
+    }
+    final String dir = r.environment['FUSHI_READS_DIR']!;
+    String log(int i) => 'suite_${'$i'.padLeft(3, '0')}.reads';
+    // Each is started from here: a recorded process hands its own log on to all
+    // it starts.
+    for (final (int i, String script) in scripts.indexed) {
+      final ProcessResult ran = await Process.run(
+        'bash',
+        <String>['-c', script],
+        workingDirectory: '${c.path}/fushi',
+        environment: <String, String>{
+          ...r.environment,
+          // As a flutter_tester sets it for all it starts.
+          'FUSHI_READS_LOG': '$dir/${log(i)}',
+        },
+      );
+      expect(ran.exitCode, 0, reason: '$script: ${ran.stderr}');
+    }
+    for (int i = 0; i < scripts.length; i++) {
+      expect(File('$dir/${log(i)}').existsSync(), isTrue, reason: scripts[i]);
+    }
+    // `collect` takes them in the order of their names.
+    final List<SuiteReads> reads = splitSuiteReads(await r.finish()).reads;
+    expect(reads, hasLength(scripts.length));
+    return reads;
   }
+
+  Future<SuiteReads> record(String script) async =>
+      (await recordEach(<String>[script])).single;
 
   test('each kind of look', () async {
     final SuiteReads r = await record(
@@ -437,10 +459,23 @@ Future<void> main() async {
       ])
         lost: (SuiteReads r) => expect(r.lost, isNotEmpty),
     };
-    for (final MapEntry<String, void Function(SuiteReads)> e in of.entries) {
-      final SuiteReads r = await record(program(e.key));
-      printOnFailure('${e.key}: lost ${r.lost}');
-      e.value(r);
+    // One program for all of them: compiling it and the recorder anew for every
+    // entry took longer than a test may on a busy machine.
+    final String at = program(
+      <String>[
+        'switch (atoi(argv[1])) {',
+        for (final (int i, String body) in of.keys.indexed)
+          'case $i: { $body } break;',
+        '}',
+      ].join('\n'),
+    );
+    final List<SuiteReads> reads = await recordEach(<String>[
+      for (int i = 0; i < of.length; i++) '$at $i',
+    ]);
+    for (final (int i, MapEntry<String, void Function(SuiteReads)> e)
+        in of.entries.indexed) {
+      printOnFailure('${e.key}: lost ${reads[i].lost}');
+      e.value(reads[i]);
     }
   });
 
