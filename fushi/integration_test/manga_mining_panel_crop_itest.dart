@@ -236,7 +236,7 @@ void main() {
               'tap': tap['res'],
               'section': true,
               'modelAvailable': image.panelModelAvailable,
-              'suggestionPage': s?.pageIndex,
+              'suggestionPage': image.pageIndex,
               'panels': s?.panels.length,
               'containingPanel': s?.containingPanel?.toString(),
             };
