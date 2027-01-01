@@ -100,6 +100,7 @@ class BrowseRailItem {
     this.icon,
     this.glyph,
     this.image,
+    this.imageIsCover = false,
     this.shortTitle,
     this.subtitle,
     this.count,
@@ -122,6 +123,10 @@ class BrowseRailItem {
   final IconData? icon;
   final String? glyph;
   final Widget? image;
+
+  /// [image] 是内容封面（媒体库封面）而不是来源图标：标记画成小圆角方块，封面
+  /// 不被多边形切掉角，也不跟选中态换底色。
+  final bool imageIsCover;
 
   /// chip / 分段里用的短名（「热门」）；null = [title]。
   final String? shortTitle;
@@ -546,10 +551,18 @@ class _RailMark extends StatelessWidget {
         : item.emphasized
         ? scheme.primary
         : scheme.onSurfaceVariant;
-    final ShapeBorder shape = MaterialShapeBorder(
-      shape: kNavRailFallbackShapes[shapeIndex % kNavRailFallbackShapes.length],
-      side: eink ? BorderSide(color: ink) : BorderSide.none,
-    );
+    final BorderSide side = eink ? BorderSide(color: ink) : BorderSide.none;
+    final ShapeBorder shape = item.imageIsCover
+        ? RoundedRectangleBorder(
+            borderRadius: FushiM3eShape.smallRadius,
+            side: side,
+          )
+        : MaterialShapeBorder(
+            shape:
+                kNavRailFallbackShapes[shapeIndex %
+                    kNavRailFallbackShapes.length],
+            side: side,
+          );
     final String? glyph = item.glyph;
     final Widget? image = item.image;
     return AnimatedContainer(

@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "$n tập chưa xem",
   "media_server_items_empty": "Không có mục nào",
   "media_server_items_load_failed": "Không thể tải các mục từ máy chủ",
-  "media_server_libraries_title": "Thư viện",
+  "media_server_manage": "Quản lý máy chủ",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "Chuyển tuyến",
   "media_server_row_view_all": "Xem tất cả",

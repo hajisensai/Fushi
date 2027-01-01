@@ -232,6 +232,11 @@ void main() {
       expect(repo.popupNavPosition, 50);
       await repo.setPopupNavPosition(180);
       expect(repo.popupNavPosition, 100);
+      expect(repo.popupNavSize, 100);
+      await repo.setPopupNavSize(10);
+      expect(repo.popupNavSize, 70);
+      await repo.setPopupNavSize(900);
+      expect(repo.popupNavSize, 200);
       expect(PopupNavGroup.values.every(repo.popupNavGroupEnabled), true);
       await repo.setPopupNavGroupEnabled(PopupNavGroup.end, false);
       expect(repo.popupNavGroupEnabled(PopupNavGroup.end), false);

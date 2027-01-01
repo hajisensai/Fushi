@@ -248,6 +248,8 @@
   "popup_nav_side": "Jump buttons on the",
   "popup_nav_side_left": "Left",
   "popup_nav_side_right": "Right",
+  "popup_nav_size": "Jump button size",
+  "popup_nav_size_hint": "Smaller covers less of the text, larger is easier to hit",
   "popup_nav_top": "Go to top",
   "popup_no_audio_available": "Không có âm thanh khả dụng",
   "popup_sentence_context_next_label": "Sau",

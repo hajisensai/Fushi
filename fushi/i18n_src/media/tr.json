@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "$n izlenmemiş",
   "media_server_items_empty": "Öğe yok",
   "media_server_items_load_failed": "Öğeler sunucudan yüklenemedi",
-  "media_server_libraries_title": "Kitaplıklar",
+  "media_server_manage": "Sunucuları yönet",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "Rotayı değiştir",
   "media_server_row_view_all": "Tümünü gör",

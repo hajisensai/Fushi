@@ -8022,6 +8022,7 @@ function createPitchGroup(pitchData, reading) {
     // data-details 仍用**真名**（选择器/样式按真名匹配），只有渲染出来的标签走显示名。
     const container = el('div', { className: 'pitch-group', 'data-details': dictionaries.join(', ') });
     const sourcePills = dictionaries.map((dictionary) => el('span', { className: 'pitch-dict-label', textContent: __fushiDictDisplayName(dictionary) }));
+    let countPill = null;
     if (sourcePills.length > 1) {
         // 合并行默认只挂**一枚**「音调 · N」药丸：五本音调词典同标 [3] 时一排五枚来源
         // 药丸把读音挤到下一行，读起来仍像重复。来源名单不丢——悬停看 title，点击
@@ -8030,7 +8031,7 @@ function createPitchGroup(pitchData, reading) {
         // Windows WebView2 的 title 提示是一个独立的 Win32 顶层弹窗，视频页查词浮层关闭 /
         // 热槽 WebView 被藏起时它不随文档消失，残留在画面上关不掉（用户 10-09 反馈）。
         const sourceNames = sourcePills.map((pill) => pill.textContent).join(', ');
-        const countPill = uiText(el('span', {
+        countPill = uiText(el('span', {
             className: 'pitch-dict-label pitch-dict-count',
             // 用户 10-09：「N 本辞典」看不出这是音调，改成「音调 · N」（标出是什么 + 保留来源数）。
             textContent: (window.i18nPitchSourceCount || '音调 · {count}')
@@ -8060,7 +8061,6 @@ function createPitchGroup(pitchData, reading) {
             countPill.setAttribute('aria-expanded', expand ? 'true' : 'false');
             sourcePills.forEach((pill) => { pill.style.display = expand ? '' : 'none'; });
         });
-        sourcePills.unshift(countPill);
     }
 
     const list = el('ul', { className: 'pitch-entries' });
@@ -8089,7 +8089,8 @@ function createPitchGroup(pitchData, reading) {
     if (transcriptions) {
         container.appendChild(transcriptions);
     }
-    // 读音在前，来源跟在后面。
+    // 读音在前，来源跟在后面。计数药丸是展开 / 收起的开关，不算来源：收起时只藏各来源。
+    if (countPill) container.appendChild(countPill);
     sourcePills.forEach((pill) => container.appendChild(pill));
 
     return container;
@@ -11357,6 +11358,7 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
     if (metaItems.length) {
         const meta = el('div', { className: 'entry-header-meta' }, metaItems);
         entryDiv.appendChild(meta);
+        meta.__fushiHeader = header;
         header.__fushiHead.meta = meta;
     }
     __fushiObserveEntryHead(header);
@@ -16225,12 +16227,12 @@ function __fushiHeadAnchorOf(button) {
     return head.more;
 }
 
-// 按钮所在词条的头：换到第二排的按钮不在 .entry-header 里面。
+// 节点所在词条的头：换到第二排的按钮、没并进第一行的第二行都不在 .entry-header 里面。
 function __fushiHeaderOf(node) {
     if (!node || typeof node.closest !== 'function') return null;
     const own = node.closest('.entry-header');
     if (own) return own;
-    const row = node.closest('.head-overflow');
+    const row = node.closest('.head-overflow, .entry-header-meta');
     return row ? row.__fushiHeader : null;
 }
 
@@ -16403,6 +16405,10 @@ function __fushiObserveEntryHead(header) {
     // 词头字体晚到会改它的宽度而不改这一行的宽。
     const expression = header.querySelector('.expression');
     if (expression) __fushiHeadObserver.observe(expression);
+    // 第二行的内容会就地变（词频平均值 ⇄ 各本、音调来源名单展开）：要的宽变了就重算它还放不放得进
+    // 第一行。量的是各分区而不是整行——整行在第二行时占满宽，内容变窄了它自己的尺寸不变。
+    const meta = header.__fushiHead.meta;
+    if (meta) for (const section of Array.from(meta.children)) __fushiHeadObserver.observe(section);
 }
 
 function __fushiResetEntryHeads() {
@@ -20445,6 +20451,8 @@ window.__fushiTocAcceptsKey = function (e) {
 //     竖着放不下时退回把手；
 //   · popupNavLeft：放左边；popupNavPosition：上下位置，0（最上）～ 100（最下）的比例，按住把手
 //     拖着改，松手经 popupSettings 桥存回去；
+//   · popupNavSize：大小，百分比，默认 100（把手 24×48，展开的按钮鼠标 36、触屏 48）。嫌挡内容可以
+//     调小，触屏命中区仍不小于 48；调大到弹窗放不下时按放得下的最大值画；
 //   · popupNavHiddenGroups：不要的组（dictionary / entry / end）。只管按钮，快捷键照常。
 //   · 文档自己滚的宿主：position:fixed，按可见高度居中（app 内 WebView 比外壳高，见
 //     __fushiVisibleViewportHeight）；
@@ -20461,6 +20469,9 @@ const NAV_GLYPHS = {
 const NAV_INSET = 2;
 const NAV_PAD = 4;
 const NAV_SEP = 9;
+const NAV_SIZE_MIN = 70;
+const NAV_SIZE_MAX = 200;
+const NAV_TOUCH_TARGET = 48;
 const NAV_GROUPS = [['dictionary', ['dictprev', 'dictnext']], ['entry', ['prev', 'next']], ['end', ['top', 'bottom']]];
 // 按住移动超过这么多视觉 px 才算拖，之内算点。
 const NAV_DRAG_SLOP = 6;
@@ -20499,6 +20510,13 @@ function __fushiNavRatio() {
     const value = Number(window.popupNavPosition);
     return Number.isFinite(value) && window.popupNavPosition !== undefined && window.popupNavPosition !== null
         ? Math.min(1, Math.max(0, value / 100)) : 0.5;
+}
+
+// 大小倍率；宿主没给（旧 app 配新扩展）按默认。
+function __fushiNavScale() {
+    const value = Number(window.popupNavSize);
+    return Number.isFinite(value) && value > 0
+        ? Math.min(NAV_SIZE_MAX, Math.max(NAV_SIZE_MIN, value)) / 100 : 1;
 }
 
 function __fushiNavEntries() {
@@ -20836,23 +20854,30 @@ function __fushiNavLayout(bar, scroller) {
     const doc = __fushiIsDocScroller(scroller);
     const viewHeight = doc ? __fushiVisibleViewportHeight()
         : Math.min(scroller.clientHeight, __fushiContainer().offsetHeight) * zoom;
-    const viewWidth = doc ? (window.innerWidth || 0) : scroller.clientWidth * zoom;
+    // 不算滚动条：按钮排贴的是滚动条里边。
+    const viewWidth = doc ? html.clientWidth || window.innerWidth || 0 : scroller.clientWidth * zoom;
     const room = viewHeight - 2 * NAV_INSET;
     const groups = __fushiNavGroups();
-    const openButton = touch ? 40 : 28;
-    const full = openButton * groups.length * 2 + NAV_SEP * (groups.length - 1) + NAV_PAD * 2;
+    // 下面几个尺寸都是 100% 时的，乘 scale 才是画出来的。
+    const baseButton = touch ? NAV_TOUCH_TARGET : 36;
+    const baseFull = baseButton * groups.length * 2 + NAV_SEP * (groups.length - 1) + NAV_PAD * 2;
     // 到顶 / 到底收进「⋯」之后的高度；只有这一组时没有可收的。
-    const short = groups.length > 1 && groups.some(([name]) => name === 'end')
-        ? openButton * (groups.length * 2 - 1) + NAV_PAD * 2 : full;
+    const baseShort = groups.length > 1 && groups.some(([name]) => name === 'end')
+        ? baseButton * (groups.length * 2 - 1) + NAV_PAD * 2 : baseFull;
+    // 调得再大，横竖总有一个方向要放得下收起后的那几颗。
+    const scale = Math.min(__fushiNavScale(), Math.max(room, viewWidth - 2 * NAV_INSET) / baseShort);
+    const openButton = baseButton * scale;
+    const full = baseFull * scale;
+    const short = baseShort * scale;
     // 一直展开的竖条占着正文让出来的那条边：矮到放不下就退回把手，点开的那次照旧横着展开。
     const pinned = window.popupNavAlwaysOpen === true && room >= short;
     const folded = !__fushiNavExpanded && !pinned;
-    const button = folded ? (touch ? 48 : 36) : openButton;
+    const button = folded ? (touch ? Math.max(NAV_TOUCH_TARGET, 56 * scale) : 48 * scale) : openButton;
     // 竖着放不下全部：先收到顶 / 到底，还放不下：横着展开。
     const row = !folded && room < short;
     const narrow = row ? viewWidth - 2 * NAV_INSET < full : !folded && room < full;
-    const width = folded ? 16 : row ? button : touch ? 32 : 28;
-    const hit = folded ? (touch ? 40 : 22) : touch && !row ? (pinned ? 44 : 48) : width;
+    const width = folded ? 24 * scale : row ? button : touch ? 40 * scale : button;
+    const hit = touch && !row ? Math.max(NAV_TOUCH_TARGET, width) : folded ? Math.max(32, width) : width;
     const left = window.popupNavLeft === true;
     bar.className = 'fushi-nav' + (doc ? '' : ' is-sticky') + (folded ? ' is-folded' : '')
         + (row ? ' is-row' : '') + (narrow ? ' is-narrow' : '') + (left ? ' is-left' : '')
@@ -20867,8 +20892,8 @@ function __fushiNavLayout(bar, scroller) {
     // 命中区往弹窗里面外扩。
     set('--fushi-nav-bleed-left', left ? 0 : hit - width);
     set('--fushi-nav-bleed-right', left ? hit - width : 0);
-    set('--fushi-nav-icon', folded ? 14 : 18);
-    set('--fushi-nav-unit', 1);
+    set('--fushi-nav-icon', (folded ? 18 : touch ? 24 : 20) * scale);
+    set('--fushi-nav-unit', scale);
     set('--fushi-nav-inset', NAV_INSET);
     const slack = Math.max(0, room - height);
     set('--fushi-nav-bottom', hidden + (slack > 0

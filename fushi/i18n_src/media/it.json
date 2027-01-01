@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "$n non visti",
   "media_server_items_empty": "Nessun elemento",
   "media_server_items_load_failed": "Impossibile caricare gli elementi dal server",
-  "media_server_libraries_title": "Librerie",
+  "media_server_manage": "Gestisci server",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "Cambia percorso",
   "media_server_row_view_all": "Vedi tutto",

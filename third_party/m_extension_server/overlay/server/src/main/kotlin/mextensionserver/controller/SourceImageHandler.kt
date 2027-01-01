@@ -7,6 +7,7 @@ import fi.iki.elonen.NanoHTTPD
 import mextensionserver.impl.MExtensionServerLoader
 import mextensionserver.impl.MihonInvoker
 import mextensionserver.model.DataBody
+import mextensionserver.model.HostSession
 import okhttp3.Request
 
 class SourceImageHandler {
@@ -44,7 +45,7 @@ class SourceImageHandler {
                     // renders signed-in pages next to broken covers whenever an image is
                     // the first call after a sidecar restart -- the bridge jar is empty
                     // until some /dalvik call happens to refill it.
-                    SourceCookieInjection.injectRequestCookies(session, source)
+                    SourceCookieInjection.injectRequestCookies(request.hostSession, source)
                     SourceCookieInjection.applyRequestUserAgent(session, source)
                     try {
                         val response =
@@ -110,6 +111,7 @@ class SourceImageHandler {
 
     private data class SourceImageRequest(
         val apkSha256: String,
+        val hostSession: HostSession? = null,
         val sourceId: String,
         val url: String,
         val preferences: MutableList<Map<String, Any>>? =

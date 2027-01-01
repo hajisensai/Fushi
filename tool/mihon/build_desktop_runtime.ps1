@@ -7,6 +7,11 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+# Gradle + Kotlin 编译占满整机的核：本机由调度器排队、记账（docs/agent/heavy-lease.md）。CI 里直接跑。
+. (Join-Path $PSScriptRoot '..\heavy_enter.ps1')
+$heavyCode = Invoke-ThroughHeavy -Script $PSCommandPath -Arguments (ConvertTo-HeavyArguments $PSBoundParameters)
+if ($null -ne $heavyCode) { exit $heavyCode }
+
 # 上游 miru-project/M-Extension-Server 已从 GitHub 消失（404），原先的 `git clone`
 # 会转去交互取凭据并以 exit 128 挂掉整个 job。源码按 MPL-2.0 vendored 进
 # third_party/m_extension_server/upstream_src/，构建从本地树取，不再依赖外部仓库。

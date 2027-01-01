@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "未視聴 $n 話",
   "media_server_items_empty": "項目がありません",
   "media_server_items_load_failed": "サーバーから項目を読み込めませんでした",
-  "media_server_libraries_title": "ライブラリ",
+  "media_server_manage": "サーバーを管理",
   "media_server_permission_hint": "このアカウントには、このリソースにアクセスする権限がありません。",
   "media_server_route_switch": "ルートを切り替え",
   "media_server_row_view_all": "すべて表示",

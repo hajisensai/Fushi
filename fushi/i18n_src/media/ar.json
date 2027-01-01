@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "$n غير مُشاهَد",
   "media_server_items_empty": "لا توجد عناصر",
   "media_server_items_load_failed": "تعذّر تحميل العناصر من الخادم",
-  "media_server_libraries_title": "المكتبات",
+  "media_server_manage": "إدارة الخوادم",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "تبديل المسار",
   "media_server_row_view_all": "عرض الكل",

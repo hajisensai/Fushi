@@ -1115,6 +1115,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 悬浮球页时三组都被藏掉，于是从没进过账；导航模块改成自绘的拖拽排序列表后不再被
   // 翻关，三组如实露出。勾选 → 场景里出现 / 不出现、各场景互不影响、页面没提供的
   // 专属按钮跳过，由宿主测试按场景咬住。
+  'floatingBall/Screen OCR': _kFloatingBallSceneButtons,
   'floatingBall/Back': _kFloatingBallSceneButtons,
   'floatingBall/Lyrics mode': _kFloatingBallSceneButtons,
   'floatingBall/Navigation': _kFloatingBallSceneButtons,
@@ -1226,6 +1227,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump buttons on the': 'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump button position': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump button size': 'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Previous / next dictionary':
       'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Previous / next entry': 'test/dictionary/popup_nav_buttons_test.dart',

@@ -333,4 +333,62 @@ void main() {
     expect(find.text('http://b:8096'), findsNothing);
     expect(find.byType(MediaServerHomeView), findsNothing, reason: '切线路不进首页');
   });
+
+  testWidgets('首页菜单切线路：写配置、清单重取，首页原地换成新线路的浏览器', (WidgetTester tester) async {
+    final FakeMediaServerBrowser a = fakeServer('a', 'Alpha');
+    final FakeMediaServerBrowser b = fakeServer('b', 'Beta');
+    final FakeMediaServerBrowser bWan = FakeMediaServerBrowser(
+      serverId: 'fake:b',
+      displayName: 'Beta',
+      serverUrl: 'https://b.example.com',
+    );
+    final List<String> switched = <String>[];
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: MediaServerBrowsePage(
+                navigation: const Text('nav-probe'),
+                repo: VideoBookRepository(database),
+                loadServers: () async => <MediaServerEntry>[
+                  MediaServerEntry(browser: a),
+                  MediaServerEntry(
+                    browser: switched.isEmpty ? b : bWan,
+                    routeUrls: const <String>[
+                      'http://b:8096',
+                      'https://b.example.com',
+                    ],
+                    onSwitchRoute: (String url) async => switched.add(url),
+                  ),
+                ],
+                onPlay: (BuildContext _, MediaServerPlayRequest __) {},
+                onOpenSettings: () {},
+                systemBackActive: true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Beta'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaServerHomeView), findsOneWidget);
+
+    await tester.tap(find.byTooltip(t.media_server_servers_title));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('https://b.example.com'));
+    await tester.pumpAndSettle();
+
+    expect(switched, <String>['https://b.example.com']);
+    final MediaServerHomeView home = tester.widget<MediaServerHomeView>(
+      find.byType(MediaServerHomeView),
+    );
+    expect(home.session.browser, same(bWan));
+    Navigator.of(tester.element(find.byType(MediaServerHomeView))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaServerHomeView), findsNothing);
+    expect(find.text('Beta'), findsOneWidget, reason: '返回仍是服务器列表');
+  });
 }

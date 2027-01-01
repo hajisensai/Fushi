@@ -121,7 +121,7 @@ void main() {
         );
 
         // 单台服务器 → 首帧后自动进首页；等媒体库行出现（真网络，给足时间）。
-        final Finder libraryCards = _keyPrefix('media-server-library-');
+        final Finder libraryCards = _keyPrefix('media-server-rail-library-');
         expect(
           await _waitFor(
             tester,

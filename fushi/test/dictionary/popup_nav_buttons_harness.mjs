@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
+import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -25,7 +26,7 @@ const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
 // host：'doc' = app 内（文档自己滚），'shadow' = 扩展（带 zoom 的 shadow 宿主在滚）。
 // width / height 是弹窗的视觉尺寸（视口）。
 function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-m3e', entries = 3,
-  dicts = 3, lines = 14, on = true, pending = false, collapsed = [], prefs = {} }) {
+  dicts = 3, lines = 14, on = true, pending = false, collapsed = [], prefs = {}, idleDelay = 0 }) {
   const data = Array.from({ length: entries }, (_, i) => ({
     expression: `見出し${i}`, reading: `みだし${i}`, matched: `見出し${i}`,
     deinflectionTrace: [], frequencies: [], pitches: [], rules: '',
@@ -48,6 +49,7 @@ window.__calls = [];
 window.flutter_inappwebview = { callHandler(name, ...args) { window.__calls.push([name, args]); return Promise.resolve(null); } };
 window.popupNavButtons = ${on};
 window.collapseDictionaries = false;
+${idleDelay ? `window.requestIdleCallback = (fn) => setTimeout(() => fn({ didTimeout: true, timeRemaining: () => 0 }), ${idleDelay});` : ''}
 Object.assign(window, ${JSON.stringify(prefs)});
 window.collapsedDictionaryNames = ${JSON.stringify(collapsed)};
 ${host === 'doc' ? `document.documentElement.style.zoom = '${zoom}';` : `
@@ -69,7 +71,7 @@ ${HARNESS_FONT_READY}.then(() => window.renderPopup());
 }
 
 // 页面里跑的小工具。
-const TOOLS = `
+const TOOLS = `${HARNESS_POPUP_SETTLED}
 const w = window;
 const d = document;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -101,7 +103,7 @@ const topOf = (e) => Math.round(e.getBoundingClientRect().top);
 const headBottom = () => root().querySelector('.entry-header.is-active').getBoundingClientRect().bottom;
 const below = (e) => Math.round(e.getBoundingClientRect().top - headBottom());
 const wheel = () => scroller().dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, composed: true }));
-const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(250); };
+const ready = async (n) => { await popupSettled(root, n); await sleep(250); };
 `;
 const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
 
@@ -147,13 +149,13 @@ r.errors = w.__errors;
 return r;`;
 const checkJourney = (r) => {
   eq(r.folded, ['expand'], '默认只有一个小把手');
-  eq(r.foldedWidth, 16, '把手的宽');
+  eq(r.foldedWidth, 24, '把手的宽');
   eq(r.floats, true, '展开不改变正文宽高，也不让位');
   eq(r.shown, ['dictprev', 'dictnext', 'prev', 'next', 'top', 'bottom'], '点开是六颗按钮');
   eq(r.startOff, ['dictprev', 'prev', 'top'], '最开头三个往回的方向变淡');
   ok(Math.abs(r.center) <= 1 && Math.abs(r.endCenter) <= 1, `胶囊上下居中，滚到底也不动：${r.center} / ${r.endCenter}`);
   ok(Math.abs(r.right - 2) <= 1, `胶囊贴右边：${r.right}`);
-  eq(r.size, [28, 194], '尺寸不随弹窗缩放');
+  eq(r.size, [36, 242], '尺寸不随弹窗缩放');
   eq(r.bg, 'rgba(0, 0, 0, 0)', '外层不铺底色');
   for (const t of r.tops) ok(t >= 0 && t <= 14, `词典标题停在词条头下面，实际 ${JSON.stringify(r.tops)}`);
   eq(r.marked, 1, '跨词条时蓝三角跟过去');
@@ -172,6 +174,8 @@ const checkJourney = (r) => {
 add('doc-journey', {}, JOURNEY, checkJourney);
 add('doc-zoom', { zoom: 1.5, width: 560 }, JOURNEY, checkJourney);
 add('shadow-journey', { host: 'shadow' }, JOURNEY, checkJourney);
+// 机器忙时空闲回调来得晚：尾批词条的预估高度要过一阵才换成真实高度，量尺寸要等它换完。
+add('shadow-late-idle', { host: 'shadow', idleDelay: 300 }, JOURNEY, checkJourney);
 add('shadow-zoom', { host: 'shadow', zoom: 1.25, width: 520 }, JOURNEY, checkJourney);
 
 const PRESENT = 'await ready(EN); return { has: !!bar(), spacer: !!root().querySelector(".fushi-nav-spacer"), errors: w.__errors };';
@@ -195,7 +199,7 @@ add('collapsed-stay-collapsed', { collapsed: ['辞書1'] }, `
 await ready(3); const before = groups()[1].open; await press('dictnext');
 return { before, after: groups()[1].open };`, (r) => eq(r, { before: false, after: false }, '折起的词典不自动展开'));
 
-add('narrow', { height: 240, cls: 'fushi-m3e fushi-touch' }, `
+add('narrow', { height: 270, cls: 'fushi-m3e fushi-touch' }, `
 await ready(3); const f = btn('expand').getBoundingClientRect(); const fw = visible(); await open(); const s = shown(); const vw = visible(); const h = btn('next').getBoundingClientRect();
 btn('more').click(); await sleep(260);
 const rows = [...root().querySelectorAll('.fushi-toc-menu .fushi-toc-row')];
@@ -205,14 +209,14 @@ return { s, n, fw, vw, fold: [Math.round(f.width), Math.round(f.height)], size: 
 (r) => {
   eq(r.s, ['dictprev', 'dictnext', 'prev', 'next', 'more'], '高度不够六颗：收起到顶 / 到底');
   eq(r.n, 2, '菜单两项'); ok(r.gap <= 1, '菜单里的到底'); eq(r.menu, false, '点完关菜单');
-  eq([r.fw, r.fold], [16, [40, 48]], '触屏把手：看着细，命中区外扩'); eq([r.vw, r.size], [32, [48, 40]], '触屏展开：条细，命中区外扩');
+  eq([r.fw, r.fold], [24, [48, 56]], '触屏把手：看着细，命中区外扩'); eq([r.vw, r.size], [40, [48, 48]], '触屏展开：条细，命中区外扩');
 });
 
 add('short', { height: 130 }, `
 await ready(3); const folded = shown(); await open(); const all = shown(); const row = [Math.round(pill().width), Math.round(pill().height)];
 wheel(); await sleep(120); return { folded, row, open: all, again: shown(), errors: w.__errors };`, (r) => {
   eq(r.folded, ['expand'], '默认收起');
-  eq(r.open.length, 6, '点开整排'); eq(r.row, [194, 28], '竖着放不下就横着展开'); eq(r.again, ['expand'], '滚动后收回'); eq(r.errors, [], '页面报错');
+  eq(r.open.length, 6, '点开整排'); eq(r.row, [242, 36], '竖着放不下就横着展开'); eq(r.again, ['expand'], '滚动后收回'); eq(r.errors, [], '页面报错');
 });
 
 // app 内外壳比 WebView 矮：按可见高度居中，不落进被裁掉的那一段。
@@ -278,9 +282,32 @@ add('always-open-too-short', { height: 130, prefs: { popupNavAlwaysOpen: true } 
   (r) => eq(r.shown, ['expand'], '矮到竖着放不下：退回把手'));
 add('groups-hidden', { prefs: { popupNavHiddenGroups: ['entry', 'end'] } }, `
 await ready(3); await open(); return { s: shown(), h: Math.round(pill().height) };`,
-(r) => eq(r, { s: ['dictprev', 'dictnext'], h: 64 }, '只留上下词典'));
+(r) => eq(r, { s: ['dictprev', 'dictnext'], h: 80 }, '只留上下词典'));
 add('groups-all-hidden', { prefs: { popupNavHiddenGroups: ['dictionary', 'entry', 'end'] } },
   'await ready(3); return !!bar();', (r) => eq(r, false, '三组都关 = 没有按钮'));
+// 大小可调：调小不挡内容，触屏命中区不跟着缩；调到放不下时按放得下的最大值画，不伸出弹窗。
+const SIZE = `
+await ready(3); const e = btn('expand').getBoundingClientRect(); const fold = [visible(), Math.round(e.height), Math.round(e.width)];
+await open(); const p = pill(); const view = w.__fushiRoot ? scroller().getBoundingClientRect() : { top: 0, left: 0, right: w.innerWidth, bottom: w.innerHeight };
+const shownButtons = shown().map((a) => btn(a).getBoundingClientRect()); const b = shownButtons[0];
+return { fold, button: [Math.round(b.width), Math.round(b.height)], row: bar().classList.contains('is-row'),
+  inside: shownButtons.every((q) => q.top >= view.top - 1 && q.bottom <= view.bottom + 1 && q.left >= view.left - 1 && q.right <= view.right + 1)
+    && p.left >= view.left - 1, errors: w.__errors };`;
+for (const host of ['doc', 'shadow']) {
+  add(`size-small-${host}`, { host, prefs: { popupNavSize: 70 } }, SIZE, (r) => {
+    eq(r.fold, [17, 34, 32], '把手缩小，命中区留 32'); eq(r.button, [25, 25], '按钮缩小'); eq([r.inside, r.errors], [true, []], '不出界');
+  });
+  add(`size-large-${host}`, { host, height: 700, prefs: { popupNavSize: 150 } }, SIZE, (r) => {
+    eq(r.fold, [36, 72, 36], '把手放大'); eq(r.button, [54, 54], '按钮放大'); eq([r.inside, r.errors], [true, []], '不出界');
+  });
+}
+add('size-small-touch', { cls: 'fushi-m3e fushi-touch', prefs: { popupNavSize: 70 } }, SIZE,
+  (r) => eq([r.fold, r.button[0]], [[17, 48, 48], 48], '触屏缩小后命中区仍有 48'));
+add('size-max-cramped', { width: 320, height: 260, cls: 'fushi-m3e fushi-touch', prefs: { popupNavSize: 200 } }, SIZE,
+  (r) => eq([r.inside, r.errors], [true, []], '小弹窗调到最大也不伸出去'));
+add('size-live', {}, `
+await ready(3); const a = visible(); w.popupNavSize = 200; w.fushiSettingsChanged(false); await sleep(60); return [a, visible()];`,
+(r) => eq(r, [24, 48], '改了立刻生效'));
 add('position', { prefs: { popupNavPosition: 0 } }, `
 await ready(3); const top = Math.round(pill().top); w.popupNavPosition = 100; w.fushiSettingsChanged(false); await sleep(60);
 return { top, bottom: Math.round(w.innerHeight - pill().bottom) };`,

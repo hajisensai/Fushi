@@ -41,8 +41,6 @@ import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart'
     show buildMusicServersDestination;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_sources_layout.dart';
-import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart'
-    show appleMusicListPagePadding;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -490,9 +488,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     onStorefront: (String v) => unawaited(_setStorefront(v)),
     addKey: _addAnchor,
     onAdd: () => unawaited(_openAddMenu()),
-    // 曲库「在线 › 来源」排在大字页头下面：页头已给让位 + 一档间距，不再叠
-    // musicBrowsePagePadding 的顶距（那是给滚到大字底下的推荐页用的）。
-    padding: appleMusicListPagePadding(context),
+    padding: musicBrowsePagePadding(context),
     leading: widget.leading,
     lyrics: isMusicPluginSourcesUsable
         ? MusicLyricsProvidersBody(
@@ -586,25 +582,17 @@ class MusicPluginsView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel app = ref.read(appProvider);
-    Widget view(EdgeInsetsGeometry padding) => SingleChildScrollView(
-      key: const ValueKey<String>('music-plugins-view'),
-      padding: padding,
-      child: FushiEntranceScope(
-        child: FushiStaggeredEntrance(
-          index: 0,
-          child: musicPluginUiFeature.required.managementBody(appModel: app),
-        ),
-      ),
-    );
     return musicPluginUiFeature.required.dropTarget(
       manager: ref.read(musicHostProvider).musicPluginManager,
-      child: FushiSkinSwitch(
-        // Apple：排在大字页头下面，页头已给顶部间距，列表不再叠一份（与歌单 / 来源
-        // 同一处 [appleMusicListPagePadding]）。M3E 照旧。
-        apple: (BuildContext context) =>
-            view(appleMusicListPagePadding(context)),
-        material: (BuildContext context) =>
-            view(musicBrowsePagePadding(context)),
+      child: SingleChildScrollView(
+        key: const ValueKey<String>('music-plugins-view'),
+        padding: musicBrowsePagePadding(context),
+        child: FushiEntranceScope(
+          child: FushiStaggeredEntrance(
+            index: 0,
+            child: musicPluginUiFeature.required.managementBody(appModel: app),
+          ),
+        ),
       ),
     );
   }
