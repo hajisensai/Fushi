@@ -5,10 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
+import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
+import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/engine_storage_sandbox.dart';
@@ -224,21 +228,16 @@ void main() {
     await expectExtrasBound(db);
   });
 
-  test('同一层两部剧集作品：特典仍判二义、不随便挂到其中一部', () async {
+  /// 把 [files] 放进常驻来源 `Anime` 扫描一遍，返回库与「特典文件名 → 父作品的文件名 /
+  /// 合集名」（没挂上为 null）。
+  Future<(FushiDatabase, Map<String, String?>)> scanOwners(
+    List<String> files,
+  ) async {
     final FushiDatabase db = _openDb();
     addTearDown(db.close);
-    final String root = p.join(tmp.path, 'Anime', 'Mixed');
-    for (final String show in <String>['Alpha Show', 'Beta Show']) {
-      for (int i = 1; i <= 3; i++) {
-        _touch(p.join(root, '[Grp] $show [0$i][1080p].mkv'));
-      }
+    for (final String file in files) {
+      _touch(p.joinAll(<String>[tmp.path, 'Anime', ...file.split('/')]));
     }
-    final String ncop = p.join(
-      root,
-      'SPs',
-      '[Grp] Alpha Show [NCOP][1080p].mkv',
-    );
-    _touch(ncop);
     final int id = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
         label: 'Anime',
@@ -247,21 +246,132 @@ void main() {
         createdAt: 1000,
       ),
     );
-    final SourceLibraryRow source = (await db.getMediaSourceById(id))!;
+    await SourceLibraryScanner(
+      db,
+      transcribeAudiobook: null,
+    ).scan((await db.getMediaSourceById(id))!);
+    return (db, await _extraOwners(db));
+  }
 
-    await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
+  // BUG-7046：两部剧场版同在一个目录（整理器按合集盘落盘），共 20 个特典在 Extras/SPs。
+  const String bocchi = 'ぼっち・ざ・ろっく！ Re_Re_ (2024)';
+  const String airota = '[Airota&VCB-Studio] BOCCHI THE ROCK!';
+  const String quality = '[Ma10p_1080p][x265_flac]';
+  const List<String> bocchiMovies = <String>[
+    '$bocchi/$bocchi.mkv',
+    '$bocchi/$airota Re：Re： $quality.mkv',
+  ];
 
-    final Set<int> episodicWorks = <int>{
-      for (final MediaCollectionRow c in await db.getAllMediaCollections())
-        if ((await db.getVideoMetadataWorkByCollection(c.id))
-            case final VideoMetadataWorkRow w)
-          w.id,
-    };
-    expect(episodicWorks, hasLength(2), reason: '夹具前提：两部剧集作品同根');
-    final VideoBookRow extra = (await db.allVideoBooks()).firstWhere(
-      (VideoBookRow b) =>
-          p.equals(rootRegistry.localPathOrEmpty(b.videoPath), ncop),
-    );
-    expect(await db.getVideoMetadataExtraByBook(extra.bookUid), isNull);
+  test('两部剧场版共用一个目录：特典挂到文件名对得上的那部', () async {
+    const List<String> markers = <String>[
+      'Audio Guide Menu 01',
+      'CM01',
+      'Lyric Video 01',
+      'Manners Video 04',
+      'Menu03',
+      'NCOP02',
+      'PV01',
+      'Trailer',
+      'Web Preview',
+    ];
+    final (_, Map<String, String?> owners) = await scanOwners(<String>[
+      ...bocchiMovies,
+      for (final String m in markers)
+        '$bocchi/Extras/SPs/$airota Re：／Re：Re： [$m]$quality.mkv',
+    ]);
+    expect(owners, hasLength(markers.length));
+    expect(owners.values.toSet(), <String>{'$airota Re：Re： $quality.mkv'});
   });
+
+  test('正片都改过名、与特典对不上：归与目录同名的那部', () async {
+    final (_, Map<String, String?> owners) = await scanOwners(<String>[
+      '$bocchi/$bocchi.mkv',
+      '$bocchi/後編.mkv',
+      '$bocchi/Extras/$airota [Menu01]$quality.mkv',
+    ]);
+    expect(owners.values, <String>['$bocchi.mkv']);
+  });
+
+  test('互不相干的影片堆在一个目录里：没有证据就不绑', () async {
+    final (_, Map<String, String?> owners) = await scanOwners(<String>[
+      'Movies/[Grp] The Alpha Story [1080p].mkv',
+      'Movies/[Grp] The Beta Legend [1080p].mkv',
+      'Movies/Extras/[Grp] The Gamma Night [PV][1080p].mkv',
+    ]);
+    expect(owners.values, <String?>[null]);
+  });
+
+  test('同一层两部剧集作品：按名字归各自那部，名字对不上的不绑', () async {
+    final (_, Map<String, String?> owners) = await scanOwners(<String>[
+      for (final String show in <String>['Alpha Show', 'Beta Show'])
+        for (int i = 1; i <= 3; i++) 'Mixed/[Grp] $show [0$i][1080p].mkv',
+      'Mixed/SPs/[Grp] Alpha Show [NCOP][1080p].mkv',
+      'Mixed/SPs/[Grp] Beta Show [NCOP][1080p].mkv',
+      'Mixed/SPs/[Grp] Gamma [NCOP][1080p].mkv',
+    ]);
+    expect(owners, <String, String?>{
+      '[Grp] Alpha Show [NCOP][1080p].mkv': 'Alpha Show',
+      '[Grp] Beta Show [NCOP][1080p].mkv': 'Beta Show',
+      '[Grp] Gamma [NCOP][1080p].mkv': null,
+    });
+  });
+
+  test('删掉认领特典的那部剧场版：特典留下、改挂给另一部；两部都删才一起删', () async {
+    final (
+      FushiDatabase db,
+      Map<String, String?> before,
+    ) = await scanOwners(<String>[
+      ...bocchiMovies,
+      '$bocchi/Extras/SPs/$airota Re：／Re：Re： [Menu01]$quality.mkv',
+    ]);
+    expect(before.values, <String>['$airota Re：Re： $quality.mkv']);
+    Future<void> delete(bool Function(VideoBookRow b) test) async {
+      await deleteVideoBooksWithDecision(
+        repo: VideoBookRepository(db),
+        database: db,
+        pipeline: null,
+        bookUids: <String>[
+          for (final VideoBookRow b in await db.allVideoBooks())
+            if (test(b)) b.bookUid,
+        ],
+        decision: const DeleteDecision(
+          scope: DeleteScope.keepLocalOnly,
+          deleteLocalFiles: false,
+        ),
+      );
+    }
+
+    await delete((VideoBookRow b) => _nameOf(b).contains('Re：Re： [Ma10p'));
+    expect((await _extraOwners(db)).values, <String>['$bocchi.mkv']);
+
+    await delete((VideoBookRow b) => _nameOf(b) == '$bocchi.mkv');
+    expect(await db.allVideoBooks(), isEmpty);
+  });
+}
+
+String _nameOf(VideoBookRow book) =>
+    p.basename(rootRegistry.localPathOrEmpty(book.videoPath));
+
+/// 特典文件名 → 它挂着的作品（单片是文件名，剧集是合集名）；没挂上为 null。
+Future<Map<String, String?>> _extraOwners(FushiDatabase db) async {
+  final List<VideoBookRow> books = await db.allVideoBooks();
+  final Map<int, String> ownerNames = <int, String>{
+    for (final VideoBookRow b in books)
+      if (await db.getVideoMetadataWorkByBook(b.bookUid)
+          case final VideoMetadataWorkRow work)
+        work.id: _nameOf(b),
+    for (final MediaCollectionRow c in await db.getAllMediaCollections())
+      if (await db.getVideoMetadataWorkByCollection(c.id)
+          case final VideoMetadataWorkRow work)
+        work.id: c.name,
+  };
+  return <String, String?>{
+    for (final VideoBookRow b in books)
+      if (classifyLocalVideoExtra(rootRegistry.localPathOrEmpty(b.videoPath)) !=
+          null)
+        _nameOf(b):
+            ownerNames[(await db.getVideoMetadataExtraByBook(
+              b.bookUid,
+            ))?.workId],
+  };
 }

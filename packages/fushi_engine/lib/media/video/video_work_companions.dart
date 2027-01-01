@@ -18,22 +18,48 @@
 /// - 下载任务：任务记过的**每条** `kind: 'video'` 行（本作正片 + 同包并列作品）的
 ///   落盘路径都是被删行的视频文件。并列作品还在库里时任务不算被整体删除，它的
 ///   特典也不碰。
+///
+/// 同一个目录里并排着几部同类作品（两部剧场版的合集盘）时，那里的特典是它们共用的，只是
+/// 挂在其中一部名下：其余的还在，就不跟着删（BUG-7046）。
 library;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show videoWorkRootDirectory;
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show localVideoFileCandidates;
+
+/// 删除一批视频时附属行的去留（[videoWorkDeletionPlan]）。
+typedef VideoWorkDeletionPlan = ({
+  /// 一并删除的附属行 uid（不含要删的视频自身，去重，顺序稳定）。
+  List<String> companions,
+
+  /// 挂在被删作品名下、但同目录还有作品共用而留下的特典行 uid。作品行一删它们就没了
+  /// 归属，调用方删完要重新索引，把它们挂给留下的作品。
+  List<String> keptSharedExtras,
+});
 
 /// 删除 [bookUids] 时应一并删除的附属视频行 uid（不含 [bookUids] 自身，去重，
 /// 顺序稳定）。纯查询，不写库。
 Future<List<String>> videoWorkCompanionBookUids(
   FushiDatabase database,
   Iterable<String> bookUids,
+) async => (await videoWorkDeletionPlan(database, bookUids)).companions;
+
+/// 删除 [bookUids] 时附属行的去留。纯查询，不写库。
+Future<VideoWorkDeletionPlan> videoWorkDeletionPlan(
+  FushiDatabase database,
+  Iterable<String> bookUids,
 ) async {
   final Set<String> deleting = bookUids.toSet();
-  if (deleting.isEmpty) return const <String>[];
+  if (deleting.isEmpty) {
+    return (companions: const <String>[], keptSharedExtras: const <String>[]);
+  }
   final Set<String> out = <String>{};
+  final Set<String> shared = <String>{};
+  final List<VideoBookRow> library = await database.allVideoBooks();
 
   // ① 作品被整体删除 → 它绑定的本地特典行。
   final List<VideoMetadataWorkRow> works = await database
@@ -72,13 +98,52 @@ Future<List<String>> videoWorkCompanionBookUids(
                   t.bookUid.isNotNull(),
             ))
             .get();
+    final Map<String, String> pathByUid = <String, String>{
+      for (final VideoBookRow row in library)
+        row.bookUid: rootRegistry.localPathOrEmpty(row.videoPath),
+    };
+    Set<String> rootsOf(VideoMetadataWorkRow work) => <String>{
+      for (final String uid in <String>[
+        ?work.bookUid,
+        ...?videoMembersByCollection[work.collectionId],
+      ])
+        if (pathByUid[uid] case final String path when path.isNotEmpty)
+          videoWorkRootDirectory(path),
+    };
+    final Set<int> owners = <int>{
+      for (final VideoMetadataExtraRow extra in extras) extra.workId,
+    };
+    // 只有名下真有特典的作品才需要看同目录还有谁；没有就不解析路径。
+    final List<({bool movie, Set<String> roots})> surviving = owners.isEmpty
+        ? const <({bool movie, Set<String> roots})>[]
+        : <({bool movie, Set<String> roots})>[
+            for (final VideoMetadataWorkRow work in works)
+              if (!deletedWorkIds.contains(work.id))
+                (movie: work.bookUid != null, roots: rootsOf(work)),
+          ];
+    final Set<int> sharedOwners = <int>{
+      for (final VideoMetadataWorkRow work in works)
+        if (owners.contains(work.id))
+          if (rootsOf(work) case final Set<String> roots
+              when surviving.any(
+                (({bool movie, Set<String> roots}) other) =>
+                    other.movie == (work.bookUid != null) &&
+                    other.roots.any(roots.contains),
+              ))
+            work.id,
+    };
     for (final VideoMetadataExtraRow extra in extras) {
-      out.add(extra.bookUid!);
+      final String uid = extra.bookUid!;
+      // 原盘特典按盘认父作品，不按目录共用。
+      final bool keep =
+          !deleting.contains(uid) &&
+          sharedOwners.contains(extra.workId) &&
+          classifyLocalVideoExtra(pathByUid[uid] ?? '') != null;
+      (keep ? shared : out).add(uid);
     }
   }
 
   // ② 下载任务的视频产物被整体删除 → 任务记过的附件（`kind: 'extra'`）对应的行。
-  final List<VideoBookRow> library = await database.allVideoBooks();
   final Map<String, String> uidByPathKey = <String, String>{};
   final Set<String> deletingPathKeys = <String>{};
   for (final VideoBookRow row in library) {
@@ -124,8 +189,11 @@ Future<List<String>> videoWorkCompanionBookUids(
     }
   }
 
-  return <String>[
-    for (final String uid in out)
-      if (!deleting.contains(uid)) uid,
-  ];
+  return (
+    companions: <String>[
+      for (final String uid in out)
+        if (!deleting.contains(uid) && !shared.contains(uid)) uid,
+    ],
+    keptSharedExtras: shared.toList(growable: false),
+  );
 }
