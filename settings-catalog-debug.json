@@ -16489,22 +16489,22 @@
     "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
    },
    "description": {
-    "en": "Previous / next dictionary, previous / next entry, top and bottom. Folded shows a small tab at the edge of the results; always open makes the text leave room for the buttons",
-    "zh-CN": "上、下一本词典，上、下一个词条，到顶、到底。收起时是结果边缘的小把手，点开才展开；一直展开时正文会让出它的位置"
+    "en": "Previous / next dictionary, previous / next entry, top and bottom. Shown beside the popup, so it does not cover the text",
+    "zh-CN": "上、下一本词典，上、下一个词条，到顶、到底。画在弹窗外侧，不挡字"
    },
    "options": [
     {
-     "value": "folded",
+     "value": "bar",
      "label": {
-      "en": "Folded",
-      "zh-CN": "收起"
+      "en": "Bar",
+      "zh-CN": "竖条"
      }
     },
     {
-     "value": "open",
+     "value": "tabs",
      "label": {
-      "en": "Always open",
-      "zh-CN": "一直展开"
+      "en": "Dictionary tabs",
+      "zh-CN": "词典书签"
      }
     },
     {
@@ -16515,7 +16515,7 @@
      }
     }
    ],
-   "default": "folded"
+   "default": "bar"
   },
   {
    "key": "lookup.popup_nav_left",
@@ -16560,8 +16560,8 @@
     "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
    },
    "description": {
-    "en": "Smaller covers less of the text, larger is easier to hit",
-    "zh-CN": "调小少挡内容，调大更好点"
+    "en": "Smaller takes less room beside the popup, larger is easier to hit",
+    "zh-CN": "调小占地少，调大更好点"
    },
    "min": 70.0,
    "max": 200.0,
@@ -16580,8 +16580,8 @@
     "zh-CN": "查词 › 弹窗 › 查词弹窗 › 在结果里跳转"
    },
    "description": {
-    "en": "0% is the top, 100% the bottom. You can also hold the buttons in the popup and drag them up or down",
-    "zh-CN": "0% 在最上面，100% 在最下面；也可以在弹窗里按住按钮上下拖"
+    "en": "0% is the top, 100% the bottom. You can also hold the bar beside the popup and drag it up or down",
+    "zh-CN": "0% 在最上面，100% 在最下面；也可以按住弹窗旁的跳转条上下拖"
    },
    "min": 0.0,
    "max": 100.0,

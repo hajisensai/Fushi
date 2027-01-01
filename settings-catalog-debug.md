@@ -712,10 +712,10 @@ How to read this:
 | `lookup.popup_bottom_docked.video` | Dock in videos | 视频中底部停靠 | Popup › Lookup popup › Position | bool |  | `false` |  |
 | `lookup.popup_bottom_docked.games` | Dock in games | 游戏中底部停靠 | Popup › Lookup popup › Position | bool |  | `false` |  |
 | `lookup.popup_bottom_docked` | Dock elsewhere (dictionary search, floating popups) | 其他场景中底部停靠（查词页、悬浮窗等） | Popup › Lookup popup › Position | bool |  | `false` |  |
-| `lookup.popup_nav_buttons` | Jump buttons | 跳转按钮 | Popup › Lookup popup › Jumping through results | choice | `folded`, `open`, `off` | `folded` | Previous / next dictionary, previous / next entry, top and bottom. Folded shows a small tab at the edge of the results; always open makes the text leave room for the buttons |
+| `lookup.popup_nav_buttons` | Jump buttons | 跳转按钮 | Popup › Lookup popup › Jumping through results | choice | `bar`, `tabs`, `off` | `bar` | Previous / next dictionary, previous / next entry, top and bottom. Shown beside the popup, so it does not cover the text |
 | `lookup.popup_nav_left` | Jump buttons on the | 跳转按钮放在 | Popup › Lookup popup › Jumping through results | choice | `true`, `false` | `false` |  |
-| `lookup.popup_nav_size` | Jump button size | 跳转按钮大小 | Popup › Lookup popup › Jumping through results | number | 70.0 – 200.0 | `100.0` | Smaller covers less of the text, larger is easier to hit |
-| `lookup.popup_nav_position` | Jump button position | 跳转按钮的上下位置 | Popup › Lookup popup › Jumping through results | number | 0.0 – 100.0 | `50.0` | 0% is the top, 100% the bottom. You can also hold the buttons in the popup and drag them up or down |
+| `lookup.popup_nav_size` | Jump button size | 跳转按钮大小 | Popup › Lookup popup › Jumping through results | number | 70.0 – 200.0 | `100.0` | Smaller takes less room beside the popup, larger is easier to hit |
+| `lookup.popup_nav_position` | Jump button position | 跳转按钮的上下位置 | Popup › Lookup popup › Jumping through results | number | 0.0 – 100.0 | `50.0` | 0% is the top, 100% the bottom. You can also hold the bar beside the popup and drag it up or down |
 | `lookup.popup_nav_dictionaries` | Previous / next dictionary | 上、下一本词典 | Popup › Lookup popup › Jumping through results | bool |  | `true` |  |
 | `lookup.popup_nav_entries` | Previous / next entry | 上、下一个词条 | Popup › Lookup popup › Jumping through results | bool |  | `true` |  |
 | `lookup.popup_nav_ends` | Top and bottom | 到顶、到底 | Popup › Lookup popup › Jumping through results | bool |  | `true` |  |
