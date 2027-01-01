@@ -396,6 +396,39 @@ void main() {
     expect(extracted, isEmpty, reason: '正文 EPUB 的解包目录也要删掉');
   });
 
+  testWidgets('正文换进了文件已丢的同名书：后续步骤失败不删那一行（BUG-7041）', (
+    WidgetTester tester,
+  ) async {
+    EpubStorage.debugBaseDirectoryOverride = docs.path;
+    final File srt = File(p.join(work.path, 'Fables.srt'))
+      ..writeAsStringSync(_srt);
+    Future<void> import({required bool failCover}) =>
+        importStandaloneSubtitleBook(
+          db: db,
+          repo: SrtBookRepository(db),
+          title: 'Fables',
+          language: BookLanguageEvidence.none,
+          subtitlePath: srt.path,
+          policy: const DuplicatePolicy.suffix(),
+          tempDir: work,
+          persistCover: (Directory persistDir) async => failCover
+              ? throw const FileSystemException('cover write failed')
+              : null,
+        );
+    await tester.runAsync(() async {
+      await import(failCover: false);
+      final EpubBookRow before = (await db.getAllEpubBooks()).single;
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
+      await expectLater(
+        import(failCover: true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect((await db.getAllEpubBooks()).single.uid, before.uid);
+    });
+  });
+
   testWidgets('封面取不到不影响建书', (WidgetTester tester) async {
     coverAvailable = false;
     final SrtBook book = await createBook(

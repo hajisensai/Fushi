@@ -22,6 +22,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/epub/book_title_conflict.dart'
+    show DuplicatePolicy;
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -531,6 +533,9 @@ Future<void> _importVolume(
         mangaJsonPath: p.join(volumeDir, 'manga.json'),
         imageRootPath: p.join(volumeDir, 'pages'),
         title: volume.title.trim().isEmpty ? null : volume.title.trim(),
+        // 回滚与撤销都按「这一行是本次建的」整行删，不能换进用户原有的同名条目
+        // （同 audiobook_package_import，BUG-7041）。
+        policy: const DuplicatePolicy.suffix(restoreMissing: false),
         pageSource: MangaPageSource.disposable,
       );
       o.created = true;

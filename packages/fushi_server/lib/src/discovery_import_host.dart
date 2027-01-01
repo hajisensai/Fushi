@@ -58,6 +58,9 @@ DiscoveryDomainImporters buildServerDiscoveryImporters(FushiDatabase db) =>
           ),
       importMangaArchive: (String path) =>
           importDiscoveryMangaArchive(db, path),
+      // 「当漫画导入」只在 app 的下载里可选；PDF 转漫画的那一步也只在 app 里有。
+      importMangaPdf: (String path) async =>
+          unsupportedDiscoveryImporter('manga pdf', path),
       registerGameExes: (List<String> exePaths) async =>
           unsupportedDiscoveryImporter(
             'game',

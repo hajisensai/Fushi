@@ -418,7 +418,7 @@ class DictionaryPopupController extends ChangeNotifier {
   /// 返回 null（钩子就地变 no-op，不抛）。
   DictionaryPopupRealmState? get _topVisibleWebViewState {
     final int index = lastVisibleIndex;
-    return index < 0 ? null : _entries[index].webViewKey.currentState;
+    return index < 0 ? null : _entries[index].webViewKey.mountedRealm;
   }
 
   /// TODO-607 P0-2：查词栈「可见深度」变化时的注入回调（书内 / 视频 / 首页 / 安卓独立
@@ -507,7 +507,7 @@ class DictionaryPopupController extends ChangeNotifier {
 
   /// 关掉弹窗不等于放弃刚点的制卡：查重、取音还在这一层的页面里跑，拆了那张卡就没了。
   void _holdUntilMined(GlobalKey<DictionaryPopupRealmState> key) {
-    final Future<void>? undelivered = key.currentState?.undeliveredMines;
+    final Future<void>? undelivered = key.mountedRealm?.undeliveredMines;
     if (undelivered == null || !_miningRealms.add(key)) return;
     unawaited(
       undelivered.then((_) {

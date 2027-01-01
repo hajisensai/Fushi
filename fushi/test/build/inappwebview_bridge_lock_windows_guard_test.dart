@@ -347,10 +347,12 @@ void main() {
       final int intercept = wrap.indexOf(
         'answerFrameBridgeLock(win, message, realmLock);',
       );
-      // A parked realm must be sufficient on its own to stop forwarding.
+      // A parked realm must be sufficient on its own to stop forwarding, save
+      // for the one exception checked below: a card being delivered.
       // The same branch may also handle host-owned messages such as pinLookup.
       final String? parkedGate = RegExp(
-        r'if\s*\(\s*!record\.active\s*(?:\|\||\)\s*\{)',
+        r'if\s*\(\s*\(!record\.active && !deliversMine\(record, message\)\)'
+        r'\s*\|\|',
       ).stringMatch(wrap);
       expect(parkedGate, isNotNull);
       final int parked = wrap.indexOf(parkedGate!);
@@ -361,6 +363,93 @@ void main() {
       final String parkedBody = _functionBody(wrap, parkedGate);
       expect(parkedBody, matches(RegExp(r'return;\s*\}$')));
       expect(parkedBody, isNot(contains('topPost(')));
+      // Bookkeeping ahead of the gate comes after the lock request and sends
+      // nothing itself.
+      expect(
+        wrap.indexOf('noteMineSubmission(record, message);'),
+        greaterThan(intercept),
+      );
+      expect(
+        _functionBody(js, 'function noteMineSubmission(record, message)'),
+        isNot(matches(RegExp(r'topPost|postToHost|postMessage|bridgeRawPost'))),
+      );
+      // The way out is the top-level (stamping) post; the untouched native one
+      // is called by the lock alone: its request, the stamped copy, and the
+      // verbatim post of a document nobody locked.
+      expect(
+        wrap,
+        contains(
+          'topPost = window.chrome.webview.postMessage.bind('
+          'window.chrome.webview);',
+        ),
+      );
+      expect(RegExp(r'bridgeRawPost\(').allMatches(js).length, 3);
+      expect(RegExp(r'bridgeRawPost\(').allMatches(locked).length, 2);
+      expect(
+        _functionBody(js, 'function requestBridgeLock()'),
+        contains('bridgeRawPost({handler: BRIDGE_LOCK_HANDLER, args: []});'),
+      );
+    });
+
+    test('a hidden card still delivering a mine forwards only what that mine '
+        'needs', () {
+      final String js = _read('fushi/assets/popup/global_lookup_host.js');
+      expect(
+        _functionBody(
+          js,
+          'function deliversMine(record, message)',
+        ).replaceAll(RegExp(r'\s+'), ' '),
+        '{ return deliveringRecords.has(record.id) && !!message && '
+        "typeof message === 'object' && "
+        'DELIVERING_BRIDGES.has(message.handler); }',
+      );
+      // Only a card hidden with an unfinished "+" gets there, and it leaves.
+      expect('deliveringRecords.set('.allMatches(js).length, 1);
+      expect(
+        _functionBody(js, 'function holdForDelivery(record)'),
+        allOf(
+          contains('deliveringRecords.set(record.id, record);'),
+          contains('armDeliveryTimeout(record);'),
+        ),
+      );
+      expect('holdForDelivery(record);'.allMatches(js).length, 1);
+      expect(
+        js,
+        matches(
+          RegExp(
+            r'if \(record\.mineSubmissions\.size\) \{\s*'
+            r'holdForDelivery\(record\);',
+          ),
+        ),
+      );
+      final String bridges = RegExp(
+        r'var DELIVERING_BRIDGES = new Set\(\[([^\]]*)\]\);',
+      ).firstMatch(js)![1]!;
+      expect('DELIVERING_BRIDGES'.allMatches(js).length, 2);
+      expect(
+        <String>{
+          for (final RegExpMatch m in RegExp("'([^']*)'").allMatches(bridges))
+            m[1]!,
+        },
+        <String>{
+          'mineSubmission',
+          'duplicateCheck',
+          'overwriteTargetNoteId',
+          'findMinedMatches',
+          'resolveWordAudio',
+          'queryLocalAudio',
+          'listWordAudioSources',
+          'getDictAsset',
+          'dictStorage',
+          'mineEntry',
+          'updateEntry',
+          'queueOverwrite',
+          'mineFailureUnseen',
+        },
+        reason:
+            'never the lock request, and nothing that draws or navigates: '
+            'widening this set is a decision about the bridge',
+      );
     });
   });
 }

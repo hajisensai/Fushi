@@ -46,6 +46,10 @@ DiscoveryDomainImporters _recordingImporters(List<String> log) {
       log.add('manga:$path');
       return 'key-manga';
     },
+    importMangaPdf: (String path) async {
+      log.add('manga-pdf:$path');
+      return 'key-manga-pdf';
+    },
     registerGameExes: (List<String> exePaths) async {
       log.add('game:${exePaths.join(',')}');
       return exePaths.length;
@@ -358,6 +362,7 @@ void main() {
         importSubtitleAudiobook: base.importSubtitleAudiobook,
         transcribeAudiobook: base.transcribeAudiobook,
         importMangaArchive: base.importMangaArchive,
+        importMangaPdf: base.importMangaPdf,
         registerGameExes: base.registerGameExes,
       ),
       extractor: DiscoveryArchiveExtractor(),
@@ -529,6 +534,49 @@ void main() {
       ]);
       expect(log.single, startsWith('audiobook:'));
     });
+  });
+
+  test('EPUB / PDF：默认归书，选了当漫画导入才进漫画', () async {
+    final List<String> log = <String>[];
+    final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
+      importers: _recordingImporters(log),
+      subtitleLangCode: 'ja',
+    );
+    for (final String name in <String>['a.epub', 'b.PDF']) {
+      final File file = File('${tempDir.path}${Platform.pathSeparator}$name')
+        ..writeAsStringSync('x');
+      final DiscoveryResourceItem item = DiscoveryResourceItem(
+        sourceId: 's',
+        id: name,
+        title: name,
+        kind: DiscoveryMediaKind.novel,
+        payloadKind: DiscoveryPayloadKind.httpFile,
+        mangaOption: discoveryMangaOptionFor(name),
+      );
+      for (final DiscoveryResourceItem chosen in <DiscoveryResourceItem>[
+        item,
+        item.asManga(),
+      ]) {
+        await executor.importDownload(
+          DiscoveryDownloadTask.forTesting(item: chosen),
+          file,
+        );
+      }
+    }
+    expect(
+      log.map((String e) => e.replaceAll(tempDir.path, '').split(':').first),
+      <String>['epub', 'manga', 'pdf', 'manga-pdf'],
+    );
+  });
+
+  test('只有 EPUB / PDF 给出当漫画导入的选择', () {
+    expect(
+      <String>['a.epub', 'a.pdf', 'a.cbz', 'a.txt', 'a.m4b', 'a'].map(
+        (String name) =>
+            discoveryMangaOptionFor(name) == DiscoveryMangaOption.offered,
+      ),
+      <bool>[true, true, false, false, false, false],
+    );
   });
 }
 

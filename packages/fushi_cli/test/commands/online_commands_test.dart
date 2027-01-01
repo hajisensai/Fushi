@@ -312,6 +312,10 @@ void main() {
       expect(get.method, 'POST');
       expect(get.path, '/api/admin/discovery/acquire');
       expect(get.body, <String, Object?>{'id': 'r7'});
+      expect(
+        _build('discover', 'get', <String>['r7', '--as-manga']).body,
+        <String, Object?>{'id': 'r7', 'asManga': true},
+      );
     });
 
     test('用法错误', () {

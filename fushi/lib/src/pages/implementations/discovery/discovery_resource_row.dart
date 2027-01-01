@@ -32,18 +32,25 @@ const double kDiscoveryTableBreakpoint = 640;
 const double _kColumnGap = 18;
 const double _kActionExtent = 48;
 
-/// 本表画哪几列。整列没有数据（书目服务器没有做种数）就不画。
+/// 本表画哪几列。整列没有数据（书目服务器没有做种数）就不画。表头与每一行共用同一份，
+/// 行尾动作的宽度也在里面：各行自己按按钮个数撑开的话，数字列会跟着左移、对不齐表头。
 @immutable
 class DiscoveryResourceColumns {
   const DiscoveryResourceColumns({
     this.size = true,
     this.seeders = true,
     this.date = true,
+    this.actionSlots = 1,
   });
 
   final bool size;
   final bool seeders;
   final bool date;
+
+  /// 行尾留几枚图标按钮的宽度：取本表里按钮最多的那一行。按钮少的行靠右。
+  final int actionSlots;
+
+  double get _actionExtent => _kActionExtent * actionSlots;
 }
 
 double _columnWidth(BuildContext context, double base) =>
@@ -86,7 +93,7 @@ class DiscoveryResourceTableHeader extends StatelessWidget {
             if (columns.size) cell(t.discovery_column_size, 84),
             if (columns.seeders) cell(t.discovery_column_seeders, 84),
             if (columns.date) cell(t.discovery_column_date, 92),
-            const SizedBox(width: _kActionExtent),
+            SizedBox(width: columns._actionExtent),
           ],
         ),
       ),
@@ -113,7 +120,7 @@ class DiscoveryResourceRow extends StatelessWidget {
     this.statusKey,
     this.progress,
     this.showProgress = false,
-    this.trailing,
+    this.actions = const <Widget>[],
     this.onTap,
     this.focusId,
     this.dimmed = false,
@@ -149,7 +156,8 @@ class DiscoveryResourceRow extends StatelessWidget {
   final double? progress;
   final bool showProgress;
 
-  final Widget? trailing;
+  /// 行尾动作，从左到右；宽屏每枚占一格（见 [DiscoveryResourceColumns.actionSlots]）。
+  final List<Widget> actions;
   final VoidCallback? onTap;
   final FushiFocusId? focusId;
 
@@ -276,10 +284,24 @@ class DiscoveryResourceRow extends StatelessWidget {
           ),
         if (wide && columns.date) cell(dateText, 92),
         ConstrainedBox(
-          constraints: BoxConstraints(minWidth: wide ? _kActionExtent : 0),
-          child: trailing == null
-              ? null
-              : Center(widthFactor: 1, heightFactor: 1, child: trailing),
+          constraints: BoxConstraints(
+            minWidth: wide ? columns._actionExtent : 0,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              // 每枚各占一格、在格里居中：只约束整块的话，按钮比一格窄时，
+              // 一枚的行与两枚的行会差出半格的余量。
+              for (final Widget action in actions)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: wide ? _kActionExtent : 0,
+                  ),
+                  child: Center(widthFactor: 1, heightFactor: 1, child: action),
+                ),
+            ],
+          ),
         ),
       ],
     );
