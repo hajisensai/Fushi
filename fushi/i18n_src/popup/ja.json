@@ -281,7 +281,7 @@
   "popup_toc_source_anchors": "辞書内蔵の構造",
   "popup_toc_source_layout": "レイアウトから推定",
   "popup_toc_source_tags": "辞書のタグ",
-  "popup_webview_unavailable": "Can't show this entry: the system couldn't create the web view. Update your graphics driver and Microsoft Edge WebView2 Runtime, then restart the app.",
+  "popup_webview_unavailable": "この項目を表示できません。システムがウェブビューを作成できませんでした。グラフィックドライバーと Microsoft Edge WebView2 ランタイムを更新してから、アプリを再起動してください。",
   "popup_wheel_speed": "ポップアップのスクロール速度",
   "popup_wheel_speed_hint": "辞書ポップアップのマウスホイールスクロール速度（ブラウザ拡張機能にも適用）。",
   "popup_window_drag": "ドラッグしてウィンドウを移動",
