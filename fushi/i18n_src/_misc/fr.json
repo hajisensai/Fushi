@@ -320,6 +320,7 @@
   "desktop_tray_close_title": "Close Fushi?",
   "desktop_tray_close_to_tray": "Réduire dans la barre d'état à la fermeture",
   "desktop_tray_close_to_tray_hint": "Le bouton de fermeture et Alt+F4 laissent Fushi tourner dans la zone de notification. Quittez depuis le menu de l'icône.",
+  "desktop_tray_due_today": "Cartes à réviser aujourd'hui : $n",
   "desktop_tray_hidden_hint": "Fushi tourne toujours dans la zone de notification. Faites un clic droit sur l'icône pour quitter.",
   "desktop_tray_minimize": "Minimize to tray",
   "desktop_tray_quit": "Quitter Fushi",

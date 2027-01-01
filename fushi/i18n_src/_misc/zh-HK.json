@@ -320,6 +320,7 @@
   "desktop_tray_close_title": "關閉 Fushi？",
   "desktop_tray_close_to_tray": "關閉視窗時最小化到系統匣",
   "desktop_tray_close_to_tray_hint": "按關閉按鈕或 Alt+F4 時收進右下角系統匣繼續執行，從系統匣圖示選單結束。",
+  "desktop_tray_due_today": "今天還有 $n 張卡片要複習",
   "desktop_tray_hidden_hint": "Fushi 已收進系統匣，仍在背景執行。在系統匣圖示上按右鍵可以結束。",
   "desktop_tray_minimize": "最小化到系統匣",
   "desktop_tray_quit": "結束 Fushi",

@@ -242,6 +242,7 @@ import 'package:fushi/src/media/video/subtitle/subtitle_generate_link_launch.dar
 import 'package:fushi/src/platform/source_url_channel.dart';
 import 'package:fushi/src/platform/desktop/desktop_ctl_host.dart';
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
+import 'package:fushi/src/platform/desktop/desktop_tray_panel.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show isDesktopSystemBallPlatform;
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
@@ -1523,6 +1524,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       onEntry: (DesktopTrayEntry entry) => unawaited(_runTrayEntry(entry)),
       onHiddenToTray: _onHiddenToTray,
       onCloseRequested: () => unawaited(_chooseTrayAction()),
+      onContinue: (String link) =>
+          unawaited(handleIncomingUrl(data: link, isInitial: false)),
+      onPanelRefresh: () {
+        if (mounted && ref.read(appProvider).isInitialised) {
+          unawaited(ref.read(desktopTrayPanelProvider).refresh());
+        }
+      },
     );
     onTeardown(DesktopTray.instance.detach);
     // BUG-2259：macOS 的「退出应用」不是「关窗口」。window_manager 的

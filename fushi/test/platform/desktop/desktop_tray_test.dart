@@ -1,12 +1,20 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
+import 'package:fushi/src/platform/desktop/desktop_tray_panel.dart';
+import 'package:fushi/src/second_screen/companion/companion_continue.dart';
+import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
@@ -19,11 +27,11 @@ void main() {
 
   List<String> shape(List<DesktopTrayMenuItem> items) => <String>[
     for (final DesktopTrayMenuItem item in items)
-      item.separator ? '-' : item.entry!.name,
+      '${item.entry.role.name}:${item.entry.name}',
   ];
 
   group('buildDesktopTrayMenu', () {
-    test('全开时按分组排好、组间一条分隔线', () {
+    test('全开时按版块排好', () {
       final List<DesktopTrayMenuItem> items = buildDesktopTrayMenu(
         isModuleEnabled: (_) => true,
         labelOf: label,
@@ -31,26 +39,22 @@ void main() {
         clipboardLookupAvailable: true,
       );
       expect(shape(items), <String>[
-        'show',
-        '-',
-        'lookup',
-        'clipboardLookup',
-        'screenOcr',
-        '-',
-        'books',
-        'manga',
-        'video',
-        'music',
-        'srs',
-        '-',
-        'settings',
-        '-',
-        'exit',
+        'header:show',
+        'tool:lookup',
+        'tool:clipboardLookup',
+        'tool:screenOcr',
+        'nav:books',
+        'nav:manga',
+        'nav:video',
+        'nav:music',
+        'nav:srs',
+        'footer:settings',
+        'footer:exit',
       ]);
       expect(items.first.label, 'L:show');
     });
 
-    test('关掉的模块不出现，整组空了不留多余分隔线', () {
+    test('关掉的模块不出现', () {
       const Set<ModuleId> off = <ModuleId>{
         ModuleId.lookup,
         ModuleId.books,
@@ -65,10 +69,14 @@ void main() {
         screenOcrAvailable: false,
         clipboardLookupAvailable: false,
       );
-      expect(shape(items), <String>['show', '-', 'settings', '-', 'exit']);
+      expect(shape(items), <String>[
+        'header:show',
+        'footer:settings',
+        'footer:exit',
+      ]);
     });
 
-    test('只有默认项带 isDefault，导航项要求原生先露出窗口', () {
+    test('导航项要求原生先露出窗口，带图标码位', () {
       final List<DesktopTrayMenuItem> items = buildDesktopTrayMenu(
         isModuleEnabled: (_) => true,
         labelOf: label,
@@ -78,13 +86,15 @@ void main() {
       final Map<String, Map<String, Object>> wire =
           <String, Map<String, Object>>{
             for (final DesktopTrayMenuItem item in items)
-              if (!item.separator) item.entry!.id: item.toWire(),
+              item.entry.id: item.toWire(),
           };
-      expect(
-        wire.values.where((Map<String, Object> m) => m['isDefault'] == true),
-        hasLength(1),
-      );
-      expect(wire['show']!['isDefault'], isTrue);
+      for (final MapEntry<String, Map<String, Object>> e in wire.entries) {
+        expect(
+          e.value['icon'],
+          e.key == 'show' ? 0 : greaterThan(0),
+          reason: '${e.key}：除了画 app 图标的顶行，每项都要有图标',
+        );
+      }
       expect(wire['books']!['revealWindow'], isTrue);
       expect(wire['settings']!['revealWindow'], isTrue);
       // 不打扰正在用的别的应用：剪贴板查词 / 截屏识字 / 退出都不把主窗口拽出来。
@@ -188,6 +198,59 @@ void main() {
       );
     });
 
+    DesktopTrayPanelContent content({
+      String subtitle = '',
+      List<DesktopTrayContinueItem> continues =
+          const <DesktopTrayContinueItem>[],
+    }) => DesktopTrayPanelContent(
+      style: desktopTrayPanelStyle(
+        ColorScheme.fromSeed(seedColor: const Color(0xFF6750A4)),
+        eink: false,
+        reduceMotion: false,
+      ),
+      subtitle: subtitle,
+      continueLabel: '继续',
+      continues: continues,
+      hints: const <DesktopTrayEntry, String>{
+        DesktopTrayEntry.lookup: 'Ctrl+Alt+F',
+      },
+    );
+
+    test('面板内容：同内容只推一次，变了才重推', () async {
+      final DesktopTray tray = DesktopTray(
+        platformSupported: true,
+        channel: channel,
+      );
+      await tray.setPanelContent(content());
+      await tray.setPanelContent(content());
+      expect(calls, hasLength(1));
+      expect(calls.single.method, 'setPanelContent');
+      final Map<Object?, Object?> args =
+          calls.single.arguments as Map<Object?, Object?>;
+      expect(args['hints'], <String, String>{'lookup': 'Ctrl+Alt+F'});
+
+      await tray.setPanelContent(
+        content(
+          continues: const <DesktopTrayContinueItem>[
+            DesktopTrayContinueItem(
+              link: 'fushi://widget/continue?kind=manga&id=1',
+              title: 'T',
+              meta: '漫画',
+              icon: FushiIcons.manga,
+            ),
+          ],
+        ),
+      );
+      expect(calls, hasLength(2));
+      final Map<Object?, Object?> row =
+          ((calls.last.arguments as Map<Object?, Object?>)['continues']!
+                      as List<Object?>)
+                  .single!
+              as Map<Object?, Object?>;
+      expect(row.containsKey('progress'), isFalse, reason: '进度未知就不画进度条');
+      expect(row.containsKey('cover'), isFalse);
+    });
+
     test('不支持的平台不碰通道', () async {
       final DesktopTray tray = DesktopTray(
         platformSupported: false,
@@ -217,7 +280,11 @@ void main() {
       final List<DesktopTrayEntry> entries = <DesktopTrayEntry>[];
       int hidden = 0;
       int activated = 0;
+      final List<String> links = <String>[];
+      int refreshed = 0;
       tray.attach(
+        onContinue: links.add,
+        onPanelRefresh: () => refreshed++,
         onEntry: entries.add,
         onHiddenToTray: () => hidden++,
         onActivate: () => activated++,
@@ -231,6 +298,12 @@ void main() {
       await tray.handleNativeCallForTest(const MethodCall('onHiddenToTray'));
       await tray.handleNativeCallForTest(const MethodCall('onActivate'));
       expect(entries, <DesktopTrayEntry>[DesktopTrayEntry.manga]);
+      await tray.handleNativeCallForTest(
+        const MethodCall('onContinue', 'fushi://widget/continue?id=1'),
+      );
+      await tray.handleNativeCallForTest(const MethodCall('onPanelRefresh'));
+      expect(links, <String>['fushi://widget/continue?id=1']);
+      expect(refreshed, 1);
       expect(hidden, 1);
       expect(activated, 1);
       expect(tray.takeUserCloseGesture(), isFalse);
@@ -240,6 +313,89 @@ void main() {
       expect(tray.takeUserCloseGesture(), isTrue);
       expect(tray.takeUserCloseGesture(), isFalse, reason: '标记只管一次 close');
       tray.detach();
+    });
+  });
+
+  group('面板内容', () {
+    CompanionContinueCandidate candidate(String id, int at) =>
+        CompanionContinueCandidate(
+          id: id,
+          recentAt: at,
+          item: CompanionContinueItem(
+            kind: CompanionContinueKind.book,
+            title: id,
+            link: 'fushi://widget/continue?id=$id',
+          ),
+        );
+
+    test('「继续」取最近的两项，最新在前', () {
+      final List<CompanionContinueCandidate> picked = pickDesktopTrayContinues(
+        <CompanionContinueCandidate>[
+          candidate('old', 1),
+          candidate('newest', 9),
+          candidate('newer', 5),
+        ],
+      );
+      expect(picked.map((CompanionContinueCandidate c) => c.id), <String>[
+        'newest',
+        'newer',
+      ]);
+    });
+
+    test('快捷键显示当前绑定，没绑的不显示', () {
+      final FushiShortcutRegistry registry = FushiShortcutRegistry()
+        ..loadDefaults(TargetPlatform.windows);
+      expect(desktopTrayHints(registry), <DesktopTrayEntry, String>{
+        DesktopTrayEntry.lookup: 'Ctrl+Alt+F',
+        DesktopTrayEntry.screenOcr: 'Ctrl+Alt+O',
+      });
+      registry.loadDefaults(TargetPlatform.android);
+      expect(desktopTrayHints(registry), isEmpty, reason: '没有绑定就不显示');
+    });
+
+    test('墨水屏与减弱动态效果不播动效', () {
+      final ColorScheme colors = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF6750A4),
+      );
+      for (final (bool eink, bool reduce) in <(bool, bool)>[
+        (true, false),
+        (false, true),
+      ]) {
+        final DesktopTrayPanelStyle style = desktopTrayPanelStyle(
+          colors,
+          eink: eink,
+          reduceMotion: reduce,
+        );
+        expect(style.open, Duration.zero);
+        expect(style.hoverFade, Duration.zero);
+      }
+      expect(
+        desktopTrayPanelStyle(colors, eink: false, reduceMotion: false).open,
+        greaterThan(Duration.zero),
+      );
+    });
+
+    testWidgets('封面缩到盖住封面框，坏图回 null', (WidgetTester tester) async {
+      await tester.runAsync(() async {
+        final Directory dir = await Directory.systemTemp.createTemp('tray');
+        addTearDown(() => dir.delete(recursive: true));
+        final ui.PictureRecorder recorder = ui.PictureRecorder();
+        Canvas(recorder).drawColor(const Color(0xFF336699), BlendMode.src);
+        final ui.Image image = await recorder.endRecording().toImage(900, 600);
+        final ByteData? png = await image.toByteData(
+          format: ui.ImageByteFormat.png,
+        );
+        final File file = File('${dir.path}/c.png');
+        await file.writeAsBytes(png!.buffer.asUint8List());
+        final Uint8List small = (await shrinkDesktopTrayCover(file.path))!;
+        final ui.Codec codec = await ui.instantiateImageCodec(small);
+        final ui.Image out = (await codec.getNextFrame()).image;
+        expect(out.height, 150);
+        expect(out.width, 225);
+
+        await file.writeAsString('not an image');
+        expect(await shrinkDesktopTrayCover(file.path), isNull);
+      });
     });
   });
 
