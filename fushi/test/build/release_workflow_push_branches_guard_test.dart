@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：两条发布 workflow 的 `push:` 分支清单必须**完全一致**。
 ///
 /// 起因（2026-09-05 用户报「我怎么还是 13384 版本说是最新版本」）：
@@ -138,5 +141,44 @@ void main() {
           '= 差集里的分支上，某一批平台的包**再也不会被构建**，而症状与'
           '「没人推代码」完全同形（2026-09-05：桌面包停在 13384 而 Android 到 13529）。',
     );
+  });
+
+  test('桌面 push 那轮第一次什么都不做，过了发包门才由 release.yml 重跑起来', () {
+    (workflowYaml(desktopWorkflow)['jobs'] as YamlMap).forEach((
+      dynamic job,
+      dynamic body,
+    ) {
+      expect(
+        ciConditionConjuncts((body as YamlMap)['if'] as String),
+        contains("(github.event_name != 'push' || github.run_attempt > 1)"),
+        reason: '$job 在第一次就会领机器：release.yml 可能永远轮不到这个提交',
+      );
+    });
+    // 空的那次不能进同一组：会把正排着队的那轮顶掉。
+    expect(
+      workflowYaml(desktopWorkflow)['concurrency']['group'],
+      contains(
+        r"${{ github.event_name == 'push' && github.run_attempt == 1 && format('-{0}', github.sha) || '' }}",
+      ),
+    );
+    // 写门在前：桌面开不起来只红这个 job，不影响门。会编译的 job 拿不到能开它的 token。
+    final List<YamlMap> steps = workflowSteps(
+      androidWorkflow,
+      'mark-publishable',
+    );
+    expect(steps.first['run'], contains('context=release-gate'));
+    expect(steps.last['run'], 'python3 tool/release_desktop_start.py');
+    expect(steps.last['if'], contains("github.event_name == 'push'"));
+    expect(steps.last['continue-on-error'], isNull);
+    final YamlMap jobs = workflowYaml(androidWorkflow)['jobs'] as YamlMap;
+    expect(jobs['mark-publishable']['permissions']['actions'], 'write');
+    for (final String job in <String>['build', 'host-test-libs', 'tests']) {
+      final Object? permissions = (jobs[job] as YamlMap)['permissions'];
+      expect(
+        permissions is YamlMap ? permissions['actions'] : permissions,
+        isNot(anyOf('write', 'write-all')),
+        reason: '$job 会编译、跑第三方构建脚本',
+      );
+    }
   });
 }

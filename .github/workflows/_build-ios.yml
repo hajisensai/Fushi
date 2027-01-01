@@ -69,9 +69,34 @@ jobs:
           groups: ios
           durable: ${{ inputs.mode == 'release' }}
 
+      - name: Resolve desktop release channel
+        if: ${{ success() && inputs.mode == 'release' }}
+        id: channel
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/resolve-desktop-channel
+
+      # 发正式 / 测试版：同一提交已经编好的包（正式版先用发过的测试版，再是 develop push 的），换个版本名就是要发的。取到了就跳过
+      # 下面所有编译步骤，从签名开始照常走；取不到（没编好、过期、自定标签……）hit=false，照旧现编。
+      # 只认本仓库同一提交的这两种 run，判据见 tool/release_promote.py；发包门在发布 job，两条路都过。
+      - name: Take the develop packages of this commit
+        id: promote
+        if: ${{ !cancelled() && steps.channel.outcome == 'success' && inputs.mode == 'release' && github.event_name != 'push' && github.event.inputs.testflight_only != 'true' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.channel.outputs.build_version_name }}
+          SEQUENCE: ${{ steps.channel.outputs.release_sequence }}
+        run: |
+          set -euo pipefail
+          py=python3
+          python3 -c '' >/dev/null 2>&1 || py=python
+          "$py" tool/release_promote.py ios --version "$VERSION" --sequence "$SEQUENCE"
+
       - name: Verify iOS toolchain before building native code
         id: ios_sdk
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
         run: |
@@ -93,7 +118,7 @@ jobs:
       # 原生产物持久库名字（唯一算法 .github/actions/native-store-names/names.sh）。与
       # build-multiplatform.yml ios job 同名：同一个 device staticlib。
       - name: Resolve native artifact store names
-        if: ${{ success() }}
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: native_store
         env:
           FUSHI_CI_EFFECT: none
@@ -102,22 +127,16 @@ jobs:
           platform: ios
 
       - uses: ./.github/actions/setup-fushi-flutter
-        if: ${{ success() }}
+        id: setup_flutter
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
-
-      - name: Resolve desktop release channel
-        if: ${{ success() && inputs.mode == 'release' }}
-        id: channel
-        env:
-          FUSHI_CI_EFFECT: none
-        uses: ./.github/actions/resolve-desktop-channel
 
       # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
       # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
       # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
       - name: Provide baked-in secret stubs
-        if: ${{ success() }}
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/provide-baked-secrets
@@ -134,7 +153,7 @@ jobs:
       # invalidates it; CocoaPods re-installs on a mismatch, and a miss just
       # re-downloads.
       - name: Cache CocoaPods
-        if: ${{ success() }}
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -149,7 +168,7 @@ jobs:
             ${{ runner.os }}-pods-
 
       - name: Patched pub packages + Flutter SDK patches (before pub get)
-        if: ${{ success() }}
+        if: ${{ success() && steps.setup_flutter.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         shell: bash
@@ -158,7 +177,7 @@ jobs:
           bash ci/apply-patches.sh
 
       - name: Flutter pub get
-        if: ${{ success() }}
+        if: ${{ success() && steps.setup_flutter.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         working-directory: fushi
@@ -166,7 +185,7 @@ jobs:
 
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
-        if: ${{ success() }}
+        if: ${{ success() && steps.setup_flutter.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
@@ -189,7 +208,7 @@ jobs:
       # integration is redundant and breaks the build on this dev-only tool.
       # Disable it until the native_splash chain is satisfiable / we adopt SPM. (TODO-1129)
       - name: Disable experimental Swift Package Manager (CocoaPods-managed iOS)
-        if: ${{ success() }}
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: ios_spm
         run: flutter config --no-enable-swift-package-manager
 
@@ -208,7 +227,7 @@ jobs:
       # 符号（缺 ffsrs_* 的包装到手机上，复习页报「排程内核不可用」）。持久库存整个 prebuilt/ios
       # （.a + 系统库清单 + 生成的 xcconfig）；命中只跳 Rust，两条出包路径上的 Runner 符号核对照跑。
       - name: Restore iOS umbrella staticlib from native artifact store
-        if: ${{ success() }}
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: ios_native_store
         env:
           FUSHI_CI_EFFECT: none
@@ -219,7 +238,7 @@ jobs:
           path: native/fushi_ios_umbrella/prebuilt/ios
 
       - name: Set up Rust (fushi_ios_umbrella, iOS device target)
-        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
+        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -228,7 +247,7 @@ jobs:
           targets: aarch64-apple-ios
 
       - name: Cache Rust build (fushi_ios_umbrella)
-        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
+        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -238,7 +257,7 @@ jobs:
           key: fushi-ios-umbrella
 
       - name: Build iOS umbrella staticlib (fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus, device)
-        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
+        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: ios_umbrella_build
         env:
           FUSHI_CI_EFFECT: none
@@ -312,7 +331,7 @@ jobs:
       # runtimeType.toString() 判断的代码，混淆后会坏。Dart 栈还原用 `flutter symbolize`
       # + 下面按序号上传的 symbols（docs/agent/release.md「iOS 包体积与崩溃符号」）。
       - name: Build iOS release app (no codesign)
-        if: ${{ success() && steps.ios_sdk.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
+        if: ${{ success() && steps.ios_sdk.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         id: ios_build
         env:
           FUSHI_CI_EFFECT: none
@@ -347,7 +366,7 @@ jobs:
       # dSYM 就无法符号化（Rust 静态库都链在 Runner 里）。按序号命名，取证时按报告里的构建号
       # 与 `binary uuids` 对上。只是证据，不进 Release 资产（名字刻意不叫 desktop-artifacts-*）。
       - name: Upload iOS release dSYMs (no codesign)
-        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
+        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
         continue-on-error: true
@@ -361,7 +380,7 @@ jobs:
       # BUG-4655：Dart 侧的 dSYM——--split-debug-info 拆出来的 app.ios-arm64.symbols。没有它，
       # 诊断日志 / 反馈里的 Dart 栈只剩 `abs 0x… virt 0x…`，还原不了。与 dSYM 同保留期。
       - name: Upload iOS release Dart symbols (no codesign)
-        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
+        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
         continue-on-error: true
@@ -426,7 +445,7 @@ jobs:
       # fork 与无账号状态下发布链路不受影响（tool/check_release_policy.ps1 守卫
       # 也依赖 `flutter build ios --release --no-codesign` 这条路径继续存在）。
       - name: Resolve Apple signing mode
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         id: signing
         shell: bash
         env:
@@ -438,6 +457,7 @@ jobs:
           HAS_APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID != '' }}
           HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
           RELEASE_CHANNEL: ${{ steps.channel.outputs.channel }}
+          ON_TESTFLIGHT: ${{ steps.promote.outputs.testflight }}
           INPUT_UPLOAD_TESTFLIGHT: ${{ github.event.inputs.upload_testflight }}
           INPUT_BUILD_ONLY: ${{ github.event.inputs.build_only }}
           INPUT_TESTFLIGHT_ONLY: ${{ github.event.inputs.testflight_only }}
@@ -473,9 +493,15 @@ jobs:
           elif [ "$RELEASE_CHANNEL" = debug ] && [ "${INPUT_TESTFLIGHT_ONLY:-}" = true ]; then
             CHANNEL_OK=true
           fi
+          # 构建号就是提交的序号，App Store Connect 一个号只收一次：这个提交已经传过（测试版那轮或 push 那轮），
+          # 正式版就不再传，TestFlight 上那个就是它。
+          if [ "${ON_TESTFLIGHT:-}" = true ]; then
+            echo "::notice title=TestFlight::build $RELEASE_SEQUENCE is there already; not uploaded again"
+          fi
           TESTFLIGHT=false
           if [ "$CREDS" = true ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] \
              && [ "$CHANNEL_OK" = true ] \
+             && [ "${ON_TESTFLIGHT:-}" != true ] \
              && [ "${INPUT_BUILD_ONLY:-}" != true ] \
              && [ "${INPUT_UPLOAD_TESTFLIGHT:-true}" != false ]; then
             TESTFLIGHT=true

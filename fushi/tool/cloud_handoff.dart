@@ -9,10 +9,12 @@
 //   fushi-handoff itest <PR> <file...> desktop integration tests of it, on the
 //                                      owner's Windows and Mac (cloud_itest.dart)
 //   fushi-handoff delete-branch <name> a claude/ branch that was merged
-//   fushi-handoff release <beta|formal|resume-debug>
+//   fushi-handoff release <beta|formal> [<PR or commit>...]
 //                                      builds and publishes that release of
-//                                      develop; a beta pauses debug builds,
-//                                      resume-debug ends it (cloud_release.dart)
+//                                      develop; of its earliest good commit
+//                                      with all that is named; a beta pauses
+//                                      debug builds (cloud_release.dart)
+//   fushi-handoff release resume-debug ends that pause
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
 //   fushi-handoff result <id>          all that one of them printed
@@ -259,12 +261,17 @@ String? handoffRefusal(String op, List<String> args) {
         : cloudItestFilesRefusal(args.sublist(2));
   }
   if (op == 'release') {
-    return args.length == 2 &&
+    return args.length >= 2 &&
+            args.length <= 2 + 30 &&
             args[0] == kCloudUnitsRepo &&
-            kCloudReleaseAsks.contains(args[1])
+            (args[1] == kCloudReleaseResumeDebug
+                ? args.length == 2
+                : kCloudReleaseChannels.contains(args[1]) &&
+                      args.skip(2).every(kCloudReleaseNeed.hasMatch))
         ? null
-        : 'release takes one of ${kCloudReleaseAsks.join(', ')}, of '
-              '$kCloudUnitsRepo';
+        : 'release takes one of ${kCloudReleaseChannels.join(', ')}, of '
+              '$kCloudUnitsRepo, and the pull requests or commits it must '
+              'have; or only $kCloudReleaseResumeDebug';
   }
   if (op == 'gate' || op == 'delete-branch') {
     if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
@@ -685,6 +692,66 @@ String? handoffKeepBranch(Object? pulls, {required String tip}) {
             'its commits may be nowhere else';
 }
 
+/// [CloudReleaseGit] in the checkout [root].
+class _ReleaseGit implements CloudReleaseGit {
+  _ReleaseGit(this.root);
+  final String root;
+
+  Future<ProcessResult> _git(List<String> args) =>
+      handoffProcess('git', args, cwd: root, within: kHandoffCommandMost);
+
+  List<String> _lines(ProcessResult r) {
+    if (r.exitCode != 0) throw StateError('git: ${r.stderr}');
+    return const LineSplitter().convert('${r.stdout}'.trim());
+  }
+
+  @override
+  Future<List<String>> develop(int most) async {
+    _lines(
+      await _git(<String>[
+        'fetch',
+        '-q',
+        '--no-tags',
+        'origin',
+        '+refs/heads/develop:refs/remotes/origin/develop',
+      ]),
+    );
+    return _lines(
+      await _git(<String>[
+        'rev-list',
+        '--first-parent',
+        '--max-count=$most',
+        'refs/remotes/origin/develop',
+      ]),
+    );
+  }
+
+  @override
+  Future<String?> full(String commit) async {
+    final ProcessResult r = await _git(<String>[
+      'rev-parse',
+      '--verify',
+      '-q',
+      '$commit^{commit}',
+    ]);
+    return r.exitCode == 0 ? '${r.stdout}'.trim() : null;
+  }
+
+  @override
+  Future<bool> within(String a, String b) async =>
+      (await _git(<String>['merge-base', '--is-ancestor', a, b])).exitCode == 0;
+
+  @override
+  Future<List<String>> merges(String from, String to) async => _lines(
+    await _git(<String>[
+      'log',
+      '--first-parent',
+      '--format=%H %s',
+      '$from..$to',
+    ]),
+  );
+}
+
 Future<String> _gh(List<String> args) async {
   final ProcessResult r = await runGh(
     args,
@@ -895,7 +962,44 @@ Future<HandoffOutcome> _act(
         step: kHandoffCommandMost,
       );
     case 'release':
-      return cloudRelease(repo: repo, channel: ask.args[1], gh: _gh);
+      return cloudRelease(
+        repo: repo,
+        channel: ask.args[1],
+        needs: ask.args.sublist(2),
+        gh: _gh,
+        git: _ReleaseGit(root),
+        stateOf: (String sha) async {
+          final ProcessResult r = await handoffProcess(
+            Platform.isWindows ? 'python' : 'python3',
+            <String>[
+              'tool/release_promote.py',
+              'ready',
+              sha,
+              '--channel=${ask.args[1]}',
+            ],
+            cwd: root,
+            env: <String, String>{'GITHUB_REPOSITORY': repo},
+            within: kHandoffCommandMost,
+          );
+          if (r.exitCode != 0) {
+            throw StateError('release_promote.py ready $sha: ${r.stderr}');
+          }
+          final Map<Object?, Object?> said =
+              jsonDecode('${r.stdout}') as Map<Object?, Object?>;
+          return (
+            gate: said['gate']! as String,
+            packages: said['packages']! as String,
+          );
+        },
+        clear: () async {
+          final HandoffOutcome o = await _run('node', <String>[
+            'tool/ci_queue.mjs',
+            'sweep',
+          ], root);
+          if (o.state != 'done') throw StateError(o.note);
+          return o.note;
+        },
+      );
     case 'delete-branch':
       final String branch = ask.args[1];
       final Object? ref = jsonDecode(
@@ -1067,7 +1171,9 @@ Never _usage(String why) {
     '$why\n'
     'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
     'itest <PR> <integration_test/..._test.dart...> | '
-    'delete-branch <claude/...> | release <beta|formal|resume-debug> | '
+    'delete-branch <claude/...> | '
+    'release <beta|formal> [<PR or commit it must have>...] | '
+    'release resume-debug | '
     'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
     'serve\n'
     'or one of these, a text given as a file:\n'

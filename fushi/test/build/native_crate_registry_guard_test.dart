@@ -846,8 +846,8 @@ void main() {
           if (android) {
             final String abis = setup['with']['abis'] as String;
             expect(abis, switch (job.file) {
-              'release.yml' =>
-                r"${{ steps.channel.outputs.build_debug_channel_apk == 'true' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}",
+              // 一台一个 ABI，由 channel 步骤定（release_workflow_diagnostics_guard_test 钉它的值）。
+              'release.yml' => r'${{ steps.channel.outputs.abi }}',
               'main.yml' => 'arm64-v8a',
               'build-multiplatform.yml' => 'x86_64',
               _ => isNotEmpty,

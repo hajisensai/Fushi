@@ -52,7 +52,8 @@ void main() {
     expect(workflow, contains('actions: write'));
     // 进了发布组必然被 pending 住。自己的组只让排队中的旧一次被新一次取代。
     expect(workflow, isNot(contains('fushi-release-')));
-    expect(workflow, contains('WORKFLOWS: release.yml release-desktop.yml'));
+    // 桌面那轮过了发包门才开始编，再年轻也不撤。
+    expect(workflow, matches(r'\n +WORKFLOWS: release\.yml\n'));
     expect(workflow, contains("SUPERSEDE_WINDOW_MINUTES: '8'"));
     expect(workflow, contains("SUPERSEDE_MAX_ELAPSED_MINUTES: '10'"));
     expect(workflow, contains("SUPERSEDE_MAX_GAP_MINUTES: '30'"));

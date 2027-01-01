@@ -3,7 +3,7 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/ci_workflows.dart';
 import '../helpers/workflow_yaml.dart';
 
-/// 守卫：正式版发布后自动把 `main` 同步成 `develop` 的那一步（2026-09-08 用户要求）。
+/// 守卫：正式版发布后自动把发出去的那个提交合进 `main` 的那一步（2026-09-08 用户要求）。
 ///
 /// 不变式：
 /// 1. 只在 `release.yml` 有这一步，`release-desktop.yml` 没有——两条正式版 workflow 并行，
@@ -44,6 +44,10 @@ void main() {
         "github.ref_name != 'main'",
       ]),
     );
+    // 发的不一定是 develop 顶端（fushi-handoff release 可以点名要哪些改动），合进 main 的
+    // 必须是用户拿到的那个提交。
+    expect(sync['env']['RELEASED'], r'${{ github.sha }}');
+    expect(sync['run'], isNot(contains('origin/develop')));
     expect(sync['env']['GITHUB_TOKEN'], r'${{ secrets.GITHUB_TOKEN }}');
     expect(
       publish.stepIndex(stepName),
@@ -65,8 +69,8 @@ void main() {
     expect(body, contains('::error title=main sync failed::'));
     expect(
       body,
-      contains('merge-base --is-ancestor origin/develop HEAD'),
-      reason: 'develop 已在 main 里时要幂等跳过，不能空合并',
+      contains(r'merge-base --is-ancestor "$RELEASED" HEAD'),
+      reason: '发的提交已在 main 里时要幂等跳过，不能空合并',
     );
     expect(
       RegExp(r'push[^\n]*(--force|-f\b|\+refs/heads/main)').hasMatch(body),

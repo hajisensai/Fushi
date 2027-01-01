@@ -191,12 +191,17 @@ def pick_run(runs: Sequence[dict]) -> Optional[dict]:
     return max(runs, key=lambda r: r.get("updated_at") or "")
 
 
+def job_key(name: str) -> str:
+    """The workflow job that [name] of the jobs API belongs to. A reusable build
+    is ``<caller> / <callee>``, a leg of a matrix ``<job> (<values>)``; both at
+    once: ``build (combined) / build`` is ``build``."""
+    return re.sub(r" \(.*\)$", "", name.partition(" / ")[0])
+
+
 def jobs_state(jobs: Sequence[dict], names: Sequence[str]) -> Optional[str]:
     """Platform state from the run's jobs; None = jobs say nothing (fall back
     to the run-level state)."""
-    # Reusable builds appear as "<caller> / <callee>" in the jobs API.
-    # Match the caller exactly, including older runs with inline jobs.
-    rel = [j for j in jobs if (j.get("name") or "").partition(" / ")[0] in names]
+    rel = [j for j in jobs if job_key(j.get("name") or "") in names]
     if not rel:
         return None
     for j in rel:
@@ -375,7 +380,9 @@ def fetch_runs(api: GitHubApi, repo: str, workflow: str) -> List[dict]:
     runs = data.get("workflow_runs") if isinstance(data, dict) else None
     out = []
     for r in runs or []:
-        if r.get("event") != "push":
+        # All skipped: the run a push makes of release-desktop.yml before
+        # release.yml starts it (tool/release_desktop_start.py). It is no build.
+        if r.get("event") != "push" or r.get("conclusion") == "skipped":
             continue
         out.append({
             "id": r.get("id"),

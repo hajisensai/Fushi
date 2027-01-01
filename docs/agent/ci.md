@@ -98,7 +98,7 @@ Linux 静态 torrent bridge。规则：
   `bash .github/actions/native-store-names/names.sh linux`。构建开始读新目录时把它加进
   names.sh 的路径表。
 - **每份 PR 门读的件在 develop 上都有生产方**：与发布同名的件（Windows 五样、macOS p2p、
-  iOS p2p）由 `release-desktop.yml` 在 develop push 上存；PR 专用变体（三平台 anki-sync
+  iOS p2p）由 `release-desktop.yml` 在 develop push 上存（要编桌面的提交才有）；PR 专用变体（三平台 anki-sync
   debug、Linux p2p / 静态 torrent bridge）由 `native-cache-warm.yml` 在 develop push（改到
   输入时，按平台只起需要的 runner）与每日 schedule（补 runner 镜像换代）上 restore → 未命中才
   编 → 跑与 PR 门同一套校验 → 存。build-multiplatform 在 develop 上只有夜间派发的整轮（见下节），
@@ -214,7 +214,8 @@ Linux 静态 torrent bridge。规则：
 **不饿死**：
 
 - 普通 push workflow：占着组的那次不会被新 push 打断，必定跑到底；它结束时等着的就是当时最新的提交。任一提交最多等「正在跑的剩余时间 + 自己一轮」就有一个不旧于它的结果，与合入频率无关。
-- 发布（`release.yml` / `release-desktop.yml`）另有一条「很年轻的旧 run 让位给新提交」（开跑不足 8 分钟，`tool/cancel_superseded_runs.sh`）。只有这一条时，合入间隔一直短于 8 分钟就会一直取消下去。所以加了上限：距上一次真正跑完的 push run 超过 30 分钟就不再取消任何一条，之后占着组的那条跑到底。两次跑完之间最多是「30 分钟 + 一整轮（含它自己等机器）」。
+- **桌面发布轮跟着 `release.yml`**（2027-01-01）：push 建的那条 `release-desktop.yml` run 第一次全部跳过，这个提交过了发包门，`release.yml` 的 `mark-publishable` 才把它重跑起来编。桌面自己排队，不占 `release.yml` 的组，见 [release.md](release.md#发版速度与-main-同步)。
+- 发布（`release.yml`；桌面那轮不撤）另有一条「很年轻的旧 run 让位给新提交」（开跑不足 8 分钟，`tool/cancel_superseded_runs.sh`）。只有这一条时，合入间隔一直短于 8 分钟就会一直取消下去。所以加了上限：距上一次真正跑完的 push run 超过 30 分钟就不再取消任何一条，之后占着组的那条跑到底。两次跑完之间最多是「30 分钟 + 一整轮（含它自己等机器）」。
 - 发包门没变：只认 `release-gate`=success，被取代的提交没有这个状态，也就不发包。
 
 **PR 上谁默认跑**（守卫 `workflow_queue_policy_guard_test.dart` 里的表，新增 PR workflow 不登记就红）：
@@ -223,7 +224,7 @@ Linux 静态 torrent bridge。规则：
 |---|---|---|
 | 每条 PR | `main.yml`、`history-guard.yml`（历史 / 密钥 / dart 与 rust 格式合成一个 job）、`pr-merge-gate.yml`（名单内作者跳过，不占机器） | 只许 Linux 机器 |
 | 改到自己的输入才跑 | `ci-config-gate` / `server-gate` / `server-docker` / `leaderboard-worker` / `rwkv-train` / `native-*-gate` | 不许写 `fushi/**`、`**.dart` 这种几乎每条 PR 都命中的路径 |
-| `full-ci` 标签或进 `main` | `build-multiplatform`、`golden-tests`，以及 `main.yml` 的 16 片全量 | 合并后分别由 `release-desktop.yml`（加夜间整轮）、自己的 develop push、`release.yml` 覆盖 |
+| `full-ci` 标签或进 `main` | `build-multiplatform`、`golden-tests`，以及 `main.yml` 的 16 片全量 | 合并后分别由 `release-desktop.yml`（只编 `release.yml` 轮到的提交，加夜间整轮）、自己的 develop push、`release.yml` 覆盖 |
 | 关闭时 | `cache-cleanup` | 只管没合入就关掉的同仓 PR |
 
 标签在推送时读，打完要再推一次或手动 dispatch。
@@ -356,7 +357,7 @@ macOS 32 次、iOS 25 次、linux-server 95 次（此前每个 job 都是 237 �
 
 - **push（main）与手动 `workflow_dispatch` 行为不变**：整轮全开。Android appSmoke 仍只在人手动
   dispatch 时跑。
-- **兜底**：① 编译 / 链接——`release-desktop.yml` 在每次 develop push 上就做 Windows / macOS / iOS
+- **兜底**：① 编译 / 链接——`release-desktop.yml` 在 `release.yml` 轮到的每个 develop 提交上做（只改测试的除外，排队时只留最新的） Windows / macOS / iOS
   的 release 构建，被路径门跳过的「只改 Dart 的 PR」合进 develop 后照样被编一遍；② appSmoke、
   debug 配置构建与 FFI 真调用测试只在 build-multiplatform 里——它的 `schedule` 每晚（UTC 18:41）
   在默认分支 develop 上整轮跑一次（Android appSmoke 除外，仍只在手动 dispatch 时跑）。2026-11-25

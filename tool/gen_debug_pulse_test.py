@@ -202,6 +202,19 @@ class PureTest(unittest.TestCase):
             self.assertEqual(gp.jobs_state(
                 [job(f"{build} / {build}", "completed", "failure")], keys), "failed", platform)
             self.assertIsNone(gp.jobs_state([job(f"other / {build}", "completed", "failure")], keys))
+            self.assertEqual(gp.jobs_state(
+                [job(f"{build} (combined) / build", "completed", "failure")], keys), "failed", platform)
+
+    def test_job_names_are_those_of_the_workflows(self) -> None:
+        for platform, names in gp.PLATFORM_JOBS.items():
+            self.assertLessEqual(set(names), set(workflow_jobs(gp.PLATFORM_WORKFLOWS[platform])))
+        self.assertIn(gp.TESTFLIGHT_JOB, workflow_jobs(gp.TESTFLIGHT_WORKFLOW))
+
+    def test_a_push_run_that_was_not_started_is_no_build(self) -> None:
+        rows = [{"id": n, "event": "push", "status": "completed", "conclusion": c} for n, c in
+                enumerate(("skipped", "success", "cancelled"))]
+        api = type("Api", (), {"get": lambda _, path: {"workflow_runs": rows}})()
+        self.assertEqual([r["id"] for r in gp.fetch_runs(api, "o/r", "release-desktop.yml")], [1, 2])
 
     def test_pick_run_prefers_live(self) -> None:
         old_live = run("release.yml", "a", "in_progress", None, updated="2026-01-01")

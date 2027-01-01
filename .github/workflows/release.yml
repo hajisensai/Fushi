@@ -1,5 +1,9 @@
 name: Build Release APK
 
+# 手动发测试版 / 正式版的那一轮叫 Release beta / Release formal：接口不给 dispatch 的输入，tool/ci_queue.mjs
+# 靠这个名字给它让机器。别的 run 是空白，GitHub 照旧用提交标题。
+run-name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.channel != 'debug' && github.event.inputs.build_only != 'true' && format('Release {0}', github.event.inputs.channel) || '' }}
+
 on:
   # TODO-1208: docs-only / repo-chore pushes (docs/**, *.md, board files) should
   # not fire the full ~49m release build. Scope the PUSH trigger to build-relevant
@@ -25,7 +29,7 @@ on:
       - 'fushi/**'
       - 'packages/**'
       # 发包门：桌面 / Apple 包只在本 workflow 的 tests 于同一提交全绿后才外发，所以能触发
-      # release-desktop.yml 的路径这里都要有（守卫 release_gate_guard_test.dart 逐条对账）。
+      # tool/release_desktop_start.py 的路径这里都要有：桌面构建由本 workflow 开起来（守卫 release_workflow_path_filter_guard_test.dart）。
       - 'native/**'
       - 'ci/**'
       - 'third_party/**'
@@ -61,6 +65,9 @@ on:
       - '.github/actions/build-mihon-macos/**'
       - '.github/actions/setup-fushi-*/**'
       - 'tool/release_gate.py'
+      - 'tool/release_desktop_start.py'
+      - 'tool/release_promote.py'
+      - 'tool/release_relabel.py'
       - 'tool/notarize_submit.sh'
       - 'tool/mihon/**'
       - 'tool/ffmpeg-unified/**'
@@ -161,6 +168,13 @@ jobs:
     # app 全量单测门，与发包无关，暂停期间照跑。恢复 = 删变量或改成别的值。
     # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/release.md「暂停调试版自动发布」。
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    # 一台一个 ABI。调试版只发 arm64（combined）；测试版把 combined 转正（或现编），另外两种 ABI 平时不编、
+    # 这一刻才编，三台同时跑；正式版三个都拿同一提交的测试版转正。同在 build 这个 job 里：少一个 ABI 就不发安卓，也拿不到
+    # 发包门的章。守卫：fushi/test/build/release_promote_wiring_guard_test.dart。
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON((github.event_name == 'push' || github.event.inputs.channel == 'debug') && '["combined"]' || '["combined", "armeabi-v7a", "x86_64"]') }}
     permissions:
       contents: write
       actions: read
@@ -168,6 +182,7 @@ jobs:
     uses: ./.github/workflows/_build-android.yml
     with:
       mode: release
+      part: ${{ matrix.part }}
     secrets:
       ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
       DANDANPLAY_APP_ID: ${{ secrets.DANDANPLAY_APP_ID }}
@@ -273,6 +288,31 @@ jobs:
       with:
         name: fushi-${{ steps.channel.outputs.channel }}-apk-${{ github.sha }}
         path: fushi/build/release-artifacts
+
+    - name: Download the APKs of the other ABIs
+      if: ${{ success() && steps.channel.outputs.channel != 'debug' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: fushi-${{ steps.channel.outputs.channel }}-apk-${{ github.sha }}-*
+        merge-multiple: true
+        path: fushi/build/release-artifacts
+
+    # 三个 ABI 来自三台机器：少一个就整个不发，不许放出缺平台的正式 / 测试版。
+    - name: Gather the APKs of all three ABIs
+      if: ${{ success() && steps.channel.outputs.channel != 'debug' }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        VERSION: ${{ steps.channel.outputs.build_version_name }}
+      run: |
+        set -euo pipefail
+        cd fushi/build/release-artifacts
+        for abi in arm64-v8a armeabi-v7a x86_64; do
+          [ -s "fushi-$VERSION-$abi.apk" ] || { echo "::error title=ABI missing::no fushi-$VERSION-$abi.apk"; exit 1; }
+        done
+        [ "$(ls -1 | wc -l)" = 3 ] || { ls -l; echo '::error title=Unexpected file::expected three APKs'; exit 1; }
 
     - name: Upload APKs to GitHub Release event
       if: ${{ success() && github.event_name == 'release' }}
@@ -579,6 +619,8 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         REPO: ${{ github.repository }}
         RELEASE_TAG: ${{ steps.channel.outputs.tag }}
+        # 合进 main 的是发出去的那个提交，不是 develop 顶端：发的不一定是顶端，构建期间也会有新合入。
+        RELEASED: ${{ github.sha }}
       run: |
         set -euo pipefail
         WORK="$(mktemp -d)"
@@ -587,27 +629,26 @@ jobs:
         git -C "$WORK" config user.name 'github-actions[bot]'
         git -C "$WORK" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
         for attempt in 1 2 3; do
-          git -C "$WORK" fetch -q --no-tags origin +refs/heads/develop:refs/remotes/origin/develop +refs/heads/main:refs/remotes/origin/main
+          git -C "$WORK" fetch -q --no-tags origin "$RELEASED" +refs/heads/main:refs/remotes/origin/main
           git -C "$WORK" checkout -q -B main origin/main
-          DEVELOP="$(git -C "$WORK" rev-parse --short origin/develop)"
-          if git -C "$WORK" merge-base --is-ancestor origin/develop HEAD; then
-            echo "main already contains develop ($DEVELOP); nothing to sync."
+          if git -C "$WORK" merge-base --is-ancestor "$RELEASED" HEAD; then
+            echo "main already contains $RELEASED; nothing to sync."
             exit 0
           fi
-          if ! git -C "$WORK" merge --no-ff -X theirs -m "Merge develop into main for ${RELEASE_TAG} (formal release)" origin/develop; then
+          if ! git -C "$WORK" merge --no-ff -X theirs -m "Merge develop into main for ${RELEASE_TAG} (formal release)" "$RELEASED"; then
             git -C "$WORK" merge --abort || true
-            echo "::error title=main sync failed::develop 合不进 main（-X theirs 解不了的冲突）。main 上不该有 develop 没有的实质改动，请人工合并。"
+            echo "::error title=main sync failed::$RELEASED 合不进 main（-X theirs 解不了的冲突）。main 上不该有 develop 没有的实质改动，请人工合并。"
             exit 1
           fi
           if git -C "$WORK" push -q origin HEAD:refs/heads/main; then
-            echo "main -> $(git -C "$WORK" rev-parse --short HEAD) (develop $DEVELOP, attempt $attempt)"
+            echo "main -> $(git -C "$WORK" rev-parse --short HEAD) (released $RELEASED, attempt $attempt)"
             exit 0
           fi
           echo "push rejected (attempt $attempt); main moved underneath us, re-fetching and re-merging..."
           git -C "$WORK" reset -q --hard
           sleep "$attempt"
         done
-        echo "::error title=main sync failed::推 main 三次都被拒（有人同时在推 main）。请人工把 develop 合进 main。"
+        echo "::error title=main sync failed::推 main 三次都被拒（有人同时在推 main）。请人工把 $RELEASED 合进 main。"
         exit 1
 
   # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
@@ -1024,9 +1065,13 @@ jobs:
     needs: [build, tests]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 脚本最多等一分钟，每次请求限一分钟；超时会记成「取消」而不是红，所以留足。
+    timeout-minutes: 10
     permissions:
+      contents: read
       statuses: write
+      # 重跑同一提交的 release-desktop.yml。放在这个 job：它不编译，也不跑第三方代码。
+      actions: write
     steps:
     - name: Mark this commit as publishable
       if: ${{ success() }}
@@ -1040,6 +1085,23 @@ jobs:
           -f state=success -f context=release-gate \
           -f "description=release.yml tests all green; packages of this commit may be published" \
           -f "target_url=$RUN_URL"
+    # 过了门的提交这时才编桌面包（push 时它的 release-desktop.yml 只建了个空的 run），红的提交不占机器。
+    # 调试版暂停时走不到这里（build 跳过，本 job 也跳过）；正好卡在暂停前后的，那条 run 再空跑几秒，无害。
+    # 门已经写好：下面两步红了只表示桌面包没开始编，不影响它；重跑本 job 就是再开一次。
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      if: ${{ success() && github.event_name == 'push' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        sparse-checkout: tool/release_desktop_start.py
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+    - name: Start the desktop builds of this commit
+      if: ${{ success() && github.event_name == 'push' }}
+      env:
+        FUSHI_CI_EFFECT: store
+        GH_TOKEN: ${{ github.token }}
+      run: python3 tool/release_desktop_start.py
 
   # 耗时表续命（fushi/tool/test_flow/suite_timings.dart）：develop 每次 push 的全量把「本轮分片用的表
   # + 本轮 unit-test-events-*」合成新表，传成 suite-timings 产物，下一轮 main.yml plan / 本 workflow 的

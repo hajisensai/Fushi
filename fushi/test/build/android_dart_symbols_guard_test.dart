@@ -58,23 +58,16 @@ void main() {
       expect(stash, greaterThan(build), reason: '要在 flutter build 之后收');
     });
 
-    test('逐 ABI 出包在循环里每次 build 之后收本次 platform 的符号', () {
+    test('分 ABI 出包在 build 之后收本次 platform 的符号', () {
       final String s = steps.stepRun('Build release APK (split per ABI)');
-      final int loop = s.indexOf(
-        'for platform in android-arm android-arm64 android-x64; do',
-      );
       final int build = s.indexOf(
         'flutter --verbose build apk --split-per-abi --release --target-platform "\$platform"',
       );
       final int stash = s.indexOf(
         'bash tool/android_dart_symbols.sh stash "\$platform"',
       );
-      final int done = s.indexOf('\ndone\n', loop);
-      expect(loop, isNonNegative);
-      expect(build, greaterThan(loop));
-      // 换 target-platform 重编会清掉上一个 ABI 的中间产物：放到循环外只剩最后一个 ABI。
+      expect(build, isNonNegative);
       expect(stash, greaterThan(build));
-      expect(stash, lessThan(done), reason: 'stash 必须在 for 循环体内');
     });
 
     test('每条 release 出包命令都有对应 stash（新增出包命令别漏）', () {
@@ -127,7 +120,8 @@ void main() {
       expect(s['uses'], startsWith('actions/upload-artifact@'));
       expect(
         s['with']['name'],
-        r'android-dart-symbols-${{ steps.channel.outputs.release_sequence }}',
+        r"android-dart-symbols-${{ steps.channel.outputs.release_sequence }}"
+        r"${{ inputs.part != 'combined' && format('-{0}', inputs.part) || '' }}",
       );
       expect(s['with']['path'], 'fushi/build/android-dart-symbols/');
       expect(s['continue-on-error'], isTrue);

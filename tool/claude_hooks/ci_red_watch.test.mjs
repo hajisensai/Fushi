@@ -58,6 +58,17 @@ test('a commit is red from its first failed job on, and only its newest runs cou
   assert.equal(active, true);
 });
 
+test('desktop builds that did not start are a red of their commit, though its tests are green', async () => {
+  for (const conclusion of ['failure', null]) {
+    const api = fake({
+      'actions/runs?head_sha=S': { workflow_runs: [run(1, conclusion, { name: 'release' }), run(2, 'skipped')] },
+      'actions/runs/1/jobs': { jobs: [job('tests', 'success'), job('mark-publishable', 'failure')] },
+      'commits/S/status': { statuses: [] },
+    });
+    assert.deepEqual((await checksOf(api, 'S')).reds.map((red) => red.jobs), [['mark-publishable']]);
+  }
+});
+
 test('a merge is not blamed for what was red on develop before it', async () => {
   const api = fake({
     'actions/workflows/1/runs': { workflow_runs: [run(1, 'failure'), run(9, 'failure', { created_at: '2026-12-30T00:00:00Z' })] },

@@ -64,7 +64,8 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
-          WORKFLOWS: release.yml release-desktop.yml
+          WORKFLOWS: release.yml
+          # 不判 release-desktop.yml：它过了发包门才开始编，撤了那个提交就没有包可发。
           SUPERSEDE_WINDOW_MINUTES: '8'
           SUPERSEDE_MAX_ELAPSED_MINUTES: '10'
           SUPERSEDE_MAX_GAP_MINUTES: '30'

@@ -83,9 +83,41 @@ jobs:
         shell: pwsh
         run: ./tool/check_release_policy.ps1
 
+      - name: Resolve desktop release channel
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        id: channel
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/resolve-desktop-channel
+
+      # 发正式 / 测试版：同一提交已经编好的包（正式版先用发过的测试版，再是 develop push 的），换个版本名就是要发的。取到了就跳过
+      # 下面所有编译步骤，从签名开始照常走；取不到（没编好、过期、自定标签……）hit=false，照旧现编。
+      # 只认本仓库同一提交的这两种 run，判据见 tool/release_promote.py；发包门在发布 job，两条路都过。
+      - name: Take the develop packages of this commit
+        id: promote
+        if: ${{ !cancelled() && steps.channel.outcome == 'success' && inputs.mode == 'release' && github.event_name != 'push' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: read
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.channel.outputs.build_version_name }}
+          SEQUENCE: ${{ steps.channel.outputs.release_sequence }}
+          CAN_SIGN: ${{ secrets.CERTUM_OTP_URI != '' }}
+        run: |
+          set -euo pipefail
+          # 换名后 fushi.exe 的旧签名作废。没有证书补不上，会发出「别的都签了、主程序没签」的包；
+          # 现编出来的至少和这份密钥配置一直以来的一样。
+          if [ "$CAN_SIGN" != true ]; then
+            echo "::notice title=Compiling::windows: no certificate to sign the renamed package with"
+            exit 0
+          fi
+          py=python3
+          python3 -c '' >/dev/null 2>&1 || py=python
+          "$py" tool/release_promote.py windows --version "$VERSION" --sequence "$SEQUENCE"
+
       # Windows 仅缓存 pub，避免为每个 PR 重复保存整个 Flutter SDK。
       - uses: ./.github/actions/setup-fushi-flutter
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: flutter
         env:
           FUSHI_CI_EFFECT: none
@@ -96,24 +128,17 @@ jobs:
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
-        if: ${{ success() }}
+        if: ${{ success() && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         env:
           FUSHI_CI_EFFECT: none
         with:
           purpose: windows
 
-      - name: Resolve desktop release channel
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
-        id: channel
-        env:
-          FUSHI_CI_EFFECT: none
-        uses: ./.github/actions/resolve-desktop-channel
-
       # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
       # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
       # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
       - name: Provide baked-in secret stubs
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: secrets
         env:
           FUSHI_CI_EFFECT: none
@@ -164,7 +189,7 @@ jobs:
       # torrent / p2p / mihon / galgame / anki-sync release 由 develop 上的 release-desktop
       # 存、PR 门直接复用；PR 专用的 anki-sync debug 由 native-cache-warm.yml 预存。
       - name: Resolve native artifact store names
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (inputs.mode == 'pr' || steps.promote.outputs.hit != 'true') }}
         id: native_store
         env:
           FUSHI_CI_EFFECT: none
@@ -437,7 +462,7 @@ jobs:
       # DWARF 的 ELF（build-id 与包里一致），包里的 app.so 与 app 内的 Dart 栈格式都不变——
       # 不用 --split-debug-info（它连带 --dwarf-stack-traces，诊断归因会退化，同 Android 口径）。
       - name: Prepare Windows Dart symbols directory
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' && steps.promote.outputs.hit != 'true' }}
         id: symbols_dir
         env:
           FUSHI_CI_EFFECT: none
@@ -987,7 +1012,7 @@ jobs:
       # fushi/test/build/windows_installer_payload_guard_test.dart 把这里和加载器都对到登记表上，
       # 登记表里 Windows 必需、由 CMake 从源码编进包的库漏列一个就红）。
       - name: Verify Windows installer payload has the core runtime
-        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && (steps.promote.outputs.hit == 'true' || steps.windows_build.outcome == 'success') && inputs.mode == 'release' }}
         env:
           FUSHI_CI_EFFECT: none
         shell: pwsh
@@ -1101,7 +1126,7 @@ jobs:
       # 换成我们的，那是倒退不是补齐。
       - name: Sign Windows bundle binaries
         id: sign_bundle
-        if: ${{ !cancelled() && steps.ssd_connect.outcome == 'success' && steps.windows_build.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.magpie_bundle.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.shell_thumbs_bundle.outcome == 'success' && steps.cli_bundle.outcome == 'success' && steps.crt_bundle.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.ssd_connect.outcome == 'success' && (steps.promote.outputs.hit == 'true' || (steps.windows_build.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.magpie_bundle.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.shell_thumbs_bundle.outcome == 'success' && steps.cli_bundle.outcome == 'success' && steps.crt_bundle.outcome == 'success')) && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
         shell: pwsh
         env:
           FUSHI_CI_EFFECT: none
@@ -1114,7 +1139,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "bundle 签名失败，退出码 $LASTEXITCODE" }
 
       - name: Compile installer (Inno Setup)
-        if: ${{ !cancelled() && steps.signcheck.outcome == 'success' && steps.windows_build.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.magpie_bundle.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.shell_thumbs_bundle.outcome == 'success' && steps.cli_bundle.outcome == 'success' && steps.crt_bundle.outcome == 'success' && (steps.signcheck.outputs.have != 'true' || steps.sign_bundle.outcome == 'success') && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.signcheck.outcome == 'success' && (steps.promote.outputs.hit == 'true' || (steps.windows_build.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.magpie_bundle.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.shell_thumbs_bundle.outcome == 'success' && steps.cli_bundle.outcome == 'success' && steps.crt_bundle.outcome == 'success')) && (steps.signcheck.outputs.have != 'true' || steps.sign_bundle.outcome == 'success') && inputs.mode == 'release' }}
         id: installer
         shell: pwsh
         env:

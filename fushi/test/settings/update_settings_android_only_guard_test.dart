@@ -94,7 +94,6 @@ void main() {
       final String workflow = workflowRuns(file);
       final YamlMap triggers = workflowYaml(file)['on'] as YamlMap;
       expect(triggers['push']['branches'], ['main', 'develop']);
-      expect(triggers['push']['paths'], isNotEmpty);
       expect(triggers.containsKey('release'), isTrue);
       expect(
         File('../.github/workflows/$file').readAsStringSync(),

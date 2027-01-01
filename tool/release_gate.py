@@ -6,7 +6,7 @@ the commit status `release-gate`=success once its whole test job is green, and
 release-desktop.yml runs this script before it publishes anything.
 
   * the commit has the status                      -> passed=true
-  * a release.yml run of the commit is unfinished  -> wait for it
+  * a release.yml run of it may still write that   -> wait for it
   * otherwise                                      -> passed=false
 
 On a push, passed=false ends green: a red test run is already red over there,
@@ -27,10 +27,12 @@ from typing import Any, Callable, Dict
 Api = Callable[[str], Any]
 
 CONTEXT = "release-gate"
+# The job of release.yml that writes it.
+SEAL_JOB = "mark-publishable"
 POLL_SECONDS = 60
 # A little under the job's timeout-minutes (180), so the reason gets printed.
 WAIT_SECONDS = 170 * 60
-# A push creates both runs at the same moment; the API may list one later.
+# A run started together with this one may be listed a little later.
 GRACE_SECONDS = 120
 
 
@@ -49,11 +51,21 @@ def sealed(api: Api, repo: str, sha: str) -> bool:
 
 
 def running(api: Api, repo: str, sha: str) -> bool:
-    """A release.yml run that can still write the status is unfinished."""
+    """A release.yml run can still write the status.
+
+    Its job says so, not the run, which goes on for other things after it. With
+    red tests the job is skipped, which ends it as well.
+    """
     runs = api(
         f"repos/{repo}/actions/workflows/release.yml/runs?head_sha={sha}&per_page=100"
     )["workflow_runs"]
-    return any(r["status"] != "completed" for r in runs)
+    for run in runs:
+        if run["status"] == "completed":
+            continue
+        jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+        if not any(j["name"] == SEAL_JOB and j["status"] == "completed" for j in jobs):
+            return True
+    return False
 
 
 def wait(

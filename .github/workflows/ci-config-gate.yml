@@ -137,6 +137,16 @@ jobs:
       - name: Release gate unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/release_gate_test.py
+      # 轮到一个提交时要不要、怎么开桌面构建；发正式 / 测试版直接用 develop 已编好的包。
+      - name: Release desktop start unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/release_desktop_start_test.py
+      - name: Release relabel unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/release_relabel_test.py
+      - name: Release promote unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/release_promote_test.py
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
