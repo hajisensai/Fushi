@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_anchored_sliver_list.dart'
     show FushiSliverCrossAxisGroup;
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -96,6 +97,9 @@ enum BookDetailCoverShape {
 
   /// 方形唱片（专辑 / 歌单 / 单曲）。
   album,
+
+  /// 正圆头像（艺人）。
+  artist,
 }
 
 class BookDetailLayout extends StatelessWidget {
@@ -107,6 +111,7 @@ class BookDetailLayout extends StatelessWidget {
     required this.actions,
     this.titleKey,
     this.subtitle,
+    this.byline,
     this.originalTitle,
     this.meta = const <BookDetailMeta>[],
     this.metaBadges = const <Widget>[],
@@ -116,10 +121,12 @@ class BookDetailLayout extends StatelessWidget {
     this.progress,
     this.synopsis,
     this.synopsisKey,
+    this.synopsisHeading,
     this.notices = const <Widget>[],
     this.stats,
     this.sections = const <Widget>[],
     this.aside = const <Widget>[],
+    this.asideUnderActions = false,
     this.actionsKey,
     this.coverMaterial = ShelfCoverMaterial.glossyBook,
     this.fab,
@@ -132,6 +139,9 @@ class BookDetailLayout extends StatelessWidget {
 
   /// 书名下的强调色一行（「第 24 卷 · 作者」）。
   final String? subtitle;
+
+  /// 代替 [subtitle] 的那一行（艺人名各自可点），拿到的是同一种字样。
+  final Widget Function(BuildContext context, TextStyle style)? byline;
   final String? originalTitle;
   final List<BookDetailMeta> meta;
 
@@ -160,6 +170,9 @@ class BookDetailLayout extends StatelessWidget {
   final String? synopsis;
   final Key? synopsisKey;
 
+  /// 非 null = 宽窗三栏时简介带着这个标题排在右栏最前；窄了仍在标题下面。
+  final String? synopsisHeading;
+
   /// 简介位置下面的提示条（没刮削、刷新失败、下载 / 识别进行中）。
   final List<Widget> notices;
 
@@ -171,6 +184,10 @@ class BookDetailLayout extends StatelessWidget {
 
   /// 右栏在阅读记录之后的区块。
   final List<Widget> aside;
+
+  /// 两栏时右栏内容接在左栏动作下面，而不是各区块之后：中栏是几千首的曲目表时，
+  /// 排在它后面等于没有。
+  final bool asideUnderActions;
 
   final Widget? fab;
   final ScrollController? controller;
@@ -193,7 +210,8 @@ class BookDetailLayout extends StatelessWidget {
       return BookDetailAsideBelow(
         below: switch (form) {
           _Form.three => false,
-          _Form.two => stats != null || aside.isNotEmpty,
+          _Form.two =>
+            !asideUnderActions && (stats != null || aside.isNotEmpty),
           // 手机上阅读记录排在各区块之前，只有 aside 在下面。
           _Form.phone => aside.isNotEmpty,
         },
@@ -235,7 +253,9 @@ class BookDetailLayout extends StatelessWidget {
     final double top = banner ? 204 : inset + 24;
     final double drop = banner ? _bannerHeight(form) - top + 28 : 0;
     final Widget? stats = this.stats;
-    final List<Widget> rail = <Widget>[?stats, ...aside];
+    final Widget? railSynopsis = three ? _railSynopsis() : null;
+    final List<Widget> rail = <Widget>[?stats, ?railSynopsis, ...aside];
+    final bool underActions = !three && asideUnderActions && rail.isNotEmpty;
 
     return SliverPadding(
       padding: EdgeInsets.fromLTRB(page, top, page, 0),
@@ -258,6 +278,11 @@ class BookDetailLayout extends StatelessWidget {
                     ),
                     const SizedBox(height: 24),
                     _controls(columns: three ? 2 : 1),
+                    if (underActions)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 28),
+                        child: _stack(rail, firstIndex: 2),
+                      ),
                   ],
                 ),
               ),
@@ -285,8 +310,8 @@ class BookDetailLayout extends StatelessWidget {
                     ),
                   ),
                 ),
-                ..._body(),
-                if (!three && rail.isNotEmpty)
+                ..._body(withSynopsis: railSynopsis == null),
+                if (!three && rail.isNotEmpty && !underActions)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.only(top: 32),
@@ -386,9 +411,35 @@ class BookDetailLayout extends StatelessWidget {
     );
   }
 
-  /// 简介 → 提示条 →（手机）阅读记录 → 各区块。
-  List<Widget> _body({int collapsedLines = 6, Widget? stats}) {
+  /// 右栏里的简介（[synopsisHeading]）；没有简介为 null。
+  Widget? _railSynopsis() {
+    final String? heading = synopsisHeading;
     final String? synopsis = this.synopsis?.trim();
+    if (heading == null || synopsis == null || synopsis.isEmpty) return null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        BookDetailSectionTitle(heading, top: 0),
+        _synopsisText(synopsis, collapsedLines: 6),
+      ],
+    );
+  }
+
+  Widget _synopsisText(String text, {required int collapsedLines}) =>
+      MediaDetailSynopsis(
+        key: synopsisKey,
+        text: text,
+        selectable: true,
+        collapsedLines: collapsedLines,
+      );
+
+  /// 简介 → 提示条 →（手机）阅读记录 → 各区块。
+  List<Widget> _body({
+    int collapsedLines = 6,
+    Widget? stats,
+    bool withSynopsis = true,
+  }) {
+    final String? synopsis = withSynopsis ? this.synopsis?.trim() : null;
     return <Widget>[
       if (synopsis != null && synopsis.isNotEmpty)
         SliverToBoxAdapter(
@@ -400,10 +451,8 @@ class BookDetailLayout extends StatelessWidget {
                 alignment: AlignmentDirectional.centerStart,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 720),
-                  child: MediaDetailSynopsis(
-                    key: synopsisKey,
-                    text: synopsis,
-                    selectable: true,
+                  child: _synopsisText(
+                    synopsis,
                     collapsedLines: collapsedLines,
                   ),
                 ),
@@ -487,6 +536,8 @@ class BookDetailLayout extends StatelessWidget {
     final FushiTypography type = context.fushiType;
     final String? subtitle = this.subtitle;
     final String? originalTitle = this.originalTitle;
+    final TextStyle subtitleStyle = (phone ? type.titleMedium : type.titleLarge)
+        .copyWith(fontWeight: FontWeight.w600, color: cs.primary);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -507,16 +558,12 @@ class BookDetailLayout extends StatelessWidget {
               style: type.bodyMedium.copyWith(color: cs.onSurfaceVariant),
             ),
           ),
-        if (subtitle != null && subtitle.isNotEmpty)
+        if (byline != null || (subtitle != null && subtitle.isNotEmpty))
           Padding(
             padding: EdgeInsets.only(top: phone ? 6 : 10),
-            child: FushiSelectableText(
-              subtitle,
-              style: (phone ? type.titleMedium : type.titleLarge).copyWith(
-                fontWeight: FontWeight.w600,
-                color: cs.primary,
-              ),
-            ),
+            child:
+                byline?.call(context, subtitleStyle) ??
+                FushiSelectableText(subtitle!, style: subtitleStyle),
           ),
         if (meta.isNotEmpty || metaBadges.isNotEmpty)
           Padding(
@@ -681,7 +728,7 @@ class _ActionTile extends StatelessWidget {
         color: cs.onSurface.withValues(alpha: alpha),
       ),
     );
-    return BookDetailTap(
+    final Widget tile = BookDetailTap(
       key: item.key,
       onTap: item.enabled && !item.busy ? item.onSelected : null,
       child: ConstrainedBox(
@@ -703,6 +750,8 @@ class _ActionTile extends StatelessWidget {
         ),
       ),
     );
+    final String? tooltip = item.tooltip;
+    return tooltip == null ? tile : FushiTooltip(message: tooltip, child: tile);
   }
 }
 
@@ -749,12 +798,14 @@ class _BookDetailCover extends StatefulWidget {
 }
 
 class _BookDetailCoverState extends State<_BookDetailCover> {
-  bool get _album => widget.shape == BookDetailCoverShape.album;
+  /// 固定 1:1 的封面（唱片 / 头像），不按原图比例。
+  bool get _square => widget.shape != BookDetailCoverShape.book;
+  bool get _round => widget.shape == BookDetailCoverShape.artist;
 
   @override
   Widget build(BuildContext context) {
     final ImageProvider? image = widget.image;
-    return image == null || _album
+    return image == null || _square
         ? _frame(context, null)
         : _CoverAspect(image: image, builder: _frame);
   }
@@ -762,13 +813,22 @@ class _BookDetailCoverState extends State<_BookDetailCover> {
   Widget _frame(BuildContext context, double? aspect) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 夹住极端比例：条漫长图、横版截图当封面时不能把整栏撑满或压成一条。
-    final double ratio = _album ? 1 : (aspect ?? 0.7).clamp(0.55, 1.4);
+    final double ratio = _square ? 1 : (aspect ?? 0.7).clamp(0.55, 1.4);
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: _album
+        shape: _round ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: _round
+            ? null
+            : _square
             ? FushiM3eShape.cardRadius
             : const BorderRadius.all(Radius.circular(FushiM3eShape.extraSmall)),
-        color: widget.framed ? cs.surface : null,
+        // 图还没解码出来时垫一层底：没有它，露出来的是下面那圈向内收的投影，看着像
+        // 封面比播放键窄一截。
+        color: widget.framed
+            ? cs.surface
+            : _square
+            ? FushiDesignTokens.of(context).surfaces.card
+            : null,
         boxShadow: shellRedesignActive(context)
             ? <BoxShadow>[
                 BoxShadow(
@@ -785,7 +845,9 @@ class _BookDetailCoverState extends State<_BookDetailCover> {
         child: AspectRatio(
           key: const ValueKey<String>('book-detail-poster'),
           aspectRatio: ratio,
-          child: _album
+          child: _round
+              ? ClipOval(child: SizedBox.expand(child: widget.child))
+              : _square
               ? ClipRRect(
                   borderRadius: FushiM3eShape.cardRadius,
                   child: SizedBox.expand(child: widget.child),

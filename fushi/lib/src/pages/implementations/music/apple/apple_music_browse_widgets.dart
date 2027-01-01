@@ -18,6 +18,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show LiquidOval;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
+import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
+    show kMusicRowColumnFlex, kMusicRowTitleFlex;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
@@ -196,7 +198,9 @@ class AppleMusicSongRow extends StatelessWidget {
     this.playing = false,
     this.separator = true,
     this.ordinal,
+    this.column,
     this.badges = const <Widget>[],
+    this.beforeDuration = const <Widget>[],
     this.durationText,
     this.trailing = const <Widget>[],
   });
@@ -210,7 +214,13 @@ class AppleMusicSongRow extends StatelessWidget {
 
   /// 非 null 时行首画序号（专辑曲目号 / 榜单名次）代替封面。
   final String? ordinal;
+
+  /// 标题右边单独的一列（专辑名），行够宽时调用方才给；空串照样占住这一列。
+  final String? column;
   final List<Widget> badges;
+
+  /// 时长左边的控件（MV 标）：只有部分行有，放在时长后面会把那几行的时长挤歪。
+  final List<Widget> beforeDuration;
   final String? durationText;
   final List<Widget> trailing;
 
@@ -264,6 +274,7 @@ class AppleMusicSongRow extends StatelessWidget {
                 child: Row(
                   children: <Widget>[
                     Expanded(
+                      flex: column == null ? 1 : kMusicRowTitleFlex,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -306,6 +317,23 @@ class AppleMusicSongRow extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (column case final String text) ...<Widget>[
+                      SizedBox(width: 8 * k),
+                      Expanded(
+                        flex: kMusicRowColumnFlex,
+                        child: Text(
+                          text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: appleMusicText(
+                            context,
+                            size: 12.5 * k,
+                            color: c.secondaryLabel,
+                          ),
+                        ),
+                      ),
+                    ],
+                    ...beforeDuration,
                     if (durationText case final String d
                         when d.isNotEmpty) ...<Widget>[
                       SizedBox(width: 8 * k),
