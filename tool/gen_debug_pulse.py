@@ -21,14 +21,14 @@ the network:
       * assets of the rolling debug release (``fushi-debug-rolling``): asset names
         ``fushi-<ver>-debug.<seq>[-<sha7>]-<platform>`` are the only record of
         which seqs are still downloadable;
-      * push runs of release.yml on develop: seq <-> sha for
+      * push runs of release.yml / release-desktop.yml on develop: seq <-> sha for
         builds whose asset names carry no sha7, the base of the oldest build
         (its predecessor was pruned from the rolling release), and per-platform
         "queued / building / built / failed / superseded" state, refined by the
-        run's jobs (the refresh runs INSIDE release runs, see
+        run's jobs while it is live (the refresh runs INSIDE release runs, see
         tool/publish_debug_pulse.sh, so the current run is always still live);
-      * whether a build reached TestFlight: the ``testflight`` job of its run
-        (cached through the previous file once true);
+      * whether a build reached TestFlight: the ``testflight`` job of its
+        release-desktop run (cached through the previous file once true);
       * PR metadata (title / author / labels / additions / deletions / mergedAt),
         cached through the previous ``debug-pulse-fushi.json`` so a steady-state
         run only asks for PRs merged since the last run.
@@ -65,10 +65,14 @@ SCHEMA = 1
 # both workflows and fails if they ever diverge from this constant.
 ROLLING_TAG = "fushi-debug-rolling"
 
-# The workflow a push to develop starts. It builds every platform: the desktop
-# and Apple ones by calling release-desktop.yml (its job DESKTOP_CALL).
-PUSH_WORKFLOW = "release.yml"
-DESKTOP_CALL = "desktop"
+# Release workflow -> platforms it ships. A platform's run state is read from
+# the workflow that builds it.
+PLATFORM_WORKFLOWS: Dict[str, str] = {
+    "android": "release.yml",
+    "windows": "release-desktop.yml",
+    "macos": "release-desktop.yml",
+    "ios": "release-desktop.yml",
+}
 PLATFORMS: Tuple[str, ...] = ("android", "windows", "macos", "ios")
 # Jobs whose outcome decides
 # whether a platform's package comes out of a run. Lets a refresh taken from
@@ -80,18 +84,20 @@ PLATFORM_JOBS: Dict[str, Tuple[str, ...]] = {
     "macos": ("macos", "publish"),
     "ios": ("ios", "publish"),
 }
+RELEASE_WORKFLOWS: Tuple[str, ...] = ("release.yml", "release-desktop.yml")
 # release-desktop.yml job (key, no `name:`) that uploads the signed IPA to
 # TestFlight. Whether a build reached TestFlight is read from THIS job's outcome,
 # never re-derived from a cadence rule: the cadence already changed once (the
 # 09-16 "seq % 3 == 0" rule was replaced on 2026-11-02 by "every develop push"),
 # and a copied rule silently goes stale.
+TESTFLIGHT_WORKFLOW = "release-desktop.yml"
 TESTFLIGHT_JOB = "testflight"
 
 MAX_BUILDS = 30
 # First-parent commits listed per build / pending before `truncated` is set.
 MAX_CHAIN = 300
-# One page of runs. 30 builds need well under 100 push runs
-# (superseded pending runs included); older runs only matter for the
+# One page of runs per workflow. 30 builds need well under 100 push runs per
+# workflow (superseded pending runs included); older runs only matter for the
 # base of the oldest build, which takes the newest successful one below it.
 RUNS_PER_WORKFLOW = 100
 PR_GRAPHQL_BATCH = 50
@@ -186,14 +192,10 @@ def pick_run(runs: Sequence[dict]) -> Optional[dict]:
 
 
 def job_key(name: str) -> str:
-    """The job of release.yml or release-desktop.yml that [name] of the jobs API
-    belongs to: ``build (combined) / build`` -> ``build``, ``desktop / windows /
-    windows`` -> ``windows``. A called workflow's job is ``<caller> / <job>``,
-    one of a matrix ``<job> (<values>)``."""
-    parts = name.split(" / ")
-    if parts[0] == DESKTOP_CALL and len(parts) > 1:
-        parts = parts[1:]
-    return re.sub(r" \(.*\)$", "", parts[0])
+    """The workflow job that [name] of the jobs API belongs to. A reusable build
+    is ``<caller> / <callee>``, a leg of a matrix ``<job> (<values>)``; both at
+    once: ``build (combined) / build`` is ``build``."""
+    return re.sub(r" \(.*\)$", "", name.partition(" / ")[0])
 
 
 def jobs_state(jobs: Sequence[dict], names: Sequence[str]) -> Optional[str]:
@@ -201,12 +203,6 @@ def jobs_state(jobs: Sequence[dict], names: Sequence[str]) -> Optional[str]:
     to the run-level state)."""
     rel = [j for j in jobs if job_key(j.get("name") or "") in names]
     if not rel:
-        # Nothing of this push goes into a desktop package: the call is skipped
-        # and the packages of an earlier build are still the newest ones.
-        if "publish" in names and any(
-            j.get("name") == DESKTOP_CALL and j.get("conclusion") == "skipped" for j in jobs
-        ):
-            return "none"
         return None
     for j in rel:
         if j.get("status") == "completed" and j.get("conclusion") in FAILED_CONCLUSIONS:
@@ -229,7 +225,7 @@ def jobs_state(jobs: Sequence[dict], names: Sequence[str]) -> Optional[str]:
 def testflight_uploaded(jobs: Sequence[dict]) -> bool:
     """The run's TestFlight upload job finished successfully."""
     return any(
-        job_key(j.get("name") or "") == TESTFLIGHT_JOB
+        j.get("name") == TESTFLIGHT_JOB
         and j.get("status") == "completed"
         and j.get("conclusion") == "success"
         for j in jobs
@@ -375,19 +371,22 @@ def fetch_rolling_assets(api: GitHubApi, repo: str) -> List[dict]:
     return list((rel or {}).get("assets") or []) if isinstance(rel, dict) else []
 
 
-def fetch_runs(api: GitHubApi, repo: str) -> List[dict]:
-    """Push runs of release.yml on develop (the debug channel), newest first."""
+def fetch_runs(api: GitHubApi, repo: str, workflow: str) -> List[dict]:
+    """Push runs of a release workflow on develop (the debug channel), newest first."""
     data = api.get(
-        f"/repos/{repo}/actions/workflows/{PUSH_WORKFLOW}/runs"
+        f"/repos/{repo}/actions/workflows/{workflow}/runs"
         f"?branch=develop&event=push&per_page={RUNS_PER_WORKFLOW}"
     )
     runs = data.get("workflow_runs") if isinstance(data, dict) else None
     out = []
     for r in runs or []:
-        if r.get("event") != "push":
+        # All skipped: the run a push makes of release-desktop.yml before
+        # release.yml starts it (tool/release_desktop_start.py). It is no build.
+        if r.get("event") != "push" or r.get("conclusion") == "skipped":
             continue
         out.append({
             "id": r.get("id"),
+            "workflow": workflow,
             "head_sha": r.get("head_sha") or "",
             "status": r.get("status") or "",
             "conclusion": r.get("conclusion"),
@@ -606,8 +605,8 @@ def build_report(
             sha = seqs.sha_on_chain(b["seq"])
         b["sha"] = sha
 
-    def runs_for(seq: int) -> List[dict]:
-        return [r for r in run_rows if r["seq"] == seq]
+    def runs_for(seq: int, workflow: str) -> List[dict]:
+        return [r for r in run_rows if r["seq"] == seq and r["workflow"] == workflow]
 
     jobs_cache: Dict[int, Optional[List[dict]]] = {}
 
@@ -624,17 +623,16 @@ def build_report(
                 jobs_cache[rid] = None
         return jobs_cache[rid]
 
-    def platform(p: str, has_asset: bool, run: Optional[dict], tip: bool = False) -> dict:
-        """Asset first; else the run, refined by its jobs: one run is every
-        platform, so its own state is not that of any of them. All green needs
-        no question, except at the [tip]: were the desktop ones built at all?"""
+    def platform(p: str, has_asset: bool, run: Optional[dict]) -> dict:
+        """Asset first; else the run, refined by its jobs while it is live or
+        did not succeed."""
         if has_asset or run is None:
             return platform_entry(has_asset, run)
         state = None
-        known = run.get("status") == "completed" and (
-            run.get("conclusion") in SUPERSEDED_CONCLUSIONS or (run.get("conclusion") == "success" and not tip)
+        needs_jobs = run.get("status") != "completed" or (
+            run.get("conclusion") not in ("success",) and run.get("conclusion") not in SUPERSEDED_CONCLUSIONS
         )
-        jobs = None if known else jobs_of(run)
+        jobs = jobs_of(run) if needs_jobs else None
         if jobs:
             state = jobs_state(jobs, PLATFORM_JOBS[p])
         return platform_entry(False, run, state)
@@ -642,13 +640,13 @@ def build_report(
     tf_cached = cached_testflight(previous)
 
     def testflight(b: dict) -> bool:
-        """The build's IPA reached TestFlight: its run's
+        """The build's IPA reached TestFlight: its release-desktop run's
         ``testflight`` job succeeded (no iOS package -> nothing to upload)."""
         if "ios" not in b["platforms"]:
             return False
         if b["seq"] in tf_cached:
             return True
-        jobs = jobs_of(pick_run(runs_for(b["seq"])))
+        jobs = jobs_of(pick_run(runs_for(b["seq"], TESTFLIGHT_WORKFLOW)))
         return bool(jobs) and testflight_uploaded(jobs)
 
     # 4. Contents: previous known build, else (oldest build) the newest
@@ -681,9 +679,8 @@ def build_report(
                 prs, direct, truncated = _contents(git, base_sha, b["sha"])
                 entry.update(baseSeq=base_seq, prs=prs, direct=direct, truncated=truncated)
                 referenced.extend(prs)
-        run = pick_run(runs_for(b["seq"]))
         entry["platforms"] = {
-            p: platform(p, p in b["platforms"], run)
+            p: platform(p, p in b["platforms"], pick_run(runs_for(b["seq"], PLATFORM_WORKFLOWS[p])))
             for p in PLATFORMS
         }
         builds_out.append(entry)
@@ -694,9 +691,18 @@ def build_report(
     if latest is not None and head_sha != latest["sha"] and (head_seq or 0) > latest["seq"]:
         prs, direct, truncated = _contents(git, latest["sha"], head_sha)
         referenced.extend(prs)
-        newer = [r["seq"] for r in run_rows if r["seq"] is not None and r["seq"] > latest["seq"]]
-        run = pick_run(runs_for(max(newer))) if newer else None
-        platforms = {p: platform(p, False, run, tip=True) for p in PLATFORMS}
+        platforms = {}
+        for p in PLATFORMS:
+            newer = [
+                r for r in run_rows
+                if r["workflow"] == PLATFORM_WORKFLOWS[p]
+                and r["seq"] is not None and r["seq"] > latest["seq"]
+            ]
+            run = None
+            if newer:
+                top = max(r["seq"] for r in newer)
+                run = pick_run([r for r in newer if r["seq"] == top])
+            platforms[p] = platform(p, False, run)
         pending = {
             "headSha": head_sha, "headSeq": head_seq, "prs": prs,
             "direct": direct, "truncated": truncated, "platforms": platforms,
@@ -771,7 +777,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"::warning title=Previous pulse unreadable::{err}", file=sys.stderr)
 
     assets = fetch_rolling_assets(api, args.repo)
-    runs = fetch_runs(api, args.repo)
+    runs: List[dict] = []
+    for wf in RELEASE_WORKFLOWS:
+        runs.extend(fetch_runs(api, args.repo, wf))
 
     report = build_report(
         repo=args.repo,

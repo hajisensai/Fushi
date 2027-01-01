@@ -2,8 +2,8 @@
 // conditions for a given event, so a guard can ask what a workflow does ("which
 // group is a closed PR in", "does a job run") instead of matching how it is
 // written. Covers what .github/workflows uses there: literals, context lookups
-// (`a.b.*.c`), `!`, `==`, `!=`, `&&`, `||`, parentheses, contains, startsWith,
-// format-free functions of the job status, and fromJSON of a literal. Anything
+// (`a.b.*.c`), `!`, `==`, `!=`, `>` of numbers, `&&`, `||`, parentheses, contains,
+// startsWith, format, functions of the job status, and fromJSON of a literal. Anything
 // else throws, so a new construct is noticed.
 import 'dart:convert';
 
@@ -103,7 +103,7 @@ class _Parser {
   }
 
   static final RegExp _token = RegExp(
-    r"'(?:[^']|'')*'|&&|\|\||==|!=|[!(),]|[A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*|\d+|\s+",
+    r"'(?:[^']|'')*'|&&|\|\||==|!=|[!(),>]|[A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*|\d+|\s+",
   );
 
   final String source;
@@ -146,6 +146,7 @@ class _Parser {
     final Object? left = _unary();
     if (_take('==')) return _equal(left, _unary());
     if (_take('!=')) return !_equal(left, _unary());
+    if (_take('>')) return (left! as num) > (_unary()! as num);
     return left;
   }
 
@@ -174,6 +175,10 @@ class _Parser {
       'success' => context['success()'] ?? true,
       'always' => true,
       'cancelled' || 'failure' => false,
+      'format' => _text(args[0]).replaceAllMapped(
+        RegExp(r'\{(\d+)\}'),
+        (Match m) => _text(args[int.parse(m[1]!) + 1]),
+      ),
       'fromJSON' => jsonDecode(args.single! as String),
       'startsWith' => _text(
         args[0],

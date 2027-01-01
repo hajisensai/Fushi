@@ -120,6 +120,8 @@ Map<String, Object?> _push(String sha, {String branch = 'develop'}) =>
       'ref': 'refs/heads/$branch',
       'ref_name': branch,
       'event': <String, Object?>{'after': sha},
+      // release-desktop.yml 的第一次全部跳过，真干活的是第二次（tool/release_desktop_start.py）。
+      'run_attempt': 2,
     };
 
 ({String group, bool cancel}) _concurrency(
@@ -223,6 +225,20 @@ void main() {
       reason:
           '合并不等 CI，PR 上默认只许快门。新 workflow 先定它属于哪一档（_Tier），'
           '重活用 full-ci 标签打开，不要默认在每条 PR 上排队',
+    );
+  });
+
+  test('桌面 push 轮的第一次不占机器，也不进第二次排队的组', () {
+    final YamlMap desktop = workflowYaml('release-desktop.yml');
+    final Map<String, Object?> first = <String, Object?>{
+      ..._push('a'),
+      'run_attempt': 1,
+    };
+    expect(jobsStarted(desktop, first), isEmpty);
+    expect(jobsStarted(desktop, _push('a')), contains('windows'));
+    expect(
+      _concurrency(desktop, first).group,
+      isNot(_concurrency(desktop, _push('b')).group),
     );
   });
 

@@ -30,9 +30,6 @@ const String _appTagGuard =
     "startsWith(github.event.release.tag_name, 'v8') || "
     "startsWith(github.event.release.tag_name, 'v9'))";
 
-/// 只为 push 跑的 job（release.yml 调用桌面构建那一个）。暂停开关里的 `== 'push' ||` 不算。
-const String _pushOnly = "&& github.event_name == 'push' &&";
-
 /// 只在手动 dispatch 下才跑的 job 本来就碰不到 release 事件。
 const String _dispatchOnly = "github.event_name == 'workflow_dispatch' &&";
 
@@ -72,8 +69,7 @@ bool _triggeredByRelease(String yaml) {
 List<String> _unguardedJobs(String yaml) => <String>[
   for (final MapEntry<String, String?> job in _jobConditions(yaml).entries)
     if (!(job.value?.contains(_appTagGuard) ?? false) &&
-        !(job.value?.contains(_dispatchOnly) ?? false) &&
-        !(job.value?.contains(_pushOnly) ?? false))
+        !(job.value?.contains(_dispatchOnly) ?? false))
       job.key,
 ];
 

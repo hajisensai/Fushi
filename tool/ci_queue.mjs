@@ -40,10 +40,9 @@ export const STARVED_MS = MINUTE;
 /** `ship-*` 标签没有未完的 run 这么久才删：刚打上、run 还没列出来的不能删。 */
 export const SHIPPED_MS = 30 * MINUTE;
 const RELEASE = '.github/workflows/release.yml';
-/** push 时由 release.yml 调用，自己成轮的只有手动发版和 release 事件。 */
 const DESKTOP = '.github/workflows/release-desktop.yml';
 /** 往外发的 job：轮到它了（在跑或在排队），那一轮就不能撤。 */
-const PUBLISHING = /^(desktop \/ )?(publish|publish-android|testflight|mark-publishable)( \/|$)/;
+const PUBLISHING = /^(publish|publish-android|testflight|mark-publishable)( \/|$)/;
 /** 发包门要绿的 job（release.yml 的 mark-publishable 的 needs）。 */
 const GATE = /^(build|tests)( |$)/;
 const WAITING = ['requested', 'waiting', 'pending', 'queued'];
@@ -140,7 +139,7 @@ export async function staleReleases(runs, ask, now = Date.now()) {
   for (const run of runs) {
     const channel = channelOf(run);
     let why = '';
-    if (run.event === 'push' && run.head_branch === 'develop' && run.path === RELEASE) {
+    if (run.event === 'push' && run.head_branch === 'develop' && (run.path === RELEASE || run.path === DESKTOP)) {
       // 发的就是这个提交时留着：它正编的包、正跑的测试，那一轮发版用得上。
       if (!manual.some((m) => m.head_sha === run.head_sha)) {
         for (const m of manual) if (await older(run.head_sha, m.head_sha)) why = '给更新提交的手动发版让机器';

@@ -804,7 +804,7 @@ void main() {
       ).singleWhere((s) => s['id'] == 'restore');
       final body = restore['run'] as String;
       for (final predicate in [
-        r'"$REPO/.github/workflows/release.yml"',
+        r'"$REPO/.github/workflows/release-desktop.yml"',
         '.repository.full_name + "/" + .path',
         '.event == "push"',
         '.head_branch == "develop"',
@@ -884,7 +884,7 @@ unzip() {
                 ? 'fixture/repo/.github/workflows/main.yml'
                 : scenario == 'untrusted-run'
                 ? ''
-                : 'fixture/repo/.github/workflows/release.yml',
+                : 'fixture/repo/.github/workflows/release-desktop.yml',
             'PAYLOAD': scenario,
           },
         );

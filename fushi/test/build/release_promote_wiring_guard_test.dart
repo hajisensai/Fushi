@@ -18,24 +18,18 @@ void main() {
   };
   final String script = File('../tool/release_promote.py').readAsStringSync();
 
-  /// (定义 job 的 workflow, job 名, artifact 名)，取自脚本的 SOURCES。push 时桌面那几个由 release.yml 的
-  /// desktop job 调用，run 里的名字多一截 `desktop / `。
+  /// (workflow, job 名, artifact 名)，取自脚本的 SOURCES。
   final List<(String, List<String>, List<String>)> sources =
       RegExp(
-        r'Source\(PUSH, \((.*?)\),\s+\(([^)]*)\)\)',
+        r'Source\((DESKTOP|"[^"]+"), \((.*?)\),\s+\(([^)]*)\)\)',
       ).allMatches(script).map((RegExpMatch m) {
         List<String> strings(String s) => RegExp(
           '"([^"]+)"',
         ).allMatches(s).map((RegExpMatch m) => m[1]!).toList();
         return (
-          m[1]!.startsWith('"desktop / ')
-              ? 'release-desktop.yml'
-              : 'release.yml',
-          <String>[
-            for (final String name in strings(m[1]!))
-              name.replaceFirst('desktop / ', ''),
-          ],
+          m[1] == 'DESKTOP' ? 'release-desktop.yml' : strings(m[1]!).single,
           strings(m[2]!),
+          strings(m[3]!),
         );
       }).toList();
 

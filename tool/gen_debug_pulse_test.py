@@ -41,8 +41,6 @@ def called_job(block: str) -> str:
     use = re.search(r"^    uses: \./\.github/workflows/([\w.-]+)$", block, re.MULTILINE)
     if not use:
         return block
-    if use[1] == "release-desktop.yml":
-        return block  # several jobs, read as a workflow of its own
     job, = workflow_jobs(use[1]).values()
     return job
 
@@ -101,10 +99,10 @@ def asset(seq: int, platform: str, sha7: Optional[str] = None,
     return {"name": f"fushi-3.3.0-debug.{mid}-{tail}", "updated_at": updated}
 
 
-def run(sha: str, status: str = "completed",
+def run(workflow: str, sha: str, status: str = "completed",
         conclusion: Optional[str] = "success", updated: str = "2026-11-10T00:00:00Z",
         url: str = "https://example/run") -> dict:
-    return {"head_sha": sha, "status": status,
+    return {"workflow": workflow, "head_sha": sha, "status": status,
             "conclusion": conclusion, "html_url": url, "updated_at": updated}
 
 
@@ -159,7 +157,7 @@ class PureTest(unittest.TestCase):
         self.assertEqual(gp.run_state({"status": "completed", "conclusion": "timed_out"}), "failed")
 
     def test_platform_entry_all_seven_states(self) -> None:
-        r = lambda status, conclusion=None: run("x", status, conclusion, url="u")  # noqa: E731
+        r = lambda status, conclusion=None: run("release.yml", "x", status, conclusion, url="u")  # noqa: E731
         got = {
             "ok": gp.platform_entry(True, r("completed", "failure")),
             "queued": gp.platform_entry(False, r("queued")),
@@ -204,28 +202,23 @@ class PureTest(unittest.TestCase):
             self.assertEqual(gp.jobs_state(
                 [job(f"{build} / {build}", "completed", "failure")], keys), "failed", platform)
             self.assertIsNone(gp.jobs_state([job(f"other / {build}", "completed", "failure")], keys))
-        # As the jobs API names them on a push: a matrix leg, and one of a called workflow.
-        for name, platform in (("build (combined) / build", "android"), ("desktop / windows / windows", "windows"),
-                               ("desktop / publish", "ios"), ("publish-android", "android")):
             self.assertEqual(gp.jobs_state(
-                [job(name, "completed", "failure")], gp.PLATFORM_JOBS[platform]), "failed", name)
-        self.assertEqual(gp.job_key("desktop / testflight"), gp.TESTFLIGHT_JOB)
-        # Nothing for the desktop in this push.
-        skipped = [job("build (combined) / build", "completed", "success"), job("desktop", "completed", "skipped")]
-        self.assertEqual(gp.jobs_state(skipped, names), "none")
-        self.assertEqual(gp.jobs_state(skipped, gp.PLATFORM_JOBS["android"]), "built")
+                [job(f"{build} (combined) / build", "completed", "failure")], keys), "failed", platform)
 
     def test_job_names_are_those_of_the_workflows(self) -> None:
-        android, desktop = workflow_jobs("release.yml"), workflow_jobs("release-desktop.yml")
-        self.assertIn("uses: ./.github/workflows/release-desktop.yml", android[gp.DESKTOP_CALL])
-        self.assertLessEqual(set(gp.PLATFORM_JOBS["android"]), set(android))
-        for platform in ("windows", "macos", "ios"):
-            self.assertLessEqual(set(gp.PLATFORM_JOBS[platform]), set(desktop))
-        self.assertIn(gp.TESTFLIGHT_JOB, desktop)
+        for platform, names in gp.PLATFORM_JOBS.items():
+            self.assertLessEqual(set(names), set(workflow_jobs(gp.PLATFORM_WORKFLOWS[platform])))
+        self.assertIn(gp.TESTFLIGHT_JOB, workflow_jobs(gp.TESTFLIGHT_WORKFLOW))
+
+    def test_a_push_run_that_was_not_started_is_no_build(self) -> None:
+        rows = [{"id": n, "event": "push", "status": "completed", "conclusion": c} for n, c in
+                enumerate(("skipped", "success", "cancelled"))]
+        api = type("Api", (), {"get": lambda _, path: {"workflow_runs": rows}})()
+        self.assertEqual([r["id"] for r in gp.fetch_runs(api, "o/r", "release-desktop.yml")], [1, 2])
 
     def test_pick_run_prefers_live(self) -> None:
-        old_live = run("a", "in_progress", None, updated="2026-01-01")
-        new_done = run("a", "completed", "cancelled", updated="2026-02-01")
+        old_live = run("release.yml", "a", "in_progress", None, updated="2026-01-01")
+        new_done = run("release.yml", "a", "completed", "cancelled", updated="2026-02-01")
         self.assertIs(gp.pick_run([new_done, old_live]), old_live)
         self.assertIs(gp.pick_run([new_done]), new_done)
         self.assertIsNone(gp.pick_run([]))
@@ -235,7 +228,7 @@ class PureTest(unittest.TestCase):
             self.assertIn(f"RELEASE_SEQUENCE_FLOOR={FLOOR}\n", f.read())
 
     def test_rolling_tag_matches_release_workflows(self) -> None:
-        for wf in ("release.yml", "release-desktop.yml"):
+        for wf in gp.RELEASE_WORKFLOWS:
             text = "\n".join(called_job(block) for block in workflow_jobs(wf).values())
             if "uses: ./.github/actions/resolve-desktop-channel" in text:
                 text += (Path(REPO_ROOT) / ".github/actions/resolve-desktop-channel/action.yml").read_text(encoding="utf-8")
@@ -248,7 +241,7 @@ class PureTest(unittest.TestCase):
         # and reads PR metadata over GraphQL (pull-requests: read) -- without
         # the last one every PR silently degrades to a "#N" placeholder.
         seen = 0
-        for wf in ("release.yml", "release-desktop.yml"):
+        for wf in gp.RELEASE_WORKFLOWS:
             for job, block in workflow_jobs(wf).items():
                 implementation = called_job(block)
                 if "tool/publish_debug_pulse.sh" not in implementation:
@@ -315,11 +308,13 @@ class ReportTest(unittest.TestCase):
         ]
         runs = [
             # oldest build's predecessor: pruned from the release, run still listed
-            run(self.b_old),
-            run(self.b1, conclusion="failure"),
-            run(self.b2, conclusion="cancelled", url="https://x/sup"),
-            run(self.p15, conclusion="cancelled"),
-            run(self.head, status="in_progress", conclusion=None, url="https://x/a"),
+            run("release.yml", self.b_old),
+            run("release-desktop.yml", self.b1, conclusion="failure"),
+            run("release.yml", self.b2),
+            run("release-desktop.yml", self.b2, conclusion="cancelled", url="https://x/sup"),
+            run("release.yml", self.p15, conclusion="cancelled"),
+            run("release.yml", self.head, status="in_progress", conclusion=None, url="https://x/a"),
+            run("release-desktop.yml", self.head, status="queued", conclusion=None, url="https://x/d"),
         ]
         self.s1, self.s2, self.sh = s1, s2, sh
         return self.report(assets, runs)
@@ -367,7 +362,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(p["prs"], [15])
         self.assertEqual([d["sha"] for d in p["direct"]], [self.head])
         self.assertEqual(p["platforms"]["android"], {"state": "building", "url": "https://x/a"})
-        self.assertEqual(p["platforms"]["ios"], {"state": "building", "url": "https://x/a"})
+        self.assertEqual(p["platforms"]["ios"], {"state": "queued", "url": "https://x/d"})
 
     def test_no_pending_when_tip_is_built(self) -> None:
         s2 = self.repo.seq(self.b2)
@@ -407,15 +402,15 @@ class ReportTest(unittest.TestCase):
         # Pick seqs on both residues so a leftover "% 3" rule cannot pass.
         self.assertNotEqual(s1 % 3, s2 % 3)
         runs = [
-            dict(run(self.b1), id=1),
-            dict(run(self.b2), id=2),
-            dict(run(self.b_old), id=3),
+            dict(run("release-desktop.yml", self.b1), id=1),
+            dict(run("release-desktop.yml", self.b2), id=2),
+            dict(run("release-desktop.yml", self.b_old), id=3),
         ]
         jobs_by_run = {
-            1: [{"name": "desktop / ios / ios", "status": "completed", "conclusion": "success", "steps": []},
-                {"name": "desktop / testflight", "status": "completed", "conclusion": "success", "steps": []}],
-            2: [{"name": "desktop / ios / ios", "status": "completed", "conclusion": "success", "steps": []},
-                {"name": "desktop / testflight", "status": "completed", "conclusion": "failure", "steps": []}],
+            1: [{"name": "ios", "status": "completed", "conclusion": "success", "steps": []},
+                {"name": "testflight", "status": "completed", "conclusion": "success", "steps": []}],
+            2: [{"name": "ios", "status": "completed", "conclusion": "success", "steps": []},
+                {"name": "testflight", "status": "completed", "conclusion": "failure", "steps": []}],
         }
         calls: List[int] = []
 
@@ -445,13 +440,13 @@ class ReportTest(unittest.TestCase):
 
     def test_testflight_needs_an_ios_package(self) -> None:
         s1 = self.repo.seq(self.b1)
-        runs = [dict(run(self.b1), id=1)]
+        runs = [dict(run("release-desktop.yml", self.b1), id=1)]
         rep = gp.build_report(
             repo="o/r", git=self.git, floor=FLOOR, head=self.head,
             assets=[asset(s1, "windows", self.b1[:7])], runs=runs,
             pr_fetcher=self.fetcher,
             jobs_fetcher=lambda _rid: [
-                {"name": "desktop / testflight", "status": "completed", "conclusion": "success", "steps": []}
+                {"name": "testflight", "status": "completed", "conclusion": "success", "steps": []}
             ],
             log=lambda _: None,
         )
@@ -464,7 +459,7 @@ class ReportTest(unittest.TestCase):
         self.fetch_calls.clear()
         again = self.report(
             [asset(self.s1, "android", self.b1[:7]), asset(self.s2, "windows")],
-            [run(self.b_old), run(self.b2)],
+            [run("release.yml", self.b_old), run("release.yml", self.b2)],
             previous=rep,
         )
         self.assertEqual(self.fetch_calls, [])
@@ -472,16 +467,16 @@ class ReportTest(unittest.TestCase):
 
     def test_live_run_refined_by_jobs(self) -> None:
         s2 = self.repo.seq(self.b2)
-        live = dict(run(self.head, status="in_progress", conclusion=None), id=7)
+        live = dict(run("release-desktop.yml", self.head, status="in_progress", conclusion=None), id=7)
         calls: List[int] = []
 
         def jobs(rid: int) -> List[dict]:
             calls.append(rid)
             return [
-                {"name": "desktop / windows / windows", "status": "completed", "conclusion": "failure", "steps": []},
-                {"name": "desktop / macos / macos", "status": "in_progress", "conclusion": None, "steps": []},
-                {"name": "desktop / ios / ios", "status": "completed", "conclusion": "success", "steps": []},
-                {"name": "desktop / publish", "status": "queued", "conclusion": None, "steps": []},
+                {"name": "windows", "status": "completed", "conclusion": "failure", "steps": []},
+                {"name": "macos", "status": "in_progress", "conclusion": None, "steps": []},
+                {"name": "ios", "status": "completed", "conclusion": "success", "steps": []},
+                {"name": "publish", "status": "queued", "conclusion": None, "steps": []},
             ]
         rep = gp.build_report(
             repo="o/r", git=self.git, floor=FLOOR, head=self.head,
@@ -491,7 +486,7 @@ class ReportTest(unittest.TestCase):
         plats = rep["pending"]["platforms"]
         self.assertEqual(
             {k: v["state"] for k, v in plats.items()},
-            {"android": "building", "windows": "failed", "macos": "building", "ios": "building"},
+            {"android": "none", "windows": "failed", "macos": "building", "ios": "building"},
         )
         self.assertEqual(calls, [7])  # one jobs request per run, cached
 
@@ -501,7 +496,7 @@ class ReportTest(unittest.TestCase):
         s2 = self.repo.seq(self.b2)
         rep = gp.build_report(
             repo="o/r", git=self.git, floor=FLOOR, head=self.head,
-            assets=[asset(s2, "android", self.b2[:7])], runs=[run(self.b1)],
+            assets=[asset(s2, "android", self.b2[:7])], runs=[run("release.yml", self.b1)],
             pr_fetcher=boom, log=lambda _: None,
         )
         self.assertEqual(rep["prs"]["13"], gp.placeholder_pr(13))

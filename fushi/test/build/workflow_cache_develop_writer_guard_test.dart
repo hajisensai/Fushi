@@ -191,14 +191,13 @@ List<_CacheUse> _allCacheUses() {
     final String file = path.split('/').last;
     if (isBuildWorkflow(file)) continue;
     final YamlMap workflow = workflowYaml(file);
-    final bool develop = workflowTriggers(file).any(_runsOnDevelopByItself);
+    final Object? on = workflow['on'];
+    final bool develop = on is YamlMap && _runsOnDevelopByItself(on);
     final YamlMap jobs = workflow['jobs'] as YamlMap;
     for (final String id in jobs.keys.cast<String>()) {
       final YamlMap caller = jobs[id] as YamlMap;
       final YamlMap job = workflowJob(file, id);
       final String? called = caller['uses'] as String?;
-      // 调用另一个入口：那里的 job 按它自己的文件扫。
-      if (called != null && identical(job, caller)) continue;
       // rust-cache 拼的是 github.job：复用构建里是被调文件里的 job 名。
       final String innerId = called == null
           ? id

@@ -28,7 +28,8 @@ List<String> _jobsWithoutTimeout(
   ];
 }
 
-bool _sharesDailySlots(Object? on) {
+bool _sharesDailySlots(YamlMap workflow) {
+  final Object? on = workflow['on'];
   final Iterable<Object?> triggers = on is YamlMap
       ? on.keys
       : on is YamlList
@@ -59,13 +60,16 @@ jobs:
         run: echo
 ''';
     final YamlMap sample = loadYaml(yaml) as YamlMap;
-    expect(_sharesDailySlots(sample['on']), isTrue);
+    expect(_sharesDailySlots(sample), isTrue);
     expect(
       _jobsWithoutTimeout(sample, (String id) => sample['jobs'][id] as YamlMap),
       ['reusable', 'bad'],
     );
     expect(
-      _sharesDailySlots(loadYaml('schedule:\n  - cron: "0 0 * * *"\n')),
+      _sharesDailySlots(
+        loadYaml('on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n')
+            as YamlMap,
+      ),
       isFalse,
     );
   });
@@ -82,20 +86,12 @@ jobs:
     for (final File f in workflows) {
       final String file = f.uri.pathSegments.last;
       final YamlMap yaml = workflowYaml(file);
-      if (!_sharesDailySlots(yaml['on']) &&
-          !workflowTriggers(file).any(_sharesDailySlots)) {
-        continue;
-      }
+      if (!_sharesDailySlots(yaml)) continue;
       scanned++;
       for (final String job in _jobsWithoutTimeout(
         yaml,
         (String id) => workflowJob(file, id),
       )) {
-        // 调用另一个入口不占机器，它的 job 按那个文件扫。
-        final Object? uses = (yaml['jobs'] as YamlMap)[job]['uses'];
-        if (uses != null && identical(workflowJob(file, job)['uses'], uses)) {
-          continue;
-        }
         offenders.add('${f.uri.pathSegments.last}: $job');
       }
     }

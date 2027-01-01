@@ -53,9 +53,8 @@ def sealed(api: Api, repo: str, sha: str) -> bool:
 def running(api: Api, repo: str, sha: str) -> bool:
     """A release.yml run can still write the status.
 
-    Its job says so, not the run: on a push this very job is part of that run
-    (release.yml calls release-desktop.yml), which is unfinished as long as it
-    waits here. With red tests the job is skipped, which ends it as well.
+    Its job says so, not the run, which goes on for other things after it. With
+    red tests the job is skipped, which ends it as well.
     """
     runs = api(
         f"repos/{repo}/actions/workflows/release.yml/runs?head_sha={sha}&per_page=100"

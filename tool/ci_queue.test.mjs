@@ -157,17 +157,17 @@ const yielded = async (runs, facts) => (await staleReleases(runs, github(runs, f
 const red = [{ name: 'tests (3)', status: 'completed', conclusion: 'failure' }, { name: 'tests (4)', status: 'in_progress', conclusion: null }];
 
 test('手动发版在等机器：更旧提交的 push 轮让开，同一提交和更新的留着', async () => {
-  const old = push({ path: RELEASE, head_sha: 'c1', status: 'in_progress' });
+  const old = [RELEASE, DESKTOP].map((path) => push({ path, head_sha: 'c1', status: 'in_progress' }));
   const same = push({ path: RELEASE, head_sha: 'c2', status: 'in_progress' });
   const newer = push({ path: RELEASE, head_sha: 'c3' });
   const other = [push({ head_sha: 'c1' }), push({ path: RELEASE, head_sha: 'c1', head_branch: 'main' })];
-  const runs = [old, same, newer, ...other, release({ head_sha: 'c2' })];
-  assert.deepEqual(await yielded(runs), [old.id]);
+  const runs = [...old, same, newer, ...other, release({ head_sha: 'c2' })];
+  assert.deepEqual(await yielded(runs), old.map((r) => r.id));
   // 没有手动发版在跑，就什么都不让。
   assert.deepEqual(await yielded(runs.slice(0, -1)), []);
   // 只构建、只传 TestFlight、调试版、release 事件都不算发版。
   for (const over of [{ display_title: 'Build only beta' }, { display_title: 'Release debug' }, { event: 'release' }]) {
-    assert.deepEqual(await yielded([old, release({ head_sha: 'c2', ...over })]), []);
+    assert.deepEqual(await yielded([...old, release({ head_sha: 'c2', ...over })]), []);
   }
 });
 
@@ -187,12 +187,12 @@ test('手动发版不缺机器就什么都不撤', async () => {
 test('正在发布、传 TestFlight，或正排队等着发的那一轮不撤；发完的不算', async () => {
   const old = push({ path: RELEASE, head_sha: 'c1', status: 'in_progress' });
   const runs = [old, release({ head_sha: 'c2' })];
-  for (const name of ['desktop / publish', 'desktop / testflight', 'publish-android', 'mark-publishable']) {
+  for (const name of ['publish', 'testflight', 'publish-android', 'mark-publishable']) {
     for (const status of ['in_progress', 'queued']) {
       assert.deepEqual(await yielded(runs, { jobs: { [old.id]: [{ name, status }] } }), [], `${name} ${status}`);
     }
   }
-  assert.deepEqual(await yielded(runs, { jobs: { [old.id]: [{ name: 'desktop / testflight', status: 'completed', conclusion: 'success' }] } }), [old.id]);
+  assert.deepEqual(await yielded(runs, { jobs: { [old.id]: [{ name: 'testflight', status: 'completed', conclusion: 'success' }] } }), [old.id]);
 });
 
 test('旧的手动轮：发包门红了、同通道有更新提交的才撤', async () => {

@@ -137,10 +137,10 @@ jobs:
       - name: Release gate unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/release_gate_test.py
-      # 一次 push 要不要编桌面包；发正式 / 测试版直接用 develop 已编好的包。
-      - name: Release desktop inputs unit tests
+      # 轮到一个提交时要不要、怎么开桌面构建；发正式 / 测试版直接用 develop 已编好的包。
+      - name: Release desktop start unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
-        run: python3 tool/release_desktop_due_test.py
+        run: python3 tool/release_desktop_start_test.py
       - name: Release relabel unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/release_relabel_test.py

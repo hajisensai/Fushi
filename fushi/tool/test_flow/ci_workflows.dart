@@ -483,21 +483,12 @@ Map<String, CiWorkflow> readCiWorkflows(String repoRoot) =>
 
 Map<String, CiWorkflow> resolveCiWorkflows(Map<String, String> sources) {
   final Set<String> called = <String>{};
-  CiJob resolve(String path, String? mode, List<List<String>> parts) {
+  CiJob resolve(String path, String mode, List<List<String>> parts) {
     const String prefix = './.github/workflows/';
     if (!path.startsWith(prefix)) throw FormatException('无法解析 $path');
     final String file = path.substring(prefix.length);
     final String? source = sources[file];
     if (source == null) throw FormatException('找不到 $path');
-    if (mode == null) {
-      // An entry workflow another one also calls (release.yml calls
-      // release-desktop.yml for a push): it stays in the result and its jobs
-      // are held to every rule there, so the call itself has no steps.
-      if (!_isCallableEntry(source)) {
-        throw FormatException('$path: 必须显式指定 pr 或 release');
-      }
-      return CiJob('call', const <CiStep>[]);
-    }
     called.add(file);
     final CiWorkflow workflow = parseCiWorkflow(
       file,
@@ -514,20 +505,6 @@ Map<String, CiWorkflow> resolveCiWorkflows(Map<String, String> sources) {
   };
   result.removeWhere((String file, CiWorkflow _) => called.contains(file));
   return result;
-}
-
-/// Whether [source] is called by others and also starts on its own.
-bool _isCallableEntry(String source) {
-  final List<String> lines = const LineSplitter().convert(source);
-  final int on = lines.indexWhere(
-    (String l) => RegExp(r'''^['"]?on['"]?:''').hasMatch(l),
-  );
-  if (on < 0) return false;
-  final Set<String> triggers = <String>{
-    for (final String l in _block(lines, on))
-      if (_indent(l) == 2 && !_blank(l)) l.trim().split(':').first,
-  };
-  return triggers.contains('workflow_call') && triggers.length > 1;
 }
 
 int _indent(String line) => line.length - line.trimLeft().length;
@@ -701,7 +678,7 @@ Set<String> ciSecretsIn(Iterable<String> text) => <String>{
 CiWorkflow parseCiWorkflow(
   String file,
   String text, {
-  CiJob Function(String path, String? mode, List<List<String>> parts)? resolve,
+  CiJob Function(String path, String mode, List<List<String>> parts)? resolve,
   List<List<String>> parts = const <List<String>>[],
   String? mode,
 }) {
@@ -811,12 +788,12 @@ CiWorkflow parseCiWorkflow(
             ? const <String, String>{}
             : _map(jobBody, withAt, comments: true);
         final String? selected = arguments['mode'];
-        if (selected != null && selected != 'pr' && selected != 'release') {
+        if (selected != 'pr' && selected != 'release') {
           throw FormatException('$file/$path: 必须显式指定 pr 或 release');
         }
         implementation = resolve(
           path,
-          selected,
+          selected!,
           _partChoices(jobBody, arguments),
         );
       }

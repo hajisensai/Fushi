@@ -24,22 +24,22 @@ class Clock:
 
 
 def api_of(clock: Clock, run_ends: Optional[float], green: bool, state: str = "success",
-           asks_itself: bool = False) -> g.Api:
+           goes_on: bool = False) -> g.Api:
     """A release.yml run whose tests end at [run_ends] (None: there is none).
 
-    [asks_itself]: the gate is a job of that run, which so does not end before it."""
+    [goes_on]: the run itself is not over then."""
 
     def api(path: str) -> Any:
         done = run_ends is not None and clock.now >= run_ends
         if "/actions/workflows/release.yml/runs?head_sha=abc" in path:
             runs: List[Any] = []
             if run_ends is not None:
-                runs = [{"id": 1, "status": "completed" if done and not asks_itself else "in_progress"}]
+                runs = [{"id": 1, "status": "completed" if done and not goes_on else "in_progress"}]
             return {"workflow_runs": runs}
         if "/actions/runs/1/jobs" in path:
             seal = [{"name": "mark-publishable", "status": "completed",
                      "conclusion": "success" if green else "skipped"}]
-            return {"jobs": [{"name": "desktop / release-gate", "status": "in_progress"}, *(seal if done else [])]}
+            return {"jobs": [{"name": "publish-android", "status": "in_progress"}, *(seal if done else [])]}
         if "/commits/abc/status" in path:
             mine = [{"context": "release-gate", "state": state}] if green and done else []
             return {"statuses": [{"context": "gate", "state": "success"}, *mine]}
@@ -68,10 +68,10 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertFalse(self.ask(api_of(c, 600, False), c))
         self.assertLess(c.now, 700)
 
-    def test_waits_inside_the_run_it_asks_about(self) -> None:
+    def test_does_not_wait_for_what_comes_after_the_tests(self) -> None:
         for green in (True, False):
             c = Clock()
-            self.assertEqual(self.ask(api_of(c, 1200, green, asks_itself=True), c), green)
+            self.assertEqual(self.ask(api_of(c, 1200, green, goes_on=True), c), green)
             self.assertLess(c.now, 1300)
 
     def test_no_run_at_all_and_other_contexts_do_not_count(self) -> None:

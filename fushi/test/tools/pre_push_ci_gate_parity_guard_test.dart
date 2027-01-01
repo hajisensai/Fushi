@@ -217,7 +217,7 @@ void main() {
           expect(job.condition, caller['if'], reason: location);
           final List<YamlMap> direct = workflowDirectSteps(workflow.file, id);
           declared.addAll(
-            (workflowJob(workflow.file, id)['steps'] as YamlList? ?? YamlList())
+            (workflowJob(workflow.file, id)['steps'] as YamlList)
                 .cast<YamlMap>(),
           );
           selected.addAll(direct);
