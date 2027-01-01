@@ -58,6 +58,9 @@ const Map<String, String> _windows = <String, String>{
 
 /// 只在 macOS / Linux 上跑的位置：那里没有 RedirectionGuard。
 const Map<String, String> _posixOnly = <String, String>{
+  'tool/release_relabel_test.py':
+      'Python 单元测试夹具：在临时目录造 macOS framework 的 Versions/Current 链接，'
+      '验换标签不顺着链接改两遍；只在 Linux 的 CI 步骤里跑',
   'fushi/tool/test_flow/suite_reads.c':
       '不建链接：LD_PRELOAD 记录器接管 `symlink` / `symlinkat`，把测试自己建的路径记下来，'
       '再原样转给 libc；只在 Linux 上编译',

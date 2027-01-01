@@ -489,6 +489,8 @@ void main() {
       ('release', <String>[_fushi, 'beta', 'v9.9.9']),
       ('release', <String>['hajisensai/fushi-layout', 'beta']),
       ('release', <String>['beta']),
+      ('release', <String>[_fushi, 'beta', '--force']),
+      ('release', <String>[_fushi, 'beta', '6216', 'develop']),
       ('delete-branch', <String>[_fushi, 'develop']),
       ('delete-branch', <String>[_fushi, 'claude/../develop']),
       ('feedback', <String>['bug', '', 'x']),
@@ -572,6 +574,17 @@ void main() {
     expect(handoffOff('delete-branch', _fushi, null), isNull);
     for (final String channel in <String>['beta', 'formal']) {
       expect(handoffRefusal('release', <String>[_fushi, channel]), isNull);
+      expect(
+        handoffRefusal('release', <String>[
+          _fushi,
+          channel,
+          '6216',
+          '#6190',
+          'a1b2c3d',
+          'a' * 40,
+        ]),
+        isNull,
+      );
     }
   });
 

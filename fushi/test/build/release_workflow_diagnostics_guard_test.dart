@@ -93,29 +93,34 @@ void main() {
       reason: 'TODO-841: push/debug 通道只打 arm64-only 瘦身',
     );
     // 2026-11-05（run 41955804997）：一次不带 target-platform 的 split-per-abi 会让三个
-    // gen_snapshot 同时跑，ubuntu-26.04 托管 runner 上被平台掐死。改成逐 ABI 串行，
+    // gen_snapshot 同时跑，ubuntu-26.04 托管 runner 上被平台掐死。一台只编一个 ABI，
     // 但三个 ABI 一个都不能少，且每次只带一个 target-platform（不许退回并发的单次调用）。
-    expect(
-      splitReleaseBuild,
-      contains('for platform in android-arm android-arm64 android-x64; do'),
-      reason: 'beta/formal 必须保留全 ABI：arm / arm64 / x64 三个都要出包',
-    );
+    final String channel = steps.stepRun('Resolve Android release channel');
+    for (final String one in <String>[
+      'combined) ABI=arm64-v8a; PLATFORM=android-arm64 ;;',
+      r'armeabi-v7a) ABI=$PART; PLATFORM=android-arm ;;',
+      r'x86_64) ABI=$PART; PLATFORM=android-x64 ;;',
+    ]) {
+      expect(channel, contains(one), reason: 'beta/formal 必须保留全 ABI');
+    }
     expect(
       splitReleaseBuild,
       contains(
         'flutter --verbose build apk --split-per-abi --release '
         r'--target-platform "$platform"',
       ),
-      reason: '逐 ABI 串行：一次只编一个 gen_snapshot，避免三份 AOT 并发耗尽 runner',
+      reason: '一次只编一个 gen_snapshot，避免三份 AOT 并发耗尽 runner',
     );
     expect(
       'flutter --verbose build apk'.allMatches(splitReleaseBuild).length,
       1,
-      reason: '只允许循环里那一条构建命令，不许再并存一次三 ABI 并发的调用',
+      reason: '只允许这一条构建命令，不许再并存一次三 ABI 并发的调用',
     );
-    for (final String abi in <String>['armeabi-v7a', 'arm64-v8a', 'x86_64']) {
-      expect(splitReleaseBuild, contains(abi), reason: '出包后必须核对 $abi 的 APK 在');
-    }
+    expect(
+      splitReleaseBuild,
+      contains(r'app-${{ steps.channel.outputs.abi }}-release.apk'),
+      reason: '出包后必须核对这个 ABI 的 APK 在',
+    );
     expect(
       splitReleaseBuild,
       contains('/proc/meminfo'),

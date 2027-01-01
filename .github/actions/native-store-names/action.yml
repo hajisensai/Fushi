@@ -9,6 +9,9 @@ inputs:
   platform:
     description: windows | macos | ios | linux | android | flatpak
     required: true
+  abi:
+    description: The ABI this job builds (android only); fushi_p2p has one entry per ABI.
+    default: ''
 outputs:
   torrent:
     description: libtorrent bridge (windows DLLs / macOS arm64 static dylib / linux static .so)
@@ -52,6 +55,7 @@ runs:
       env:
         FUSHI_CI_EFFECT: none
         PLATFORM: ${{ inputs.platform }}
+        NATIVE_ABI: ${{ inputs.abi }}
       # Workspace-relative on purpose (the default working directory): $GITHUB_ACTION_PATH
       # is a Windows path on windows runners, and this is a local action anyway.
       run: bash .github/actions/native-store-names/names.sh "$PLATFORM"

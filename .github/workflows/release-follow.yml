@@ -1,0 +1,46 @@
+# release.yml 真正轮到某个提交时，把同一提交的桌面构建接上。
+#
+# release.yml（安卓 + 发包门的测试）与 release-desktop.yml 各有一条队，同分支一次只跑一轮、排队的会被更新的
+# push 顶掉。不对齐就会落在不同提交上：桌面编完一小时却拿不到发包门，过了门的提交又没有桌面包。所以桌面那一轮
+# 开头先看 release.yml（它的 admission job）：还没轮到这个提交就把自己取消，不占机器等；轮到了，由这里重新开。
+# 两条判据都在 tool/release_admission.py；说明见 docs/agent/release.md「两条队列对齐」。
+name: Release follow
+
+on:
+  workflow_run:
+    workflows: [Build Release APK]
+    # 开跑时接一次；全绿结束时再看一眼，兜住开跑那次没接上的。
+    types: [in_progress, completed]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  follow:
+    if: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.action == 'in_progress' || github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # 重跑同一提交的那轮桌面构建。
+      actions: write
+    steps:
+      # workflow_run 总是跑默认分支的定义，这里检出的也是默认分支。
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          persist-credentials: false
+          sparse-checkout: tool
+      - name: Start the desktop build of this commit again if it stepped aside
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 tool/release_admission.py follow

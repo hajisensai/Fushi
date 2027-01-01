@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { FINE_MS, FORCE_MS, KEPT, LONG_MS, look, staleRuns, sweep } from './ci_queue.mjs';
+import { FINE_MS, FORCE_MS, KEPT, LONG_MS, channelOf, look, staleReleases, staleRuns, sweep } from './ci_queue.mjs';
 
 const OWN = { full_name: 'o/r' };
 let id = 0;
@@ -124,4 +124,94 @@ test('列不出开着的 PR 就一条都不动', async () => {
   const gh = fake({ runs: [run()], pulls: null });
   await assert.rejects(sweep(null, { ...gh, now: 0, pause }));
   assert.deepEqual(gh.wrote, []);
+});
+
+const RELEASE = '.github/workflows/release.yml';
+const DESKTOP = '.github/workflows/release-desktop.yml';
+const release = (over) => run({ event: 'workflow_dispatch', head_branch: 'develop', path: RELEASE, display_title: 'Release beta', ...over });
+
+/** 提交是一条直线 c1 < c2 < …；[jobs]：run 编号 → job；[gate]：过了发包门的提交。 */
+function github(runs, { jobs = {}, gate = [], broken = '' } = {}) {
+  return async ([route]) => {
+    if (broken && route.includes(broken)) throw new Error('502');
+    const url = new URL(route, 'https://x.test/');
+    let m;
+    if ((m = /compare\/c(\d+)\.\.\.c(\d+)/.exec(route))) return JSON.stringify({ status: Number(m[2]) < Number(m[1]) ? 'behind' : m[1] === m[2] ? 'identical' : 'ahead' });
+    if ((m = /commits\/(c\d+)\/status/.exec(route))) return JSON.stringify({ statuses: gate.includes(m[1]) ? [{ context: 'release-gate', state: 'success' }] : [] });
+    if ((m = /runs\/(\d+)\/jobs/.exec(route))) return JSON.stringify({ jobs: url.searchParams.get('page') === '1' ? jobs[m[1]] ?? [] : [] });
+    assert.match(route, /workflows\/release\.yml\/runs/);
+    const sha = url.searchParams.get('head_sha');
+    return JSON.stringify({ workflow_runs: runs.filter((r) => r.path === RELEASE && r.head_sha === sha) });
+  };
+}
+const yielded = async (runs, facts) => (await staleReleases(runs, github(runs, facts))).map(({ run: r }) => r.id);
+const red = [{ name: 'tests (3)', status: 'completed', conclusion: 'failure' }, { name: 'tests (4)', status: 'in_progress', conclusion: null }];
+
+test('手动发版开始：更旧提交的 push 轮让开，同一提交和更新的留着', async () => {
+  const old = [RELEASE, DESKTOP].map((path) => push({ path, head_sha: 'c1', status: 'in_progress' }));
+  const same = push({ path: RELEASE, head_sha: 'c2', status: 'in_progress' });
+  const newer = push({ path: DESKTOP, head_sha: 'c3' });
+  const other = [push({ head_sha: 'c1' }), push({ path: RELEASE, head_sha: 'c1', head_branch: 'main' })];
+  const runs = [...old, same, newer, ...other, release({ head_sha: 'c2' })];
+  assert.deepEqual(await yielded(runs), old.map((r) => r.id));
+  // 没有手动发版在跑，就什么都不让。
+  assert.deepEqual(await yielded(runs.slice(0, -1)), []);
+  // 只构建、只传 TestFlight、调试版、release 事件都不算发版。
+  for (const over of [{ display_title: 'Build only beta' }, { display_title: 'Release debug' }, { event: 'release' }]) {
+    assert.deepEqual(await yielded([...old, release({ head_sha: 'c2', ...over })]), []);
+  }
+});
+
+test('正在发布或传 TestFlight 的那一轮不撤；发完的不算正在发', async () => {
+  const old = push({ path: DESKTOP, head_sha: 'c1', status: 'in_progress' });
+  const runs = [old, release({ head_sha: 'c2' })];
+  for (const name of ['publish', 'testflight', 'publish-android', 'mark-publishable']) {
+    assert.deepEqual(await yielded(runs, { jobs: { [old.id]: [{ name, status: 'in_progress' }] } }), []);
+  }
+  assert.deepEqual(await yielded(runs, { jobs: { [old.id]: [{ name: 'testflight', status: 'completed', conclusion: 'success' }] } }), [old.id]);
+});
+
+test('旧的手动轮：发包门红了、同通道有更新提交的才撤', async () => {
+  const old = release({ head_sha: 'c1', status: 'in_progress' });
+  const next = release({ head_sha: 'c2' });
+  const facts = { jobs: { [old.id]: red } };
+  assert.deepEqual(await yielded([old, next], facts), [old.id]);
+  assert.deepEqual(await yielded([old, next]), [], '还没红');
+  assert.deepEqual(await yielded([old, next], { ...facts, gate: ['c1'] }), [], '门已经过了');
+  assert.deepEqual(await yielded([old, release({ head_sha: 'c2', display_title: 'Release formal' })], facts), [], '别的通道');
+  assert.deepEqual(await yielded([old, release({ head_sha: 'c0' })], facts), [], '更旧提交的发版赶不走更新的');
+});
+
+test('测试一红，同一提交的手动桌面轮就停；还有一轮可能会绿就等它', async () => {
+  const android = release({ head_sha: 'c2', status: 'in_progress' });
+  const desktop = release({ head_sha: 'c2', path: DESKTOP, status: 'in_progress' });
+  const facts = { jobs: { [android.id]: red } };
+  assert.deepEqual(await yielded([android, desktop], facts), [desktop.id]);
+  assert.deepEqual(await yielded([android, desktop, push({ path: RELEASE, head_sha: 'c2', status: 'in_progress' })], facts), []);
+});
+
+test('问不清楚就不撤', async () => {
+  const old = release({ head_sha: 'c1', status: 'in_progress' });
+  const runs = [old, push({ path: RELEASE, head_sha: 'c1' }), release({ head_sha: 'c2' })];
+  for (const broken of ['compare', 'jobs']) assert.deepEqual(await yielded(runs, { jobs: { [old.id]: red }, broken }), []);
+  assert.equal(channelOf(push({ display_title: 'Release beta' })), undefined);
+});
+
+test('sweep 真的撤它', async () => {
+  const old = push({ path: RELEASE, head_sha: 'c1', status: 'in_progress' });
+  const runs = [old, release({ head_sha: 'c2' })];
+  const wrote = [];
+  const answer = github(runs);
+  const ask = async (args) => {
+    if (args[0] === '-X') return wrote.push(args[2]), '';
+    if (args[0].includes('/pulls?')) return '[]';
+    if (args[0].includes('actions/runs?')) {
+      const status = new URL(args[0], 'https://x.test/').searchParams.get('status');
+      return JSON.stringify({ workflow_runs: runs.filter((r) => r.status === status) });
+    }
+    return answer(args);
+  };
+  const { said } = await sweep(null, { ask, pause: async () => {} });
+  assert.deepEqual(wrote.map((w) => w.split('/').slice(-2).join('/')), [`${old.id}/cancel`]);
+  assert.match(said, /给更新提交的手动发版让机器/);
 });

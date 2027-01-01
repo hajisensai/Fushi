@@ -9,6 +9,10 @@
 //       （tool/claude_hooks/ci_red_watch.mjs --sweep）：GitHub 排队时，托管的清理 job 自己也在排队。
 //       等太久记成一段 actions-backlog，由 services/leaderboard/scripts/sched_health.mjs 登记成反馈、恢复自动结案。
 //
+// 手动发版（测试版 / 正式版）也在这里让路：正在发的那一轮要的机器，被更旧提交的 push 轮和注定发不出去的
+// 旧手动轮占着时撤掉它们（staleReleases）。触发方（fushi/tool/cloud_release.dart）触发完就在主人的电脑上跑一次
+// sweep，不用托管机器，所以排队时照样有效；之后每 10 分钟的那一次接着看。
+//
 // 主力是并发组：GitHub 建 run 时就撤，见 docs/agent/ci.md「过期 run」。这里收它撤不到的。只用 Node 内置模块。
 
 import { execFile } from 'node:child_process';
@@ -29,6 +33,12 @@ export const FINE_MS = 20 * MINUTE;
 export const FORCE_MS = 90_000;
 /** 一次最多撤这么多条：GitHub 限每分钟约 80 个写请求。 */
 export const MOST = 200;
+const RELEASE = '.github/workflows/release.yml';
+const DESKTOP = '.github/workflows/release-desktop.yml';
+/** 正在往外发的 job：它在跑，那一轮就不能撤。 */
+const PUBLISHING = /^(publish|publish-android|testflight|mark-publishable)( \/|$)/;
+/** 发包门要绿的 job（release.yml 的 mark-publishable 的 needs）。 */
+const GATE = /^(build|tests)( |$)/;
 const WAITING = ['requested', 'waiting', 'pending', 'queued'];
 
 /** @typedef {{ id: number, status: string, event: string, head_branch: string, head_sha: string, path: string,
@@ -72,6 +82,76 @@ export function staleRuns(runs, pulls) {
     for (const run of list.slice(1, -1)) out.push({ run, why: '被后面的提交取代' });
   }
   return out;
+}
+
+/**
+ * 手动发版的通道；别的 run（push、release 事件、只构建、只传 TestFlight）没有。接口不给 dispatch 的输入，
+ * 所以两条 workflow 把它写在 run-name 里。
+ * @param {any} run @returns {string | undefined}
+ */
+export const channelOf = (run) => (run.event === 'workflow_dispatch' && (run.path === RELEASE || run.path === DESKTOP)
+  ? /^Release (beta|formal)$/.exec(run.display_title ?? '')?.[1] : undefined);
+
+/**
+ * 手动发版正等机器时该让路的 run：
+ *   - 更旧提交的 develop push 轮；
+ *   - 同通道更旧提交、发包门已经红了的手动轮；
+ *   - 发包门已经红了的那个提交的手动桌面轮：编出来也发不了。
+ * 正在发布 / 传 TestFlight 的、更新提交的、release 事件的都不撤；问不清楚的也不撤。
+ * @param {any[]} runs @param {(args: string[]) => Promise<string>} ask
+ * @returns {Promise<{ run: any, why: string }[]>}
+ */
+export async function staleReleases(runs, ask) {
+  const manual = runs.filter(channelOf);
+  if (!manual.length) return [];
+  const known = new Map();
+  const once = (key, get) => {
+    if (!known.has(key)) known.set(key, get().catch(() => null));
+    return known.get(key);
+  };
+  const jobsOf = (id) => once(`jobs ${id}`, () => all(ask, `actions/runs/${id}/jobs?filter=latest`, 'jobs'));
+  const older = async (a, b) => a !== b
+    && (await once(`${a} ${b}`, async () => JSON.parse(await ask([`repos/${REPO}/compare/${b}...${a}?per_page=1`]))))?.status === 'behind';
+  const gateRed = (sha) => once(`gate ${sha}`, async () => {
+    const { statuses } = JSON.parse(await ask([`repos/${REPO}/commits/${sha}/status?per_page=100`]));
+    if (statuses.some((s) => s.context === 'release-gate' && s.state === 'success')) return false;
+    let red = false;
+    for (const run of await all(ask, `actions/workflows/release.yml/runs?head_sha=${sha}`, 'workflow_runs')) {
+      const jobs = await jobsOf(run.id);
+      if (!jobs) return false;
+      if (jobs.some((j) => GATE.test(j.name) && ['failure', 'timed_out'].includes(j.conclusion))) red = true;
+      // 同一提交还有一轮没红，它可能会绿。
+      else if (run.status !== 'completed') return false;
+    }
+    return red;
+  });
+  const out = [];
+  for (const run of runs) {
+    const channel = channelOf(run);
+    let why = '';
+    if (run.event === 'push' && run.head_branch === 'develop' && (run.path === RELEASE || run.path === DESKTOP)) {
+      // 发的就是这个提交时留着：它正编的包、正跑的测试，那一轮发版用得上。
+      if (!manual.some((m) => m.head_sha === run.head_sha)) {
+        for (const m of manual) if (await older(run.head_sha, m.head_sha)) why = '给更新提交的手动发版让机器';
+      }
+    } else if (channel && await gateRed(run.head_sha)) {
+      if (run.path === DESKTOP) why = '这个提交的发包门红了，发不出去';
+      for (const m of manual) {
+        if (!why && channelOf(m) === channel && await older(run.head_sha, m.head_sha)) why = '发包门红了，同通道又有更新的发版';
+      }
+    }
+    if (!why) continue;
+    const jobs = await jobsOf(run.id);
+    if (jobs && !jobs.some((j) => PUBLISHING.test(j.name) && j.status === 'in_progress')) out.push({ run, why });
+  }
+  return out;
+}
+
+/** 两边各自判、合在一起，同一条只算一次。 */
+async function allStale({ runs, pulls }, ask) {
+  const stale = staleRuns(runs, pulls);
+  const seen = new Set(stale.map(({ run }) => run.id));
+  return [...stale, ...(await staleReleases(runs, ask)).filter(({ run }) => !seen.has(run.id))];
 }
 
 /**
@@ -130,7 +210,7 @@ export async function read(ask = gh) {
  */
 export async function sweep(memo, { ask = gh, now = Date.now(), dryRun = false, pause = sleep } = {}) {
   const { runs, pulls } = await read(ask);
-  const stale = staleRuns(runs, pulls);
+  const stale = await allStale({ runs, pulls }, ask);
   const gone = new Set(stale.map(({ run }) => run.id));
   const next = look(memo, runs.filter((run) => !gone.has(run.id)), now);
   const asked = {};
@@ -176,8 +256,7 @@ function readJson(file) {
 
 async function main(args) {
   if (args[0] === 'stale') {
-    const { runs, pulls } = await read();
-    for (const { run } of staleRuns(runs, pulls)) {
+    for (const { run } of await allStale(await read(), gh)) {
       console.log([run.id, repoOf(run.head_repository), run.head_branch, run.path, run.name].join('\t'));
     }
   } else if (args[0] === 'sweep') {

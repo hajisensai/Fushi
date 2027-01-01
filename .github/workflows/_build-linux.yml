@@ -58,12 +58,6 @@ jobs:
           name: ${{ steps.vendored.outputs.store-name }}
           path: ${{ steps.vendored.outputs.store-path }}
 
-      - name: Ensure Linux disk swap
-        if: ${{ success() }}
-        env:
-          FUSHI_CI_EFFECT: none
-        uses: ./.github/actions/ensure-linux-swap
-
       - name: Resolve desktop release channel
         if: ${{ success() }}
         id: channel
@@ -71,8 +65,32 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/resolve-desktop-channel
 
+      # 发正式 / 测试版：这个提交进 develop 时已经编过一遍，换个版本名就是要发的包。取到了就跳过
+      # 下面所有编译步骤，从签名开始照常走；取不到（没编好、过期、自定标签……）hit=false，照旧现编。
+      # 只认本仓库 develop push 的同一提交，判据见 tool/release_promote.py；发包门在发布 job，两条路都过。
+      - name: Take the develop packages of this commit
+        id: promote
+        if: ${{ !cancelled() && steps.channel.outcome == 'success' && inputs.mode == 'release' && github.event_name != 'push' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.channel.outputs.build_version_name }}
+          SEQUENCE: ${{ steps.channel.outputs.release_sequence }}
+        run: |
+          set -euo pipefail
+          py=python3
+          python3 -c '' >/dev/null 2>&1 || py=python
+          "$py" tool/release_promote.py linux --version "$VERSION" --sequence "$SEQUENCE"
+
+      - name: Ensure Linux disk swap
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/ensure-linux-swap
+
       - name: Provide baked-in secret stubs
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -84,7 +102,7 @@ jobs:
 
       - name: Build Linux image
         id: linux_image
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         shell: bash
         env:
           FUSHI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -131,7 +149,7 @@ jobs:
       # flatpak 分支）。
       # 原先每次都在容器里现编，Gradle 现场去 Maven Central 解析依赖，2026-11-27 被 429 打红。
       - name: Restore Mihon desktop runtime
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         id: mihon_runtime_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -165,7 +183,7 @@ jobs:
 
       - name: Restore Linux static torrent bridge
         id: linux_torrent
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -175,7 +193,7 @@ jobs:
 
       - name: Restore Linux Anki helper
         id: linux_anki
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -185,7 +203,7 @@ jobs:
 
       - name: Restore Linux packaged Rust libraries
         id: linux_rust
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -195,7 +213,7 @@ jobs:
 
       - name: Build Linux bundle
         id: linux_build
-        if: ${{ success() }}
+        if: ${{ success() && steps.promote.outputs.hit != 'true' }}
         shell: bash
         env:
           FUSHI_RUNNER_ENVIRONMENT: ${{ runner.environment }}

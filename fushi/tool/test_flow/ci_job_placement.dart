@@ -197,6 +197,14 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     CiHosted.publish,
     '推到 update-manifest',
   ),
+  'release-desktop.yml/admission': CiPlacement.hosted(
+    CiHosted.run,
+    '同一提交的 release.yml 没轮到就取消本轮',
+  ),
+  'release-follow.yml/follow': CiPlacement.hosted(
+    CiHosted.run,
+    'release.yml 轮到某提交时重开同一提交的桌面轮',
+  ),
   'release-desktop.yml/windows': _packages,
   'release-desktop.yml/macos': _packages,
   'release-desktop.yml/linux': _packages,

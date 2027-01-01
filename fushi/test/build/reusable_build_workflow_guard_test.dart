@@ -86,7 +86,7 @@ void main() {
           expect(
             native['with']['abis'],
             mode == 'release'
-                ? r"${{ steps.channel.outputs.build_debug_channel_apk == 'true' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}"
+                ? r'${{ steps.channel.outputs.abi }}'
                 : 'arm64-v8a',
           );
           if (mode == 'release') {

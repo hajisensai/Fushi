@@ -66,11 +66,14 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'release-desktop.yml/macos: Sign and notarize macOS dmg [sign]',
   'release-desktop.yml/publish: Debug pulse (publish result) [report]',
   'release-desktop.yml/windows: Debug pulse (run start) [report]',
+  // 转正（docs/agent/release.md）：只 GET 本仓库的 run、job 与 artifact，不写任何东西。
+  'release-desktop.yml/windows: Take the develop packages of this commit [read]',
   'release-desktop.yml/windows: Verify Windows Dart symbols [diagnostic]',
   'release-server.yml/plan: Plan [read]',
   "release-server.yml/plan: Resolve this workflow's commit [read]",
   'release.yml/build: Debug pulse (build failed) [report]',
   'release.yml/build: Debug pulse (run start) [report]',
+  'release.yml/build: Take the develop packages of this commit [read]',
   'release.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
   'release.yml/publish-android: Debug pulse (publish result) [report]',
 };

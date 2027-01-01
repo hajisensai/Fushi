@@ -240,7 +240,8 @@ case "$platform" in
     vcpkg_rev="$(sanitize "$(git -C "${VCPKG_INSTALLATION_ROOT:-/nonexistent}" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)")"
     names+=(
       "torrent=android-arm64-fushi-torrent-so-v2-ndk$ndk-vcpkg$vcpkg_rev-$image-$(tree_hash "ndk=$ndk vcpkg=$vcpkg_rev" "${TORRENT[@]}")"
-      "p2p=android-fushi-p2p-so-v2-3abi-rust$P2P_RUST-cargondk$CARGO_NDK-ndk$ndk-$image-$(tree_hash "ndk=$ndk rust=$P2P_RUST cargo-ndk=$CARGO_NDK" "${P2P[@]}")"
+      # One entry per ABI: a release builds each on a runner of its own.
+      "p2p=android-${NATIVE_ABI:-arm64-v8a}-fushi-p2p-so-v3-rust$P2P_RUST-cargondk$CARGO_NDK-ndk$ndk-$image-$(tree_hash "ndk=$ndk rust=$P2P_RUST cargo-ndk=$CARGO_NDK" "${P2P[@]}")"
     )
     ;;
   *)

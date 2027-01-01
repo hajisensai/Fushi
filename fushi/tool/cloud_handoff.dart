@@ -9,9 +9,11 @@
 //   fushi-handoff itest <PR> <file...> desktop integration tests of it, on the
 //                                      owner's Windows and Mac (cloud_itest.dart)
 //   fushi-handoff delete-branch <name> a claude/ branch that was merged
-//   fushi-handoff release <beta|formal>
+//   fushi-handoff release <beta|formal> [<PR or commit>...]
 //                                      builds and publishes that release of
-//                                      develop (cloud_release.dart)
+//                                      develop; of its earliest good commit
+//                                      with all that is named
+//                                      (cloud_release.dart)
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
 //   fushi-handoff result <id>          all that one of them printed
@@ -258,12 +260,14 @@ String? handoffRefusal(String op, List<String> args) {
         : cloudItestFilesRefusal(args.sublist(2));
   }
   if (op == 'release') {
-    return args.length == 2 &&
+    return args.length >= 2 &&
+            args.length <= 2 + 30 &&
             args[0] == kCloudUnitsRepo &&
-            kCloudReleaseChannels.contains(args[1])
+            kCloudReleaseChannels.contains(args[1]) &&
+            args.skip(2).every(kCloudReleaseNeed.hasMatch)
         ? null
         : 'release takes one of ${kCloudReleaseChannels.join(', ')}, of '
-              '$kCloudUnitsRepo';
+              '$kCloudUnitsRepo, and the pull requests or commits it must have';
   }
   if (op == 'gate' || op == 'delete-branch') {
     if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
@@ -894,7 +898,50 @@ Future<HandoffOutcome> _act(
         step: kHandoffCommandMost,
       );
     case 'release':
-      return cloudRelease(repo: repo, channel: ask.args[1], gh: _gh);
+      return cloudRelease(
+        repo: repo,
+        channel: ask.args[1],
+        needs: ask.args.sublist(2),
+        gh: _gh,
+        git: (List<String> args) async {
+          final ProcessResult r = await handoffProcess(
+            'git',
+            args,
+            cwd: root,
+            within: kHandoffCommandMost,
+          );
+          return (
+            code: r.exitCode,
+            out: '${r.exitCode == 0 ? r.stdout : r.stderr}',
+          );
+        },
+        stateOf: (String sha) async {
+          final ProcessResult r = await handoffProcess(
+            Platform.isWindows ? 'python' : 'python3',
+            <String>['tool/release_promote.py', 'ready', sha],
+            cwd: root,
+            env: <String, String>{'GITHUB_REPOSITORY': repo},
+            within: kHandoffCommandMost,
+          );
+          if (r.exitCode != 0) {
+            throw StateError('release_promote.py ready $sha: ${r.stderr}');
+          }
+          final Map<Object?, Object?> said =
+              jsonDecode('${r.stdout}') as Map<Object?, Object?>;
+          return (
+            gate: said['gate']! as String,
+            packages: said['packages']! as String,
+          );
+        },
+        clear: () async {
+          final HandoffOutcome o = await _run('node', <String>[
+            'tool/ci_queue.mjs',
+            'sweep',
+          ], root);
+          if (o.state != 'done') throw StateError(o.note);
+          return o.note;
+        },
+      );
     case 'delete-branch':
       final String branch = ask.args[1];
       final Object? ref = jsonDecode(
@@ -1066,7 +1113,8 @@ Never _usage(String why) {
     '$why\n'
     'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
     'itest <PR> <integration_test/..._test.dart...> | '
-    'delete-branch <claude/...> | release <beta|formal> | '
+    'delete-branch <claude/...> | '
+    'release <beta|formal> [<PR or commit it must have>...] | '
     'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
     'serve\n'
     'or one of these, a text given as a file:\n'
