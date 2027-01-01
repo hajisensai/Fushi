@@ -98,101 +98,45 @@ void main() {
     expect(source, isNot(contains('Widget _buildThemeSelector()')));
   });
 
-  test('layout sub-page hosts theme selector + book-CSS row; lyrics mode keeps '
-      'them reachable (TODO-802/774/801)', () {
-    final String source = File(
-      'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-    ).readAsStringSync();
-
-    // TODO-802/774：主题选择器从已删的「外观」组并入「布局与显示」子页顶部；
-    // TODO-801：CSS 行也在 layout 子页（仅 extractDir 可用时）。
-    final DartSource sheet = DartSource(source);
-    final String layoutDetailSource = sheet.bodyCode('_buildLayoutDetail');
-    expect(
-      layoutDetailSource,
-      contains('_buildThemeSelectorSection()'),
-      reason: 'TODO-802：主题选择器并入 layout 子页（外观组已删）',
+  test('layout sub-page hosts appearance + layout; lyrics mode keeps theme and '
+      'book CSS reachable (TODO-802/774/801)', () {
+    final DartSource sheet = DartSource(
+      File(
+        'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
+      ).readAsStringSync(),
     );
-    // layout schema 行可能先赋给局部变量再放进 children，按空白无关的代码形态
-    // 匹配调用，并要求它真的进了渲染树（直接内联或经局部变量）。
-    final MethodInvocation layout =
-        nodesOf<MethodInvocation>(sheet.body('_buildLayoutDetail')).singleWhere(
-          (MethodInvocation call) =>
-              call.methodName.name == '_buildReaderGroupContent' &&
-              call.argumentList.arguments.first.toSource() ==
-                  'ReaderGroup.layout',
-        );
-    final ListLiteral children =
-        namedArgumentIn(sheet.body('_buildLayoutDetail'), 'children')
-            as ListLiteral;
-    if (layout.parent case VariableDeclaration local) {
-      expect(local.isFinal, isTrue);
-      expect(
-        children.elements.map((e) => e.toSource()),
-        contains(local.name.lexeme),
-        reason: 'layout schema 行赋给局部变量后必须放进 children 渲染',
-      );
-    } else {
-      expect(
-        children.elements,
-        contains(layout),
-        reason: 'layout schema 行须在 children 中渲染',
-      );
-    }
-    expect(
-      layoutDetailSource,
-      contains('_buildBookCssEditorSection()'),
-      reason: 'TODO-801/BUG-573：编辑书籍 CSS 行经等宽 section 随 layout 子页详情渲染',
+    // 「外观」页（明暗 / 纸色 / 主题色 / 编辑书籍 CSS）不分模式恒在 layout 子页；
+    // 歌词模式把「排版」换成歌词子页。
+    final String layout = compactCode(sheet.bodyCode('_subPageContent'));
+    final int appearance = layout.indexOf(
+      '_buildSettingsSections(ReaderSettingsTab.appearance)',
     );
+    final int branch = layout.indexOf('if(widget.lyricsMode)');
+    expect(appearance, isNonNegative);
+    expect(branch, greaterThan(appearance));
+    expect(layout, contains('subPage:ReaderSettingsSubPage.lyrics'));
     expect(
-      layoutDetailSource,
-      contains('widget.extractDir != null'),
-      reason: 'extractDir 不可用时不渲染 CSS 行（保留显示条件）',
+      layout,
+      contains('else_buildSettingsSections(ReaderSettingsTab.layout)'),
     );
 
-    // 主题选择器卡用主题专用 context（换肤后还 _syncThemeSelection）。
-    final String themeSectionSource = DartSource(
-      source,
-    ).bodyCode('_buildThemeSelectorSection');
+    // 换肤走主题专用 context（换肤后还 _syncThemeSelection）；CSS 行只在 extractDir
+    // 可用时出现。
+    final String items = compactCode(sheet.bodyCode('_panelItems'));
     expect(
-      themeSectionSource,
-      contains('buildThemeSelector(_themeSettingsContext())'),
+      items,
+      contains('ReaderThemeColorRow(settingsContext:_themeSettingsContext())'),
     );
+    expect(items, contains('visible:widget.extractDir!=null'));
 
-    // CSS 编辑入口行本身仍保留打开 BookCssEditorPage + 返回后整章重排的逻辑。
-    final String cssRowSource = DartSource(
-      source,
-    ).bodyCode('_buildBookCssEditorRow');
+    // CSS 编辑入口行保留打开 BookCssEditorPage + 返回后整章重排的逻辑。
+    final String cssRowSource = sheet.bodyCode('_buildBookCssEditorRow');
     expect(cssRowSource, contains('book_css_editor_edit_css'));
     expect(
       cssRowSource,
       contains('BookCssEditorPage(extractDir: widget.extractDir!'),
     );
     expect(cssRowSource, contains('_reloadLayoutLive()'));
-
-    // 'layout' 子页分支调用 _buildLayoutDetail（非直接 _buildReaderGroupContent）。
-    expect(
-      source,
-      contains(': _buildLayoutDetail()'),
-      reason: 'layout 子页（非歌词模式）经 _buildLayoutDetail 渲染',
-    );
-
-    // TODO-802 可达性：歌词模式布局子页也露出主题选择器 + CSS 行，否则删外观组后
-    // 歌词模式将完全够不到主题/CSS。
-    final String lyricsSource = DartSource(
-      source,
-    ).bodyCode('_buildLyricsDisplaySection');
-    expect(
-      lyricsSource,
-      contains('_buildThemeSelectorSection()'),
-      reason: 'TODO-802：歌词模式必须能达到主题选择器',
-    );
-    expect(
-      lyricsSource,
-      contains('_buildBookCssEditorSection()'),
-      reason: 'TODO-802/BUG-573：歌词模式（extractDir 可用时）经等宽 section 达到编辑书籍 CSS',
-    );
-    expect(lyricsSource, contains('widget.extractDir != null'));
   });
 
   test('reader quick settings sheet uses shared MD3 sheet chrome', () {

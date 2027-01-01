@@ -1,145 +1,234 @@
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_settings_ia.dart';
+import 'dart:io';
 
-/// 2026-10 阅读设置侧板重设计：标签页集合 / 初始页 / 小节表的纯函数守卫。
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/reader/reader_settings_ia.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_schema.dart';
+
+import '../helpers/reader_settings_panel_harness.dart';
+
+/// 阅读设置面板的信息架构：标签页集合、打开落点、登记表的完整性。
 void main() {
   group('readerSettingsTabs', () {
-    test('书籍模式：主题与字体 → 排版 → 翻页与手势 → 有声书 → 查词 → 歌词模式', () {
+    test('书籍模式：外观 → 排版 → 操作 → 听书 → 查词', () {
       expect(
-        readerSettingsTabs(
-          lyricsMode: false,
-          listeningEnabled: true,
-          lyricsAvailable: true,
-        ),
-        <ReaderSettingsTab>[
-          ReaderSettingsTab.appearance,
-          ReaderSettingsTab.layout,
-          ReaderSettingsTab.gestures,
-          ReaderSettingsTab.listening,
-          ReaderSettingsTab.lookup,
-          ReaderSettingsTab.lyrics,
-        ],
+        readerSettingsTabs(lyricsMode: false, listeningEnabled: true),
+        ReaderSettingsTab.values,
       );
     });
 
-    test('没有有声书时不出歌词页；听书模块关掉时不出有声书页', () {
+    test('歌词模式隐藏排版页；听书模块关掉时不出听书页', () {
+      expect(
+        readerSettingsTabs(lyricsMode: true, listeningEnabled: true),
+        isNot(contains(ReaderSettingsTab.layout)),
+      );
       expect(
         readerSettingsTabs(lyricsMode: false, listeningEnabled: false),
-        <ReaderSettingsTab>[
-          ReaderSettingsTab.appearance,
-          ReaderSettingsTab.layout,
-          ReaderSettingsTab.gestures,
-          ReaderSettingsTab.lookup,
-        ],
-      );
-    });
-
-    test('歌词模式：歌词页置首、排版页隐藏', () {
-      final List<ReaderSettingsTab> tabs = readerSettingsTabs(
-        lyricsMode: true,
-        listeningEnabled: true,
-      );
-      expect(tabs.first, ReaderSettingsTab.lyrics);
-      expect(tabs, isNot(contains(ReaderSettingsTab.layout)));
-      expect(
-        tabs.where((ReaderSettingsTab t) => t == ReaderSettingsTab.lyrics),
-        hasLength(1),
+        isNot(contains(ReaderSettingsTab.listening)),
       );
     });
   });
 
-  group('readerSettingsInitialTab', () {
-    final List<ReaderSettingsTab> book = readerSettingsTabs(
-      lyricsMode: false,
-      listeningEnabled: true,
-      lyricsAvailable: true,
-    );
-    final List<ReaderSettingsTab> lyrics = readerSettingsTabs(
-      lyricsMode: true,
-      listeningEnabled: true,
+  group('readerSettingsInitialLanding', () {
+    ReaderSettingsLanding land({
+      String remembered = '',
+      String? requested,
+      bool lyricsMode = false,
+      bool lyricsAvailable = true,
+      bool listening = true,
+    }) => readerSettingsInitialLanding(
+      readerSettingsTabs(lyricsMode: lyricsMode, listeningEnabled: listening),
+      remembered: remembered,
+      requested: requested,
+      lyricsMode: lyricsMode,
+      lyricsAvailable: lyricsAvailable,
     );
 
-    test('记忆的页存在就用它（旧 id behavior 映射到翻页与手势）', () {
-      expect(
-        readerSettingsInitialTab(
-          book,
-          remembered: 'behavior',
-          lyricsMode: false,
-        ),
-        ReaderSettingsTab.gestures,
-      );
-      expect(
-        readerSettingsInitialTab(book, remembered: 'lookup', lyricsMode: false),
-        ReaderSettingsTab.lookup,
-      );
+    test('旧版本记忆的每个 id 都还有落点', () {
+      expect(land(remembered: 'appearance').tab, ReaderSettingsTab.appearance);
+      expect(land(remembered: 'layout').tab, ReaderSettingsTab.layout);
+      expect(land(remembered: 'behavior').tab, ReaderSettingsTab.controls);
+      expect(land(remembered: 'listening').tab, ReaderSettingsTab.listening);
+      expect(land(remembered: 'lookup').tab, ReaderSettingsTab.lookup);
+      // 旧「歌词模式」标签页 → 听书页里的歌词子页。
+      expect(land(remembered: 'lyrics'), (
+        tab: ReaderSettingsTab.listening,
+        subPage: ReaderSettingsSubPage.lyrics,
+      ));
+      for (final String unknown in <String>['', 'nope']) {
+        expect(land(remembered: unknown), (
+          tab: ReaderSettingsTab.appearance,
+          subPage: null,
+        ));
+      }
     });
 
-    test('歌词模式里记忆的是书籍模式专属页时落歌词页', () {
+    test('歌词模式：没有可用的记忆就直达歌词子页，有就沿用', () {
+      for (final String remembered in <String>['', 'layout']) {
+        expect(
+          land(remembered: remembered, lyricsMode: true).subPage,
+          ReaderSettingsSubPage.lyrics,
+        );
+      }
+      expect(land(remembered: 'lookup', lyricsMode: true), (
+        tab: ReaderSettingsTab.lookup,
+        subPage: null,
+      ));
+    });
+
+    test('定向入口优先于记忆；目标不可用时忽略它', () {
       expect(
-        readerSettingsInitialTab(
-          lyrics,
-          remembered: 'layout',
+        land(
+          remembered: 'lookup',
+          requested: 'lyrics',
           lyricsMode: true,
+        ).subPage,
+        ReaderSettingsSubPage.lyrics,
+      );
+      expect(
+        land(
+          remembered: 'behavior',
+          requested: 'lyrics',
+          lyricsAvailable: false,
         ),
-        ReaderSettingsTab.lyrics,
+        (tab: ReaderSettingsTab.controls, subPage: null),
       );
     });
 
-    test('未知 id 落第一页', () {
-      expect(
-        readerSettingsInitialTab(book, remembered: 'nope', lyricsMode: false),
-        ReaderSettingsTab.appearance,
-      );
+    test('听书页不在时歌词子页跟着小节回落到操作页', () {
+      expect(land(remembered: 'lyrics', listening: false), (
+        tab: ReaderSettingsTab.controls,
+        subPage: ReaderSettingsSubPage.lyrics,
+      ));
     });
   });
 
   group('kReaderSettingsSections', () {
-    test('小节 id 唯一；高级 / 视觉小说 / 按钮布局 / 翻页方向默认折叠', () {
+    test('小节 id 唯一；默认折叠的只有标点与高级、歌词版式、词典显示', () {
       final List<String> ids = <String>[
         for (final ReaderSettingsSectionSpec s in kReaderSettingsSections) s.id,
       ];
       expect(ids.toSet(), hasLength(ids.length));
-      final Set<String> collapsed = <String>{
-        for (final ReaderSettingsSectionSpec s in kReaderSettingsSections)
-          if (s.collapsed) s.id,
-      };
       expect(
-        collapsed,
-        containsAll(<String>[
-          'layout_vn',
-          'layout_advanced',
-          'gestures_direction',
-          'gestures_buttons',
-          'lookup_advanced',
-        ]),
+        <String>{
+          for (final ReaderSettingsSectionSpec s in kReaderSettingsSections)
+            if (s.collapsed) s.id,
+        },
+        <String>{'layout_punctuation', 'lyrics_layout', 'lookup_advanced'},
       );
-      // 常用小节不折叠。
-      expect(collapsed, isNot(contains('layout_common')));
-      expect(collapsed, isNot(contains('gestures_common')));
-      expect(collapsed, isNot(contains('font')));
     });
 
-    test('一个 schema 项只归一个小节', () {
+    test('标签页里一项只出现一次；只有歌词子页重复列了两项', () {
       final Map<String, String> owner = <String, String>{};
+      final Set<String> repeated = <String>{};
       for (final ReaderSettingsSectionSpec s in kReaderSettingsSections) {
         for (final String id in s.itemIds) {
-          expect(
-            owner.containsKey(id),
-            isFalse,
-            reason: '$id 同时登记在 ${owner[id]} 与 ${s.id}',
-          );
+          if (owner.containsKey(id)) {
+            expect(
+              s.subPage,
+              ReaderSettingsSubPage.lyrics,
+              reason: '$id 同时登记在 ${owner[id]} 与 ${s.id}',
+            );
+            repeated.add(id);
+          }
           owner[id] = s.id;
         }
       }
+      expect(repeated, <String>{
+        ReaderPanelItemIds.highlightSweep,
+        'listening.image_pause',
+      });
     });
 
-    test('歌词模式页不收任何 schema 小节（全是歌词专属控件）', () {
+    test('面板自绘行：每个 id 都登记了位置，面板也都画了', () {
+      final String ia = File(
+        'lib/src/reader/reader_settings_ia.dart',
+      ).readAsStringSync();
+      final String sheet = File(
+        'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
+      ).readAsStringSync();
+      final List<RegExpMatch> declared = RegExp(
+        r"static const String (\w+) =\s*'(panel\.[a-z_]+)';",
+      ).allMatches(ia).toList();
+      expect(declared, isNotEmpty);
+      for (final RegExpMatch m in declared) {
+        expect(
+          kReaderSettingsSections.any(
+            (ReaderSettingsSectionSpec s) => s.claims(m.group(2)!),
+          ),
+          isTrue,
+          reason: '${m.group(1)} 没有登记位置',
+        );
+        expect(
+          sheet,
+          contains('ReaderPanelItemIds.${m.group(1)},'),
+          reason: '面板没有画 ${m.group(1)}',
+        );
+      }
+    });
+
+    testWidgets('带 ReaderPlacement 的 schema 项全部登记；表里没有失效的 id', (
+      WidgetTester tester,
+    ) async {
+      late List<SettingsItem> items;
+      await pumpReaderSettingsHost(
+        tester,
+        builder: (BuildContext context, WidgetRef ref) {
+          items = <SettingsItem>[
+            for (final List<SettingsItem> group in collectReaderItems(
+              SettingsContext(
+                context: context,
+                ref: ref,
+                readerSource: ReaderFushiSource.instance,
+                refresh: () {},
+              ),
+            ).values)
+              ...group,
+          ];
+          return const SizedBox.shrink();
+        },
+      );
+      expect(items.length, greaterThan(60), reason: '没收集到 schema 项，守卫本身塌了');
       expect(
-        kReaderSettingsSections.where(
-          (ReaderSettingsSectionSpec s) => s.tab == ReaderSettingsTab.lyrics,
-        ),
+        <String>[
+          for (final SettingsItem item in unregisteredReaderSettings(items))
+            item.id,
+        ],
         isEmpty,
+        reason:
+            '新加的阅读设置项要在 reader_settings_ia.dart 的 '
+            'kReaderSettingsSections 里登记它放在哪一页、哪一小节',
+      );
+      final Set<String> known = <String>{
+        for (final SettingsItem item in items) item.id,
+      };
+      expect(<String>{
+        for (final ReaderSettingsSectionSpec s in kReaderSettingsSections)
+          for (final String id in s.itemIds)
+            if (!id.startsWith('panel.') && !known.contains(id)) id,
+      }, isEmpty);
+
+      // 不靠守卫也不会丢：没登记的项落在所属组默认页末尾。
+      const SettingsActionItem stray = SettingsActionItem(
+        id: 'reading_controls.brand_new',
+        title: 'brand new',
+        onTap: _noop,
+        reader: ReaderPlacement(group: ReaderGroup.behavior, order: 0),
+      );
+      expect(
+        buildReaderSettingsSections(
+          <SettingsItem>[...items, stray],
+          ReaderSettingsTab.controls,
+          onOpenSubPage: (_) {},
+        ).last.items.single.id,
+        stray.id,
       );
     });
   });
 }
+
+Future<void> _noop(SettingsContext _) async {}

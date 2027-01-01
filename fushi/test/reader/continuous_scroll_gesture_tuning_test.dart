@@ -345,7 +345,7 @@ void main() {
         kReaderSettingsSections
             .where(
               (ReaderSettingsSectionSpec s) =>
-                  s.tab == ReaderSettingsTab.gestures,
+                  s.tab == ReaderSettingsTab.controls,
             )
             .expand((ReaderSettingsSectionSpec s) => s.itemIds),
         contains('reading_controls.continuous_chapter_turn_resistance'),

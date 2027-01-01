@@ -67,6 +67,8 @@ abstract class SettingsRenderer implements FushiSkinStyle {
   /// `FushiFloatingChromeScrollInset` 把浮动工具区的让位高度交成 MediaQuery 顶部
   /// padding，正文从工具区下方开始、往下滚时滚到工具区底下，工具区收起后顶部不留
   /// 空白。默认 false，其它宿主行为不变。
+  ///
+  /// [showIcons] — 行首图标（只有 M3E 画）。窄面板（阅读设置侧板）传 false。
   Widget buildDetailContent({
     required SettingsContext settingsContext,
     required SettingsDestination destination,
@@ -74,6 +76,7 @@ abstract class SettingsRenderer implements FushiSkinStyle {
     bool shrinkWrap = false,
     bool insetHorizontally = true,
     bool consumeTopPadding = false,
+    bool showIcons = true,
   });
 
   /// 把一个 [SettingsSection] 的可见项渲染成「裸行」列表（不含卡片容器、不含

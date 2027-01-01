@@ -50,7 +50,7 @@ void main() {
   test('开关在阅读器设置面板「翻页与手势」里', () {
     final bool listed = kReaderSettingsSections.any(
       (ReaderSettingsSectionSpec s) =>
-          s.tab == ReaderSettingsTab.gestures &&
+          s.tab == ReaderSettingsTab.controls &&
           s.itemIds.contains('reading_controls.highlight_on_tap'),
     );
     expect(listed, isTrue);

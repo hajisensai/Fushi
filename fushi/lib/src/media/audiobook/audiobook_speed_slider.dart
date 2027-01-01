@@ -11,7 +11,7 @@ import 'package:fushi/src/utils/misc/playback_speed.dart';
 /// 直接交给 `AudiobookPlayerController.setSpeed`（它负责生效 + 持久化），两处
 /// 入口因此写进同一个偏好、行为一字不差。
 ///
-/// 独立成公开 widget（而非 sheet 私有方法）同 `AudiobookVolumeRow`：行为测试
+/// 独立成公开 widget（而非 sheet 私有方法）同 `AudiobookVolumeSlider`：行为测试
 /// 不必实例化持有 just_audio 平台播放器的控制器就能 pump 验证。
 class AudiobookSpeedSlider extends StatelessWidget {
   const AudiobookSpeedSlider({

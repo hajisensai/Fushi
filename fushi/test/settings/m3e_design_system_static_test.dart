@@ -1366,15 +1366,12 @@ void main() {
       'lib/src/reader/highlight_stroke_preview.dart':
           'Highlight-style live preview paints sample BOOK TEXT (with ruby) '
           'glyph by glyph under the stroke shapes — reader content, not page '
-          'chrome; same reviewed exception class as reader_settings_preview.',
+          'chrome; same reviewed exception class as '
+          'reader_fushi/chrome.part.dart.',
       'lib/src/pages/implementations/highlight_style_page.dart':
           'Only passes the sample book-text glyph size to '
           'HighlightStrokePreviewPainter (fontSize: is the painter\'s content '
           'size, not a TextStyle); page chrome uses FushiM3eShape tokens.',
-      'lib/src/reader/reader_settings_preview.dart':
-          'Reading-settings live preview renders sample BOOK TEXT at the '
-          "reader's own (scaled) font size — reader content, not page chrome; "
-          'same reviewed exception class as reader_fushi/chrome.part.dart.',
       // 2026-10 阅读器侧板整合（M3 Expressive）：导航侧板专用件（共享侧板件
       // 原在 reader_panel_kit.dart，BUG-5874 并入 reader_panel_chrome_kit.dart 后
       // 走皮肤 token、不再需要豁免）。
@@ -1831,7 +1828,6 @@ void main() {
       'lib/src/pages/implementations/highlight_style_page.dart': <String>{
         'fontSize:',
       },
-      'lib/src/reader/reader_settings_preview.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': <String>{
         'fontSize:',
       },

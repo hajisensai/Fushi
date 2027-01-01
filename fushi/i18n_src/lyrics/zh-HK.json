@@ -21,7 +21,6 @@
   "lyrics_controls_style_modern": "新版",
   "lyrics_exit_to_library": "關閉並返回書架",
   "lyrics_font_size": "歌詞字體大小",
-  "lyrics_font_size_hint": "歌詞字體大小獨立於書籍模式",
   "lyrics_highlight_color": "當前行高亮色",
   "lyrics_highlight_color_hint": "正在朗讀的一行改用自訂顏色，不跟隨播放器主題取色",
   "lyrics_illustration_back_to_cover": "回到封面",
