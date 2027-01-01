@@ -5,6 +5,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
     show
         AnkiHandlebarRenderer,
         AnkiMiningContext,
+        MiningRequestOverrides,
         SubtitleCueTiming,
         SubtitleTrackTexts;
 
