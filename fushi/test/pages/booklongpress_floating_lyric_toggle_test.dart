@@ -223,7 +223,7 @@ void main() {
     );
   });
 
-  test('书籍长按对话框隐藏阅读按钮，点击卡片仍负责阅读', () {
+  test('书籍右键菜单不放阅读按钮，面板 / 抽屉放；点击卡片仍负责阅读', () {
     final String srtDialog = history.declarationCode('_showSrtBookDialog');
     // BUG-2969：EPUB / 漫画 / PDF 书卡的长按对话框抽成 _showEpubItemMenu（书架卡与
     // 合集详情成员卡同一入口），书卡的 onLongPress 只转发到它。
@@ -240,8 +240,10 @@ void main() {
     );
     final String epubDialog = history.declarationCode('_showEpubItemMenu');
 
-    expect(srtDialog, contains('showLaunchAction: false'));
-    expect(epubDialog, contains('showLaunchAction: false'));
+    // 2027-01-01 设计稿：「继续阅读」只进盖住卡片的面板与抽屉；右键菜单旁边就是
+    // 那张卡，仍不放（#3803）。
+    expect(srtDialog, contains('launchInMenu: false'));
+    expect(epubDialog, contains('launchInMenu: false'));
     // 副屏「库」模式（S5）起点按书卡的打开逻辑抽成 _openEpubCard（副屏焦点驱动
     // 与本机点按共用），它负责 openMedia 开书。#3515 起书卡 onTap 先经
     // _activateEpubCard：刮削过的书进元数据详情页，没刮削的仍落到 _openEpubCard。

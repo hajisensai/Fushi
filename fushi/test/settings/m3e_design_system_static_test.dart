@@ -2586,26 +2586,18 @@ void main() {
   });
 
   test('item action menu keeps the three-presentation M3E structure', () {
-    // 2026-10-25 重设计（用户拍板「手机 B + 桌面 D + E」）：同一份分组动作由
-    // 承载容器决定排法——抽屉 / 窄对话框是图标宫格，宽对话框是左栏身份 + 右栏
-    // 分组分段列表，桌面右键是指针处的菜单。本守卫钉住三种呈现都在、仍走共享
-    // 设计系统件，并反向锁定已被否决的结构（封面高斯模糊垫底、TODO-455 的
-    // 前景封面铺底 scrim）不回归。
+    // 2027-01-01 设计稿：右键菜单、宽屏面板、窄屏抽屉共用一份分段，承载容器决定
+    // 排法。本守卫钉住三种呈现都在、仍走共享设计系统件，并反向锁定已被否决的结构
+    // （封面高斯模糊垫底、前景封面铺底 scrim、整行主色容器、灰色摘要小字）不回归。
     final DartSource dialogAst = DartSource.file(
       'lib/src/pages/implementations/media_item_dialog_page.dart',
     );
     final String source = dialogAst.code(dialogAst.unit);
     final String frame = _astTypes(dialogAst, <String>[
       'MediaItemDialogFrame',
-      '_ActionGridSection',
-      '_ActionTile',
-      '_ActionTileState',
-      '_HeroActionTile',
-      '_Md3SegmentRow',
       '_CoverAspectResolver',
       '_CoverAspectResolverState',
       '_ItemCoverStyle',
-      '_ActionGridMaterialSkin',
     ]);
 
     // 唯一入口与三种承载。
@@ -2620,31 +2612,26 @@ void main() {
 
     // 对话框外框仍是共享 FushiDialogFrame；可见封面卡按宽高比定尺寸。
     expect(frame, contains('FushiDialogFrame('));
-    expect(frame, contains('.surfaces.overlay'));
     expect(frame, contains('class _CoverAspectResolver'));
-    // B：宫格 + 大色块；D：分组分段网格（2026-11-05 宽屏重排：组内动作按行铺
-    // 进多列，网格外圈大圆角、内部小圆角、格间分段缝）。
-    expect(frame, contains('_ActionTile('));
-    expect(frame, contains('_HeroActionTile('));
-    expect(frame, contains('_ActionGridSection('));
-    expect(frame, contains('_Md3SegmentRow('));
-    expect(frame, contains('kSettingsSegmentOuterRadius'));
-    expect(frame, contains('kSettingsSegmentInnerRadius'));
-    expect(frame, contains('double get gap => kSettingsSegmentGap;'));
-    expect(frame, contains('FushiFilledButton.tonalIcon('));
-    // E（2026-11-20 #4b 统一骨架）：右键菜单与手机底部面板共用 _ItemMenuPanel，
-    // 低频项收进「更多 ›」二级菜单（_ItemSubmenuRow），右键里浮出、面板里下钻。
+    // 三种形态同一个 _ItemMenuPanel、同一份 _ItemMenuModel；低频项收进「更多 ›」
+    // 二级菜单（_ItemSubmenuRow），右键里浮出、其余形态在原处换页。
     expect(frame, contains('_ItemMenuPanel('));
+    for (final String form in <String>['menu', 'sheet', 'panel']) {
+      expect(frame, contains('form: _ItemMenuForm.$form'));
+    }
     final String menu = File(
       'lib/src/pages/implementations/media_item_context_menu.part.dart',
     ).readAsStringSync();
+    expect(menu, contains('_ItemMenuModel.of(_frame, widget.form)'));
     expect(menu, contains('class _ItemSubmenuRow'));
+    expect(menu, contains('FushiFilledButton.icon('));
+    expect(menu, contains('FushiTextButton.icon('));
+    // 动效：错峰进场 + 按压缩放。
+    expect(menu, contains('FushiEntranceScope('));
     expect(menu, contains('FushiStaggeredEntrance('));
     expect(menu, contains('FushiPressScale('));
-    // 动效：错峰进场 + 按压缩放。
-    expect(frame, contains('FushiEntranceScope('));
-    expect(frame, contains('FushiStaggeredEntrance('));
-    expect(frame, contains('FushiPressScale('));
+    // 主色只给主动作和图标：行与卡不铺主色容器。
+    expect(menu, isNot(contains('primaryContainer')));
 
     expect(frame, contains('final bool showLaunchAction;'));
     expect(frame, contains('showLaunchAction &&'));

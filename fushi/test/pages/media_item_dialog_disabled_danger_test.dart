@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart';
 
 /// 反馈 R8duEiqRuy：删除类动作可以「画出来但不可用」（[DialogDangerAction.disabledReason]），
-/// 例如对端离线时的「同时从远端删除」。三种容器（抽屉宫格 / 宽对话框双栏 / 右键菜单）
+/// 例如对端离线时的「同时从远端删除」。三种容器（抽屉 / 宽屏面板 / 右键菜单）
 /// 都必须：照常显示动作名、点了不触发、把原因写在旁边（触屏没有悬停 tooltip）。
 void main() {
   const String reason = 'Host is offline';
