@@ -17,6 +17,10 @@ abstract class WebBrowserFeature {
   /// 是否在本平台 / 本合规门下装配；false 时浏览页完全不装它。
   bool get available => true;
 
+  /// [userScripts] 备齐了。标签页等全部功能就绪才建 WebView：注入脚本在建 WebView 时就定死，
+  /// 晚一步的话第一个文档没有 document-start 脚本，要抢在页面脚本之前装的钩子就装不上。
+  Future<void> get ready => Future<void>.value();
+
   /// 每个新文档开始时注入的脚本（`initialUserScripts`）。
   List<UserScript> userScripts() => const <UserScript>[];
 

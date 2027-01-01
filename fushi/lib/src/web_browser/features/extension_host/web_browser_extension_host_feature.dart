@@ -116,10 +116,8 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
 
   late final Future<String?> _bundleLoad;
   String? _bundle;
-  bool _lastScriptsHadBundle = false;
 
   final Map<String, WebBrowserTab> _tabs = <String, WebBrowserTab>{};
-  final Set<String> _tabsWithoutStartScript = <String>{};
   final Map<String, _ExtensionLookupSurface> _surfaces =
       <String, _ExtensionLookupSurface>{};
   final Map<String, Completer<Object?>> _pending =
@@ -144,9 +142,9 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
   @override
   Listenable? get actionsChanged => _changed;
 
-  /// 测试用：整栈脚本读完（或失败 = null）。
-  @visibleForTesting
-  Future<String?> get bundleReady => _bundleLoad;
+  /// 整栈脚本读完（读不出来也算完：浏览器照常用，只是没有扩展）。
+  @override
+  Future<void> get ready => _bundleLoad;
 
   /// 侧栏开在 [tab] 上？
   bool sidePanelOpenFor(WebBrowserTab tab) => _panelTabId == tab.id;
@@ -154,7 +152,6 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
   @override
   List<UserScript> userScripts() {
     final String? bundle = _bundle;
-    _lastScriptsHadBundle = bundle != null;
     if (bundle == null) return const <UserScript>[];
     return <UserScript>[
       UserScript(
@@ -168,11 +165,6 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
   @override
   void onWebViewCreated(WebBrowserTab tab, InAppWebViewController controller) {
     _tabs[tab.id] = tab;
-    if (!_lastScriptsHadBundle) {
-      _tabsWithoutStartScript.add(tab.id);
-    } else {
-      _tabsWithoutStartScript.remove(tab.id);
-    }
     controller.addJavaScriptHandler(
       handlerName: kWebBrowserExtensionHandler,
       callback: limitWebPayload(
@@ -191,16 +183,6 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
   ) async {
     _tabs[tab.id] = tab;
     videoRemote?.tabNavigated(tab);
-    // 建 WebView 时整栈还没读完：这一页没有 document-start 脚本，加载完补装（脚本自带
-    // 「同文档只装一次」守卫）。主世界桥错过了页面最早的请求，但字幕仍可经 app 后端取。
-    if (!_tabsWithoutStartScript.contains(tab.id)) return;
-    final String? bundle = await _bundleLoad;
-    if (bundle == null) return;
-    try {
-      await controller.evaluateJavascript(source: bundle);
-    } catch (e) {
-      debugPrint('[web-browser] extension bundle late install: $e');
-    }
   }
 
   @override
@@ -223,7 +205,6 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
   void onTabClosed(WebBrowserTab tab) {
     videoRemote?.tabClosed(tab);
     _tabs.remove(tab.id);
-    _tabsWithoutStartScript.remove(tab.id);
     final _ExtensionLookupSurface? s = _surfaces.remove(tab.id);
     if (s != null) lookup?.unregister(s);
     videoActivity.clear(tab.id);

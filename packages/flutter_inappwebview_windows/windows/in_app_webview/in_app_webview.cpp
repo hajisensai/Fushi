@@ -20,6 +20,7 @@
 #include "../utils/log.h"
 #include "../utils/map.h"
 #include "../utils/strconv.h"
+#include "../utils/test_mute.h"
 #include "../utils/string.h"
 #include "../webview_environment/webview_environment_manager.h"
 #include "in_app_webview.h"
@@ -268,9 +269,9 @@ namespace flutter_inappwebview_plugin
       // without touching the system resolver. Keep the host in sync with
       // kReaderResourceHost (guard: webview2_reader_host_resolver_guard_test).
       auto options = Make<CoreWebView2EnvironmentOptions>();
-      options->put_AdditionalBrowserArguments(
+      options->put_AdditionalBrowserArguments(WithTestMute(
         L"--autoplay-policy=no-user-gesture-required "
-        L"--host-resolver-rules=\"MAP fushi.local ~NOTFOUND\"");
+        L"--host-resolver-rules=\"MAP fushi.local ~NOTFOUND\"").c_str());
       hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, userDataFolder.empty() ? nullptr : userDataFolder.c_str(),
         options.Get(),

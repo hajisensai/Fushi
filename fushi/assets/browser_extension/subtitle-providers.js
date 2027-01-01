@@ -100,6 +100,55 @@ function fushiClipSource() {
   }
   return null;
 }
+// ── YouTube 页面媒体（主世界 youtube-media-tap.js 留着的播放点附近的分片）──
+// 扩展的队列、app 内浏览器（弹窗制卡 / 手机遥控）与 app 网页视频页都从这里取：制卡用浏览器已经
+// 拿到的音画，不让 Fushi 匿名向 YouTube 取流（会被判 bot）。
+let fushiPageClipSeq = 0;
+function fushiRequestPageClips(videoId, windows) {
+  return new Promise((resolve) => {
+    const id = 'c' + (++fushiPageClipSeq) + '-' + Date.now();
+    const done = (clips) => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(clips);
+    };
+    const onMessage = (ev) => {
+      if (ev.origin !== location.origin || ev.source !== window) return;
+      const m = ev.data;
+      if (m && m.__fushiYoutubeMedia === 'response' && m.id === id) done(Array.isArray(m.clips) ? m.clips : []);
+    };
+    const timer = setTimeout(() => done([]), 3000);
+    window.addEventListener('message', onMessage);
+    // 自投一律用 targetOrigin '/'（BUG-769，同 netflix-bridge.js）。
+    window.postMessage({ __fushiYoutubeMedia: 'request', id: id, videoId: videoId, windows: windows }, '/');
+  });
+}
+function fushiBufferToBase64(buffer) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(new Blob([buffer]));
+  });
+}
+// 分片 → 制卡请求的 `pageClip` 字段（Dart 侧 PageMediaClip.fromJson）。
+async function fushiPageClipJson(c) {
+  return {
+    audioBase64: await fushiBufferToBase64(c.audio),
+    videoBase64: await fushiBufferToBase64(c.video),
+    mediaStartMs: c.mediaStartMs,
+  };
+}
+// 立即出卡用：取一个时间窗的素材；没缓冲到 / 正在放广告 / 换了视频 → null（由 Fushi 自己取流）。
+async function fushiPageClipFor(videoId, startMs, endMs) {
+  if (!videoId || !(endMs > startMs)) return null;
+  try {
+    const clips = await fushiRequestPageClips(videoId, [{ key: 'now', startMs: startMs, endMs: endMs }]);
+    return clips.length ? await fushiPageClipJson(clips[0]) : null;
+  } catch (_) {
+    return null;
+  }
+}
 // bilibili.com 的可裁身份：稿件页给 `BVxxxxxxxxxx` + 分 P 号，PGC（番剧/影视）页给 ep_id。
 // 纯 URL 解析，不读页面内部变量（`__INITIAL_STATE__` 那类全局在隔离世界里本来也读不到，
 // 且随站点改版就会碎）。cid 由服务端用 bvid 现查（`x/web-interface/view`），扩展不必知道它。

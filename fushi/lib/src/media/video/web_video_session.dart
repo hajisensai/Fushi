@@ -18,6 +18,7 @@
 // [WebVideoPlatformPlayer] 变成 media_kit 的 player.state。
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
@@ -41,6 +42,8 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show youtubeVideoIdOrNull;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteMineResult;
+import 'package:fushi_engine/sync/immersion_mine_payload.dart'
+    show PageMediaClip;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -870,25 +873,61 @@ class WebVideoSession {
   /// 日志并返回 null——调用方把 null 当「命令没发出去」。
   ///
   /// 进程死亡时在途的调用以 null 结束（[recoverFromProcessGone]），不会永久挂住。
-  Future<Object?> evaluate(String expression) async {
+  Future<Object?> evaluate(String expression) => _tracked(
+    (InAppWebViewController web) => web.evaluateJavascript(
+      source:
+          '(function(){try{return window.__fushiWebVideo&&'
+          '($expression);}catch(e){return String(e);}})()',
+    ),
+  );
+
+  /// [href] 是 YouTube 时，取页面播放器已经缓冲的 `[startMs, endMs)` 音画（glue 的 `pageClip`），
+  /// 制卡用它就不必匿名向 YouTube 取流。别的站点、没缓冲到、页面换了视频时返回 null。
+  Future<PageMediaClip?> pageMediaClip(
+    String href, {
+    required int startMs,
+    required int endMs,
+  }) async {
+    final String? videoId = webVideoDirectMineVideoId(href);
+    if (videoId == null) return null;
+    final Object? raw = await _tracked((InAppWebViewController web) async {
+      final CallAsyncJavaScriptResult? r = await web.callAsyncJavaScript(
+        functionBody:
+            'return window.__fushiWebVideo'
+            ' ? await window.__fushiWebVideo.pageClip(id, startMs, endMs) : "";',
+        arguments: <String, dynamic>{
+          'id': videoId,
+          'startMs': startMs,
+          'endMs': endMs,
+        },
+      );
+      if (r?.error != null) throw StateError('pageClip: ${r!.error}');
+      return r?.value;
+    });
+    if (raw is! String || raw.isEmpty) return null;
+    try {
+      return PageMediaClip.fromJson(jsonDecode(raw));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// 跑一次页面调用，进程死亡时以 null 结束（[recoverFromProcessGone]）；失败记日志返回 null。
+  Future<Object?> _tracked(
+    Future<Object?> Function(InAppWebViewController web) run,
+  ) async {
     final InAppWebViewController? web = _web;
     if (web == null || _disposed) return null;
     final Completer<Object?> call = Completer<Object?>();
     _inflight.add(call);
-    web
-        .evaluateJavascript(
-          source:
-              '(function(){try{return window.__fushiWebVideo&&'
-              '($expression);}catch(e){return String(e);}})()',
-        )
-        .then(
-          (Object? value) {
-            if (!call.isCompleted) call.complete(value);
-          },
-          onError: (Object e, StackTrace st) {
-            if (!call.isCompleted) call.completeError(e, st);
-          },
-        );
+    run(web).then(
+      (Object? value) {
+        if (!call.isCompleted) call.complete(value);
+      },
+      onError: (Object e, StackTrace st) {
+        if (!call.isCompleted) call.completeError(e, st);
+      },
+    );
     try {
       return await call.future;
     } catch (e) {

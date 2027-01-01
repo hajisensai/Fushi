@@ -439,6 +439,13 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       await loading;
     }
     // 其余情况联网刷新留在后台，不等。
+    await Future.wait(<Future<void>>[
+      for (final WebBrowserFeature f in widget.host.features)
+        f.ready.catchError(
+          (Object e, StackTrace s) =>
+              ErrorLogService.instance.log('WebBrowserTabView.${f.id}', e, s),
+        ),
+    ]);
     _sharedEnvironment = environment;
     _sharedDefaultUserAgent = _defaultUserAgent;
     _sharedReady = true;

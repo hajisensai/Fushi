@@ -1359,7 +1359,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     unawaited(
       _mineYoutubeCueInBackground(
-        await snapshot.directPayload(youtubeId),
+        snapshot,
+        youtubeId,
         () => _enqueueMine(snapshot),
       ),
     );
@@ -1419,12 +1420,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final int sentenceStartMs = miningClipTimeMs(startMs, delayMs);
     final int sentenceEndMs = miningClipTimeMs(endMs, delayMs);
+    final String href = _state?.href.isNotEmpty == true
+        ? _state!.href
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     return WebVideoMineSnapshot(
       bookUid: widget.bookUid,
       videoKey: _trackSel.videoKey,
-      href: _state?.href.isNotEmpty == true
-          ? _state!.href
-          : rootRegistry.localPathOrEmpty(row.videoPath),
+      href: href,
       documentTitle: _barTitle(row),
       fields: fields,
       sentence: sentence,
@@ -1441,6 +1443,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       sentenceEndMs: sentenceEndMs,
       clipStartMs: window.clipStartMs,
       clipEndMs: window.clipEndMs,
+      pageClip:
+          _session?.pageMediaClip(
+            href,
+            startMs: window.clipStartMs,
+            endMs: window.clipEndMs,
+          ) ??
+          Future<PageMediaClip?>.value(),
     );
   }
 
@@ -1452,15 +1461,16 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// YouTube 后台直裁的结局只剩 toast 能告诉用户（弹窗早已收下）；拿不到媒体退回队列，与取
   /// 媒体无关的失败（Anki 未配置 / 落卡失败等）当场报失败。
   Future<void> _mineYoutubeCueInBackground(
-    ImmersionMinePayload payload,
+    WebVideoMineSnapshot snapshot,
+    String youtubeId,
     Future<void> Function() enqueue,
   ) async {
     final RemoteMineResult? res;
     try {
       res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _appModel.syncHost
+        mineDirect: () async => _appModel.syncHost
             .createRemoteMiningService()
-            .mineImmersion(payload),
+            .mineImmersion(await snapshot.directPayload(youtubeId)),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -1474,8 +1484,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         FushiToast.showMine(
           msg: t.card_export_failed,
           status: MineToastStatus.failed,
-          term: payload.fields['expression'],
-          reading: payload.fields['reading'],
+          term: snapshot.fields['expression'],
+          reading: snapshot.fields['reading'],
         );
       }
       return;
@@ -1487,15 +1497,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       FushiToast.showMine(
         msg: t.card_duplicate,
         status: MineToastStatus.duplicate,
-        term: payload.fields['expression'],
-        reading: payload.fields['reading'],
+        term: snapshot.fields['expression'],
+        reading: snapshot.fields['reading'],
       );
     } else if (res.result == 'success') {
       FushiToast.showMine(
         msg: t.card_exported(deck: res.deckName ?? ''),
         status: MineToastStatus.added,
-        term: payload.fields['expression'],
-        reading: payload.fields['reading'],
+        term: snapshot.fields['expression'],
+        reading: snapshot.fields['reading'],
       );
       // 与队列落卡同一笔统计（[_mineQueuedRow]）：改走直裁不该让 YouTube 的卡不再计数。
       unawaited(recordMined());
@@ -1505,8 +1515,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           reason: res.message ?? res.detail ?? res.result,
         ),
         status: MineToastStatus.failed,
-        term: payload.fields['expression'],
-        reading: payload.fields['reading'],
+        term: snapshot.fields['expression'],
+        reading: snapshot.fields['reading'],
       );
     }
   }
