@@ -323,7 +323,7 @@ class _MusicDetailTracksHeadingState extends State<MusicDetailTracksHeading> {
             row,
             if (find != null)
               FushiAnimatedSize(
-                duration: FushiMotion.short,
+                duration: fushiMotionDuration(context, FushiMotion.short),
                 curve: FushiMotion.standard,
                 alignment: Alignment.topCenter,
                 child: narrow && finding

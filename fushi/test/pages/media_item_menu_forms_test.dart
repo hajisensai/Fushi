@@ -510,6 +510,42 @@ void main() {
     expect(fired, <String>['删除']);
   });
 
+  for (final _Skin skin in _Skin.values) {
+    testWidgets('${skin.name} 抽屉：开着的动作读屏念得出「已选中」', (WidgetTester tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await open(
+        tester,
+        _Form.sheet,
+        skin: skin,
+        builder: () => MediaItemDialogFrame(
+          title: '第 3 集',
+          showLaunchAction: false,
+          listActions: <DialogListAction>[
+            for (final (String label, bool on) in <(String, bool)>[
+              ('已读完', true),
+              ('标签', false),
+            ])
+              DialogListAction(
+                label: label,
+                icon: FushiIcons.tag,
+                selected: on,
+                onPressed: () => fired.add(label),
+              ),
+          ],
+        ),
+      );
+      expect(
+        tester.getSemantics(find.text('已读完')),
+        isSemantics(isSelected: true, hasTapAction: true),
+      );
+      expect(
+        tester.getSemantics(find.text('标签')),
+        isNot(isSemantics(isSelected: true)),
+      );
+      handle.dispose();
+    });
+  }
+
   testWidgets('没有封面、进度与主动作的条目：面板收窄，不留空位', (WidgetTester tester) async {
     await open(
       tester,

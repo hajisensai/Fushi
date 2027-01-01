@@ -1657,7 +1657,10 @@ class _ContextMenuRow extends StatelessWidget {
           trailing: trailing,
         ),
       ),
-      material: _buildMaterial,
+      // 勾只是画出来的，读屏要另给选中态（Apple 的行由库给）。
+      material: (BuildContext context) => selected
+          ? Semantics(selected: true, child: _buildMaterial(context))
+          : _buildMaterial(context),
     );
     final String? hint = this.hint;
     return hint == null ? row : FushiTooltip(message: hint, child: row);
