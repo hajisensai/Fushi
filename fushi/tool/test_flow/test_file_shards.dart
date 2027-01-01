@@ -7,6 +7,8 @@
 /// own suites, which is what actually cuts wall time.
 library;
 
+import 'dart:math' as math;
+
 /// A parsed `--file-shard=<index>/<total>` value.
 class TestFileShard {
   const TestFileShard(this.index, this.total);
@@ -53,15 +55,25 @@ List<String> selectTestFileShard(
 /// child. Partition *within* a shard so unit-status digests and local
 /// ownership stay identical. Each group retains the normal size cap and
 /// time balancing. Never add a second startup to a single-batch run.
+///
+/// [testers]: how many batches run at a time. No batch is then predicted to
+/// take more than half of what each of them has to do, a single suite aside:
+/// the process batch alone was 10 of a shard's 28 suite-minutes, and the other
+/// testers were through long before it.
 List<List<String>> planShardBatches(
   List<String> files,
   Map<String, int> weights,
   int maxPerBatch, {
   required bool sharedLinuxVm,
   required bool Function(String path) startsProcess,
+  int testers = 1,
 }) {
+  final int? mostMs = testers > 1
+      ? files.fold<int>(0, (int ms, String f) => ms + weights[f]!) ~/
+            (2 * testers)
+      : null;
   if (!sharedLinuxVm || files.length <= maxPerBatch) {
-    return splitIntoBatches(files, weights, maxPerBatch);
+    return splitIntoBatches(files, weights, maxPerBatch, mostMs: mostMs);
   }
   final List<String> processes = <String>[];
   final List<String> other = <String>[];
@@ -69,8 +81,8 @@ List<List<String>> planShardBatches(
     (startsProcess(path) ? processes : other).add(path);
   }
   return <List<String>>[
-    ...splitIntoBatches(processes, weights, maxPerBatch),
-    ...splitIntoBatches(other, weights, maxPerBatch),
+    ...splitIntoBatches(processes, weights, maxPerBatch, mostMs: mostMs),
+    ...splitIntoBatches(other, weights, maxPerBatch, mostMs: mostMs),
   ];
 }
 
@@ -89,19 +101,32 @@ List<List<String>> planShardBatches(
 /// accumulated in the process); weight-balanced batches each take about a
 /// fifth of the shard, so a batch that is much slower than its prediction
 /// points at the batch itself.
+///
+/// [mostMs]: as many more batches as it takes for their mean to be no more, and
+/// of whatever number of files up to [maxPerBatch]: one with the longest suite
+/// of all would else be filled up with as many others as the rest have.
 List<List<String>> splitIntoBatches(
   List<String> files,
   Map<String, int> weights,
-  int maxPerBatch,
-) {
+  int maxPerBatch, {
+  int? mostMs,
+}) {
   if (maxPerBatch < 1) throw ArgumentError.value(maxPerBatch, 'maxPerBatch');
   if (files.isEmpty) return <List<String>>[];
-  final int count = (files.length + maxPerBatch - 1) ~/ maxPerBatch;
+  final int bySize = (files.length + maxPerBatch - 1) ~/ maxPerBatch;
+  final int byTime = mostMs == null || mostMs < 1
+      ? 1
+      : (files.fold<int>(0, (int ms, String f) => ms + weights[f]!) / mostMs)
+            .ceil()
+            .clamp(1, files.length);
+  final int count = math.max(bySize, byTime);
   final int base = files.length ~/ count;
   final int larger = files.length % count;
   return _lptAssign(
     <String, int>{for (final String f in files) f: weights[f]!},
-    <int>[for (int i = 0; i < count; i++) base + (i < larger ? 1 : 0)],
+    mostMs == null
+        ? <int>[for (int i = 0; i < count; i++) base + (i < larger ? 1 : 0)]
+        : List<int>.filled(count, maxPerBatch),
   );
 }
 
