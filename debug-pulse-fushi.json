@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T11:08:03Z",
+ "generatedAt": "2027-01-01T11:46:03Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7cf5b54ef003932ac6e933de83947159ad233244",
-  "seq": 42081
+  "sha": "6e340d9c44126fd000743b4080477d9dcde5599d",
+  "seq": 42083
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "7cf5b54ef003932ac6e933de83947159ad233244",
-  "headSeq": 42081,
+  "headSha": "6e340d9c44126fd000743b4080477d9dcde5599d",
+  "headSeq": 42083,
   "prs": [
+   6239,
    6234,
    6237,
    6236,
@@ -639,19 +640,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993277"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53133813345"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993225"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53133813303"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993225"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53133813303"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53128993225"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53133813303"
    }
   }
  },
@@ -2546,6 +2547,15 @@
    "mergedAt": "2027-01-01T10:49:50Z",
    "additions": 134,
    "deletions": 51,
+   "labels": []
+  },
+  "6239": {
+   "number": 6239,
+   "title": "fix: 修发包门剩下的 16 处红，外部来源进度收成一个提交点",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T11:45:01Z",
+   "additions": 421,
+   "deletions": 281,
    "labels": []
   }
  }
