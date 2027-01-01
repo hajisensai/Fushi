@@ -1552,6 +1552,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) {
         if (didPop) return;
+        // 查词弹窗开着：返回先逐层关弹窗，与小说阅读器同一次序。
+        if (isDictionaryShown) {
+          dismissTopPopup();
+          return;
+        }
         // 与外部导航收页（closeActive）/ 连按返回共用单飞门，退出只跑一遍。
         if (!claimSourceExit()) return;
         final NavigatorState navigator = Navigator.of(context);

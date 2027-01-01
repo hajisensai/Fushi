@@ -2262,6 +2262,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       onPopInvokedWithResult: (bool didPop, dynamic result) async {
         if (didPop) return;
         // Cache the navigator before either async cleanup step; this callback
+        // 查词弹窗开着：返回先逐层关弹窗，与小说阅读器同一次序。
+        if (isDictionaryShown) {
+          dismissTopPopup();
+          return;
+        }
         // must not read BuildContext after an await.
         final NavigatorState navigator = Navigator.of(context);
         // Fullscreen is a presentation layer above the reader route. Back/Esc

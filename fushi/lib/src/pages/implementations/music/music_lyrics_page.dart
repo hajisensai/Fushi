@@ -979,10 +979,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// 动画里的返回（Esc / 系统返回）：查词弹窗先逐层关，再退出动画。
-  void _backOutOfVisualizer() {
+  /// 页内有层可退时的返回（Esc / 系统返回 / 动画里的退出）：查词弹窗先逐层关，再退出
+  /// 纯净 MV / 歌词动画。
+  void _backOut() {
     if (dictionaryPopupShown) {
       dismissTopPopup();
+    } else if (_cleanMv) {
+      _exitCleanMv();
     } else {
       _exitVisualizer();
     }
@@ -1091,7 +1094,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       title: item?.title,
       artist: item?.artist,
       album: item?.album,
-      onExit: _backOutOfVisualizer,
+      onExit: _backOut,
       onLookup: _onVisualizerLookup,
       onOpenSettings: () => unawaited(_openPanel(_kPanelVisualizer)),
       onSeek: (int ms) => unawaited(_engine.seek(Duration(milliseconds: ms))),
@@ -2435,18 +2438,16 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     // 2026-10-30「视频、小说、漫画、音乐都要占满」）。配色取封面主题的表面色，
     // 只用来托窗口按钮的柔光；macOS 红绿灯收不起，不上报，保持原来的叠放。
     page = _TitleBarScope(black: _cleanMv, child: page);
-    // 全屏歌词动画里按返回 = 退出动画回原布局，不离开歌词页。
-    page = PopScope<Object?>(
-      canPop: !_visualizerOn && !_cleanMv,
-      onPopInvokedWithResult: (bool didPop, Object? _) {
-        if (!didPop) {
-          if (_cleanMv) {
-            _exitCleanMv();
-          } else {
-            _backOutOfVisualizer();
-          }
-        }
-      },
+    // 查词弹窗、全屏歌词动画、纯净 MV 里按返回 = 先退那一层，不离开歌词页。
+    page = ListenableBuilder(
+      listenable: dictionaryPopupListenable,
+      builder: (BuildContext _, Widget? child) => PopScope<Object?>(
+        canPop: !dictionaryPopupShown && !_visualizerOn && !_cleanMv,
+        onPopInvokedWithResult: (bool didPop, Object? _) {
+          if (!didPop) _backOut();
+        },
+        child: child!,
+      ),
       child: page,
     );
     // 播放控制键（空格 / K / N / P / Shift+←→ / 媒体键）与曲库页同一份执行体，另加播放页
@@ -2456,7 +2457,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       autofocus: true,
       onKeyEvent: (FocusNode node, KeyEvent event) {
         if (_cleanMv && event.logicalKey == LogicalKeyboardKey.escape) {
-          if (event is KeyDownEvent) _exitCleanMv();
+          if (event is KeyDownEvent) _backOut();
           return KeyEventResult.handled;
         }
         return handleMusicShortcutKey(

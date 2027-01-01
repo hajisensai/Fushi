@@ -1172,6 +1172,27 @@ void main() {
     expect(musicLyricsLookupTerm(hit), 'ように ');
   });
 
+  testWidgets('开着查词弹窗时系统返回先关弹窗，再按才离开歌词页', (WidgetTester tester) async {
+    await pumpPage(tester);
+    final Rect row = tester.getRect(find.bySemanticsLabel('沈むように'));
+    await tester.longPressAt(row.centerLeft + const Offset(14, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(app.searches, isNotEmpty);
+    final dynamic page = tester.state(find.byType(MusicLyricsPage));
+    expect(page.dictionaryPopupShown, isTrue);
+    final ModalRoute<Object?> route = ModalRoute.of(
+      tester.element(find.byType(MusicLyricsPage)),
+    )!;
+    expect(route.popDisposition, RoutePopDisposition.doNotPop);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(page.dictionaryPopupShown, isFalse);
+    expect(route.popDisposition, isNot(RoutePopDisposition.doNotPop));
+    await unmountPage(tester);
+  });
+
   testWidgets('全屏动画点字查词；Esc 逐层关弹窗并续播、再退出动画', (WidgetTester tester) async {
     await pumpPage(tester);
     await app.musicHost.musicSession.engine.play();
