@@ -91,6 +91,8 @@ function harness(handler = () => null) {
     fushiHost: root,
     fushiPendingCueWindow: { cue: 'root sentence' },
     fushiSentenceCtx: { prev: 2, next: 1 },
+    // content.js 的草稿构造（写入口在那边，这里只换「当前是哪一份」）。
+    fushiCreateSentenceDraft: mirror => ({ prev: 0, next: 0, mirror }),
     FUSHI_CTX_I18N: {},
     fushiResolvePopupBox: () => ({ width: 500, maxHeight: 500, zoom: 1 }),
     fushiComputePlacement: () => ({ left: 100, top: 120, maxHeight: 500 }),
@@ -427,4 +429,20 @@ test('opaque (non-glass) upper layers never cut the layer below and keep the fad
   h.call(child, 'popupRendered', [300]);
   assert.equal(h.root.style.maskImage, undefined);
   assert.equal(enter[0][0].opacity, 0);
+});
+
+test('本层草稿变化经端口推给本层 iframe，不推给别层', () => {
+  const h = harness();
+  h.api.open('子', { x: 80, y: 100 });
+  h.replyLookup(0);
+  const first = h.frames[0];
+  h.call(first, 'onLinkClick', ['孙', { x: 1, y: 1 }]);
+  h.replyLookup(1);
+  const second = h.frames[1];
+  h.window.flutter_inappwebview = { callHandler: () => { h.context.fushiSentenceCtx.mirror(1, 2); return null; } };
+  h.call(second, 'setSentenceContext', [{ prev: 1, next: 2 }]);
+  const pushes = frame => frame.messages.filter(m => m.type === 'sentenceContext').map(m => [m.prev, m.next]);
+  assert.deepEqual(pushes(second), [[1, 2]]);
+  assert.deepEqual(pushes(first), []);
+  assert.deepEqual({ ...h.context.fushiSentenceCtx }, { prev: 2, next: 1 }, '第一层草稿不动');
 });

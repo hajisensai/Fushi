@@ -45,19 +45,26 @@ void main() {
         },
       );
 
-      test('[$name] bridge-shim.js fetches dict media config into window', () {
-        final String src = File('$root/bridge-shim.js').readAsStringSync();
-        expect(
-          src.contains("type: 'dictMediaConfig'"),
-          isTrue,
-          reason: '$root bridge-shim.js does not request dictMediaConfig',
-        );
-        expect(
-          src.contains('window.__fushiDictMedia'),
-          isTrue,
-          reason: '$root bridge-shim.js does not set window.__fushiDictMedia',
-        );
-      });
+      test(
+        '[$name] dict-media-config.js fetches dict media config into window',
+        () {
+          final String src = File(
+            '$root/dict-media-config.js',
+          ).readAsStringSync();
+          expect(
+            src.contains("type: 'dictMediaConfig'"),
+            isTrue,
+            reason:
+                '$root dict-media-config.js does not request dictMediaConfig',
+          );
+          expect(
+            src.contains('window.__fushiDictMedia'),
+            isTrue,
+            reason:
+                '$root dict-media-config.js does not set window.__fushiDictMedia',
+          );
+        },
+      );
 
       test(
         '[$name] background.js answers dictMediaConfig with base + token',
@@ -832,6 +839,7 @@ void main() {
   group('extension mirrors stay byte-identical for TODO-1215 files', () {
     for (final String rel in const <String>[
       'vendor/dict-media.js',
+      'dict-media-config.js',
       'bridge-shim.js',
       'background.js',
       'connection-diagnostics.js',

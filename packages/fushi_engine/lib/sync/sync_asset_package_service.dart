@@ -896,13 +896,17 @@ class SyncAssetPackageService {
     // 先记下来：写库后新行不再指着的、又落在本书目录里的，交给回收（[discardSupersededFiles]）。
     if (stopPlayback) await _playback?.releaseAudiobook(bookKey);
     final List<String> previousFiles = await registeredFilesOfBook(bookKey);
+    final Map<String, String> measured = <String, String>{};
+    Future<void> assertReplaceable() async => _assertReplaceable(
+      bookKey,
+      expected,
+      measured,
+      audiobook: await _db.getAudiobookByBookKey(bookKey),
+      srtBook: await _pairedSrtRowFor(bookKey),
+    );
+    await assertReplaceable(); // 拿写锁之前先量好盘面。
     await _db.writeLockedTransaction(() async {
-      await _assertReplaceable(
-        bookKey,
-        expected,
-        audiobook: await _db.getAudiobookByBookKey(bookKey),
-        srtBook: await _pairedSrtRowFor(bookKey),
-      );
+      await assertReplaceable();
       await releaseSupersededVersions(staged.bookDir);
       await _db.upsertAudiobook(
         AudiobooksCompanion.insert(
@@ -1148,11 +1152,19 @@ class SyncAssetPackageService {
 
     // 与 srt-backed 分支同纪律：写库段原子（BUG-2551）。半写下的 SrtBooks 行会让
     // 书架上的 standalone 占位卡永久消失，用户再没有第二次下载的入口。
+    final Map<String, String> measured = <String, String>{};
     try {
+      // 拿写锁之前先量好盘面。
+      await _assertReplaceable(
+        uid,
+        expected,
+        measured,
+        srtBook: await _db.getSrtBookByUid(uid),
+      );
       await _db.writeLockedTransaction(() async {
         // BUG-3098：同 uid 已在本机（重新下载）→ 带 id 原位更新，不撞 UNIQUE(uid)。
         final SrtBookRow? existingSrt = await _db.getSrtBookByUid(uid);
-        await _assertReplaceable(uid, expected, srtBook: existingSrt);
+        await _assertReplaceable(uid, expected, measured, srtBook: existingSrt);
         await releaseSupersededVersions(staged.bookDir);
         await _db.upsertSrtBook(
           SrtBooksCompanion.insert(
@@ -1701,7 +1713,8 @@ class SyncAssetPackageService {
   /// 播放，会话读的还是旧行，整个事务回滚。
   Future<void> _assertReplaceable(
     String sessionBookKey,
-    AudiobookExpectedContent? expected, {
+    AudiobookExpectedContent? expected,
+    Map<String, String> measured, {
     AudiobookRow? audiobook,
     required SrtBookRow? srtBook,
   }) async {
@@ -1711,6 +1724,7 @@ class SyncAssetPackageService {
         ? null
         : (await audiobookContentState(
             _db,
+            files: measured,
             audiobook: audiobook,
             srtBook: srtBook,
           )).revision;

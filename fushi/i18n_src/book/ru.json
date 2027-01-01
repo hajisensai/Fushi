@@ -86,6 +86,7 @@
   "book_file_not_found": "Файл книги не найден",
   "book_import_audio_row_hint": "Добавьте субтитры, чтобы получить аудиокнигу",
   "book_import_chapters_count": "Найдено: $count",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "Формат заголовков",
   "book_import_chapters_format_auto": "Автоматически",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

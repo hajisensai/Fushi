@@ -86,6 +86,7 @@
   "book_file_not_found": "Book file not found",
   "book_import_audio_row_hint": "Pair with subtitles to make an audiobook",
   "book_import_chapters_count": "$count found",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "Title format",
   "book_import_chapters_format_auto": "Automatic",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

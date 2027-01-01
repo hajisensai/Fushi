@@ -562,6 +562,30 @@ void main() {
       expect(dialed, hasLength(1), reason: '没有隧道就没有可拨的地址');
     });
 
+    test('interconnectPairTargetOf：点对点那一行拨本地转发口，落库仍认原地址', () async {
+      final String p2pUrl = 'p2p://${'a' * 64}';
+      addTearDown(() => setInterconnectP2pResolver(null));
+      setInterconnectP2pResolver(
+        (FushiClientUrl c) async => c.copyWith(url: 'http://127.0.0.1:4567'),
+      );
+      final InterconnectPairTarget? p2p = await interconnectPairTargetOf(
+        FushiClientUrl(url: p2pUrl),
+      );
+      expect((p2p?.savedUrl, p2p?.dialUrl), (p2pUrl, 'http://127.0.0.1:4567'));
+      final InterconnectPairTarget? direct = await interconnectPairTargetOf(
+        const FushiClientUrl(url: 'http://10.0.0.2:38765'),
+      );
+      expect(direct?.dialUrl, 'http://10.0.0.2:38765');
+      expect(direct!.probeTimeout, lessThan(p2p!.probeTimeout));
+
+      setInterconnectP2pResolver((FushiClientUrl c) async => null);
+      expect(
+        await interconnectPairTargetOf(FushiClientUrl(url: p2pUrl)),
+        isNull,
+        reason: '隧道建不起来：说清楚，不抛',
+      );
+    });
+
     test('editInterconnectClientUrl：p2p:// 行改成直连地址 = 换了端点，不抛', () {
       final FushiClientUrl edited = editInterconnectClientUrl(
         <FushiClientUrl>[

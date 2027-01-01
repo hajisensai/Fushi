@@ -86,6 +86,7 @@
   "book_file_not_found": "Không tìm thấy tệp sách",
   "book_import_audio_row_hint": "Ghép với phụ đề để tạo sách nói",
   "book_import_chapters_count": "Tìm thấy $count",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "Định dạng tiêu đề",
   "book_import_chapters_format_auto": "Tự động",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

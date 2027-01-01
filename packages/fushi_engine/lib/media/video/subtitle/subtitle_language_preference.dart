@@ -146,7 +146,7 @@ List<T> rankByPreferredLanguage<T>(
 // 参考 PotPlayer「首选语言 / 次字幕语言」：用户填一串条目（逗号 / 分号 / 空白分隔），
 // 按顺序找**第一条能命中的**字幕轨。一个条目可用 `&` 连接多个须同时满足的部分，如
 // `forced&english`。每个部分：是语言写法（`en` / `eng` / `english` / `日本語` / `chs`）
-// 时与轨语言码或标签里任一词同语言即命中；否则长度 ≥ 3 的部分按不区分大小写子串
+// 时与轨语言码或标签里任一词同语言即命中；不是语言的、长度 ≥ 3 的部分按不区分大小写子串
 // 匹配轨标签（内封轨标签含语言与标题；外挂是文件名）。与上面「下载哪种语言」是两件
 // 事：那条管搜索排序，这条管已有轨里挑哪条播。
 
@@ -160,6 +160,9 @@ List<String> parseSubtitleLanguagePreferences(String? raw) {
       .toList(growable: false);
 }
 
+/// 条目的一个部分 [part] 是否命中这条轨。表示语言的只按语言认——整词比较，与识别文件名
+/// 语言同一份规则（[subtitleLabelMatchesLanguage]）；不是语言的（`forced` / 字幕组名）才按
+/// 子串找，否则 `hin` 会命中 `Nothing`、`ita` 会命中 `Digital`。
 bool _partMatches(SubtitleSource source, String part) {
   final String? want = trackPreferenceLanguageCode(part);
   if (want != null &&
@@ -170,21 +173,8 @@ bool _partMatches(SubtitleSource source, String part) {
       )) {
     return true;
   }
-  return part.length >= 3 &&
-      _labelOutsideOtherLanguageNames(source.label, want).contains(part);
-}
-
-/// 子串兜底要查的文字（小写）。[want] 是条目表示的语言时先去掉**别的**语言的全名：
-/// 连写的标记（`JapaneseSubs` / `CHSJPN`）仍命中，而 `hin` 不会命中 `Chinese`、`ind`
-/// 不会命中 `Hindi`。
-String _labelOutsideOtherLanguageNames(String label, String? want) {
-  String text = label.toLowerCase();
-  if (want == null) return text;
-  for (final MapEntry<String, String> name
-      in kSubtitleLanguageFullNames.entries) {
-    if (name.value != want) text = text.replaceAll(name.key, ' ');
-  }
-  return text;
+  if (knownSubtitleLanguageCode(part) != null) return false;
+  return part.length >= 3 && source.label.toLowerCase().contains(part);
 }
 
 /// [source] 是否命中单个偏好条目（`&` 连接的部分须全部命中）。

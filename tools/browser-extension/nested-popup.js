@@ -112,7 +112,8 @@
       return;
     }
     if (!Array.isArray(entries)) return;
-    ensureDictMedia(); // 加载时没问到（Fushi 没开）就再问
+    // 加载时没问到（Fushi 没开）就再问（dict-media-config.js）
+    if (typeof window.__fushiEnsureDictMedia === 'function') window.__fushiEnsureDictMedia();
     window.__fushiHeaderButtons = data.headerButtons || null;
     window.lookupEntries = entries;
     queuedExpressions = new Set(Array.isArray(data.queuedExpressions)
@@ -124,6 +125,7 @@
     window.sentenceContextPreviewEnabled = data.sentenceContextPreviewEnabled === true;
     if (data.i18nCtx && typeof data.i18nCtx === 'object') window.i18nCtx = data.i18nCtx;
     window.__hasChildPopup = false;
+    // 每层的草稿从空开始；之后的变化都由宿主推 sentenceContext。
     if (typeof window.setSentenceContextMirror === 'function') window.setSentenceContextMirror(0, 0);
     const theme = data.theme && typeof data.theme === 'object' ? data.theme : {};
     const zoom = Number(data.popupZoom) > 0 ? Number(data.popupZoom) : 1;
@@ -184,7 +186,7 @@
   function receive(event) {
     const message = event.data;
     if (!message || message.__fushiPopupFrame !== true) return;
-    if (!['render', 'reply', 'hasChild', 'mine', 'highlight'].includes(message.type)) return;
+    if (!['render', 'reply', 'hasChild', 'mine', 'highlight', 'sentenceContext'].includes(message.type)) return;
     if (message.type === 'render') {
       render(message.data);
     } else if (message.type === 'reply') {
@@ -200,6 +202,11 @@
       }
     } else if (message.type === 'hasChild') {
       window.__hasChildPopup = message.value === true;
+    } else if (message.type === 'sentenceContext') {
+      // 本层草稿此刻的「上几句 / 下几句」，由宿主在每次写草稿后推来（content.js fushiWriteSentenceDraft）。
+      if (typeof window.setSentenceContextMirror === 'function') {
+        window.setSentenceContextMirror(message.prev, message.next);
+      }
     } else if (message.type === 'highlight') {
       if (window.fushiSelection && Number.isInteger(message.length) && message.length > 0) {
         window.fushiSelection.highlightSelection(message.length);
@@ -229,21 +236,6 @@
     send({ type: 'close' });
   }, true);
 
-  // Retrieve secrets directly in the extension realm, never across the page's
-  // postMessage channel where the website can observe them.
-  function ensureDictMedia() {
-    if (window.__fushiDictMedia) return;
-    try {
-      chrome.runtime.sendMessage({ type: 'dictMediaConfig' }, function (response) {
-        try { void chrome.runtime.lastError; } catch (_) { /* 上下文失效 */ }
-        if (response && response.ok && response.base && response.token) {
-          window.__fushiDictMedia = { base: response.base, token: response.token };
-          if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
-        }
-      });
-    } catch (_) { /* The normal shared media fallback handles unavailable config. */ }
-  }
-  ensureDictMedia();
   document.addEventListener('DOMContentLoaded', function () {
     // Only this data-free handshake is visible to the embedding page. The
     // transferred channel is fixed once; later window messages cannot trigger

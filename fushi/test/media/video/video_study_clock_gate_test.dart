@@ -94,7 +94,7 @@ void main() {
       );
       for (final String path in <String>[_videoPage, _webPage]) {
         expect(
-          _read(path).contains('deferWrite: ExitFlushRegistry.instance.defer,'),
+          _read(path).contains('handOffWrite: ExitFlushRegistry.instance.run,'),
           isTrue,
           reason: path,
         );

@@ -55,6 +55,7 @@ import 'package:fushi/src/sync/interconnect_url.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/webdav_ops.dart' show WebDavOps;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 // ── 通用 ─────────────────────────────────────────────────────────────
@@ -374,6 +375,30 @@ String interconnectSchemelessSavedUrl(
           orElse: () => candidates.last,
         )
         .baseUrl;
+
+/// 对地址列表里的一行（重新）配对时用的两个地址：[savedUrl] 是列表里存着的那一行，落库、
+/// 比指纹、判归属都认它；[dialUrl] 是这次实际拨的。只有点对点地址两者不同。
+typedef InterconnectPairTarget = ({
+  String savedUrl,
+  String dialUrl,
+  Duration probeTimeout,
+});
+
+/// [row] 配对时拨哪里；点对点地址换不出本地转发口（隧道建不起来）回 null。
+Future<InterconnectPairTarget?> interconnectPairTargetOf(
+  FushiClientUrl row,
+) async {
+  final FushiClientUrl? dial = await resolveInterconnectTransport(row);
+  if (dial == null) return null;
+  return (
+    savedUrl: row.url,
+    dialUrl: WebDavOps.normalizeUrl(dial.url),
+    // 隧道首包要等打洞 / 中继，与「测试连接」同一限时。
+    probeTimeout: dial.url == row.url
+        ? InterconnectSyncBackend.probeTimeout
+        : InterconnectSyncBackend.sessionProbeTimeout,
+  );
+}
 
 /// 一条地址的连通性测试结果：[reason] 是失败原因（成功为 null）。
 typedef InterconnectUrlTestResult = ({bool ok, String? reason});

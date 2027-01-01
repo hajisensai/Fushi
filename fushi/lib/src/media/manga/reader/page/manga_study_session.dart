@@ -89,7 +89,7 @@ final class MangaStudySession {
       idleTimeout: idleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(manga)', e, st),
-      deferWrite: ExitFlushRegistry.instance.defer,
+      handOffWrite: ExitFlushRegistry.instance.run,
     );
     _idleTimeoutPrefs ??= prefs..addListener(_syncIdleTimeout);
     // 建表时已在后台 / 已被盖住就不起表（BUG-3994）。
@@ -203,8 +203,8 @@ final class MangaStudySession {
     await _clock?.stop();
   }
 
-  /// 拆栈：dispose 是同步的，这里**一笔 DB 写都不许发起**——只停表，攒下的写交给
-  /// 退出汇合点统一 await。
+  /// 拆栈：停表，攒下的写经 [ExitFlushRegistry.run] 当场落库（dispose 是同步的，这里没人
+  /// 能 await，由退出路径等）。
   void dispose() {
     _runGate.dispose();
     _idleTimeoutPrefs?.removeListener(_syncIdleTimeout);

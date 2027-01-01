@@ -140,9 +140,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-/** 真 bridge-shim.js；replies 是 dictMediaConfig 依次的回包（用完停在最后一个）。 */
-function loadBridgeShim(replies) {
+/** 真 dict-media-config.js；replies 是 dictMediaConfig 依次的回包（用完停在最后一个），null = 回包由用例自己交。 */
+function loadConfig(replies) {
   const asked = [];
+  const callbacks = [];
   const storageListeners = [];
   const window = { addEventListener() {} };
   const sandbox = {
@@ -153,7 +154,8 @@ function loadBridgeShim(replies) {
         sendMessage(msg, cb) {
           if (msg.type !== 'dictMediaConfig') return;
           asked.push(msg);
-          cb(replies.length > 1 ? replies.shift() : replies[0]);
+          if (replies) cb(replies.length > 1 ? replies.shift() : replies[0]);
+          else callbacks.push(cb);
         },
         onMessage: { addListener() {} },
       },
@@ -162,12 +164,12 @@ function loadBridgeShim(replies) {
   };
   sandbox.self = window;
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), sandbox, { filename: 'bridge-shim.js' });
-  return { window, asked, storageChanged: () => storageListeners.forEach((fn) => fn({ host: {} }, 'local')) };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'dict-media-config.js'), 'utf8'), sandbox, { filename: 'dict-media-config.js' });
+  return { window, asked, callbacks, storageChanged: (changes = { host: {} }) => storageListeners.forEach((fn) => fn(changes, 'local')) };
 }
 
-test('bridge-shim：加载时没问到 → 不设凭据；查词前再问，拿到后不再重复问', () => {
-  const p = loadBridgeShim([{ ok: false, base: '', token: '' }, { ok: true, base: 'http://h:1', token: 'fmk1.x' }]);
+test('词典媒体凭据：加载时没问到 → 不设凭据；查词前再问，拿到后不再重复问', () => {
+  const p = loadConfig([{ ok: false, base: '', token: '' }, { ok: true, base: 'http://h:1', token: 'fmk1.x' }]);
   assert.equal(p.window.__fushiDictMedia, null);
   p.window.__fushiEnsureDictMedia();
   assert.deepEqual({ ...p.window.__fushiDictMedia }, { base: 'http://h:1', token: 'fmk1.x' });
@@ -175,8 +177,8 @@ test('bridge-shim：加载时没问到 → 不设凭据；查词前再问，拿�
   assert.equal(p.asked.length, 2);
 });
 
-test('bridge-shim：换了连接而新连接问不到 → 丢掉上一个连接的地址与凭据', () => {
-  const p = loadBridgeShim([{ ok: true, base: 'http://old:1', token: 'fmk1.x' }, { ok: false, base: '', token: '' }]);
+test('词典媒体凭据：换了连接而新连接问不到 → 丢掉上一个连接的地址与凭据', () => {
+  const p = loadConfig([{ ok: true, base: 'http://old:1', token: 'fmk1.x' }, { ok: false, base: '', token: '' }]);
   p.storageChanged();
   assert.equal(p.window.__fushiDictMedia, null);
 });
@@ -185,6 +187,36 @@ test('页面弹窗 / 侧边栏 / 嵌套层都在查词（渲染）前补问', ()
   const src = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
   const before = (text, a, b) => { const i = text.indexOf(a); assert.ok(i >= 0, a); assert.ok(text.indexOf(b, i) > i, b); };
   before(src('content.js'), 'window.__fushiEnsureDictMedia();', "sendMessage({ type: 'lookup'");
-  before(src('side-panel.js'), '    ensureDictMedia();\n    var request', 'sendRuntime(lookupMessage)');
-  before(src('nested-popup.js'), 'ensureDictMedia(); // 加载时没问到', 'window.renderPopup();');
+  before(src('side-panel.js'), 'window.__fushiEnsureDictMedia();', 'sendRuntime(lookupMessage)');
+  before(src('nested-popup.js'), 'window.__fushiEnsureDictMedia();', 'window.renderPopup();');
+});
+
+test('换了连接之后才回来的旧连接回包不写回', () => {
+  const p = loadConfig(null);
+  p.storageChanged({ port: {} });
+  assert.equal(p.callbacks.length, 2, '换连接立刻重取');
+  p.callbacks[1]({ ok: true, base: 'http://new:2', token: 'fmk1.new' });
+  p.callbacks[0]({ ok: true, base: 'http://old:1', token: 'fmk1.old' });
+  assert.deepEqual({ ...p.window.__fushiDictMedia }, { base: 'http://new:2', token: 'fmk1.new' });
+});
+
+test('与连接无关的设置变化不丢凭据、不重问', () => {
+  const p = loadConfig([{ ok: true, base: 'http://h:1', token: 'fmk1.x' }]);
+  p.storageChanged({ scanDelay: {} });
+  assert.equal(p.asked.length, 1);
+  assert.equal(p.window.__fushiDictMedia.base, 'http://h:1');
+});
+
+test('三处页面都加载同一份实现，且没有人自己再问一遍', () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+  for (const html of ['nested-popup.html', 'side-panel.html']) {
+    assert.ok(src(html).includes('<script src="dict-media-config.js"></script>'), html);
+  }
+  const top = JSON.parse(src('manifest.json')).content_scripts.find((c) => c.js.includes('content.js'));
+  assert.ok(top.js.indexOf('dict-media-config.js') >= 0 &&
+    top.js.indexOf('dict-media-config.js') < top.js.indexOf('content.js'));
+  const askers = fs.readdirSync(__dirname).filter((f) => f.endsWith('.js') && !f.endsWith('.test.js') &&
+    src(f).includes("sendMessage({ type: 'dictMediaConfig' }") || f.endsWith('.js') && !f.endsWith('.test.js') &&
+    src(f).includes("sendRuntime({ type: 'dictMediaConfig' }"));
+  assert.deepEqual(askers, ['dict-media-config.js']);
 });

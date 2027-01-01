@@ -60,7 +60,7 @@ test('frame bootstraps its private root and bridge before shared popup scripts',
   const html = fs.readFileSync(path.join(__dirname, 'nested-popup.html'), 'utf8');
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(match => match[1]);
   // 文案 / 主题基建（locales/en.js + i18n.js + material-color.js + theme-palette.js + theme.js）先于本层脚本装入；私有 root 与桥仍在共享弹窗脚本之前。
-  assert.deepEqual(scripts, ['locales/en.js', 'i18n.js', 'material-color.js', 'theme-palette.js', 'theme.js', 'popup-bridge.generated.js', 'word-audio-volume.js', 'nested-popup.js', 'vendor/dict-media.js',
+  assert.deepEqual(scripts, ['locales/en.js', 'i18n.js', 'material-color.js', 'theme-palette.js', 'theme.js', 'popup-bridge.generated.js', 'word-audio-volume.js', 'dict-media-config.js', 'nested-popup.js', 'vendor/dict-media.js',
     'vendor/selection.js', 'vendor/popup.js', 'auto-read.js', 'ruby-render.js']);
   const w = world();
   assert.equal(w.window.__fushiBridgeCaps, w.window.__fushiPopupRoutes.nested);

@@ -49,32 +49,26 @@ class ExitFlushRegistry {
     _callbacks.remove(callback);
   }
 
-  /// 一次性延迟写：页面 `dispose()` 结算出来的最后一笔（阅读位置 / 学习段）**没有
-  /// 任何人能 await**——dispose 是同步的，在那里直接发起就是一笔无人持有 future 的
-  /// 事务，与随后的 `db.close()` 互等（widget 测试的 FakeAsync 下必挂，生产退出是
-  /// 同一形状的竞态）。改为登记到这里，与其余 flush 一起被退出路径 await 一次，
-  /// 跑完即丢。
+  /// 页面 `dispose()` 结算出来的最后一笔（阅读位置 / 学习段）：**当场发起**，并登记给退出
+  /// 路径等它写完（[track]）。dispose 是同步的，没有人能 await 这笔写；错误在这里记一笔，
+  /// 不会变成未捕获的异步异常。
   ///
-  /// 与 [register] 的差别只有生命周期：[register] 的回调属于**活着的**页面、可反复
-  /// 跑、由页面注销；这里的属于**已经销毁的**页面、只跑一次、跑完自动清。
-  void defer(ExitFlushCallback write) {
-    _deferred.add(write);
+  /// 不推迟到退出再写：推迟的那笔在进程被杀 / 崩溃时整段丢失，期间统计页也看不到，还会用
+  /// 旧值盖掉之后写进去的新值（BUG-2251）。与 [register] 的差别只有生命周期：那边的回调属于
+  /// **活着的**页面、可反复跑、由页面注销；这里的只跑一次。
+  void run(ExitFlushCallback write) {
+    unawaited(
+      track<void>(Future<void>.sync(write)).catchError((Object e) {
+        debugPrint('[Fushi] last write of a disposed page failed: $e');
+      }),
+    );
   }
-
-  /// 见 [defer]。用 List 而非 Set：同一页面可能先后交多笔（位置 + 学习段），顺序即
-  /// 提交顺序，且它们是不同闭包，没有去重需求。
-  final List<ExitFlushCallback> _deferred = <ExitFlushCallback>[];
-
-  @visibleForTesting
-  int get deferredCount => _deferred.length;
 
   /// **已经发起**、发起方不等的写：让退出路径等它结束，原样返回 [write]（错误仍归
   /// 发起方处理，这里只看它何时结束）。结束即自动摘掉。
   ///
-  /// 与 [defer] 的差别是写发生的时刻：[defer] 把写推迟到退出才做，只适合「再也没有别人
-  /// 会碰那一行」的兜底；日常离开（换集 / 返回 / 换页）必须**当场写**——推迟到退出的旧值
-  /// 会盖掉用户之后写进去的新值，中途崩溃则整段丢失（BUG-2251）。当场写又没人等，退出时
-  /// 会与关库赛跑，所以经这里登记。
+  /// 日常离开（换集 / 返回 / 换页）必须**当场写**（BUG-2251）。当场写又没人等，退出时会与
+  /// 关库赛跑，所以经这里登记。
   Future<T> track<T>(Future<T> write) {
     late final Future<void> settled;
     settled = write
@@ -93,7 +87,6 @@ class ExitFlushRegistry {
   @visibleForTesting
   void clear() {
     _callbacks.clear();
-    _deferred.clear();
     _inFlight.clear();
   }
 
@@ -106,20 +99,15 @@ class ExitFlushRegistry {
   /// Android 退后台不是进程退出：此时也要把活跃 reader/video 的进度写穿，但页面
   /// 可能随后恢复并继续持有同一回调。因此 [clearCallbacks] 可设为 false，用同一组
   /// 回调做“保留式 flush”，真正退出时再清空。
-  /// [defer] 的一次性写无论 [clearCallbacks] 与否都跑完即清：它们属于已销毁的页面，
-  /// 不存在「页面随后恢复继续持有」这回事（Android 退后台再回前台也不该重跑）。
-  /// [track] 登记的在途写同样等到结束，各有 [perCallbackTimeout] 上限。
+  /// [track] / [run] 登记的在途写同样等到结束，各有 [perCallbackTimeout] 上限。
   Future<void> flushAll({bool clearCallbacks = true}) async {
     final List<ExitFlushCallback> snapshot = _callbacks.toList(growable: false);
     if (clearCallbacks) {
       _callbacks.clear();
     }
-    final List<ExitFlushCallback> deferred = _deferred.toList(growable: false);
-    _deferred.clear();
     final List<Future<void>> inFlight = _inFlight.toList(growable: false);
     await Future.wait(<Future<void>>[
       for (final ExitFlushCallback callback in snapshot) _runGuarded(callback),
-      for (final ExitFlushCallback write in deferred) _runGuarded(write),
       for (final Future<void> write in inFlight) _runGuarded(() => write),
     ]);
   }

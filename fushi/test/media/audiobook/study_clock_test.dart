@@ -41,7 +41,7 @@ class _Harness {
     StudyAccrual accrual = StudyAccrual.wallClock,
     bool collectDeferred = false,
   }) : now = start ?? DateTime(2026, 8, 29, 12, 0, 0) {
-    // 退出汇合点的替身：app 侧接 ExitFlushRegistry.instance.defer。
+    // 退出汇合点的替身：app 侧接 ExitFlushRegistry.instance.run。
     // collectDeferred=false 时保持 null——纯单测的默认就是「detach 零 IO 且丢弃」。
     if (collectDeferred) {
       deferred = <Future<void> Function()>[];
@@ -61,7 +61,7 @@ class _Harness {
       deviceId: () async => 'dev-A',
       now: () => now,
       uidFactory: () => 'u${++_uidSeq}',
-      deferWrite: deferred?.add,
+      handOffWrite: deferred?.add,
       calendar: () => _kCal,
     );
     addTearDown(() => clock.stop());
@@ -977,7 +977,7 @@ void main() {
     });
   });
 
-  group('detach：页面 dispose 的零 DB IO 收尾（无人 await 的事务会与 db.close() 互等）', () {
+  group('detach：页面 dispose 的同步收尾（写只经 handOffWrite 交出，不自己发起没人等的事务）', () {
     test('停表前记的页数进段：detach 只封段，不丢已记的内容账', () async {
       final _Harness h = _Harness(collectDeferred: true);
       h.clock.start();
@@ -993,7 +993,7 @@ void main() {
       expect(h.sink.last.durationMs.value, 30000);
     });
 
-    test('没接退出汇合点（deferWrite=null）：零 IO、不抛——纯单测的默认', () async {
+    test('没接退出汇合点（handOffWrite=null）：零 IO、不抛——纯单测的默认', () async {
       final _Harness h = _Harness();
       h.clock.start();
       h.advance(const Duration(seconds: 30));

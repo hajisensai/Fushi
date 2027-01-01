@@ -86,6 +86,7 @@
   "book_file_not_found": "لم يُعثر على ملف الكتاب",
   "book_import_audio_row_hint": "اقرنه بترجمات لصنع كتاب صوتي",
   "book_import_chapters_count": "تم العثور على $count",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "صيغة العناوين",
   "book_import_chapters_format_auto": "تلقائي",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

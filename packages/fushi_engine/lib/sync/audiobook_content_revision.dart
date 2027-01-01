@@ -39,12 +39,20 @@ typedef AudiobookContentState = ({bool hasAudio, String revision});
 ///
 /// `revision` 是 `r2-` 加 32 位十六进制（SHA-256 前 16 字节），纯 ASCII。前缀是算法代数：
 /// 不同代数的两个值不可比（[audiobookRevisionsComparable]）。
+///
+/// [files] 是逐文件大小 / 时刻的量过即用表：要在写锁里再核对一次的调用方先在锁外算一遍把它
+/// 填满，锁里传同一张，库行与 cue 代数照样重读，只有锁外没见过的路径才碰盘——几十集音频放在
+/// 断开的网络盘上时，逐个 stat 会把写锁占到别的进程报 locked。
 Future<AudiobookContentState> audiobookContentState(
   FushiDatabase db, {
+  Map<String, String>? files,
   required AudiobookRow? audiobook,
   required SrtBookRow srtBook,
 }) async {
   final StringBuffer sig = StringBuffer('audiobook-content-v2\n');
+  final Map<String, String> measured = files ?? <String, String>{};
+  Future<String> signatureOf(String path) async =>
+      measured[path] ??= await _fileSignature(path);
 
   Future<bool> addAudio(
     String label,
@@ -58,7 +66,7 @@ Future<AudiobookContentState> audiobookContentState(
     sig.writeln('$label ${paths.length}');
     bool intact = paths.isNotEmpty;
     for (int i = 0; i < paths.length; i++) {
-      final String stat = await _fileSignature(paths[i]);
+      final String stat = await signatureOf(paths[i]);
       if (stat == _missing) intact = false;
       // 清单与解析出的路径一一对应（解析不了的那格是空串，照样占位）。
       sig.writeln('${json?[i].jsonValue}\t$stat');
@@ -77,7 +85,7 @@ Future<AudiobookContentState> audiobookContentState(
       ..writeln('alignment ${audiobook.alignmentFormat}')
       ..writeln(
         '${audiobook.alignmentPath?.encode()}\t'
-        '${await _fileSignature(rootRegistry.localPathOrEmpty(audiobook.alignmentPath))}',
+        '${await signatureOf(rootRegistry.localPathOrEmpty(audiobook.alignmentPath))}',
       );
     // 配对 SrtBook 的音频也进包（`exportAudioDatabasePackage` 两行都读）。
     await addAudio(
@@ -93,7 +101,7 @@ Future<AudiobookContentState> audiobookContentState(
     );
   }
   sig.writeln(
-    'srt ${srtBook.srtPath?.encode()}\t${await _fileSignature(rootRegistry.localPathOrEmpty(srtBook.srtPath))}',
+    'srt ${srtBook.srtPath?.encode()}\t${await signatureOf(rootRegistry.localPathOrEmpty(srtBook.srtPath))}',
   );
   // 逐 token 时间 sidecar 跟着字幕进包（BUG-3248），换了也算换字幕。
   if (rootRegistry.localPathOrEmpty(srtBook.srtPath).isNotEmpty) {
@@ -101,7 +109,7 @@ Future<AudiobookContentState> audiobookContentState(
       rootRegistry.localPathOrEmpty(srtBook.srtPath),
       '.tokens.jsonl',
     );
-    sig.writeln('tokens\t${await _fileSignature(sidecar)}');
+    sig.writeln('tokens\t${await signatureOf(sidecar)}');
   }
 
   final String cueKey =

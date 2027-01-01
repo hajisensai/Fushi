@@ -55,9 +55,13 @@ final class _LockHookDatabase extends FushiDatabase {
   final List<Future<void> Function()?> beforeLocks =
       <Future<void> Function()?>[];
 
+  /// 拿过几次写锁。
+  int locks = 0;
+
   @override
   Future<void> acquireWriteLock() async {
     if (beforeLocks.isNotEmpty) await beforeLocks.removeAt(0)?.call();
+    locks++;
     await super.acquireWriteLock();
   }
 }
@@ -541,6 +545,155 @@ void main() {
     expect(sidecar.existsSync(), isFalse);
     expect(Directory(p.join(documents, rel)).existsSync(), isFalse);
     expect(await rows(), everyElement(isNot(contains(rel))));
+  });
+
+  for (final (String name, String rel) in const <(String, String)>[
+    ('更深的子目录里写进新文件', 'deep/er/new.mp3'),
+    ('已有文件原地续写', '01.mp3'),
+  ]) {
+    test('目录释放之后$name：作废待删、不删', () async {
+      const String home = 'audiobooks/0a1b2c3d';
+      await write(documents, '$home/01.mp3');
+      await write(documents, '$home/deep/er/old.mp3');
+      await db.customStatement(
+        'INSERT INTO srt_books (uid, title, audio_root, srt_path, imported_at, '
+        "book_key, audiobook_id) VALUES ('s1', 's1', "
+        "'fushi-root://documents/$home', 'fushi-ext:E:/s.srt', 1, '', "
+        "'srt:s1')",
+      );
+      await keeper.runPass();
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 's1'");
+      final int released = await databaseNow();
+      clock = released;
+      // 释放之后的写入一定晚于释放时刻；顶层目录自己的修改时刻不变。
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final File fresh = file(documents, '$home/$rel')
+        ..writeAsStringSync('newer recording', mode: FileMode.append);
+      await keeper.runPass();
+      expect(fresh.existsSync(), isTrue);
+      expect(await rows(), isEmpty);
+    });
+  }
+
+  test('整棵树最新的修改时刻：回收器的墓碑不算，别的都算', () async {
+    final Directory root = Directory(p.join(tmp.path, 'tree'));
+    final DateTime old = DateTime(2020);
+    final File inner = File(p.join(root.path, 'a', 'b', 'x.mp3'));
+    await inner.create(recursive: true);
+    final File tomb = File(
+      p.join(root.path, 'gone$kManagedReclaimTombstoneMarker-1', 'y.mp3'),
+    );
+    await tomb.create(recursive: true);
+    await inner.setLastModified(old);
+    final int fresh = DateTime(2040).millisecondsSinceEpoch;
+    await tomb.setLastModified(DateTime(2040));
+    expect(newestModifiedInTreeSync(root.path), lessThan(fresh));
+    await inner.setLastModified(DateTime(2040));
+    expect(newestModifiedInTreeSync(root.path), fresh);
+  });
+
+  test('等写锁期间别的进程写下新目录又删掉属主：照样登记、回收', () async {
+    final _LockHookDatabase hooked = _LockHookDatabase();
+    addTearDown(hooked.close);
+    await db.close();
+    db = hooked;
+    int? frozen;
+    keeper = ManagedFileKeeper(
+      db,
+      now: () => frozen ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    await keeper.runPass(); // 存量核对用掉它自己的那次锁。
+    Future<void> srt(String uid) => db.customStatement(
+      'INSERT INTO srt_books (uid, title, audio_root, srt_path, imported_at, '
+      'book_key, audiobook_id) VALUES '
+      "(?, ?, ?, 'fushi-ext:E:/s.srt', 1, '', ?)",
+      <Object>[uid, uid, 'fushi-root://documents/audiobooks/$uid', 'srt:$uid'],
+    );
+    // 队列里先有一行，引出一次「取时刻 → 等锁」；等锁时才出现的那一行归下一批。
+    await write(documents, 'audiobooks/0a1b2c31/01.mp3');
+    await srt('0a1b2c31');
+    hooked.beforeLocks.add(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await write(documents, 'audiobooks/0a1b2c32/01.mp3');
+      await srt('0a1b2c32');
+      await db.customStatement("DELETE FROM srt_books WHERE uid = '0a1b2c32'");
+    });
+    await keeper.runPass();
+    frozen = DateTime.now().millisecondsSinceEpoch + 60000;
+    await keeper.runPass();
+    expect(
+      Directory(p.join(documents, 'audiobooks', '0a1b2c32')).existsSync(),
+      isFalse,
+      reason: '不能因为释放时刻取得比目录还早就当成「释放后又写过」作废',
+    );
+    expect(
+      Directory(p.join(documents, 'audiobooks', '0a1b2c31')).existsSync(),
+      isTrue,
+    );
+  });
+
+  group('持写锁的时长', () {
+    late _LockHookDatabase hooked;
+
+    Future<void> orphanDirs(int count) async {
+      for (int i = 0; i < count; i++) {
+        await write(documents, 'audiobooks/0a1b2c3$i/01.mp3');
+      }
+    }
+
+    setUp(() async {
+      await db.close();
+      db = hooked = _LockHookDatabase();
+      await ManagedFileKeeper(db, now: () => clock).runPass();
+    });
+
+    test('回收：一把锁超过时长就放，剩下的下一把接着做，全部收完', () async {
+      await orphanDirs(3);
+      for (int i = 0; i < 3; i++) {
+        await db.customStatement(
+          'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, '
+          "state, state_since, created_at) VALUES ('documents', ?, "
+          "'audiobooks', 1, 'pending_delete', ?, 1)",
+          <Object>['audiobooks/0a1b2c3$i', clock - 1],
+        );
+      }
+      int locksOf = hooked.locks;
+      await ManagedFileKeeper(
+        db,
+        now: () => clock,
+        lockBudget: Duration.zero,
+      ).runPass();
+      locksOf = hooked.locks - locksOf;
+      expect(Directory(p.join(documents, 'audiobooks')).listSync(), isEmpty);
+      expect(await rows(), isEmpty);
+      expect(locksOf, greaterThanOrEqualTo(3), reason: '每个目录一把锁');
+    });
+
+    test('对账登记孤儿目录：每个目录一把锁', () async {
+      await orphanDirs(3);
+      final ManagedFileKeeper later = ManagedFileKeeper(
+        db,
+        now: () => DateTime.now().millisecondsSinceEpoch + 2 * 3600 * 1000,
+      );
+      final int before = hooked.locks;
+      expect((await later.reconcile()).orphans, 3);
+      expect(hooked.locks - before, greaterThanOrEqualTo(3));
+    });
+
+    test('已经拿着写锁的事务里交回目录：登记成功，没有第二次等锁', () async {
+      final Directory dir = Directory(p.join(documents, 'audiobooks/0a1b2c30'));
+      await orphanDirs(1);
+      await db.writeLockedTransaction(() async {
+        expect(db.holdsWriteLock, isTrue);
+        expect(
+          await discardIntoManagedReclaim(db, dir.path, isDir: true),
+          isTrue,
+        );
+      });
+      expect(db.holdsWriteLock, isFalse);
+      await ManagedFileKeeper(db, now: () => clock).runPass();
+      expect(dir.existsSync(), isFalse);
+    });
   });
 
   group('回收器自己动目录里的东西不让待删的目录失效（BUG-6972）', () {

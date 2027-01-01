@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fushi/src/ops/ctl_download_wire.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
@@ -910,6 +912,48 @@ void main() {
         'http://bob:pw@h/get.php?username=alice&type=m3u',
       );
       expect(out, 'http://***@h/get.php?username=***&type=m3u');
+    });
+
+    test('redactCtlSecrets：口令里带 @、Xtream 播放地址路径里的账号口令', () {
+      expect(
+        redactCtlSecrets('读不到列表：http://bob:p@w@h:8080/list.m3u'),
+        '读不到列表：http://***@h:8080/list.m3u',
+      );
+      expect(
+        redactCtlSecrets('http://h:8080/live/alice/s3cret/12.ts'),
+        'http://h:8080/live/***/12.ts',
+      );
+    });
+
+    test('ctlVideoLocation：IPTV 频道只留主机，别的网络地址抹凭据，本机路径原样', () {
+      const String iptv = 'video/iptv/aa-bb';
+      for (final (String uid, String? from, String? to)
+          in <(String, String?, String?)>[
+            (iptv, 'http://h:8080/alice/s3cret/12', 'http://h:8080/***'),
+            (iptv, 'http://u:p@h/x.m3u8?token=1', 'http://h/***'),
+            (iptv, '/tv/local.ts', '/tv/local.ts'),
+            (
+              'v1',
+              'https://h/a.mp4?token=1&x=2',
+              'https://h/a.mp4?token=***&x=2',
+            ),
+            ('v1', r'C:\v\a.mkv', r'C:\v\a.mkv'),
+            ('v1', null, null),
+          ]) {
+        expect(ctlVideoLocation(from, bookUid: uid), to, reason: '$from');
+      }
+    });
+
+    test('凡是印视频路径的操作都走脱敏的那一个口', () {
+      // 响应里的 videoPath / path 直接取库里的地址 = IPTV 账号口令原样印出去。
+      final RegExp raw = RegExp(
+        r"'(?:videoPath|path|url)':\s*rootRegistry\.\w+\(\s*\w+\.videoPath",
+      );
+      final List<String> leaks = <String>[
+        for (final FileSystemEntity f in Directory('lib/src/ops').listSync())
+          if (f is File && raw.hasMatch(f.readAsStringSync())) f.path,
+      ];
+      expect(leaks, isEmpty);
     });
 
     test('peerHostUrlToWire 只报有没有令牌 / 指纹', () {

@@ -19,6 +19,7 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_data_wire.dart' show redactCtlSecrets;
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -458,7 +459,8 @@ class _VideoOrganizeCtl {
   /// 相对来源库根的路径（POSIX `/`）；不在任何库根下只给文件名。
   static String _relative(String path, List<String> roots) {
     final String? root = containingLibraryRoot(path, roots);
-    if (root == null) return p.basename(path);
+    // 不在库根下的可能是网络地址（IPTV 频道、链接导入）：末段也会带着凭据参数。
+    if (root == null) return p.basename(redactCtlSecrets(path));
     return p.split(p.relative(path, from: root)).join('/');
   }
 

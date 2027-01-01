@@ -183,7 +183,7 @@ final class ReadingPositionDriver {
     await _host.writePosition(anchor);
   }
 
-  /// 页面销毁：停掉全部计时器。之后 [flush] 仍可用（退出汇合点在销毁之后才跑）。
+  /// 页面销毁：停掉全部计时器。之后 [flush] 仍可用（页面在 dispose 末尾才交出最后一次位置写）。
   void dispose() {
     _watchdog?.cancel();
     _watchdog = null;

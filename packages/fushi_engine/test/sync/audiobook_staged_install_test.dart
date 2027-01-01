@@ -424,6 +424,27 @@ void main() {
     expect(await revision(), isNot(before));
   });
 
+  test('内容版本带量过即用表：同一批文件不再碰盘，库行与 cue 照样重读', () async {
+    await install(await package('v1'));
+    final Map<String, String> files = <String, String>{};
+    Future<String> measured() async => (await audiobookContentState(
+      db,
+      files: files,
+      audiobook: await db.getAudiobookByBookKey(_book),
+      srtBook: (await db.getSrtBookByUid(_uid))!,
+    )).revision;
+    final String before = await measured();
+    expect(before, await revision());
+    final SrtBookRow srt = (await db.getSrtBookByUid(_uid))!;
+    File(rootRegistry.localPathOrEmpty(srt.srtPath)).deleteSync();
+    expect(await measured(), before, reason: '写锁里的核对不再逐个 stat');
+    await db.replaceCuesForBook(_book, <AudioCuesCompanion>[
+      for (final AudioCueRow c in await db.getCuesForBook(_book))
+        c.toCompanion(true).copyWith(id: const Value<int>.absent()),
+    ]);
+    expect(await measured(), isNot(before));
+  });
+
   test('内容指纹看得见：同样大小的音频换了内容、cue 起点、token 时间', () async {
     await install(await package('v1'));
     Future<String> print() async => audiobookContentFingerprint(

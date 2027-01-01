@@ -864,7 +864,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       format: book.format.dbValue,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(audiobook-bg)', e, st),
-      deferWrite: ExitFlushRegistry.instance.defer,
+      handOffWrite: ExitFlushRegistry.instance.run,
     );
   }
 
@@ -1315,9 +1315,9 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     // 进程退出：随 AppModel.dispose 一起清。stop 不能 await（dispose 同步），直接拆。
     if (identical(syncAudiobookPlayback, this)) syncAudiobookPlayback = null;
     final AudiobookPlayerController? controller = _controller;
-    // BUG-2558：dispose 是同步的，停表必须走 detach()（零 DB IO，攒下的写交
-    // ExitFlushRegistry.defer 在退出前统一 await）；在这里发起 stop() 就是无人 await
-    // 的事务，会与随后的 db.close() 互等（与阅读器 / PDF 的 dispose 同律）。
+    // BUG-2558：dispose 是同步的，停表必须走 detach()（攒下的写经 ExitFlushRegistry.run
+    // 当场落库、退出路径等它）；在这里发起 stop() 就是无人等的事务，会与随后的 db.close()
+    // 赛跑（与阅读器 / PDF 的 dispose 同律）。
     _studyClock?.detach();
     _studyClock = null;
     _storedCuesSub?.cancel();

@@ -8,6 +8,9 @@ library;
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_engine/media/metadata/credential_redaction.dart';
+import 'package:fushi_engine/media/video/m3u8_playlist.dart'
+    show isIptvChannelBookUid;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
@@ -28,24 +31,33 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show BackupImportMode, BackupImportPreset, backupImportSelectableCategories;
 
-/// 错误信息里可能夹带的凭据（媒体服务器 URL 上的 `api_key` / `X-Plex-Token`、
-/// `Authorization` 头回显等）统一抹掉后才回给终端。
+/// 错误信息里可能夹带的凭据统一抹掉后才回给终端：地址里的一律交给全仓唯一的
+/// [redactCredentialsInText]，这里只补不在地址里的写法（`X-Plex-Token=…` 回显、
+/// `Authorization` 头）。
 final RegExp _secretQueryPattern = RegExp(
   r'((?:api_key|apikey|access_token|token|x-plex-token|x-emby-token|username|password|passwd|secret)=)[^&\s"]+',
   caseSensitive: false,
 );
 
-/// 地址里的 `用户名:口令@`（IPTV / WebDAV 列表常见）。
-final RegExp _userInfoPattern = RegExp(r'(://)[^/\s"@]+@');
 final RegExp _bearerPattern = RegExp(
   r'((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+',
   caseSensitive: false,
 );
 
-String redactCtlSecrets(String message) => message
+String redactCtlSecrets(String message) => redactCredentialsInText(message)
     .replaceAllMapped(_secretQueryPattern, (Match m) => '${m.group(1)}***')
-    .replaceAllMapped(_userInfoPattern, (Match m) => '${m.group(1)}***@')
-    .replaceAllMapped(_bearerPattern, (Match m) => '${m.group(1)}***');
+    .replaceAllMapped(_bearerPattern, (Match m) => '${m.group(1)}***')
+    .replaceAll(kRedactedPlaceholder, '***');
+
+/// 视频行的播放地址 [location] 回给终端的形态（视频列表 / 明细 / 整理报告里凡是印视频
+/// 路径的都走这里）：IPTV 频道只留主机（[redactIptvChannelUrl]），别的网络地址抹凭据，
+/// 本机路径原样。
+String? ctlVideoLocation(String? location, {required String bookUid}) {
+  if (location == null || !location.contains('://')) return location;
+  return redactCtlSecrets(
+    isIptvChannelBookUid(bookUid) ? redactIptvChannelUrl(location) : location,
+  );
+}
 
 // ── 备份 ─────────────────────────────────────────────────────────────
 

@@ -20,8 +20,9 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardFrontBlock,
         FushiCardHtmlItem,
         FushiCardItem,
-        kFushiCardDefaultBackItems,
+        hasFrequencyRank,
         fushiCardFrontGate,
+        kFushiCardDefaultBackItems,
         kFushiCardDefaultFrontItems,
         kFushiOptAudio;
 
@@ -49,7 +50,7 @@ bool srsFushiBlockVisible(
     FushiCardBlock.frequency =>
       a.showFrequency &&
           any(block.fields) &&
-          !(a.aggregateFrequency && srsFieldFilled(fields['FrequencyRank'])),
+          !(a.aggregateFrequency && hasFrequencyRank(fields['FrequencyRank'])),
     FushiCardBlock.source => a.showSource && any(block.fields),
   };
 }
@@ -88,7 +89,7 @@ bool srsFushiItemVisible(
     a,
   ),
   FushiCardBlockItem(block: FushiCardFrontBlock.frequency) =>
-    a.frontFrequency && srsFieldFilled(fields['FrequencyRank']),
+    a.frontFrequency && hasFrequencyRank(fields['FrequencyRank']),
   FushiCardBlockItem(block: FushiCardFrontBlock.hint) => srsFieldFilled(
     fields['Hint'],
   ),

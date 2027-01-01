@@ -1263,7 +1263,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           isActive: () => _studyAccrualClaim.timeAllowed,
           onWriteError: (Object e, StackTrace st) => ErrorLogService.instance
               .log('StudyClock.write(web-video)', e, st),
-          deferWrite: ExitFlushRegistry.instance.defer,
+          handOffWrite: ExitFlushRegistry.instance.run,
         ),
         loadCoverage: () =>
             db.getMediaPlayCoverage(kMediaPlayCoverageVideo, widget.bookUid),

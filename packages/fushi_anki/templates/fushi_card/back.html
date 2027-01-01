@@ -15,7 +15,7 @@
           {{#IPA}}<div class="fc-ipa">{{IPA}}</div>{{/IPA}}
           {{#PitchPosition}}<span class="fc-pitch-tags">{{PitchPosition}}</span>{{/PitchPosition}}
           {{#TermAudio}}<span class="fc-audio">{{TermAudio}}</span>{{/TermAudio}}
-          {{#FrequencyRank}}<span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span>{{/FrequencyRank}}
+          {{#FrequencyRank}}<span class="fc-chip fc-chip--freq" data-fc-rank="{{FrequencyRank}}">{{FrequencyRank}}</span>{{/FrequencyRank}}
         </div>
       </div>
       {{#Media}}<figure class="fc-media {{Tags}}" data-fc-block="picture">{{Media}}</figure>{{/Media}}

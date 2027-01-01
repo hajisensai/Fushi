@@ -937,7 +937,7 @@ void main() {
       }
       await ExitFlushRegistry.instance.flushAll();
       expect(sink.writes, hasLength(3), reason: '退出时没有补写');
-      expect(ExitFlushRegistry.instance.deferredCount, 0);
+      expect(ExitFlushRegistry.instance.inFlightCount, 0);
     });
 
     test('写还没完就退出 app：退出流程等到它写完', () async {

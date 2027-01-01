@@ -11,7 +11,7 @@ const String kFushiCardFrontTemplate = r'''<!--
   外观由 Fushi 宿主经 --fushi-srs-* 变量与 fushi-srs-* 类名注入；在 Anki 里没有宿主，按默认外观显示。
 -->
 <div class="fc fc-front" lang="ja">
-  {{#FrequencyRank}}<div class="fc-front-freq" data-fc-block="frequency"><span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span></div>{{/FrequencyRank}}
+  {{#FrequencyRank}}<div class="fc-front-freq" data-fc-block="frequency"><span class="fc-chip fc-chip--freq" data-fc-rank="{{FrequencyRank}}">{{FrequencyRank}}</span></div>{{/FrequencyRank}}
 
   <div class="fc-front-prompt" data-fc-block="prompt">
   {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}{{^IsClozeCard}}
@@ -126,7 +126,7 @@ const String kFushiCardBackTemplate = r'''<!--
           {{#IPA}}<div class="fc-ipa">{{IPA}}</div>{{/IPA}}
           {{#PitchPosition}}<span class="fc-pitch-tags">{{PitchPosition}}</span>{{/PitchPosition}}
           {{#TermAudio}}<span class="fc-audio">{{TermAudio}}</span>{{/TermAudio}}
-          {{#FrequencyRank}}<span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span>{{/FrequencyRank}}
+          {{#FrequencyRank}}<span class="fc-chip fc-chip--freq" data-fc-rank="{{FrequencyRank}}">{{FrequencyRank}}</span>{{/FrequencyRank}}
         </div>
       </div>
       {{#Media}}<figure class="fc-media {{Tags}}" data-fc-block="picture">{{Media}}</figure>{{/Media}}
@@ -835,6 +835,11 @@ const String kFushiCardStylingCss = r'''/*
   line-height: 1;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* 查不到词频时字段里是排序用的占位数（kFrequencyRankPlaceholder）：不是给人看的词频，不出标签。 */
+.fc-chip--freq[data-fc-rank="9999999"] {
+  display: none;
 }
 
 /* 词频序位：前缀一个三格柱图标（纯 CSS，不依赖字体） */
@@ -1555,7 +1560,7 @@ const String kFushiCardStylingCss = r'''/*
 /* 词频跟随查词的「词频聚合」（宿主类 fushi-srs-freq-aggregate）：聚合且有平均值时只留读音行的
    平均值，否则只留按词典合并的明细区，两者不同时出现（与原生卡面同一规则）。宿主类挂在 body 与
    卡面根节点上；Anki 里没有宿主类 = 明细。 */
-.fushi-srs-freq-aggregate .fc-back:has(.fc-reading-row .fc-chip--freq) .fc-meta-row--freq,
+.fushi-srs-freq-aggregate .fc-back:has(.fc-reading-row .fc-chip--freq:not([data-fc-rank="9999999"])) .fc-meta-row--freq,
 body:not(.fushi-srs-freq-aggregate) .fc-back:has(.fc-meta-row--freq) .fc-reading-row .fc-chip--freq {
   display: none;
 }

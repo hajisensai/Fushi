@@ -21,7 +21,7 @@ abstract interface class WebStudyClockPort {
 
   Future<void> stop();
 
-  /// 零 IO 的最终结算（浏览页销毁时用；写交给退出汇合点）。
+  /// 最终结算（浏览页销毁时用；写经 [ExitFlushRegistry.run]）。
   void detach();
 
   void touch();
@@ -212,7 +212,7 @@ class WebStudySession {
     return _dropClock();
   }
 
-  /// 浏览页销毁：零 IO 结算（写交给退出汇合点）。
+  /// 浏览页销毁：结算（写经 [ExitFlushRegistry.run]）。
   void detach() {
     final WebStudyClockPort? clock = _clock;
     _clock = null;

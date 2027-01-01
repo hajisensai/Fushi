@@ -86,6 +86,7 @@
   "book_file_not_found": "找不到書籍檔案",
   "book_import_audio_row_hint": "配合字幕即成有聲書",
   "book_import_chapters_count": "找到 $count 章",
+  "book_import_chapters_failed": "识别章节时出错了。",
   "book_import_chapters_format": "標題格式",
   "book_import_chapters_format_auto": "自動識別",
   "book_import_chapters_format_counted": "第1章、Chapter 1",

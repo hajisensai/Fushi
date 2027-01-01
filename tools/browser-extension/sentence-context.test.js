@@ -198,7 +198,7 @@ test('已入队按词和当前句身份回读：草稿清空仍命中，不串�
 });
 
 test('面板行精确窗（fushiPendingCueWindow）也能定位整轨位置取上下文', async () => {
-  const h = loadContent({ currentTime: 0 }); // 播放头不在该句上
+  const h = loadContent({ currentTime: 4.2 }); // 播放头在第三句，不在面板点的那一行上
   withTrack(h);
   // 面板行制卡入口把该行的精确窗塞进 pending。
   h.windowObj.fushiSetSentenceContext(1, 0);
@@ -258,4 +258,53 @@ test('fushiComposeCueContext 纯函数：越界 null、封顶、空句丢弃、�
   assert.strictEqual(solo.sentence, '第三句 当前');
   assert.strictEqual(solo.prevAtMax, false);
   assert.strictEqual(solo.nextAtMax, false);
+});
+
+test('每次写草稿都把实际句数推给画着它的那一层：步进、封顶、清空、入队归零', async () => {
+  const h = loadContent({ currentTime: 4.2 });
+  withTrack(h);
+  const pushed = [];
+  h.windowObj.setSentenceContextMirror = (prev, next) => { pushed.push([prev, next]); };
+  h.windowObj.fushiSetSentenceContext(1, 1);
+  h.windowObj.fushiSetSentenceContext(9, 1); // 轨首只有两句：显示的是真正加上的
+  h.windowObj.fushiClearSentenceDraft();
+  h.windowObj.fushiSetSentenceContext(0, 1);
+  await h.windowObj.fushiEnqueue({ expression: '当前' }, '');
+  assert.deepStrictEqual(pushed, [[1, 1], [2, 1], [0, 0], [0, 1], [0, 0]]);
+});
+
+test('嵌套层入队：落盘后归零的是那一层的草稿，不是已换回来的第一层', async () => {
+  const h = loadContent({ currentTime: 4.2 });
+  withTrack(h);
+  const root = [], child = [];
+  h.windowObj.setSentenceContextMirror = (prev, next) => { root.push([prev, next]); };
+  h.windowObj.fushiSetSentenceContext(1, 0);
+  h.ctx.childPush = (prev, next) => { child.push([prev, next]); };
+  // 与 nested-popup-host.js withContext 同形：只在同步调用期间换上本层草稿。
+  vm.runInContext(`
+    var childDraft = fushiCreateSentenceDraft(childPush);
+    fushiSentenceCtx = childDraft;
+    window.fushiSetSentenceContext(0, 2);
+    var queued = window.fushiEnqueue({ expression: '第三' }, '');
+    fushiSentenceCtx = fushiRootSentenceDraft;`, h.ctx);
+  assert.ok((await h.ctx.queued).ok);
+  assert.deepStrictEqual(child, [[0, 2], [0, 0]]);
+  assert.deepStrictEqual(root, [[1, 0]], '第一层草稿原样保留');
+  assert.strictEqual(h.windowObj.fushiSentenceContextPreview({}).total, 1);
+});
+
+test('还原快照（弹层取消）也推回，写入口唯一', () => {
+  const h = loadContent({ currentTime: 4.2 });
+  withTrack(h);
+  const pushed = [];
+  h.windowObj.fushiSetSentenceContext(1, 1);
+  h.windowObj.setSentenceContextMirror = (prev, next) => { pushed.push([prev, next]); };
+  vm.runInContext('fushiWriteSentenceDraft(fushiRootSentenceDraft, { prev: 2, next: 1, edited: "改" })', h.ctx);
+  assert.strictEqual(vm.runInContext('fushiSentenceCtx.edited', h.ctx), '改');
+  vm.runInContext('fushiWriteSentenceDraft(fushiRootSentenceDraft, { prev: 1, next: 1, edited: undefined })', h.ctx);
+  assert.strictEqual(vm.runInContext('"edited" in fushiSentenceCtx', h.ctx), false);
+  assert.deepStrictEqual(pushed, [[2, 1], [1, 1]]);
+  // 草稿只有一个写入口：content.js 里不再有别处给它赋新对象。
+  const source = fs.readFileSync(CONTENT, 'utf8');
+  assert.strictEqual(source.match(/fushiSentenceCtx\s*=[^=]/g).length, 1);
 });

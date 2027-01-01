@@ -25,6 +25,9 @@ Future<List<TextHeading>> _preview(
   required TextChapterRule rule,
 }) async {
   if (rule.pattern == 'slow') throw TimeoutException('slow');
+  if (content == 'broken' && rule.format == TextChapterFormat.automatic) {
+    throw StateError('native library missing');
+  }
   return detectTextHeadings(textBookLines(content), rule: rule);
 }
 
@@ -185,5 +188,17 @@ void main() {
   ) async {
     await show(tester, '${tmp.path}/missing.txt');
     expect(find.text(t.book_import_chapters_unreadable), findsOneWidget);
+  });
+
+  testWidgets('a detector that breaks says so instead of loading forever', (
+    WidgetTester tester,
+  ) async {
+    await show(tester, write('a.txt', 'broken'));
+    expect(find.text(t.book_import_chapters_failed), findsOneWidget);
+
+    // 换一种写法重来一遍，失败的那次不挡路。
+    select(tester, TextChapterFormat.none);
+    await settle(tester);
+    expect(find.text(t.book_import_chapters_none), findsOneWidget);
   });
 }

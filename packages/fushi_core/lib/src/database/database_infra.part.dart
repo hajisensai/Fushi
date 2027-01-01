@@ -17,8 +17,18 @@ mixin _FushiDbInfra on _$FushiDatabase {
   Future<T> writeLockedTransaction<T>(Future<T> Function() body) =>
       transaction<T>(() async {
         await acquireWriteLock();
-        return body();
+        return runZoned<Future<T>>(
+          body,
+          zoneValues: <Object?, Object?>{_writeLockZoneKey(this): true},
+        );
       });
+
+  /// 此刻是否在本库的 [writeLockedTransaction] 里面：已经拿着写锁，之后不会再等锁。
+  bool get holdsWriteLock => Zone.current[_writeLockZoneKey(this)] == true;
+
+  /// 每个库实例各自的 zone 键（两个库互不冒充）。
+  static (String, Object) _writeLockZoneKey(Object db) =>
+      ('fushi-write-lock', db);
 
   /// 落盘屏障：返回之后，此前已提交的全部事务都已写到盘上，断电也不会丢。
   ///

@@ -1850,7 +1850,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     await _trackingProgressReporter.whenSettled();
   }
 
-  /// 页面销毁时交给 [ExitFlushRegistry.defer] 的那一笔：位置落库，再把在途的追踪
+  /// 页面销毁时交给 [ExitFlushRegistry.run] 的那一笔：位置落库，再把在途的追踪
   /// 上报等完（BUG-4807）。关书后页面自己的退出回调已注销，返回键也不等上报；
   /// 没有这一段，「读完最后一章 → 返回 → 立刻关 app」时还在搜索映射的那次上报
   /// 就没人等了，要到这本书下次打开才补。上报排在落库之后，慢网不拖累位置落盘。

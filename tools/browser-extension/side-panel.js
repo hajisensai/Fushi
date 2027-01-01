@@ -614,7 +614,8 @@
       type: 'lookup', term: value, clientSentEpochMs: clientSentEpochMs,
     };
     if (ruby && ruby.length) lookupMessage.ruby = ruby;
-    ensureDictMedia();
+    // 词典图片的凭据没问到（Fushi 没开）就再问（dict-media-config.js）
+    if (typeof window.__fushiEnsureDictMedia === 'function') window.__fushiEnsureDictMedia();
     var request = sendRuntime(lookupMessage).then(function (response) {
       var responseAt = performance.now();
       var responseEpochMs = performance.timeOrigin + responseAt;
@@ -1020,26 +1021,6 @@
       return false;
     });
   }
-
-  // 词典图片仍走 Fushi 本地媒体端点，不依赖宿主页面。没问到（Fushi 没开）时 fetchLookup 在下次查词前再问；
-  // 换了连接就丢掉旧连接的凭据重取。
-  function ensureDictMedia() {
-    if (window.__fushiDictMedia) return;
-    sendRuntime({ type: 'dictMediaConfig' }).then(function (response) {
-      if (response && response.ok && response.base && response.token) {
-        window.__fushiDictMedia = { base: response.base, token: response.token };
-        if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
-      }
-    });
-  }
-  ensureDictMedia();
-  try {
-    chrome.storage.onChanged.addListener(function (changes, area) {
-      if (area !== 'local' || !(changes.host || changes.port || changes.token)) return;
-      window.__fushiDictMedia = null;
-      ensureDictMedia();
-    });
-  } catch (_) { /* no chrome.storage: skip */ }
 
   function toast(message) {
     toastEl.textContent = String(message || '');

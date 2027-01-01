@@ -7,6 +7,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/system_junk_entries.dart'
     show outputDraftFileName;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show isLocalVideoFilePath, playlistEntryPaths;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show replaceFileAtomically;
 import 'package:path/path.dart' as p;
@@ -81,10 +83,8 @@ class CtlExportTarget {
     }
   }
 
-  CtlFailure _occupied([String? kept]) => CtlFailure.conflict(
-    '已有同名文件：$path；要替换就带 overwrite=true'
-    '${kept == null ? '' : '（这次的结果留在 $kept）'}',
-  );
+  CtlFailure _occupied() =>
+      CtlFailure.conflict('已有同名文件：$path；要替换就带 overwrite=true');
 
   Future<bool> _isAnyOf(Iterable<String> files) async {
     for (final String file in files) {
@@ -98,8 +98,9 @@ class CtlExportTarget {
   /// [write] 往草稿里写（独占新建的唯一名字，与 [path] 同目录、同扩展名），成功后换成 [path]，
   /// 返回字节数。[beforeCommit] 在写完之后、换上去之前调（取消在这里抛）。
   ///
-  /// 失败只删草稿，原来的文件不动。写完才发现冒出了同名文件（没给 overwrite）时草稿留着并报出
-  /// 路径：那可能是跑了很久的结果。
+  /// 没写完就失败 / 取消只删草稿，原来的文件不动。写完之后换不上去（冒出了同名文件、目标成了
+  /// 书库里的文件、磁盘拒绝改名）时草稿留着，路径写进失败信息与 `details.draft`：那可能是跑了
+  /// 很久的结果。
   Future<int> publish(
     Future<void> Function(File draft) write, {
     void Function()? beforeCommit,
@@ -113,13 +114,14 @@ class CtlExportTarget {
         ),
       ),
     );
-    bool keep = false;
+    bool written = false;
     bool claimed = false;
     try {
       await draft.create(exclusive: true);
       await write(draft);
       final int bytes = await draft.length();
       beforeCommit?.call();
+      written = true;
       if (_overwrite) {
         await _check();
       } else {
@@ -128,25 +130,36 @@ class CtlExportTarget {
           await File(path).create(exclusive: true);
           claimed = true;
         } on PathExistsException {
-          keep = true;
-          throw _occupied(draft.path);
+          throw _occupied();
         }
       }
       await replaceFileAtomically(draft, File(path));
       claimed = false;
       return bytes;
+    } on CtlFailure catch (e) {
+      if (!written) rethrow;
+      throw _keeping(draft, e);
     } on FileSystemException catch (e) {
-      throw CtlFailure(
+      final CtlFailure failure = CtlFailure(
         422,
         'write_failed',
         '写不了 $path：${e.osError?.message ?? e.message}'
             '${e.path == null || e.path == path ? '' : '（${e.path}）'}',
       );
+      throw written ? _keeping(draft, failure) : failure;
     } finally {
       if (claimed && await File(path).length() == 0) await File(path).delete();
-      if (!keep && await draft.exists()) await draft.delete();
+      if (!written && await draft.exists()) await draft.delete();
     }
   }
+
+  /// 换不上去但结果已经写好：同一个失败，带上结果留在哪。
+  static CtlFailure _keeping(File draft, CtlFailure failure) => CtlFailure(
+    failure.status,
+    failure.code,
+    '${failure.message ?? failure.code}（这次的结果留在 ${draft.path}）',
+    <String, Object?>{...?failure.details, 'draft': draft.path},
+  );
 
   static final Random _random = Random.secure();
 }
@@ -163,5 +176,10 @@ Future<List<String>> ctlRegisteredLibraryFiles(
     s.srtPath,
   ],
   for (final VideoBookRow v in await VideoLibraryProjection.of(db).rows())
-    rootRegistry.localPathOrEmpty(v.videoPath),
+    // 多集视频的每一集都登记在播放列表里，videoPath 只是当前那一集。
+    for (final String path in <String>[
+      rootRegistry.localPathOrEmpty(v.videoPath),
+      ...playlistEntryPaths(v.playlistJson),
+    ])
+      if (isLocalVideoFilePath(path)) path,
 ];
