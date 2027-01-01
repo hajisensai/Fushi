@@ -64,7 +64,7 @@ void main() {
 
   group('ReaderTocRow 当前章高亮', () {
     for (final bool apple in <bool>[false, true]) {
-      testWidgets('当前章有强调色块 + 形状图标，其余行没有（apple=$apple）', (
+      testWidgets('当前章整行色块 + 行尾章内进度，不带图标（apple=$apple）', (
         WidgetTester tester,
       ) async {
         await tester.pumpWidget(
@@ -79,6 +79,7 @@ void main() {
                 ReaderTocRow(
                   title: '第四話',
                   state: ReaderTocRowState.current,
+                  trailing: '92%',
                   onTap: () {},
                 ),
                 ReaderTocRow(title: '第五話', onTap: () {}),
@@ -101,7 +102,14 @@ void main() {
           findsOneWidget,
           reason: '色块必须落在当前章那一行',
         );
-        expect(find.byType(ReaderShapeBadge), findsOneWidget);
+        expect(find.byType(ReaderShapeBadge), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('reader_toc_current_fill')),
+            matching: find.text('92%'),
+          ),
+          findsOneWidget,
+        );
         final Text current = tester.widget<Text>(find.text('第四話'));
         expect(current.style?.fontWeight, FontWeight.w700);
       });
@@ -272,57 +280,5 @@ void main() {
           find.byType(FushiSegmentedButton<int>),
         );
     expect(group.selected, <int>{1});
-  });
-
-  testWidgets('进度 hero：Display 级百分比 + 波浪条；矮面板收成单行', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(
-      _host(
-        const ReaderNavProgressHero(
-          fraction: 0.286,
-          chapter: '第四話「友達」',
-          fallbackTitle: '阅读进度',
-          caption: '全书',
-          readouts: <String>['第 9 / 13 章'],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('reader_nav_progress_percent')),
-      findsOneWidget,
-    );
-    expect(find.textContaining('28.6'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('reader_nav_progress_bar')),
-      findsOneWidget,
-    );
-    expect(find.text('第 9 / 13 章'), findsOneWidget);
-    final double fullHeight = tester
-        .getSize(find.byKey(const ValueKey<String>('reader_nav_progress_card')))
-        .height;
-
-    await tester.pumpWidget(
-      _host(
-        const ReaderNavProgressHero(
-          fraction: 0.286,
-          chapter: '第四話「友達」',
-          fallbackTitle: '阅读进度',
-          readouts: <String>['第 9 / 13 章'],
-          compact: true,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('第 9 / 13 章'), findsNothing, reason: '单行档不放读数');
-    expect(
-      tester
-          .getSize(
-            find.byKey(const ValueKey<String>('reader_nav_progress_card')),
-          )
-          .height,
-      lessThan(fullHeight),
-    );
   });
 }

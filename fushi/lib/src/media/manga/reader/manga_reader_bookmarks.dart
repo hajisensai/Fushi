@@ -13,7 +13,7 @@ import 'package:fushi_audio/fushi_audio.dart' show Bookmark;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
-    show ReaderSideSheet, ReaderSideSheetSide, showReaderSideSheet;
+    show ReaderSideSheet;
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -116,50 +116,19 @@ String mangaBookmarkStoredLabel({required int page, String? chapterName}) {
   return t.reader_bookmark_page_label(page: '${page + 1}');
 }
 
-/// 书签面板（右侧侧板 / 窄窗底部 sheet）：页头按钮切换当前屏书签，列表点击跳转、
-/// 行尾删除。宿主负责读写库；面板每次改动后重读 [load]。
-Future<void> showMangaBookmarkSheet({
-  required BuildContext context,
-  required Future<List<Bookmark>> Function() load,
-  required Bookmark? Function(List<Bookmark> bookmarks) onScreen,
-  required Future<void> Function(Bookmark? existing) toggleCurrent,
-  required Future<void> Function(Bookmark bookmark) onDelete,
-  required Future<void> Function(Bookmark bookmark) onEdit,
-  required void Function(Bookmark bookmark) onSelect,
-  required String Function(Bookmark bookmark) titleOf,
-  required ImageProvider? Function(Bookmark bookmark) thumbnailOf,
-}) => showReaderSideSheet<void>(
-  context: context,
-  side: ReaderSideSheetSide.right,
-  bottomSheetWhenCompact: true,
-  builder: (BuildContext sheetContext) => MangaBookmarkPanel(
-    load: load,
-    onScreen: onScreen,
-    toggleCurrent: toggleCurrent,
-    onDelete: onDelete,
-    onEdit: onEdit,
-    onSelect: (Bookmark bookmark) {
-      Navigator.of(sheetContext).pop();
-      onSelect(bookmark);
-    },
-    onClose: () => Navigator.of(sheetContext).maybePop(),
-    titleOf: titleOf,
-    thumbnailOf: thumbnailOf,
-  ),
-);
-
-class MangaBookmarkPanel extends StatefulWidget {
-  const MangaBookmarkPanel({
-    super.key,
+/// 「书签」段要宿主给的东西：读写库、屏上书签的判定、标题与缩略图。由
+/// `MangaBookmarksController.paneActions` 提供；面板每次改动后重读 [load]。
+@immutable
+class MangaBookmarkPaneActions {
+  const MangaBookmarkPaneActions({
     required this.load,
     required this.onScreen,
     required this.toggleCurrent,
     required this.onDelete,
     required this.onEdit,
-    required this.onSelect,
-    required this.onClose,
     required this.titleOf,
     required this.thumbnailOf,
+    this.canToggle = true,
   });
 
   final Future<List<Bookmark>> Function() load;
@@ -169,18 +138,31 @@ class MangaBookmarkPanel extends StatefulWidget {
 
   /// 编辑这条书签的标题 / 备注（弹框与写库都归宿主）。
   final Future<void> Function(Bookmark bookmark) onEdit;
-  final void Function(Bookmark bookmark) onSelect;
-  final VoidCallback onClose;
 
   /// 自动标题（章名 / 页码）；用户起过标题的书签显示用户标题，自动标题移到副标题。
   final String Function(Bookmark bookmark) titleOf;
   final ImageProvider? Function(Bookmark bookmark) thumbnailOf;
 
-  @override
-  State<MangaBookmarkPanel> createState() => _MangaBookmarkPanelState();
+  /// 正文装好了才有「这一页」可加书签（本章未下载时只能看列表、跳走）。
+  final bool canToggle;
 }
 
-class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
+/// 阅读器导航面板的「书签」段：顶行切换当前屏书签，列表点击跳转，行尾编辑 / 删除。
+class MangaBookmarkPane extends StatefulWidget {
+  const MangaBookmarkPane({
+    super.key,
+    required this.actions,
+    required this.onSelect,
+  });
+
+  final MangaBookmarkPaneActions actions;
+  final ValueChanged<Bookmark> onSelect;
+
+  @override
+  State<MangaBookmarkPane> createState() => _MangaBookmarkPaneState();
+}
+
+class _MangaBookmarkPaneState extends State<MangaBookmarkPane> {
   List<Bookmark>? _items;
   bool _busy = false;
 
@@ -191,7 +173,7 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
   }
 
   Future<void> _reload() async {
-    final List<Bookmark> items = await widget.load();
+    final List<Bookmark> items = await widget.actions.load();
     if (!mounted) return;
     setState(() => _items = items);
   }
@@ -216,7 +198,7 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
   /// 副标题：（改过名时的）自动标题 · 创建时间，换行接备注。
   String _subtitle(BuildContext context, Bookmark bookmark) {
     final String meta = <String>[
-      if (bookmark.customTitle != null) widget.titleOf(bookmark),
+      if (bookmark.customTitle != null) widget.actions.titleOf(bookmark),
       _createdAt(context, bookmark.createdAt),
     ].join(' · ');
     final String? note = bookmark.note;
@@ -226,19 +208,24 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
   @override
   Widget build(BuildContext context) {
     final List<Bookmark>? items = _items;
-    final Bookmark? here = items == null ? null : widget.onScreen(items);
-    final Widget toggle = FushiFilledButton.tonalIcon(
+    final Bookmark? here = items == null
+        ? null
+        : widget.actions.onScreen(items);
+    final Widget toggle = FushiListItem(
       key: const ValueKey<String>('manga_bookmark_toggle'),
-      onPressed: items == null || _busy
+      onTap: items == null || _busy || !widget.actions.canToggle
           ? null
-          : () => unawaited(_run(() => widget.toggleCurrent(here))),
-      icon: FushiIcon(
+          : () => unawaited(_run(() => widget.actions.toggleCurrent(here))),
+      leading: FushiIcon(
         here == null ? FushiIcons.bookmarkAdd : FushiIcons.bookmark,
-        size: 18,
+        size: 22,
       ),
-      label: Text(
-        here == null ? t.reader_bookmark_add : t.reader_bookmark_remove,
+      title: Text(
+        here == null
+            ? t.reader_nav_bookmark_add_here
+            : t.reader_bookmark_remove,
       ),
+      titleMaxLines: 2,
     );
     final Widget body;
     if (items == null) {
@@ -263,31 +250,35 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
                   key: ValueKey<String>(
                     'manga_bookmark_${items[i].id ?? items[i].createdAt.millisecondsSinceEpoch}',
                   ),
-                  title: items[i].customTitle ?? widget.titleOf(items[i]),
+                  title:
+                      items[i].customTitle ?? widget.actions.titleOf(items[i]),
                   subtitle: _subtitle(context, items[i]),
-                  thumbnail: widget.thumbnailOf(items[i]),
+                  thumbnail: widget.actions.thumbnailOf(items[i]),
                   current: identical(items[i], here),
                   onTap: () => widget.onSelect(items[i]),
                   onEdit: _busy
                       ? null
-                      : () => unawaited(_run(() => widget.onEdit(items[i]))),
+                      : () => unawaited(
+                          _run(() => widget.actions.onEdit(items[i])),
+                        ),
                   onDelete: _busy
                       ? null
-                      : () => unawaited(_run(() => widget.onDelete(items[i]))),
+                      : () => unawaited(
+                          _run(() => widget.actions.onDelete(items[i])),
+                        ),
                 ),
               ),
           ],
         ),
       );
     }
-    return ReaderSideSheet(
-      title: t.manga_reader_bookmarks,
-      onClose: widget.onClose,
+    return SingleChildScrollView(
+      padding: ReaderSideSheet.defaultPadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Align(alignment: AlignmentDirectional.centerStart, child: toggle),
-          const SizedBox(height: 12),
+          toggle,
+          const SizedBox(height: 8),
           AnimatedSwitcher(
             duration: fushiMotionDuration(context, FushiMotion.medium),
             switchInCurve: FushiMotion.enter,

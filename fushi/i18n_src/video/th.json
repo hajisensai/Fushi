@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
   "video_mining_still_format": "รูปแบบภาพหน้าจอการ์ดวิดีโอ",
   "video_mining_still_format_hint": "การเข้ารหัสที่ใช้เมื่อรูปการ์ดเป็นภาพหน้าจอ JPG มีขนาดเล็กกว่ามาก PNG ไม่สูญเสียคุณภาพแต่ใหญ่กว่าหลายเท่า ปกเคลื่อนไหวไม่ได้รับผลกระทบ จะตามการตั้งค่ารูปแบบแอนิเมชัน",
+  "video_nav_episode": "Episode $current / $total",
+  "video_nav_time_left": "$time left",
   "video_next_episode": "ตอนถัดไป",
   "video_ocr_frame_web_unsupported": "การรู้จำข้อความบนหน้าจอใช้ไม่ได้กับวิดีโอจากเว็บไซต์",
   "video_online_download_all": "ดาวน์โหลดทั้งหมด",

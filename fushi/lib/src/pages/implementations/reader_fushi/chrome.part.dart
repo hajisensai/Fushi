@@ -3022,11 +3022,19 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 文档。书内搜索仍只在正文接（歌词模式的「搜索」页搜字幕 cue，见下）。
       onJumpToCharOffset: (int globalOffset) =>
           _jumpToGlobalCharOffset(globalOffset),
+      chapterCharProgress:
+          _footerChapterCurrentChars != null && _footerChapterTotalChars != null
+          ? (_footerChapterCurrentChars!, _footerChapterTotalChars!)
+          : null,
       epubBook: _session.book,
       chapterLabel: _currentChapterLabel(),
       onSearchJump: _lyrics.mode ? null : _jumpToSearchResult,
       favoriteSentences: favorites,
       favoritePositionLabel: _favoritePositionLabel,
+      bookmarkPositionLabel: (Bookmark bm) => _bookPositionLabel(
+        bm.sectionIndex,
+        bm.charOffset >= 0 ? bm.charOffset : null,
+      ),
       onDeleteFavorite: (fav) async {
         await favRepo.removeById(fav.id);
         _mining.invalidateFavorites();
@@ -4779,15 +4787,21 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// / 无 sectionIndex / 折算失败时返回 null（不显示，绝不显示错误位置）。
   String? _favoritePositionLabel(FavoriteSentence fav) {
     final int? section = fav.sectionIndex;
-    if (section == null) return null;
+    return section == null
+        ? null
+        : _bookPositionLabel(section, fav.normCharOffset);
+  }
+
+  /// 章 [section] 内偏移 [charOffset] 在全书的位置（`78.6%`）；每章字符账本没就绪时
+  /// 为 null。收藏句与书签两种行共用。
+  String? _bookPositionLabel(int section, int? charOffset) {
     final double? fraction = favoriteBookProgressFraction(
       cumulativeChars: _chapterCumulativeChars,
       charCounts: _chapterCharCounts,
       sectionIndex: section,
-      normCharOffset: fav.normCharOffset,
+      normCharOffset: charOffset,
     );
-    if (fraction == null) return null;
-    return '${(fraction * 100).toStringAsFixed(1)}%';
+    return fraction == null ? null : '${(fraction * 100).toStringAsFixed(1)}%';
   }
 
   // ── 书签（小说阅读器，2026-10 恢复） ─────────────────────────────────────

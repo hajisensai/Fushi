@@ -143,7 +143,10 @@ import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/reader/reader_statistics_sheet.dart'
+    show mangaMsPerPage;
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
@@ -1300,6 +1303,29 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   EpubBookRow? get navHostBookRow => _bookRow;
+
+  @override
+  MangaBookmarksController get navHostBookmarks => _bookmarks;
+
+  @override
+  ImageProvider? get navHostCover {
+    final EpubBookRow? row = _bookRow;
+    if (row == null) return null;
+    final File? cover = ReaderFushiSource.instance.displayCoverFileForBook(
+      appModel: appModelNoUpdate,
+      bookKey: widget.bookKey,
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
+      coverPath: row.coverPath,
+    );
+    return cover == null ? null : resizedFileImage(cover, width: 160);
+  }
+
+  @override
+  Future<double?> navHostMsPerPage() async => mangaMsPerPage(
+    session: _study.sessionTotals(),
+    sessionPages: _study.sessionPages,
+    book: await _stats.loadBookTotals(),
+  );
 
   @override
   bool get navHostChapterNotDownloaded => _chapterNotDownloaded;
@@ -2649,7 +2675,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void chromeHostToggleOcrBoxes() => unawaited(_settings.toggleOcrBoxes());
 
   @override
-  void chromeHostShowBookmarks() => unawaited(_bookmarks.showSheet());
+  void chromeHostShowBookmarks() => unawaited(_nav.showBookmarks());
 
   @override
   void chromeHostShowReaderSettings() =>

@@ -205,7 +205,7 @@ void main() {
     final RegExp jump = RegExp(r'jumpTo\(\s*[\w.!?]*maxScrollExtent\s*,?\s*\)');
     const Set<String> allowed = <String>{
       // 用户点「到底部」：逐帧重看、直到高度收敛。
-      'lib/src/media/manga/reader/manga_chapter_drawer.dart',
+      'lib/src/media/manga/reader/manga_chapter_pane.dart',
     };
     final List<String> hits = <String>[
       for (final SourceFile f in dartSourcesUnder('lib'))

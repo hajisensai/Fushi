@@ -798,6 +798,11 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(item)',
     ], _listIndex),
   },
+  'lib/src/media/manga/reader/manga_navigation_panel.dart': <String, _Use>{
+    '_MangaNavigationPanelState.didChangeDependencies': _Use(<String>[
+      r'indexOf(widget.initialTab)',
+    ], _listIndex),
+  },
   'lib/src/media/manga/reader/manga_reader_bookmarks.dart': <String, _Use>{
     'resolveMangaBookmarkJump': _Use(<String>[r'indexOf(key)'], _listIndex),
   },

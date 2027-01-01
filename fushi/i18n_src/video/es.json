@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
   "video_mining_still_format": "Formato de captura de tarjeta de vídeo",
   "video_mining_still_format_hint": "Codificación usada cuando la imagen de la tarjeta es una captura estática. JPG es mucho más pequeño; PNG es sin pérdida pero varias veces más grande. Las portadas animadas no se afectan — siguen la configuración de formato de animación.",
+  "video_nav_episode": "Episode $current / $total",
+  "video_nav_time_left": "$time left",
   "video_next_episode": "Episodio siguiente",
   "video_ocr_frame_web_unsupported": "El reconocimiento de texto en pantalla no está disponible para vídeos de sitios web",
   "video_online_download_all": "Descargar todo",
