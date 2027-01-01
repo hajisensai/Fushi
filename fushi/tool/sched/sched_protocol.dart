@@ -782,7 +782,11 @@ const int kSchedProtocol = 1;
 ///
 /// 116: a time of a red run, or of one cut off, gives way to the first green
 /// one. Message fields unchanged.
-const int kSchedGeneration = 116;
+///
+/// 117: what a suite keeps busy beside its tester is told from its source
+/// (dist_plan.dart distSuiteLoad); placement is the same. Message fields
+/// unchanged.
+const int kSchedGeneration = 117;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

@@ -51,13 +51,19 @@ void main() {
   Future<({int exitCode, List<FlutterTestRunSummary> runs, String out})> run(
     List<List<String>> groups, {
     required int testers,
+    List<int>? cores,
     List<String> also = const <String>[],
   }) async {
     final List<List<String>> paths = <List<String>>[
       for (final List<String> g in groups) g.map(pathOf).toList(),
     ];
     final File file = File(p.join(dir.absolute.path, 'groups.json'));
-    writeTestGroups(file, paths, testers: testers);
+    writeTestGroups(
+      file,
+      paths,
+      testers: testers,
+      cores: cores ?? List<int>.filled(groups.length, 1),
+    );
     final ProcessResult r = await Process.run(
       FlutterSdkExecutables.current().flutter(),
       <String>[
@@ -108,6 +114,55 @@ void main() {
     String pid(String name) => noteOf(name).readAsStringSync();
     expect(pid('a'), pid('b'));
     expect(pid('a'), isNot(pid('c')));
+  });
+
+  test('a group that takes several testers has their places, and the next '
+      'that fits goes first', () async {
+    // Each says what it ran beside: the notes that are there when it starts,
+    // less those that are gone when it ends.
+    for (final String name in <String>['wide', 'alsoWide', 'a', 'b']) {
+      File(p.join(dir.path, '${name}_test.dart')).writeAsStringSync('''
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+void main() {
+  test('$name', () async {
+    final Directory dir = Directory(r'${dir.absolute.path}');
+    Set<String> running() => <String>{
+      for (final FileSystemEntity f in dir.listSync())
+        if (f.path.endsWith('.runs')) f.uri.pathSegments.last,
+    };
+    final File me = File('\${dir.path}/$name.runs')..writeAsStringSync('');
+    final Set<String> beside = <String>{};
+    for (int i = 0; i < 40; i++) {
+      beside.addAll(running());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    me.deleteSync();
+    File('\${dir.path}/$name.beside').writeAsStringSync(beside.join(' '));
+  });
+}
+''');
+    }
+    final r = await run(
+      <List<String>>[
+        <String>['wide'],
+        <String>['alsoWide'],
+        <String>['a'],
+        <String>['b'],
+      ],
+      testers: 3,
+      // More than there are testers: alone.
+      cores: <int>[2, 5, 1, 1],
+    );
+    expect(r.exitCode, 0);
+    String beside(String name) =>
+        File(p.join(dir.path, '$name.beside')).readAsStringSync();
+    expect(beside('wide'), contains('a.runs'));
+    expect(beside('alsoWide'), 'alsoWide.runs');
+    for (final String name in <String>['wide', 'a', 'b']) {
+      expect(beside(name), isNot(contains('alsoWide')));
+      expect(beside(name).split(' ').length, lessThan(3));
+    }
   });
 
   test('a process that dies takes only its group with it, and a test file in '

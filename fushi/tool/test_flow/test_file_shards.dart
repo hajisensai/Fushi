@@ -50,6 +50,31 @@ List<String> selectTestFileShard(
   TestFileShard shard,
 ) => partitionTestFiles(fileWeights, shard.total)[shard.index];
 
+/// What a suite keeps busy beside its own tester, and so which suites it shares
+/// a batch with.
+enum SuiteLoad {
+  /// Nothing.
+  tester,
+
+  /// Processes it waits for: the tester is idle while they run.
+  processes,
+
+  /// A browser, which answers by the clock: page timers, frames, a real click.
+  browser;
+
+  /// The places of how many testers a batch of these takes, so that while it
+  /// runs no more cores are asked for than there are.
+  ///
+  /// Measured on four cores (2027-01-01): a tester keeps 1.0 to 1.3 of them
+  /// busy, and the 68 browser suites with their browsers 0.6 on average, but 1.3
+  /// for one time in ten, and all through the longest (one page script that
+  /// computes). Beside three testers that is 5 cores; beside two it is 4.
+  int get testers => this == browser ? 2 : 1;
+}
+
+/// A batch of a shard and the load of its suites.
+typedef ShardBatch = ({List<String> files, SuiteLoad load});
+
 /// Keep process launches out of a large shared flutter_tester on Linux.
 /// Forking a large VM repeatedly is expensive even for a short-lived git
 /// child. Partition *within* a shard so unit-status digests and local
@@ -59,31 +84,52 @@ List<String> selectTestFileShard(
 /// [testers]: how many batches run at a time. No batch is then predicted to
 /// take more than half of what each of them has to do, a single suite aside:
 /// the process batch alone was 10 of a shard's 28 suite-minutes, and the other
-/// testers were through long before it.
-List<List<String>> planShardBatches(
+/// testers were through long before it. The browser suites have batches of
+/// their own, which run first ([SuiteLoad.testers]), on every platform.
+///
+/// In the order they start in: those that take several testers first, so that
+/// the places they need are free together; then the longest first, so that they
+/// end close together.
+List<ShardBatch> planShardBatches(
   List<String> files,
   Map<String, int> weights,
   int maxPerBatch, {
   required bool sharedLinuxVm,
-  required bool Function(String path) startsProcess,
+  required SuiteLoad Function(String path) loadOf,
   int testers = 1,
 }) {
-  final int? mostMs = testers > 1
-      ? files.fold<int>(0, (int ms, String f) => ms + weights[f]!) ~/
-            (2 * testers)
-      : null;
-  if (!sharedLinuxVm || files.length <= maxPerBatch) {
-    return splitIntoBatches(files, weights, maxPerBatch, mostMs: mostMs);
+  int msOf(List<String> of) =>
+      of.fold<int>(0, (int ms, String f) => ms + weights[f]!);
+  final int? mostMs = testers > 1 ? msOf(files) ~/ (2 * testers) : null;
+  final Map<SuiteLoad, List<String>> byLoad = <SuiteLoad, List<String>>{};
+  if (testers == 1 && (!sharedLinuxVm || files.length <= maxPerBatch)) {
+    byLoad[SuiteLoad.tester] = files;
+  } else {
+    for (final String path in files) {
+      final SuiteLoad load = switch (loadOf(path)) {
+        SuiteLoad.browser when testers > 1 => SuiteLoad.browser,
+        SuiteLoad.tester => SuiteLoad.tester,
+        _ => sharedLinuxVm ? SuiteLoad.processes : SuiteLoad.tester,
+      };
+      (byLoad[load] ??= <String>[]).add(path);
+    }
   }
-  final List<String> processes = <String>[];
-  final List<String> other = <String>[];
-  for (final String path in files) {
-    (startsProcess(path) ? processes : other).add(path);
-  }
-  return <List<String>>[
-    ...splitIntoBatches(processes, weights, maxPerBatch, mostMs: mostMs),
-    ...splitIntoBatches(other, weights, maxPerBatch, mostMs: mostMs),
+  final List<ShardBatch> batches = <ShardBatch>[
+    for (final SuiteLoad load in byLoad.keys)
+      for (final List<String> batch in splitIntoBatches(
+        byLoad[load]!,
+        weights,
+        maxPerBatch,
+        mostMs: mostMs,
+      ))
+        (files: batch, load: load),
   ];
+  return batches..sort((ShardBatch a, ShardBatch b) {
+    final int byTesters = b.load.testers.compareTo(a.load.testers);
+    if (byTesters != 0) return byTesters;
+    final int byTime = msOf(b.files).compareTo(msOf(a.files));
+    return byTime != 0 ? byTime : a.files.first.compareTo(b.files.first);
+  });
 }
 
 /// Splits one shard's [files] into the fewest batches of at most
