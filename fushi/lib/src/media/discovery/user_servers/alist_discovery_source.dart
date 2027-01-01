@@ -11,6 +11,8 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
+    show discoveryMangaOptionFor;
 import 'package:fushi/src/media/alist/alist_api_client.dart';
 import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
@@ -189,6 +191,7 @@ class AListDiscoverySource extends MediaDiscoverySource {
       dateText: modified != null && modified.length >= 10
           ? modified.substring(0, 10)
           : modified,
+      mangaOption: discoveryMangaOptionFor(name),
     );
   }
 

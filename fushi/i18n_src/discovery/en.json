@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "This Jellyfin account may not download files. Ask the server admin to allow media downloads",
   "discovery_jellyfin_folder_as_book": "All audio in this folder, as one audiobook",
   "discovery_jellyfin_has_lyrics": "LRC subtitles",
-  "discovery_jellyfin_manga_hint": "CBZ, CBR and CB7 are listed here. EPUB and PDF are under Books",
+  "discovery_jellyfin_manga_hint": "CBZ, CBR and CB7 are listed here. EPUB and PDF are under Books. If one is a manga, choose Import as manga when you download it",
   "discovery_jellyfin_session_expired": "Jellyfin sign-in has expired. Sign in again in settings",
   "discovery_kind_all": "All",
   "discovery_kind_audiobook": "Audiobooks",

@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "Bu Jellyfin hesabının dosya indirme izni yok. Sunucu yöneticisinden medya indirmeye izin vermesini isteyin",
   "discovery_jellyfin_folder_as_book": "Bu klasördeki tüm sesler tek bir sesli kitap olarak",
   "discovery_jellyfin_has_lyrics": "LRC altyazı",
-  "discovery_jellyfin_manga_hint": "Burada CBZ, CBR ve CB7 listelenir. EPUB ve PDF kitaplar bölümündedir",
+  "discovery_jellyfin_manga_hint": "Burada CBZ, CBR ve CB7 listelenir. EPUB ve PDF kitaplar bölümündedir. Manga ise indirirken “Manga olarak içe aktar” seçeneğini kullanın",
   "discovery_jellyfin_session_expired": "Jellyfin oturumunun süresi doldu. Ayarlardan yeniden oturum açın",
   "discovery_kind_all": "Tümü",
   "discovery_kind_audiobook": "Sesli kitaplar",

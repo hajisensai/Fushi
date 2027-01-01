@@ -13,6 +13,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
+    show discoveryMangaOptionFor;
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -651,6 +653,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(appModel.discoveryHost.discoveryDownloadQueue.tasks, hasLength(1));
     expect(task.status, DiscoveryDownloadStatus.failed);
+  });
+
+  testWidgets('服务器上的 EPUB / PDF：行尾另给「按漫画导入」，别的格式没有', (
+    WidgetTester tester,
+  ) async {
+    DiscoveryResourceItem entry(String name) => DiscoveryResourceItem(
+      sourceId: 'plain',
+      id: name,
+      title: name,
+      kind: DiscoveryMediaKind.game,
+      payloadKind: DiscoveryPayloadKind.httpFile,
+      mangaOption: discoveryMangaOptionFor(name),
+    );
+    final _FakeSource plain = _FakeSource(
+      id: 'plain',
+      displayName: 'Plain',
+      priority: 1,
+      capabilities: DiscoveryCapabilities(
+        kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
+        supportsSearch: true,
+      ),
+      searchEntries: <DiscoveryEntry>[
+        entry('book-1.epub'),
+        entry('book-2.txt'),
+      ],
+    );
+    service = MediaDiscoveryService(sources: <MediaDiscoverySource>[plain]);
+    appModel = _FakeAppModel(service);
+    await pumpPage(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      // 两条标题都含这个词：不含的会被相关度筛掉。
+      'book',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    final Finder asManga = find.byKey(
+      const ValueKey<String>('discovery-download-as-manga'),
+    );
+    expect(find.text('book-2.txt'), findsOneWidget);
+    expect(asManga, findsOneWidget);
+    expect(
+      tester.widget<FushiIconButton>(asManga).tooltip,
+      t.manga_import_detected_confirm,
+    );
+    tester.widget<FushiIconButton>(asManga).onTap!();
+    await tester.pumpAndSettle();
+    final DiscoveryDownloadTask task =
+        appModel.discoveryHost.discoveryDownloadQueue.tasks.single;
+    expect(task.item.id, 'book-1.epub');
+    expect(task.item.kind, DiscoveryMediaKind.manga);
+    expect(task.item.mangaOption, DiscoveryMangaOption.chosen);
   });
 
   // BUG-1770：整源失败不得显示成「无结果」。失败徽标原先只挂在非空列表分支上，

@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "لا يملك حساب Jellyfin هذا إذن تنزيل الملفات. اطلب من مسؤول الخادم السماح بالتنزيل",
   "discovery_jellyfin_folder_as_book": "كل الملفات الصوتية في هذا المجلد ككتاب صوتي واحد",
   "discovery_jellyfin_has_lyrics": "ترجمة LRC",
-  "discovery_jellyfin_manga_hint": "تُعرض هنا ملفات CBZ وCBR وCB7. أما EPUB وPDF فتجدها في الكتب",
+  "discovery_jellyfin_manga_hint": "تُعرض هنا ملفات CBZ وCBR وCB7. أما EPUB وPDF فتجدها في الكتب، وإن كانت مانغا فاختر «استيراد كمانغا» عند التنزيل",
   "discovery_jellyfin_session_expired": "انتهت صلاحية تسجيل الدخول إلى Jellyfin. سجّل الدخول مجددًا من الإعدادات",
   "discovery_kind_all": "الكل",
   "discovery_kind_audiobook": "كتب صوتية",

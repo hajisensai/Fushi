@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "这个 Jellyfin 账号没有下载权限，请服务器管理员允许下载媒体",
   "discovery_jellyfin_folder_as_book": "把这个文件夹里的音频当成一本有声书",
   "discovery_jellyfin_has_lyrics": "带 LRC 字幕",
-  "discovery_jellyfin_manga_hint": "这里列出 CBZ、CBR、CB7；EPUB 和 PDF 在「书」里",
+  "discovery_jellyfin_manga_hint": "这里列出 CBZ、CBR、CB7；EPUB 和 PDF 在「书」里，是漫画的话，下载时选「按漫画导入」",
   "discovery_jellyfin_session_expired": "Jellyfin 登录已失效，请到设置里重新登录",
   "discovery_kind_all": "全部",
   "discovery_kind_audiobook": "有声书",

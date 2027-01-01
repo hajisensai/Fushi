@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "Esta conta do Jellyfin não pode baixar arquivos. Peça ao administrador do servidor para permitir downloads",
   "discovery_jellyfin_folder_as_book": "Todo o áudio desta pasta como um único audiolivro",
   "discovery_jellyfin_has_lyrics": "Legendas LRC",
-  "discovery_jellyfin_manga_hint": "Aqui aparecem CBZ, CBR e CB7. EPUB e PDF ficam em Livros",
+  "discovery_jellyfin_manga_hint": "Aqui aparecem CBZ, CBR e CB7. EPUB e PDF ficam em Livros. Se for mangá, escolha “Importar como mangá” ao baixar",
   "discovery_jellyfin_session_expired": "O login do Jellyfin expirou. Entre novamente nas configurações",
   "discovery_kind_all": "Todos",
   "discovery_kind_audiobook": "Audiolivros",

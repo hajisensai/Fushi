@@ -228,7 +228,8 @@ const List<CtlCommandGroup> onlineCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'get',
         summary: '下载一条搜索结果并自动入库',
-        usage: '<resultId>',
+        usage: '<resultId> [--as-manga]',
+        configure: _configureDiscoverGet,
         build: _buildDiscoverGet,
         render: _renderDiscoverGet,
       ),
@@ -1172,10 +1173,19 @@ String _renderDiscoverSearch(Object? data) {
   return table;
 }
 
+void _configureDiscoverGet(ArgParser parser) => parser.addFlag(
+  'as-manga',
+  negatable: false,
+  help: '把服务器上的 EPUB / PDF 当漫画导入（缺省进书架）',
+);
+
 CtlRequestSpec _buildDiscoverGet(CtlCommandContext context) =>
     CtlRequestSpec.post(
       '/api/admin/discovery/acquire',
-      body: <String, Object?>{'id': context.positional(0, 'resultId')},
+      body: <String, Object?>{
+        'id': context.positional(0, 'resultId'),
+        if (context.flag('as-manga')) 'asManga': true,
+      },
     );
 
 String _renderDiscoverGet(Object? data) => data is Map

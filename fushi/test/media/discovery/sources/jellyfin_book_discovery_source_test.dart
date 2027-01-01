@@ -246,6 +246,15 @@ void main() {
     expect((novels[2] as DiscoveryResourceItem).isDownloadable, isTrue);
     expect((novels[3] as DiscoveryResourceItem).isDownloadable, isFalse);
 
+    expect(
+      (novels[1] as DiscoveryResourceItem).mangaOption,
+      DiscoveryMangaOption.offered,
+    );
+    expect(
+      (novels[3] as DiscoveryResourceItem).mangaOption,
+      DiscoveryMangaOption.unavailable,
+    );
+
     final List<DiscoveryEntry> audio = await browse(
       DiscoveryMediaKind.audiobook,
       'library:books',

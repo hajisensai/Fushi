@@ -28,6 +28,8 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
+    show discoveryMangaOptionFor;
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/user_servers/opds/opds_atom_parser.dart';
 import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
@@ -245,6 +247,9 @@ class OpdsDiscoverySource extends MediaDiscoverySource {
                   ? null
                   : _headersFor(entry.coverHref!),
               note: entry.author,
+              mangaOption: discoveryMangaOptionFor(
+                _fileNameFor(entry.title, link),
+              ),
             ),
           );
       }

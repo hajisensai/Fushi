@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "Akun Jellyfin ini tidak boleh mengunduh berkas. Minta admin server mengizinkan unduhan",
   "discovery_jellyfin_folder_as_book": "Semua audio di folder ini sebagai satu buku audio",
   "discovery_jellyfin_has_lyrics": "Subtitle LRC",
-  "discovery_jellyfin_manga_hint": "CBZ, CBR, dan CB7 ada di sini. EPUB dan PDF ada di bagian Buku",
+  "discovery_jellyfin_manga_hint": "CBZ, CBR, dan CB7 ada di sini. EPUB dan PDF ada di bagian Buku. Jika isinya manga, pilih “Impor sebagai manga” saat mengunduh",
   "discovery_jellyfin_session_expired": "Sesi masuk Jellyfin telah berakhir. Masuk lagi di pengaturan",
   "discovery_kind_all": "Semua",
   "discovery_kind_audiobook": "Buku audio",

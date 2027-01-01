@@ -1680,6 +1680,7 @@ class _OnlineCtl {
           'date': entry.dateText,
           'note': entry.note,
           'downloadable': entry.isDownloadable,
+          'canImportAsManga': entry.mangaOption == DiscoveryMangaOption.offered,
         });
       }
     }
@@ -1704,6 +1705,10 @@ class _OnlineCtl {
       throw CtlFailure.notFound('没有结果 $id（结果只在本次 app 运行内有效，先 discover search）');
     }
     if (!item.isDownloadable) throw CtlFailure.rejected('结果 $id 不可下载');
+    final bool asManga = call.optBool('asManga') ?? false;
+    if (asManga && item.mangaOption == DiscoveryMangaOption.unavailable) {
+      throw CtlFailure.rejected('结果 $id 不是服务器上的 EPUB / PDF，不能当漫画导入');
+    }
     await context.focusMainWindow();
     final BuildContext? buildContext = context.navigator?.context;
     if (buildContext == null || !buildContext.mounted) {
@@ -1712,7 +1717,7 @@ class _OnlineCtl {
     final DownloadStartResult result = await startDiscoveryItemDownload(
       context: buildContext,
       appModel: appModel,
-      item: item,
+      item: asManga ? item.asManga() : item,
     );
     return ctlWriteOutcome(<String, Object?>{
       'id': id,

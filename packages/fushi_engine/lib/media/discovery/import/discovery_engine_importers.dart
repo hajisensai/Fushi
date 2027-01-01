@@ -70,21 +70,29 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
 }
 
 /// PDF：`PdfImporter.importFromPath`，同名已在库跳过（返回 null）。
+Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) =>
+    guardDiscoveryPdfImport(
+      () => PdfImporter.importFromPath(
+        db: db,
+        filePath: filePath,
+        fileName: discoveryImportFileName(filePath),
+        title: discoveryImportStem(filePath),
+        policy: const DuplicatePolicy.skip(),
+      ),
+    );
+
+/// 自动入库一份 PDF 的失败分类（当书、当漫画同一套）：同名跳过返回 null。
 ///
 /// 确定性失败在这里分类成 [DiscoveryImportBlockedException]（下载管线据此落终态、不进退避重试）：
 /// - 本宿主没有 PDFium（钩子不适用 / 动态库加载失败）→ [DiscoveryImportBlocker.unsupportedOnThisHost]；
 /// - PDF 本身打不开（损坏 / 加密 / 没有页，[PdfDocumentUnreadableException]）→
 ///   [DiscoveryImportBlocker.documentUnreadable]。
 /// 其余异常（磁盘写满、数据库忙）原样抛，由调用方按可重试处理。
-Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
+Future<String?> guardDiscoveryPdfImport(
+  Future<String> Function() importPdf,
+) async {
   try {
-    return await PdfImporter.importFromPath(
-      db: db,
-      filePath: filePath,
-      fileName: discoveryImportFileName(filePath),
-      title: discoveryImportStem(filePath),
-      policy: const DuplicatePolicy.skip(),
-    );
+    return await importPdf();
   } on DuplicateImportCancelledException {
     return null;
   } on PdfiumUnavailableException catch (e) {

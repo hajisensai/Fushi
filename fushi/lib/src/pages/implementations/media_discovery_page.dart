@@ -1831,10 +1831,23 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
       );
     }
     if (!canDownload) return null;
-    return FushiIconButton(
+    final Widget download = FushiIconButton(
       icon: FushiIcons.download,
       tooltip: t.anime_download_generic_download,
       onTap: () => unawaited(_download(item)),
+    );
+    if (item.mangaOption != DiscoveryMangaOption.offered) return download;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIconButton(
+          key: const ValueKey<String>('discovery-download-as-manga'),
+          icon: FushiIcons.manga,
+          tooltip: t.manga_import_detected_confirm,
+          onTap: () => unawaited(_download(item.asManga())),
+        ),
+        download,
+      ],
     );
   }
 

@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "Tài khoản Jellyfin này không có quyền tải tệp. Hãy nhờ quản trị viên máy chủ cho phép tải xuống",
   "discovery_jellyfin_folder_as_book": "Toàn bộ âm thanh trong thư mục này thành một sách nói",
   "discovery_jellyfin_has_lyrics": "Phụ đề LRC",
-  "discovery_jellyfin_manga_hint": "Ở đây liệt kê CBZ, CBR và CB7. EPUB và PDF nằm trong phần Sách",
+  "discovery_jellyfin_manga_hint": "Ở đây liệt kê CBZ, CBR và CB7. EPUB và PDF nằm trong phần Sách. Nếu là truyện tranh, hãy chọn “Nhập dạng truyện tranh” khi tải",
   "discovery_jellyfin_session_expired": "Phiên đăng nhập Jellyfin đã hết hạn. Hãy đăng nhập lại trong phần cài đặt",
   "discovery_kind_all": "Tất cả",
   "discovery_kind_audiobook": "Sách nói",

@@ -34,8 +34,9 @@ const Set<String> kDiscoveryArchiveExtensions = <String>{'.zip', '.7z', '.rar'};
 /// 报错。`MangaArchiveImporter` 自己解包、自己找 sidecar，把整包给它才是完整路径。
 ///
 /// 与 `kMangaCarrierFileExtensions`（手动导入对话框的选择器白名单）的差别：
-/// 这里**不含** `.epub`/`.pdf`。发现页的 pdf 恒归小说域（`OpdsFileType` 亦然），
-/// 在漫画域再认一次只会让同一个文件按用户当前所在页签进不同的库。
+/// 这里**不含** `.epub`/`.pdf`。发现页的 pdf 默认归小说域（`OpdsFileType` 亦然），
+/// 在漫画域再认一次只会让同一个文件按用户当前所在页签进不同的库。用户下载时明说
+/// 「当漫画导入」的走 [classifyMangaDocument]，不靠扩展名猜。
 ///
 /// ## 已知限制：一个 `.zip`/`.rar` 里套着多卷 `.cbz`
 ///
@@ -166,6 +167,12 @@ final class ImportMangaArchivePlan extends DiscoveryImportPlan {
   final String archivePath;
 }
 
+/// PDF 逐页栅格化成一卷漫画（用户选了「当漫画导入」）。
+final class ImportMangaPdfPlan extends DiscoveryImportPlan {
+  const ImportMangaPdfPlan(this.filePath);
+  final String filePath;
+}
+
 /// 有声书对齐导入：正文（EPUB 或可转文本）+ 字幕 + 音频。
 final class AlignAudiobookPlan extends DiscoveryImportPlan {
   const AlignAudiobookPlan({
@@ -247,6 +254,20 @@ bool isDiscoveryArchivePath(String path) =>
 /// 是否是漫画图包载体。
 bool isDiscoveryMangaArchivePath(String path) =>
     kDiscoveryMangaArchiveExtensions.contains(_ext(path));
+
+/// 下载时能不能给出「当漫画导入」：文件是 EPUB（含 Kindle 容器）或 PDF。
+DiscoveryMangaOption discoveryMangaOptionFor(String fileName) =>
+    isEpubContainerPath(fileName) || _ext(fileName) == '.pdf'
+    ? DiscoveryMangaOption.offered
+    : DiscoveryMangaOption.unavailable;
+
+/// 用户选了「当漫画导入」的那一份怎么入库。EPUB 交给 `MangaArchiveImporter`（它自己核
+/// 是不是纯图，文字书会以明确原因失败），PDF 逐页栅格化。
+DiscoveryImportPlan classifyMangaDocument(String filePath) {
+  if (isEpubContainerPath(filePath)) return ImportMangaArchivePlan(filePath);
+  if (_ext(filePath) == '.pdf') return ImportMangaPdfPlan(filePath);
+  return const UnsupportedPlan(DiscoveryImportBlocker.unknownFileType);
+}
 
 /// 单个下载文件的分类入口。[subtitleLangCode] 见 [classifyDiscoveryDirectory]。
 DiscoveryImportPlan classifyDiscoveryFile(

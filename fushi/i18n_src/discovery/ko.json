@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "이 Jellyfin 계정에는 다운로드 권한이 없습니다. 서버 관리자에게 미디어 다운로드 허용을 요청하세요",
   "discovery_jellyfin_folder_as_book": "이 폴더의 오디오를 오디오북 한 권으로 받기",
   "discovery_jellyfin_has_lyrics": "LRC 자막",
-  "discovery_jellyfin_manga_hint": "여기에는 CBZ, CBR, CB7이 표시됩니다. EPUB와 PDF는 책에 있습니다",
+  "discovery_jellyfin_manga_hint": "여기에는 CBZ, CBR, CB7이 표시됩니다. EPUB와 PDF는 책에 있습니다. 만화라면 다운로드할 때 \"만화로 가져오기\"를 선택하세요",
   "discovery_jellyfin_session_expired": "Jellyfin 로그인이 만료되었습니다. 설정에서 다시 로그인하세요",
   "discovery_kind_all": "전체",
   "discovery_kind_audiobook": "오디오북",

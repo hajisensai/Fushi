@@ -82,7 +82,7 @@
   "discovery_jellyfin_download_forbidden": "Этой учётной записи Jellyfin запрещено скачивать файлы. Попросите администратора сервера разрешить загрузку",
   "discovery_jellyfin_folder_as_book": "Все аудиофайлы этой папки как одна аудиокнига",
   "discovery_jellyfin_has_lyrics": "Субтитры LRC",
-  "discovery_jellyfin_manga_hint": "Здесь показаны CBZ, CBR и CB7. EPUB и PDF находятся в разделе книг",
+  "discovery_jellyfin_manga_hint": "Здесь показаны CBZ, CBR и CB7. EPUB и PDF находятся в разделе книг. Если это манга, при загрузке выберите «Импортировать как мангу»",
   "discovery_jellyfin_session_expired": "Срок входа в Jellyfin истёк. Войдите снова в настройках",
   "discovery_kind_all": "Все",
   "discovery_kind_audiobook": "Аудиокниги",

@@ -12,6 +12,8 @@ library;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/epub/book_title_conflict.dart'
+    show DuplicatePolicy;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
@@ -19,6 +21,7 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_executor.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
+import 'package:fushi/src/media/manga/import/manga_pdf_importer.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 
@@ -59,6 +62,15 @@ DiscoveryDomainImporters buildProductionDiscoveryImporters({
     transcribeAudiobook: transcribeAudiobook,
     importMangaArchive: (String archivePath) =>
         importDiscoveryMangaArchive(db, archivePath),
+    importMangaPdf: (String filePath) => guardDiscoveryPdfImport(
+      () => importMangaFromPdf(
+        db: db,
+        pdfPath: filePath,
+        fileName: discoveryImportFileName(filePath),
+        title: discoveryImportStem(filePath),
+        policy: const DuplicatePolicy.skip(),
+      ),
+    ),
     registerGameExes: (List<String> exePaths) async {
       final List<String> fresh = filterOutDuplicateGameExes(
         galgameRepo.games,
