@@ -106,7 +106,7 @@ async function cfg() {
     connectionConfigPromise = chrome.storage.local.get(['host', 'port', 'token', HOST_KIND_STORAGE_KEY])
       .then((saved) => {
         if (!hostKindSeen) hostKindSeen = storedHostKind(saved && saved[HOST_KIND_STORAGE_KEY]);
-        return resolveConnection(saved);
+        return announceConnection(resolveConnection(saved));
       })
       .catch((error) => {
         connectionConfigPromise = null;
@@ -114,6 +114,27 @@ async function cfg() {
       });
   }
   return connectionConfigPromise;
+}
+// 生效连接换了就往 chrome.storage.local 写一个新代号：已打开的页面自己存着连接地址（词典媒体，见
+// dict-media-config.js），靠 storage.onChanged 知道要重取。自动配置改端口 / 密钥时 host / port / token
+// 三个键都不动，只有这里知道。代号不含地址与凭据。上一份连接记在只有扩展自己读得到、不落盘的
+// storage.session 里，service worker 被回收后再起来时已经换了连接也认得出；没有上一份（浏览器刚启动）
+// 就没有存着旧连接的页面，不写。
+const CONNECTION_EPOCH_KEY = 'fushiConnectionEpoch';
+const ANNOUNCED_CONNECTION_KEY = 'fushiAnnouncedConnection';
+let announcedConnection = null;
+async function announceConnection(conn) {
+  try {
+    const current = JSON.stringify([conn.base, conn.token]);
+    const session = chrome.storage.session;
+    const last = announcedConnection
+      || (session ? (await session.get(ANNOUNCED_CONNECTION_KEY))[ANNOUNCED_CONNECTION_KEY] : null);
+    announcedConnection = current;
+    if (last === current) return conn;
+    if (session) await session.set({ [ANNOUNCED_CONNECTION_KEY]: current });
+    if (last) await chrome.storage.local.set({ [CONNECTION_EPOCH_KEY]: crypto.randomUUID() });
+  } catch (_) { /* 写不进存储：页面下次加载时再取 */ }
+  return conn;
 }
 // 连接配置的唯一取值规则：用户在 options 手动保存过的非空值优先，其余字段取当前自动配置。
 // manual 记下哪几个字段是用户覆盖的——自动配置重读只会改变未覆盖的字段，设置页据此判断

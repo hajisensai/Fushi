@@ -200,6 +200,12 @@ test('换了连接之后才回来的旧连接回包不写回', () => {
   assert.deepEqual({ ...p.window.__fushiDictMedia }, { base: 'http://new:2', token: 'fmk1.new' });
 });
 
+test('自动配置换了连接（只有连接代号变）：丢掉旧的重取', () => {
+  const p = loadConfig([{ ok: true, base: 'http://h:1', token: 'fmk1.x' }, { ok: true, base: 'http://h:2', token: 'fmk1.y' }]);
+  p.storageChanged({ fushiConnectionEpoch: {} });
+  assert.deepEqual({ ...p.window.__fushiDictMedia }, { base: 'http://h:2', token: 'fmk1.y' });
+});
+
 test('与连接无关的设置变化不丢凭据、不重问', () => {
   const p = loadConfig([{ ok: true, base: 'http://h:1', token: 'fmk1.x' }]);
   p.storageChanged({ scanDelay: {} });

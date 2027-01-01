@@ -452,6 +452,43 @@ void main() {
       );
     });
 
+    test('连写标记带序号 / 版本 / 简繁 / 片源后缀也认', () {
+      for (final (String name, String preference) in <(String, String)>[
+        ('Show JPN1.ass', 'jpn'),
+        ('Show Eng2.srt', 'eng'),
+        ('Show CHS2.ass', 'chs'),
+        ('Show Japanese2.ass', 'jpn'),
+        ('Show EngSub01.srt', 'eng'),
+        ('Show JPNv2.ass', 'jpn'),
+        ('Show JPNSC.ass', 'jpn'),
+        ('Show JPNSC.ass', 'chs'),
+        ('Show JPNBD.ass', 'jpn'),
+        ('Show CHSBIG5.ass', 'chs'),
+        ('Show CHSJP.ass', 'jpn'),
+      ]) {
+        expect(
+          subtitleSourceMatchesPreference(ext(name), preference),
+          isTrue,
+          reason: '$name / $preference',
+        );
+      }
+      // 短写法自己不算证据；带数字的片名词仍不算。
+      for (final (String name, String preference) in <(String, String)>[
+        ('Show JPNBD.ass', 'chs'),
+        ('Show BDTC.ass', 'chs'),
+        ('Nothing2.srt', 'hin'),
+        ('England1984.ass', 'eng'),
+        ('Digital01.ass', 'ita'),
+        ('Show 01.ass', 'jpn'),
+      ]) {
+        expect(
+          subtitleSourceMatchesPreference(ext(name), preference),
+          isFalse,
+          reason: '$name / $preference',
+        );
+      }
+    });
+
     test('连写标记整词拆得开才认，不拿别的语言名里的字母凑', () {
       expect(
         subtitleSourceMatchesPreference(ext('Show CHSJPN.ass'), 'chs'),

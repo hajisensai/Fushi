@@ -930,6 +930,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 加载中的窗口必须以明确状态收尾：否则窗口装载会挂满 10s 超时，
     // 再从 unawaited 调用点抛出未捕获异步异常（BUG-1171）。
     _nav.dispose();
+    // 硬拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose 是同步的，没人能
+    // await 这里的写，经 [ExitFlushRegistry.run] 当场落库，退出路径等它写完。必须早于
+    // `_progress.dispose()`：进度会话一关，位置就写不进去了。
+    ExitFlushRegistry.instance.run(_progress.flush);
     _progress.dispose();
     _loader.dispose();
     _jump.dispose();
@@ -941,12 +945,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (pageSession != null && !_ocr.ownsSession(pageSession)) {
       unawaited(_closePageSession(pageSession));
     }
-    // 硬拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose 是同步的，没人能
-    // await 这里的写，一律经 [ExitFlushRegistry.run]——当场落库，退出路径等它写完。关书
-    // 不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），detach 只停表。
-    // 时钟为空 = 本页从没开始计时，整段跳过。
+    // 学习段同样经 [ExitFlushRegistry.run] 当场落库（时钟 detach）。关书不是翻走：站着的
+    // 那页不结算（`ReadUnitLedger` 类文档），只停表。时钟为空 = 本页从没开始计时，整段跳过。
     _study.dispose();
-    ExitFlushRegistry.instance.run(_flushPosition);
     // 异常拆栈兜底（正常退出已在 onSourcePagePop 收掉）：只推已排队的进度，
     // 不 await 网络。
     _kavita.close();

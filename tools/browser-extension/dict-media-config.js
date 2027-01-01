@@ -7,7 +7,8 @@
 //
 // 三条规则：
 //  - 没问到（Fushi 没开）保持没有；查词前经 __fushiEnsureDictMedia 再问。
-//  - 换了连接（host / port / token）立刻丢掉旧连接的凭据重取。
+//  - 换了连接立刻丢掉旧连接的凭据重取：用户在设置页改（host / port / token），或自动配置变了
+//    （background 写 fushiConnectionEpoch）。
 //  - 只认最后一次提问的回包：换连接前发出、之后才回来的那份属于旧连接，不得写回。
 (function () {
   'use strict';
@@ -31,7 +32,8 @@
   request();
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
-      if (area !== 'local' || !changes || !(changes.host || changes.port || changes.token)) return;
+      if (area !== 'local' || !changes) return;
+      if (!(changes.host || changes.port || changes.token || changes.fushiConnectionEpoch)) return;
       window.__fushiDictMedia = null;
       request();
     });
