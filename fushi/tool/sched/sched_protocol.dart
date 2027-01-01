@@ -779,7 +779,10 @@ const int kSchedProtocol = 1;
 ///
 /// 115: a measured time of a suite is the median of its last three green ones
 /// (suite_timings.dart). Message fields unchanged.
-const int kSchedGeneration = 115;
+///
+/// 116: a time of a red run, or of one cut off, gives way to the first green
+/// one. Message fields unchanged.
+const int kSchedGeneration = 116;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
