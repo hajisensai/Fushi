@@ -391,6 +391,26 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     token?.throwIfCancelled();
   }
 
+  /// 发一条语句。封口检查只管得住发出的那一刻：有事务开着时，放行的语句还要排在它后面
+  /// （drift 的连接锁），没登记的读写关库又不等，轮到时连接可能已经关了，drift 抛的是
+  /// 「没先 ensureOpen」的 [StateError]。封口之后才失败的语句与 [DatabaseBackgroundWork.run]
+  /// 同一口径，归一成取消；关库前的失败原样。
+  Future<T> _issue<T>(Future<T> Function() send) {
+    _check();
+    final String label = DatabaseWorkToken.current?.label ?? unregisteredLabel;
+    return send().then<T>(
+      (T value) => value,
+      onError: (Object error, StackTrace stack) {
+        Error.throwWithStackTrace(
+          _work.isSealed && error is! DatabaseWorkCancelledException
+              ? DatabaseWorkCancelledException(label)
+              : error,
+          stack,
+        );
+      },
+    );
+  }
+
   @override
   Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {
     _check();
@@ -434,8 +454,7 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     QueryExecutor executor,
     BatchedStatements statements,
   ) {
-    _check();
-    return super.runBatched(executor, statements);
+    return _issue(() => super.runBatched(executor, statements));
   }
 
   @override
@@ -444,8 +463,7 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    _check();
-    return super.runInsert(executor, statement, args);
+    return _issue(() => super.runInsert(executor, statement, args));
   }
 
   @override
@@ -454,8 +472,7 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    _check();
-    return super.runUpdate(executor, statement, args);
+    return _issue(() => super.runUpdate(executor, statement, args));
   }
 
   @override
@@ -464,8 +481,7 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    _check();
-    return super.runDelete(executor, statement, args);
+    return _issue(() => super.runDelete(executor, statement, args));
   }
 
   @override
@@ -474,8 +490,7 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    _check();
-    return super.runCustom(executor, statement, args);
+    return _issue(() => super.runCustom(executor, statement, args));
   }
 
   @override
@@ -484,7 +499,6 @@ final class DatabaseWorkInterceptor extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    _check();
-    return super.runSelect(executor, statement, args);
+    return _issue(() => super.runSelect(executor, statement, args));
   }
 }
