@@ -83,13 +83,12 @@ DateTime hourBoundaryAfter(DateTime t) => t.isUtc
 /// 一个口进 `study_segments`；抽成 typedef 是给纯单测注入 fake。
 typedef StudySegmentSink = Future<void> Function(StudySegmentsCompanion row);
 
-/// 把一笔「没有任何人能 await 的写」交给进程退出的统一 await 点。
+/// 把一笔「发起方没法 await 的写」交出去：接手方当场执行它，并让退出路径等到它写完。
 ///
-/// 唯一消费者是 [StudyClock.detach]：页面 `State.dispose()` 是同步的，在那里发起的
-/// DB 事务没有 future 持有者，与随后的 `db.close()` 互等（widget 测试的 FakeAsync
-/// 下 100% 挂死，生产退出路径是同一形状的竞态）。app 层传
-/// `ExitFlushRegistry.instance.defer`；null = 直接丢弃，纯单测默认零 IO。
-typedef DeferredStudyWrite = void Function(Future<void> Function() write);
+/// 唯一消费者是 [StudyClock.detach]：页面 `State.dispose()` 是同步的，没人能 await 那笔写，
+/// 不登记就会与随后的 `db.close()` 赛跑。app 层传 `ExitFlushRegistry.instance.run`；
+/// null = 直接丢弃，纯单测默认零 IO。
+typedef StudyWriteHandOff = void Function(Future<void> Function() write);
 
 /// [StudyClock] 的时长来源。
 enum StudyAccrual {
@@ -240,7 +239,7 @@ class StudyClock {
     this.idleTimeout,
     this.onTick,
     this.onWriteError,
-    this.deferWrite,
+    this.handOffWrite,
     Duration tick = const Duration(seconds: 60),
     StudySegmentSink? sink,
     Future<String> Function()? deviceId,
@@ -299,8 +298,8 @@ class StudyClock {
   /// ErrorLogService，页面把它接上让 DB 写异常线上可查（BUG-911 纪律）。
   void Function(Object error, StackTrace stack)? onWriteError;
 
-  /// [detach] 结算出来的最后一笔写的去处（见 [DeferredStudyWrite]）。
-  final DeferredStudyWrite? deferWrite;
+  /// [detach] 结算出来的最后一笔写的去处（见 [StudyWriteHandOff]）。
+  final StudyWriteHandOff? handOffWrite;
 
   /// 诊断流水出口（用户 2026-09-12：导出日志排查阅读速度异常）。app 层把它接到
   /// `StudyDiagLog`；本包不依赖 app，做成静态 sink 让五个装配点一处都不用改。
@@ -446,18 +445,16 @@ class StudyClock {
     await _writeChain;
   }
 
-  /// 与页面解绑（`State.dispose`）：**零 DB IO 的最终结算**。
+  /// 与页面解绑（`State.dispose`）：同步完成的最终结算，写一律经 [handOffWrite]。
   ///
-  /// 没有 `dispose()`——那个入口只能写成 `unawaited(stop())`，而 dispose 是同步的，
-  /// 起出来的事务没有任何人持有它的 future：widget 测试里 teardown 的 `db.close()`
-  /// 与它互等（FakeAsync 在测试体结束后不再推进，事务续体永远不跑），生产退出路径
-  /// 是同一形状的竞态。入口删掉，只剩这一个原语。
+  /// 没有 `dispose()`——那个入口只能写成 `unawaited(stop())`，起出来的事务没有任何人持有
+  /// 它的 future，与退出时的 `db.close()` 赛跑。入口删掉，只剩这一个原语。
   ///
   /// 只结算时长：关书不是翻走，站着的那页不入账（`ReadUnitLedger` 类文档；此前这里
   /// 接一个 `leave` 回调在停表前结算当前页，落地页一个字没读也整页入账，开关一次
   /// 涨一次）。
   ///
-  /// 期间攒下的写交给 [deferWrite]（进程退出统一 await）；没接就丢弃。正常退出走
+  /// 攒下的写合成一笔交给 [handOffWrite]（当场写、退出路径等它）；没接就丢弃。正常退出走
   /// [stop]（调用方 await 到底），本方法只是异常拆栈时的兜底。
   void detach() {
     _deferring = true;
@@ -480,7 +477,7 @@ class StudyClock {
     final List<_OpenSegment> pending = List<_OpenSegment>.of(_deferredSegments);
     _deferredSegments.clear();
     final DateTime now = _now();
-    deferWrite?.call(() => _flushDetached(pending, now));
+    handOffWrite?.call(() => _flushDetached(pending, now));
   }
 
   /// 用户输入（翻页 / 滚动 / 听书播放态的 cue 推进）：喂空闲门。查词不经这里。
@@ -824,8 +821,8 @@ class StudyClock {
   /// [flushNow] 下段仍开着、保持 dirty 留到下次，[stop] / 封段则直接丢弃。
   ///
   /// 注意这道门**挡不住**「无人 await 的写」：只要有一页内容账（`pages > 0`）就照常
-  /// 过门，而页面 dispose 里的账本 `leave()` 正是在记页数。零 IO 由 [detach] 结构性
-  /// 保证，不靠这道阈值——早先靠它的说法是错的。
+  /// 过门，而页面 dispose 里的账本 `leave()` 正是在记页数。「每笔写都有人等」由 [detach]
+  /// 结构性保证，不靠这道阈值——早先靠它的说法是错的。
   static bool _worthWriting(_OpenSegment seg) =>
       seg.durationMs >= 1000 ||
       seg.chars > 0 ||
@@ -843,8 +840,8 @@ class StudyClock {
     seg.dirty = false;
     seg.persisted = true;
     if (_deferring) {
-      // 解绑中：一笔都不许现在发起（[detach]），攒起来交给退出汇合点。撤回
-      // （[_retract]）也走这里，所以 dispose 里的 leave() 触发回翻同样零 IO。
+      // 解绑中：不在这里逐笔发起，攒成一笔经 [handOffWrite] 交出去（[detach]）。撤回
+      // （[_retract]）也走这里。
       if (!_deferredSegments.any((_OpenSegment s) => identical(s, seg))) {
         _deferredSegments.add(seg);
       }
@@ -863,7 +860,7 @@ class StudyClock {
     });
   }
 
-  /// [detach] 攒下的段在退出路径上串行落地。先等在飞的 tick 写（[_writeChain]），
+  /// [detach] 攒下的段串行落地。先等在飞的 tick 写（[_writeChain]），
   /// 保证绝对值不被旧值倒回；逐笔 fail-open，一段写崩不影响其余。
   Future<void> _flushDetached(List<_OpenSegment> segments, DateTime now) async {
     await _writeChain;

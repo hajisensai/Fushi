@@ -419,9 +419,19 @@ class GalHookTextOverlayController extends ChangeNotifier
 
   /// 方案操作的统一收尾：当前样式被换掉了就让台词窗重读并重推，再通知监听者。
   Future<void> _afterStylePresetChange(bool liveChanged) async {
-    if (liveChanged) await applyAppearanceFromPreferences();
+    if (liveChanged) {
+      await applyAppearanceFromPreferences();
+      if (_started) await _pushCaptionIdle();
+    }
     notifyListeners();
   }
+
+  /// 「平时收起台词」也是方案里的一项，但原生侧它不在 updateStyle 里，另有一条命令：
+  /// 换方案后要单独推，否则台词窗要到下次 show 才跟上。
+  Future<void> _pushCaptionIdle() => GalHookTextOverlayChannel.setCaptionIdle(
+    _readTextIdleMode(),
+    motion: _motionEnabled(),
+  );
 
   /// 把当前样式存成新方案并改用它；有游戏在跑时这个游戏记住它。
   @override
@@ -474,7 +484,10 @@ class GalHookTextOverlayController extends ChangeNotifier
     if (!await presets.onGameStarted(gameKey)) return;
     _reloadAppearance();
     notifyListeners();
-    if (_visible) await _pushStyle();
+    if (_visible) {
+      await _pushStyle();
+      await _pushCaptionIdle();
+    }
   }
 
   /// First usable font selected for the managed `gameLookup` target. Imported

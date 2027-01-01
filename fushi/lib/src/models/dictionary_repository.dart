@@ -2089,7 +2089,10 @@ class DictionaryRepository {
     ExitFlushRegistry.instance.unregister(_exitFlush);
     _dictionariesCache = const [];
     _remoteDictionariesCache = const <RemoteDictionary>[];
-    _dictionariesChanged();
+    // 只作废派生快照，不报 [dictionariesRevision]：关库不是「词典变了」。报了，还挂着的
+    // 词典页会去重读已经没有的仓库、抛未捕获异常（BUG-7034）；下一代装载时
+    // [_applyMetadataRows] 会报。
+    _lookupFilters = null;
     _dictionaryHistoryResults.clear();
     _forgetHistoryRows();
     _historyClearEpoch++;

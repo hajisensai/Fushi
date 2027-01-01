@@ -370,7 +370,7 @@ class CloudWorker {
   /// Reads each inbox of this machine that changed. One that cannot be read
   /// does not keep the others' work from starting; it is read the next time.
   Future<void> _readInboxes(Map<String, String> tips) async {
-    Object? failed;
+    (Object, StackTrace)? failed;
     // A desk that was swept is nobody's any more, nor is what it asked for.
     for (final String gone in _inboxes.keys.toList()) {
       if (tips.containsKey(gone)) continue;
@@ -398,11 +398,13 @@ class CloudWorker {
           e.value,
           here ? want : const CloudIn(pooled: false),
         );
-      } on Object catch (err) {
-        failed = err;
+      } on Object catch (err, stack) {
+        failed = (err, stack);
       }
     }
-    if (failed != null) throw failed;
+    if (failed case (final Object err, final StackTrace stack)) {
+      Error.throwWithStackTrace(err, stack);
+    }
   }
 
   /// [want] is what the scheduler [by] wants now.

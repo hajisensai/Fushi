@@ -270,6 +270,11 @@ const String videoRemoteCapabilityOpenVideo = 'openVideo';
 /// would silently play the title instead, so the phone checks this first.
 const String videoRemoteCapabilityOpenDiscMenu = 'openDiscMenu';
 
+/// Host-level capability: `lookupContext` accepts `freeze`, and `mine` takes the
+/// `frozenId` it answered. Without it `mine` is cut from the draft as it is when
+/// the request arrives.
+const String videoRemoteCapabilityMineFreeze = 'mineFreeze';
+
 /// Error code for a known action the current player cannot perform.
 const String videoRemoteActionUnsupported = 'action_unsupported';
 
@@ -294,6 +299,10 @@ const String videoRemoteActionUnsupported = 'action_unsupported';
 /// * `lock` — `{locked: bool}`: keep this context (looked-up row included) for
 ///   every later lookup of this phone in this video, until unlocked.
 ///   `lookupBegin` answers `contextLocked` so the phone can show it.
+/// * `freeze` ([videoRemoteCapabilityMineFreeze]) — keep what a card would be
+///   cut from right now and answer its `frozenId`. The phone sends it the moment
+///   the user submits a card; the fields follow in `mine {frozenId, ...}`, which
+///   then no longer depends on the lookup still being open or unchanged.
 /// * `previewAudio` / `stopAudio` — play / stop the span the card would get,
 ///   on the desktop player (the phone has no video audio).
 const Set<String> videoRemoteLookupContextActions = <String>{
@@ -303,6 +312,7 @@ const Set<String> videoRemoteLookupContextActions = <String>{
   'remove',
   'clear',
   'lock',
+  'freeze',
   'previewAudio',
   'stopAudio',
 };

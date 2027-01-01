@@ -950,31 +950,37 @@ final class ManagedFileLedger {
       });
       _normalizedStock = true;
     }
-    // 队列平时是空的：不为空队列拿写锁。
-    if (await _db
-            .customSelect('SELECT 1 FROM managed_file_intake LIMIT 1')
-            .getSingleOrNull() ==
-        null) {
-      return 0;
-    }
     int total = 0;
     while (true) {
-      // 释放时刻取在等锁之前：等锁期间写到同一路径的新内容晚于它，回收时判得出来。
+      // 先定这一批收到哪条、再取释放时刻、最后等锁：收进来的行都早于释放时刻，等锁期间写到
+      // 同一路径的新内容都晚于它，回收时判得出来。等锁期间别的进程才入队的行（它的目录可能
+      // 刚写下，早于它的释放时刻就会被当成「释放后又写过」作废）留给下一批，那一批重新取
+      // 时刻。队列空了才停：别的进程写的行没有表更新通知，不在这里收完就要等下一次唤醒。
+      final int? upTo = await _lastIntakeSeq();
+      if (upTo == null) return total;
       final int now = _now();
-      final int n = await _db.writeLockedTransaction(
-        () => _drainIntakeBatch(batch, now),
+      total += await _db.writeLockedTransaction(
+        () => _drainIntakeBatch(batch, upTo, now),
       );
-      total += n;
-      if (n < batch) return total;
     }
   }
 
-  Future<int> _drainIntakeBatch(int batch, int now) async {
+  /// 待分类队列最后一条的序号；队列空（平时都是）为 null，不必拿写锁。
+  Future<int?> _lastIntakeSeq() async =>
+      (await _db
+              .customSelect('SELECT MAX(seq) AS s FROM managed_file_intake')
+              .getSingle())
+          .readNullable<int>('s');
+
+  Future<int> _drainIntakeBatch(int batch, int upTo, int now) async {
     final List<QueryRow> rows = await _db
         .customSelect(
           'SELECT seq, owner_kind, owner_id, column_name, value FROM '
-          'managed_file_intake ORDER BY seq LIMIT ?',
-          variables: <Variable<Object>>[Variable<int>(batch)],
+          'managed_file_intake WHERE seq <= ? ORDER BY seq LIMIT ?',
+          variables: <Variable<Object>>[
+            Variable<int>(upTo),
+            Variable<int>(batch),
+          ],
         )
         .get();
     if (rows.isEmpty) return 0;

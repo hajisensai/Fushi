@@ -713,7 +713,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     // token + 指纹（免手粘 token）。探测失败 / 非 Fushi 时静默保留地址（向后兼容：
     // 用户仍可手填 token）。
     if (shouldPair) {
-      await _attemptManualPair(normalizedResult);
+      await _attemptManualPair(FushiClientUrl(url: normalizedResult));
     }
   }
 
@@ -775,7 +775,10 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// TODO-963 M2: 手动 IP 配对编排（与 LAN 发现共用 [_runPairingV2]）。
   /// 流程：normalize URL → /api/ping 探测（https 先 TOFU 捕获指纹核对）→ host 支持
   /// v2 配对则双确认（确认身份 + 输 PIN）→ pair/v2 → 落 token + 指纹（TOFU 记录）。
-  Future<void> _attemptManualPair(String rawUrl) async {
+  ///
+  /// [row] 是地址列表里的那一行。点对点地址（`p2p://`）不能直接拨：先换成本地转发口
+  /// 再探测 / 握手，落库、比指纹、判归属仍认列表里那一行的地址。
+  Future<void> _attemptManualPair(FushiClientUrl row) async {
     // BUG-1562：忙态必须覆盖**全程**。此前 [_pairingManual] 只由 [_runPairingV2]
     // 内部置起，而它前面还有 TOFU 指纹捕获 + /api/ping 探测两次秒级网络往返；那段
     // 窗口里「添加」和各行「重新配对」按钮都还是亮的，用户多点几下就能并发跑起两条
@@ -783,12 +786,19 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     // 落库的凭据可能不是最后成功那台的。入口先自查再置忙，两道一起才封得住窗口
     // （LAN 发现路径的 [_pairingUrl] 全程覆盖就是现成范式）。
     if (_pairingManual) return;
-    final String baseUrl = WebDavOps.normalizeUrl(rawUrl);
-    final Uri? parsed = Uri.tryParse(baseUrl);
-    if (parsed == null || parsed.host.isEmpty) return;
-    final bool isHttps = parsed.scheme.toLowerCase() == 'https';
     _setPairV2Busy(true);
     try {
+      final InterconnectPairTarget? target = await interconnectPairTargetOf(
+        row,
+      );
+      if (!mounted) return;
+      if (target == null) {
+        _showSnackBar(context, t.interconnect_netcheck_failure_tunnel);
+        return;
+      }
+      final String baseUrl = target.dialUrl;
+      final Uri parsed = Uri.parse(baseUrl);
+      final bool isHttps = parsed.scheme.toLowerCase() == 'https';
       final int port = parsed.hasPort ? parsed.port : (isHttps ? 443 : 80);
 
       // https 首连：先用一次性 TOFU 探测捕获 host 证书指纹（仅取指纹，不传数据）。
@@ -813,6 +823,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       final FushiPingOutcome outcome = await probeFushiPing(
         baseUrl,
         pinnedFingerprint: capturedFingerprint,
+        timeout: target.probeTimeout,
       );
       if (!mounted) return;
       final FushiPingResult? ping = outcome.result;
@@ -866,7 +877,8 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       // 内层 [_runPairingV2] 自己也会置/清忙态；清完由本函数的 finally 兜底再清一次
       // （幂等），所以嵌套不会留下悬空忙态。
       await _runPairingV2(
-        baseUrl: baseUrl,
+        baseUrl: target.savedUrl,
+        dialUrl: baseUrl,
         fingerprint: fingerprint,
         deviceName: ping.deviceName,
         hostId: ping.hostId,
@@ -1069,7 +1081,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                     size: 18,
                     tooltip: t.sync_pair_repair,
                     enabled: !_pairingManual,
-                    onTap: () => _attemptManualPair(u.url),
+                    onTap: () => _attemptManualPair(u),
                   ),
                   FushiIconButton(
                     icon: FushiIcons.delete,
@@ -1323,11 +1335,15 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
   /// 时），随后跑 [FushiPairV2Client.pair]，成功后经 TOFU 记录器落 url+指纹+token。
   /// [fingerprint] 为 null 表示明文 http（无钉扎，pinned 探测退化为普通连接）。
   ///
+  /// [baseUrl] 是落库 / 比指纹 / 判归属用的地址，[dialUrl] 是这次实际拨的（点对点地址
+  /// 是本地转发口，只活在内存里）；缺省就是同一个。
+  ///
   /// [hostId] 是 `/api/ping` 回报的 host 身份（老 host 为 null）：新 token 要同步到
   /// 这台 host 的全部地址（53NT7G_tSO，见 [SyncRepository.setFushiClientTokenForUrl]）。
   Future<void> _runPairingV2({
     required String baseUrl,
     required String? fingerprint,
+    String? dialUrl,
     String? deviceName,
     String? hostId,
   }) async {
@@ -1361,7 +1377,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
     String? message;
     try {
       final FushiPairV2Client client = FushiPairV2Client(
-        baseUrl: baseUrl,
+        baseUrl: dialUrl ?? baseUrl,
         // 明文 http 无指纹钉扎：传空指纹时 pinned client 仍会构造但 http 不触发
         // 证书校验，故安全；真正的 https 必有指纹。
         expectedFingerprint: fingerprint ?? '',

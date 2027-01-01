@@ -33,6 +33,7 @@ export 'src/ankiconnect/anki_desktop_foreground.dart';
 export 'src/ankiconnect/ankiconnect_repository.dart';
 export 'src/ankiconnect/ankiconnect_service.dart';
 export 'src/base_anki_repository.dart';
+export 'src/frequency_rank_field.dart';
 export 'src/lapis_blocks.dart';
 export 'src/lapis_note_type.dart';
 export 'src/lapis_preset.dart';

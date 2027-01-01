@@ -37,7 +37,7 @@ class StudyClockWebPort implements WebStudyClockPort {
          idleTimeout: idleTimeout,
          onWriteError: (Object e, StackTrace st) =>
              ErrorLogService.instance.log('StudyClock.write(web)', e, st),
-         deferWrite: ExitFlushRegistry.instance.defer,
+         handOffWrite: ExitFlushRegistry.instance.run,
        ) {
     studyDiag('web', 'clock $mediaKey title=$title');
   }

@@ -56,7 +56,7 @@ class TextChapterSection extends StatefulWidget {
   State<TextChapterSection> createState() => _TextChapterSectionState();
 }
 
-enum _PreviewProblem { unreadable, invalidPattern, slowPattern }
+enum _PreviewProblem { unreadable, invalidPattern, slowPattern, failed }
 
 class _TextChapterSectionState extends State<TextChapterSection> {
   final TextEditingController _pattern = TextEditingController();
@@ -160,9 +160,15 @@ class _TextChapterSectionState extends State<TextChapterSection> {
           ? _PreviewProblem.slowPattern
           : _PreviewProblem.unreadable;
     } on FileSystemException catch (e, stack) {
-      // 只接读文件自己的失败：解码要用的原生库加载不了时照常抛出，不当成「文件读不了」。
+      // 只认读文件自己的失败：解码要用的原生库加载不了不当成「文件读不了」。
       ErrorLogService.instance.log('TextChapterSection.detect', e, stack);
       problem = _PreviewProblem.unreadable;
+    } catch (e, stack) {
+      // 别的失败（原生库加载不了、识别本身出错）不是文件的问题：记进错误日志，界面落到
+      // 「识别出错」，不能停在「正在识别」。正文可能没读出来，下次换写法时重读。
+      ErrorLogService.instance.log('TextChapterSection.detect', e, stack);
+      _content = null;
+      problem = _PreviewProblem.failed;
     }
     if (!mounted || generation != _generation) return false;
     setState(() {
@@ -190,10 +196,11 @@ class _TextChapterSectionState extends State<TextChapterSection> {
     final String? patternError = switch (_problem) {
       _PreviewProblem.invalidPattern => t.book_import_chapters_pattern_invalid,
       _PreviewProblem.slowPattern => t.book_import_chapters_pattern_slow,
-      _PreviewProblem.unreadable || null => null,
+      _PreviewProblem.unreadable || _PreviewProblem.failed || null => null,
     };
     final String summary = switch (_problem) {
       _PreviewProblem.unreadable => t.book_import_chapters_unreadable,
+      _PreviewProblem.failed => t.book_import_chapters_failed,
       _ when patternError != null => patternError,
       _ when headings == null => t.book_import_chapters_loading,
       _ when custom && _pattern.text.isEmpty =>

@@ -39,7 +39,6 @@
     fushiSentenceCtx = layer.draft;
     try { return callback(); }
     finally {
-      layer.draft = fushiSentenceCtx;
       fushiPendingCueWindow = cue;
       fushiSentenceCtx = draft;
     }
@@ -356,7 +355,9 @@
         ? { x: anchor.x, y: anchor.y, height: Number(anchor.height) || 18 }
         : { x: fallback.left + 24, y: fallback.top + 24, height: 18 };
       if (parent && anchor) rect = { x: fallback.left + rect.x, y: fallback.top + rect.y, height: rect.height };
-      const layer = { frame, box, data: { ...response.data }, anchor: rect, cue, draft: { prev: 0, next: 0 } };
+      const layer = { frame, box, data: { ...response.data }, anchor: rect, cue, draft: null };
+      // 本层自己的制卡草稿：写草稿的唯一入口（content.js）写完就经端口把句数推给本层 iframe。
+      layer.draft = fushiCreateSentenceDraft((prev, next) => send(layer, { type: 'sentenceContext', prev, next }));
       // 告诉 iframe 内容「外框确实在模糊」：只有收到它，nested-popup.js 才把填充换成半透明
       // 玻璃。宿主没在模糊（墨水屏 / 减少透明度 / 内核不支持 / 旧版宿主脚本）时内容保持不透明，
       // 绝不出现「半透明却不模糊」——那会让背后的网页和父层文字清清楚楚地透出来（2026-10-04 录屏）。
@@ -410,7 +411,6 @@
       fushiSentenceCtx = layer.draft;
       window.fushiOpenSentenceContextModal({ ...(args[0] || {}),
         onClose: function () {
-          layer.draft = fushiSentenceCtx;
           fushiPendingCueWindow = oldCue;
           fushiSentenceCtx = oldDraft;
         },

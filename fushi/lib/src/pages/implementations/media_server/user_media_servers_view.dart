@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -54,6 +56,17 @@ bool hasUserMediaServers(
     (domain == UserMediaServersDomain.book &&
         audiobookshelfTabServers(audiobookshelf).isNotEmpty);
 
+/// 书 / 漫画页在场期间，回到前台就重问各台 Jellyfin 有没有书籍库：库是用户在服务器那边
+/// 建的，切回来正是它可能刚出现的时候。
+final _jellyfinBookRecheckProvider = Provider<void>((Ref ref) {
+  final AppLifecycleListener lifecycle = AppLifecycleListener(
+    onResume: () => unawaited(
+      ref.read(discoveryHostProvider).jellyfinBookServers.recheck(),
+    ),
+  );
+  ref.onDispose(lifecycle.dispose);
+});
+
 /// 库页壳订阅的「该域有没有媒体服务器」：设置里增删 / 登录登出服务器后
 /// （`prefsRepo` / `discoveryHost` 通知经 [AppModel] 转发）页签随之出现 / 消失。
 final userMediaServersAvailableProvider =
@@ -61,6 +74,7 @@ final userMediaServersAvailableProvider =
       Ref ref,
       UserMediaServersDomain domain,
     ) {
+      ref.watch(_jellyfinBookRecheckProvider);
       final List<JellyfinServerConfig> jellyfin = ref.watch(
         discoveryHostProvider.select(
           (DiscoveryHost host) => host.jellyfinBookServers.servers,

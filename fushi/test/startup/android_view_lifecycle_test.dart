@@ -65,7 +65,7 @@ void main() {
       );
       await lifecycle.handleState(AppLifecycleState.resumed);
       await db.setPref('foreground-write', 'during-flush');
-      registry.defer(() => db.setPref('newly-disposed-page', 'saved'));
+      registry.run(() => db.setPref('newly-disposed-page', 'saved'));
       final Future<void> detached = lifecycle.handleState(
         AppLifecycleState.detached,
       );
@@ -75,7 +75,7 @@ void main() {
       expect(calls, 2);
       expect(maxActive, 1, reason: 'queued flushes must run serially');
       expect(await db.getPref('newly-disposed-page'), 'saved');
-      expect(registry.deferredCount, 0);
+      expect(registry.inFlightCount, 0);
       expect(await db.getPref('foreground-write'), 'during-flush');
 
       await db.setPref('foreground-write', 'after-flush');
@@ -93,7 +93,7 @@ void main() {
       registry.register(() async {
         await db.setPref('position', (++writes).toString());
       });
-      registry.defer(() async {
+      registry.run(() async {
         deferred++;
         await db.setPref('disposed-page', '42');
       });

@@ -524,6 +524,10 @@ final class VideoRemoteHost implements VideoRemoteService {
   final ProcessLocalTable<_RemoteLookup> _lookupIds =
       ProcessLocalTable<_RemoteLookup>('lookup', capacity: 1);
 
+  /// Card inputs frozen by `freeze`, waiting for their fields.
+  final ProcessLocalTable<_FrozenMine> _frozenMines =
+      ProcessLocalTable<_FrozenMine>('mine-input', capacity: 8);
+
   /// 已受理的制卡任务。任务 id 发给手机、手机按它轮询 `mineStatus`：id 必须带本进程
   /// 纪元（[ProcessLocalTable]），app 重启后手机手里的旧 id 查不到（404），不会撞上
   /// 新进程里恰好同号的另一张卡。最多留 128 条，满了淘汰最早受理的。
@@ -677,6 +681,7 @@ final class VideoRemoteHost implements VideoRemoteService {
     'sectionIndex': _binding?.sectionIndex(),
     'capabilities': <String>[
       ...?_binding?.capabilities,
+      if (_binding != null) videoRemoteCapabilityMineFreeze,
       if (_library != null) videoRemoteCapabilityOpenVideo,
       if (_library?.openDisc != null) videoRemoteCapabilityOpenDiscMenu,
     ],
@@ -970,7 +975,11 @@ final class VideoRemoteHost implements VideoRemoteService {
     }
     if (operation == 'mine') {
       final String fingerprint = _fingerprint(operation, body);
-      final _RemoteLookup lookup = _requireLookup(body, peerId);
+      final _FrozenMine frozen = switch (body['frozenId']) {
+        null => _freeze(_requireLookup(body, peerId)),
+        final Object id => _requireFrozen(id, peerId),
+      };
+      final _RemoteLookup lookup = frozen.lookup;
       final Object? fields = body['fields'];
       if (fields is! Map<String, dynamic>) {
         throw const VideoRemoteException(400, 'invalid_fields');
@@ -990,11 +999,9 @@ final class VideoRemoteHost implements VideoRemoteService {
         ),
       );
       final VideoRemotePlaybackBinding binding = lookup.binding;
-      // Frozen now: later context edits must not change an accepted card.
-      final VideoRemoteMineSelection selection = _selection(lookup);
       final Future<Map<String, Object?>> work =
           Future<Map<String, Object?>>.sync(
-            () => binding.mine(lookup.mineCue, fields, selection),
+            () => binding.mine(frozen.cue, fields, frozen.selection),
           );
       unawaited(
         work.then<void>(
@@ -1003,8 +1010,11 @@ final class VideoRemoteHost implements VideoRemoteService {
             task.status = result['success'] == true ? 'succeeded' : 'failed';
             if (task.status == 'failed') {
               task.error = result['error']?.toString() ?? 'mining_failed';
-            } else if (identical(_lookup, lookup)) {
-              // Same as the desktop page: a landed card consumes the draft.
+            } else if (identical(_lookup, lookup) &&
+                (body['frozenId'] == null ||
+                    lookup.draft.revision == frozen.draftRevision)) {
+              // Same as the desktop page: a landed card consumes the draft. One
+              // changed since the submission already belongs to the next card.
               lookup.draft.clear();
             }
             _core.publish('mine', task.toJson());
@@ -1416,6 +1426,29 @@ final class VideoRemoteHost implements VideoRemoteService {
     return lookup;
   }
 
+  /// What a card of [lookup] would be cut from right now; later lookups and
+  /// context edits cannot reach it.
+  _FrozenMine _freeze(_RemoteLookup lookup) => _FrozenMine(
+    lookup: lookup,
+    cue: lookup.mineCue,
+    selection: _selection(lookup),
+    draftRevision: lookup.draft.revision,
+  );
+
+  /// The input frozen at submission. The lookup may be over by now, only the
+  /// video must still be the same one.
+  _FrozenMine _requireFrozen(Object id, String peerId) {
+    _refresh();
+    final _FrozenMine? frozen = id is String ? _frozenMines[id] : null;
+    if (frozen == null ||
+        frozen.lookup.peerId != peerId ||
+        frozen.lookup.sessionId != _sessionId ||
+        !identical(frozen.lookup.binding, _binding)) {
+      throw const VideoRemoteException(409, 'lookup_expired');
+    }
+    return frozen;
+  }
+
   /// `lookupContext`: the desktop page's "adjust context" draft, kept per
   /// lookup so it dies with the lookup (session / subtitle change, lookupEnd).
   Future<Map<String, Object?>> _lookupContext(
@@ -1429,7 +1462,10 @@ final class VideoRemoteHost implements VideoRemoteService {
     }
     final MiningSentenceDraft draft = lookup.draft;
     bool? played;
+    ProcessLocalId? frozenId;
     switch (action) {
+      case 'freeze':
+        frozenId = _frozenMines.put(_freeze(lookup));
       case 'set':
         _setContext(
           lookup,
@@ -1511,6 +1547,7 @@ final class VideoRemoteHost implements VideoRemoteService {
         current: lookup.cue.mineText,
       ),
       if (played != null) 'played': played,
+      'frozenId': ?frozenId?.value,
     };
   }
 
@@ -1899,6 +1936,21 @@ final class _RemoteLookup {
     final VideoRemoteCue locked => locked,
     _ => cue,
   };
+}
+
+/// What one remote card is cut from ([VideoRemoteHost._freeze]).
+final class _FrozenMine {
+  const _FrozenMine({
+    required this.lookup,
+    required this.cue,
+    required this.selection,
+    required this.draftRevision,
+  });
+
+  final _RemoteLookup lookup;
+  final VideoRemoteCue cue;
+  final VideoRemoteMineSelection selection;
+  final int draftRevision;
 }
 
 final class _RemoteMineTask {

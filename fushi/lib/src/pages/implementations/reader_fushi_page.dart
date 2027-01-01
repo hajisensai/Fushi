@@ -349,6 +349,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
     show resolveSurfaceShortcutAction, runDictionaryPopupShortcut;
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/focus/page_body_surface.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/shortcuts/reader_caret_router.dart';
@@ -2794,7 +2795,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         format: BookFormat.epub.dbValue,
         onWriteError: (Object e, StackTrace st) =>
             ErrorLogService.instance.log('StudyClock.write(epub)', e, st),
-        deferWrite: ExitFlushRegistry.instance.defer,
+        handOffWrite: ExitFlushRegistry.instance.run,
       ),
       startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
       idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,
@@ -3604,9 +3605,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _audiobook.dispose();
     // 关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只停表。
     //
-    // 全程零 DB IO：dispose 是同步的，在这里发起的事务没有任何人持有它的 future，
-    // 与随后的 `db.close()` 互等。[ReaderStudyClockController.dispose] 走时钟的
-    // 零 IO `detach`，停表攒下的写交给 [ExitFlushRegistry] 的退出汇合点统一 await。
+    // dispose 是同步的，没人能 await 这里的写：[ReaderStudyClockController.dispose] 走时钟的
+    // `detach`，攒下的写经 [ExitFlushRegistry.run] 当场落库、退出路径等它写完。
     _studyClock.dispose();
     _sessionRemoteRelease.release();
     _controllerLookupRelease.release();
@@ -3657,14 +3657,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _lyrics.themeHost = null;
     appModel.setOverrideDictionaryTheme(null);
     appModel.setOverrideDictionaryColor(null);
-    // 退出那一刻的位置（BUG-203/032）交给退出汇合点，dispose 里不发起（同上：无人
-    // await 的事务会与 `db.close()` 互等）。这里落的是 debounce 已算好的缓存锚
+    // 退出那一刻的位置（BUG-203/032）同样当场落库并登记。这里落的是 debounce 已算好的缓存锚
     // （[_flushPosition]），不再走 [_syncAndFlushPosition] 的 WebView 探针——正常
     // 退出的 `onSourcePagePop` 仍然探针 + await，异常拆栈时 WebView 本就在拆，
     // 探不到实时锚是 [ExitFlushRegistry] 一贯认下的降级（至多丢最后一窗滚动）。
-    // 学习段不用在这里再 flush：上面的 detach 已把它攒进同一个汇合点。
+    // 学习段不用在这里再 flush：上面的 detach 已经写了。
     // 同一笔里接着把在途的追踪上报等完（BUG-4807，见 [_flushPositionAndTrackingReport]）。
-    ExitFlushRegistry.instance.defer(_flushPositionAndTrackingReport);
+    ExitFlushRegistry.instance.run(_flushPositionAndTrackingReport);
     // TODO-702：有声书退出即停（默认）/ 后台续播（可选）。
     // 两种情况都先 detachReader——卸下本 reader 的 WebView 侧回调（跨章/边界跳句
     // 退化为安全无操作），不 dispose 控制器；上面的 [_syncAndFlushPosition] 已把

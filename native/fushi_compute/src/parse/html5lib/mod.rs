@@ -91,6 +91,7 @@ pub fn parse_document_within(input: &str, limits: Limits) -> Result<Dom, ParseFa
 }
 
 /// `package:html` 的 `parse(input)`：document 解析，返回整棵树（下标 0 为 Document）。
+#[cfg(test)]
 pub fn parse_document(input: &str) -> Result<Dom, ParseFailure> {
     parser::Parser::new(input).parse()
 }

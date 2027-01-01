@@ -290,7 +290,7 @@ void main() {
     expect(clock.isRunning, isTrue);
   });
 
-  test('dispose：时钟走零 IO 的 detach（停表）', () {
+  test('dispose：时钟走 detach（停表）', () {
     final ReaderStudyClockController c = build();
     final StudyClock clock = c.ensure();
     c.dispose();

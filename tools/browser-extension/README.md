@@ -37,6 +37,7 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `stream-bridge.js` | MAIN | 通用流媒体字幕桥（asb 移植）：TVer / Bilibili（bilibili.com）/ Bilibili.tv / Hulu JP / Prime Video 整集字幕拦截 |
 | `THIRD_PARTY_LICENSES.md` | — | 随扩展分发的第三方版权与许可文本（当前含 asbplayer MIT） |
 | `subtitle-adapters.js` | 隔离 | 纯函数字幕解析器：WebVTT/SRT、TTML、Bilibili JSON + Netflix 取词/标题 |
+| `dict-media-config.js` | 隔离 + 扩展页 | 词典媒体直连的地址与凭据（`window.__fushiDictMedia`）：页面弹窗、嵌套弹窗、侧边栏共用一份；换连接即丢弃重取，旧连接迟到的回包不写回 |
 | `bridge-shim.js` | 隔离 | 垫掉 app 内 WebView 桥（`flutter_inappwebview.callHandler`）→ chrome 消息，复用 vendor/popup.js |
 | `mined-cards.js` | 隔离 + 扩展页 | 已有卡片的列出 / 打开 / 撤销覆写（`/api/anki/matches`、`note/open`、`overwrite/undo`），页内弹窗与侧边栏共用；主机没有这组端点（旧 app、fushi_server）时退回「新增为重复卡 / 取消」 |
 | `scan.js` | 隔离 | 取词纯函数（词窗扩展/句子抽取） |

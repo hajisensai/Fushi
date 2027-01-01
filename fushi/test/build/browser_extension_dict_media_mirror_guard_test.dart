@@ -45,19 +45,26 @@ void main() {
         },
       );
 
-      test('[$name] bridge-shim.js fetches dict media config into window', () {
-        final String src = File('$root/bridge-shim.js').readAsStringSync();
-        expect(
-          src.contains("type: 'dictMediaConfig'"),
-          isTrue,
-          reason: '$root bridge-shim.js does not request dictMediaConfig',
-        );
-        expect(
-          src.contains('window.__fushiDictMedia'),
-          isTrue,
-          reason: '$root bridge-shim.js does not set window.__fushiDictMedia',
-        );
-      });
+      test(
+        '[$name] dict-media-config.js fetches dict media config into window',
+        () {
+          final String src = File(
+            '$root/dict-media-config.js',
+          ).readAsStringSync();
+          expect(
+            src.contains("type: 'dictMediaConfig'"),
+            isTrue,
+            reason:
+                '$root dict-media-config.js does not request dictMediaConfig',
+          );
+          expect(
+            src.contains('window.__fushiDictMedia'),
+            isTrue,
+            reason:
+                '$root dict-media-config.js does not set window.__fushiDictMedia',
+          );
+        },
+      );
 
       test(
         '[$name] background.js answers dictMediaConfig with base + token',
@@ -729,18 +736,30 @@ void main() {
       // 'null'，但 location.origin 返回 'file://' → 二者不匹配 → postMessage 抛 SyntaxError/静默丢弃，
       // 整条 cue 桥（含 replayCues 握手）在 file:// 下死掉 → 面板 store 空、列表空。正确做法：自投一律
       // 用 targetOrigin '/'（仅同源同窗投递，对不透明源恒成立、不做 URL 解析），接收端比对期望源用
-      // window.origin（不透明源返回 'null'，与 e.origin 一致）。两镜像、三文件都锁死防回归。
+      // window.origin（不透明源返回 'null'，与 e.origin 一致）。两镜像、随包的每个脚本
+      // 都查（新脚本不用登记），带第三个参数（transfer）的写法也算。
       test('[$name] cross-world postMessage is file:// opaque-origin safe', () {
-        const List<String> selfPostFiles = <String>[
-          'netflix-bridge.js',
-          'subtitle-panel.js',
-          'subtitle-providers.js',
-          'content.js',
-        ];
-        final RegExp badTarget = RegExp(
-          r'postMessage\([^;]*?,\s*(window\.)?location\.origin\s*\)',
+        final List<String> shipped = <String>[
+          for (final FileSystemEntity e in Directory(root).listSync())
+            if (e is File && e.path.endsWith('.js'))
+              if (e.uri.pathSegments.last case final String rel
+                  when !rel.endsWith('.test.js'))
+                rel,
+        ]..sort();
+        expect(
+          shipped,
+          containsAll(<String>[
+            'netflix-bridge.js',
+            'subtitle-panel.js',
+            'subtitle-providers.js',
+            'content.js',
+            'youtube-media-tap.js',
+          ]),
         );
-        for (final String rel in selfPostFiles) {
+        final RegExp badTarget = RegExp(
+          r'postMessage\([^;]*?,\s*(\w+\.)?location\.origin\s*[,)]',
+        );
+        for (final String rel in shipped) {
           final String src = File('$root/$rel').readAsStringSync();
           expect(
             badTarget.hasMatch(src),
@@ -832,6 +851,7 @@ void main() {
   group('extension mirrors stay byte-identical for TODO-1215 files', () {
     for (final String rel in const <String>[
       'vendor/dict-media.js',
+      'dict-media-config.js',
       'bridge-shim.js',
       'background.js',
       'connection-diagnostics.js',

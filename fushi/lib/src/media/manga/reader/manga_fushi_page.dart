@@ -117,6 +117,7 @@ import 'package:fushi/src/media/manga/reader/page/manga_controller_lookup_target
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
+import 'package:fushi/src/focus/page_body_surface.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
@@ -930,6 +931,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 加载中的窗口必须以明确状态收尾：否则窗口装载会挂满 10s 超时，
     // 再从 unawaited 调用点抛出未捕获异步异常（BUG-1171）。
     _nav.dispose();
+    // 硬拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose 是同步的，没人能
+    // await 这里的写，经 [ExitFlushRegistry.run] 当场落库，退出路径等它写完。必须早于
+    // `_progress.dispose()`：进度会话一关，位置就写不进去了。
+    ExitFlushRegistry.instance.run(_progress.flush);
     _progress.dispose();
     _loader.dispose();
     _jump.dispose();
@@ -941,13 +946,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (pageSession != null && !_ocr.ownsSession(pageSession)) {
       unawaited(_closePageSession(pageSession));
     }
-    // 崩溃 / 异常拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose
-    // 是同步的，这里**一笔 DB 写都不许发起**——无人 await 的事务与随后的
-    // `db.close()` 互等。关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），
-    // detach 只停表，攒下的写和最后的位置一起交给退出汇合点统一 await。
-    // 时钟为空 = 本页从没开始计时，整段跳过。
+    // 学习段同样经 [ExitFlushRegistry.run] 当场落库（时钟 detach）。关书不是翻走：站着的
+    // 那页不结算（`ReadUnitLedger` 类文档），只停表。时钟为空 = 本页从没开始计时，整段跳过。
     _study.dispose();
-    ExitFlushRegistry.instance.defer(_flushPosition);
     // 异常拆栈兜底（正常退出已在 onSourcePagePop 收掉）：只推已排队的进度，
     // 不 await 网络。
     _kavita.close();
@@ -2071,6 +2072,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }) => _lookup.buildAdvancedMiningSections();
 
   @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _lookup.captureMiningInputs(),
+      );
+
+  @override
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) =>
       _lookup.mine(fields);
 
@@ -2254,6 +2262,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) async {
         if (didPop) return;
+        // 查词弹窗开着：返回先逐层关弹窗，与小说阅读器同一次序。
+        if (isDictionaryShown) {
+          dismissTopPopup();
+          return;
+        }
         // Cache the navigator before either async cleanup step; this callback
         // must not read BuildContext after an await.
         final NavigatorState navigator = Navigator.of(context);
@@ -2845,7 +2858,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // finder 的锚点，不能随代次变化。
     return KeyedSubtree(
       key: _webViewDeathGuard.rebuildKey,
-      child: _buildWebViewSurface(),
+      child: PageBodySurface(child: _buildWebViewSurface()),
     );
   }
 

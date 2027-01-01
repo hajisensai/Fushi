@@ -109,6 +109,7 @@ void main() {
     required String primary,
     String title = 'Show',
     Map<int, String?> seasons = const <int, String?>{},
+    String? seasonProvider,
   }) async {
     final int workId = await db.upsertVideoMetadataWork(
       VideoMetadataWorksCompanion.insert(
@@ -156,7 +157,7 @@ void main() {
             VideoMetadataProviderIdentitiesCompanion.insert(
               identityKey: 'season:${row.id}',
               seasonId: Value<int?>(row.id),
-              provider: primary,
+              provider: seasonProvider ?? primary,
               externalId: entry,
               updatedAt: 1,
             ),
@@ -186,6 +187,34 @@ void main() {
     await addJob('tmdb', '900', 2);
     await addWork(primary: 'tmdb');
     expect(await managed(_wholeShow), <String>{'S01E02'});
+  });
+
+  test('要的是整部剧，在途任务挂在某一季自己的条目下：按那一季算已有', () async {
+    await addJob(
+      'anidb',
+      '502',
+      4,
+      files: <String, (int, int)>{'[Sub] Show 2nd Season - 04.mkv': (1, 4)},
+    );
+    await addJob('anidb', '999', 7);
+    await addWork(
+      primary: 'tmdb',
+      seasonProvider: 'anidb',
+      seasons: <int, String?>{1: '501', 2: '502'},
+    );
+    expect(await managed(_wholeShow), <String>{
+      'S02E04',
+    }, reason: '集号是第 2 季条目自己的；别的作品的条目不算');
+  });
+
+  test('一个条目记在两季上：说不出是哪一季，不算', () async {
+    await addJob('anidb', '502', 4);
+    await addWork(
+      primary: 'tmdb',
+      seasonProvider: 'anidb',
+      seasons: <int, String?>{1: '502', 2: '502'},
+    );
+    expect(await managed(_wholeShow), isEmpty);
   });
 
   group('任务里的文件没写季号，算哪一季已有', () {

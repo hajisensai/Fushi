@@ -37,6 +37,12 @@ class DrivenReaderPage {
   late final AppModel appModel;
   late final PlatformServices _platformServices;
 
+  /// 包在阅读页外面的一层（来源回看的作用域等）。
+  Widget Function(Widget page)? _wrapPage;
+
+  /// 正文 WebView 画什么；缺省零尺寸。
+  Widget Function()? _webViewSurface;
+
   /// 正文 WebView 的事件口（[InAppWebViewPlatform] 上注册过 `onReaderScroll` 的那个）。
   _DrivenController? _body;
 
@@ -69,8 +75,12 @@ class DrivenReaderPage {
     ReaderViewMode viewMode = ReaderViewMode.paginated,
     Future<void> Function(FushiDatabase db, PreferencesRepository prefs)? seed,
     Future<void> Function(AppModel appModel)? beforeOpen,
+    Widget Function(Widget page)? wrapPage,
+    Widget Function()? webViewSurface,
   }) async {
-    final DrivenReaderPage driver = DrivenReaderPage._(tester);
+    final DrivenReaderPage driver = DrivenReaderPage._(tester)
+      .._wrapPage = wrapPage
+      .._webViewSurface = webViewSurface;
     InAppWebViewPlatform.instance = _DrivenPlatform(driver);
     addTearDown(installFakeInAppWebViewPlatform);
     tester.view.physicalSize = const Size(1280, 800);
@@ -153,7 +163,8 @@ class DrivenReaderPage {
     ReaderViewMode viewMode = ReaderViewMode.paginated,
   }) async {
     _body = null;
-    await tester.pumpWidget(_app(const ReaderFushiPage(bookKey: 'k')));
+    const Widget page = ReaderFushiPage(bookKey: 'k');
+    await tester.pumpWidget(_app(_wrapPage?.call(page) ?? page));
     // 开书链的读盘 / isolate / 数据库都在真时间里跑：等到正文 WebView 装好为止。
     await pumpRealUntil(
       tester,
@@ -365,7 +376,8 @@ class _DrivenWebViewState extends State<_DrivenWebView> {
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) =>
+      widget.driver._webViewSurface?.call() ?? const SizedBox.shrink();
 }
 
 class _DrivenController extends PlatformInAppWebViewController {

@@ -182,7 +182,7 @@ void main() {
         (acquireGateRunLock(dir: locks, sha: 'a' * 40) as GateLockAcquired)
             .lock;
     addTearDown(mine.release);
-    final List<GateLockHolder> reaped = reapDeadGateRuns(
+    final List<GateLockHolder> reaped = await reapDeadGateRuns(
       dir: locks,
       root: repo,
       except: 'a' * 40,
@@ -211,7 +211,7 @@ void main() {
   });
 
   test('a run removes only its own worktrees, a half-removed one included; '
-      'another run\'s next to it is untouched', () {
+      'another run\'s next to it is untouched', () async {
     final String repo = '${scratch.path}/repo';
     Directory(repo).createSync();
     _git(repo, <String>['init', '-q']);
@@ -233,7 +233,7 @@ void main() {
     File('$mine/leftover.txt').writeAsStringSync('x');
 
     for (final String w in lock.owned) {
-      if (removeOwnedWorktree(repo, w)) lock.disown(w);
+      if (await removeOwnedWorktree(repo, w)) lock.disown(w);
     }
     expect(lock.owned, isEmpty);
     expect(Directory(mine).existsSync(), isFalse);

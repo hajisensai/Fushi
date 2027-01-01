@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/cover_file_writer.dart'
+    show isDecodableImageFile;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show kIptvChannelBookUidPrefix;
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -86,7 +88,12 @@ Future<Map<String, Object?>> backUpIptvRemoval({
   final List<Object?> covers = <Object?>[];
   for (final VideoBookRow row in deleted) {
     final String? path = rootRegistry.tryResolveNullable(row.coverPath);
-    if (path == null || !await File(path).exists()) continue;
+    // 不是完整图片的（旧版本存下的坏文件）没有可放回的：写封面的唯一入口本来就不收它。
+    if (path == null ||
+        !await File(path).exists() ||
+        !await isDecodableImageFile(File(path))) {
+      continue;
+    }
     final File copy = await copyFileToDisk(
       File(path),
       p.join(directory.path, '${stamp}_${covers.length}_${p.basename(path)}'),
@@ -301,13 +308,13 @@ Future<IptvImportRevert> _revertInTransaction(
   final Map<int, List<CollectionMemberKey>> reorder =
       <int, List<CollectionMemberKey>>{};
   for (final _ImportedCollection c in imported) {
-    if (c.digest != null) continue; // 新建合集随频道行删空而自删。
     final Set<String> now = <String>{
       for (final MediaCollectionItemRow i
           in members[c.id] ?? const <MediaCollectionItemRow>[])
         if (added(c, i)) i.entryKey,
     };
-    // 本来就在库里、这次重新加进合集的频道：只移出合集，行不动。
+    // 本来就在库里、这次重新加进合集的频道：只移出合集，行不动。新建的合集也要移：它随成员
+    // 移空而自删，只删新建的频道行还剩着这些，合集就留了下来。
     final List<String> rejoined = <String>[
       for (final String uid in c.added)
         if (!digests.containsKey(uid)) uid,

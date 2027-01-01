@@ -19,6 +19,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
+import 'package:fushi/src/ops/ctl_export_target.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrLanguage;
@@ -714,7 +715,24 @@ void main() {
           videoPath: rootRegistry.toStored(video.path),
         ),
       );
-      for (final File f in <File>[other, video]) {
+      // 多集视频：不是当前那一集的也登记着。
+      final File episode2 = File(p.join(tmp.path, 'ep2.mp4'))
+        ..writeAsStringSync('2');
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'v2',
+          title: 'v2',
+          videoPath: rootRegistry.toStored(p.join(tmp.path, 'ep1.mp4')),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+            for (final String name in <String>['ep1.mp4', 'ep2.mp4'])
+              StoredPlaylistEntry(
+                title: name,
+                path: rootRegistry.toStored(p.join(tmp.path, name)),
+              ),
+          ]),
+        ),
+      );
+      for (final File f in <File>[other, video, episode2]) {
         await expectLater(
           () => clip(f.path, overwrite: true),
           _failure(422),
@@ -722,6 +740,34 @@ void main() {
         );
       }
       expect((other.readAsStringSync(), video.readAsStringSync()), ('o', 'v'));
+    });
+
+    test('写完才发现目标成了书库里的文件：不覆盖，结果留着并报出位置', () async {
+      final File target = File(p.join(tmp.path, 'late.srt'))
+        ..writeAsStringSync('old');
+      bool registered = false;
+      final CtlExportTarget export = await CtlExportTarget.resolve(
+        raw: target.path,
+        paramName: 'out',
+        extension: '.srt',
+        overwrite: true,
+        sources: const <String>[],
+        libraryFiles: () async => <String>[if (registered) target.path],
+      );
+      CtlFailure? failure;
+      try {
+        await export.publish((File draft) async {
+          await draft.writeAsString('hours of work');
+          registered = true;
+        });
+      } on CtlFailure catch (e) {
+        failure = e;
+      }
+      expect(failure?.status, 422);
+      final String draft = failure!.details!['draft']! as String;
+      expect(failure.message, contains(draft));
+      expect(File(draft).readAsStringSync(), 'hours of work');
+      expect(target.readAsStringSync(), 'old');
     });
   });
 

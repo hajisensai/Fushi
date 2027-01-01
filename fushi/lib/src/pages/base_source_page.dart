@@ -1936,6 +1936,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   bool get dictionaryPopupShown => _hasVisiblePopup(_popup.entries);
 
+  /// [dictionaryPopupShown] 变化时通知：弹窗开关只局部重建弹窗层，页面别处要跟着它的
+  /// 部分（返回键拦不拦）自己订。
+  @protected
+  Listenable get dictionaryPopupListenable => _popupListenable;
+
   /// Test-only snapshot of the popup stack (BUG-092): lets widget tests assert
   /// the warm-slot seed/prune/reuse lifecycle without rendering the real
   /// [DictionaryPopupWebView], which cannot instantiate the platform WebView in

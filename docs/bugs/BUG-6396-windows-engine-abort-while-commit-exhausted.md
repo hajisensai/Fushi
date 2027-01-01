@@ -7,3 +7,4 @@
 - **[ ] ① 未修复** — 缺调用栈。用户本机有完整 dump（`fushi.exe.22784.dmp`），未随报告上传。
 - **[ ] ② 未加自动化测试** — 同上。
 - **备注**：拿到 dump 后用 `fushi/tool/windows_dump_symbolize.dart stack` 还原（步骤见 `docs/agent/release.md`「Windows 卡死 / 崩溃 dump 的符号」）。
+- **续报（2026-12-30，应用内反馈 Y6Gl8ngS7G，3.4.2-debug.40390）**：同样是 `0xc0000409`，`flutter_windows.dll+0xfc29c9`（dll 时间戳 `6b217b53`，与上次不是同一个引擎构建，没有符号化）。崩前 2 分钟系统提交内存 27926 → 28371 / 28735MB，贴着上限；Fushi 自身私有提交不到 0.9GB，占满的主要是别的程序。形态与上次一致，仍缺 dump。

@@ -111,6 +111,9 @@ class _MusicManager extends Fake implements MusicPluginManager {
   bool isLocked(String id) => false;
 
   @override
+  bool isGuest(String id) => false;
+
+  @override
   MusicPluginSource source(String id) => _MusicSource();
 }
 

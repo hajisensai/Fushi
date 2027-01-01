@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Dissolvenza anche sulle tracce senza pause",
   "music_crossfade_disabled_direct": "Disattivata con l'uscita diretta all'hardware",
   "music_crossfade_disabled_exclusive": "Disattivata mentre l'uscita esclusiva è attiva",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Disattivata",
   "music_crossfade_title": "Dissolvenza incrociata",
   "music_desktop_lyrics_hint": "Mostra la riga di testo corrente in una finestra fluttuante sempre in primo piano durante la musica",

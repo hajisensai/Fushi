@@ -17,6 +17,7 @@ import 'package:fushi_engine/epub/book_original_layout.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/reader_resource_host.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 
 class EpubBook {
@@ -157,16 +158,26 @@ class EpubBook {
 
   /// 一章的原生扫描（`ffc_parse_epub_chapter`，见 package:fushi_compute）。HTML
   /// 先经 [normalizeSelfClosingRawTextTags]，与 [parseChapterHtml] 同一预处理。
+  ///
+  /// 解析不了的一章（字符引用溢出、超过解析上限的恶意标签）记日志、按空章算：导入、搜索、
+  /// 对齐都逐章过全书，一章坏了不能让整本书导不进来。正文照常由 WebView 显示。
   EpubChapterScan _scanChapter(
     int index,
     int request, {
     List<String> wantedIds = const <String>[],
   }) {
-    return EpubChapterScanner.instance.scan(
-      normalizeSelfClosingRawTextTags(chapters[index].html),
+    EpubChapterScan scan(String html) => EpubChapterScanner.instance.scan(
+      normalizeSelfClosingRawTextTags(html),
       request,
       wantedIds: wantedIds,
     );
+    final String html = chapters[index].html;
+    try {
+      return scan(html);
+    } on FormatException catch (e, stack) {
+      engineLog.log('EpubBook.scanChapter ${chapters[index].href}', e, stack);
+      return scan('');
+    }
   }
 
   // 剥离规则与阅读器 JS 的 isNonBodyText（fushi/assets/reader_engine/selection.js）一致：
@@ -454,13 +465,7 @@ class EpubBook {
 
     for (int i = 0; i < chapters.length; i++) {
       final String chapterHref = chapters[i].href;
-      // 解析失败的一章跳过、不让整份列表失败（与旧实现相同）。
-      final EpubChapterScan scan;
-      try {
-        scan = _scanChapter(i, EpubScanRequest.images);
-      } on FormatException {
-        continue;
-      }
+      final EpubChapterScan scan = _scanChapter(i, EpubScanRequest.images);
       final int totalChars = scan.imageTotalChars!;
       for (final EpubScanImageHit hit in scan.imageHits!) {
         add(

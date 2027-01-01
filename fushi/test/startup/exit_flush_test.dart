@@ -24,37 +24,34 @@ void main() {
     setUp(() => ExitFlushRegistry.instance.clear());
     tearDown(() => ExitFlushRegistry.instance.clear());
 
-    test('defer：一次性写也被 await，且跑完即清（不会在下次退出重跑）', () async {
-      // 页面 dispose 结算出来的最后一笔（阅读位置 / 学习段）没有任何人能 await：
-      // dispose 是同步的，在那里直接开事务就是一笔无人持有 future 的写，与随后的
-      // db.close() 互等。改为 defer 到这里，与其余 flush 一起 await 一次。
-      int ran = 0;
-      ExitFlushRegistry.instance.defer(() async {
+    test('run：页面销毁时当场就写，退出只等它写完、不重跑', () async {
+      // 页面 dispose 结算出来的最后一笔（阅读位置 / 学习段）没有人能 await。推迟到退出才写
+      // 的话，进程被杀 / 崩溃就整段丢了。
+      int started = 0;
+      bool done = false;
+      ExitFlushRegistry.instance.run(() async {
+        started++;
         await Future<void>.delayed(const Duration(milliseconds: 10));
-        ran++;
+        done = true;
       });
-      expect(ExitFlushRegistry.instance.deferredCount, 1);
+      expect(started, 1, reason: '不等退出');
+      expect(ExitFlushRegistry.instance.inFlightCount, 1);
 
+      await ExitFlushRegistry.instance.flushAll(clearCallbacks: false);
+      expect(done, isTrue, reason: '退后台 / 退出路径必须等这笔写');
+      expect(ExitFlushRegistry.instance.inFlightCount, 0);
       await ExitFlushRegistry.instance.flushAll();
-      expect(ran, 1, reason: '退出路径必须 await 这笔写');
-      expect(ExitFlushRegistry.instance.deferredCount, 0);
-
-      await ExitFlushRegistry.instance.flushAll();
-      expect(ran, 1, reason: '一次性：跑完即清，不会被下一次 flush 重跑');
+      expect(started, 1, reason: '只跑一次，不会重放旧值');
     });
 
-    test('defer 的一次性写在 clearCallbacks:false（Android 退后台）下同样清掉', () async {
-      // 常驻回调属于仍活着的页面，退后台后要留着；defer 的属于已销毁的页面，
-      // 跑完就该消失——否则回前台再退后台会把同一笔旧写重放一遍。
-      int deferred = 0;
-      int resident = 0;
-      ExitFlushRegistry.instance.register(() async => resident++);
-      ExitFlushRegistry.instance.defer(() async => deferred++);
-
-      await ExitFlushRegistry.instance.flushAll(clearCallbacks: false);
-      await ExitFlushRegistry.instance.flushAll(clearCallbacks: false);
-      expect(resident, 2, reason: '常驻回调保留，两次都跑');
-      expect(deferred, 1, reason: '一次性写只跑一次');
+    test('run：写失败（同步抛也算）不变成未捕获异常，不影响别的写', () async {
+      bool other = false;
+      ExitFlushRegistry.instance.run(() => throw StateError('sync'));
+      ExitFlushRegistry.instance.run(() async => throw StateError('async'));
+      ExitFlushRegistry.instance.run(() async => other = true);
+      await ExitFlushRegistry.instance.flushAll();
+      expect(other, isTrue);
+      expect(ExitFlushRegistry.instance.inFlightCount, 0);
     });
 
     test('track：写在登记前已经发起，flushAll 等它结束，结束即摘掉', () async {

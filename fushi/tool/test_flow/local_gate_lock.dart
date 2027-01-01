@@ -205,10 +205,10 @@ class GateRunLock {
   /// Removes the worktrees of the run that died holding this lock ([died])
   /// from the repository at [root]; one that cannot be removed becomes this
   /// run's to remove (it stays in the ledger). Returns those removed.
-  List<String> reapDied(String root) {
+  Future<List<String>> reapDied(String root) async {
     final List<String> removed = <String>[];
     for (final String w in died?.worktrees ?? const <String>[]) {
-      if (removeOwnedWorktree(root, w)) {
+      if (await removeOwnedWorktree(root, w)) {
         removed.add(w);
       } else {
         own(w);
@@ -254,11 +254,11 @@ GateLockAttempt acquireGateRunLock({
 /// repository at [root], and lets go. A live holder's lock is left alone.
 /// [except]: this run's own head (its own lock is held already). Returns
 /// the ledgers of the dead runs reaped.
-List<GateLockHolder> reapDeadGateRuns({
+Future<List<GateLockHolder>> reapDeadGateRuns({
   required Directory dir,
   required String root,
   required String except,
-}) {
+}) async {
   if (!dir.existsSync()) return const <GateLockHolder>[];
   final List<GateLockHolder> reaped = <GateLockHolder>[];
   for (final File f in dir.listSync().whereType<File>()) {
@@ -270,7 +270,7 @@ List<GateLockHolder> reapDeadGateRuns({
     if (a is! GateLockAcquired) continue;
     final GateLockHolder? died = a.lock.died;
     if (died != null) {
-      a.lock.reapDied(root);
+      await a.lock.reapDied(root);
       reaped.add(died);
     }
     a.lock.release();
@@ -294,8 +294,11 @@ GateLockHolder? _readLedger(File ledger) {
 /// whatever is left on disk, then the worktree's stale registration
 /// (`git worktree prune`, which only drops entries whose directory is gone).
 /// Whether [path] is gone.
-bool removeOwnedWorktree(String root, String path) {
-  Process.runSync('git', <String>[
+///
+/// Asynchronous: a built app is gigabytes to delete, and the process that
+/// does it may be answering others meanwhile (cloud_itest.dart).
+Future<bool> removeOwnedWorktree(String root, String path) async {
+  await Process.run('git', <String>[
     'worktree',
     'remove',
     '--force',
@@ -305,11 +308,14 @@ bool removeOwnedWorktree(String root, String path) {
   final Directory d = Directory(path);
   if (d.existsSync()) {
     try {
-      d.deleteSync(recursive: true);
+      await d.delete(recursive: true);
     } on FileSystemException catch (e) {
       stderr.writeln('local_gate: could not remove $path: ${e.message}');
     }
   }
-  Process.runSync('git', <String>['worktree', 'prune'], workingDirectory: root);
+  await Process.run('git', <String>[
+    'worktree',
+    'prune',
+  ], workingDirectory: root);
   return !d.existsSync();
 }

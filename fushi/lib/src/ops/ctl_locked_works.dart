@@ -11,6 +11,9 @@ import 'package:fushi/src/ops/ctl_library_entries.dart';
 /// 上锁作品在清单里显示的名字。
 const String kCtlLockedWorkTitle = '已上锁的作品';
 
+/// 有作品上锁时，批量任务的报错 / 进度原文换成这一句（[CtlLockedWorks.batchText]）。
+const String kCtlLockedBatchText = '有上锁的作品，原文可能提到它，解锁后才给出';
+
 /// 控制通道 / AI 的「不点名」回答里，上锁（未解锁）作品的那几行：后台任务、运行记录、
 /// 正在播放。行照给——任务确实在跑、占着机器，藏掉就查不到也取消不了——但认不出是哪部
 /// 作品（拍板 design-ctl-lock-tasks）。
@@ -190,6 +193,12 @@ final class CtlLockedWorks {
       data: shown,
     );
   }
+
+  /// 一批作品共用、行里说不出属于哪一部的文字（批次的报错、进度说明）。里面常带当时那部的
+  /// 片名、文件名或路径，写法不固定、认不可靠，所以有作品上锁时一律不给原文。属于某一部的
+  /// 那一行不用它，走 [row]。
+  String? batchText(String? text) =>
+      text == null || !visibility.hidesAnything ? text : kCtlLockedBatchText;
 
   /// [rows] 逐行 [row]；不是对象的原样留下。
   List<Object?> rows(Object? rows, {Set<String> keep = const <String>{}}) =>

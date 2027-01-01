@@ -86,6 +86,7 @@
   "book_file_not_found": "Berkas buku tidak ditemukan",
   "book_import_audio_row_hint": "Pasangkan dengan subtitel untuk membuat buku audio",
   "book_import_chapters_count": "$count ditemukan",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "Format judul",
   "book_import_chapters_format_auto": "Otomatis",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

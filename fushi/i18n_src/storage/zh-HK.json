@@ -52,7 +52,7 @@
   "storage_db_check_step": "第 $current/$total 步：$phase",
   "storage_db_check_summary": "檢查完整性、修復已知的壞資料並壓縮。動手前先做完整備份。",
   "storage_db_check_title": "檢查資料庫",
-  "storage_dictionary_delete_incomplete": "詞典刪除未完成、條目仍在，詳見錯誤日志",
+  "storage_dictionary_delete_incomplete": "詞典刪除未完成、條目仍在，詳見錯誤日誌",
   "storage_entry_anime4k_presets_label": "Anime4K 著色器（$n 個檔案）",
   "storage_entry_backups_label": "上次匯出遺留的 $n 個備份封存檔",
   "storage_entry_cover_changed": "列表載入後封面已經變了，重新整理後再試",

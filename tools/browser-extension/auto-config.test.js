@@ -73,7 +73,7 @@ test('sameConnection 只比 host / port / token', () => {
  * @param {string} o.serverKey app 当前密钥
  * @param {number} [o.serverPort] app 当前监听端口（其它端口拒绝连接）
  */
-function loadBackground({ boot, saved, serverKey, serverPort }) {
+function loadBackground({ boot, saved, serverKey, serverPort, session }) {
   const state = {
     disk: generatedDefaults(Object.assign({ build: 'b1' }, boot)),
     serverKey,
@@ -96,6 +96,10 @@ function loadBackground({ boot, saved, serverKey, serverPort }) {
             },
             set: async (obj) => { Object.assign(store, obj); },
             remove: async () => {},
+          },
+          session: {
+            get: async (k) => (session && k in session ? { [k]: session[k] } : {}),
+            set: async (obj) => { if (session) Object.assign(session, obj); },
           },
           onChanged: { addListener() {} },
         };
@@ -167,6 +171,29 @@ test('401 → 重读磁盘 defaults → token 变了 → 用新 token 重试一�
   await bg.send({ type: 'duplicate', expression: '犬', reading: 'いぬ' });
   assert.deepEqual(bg.api('/api/duplicate').map((c) => c.token), ['new']);
   assert.equal(bg.defaultsReads().length, 0);
+});
+
+test('自动配置换了连接 → 写连接代号，已打开的页面据此重取；代号不含地址与密钥，没换不写', async () => {
+  const session = {};
+  const bg = loadBackground({ boot: BOOT, serverKey: 'old', session });
+  await settle();
+  await bg.send({ type: 'duplicate', expression: '猫', reading: 'ねこ' });
+  assert.equal(bg.store.fushiConnectionEpoch, undefined, '没有旧连接可换');
+
+  bg.appChanges({ key: 'new-secret', port: 19700 });
+  await bg.send({ type: 'duplicate', expression: '猫', reading: 'ねこ' });
+  const epoch = bg.store.fushiConnectionEpoch;
+  assert.ok(epoch);
+  assert.match(epoch, /^[0-9a-f-]{36}$/);
+  await bg.send({ type: 'duplicate', expression: '犬', reading: 'いぬ' });
+  assert.equal(bg.store.fushiConnectionEpoch, epoch, '同一个连接不再写');
+
+  // service worker 被回收后再起来，直接读到又换过的配置：照样写。
+  const again = loadBackground({ boot: { host: '127.0.0.1', port: 19800, token: 'k3' }, serverKey: 'k3', session });
+  await settle();
+  await again.send({ type: 'duplicate', expression: '猫', reading: 'ねこ' });
+  assert.ok(again.store.fushiConnectionEpoch);
+  assert.notEqual(again.store.fushiConnectionEpoch, epoch);
 });
 
 test('端口变了（旧端口拒绝连接）→ 重读 defaults → 新端口重试成功', async () => {

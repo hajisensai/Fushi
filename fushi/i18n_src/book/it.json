@@ -86,6 +86,7 @@
   "book_file_not_found": "File del libro non trovato",
   "book_import_audio_row_hint": "Abbina ai sottotitoli per creare un audiolibro",
   "book_import_chapters_count": "$count trovati",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "Formato dei titoli",
   "book_import_chapters_format_auto": "Automatico",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

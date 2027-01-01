@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Fundido cruzado también en pistas sin pausas",
   "music_crossfade_disabled_direct": "Desactivado con salida directa al hardware",
   "music_crossfade_disabled_exclusive": "Desactivado mientras la salida exclusiva está activa",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Desactivado",
   "music_crossfade_title": "Fundido cruzado",
   "music_desktop_lyrics_hint": "Muestra la línea de letra actual en una ventana flotante siempre visible mientras suena la música",

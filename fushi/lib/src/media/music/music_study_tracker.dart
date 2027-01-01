@@ -132,7 +132,7 @@ StudyClock _defaultClock({
   title: item.title,
   format: item.codec ?? '',
   idleTimeout: idleTimeout,
-  deferWrite: ExitFlushRegistry.instance.defer,
+  handOffWrite: ExitFlushRegistry.instance.run,
 );
 
 /// 纯函数：此刻时钟该不该跑。

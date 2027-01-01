@@ -73,7 +73,7 @@ import 'package:fushi/src/pages/implementations/game_shared.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult;
+    show AdvancedMineFields, MinePopupResult;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show focusedEditableText;
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
@@ -233,6 +233,17 @@ class TexthookerPage extends ConsumerStatefulWidget {
   @override
   ConsumerState<TexthookerPage> createState() => _TexthookerPageState();
 }
+
+/// 一次制卡从页面读走的东西：当前台词、它的可见文字、走不走外部窗口取图取音，以及高级制卡
+/// 对话框里打码的那一帧。
+typedef _GameMiningInputs = ({
+  TexthookerLineEntry? line,
+  String? lineText,
+  String? activeSentence,
+  bool externalWindow,
+  GalHookLineScreenshot? previewStill,
+  String? gameKey,
+});
 
 class _TexthookerPageState extends ConsumerState<TexthookerPage>
     with
@@ -947,16 +958,14 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   @override
   Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
-    final GalHookSessionState sessionState = _session.state;
-    if (!sessionState.externalWindowMode ||
-        sessionState.boundWindow == null ||
-        !_hookCapture) {
+    final _GameMiningInputs inputs = _miningInputsOf(fields);
+    if (!inputs.externalWindow) {
       // fallback 制卡不走 [GalHookMiningCoordinator]（那条路径由协调器回写 mined）——
       // 这里在 super 成功（ankiConnect）后自己把当前活跃行标记为已制卡。
       final MinePopupResult result = await super.onMineEntry(
-        _fieldsForMine(fields),
+        _fieldsForMine(fields, inputs),
       );
-      final String? lineId = _activeLineId;
+      final String? lineId = inputs.line?.id;
       if (result.ankiConnect && lineId != null) {
         // BUG-1799：带上笔记句柄，供日后向 Anki 复核这张卡是否还在。
         TexthookerService.instance.markLineMined(lineId, note: result.note);
@@ -965,6 +974,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     }
     return _mineActiveLine(
       fields: fields,
+      inputs: inputs,
       overrides: MiningRequestOverrides.readFrom(fields),
     );
   }
@@ -974,21 +984,52 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
-    final GalHookSessionState sessionState = _session.state;
-    if (!sessionState.externalWindowMode ||
-        sessionState.boundWindow == null ||
-        !_hookCapture) {
-      return super.onUpdateEntry(note, _fieldsForMine(fields));
+    final _GameMiningInputs inputs = _miningInputsOf(fields);
+    if (!inputs.externalWindow) {
+      return super.onUpdateEntry(note, _fieldsForMine(fields, inputs));
     }
     return _mineActiveLine(
       fields: fields,
+      inputs: inputs,
       updateNote: note,
       overrides: MiningRequestOverrides.readFrom(fields),
     );
   }
 
+  /// 高级制卡用提交那一刻冻结的；一键「+」当场取（都在第一个 await 之前）。
+  _GameMiningInputs _miningInputsOf(Map<String, String> fields) =>
+      AdvancedMineFields.inputsOf<_GameMiningInputs>(fields) ??
+      _captureMiningInputs();
+
+  _GameMiningInputs _captureMiningInputs() {
+    final GalHookSessionState sessionState = _session.state;
+    final String? lineId = _activeLineId;
+    final TexthookerLineEntry? line = lineId == null
+        ? null
+        : _session.entryById(lineId);
+    return (
+      line: line,
+      lineText: line == null ? null : _visibleHookLineText(line).text,
+      activeSentence: _activeSentence,
+      externalWindow:
+          sessionState.externalWindowMode &&
+          sessionState.boundWindow != null &&
+          _hookCapture,
+      previewStill: _advancedMiningStill,
+      gameKey: _session.activityGameKey,
+    );
+  }
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
+      );
+
   Future<MinePopupResult> _mineActiveLine({
     required Map<String, String> fields,
+    required _GameMiningInputs inputs,
     AnkiNoteHandle? updateNote,
     MiningRequestOverrides? overrides,
   }) async {
@@ -997,12 +1038,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         overrides?.mosaic ?? const <MiningMosaicRegion>[];
     final GalHookLineScreenshot? previewStill = mosaic.isEmpty
         ? null
-        : _advancedMiningStill;
-    final String? lineId = _activeLineId;
-    final TexthookerLineEntry? entry = lineId == null
-        ? null
-        : _session.entryById(lineId);
-    if (entry == null) {
+        : inputs.previewStill;
+    final TexthookerLineEntry? entry = inputs.line;
+    final String? sentence = inputs.lineText;
+    if (entry == null || sentence == null) {
       FushiToast.showMine(
         msg: t.game_hook_line_unavailable,
         status: MineToastStatus.failed,
@@ -1011,7 +1050,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       );
       return const MinePopupResult();
     }
-    final String sentence = _visibleHookLineText(entry).text;
     final Map<String, String> effectiveFields = Map<String, String>.from(fields)
       ..['sentence'] = sentence;
     FushiToast.showMine(
@@ -1023,7 +1061,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 全局 gal 制卡设置 + 当前游戏的覆盖层（反馈 3dRZdakRdJ），与浮窗同一个解析入口。
     final GalMiningSettings mining = mixinAppModel.galMiningSettingsForGame(
-      _session.activityGameKey,
+      inputs.gameKey,
     );
     final PreferencesRepository prefs = mixinAppModel.prefsRepo;
     final GalHookMiningResult result = await GalHookMiningCoordinator.instance
@@ -1607,18 +1645,15 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         : DateTime.now().difference(line.receivedAt).inMilliseconds;
   }
 
-  Map<String, String> _fieldsForMine(Map<String, String> fields) {
-    final String? lineId = _activeLineId;
-    final TexthookerLineEntry? line = lineId == null
-        ? null
-        : _session.entryById(lineId);
-    if (line != null) {
-      final String visible = _visibleHookLineText(line).text;
-      if (visible != line.text) {
-        return Map<String, String>.from(fields)..['sentence'] = visible;
-      }
+  Map<String, String> _fieldsForMine(
+    Map<String, String> fields,
+    _GameMiningInputs inputs,
+  ) {
+    final String? visible = inputs.lineText;
+    if (visible != null && visible != inputs.line?.text) {
+      return Map<String, String>.from(fields)..['sentence'] = visible;
     }
-    return injectActiveSentence(fields, _activeSentence);
+    return injectActiveSentence(fields, inputs.activeSentence);
   }
 
   ({String text, int sourceOffset}) _visibleHookLineText(

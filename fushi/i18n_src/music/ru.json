@@ -144,7 +144,7 @@
   "music_crossfade_continuous_title": "Кроссфейд и для треков без пауз",
   "music_crossfade_disabled_direct": "Выключено при прямом аппаратном выводе",
   "music_crossfade_disabled_exclusive": "Выключено, пока включён эксклюзивный вывод",
-  "music_crossfade_hint": "Fade between tracks on an equal-power curve. Gapless album tracks and CUE splits stay gapless. Not bit-perfect; turned off automatically with exclusive output.",
+  "music_crossfade_hint": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
   "music_crossfade_off": "Выкл.",
   "music_crossfade_title": "Кроссфейд",
   "music_desktop_lyrics_hint": "Показывать текущую строку текста песни в плавающем окне поверх всех окон во время воспроизведения",

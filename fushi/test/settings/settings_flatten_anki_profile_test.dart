@@ -293,10 +293,17 @@ void main() {
     );
     expect(
       find.byType(AdaptiveSettingsSwitchRow),
-      findsNWidgets(13),
+      findsNWidgets(14),
       reason:
-          '常用开关（卡片内容 2 + 制卡提示 2 + 标签 6（含作品自定义标签与「标题嵌在分类下」））与 Anki 分组的批量制卡 + '
+          '常用开关（卡片内容 2 + 制卡提示 2 + 标签 7（含作品自定义标签、「标题嵌在分类下」与语音识别字幕标签））与 Anki 分组的批量制卡 + '
           '连不上时暂存 + 落地设备直接可见，维护开关属于独立子页',
+    );
+    expect(
+      find.widgetWithText(
+        AdaptiveSettingsSwitchRow,
+        t.anki_tag_speech_subtitle,
+      ),
+      findsOneWidget,
     );
     for (final String notice in <String>[
       'Show mining confirmations',

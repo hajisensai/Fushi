@@ -6,7 +6,8 @@
 ///
 /// 没有书籍库的不列；问不到（离线 / 登录失效）的照列——来源行会写明连不上并能重试，
 /// 不能让一台有书的服务器因为暂时连不上就从界面上消失。名单在偏好键变化（登录 / 登出 /
-/// 重新登录）与下次启动时重算。
+/// 重新登录）、下次启动时重算；书 / 漫画页在场时回到前台也重问（[recheck]）：书籍库是在
+/// 服务器那边建的，本机收不到通知。
 library;
 
 import 'dart:async';
@@ -39,7 +40,8 @@ class JellyfinBookServers {
       <String, ({String session, bool listed})>{};
 
   List<JellyfinServerConfig> _servers = const <JellyfinServerConfig>[];
-  int _generation = 0;
+  List<JellyfinServerConfig> _configured = const <JellyfinServerConfig>[];
+  Future<void>? _rechecking;
   bool _closed = false;
 
   /// 可以列出来的服务器，按用户添加顺序。
@@ -48,9 +50,13 @@ class JellyfinBookServers {
   /// 偏好监听在写入的调用栈里触发，发现源注册表也在构造途中取本对象：都不能当场回调。
   void _schedule() => scheduleMicrotask(_refresh);
 
-  Future<void> _refresh() async {
+  /// 每台都再问一遍。这次问不到的沿用上次的结论；还在问就并进那一次。
+  Future<void> recheck() => _rechecking ??= _refresh(
+    again: true,
+  ).whenComplete(() => _rechecking = null);
+
+  Future<void> _refresh({bool again = false}) async {
     if (_closed) return;
-    final int generation = ++_generation;
     final List<JellyfinServerConfig> configured =
         SyncRepository.decodeJellyfinServers(
           _prefs.rawOf(SyncRepository.mediaServersPrefKey),
@@ -58,26 +64,32 @@ class JellyfinBookServers {
     final Set<String> ids = <String>{
       for (final JellyfinServerConfig s in configured) s.sourceId,
     };
+    _configured = configured;
     _answers.removeWhere((String id, _) => !ids.contains(id));
-    _publish(configured);
+    _publish();
     await Future.wait(<Future<void>>[
       for (final JellyfinServerConfig server in configured)
-        if (_answers[server.sourceId]?.session != _sessionOf(server))
-          () async {
-            final bool listed = await _hasBooksOrUnknown(server);
-            if (_closed || generation != _generation) return;
-            _answers[server.sourceId] = (
-              session: _sessionOf(server),
-              listed: listed,
-            );
-            _publish(configured);
-          }(),
+        if (again || _answers[server.sourceId]?.session != _sessionOf(server))
+          _ask(server),
     ]);
   }
 
-  void _publish(List<JellyfinServerConfig> configured) {
+  Future<void> _ask(JellyfinServerConfig server) async {
+    final String session = _sessionOf(server);
+    final bool? hasBooks = await _hasBooks(server);
+    // 问的途中登出 / 重新登录了：答案属于上一个会话。
+    if (_closed || !_configured.any((s) => _sessionOf(s) == session)) return;
+    final ({String session, bool listed})? last = _answers[server.sourceId];
+    _answers[server.sourceId] = (
+      session: session,
+      listed: hasBooks ?? (last?.session != session || last!.listed),
+    );
+    _publish();
+  }
+
+  void _publish() {
     final List<JellyfinServerConfig> next = <JellyfinServerConfig>[
-      for (final JellyfinServerConfig s in configured)
+      for (final JellyfinServerConfig s in _configured)
         if (_answers[s.sourceId]?.listed ?? false) s,
     ];
     final bool changed =
@@ -91,7 +103,8 @@ class JellyfinBookServers {
   static String _sessionOf(JellyfinServerConfig server) =>
       jsonEncode(server.copyWithRoutes(activeServerUrl: '').toJson());
 
-  Future<bool> _hasBooksOrUnknown(JellyfinServerConfig server) async {
+  /// 问不到返回 null。
+  Future<bool?> _hasBooks(JellyfinServerConfig server) async {
     final JellyfinApi api = server
         .buildClient(httpClient: _clientFactory?.call())
         .api;
@@ -100,7 +113,7 @@ class JellyfinBookServers {
         server.userId,
       )).any((JellyfinLibraryView view) => view.isBooks);
     } on Object {
-      return true;
+      return null;
     } finally {
       api.close();
     }

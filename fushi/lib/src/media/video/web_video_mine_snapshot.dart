@@ -1,3 +1,5 @@
+import 'package:fushi/src/media/video/video_mining_text.dart'
+    show withVideoMiningSentence;
 import 'package:fushi/src/media/video/web_video_session.dart'
     show webVideoDirectMineVideoId;
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
@@ -48,6 +50,25 @@ class WebVideoMineSnapshot {
   /// 含首尾留白的时间窗，播放器轴：YouTube 直裁按它裁，服务端不再加留白（BUG-3350）。
   final int clipStartMs;
   final int clipEndMs;
+
+  /// 换上弹窗送回来的字段：句子、时间窗、所在视频仍是冻结那一刻的。字段自己带了句子
+  /// （用户手改过）就用它。
+  WebVideoMineSnapshot withFields(Map<String, String> fields) =>
+      WebVideoMineSnapshot(
+        bookUid: bookUid,
+        videoKey: videoKey,
+        href: href,
+        documentTitle: documentTitle,
+        fields: fields,
+        sentence: withVideoMiningSentence(fields, sentence)['sentence'] ?? '',
+        cueSentence: cueSentence,
+        subtitleTracks: subtitleTracks,
+        speechSubtitle: speechSubtitle,
+        sentenceStartMs: sentenceStartMs,
+        sentenceEndMs: sentenceEndMs,
+        clipStartMs: clipStartMs,
+        clipEndMs: clipEndMs,
+      );
 
   /// 能直裁的 YouTube 视频 id；null = 只能入队重放。
   String? get youtubeVideoId => webVideoDirectMineVideoId(href);

@@ -247,9 +247,8 @@ final class ReaderStudyClockController {
     await _clock?.flushNow();
   }
 
-  /// 关书：摘掉路由观察，时钟走零 IO 的 `detach`——dispose 是同步的，在这里发起的
-  /// 事务没有任何人持有它的 future，会与随后的 `db.close()` 互等；停表攒下的写交给
-  /// 退出汇合点统一 await。时钟为空 = 本页从没开始计时，整段跳过。
+  /// 关书：摘掉路由观察，时钟走 `detach`——dispose 是同步的，没人能 await
+  /// 这里的写；停表攒下的写经 `handOffWrite` 当场落库、退出路径等它。时钟为空 = 本页从没开始计时，整段跳过。
   void dispose() {
     _coverWatch.dispose();
     _clock?.detach();

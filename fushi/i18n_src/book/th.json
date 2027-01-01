@@ -86,6 +86,7 @@
   "book_file_not_found": "ไม่พบไฟล์หนังสือ",
   "book_import_audio_row_hint": "จับคู่กับคำบรรยายเพื่อสร้างหนังสือเสียง",
   "book_import_chapters_count": "พบ $count รายการ",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "รูปแบบชื่อบท",
   "book_import_chapters_format_auto": "อัตโนมัติ",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

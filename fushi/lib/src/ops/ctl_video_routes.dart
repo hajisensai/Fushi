@@ -346,7 +346,10 @@ class _VideoCtl {
       throw CtlFailure.conflict(e.message);
     }
     return ctlWriteOutcome(
-      <String, Object?>{'ok': true, 'report': ctlVideoReportJson(report)},
+      <String, Object?>{
+        'ok': true,
+        'report': ctlVideoReportJson(report, await CtlLockedWorks.load(_db)),
+      },
       failed: report.succeededWorks == 0,
       partial: report.failedWorks > 0 || report.errors.isNotEmpty,
     );
@@ -465,10 +468,7 @@ class _VideoCtl {
       'busy': controller?.isBusy ?? false,
       'progress': controller == null
           ? null
-          : locked.row(
-              ctlVideoProgressJson(controller.progress),
-              keep: const <String>{'sourceId', 'source'},
-            ),
+          : ctlVideoProgressJson(controller.progress, locked),
       'queuedManual': controller?.queuedManualRequestCount ?? 0,
       if (controller != null)
         ...locked.aiPending(aiPendingPageOf(controller.aiPending)),
@@ -498,7 +498,7 @@ class _VideoCtl {
             'pending': run.pendingConfirmations,
             'startedAt': run.startedAt,
             'finishedAt': run.finishedAt,
-            'error': run.lastError,
+            'error': locked.batchText(run.lastError),
           },
       ],
     };

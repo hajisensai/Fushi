@@ -1608,6 +1608,43 @@ void main() {
       expect(all.singleWhere((String s) => s.contains('JPDB')), contains(', '));
     });
 
+    testWidgets('排序用的占位数不算词频：不出标签，聚合时改出明细（BUG-6957）', (
+      WidgetTester tester,
+    ) async {
+      for (final (String frequency, Matcher hasDetail) in <(String, Matcher)>[
+        ('', findsNothing),
+        ('<ul><li>JPDB: N1</li></ul>', findsOne),
+      ]) {
+        final Map<String, String> fields = _fields(<String, String>{
+          'FrequencyRank': kFrequencyRankPlaceholder,
+          'Frequency': frequency,
+        });
+        await pump(
+          tester,
+          answer: true,
+          fields: fields,
+          appearance: const SrsCardAppearance(aggregateFrequency: true),
+        );
+        expect(find.byKey(aggregate), findsNothing);
+        expect(find.byKey(detail), hasDetail);
+        expect(find.textContaining(kFrequencyRankPlaceholder), findsNothing);
+      }
+      // 正面的词频标签（开了也只认真词频）。
+      for (final (String rank, bool shown) in <(String, bool)>[
+        (kFrequencyRankPlaceholder, false),
+        ('1840', true),
+      ]) {
+        expect(
+          srsFushiItemVisible(
+            FushiCardBlockItem(FushiCardFrontBlock.frequency),
+            <String, String>{'FrequencyRank': rank},
+            const SrsCardAppearance(frontFrequency: true),
+          ),
+          shown,
+        );
+      }
+    });
+
     testWidgets('关了「显示词频」：两者都没有', (WidgetTester tester) async {
       for (final bool agg in <bool>[true, false]) {
         await pump(

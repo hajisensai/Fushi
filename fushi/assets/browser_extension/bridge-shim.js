@@ -300,6 +300,9 @@ window.flutter_inappwebview = {
         // 批量制卡：点「制卡」= 入队（瞬间，不录不裁不暂停）。末尾统一「生成全部」。
         // subtitle-adapters.js 同 content-script world 提供 Netflix 取词函数；缺失时回落选区文本。
         return new Promise((resolve) => {
+          // 这张卡用的是哪一层弹窗的草稿：出卡是异步的，落定时当前草稿可能已经换了层。
+          var draft = typeof window.fushiCurrentSentenceDraft === 'function'
+            ? window.fushiCurrentSentenceDraft() : undefined;
           var toast = function (text, sticky, openSettings) {
             if (typeof window.fushiToast === 'function') window.fushiToast(text, sticky, openSettings);
           };
@@ -331,7 +334,7 @@ window.flutter_inappwebview = {
                 }
                 // 一次性草稿：出卡即清（与入队路 / app 内同事件）。
                 if ((ok || dup) && typeof window.fushiClearSentenceDraft === 'function') {
-                  window.fushiClearSentenceDraft();
+                  window.fushiClearSentenceDraft(draft);
                 }
                 resolve(ok || dup);
               });
@@ -346,6 +349,8 @@ window.flutter_inappwebview = {
           var note = window.fushiMinedCards.noteOf(args[0]);
           var fields = (args[0] && args[0].fields) || {};
           if (!note) return { ankiConnect: false };
+          var draft = typeof window.fushiCurrentSentenceDraft === 'function'
+            ? window.fushiCurrentSentenceDraft() : undefined;
           var req = window.fushiImmediateMineRequest(fields.popupSelectionText);
           if (req.queue) return fushiQueueMineRequest(fields, req.sentence, note);
           var resp = await fushiShimSend(Object.assign(
@@ -362,7 +367,7 @@ window.flutter_inappwebview = {
               + (warn ? '\n⚠ ' + warn : '')
               + (data.canUndo === true ? '\n' + fushiShimT('mine_overwritten_undo_hint') : ''));
           }
-          if (typeof window.fushiClearSentenceDraft === 'function') window.fushiClearSentenceDraft();
+          if (typeof window.fushiClearSentenceDraft === 'function') window.fushiClearSentenceDraft(draft);
           return Object.assign({ ankiConnect: true }, note);
         })();
       case 'duplicateCheck': {
@@ -586,43 +591,3 @@ window.flutter_inappwebview = {
     }
   },
 };
-
-// TODO-1215: 词典媒体（gaiji / 声调 accent 的 SVG 等）在真实浏览器无 image:// scheme
-// handler 会裂图。向 background 取当前 server 配置（base + token，源同 lookup/mine 的
-// cfg()：fushi-defaults.js 安装期注入的真值，或 options 手改覆盖），存进
-// window.__fushiDictMedia，供共享的 vendor/dict-media.js 里 rewriteDictionaryMediaPath
-// 同步读取，改写成 GET /api/media/dictionary?dictionary=&path=&token= 直连（loopback，
-// host_permissions 已含 localhost/127.0.0.1）。
-//
-// 没拿到（background 连不上 Fushi，问不出该用哪种凭据）时清空：上一个连接的地址 / 凭据不再有效。content.js 在
-// 每次查词前经 __fushiEnsureDictMedia 再问，不会因为页面加载那一刻 Fushi 没开就整页都没有图。
-(function loadFushiDictMediaConfig() {
-  function apply(resp) {
-    if (!resp) return; // background 没答话（扩展刚重载）：保持现状
-    if (resp.ok && resp.base && resp.token) {
-      window.__fushiDictMedia = { base: resp.base, token: resp.token };
-      if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
-    } else {
-      window.__fushiDictMedia = null;
-    }
-  }
-  function refresh() {
-    try {
-      chrome.runtime.sendMessage({ type: 'dictMediaConfig' }, function (resp) {
-        try { void chrome.runtime.lastError; } catch (_) { /* 上下文失效 */ }
-        apply(resp);
-      });
-    } catch (_) {
-      // background 不可达：dict-media.js 回退 image://。
-    }
-  }
-  window.__fushiEnsureDictMedia = function () {
-    if (!window.__fushiDictMedia) refresh();
-  };
-  refresh();
-  try {
-    chrome.storage.onChanged.addListener(function (changes, area) {
-      if (area === 'local') refresh();
-    });
-  } catch (_) { /* no chrome.storage: skip */ }
-})();

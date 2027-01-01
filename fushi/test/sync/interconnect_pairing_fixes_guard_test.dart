@@ -70,7 +70,7 @@ void main() {
       reason: '缺失「重新配对」入口——失败后只能删地址重加（TODO-1330 #3）。',
     );
     expect(
-      source.contains('_attemptManualPair(u.url)'),
+      source.contains('_attemptManualPair(u)'),
       isTrue,
       reason: '「重新配对」未复用现有 v2 配对编排 _attemptManualPair。',
     );

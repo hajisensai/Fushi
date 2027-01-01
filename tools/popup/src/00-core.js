@@ -8068,7 +8068,8 @@ function createFrequencySection(frequencies) {
     if (!frequencies?.length) return null;
     const section = el('div', { className: 'category-section frequency-section' });
     const body = el('div', { className: 'category-body' });
-    if (window.harmonicFrequency) {
+    // 有词频词典却没有一个能算的数值（只有文字档位）：平均值是排序用的占位数，照样列各词典的原文。
+    if (window.harmonicFrequency && getFrequencyHarmonicRank(frequencies) !== DEFAULT_HARMONIC_RANK) {
         const normalRow = el('div', { className: 'tag-row', style: 'display:none' });
         frequencies.forEach(freq => normalRow.appendChild(createFrequencyGroup(freq)));
         const harmonicRow = el('div', { className: 'tag-row' });

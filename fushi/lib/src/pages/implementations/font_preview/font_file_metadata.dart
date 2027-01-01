@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/models/font_decoder.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:path/path.dart' as p;
 
@@ -332,7 +333,8 @@ _TableReader? _openSfnt(_FontReader reader, int offset) {
 }
 
 /// WOFF 1.0：表按 zlib 压缩（compLength < origLength 时）。压缩表只能整张解，
-/// 这里的上限是压缩长度 1 MiB，`maxLength` 不再截断（与改动前同语义）。
+/// 这里的上限是压缩长度 1 MiB，解出来的不超过声明的长度（[FontDecoder.inflateTable]），
+/// `maxLength` 不再截断。
 _TableReader? _openWoff(_FontReader reader) {
   final Uint8List header = reader.read(0, 44);
   if (header.length < 44) return null;
@@ -349,10 +351,12 @@ _TableReader? _openWoff(_FontReader reader) {
       final int origLength = dir.getUint32(base + 12);
       if (compLength > 1 << 20) return null;
       final Uint8List raw = reader.read(at, compLength);
-      final List<int> bytes = compLength < origLength ? zlib.decode(raw) : raw;
-      return bytes.isEmpty
+      final Uint8List? bytes = compLength < origLength
+          ? FontDecoder.inflateTable(raw, origLength)
+          : raw;
+      return bytes == null || bytes.isEmpty
           ? null
-          : ByteData.sublistView(Uint8List.fromList(bytes));
+          : ByteData.sublistView(bytes);
     }
     return null;
   };

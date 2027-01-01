@@ -254,18 +254,16 @@ class LocalAudioManager {
   Future<void> _migrateTemporaryReferencesLocked(
     Directory temporaryDirectory,
   ) async {
-    final Map<String, String> snapshot = _prefs(
-      (PreferencesRepository prefs) => prefs.prefsSnapshot,
+    // 只取要比对的这几个键的原始编码值，整份偏好快照不交出去。
+    final Map<String, String?> expectedRaw = _prefs(
+      (PreferencesRepository prefs) => <String, String?>{
+        'local_audio_dbs': prefs.prefsSnapshot['local_audio_dbs'],
+        'local_audio_db_path': prefs.prefsSnapshot['local_audio_db_path'],
+        'local_audio_db_display_name':
+            prefs.prefsSnapshot['local_audio_db_display_name'],
+        'audio_source_configs': prefs.prefsSnapshot['audio_source_configs'],
+      },
     );
-    final Map<String, String?> expectedRaw = <String, String?>{
-      for (final String key in <String>[
-        'local_audio_dbs',
-        'local_audio_db_path',
-        'local_audio_db_display_name',
-        'audio_source_configs',
-      ])
-        key: snapshot[key],
-    };
     final dynamic storedSources = _prefs<Object?>(
       (PreferencesRepository prefs) =>
           prefs.getPref('audio_source_configs', defaultValue: null),

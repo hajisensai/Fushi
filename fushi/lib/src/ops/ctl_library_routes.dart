@@ -31,6 +31,7 @@ import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/ops/ctl_audiobook_routes.dart';
+import 'package:fushi/src/ops/ctl_data_wire.dart' show ctlVideoLocation;
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_import.dart';
 import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
@@ -111,7 +112,7 @@ List<CtlRoute> buildLibraryCtlRoutes(OpContext context) {
     ...buildLibraryManageCtlRoutes(context),
     // v161 条目刮削资料 / 横版背景（CLI `library scrape-meta`）。
     ...buildLibraryScrapeCtlRoutes(context),
-    ...buildReaderCtlRoutes(context),
+    ...buildReaderCtlRoutes(database: () => context.appModel.database),
     ...buildAudiobookCtlRoutes(context),
     ...buildMangaOcrCtlRoutes(context),
     // AI 整理库（CLI `library organize` / `organize-history` / `organize-undo`）。
@@ -501,11 +502,14 @@ class _LibraryCtlHandlers {
           ..._videoEntry(row).toJson(),
           // 看完时刻（撤销「标记已看 / 未看」原样恢复用）。
           'completedAt': row.completedAt?.millisecondsSinceEpoch,
-          'videoPath': rootRegistry.tryResolveNullable(row.videoPath),
+          'videoPath': ctlVideoLocation(
+            rootRegistry.tryResolveNullable(row.videoPath),
+            bookUid: row.bookUid,
+          ),
           // 本机文本形态；本机解析不了的字幕文件不发（与 videoPath 同一规则）。
           if (row.subtitleSource case final StoredSubtitleSource source)
             if (localSubtitleSourceText(source) case final String text)
-              'subtitleSource': text,
+              'subtitleSource': ctlVideoLocation(text, bookUid: row.bookUid),
           'currentEpisode': row.currentEpisode,
           'hasPlaylist': row.playlistJson != null,
           // 已归档：原件按用户意愿删了、记录留着（不是缺文件的死条目）。

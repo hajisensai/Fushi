@@ -86,6 +86,7 @@
   "book_file_not_found": "Arquivo do livro não encontrado",
   "book_import_audio_row_hint": "Combine com legendas para criar um audiolivro",
   "book_import_chapters_count": "$count encontrados",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "Formato dos títulos",
   "book_import_chapters_format_auto": "Automático",
   "book_import_chapters_format_counted": "第1章, Chapter 1",

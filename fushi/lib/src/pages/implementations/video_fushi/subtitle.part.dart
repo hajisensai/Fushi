@@ -2089,8 +2089,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoSubtitleFolder folder,
     String videoPath,
   ) async {
-    // 先领票再扫目录：途中用户改选 / 关字幕，以他后来的为准。
-    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+    // 扫目录期间只记着用户最后一次开工，不领票：领票就作废了起播的自动字幕，没匹配到时它
+    // 不会再回来。途中用户改选 / 关字幕，以他后来的为准。
+    final VideoEpisodeSession session = _episodeSlot.current;
+    final Object? lastChoice = session.choiceMark(
       VideoTrackLine.primarySubtitle,
     );
     final SubtitleDirectoryMatch? match = await _matchSubtitleFolder(
@@ -2112,12 +2114,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
       }, severity: ToastSeverity.warning);
       return;
     }
+    if (!session.isEpisodeCurrent ||
+        !identical(
+          session.choiceMark(VideoTrackLine.primarySubtitle),
+          lastChoice,
+        )) {
+      return;
+    }
     final String path = p.join(folder.directory, name);
     final SubtitleSource source = SubtitleSource.external(
       externalPath: path,
       label: name,
     );
-    await _selectSubtitleSource(controller, source, choice: choice);
+    await _selectSubtitleSource(controller, source);
     if (!mounted) return;
     _registerImportedSubtitleSource(path);
   }

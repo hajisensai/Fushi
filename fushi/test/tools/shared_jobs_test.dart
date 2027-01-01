@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:yaml/yaml.dart';
 
 import '../../tool/local_gate.dart';
 import '../../tool/test_flow/git_bash.dart';

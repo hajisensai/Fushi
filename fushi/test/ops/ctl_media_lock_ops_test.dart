@@ -409,6 +409,12 @@ Map<String, _Case> _cases(Directory temp) {
       'finishedSections': <String>['0'],
       'annotation': true,
     }),
+    'tts.studio.cast.cues': _key(_books),
+    'tts.studio.cast.cues.set': _key(_books, <String, Object?>{
+      'cues': <Object?>[
+        <String, Object?>{'cue': '0:0:0', 'rev': 'r', 'speaker': null},
+      ],
+    }),
     'tts.studio.cast.illustrations': _key(_books),
     'tts.studio.cast.avatar.set': _key(_books, <String, Object?>{
       'name': 'a',
@@ -1325,6 +1331,17 @@ void main() {
           ),
         );
 
+    // 整源刮削失败：报错里带着出错那部的路径，运行记录上没有是哪部。
+    await db.insertVideoSourceScrapeRun(
+      VideoSourceScrapeRunsCompanion.insert(
+        scope: 'all',
+        status: 'failed',
+        lastError: const Value<String?>('/v/locked-video.mkv: bad'),
+        startedAt: 1,
+        updatedAt: 1,
+      ),
+    );
+
     // 打开过、收藏过一句；给上锁的游戏存过 Hook 码（标签缺省是 exe 文件名）。
     await db.upsertMediaOpenHistory(
       MediaOpenHistoryCompanion.insert(
@@ -1360,7 +1377,8 @@ void main() {
             domain: 'books',
             trigger: 'manual',
             startedAt: 1,
-            status: 'done',
+            status: 'failed',
+            error: const Value<String?>('locked-book.epub: bad'),
           ),
         );
     for (final (String kind, String name, Map<String, Object?> payload)
@@ -1970,6 +1988,7 @@ const Map<String, String> _noWorks = <String, String>{
   'srs.retained.status': '计数',
   'srs.decks.list': '牌组与计数',
   'srs.notes.search': '用户自己的卡片；app 的复习与卡片浏览同样照列，锁不管卡片',
+  'srs.trash.list': '删掉的卡片，同上',
   'srs.stats': '复习计数',
   'srs.conflicts.list': '同步冲突的卡片，同上',
   // 数据与互联
@@ -1989,6 +2008,9 @@ const Map<String, String> _noWorks = <String, String>{
   'people.list': '人名与外部 id；各人的出场作品按上锁滤掉，下面有用例',
   'web.history.list': '网页',
   'web.bookmark.list': '网页',
+  'web.feeds.status': 'RSS 聚合服务的账号与订阅，网站不是库里的作品',
+  'web.feeds.sync': '同上',
+  'web.feeds.articles': 'RSS 文章，来自网站，不是库里的作品',
   'web.adblock.status': '过滤规则',
   'web.adblock.update': '更新过滤规则',
   'game.audio.stop': '停止试听，只回 ok',
@@ -2001,7 +2023,6 @@ const Map<String, String> _checkedIn = <String, String>{
   'stats.summary': 'test/media/privacy/visible_stat_facts_guard_test.dart',
   'stats.sessions': 'test/media/privacy/visible_stat_facts_guard_test.dart',
   'online.episode-download.list': 'lib/src/ops/ctl_online_routes.dart',
-  'video.scrape.status': 'lib/src/ops/ctl_video_routes.dart',
   'video.scrape.confirmation': 'lib/src/ops/ctl_video_routes.dart',
   'video.library.audit': 'lib/src/ops/ctl_video_organize_routes.dart',
   'video.subtitle.fill.status':

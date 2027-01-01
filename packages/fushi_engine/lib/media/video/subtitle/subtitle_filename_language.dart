@@ -851,6 +851,10 @@ bool _isUnambiguousHindiToken(String token) =>
     !_isAnnotationHomograph(token) &&
     trackPreferenceLanguageCode(token) == 'hi';
 
+bool _marksHindi(String token) =>
+    _isUnambiguousHindiToken(token) ||
+    _gluedLanguageCodes(token).contains('hi');
+
 /// [_labelWordLanguageCode] 里确实是已知语言的那些（`tv` / `dl` / `01` 不算）。
 String? _knownLabelWordCode(String token) {
   final String? code = _labelWordLanguageCode(token);
@@ -892,7 +896,7 @@ bool subtitleLabelMatchesLanguage(
     if (want == 'hi') {
       if (hasKnownOtherSourceLang) return false;
       if (_explicitNativeMarker(trimmed)?.code == 'hi') return true;
-      return subtitleLabelTokens(trimmed).any(_isUnambiguousHindiToken);
+      return subtitleLabelTokens(trimmed).any(_marksHindi);
     }
     if (subtitleLabelLanguageCodes(trimmed).contains(want)) return true;
     return subtitleLabelTokens(
@@ -902,7 +906,7 @@ bool subtitleLabelMatchesLanguage(
 
   if (want == 'hi') {
     if (_explicitNativeMarker(trimmed)?.code == 'hi') return true;
-    if (subtitleLabelTokens(trimmed).any(_isUnambiguousHindiToken)) return true;
+    if (subtitleLabelTokens(trimmed).any(_marksHindi)) return true;
     if (hasKnownOtherSourceLang) return false;
     return trimmed == 'hi' || _kEmbeddedHiLanguageSlot.hasMatch(trimmed);
   }
@@ -927,6 +931,65 @@ final RegExp _kLanguageInitialsWord = RegExp(
 
 final RegExp _kNonAscii = RegExp(r'[^\x00-\x7f]');
 
+/// 连写标记（`CHSJPN` / `JapaneseSubs` / `JPNBD`）里跟在语言旁边的非语言词。
+const Set<String> _kGluedCaptionWords = <String>{
+  'sub', 'subs', 'subtitle', 'subtitles', 'caption', 'captions', //
+  'dual', 'simplified', 'traditional', 'brazilian', 'latin',
+  'bd', 'tv', 'cc', 'ass', 'srt', 'ssa', 'vtt',
+};
+
+/// 连写标记里的短语言写法（`JPNSC` / `CHSBIG5` / `CHSJP`）。太短，不能自己当证据：同一个词里
+/// 得另有三字母以上的语言标记（[_gluedLanguageCodes]）。
+const Map<String, String> _kGluedShortLanguages = <String, String>{
+  'sc': 'zh', 'tc': 'zh', 'gb': 'zh', 'big5': 'zh', 'cn': 'zh', //
+  'jp': 'ja',
+};
+
+/// 连写标记末尾的序号 / 版本（`JPN1` / `EngSub01` / `CHSv2`）。
+final RegExp _kGluedTrailingIndex = RegExp(r'v?\d+$');
+
+/// 没有分隔符、把几个标记连写成一个词的（`CHSJPN` / `ENGSDH` / `JapaneseSubs` / `JPN1`）里的
+/// 语言，按先后。整个词去掉末尾序号后必须**恰好**由语言标记与字幕说明词拼成、且至少有一个
+/// 三字母以上的语言标记才算；片名里的词（`Nothing` / `Digital` / `Thailand`）拼不出来，不会
+/// 因为含着 `hin` / `ita` 就认成语言。
+List<String> _gluedLanguageCodes(String token) {
+  final String lower = token.toLowerCase();
+  String? longCodeOf(String piece) => piece.length < 3
+      ? null
+      : _kFreeTextLanguageAliases[piece] ?? kSubtitleLanguageFullNames[piece];
+  bool isWord(String piece) =>
+      _kGluedCaptionWords.contains(piece) ||
+      (piece.length >= 3 &&
+          (_kSubtitleFilenameModifiers.contains(piece) ||
+              _kSubtitleReleaseTokens.contains(piece)));
+  List<String>? split(String word, int from) {
+    if (from == word.length) return const <String>[];
+    for (int end = word.length; end >= from + 2; end--) {
+      final String piece = word.substring(from, end);
+      if (longCodeOf(piece) == null &&
+          !_kGluedShortLanguages.containsKey(piece) &&
+          !isWord(piece)) {
+        continue;
+      }
+      final List<String>? rest = split(word, end);
+      if (rest != null) return <String>[piece, ...rest];
+    }
+    return null;
+  }
+
+  final List<String> pieces =
+      split(lower, 0) ??
+      split(lower.replaceFirst(_kGluedTrailingIndex, ''), 0) ??
+      const <String>[];
+  if (!pieces.any((String piece) => longCodeOf(piece) != null)) {
+    return const <String>[];
+  }
+  return <String>[
+    for (final String piece in pieces)
+      ?(longCodeOf(piece) ?? _kGluedShortLanguages[piece]),
+  ];
+}
+
 /// 轨标题 / 文件名里的一个词表明的语言，按出现先后；认不出是空。
 Iterable<String> _labelTokenLanguageCodes(
   String token,
@@ -942,6 +1005,8 @@ Iterable<String> _labelTokenLanguageCodes(
         _kLanguageInitials[String.fromCharCode(rune)]!,
     ];
   }
+  final List<String> glued = _gluedLanguageCodes(token);
+  if (glued.isNotEmpty) return glued;
   // 中日韩文字不用空格分词：`日语字幕` 是一个词，按语言名包含认，先后按出现位置。
   final String lower = token.toLowerCase();
   final List<({int at, String code})> named = <({int at, String code})>[

@@ -122,6 +122,7 @@ List<CtlRoute> buildVideoPlayerCtlRoutes(OpContext context) {
 /// 放的视频重新加载这份字幕。
 AiPendingItem graphicSubtitleOcrAiPendingItem({
   required String jobId,
+  required String bookUid,
   required String source,
 }) => AiPendingItem(
   feature: AiFeature.mangaOcr.storageKey,
@@ -129,7 +130,11 @@ AiPendingItem graphicSubtitleOcrAiPendingItem({
       'Wait for this job to finish, then re-read the recognized subtitle '
       'lines and fix misread characters.',
   input: <String, Object?>{
-    'subject': <String, Object?>{'jobId': jobId, 'source': source},
+    'subject': <String, Object?>{
+      'jobId': jobId,
+      'bookUid': bookUid,
+      'source': source,
+    },
   },
   writeBack: <Map<String, Object?>>[
     <String, Object?>{
@@ -342,7 +347,11 @@ class _VideoPlayerCtl {
     );
     if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
       AiCallContext.current!.handOver(
-        graphicSubtitleOcrAiPendingItem(jobId: job.id.value, source: source),
+        graphicSubtitleOcrAiPendingItem(
+          jobId: job.id.value,
+          bookUid: job.bookUid,
+          source: source,
+        ),
       );
     }
     return _jobResponse(call, job);

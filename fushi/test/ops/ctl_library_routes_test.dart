@@ -850,14 +850,15 @@ void main() {
   group('阅读会话遥控路由', () {
     late ReaderSessionRemoteRegistry registry;
     late List<CtlRoute> routes;
+    late FushiDatabase db;
 
     setUp(() {
       registry = ReaderSessionRemoteRegistry();
-      routes = buildReaderCtlRoutes(
-        OpContext(ref: _UnusedWidgetRef(), focusMainWindow: () async {}),
-        registry: registry,
-      );
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      routes = buildReaderCtlRoutes(database: () => db, registry: registry);
     });
+
+    tearDown(() => db.close());
 
     test('没有阅读页：status 报 inactive，动作 409', () async {
       expect(
@@ -1395,8 +1396,12 @@ void main() {
           ReaderSessionRemoteRegistry();
       final _FakeReaderRemote remote = _FakeReaderRemote(snap: pdf);
       registry.register(remote);
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
       final List<CtlRoute> routes = buildReaderCtlRoutes(
-        OpContext(ref: _UnusedWidgetRef(), focusMainWindow: () async {}),
+        database: () => db,
         registry: registry,
       );
       await _call(

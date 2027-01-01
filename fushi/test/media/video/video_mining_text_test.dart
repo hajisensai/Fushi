@@ -135,6 +135,20 @@ void main() {
       expect(MiningRequestOverrides.readFrom(p.fields)?.omitAudio, isTrue);
     });
 
+    test('先冻结、字段后到：句子与时间窗仍是冻结的，手改过的句子优先', () {
+      final WebVideoMineSnapshot frozen = snapshot('https://x/1');
+      final WebVideoMineSnapshot late = frozen.withFields(<String, String>{
+        'expression': '草',
+      });
+      expect(late.sentence, 'チャットの文');
+      expect(late.fields['expression'], '草');
+      expect(late.sentenceStartMs, 1500);
+      expect(
+        frozen.withFields(<String, String>{'sentence': '手改'}).sentence,
+        '手改',
+      );
+    });
+
     test('入队：聊天文本 + 未留白、已计入字幕延迟的窗', () async {
       final FushiDatabase db = FushiDatabase.forTesting(
         DatabaseConnection(NativeDatabase.memory()),

@@ -505,7 +505,7 @@ void main() {
       }
       expect(
         dispose,
-        contains('ExitFlushRegistry.instance.defer(_flushPosition);'),
+        contains('ExitFlushRegistry.instance.run(_flushPosition);'),
       );
       // 进程退出登记 _flushForExit（只落盘）：桌面点 X 不触发 dispose。
       expect(
