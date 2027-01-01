@@ -151,6 +151,21 @@ abstract interface class MangaLookupMiningHost {
   Future<R> runWithLookupPopupHidden<R>(Future<R> Function() body);
 }
 
+/// 一次制卡从漫画页读走的东西：被查那句、它所在的页与章、页图、朗读音量。
+typedef MangaMiningInputs = ({
+  int? pageIndex,
+  Rect? textRect,
+  List<int>? sentenceBlocks,
+  double? audioVolume,
+  bool streaming,
+  MokuroPayload? payload,
+  String sentence,
+  int sentenceOffset,
+  int linkPageIndex,
+  String? linkChapterId,
+  String? pageImage,
+});
+
 /// 漫画阅读页的查词与制卡（L7，会话态）：OCR 选区 → 查词弹窗（含手柄查词模式的
 /// 截断与命中长度）、被查词高亮、制卡页与句子矩形 / 块的定格、「高级制卡」的漫画图片
 /// 分区（原页图 + 裁切预选）、一键制卡 / 覆写（卡图裁切 / 打码 / NSFW 模糊、漫画有声
@@ -623,33 +638,53 @@ final class MangaLookupMiningController {
   /// 最后一步分到 `mineEntry` / `updateMinedNote`。BUG-4933：此前覆写落到基类的空实现，
   /// 点了「覆盖」什么也不写、也不报错。覆写不计入制卡统计 / 历史，也不给「撤销」
   /// （撤销 = 删卡，会把被覆写的旧卡一并删掉）。出处复习会话里两者都改写复习卡。
+  /// 此刻的制卡输入；高级制卡在提交那一刻取（[AdvancedMiningSubmission.capture]）。
+  MangaMiningInputs captureMiningInputs() {
+    final int? pageIndex = _miningPageIndex;
+    final ({int pageIndex, Rect rect})? text = _miningTextRect;
+    final ({int pageIndex, List<int> blocks})? blocks = _miningSentenceBlocks;
+    return (
+      pageIndex: pageIndex,
+      textRect: text != null && text.pageIndex == pageIndex ? text.rect : null,
+      sentenceBlocks: blocks != null && blocks.pageIndex == pageIndex
+          ? blocks.blocks
+          : null,
+      // 句子音频跟随播放音量：本卷正在朗读时的播放器音量。
+      audioVolume: _host.lookupHostReadAloudVolume,
+      streaming: _host.lookupHostStreamingChapter,
+      payload: _host.lookupHostPayload,
+      sentence: _lastSentence,
+      sentenceOffset: _lastSentenceOffset,
+      linkPageIndex: pageIndex ?? _host.lookupHostCurrentPage,
+      linkChapterId: pageIndex == null
+          ? _host.lookupHostChapterKey
+          : _miningChapterId,
+      pageImage: pageIndex == null
+          ? _host.lookupHostCurrentPageImagePath
+          : _miningPageImagePath,
+    );
+  }
+
   Future<MinePopupResult> mine(
     Map<String, String> fields, {
     AnkiNoteHandle? overwriteNote,
   }) async {
-    // 本次请求的「高级制卡」覆盖项、制卡页与句子矩形都在第一个 await 之前同步读齐：
-    // 制卡排队期间用户可能已经点了别的字，页面状态会被新选区改写。
+    // 制卡输入只认一份：高级制卡用提交那一刻冻结的，一键「+」在第一个 await 之前取齐。排队
+    // 期间用户可能已经点了别的字，页面状态会被新选区改写。
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    final int? miningPageIndex = _miningPageIndex;
-    final ({int pageIndex, Rect rect})? miningText = _miningTextRect;
-    final Rect? miningTextRect =
-        miningText != null && miningText.pageIndex == miningPageIndex
-        ? miningText.rect
-        : null;
-    final ({int pageIndex, List<int> blocks})? miningBlocks =
-        _miningSentenceBlocks;
-    final List<int>? miningSentenceBlocks =
-        miningBlocks != null && miningBlocks.pageIndex == miningPageIndex
-        ? miningBlocks.blocks
-        : null;
-    // 句子音频跟随播放音量：本卷正在朗读时的播放器音量，同样在第一个 await 前定格。
-    final double? miningAudioVolume = _host.lookupHostReadAloudVolume;
+    final MangaMiningInputs inputs =
+        AdvancedMineFields.inputsOf<MangaMiningInputs>(fields) ??
+        captureMiningInputs();
+    final int? miningPageIndex = inputs.pageIndex;
+    final Rect? miningTextRect = inputs.textRect;
+    final List<int>? miningSentenceBlocks = inputs.sentenceBlocks;
+    final double? miningAudioVolume = inputs.audioVolume;
     // 在线直读章不取成品音频（与 OCR「未下载不识别」一致）。
-    final MokuroPayload? miningPayload = _host.lookupHostStreamingChapter
+    final MokuroPayload? miningPayload = inputs.streaming
         ? null
-        : _host.lookupHostPayload;
+        : inputs.payload;
     final MangaCardImagePlan imagePlan = resolveMangaCardImagePlan(
       overrides: overrides,
       miningPageIndex: miningPageIndex,
@@ -680,7 +715,7 @@ final class MangaLookupMiningController {
     final String bookKey = _host.lookupHostBookKey;
     final String? bookUid = _host.lookupHostBookUid;
     final String? title = _host.lookupHostBookTitle;
-    final int sentenceOffset = _lastSentenceOffset;
+    final int sentenceOffset = inputs.sentenceOffset;
     final String rawPayloadJson = jsonEncode(fields);
     final CardSourceLink? sourceLink = bookUid == null
         ? null
@@ -690,24 +725,18 @@ final class MangaLookupMiningController {
             bookKey: bookKey,
             sourceId:
                 reviewSession?.link.sourceId ?? CardSourceLink.newSourceId(),
-            pageIndex: _miningPageIndex ?? _host.lookupHostCurrentPage,
-            chapterId: _miningPageIndex == null
-                ? _host.lookupHostChapterKey
-                : _miningChapterId,
+            pageIndex: inputs.linkPageIndex,
+            chapterId: inputs.linkChapterId,
           );
     try {
-      final String sentence = _lastSentence.isNotEmpty
-          ? _lastSentence
+      final String sentence = inputs.sentence.isNotEmpty
+          ? inputs.sentence
           : (fields['sentence'] ?? '');
 
       String? coverPath;
-      String? pageImage = _miningPageIndex == null
-          ? _host.lookupHostCurrentPageImagePath
-          : _miningPageImagePath;
+      String? pageImage = inputs.pageImage;
       // 在线直读：翻页那一刻当前页可能还没落进会话缓存，制卡时现取一次。
-      if (pageImage == null &&
-          _miningPageIndex == null &&
-          _host.lookupHostStreamingChapter) {
+      if (pageImage == null && miningPageIndex == null && inputs.streaming) {
         pageImage = (await _host.lookupHostCurrentPageFile())?.path;
       }
       if (imagePlan.kind != MangaCardImageKind.omit &&

@@ -1724,6 +1724,9 @@ abstract class VideoFushiTestHooks {
   Future<void> debugBindDanmakuEpisode(DandanplaySearchEpisode episode);
   VideoFitMode get debugVideoFitMode;
   VideoAsbplayerConfig get debugAsbConfig;
+
+  /// 不打开原生媒体，把 [controller] 当作正在播的播放器挂上（随页面销毁）。
+  void debugAttachController(VideoPlayerController controller);
   bool get debugLockWindowAspectRatio;
 
   /// 走与打开视频同一条路径从库里重填收藏镜像（video-25）。
@@ -2478,6 +2481,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   VideoAsbplayerConfig get debugAsbConfig => _asbConfig;
+
+  @override
+  void debugAttachController(VideoPlayerController controller) =>
+      setState(() => _controller = controller);
 
   @override
   bool get debugLockWindowAspectRatio => _lockWindowAspectRatio;
@@ -4708,6 +4715,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _lockWindowAspectRatio = _prefs.videoLockWindowAspectRatio,
     'video_fit_mode': () => _videoFitMode = _prefs.videoFitMode,
   };
+
+  /// 起播时交给播放器的画面 / 声音设置（mpv 配置与着色器启用集）。生效值一变就重下发给
+  /// 活着的播放器，不问是设置面板改的还是切了配置。
+  static const Set<String> _kPlayerRenderPrefs = <String>{
+    'video_mpv_config',
+    'video_shaders_enabled',
+  };
   static const String _kSubtitleStylePref = 'video_subtitle_style';
   static const String _kLockWindowAspectRatioPref =
       'video_lock_window_aspect_ratio';
@@ -4728,6 +4742,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       unawaited(_syncWindowAspectRatioLock());
     }
     _syncDanmakuPrefs(keys);
+    if (keys.any(_kPlayerRenderPrefs.contains)) {
+      unawaited(_syncPlayerRenderPrefs());
+    }
   }
 
   /// 全屏路由有独立的控件树，窗口侧 setState 到不了它。字幕样式本身由
@@ -8191,15 +8208,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   : externalSubtitlePath) ??
               _currentSubtitleSource,
         );
-    final VideoMpvConfig mpvConfig = VideoMpvConfig.decode(
-      appModel.prefsRepo.videoMpvConfig,
-    );
+    final String mpvConfigPref = appModel.prefsRepo.videoMpvConfig;
+    final String shadersPref = appModel.prefsRepo.videoShadersEnabled;
+    final VideoMpvConfig mpvConfig = VideoMpvConfig.decode(mpvConfigPref);
     // 解析启用的 mpv 着色器为绝对路径（桌面 libmpv 生效，移动端最终静默）。
     // 「画质增强」主开关关闭时保留持久化勾选，但运行时旁路所有 shader。
     final List<String> shaderPaths = mpvConfig.highQuality
-        ? await resolveEnabledShaderPaths(
-            decodeEnabledShaders(appModel.prefsRepo.videoShadersEnabled),
-          )
+        ? await resolveEnabledShaderPaths(decodeEnabledShaders(shadersPref))
         : const <String>[];
     // 装载 mpv_scripts 目录全部 Lua 脚本（目录即开关，对齐 mpv `scripts/`；每 Player
     // 实例幂等，见 video_lua_script_manager.dart）。
@@ -8414,6 +8429,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _videoReadyToShow = controller.isReadyForFirstPaint;
       }
     });
+    // 首开载入期间播放器还没挂上，偏好监听够不着它：其间变过就补下发一次。
+    if (_prefs.videoMpvConfig != mpvConfigPref ||
+        _prefs.videoShadersEnabled != shadersPref) {
+      unawaited(_syncPlayerRenderPrefs());
+    }
     session.state.endStreamSwap(opened: true);
     if (restores?.primary.yieldsToUser ?? true) {
       // 槽里的字幕（保留下来的，或用户在载入途中选的）跨过了这次换流：libmpv 的轨要接回。
@@ -9141,16 +9161,26 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 自动加载挑中的内封文本轨要整轨抽取：显示「正在读取完整字幕」+ 取消入口。
-  void _handleEmbeddedSubtitleAutoLoadPending(SubtitleSource source) {
+  /// 显示与撤下成对：这次读取一结束（[settled]，含被用户改选作废）就撤，只撤自己那一行。
+  void _handleEmbeddedSubtitleAutoLoadPending(
+    SubtitleSource source,
+    Future<void> settled,
+  ) {
     final String? videoPath = _currentVideoPath;
     if (!mounted || videoPath == null) return;
-    _rebuild(() {
-      _primaryEmbeddedFullLoad = _EmbeddedTextFullLoad(
-        label: source.label,
-        videoPath: videoPath,
-        selectSeq: null,
-      );
-    });
+    final _EmbeddedTextFullLoad load = _EmbeddedTextFullLoad(
+      label: source.label,
+      videoPath: videoPath,
+      selectSeq: null,
+    );
+    _rebuild(() => _primaryEmbeddedFullLoad = load);
+    unawaited(
+      settled.then((_) {
+        if (mounted && identical(_primaryEmbeddedFullLoad, load)) {
+          _rebuild(() => _primaryEmbeddedFullLoad = null);
+        }
+      }),
+    );
   }
 
   /// 自动挑的那条轨已由播放器解码顶着显示
@@ -9166,11 +9196,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required VideoTrackRestores? restores,
   }) {
     if (!mounted) return;
-    // 自动加载的读取状态到此结束（用户手选的那份 selectSeq 非 null，不归这里清）。
-    if (_primaryEmbeddedFullLoad?.selectSeq == null &&
-        _primaryEmbeddedFullLoad != null) {
-      _rebuild(() => _primaryEmbeddedFullLoad = null);
-    }
     final SubtitleSource? loadedSource =
         result.status == DefaultEmbeddedSubtitleLoadStatus.loaded
         ? result.source
@@ -14453,7 +14478,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// **一键画质档位应用**（无/低/中/高/极高）：原子写两套正交状态——mpv 内置缩放开关
   /// （[highQuality] → videoMpvConfig）+ GLSL 启用集（[enabledNames] →
-  /// videoShadersEnabled），再一次性 applyMpvConfig + applyShaders 实时生效。
+  /// videoShadersEnabled），由 [_syncPlayerRenderPrefs] 实时生效。
   ///
   /// 着色器文件已由着色器视图在调用本方法前下载到目录；这里只负责持久化 + 应用。
   /// highQuality 关时旁路 GLSL（与既有 onApplyShaders/onMpvConfigChanged 同语义）。
@@ -14468,11 +14493,45 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     await appModel.prefsRepo.setVideoShadersEnabled(
       encodeEnabledShaders(enabledNames),
     );
-    await _controller?.applyMpvConfig(cfg);
-    final List<String> paths = highQuality
-        ? await resolveEnabledShaderPaths(enabledNames)
+    await _playerRenderPrefsSync;
+  }
+
+  /// 最近一次 [_syncPlayerRenderPrefs]；设置面板写完偏好后等它，返回时已经生效。
+  Future<void> _playerRenderPrefsSync = Future<void>.value();
+
+  /// 把此刻生效的 mpv 配置与着色器下发给播放器，排在上一次之后（先后两次不交错，最后生效
+  /// 的恒是最新值）。
+  Future<void> _syncPlayerRenderPrefs() {
+    final Future<void> previous = _playerRenderPrefsSync;
+    Future<void> run() async {
+      // 上一次失败由等它的人收到，这一次照做。
+      await previous.then<void>((_) {}, onError: (Object _) {});
+      await _applyPlayerRenderPrefs();
+    }
+
+    return _playerRenderPrefsSync = run();
+  }
+
+  Future<void> _applyPlayerRenderPrefs() async {
+    final VideoPlayerController? controller = _controller;
+    if (!mounted || controller == null) return;
+    final VideoMpvConfig cfg = VideoMpvConfig.decode(_prefs.videoMpvConfig);
+    await controller.applyMpvConfig(cfg);
+    if (!mounted || !identical(controller, _controller)) return;
+    // 「音量上限」调低时 controller 已把音量收进新上限：显示与持久化跟上。
+    final double target = controller.requestedVolume;
+    if (_playbackVolume > target) {
+      _playbackVolume = target;
+      _queuePersistVideoVolume(target);
+    }
+    _syncVolumeDisplay(controller.muted ? 0.0 : target);
+    final List<String> paths = cfg.highQuality
+        ? await resolveEnabledShaderPaths(
+            decodeEnabledShaders(_prefs.videoShadersEnabled),
+          )
         : const <String>[];
-    await _controller?.applyShaders(paths);
+    if (!mounted || !identical(controller, _controller)) return;
+    await controller.applyShaders(paths);
   }
 
   /// 着色器「对比原画」：切换旁路态（临时关掉着色器看原画，再切回），保留启用集。
@@ -14924,39 +14983,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       onSecondarySubtitleObscureRevealChanged:
           _setVideoSecondarySubtitleObscureReveal,
       onRespectAssStyleChanged: _setVideoRespectAssStyle,
-      // 着色器/mpv 配置面板内嵌（不弹独立对话框）：着色器勾选 → 持久化启用集 +
-      // 解析绝对路径 + 实时应用；mpv 配置即改即生效。
+      // 着色器/mpv 配置面板内嵌（不弹独立对话框）：这里只落偏好，下发由偏好监听统一做
+      // （[_syncPlayerRenderPrefs]），等它做完再返回。
       onApplyShaders: (List<String> enabledNames) async {
         await appModel.prefsRepo.setVideoShadersEnabled(
           encodeEnabledShaders(enabledNames),
         );
-        final VideoMpvConfig cfg = VideoMpvConfig.decode(
-          appModel.prefsRepo.videoMpvConfig,
-        );
-        final List<String> paths = cfg.highQuality
-            ? await resolveEnabledShaderPaths(enabledNames)
-            : const <String>[];
-        await _controller?.applyShaders(paths);
+        await _playerRenderPrefsSync;
       },
       onMpvConfigChanged: (VideoMpvConfig cfg) async {
         await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
-        final VideoPlayerController? controller = _controller;
-        await controller?.applyMpvConfig(cfg);
-        // 「音量上限」调低时 controller 已把音量收进新上限：显示与持久化跟上。
-        if (controller != null && identical(controller, _controller)) {
-          final double target = controller.requestedVolume;
-          if (_playbackVolume > target) {
-            _playbackVolume = target;
-            _queuePersistVideoVolume(target);
-          }
-          _syncVolumeDisplay(controller.muted ? 0.0 : target);
-        }
-        final List<String> paths = cfg.highQuality
-            ? await resolveEnabledShaderPaths(
-                decodeEnabledShaders(appModel.prefsRepo.videoShadersEnabled),
-              )
-            : const <String>[];
-        await _controller?.applyShaders(paths);
+        await _playerRenderPrefsSync;
       },
       // 导入 Lua 脚本后把目录即时装载进活播放器（幂等，已装载路径跳过）。删除不可
       // 卸载（mpv 无 unload-script），下次进入生效。

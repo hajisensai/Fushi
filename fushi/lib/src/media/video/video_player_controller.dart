@@ -474,9 +474,11 @@ class VideoPlayerController extends ChangeNotifier
   void cancelEmbeddedTextAutoLoadExtract() => _cancelEmbeddedTextExtract();
 
   /// 自动加载（[_loadEmbeddedSubtitleIfNeeded]）挑中的内封文本轨缓存未命中、开始整轨
-  /// 抽取时回调（播放页据此显示「正在读取完整字幕」+ 取消入口）。这条轨此刻还没显示，不能
+  /// 抽取时回调（播放页据此显示「正在读取完整字幕」+ 取消入口，[settled] 完成时撤下：抽完、
+  /// 失败、被用户改选或换片作废都会完成）。这条轨此刻还没显示，不能
   /// 标成当前字幕源：等轨表的途中用户改选就作废它，见 [onEmbeddedSubtitleAutoLoadLive]。
-  void Function(SubtitleSource source)? onEmbeddedSubtitleAutoLoadPending;
+  void Function(SubtitleSource source, Future<void> settled)?
+  onEmbeddedSubtitleAutoLoadPending;
 
   /// 上面那条轨已由播放器解码顶着显示（文本桥装好、占了槽）时回调：播放页到这时才把它标成
   /// 当前字幕源。
@@ -5261,6 +5263,7 @@ class VideoPlayerController extends ChangeNotifier
     // 抽取期间用户自己选了别的字幕 / 关了字幕，这次自动加载的结果就作废。桥装上时是桥那次
     // 占的槽，完整列表只补在它上面（[completeEmbeddedTextBridge] 自己核对桥还在不在）。
     final _SlotPick turn = _SlotPick(this, _primarySlot, pick);
+    final Completer<void> settled = Completer<void>();
     try {
       // 首开瞬态争用重试（TODO-572）：协调器先枚举加载一次，瞬态失败（枚举超时 /
       // 失败）时等 libmpv 字幕轨真实就绪后重试一次。换片（含复用同一
@@ -5288,7 +5291,7 @@ class VideoPlayerController extends ChangeNotifier
                 }
                 return token;
               });
-              onEmbeddedSubtitleAutoLoadPending?.call(chosen);
+              onEmbeddedSubtitleAutoLoadPending?.call(chosen, settled.future);
             },
           );
       final Object? bridgeToken = await bridge;
@@ -5346,6 +5349,7 @@ class VideoPlayerController extends ChangeNotifier
           return;
       }
     } finally {
+      settled.complete();
       if (_isCurrentLoad(player, loadToken)) {
         _setSubtitleCuesLoading(false);
       }

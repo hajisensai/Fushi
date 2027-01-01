@@ -480,6 +480,37 @@ void main() {
       expect(unlocked['current'], '二');
     });
 
+    // 手机按下「制卡」之后，字段送到之前又改上下文、换词：卡仍是按下那一刻的。
+    test(
+      'a frozen submission ignores later context edits and lookups',
+      () async {
+        expect(snapshot['capabilities'], contains('mineFreeze'));
+        final String first = await begin('p1');
+        await context(first, 'set', <String, dynamic>{'prev': 1, 'next': 0});
+        final Map<String, Object?> frozen = await context(first, 'freeze');
+        await context(first, 'set', <String, dynamic>{'prev': 0, 'next': 1});
+        final String second = await begin('p2');
+        await context(second, 'set', <String, dynamic>{'prev': 0, 'next': 1});
+
+        await call('mine', <String, dynamic>{
+          'contextId': first,
+          'frozenId': frozen['frozenId'],
+          'fields': <String, dynamic>{
+            'rawFields': <String, dynamic>{'expression': '一'},
+          },
+        });
+        final VideoRemoteMineSelection selection = player.minedSelection!;
+        expect(player.minedCue!.id, 'p1');
+        expect(selection.sentence, '零\n一');
+        expect(selection.startMs, 0);
+        expect(selection.endMs, 1900);
+        // 落地只收走它自己的草稿，后来那次查词的还在。
+        player.mining.complete(<String, Object?>{'success': true});
+        await Future<void>.delayed(Duration.zero);
+        expect((await context(second, 'preview'))['total'], 1);
+      },
+    );
+
     test('without context the card is the looked-up row', () async {
       final String id = await begin('p2');
       await call('mine', <String, dynamic>{

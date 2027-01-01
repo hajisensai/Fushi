@@ -1291,6 +1291,29 @@ void main() {
     );
   });
 
+  testWidgets('关掉视频模块后，「今日」明细不再列观看时长', (WidgetTester tester) async {
+    useSize(tester, const Size(1400, 1000));
+    await storeHomeLayout(
+      wide: const <HomeWidgetItem>[
+        HomeWidgetItem(HomeWidgetKind.week, HomeWidgetSize(3, 2)),
+        HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
+      ],
+    );
+    Finder stat(String label) => find.descendant(
+      of: find.byKey(const ValueKey<String>('home-today-details')),
+      matching: find.text(label),
+    );
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(stat(t.home_filter_watch), findsOneWidget);
+    await tester.runAsync(
+      () => appModel.setModuleEnabled(ModuleId.video, false),
+    );
+    await pumpDashboard(tester);
+    expect(stat(t.home_filter_watch), findsNothing);
+    expect(stat(t.home_filter_read), findsOneWidget);
+  });
+
   testWidgets('宽网格 · 首页没有「过去一周」时，「今日」照旧带柱条', (WidgetTester tester) async {
     useSize(tester, const Size(1400, 1000));
     await storeHomeLayout(

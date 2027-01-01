@@ -41,7 +41,7 @@ import 'package:fushi/src/lookup/source_lookup_sentence.dart'
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart'
     show subtitleTranscriptLookupSpan;
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
-    show AdvancedMiningSentenceSection;
+    show AdvancedMiningSentenceSection, AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
@@ -50,7 +50,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult, OpenAdvancedMiningCallback;
+    show AdvancedMineFields, MinePopupResult, OpenAdvancedMiningCallback;
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart'
     show ReaderSelectionScripts;
@@ -370,6 +370,14 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
   ConsumerState<SrsCardLookupHost> createState() => _SrsCardLookupHostState();
 }
 
+/// 一次制卡从复习页读走的东西：被查那句、查词出自的那张卡。
+typedef _SrsMiningInputs = ({
+  String sentence,
+  SrsCardLookupSurface? origin,
+  String? documentTitle,
+  String? sourceUrl,
+});
+
 class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
     with DictionaryPageMixin, StateResourceScope<SrsCardLookupHost> {
   late final AppModel _appModel = ref.read(appProvider);
@@ -455,17 +463,18 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
+    final _SrsMiningInputs inputs = _miningInputsOf(fields);
     final Map<String, String> withSentence = withFallbackMiningSentence(
       fields,
-      _sentence,
+      inputs.sentence,
     );
-    if (widget.controller._origin case final SrsCardLookupMediaSource source) {
+    if (inputs.origin case final SrsCardLookupMediaSource source) {
       // 向页面取素材要时间（B 站 playurl 由页面取）：先给「制卡中…」即时反馈。
       showMinePendingToast(withSentence);
       final ImmersionMinePayload? payload = await source.miningMediaPayload(
         withSentence,
-        documentTitle: miningDocumentTitle,
-        sourceUrl: miningSourceUrl,
+        documentTitle: inputs.documentTitle,
+        sourceUrl: inputs.sourceUrl,
       );
       if (payload != null) {
         return payload.isImmersion
@@ -483,7 +492,29 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   Future<MinePopupResult> onUpdateEntry(
     AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => super.onUpdateEntry(note, withFallbackMiningSentence(fields, _sentence));
+  ) => super.onUpdateEntry(
+    note,
+    withFallbackMiningSentence(fields, _miningInputsOf(fields).sentence),
+  );
+
+  /// 高级制卡用提交那一刻冻结的；一键「+」当场取。
+  _SrsMiningInputs _miningInputsOf(Map<String, String> fields) =>
+      AdvancedMineFields.inputsOf<_SrsMiningInputs>(fields) ??
+      _captureMiningInputs();
+
+  _SrsMiningInputs _captureMiningInputs() => (
+    sentence: _sentence,
+    origin: widget.controller._origin,
+    documentTitle: miningDocumentTitle,
+    sourceUrl: miningSourceUrl,
+  );
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureMiningInputs(),
+      );
 
   @override
   String? get popupBaseSentence => _sentence;

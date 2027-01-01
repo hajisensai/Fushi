@@ -9,12 +9,14 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult;
+    show AdvancedMineFields, MinePopupResult;
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_models.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_scaffold.dart';
@@ -23,6 +25,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_client.dart';
+import 'package:fushi_anki/fushi_anki.dart' show MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
@@ -569,6 +572,34 @@ void main() {
     },
   );
 
+  testWidgets('an advanced card is frozen on the computer at submission', (
+    WidgetTester tester,
+  ) async {
+    host.capabilities = const <String>['mineFreeze'];
+    await open(tester);
+    final VideoRemotePageState state = page(tester);
+    unawaited(state.openLookup(state.rows.first, 0));
+    await _wait(tester, () => state.lookupOpen);
+    final AdvancedMiningSubmission submission = state.createMiningHandoff(
+      () => false,
+    )..begin(const MiningRequestOverrides());
+    state.closeLookup();
+    await _wait(tester, () => host.ended.isNotEmpty);
+    await tester.runAsync(
+      () => state.onMineEntry(
+        AdvancedMineFields(<String, String>{'expression': '猫'}, submission),
+      ),
+    );
+    expect(host.mines.single, containsPair('contextId', 'lookup-1'));
+    expect(host.mines.single, containsPair('frozenId', 'frozen-1'));
+    // 冻结先到，结束查词排在后面。
+    expect(
+      host.operations.indexOf('lookupContext'),
+      lessThan(host.operations.indexOf('lookupEnd')),
+    );
+    await close(tester);
+  });
+
   testWidgets('mining goes to the computer bound to the lookup context', (
     WidgetTester tester,
   ) async {
@@ -1090,6 +1121,7 @@ final class _PhoneHost {
           'nextRemoved': <bool>[body['action'] == 'remove'],
           'total': 3,
           if (body['action'] == 'previewAudio') 'played': true,
+          if (body['action'] == 'freeze') 'frozenId': 'frozen-1',
         });
       case 'mine':
         mines.add(body);

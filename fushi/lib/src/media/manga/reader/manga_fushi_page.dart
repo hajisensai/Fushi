@@ -117,6 +117,7 @@ import 'package:fushi/src/media/manga/reader/page/manga_controller_lookup_target
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
+import 'package:fushi/src/focus/page_body_surface.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
@@ -2071,6 +2072,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }) => _lookup.buildAdvancedMiningSections();
 
   @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _lookup.captureMiningInputs(),
+      );
+
+  @override
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) =>
       _lookup.mine(fields);
 
@@ -2254,6 +2262,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) async {
         if (didPop) return;
+        // 查词弹窗开着：返回先逐层关弹窗，与小说阅读器同一次序。
+        if (isDictionaryShown) {
+          dismissTopPopup();
+          return;
+        }
         // Cache the navigator before either async cleanup step; this callback
         // must not read BuildContext after an await.
         final NavigatorState navigator = Navigator.of(context);
@@ -2845,7 +2858,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // finder 的锚点，不能随代次变化。
     return KeyedSubtree(
       key: _webViewDeathGuard.rebuildKey,
-      child: _buildWebViewSurface(),
+      child: PageBodySurface(child: _buildWebViewSurface()),
     );
   }
 

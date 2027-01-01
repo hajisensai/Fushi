@@ -58,20 +58,24 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     // 选择先落定再等原生与落库：断流恢复在新流上按它接回音轨（[_restoreAudioTrack]），等
     // 旧流那次下发返回才记，恢复读到的就还是上一条轨，新流放的和用户选的对不上。
     _rebuild(() => _currentAudioTrackId = track.id);
-    await controller.selectAudioTrack(track);
-    // 期间又选了另一条：记忆与提示归后一次。
-    if (!mounted || !choice.holds) return;
-    // 记忆与提示按画面来源（网页档的音轨 id 是站点的，不落库，
-    // [_WebVideoPlaybackController.rememberAudioTrack]）。
-    await _driver.rememberAudioTrack(
-      controller,
+    // 记忆同一刻开始写，不等原生：改完立刻退出也记得住（与字幕同一口径）。按画面来源记
+    // （网页档的音轨 id 是站点的，不落库，[_WebVideoPlaybackController.rememberAudioTrack]）。
+    final Future<void> remembered = _driver.rememberAudioTrack(
       track,
       bookUid: bookUid,
       generation: generation,
     );
+    await (controller.selectAudioTrack(track), remembered).wait;
+    // 期间又选了另一条 / 换了集：提示归后一次。
+    if (!mounted || !choice.holds) return;
+    _showOsd(
+      t.video_audio_track_switched(
+        label: _trackLabel(track.title, track.language, track.id),
+      ),
+    );
   }
 
-  /// 本机播放器选了音轨：持久化 id（换集复用）+ 提示。
+  /// 本机播放器选了音轨：持久化 id（换集复用）。
   Future<void> _persistAudioTrackChoice(
     AudioTrack track, {
     required String bookUid,
@@ -91,17 +95,6 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     await _saveReviewableChoice(
       _ReviewChoiceKind.audioTrack,
       () => driver.saveAudioTrack(track.id, key),
-    );
-    // 期间又选了另一条：提示归后一次。
-    if (!mounted ||
-        !generation.isEpisodeCurrent ||
-        _currentAudioTrackId != track.id) {
-      return;
-    }
-    _showOsd(
-      t.video_audio_track_switched(
-        label: _trackLabel(track.title, track.language, track.id),
-      ),
     );
   }
 

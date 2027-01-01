@@ -1471,9 +1471,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
               opaque: false,
               onHover: _handleWebViewHostHover,
               onExit: _handleWebViewHostHoverExit,
-              child: webView,
+              child: PageBodySurface(child: webView),
             )
-          : webView,
+          : PageBodySurface(child: webView),
     );
     // TODO-954：Windows 文字选区右键。`HitTestBehavior.translucent` 让左键框选 / 滚动 /
     // 查词点击照常落进 WebView（与 dictionary_popup_webview 的 BUG-261 范式同），只额外

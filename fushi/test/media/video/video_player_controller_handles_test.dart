@@ -467,6 +467,13 @@ void main() {
                 };
             final List<SubtitleSource> live = <SubtitleSource>[];
             c.onEmbeddedSubtitleAutoLoadLive = live.add;
+            // 读取提示行：出现过就必须撤下，作废也一样。
+            int reading = 0;
+            c.onEmbeddedSubtitleAutoLoadPending =
+                (SubtitleSource _, Future<void> settled) {
+                  reading++;
+                  unawaited(settled.then((_) => reading--));
+                };
             final List<DefaultEmbeddedSubtitleLoadResult> landed =
                 <DefaultEmbeddedSubtitleLoadResult>[];
             await c.debugRestoreSubtitleAfterLoadForTesting(
@@ -491,6 +498,7 @@ void main() {
             expect(mpv.selectedSubtitleIds, <String>[expected]);
             expect(c.cues, isEmpty);
             expect(landed, isEmpty, reason: '页面不得把选择态改成自动挑的');
+            expect(reading, 0);
             expect(live, isEmpty, reason: '没显示过的轨不得标成当前字幕源');
             expect(restore.holds, isFalse);
           });
@@ -537,7 +545,7 @@ void main() {
               return extracted.future;
             };
         final List<String> events = <String>[];
-        c.onEmbeddedSubtitleAutoLoadPending = (SubtitleSource s) =>
+        c.onEmbeddedSubtitleAutoLoadPending = (SubtitleSource s, _) =>
             events.add('pending:${s.streamIndex}');
         c.onEmbeddedSubtitleAutoLoadLive = (SubtitleSource s) =>
             events.add('live:${s.streamIndex}');

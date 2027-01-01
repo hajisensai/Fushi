@@ -2934,18 +2934,11 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 用户亲手选过之后不再按语言偏好替他改（P1-5）。
   @override
   Future<void> rememberAudioTrack(
-    VideoPlayerController controller,
     AudioTrack track, {
     required String bookUid,
     required VideoEpisodeSession generation,
   }) async {
     _webAudioUserChosen = true;
-    _state._rebuild(() => _state._currentAudioTrackId = track.id);
-    _state._showOsd(
-      t.video_audio_track_switched(
-        label: _state._trackLabel(track.title, track.language, track.id),
-      ),
-    );
   }
 
   /// 画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡。
