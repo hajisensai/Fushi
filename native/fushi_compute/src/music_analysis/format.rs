@@ -18,7 +18,7 @@
 //! 48    u32    分析管线版本（PIPELINE_VERSION）
 //! 52    f32    整曲动感系数 track_scale（0.45–1；v1 文件读作 1）            ← v2
 //! 56    u32    分离进度：FLAG_STEMS_PARTIAL 时鼓点 / 人声只覆盖到这一毫秒  ← v2
-//! 60..64       保留（0）
+//! 60    u32    响度帧数 L（每帧 100 ms；v3 及更早为 0）                          ← v4
 //! 64    u8[F] × 6  包络：power、low、mid、high、onset、vocal（各 F 字节，0–255 ↔ 0–1），总长补齐到 4 的倍数
 //!       i32[B] 拍点（毫秒，升序）
 //!       i32[D] 强拍（毫秒，升序，拍点子集）
@@ -31,17 +31,22 @@
 //!       u8[B]  每拍标志（bit0 rhythmic：这一拍有节奏可打；bit1 pulse：听感拍），之后补齐到 4 的倍数
 //!       u8[F] × 2  分开的中频包络：low_mid（folia `lowMid` 150–400 Hz）、upper_mid（folia `mid`
 //!              400–1200 Hz），之后补齐到 4 的倍数                         ← v3 起（v1 / v2 读作合并的 mid）
+//!       u8[L]  绝对响度（每 100 ms 一帧的 RMS，dBFS = −值 / 2），之后补齐到 4 的倍数 ← v4 起（歌曲衔接选点用）
 //! ```
 
 /// 魔数。
 pub(crate) const MAGIC: &[u8; 4] = b"FMA1";
-/// 文件布局版本（v2：加每拍重音段与 track_scale / 分离进度两个头字段；v3：文件尾加分开的两段中频包络）。
-pub const FORMAT_VERSION: u32 = 3;
+/// 文件布局版本（v2：加每拍重音段与 track_scale / 分离进度两个头字段；v3：文件尾加分开的两段中频包络；
+/// v4：再加一段绝对响度）。
+pub const FORMAT_VERSION: u32 = 4;
 /// 仍能读的最老布局。
 pub(crate) const OLDEST_FORMAT_VERSION: u32 = 1;
 /// 分析算法版本：改了常数 / 算法就升，Dart 侧据此判旧缓存不完整、补算（旧文件照样先拿来用）。
-/// 3：结果多出分开的两段中频（旧结果补算一次才有）。
-pub const PIPELINE_VERSION: u32 = 3;
+/// 3：结果多出分开的两段中频（旧结果补算一次才有）。4：多出绝对响度。
+pub const PIPELINE_VERSION: u32 = 4;
+/// 模型拍点那一步（Beat This! + 按 logit 算的重音）最近一次改动在哪个管线版本：不旧于它的结果直接沿用，
+/// 只补算便宜的 DSP 部分。只有改了这一步才跟着 [PIPELINE_VERSION] 升。
+pub(crate) const BEATS_STEP_VERSION: u32 = 3;
 /// 头长。
 pub(crate) const HEADER_BYTES: usize = 64;
 
@@ -89,6 +94,8 @@ pub(crate) struct Analysis {
     pub(crate) accents: Accents,
     /// FLAG_STEMS_PARTIAL 时分离已覆盖到的毫秒。
     pub(crate) stems_until_ms: u32,
+    /// 每 100 ms 一帧的绝对响度（RMS，dBFS，−127.5–0）；v3 及更早的文件为空。
+    pub(crate) loudness_db: Vec<f32>,
     /// 写这份结果的管线版本（encode 总写当前版本；decode 读回文件里的）。
     pub(crate) pipeline_version: u32,
 }
@@ -117,6 +124,7 @@ impl Default for Analysis {
             duration_ms: 0,
             accents: Accents::neutral(0),
             stems_until_ms: 0,
+            loudness_db: Vec::new(),
             pipeline_version: PIPELINE_VERSION,
         }
     }
@@ -170,6 +178,7 @@ impl Analysis {
         }
         out.extend_from_slice(&self.accents.track_scale.to_le_bytes());
         out.extend_from_slice(&self.stems_until_ms.to_le_bytes());
+        out.extend_from_slice(&(self.loudness_db.len() as u32).to_le_bytes());
         out.resize(HEADER_BYTES, 0);
         for series in [
             &self.power,
@@ -212,6 +221,12 @@ impl Analysis {
             out.extend(src.iter().map(|v| q8(*v)));
         }
         pad4(&mut out);
+        out.extend(
+            self.loudness_db
+                .iter()
+                .map(|v| (-2.0 * v).round().clamp(0.0, 255.0) as u8),
+        );
+        pad4(&mut out);
         out
     }
 
@@ -248,7 +263,9 @@ impl Analysis {
         } else {
             accents_end
         };
-        if bytes.len() < mids_end {
+        let loud_start = mids_end.div_ceil(4) * 4;
+        let loud = if version >= 4 { u32_at(60) as usize } else { 0 };
+        if bytes.len() < mids_end || (loud > 0 && bytes.len() < loud_start + loud) {
             return None;
         }
         let series = |i: usize| -> Vec<f32> {
@@ -321,6 +338,14 @@ impl Analysis {
             duration_ms: u32_at(44),
             accents,
             stems_until_ms: if version >= 2 { u32_at(56) } else { 0 },
+            loudness_db: if loud > 0 {
+                bytes[loud_start..loud_start + loud]
+                    .iter()
+                    .map(|v| -f32::from(*v) / 2.0)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             pipeline_version: u32_at(48),
         })
     }
@@ -377,6 +402,7 @@ mod tests {
                 track_scale: 0.8,
             },
             stems_until_ms: 900,
+            loudness_db: vec![-12.5, -60.0, -200.0],
             pipeline_version: PIPELINE_VERSION,
         };
         let bytes = a.encode();
@@ -402,7 +428,21 @@ mod tests {
         assert_eq!(b.stems_until_ms, 900);
         assert!((b.low_mid[1] - 0.6).abs() < 0.01);
         assert!((b.upper_mid[0] - 0.9).abs() < 0.01);
+        assert_eq!(b.loudness_db, vec![-12.5, -60.0, -127.5]);
         assert_eq!(b.pipeline_version, PIPELINE_VERSION);
+    }
+
+    /// v3 文件（没有绝对响度）照样读，响度为空。
+    #[test]
+    fn reads_version_3_files_without_loudness() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fushi/test/media/music/analysis/fixtures/golden_v3.fma");
+        let a = Analysis::decode(&std::fs::read(path).unwrap()).unwrap();
+        let g = golden();
+        assert_eq!(a.pipeline_version, 3);
+        assert_eq!(a.beats_ms, g.beats_ms);
+        assert_eq!(a.low_mid, g.low_mid);
+        assert!(a.loudness_db.is_empty());
     }
 
     /// v1 文件（没有重音段）照样读：重音按中性值补，管线版本如实读回（调用方据此判要补算）。
@@ -472,6 +512,7 @@ mod tests {
                 track_scale: 0.75,
             },
             stems_until_ms: 0,
+            loudness_db: vec![-12.0, -60.5],
             pipeline_version: PIPELINE_VERSION,
         }
     }

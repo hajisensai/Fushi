@@ -357,7 +357,7 @@ class AppleMusicOutputBackend implements MusicExternalQueueBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     // [startAt] 不支持（能力表里 `startAt: false`）：引擎对这类曲目不传。
@@ -381,7 +381,7 @@ class AppleMusicOutputBackend implements MusicExternalQueueBackend {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async {
     _next = _station == null ? next : null;
   }

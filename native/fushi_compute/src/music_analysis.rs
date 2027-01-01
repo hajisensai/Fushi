@@ -8,6 +8,8 @@
 //! 每一步做完把完整结果原子写到调用方给的路径（Dart 整份读进来按偏移切 TypedData，逐帧取值不跨 FFI）。
 //! 解码不在这里：Dart 经统一 FFmpeg 后端把音轨解成 44.1 kHz 立体声 s16le 临时文件再提交（[pcm]）。
 //!
+//! 歌曲衔接的选点（[mix_plan]）也在这里：两首的结果文件进、一个衔接方案出（[ffc_mana_plan_transition]）。
+//!
 //! 模型（Beat This! / htdemucs，[models]）是可选下载项：没配置时只跑 DSP 退路（[pipeline]）。
 
 pub(crate) mod accents;
@@ -16,6 +18,8 @@ pub(crate) mod drums;
 pub(crate) mod features;
 pub(crate) mod fft;
 pub(crate) mod format;
+pub(crate) mod mix_plan;
+pub(crate) mod mix_profile;
 pub(crate) mod models;
 pub(crate) mod pcm;
 pub(crate) mod pipeline;
@@ -61,6 +65,8 @@ pub const SUBMIT_URGENT: u32 = 1;
 pub const SUBMIT_DELETE_INPUT: u32 = 2;
 /// 提交标志：只跑 DSP（不用模型）。
 pub const SUBMIT_DSP_ONLY: u32 = 4;
+/// 提交标志：输入是 22.05 kHz 单声道 s16le（默认是 44.1 kHz 立体声）；这种输入不跑 htdemucs。
+pub const SUBMIT_MONO_22K: u32 = 8;
 
 /// 取消：令牌不在队列里也不在跑。
 pub const STATUS_UNKNOWN_TOKEN: i32 = 1;
@@ -184,9 +190,18 @@ fn run_job(
     models: &ModelPaths,
     sink: &mut dyn Sink,
 ) -> Result<Analysis, String> {
-    let pcm = pcm::read_s16le_stereo(pcm_path)
-        .map_err(|e| format!("read {}: {e}", pcm_path.display()))?;
-    if pcm.len() == 0 {
+    let read_error = |e: std::io::Error| format!("read {}: {e}", pcm_path.display());
+    let stereo;
+    let input = if flags & SUBMIT_MONO_22K != 0 {
+        pcm::PcmInput::Mono(pcm::read_s16le_mono(pcm_path).map_err(read_error)?)
+    } else {
+        stereo = pcm::read_s16le_stereo(pcm_path).map_err(read_error)?;
+        pcm::PcmInput::Stereo(&stereo)
+    };
+    if match &input {
+        pcm::PcmInput::Mono(m) => m.is_empty(),
+        pcm::PcmInput::Stereo(p) => p.len() == 0,
+    } {
         return Err("empty pcm".into());
     }
     let models = if flags & SUBMIT_DSP_ONLY != 0 {
@@ -194,7 +209,7 @@ fn run_job(
     } else {
         models.clone()
     };
-    pipeline::analyze(&pcm, &models, read_prior(out), sink)
+    pipeline::analyze(input, &models, read_prior(out), sink)
 }
 
 fn worker_loop() {
@@ -339,7 +354,7 @@ pub unsafe extern "C" fn ffc_mana_configure(
     })
 }
 
-/// 提交一首：`pcm_path` 是 44.1 kHz 立体声 s16le raw 文件，结果写到 `out_path`（已有结果里由模型算出的
+/// 提交一首：`pcm_path` 是 44.1 kHz 立体声 s16le raw 文件（带 [SUBMIT_MONO_22K] 时是 22.05 kHz 单声道），结果写到 `out_path`（已有结果里由模型算出的
 /// 部分保留、只补缺的那一步）。之后必有一个带 `token` 的 DONE / FAILED / CANCELLED 事件。
 ///
 /// # Safety
@@ -454,6 +469,37 @@ pub unsafe extern "C" fn ffc_mana_analyze_file(
                 status::IO_ERROR
             }
         }
+    })
+}
+
+/// 两首歌之间的衔接方案（歌曲衔接「智能衔接」）：读两份结果文件（[ffc_mana_submit] 写的），同步算出从前一首的哪里
+/// 离开、后一首的哪里进来（[mix_plan]）。不可信 / 条件不够时也返回成功，`tier` 为普通交叉淡入并带原因。
+///
+/// `from_duration_ms`：播放器报的前一首时长（0 = 不知道，不核对）；与分析覆盖的时长对不上就不选点。
+/// `fallback_ms`：设置里的交叉淡入长度（裁静音那一级用它当重叠长度）。
+///
+/// 结果文件读不了 / 布局不认识：[status::IO_ERROR]。
+///
+/// # Safety
+/// 两个路径非空、NUL 结尾 UTF-8；`out` 非空且可写。
+#[no_mangle]
+pub unsafe extern "C" fn ffc_mana_plan_transition(
+    from_path: *const c_char,
+    to_path: *const c_char,
+    from_duration_ms: u32,
+    fallback_ms: u32,
+    out: *mut mix_plan::FfcManaMixPlan,
+) -> i32 {
+    guard(|| {
+        let (Some(from), Some(to), false) = (opt_path(from_path), opt_path(to_path), out.is_null())
+        else {
+            return status::NULL_ARGUMENT;
+        };
+        let (Some(from), Some(to)) = (read_prior(&from), read_prior(&to)) else {
+            return status::IO_ERROR;
+        };
+        out.write(mix_plan::plan(&from, &to, from_duration_ms, fallback_ms));
+        status::OK
     })
 }
 

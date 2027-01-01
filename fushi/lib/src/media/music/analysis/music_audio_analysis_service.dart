@@ -2,7 +2,8 @@
 /// 「补齐」轨道 A2）。
 ///
 /// 分工（「Rust 胖核心、Flutter 薄 UI」）：
-/// - **解码**走统一 FFmpeg 后端（[resolveFfmpegBackend]），把音轨解成 44.1 kHz 立体声 s16le 临时 raw 文件；
+/// - **解码**走统一 FFmpeg 后端（[resolveFfmpegBackend]），把音轨解成 s16le 临时 raw 文件（跑分离时 44.1 kHz 立体声，
+///   否则 22.05 kHz 单声道）；
 /// - **分析**在 native/fushi_compute 的 `ffc_mana_*` 引擎（Rust 工作线程）：DSP 总跑，Beat This! / htdemucs
 ///   模型下载了才跑，每一步写一次完整的 `.fma` 结果并发事件；
 /// - **这里**只排队（正在播的那首插队、队列预取在后）、管缓存文件名、把事件折成每首一个
@@ -10,6 +11,8 @@
 ///
 /// 一次只有一首在引擎里（解码出的临时 PCM 不堆积）；加急请求会把正在跑的预取任务取消、排回队尾
 /// （引擎已写出的阶段性结果留着，下次只补缺的那一步）。
+///
+/// 使用者有两个：全屏歌词动画（要全部）与智能衔接（只要节拍与响度，[MusicAnalysisDepth.rhythm]）。
 ///
 /// 不接宿主 / 页面：调用方（歌词动画宿主）拿 [analyze] 的 listenable，把 `snapshot.audio` 交给
 /// `LyricVisualizerContext.audio`。
@@ -76,6 +79,15 @@ class MusicAudioAnalysisTarget {
 
   @override
   int get hashCode => identity.hashCode;
+}
+
+/// 一个使用者要分析到哪一步。
+enum MusicAnalysisDepth {
+  /// 响度、频段、节拍（Beat This! 装了就用它）；**不**为它跑 htdemucs 分离。歌曲衔接选点用。
+  rhythm,
+
+  /// 本机能做的全部（含鼓 / 人声分离）。全屏歌词动画用。
+  full,
 }
 
 /// 一首的分析状态。
@@ -284,11 +296,13 @@ class _NativeEngine implements MusicAudioAnalysisEngine {
   String? takeLastError() => _b.takeLastError();
 }
 
-/// 把一首解成 44.1 kHz 立体声 s16le raw 文件。失败抛 [MusicAnalysisDecodeException]。
+/// 把一首解成 44.1 kHz 立体声 s16le raw 文件；`mono22k` = 22.05 kHz 单声道（不跑分离时用，临时文件与内存
+/// 都只有四分之一）。失败抛 [MusicAnalysisDecodeException]。
 abstract interface class MusicAnalysisPcmDecoder {
   Future<void> decode({
     required String input,
     required String output,
+    required bool mono22k,
     int? startMs,
     int? durationMs,
   });
@@ -320,6 +334,7 @@ class FfmpegMusicAnalysisPcmDecoder implements MusicAnalysisPcmDecoder {
   static List<String> argsFor({
     required String input,
     required String output,
+    required bool mono22k,
     int? startMs,
     int? durationMs,
   }) {
@@ -345,9 +360,9 @@ class FfmpegMusicAnalysisPcmDecoder implements MusicAnalysisPcmDecoder {
       '-sn',
       '-dn',
       '-ac',
-      '2',
+      mono22k ? '1' : '2',
       '-ar',
-      '44100',
+      mono22k ? '22050' : '44100',
       '-f',
       's16le',
       output,
@@ -358,6 +373,7 @@ class FfmpegMusicAnalysisPcmDecoder implements MusicAnalysisPcmDecoder {
   Future<void> decode({
     required String input,
     required String output,
+    required bool mono22k,
     int? startMs,
     int? durationMs,
   }) async {
@@ -365,6 +381,7 @@ class FfmpegMusicAnalysisPcmDecoder implements MusicAnalysisPcmDecoder {
       argsFor(
         input: input,
         output: output,
+        mono22k: mono22k,
         startMs: startMs,
         durationMs: durationMs,
       ),
@@ -416,6 +433,10 @@ class _Request {
   String? outPath;
   String? pcmPath;
   bool cancelRequested = false;
+
+  /// 这一趟按哪个深度跑（开跑时定）、会不会跑分离。
+  MusicAnalysisDepth depth = MusicAnalysisDepth.rhythm;
+  bool separates = false;
 }
 
 /// 配给引擎的两个模型文件（没装为 null）与跑它们的运行时。
@@ -525,12 +546,13 @@ class MusicAudioAnalysisService {
   /// 本机可用模型对应的结果 flags（配置成功后才非 0）。
   int _wantedFlags = 0;
 
-  /// 这份结果在本机算完了吗（引擎没起来时只看 flags）。
-  bool _complete(MusicAudioAnalysis a) => musicAudioAnalysisComplete(
-    a,
-    _wantedFlags,
-    pipelineVersion: _engine?.pipelineVersion ?? a.pipelineVersion,
-  );
+  /// 这份结果按 [depth] 在本机算完了吗（引擎没起来时只看 flags）。
+  bool _complete(MusicAudioAnalysis a, MusicAnalysisDepth depth) =>
+      musicAudioAnalysisComplete(a, switch (depth) {
+        MusicAnalysisDepth.rhythm =>
+          _wantedFlags & MusicAudioAnalysisFlags.beatsModel,
+        MusicAnalysisDepth.full => _wantedFlags,
+      }, pipelineVersion: _engine?.pipelineVersion ?? a.pipelineVersion);
 
   final Map<String, ValueNotifier<MusicAudioAnalysisSnapshot>> _notifiers =
       <String, ValueNotifier<MusicAudioAnalysisSnapshot>>{};
@@ -570,12 +592,25 @@ class MusicAudioAnalysisService {
   // ---------------------------------------------------------------------------
 
   /// 每个使用者（页面 / 播放器等，按对象身份认）此刻还要哪几首（[MusicAudioAnalysisTarget
-  /// .identity]）。引擎与队列是全应用一份，取消只能按「没有任何使用者还要」判，不能按其中
+  /// .identity]）、各要到哪一步。引擎与队列是全应用一份，取消只能按「没有任何使用者还要」判，不能按其中
   /// 一个使用者的名单判（BUG-7030）。
-  final Map<Object, Set<String>> _wants = Map<Object, Set<String>>.identity();
+  final Map<Object, Map<String, MusicAnalysisDepth>> _wants =
+      Map<Object, Map<String, MusicAnalysisDepth>>.identity();
+
+  /// 所有使用者里要得最深的；没人要为 null。
+  MusicAnalysisDepth? _wantedDepth(MusicAudioAnalysisTarget target) {
+    MusicAnalysisDepth? deepest;
+    for (final Map<String, MusicAnalysisDepth> w in _wants.values) {
+      final MusicAnalysisDepth? d = w[target.identity];
+      if (d != null && (deepest == null || d.index > deepest.index)) {
+        deepest = d;
+      }
+    }
+    return deepest;
+  }
 
   bool _isWanted(MusicAudioAnalysisTarget target) =>
-      _wants.values.any((Set<String> ids) => ids.contains(target.identity));
+      _wantedDepth(target) != null;
 
   /// [owner] 要这首的分析：已有完整结果直接 ready；否则排队（[urgent] 插队，正在跑的预取让路）。
   /// 返回这首的快照 listenable（同一首多次调用返回同一个）。不再要时用 [retainOnly]。
@@ -583,10 +618,11 @@ class MusicAudioAnalysisService {
     MusicAudioAnalysisTarget target, {
     required Object owner,
     bool urgent = true,
+    MusicAnalysisDepth depth = MusicAnalysisDepth.full,
   }) {
-    (_wants[owner] ??= <String>{}).add(target.identity);
+    (_wants[owner] ??= <String, MusicAnalysisDepth>{})[target.identity] = depth;
     final ValueNotifier<MusicAudioAnalysisSnapshot> n = _notifierFor(target);
-    unawaited(_request(target, n, urgent: urgent));
+    unawaited(_request(target, n, urgent: urgent, depth: depth));
     return n;
   }
 
@@ -606,8 +642,10 @@ class MusicAudioAnalysisService {
     if (keep.isEmpty) {
       _wants.remove(owner);
     } else {
-      _wants[owner] = <String>{
-        for (final MusicAudioAnalysisTarget t in keep) t.identity,
+      final Map<String, MusicAnalysisDepth>? had = _wants[owner];
+      _wants[owner] = <String, MusicAnalysisDepth>{
+        for (final MusicAudioAnalysisTarget t in keep)
+          t.identity: had?[t.identity] ?? MusicAnalysisDepth.full,
       };
     }
     _pending.removeWhere((_Request r) {
@@ -616,7 +654,28 @@ class MusicAudioAnalysisService {
       return true;
     });
     final _Request? a = _active;
-    if (a != null && !_isWanted(a.target)) _cancelActive(a);
+    if (a == null) return;
+    final MusicAnalysisDepth? depth = _wantedDepth(a.target);
+    // 没人要了；或者只剩要节拍的、却正在跑分离（几分钟的计算）：停下，后者随即按浅的重排。
+    if (depth == null || (a.separates && depth == MusicAnalysisDepth.rhythm)) {
+      _cancelActive(a);
+    }
+  }
+
+  /// [target] 的结果文件路径；文件不在 / 不是普通文件为 null。
+  Future<String?> resultPath(MusicAudioAnalysisTarget target) =>
+      _outPathFor(target);
+
+  /// 磁盘上已有按 [depth] 算完的结果（不触发分析）。
+  Future<bool> hasResult(
+    MusicAudioAnalysisTarget target,
+    MusicAnalysisDepth depth,
+  ) async {
+    if (!await _ensureStarted()) return false;
+    final String? path = await _outPathFor(target);
+    if (path == null) return false;
+    final MusicAudioAnalysis? a = await _readResult(path);
+    return a != null && _complete(a, depth);
   }
 
   /// 当前快照（没请求过为 idle）。
@@ -662,8 +721,9 @@ class MusicAudioAnalysisService {
     MusicAudioAnalysisTarget target,
     ValueNotifier<MusicAudioAnalysisSnapshot> n, {
     required bool urgent,
+    required MusicAnalysisDepth depth,
   }) async {
-    // 已在排队 / 在跑：只升级优先级。
+    // 已在排队 / 在跑：只升级优先级（要得更深的由 [_pump] 开跑时看、或这一趟做完后接着补）。
     final _Request? active = _active;
     if (active != null && active.target == target) {
       active.urgent = active.urgent || urgent;
@@ -689,7 +749,7 @@ class MusicAudioAnalysisService {
     final MusicAudioAnalysis? have = n.value.audio;
     if (n.value.phase == MusicAudioAnalysisPhase.ready &&
         have != null &&
-        _complete(have)) {
+        _complete(have, depth)) {
       return;
     }
     final String? out = await _outPathFor(target);
@@ -699,7 +759,7 @@ class MusicAudioAnalysisService {
     }
     final MusicAudioAnalysis? cached = await _readResult(out);
     if (cached != null) {
-      final bool complete = _complete(cached);
+      final bool complete = _complete(cached, depth);
       n.value = n.value.copyWith(
         phase: complete ? MusicAudioAnalysisPhase.ready : n.value.phase,
         audio: cached,
@@ -947,9 +1007,14 @@ class MusicAudioAnalysisService {
       final int token = _nextToken++;
       final String pcm = p.join(tmp.path, 'mana_${_tempTag}_$token.s16le');
       req.pcmPath = pcm;
+      req.depth = _wantedDepth(req.target) ?? MusicAnalysisDepth.rhythm;
+      req.separates =
+          req.depth == MusicAnalysisDepth.full && _configured?.htdemucs != null;
+      final bool mono22k = !req.separates;
       await _decoder.decode(
         input: req.target.path,
         output: pcm,
+        mono22k: mono22k,
         startMs: req.target.cueStartMs,
         durationMs: req.target.durationMs,
       );
@@ -966,6 +1031,7 @@ class MusicAudioAnalysisService {
         outPath: req.outPath!,
         flags:
             FfcManaSubmitFlags.deleteInput |
+            (mono22k ? FfcManaSubmitFlags.mono22k : 0) |
             (req.urgent ? FfcManaSubmitFlags.urgent : 0),
       );
       if (failed != null) {
@@ -997,22 +1063,29 @@ class MusicAudioAnalysisService {
     if (cancelled) {
       // 到取消真正落地这一刻还有人要（给加急的让路，或取消途中又有人要了）：排回去再跑。
       if (_isWanted(req.target)) {
-        req
-          ..token = null
-          ..cancelRequested = false;
-        req.notifier.value = req.notifier.value.copyWith(
-          phase: MusicAudioAnalysisPhase.queued,
-          clearStage: true,
-          progress: 0,
-        );
-        if (req.urgent) {
-          _pending.addFirst(req);
-        } else {
-          _pending.addLast(req);
-        }
-      } else {
-        _setIdleUnlessDone(req);
+        _requeueActive(req);
+        return;
       }
+      _setIdleUnlessDone(req);
+    }
+    unawaited(_pump());
+  }
+
+  /// 正在跑的那首排回去再跑一趟。
+  void _requeueActive(_Request req) {
+    if (_active == req) _active = null;
+    req
+      ..token = null
+      ..cancelRequested = false;
+    req.notifier.value = req.notifier.value.copyWith(
+      phase: MusicAudioAnalysisPhase.queued,
+      clearStage: true,
+      progress: 0,
+    );
+    if (req.urgent) {
+      _pending.addFirst(req);
+    } else {
+      _pending.addLast(req);
     }
     unawaited(_pump());
   }
@@ -1053,6 +1126,12 @@ class MusicAudioAnalysisService {
       case FfcManaEventKind.done:
         unawaited(() async {
           await _reload(req);
+          final MusicAnalysisDepth? wanted = _wantedDepth(req.target);
+          if (wanted != null && wanted.index > req.depth.index) {
+            // 跑的时候又有人要得更深：接着补那一步。
+            _requeueActive(req);
+            return;
+          }
           req.notifier.value = req.notifier.value.copyWith(
             phase: MusicAudioAnalysisPhase.ready,
             clearStage: true,

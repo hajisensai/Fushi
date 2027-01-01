@@ -99,6 +99,64 @@ abstract final class FfcManaSubmitFlags {
 
   /// 只跑 DSP。
   static const int dspOnly = 4;
+
+  /// 输入是 22.05 kHz 单声道 s16le（默认 44.1 kHz 立体声）；这种输入不跑 htdemucs。
+  static const int mono22k = 8;
+}
+
+/// 衔接方案的级别（与 native `mix_plan::TIER_*` 一致）。
+abstract final class FfcManaMixTier {
+  static const int beatmatched = 1;
+  static const int bar = 2;
+  static const int ownFade = 3;
+  static const int trim = 4;
+
+  /// 没有有把握的点：照设置做普通交叉淡入，原因见 [FfcManaMixResult.reason]。
+  static const int plain = 5;
+}
+
+/// 退回普通交叉淡入的原因（与 native `mix_plan::REASON_*` 一致）。
+abstract final class FfcManaMixReason {
+  static const int none = 0;
+
+  /// 分析结果不全（旧布局 / 分离还在跑 / 整首静音）。
+  static const int incomplete = 1;
+  static const int tooShort = 2;
+  static const int tooLong = 3;
+
+  /// 分析的时长与播放器报的对不上。
+  static const int durationMismatch = 4;
+
+  /// 没有有把握的衔接点。
+  static const int noPoint = 5;
+}
+
+/// [FushiComputeMusicAnalysis.planTransition] 的结果；时间是各自曲目内的毫秒。
+typedef FfcManaMixResult = ({
+  int tier,
+  int reason,
+  int exitMs,
+  int entryMs,
+  int overlapMs,
+  int fadeInMs,
+  bool keepTail,
+});
+
+final class _MixPlanStruct extends Struct {
+  @Uint32()
+  external int tier;
+  @Uint32()
+  external int reason;
+  @Uint32()
+  external int exitMs;
+  @Uint32()
+  external int entryMs;
+  @Uint32()
+  external int overlapMs;
+  @Uint32()
+  external int fadeInMs;
+  @Uint32()
+  external int keepTail;
 }
 
 /// `ffc_mana_cancel` 的非错误结果（错误码见 `FfiStatus.computeMana*`）。
@@ -144,6 +202,22 @@ typedef _CancelC = Int32 Function(Uint64);
 typedef _CancelDart = int Function(int);
 typedef _AnalyzeC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Uint32);
 typedef _AnalyzeDart = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
+typedef _PlanC =
+    Int32 Function(
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Uint32,
+      Uint32,
+      Pointer<_MixPlanStruct>,
+    );
+typedef _PlanDart =
+    int Function(
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      int,
+      int,
+      Pointer<_MixPlanStruct>,
+    );
 typedef _LastErrorC = Int32 Function(Pointer<Pointer<Uint8>>, Pointer<Size>);
 typedef _LastErrorDart = int Function(Pointer<Pointer<Uint8>>, Pointer<Size>);
 
@@ -184,6 +258,10 @@ class FushiComputeMusicAnalysis {
         'ffc_mana_analyze_file',
         (String s) => lib.library.lookupFunction<_AnalyzeC, _AnalyzeDart>(s),
       ),
+      _plan = NativeFn(
+        'ffc_mana_plan_transition',
+        (String s) => lib.library.lookupFunction<_PlanC, _PlanDart>(s),
+      ),
       _lastError = NativeFn(
         'ffc_mana_last_error',
         (String s) =>
@@ -198,6 +276,7 @@ class FushiComputeMusicAnalysis {
   final NativeFn<_SubmitDart> _submit;
   final NativeFn<_CancelDart> _cancel;
   final NativeFn<_AnalyzeDart> _analyze;
+  final NativeFn<_PlanDart> _plan;
   final NativeFn<_LastErrorDart> _lastError;
 
   static FushiComputeMusicAnalysis? _instance;
@@ -270,7 +349,7 @@ class FushiComputeMusicAnalysis {
     ),
   );
 
-  /// 提交一首（[pcmPath] 是 44.1 kHz 立体声 s16le raw；结果写 [outPath]）。之后必有一个带 [token] 的
+  /// 提交一首（[pcmPath] 是 44.1 kHz 立体声 s16le raw，带 [FfcManaSubmitFlags.mono22k] 时是 22.05 kHz 单声道；结果写 [outPath]）。之后必有一个带 [token] 的
   /// done / failed / cancelled 事件。成功返回 null，失败返回带 `ffc_last_error` 原因的失败（不会再有事件）。
   NativeCallException? submit({
     required int token,
@@ -309,6 +388,39 @@ class FushiComputeMusicAnalysis {
       ),
     ),
   );
+
+  /// 两首歌之间的衔接方案：读两份 `.fma`（几百 KB）并选点，毫秒级；不在 UI isolate 上调。
+  ///
+  /// [fromDurationMs] = 播放器报的前一首时长（0 = 不核对）；[fallbackMs] = 设置里的交叉淡入长度。结果文件
+  /// 读不了抛 [NativeCallException]。
+  FfcManaMixResult planTransition({
+    required String fromPath,
+    required String toPath,
+    required int fromDurationMs,
+    required int fallbackMs,
+  }) => using((Arena arena) {
+    final Pointer<_MixPlanStruct> out = arena<_MixPlanStruct>();
+    _lib.calls.check(
+      _plan,
+      (f) => f(
+        fromPath.toNativeUtf8(allocator: arena),
+        toPath.toNativeUtf8(allocator: arena),
+        fromDurationMs,
+        fallbackMs,
+        out,
+      ),
+    );
+    final _MixPlanStruct p = out.ref;
+    return (
+      tier: p.tier,
+      reason: p.reason,
+      exitMs: p.exitMs,
+      entryMs: p.entryMs,
+      overlapMs: p.overlapMs,
+      fadeInMs: p.fadeInMs,
+      keepTail: p.keepTail != 0,
+    );
+  });
 
   /// 引擎最近一条错误。
   String? takeLastError() {

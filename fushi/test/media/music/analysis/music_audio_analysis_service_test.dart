@@ -55,7 +55,7 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
   @override
   Stream<FfcManaEvent> get events => controller.stream;
   @override
-  int get pipelineVersion => 3;
+  int get pipelineVersion => 4;
   @override
   NativeCallException? start() => null;
   @override
@@ -106,16 +106,19 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
 
 class _FakeDecoder implements MusicAnalysisPcmDecoder {
   final List<String> inputs = <String>[];
+  final List<bool> mono = <bool>[];
   bool fail = false;
 
   @override
   Future<void> decode({
     required String input,
     required String output,
+    required bool mono22k,
     int? startMs,
     int? durationMs,
   }) async {
     inputs.add(input);
+    mono.add(mono22k);
     if (fail) throw MusicAnalysisDecodeException(input, 'bad file');
     await File(output).writeAsBytes(<int>[0, 0, 0, 0]);
   }
@@ -521,7 +524,7 @@ void main() {
         musicAudioAnalysisComplete(
           whole,
           MusicAudioAnalysisFlags.beatsModel,
-          pipelineVersion: 3,
+          pipelineVersion: 4,
         ),
         isTrue,
       );
@@ -529,7 +532,7 @@ void main() {
         musicAudioAnalysisComplete(
           whole,
           MusicAudioAnalysisFlags.beatsModel,
-          pipelineVersion: 4,
+          pipelineVersion: 5,
         ),
         isFalse,
       );
@@ -546,7 +549,7 @@ void main() {
         musicAudioAnalysisComplete(
           partial,
           MusicAudioAnalysisFlags.beatsModel,
-          pipelineVersion: 3,
+          pipelineVersion: 4,
         ),
         isFalse,
       );
@@ -588,7 +591,7 @@ void main() {
         (MusicAudioAnalysisSnapshot v) =>
             v.phase == MusicAudioAnalysisPhase.ready,
       );
-      expect(v.audio!.formatVersion, 3);
+      expect(v.audio!.formatVersion, 4);
       expect(v.audio!.hasBeatAccents, isTrue);
       await s.dispose();
     },
@@ -634,10 +637,110 @@ void main() {
     await s.dispose();
   });
 
+  group('分析深度（歌曲衔接只要节拍，不跑分离）', () {
+    void install(List<MusicAnalysisModelFile> files) {
+      final Directory models = Directory(p.join(root.path, 'models'))
+        ..createSync(recursive: true);
+      for (final MusicAnalysisModelFile f in files) {
+        File(p.join(models.path, f.fileName)).openSync(mode: FileMode.write)
+          ..truncateSync(f.expectedBytes)
+          ..closeSync();
+      }
+    }
+
+    const int beats = MusicAudioAnalysisFlags.beatsModel;
+    const int all =
+        MusicAudioAnalysisFlags.beatsModel |
+        MusicAudioAnalysisFlags.drumsModel |
+        MusicAudioAnalysisFlags.vocalModel;
+    const List<MusicAnalysisModelFile> both = <MusicAnalysisModelFile>[
+      kMusicBeatThisModel,
+      kMusicHtdemucsModel,
+    ];
+
+    test('rhythm：低规格解码、不带分离；有拍点模型的结果就算完', () async {
+      install(both);
+      final MusicAudioAnalysisService s = service();
+      final MusicAudioAnalysisTarget t = track('r');
+      expect(await s.hasResult(t, MusicAnalysisDepth.rhythm), isFalse);
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        t,
+        owner: _me,
+        depth: MusicAnalysisDepth.rhythm,
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      expect(decoder.mono.single, isTrue);
+      expect(
+        engine.submits.single.flags & FfcManaSubmitFlags.mono22k,
+        isNonZero,
+      );
+      await engine.finish(engine.submits.single, _withFlags(beats));
+      await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      expect(engine.submits, hasLength(1));
+      expect(await s.hasResult(t, MusicAnalysisDepth.rhythm), isTrue);
+      expect(await s.hasResult(t, MusicAnalysisDepth.full), isFalse);
+
+      // 打开全屏歌词动画：在这份结果上补分离。
+      final ValueListenable<MusicAudioAnalysisSnapshot> l2 = s.analyze(
+        t,
+        owner: 'page',
+      );
+      await _until(l2, (_) => engine.submits.length == 2);
+      expect(decoder.mono.last, isFalse);
+      expect(engine.submits.last.flags & FfcManaSubmitFlags.mono22k, 0);
+      await engine.finish(engine.submits.last, _withFlags(all));
+      await _until(l2, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      await s.dispose();
+    });
+
+    test('正在跑 rhythm 时又要 full：做完接着补', () async {
+      install(both);
+      final MusicAudioAnalysisService s = service();
+      final MusicAudioAnalysisTarget t = track('up');
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        t,
+        owner: _me,
+        depth: MusicAnalysisDepth.rhythm,
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      s.analyze(t, owner: 'page');
+      await engine.finish(engine.submits.single, _withFlags(beats));
+      await _until(l, (_) => engine.submits.length == 2);
+      expect(decoder.mono, <bool>[true, false]);
+      await engine.finish(engine.submits.last, _withFlags(all));
+      await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      expect(engine.submits, hasLength(2));
+      await s.dispose();
+    });
+
+    test('正在跑分离、要它的人走了只剩 rhythm：停下，按浅的重跑', () async {
+      install(both);
+      final MusicAudioAnalysisService s = service();
+      final MusicAudioAnalysisTarget t = track('down');
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        t,
+        owner: 'page',
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      s.analyze(t, owner: _me, depth: MusicAnalysisDepth.rhythm);
+      await _settle();
+      expect(engine.cancels, isEmpty);
+      s.retainOnly('page', const <MusicAudioAnalysisTarget>{});
+      expect(engine.cancels, <int>[engine.submits.single.token]);
+      engine.emit(FfcManaEventKind.cancelled, engine.submits.single.token);
+      await _until(l, (_) => engine.submits.length == 2);
+      expect(decoder.mono.last, isTrue);
+      await engine.finish(engine.submits.last, _withFlags(beats));
+      await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      await s.dispose();
+    });
+  });
+
   test('ffmpeg arguments decode 44.1 kHz stereo s16le, capped length', () {
     final List<String> args = FfmpegMusicAnalysisPcmDecoder.argsFor(
       input: 'in.flac',
       output: 'out.raw',
+      mono22k: false,
       startMs: 1500,
       durationMs: 200000,
     );
@@ -658,7 +761,9 @@ void main() {
     final List<String> whole = FfmpegMusicAnalysisPcmDecoder.argsFor(
       input: 'in.flac',
       output: 'out.raw',
+      mono22k: true,
     );
+    expect(whole, containsAllInOrder(<String>['-ac', '1', '-ar', '22050']));
     expect(whole, isNot(contains('-ss')));
     expect(whole, containsAllInOrder(<String>['-t', '1200.000']));
   });

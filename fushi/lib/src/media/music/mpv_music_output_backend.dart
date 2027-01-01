@@ -432,6 +432,9 @@ MusicOutputRecovery musicOutputRecoveryOf({
 /// mpv 打不开音频输出时打的那一行（`player/audio.c`）。
 const String _kAoInitFailure = 'Could not open/initialize audio device';
 
+/// 交叉淡入进来的一首：从曲内 [startAt] 起、淡入 [length]。
+typedef _FadeIn = ({Duration length, Duration startAt});
+
 class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   /// [initialProperties] 在第一次下发设置前写一次，且之后的设置不会覆盖其中的键
   /// （测试用 `ao=null` 免得真出声）。
@@ -590,7 +593,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   Duration _entryStart = Duration.zero;
 
   /// 当前这一项加载时用掉的交叉淡入长度（重开时要重新装上）。
-  ({String trackUid, Duration length})? _loadedFadeIn;
+  ({String trackUid, _FadeIn fade})? _loadedFadeIn;
 
   /// 当前这一项是否真的出过声（收到过 `audio-pts`：mpv 只在音频输出已在播时才给这个
   /// 属性）。AO 打不开时 mpv 先报 `eof-reached` 再送出报错日志（实测顺序），没出过声的
@@ -601,8 +604,8 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   /// 关着时 `af` 一概不碰。
   bool _crossfadeFilters = false;
 
-  /// 交叉淡入进来的曲目 → 加载时的淡入长度（on_load 钩子取走）。
-  final Map<String, Duration> _fadeInFor = <String, Duration>{};
+  /// 交叉淡入进来的曲目 → 加载时的淡入（on_load 钩子取走）。
+  final Map<String, _FadeIn> _fadeInFor = <String, _FadeIn>{};
 
   /// 加载时装了交叉淡入滤镜的曲目。
   final Set<String> _filteredUids = <String>{};
@@ -774,18 +777,20 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     );
     if (index == null || index < 0 || index >= _mpvItems.length) return;
     final MusicPlayItem item = _mpvItems[index];
-    final Duration? fadeIn = _fadeInFor.remove(item.trackUid);
+    final _FadeIn? fadeIn = _fadeInFor.remove(item.trackUid);
     _loadedFadeIn = fadeIn == null
         ? null
-        : (trackUid: item.trackUid, length: fadeIn);
+        : (trackUid: item.trackUid, fade: fadeIn);
     if (_crossfadeFilters) {
       await native.setProperty(
         'file-local-options/af',
         musicComposeAf(<String?>[
           musicAudioEffectsAf(_settings.effects),
           musicCrossfadeAf(
-            fadeIn: fadeIn ?? Duration.zero,
-            originSeconds: _originSeconds(item),
+            fadeIn: fadeIn?.length ?? Duration.zero,
+            originSeconds:
+                _originSeconds(item) +
+                (fadeIn?.startAt ?? Duration.zero).inMicroseconds / 1e6,
           ),
         ]),
       );
@@ -930,7 +935,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async {
     _refetched.clear();
@@ -1156,7 +1161,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async {
     final int nextGen = ++_nextGen;
     _cancelNextRefresh();
@@ -1638,9 +1643,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     // 起点随加载下发（同断点续播），不先从头出声再跳。
     _pendingStart = at > Duration.zero ? (item: audible, at: at) : null;
     _entryStart = at > Duration.zero ? at : Duration.zero;
-    final ({String trackUid, Duration length})? fadeIn = _loadedFadeIn;
+    final ({String trackUid, _FadeIn fade})? fadeIn = _loadedFadeIn;
     if (!_entryProducedAudio && fadeIn?.trackUid == audible.trackUid) {
-      _fadeInFor[audible.trackUid] = fadeIn!.length;
+      _fadeInFor[audible.trackUid] = fadeIn!.fade;
     }
     try {
       // 预载（交叉淡入的下一首）/ 用户已暂停的：重开后仍然不出声。
@@ -1978,9 +1983,10 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   Future<void> openIncoming(
     MusicPlayItem item, {
     required Duration fadeIn,
+    Duration startAt = Duration.zero,
   }) async {
-    _fadeInFor[item.trackUid] = fadeIn;
-    await openPair(item, null, play: false);
+    _fadeInFor[item.trackUid] = (length: fadeIn, startAt: startAt);
+    await openPair(item, null, play: false, startAt: startAt);
   }
 
   @override

@@ -68,8 +68,7 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart
         MusicAudioAnalysisService,
         MusicAudioAnalysisSnapshot,
         MusicAudioAnalysisTarget;
-import 'package:fushi/src/media/music/music_remote_media.dart'
-    show musicItemResolvesStream;
+import 'package:fushi/src/media/music/analysis/music_audio_analysis_target.dart';
 import 'package:fushi/src/models/app_model.dart'
     show AppModel, dictionaryLookupProvider, musicHostProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -194,23 +193,6 @@ import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
-
-/// 播放项 → 整首音频分析的目标；本机没有这个文件的（插件 / 网络来源 / 服务器曲库 / 试听片段）
-/// 为 null，全屏歌词动画退回歌词包络。
-MusicAudioAnalysisTarget? musicAudioAnalysisTargetOf(MusicPlayItem? item) {
-  if (item == null || item.isPreview || item.path.isEmpty) return null;
-  if (musicItemResolvesStream(item) || item.path.contains('://')) return null;
-  final int? start = item.startMs;
-  final int? end = item.endMs;
-  return MusicAudioAnalysisTarget(
-    trackUid: item.trackUid,
-    path: item.path,
-    cueStartMs: start,
-    durationMs: start != null && end != null && end > start
-        ? end - start
-        : null,
-  );
-}
 
 /// 播放项旁同名 `.cdg`（CD+G，设计 §9.2）：CUE 曲目不认（一份整轨对应的是整张盘）。
 /// 列目录用同步 API（与歌词 sidecar 同一口径；异步 `Directory.list` 在 widget 测试的

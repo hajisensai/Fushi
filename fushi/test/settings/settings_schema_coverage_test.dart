@@ -238,9 +238,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'music/Resume playback':
       'test/media/music/music_resume_test.dart + test/media/music/music_resume_session_test.dart',
   'music/ReplayGain': 'test/media/music/music_player_engine_test.dart',
-  // 交叉淡入：设置值 → 引擎判衔接（crossfadeNext）→ 双实例编排由 music_crossfade_test
+  // 交叉淡入：设置值 → 引擎判衔接（MusicTransition）→ 双实例编排由 music_crossfade_test
   // 咬住；真 libmpv 上的样本级曲线 / 实时对齐在 music_crossfade_real_test。
-  'music/Crossfade': 'test/media/music/music_crossfade_test.dart',
+  'music/Between songs':
+      'test/media/music/music_crossfade_test.dart + test/media/music/music_smart_transition_test.dart',
+  'music/Crossfade length': 'test/media/music/music_crossfade_test.dart',
   'music/Crossfade gapless tracks too':
       'test/media/music/music_crossfade_test.dart',
   // 预放大 / 独占 / DSD 采样率：设置值 → 引擎输出设置 → mpv 属性由

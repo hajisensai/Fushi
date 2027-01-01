@@ -12,9 +12,12 @@ import 'package:fushi_engine/media/music/music_cover_source.dart'
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerTrackRef;
 
+import 'package:fushi/src/media/music/music_transition.dart';
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
+
+export 'package:fushi/src/media/music/music_transition.dart';
 
 /// 一首要播的曲目（CUE 虚拟曲目带起止）。
 @immutable
@@ -201,6 +204,7 @@ class MusicOutputSettings {
     this.dsdPcmRate = MusicDsdPcmRate.khz176,
     this.crossfade = Duration.zero,
     this.crossfadeContinuous = false,
+    this.smartTransition = false,
     this.effects = const MusicAudioEffects(),
   });
 
@@ -230,6 +234,10 @@ class MusicOutputSettings {
   /// 专辑连续曲目 / CUE 拆轨这类本来就该无缝的衔接也交叉淡入（默认否：真无缝优先）。
   final bool crossfadeContinuous;
 
+  /// 智能衔接：[crossfade] 仍是退回普通淡入时的长度；连续曲目一律保持无缝（不看
+  /// [crossfadeContinuous]）。
+  final bool smartTransition;
+
   /// 音效（均衡 / 音色 / 声道 / 限幅，P5，可选）：作用于信号时即非 bit-perfect；关 / 全部
   /// 中性时不挂滤镜。
   final MusicAudioEffects effects;
@@ -245,6 +253,7 @@ class MusicOutputSettings {
     MusicDsdPcmRate? dsdPcmRate,
     Duration? crossfade,
     bool? crossfadeContinuous,
+    bool? smartTransition,
     MusicAudioEffects? effects,
   }) => MusicOutputSettings(
     gapless: gapless ?? this.gapless,
@@ -257,6 +266,7 @@ class MusicOutputSettings {
     dsdPcmRate: dsdPcmRate ?? this.dsdPcmRate,
     crossfade: crossfade ?? this.crossfade,
     crossfadeContinuous: crossfadeContinuous ?? this.crossfadeContinuous,
+    smartTransition: smartTransition ?? this.smartTransition,
     effects: effects ?? this.effects,
   );
 
@@ -273,6 +283,7 @@ class MusicOutputSettings {
       other.dsdPcmRate == dsdPcmRate &&
       other.crossfade == crossfade &&
       other.crossfadeContinuous == crossfadeContinuous &&
+      other.smartTransition == smartTransition &&
       other.effects == effects;
 
   @override
@@ -287,6 +298,7 @@ class MusicOutputSettings {
     dsdPcmRate,
     crossfade,
     crossfadeContinuous,
+    smartTransition,
     effects,
   );
 }
@@ -359,10 +371,13 @@ final class MusicBackendPlaying extends MusicBackendEvent {
 /// 后端已无缝切到预先排好的「下一首」——以**实际出声**为准（设备缓冲里前一首的尾巴
 /// 放完那一刻），不是解码器开始读下一首的时刻。
 final class MusicBackendAdvanced extends MusicBackendEvent {
-  const MusicBackendAdvanced([this.trackUid]);
+  const MusicBackendAdvanced([this.trackUid, this.position = Duration.zero]);
 
   /// 现在出声的曲目；null = 后端不知道（引擎按队列顺序推进一首）。
   final String? trackUid;
+
+  /// 它从曲内哪里开始出声（智能衔接跳过了开头的静音 / 前奏时不是 0）。
+  final Duration position;
 }
 
 /// 自管队列的后端（[MusicBackendCapabilities.externalQueue]）换到了下一首（自然换歌或
@@ -458,8 +473,8 @@ final class MusicTrackOpenException implements Exception {
 /// 自然播完 [current] 时若有 next 则无缝切过去并发 [MusicBackendAdvanced]，否则发
 /// [MusicBackendCompleted]。
 ///
-/// `crossfadeNext` = 引擎判定 current → next 是真边界、该交叉淡入（只有支持交叉淡入的
-/// 后端理会；不支持的照常 gapless）。
+/// `transition` = 引擎定的 current → next 怎么接（[MusicTransition]；只有支持交叉淡入的
+/// 后端理会，不支持的照常 gapless）。
 abstract interface class MusicOutputBackend {
   Stream<MusicBackendEvent> get events;
 
@@ -480,12 +495,15 @@ abstract interface class MusicOutputBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     @playbackGate required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   });
 
   /// 只换「下一首」（当前曲目不中断）。
-  Future<void> replaceNext(MusicPlayItem? next, {bool crossfadeNext = false});
+  Future<void> replaceNext(
+    MusicPlayItem? next, {
+    MusicTransition transition = MusicTransition.gapless,
+  });
 
   /// 出声。引擎之外经这个接口调它就是一处出声调用点（`fushi_playback_play_sites`）。
   @startsPlayback

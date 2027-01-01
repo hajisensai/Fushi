@@ -8,7 +8,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:test/test.dart';
 
 /// 音频分析引擎的 Dart 绑定（`ffc_mana_*`）对真原生库端到端：版本号、同步入口与队列入口都真跑一遍
-/// DSP 分析（合成的 120 BPM 敲击），结果按 `.fma` v2 布局读回。模型那两步在 Rust 的 env 门控测试里
+/// DSP 分析（合成的 120 BPM 敲击），结果按 `.fma` v4 布局读回。模型那两步在 Rust 的 env 门控测试里
 /// （native/fushi_compute/src/music_analysis.rs `real_file_sanity`）。
 void main() {
   final FushiComputeMusicAnalysis engine = FushiComputeMusicAnalysis.instance;
@@ -45,7 +45,7 @@ void main() {
     return f.path;
   }
 
-  /// 读 `.fma` 头与拍点表，核对 v3 布局（每拍重音段 + 两段中频包络正好对上文件尾）。
+  /// 读 `.fma` 头与拍点表，核对 v4 布局（每拍重音段 + 两段中频包络 + 响度段正好对上文件尾）。
   ({int flags, int frames, int beats, double bpm, double trackScale})
   readResult(String path) {
     final Uint8List bytes = File(path).readAsBytesSync();
@@ -67,7 +67,9 @@ void main() {
         align4(2 * hits) +
         4 * v +
         align4(5 * b) +
-        align4(2 * f);
+        align4(2 * f) +
+        align4(u32(60));
+    expect(u32(60), greaterThan(0), reason: '响度段');
     expect(bytes.length, end);
     return (
       flags: u32(8),
@@ -78,9 +80,9 @@ void main() {
     );
   }
 
-  test('versions match the v3 layout', () {
-    expect(engine.formatVersion, 3);
-    expect(engine.pipelineVersion, 3);
+  test('versions match the v4 layout', () {
+    expect(engine.formatVersion, 4);
+    expect(engine.pipelineVersion, 4);
   });
 
   test('event kinds map from native codes', () {
@@ -149,6 +151,51 @@ void main() {
     expect(File(pcm).existsSync(), isFalse, reason: 'deleteInput');
     expect(readResult(out).beats, greaterThanOrEqualTo(10));
     expect(engine.cancel(987654), FfcManaCancelResult.unknownToken);
+  });
+
+  test('planTransition reads two results and never picks a point outside', () {
+    final List<String> results = <String>[];
+    for (final String name in <String>['from', 'to']) {
+      final String out = '${dir.path}/$name.fma';
+      expect(
+        engine.analyzeFileSync(pcmPath: synthPcm(name, 60), outPath: out),
+        isNull,
+      );
+      results.add(out);
+    }
+    final FfcManaMixResult r = engine.planTransition(
+      fromPath: results[0],
+      toPath: results[1],
+      fromDurationMs: 60000,
+      fallbackMs: 4000,
+    );
+    expect(r.tier, inInclusiveRange(1, 5));
+    if (r.tier == FfcManaMixTier.plain) {
+      expect(r.reason, isNot(FfcManaMixReason.none));
+    } else {
+      expect(r.reason, FfcManaMixReason.none);
+      expect(r.exitMs, inInclusiveRange(36000, 60000));
+      expect(r.overlapMs, greaterThan(0));
+      expect(r.fadeInMs, lessThanOrEqualTo(r.overlapMs));
+    }
+    // 播放器报的时长对不上：不选点。
+    final FfcManaMixResult off = engine.planTransition(
+      fromPath: results[0],
+      toPath: results[1],
+      fromDurationMs: 90000,
+      fallbackMs: 4000,
+    );
+    expect(off.tier, FfcManaMixTier.plain);
+    expect(off.reason, FfcManaMixReason.durationMismatch);
+    expect(
+      () => engine.planTransition(
+        fromPath: '${dir.path}/missing.fma',
+        toPath: results[1],
+        fromDurationMs: 0,
+        fallbackMs: 4000,
+      ),
+      throwsA(isA<NativeCallException>()),
+    );
   });
 
   // BUG-5413（反馈 Wgbo462Sfc）：引擎是进程级的，登记事件出口的 isolate 却可能先没（Android 上

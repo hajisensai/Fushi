@@ -35,7 +35,11 @@ class _FakeInstance implements MusicCrossfadeInstance {
   Future<void> openIncoming(
     MusicPlayItem item, {
     required Duration fadeIn,
-  }) async => log.add('incoming:${item.trackUid}:${fadeIn.inMilliseconds}');
+    Duration startAt = Duration.zero,
+  }) async => log.add(
+    'incoming:${item.trackUid}:${fadeIn.inMilliseconds}'
+    '${startAt > Duration.zero ? '@${startAt.inMilliseconds}' : ''}',
+  );
 
   @override
   bool get audibleHasCrossfadeFilters => filters && hasFilters;
@@ -70,14 +74,14 @@ class _FakeInstance implements MusicCrossfadeInstance {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
   }) async => log.add('open:${current.trackUid}+${next?.trackUid}:$play');
 
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
   }) async => log.add('next:${next?.trackUid}');
 
   @override
@@ -335,15 +339,15 @@ void main() {
       await xf.dispose();
     });
 
-    test('关着：单实例，调用原样转发，crossfadeNext 被忽略', () async {
+    test('关着：单实例，调用原样转发，衔接方式被忽略', () async {
       await xf.applySettings(_on.copyWith(crossfade: Duration.zero));
       await xf.openPair(
         _item('a'),
         _item('b', album: 'other'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
-      await xf.replaceNext(_item('c'), crossfadeNext: true);
+      await xf.replaceNext(_item('c'), transition: MusicTransition.crossfade);
       await xf.seek(const Duration(seconds: 3));
       await xf.pause();
       await xf.play();
@@ -366,7 +370,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       expect(a.filters, isTrue);
@@ -417,7 +421,7 @@ void main() {
       expect(a.disposed, isTrue);
       expect(xf.debugInstanceCount, 1);
       // b 成了主实例：下一次 replaceNext 走它。
-      await xf.replaceNext(_item('c'), crossfadeNext: false);
+      await xf.replaceNext(_item('c'), transition: MusicTransition.gapless);
       expect(b.log.last, 'next:c');
     });
 
@@ -427,7 +431,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single..hasFilters = false;
       a.pts(1);
@@ -444,7 +448,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(195.5);
@@ -459,14 +463,17 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(10);
       await _settle();
-      await xf.replaceNext(_item('b2', album: 'A'), crossfadeNext: false);
+      await xf.replaceNext(
+        _item('b2', album: 'A'),
+        transition: MusicTransition.gapless,
+      );
       expect(a.log.sublist(a.log.length - 2), <String>['disarm', 'next:b2']);
-      await xf.replaceNext(_item('b3'), crossfadeNext: true);
+      await xf.replaceNext(_item('b3'), transition: MusicTransition.crossfade);
       expect(a.log.sublist(a.log.length - 2), <String>[
         'next:null',
         'arm:195950:4000',
@@ -491,7 +498,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(1);
@@ -499,7 +506,7 @@ void main() {
       a.pts(195.2);
       await _settle();
       expect(made.length, 2);
-      await xf.replaceNext(_item('z'), crossfadeNext: true);
+      await xf.replaceNext(_item('z'), transition: MusicTransition.crossfade);
       expect(made[1].disposed, isTrue);
       a.pts(195.4);
       await _settle();
@@ -523,7 +530,7 @@ void main() {
           _item('a'),
           _item('b'),
           play: true,
-          crossfadeNext: true,
+          transition: MusicTransition.crossfade,
         );
         final _FakeInstance a = made.single;
         a.pts(1);
@@ -562,7 +569,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(1);
@@ -588,7 +595,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(1);
@@ -607,7 +614,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       a.pts(1);
       await _settle();
@@ -630,7 +637,7 @@ void main() {
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(1);
@@ -647,13 +654,50 @@ void main() {
       expect(out.whereType<MusicBackendCompleted>(), isEmpty);
     });
 
+    test('普通交叉淡入：拖到淡出起点之后继续放，不立刻切；再拖回去照常淡入', () async {
+      await xf.applySettings(_on);
+      await xf.openPair(
+        _item('a'),
+        _item('b'),
+        play: true,
+        transition: MusicTransition.crossfade,
+      );
+      final _FakeInstance a = made.single;
+      a.pts(10);
+      await _settle();
+      expect(a.log.last, 'arm:195950:4000');
+      await xf.seek(const Duration(milliseconds: 197500));
+      expect(a.log.sublist(a.log.length - 2), <String>[
+        'disarm',
+        'seek:197500',
+      ]);
+      // seek 落地前还会收到一个旧位置的采样。
+      a.pts(10.1);
+      await _settle();
+      a.pts(197.6);
+      await _settle();
+      a.pts(197.7);
+      await _settle();
+      expect(out.whereType<MusicBackendAdvanced>(), isEmpty);
+      expect(made.length, 1);
+      expect(a.log.last, 'next:b', reason: '来不及淡入：无缝接上');
+      await xf.seek(const Duration(seconds: 100));
+      a.pts(100.1);
+      await _settle();
+      expect(a.log.sublist(a.log.length - 3), <String>[
+        'next:null',
+        'seek:100000',
+        'arm:195950:4000',
+      ]);
+    });
+
     test('预加载失败：前一首放完时由主实例直接开下一首', () async {
       await xf.applySettings(_on);
       await xf.openPair(
         _item('a'),
         _item('b'),
         play: true,
-        crossfadeNext: true,
+        transition: MusicTransition.crossfade,
       );
       final _FakeInstance a = made.single;
       a.pts(1);
@@ -668,6 +712,154 @@ void main() {
       await _settle();
       expect(a.log.last, 'open:b+null:true');
       expect(out.whereType<MusicBackendAdvanced>().single.trackUid, 'b');
+    });
+  });
+
+  group('智能衔接的方案', () {
+    late List<_FakeInstance> made;
+    late MusicCrossfadeBackend xf;
+    late List<MusicBackendEvent> out;
+    late StreamSubscription<MusicBackendEvent> sub;
+
+    const MusicMixPlan plan = MusicMixPlan(
+      tier: MusicMixTier.beatmatched,
+      exit: Duration(seconds: 180),
+      entry: Duration(milliseconds: 1500),
+      overlap: Duration(seconds: 8),
+      fadeIn: Duration(seconds: 2),
+      keepTail: false,
+    );
+
+    setUp(() {
+      made = <_FakeInstance>[];
+      xf = MusicCrossfadeBackend(
+        instanceFactory: () {
+          final _FakeInstance i = _FakeInstance(made.length);
+          made.add(i);
+          return i;
+        },
+        platform: MusicOutputPlatform.windows,
+      );
+      out = <MusicBackendEvent>[];
+      sub = xf.events.listen(out.add);
+    });
+    tearDown(() async {
+      await sub.cancel();
+      await xf.dispose();
+    });
+
+    Future<_FakeInstance> open([MusicMixPlan p = plan]) async {
+      await xf.applySettings(_on);
+      await xf.openPair(
+        _item('a'),
+        _item('b'),
+        play: true,
+        transition: MusicTransition.planned(p),
+      );
+      return made.single;
+    }
+
+    Future<void> feed(_FakeInstance i, List<double> pts) async {
+      for (final double p in pts) {
+        i.pts(p);
+        await _settle();
+        await _settle();
+      }
+    }
+
+    test('在离开点启动、从进入点放；重叠一结束就释放前一首，不等它放完', () async {
+      final _FakeInstance a = await open();
+      await feed(a, <double>[10]);
+      expect(a.log.last, 'arm:180000:8000');
+      await feed(a, <double>[176]);
+      expect(made[1].log.last, 'incoming:b:2000@1500');
+      await feed(a, <double>[180.02]);
+      expect(made[1].log.last, 'play');
+      final MusicBackendAdvanced adv = out
+          .whereType<MusicBackendAdvanced>()
+          .single;
+      expect(adv.trackUid, 'b');
+      expect(adv.position, const Duration(milliseconds: 1500));
+      await feed(a, <double>[187.9]);
+      expect(a.disposed, isFalse);
+      await feed(a, <double>[188.06]);
+      expect(a.disposed, isTrue);
+      expect(xf.debugInstanceCount, 1);
+    });
+
+    test('前一首自己在淡出：不再给它加淡出', () async {
+      final _FakeInstance a = await open(
+        const MusicMixPlan(
+          tier: MusicMixTier.ownFade,
+          exit: Duration(seconds: 190),
+          entry: Duration.zero,
+          overlap: Duration(seconds: 6),
+          fadeIn: Duration.zero,
+          keepTail: true,
+        ),
+      );
+      await feed(a, <double>[10, 186, 190.01]);
+      expect(a.log.where((String l) => l.startsWith('arm')), isEmpty);
+      expect(made[1].log, contains('incoming:b:0'));
+      expect(made[1].log.last, 'play');
+    });
+
+    test('方案来晚了（已过离开点）：退回曲尾固定长度交叉淡入', () async {
+      final _FakeInstance a = await open();
+      await feed(a, <double>[183]);
+      expect(a.log.last, 'arm:195950:4000');
+      await feed(a, <double>[191.5]);
+      expect(made[1].log.last, 'incoming:b:4000');
+    });
+
+    test('拖到离开点之后听尾奏：不立刻切，曲尾再接；拖回去恢复方案', () async {
+      final _FakeInstance a = await open();
+      await feed(a, <double>[10]);
+      await xf.seek(const Duration(seconds: 185));
+      await feed(a, <double>[185.1]);
+      expect(out.whereType<MusicBackendAdvanced>(), isEmpty);
+      expect(a.log.last, 'arm:195950:4000');
+      await xf.seek(const Duration(seconds: 60));
+      await feed(a, <double>[60.1]);
+      expect(a.log.last, 'arm:180000:8000');
+    });
+
+    test('播到一半方案才到：撤掉普通淡入、换成方案；对不上时长的方案不用', () async {
+      await xf.applySettings(_on);
+      await xf.openPair(
+        _item('a'),
+        _item('b'),
+        play: true,
+        transition: MusicTransition.crossfade,
+      );
+      final _FakeInstance a = made.single;
+      await feed(a, <double>[30]);
+      await xf.replaceNext(
+        _item('b'),
+        transition: const MusicTransition.planned(plan),
+      );
+      await feed(a, <double>[31]);
+      expect(a.log.sublist(a.log.length - 2), <String>[
+        'disarm',
+        'arm:180000:8000',
+      ]);
+      expect(
+        musicPlannedTiming(plan, from: const Duration(seconds: 185)),
+        isNull,
+      );
+    });
+
+    test('锁定后换成另一首：用它自己的开头，不沿用原来那首的进入点', () async {
+      final _FakeInstance a = await open();
+      await feed(a, <double>[10, 179.3]);
+      await xf.replaceNext(_item('z'), transition: MusicTransition.crossfade);
+      await feed(a, <double>[179.5]);
+      expect(made.last.log.last, 'incoming:z:8000');
+      await feed(a, <double>[180.01]);
+      expect(
+        out.whereType<MusicBackendAdvanced>().single.position,
+        Duration.zero,
+      );
     });
   });
 
@@ -809,7 +1001,7 @@ void main() {
   });
 }
 
-/// 只记 crossfadeNext 的后端。
+/// 只记衔接方式的后端。
 class _FlagBackend implements MusicOutputBackend {
   _FlagBackend(this.flags);
 
@@ -828,15 +1020,15 @@ class _FlagBackend implements MusicOutputBackend {
     MusicPlayItem current,
     MusicPlayItem? next, {
     required bool play,
-    bool crossfadeNext = false,
+    MusicTransition transition = MusicTransition.gapless,
     Duration startAt = Duration.zero,
-  }) async => flags.add(crossfadeNext);
+  }) async => flags.add(transition.crossfades);
 
   @override
   Future<void> replaceNext(
     MusicPlayItem? next, {
-    bool crossfadeNext = false,
-  }) async => flags.add(crossfadeNext);
+    MusicTransition transition = MusicTransition.gapless,
+  }) async => flags.add(transition.crossfades);
 
   @override
   Future<void> play() async {}
