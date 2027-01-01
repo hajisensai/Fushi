@@ -11,6 +11,7 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
+import 'test_flow/heavy_scope.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
@@ -66,6 +67,30 @@ Future<void> main(List<String> args) async {
   _job = joinHeavyJob(log: stderr.writeln);
   final String label = 'flutter_test_failures -> ${options.outputDir}';
   final String? checkout = locateCheckoutRoot();
+  if (checkout != null) {
+    String? refused;
+    try {
+      refused = heavyScopeCheck(
+        root: checkout,
+        cwd: Directory.current.absolute.path,
+        kind: HeavyScopeKind.test,
+        targets: heavyTargets(<String>[
+          'flutter',
+          'test',
+          ...options.flutterTestArgs,
+        ], 'test'),
+        broad: heavyBroadReason(const <String>[], Platform.environment),
+        environment: Platform.environment,
+        stateDir: heavyStateDir(),
+      );
+    } on FormatException catch (e) {
+      refused = e.message;
+    }
+    if (refused != null) {
+      stderr.writeln('flutter_test_failures: $refused');
+      exit(kHeavyUsageExit);
+    }
+  }
   // The prebuilt native libraries the suites load must be what this source
   // builds (test_flow/host_native_libs.dart); before the queue, so a build
   // does not hold a test slot. Wrapped in heavy.dart this is a second, cheap

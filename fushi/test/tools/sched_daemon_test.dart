@@ -37,6 +37,7 @@ import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart'
     show DistMemShort, DistWorkerConfig;
+import '../../tool/test_flow/heavy_scope_rule.dart';
 import '../../tool/test_flow/dist_fault_ledger.dart';
 import '../../tool/test_flow/dist_plan.dart'
     show
@@ -7417,6 +7418,78 @@ void main() {
       );
       expect(private?['t'], 'refuse');
       expect(p.statusLines().first, contains(kSchedPrivateRemoteWhy));
+    });
+
+    test('an analyze of the whole app from a change branch ends at once when '
+        'its client is too old to ask itself; not a directory, not an '
+        'integration branch', () async {
+      await startDaemon(remotes: <SchedRemote>[_FakeRemote('r1')]);
+      final Directory tree = Directory('${tmp.path}/tree/.git')
+        ..createSync(recursive: true);
+      Future<List<Map<String, Object?>>> said(
+        String branch, {
+        int generation = kSchedScopeGeneration - 1,
+        List<String> paths = const <String>[],
+      }) async {
+        File('${tree.path}/HEAD').writeAsStringSync('ref: refs/heads/$branch');
+        final SchedEndpoint ep = SchedEndpoint.read(
+          Directory('${tmp.path}/sched'),
+        )!;
+        final SchedWire w = SchedWire(
+          await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+        );
+        final List<Map<String, Object?>> got = <Map<String, Object?>>[];
+        w.messages.listen(got.add);
+        w.send(
+          schedMessage('hello', <String, Object?>{
+            'proto': kSchedProtocol,
+            'token': ep.token,
+            'pid': pid,
+            'purpose': kSchedDelegatePurpose,
+            'generation': generation,
+            'delegate': kSchedDelegateProtocol,
+          }),
+        );
+        w.send(
+          schedSubmitOf(
+            'j1',
+            jobReq(
+              1,
+              localAllowed: false,
+              kind: SchedJobKind.analyze,
+              work: SchedAnalyzeWork(options: const <String>[], paths: paths),
+              projectRoot: tree.parent.path,
+            ),
+            generation: kSchedGeneration,
+          ).toJson(),
+        );
+        await _until(
+          () => got.any(
+            (Map<String, Object?> m) =>
+                m['t'] == 'jobEnded' || m['t'] == 'remoteStarted',
+          ),
+        );
+        await w.close();
+        return got;
+      }
+
+      final Map<String, Object?> end = (await said('claude/x')).lastWhere(
+        (Map<String, Object?> m) => m['t'] == 'jobEnded',
+        orElse: () => const <String, Object?>{},
+      );
+      expect(end['why'], contains('REFUSED: an analyze of the whole app'));
+      expect(end['why'], contains('git merge origin/develop'));
+      for (final Future<List<Map<String, Object?>>> Function() fine
+          in <Future<List<Map<String, Object?>>> Function()>[
+            () => said('claude/x', paths: const <String>['lib/src/media']),
+            () => said('integ/x'),
+            () => said('claude/x', generation: kSchedScopeGeneration),
+          ]) {
+        expect(
+          (await fine()).map((Map<String, Object?> m) => m['t']),
+          isNot(contains('jobEnded')),
+        );
+      }
     });
 
     test('a checkout that hands over jobs from an older scheduler is told '

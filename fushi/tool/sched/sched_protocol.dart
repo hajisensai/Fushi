@@ -791,7 +791,11 @@ const int kSchedProtocol = 1;
 /// 118: what a suite keeps busy beside its tester is told from its source
 /// (dist_plan.dart distSuiteLoad); placement is the same. Message fields
 /// unchanged.
-const int kSchedGeneration = 118;
+///
+/// 119: a client asks test_flow/heavy_scope.dart whether its run is about its
+/// change; the daemon asks for the older ones (heavy_scope_rule.dart). Message
+/// fields unchanged.
+const int kSchedGeneration = 119;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take
