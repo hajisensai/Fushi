@@ -331,14 +331,14 @@ Require-Text $windowsPath $builds.windows 'Magpie-hibiki-slim-x64.zip.sha256' 't
 # 2026-11-27 暂停调试版发布：仓库变量 FUSHI_PAUSE_DEBUG_RELEASE = 'true' 时停 debug 通道的两个入口
 # （push 事件、2026-11-28 起加上 workflow_dispatch channel=debug）的构建与发布；dispatch 的 beta / formal
 # 与 release 事件一律不看它。每一处引用都必须是同一个「变量 && debug 入口」整体表达式，裸 vars.FUSHI_PAUSE_DEBUG_RELEASE 会把手动
-# beta / formal 一并停掉。release.yml 只挡 build / publish-android（tests 系 job 是 develop 唯一的
+# beta / formal 一并停掉。release.yml 只挡 build / publish-android / desktop（tests 系 job 是 develop 唯一的
 # app 全量单测门，必须照跑）；release-desktop.yml 每个 job 都挡（publish 带 always()，不会随 needs 跳过）。
-# release.yml 第 3 处是 publish-settings-catalog 的取反 `!!(…)`：暂停时 build 被跳过，设置目录照发
+# release.yml 里另一处是 publish-settings-catalog 的取反 `!!(…)`：暂停时 build 被跳过，设置目录照发
 # （它 needs build 只为等全部检查 job，ci_step_independence 规则 9）。
 # Dart 侧同一不变式（逐 job 核对）：fushi/test/build/release_debug_pause_guard_test.dart。
 $debugPauseExpr = "!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))"
 $debugPauseExpected = @{
-  '.github/workflows/release.yml'         = 3
+  '.github/workflows/release.yml'         = 4
   '.github/workflows/release-desktop.yml' = 8
 }
 foreach ($relativePath in $debugPauseExpected.Keys) {

@@ -75,7 +75,11 @@ List<String> _problems(
     for (final MapEntry<String, YamlMap> w in workflows.entries)
       for (final MapEntry<Object?, Object?> j
           in (w.value['jobs'] as YamlMap).entries)
-        '${w.key}/${j.key}': (w.value, j.value! as YamlMap),
+        // 调用另一个入口（release.yml 的 desktop）不占机器，它的 job 在那个文件里登记。
+        if (!workflows.containsKey(
+          '${(j.value! as YamlMap)['uses'] ?? ''}'.split('/').last,
+        ))
+          '${w.key}/${j.key}': (w.value, j.value! as YamlMap),
   };
   return <String>[
     for (final String id in jobs.keys)

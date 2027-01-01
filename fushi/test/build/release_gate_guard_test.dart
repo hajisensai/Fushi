@@ -4,7 +4,7 @@
 // 门失效是静默的——包照发、CI 照绿，所以这里钉住每一条发包路都经过它：
 //   1. release.yml 的 tests 没有跳过的开关，全绿才写 commit status `release-gate`；
 //   2. release-desktop.yml 每个发布 job 都要 release-gate job 说 passed；
-//   3. 能触发桌面发布的路径都会触发 release.yml，否则那次提交永远等不到章。
+// 要编桌面包的改动都会触发 release.yml，由 release_workflow_path_filter_guard_test.dart 守。
 // 服务端发布（tool/server_release_plan.py）的同一判据由 tool/server_release_plan_test.py 守。
 import 'package:test/test.dart';
 
@@ -67,25 +67,6 @@ void main() {
     expect(
       workflowSteps('release-desktop.yml', 'release-gate').last['run'],
       'python3 tool/release_gate.py',
-    );
-  });
-
-  test('能触发桌面发布的路径都会触发 release.yml', () {
-    List<String> pushPaths(String file) =>
-        (workflowYaml(file)['on']['push']['paths'] as YamlList).cast<String>();
-    final List<String> android = pushPaths('release.yml');
-    // `*` 只在一层目录里通配，`**` 跨层；够本清单用。
-    bool covered(String path) => android.any(
-      (String glob) => RegExp(
-        '^${RegExp.escape(glob).replaceAll(r'\*\*', '.+').replaceAll(r'\*', '[^/]*')}\$',
-      ).hasMatch(path),
-    );
-    expect(
-      pushPaths(
-        'release-desktop.yml',
-      ).where((String p) => !p.startsWith('!') && !covered(p)),
-      isEmpty,
-      reason: '只改这些路径的提交会出桌面包，却没有 release.yml 的测试结果，永远发不出去',
     );
   });
 }

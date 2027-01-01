@@ -59,17 +59,19 @@ class Source(NamedTuple):
     artifacts: Sequence[str]
 
 
-DESKTOP = "release-desktop.yml"
+# A push builds all of them in one run: release.yml calls release-desktop.yml, whose job
+# names then begin with the name of that call.
+PUSH = "release.yml"
 SOURCES: Dict[str, Source] = {
-    "windows": Source(DESKTOP, ("windows / windows",),
+    "windows": Source(PUSH, ("desktop / windows / windows",),
                       ("desktop-artifacts-windows", "windows-dart-symbols-{sequence}")),
-    "macos": Source(DESKTOP, ("macos / macos",), ("desktop-artifacts-macos",)),
-    "linux": Source(DESKTOP, ("linux / linux",), ("desktop-artifacts-linux",)),
+    "macos": Source(PUSH, ("desktop / macos / macos",), ("desktop-artifacts-macos",)),
+    "linux": Source(PUSH, ("desktop / linux / linux",), ("desktop-artifacts-linux",)),
     # `testflight`: App Store Connect takes one build number once, and the number is the
     # commit's. A promoted release uploads nothing there, so the develop run has to have.
-    "ios": Source(DESKTOP, ("ios / ios", "testflight"), ("desktop-artifacts-ios",)),
+    "ios": Source(PUSH, ("desktop / ios / ios", "desktop / testflight"), ("desktop-artifacts-ios",)),
     # A develop build is arm64 only; release.yml compiles the other ABIs for a release.
-    "android": Source("release.yml", ("build (combined) / build",),
+    "android": Source(PUSH, ("build (combined) / build",),
                       ("fushi-debug-apk-{sha}", "android-dart-symbols-{sequence}")),
 }
 SYMBOLS = {"windows": "fushi/build/windows-dart-symbols", "android": "fushi/build/android-dart-symbols"}

@@ -51,6 +51,9 @@ YamlMap _caller(String file, String job) =>
     workflowYaml(file)['jobs'][job] as YamlMap;
 
 /// 本地构建 workflow 单 job。拒绝静默漏检拆分出的第二个 job。
+///
+/// 被调用的那个自己也是入口（release.yml 为 push 调用 release-desktop.yml）时返回调用处本身：它没有步骤，
+/// 那些 job 由守卫按那个文件自己的名字逐个查。
 YamlMap workflowJob(String file, String job) {
   final YamlMap caller = _caller(file, job);
   final String? uses = caller['uses'] as String?;
@@ -62,6 +65,7 @@ YamlMap workflowJob(String file, String job) {
   if (!(called['on'] as YamlMap).containsKey('workflow_call')) {
     throw FormatException('$file/$job: $uses 未声明 workflow_call');
   }
+  if ((called['on'] as YamlMap).length > 1) return caller;
   return (called['jobs'] as YamlMap).values.single as YamlMap;
 }
 
@@ -101,14 +105,16 @@ Iterable<YamlMap> _expand(
   }
 }
 
+YamlList _stepsOf(String file, String job) =>
+    workflowJob(file, job)['steps'] as YamlList? ?? YamlList();
+
 /// 保留动作边界。适用于相邻步骤、action 输出或作用域内的 id。
 List<YamlMap> workflowDirectSteps(String file, String job) {
   final String? mode = _caller(file, job)['with']?['mode'] as String?;
-  final YamlList steps = workflowJob(file, job)['steps'] as YamlList;
-  return steps
-      .cast<YamlMap>()
-      .where((YamlMap s) => _selected(s, mode))
-      .toList();
+  return _stepsOf(
+    file,
+    job,
+  ).cast<YamlMap>().where((YamlMap s) => _selected(s, mode)).toList();
 }
 
 /// 复用构建文件按调用处展开，避免把同一步计为第三个入口。
@@ -116,9 +122,24 @@ bool isBuildWorkflow(String file) =>
     file.startsWith('_build-') &&
     (workflowYaml(file)['on'] as YamlMap).keys.single == 'workflow_call';
 
+/// 让 [file] 开跑的触发器：它自己的 `on:`，加上把它当另一个入口调用的 workflow 的（release.yml 为 push
+/// 调用 release-desktop.yml）。
+List<YamlMap> workflowTriggers(String file) => <YamlMap>[
+  if (workflowYaml(file)['on'] case final YamlMap on) on,
+  if (!isBuildWorkflow(file))
+    for (final String path in ciYamlFiles())
+      if (path.startsWith('.github/workflows/') &&
+          workflowYaml(path.split('/').last)['on'] is YamlMap &&
+          ((_read(path)['jobs'] as YamlMap?)?.values ?? const <Object?>[]).any(
+            (Object? job) =>
+                (job! as YamlMap)['uses'] == './.github/workflows/$file',
+          ))
+        _read(path)['on'] as YamlMap,
+];
+
 /// 展开本地 composite，同时保留调用步骤本身，以便检查传参和执行顺序。
 List<YamlMap> workflowSteps(String file, String job) => _expand(
-  workflowJob(file, job)['steps'] as YamlList,
+  _stepsOf(file, job),
   _caller(file, job)['with']?['mode'] as String?,
   <String>{},
 ).toList();

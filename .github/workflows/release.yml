@@ -29,7 +29,7 @@ on:
       - 'fushi/**'
       - 'packages/**'
       # 发包门：桌面 / Apple 包只在本 workflow 的 tests 于同一提交全绿后才外发，所以能触发
-      # release-desktop.yml 的路径这里都要有（守卫 release_gate_guard_test.dart 逐条对账）。
+      # tool/release_desktop_due.py 的路径这里都要有：桌面包由本 workflow 调用着编（守卫 release_workflow_path_filter_guard_test.dart）。
       - 'native/**'
       - 'ci/**'
       - 'third_party/**'
@@ -65,7 +65,7 @@ on:
       - '.github/actions/build-mihon-macos/**'
       - '.github/actions/setup-fushi-*/**'
       - 'tool/release_gate.py'
-      - 'tool/release_admission.py'
+      - 'tool/release_desktop_due.py'
       - 'tool/release_promote.py'
       - 'tool/release_relabel.py'
       - 'tool/notarize_submit.sh'
@@ -194,6 +194,22 @@ jobs:
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+
+  # 同一提交的 Windows / macOS / iOS / Linux 调试版（2027-01-01 前由 release-desktop.yml 自己听 push，各排各的队、
+  # 常落在不同提交上）。手动发版与 release 事件仍是它自己的一轮，与安卓并行。
+  desktop:
+    needs: suite-timings-pick
+    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && github.event_name == 'push' && needs.suite-timings-pick.outputs.desktop == 'true' }}
+    # 只是上限，里面每个 job 各自再收窄。
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: read
+      statuses: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
 
   # 对外发布全部收在这个 job（2026-10-17 用户要求：正式版必须云端预构建好，说「发版」
   # 时秒发、不重新构建）。build job 只构建 + 签名 + 上传 run artifact；这里下载 artifact
@@ -707,6 +723,7 @@ jobs:
       units: ${{ steps.signed.outputs.units }}
       full: ${{ steps.reuse.outputs.full }}
       analysis: ${{ steps.reuse.outputs.analysis }}
+      desktop: ${{ steps.desktop.outputs.due }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
@@ -714,8 +731,16 @@ jobs:
           fushi/tool/
           fushi/test/
           tool/ci_reuse_pr_results.py
+          tool/release_desktop_due.py
         sparse-checkout-cone-mode: false
         persist-credentials: false
+    # 只动了测试、调度器这类不进桌面包的文件，就不编桌面（以前由 release-desktop.yml 的路径过滤做）。
+    - name: Decide whether the desktop packages are due
+      if: ${{ success() && github.event_name == 'push' }}
+      id: desktop
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 tool/release_desktop_due.py
     - name: Pick the suite timing table of the shards
       if: ${{ success() }}
       id: pick

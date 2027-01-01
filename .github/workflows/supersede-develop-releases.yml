@@ -1,7 +1,7 @@
 # 新 push 到 develop / main 时，把同分支上「正在跑、但还很年轻」的旧发布 run 取消掉，
 # 让这次 push 在发布 concurrency 组里排着的新 run 立刻开跑。
 #
-# 为什么是独立 workflow：release.yml / release-desktop.yml 自 #1798 起把 push run
+# 为什么是独立 workflow：release.yml（桌面构建也在它这一轮里）自 #1798 起把 push run
 # 按分支分组（cancel-in-progress: false），新 run 连同它里面的任何 job 都会 pending
 # 到旧 run 跑完——放在里面的取消 job 永远等不到该出手的时刻（2026-09-30 实测失效）。
 # 本 workflow 不在那个组里，push 一来就跑；它自己按分支成组，排队中的旧一次被新一次取代
@@ -65,8 +65,6 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
           WORKFLOWS: release.yml
-          # 桌面那轮自己不判年龄，同一提交的 release.yml 被撤时跟着撤。
-          FOLLOWERS: release-desktop.yml
           SUPERSEDE_WINDOW_MINUTES: '8'
           SUPERSEDE_MAX_ELAPSED_MINUTES: '10'
           SUPERSEDE_MAX_GAP_MINUTES: '30'

@@ -9,9 +9,11 @@
 //       （tool/claude_hooks/ci_red_watch.mjs --sweep）：GitHub 排队时，托管的清理 job 自己也在排队。
 //       等太久记成一段 actions-backlog，由 services/leaderboard/scripts/sched_health.mjs 登记成反馈、恢复自动结案。
 //
-// 手动发版（测试版 / 正式版）也在这里让路：正在发的那一轮要的机器，被更旧提交的 push 轮和注定发不出去的
-// 旧手动轮占着时撤掉它们（staleReleases）。触发方（fushi/tool/cloud_release.dart）触发完就在主人的电脑上跑一次
+// 手动发版（测试版 / 正式版）也在这里让路：正在发的那一轮有 job 领不到机器时，撤掉更旧提交的 push 轮和注定
+// 发不出去的旧手动轮（staleReleases）。触发方（fushi/tool/cloud_release.dart）触发完就在主人的电脑上跑一次
 // sweep，不用托管机器，所以排队时照样有效；之后每 10 分钟的那一次接着看。
+//
+// sweep 还删用完的 `ship-*` 标签：对指定提交发版时临时打的（cloud_release.dart），dispatch 只收分支或标签。
 //
 // 主力是并发组：GitHub 建 run 时就撤，见 docs/agent/ci.md「过期 run」。这里收它撤不到的。只用 Node 内置模块。
 
@@ -33,10 +35,15 @@ export const FINE_MS = 20 * MINUTE;
 export const FORCE_MS = 90_000;
 /** 一次最多撤这么多条：GitHub 限每分钟约 80 个写请求。 */
 export const MOST = 200;
+/** job 领机器平时几秒；等了这么久才算机器不够。 */
+export const STARVED_MS = MINUTE;
+/** `ship-*` 标签没有未完的 run 这么久才删：刚打上、run 还没列出来的不能删。 */
+export const SHIPPED_MS = 30 * MINUTE;
 const RELEASE = '.github/workflows/release.yml';
+/** push 时由 release.yml 调用，自己成轮的只有手动发版和 release 事件。 */
 const DESKTOP = '.github/workflows/release-desktop.yml';
-/** 正在往外发的 job：它在跑，那一轮就不能撤。 */
-const PUBLISHING = /^(publish|publish-android|testflight|mark-publishable)( \/|$)/;
+/** 往外发的 job：轮到它了（在跑或在排队），那一轮就不能撤。 */
+const PUBLISHING = /^(desktop \/ )?(publish|publish-android|testflight|mark-publishable)( \/|$)/;
 /** 发包门要绿的 job（release.yml 的 mark-publishable 的 needs）。 */
 const GATE = /^(build|tests)( |$)/;
 const WAITING = ['requested', 'waiting', 'pending', 'queued'];
@@ -93,17 +100,15 @@ export const channelOf = (run) => (run.event === 'workflow_dispatch' && (run.pat
   ? /^Release (beta|formal)$/.exec(run.display_title ?? '')?.[1] : undefined);
 
 /**
- * 手动发版正等机器时该让路的 run：
+ * 手动发版有 job 在等机器时该让路的 run（发包门已经红了的那些发不出去，不算在等）：
  *   - 更旧提交的 develop push 轮；
  *   - 同通道更旧提交、发包门已经红了的手动轮；
  *   - 发包门已经红了的那个提交的手动桌面轮：编出来也发不了。
- * 正在发布 / 传 TestFlight 的、更新提交的、release 事件的都不撤；问不清楚的也不撤。
- * @param {any[]} runs @param {(args: string[]) => Promise<string>} ask
+ * 正在发布 / 传 TestFlight 或正排队等着发的、更新提交的、release 事件的都不撤；问不清楚的也不撤。
+ * @param {any[]} runs @param {(args: string[]) => Promise<string>} ask @param {number} now
  * @returns {Promise<{ run: any, why: string }[]>}
  */
-export async function staleReleases(runs, ask) {
-  const manual = runs.filter(channelOf);
-  if (!manual.length) return [];
+export async function staleReleases(runs, ask, now = Date.now()) {
   const known = new Map();
   const once = (key, get) => {
     if (!known.has(key)) known.set(key, get().catch(() => null));
@@ -125,11 +130,17 @@ export async function staleReleases(runs, ask) {
     }
     return red;
   });
+  const manual = [];
+  for (const run of runs) {
+    if (channelOf(run) && (await jobsOf(run.id))?.some((j) => j.status === 'queued' && now - Date.parse(j.created_at) >= STARVED_MS)
+        && await gateRed(run.head_sha) === false) manual.push(run);
+  }
+  if (!manual.length) return [];
   const out = [];
   for (const run of runs) {
     const channel = channelOf(run);
     let why = '';
-    if (run.event === 'push' && run.head_branch === 'develop' && (run.path === RELEASE || run.path === DESKTOP)) {
+    if (run.event === 'push' && run.head_branch === 'develop' && run.path === RELEASE) {
       // 发的就是这个提交时留着：它正编的包、正跑的测试，那一轮发版用得上。
       if (!manual.some((m) => m.head_sha === run.head_sha)) {
         for (const m of manual) if (await older(run.head_sha, m.head_sha)) why = '给更新提交的手动发版让机器';
@@ -142,9 +153,27 @@ export async function staleReleases(runs, ask) {
     }
     if (!why) continue;
     const jobs = await jobsOf(run.id);
-    if (jobs && !jobs.some((j) => PUBLISHING.test(j.name) && j.status === 'in_progress')) out.push({ run, why });
+    if (jobs && !jobs.some((j) => PUBLISHING.test(j.name) && j.status !== 'completed')) out.push({ run, why });
   }
   return out;
+}
+
+/**
+ * 用完的 `ship-*` 标签。[idle]：上一次看到的、从什么时候起没有未完的 run。成功、失败、撤掉都算完；要重跑就重新
+ * 触发一次，同一提交还是同一个标签名。
+ * @param {Record<string, number>} idle @param {any[]} runs 还没结束的
+ * @returns {Promise<{ idle: Record<string, number>, over: string[] }>}
+ */
+export async function shippedTags(idle, runs, ask, now) {
+  const next = {};
+  const over = [];
+  for (const { ref } of await all(ask, 'git/matching-refs/tags/ship-?')) {
+    const tag = ref.slice('refs/tags/'.length);
+    if (runs.some((run) => run.head_branch === tag)) continue;
+    next[tag] = idle[tag] ?? now;
+    if (now - next[tag] >= SHIPPED_MS) over.push(tag);
+  }
+  return { idle: next, over };
 }
 
 /** 两边各自判、合在一起，同一条只算一次。 */
@@ -235,6 +264,20 @@ export async function sweep(memo, { ask = gh, now = Date.now(), dryRun = false, 
     counts.set(why, (counts.get(why) ?? 0) + 1);
   }
   next.asked = asked;
+  const { idle, over } = await shippedTags(memo?.tags ?? {}, runs, ask, now);
+  next.tags = idle;
+  for (const tag of over) {
+    if (!dryRun) {
+      try {
+        await ask(['-X', 'DELETE', `repos/${REPO}/git/refs/tags/${tag}`]);
+        delete idle[tag];
+      } catch {
+        refused += 1;
+        continue;
+      }
+    }
+    counts.set('用完的发版标签', (counts.get('用完的发版标签') ?? 0) + 1);
+  }
   const waiting = Object.values(next.seen);
   const did = [...counts].map(([why, n]) => `${why} ${n} 条`);
   const parts = [

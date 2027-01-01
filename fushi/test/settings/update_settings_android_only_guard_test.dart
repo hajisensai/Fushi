@@ -93,13 +93,9 @@ void main() {
       const String file = 'release-desktop.yml';
       final String workflow = workflowRuns(file);
       final YamlMap triggers = workflowYaml(file)['on'] as YamlMap;
-      expect(triggers['push']['branches'], ['main', 'develop']);
-      expect(triggers['push']['paths'], isNotEmpty);
+      // push 由 release.yml 调用（release_workflow_push_branches_guard_test.dart）。
+      expect(triggers.containsKey('workflow_call'), isTrue);
       expect(triggers.containsKey('release'), isTrue);
-      expect(
-        File('../.github/workflows/$file').readAsStringSync(),
-        isNot(contains(r'#   branches:')),
-      );
       final YamlMap channel =
           triggers['workflow_dispatch']['inputs']['channel'] as YamlMap;
       expect(channel['description'], 'Release channel: debug, beta, or formal');

@@ -74,10 +74,10 @@ class GitHub:
 
 def everything(files=None):
     return GitHub([
-        ("release-desktop.yml", ["windows / windows", "macos / macos", "linux / linux", "ios / ios", "testflight"],
+        ("release.yml", [*(f"desktop / {j} / {j}" for j in ("windows", "macos", "linux", "ios")), "desktop / testflight",
+                         "build (combined) / build"],
          ["desktop-artifacts-windows", "desktop-artifacts-macos", "desktop-artifacts-linux", "desktop-artifacts-ios",
-          f"windows-dart-symbols-{SEQ}"]),
-        ("release.yml", ["build (combined) / build"], [f"fushi-debug-apk-{SHA}", f"android-dart-symbols-{SEQ}"]),
+          f"windows-dart-symbols-{SEQ}", f"fushi-debug-apk-{SHA}", f"android-dart-symbols-{SEQ}"]),
     ], files or {})
 
 
@@ -100,7 +100,7 @@ class TrustTest(unittest.TestCase):
                            ("head_sha", "b" * 40), ("path", ".github/workflows/evil.yml"),
                            ("head_repository", {"id": 2}), ("repository", {"full_name": "fork/r", "id": 1})):
             with self.subTest(key=key, value=value):
-                self.refused(lambda hub: hub.runs["release-desktop.yml"][0].update({key: value}))
+                self.refused(lambda hub: hub.runs["release.yml"][0].update({key: value}))
 
     def test_only_a_green_job_and_a_live_artifact_with_a_digest(self):
         self.refused(lambda hub: hub.jobs[1][0].update(conclusion="failure"))
@@ -118,9 +118,9 @@ class TrustTest(unittest.TestCase):
             self.find(hub, "macos")
 
     def test_packages_without_their_symbols_are_not_taken(self):
-        for platform, workflow in (("windows", 1), ("android", 2)):
+        for platform, symbols in (("windows", 4), ("android", 6)):
             hub = everything()
-            hub.artifacts[workflow].pop()
+            hub.artifacts[1].pop(symbols)
             with self.assertRaises(p.NotPromotable):
                 self.find(hub, platform)
 
@@ -165,7 +165,7 @@ class ReadyTest(unittest.TestCase):
     def ready(self, tests, status="completed", sealed=False, change=lambda hub: None):
         hub = everything()
         hub.runs["release.yml"][0]["status"] = status
-        hub.jobs[2].append({"name": "tests (3)", "conclusion": tests})
+        hub.jobs[1].append({"name": "tests (3)", "conclusion": tests})
         change(hub)
         state = {"statuses": [{"context": "release-gate", "state": "success"}] if sealed else []}
         return p.ready(lambda path: state if "/commits/" in path else hub.api(path), REPO, SHA, SEQ)

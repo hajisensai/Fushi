@@ -1,27 +1,18 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
-/// 守卫：两条发布 workflow 的 `push:` 分支清单必须**完全一致**。
+import '../../tool/test_flow/ci_workflows.dart';
+import '../helpers/workflow_yaml.dart';
+
+/// 守卫：每次 push 到 develop / main，安卓与桌面 / Apple 的包都编。
 ///
-/// 起因（2026-09-05 用户报「我怎么还是 13384 版本说是最新版本」）：
-/// `release-desktop.yml` 的 push 触发被从 `['main', 'develop']` 收窄成 `['main']`，
-/// 依据写的是「合进 develop 后再出一份桌面/Apple 产物是纯冗余」。那句话是事实错误——
-/// `release.yml` 只有 `build`(Android APK) 与 `tests` 两个 job，从来不产桌面/Apple 产物。
-/// 于是收窄掉的不是重复，而是 develop 上桌面 debug 包的**唯一来源**。
+/// 起因（2026-09-05 用户报「我怎么还是 13384 版本说是最新版本」）：桌面那条 workflow 的 push 分支被收窄成
+/// `['main']`，而 develop 上的桌面调试包只有它出。Android 一路跟到 13529，桌面停在 13384，更新器诚实地报
+/// 「已是最新」。这类失效与「没人推代码」完全同形，没有别的守卫会红。
 ///
-/// 实测后果：`fushi-debug-rolling` 里 Android APK 一路跟到 13529，而
-/// `windows-setup.exe` / `macos.zip` / `ios.ipa` 全部停在 13384（09-03 之后再没更新过）。
-/// 桌面用户的更新器诚实地报「已是最新」——确实没有更新的桌面包。
-///
-/// 这类失效**与「没人推代码」完全同形**，且现有守卫一条都拦不住：
-/// `release_workflow_path_filter_guard_test.dart` 只校验 paths 指向的路径真实存在，
-/// 压根不看 `branches`。所以必须专门钉这条不变式。
-///
-/// 不变式本身：**两条 workflow 产出的平台集合不相交**（一条出 Android，另一条出
-/// Windows/macOS/iOS），因此任何一条的分支清单少一项，都等于那些平台在该分支上静默断更。
-/// 守的是「一致」而不是「必须含 develop」——将来若有意把两条一起收窄到 main，
-/// 改一处即可，守卫不会挡路；而只改一条就必红。
+/// 2027-01-01 起只有 release.yml 听 push，它为同一提交调用 release-desktop.yml，两边不会再分开。
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
 
@@ -90,7 +81,10 @@ void main() {
         .map((String l) => l.trim().replaceAll(':', ''))
         .where(
           (String n) =>
-              n != 'push' && n != 'release' && n != 'workflow_dispatch',
+              n != 'push' &&
+              n != 'release' &&
+              n != 'workflow_dispatch' &&
+              n != 'workflow_call',
         )
         .toList();
 
@@ -116,27 +110,65 @@ void main() {
     );
   });
 
-  test('push 分支清单必须一致——只改一条就是让另一批平台静默断更', () {
-    final String android = File(
-      '${workflowsDir.path}/$androidWorkflow',
-    ).readAsStringSync();
-    final String desktop = File(
-      '${workflowsDir.path}/$desktopWorkflow',
-    ).readAsStringSync();
-
-    final List<String> androidBranches = pushBranches(android, androidWorkflow);
-    final List<String> desktopBranches = pushBranches(desktop, desktopWorkflow);
-
-    expect(androidBranches, isNotEmpty);
+  test('桌面包没有自己的 push：由 release.yml 为同一次 push 调用，develop 与 main 都编', () {
+    final YamlMap triggers = workflowYaml(desktopWorkflow)['on'] as YamlMap;
     expect(
-      desktopBranches,
-      androidBranches,
-      reason:
-          '$desktopWorkflow 的 push 分支是 $desktopBranches，'
-          '而 $androidWorkflow 是 $androidBranches。两者产出的平台不相交：'
-          '前者出 Windows/macOS/iOS，后者只出 Android APK。分支清单不一致'
-          '= 差集里的分支上，某一批平台的包**再也不会被构建**，而症状与'
-          '「没人推代码」完全同形（2026-09-05：桌面包停在 13384 而 Android 到 13529）。',
+      triggers.keys,
+      unorderedEquals(<String>[
+        'workflow_call',
+        'release',
+        'workflow_dispatch',
+      ]),
+      reason: '$desktopWorkflow 又自己听 push：同一提交编两遍，而且两条队会落在不同提交上',
     );
+    expect(
+      pushBranches(
+        File('${workflowsDir.path}/$androidWorkflow').readAsStringSync(),
+        androidWorkflow,
+      ),
+      <String>['develop', 'main'],
+    );
+    final YamlMap call =
+        (workflowYaml(androidWorkflow)['jobs'] as YamlMap)['desktop']
+            as YamlMap;
+    expect(call['uses'], './.github/workflows/$desktopWorkflow');
+    expect(call['secrets'], 'inherit');
+    // 手动发版和 release 事件由它自己起一轮，这里再调用就编两遍。
+    expect(
+      ciConditionConjuncts(call['if'] as String),
+      containsAll(<String>[
+        "github.event_name == 'push'",
+        "needs.suite-timings-pick.outputs.desktop == 'true'",
+      ]),
+    );
+    expect(
+      workflowSteps(
+        androidWorkflow,
+        'suite-timings-pick',
+      ).map((YamlMap s) => s['run']),
+      contains('python3 tool/release_desktop_due.py'),
+    );
+  });
+
+  test('调用方给够被调用的每个 job 要的权限：少一个 GitHub 就不让整轮开跑', () {
+    final YamlMap granted =
+        ((workflowYaml(androidWorkflow)['jobs'] as YamlMap)['desktop']
+                as YamlMap)['permissions']
+            as YamlMap;
+    const List<String> order = <String>['none', 'read', 'write'];
+    (workflowYaml(desktopWorkflow)['jobs'] as YamlMap).forEach((
+      dynamic job,
+      dynamic body,
+    ) {
+      final YamlMap? wanted = (body as YamlMap)['permissions'] as YamlMap?;
+      expect(wanted, isNotNull, reason: '$job 没有自己的权限，会拿到调用方的全部');
+      wanted!.forEach((dynamic scope, dynamic level) {
+        expect(
+          order.indexOf(granted[scope] as String? ?? 'none'),
+          greaterThanOrEqualTo(order.indexOf(level as String)),
+          reason: '$job 要 $scope: $level',
+        );
+      });
+    });
   });
 }

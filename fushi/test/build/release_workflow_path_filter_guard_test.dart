@@ -173,6 +173,33 @@ void main() {
     }
   }
 
+  // 桌面 / Apple 包由 release.yml 调用 release-desktop.yml 编，要不要编的清单在脚本里，语义同 push paths。
+  final RegExpMatch inputs = RegExp(
+    r'^DESKTOP_INPUTS = \[\n(.*?)^\]',
+    multiLine: true,
+    dotAll: true,
+  ).firstMatch(File('../tool/release_desktop_due.py').readAsStringSync())!;
+  pushPaths['release-desktop.yml'] = <_FilterEntry>[
+    for (final RegExpMatch m in RegExp(
+      r'^    "([^"]+)",$',
+      multiLine: true,
+    ).allMatches(inputs.group(1)!))
+      _FilterEntry('release_desktop_due.py', 0, m.group(1)!),
+  ];
+  allFilterEntries.addAll(pushPaths['release-desktop.yml']!);
+
+  test('release.yml 的 push 路径盖住桌面的全部输入：它不跑，桌面就没人编', () {
+    final List<String> android = pushPaths['release.yml']!
+        .map((_FilterEntry e) => e.value)
+        .toList();
+    expect(<String>[
+      for (final _FilterEntry e in pushPaths['release-desktop.yml']!)
+        if (!e.value.startsWith('!') &&
+            !_pathsFilterMatches(android, e.value.replaceAll('**', 'x')))
+          e.value,
+    ], isEmpty);
+  });
+
   test('守卫没跑空：扫到了路径过滤项与 hashFiles 模式', () {
     expect(workflows, isNotEmpty, reason: '一个 workflow 文件都没扫到');
     expect(

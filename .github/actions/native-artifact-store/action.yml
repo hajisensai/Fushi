@@ -42,7 +42,7 @@ inputs:
     description: restore = destination directory; save = file or directory to upload.
     required: true
   require-desktop-push:
-    description: Accept only entries produced by a develop push of release-desktop.yml in this repository
+    description: Accept only entries produced by a develop push of release.yml in this repository
     default: 'false'
 outputs:
   desktop-push:
@@ -115,7 +115,7 @@ runs:
           if [ "$release_event" != true ] || [ "$head_branch" != develop ] || [ "$head_repo_id" != "$REPO_ID" ] ||
               ! producer="$(gh api "repos/$REPO/actions/runs/$src_run" \
                 --jq 'select(.event == "push" and .head_branch == "develop" and .head_repository.id == .repository.id) | .repository.full_name + "/" + .path')" ||
-              [ "$producer" != "$REPO/.github/workflows/release-desktop.yml" ]; then
+              [ "$producer" != "$REPO/.github/workflows/release.yml" ]; then
             echo "::notice::No verified develop desktop producer; building from source"
             finish
           fi

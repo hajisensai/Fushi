@@ -688,6 +688,66 @@ String? handoffKeepBranch(Object? pulls, {required String tip}) {
             'its commits may be nowhere else';
 }
 
+/// [CloudReleaseGit] in the checkout [root].
+class _ReleaseGit implements CloudReleaseGit {
+  _ReleaseGit(this.root);
+  final String root;
+
+  Future<ProcessResult> _git(List<String> args) =>
+      handoffProcess('git', args, cwd: root, within: kHandoffCommandMost);
+
+  List<String> _lines(ProcessResult r) {
+    if (r.exitCode != 0) throw StateError('git: ${r.stderr}');
+    return const LineSplitter().convert('${r.stdout}'.trim());
+  }
+
+  @override
+  Future<List<String>> develop(int most) async {
+    _lines(
+      await _git(<String>[
+        'fetch',
+        '-q',
+        '--no-tags',
+        'origin',
+        '+refs/heads/develop:refs/remotes/origin/develop',
+      ]),
+    );
+    return _lines(
+      await _git(<String>[
+        'rev-list',
+        '--first-parent',
+        '--max-count=$most',
+        'refs/remotes/origin/develop',
+      ]),
+    );
+  }
+
+  @override
+  Future<String?> full(String commit) async {
+    final ProcessResult r = await _git(<String>[
+      'rev-parse',
+      '--verify',
+      '-q',
+      '$commit^{commit}',
+    ]);
+    return r.exitCode == 0 ? '${r.stdout}'.trim() : null;
+  }
+
+  @override
+  Future<bool> within(String a, String b) async =>
+      (await _git(<String>['merge-base', '--is-ancestor', a, b])).exitCode == 0;
+
+  @override
+  Future<List<String>> merges(String from, String to) async => _lines(
+    await _git(<String>[
+      'log',
+      '--first-parent',
+      '--format=%H %s',
+      '$from..$to',
+    ]),
+  );
+}
+
 Future<String> _gh(List<String> args) async {
   final ProcessResult r = await runGh(
     args,
@@ -903,18 +963,7 @@ Future<HandoffOutcome> _act(
         channel: ask.args[1],
         needs: ask.args.sublist(2),
         gh: _gh,
-        git: (List<String> args) async {
-          final ProcessResult r = await handoffProcess(
-            'git',
-            args,
-            cwd: root,
-            within: kHandoffCommandMost,
-          );
-          return (
-            code: r.exitCode,
-            out: '${r.exitCode == 0 ? r.stdout : r.stderr}',
-          );
-        },
+        git: _ReleaseGit(root),
         stateOf: (String sha) async {
           final ProcessResult r = await handoffProcess(
             Platform.isWindows ? 'python' : 'python3',

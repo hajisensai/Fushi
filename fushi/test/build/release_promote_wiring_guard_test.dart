@@ -18,18 +18,24 @@ void main() {
   };
   final String script = File('../tool/release_promote.py').readAsStringSync();
 
-  /// (workflow, job 名, artifact 名)，取自脚本的 SOURCES。
+  /// (定义 job 的 workflow, job 名, artifact 名)，取自脚本的 SOURCES。push 时桌面那几个由 release.yml 的
+  /// desktop job 调用，run 里的名字多一截 `desktop / `。
   final List<(String, List<String>, List<String>)> sources =
       RegExp(
-        r'Source\((DESKTOP|"[^"]+"), \((.*?)\),\s+\(([^)]*)\)\)',
+        r'Source\(PUSH, \((.*?)\),\s+\(([^)]*)\)\)',
       ).allMatches(script).map((RegExpMatch m) {
         List<String> strings(String s) => RegExp(
           '"([^"]+)"',
         ).allMatches(s).map((RegExpMatch m) => m[1]!).toList();
         return (
-          m[1] == 'DESKTOP' ? 'release-desktop.yml' : strings(m[1]!).single,
+          m[1]!.startsWith('"desktop / ')
+              ? 'release-desktop.yml'
+              : 'release.yml',
+          <String>[
+            for (final String name in strings(m[1]!))
+              name.replaceFirst('desktop / ', ''),
+          ],
           strings(m[2]!),
-          strings(m[3]!),
         );
       }).toList();
 
@@ -139,50 +145,6 @@ void main() {
     ]) {
       expect(workflowJob(file, job).span.text, isNot(contains('promote')));
     }
-  });
-
-  test('桌面构建先和同一提交的 release.yml 对齐，让开的由 release-follow 接上', () {
-    const String desktop = 'release-desktop.yml';
-    expect(
-      workflowSteps(desktop, 'admission').map((YamlMap s) => s['run']),
-      contains('python3 tool/release_admission.py admit'),
-    );
-    for (final String job in <String>[
-      'windows',
-      'macos',
-      'ios',
-      'flatpak-baseapp',
-    ]) {
-      expect(
-        (workflowYaml(desktop)['jobs'] as YamlMap)[job]['needs'],
-        'admission',
-        reason: job,
-      );
-    }
-    final YamlMap on =
-        workflowYaml('release-follow.yml')['on']['workflow_run'] as YamlMap;
-    expect(on['workflows'], <String>[
-      workflowYaml('release.yml')['name'] as String,
-    ]);
-    expect(on['types'], <String>['in_progress', 'completed']);
-    expect(
-      workflowSteps(
-        'release-follow.yml',
-        'follow',
-      ).map((YamlMap s) => s['run']),
-      contains('python3 tool/release_admission.py follow'),
-    );
-    // 只认本仓库 develop 的 push：workflow_run 拿的是可写令牌。
-    expect(
-      ciConditionConjuncts(
-        workflowJob('release-follow.yml', 'follow')['if'] as String,
-      ),
-      containsAll(<String>[
-        "github.event.workflow_run.event == 'push'",
-        "github.event.workflow_run.head_branch == 'develop'",
-        'github.event.workflow_run.head_repository.full_name == github.repository',
-      ]),
-    );
   });
 
   test('平时合入只编 arm64；另两种 ABI 只在发版时编，各占一台，少一个不发', () {

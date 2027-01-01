@@ -108,7 +108,7 @@ class _GitHub {
     channel: channel,
     gh: call,
     needs: needs,
-    git: develop?.git,
+    git: develop,
     stateOf: develop?.state,
     clear: clear,
     sleep: (Duration _) async {},
@@ -193,10 +193,10 @@ void main() {
     const CloudReleaseState red = (gate: 'red', packages: 'red');
     const CloudReleaseState open = (gate: 'open', packages: 'no run');
 
-    test('有过了门又编好的，就发其中最早的，不带后面的', () async {
+    test('取最早一个没红的；包齐了直接转正，写明多带了什么', () async {
       final ({String state, String note}) o = await ask(
         <String>['#3', _c(2)],
-        <int, CloudReleaseState>{3: red, 4: open, 5: ready, 6: ready},
+        <int, CloudReleaseState>{3: red, 4: red, 5: ready, 6: ready},
         chosen: 5,
       );
       expect(o.state, 'done', reason: o.note);
@@ -206,18 +206,20 @@ void main() {
           'workflow run $w --repo=$_repo --ref=ship-${_c(5).substring(0, 12)} -f channel=beta',
       ]);
       expect(o.note, contains('chosen: ${_c(5)}'));
+      expect(o.note, contains('nothing is compiled again'));
       expect(o.note, contains('2 merge(s) later than needed'));
       // 2 和 3 是要的；4、5 是多带的；上一个测试版（1）之前的不算。
       expect(o.note, contains('since v3.5.0-beta.1: 2\n'));
       expect(o.note, allOf(contains('merge 4'), contains('merge 5')));
       expect(o.note, isNot(contains('merge 3')));
       expect(o.note, isNot(contains('merge 1')));
+      expect(o.note, isNot(contains('faster')));
     });
 
-    test('没有编好的：对最早一个没红的提交现编', () async {
+    test('缺包就现编，不为更快往后跳；更快的只列出来和它多带的', () async {
       final ({String state, String note}) o = await ask(
         <String>['3'],
-        <int, CloudReleaseState>{3: red, 4: open, 5: open},
+        <int, CloudReleaseState>{3: red, 4: open, 5: open, 6: ready},
         chosen: 4,
       );
       expect(o.state, 'done', reason: o.note);
@@ -226,11 +228,31 @@ void main() {
         github.done.last,
         contains('--ref=ship-${_c(4).substring(0, 12)}'),
       );
+      final String faster = o.note.substring(o.note.indexOf('faster'));
+      expect(faster, contains('${_c(6)} passed the gate and is built'));
+      expect(faster, contains('2 more merge(s)'));
+      expect(faster, allOf(contains('merge 5'), contains('merge 6')));
+      expect(faster, isNot(contains('merge 4')));
+    });
+
+    test('看多少个提交有上限', () async {
+      final _Develop develop = _Develop(<int, CloudReleaseState>{
+        for (int i = 0; i < 60; i++) i: red,
+      }, tip: 59);
+      github.tip = _c(3);
+      final ({String state, String note}) o = await github.ask(
+        beta,
+        needs: <String>['3'],
+        develop: develop,
+      );
+      expect(o.state, 'refused');
+      expect(o.note, contains('the first $kCloudReleaseLook were looked at'));
+      expect(develop.asked, kCloudReleaseLook);
     });
 
     test('全红、没合并、不在 develop 上、已经发过的：不发', () async {
       final Map<int, CloudReleaseState> allRed = <int, CloudReleaseState>{
-        for (int i = 0; i < _Develop.tip + 1; i++) i: red,
+        for (int i = 0; i <= 7; i++) i: red,
       };
       for (final (List<String> needs, String why) in <(List<String>, String)>[
         (<String>['3'], 'red on every commit'),
@@ -248,23 +270,6 @@ void main() {
       expect(out.state, 'refused');
       expect(out.note, contains('v3.5.0-beta.1 has it'));
       expect(github.done, isEmpty);
-    });
-
-    test('临时标签：两条都发成了的删掉，还可能重跑的留着', () async {
-      github.facts['git/matching-refs/tags/ship-'] = <Object?>[
-        _tag('ship-old', 1),
-        _tag('ship-red', 2),
-      ];
-      for (final String w in kCloudReleaseWorkflows) {
-        github.runs[w] = <Map<String, Object?>>[
-          github._run(50, _c(1), 'completed')..['conclusion'] = 'success',
-          github._run(51, _c(2), 'completed')..['conclusion'] = 'failure',
-        ];
-      }
-      await ask(<String>['3'], <int, CloudReleaseState>{3: ready}, chosen: 3);
-      expect(github.done.where((String d) => d.contains('DELETE')), <String>[
-        '-X DELETE repos/$_repo/git/refs/tags/ship-old',
-      ]);
     });
   });
 
@@ -293,17 +298,20 @@ void main() {
 }
 
 /// Commit [n] of a develop that is one straight line.
-String _c(int n) => n < 0 ? _tip : 'c$n'.padRight(40, '0');
+String _c(int n) => n < 0 ? _tip : 'c${n}f'.padRight(40, '0');
 
 Map<String, Object?> _tag(String name, int n) => <String, Object?>{
   'ref': 'refs/tags/$name',
   'object': <String, String>{'sha': _c(n), 'type': 'commit'},
 };
 
-class _Develop {
-  _Develop(this.states);
+class _Develop implements CloudReleaseGit {
+  _Develop(this.states, {this.tip = 7});
   final Map<int, CloudReleaseState> states;
-  static const int tip = 7;
+  final int tip;
+
+  /// How often the state of a commit was asked for.
+  int asked = 0;
 
   int? _n(String sha) {
     for (int i = 0; i <= tip; i++) {
@@ -312,34 +320,28 @@ class _Develop {
     return null;
   }
 
-  Future<CloudReleaseState> state(String sha) async =>
-      states[_n(sha)] ?? (gate: 'open', packages: 'no run');
-
-  Future<({int code, String out})> git(List<String> args) async {
-    switch (args.first) {
-      case 'fetch':
-        return (code: 0, out: '');
-      case 'rev-list':
-        return (
-          code: 0,
-          out: <String>[for (int i = tip; i >= 0; i--) _c(i)].join('\n'),
-        );
-      case 'rev-parse':
-        return (code: 0, out: args.last.replaceFirst('^{commit}', ''));
-      case 'merge-base':
-        final int? a = _n(args[2]);
-        final int? b = _n(args[3]);
-        return (code: a != null && b != null && a <= b ? 0 : 1, out: '');
-      case 'log':
-        final List<String> ends = args.last.split('..');
-        return (
-          code: 0,
-          out: <String>[
-            for (int i = _n(ends[1])!; i > _n(ends[0])!; i--)
-              '${_c(i)} merge $i',
-          ].join('\n'),
-        );
-    }
-    throw StateError(args.join(' '));
+  Future<CloudReleaseState> state(String sha) async {
+    asked++;
+    return states[_n(sha)] ?? (gate: 'open', packages: 'no run');
   }
+
+  @override
+  Future<List<String>> develop(int most) async => <String>[
+    for (int i = tip; i >= 0; i--) _c(i),
+  ];
+
+  @override
+  Future<String?> full(String commit) async => commit;
+
+  @override
+  Future<bool> within(String a, String b) async {
+    final int? i = _n(a);
+    final int? j = _n(b);
+    return i != null && j != null && i <= j;
+  }
+
+  @override
+  Future<List<String>> merges(String from, String to) async => <String>[
+    for (int i = _n(to)!; i > _n(from)!; i--) '${_c(i)} merge $i',
+  ];
 }

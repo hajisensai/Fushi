@@ -101,11 +101,11 @@ void main() {
     expect(branch, isNot(contains('CHANNEL=formal')));
   });
 
-  test('release.yml 只挡发包的两个 job，单测门照跑', () {
+  test('release.yml 只挡发包的 job，单测门照跑', () {
     final Map<String, String?> jobs = _jobConditions(
       _repoFile('.github/workflows/release.yml').readAsStringSync(),
     );
-    for (final String job in <String>['build', 'publish-android']) {
+    for (final String job in <String>['build', 'publish-android', 'desktop']) {
       expect(jobs.containsKey(job), isTrue, reason: 'release.yml 没有 $job job');
       expect(
         jobs[job],
