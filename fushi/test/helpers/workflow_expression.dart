@@ -175,10 +175,12 @@ class _Parser {
       'success' => context['success()'] ?? true,
       'always' => true,
       'cancelled' || 'failure' => false,
-      'format' => _text(args[0]).replaceAllMapped(
-        RegExp(r'\{(\d+)\}'),
-        (Match m) => _text(args[int.parse(m[1]!) + 1]),
-      ),
+      'format' => _text(args[0]).replaceAllMapped(RegExp(r'\{\d+\}'), (
+        Match m,
+      ) {
+        final String slot = m[0]!;
+        return _text(args[int.parse(slot.substring(1, slot.length - 1)) + 1]);
+      }),
       'fromJSON' => jsonDecode(args.single! as String),
       'startsWith' => _text(
         args[0],

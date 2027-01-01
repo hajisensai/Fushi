@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/ci_workflows.dart';
 import '../helpers/workflow_yaml.dart';
 
 /// 守卫「编一次，转正」的接线（docs/agent/release.md）。脚本自己的判据在
