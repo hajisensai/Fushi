@@ -97,7 +97,7 @@ extension _VideoSidePanel on _VideoFushiPageState {
       case _VideoSidePanelKind.danmakuMatch:
         return t.video_danmaku_manual_match_title;
       case _VideoSidePanelKind.statistics:
-        return t.video_stats_title;
+        return t.media_stats_title;
     }
   }
 
@@ -284,8 +284,8 @@ extension _VideoSidePanel on _VideoFushiPageState {
     final ReaderPanelSwitcher? switcher = _videoPanelSwitcher(kind);
     final bool member = switcher != null;
     // 设置面板顶上就是分类页签，不画大标题页头（反馈 nGxUGtYot9）；字幕 / 音频
-    // 只有一个分组、统计面板首卡就是本次会话秒表，同样不画——切换条本身已经标明
-    // 当前面板。
+    // 只有一个分组，同样不画——切换条本身已经标明当前面板。统计面板自带与阅读器
+    // 同一个页头（`ReaderStatisticsSheet` 的 [ReaderSideSheet]），外壳不再画第二份。
     final bool headerless =
         kind == _VideoSidePanelKind.settings ||
         kind == _VideoSidePanelKind.statistics ||
