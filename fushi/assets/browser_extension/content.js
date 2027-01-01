@@ -973,6 +973,7 @@ function fushiRequestPageClips(videoId, windows) {
     };
     const timer = setTimeout(() => done([]), 3000);
     window.addEventListener('message', onMessage);
+    // 自投一律用 targetOrigin '/'（BUG-769，同 netflix-bridge.js）。
     window.postMessage({ __fushiYoutubeMedia: 'request', id: id, videoId: videoId, windows: windows }, '/');
   });
 }

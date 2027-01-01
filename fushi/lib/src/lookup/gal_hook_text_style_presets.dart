@@ -187,6 +187,12 @@ class GalHookTextStyle {
       (PreferencesRepository p, Object v) =>
           p.setGalHookTextCornerRadius(v as double),
     ),
+    GalHookTextStyleField._(
+      'gal_hook_text_idle_mode',
+      PreferencesRepository.galHookTextIdleModeDefault,
+      (PreferencesRepository p) => p.galHookTextIdleMode,
+      (PreferencesRepository p, Object v) => p.setGalHookTextIdleMode(v as int),
+    ),
   ];
 
   /// 每一项都是默认值的样式。

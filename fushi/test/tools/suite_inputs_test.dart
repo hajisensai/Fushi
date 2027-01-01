@@ -560,6 +560,17 @@ flutter:
           ],
         },
       );
+      // With the cache of a real run: native_crates.py is asked again only for
+      // a tree where what it reads is another. And each tree is opened once:
+      // every opening starts half a dozen processes, and out of the tester of
+      // a whole shard, gigabytes large by then, a start is slow.
+      final Directory beside = Directory.systemTemp.createTempSync(
+        'suite_inputs_cache_',
+      );
+      addTearDown(() => beside.deleteSync(recursive: true));
+      final File cache = File('${beside.path}/edges.json');
+      final SuiteObservation o = (await c.inputs(edgeCache: cache)).observe(r);
+      Future<bool> still() async => (await c.inputs(edgeCache: cache)).holds(o);
       for (final String f in <String>[
         'native/fushi_rwkv/src/lib.rs',
         'native/core/src/lib.rs',
@@ -569,13 +580,14 @@ flutter:
         'rust-toolchain.toml',
       ]) {
         final File on = File('${c.path}/$f');
-        final String was = on.existsSync() ? on.readAsStringSync() : '';
-        expect(await holds(r, () => c.write(f, '$was\n')), isFalse, reason: f);
+        final String? was = on.existsSync() ? on.readAsStringSync() : null;
+        c.write(f, '${was ?? ''}\n');
+        expect(await still(), isFalse, reason: f);
+        was == null ? c.delete(f) : c.write(f, was);
       }
-      expect(
-        await holds(r, () => c.write('native/other/src/lib.rs', '2')),
-        isTrue,
-      );
+      // All as it was, and an edit of a crate it does not link.
+      c.write('native/other/src/lib.rs', '2');
+      expect(await still(), isTrue);
     });
 
     test('git by an index that is not the tree', () async {

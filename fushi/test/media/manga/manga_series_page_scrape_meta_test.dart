@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/media/source_library/source_scan_activity.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,7 +25,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/memory_prefs.dart';
-import '../../helpers/real_until.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 本地漫画作品页显示刮削资料（2026-11-16 所有者「详情页元数据呢，有元数据的都
 /// 要有详情页」）：单本刮削资料（或所属合集的作品资料）→ 海报 hero 换横版背景、
@@ -131,6 +133,27 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   addTearDown(() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
+  // 导入的卷落在应用文档目录下：给它一个，否则导入以 MissingPluginException 失败。
+  const MethodChannel pathProvider = MethodChannel(
+    'plugins.flutter.io/path_provider',
+  );
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    pathProvider,
+    (MethodCall call) async => switch (call.method) {
+      'getApplicationDocumentsDirectory' => p.join(root.path, 'documents'),
+      'getTemporaryDirectory' => p.join(root.path, 'systemp'),
+      'getApplicationSupportDirectory' => p.join(root.path, 'support'),
+      _ => null,
+    },
+  );
+  AppPaths.debugResetDocumentsLayoutCache();
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      pathProvider,
+      null,
+    );
+    AppPaths.debugResetDocumentsLayoutCache();
+  });
   final Directory bookDir = Directory(p.join(root.path, 'book'))..createSync();
   File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(
     jsonEncode(<String, Object?>{
@@ -221,17 +244,10 @@ Widget _harness(_Fixture f, {List<Uri>? opened}) {
   );
 }
 
+/// 不用 `tester.runAsync` 里空 `pump()` 的写法：那样 fake 时钟不走，被测链上万一让出
+/// 一次（`runMangaPagesInSlices` 占满 2 ms 时的零延时计时器）就再也等不到。
 Future<void> _settle(WidgetTester tester, bool Function() until) async {
-  await tester.runAsync(() async {
-    await untilRealAsync(
-      () async {
-        await tester.pump();
-        return until();
-      },
-      what: 'until()',
-      interval: const Duration(milliseconds: 50),
-    );
-  });
+  await pumpRealUntil(tester, until, what: 'until()');
   await tester.pump(const Duration(seconds: 1));
 }
 
@@ -347,24 +363,26 @@ void main() {
     );
     await tester.ensureVisible(rescan);
     await tester.tap(rescan);
-    int added = 0;
-    await tester.runAsync(
-      () => untilRealAsync(
-        () async {
-          await tester.pump();
-          added = (await f.db.getAllEpubBooks())
-              .where(
-                (EpubBookRow b) =>
-                    b.sourceId == sourceId && b.bookKey != _bookKey,
-              )
-              .length;
-          return added > 0 && !sourceScanActivity.isScanning(sourceId);
-        },
-        what: 'the rescan to import the new volume',
-        interval: const Duration(milliseconds: 50),
+    // 等的是「这一轮扫完了」，不是「新卷进库了」：导入失败时后者永远不成立，只会等到
+    // 超时，看不见扫描记下的原因。
+    MediaSourceRow? scanned;
+    await pumpRealUntilAsync(tester, () async {
+      scanned = await tester.runAsync<MediaSourceRow?>(
+        () => f.db.getMediaSourceById(sourceId),
+      );
+      return scanned?.lastScannedAt != null &&
+          !sourceScanActivity.isScanning(sourceId);
+    }, what: 'the rescan to finish');
+    expect(scanned!.lastScanError, isNull);
+    final List<EpubBookRow> books = (await tester.runAsync(
+      f.db.getAllEpubBooks,
+    ))!;
+    expect(
+      books.where(
+        (EpubBookRow b) => b.sourceId == sourceId && b.bookKey != _bookKey,
       ),
+      hasLength(1),
     );
-    expect(added, 1);
     // 提示的计时器走完。
     await tester.pump(const Duration(seconds: 10));
   });
