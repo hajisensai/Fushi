@@ -1,0 +1,410 @@
+// 书类进度同步引擎（假服务器 + 内存库）：单侧动取那一侧、两侧都动取较新、断网后补传
+// 最新位置、不倒退、播放中不拉、旧服务器只拉、登出休眠、条目缺失不影响别的书。
+import 'dart:io' show SocketException;
+
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_link.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_position.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_progress_sync.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+const int _t0 = 1700000000000;
+
+class _Server implements MediaServerBookGateway {
+  final Map<String, MediaServerBookState> states =
+      <String, MediaServerBookState>{};
+  final List<MediaServerBookWrite> writes = <MediaServerBookWrite>[];
+  List<RemoteAudioTrack> tracks = const <RemoteAudioTrack>[];
+  bool offline = false;
+  bool readOnly = false;
+  int reads = 0;
+
+  /// 在写请求发出前插一脚（模拟判定之后本机又读了几页）。
+  Future<void> Function()? beforeRead;
+
+  void put(String id, int ticks, int at, {bool played = false}) =>
+      states[id] = MediaServerBookState(
+        itemId: id,
+        ticks: ticks,
+        played: played,
+        playedAtMs: at,
+      );
+
+  void _net() {
+    if (offline) throw const SocketException('offline');
+  }
+
+  @override
+  Future<Map<String, MediaServerBookState>> readStates(List<String> ids) async {
+    _net();
+    reads++;
+    return <String, MediaServerBookState>{
+      for (final String id in ids) id: ?states[id],
+    };
+  }
+
+  @override
+  Future<MediaServerBookState> write(MediaServerBookWrite write) async {
+    _net();
+    if (readOnly) throw const MediaServerProgressWriteUnsupported();
+    writes.add(write);
+    final MediaServerBookState old = states[write.itemId]!;
+    return states[write.itemId] = MediaServerBookState(
+      itemId: write.itemId,
+      ticks: write.ticks,
+      played: old.played || write.markPlayed,
+      playedAtMs: write.playedAtMs ?? old.playedAtMs,
+    );
+  }
+
+  @override
+  Future<List<RemoteAudioTrack>> audioTracks(String itemId) async {
+    _net();
+    return tracks;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FushiDatabase db;
+  late _Server server;
+  late MediaServerBookProgressSync sync;
+  late MediaServerBookLinkRepository links;
+  late List<Object> errors;
+  bool signedIn = true;
+  bool playing = false;
+  int now = _t0;
+
+  MediaServerBookProgressSync newSync() => MediaServerBookProgressSync(
+    db: db,
+    gatewayFor: (MediaServerBookLink link) => signedIn ? server : null,
+    isPlaying: (String key) => playing,
+    onError: (Object e, StackTrace s) => errors.add(e),
+    nowMs: () => now,
+  );
+
+  setUp(() {
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    server = _Server();
+    links = MediaServerBookLinkRepository(db);
+    errors = <Object>[];
+    signedIn = true;
+    playing = false;
+    now = _t0;
+    sync = newSync();
+  });
+  tearDown(() => db.close());
+
+  Future<String> addBook(
+    String key, {
+    String format = 'manga',
+    int count = 100,
+    String chapters = '[]',
+    MediaServerPositionUnit unit = MediaServerPositionUnit.page,
+  }) async {
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: key,
+        title: key,
+        epubPath: '/$key',
+        extractDir: rootRegistry.toStored('/$key'),
+        chapterCount: count,
+        chaptersJson: chapters,
+        importedAt: 1,
+        format: Value<String>(format),
+      ),
+    );
+    final String uid = (await db.resolveEpubBookUid(key))!;
+    await links.claim(
+      MediaServerBookLink(
+        host: MediaServerLinkHost.book,
+        hostUid: uid,
+        provider: MediaServerBookLink.providerJellyfin,
+        accountId: 'acc',
+        itemId: 'item-$key',
+        unit: unit,
+        createdAt: 1,
+      ),
+      accountAvailable: (_) => true,
+    );
+    server.put('item-$key', 0, 0);
+    return uid;
+  }
+
+  Future<void> read(String uid, int page, int at) =>
+      ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: uid,
+          sectionIndex: page,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+          atMs: at,
+        ),
+      );
+
+  Future<int?> pageOf(String uid) async =>
+      (await db.getBookPosition(uid))?.sectionIndex;
+
+  Future<MediaServerBookSyncReport> cycle() => sync.reconcile();
+
+  group('页式书', () {
+    test('只有本机读过 → 推上去；再来一轮什么都不写', () async {
+      final String uid = await addBook('m');
+      await read(uid, 12, _t0 - 5000);
+      expect(await sync.dirtyKeys(), <String>{'epub:$uid'});
+      expect((await cycle()).pushed, 1);
+      expect(server.states['item-m']!.ticks, 12 * 10000);
+      expect(await sync.dirtyKeys(), isEmpty);
+      final int reads = server.reads;
+      expect((await cycle()).pushed, 0);
+      expect(server.writes, hasLength(1));
+      expect(server.reads, reads + 1, reason: '没动的书不再单独请求');
+    });
+
+    test('只有服务器读过 → 拉下来', () async {
+      final String uid = await addBook('m');
+      server.put('item-m', 40 * 10000, _t0 - 1000);
+      expect((await cycle()).adopted, 1);
+      expect(await pageOf(uid), 40);
+      expect((await cycle()).pushed, 0, reason: '拉下来的不再推回去');
+    });
+
+    test('对齐之后服务器翻页（时刻不变）→ 认得出来，往回翻也照拉', () async {
+      final String uid = await addBook('m');
+      await read(uid, 12, _t0 - 5000);
+      await cycle();
+      final int at = server.states['item-m']!.playedAtMs;
+      server.put('item-m', 5 * 10000, at);
+      expect((await cycle()).adopted, 1);
+      expect(await pageOf(uid), 5);
+    });
+
+    test('两侧都动过 → 取较新的一方，两个方向都验', () async {
+      final String uid = await addBook('m');
+      await read(uid, 12, _t0 - 9000);
+      await cycle();
+      await read(uid, 20, _t0 - 5000);
+      server.put('item-m', 30 * 10000, _t0 - 2000);
+      expect((await cycle()).adopted, 1);
+      expect(await pageOf(uid), 30);
+
+      await read(uid, 33, _t0 - 500);
+      server.put('item-m', 31 * 10000, _t0 - 1500);
+      expect((await cycle()).pushed, 1);
+      expect(server.states['item-m']!.ticks, 33 * 10000);
+      expect(await pageOf(uid), 33);
+    });
+
+    test('断网期间读的：待推状态跨重启仍在，恢复后只补传最新位置', () async {
+      final String uid = await addBook('m');
+      server.offline = true;
+      await read(uid, 3, _t0 - 5000);
+      expect((await cycle()).pending, isTrue);
+      await read(uid, 9, _t0 - 4000);
+      expect((await cycle()).pending, isTrue);
+      expect(errors, isNotEmpty);
+
+      sync = newSync();
+      server.offline = false;
+      expect(await sync.dirtyKeys(), <String>{'epub:$uid'});
+      expect((await cycle()).pushed, 1);
+      expect(server.writes.map((MediaServerBookWrite w) => w.ticks), <int>[
+        9 * 10000,
+      ]);
+    });
+
+    test('服务器没有位置时绝不清掉本机的', () async {
+      final String uid = await addBook('m');
+      await read(uid, 12, _t0 - 5000);
+      await cycle();
+      server.put('item-m', 0, _t0 - 100);
+      await cycle();
+      expect(await pageOf(uid), 12);
+    });
+
+    test('读到最后一页 → 标已读；服务器手动标已读 → 本机到最后一页', () async {
+      final String uid = await addBook('m', count: 10);
+      await read(uid, 9, _t0 - 5000);
+      await cycle();
+      expect(server.states['item-m']!.played, isTrue);
+
+      final String other = await addBook('n', count: 10);
+      server.put('item-n', 0, _t0 - 10, played: true);
+      await cycle();
+      expect(await pageOf(other), 9);
+    });
+
+    test('写回的时刻晚于服务器原有的那条', () async {
+      final String uid = await addBook('m');
+      server.put('item-m', 10000, _t0 - 1000);
+      await cycle();
+      await read(uid, 7, _t0 - 900);
+      await cycle();
+      expect(server.writes.single.playedAtMs, greaterThan(_t0 - 1000));
+    });
+  });
+
+  test('EPUB：服务器比例落到对应的章', () async {
+    final String uid = await addBook(
+      'e',
+      format: 'epub',
+      count: 2,
+      chapters: '[{"characters":1000},{"characters":3000}]',
+      unit: MediaServerPositionUnit.fraction,
+    );
+    server.put('item-e', 5000000, _t0 - 10);
+    await cycle();
+    final BookPosition at = (await db.getBookPosition(uid))!;
+    expect(at.sectionIndex, 1);
+    expect(at.normCharOffset, closeTo(3333, 2));
+  });
+
+  test('旧服务器不收进度 → 只拉不推，不反复重试', () async {
+    final String uid = await addBook('m');
+    server.readOnly = true;
+    await read(uid, 12, _t0 - 5000);
+    final MediaServerBookSyncReport first = await cycle();
+    expect(first.pushed, 0);
+    expect(first.pending, isFalse);
+    expect(await sync.dirtyKeys(), isEmpty);
+    server.put('item-m', 50 * 10000, _t0 - 100);
+    expect((await cycle()).adopted, 1);
+    expect(await pageOf(uid), 50);
+  });
+
+  test('登出 → 休眠；同一账号重登 → 补传；条目没了不拖住别的书', () async {
+    final String uid = await addBook('m');
+    final String gone = await addBook('gone');
+    server.states.remove('item-gone');
+    signedIn = false;
+    await read(uid, 12, _t0 - 5000);
+    await read(gone, 3, _t0 - 5000);
+    expect(await sync.dirtyKeys(), isEmpty);
+    expect((await cycle()).pushed, 0);
+    signedIn = true;
+    final MediaServerBookSyncReport report = await cycle();
+    expect(report.pushed, 1);
+    expect(report.pending, isFalse);
+    expect(await sync.dirtyKeys(), isEmpty, reason: '缺的那条不反复报');
+  });
+
+  group('有声书', () {
+    const List<RemoteAudioTrack> tracks = <RemoteAudioTrack>[
+      RemoteAudioTrack(ino: 't1', startOffsetMs: 0, durationMs: 60000),
+      RemoteAudioTrack(ino: 't2', startOffsetMs: 60000, durationMs: 90000),
+    ];
+
+    Future<String> addAudiobook() async {
+      final SrtBook book = SrtBook()
+        ..uid = 'srt1'
+        ..title = 'A'
+        ..srtPath = '/a.srt'
+        ..importedAt = 1
+        ..bookKey = 'body';
+      await SrtBookRepository(db).save(book);
+      await links.claim(
+        const MediaServerBookLink(
+          host: MediaServerLinkHost.audiobook,
+          hostUid: 'srt1',
+          provider: MediaServerBookLink.providerJellyfin,
+          accountId: 'acc',
+          itemId: 'folder',
+          unit: MediaServerPositionUnit.audio,
+          createdAt: 1,
+        ),
+        accountAvailable: (_) => true,
+      );
+      server
+        ..tracks = tracks
+        ..put('t1', 0, 0)
+        ..put('t2', 0, 0);
+      return SrtBookRepository(db).stateKeyOf('srt1');
+    }
+
+    test('问一次音轨表并记住；推到所在的那个文件，拉回整本时间轴', () async {
+      final String key = await addAudiobook();
+      final AudiobookStateStore store = AudiobookStateStore(db);
+      await store.recordLocalPosition(key, 70000);
+      now = DateTime.now().millisecondsSinceEpoch + 1000;
+      expect((await cycle()).pushed, 1);
+      expect(server.states['t2']!.ticks, 10000 * 10000);
+      expect(
+        (await links.get(MediaServerLinkHost.audiobook, 'srt1'))!.tracks,
+        hasLength(2),
+      );
+
+      server.put('t1', 30000 * 10000, now);
+      expect((await cycle()).adopted, 1);
+      expect((await store.position(key)).positionMs, 30000);
+    });
+
+    test('正在播：不拉，留到下一轮；停了再拉', () async {
+      final String key = await addAudiobook();
+      server.put('t2', 5000 * 10000, _t0 - 10);
+      playing = true;
+      final MediaServerBookSyncReport held = await cycle();
+      expect(held.adopted, 0);
+      expect(held.pending, isTrue);
+      playing = false;
+      expect((await cycle()).adopted, 1);
+      expect((await AudiobookStateStore(db).position(key)).positionMs, 65000);
+    });
+  });
+
+  group('归属', () {
+    MediaServerBookLink link(String account, String item) =>
+        MediaServerBookLink(
+          host: MediaServerLinkHost.book,
+          hostUid: 'u',
+          provider: MediaServerBookLink.providerJellyfin,
+          accountId: account,
+          itemId: item,
+          unit: MediaServerPositionUnit.page,
+          createdAt: 1,
+        );
+
+    test('原账号还在 → 不改绑；登出了 → 接过去；同条目重登记不丢基线', () async {
+      expect(
+        await links.claim(link('a', '1'), accountAvailable: (_) => true),
+        isTrue,
+      );
+      expect(
+        await links.claim(link('b', '2'), accountAvailable: (_) => true),
+        isFalse,
+      );
+      final MediaServerBookLink held = (await links.get(
+        MediaServerLinkHost.book,
+        'u',
+      ))!;
+      await links.markSynced(held, localAt: 5, serverMark: 'm');
+      expect(
+        await links.claim(link('a', '1'), accountAvailable: (_) => false),
+        isFalse,
+      );
+      expect((await links.all()).single.syncedLocalAt, 5);
+      expect(
+        await links.claim(link('b', '2'), accountAvailable: (_) => false),
+        isTrue,
+      );
+      final MediaServerBookLink now = (await links.all()).single;
+      expect((now.accountId, now.syncedLocalAt), ('b', null));
+      await links.markSynced(held, localAt: 9, serverMark: 'old');
+      expect(
+        (await links.all()).single.syncedLocalAt,
+        isNull,
+        reason: '旧归属迟到的结果不落在新归属上',
+      );
+    });
+
+    test('删书同时删归属', () async {
+      final String uid = await addBook('m');
+      expect(await links.get(MediaServerLinkHost.book, uid), isNotNull);
+      await db.deleteEpubBook('m');
+      expect(await links.all(), isEmpty);
+    });
+  });
+}

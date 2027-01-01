@@ -11,7 +11,10 @@
 - Jellyfin 的书籍库（书 / 漫画 / 有声书；拍板台 epWfWGhuV9，2026-12-31）：不另设账号，凭据就是媒体服务器那份 `JellyfinServerConfig`。`JellyfinBookServers`（`fushi/lib/src/media/discovery/user_servers/`）问每台有没有书籍库，有的才登记成发现源 `JellyfinBookDiscoverySource`、并出现在书 / 漫画「媒体服务器」页签；CLI `discover` 与 AI 下载经同一张注册表自动覆盖。下载走 `/Items/{id}/Download`（要账号有下载权限），落到按服务器文件夹命名的子目录。
   - **`.srt` 取不到**：服务器扫描音频只认 `.lrc` / `.elrc` / `.txt`（`LyricResolver`，10.9 起），经 `/Audio/{id}/Lyrics` 给出；字幕端点只对视频。有时间轴的歌词落成同名 `.lrc` 当字幕，其余照自动转录走，来源页写明这条限制。
   - **分成多个音频的有声书**：服务器上是同一文件夹下的几个 `AudioBook`，源给出「整个文件夹当一本」；几个音频都是必需件，缺一个整条失败。
-  - 没做：流式播放与进度回传（书架行没有 Jellyfin 的来源绑定）、分碟子目录合成一本、分轨歌词合成整本字幕。
+  - **在线播放**：有声书行尾「在线播放」/ CLI `discover stream` 建一本音频留在服务器上的书（`JellyfinAudiobookStreamService`，绑定写 `remote_audio_bindings`），播放走现成有声书会话 + `JellyfinRemotePlayback`（按字节区间取原文件，令牌只走请求头）。
+  - **进度双向同步**（`fushi/lib/src/sync/media_server_books/`）：下载或在线播放时把「书架条目 ↔ 账号 + 条目」记进 `media_server_book_links`（设备本地，不进备份与互联）。账号按用户 GUID 认，换地址不影响；登出后归属休眠，同账号重登恢复；已有归属且账号还在时不改绑。待推状态由「本机位置的戳 ≠ 上次对齐的戳」推出，不另设队列，断网后补传的是最新位置。两侧都动过才比新旧，走 `resolvePositionLww`。
+  - **位置能精确到哪**：PDF 与图片包到页，有声书到毫秒；EPUB 与其它文字格式服务器只存全书比例，落点可能差几屏。服务器没有带前置条件的写，读与写之间别的设备恰好也写了会被盖掉。Jellyfin 10.8 及更早没有写接口，只拉不推。
+  - 没做：分碟子目录合成一本、分轨歌词合成整本字幕。
 - 「浏览」模块（2026-09-27 起，原「下载」模块，Mihon 的 Browse 形态）：`fushi/lib/src/pages/implementations/browse_page.dart`（`BrowsePage`，页签 `BrowseTab`（右上角分段）= 发现 / 在线源 / 下载，大标题是内容域（下载则是 任务 / 订阅，状态收在 `browse/browse_domain.dart` 的 `BrowseSelection`），扩展目录 / 仓库在在线源的左栏 `BrowseRailScaffold` 里；下载设置是「下载」页签搜索行（窄屏与 Apple 在页头）齿轮 push 的 `BrowseDownloadSettingsPage`（`browse/browse_download_settings_page.dart`，左侧分类 + 右侧一条滚动））+ `browse_online_sources_view.dart`（三域在线来源面，漫画委托 `media/manga/manga_online_sources_view.dart`）。发现页与扩展 / 在线源 UI 同时作为各库页的子标签（2026-10-01 用户拍板加回：书架与漫画库 = 书架 / 发现 / 来源 / 扩展 / 导入，视频库 = 首页 / 系列 / 全部视频 / 发现 / 媒体服务器 / 来源 / 扩展 / 导入（发现与媒体服务器 2026-10-05 按用户要求对调），游戏只有发现；各库页的「设置」子页签 2026-10-09 用户拍板移除，模块设置一律走全局设置），**两处复用同一组组件**（`BrowseOnlineSourcesView` 经 `library_online_sources_view.dart`、各域生产发现页、`discovery_ai_acquire_action.dart`、`openOnlineSourceStores`），不另写第二套；库页子标签不依赖浏览模块开关，各自过合规 / 宿主门。导入页只剩本地来源。`ModuleId.browse` 的持久化键仍是历史名 `module_downloads_enabled`（冻结）。设计与分阶段计划见 `docs/specs/2026-09-27-browse-module.md`。
 ## 反馈每轮巡检
 

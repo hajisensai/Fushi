@@ -153,5 +153,7 @@
   "discovery_source_query_required": "แหล่งนี้รองรับเฉพาะการค้นหาด้วยคำค้นหาเท่านั้น",
   "discovery_sources_failed": "เชื่อมต่อไม่ได้เลยทั้ง ${n} แหล่ง",
   "discovery_sources_failed_hint": "ส่วนใหญ่เป็นปัญหาเครือข่ายหรือพร็อกซี ตรวจสอบแล้วลองอีกครั้ง",
-  "discovery_sources_unavailable": "แหล่งทั้งหมดไม่พร้อมใช้งาน"
+  "discovery_sources_unavailable": "แหล่งทั้งหมดไม่พร้อมใช้งาน",
+  "discovery_stream_no_audio": "เซิร์ฟเวอร์ยังไม่มีเสียงที่เล่นได้สำหรับรายการนี้ รอให้สแกนคลังเสร็จแล้วลองอีกครั้ง",
+  "discovery_stream_play": "เล่นออนไลน์"
 }

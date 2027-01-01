@@ -153,5 +153,7 @@
   "discovery_source_query_required": "該來源只支持關鍵詞搜索",
   "discovery_sources_failed": "${n} 個來源都連不上",
   "discovery_sources_failed_hint": "多半是網絡或代理的問題，檢查後再試。",
-  "discovery_sources_unavailable": "全部來源都不可用"
+  "discovery_sources_unavailable": "全部來源都不可用",
+  "discovery_stream_no_audio": "伺服器還沒有這一項的可播放音訊，等它掃描完媒體庫再試。",
+  "discovery_stream_play": "線上播放"
 }

@@ -155,6 +155,30 @@ void main() {
     expect(req.cues.map((AudioCue c) => c.audioFileIndex), <int>[0, 1]);
   });
 
+  test('读续播点之前先等服务器位置（带的是字幕书 uid）', () async {
+    final SrtBook book = await seedBook(bookKey: 'epubkey');
+    await bind(book);
+    final List<String> order = <String>[];
+    final AudiobookSessionLauncher launcher = AudiobookSessionLauncher(
+      db,
+      remoteResolver: (RemoteAudioBinding binding) {
+        order.add('resolve');
+        return _FakeRemote(binding);
+      },
+      beforeReadingState: (String uid) async {
+        order.add('refresh:$uid');
+        await AudiobookStateStore(
+          db,
+        ).recordLocalPosition(await srtRepo.stateKeyOf(uid), 1234);
+      },
+    );
+    final AudiobookSessionStartRequest req = (await launcher.resolve(
+      'epubkey',
+    )).readyRequest!;
+    expect(order, <String>['refresh:${book.uid}', 'resolve']);
+    expect(req.prefs.positionMs, 1234);
+  });
+
   test('没有解析器（或没有绑定）→ 照旧：没有可播放的音频', () async {
     final SrtBook book = await seedBook(bookKey: 'epubkey');
     await bind(book);

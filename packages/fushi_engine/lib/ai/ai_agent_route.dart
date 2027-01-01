@@ -255,6 +255,7 @@ AiFeatureAgentPath aiFeatureAgentPathOf(AiFeature feature) => switch (feature) {
     'video.discovery.acquire',
     'online.discovery.search',
     'online.discovery.acquire',
+    'online.discovery.stream',
   ]),
   AiFeature.srsTemplate => const AiFeatureAgentPath.ops(<String>[
     'srs.model.layout',

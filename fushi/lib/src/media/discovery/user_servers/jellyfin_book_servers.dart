@@ -11,7 +11,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
@@ -69,16 +68,19 @@ class JellyfinBookServers {
     _publish();
     await Future.wait(<Future<void>>[
       for (final JellyfinServerConfig server in configured)
-        if (again || _answers[server.sourceId]?.session != _sessionOf(server))
+        if (again ||
+            _answers[server.sourceId]?.session != server.sessionIdentity)
           _ask(server),
     ]);
   }
 
   Future<void> _ask(JellyfinServerConfig server) async {
-    final String session = _sessionOf(server);
+    final String session = server.sessionIdentity;
     final bool? hasBooks = await _hasBooks(server);
     // 问的途中登出 / 重新登录了：答案属于上一个会话。
-    if (_closed || !_configured.any((s) => _sessionOf(s) == session)) return;
+    if (_closed || !_configured.any((s) => s.sessionIdentity == session)) {
+      return;
+    }
     final ({String session, bool listed})? last = _answers[server.sourceId];
     _answers[server.sourceId] = (
       session: session,
@@ -93,15 +95,11 @@ class JellyfinBookServers {
         if (_answers[s.sourceId]?.listed ?? false) s,
     ];
     final bool changed =
-        next.map(_sessionOf).join('\n') != _servers.map(_sessionOf).join('\n');
+        next.map((JellyfinServerConfig s) => s.sessionIdentity).join('\n') !=
+        _servers.map((JellyfinServerConfig s) => s.sessionIdentity).join('\n');
     _servers = List<JellyfinServerConfig>.unmodifiable(next);
     if (changed) _onChanged();
   }
-
-  /// 要不要重问 / 重建的身份：除「当前走哪条线路」外的整份配置。自动换线路会写回配置，
-  /// 而源自己已经跟着换了，为它重建只会打断正在进行的浏览。
-  static String _sessionOf(JellyfinServerConfig server) =>
-      jsonEncode(server.copyWithRoutes(activeServerUrl: '').toJson());
 
   /// 问不到返回 null。
   Future<bool?> _hasBooks(JellyfinServerConfig server) async {

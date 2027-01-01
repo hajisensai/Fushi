@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Esta fonte só suporta busca por palavra-chave",
   "discovery_sources_failed": "Nenhuma das ${n} fontes está acessível",
   "discovery_sources_failed_hint": "Geralmente é um problema de rede ou proxy. Verifique e tente de novo.",
-  "discovery_sources_unavailable": "Todas as fontes estão indisponíveis"
+  "discovery_sources_unavailable": "Todas as fontes estão indisponíveis",
+  "discovery_stream_no_audio": "O servidor ainda não tem áudio reproduzível para este item. Aguarde o fim da varredura da biblioteca e tente de novo.",
+  "discovery_stream_play": "Reproduzir on-line"
 }

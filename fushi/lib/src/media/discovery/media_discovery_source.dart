@@ -89,6 +89,10 @@ abstract class MediaDiscoverySource {
     return payload;
   }
 
+  /// [item] 能不能不下载就在线播放（行尾给「在线播放」，由 `DiscoveryHost.streamAudiobook`
+  /// 建书）。默认不能。
+  bool canStream(DiscoveryResourceItem item) => false;
+
   /// 释放源持有的连接资源。幂等；服务关闭时统一调。
   void close() {}
 }

@@ -153,5 +153,7 @@
   "discovery_source_query_required": "هذا المصدر يدعم البحث بالكلمات المفتاحية فقط",
   "discovery_sources_failed": "تعذّر الوصول إلى جميع المصادر (${n})",
   "discovery_sources_failed_hint": "غالبًا ما تكون المشكلة في الشبكة أو الوكيل. تحقّق ثم أعد المحاولة.",
-  "discovery_sources_unavailable": "جميع المصادر غير متاحة"
+  "discovery_sources_unavailable": "جميع المصادر غير متاحة",
+  "discovery_stream_no_audio": "لا يوجد على الخادم صوت قابل للتشغيل لهذا العنصر بعد. انتظر انتهاء فحص المكتبة ثم حاول مجددًا.",
+  "discovery_stream_play": "تشغيل عبر الإنترنت"
 }

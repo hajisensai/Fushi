@@ -42,6 +42,38 @@ enum AudiobookTranscribeJobPhase {
   importing,
 }
 
+/// 一份下载来自媒体服务器上的哪个条目：入库后据此把书架条目与服务器条目连起来同步进度。
+/// 服务器用账号 id 认（不是地址、不是凭据）。
+final class MediaServerItemOrigin {
+  const MediaServerItemOrigin({
+    required this.provider,
+    required this.accountId,
+    required this.itemId,
+  });
+
+  static MediaServerItemOrigin? fromJson(Object? json) =>
+      json is Map &&
+          json['provider'] is String &&
+          json['accountId'] is String &&
+          json['itemId'] is String
+      ? MediaServerItemOrigin(
+          provider: json['provider'] as String,
+          accountId: json['accountId'] as String,
+          itemId: json['itemId'] as String,
+        )
+      : null;
+
+  final String provider;
+  final String accountId;
+  final String itemId;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'provider': provider,
+    'accountId': accountId,
+    'itemId': itemId,
+  };
+}
+
 /// 队列里的一个任务（可变快照；变更经队列 notifyListeners 广播）。
 class AudiobookTranscribeJob {
   AudiobookTranscribeJob({
@@ -50,6 +82,7 @@ class AudiobookTranscribeJob {
     required this.audioPaths,
     this.contentPath,
     this.targetBookKey,
+    this.serverOrigin,
     required this.createdAt,
     required this.updatedAt,
     this.status = AudiobookTranscribeJobStatus.queued,
@@ -71,6 +104,7 @@ class AudiobookTranscribeJob {
       ],
       contentPath: json['contentPath'] as String?,
       targetBookKey: json['targetBookKey'] as String?,
+      serverOrigin: MediaServerItemOrigin.fromJson(json['serverOrigin']),
       createdAt: json['createdAt']! as int,
       updatedAt: json['updatedAt']! as int,
       status: AudiobookTranscribeJobStatus.values.byName(
@@ -98,6 +132,9 @@ class AudiobookTranscribeJob {
   /// 非 null = 转完挂到库里**已有**的这本书（`EpubBooks.bookKey`）上，而不是导入
   /// 新正文 / 新建字幕书。与 [contentPath] 互斥。
   final String? targetBookKey;
+
+  /// 音频来自媒体服务器时是哪个条目；null = 不是。
+  final MediaServerItemOrigin? serverOrigin;
   final int createdAt;
   int updatedAt;
   AudiobookTranscribeJobStatus status;
@@ -132,6 +169,7 @@ class AudiobookTranscribeJob {
     'audioPaths': audioPaths,
     'contentPath': contentPath,
     if (targetBookKey != null) 'targetBookKey': targetBookKey,
+    if (serverOrigin != null) 'serverOrigin': serverOrigin!.toJson(),
     'createdAt': createdAt,
     'updatedAt': updatedAt,
     'status': status.name,
@@ -301,6 +339,7 @@ class AudiobookTranscribeImportQueue extends EngineChangeNotifier {
     required List<String> audioPaths,
     String? contentPath,
     String? targetBookKey,
+    MediaServerItemOrigin? serverOrigin,
     required String title,
     void Function(AudiobookTranscribeJob job)? onCreated,
   }) async {
@@ -320,6 +359,7 @@ class AudiobookTranscribeImportQueue extends EngineChangeNotifier {
       audioPaths: List<String>.unmodifiable(audioPaths),
       contentPath: contentPath,
       targetBookKey: targetBookKey,
+      serverOrigin: serverOrigin,
       createdAt: now,
       updatedAt: now,
     );

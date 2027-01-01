@@ -1,4 +1,5 @@
 import 'package:args/args.dart';
+import 'package:fushi_cli/src/ops/specs/discovery_stream_ops.dart';
 import 'package:fushi_cli/src/subtitle_track_label.dart';
 import 'package:fushi_cli/src/commands/ai_download_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
@@ -232,6 +233,14 @@ const List<CtlCommandGroup> onlineCommandGroups = <CtlCommandGroup>[
         configure: _configureDiscoverGet,
         build: _buildDiscoverGet,
         render: _renderDiscoverGet,
+      ),
+      CtlCommandSpec(
+        name: 'stream',
+        summary: '把服务器上的有声书放上书架在线播放，不下载',
+        usage: '<resultId>',
+        op: DiscoveryStreamOps.stream,
+        call: _callDiscoverStream,
+        render: _renderDiscoverStream,
       ),
     ],
   ),
@@ -1158,6 +1167,7 @@ String _renderDiscoverSearch(Object? data) {
       ('来源', 'source'),
       ('大小', 'size'),
       ('做种', 'seeders'),
+      ('可在线播放', 'canStream'),
     ],
     listKey: 'items',
     empty: '没有结果',
@@ -1194,6 +1204,17 @@ String _renderDiscoverGet(Object? data) => data is Map
                 '${data['message'] == null ? '' : '（${data['message']}）'}'
           : '未开始：${data['title']}'
                 '${data['reason'] == null ? '' : '（${data['reason']}）'}')
+    : '完成';
+
+CtlOpCall _callDiscoverStream(CtlCommandContext context) => CtlOpCall(
+  args: <String, Object?>{
+    DiscoveryStreamOps.id.name: context.positional(0, 'resultId'),
+  },
+);
+
+String _renderDiscoverStream(Object? data) => data is Map
+    ? '${data['created'] == true ? '已放上书架' : '书架上已有'}：'
+          '${data['title']}（${data['key']}）'
     : '完成';
 
 // ── play ─────────────────────────────────────────────────────────────────

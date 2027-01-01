@@ -56,7 +56,7 @@ List<RemoteAudioTrack> remoteTracksOf(List<AudiobookshelfTrack> tracks) =>
         ),
     ];
 
-/// 导入一本远端字幕书：解析 [subtitlePath]（null = 不挂字幕，纯听书）、按 [tracks] 切时间轴、生成正文、落
+/// 导入一本远端字幕书（音频留在 [provider] 的服务器上）：解析 [subtitlePath]（null = 不挂字幕，纯听书）、按 [tracks] 切时间轴、生成正文、落
 /// `SrtBook` 与绑定，返回落库的 [SrtBook]。
 ///
 /// - [adoptSubtitleFile]：[subtitlePath] 是临时下载的服务器字幕，持久化时搬走（见
@@ -71,6 +71,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
   required RemoteAudioBindingRepository bindings,
+  String provider = RemoteAudioBinding.providerAudiobookshelf,
   required String serverConfigId,
   required String itemId,
   String? episodeId,
@@ -113,7 +114,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
     await bindings.save(
       RemoteAudioBinding(
         srtBookUid: book.uid,
-        provider: RemoteAudioBinding.providerAudiobookshelf,
+        provider: provider,
         serverConfigId: serverConfigId,
         itemId: itemId,
         episodeId: episodeId,

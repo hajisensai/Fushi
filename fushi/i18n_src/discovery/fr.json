@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Cette source ne prend en charge que la recherche par mot-clé",
   "discovery_sources_failed": "Aucune des ${n} sources n'est joignable",
   "discovery_sources_failed_hint": "Il s'agit souvent d'un problème de réseau ou de proxy. Vérifiez puis réessayez.",
-  "discovery_sources_unavailable": "Toutes les sources sont indisponibles"
+  "discovery_sources_unavailable": "Toutes les sources sont indisponibles",
+  "discovery_stream_no_audio": "Le serveur n'a pas encore d'audio lisible pour cet élément. Attendez la fin de l'analyse de la médiathèque, puis réessayez.",
+  "discovery_stream_play": "Écouter en ligne"
 }

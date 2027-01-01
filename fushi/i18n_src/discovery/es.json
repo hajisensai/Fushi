@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Esta fuente solo admite búsqueda por palabra clave",
   "discovery_sources_failed": "No se puede conectar con ninguna de las ${n} fuentes",
   "discovery_sources_failed_hint": "Suele ser un problema de red o de proxy. Revísalo e inténtalo de nuevo.",
-  "discovery_sources_unavailable": "Todas las fuentes no están disponibles"
+  "discovery_sources_unavailable": "Todas las fuentes no están disponibles",
+  "discovery_stream_no_audio": "El servidor aún no tiene audio reproducible para este elemento. Espera a que termine de analizar la biblioteca e inténtalo de nuevo.",
+  "discovery_stream_play": "Reproducir en línea"
 }

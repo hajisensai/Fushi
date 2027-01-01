@@ -49,6 +49,13 @@ final class ReaderProgressStore {
   /// 经本仓落地的每一次写入（写进去了才发；被裁决挡下的不发）。
   Stream<ReaderProgressLanding> get landings => _landings.stream;
 
+  final StreamController<String> _sessionsOpened =
+      StreamController<String>.broadcast();
+
+  /// 有阅读器为哪本书开了会话（书 uid）：媒体服务器进度同步据此只拉这一本，落进来之后
+  /// 会话照 [landings] 决定跟不跟。
+  Stream<String> get sessionsOpened => _sessionsOpened.stream;
+
   /// 一本书的**书级进度**（[FushiDatabase.getBookPosition]）：文字书 / PDF / 字幕书是
   /// `reader_positions` 那一行；单章漫画是它那一章状态的投影；章节式漫画没有书级位置，
   /// 恒 null（设计 §3.9）。
@@ -139,13 +146,16 @@ final class ReaderProgressStore {
     required ReaderPosition? opened,
     required ReaderAnchorOf anchorOf,
     void Function(ReaderPosition landed)? onExternalLanding,
-  }) => ReaderProgressSession._(
-    this,
-    bookUid,
-    anchorOf,
-    ReaderProgressMark.of(opened),
-    onExternalLanding,
-  );
+  }) {
+    _sessionsOpened.add(bookUid);
+    return ReaderProgressSession._(
+      this,
+      bookUid,
+      anchorOf,
+      ReaderProgressMark.of(opened),
+      onExternalLanding,
+    );
+  }
 
   /// 落库内核（一个事务 + 落地广播）。私有，但同样打 `@progressWriter`：进度仓文件里
   /// 对它的每个引用都登记在账（见 [ProgressWriter]）。

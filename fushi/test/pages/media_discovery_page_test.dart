@@ -8,6 +8,9 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart'
+    show JellyfinNoAudioTracks;
+import 'package:fushi_audio/fushi_audio.dart' show SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -62,12 +65,17 @@ class _FakeSource extends MediaDiscoverySource {
     required DiscoveryCapabilities capabilities,
     this.searchEntries,
     this.hint,
+    this.streamable = false,
   }) : _capabilities = capabilities;
 
   /// 非 null 时 [search] 返回这些条目，而不是默认的单条 `$id-hit`。
   final List<DiscoveryEntry>? searchEntries;
 
   final String? hint;
+  final bool streamable;
+
+  @override
+  bool canStream(DiscoveryResourceItem item) => streamable;
 
   @override
   String? hintFor(Iterable<DiscoveryMediaKind> kinds) => hint;
@@ -130,6 +138,15 @@ class _FakeDiscovery extends DiscoveryHost {
   _FakeDiscovery(this._owner) : super(_owner);
 
   final _FakeAppModel _owner;
+  final List<String> streamed = <String>[];
+
+  @override
+  Future<({SrtBook book, bool created})> streamAudiobook(
+    DiscoveryResourceItem item,
+  ) async {
+    streamed.add(item.id);
+    throw const JellyfinNoAudioTracks('x');
+  }
 
   @override
   MediaDiscoveryService get mediaDiscoveryService => _owner._service;
@@ -706,6 +723,46 @@ void main() {
     expect(task.item.id, 'book-1.epub');
     expect(task.item.kind, DiscoveryMediaKind.manga);
     expect(task.item.mangaOption, DiscoveryMangaOption.chosen);
+  });
+
+  testWidgets('能在线播放的结果：行尾另有播放键；失败说得出原因', (WidgetTester tester) async {
+    final _FakeSource server = _FakeSource(
+      id: 'server',
+      displayName: 'Server',
+      priority: 1,
+      capabilities: DiscoveryCapabilities(
+        kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
+        supportsSearch: true,
+      ),
+      streamable: true,
+    );
+    service = MediaDiscoveryService(sources: <MediaDiscoverySource>[server]);
+    appModel = _FakeAppModel(service);
+    await pumpPage(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'server',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    final Finder play = find.byKey(const ValueKey<String>('discovery-stream'));
+    expect(play, findsOneWidget);
+    expect(
+      tester.widget<FushiIconButton>(play).tooltip,
+      t.discovery_stream_play,
+    );
+    tester.widget<FushiIconButton>(play).onTap!();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect((appModel.discoveryHost as _FakeDiscovery).streamed, <String>[
+      'server-1',
+    ]);
+    expect(
+      find.textContaining(t.discovery_stream_no_audio, findRichText: true),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 1));
   });
 
   // BUG-1770：整源失败不得显示成「无结果」。失败徽标原先只挂在非空列表分支上，

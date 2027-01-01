@@ -153,5 +153,7 @@
   "discovery_source_query_required": "このソースはキーワード検索のみ対応しています",
   "discovery_sources_failed": "${n} 件のソースすべてに接続できません",
   "discovery_sources_failed_hint": "多くはネットワークかプロキシの問題です。確認してからもう一度お試しください。",
-  "discovery_sources_unavailable": "すべてのソースが利用できません"
+  "discovery_sources_unavailable": "すべてのソースが利用できません",
+  "discovery_stream_no_audio": "サーバーにはまだ再生できる音声がありません。ライブラリのスキャンが終わってからもう一度お試しください。",
+  "discovery_stream_play": "オンライン再生"
 }

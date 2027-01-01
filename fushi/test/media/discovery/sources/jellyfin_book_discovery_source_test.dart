@@ -260,6 +260,9 @@ void main() {
       'library:books',
     );
     final DiscoveryResourceItem momo = audio.last as DiscoveryResourceItem;
+    expect(source.canStream(momo), isTrue);
+    expect(source.canStream(novels[1] as DiscoveryResourceItem), isFalse);
+    expect(jellyfinBookItemIdOf(momo), 'a-one');
     expect(audio, hasLength(2));
     expect(momo.note, 'Ende · 1:01:01 · ${t.discovery_jellyfin_has_lyrics}');
     expect(momo.coverUrl, contains('/Items/a-one/Images/Primary'));

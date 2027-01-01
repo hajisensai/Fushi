@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Deze bron ondersteunt alleen zoeken op trefwoord",
   "discovery_sources_failed": "Geen van de ${n} bronnen is bereikbaar",
   "discovery_sources_failed_hint": "Meestal ligt het aan het netwerk of de proxy. Controleer dat en probeer het opnieuw.",
-  "discovery_sources_unavailable": "Alle bronnen zijn niet beschikbaar"
+  "discovery_sources_unavailable": "Alle bronnen zijn niet beschikbaar",
+  "discovery_stream_no_audio": "De server heeft nog geen afspeelbare audio voor dit item. Wacht tot de bibliotheekscan klaar is en probeer het opnieuw.",
+  "discovery_stream_play": "Online afspelen"
 }

@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Bu kaynak yalnızca anahtar kelime aramasını destekler",
   "discovery_sources_failed": "${n} kaynağın hiçbirine ulaşılamıyor",
   "discovery_sources_failed_hint": "Genellikle ağ veya proxy sorunudur. Kontrol edip yeniden deneyin.",
-  "discovery_sources_unavailable": "Tüm kaynaklar kullanılamıyor"
+  "discovery_sources_unavailable": "Tüm kaynaklar kullanılamıyor",
+  "discovery_stream_no_audio": "Sunucuda bu öğe için henüz oynatılabilir ses yok. Kitaplık taraması bitince yeniden deneyin.",
+  "discovery_stream_play": "Çevrimiçi oynat"
 }

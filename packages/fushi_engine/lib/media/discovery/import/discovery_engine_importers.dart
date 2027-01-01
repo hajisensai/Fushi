@@ -177,14 +177,19 @@ Future<bool> isDuplicateDiscoveryAudiobookContent(
   FushiDatabase db,
   String contentPath,
 ) async {
-  final String proposed = isEpubContainerPath(contentPath)
-      ? (await runIsolateWithRoots(
-              () => EpubParser.readTitleSync(contentPath),
-            )) ??
-            discoveryImportStem(contentPath)
-      : discoveryImportStem(contentPath);
+  final String proposed = await discoveryProposedTitle(contentPath);
   return await findBookByTitleIdentity(db, proposed) != null;
 }
+
+/// 一份文件自动入库时拟用的书名，与各导入器逐项一致：EPUB 取 OPF `dc:title`、缺了退
+/// 文件名；文本 / PDF / 图片包取文件名。
+Future<String> discoveryProposedTitle(String filePath) async =>
+    isEpubContainerPath(filePath)
+    ? (await runIsolateWithRoots<String?>(
+            () => EpubParser.readTitleSync(filePath),
+          )) ??
+          discoveryImportStem(filePath)
+    : discoveryImportStem(filePath);
 
 /// 独立字幕书（字幕 + 音频、无正文）：[importStandaloneSubtitleBook]。
 ///

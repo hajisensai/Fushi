@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Этот источник поддерживает только поиск по ключевым словам",
   "discovery_sources_failed": "Недоступны все источники: ${n}",
   "discovery_sources_failed_hint": "Чаще всего дело в сети или прокси. Проверьте и повторите.",
-  "discovery_sources_unavailable": "Все источники недоступны"
+  "discovery_sources_unavailable": "Все источники недоступны",
+  "discovery_stream_no_audio": "На сервере пока нет доступного для воспроизведения аудио. Дождитесь окончания сканирования библиотеки и повторите попытку.",
+  "discovery_stream_play": "Слушать онлайн"
 }

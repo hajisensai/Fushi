@@ -153,5 +153,7 @@
   "discovery_source_query_required": "Sumber ini hanya mendukung pencarian kata kunci",
   "discovery_sources_failed": "Tidak satu pun dari ${n} sumber dapat dihubungi",
   "discovery_sources_failed_hint": "Biasanya masalah jaringan atau proxy. Periksa lalu coba lagi.",
-  "discovery_sources_unavailable": "Semua sumber tidak tersedia"
+  "discovery_sources_unavailable": "Semua sumber tidak tersedia",
+  "discovery_stream_no_audio": "Server belum memiliki audio yang dapat diputar untuk item ini. Tunggu pemindaian pustaka selesai, lalu coba lagi.",
+  "discovery_stream_play": "Putar online"
 }

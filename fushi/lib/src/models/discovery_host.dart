@@ -50,8 +50,14 @@ import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/restricted/discovery_feature.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_remote_playback.dart'
+    show JellyfinSignedOutException;
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
-    show JellyfinServerConfig;
+    show JellyfinApi, JellyfinServerConfig;
+import 'package:fushi/src/sync/media_server_books/jellyfin_account_apis.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_link.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_registrar.dart';
 
 /// [DiscoveryHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代（不在构造时绑定）。
 abstract interface class DiscoveryContext {
@@ -157,9 +163,77 @@ class DiscoveryHost extends ChangeNotifier {
           }) => _context.audiobookTranscribeImportQueue.enqueue(
             audioPaths: audioPaths,
             contentPath: contentPath,
+            serverOrigin: _serverOriginOf(plan.download),
             title: title,
           ),
     );
+  }
+
+  /// 有声书在线播放用的 Jellyfin 接口（按账号，播放途中重新登录也接得上）。
+  JellyfinAccountApis get jellyfinAccounts => _jellyfinAccountsSlot.obtain(
+    _context.ownerScope,
+    () => JellyfinAccountApis(_prefs.core),
+  );
+  late final OwnedSlot<JellyfinAccountApis> _jellyfinAccountsSlot =
+      OwnedSlot<JellyfinAccountApis>(
+        'jellyfinAccounts',
+        (JellyfinAccountApis apis) => apis.close(),
+      );
+
+  /// 入库后把书架条目与服务器条目连起来（进度同步靠它）。
+  MediaServerBookRegistrar get mediaServerBookRegistrar =>
+      MediaServerBookRegistrar(
+        _context.database,
+        accountSignedIn: (String accountId) =>
+            jellyfinAccounts.configOf(accountId) != null,
+      );
+
+  /// 下载条目来自哪台 Jellyfin 的哪个条目；别的来源为 null。
+  MediaServerItemOrigin? _serverOriginOf(DiscoveryResourceItem? item) {
+    final JellyfinServerConfig? server = item == null
+        ? null
+        : _jellyfinOf(item);
+    return server == null
+        ? null
+        : MediaServerItemOrigin(
+            provider: MediaServerBookLink.providerJellyfin,
+            accountId: server.userId,
+            itemId: jellyfinBookItemIdOf(item!),
+          );
+  }
+
+  JellyfinServerConfig? _jellyfinOf(DiscoveryResourceItem item) {
+    for (final JellyfinServerConfig server in jellyfinBookServers.servers) {
+      if (jellyfinBookSourceIdFor(server) == item.sourceId) return server;
+    }
+    return null;
+  }
+
+  /// 不下载就在线播放 [item]（[MediaDiscoverySource.canStream] 为真的条目）：返回本机那本书，
+  /// 没有就建。`created` = 这次新建的。
+  Future<({SrtBook book, bool created})> streamAudiobook(
+    DiscoveryResourceItem item,
+  ) async {
+    final JellyfinServerConfig? server = _jellyfinOf(item);
+    final JellyfinApi? api = server == null
+        ? null
+        : jellyfinAccounts.apiOf(server.userId);
+    if (server == null || api == null) {
+      // 结果列出来之后账号登出了。
+      throw const JellyfinSignedOutException();
+    }
+    final JellyfinAudiobookStreamService service =
+        JellyfinAudiobookStreamService(
+          db: _context.database,
+          api: api,
+          accountId: server.userId,
+          registrar: mediaServerBookRegistrar,
+        );
+    final String itemId = jellyfinBookItemIdOf(item);
+    final SrtBook? existing = await service.findExisting(itemId);
+    return existing != null
+        ? (book: existing, created: false)
+        : (book: await service.create(itemId), created: true);
   }
 
   /// 发现页源注册表（懒建，app 生命周期常驻）。不内置任何源，全部由用户
@@ -339,8 +413,21 @@ class DiscoveryHost extends ChangeNotifier {
           }
           return source.resolvePayload(item);
         },
-        importer: (DiscoveryDownloadTask task, File file) =>
-            discoveryImportExecutor.importDownload(task, file),
+        importer: (DiscoveryDownloadTask task, File file) async {
+          final DiscoveryImportOutcome outcome = await discoveryImportExecutor
+              .importDownload(task, file);
+          final MediaServerItemOrigin? origin = _serverOriginOf(task.item);
+          // 转录后才入库的由转录队列登记（它带着来源）。
+          if (origin != null && !outcome.deferred) {
+            await mediaServerBookRegistrar.registerDownload(
+              origin,
+              kind: task.item.kind,
+              filePath: file.path,
+              key: outcome.summary,
+            );
+          }
+          return outcome;
+        },
         // BUG-4354：下载网关回人机验证挑战时弹 WebView 解题（UI 装好解题器前为 null）。
         challengeSolver: DownloadGatewayChallengeGate.solve,
       );

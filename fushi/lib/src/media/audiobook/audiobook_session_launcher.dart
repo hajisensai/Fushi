@@ -24,7 +24,11 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
 /// （[AudiobookLaunchNoAudio]），还是登记的音频文件缺了（[AudiobookLaunchAudioIncomplete]，
 /// 带缺的是哪几个文件，BUG-6019 之后这类书不起会话，调用方必须告诉用户）。
 class AudiobookSessionLauncher {
-  AudiobookSessionLauncher(this._db, {this.remoteResolver});
+  AudiobookSessionLauncher(
+    this._db, {
+    this.remoteResolver,
+    this.beforeReadingState,
+  });
 
   final FushiDatabase _db;
 
@@ -33,6 +37,10 @@ class AudiobookSessionLauncher {
   /// 可播放的音频」。
   final AudiobookRemotePlayback? Function(RemoteAudioBinding binding)?
   remoteResolver;
+
+  /// 读取续播点之前等的一步（参数是 `srt_books.uid`）：属于媒体服务器的书先把别的设备听到
+  /// 的位置取回来。实现自己限时、自己吞网络错误，不得挡住起播。
+  final Future<void> Function(String srtBookUid)? beforeReadingState;
 
   /// 解析一本书的会话启动材料。[bookKey] 是阅读器 / 书架拿到的正文书 key（独立字幕书是它
   /// 生成的正文 key）。
@@ -51,6 +59,9 @@ class AudiobookSessionLauncher {
       _db,
     ).resolveReaderBook(bookKey);
     if (record == null) return const AudiobookLaunchNoAudio();
+    if (record.srtBook?.uid case final String uid) {
+      await beforeReadingState?.call(uid);
+    }
     return switch (record.identity.binding) {
       StandaloneSrtTextBinding() => _resolveStandalone(
         record,

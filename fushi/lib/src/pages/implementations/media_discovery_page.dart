@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart'
+    show JellyfinNoAudioTracks;
 import 'package:fushi/src/media/discovery/discovery_download_inline_status.dart'
     show latestDiscoveryDownloadTask;
 import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart'
@@ -16,8 +18,14 @@ import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart'
     show openDownloadGatewayChallengeInBrowser;
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_remote_playback.dart'
+    show JellyfinSignedOutException;
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/media_source.dart' show MediaItemAppLookup;
+import 'package:fushi/src/media/sources/reader_fushi_source.dart'
+    show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -28,12 +36,18 @@ import 'package:fushi/src/pages/implementations/discovery/discovery_shelf_snapsh
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_rail.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
+import 'package:fushi/src/sync/jellyfin_video_client.dart'
+    show JellyfinApiException;
+import 'package:fushi/src/sync/sync_error_messages.dart'
+    show friendlySyncErrorDetail;
 import 'package:fushi/src/utils/components/browse_rail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromeInsetSpacer, FushiFloatingChromeOverlay;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show FushiProgressDialogHandle, showFushiProgressDialog;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiRefreshIndicator;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -51,10 +65,12 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
-import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage, SrtBook;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -843,6 +859,54 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
         if (mounted) setState(() {});
       }
     }
+  }
+
+  bool _streaming = false;
+
+  /// 在线播放：书架上没有就先建一本（音频留在服务器上），然后打开。
+  Future<void> _stream(DiscoveryResourceItem item) async {
+    if (_streaming) return;
+    _streaming = true;
+    final FushiProgressDialogHandle progress = showFushiProgressDialog(
+      context: context,
+      title: t.audiobookshelf_stream_preparing,
+    );
+    MediaItem? book;
+    String? failure;
+    try {
+      final ({SrtBook book, bool created}) opened = await _host.streamAudiobook(
+        item,
+      );
+      book = await ReaderFushiSource.instance.mediaItemForBookKey(
+        opened.book.bookKey,
+      );
+      if (book == null) failure = t.srt_epub_not_ready;
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('MediaDiscoveryPage.stream', e, stack);
+      failure = t.audiobookshelf_stream_failed(
+        reason: switch (e) {
+          JellyfinNoAudioTracks() => t.discovery_stream_no_audio,
+          JellyfinSignedOutException() ||
+          JellyfinApiException(
+            statusCode: 401,
+          ) => t.discovery_jellyfin_session_expired,
+          _ => friendlySyncErrorDetail(e),
+        },
+      );
+    } finally {
+      _streaming = false;
+      progress.close();
+    }
+    if (!mounted) return;
+    if (failure != null) {
+      FushiToast.show(msg: failure, severity: ToastSeverity.error);
+      return;
+    }
+    await _appModel.openMedia(
+      ref: ref,
+      mediaSource: book!.getMediaSource(appModel: _appModel),
+      item: book,
+    );
   }
 
   String _sourceDisplayName(String sourceId) =>
@@ -1755,15 +1819,38 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
       progress: task == null ? null : discoveryDownloadProgress(task),
       // 未隐藏时无人做种的灰显：死种能看到，但一眼分得出。
       dimmed: item.seeders == 0,
-      trailing: _buildItemAction(
-        context,
+      trailing: _withStreamAction(
         item,
-        queue,
-        task: task,
-        onShelf: onShelf,
-        canDownload: canDownload,
+        _buildItemAction(
+          context,
+          item,
+          queue,
+          task: task,
+          onShelf: onShelf,
+          canDownload: canDownload,
+        ),
       ),
       onTap: canDownload ? () => unawaited(_download(item)) : null,
+    );
+  }
+
+  /// 来源支持时在下载动作前面放「在线播放」；正在下载 / 已在书架也照给——点了就是打开。
+  Widget? _withStreamAction(DiscoveryResourceItem item, Widget? action) {
+    final MediaDiscoverySource? source = _host.mediaDiscoveryService.sourceById(
+      item.sourceId,
+    );
+    if (source == null || !source.canStream(item)) return action;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIconButton(
+          key: const ValueKey<String>('discovery-stream'),
+          icon: FushiIcons.play,
+          tooltip: t.discovery_stream_play,
+          onTap: () => unawaited(_stream(item)),
+        ),
+        ?action,
+      ],
     );
   }
 
