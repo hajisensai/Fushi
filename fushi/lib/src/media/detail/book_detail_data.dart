@@ -237,7 +237,7 @@ Future<BookDetailExtras> loadBookDetailExtras(
   final bool markedRead = row.completedAt != null;
   final List<int> chars = paged
       ? const <int>[]
-      : _sectionCharacters(row.chaptersJson);
+      : bookSectionCharacters(row.chaptersJson);
   final int total = chars.fold(0, (int a, int b) => a + b);
   final int section = position?.sectionIndex ?? 0;
   int done = 0;
@@ -324,7 +324,7 @@ class _Pace {
 
 /// 每章字数，与 `chaptersJson` 数组同序；读不出的章记 0（与书架
 /// `EpubBookShelfRow.sectionChars` 同口径）。
-List<int> _sectionCharacters(String chaptersJson) => <int>[
+List<int> bookSectionCharacters(String chaptersJson) => <int>[
   for (final Object? c in _decodeList(chaptersJson))
     switch (c) {
       {'characters': final int n} => n,
@@ -344,8 +344,8 @@ List<Object?> _decodeList(String? raw) {
 
 /// 目录行（先序，层级在 [BookTocEntry.depth]）：`tocJson` 的每一项按 href 落到 spine 章，
 /// 字数算到下一个同级或更浅的目录项为止。指不到正文的项不出行，子项提到它的层级；与上
-/// 一项落在同一章的小节不出行——卷与它的第一章同在一个文件里时两行都留。
-@visibleForTesting
+/// 一项落在同一章的小节不出行——卷与它的第一章同在一个文件里时两行都留。伴屏的章节表也
+/// 用它。
 List<BookTocEntry> bookTocEntries({
   required String chaptersJson,
   required String? tocJson,

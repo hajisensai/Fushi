@@ -479,7 +479,7 @@ class FavoriteSentenceRepository {
       0;
 
   /// 把一条书内收藏句 [row] 的锚点迁到新坐标（字幕书正文按 cue 重建后按句子迁移，
-  /// `remapSubtitleBodyAnchors`；漫画卷换了页表后按页迁移，`relocateMangaPageAnchors`）。行在迁移途中被改过（锚点已不是 [row] 的）就不动，返回
+  /// `remapBookBodyAnchors`；漫画卷换了页表后按页迁移，`relocateMangaPageAnchors`）。行在迁移途中被改过（锚点已不是 [row] 的）就不动，返回
   /// false。
   ///
   /// 锚点是跨设备内容键（[itemKey]）的一部分：改了锚点就是换了键。旧键写删除墓碑、新键

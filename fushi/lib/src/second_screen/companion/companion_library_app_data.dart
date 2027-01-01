@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart'
     show ExternalMediaNavigation;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/detail/book_detail_data.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -27,8 +27,6 @@ import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
-import 'package:fushi_engine/epub/epub_book.dart' show EpubTocItem;
-import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show VideoLibraryMembership, loadVideoLibraryMembership;
@@ -996,59 +994,32 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     );
   }
 
-  /// TOC entries mapped onto spine sections (by href), the current one = the
-  /// last entry at or before the saved section.
+  /// 与书籍详情页同一份目录行（[bookTocEntries]）；伴屏是一张平表，卷与它下面的章按显示
+  /// 顺序排。「当前」只标最里层的那一行，正在读的卷不算读完。
   @visibleForTesting
   static List<CompanionEntrySource> tocEntries(
     EpubBookRow row,
     int? sectionIndex,
   ) {
-    final List<EpubTocItem> toc = decodeEpubTocJson(row.tocJson);
-    if (toc.isEmpty) return const <CompanionEntrySource>[];
-    final Map<String, int> sectionByHref = <String, int>{};
-    try {
-      final List<dynamic> chapters =
-          jsonDecode(row.chaptersJson) as List<dynamic>;
-      for (int i = 0; i < chapters.length; i++) {
-        final Object? href = (chapters[i] as Map<String, dynamic>)['href'];
-        if (href is String) sectionByHref[href] = i;
-      }
-      final List<({String title, int? section})> items =
-          <({String title, int? section})>[];
-      // 伴屏的条目是一张平表：卷与它下面的章按显示顺序排。
-      void collect(List<EpubTocItem> nodes) {
-        for (final EpubTocItem e in nodes) {
-          items.add((
-            title: e.label,
-            section: sectionByHref[(e.href ?? '').split('#').first],
-          ));
-          collect(e.children);
-        }
-      }
-
-      collect(toc);
-      int current = -1;
-      if (sectionIndex != null) {
-        for (int i = 0; i < items.length; i++) {
-          final int? s = items[i].section;
-          if (s != null && s <= sectionIndex) current = i;
-        }
-      }
-      return <CompanionEntrySource>[
-        for (int i = 0; i < items.length; i++)
-          if (items[i].title.trim().isNotEmpty)
-            CompanionEntrySource(
-              id: '$i',
-              title: items[i].title,
-              finished: current >= 0 && i < current,
-              current: i == current,
-            ),
-      ];
-    } on FormatException {
-      return const <CompanionEntrySource>[];
-    } on TypeError {
-      return const <CompanionEntrySource>[];
-    }
+    final List<BookTocEntry> entries = bookTocEntries(
+      chaptersJson: row.chaptersJson,
+      tocJson: row.tocJson,
+      characters: bookSectionCharacters(row.chaptersJson),
+      currentSection: sectionIndex,
+      completed: false,
+    );
+    final int current = entries.lastIndexWhere(
+      (BookTocEntry e) => e.state == BookTocState.current,
+    );
+    return <CompanionEntrySource>[
+      for (final (int i, BookTocEntry e) in entries.indexed)
+        CompanionEntrySource(
+          id: '$i',
+          title: e.title,
+          finished: e.state == BookTocState.read,
+          current: i == current,
+        ),
+    ];
   }
 
   Future<CompanionDetailsSource?> _videoDetails(String bookUid) async {

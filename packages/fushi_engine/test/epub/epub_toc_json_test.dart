@@ -56,6 +56,36 @@ void main() {
     ]);
   });
 
+  test('超深的目录：多出来的层并到最后一层，条目与顺序都不丢', () {
+    const int levels = 5000;
+    List<String> labels(List<EpubTocItem> toc) => <String>[
+      for (final EpubTocItem e in toc) ...<String>[
+        e.label,
+        ...labels(e.children),
+      ],
+    ];
+    int depthOf(List<EpubTocItem> toc) => toc.isEmpty
+        ? 0
+        : 1 +
+              toc
+                  .map((EpubTocItem e) => depthOf(e.children))
+                  .reduce((int a, int b) => a > b ? a : b);
+    List<EpubTocItem> toc = <EpubTocItem>[];
+    String json = '[]';
+    for (int i = levels - 1; i >= 0; i--) {
+      toc = <EpubTocItem>[EpubTocItem(label: '$i', children: toc)];
+      json = '[{"title":"$i","children":$json}]';
+    }
+    final List<String> all = <String>[for (int i = 0; i < levels; i++) '$i'];
+    for (final List<EpubTocItem> read in <List<EpubTocItem>>[
+      decodeEpubTocJson(encodeEpubTocJson(toc)),
+      decodeEpubTocJson(json),
+    ]) {
+      expect(labels(read), all);
+      expect(depthOf(read), kMaxEpubTocDepth);
+    }
+  });
+
   group('追踪的话数', () {
     final String chapters = jsonEncode(<Object?>[
       for (int i = 0; i < 6; i++) <String, String>{'href': '$i.xhtml'},

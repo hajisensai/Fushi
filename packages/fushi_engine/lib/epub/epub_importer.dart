@@ -17,6 +17,7 @@ import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
     show TextChapterRule;
+import 'package:fushi_engine/media/audiobook/text_split_anchor_remap.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
     show recordBookImportSource;
 import 'package:meta/meta.dart';
@@ -224,6 +225,15 @@ class EpubImporter {
             tocJson: Value(encodeEpubTocJson(book.toc)),
             textChapterRule: Value(book.textChapterRule?.encode()),
           );
+          if (book.textChapterRule case final TextChapterRule rule) {
+            await remapAnchorsAfterTextSplit(
+              db: db,
+              existing: existing,
+              extractDir: rootRegistry.localPathOrEmpty(existing.extractDir),
+              rule: rule,
+              characterCounts: characterCounts,
+            );
+          }
           return (
             storedTitle: existing.title,
             bookKey: existing.bookKey,

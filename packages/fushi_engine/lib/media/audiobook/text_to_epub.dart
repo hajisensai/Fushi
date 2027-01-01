@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,6 +11,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart' as xml;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_preview.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_rule_resolver.dart';
 import 'package:fushi_engine/media/import/generated_book_language.dart';
 // 调用方都要组语言证据，跟着本库一起出去。
@@ -62,7 +64,7 @@ class TextToEpub {
   /// 必填：文件名上的语言标记在这里自动补进去，正文文字判定在 [convertText] 里做，
   /// 判不出就标「未知」（见 [resolveGeneratedBookLanguage]），绝不默认日语。
   ///
-  /// [chapterRule] 决定怎么分章，入库的调用方一律用 [textChapterRuleFor] 取；只对 `txt`
+  /// [chapterRule] 决定怎么分章，没有写法可选的入库入口用 [textChapterRuleFor] 取；只对 `txt`
   /// 生效，随书写进 OPF。
   static Future<Uint8List> convert({
     required File file,
@@ -83,8 +85,15 @@ class TextToEpub {
     );
   }
 
+  /// 自定义正则最多跑多久。比预览宽：预览通过了的，不能因为这一刻机器忙就导入失败。
+  static const Duration patternTimeout = Duration(seconds: 30);
+
   /// [convertText] 放到一次性后台 isolate 里跑。输出与 [convertText] 逐字节
   /// 相同（同一个函数），产物经 `Isolate.exit` 交回、不再复制一遍。
+  ///
+  /// 所有入库入口（app / CLI / 服务端）都经这里。自定义正则可能是随外来书包进库的，
+  /// 先放进可以杀掉的 isolate 认标题，超过 [timeout] 抛
+  /// [TextChapterPatternTooSlowException]，不改用别的写法。
   static Future<Uint8List> convertTextInBackground({
     required String content,
     required String title,
@@ -92,6 +101,44 @@ class TextToEpub {
     required TextChapterRule chapterRule,
     String? author,
     String extension = 'txt',
+    Duration timeout = patternTimeout,
+  }) async {
+    final List<TextHeading>? headings =
+        extension.toLowerCase() == 'txt' &&
+            chapterRule.format == TextChapterFormat.custom
+        ? await _customHeadings(content, chapterRule, timeout)
+        : null;
+    return _convertInIsolate(
+      content: content,
+      title: title,
+      language: language,
+      chapterRule: chapterRule,
+      author: author,
+      extension: extension,
+      headings: headings,
+    );
+  }
+
+  static Future<List<TextHeading>> _customHeadings(
+    String content,
+    TextChapterRule rule,
+    Duration timeout,
+  ) async {
+    try {
+      return await previewTextHeadings(content, rule: rule, timeout: timeout);
+    } on TimeoutException {
+      throw TextChapterPatternTooSlowException(rule.pattern, timeout);
+    }
+  }
+
+  static Future<Uint8List> _convertInIsolate({
+    required String content,
+    required String title,
+    required BookLanguageEvidence language,
+    required TextChapterRule chapterRule,
+    required String? author,
+    required String extension,
+    required List<TextHeading>? headings,
   }) => runIsolateWithRoots<Uint8List>(
     () => convertText(
       content: content,
@@ -100,6 +147,7 @@ class TextToEpub {
       chapterRule: chapterRule,
       author: author,
       extension: extension,
+      headings: headings,
     ),
     debugName: 'TextToEpub.convert',
   );
@@ -111,6 +159,9 @@ class TextToEpub {
   /// The book language comes from [resolveGeneratedBookLanguage] over
   /// [language] plus the text itself; it lands in the OPF `dc:language` and on
   /// every document's root element.
+  ///
+  /// [headings] 是已经按 [chapterRule] 认好的标题；不给就在这里认，自定义正则停不下来时
+  /// 会卡住调用方，入库走 [convertTextInBackground]。
   static Uint8List convertText({
     required String content,
     required String title,
@@ -118,6 +169,7 @@ class TextToEpub {
     required TextChapterRule chapterRule,
     String? author,
     String extension = 'txt',
+    List<TextHeading>? headings,
   }) {
     final String ext = extension.toLowerCase();
     final Map<String, String> metadata = <String, String>{
@@ -125,13 +177,11 @@ class TextToEpub {
     };
     if (ext == 'txt') {
       final List<String> lines = textBookLines(content);
-      final List<TextHeading> headings = detectTextHeadings(
-        lines,
-        rule: chapterRule,
-      );
-      if (headings.isNotEmpty) {
+      final List<TextHeading> found =
+          headings ?? detectTextHeadings(lines, rule: chapterRule);
+      if (found.isNotEmpty) {
         return _assembleSections(
-          sections: _sectionsOf(lines, headings, bookTitle: title),
+          sections: _sectionsOf(lines, found, bookTitle: title),
           title: title,
           language: language,
           author: author,

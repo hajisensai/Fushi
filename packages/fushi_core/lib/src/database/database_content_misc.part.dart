@@ -1676,6 +1676,7 @@ mixin _FushiDbContentMisc
     String? coverPath,
     String? mangaReadingMode,
     Value<String?> tocJson = const Value.absent(),
+    Value<String?> textChapterRule = const Value.absent(),
   }) => transaction(() async {
     final EpubBookRow? before = await (select(
       epubBooks,
@@ -1689,6 +1690,7 @@ mixin _FushiDbContentMisc
         coverPath: coverPath == null ? const Value.absent() : Value(coverPath),
         mangaReadingMode: Value(mangaReadingMode),
         tocJson: tocJson,
+        textChapterRule: textChapterRule,
       ),
     );
     if (before == null || before.uid.isEmpty) return;
@@ -1779,19 +1781,21 @@ mixin _FushiDbContentMisc
   /// cookies, request headers and bearer tokens must never be written here.
   ///
   /// [tocJson]：解压树换了 / OPF 续了章时，目录与章节同一次写入（UXtYShn4Yj 同类）；
-  /// 默认 absent = 不动目录列。
+  /// 默认 absent = 不动目录列。[textChapterRule]（新树的分章写法）同理。
   Future<void> updateEpubBookMihonState(
     String bookKey, {
     required String sourceMetadata,
     required int chapterCount,
     required String chaptersJson,
     Value<String?> tocJson = const Value.absent(),
+    Value<String?> textChapterRule = const Value.absent(),
   }) => (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
     EpubBooksCompanion(
       sourceMetadata: Value(sourceMetadata),
       chapterCount: Value(chapterCount),
       chaptersJson: Value(chaptersJson),
       tocJson: tocJson,
+      textChapterRule: textChapterRule,
     ),
   );
 

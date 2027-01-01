@@ -184,11 +184,45 @@ class _BookImportDialogState extends State<BookImportDialog>
   /// 正则但还不能用，这时不导入。
   TextChapterRule? _chapterRule = TextChapterRule.automatic;
 
-  /// 换书时章节写法回到自动；又选了同一个文件时 [TextChapterSection] 还显示着用户的
-  /// 选择，跟着不动。
+  /// 这本书默认的章节写法（[textChapterRuleFor]）：恢复正文丢了的同名书时是它存着的那种。
+  /// 用户没改选时 [TextChapterSection] 选中它、按它预览，导入也就按它切。
+  TextChapterRule _defaultChapterRule = TextChapterRule.automatic;
+  ({String? path, String title})? _defaultRuleQuery;
+  Future<void> _defaultRuleLookup = Future<void>.value();
+
+  /// 换书时章节写法回到自动，再查这本书的默认；又选了同一个文件时 [TextChapterSection]
+  /// 还显示着用户的选择，跟着不动。
   void _selectBookPath(String? path) {
-    if (path != _epubPath) _chapterRule = TextChapterRule.automatic;
+    if (path != _epubPath) {
+      _chapterRule = TextChapterRule.automatic;
+      _defaultChapterRule = TextChapterRule.automatic;
+    }
     _epubPath = path;
+    _syncDefaultChapterRule();
+  }
+
+  /// 书名决定这次导入会不会换进库里的哪一本，书或书名一变就重查默认写法。
+  void _syncDefaultChapterRule() {
+    final ({String? path, String title}) query = (
+      path: _epubPath,
+      title: _titleCtrl.text.trim(),
+    );
+    if (query == _defaultRuleQuery) return;
+    _defaultRuleQuery = query;
+    if (_hasTextBook) _defaultRuleLookup = _lookUpDefaultChapterRule(query);
+  }
+
+  Future<void> _lookUpDefaultChapterRule(
+    ({String? path, String title}) query,
+  ) async {
+    final TextChapterRule rule = await textChapterRuleFor(
+      widget.db,
+      query.title,
+    );
+    if (!mounted || query != _defaultRuleQuery || rule == _defaultChapterRule) {
+      return;
+    }
+    setState(() => _defaultChapterRule = rule);
   }
 
   /// 选中的书是要按章节标题切的纯文本。
@@ -243,6 +277,7 @@ class _BookImportDialogState extends State<BookImportDialog>
   @override
   void initState() {
     super.initState();
+    _titleCtrl.addListener(_syncDefaultChapterRule);
     _referenceOriginal =
         isDesktopPlatform &&
         (widget.prefs?.audiobookImportReferenceOriginal ?? false);
@@ -603,6 +638,7 @@ class _BookImportDialogState extends State<BookImportDialog>
               TextChapterSection(
                 path: _epubPath!,
                 enabled: !importing,
+                initialRule: _defaultChapterRule,
                 onRuleChanged: (TextChapterRule? rule) => _chapterRule = rule,
               ),
             ),
@@ -1357,6 +1393,16 @@ class _BookImportDialogState extends State<BookImportDialog>
       );
       return;
     }
+    if (_hasTextBook) {
+      // 刚改完书名就点导入：等默认写法查完、章节块按它重新预览，导入的才是看到的。
+      final TextChapterRule shown = _defaultChapterRule;
+      await _defaultRuleLookup;
+      if (!mounted) return;
+      if (_defaultChapterRule != shown) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+      }
+    }
     if (_hasTextBook && _chapterRule == null) {
       FushiToast.show(
         msg: t.book_import_chapters_pattern_needed,
@@ -1547,11 +1593,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         file: file,
         title: title,
         language: BookLanguageEvidence.none,
-        chapterRule: await textChapterRuleFor(
-          widget.db,
-          title,
-          chosen: _chapterRule ?? TextChapterRule.automatic,
-        ),
+        chapterRule: _chapterRule ?? TextChapterRule.automatic,
       );
       final String filename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';
@@ -1613,11 +1655,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         file: epubFile,
         title: title,
         language: BookLanguageEvidence.none,
-        chapterRule: await textChapterRuleFor(
-          widget.db,
-          title,
-          chosen: _chapterRule ?? TextChapterRule.automatic,
-        ),
+        chapterRule: _chapterRule ?? TextChapterRule.automatic,
       );
       final String importFilename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';

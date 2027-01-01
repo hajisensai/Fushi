@@ -10,34 +10,40 @@ String textSectionHref(int number) => 'section-$number.xhtml';
 
 final RegExp _sizeSplitHref = RegExp(r'(?:^|/)chapter-\d+\.xhtml$');
 
-/// 把文本文件以书名 [title] 导入书库 [db] 时该用的章节写法；[chosen] 是用户这次选的。
+/// 把文本文件以书名 [title] 导入书库 [db] 时默认的章节写法。
 ///
-/// 阅读位置、书签、高亮都按「第几个文档 + 文档内偏移」存。同名书的正文文件丢了时，
-/// 这次导入会换进**原条目**（`EpubImporter.placeUnderResolvedTitle`），那些位置随之
-/// 指向新内容；所以一律用那本书当初的写法，不看 [chosen]，否则读到第 12 段的人会落到第
-/// 12 章。v194 之前导入的书没存写法：按字数切的仍按字数切，按章切的用 [chosen]。
-/// 其余情况都是新书，没有旧位置。
+/// 同名书的正文文件丢了时，这次导入会换进**原条目**（`EpubImporter.placeUnderResolvedTitle`），
+/// 默认沿用那本书当初的写法（[textChapterRuleOfRow]）；其余情况是新书，用自动。没有写法可选的
+/// 入口直接用它；导入框拿它当默认选中项，用户改选了就按改选的切，位置由
+/// `remapAnchorsAfterTextSplit` 迁过去。
 Future<TextChapterRule> textChapterRuleFor(
   FushiDatabase db,
-  String title, {
-  TextChapterRule chosen = TextChapterRule.automatic,
-}) async {
+  String title,
+) async {
   final EpubBookRow? restored = await findRestorableDuplicate(
     db: db,
     proposedTitle: title,
     format: BookFormat.epub.dbValue,
   );
-  if (restored == null) return chosen;
+  return restored == null
+      ? TextChapterRule.automatic
+      : textChapterRuleOfRow(restored);
+}
+
+/// 书行 [row] 当初的章节写法。v194 之前导入的书没存：全是按字数切的文档就是「不分章」，
+/// 否则当自动。
+TextChapterRule textChapterRuleOfRow(EpubBookRow row) {
   final TextChapterRule? stored = TextChapterRule.tryDecode(
-    restored.textChapterRule,
+    row.textChapterRule,
   );
   if (stored != null) return stored;
-  final List<Object?> chapters =
-      jsonDecode(restored.chaptersJson) as List<Object?>;
+  final List<Object?> chapters = jsonDecode(row.chaptersJson) as List<Object?>;
   final bool splitBySize = chapters.every(
     (Object? c) => _sizeSplitHref.hasMatch(
       (c! as Map<String, Object?>)['href'] as String? ?? '',
     ),
   );
-  return splitBySize ? const TextChapterRule(TextChapterFormat.none) : chosen;
+  return splitBySize
+      ? const TextChapterRule(TextChapterFormat.none)
+      : TextChapterRule.automatic;
 }

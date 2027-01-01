@@ -143,6 +143,22 @@ final class ChapterTextMap {
     );
   }
 
+  /// 第一个学习单位起点不小于 [offset] 的可匹配码元；没有就是章末。
+  MatchableOffset matchableFrom(StudyOffset offset) {
+    // 起点单调不减。
+    int lo = 0;
+    int hi = _studyStarts.length;
+    while (lo < hi) {
+      final int mid = (lo + hi) >> 1;
+      if (_studyStarts[mid] < offset.value) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return MatchableOffset(lo);
+  }
+
   /// 学习单位区间覆盖的可匹配文本（[studySpanOfMatchable] 的逆）。区间首尾不恰好落在某个
   /// 可匹配字符的学习单位边界上（越界、落在标点 / 词中）时返回 null。
   String? matchableTextOfStudySpan(StudySpan span) {
@@ -150,26 +166,15 @@ final class ChapterTextMap {
     final int length = span.length;
     if (offset < 0 || length <= 0 || _studyEnds.isEmpty) return null;
     final int end = offset + length;
-    // 第一个学习单位起点 >= offset 的码元（起点单调不减）。
-    int lo = 0;
-    int hi = _studyEnds.length;
-    while (lo < hi) {
-      final int mid = (lo + hi) >> 1;
-      if (_studyStarts[mid] < offset) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    final int start = lo;
+    final int start = matchableFrom(span.offset).value;
     if (start >= _studyEnds.length || _studyStarts[start] != offset) {
       return null;
     }
     // 最后一个落在区间里的码元之后：终点 <= end，且起点 < end（起点、终点都单调不减）。
     // 只看终点会把紧跟在区间后面那个多码点词的首码点也算进来——它还没收尾，终点仍等于
     // 区间终点。
-    lo = start;
-    hi = _studyEnds.length;
+    int lo = start;
+    int hi = _studyEnds.length;
     while (lo < hi) {
       final int mid = (lo + hi) >> 1;
       if (_studyEnds[mid] <= end && _studyStarts[mid] < end) {

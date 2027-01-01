@@ -4,7 +4,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 
 /// 守卫：库里每张带书内锚点（`section_index` 列）的表都登记在字幕书正文重建的锚点迁移
-/// 里——要么是 [SubtitleBodyAnchorTable] 的一项（`remapSubtitleBodyAnchors` 的 `switch`
+/// 里——要么是 [SubtitleBodyAnchorTable] 的一项（`remapBookBodyAnchors` 的 `switch`
 /// 穷尽，处理器漏了编译不过），要么写进 [kSubtitleBodyAnchorTablesNotRemapped] 并写明
 /// 为什么不迁。新增锚点表没登记，正文重建后它的锚点就随章号漂移（拍板台
 /// design-srtbook-body-rebuild-anchor-remap），这里红。

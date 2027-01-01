@@ -2,8 +2,6 @@
 /// 把旧的那份留下（[keepReplacedMusicLyrics]）。
 library;
 
-import 'dart:typed_data';
-
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';

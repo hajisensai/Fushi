@@ -85,7 +85,8 @@ class TextChapterRule {
     if (format == TextChapterFormat.custom) 'pattern': pattern,
   });
 
-  /// [encode] 的逆；没存过、读不懂（更新的版本加的写法、坏数据）为 null。
+  /// [encode] 的逆；没存过、读不懂（更新的版本加的写法、坏数据、编译不过的正则）为
+  /// null。存的串会从外来书包的 OPF 进库，不能当它一定是导入框验过的。
   static TextChapterRule? tryDecode(String? stored) {
     if (stored == null) return null;
     final Object? value;
@@ -101,9 +102,13 @@ class TextChapterRule {
       return format == null ? null : TextChapterRule(format);
     }
     final Object? pattern = value['pattern'];
-    return pattern is String && pattern.isNotEmpty
-        ? TextChapterRule.custom(pattern)
-        : null;
+    if (pattern is! String || pattern.isEmpty) return null;
+    try {
+      RegExp(pattern);
+    } on FormatException {
+      return null;
+    }
+    return TextChapterRule.custom(pattern);
   }
 
   @override

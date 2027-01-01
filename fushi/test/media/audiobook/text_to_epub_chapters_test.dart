@@ -13,6 +13,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/epub/opened_epub_book.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_preview.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
@@ -211,12 +212,15 @@ void main() {
       rootRegistry.localPathOrEmpty(row.extractDir),
     ).deleteSync(recursive: true);
 
-    test('库里没有这本书，或有且能打开：用这次选的写法', () async {
-      const TextChapterRule chosen = TextChapterRule.custom('^==');
-      expect(await textChapterRuleFor(db, _title, chosen: chosen), chosen);
-      await importBook(_convert(_bookText(), rule: _bySize));
-      expect(await textChapterRuleFor(db, _title, chosen: chosen), chosen);
+    test('默认写法：只有同名书的正文丢了才用它存着的，其余为自动', () async {
       expect(await textChapterRuleFor(db, _title), TextChapterRule.automatic);
+      const TextChapterRule custom = TextChapterRule.custom('^第.章');
+      final EpubBookRow book = await importBook(
+        _convert(_bookText(), rule: custom),
+      );
+      expect(await textChapterRuleFor(db, _title), TextChapterRule.automatic);
+      loseFiles(book);
+      expect(await textChapterRuleFor(db, _title), custom);
     });
 
     test('再导入一次是另一本，原书的章节结构不动', () async {
@@ -268,6 +272,24 @@ void main() {
         expect(restored.textChapterRule, old.textChapterRule);
       });
     }
+
+    test('存着编译不过的正则（外来书包带进来的）：当没存过，照样能恢复', () async {
+      final EpubBookRow book = await importBook(_convert(_bookText()));
+      await db.updateEpubBookChapters(
+        book.bookKey,
+        chapterCount: book.chapterCount,
+        chaptersJson: book.chaptersJson,
+        textChapterRule: const Value<String?>(
+          '{"format":"custom","pattern":"("}',
+        ),
+      );
+      final EpubBookRow restored = await reimport(book, _bookText());
+      expect(restored.chaptersJson, book.chaptersJson);
+      expect(
+        TextChapterRule.tryDecode(restored.textChapterRule),
+        TextChapterRule.automatic,
+      );
+    });
 
     test('v194 之前导入的书没存写法：结果与以前一样，恢复后补记用过的写法', () async {
       final String text = _bookText(paragraphs: 3000);
@@ -342,6 +364,36 @@ void main() {
     expect(received.textChapterRule, row.textChapterRule);
     expect(received.tocJson, row.tocJson);
     expect(received.chaptersJson, row.chaptersJson);
+  });
+
+  test('停不下来的正则：转换到时间就报错，不换成别的写法', () async {
+    await expectLater(
+      TextToEpub.convertTextInBackground(
+        content: '第一章\n${'a' * 60}!\n第二章',
+        title: _title,
+        language: BookLanguageEvidence.none,
+        chapterRule: const TextChapterRule.custom(r'^(a+)+$'),
+        timeout: const Duration(milliseconds: 500),
+      ),
+      throwsA(isA<TextChapterPatternTooSlowException>()),
+    );
+  });
+
+  test('后台转换与同步转换认的章相同（自定义正则）', () async {
+    const TextChapterRule rule = TextChapterRule.custom('^第.章');
+    final EpubBookRow sync = await importBook(
+      _convert(_bookText(), rule: rule),
+    );
+    final EpubBookRow background = await importBook(
+      await TextToEpub.convertTextInBackground(
+        content: _bookText(),
+        title: _title,
+        language: BookLanguageEvidence.none,
+        chapterRule: rule,
+      ),
+    );
+    expect(background.chaptersJson, sync.chaptersJson);
+    expect(background.tocJson, sync.tocJson);
   });
 
   test('写法的存法：读不懂的当没存过', () {

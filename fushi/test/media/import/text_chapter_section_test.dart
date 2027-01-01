@@ -65,6 +65,7 @@ void main() {
     String path, {
     bool apple = false,
     bool expand = true,
+    TextChapterRule initialRule = TextChapterRule.automatic,
   }) async {
     await tester.pumpWidget(
       TranslationProvider(
@@ -79,6 +80,7 @@ void main() {
                     path: path,
                     preview: _preview,
                     onRuleChanged: rules.add,
+                    initialRule: initialRule,
                   ),
                 );
               },
@@ -181,6 +183,46 @@ void main() {
     await settle(tester);
     await show(tester, write('b.txt', '第1章 甲\n正文\n第2章 乙\n正文'), expand: false);
     expect(find.text('第1章 甲'), findsOneWidget);
+  });
+
+  testWidgets('starts from the stored rule and previews with it', (
+    WidgetTester tester,
+  ) async {
+    const TextChapterRule stored = TextChapterRule.custom(r'^==.+==$');
+    await show(tester, write('a.txt', novel), initialRule: stored);
+    expect(
+      tester
+          .widget<AdaptiveSettingsPickerRow<TextChapterFormat>>(
+            find.byType(AdaptiveSettingsPickerRow<TextChapterFormat>),
+          )
+          .selected,
+      TextChapterFormat.custom,
+    );
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      stored.pattern,
+    );
+    expect(find.text('== 甲 =='), findsOneWidget);
+    expect(find.text('第一章 起'), findsNothing);
+    expect(rules, <TextChapterRule?>[null, stored]);
+  });
+
+  testWidgets('follows the default until the user picks a format', (
+    WidgetTester tester,
+  ) async {
+    final String path = write('a.txt', novel);
+    const TextChapterRule none = TextChapterRule(TextChapterFormat.none);
+    await show(tester, path, expand: false);
+    await show(tester, path, initialRule: none);
+    expect(find.text(t.book_import_chapters_none), findsOneWidget);
+    expect(rules.last, none);
+
+    select(tester, TextChapterFormat.symbol);
+    await settle(tester);
+    final int reported = rules.length;
+    await show(tester, path, expand: false);
+    expect(rules, hasLength(reported));
+    expect(rules.last, const TextChapterRule(TextChapterFormat.symbol));
   });
 
   testWidgets('a file that cannot be read says so', (
