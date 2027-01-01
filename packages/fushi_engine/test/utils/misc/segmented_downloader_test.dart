@@ -842,6 +842,150 @@ void main() {
       expect(dest().existsSync(), isFalse);
     });
 
+    test('整包还在前进时，一片连续超时只排回队尾，不判整包失败（BUG-7043）', () async {
+      final Uint8List body = _payload(100);
+      final StreamController<List<int>> part0 = StreamController<List<int>>();
+      Completer<void> advanced = Completer<void>();
+      int part1Opens = 0;
+      const String url = 'https://a/pack.zip';
+      ResumableDownloadResponse ranged(
+        int start,
+        int end,
+        Stream<List<int>> s,
+      ) => ResumableDownloadResponse(
+        statusCode: 206,
+        headers: <String, String>{'content-range': 'bytes $start-$end/100'},
+        stream: s,
+      );
+
+      final File out = await SegmentedDownloader(
+        plan: DownloadPlan.ranged(
+          urls: const <String>[url],
+          totalBytes: 100,
+          partSize: 50,
+        ),
+        destination: dest(),
+        partFile: part(),
+        progressFile: progress(),
+        concurrency: 2,
+        maxAttemptsPerPart: 1,
+        retryBackoff: (int _) => Duration.zero,
+        onProgress: (int received, int _) {
+          if (received > 0 && !advanced.isCompleted) advanced.complete();
+        },
+        open: (Uri _, Map<String, String> headers) async {
+          if (headers['range'] == 'bytes=0-49') {
+            return ranged(0, 49, part0.stream);
+          }
+          part1Opens += 1;
+          if (part1Opens <= 4) {
+            // 第 0 片确实收到 10 字节之后，第 1 片才超时。
+            final int from = (part1Opens - 1) * 10;
+            advanced = Completer<void>();
+            part0.add(body.sublist(from, from + 10));
+            await advanced.future;
+            throw TimeoutException('no response');
+          }
+          part0.add(body.sublist(40, 50));
+          return ranged(50, 99, Stream<List<int>>.value(body.sublist(50)));
+        },
+      ).download();
+
+      expect(out.readAsBytesSync(), body);
+      expect(part1Opens, 5);
+    });
+
+    test('失败要分清「来源分不了片」与「网络不通」（BUG-7043）', () async {
+      Future<SegmentedDownloadPartException> failWith(
+        Future<ResumableDownloadResponse> Function() respond,
+      ) async {
+        try {
+          await SegmentedDownloader(
+            plan: DownloadPlan.single(
+              urls: const <String>['https://a/pack.zip'],
+              totalBytes: 100,
+            ),
+            destination: dest(),
+            partFile: part(),
+            progressFile: progress(),
+            retryBackoff: (int _) => Duration.zero,
+            open: (Uri _, Map<String, String> _) => respond(),
+          ).download();
+        } on SegmentedDownloadPartException catch (e) {
+          return e;
+        }
+        fail('应当失败');
+      }
+
+      Future<ResumableDownloadResponse> status(int code) async =>
+          ResumableDownloadResponse.bytes(
+            statusCode: code,
+            body: const <int>[],
+          );
+
+      expect((await failWith(() => status(403))).sourcesUnusable, isTrue);
+      expect((await failWith(() => status(429))).sourcesUnusable, isFalse);
+      expect((await failWith(() => status(503))).sourcesUnusable, isFalse);
+      expect(
+        (await failWith(
+          () async => throw TimeoutException('no response'),
+        )).sourcesUnusable,
+        isFalse,
+      );
+    });
+
+    test('一片判死整包后，其余片收到下一块就退出，不再下完（BUG-7043）', () async {
+      final StreamController<List<int>> part0 = StreamController<List<int>>();
+      bool part0Cancelled = false;
+      part0.onCancel = () => part0Cancelled = true;
+
+      final Future<File> job = SegmentedDownloader(
+        plan: DownloadPlan.ranged(
+          urls: const <String>['https://a/pack.zip'],
+          totalBytes: 100,
+          partSize: 50,
+        ),
+        destination: dest(),
+        partFile: part(),
+        progressFile: progress(),
+        concurrency: 2,
+        maxAttemptsPerPart: 1,
+        retryBackoff: (int _) => Duration.zero,
+        open: (Uri _, Map<String, String> headers) async {
+          if (headers['range'] == 'bytes=0-49') {
+            return ResumableDownloadResponse(
+              statusCode: 206,
+              headers: const <String, String>{
+                'content-range': 'bytes 0-49/100',
+              },
+              stream: part0.stream,
+            );
+          }
+          // 第 1 片被拒绝（403）；过一会儿第 0 片才来下一块，之后再也不来。
+          Timer(
+            const Duration(milliseconds: 50),
+            () => part0.add(List<int>.filled(10, 1)),
+          );
+          return ResumableDownloadResponse.bytes(
+            statusCode: 403,
+            body: const <int>[],
+          );
+        },
+      ).download();
+
+      await expectLater(
+        job.timeout(const Duration(seconds: 10)),
+        throwsA(
+          isA<SegmentedDownloadPartException>().having(
+            (SegmentedDownloadPartException e) => e.partIndex,
+            'partIndex',
+            1,
+          ),
+        ),
+      );
+      expect(part0Cancelled, isTrue);
+    });
+
     test('Error（原生库加载失败 / 程序错误）不换源重试，原样抛出（BUG-5813）', () async {
       final Error fatal = StateError('simulated native load failure');
       int opened = 0;
