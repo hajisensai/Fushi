@@ -1526,11 +1526,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       onCloseRequested: () => unawaited(_chooseTrayAction()),
       onContinue: (String link) =>
           unawaited(handleIncomingUrl(data: link, isInitial: false)),
-      onPanelRefresh: () {
-        if (mounted && ref.read(appProvider).isInitialised) {
-          unawaited(ref.read(desktopTrayPanelProvider).refresh());
-        }
-      },
+      // 图标要等 [_syncDesktopTray]（就绪后才跑）推过菜单才挂上，所以能悬停就已就绪。
+      onPanelRefresh: () =>
+          unawaited(ref.read(desktopTrayPanelProvider).refresh()),
     );
     onTeardown(DesktopTray.instance.detach);
     // BUG-2259：macOS 的「退出应用」不是「关窗口」。window_manager 的

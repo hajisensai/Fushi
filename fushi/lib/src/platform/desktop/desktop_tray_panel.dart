@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +12,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show homeNavItemFor;
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
@@ -108,16 +108,12 @@ class DesktopTrayPanelSource {
 
   Future<void> _collect() async {
     try {
-      final AppModel appModel = _ref.read(appProvider);
-      final (
-        CompanionSrsDue? due,
-        List<CompanionContinueCandidate> all,
-      ) = await (
-        collectCompanionSrsDue(_ref),
-        loadVisibleStatFacts(appModel.database).then(
-          (facts) => collectCompanionContinueCandidates(_ref, facts: facts),
-        ),
-      ).wait;
+      final CompanionSrsDue? due = await collectCompanionSrsDue(_ref);
+      final List<CompanionContinueCandidate> all =
+          await collectCompanionContinueCandidates(
+            _ref,
+            facts: await loadVisibleStatFacts(_ref.read(fushiDatabaseProvider)),
+          );
       final List<DesktopTrayContinueItem> continues = await Future.wait(
         pickDesktopTrayContinues(all).map(_continueItem),
       );
@@ -125,7 +121,7 @@ class DesktopTrayPanelSource {
       _subtitle = total > 0 ? t.desktop_tray_due_today(n: total) : '';
       _continues = continues;
       await _tray.setPanelContent(_content());
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 面板照样能用，只是「继续」停在上一次的内容。
       debugPrint('[Fushi] tray panel refresh failed: $e\n$stack');
     }
@@ -135,15 +131,13 @@ class DesktopTrayPanelSource {
   DesktopTrayPanelContent get contentForTest => _content();
 
   DesktopTrayPanelContent _content() {
-    final AppModel appModel = _ref.read(appProvider);
+    final ThemeNotifier theme = _ref.read(themeProvider);
     return DesktopTrayPanelContent(
       style: desktopTrayPanelStyle(
-        appModel.themeNotifier.buildColorScheme(
-          appModel.themeNotifier.isDarkMode
-              ? Brightness.dark
-              : Brightness.light,
+        theme.buildColorScheme(
+          theme.isDarkMode ? Brightness.dark : Brightness.light,
         ),
-        eink: appModel.themeNotifier.einkMode,
+        eink: theme.einkMode,
         reduceMotion: WidgetsBinding
             .instance
             .platformDispatcher
@@ -153,7 +147,7 @@ class DesktopTrayPanelSource {
       subtitle: _subtitle,
       continueLabel: t.home_continue,
       continues: _continues,
-      hints: desktopTrayHints(appModel.shortcutRegistry),
+      hints: desktopTrayHints(_ref.read(appProvider).shortcutRegistry),
     );
   }
 
