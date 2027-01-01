@@ -366,7 +366,7 @@ def promote(platform: str, version: str, sequence: int, repo: str, sha: str, api
 
 def take(platform: str, release: Release, artifacts: List[Dict[str, Any]], repo: str,
          download: Callable[[str, Dict[str, Any], Path], None], out: Path, temp: Path) -> None:
-    work = Path(tempfile.mkdtemp(prefix="promote-", dir=temp))
+    work = Path(tempfile.mkdtemp(prefix="fushi_promote_", dir=temp))
     try:
         folders = []
         for artifact in artifacts:
