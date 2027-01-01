@@ -9,7 +9,6 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'test_entry.dart';
-import 'test_file_shards.dart' show SuiteLoad;
 
 /// Host platforms a worker can be. A `Platform.isX` check pins a suite to
 /// Windows / macOS only (a Linux-gated branch self-skips elsewhere and still
@@ -1417,6 +1416,28 @@ bool distSuiteStartsProcess(String source) {
     if (_isProcessLaunch(toks, i)) return true;
   }
   return false;
+}
+
+/// What a suite keeps busy beside its own tester, and so which suites it shares
+/// a batch with.
+enum SuiteLoad {
+  /// Nothing.
+  tester,
+
+  /// Processes it waits for: the tester is idle while they run.
+  processes,
+
+  /// A browser, which answers by the clock: page timers, frames, a real click.
+  browser;
+
+  /// The places of how many testers a batch of these takes, so that while it
+  /// runs no more cores are asked for than there are.
+  ///
+  /// Measured on four cores (2027-01-01): a tester keeps 1.0 to 1.3 of them
+  /// busy, and the 68 browser suites with their browsers 0.6 on average, but 1.3
+  /// for one time in ten, and all through the longest (one page script that
+  /// computes). Beside three testers that is 5 cores; beside two it is 4.
+  int get testers => this == browser ? 2 : 1;
 }
 
 /// What the suite [source] keeps busy beside its tester. A launch through a

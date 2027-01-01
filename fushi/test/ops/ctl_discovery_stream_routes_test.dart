@@ -114,6 +114,7 @@ void main() {
   });
 
   test('撤销：没听过就删掉；听过就留着；本来就有的不动', () async {
+    expect(op.id, 'online.discovery.stream');
     final Map<String, Object?> fresh = await call('r1');
     expect((await undo(fresh)).status, OpUndoStatus.done);
     expect(await db.getSrtBookByUid('srt1'), isNull);
@@ -125,6 +126,7 @@ void main() {
     ).recordLocalPosition(await SrtBookRepository(db).stateKeyOf('srt1'), 500);
     expect((await undo(result)).status, OpUndoStatus.superseded);
     expect(await db.getSrtBookByUid('srt1'), isNotNull);
+    expect(await db.getEpubBook('Momo'), isNotNull);
 
     restored = true;
     final Map<String, Object?> replaced = await call('r1');
@@ -135,5 +137,46 @@ void main() {
     expect(held.containsKey('creation'), isFalse);
     expect((await undo(held)).status, OpUndoStatus.superseded);
     expect(await db.getSrtBookByUid('srt1'), isNotNull);
+  });
+
+  test('撤销：期间标成读完 / 换成了另一本同键的书就留着，库里原样', () async {
+    final Map<String, Object?> result = await call('r1');
+    final EpubBookRow made = (await db.getEpubBook('Momo'))!;
+    await (db.update(
+      db.epubBooks,
+    )..where((t) => t.bookKey.equals('Momo'))).write(
+      EpubBooksCompanion(completedAt: Value<DateTime?>(DateTime(2026))),
+    );
+    expect((await undo(result)).status, OpUndoStatus.superseded);
+    final EpubBookRow kept = (await db.getEpubBook('Momo'))!;
+    expect((kept.uid, kept.completedAt), (made.uid, DateTime(2026)));
+
+    await (db.update(
+      db.epubBooks,
+    )..where((t) => t.bookKey.equals('Momo'))).write(
+      const EpubBooksCompanion(
+        completedAt: Value<DateTime?>(null),
+        importedAt: Value<int>(2),
+      ),
+    );
+    expect((await undo(result)).status, OpUndoStatus.superseded);
+    expect(await db.getSrtBookByUid('srt1'), isNotNull);
+    expect(await db.getEpubBook('Momo'), isNotNull);
+  });
+
+  test('已有的那本上了锁：拒绝，不说出它在库里', () async {
+    await call('r1');
+    created = false;
+    await db.setMediaLocked(TagHostKind.epub, 'Momo', true);
+    await expectLater(
+      call('r1'),
+      throwsA(
+        isA<CtlFailure>().having(
+          (CtlFailure f) => f.message,
+          'message',
+          isNot(contains('Momo')),
+        ),
+      ),
+    );
   });
 }

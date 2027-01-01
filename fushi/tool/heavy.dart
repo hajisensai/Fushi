@@ -504,7 +504,7 @@ Future<void> _main(List<String> args) async {
   }
 
   // A change in progress runs its own tests (test_flow/heavy_scope.dart).
-  final String? refused = _refusedScope(
+  final String? refused = await _refusedScope(
     classified.kind,
     asTyped,
     own: own,
@@ -2448,12 +2448,12 @@ void _noteCacheHit(String label, int savedS) {
 /// Why [argv] is more than this checkout's change is about, or null
 /// (test_flow/heavy_scope.dart heavyScopeCheck). Ends the process for a
 /// `--broad` without a reason.
-String? _refusedScope(
+Future<String?> _refusedScope(
   HeavyKind kind,
   List<String> argv, {
   required List<String> own,
   required String? checkout,
-}) {
+}) async {
   if (checkout == null ||
       (kind != HeavyKind.test && kind != HeavyKind.analyze)) {
     return null;
@@ -2463,7 +2463,7 @@ String? _refusedScope(
   // A script of the repository's own that is a test run by what it starts.
   if (!argv.skip(1).any((String a) => a.toLowerCase() == verb)) return null;
   try {
-    return heavyScopeCheck(
+    return await heavyScopeCheck(
       root: checkout,
       cwd: Directory.current.absolute.path,
       kind: test ? HeavyScopeKind.test : HeavyScopeKind.analyze,

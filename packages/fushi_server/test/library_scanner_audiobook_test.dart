@@ -250,7 +250,7 @@ void main() {
       file: txt,
       title: 'Neko',
       language: BookLanguageEvidence.none,
-      split: TextBookSplit.byChapter,
+      chapterRule: TextChapterRule.automatic,
     );
     final String bookKey = await EpubImporter.import(
       db: db,

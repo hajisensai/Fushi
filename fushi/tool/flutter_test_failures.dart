@@ -5,7 +5,7 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched/sched_entry.dart';
-import 'test_flow/dist_plan.dart' show distSuiteLoad;
+import 'test_flow/dist_plan.dart' show SuiteLoad, distSuiteLoad;
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
@@ -70,7 +70,7 @@ Future<void> main(List<String> args) async {
   if (checkout != null) {
     String? refused;
     try {
-      refused = heavyScopeCheck(
+      refused = await heavyScopeCheck(
         root: checkout,
         cwd: Directory.current.absolute.path,
         kind: HeavyScopeKind.test,

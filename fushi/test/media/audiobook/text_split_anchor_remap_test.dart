@@ -79,11 +79,11 @@ void main() {
     final EpubBook book = EpubParser.parseFromExtracted(dirOf(row));
     for (int s = 0; s < book.chapters.length; s++) {
       final String plain = book.chapterPlainText(s);
-      final int at = plain.indexOf(_marker);
-      if (at < 0) continue;
+      final List<String> around = plain.split(_marker);
+      if (around.length == 1) continue;
       return (
         section: s,
-        study: countStudyChars(plain.substring(0, at)),
+        study: countStudyChars(around.first),
         matchable: AudioTextNormalizer.normalizeBatch(<String>[
           plain,
         ]).single.indexOf(_marker),
