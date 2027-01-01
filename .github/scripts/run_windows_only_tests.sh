@@ -26,7 +26,7 @@
 # （多半是匹配写坏了）。
 set -euo pipefail
 
-# 整份文件当一行匹配（grep -z），门可以折行写；行首只许空白与收尾括号（或同一行的
+# 用 perl 整份匹配（macOS 的 grep 没有 -P），门可以折行写；行首只许空白与收尾括号（或同一行的
 # test( / group( 开头），注释和字符串里的同样文字不算。
 gate="^(?:[ \t})\],]*|[ \t]*(?:test|testWidgets|group)\((?:'[^'\n]*'|\"[^\"\n]*\"),[ \t]*)"
 selector="\s*['\"](?![^'\"]*linux)(?:[^'\"]*[^!'\"])?windows"
@@ -38,7 +38,10 @@ windows_only+="|${gate}skip:\s*Platform\.isWindows\s*\?\s*(?:false|null)\b"
 windows_only+="|^[ \t]+if\s*\(\s*!\s*Platform\.isWindows\s*\)\s*\{?\s*(?:return;|markTestSkipped\())"
 
 case "${1:-}" in
-  --match) exec grep -zqP "$windows_only" ;;
+  --match)
+    exec perl -e 'my $re = shift; local $/; my $s = <STDIN> // ""; exit($s =~ /$re/ ? 0 : 1)' \
+      "$windows_only"
+    ;;
   --list | '') ;;
   *)
     echo "usage: $0 [--list | --match < test.dart]" >&2
@@ -48,19 +51,20 @@ esac
 
 cd "$(git rev-parse --show-toplevel)"
 
-mapfile -t files < <(
-  grep -rlzP "$windows_only" --include='*_test.dart' \
-    fushi/test packages/*/test | sort
-)
-if [ "${#files[@]}" -eq 0 ]; then
+list="$(
+  find fushi/test packages/*/test -name '*_test.dart' -print0 |
+    WINDOWS_ONLY="$windows_only" xargs -0 perl -0777 -ne \
+      'print "$ARGV\n" if /$ENV{WINDOWS_ONLY}/' | LC_ALL=C sort
+)"
+if [ -z "$list" ]; then
   echo "::error::no Windows-only test files found (pattern broken?)"
   exit 1
 fi
-
 if [ "${1:-}" = --list ]; then
-  printf '%s\n' "${files[@]}"
+  printf '%s\n' "$list"
   exit 0
 fi
+mapfile -t files <<< "$list"
 
 declare -A by_package=()
 for f in "${files[@]}"; do
