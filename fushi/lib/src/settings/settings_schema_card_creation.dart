@@ -102,7 +102,20 @@ SettingsDestination buildCardCreationDestination() {
       // 「交给互联服务端」与目标切换条同属卡片去向；项自己的 visible 管配对状态。
       SettingsSection(
         id: 'card_creation.section.destination',
-        items: buildMineToServerItems(),
+        items: <SettingsItem>[
+          ...buildMineToServerItems(),
+          // 复习自己的自动重排（与 Anki 的开关互相独立），紧跟正文里的「Fushi 复习」分组。
+          SettingsSwitchItem(
+            id: 'card_creation.srs.auto_reposition',
+            title: t.srs_auto_reposition_title,
+            subtitle: t.srs_auto_reposition_hint,
+            defaultValue: false,
+            visible: _toReview,
+            value: (SettingsContext c) => c.prefs.srsAutoReposition,
+            onChanged: (SettingsContext c, bool value) =>
+                c.prefs.setSrsAutoReposition(value: value),
+          ),
+        ],
       ),
       // 「Anki」分组：全部 Anki 专属设置，只在目标为 Anki 时出现（目标切换在正文顶部
       // 的分段条里；发往 Fushi 复习时非空的待发队列在「Fushi 复习」分组末尾）。
@@ -241,13 +254,6 @@ SettingsDestination buildCardCreationDestination() {
         visible: _toReview,
         title: t.srs_mining_background_title,
         subtitle: t.srs_mining_background_hint,
-        hasRevealTarget: true,
-      ),
-      SettingsBodySearchEntry(
-        id: 'card_creation.srs.auto_reposition',
-        visible: _toReview,
-        title: t.srs_auto_reposition_title,
-        subtitle: t.srs_auto_reposition_hint,
         hasRevealTarget: true,
       ),
       SettingsBodySearchEntry(

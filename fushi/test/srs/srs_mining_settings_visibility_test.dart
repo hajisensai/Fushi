@@ -107,8 +107,6 @@ const List<String> _srsEntries = <String>[
   'card_creation.srs.note_type',
   // 反馈 Rl00Di264R：复习目标的「后台制卡」。
   'card_creation.srs.background_mining',
-  // 复习自己的「制卡后自动按词频重排新卡」，与 Anki 的开关互相独立。
-  'card_creation.srs.auto_reposition',
 ];
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
@@ -169,6 +167,7 @@ void main() {
     for (final String id in _srsEntries) {
       expect(entry(id).isVisible(ctx), isFalse, reason: id);
     }
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isFalse);
     for (final String id in _sharedEntries) {
       expect(entry(id).isVisible(ctx), isTrue, reason: id);
     }
@@ -214,6 +213,7 @@ void main() {
     for (final String id in _srsEntries) {
       expect(entry(id).isVisible(ctx), isFalse, reason: id);
     }
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isFalse);
   });
 
   testWidgets('复习模块关着：目标偏好即使是 Fushi 复习也不影响 Anki 项', (
@@ -244,6 +244,7 @@ void main() {
     for (final String id in _srsEntries) {
       expect(entry(id).isVisible(ctx), isFalse, reason: id);
     }
+    expect(navVisible(ctx, 'card_creation.srs.auto_reposition'), isFalse);
   });
 
   // #ZWr6B6u_RM：空的「待发卡片」行不能以零尺寸行混进分段分组当组尾——入不入列由
