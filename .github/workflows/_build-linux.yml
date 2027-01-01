@@ -165,7 +165,7 @@ jobs:
 
       - name: Restore Linux static torrent bridge
         id: linux_torrent
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ success() }}
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -175,7 +175,7 @@ jobs:
 
       - name: Restore Linux Anki helper
         id: linux_anki
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ success() }}
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -185,7 +185,7 @@ jobs:
 
       - name: Restore Linux packaged Rust libraries
         id: linux_rust
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ success() }}
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -199,7 +199,7 @@ jobs:
         shell: bash
         env:
           FUSHI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          FUSHI_LINUX_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+          FUSHI_LINUX_CACHE: 'true'
           FUSHI_LINUX_TORRENT_HIT: ${{ steps.linux_torrent.outputs.desktop-push == 'true' }}
           FUSHI_LINUX_ANKI_HIT: ${{ steps.linux_anki.outputs.desktop-push == 'true' }}
           FUSHI_LINUX_RUST_HIT: ${{ steps.linux_rust.outputs.desktop-push == 'true' }}
@@ -221,6 +221,8 @@ jobs:
             fushi-linux-build bash /src/tool/linux/build_bundle.sh
           sudo chown -R "$(id -u):$(id -g)" .
           ls -lh build/linux-dist
+          # build_bundle.sh stages the packaged libraries only when it compiled one of them.
+          if [ -d build/linux-native-staged ]; then echo "packaged-new=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Save Linux static torrent bridge
         if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_torrent.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
@@ -247,7 +249,7 @@ jobs:
           path: build/linux-native-anki
 
       - name: Save Linux packaged Rust libraries
-        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_rust.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_build.outputs.packaged-new == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         continue-on-error: true
         env:
           FUSHI_CI_EFFECT: cache

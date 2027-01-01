@@ -267,7 +267,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
-          require-desktop-push: ${{ inputs.mode == 'release' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+          require-desktop-push: ${{ inputs.mode == 'release' }}
           mode: restore
           name: ${{ steps.native_store.outputs.packaged }}
           path: ${{ runner.temp }}/desktop-plain
@@ -288,7 +288,7 @@ jobs:
       # Only a trusted release build produces this entry. PR smoke
       # compiler overrides must never populate the release namespace.
       - name: Save plain desktop libraries to native artifact store
-        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.packaged_store.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.native_build.outputs.packaged-new == 'true' }}
         env:
           FUSHI_CI_CACHE_PRODUCER: native_build
           FUSHI_CI_EFFECT: cache

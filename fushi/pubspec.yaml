@@ -314,6 +314,9 @@ flutter:
     # 的 PNG，把同目录的矢量原图 blue_square_1.svg（provenance 真相源）与 README.md
     # （来源/哈希/禁改说明 + 栅格化配方）留在仓库里、不进应用包。
     - assets/attribution/tmdb/logo_tmdb.png
+    # 发布标签：转正时由 tool/release_relabel.py 改写，仓库里是空对象
+    # （lib/src/utils/misc/build_version.dart）。
+    - assets/release/label.json
     # 内置 AnkiConnect 插件包（新手引导「一键安装插件」解压进 Anki 的
     # addons21；来源/许可见 assets/licenses/anki-connect.txt）。
     - assets/anki/
