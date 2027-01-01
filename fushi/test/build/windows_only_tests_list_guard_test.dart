@@ -10,7 +10,7 @@ import '../../tool/test_flow/git_bash.dart' show resolveBash;
 /// `testOn:` / `skip:` 的用例在 CI 上零执行，还看着像通过了。
 void main() {
   final String repoRoot = Directory.current.parent.path;
-  const String script = '.github/scripts/run_windows_only_tests.sh';
+  const String script = '.github/scripts/windows_only_tests.sh';
 
   Future<bool> matches(String source) async {
     final Process p = await Process.start(resolveBash(), <String>[
@@ -35,10 +35,10 @@ void main() {
       "  test(\n    'x',\n    () {},\n    testOn: 'windows || mac-os',\n  );\n",
       "  test('x', () {\n  }, skip: !Platform.isWindows);\n",
       "  group('x', skip: !Platform.isWindows, () {});\n",
-      "  }, skip: !(Platform.isWindows || Platform.isMacOS));\n",
+      '  }, skip: !(Platform.isWindows || Platform.isMacOS));\n',
       "    skip: Platform.isWindows\n        ? false\n        : 'no',\n",
       "  }, skip: Platform.isWindows ? null : 'no');\n",
-      "    if (!Platform.isWindows) return;\n",
+      '    if (!Platform.isWindows) return;\n',
       "    if (!Platform.isWindows) {\n      markTestSkipped('no');\n",
     ]) {
       expect(await matches(source), isTrue, reason: source);
@@ -52,11 +52,11 @@ void main() {
       "  }, testOn: '!windows');\n",
       "  }, testOn: 'windows || linux || mac-os');\n",
       "  }, skip: Platform.isWindows ? 'no' : false);\n",
-      "  }, skip: !(Platform.isWindows || Platform.isLinux));\n",
+      '  }, skip: !(Platform.isWindows || Platform.isLinux));\n',
       "  // }, testOn: 'windows');\n",
       "  scan(\"test('x', () {}, testOn: 'windows');\");\n",
-      "    if (Platform.isWindows) return;\n",
-      "void main() {}\n",
+      '    if (Platform.isWindows) return;\n',
+      'void main() {}\n',
     ]) {
       expect(await matches(source), isFalse, reason: source);
     }
@@ -78,6 +78,12 @@ void main() {
         'fushi/test/tools/heavy_step_job_test.dart',
         'fushi/test/ops/ctl_library_routes_test.dart',
       ]),
+    );
+    expect(
+      File(
+        '$repoRoot/.github/scripts/run_windows_only_tests.sh',
+      ).readAsStringSync(),
+      contains('bash $script --list'),
     );
     final String workflow = File(
       '$repoRoot/.github/workflows/build-multiplatform.yml',

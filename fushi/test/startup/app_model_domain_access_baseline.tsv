@@ -281,7 +281,7 @@ lib/src/pages/implementations/video_fushi/remote_disc_buffering.part.dart	2
 lib/src/pages/implementations/video_fushi/sentence_audio_source.part.dart	2
 lib/src/pages/implementations/video_fushi/subtitle.part.dart	34
 lib/src/pages/implementations/video_fushi/web_source.part.dart	16
-lib/src/pages/implementations/video_fushi_page.dart	80
+lib/src/pages/implementations/video_fushi_page.dart	78
 lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	33

@@ -448,7 +448,7 @@ void main() {
       expect(src.contains('selectPageForMining: _selectPageForMining'), isTrue);
       expect(
         src.contains(
-          '_miningPageIndex == null\n'
+          'pageImage: pageIndex == null\n'
           '          ? _host.lookupHostCurrentPageImagePath\n'
           '          : _miningPageImagePath',
         ),
