@@ -454,7 +454,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     final AnkiMiningContext? miningContext = prepared.context;
     if (miningContext == null) {
       prepared.cleanup();
-      return const MinePopupResult();
+      return const MinePopupResult.told();
     }
 
     // TODO-948/952 诊断可见性：制卡链路自身字节稳定，但用户报「卡片没有句子/句子
@@ -545,7 +545,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     final AnkiMiningContext? miningContext = prepared.context;
     if (miningContext == null) {
       prepared.cleanup();
-      return const MinePopupResult();
+      return const MinePopupResult.told();
     }
 
     final MineOutcome outcome;

@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (Jikan üzerinden)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "Video kapatıldı veya değişti; bu kart oluşturulmadı",
   "video_mine_in_progress": "$count kart yapılıyor…",
   "video_mine_overwrite_cancelled": "Kart kaydedilmedi; üzerine yazma iptal edildi",
   "video_mine_overwrite_cancelled_episode": "Bölüm değişti; üzerine yazma iptal edildi",

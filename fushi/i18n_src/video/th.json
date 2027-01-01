@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (ผ่าน Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "วิดีโอถูกปิดหรือเปลี่ยนไปแล้ว การ์ดนี้จึงไม่ได้ถูกสร้าง",
   "video_mine_in_progress": "กำลังสร้างการ์ด $count ใบ…",
   "video_mine_overwrite_cancelled": "ไม่ได้บันทึกการ์ด ยกเลิกการเขียนทับ",
   "video_mine_overwrite_cancelled_episode": "ตอนเปลี่ยนไป ยกเลิกการเขียนทับ",

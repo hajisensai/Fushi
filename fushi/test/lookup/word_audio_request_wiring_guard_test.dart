@@ -139,7 +139,17 @@ void main() {
         'async function buildMinePayload(',
         lexicon: SourceLexicon.js,
       );
-      expect(mine, contains('const audioRequest = wordAudioRequestOf('));
+      // 制卡的请求在点下那一刻与其它输入一起冻结。
+      expect(mine, contains('audioRequest, audioKey, selectedAudio'));
+      expect(mine, contains('} = frozen;'));
+      expect(
+        methodBody(
+          popup,
+          'function freezeMineInputs(',
+          lexicon: SourceLexicon.js,
+        ),
+        contains('const audioRequest = wordAudioRequestOf('),
+      );
       expect(mine, contains('await fetchAudioUrl(audioRequest)'));
       expect(popup, contains('const wordAudio = wordAudioRequestOf(entry);'));
       expect(

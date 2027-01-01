@@ -83,8 +83,11 @@ void main() {
     final List<int> replied = <int>[];
     final List<Future<void>> receipts = <Future<void>>[];
     for (final PopupBridge bridge in PopupBridge.values) {
-      // 失败提示属于无回包通知，不属于 native 等候的请求。
-      if (bridge == PopupBridge.mineFailureUnseen) continue;
+      // 失败提示与制卡提交时机属于无回包通知，不属于 native 等候的请求。
+      if (bridge == PopupBridge.mineFailureUnseen ||
+          bridge == PopupBridge.mineSubmission) {
+        continue;
+      }
       final Completer<void> reply = Completer<void>();
       final bool dispatched = maybeHandleOverlayDeferredBridge(
         model: null,

@@ -224,7 +224,7 @@ void main() {
                     onDismiss: onDismiss ?? () {},
                     onTextSelected: (text, rect, _, _) {},
                     onLinkClick: (query, rect) {},
-                    onMineEntry: (fields) async => const MinePopupResult(),
+                    onMineEntry: (fields) async => const MinePopupResult.told(),
                     onDuplicateCheck: (expression, reading, _) async => false,
                   ),
                 ),

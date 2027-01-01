@@ -135,6 +135,11 @@ enum PopupBridge {
     PopupExtensionRoute.local,
   ),
   mineEntry('mineEntry', PopupBridgeGroup.mining, PopupExtensionRoute.all),
+  mineSubmission(
+    'mineSubmission',
+    PopupBridgeGroup.mining,
+    PopupExtensionRoute.none,
+  ),
   mineFailureUnseen(
     'mineFailureUnseen',
     PopupBridgeGroup.mining,

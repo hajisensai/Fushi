@@ -25,6 +25,7 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
+import 'package:fushi/src/lookup/overlay_mine_tickets.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/srs/kanji_stroke_library.dart' show popupKanjiStrokes;
@@ -68,6 +69,12 @@ typedef OverlayMiningHandler =
 /// 各处不各自经它取偏好仓库（`app_model_domain_access_ratchet_test`）。
 PreferencesRepository _prefsOf(AppModel model) => model.prefsRepo;
 
+/// 截屏识字制卡时会不会先让用户框选画面（卡片带图、且每次「+」都推框选页）。
+bool screenOcrMineMayAskForFrame(AppModel model) {
+  final PreferencesRepository prefs = _prefsOf(model);
+  return prefs.screenOcrCardImage && prefs.screenOcrCardFrameOnMine;
+}
+
 /// 每张浮窗卡片的能力。Windows、macOS、Linux 的原生路由负责区分即时回执
 /// 和等 Dart 回包的请求，后者由 [maybeHandleOverlayDeferredBridge] 实现。
 /// 与 JS 的按钮偏好（例如关闭制卡模块）分开：这里回答宿主有没有这条调用路径。
@@ -103,6 +110,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.topPullReleased ||
     PopupBridge.sideSwipeReleased ||
     PopupBridge.mineFailureUnseen ||
+    PopupBridge.mineSubmission ||
     PopupBridge.onLinkClick ||
     PopupBridge.textSelected ||
     PopupBridge.reportJsError ||
@@ -179,6 +187,10 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
 /// [MineFailureNotice.settle]），卡被收下也不执行「制卡后行为」（屏上的已是后来的查词，
 /// BUG-6937）。null = 视为一直在屏上、收下后不动弹窗。
 ///
+/// [ticket]：这份内容属于点下「+」时登记的哪一次提交（[OverlayMineTickets.claim]）。非 null 时
+/// 收尾与查词身份用登记时取定的，不从 [mineSettlement] 重新取；例句、委托与句子音频由调用方
+/// 一并换成它的。
+///
 /// [sentenceAudio]（拍板 design-cross-app-audio-desktop）：应用外查词那一刻钉住的
 /// 「最近一段其他 app 声音」（跨应用语音缓存开着才有）。默认制卡 / 覆写路径（没有
 /// [miningHandler]）据此截出查词前最后一句语音当句子音频；带委托的表面自己决定。
@@ -200,6 +212,7 @@ bool maybeHandleOverlayDeferredBridge({
   String sentenceContext = '',
   OverlayMiningHandler? miningHandler,
   MineSettlement? mineSettlement,
+  OverlayMineTicket? ticket,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   Future<bool> Function(bool active)? cardTextInput,
@@ -278,10 +291,11 @@ bool maybeHandleOverlayDeferredBridge({
           resolveBridge,
           sentenceContext,
           miningHandler,
-          mineSettlement?.begin(),
+          ticket?.pending ?? mineSettlement?.begin(),
           sentenceAudio,
           preMineSentenceEditor,
           onLookupMined,
+          ticket,
         ),
       );
       return true;
@@ -490,9 +504,10 @@ bool maybeHandleOverlayDeferredBridge({
           resolveBridge,
           sentenceContext,
           miningHandler,
-          mineSettlement?.begin(),
+          ticket?.pending ?? mineSettlement?.begin(),
           sentenceAudio,
           preMineSentenceEditor,
+          ticket,
         ),
       );
       return true;
@@ -766,10 +781,12 @@ Future<void> _handleMineBridge(
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   OverlayLookupMined? onLookupMined,
+  OverlayMineTicket? ticket,
 ) async {
   final int? id = _bridgeIdOf(message);
   // 真正送去制卡的字段（编辑例句后的；取消 / 没走到制卡为 null）：收下时交给查词事件。
   Map<String, String>? minedFields;
+  String? term;
   Map<String, Object?> reply = const <String, Object?>{
     'ankiConnect': false,
     'noteId': null,
@@ -786,9 +803,11 @@ Future<void> _handleMineBridge(
     final Map<Object?, Object?> raw = _firstMapArg(message);
     final Map<String, String> requested = <String, String>{
       for (final MapEntry<Object?, Object?> e in raw.entries)
-        e.key.toString(): e.value?.toString() ?? '',
+        if (e.key != OverlayMineTickets.submissionIdKey)
+          e.key.toString(): e.value?.toString() ?? '',
     };
     final String expression = requested['expression'] ?? '';
+    term = expression;
     final int payloadChars = requested.values.fold<int>(
       0,
       (int sum, String value) => sum + value.length,
@@ -819,6 +838,8 @@ Future<void> _handleMineBridge(
           sentenceAudio: sentenceAudio,
           // model 非空且没有委托时 audioFormat 必非空（[_hostMiningAudioFormat]）。
           audioFormat: audioFormat!,
+          // 窗口已在提交时收起，按钮翻 ✓ 没人看得见：结果由主窗 toast 说。
+          toastOutcome: ticket?.closedEarly ?? false,
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
@@ -857,6 +878,7 @@ Future<void> _handleMineBridge(
       reply = MineFailureNotice.settle(
         reply,
         originOnScreen: pending?.originOnScreen() ?? true,
+        term: term,
       );
     } catch (error, stack) {
       ErrorLogService.instance.log('overlay.mine.settle', error, stack);
@@ -879,6 +901,7 @@ Future<void> _handleMineBridge(
         ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
       }
     }
+    ticket?.settled(reply);
     // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。
     if (reply['ankiConnect'] == true || reply['queued'] == true) {
       final Map<String, String>? accepted = minedFields;
@@ -886,10 +909,7 @@ Future<void> _handleMineBridge(
         // 回包是 JSON（popup.js 形状）：后台写入的落地结局不在里面，只有同步落卡带句柄。
         // 与应用内制卡走同一收藏判据，不能把外部收藏的同号笔记关联到本地复习库。
         final MinePopupResult result = reply['ankiConnect'] == true
-            ? MinePopupResult(
-                ankiConnect: true,
-                note: AnkiNoteHandle.fromMap(reply),
-              )
+            ? MinePopupResult.success(note: AnkiNoteHandle.fromMap(reply))
             : const MinePopupResult.queued();
         onLookupMined?.call(result.lookupMinedCard(accepted)!);
       }
@@ -1499,8 +1519,10 @@ Future<void> _handleUpdateBridge(
   PendingMine? pending,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  OverlayMineTicket? ticket,
 ) async {
   final int? id = _bridgeIdOf(message);
+  String? term;
   Map<String, Object?> reply = const <String, Object?>{
     'ankiConnect': false,
     'noteId': null,
@@ -1519,9 +1541,11 @@ Future<void> _handleUpdateBridge(
         : const <Object?, Object?>{};
     final Map<String, String> requested = <String, String>{
       for (final MapEntry<Object?, Object?> e in raw.entries)
-        e.key.toString(): e.value?.toString() ?? '',
+        if (e.key != OverlayMineTickets.submissionIdKey)
+          e.key.toString(): e.value?.toString() ?? '',
     };
     final String expression = requested['expression'] ?? '';
+    term = expression;
     // 反馈 uEnwXmBIR0：覆写已制卡片同样可以先改例句（同 [_handleMineBridge]）。
     final Map<String, String>? fields =
         model == null || note == null || expression.isEmpty
@@ -1562,7 +1586,9 @@ Future<void> _handleUpdateBridge(
   reply = MineFailureNotice.settle(
     reply,
     originOnScreen: pending?.originOnScreen() ?? true,
+    term: term,
   );
+  ticket?.settled(reply);
   if (id != null) {
     glog('update: updateEntry -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));

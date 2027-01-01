@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (عبر Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "أُغلق الفيديو أو تغيّر، لذلك لم تُنشأ هذه البطاقة",
   "video_mine_in_progress": "جارٍ إنشاء $count بطاقة…",
   "video_mine_overwrite_cancelled": "لم تُحفظ البطاقة؛ تم إلغاء الكتابة فوقها",
   "video_mine_overwrite_cancelled_episode": "تغيّرت الحلقة؛ تم إلغاء الكتابة فوق البطاقة",

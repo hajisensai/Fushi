@@ -13,6 +13,8 @@
 /// 整行误填进无关词条。
 library;
 
+import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart'
+    show ScreenOcrCardImage;
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart'
     show resolveMineSentence;
 
@@ -38,18 +40,22 @@ Map<String, String> withSourceLineSentence(
   };
 }
 
-/// 「出自原文那一行」的宿主（悬浮字幕 / 截屏识字、独立查词窗）一次制卡读走的东西。高级制卡在
-/// 提交那一刻取一份，弹窗把字段送回来时按它补例句，不回读宿主：期间可能已经查了别的词。
+/// 「出自原文那一行」的宿主（悬浮字幕 / 截屏识字、独立查词窗）一次制卡读走的东西。点下「制卡」
+/// 那一刻取一份，弹窗把字段送回来时按它补例句，不回读宿主：期间可能已经查了别的词。
 final class SourceLineMiningInputs {
   const SourceLineMiningInputs({
     required this.baseTerm,
     required this.sourceQuery,
     required this.sentence,
+    required this.cardImage,
   });
 
   final String baseTerm;
   final String sourceQuery;
   final String sentence;
+
+  /// 这次查词带来的卡图来源（截屏识字 / 拍照查词）；没有为 null。
+  final ScreenOcrCardImage? cardImage;
 
   Map<String, String> apply(
     Map<String, String> fields, {

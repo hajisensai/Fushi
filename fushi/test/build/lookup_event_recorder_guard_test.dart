@@ -133,8 +133,8 @@ void main() {
     final String layer = listedSourceFile(layerLib)!.masked;
     expect(
       layer,
-      contains('onMineEntry: _mineEntryReportingLookup()'),
-      reason: '弹窗层的制卡回调要经包装把收下的卡交给 onLookupMined',
+      contains('onLookupMined: onLookupMined,'),
+      reason: '弹窗层要把 onLookupMined 交给制卡桥（PopupMiningBridge），收下的卡才记得到那次查词',
     );
   });
 
