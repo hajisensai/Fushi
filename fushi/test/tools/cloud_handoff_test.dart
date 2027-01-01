@@ -419,7 +419,8 @@ void main() {
       await served;
       expect((await session(_desk).status()).single.$2, done);
     });
-  });
+    // 每条都跑好几轮真 git，里面单次就肯等 40 秒，不能比它先到点。
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('结果没推出去：下一轮再推；等的一方断一阵也接着等', () async {
     final HandoffClient a = session(_desk);
