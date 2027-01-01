@@ -67,13 +67,22 @@ void main() {
     <String>['test/a_test.dart'],
     <String>['test/b_test.dart'],
   ];
-  late List<String> log;
+  late Directory dir;
+  late File logFile;
   late List<String> said;
-  TestGroupOutput output() => TestGroupOutput(
-    groups,
-    log: (log = <String>[]).add,
-    say: (said = <String>[]).add,
-  );
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('test_groups');
+    logFile = File('${dir.path}/flutter_test.jsonl');
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+  List<String> names() =>
+      dir
+          .listSync()
+          .map((FileSystemEntity f) => f.uri.pathSegments.last)
+          .toList()
+        ..sort();
+  TestGroupOutput output() =>
+      TestGroupOutput(groups, logFile: logFile, say: (said = <String>[]).add);
 
   test('two reporters at once: each its own verdict and its own stretch of '
       'the log', () {
@@ -91,7 +100,9 @@ void main() {
       false,
     ]);
     expect(runs[1].errors.single.suitePath, 'test/b_test.dart');
+    final List<String> log = logFile.readAsLinesSync();
     expect(log, <String>['a line of the tool', ...b, ...a]);
+    expect(names(), <String>['flutter_test.jsonl']);
     expect(
       suiteDurationsFromEvents(
         log
@@ -124,22 +135,54 @@ void main() {
     );
   });
 
-  test('a run that is cut off still hands over what it had', () {
+  test('a run that is killed leaves the lines of the groups it was in; the '
+      'next one begins without them', () {
     final TestGroupOutput out = output();
     final List<String> b = ran('test/b_test.dart', done: false);
     for (final String line in b) {
       out.addLine('[[group 1]] $line');
     }
-    expect(log, isEmpty);
+    // Nothing was told to end.
+    final File running = TestGroupOutput.groupLog(logFile, 1);
+    expect(running.readAsLinesSync(), b);
+    expect(names(), <String>[
+      'flutter_test.group-1.jsonl',
+      'flutter_test.jsonl',
+    ]);
+
     expect(out.close()[1].testsCompleted, 1);
-    expect(log, b);
+    expect(logFile.readAsLinesSync(), b);
+    expect(running.existsSync(), isFalse);
+
+    running.writeAsStringSync('old');
+    output();
+    expect(running.existsSync(), isFalse);
+    expect(logFile.readAsStringSync(), isEmpty);
+  });
+
+  test('the workflows upload the log of a group that was running', () {
+    final String running = TestGroupOutput.groupLog(logFile, 12).path;
+    for (final String name in <String>['main.yml', 'release.yml']) {
+      final String workflow = File(
+        '../.github/workflows/$name',
+      ).readAsStringSync();
+      final RegExpMatch upload = RegExp(
+        r'^ +path: \.codex-test/flutter-test/(\S+)\*\.jsonl$',
+        multiLine: true,
+      ).allMatches(workflow).single;
+      for (final String path in <String>[logFile.path, running]) {
+        final String file = File(path).uri.pathSegments.last;
+        expect(file, startsWith(upload[1]!), reason: name);
+        expect(file, endsWith('.jsonl'), reason: name);
+      }
+    }
   });
 
   test('a quiet group is told apart from one that talks', () {
     DateTime now = DateTime(2027);
     final TestGroupOutput out = TestGroupOutput(
       groups,
-      log: (_) {},
+      logFile: logFile,
       say: (_) {},
       now: () => now,
     );
@@ -151,11 +194,10 @@ void main() {
       out.quietProgress(const Duration(minutes: 1)).single,
       startsWith('Batch 1/2: No reporter event for 70s'),
     );
+    out.close();
   });
 
   test('the file the tool reads', () {
-    final Directory dir = Directory.systemTemp.createTempSync('test_groups');
-    addTearDown(() => dir.deleteSync(recursive: true));
     final File file = File('${dir.path}/groups.json');
     writeTestGroups(file, groups, testers: 3);
     expect(jsonDecode(file.readAsStringSync()), <String, Object?>{
