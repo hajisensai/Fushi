@@ -94,20 +94,23 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
   ];
   // cue 由 [cueTransform] 按服务器音轨的偏移切（不探本机文件时长），所以
   // `cuesNotSplit` 恒为 null，这里只取书。
-  final SrtBook book = (await importStandaloneSubtitleBook(
-    db: db,
-    repo: repo,
-    title: title,
-    author: author,
-    language: language,
-    subtitlePath: subtitlePath,
-    adoptSubtitleFile: adoptSubtitleFile,
-    policy: policy,
-    tempDir: tempDir,
-    persistCover: persistCover,
-    onProgress: onProgress,
-    cueTransform: (List<AudioCue> cues) => splitCuesAcrossTracks(cues, spans),
-  )).book;
+  final StandaloneSubtitleBookImport imported =
+      await importStandaloneSubtitleBook(
+        db: db,
+        repo: repo,
+        title: title,
+        author: author,
+        language: language,
+        subtitlePath: subtitlePath,
+        adoptSubtitleFile: adoptSubtitleFile,
+        policy: policy,
+        tempDir: tempDir,
+        persistCover: persistCover,
+        onProgress: onProgress,
+        cueTransform: (List<AudioCue> cues) =>
+            splitCuesAcrossTracks(cues, spans),
+      );
+  final SrtBook book = imported.book;
   final int now = DateTime.now().millisecondsSinceEpoch;
   try {
     await bindings.save(
@@ -129,7 +132,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
       db: db,
       repo: repo,
       uid: book.uid,
-      bookKey: book.bookKey,
+      body: imported.body,
       savedBook: true,
       persistDir: null,
     );

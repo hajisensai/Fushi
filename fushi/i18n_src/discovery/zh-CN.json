@@ -62,6 +62,7 @@
   "discovery_column_seeders": "做种",
   "discovery_column_size": "大小",
   "discovery_content_hint_manga": "疑似漫画",
+  "discovery_download_as_book": "改当书导入",
   "discovery_download_challenge_hint": "正在完成站点验证，通过后自动开始下载。",
   "discovery_download_challenge_open_browser": "在浏览器中打开",
   "discovery_download_challenge_required": "站点要求人机验证",

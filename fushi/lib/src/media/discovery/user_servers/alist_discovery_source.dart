@@ -191,7 +191,7 @@ class AListDiscoverySource extends MediaDiscoverySource {
       dateText: modified != null && modified.length >= 10
           ? modified.substring(0, 10)
           : modified,
-      mangaOption: discoveryMangaOptionFor(name),
+      mangaOption: discoveryMangaOptionFor(name, listedAs: kind),
     );
   }
 

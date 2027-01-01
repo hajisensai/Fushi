@@ -9,6 +9,8 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
+    show DiscoveryImportBlocker;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart';
@@ -177,6 +179,8 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
               t.download_task_stage_import,
               task.importOutcome?.deferred ?? false
                   ? t.audiobook_transcribe_status_queued_after_download
+                  : task.importOutcome?.alreadyInLibrary ?? false
+                  ? t.download_task_already_in_library
                   : task.importOutcome?.summary,
             ),
             (
@@ -195,7 +199,10 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
         DiscoveryDownloadStatus.queued => t.download_status_queued,
         DiscoveryDownloadStatus.running => t.download_task_status_downloading,
         DiscoveryDownloadStatus.waitingRetry => t.download_status_queued,
-        DiscoveryDownloadStatus.done => t.download_task_status_completed,
+        DiscoveryDownloadStatus.done =>
+          task.importOutcome?.alreadyInLibrary ?? false
+              ? t.download_task_already_in_library
+              : t.download_task_status_completed,
         DiscoveryDownloadStatus.failed => t.download_task_status_error,
         DiscoveryDownloadStatus.cancelled => t.download_status_cancelled,
       };
@@ -219,6 +226,13 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
   ) {
     final String? path = discoveryDownloadRevealTarget(task);
     return <DownloadTaskMenuAction>[
+      if (task.canRetryAsBook)
+        DownloadTaskMenuAction(
+          id: 'as-book',
+          icon: FushiIcons.books,
+          label: t.discovery_download_as_book,
+          onSelected: () => queue.retryAsBook(task),
+        ),
       if (task.challengeUrl case final Uri challengeUrl
           when task.status == DiscoveryDownloadStatus.failed)
         DownloadTaskMenuAction(
@@ -332,7 +346,8 @@ double? discoveryDownloadProgress(DiscoveryDownloadTask task) {
 /// 任务行的状态一句话（纯函数，供测试直接断言）。
 ///
 /// 下载中：有总大小给「已收/总 (百分比)」，没有只给已收字节；完成：入库摘要
-/// 优先（用户点名的是「入库了什么」，不是「下完了」）；失败/退避：带错误原文。
+/// 优先（用户点名的是「入库了什么」，不是「下完了」），没有新条目就说「已在库」；失败：有
+/// 稳定原因码的翻译成用户文案，其余与退避一样带错误原文。
 String discoveryDownloadStatusLabel(
   DiscoveryDownloadTask task,
   int maxAutoRetries,
@@ -357,6 +372,9 @@ String discoveryDownloadStatusLabel(
         return '${t.download_task_status_completed} · '
             '${t.audiobook_transcribe_status_queued_after_download}';
       }
+      if (task.importOutcome?.alreadyInLibrary ?? false) {
+        return t.download_task_already_in_library;
+      }
       final String? summary = task.importOutcome?.summary?.trim();
       return summary == null || summary.isEmpty
           ? t.download_task_status_completed
@@ -368,6 +386,9 @@ String discoveryDownloadStatusLabel(
       if (task.challengeUrl != null) {
         return '${t.manga_online_failed}: '
             '${t.discovery_download_challenge_required}';
+      }
+      if (task.importBlocker case final DiscoveryImportBlocker blocker) {
+        return discoveryImportBlockerLabel(blocker);
       }
       return '${t.manga_online_failed}: ${task.error ?? ''}';
     case DiscoveryDownloadStatus.waitingRetry:

@@ -1,4 +1,6 @@
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
+    show DiscoveryImportBlocker;
 import 'package:fushi/i18n/strings.g.dart';
 
 export 'package:fushi_engine/media/discovery/discovery_format.dart'
@@ -14,6 +16,37 @@ String discoveryMediaKindLabel(DiscoveryMediaKind kind) => switch (kind) {
   DiscoveryMediaKind.game => t.game_library,
   DiscoveryMediaKind.manga => t.discovery_kind_manga,
 };
+
+/// 自动入库被挡下的原因码 → 用户文案（整句，不再加「下载失败」前缀：文件已经下完了）。
+String discoveryImportBlockerLabel(DiscoveryImportBlocker blocker) =>
+    switch (blocker) {
+      DiscoveryImportBlocker.unknownFileType =>
+        t.download_task_import_blocked_unknown_type,
+      DiscoveryImportBlocker.audiobookMissingText =>
+        t.download_task_import_blocked_audiobook_no_text,
+      DiscoveryImportBlocker.audiobookMissingSubtitle =>
+        t.download_task_import_blocked_audiobook_no_subtitle,
+      DiscoveryImportBlocker.audiobookMissingAudio =>
+        t.download_task_import_blocked_audiobook_no_audio,
+      DiscoveryImportBlocker.audiobookBookAlreadyInLibrary =>
+        t.download_task_import_blocked_audiobook_book_exists,
+      DiscoveryImportBlocker.gameNoExecutable =>
+        t.download_task_import_blocked_game_no_executable,
+      DiscoveryImportBlocker.archiveToolMissing ||
+      DiscoveryImportBlocker.archiveToolOutdated ||
+      DiscoveryImportBlocker.archiveExtractionFailed =>
+        t.download_task_import_blocked_archive_failed,
+      DiscoveryImportBlocker.unsupportedOnThisHost =>
+        t.download_task_import_blocked_unsupported_here,
+      DiscoveryImportBlocker.archivePasswordRequired =>
+        t.download_task_import_blocked_archive_password,
+      DiscoveryImportBlocker.archiveVolumesMissing =>
+        t.download_task_import_blocked_archive_volumes,
+      DiscoveryImportBlocker.documentUnreadable =>
+        t.download_task_import_blocked_unreadable,
+      DiscoveryImportBlocker.notManga =>
+        t.download_task_import_blocked_not_manga,
+    };
 
 /// 发现条目日期原文的展示形态。
 ///

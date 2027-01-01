@@ -1,0 +1,6 @@
+## BUG-7041 · 就地恢复的同名书被后续步骤失败的回滚删掉
+- **报告**：2027-01-01（审查「从服务器下载 EPUB / PDF 时可选当漫画导入」时发现；旧缺陷，漫画导入对话框、来源扫描、有声书来源扫描也走得到）
+- **真实性**：✅ 真 bug。库里有同名 PDF 书、书目录已丢时，`PdfImporter` 把新文件换进原条目（就地恢复）并返回**原来那本**的 bookKey；`fushi/lib/src/media/manga/import/manga_pdf_importer.dart` `importMangaFromPdf` 随后转漫画失败，`_rollbackBook` 只拿着键，把它当成本次新建的行删掉，用户原来那一行连同进度、书签一起没了。根因是导入器只返回键，调用方分不出「新建」和「恢复」。同一写法还在：有声书来源扫描对齐失败（`packages/fushi_engine/lib/media/library_scan/audiobook_source_scan.dart` `_rollBackBook`）、独立字幕书落库失败（`standalone_subtitle_book.dart` `rollbackStandaloneSubtitleBook`，Audiobookshelf 流式书的绑定失败也走它）、互联收字幕书包失败（`sync_asset_package_service.dart` `_deleteGeneratedBody`）、有声漫画包导入的回滚与撤销（`manga_audio_package_import.dart`）。
+- **[x] ① 已修复** — 导入器新增 `landFromPath`，返回 `BookImportLanding`（键 + 是否就地恢复），撤销只能经它的 `rollBack`，恢复的行不删；上面几处全部改走它。有声漫画包的回滚与事后撤销都按「本次新建」整行删，改成不就地恢复（`restoreMissing: false`，与有声书包同一口径）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/manga/manga_pdf_restored_rollback_test.dart`、`packages/fushi_engine/test/pdf/discovery_pdf_import_test.dart`、`packages/fushi_server/test/library_scanner_audiobook_test.dart`、`fushi/test/media/audiobook/audiobookshelf_stream_service_test.dart`。
+- **备注**：互联收字幕书包、有声漫画包两处没有单独的复现测试，靠同一类型 / 同一参数保证。

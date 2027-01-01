@@ -13,9 +13,12 @@ import 'package:fushi/src/media/download_tasks/download_task_browser.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/pump_real_until.dart';
+import '../../helpers/real_until.dart';
 import '../../helpers/shortcut_scope.dart';
 
 /// BUG-1936：发现页直链下载队列（游戏 / 小说 / 有声书）必须出现在下载页任务 tab。
@@ -232,6 +235,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('当漫画导入失败：菜单里给出改当书导入', (WidgetTester tester) async {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_as_book_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/a.epub').writeAsStringSync('x');
+    final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
+      resolvePayload: (DiscoveryResourceItem item) async =>
+          const DiscoveryHttpPayload(
+            url: 'https://example.com/a.epub',
+            fileName: 'a.epub',
+          ),
+      importer: (DiscoveryDownloadTask task, File file) async =>
+          task.item.mangaOption == DiscoveryMangaOption.chosen
+          ? throw const DiscoveryImportBlockedException(
+              DiscoveryImportBlocker.notManga,
+            )
+          : const DiscoveryImportOutcome(importedCount: 1),
+    );
+    addTearDown(queue.dispose);
+    await _pump(tester, queue);
+    await tester.runAsync(() async {
+      queue.enqueue(
+        DiscoveryResourceItem(
+          sourceId: 'src',
+          title: 'Book',
+          id: 'b',
+          kind: DiscoveryMediaKind.novel,
+          payloadKind: DiscoveryPayloadKind.httpFile,
+          mangaOption: DiscoveryMangaOption.offered,
+        ).asManga(),
+        destinationDir: dir.path,
+      );
+      await untilReal(() => queue.tasks.single.isFinished, what: 'failed');
+    });
+    _remember(queue);
+    await _settle(tester);
+    expect(find.text(t.download_task_import_blocked_not_manga), findsOneWidget);
+    await _menu(tester, 'b', 'as-book');
+    // 重导由菜单点击在 fake zone 里发起：要一边让出真实 IO、一边 pump 才推得动。
+    await pumpRealUntil(
+      tester,
+      () => queue.tasks.single.status == DiscoveryDownloadStatus.done,
+      what: 'done',
+    );
+    expect(queue.tasks.single.item.kind, DiscoveryMediaKind.novel);
+  });
+
   testWidgets('「打开文件位置」调文件管理器；失败出声', (WidgetTester tester) async {
     final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
       resolvePayload: (DiscoveryResourceItem item) => throw StateError('boom'),
@@ -397,6 +446,33 @@ void main() {
         isNull,
         reason: '总大小未知 → 不定进度环',
       );
+    });
+
+    test('没有新条目：说已在库，不说已完成', () {
+      final DiscoveryDownloadTask done = DiscoveryDownloadTask.forTesting(
+        item: _item('x'),
+        status: DiscoveryDownloadStatus.done,
+        importOutcome: const DiscoveryImportOutcome(),
+      );
+      expect(
+        discoveryDownloadStatusLabel(done, 3),
+        t.download_task_already_in_library,
+      );
+    });
+
+    test('入库被挡下：每个原因码都有用户文案，不甩异常原文', () {
+      for (final DiscoveryImportBlocker blocker
+          in DiscoveryImportBlocker.values) {
+        final DiscoveryDownloadTask failed = DiscoveryDownloadTask.forTesting(
+          item: _item('x'),
+          status: DiscoveryDownloadStatus.failed,
+          importBlocker: blocker,
+        )..error = '${DiscoveryImportBlockedException(blocker, 'raw detail')}';
+        final String label = discoveryDownloadStatusLabel(failed, 3);
+        expect(label, discoveryImportBlockerLabel(blocker));
+        expect(label, isNot(contains('Exception')));
+        expect(label, isNot(contains('raw detail')));
+      }
     });
 
     test('完成：入库摘要优先；排队/取消走各自文案', () {

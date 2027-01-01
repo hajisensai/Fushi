@@ -31,7 +31,7 @@ void main() {
                 shapeIndex: 1,
               )
             : null,
-        trailing: const SizedBox.square(dimension: 48),
+        actions: const <Widget>[SizedBox.square(dimension: 48)],
         onTap: () {},
       );
 

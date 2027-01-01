@@ -62,6 +62,7 @@
   "discovery_column_seeders": "シード",
   "discovery_column_size": "サイズ",
   "discovery_content_hint_manga": "マンガの疑い",
+  "discovery_download_as_book": "本としてインポート",
   "discovery_download_challenge_hint": "サイトの確認を実行中です。通過すると自動でダウンロードを開始します。",
   "discovery_download_challenge_open_browser": "ブラウザで開く",
   "discovery_download_challenge_required": "サイトが人間確認を要求しています",

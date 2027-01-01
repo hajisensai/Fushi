@@ -113,6 +113,10 @@ enum DiscoveryImportBlocker {
 
   /// 文档本身打不开（PDF 损坏 / 加密 / 没有页）：内容问题，重试也不会好。追加在末尾，理由同上。
   documentUnreadable,
+
+  /// 用户选了「当漫画导入」，内容却不是漫画（EPUB 里是文字正文）：改当书导入即可。追加在
+  /// 末尾，理由同上。
+  notManga,
 }
 
 /// 自动导入被挡下（分类不出/解压工具缺失/解压失败）。队列把它落成任务
@@ -256,10 +260,21 @@ bool isDiscoveryMangaArchivePath(String path) =>
     kDiscoveryMangaArchiveExtensions.contains(_ext(path));
 
 /// 下载时能不能给出「当漫画导入」：文件是 EPUB（含 Kindle 容器）或 PDF。
-DiscoveryMangaOption discoveryMangaOptionFor(String fileName) =>
-    isEpubContainerPath(fileName) || _ext(fileName) == '.pdf'
-    ? DiscoveryMangaOption.offered
-    : DiscoveryMangaOption.unavailable;
+///
+/// [listedAs]：不分内容、按页签列目录的来源（AList）传当前页签。用户在漫画页里点这份
+/// 文件的下载，要的就是漫画——漫画域的分类器又不认这两种扩展名，不算作已选就必然以
+/// 「认不出文件类型」失败。
+DiscoveryMangaOption discoveryMangaOptionFor(
+  String fileName, {
+  DiscoveryMediaKind? listedAs,
+}) {
+  if (!isEpubContainerPath(fileName) && _ext(fileName) != '.pdf') {
+    return DiscoveryMangaOption.unavailable;
+  }
+  return listedAs == DiscoveryMediaKind.manga
+      ? DiscoveryMangaOption.chosen
+      : DiscoveryMangaOption.offered;
+}
 
 /// 用户选了「当漫画导入」的那一份怎么入库。EPUB 交给 `MangaArchiveImporter`（它自己核
 /// 是不是纯图，文字书会以明确原因失败），PDF 逐页栅格化。

@@ -14,7 +14,12 @@ import 'package:http/testing.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
-    show discoveryMangaOptionFor;
+    show
+        DiscoveryImportBlockedException,
+        DiscoveryImportBlocker,
+        discoveryMangaOptionFor;
+import 'package:fushi/src/media/discovery/discovery_labels.dart'
+    show formatDiscoveryBytes;
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -36,6 +41,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 
+import '../helpers/real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/memory_prefs.dart';
@@ -143,7 +149,9 @@ class _FakeDiscovery extends DiscoveryHost {
 }
 
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._service) : super(testPlatformServices()) {
+  _FakeAppModel(this._service, {DiscoveryDownloadQueue? queue})
+    : _queueOverride = queue,
+      super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
@@ -155,12 +163,16 @@ class _FakeAppModel extends AppModel {
 
   bool gameNoticeDismissed = false;
 
-  late final DiscoveryDownloadQueue _queue = DiscoveryDownloadQueue(
-    resolvePayload: (DiscoveryResourceItem item) async =>
-        throw UnimplementedError(),
-    importer: (DiscoveryDownloadTask task, File file) async =>
-        const DiscoveryImportOutcome(),
-  );
+  final DiscoveryDownloadQueue? _queueOverride;
+
+  late final DiscoveryDownloadQueue _queue =
+      _queueOverride ??
+      DiscoveryDownloadQueue(
+        resolvePayload: (DiscoveryResourceItem item) async =>
+            throw UnimplementedError(),
+        importer: (DiscoveryDownloadTask task, File file) async =>
+            const DiscoveryImportOutcome(),
+      );
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -706,6 +718,155 @@ void main() {
     expect(task.item.id, 'book-1.epub');
     expect(task.item.kind, DiscoveryMediaKind.manga);
     expect(task.item.mangaOption, DiscoveryMangaOption.chosen);
+  });
+
+  testWidgets('宽屏 EPUB 与 TXT 混排：大小 / 日期列与表头逐行右对齐', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    DiscoveryResourceItem entry(String name, int size, String date) =>
+        DiscoveryResourceItem(
+          sourceId: 'plain',
+          id: name,
+          title: name,
+          kind: DiscoveryMediaKind.game,
+          payloadKind: DiscoveryPayloadKind.httpFile,
+          sizeBytes: size,
+          seeders: size,
+          dateText: date,
+          mangaOption: discoveryMangaOptionFor(name),
+        );
+    service = MediaDiscoveryService(
+      sources: <MediaDiscoverySource>[
+        _FakeSource(
+          id: 'plain',
+          displayName: 'Plain',
+          priority: 1,
+          capabilities: DiscoveryCapabilities(
+            kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
+          ),
+          searchEntries: <DiscoveryEntry>[
+            entry('book-1.epub', 11, '2024-01-01'),
+            entry('book-2.txt', 22, '2024-02-02'),
+          ],
+        ),
+      ],
+    );
+    appModel = _FakeAppModel(service);
+    await pumpPage(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'book',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    double right(String text) => tester.getRect(find.text(text)).right;
+    for (final (String header, List<String> cells) in <(String, List<String>)>[
+      (
+        t.discovery_column_size,
+        <String>[formatDiscoveryBytes(11), formatDiscoveryBytes(22)],
+      ),
+      (t.discovery_column_seeders, <String>['11', '22']),
+      (t.discovery_column_date, <String>['2024-01-01', '2024-02-02']),
+    ]) {
+      for (final String cell in cells) {
+        expect(
+          right(cell),
+          moreOrLessEquals(right(header), epsilon: 1),
+          reason: '$header / $cell',
+        );
+      }
+    }
+    // 单按钮的行靠右：两行的「下载」在同一条竖线上。
+    final List<double> downloads = <double>[
+      for (final Element e
+          in find
+              .byWidgetPredicate(
+                (Widget w) =>
+                    w is FushiIconButton && w.icon == FushiIcons.download,
+              )
+              .evaluate())
+        tester.getRect(find.byWidget(e.widget)).right,
+    ];
+    expect(downloads, hasLength(2));
+    expect(downloads.first, downloads.last);
+  });
+
+  testWidgets('按漫画导入失败：行尾给出改当书导入，点了就地改当书重导', (WidgetTester tester) async {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_as_book_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/book-1.epub').writeAsStringSync('x');
+    final DiscoveryResourceItem item = DiscoveryResourceItem(
+      sourceId: 'plain',
+      id: 'book-1',
+      title: 'book-1',
+      kind: DiscoveryMediaKind.novel,
+      payloadKind: DiscoveryPayloadKind.httpFile,
+      mangaOption: DiscoveryMangaOption.offered,
+    );
+    service = MediaDiscoveryService(
+      sources: <MediaDiscoverySource>[
+        _FakeSource(
+          id: 'plain',
+          displayName: 'Plain',
+          priority: 1,
+          capabilities: DiscoveryCapabilities(
+            kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.novel},
+          ),
+          searchEntries: <DiscoveryEntry>[item],
+        ),
+      ],
+    );
+    final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
+      resolvePayload: (DiscoveryResourceItem item) async =>
+          const DiscoveryHttpPayload(
+            url: 'https://example.com/book-1.epub',
+            fileName: 'book-1.epub',
+          ),
+      importer: (DiscoveryDownloadTask task, File file) async =>
+          task.item.mangaOption == DiscoveryMangaOption.chosen
+          ? throw const DiscoveryImportBlockedException(
+              DiscoveryImportBlocker.notManga,
+            )
+          : const DiscoveryImportOutcome(importedCount: 1),
+    );
+    addTearDown(queue.dispose);
+    appModel = _FakeAppModel(service, queue: queue);
+    await pumpPage(tester, kind: DiscoveryMediaKind.novel);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'book',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      queue.enqueue(item.asManga(), destinationDir: dir.path);
+      await untilReal(() => queue.tasks.single.isFinished, what: 'failed');
+    });
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(t.download_task_import_blocked_not_manga),
+      findsOneWidget,
+    );
+    final Finder asBook = find.byKey(
+      const ValueKey<String>('discovery-inline-status-as-book'),
+    );
+    expect(
+      tester.widget<FushiIconButton>(asBook).tooltip,
+      t.discovery_download_as_book,
+    );
+    await tester.runAsync(() async {
+      tester.widget<FushiIconButton>(asBook).onTap!();
+      await untilReal(
+        () => queue.tasks.single.status == DiscoveryDownloadStatus.done,
+        what: 'done',
+      );
+    });
+    await tester.pumpAndSettle();
+    expect(asBook, findsNothing);
+    expect(queue.tasks.single.item.kind, DiscoveryMediaKind.novel);
   });
 
   // BUG-1770：整源失败不得显示成「无结果」。失败徽标原先只挂在非空列表分支上，

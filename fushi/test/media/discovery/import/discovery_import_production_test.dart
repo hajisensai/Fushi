@@ -14,8 +14,6 @@ import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.d
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_executor.dart';
 import 'package:fushi/src/media/discovery/import/discovery_import_production.dart';
-import 'package:fushi_engine/media/manga/manga_archive_importer.dart'
-    show MangaArchiveNotMangaException;
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:path/path.dart' as p;
 
@@ -218,7 +216,13 @@ void main() {
         ..writeAsBytesSync(_minimalEpub('文字の本'));
       await expectLater(
         importers.importMangaArchive(epub.path),
-        throwsA(isA<MangaArchiveNotMangaException>()),
+        throwsA(
+          isA<DiscoveryImportBlockedException>().having(
+            (DiscoveryImportBlockedException e) => e.blocker,
+            'blocker',
+            DiscoveryImportBlocker.notManga,
+          ),
+        ),
       );
       expect(await db.getAllEpubBooks(), isEmpty);
     },
