@@ -154,5 +154,7 @@
   "discovery_source_query_required": "이 소스는 키워드 검색만 지원합니다",
   "discovery_sources_failed": "소스 ${n}개에 모두 연결할 수 없음",
   "discovery_sources_failed_hint": "대부분 네트워크나 프록시 문제입니다. 확인한 뒤 다시 시도하세요.",
-  "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다"
+  "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다",
+  "discovery_stream_no_audio": "서버에 아직 재생할 수 있는 오디오가 없습니다. 라이브러리 스캔이 끝난 뒤 다시 시도하세요.",
+  "discovery_stream_play": "온라인 재생"
 }

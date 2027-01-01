@@ -428,7 +428,7 @@ Future<EpubBookRow?> generatedSubtitleBodyRow(
 ///
 /// 重建会换掉章节划分（换字幕、分章规则变化），按「章 + 章内偏移」记的书内锚点（阅读位置、
 /// 书签、收藏句 / 高亮、收藏词原句、制卡历史）在这里按句子身份迁到新正文
-/// （[remapSubtitleBodyAnchors]，拍板台 design-srtbook-body-rebuild-anchor-remap）：本机换
+/// （[remapBookBodyAnchors]，拍板台 design-srtbook-body-rebuild-anchor-remap）：本机换
 /// 字幕、重新下载、互联收包重建都经本函数，迁移只有这一个入口。迁移失败只记日志，正文
 /// 照常算重建成功（锚点留在旧坐标，与没有迁移时一样）。
 ///
@@ -473,6 +473,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
       chapterCount: parsed.chapterCount,
       chaptersJson: parsed.chaptersJson,
       tocJson: Value(parsed.tocJson),
+      textChapterRule: Value(parsed.textChapterRule),
     );
     fushiDebugPrint(
       '[fushi-import] subtitle book body rebuilt key=${row.bookKey} '
@@ -481,13 +482,12 @@ Future<bool> rebuildGeneratedSubtitleBody({
     if (before != null && before.hasCues) {
       final GeneratedBodyLayout? after = await _readBodyLayout(extractDir);
       if (after != null) {
-        final SubtitleBodyAnchorRemapReport report =
-            await remapSubtitleBodyAnchors(
-              db: db,
-              bookUid: row.uid,
-              bookKey: row.bookKey,
-              remapper: SubtitleBodyAnchorRemapper(before, after),
-            );
+        final SubtitleBodyAnchorRemapReport report = await remapBookBodyAnchors(
+          db: db,
+          bookUid: row.uid,
+          bookKey: row.bookKey,
+          remapper: SubtitleBodyAnchorRemapper(before, after),
+        );
         fushiDebugPrint(
           '[fushi-import] subtitle book anchors remapped key=${row.bookKey} '
           '$report',

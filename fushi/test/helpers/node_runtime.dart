@@ -23,7 +23,8 @@ typedef NodeHarnessResult = ({int exitCode, String stdout, String stderr});
 /// 文件的参数（如变异名）。工作目录是当前目录（`fushi/`），[harness] 写相对路径。
 ///
 /// [timeout]（应短于用例超时）到了就杀进程树（跑手起的 headless Chrome 一并杀掉），
-/// 退出码记为 -1，输出照常带回已打印的部分，失败原因可读。
+/// 退出码记为 -1，输出照常带回已打印的部分，失败原因可读。浏览器驱动拿到的时限短 5 秒
+/// （`FUSHI_HARNESS_BUDGET_MS`，cdp_client.mjs）：它先说出在等什么、关掉 Chrome 再退出。
 Future<NodeHarnessResult> runNodeHarness(
   String node,
   String harness,
@@ -36,7 +37,12 @@ Future<NodeHarnessResult> runNodeHarness(
     node,
     <String>[harness, ...arguments],
     workingDirectory: Directory.current.path,
-    environment: environment,
+    environment: <String, String>{
+      if (timeout != null)
+        'FUSHI_HARNESS_BUDGET_MS':
+            '${(timeout - const Duration(seconds: 5)).inMilliseconds}',
+      ...?environment,
+    },
   );
   final Future<String> stdout = process.stdout.transform(utf8.decoder).join();
   final Future<String> stderr = process.stderr.transform(utf8.decoder).join();

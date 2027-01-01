@@ -144,6 +144,11 @@ class JellyfinServerConfig implements MediaServerConfig {
   @override
   MediaServerKind get kind => MediaServerKind.jellyfin;
 
+  /// 要不要重建连接的身份：除「当前走哪条线路」外的整份配置。自动换线路会写回配置，而
+  /// 接口实例自己已经跟着换了，为它重建只会打断正在进行的请求。带着令牌，只在内存里比较。
+  String get sessionIdentity =>
+      jsonEncode(copyWithRoutes(activeServerUrl: '').toJson());
+
   @override
   String get sourceId =>
       JellyfinVideoClient.sourceIdFor(serverUrl: serverUrl, userId: userId);
@@ -1255,6 +1260,33 @@ class JellyfinApi {
       throw JellyfinTransportException(redactCredentialsInText(e.toString()));
     }
   }
+
+  /// 读 [path] 的字节区间 `[start, end]`（闭区间，均可省），返回未消费的流式响应，
+  /// **调用方负责读完或取消**。令牌只进请求头，不进地址。正文流不挂整体超时。
+  Future<http.StreamedResponse> openRange(
+    String path, {
+    Map<String, String>? query,
+    int? start,
+    int? end,
+  }) => _withFailover(() async {
+    try {
+      final http.Request req = http.Request('GET', _uri(path, query))
+        ..headers.addAll(downloadHeaders);
+      if (start != null || end != null) {
+        req.headers['Range'] = 'bytes=${start ?? 0}-${end ?? ''}';
+      }
+      final http.StreamedResponse res = await _client
+          .send(req)
+          .timeout(kRequestTimeout);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        await res.stream.drain<void>();
+        throw JellyfinApiException(res.statusCode, path);
+      }
+      return res;
+    } on http.ClientException catch (e) {
+      throw JellyfinTransportException(redactCredentialsInText(e.toString()));
+    }
+  });
 
   /// [_getDecoded] 的「指定根地址」版（连接探测要在候选根地址之间试，见
   /// [probeServer]）。

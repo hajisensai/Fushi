@@ -761,7 +761,15 @@ class EpubBooks extends Table {
       text().map(const OptionalStoredPathConverter())();
   IntColumn get chapterCount => integer()();
   TextColumn get chaptersJson => text()();
+
+  /// 目录：`[{title, href, children?}]`，卷下的章在 `children` 里（叶子不写这个键）。
+  /// 编解码只在引擎 `epub_toc_json.dart`；更早导入的书只有顶层。
   TextColumn get tocJson => text().nullable()();
+
+  /// v194：这本书由 TXT 转来时用的章节写法（JSON，编解码见引擎 `TextChapterRule.encode`
+  /// / `tryDecode`）。正文丢了、拿原 TXT 再导入恢复时按它重新分章，章号与阅读位置才
+  /// 不变。NULL = 不是 TXT 转的，或 v194 之前导入。
+  TextColumn get textChapterRule => text().nullable()();
   TextColumn get sourceMetadata => text().nullable()();
 
   /// 条目的**原始入库时刻**（毫秒）：跨设备保留、用户可见——书架「导入时间」排序、
@@ -3128,10 +3136,10 @@ class RemoteAudioBindings extends Table {
   /// 绑定的 [SrtBooks.uid]；一本字幕书至多一条绑定。
   TextColumn get srtBookUid => text()();
 
-  /// 远端协议：目前恒为 `audiobookshelf`。
+  /// 远端协议：`audiobookshelf` / `jellyfin`。
   TextColumn get provider => text()();
 
-  /// 本机设置里的服务器配置 id。
+  /// 本机设置里的服务器配置 id（Audiobookshelf）/ 账号 id（Jellyfin）。
   TextColumn get serverConfigId => text()();
 
   /// 服务器上的条目 id。
@@ -3169,6 +3177,55 @@ class RemoteAudioBindings extends Table {
 
   @override
   Set<Column> get primaryKey => {srtBookUid};
+}
+
+/// 书架条目是媒体服务器（目前只有 Jellyfin）上的哪个条目，以及两边进度上次对齐到哪里
+/// （schema v195）。
+///
+/// 一个书架条目至多一行：从哪台下载 / 在哪台在线播放就记哪台。服务器用「账号 id」认
+/// （[accountId]），地址、线路、服务器名怎么改都不影响归属；账号登出后行留着不动（休眠），
+/// 同一账号重新登录就接着同步。
+///
+/// 「还没推上去的进度」不另存队列：本机位置的戳与 [syncedLocalAt] 不同就是待推。
+///
+/// 设备本地：[accountId] 指向本机登录着的账号，对齐基线描述的是**本机这份**位置，都不进
+/// 备份 / 互联同步；位置本身照旧由各自的同步携带。书 / 有声书删除时在同一事务里清掉
+/// （逻辑外键，没有级联）。
+@DataClassName('MediaServerBookLinkRow')
+class MediaServerBookLinks extends Table {
+  /// 归属挂在哪一侧：`epub`（[EpubBooks.uid]，含漫画 / PDF）/ `srt`（[SrtBooks.uid]）。
+  TextColumn get hostKind => text()();
+  TextColumn get hostUid => text()();
+
+  /// 服务器种类：目前恒为 `jellyfin`。
+  TextColumn get provider => text()();
+
+  /// 账号 id（Jellyfin 的用户 GUID，每个服务器数据库随机生成）。不是凭据。
+  TextColumn get accountId => text()();
+
+  /// 服务器条目 id；「整个文件夹当一本」的有声书是文件夹 id。
+  TextColumn get itemId => text()();
+
+  /// 服务器给这个条目记位置的单位：`fraction`（全书比例）/ `page` / `audio`（毫秒）。由
+  /// 服务器上的文件格式决定，与它在本机被导入成什么无关。
+  TextColumn get positionUnit => text()();
+
+  /// 有声书的音轨表 JSON（形状同 [RemoteAudioBindings.tracksJson]，`ino` = 条目 id）；
+  /// null = 还没问过服务器 / 不是有声书。
+  TextColumn get tracksJson => text().nullable()();
+
+  /// 上次两边一致时本机位置的戳（毫秒）；null = 从没对齐过。
+  IntColumn get syncedLocalAt => integer().nullable()();
+
+  /// 上次两边一致时服务器那条记录的样子（条目 + 位置 + 已读 + 时刻的拼串，只做相等比较）；
+  /// null = 从没对齐过。
+  TextColumn get syncedServerMark => text().nullable()();
+
+  /// 毫秒。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {hostKind, hostUid};
 }
 
 @DataClassName('VideoDownloadJobRow')

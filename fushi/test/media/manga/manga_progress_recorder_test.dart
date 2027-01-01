@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_progress_recorder.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 
@@ -17,7 +18,7 @@ final class _Host implements MangaProgressHost {
   @override
   bool get progressSuspended => false;
   @override
-  bool get progressHasContent => true;
+  bool progressHasContent = true;
   @override
   bool get progressIsContinuous => true;
   @override
@@ -264,5 +265,48 @@ void main() {
       (await db.getMangaChapterState(bookUid: 'u', chapterKey: 'a'))?.lastPage,
       3,
     );
+  });
+
+  test('正文还没装好时落进来的书级位置：装好后再裁决，没翻过就跟过去', () async {
+    await db
+        .into(db.epubBooks)
+        .insert(
+          EpubBooksCompanion.insert(
+            bookKey: 'vol',
+            uid: const Value<String>('v'),
+            title: 'Vol',
+            epubPath: 'manga.json',
+            extractDir: StoredPath.external('/books/vol'),
+            chapterCount: 10,
+            chaptersJson: '[]',
+            importedAt: 1,
+            format: const Value<String>('manga'),
+          ),
+        );
+    final EpubBookRow row = (await db.getEpubBook('vol'))!;
+    host
+      ..progressHasContent = false
+      ..position = (0, 0.0);
+    recorder.openVolumeSession(
+      bookUid: 'v',
+      shape: row.progressShape,
+      opened: null,
+    );
+    await ReaderProgressStore(db).commit(
+      const AdoptedProgressWrite(
+        bookUid: 'v',
+        sectionIndex: 6,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(0),
+        sourceStamp: 2000,
+        guard: DecidedAgainst(0),
+      ),
+    );
+    await pumpEventQueue();
+    expect(host.followed, isEmpty);
+    host.progressHasContent = true;
+    recorder.restoreSaved();
+    await pumpEventQueue();
+    expect(host.followed, <int>[6]);
   });
 }

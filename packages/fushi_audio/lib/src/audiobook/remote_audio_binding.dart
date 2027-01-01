@@ -91,6 +91,10 @@ class RemoteAudioBinding {
 
   static const String providerAudiobookshelf = 'audiobookshelf';
 
+  /// Jellyfin：[serverConfigId] 存的是账号 id（用户 GUID），[itemId] 是条目 / 文件夹 id，
+  /// 每条音轨的 `ino` 是那个文件自己的条目 id。
+  static const String providerJellyfin = 'jellyfin';
+
   /// 字幕是用户选的本机文件。
   static const String subtitleOriginLocal = 'local';
 

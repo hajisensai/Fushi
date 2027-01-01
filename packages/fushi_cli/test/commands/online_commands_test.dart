@@ -316,6 +316,12 @@ void main() {
         _build('discover', 'get', <String>['r7', '--as-manga']).body,
         <String, Object?>{'id': 'r7', 'asManga': true},
       );
+      final CtlRequestSpec stream = _build('discover', 'stream', <String>[
+        'r7',
+      ]);
+      expect(stream.method, 'POST');
+      expect(stream.path, '/api/admin/discovery/stream');
+      expect(stream.body, <String, Object?>{'id': 'r7'});
     });
 
     test('用法错误', () {

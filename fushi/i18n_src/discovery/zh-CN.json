@@ -154,5 +154,7 @@
   "discovery_source_query_required": "该来源只支持关键词搜索",
   "discovery_sources_failed": "${n} 个来源都连不上",
   "discovery_sources_failed_hint": "多半是网络或代理的问题，检查后再试。",
-  "discovery_sources_unavailable": "全部来源都不可用"
+  "discovery_sources_unavailable": "全部来源都不可用",
+  "discovery_stream_no_audio": "服务器还没有这一条的可播放音频，等它扫描完媒体库再试。",
+  "discovery_stream_play": "在线播放"
 }

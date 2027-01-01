@@ -134,6 +134,7 @@ void main() {
       ]),
       coverPath: null,
       tocJson: null,
+      textChapterRule: null,
     );
   }
 

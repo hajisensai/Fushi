@@ -7,7 +7,7 @@
 library;
 
 /// 存「章 + 章内偏移」书内锚点、要随字幕书正文重建按句子迁移的表。每一项在
-/// `remapSubtitleBodyAnchors` 的 `switch` 里有自己的处理器（穷尽，漏了编译不过）。
+/// `remapBookBodyAnchors` 的 `switch` 里有自己的处理器（穷尽，漏了编译不过）。
 enum SubtitleBodyAnchorTable {
   /// 阅读位置（键 = 正文 `epub_books.uid`；0..10000 章内分数 + 精确学习单位偏移）。经书级
   /// 进度仓 `ReaderProgressStore` 的 `RelocatedProgressWrite` 落库（单一写者）。
@@ -24,7 +24,11 @@ enum SubtitleBodyAnchorTable {
   favoriteWords('favorite_words'),
 
   /// 制卡历史（键 = 正文 bookKey；书域来源；学习单位偏移 + 长度）。
-  minedSentences('mined_sentences');
+  minedSentences('mined_sentences'),
+
+  /// TTS 朗读断点（键 = 正文 bookKey；章列名是 `section`；句首是**可匹配字符**偏移，不是
+  /// 学习单位）。
+  ttsResumePoints('tts_resume_points');
 
   const SubtitleBodyAnchorTable(this.sqlName);
 
@@ -32,7 +36,7 @@ enum SubtitleBodyAnchorTable {
   final String sqlName;
 }
 
-/// 有 `section_index` 列、但**不**随字幕书正文重建迁移的表，及原因。
+/// 有章列（`section_index` / `section`）、但**不**随字幕书正文重建迁移的表，及原因。
 const Map<String, String> kSubtitleBodyAnchorTablesNotRemapped =
     <String, String>{
       'progress_only_books':

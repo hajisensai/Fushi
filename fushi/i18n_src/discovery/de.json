@@ -154,5 +154,7 @@
   "discovery_source_query_required": "Diese Quelle unterstützt nur Stichwortsuche",
   "discovery_sources_failed": "Keine der ${n} Quellen ist erreichbar",
   "discovery_sources_failed_hint": "Meist liegt es am Netzwerk oder Proxy. Prüfe das und versuche es erneut.",
-  "discovery_sources_unavailable": "Alle Quellen sind nicht verfügbar"
+  "discovery_sources_unavailable": "Alle Quellen sind nicht verfügbar",
+  "discovery_stream_no_audio": "Der Server hat für diesen Eintrag noch kein abspielbares Audio. Warte, bis der Bibliotheksscan fertig ist, und versuche es erneut.",
+  "discovery_stream_play": "Online abspielen"
 }

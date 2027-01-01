@@ -21,13 +21,19 @@ import 'suite_load_stall.dart';
 /// `kTestGroupsVariable`; flutter_test_groups_test.dart runs the real tool).
 const String kTestGroupsVariable = 'FUSHI_FLUTTER_TEST_GROUPS';
 
-/// Writes what [kTestGroupsVariable] points at.
+/// Writes what [kTestGroupsVariable] points at. [cores]: of how many testers
+/// each group takes the place.
 void writeTestGroups(
   File file,
   List<List<String>> groups, {
   required int testers,
+  required List<int> cores,
 }) => file.writeAsStringSync(
-  jsonEncode(<String, Object>{'testers': testers, 'groups': groups}),
+  jsonEncode(<String, Object>{
+    'testers': testers,
+    'groups': groups,
+    'cores': cores,
+  }),
 );
 
 /// The output of such a run, taken apart again: every group's lines are one

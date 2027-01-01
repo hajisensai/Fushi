@@ -154,5 +154,7 @@
   "discovery_source_query_required": "This source only supports keyword search",
   "discovery_sources_failed": "None of the ${n} sources can be reached",
   "discovery_sources_failed_hint": "This is usually a network or proxy problem. Check it and try again.",
-  "discovery_sources_unavailable": "All sources are unavailable"
+  "discovery_sources_unavailable": "All sources are unavailable",
+  "discovery_stream_no_audio": "The server has no playable audio for this item yet. Let its library scan finish, then try again.",
+  "discovery_stream_play": "Play online"
 }

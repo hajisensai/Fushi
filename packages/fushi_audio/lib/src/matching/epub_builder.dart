@@ -83,6 +83,7 @@ class EpubPackage {
     this.description,
     this.pageProgressionDirection,
     this.modified,
+    this.metadata = const <String, String>{},
   });
 
   /// `dc:identifier` and the NCX `dtb:uid`.
@@ -110,6 +111,10 @@ class EpubPackage {
 
   /// `dcterms:modified`; null = now. Tests pass a fixed value.
   final DateTime? modified;
+
+  /// Extra `<meta name="…" content="…"/>` entries (other readers ignore names
+  /// they do not know).
+  final Map<String, String> metadata;
 }
 
 const String kEpubXhtmlMediaType = 'application/xhtml+xml';
@@ -161,6 +166,7 @@ class EpubBuilder {
     required String? language,
     String? author,
     List<String>? chapterTitles,
+    Map<String, String> metadata = const <String, String>{},
   }) {
     final int count = chapterXhtmls.length;
     return assemblePackage(
@@ -169,6 +175,7 @@ class EpubBuilder {
         title: title,
         languageTag: language,
         author: author,
+        metadata: metadata,
         manifest: <EpubManifestItem>[
           for (int i = 1; i <= count; i++)
             EpubManifestItem.xhtml(
@@ -297,6 +304,10 @@ class EpubBuilder {
     final String coverMeta = cover != null
         ? '    <meta name="cover" content="${escXml(cover.id)}"/>\n'
         : '';
+    final String extraMeta = <String>[
+      for (final MapEntry<String, String> e in package.metadata.entries)
+        '    <meta name="${escXml(e.key)}" content="${escXml(e.value)}"/>\n',
+    ].join();
     final String direction = package.pageProgressionDirection != null
         ? ' page-progression-direction='
               '"${escXml(package.pageProgressionDirection!)}"'
@@ -326,7 +337,7 @@ class EpubBuilder {
         '$authorTag$descriptionTag'
         '    <dc:language>${epubOpfLanguage(package.languageTag)}</dc:language>\n'
         '    <meta property="dcterms:modified">$modified</meta>\n'
-        '$coverMeta'
+        '$coverMeta$extraMeta'
         '  </metadata>\n'
         '  <manifest>\n'
         '$manifest'

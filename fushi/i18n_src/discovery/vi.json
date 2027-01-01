@@ -154,5 +154,7 @@
   "discovery_source_query_required": "Nguồn này chỉ hỗ trợ tìm kiếm theo từ khóa",
   "discovery_sources_failed": "Không kết nối được nguồn nào trong ${n} nguồn",
   "discovery_sources_failed_hint": "Thường là do mạng hoặc proxy. Hãy kiểm tra rồi thử lại.",
-  "discovery_sources_unavailable": "Tất cả nguồn đều không khả dụng"
+  "discovery_sources_unavailable": "Tất cả nguồn đều không khả dụng",
+  "discovery_stream_no_audio": "Máy chủ chưa có âm thanh phát được cho mục này. Hãy đợi quét thư viện xong rồi thử lại.",
+  "discovery_stream_play": "Phát trực tuyến"
 }

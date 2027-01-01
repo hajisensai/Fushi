@@ -1421,11 +1421,12 @@ final Map<String, String> _released = <String, String>{
   '1/116': _fields104,
   '1/117': _fields104,
   '1/118': _fields104,
-  '1/119': _fields119,
+  '1/119': _fields104,
+  '1/120': _fields120,
 };
 
 /// `remoteDone` may say that the batch was ended at its time limit.
-final String _fields119 = _fields104.replaceFirst(
+final String _fields120 = _fields104.replaceFirst(
   'remoteDone:exitCode,id,node,',
   'remoteDone:exitCode,id,infra,node,',
 );

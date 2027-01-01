@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_track_audio_source.dart';
+import 'package:fushi/src/media/audiobook/remote/http_range_audio_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
@@ -171,45 +172,39 @@ void main() {
   });
 
   group('辅助函数', () {
-    test('audiobookshelfPlayableMime：m4b 当 mp4，缺失当 mp3，其余小写原样', () {
-      expect(audiobookshelfPlayableMime('audio/x-m4b'), 'audio/mp4');
-      expect(audiobookshelfPlayableMime('audio/m4b'), 'audio/mp4');
-      expect(audiobookshelfPlayableMime(null), 'audio/mpeg');
-      expect(audiobookshelfPlayableMime('  '), 'audio/mpeg');
-      expect(audiobookshelfPlayableMime('Audio/OGG'), 'audio/ogg');
+    test('playableAudioMime：m4b 当 mp4，缺失当 mp3，其余小写原样', () {
+      expect(playableAudioMime('audio/x-m4b'), 'audio/mp4');
+      expect(playableAudioMime('audio/m4b'), 'audio/mp4');
+      expect(playableAudioMime(null), 'audio/mpeg');
+      expect(playableAudioMime('  '), 'audio/mpeg');
+      expect(playableAudioMime('Audio/OGG'), 'audio/ogg');
     });
 
-    test(
-      'audiobookshelfTotalLength：206 取 Content-Range 的总长，200 取 Content-Length',
-      () {
-        http.StreamedResponse response(
-          int status,
-          Map<String, String> headers, [
-          int? length,
-        ]) => http.StreamedResponse(
-          const Stream<List<int>>.empty(),
-          status,
-          headers: headers,
-          contentLength: length,
-        );
-        expect(
-          audiobookshelfTotalLength(
-            response(206, <String, String>{'content-range': 'bytes 0-9/777'}),
-          ),
-          777,
-        );
-        expect(
-          audiobookshelfTotalLength(response(200, <String, String>{}, 42)),
-          42,
-        );
-        expect(
-          audiobookshelfTotalLength(
-            response(206, <String, String>{'content-range': 'bytes 0-9/*'}),
-          ),
-          isNull,
-        );
-      },
-    );
+    test('httpTotalLength：206 取 Content-Range 的总长，200 取 Content-Length', () {
+      http.StreamedResponse response(
+        int status,
+        Map<String, String> headers, [
+        int? length,
+      ]) => http.StreamedResponse(
+        const Stream<List<int>>.empty(),
+        status,
+        headers: headers,
+        contentLength: length,
+      );
+      expect(
+        httpTotalLength(
+          response(206, <String, String>{'content-range': 'bytes 0-9/777'}),
+        ),
+        777,
+      );
+      expect(httpTotalLength(response(200, <String, String>{}, 42)), 42);
+      expect(
+        httpTotalLength(
+          response(206, <String, String>{'content-range': 'bytes 0-9/*'}),
+        ),
+        isNull,
+      );
+    });
   });
 
   group('AudiobookshelfRemotePlayback', () {

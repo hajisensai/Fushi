@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "오디오만으로도 가져올 수 있습니다. 자막 파일을 고르면 가져올 때 자막으로 책을 생성합니다.",
   "book_import_no_book_transcribe_action": "전사 후 책 생성",
   "book_import_no_book_transcribe_hint": "오디오만으로도 가져올 수 있습니다. 기기에서 전사하면 가져올 때 전사본으로 책을 생성합니다.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "파일을 고르거나 오디오에서 전사하세요",
   "book_import_subtitle_row_hint_plain": "따라 읽기를 위해 텍스트를 오디오와 동기화합니다",
   "book_language_action": "콘텐츠 언어",

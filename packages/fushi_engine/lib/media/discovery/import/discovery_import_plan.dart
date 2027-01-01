@@ -111,7 +111,7 @@ enum DiscoveryImportBlocker {
   /// [archiveToolMissing]。
   archiveToolOutdated,
 
-  /// 文档本身打不开（PDF 损坏 / 加密 / 没有页）：内容问题，重试也不会好。追加在末尾，理由同上。
+  /// 文档本身打不开（PDF 损坏 / 加密 / 没有页，EPUB / 漫画图包损坏或没有可用的页）：内容问题，重试也不会好。追加在末尾，理由同上。
   documentUnreadable,
 
   /// 用户选了「当漫画导入」，内容却不是漫画（EPUB 里是文字正文）：改当书导入即可。追加在
@@ -206,10 +206,25 @@ final class SubtitleAudiobookPlan extends DiscoveryImportPlan {
 /// [AlignAudiobookPlan] 或 [SubtitleAudiobookPlan]。转录要几个小时，执行它的
 /// 宿主负责排进后台队列，而不是在导入这一步里同步跑完。
 final class TranscribeAudiobookPlan extends DiscoveryImportPlan {
-  const TranscribeAudiobookPlan({required this.audioPaths, this.contentPath});
+  const TranscribeAudiobookPlan({
+    required this.audioPaths,
+    this.contentPath,
+    this.download,
+  });
 
   final List<String> audioPaths;
   final String? contentPath;
+
+  /// 这些音频是下载的哪个条目；null = 不是从发现页下载来的。入库推迟到转录之后，来源得
+  /// 跟着任务走。
+  final DiscoveryResourceItem? download;
+
+  TranscribeAudiobookPlan withDownload(DiscoveryResourceItem? item) =>
+      TranscribeAudiobookPlan(
+        audioPaths: audioPaths,
+        contentPath: contentPath,
+        download: item,
+      );
 }
 
 /// 登记游戏 exe 进库。

@@ -239,6 +239,30 @@ void main() {
     );
   });
 
+  // 有事务开着时，别的语句过了封口检查就排在它后面；关库不等它们（页面加载这类读不登记），
+  // 轮到时连接已经关了。CI 上是「作品页的读在用例结束后抛 StateError」。
+  test('关库前已放行、还排在事务后面的语句：拿到的是取消，不是 drift 的「库没开」', () async {
+    final FushiDatabase db = _memoryDb();
+    await db.setPref('seed', '0');
+    final Completer<void> inTransaction = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    final Future<void> writer = db
+        .transaction(() async {
+          await db.setPref('tx', 'a');
+          inTransaction.complete();
+          await release.future;
+        })
+        .then<void>((_) {}, onError: (Object _) {});
+    await inTransaction.future;
+    final Future<Object?> queued = db.executor
+        .runSelect('SELECT 1', const <Object?>[])
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    await db.close();
+    release.complete();
+    expect(await queued, isA<DatabaseWorkCancelledException>());
+    await writer;
+  });
+
   test('封口让漏登记写手的在途事务整体回滚', () async {
     final Directory dir = await Directory.systemTemp.createTemp('fushi_seal_');
     addTearDown(() => dir.delete(recursive: true));

@@ -92,7 +92,7 @@ final class _PendingFingerprint {
 
   final FileStat stat;
 
-  /// 打断底层计算：最后一个可取消的等待方撤走、且没有不可取消的等待方时才置位。
+  /// 打断底层计算：最后一个可取消的等待方撤走、且没人还要这份结果时才置位。
   final VideoFingerprintCancellation abort = VideoFingerprintCancellation();
 
   /// 还在等这次结果的调用方数（不可取消的等待方永不减，所以有它在就不会被打断）。
@@ -126,6 +126,12 @@ class VideoSourceFingerprint {
   final Map<String, _PendingFingerprint> _inFlight =
       <String, _PendingFingerprint>{};
 
+  /// 已经在要某个文件的指纹、还在查文件状态与缓存的调用（路径 → 各自的取消信号，null =
+  /// 不可取消）。从调用那一刻起就算等待方：只数已并进计算的话，host 恰在本机制卡查文件状态
+  /// 时停机，会把制卡要的那次计算打断，自己还得等它停下。
+  final Map<String, List<VideoFingerprintCancellation?>> _asking =
+      <String, List<VideoFingerprintCancellation?>>{};
+
   /// 落盘缓存（拍板台 left3657）：互联 host 起服务时挂上、停服务时摘掉。挂着时算过的
   /// 指纹进程重启后仍可直接命中；null = 只有内存缓存（单测 / host 未启用）。
   VideoFingerprintStore? store;
@@ -142,7 +148,8 @@ class VideoSourceFingerprint {
   /// [VideoFingerprintCancelledException]。共用的那次计算只有在**所有**等待方都撤走时才被
   /// 打断（不带 [cancel] 的等待方——如本机制卡——永远不撤，有它在就照常算完）；撤走的是
   /// 最后一个等待方时，本调用等底层计算真正停下（不再开着文件、落盘也收尾）才结束，其余
-  /// 情况立即结束。打断后同一文件的新请求重新开算，不并进正在停下的那一次。
+  /// 情况立即结束。打断后同一文件的新请求重新开算，不并进正在停下的那一次。等待方从调用
+  /// 本方法起算，不从并进计算起算（[_asking]）。
   Future<String> fingerprint(
     String path, {
     VideoFingerprintCancellation? cancel,
@@ -150,22 +157,56 @@ class VideoSourceFingerprint {
     if (cancel?.isCancelled ?? false) {
       throw VideoFingerprintCancelledException(path);
     }
-    final (String absolutePath, FileStat stat) = await _statLocal(path);
-    final String? known = await _knownFor(absolutePath, stat);
-    if (known != null) return known;
-    if (cancel?.isCancelled ?? false) {
-      throw VideoFingerprintCancelledException(absolutePath);
+    final String absolutePath = _localPathOf(path);
+    final List<VideoFingerprintCancellation?> asking = _asking.putIfAbsent(
+      absolutePath,
+      () => <VideoFingerprintCancellation?>[],
+    )..add(cancel);
+    Future<String>? joined;
+    try {
+      final FileStat stat = await _statFile(absolutePath, path);
+      final String? known = await _knownFor(absolutePath, stat);
+      if (known != null) return known;
+      if (cancel?.isCancelled ?? false) {
+        throw VideoFingerprintCancelledException(absolutePath);
+      }
+      _PendingFingerprint? pending = _inFlight[absolutePath];
+      if (pending == null || !_sameFileState(stat, pending.stat)) {
+        // 只为本调用留着的那次算的是旧状态，没人要了。
+        if (pending?.waiters == 0) pending!.abort.cancel();
+        final _PendingFingerprint started = _PendingFingerprint(stat);
+        _inFlight[absolutePath] = started;
+        started.digest = _run(absolutePath, started);
+        // 等待方全部撤走后，被打断的那次以取消告终、可能没人再接它的错误。
+        started.digest.ignore();
+        pending = started;
+      }
+      joined = _join(absolutePath, pending, cancel);
+    } finally {
+      asking.remove(cancel);
+      if (asking.isEmpty) _asking.remove(absolutePath);
+      // 没并进去（查到缓存、文件没了、撤走了）：为本调用留着的计算可能没人要了。
+      if (joined == null) await _stopUnwanted(absolutePath);
     }
-    _PendingFingerprint? pending = _inFlight[absolutePath];
-    if (pending == null || !_sameFileState(stat, pending.stat)) {
-      final _PendingFingerprint started = _PendingFingerprint(stat);
-      _inFlight[absolutePath] = started;
-      started.digest = _run(absolutePath, started);
-      // 等待方全部撤走后，被打断的那次以取消告终、可能没人再接它的错误。
-      started.digest.ignore();
-      pending = started;
+    return joined!;
+  }
+
+  /// 还有没撤走的调用正要 [absolutePath] 的指纹、但还没并进计算。
+  bool _isAskedFor(String absolutePath) =>
+      _asking[absolutePath]?.any(
+        (VideoFingerprintCancellation? c) => !(c?.isCancelled ?? false),
+      ) ??
+      false;
+
+  /// 在途计算没有等待方、也没人正要它时打断它，等它真正停下。
+  Future<void> _stopUnwanted(String absolutePath) async {
+    final _PendingFingerprint? pending = _inFlight[absolutePath];
+    if (pending == null || pending.waiters > 0 || _isAskedFor(absolutePath)) {
+      return;
     }
-    return _join(absolutePath, pending, cancel);
+    pending.abort.cancel();
+    _inFlight.remove(absolutePath);
+    await pending.digest.then<void>((_) {}, onError: (Object _) {});
   }
 
   Future<String> _run(String absolutePath, _PendingFingerprint pending) async {
@@ -198,8 +239,8 @@ class VideoSourceFingerprint {
     // 信号常比这次计算活得长（预热器 / host 一次运行共用一个）：计算结束就摘掉回调。
     final void Function() unregister = cancel.onCancel(() {
       if (result.isCompleted) return;
-      if (--pending.waiters > 0) {
-        // 还有别人在等：计算照常继续（文件归他们），本调用立即撤走。
+      if (--pending.waiters > 0 || _isAskedFor(absolutePath)) {
+        // 还有别人在等，或正要并进来：计算照常继续（文件归他们），本调用立即撤走。
         result.completeError(VideoFingerprintCancelledException(absolutePath));
         return;
       }
@@ -250,19 +291,26 @@ class VideoSourceFingerprint {
   }
 
   Future<(String, FileStat)> _statLocal(String path) async {
+    final String absolutePath = _localPathOf(path);
+    return (absolutePath, await _statFile(absolutePath, path));
+  }
+
+  /// [path] 背后真实存在的那个本地文件；不是本地文件抛 [FileSystemException]。
+  static String _localPathOf(String path) {
     if (!isLocalPath(path)) {
       throw const FileSystemException(
         'Card sources require a local video file',
       );
     }
-    final String absolutePath = File(
-      videoMemberPresencePath(path),
-    ).absolute.path;
+    return File(videoMemberPresencePath(path)).absolute.path;
+  }
+
+  static Future<FileStat> _statFile(String absolutePath, String path) async {
     final FileStat stat = await File(absolutePath).stat();
     if (stat.type != FileSystemEntityType.file) {
       throw FileSystemException('Card source video is missing', path);
     }
-    return (absolutePath, stat);
+    return stat;
   }
 
   Future<String?> _knownFor(String absolutePath, FileStat stat) async {

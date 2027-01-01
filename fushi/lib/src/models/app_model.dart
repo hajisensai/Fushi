@@ -274,6 +274,9 @@ import 'package:fushi_engine/utils/net/download_timeouts.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_remote_playback.dart';
+import 'package:fushi/src/sync/media_server_books/jellyfin_account_apis.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_sync_service.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_remote_playback.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
@@ -4992,6 +4995,8 @@ class AppModel
       notifyListeners();
       return;
     }
+    // 书类进度与媒体服务器的同步：没有从服务器来的书时只挂表监听，不发请求。
+    mediaServerBookSync;
     // 「功能模块」后台自启门（模块被关 = 它专属的后台**下次启动不再拉起**）。
     //
     // 快照只取一次：[moduleVisibility] 每次读都重新合成一个 Set，而下面这一串
@@ -5977,18 +5982,26 @@ class AppModel
                 AudiobookTranscribeJob job,
                 String subtitlePath,
                 AudiobookTranscribeImportSink sink,
-              ) => importTranscribedAudiobook(
-                db: database,
-                srtBookRepo: SrtBookRepository(database),
-                audiobookRepo: AudiobookRepository(database),
-                subtitlePath: subtitlePath,
-                audioPaths: job.audioPaths,
-                contentPath: job.contentPath,
-                targetBookKey: job.targetBookKey,
-                title: job.title,
-                onStep: sink.step,
-                onCoverage: sink.coverage,
-              ),
+              ) async {
+                final String? key = await importTranscribedAudiobook(
+                  db: database,
+                  srtBookRepo: SrtBookRepository(database),
+                  audiobookRepo: AudiobookRepository(database),
+                  subtitlePath: subtitlePath,
+                  audioPaths: job.audioPaths,
+                  contentPath: job.contentPath,
+                  targetBookKey: job.targetBookKey,
+                  title: job.title,
+                  onStep: sink.step,
+                  onCoverage: sink.coverage,
+                );
+                if (job.serverOrigin case final MediaServerItemOrigin origin
+                    when key != null) {
+                  await discoveryHost.mediaServerBookRegistrar
+                      .registerAudiobook(origin, key);
+                }
+                return key;
+              },
         ),
       );
 
@@ -6011,9 +6024,18 @@ class AppModel
       );
   AudiobookMaterialService? _audiobookMaterialService;
 
-  /// 字幕书的远端音频绑定 → 可播放的流式接缝；服务器配置已删 / 已登出 / 不是
-  /// Audiobookshelf 时返回 null（调用方当作「没有可播放的音频」）。
+  /// 字幕书的远端音频绑定 → 可播放的流式接缝；服务器配置已删 / 已登出 / 不认识的协议时
+  /// 返回 null（调用方当作「没有可播放的音频」）。
   AudiobookRemotePlayback? remotePlaybackFor(RemoteAudioBinding binding) {
+    if (binding.provider == RemoteAudioBinding.providerJellyfin) {
+      final JellyfinAccountApis accounts = discoveryHost.jellyfinAccounts;
+      return accounts.configOf(binding.serverConfigId) == null
+          ? null
+          : JellyfinRemotePlayback(
+              api: () => accounts.apiOf(binding.serverConfigId),
+              binding: binding,
+            );
+    }
     final AudiobookshelfApi? api = audiobookshelfApiForBinding(binding);
     return api == null
         ? null
@@ -6053,7 +6075,34 @@ class AppModel
 
   /// 起会话用的解析器：本机书照旧，绑在服务器上的字幕书走流式。
   AudiobookSessionLauncher newAudiobookSessionLauncher() =>
-      AudiobookSessionLauncher(database, remoteResolver: remotePlaybackFor);
+      AudiobookSessionLauncher(
+        database,
+        remoteResolver: remotePlaybackFor,
+        beforeReadingState: mediaServerBookSync.refreshBeforePlayback,
+      );
+
+  /// 从 Jellyfin 来的书、漫画、有声书与服务器双向同步阅读 / 收听位置。随这一代数据库
+  /// 建、随它关。
+  @override
+  MediaServerBookSyncService get mediaServerBookSync =>
+      _mediaServerBookSyncSlot.obtain(
+        _ownerScope,
+        () => MediaServerBookSyncService(
+          db: database,
+          prefs: prefsRepo.core,
+          jellyfin: JellyfinAccountApis(prefsRepo.core),
+          isPlaying: (String progressKey) =>
+              audiobookHost.audiobookSession.holdsAudiobook(progressKey),
+          seekPlaying: (String progressKey, int positionMs) => audiobookHost
+              .audiobookSession
+              .followAudiobookPosition(progressKey, positionMs),
+        )..start(),
+      );
+  late final OwnedSlot<MediaServerBookSyncService> _mediaServerBookSyncSlot =
+      OwnedSlot<MediaServerBookSyncService>(
+        'mediaServerBookSync',
+        (MediaServerBookSyncService service) => service.close(),
+      );
 
   // 注：远端视频播放偏好（调轴/音轨/副字幕源/副字幕调轴）不再走本层门面——统一
   // 落 `video_remote_*_` prefs 键对（播放偏好同步泛化批，键定义在

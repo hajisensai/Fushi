@@ -5,7 +5,7 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched/sched_entry.dart';
-import 'test_flow/dist_plan.dart' show distSuiteStartsProcess;
+import 'test_flow/dist_plan.dart' show distSuiteLoad;
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
@@ -176,8 +176,8 @@ Future<void> main(List<String> args) async {
   // `flutter test` of its own, one after another. Each batch's events are
   // appended to the same log, each starting with the reporter's own `start`
   // event.
-  final List<List<String>> batches = options.fileShard == null
-      ? <List<String>>[<String>[]]
+  final List<ShardBatch> shardBatches = options.fileShard == null
+      ? <ShardBatch>[(files: <String>[], load: SuiteLoad.tester)]
       : _shardBatches(
           options.fileShard!,
           timingsPath: options.suiteTimingsPath,
@@ -187,6 +187,9 @@ Future<void> main(List<String> args) async {
               Platform.isLinux &&
               options.flutterTestArgs.contains('--experimental-faster-testing'),
         );
+  final List<List<String>> batches = <List<String>>[
+    for (final ShardBatch b in shardBatches) b.files,
+  ];
 
   final List<String> testArgs = packageCiDefaults(
     linuxActions:
@@ -211,7 +214,12 @@ Future<void> main(List<String> args) async {
   int exitCode = 0;
   if (oneCompile) {
     final File groupsFile = File('${outputDir.path}/test_groups.json');
-    writeTestGroups(groupsFile, batches, testers: options.testers);
+    writeTestGroups(
+      groupsFile,
+      batches,
+      testers: options.testers,
+      cores: shardBatches.map((ShardBatch b) => b.load.testers).toList(),
+    );
     final TestGroupOutput groups = TestGroupOutput(
       batches,
       logFile: jsonLog,
@@ -689,7 +697,7 @@ class _FlutterTestFailureOptions {
 /// times in [timingsPath] (default [kSuiteTimingsPath]; see
 /// test_flow/suite_timings.dart), the same partition `dart
 /// tool/test_file_shard.dart` prints.
-List<List<String>> _shardBatches(
+List<ShardBatch> _shardBatches(
   TestFileShard shard, {
   required String? timingsPath,
   required int maxSuitesPerRun,
@@ -717,26 +725,20 @@ List<List<String>> _shardBatches(
     'suite-minutes (${partition.measured} of ${partition.weights.length} '
     'suites have a measured time in ${timingsPath ?? kSuiteTimingsPath})',
   );
-  final List<List<String>> batches = maxSuitesPerRun > 0
+  final List<ShardBatch> batches = maxSuitesPerRun > 0
       ? planShardBatches(
           selected,
           partition.weights,
           maxSuitesPerRun,
           testers: testers,
           sharedLinuxVm: sharedLinuxVm,
-          startsProcess: (String path) =>
-              distSuiteStartsProcess(File(path).readAsStringSync()),
+          loadOf: (String path) => distSuiteLoad(File(path).readAsStringSync()),
         )
-      : <List<String>>[selected];
-  // Longest first: with several testers the batches end close together.
-  batches.sort(
-    (List<String> a, List<String> b) =>
-        partition.predictedMs(b).compareTo(partition.predictedMs(a)),
-  );
+      : <ShardBatch>[(files: selected, load: SuiteLoad.tester)];
   if (batches.length > 1) {
     stdout.writeln(
       'Batches (predicted suite-minutes): '
-      '${batches.map((List<String> b) => (partition.predictedMs(b) / 60000).toStringAsFixed(1)).join(' / ')}',
+      '${batches.map((ShardBatch b) => '${(partition.predictedMs(b.files) / 60000).toStringAsFixed(1)}${b.load == SuiteLoad.browser ? ' (browser)' : ''}').join(' / ')}',
     );
   }
   return batches;

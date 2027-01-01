@@ -547,7 +547,11 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     ReaderPosition? saved;
     if (bookLevel) {
       try {
-        saved = await ReaderProgressStore(_database).findByBookUid(bookUid);
+        final ReaderProgressStore store = ReaderProgressStore(_database);
+        // 按存档恢复的才先与服务器对一次；点名了起始页 / 卡片来源回看不等。
+        saved = start == null && _sourceReview == null
+            ? await store.readForOpening(bookUid)
+            : await store.findByBookUid(bookUid);
       } catch (e, stack) {
         ErrorLogService.instance.log('MangaFushiPage.restore', e, stack);
       }

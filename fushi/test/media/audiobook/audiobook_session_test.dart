@@ -768,6 +768,19 @@ void main() {
     expect(session.holdsAudiobook('C'), isFalse);
   });
 
+  test('跟到别的设备的位置：只对正在放的那本，到了就停在那里', () async {
+    final AudiobookSession session = await startedSession(
+      'a',
+      cues: <AudioCue>[cue(0), cue(1000), cue(2000)],
+    );
+    expect(await session.followAudiobookPosition('b', 2000), isFalse);
+    expect(await session.followAudiobookPosition('a', 2000), isTrue);
+    await pumpEventQueue();
+    expect(bestKnownMs(session.controller!.globalPosition), 2000);
+    await session.stop();
+    expect(await session.followAudiobookPosition('a', 0), isFalse);
+  });
+
   test('stop disposes the controller and clears the session', () async {
     final AudiobookSession session = await startedSession('a');
     await session.stop();

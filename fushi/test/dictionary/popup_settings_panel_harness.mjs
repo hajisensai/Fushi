@@ -421,8 +421,7 @@ add('second-row-not-needed', { width: 900, setup: PIN }, `
 await ready(3); return entries().map((e) => { const row = e.querySelector('.head-overflow'); return !!row && row.getBoundingClientRect().height > 0; });`,
 (r) => eq(r, [false, false, false], '放得下就一排'));
 
-const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);
-const driver = await launchChromeDriver();
+const driver = await launchChromeDriver({ budgetMs: 170000 });
 let failed = 0;
 const evalCase = async (opts, body) => {
   await driver.send('Emulation.setDeviceMetricsOverride',
@@ -464,7 +463,6 @@ try {
   }
 } finally {
   driver.close();
-  clearTimeout(timer);
 }
 if (failed) process.exit(1);
 console.log(`PASS popup settings panel (${cases.length} scenarios)`);

@@ -11,7 +11,7 @@ import 'dart:isolate';
 import 'git_changed_paths.dart';
 
 /// Clients of this generation on ask heavy_scope.dart before they submit.
-const int kSchedScopeGeneration = 118;
+const int kSchedScopeGeneration = 119;
 
 /// So many suites that the change does not name are still a run about it: the
 /// neighbours of what it touches.
