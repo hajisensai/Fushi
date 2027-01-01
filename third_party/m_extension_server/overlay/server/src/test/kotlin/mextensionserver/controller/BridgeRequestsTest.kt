@@ -1,7 +1,11 @@
 package mextensionserver.controller
 
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import fi.iki.elonen.NanoHTTPD
 import mextensionserver.impl.ExtensionApkStore
+import mextensionserver.model.DataBody
+import mextensionserver.model.HostSession
+import okhttp3.Cookie
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.Proxy
@@ -11,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class BridgeRequestsTest {
     private var server: NanoHTTPD? = null
@@ -72,6 +77,34 @@ class BridgeRequestsTest {
         }
         // parseBody would have left one NanoHTTPD-* file per body over 1 KB (BUG-5046).
         assertEquals(emptySet(), nanoTempFiles() - before)
+    }
+
+    @Test
+    fun `a login session larger than the header buffer reaches the call`() {
+        val cookies =
+            (0 until 40).map {
+                Cookie
+                    .Builder()
+                    .name("c$it")
+                    .value("v".repeat(300))
+                    .domain("signed-in.test")
+                    .build()
+            }
+        val mapper = jacksonObjectMapper()
+        val session = HostSession(cookies = SourceCookieInjection.encodeCookies(mapper, cookies))
+        val json =
+            mapper.writeValueAsString(
+                mapOf("apkSha256" to "a".repeat(64), "method" to "getPopularManga", "hostSession" to session),
+            )
+
+        val (code, echoed) = send(start(), "POST", "/dalvik", json.toByteArray())
+
+        assertEquals(200, code)
+        val body = mapper.readValue(echoed, DataBody::class.java)
+        val received = body.hostSession?.cookies.orEmpty()
+        // NanoHTTPD reads the request line and every header into one 8 KB buffer (BUG-7057).
+        assertTrue(received.length > 8192)
+        assertEquals(cookies.map { it.name }, SourceCookieInjection.decodeCookies(received).map { it.name })
     }
 
     @Test

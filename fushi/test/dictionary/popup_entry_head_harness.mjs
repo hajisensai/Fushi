@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
+import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -83,7 +84,7 @@ ${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 
-const TOOLS = `
+const TOOLS = `${HARNESS_POPUP_SETTLED}
 const w = window;
 const d = document;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -106,7 +107,7 @@ const tiles = () => [...menu().querySelectorAll('.fushi-more-tile')].map((t) => 
 const openMore = async () => { active().querySelector('.head-more').click(); await sleep(400); return menu(); };
 const scrollY = async (y) => { scroller().scrollTop = y; await sleep(120); };
 const hostActions = () => w.__calls.filter((c) => c[0] === 'popupHostAction').map((c) => c[1][0].action);
-const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(300); };
+const ready = async (n) => { await popupSettled(root, n); await sleep(300); };
 `;
 const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
 
@@ -411,13 +412,43 @@ const r = { added: counts() }; menu().dispatchEvent(new w.KeyboardEvent('keydown
 active().querySelector('.mine-button').click(); await until(() => w.__calls.some((c) => c[0] === 'mineEntry'), 'mine'); await sleep(200);
 await openMore(); r.failed = counts(); r.clear = !menu().querySelector('.clear-draft-button').hidden; r.draft = w.__draft;
 menu().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(260);
-w.renderPopup(); await sleep(100); await until(() => w._renderInProgress === false, 'rerender'); await sleep(300);
+w.renderPopup(); await sleep(100); await ready(3);
 await openMore(); r.repushed = counts(); w.__pushDraft({ prev: 1, next: 0 }); r.pushed = counts();
 menu().querySelector('.clear-draft-button').click(); await sleep(60); r.cleared = counts(); r.errors = w.__errors; return r;`, (r) => {
   eq(r.added, ['2', '1'], '加句');
   eq([r.failed, r.clear, r.draft], [['2', '1'], true, { prev: 2, next: 1 }], '制卡失败不丢上下文，计数与宿主草稿一致');
   eq(r.repushed, ['2', '1'], '重画词条不改计数');
   eq([r.pushed, r.cleared], [['1', '0'], ['0', '0']], '菜单开着时跟着宿主走');
+  eq(r.errors, [], '页面报错');
+});
+
+// 词条头第二行里点开 / 收起的东西（词频平均值 → 各本、音调来源名单）会改这一行要的宽：装得下才留在
+// 第一行，装不下就换到第二行折行，收起来再并回去；哪一步都不许伸到按钮底下。
+const META_MANY = `
+w.lookupEntries.forEach((e) => {
+  e.frequencies = Array.from({ length: 12 }, (_, i) => ({ dictionary: '頻度辞書' + i, frequencies: [{ value: 1200 + i, displayValue: String(1200 + i) }] }));
+  e.pitches = ['NHK日本語発音アクセント新辞典', '大辞泉アクセント', '三省堂国語辞典アクセント', '新明解アクセント辞典', '日本国語大辞典アクセント'].map((dictionary) => ({ dictionary, pitchPositions: [0] }));
+});
+w.harmonicFrequency = true; w.renderPopup(); await sleep(100); await until(() => w._renderInProgress === false, 'rerender'); await sleep(300);
+const snap = () => {
+  const h = active(), meta = h.parentNode.querySelector('.entry-header-meta'), pill = meta.querySelector('.pitch-dict-count');
+  const limit = meta.classList.contains('is-inline') ? box(h.querySelector('.header-buttons')).l : w.innerWidth;
+  const shown = [...meta.querySelectorAll('.frequency-group, .pitch-entries, .pitch-dict-label')].filter((n) => n.getBoundingClientRect().width > 0);
+  return { inline: meta.classList.contains('is-inline'), close: box(h.querySelector('.head-close')).r <= w.innerWidth, over: shown.filter((n) => box(n).r > limit || box(n).l < 0).length,
+    pill: seen(pill) && d.elementFromPoint((box(pill).l + box(pill).r) / 2, (box(pill).t + box(pill).b) / 2) === pill, groups: meta.querySelectorAll('.frequency-group').length };
+};
+`;
+for (const [what, open, close] of [
+  ['freq', '.harmonic-frequency', '.frequency-section .tag-row:not([style*="none"])'],
+  ['pitch', '.pitch-dict-count', '.pitch-dict-count'],
+]) for (const width of [1100, 420]) add(`meta-toggle-${what}-${width}`, { width, height: 700 }, `
+await ready(3); ${META_MANY}
+const click = async (sel) => { active().parentNode.querySelector('.entry-header-meta ' + sel).click(); await sleep(250); return snap(); };
+return { rest: snap(), open: await click('${open}'), closed: await click('${close}'), errors: w.__errors };`, (r) => {
+  const wide = width > 900;
+  eq([r.rest.inline, r.rest.over, r.rest.pill], [wide, 0, true], '静息');
+  eq([r.open.inline, r.open.close, r.open.over, r.open.pill], [false, true, 0, true], '展开后整份露出');
+  eq(r.closed, r.rest, '收起后回到原样');
   eq(r.errors, [], '页面报错');
 });
 
