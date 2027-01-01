@@ -1421,7 +1421,14 @@ final Map<String, String> _released = <String, String>{
   '1/116': _fields104,
   '1/117': _fields104,
   '1/118': _fields104,
+  '1/119': _fields119,
 };
+
+/// `remoteDone` may say that the batch was ended at its time limit.
+final String _fields119 = _fields104.replaceFirst(
+  'remoteDone:exitCode,id,node,',
+  'remoteDone:exitCode,id,infra,node,',
+);
 
 /// `lease` and `submit` may say since when they are wanted.
 final String _fields104 = _fields99
@@ -1664,6 +1671,7 @@ void main() {
     expect(kSchedDelegateOptional, <String, Set<String>>{
       'submit': <String>{'urgent', 'sinceMs'},
       'cancel': <String>{'begun'},
+      'remoteDone': <String>{'infra'},
     });
     expect(
       kSchedDelegateMessages.intersection(<String>{'lease', 'release'}),

@@ -63,6 +63,7 @@ end=$((SECONDS + wait))
 while [ "$SECONDS" -lt "$end" ] && running; do sleep 2; done
 tail -n 3 "$log"
 if running; then
+  echo "still working: this machine and what it runs are lost when the session stops"
   echo AGAIN
 else
   rm -f "$log.pid"

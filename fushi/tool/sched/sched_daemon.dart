@@ -78,12 +78,14 @@ import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_commands.dart' show heavyProjectId;
 import '../test_flow/heavy_project_consent.dart' show heavyProjectMayUpload;
 import '../test_flow/heavy_scope_rule.dart';
+import '../test_flow/hung_tests.dart' show kBatchTimedOut;
 import '../test_flow/session_machine.dart' show isSessionMachine;
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, processTreesMb, readMemorySnapshot;
+import 'sched_accounts.dart';
 import 'sched_claude_accounts.dart' show SchedClaudeAccounts;
 import 'sched_cloud_standing.dart';
 import 'sched_compile.dart';
@@ -2098,6 +2100,14 @@ class SchedDaemon {
     }
     final Map<String, Object?> line = <String, Object?>{
       'job': t.job,
+      // Whose it was (sched_accounts.dart).
+      'tree': j == null ? null : _treeOf(j.source),
+      'branch': j == null ? null : heavyBranchOf(j.source),
+      'set': j == null || t.kind != SchedJobKind.test || j.isLease
+          ? null
+          : schedWorkSet(<String>[
+              for (final SchedUnit u in j.units.values) u.path,
+            ]),
       'label': t.label,
       'kind': t.kind.name,
       'memKey': t.memKey == t.kind.name ? null : t.memKey,
@@ -2137,6 +2147,20 @@ class SchedDaemon {
       _log('tasks.jsonl: $e');
     }
   }
+
+  static String _treeOf(String source) => source
+      .split(RegExp(r'[/\\]'))
+      .lastWhere(
+        (String s) => s.isNotEmpty && s != 'fushi',
+        orElse: () => source,
+      );
+
+  /// The accounts of the last day (sched_accounts.dart).
+  List<SchedAccount> _accounts() => schedAccounts(
+    readSchedAccounts(<File>[
+      File('${stateDir.path}/tasks.jsonl'),
+    ], since: DateTime.now().subtract(kSchedAccountWindow)),
+  );
 
   /// Runs [body]; an exception is logged (never silently dropped).
   void _guard(String what, void Function() body) {
@@ -2810,6 +2834,11 @@ class SchedDaemon {
         'text': schedBehindNote(s.generation),
       });
     }
+    final String tree = _treeOf(j.source);
+    final String? waste = schedWasteNote(
+      _accounts().where((SchedAccount a) => a.tree == tree).firstOrNull,
+    );
+    if (waste != null) _send(j, 'note', <String, Object?>{'text': waste});
     _admit(s, j);
     unawaited(_refuseOldScope(s, j, r));
     _expectNodes();
@@ -5506,7 +5535,7 @@ class SchedDaemon {
           '${schedSlotLabel(n.name, t.slot)} ${t.id} is ready, for whoever '
           'comes next',
         );
-        _finishTask(t, infra: 'ready with nothing left to run');
+        _finishTask(t, infra: kSchedReadyForNext);
         _kick();
         return;
       }
@@ -5706,6 +5735,31 @@ class SchedDaemon {
         if (fitted.units <= 0) j.memShort.remove(n.name);
       }
       if (r.memRoomMb case final int roomMb) _roomSeen(n, t, roomMb);
+      // Ended at its time limit: a test that hangs, as a rule, and no other
+      // machine makes it end (hung_tests.dart). The client knows the suites
+      // from their lines and asks for those again that had not had their turn.
+      final _Job? open = _jobs[j.key];
+      if (infra != null &&
+          infra.startsWith(kBatchTimedOut) &&
+          lastEvent != null &&
+          j.kind == SchedJobKind.test &&
+          open != null &&
+          !open.ended &&
+          j.session.generation >= kSchedTimedOutDone) {
+        _noteNodeHealth(t, n, _NodeHealth.none);
+        _finishTask(t, infra: infra, peakMb: peak);
+        _resolved(j, t);
+        _send(j, 'remoteDone', <String, Object?>{
+          'task': t.id,
+          'node': n.name,
+          'exitCode': r.exitCode,
+          'ranMs': r.ran.inMilliseconds,
+          'infra': infra,
+        });
+        _maybeDone(j);
+        _kick();
+        return;
+      }
       if (infra != null) {
         _remoteFailed(
           t,
@@ -7352,6 +7406,7 @@ class SchedDaemon {
         '${e == null ? '' : ', eta ~${(e.inSeconds / 60).ceil()} min'}',
       );
     }
+    out.addAll(schedAccountLines(_accounts()));
     return out;
   }
 }

@@ -703,6 +703,81 @@ void main() {
   });
 
   group('test jobs', () {
+    test('a batch ended at its limit: the suite that hung is red and not run '
+        'again, those without a turn are (2027-01-01: three machines, ten '
+        'minutes each)', () async {
+      makeRepo();
+      Map<String, Object?> test_(
+        int id,
+        int suite,
+        int ms,
+      ) => <String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{'id': id, 'name': 'waits', 'suiteID': suite},
+        'time': ms,
+      };
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          h
+            ..remoteBatch('t2', 'cloud-2', <int>[
+              for (final SchedUnit u in units) u.id,
+            ])
+            ..emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRemoteStarted(
+            task: 't1',
+            node: 'cloud-1',
+            slot: 0,
+            units: h.unitIds,
+          ),
+        );
+        for (final Map<String, Object?> e in <Map<String, Object?>>[
+          <String, Object?>{'type': 'start', 'time': 0},
+          <String, Object?>{
+            'type': 'suite',
+            'suite': <String, Object?>{'id': 0, 'path': '/w/test/a_test.dart'},
+            'time': 1,
+          },
+          test_(1, 0, 35000),
+          <String, Object?>{
+            'type': 'testDone',
+            'testID': 1,
+            'result': 'error',
+            'hidden': false,
+            'skipped': false,
+            'time': 609000,
+          },
+        ]) {
+          h.emit(SchedRemoteLine('t1', jsonEncode(e)));
+        }
+        h
+          ..emit(
+            const SchedRemoteDone(
+              task: 't1',
+              node: 'cloud-1',
+              exitCode: 143,
+              ran: Duration(minutes: 10),
+              infra: 'timed out after 10 min and was killed',
+            ),
+          )
+          ..emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), kHeavyRedExit);
+      final FakeHandle h = client.handles.single;
+      expect(
+        <String>[
+          for (final ({List<SchedUnit> units, Map<int, String> avoid}) m
+              in h.mores)
+            for (final SchedUnit u in m.units) u.path,
+        ],
+        <String>['test/b_test.dart', 'test/c_test.dart', 'test/d_test.dart'],
+        reason: 'not the one that hung',
+      );
+      expect(runLog(), contains('test/a_test.dart HUNG at "waits"'));
+      expect(printed.join('\n'), contains('It hung: still running after'));
+    });
+
     test('code that does not compile ends the job at the first suite that '
         'says so; a gate waits for every suite (2027-01-01: 389 machine '
         'minutes for one line)', () async {

@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math';
 
 import '../test_flow/compile_break.dart';
+import '../test_flow/hung_tests.dart';
 import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_node_fault.dart';
 import '../test_flow/dist_plan.dart';
@@ -1583,6 +1584,7 @@ class _TestJob {
       coverage: lcov,
       elapsed: e.ran,
       start: t.start,
+      infraError: e.infra,
     );
   }
 
@@ -1896,6 +1898,48 @@ class _TestJob {
     String? infraError,
     int? peakMb,
   }) {
+    final TimedOutBatch? cut = TimedOutBatch.of(infraError, <String>[
+      for (final int id in ids) _path(id),
+    ], lines);
+    if (cut != null) {
+      final List<_Unit> again = <_Unit>[
+        for (final int id in ids)
+          if (cut.rest.contains(_path(id)) && _pending.remove(id))
+            _add(_units[id]!.unit, _Purpose.retry, origin: _units[id]!.origin),
+      ];
+      log.say(
+        '[$node] batch $batch: $infraError: '
+        '${<String>[for (final MapEntry<String, String> h in cut.hung.entries) '${h.key} HUNG at "${h.value}"'].join(', ')}'
+        '${cut.hung.isEmpty ? 'no suite hung' : ''}; '
+        '${cut.decided.length} other suite(s) had ended, ${again.length} run '
+        'again',
+      );
+      _hung.addAll(cut.hung.keys);
+      if (again.isNotEmpty) {
+        // As for a batch of which nothing is known: what was slow here may be
+        // the machine.
+        _handle.more(
+          <SchedUnit>[for (final _Unit u in again) u.sched],
+          avoid: <int, String>{for (final _Unit u in again) u.id: node},
+        );
+      }
+      _accept(
+        batch: batch,
+        task: task,
+        node: node,
+        ids: <int>[
+          for (final int id in ids)
+            if (!cut.rest.contains(_path(id))) id,
+        ],
+        exitCode: cut.green ? 0 : 1,
+        lines: cut.lines,
+        coverage: coverage,
+        elapsed: elapsed,
+        start: start,
+        peakMb: peakMb,
+      );
+      return;
+    }
     final ({List<String> lines, List<SuiteReads> reads}) split =
         splitSuiteReads(lines);
     lines = split.lines;
@@ -2135,6 +2179,9 @@ class _TestJob {
     unawaited(_finish());
   }
 
+  /// Suites a batch was ended at its time limit for ([TimedOutBatch.hung]).
+  final Set<String> _hung = <String>{};
+
   List<_Red> _firstReds() {
     final List<_Red> reds = <_Red>[
       for (final DistBatchResult r in _results)
@@ -2150,6 +2197,18 @@ class _TestJob {
           if (!identical(o, red) && o.run.suite == red.run.suite) o.run,
         ...?_broken[red.run.suite],
       ]);
+    }
+    // Ten minutes a run, and it hangs on the next machine as well. A gate asks
+    // all the same: it must not blame the change for the machine.
+    if (!spec.priority.judgesEverySuite) {
+      for (final _Red red in reds) {
+        if (!_hung.contains(red.run.suite)) continue;
+        const String why = 'it hung; run it alone once it is fixed';
+        red
+          ..closed = true
+          ..gaveUp = why;
+        _notRerun.add((path: red.run.suite, redOn: red.run.node, why: why));
+      }
     }
     if (reds.length > kDistMaxReruns) {
       final String why =
