@@ -1105,13 +1105,17 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       final int reviewed = _srsWidgetAvailable
           ? ref.watch(homeSrsTodayReviewsProvider).valueOrNull?.count ?? 0
           : 0;
+      // 关掉的模块不列它的时长，与同一模块的小组件同一判据（[homeWidgetAvailable]）。
+      bool shown(HomeWidgetKind kind) => _widgetAvailableKinds.contains(kind);
       ({int n, String value, String label}) time(int ms, String label) =>
           (n: ms, value: formatStatTime(ms), label: label);
 
       final List<({int n, String value, String label})> all =
           <({int n, String value, String label})>[
-            time(readMs, t.home_filter_read),
-            time(watchMs, t.home_filter_watch),
+            if (shown(HomeWidgetKind.continueReading))
+              time(readMs, t.home_filter_read),
+            if (shown(HomeWidgetKind.continueWatching))
+              time(watchMs, t.home_filter_watch),
             (n: mined, value: '$mined', label: t.stat_mined),
             if (_srsWidgetAvailable)
               (n: reviewed, value: '$reviewed', label: t.nav_srs),
@@ -1120,7 +1124,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               value: t.stat_format_days(n: streak),
               label: t.stat_streak,
             ),
-            time(gameMs, t.home_filter_game),
+            if (shown(HomeWidgetKind.continuePlaying))
+              time(gameMs, t.home_filter_game),
           ];
       return HomeWidgetStatGrid(
         key: const ValueKey<String>('home-today-details'),

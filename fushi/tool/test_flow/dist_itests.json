@@ -77,7 +77,8 @@
     "integration_test/module_gating_test.dart": {
       "platforms": [
         "windows",
-        "macos"
+        "macos",
+        "linux"
       ]
     },
     "integration_test/regression_test.dart": {
