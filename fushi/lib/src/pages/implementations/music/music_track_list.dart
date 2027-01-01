@@ -342,13 +342,12 @@ class MusicTrackList extends ConsumerStatefulWidget {
   final MusicPlaySource? source;
 
   /// 排在第一行之前、随列表一起滚动的头部（独立页的 [MusicDetailHero]）。只用于
-  /// 自己负责滚动的列表（非 [shrinkWrap]、非可重排）；给了头部时列表顶部让出
-  /// 外壳页头的高度（`MediaQuery.paddingOf(context).top`），头部与第一行之间隔一档
-  /// [musicDetailHeroGap]。
+  /// 自己负责滚动的列表（非 [shrinkWrap]、非可重排）；头部与第一行之间
+  /// 隔一档 [musicDetailHeroGap]。
   final Widget? header;
 
   /// 排在最前、随列表一起滚的一块（曲库「歌曲」分区的「继续收听」，自带与下方
-  /// 内容的间距）。与 [header] 不同，不让出外壳页头高度；[shrinkWrap] 时不画。
+  /// 内容的间距）；[shrinkWrap] 时不画。
   final Widget? leading;
 
   /// 曲目排成单列曲目行（缺省）或多列封面色块（[MusicTrackBlock]，重设计外壳下）。
@@ -749,18 +748,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
           shrinkWrap: shrinkWrap,
           padding: shrinkWrap
               ? EdgeInsets.zero
-              : withBottomSafeInset(
-                  buildContext,
-                  EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    (header == null
-                            ? 0
-                            : MediaQuery.paddingOf(buildContext).top) +
-                        tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.section,
-                  ),
-                ),
+              : musicBrowsePagePadding(buildContext),
           leading: leading,
           header: header,
           headerGap: musicDetailHeroGap(buildContext, tokens.spacing.gap),
@@ -779,20 +767,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
           physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
           padding: shrinkWrap
               ? EdgeInsets.zero
-              : withBottomSafeInset(
-                  buildContext,
-                  EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    // 带头部的独立页：外壳把正文铺到页头底下，经 MediaQuery 顶部
-                    // padding 让出页头。
-                    (header == null
-                            ? 0
-                            : MediaQuery.paddingOf(buildContext).top) +
-                        tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.section,
-                  ),
-                ),
+              : musicBrowsePagePadding(buildContext),
           itemCount: entries.length + lead,
           itemBuilder: fushiStaggeredItemBuilder((BuildContext c, int i) {
             if (i < lead) {

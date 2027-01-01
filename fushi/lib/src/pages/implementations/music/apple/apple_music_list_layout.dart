@@ -1,8 +1,8 @@
 /// 音乐曲库「歌单」「在线 › 来源」「在线 › 插件」的 Cupertino 版公共件（Apple Music
 /// 资料库式分组列表，iOS 27 / macOS 27）：
 ///
-/// - 页边距 [appleMusicListPagePadding]：左右页边、顶部不留（页头底下那档间距由
-///   大字页头统一给）、底部让出安全区；
+/// - 页边距与其它分区同一份（`musicBrowsePagePadding`：顶部让出大字页头、底部让出
+///   安全区）；
 /// - 分组段头 [AppleMusicListSectionHeader]：标题字重段名 + 右侧裸字形 / 文字动作，
 ///   段头自带上方的分组间距；
 /// - 行：图标 / 插件行 [AppleMusicListRow]（行首与封面同尺寸的 fill 方块 + 文字列 +
@@ -20,29 +20,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics, fushiHairline;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show withBottomSafeInset;
-
-/// Apple 分组列表页的内边距：左右页边；顶部 0——曲库各分区排在大字页头下面，页头
-/// 已给了「让位 + 一档间距」（`music_library_page.dart` 的 `_buildMastheadPage`），
-/// 这里再加就叠两份；段与段的间距由 [AppleMusicListSectionHeader] 自带。
-EdgeInsets appleMusicListPagePadding(BuildContext context) {
-  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  return withBottomSafeInset(
-    context,
-    EdgeInsets.fromLTRB(
-      tokens.spacing.page,
-      0,
-      tokens.spacing.page,
-      tokens.spacing.section,
-    ),
-  );
-}
 
 /// 分组段头：段名用 Apple Music 段标题字样（iOS 21 / macOS 18 × 缩放，粗体），右侧
 /// [actions] 放裸字形 / 文字按钮（不放色块胶囊）。段头自带上方的分组间距
