@@ -294,7 +294,7 @@ void main() {
       expect(outcomes.last, DownloadResumeOutcome.restartedFromZero);
     });
 
-    test('下到一半断网 → 报失败但保留已下的片，绝不退单流从零重下（BUG-7043）', () async {
+    test('下到一半断网 → 报失败但保留已下的片，绝不退单流从零重下（BUG-7087）', () async {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
 

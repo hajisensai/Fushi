@@ -886,7 +886,7 @@ File _segmentedPartFile(_UpdateDownloadStagingPaths stagingPaths) =>
 File _segmentedProgressFile(_UpdateDownloadStagingPaths stagingPaths) =>
     File('${stagingPaths.partFile.path}.segments.json');
 
-/// 分片下载因网络不通停下，已下的片仍然有效、留在盘上等下次续传（BUG-7043）。
+/// 分片下载因网络不通停下，已下的片仍然有效、留在盘上等下次续传（BUG-7087）。
 /// [cause] 是真正的网络错误，调用方原样抛给界面。
 class _SegmentedUpdateStalledException implements Exception {
   const _SegmentedUpdateStalledException(this.cause, this.stack);

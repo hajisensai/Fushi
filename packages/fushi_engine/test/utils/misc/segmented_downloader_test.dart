@@ -1013,7 +1013,7 @@ void main() {
       });
     });
 
-    test('整包还在前进时，一片连续超时只排回队尾，不判整包失败（BUG-7043）', () async {
+    test('整包还在前进时，一片连续超时只排回队尾，不判整包失败（BUG-7087）', () async {
       final Uint8List body = _payload(100);
       final StreamController<List<int>> part0 = StreamController<List<int>>();
       Completer<void> advanced = Completer<void>();
@@ -1066,7 +1066,7 @@ void main() {
       expect(part1Opens, 5);
     });
 
-    test('失败要分清「来源分不了片」与「网络不通」（BUG-7043）', () async {
+    test('失败要分清「来源分不了片」与「网络不通」（BUG-7087）', () async {
       Future<SegmentedDownloadPartException> failWith(
         Future<ResumableDownloadResponse> Function() respond,
       ) async {
@@ -1105,7 +1105,7 @@ void main() {
       );
     });
 
-    test('一片判死整包后，其余片收到下一块就退出，不再下完（BUG-7043）', () async {
+    test('一片判死整包后，其余片收到下一块就退出，不再下完（BUG-7087）', () async {
       final StreamController<List<int>> part0 = StreamController<List<int>>();
       bool part0Cancelled = false;
       part0.onCancel = () => part0Cancelled = true;
@@ -1605,7 +1605,7 @@ void main() {
     });
 
     test(
-      '断网时各片同时落进度：进度文件完整，记下每一片（BUG-7043-update-segment-timeout-drops-progress）',
+      '断网时各片同时落进度：进度文件完整，记下每一片（BUG-7087-update-segment-timeout-drops-progress）',
       () async {
         const int count = 16;
         const int partBytes = 1000;

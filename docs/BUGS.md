@@ -46,10 +46,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6045 条。点号进各自文件。
+> 共 6051 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7089](bugs/BUG-7089-srs-trash-select-all-dead-button.md) | ✅ | ✅ | 已删除的笔记：点全选后马上点恢复或永久删除没反应 |
+| [BUG-7088](bugs/BUG-7088-develop-guards-red-after-0101-merges.md) | 🚧 | 🚧 | 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的 |
+| [BUG-7087](bugs/BUG-7087-update-segment-timeout-drops-progress.md) | ✅ | ✅ | 更新下载中途网络卡一下，进度归零从头重下 |
 | [BUG-7086](bugs/BUG-7086-selected-row-foreground-contrast.md) | ✅ | ✅ | 选中行文字与底色撞色（视频章节、制作台步骤、快捷键侧栏、声音列表） |
 | [BUG-7085](bugs/BUG-7085-music-volume-slider-no-end-inset.md) | ✅ | ✅ | 音乐播放条的音量滑杆顶到弹层右边缘 |
 | [BUG-7084](bugs/BUG-7084-jellyfin-book-sync-silent-when-item-gone.md) | ✅ | ✅ | Jellyfin 上改名 / 移动文件后书类进度静默停止同步 |
@@ -70,21 +73,24 @@
 | [BUG-7063](bugs/BUG-7063-subtitle-body-rebuild-overlap.md) | ✅ | ✅ | 同一本字幕书并发重建正文，书内锚点被搬两次 |
 | [BUG-7062](bugs/BUG-7062-screen-ocr-kept-session-late-frames.md) | ✅ | ✅ | screen-ocr-kept-session-late-frames |
 | [BUG-7061](bugs/BUG-7061-sonnet-grain-odd-point-count.md) | ✅ | ✅ | 歌词动画「商籁」开后期颗粒时，部分窗口大小下每帧报错、画面出不来 |
+| [BUG-7060](bugs/BUG-7060-txt-rechapter-cast-lines-shift.md) | ✅ | ✅ | TXT 书换分章写法后，朗读选角里逐句指定的角色对到别的句子 |
+| [BUG-7059](bugs/BUG-7059-txt-rechapter-audiobook-cue-chapter-href.md) | ✅ | ✅ | TXT 书换分章写法后，有声书字幕的章节文件名还指着旧章 |
 | [BUG-7058](bugs/BUG-7058-db-create-not-atomic.md) | ✅ | ✅ | 首次建库半路被杀，之后再也打不开 |
 | [BUG-7057](bugs/BUG-7057-mihon-sidecar-login-session-header-overflow.md) | ✅ | ✅ | mihon-sidecar-login-session-header-overflow |
 | [BUG-7056](bugs/BUG-7056-android-permission-result-null-callback.md) | ✅ | ✅ | Android 从系统设置页返回时闪退：权限插件调用空回调 |
 | [BUG-7055](bugs/BUG-7055-epub-href-literal-hash.md) | ✅ | ✅ | EPUB 里文件名带 # 或 ? 的章节、图片打不开，目录跳转落错 |
 | [BUG-7054](bugs/BUG-7054-lookup-back-leaves-page.md) | ✅ | ✅ | 制卡重放页、texthooker、卡片浏览预览里查词时按返回，直接离开页面 |
+| [BUG-7053](bugs/BUG-7053-music-crossfade-seek-past-fade-start.md) | ✅ | ✅ | 开着交叉淡入时拖到歌尾，会立刻切到下一首 |
 | [BUG-7052](bugs/BUG-7052-review-mining-hand-edited-fields-dropped.md) | ✅ | ✅ | 制卡落进 Fushi 复习时，落卡前手改的字段不生效 |
+| [BUG-7051](bugs/BUG-7051-audio-track-choice-saved-when-switch-failed.md) | ✅ | ✅ | 切音轨失败时，没生效的选择已经存下来 |
+| [BUG-7050](bugs/BUG-7050-video-volume-lowered-by-config-limit.md) | ✅ | ✅ | 切到音量上限更低的配置，用户存的音量被压低且不恢复 |
 | [BUG-7049](bugs/BUG-7049-lyric-animation-lookup-highlight.md) | ✅ | ✅ | lyric-animation-lookup-highlight |
 | [BUG-7048](bugs/BUG-7048-popup-head-meta-toggle-layout.md) | ✅ | ✅ | 宽查词页里点开词频 / 音调来源后显示不全，音调药丸收起后整枚消失 |
 | [BUG-7047](bugs/BUG-7047-jellyfin-book-recheck-outlives-page.md) | ✅ | ✅ | 打开过书或漫画页后每次切回窗口都会问一遍 Jellyfin |
 | [BUG-7046](bugs/BUG-7046-shared-dir-movies-extras-unowned.md) | ✅ | ✅ | shared-dir-movies-extras-unowned |
 | [BUG-7045](bugs/BUG-7045-music-library-masthead-never-collapses.md) | ✅ | ✅ | music-library-masthead-never-collapses |
 | [BUG-7044](bugs/BUG-7044-jellyfin-mark-played-jumps-to-end.md) | ✅ | ✅ | 在 Jellyfin 上点「标为已播放」把本机跳到末尾 |
-| [BUG-7043](bugs/BUG-7043-develop-guards-red-after-0101-merges.md) | 🚧 | 🚧 | 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的 |
 | [BUG-7043](bugs/BUG-7043-gal-same-moment-callsite-duplicate-lines.md) | ✅ | ✅ | 同一系统绘字函数的两个调用点同时送来同一句，工作台每句出现两遍 |
-| [BUG-7043](bugs/BUG-7043-update-segment-timeout-drops-progress.md) | ✅ | ✅ | 更新下载中途网络卡一下，进度归零从头重下 |
 | [BUG-7042](bugs/BUG-7042-fingerprint-stop-before-join.md) | ✅ | ✅ | 互联 host 停机恰逢本机制卡查文件状态：制卡要的指纹计算被打断，停机还等它停下 |
 | [BUG-7041](bugs/BUG-7041-pdf-manga-rollback-deletes-restored-book.md) | ✅ | ✅ | 就地恢复的同名书被后续步骤失败的回滚删掉 |
 | [BUG-7040](bugs/BUG-7040-nested-flutter-test-wipes-running-assets.md) | ✅ | ✅ | nested-flutter-test-wipes-running-assets |
