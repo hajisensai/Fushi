@@ -469,6 +469,29 @@ void main() {
       expect((list.servers.length, probes(), changes), (0, 1, 0));
     });
 
+    test('登录后才新建 / 删掉的书籍库：重问即跟上；这次问不到沿用上次结论', () async {
+      server.hasBooks = false;
+      await SyncRepository(
+        db,
+      ).setJellyfinServers(<JellyfinServerConfig>[_config]);
+      final JellyfinBookServers list = open();
+      await pumpEventQueue();
+      expect(list.servers, isEmpty);
+
+      server.viewsStatus = HttpStatus.badGateway;
+      await list.recheck();
+      expect(list.servers, isEmpty, reason: '已知没有书的，离线时也不该冒出来');
+
+      server
+        ..viewsStatus = 200
+        ..hasBooks = true;
+      await list.recheck();
+      expect((list.servers.length, changes), (1, 1));
+      server.hasBooks = false;
+      await list.recheck();
+      expect((list.servers.length, changes), (0, 2));
+    });
+
     test('问不到的照列，不让有书的服务器凭空消失', () async {
       server.viewsStatus = HttpStatus.badGateway;
       await SyncRepository(
