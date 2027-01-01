@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' show DisplayFeature;
 
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';

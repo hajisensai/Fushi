@@ -183,19 +183,14 @@ class ReaderAudiobookListState extends State<ReaderAudiobookList>
     return top < pos.viewportDimension - pinned && top + row.size.height > 0;
   }
 
-  /// [body] 之前吸顶的头部有多高：那一段盖着列表，不算可视区。
+  /// [body] 之前吸顶的头部有多高：那一段盖着列表，不算可视区。揭示偏移停在吸顶头
+  /// 之下，所以它与 [body] 自己的起点之差就是这段高。
   static double _pinnedBefore(
     RenderAbstractViewport viewport,
     RenderSliver body,
-  ) {
-    RenderObject sliver = body;
-    while (sliver.parent != null && !identical(sliver.parent, viewport)) {
-      sliver = sliver.parent!;
-    }
-    return viewport is RenderViewportBase && sliver is RenderSliver
-        ? viewport.maxScrollObstructionExtentBefore(sliver)
-        : 0;
-  }
+  ) =>
+      body.constraints.precedingScrollExtent -
+      viewport.getOffsetToReveal(body, 0).offset;
 
   static double _clamp(ScrollPosition at, double offset) =>
       offset.clamp(at.minScrollExtent, at.maxScrollExtent);

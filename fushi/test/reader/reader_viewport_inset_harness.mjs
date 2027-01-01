@@ -60,6 +60,7 @@ const probe = `({
   first: fushiReader.getFirstVisibleCharOffset(), last: fushiReader.getLastVisibleCharOffset(),
   held: fushiReader.heldReadingAnchorCharOffset(), pending: fushiReader._reanchorPending === true,
   page: fushiReader.pageInfo ? JSON.stringify(fushiReader.pageInfo()) : null,
+  screens: (fushiReader.screens || []).length,
   screen: fushiReader.currentScreenIndex === undefined ? -1 : fushiReader.currentScreenIndex,
   scroll: fushiReader._readContinuousScroll ? fushiReader._readContinuousScroll() : 0,
   reflows: window.__reflows, err: window.__err || '' })`;
@@ -121,7 +122,11 @@ async function run(c) {
     const narrow = await toggle(NARROW);
     keepsAnchor(narrow, `narrow #${i}`);
     once(narrow, `narrow #${i}`);
-    if (i === 0 && narrow.last - narrow.first >= start.last - start.first) fail('the text area did not get smaller');
+    // VN: the start screen can be the short tail of a paragraph (font metrics decide), which fits a
+    // narrow screen whole; the chapter being cut into more screens is what shows the box shrank.
+    const smaller = c.viewMode === 'vn'
+      ? narrow.screens > start.screens : narrow.last - narrow.first < start.last - start.first;
+    if (i === 0 && !smaller) fail('the text area did not get smaller');
     const wide = await toggle(WIDE);
     samePlace(wide, `wide #${i}`);
     once(wide, `wide #${i}`);

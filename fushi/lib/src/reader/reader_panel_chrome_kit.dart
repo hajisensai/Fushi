@@ -395,20 +395,20 @@ class _ReaderPanelTabsState<T> extends State<ReaderPanelTabs<T>>
     final List<ReaderPanelTab<T>> tabs = widget.tabs;
     if (tabs.length < 2) return const SizedBox.shrink();
     final bool icons = widget.showIcons ?? tabs.length <= 3;
-    final bool scrollsItself = usesAppleControls(context);
-    Widget labelOf(ReaderPanelTab<T> tab) {
+    // [reveal] = 选中段挂上定位键，供外面的横滚区把它滚进可见区；自己会滚的分段只收
+    // 纯 Text，不挂。
+    Widget labelOf(ReaderPanelTab<T> tab, {required bool reveal}) {
       final Widget text = Text(
         tab.label,
         key: tab.key,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       );
-      // Apple 分段只收纯 Text。
-      if (scrollsItself || tab.value != widget.selected) return text;
+      if (!reveal || tab.value != widget.selected) return text;
       return KeyedSubtree(key: _selectedLabel, child: text);
     }
 
-    final Widget bar = FushiSegmentedButton<T>(
+    Widget bar({required bool reveal}) => FushiSegmentedButton<T>(
       key: const ValueKey<String>('reader_panel_tabs'),
       expandedInsets: EdgeInsets.zero,
       showSelectedIcon: false,
@@ -419,7 +419,7 @@ class _ReaderPanelTabsState<T> extends State<ReaderPanelTabs<T>>
             icon: icons && tab.icon != null
                 ? FushiIcon(tab.icon!, size: 18)
                 : null,
-            label: labelOf(tab),
+            label: labelOf(tab, reveal: reveal),
           ),
       ],
       selected: <T>{widget.selected},
@@ -431,20 +431,23 @@ class _ReaderPanelTabsState<T> extends State<ReaderPanelTabs<T>>
     );
     return Padding(
       padding: widget.padding,
-      child: scrollsItself
-          ? bar
-          : LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) =>
-                  HorizontalDragScrollable(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: _FillOrNatural(
-                        viewport: constraints.maxWidth,
-                        child: bar,
-                      ),
-                    ),
+      // 分段控件的形态按 usesAppleControls 分（与内容层同一判据）：Apple / Fushi 的
+      // 分段自己会滚，M3E 连接式按钮组在这里补上横滚。
+      child: FushiContentSkinSwitch(
+        apple: (_) => bar(reveal: false),
+        material: (_) => LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) =>
+              HorizontalDragScrollable(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _FillOrNatural(
+                    viewport: constraints.maxWidth,
+                    child: bar(reveal: true),
                   ),
-            ),
+                ),
+              ),
+        ),
+      ),
     );
   }
 }

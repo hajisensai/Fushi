@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, VariableDeclaration;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_settings_panel_harness.dart';
 
 /// 阅读设置面板的信息架构：标签页集合、打开落点、登记表的完整性。
@@ -145,28 +148,34 @@ void main() {
     });
 
     test('面板自绘行：每个 id 都登记了位置，面板也都画了', () {
-      final String ia = File(
+      final DartSource ia = DartSource.library(
         'lib/src/reader/reader_settings_ia.dart',
-      ).readAsStringSync();
+      );
       final String sheet = File(
         'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
       ).readAsStringSync();
-      final List<RegExpMatch> declared = RegExp(
-        r"static const String (\w+) =\s*'(panel\.[a-z_]+)';",
-      ).allMatches(ia).toList();
+      final List<VariableDeclaration> declared = <VariableDeclaration>[
+        for (final CompilationUnit unit in ia.units)
+          for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+            unit,
+          ))
+            if (ownerOf(v) == 'ReaderPanelItemIds') v,
+      ];
       expect(declared, isNotEmpty);
-      for (final RegExpMatch m in declared) {
+      for (final VariableDeclaration v in declared) {
+        final String name = declarationName(v)!;
+        final String id = stringValue(v.initializer!);
         expect(
           kReaderSettingsSections.any(
-            (ReaderSettingsSectionSpec s) => s.claims(m.group(2)!),
+            (ReaderSettingsSectionSpec s) => s.claims(id),
           ),
           isTrue,
-          reason: '${m.group(1)} 没有登记位置',
+          reason: '$name 没有登记位置',
         );
         expect(
           sheet,
-          contains('ReaderPanelItemIds.${m.group(1)},'),
-          reason: '面板没有画 ${m.group(1)}',
+          contains('ReaderPanelItemIds.$name,'),
+          reason: '面板没有画 $name',
         );
       }
     });

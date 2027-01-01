@@ -4049,44 +4049,54 @@ class _AdaptiveSettingsStepperGridRowState
         ? appleTextStyle(context, size: FushiAppleMetrics.of(context).titleSize)
         : Theme.of(context).textTheme.bodyLarge;
     final double columnGap = tokens.spacing.gap * 2;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal:
-            settingsAppleRowInset(context) ?? tokens.spacing.rowHorizontal,
-        vertical: tokens.spacing.gap / 2,
-      ),
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double cellNeed =
-              _widestLabel(
-                context,
-                DefaultTextStyle.of(context).style.merge(labelStyle),
-              ) +
-              4 +
-              _KeyboardStepper.widthOf(context, compact: true);
-          final int columns = constraints.maxWidth >= 2 * cellNeed + columnGap
-              ? 2
-              : 1;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (int i = 0; i < widget.cells.length; i += columns)
-                Row(
-                  children: <Widget>[
-                    Expanded(child: _cell(context, i, labelStyle)),
-                    if (columns == 2) ...<Widget>[
-                      SizedBox(width: columnGap),
-                      Expanded(
-                        child: i + 1 < widget.cells.length
-                            ? _cell(context, i + 1, labelStyle)
-                            : const SizedBox.shrink(),
-                      ),
+    final EdgeInsets padding = EdgeInsets.symmetric(
+      horizontal:
+          settingsAppleRowInset(context) ?? tokens.spacing.rowHorizontal,
+      vertical: tokens.spacing.gap / 2,
+    );
+    final double cellNeed =
+        _widestLabel(
+          context,
+          DefaultTextStyle.of(context).style.merge(labelStyle),
+        ) +
+        4 +
+        _KeyboardStepper.widthOf(context, compact: true);
+    // 列数按约束选（LayoutBuilder），固有尺寸在外层替它回答：舒展 = 两列，最窄 = 一列。
+    return FushiIntrinsicSize(
+      width: padding.horizontal + 2 * cellNeed + columnGap,
+      minWidth: padding.horizontal + cellNeed,
+      height:
+          padding.vertical +
+          ((widget.cells.length + 1) ~/ 2) * tokens.density.controlHeight,
+      answersDryLayout: false,
+      child: Padding(
+        padding: padding,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final int columns = constraints.maxWidth >= 2 * cellNeed + columnGap
+                ? 2
+                : 1;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (int i = 0; i < widget.cells.length; i += columns)
+                  Row(
+                    children: <Widget>[
+                      Expanded(child: _cell(context, i, labelStyle)),
+                      if (columns == 2) ...<Widget>[
+                        SizedBox(width: columnGap),
+                        Expanded(
+                          child: i + 1 < widget.cells.length
+                              ? _cell(context, i + 1, labelStyle)
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-            ],
-          );
-        },
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

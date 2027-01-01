@@ -4,13 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show kSettingsRowTitleMaxLines;
 import 'package:analyzer/dart/ast/ast.dart'
-    show
-        Expression,
-        ListLiteral,
-        MethodInvocation,
-        VariableDeclaration,
-        SimpleStringLiteral,
-        SwitchMember;
+    show Expression, SimpleStringLiteral, SwitchMember;
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';

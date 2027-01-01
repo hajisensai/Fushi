@@ -206,12 +206,6 @@ abstract final class DesignControls {
       'FushiCardControl 的 MD3 分支构造原 Card / Card.filled / Card.outlined',
     ),
     Allowance(
-      'fushi/lib/src/media/audiobook/audiobook_play_bar.dart',
-      'LinearProgressIndicator',
-      1,
-      _pending,
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       'IconButton',
       1,
