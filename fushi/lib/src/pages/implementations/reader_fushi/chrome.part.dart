@@ -1839,12 +1839,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool dock = _bottomSlotsHaveButtons;
     if (!audio && !dock) return 0;
     if (!_floatingToolbars) return _readerChromeHeight;
-    final _ReaderFloatingChromeStyle style = _ReaderFloatingChromeStyle.of(
-      context,
-    );
     double extent = kReaderFloatingBarMargin;
     if (audio) {
-      extent += style.miniPlayerExtent(_chromeTextScaler);
+      extent += audiobookMiniPlayerScaledExtent(textScaler: _chromeTextScaler);
     }
     if (dock) extent += kFushiFloatingToolbarExtent;
     if (audio && dock) extent += kFushiFloatingToolbarFabGap;
@@ -2307,6 +2304,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             skipActionSeconds: ReaderFushiSource.instance.skipActionSeconds,
             onOpenSettings: () =>
                 unawaited(_showAppearanceSheet(initialSubPage: 'audiobook')),
+            onOpenCueList: () => unawaited(_openAudiobookCues()),
             backgroundColor: _chromeSurfaceColor(),
             foregroundColor: _themeTextColor(),
             reversed: appModel.prefsRepo.reverseReaderBottomBar,
@@ -2626,6 +2624,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
+  /// 有声书面板的「字幕」页（贴边播放条的字幕列表键、歌词模式「更多」里的同名项）。
+  Future<void> _openAudiobookCues() =>
+      _openReaderPanel(_kReaderPanelAudiobook, audiobookCues: true);
+
   /// 打开（或原地切换到）[kind] 面板。
   ///
   /// 面板已开着 → 只改种类（[ReaderPanelController.switchTo]），路由不动、内容交叉淡入（约定「从一个切到
@@ -2639,11 +2641,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [navLanding]：导航面板直接落在哪一页（工具栏「书签」键 → 书签段；歌词模式
   /// 「进度跳转」键 → 「按字数跳转」所在的搜索页）。只作用于本次会话里**第一次**
   /// 构建的导航内容——用户随后在面板间切走再切回导航时按普通导航打开。面板已开着
-  /// 时只切种类，不改已建好的导航内容。
+  /// 时只切种类，不改已建好的导航内容。[audiobookCues]：有声书面板直接落在「字幕」页，
+  /// 同样只作用于第一次构建。
   Future<void> _openReaderPanel(
     String kind, {
     String? initialSettingsTab,
     _ReaderNavLanding navLanding = _ReaderNavLanding.contents,
+    bool audiobookCues = false,
   }) async {
     if (_settings == null || _controller == null || _session.book == null) {
       return;
@@ -2683,6 +2687,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           : List<Bookmark>.of(await _bookmarksForBook());
       if (!mounted) return;
       _ReaderNavLanding landingPending = navLanding;
+      bool cuesPending = audiobookCues;
       // 先挂豁免监听再交给面板 controller：换种类时先改豁免、再改停表（与合并前
       // 同一监听里的顺序一致）。
       notifier.addListener(onKindChanged);
@@ -2725,6 +2730,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
                     }
                     final _ReaderNavLanding pending = landingPending;
                     landingPending = _ReaderNavLanding.contents;
+                    return pending;
+                  },
+                  audiobookCues: () {
+                    if (current != _kReaderPanelAudiobook) return false;
+                    final bool pending = cuesPending;
+                    cuesPending = false;
                     return pending;
                   },
                   initialSettingsTab: initialSettingsTab,
@@ -2791,14 +2802,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 某一类面板的内容（外壳 / 页头由各自的 [ReaderSideSheet] 画）。
   ///
-  /// [navLanding] 在构建导航内容时问一次「这次直达哪一页」（一次性，见
-  /// [_openReaderPanel] 的 navLanding）。
+  /// [navLanding] / [audiobookCues] 在构建导航 / 有声书内容时问一次「这次直达哪一页」
+  /// （一次性，见 [_openReaderPanel]）。
   Widget _buildReaderPanelContent(
     String kind, {
     required List<FavoriteSentence> favorites,
     required FavoriteSentenceRepository favRepo,
     required List<Bookmark> bookmarks,
     required _ReaderNavLanding Function() navLanding,
+    required bool Function() audiobookCues,
     String? initialSettingsTab,
   }) {
     switch (kind) {
@@ -2820,6 +2832,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           favorites: favorites,
           favRepo: favRepo,
           bookmarks: bookmarks,
+          audiobookCues: audiobookCues(),
           presentation: ReaderQuickSettingsPresentation.audiobookPanel,
           initialSubPage: 'audiobook',
         );
@@ -2912,6 +2925,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     required List<Bookmark> bookmarks,
     required ReaderQuickSettingsPresentation presentation,
     _ReaderNavLanding navLanding = _ReaderNavLanding.contents,
+    bool audiobookCues = false,
     String? initialSubPage,
     String? initialSettingsTab,
   }) {
@@ -2923,6 +2937,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
     return ReaderQuickSettingsSheet(
       controller: _audiobook.controller,
+      openAudiobookCues: audiobookCues,
       toc: toc,
       nsfw: MediaNsfwTarget.book(widget.bookKey),
       coverPath: _session.coverFilePath,
@@ -3635,11 +3650,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  /// 悬浮工具栏样式的底部：有声书在场时一条 M3E 悬浮迷你播放条（当前句 + 波浪
-  /// 进度，点它展开有声书侧板）+ 旁边的形状变形播放 FAB；布局底栏槽位有按钮时
-  /// （手机出厂：导航 / 有声书 / 设置 / 统计）一条居中的悬浮工具栏（纯图标，名称
-  /// 进 tooltip / 语义；用户 2026-10-06「小说的底部栏文字也砍掉」）。两者都在时
-  /// 迷你条在上、工具栏 + FAB 在下（FAB 与工具栏配对，M3E 规范）；只有迷你条时 FAB 跟在迷你条右侧。
+  /// 悬浮工具栏样式的底部：有声书在场时一条悬浮迷你播放条（点它展开有声书面板）；布局
+  /// 底栏槽位有按钮时（手机出厂：导航 / 有声书 / 设置 / 统计）一条居中的悬浮工具栏
+  /// （纯图标，名称进 tooltip / 语义；用户 2026-10-06「小说的底部栏文字也砍掉」）。两者
+  /// 都在时迷你条在上、工具栏在下。
   ///
   /// 坐在状态行带之上（状态行照常贴屏底，不并进胶囊），左右与底部留
   /// [kReaderFloatingBarMargin]。歌词覆盖层在场时不画（它自带全套播放控件）。
@@ -3658,14 +3672,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool hasDock = dock.any((List<FushiToolbarItem> g) => g.isNotEmpty);
     if (ctrl == null && !hasDock) return const SizedBox.shrink();
     final FushiFloatingToolbarColors colors = _floatingToolbarColors();
-    // 播放键住在迷你条里（M3E 连接式按钮组的中间那颗形状变形 FAB），底部只有
-    // 这一颗播放键；Apple 形态同样放进条内。
-    final Widget? mini = ctrl == null
+    final Widget? player = ctrl == null
         ? null
         : AudiobookMiniPlayer(
             key: const ValueKey<String>('fushi_play_bar'),
             controller: ctrl,
-            showPlayButton: true,
             omitKeys: _audiobookKeysInBottomSlots(),
             coverPath: _session.coverFilePath,
             chapterLabel: _lyrics.mode ? null : _currentChapterLabel(),
@@ -3675,6 +3686,23 @@ extension _ReaderChrome on _ReaderFushiPageState {
             jumpMarks: _audioJumpMarks(),
             onOpenPanel: () =>
                 unawaited(_showAppearanceSheet(initialSubPage: 'audiobook')),
+          );
+    // 有声书面板自带全套播放控件，开着时迷你条让位；关掉或换成别的面板就回来。位置
+    // 照留，正文不重排。
+    final Widget? mini = player == null
+        ? null
+        : ValueListenableBuilder<String?>(
+            valueListenable: _panel.openKind,
+            child: player,
+            builder: (BuildContext context, String? kind, Widget? child) {
+              final bool visible = kind != _kReaderPanelAudiobook;
+              return FushiChromeReveal(
+                key: const ValueKey<String>('fushi_mini_player_reveal'),
+                visible: visible,
+                from: AxisDirection.down,
+                child: TickerMode(enabled: visible, child: child!),
+              );
+            },
           );
     Widget buildDock(BuildContext anchor) => FushiFloatingToolbar(
       key: const ValueKey<String>('fushi_reader_floating_dock'),
@@ -5358,7 +5386,6 @@ enum _ReaderNavLanding {
 @immutable
 class _ReaderFloatingChromeStyle implements FushiSkinStyle {
   const _ReaderFloatingChromeStyle({
-    required this.miniPlayerExtent,
     required this.paperTintAlpha,
     required this.paletteContainer,
   });
@@ -5367,30 +5394,15 @@ class _ReaderFloatingChromeStyle implements FushiSkinStyle {
       fushiStyleBySkin<_ReaderFloatingChromeStyle>(
         context,
         material: () => _ReaderFloatingChromeStyle(
-          miniPlayerExtent: (TextScaler scaler) =>
-              audiobookMiniPlayerScaledExtent(
-                baseExtent: kAudiobookMiniPlayerExpressiveMinHeight,
-                textScaler: scaler,
-              ),
           paperTintAlpha: 0.08,
           paletteContainer: (FushiReaderPalette palette) =>
               palette.chromeContainer,
         ),
         apple: () => _ReaderFloatingChromeStyle(
-          miniPlayerExtent: (TextScaler scaler) =>
-              audiobookMiniPlayerScaledExtent(
-                baseExtent: kFushiFloatingToolbarExtent,
-                textScaler: scaler,
-                expressive: false,
-              ),
           paperTintAlpha: 0.05,
           paletteContainer: (FushiReaderPalette _) => null,
         ),
       );
-
-  /// 迷你播放条在给定字号缩放下的实渲高：M3E 双行信息 + 波浪进度带，至少 74（8 + 52px FAB +
-  /// 14px 带）；Apple 单行信息，至少 64。
-  final double Function(TextScaler scaler) miniPlayerExtent;
 
   /// 胶囊底色 = 纸色上叠这一层正文色（M3E 8% / Apple 5%）。
   final double paperTintAlpha;

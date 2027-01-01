@@ -31,7 +31,6 @@ void main() {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: AudiobookMiniPlayer(
                     controller: controller,
-                    showPlayButton: true,
                     chapterLabel:
                         'A long chapter label that must fit on a phone',
                   ),
@@ -80,7 +79,6 @@ void main() {
             body: Center(
               child: AudiobookMiniPlayer(
                 controller: controller,
-                showPlayButton: true,
                 chapterLabel: 'Chapter',
               ),
             ),

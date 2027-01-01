@@ -1377,7 +1377,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         ReaderHeaderAction(
           icon: FushiIcons.subtitles,
           label: t.video_subtitle_list,
-          onPressed: () => unawaited(showAudiobookCueList(context, ctrl)),
+          onPressed: () => unawaited(_openAudiobookCues()),
         ),
       // 「跳转记录」是布局里的一颗歌词按钮（[LyricsControlItem.jumpHistory]，出厂
       // 在「更多」），不再另外追加，免得 ⋯ 里出现两条。

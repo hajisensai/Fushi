@@ -89,8 +89,8 @@ enum ReaderQuickSettingsPresentation {
   /// 是歌词模式切换。有声书不在这里（见 [audiobookPanel]）。
   sideSheetAppearance,
 
-  /// 桌面端居中「有声书」面板（Niratan Sasayaki 形态）：封面 + 书名 + 进度条 +
-  /// 播放控制，下接「资源 / 章节 / 设置」分段。
+  /// 「有声书」面板（[ReaderAudiobookPanel]）：正在播放、传输键与播放工具，下接
+  /// 「章节 / 字幕」列表，底部是音频与字幕来源。
   audiobookPanel,
 }
 
@@ -133,6 +133,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.resolveBookmarkPage,
     this.openBookmarks = false,
     this.openPositionJump = false,
+    this.openAudiobookCues = false,
     this.onAddBookmark,
     this.onDeleteBookmark,
     this.onEditBookmark,
@@ -241,6 +242,9 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// 打开即落在「搜索」页（「按字数跳转」段所在页；歌词模式的「进度跳转」键）。
   /// 与 [autofocusSearch] 不同：不聚焦搜索框（不弹软键盘）。
   final bool openPositionJump;
+
+  /// 有声书面板（[ReaderQuickSettingsPresentation.audiobookPanel]）直接落在「字幕」页。
+  final bool openAudiobookCues;
 
   /// 在当前页加书签并落库，返回带 id 的书签；拿不到位置时 null。为 null（书没有
   /// 稳定 uid）时整段书签不出现，「收藏」页只显示收藏句（旧形态）。
@@ -1541,6 +1545,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   Widget _buildAudiobookPanelInner() {
     return ReaderAudiobookPanel(
       controller: widget.controller,
+      openCues: widget.openAudiobookCues,
       toc: widget.toc,
       currentSection: widget.readerProgress?.$1,
       currentCharOffset: widget.readerCharOffset,

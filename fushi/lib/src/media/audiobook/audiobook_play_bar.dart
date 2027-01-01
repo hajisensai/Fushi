@@ -9,7 +9,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show fushiPlayKeyStyle;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
-import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpProgressMarks;
@@ -20,8 +19,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -41,6 +40,7 @@ class AudiobookPlayBar extends StatelessWidget {
   const AudiobookPlayBar({
     required this.controller,
     required this.onOpenSettings,
+    this.onOpenCueList,
     this.skipActionSeconds = 0,
     this.backgroundColor,
     this.foregroundColor,
@@ -88,6 +88,9 @@ class AudiobookPlayBar extends StatelessWidget {
   /// 用户点 ⚙ 设置按钮后触发。由 reader 页面侧注入，因为设置面板要
   /// 访问 WebView controller 才能 probe ttu 当前章节 / TOC、触发书签。
   final VoidCallback onOpenSettings;
+
+  /// 打开字幕列表；null 时条上没有那颗键。
+  final VoidCallback? onOpenCueList;
 
   /// 跟随键之前的可选尾部按钮（底栏槽位按钮并进播放条右端）。放不下时横向滚动。
   final Widget? trailing;
@@ -192,8 +195,7 @@ class AudiobookPlayBar extends StatelessWidget {
     // 时间与字幕跳转放进可横滚区，窄屏仍完整保留传输与跟随键。
     final bool hasJumps =
         controller.totalDuration > Duration.zero ||
-        controller.allBookCuesSnapshot.isNotEmpty ||
-        controller.chapterCueCount > 0;
+        (onOpenCueList != null && audiobookListCues(controller).isNotEmpty);
     final bool centerApart =
         center.isNotEmpty &&
         MediaQuery.sizeOf(context).width >= _kCenterSlotMinWidth;
@@ -217,7 +219,11 @@ class AudiobookPlayBar extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         if (!reversed) ?trailing,
-                        AudiobookJumpActions(controller: controller, color: fg),
+                        AudiobookJumpActions(
+                          controller: controller,
+                          onOpenCueList: onOpenCueList,
+                          color: fg,
+                        ),
                         if (reversed) ?trailing,
                       ],
                     )
@@ -305,42 +311,35 @@ class AudiobookPlayBar extends StatelessWidget {
 /// 按钮就没地方了。
 const double _kCenterSlotMinWidth = 600;
 
-/// 迷你播放器按钮行下方留给进度线的那条带子（高度）。拖动命中区正好占满它：再高
-/// 就会盖住按钮行的下沿，点按钮底边会变成跳转进度。
-const double _kMiniPlayerScrubBandHeight = 14;
+/// 迷你播放条的屏上高度；大字号时见 [audiobookMiniPlayerScaledExtent]。
+const double kAudiobookMiniPlayerHeight = 60;
 
-/// M3E 悬浮迷你播放条实渲最小高度：上内边距 8 + 52px 播放 FAB + 底部波浪进
-/// 度带 14 = 74px（此前写死 72 导致挤压态预留比实渲矮，压到正文末行）。
-const double kAudiobookMiniPlayerExpressiveMinHeight = 74;
+/// 迷你播放条的最大屏上宽度。
+const double kAudiobookMiniPlayerMaxWidth = 500;
 
-/// 迷你播放条在当前 [textScaler] 下的实渲预留高度（与 [AudiobookMiniPlayer]
-/// 排版同源，默认 1.0x 返回 [baseExtent]，系统大字号时同步扩容避免遮字）。
+/// 迷你播放条在 [textScaler] 下的屏上高度：两行字放大到装不下时跟着长高。条自己的
+/// 最小高与底部 chrome 的预留高都取这里。
 double audiobookMiniPlayerScaledExtent({
-  required double baseExtent,
   TextScaler textScaler = TextScaler.noScaling,
-  bool expressive = true,
-}) {
-  final double textDriven = expressive
-      ? textScaler.scale(14) * 1.45 +
-            textScaler.scale(11) * 1.45 +
-            8 +
-            8 +
-            _kMiniPlayerScrubBandHeight
-      : textScaler.scale(14) * 1.45 + 36;
-  return math.max(baseExtent, textDriven.ceilToDouble());
-}
+}) => math.max(
+  kAudiobookMiniPlayerHeight,
+  ((textScaler.scale(14) + textScaler.scale(11)) * 1.45 + 22).ceilToDouble(),
+);
 
 /// 迷你播放器底边的进度线：点一下 / 横向拖动 = 在全书时间轴上定位，松手才 seek。
-/// 命中区是按钮行下方的整条留白带（线只有 3px），拖动期间显示拖到的位置而不是播放位置。
+/// 命中区是按钮下方 [height] 高的那条留白（线只有 3 高），不盖住按钮；拖动期间显示
+/// 拖到的位置而不是播放位置。
 class _ScrubbableProgress extends StatefulWidget {
   const _ScrubbableProgress({
     required this.controller,
     required this.fraction,
+    required this.height,
     required this.child,
   });
 
   final AudiobookPlayerController controller;
   final double fraction;
+  final double height;
   final Widget Function(double shown) child;
 
   @override
@@ -378,13 +377,10 @@ class _ScrubbableProgressState extends State<_ScrubbableProgress> {
               _commit(_scrub ?? widget.fraction),
           onHorizontalDragCancel: () => setState(() => _scrub = null),
           child: SizedBox(
-            height: _kMiniPlayerScrubBandHeight,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: widget.child(_scrub ?? widget.fraction),
-              ),
+            height: widget.height,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: widget.child(_scrub ?? widget.fraction),
             ),
           ),
         );
@@ -586,16 +582,13 @@ typedef AudiobookSkipKey = ({
   );
 }
 
-/// M3 Expressive 悬浮迷你播放条（2026-10，工具栏样式 = 悬浮时阅读器底部用它取代
-/// 整宽 [AudiobookPlayBar]）。与 [FushiFloatingToolbar] 同一视觉：64 高全圆角胶囊 +
-/// 阴影，内容 `[上一句] [当前句 + 波浪进度] [下一句] [跟随]`；中间信息区可点
-/// （[onOpenPanel] = 展开有声书侧板）。播放键默认不在条里——它是条旁的 M3E 形状
-/// 变形 FAB（[AudiobookPlayFab]，圆 ↔ 圆角方），整块底部只有一颗播放键；
-/// [showPlayButton] 为 true 时（无 FAB 的调用方）放进条内。
+/// 悬浮迷你播放条（工具栏样式 = 悬浮时阅读器底部用它取代整宽 [AudiobookPlayBar]）：
+/// 封面、当前句 + 章名（点按 = [onOpenPanel] 展开有声书面板）、上一句 / 播放 / 下一句 /
+/// 跟随，底缘一条细进度线。高 [audiobookMiniPlayerScaledExtent]，宽不超过
+/// [kAudiobookMiniPlayerMaxWidth]。
 ///
-/// 进度：全书时间轴上的 [FushiWavyLinearProgress]，播放中波动、暂停收平成直线
-/// （[FushiWavyLinearProgress.waving]）。Apple 设计系统下胶囊是分组卡面 + 发丝描边，
-/// 进度是 3px 细线。
+/// 版式三种设计系统共用，只有配色分开：Fushi 是 primaryContainer 色块、播放键与进度线取
+/// primary；Apple 与墨水屏用悬浮工具栏的面与前景（Apple 的强调色另给播放键与线）。
 ///
 /// 上一句 / 下一句与 [AudiobookPlayBar] 同一实现（[audiobookSkipKeys]）：跟随
 /// 「跳转方式」（按句 / 按 N 秒），[invertSkip] 只换功能、箭头图标不动（#4543）。
@@ -605,7 +598,6 @@ class AudiobookMiniPlayer extends StatefulWidget {
     this.onOpenPanel,
     this.skipActionSeconds = 0,
     this.invertSkip = false,
-    this.showPlayButton = false,
     this.colors,
     this.tick = const Duration(milliseconds: 500),
     this.coverPath,
@@ -626,10 +618,9 @@ class AudiobookMiniPlayer extends StatefulWidget {
   final ({List<double> back, List<double> forward})? jumpMarks;
   final int skipActionSeconds;
   final bool invertSkip;
-  final bool showPlayButton;
   final FushiFloatingToolbarColors? colors;
 
-  /// 封面文件（M3E 形态下裁成四瓣 cookie 放在条左端）；null 画书本图标。
+  /// 封面文件；null 画书本图标。
   final String? coverPath;
 
   /// 当前章名（当前句下面一行小字）。
@@ -637,9 +628,6 @@ class AudiobookMiniPlayer extends StatefulWidget {
 
   /// 播放中进度刷新周期（控制器只在 cue / 播放态变化时 notify）。
   final Duration tick;
-
-  /// 条高（M3E 悬浮工具栏规格 64）。
-  static const double height = kFushiFloatingToolbarExtent;
 
   @override
   State<AudiobookMiniPlayer> createState() => _AudiobookMiniPlayerState();
@@ -649,12 +637,16 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     with StateResourceScope<AudiobookMiniPlayer> {
   Timer? _ticker;
 
+  /// 走时只推进度线，条的其余部分不跟着重建。
+  final FushiRowSignal _progressTick = FushiRowSignal();
+
   /// 所在子树的 [TickerMode]（被歌词覆盖层盖住 / 被别的路由盖住时为 false）。
   bool _tickerModeEnabled = true;
 
   @override
   void initState() {
     super.initState();
+    onTeardown(_progressTick.dispose);
     listenTo(widget.controller, _onController, slot: #controller);
   }
 
@@ -694,9 +686,7 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     final bool run = widget.controller.isPlaying && _tickerModeEnabled;
     if (run && _ticker == null) {
       _ticker = ownTimer(
-        Timer.periodic(widget.tick, (_) {
-          if (mounted) setState(() {});
-        }),
+        Timer.periodic(widget.tick, (_) => _progressTick.notify()),
         slot: #ticker,
       );
     } else if (!run) {
@@ -713,27 +703,37 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     return (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0);
   }
 
-  /// 进度线叠上跳转落点刻度（刻度比 3px 线高，上下溢出画，不改线占的高度）。
-  Widget _withJumpMarks(Widget progress) {
+  /// 底缘进度线，上面叠跳转落点刻度（比线高，往上画出去，不改线占的高度）。
+  Widget _progressLine(double fraction, Color color) {
     final ({List<double> back, List<double> forward})? marks = widget.jumpMarks;
-    if (marks == null || (marks.back.isEmpty && marks.forward.isEmpty)) {
-      return progress;
-    }
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
-        progress,
-        Positioned(
-          left: 0,
-          right: 0,
-          top: -4,
-          bottom: -4,
-          child: FushiJumpProgressMarks(
-            back: marks.back,
-            forward: marks.forward,
-            tickHeight: 11,
+        Align(
+          alignment: Alignment.bottomLeft,
+          heightFactor: 1,
+          child: FractionallySizedBox(
+            key: const ValueKey<String>('audiobook_mini_player_progress'),
+            widthFactor: fraction,
+            child: ColoredBox(
+              color: color,
+              child: const SizedBox(height: 3, width: double.infinity),
+            ),
           ),
         ),
+        if (marks != null &&
+            (marks.back.isNotEmpty || marks.forward.isNotEmpty))
+          Positioned(
+            left: 0,
+            right: 0,
+            top: -8,
+            bottom: 0,
+            child: FushiJumpProgressMarks(
+              back: marks.back,
+              forward: marks.forward,
+              tickHeight: 11,
+            ),
+          ),
       ],
     );
   }
@@ -747,231 +747,8 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
         invertSkip: widget.invertSkip,
       );
 
-  /// M3 Expressive 形态（Material 设计系统）：整条是饱和 primaryContainer 大圆角
-  /// 胶囊——左端四瓣 cookie 裁切的封面，中间当前句 + 章名小字（可点 = 展开侧板），
-  /// 右端连接式按钮组「上一句 / 播放（形状变形 FAB，按下回弹）/ 下一句」，按下的
-  /// 键变宽、邻键让出（[FushiButtonGroup]，弹簧）；全书进度是一条贴着胶囊底边的
-  /// 波浪线（播放中流动、暂停收平）。
-  Widget _buildExpressive(BuildContext context) {
-    final AudiobookPlayerController c = widget.controller;
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme cs = theme.colorScheme;
-    final Color bg = cs.primaryContainer;
-    final Color fg = cs.onPrimaryContainer;
-    final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
-    final ({AudiobookSkipKey left, AudiobookSkipKey right}) skipKeys =
-        _skipKeys();
-    final AudiobookSkipKey left = skipKeys.left;
-    final AudiobookSkipKey right = skipKeys.right;
-    final double fraction = _progressFraction;
-    final String cue = c.currentCue?.text.trim() ?? '';
-    final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
-    final String chapter = widget.chapterLabel?.trim() ?? '';
-    final String? coverPath = widget.coverPath;
-    final OutlinedBorder coverShape = MaterialShapeBorder(
-      shape: MaterialShapes.cookie4Sided,
-    );
-    final Widget cover = SizedBox.square(
-      dimension: 44,
-      child: coverPath == null
-          ? DecoratedBox(
-              decoration: ShapeDecoration(color: cs.primary, shape: coverShape),
-              child: Center(
-                child: FushiIcon(
-                  FushiIcons.audiobook,
-                  color: cs.onPrimary,
-                  size: 22,
-                ),
-              ),
-            )
-          : ClipPath(
-              clipper: ShapeBorderClipper(shape: coverShape),
-              child: Image(
-                image: resizedFileImage(
-                  File(coverPath),
-                  width: kMiniCoverDecodePixelWidth,
-                ),
-                key: const ValueKey<String>('audiobook_mini_player_cover'),
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => ColoredBox(color: cs.primary),
-              ),
-            ),
-    );
-    final Widget info = Expanded(
-      child: Semantics(
-        button: widget.onOpenPanel != null,
-        label: t.reader_mini_player_open,
-        child: InkWell(
-          key: const ValueKey<String>('audiobook_mini_player_open'),
-          borderRadius: const BorderRadius.all(Radius.circular(20)),
-          onTap: widget.onOpenPanel,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.short),
-                  switchInCurve: FushiMotion.enter,
-                  switchOutCurve: FushiMotion.exit,
-                  layoutBuilder: (Widget? current, List<Widget> previous) =>
-                      Stack(
-                        alignment: AlignmentDirectional.centerStart,
-                        children: <Widget>[
-                          ...previous,
-                          if (current != null) current,
-                        ],
-                      ),
-                  child: Text(
-                    label,
-                    key: ValueKey<String>('mini_cue_$label'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (chapter.isNotEmpty)
-                  Text(
-                    chapter,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: fg.withValues(alpha: 0.72),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    final List<Widget> transport = <Widget>[
-      if (_shows(AudiobookBarKey.previous))
-        _FocusableBarButton(
-          id: const FushiFocusId('audiobook_prev'),
-          icon: FushiIcon(left.icon),
-          iconSize: 26,
-          style: flat,
-          tooltip: left.tooltip,
-          onPressed: left.onPressed,
-        ),
-      if (_shows(AudiobookBarKey.playPause))
-        AudiobookPlayFab(controller: c, size: 52),
-      if (_shows(AudiobookBarKey.next))
-        _FocusableBarButton(
-          id: const FushiFocusId('audiobook_next'),
-          icon: FushiIcon(right.icon),
-          iconSize: 26,
-          style: flat,
-          tooltip: right.tooltip,
-          onPressed: right.onPressed,
-        ),
-    ];
-    return ConstrainedBox(
-      constraints: const BoxConstraints(
-        minHeight: kAudiobookMiniPlayerExpressiveMinHeight,
-      ),
-      child: FushiFloatingPill(
-        key: const ValueKey<String>('audiobook_mini_player'),
-        color: bg,
-        padding: EdgeInsets.zero,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(28)),
-        ),
-        child: Stack(
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                10,
-                8,
-                8,
-                _kMiniPlayerScrubBandHeight,
-              ),
-              child: Row(
-                children: <Widget>[
-                  cover,
-                  info,
-                  if (transport.isNotEmpty)
-                    FushiButtonGroup(spacing: 2, children: transport),
-                  if (_shows(AudiobookBarKey.follow))
-                    AudiobookFollowAudioButton(
-                      controller: c,
-                      foregroundColor: fg,
-                    ),
-                ],
-              ),
-            ),
-            Positioned(
-              left: 24,
-              right: 24,
-              bottom: 0,
-              child: _ScrubbableProgress(
-                controller: c,
-                fraction: fraction,
-                child: (double shown) => _withJumpMarks(
-                  FushiWavyLinearProgress(
-                    key: const ValueKey<String>(
-                      'audiobook_mini_player_progress',
-                    ),
-                    value: shown,
-                    waving: c.isPlaying,
-                    strokeWidth: 3,
-                    color: fg,
-                    trackColor: fg.withValues(alpha: 0.18),
-                    stopIndicatorColor: Colors.transparent,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
-  Widget build(BuildContext context) => FushiSkinSwitch(
-    apple: (BuildContext context) =>
-        _buildCompact(context, progressBar: _appleProgress),
-    material: (BuildContext context) => isEinkTheme(context)
-        ? _buildCompact(context, progressBar: _einkProgress)
-        : _buildExpressive(context),
-  );
-
-  /// Apple：系统细进度条（[FushiLinearProgressIndicator] 的 Apple 分支，全圆角
-  /// 强调色细轨、值变化平滑过渡）。
-  Widget _appleProgress(BuildContext context, double fraction, Color fg) =>
-      FushiLinearProgressIndicator(
-        value: fraction,
-        minHeight: 3,
-        color: appleColorsOf(context).accent,
-        backgroundColor: fg.withValues(alpha: 0.16),
-      );
-
-  /// 墨水屏：无动画的 Material 细条。
-  Widget _einkProgress(BuildContext context, double fraction, Color fg) =>
-      ClipRRect(
-        borderRadius: const BorderRadius.all(Radius.circular(2)),
-        child: LinearProgressIndicator(
-          value: fraction,
-          minHeight: 3,
-          color: fg,
-          backgroundColor: fg.withValues(alpha: 0.16),
-        ),
-      );
-
-  /// Apple 与墨水屏共用的紧凑迷你播放条，只有进度条 [progressBar] 各取一套。
-  Widget _buildCompact(
-    BuildContext context, {
-    required Widget Function(BuildContext context, double fraction, Color fg)
-    progressBar,
-  }) {
-    final AudiobookPlayerController c = widget.controller;
-    final ThemeData theme = Theme.of(context);
+  Widget build(BuildContext context) {
     final ({
       Color container,
       Color foreground,
@@ -979,21 +756,87 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
       Color selectedForeground,
     })
     palette = fushiFloatingToolbarPalette(context, colors: widget.colors);
-    final Color fg = palette.foreground;
+    return Align(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: kAudiobookMiniPlayerMaxWidth,
+          minHeight: audiobookMiniPlayerScaledExtent(
+            textScaler: MediaQuery.textScalerOf(context),
+          ),
+        ),
+        child: FushiSkinSwitch(
+          apple: (BuildContext context) => _buildBar(
+            context,
+            container: palette.container,
+            fg: palette.foreground,
+            accent: appleColorsOf(context).accent,
+            capsuleScale: 1,
+          ),
+          material: (BuildContext context) {
+            final ColorScheme cs = Theme.of(context).colorScheme;
+            final bool eink = isEinkTheme(context);
+            return _buildBar(
+              context,
+              container: eink ? palette.container : cs.primaryContainer,
+              fg: eink ? palette.foreground : cs.onPrimaryContainer,
+              accent: eink ? palette.foreground : cs.primary,
+              capsuleScale: kFushiFloatingCapsuleScale,
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// [capsuleScale] 是 [FushiFloatingPill] 对内容的整体缩放：下面按屏上尺寸写的数
+  /// （封面、圆角、进度线下的拖动带）都先除回去。
+  Widget _buildBar(
+    BuildContext context, {
+    required Color container,
+    required Color fg,
+    required Color accent,
+    required double capsuleScale,
+  }) {
+    final AudiobookPlayerController c = widget.controller;
+    final ThemeData theme = Theme.of(context);
     final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
     final ({AudiobookSkipKey left, AudiobookSkipKey right}) skipKeys =
         _skipKeys();
     final AudiobookSkipKey left = skipKeys.left;
     final AudiobookSkipKey right = skipKeys.right;
-    final double fraction = _progressFraction;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
-    final Widget progress = _withJumpMarks(progressBar(context, fraction, fg));
+    final String chapter = widget.chapterLabel?.trim() ?? '';
+    final String? coverPath = widget.coverPath;
+    final Widget coverFallback = ColoredBox(
+      color: fg.withValues(alpha: 0.12),
+      child: Center(
+        child: FushiIcon(FushiIcons.audiobook, color: fg, size: 20),
+      ),
+    );
+    final Widget cover = ClipRRect(
+      borderRadius: BorderRadius.all(Radius.circular(5 / capsuleScale)),
+      child: SizedBox(
+        width: 30 / capsuleScale,
+        height: 42 / capsuleScale,
+        child: coverPath == null
+            ? coverFallback
+            : Image(
+                image: resizedFileImage(
+                  File(coverPath),
+                  width: kMiniCoverDecodePixelWidth,
+                ),
+                key: const ValueKey<String>('audiobook_mini_player_cover'),
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => coverFallback,
+              ),
+      ),
+    );
     final Widget infoContent = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           AnimatedSwitcher(
@@ -1009,21 +852,28 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
               key: ValueKey<String>('mini_cue_$label'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(
+              style: theme.textTheme.titleSmall?.copyWith(
                 color: fg,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          progress,
+          if (chapter.isNotEmpty)
+            Text(
+              chapter,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: fg.withValues(alpha: 0.72),
+              ),
+            ),
         ],
       ),
     );
     const ValueKey<String> openKey = ValueKey<String>(
       'audiobook_mini_player_open',
     );
-    const BorderRadius openRadius = BorderRadius.all(Radius.circular(20));
+    const BorderRadius openRadius = BorderRadius.all(Radius.circular(14));
     final Widget info = Expanded(
       child: Semantics(
         button: widget.onOpenPanel != null,
@@ -1044,41 +894,84 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
         ),
       ),
     );
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: AudiobookMiniPlayer.height),
-      child: FushiFloatingPill(
-        key: const ValueKey<String>('audiobook_mini_player'),
-        color: palette.container,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          children: <Widget>[
-            // 与 MD3 版同一顺序（用户 2026-11-03）：字幕与进度条在左占满，上一句 /
-            // 播放 / 下一句成组在右。
-            info,
-            if (_shows(AudiobookBarKey.previous))
-              _FocusableBarButton(
-                id: const FushiFocusId('audiobook_prev'),
-                icon: FushiIcon(left.icon),
-                iconSize: 24,
-                style: flat,
-                tooltip: left.tooltip,
-                onPressed: left.onPressed,
-              ),
-            if (widget.showPlayButton && _shows(AudiobookBarKey.playPause))
-              AudiobookPlayFab(controller: c, size: 48),
-            if (_shows(AudiobookBarKey.next))
-              _FocusableBarButton(
-                id: const FushiFocusId('audiobook_next'),
-                icon: FushiIcon(right.icon),
-                iconSize: 24,
-                style: flat,
-                tooltip: right.tooltip,
-                onPressed: right.onPressed,
-              ),
-            if (_shows(AudiobookBarKey.follow))
-              AudiobookFollowAudioButton(controller: c, foregroundColor: fg),
-          ],
-        ),
+    final double screenHeight = audiobookMiniPlayerScaledExtent(
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    return FushiFloatingPill(
+      key: const ValueKey<String>('audiobook_mini_player'),
+      color: container,
+      padding: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(20 / capsuleScale)),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: <Widget>[
+                cover,
+                info,
+                if (_shows(AudiobookBarKey.previous))
+                  _FocusableBarButton(
+                    id: const FushiFocusId('audiobook_prev'),
+                    icon: FushiIcon(left.icon),
+                    iconSize: 24,
+                    style: flat,
+                    tooltip: left.tooltip,
+                    onPressed: left.onPressed,
+                  ),
+                if (_shows(AudiobookBarKey.playPause))
+                  _FocusableBarButton(
+                    key: const ValueKey<String>('audiobook_mini_player_play'),
+                    id: const FushiFocusId('audiobook_play'),
+                    semanticsIdentifier: 'fushi.reader.audiobook.play_fab',
+                    icon: FushiIcon(
+                      c.isPlaying ? FushiIcons.pause : FushiIcons.play,
+                      fill: 1,
+                    ),
+                    // 再大按钮就超过 48，底边会压进进度线的拖动带。
+                    iconSize: math.min(28 / capsuleScale, 32),
+                    color: accent,
+                    tooltip: c.isPlaying ? t.pause : t.play,
+                    onPressed: c.togglePlayPause,
+                  ),
+                if (_shows(AudiobookBarKey.next))
+                  _FocusableBarButton(
+                    id: const FushiFocusId('audiobook_next'),
+                    icon: FushiIcon(right.icon),
+                    iconSize: 24,
+                    style: flat,
+                    tooltip: right.tooltip,
+                    onPressed: right.onPressed,
+                  ),
+                if (_shows(AudiobookBarKey.follow))
+                  AudiobookFollowAudioButton(
+                    controller: c,
+                    foregroundColor: fg,
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: FushiRowSelector<double>(
+              changes: _progressTick,
+              select: () => _progressFraction,
+              builder: (BuildContext context, double fraction) =>
+                  _ScrubbableProgress(
+                    controller: c,
+                    fraction: fraction,
+                    // 48 高的按钮在条里居中，下面剩的这一条归进度线。
+                    height: (screenHeight / capsuleScale - 48) / 2,
+                    child: (double shown) => _progressLine(shown, accent),
+                  ),
+            ),
+          ),
+        ],
       ),
     );
   }
