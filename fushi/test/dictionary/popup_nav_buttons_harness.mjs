@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
+import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -25,7 +26,7 @@ const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
 // host：'doc' = app 内（文档自己滚），'shadow' = 扩展（带 zoom 的 shadow 宿主在滚）。
 // width / height 是弹窗的视觉尺寸（视口）。
 function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-m3e', entries = 3,
-  dicts = 3, lines = 14, on = true, pending = false, collapsed = [], prefs = {} }) {
+  dicts = 3, lines = 14, on = true, pending = false, collapsed = [], prefs = {}, idleDelay = 0 }) {
   const data = Array.from({ length: entries }, (_, i) => ({
     expression: `見出し${i}`, reading: `みだし${i}`, matched: `見出し${i}`,
     deinflectionTrace: [], frequencies: [], pitches: [], rules: '',
@@ -48,6 +49,7 @@ window.__calls = [];
 window.flutter_inappwebview = { callHandler(name, ...args) { window.__calls.push([name, args]); return Promise.resolve(null); } };
 window.popupNavButtons = ${on};
 window.collapseDictionaries = false;
+${idleDelay ? `window.requestIdleCallback = (fn) => setTimeout(() => fn({ didTimeout: true, timeRemaining: () => 0 }), ${idleDelay});` : ''}
 Object.assign(window, ${JSON.stringify(prefs)});
 window.collapsedDictionaryNames = ${JSON.stringify(collapsed)};
 ${host === 'doc' ? `document.documentElement.style.zoom = '${zoom}';` : `
@@ -69,7 +71,7 @@ ${HARNESS_FONT_READY}.then(() => window.renderPopup());
 }
 
 // 页面里跑的小工具。
-const TOOLS = `
+const TOOLS = `${HARNESS_POPUP_SETTLED}
 const w = window;
 const d = document;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -101,7 +103,7 @@ const topOf = (e) => Math.round(e.getBoundingClientRect().top);
 const headBottom = () => root().querySelector('.entry-header.is-active').getBoundingClientRect().bottom;
 const below = (e) => Math.round(e.getBoundingClientRect().top - headBottom());
 const wheel = () => scroller().dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, composed: true }));
-const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(250); };
+const ready = async (n) => { await popupSettled(root, n); await sleep(250); };
 `;
 const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
 
@@ -172,6 +174,8 @@ const checkJourney = (r) => {
 add('doc-journey', {}, JOURNEY, checkJourney);
 add('doc-zoom', { zoom: 1.5, width: 560 }, JOURNEY, checkJourney);
 add('shadow-journey', { host: 'shadow' }, JOURNEY, checkJourney);
+// 机器忙时空闲回调来得晚：尾批词条的预估高度要过一阵才换成真实高度，量尺寸要等它换完。
+add('shadow-late-idle', { host: 'shadow', idleDelay: 300 }, JOURNEY, checkJourney);
 add('shadow-zoom', { host: 'shadow', zoom: 1.25, width: 520 }, JOURNEY, checkJourney);
 
 const PRESENT = 'await ready(EN); return { has: !!bar(), spacer: !!root().querySelector(".fushi-nav-spacer"), errors: w.__errors };';

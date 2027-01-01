@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
+import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -55,18 +56,12 @@ ${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 
-const TOOLS = `
+const TOOLS = `${HARNESS_POPUP_SETTLED}
 const w = window;
 const d = document;
 const c = w.fushiCaret;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ready = async () => {
-  for (let i = 0; i < 300; i++) {
-    if (d.querySelectorAll('.entry').length === 2 && w._renderInProgress === false) { await sleep(200); return; }
-    await sleep(20);
-  }
-  throw new Error('timeout: render');
-};
+const ready = async () => { await popupSettled(() => d, 2); await sleep(200); };
 const glyph = (e) => e.dataset.mineGlyph;
 const at = () => {
   const e = c.el || (c.node && c.node.parentElement);
