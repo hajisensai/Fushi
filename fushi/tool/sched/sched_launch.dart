@@ -372,6 +372,58 @@ SchedReleased? _readReleasedRef(String toolDir) {
   }
 }
 
+/// How many of the changes of sched_generation.json on [kSchedReleasedRef]
+/// [schedFormerlyReleased] looks back over.
+const int kSchedFormerlyReleased = 60;
+
+/// Every scheduler that was the released one, newest first, as the history of
+/// [kSchedReleasedRef]'s sched_generation.json says; empty when it cannot be
+/// read. What [schedScope] goes by for a checkout that develop has left behind.
+///
+/// The newest record alone said "not released" of every checkout of develop as
+/// soon as the hash on develop changed: each got a scheduler of its own, whose
+/// small jobs share this machine with nobody else's (2027-01-01: one change
+/// within generation 116 at 08:37, seven private schedulers by 09:45).
+List<SchedReleased> schedFormerlyReleased(String toolDir) {
+  try {
+    final ProcessResult r = Process.runSync('git', <String>[
+      'log',
+      '--first-parent',
+      '-m',
+      '-p',
+      '-U20',
+      '--format=',
+      '-$kSchedFormerlyReleased',
+      kSchedReleasedRef,
+      '--',
+      './$kSchedGenerationFile',
+    ], workingDirectory: toolDir);
+    return r.exitCode == 0
+        ? schedReleasedOfLog('${r.stdout}')
+        : const <SchedReleased>[];
+  } on ProcessException {
+    return const <SchedReleased>[];
+  }
+}
+
+/// The records that `git log -p` with the whole file in each hunk shows, after
+/// each change, newest first.
+List<SchedReleased> schedReleasedOfLog(String log) {
+  final List<SchedReleased> out = <SchedReleased>[];
+  for (final String hunk in log.split(RegExp('^@@ .*\n', multiLine: true))) {
+    final SchedReleased? r = schedParseGenerationRecord(
+      hunk
+          .split('\n')
+          .takeWhile((String l) => !l.startsWith('diff --git '))
+          .where((String l) => l.startsWith(' ') || l.startsWith('+'))
+          .map((String l) => l.substring(1))
+          .join('\n'),
+    );
+    if (r != null) out.add(r);
+  }
+  return out;
+}
+
 /// A sched_generation.json's content, or null when it is not one.
 SchedReleased? schedParseGenerationRecord(String text) {
   try {
@@ -424,18 +476,21 @@ class SchedScope {
 ///    isolated already: its daemon serves nobody else).
 ///
 /// Shared, as a client only:
-///  - it was released, and there is a newer one by now;
+///  - it was released once ([schedFormerlyReleased]), and another one is by
+///    now, of a newer generation or of the same with other behaviour;
 ///  - [kSchedScopeEnv]=shared and an older generation than the released one,
 ///    which serves it as it is (local_gate.dart gateHeadUsesShared);
 ///  - no tool/ (nothing to build a daemon from).
 ///
 /// Private otherwise, [kSchedScopeEnv]=shared or not: a newer generation, the
-/// released one with other behaviour (two branches took the same number), or
+/// released one with behaviour that never was released (two branches took the
+/// same number), or
 /// nothing here that shows what is released. And with [kSchedScopeEnv]=private.
 SchedScope schedScope({
   Map<String, String>? environment,
   required String? toolDir,
   List<SchedReleasedSource> Function(String toolDir)? released,
+  List<SchedReleased> Function(String toolDir) formerly = schedFormerlyReleased,
   String Function(String toolDir) behaviourHash = schedBehaviourHash,
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
@@ -466,18 +521,27 @@ SchedScope schedScope({
           'origin develop)';
     } else {
       final String mine = behaviourHash(toolDir);
-      final bool was = sources.any(
-        (SchedReleasedSource s) =>
-            s.record.generation == kSchedGeneration &&
-            (s.toolDir == null || s.record.behaviourHash == mine),
-      );
+      bool isMine(SchedReleased r) =>
+          r.generation == kSchedGeneration && r.behaviourHash == mine;
+      // An export of the released one vouches for itself.
+      final bool leads =
+          newest.generation == kSchedGeneration &&
+          sources.any(
+            (SchedReleasedSource s) => s.toolDir == null || isMine(s.record),
+          );
+      final bool was =
+          leads ||
+          sources.any((SchedReleasedSource s) => isMine(s.record)) ||
+          <String>{
+            for (final SchedReleasedSource s in sources) ?s.toolDir,
+          }.any((String dir) => formerly(dir).any(isMine));
       if (was) {
-        final bool leads = newest.generation == kSchedGeneration;
         return shared(
           'the released scheduler (generation $kSchedGeneration, behaviour '
           '$mine, as $kSchedReleasedRef records)'
           '${leads ? '' : ', since then followed by generation '
-                    '${newest.generation}'}',
+                    '${newest.generation}, behaviour '
+                    '${newest.behaviourHash}'}',
           leads: leads,
         );
       }
@@ -491,7 +555,10 @@ SchedScope schedScope({
           'this checkout\'s scheduler (generation $kSchedGeneration, '
           'behaviour $mine) is not the released one (generation '
           '${newest.generation}, behaviour ${newest.behaviourHash} on '
-          '$kSchedReleasedRef)';
+          '$kSchedReleasedRef) and never was: it has changes of its own'
+          '${kSchedGeneration < newest.generation ? ', to an old one. '
+                    'To be served with everybody else: git fetch origin '
+                    'develop && git merge origin/develop' : ''}';
     }
     if (asked == 'shared') {
       whyPrivate =

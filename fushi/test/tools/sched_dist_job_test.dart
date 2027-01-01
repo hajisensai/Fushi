@@ -703,6 +703,74 @@ void main() {
   });
 
   group('test jobs', () {
+    test('code that does not compile ends the job at the second suite that '
+        'says so; a gate waits for every suite (2027-01-01: 389 machine '
+        'minutes for one line)', () async {
+      makeRepo();
+      String failed(String suite) => jsonEncode(<String, Object?>{
+        'type': 'error',
+        'testID': 1,
+        'isFailure': false,
+        'error':
+            'Failed to load "/w/$suite":\nCompilation failed for '
+            "testPath=/w/$suite: lib/x.dart:7:3: Error: Expected ';'.\n",
+      });
+      FakeClient client() => FakeClient((FakeHandle h) {
+        final List<int> ids = h.unitIds;
+        for (int i = 0; i < 2; i++) {
+          h.emit(
+            SchedRemoteStarted(
+              task: 't$i',
+              node: 'cloud-$i',
+              slot: 0,
+              units: ids.skip(i * 2).take(2).toList(),
+            ),
+          );
+        }
+        h
+          ..emit(SchedRemoteLine('t0', failed('test/a_test.dart')))
+          ..emit(SchedRemoteLine('t1', failed('test/c_test.dart')));
+      });
+      final FakeClient c = client();
+      expect(await runTest(c, spec()), kHeavyRedExit);
+      expect(c.handles.single.cancelled, isTrue, reason: 'nothing runs on');
+      expect(
+        printed.last,
+        allOf(
+          startsWith('DIST TEST VERDICT: FAILED - the code does not compile'),
+          contains("lib/x.dart:7:3: Error: Expected ';'."),
+          contains('stopped after 0 of 4'),
+        ),
+      );
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'lost',
+        'lost',
+      ]);
+
+      final FakeClient gate = client();
+      await expectLater(
+        runSchedTestJob(
+          gate,
+          SchedTestJobSpec(
+            repoRoot: repo,
+            package: 'packages/demo',
+            localBookMb: 4000,
+            localCapMb: 8000,
+            label: 'flutter test (demo)',
+            outputDir: '$repo/run',
+            priority: SchedPriority.gate,
+          ),
+          out: printed.add,
+          err: printed.add,
+          local: FakeLocal(),
+          source: fakeSource,
+        ).timeout(const Duration(milliseconds: 300)),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(gate.handles.single.cancelled, isFalse);
+      gate.handles.single.emit(const SchedJobEnded(SchedJobCancelled()));
+    });
+
     test('local batches are worktree-exclusive, held under the worktree '
         'lock (2026-11-30: they were neither)', () async {
       makeRepo();

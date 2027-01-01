@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../test_flow/compile_break.dart';
 import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_node_fault.dart';
 import '../test_flow/dist_plan.dart';
@@ -1420,6 +1421,7 @@ class _TestJob {
         );
       case SchedRemoteLine():
         _remote[e.task]?.lines.add(e.line);
+        _watchCompile(e.line);
       case SchedNote():
         log.say(e.text);
       case SchedRemoteDone():
@@ -1433,6 +1435,42 @@ class _TestJob {
       case SchedJobEnded():
         unawaited(_ended(e.reason));
     }
+  }
+
+  final CompileBreakWatch _compile = CompileBreakWatch();
+
+  /// Ends the job at the first line that several of its suites fail to compile
+  /// at: the others would each compile the app to say the same. Not for a
+  /// merge gate or a CI shard, which look at each suite's own result.
+  void _watchCompile(String line) {
+    if (_over ||
+        spec.priority == SchedPriority.gate ||
+        spec.assistHosted ||
+        spec.watchGreen ||
+        spec.asHosted) {
+      return;
+    }
+    final CompileBreak? found = _compile.addLine(line);
+    if (found == null) return;
+    _over = true;
+    final int passed = _results.fold<int>(
+      0,
+      (int n, DistBatchResult r) => n + _passedIn(r).length,
+    );
+    _handle.cancel();
+    unawaited(
+      _stopLocal().then((_) {
+        _journalLost();
+        log.say(
+          'DIST TEST VERDICT: FAILED - the code does not compile: $found\n'
+          '${found.suites.length} suites failed there and every other one that '
+          'uses it would: stopped after $passed of ${plan.units.length} '
+          'suite(s) passed, the rest was not run. Fix that line and run the '
+          'same command again',
+        );
+        _end.complete(kHeavyRedExit);
+      }),
+    );
   }
 
   /// A remote batch with no verdict: journaled now; its units are the
@@ -1629,6 +1667,7 @@ class _TestJob {
         environment: <String, String>{...g.childEnvironment, ...held},
         timeout: _timeout(files, weight),
         stderrLog: stderrLog,
+        onLine: _watchCompile,
       );
     }
 
