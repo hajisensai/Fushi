@@ -83,12 +83,18 @@ void main() {
     }
   });
 
-  test('chapters the old parser threw on still throw; images skips them', () {
-    // package:html 的数字字符引用走 int.parse，超出 64 位就抛 FormatException。
-    const List<String> throwing = <String>[
+  test('解析不了的一章按空章算，不让整本书的导入 / 搜索 / 插图列表失败', () {
+    // 扫描器对超出 64 位的数字字符引用、超过解析上限的标签都报失败。
+    final StringBuffer hostile = StringBuffer('<body><p>');
+    for (int i = 0; i < 40; i++) {
+      hostile.write("<font color='${'x' * 2000}$i'>");
+    }
+    hostile.write('</p>${'<p>a</p>' * 20000}');
+    final List<String> throwing = <String>[
       '<p>&#99999999999999999999;</p>',
       '<p>&#x8000000000000000;</p>',
       '<p title="&#99999999999999999999;">x</p>',
+      hostile.toString(),
     ];
     final EpubBook book = EpubBook(
       title: 't',
@@ -109,11 +115,11 @@ void main() {
       ],
     );
     for (int i = 0; i < throwing.length; i++) {
-      expect(() => book.chapterPlainText(i), throwsFormatException);
-      expect(() => book.chapterCharacterCount(i), throwsFormatException);
-      expect(() => book.chapterSearchText(i), throwsFormatException);
+      expect(book.chapterPlainText(i), '');
+      expect(book.chapterCharacterCount(i), 0);
+      expect(book.chapterSearchText(i), '');
     }
-    expect(book.chapterPlainText(3), '本文');
+    expect(book.chapterPlainText(throwing.length), '本文');
     expect(
       <String>[for (final EpubImageRef r in book.images) r.src],
       <String>['OEBPS/a.jpg'],
