@@ -114,6 +114,7 @@ WidgetGoalsInput buildStudyGoalsInput({
   required Iterable<StatFact> daily,
   required StatWindow window,
   required Map<String, int> minedByDay,
+  Map<String, DateTime> completedBooks = const <String, DateTime>{},
   WidgetImmersionInput Function(
     StudyGoalLanguageScope scope,
     WidgetImmersionInput Function() compute,
@@ -131,13 +132,46 @@ WidgetGoalsInput buildStudyGoalsInput({
     return rememberImmersion?.call(scope, compute) ?? compute();
   }
 
+  // 只按目标要的语言分桶。读完标记不经过沉浸量的 112 天窗口，
+  // 以所用配置的日界落键，保留跨月、跨年的近期柱条和小组件翻日所需数据。
+  final Map<String?, StudyGoalLanguageScope> bookScopes =
+      <String?, StudyGoalLanguageScope>{
+        for (final String? language in <String?>{
+          for (final StudyGoal g in goals)
+            if (g.metric == StudyGoalId.booksCompleted) g.language,
+        })
+          language: studyGoalScopeFor(
+            language,
+            prefs,
+            mediaLanguages: mediaLanguages,
+          ),
+      };
+  final Map<String?, Map<String, int>> booksByDay = <String?, Map<String, int>>{
+    for (final String? language in bookScopes.keys) language: <String, int>{},
+  };
+  if (bookScopes.isNotEmpty) {
+    completedBooks.forEach((String key, DateTime at) {
+      final String day = window.calendar.dateKeyOf(at.toLocal());
+      bookScopes.forEach((String? language, StudyGoalLanguageScope scope) {
+        if (scope.includesMediaKey(key)) {
+          booksByDay[language]!.update(
+            day,
+            (int n) => n + 1,
+            ifAbsent: () => 1,
+          );
+        }
+      });
+    });
+  }
   return WidgetGoalsInput(
+    booksByDay: booksByDay,
     calendar: window.calendar,
     goals: goals,
     languageImmersion: <String, WidgetImmersionInput>{
       for (final String language in <String>{
         for (final StudyGoal g in goals)
-          if (g.language != null) g.language!,
+          if (g.language != null && g.metric != StudyGoalId.booksCompleted)
+            g.language!,
       })
         language: immersionOf(
           studyGoalScopeFor(language, prefs, mediaLanguages: mediaLanguages),
@@ -268,10 +302,41 @@ String studyGoalStatusLabel(StudyGoalProgress g, {String? languageTag}) {
           : '+${amount(g.excess)}';
     case StudyGoalState.notStarted:
     case StudyGoalState.inProgress:
+      if (g.id == StudyGoalId.booksCompleted) {
+        final String left = t.study_goal_status_left(
+          amount: _bookAmount(g.remaining),
+        );
+        final String pace = _bookPace(g);
+        return pace.isEmpty ? left : '$left · $pace';
+      }
       return t.study_goal_status_left(
         amount: amount(g.remaining, roundUp: true),
       );
   }
+}
+
+String _bookUnit(num n) =>
+    n == 1 ? t.study_goal_unit_book : t.study_goal_unit_books;
+
+String _bookAmount(int n) =>
+    '${NumberFormat.decimalPattern(LocaleSettings.currentLocale.languageTag).format(n)} ${_bookUnit(n)}';
+
+String _bookPair(StudyGoalProgress g) =>
+    '${NumberFormat.decimalPattern(LocaleSettings.currentLocale.languageTag).format(g.value)} / ${_bookAmount(g.target)}';
+
+String studyGoalBookProgressLabel(StudyGoalProgress g) =>
+    '${_bookPair(g)} (${g.percent}%)';
+
+/// 剩余速度是参考值，不是向上取整的每日任务。
+String _bookPace(StudyGoalProgress g) {
+  if (g.remaining <= 0 || g.periodDaysLeft <= 0) return '';
+  final int interval = (g.periodDaysLeft / g.remaining).round();
+  if (interval > 1) return t.study_goal_book_interval(days: interval);
+  final double rate = (10 * g.remaining / g.periodDaysLeft).round() / 10;
+  final String number = (NumberFormat.decimalPattern(
+    LocaleSettings.currentLocale.languageTag,
+  )..maximumFractionDigits = 1).format(rate);
+  return t.study_goal_target_per_day(unit: '$number ${_bookUnit(rate)}');
 }
 
 /// 一条进度的全部紧凑文案（[StudyGoalCompactText]）：系统小组件的格子与设置行共用。
@@ -322,7 +387,9 @@ StudyGoalCompactText studyGoalCompactText(
     todayLine: today?.line ?? '',
     todayShort: today?.short ?? '',
     periodLine: today?.periodLine ?? '',
-    pace: today?.pace ?? '',
+    pace: goal.metric == StudyGoalId.booksCompleted
+        ? _bookPace(g)
+        : today?.pace ?? '',
     daysLeft: today?.daysLeft ?? '',
   );
 }
@@ -416,6 +483,7 @@ String studyGoalMetricLabel(
   StudyGoalId metric, {
   StudyGoalUnit unit = StudyGoalUnit.chars,
 }) => switch (metric) {
+  StudyGoalId.booksCompleted => t.study_goal_books_completed,
   StudyGoalId.total => t.widget_settings_goal_total,
   StudyGoalId.reading => t.widget_label_reading,
   StudyGoalId.listening => t.widget_label_listening,
@@ -433,6 +501,7 @@ String studyGoalMetricShortLabel(
   StudyGoalId metric, {
   StudyGoalUnit unit = StudyGoalUnit.chars,
 }) => switch (metric) {
+  StudyGoalId.booksCompleted => t.study_goal_metric_short_books,
   StudyGoalId.total => t.study_goal_metric_short_total,
   StudyGoalId.reading => t.widget_label_reading,
   StudyGoalId.listening => t.widget_label_listening,
@@ -468,6 +537,7 @@ String studyGoalLabel(
     StudyGoalPeriod.daily => metric,
     StudyGoalPeriod.weekly => t.study_goal_label_weekly(metric: metric),
     StudyGoalPeriod.monthly => t.study_goal_label_monthly(metric: metric),
+    StudyGoalPeriod.yearly => t.study_goal_label_yearly(metric: metric),
   };
   final String? language = goal.language;
   final String label = language == null
@@ -491,6 +561,7 @@ String studyGoalShortLabel(
     StudyGoalPeriod.daily => metric,
     StudyGoalPeriod.weekly => t.study_goal_label_short_weekly(metric: metric),
     StudyGoalPeriod.monthly => t.study_goal_label_short_monthly(metric: metric),
+    StudyGoalPeriod.yearly => t.study_goal_label_short_yearly(metric: metric),
   };
   final String? language = goal.language;
   final String label = language == null
@@ -504,6 +575,7 @@ String studyGoalPeriodLabel(StudyGoalPeriod period) => switch (period) {
   StudyGoalPeriod.daily => t.stat_goal_period_daily,
   StudyGoalPeriod.weekly => t.stat_goal_period_weekly,
   StudyGoalPeriod.monthly => t.stat_goal_period_monthly,
+  StudyGoalPeriod.yearly => t.stat_goal_period_yearly,
 };
 
 /// 周期的短名（「日」「周」「月」，「语言目标」格的环下标签）。
@@ -511,6 +583,7 @@ String studyGoalPeriodShortLabel(StudyGoalPeriod period) => switch (period) {
   StudyGoalPeriod.daily => t.study_goal_period_short_daily,
   StudyGoalPeriod.weekly => t.study_goal_period_short_weekly,
   StudyGoalPeriod.monthly => t.study_goal_period_short_monthly,
+  StudyGoalPeriod.yearly => t.study_goal_period_short_yearly,
 };
 
 /// 周期的缩写（「周」「月」；英文 Wk / Mo），跟在度量短名后面：「字数 · 周」。
@@ -518,6 +591,7 @@ String studyGoalPeriodAbbrLabel(StudyGoalPeriod period) => switch (period) {
   StudyGoalPeriod.daily => t.study_goal_period_abbr_daily,
   StudyGoalPeriod.weekly => t.study_goal_period_abbr_weekly,
   StudyGoalPeriod.monthly => t.study_goal_period_abbr_monthly,
+  StudyGoalPeriod.yearly => t.study_goal_period_abbr_yearly,
 };
 
 /// 语言名；null = 「全部语言」。
@@ -556,6 +630,7 @@ String studyGoalTargetLabel(StudyGoal goal) {
 /// 数量的单位文案（「字」「词」「张」；时长为 null，[formatStatTime] 自带单位）。
 String? studyGoalUnitLabel(StudyGoalId metric, StudyGoalUnit unit) {
   if (metric.isTime) return null;
+  if (metric == StudyGoalId.booksCompleted) return t.study_goal_unit_books;
   if (metric == StudyGoalId.chars) {
     return switch (unit) {
       StudyGoalUnit.chars => t.stat_goal_unit_chars,
@@ -568,6 +643,7 @@ String? studyGoalUnitLabel(StudyGoalId metric, StudyGoalUnit unit) {
 /// 一个目标的进度文案「已完成 / 目标」。数量类单位只写一次（「4,200 / 5,000 字」），
 /// 窄格里也放得下。
 String studyGoalValueLabel(StudyGoalProgress g, WidgetGoalsInput input) {
+  if (g.id == StudyGoalId.booksCompleted) return _bookPair(g);
   if (g.id.isTime) {
     return '${formatStatTime(g.value)} / ${formatStatTime(g.target)}';
   }
@@ -588,7 +664,9 @@ String studyGoalValueLabel(StudyGoalProgress g, WidgetGoalsInput input) {
   if (g.id.isTime) return (value: formatStatTime(g.value), unit: null);
   return (
     value: formatStatCharsAxis(g.value),
-    unit: studyGoalUnitLabel(g.id, input.unitOf(g.goal)),
+    unit: g.id == StudyGoalId.booksCompleted
+        ? _bookUnit(g.target)
+        : studyGoalUnitLabel(g.id, input.unitOf(g.goal)),
   );
 }
 
@@ -604,7 +682,8 @@ int? studyGoalRecentDailyAverage({
   required StatWindow window,
   int days = 7,
 }) {
-  if (!metric.languageScoped) return null;
+  if (!metric.languageScoped || metric == StudyGoalId.booksCompleted)
+    return null;
   final StudyGoalLanguageScope scope = studyGoalScopeFor(
     language,
     prefs,
@@ -626,7 +705,9 @@ int? studyGoalRecentDailyAverage({
         category == WidgetImmersionCategory.listening ? f.ms : 0,
       StudyGoalId.watching =>
         category == WidgetImmersionCategory.watching ? f.ms : 0,
-      StudyGoalId.reviews || StudyGoalId.mined => 0,
+      StudyGoalId.booksCompleted ||
+      StudyGoalId.reviews ||
+      StudyGoalId.mined => 0,
     };
   }
   return total ~/ days;
@@ -643,12 +724,26 @@ List<int> studyGoalPresetsFor(
   String? language,
   StudyGoalUnit? unit,
 }) {
+  if (!metric.supportedPeriods.contains(period)) {
+    throw ArgumentError.value(
+      period,
+      'period',
+      'Unsupported period for ${metric.wire}',
+    );
+  }
   List<int> scaled(List<int> daily) => switch (period) {
     StudyGoalPeriod.daily => daily,
     StudyGoalPeriod.weekly => <int>[for (final int d in daily) d * 7],
     StudyGoalPeriod.monthly => <int>[for (final int d in daily) d * 30],
+    StudyGoalPeriod.yearly => throw StateError(
+      'Yearly counts have their own presets',
+    ),
   };
   return switch (metric) {
+    StudyGoalId.booksCompleted =>
+      period == StudyGoalPeriod.yearly
+          ? const <int>[12, 24, 30, 52]
+          : const <int>[1, 2, 3, 5],
     StudyGoalId.chars => switch (period) {
       StudyGoalPeriod.weekly => studyGoalWeeklyPresetsFor(language, unit: unit),
       _ => scaled(studyGoalDailyPresetsFor(language, unit: unit)),
@@ -660,6 +755,7 @@ List<int> studyGoalPresetsFor(
       StudyGoalPeriod.daily => const <int>[15, 30, 60, 120],
       StudyGoalPeriod.weekly => const <int>[120, 300, 600, 900],
       StudyGoalPeriod.monthly => const <int>[600, 1200, 2400, 3600],
+      StudyGoalPeriod.yearly => throw StateError('No yearly time goals'),
     },
     StudyGoalId.reviews => scaled(const <int>[50, 100, 150, 200]),
     StudyGoalId.mined => scaled(const <int>[5, 10, 20, 30]),
@@ -736,9 +832,15 @@ List<StudyGoalRingSlot> studyGoalRingSlots(
   for (final StudyGoalProgress g in ordered) {
     perPeriod.update(g.goal.period, (int n) => n + 1, ifAbsent: () => 1);
   }
+  // 有读完目标时只排实际目标，超过三条由首页分页；旧布局仍是日、周、月三环。
+  if (ordered.any(
+    (StudyGoalProgress g) => g.id == StudyGoalId.booksCompleted,
+  )) {
+    return studyGoalPickedRingSlots(ordered, input);
+  }
   if (perPeriod.values.every((int n) => n <= 1)) {
     return <StudyGoalRingSlot>[
-      for (final StudyGoalPeriod period in StudyGoalPeriod.values)
+      for (final StudyGoalPeriod period in StudyGoalId.chars.supportedPeriods)
         () {
           final StudyGoalProgress? g = ordered
               .where((StudyGoalProgress p) => p.goal.period == period)
@@ -806,7 +908,7 @@ List<StudyGoalRingSlot> studyGoalPickedRingSlots(
           g.goal.metric,
           unit: input.unitOf(g.goal),
         );
-        if (!onePeriod) {
+        if (!onePeriod || g.id == StudyGoalId.booksCompleted) {
           caption = '$caption · ${studyGoalPeriodAbbrLabel(g.goal.period)}';
         }
         if (!oneLanguage) {

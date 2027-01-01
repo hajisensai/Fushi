@@ -275,7 +275,7 @@
   "settings_study_goals_group_count": "$count objectifs",
   "settings_study_goals_group_count_one": "$count objectif",
   "settings_study_goals_group_expand": "Afficher les objectifs : $language",
-  "settings_study_goals_list_hint": "Chaque objectif compte une chose par jour, semaine ou mois, pour toutes les langues ou une seule.",
+  "settings_study_goals_list_hint": "Fixez un objectif mensuel ou annuel de livres. Les autres objectifs peuvent être quotidiens, hebdomadaires ou mensuels.",
   "settings_study_goals_main_first": "Premier objectif",
   "settings_study_goals_no_language": "Sans langue associée",
   "settings_study_goals_row_active_days": "Uniquement : $days",

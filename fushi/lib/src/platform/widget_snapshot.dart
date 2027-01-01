@@ -418,6 +418,7 @@ class WidgetGoalsInput {
     this.goals = const <StudyGoal>[],
     this.languageImmersion = const <String, WidgetImmersionInput>{},
     this.minedByDay = const <String, int>{},
+    this.booksByDay = const <String?, Map<String, int>>{},
     this.unitChoice = StudyGoalUnitChoice.auto,
     this.labelOf,
     this.formatWords,
@@ -438,6 +439,9 @@ class WidgetGoalsInput {
 
   /// 统计日 key → 当天制卡数（`mining_statistics`，覆盖到月窗口）。
   final Map<String, int> minedByDay;
+
+  /// 目标语言（null = 全部）→ 统计日 → 读完本数。与热力图、制卡的截断窗口无关。
+  final Map<String?, Map<String, int>> booksByDay;
 
   /// 文字目标单位（全局）：auto = 按目标语言。
   final StudyGoalUnitChoice unitChoice;
@@ -1239,7 +1243,8 @@ class StudyGoalProgress {
   final List<StudyGoalDay> days;
 
   /// 周 / 月目标：要按天摊「今日份额」。
-  bool get splitsPeriod => goal.period != StudyGoalPeriod.daily;
+  bool get splitsPeriod =>
+      goal.period != StudyGoalPeriod.daily && id != StudyGoalId.booksCompleted;
 
   /// 周期目标已达成（周 / 月目标今天不用再做）。
   bool get periodReached => target > 0 && value >= target;
@@ -1492,6 +1497,12 @@ int studyGoalNumerator({
       day,
       goals.calendar,
     ),
+    StudyGoalId.booksCompleted => _sumWindow(
+      goals.booksByDay[goal.language] ?? const <String, int>{},
+      goal.period,
+      day,
+      goals.calendar,
+    ),
     StudyGoalId.mined => _sumWindow(
       goals.minedByDay,
       goal.period,
@@ -1528,6 +1539,25 @@ List<StudyGoalProgress> computeStudyGoals({
       reviewsByDay: reviewsByDay,
     );
     final int target = g.metric.isTime ? g.target * minute : g.target;
+    // 读完整本书不摊「今日份额」。只看周期合计和剩余日历天数。
+    if (g.metric == StudyGoalId.booksCompleted) {
+      final String end = studyGoalWindowEnd(
+        g.period,
+        day,
+        calendar: goals.calendar,
+      );
+      out.add(
+        StudyGoalProgress(
+          goal: g,
+          value: value,
+          target: target,
+          periodDaysLeft: _calendarDaysInclusive(day, end),
+          todayValue: goals.booksByDay[g.language]?[day] ?? 0,
+          todayShare: 0,
+        ),
+      );
+      continue;
+    }
     if (g.period == StudyGoalPeriod.daily) {
       out.add(
         StudyGoalProgress(
@@ -1666,6 +1696,10 @@ List<int> studyGoalDailySeries({
   required List<String> dayKeys,
   required Map<String, int>? reviewsByDay,
 }) {
+  if (goal.metric == StudyGoalId.booksCompleted) {
+    final Map<String, int>? counts = goals.booksByDay[goal.language];
+    return <int>[for (final String day in dayKeys) counts?[day] ?? 0];
+  }
   final StudyGoal daily = goal.period == StudyGoalPeriod.daily
       ? goal
       : goal.copyWith(period: StudyGoalPeriod.daily);
@@ -1683,13 +1717,25 @@ List<int> studyGoalDailySeries({
 
 /// [goal] 摊到一天的目标量（与 [studyGoalDailySeries] 同单位：时长 = 毫秒）：每日 =
 /// 目标本身，每周 = 目标 / 7，每月 = 目标 / 包含 [day] 的那个月的天数。柱条的参考线。
-double studyGoalDailyShare(StudyGoal goal, String day) {
+double? studyGoalDailyShare(StudyGoal goal, String day) {
+  if (goal.metric == StudyGoalId.booksCompleted) return null;
   final int target = goal.metric.isTime ? goal.target * 60000 : goal.target;
   return switch (goal.period) {
     StudyGoalPeriod.daily => target.toDouble(),
     StudyGoalPeriod.weekly => target / 7,
     StudyGoalPeriod.monthly => target / _daysInMonthOf(day),
+    StudyGoalPeriod.yearly => null,
   };
+}
+
+// 日期键已应用日界，按 UTC 日历日相减以避开夏令时的 23/25 小时日。
+int _calendarDaysInclusive(String from, String to) {
+  DateTime utc(String key) {
+    final DateTime date = FushiDatabase.statDateKeyToDay(key);
+    return DateTime.utc(date.year, date.month, date.day);
+  }
+
+  return utc(to).difference(utc(from)).inDays + 1;
 }
 
 int _daysInMonthOf(String dateKey) {

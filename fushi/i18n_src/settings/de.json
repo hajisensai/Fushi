@@ -275,7 +275,7 @@
   "settings_study_goals_group_count": "$count Ziele",
   "settings_study_goals_group_count_one": "$count Ziel",
   "settings_study_goals_group_expand": "Ziele einblenden: $language",
-  "settings_study_goals_list_hint": "Jedes Ziel zählt eine Sache pro Tag, Woche oder Monat – für alle Sprachen oder nur eine.",
+  "settings_study_goals_list_hint": "Leseziele für Bücher gelten pro Monat oder Jahr, andere Ziele pro Tag, Woche oder Monat.",
   "settings_study_goals_main_first": "Erstes Ziel",
   "settings_study_goals_no_language": "Keiner Sprache zugeordnet",
   "settings_study_goals_row_active_days": "Nur $days",

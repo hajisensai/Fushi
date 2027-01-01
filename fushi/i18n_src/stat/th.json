@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "รายวัน",
   "stat_goal_period_monthly": "รายเดือน",
   "stat_goal_period_weekly": "รายสัปดาห์",
+  "stat_goal_period_yearly": "รายปี",
   "stat_goal_progress": "$read / $goal ตัวอักษร",
   "stat_goal_progress_words": "$read / $goal คำ",
   "stat_goal_set": "ตั้งเป้าหมาย",

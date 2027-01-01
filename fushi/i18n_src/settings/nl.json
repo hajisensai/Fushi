@@ -275,7 +275,7 @@
   "settings_study_goals_group_count": "$count doelen",
   "settings_study_goals_group_count_one": "$count doel",
   "settings_study_goals_group_expand": "Doelen tonen: $language",
-  "settings_study_goals_list_hint": "Elk doel telt één ding per dag, week of maand, voor alle talen of voor één taal.",
+  "settings_study_goals_list_hint": "Stel een boekendoel per maand of jaar in. Andere doelen gelden per dag, week of maand.",
   "settings_study_goals_main_first": "Eerste doel",
   "settings_study_goals_no_language": "Niet aan een taal gekoppeld",
   "settings_study_goals_row_active_days": "Alleen op $days",

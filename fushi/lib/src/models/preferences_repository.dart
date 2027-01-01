@@ -8604,20 +8604,24 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 字数目标周期（日 / 周二选一，反馈 CjIr9RGSCe）。缺省 / 未知值 = daily。
-  StudyGoalPeriod get readingGoalPeriod => StudyGoalPeriod.fromWire(
-    prefOrNull<String>('reading_goal_period', defaultValue: 'daily'),
+  StudyGoalPeriod get readingGoalPeriod => StudyGoalId.chars.periodOrDefault(
+    StudyGoalPeriod.fromWire(
+      prefOrNull<String>('reading_goal_period', defaultValue: 'daily'),
+    ),
   );
 
   Future<void> setReadingGoalPeriod(StudyGoalPeriod value) async {
-    await setPref('reading_goal_period', value.wire);
+    await setPref(
+      'reading_goal_period',
+      StudyGoalId.chars.periodOrDefault(value).wire,
+    );
     notifyListeners();
   }
 
   /// 旧偏好里当前周期生效的字数目标值（0 = 未设）。迁移源，目标代码读 [studyGoals]。
-  int get readingGoalActiveChars => switch (readingGoalPeriod) {
-    StudyGoalPeriod.weekly => readingGoalWeeklyChars,
-    StudyGoalPeriod.daily || StudyGoalPeriod.monthly => readingGoalDailyChars,
-  };
+  int get readingGoalActiveChars => readingGoalPeriod == StudyGoalPeriod.weekly
+      ? readingGoalWeeklyChars
+      : readingGoalDailyChars;
 
   /// 分支期偏好 `reading_goal_language`（只算某语言，'' = 全部）：2026-11 起语言
   /// 跟着每条目标走，只在迁移旧目标时读一次（[studyGoals]）。

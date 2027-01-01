@@ -2,8 +2,8 @@
 ///
 /// 四段（第五轮）：统计什么（度量 chip）→ 哪种语言（全部 + 候选语言 + 「其他…」，
 /// 中文另有简 / 繁一排；复习 / 制卡不分语言，整段隐藏）→ 多少（数字框 + 校验提示 +
-/// 按语言 / 单位的参考预设 + 「近 7 天」参考）→ 多久一次（日 / 周 / 月分段 + 一句话
-/// 说明；每日目标另有生效日），保存；编辑时另有删除。
+/// 按语言 / 单位的参考预设 + 「近 7 天」参考）→ 多久一次（按度量列可选周期 + 一句话
+/// 说明；读完本数不限生效日），保存；编辑时另有删除。
 ///
 /// 设置 › 目标、首页「今日」格（经典外观的「设定目标」）、「语言目标」格的空态都开这一个
 /// 面板（2026-11 起取代字数目标对话框 `StatGoalEditDialog`）。
@@ -57,6 +57,7 @@ IconData studyGoalMetricIcon(StudyGoalId metric) => switch (metric) {
   StudyGoalId.reviews => FushiIcons.replay,
   StudyGoalId.mined => FushiIcons.ankiCard,
   StudyGoalId.chars => FushiIcons.textFields,
+  StudyGoalId.booksCompleted => FushiIcons.bookmark,
 };
 
 /// 星期几的名字（[weekday] 为 `DateTime.monday`..`sunday`，跟随界面语言；[short] =
@@ -83,6 +84,7 @@ const int kStudyGoalMaxMinutesMonthly = 31 * 24 * 60;
 /// 面板里度量 chip 的顺序（mockup：字数在前）。
 const List<StudyGoalId> kStudyGoalSheetMetrics = <StudyGoalId>[
   StudyGoalId.chars,
+  StudyGoalId.booksCompleted,
   StudyGoalId.total,
   StudyGoalId.reading,
   StudyGoalId.listening,
@@ -232,11 +234,12 @@ class StudyGoalEditSheet extends StatefulWidget {
 
 class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
   late StudyGoalId _metric = widget.goal?.metric ?? widget.initialMetric;
-  late StudyGoalPeriod _period = widget.goal?.period ?? widget.initialPeriod;
+  late StudyGoalPeriod _period =
+      widget.goal?.period ?? _metric.periodOrDefault(widget.initialPeriod);
   late String? _language = widget.goal?.language ?? widget.initialLanguage;
   late Set<int> _days = <int>{...?widget.goal?.activeWeekdays};
   late final TextEditingController _target = TextEditingController(
-    text: '${widget.goal?.target ?? _presets.elementAt(1)}',
+    text: '${widget.goal?.target ?? _defaultTarget}',
   );
 
   /// 用户在本次面板里经「其他…」选过的语言（加进候选 chip）。
@@ -274,6 +277,11 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
   List<int> get _presets =>
       studyGoalPresetsFor(_metric, _period, language: _language, unit: _unit);
 
+  int get _defaultTarget =>
+      _metric == StudyGoalId.booksCompleted && _period == StudyGoalPeriod.yearly
+      ? _presets[2]
+      : _presets[1];
+
   int get _targetValue => int.tryParse(_target.text.trim()) ?? 0;
 
   /// 目标值的校验提示；null = 可以保存。时长目标存分钟，不能超过一个周期的总时长。
@@ -300,16 +308,24 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
       day: studyGoalWeekdayName(_prefs.statCalendar.weekStartDay),
     ),
     StudyGoalPeriod.monthly => t.study_goal_sheet_period_monthly_hint,
+    StudyGoalPeriod.yearly => t.study_goal_sheet_period_yearly_hint,
   };
 
   /// 换了度量 / 周期 / 语言：目标框还是上一套预设里的值（或空）时换成新预设的
   /// 同档位，用户手输的值不动。
   void _reselect(VoidCallback change) {
-    final List<int> before = _presets;
-    final int index = before.indexOf(_targetValue);
+    final StudyGoalId previous = _metric;
+    final StudyGoalPeriod period = _period;
+    final int index = _presets.indexOf(_targetValue);
     setState(change);
-    if (index >= 0 || _target.text.trim().isEmpty) {
-      _setTarget(_presets.elementAt(index >= 0 ? index : 1));
+    // 本数与字数 / 时长量级相差很大，切换时不要沿用数千字的目标。
+    final bool books = _metric == StudyGoalId.booksCompleted;
+    if (books != (previous == StudyGoalId.booksCompleted) ||
+        _target.text.trim().isEmpty ||
+        (books && period != _period && index >= 0)) {
+      _setTarget(_defaultTarget);
+    } else if (index >= 0) {
+      _setTarget(_presets[index]);
     }
   }
 
@@ -382,6 +398,7 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
       StudyGoalPeriod.daily => t.study_goal_target_per_day(unit: unit),
       StudyGoalPeriod.weekly => t.study_goal_target_per_week(unit: unit),
       StudyGoalPeriod.monthly => t.study_goal_target_per_month(unit: unit),
+      StudyGoalPeriod.yearly => t.study_goal_target_per_year(unit: unit),
     };
   }
 
@@ -469,7 +486,13 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
                     avatar: FushiIcon(studyGoalMetricIcon(m), size: 18),
                     label: Text(studyGoalMetricLabel(m, unit: _unit)),
                     selected: _metric == m,
-                    onSelected: (bool _) => _reselect(() => _metric = m),
+                    onSelected: (bool _) => _reselect(() {
+                      if (_metric == m) return;
+                      _metric = m;
+                      _period = m == StudyGoalId.booksCompleted
+                          ? m.defaultPeriod
+                          : m.periodOrDefault(_period);
+                    }),
                   ),
               ],
             ),
@@ -624,7 +647,7 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
               child: adaptiveSegmentedButton<StudyGoalPeriod>(
                 context: context,
                 segments: <ButtonSegment<StudyGoalPeriod>>[
-                  for (final StudyGoalPeriod p in StudyGoalPeriod.values)
+                  for (final StudyGoalPeriod p in _metric.supportedPeriods)
                     ButtonSegment<StudyGoalPeriod>(
                       value: p,
                       label: Text(
@@ -647,49 +670,51 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
           ],
         ),
       ),
-      // 每个周期都可限定生效日：每日目标其余日子是休息日；周 / 月目标按这些日子
-      // 摊「今日份额」。
-      enter(
-        Column(
-          key: const ValueKey<String>('study-goal-days'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _label(t.study_goal_sheet_active_days),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                for (int day = DateTime.monday; day <= DateTime.sunday; day++)
-                  FushiFilterChip(
-                    key: ValueKey<String>('study-goal-day-$day'),
-                    showCheckmark: false,
-                    // 选中是淡色块（每天都选时一排浅色，不是一排实心）。
-                    tone: FushiFilterChipTone.soft,
-                    // narrowWeekdays 从周日起。
-                    label: Text(l10n.narrowWeekdays[day % 7]),
-                    tooltip: l10n.narrowWeekdays[day % 7],
-                    selected: _days.isEmpty || _days.contains(day),
-                    onSelected: (bool on) => setState(() {
-                      final Set<int> next = _days.isEmpty
-                          ? <int>{for (int d = 1; d <= 7; d++) d}
-                          : <int>{..._days};
-                      on ? next.add(day) : next.remove(day);
-                      // 一天都不选没有意义：回到每天。
-                      _days = next.length == 7 || next.isEmpty ? <int>{} : next;
-                    }),
-                  ),
-              ],
-            ),
-            _hint(
-              _period == StudyGoalPeriod.daily
-                  ? t.study_goal_sheet_active_days_hint
-                  : t.study_goal_sheet_active_days_split_hint,
-              key: const ValueKey<String>('study-goal-days-hint'),
-            ),
-          ],
+      // 每日目标其余日子是休息日；周 / 月目标按生效日摊「今日份额」。
+      if (_metric.supportsActiveWeekdays)
+        enter(
+          Column(
+            key: const ValueKey<String>('study-goal-days'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              _label(t.study_goal_sheet_active_days),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (int day = DateTime.monday; day <= DateTime.sunday; day++)
+                    FushiFilterChip(
+                      key: ValueKey<String>('study-goal-day-$day'),
+                      showCheckmark: false,
+                      // 选中是淡色块（每天都选时一排浅色，不是一排实心）。
+                      tone: FushiFilterChipTone.soft,
+                      // narrowWeekdays 从周日起。
+                      label: Text(l10n.narrowWeekdays[day % 7]),
+                      tooltip: l10n.narrowWeekdays[day % 7],
+                      selected: _days.isEmpty || _days.contains(day),
+                      onSelected: (bool on) => setState(() {
+                        final Set<int> next = _days.isEmpty
+                            ? <int>{for (int d = 1; d <= 7; d++) d}
+                            : <int>{..._days};
+                        on ? next.add(day) : next.remove(day);
+                        // 一天都不选没有意义：回到每天。
+                        _days = next.length == 7 || next.isEmpty
+                            ? <int>{}
+                            : next;
+                      }),
+                    ),
+                ],
+              ),
+              _hint(
+                _period == StudyGoalPeriod.daily
+                    ? t.study_goal_sheet_active_days_hint
+                    : t.study_goal_sheet_active_days_split_hint,
+                key: const ValueKey<String>('study-goal-days-hint'),
+              ),
+            ],
+          ),
         ),
-      ),
     ];
 
     return FushiModalSheetFrame(

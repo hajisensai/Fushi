@@ -267,10 +267,13 @@ class StudyGoalLanguageScope {
       onlyLanguage && studyGoalPrimaryLanguage(language) != null;
 
   /// [f] 是否计入目标分子。
-  bool includes(StatFact f) {
+  bool includes(StatFact f) => includesMediaKey(f.mediaKey);
+
+  /// 读完标记也使用同一条语言匹配链，无需伪造学习段。
+  bool includesMediaKey(String mediaKey) {
     if (!filters) return true;
     final StudyGoalLanguage? media =
-        resolveStudyGoalLanguage(mediaLanguages[f.mediaKey]) ??
+        resolveStudyGoalLanguage(mediaLanguages[mediaKey]) ??
         resolveStudyGoalLanguage(fallbackLanguage);
     return resolveStudyGoalLanguage(language)!.includes(media);
   }

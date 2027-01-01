@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "毎日",
   "stat_goal_period_monthly": "毎月",
   "stat_goal_period_weekly": "毎週",
+  "stat_goal_period_yearly": "毎年",
   "stat_goal_progress": "$read / $goal 文字",
   "stat_goal_progress_words": "$read / $goal 語",
   "stat_goal_set": "目標を設定",

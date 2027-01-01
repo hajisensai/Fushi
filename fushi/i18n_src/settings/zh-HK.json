@@ -275,7 +275,7 @@
   "settings_study_goals_group_count": "$count 個目標",
   "settings_study_goals_group_count_one": "$count 個目標",
   "settings_study_goals_group_expand": "展開$language目標",
-  "settings_study_goals_list_hint": "每個目標按日、週或月統計一項內容，可以算全部語言，也可以只算一種。",
+  "settings_study_goals_list_hint": "讀完本數可按月或年設目標，其他目標可按日、週或月設定。",
   "settings_study_goals_main_first": "第一個目標",
   "settings_study_goals_no_language": "不分語言",
   "settings_study_goals_row_active_days": "僅$days",

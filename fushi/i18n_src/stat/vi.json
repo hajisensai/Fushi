@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "Hằng ngày",
   "stat_goal_period_monthly": "Hằng tháng",
   "stat_goal_period_weekly": "Hằng tuần",
+  "stat_goal_period_yearly": "Hằng năm",
   "stat_goal_progress": "$read / $goal ký tự",
   "stat_goal_progress_words": "$read / $goal từ",
   "stat_goal_set": "Đặt mục tiêu",
