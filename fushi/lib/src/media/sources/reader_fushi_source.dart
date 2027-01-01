@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/source_library/book_source_condition.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
+import 'package:fushi/src/reader/reader_panel_inset.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart'
     show LyricsIllustrationCue;
@@ -661,10 +662,13 @@ class ReaderFushiSource extends ReaderMediaSource {
     return FushiAppUiScaleNeutralizer(
       // 歌词模式配色的注入点：页面 context 弹出的侧栏 / 菜单 / 对话框都在它之下。
       child: LyricsThemeHost(
-        child: ReaderFushiPage(
-          item: item,
-          bookKey: bookKey,
-          initialBookmarkJump: initialBookmarkJump,
+        // 侧板打开时给正文让位的注入点，同样要在页面之上（见类注释）。
+        child: ReaderPanelInsetHost(
+          child: ReaderFushiPage(
+            item: item,
+            bookKey: bookKey,
+            initialBookmarkJump: initialBookmarkJump,
+          ),
         ),
       ),
     );

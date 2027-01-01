@@ -2848,6 +2848,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
     ValueListenable<bool>? studyClockTransparentWhen,
   }) async {
     _cancelChromeAutoHide();
+    // 正文让位：占位由面板布局后自己报；路由一开始退场（返回值先于退场动画完成）就收回，
+    // 此后面板还挂着的那段动画里再报的占位不听。
+    final ValueNotifier<ReaderPanelOccupancy?> occupancy =
+        ValueNotifier<ReaderPanelOccupancy?>(null);
+    void onOccupancyChanged() => _requestPanelInset(occupancy.value);
+    occupancy.addListener(onOccupancyChanged);
     // BUG-2276：透明遮罩形态开始 / 结束的唯一两点在
     // [ReaderPanelController.whileSideSheet]，[_closeSideSheetForWebViewPointer] 只读。
     // 面板关闭（任何退出路径）后把键盘焦点还给正文 / WebView 键盘桥
@@ -2858,29 +2864,91 @@ extension _ReaderChrome on _ReaderFushiPageState {
       await _clearReaderAppSelection();
       if (!mounted) return;
       await _focusOwnership.guardOverlay<void>(() async {
-        if (movableSettings) {
-          await showReaderSettingsSideDialog<void>(
+        try {
+          if (movableSettings) {
+            await showReaderSettingsSideDialog<void>(
+              context: context,
+              preferences: appModel.prefsRepo,
+              bottomSheetWhenCompact: true,
+              bottomSheetStartsHalf: startsHalf,
+              switcher: switcher,
+              studyClockTransparentWhen: studyClockTransparentWhen,
+              occupancy: occupancy,
+              builder: builder,
+            );
+            return;
+          }
+          await showReaderSideSheet<void>(
             context: context,
-            preferences: appModel.prefsRepo,
+            side: side,
             bottomSheetWhenCompact: true,
             bottomSheetStartsHalf: startsHalf,
             switcher: switcher,
             studyClockTransparentWhen: studyClockTransparentWhen,
+            occupancy: occupancy,
             builder: builder,
           );
-          return;
+        } finally {
+          occupancy.removeListener(onOccupancyChanged);
+          _requestPanelInset(null);
         }
-        await showReaderSideSheet<void>(
-          context: context,
-          side: side,
-          bottomSheetWhenCompact: true,
-          bottomSheetStartsHalf: startsHalf,
-          switcher: switcher,
-          studyClockTransparentWhen: studyClockTransparentWhen,
-          builder: builder,
-        );
       });
     });
+  }
+
+  /// 侧板报来的占位（null = 没有侧板，或它是底部 sheet）。
+  void _requestPanelInset(ReaderPanelOccupancy? occupancy) {
+    _panelOccupancy = occupancy;
+    _syncPanelInset();
+  }
+
+  /// 把正文区对到当前该有的让位。歌词模式不让位：画面不是排版正文，让了只会白白重排
+  /// 底下那一页，所以进出歌词模式也要重对一次。
+  void _syncPanelInset() {
+    if (!mounted) return;
+    unawaited(
+      _panelInsetRunner.trigger().catchError((Object e, StackTrace s) {
+        ErrorLogService.instance.log('ReaderFushi.panelInset', e, s);
+      }),
+    );
+  }
+
+  /// 一次让位 = 旧排版上采锚 → 换上新正文区 → 新几何布局好后重排一次并落回锚。同宽
+  /// （面板间切换、窗口窄到不让位）整体跳过。由 [_panelInsetRunner] 串行，连点开合只按
+  /// 最后的状态补一趟。
+  Future<void> _applyPanelInset() async {
+    final ReaderPanelInsetHostState? host = mounted
+        ? ReaderPanelInsetHost.maybeOf(context)
+        : null;
+    if (host == null) return;
+    ReaderPanelOccupancy? target() => _lyrics.mode ? null : _panelOccupancy;
+    if (!host.wouldChange(target())) {
+      host.adopt(target());
+      return;
+    }
+    // 正文还没就绪（正在装章）：直接换，恢复完成后的 [_syncPageSize] 会按新宽补排。
+    final InAppWebViewController? controller = _readerContentReady
+        ? _controller
+        : null;
+    if (controller != null) {
+      final Object? anchor = await controller.evaluateJavascript(
+        source: ReaderPaginationScripts.beginViewportResizeInvocation(),
+      );
+      if (!mounted || !host.mounted) return;
+      _viewport.resizeAnchor = anchor is num ? anchor.toInt() : -1;
+    }
+    try {
+      host.adopt(target());
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) await _syncPageSize();
+    } finally {
+      _viewport.resizeAnchor = -1;
+      if (mounted && controller != null && identical(controller, _controller)) {
+        await controller.evaluateJavascript(
+          source: ReaderPaginationScripts.endViewportResizeInvocation(),
+        );
+      }
+    }
   }
 
   /// BUG-2276：正文 WebView 上报的一次点击落在「侧抽屉正压着正文」的状态里时，
@@ -3422,7 +3490,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  Future<void> _reloadWithCurrentSettings() async {
+  /// [forViewport]：视口变化（拖窗口 / 折叠 / 侧板让位）让单双页换了，不是用户改设置。
+  Future<void> _reloadWithCurrentSettings({bool forViewport = false}) async {
     if (_controller == null) return;
     _chapterContent.invalidateAll();
     // TODO-1128: structural layout changes routed through onLayoutReloadLive
@@ -3441,6 +3510,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final InAppWebViewController controller = _controller!;
     final int generation = _navigateGeneration;
     final int chapter = _currentChapter;
+    // 侧板让位途中进度快照正被挡着（返回 null），用让位前采到的锚；它随让位结束清掉，
+    // 先记下再等 JS。
+    final int resizeAnchor = _viewport.resizeAnchor;
     final dynamic result;
     try {
       result = await controller.evaluateJavascript(
@@ -3467,12 +3539,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // BUG-162 / TODO-219: reload 是同章程序化重建，优先沿用稳定精确锚；
     // stable gate 暂时不给快照时保留同章的可信位置，避免把瞬态章首 0 当新位置。
     final ReadingAnchor cached = _position.state.committedIn(_currentChapter);
+    _viewport.holdRestoredAnchor =
+        forViewport || (snapshot?.geometryHeld ?? false);
     _dispatchPosition(
       NavigationStarted(
         section: _currentChapter,
         target: ReaderRestoreAnchor(
           progress: snapshot?.progress ?? cached.progress,
-          charOffset: snapshot?.charOffset ?? cached.charOffset,
+          charOffset: resizeAnchor >= 0
+              ? resizeAnchor
+              : snapshot?.charOffset ?? cached.charOffset,
         ),
         now: DateTime.now(),
       ),

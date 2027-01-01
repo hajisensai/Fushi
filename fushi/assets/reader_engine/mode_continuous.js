@@ -85,21 +85,94 @@ window.fushiReader = Object.assign({
     var root = document.documentElement;
     var next = this._visibleViewportHeight(this._contH) + 'px';
     if (root.style.getPropertyValue('--fushi-continuous-height') === next) return;
-    var inFlight = this._reanchorPending === true;
-    var charOffset = inFlight ? -1 : this.getFirstVisibleCharOffset();
-    var scrollBefore = inFlight ? 0 : this._readContinuousScroll();
+    var hold = this._reanchorPending === true ? null : this._holdGeometryAnchor();
     this._syncContinuousHeight();
     this._resetImageMaxVars();
-    if (inFlight || charOffset < 0) return;
+    if (hold) this._queueHeldAnchorLanding(hold);
+  },
+  // ── 换排版时的阅读锚 ────────────────────────────────────────────────────────
+  // 视口尺寸 / chrome 预留 / 滚动条让正文重排时，把「读到哪个字」留住，直到视口真的被移动过。
+  // 每次重排都从当前视口重采的话，锚字所在行的行首会一轮比一轮靠前（开合侧板每轮退一行）。
+  // landed = 上次落定后的滚动位：此刻读到的与它一致就说明没人动过，锚仍有效；用户滚动、
+  // 跳转、跟读都会改滚动位，锚随之作废，不需要各入口来通知。
+  // scroll + layout = 采锚那一刻的排版与滚动位：排版恰好回到那一份时还原到原像素。
+  _geometryHold: null,
+  _viewportResizeWaiting: false,
+  _geometryLayoutKey: function() {
+    var style = document.documentElement.style;
+    return [window.innerWidth, window.innerHeight, this._contW, this._contH].concat(
+        ['top', 'bottom', 'left', 'right'].map(function(side) {
+          return style.getPropertyValue('--chrome-' + side + '-inset');
+        })).join('|');
+  },
+  _geometryHoldValid: function() {
+    return !!this._geometryHold &&
+        Math.abs(this._readContinuousScroll() - this._geometryHold.landed) <= 1;
+  },
+  _holdGeometryAnchor: function() {
+    if (this._geometryHold && (this._viewportResizeWaiting || this._geometryHoldValid())) {
+      return this._geometryHold;
+    }
+    this._geometryHold = null;
+    var charOffset = this.getFirstVisibleCharOffset();
+    if (charOffset < 0) return null;
+    // TODO-1229：滚动位同时是 <=0 章首区二义时的保位依据（不弹回章顶前导）。
+    var scroll = this._readContinuousScroll();
+    this._geometryHold = {
+      charOffset: charOffset, scroll: scroll, landed: scroll,
+      layout: this._geometryLayoutKey(), reflowed: false
+    };
+    return this._geometryHold;
+  },
+  _landHeldAnchor: function(hold) {
+    this.scrollToCharOffset(hold.charOffset, undefined, hold.scroll);
+    if (hold.layout !== null && hold.layout === this._geometryLayoutKey()) {
+      // 排版回到采锚那一份：锚字已在首行，差的只是当时那一行露出了多少。
+      var cs = getComputedStyle(document.body);
+      var line = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 2;
+      if (Math.abs(this._readContinuousScroll() - hold.scroll) <= line * 2) {
+        this._writeContinuousScroll(hold.scroll);
+      }
+    }
+    hold.landed = this._readContinuousScroll();
+    hold.reflowed = true;
+  },
+  _queueHeldAnchorLanding: function(hold) {
+    this._viewportResizeWaiting = false;
     this._setReanchorPending(true);
     var self = this;
     this._reanchorFrame(function() {
       try {
-        self.scrollToCharOffset(charOffset, undefined, scrollBefore);
+        self._landHeldAnchor(hold);
       } finally {
         self._setReanchorPending(false);
       }
     });
+  },
+  heldReadingAnchorCharOffset: function() {
+    return this._geometryHoldValid() && this._geometryHold.reflowed
+      ? this._geometryHold.charOffset : -1;
+  },
+  // 横排正文的行长跟着原生视口走（width: 100vw），WebView 一变宽窄正文就重排，不等宿主来报。
+  // resize 事件排在同一帧的 scroll 事件与绘制之前：持着锚就当场落回去，中间不会画出错位的一帧，
+  // 也不会把重排引起的滚动当成用户滚动。
+  _onNativeViewportResized: function() {
+    if (!this._geometryHold || this._reanchorPending === true) return;
+    this._landHeldAnchor(this._geometryHold);
+  },
+  // 宿主要改正文区尺寸（侧板让位）：见分页 shell 同名方法。
+  beginViewportResize: function() {
+    if (this._reanchorPending === true) return this.heldReadingAnchorCharOffset();
+    var hold = this._holdGeometryAnchor();
+    if (!hold) return -1;
+    this._viewportResizeWaiting = true;
+    this._setReanchorPending(true);
+    return hold.charOffset;
+  },
+  endViewportResize: function() {
+    if (!this._viewportResizeWaiting) return;
+    this._viewportResizeWaiting = false;
+    this._setReanchorPending(false);
   },
   // 读取四边 chrome / 安全区 inset（px），供 scrollToChapterEnd / scrollToTarget
   // 把目标落进真实可视正文带而不是埋到顶栏 / 底栏 / 横屏刘海后面。
@@ -202,6 +275,8 @@ window.fushiReader = Object.assign({
     var position = this._readContinuousScroll();
     var previous = this.__selectionViewportScroll;
     this.__selectionViewportScroll = position;
+    // 视口被移走了：换排版的阅读锚作废（重排自己引起的滚动在落定前都挡在 _reanchorPending 里）。
+    if (this._reanchorPending !== true && !this._geometryHoldValid()) this._geometryHold = null;
     if (typeof previous === 'number' && position !== previous) {
       this._clearSelectionOnViewportChange();
       this._noteEinkScroll(previous, position);
@@ -385,7 +460,7 @@ window.fushiReader = Object.assign({
   noteNativeScrollIntent: function() {
     this.noteUserScroll();
   },
-  // 连续 mode 没有几何采样重锚（那是分页的 settle 机制）：作废它是空操作。
+  // 连续 mode 的持锚按滚动位自证有效（_geometryHoldValid），不靠各入口通知作废。
   _invalidateGeometryReanchor: function() {},
   revealNode: function(node) {
     this.revealElement(node);
@@ -812,24 +887,12 @@ window.fushiReader = Object.assign({
     // previous inset/size change's relayout) is never sampled as the chapter
     // start. The rAF clears the flag in a finally{} so an early return from a
     // failed node lookup can never leave the flag stuck. (HBK-REG-004)
-    var inFlight = this._reanchorPending === true;
-    var charOffset = inFlight ? -1 : this.getFirstVisibleCharOffset();
-    // TODO-1229：采样重锚前滚动位（<=0 章首区二义时保住当前位，不弹回章顶前导）。
-    var scrollBefore = inFlight ? 0 : this._readContinuousScroll();
+    var hold = this._reanchorPending === true ? null : this._holdGeometryAnchor();
     window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
     // Same as the paginated shell: the insets are part of the body padding, so
     // the image max box must be re-derived from the new content box.
     this._resetImageMaxVars();
-    if (inFlight || charOffset < 0) return;
-    this._setReanchorPending(true);
-    var self = this;
-    this._reanchorFrame(function() {
-      try {
-        self.scrollToCharOffset(charOffset, undefined, scrollBefore);
-      } finally {
-        self._setReanchorPending(false);
-      }
-    });
+    if (hold) this._queueHeldAnchorLanding(hold);
   },
   // TODO-693: appUiScale（整体界面缩放）变化时，连续模式的阅读位置只是裸 window.scrollY，
   // 没有分页模式的 registerSnapScroll/lockRootViewport 保护。FushiAppUiScale 用新 s 重建
@@ -913,7 +976,9 @@ window.fushiReader = Object.assign({
       this._resetImageMaxVars();
       return -1;
     }
-    var charOffset = this.getFirstVisibleCharOffset();
+    // 正持着锚（侧板开着改字号）就沿用，理由同分页 shell。
+    var held = this._geometryHoldValid() ? this._geometryHold : null;
+    var charOffset = held ? held.charOffset : this.getFirstVisibleCharOffset();
     // TODO-1229：连续模式采样 raw scroll 作 <=0 章首区保位 hint（getPagePosition 是分页专属，
     // 连续用内容轴 scroll）。charOffset>0 精确锚不用 hint，故仅 <=0 二义时消歧、不影响正段落。
     var hint = this._readContinuousScroll();
@@ -928,6 +993,7 @@ window.fushiReader = Object.assign({
     this._setReanchorPending(true);
     this._styleReanchorOffset = charOffset;
     this._styleReanchorHint = hint;
+    this._styleReanchorHeld = held;
     return charOffset;
   },
   // TODO-736 B-1：第二阶段——过渡帧 settle 后把暂存锚滚回视口首边并清 _reanchorPending。
@@ -938,11 +1004,21 @@ window.fushiReader = Object.assign({
     var off = this._styleReanchorOffset;
     if (off === undefined || off < 0) return false;
     var hint = this._styleReanchorHint;
+    var held = this._styleReanchorHeld;
     try {
-      this.scrollToCharOffset(off, undefined, hint);
+      if (held) {
+        // 采锚时的像素属于旧样式，不再还原。
+        held.layout = null;
+        held.scroll = hint;
+        this._landHeldAnchor(held);
+        this._geometryHold = held;
+      } else {
+        this.scrollToCharOffset(off, undefined, hint);
+      }
     } finally {
       this._styleReanchorOffset = undefined;
       this._styleReanchorHint = undefined;
+      this._styleReanchorHeld = undefined;
       this._setReanchorPending(false);
     }
     return true;
@@ -976,6 +1052,8 @@ window.fushiReader = Object.assign({
       });
       this._continuousHeightObserver.observe(document.documentElement);
     }
+    var selfResize = this;
+    window.addEventListener('resize', function() { selfResize._onNativeViewportResized(); });
     var imagePromises = R.initImages(C);
 
     this.perfMark('initSyncDone');
@@ -1000,22 +1078,39 @@ window.fushiReader = Object.assign({
       window.fushiReader.notifyRestoreFailed(restoreError);
     });
   },
-  updatePageSize: function(cssWidth, cssHeight) {
+  // 四边 inset 可省；为什么与宽高一次下发见分页 shell。
+  updatePageSize: function(cssWidth, cssHeight, topPx, bottomPx, leftPx, rightPx) {
     var newHeight = Math.round(cssHeight);
     var newWidth = Math.round(cssWidth);
-    var changed = (newHeight !== this._contH || newWidth !== this._contW);
+    var insetsChanged = topPx !== undefined &&
+        !this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx);
+    var changed = (newHeight !== this._contH || newWidth !== this._contW || insetsChanged);
+    // Shares _reanchorPending with setChromeInsets (see there): while a re-anchor
+    // rAF is in flight, only update the layout and let it restore position.
+    // beginViewportResize 置的旗等的就是这一次，不算别的重锚在飞。
+    var inFlight = this._reanchorPending === true && !this._viewportResizeWaiting;
+    // 锚要在改任何一个几何值之前采：layout 记的是采锚那一刻的排版。
+    var hold = (changed || this._viewportResizeWaiting) && !inFlight
+      ? this._holdGeometryAnchor() : null;
+    // 整章没有可定位的字（-1）时退回按进度比例。
+    var progress = (changed && !inFlight && !hold) ? this.calculateProgress() : 0;
     this._contH = newHeight;
     this._contW = newWidth;
     this._contInnerH = window.innerHeight;
-    // Shares _reanchorPending with setChromeInsets (see there): while a re-anchor
-    // rAF is in flight, only update the layout and let it restore position.
-    var inFlight = this._reanchorPending === true;
-    var progress = (changed && !inFlight) ? this.calculateProgress() : 0;
+    if (insetsChanged) {
+      window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
+    }
     // BUG-2013：同 initialize——CSS 变量要可视高度，_contH / applyReaderMargins 要外框高度。
     this._applyContinuousHeight(newHeight);
     window.__fushiApplyReaderMargins(newWidth, newHeight);
     this._resetImageMaxVars();
-    if (inFlight || progress <= 0) return;
+    if (inFlight) return;
+    if (hold) {
+      this._queueHeldAnchorLanding(hold);
+      return;
+    }
+    this.endViewportResize();
+    if (progress <= 0) return;
     this._setReanchorPending(true);
     var self = this;
     this._reanchorFrame(function() {

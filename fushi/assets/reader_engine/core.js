@@ -28,6 +28,8 @@ R.INTERFACE = [
   // ── 生命周期 / 恢复 ──
   'initialize',
   'updatePageSize',
+  'beginViewportResize',
+  'endViewportResize',
   'restoreProgress',
   'restoreToCharOffset',
   'jumpToFragment',
@@ -110,7 +112,7 @@ R.INTERFACE = [
 
 /**
  * 不分页的 mode（连续 / VN）对分页专有能力的明确语义：没有页、没有翻页动画、没有跟手
- * 与卷页，跨页句与几何持锚都不存在。由这两个 mode 在组合时显式并入。
+ * 与卷页，跨页句不存在。由这两个 mode 在组合时显式并入。
  */
 R.unpagedSemantics = function() {
   return {
@@ -130,8 +132,7 @@ R.unpagedSemantics = function() {
     audioCuePageSplit: function() { return null; },
     revealAudioCueTail: function() { return null; },
     dropAudioCueTail: function() {},
-    heldReadingAnchorCharOffset: function() { return -1; },
-    // 没有几何持锚（上一项恒 -1）时宿主不会调它；语义仍明确：偏移之前的字数，钳到章总数。
+    // 几何持锚时进度按锚报：偏移之前的字数，钳到章总数。
     exploredCharsThroughCharOffset: function(charOffset) {
       return Math.min(charOffset, this.chapterCharTotal());
     },
