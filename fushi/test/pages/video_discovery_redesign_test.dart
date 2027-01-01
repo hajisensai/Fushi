@@ -208,7 +208,6 @@ void main() {
             masthead: true,
             chrome: FushiFloatingChromeBar(
               slot: slot,
-              tier: null,
               tabs: const SizedBox.shrink(),
             ),
             child: VideoDiscoveryPage(
