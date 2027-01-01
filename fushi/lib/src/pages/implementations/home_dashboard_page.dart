@@ -1469,9 +1469,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final Future<Map<String, String>> goalMediaF = loadStudyGoalMediaLanguages(
       db,
     );
-    final Future<Map<String, DateTime>> completedBooksF = StudyGoalBookSource(
-      db,
-    ).forGoals(appModel.prefsRepo.studyGoals, profileId: profileId);
+    final Future<Map<String, DateTime>> completedBooksF =
+        StudyGoalBookSource(db).forGoals(
+          ref.read(preferencesRepositoryProvider).studyGoals,
+          profileId: profileId,
+        );
     final Future<Map<String, int>> minedByDayF = loadStudyMinedByDay(
       db,
       statWindow,
@@ -4406,9 +4408,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (!mounted) return;
     final AppModel appModel = ref.read(appProvider);
     final int generation = _loadGeneration;
-    final Map<String, DateTime> completedBooks = await StudyGoalBookSource(
-      appModel.database,
-    ).forGoals(appModel.prefsRepo.studyGoals, profileId: _shownProfileId);
+    final Map<String, DateTime> completedBooks =
+        await StudyGoalBookSource(appModel.database).forGoals(
+          ref.read(preferencesRepositoryProvider).studyGoals,
+          profileId: _shownProfileId,
+        );
     final Map<String, String> media = await loadStudyGoalMediaLanguages(
       appModel.database,
     );
@@ -4426,8 +4430,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 目标输入（与 Android「目标」小组件同一装配）。
   WidgetGoalsInput _studyGoalsInput() {
-    final AppModel appModel = ref.read(appProvider);
-    final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    final List<StudyGoal> goals = prefs.studyGoals;
     return _goalsInputMemo.get(
       <Object?>[
         ..._goalDayDeps,
@@ -4435,12 +4439,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         _goalMediaLanguages,
         _minedByDay,
         encodeStudyGoals(goals),
-        appModel.prefsRepo.defaultContentLanguage,
-        appModel.prefsRepo.readingGoalTextUnit,
+        prefs.defaultContentLanguage,
+        prefs.readingGoalTextUnit,
         t,
       ],
       () => buildStudyGoalsInput(
-        prefs: appModel.prefsRepo,
+        prefs: prefs,
         goals: goals,
         completedBooks: _completedBooks,
         mediaLanguages: _goalMediaLanguages,
