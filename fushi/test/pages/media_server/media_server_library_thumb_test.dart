@@ -14,10 +14,10 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 
 import 'fake_media_server_browser.dart';
 
-/// 库卡封面回退（BUG-2602）：库自身没图、或服务器**声称**有图但图片端点 404
-/// （UHD Media Server 兼容层的真实形态：16 个库全报 `ImageTags.Primary`，其中
-/// 4 个任何取图变体都 404），都要用库里条目的海报拼贴顶上，而不是整格只剩一个
-/// 类型图标。
+/// 左栏媒体库缩略图的封面回退（BUG-2602）：库自身没图、或服务器**声称**有图但
+/// 图片端点 404（UHD Media Server 兼容层的真实形态：16 个库全报
+/// `ImageTags.Primary`，其中 4 个任何取图变体都 404），都要用库里条目的海报顶上，
+/// 而不是只剩一个类型图标。
 void main() {
   late Directory coverDir;
 
@@ -51,105 +51,58 @@ void main() {
     return TranslationProvider(
       child: MaterialApp(
         home: Scaffold(
-          body: Center(
-            child: SizedBox(width: kMediaServerLibraryCardWidth, child: child),
-          ),
+          body: Center(child: SizedBox.square(dimension: 36, child: child)),
         ),
       ),
     );
   }
 
-  testWidgets('库无封面 → 用条目海报拼贴（最多 3 张，跳过无图条目）', (WidgetTester tester) async {
+  testWidgets('库无封面 → 用第一张有海报的条目（跳过无图条目），不请求库封面', (WidgetTester tester) async {
     final _CoverFakeBrowser browser = _CoverFakeBrowser();
     await tester.pumpWidget(
       harness(
-        MediaServerLibraryCard(
+        MediaServerLibraryThumb(
           browser: browser,
           library: noCover,
           fallbackItems: <MediaServerItem>[
-            _series('s1'),
-            _series('s2', hasCover: false),
+            _series('s1', hasCover: false),
+            _series('s2'),
             _series('s3'),
-            _series('s4'),
-            _series('s5'),
           ],
-          onTap: () {},
         ),
       ),
     );
     await _settleWithImages(tester);
 
-    expect(find.byType(MediaServerLibraryCollage), findsOneWidget);
     expect(find.byType(ShelfCoverPlaceholder), findsNothing);
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s1')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s2')),
-      findsNothing,
-      reason: '无图条目不占拼贴位',
-    );
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s3')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s4')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s5')),
-      findsNothing,
-      reason: '拼贴只取前 $kMediaServerLibraryCollageCount 张',
-    );
-    expect(
-      browser.fetchedUrls,
-      isNot(contains(startsWith('lib|'))),
-      reason: '库本身没图就不该去请求库封面',
-    );
+    expect(browser.fetchedUrls, <String>['item|s2|primary']);
   });
 
-  testWidgets('库声称有封面但取图 404 → 回退到条目拼贴', (WidgetTester tester) async {
+  testWidgets('库声称有封面但取图 404 → 换条目海报', (WidgetTester tester) async {
     final _CoverFakeBrowser browser = _CoverFakeBrowser(libraryCover404: true);
     await tester.pumpWidget(
       harness(
-        MediaServerLibraryCard(
+        MediaServerLibraryThumb(
           browser: browser,
           library: lyingCover,
-          fallbackItems: <MediaServerItem>[_series('s1'), _series('s2')],
-          onTap: () {},
+          fallbackItems: <MediaServerItem>[_series('t1')],
         ),
       ),
     );
     await _settleWithImages(tester);
 
-    expect(
-      browser.fetchedUrls,
-      contains('lib|lib-404'),
-      reason: 'hasCover=true 仍先请求库封面（正常服务器这就够了）',
-    );
-    expect(find.byType(MediaServerLibraryCollage), findsOneWidget);
+    expect(browser.fetchedUrls, contains('lib|lib-404'));
+    expect(browser.fetchedUrls, contains('item|t1|primary'));
     expect(find.byType(ShelfCoverPlaceholder), findsNothing);
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s1')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('media-server-collage-s2')),
-      findsOneWidget,
-    );
   });
 
   testWidgets('库无封面且条目也全无图 → 才画类型图标', (WidgetTester tester) async {
-    final _CoverFakeBrowser browser = _CoverFakeBrowser();
     await tester.pumpWidget(
       harness(
-        MediaServerLibraryCard(
-          browser: browser,
+        MediaServerLibraryThumb(
+          browser: _CoverFakeBrowser(),
           library: noCover,
           fallbackItems: <MediaServerItem>[_series('s1', hasCover: false)],
-          onTap: () {},
         ),
       ),
     );
@@ -159,17 +112,14 @@ void main() {
     expect(find.byType(Image), findsNothing);
   });
 
-  testWidgets('首页把每库一行的条目喂给库卡做拼贴素材', (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1200, 2400);
+  testWidgets('首页把每库一行的条目喂给左栏缩略图做回退', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1200, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final _CoverFakeBrowser browser = _CoverFakeBrowser(libraryCover404: true);
     browser.libraries.addAll(<MediaServerLibrary>[noCover, lyingCover]);
-    browser.children['lib-nocover'] = <MediaServerItem>[
-      _series('a1'),
-      _series('a2'),
-    ];
+    browser.children['lib-nocover'] = <MediaServerItem>[_series('a1')];
     browser.children['lib-404'] = <MediaServerItem>[_series('b1')];
 
     await tester.pumpWidget(
@@ -188,42 +138,23 @@ void main() {
     );
     await _settleWithImages(tester);
 
-    final Finder noCoverCard = find.byKey(
-      const ValueKey<String>('media-server-library-lib-nocover'),
-    );
-    final Finder lyingCard = find.byKey(
-      const ValueKey<String>('media-server-library-lib-404'),
-    );
-    expect(noCoverCard, findsOneWidget);
-    expect(lyingCard, findsOneWidget);
-    expect(
-      find.descendant(
-        of: noCoverCard,
-        matching: find.byKey(const ValueKey<String>('media-server-collage-a1')),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: lyingCard,
-        matching: find.byKey(const ValueKey<String>('media-server-collage-b1')),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: noCoverCard,
-        matching: find.byType(ShelfCoverPlaceholder),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: lyingCard,
-        matching: find.byType(ShelfCoverPlaceholder),
-      ),
-      findsNothing,
-    );
+    for (final String id in <String>['lib-nocover', 'lib-404']) {
+      final Finder entry = find.byKey(
+        ValueKey<String>('media-server-rail-library-$id'),
+      );
+      expect(entry, findsOneWidget);
+      expect(
+        find.descendant(of: entry, matching: find.byType(Image)),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(
+          of: entry,
+          matching: find.byType(ShelfCoverPlaceholder),
+        ),
+        findsNothing,
+      );
+    }
   });
 }
 

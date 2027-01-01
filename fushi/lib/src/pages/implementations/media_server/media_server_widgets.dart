@@ -13,7 +13,7 @@ import 'package:fushi/src/media/video/video_home_layout.dart'
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout, shellContentLayoutOf, shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
-    show FushiMastheadScaffold;
+    show FushiMastheadBadgeBuilder, FushiMastheadFrame, FushiMastheadScaffold;
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
     show FushiBlockSectionTitle;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
@@ -37,6 +37,8 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart'
+    show kBrowseRailBreakpoint;
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
@@ -50,9 +52,6 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 横滚行里一张竖卡的宽度（2:3 海报）。与视频首页横滚行同量级。
 const double kMediaServerRowCardWidth = 150;
-
-/// 媒体库卡（16:9）的基准宽度：首页库网格的最大列宽按它推，库卡单测也按它给槽。
-const double kMediaServerLibraryCardWidth = 220;
 
 /// `1:32:05` / `24:10` 形态的时长；null / 0 返回空串。
 String formatMediaServerDuration(int? durationMs) {
@@ -79,7 +78,7 @@ String mediaServerItemMetadata(MediaServerItem item) {
   switch (item.type) {
     case MediaServerItemType.movie:
       if (item.productionYear != null) parts.add('${item.productionYear}');
-      parts.add(t.collection_relation_movie);
+      parts.add(t.shelf_block_video_kind_movie);
     case MediaServerItemType.series:
       if (item.productionYear != null) parts.add('${item.productionYear}');
       parts.add(t.series);
@@ -358,17 +357,22 @@ class MediaServerItemCard extends StatelessWidget {
   };
 }
 
-/// 库封面拼贴最多取几张条目海报（220 宽的 16:9 槽里三张 2:3 海报各裁掉约一成，
-/// 再多就只剩细条）。
-const int kMediaServerLibraryCollageCount = 3;
-
 /// 「继续观看」横卡的宽度（16:9）。比媒体库横卡再宽一点：这一行是首页最常点
 /// 的一行，缩略图要看得清是哪一集的画面。
 const double kMediaServerContinueCardWidth = 260;
 
+/// 宽屏（首页画左栏的那一档）的「继续观看」横卡宽。
+const double kMediaServerContinueCardWideWidth = 318;
+
+double mediaServerContinueCardWidth(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= kBrowseRailBreakpoint
+    ? kMediaServerContinueCardWideWidth
+    : kMediaServerContinueCardWidth;
+
 /// 「继续观看」横卡整卡高度：16:9 缩略图 + 两行文字。
 double mediaServerContinueCardHeight(BuildContext context) =>
-    kMediaServerContinueCardWidth * 9 / 16 + mediaServerCardTextBlock(context);
+    mediaServerContinueCardWidth(context) * 9 / 16 +
+    mediaServerCardTextBlock(context);
 
 /// 「继续观看」横卡的候选图，按优先级排好；前一张取不回来（兼容层会报 tag 却
 /// 404，BUG-2602）就换下一张，见 [MediaServerFallbackImage]。
@@ -571,181 +575,52 @@ class MediaServerFallbackImage extends StatelessWidget {
   }
 }
 
-/// 媒体库卡（16:9 背景图卡，Apple TV「资料库」式）：库封面（或条目海报拼贴 /
-/// 类型图标）铺满整卡，底部一层渐变压暗，左下角白字「类型图标 + 库名」。两套
-/// 设计系统共用这一构图；外层是 M3E 抬升卡（[FushiCard]，20 圆角），封面内缩成
-/// 12 圆角的同心小块。
+/// 媒体库的类型图标（左栏条目没有封面可画时）。
+IconData mediaServerLibraryIcon(MediaServerLibraryKind kind) => switch (kind) {
+  MediaServerLibraryKind.movies => FushiIcons.video,
+  MediaServerLibraryKind.tvShows => FushiIcons.tv,
+  MediaServerLibraryKind.mixed => FushiIcons.collection,
+};
+
+/// 左栏里一个媒体库的封面缩略图（方形裁切，形状由左栏给）：库自身封面 →
+/// [fallbackItems] 里第一张取得回来的海报 → 类型图标。
 ///
-/// 库自身没图（Jellyfin 库可以不配封面）或图取不回来时，用 [fallbackItems] 里
-/// 前几条有海报的条目拼一张 [MediaServerLibraryCollage] 顶上，实在一张都没有
-/// 才画类型图标。**图取不回来也要回退**（BUG-2602）：UHD Media Server 这类
-/// Emby 兼容层会给每个库都报 `ImageTags.Primary`，其中一部分库的图片端点却任何
-/// 变体都 404——按 `hasCover` 判完仍然可能拿到一张必失败的图。
-class MediaServerLibraryCard extends StatelessWidget {
-  const MediaServerLibraryCard({
+/// **图取不回来也要往下退**（BUG-2602）：UHD Media Server 这类 Emby 兼容层会给
+/// 每个库都报 `ImageTags.Primary`，其中一部分库的图片端点却任何变体都 404——
+/// 按 `hasCover` 判完仍然可能拿到一张必失败的图。
+///
+/// 与设计系统无关：纯内容图。
+class MediaServerLibraryThumb extends StatelessWidget {
+  const MediaServerLibraryThumb({
     required this.browser,
     required this.library,
-    required this.onTap,
     this.fallbackItems = const <MediaServerItem>[],
-    this.focusId,
     super.key,
   });
 
   final MediaServerBrowser browser;
   final MediaServerLibrary library;
-  final VoidCallback onTap;
 
-  /// 库封面缺失 / 加载失败时拼贴用的条目（首页已经为每库拉了前 20 条，直接
-  /// 复用，不多发请求）。
+  /// 首页已经为每库拉了最新一行，直接复用，不多发请求。
   final List<MediaServerItem> fallbackItems;
-  final FushiFocusId? focusId;
-
-  static IconData iconFor(MediaServerLibraryKind kind) => switch (kind) {
-    MediaServerLibraryKind.movies => FushiIcons.video,
-    MediaServerLibraryKind.tvShows => FushiIcons.tv,
-    MediaServerLibraryKind.mixed => FushiIcons.collection,
-  };
 
   @override
-  Widget build(BuildContext context) {
-    final ImageProvider? image = mediaServerLibraryCoverImage(browser, library);
-    final IconData icon = iconFor(library.kind);
-    final bool eink = isEinkTheme(context);
-    final TextStyle tileLabelStyle = context.fushiType.cardLabel;
-    final Widget fallback = MediaServerLibraryCollage(
-      browser: browser,
-      items: fallbackItems,
-      placeholderIcon: icon,
-    );
-    // 墨水屏没有渐变（灰阶抖动成脏块）：库名改成页面底色的实心条压在底边。
-    final Color labelColor = eink
-        ? Theme.of(context).colorScheme.onSurface
-        : Colors.white;
-    final TextStyle labelStyle = tileLabelStyle.copyWith(
-      color: labelColor,
-      shadows: eink
-          ? null
-          : const <Shadow>[Shadow(color: Color(0x66000000), blurRadius: 6)],
-    );
-    // M3E 分区卡：20 圆角的抬升卡（悬停弹到 level2、按下回弹，焦点环跟卡形），
-    // 封面贴边铺满整张卡、由卡的圆角裁切，不留内缩边框（用户 2026-10-20）。
-    // Apple 由 [FushiCard] 自己换玻璃卡。
-    return FushiCard(
-      variant: FushiCardVariant.elevated,
-      padding: EdgeInsets.zero,
-      onTap: onTap,
-      focusId: focusId,
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (image == null)
-              fallback
-            else
-              PortraitCoverImage(
-                image: image,
-                landscapeSlot: true,
-                errorBuilder: (_) => fallback,
-              ),
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: eink
-                      ? null
-                      : const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: <double>[0.35, 1],
-                          colors: <Color>[Color(0x00000000), Color(0xB3000000)],
-                        ),
-                ),
-              ),
-            ),
-            PositionedDirectional(
-              start: 0,
-              end: 0,
-              bottom: 0,
-              child: ColoredBox(
-                color: eink
-                    ? Theme.of(context).colorScheme.surface
-                    : Colors.transparent,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 12, 10),
-                  child: Row(
-                    children: <Widget>[
-                      FushiIcon(icon, size: 18, color: labelColor),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          library.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: labelStyle,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+  Widget build(BuildContext context) => _candidate(<ImageProvider>[
+    ?mediaServerLibraryCoverImage(browser, library),
+    for (final MediaServerItem item in fallbackItems)
+      ?mediaServerCoverImage(browser, item.coverItem),
+  ], 0);
 
-/// 库封面的回退画面：[items] 里前 [kMediaServerLibraryCollageCount] 条有海报的
-/// 条目并排铺满槽位（每列 cover 裁切），一张都没有时画 [placeholderIcon]。
-///
-/// 每列各自失败各自变成空底色，不再往下回退——一列 404 不该把已经画出来的另外
-/// 两列一起抹掉。
-class MediaServerLibraryCollage extends StatelessWidget {
-  const MediaServerLibraryCollage({
-    required this.browser,
-    required this.items,
-    required this.placeholderIcon,
-    super.key,
-  });
-
-  final MediaServerBrowser browser;
-  final List<MediaServerItem> items;
-  final IconData placeholderIcon;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final List<(MediaServerItem, ImageProvider)> posters =
-        <(MediaServerItem, ImageProvider)>[];
-    for (final MediaServerItem item in items) {
-      if (posters.length >= kMediaServerLibraryCollageCount) break;
-      final ImageProvider? provider = mediaServerCoverImage(
-        browser,
-        item.coverItem,
-      );
-      if (provider != null) posters.add((item, provider));
+  Widget _candidate(List<ImageProvider> images, int index) {
+    if (index >= images.length) {
+      return ShelfCoverPlaceholder(icon: mediaServerLibraryIcon(library.kind));
     }
-    if (posters.isEmpty) return ShelfCoverPlaceholder(icon: placeholderIcon);
-    return ColoredBox(
-      color: tokens.surfaces.group,
-      // stretch：每列吃满槽高再 cover 裁切。缺省 center 时列只拿到松高度约束，
-      // 竖海报按自身比例矮一截，上下各露出一条底色（像素预览实测）。
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          for (final (MediaServerItem item, ImageProvider provider) in posters)
-            Expanded(
-              child: Image(
-                key: ValueKey<String>('media-server-collage-${item.id}'),
-                image: provider,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, __, ___) => const SizedBox.expand(),
-              ),
-            ),
-        ],
-      ),
+    return Image(
+      key: ValueKey<int>(index),
+      image: images[index],
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, __, ___) => _candidate(images, index + 1),
     );
   }
 }
@@ -1038,20 +913,6 @@ class MediaServerPosterSkeleton extends StatelessWidget {
   }
 }
 
-/// 加载骨架：一张 16:9 媒体库卡（外卡 20 + 内缩封面块，与 [MediaServerLibraryCard]
-/// 同形）。
-class MediaServerLibraryCardSkeleton extends StatelessWidget {
-  const MediaServerLibraryCardSkeleton({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const FushiCard(
-      padding: EdgeInsets.zero,
-      child: AspectRatio(aspectRatio: 16 / 9, child: FushiSkeleton()),
-    );
-  }
-}
-
 /// 加载骨架：分段列表里的一行（行首 [leadingWidth]×[leadingHeight] 块 + 两行
 /// 文字条），外壳是不可点的分段卡格，首尾大圆角与真实列表一致。
 class MediaServerListRowSkeleton extends StatelessWidget {
@@ -1132,6 +993,10 @@ class MediaServerPageShell extends StatelessWidget {
     required this.legacyHeader,
     required this.body,
     this.actions = const <Widget>[],
+    this.badge,
+    this.onTitleTap,
+    this.trailingField,
+    this.subtitle,
     super.key,
   });
 
@@ -1143,6 +1008,15 @@ class MediaServerPageShell extends StatelessWidget {
 
   /// 页头大字右侧的动作（图标按钮原样，key / tooltip / 焦点 id 由调用页给）。
   final List<Widget> actions;
+
+  /// 页名后的徽标 / 点页名 / 页头常驻搜索框：只在 M3E 页头大字下画（见
+  /// [FushiMastheadFrame.onTitleTap]）。
+  final FushiMastheadBadgeBuilder? badge;
+  final VoidCallback? onTitleTap;
+  final Widget? trailingField;
+
+  /// 页名下一行（重设计外壳）。
+  final Widget? subtitle;
 
   final Widget Function(BuildContext context, double top) body;
 
@@ -1161,6 +1035,10 @@ class MediaServerPageShell extends StatelessWidget {
       child: FushiMastheadScaffold(
         title: title,
         actions: actions,
+        badge: badge,
+        onTitleTap: onTitleTap,
+        trailingField: trailingField,
+        subtitle: subtitle,
         body: Builder(
           builder: (BuildContext context) =>
               body(context, MediaQuery.paddingOf(context).top),
@@ -1446,73 +1324,6 @@ class MediaServerItemBlock extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       focusId: focusId,
-    );
-  }
-}
-
-/// 媒体库的封面色块（重设计外壳，代替 [MediaServerLibraryCard]）：库封面（16:9）
-/// 横版铺右侧，库名大字水印，副行是库类型。库自身没图 / 图取不回来时与原卡同样
-/// 退回条目海报拼贴（[MediaServerLibraryCollage]，BUG-2602）；取色用库封面，没有
-/// 就用拼贴里第一张海报。
-class MediaServerLibraryBlock extends StatelessWidget {
-  const MediaServerLibraryBlock({
-    required this.browser,
-    required this.library,
-    required this.size,
-    required this.onTap,
-    this.fallbackItems = const <MediaServerItem>[],
-    this.focusId,
-    super.key,
-  });
-
-  final MediaServerBrowser browser;
-  final MediaServerLibrary library;
-  final FushiCoverBlockSize size;
-  final VoidCallback onTap;
-  final List<MediaServerItem> fallbackItems;
-  final FushiFocusId? focusId;
-
-  @override
-  Widget build(BuildContext context) {
-    final ImageProvider? image = mediaServerLibraryCoverImage(browser, library);
-    final IconData icon = MediaServerLibraryCard.iconFor(library.kind);
-    final Widget collage = MediaServerLibraryCollage(
-      browser: browser,
-      items: fallbackItems,
-      placeholderIcon: icon,
-    );
-    ImageProvider? firstPoster;
-    for (final MediaServerItem item in fallbackItems) {
-      firstPoster = mediaServerCoverImage(browser, item.coverItem);
-      if (firstPoster != null) break;
-    }
-    final String? kindLabel = switch (library.kind) {
-      MediaServerLibraryKind.movies => t.collection_relation_movie,
-      MediaServerLibraryKind.tvShows => t.series,
-      MediaServerLibraryKind.mixed => null,
-    };
-    return _mediaServerBlockShell(
-      size: size,
-      onTap: onTap,
-      focusId: focusId,
-      block: FushiCoverBlock(
-        size: size,
-        art: FushiCoverBlockArt.landscape,
-        title: library.name,
-        covers: <Widget>[
-          if (image == null)
-            collage
-          else
-            PortraitCoverImage(
-              image: image,
-              landscapeSlot: true,
-              errorBuilder: (BuildContext _) => collage,
-            ),
-        ],
-        tintImage: image ?? firstPoster,
-        subtitle: kindLabel,
-        leadingIcon: icon,
-      ),
     );
   }
 }

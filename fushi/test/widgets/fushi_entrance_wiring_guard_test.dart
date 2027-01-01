@@ -82,10 +82,9 @@ void main() {
       'lib/src/pages/implementations/game_stream_library_page.dart',
       'lib/src/pages/implementations/history_reader_page.dart',
       'lib/src/pages/implementations/media_server/media_server_grid_view.dart',
-      // 2026-10 媒体服务器整块重做：服务器列表 / 首页（横滚行 + 库网格）/
-      // 详情集列表同样接入。
+      // 2026-10 媒体服务器整块重做：服务器列表 / 详情集列表同样接入（首页经共享
+      // 横滚行接入，见下面单独一条）。
       'lib/src/pages/implementations/media_server/media_server_server_list_view.dart',
-      'lib/src/pages/implementations/media_server/media_server_home_view.dart',
       'lib/src/pages/implementations/media_server/media_server_detail_view.dart',
       // 书库 Audiobookshelf 标签页：封面网格 + 「继续收听」行与条目 / 播客单集详情。
       'lib/src/pages/implementations/audiobookshelf/audiobookshelf_library_view.dart',
@@ -149,6 +148,23 @@ void main() {
         reason: path,
       );
     }
+  });
+
+  test('媒体服务器首页经共享横滚行错峰进场', () {
+    const String root = 'lib/src/pages/implementations/media_server';
+    final String home = read('$root/media_server_home_view.dart');
+    expect(home, contains('FushiEntranceScope('));
+    expect(home, contains('MediaServerRow('));
+    final String shared = read('$root/media_server_widgets.dart');
+    final int row = shared.indexOf('class MediaServerRow ');
+    expect(row, isNonNegative);
+    expect(
+      'FushiStaggeredEntrance('.allMatches(
+        shared.substring(row, shared.indexOf('\nclass ', row)),
+      ),
+      hasLength(greaterThanOrEqualTo(2)),
+      reason: '行标题与行内每张卡都要逐项错峰',
+    );
   });
 
   test('视频发现页的海报经共享海报排 / 网格错峰进场', () {

@@ -10,11 +10,11 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_routes
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellContentLayoutOf, shellRedesignActive;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show SliverFushiCoverBlocks;
+    show shellRedesignActive;
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
+    show FushiFloatingChromeInset;
+import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
@@ -47,7 +47,21 @@ class MediaServerGridView extends StatefulWidget {
     this.library,
     this.initialQuery,
     super.key,
-  });
+  }) : embedded = false,
+       query = null;
+
+  /// 嵌在服务器首页右栏里的片单（点左栏的媒体库就地换成它，不另开一页）：没有
+  /// 自己的页面外壳与搜索框，标题 / 排序是正文第一段、随内容滚动。[query] 非空
+  /// 时列整台服务器的搜索结果（搜索框在首页页头上），换词由它驱动。
+  const MediaServerGridView.embedded({
+    required this.session,
+    required this.parentId,
+    required this.title,
+    this.library,
+    this.query,
+    super.key,
+  }) : embedded = true,
+       initialQuery = null;
 
   final MediaServerSession session;
 
@@ -62,6 +76,11 @@ class MediaServerGridView extends StatefulWidget {
 
   /// 进来时搜索框里已有的关键词（从「搜索所有服务器」的某台「查看全部」进来）。
   final String? initialQuery;
+
+  final bool embedded;
+
+  /// 见 [MediaServerGridView.embedded]。
+  final String? query;
 
   @override
   State<MediaServerGridView> createState() => _MediaServerGridViewState();
@@ -123,7 +142,9 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
     unawaited(_reload());
   }
 
-  String get _query => _searchController.text.trim();
+  String get _query => widget.embedded
+      ? (widget.query ?? '').trim()
+      : _searchController.text.trim();
 
   bool get _searchMode => _query.isNotEmpty;
 
@@ -133,6 +154,18 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
     _searchController.text = widget.initialQuery ?? '';
     _scrollController.addListener(_onScroll);
     unawaited(_reload());
+  }
+
+  @override
+  void didUpdateWidget(MediaServerGridView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query == widget.query) return;
+    // 旧词的在途响应立刻作废；重拉会把滚动位置归零（通知页头），不能在 build
+    // 期间做。
+    _generation += 1;
+    schedulePostFrame((_) {
+      if (mounted) unawaited(_reload());
+    });
   }
 
   @override
@@ -160,10 +193,11 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
   void _fillViewportAfterPage() {
     schedulePostFrame((_) {
       if (!mounted) return;
-      if (_scrollController.hasClients) {
+      if (_items.isEmpty) {
+        // 嵌入形态此时挂着骨架（有滚动视图，但量的是骨架的高度），不能拿它判断。
+        if (_hasMore) unawaited(_loadMore());
+      } else {
         _onScroll();
-      } else if (_hasMore) {
-        unawaited(_loadMore());
       }
     });
   }
@@ -351,21 +385,12 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _buildEmbedded(context);
     // 本视图是嵌套 Navigator 里的一条路由：页面外壳自带 Scaffold（Material 祖先）
     // 与 M3E 悬浮页头。搜索 / 排序行挂在页头底部，与标题胶囊一起随滚动收起、
     // 往回滚弹出（与库页工具行同一口径）。
     final List<Widget> actions = <Widget>[
-      if (_canToggleFolderView)
-        FushiIconButton(
-          key: const ValueKey<String>('media-server-grid-folder-view'),
-          icon: _folderView ? FushiIcons.gridView : FushiIcons.folder,
-          tooltip: _folderView
-              ? t.media_server_browse_by_title
-              : t.media_server_browse_by_folder,
-          focusId: FushiFocusId('${widget.session.serverId}-grid-folder-view'),
-          selected: _folderView,
-          onTap: _toggleFolderView,
-        ),
+      if (_canToggleFolderView) _folderViewButton(),
     ];
     final bool redesign = shellRedesignActive(context);
     return MediaServerPageShell(
@@ -406,6 +431,109 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
       },
     );
   }
+
+  /// 嵌入形态：标题 / 排序与片单在同一个滚动区里，换排序时控件不重挂、焦点不丢。
+  Widget _buildEmbedded(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final double top = FushiFloatingChromeInset.of(context);
+    final String prefix = widget.session.serverId;
+    final List<Widget> content;
+    if (_items.isEmpty && (_loading || _hasMore || _loadingMore)) {
+      content = <Widget>[
+        SliverToBoxAdapter(
+          child: FushiSkeletonShimmer(
+            child: CustomScrollView(
+              key: const ValueKey<String>('media-server-grid-skeleton'),
+              primary: false,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              slivers: <Widget>[_posterGrid(tokens, 0, _skeletonDelegate)],
+            ),
+          ),
+        ),
+      ];
+    } else if (_items.isEmpty) {
+      content = <Widget>[
+        SliverFillRemaining(hasScrollBody: false, child: _emptyOrError()),
+      ];
+    } else {
+      content = _itemSlivers(context, tokens, 0, prefix);
+    }
+    return FushiEntranceScope(
+      replayKey: _listEpoch,
+      child: CustomScrollView(
+        controller: _scrollController,
+        slivers: <Widget>[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.page,
+                top + tokens.spacing.gap,
+                tokens.spacing.page,
+                tokens.spacing.card,
+              ),
+              child: _buildEmbeddedHeader(tokens),
+            ),
+          ),
+          ...content,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmbeddedHeader(FushiDesignTokens tokens) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final bool roomy = box.maxWidth >= 640;
+        return Row(
+          spacing: tokens.spacing.gap,
+          children: <Widget>[
+            Expanded(
+              child: FushiSectionTitle(widget.title, padding: EdgeInsets.zero),
+            ),
+            // 搜索走服务器的相关度序，没有排序可选。
+            if (!_searchMode) ...<Widget>[
+              if (roomy)
+                // 分段在 Apple 下有界宽会撑满：收成内容宽，贴着行尾。
+                IntrinsicWidth(
+                  child: KeyedSubtree(
+                    key: const ValueKey<String>('media-server-grid-sort'),
+                    child: adaptiveSegmentedButton<MediaServerSort>(
+                      context: context,
+                      segments: <ButtonSegment<MediaServerSort>>[
+                        for (final MediaServerSort sort
+                            in MediaServerSort.values)
+                          ButtonSegment<MediaServerSort>(
+                            value: sort,
+                            label: Text(_sortLabel(sort)),
+                          ),
+                      ],
+                      selected: <MediaServerSort>{_sort},
+                      onSelectionChanged: (Set<MediaServerSort> value) =>
+                          _changeSort(value.first),
+                    ),
+                  ),
+                )
+              else
+                _buildCompactSortButton(),
+              if (_canToggleFolderView) _folderViewButton(),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _folderViewButton() => FushiIconButton(
+    key: const ValueKey<String>('media-server-grid-folder-view'),
+    icon: _folderView ? FushiIcons.gridView : FushiIcons.folder,
+    tooltip: _folderView
+        ? t.media_server_browse_by_title
+        : t.media_server_browse_by_folder,
+    focusId: FushiFocusId('${widget.session.serverId}-grid-folder-view'),
+    selected: _folderView,
+    onTap: _toggleFolderView,
+  );
 
   Widget _buildControls() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -498,18 +626,7 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
     if (_firstPageError != null && _items.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: top),
-        child: FushiPlaceholderMessage(
-          icon: FushiIcons.cloudOff,
-          tone: FushiPlaceholderTone.error,
-          message: t.media_server_items_load_failed,
-          detail: mediaServerErrorDetail(_firstPageError!),
-          action: FushiFilledButton.icon(
-            key: const ValueKey<String>('media-server-grid-retry'),
-            onPressed: () => unawaited(_reload()),
-            icon: const FushiIcon(FushiIcons.refresh),
-            label: Text(t.retry),
-          ),
-        ),
+        child: _emptyOrError(),
       );
     }
     if (_items.isEmpty && (_hasMore || _loadingMore)) {
@@ -520,12 +637,7 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
     if (_items.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: top),
-        child: FushiPlaceholderMessage(
-          icon: _searchMode ? FushiIcons.searchOff : FushiIcons.collection,
-          message: _searchMode
-              ? t.video_discovery_empty
-              : t.media_server_items_empty,
-        ),
+        child: _emptyOrError(),
       );
     }
     final String prefix = widget.session.serverId;
@@ -537,26 +649,57 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
           '$prefix-grid-${widget.parentId ?? 'root'}',
         ),
         controller: _scrollController,
-        slivers: <Widget>[
-          if (mediaServerBlocksActive(context))
-            _blockGrid(tokens, top, prefix)
-          else
-            _posterGrid(tokens, top, (int _) => _cardDelegate(context, prefix)),
-          SliverToBoxAdapter(
-            child: FushiLoadMoreFooter(
-              status: FushiLoadMoreStatus.of(
-                hasMore: _hasMore,
-                loading: _loadingMore,
-                failed: _loadMoreFailed,
-              ),
-              onLoadMore: _retryLoadMore,
-              retryKey: const ValueKey<String>('media-server-grid-retry-more'),
-            ),
-          ),
-        ],
+        slivers: _itemSlivers(context, tokens, top, prefix),
       ),
     );
   }
+
+  /// 第一页失败（整页错误 + 重试）或没有条目。
+  Widget _emptyOrError() {
+    final Object? error = _firstPageError;
+    if (error != null) {
+      return FushiPlaceholderMessage(
+        icon: FushiIcons.cloudOff,
+        tone: FushiPlaceholderTone.error,
+        message: t.media_server_items_load_failed,
+        detail: mediaServerErrorDetail(error),
+        action: FushiFilledButton.icon(
+          key: const ValueKey<String>('media-server-grid-retry'),
+          onPressed: () => unawaited(_reload()),
+          icon: const FushiIcon(FushiIcons.refresh),
+          label: Text(t.retry),
+        ),
+      );
+    }
+    return FushiPlaceholderMessage(
+      icon: _searchMode ? FushiIcons.searchOff : FushiIcons.collection,
+      message: _searchMode
+          ? t.video_discovery_empty
+          : t.media_server_items_empty,
+    );
+  }
+
+  /// 片单 + 底部翻页状态。一律 2:3 海报：与服务器首页各库一行同一种卡，从首页
+  /// 点进库 / 文件夹时卡面不换样（2027-01-01 定稿）。
+  List<Widget> _itemSlivers(
+    BuildContext context,
+    FushiDesignTokens tokens,
+    double top,
+    String prefix,
+  ) => <Widget>[
+    _posterGrid(tokens, top, (int _) => _cardDelegate(context, prefix)),
+    SliverToBoxAdapter(
+      child: FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: _hasMore,
+          loading: _loadingMore,
+          failed: _loadMoreFailed,
+        ),
+        onLoadMore: _retryLoadMore,
+        retryKey: const ValueKey<String>('media-server-grid-retry-more'),
+      ),
+    ),
+  ];
 
   /// 海报网格 sliver：真实网格与加载骨架共用同一套列数 / 行高算法，骨架换成
   /// 数据时版面不跳。[delegateFor] 拿到本次布局的列数。
@@ -610,76 +753,20 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
   /// 加载骨架：与真实网格同几何的三排海报卡块（有界闪光）。不挂本页滚动控制器
   /// ——那是真实网格的，骨架只是占位。
   Widget _buildSkeleton(FushiDesignTokens tokens, double top) {
-    if (mediaServerBlocksActive(context)) {
-      return FushiSkeletonShimmer(
-        child: ListView(
-          key: const ValueKey<String>('media-server-grid-skeleton'),
-          physics: const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            tokens.spacing.page,
-            top + tokens.spacing.gap / 2,
-            tokens.spacing.page,
-            0,
-          ),
-          children: const <Widget>[MediaServerBlockSkeleton(rows: 3)],
-        ),
-      );
-    }
     return FushiSkeletonShimmer(
       child: CustomScrollView(
         key: const ValueKey<String>('media-server-grid-skeleton'),
         physics: const NeverScrollableScrollPhysics(),
-        slivers: <Widget>[
-          _posterGrid(
-            tokens,
-            top,
-            (int columns) => SliverChildBuilderDelegate(
-              (BuildContext context, int index) =>
-                  const MediaServerPosterSkeleton(),
-              childCount: columns * 3,
-            ),
-          ),
-        ],
+        slivers: <Widget>[_posterGrid(tokens, top, _skeletonDelegate)],
       ),
     );
   }
 
-  /// 重设计外壳、库页布局为拼贴 / 规整色块时的库网格：封面色块墙
-  /// （[SliverFushiCoverBlocks]，与本地视频库同一套几何与摆放），错峰进场由它
-  /// 包。翻页追加的条目接在后面重新排版，拼贴首块恒是第一条。
-  Widget _blockGrid(FushiDesignTokens tokens, double top, String prefix) {
-    return SliverPadding(
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        top + tokens.spacing.gap / 2,
-        tokens.spacing.page,
-        0,
-      ),
-      sliver: SliverFushiCoverBlocks(
-        layout: shellContentLayoutOf(context),
-        itemCount: _items.length,
-        itemBuilder:
-            (BuildContext context, int index, FushiCoverBlockSize size) {
-              final MediaServerItem item = _items[index];
-              return MediaServerItemBlock(
-                key: ValueKey<String>('media-server-grid-card-${item.id}'),
-                browser: _browser,
-                item: item,
-                size: size,
-                focusId: FushiFocusId('$prefix-grid-card-${item.id}'),
-                onTap: () => openMediaServerItem(
-                  context,
-                  widget.session,
-                  item,
-                  siblings: _items,
-                ),
-                onLongPress: () =>
-                    openMediaServerItemDetail(context, widget.session, item),
-              );
-            },
-      ),
-    );
-  }
+  static SliverChildDelegate _skeletonDelegate(int columns) =>
+      SliverChildBuilderDelegate(
+        (BuildContext context, int index) => const MediaServerPosterSkeleton(),
+        childCount: columns * 3,
+      );
 
   SliverChildBuilderDelegate _cardDelegate(
     BuildContext context,

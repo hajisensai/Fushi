@@ -250,7 +250,7 @@
   "media_server_item_unplayed_episodes": "$n onbekeken",
   "media_server_items_empty": "Geen items",
   "media_server_items_load_failed": "Items konden niet van de server worden geladen",
-  "media_server_libraries_title": "Bibliotheken",
+  "media_server_manage": "Servers beheren",
   "media_server_permission_hint": "This account does not have permission to access this resource.",
   "media_server_route_switch": "Route wisselen",
   "media_server_row_view_all": "Alles bekijken",

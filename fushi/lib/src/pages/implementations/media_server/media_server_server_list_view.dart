@@ -138,6 +138,12 @@ class _MediaServerListViewState extends State<MediaServerListView> {
         for (final MediaServerEntry e in _servers) e.browser,
       ],
       onSwitchServer: _switchServer,
+      routeUrls: entry.routeUrls,
+      onSwitchRoute: entry.canSwitchRoute
+          ? (BuildContext home, String url) =>
+                unawaited(_switchRouteFromHome(home, entry, url))
+          : null,
+      onManageServers: widget.onOpenSettings,
     );
   }
 
@@ -167,6 +173,42 @@ class _MediaServerListViewState extends State<MediaServerListView> {
         builder: (_) => _homeFor(entry),
       ),
     );
+  }
+
+  /// 首页菜单里切线路：写配置、重取清单（浏览器按新线路重建），再把 [home] 那条
+  /// 路由原地换成新浏览器的首页——切换期间用户可能已经往上叠了详情页，所以按路由
+  /// 换，不假定它在栈顶。
+  Future<void> _switchRouteFromHome(
+    BuildContext home,
+    MediaServerEntry entry,
+    String url,
+  ) async {
+    final Route<dynamic>? route = ModalRoute.of(home);
+    final NavigatorState navigator = Navigator.of(home);
+    await entry.onSwitchRoute?.call(url);
+    if (!mounted) return;
+    _reload();
+    final List<MediaServerEntry> servers;
+    try {
+      servers = await _future;
+    } catch (e) {
+      // 清单取不回来：列表页自己呈现错误，首页留在原线路。
+      debugPrint('[media-server] reload after route switch failed: $e');
+      return;
+    }
+    if (!mounted || route == null || !route.isActive) return;
+    _servers = servers;
+    for (final MediaServerEntry fresh in servers) {
+      if (fresh.browser.serverId != entry.browser.serverId) continue;
+      navigator.replace<dynamic>(
+        oldRoute: route,
+        newRoute: adaptivePageRoute<void>(
+          context: context,
+          builder: (_) => _homeFor(fresh),
+        ),
+      );
+      return;
+    }
   }
 
   @override
