@@ -142,7 +142,10 @@ void main() {
 
       // 全选恢复 → 空态说明保留多久。
       await tester.tap(_key('select-all'));
-      await _until(tester, () => shown('restore-selected'), 'selected');
+      // 都已经读进来了：不等真的读写（不进 runAsync），按钮当场就能点。
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(shown('restore-selected'), isTrue);
       await tester.tap(_key('restore-selected'));
       await _until(
         tester,
