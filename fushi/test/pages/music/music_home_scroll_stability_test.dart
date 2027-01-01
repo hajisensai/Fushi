@@ -21,6 +21,8 @@ import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
     show FushiBlockSectionTitle;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
+import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
+    show FushiFloatingChromeController, FushiFloatingChromeScope;
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -115,8 +117,23 @@ Future<({FushiDatabase db, _AppModel app})> _pumpHome(
               updatedAt: 1,
             ),
         ],
-        artists: const <MusicArtistsCompanion>[],
-        credits: const <MusicTrackCreditsCompanion>[],
+        artists: <MusicArtistsCompanion>[
+          for (int i = 0; i < _albumCount; i++)
+            MusicArtistsCompanion.insert(
+              artistUid: 'ar$i',
+              name: 'Singer $i',
+              addedAt: 1,
+            ),
+        ],
+        credits: <MusicTrackCreditsCompanion>[
+          for (int i = 0; i < _albumCount; i++)
+            MusicTrackCreditsCompanion.insert(
+              trackUid: 't$i',
+              artistUid: 'ar$i',
+              role: 'artist',
+              creditName: 'Singer $i',
+            ),
+        ],
       ),
     );
     for (int i = 0; i < 10; i++) {
@@ -341,6 +358,80 @@ void main() {
       await _closePage(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   }
+
+  // BUG-7045：曲库各分区的页头曾经写死不随滚动收起（只有「推荐」会收）。
+  for (final String Function() section in <String Function()>[
+    () => t.music_section_home,
+    () => t.music_section_songs,
+    () => t.music_section_albums,
+    () => t.music_section_artists,
+  ]) {
+    testWidgets('分区往下滚页头收起、内容铺到窗口顶，往回滚弹回：${section()}', (
+      WidgetTester tester,
+    ) async {
+      await _pumpHome(tester);
+      final Finder tab = find.text(section()).hitTestable();
+      await tester.tap(tab.first);
+      // 先等转场走完、上一个分区退场，[_position] 取到的才是这个分区的列表。
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await _until(
+        tester,
+        () => _position(tester).maxScrollExtent > 500,
+        '分区列表画出来',
+      );
+      final FushiFloatingChromeController chrome =
+          FushiFloatingChromeScope.maybeOf(tester.element(tab.first))!;
+      final double tabsBottom = tester.getRect(tab.first).bottom;
+      expect(chrome.visible, isTrue);
+      final ScrollPosition position = _position(tester);
+      final RenderBox viewport =
+          position.context.notificationContext!.findRenderObject()!
+              as RenderBox;
+      // 视口占满整页、内容靠内边距让位：收起后顶上不留空带。
+      expect(viewport.localToGlobal(Offset.zero).dy, 0);
+      expect(
+        MediaQuery.paddingOf(position.context.storageContext).top,
+        greaterThanOrEqualTo(tabsBottom),
+        reason: '静止时首行排在页签下面',
+      );
+
+      await _wheelDown(tester, ticks: 6);
+      expect(chrome.visible, isFalse);
+      expect(tab, findsNothing, reason: '页签随页头滑出');
+
+      position.jumpTo(0);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(chrome.visible, isTrue);
+      expect(tab, findsWidgets);
+      await _closePage(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
+
+  testWidgets('页头收起时曲库被清空：空态出现、页头弹回', (WidgetTester tester) async {
+    final FushiDatabase db = (await _pumpHome(tester)).db;
+    final FushiFloatingChromeController chrome =
+        FushiFloatingChromeScope.maybeOf(
+          tester.element(find.text(t.music_section_home).first),
+        )!;
+    await _wheelDown(tester, ticks: 6);
+    expect(chrome.visible, isFalse);
+    await tester.runAsync(
+      () => db.transaction(() async {
+        await db.delete(db.musicTracks).go();
+        await db.delete(db.musicAlbums).go();
+      }),
+    );
+    await _until(
+      tester,
+      () => find.text(t.music_library_empty).evaluate().isNotEmpty,
+      '空态出现',
+    );
+    await tester.pump();
+    expect(chrome.visible, isTrue);
+    await _closePage(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('滚动途中曲库数据刷新（播放事件写库）位置不动', (WidgetTester tester) async {
     final FushiDatabase db = (await _pumpHome(
