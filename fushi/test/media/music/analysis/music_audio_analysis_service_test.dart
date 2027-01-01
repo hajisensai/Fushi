@@ -669,6 +669,7 @@ void main() {
         owner: _me,
         depth: MusicAnalysisDepth.rhythm,
       );
+      // 屏障：提交给引擎之前已经解过码，解码规格和提交标志都定了。
       await _until(l, (_) => engine.submits.isNotEmpty);
       expect(decoder.mono.single, isTrue);
       expect(
@@ -676,6 +677,7 @@ void main() {
         isNonZero,
       );
       await engine.finish(engine.submits.single, _withFlags(beats));
+      // 屏障：到 ready 时该不该补一次分析已经决定，提交不会再多。
       await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
       expect(engine.submits, hasLength(1));
       expect(await s.hasResult(t, MusicAnalysisDepth.rhythm), isTrue);
@@ -686,6 +688,7 @@ void main() {
         t,
         owner: 'page',
       );
+      // 屏障：提交给引擎之前已经解过码，解码规格和提交标志都定了。
       await _until(l2, (_) => engine.submits.length == 2);
       expect(decoder.mono.last, isFalse);
       expect(engine.submits.last.flags & FfcManaSubmitFlags.mono22k, 0);
@@ -706,9 +709,11 @@ void main() {
       await _until(l, (_) => engine.submits.isNotEmpty);
       s.analyze(t, owner: 'page');
       await engine.finish(engine.submits.single, _withFlags(beats));
+      // 屏障：提交给引擎之前已经解过码，解码规格和提交标志都定了。
       await _until(l, (_) => engine.submits.length == 2);
       expect(decoder.mono, <bool>[true, false]);
       await engine.finish(engine.submits.last, _withFlags(all));
+      // 屏障：到 ready 时该不该补一次分析已经决定，提交不会再多。
       await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
       expect(engine.submits, hasLength(2));
       await s.dispose();
@@ -729,6 +734,7 @@ void main() {
       s.retainOnly('page', const <MusicAudioAnalysisTarget>{});
       expect(engine.cancels, <int>[engine.submits.single.token]);
       engine.emit(FfcManaEventKind.cancelled, engine.submits.single.token);
+      // 屏障：提交给引擎之前已经解过码，解码规格和提交标志都定了。
       await _until(l, (_) => engine.submits.length == 2);
       expect(decoder.mono.last, isTrue);
       await engine.finish(engine.submits.last, _withFlags(beats));

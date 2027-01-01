@@ -2785,6 +2785,10 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
         'filter.f.clean': RegExp(r'^cat$'),
         'filter.f.required': RegExp(r'^true$'),
       },
+      // 临时仓库里的别名：只睡不做事，造一条「到时限还没跑完的 git」；不碰 Dart。
+      'fushi/test/tools/git_objects_test.dart': <String, RegExp>{
+        'alias.hang': RegExp(r'^!sleep \d+$'),
+      },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
       // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。
