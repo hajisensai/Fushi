@@ -315,15 +315,15 @@ pack（连同 pdb 打 zip——`flutter build windows` 要求缓存里有 `flutt
 
 ## 当前产物
 
-3.50.3 当前的补丁引擎是 `hdr-output-1`（2026-12-16 本机在 3.50.0 `hdr-output-3` 的源码树上 fetch tag 3.50.3、反向撤掉旧补丁后
-增量 `gclient sync` + 重编，**全部九份**引擎补丁 + ANGLE 补丁，三种模式 + 匹配的 pdb，
-`flutter-engine-windows-3.50.3-hdr-output-1.zip`，SHA-256
-`111f2f07cc3657f3c461c4b12745cfdbb0583735c78b63eacf2909c5540cb77a`）。已发 release
-`flutter-engine-3.50.3-hdr-output-1`（prerelease、非 Latest；tag 不以数字 / `v`+数字开头），
+3.50.3 当前的补丁引擎是 `hdr-output-2`（2027-01-02 本机编，**全部九份**引擎补丁 + ANGLE 补丁，三种模式 + 匹配的 pdb，
+`flutter-engine-windows-3.50.3-hdr-output-2.zip`，SHA-256
+`2c828dc992c8a09b9d76bdde01d14a79df2120ce2f0e02cbac6174846d7be09b`）。与 `hdr-output-1` 只差 ANGLE 补丁：
+HDR surface 改走 DirectComposition（BUG-7090）。已发 release
+`flutter-engine-3.50.3-hdr-output-2`（prerelease、非 Latest；tag 不以数字 / `v`+数字开头），
 `artifacts.json` 的 `engineVersion` / `url` / `sha256` 均指向它，Windows 上的 SDK 条目（本机与 CI）自动装它。
 
 改补丁后重编要换一个新的 `patchVersion` 发新 release，再改本目录的 `artifacts.json`；在那之前出的包
-仍是旧引擎。旧 release 留着给旧提交复现用（3.50.0：`flutter-engine-3.50.0-hdr-output-3` 是全部九份，`flutter-engine-3.50.0-hdr-output-2` 是前八份、不含 BUG-5338 的第九份，`-1` 是前七份、不含
+仍是旧引擎。旧 release 留着给旧提交复现用（3.50.3：`flutter-engine-3.50.3-hdr-output-1` 的 HDR 走 HWND flip 交换链，有 BUG-7090；3.50.0：`flutter-engine-3.50.0-hdr-output-3` 是全部九份，`flutter-engine-3.50.0-hdr-output-2` 是前八份、不含 BUG-5338 的第九份，`-1` 是前七份、不含
 BUG-5200 的第八份；3.47.6 时代：`flutter-engine-3.47.6-hdr-output-5` 是全部八份，`-4` 是前七份，
 `-3` 是前四份补丁，`-2` 是前三份、无 keyed mutex，`-1` 只有 Skia 路径的 HDR、不含 underlay；3.44.0 时代的是
 `flutter-engine-3.44.0-hdr-output-2`）。
