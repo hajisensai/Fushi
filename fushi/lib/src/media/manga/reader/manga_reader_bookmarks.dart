@@ -282,7 +282,6 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
     }
     return ReaderSideSheet(
       title: t.manga_reader_bookmarks,
-      icon: FushiIcons.bookmark,
       onClose: widget.onClose,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

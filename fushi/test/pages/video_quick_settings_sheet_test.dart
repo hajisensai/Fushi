@@ -1877,7 +1877,10 @@ void main() {
     // 顶部分类页签：整排页签与下方内容同一左右缘（28），铺满面板宽度
     // （2026-10-30「顶部栏改为全宽」）；首段文字落在左缘之内。
     final Rect tabsRect = tester.getRect(
-      find.byKey(const ValueKey<String>('video-settings-tabs')),
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('video-settings-tabs')),
+        matching: find.byKey(const ValueKey<String>('reader_panel_tabs')),
+      ),
     );
     expect(tabsRect.left, closeTo(28, 1.5));
     expect(tabsRect.right, closeTo(1000 - 28, 1.5));
@@ -2709,7 +2712,7 @@ void main() {
       );
     });
 
-    test('source guard: categories are the shared LibrarySectionTabs, not a '
+    test('source guard: categories are the shared panel tabs, not a '
         'left master-detail pane or a hand-rolled chip bar', () {
       final String src = File(
         'lib/src/media/video/video_quick_settings_sheet.dart',
@@ -2718,8 +2721,8 @@ void main() {
       // 不另写一套 chip 条，也不回退左右 master-detail / 窄窗 push。
       expect(
         src,
-        contains('LibrarySectionTabs<String>.controlled('),
-        reason: '分类页签须复用共享的 LibrarySectionTabs',
+        contains('ReaderPanelControlledTabs('),
+        reason: '分类页签须复用面板共享的 ReaderPanelControlledTabs',
       );
       // 页签与内容区共用一个 TabController，内容区左右横滑切页（与阅读器设置
       // 面板同款），不能退回只能点页签的 AnimatedSwitcher 单页。

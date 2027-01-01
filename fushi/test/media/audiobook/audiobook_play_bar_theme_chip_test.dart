@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -26,7 +27,6 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/media_source.dart';
 import '../../helpers/test_platform_services.dart';
-import '../../helpers/glass_unwrap.dart';
 import '../../helpers/theme_fixture.dart';
 
 AppModel _testAppModel({FushiDatabase? database}) {
@@ -243,24 +243,12 @@ void main() {
     );
     expect(tester.getRect(close).right, lessThanOrEqualTo(320));
 
-    // 272 宽放不下全部页签时进入「前 N 段 + 更多」溢出档：「查词」页签可能
-    // 收进末尾的「更多」菜单，从菜单里同样能切过去。
-    final Finder tabs = find.byKey(
-      const ValueKey<String>('fushi_side_sheet_tabs'),
+    // 最窄的面板里五段也都在，直接点得到（不收进「更多」）。
+    final Finder lookupTab = find.byKey(
+      const ValueKey<String>('reader-settings-tab-lookup'),
     );
-    final Finder lookupTab = find.descendant(
-      of: tabs,
-      matching: find.text(t.settings_destination_lookup),
-    );
-    if (lookupTab.hitTestable().evaluate().isEmpty) {
-      await tester.tap(
-        find.descendant(of: tabs, matching: find.byIcon(Icons.expand_more)),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(t.settings_destination_lookup).last);
-    } else {
-      await tester.tap(lookupTab);
-    }
+    await tester.ensureVisible(lookupTab);
+    await tester.tap(lookupTab);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text(t.auto_read_on_lookup), findsOneWidget);
@@ -405,18 +393,16 @@ void main() {
     // 「设置」抽屉：标题下一条标签栏把分类摊平同屏切换（导航 / 有声书不在这里，
     // 它们各有自己的 presentation），默认落在第一组「布局显示」上。不再用分段条。
     expect(find.byType(FushiSegmentedStrip<String>), findsNothing);
-    final TabBar tabBar = tester.widget<TabBar>(
-      glassUnwrap<TabBar>(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-          matching: find.byType(TabBar),
-        ),
+    final ReaderPanelTabs<int> tabBar = tester.widget<ReaderPanelTabs<int>>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
+        matching: find.byType(ReaderPanelTabs<int>),
       ),
     );
     // 2026-10 侧板重设计：按任务分组（主题与字体 / 排版 / 翻页与手势 / 有声书 /
     // 查词），默认落「主题与字体」。
     expect(tabBar.tabs, hasLength(5));
-    expect(tabBar.controller!.index, 0);
+    expect(tabBar.selected, 0);
     expect(find.text(t.reader_panel_tab_appearance), findsWidgets);
     // 导航分类被排除（它是 sideSheetNavigation 的地盘）。
     expect(find.text(t.reading_progress), findsNothing);

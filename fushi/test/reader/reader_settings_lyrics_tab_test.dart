@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -16,7 +17,6 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../helpers/glass_unwrap.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 
@@ -98,15 +98,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final TabBar tabBar = tester.widget<TabBar>(
-      glassUnwrap<TabBar>(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
-          matching: find.byType(TabBar),
-        ),
+    final ReaderPanelTabs<int> tabBar = tester.widget<ReaderPanelTabs<int>>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
+        matching: find.byType(ReaderPanelTabs<int>),
       ),
     );
-    expect(tabBar.controller!.index, 0);
+    expect(tabBar.selected, 0);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),

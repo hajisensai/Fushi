@@ -49,7 +49,6 @@ Widget _sheet(BuildContext ctx, {List<Widget> actions = const <Widget>[]}) =>
     ReaderSideSheet(
       title: '导航',
       subtitle: '吾輩は猫である',
-      icon: Icons.menu_book_outlined,
       headerActions: actions,
       onClose: () => Navigator.of(ctx).pop(),
       child: const TextField(key: ValueKey<String>('panel_field')),
@@ -128,10 +127,6 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('吾輩は猫である'), findsOneWidget, reason: '副标题');
-    expect(
-      find.byKey(const ValueKey<String>('fushi_side_sheet_icon')),
-      findsOneWidget,
-    );
 
     // 键盘弹起：整块抬到键盘上方，关闭键仍在可见区内。
     await tester.tap(find.byKey(const ValueKey<String>('panel_field')));

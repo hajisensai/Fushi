@@ -67,8 +67,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/pages/shared/library_section_tabs.dart';
-import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_color.dart';
@@ -897,8 +895,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             constraints.maxHeight < kReaderNavCompactHeroBelow;
         return ReaderSideSheet(
           title: t.section_navigation,
-          icon: FushiIcons.books,
-          subtitle: widget.epubBook?.title,
           onClose: _sideSheetClose(context),
           scrollable: false,
           bottom: Column(
@@ -941,30 +937,17 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                     tokens.spacing.page,
                     tokens.spacing.gap / 2,
                   ),
-                  // 页签按值受控（值 = 页序号）：选中段跟随 TabController（横滑
-                  // 翻页回写），点段 animateTo，页面仍由下方 TabBarView 跟手切换。
-                  child: ListenableBuilder(
-                    listenable: controller,
-                    builder: (BuildContext context, _) => ReaderPanelTabs<int>(
-                      key: const ValueKey<String>('fushi_nav_tabs'),
-                      padding: EdgeInsets.zero,
-                      selected: controller.index,
-                      onChanged: controller.animateTo,
-                      tabs: <ReaderPanelTab<int>>[
-                        for (final (int i, _ReaderNavTab tab)
-                            in _navTabs.indexed)
-                          ReaderPanelTab<int>(
-                            value: i,
-                            key: ValueKey<String>('reader-nav-tab-${tab.name}'),
-                            label: _navTabLabel(tab),
-                            icon: switch (tab) {
-                              _ReaderNavTab.contents => FushiIcons.toc,
-                              _ReaderNavTab.favorites => FushiIcons.star,
-                              _ReaderNavTab.search => FushiIcons.search,
-                            },
-                          ),
-                      ],
-                    ),
+                  child: ReaderPanelControlledTabs(
+                    key: const ValueKey<String>('fushi_nav_tabs'),
+                    controller: controller,
+                    padding: EdgeInsets.zero,
+                    tabs: <({String label, Key? key})>[
+                      for (final _ReaderNavTab tab in _navTabs)
+                        (
+                          label: _navTabLabel(tab),
+                          key: ValueKey<String>('reader-nav-tab-${tab.name}'),
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -1313,38 +1296,20 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final TabController controller = _ensureSideSheetTabController();
     return ReaderSideSheet(
       title: t.reader_settings_section,
-      icon: FushiIcons.settings,
-      subtitle: widget.lyricsMode ? t.lyrics_mode : widget.epubBook?.title,
+      subtitle: widget.lyricsMode ? t.lyrics_mode : null,
       headerActions: const <Widget>[ReaderSettingsSideButton()],
       onClose: _sideSheetClose(context),
       scrollable: false,
-      // 与库页 / 下载页同一个分区导航组件：整排是单个焦点停靠点（方向键 / 手柄
-      // 左右切页），按文案取宽、放不下横向滚动（桌面可鼠标拖），并与下方
-      // TabBarView 共用同一个 controller，横滑时指示器跟手。
-      bottom: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            // 首个页签文字与标题左缘对齐（标题左留白 20 = 4 + tab 自带的 16）。
-            padding: EdgeInsetsDirectional.only(
-              start: tokens.spacing.gap / 2,
-              end: tokens.spacing.gap / 2,
+      // 与漫画 / 视频 / 音乐面板同一个分段组件；与下方 TabBarView 共用 controller。
+      bottom: ReaderPanelControlledTabs(
+        key: const ValueKey<String>('fushi_side_sheet_tabs'),
+        controller: controller,
+        tabs: <({String label, Key? key})>[
+          for (final ReaderSettingsTab tab in tabs)
+            (
+              label: tab.label,
+              key: ValueKey<String>('reader-settings-tab-${tab.id}'),
             ),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: LibrarySectionTabs<String>.controlled(
-                key: const ValueKey<String>('fushi_side_sheet_tabs'),
-                tabs: <LibrarySectionTab<String>>[
-                  for (final ReaderSettingsTab tab in tabs)
-                    LibrarySectionTab<String>(value: tab.id, label: tab.label),
-                ],
-                controller: controller,
-                focusIdPrefix: 'reader-settings-tab',
-              ),
-            ),
-          ),
-          const FushiDividerControl(height: 1),
         ],
       ),
       child: TabBarView(
@@ -1563,8 +1528,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   Widget _buildAudiobookPanel(BuildContext context, ThemeData theme) {
     return ReaderSideSheet(
       title: t.section_audiobook,
-      subtitle: widget.chapterLabel,
-      icon: FushiIcons.audiobook,
       scrollable: false,
       onClose: _sideSheetClose(context),
       child: _buildAudiobookPanelBody(context),

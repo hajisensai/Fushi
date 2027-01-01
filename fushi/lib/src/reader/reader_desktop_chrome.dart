@@ -607,13 +607,12 @@ class ReaderPanelScope extends InheritedWidget {
       presentation != oldWidget.presentation;
 }
 
-/// 阅读器面板外壳（导航 / 设置 / 统计 / 有声书共用）：页头（可选图标徽标 +
-/// 标题 + 副标题 + 动作 + 关闭 ×）+ 可选固定页头 [bottom] + 内容。
+/// 阅读器面板外壳（导航 / 设置 / 统计 / 有声书共用，漫画、视频、音乐同一份）：
+/// 页头（一行标题 + 动作 + 关闭 ×）+ 可选固定页头 [bottom] + 内容。
 ///
-/// 页头是共享的 [ReaderPanelHeader]（reader_panel_chrome_kit.dart）：M3 Expressive 下
-/// 图标落在 primaryContainer 的 cookie 形底上、标题加粗 titleLarge，副标题给
-/// 上下文（书名 / 当前章）；Apple 下是强调色字形 + iOS 灰底关闭键。底部 sheet 形态在页头上方多一条拖动把手
-/// （向下拖动关闭）。颜色全部取 context 主题，歌词模式注入的封面取色主题照常生效。
+/// 页头是共享的 [ReaderPanelHeader]（reader_panel_chrome_kit.dart）。底部 sheet 形态
+/// 在页头上方多一条拖动把手（向下拖动关闭）。颜色全部取 context 主题，歌词模式注入的
+/// 封面取色主题照常生效。
 class ReaderSideSheet extends StatelessWidget {
   const ReaderSideSheet({
     super.key,
@@ -621,7 +620,6 @@ class ReaderSideSheet extends StatelessWidget {
     required this.child,
     required this.onClose,
     this.subtitle,
-    this.icon,
     this.padding = defaultPadding,
     this.headerActions = const <Widget>[],
     this.bottom,
@@ -633,11 +631,9 @@ class ReaderSideSheet extends StatelessWidget {
 
   final String title;
 
-  /// 标题下一行的上下文（书名、当前章）；null / 空串不画。
+  /// 标题下一行的状态（如漫画设置的作用域）；null / 空串不画。书名 / 章名不放这里，
+  /// 由面板主色块 [ReaderPanelHero] 说。
   final String? subtitle;
-
-  /// 页头左侧的中性图标徽标；null 不画。
-  final IconData? icon;
   final Widget child;
   final VoidCallback onClose;
   final EdgeInsets padding;
@@ -654,9 +650,7 @@ class ReaderSideSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool bottomSheet =
         ReaderPanelScope.of(context) == ReaderPanelPresentation.bottom;
-    // 页头是四类面板共用的 [ReaderPanelHeader]（M3E：cookie 图标底 + 加粗
-    // titleLarge；Apple：强调色字形 + 灰底关闭键）。侧板原地换内容时标题在
-    // 页头里交叉淡入。
+    // 侧板原地换内容时标题在页头里交叉淡入。
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -664,7 +658,6 @@ class ReaderSideSheet extends StatelessWidget {
         ReaderPanelHeader(
           title: title,
           subtitle: subtitle,
-          icon: icon,
           compact: bottomSheet,
           actions: headerActions,
           onClose: onClose,
