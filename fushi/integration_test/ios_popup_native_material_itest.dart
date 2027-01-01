@@ -179,7 +179,7 @@ font:700 30px/1.5 -apple-system,sans-serif}
               onTextSelected: (_, __, ___, ____) {},
               onLinkClick: (String _, Rect __) {},
               onMineEntry: (Map<String, String> _) async =>
-                  const MinePopupResult(),
+                  const MinePopupResult.told(),
               onDuplicateCheck: (String expression, String reading, _) async =>
                   false,
             ),

@@ -172,6 +172,15 @@ abstract final class FushiToast {
     );
   }
 
+  /// 全局队列里 [term] 的「制卡中」还挂着吗（没有结果顶替它）。
+  static bool hasPendingMine(String term) => _mineNotices.hasPending(term);
+
+  /// 收起 [term] 还挂着的「制卡中」；没有就什么都不做。
+  static void dismissPendingMine(String term) {
+    MineNoticeHost.foreground?.dismissPending(term);
+    _mineNotices.dismissPending(term);
+  }
+
   /// 登记一块正文区域：登记期间（最后登记的那块生效）制卡结果卡改成小号
   /// （[FushiMineNoticeCard.compact]），放在 [region] 的**起始侧下角**（LTR 左下，
   /// RTL 右下；见 [mineToastOffsetInRegion]），而不是屏幕左下的大卡。给正文铺满

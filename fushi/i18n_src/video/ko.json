@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (Jikan 경유)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "동영상이 닫히거나 바뀌어 이 카드를 만들지 못했습니다",
   "video_mine_in_progress": "카드 $count장 만드는 중…",
   "video_mine_overwrite_cancelled": "카드가 저장되지 않아 덮어쓰기를 취소했습니다",
   "video_mine_overwrite_cancelled_episode": "에피소드가 바뀌어 덮어쓰기를 취소했습니다",

@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (melalui Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "Video ditutup atau berganti; kartu ini tidak dibuat",
   "video_mine_in_progress": "Membuat $count kartu…",
   "video_mine_overwrite_cancelled": "Kartu tidak disimpan; penimpaan dibatalkan",
   "video_mine_overwrite_cancelled_episode": "Episode berubah; penimpaan dibatalkan",

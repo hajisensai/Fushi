@@ -1599,8 +1599,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     final String? contextId = inputs.contextId;
     final int generation = _generation;
     if (contextId == null) {
-      _showMineFailure(const VideoRemoteError('lookup_expired'));
-      return const MinePopupResult();
+      return _mineFailure(const VideoRemoteError('lookup_expired'));
     }
     FushiToast.showMine(
       msg: t.card_mining_pending,
@@ -1624,8 +1623,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       }
       return result;
     } catch (e) {
-      _showMineFailure(e);
-      return const MinePopupResult();
+      return _mineFailure(e);
     }
   }
 
@@ -1720,18 +1718,19 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         msg: t.card_duplicate,
         status: MineToastStatus.duplicate,
       );
-      return const MinePopupResult(duplicate: true);
+      return const MinePopupResult.told(duplicate: true);
     }
-    _showMineFailure(
+    return _mineFailure(
       VideoRemoteError((task['error'] ?? 'mining_failed').toString()),
     );
-    return const MinePopupResult();
   }
 
-  void _showMineFailure(Object error) {
+  MinePopupResult _mineFailure(Object error) {
     final String text = videoRemoteErrorText(error);
-    if (text.isEmpty) return;
+    // 没有文案的只有用户自己取消的那次查词。
+    if (text.isEmpty) return const MinePopupResult.cancelled();
     FushiToast.showMine(msg: text, status: MineToastStatus.failed);
+    return const MinePopupResult.told();
   }
 
   /// 弹窗给的单词音频引用若是手机本地文件（钉扎 HTTPS 下电脑发音被物化到本机缓存），
@@ -1783,13 +1782,13 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   Future<MinePopupResult> onUpdateEntry(
     AnkiNoteHandle note,
     Map<String, String> fields,
-  ) async => const MinePopupResult();
+  ) async => MinePopupResult.error();
 
   @override
   Future<MinePopupResult> onMinedCardAction(
     Map<String, String> fields, {
     bool openChooser = false,
-  }) async => const MinePopupResult();
+  }) async => MinePopupResult.error();
 
   /// BUG-3492：卡在电脑那边制，手机既查不了那边的重、也不做远程覆盖（所有者
   /// 2026-10-17 拍板）——只如实说一声。

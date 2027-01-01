@@ -215,14 +215,14 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage>
       fields,
     );
     return switch (outcome) {
-      GameStreamCompanionMineOutcome.ok => const MinePopupResult(
-        ankiConnect: true,
-      ),
+      GameStreamCompanionMineOutcome.ok => const MinePopupResult.success(),
       GameStreamCompanionMineOutcome.duplicate => MinePopupResult.failed(
         const MineOutcome(MineResult.duplicate),
+        message: t.game_stream_mine_duplicate,
       ),
       GameStreamCompanionMineOutcome.error => MinePopupResult.failed(
         const MineOutcome(MineResult.error),
+        message: t.game_stream_mine_failed,
       ),
     };
   }

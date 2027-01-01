@@ -524,6 +524,13 @@ function createPopupContext() {
       devicePixelRatio: 1,
       innerWidth: 360,
       innerHeight: 640,
+      // 制卡提交标识（beginMineSubmission）取自它；真实 WebView 都有。
+      crypto: {
+        getRandomValues(bytes) {
+          for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+          return bytes;
+        },
+      },
       getSelection() {
         return selection;
       },
@@ -4017,6 +4024,61 @@ Promise.all([
 ]).then(() => console.log('mine failure exactly-once tests passed'))
   .catch((error) => { console.error(error); process.exitCode = 1; });
 
+// 点「+」后马上按 Esc / 查下一个词：查重还没回来页面就换了词。送出去的必须还是原来那个词的
+// 释义与选区，宿主那头的登记（mineSubmission）从点下到结束首尾齐全、标识一致。
+async function testMineFreezesEntryWhenLookupChangesDuringDuplicateCheck() {
+  const context = loadPopup();
+  const calls = [];
+  let answerDuplicate = null;
+  context.window.allowDupes = false;
+  context.window.flutter_inappwebview.callHandler = (name, args) => {
+    if (name === 'mineSubmission' || name === 'mineEntry') {
+      calls.push([name, JSON.parse(JSON.stringify(args))]);
+    }
+    if (name === 'duplicateCheck') {
+      return answerDuplicate === 'armed'
+        ? new Promise((resolve) => { answerDuplicate = resolve; })
+        : Promise.resolve(false);
+    }
+    if (name === 'mineEntry') return Promise.resolve({ ankiConnect: true, noteId: 1 });
+    return Promise.resolve(null);
+  };
+  const entryOf = (word, meaning) => ({
+    expression: word, reading: word, matched: word, frequencies: [], pitches: [], rules: [],
+    glossaries: [{ dictionary: 'd', content: JSON.stringify(meaning), definitionTags: '', termTags: '' }],
+  });
+  context.window.lookupEntries = [entryOf('猫', '最初の意味')];
+  // 查重一直没回：点下那一刻按钮还不知道卡在不在，得等它。
+  answerDuplicate = 'armed';
+  const { mineButton, container } = mountedMineButton(context);
+  await flush();
+  const click = mineButton.onclick();
+  await flush();
+  assert.equal(calls[0][0], 'mineSubmission');
+  assert.equal(calls[0][1].phase, 'begin', '点下就登记，先于查重');
+  assert.match(calls[0][1].id, /^[0-9a-f]{32}$/, '标识是随机数，不是自增号');
+  assert.equal(calls.length, 1, '查重没回来之前不能说「确定制卡」');
+
+  container.innerHTML = '';
+  context.window.lookupEntries = [entryOf('犬', '後の意味')];
+  answerDuplicate(false);
+  await click;
+  await flush();
+
+  const mined = calls.find(([name]) => name === 'mineEntry');
+  assert.ok(mined, '换了词也不能把卡悄悄丢掉');
+  const payload = JSON.stringify(mined[1]);
+  assert.ok(payload.includes('最初の意味'), '释义是点下时那个词的');
+  assert.ok(!payload.includes('後の意味'), '不能混进后来那个词的释义');
+  assert.equal(mined[1].__fushiConfirmId, calls[0][1].id);
+  assert.deepEqual(calls.filter(([name]) => name === 'mineSubmission').map(([, a]) => a.phase),
+    ['begin', 'commit', 'end']);
+}
+
+testMineFreezesEntryWhenLookupChangesDuringDuplicateCheck()
+  .then(() => console.log('mine freeze tests passed'))
+  .catch((error) => { console.error(error); process.exitCode = 1; });
+
 async function testQueuedMineStateTracksQueueWithoutAnkiRefresh() {
   const context = loadPopup();
   let queued = false;
@@ -4849,7 +4911,8 @@ async function testConcurrentAdvancedMineRequests() {
   assert.equal(byWord['辞書'].miningOverrides, undefined);
   assert.equal(byWord['事典'].__fushiConfirmId, 'second');
   assert.deepEqual(JSON.parse(byWord['事典'].miningOverrides), {omitAudio: true});
-  assert.equal(byWord['通常'].__fushiConfirmId, undefined);
+  assert.match(byWord['通常'].__fushiConfirmId, /^[0-9a-f]{32}$/,
+    '直接点「+」带的是自己那一笔的提交标识，不会串到别的确认上');
   assert.equal(byWord['通常'].miningOverrides, undefined);
 }
 

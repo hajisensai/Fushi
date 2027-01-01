@@ -103,7 +103,7 @@ void main() {
     () {
       expectGuarded(
         'mineEntry',
-        fallbackSnippet: 'MinePopupResult().toJson()',
+        fallbackSnippet: 'MinePopupResult.error().toJson()',
         guardedSnippets: <String>[
           'writeDictionaryMediaCache(',
           'mine.mining!.onMineEntry!(',
@@ -123,7 +123,7 @@ void main() {
     () {
       expectGuarded(
         'updateEntry',
-        fallbackSnippet: 'MinePopupResult().toJson()',
+        fallbackSnippet: 'MinePopupResult.error().toJson()',
         guardedSnippets: <String>[
           'writeDictionaryMediaCache(',
           'mine.mining!.onUpdateEntry!(',

@@ -1,0 +1,16 @@
+## BUG-7039 · 点制卡后马上关弹窗或查下一个词，这张卡没做成也没有提示
+- **报告**：2027-01-01（来自外部 PR #6208 的诉求，复核时确认）
+- **真实性**：✅ 真 bug。点「+」之后还有查重、量图、取音几个等待（`tools/popup/src/00-core.js` 制卡按钮 onclick → `buildMinePayload`），其间：
+  - 页面按词条下标回读 `window.lookupEntries` / 选区 / 词典选择，换了词就读到后来那个词；
+  - 关弹窗时承载查重与组包的页面被拆（`dictionary_popup_controller.dart` 停驻上限、低内存即拆），桥调用随之消失，宿主从没收到请求，也就没人报失败；
+  - 宿主的制卡输入（句子、卡图、音频区间）到内容送达才取，关窗 / 续播后已经变了。
+- **[x] ① 已修复** — 点下那一刻页面冻结词条输入（`freezeMineInputs`），同时经 `mineSubmission` 桥用随机标识在宿主登记，宿主用既有的 `createMiningHandoff` / `AdvancedMineFields.inputsOf` 冻结自己的输入；弹窗栈把还没送出内容的页面停驻到送完；送不出来的明确报失败。「制卡后关弹窗 / 续播」改在确定直接制卡时就收（高级制卡等自己的窗口关掉后一起收）；阅读器补上「制卡中」提示。
+- **[x] ② 已加自动化测试** — `test/utils/misc/popup_asset_behavior_test.js`（查重期间换词）、`test/pages/mine_entry_by_index_overrides_test.dart`、`test/pages/mine_submission_parks_realm_test.dart`、`test/lookup/overlay_mine_tickets_test.dart`、`test/widgets/mine_notice_stack_test.dart`、`test/reader/reader_mining_race_guard_test.dart`
+- **复核后补修**（同一类：提交之后内容还在路上，载体先没了）：
+  - 停驻层只接空壳宿主，页面按它的能力清单判断，覆盖最新卡（`updateEntry`）等桥在 JS 那头就被丢掉。现在提交走完之前按点下时的宿主申报能力（`_DeliveringPopupBridgeHost`），走完再降。
+  - 制卡结果能写成「没成、也没原因」的空值，弹窗关了就没人说。`MinePopupResult` 去掉无名构造：没成的只有「失败（必带原因）」「宿主已说过」「用户放弃」。
+  - 应用内没有送达时限，应用外查词窗的嵌套卡被关时页面当场拆掉。两边共用 `kMineDeliveryTimeout`；`global_lookup_host.js` 把还在送内容的卡片藏起来，送完再拆。
+  - 视频卡图字幕与画面时刻在组包后才取；回看卡片时漫画会提前关弹窗（判据收进两个宿主基类，标 `@nonVirtual`）。
+  - 送达时限收成 `MineDeliveryDeadline`：从提交或弹窗离开屏幕起给足一整段，应用外嵌套卡藏起来时报 `held` 让两头同一起点；应用外带标识却认领不到的内容一律拒收（`OverlayMineTickets.claimFor`），报过失败的卡不会再悄悄写进去。
+  - 测试另见 `test/pages/mine_popup_result_mined_test.dart`、`test/pages/mining_review_keeps_popup_test.dart`、`test/lookup/global_lookup_host_test.mjs`、`test/pages/video_advanced_mining_wiring_guard_test.dart`。
+- **备注**：安卓应用外查词窗（`:popup` 进程）不提前关窗：窗口一关进程里就没有 Activity / 服务，系统可能冻结或杀掉它，卡会丢；那里仍等卡写完再关。真机未复测。

@@ -499,12 +499,49 @@ class DictionaryPopupController extends ChangeNotifier {
   List<GlobalKey<DictionaryPopupRealmState>> get parkedRealms =>
       _parkedRealmsView;
 
+  /// 停驻着、但页面里还有点了制卡没送出内容的键：低内存 / 超上限都先留着，送完再裁。
+  final Set<GlobalKey<DictionaryPopupRealmState>> _miningRealms =
+      <GlobalKey<DictionaryPopupRealmState>>{};
+
+  bool _disposed = false;
+
+  /// 关掉弹窗不等于放弃刚点的制卡：查重、取音还在这一层的页面里跑，拆了那张卡就没了。
+  void _holdUntilMined(GlobalKey<DictionaryPopupRealmState> key) {
+    final Future<void>? undelivered = key.currentState?.undeliveredMines;
+    if (undelivered == null || !_miningRealms.add(key)) return;
+    unawaited(
+      undelivered.then((_) {
+        _miningRealms.remove(key);
+        if (_disposed || !_parkedRealms.contains(key)) return;
+        _trimParkedRealms();
+        notifyListeners();
+      }),
+    );
+  }
+
+  void _trimParkedRealms() {
+    int excess =
+        _parkedRealms
+            .where(
+              (GlobalKey<DictionaryPopupRealmState> k) =>
+                  !_miningRealms.contains(k),
+            )
+            .length -
+        (lowMemory ? 0 : kMaxParkedRealms);
+    _parkedRealms.removeWhere(
+      (GlobalKey<DictionaryPopupRealmState> k) =>
+          !_miningRealms.contains(k) && excess-- > 0,
+    );
+  }
+
   /// 把一批离栈的层收尾：取消挂起 Timer；非热槽层的 WebView 键停驻（超上限的、
   /// 低内存下的直接丢弃）。所有把 entry 移出 [_entries] 的路径都必须经这里。
   void _retireEntries(Iterable<DictionaryPopupEntry> removed) {
     _cancelRevealTimers(removed);
     for (final DictionaryPopupEntry e in removed) {
-      if (e.isWarmSlot || lowMemory) {
+      if (!e.isWarmSlot) _holdUntilMined(e.webViewKey);
+      if (e.isWarmSlot ||
+          (lowMemory && !_miningRealms.contains(e.webViewKey))) {
         if (lowMemory && !e.isWarmSlot) {
           // 诊断（2026-09-22）：低内存下嵌套层的 WebView 键直接丢弃，不停驻。下一次
           // 嵌套查词必然冷建——这是小内存模式「查词很慢」的第二条来源（第一条是没有
@@ -519,9 +556,7 @@ class DictionaryPopupController extends ChangeNotifier {
       }
       _parkedRealms.remove(e.webViewKey);
       _parkedRealms.add(e.webViewKey);
-      if (_parkedRealms.length > kMaxParkedRealms) {
-        _parkedRealms.removeRange(0, _parkedRealms.length - kMaxParkedRealms);
-      }
+      _trimParkedRealms();
     }
   }
 
@@ -560,6 +595,11 @@ class DictionaryPopupController extends ChangeNotifier {
   /// 次查词，对话框一关它就回来，失败原因仍该由它就地说。
   bool isLookupOnScreen(DictionaryPopupLookup lookup) =>
       lookup.entry.visible && isCurrentLookup(lookup.entry, lookup.generation);
+
+  /// 那一次查词还没结束：它那一层还在栈里、没换词；只是暂时没翻出来（对话框期间隐身）也算。
+  /// 关弹窗不算——非热槽层出栈，热槽复位时换了代次。制卡据此判断句子草稿还归不归自己。
+  bool holdsLookup(DictionaryPopupLookup lookup) =>
+      isCurrentLookup(lookup.entry, lookup.generation);
 
   /// 记下 [entry] 此刻的查词身份，返回「那一次查词还在屏上吗」。app 内三个弹窗宿主的
   /// 制卡收尾（`MineSettlement.captureOrigin`）都接这一个。
@@ -1138,6 +1178,7 @@ class DictionaryPopupController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     DictionaryPopupGamepadRegistry.pop(_gamepadHooks);
     removeListener(_syncBodyStaticLayer);
     removeListener(_syncLookupEvents);

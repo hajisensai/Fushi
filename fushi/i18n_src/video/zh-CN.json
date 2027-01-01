@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL（经 Jikan）",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "视频已关闭或切换，这张卡没有制成",
   "video_mine_in_progress": "正在制卡 $count",
   "video_mine_overwrite_cancelled": "卡没写进 Anki，已取消覆盖",
   "video_mine_overwrite_cancelled_episode": "已换集，已取消覆盖",

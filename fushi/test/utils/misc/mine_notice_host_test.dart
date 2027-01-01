@@ -155,6 +155,10 @@ class _HostPageState extends State<_HostPage>
       widget.hosted.add('mine:${notice.message}');
 
   @override
+  void dismissHostedPendingMine(String term) =>
+      widget.hosted.add('dismiss:$term');
+
+  @override
   void showHostedNotice(HostedNotice notice) =>
       widget.hosted.add(notice.message);
 

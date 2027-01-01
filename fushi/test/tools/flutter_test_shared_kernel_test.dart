@@ -7,23 +7,22 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import '../../tool/test_flow/flutter_sdk_executables.dart';
+import '../helpers/nested_flutter_project.dart';
 
 /// ci/patches/flutter-sdk 0006 (BUG-7027): `flutter test` compiles the test
 /// files of one run into ONE kernel, and each file still runs in a process of
-/// its own. Runs the checkout's real `flutter test`, on files under build/
-/// (no flutter_test_config.dart applies there).
+/// its own. Runs the checkout's real `flutter test`, in a package of its own.
 void main() {
+  late NestedFlutterProject project;
   late Directory dir;
   late Directory temp;
 
-  setUp(() {
-    final Directory root = Directory('build/shared_kernel_test')
-      ..createSync(recursive: true);
-    dir = root.createTempSync('run_');
-    temp = Directory(p.join(dir.absolute.path, 'tmp'))..createSync();
+  setUp(() async {
+    project = await NestedFlutterProject.create();
+    dir = Directory(p.join(project.root.path, 'test'));
+    temp = Directory(p.join(project.root.path, 'tmp'))..createSync();
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => project.delete());
 
   void suite(String name, {String extra = ''}) =>
       File(p.join(dir.path, '${name}_test.dart')).writeAsStringSync('''
@@ -33,7 +32,7 @@ import 'package:flutter_test/flutter_test.dart';
 $extra
 void main() {
   test('$name', () {
-    File(r'${p.join(dir.absolute.path, name)}.json').writeAsStringSync(jsonEncode({
+    File(r'${p.join(dir.path, name)}.json').writeAsStringSync(jsonEncode({
       'pid': pid,
       'kernels': [
         for (final FileSystemEntity f
@@ -46,23 +45,16 @@ void main() {
 ''');
 
   Future<Map<String, String>> run(List<String> names) async {
-    final ProcessResult r = await Process.run(
-      FlutterSdkExecutables.current().flutter(),
+    final ProcessResult r = await project.test(
       <String>[
-        'test',
-        '--no-pub',
         '--reporter=json',
-        for (final String n in names)
-          p.posix.join(p.split(dir.path).join('/'), '${n}_test.dart'),
+        for (final String n in names) 'test/${n}_test.dart',
       ],
       environment: <String, String>{
         'TEMP': temp.path,
         'TMP': temp.path,
         'TMPDIR': temp.path,
       },
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-      runInShell: Platform.isWindows,
     );
     final Map<int, String> tests = <int, String>{};
     final Map<String, String> results = <String, String>{};

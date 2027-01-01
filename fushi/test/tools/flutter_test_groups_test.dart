@@ -7,28 +7,26 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import '../../tool/test_flow/flutter_sdk_executables.dart';
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/test_groups.dart';
+import '../helpers/nested_flutter_project.dart';
 
 /// ci/patches/flutter-sdk 0007: `flutter test --experimental-faster-testing`
 /// compiles all its files once and runs the groups of [kTestGroupsVariable] in
 /// several flutter_tester processes at a time. Runs the checkout's real
-/// `flutter test`, on files under build/ (no flutter_test_config.dart applies
-/// there).
+/// `flutter test`, in a package of its own.
 void main() {
+  late NestedFlutterProject project;
   late Directory dir;
 
-  setUp(() {
-    final Directory root = Directory('build/test_groups_test')
-      ..createSync(recursive: true);
-    dir = root.createTempSync('run_');
+  setUp(() async {
+    project = await NestedFlutterProject.create();
+    dir = Directory(p.join(project.root.path, 'test'));
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => project.delete());
 
-  String pathOf(String name) =>
-      p.posix.join(p.split(dir.path).join('/'), '${name}_test.dart');
-  File noteOf(String name) => File(p.join(dir.absolute.path, '$name.pid'));
+  String pathOf(String name) => 'test/${name}_test.dart';
+  File noteOf(String name) => File(p.join(dir.path, '$name.pid'));
 
   /// Notes its process down, and then waits for the note of [awaits].
   void suite(String name, {String? awaits, String fails = ''}) =>
@@ -56,13 +54,10 @@ void main() {
     final List<List<String>> paths = <List<String>>[
       for (final List<String> g in groups) g.map(pathOf).toList(),
     ];
-    final File file = File(p.join(dir.absolute.path, 'groups.json'));
+    final File file = File(p.join(dir.path, 'groups.json'));
     writeTestGroups(file, paths, testers: testers);
-    final ProcessResult r = await Process.run(
-      FlutterSdkExecutables.current().flutter(),
+    final ProcessResult r = await project.test(
       <String>[
-        'test',
-        '--no-pub',
         '--reporter=json',
         '--experimental-faster-testing',
         '--concurrency=1',
@@ -70,14 +65,11 @@ void main() {
         ...also.map(pathOf),
       ],
       environment: <String, String>{kTestGroupsVariable: file.path},
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-      runInShell: Platform.isWindows,
     );
     printOnFailure('${r.stdout}\n${r.stderr}');
     final TestGroupOutput out = TestGroupOutput(
       paths,
-      log: (_) {},
+      logFile: File(p.join(dir.path, 'flutter_test.jsonl')),
       say: (_) {},
     );
     const LineSplitter().convert('${r.stdout}').forEach(out.addLine);

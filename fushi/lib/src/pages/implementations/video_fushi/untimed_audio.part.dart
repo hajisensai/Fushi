@@ -169,12 +169,9 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
           'no voice at or before the lookup position',
         );
       }
-      // 检测期间换集 / 关页 / 又查了别的词：结果作废，不碰新的锚点。
-      if (!mounted ||
-          !identical(_controller, controller) ||
-          !identical(_untimedAudioAnchor, anchor)) {
-        return;
-      }
+      // 检测期间换集 / 关页：结果作废。又查了别的词时仍写回自己这个锚点——已经点了制卡的
+      // 那张卡还在等它；新的锚点不受影响。
+      if (!mounted || !identical(_controller, controller)) return;
       final AudioCue? cue = _untimedAnchorCue(controller, sentence, picked);
       if (cue == null) return;
       final bool current = identical(_lastLookupCue, anchor.cue);

@@ -89,7 +89,7 @@ void main() {
       methodBody(read(miningPartPath), 'MinePopupResult _landVideoMine('),
     );
     expect(land, isNot(contains('context.mounted')));
-    expect(land, contains('if(!mounted)returnresult;'));
+    expect(land, contains('if(!mounted&&accepted)returnresult;'));
 
     final String open = compactCode(
       methodBody(read(queuePartPath), 'Future<void> _openVideoMineQueue()'),

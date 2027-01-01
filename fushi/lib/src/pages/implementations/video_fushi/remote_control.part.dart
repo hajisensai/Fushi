@@ -446,6 +446,8 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       subtitleTracks: range.subtitleTracks,
       // 手机选句列的是当前有效字幕流。
       speechSubtitle: _cueSpeechSubtitle(controller, null),
+      stillOverlay: _snapshotMiningSubtitles(controller, range.stillFrameAtMs),
+      viewedAtMs: _viewedFrameMs(controller),
       overrides: overrides,
       silent: true,
       forceForeground: true,

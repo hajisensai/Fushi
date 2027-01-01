@@ -167,7 +167,7 @@ class _HarnessState extends State<_Harness> {
             onTextSelected: (_, __, ___, ____) {},
             onLinkClick: (String _, Rect __) {},
             onMineEntry: (Map<String, String> _) async =>
-                const MinePopupResult(),
+                const MinePopupResult.told(),
             onDuplicateCheck: (String expression, String reading, _) async {
               widget.calls.add(expression);
               return true;

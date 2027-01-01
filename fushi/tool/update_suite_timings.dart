@@ -17,8 +17,8 @@ import 'test_flow/suite_timings.dart';
 ///   (default 4).
 ///
 /// A suite's time is the median of its last [kSuiteTimingRuns] green runs;
-/// one with a failed test keeps what it had ([addSuiteTimings]). Suites no
-/// longer on disk are dropped. Arguments are `.jsonl`
+/// one with a failed test, or that was cut off, keeps what it had
+/// ([addSuiteTimings]). Suites no longer on disk are dropped. Arguments are `.jsonl`
 /// files or directories searched recursively for them.
 ///
 /// CI runs this after every full run on develop (release.yml `suite-timings`
@@ -51,8 +51,10 @@ Future<void> main(List<String> args) async {
   if (inputs.isEmpty) _usage('no event logs given');
 
   final Map<String, int> bytes = listTestSuiteBytes();
-  final Map<String, List<int>> recent = readRecentTimings(File(tablePath))
+  final Map<String, int> timings = readSuiteTimings(File(tablePath))
     ..removeWhere((String path, _) => !bytes.containsKey(path));
+  final Map<String, List<int>> greenTimings = readGreenTimings(File(tablePath))
+    ..removeWhere((String path, _) => !timings.containsKey(path));
 
   final List<File> logs = <File>[
     for (final String arg in inputs)
@@ -72,7 +74,7 @@ Future<void> main(List<String> args) async {
     ...?readHostedSkips(File(tablePath)),
   }..removeWhere((String path, _) => !bytes.containsKey(path));
   final Set<String> skipsRead = <String>{
-    if (readHostedSkips(File(tablePath)) != null) ...recent.keys,
+    if (readHostedSkips(File(tablePath)) != null) ...timings.keys,
   };
   int measured = 0;
   for (final File log in logs) {
@@ -82,7 +84,8 @@ Future<void> main(List<String> args) async {
     );
     stdout.writeln('${log.path}: ${durations.length} suites');
     addSuiteTimings(
-      recent,
+      timings,
+      greenTimings,
       durations,
       green: greenSuitesFromEvents(_readEvents(log), bytes.keys.toSet()),
     );
@@ -100,17 +103,13 @@ Future<void> main(List<String> args) async {
     );
     exit(1);
   }
-  final Map<String, int> timings = <String, int>{
-    for (final MapEntry<String, List<int>> e in recent.entries)
-      e.key: medianSuiteTiming(e.value),
-  };
   final File out = File(outPath ?? tablePath);
   out.parent.createSync(recursive: true);
   writeSuiteTimings(
     out,
     timings,
     hostedSkips: timings.keys.every(skipsRead.contains) ? skips : null,
-    recent: recent,
+    greenTimings: greenTimings,
   );
 
   final Map<String, int> weights = suiteShardWeights(bytes, timings);

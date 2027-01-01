@@ -116,7 +116,7 @@ class _HostShellState extends State<_HostShell> {
             onDismiss: _closePopup,
             onTextSelected: (_, __, ___, ____) {},
             onLinkClick: (_, __) {},
-            onMineEntry: (_) async => const MinePopupResult(),
+            onMineEntry: (_) async => const MinePopupResult.told(),
             onDuplicateCheck: (_, __, ___) async => false,
             inputSpec: widget.spec,
             onHostInputToken: _onHostInputToken,
