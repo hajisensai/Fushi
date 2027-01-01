@@ -30,7 +30,10 @@ List<TtuTocEntry> flattenTtuTocEntries(
     for (final EpubTocItem item in nodes) {
       final int index = hrefToChapterIndex(item.href);
       if (index >= 0) {
-        final String? fragment = tocHrefFragment(item.href);
+        final String? fragment = tocHrefFragment(
+          item.href,
+          isChapterPath: (String path) => hrefToChapterIndex(path) >= 0,
+        );
         result.add(
           TtuTocEntry(
             index: index,
