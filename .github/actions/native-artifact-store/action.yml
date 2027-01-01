@@ -42,7 +42,7 @@ inputs:
     description: restore = destination directory; save = file or directory to upload.
     required: true
   require-desktop-push:
-    description: Require a completed successful develop push of release-desktop.yml
+    description: Accept only entries produced by a develop push of release-desktop.yml in this repository
     default: 'false'
 outputs:
   desktop-push:
@@ -104,13 +104,17 @@ runs:
           finish
         fi
 
-        # A release consumer cannot use a PR, tag, dispatch, failed job or
+        # A release consumer cannot use an entry of a PR, tag, dispatch or
         # unrelated workflow even when the artifact has the expected name.
+        # Nor does a PR count as a release consumer. A manual release does:
+        # what it takes was built by a develop push from the same inputs.
+        # The producer run need not be over, or green on its other platforms:
+        # an entry is uploaded only after its own build and checks passed.
         if [ "$REQUIRE_DESKTOP_PUSH" = true ]; then
-          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF" != refs/heads/develop ] ||
-              [ "$head_branch" != develop ] || [ "$head_repo_id" != "$REPO_ID" ] ||
+          case "$GITHUB_EVENT_NAME" in push|workflow_dispatch|release) release_event=true ;; *) release_event=false ;; esac
+          if [ "$release_event" != true ] || [ "$head_branch" != develop ] || [ "$head_repo_id" != "$REPO_ID" ] ||
               ! producer="$(gh api "repos/$REPO/actions/runs/$src_run" \
-                --jq 'select(.event == "push" and .head_branch == "develop" and .head_repository.id == .repository.id and .conclusion == "success" and .status == "completed") | .repository.full_name + "/" + .path')" ||
+                --jq 'select(.event == "push" and .head_branch == "develop" and .head_repository.id == .repository.id) | .repository.full_name + "/" + .path')" ||
               [ "$producer" != "$REPO/.github/workflows/release-desktop.yml" ]; then
             echo "::notice::No verified develop desktop producer; building from source"
             finish

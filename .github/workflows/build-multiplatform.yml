@@ -56,6 +56,7 @@ on:
       # 原生库登记表（native/crates.json，已在 native/** 里）的读取实现：四个平台 job 的随包 /
       # 缺库语义（CMake、Xcode 构建阶段）与持久库件名（names.sh）都经它读登记表。
       - 'tool/native_crates.py'
+      - 'tool/native_release_store.py'
       - 'tool/native_atomic.ps1'
       - '.cargo/**'
       - 'tool/vendored_binaries.json'

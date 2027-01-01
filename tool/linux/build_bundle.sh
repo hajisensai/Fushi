@@ -34,7 +34,7 @@ step() { echo; echo "==> $*"; }
 # through the app's own CMake (add_subdirectory) during `flutter build linux`.
 # The torrent engine is copy-if-present for the app CMake, so it is built here to
 # make it required for a shipped bundle.
-# These switches are supplied only for a verified develop desktop push.
+# These switches are supplied only for entries of a verified develop desktop push.
 # Local --skip-native retains its old meaning and never stages a cache entry.
 cache_hit() {
   [[ "$SKIP_NATIVE" == 0 && "${FUSHI_LINUX_CACHE:-}" == true && "$1" == true ]]
@@ -55,9 +55,9 @@ if [[ "$SKIP_NATIVE" == 0 ]]; then
     bash native/fushi_torrent/build_linux_so.sh "$VCPKG_ROOT"
   fi
   if cache_hit "${FUSHI_LINUX_RUST_HIT:-}"; then
-    step "restore plain release libraries"
-    python3 tool/linux/release_cache.py restore
-    export FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1
+    step "restore the release libraries whose source did not change"
+    reused="$(python3 tool/native_release_store.py restore linux "$cache/rust")"
+    export FUSHI_RELEASE_NATIVE_REUSED="${reused//$'\n'/ }"
   fi
 else
   export FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1
@@ -81,9 +81,14 @@ bash native/fushi_fsrs/verify_raw_sql.sh native/fushi_fsrs/prebuilt/linux-x64/li
 
 if [[ "$SKIP_NATIVE" == 0 && "${FUSHI_LINUX_CACHE:-}" == true ]]; then
   python3 .github/actions/host-test-libs/verify_abi.py linux --packaged
-  if ! cache_hit "${FUSHI_LINUX_RUST_HIT:-}"; then
-    python3 tool/linux/release_cache.py stage
-  fi
+  # Nothing new when every library came out of the store.
+  packaged="$(python3 tool/native_crates.py list --host-build linux)"
+  for crate in $packaged; do
+    case " ${FUSHI_RELEASE_NATIVE_REUSED:-} " in
+      *" $crate "*) ;;
+      *) python3 tool/native_release_store.py stage linux build/linux-native-staged; break ;;
+    esac
+  done
 fi
 
 step "flutter build linux --release"

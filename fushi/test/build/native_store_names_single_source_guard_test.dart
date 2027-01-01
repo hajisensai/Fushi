@@ -221,9 +221,19 @@ void main() {
             offenders.add('${job.where}：save `$key` 之前没有同 key 的 restore');
             continue;
           }
-          if (!ciConditionConjuncts(
+          final List<String> terms = ciConditionConjuncts(
             s.step['if'] as String? ?? '',
-          ).contains("steps.$rid.outputs.hit != 'true'")) {
+          );
+          // packaged 是整组库、逐 crate 复用（tool/native_release_store.py）：命中了也可能有
+          // 一个 crate 要重编，所以它的「没命中」是「这次编出了新的一份」。
+          final bool missed = key == 'packaged'
+              ? terms.any(
+                  RegExp(
+                    r"^steps\.\w+\.outputs\.packaged-new == 'true'$",
+                  ).hasMatch,
+                )
+              : terms.contains("steps.$rid.outputs.hit != 'true'");
+          if (!missed) {
             offenders.add(
               '${job.where}：save `$key` 没挂 '
               "`if: steps.$rid.outputs.hit != 'true'`",

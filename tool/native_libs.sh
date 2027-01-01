@@ -27,6 +27,8 @@
 #                                         with FUSHI_RELEASE_NATIVE=1): builds `list --host-build <platform>`
 #                                         with `build-env --release` (no test features) and removes their
 #                                         stamps -- those libraries are not what the test stamps name.
+#                                         $FUSHI_RELEASE_NATIVE_REUSED names crates whose release library is in
+#                                         place already (tool/native_release_store.py restore): not built again.
 #
 # The stamp rule (where, what, when it holds) is implemented once, in tool/native_crates.py
 # (stamp-check / stamp-write / host-stale); tool/native_libs.ps1 calls the same commands.
@@ -103,7 +105,10 @@ if [ "$mode" = --release ]; then
   packaged="$(nc list --host-build "$platform")"
   [ -n "$packaged" ] || { echo "no packaged libraries for $platform" >&2; exit 1; }
   for crate in $packaged; do
-    build_crate "$crate"
+    case " ${FUSHI_RELEASE_NATIVE_REUSED:-} " in
+      *" $crate "*) echo "OK native/$crate reused from the develop build of this source; not built" ;;
+      *) build_crate "$crate" ;;
+    esac
     libs="$(crate_libs "$crate")"
     for rel in $libs; do
       nc stamp-write "$rel"
