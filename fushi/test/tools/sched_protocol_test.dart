@@ -1420,6 +1420,8 @@ final Map<String, String> _released = <String, String>{
   '1/115': _fields104,
   '1/116': _fields104,
   '1/117': _fields104,
+  '1/118': _fields104,
+  '1/119': _fields104,
 };
 
 /// `lease` and `submit` may say since when they are wanted.

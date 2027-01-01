@@ -1444,7 +1444,7 @@ class _TestJob {
   /// merge gate or a CI shard, which look at each suite's own result.
   void _watchCompile(String line) {
     if (_over ||
-        spec.priority == SchedPriority.gate ||
+        spec.priority.judgesEverySuite ||
         spec.assistHosted ||
         spec.watchGreen ||
         spec.asHosted) {

@@ -660,7 +660,7 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
           ? null
           : formatDiscoveryDate(item!.dateText!),
       status: acquired ? t.ai_media_acquire_started : null,
-      actions: <Widget>[?action],
+      actions: <Widget>[action],
     );
   }
 }

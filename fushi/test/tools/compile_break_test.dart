@@ -24,24 +24,35 @@ String _failed(String suite, String error) => jsonEncode(<String, Object?>{
 });
 
 const String _shared =
-    "../packages/fushi_engine/lib/a.dart:188:51: Error: A value of type "
+    '../packages/fushi_engine/lib/a.dart:188:51: Error: A value of type '
     "'String?' can't be returned.";
 
 void main() {
-  test('the second suite that fails at one line they share proves it, '
-      'whichever batch it is of', () {
+  test('one suite that fails at a line of the app or a package proves it', () {
     final CompileBreakWatch w = CompileBreakWatch();
-    expect(w.addLine('The test files do not compile together; …'), isNull);
-    expect(w.addLine(_failed('test/a_test.dart', _shared)), isNull);
+    expect(w.addLine('The test files do not compile together; ...'), isNull);
+    final CompileBreak? b = w.addLine(_failed('test/a_test.dart', _shared));
+    expect(b?.place, '../packages/fushi_engine/lib/a.dart:188:51');
+    expect('$b', contains("A value of type 'String?'"));
     expect(
-      w.addLine(_failed('test/a_test.dart', _shared)),
+      w.addLine(_failed('test/a_test.dart', "lib/b.dart:1:2: Error: x")),
+      isNotNull,
+    );
+  });
+
+  test('a helper of the tests is broken for all once two suites say so', () {
+    final CompileBreakWatch w = CompileBreakWatch();
+    const String helper = "test/helpers/h.dart:3:1: Error: Expected ';'.";
+    expect(w.addLine(_failed('test/a_test.dart', helper)), isNull);
+    expect(
+      w.addLine(_failed('test/a_test.dart', helper)),
       isNull,
       reason: 'the same suite again is one suite',
     );
-    final CompileBreak? b = w.addLine(_failed('test/b_test.dart', _shared));
-    expect(b?.place, '../packages/fushi_engine/lib/a.dart:188:51');
-    expect('$b', contains("A value of type 'String?'"));
-    expect(b?.suites, hasLength(2));
+    expect(
+      w.addLine(_failed('test/b_test.dart', helper))?.suites,
+      hasLength(2),
+    );
   });
 
   test('broken test files are their own business: the others run', () {

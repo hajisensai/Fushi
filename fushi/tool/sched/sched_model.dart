@@ -102,6 +102,9 @@ enum SchedPriority {
     return null;
   }
 
+  /// What its caller wants is each suite's own result, not whether all pass.
+  bool get judgesEverySuite => this == gate;
+
   static const List<SchedPriority> named = <SchedPriority>[normal, gate];
 
   /// The class of a request of [asked] that says it is [urgent] because of
@@ -109,6 +112,10 @@ enum SchedPriority {
   static SchedPriority of(SchedPriority asked, String? urgent) =>
       asked == normal && urgent != null ? SchedPriority.urgent : asked;
 }
+
+/// Whether whoever started this run named its class: a merge gate does.
+bool schedPriorityStated(Map<String, String> environment) =>
+    environment.containsKey(kSchedPriorityEnv);
 
 /// The same spelling must identify a cloud result to the scheduler and to
 /// the gate that checks its event log. Only the slot number varies.
