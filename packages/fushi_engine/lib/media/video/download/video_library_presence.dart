@@ -318,6 +318,37 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       ))
         job.jobId: job,
   };
+  final List<VideoMetadataSeasonEpisodes> seasons = work == null
+      ? const <VideoMetadataSeasonEpisodes>[]
+      : await database.getVideoMetadataSeasonsWithEpisodes(work.id);
+  final Map<int, List<VideoMetadataProviderIdentityRow>> seasonIdentities =
+      await database.getVideoMetadataIdentitiesOfSeasons(<int>[
+        for (final VideoMetadataSeasonEpisodes season in seasons)
+          season.season.id,
+      ]);
+  // 要的是整部剧、任务却挂在某一季自己的条目（AniDB / AniList …）下：季行上记着这个条目是第
+  // 几季，那些任务同样在管这部剧的集。任务 id → 它是第几季。
+  final Map<String, int> entryJobSeasons = <String, int>{};
+  if (isWholeShowVideoProvider(identities.first.provider)) {
+    final Map<({String provider, String externalId}), int> entries =
+        _seasonOfEntries(<VideoMetadataSeasonRow>[
+          for (final VideoMetadataSeasonEpisodes season in seasons)
+            season.season,
+        ], seasonIdentities);
+    for (final VideoDownloadJobRow job
+        in await database.getVideoDownloadJobsByMetadataIdentities(
+          entries.keys,
+        )) {
+      final int? season =
+          entries[_normalizedIdentity((
+            provider: job.metadataProvider ?? '',
+            externalId: job.externalId ?? '',
+          ))];
+      if (season == null || jobs.containsKey(job.jobId)) continue;
+      jobs[job.jobId] = job;
+      entryJobSeasons[job.jobId] = season;
+    }
+  }
   final List<VideoDownloadJobFileRow> jobFiles = await database
       .getVideoDownloadJobFilesByJobIds(jobs.keys);
   final List<VideoBookRow> books = collectionId == null
@@ -339,14 +370,15 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   };
   final Map<StoredPath, AnidbFileIdentityRow> anidbFiles = await database
       .anidbFileIdentitiesByPaths(bookPaths);
-  final List<VideoMetadataSeasonEpisodes> seasons = work == null
-      ? const <VideoMetadataSeasonEpisodes>[]
-      : await database.getVideoMetadataSeasonsWithEpisodes(work.id);
   final WorkNames names = WorkNames(
     main: <Iterable<String>>[
       workTitles,
       mainTitles,
-      <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
+      // 某一季条目的任务记的是那一季的名字，不是整部剧的正名。
+      <String>[
+        for (final VideoDownloadJobRow job in jobs.values)
+          if (!entryJobSeasons.containsKey(job.jobId)) job.title,
+      ],
     ],
   );
   final _WorkNumbering facts = _WorkNumbering.of(
@@ -356,10 +388,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     seasons: <VideoMetadataSeasonRow>[
       for (final VideoMetadataSeasonEpisodes season in seasons) season.season,
     ],
-    seasonIdentities: await database.getVideoMetadataIdentitiesOfSeasons(<int>[
-      for (final VideoMetadataSeasonEpisodes season in seasons)
-        season.season.id,
-    ]),
+    seasonIdentities: seasonIdentities,
   );
 
   final VideoReleaseSeasons releaseSeasons = VideoReleaseSeasons(
@@ -431,6 +460,11 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       }
       continue;
     }
+    // 某一季自己的条目：集号从那一季的第 1 集编起，整理器放进的季号（多半是第 1 季）是条目自己的。
+    if (entryJobSeasons[file.jobId] case final int entrySeason) {
+      library.claim(entrySeason, episode);
+      continue;
+    }
     final VideoNameInfo name = parseVideoFilename(_releaseNameOf(file));
     final (String, int)? clue = VideoReleaseSeasons.clueOf(name);
     // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）。当时放在哪一季算已有；末尾带
@@ -479,6 +513,41 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     episodeNumbering: library.numbering,
     releaseSeasons: releaseSeasons,
   );
+}
+
+/// 一季一个条目的资料源里，哪个条目是第几季（季行上记着的身份）。一个条目记在几季上、或一季在
+/// 同一家有几个条目（分割放送，后一半从第 1 集另编）的，集号对不上，不算。
+Map<({String provider, String externalId}), int> _seasonOfEntries(
+  List<VideoMetadataSeasonRow> seasons,
+  Map<int, List<VideoMetadataProviderIdentityRow>> seasonIdentities,
+) {
+  final Map<({String provider, String externalId}), Set<int>> seasonsOf =
+      <({String provider, String externalId}), Set<int>>{};
+  final Map<(int, String), Set<String>> entriesOf =
+      <(int, String), Set<String>>{};
+  for (final VideoMetadataSeasonRow season in seasons) {
+    if (season.seasonNumber <= 0) continue;
+    for (final VideoMetadataProviderIdentityRow row
+        in seasonIdentities[season.id] ??
+            const <VideoMetadataProviderIdentityRow>[]) {
+      if (isWholeShowVideoProvider(row.provider)) continue;
+      final ({String provider, String externalId})? entry = _normalizedIdentity(
+        (provider: row.provider, externalId: row.externalId),
+      );
+      if (entry == null) continue;
+      (seasonsOf[entry] ??= <int>{}).add(season.seasonNumber);
+      (entriesOf[(season.seasonNumber, entry.provider)] ??= <String>{}).add(
+        entry.externalId,
+      );
+    }
+  }
+  return <({String provider, String externalId}), int>{
+    for (final MapEntry<({String provider, String externalId}), Set<int>> e
+        in seasonsOf.entries)
+      if (e.value.length == 1 &&
+          entriesOf[(e.value.single, e.key.provider)]!.length == 1)
+        e.key: e.value.single,
+  };
 }
 
 /// 两个字段都归一（[videoIdentityFold] / [videoIdentityTrim]）的身份；缺一个就不是身份。
