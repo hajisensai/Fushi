@@ -324,6 +324,12 @@ String renderFlutterTestFailureSummary(
       }
       final String printed = error.printedOutput.join('\n').trimRight();
       if (printed.isNotEmpty) {
+        for (final String dump in _dumpsBeforeTail(printed, maxMessageLines)) {
+          buffer
+            ..writeln()
+            ..writeln('  --- exception ---')
+            ..write(dump);
+        }
         // Tail, not head: the exception dump is emitted at the moment of
         // failure, so a chatty test would push it past a head-limited window.
         buffer
@@ -342,6 +348,44 @@ String renderFlutterTestFailureSummary(
     buffer.writeln('Full stderr log: $stderrLogPath');
   }
   return buffer.toString().trimRight();
+}
+
+final RegExp _dumpStart = RegExp(r'^══╡ .* ╞═');
+final RegExp _dumpEnd = RegExp(r'^═{20,}$');
+final RegExp _dumpStack = RegExp(r'^When the exception was thrown, this was');
+
+/// How many exception dumps of one test are rendered.
+const int _kMaxDumps = 3;
+
+/// The exception dumps in [printed] that do not fit in its last [maxLines]
+/// lines: what was thrown, and the first frames of where. flutter_test prints
+/// one at the moment of the failure, but the test goes on printing when the
+/// exception did not come from its own body, and while it is torn down.
+List<String> _dumpsBeforeTail(String printed, int maxLines) {
+  final List<String> lines = printed.split('\n');
+  final List<String> dumps = <String>[];
+  for (int i = 0; i < lines.length - maxLines; i++) {
+    if (!_dumpStart.hasMatch(lines[i])) continue;
+    int end = i + 1;
+    while (end < lines.length && !_dumpEnd.hasMatch(lines[end])) {
+      end++;
+    }
+    final int stack = lines.indexWhere(_dumpStack.hasMatch, i);
+    final int split = stack > 0 && stack < end ? stack : end;
+    if (dumps.length == _kMaxDumps) {
+      dumps.add('  ... more exceptions in the log');
+      break;
+    }
+    dumps.add(
+      <String>[
+        _indentLimited(lines.sublist(i, split).join('\n'), maxLines),
+        if (split < end)
+          _indentLimited(lines.sublist(split, end).join('\n'), maxLines),
+      ].join('\n'),
+    );
+    i = end;
+  }
+  return dumps;
 }
 
 /// Like [_indentLimited] but keeps the **last** [maxLines] lines.
