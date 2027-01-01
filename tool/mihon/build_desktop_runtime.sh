@@ -10,6 +10,10 @@ mkdir -p "$(dirname "$1")"
 output_directory="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd "$script_directory/../.." && pwd)"
+# Gradle + Kotlin 编译占满整机的核：本机由调度器排队、记账（docs/agent/heavy-lease.md）。CI 里直接跑。
+. "$repository_root/tool/heavy_enter.sh"
+heavy_enter "$script_directory/build_desktop_runtime.sh" "$output_directory"
+
 overlay_root="$repository_root/third_party/m_extension_server"
 # 上游 miru-project/M-Extension-Server 已从 GitHub 消失（404），原先的
 # `git clone` 会转去交互取凭据并以 exit 128 挂掉整个 job。源码按 MPL-2.0
