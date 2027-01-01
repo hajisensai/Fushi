@@ -421,8 +421,7 @@ menu().querySelector('.clear-draft-button').click(); await sleep(60); r.cleared 
   eq(r.errors, [], '页面报错');
 });
 
-const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);
-const driver = await launchChromeDriver();
+const driver = await launchChromeDriver({ budgetMs: 170000 });
 let failed = 0;
 const evalCase = async (opts, body) => {
   await driver.send('Emulation.setDeviceMetricsOverride',
@@ -442,7 +441,6 @@ try {
   }
 } finally {
   driver.close();
-  clearTimeout(timer);
 }
 if (failed) process.exit(1);
 console.log(`PASS popup entry head (${cases.length} scenarios)`);

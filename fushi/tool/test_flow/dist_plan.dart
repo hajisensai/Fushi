@@ -9,6 +9,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'test_entry.dart';
+import 'test_file_shards.dart' show SuiteLoad;
 
 /// Host platforms a worker can be. A `Platform.isX` check pins a suite to
 /// Windows / macOS only (a Linux-gated branch self-skips elsewhere and still
@@ -1417,6 +1418,17 @@ bool distSuiteStartsProcess(String source) {
   }
   return false;
 }
+
+/// What the suite [source] keeps busy beside its tester. A launch through a
+/// helper counts where the scheduler knows it too: the browser by the
+/// capability, which decides what machine a suite may go to
+/// (shard_browser_suites_guard_test.dart: no browser suite goes without).
+SuiteLoad distSuiteLoad(String source) =>
+    scanSuiteRequirement(source).capabilities.contains('chrome')
+    ? SuiteLoad.browser
+    : distSuiteStartsProcess(source)
+    ? SuiteLoad.processes
+    : SuiteLoad.tester;
 
 /// `Process . start|run|runSync (` at [i].
 bool _isProcessLaunch(List<_Tok> toks, int i) =>
