@@ -28,6 +28,16 @@
       "dbSchemaVersion": 195
     },
     {
+      "name": "fushi-3.5.0-beta.42323-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42323/fushi-3.5.0-beta.42323-windows-setup.exe",
+      "releaseSequence": 42323,
+      "tag": "v3.5.0-beta.42323",
+      "version": "3.5.0-beta.42323",
+      "size": 318903128,
+      "sha256": "c129134071cbdd51d182d1b067c36278293f09f63bbe2284e020245993d9fcf5",
+      "dbSchemaVersion": 195
+    },
+    {
       "name": "fushi-3.5.0-beta.42323-x86_64.apk",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42323/fushi-3.5.0-beta.42323-x86_64.apk",
       "releaseSequence": 42323,
