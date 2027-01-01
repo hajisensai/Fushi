@@ -97,7 +97,12 @@ void main() {
     // 但三个 ABI 一个都不能少，且每次只带一个 target-platform（不许退回并发的单次调用）。
     expect(
       splitReleaseBuild,
-      contains('for platform in android-arm android-arm64 android-x64; do'),
+      contains(r'for platform in "${platforms[@]}"; do'),
+      reason: 'beta/formal 必须保留全 ABI：逐个编 channel 步骤给的清单',
+    );
+    expect(
+      steps.stepRun('Resolve Android release channel'),
+      contains("PLATFORMS='android-arm android-arm64 android-x64'"),
       reason: 'beta/formal 必须保留全 ABI：arm / arm64 / x64 三个都要出包',
     );
     expect(
@@ -113,9 +118,15 @@ void main() {
       1,
       reason: '只允许循环里那一条构建命令，不许再并存一次三 ABI 并发的调用',
     );
-    for (final String abi in <String>['armeabi-v7a', 'arm64-v8a', 'x86_64']) {
-      expect(splitReleaseBuild, contains(abi), reason: '出包后必须核对 $abi 的 APK 在');
-    }
+    expect(
+      splitReleaseBuild,
+      contains(r'for abi in "${abis[@]}"; do'),
+      reason: '出包后必须逐 ABI 核对 APK 在',
+    );
+    expect(
+      steps.stepRun('Resolve Android release channel'),
+      contains("ABIS='arm64-v8a armeabi-v7a x86_64'"),
+    );
     expect(
       splitReleaseBuild,
       contains('/proc/meminfo'),

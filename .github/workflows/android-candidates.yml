@@ -1,0 +1,67 @@
+# 正式 / 测试版用的另外两个安卓 ABI（2027-01-01「编一次，转正」，docs/agent/release.md）。
+#
+# 调试包只出 arm64。这里在每次 develop push 上把 armeabi-v7a 和 x86_64 按正式版的编法编出来、
+# 只存成 artifact；发版时同一提交的三个 APK 换个版本名重签就是正式包（tool/release_promote.py），
+# 不用再编 80 分钟。什么都不发布。
+#
+# 为什么单独一条 workflow：放进 release.yml，它编多久那条队列就多占多久，发布 job 还得等它
+# （ci_step_independence 规则 9）。红了只是那个提交发版时现编安卓。
+name: Android release candidates
+
+on:
+  push:
+    branches: ['develop']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # release.yml 不编的提交（路径过滤、被顶掉）这里也不编。
+  admission:
+    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      # 取消本 run 自己。
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          persist-credentials: false
+          sparse-checkout: tool
+      - name: Wait for release.yml to take up this commit
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/release_admission.py --require-run
+
+  build:
+    needs: admission
+    permissions:
+      # 与 release.yml 的 build 同一份构建文件、同一组权限；写权限只有调试版脉搏用，候选包不跑那一步。
+      contents: write
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/_build-android.yml
+    with:
+      mode: release
+      part: candidates
+    secrets:
+      ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
+      DANDANPLAY_APP_ID: ${{ secrets.DANDANPLAY_APP_ID }}
+      DANDANPLAY_APP_SECRET: ${{ secrets.DANDANPLAY_APP_SECRET }}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+      TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}

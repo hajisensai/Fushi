@@ -51,6 +51,11 @@ import '../helpers/workflow_yaml.dart' show YamlMap, actionYaml;
 /// 棘轮快照：凭自己一句声明就走出检查规则的步骤（诊断、report、sign、read）逐条登记。
 /// 新增一条 = 在这里加一行，评审看得见；删掉的也要从这里删（快照与实际必须完全一致）。
 const Set<String> kDeclaredRoleSnapshot = <String>{
+  // 与 release.yml 的 build 是同一份 _build-android.yml；脉搏步骤在候选包里不跑。
+  'android-candidates.yml/build: Debug pulse (build failed) [report]',
+  'android-candidates.yml/build: Debug pulse (run start) [report]',
+  'android-candidates.yml/build: Take the develop packages of this commit [read]',
+  'android-candidates.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
   r'actions/native-artifact-store: Restore native artifact (${{ inputs.name }}) [read]',
   // 部署前置门（BUG-6430）：只读线上部署 / 迁移记录与 GitHub compare，不过就拦在迁移与部署之前。
   'leaderboard-worker-deploy.yml/deploy: Refuse to regress production [read]',
@@ -66,11 +71,14 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'release-desktop.yml/macos: Sign and notarize macOS dmg [sign]',
   'release-desktop.yml/publish: Debug pulse (publish result) [report]',
   'release-desktop.yml/windows: Debug pulse (run start) [report]',
+  // 转正（docs/agent/release.md）：只 GET 本仓库的 run、job 与 artifact，不写任何东西。
+  'release-desktop.yml/windows: Take the develop packages of this commit [read]',
   'release-desktop.yml/windows: Verify Windows Dart symbols [diagnostic]',
   'release-server.yml/plan: Plan [read]',
   "release-server.yml/plan: Resolve this workflow's commit [read]",
   'release.yml/build: Debug pulse (build failed) [report]',
   'release.yml/build: Debug pulse (run start) [report]',
+  'release.yml/build: Take the develop packages of this commit [read]',
   'release.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
   'release.yml/publish-android: Debug pulse (publish result) [report]',
 };

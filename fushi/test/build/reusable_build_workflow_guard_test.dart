@@ -86,10 +86,23 @@ void main() {
           expect(
             native['with']['abis'],
             mode == 'release'
-                ? r"${{ steps.channel.outputs.build_debug_channel_apk == 'true' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}"
+                ? r'${{ steps.channel.outputs.abis }}'
                 : 'arm64-v8a',
           );
           if (mode == 'release') {
+            // 调试包只有 arm64；正式 / 测试版三个 ABI；候选包是调试包没有的那两个。
+            expect(
+              channel.single['run'],
+              allOf(
+                contains("ABIS='arm64-v8a armeabi-v7a x86_64'"),
+                contains(
+                  r'if [ "$BUILD_DEBUG_CHANNEL_APK" = true ]; then ABIS=arm64-v8a; fi',
+                ),
+                contains("ABIS='armeabi-v7a x86_64'"),
+                contains("PLATFORMS='android-arm android-arm64 android-x64'"),
+                contains("PLATFORMS='android-arm android-x64'"),
+              ),
+            );
             final YamlMap debug = steps.singleWhere(
               (YamlMap s) => s['id'] == 'debug_channel_apk',
             );

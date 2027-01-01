@@ -195,6 +195,11 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Shard reuse unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Push range base unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Release gate unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Release admission unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
+    'Release relabel unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Release promote unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Extension ABI extractor unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,

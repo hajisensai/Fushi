@@ -40,6 +40,9 @@ on:
       - 'tool/check_release_policy.ps1'
       - 'tool/release_sequence.sh'
       - 'tool/release_gate.py'
+      - 'tool/release_admission.py'
+      - 'tool/release_promote.py'
+      - 'tool/release_relabel.py'
       - 'tool/publish_update_manifest.sh'
       - 'tool/publish_debug_pulse.sh'
       - 'tool/merge_update_manifest.py'
@@ -89,6 +92,7 @@ on:
       - 'pubspec.lock'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
       - 'tool/native_crates.py'
+      - 'tool/native_release_store.py'
       # 无头服务端不进桌面/Apple 包（它有自己的 release-server.yml 与 server-gate.yml）。
       - '!packages/fushi_server/**'
       # Nothing here ships in an app or runs during desktop publication.
@@ -176,7 +180,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 先看同一提交的 release.yml（安卓 + 单测门）轮到了没有：两条 workflow 各排各的队，不对齐就会
+  # 落在不同提交上，桌面编完一小时却拿不到发包门，过了门的提交又没有桌面包。它还在排队就一起等，
+  # 已被更新的 push 顶掉就把自己也取消。手动发版、release 事件直接放行。判据见 tool/release_admission.py。
+  admission:
+    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      # 取消本 run 自己。
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          persist-credentials: false
+          sparse-checkout: tool
+      - name: Wait for release.yml to take up this commit
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/release_admission.py
+
   windows:
+    needs: admission
     # BUG-2817：`release` 事件只给应用 release（tag = v<数字>…）构建；模型 / 依赖资产
     # release（manga-panel-detector-onnx-v1、vendor-libmpv、voice-hook-helper…）被手动
     # 发布时不许整套构建、把安装包挂到它们身上。表达式没有正则，只能逐个列 v0..v9；
@@ -207,6 +237,7 @@ jobs:
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
 
   macos:
+    needs: admission
     # BUG-2817：`release` 事件只给应用 release（tag = v<数字>…）构建；模型 / 依赖资产
     # release（manga-panel-detector-onnx-v1、vendor-libmpv、voice-hook-helper…）被手动
     # 发布时不许整套构建、把安装包挂到它们身上。表达式没有正则，只能逐个列 v0..v9；
@@ -239,6 +270,7 @@ jobs:
   # artifact expiry) rebuilds it. Built without debug info (-g0): with -g WebCore
   # needs ~4 GB per compiler and a ~50 GB ccache, neither of which a runner has.
   flatpak-baseapp:
+    needs: admission
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && github.event.inputs.testflight_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -318,6 +350,7 @@ jobs:
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
 
   ios:
+    needs: admission
     # BUG-2817：`release` 事件只给应用 release（tag = v<数字>…）构建；模型 / 依赖资产
     # release（manga-panel-detector-onnx-v1、vendor-libmpv、voice-hook-helper…）被手动
     # 发布时不许整套构建、把安装包挂到它们身上。表达式没有正则，只能逐个列 v0..v9；

@@ -197,6 +197,10 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     CiHosted.publish,
     '推到 update-manifest',
   ),
+  'release-desktop.yml/admission': CiPlacement.hosted(
+    CiHosted.run,
+    '等同一提交的 release.yml 轮到；被顶掉就取消本轮',
+  ),
   'release-desktop.yml/windows': _packages,
   'release-desktop.yml/macos': _packages,
   'release-desktop.yml/linux': _packages,
@@ -211,6 +215,11 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
     '上传 TestFlight',
   ),
   'release-desktop.yml/publish': CiPlacement.hosted(CiHosted.publish, '发布安装包'),
+  'android-candidates.yml/admission': CiPlacement.hosted(
+    CiHosted.run,
+    '等同一提交的 release.yml 轮到；被顶掉就取消本轮',
+  ),
+  'android-candidates.yml/build': _packages,
   'release-server.yml/plan': CiPlacement.hosted(CiHosted.run, '定发不发'),
   'release-server.yml/channel': CiPlacement.hosted(CiHosted.run, '定通道'),
   'release-server.yml/linux': _packages,

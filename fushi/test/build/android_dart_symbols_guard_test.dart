@@ -60,9 +60,7 @@ void main() {
 
     test('逐 ABI 出包在循环里每次 build 之后收本次 platform 的符号', () {
       final String s = steps.stepRun('Build release APK (split per ABI)');
-      final int loop = s.indexOf(
-        'for platform in android-arm android-arm64 android-x64; do',
-      );
+      final int loop = s.indexOf(r'for platform in "${platforms[@]}"; do');
       final int build = s.indexOf(
         'flutter --verbose build apk --split-per-abi --release --target-platform "\$platform"',
       );
@@ -127,7 +125,8 @@ void main() {
       expect(s['uses'], startsWith('actions/upload-artifact@'));
       expect(
         s['with']['name'],
-        r'android-dart-symbols-${{ steps.channel.outputs.release_sequence }}',
+        r"android-dart-symbols-${{ steps.channel.outputs.release_sequence }}"
+        r"${{ inputs.part == 'candidates' && '-candidates' || '' }}",
       );
       expect(s['with']['path'], 'fushi/build/android-dart-symbols/');
       expect(s['continue-on-error'], isTrue);

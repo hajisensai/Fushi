@@ -205,10 +205,15 @@ void main() {
       (YamlMap s) => s['name'] == 'Upload APK artifacts to workflow run',
     );
     expect(artifact['uses'], startsWith('actions/upload-artifact@'));
-    // 必须在构建全部成功后上传。除发布模式外，不能再选通道或按 build_only 过滤。
+    // 必须在构建全部成功后上传。除发布模式和候选包（另有自己的上传步骤）外，不能再选通道或按
+    // build_only 过滤。
     expect(
       ciConditionConjuncts(artifact['if'] as String),
-      unorderedEquals(<String>['success()', "inputs.mode == 'release'"]),
+      unorderedEquals(<String>[
+        'success()',
+        "inputs.mode == 'release'",
+        "inputs.part != 'candidates'",
+      ]),
     );
     final List<String> publish = workflowSteps(
       _android,

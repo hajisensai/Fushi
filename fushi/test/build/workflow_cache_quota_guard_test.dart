@@ -528,12 +528,19 @@ void main() {
         .where((_CacheStep s) => s.key.contains('-gradle-'))
         .toList();
 
-    test('三个 Android workflow 各有且仅有一个 Gradle 缓存步骤', () {
+    test('每个 Android workflow 各有且仅有一个 Gradle 缓存步骤', () {
       final List<String> owners =
           gradleSteps.map((_CacheStep s) => s.workflow).toList()..sort();
       expect(
         owners,
-        equals(<String>['build-multiplatform.yml', 'main.yml', 'release.yml']),
+        // android-candidates.yml 与 release.yml 复用 _build-android.yml 的同一步，key 逐字相同，
+        // 存的是同一条记录，不多占配额。
+        equals(<String>[
+          'android-candidates.yml',
+          'build-multiplatform.yml',
+          'main.yml',
+          'release.yml',
+        ]),
         reason:
             'Gradle 缓存步骤的归属变了。多一个 workflow 存 Gradle 缓存就多一条 '
             '2.7 GB 级记录，改动前先算配额；少一个则说明本守卫已失去锚点。'
@@ -566,14 +573,16 @@ void main() {
     // （develop）的条目，精确命中时不会再存；可一旦 develop 那份被挤掉，每个 PR 都
     // miss、都各存一份，再把更多条目挤掉——恶性循环。所以只让 push develop/main 的
     // release.yml 写，PR 侧的 main.yml / build-multiplatform.yml 只读。
-    test('只有 release.yml 写 Gradle 缓存，PR 侧只读', () {
-      final List<String> writers = gradleSteps
-          .where((_CacheStep s) => !s.restoreOnly)
-          .map((_CacheStep s) => s.workflow)
-          .toList();
+    test('只有 develop push 的出包写 Gradle 缓存，PR 侧只读', () {
+      final List<String> writers =
+          gradleSteps
+              .where((_CacheStep s) => !s.restoreOnly)
+              .map((_CacheStep s) => s.workflow)
+              .toList()
+            ..sort();
       expect(
         writers,
-        equals(<String>['release.yml']),
+        equals(<String>['android-candidates.yml', 'release.yml']),
         reason:
             '每个 PR ref 各存一份 1.7 GB Gradle 缓存会把整个配额冲掉；'
             'PR 侧请用 actions/cache/restore@。实际写入方：$writers',
