@@ -55,20 +55,26 @@ void main() {
         ..._sources('../tool', '.mjs'),
       },
     );
-    expect(scripts, contains('test/reader/lookup_offset_index_harness.mjs'));
+    // Without its extension, or this file would name a script itself.
+    expect(
+      scripts.map(p.posix.basenameWithoutExtension),
+      contains('lookup_offset_index_harness'),
+    );
     final Map<String, String> dart = _sources('test', '.dart');
     // A script is named by its path, in a string of its own.
     final RegExp started = RegExp(r'''['"]([^'"\s]+\.mjs)['"]''');
+    final RegExp browserVariable = RegExp(
+      r"environment\[\s*'CHROME_EXECUTABLE'",
+    );
     final Set<String> suites = _importersOf(<String>{
       for (final MapEntry<String, String> e in dart.entries)
-        if (e.value.contains("environment['CHROME_EXECUTABLE']") ||
+        if (e.value.contains(browserVariable) ||
             started
                 .allMatches(e.value)
                 .any(
-                  (RegExpMatch m) =>
-                      scripts.contains(m[1]) &&
-                      // helpers/node_runtime.dart asks the driver for a browser.
-                      (m[1] != _driver || e.key.endsWith('_test.dart')),
+                  // The driver starts nothing by itself: a script that imports it
+                  // does. Helpers and guards name it to ask it or to read it.
+                  (RegExpMatch m) => m[1] != _driver && scripts.contains(m[1]),
                 ))
           e.key,
     }, dart).where((String f) => f.endsWith('_test.dart')).toSet();
