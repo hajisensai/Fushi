@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T06:40:01Z",
+ "generatedAt": "2027-01-01T06:57:42Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "ce7d191e4e72c625e6c6799e1a8031b61aa4147f",
-  "seq": 42009
+  "sha": "653bf2719f289e6e4e179fd165d2bb3bad09784f",
+  "seq": 42012
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "ce7d191e4e72c625e6c6799e1a8031b61aa4147f",
-  "headSeq": 42009,
+  "headSha": "653bf2719f289e6e4e179fd165d2bb3bad09784f",
+  "headSeq": 42012,
   "prs": [
+   6222,
    6221,
    6220,
    6219,
@@ -605,20 +606,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005412"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587807"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005397"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587851"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005397"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587851"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005397"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587851"
    }
   }
  },
@@ -2396,6 +2397,15 @@
    "mergedAt": "2027-01-01T06:31:27Z",
    "additions": 586,
    "deletions": 281,
+   "labels": []
+  },
+  "6222": {
+   "number": 6222,
+   "title": "perf(ci): 发包前全量测试一片只编一次、并行跑，预计 42 分降到 16 分",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T06:56:07Z",
+   "additions": 1310,
+   "deletions": 206,
    "labels": []
   }
  }
