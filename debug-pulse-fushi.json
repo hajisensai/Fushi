@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T04:58:20Z",
+ "generatedAt": "2027-01-01T05:19:49Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0272a16f13f24ddde69dabefa0d701fb3f5dfa48",
-  "seq": 41995
+  "sha": "4feae9bc5f523453bc21f64c4ef102c05940b047",
+  "seq": 42002
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "0272a16f13f24ddde69dabefa0d701fb3f5dfa48",
-  "headSeq": 41995,
+  "headSha": "4feae9bc5f523453bc21f64c4ef102c05940b047",
+  "headSeq": 42002,
   "prs": [
+   6217,
    6216,
    6215,
    6214,
@@ -409,6 +410,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "4feae9bc5f523453bc21f64c4ef102c05940b047",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on eb4216862 [skip ci]"
+   },
    {
     "sha": "1db1ce1ea287d78530b694b0cff826ace06dd820",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on be4585c9c [skip ci]"
@@ -597,20 +602,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177940"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766962"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177893"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177893"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177893"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
    }
   }
  },
@@ -2352,6 +2357,15 @@
    "mergedAt": "2027-01-01T04:44:59Z",
    "additions": 148,
    "deletions": 107,
+   "labels": []
+  },
+  "6217": {
+   "number": 6217,
+   "title": "fix(video): NO_PROXY 不再让播放器绕开应用内中继（BUG-7037）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T05:01:04Z",
+   "additions": 276,
+   "deletions": 10,
    "labels": []
   }
  }
