@@ -16,7 +16,7 @@ import 'dart_directives.dart';
 
 /// Flags of `flutter test` that take a separate value (so the value is not a
 /// test target).
-const Set<String> _valueFlags = <String>{
+const Set<String> kTestValueFlags = <String>{
   '--name',
   '-n',
   '--plain-name',
@@ -52,7 +52,7 @@ List<String>? testTargetsOf(List<String> argv) {
   for (int i = verb + 1; i < argv.length; i++) {
     final String a = argv[i];
     if (a.startsWith('-')) {
-      if (_valueFlags.contains(a)) i++;
+      if (kTestValueFlags.contains(a)) i++;
       continue;
     }
     // `path/to/a_test.dart?line=12` and `a_test.dart:12` name one file.
