@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_failures/fushi_failures.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

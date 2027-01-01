@@ -46,8 +46,9 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
     final scope = await _pluginRelayScope(request, caller, host);
-    if (scope.expired)
+    if (scope.expired) {
       return _pluginRelayError(403, kPluginRelaySessionExpired);
+    }
     if (scope.session != null) {
       return _pluginRelayJson(<String, Object?>{
         'guestPlugins': await scope.host.pluginRelayCatalog(),
@@ -75,8 +76,9 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
     final scope = await _pluginRelayScope(request, caller, host);
-    if (scope.expired)
+    if (scope.expired) {
       return _pluginRelayError(403, kPluginRelaySessionExpired);
+    }
     final Map<String, Object?> body;
     try {
       final Object? decoded = jsonDecode(await readBoundedBodyString(request));

@@ -4659,7 +4659,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     return (delete(srtBooks)..where((t) => t.uid.equals(uid))).go();
   });
 
-  // ── media server book links（v194，设备本地）───────────────────────
+  // ── media server book links（v195，设备本地）───────────────────────
   /// 归属或任一侧的阅读 / 收听位置变了：书类进度同步据此重新对账。
   Stream<void> mediaServerBookProgressChanges() => tableUpdates(
     TableUpdateQuery.onAllTables([

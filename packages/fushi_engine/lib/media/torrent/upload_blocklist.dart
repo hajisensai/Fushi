@@ -40,13 +40,21 @@ List<String> parseIpBlocklist(String body) {
   for (final String raw in const LineSplitter().convert(body)) {
     final String line = raw.split('#').first.split('//').first.trim();
     if (line.isEmpty) continue;
-    final List<String> parts = line.split('/');
-    if (parts.length > 2) continue;
-    final InternetAddress? address = InternetAddress.tryParse(parts[0]);
+    final String host;
+    final String? length;
+    switch (line.split('/')) {
+      case [final String only]:
+        (host, length) = (only, null);
+      case [final String first, final String second]:
+        (host, length) = (first, second);
+      default:
+        continue;
+    }
+    final InternetAddress? address = InternetAddress.tryParse(host);
     if (address == null || _isLocal(address)) continue;
     final bool v4 = address.type == InternetAddressType.IPv4;
     final int bits = v4 ? 32 : 128;
-    final int? prefix = parts.length == 1 ? bits : int.tryParse(parts[1]);
+    final int? prefix = length == null ? bits : int.tryParse(length);
     if (prefix == null || prefix > bits || prefix < (v4 ? 8 : 16)) continue;
     rules.add('${address.address}/$prefix');
   }

@@ -219,6 +219,9 @@ abstract class _VideoPlaybackDriver {
     Map<String, String> fields,
   );
 
+  /// 制卡的画面与声音是不是从本页播放器里取（网页档只入队，由内置档重放）。
+  bool get minesFromPlayerMedia;
+
   /// 高级制卡分区（要可抽帧 / 裁音的本地媒体）。
   Future<AdvancedMiningSections> advancedMiningSections();
 
@@ -600,6 +603,9 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) => _state._updateFromPlayerMedia(note, fields);
+
+  @override
+  bool get minesFromPlayerMedia => true;
 
   @override
   Future<AdvancedMiningSections> advancedMiningSections() =>

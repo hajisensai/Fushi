@@ -10,7 +10,9 @@ import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 /// （表已在）不抛、既有行原样。
 void main() {
   test('升级后建表，再跑一遍不动已有行', () async {
-    final Directory directory = Directory.systemTemp.createTempSync('v194');
+    final Directory directory = Directory.systemTemp.createTempSync(
+      'media_server_links',
+    );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = createV182In(directory);
 

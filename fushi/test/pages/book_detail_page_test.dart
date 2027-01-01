@@ -430,6 +430,80 @@ void main() {
     });
   }
 
+  for (final Size size in const <Size>[Size(1840, 1000), Size(390, 844)]) {
+    testWidgets('${size.width.toInt()} 宽：目录按卷折叠，读到的那一卷默认展开', (
+      WidgetTester tester,
+    ) async {
+      final List<int> sections = <int>[];
+      BookTocEntry entry(
+        String title,
+        int section,
+        int depth,
+        BookTocState s,
+      ) => BookTocEntry(
+        title: title,
+        sectionIndex: section,
+        characters: 100,
+        state: s,
+        depth: depth,
+      );
+      await pump(
+        tester,
+        size: size,
+        detail: ItemScrapeDetail(meta: scrapedMeta()),
+        snapshot: const BookDetailSnapshot(title: '本', author: 'A'),
+        loadExtras: () async => BookDetailExtras(
+          toc: <BookTocEntry>[
+            entry('第一卷', 0, 0, BookTocState.read),
+            for (int i = 1; i <= 20; i++) entry('前$i', i, 1, BookTocState.read),
+            entry('第二卷', 21, 0, BookTocState.current),
+            entry('后1', 22, 1, BookTocState.current),
+            entry('后2', 23, 1, BookTocState.unread),
+          ],
+        ),
+        onOpenSection: (int s) async => sections.add(s),
+      );
+      await tester.scrollUntilVisible(
+        find.text('后2'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // 第一卷收着，第二卷展开；「读到这里」只在读到的那一章。
+      expect(find.text('前1'), findsNothing);
+      expect(find.text(t.book_detail_toc_here), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('后1')).dx,
+        greaterThan(tester.getTopLeft(find.text('第二卷')).dx),
+      );
+      await tester.tap(find.text('后2'));
+      await tester.pump();
+      expect(sections, <int>[23]);
+
+      // 收起第二卷：章不见了，卷名自己成为「读到这里」。
+      Future<void> fold(int section) async {
+        final Finder button = find.byKey(
+          ValueKey<String>('book-detail-toc-fold-$section'),
+        );
+        await tester.ensureVisible(button);
+        await tester.pump();
+        await tester.tap(button);
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await fold(21);
+      expect(find.text('后1'), findsNothing);
+      expect(find.text(t.book_detail_toc_here), findsOneWidget);
+      expect(sections, <int>[23], reason: '点箭头不跳章');
+
+      // 展开第一卷：行数超过一屏，给「全部 N 章」，N 只数章。
+      await fold(0);
+      expect(find.text(t.book_detail_toc_show_all(n: 22)), findsOneWidget);
+      await fold(0);
+      expect(find.text('前1'), findsNothing);
+      expect(find.text(t.book_detail_toc_show_all(n: 22)), findsNothing);
+    });
+  }
+
   test('itemScrapeSourceLabel：书 / 游戏源显示品牌名，手动写入不显示', () {
     expect(itemScrapeSourceLabel('bangumi'), 'Bangumi');
     expect(itemScrapeSourceLabel('dlsite'), 'DLsite');

@@ -4434,9 +4434,18 @@ base class FushiDatabase extends _$FushiDatabase
         await runV193Upgrade(db: this, migrator: m, tableExists: _tableExists);
       }
       if (due(194)) {
-        // v194：书架条目与媒体服务器条目的归属表 `media_server_book_links`。见
+        // v194：TXT 书的章节写法 `epub_books.text_chapter_rule`（反馈 6pVYxy1cZg）。见
         // migrations/v194/runner.dart；可重跑。
-        await runV194Upgrade(db: this, migrator: m, tableExists: _tableExists);
+        await runV194Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
+      if (due(195)) {
+        // v195：书架条目与媒体服务器条目的归属表 `media_server_book_links`。见
+        // migrations/v195/runner.dart；可重跑。
+        await runV195Upgrade(db: this, migrator: m, tableExists: _tableExists);
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

@@ -23,6 +23,27 @@ void main() {
       expect(c.entries.firstWhere((e) => e.id == b).notice.term, '雨');
     });
 
+    test('同一个词的「制卡中」只有一张，没有结果要说时能单独收起', () {
+      final MineNoticeController c = MineNoticeController();
+      addTearDown(c.dispose);
+      final int a = c.show(_n(MineToastStatus.pending, term: '雪'));
+      expect(
+        c.show(_n(MineToastStatus.pending, term: '雪')),
+        a,
+        reason: '弹窗提前关掉时说一次、宿主开始写卡时又说一次，是同一张卡',
+      );
+      c.show(_n(MineToastStatus.pending, term: '雨'));
+      c.show(_n(MineToastStatus.added, term: '雲'));
+      expect(c.hasPending('雪'), isTrue);
+      c.dismissPending('雪');
+      expect(c.hasPending('雪'), isFalse);
+      expect(
+        c.entries.any((e) => e.notice.status == MineToastStatus.added),
+        isTrue,
+        reason: '已经有结果的不动',
+      );
+    });
+
     test('超出上限丢最旧的非失败卡', () {
       final MineNoticeController c = MineNoticeController(maxEntries: 2);
       addTearDown(c.dispose);

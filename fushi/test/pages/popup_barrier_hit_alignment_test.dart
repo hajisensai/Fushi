@@ -60,7 +60,7 @@ void main() {
                 onDismiss: () {},
                 onTextSelected: (text, rect, _, __) {},
                 onLinkClick: (query, rect) {},
-                onMineEntry: (fields) async => const MinePopupResult(),
+                onMineEntry: (fields) async => const MinePopupResult.told(),
                 onDuplicateCheck: (expression, reading, _) async => false,
               ),
             ),

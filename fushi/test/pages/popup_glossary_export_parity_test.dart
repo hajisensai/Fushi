@@ -90,7 +90,7 @@ void main() {
       // BUG-2742: the export box follows Yomitan's algorithm, fed with the real
       // image size measured before the glossary is rendered.
       final int probe = js.indexOf(
-        'currentExportImageSizes = await probeExportImageSizes(idx);',
+        'currentExportImageSizes = await probeExportImageSizes(frozen.entry);',
       );
       expect(
         probe,
@@ -100,7 +100,7 @@ void main() {
             'before exporting (BUG-2742)',
       );
       expect(
-        probe < js.indexOf('constructGlossaryFields(idx);'),
+        probe < js.indexOf('constructGlossaryFields(idx, frozen);'),
         isTrue,
         reason:
             '$relative: image sizes must be measured before the glossary '

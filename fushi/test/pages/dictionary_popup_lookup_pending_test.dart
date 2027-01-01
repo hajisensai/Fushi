@@ -161,7 +161,7 @@ Widget _host({
                       (String _, Rect __, List<Object?> ___, String ____) {},
                   onLinkClick: (String _, Rect __) {},
                   onMineEntry: (Map<String, String> _) async =>
-                      const MinePopupResult(),
+                      const MinePopupResult.told(),
                   onDuplicateCheck: (String _, String __, _) async => false,
                 ),
               ),

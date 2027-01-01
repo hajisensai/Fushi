@@ -53,7 +53,7 @@ void main() {
         .thenStatement;
     final Statement abort = singleStatement(
       branch,
-      'return const MinePopupResult();',
+      'return const MinePopupResult.told();',
     );
     // 带 retry 的结果卡和普通提示都必须在中止返回之前发出。
     for (final String name in const <String>['_showOsd', '_showMineOsd']) {

@@ -421,6 +421,7 @@ class WebNovelLibrary {
         chaptersJson: rebuilt.chaptersJson,
         // 整棵解压树换了：目录 href 跟着新树走。
         tocJson: Value(rebuilt.tocJson),
+        textChapterRule: Value(rebuilt.textChapterRule),
       );
     } finally {
       try {
@@ -851,6 +852,7 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
       chaptersJson: reindexed.chaptersJson,
       // 续了章，OPF 的目录也跟着长：只写章节不写目录，新章进不了目录。
       tocJson: Value(reindexed.tocJson),
+      textChapterRule: Value(reindexed.textChapterRule),
     );
     final List<int?> counts = _chapterCharacters(reindexed.chaptersJson);
     final bool grew = package?.placeholderNumber != null;

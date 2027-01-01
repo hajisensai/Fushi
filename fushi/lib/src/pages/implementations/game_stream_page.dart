@@ -1165,7 +1165,10 @@ class _GameStreamPageState extends State<GameStreamPage>
     // The popup shows the result of `resultLine`; a newer Hook line may be
     // current by now, and that is fine — the card is for the looked-up line.
     if (controller == null || controller.resultLine == null) {
-      return MinePopupResult.failed(const MineOutcome(MineResult.error));
+      return MinePopupResult.failed(
+        const MineOutcome(MineResult.error),
+        message: t.game_stream_mine_failed,
+      );
     }
     final DictionarySearchResult? lookedUp = controller.result;
     try {
@@ -1187,19 +1190,27 @@ class _GameStreamPageState extends State<GameStreamPage>
           _mineMessage = gameStreamMineMessage(result);
         });
       }
-      return result?.ok == true
-          ? const MinePopupResult(ankiConnect: true)
+      if (result?.ok == true) return const MinePopupResult.success();
+      // 页面还在：结果行已经写着原因。
+      return mounted
+          ? MinePopupResult.told(duplicate: duplicate)
           : MinePopupResult.failed(
               MineOutcome(duplicate ? MineResult.duplicate : MineResult.error),
+              message: gameStreamMineMessage(result),
             );
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _mineFailed = true;
-          _mineMessage = '${t.game_stream_mine_failed}: $error';
-        });
+      final String message = '${t.game_stream_mine_failed}: $error';
+      if (!mounted) {
+        return MinePopupResult.failed(
+          const MineOutcome(MineResult.error),
+          message: message,
+        );
       }
-      return MinePopupResult.failed(const MineOutcome(MineResult.error));
+      setState(() {
+        _mineFailed = true;
+        _mineMessage = message;
+      });
+      return const MinePopupResult.told();
     }
   }
 

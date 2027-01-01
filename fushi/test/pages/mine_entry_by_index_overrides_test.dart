@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart' show LookupMinedCard;
 import 'package:fushi/src/utils/misc/fushi_toast.dart' show MineToastStatus;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -49,6 +52,12 @@ void main() {
     required List<(AnkiNoteHandle, Map<String, String>)> updated,
     List<Map<String, String>>? queued,
     MinePopupResult? forcedResult,
+    Future<MinePopupResult> Function()? landing,
+    MineSettlement? settlement,
+    AdvancedMiningSubmission Function()? createSubmission,
+    PrepareMineFields Function()? prepareFields,
+    void Function(Map<String, String>, MinePopupResult) Function()?
+    onLookupMined,
     QueuedOverwriteReply queueReply = const QueuedOverwriteReply(
       accepted: true,
       message: 'queued',
@@ -64,17 +73,20 @@ void main() {
           result: makeResult('語'),
           host: testPopupHost(
             mining: PopupMiningBridge(
-              settlement: null,
+              settlement: settlement,
               onDuplicateCheck: null,
               onOverwriteTargetNoteId: null,
               onOpenInAnki: null,
               onOpenAdvancedMining: null,
               deckChoice: true,
+              createSubmission: createSubmission,
+              prepareFields: prepareFields,
+              onLookupMined: onLookupMined,
               onMineEntry: (Map<String, String> fields) async {
                 mined.add(fields);
+                if (landing != null) return landing();
                 if (forcedResult != null) return forcedResult;
-                return const MinePopupResult(
-                  ankiConnect: true,
+                return const MinePopupResult.success(
                   note: AnkiNoteHandle(collection: 'test', noteId: 1),
                 );
               },
@@ -84,15 +96,14 @@ void main() {
                     bool openChooser = false,
                   }) async {
                     actions.add(fields);
-                    return const MinePopupResult(
-                      ankiConnect: true,
+                    return const MinePopupResult.success(
                       note: AnkiNoteHandle(collection: 'test', noteId: 2),
                     );
                   },
               onUpdateEntry:
                   (AnkiNoteHandle note, Map<String, String> fields) async {
                     updated.add((note, fields));
-                    return MinePopupResult(ankiConnect: true, note: note);
+                    return MinePopupResult.success(note: note);
                   },
               onQueueOverwrite: queued == null
                   ? null
@@ -111,6 +122,398 @@ void main() {
       find.byType(DictionaryPopupWebView),
     );
   }
+
+  Future<Object?> submission(Map<String, Object?> message) async =>
+      harness.handlers['mineSubmission']!(<dynamic>[message]);
+
+  group('一键「+」：点下那一刻冻结，弹窗关掉 / 换词都不丢卡', () {
+    late List<String> messages;
+    setUp(() {
+      messages = <String>[];
+      MineFailureNotice.debugToastSink = (String message, MineToastStatus _) =>
+          messages.add(message);
+    });
+    tearDown(() => MineFailureNotice.debugToastSink = null);
+
+    const Map<String, Object?> begin = <String, Object?>{
+      'phase': 'begin',
+      'id': 'tap-1',
+      'expression': '語',
+      'reading': 'ご',
+      'miningOverrides': '',
+    };
+
+    testWidgets('页面没了、内容还没送出：报失败，不悄悄没了', (WidgetTester tester) async {
+      final List<Map<String, String>> mined = <Map<String, String>>[];
+      await pumpPopup(tester, mined: mined, actions: [], updated: []);
+      await submission(begin);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(mined, isEmpty);
+      expect(messages, hasLength(1));
+    });
+
+    testWidgets('查重期间关了弹窗又换词，内容送达仍用点下时的输入与宿主', (WidgetTester tester) async {
+      final List<Map<String, String>> mined = <Map<String, String>>[];
+      String sentence = '語を学ぶ。';
+      String layer = '点下时的例句';
+      await pumpPopup(
+        tester,
+        mined: mined,
+        actions: [],
+        updated: [],
+        createSubmission: () =>
+            AdvancedMiningSubmission(() => true, capture: (_) => sentence),
+        prepareFields: () {
+          final String frozen = layer;
+          return (Map<String, String> fields) => AdvancedMineFields.preserve(
+            fields,
+            <String, String>{...fields, 'sentence': frozen},
+          );
+        },
+      );
+      await submission(begin);
+      sentence = '後の文。';
+      layer = '后来那个词的例句';
+      // 同一个页面停驻 / 复用：此刻挂着的宿主已经是另一份，制卡是空壳。
+      final List<Map<String, String>> parked = <Map<String, String>>[];
+      await pumpPopup(
+        tester,
+        mined: parked,
+        actions: [],
+        updated: [],
+        forcedResult: const MinePopupResult.told(),
+      );
+      await tester.runAsync(() async {
+        await harness.handlers['mineEntry']!(<dynamic>[
+          <String, Object?>{
+            ...harness.entryFields,
+            '__fushiConfirmId': 'tap-1',
+          },
+        ]);
+        await submission(<String, Object?>{'phase': 'end', 'id': 'tap-1'});
+      });
+      expect(parked, isEmpty);
+      expect(AdvancedMineFields.inputsOf<String>(mined.single), '語を学ぶ。');
+      expect(mined.single['sentence'], '点下时的例句');
+      expect(mined.single, isNot(contains('__fushiConfirmId')));
+      expect(messages, isEmpty);
+    });
+
+    testWidgets('提交后弹窗停驻成空壳：覆盖最新卡照样送得出去，走完才降级能力', (WidgetTester tester) async {
+      final List<(AnkiNoteHandle, Map<String, String>)> updated =
+          <(AnkiNoteHandle, Map<String, String>)>[];
+      await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: updated,
+        queued: [],
+      );
+      await submission(begin);
+      await submission(<String, Object?>{
+        'phase': 'commit',
+        'id': 'tap-1',
+        'overwrite': true,
+      });
+      // 停驻层只接 mineEntry 与查重（dictionary_popup_layer.dart parkedRealmPopupLayer）。
+      final PushDedupAppModel parkedApp = PushDedupAppModel();
+      await ensureMemoryDictionaries(parkedApp, tester: tester);
+      wireTempAppDirectory(parkedApp);
+      await tester.pumpWidget(
+        wrapPopup(
+          appModel: parkedApp,
+          popup: DictionaryPopupWebView(
+            result: makeResult('語'),
+            host: testPopupHost(
+              mining: PopupMiningBridge(
+                settlement: null,
+                onDuplicateCheck: (_, _, _) async => false,
+                onOverwriteTargetNoteId: null,
+                onOpenInAnki: null,
+                onOpenAdvancedMining: null,
+                deckChoice: true,
+                createSubmission: null,
+                prepareFields: null,
+                onLookupMined: null,
+                onMineEntry: (_) async => MinePopupResult.error(),
+                onMinedCardAction: null,
+                onUpdateEntry: null,
+                onQueueOverwrite: null,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      const List<String> exits = <String>[
+        'updateEntry',
+        'minedCardAction',
+        'queueOverwrite',
+      ];
+      for (final String exit in exits) {
+        expect(harness.caps[exit], isTrue, reason: '$exit 在内容送完前不能撤');
+      }
+      await tester.runAsync(() async {
+        await harness.handlers['updateEntry']!(<dynamic>[
+          <String, Object?>{
+            'noteId': 42,
+            'noteCollection': 'test',
+            'fields': <String, Object?>{
+              ...harness.entryFields,
+              '__fushiConfirmId': 'tap-1',
+            },
+          },
+        ]);
+        await submission(<String, Object?>{'phase': 'end', 'id': 'tap-1'});
+      });
+      expect(updated.single.$1.noteId, 42);
+      expect(messages, isEmpty);
+      for (final String exit in exits) {
+        expect(harness.caps[exit], isFalse, reason: '$exit 送完就该按空壳申报');
+      }
+    });
+
+    testWidgets('弹窗已收起、内容一直不来：到时限报一次失败并放开停驻页', (WidgetTester tester) async {
+      final DictionaryPopupWebViewState state = await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => false,
+          onAccepted: () {},
+          settleOnSubmit: () => true,
+        ),
+      );
+      await submission(begin);
+      await submission(<String, Object?>{'phase': 'commit', 'id': 'tap-1'});
+      expect(state.undeliveredMines, isNotNull);
+      await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 1));
+      expect(messages, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(messages, hasLength(1));
+      expect(state.undeliveredMines, isNull);
+      // 迟到的内容不再落第二张卡，也不再报一次。
+      await submission(<String, Object?>{
+        'phase': 'end',
+        'id': 'tap-1',
+        'failed': true,
+      });
+      expect(messages, hasLength(1));
+    });
+
+    testWidgets('弹窗开了很久才提交：从提交起给足时限，不误报', (WidgetTester tester) async {
+      bool open = true;
+      await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => open,
+          onAccepted: () => open = false,
+          settleOnSubmit: () => true,
+        ),
+      );
+      await submission(begin);
+      await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 2));
+      await submission(<String, Object?>{'phase': 'commit', 'id': 'tap-1'});
+      await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 1));
+      expect(messages, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(messages, hasLength(1));
+    });
+
+    testWidgets('弹窗还开着（可能正在选覆盖哪张）：过了时限也不替用户判失败', (WidgetTester tester) async {
+      final DictionaryPopupWebViewState state = await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => true,
+          onAccepted: null,
+        ),
+      );
+      await submission(begin);
+      await tester.pump(kMineDeliveryTimeout * 2);
+      expect(messages, isEmpty);
+      expect(state.undeliveredMines, isNotNull);
+      await submission(<String, Object?>{'phase': 'end', 'id': 'tap-1'});
+    });
+
+    testWidgets('偏好是关闭：提交时就收，先记查词再关，只关一次', (WidgetTester tester) async {
+      final List<String> order = <String>[];
+      late final Completer<MinePopupResult> landing;
+      LookupMinedCard? card;
+      await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        landing: () => landing.future,
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => true,
+          onAccepted: () => order.add('close'),
+          settleOnSubmit: () => true,
+        ),
+        onLookupMined: () =>
+            (Map<String, String> fields, MinePopupResult result) {
+              order.add('lookup');
+              card = result.lookupMinedCard(fields);
+            },
+      );
+      await tester.runAsync(() async {
+        // 在真实 zone 里建：建在外面的话，它的完成通知排在假时钟上，这里等不到。
+        landing = Completer<MinePopupResult>();
+        await submission(begin);
+        expect(order, isEmpty, reason: '查重还没结果，可能还要问用户');
+        await submission(<String, Object?>{'phase': 'commit', 'id': 'tap-1'});
+        expect(order, <String>['lookup', 'close']);
+        expect(card!.headword, '語');
+        final Future<Object?> reply = Future<Object?>.value(
+          harness.handlers['mineEntry']!(<dynamic>[
+            <String, Object?>{
+              ...harness.entryFields,
+              '__fushiConfirmId': 'tap-1',
+            },
+          ]),
+        );
+        landing.complete(
+          const MinePopupResult.success(
+            note: AnkiNoteHandle(
+              collection: AnkiNoteHandle.fushiReviewCollection,
+              noteId: 9,
+            ),
+          ),
+        );
+        await reply;
+        expect(await card!.landedNoteHandle, 9, reason: '落地的卡仍关联到那次查词');
+      });
+      expect(order, <String>['lookup', 'close']);
+    });
+
+    testWidgets('偏好是保留：提交时什么都不做，落地才收尾', (WidgetTester tester) async {
+      int closed = 0;
+      await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => true,
+          onAccepted: () => closed++,
+          settleOnSubmit: () => false,
+        ),
+      );
+      await tester.runAsync(() async {
+        await submission(begin);
+        await submission(<String, Object?>{'phase': 'commit', 'id': 'tap-1'});
+        expect(closed, 0);
+        await harness.handlers['mineEntry']!(<dynamic>[
+          <String, Object?>{
+            ...harness.entryFields,
+            '__fushiConfirmId': 'tap-1',
+          },
+        ]);
+      });
+      expect(closed, 1);
+    });
+
+    testWidgets('页面说没送成：弹窗已收起由宿主报一次，还在就不重复', (WidgetTester tester) async {
+      bool onScreen = true;
+      await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => onScreen,
+          onAccepted: null,
+        ),
+      );
+      const Map<String, Object?> failed = <String, Object?>{
+        'phase': 'end',
+        'id': 'tap-1',
+        'failed': true,
+        'shown': true,
+      };
+      await submission(begin);
+      await submission(failed);
+      expect(messages, isEmpty);
+      await submission(begin);
+      onScreen = false;
+      await submission(failed);
+      expect(messages, hasLength(1));
+    });
+
+    testWidgets('还没送出内容时报告「别拆这一层」，送达即放行', (WidgetTester tester) async {
+      final DictionaryPopupWebViewState state = await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+      );
+      expect(state.undeliveredMines, isNull);
+      await submission(begin);
+      final Future<void>? busy = state.undeliveredMines;
+      expect(busy, isNotNull);
+      await submission(<String, Object?>{'phase': 'end', 'id': 'tap-1'});
+      await busy;
+      expect(state.undeliveredMines, isNull);
+    });
+  });
+
+  testWidgets('高级制卡：先关自己的窗口，底下的弹窗与播放跟着收', (WidgetTester tester) async {
+    final List<String> order = <String>[];
+    late final Completer<MinePopupResult> landing;
+    final DictionaryPopupWebViewState state = await pumpPopup(
+      tester,
+      mined: [],
+      actions: [],
+      updated: [],
+      landing: () => landing.future,
+      settlement: MineSettlement(
+        captureOrigin: () =>
+            () => true,
+        onAccepted: () => order.add('popup'),
+        settleOnSubmit: () => true,
+      ),
+    );
+    await tester.runAsync(() async {
+      // 在真实 zone 里建：建在外面的话，它的完成通知排在假时钟上，这里等不到。
+      landing = Completer<MinePopupResult>();
+      final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+        () => true,
+      )..dialogOpened();
+      handoff.begin(overrides);
+      // 卡还没落地，往返已经放行——窗口可以关。
+      expect(
+        await state.mineEntryByIndex(
+          0,
+          releaseWhenPayloadConsumed: false,
+          handoff: handoff,
+          overrides: overrides,
+        ),
+        isTrue,
+      );
+      expect(order, isEmpty, reason: '窗口还在，弹窗不能先关');
+      order.add('dialog');
+      handoff.dialogFinished();
+      await Future<void>.delayed(Duration.zero);
+      expect(order, <String>['dialog', 'popup']);
+      landing.complete(const MinePopupResult.success());
+      await Future<void>.delayed(Duration.zero);
+      expect(order, <String>['dialog', 'popup'], reason: '落地不再关第二次');
+    });
+  });
 
   testWidgets('手动关窗后宿主失败只提示一次，JS 不再重复报错', (WidgetTester tester) async {
     final List<String> messages = [];
@@ -425,6 +828,22 @@ class _MineHarness {
       <String, JavaScriptHandlerCallback>{};
   _ClickMode mode = _ClickMode.mineEntry;
 
+  /// 下发给页面的脚本，按顺序。
+  final List<String> scripts = <String>[];
+
+  /// 页面手里最新的能力清单；popup.js 对不在清单里的桥直接回 null、不调宿主。
+  Map<String, Object?> get caps =>
+      jsonDecode(
+            RegExp(r'__fushiBridgeCaps = Object\.freeze\((.*)\);')
+                .firstMatch(
+                  scripts.lastWhere(
+                    (String s) => s.contains('__fushiBridgeCaps'),
+                  ),
+                )!
+                .group(1)!,
+          )
+          as Map<String, Object?>;
+
   /// 最近一次 queueOverwrite 桥的回执（popup.js 拿到的那份）。
   Object? lastReply;
   late PlatformInAppWebViewWidgetCreationParams params;
@@ -539,7 +958,10 @@ class _MineController extends PlatformInAppWebViewController {
   Future<dynamic> evaluateJavascript({
     required String source,
     ContentWorld? contentWorld,
-  }) async => null;
+  }) async {
+    harness.scripts.add(source);
+    return null;
+  }
 
   @override
   Future<CallAsyncJavaScriptResult?> callAsyncJavaScript({

@@ -14,7 +14,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
     show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show AdvancedMineFields;
+    show AdvancedMineFields, PrepareMineFields;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
@@ -218,19 +218,23 @@ class _FloatingLyricLookupHostState
   String _sourceQuery = '';
 
   @override
-  Map<String, String> miningFieldsForLayer(
+  PrepareMineFields miningFieldsForLayer(
     int index,
     DictionaryPopupController controller,
-    Map<String, String> fields,
-  ) =>
-      (AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields) ??
-              _captureMiningInputs())
-          .apply(fields, layerIndex: index);
+  ) {
+    final SourceLineMiningInputs now = _captureMiningInputs();
+    return (Map<String, String> fields) => AdvancedMineFields.preserve(
+      fields,
+      (AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields) ?? now)
+          .apply(fields, layerIndex: index),
+    );
+  }
 
   SourceLineMiningInputs _captureMiningInputs() => SourceLineMiningInputs(
     baseTerm: _popup.entries.isEmpty ? '' : _popup.entries.first.searchTerm,
     sourceQuery: _sourceQuery,
     sentence: _sourceSentence,
+    cardImage: _cardImage,
   );
 
   @override

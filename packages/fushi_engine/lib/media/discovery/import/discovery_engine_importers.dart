@@ -55,7 +55,7 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
     file: File(filePath),
     title: title,
     language: BookLanguageEvidence.none,
-    split: await textBookSplitFor(db, title),
+    chapterRule: await textChapterRuleFor(db, title),
   );
   try {
     return await EpubImporter.import(

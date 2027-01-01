@@ -21,7 +21,6 @@ import 'package:fushi_engine/srs/srs_edit_history.dart' show SrsHistoryEntry;
 import 'package:fushi_engine/srs/srs_note_type_store.dart'
     show SrsNoteTypeChangePreview;
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
-import 'package:fushi_engine/srs/srs_trash.dart';
 
 abstract interface class SrsCollection {
   // ---------------------------------------------------------------- 身份与状态

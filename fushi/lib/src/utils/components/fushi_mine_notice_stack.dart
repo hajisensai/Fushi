@@ -77,6 +77,7 @@ final class MineNoticeHost {
   MineNoticeHost._({
     required this.isForeground,
     required this.showMine,
+    required this.dismissPending,
     required this.show,
   });
 
@@ -85,6 +86,9 @@ final class MineNoticeHost {
 
   /// 制卡结果（已过「制卡提示」开关）。
   final void Function(MineNotice notice) showMine;
+
+  /// 收起这个词还挂着的「制卡中」（见 [MineNoticeController.dismissPending]）。
+  final void Function(String term) dismissPending;
 
   /// 普通短提示。
   final void Function(HostedNotice notice) show;
@@ -97,11 +101,13 @@ final class MineNoticeHost {
   static MineNoticeHost claim({
     required bool Function() isForeground,
     required void Function(MineNotice notice) showMine,
+    void Function(String term)? dismissPending,
     required void Function(HostedNotice notice) show,
   }) => _register(
     MineNoticeHost._(
       isForeground: isForeground,
       showMine: showMine,
+      dismissPending: dismissPending ?? (String _) {},
       show: show,
     ),
   );
@@ -141,6 +147,9 @@ mixin MineNoticeHostState<T extends StatefulWidget> on State<T> {
   /// 本页显示一条制卡结果（已过「制卡提示」开关）。
   void showHostedMineNotice(MineNotice notice);
 
+  /// 本页收起 [term] 还挂着的「制卡中」。
+  void dismissHostedPendingMine(String term);
+
   /// 本页显示一条普通短提示。
   void showHostedNotice(HostedNotice notice);
 
@@ -157,6 +166,7 @@ mixin MineNoticeHostState<T extends StatefulWidget> on State<T> {
       MineNoticeHost._(
         isForeground: _mineNoticeHostOnTop,
         showMine: showHostedMineNotice,
+        dismissPending: dismissHostedPendingMine,
         show: showHostedNotice,
       ),
     );
@@ -225,21 +235,19 @@ class MineNoticeController extends ChangeNotifier {
   bool get paused => _pauseSources.isNotEmpty;
 
   /// 显示一条结果。非「处理中」的结果优先替换一张正在「处理中」的卡（同词优先，
-  /// 否则最近的那张）——同一张卡原地变成结果。返回这张卡的 id。
+  /// 否则最近的那张）——同一张卡原地变成结果。同一个词已有一张「处理中」时不再叠第二张
+  /// （弹窗提前关掉时说一次、宿主开始写卡时又说一次，是同一张卡）。返回这张卡的 id。
   int show(MineNotice notice) {
     MineNoticeEntry? target;
+    final Iterable<MineNoticeEntry> pending = _entries.where(
+      (MineNoticeEntry e) => e.notice.status == MineToastStatus.pending,
+    );
+    final String? term = notice.term;
+    target = pending
+        .where((MineNoticeEntry e) => term != null && e.notice.term == term)
+        .firstOrNull;
     if (notice.status != MineToastStatus.pending) {
-      final Iterable<MineNoticeEntry> pending = _entries.where(
-        (MineNoticeEntry e) => e.notice.status == MineToastStatus.pending,
-      );
-      final String? term = notice.term;
-      target =
-          pending
-              .where(
-                (MineNoticeEntry e) => term != null && e.notice.term == term,
-              )
-              .firstOrNull ??
-          pending.firstOrNull;
+      target ??= pending.firstOrNull;
     }
     if (target != null) {
       target.notice = MineNotice(
@@ -261,6 +269,21 @@ class MineNoticeController extends ChangeNotifier {
     }
     notifyListeners();
     return target.id;
+  }
+
+  bool hasPending(String term) => _entries.any(
+    (MineNoticeEntry e) =>
+        e.notice.status == MineToastStatus.pending && e.notice.term == term,
+  );
+
+  /// 收起 [term] 还挂着的「处理中」：这次制卡结束了却没有结果要说（结果被用户关掉、
+  /// 弹窗已就地说过、交给了别处的队列），不能让「制卡中」停在那里等超时。
+  void dismissPending(String term) {
+    for (final MineNoticeEntry e in _entries.toList()) {
+      if (e.notice.status == MineToastStatus.pending && e.notice.term == term) {
+        dismiss(e.id);
+      }
+    }
   }
 
   void dismiss(int id) {

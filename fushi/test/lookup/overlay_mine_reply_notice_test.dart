@@ -69,7 +69,7 @@ void main() {
     expect(
       success,
       contains(
-        'if (result.message) showInlineHint(mineButton, result.message);',
+        'if (result.message && buttonShown()) showInlineHint(mineButton, result.message);',
       ),
     );
   });

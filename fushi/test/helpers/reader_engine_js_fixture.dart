@@ -41,6 +41,7 @@ ReaderEngineConfig readerEngineFixtureConfig(
     marginLeft: 0,
     marginRight: 0,
   ),
+  int initialCharOffset = -1,
 ]) => ReaderEngineConfig(
   navigationGeneration: 1,
   viewMode: mode,
@@ -61,7 +62,7 @@ ReaderEngineConfig readerEngineFixtureConfig(
   caretInsetTop: 0,
   caretInsetBottom: 0,
   initialProgress: 0,
-  initialCharOffset: -1,
+  initialCharOffset: initialCharOffset,
   initialCharOffsetEnd: -1,
   initialFragment: null,
   layout: layout,

@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (via Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "De video is gesloten of gewisseld; deze kaart is niet gemaakt",
   "video_mine_in_progress": "$count kaart(en) maken…",
   "video_mine_overwrite_cancelled": "Kaart niet opgeslagen; overschrijven geannuleerd",
   "video_mine_overwrite_cancelled_episode": "Aflevering gewijzigd; overschrijven geannuleerd",

@@ -176,8 +176,43 @@ final class RemappedBodyOffset {
   final bool sameSentence;
 }
 
+/// 旧正文坐标 → 新正文坐标。怎么认「同一处」由子类定：字幕书按句子身份
+/// （[SubtitleBodyAnchorRemapper]），TXT 书换分章写法按全书第几个字（`TextSplitRemapper`）。
+abstract base class BodyAnchorRemapper {
+  const BodyAnchorRemapper();
+
+  /// 旧章 / 新章的学习单位总数（越界 = 0）。
+  int studyUnitCountBefore(int section);
+  int studyUnitCountAfter(int section);
+
+  /// 旧正文 [section] 章内学习单位偏移 [offset] 迁到新正文；无从迁移时返回 null（调用方
+  /// 保留原值）。
+  RemappedBodyOffset? remap(int section, int offset);
+
+  /// 区间 `[offset, offset + length)` 迁到新正文：起点照 [remap]；首尾两句都还在、落在同一
+  /// 新章时长度按新坐标重算，否则保留原长度。
+  ({RemappedBodyOffset start, int? length})? remapSpan(
+    int section,
+    int offset,
+    int? length,
+  ) {
+    final RemappedBodyOffset? start = remap(section, offset);
+    if (start == null) return null;
+    if (length == null || length <= 0) return (start: start, length: length);
+    final RemappedBodyOffset? last = remap(section, offset + length - 1);
+    if (last != null &&
+        start.sameSentence &&
+        last.sameSentence &&
+        last.section == start.section &&
+        last.offset >= start.offset) {
+      return (start: start, length: last.offset + 1 - start.offset);
+    }
+    return (start: start, length: length);
+  }
+}
+
 /// 旧正文坐标 → 新正文坐标，按句子身份（纯计算，不碰库）。
-final class SubtitleBodyAnchorRemapper {
+final class SubtitleBodyAnchorRemapper extends BodyAnchorRemapper {
   SubtitleBodyAnchorRemapper(this.before, this.after) {
     final Map<int, BodyCue> byId = <int, BodyCue>{};
     final Map<String, List<BodyCue>> byNorm = <String, List<BodyCue>>{};
@@ -235,12 +270,14 @@ final class SubtitleBodyAnchorRemapper {
   }
 
   /// 新章的学习单位总数（越界 = 0）。
+  @override
   int studyUnitCountAfter(int section) =>
       section >= 0 && section < after.chapters.length
       ? after.chapters[section].studyUnitCount
       : 0;
 
   /// 旧章的学习单位总数（越界 = 0）。
+  @override
   int studyUnitCountBefore(int section) =>
       section >= 0 && section < before.chapters.length
       ? before.chapters[section].studyUnitCount
@@ -248,6 +285,7 @@ final class SubtitleBodyAnchorRemapper {
 
   /// 旧正文 [section] 章内学习单位偏移 [offset] 迁到新正文。旧正文里没有这一章、或两份
   /// 正文都没有句子时返回 null（无从迁移，调用方保留原值）。
+  @override
   RemappedBodyOffset? remap(int section, int offset) {
     if (section < 0 || section >= before.chapters.length) return null;
     if (!after.hasCues) return null;
@@ -282,27 +320,6 @@ final class SubtitleBodyAnchorRemapper {
           (delta < moved.studyLength ? delta : moved.studyLength),
       sameSentence: true,
     );
-  }
-
-  /// 区间 `[offset, offset + length)` 迁到新正文：起点照 [remap]；首尾两句都还在、落在同一
-  /// 新章时长度按新坐标重算，否则保留原长度。
-  ({RemappedBodyOffset start, int? length})? remapSpan(
-    int section,
-    int offset,
-    int? length,
-  ) {
-    final RemappedBodyOffset? start = remap(section, offset);
-    if (start == null) return null;
-    if (length == null || length <= 0) return (start: start, length: length);
-    final RemappedBodyOffset? last = remap(section, offset + length - 1);
-    if (last != null &&
-        start.sameSentence &&
-        last.sameSentence &&
-        last.section == start.section &&
-        last.offset >= start.offset) {
-      return (start: start, length: last.offset + 1 - start.offset);
-    }
-    return (start: start, length: length);
   }
 
   RemappedBodyOffset _sentenceStart(BodyCue old) {
@@ -379,11 +396,11 @@ int _offsetOfFraction(int fraction, int count) =>
 
 /// 把正文 [bookUid] / [bookKey] 的全部书内锚点按 [remapper] 迁到新正文。每张登记的表
 /// 各自迁移、各自记日志；一张表失败不挡其余的表。
-Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
+Future<SubtitleBodyAnchorRemapReport> remapBookBodyAnchors({
   required FushiDatabase db,
   required String bookUid,
   required String bookKey,
-  required SubtitleBodyAnchorRemapper remapper,
+  required BodyAnchorRemapper remapper,
 }) async {
   final SubtitleBodyAnchorRemapReport report = SubtitleBodyAnchorRemapReport();
   void logFallback(
@@ -393,7 +410,7 @@ Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
   ) {
     if (to.sameSentence) return;
     fushiDebugPrint(
-      '[fushi-import] subtitle body anchor fell back to previous sentence '
+      '[fushi-import] body anchor fell back to previous sentence '
       'table=${table.sqlName} id=$id book=$bookKey '
       '-> section=${to.section} offset=${to.offset}',
     );
@@ -601,7 +618,7 @@ Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
           }
       }
     } on Exception catch (e, stack) {
-      engineLog.log('remapSubtitleBodyAnchors.${table.sqlName}', e, stack);
+      engineLog.log('remapBookBodyAnchors.${table.sqlName}', e, stack);
     }
   }
   return report;

@@ -27,6 +27,8 @@ import '../helpers/source_corpus.dart';
 /// 收下且那次查词仍在屏上才执行宿主的 [MineSettlement.onAccepted]；关窗判据只有
 /// [applyAfterMiningPopupAction]。
 void main() {
+  // 关层时要认出那一层的页面还有没有没送完的制卡（按键找 State）。
+  TestWidgetsFlutterBinding.ensureInitialized();
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   // [MinePopupResult.queuedLanding] 的契约：落地结局永不以错误完成（失败也是一个结果），从它派生的查词事件
@@ -62,8 +64,7 @@ void main() {
     test('落地成功：结局原样交出', () async {
       final MinePopupResult r = MinePopupResult.queuedLanding(
         Future<MinePopupResult>.value(
-          const MinePopupResult(
-            ankiConnect: true,
+          const MinePopupResult.success(
             note: AnkiNoteHandle(
               collection: AnkiNoteHandle.fushiReviewCollection,
               noteId: 42,
@@ -82,8 +83,7 @@ void main() {
     test('外部或未知收藏的同号笔记不关联本地复习卡，查词事件仍保留', () async {
       const Map<String, String> fields = <String, String>{'expression': '鯨'};
       for (final String? collection in <String?>['com.ichi2.anki', null]) {
-        final MinePopupResult accepted = MinePopupResult(
-          ankiConnect: true,
+        final MinePopupResult accepted = MinePopupResult.success(
           note: AnkiNoteHandle(collection: collection, noteId: 42),
         );
         final LookupMinedCard card = accepted.lookupMinedCard(fields)!;
@@ -127,7 +127,7 @@ void main() {
       return calls;
     }
 
-    const MinePopupResult landed = MinePopupResult(ankiConnect: true);
+    const MinePopupResult landed = MinePopupResult.success();
 
     // 反馈 Pj1CjbIZel：此前只有「新制」接了，给已有卡的词再制一张（已有卡操作）不关弹窗。
     for (final _Outlet outlet in _Outlet.values) {
@@ -168,8 +168,8 @@ void main() {
           for (final AfterMiningPopupAction action
               in AfterMiningPopupAction.values) {
             for (final MinePopupResult rejected in const <MinePopupResult>[
-              MinePopupResult(),
-              MinePopupResult(duplicate: true),
+              MinePopupResult.told(),
+              MinePopupResult.told(duplicate: true),
               MinePopupResult.cancelled(),
             ]) {
               expect(await run(outlet, rejected, action), isEmpty);
@@ -211,6 +211,9 @@ void main() {
         onOpenInAnki: null,
         onOpenAdvancedMining: null,
         deckChoice: false,
+        createSubmission: null,
+        prepareFields: null,
+        onLookupMined: null,
       );
       final PopupMiningBridge wrapped = none.begin();
       expect(wrapped.onMineEntry, isNull);
@@ -223,7 +226,7 @@ void main() {
 
   // BUG-6937：覆写要等整张卡落地，这期间用户可能已经关掉弹窗、查了下一个词。
   group('在途的制卡落地时只作用于发起它的那次查词', () {
-    const MinePopupResult landed = MinePopupResult(ankiConnect: true);
+    const MinePopupResult landed = MinePopupResult.success();
 
     DictionaryPopupEntry lookup(DictionaryPopupController c, String term) =>
         c.beginTop(
@@ -566,6 +569,11 @@ void main() {
             isTrue,
             reason: '${file.path}：弹窗没接「制卡后行为」',
           );
+          expect(
+            _hasArgument(call, 'createMiningSubmission'),
+            isTrue,
+            reason: '${file.path}：点下「+」时没冻结制卡输入，关窗 / 换词会写错卡',
+          );
         }
       }
       expect(wired, <String>{
@@ -819,6 +827,7 @@ PopupMiningBridge _bridge({
   required Future<MinePopupResult> Function() mine,
   Future<QueuedOverwriteReply> Function()? queueOverwrite,
   MineSettlement? settlement,
+  void Function(Map<String, String>, MinePopupResult) Function()? onLookupMined,
 }) => PopupMiningBridge(
   onMineEntry: (Map<String, String> _) => mine(),
   onUpdateEntry: (AnkiNoteHandle _, Map<String, String> _) => mine(),
@@ -833,6 +842,9 @@ PopupMiningBridge _bridge({
   onOpenInAnki: null,
   onOpenAdvancedMining: null,
   deckChoice: true,
+  createSubmission: null,
+  prepareFields: null,
+  onLookupMined: onLookupMined,
 );
 
 /// [path] 里全部 `DictionaryPopupLayer(...)` 构造（未解析的语法树里是方法调用形态，

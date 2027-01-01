@@ -7,7 +7,7 @@
 library;
 
 /// 存「章 + 章内偏移」书内锚点、要随字幕书正文重建按句子迁移的表。每一项在
-/// `remapSubtitleBodyAnchors` 的 `switch` 里有自己的处理器（穷尽，漏了编译不过）。
+/// `remapBookBodyAnchors` 的 `switch` 里有自己的处理器（穷尽，漏了编译不过）。
 enum SubtitleBodyAnchorTable {
   /// 阅读位置（键 = 正文 `epub_books.uid`；0..10000 章内分数 + 精确学习单位偏移）。经书级
   /// 进度仓 `ReaderProgressStore` 的 `RelocatedProgressWrite` 落库（单一写者）。

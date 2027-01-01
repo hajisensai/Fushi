@@ -15,6 +15,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// WebView rendering. The controller only owns the stack mechanism; whether a
 /// search-target is visible while searching is the host's choice (`visible`).
 void main() {
+  // 关层时要认出那一层的页面还有没有没送完的制卡（按键找 State）。
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('lookupSession：每个新查词会话全局唯一，load-more 不换会话', () {
     final c = DictionaryPopupController(lowMemory: false)..seedWarmSlot();
     final DictionaryPopupEntry slot = c.entries.first;

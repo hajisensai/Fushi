@@ -178,7 +178,7 @@ void main() {
     expect(kept.offset, new5.studyStart + 3);
   });
 
-  group('remapSubtitleBodyAnchors', () {
+  group('remapBookBodyAnchors', () {
     late FushiDatabase db;
     late _SelectRecorder recorder;
     setUp(() {
@@ -280,13 +280,12 @@ void main() {
       );
 
       recorder.selects.clear();
-      final SubtitleBodyAnchorRemapReport report =
-          await remapSubtitleBodyAnchors(
-            db: db,
-            bookUid: uid,
-            bookKey: key,
-            remapper: SubtitleBodyAnchorRemapper(before, after),
-          );
+      final SubtitleBodyAnchorRemapReport report = await remapBookBodyAnchors(
+        db: db,
+        bookUid: uid,
+        bookKey: key,
+        remapper: SubtitleBodyAnchorRemapper(before, after),
+      );
       expect(report.moved.values.fold<int>(0, (int a, int b) => a + b), 5);
       expect(report.fellBack, isEmpty);
       final Iterable<String> minedReads = recorder.selects.where(

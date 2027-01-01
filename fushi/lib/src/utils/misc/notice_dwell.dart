@@ -35,6 +35,7 @@ abstract final class FushiNoticeDwell {
   static const Duration mineFailed = Duration(milliseconds: 8000);
 
   /// 制卡中：正常由同一张卡原地变成结果；结果迟迟不来（调用方异常退出）时的兜底
-  /// 上限，免得「制卡中」一直挂着。
-  static const Duration minePending = Duration(milliseconds: 15000);
+  /// 上限，免得「制卡中」一直挂着。比制卡内容的送达上限（`kMineDeliveryTimeout`）长：
+  /// 卡还在路上时它不能先消失。
+  static const Duration minePending = Duration(milliseconds: 60000);
 }

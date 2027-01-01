@@ -1,0 +1,6 @@
+## BUG-7040 · nested-flutter-test-wipes-running-assets
+- **报告**：2027-01-01（develop 的发包门全量测试红：`reader_kavita_adopt_jump_test.dart` 的「paginated：音频文件不在、采用了第 4 章……面板点第 4 章」）
+- **真实性**：✅ 真 bug，在测试基建，不在阅读器。抛的不是断言，是用例里第一次点按时的 `Asset 'packages/material_ui/shaders/ink_sparkle.frag' not found`。同一时刻另一个进程在跑 `fushi/test/tools/flutter_test_shared_kernel_test.dart`，它在 `fushi/` 里又起了一次真的 `flutter test`，还换了 `TMPDIR`：hooks_runner 把 `TMPDIR` / `TEMP` / `TMP` 算进缓存键（`build_runner.dart:654`），于是构建钩子重跑、`build/shaderbundles/diorama.shaderbundle` 变新，flutter_tools `commands/test.dart` `_needsRebuild` 判要重做，`bundle_builder.dart` `writeBundle` 把 `build/unit_test_assets` 整个删掉重建。已经在跑的 flutter_tester 开着的是被删的那个目录，此后没加载过的资产一律找不到。以前一片只有一个进程、各批先后跑，#6222 起四个进程同时跑才撞上。
+- **[x] ① 已修复** — 测试里要跑真的 `flutter test` 时用自己的工程（`fushi/test/helpers/nested_flutter_project.dart`，在系统临时目录），不碰正在跑的那轮的 `build/`；三处都改了（`flutter_test_shared_kernel_test.dart`、`flutter_test_groups_test.dart`、`suite_load_stall_test.dart`）。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/nested_flutter_project_test.dart`：换了 `TMPDIR` 的嵌套运行前后，本轮的 `build/unit_test_assets`、`build/native_assets` 一个文件都没动；另有守卫，测试只能经 `NestedFlutterProject` 起 flutter。
+- **备注**：CI 摘要只留用例输出的最后 24 行，异常之后还有阅读器日志，真正的报错被截掉；`flutter_test_failure_filter.dart` 现在总是带上异常正文和首几帧栈。
