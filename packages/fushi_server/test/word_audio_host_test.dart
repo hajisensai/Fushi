@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/dictionary/word_audio_resolver.dart';
 import 'package:fushi_engine/models/audio_source_config.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';

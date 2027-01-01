@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
 import 'package:fushi/src/ops/ctl_locked_works.dart';
-import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 
 /// 当前书类阅读会话（EPUB / PDF / 漫画）的遥控路由（CLI：`fushi_cli reader ...`）。
@@ -12,8 +12,10 @@ import 'package:fushi/src/reader/reader_session_remote.dart';
 /// EPUB = `chapter`（+ 章内 `progress`）或全书 `percent`；PDF = `page`；漫画 =
 /// `page`，在线作品另可 `chapter`（第几话）。打开某本书到指定位置用
 /// `library open <key> --chapter/--page`。
-List<CtlRoute> buildReaderCtlRoutes(
-  OpContext context, {
+///
+/// [database]：每次回答前现取，查正在读的那本有没有上锁。
+List<CtlRoute> buildReaderCtlRoutes({
+  required FushiDatabase Function() database,
   ReaderSessionRemoteRegistry? registry,
 }) {
   final ReaderSessionRemoteRegistry remotes = registry ?? readerSessionRemotes;
@@ -22,7 +24,7 @@ List<CtlRoute> buildReaderCtlRoutes(
       final ReaderSessionRemote? remote = remotes.current.value;
       final ReaderSessionSnapshot? snapshot = remote?.snapshot();
       if (snapshot == null) return <String, Object?>{'active': false};
-      return _view(context, snapshot);
+      return _view(database(), snapshot);
     }),
     CtlRoute.post('$kReaderCtlPath/turn', (CtlCall call) async {
       final ReaderSessionRemote remote = _requireRemote(remotes);
@@ -37,7 +39,7 @@ List<CtlRoute> buildReaderCtlRoutes(
       for (int i = 0; i < count; i++) {
         await remote.turnPage(forward: direction == 'next');
       }
-      return _snapshotOrInactive(context, remote);
+      return _snapshotOrInactive(database(), remote);
     }),
     CtlRoute.post('$kReaderCtlPath/goto', (CtlCall call) async {
       final ReaderSessionRemote remote = _requireRemote(remotes);
@@ -56,7 +58,7 @@ List<CtlRoute> buildReaderCtlRoutes(
           _ => '跳转没有落定（阅读器正在加载或导航被打断）',
         });
       }
-      return _snapshotOrInactive(context, remote);
+      return _snapshotOrInactive(database(), remote);
     }),
   ];
 }
@@ -260,20 +262,20 @@ ReaderSessionRemote _requireRemote(ReaderSessionRemoteRegistry remotes) {
 }
 
 Future<Map<String, Object?>> _snapshotOrInactive(
-  OpContext context,
+  FushiDatabase db,
   ReaderSessionRemote remote,
 ) async {
   final ReaderSessionSnapshot? snapshot = remote.snapshot();
   return snapshot == null
       ? <String, Object?>{'active': false}
-      : _view(context, snapshot);
+      : _view(db, snapshot);
 }
 
 /// 正在读的是上锁（未解锁）的书时只报读到哪，不说是哪本。
 Future<Map<String, Object?>> _view(
-  OpContext context,
+  FushiDatabase db,
   ReaderSessionSnapshot snapshot,
-) async => (await CtlLockedWorks.load(context.appModel.database)).row(
+) async => (await CtlLockedWorks.load(db)).row(
   readerCtlSnapshotJson(snapshot),
   keep: const <String>{
     'chapter',

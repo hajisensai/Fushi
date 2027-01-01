@@ -6,7 +6,6 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/anki_sync/anki_box_landing.dart';
 import 'package:fushi_engine/anki_sync/pending_mine_relay.dart';
-import 'package:fushi_engine/anki_sync/pending_mine_store.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_server/src/anki_landing.dart';
 import 'package:fushi_server/src/external_anki.dart';

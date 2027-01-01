@@ -18,7 +18,6 @@
 // the owner's own dist_test.dart, not the pull request's.
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'test_flow/dist_plan.dart';
@@ -178,7 +177,7 @@ Future<({String state, String note})> cloudItest({
   ])).trim();
   final Directory runs = Directory('${state.path}/itest-runs');
   // Runs that ended with the process they were in.
-  await _reap(runs, root, id);
+  await reapDeadGateRuns(dir: runs, root: root, except: id);
   final GateLockAttempt attempt = acquireGateRunLock(dir: runs, sha: id);
   if (attempt is! GateLockAcquired) throw StateError('$id is running already');
   final GateRunLock lock = attempt.lock;
@@ -247,22 +246,12 @@ Future<({String state, String note})> cloudItest({
           '${cloudItestReport(Directory(out), files: files, exitCode: ran.exitCode, printed: '${ran.stdout}\n${ran.stderr}')}',
     );
   } finally {
-    if (await _remove(root, work)) lock.disown(work);
+    if (await removeOwnedWorktree(root, work)) lock.disown(work);
     lock.release();
   }
 }
 
 const String _manifest = '$kDistAppPackage/$kDistItestManifestPath';
-
-// Off this isolate: a built app is gigabytes to delete, and the one here
-// answers for the sessions' jobs meanwhile.
-Future<bool> _remove(String root, String work) =>
-    Isolate.run(() => removeOwnedWorktree(root, work));
-
-Future<void> _reap(Directory runs, String root, String except) =>
-    Isolate.run(() {
-      reapDeadGateRuns(dir: runs, root: root, except: except);
-    });
 
 List<String> _tail(String text) {
   final List<String> lines = <String>[
