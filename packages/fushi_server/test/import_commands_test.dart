@@ -431,9 +431,11 @@ void main() {
           ('4.epub', 'imported'),
           ('5.epub', 'imported'),
         ]);
+        // 稳定原因码（与坏 PDF、坏漫画包、app 同一个）在前，具体坏在哪里跟在后面。
         expect(
-          '${(h.json()['items']! as List<Object?>)[2]}',
-          contains('EpubArchiveCorruptException'),
+          ((h.json()['items']! as List<Object?>)[2]!
+              as Map<String, Object?>)['error'],
+          startsWith('documentUnreadable: Corrupt zip directory'),
         );
         expect(await books(), hasLength(4));
       });

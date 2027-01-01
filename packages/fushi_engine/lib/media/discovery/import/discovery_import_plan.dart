@@ -111,7 +111,7 @@ enum DiscoveryImportBlocker {
   /// [archiveToolMissing]。
   archiveToolOutdated,
 
-  /// 文档本身打不开（PDF 损坏 / 加密 / 没有页）：内容问题，重试也不会好。追加在末尾，理由同上。
+  /// 文档本身打不开（PDF 损坏 / 加密 / 没有页，EPUB / 漫画图包损坏或没有可用的页）：内容问题，重试也不会好。追加在末尾，理由同上。
   documentUnreadable,
 
   /// 用户选了「当漫画导入」，内容却不是漫画（EPUB 里是文字正文）：改当书导入即可。追加在

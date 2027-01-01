@@ -495,7 +495,7 @@ void main() {
           blocker.writeAsStringSync('x');
         } else {
           await db.customStatement(
-            "CREATE TRIGGER injected $trigger "
+            'CREATE TRIGGER injected $trigger '
             "BEGIN SELECT RAISE(ABORT, 'injected'); END",
           );
         }

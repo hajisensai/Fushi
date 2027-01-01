@@ -53,6 +53,7 @@ import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart
     show openMusicPlayerIfPreferred;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
@@ -141,19 +142,24 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
     _extrasRequested = true;
     final FushiDatabase? db = _openDatabase;
     if (db == null) return;
-    final MusicMoreAlbums? more = await loadMusicMoreAlbums(
-      db,
-      album,
-      mediaVisibility,
-    );
-    final Set<String> lyrics = await loadMusicTracksWithLyrics(db, <String>[
-      for (final MusicTrackRow t in tracks) t.trackUid,
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _more = more;
-      _withLyrics = lyrics;
-    });
+    try {
+      final MusicMoreAlbums? more = await loadMusicMoreAlbums(
+        db,
+        album,
+        mediaVisibility,
+      );
+      final Set<String> lyrics = await loadMusicTracksWithLyrics(db, <String>[
+        for (final MusicTrackRow t in tracks) t.trackUid,
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _more = more;
+        _withLyrics = lyrics;
+      });
+    } on Exception catch (error, stack) {
+      // 读不到（含读到一半关库）就不出这两样，曲目照常显示；与书 / 漫画详情页同一口径。
+      ErrorLogService.instance.log('MusicAlbumPage.extras', error, stack);
+    }
   }
 
   void _watchListening() => _listening?.watch(<String>{
