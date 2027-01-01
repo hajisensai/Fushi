@@ -4463,14 +4463,20 @@ base class FushiDatabase extends _$FushiDatabase
       if (!_opensAtCurrentSchema) {
         throw ContractError('migrateToVersion 只用于把已有的旧版夹具升到指定版，不能拿来新建库');
       }
-      await m.createAll();
-      // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
-      await completeV183OnCreate(this, m);
-      // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
-      // 视图 `video_book_entries` 左连接进度表、不依赖它。
-      await createVideoProgressRowTrigger(m);
-      await createMinedGlossaryTriggers(m);
-      await createMusicVideoMatchTriggers(m);
+      // 建库要么整份在、要么一样都不在，版本号也在同一个事务里：几百条建表语句逐条提交的话，
+      // 半路被杀留下的是「版本 0、表视图建了一半」的库，下次开库重新建库，撞上已有的视图
+      // （CREATE VIEW 没有 IF NOT EXISTS）就再也打不开。
+      await transaction(() async {
+        await m.createAll();
+        // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
+        await completeV183OnCreate(this, m);
+        // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
+        // 视图 `video_book_entries` 左连接进度表、不依赖它。
+        await createVideoProgressRowTrigger(m);
+        await createMinedGlossaryTriggers(m);
+        await createMusicVideoMatchTriggers(m);
+        await customStatement('PRAGMA user_version = $schemaVersion');
+      });
     },
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen
