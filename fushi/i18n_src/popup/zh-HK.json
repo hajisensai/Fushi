@@ -281,6 +281,7 @@
   "popup_toc_source_anchors": "詞典自帶結構",
   "popup_toc_source_layout": "按排版推斷",
   "popup_toc_source_tags": "詞典標籤",
+  "popup_webview_unavailable": "无法显示词条：系统没能创建网页视图。请更新显卡驱动和 Microsoft Edge WebView2 Runtime，再重启应用。",
   "popup_wheel_speed": "彈窗滾輪速度",
   "popup_wheel_speed_hint": "查詞彈窗的滑鼠滾輪滾動速度（瀏覽器擴展彈窗同樣生效）。",
   "popup_window_drag": "拖動此視窗",

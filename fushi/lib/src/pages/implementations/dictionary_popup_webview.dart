@@ -78,6 +78,8 @@ import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderSettings;
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
+    show kReaderWebViewCreationFailedSentinel;
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -2056,6 +2058,10 @@ class DictionaryPopupWebViewState
       if (mounted) setState(() {});
     },
   );
+
+  /// 平台视图创建失败的原因；非 null 时就地显示说明。下一次查词重新创建。
+  String? _creationFailure;
+
   String? _lastSearchTerm;
   int _lastEntryCount = 0;
   int _renderToken = 0;
@@ -3564,6 +3570,7 @@ JSON.stringify((function(){
   @override
   void didUpdateWidget(DictionaryPopupWebView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.result, widget.result)) _creationFailure = null;
     final bool rebuildButtons = _offerBridgeCapabilities();
     _bindHostChrome();
     _pushHostChrome();
@@ -4378,6 +4385,14 @@ JSON.stringify((function(){
       }
     }
 
+    if (_creationFailure case final String failure) {
+      return _PopupWebViewUnavailable(
+        detail: failure
+            .replaceFirst(kReaderWebViewCreationFailedSentinel, '')
+            .replaceFirst(RegExp(r'^[:\s]+'), ''),
+      );
+    }
+
     final Widget webView = InAppWebView(
       initialUserScripts: UnmodifiableListView<UserScript>(<UserScript>[
         WebViewMenuDismissBridge.userScript,
@@ -4612,6 +4627,18 @@ JSON.stringify((function(){
         unawaited(_completePopupLoad(controller, generation));
       },
       onReceivedError: (controller, request, error) {
+        // BUG-7076：平台视图没建起来（Windows 图形环境建不出来等）时页面永远不会有内容，
+        // 就地说明原因，不留一块空白。
+        if (error.description.contains(kReaderWebViewCreationFailedSentinel)) {
+          ErrorLogService.instance.log(
+            'DictPopupWebview.creationFailed',
+            error.description,
+          );
+          if (!mounted) return;
+          setState(() => _creationFailure = error.description);
+          widget.host.layout?.onRenderError?.call();
+          return;
+        }
         // TODO-058 fail-safe：主框架加载失败（弹窗 WebView 进程异常 / 资源拦截
         // 失败等）时 `popupRendered` 永不会发，挂起的冷层会永久不可见（点查词什么
         // 都不出）。这里通知宿主立即把该层翻可见（revealRendered），加载失败也至少
@@ -6190,5 +6217,37 @@ extension DictionaryPopupRealmKeyWebView
   DictionaryPopupWebViewState? get webViewState {
     final State<StatefulWidget>? state = currentState;
     return state is DictionaryPopupWebViewState ? state : null;
+  }
+}
+
+/// 网页视图建不起来时弹窗里的说明：占位文字，与设计系统无关。
+class _PopupWebViewUnavailable extends StatelessWidget {
+  const _PopupWebViewUnavailable({required this.detail});
+
+  /// 平台报的错误原文（含错误码），给反馈用。
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: SingleChildScrollView(
+        child: SelectableText.rich(
+          TextSpan(
+            text: Translations.of(context).popup_webview_unavailable,
+            style: theme.textTheme.bodyMedium,
+            children: <InlineSpan>[
+              TextSpan(
+                text: '\n\n$detail',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

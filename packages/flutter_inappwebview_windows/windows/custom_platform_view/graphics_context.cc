@@ -34,7 +34,12 @@ namespace flutter_inappwebview_plugin
 
   GraphicsContext::GraphicsContext(rx::RoHelper* rohelper) : rohelper_(rohelper)
   {
-    device_ = CreateD3DDevice();
+    device_ = CreateD3DDevice([](const char* attempt, HRESULT hr) {
+      char detail[96];
+      std::snprintf(detail, sizeof(detail), "attempt=%s hr=0x%08lX", attempt,
+        static_cast<unsigned long>(hr));
+      WgcLog::Write("d3d-device-fail", nullptr, detail);
+    });
     if (!device_) {
       return;
     }
@@ -47,9 +52,14 @@ namespace flutter_inappwebview_plugin
     if (auto multithread = device_context_.try_as<ID3D11Multithread>()) {
       multithread->SetMultithreadProtected(TRUE);
     }
-    if (FAILED(CreateDirect3D11DeviceFromDXGIDevice(
+    const HRESULT interop_hr = CreateDirect3D11DeviceFromDXGIDevice(
       device_.try_as<IDXGIDevice>().get(),
-      (IInspectable**)device_winrt_.put()))) {
+      (IInspectable**)device_winrt_.put());
+    if (FAILED(interop_hr)) {
+      char detail[32];
+      std::snprintf(detail, sizeof(detail), "hr=0x%08lX",
+        static_cast<unsigned long>(interop_hr));
+      WgcLog::Write("d3d-interop-fail", nullptr, detail);
       return;
     }
 
