@@ -260,6 +260,7 @@ final List<ReaderSettingsSectionSpec> kReaderSettingsSections =
           'lookup.popup_dictionary_columns',
           'lookup.popup_nav_buttons',
           'lookup.popup_nav_left',
+          'lookup.popup_nav_size',
           'lookup.popup_ui_scale',
         ],
         itemIdPrefixes: const <String>['lookup.popup_bottom_docked.'],

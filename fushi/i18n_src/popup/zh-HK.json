@@ -248,6 +248,8 @@
   "popup_nav_side": "跳轉按鈕放在",
   "popup_nav_side_left": "左邊",
   "popup_nav_side_right": "右邊",
+  "popup_nav_size": "跳轉按鈕大小",
+  "popup_nav_size_hint": "調小少擋內容，調大更好點",
   "popup_nav_top": "到頂部",
   "popup_no_audio_available": "暫無發音",
   "popup_sentence_context_next_label": "下",

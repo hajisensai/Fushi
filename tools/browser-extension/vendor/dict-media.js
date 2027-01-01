@@ -520,6 +520,7 @@ const fushiPopupDisplaySettings = [
     ["popupNavAlwaysOpen","--fushi-popup-nav-open","bool",true],
     ["popupNavLeft","--fushi-popup-nav-left","bool",true],
     ["popupNavPosition","--fushi-popup-nav-position","int",true],
+    ["popupNavSize","--fushi-popup-nav-size","int",true],
     ["popupNavHiddenGroups","--fushi-popup-nav-hidden","List<String>",true],
     ["popupHeaderOverflowWrap","--fushi-popup-head-wrap","bool",false],
     ["collapseDictionaries","--fushi-collapse-dicts","bool",false],

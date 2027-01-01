@@ -122,6 +122,7 @@ List<String> lookupPopupPanelItemIds(
       return <String>[
         'lookup.popup_nav_buttons',
         'lookup.popup_nav_left',
+        kPopupNavSizeSettingId,
         kPopupNavPositionSettingId,
         for (final PopupNavGroup group in PopupNavGroup.values) group.settingId,
       ];

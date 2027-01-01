@@ -248,6 +248,8 @@
   "popup_nav_side": "ジャンプボタンを置く側",
   "popup_nav_side_left": "左",
   "popup_nav_side_right": "右",
+  "popup_nav_size": "ジャンプボタンの大きさ",
+  "popup_nav_size_hint": "小さくすると本文が隠れにくく、大きくすると押しやすくなります",
   "popup_nav_top": "先頭へ",
   "popup_no_audio_available": "音声がありません",
   "popup_sentence_context_next_label": "後",
