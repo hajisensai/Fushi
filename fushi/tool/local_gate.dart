@@ -2594,9 +2594,9 @@ Future<int> _gate(LocalGateOptions o) async {
     final GateLockHolder? died = lock.died;
     if (died != null) {
       stdout.writeln('  an earlier run of this head died ($died)');
-      lock.reapDied(root);
+      await lock.reapDied(root);
     }
-    for (final GateLockHolder h in reapDeadGateRuns(
+    for (final GateLockHolder h in await reapDeadGateRuns(
       dir: gateLocksDir(commonDir),
       root: root,
       except: sha,
@@ -3511,7 +3511,7 @@ Future<int> _gate(LocalGateOptions o) async {
   } finally {
     // Only this run's own worktrees (its ledger), however the run ends.
     for (final String w in lock.owned) {
-      if (o.keep || removeOwnedWorktree(root, w)) lock.disown(w);
+      if (o.keep || await removeOwnedWorktree(root, w)) lock.disown(w);
     }
     lock.release();
   }
@@ -3586,7 +3586,7 @@ Future<int> _assistRelease(LocalGateOptions o) async {
   if (attempt is! GateLockAcquired) return kLocalGateAlreadyRunning;
   final GateRunLock lock = attempt.lock;
   try {
-    lock.reapDied(root);
+    await lock.reapDied(root);
     final String workdir =
         '${Directory(commonDir).parent.parent.path}/fushi-wt/'
         'local-gate-${sha.substring(0, 12)}-${lock.runId}';
@@ -3763,7 +3763,7 @@ Future<int> _assistRelease(LocalGateOptions o) async {
     return result.not.isEmpty ? 0 : 1;
   } finally {
     for (final String w in lock.owned) {
-      if (removeOwnedWorktree(root, w)) lock.disown(w);
+      if (await removeOwnedWorktree(root, w)) lock.disown(w);
     }
     lock.release();
   }

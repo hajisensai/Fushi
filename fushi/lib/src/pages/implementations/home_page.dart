@@ -683,8 +683,11 @@ class _HomePageState extends BasePageState<HomePage>
       updates.notificationHandlers.remove(kMusicAdoptNotificationPayload);
       _musicAdoptNotices.dispose();
     });
-    listenTo(appModelNoUpdate, _watchMusicAdoptOffers);
-    _watchMusicAdoptOffers();
+    // 首页只在库开着时挂载、关库即卸载（`rootShowsAppShell`）：一份首页只对一代库，挂载时盯一次。
+    _musicAdoptNotices.watch(
+      appModelNoUpdate.database,
+      MusicPreferences(ref.read(preferencesRepositoryProvider)),
+    );
 
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
@@ -3571,15 +3574,6 @@ class _HomePageState extends BasePageState<HomePage>
     context: () => appModelNoUpdate.navigatorKey.currentContext,
     notifier: () => ref.read(appUpdatesProvider).systemNotifier,
   );
-
-  /// 换过库（恢复备份 / 换数据根）后改盯新库；同一个库重复调用不做事。
-  void _watchMusicAdoptOffers() {
-    if (!appModelNoUpdate.isDatabaseReady) return;
-    _musicAdoptNotices.watch(
-      appModelNoUpdate.database,
-      MusicPreferences(ref.read(preferencesRepositoryProvider)),
-    );
-  }
 
   Future<void> _onVideoSourceScanCompleted(
     SourceLibraryRow source,

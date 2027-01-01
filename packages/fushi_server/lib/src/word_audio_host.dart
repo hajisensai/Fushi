@@ -20,7 +20,6 @@ import 'package:fushi_core/fushi_core.dart'
     show LocalAudioReferenceKeys, runIsolateWithRoots;
 import 'package:fushi_engine/dictionary/local_audio_db.dart';
 import 'package:fushi_engine/dictionary/word_audio_mime.dart';
-import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/dictionary/word_audio_resolver.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';

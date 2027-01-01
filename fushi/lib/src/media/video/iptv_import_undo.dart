@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/cover_file_writer.dart'
+    show isDecodableImageFile;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show kIptvChannelBookUidPrefix;
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -86,7 +88,12 @@ Future<Map<String, Object?>> backUpIptvRemoval({
   final List<Object?> covers = <Object?>[];
   for (final VideoBookRow row in deleted) {
     final String? path = rootRegistry.tryResolveNullable(row.coverPath);
-    if (path == null || !await File(path).exists()) continue;
+    // 不是完整图片的（旧版本存下的坏文件）没有可放回的：写封面的唯一入口本来就不收它。
+    if (path == null ||
+        !await File(path).exists() ||
+        !await isDecodableImageFile(File(path))) {
+      continue;
+    }
     final File copy = await copyFileToDisk(
       File(path),
       p.join(directory.path, '${stamp}_${covers.length}_${p.basename(path)}'),

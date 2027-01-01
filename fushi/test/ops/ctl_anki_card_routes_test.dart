@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/ctl_anki_card_routes.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
 /// 拍板台 W_Qgzh5FzV：AI 助手查找 / 修改 / 删除已有的 Anki 卡片，以及「已有就更新」。

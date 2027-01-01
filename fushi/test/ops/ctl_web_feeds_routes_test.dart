@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/ctl_web_feeds_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/greader/greader_models.dart'
     show greaderItemId, greaderLongItemId;
@@ -10,7 +11,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import '../helpers/memory_pref_store.dart';
-import 'package:fushi/src/ops/op_gates.dart';
 
 /// RSS 聚合服务的操作：'web.feeds.status' / 'web.feeds.sync' / 'web.feeds.articles' /
 /// 'web.feeds.mark' / 'web.feeds.sign-in' / 'web.feeds.sign-out'。

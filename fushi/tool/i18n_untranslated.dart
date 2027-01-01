@@ -114,8 +114,9 @@ Map<String, Map<String, String>> untranslatedStrings(
 
 SameAsEnglish readSameAsEnglish(String appDir) {
   final File file = File('$appDir/$kSameAsEnglishFile');
-  if (!file.existsSync())
+  if (!file.existsSync()) {
     return <String, ({String english, Set<String> locales})>{};
+  }
   final Map<String, dynamic> json =
       jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
   return <String, ({String english, Set<String> locales})>{

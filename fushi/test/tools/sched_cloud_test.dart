@@ -1230,13 +1230,14 @@ void main() {
       final CloudUplink line = CloudUplink();
       final List<String> order = <String>[];
       int now = 0;
-      Future<void> send(String name, {Object? fails}) => line.turn(() async {
-        expect(++now, 1);
-        order.add(name);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        now--;
-        if (fails != null) throw fails;
-      });
+      Future<void> send(String name, {CloudNotSent? fails}) =>
+          line.turn(() async {
+            expect(++now, 1);
+            order.add(name);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            now--;
+            if (fails != null) throw fails;
+          });
       final Completer<void> stop = Completer<void>();
       final List<int> before = <int>[];
       final Future<void> a = send('a');

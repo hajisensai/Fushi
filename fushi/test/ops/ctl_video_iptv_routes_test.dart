@@ -20,6 +20,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_video_iptv_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
+import '../helpers/fake_image_bytes.dart';
+
 const String _opId = 'video.iptv.import';
 
 Matcher _fails(int status, [String? code]) => throwsA(
@@ -311,7 +313,7 @@ void main() {
     ]);
     final File cover = File(p.join(root.path, 'video_covers', 'b.jpg'))
       ..createSync(recursive: true)
-      ..writeAsBytesSync(<int>[1, 2, 3]);
+      ..writeAsBytesSync(fakeJpegBytes());
     await VideoBookRepository(
       db,
     ).updateCover(uids['B']!, rootRegistry.toStored(cover.path));
@@ -335,7 +337,7 @@ void main() {
     final OpUndoOutcome outcome = await undo(done);
     expect(outcome.status, OpUndoStatus.done, reason: outcome.message);
     expect(await dump(), before);
-    expect(cover.readAsBytesSync(), <int>[1, 2, 3]);
+    expect(cover.readAsBytesSync(), fakeJpegBytes());
     expect(
       (await VideoProgressStore.of(
         db,
@@ -343,6 +345,30 @@ void main() {
       isNotNull,
     );
     expect((await undo(done)).status, OpUndoStatus.superseded);
+  });
+
+  test('旧频道的封面文件是坏的：没有可放回的图，其余照样全部放回', () async {
+    await import(
+      _list(const <String, String>{'A': 'http://t/a', 'B': 'http://t/b'}),
+    );
+    final String uid = (await uidByTitle())['B']!;
+    final File cover = File(p.join(root.path, 'video_covers', 'b.jpg'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('<html>404</html>');
+    await VideoBookRepository(
+      db,
+    ).updateCover(uid, rootRegistry.toStored(cover.path));
+    final Map<String, List<String>> before = await dump();
+    final OpInvocation done = await import(
+      _list(const <String, String>{'A': 'http://t/a'}),
+      removeMissing: true,
+    );
+    if (cover.existsSync()) cover.deleteSync();
+
+    final OpUndoOutcome outcome = await undo(done);
+    expect(outcome.status, OpUndoStatus.done, reason: outcome.message);
+    expect(await dump(), before);
+    expect(cover.existsSync(), isFalse);
   });
 
   test('放进自己合集的旧频道只离开列表的合集；撤销后回到原位', () async {

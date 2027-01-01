@@ -111,7 +111,7 @@ List<CtlRoute> buildLibraryCtlRoutes(OpContext context) {
     ...buildLibraryManageCtlRoutes(context),
     // v161 条目刮削资料 / 横版背景（CLI `library scrape-meta`）。
     ...buildLibraryScrapeCtlRoutes(context),
-    ...buildReaderCtlRoutes(context),
+    ...buildReaderCtlRoutes(database: () => context.appModel.database),
     ...buildAudiobookCtlRoutes(context),
     ...buildMangaOcrCtlRoutes(context),
     // AI 整理库（CLI `library organize` / `organize-history` / `organize-undo`）。

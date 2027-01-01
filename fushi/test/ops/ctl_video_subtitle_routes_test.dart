@@ -18,11 +18,15 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/engine_storage_sandbox.dart';
 import '../helpers/fake_ai_text_completer.dart';
 import '../helpers/fake_video_subtitle.dart';
 import '../helpers/setting_map_leak.dart';
 
 void main() {
+  // 字幕的识别来源登记在引擎数据根下（`speech_subtitle_origin.dart`）。
+  useEngineStorageSandbox();
+
   late FushiDatabase db;
   late Directory tmp;
   late FakeVideoSubtitleSettings settings;
