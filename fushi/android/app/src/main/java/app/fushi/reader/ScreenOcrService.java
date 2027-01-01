@@ -196,7 +196,6 @@ public class ScreenOcrService extends Service {
     private ImageReader imageReader;
     /** 最近一帧（只在 captureThread 上读写）。 */
     private final ScreenOcrFrameSlot<Image> frames = new ScreenOcrFrameSlot<>(Image::close);
-    private boolean captureDone = false;
 
     private int screenWidth;
     private int screenHeight;
@@ -420,7 +419,7 @@ public class ScreenOcrService extends Service {
             captureThread.start();
             captureHandler = new Handler(captureThread.getLooper());
         }
-        captureDone = false;
+        captureHandler.post(frames::start);
 
         // Android 14+ 规定 createVirtualDisplay 之前必须先注册回调。
         final MediaProjection current = projection;
@@ -430,9 +429,8 @@ public class ScreenOcrService extends Service {
                 // 用户从系统面板停止共享 / 系统收回授权 / 锁屏：截到一半就当失败收尾；
                 // 保持着的空闲会话则干净收掉，下一次截屏识字回到「每次申请」。
                 captureHandler.post(() -> {
-                    final boolean inCapture = !captureDone;
+                    final boolean inCapture = frames.stop();
                     if (inCapture) {
-                        captureDone = true;
                         frames.clear();
                     }
                     mainHandler.post(() -> onProjectionStopped(current, inCapture));
@@ -483,7 +481,6 @@ public class ScreenOcrService extends Service {
         ImageReader reader = ImageReader.newInstance(
                 screenWidth, screenHeight, PixelFormat.RGBA_8888, 3);
         reader.setOnImageAvailableListener(r -> {
-            if (captureDone) return;
             Image next;
             try {
                 next = r.acquireLatestImage();
@@ -590,10 +587,7 @@ public class ScreenOcrService extends Service {
             session.onCaptureStarted(new ScreenOcrSelectionSession.ScreenIdentity(
                     screenWidth, screenHeight, displayRotation()));
             // 先在截屏线程上清状态，再挂 surface：挂上之后的帧都排在这条消息后面。
-            captureHandler.post(() -> {
-                captureDone = false;
-                frames.clear();
-            });
+            captureHandler.post(frames::start);
             finished = false;
             recognition.begin();
             // surface 一挂回去，系统就重新合成这块虚拟屏、出新帧；悬浮球随后藏起的那次
@@ -624,8 +618,7 @@ public class ScreenOcrService extends Service {
 
     /** captureThread 上执行：定格最新一帧，立刻停投屏，转交主线程识别。 */
     private void finishCapture() {
-        if (captureDone) return;
-        captureDone = true;
+        if (!frames.stop()) return;
         captureHandler.removeCallbacks(settleTimeout);
         captureHandler.removeCallbacks(maxWaitTimeout);
         Bitmap bitmap = null;
