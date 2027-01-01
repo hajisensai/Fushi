@@ -213,7 +213,6 @@ class MusicHost extends ChangeNotifier
   /// 音乐会话建好后才有（插件装卸时据此重拉收藏缓存，不为此去建会话）。
   MusicPluginFavorites? _musicFavorites;
   MusicStudyTracker? _musicStudy;
-  MusicSmartTransitionController? _musicSmartTransition;
 
   /// 音乐会话 + 跟着引擎走的两个常驻伴随者（歌词当前行 → 桌面歌词 / 锁屏副标题；
   /// 学习统计写入面）。三者共用同一个引擎，所以在一处一起建。
@@ -463,8 +462,8 @@ class MusicHost extends ChangeNotifier
       setLyricsWanted: live.setStudyWanted,
     );
     // 智能衔接：只在设置选了它、正在放、这一处真是边界时才分析当前与下一首。会话是进程级的，
-    // 不注销。
-    _musicSmartTransition = MusicSmartTransitionController(
+    // 不注销；它挂在引擎的监听上，与引擎同寿命。
+    MusicSmartTransitionController(
       engine: engine,
       platform: musicOutputPlatformOfHost(),
     );

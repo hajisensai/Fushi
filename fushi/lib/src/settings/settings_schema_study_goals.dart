@@ -694,8 +694,10 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
 
   void _onPreferences() {
     final bool books = hasStudyGoalBooks(_prefs.studyGoals);
-    if (books == (_changes != null) && _window?.calendar == _prefs.statCalendar)
+    if (books == (_changes != null) &&
+        _window?.calendar == _prefs.statCalendar) {
       return;
+    }
     if (books) {
       final FushiDatabase db = _appModel.database;
       _changes ??= watchHomeDataChanges(db).listen((_) => unawaited(_load()));

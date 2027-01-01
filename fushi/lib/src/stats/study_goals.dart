@@ -682,8 +682,9 @@ int? studyGoalRecentDailyAverage({
   required StatWindow window,
   int days = 7,
 }) {
-  if (!metric.languageScoped || metric == StudyGoalId.booksCompleted)
+  if (!metric.languageScoped || metric == StudyGoalId.booksCompleted) {
     return null;
+  }
   final StudyGoalLanguageScope scope = studyGoalScopeFor(
     language,
     prefs,

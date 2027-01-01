@@ -100,7 +100,7 @@ class MusicMixPlan {
 /// 当前 → 下一首这一处怎么接。只有支持交叉淡入的后端理会后两种，其余照常无缝。
 @immutable
 class MusicTransition {
-  const MusicTransition._({required this.crossfades, this.plan});
+  const MusicTransition._({required this.crossfades}) : plan = null;
 
   /// 照 [plan] 接；来不及（离开点已经过了）时退回固定长度交叉淡入。
   const MusicTransition.planned(MusicMixPlan this.plan) : crossfades = true;
