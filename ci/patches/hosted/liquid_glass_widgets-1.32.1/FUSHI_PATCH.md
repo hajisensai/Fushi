@@ -1,6 +1,6 @@
 # Fushi：键盘焦点环跟随主题强调色
 
-liquid_glass_widgets 1.30.0 的 `lib/widgets/shared/glass_focus_region.dart` 是库内所有控件（按钮、
+liquid_glass_widgets 1.32.1 的 `lib/widgets/shared/glass_focus_region.dart` 是库内所有控件（按钮、
 开关、滑块、步进器、分段、菜单行、alert 按钮、标签栏、列表行、输入框）画键盘焦点环的唯一一处，
 颜色写死成 `CupertinoColors.activeBlue`：应用换了强调色，焦点环仍是系统蓝。
 

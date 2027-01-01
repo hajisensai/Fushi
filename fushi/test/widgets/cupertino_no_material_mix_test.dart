@@ -192,6 +192,15 @@ void main() {
     if (glass) {
       expect(find.byType(GlassDatePicker), findsOneWidget);
       expect(find.byType(DatePickerDialog), findsNothing);
+      // 翻月箭头的读屏文字跟系统本地化，不落回库写死的英文。
+      final GlassDatePicker picker = tester.widget(
+        find.byType(GlassDatePicker),
+      );
+      final MaterialLocalizations l10n = MaterialLocalizations.of(
+        tester.element(find.byType(GlassDatePicker)),
+      );
+      expect(picker.previousMonthLabel, l10n.previousMonthTooltip);
+      expect(picker.nextMonthLabel, l10n.nextMonthTooltip);
       await tester.tap(find.text('Done'));
     } else {
       expect(find.byType(DatePickerDialog), findsOneWidget);

@@ -35,6 +35,7 @@ precision highp float; // mediump causes colour banding (10-bit mantissa on mobi
 #include <flutter/runtime_effect.glsl>
 #include "displacement_encoding.glsl"
 #include "gles_compat.glsl"
+#include "hairline.glsl"
 #include "render.glsl"
 
 // Slot 0-1:  uSize           — physical-pixel size of the backdrop capture
@@ -342,6 +343,28 @@ vec3 frostAt(vec2 p, vec2 q, vec2 pCloud, vec2 invSize, bool flatInterior) {
     float t = clamp((q.y - (ya + 0.5)) * 0.5, 0.0, 1.0);
     vec3 cloud = mix(texelAt(vec2(qb.x, ya), invSize),
                      texelAt(vec2(qb.x, ya + 2.0), invSize), t);
+    if (!flatInterior && uFace.y > uFace.x && uRimConfig.x > 0.001) {
+        // CoreAnimation glassBackground blurs the already-refracted backdrop,
+        // so inside the curved bevel the 8 pt cloud carries ~50% refracted
+        // interior cloud alongside ~50% local edge cloud. Preserving local
+        // exterior chroma (when localCloud is more chromatic than refrCloud)
+        // reproduces silky 2D-Gaussian rim color bleed from nearby vivid cards
+        // without unblurred point-tap radial spokes or extra texture fetches.
+        vec3 localCloud = cloud;
+        vec2 pb = floor(pCloud);
+        float yp = pb.y - mod(pb.y + 1.0, 2.0);
+        float tp = clamp((pCloud.y - (yp + 0.5)) * 0.5, 0.0, 1.0);
+        vec3 refrCloud = mix(texelAt(vec2(pb.x, yp), invSize),
+                             texelAt(vec2(pb.x, yp + 2.0), invSize), tp);
+        cloud = mix(localCloud, refrCloud, 0.50);
+        vec3 localChroma = localCloud - vec3(dot(localCloud, LUMA_WEIGHTS));
+        float localC = max(max(localCloud.r, localCloud.g), localCloud.b)
+                     - min(min(localCloud.r, localCloud.g), localCloud.b);
+        float refrC  = max(max(refrCloud.r, refrCloud.g), refrCloud.b)
+                     - min(min(refrCloud.r, refrCloud.g), refrCloud.b);
+        float extChromaBoost = clamp((localC - refrC) * 4.0, 0.0, 1.0);
+        cloud = clamp(cloud + localChroma * (1.05 * extChromaBoost), 0.0, 1.0);
+    }
 
     float sigma = max(uFrost.z, 0.3);
     vec2 base = floor(p);
@@ -541,17 +564,16 @@ vec3 frostAt(vec2 p, vec2 q, vec2 pCloud, vec2 invSize, bool flatInterior) {
     if (uFace.y > uFace.x && abs(k) > 0.001) {
         // Live iOS 26/27 CoreAnimation glassBackground blurFill:
         //   1. Normal blend of the 8 pt blur cloud over the refracted copy at
-        //      uFrost.x (inputBlurFillNormalOpacity = 0.50).
+        //      uFrost.x (inputBlurFillNormalOpacity = 0.50 in both Light & Dark).
         //   2. Directional Lighten (k > 0, inputBlurFillLightenOpacity = 0.90)
-        //      in Light mode or Darken (k < 0, inputBlurFillDarkenOpacity = 0.75)
+        //      in Light mode or Darken (k < 0, inputBlurFillDarkenOpacity = 0.90)
         //      in Dark mode.
         // Lighten lifts dark-on-light text and photo details 90% toward the
         // smooth blur cloud so headlines never clash with tab icons, while
         // leaving solid colorful cards (ghost ≈ cloud) and bright refractions
         // (ghost > cloud) at full vivid clarity.
         vec3 normalFill = mix(ghost, cloud, op);
-        float dirStrength = clamp(abs(k) / 0.40, 0.0, 1.0)
-                          * (k > 0.0 ? 0.90 : 0.75);
+        float dirStrength = clamp(abs(k) / 0.40, 0.0, 1.0) * 0.90;
         vec3 dirTarget = k > 0.0 ? max(normalFill, cloud) : min(normalFill, cloud);
         return mix(normalFill, dirTarget, dirStrength);
     }
@@ -715,6 +737,11 @@ void main() {
     // !nativeLens avoids dead ALU and sqrt() with zero warp divergence.
     bool nativeLens = uNativeLens.w > 0.5;
     float pinch = nativeLens ? 0.0 : uPinchStrength;
+    // Scoped strictly to iOS 27 clear paraxial glass (frost == 0, rimShade > 0,
+    // rimShadeEnds == 0) so tinted/prominent frosted chrome (which also sets
+    // GlassBodyMode.clear for accurate hex fills) and iOS 26 presets stay exact.
+    bool isClearGlass = (uBodyMode > 0.5 && uFrost.x <= 0.0 && uLensModel > 0.5
+                      && uRimConfig.x > 0.001 && uRimConfig.z < 0.01);
 
     float height           = normalizedHeight * uThickness;
     float baseHeight       = uThickness * 8.0;
@@ -722,19 +749,32 @@ void main() {
     if (!nativeLens) {
         if (normalLenSq >= 1e-4) {
             if (uLensModel > 0.5) {
-                // Paraxial lens: the thin-prism law, deviation = (n - 1) * slope,
-                // with the slope taken as sin(incidence)^2. normalXY is
-                // sin(incidence) and falls off linearly across the bevel, so the
-                // displacement runs up quadratically from the bevel's inner edge and
-                // folds past the point where it outgrows the distance to the rim:
-                // the band shows a mirrored, compressed copy of the interior. That
-                // is the native rim, measured with line probes on a 56 pt circle:
-                // the lens starts 0.6 of the radius out, the fold at 0.76, and the
-                // outer band is an inverted 1.9:1 image of the backdrop from 0.27 to
-                // 0.72 of the radius — thickness 32 (3x px) and n = 1.24 here. The
-                // exact refraction below folds far harder toward the edge.
-                displacement = -normalXY * (uRefractiveIndex - 1.0)
-                             * normalLen * baseHeight;
+                if (uFace.y > uFace.x || isClearGlass) {
+                    // Live iOS 26/27 CoreAnimation glassBackground inner
+                    // refraction dome profile (.regular and .clear):
+                    //   disp(d) = A * (1 - sqrt(1 - t^2)), t = 1 - d / B
+                    // Compensate for uNativeEdge's 1 px outward expansion so
+                    // the inverted rim tracks native UIKit to sub-pixel RMSE
+                    // across h = 28..160 pt while leaving indicators and custom
+                    // paraxial presets unchanged. Clear glass (uFrost == 0) and
+                    // iOS 26 single-pass low-blur glass (uRimConfig.x <= 0.001)
+                    // subtract the full 1.0 * edgePad to recover exact -sd;
+                    // iOS 27 frosted glass keeps 0.5 * edgePad to balance the
+                    // 8 pt cloud blur inset.
+                    float caEdgePad = (isClearGlass || uRimConfig.x <= 0.001)
+                        ? max(1.0, max(0.1, uEdgeConfig.z))
+                        : (0.5 * max(1.0, max(0.1, uEdgeConfig.z)));
+                    float caRimDist = max(0.0, rimDist - caEdgePad);
+                    float caT = clamp(1.0 - caRimDist / max(uThickness, 1.0), 0.0, 1.0);
+                    float caProfile = 1.0 - sqrt(max(0.0, 1.0 - caT * caT));
+                    displacement = -rimN * (uRefractiveIndex - 1.0)
+                                 * baseHeight * caProfile;
+                } else {
+                    // Paraxial lens for non-adaptive / indicator / iOS 26 clear
+                    // surfaces: deviation = (n - 1) * sin(incidence)^2 * base.
+                    displacement = -normalXY * (uRefractiveIndex - 1.0)
+                                 * normalLen * baseHeight;
+                }
             } else {
                 vec3  incident    = vec3(0.0, 0.0, -1.0);
                 float invN        = 1.0 / max(uRefractiveIndex, 0.001);
@@ -851,19 +891,33 @@ void main() {
     // darkening is applied last.
     vec2 lensDisplacement = displacement;
     bool isClearIndicator = (uLensModel > 0.5 && uFrost.x <= 0.0 && uBodyMode < 0.5);
-    // Scoped strictly to iOS 27 clear paraxial glass (frost == 0, rimShade > 0,
-    // rimShadeEnds == 0) so tinted/prominent frosted chrome (which also sets
-    // GlassBodyMode.clear for accurate hex fills) and iOS 26 presets stay exact.
-    bool isClearGlass = (uBodyMode > 0.5 && uFrost.x <= 0.0 && uLensModel > 0.5
-                      && uRimConfig.x > 0.001 && uRimConfig.z < 0.01);
     float rimLitness = dot(rimN, uLightDirection); // [-1, +1]
     float clearAcross = max(1.0 - rimLitness * rimLitness, 0.0);
     float hairline = 0.0;
     if (uRimConfig.x > 0.001 || (isClearIndicator && uRimConfig.y > 0.001)) {
-        hairline = 1.0 - smoothstep(0.75 * dprScale, 2.0 * dprScale, rimDist);
+        // A line 1.375 px wide at 3x (it used to ramp out over 0.75..2.0 px
+        // there), box-filtered so that at 2x and 1x it stays continuous
+        // instead of breaking into dots (see hairline.glsl). The pixel's
+        // depth inside the silhouette is the matte's rim distance. Where that
+        // is 0 the pixel centre sits on or outside the edge, and its depth is
+        // read from the matte's coverage instead: some such pixels arrive
+        // almost fully covered, and taking them as half covered put a full
+        // line on them while their neighbours got none.
+        float hairInside = rimDist > 0.0 ? rimDist : geometryData.a - 0.5;
+        hairline = hairlineCoverage(hairInside, 1.375 * dprScale);
         // rimDist saturates at uThickness on the flat face, which on thin
         // glass is inside the line's width: keep the line off the face.
         hairline *= 1.0 - step(0.999, normalizedHeight);
+        // On iOS 27 dark frosted surfaces (rimShadeEnds == 0), the dark side
+        // hairline dissolves completely across the top/bottom lit lobes so the
+        // outermost pixels (0..0.46 pt) retain outer refraction, uFace, and
+        // peak rimLight instead of dropping to dead black.
+        bool isDarkAdaptiveLobe = (uFace.y > uFace.x) && (uBodyMode < 0.5)
+                               && (uLensModel > 0.5) && (uFrost.x > 0.0)
+                               && (uRimConfig.z < 0.01) && (pinch <= 0.001);
+        if (isDarkAdaptiveLobe) {
+            hairline *= smoothstep(0.15, 0.55, clearAcross);
+        }
         // Within the line on frosted platters (or un-pinched surfaces), sample
         // just outside the shape instead of under it: the backdrop there has
         // not been through the frost, which is what the native line sits on.
@@ -1234,6 +1288,74 @@ void main() {
             vec3 frost = frostAt(p, q, pCloud, invTexSize, flatInterior);
             refractColor.rgb = mix(frost, refractColor.rgb, hairline);
         }
+        // CoreAnimation iOS 26/27 glassBackground outer refraction:
+        //   - iOS 27: +16 pt over sd in [-1, 0], inputRefractionOpacity = 0.60
+        //   - iOS 26: +min(0.20 * h, 32 pt) over sd in [-1, 0], opacity = 0.30
+        // Strictly confined to the outer 1 pt rim in DPR-invariant logical
+        // units (1x, 2x, 3x, 4x) so vivid exterior elements tint the rim
+        // cleanly without casting radial spokes into the bevel interior.
+        bool isIos27Outer = (uRimConfig.x > 0.001)
+                         && (uFrost.x > 0.0 && uFrost.x < 0.999);
+        bool isIos26Outer = (uRimConfig.x <= 0.001) && (uFrost.x >= 0.999);
+        bool useOuterRefraction = (uFace.y > uFace.x)
+                               && (uBodyMode < 0.5)
+                               && (uLensModel > 0.5)
+                               && (isIos27Outer || isIos26Outer)
+                               && (pinch <= 0.001)
+                               && (!nativeLens);
+        if (useOuterRefraction && normalLenSq >= 1e-4) {
+            float edgePadPt = max(1.0, dprScale) / pxPerPt;
+            float outerD = rimPt - edgePadPt;
+            if (outerD > -0.15 && outerD < 1.0) {
+                float outerDClamped = max(0.0, outerD);
+                vec2 maxTexPx = max(physTexSize - vec2(1.5), vec2(0.5));
+                float bevelPt = uThickness / pxPerPt;
+                float outMaxPt = isIos27Outer
+                    ? 16.0
+                    : min(0.80 * bevelPt, 16.0);
+                float outHeightPt = isIos27Outer
+                    ? 16.0
+                    : max(0.50 * bevelPt, 1.0);
+                float tOut = clamp(
+                    1.0 - outerDClamped / max(outHeightPt, 1.0), 0.0, 1.0);
+                // Subtract edgePadPt so exterior objects at >= outMaxPt gap
+                // never bleed onto pixel 0 at any DPR (1x / 2x / 3x).
+                float outDispPt = max(0.0, outMaxPt - edgePadPt)
+                                * (1.0 - sqrt(max(0.0, 1.0 - tOut * tOut)));
+                vec2 outerPos = clamp(
+                    fragCoord + uCaptureOffset + rimN * (outDispPt * pxPerPt),
+                    vec2(0.5),
+                    maxTexPx
+                );
+                // Snap Y to an even physical row so exterior samples never hit
+                // an adjacent glass widget's odd-row FrostRows blur.
+                outerPos.y = floor(outerPos.y * 0.5) * 2.0;
+                vec3 outerColor = texelAt(
+                    vec2(floor(outerPos.x), outerPos.y),
+                    invTexSize
+                );
+                // Calibrated against live rimbleed captures:
+                // - iOS 27 (Light B-R +90/+76, Dark +221/+201 at 4/8 pt gaps)
+                // - iOS 26 (Light B-R +32/+26, Dark +125/+108 at 4/8 pt gaps)
+                float outerStrength = isIos27Outer
+                    ? (uFrost.y > 0.0 ? 0.62 : 0.85)
+                    : (uFrost.y > 0.0 ? 0.55 : 0.90);
+                float outerEdgeGate = smoothstep(-0.12, 0.02, outerD);
+                float outerMix = outerStrength
+                               * clamp(1.0 - outerDClamped, 0.0, 1.0)
+                               * outerEdgeGate;
+                float rimMask = mix(
+                    1.0,
+                    1.0 - smoothstep(0.15, 0.55, clearAcross),
+                    hairline
+                );
+                refractColor.rgb = mix(
+                    refractColor.rgb,
+                    outerColor,
+                    outerMix * rimMask
+                );
+            }
+        }
         // A frostWeight leaves its weight in the backdrop's alpha; only
         // whether a backdrop was captured at all matters below.
         refractColor.a = step(0.001, refractColor.a);
@@ -1559,7 +1681,14 @@ void main() {
             rimLight = uRimConfig.y * clearLobe * (clearLip + clearTail)
                      * (1.0 - bodyHairline);
         } else {
-            float inset = max(0.0, rimDist - 2.25 * dprScale) / dprScale;
+            bool isDarkLobeRim = (uFace.y > uFace.x) && (uBodyMode < 0.5)
+                              && (uLensModel > 0.5) && (uFrost.x > 0.0)
+                              && (uRimConfig.x > 0.001)
+                              && (uRimConfig.z < 0.01) && (pinch <= 0.001);
+            float rimOffsetPx = isDarkLobeRim
+                ? mix(0.5, 2.25, smoothstep(0.15, 0.55, clearAcross))
+                : 2.25;
+            float inset = max(0.0, rimDist - rimOffsetPx * dprScale) / dprScale;
             float core = exp(-inset / 1.5);
             float tail = exp(-inset / 8.0);
             float bodyLuma = clamp(dot(finalColor.rgb, LUMA_WEIGHTS), 0.0, 1.0);

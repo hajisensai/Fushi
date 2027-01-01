@@ -154,6 +154,31 @@ class AdaptiveGlass extends StatelessWidget {
     );
   }
 
+  /// Static helper that registers a smooth boolean cutout inside an enclosing
+  /// [AdaptiveLiquidGlassLayer] / [LiquidGlassBlendGroup].
+  ///
+  /// On Impeller with [GlassQuality.premium], [shape] is smoothly subtracted
+  /// from the group's positive glass shapes in the SDF geometry pass
+  /// (`smoothMax(dPos, -dCut, blend)`), giving the carved edge full Snell's-law
+  /// refraction, chromatic dispersion, and specular Fresnel highlights.
+  ///
+  /// On non-Impeller backends (Skia/Web), non-premium tiers, or outside a
+  /// [LiquidGlassBlendGroup], this renders [child] directly without painting a
+  /// glass surface.
+  static Widget cutout({
+    required LiquidShape shape,
+    Widget child = const SizedBox.shrink(),
+    GlassQuality quality = GlassQuality.premium,
+    Key? key,
+  }) {
+    return _AdaptiveGlassCutout(
+      key: key,
+      shape: shape,
+      quality: quality,
+      child: child,
+    );
+  }
+
   /// Static helper that renders an iOS 26 vibrancy fill for nested glass.
   ///
   /// Returns a [_VibrancyFill]: a translucent tinted surface with specular rim
@@ -772,7 +797,8 @@ class _VibrancyFill extends StatelessWidget {
         // 3. Specular rim — reuses _FrostedFallback's painter unchanged.
         //    Suppressed for flat-edge shapes (app bars / bottom bars) as in
         //    _FrostedFallback, where the rim reads as a Material divider.
-        if (!_FrostedFallback._isFlatEdge(shape))
+        if (!_FrostedFallback._isFlatEdge(shape) &&
+            settings.effectiveLightIntensity > 0)
           Positioned.fill(
             child: IgnorePointer(
               child: _ShapeClip(
@@ -881,8 +907,8 @@ class _FrostedFallback extends StatelessWidget {
     final double visibility = settings.visibility.clamp(0.0, 1.0);
     // Over a PlatformView (e.g. iOS UiKitView map/WebView), _FrostedFallback is
     // the sole blur surface (no refractive shader or frost cloud runs), so
-    // scale the preset's frost sigma by frostOpacity (4.0 pt for ios27Light,
-    // 5.2 pt for ios27Dark, ~11.5 pt for ios26Light) rather than dropping to
+    // scale the preset's frost sigma by frostOpacity (4.0 pt for ios27Light and
+    // ios27Dark, 3.0 pt for ios26Light and ios26Dark) rather than dropping to
     // the 0.25x GlassFrostBudget floor.
     final double platformFrostBlur = platformViewBackdrop && settings.frost > 0
         ? settings.frost * settings.frostOpacity.clamp(0.0, 1.0) * visibility
@@ -1085,7 +1111,7 @@ class _FrostedFallback extends StatelessWidget {
         //
         // Suppressed for flat-edge shapes (borderRadius: 0) like app bars,
         // where the rim looks like a Material divider rather than a glass edge.
-        if (!_isFlatEdge(shape))
+        if (!_isFlatEdge(shape) && settings.effectiveLightIntensity > 0)
           Positioned.fill(
             child: IgnorePointer(
               child: _ShapeClip(
@@ -1344,11 +1370,15 @@ LiquidGlassSettings _withoutNativeMaterial(LiquidGlassSettings settings) {
       settings.bodyShade <= 0) {
     return settings;
   }
+  // Full-opacity single-pass low blur (iOS 26: frost: 3.0, frostOpacity: 1.0)
+  // has no crisp ghost pass to average against, so preserve its full sigma on
+  // standard/minimal fallbacks instead of quartering it to 0.75 pt.
+  final double frostFallbackBlur =
+      (settings.frostOpacity >= 0.999 && settings.frost <= 4.0)
+          ? settings.frost
+          : settings.frost * GlassFrostBudget.blurPerFrost;
   return settings.copyWith(
-    blur: math.max(
-      settings.blur,
-      settings.frost * GlassFrostBudget.blurPerFrost,
-    ),
+    blur: math.max(settings.blur, frostFallbackBlur),
     lightIntensity: (settings.lightIntensity +
             const LiquidGlassSettings().lightIntensity *
                 settings.rimLight.clamp(0.0, 1.0))
@@ -1357,4 +1387,30 @@ LiquidGlassSettings _withoutNativeMaterial(LiquidGlassSettings settings) {
         (settings.ambientStrength + settings.bodyShade.clamp(0.0, 1.0))
             .clamp(0.0, 1.0),
   );
+}
+
+class _AdaptiveGlassCutout extends StatelessWidget {
+  const _AdaptiveGlassCutout({
+    required this.shape,
+    required this.quality,
+    required this.child,
+    super.key,
+  });
+
+  final LiquidShape shape;
+  final GlassQuality quality;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final canUsePremiumShader = !kIsWeb &&
+        quality == GlassQuality.premium &&
+        AdaptiveGlass._canUseImpeller;
+    if (!canUsePremiumShader) return child;
+    if (LiquidGlassBlendGroup.maybeOf(context) == null) return child;
+    return LiquidGlass.cutout(
+      shape: shape,
+      child: child,
+    );
+  }
 }
