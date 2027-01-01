@@ -86,6 +86,7 @@
   "book_file_not_found": "書籍ファイルが見つかりません",
   "book_import_audio_row_hint": "字幕と組み合わせてオーディオブックにします",
   "book_import_chapters_count": "$count 件見つかりました",
+  "book_import_chapters_failed": "Couldn't look for chapter titles.",
   "book_import_chapters_format": "タイトルの形式",
   "book_import_chapters_format_auto": "自動",
   "book_import_chapters_format_counted": "第1章、Chapter 1",
