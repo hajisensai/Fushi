@@ -415,7 +415,7 @@ Regression test: `fushi/test/third_party/media_kit_sidecar_autoload_test.dart`
 (real libmpv; `FUSHI_TEST_LIBMPV` or a Windows Debug build). Keep unless
 upstream makes auto-loading opt-in.
 
-## BUG-7044: `completed` follows `eof-reached` back to false
+## BUG-7081: `completed` follows `eof-reached` back to false
 
 `lib/src/player/native/player/real.dart` only handled `eof-reached` = true.
 `PlayerState.completed` was cleared by `seek()` / `open()` alone, so playback

@@ -1,4 +1,4 @@
-## BUG-7044 · 从原盘菜单进正片后，按暂停直接跳回 0:00
+## BUG-7081 · 从原盘菜单进正片后，按暂停直接跳回 0:00
 - **报告**：2027-01-01（用户：「我播放暂停直接给我回到0了」，Windows，蓝光原盘《劇場版 BanG Dream! Episode of Roselia Ⅱ》）
 - **真实性**：✅ 真 bug。根因在 media_kit 1.2.6 `lib/src/player/native/player/real.dart` 的 `eof-reached` 处理：只认 `true`，丢掉 `false`。
   - 原盘菜单是一段 1 秒的片段，放完停在片尾：mpv 报 `eof-reached=1`，但 `pause` 仍是 `no`；media_kit 记成 `completed=true, playing=false`。

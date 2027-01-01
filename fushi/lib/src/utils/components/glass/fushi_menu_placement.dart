@@ -13,7 +13,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 /// - 左右也没有地方，就在较宽裕的一侧限高、里面滚动。
 ///
 /// 长列表（下拉）上下有一侧还算宽裕（[_kRoomyHeight]）就留在那一侧滚动；卡片的条目菜单
-/// 要一眼看全，传 `preferWhole`：只要左右摆得下就整张放到侧面（BUG-7044）。
+/// 要一眼看全，传 `preferWhole`：只要左右摆得下就整张放到侧面（BUG-7080）。
 ///
 /// **任何情况都不盖住触发器**，也不为了多露几行而平移过去压住它。
 

@@ -1,4 +1,4 @@
-## BUG-7034 · develop 上 11 个守卫套件与 analyze 既有红
+## BUG-7079 · develop 上 11 个守卫套件与 analyze 既有红
 - **报告**：2027-01-01（PR #6210 的 CI 转回，run 53026187354）
 - **真实性**：✅ develop 既有。在 #6210 之前的基线 a71dc0a3399 上本机跑同样 11 个套件，11 个全红；红所指的文件 #6210 都没有改动。
   - `floating_top_scrim_guard_test`：`user_media_servers_view.dart` 新的竖排退回

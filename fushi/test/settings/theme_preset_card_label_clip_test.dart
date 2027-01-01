@@ -5,7 +5,7 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// BUG-7045：名称与卡同宽（「跟随系统取色」），卡片按大圆角裁内容时首字下角被切掉。
+/// BUG-7083：名称与卡同宽（「跟随系统取色」），卡片按大圆角裁内容时首字下角被切掉。
 void main() {
   testWidgets('主题卡的名称不被任何圆角裁切', (WidgetTester tester) async {
     final ColorScheme scheme = ColorScheme.fromSeed(seedColor: Colors.indigo);

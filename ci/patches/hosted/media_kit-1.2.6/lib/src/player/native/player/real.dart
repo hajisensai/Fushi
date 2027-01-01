@@ -3315,12 +3315,12 @@ class NativePlayer extends PlatformPlayer {
   /// While [isPlayingStateChangeAllowed] is `false`, any change to [state.playing] & [stream.playing] is ignored.
   bool isPlayingStateChangeAllowed = false;
 
-  /// Fushi patch (BUG-7044): mpv's own `pause`, tracked even while
+  /// Fushi patch (BUG-7081): mpv's own `pause`, tracked even while
   /// [isPlayingStateChangeAllowed] is `false`. Starts `true` like the `pause`
   /// property every player is created with.
   bool _corePaused = true;
 
-  /// Fushi patch (BUG-7044): mpv reports `eof-reached` = false, i.e. playback
+  /// Fushi patch (BUG-7081): mpv reports `eof-reached` = false, i.e. playback
   /// left the end without [seek] / [open] (a disc menu starting the movie, a
   /// raw `seek` / `frame-back-step` command). [PlayerState.completed] must
   /// follow, or the next [play] / [playOrPause] restarts from zero.

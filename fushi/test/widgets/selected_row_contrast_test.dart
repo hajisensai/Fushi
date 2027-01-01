@@ -21,7 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 
-/// BUG-7047：选中行的底色由行组件铺，行里的文字 / 图标必须在那块底上读得清。
+/// BUG-7086：选中行的底色由行组件铺，行里的文字 / 图标必须在那块底上读得清。
 /// 调用点按别的底色写死前景（主色实底上写 onSecondaryContainer）就会红。
 class _ShortcutModel extends AppModel {
   _ShortcutModel() : super(testPlatformServices()) {

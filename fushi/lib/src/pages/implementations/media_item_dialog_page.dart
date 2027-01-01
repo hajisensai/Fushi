@@ -578,7 +578,7 @@ Future<T?> showMediaItemActions<T>({
           child: child,
         ),
       );
-  // 抬起卡片只归右键菜单；长按 / 键盘 / 手柄走下面的抽屉或面板（BUG-7044）。
+  // 抬起卡片只归右键菜单；长按 / 键盘 / 手柄走下面的抽屉或面板（BUG-7080）。
   final RenderRepaintBoundary? card = globalAnchor == null
       ? null
       : source ?? activeContextMenuSource;

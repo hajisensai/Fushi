@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 import '../helpers/bundled_libmpv.dart';
 import '../helpers/real_until.dart';
 
-/// BUG-7044：播放不经 `Player.seek` / `Player.open` 离开片尾时，`PlayerState.completed`
+/// BUG-7081：播放不经 `Player.seek` / `Player.open` 离开片尾时，`PlayerState.completed`
 /// 必须跟着 libmpv 的 `eof-reached` 回到 false。
 ///
 /// 原盘菜单是一段 1 秒的片段：放完停在片尾、mpv 不暂停；选正片后由光盘 VM 直接切标题，

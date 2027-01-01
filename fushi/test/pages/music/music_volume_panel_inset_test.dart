@@ -7,7 +7,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// BUG-7046：音量滑杆的轨道顶到弹层右边缘，左右边距不一样。
+/// BUG-7085：音量滑杆的轨道顶到弹层右边缘，左右边距不一样。
 void main() {
   testWidgets('滑杆与弹层右边的距离 = 图标与左边的距离', (WidgetTester tester) async {
     await tester.pumpWidget(

@@ -19,7 +19,7 @@ enum FushiListDensity { standard, compact }
 ///
 /// 选中底随形状 / 设计系统变，前景由行组件配好、经 IconTheme / DefaultTextStyle 给
 /// 子件：调用点在选中态不要自己写颜色（主色实底上写 onSecondaryContainer 看不清，
-/// BUG-7047）；行里有单选框、状态色这类自带颜色的件就用 tonalPill。
+/// BUG-7086）；行里有单选框、状态色这类自带颜色的件就用 tonalPill。
 enum FushiListItemSelectedShape { fill, pill, tonalPill }
 
 /// 行所在的「分段卡」（每行自成一张圆角卡，见 `AdaptiveSettingsSection` 的 MD3
