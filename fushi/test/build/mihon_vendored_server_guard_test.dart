@@ -921,6 +921,33 @@ void main() {
       reason: '上游那条写错键的 setProperty 必须被补丁删掉',
     );
   });
+
+  test('宿主与 sidecar 用同一个变量名约定 stdin 生命线，且启动时就装上', () {
+    const String name = 'FUSHI_MIHON_STDIN_LIFELINE';
+    const String kotlin =
+        '$_vendorRoot/overlay/server/src/main/kotlin/mextensionserver';
+    expect(
+      _read('$kotlin/impl/HostLifeline.kt'),
+      contains('const val ENV = "$name"'),
+    );
+    expect(
+      _read('$kotlin/controller/MExtensionServerController.kt'),
+      contains('HostLifeline.installFromEnvironment()'),
+    );
+    final String host = _read(
+      'lib/src/media/manga/mihon/desktop_mihon_runtime.dart',
+    );
+    expect(
+      host,
+      contains("if (!Platform.isWindows) '$name': '1'"),
+      reason: 'Windows 由 Job Object 管；堵在 stdin 上读会卡住后来加载的 DLL',
+    );
+    expect(
+      host,
+      isNot(contains('.stdin.')),
+      reason: '宿主一关 stdin，sidecar 就当宿主没了、自己退出',
+    );
+  });
 }
 
 /// 会让第三方 APK 里的代码真正跑起来的原语。
@@ -961,27 +988,4 @@ String _kotlinFunctionBody(String source, String anchor) {
   final int open = structural.indexOf('{', start);
   if (open < 0) return '';
   return balancedBlockFrom(readable, open, what: anchor);
-
-  test('宿主与 sidecar 用同一个变量名约定 stdin 生命线，且启动时就装上', () {
-    const String name = 'FUSHI_MIHON_STDIN_LIFELINE';
-    const String kotlin =
-        '$_vendorRoot/overlay/server/src/main/kotlin/mextensionserver';
-    expect(
-      _read('$kotlin/impl/HostLifeline.kt'),
-      contains('const val ENV = "$name"'),
-    );
-    expect(
-      _read('$kotlin/controller/MExtensionServerController.kt'),
-      contains('HostLifeline.installFromEnvironment()'),
-    );
-    final String host = _read(
-      'lib/src/media/manga/mihon/desktop_mihon_runtime.dart',
-    );
-    expect(host, contains("'$name': '1'"));
-    expect(
-      host,
-      isNot(contains('.stdin.')),
-      reason: '宿主一关 stdin，sidecar 就当宿主没了、自己退出',
-    );
-  });
 }
