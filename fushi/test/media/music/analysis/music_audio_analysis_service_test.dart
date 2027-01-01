@@ -356,12 +356,13 @@ void main() {
       a,
       owner: _me,
     );
+    // 先等 x 真的在跑：两首同时要时谁先读完盘谁先跑，y 可能先占住引擎、永远不进队列。
+    await _until(la, (_) => engine.submits.isNotEmpty);
     final ValueListenable<MusicAudioAnalysisSnapshot> lb = s.analyze(
       b,
       urgent: false,
       owner: _me,
     );
-    await _until(la, (_) => engine.submits.isNotEmpty);
     await _until(lb, (v) => v.phase == MusicAudioAnalysisPhase.queued);
     s.retainOnly(_me, <MusicAudioAnalysisTarget>{});
     expect(lb.value.phase, MusicAudioAnalysisPhase.idle);
