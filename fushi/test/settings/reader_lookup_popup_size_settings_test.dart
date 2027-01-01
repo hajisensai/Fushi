@@ -18,8 +18,10 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -82,10 +84,15 @@ Widget _readerLookupHarness(
               onContext(sctx);
               return resolveSettingsRenderer(context).buildDetailPage(
                 settingsContext: sctx,
-                destination: buildReaderGroupDestination(
-                  sctx,
-                  ReaderGroup.lookup,
-                  t.settings_destination_lookup,
+                destination: SettingsDestination(
+                  id: SettingsDestinationId.readerQuickSettings,
+                  title: t.settings_destination_lookup,
+                  icon: FushiIcons.settings,
+                  sections: <SettingsSection>[
+                    SettingsSection(
+                      items: collectReaderItems(sctx)[ReaderGroup.lookup]!,
+                    ),
+                  ],
                 ),
               );
             },

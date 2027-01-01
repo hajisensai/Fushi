@@ -79,11 +79,10 @@ void main() {
     );
   });
 
-  test('阅读设置「主题与字体」页首项是正文字体切换', () {
+  test('阅读设置「外观」页首项是正文字体切换', () {
     final ReaderSettingsSectionSpec font = kReaderSettingsSections.firstWhere(
-      (ReaderSettingsSectionSpec s) => s.id == 'font',
+      (ReaderSettingsSectionSpec s) => s.tab == ReaderSettingsTab.appearance,
     );
-    expect(font.tab, ReaderSettingsTab.appearance);
     expect(font.itemIds.first, 'reading_display.body_font');
     final String schema = _code(
       'lib/src/settings/settings_schema_reading.dart',
@@ -110,20 +109,23 @@ void main() {
     );
   });
 
-  test('有声书面板不再有「设置」页签，播放设置在阅读设置「有声书」页', () {
+  test('有声书面板不再有「设置」页签，播放设置在阅读设置「听书」页', () {
     final String panel = _code('lib/src/reader/reader_audiobook_panel.dart');
     expect(containsIdentifier(panel, 'settingsBuilder'), isFalse);
     expect(containsIdentifier(panel, 'ReaderPanelTabs'), isFalse);
-    final String sheet = _code(
-      'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-    );
     expect(
-      RegExp(
-        r'if \(tab == ReaderSettingsTab\.listening\)\s*'
-        r'_buildAudiobookSettingsSection\(',
-      ).hasMatch(sheet),
-      isTrue,
-      reason: '音量 / 速度 / 延迟 / 播放条等行不能随页签一起丢',
+      <String>[
+        for (final ReaderSettingsSectionSpec s in kReaderSettingsSections)
+          if (s.tab == ReaderSettingsTab.listening && s.subPage == null)
+            ...s.itemIds,
+      ],
+      containsAll(<String>[
+        ReaderPanelItemIds.avSync,
+        ReaderPanelItemIds.skipAction,
+        ReaderPanelItemIds.mediaNotification,
+        ReaderPanelItemIds.floatingLyric,
+        ReaderPanelItemIds.highlightBackground,
+      ]),
     );
   });
 

@@ -286,6 +286,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
     bool shrinkWrap = false,
     bool insetHorizontally = true,
     bool consumeTopPadding = false,
+    bool showIcons = true,
   }) {
     // 宽屏主从右窗格：与 push 出来的子页同一个 kit 壳（不画返回钮）。
     if (showDetailHeader && !shrinkWrap && scrollController == null) {
@@ -300,6 +301,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
       shrinkWrap: shrinkWrap,
       insetHorizontally: insetHorizontally,
       consumeTopPadding: consumeTopPadding,
+      showIcons: showIcons,
     );
   }
 
@@ -313,6 +315,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
     required bool insetHorizontally,
     bool consumeTopPadding = false,
     bool consumeShellInset = false,
+    bool showIcons = true,
   }) {
     final BuildContext context = settingsContext.context;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -352,7 +355,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
         scopeId: destination.id.name,
         section: sections[index],
         settingsContext: settingsContext,
-        showIcons: true,
+        showIcons: showIcons,
         routeBuilder: (BuildContext context, WidgetBuilder builder) {
           return MaterialPageRoute<void>(builder: builder);
         },

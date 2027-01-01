@@ -245,7 +245,6 @@
   "settings_section_modified_count": "${n}개 변경됨",
   "settings_section_modules": "기능 모듈",
   "settings_section_page_turn_input": "페이지 넘기기 및 상호작용",
-  "settings_section_reader_chrome": "리더 인터페이스",
   "settings_section_update_channel": "업데이트 채널",
   "settings_service_builtin": "내장 설정",
   "settings_service_configured": "설정됨",

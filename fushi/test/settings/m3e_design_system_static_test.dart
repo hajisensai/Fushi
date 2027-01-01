@@ -1366,15 +1366,12 @@ void main() {
       'lib/src/reader/highlight_stroke_preview.dart':
           'Highlight-style live preview paints sample BOOK TEXT (with ruby) '
           'glyph by glyph under the stroke shapes — reader content, not page '
-          'chrome; same reviewed exception class as reader_settings_preview.',
+          'chrome; same reviewed exception class as '
+          'reader_fushi/chrome.part.dart.',
       'lib/src/pages/implementations/highlight_style_page.dart':
           'Only passes the sample book-text glyph size to '
           'HighlightStrokePreviewPainter (fontSize: is the painter\'s content '
           'size, not a TextStyle); page chrome uses FushiM3eShape tokens.',
-      'lib/src/reader/reader_settings_preview.dart':
-          'Reading-settings live preview renders sample BOOK TEXT at the '
-          "reader's own (scaled) font size — reader content, not page chrome; "
-          'same reviewed exception class as reader_fushi/chrome.part.dart.',
       // Apple 玻璃设计系统 + MD3 Expressive 重设计（PR glass-material）。
       // 1) 设计系统实现层：glass/ 下的 Fushi* 组件与新增 / 改写的共享组件——
       //    与 fushi_design_tokens / fushi_material_components 同一「共享原语本身」类，
@@ -1817,7 +1814,6 @@ void main() {
       'lib/src/pages/implementations/highlight_style_page.dart': <String>{
         'fontSize:',
       },
-      'lib/src/reader/reader_settings_preview.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': <String>{
         'fontSize:',
       },

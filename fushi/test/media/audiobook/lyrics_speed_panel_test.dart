@@ -220,15 +220,13 @@ void main() {
   });
 
   test('普通模式与歌词模式倍速共用同一个拖动条组件，不再有固定档位菜单', () {
-    final String sheet = maskComments(
-      File(
-        'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-      ).readAsStringSync(),
+    final String audiobookPanel = maskComments(
+      File('lib/src/reader/reader_audiobook_panel.dart').readAsStringSync(),
     );
-    expect(sheet, contains('AudiobookSpeedSlider('));
+    expect(audiobookPanel, contains('AudiobookSpeedSlider('));
     // 两处入口写进同一个偏好：都交给 AudiobookPlayerController.setSpeed（它负责
     // 生效 + 持久化），不各自存值。
-    expect(sheet, contains('onChanged: ctrl.setSpeed'));
+    expect(audiobookPanel, contains('ctrl.setSpeed'));
     final String lyricsPart = maskComments(
       File(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',

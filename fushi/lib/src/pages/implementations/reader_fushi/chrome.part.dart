@@ -2958,7 +2958,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onLyricsReload: _loadLyricsPage,
       // 「听书」关掉时三个有声书回调一律传 null——面板侧已有「回调为空就不渲染
       // 该行」的既有契约，用同一条通道关掉「导入音频 / 换对齐文件 / 设备端转录」。
-      onAudioImport: listeningEnabled && _audioCues.srtBookUid != null
+      // 字幕书随时能换音频；普通书只在还没挂有声书时给导入入口，挂上之后换音频 / 换
+      // 对齐文件走有声书面板。
+      onAudioImport:
+          listeningEnabled &&
+              (_audioCues.srtBookUid != null || _audiobook.controller == null)
           ? _openAudioImportDialog
           : null,
       // 有声书面板「资源」页：对齐文件只对 EPUB 有声书开放（standalone SRT 书的字幕走
@@ -3133,8 +3137,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onOpenJumpHistory: _jumpHistory.isEmpty
           ? null
           : () => unawaited(_openJumpHistoryPanel()),
-      readerPaperColors: () =>
-          (bg: _themeBackgroundColor(), fg: _themeTextColor()),
     );
   }
 

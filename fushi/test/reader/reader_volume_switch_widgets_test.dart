@@ -493,6 +493,7 @@ void main() {
         // 测试字体比真字体宽，页签排不下时横滚。
         await tester.ensureVisible(searchTab);
         await tester.pumpAndSettle();
+        await tester.ensureVisible(searchTab);
         await tester.tap(searchTab);
         await tester.pumpAndSettle();
         expect(find.text("Search this audiobook's subtitles"), findsOneWidget);
@@ -552,6 +553,7 @@ void main() {
         // 测试字体比真字体宽，页签排不下时横滚。
         await tester.ensureVisible(searchTab);
         await tester.pumpAndSettle();
+        await tester.ensureVisible(searchTab);
         await tester.tap(searchTab);
         await tester.pumpAndSettle();
         expect(find.text('Search the whole book'), findsOneWidget);
@@ -590,6 +592,7 @@ void main() {
       // 测试字体比真字体宽，页签排不下时横滚。
       await tester.ensureVisible(searchTab);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(searchTab);
       await tester.tap(searchTab);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), 'しまむら');

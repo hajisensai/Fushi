@@ -245,7 +245,6 @@
   "settings_section_modified_count": "เปลี่ยนแล้ว ${n} รายการ",
   "settings_section_modules": "โมดูลฟีเจอร์",
   "settings_section_page_turn_input": "การพลิกหน้าและการโต้ตอบ",
-  "settings_section_reader_chrome": "อินเทอร์เฟซตัวอ่าน",
   "settings_section_update_channel": "ช่องทางอัปเดต",
   "settings_service_builtin": "การตั้งค่าในตัว",
   "settings_service_configured": "ตั้งค่าแล้ว",
