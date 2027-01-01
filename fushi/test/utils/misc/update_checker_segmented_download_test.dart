@@ -86,6 +86,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -109,6 +110,38 @@ void main() {
       );
     });
 
+    test('默认 8 条连接、切 16 片：先下完的连接接着领片', () async {
+      final List<int> payload = _largePayload();
+      final UpdateAsset asset = _asset(payload);
+      final Set<String> ranges = <String>{};
+      final Completer<void> eightOpen = Completer<void>();
+      int inFlight = 0;
+      int maxInFlight = 0;
+
+      final File file = await downloadUpdateAsset(
+        asset: asset,
+        version: '1.2.0',
+        updatesDir: updatesDir,
+        candidateUrls: <String>[asset.url],
+        minSegmentBytes: _minSeg,
+        openUrl: (Uri _, Map<String, String> headers) async {
+          final String? range = headers[HttpHeaders.rangeHeader];
+          if (range == 'bytes=0-0') return _rangeResponse(payload, range);
+          ranges.add(range!);
+          inFlight += 1;
+          if (inFlight > maxInFlight) maxInFlight = inFlight;
+          if (inFlight == 8 && !eightOpen.isCompleted) eightOpen.complete();
+          await eightOpen.future;
+          inFlight -= 1;
+          return _rangeResponse(payload, range);
+        },
+      );
+
+      expect(await file.readAsBytes(), payload);
+      expect(ranges, hasLength(16));
+      expect(maxInFlight, 8);
+    });
+
     test('分片引擎随机写单个预分配文件，完成后不留分片半截 / 进度 / 旧式分段文件', () async {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
@@ -118,6 +151,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async =>
             _rangeResponse(payload, headers[HttpHeaders.rangeHeader]),
@@ -156,6 +190,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async =>
             _rangeResponse(payload, headers[HttpHeaders.rangeHeader]),
@@ -189,6 +224,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           requestCount += 1;
@@ -220,6 +256,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -270,6 +307,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         onProgress: onProgress,
         openUrl: (Uri _, Map<String, String> headers) =>
@@ -327,6 +365,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -378,6 +417,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -412,6 +452,7 @@ void main() {
           updatesDir: updatesDir,
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
+          partsPerConnection: 1,
           minSegmentBytes: _minSeg,
           openUrl: (Uri _, Map<String, String> headers) async =>
               _rangeResponse(corrupted, headers[HttpHeaders.rangeHeader]),
@@ -440,6 +481,7 @@ void main() {
           updatesDir: updatesDir,
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
+          partsPerConnection: 1,
           minSegmentBytes: _minSeg,
           cancellation: cancellation,
           onProgress: (double value) {
@@ -476,6 +518,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -550,6 +593,7 @@ void main() {
           updatesDir: updatesDir,
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
+          partsPerConnection: 1,
           minSegmentBytes: _minSeg,
           onProgress: progressValues.add,
           openUrl: (Uri _, Map<String, String> headers) async {
@@ -615,6 +659,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         onProgress: progressValues.add,
         openUrl: (Uri _, Map<String, String> headers) async {

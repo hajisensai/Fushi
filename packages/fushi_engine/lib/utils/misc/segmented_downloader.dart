@@ -290,7 +290,7 @@ class SegmentedDownloader {
 
   /// 并发段数默认值：国内下 CF 单连接常被限速，多连接叠加是主要提速手段；再大对
   /// 移动端内存/CDN 都不友好。
-  static const int kDefaultDownloadConcurrency = 4;
+  static const int kDefaultDownloadConcurrency = 8;
 
   /// 每写满这么多字节就 flush 一次并落一次进度（崩溃最多丢这么多）。
   static const int kDefaultFlushInterval = 8 * 1024 * 1024;

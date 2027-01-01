@@ -9,10 +9,13 @@ const Duration kUpdatePerAttemptTimeout = Duration(seconds: 8);
 const Duration _kDownloadDiagnosticsInterval = Duration(milliseconds: 500);
 
 /// 多线程分片下载默认并发连接数（TODO-596）。clamp 1..[_kMaxDownloadConnections]。
-/// 镜像/GitHub 对象存储共享出口 IP 易触发 429/403 限流，4 是经验上「加速明显但不易被
-/// 限流」的折中；首版硬编码不暴露设置（YAGNI）。
+/// 8 条、切 16 片是用户 2027-01-01 定的。来源因并发限流（429）时那一片排回队尾退避
+/// 重试，不会拖垮整包（见 [SegmentedDownloader]）。硬编码，不暴露设置。
 const int _kDefaultDownloadConnections =
     SegmentedDownloader.kDefaultDownloadConcurrency;
+
+/// 每条连接平均分到几片：8 条连接切 16 片，先下完的接着领，不在末尾退成一条慢连接。
+const int _kDefaultPartsPerConnection = 2;
 
 /// 单个分片的最小字节数（默认 4 MiB）。文件 < 2*minSegment 时多线程无收益、反而多付
 /// 握手开销，门控退化单连接（见 [DownloadPlan.forConnections]）。
@@ -380,6 +383,7 @@ Future<File> downloadUpdateAsset({
   required List<String> candidateUrls,
   required UpdateDownloadOpen openUrl,
   int connectionCount = _kDefaultDownloadConnections,
+  int partsPerConnection = _kDefaultPartsPerConnection,
   int minSegmentBytes = _kDefaultMinSegmentBytes,
   String? pinnedCandidateUrl,
   void Function(double value)? onProgress,
@@ -429,6 +433,7 @@ Future<File> downloadUpdateAsset({
     candidateUrls: candidateUrls,
     openUrl: openUrl,
     connectionCount: connectionCount,
+    partsPerConnection: partsPerConnection,
     minSegmentBytes: minSegmentBytes,
     pinnedCandidateUrl: pinnedCandidateUrl,
     onProgress: reportProgress,
@@ -468,7 +473,8 @@ Future<File> _downloadUpdateAssetUncoalesced({
   required Directory updatesDir,
   required List<String> candidateUrls,
   required UpdateDownloadOpen openUrl,
-  int connectionCount = 1,
+  required int connectionCount,
+  required int partsPerConnection,
   int minSegmentBytes = _kDefaultMinSegmentBytes,
   String? pinnedCandidateUrl,
   void Function(double value)? onProgress,
@@ -541,6 +547,7 @@ Future<File> _downloadUpdateAssetUncoalesced({
       DownloadPlan.partCountForConnections(
             totalBytes: knownSize,
             connectionCount: connectionCount,
+            partsPerConnection: partsPerConnection,
             minPartBytes: minSegmentBytes,
           ) >
           1;
@@ -584,6 +591,7 @@ Future<File> _downloadUpdateAssetUncoalesced({
         openUrl: openUrl,
         metadata: segMetadata,
         connectionCount: connectionCount,
+        partsPerConnection: partsPerConnection,
         minSegmentBytes: minSegmentBytes,
         cancellation: cancellation,
         onProgress: onProgress,
@@ -955,6 +963,7 @@ Future<File?> _downloadSegmented({
   required UpdateDownloadOpen openUrl,
   required _UpdateDownloadMetadata? metadata,
   required int connectionCount,
+  required int partsPerConnection,
   required int minSegmentBytes,
   required void Function() onProgressDiscarded,
   UpdateDownloadCancellation? cancellation,
@@ -990,6 +999,7 @@ Future<File?> _downloadSegmented({
     urls: candidateUrls,
     totalBytes: total,
     connectionCount: connectionCount,
+    partsPerConnection: partsPerConnection,
     minPartBytes: minSegmentBytes,
     sha256: asset.sha256Digest,
     version: version,
