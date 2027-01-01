@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T05:43:22Z",
+ "generatedAt": "2027-01-01T06:40:01Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "02f3c12049b7a2d6cf0773eae593ded8ef79005b",
-  "seq": 42004
+  "sha": "ce7d191e4e72c625e6c6799e1a8031b61aa4147f",
+  "seq": 42009
  },
  "builds": [
   {
@@ -225,9 +225,11 @@
   }
  ],
  "pending": {
-  "headSha": "02f3c12049b7a2d6cf0773eae593ded8ef79005b",
-  "headSeq": 42004,
+  "headSha": "ce7d191e4e72c625e6c6799e1a8031b61aa4147f",
+  "headSeq": 42009,
   "prs": [
+   6221,
+   6220,
    6219,
    6217,
    6216,
@@ -603,20 +605,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53094934504"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005412"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005397"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005397"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53101005397"
    }
   }
  },
@@ -2376,6 +2378,24 @@
    "mergedAt": "2027-01-01T05:31:49Z",
    "additions": 36,
    "deletions": 28,
+   "labels": []
+  },
+  "6220": {
+   "number": 6220,
+   "title": "fix(ci): 移走 NO_PROXY 的代码走登记过的系统库入口",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T06:31:18Z",
+   "additions": 22,
+   "deletions": 14,
+   "labels": []
+  },
+  "6221": {
+   "number": 6221,
+   "title": "perf(release): 原生库逐个复用，app 读随包版本标签",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T06:31:27Z",
+   "additions": 586,
+   "deletions": 281,
    "labels": []
   }
  }
