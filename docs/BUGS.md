@@ -46,7 +46,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6051 条。点号进各自文件。
+> 共 6057 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -70,6 +70,12 @@
 | [BUG-7072](bugs/BUG-7072-split-cour-sorted-after-later-seasons.md) | ✅ | ✅ | 一季分两段的动画按总集号命名时，后半段被折到后面几季 |
 | [BUG-7071](bugs/BUG-7071-rate-limit-shown-as-storage-full.md) | ✅ | ✅ | 云盘请求太频繁被限流，界面却说云端空间已满 |
 | [BUG-7070](bugs/BUG-7070-network-image-cache-200-cap.md) | ✅ | ✅ | 远程封面磁盘缓存只留 200 张，封面多的书架每次进去都重新下载 |
+| [BUG-7069](bugs/BUG-7069-pitch-field-duplicate-positions.md) | ✅ | ✅ | 多本音调词典时卡片里同一个音调重复 |
+| [BUG-7068](bugs/BUG-7068-manga-crop-lost-without-suggestions.md) | ✅ | ✅ | 高级制卡里裁了漫画页，卡片仍是整页 |
+| [BUG-7067](bugs/BUG-7067-linux-anki-media-path-sandbox.md) | ✅ | ✅ | Linux 上 Anki 读不到媒体路径，制卡全部失败 |
+| [BUG-7066](bugs/BUG-7066-pdf-restore-drifts-back.md) | ✅ | ✅ | PDF 每次重开都回到更前面的一页 |
+| [BUG-7065](bugs/BUG-7065-audiobook-follow-lands-wrong-page.md) | ✅ | ✅ | 听书时个别句子让页面多翻一页，下一句又翻回来 |
+| [BUG-7064](bugs/BUG-7064-sentence-splits-inside-token.md) | ✅ | ✅ | 英文句点夹在 NO.11、3.5 里也被当成句末 |
 | [BUG-7063](bugs/BUG-7063-subtitle-body-rebuild-overlap.md) | ✅ | ✅ | 同一本字幕书并发重建正文，书内锚点被搬两次 |
 | [BUG-7062](bugs/BUG-7062-screen-ocr-kept-session-late-frames.md) | ✅ | ✅ | screen-ocr-kept-session-late-frames |
 | [BUG-7061](bugs/BUG-7061-sonnet-grain-odd-point-count.md) | ✅ | ✅ | 歌词动画「商籁」开后期颗粒时，部分窗口大小下每帧报错、画面出不来 |
