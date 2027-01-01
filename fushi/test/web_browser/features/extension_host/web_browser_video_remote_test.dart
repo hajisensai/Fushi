@@ -686,6 +686,7 @@ void main() {
         privateSource: true,
       );
       expect(p.youtubeVideoId, 'abc');
+      expect(p.pageClip, isNull);
       expect(p.documentTitle, isNull);
       expect(p.cardTitle('站点查回的标题'), isNull);
     });

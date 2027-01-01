@@ -41,6 +41,7 @@ list(APPEND PLUGIN_SOURCES
   "flutter_inappwebview_windows_plugin.cpp"
   "flutter_inappwebview_windows_plugin.h"
   "utils/log.h"
+  "utils/test_mute.h"
   "utils/strconv.h"
   "utils/map.h"
   "utils/vector.h"
