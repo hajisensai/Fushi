@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show mapEdlSources;
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi/src/utils/net/hls_relay_normalizer.dart';
+import 'package:fushi/src/utils/net/inherited_proxy_bypass.dart';
 import 'package:fushi/src/utils/net/loopback_relay_slot.dart';
 import 'package:fushi/src/utils/net/native_proxy_stream_resume.dart';
 
@@ -166,6 +167,14 @@ Future<AppNativeProxy> ensureAppNativeProxy() => _sharedProxy.acquire();
 
 Future<Uri> ensureAppNativeProxyEndpoint() async =>
     (await ensureAppNativeProxy()).endpoint;
+
+/// [ensureAppNativeProxyEndpoint] for a library inside this process (libmpv),
+/// whose environment cannot be replaced the way a child's can: the inherited
+/// bypass rules are moved away first, or it would skip the relay for them.
+Future<Uri> ensureInProcessNativeProxyEndpoint() {
+  moveInheritedProxyBypassOutOfNativeReach();
+  return ensureAppNativeProxyEndpoint();
+}
 
 /// Challenge JavaScript must not reach local origin servers, including through
 /// service workers or WebSockets that skip WebView navigation callbacks.
