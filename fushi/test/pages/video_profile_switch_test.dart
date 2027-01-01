@@ -13,6 +13,8 @@ import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
+import 'package:fushi/src/media/video/video_mpv_config.dart';
+import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -26,6 +28,7 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/profile/combo/settings_tree.dart'
@@ -440,6 +443,50 @@ void main() {
     // 屏障：同样的读取步骤在放行之后才重走一遍，它走完时先放行的那次也已走完。
     await pumpRealUntil(tester, () => reread, what: '在途的自动加载走完');
     expect(f.page.debugVisibleDanmakuItems.single.text, 'manual');
+  });
+
+  testWidgets('BUG-6924：切配置时 mpv 配置下发给正在播的播放器', (WidgetTester tester) async {
+    // 着色器目录从数据根派生。
+    final Directory data = Directory.systemTemp.createTempSync('mpv_profile_');
+    AppPaths.debugDataRootReader = () async => data.path;
+    addTearDown(() {
+      AppPaths.debugDataRootReader = null;
+      data.deleteSync(recursive: true);
+    });
+    final _Fixture f = await _Fixture.create();
+    String mpv(int volumeMax) => VideoMpvConfig.encode(
+      VideoMpvConfig.defaults.copyWith(volumeMax: volumeMax),
+    );
+    await f.writeOther(<String, Object>{'video_mpv_config': mpv(200)});
+    await f.open(tester);
+    final VideoPlayerController controller = VideoPlayerController();
+    f.page.debugAttachController(controller);
+    await tester.pumpAndSettle();
+    final double before = controller.maxVolume;
+    expect(before, isNot(200));
+    for (int round = 0; round < 2; round++) {
+      await f.select(tester, f.other);
+      await pumpRealUntil(
+        tester,
+        () => controller.maxVolume == 200,
+        what: '切过去的 mpv 配置下发',
+      );
+      await f.select(tester, f.original);
+      await pumpRealUntil(
+        tester,
+        () => controller.maxVolume == before,
+        what: '切回来的 mpv 配置下发',
+      );
+    }
+    // 设置面板走同一条：等它返回时已经生效。
+    bool applied = false;
+    unawaited(
+      f.host
+          .onMpvConfigChanged(VideoMpvConfig.defaults.copyWith(volumeMax: 150))
+          .then((_) => applied = true),
+    );
+    await pumpRealUntil(tester, () => applied, what: '设置面板改的配置写完');
+    expect(controller.maxVolume, 150);
   });
 
   testWidgets('BUG-6399：起播时缓存的播放设置都跟着配置来回切换', (WidgetTester tester) async {
