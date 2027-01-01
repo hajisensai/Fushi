@@ -90,6 +90,7 @@ on:
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/run_windows_only_tests.sh'
+      - '.github/scripts/windows_only_tests.sh'
       - '.github/scripts/check_glibc_baseline.sh'
       - '.github/scripts/server_smoke_status.sh'
       - '.github/scripts/server_path_filter.py'
@@ -196,7 +197,7 @@ jobs:
             /.github/actions/setup-fushi-rust/
             /rust-toolchain.toml
             /.github/scripts/server_path_filter.py
-            /.github/scripts/run_windows_only_tests.sh
+            /.github/scripts/windows_only_tests.sh
             /tool/native_crates.py
             /native/crates.json
             /native/*/Cargo.toml
@@ -248,7 +249,7 @@ jobs:
           server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|fushi/assets/transforms/|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/server_smoke_status\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属用例的，也开 Windows
-          # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据是那个脚本
+          # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据是 windows_only_tests.sh
           # 自己的 --match（看文件内容），不手抄清单也不另写一份；内容先读进变量再 grep，避免 pipefail + grep -q 的 SIGPIPE 假阴性。
           # 原生输入不手抄目录名：登记表里该平台编的每个库（paths <crate>：目录、external_sources、
           # key_extra_inputs、Cargo path 依赖如 native/fushi_ffi_core；iOS 伞形库带上全部成员）与它的
@@ -266,11 +267,11 @@ jobs:
           native_ios="$(native_route ios ios)"
           native_server="$(native_route server linux)"
 
-          windows_tests='^\.github/scripts/run_windows_only_tests\.sh$'
+          windows_tests='^\.github/scripts/(run_)?windows_only_tests\.sh$'
           while IFS= read -r f; do
             case "$f" in *_test.dart) ;; *) continue ;; esac
             content=$(git show "HEAD:$f" 2>/dev/null) || continue
-            if bash .github/scripts/run_windows_only_tests.sh --match <<< "$content"; then
+            if bash .github/scripts/windows_only_tests.sh --match <<< "$content"; then
               windows_tests="$windows_tests|^${f//./[.]}\$"
             else
               # 1 = 不是；别的退出码是判据自己坏了，不能当成「不是」。
