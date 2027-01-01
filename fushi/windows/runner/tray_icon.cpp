@@ -14,10 +14,14 @@ namespace {
 constexpr UINT kTrayCallbackMessage = WM_APP + 0x80;
 constexpr UINT kTrayIconUid = 1;
 
-// 原生弹出菜单默认永远是浅色。uxtheme 的 SetPreferredAppMode（序号 135，1903 起；
-// 1809 上同一序号是 AllowDarkModeForApp(BOOL)，传 1 语义一致）设成 AllowDark 后，
-// 菜单跟随系统「应用模式」深浅色——记事本、资源管理器同一做法。未公开 API，按序号
-// 取不到就保持浅色菜单，不影响功能。
+// 光标在图标上移动会连发 WM_MOUSEMOVE：这么久之内只刷新一次。
+constexpr ULONGLONG kRefreshIntervalMs = 3000;
+
+// 本进程的原生弹出菜单（悬浮球「切换配置」、查词窗右键）默认永远是浅色。uxtheme 的
+// SetPreferredAppMode（序号 135，1903 起；1809 上同一序号是
+// AllowDarkModeForApp(BOOL)，传 1 语义一致）设成 AllowDark 后，菜单跟随系统
+// 「应用模式」深浅色——记事本、资源管理器同一做法。未公开 API，按序号取不到就保持
+// 浅色菜单，不影响功能。
 void AllowDarkPopupMenus() {
   static bool applied = false;
   if (applied) return;
@@ -47,12 +51,20 @@ void CopyTruncated(wchar_t* dest, size_t capacity, const std::wstring& src) {
 
 }  // namespace
 
-TrayIcon::TrayIcon(HWND owner,
-                   std::function<void()> on_activate,
-                   std::function<void(const std::string&)> on_menu_item)
+TrayIcon::TrayIcon(HWND owner, Callbacks callbacks)
     : owner_(owner),
-      on_activate_(std::move(on_activate)),
-      on_menu_item_(std::move(on_menu_item)) {
+      callbacks_(std::move(callbacks)),
+      panel_(
+          [this](const TrayPanelWindow::Item& item) {
+            // 在面板点击的同一调用栈里把主窗口带回前台：此刻本进程还握着前台权，
+            // 等 Dart 绕一圈再调 SetForegroundWindow 可能已被降级成任务栏闪烁。
+            if (item.reveal_window) RevealWindow(owner_);
+            if (callbacks_.on_menu_item) callbacks_.on_menu_item(item.id);
+          },
+          [this](const std::string& link) {
+            RevealWindow(owner_);
+            if (callbacks_.on_continue) callbacks_.on_continue(link);
+          }) {
   default_icon_ = static_cast<HICON>(
       LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON),
                  IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
@@ -62,6 +74,7 @@ TrayIcon::TrayIcon(HWND owner,
 }
 
 TrayIcon::~TrayIcon() {
+  panel_.Close();
   Remove();
   if (default_icon_ != nullptr) DestroyIcon(default_icon_);
 }
@@ -123,12 +136,17 @@ void TrayIcon::SetTooltip(const std::wstring& tooltip) {
   Modify(NIF_TIP);
 }
 
-void TrayIcon::SetMenu(std::vector<MenuItem> items) {
-  items_ = std::move(items);
+void TrayIcon::SetMenu(std::vector<TrayPanelWindow::Item> items) {
+  panel_.SetItems(std::move(items));
 }
 
-void TrayIcon::SetIcon(HICON icon) {
+void TrayIcon::SetPanelContent(TrayPanelWindow::Content content) {
+  panel_.SetContent(std::move(content));
+}
+
+void TrayIcon::SetIcon(HICON icon, HICON large) {
   override_icon_ = icon;
+  panel_.SetAppIcon(large != nullptr ? large : icon);
   Modify(NIF_ICON);
 }
 
@@ -150,42 +168,33 @@ void TrayIcon::RevealWindow(HWND window) {
   SetForegroundWindow(window);
 }
 
-void TrayIcon::ShowMenu(int x, int y) {
-  if (menu_open_ || items_.empty()) return;
-  HMENU menu = CreatePopupMenu();
-  if (menu == nullptr) return;
-  // 命令号 = 下标 + 1（0 是 TrackPopupMenu 的「没选」）。
-  for (size_t i = 0; i < items_.size(); ++i) {
-    const MenuItem& item = items_[i];
-    if (item.separator) {
-      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-      continue;
-    }
-    UINT flags = MF_STRING | (item.enabled ? MF_ENABLED : MF_GRAYED);
-    AppendMenuW(menu, flags, static_cast<UINT_PTR>(i + 1), item.label.c_str());
-    if (item.is_default) {
-      SetMenuDefaultItem(menu, static_cast<UINT>(i + 1), FALSE);
-    }
+RECT TrayIcon::IconRect(int x, int y) const {
+  NOTIFYICONIDENTIFIER id = {};
+  id.cbSize = sizeof(id);
+  id.hWnd = owner_;
+  id.uID = kTrayIconUid;
+  RECT rect = {};
+  if (SUCCEEDED(Shell_NotifyIconGetRect(&id, &rect)) && !IsRectEmpty(&rect)) {
+    return rect;
   }
-  // 菜单要求宿主窗口是前台窗口，否则点菜单外不会收起（KB135788）。主窗口藏在托盘
-  // 里时也照样成立：SetForegroundWindow 对隐藏窗口只转移前台、不显示它。
-  SetForegroundWindow(owner_);
-  menu_open_ = true;
-  UINT align = GetSystemMetrics(SM_MENUDROPALIGNMENT) != 0 ? TPM_RIGHTALIGN
-                                                           : TPM_LEFTALIGN;
-  const UINT command = static_cast<UINT>(
-      TrackPopupMenuEx(menu, align | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON |
-                                 TPM_RETURNCMD | TPM_NONOTIFY,
-                       x, y, owner_, nullptr));
-  menu_open_ = false;
-  PostMessageW(owner_, WM_NULL, 0, 0);
-  DestroyMenu(menu);
-  if (command == 0 || command > items_.size()) return;
-  // 拷一份：回调可能经 Dart 同步改写 items_。
-  const MenuItem item = items_[command - 1];
-  if (!item.enabled || item.separator) return;
-  if (item.reveal_window) RevealWindow(owner_);
-  if (on_menu_item_) on_menu_item_(item.id);
+  return RECT{x, y, x + 1, y + 1};
+}
+
+void TrayIcon::RequestRefresh(bool force) {
+  const ULONGLONG now = GetTickCount64();
+  if (!force && last_refresh_ms_ != 0 &&
+      now - last_refresh_ms_ < kRefreshIntervalMs) {
+    return;
+  }
+  last_refresh_ms_ = now;
+  if (callbacks_.on_refresh) callbacks_.on_refresh();
+}
+
+void TrayIcon::ShowPanel(int x, int y) {
+  // 先用手上这份内容打开，不等 Dart；刷新结果到了面板原地更新。悬停时通常已经
+  // 刷新过，打开时就是最新的。
+  panel_.Open(IconRect(x, y));
+  RequestRefresh(/*force=*/false);
 }
 
 std::optional<LRESULT> TrayIcon::HandleMessage(UINT message, WPARAM wparam,
@@ -201,10 +210,14 @@ std::optional<LRESULT> TrayIcon::HandleMessage(UINT message, WPARAM wparam,
   switch (LOWORD(lparam)) {
     case NIN_SELECT:
     case NIN_KEYSELECT:
-      if (on_activate_) on_activate_();
+      panel_.Close();
+      if (callbacks_.on_activate) callbacks_.on_activate();
       return 0;
     case WM_CONTEXTMENU:
-      ShowMenu(GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam));
+      ShowPanel(GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam));
+      return 0;
+    case WM_MOUSEMOVE:
+      RequestRefresh(/*force=*/false);
       return 0;
     default:
       return 0;

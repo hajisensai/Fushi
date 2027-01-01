@@ -320,6 +320,7 @@
   "desktop_tray_close_title": "Fushi を閉じますか？",
   "desktop_tray_close_to_tray": "閉じるときにトレイへ最小化",
   "desktop_tray_close_to_tray_hint": "閉じるボタンや Alt+F4 を押しても、Fushi は通知領域で動作し続けます。終了はトレイアイコンのメニューから行います。",
+  "desktop_tray_due_today": "今日の復習カード: $n 枚",
   "desktop_tray_hidden_hint": "Fushi は通知領域で動作中です。終了するにはトレイアイコンを右クリックしてください。",
   "desktop_tray_minimize": "トレイへ最小化",
   "desktop_tray_quit": "Fushi を終了",
