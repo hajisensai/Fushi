@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6003 条。点号进各自文件。
+> 共 6004 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7036](bugs/BUG-7036-ci-windows-gated-cases-never-run.md) | ✅ | ✅ | ci-windows-gated-cases-never-run |
 | [BUG-7035](bugs/BUG-7035-windows-nvidia-d3d11-driver-null-critical-section.md) | 🚧 | 🚧 | Windows 上 NVIDIA D3D11 驱动里访问冲突闪退 |
 | [BUG-7034](bugs/BUG-7034-dict-browse-refresh-after-db-close.md) | ✅ | ✅ | 开过词典翻阅后退出 / 换库，抛「词典仓库还没建」未捕获异常 |
 | [BUG-7033](bugs/BUG-7033-music-ab-loop-crossfades-away.md) | ✅ | ✅ | 音乐 A-B 循环的区间靠近曲尾时，交叉淡入会切走下一首 |
