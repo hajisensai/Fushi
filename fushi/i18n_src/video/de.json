@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Keine umschaltbaren Audiospuren",
   "video_audio_track_fallback_muxed": "Der Audiostream wurde abgelehnt; auf einen kompatiblen Stream mit Ton gewechselt (geringere Qualität)",
   "video_audio_track_load_failed": "Der Audiostream konnte nicht geladen werden – es gibt keinen Ton. Die Quelle hat den Zugriff verweigert; versuche es später erneut.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Tonspur: $label",
   "video_auto_play_next_cancel": "Abbrechen",
   "video_auto_play_next_countdown": "Nächste Folge in ${seconds} s",

@@ -126,9 +126,9 @@ void main() {
         reason: 'series value first, then the per-title value',
       );
       expect(_flat(read), contains(_flat('?? 100.0')));
-      // 上限随 mpv 配置的「音量上限」（W-qZRr3lwK：100 / 150 / 200）。
-      expect(_flat(read), contains(_flat('.volumeMax.toDouble()')));
-      expect(_flat(read), contains(_flat('clamp(0.0, max)')));
+      // BUG-7050：读出来的是用户想要的音量，当前配置的上限只由播放器收，不在这里收。
+      expect(_flat(read), contains(_flat('clampVideoVolumeToCeiling(v)')));
+      expect(_flat(read), isNot(contains('volumeMax')));
     });
 
     test('every playback start entry restores per-title prefs through the '
@@ -251,9 +251,11 @@ void main() {
       final String loadBody = player.declarationCode('load');
       // BUG-528：open 现随 Media(httpHeaders:) 多行下发，锚点收敛到唯一的 `await player.open(`。
       final int open = loadBody.indexOf('await player.open(');
-      final int lastVolume = loadBody.indexOf('_lastVolume = initialVolume');
+      final int lastVolume = loadBody.indexOf(
+        '_wantedVolume = clampVideoVolumeToCeiling(initialVolume)',
+      );
       final int setVolume = loadBody.indexOf(
-        'await player.setVolume(initialVolume)',
+        'await player.setVolume(_lastVolume)',
       );
       // BUG-344: autoPlay 守卫升级为 _isCurrentLoad 双判据，锚点同步更新。
       final int play = loadBody.indexOf(
@@ -266,7 +268,8 @@ void main() {
       expect(
         lastVolume,
         allOf(greaterThan(config), lessThan(open)),
-        reason: '_lastVolume must reflect the saved value before UI reads it',
+        reason:
+            'the volume target must reflect the saved value before UI reads it',
       );
       expect(
         setVolume,
@@ -306,14 +309,14 @@ void main() {
       () {
         final String helper = video.declarationCode('_applyUserVideoVolume');
         expect(helper, contains('controller.setVolume(clamped)'));
-        expect(helper, contains('_playbackVolume = clamped'));
+        expect(helper, contains('_playbackVolume = controller.wantedVolume'));
         expect(helper, contains('_syncVolumeDisplay(clamped)'));
         expect(
           helper,
           contains('_showVolumeOsd(clamped)'),
           reason: 'TODO-450 right-side HUD remains display-only feedback',
         );
-        expect(helper, contains('_queuePersistVideoVolume(clamped)'));
+        expect(helper, contains('_queuePersistVideoVolume(_playbackVolume)'));
       },
     );
 

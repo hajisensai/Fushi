@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Aucune piste audio commutable",
   "video_audio_track_fallback_muxed": "Le flux audio a été refusé ; passage à un flux compatible avec le son (qualité inférieure)",
   "video_audio_track_load_failed": "Impossible de charger le flux audio — il n'y a pas de son. La source a refusé l'accès ; réessayez plus tard.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Piste audio : $label",
   "video_auto_play_next_cancel": "Annuler",
   "video_auto_play_next_countdown": "Épisode suivant dans ${seconds} s",

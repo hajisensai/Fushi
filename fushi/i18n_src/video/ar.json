@@ -76,6 +76,7 @@
   "video_audio_track_empty": "لا توجد مسارات صوتية قابلة للتبديل",
   "video_audio_track_fallback_muxed": "رُفض تدفق الصوت؛ تم التبديل إلى تدفق متوافق يحتوي على صوت (جودة أقل)",
   "video_audio_track_load_failed": "تعذّر تحميل تدفق الصوت — لا يوجد صوت. رفض المصدر الوصول؛ حاول مرة أخرى لاحقًا.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "المسار الصوتي: $label",
   "video_auto_play_next_cancel": "إلغاء",
   "video_auto_play_next_countdown": "الحلقة التالية بعد ${seconds} ث",

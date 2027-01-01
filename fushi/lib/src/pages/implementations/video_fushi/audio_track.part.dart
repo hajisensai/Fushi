@@ -43,52 +43,70 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     await controller.selectAudioTrack(track);
   }
 
-  /// 选中某音轨：切轨 + 持久化 id（换集复用）+ SnackBar。
-  Future<void> _selectAudioTrack(
+  /// 选中某音轨：切轨，切上了才持久化 id（换集复用）+ 提示；切不上退回还在放的那条并提示
+  /// （[AudioTrackChoiceCommit]）。返回切上了没有。
+  Future<bool> _selectAudioTrack(
     VideoPlayerController controller,
     AudioTrack track,
   ) async {
-    if (_discLearningBlocked) return;
+    if (_discLearningBlocked) return false;
     final String bookUid = _activeBookUid;
     final VideoTrackChoice choice = _episodeSlot.chooseTrack(
       VideoTrackLine.audio,
     );
     final VideoEpisodeSession generation = choice.session;
     choice.land();
-    // 选择先落定再等原生与落库：断流恢复在新流上按它接回音轨（[_restoreAudioTrack]），等
+    final String? previous = _currentAudioTrackId;
+    // 选择先落定再等原生：断流恢复在新流上按它接回音轨（[_restoreAudioTrack]），等
     // 旧流那次下发返回才记，恢复读到的就还是上一条轨，新流放的和用户选的对不上。
     _rebuild(() => _currentAudioTrackId = track.id);
-    // 记忆同一刻开始写，不等原生：改完立刻退出也记得住（与字幕同一口径）。按画面来源记
-    // （网页档的音轨 id 是站点的，不落库，[_WebVideoPlaybackController.rememberAudioTrack]）。
-    final Future<void> remembered = _driver.rememberAudioTrack(
-      track,
-      bookUid: bookUid,
-      generation: generation,
-    );
-    await (controller.selectAudioTrack(track), remembered).wait;
-    // 期间又选了另一条 / 换了集：提示归后一次。
-    if (!mounted || !choice.holds) return;
-    _showOsd(
-      t.video_audio_track_switched(
-        label: _trackLabel(track.title, track.language, track.id),
+    // 按画面来源记（网页档的音轨 id 是站点的，不落库，
+    // [_WebVideoPlaybackController.rememberAudioTrack]）；来源与键在选的当时捕获，切上
+    // 之后才写，那时可能已经换了集。
+    final _VideoPlaybackDriver driver = _driver;
+    final EpisodeProgressKey progressKey = _progressKeyOf(generation);
+    final AudioTrackChoiceOutcome outcome = await _audioChoiceCommit.choose(
+      trackId: track.id,
+      current: previous,
+      isEpisodeCurrent: () => generation.isEpisodeCurrent,
+      apply: () => controller.selectAudioTrack(track),
+      persist: () => driver.rememberAudioTrack(
+        track,
+        bookUid: bookUid,
+        progressKey: progressKey,
       ),
+      outcomeKnown: () => mounted && identical(_controller, controller),
+      onFailure: (Object error, StackTrace stack) => ErrorLogService.instance
+          .log('VideoFushi.selectAudioTrack', error, stack),
     );
+    // 期间又选了另一条 / 换了集：选中态与提示归后一次。
+    if (!mounted || !choice.holds) return outcome.applied;
+    final String label = _trackLabel(track.title, track.language, track.id);
+    if (!outcome.applied) {
+      _rebuild(() => _currentAudioTrackId = outcome.effectiveTrackId);
+      _showOsd(
+        t.video_audio_track_switch_failed(label: label),
+        severity: ToastSeverity.error,
+      );
+      return false;
+    }
+    _showOsd(t.video_audio_track_switched(label: label));
+    return true;
   }
 
   /// 本机播放器选了音轨：持久化 id（换集复用）。
   Future<void> _persistAudioTrackChoice(
     AudioTrack track, {
+    required _VideoPlaybackDriver driver,
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   }) async {
     // 同系列音轨记忆（schema v52）：合集内选音轨写系列级，全系列共享；单文件视频走
     // per-book；远端流按稳定远端 uid 落带戳键对 + 上报 host（BUG-1636）。落点由来源决定
     // （[_VideoPlaybackDriver.saveAudioTrack]）。卡片片段回看中暂存、继续观看时补存
     // （BUG-3490）：落点与键在切换当时捕获。
-    final _VideoPlaybackDriver driver = _driver;
-    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(generation);
     final _PlaybackChoiceKey key = (
-      progressUid: uid,
+      progressUid: progressKey.uid,
       bookUid: bookUid,
       collectionId: widget.playlistCollectionId,
     );

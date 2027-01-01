@@ -175,15 +175,22 @@ void main() {
       expect(callsNamed(match, 'choiceMark'), hasLength(2));
     });
 
-    test('音轨：占槽同时开始记忆，不等原生切轨', () {
+    test('音轨：占槽先于切轨，切上了才记忆（经 AudioTrackChoiceCommit）', () {
       final FunctionBody select = page.body(
         '_selectAudioTrack',
         owner: '_VideoAudioTrack',
       );
       expect(
-        callsNamed(select, 'rememberAudioTrack').single.offset,
+        callsNamed(select, 'land').single.offset,
         lessThan(callsNamed(select, 'selectAudioTrack').single.offset),
       );
+      final int commit = callsNamed(select, 'choose').single.offset;
+      for (final String call in <String>[
+        'selectAudioTrack',
+        'rememberAudioTrack',
+      ]) {
+        expect(callsNamed(select, call).single.offset, greaterThan(commit));
+      }
     });
 
     test('页面接上自动加载的读取通知', () {

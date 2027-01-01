@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Nessuna traccia audio commutabile",
   "video_audio_track_fallback_muxed": "Il flusso audio è stato rifiutato; passato a un flusso compatibile con audio (qualità inferiore)",
   "video_audio_track_load_failed": "Impossibile caricare il flusso audio: non c'è suono. La fonte ha rifiutato l'accesso; riprova più tardi.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Traccia audio: $label",
   "video_auto_play_next_cancel": "Annulla",
   "video_auto_play_next_countdown": "Prossimo episodio tra ${seconds}s",

@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Geen wisselbare audiotracks",
   "video_audio_track_fallback_muxed": "De audiostream werd geweigerd; overgeschakeld naar een compatibele stream met geluid (lagere kwaliteit)",
   "video_audio_track_load_failed": "Kon de audiostream niet laden — er is geen geluid. De bron weigerde toegang; probeer het later opnieuw.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Audiotrack: $label",
   "video_auto_play_next_cancel": "Annuleren",
   "video_auto_play_next_countdown": "Volgende aflevering over ${seconds}s",
