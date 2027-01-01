@@ -85,7 +85,9 @@ void main() {
         .where((Object? p) => int.tryParse('$p') != null)
         .length;
     expect(all, <String>[
-      'packages',
+      'packages-largest',
+      'packages-second',
+      'packages-rest',
       for (int i = 0; i < units; i++) '$i',
       'checks',
     ]);

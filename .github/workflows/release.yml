@@ -758,8 +758,8 @@ jobs:
       contents: read
       # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
       actions: read
-    # 九片主应用单测与 PR 全量门相同。包测试和静态检查不依赖彼此，
-    # 各占一个独立分片。优先列出包测试，避免最后才开始长批次。
+    # 九片主应用单测、三片包测试（最大的包 / 第二大的包 / 其余，与 main.yml 的 package-tests 同一分法）、
+    # 一片静态检查，互不依赖。优先列出包测试，避免最后才开始长批次。
     # 修改单测片数时同步更新下面的分母和矩阵覆盖守卫。
     # 分片按实测 suite 耗时均衡（表由 suite-timings-pick 选定、各片同一份），Rust 测试库由
     # host-test-libs 只编一次；faster-testing 的参数见 main.yml 的 unit-tests 步骤注释。
@@ -768,15 +768,18 @@ jobs:
       fail-fast: false
       matrix:
         # full == 'true'：同一内容的 9 片单测与包测试已在 PR 上由托管 CI 跑绿，只留 checks（它要导出设置目录）。
-        # parts：去掉了已验过签名的单测分片，packages 与 checks 总在。
-        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || needs.suite-timings-pick.outputs.parts || '["packages","0","1","2","3","4","5","6","7","8","checks"]') }}
+        # parts：去掉了已验过签名的单测分片，三片包测试与 checks 总在。
+        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || needs.suite-timings-pick.outputs.parts || '["packages-largest","packages-second","packages-rest","0","1","2","3","4","5","6","7","8","checks"]') }}
     name: tests (${{ matrix.part }})
     needs: [host-test-libs, suite-timings-pick]
     # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
     # （actions/runner src/Runner.Worker/JobExtension.cs「Skip output since it's empty」），
-    # 不会盖掉 checks 分片的值。packages 同样只在包测试成功后写入自己的输出。
+    # 不会盖掉 checks 分片的值。三片包测试各有各的输出，只在自己跑绿后写：同一个名字三片都写，
+    # 有一片绿就算绿了。
     outputs:
-      packages_passed: ${{ steps.package_tests.outcome == 'success' && steps.i18n.outcome == 'success' && 'passed' || (needs.suite-timings-pick.outputs.full == 'true' && steps.i18n.outcome == 'success' && 'passed' || '') }}
+      packages_largest_passed: ${{ steps.i18n.outcome == 'success' && (matrix.part == 'packages-largest' && steps.package_tests.outcome == 'success' || needs.suite-timings-pick.outputs.full == 'true') && 'passed' || '' }}
+      packages_second_passed: ${{ steps.i18n.outcome == 'success' && (matrix.part == 'packages-second' && steps.package_tests.outcome == 'success' || needs.suite-timings-pick.outputs.full == 'true') && 'passed' || '' }}
+      packages_rest_passed: ${{ steps.i18n.outcome == 'success' && (matrix.part == 'packages-rest' && steps.package_tests.outcome == 'success' || needs.suite-timings-pick.outputs.full == 'true') && 'passed' || '' }}
       settings_catalog: ${{ steps.upload_catalog.outcome == 'success' && 'uploaded' || '' }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -798,7 +801,7 @@ jobs:
       uses: ./.github/actions/ensure-linux-swap
     # suite-timings-pick 选定的那一份耗时表（没有就是入库表）；下载失败就红，不各自兜底。
     - name: Fetch the suite timing table
-      if: ${{ success() && matrix.part != 'checks' && matrix.part != 'packages' }}
+      if: ${{ success() && matrix.part != 'checks' && !startsWith(matrix.part, 'packages') }}
       id: timings
       working-directory: fushi
       env:
@@ -935,16 +938,16 @@ jobs:
       # 经失败过滤包装器跑（零执行不算绿）；单独的输出目录，不与分片的事件日志混。
       run: dart run tool/flutter_test_failures.dart --output-dir=../.codex-test/settings-catalog test/settings/settings_catalog_export_test.dart
     - name: Run unit tests (main app, file shard ${{ matrix.part }}/9)
-      if: ${{ !cancelled() && matrix.part != 'checks' && matrix.part != 'packages' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.part != 'checks' && !startsWith(matrix.part, 'packages') && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       working-directory: fushi
       # faster-testing 的参数与原因见 main.yml 同名步骤。
-      run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/9 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
+      run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/9 --exclude-tags golden --experimental-faster-testing --concurrency=1 --testers=4 --max-suites-per-run=75 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
 
     # 逐 suite 耗时：下面的 suite-timings job 把它们并进耗时表（tool/update_suite_timings.dart）。
     - name: Upload test event log
-      if: always() && matrix.part != 'checks' && matrix.part != 'packages'
+      if: always() && matrix.part != 'checks' && !startsWith(matrix.part, 'packages')
       env:
         FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -957,7 +960,7 @@ jobs:
     # 原本由 checks 的独立包分析准备依赖；分开运行后要在本机解析。
     - name: Resolve standalone packages for tests
       id: standalone
-      if: ${{ !cancelled() && matrix.part == 'packages' && steps.flutter.outcome == 'success' }}
+      if: ${{ !cancelled() && startsWith(matrix.part, 'packages') && steps.flutter.outcome == 'success' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
@@ -966,51 +969,39 @@ jobs:
     # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip），与 main.yml 同名两步一致。
     - name: Restore RWKV weights cache
       id: rwkv_cache
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && matrix.part == 'packages' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && startsWith(matrix.part, 'packages') }}
       env:
         FUSHI_CI_EFFECT: none
       uses: ./.github/actions/rwkv-weights-cache
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
-      if: ${{ !cancelled() && steps.rwkv_cache.outcome == 'success' && matrix.part == 'packages' }}
+      if: ${{ !cancelled() && steps.rwkv_cache.outcome == 'success' && startsWith(matrix.part, 'packages') }}
       env:
         FUSHI_CI_EFFECT: none
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
       id: package_tests
-      if: ${{ !cancelled() && matrix.part == 'packages' && steps.standalone.outcome == 'success' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
+      if: ${{ !cancelled() && startsWith(matrix.part, 'packages') && steps.standalone.outcome == 'success' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
+        PACKAGE_PART: ${{ matrix.part }}
       run: |
-        # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
-        # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里
-        # 一次都不会跑，而且表现为绿。排除项只有两类，都有明确归属：
+        # 扫描面按磁盘枚举，不写死包清单：上一版把五个包名写成字面量，于是任何新加的自有包连同它的
+        # 测试在 CI 里一次都不会跑，而且表现为绿。排除项只有两类，都有明确归属：
         #   * vendored / fork / stub —— 上游产物，不归本仓测；
         #   * fushi_torrent —— 测试要 dlopen 真 DLL，Linux 上整组 skip，由
         #     build-multiplatform.yml 里那个带 FUSHI_TORRENT_LIB 的 job 专门跑。
+        # 三片各跑哪些包由同一个函数算，合起来恰好是全部；一片一个包都没有就是枚举塌了，在这里红。
+        set -euo pipefail
         skip="$(dart fushi/tool/ci_skipped_packages.dart)"
-        ran=0
-        for pkg in packages/*/; do
-          name=$(basename "$pkg")
-          case " $skip " in
-            *" $name "*) echo "::notice title=Skipped package::$name（vendored 或有专用 job）"; continue;;
-          esac
-          if [ -d "$pkg/test" ]; then
-            echo "::group::Testing $name"
-            (cd "$pkg" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name)
-            echo "::endgroup::"
-            ran=$((ran + 1))
-          else
-            echo "::warning title=No package tests::$name has no test/ dir — its code is only covered transitively by the main-app suite"
-          fi
+        echo "Skipped (vendored or with a job of their own): $skip"
+        packages="$(python3 fushi/tool/ci_package_selection.py --group "${PACKAGE_PART#packages-}" "$skip")"
+        for name in $packages; do
+          echo "::group::Testing $name"
+          (cd "packages/$name" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name)
+          echo "::endgroup::"
         done
-        # 规模哨兵：枚举写错或 packages/ 布局变动会让循环一个包都不跑，而「零个包跑过」
-        # 与「所有包都绿」在退出码上完全一样。实测 4 个（core/anki/audio/platform）。
-        if [ "$ran" -lt 3 ]; then
-          echo "::error title=Package test enumeration collapsed::只跑了 $ran 个包的测试，实测应有 4 个。去修枚举逻辑，不要调低这个下界。"
-          exit 1
-        fi
     - name: Upload settings catalog
       if: ${{ success() && matrix.part == 'checks' && github.event_name == 'push' && steps.settings_catalog.outcome == 'success' }}
       id: upload_catalog
@@ -1117,7 +1108,7 @@ jobs:
   # - 只取发布脚本（sparse），不执行 artifact 里的任何东西。
   publish-settings-catalog:
     needs: [build, tests]
-    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_name == 'develop' || github.ref_name == 'main') && needs.tests.outputs.settings_catalog == 'uploaded' && needs.tests.outputs.packages_passed == 'passed' && (needs.build.result == 'success' || (!!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.build.result == 'skipped')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_name == 'develop' || github.ref_name == 'main') && needs.tests.outputs.settings_catalog == 'uploaded' && needs.tests.outputs.packages_largest_passed == 'passed' && needs.tests.outputs.packages_second_passed == 'passed' && needs.tests.outputs.packages_rest_passed == 'passed' && (needs.build.result == 'success' || (!!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.build.result == 'skipped')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

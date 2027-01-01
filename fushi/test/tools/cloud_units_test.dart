@@ -275,14 +275,10 @@ bash ../tool/cloud_worker/start.sh work
         .replaceFirst(
           '--file-shard=1/9',
           r'--file-shard=${{ matrix.shard }}/${{ strategy.job-total }}',
-        )
-        .replaceFirst(
-          '--max-suites-per-run=$kCloudSuitesPerRun',
-          '--max-suites-per-run=400',
         );
     // The hosted run balances by the newest measured table, a cloud machine
-    // by the checked-in one, and a cloud machine takes smaller batches: which
-    // files a unit holds differs, how they run does not.
+    // by the checked-in one, and a cloud machine runs one batch at a time:
+    // which files a unit holds differs, how they run does not.
     expect(
       line,
       'dart $here '

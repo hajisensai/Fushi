@@ -21,6 +21,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_file_shards.dart';
@@ -51,6 +52,94 @@ Map<String, int> readSuiteTimings(File file) {
     for (final MapEntry<String, Object?> e in suites.entries)
       if (e.value is int) e.key: e.value! as int,
   };
+}
+
+/// Green runs of a suite its time is the median of. A runner can be slow for
+/// one of them, or have one suite beside another that takes the processor:
+/// 2026-12-31 the same suite took 137 to 696 s in nine runs.
+const int kSuiteTimingRuns = 3;
+
+/// The key of the last [kSuiteTimingRuns] measured times, beside `suites`.
+const String _kRecentKey = 'recent';
+
+/// The last measured times of every suite, oldest first. A suite of a table
+/// that does not say has the one in `suites`.
+Map<String, List<int>> readRecentTimings(File file) {
+  final Map<String, List<int>> recent = <String, List<int>>{
+    for (final MapEntry<String, int> e in readSuiteTimings(file).entries)
+      e.key: <int>[e.value],
+  };
+  if (!file.existsSync()) return recent;
+  final Object? decoded = jsonDecode(file.readAsStringSync());
+  final Object? runs = decoded is Map ? decoded[_kRecentKey] : null;
+  if (runs is! Map<String, Object?>) return recent;
+  for (final MapEntry<String, Object?> e in runs.entries) {
+    final Object? times = e.value;
+    if (times is List<Object?> &&
+        times.isNotEmpty &&
+        times.every((Object? t) => t is int) &&
+        recent.containsKey(e.key)) {
+      recent[e.key] = times.cast<int>();
+    }
+  }
+  return recent;
+}
+
+/// [recent] with the suites measured now: [durations] of those in [green].
+/// A suite with a failed test is not measured, unless nothing is known of it: a
+/// test that hangs until its time limit made one suite weigh 41 minutes, which
+/// then had a shard for itself in which it took one (2026-12-31).
+void addSuiteTimings(
+  Map<String, List<int>> recent,
+  Map<String, int> durations, {
+  required Set<String> green,
+}) {
+  for (final MapEntry<String, int> e in durations.entries) {
+    final List<int>? before = recent[e.key];
+    if (before != null && !green.contains(e.key)) continue;
+    final List<int> now = <int>[...?before, roundSuiteTiming(e.value)];
+    recent[e.key] = now.sublist(math.max(0, now.length - kSuiteTimingRuns));
+  }
+}
+
+/// The table's time of a suite: the median of its last [times], the greater
+/// one of two.
+int medianSuiteTiming(List<int> times) =>
+    (times.toList()..sort())[times.length ~/ 2];
+
+/// The suites of one event stream in which no test failed, read like
+/// [suiteDurationsFromEvents].
+Set<String> greenSuitesFromEvents(
+  Iterable<Map<String, Object?>> events,
+  Set<String> knownSuites,
+) {
+  final Map<int, String?> suites = <int, String?>{};
+  final Map<int, String?> tests = <int, String?>{};
+  final Set<String> seen = <String>{};
+  final Set<String> red = <String>{};
+  for (final Map<String, Object?> event in events) {
+    switch (event) {
+      case {'type': 'start'}:
+        suites.clear();
+        tests.clear();
+      case {
+        'type': 'suite',
+        'suite': {'id': final int id, 'path': final String path},
+      }:
+        suites[id] = matchKnownSuite(path, knownSuites);
+      case {
+        'type': 'testStart',
+        'test': {'id': final int id, 'suiteID': final int suite},
+      }:
+        tests[id] = suites[suite];
+      case {'type': 'testDone', 'testID': final int id}:
+        final String? suite = tests[id];
+        if (suite == null) continue;
+        seen.add(suite);
+        if (event['result'] != 'success') red.add(suite);
+    }
+  }
+  return seen.difference(red);
 }
 
 /// The key of the tests the hosted shards skip, beside `suites`.
@@ -115,11 +204,13 @@ Map<String, Set<String>> suiteSkipsFromEvents(
 }
 
 /// Writes [timings] sorted by path, one suite per line (diff-friendly);
-/// [hostedSkips] ([readHostedSkips]) likewise, the suites that skip something.
+/// [hostedSkips] ([readHostedSkips]) likewise, the suites that skip something,
+/// and [recent] ([readRecentTimings]), those with more than one time.
 void writeSuiteTimings(
   File file,
   Map<String, int> timings, {
   Map<String, Set<String>>? hostedSkips,
+  Map<String, List<int>> recent = const <String, List<int>>{},
 }) {
   final List<String> paths = timings.keys.toList()..sort();
   final StringBuffer out = StringBuffer('{\n  "suites": {\n');
@@ -127,23 +218,31 @@ void writeSuiteTimings(
     final String comma = i == paths.length - 1 ? '' : ',';
     out.writeln('    ${jsonEncode(paths[i])}: ${timings[paths[i]]}$comma');
   }
-  if (hostedSkips == null) {
-    out.write('  }\n}\n');
-  } else {
-    final List<String> skipping = <String>[
-      for (final MapEntry<String, Set<String>> e in hostedSkips.entries)
-        if (e.value.isNotEmpty) e.key,
-    ]..sort();
-    out.write('  },\n  "$_kHostedSkipsKey": {');
-    for (int i = 0; i < skipping.length; i++) {
-      final List<String> names = hostedSkips[skipping[i]]!.toList()..sort();
+  out.write('  }');
+  void section(String key, Map<String, List<Object>> of) {
+    final List<String> keys = of.keys.toList()..sort();
+    out.write(',\n  "$key": {');
+    for (int i = 0; i < keys.length; i++) {
       out.write(
-        '${i == 0 ? '' : ','}\n    ${jsonEncode(skipping[i])}: '
-        '${jsonEncode(names)}',
+        '${i == 0 ? '' : ','}\n    ${jsonEncode(keys[i])}: '
+        '${jsonEncode(of[keys[i]])}',
       );
     }
-    out.write('\n  }\n}\n');
+    out.write('\n  }');
   }
+
+  if (hostedSkips != null) {
+    section(_kHostedSkipsKey, <String, List<Object>>{
+      for (final MapEntry<String, Set<String>> e in hostedSkips.entries)
+        if (e.value.isNotEmpty) e.key: e.value.toList()..sort(),
+    });
+  }
+  final Map<String, List<Object>> several = <String, List<Object>>{
+    for (final MapEntry<String, List<int>> e in recent.entries)
+      if (e.value.length > 1) e.key: e.value,
+  };
+  if (several.isNotEmpty) section(_kRecentKey, several);
+  out.write('\n}\n');
   file.writeAsStringSync(out.toString());
 }
 
