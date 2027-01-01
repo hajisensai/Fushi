@@ -17,10 +17,12 @@ class _Server implements MediaServerBookGateway {
   final Map<String, MediaServerBookState> states =
       <String, MediaServerBookState>{};
   final List<MediaServerBookWrite> writes = <MediaServerBookWrite>[];
-  List<RemoteAudioTrack> tracks = const <RemoteAudioTrack>[];
+  List<RemoteAudioTrack>? tracks = const <RemoteAudioTrack>[];
   bool offline = false;
+  bool signInRevoked = false;
   bool readOnly = false;
   int reads = 0;
+  int requests = 0;
 
   /// 在写请求发出前插一脚（模拟判定之后本机又读了几页）。
   Future<void> Function()? beforeRead;
@@ -34,7 +36,9 @@ class _Server implements MediaServerBookGateway {
       );
 
   void _net() {
+    requests++;
     if (offline) throw const SocketException('offline');
+    if (signInRevoked) throw const MediaServerSignInRejected('401');
   }
 
   @override
@@ -61,7 +65,7 @@ class _Server implements MediaServerBookGateway {
   }
 
   @override
-  Future<List<RemoteAudioTrack>> audioTracks(String itemId) async {
+  Future<List<RemoteAudioTrack>?> audioTracks(String itemId) async {
     _net();
     return tracks;
   }
@@ -252,16 +256,54 @@ void main() {
       expect(await pageOf(uid), 12);
     });
 
-    test('读到最后一页 → 标已读；服务器手动标已读 → 本机到最后一页', () async {
+    test('读到最后一页 → 标已读', () async {
       final String uid = await addBook('m', count: 10);
       await read(uid, 9, _t0 - 5000);
       await cycle();
       expect(server.states['item-m']!.played, isTrue);
+    });
 
-      final String other = await addBook('n', count: 10);
-      server.put('item-n', 0, _t0 - 10, played: true);
+    Future<DateTime?> completedAt(String key) async =>
+        (await db.getEpubBook(key))?.completedAt;
+
+    test('服务器上「标为已播放」→ 只补读完标记，位置留在原处，也不把旧位置推回去', () async {
+      final String uid = await addBook('m');
+      await read(uid, 41, _t0 - 5000);
       await cycle();
-      expect(await pageOf(other), 9);
+      server.writes.clear();
+      server.put('item-m', 0, _t0 - 10, played: true);
+      await cycle();
+      expect(await pageOf(uid), 41);
+      expect(await completedAt('m'), isNotNull);
+      expect(server.writes, isEmpty);
+      // 本机取消读完标记之后，服务器那边没再动过就不再标回来。
+      await db.setEpubBookCompleted('m', null);
+      await cycle();
+      expect(await completedAt('m'), isNull);
+      // 接着读（重读）照常推。
+      now = _t0 + 60000;
+      await read(uid, 42, _t0 + 1000);
+      expect((await cycle()).pushed, 1);
+      expect(server.states['item-m']!.ticks, 42 * 10000);
+      expect(await pageOf(uid), 42);
+    });
+
+    test('没读过的书在服务器上已读 → 只标读完，本机仍没有位置', () async {
+      final String uid = await addBook('m', count: 10);
+      server.put('item-m', 0, _t0 - 10, played: true);
+      await cycle();
+      expect(await pageOf(uid), isNull);
+      expect(await completedAt('m'), isNotNull);
+      expect(server.writes, isEmpty);
+    });
+
+    test('标记之后本机才读的是重读 → 位置照常推，不标读完', () async {
+      final String uid = await addBook('m');
+      server.put('item-m', 0, _t0 - 90000, played: true);
+      await read(uid, 41, _t0 - 10);
+      expect((await cycle()).pushed, 1);
+      expect(await pageOf(uid), 41);
+      expect(await completedAt('m'), isNull);
     });
 
     test('从没对过、本机停在开头（开书时服务器没答上来）→ 一律采用服务器的位置', () async {
@@ -383,6 +425,42 @@ void main() {
     expect(await sync.dirtyKeys(), isEmpty, reason: '缺的那条不反复报');
   });
 
+  test('登录凭据被拒 → 只报一次，停到接口实例换掉（重新登录）再补传', () async {
+    final String uid = await addBook('m');
+    await read(uid, 12, _t0 - 5000);
+    server.signInRevoked = true;
+    final MediaServerBookSyncReport first = await cycle();
+    expect(first.signInRejected, <String>['acc']);
+    expect(first.pending, isFalse, reason: '再试多少次都一样');
+    final int requests = server.requests;
+    expect((await cycle()).signInRejected, isEmpty);
+    expect(await sync.dirtyKeys(), isEmpty);
+    expect((server.requests, errors.length), (requests, 1));
+
+    server = _Server()..states.addAll(server.states);
+    expect(await sync.dirtyKeys(), <String>{'epub:$uid'});
+    expect((await cycle()).pushed, 1);
+    expect(server.states['item-m']!.ticks, 12 * 10000);
+  });
+
+  test('条目在服务器上找不到了 → 报一次书名，重启后不再报；回来了接着同步', () async {
+    final String uid = await addBook('m');
+    await read(uid, 12, _t0 - 5000);
+    await cycle();
+    final MediaServerBookState held = server.states.remove('item-m')!;
+    expect((await cycle()).goneTitles, <String>['m']);
+    expect((await cycle()).goneTitles, isEmpty);
+    sync = newSync();
+    expect((await cycle()).goneTitles, isEmpty);
+
+    await read(uid, 20, _t0 - 1000);
+    server.states['item-m'] = held;
+    expect((await cycle()).pushed, 1);
+    expect(server.states['item-m']!.ticks, 20 * 10000);
+    server.states.remove('item-m');
+    expect((await cycle()).goneTitles, <String>['m'], reason: '又没了是新的一次');
+  });
+
   group('有声书', () {
     const List<RemoteAudioTrack> tracks = <RemoteAudioTrack>[
       RemoteAudioTrack(ino: 't1', startOffsetMs: 0, durationMs: 60000),
@@ -431,6 +509,43 @@ void main() {
       server.put('t1', 30000 * 10000, now);
       expect((await cycle()).adopted, 1);
       expect((await store.position(key)).positionMs, 30000);
+    });
+
+    test('文件夹里的文件改了名（条目 id 变了）→ 认出来，接着同步', () async {
+      final String key = await addAudiobook();
+      final AudiobookStateStore store = AudiobookStateStore(db);
+      await store.recordLocalPosition(key, 70000);
+      now = DateTime.now().millisecondsSinceEpoch + 1000;
+      await cycle();
+      server
+        ..states.clear()
+        ..tracks = const <RemoteAudioTrack>[
+          RemoteAudioTrack(ino: 'n1', startOffsetMs: 0, durationMs: 60000),
+          RemoteAudioTrack(ino: 'n2', startOffsetMs: 60000, durationMs: 90000),
+        ]
+        ..put('n1', 0, 0)
+        ..put('n2', 20000 * 10000, now + 1000);
+      now += 2000;
+      final MediaServerBookSyncReport report = await cycle();
+      expect(report.adopted, 1);
+      expect(report.goneTitles, isEmpty);
+      expect((await store.position(key)).positionMs, 80000);
+    });
+
+    test('文件换成了别的（时长对不上）/ 文件夹没了 → 报找不到', () async {
+      await addAudiobook();
+      await cycle();
+      server
+        ..states.clear()
+        ..tracks = const <RemoteAudioTrack>[
+          RemoteAudioTrack(ino: 'n1', startOffsetMs: 0, durationMs: 50000),
+          RemoteAudioTrack(ino: 'n2', startOffsetMs: 50000, durationMs: 90000),
+        ]
+        ..put('n1', 0, 0)
+        ..put('n2', 0, 0);
+      expect((await cycle()).goneTitles, <String>['A']);
+      server.tracks = null;
+      expect((await cycle()).goneTitles, isEmpty);
     });
 
     test('正在播：不拉，留到下一轮；停了再拉', () async {

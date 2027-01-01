@@ -129,6 +129,15 @@ void main() {
     });
   });
 
+  test('页面走了就不再监听回到前台（provider 随页面释放）', () {
+    for (final UserMediaServersDomain d in UserMediaServersDomain.values) {
+      expect(
+        userMediaServersAvailableProvider(d),
+        isA<AutoDisposeProvider<bool>>(),
+      );
+    }
+  });
+
   group('userMediaServerRows', () {
     testWidgets('书：可用 Kavita + 已登录 ABS + Jellyfin；漫画没有 ABS', (
       WidgetTester tester,

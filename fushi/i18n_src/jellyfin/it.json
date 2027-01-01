@@ -1,6 +1,9 @@
 {
   "jellyfin_auto_list_hint": "Disattivato: aprire la pagina video non invia alcuna richiesta al server multimediale; tira per aggiornare nella videoteca per elencare manualmente. Consigliato per server molto grandi, dove l'enumerazione automatica sembra scraping e può far scattare il rilevamento abusi.",
   "jellyfin_auto_list_title": "Elenca gli elementi all'apertura di Video",
+  "jellyfin_book_sync_gone_many": "“$title” and others ($n in total) can no longer be found on the Jellyfin server (renamed, moved or deleted). Their progress no longer syncs.",
+  "jellyfin_book_sync_gone_one": "“$title” can no longer be found on the Jellyfin server (renamed, moved or deleted). Its progress no longer syncs.",
+  "jellyfin_book_sync_sign_in_expired": "Reading progress is no longer syncing with $server: the sign-in has expired. Sign in again in settings.",
   "jellyfin_host_lookup_hint": "Questo dispositivo non è riuscito a risolvere il nome host. Android e iOS non risolvono i nomi .local o i nomi dei computer Windows; usa invece l'indirizzo IP del server (ad esempio http://192.168.1.10:8096).",
   "jellyfin_libraries_hint": "Non selezionare nulla elenca tutte le librerie video. Limitarsi alle librerie che guardi davvero evita che server enormi vengano enumerati per intero.",
   "jellyfin_libraries_load_failed": "Impossibile caricare l'elenco delle librerie",

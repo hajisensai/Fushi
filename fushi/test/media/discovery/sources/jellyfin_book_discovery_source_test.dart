@@ -416,6 +416,7 @@ void main() {
     late FushiDatabase db;
     late PreferencesRepository prefs;
     late int changes;
+    DateTime clock = DateTime(2027);
     JellyfinBookServers? servers;
 
     setUp(() async {
@@ -436,6 +437,7 @@ void main() {
       prefs: prefs.core,
       onChanged: () => changes++,
       clientFactory: () => MockClient(server._handle),
+      now: () => clock,
     );
 
     int probes() =>
@@ -502,6 +504,21 @@ void main() {
       server.hasBooks = false;
       await list.recheck();
       expect((list.servers.length, changes), (0, 2));
+    });
+
+    test('回到前台：一分钟内不重问', () async {
+      await SyncRepository(
+        db,
+      ).setJellyfinServers(<JellyfinServerConfig>[_config]);
+      final JellyfinBookServers list = open();
+      await pumpEventQueue();
+      expect(probes(), 1);
+      await list.recheckOnResume();
+      expect(probes(), 1, reason: '刚问过');
+      clock = clock.add(kJellyfinBookRecheckInterval);
+      await list.recheckOnResume();
+      await list.recheckOnResume();
+      expect(probes(), 2);
     });
 
     test('问不到的照列，不让有书的服务器凭空消失', () async {

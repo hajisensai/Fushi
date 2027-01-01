@@ -25,10 +25,12 @@ class _Server implements MediaServerBookGateway {
 
   /// 非空时读请求等它。
   Completer<void>? gate;
+  Exception? failure;
 
   @override
   Future<Map<String, MediaServerBookState>> readStates(List<String> ids) async {
     await gate?.future;
+    if (failure case final Exception e) throw e;
     return <String, MediaServerBookState>{
       for (final String id in ids) id: state,
     };
@@ -41,7 +43,7 @@ class _Server implements MediaServerBookGateway {
   }
 
   @override
-  Future<List<RemoteAudioTrack>> audioTracks(String itemId) async =>
+  Future<List<RemoteAudioTrack>?> audioTracks(String itemId) async =>
       const <RemoteAudioTrack>[];
 }
 
@@ -54,11 +56,13 @@ void main() {
   late ReaderProgressStore store;
   late String uid;
   late MediaServerBookLink link;
+  late List<MediaServerBookSyncNotice> notices;
 
   setUp(() async {
     db = await openLoadedMemoryDb();
     final PreferencesRepository prefs = await openMemoryPrefs(db: db);
     server = _Server();
+    notices = <MediaServerBookSyncNotice>[];
     store = ReaderProgressStore(db);
     await db.insertEpubBook(
       EpubBooksCompanion.insert(
@@ -88,6 +92,7 @@ void main() {
       jellyfin: JellyfinAccountApis(prefs.core),
       isPlaying: (_) => false,
       seekPlaying: (_, __) async => false,
+      onNotice: notices.add,
       gatewayFor: (_) => server,
     )..start();
     addTearDown(service.close);
@@ -124,6 +129,14 @@ void main() {
     final Future<ReaderProgressLanding> landing = store.landings.first;
     service.refreshClaimed(link);
     expect((await landing).position.sectionIndex, 60);
+  });
+
+  test('登录失效只提示一次', () async {
+    await claim();
+    server.failure = const MediaServerSignInRejected('401');
+    await service.sweep();
+    await service.sweep();
+    expect(notices.single, isA<MediaServerBookSignInExpired>());
   });
 
   test('服务关掉之后开书不再问它', () async {
