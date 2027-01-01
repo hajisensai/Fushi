@@ -1564,15 +1564,21 @@ class AppModel
 
   /// 在本进程的复习库上直接写；新卡落库后交给复习的自动重排（独立开关，默认关）。
   late final SrsNoteWriter _localSrsNoteWriter = LocalSrsNoteWriter(
-    onMined: (SrsMiner miner, AnkiSettings settings, String deckName) =>
-        (_srsAutoReposition ??= _createSrsAutoReposition()).notifyMined(
-          miner,
-          settings,
-          deckName,
-        ),
+    onMined: (SrsMiner miner, AnkiSettings settings, String deckName) {
+      // 卡已经落库；正在退出就不再排队（漏掉的这次由下一批补上），不让制卡因此报失败。
+      if (_processLifetime.isClosed) return;
+      _srsAutoRepositionSlot
+          .obtain(_processLifetime, _createSrsAutoReposition)
+          .notifyMined(miner, settings, deckName);
+    },
   );
 
-  SrsAutoRepositioner? _srsAutoReposition;
+  /// 到期时才按库现取制卡器，不握某一代连接，所以是进程级的。
+  final OwnedSlot<SrsAutoRepositioner> _srsAutoRepositionSlot =
+      OwnedSlot<SrsAutoRepositioner>(
+        'srsAutoReposition',
+        (SrsAutoRepositioner repositioner) => repositioner.dispose(),
+      );
 
   SrsAutoRepositioner _createSrsAutoReposition() => SrsAutoRepositioner(
     resolveMiner: srsRelayMiner,
@@ -6899,7 +6905,6 @@ class AppModel
     // dispose 是同步的，只能投递出去。这里不是关连接（与改造前一致）：连接、它名下的后台
     // 工作、与它同寿命的 SRS 存储都留给持有方——生产退出链此前已经 closeDatabase 整代关完
     // （这里就是空操作），测试 seam 接的连接归测试。下面只剩进程级的常驻服务。
-    _srsAutoReposition?.dispose();
     unawaited(_session?.detach());
     unawaited(_processLifetime.close());
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、
