@@ -66,8 +66,8 @@ extension _VideoStudyStats on _VideoFushiPageState {
   Widget _buildVideoStatisticsPanel() {
     return ReaderStatisticsSheet(
       media: ReaderStatsMedia.video,
-      showHeader: false,
-      bookTitle: _title ?? '',
+      // 面板是页内浮层，没有自己的路由可退。
+      onClose: _hideVideoSidePanel,
       sessionTotals: _videoStudySessionTotals,
       loadBookTotals: _loadVideoStatTotals,
       playbackSpeed: () => _playbackSpeed,

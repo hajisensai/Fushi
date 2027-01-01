@@ -168,7 +168,6 @@
  "lib/src/reader/reader_desktop_chrome.dart": 1,
  "lib/src/reader/reader_gallery_page.dart": 14,
  "lib/src/reader/reader_settings_side_dialog.dart": 2,
- "lib/src/reader/reader_statistics_sheet.dart": 12,
  "lib/src/reader/reader_status_footer.dart": 2,
  "lib/src/settings/master_detail_settings_sheet.dart": 1,
  "lib/src/settings/port_kill_confirm.dart": 1,

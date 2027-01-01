@@ -3740,9 +3740,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  /// 顶部工具栏「统计」：右侧侧栏「书内统计」——实时秒表 + 暂停键 / 本次字数与
-  /// 字时 / 阅读位置（本章、全书进度条）/ 今天（时长、字数、查词、制卡）/ 本书累计 /
-  /// 预计读完 / 打开完整记录。
+  /// 顶部工具栏「统计」：右侧侧栏「统计」——实时秒表 + 暂停键 / 本次字数与
+  /// 字时 / 阅读位置（本章、全书进度与还需时间）/ 今日（时长、字数、查词、制卡）/
+  /// 近 7 天 / 本书累计 / 打开完整记录。
   ///
   /// 此前是 640px 居中对话框并经 `_studyClock.whilePaused` 停表（BUG-2208：弹层压着
   /// 正文不算阅读）。侧栏不遮正文、正文照常可读，故**不停表**——样稿要的就是一块
@@ -3755,7 +3755,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 统计侧板内容（[_openReaderPanel] 的 statistics 种类）。
   Widget _buildStatisticsSheet() {
     return ReaderStatisticsSheet(
-      bookTitle: _session.book?.title ?? '',
       sessionTotals: _studyClock.sessionTotals,
       loadBookTotals: _loadReaderBookStatTotals,
       progress: () => (

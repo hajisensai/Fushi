@@ -13256,7 +13256,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.ocrFrame:
         return t.video_control_ocr_frame;
       case VideoControlItem.statistics:
-        return t.video_stats_title;
+        return t.media_stats_title;
       // 文案是「按下去会怎样」（同小说计时键）。
       case VideoControlItem.studyTimer:
         return _studyClockManualPaused.value

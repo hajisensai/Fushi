@@ -100,17 +100,17 @@ void main() {
 
         // I → 统计浮层，Esc 关。
         await key(tester, LogicalKeyboardKey.keyI);
-        final Finder statsClose = find.byKey(
-          const ValueKey<String>('fushi_reader_stats_close'),
+        final Finder stats = find.byKey(
+          const ValueKey<String>('fushi_reader_stats_hero'),
         );
         expect(
-          await waitFor(tester, statsClose),
+          await waitFor(tester, stats),
           isTrue,
           reason: 'I must open the statistics dialog',
         );
         await key(tester, LogicalKeyboardKey.escape);
         await pumpFor(tester, 4);
-        expect(statsClose, findsNothing);
+        expect(stats, findsNothing);
 
         // Ctrl+F → 导航抽屉贴左。
         await key(tester, LogicalKeyboardKey.keyF, ctrl: true);
