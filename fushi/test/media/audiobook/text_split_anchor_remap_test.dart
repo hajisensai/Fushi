@@ -13,7 +13,13 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
 import 'package:fushi_engine/media/audiobook/text_split_anchor_remap.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar.dart';
+import 'package:fushi_engine/tts/cast/cast_first_person.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:test/test.dart';
 
 const String _title = '换写法的书';
@@ -42,11 +48,13 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('txt_split_');
     EpubStorage.debugBaseDirectoryOverride = tmp.path;
+    enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
   });
   tearDown(() async {
     await db.close();
     EpubStorage.debugBaseDirectoryOverride = null;
+    enginePaths = const UninstalledEnginePaths();
     tmp.deleteSync(recursive: true);
   });
 
@@ -73,6 +81,13 @@ void main() {
       rootRegistry.localPathOrEmpty(row.extractDir);
   void lose(EpubBookRow row) =>
       Directory(dirOf(row)).deleteSync(recursive: true);
+
+  /// 第 [section] 章的文件名。
+  String hrefOf(EpubBookRow row, int section) =>
+      EpubParser.parseFromExtracted(dirOf(row)).chapters[section].href;
+
+  Future<Directory> castDir() =>
+      enginePaths.areaDirectory(EngineStorageArea.ttsCast);
 
   /// 标记句在哪一章、章内第几个学习单位、第几个可匹配字符。
   ({int section, int study, int matchable}) markerIn(EpubBookRow row) {
@@ -164,7 +179,9 @@ void main() {
       AudioCuesCompanion cue(int index, String fragment) =>
           AudioCuesCompanion.insert(
             bookKey: old.bookKey,
-            chapterHref: 'c',
+            chapterHref: index == 2
+                ? 'srt://default'
+                : hrefOf(old, was.section),
             sentenceIndex: index,
             textFragmentId: fragment,
             cueText: _marker,
@@ -182,7 +199,43 @@ void main() {
           ),
         ),
         cue(1, ''),
+        cue(2, ''),
       ]);
+      final TtsCastStore casts = TtsCastStore(await castDir());
+      final SeriesCastStore series = SeriesCastStore(await castDir());
+      CastAvatar avatar() =>
+          CastAvatar(file: 'a.png', book: old.bookKey, section: was.section);
+      await casts.save(
+        old.bookKey,
+        TtsCast(
+          lines: <String, TtsCastLine>{
+            ttsLineKey(was.section, was.matchable): const TtsCastLine(
+              speaker: '小林',
+              source: TtsCastSource.user,
+            ),
+          },
+          pov: <int, List<TtsCastPov>>{
+            was.section: const <TtsCastPov>[TtsCastPov(name: '小林')],
+          },
+          leads: <int, List<String>>{
+            was.section: <String>['小林'],
+          },
+          avatars: <String, List<CastAvatar>>{
+            '小林': <CastAvatar>[avatar()],
+          },
+          annotatedSections: <int>{
+            for (int s = 0; s < old.chapterCount; s++) s,
+          },
+        ),
+      );
+      await series.update('系列', (SeriesCastProfile profile) {
+        addCastAvatar(profile.voices.avatars, '小林', avatar());
+        addCastAvatar(
+          profile.voices.avatars,
+          '别的书',
+          CastAvatar(file: 'b.png', book: 'other', section: was.section),
+        );
+      });
       await db.setTtsResumePoint(
         bookKey: old.bookKey,
         section: was.section,
@@ -236,7 +289,30 @@ void main() {
       ))!;
       expect((resume.section, resume.matchStart), (at.section, at.matchable));
       expect((resume.offsetMs, resume.updatedAt), (300, heard.updatedAt));
+      expect(cues.first.chapterHref, hrefOf(now, at.section));
+      expect(
+        cues[1].chapterHref,
+        anyOf(<Matcher>[
+          for (int s = 0; s < now.chapterCount; s++) equals(hrefOf(now, s)),
+        ]),
+      );
+      expect(cues.last.chapterHref, 'srt://default');
+      expect(cues.map((AudioCueRow c) => c.sentenceIndex), <int>[0, 1, 2]);
       expect(cues.last.textFragmentId, isEmpty);
+
+      final TtsCast cast = await casts.load(old.bookKey);
+      expect(cast.lines.keys, <String>[ttsLineKey(at.section, at.matchable)]);
+      expect(cast.speakerOf(at.section, at.matchable), '小林');
+      expect(cast.narratorsOf(at.section).single.name, '小林');
+      expect(cast.leads[at.section], <String>['小林']);
+      expect(cast.annotatedSections, <int>{
+        for (int s = 0; s < now.chapterCount; s++) s,
+      });
+      final int start = cast.avatars['小林']!.single.section;
+      expect(start, lessThanOrEqualTo(at.section));
+      final CastAvatars shared = (await series.load('系列')).voices.avatars;
+      expect(shared['小林']!.single.section, start);
+      expect(shared['别的书']!.single.section, was.section);
       expect(await db.audioCueVersion(old.bookKey), isNot(version));
     });
   }
@@ -488,6 +564,19 @@ void main() {
             audioFileIndex: 0,
           ),
         ]);
+        final TtsCastStore casts = TtsCastStore(await castDir());
+        final String line = ttsLineKey(was.section, was.matchable);
+        await casts.save(
+          old.bookKey,
+          TtsCast(
+            lines: <String, TtsCastLine>{
+              line: const TtsCastLine(
+                speaker: '小林',
+                source: TtsCastSource.user,
+              ),
+            },
+          ),
+        );
         lose(old);
         // 换目录失败：书目录的位置被一个文件占着。
         final File blocker = File(dirOf(old));
@@ -518,6 +607,7 @@ void main() {
           throwsA(isA<Exception>()),
         );
         expect(await snapshot(), before);
+        expect((await casts.load(old.bookKey)).lines.keys, <String>[line]);
         expect(Directory(dirOf(old)).existsSync(), isFalse);
         expect(
           tmp.listSync().whereType<Directory>().where(
@@ -536,7 +626,44 @@ void main() {
         final ({int section, int study, int matchable}) at = markerIn(now);
         final ReaderPosition pos = (await store.findByBookUid(old.uid))!;
         expect((pos.sectionIndex, pos.charOffset), (at.section, at.study));
+        expect((await casts.load(old.bookKey)).lines.keys, <String>[
+          ttsLineKey(at.section, at.matchable),
+        ]);
       });
     }
+  });
+
+  test('选角写坏了（存不下）：整次恢复回滚，再导入一次照样迁对', () async {
+    final EpubBookRow old = await import(_custom);
+    final ({int section, int study, int matchable}) was = markerIn(old);
+    final TtsCastStore casts = TtsCastStore(await castDir());
+    final String line = ttsLineKey(was.section, was.matchable);
+    await casts.save(
+      old.bookKey,
+      TtsCast(
+        lines: <String, TtsCastLine>{
+          line: const TtsCastLine(speaker: '小林', source: TtsCastSource.user),
+        },
+      ),
+    );
+    // 落盘用的临时文件名被一个目录占着。
+    final File saved = (await castDir()).listSync().whereType<File>().single;
+    final Directory blocker = Directory('${saved.path}.tmp')..createSync();
+    lose(old);
+    await expectLater(
+      import(TextChapterRule.automatic),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect((await db.getEpubBook(old.bookKey))!.chapterCount, old.chapterCount);
+    expect(Directory(dirOf(old)).existsSync(), isFalse);
+    expect((await casts.load(old.bookKey)).lines.keys, <String>[line]);
+
+    blocker.deleteSync();
+    final ({int section, int study, int matchable}) at = markerIn(
+      await import(TextChapterRule.automatic),
+    );
+    expect((await casts.load(old.bookKey)).lines.keys, <String>[
+      ttsLineKey(at.section, at.matchable),
+    ]);
   });
 }

@@ -39,6 +39,17 @@ const String kTtsUnknown = '__unknown__';
 
 String ttsLineKey(int section, int matchStart) => '$section:$matchStart';
 
+/// [ttsLineKey] 的逆；不是这个形状的返回 null。
+({int section, int matchStart})? ttsLinePosition(String key) {
+  final List<String> parts = key.split(':');
+  if (parts.length != 2) return null;
+  final int? section = int.tryParse(parts[0]);
+  final int? matchStart = int.tryParse(parts[1]);
+  return section == null || matchStart == null
+      ? null
+      : (section: section, matchStart: matchStart);
+}
+
 /// 没对上正文的一条字幕（[TtsCast.cueLines]）：第几个音频文件、从哪里开始、什么文字。不用字幕的行号：重新匹配会重排
 /// 行号，这三样不变；换了一份字幕、文字或时间对不上时就认不出，不会把旧的说话人安到别的字幕上。
 String ttsCueKey(int audioFileIndex, int startMs, String text) =>
