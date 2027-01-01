@@ -863,9 +863,17 @@ R.sharedMethods = function(C) {
   createWalker: function(rootNode) {
     return R.bodyTextWalker(rootNode || document.body);
   },
+  // 一组行盒里第一个真有面积的；都没有面积时给第一个（折叠 / 不可见的，由调用方按零尺寸处理），
+  // 空列表给 undefined。句子从行首起排时，WebKit 会先报一个留在上一行（上一栏 / 上一页）末尾的
+  // 零宽矩形，拿它当落点会把听书翻到错的页（反馈 AIm4f112jP）。
+  firstPaintedRect: function(rects) {
+    for (var i = 0; i < rects.length; i++) {
+      if (rects[i].width > 0 && rects[i].height > 0) return rects[i];
+    }
+    return rects[0];
+  },
   getRect: function(target) {
-    var rect = target.getClientRects()[0];
-    return rect || target.getBoundingClientRect();
+    return this.firstPaintedRect(target.getClientRects()) || target.getBoundingClientRect();
   },
   // 节点偏移表就是章内文本索引的 offsets（正文没变时重复调用不再走章）。
   buildNodeOffsets: function() {

@@ -2385,6 +2385,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     }).length;
     return sharedRootCount <= 1 ? unit.renderRoot : unit.mediaNode;
   },
+  // items[i] 是不是句末标点：判据与取句共用 fushiSelection.isSentenceDelimiterAt（NO.11 的句点不断）。
+  isSentenceEndItem: function(items, i) {
+    if (this.sentenceDelimiters.indexOf(items[i].char) < 0) return false;
+    var prev = i > 0 ? items[i - 1].char : ' ';
+    var next = i + 1 < items.length ? items[i + 1].char : '';
+    return window.fushiSelection.isSentenceDelimiterAt(prev + items[i].char + next, prev.length);
+  },
   buildSentenceUnits: function(standaloneUnits) {
     var items = this.buildTextItems();
     if (!items.length) return [];
@@ -2423,7 +2430,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       } else if (this.preserveDialogue && (char === '」' || char === '』')) {
         if (dialogueDepth > 0) dialogueDepth -= 1;
         if (dialogueDepth === 0) split = true;
-      } else if (this.sentenceDelimiters.indexOf(char) >= 0 && (!this.preserveDialogue || dialogueDepth === 0)) {
+      } else if (this.isSentenceEndItem(items, i) && (!this.preserveDialogue || dialogueDepth === 0)) {
         split = true;
       } else if (!this.preserveDialogue && segmenterBoundaries && segmenterBoundaries.has(i + 1)) {
         split = true;

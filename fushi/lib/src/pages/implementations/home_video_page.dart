@@ -12267,7 +12267,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUid: row.bookUid,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('HomeVideoPage.deleteLocalCopy', e, stack);
       if (mounted) {
         FushiToast.show(

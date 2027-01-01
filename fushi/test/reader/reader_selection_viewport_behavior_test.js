@@ -564,8 +564,14 @@ for (const writingMode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
     }
   }
 }
+// VN 断句的句末判据在 fushiSelection 上；夹具的 selection 是替身，把真方法接上去。
+function withSentenceRule(f) {
+  f.selection.sentenceDelimiters = '。！？.!?।॥';
+  f.selection.isSentenceDelimiterAt = f.fn('selection', 'isSentenceDelimiterAt');
+  return f;
+}
 test('VN mode_vn.js sentenceDelimiters splits Devanagari danda (। / ॥) sentences', () => {
-  const f = fixture();
+  const f = withSentenceRule(fixture());
   const delimMatch = sources.vn.match(/sentenceDelimiters:\s*'([^']*)'/);
   assert(delimMatch, 'missing sentenceDelimiters in mode_vn.js');
   const text = 'यह पहला वाक्य है। दूसरा वाक्य॥ तीसरा वाक्य।';
@@ -577,6 +583,7 @@ test('VN mode_vn.js sentenceDelimiters splits Devanagari danda (। / ॥) sente
   const emitted = [];
   const vnHost = {
     sentenceDelimiters: delimMatch[1],
+    isSentenceEndItem: f.fn('vn', 'isSentenceEndItem'),
     preserveDialogue: true,
     buildTextItems: () => items,
     sentenceSegmenterBoundaryIndexes: () => null,
@@ -596,5 +603,38 @@ test('VN mode_vn.js sentenceDelimiters splits Devanagari danda (। / ॥) sente
     'तीसरा वाक्य।',
   ]);
   assert.deepEqual(emitted, units);
+});
+// 反馈 -0EmSzVTaa：单句模式把「NO.11」从句点处断成两屏。
+test('VN sentence units keep NO.11 whole', () => {
+  const f = withSentenceRule(fixture());
+  const items = Array.from('これはNO.11の部屋。次。').map((char, idx) => ({
+    char,
+    chapterRawStart: idx,
+    chapterRawEnd: idx + 1,
+  }));
+  const units = [];
+  f.fn('vn', 'buildSentenceUnits').call({
+    sentenceDelimiters: '。！？.!?।॥',
+    isSentenceEndItem: f.fn('vn', 'isSentenceEndItem'),
+    preserveDialogue: true,
+    buildTextItems: () => items,
+    sentenceSegmenterBoundaryIndexes: () => null,
+    pushSentenceUnit: (_, all, start, end) => {
+      if (end > start) units.push(all.slice(start, end).map((x) => x.char).join(''));
+    },
+  }, []);
+  assert.deepEqual(units, ['これはNO.11の部屋。', '次。']);
+});
+// 反馈 AIm4f112jP：句首在行首时 WebKit 先报一个留在上一行末尾的零宽矩形，不能拿它当落点。
+test('getRect skips the empty rect left on the previous line', () => {
+  const f = fixture();
+  const core = {firstPaintedRect: f.fn('pagination', 'firstPaintedRect')};
+  const getRect = f.fn('pagination', 'getRect');
+  const empty = {left: 900, top: 10, width: 0, height: 20};
+  const real = {left: 1000, top: 10, width: 300, height: 20};
+  const range = (rects) => ({getClientRects: () => rects, getBoundingClientRect: () => 'box'});
+  assert.equal(getRect.call(core, range([empty, real])), real);
+  assert.equal(getRect.call(core, range([empty])), empty);
+  assert.equal(getRect.call(core, range([])), 'box');
 });
 console.log(`all assertions passed (${count} scenarios)`);

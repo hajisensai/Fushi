@@ -124,13 +124,13 @@ const MusicMixPlan _plan = MusicMixPlan(
   keepTail: false,
 );
 
-Future<void> _settle() async {
-  for (int i = 0; i < 10; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-}
+/// 分析服务、选点与输出后端都是内存假体：冲干净事件队列就是落定，没有要等的真实 IO。
+Future<void> _settle() => pumpEventQueue();
 
 void main() {
+  // 面板文案读界面语言。
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _Backend backend;
   late _FakeService service;
   late MusicPlayerEngine engine;

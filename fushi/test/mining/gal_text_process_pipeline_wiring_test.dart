@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_text_process.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 文本处理管线接进 galgame hook 链路的**接线**守卫。
@@ -164,14 +165,9 @@ void main() {
       reason: '管线只作用于已通过线程判据的行——线程目录/预览要看引擎原样吐出来的串',
     );
 
-    final int helperAt = src.indexOf(
-      'TexthookerLineEntry? _appendSelectedThreadLine(',
-    );
-    expect(helperAt, greaterThanOrEqualTo(0));
-    final String helper = src.substring(
-      helperAt,
-      src.indexOf('bool _recoverHistoryLine(', helperAt),
-    );
+    final String helper = DartSource.file(
+      controller.path,
+    ).bodyCode('_appendSelectedThreadLine', owner: 'GalHookSessionController');
     final int processAt = helper.indexOf(
       '_processSelectedThreadText(line.text)',
     );

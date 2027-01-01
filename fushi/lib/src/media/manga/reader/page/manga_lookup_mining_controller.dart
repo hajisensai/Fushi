@@ -532,7 +532,6 @@ final class MangaLookupMiningController {
       if (size == null || !_host.lookupHostAlive) return null;
       final List<Rect> panels = await _miningPanels(pageIndex);
       return computeMangaCropSuggestions(
-        pageIndex: pageIndex,
         pageSize: Size(size.width.toDouble(), size.height.toDouble()),
         panels: panels,
         textRect: textRect,
@@ -541,6 +540,7 @@ final class MangaLookupMiningController {
 
     return AdvancedMiningSections(
       mangaImage: AdvancedMiningMangaImageSection(
+        pageIndex: pageIndex,
         loadPage: loadPage,
         loadSuggestions: loadSuggestions,
         panelModelAvailable: panelModelAvailable,

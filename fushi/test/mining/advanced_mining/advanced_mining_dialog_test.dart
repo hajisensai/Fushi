@@ -194,9 +194,9 @@ void main() {
         host.capabilities(
           deck: host.deck(),
           manga: AdvancedMiningMangaImageSection(
+            pageIndex: 0,
             loadPage: () async => null,
             loadSuggestions: () async => const MangaCropSuggestions(
-              pageIndex: 0,
               pageSize: Size(1200, 800),
               textRect: Rect.fromLTRB(0.08, 0.12, 0.58, 0.38),
               textAreaRect: Rect.fromLTRB(0.03, 0.05, 0.63, 0.45),

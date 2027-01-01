@@ -213,12 +213,23 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
   return (deleted: deleted, failed: failed, localFiles: report);
 }
 
+/// 要删的这一集不是从配对设备下载的副本（[deleteDownloadedPeerVideoCopy] 拒删）。手里的行
+/// 过时就会走到，是要告诉用户的结果，不是程序错误。
+final class VideoNotDownloadedCopyException implements Exception {
+  const VideoNotDownloadedCopyException(this.bookUid);
+
+  final String bookUid;
+
+  @override
+  String toString() => '$bookUid is not a downloaded copy; its file was kept';
+}
+
 /// 「删除本机副本」：删掉 [bookUid] 这一集**从配对设备下载到本机的副本**（行 + 下载下来的
 /// 文件与字幕），对端的原片不碰；合集成员行留着（`removeFromCollections: false`），这一集
 /// 退回远端集。
 ///
 /// 删之前按库里当前这一行重新核对它确实是下载副本（[isDownloadedPeerVideoCopy]），不是就
-/// 抛 [StateError]、一个字节都不动：调用方手里的行可能已经过时，而删错的是用户的原片
+/// 抛 [VideoNotDownloadedCopyException]、一个字节都不动：调用方手里的行可能已经过时，而删错的是用户的原片
 /// （BUG-6294）。这一集已不在库里时删 0 行。
 Future<VideoLibraryDeleteResult> deleteDownloadedPeerVideoCopy({
   required VideoBookRepository repo,
@@ -229,7 +240,7 @@ Future<VideoLibraryDeleteResult> deleteDownloadedPeerVideoCopy({
 }) async {
   final VideoBookRow? current = await repo.getByBookUid(bookUid);
   if (current != null && !isDownloadedPeerVideoCopy(current)) {
-    throw StateError('$bookUid is not a downloaded copy; its file was kept');
+    throw VideoNotDownloadedCopyException(bookUid);
   }
   return deleteVideoBooksWithDecision(
     repo: repo,

@@ -668,6 +668,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
           r'indexOf(needle)',
         ], _textSearch),
       },
+  '../packages/fushi_engine/lib/media/audiobook/text_split_anchor_remap.dart':
+      <String, _Use>{
+        'TextSplitRemapper.cueHref': _Use(<String>[
+          r'indexOf(href)',
+        ], '在旧分章的章名列表里按整串相等找下标，不判路径归属'),
+      },
   '../packages/fushi_engine/lib/epub/epub_parser.dart': <String, _Use>{
     'EpubParser._relHref': _Use(<String>[r'relative(absPath)'], _relativeKey),
     'EpubParser._resolveTocHref': _Use(<String>[

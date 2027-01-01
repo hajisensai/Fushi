@@ -12,6 +12,7 @@ import 'package:fushi/src/sync/remote_cover_cache.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 
+import '../../helpers/pump_real_until.dart';
 import 'fake_media_server_browser.dart';
 
 /// 左栏媒体库缩略图的封面回退（BUG-2602）：库自身没图、或服务器**声称**有图但
@@ -72,7 +73,10 @@ void main() {
         ),
       ),
     );
-    await _settleWithImages(tester);
+    await _settleWithImages(
+      tester,
+      () => browser.fetchedUrls.isNotEmpty && _noPlaceholder(),
+    );
 
     expect(find.byType(ShelfCoverPlaceholder), findsNothing);
     expect(browser.fetchedUrls, <String>['item|s2|primary']);
@@ -89,7 +93,13 @@ void main() {
         ),
       ),
     );
-    await _settleWithImages(tester);
+    await _settleWithImages(
+      tester,
+      () =>
+          browser.fetchedUrls.contains('lib|lib-404') &&
+          browser.fetchedUrls.contains('item|t1|primary') &&
+          _noPlaceholder(),
+    );
 
     expect(browser.fetchedUrls, contains('lib|lib-404'));
     expect(browser.fetchedUrls, contains('item|t1|primary'));
@@ -136,7 +146,18 @@ void main() {
         ),
       ),
     );
-    await _settleWithImages(tester);
+    Finder railEntry(String id) =>
+        find.byKey(ValueKey<String>('media-server-rail-library-$id'));
+    bool shows(String id, Type type) => find
+        .descendant(of: railEntry(id), matching: find.byType(type))
+        .evaluate()
+        .isNotEmpty;
+    await _settleWithImages(
+      tester,
+      () => <String>['lib-nocover', 'lib-404'].every(
+        (String id) => shows(id, Image) && !shows(id, ShelfCoverPlaceholder),
+      ),
+    );
 
     for (final String id in <String>['lib-nocover', 'lib-404']) {
       final Finder entry = find.byKey(
@@ -165,16 +186,23 @@ MediaServerItem _series(String id, {bool hasCover = true}) => MediaServerItem(
   hasCover: hasCover,
 );
 
-/// 让真实的 `RemoteCoverImage` 读盘 / 拉网 / 解码在 FakeAsync 之外跑完（与像素
-/// 预览测试同一套等法）。
-Future<void> _settleWithImages(WidgetTester tester) async {
+bool _noPlaceholder() => find.byType(ShelfCoverPlaceholder).evaluate().isEmpty;
+
+/// 让真实的 `RemoteCoverImage` 读盘 / 拉网 / 解码在 FakeAsync 之外跑，直到 [done]；成立后
+/// 再多转几轮，给「取到却解不出、又换回占位」留出露面的机会。
+Future<void> _settleWithImages(
+  WidgetTester tester,
+  bool Function() done,
+) async {
   await tester.pumpAndSettle();
-  for (int i = 0; i < 10; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 60)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
+  await pumpRealUntil(
+    tester,
+    done,
+    what: '媒体库缩略图落定',
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+    minRounds: 10,
+  );
   await tester.pumpAndSettle();
 }
 

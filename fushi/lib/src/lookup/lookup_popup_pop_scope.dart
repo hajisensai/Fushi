@@ -2,6 +2,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/utils/components/section_visibility.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 查词弹窗开着时，页面级返回（系统返回 / 侧滑 / 根上的「返回上一级」）先关一层弹窗。
 /// 与设计系统无关，不画任何东西。
@@ -36,28 +37,22 @@ class LookupPopupPopScope extends StatefulWidget {
   State<LookupPopupPopScope> createState() => _LookupPopupPopScopeState();
 }
 
-class _LookupPopupPopScopeState extends State<LookupPopupPopScope> {
+class _LookupPopupPopScopeState extends State<LookupPopupPopScope>
+    with StateResourceScope<LookupPopupPopScope> {
   /// 上一次 build 用的判据。
   bool _open = false;
 
   @override
   void initState() {
     super.initState();
-    widget.popup.addListener(_onPopupChanged);
+    listenTo(widget.popup, _onPopupChanged, slot: #popup);
   }
 
   @override
   void didUpdateWidget(LookupPopupPopScope oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.popup, widget.popup)) return;
-    oldWidget.popup.removeListener(_onPopupChanged);
-    widget.popup.addListener(_onPopupChanged);
-  }
-
-  @override
-  void dispose() {
-    widget.popup.removeListener(_onPopupChanged);
-    super.dispose();
+    listenTo(widget.popup, _onPopupChanged, slot: #popup);
   }
 
   void _onPopupChanged() {
