@@ -35,6 +35,7 @@ class TextChapterSection extends StatefulWidget {
   const TextChapterSection({
     required this.path,
     required this.onRuleChanged,
+    this.initialRule = TextChapterRule.automatic,
     this.enabled = true,
     this.preview = previewTextHeadings,
     super.key,
@@ -43,8 +44,12 @@ class TextChapterSection extends StatefulWidget {
   /// 选中的 TXT。
   final String path;
 
-  /// 导入该用的写法；null = 用户选了自定义正则但还不能用（没写 / 写错 / 太慢 /
-  /// 还没验完）。换文件时回到自动。
+  /// 用户还没动过写法时选中的那种：恢复正文丢了的书时是它存着的写法，其余为自动。
+  /// 用户改选之后它再变也不跟。
+  final TextChapterRule initialRule;
+
+  /// 导入该用的写法（起手就是自动时不报，那是调用方的默认）；null = 自定义正则还不能用
+  /// （没写 / 写错 / 太慢 / 还没验完）。换文件时回到 [initialRule]。
   final ValueChanged<TextChapterRule?> onRuleChanged;
   final bool enabled;
   final TextHeadingPreview preview;
@@ -67,23 +72,45 @@ class _TextChapterSectionState extends State<TextChapterSection> {
   _PreviewProblem? _problem;
   bool _expanded = false;
 
+  /// 用户动过写法（[TextChapterSection.initialRule] 不再起作用）。
+  bool _chosen = false;
+
   /// 每次重新识别加一；晚到的旧结果据此丢弃。
   int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_detect(TextChapterRule.automatic));
+    if (widget.initialRule == TextChapterRule.automatic) {
+      unawaited(_detect(TextChapterRule.automatic));
+    } else {
+      _adoptInitialRule();
+    }
   }
 
   @override
   void didUpdateWidget(TextChapterSection old) {
     super.didUpdateWidget(old);
-    if (old.path == widget.path) return;
+    if (old.path != widget.path) {
+      _content = null;
+      _chosen = false;
+    } else if (_chosen || old.initialRule == widget.initialRule) {
+      return;
+    }
     _debounce?.cancel();
-    _content = null;
-    _format = TextChapterFormat.automatic;
-    unawaited(_detect(TextChapterRule.automatic));
+    _adoptInitialRule();
+  }
+
+  void _adoptInitialRule() {
+    final TextChapterRule rule = widget.initialRule;
+    _format = rule.format;
+    if (rule.format == TextChapterFormat.custom) {
+      _pattern.text = rule.pattern;
+      _tryCustom(rule);
+      return;
+    }
+    widget.onRuleChanged(rule);
+    unawaited(_detect(rule));
   }
 
   @override
@@ -96,6 +123,7 @@ class _TextChapterSectionState extends State<TextChapterSection> {
   void _selectFormat(TextChapterFormat format) {
     if (!widget.enabled || format == _format) return;
     _debounce?.cancel();
+    _chosen = true;
     _format = format;
     if (format == TextChapterFormat.custom) {
       _applyPattern();
@@ -108,18 +136,18 @@ class _TextChapterSectionState extends State<TextChapterSection> {
 
   void _onPatternChanged(String _) {
     if (!widget.enabled) return;
+    _chosen = true;
     widget.onRuleChanged(null);
     _debounce?.cancel();
     _debounce = Timer(TextChapterSection.patternDebounce, _applyPattern);
   }
 
-  /// 自定义正则先试过一遍才交给导入：写错的、停不下来的都到不了转换那一步。
   void _applyPattern() {
     if (!widget.enabled) return;
     _debounce?.cancel();
-    widget.onRuleChanged(null);
     final String pattern = _pattern.text;
     if (pattern.isEmpty) {
+      widget.onRuleChanged(null);
       setState(() {
         _generation++;
         _headings = const <TextHeading>[];
@@ -127,7 +155,12 @@ class _TextChapterSectionState extends State<TextChapterSection> {
       });
       return;
     }
-    final TextChapterRule rule = TextChapterRule.custom(pattern);
+    _tryCustom(TextChapterRule.custom(pattern));
+  }
+
+  /// 自定义正则先试过一遍才交给导入：写错的、停不下来的都到不了转换那一步。
+  void _tryCustom(TextChapterRule rule) {
+    widget.onRuleChanged(null);
     unawaited(
       _detect(rule).then((bool usable) {
         if (usable) widget.onRuleChanged(rule);

@@ -761,7 +761,15 @@ class EpubBooks extends Table {
       text().map(const OptionalStoredPathConverter())();
   IntColumn get chapterCount => integer()();
   TextColumn get chaptersJson => text()();
+
+  /// 目录：`[{title, href, children?}]`，卷下的章在 `children` 里（叶子不写这个键）。
+  /// 编解码只在引擎 `epub_toc_json.dart`；更早导入的书只有顶层。
   TextColumn get tocJson => text().nullable()();
+
+  /// v194：这本书由 TXT 转来时用的章节写法（JSON，编解码见引擎 `TextChapterRule.encode`
+  /// / `tryDecode`）。正文丢了、拿原 TXT 再导入恢复时按它重新分章，章号与阅读位置才
+  /// 不变。NULL = 不是 TXT 转的，或 v194 之前导入。
+  TextColumn get textChapterRule => text().nullable()();
   TextColumn get sourceMetadata => text().nullable()();
 
   /// 条目的**原始入库时刻**（毫秒）：跨设备保留、用户可见——书架「导入时间」排序、

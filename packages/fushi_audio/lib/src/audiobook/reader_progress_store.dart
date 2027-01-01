@@ -509,7 +509,7 @@ final class AdoptedProgressWrite extends ReaderProgressWrite {
 }
 
 /// 同一个位置换了一套坐标（不是一次阅读）：字幕书正文按 cue 重建、章的划分变了，按句子
-/// 身份把旧坐标迁到新正文（`remapSubtitleBodyAnchors`）。
+/// 身份把旧坐标迁到新正文；TXT 书换了分章写法，按全书第几个字迁（`remapBookBodyAnchors`）。
 ///
 /// 库里那一行仍是迁移时读到的那一行（`updatedAt == [expectedUpdatedAt]`）才写；被别的
 /// 写者改过（阅读器 / 同步在中途落了新位置）就放弃，新位置本来就在新坐标里。落地的

@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "You can import with audio alone: pick a subtitle file for it and a book is generated from the subtitles when you import.",
   "book_import_no_book_transcribe_action": "Transcribe and generate book",
   "book_import_no_book_transcribe_hint": "You can import with audio alone: transcribe it on device and a book is generated from the transcript when you import.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Pick a file, or transcribe it from the audio",
   "book_import_subtitle_row_hint_plain": "Syncs the text with the audio for read-along",
   "book_language_action": "Content language",

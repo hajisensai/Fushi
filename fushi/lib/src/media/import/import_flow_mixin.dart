@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_preview.dart'
+    show TextChapterPatternTooSlowException;
 import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -23,6 +25,9 @@ String importFailureMessage(Object error) {
       KindleBookRejection.encrypted => t.book_import_kindle_encrypted,
       KindleBookRejection.unsupported => t.book_import_kindle_unsupported,
     };
+  }
+  if (error is TextChapterPatternTooSlowException) {
+    return t.book_import_chapters_pattern_slow;
   }
   return '${t.srt_import_error}: $error';
 }

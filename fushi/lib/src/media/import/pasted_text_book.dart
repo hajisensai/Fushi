@@ -55,7 +55,7 @@ Future<String> importPastedTextBook({
     content: text,
     title: title,
     language: BookLanguageEvidence.none,
-    split: await textBookSplitFor(db, title),
+    chapterRule: await textChapterRuleFor(db, title),
   );
   return EpubImporter.import(
     db: db,

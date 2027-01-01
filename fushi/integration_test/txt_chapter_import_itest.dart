@@ -74,7 +74,7 @@ void main() {
         content: text,
         title: title,
         language: BookLanguageEvidence.none,
-        split: TextBookSplit.bySize,
+        chapterRule: const TextChapterRule(TextChapterFormat.none),
       ),
       fileName: '$title.epub',
     );
@@ -291,7 +291,7 @@ Future<void> _setPosition(FushiDatabase db, EpubBookRow book, int section) =>
       ),
     );
 
-/// 阅读器用的目录：解压树里的 nav，所有层按显示顺序（库里的 tocJson 只有顶层）。
+/// 阅读器用的目录：解压树里的 nav，所有层按显示顺序。
 List<String> _tocTitles(EpubBookRow row) {
   List<String> titles(List<EpubTocItem> items) => <String>[
     for (final EpubTocItem e in items) ...<String>[

@@ -71,6 +71,7 @@ import 'migrations/v190/runner.dart';
 import 'migrations/v191/runner.dart';
 import 'migrations/v192/runner.dart';
 import 'migrations/v193/runner.dart';
+import 'migrations/v194/runner.dart';
 import 'stat_calendar.dart';
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
@@ -4430,6 +4431,15 @@ base class FushiDatabase extends _$FushiDatabase
         // v193：按目录指定季号的表 `video_directory_seasons`。见 migrations/v193/runner.dart；
         // 可重跑。
         await runV193Upgrade(db: this, migrator: m, tableExists: _tableExists);
+      }
+      if (due(194)) {
+        // v194：TXT 书的章节写法 `epub_books.text_chapter_rule`（反馈 6pVYxy1cZg）。见
+        // migrations/v194/runner.dart；可重跑。
+        await runV194Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

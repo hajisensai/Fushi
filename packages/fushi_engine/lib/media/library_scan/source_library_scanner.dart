@@ -4271,6 +4271,7 @@ class SourceLibraryScanner {
           chaptersJson: rebuilt.chaptersJson,
           coverPath: rebuilt.coverPath,
           tocJson: Value(rebuilt.tocJson),
+          textChapterRule: Value(rebuilt.textChapterRule),
         );
       }
       return structureChanged;

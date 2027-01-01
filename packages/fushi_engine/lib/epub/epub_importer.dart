@@ -14,7 +14,11 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/epub/epub_toc_json.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
+    show TextChapterRule;
+import 'package:fushi_engine/media/audiobook/text_split_anchor_remap.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
     show recordBookImportSource;
 import 'package:meta/meta.dart';
@@ -26,6 +30,9 @@ typedef RebuiltEpubTree = ({
   String chaptersJson,
   String? coverPath,
   String? tocJson,
+
+  /// 新树自己带的章节写法（[EpubBook.textChapterRule] 的存法）。
+  String? textChapterRule,
 });
 
 /// 新书的键与导入时刻已经定下、还没写进库时调一次（在落位锁内）；抛错则这次导入整个作废。
@@ -71,11 +78,15 @@ class EpubImporter {
   /// Extracts the EPUB to disk, parses metadata, and inserts into EpubBooks.
   /// Returns the bookKey (the primary key = sanitized title) on success, or
   /// throws on failure (with cleanup).
+  ///
+  /// [onPositionsUncertain]：换进原条目的 TXT 书切法变了、又没有旧章字数可换算，已存的
+  /// 位置可能指到别处（[TextSplitUnmappable]）。
   static Future<String> import({
     required FushiDatabase db,
     required Uint8List bytes,
     required String fileName,
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    void Function()? onPositionsUncertain,
   }) async {
     final String tempDir = await createStagingDir(db);
 
@@ -96,6 +107,7 @@ class EpubImporter {
       fileName: fileName,
       tempDir: tempDir,
       policy: policy,
+      onPositionsUncertain: onPositionsUncertain,
     );
     return landing.bookKey;
   }
@@ -192,6 +204,7 @@ class EpubImporter {
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
     int? sourceId,
     BeforeBookInsert? beforeInsert,
+    void Function()? onPositionsUncertain,
   }) async {
     String? insertedKey;
     String extractDir = tempDir;
@@ -221,23 +234,63 @@ class EpubImporter {
         // 的章节元数据。暂存目录被搬走，回滚时删暂存目录是空操作；
         // 原书目录不记进 [extractDir]，后续失败也不会删到它。
         restore: (EpubBookRow existing) async {
+          final String bookDir = rootRegistry.localPathOrEmpty(
+            existing.extractDir,
+          );
+          final TextSplitPlan split = switch (book.textChapterRule) {
+            final TextChapterRule rule => await planTextSplit(
+              existing: existing,
+              newTree: tempDir,
+              rule: rule,
+              characterCounts: characterCounts,
+            ),
+            null => const TextSplitUnchanged(),
+          };
           // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
-          await deleteEpubImageIndexCache(
-            rootRegistry.localPathOrEmpty(existing.extractDir),
-          );
-          await EpubStorage.moveDirIntoPlace(
-            srcDir: Directory(tempDir),
-            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
-            liveExtractDirs: const <String>[],
-          );
-          await writeRestoredBookMetadata(
-            db: db,
-            existing: existing,
-            chapterCount: book.chapters.length,
-            chaptersJson: buildChaptersJson(book, characterCounts),
-            coverPath: book.coverHref,
-            tocJson: Value(buildTocJson(book)),
-          );
+          await deleteEpubImageIndexCache(bookDir);
+          // 章节元数据、各张位置表、cue 与书目录同进同退：旧章边界只在原行里有一份，
+          // 元数据先落了库、位置却没迁完，就再也算不回来。
+          bool placed = false;
+          try {
+            await db.transaction(() async {
+              await writeRestoredBookMetadata(
+                db: db,
+                existing: existing,
+                chapterCount: book.chapters.length,
+                chaptersJson: buildChaptersJson(book, characterCounts),
+                coverPath: book.coverHref,
+                tocJson: Value(encodeEpubTocJson(book.toc)),
+                textChapterRule: Value(book.textChapterRule?.encode()),
+                newTree: tempDir,
+              );
+              if (split case TextSplitMoved(
+                :final TextSplitRemapper remapper,
+              )) {
+                await applyTextSplit(
+                  db: db,
+                  existing: existing,
+                  remapper: remapper,
+                );
+              }
+              await EpubStorage.moveDirIntoPlace(
+                srcDir: Directory(tempDir),
+                targetDir: bookDir,
+                liveExtractDirs: const <String>[],
+              );
+              placed = true;
+            });
+          } catch (_) {
+            // 目录已经换上、提交却失败：搬回暂存，书回到「正文丢了、可恢复」。
+            if (placed) {
+              await EpubStorage.moveDirIntoPlace(
+                srcDir: Directory(bookDir),
+                targetDir: tempDir,
+                liveExtractDirs: const <String>[],
+              );
+            }
+            rethrow;
+          }
+          if (split is TextSplitUnmappable) onPositionsUncertain?.call();
           return (
             storedTitle: existing.title,
             bookKey: existing.bookKey,
@@ -466,8 +519,12 @@ class EpubImporter {
       extractDir: rootRegistry.toStored(extractDir),
       chapterCount: book.chapters.length,
       chaptersJson: buildChaptersJson(book, characterCounts),
-      tocJson: switch (buildTocJson(book)) {
+      tocJson: switch (encodeEpubTocJson(book.toc)) {
         final String toc => Value(toc),
+        null => const Value.absent(),
+      },
+      textChapterRule: switch (book.textChapterRule) {
+        final TextChapterRule rule => Value(rule.encode()),
         null => const Value.absent(),
       },
       importedAt: importedAt,
@@ -539,17 +596,6 @@ class EpubImporter {
         () => EpubParser.parseFromExtracted(extractDir).title,
       );
 
-  /// `EpubBooks.tocJson` 的**唯一**序列化口径（每项 `title` / `href`）：导入建行
-  /// （[bookRowFor]）与换树回写（就地恢复 / [rebuildExtractedInPlace]）共用。包里
-  /// 没有目录时为 null（列落 NULL，阅读器回落按章节列表）。
-  static String? buildTocJson(EpubBook book) {
-    if (book.toc.isEmpty) return null;
-    return jsonEncode(<Map<String, Object?>>[
-      for (final e in book.toc)
-        <String, Object?>{'title': e.label, 'href': e.href},
-    ]);
-  }
-
   /// `EpubBooks.chaptersJson` 的**唯一**序列化口径：每章 `id`/`href`/`mediaType`/
   /// `characters` + 计数口径版本 [kChapterCharCountCaliber]。
   ///
@@ -620,7 +666,8 @@ class EpubImporter {
         chapterCount: result.book.chapters.length,
         chaptersJson: chaptersJson,
         coverPath: result.book.coverHref,
-        tocJson: buildTocJson(result.book),
+        tocJson: encodeEpubTocJson(result.book.toc),
+        textChapterRule: result.book.textChapterRule?.encode(),
       );
     } catch (e, stack) {
       engineLog.log('EpubImporter.rebuildInPlace', e, stack);
@@ -641,7 +688,8 @@ class EpubImporter {
       chapterCount: result.book.chapters.length,
       chaptersJson: buildChaptersJson(result.book, result.characterCounts),
       coverPath: result.book.coverHref,
-      tocJson: buildTocJson(result.book),
+      tocJson: encodeEpubTocJson(result.book.toc),
+      textChapterRule: result.book.textChapterRule?.encode(),
     );
   }
 
@@ -674,7 +722,8 @@ class EpubImporter {
       chapterCount: result.book.chapters.length,
       chaptersJson: buildChaptersJson(result.book, result.characterCounts),
       coverPath: result.book.coverHref,
-      tocJson: buildTocJson(result.book),
+      tocJson: encodeEpubTocJson(result.book.toc),
+      textChapterRule: result.book.textChapterRule?.encode(),
     );
   }
 
