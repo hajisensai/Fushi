@@ -15,6 +15,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_frame.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion;
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
@@ -644,6 +645,11 @@ class _DictionaryPopupEntryBindingState
 /// [onEntranceSettled]：本层入场淡入是否已走完、在屏上满不透明（隐藏即回 false）。
 /// 宿主据此把本层记进更下层的 [occluders]——见 [DictionaryPopupEntry.entranceSettled]。
 /// 回调一律在帧末（post-frame）发出，宿主可直接 setState。
+///
+/// 卡片外侧的跳转条由本层一起画（[PopupJumpFrame]）：[selectionRect] 是被查的词（与 [pos]
+/// 同一坐标系，跳转条不盖它），[reserve] 是宿主给顶栏 / 底栏留的边，[wrapJumpBar] 给跳转条套上
+/// 宿主给卡片内容套的同一个包装（视频页的悬停探针）。[jumpBar] 为 false = 跳转条归更外面的
+/// [PopupJumpFrame]（独立查词窗：弹窗层嵌在卡片里）。
 Widget parkedPopupLayer({
   Key? key,
   required Rect pos,
@@ -653,6 +659,10 @@ Widget parkedPopupLayer({
   double entranceStartProgress = 0.0,
   List<Rect> occluders = const <Rect>[],
   ValueChanged<bool>? onEntranceSettled,
+  Rect? selectionRect,
+  EdgeInsets reserve = EdgeInsets.zero,
+  Widget Function(Widget child)? wrapJumpBar,
+  bool jumpBar = true,
 }) {
   return _ParkedPopupPositioned(
     key: key,
@@ -662,6 +672,10 @@ Widget parkedPopupLayer({
     entranceStartProgress: entranceStartProgress,
     occluders: occluders,
     onEntranceSettled: onEntranceSettled,
+    selectionRect: selectionRect,
+    reserve: reserve,
+    wrapJumpBar: wrapJumpBar,
+    jumpBar: jumpBar,
     child: child,
   );
 }
@@ -706,6 +720,28 @@ Rect Function(Rect) _popupKeyboardAvoider(BuildContext context, Size screen) {
     screen: screen,
     keyboardInset: inset,
     minTop: minTop,
+  );
+}
+
+/// 卡片外侧的跳转条能画的区域：[screen] 去掉安全区、宿主的 [reserve] 和软键盘。
+Rect popupJumpSafeArea(
+  BuildContext context,
+  Size screen, {
+  EdgeInsets reserve = EdgeInsets.zero,
+}) {
+  final EdgeInsets padding = MediaQuery.paddingOf(context);
+  final double keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  final double left = math.max(padding.left, reserve.left);
+  final double top = math.max(padding.top, reserve.top);
+  return Rect.fromLTRB(
+    left,
+    top,
+    math.max(left, screen.width - math.max(padding.right, reserve.right)),
+    math.max(
+      top,
+      screen.height -
+          math.max(keyboard, math.max(padding.bottom, reserve.bottom)),
+    ),
   );
 }
 
@@ -759,6 +795,8 @@ class KeyboardAvoidingPositioned extends StatelessWidget {
 /// [parkedPopupLayer] 的落位体：可见时按键盘避让后的矩形摆放（[occluders] 同步换算，
 /// 与上层卡片的实际落点同口径），隐藏时停到屏外。祖先结构恒定、只翻参数（平台视图
 /// 上方的祖先在层的生命周期内不能增删，见下方 [PopupOccluderClip] 的说明）。
+///
+/// 最外面是铺满宿主 Stack 的 [PopupJumpFrame]：卡片是它的第一个孩子，跳转条画在卡片外侧。
 class _ParkedPopupPositioned extends StatelessWidget {
   const _ParkedPopupPositioned({
     super.key,
@@ -768,6 +806,10 @@ class _ParkedPopupPositioned extends StatelessWidget {
     required this.entranceStartProgress,
     required this.occluders,
     required this.onEntranceSettled,
+    required this.selectionRect,
+    required this.reserve,
+    required this.wrapJumpBar,
+    required this.jumpBar,
     required this.child,
   });
 
@@ -777,6 +819,10 @@ class _ParkedPopupPositioned extends StatelessWidget {
   final double entranceStartProgress;
   final List<Rect> occluders;
   final ValueChanged<bool>? onEntranceSettled;
+  final Rect? selectionRect;
+  final EdgeInsets reserve;
+  final Widget Function(Widget child)? wrapJumpBar;
+  final bool jumpBar;
   final Widget child;
 
   @override
@@ -787,6 +833,20 @@ class _ParkedPopupPositioned extends StatelessWidget {
         : (Rect r) => r;
     // 本层的实际落点（无键盘时即宿主给的 [this.pos]）。
     final Rect pos = avoid(this.pos);
+    return PopupJumpFrame(
+      card: pos,
+      safe: visible && jumpBar
+          ? popupJumpSafeArea(context, screen, reserve: reserve)
+          : Offset.zero & screen,
+      selection: selectionRect,
+      visible: visible,
+      enabled: jumpBar,
+      wrapBar: wrapJumpBar,
+      child: _buildCard(context, pos, avoid),
+    );
+  }
+
+  Widget _buildCard(BuildContext context, Rect pos, Rect Function(Rect) avoid) {
     return Positioned(
       left: visible ? pos.left : screen.width + 8,
       top: visible ? pos.top : 0,

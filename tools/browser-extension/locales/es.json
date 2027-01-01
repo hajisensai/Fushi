@@ -672,5 +672,11 @@
   "dialog_cancel": "CANCELAR",
   "anki_note_open_failed": "No se pudo abrir la tarjeta en Anki.",
   "anki_open_no_card": "No se encontró tarjeta para esta palabra en Anki.",
-  "anki_card_action_failed": "La acción de la tarjeta falló. Inténtelo de nuevo."
+  "anki_card_action_failed": "La acción de la tarjeta falló. Inténtelo de nuevo.",
+  "popup_nav_dictionary_count": "Dictionary {current}/{total}",
+  "popup_nav_entry_count": "Entry {current}/{total}",
+  "popup_nav_dictionary_filter": "Search dictionary names",
+  "popup_nav_choose_dictionary": "Choose dictionary",
+  "popup_nav_next_dictionary_named": "Next: {name}",
+  "popup_nav_prev_dictionary_named": "Previous: {name}"
 }

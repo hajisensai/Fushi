@@ -428,8 +428,7 @@ function __fushiResetEntryHeads() {
 function __fushiHeadLine() {
     const scroller = __fushiPopupScroller();
     const top = __fushiIsDocScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
-    const bar = __fushiFind && __fushiFind.bar;
-    return top + (bar && bar.isConnected ? bar.getBoundingClientRect().height : 0);
+    return top + __fushiTopBarsHeight() * __fushiPopupContentZoom();
 }
 
 // 吸顶词条头占的高（屏幕坐标）；没有词条头（整条阅读）时是 0。

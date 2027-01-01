@@ -1690,6 +1690,11 @@ mixin DictionaryPageMixin {
         setState(() => entry.entranceSettled = settled);
       },
       screen: screen,
+      // 卡片外侧的跳转条不盖住被查的词；换算成浮层坐标，同 [_calcMixinPopupPosition]。
+      selectionRect: entry.selectionRect.shift(
+        -rootOverlayScreenOrigin(context),
+      ),
+      wrapJumpBar: wrapContent,
       child: _wrapPopupContent(
         wrapContent,
         _withPopupSettingsPanel(

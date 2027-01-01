@@ -426,7 +426,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kAudiobookRelistenNormalSpeedPref,
   kPopupHeaderButtonsPref,
   kPopupHeaderOverflowWrapPref,
-  kPopupNavAlwaysOpenPref,
+  kPopupNavTabsPref,
   kPopupNavLeftPref,
   kPopupNavPositionPref,
   kPopupNavDictionariesPref,

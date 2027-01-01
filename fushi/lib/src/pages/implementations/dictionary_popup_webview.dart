@@ -20,6 +20,8 @@ import 'package:fushi_anki/fushi_anki.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/mining/mining_destination.dart'
     show PairedHostDestination;
+import 'package:fushi/src/lookup/popup_jump/popup_jump_controller.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show
@@ -778,6 +780,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.wordAudioPlayed ||
     PopupBridge.popupZoomFont ||
     PopupBridge.popupSelectionChanged ||
+    PopupBridge.popupNavState ||
     PopupBridge.popupEntriesFetchFailed ||
     PopupBridge.popupRendered ||
     PopupBridge.srsTermStatus ||
@@ -1439,7 +1442,9 @@ class DictionaryPopupWebViewState
     _settingsRefreshScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _settingsRefreshScheduled = false;
-      if (mounted) _applySettingsToOpenResult();
+      if (!mounted) return;
+      if (_ready) _jump.update(config: _readJumpConfig());
+      _applySettingsToOpenResult();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -1467,6 +1472,43 @@ class DictionaryPopupWebViewState
     ''',
     );
   }
+
+  // ── 卡片外侧的跳转条（[PopupJumpFrame]）────────────────────────────
+
+  /// 本网页的跳转状态；跟着 WebView 搬到哪一层，就登记进哪一层的外壳。
+  late final PopupJumpSource _jump = PopupJumpSource(
+    runJs: (String source) {
+      if (_ready) _controller?.evaluateJavascript(source: source);
+    },
+    savePosition: (int percent) async {
+      if (!mounted) return;
+      await ref
+          .read(preferencesRepositoryProvider)
+          .setPopupNavPosition(percent);
+    },
+  );
+
+  PopupJumpConfig _readJumpConfig() {
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    return PopupJumpConfig(
+      display: prefs.popupNavDisplay,
+      left: prefs.popupNavLeft,
+      position: prefs.popupNavPosition,
+      groups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).toSet(),
+      touch: isMobilePlatform,
+      scale: ref.read(appProvider).themeNotifier.appUiScale,
+    );
+  }
+
+  /// 只有在屏上、上面没有再盖一层、真有词条的网页才画跳转条：换词时旧词条的状态不留在外面。
+  void _syncJumpActive() => _jump.update(
+    active:
+        widget.layerOnScreen &&
+        !widget.hasChildPopup &&
+        !widget.lookupPending &&
+        (widget.result.entries.isNotEmpty ||
+            widget.result.kanjiResults.isNotEmpty),
+  );
 
   // ── 词头行里归宿主的控件（[PopupChromeBridge]）──────────────────────
 
@@ -1630,6 +1672,7 @@ class DictionaryPopupWebViewState
     }
     _attachedView = null;
     _menuDismiss.detach();
+    _jump.dispose();
     _abandonUndeliveredMines();
     super.dispose();
   }
@@ -1715,6 +1758,7 @@ class DictionaryPopupWebViewState
     _lastSentArticle = null;
     _lastSentBridgeJson = null;
     _lastSentChromeJson = null;
+    _jump.pageGone();
   }
 
   // The plugin creates separate Dart wrappers for onWebViewCreated and load
@@ -2008,6 +2052,8 @@ class DictionaryPopupWebViewState
     _offerBridgeCapabilities();
     // 先于结果：词头行一出来就带着宿主的控件，不先画一行再补按钮。
     _pushHostChrome();
+    // 同样先于结果：跳转条画在哪先说好，正文里不先留一行再撤掉。
+    _jump.pageReady(_readJumpConfig());
     unawaited(_pushInstantScrollPreference());
     if (_refreshWhenReady || _lastSearchTerm == null) {
       _pushResults();
@@ -3567,6 +3613,7 @@ JSON.stringify((function(){
     final bool rebuildButtons = _offerBridgeCapabilities();
     _bindHostChrome();
     _pushHostChrome();
+    _syncJumpActive();
     _bindSentenceContext();
     if (rebuildButtons || oldWidget.result != widget.result) {
       _pushResults(forceFull: rebuildButtons);
@@ -3697,6 +3744,8 @@ JSON.stringify((function(){
       _syncOnStage();
     }
     _syncOwnRegistration();
+    _jump.bind(PopupJumpScope.maybeOf(context));
+    _syncJumpActive();
     // Re-push the theme CSS when the app theme changes while the popup is open
     // (light/dark toggle or seed-colour change rebuilds the inherited Theme).
     // Without this the WebView keeps the colours captured when results were
@@ -4969,6 +5018,15 @@ JSON.stringify((function(){
           return null;
         },
       );
+    },
+
+    PopupBridge.popupNavState => (args) {
+      if (mounted && _isCurrentPopupController(controller)) {
+        _jump.update(
+          state: PopupJumpState.parse(args.isNotEmpty ? args.first : null),
+        );
+      }
+      return null;
     },
 
     PopupBridge.popupSelectionChanged => (_) {

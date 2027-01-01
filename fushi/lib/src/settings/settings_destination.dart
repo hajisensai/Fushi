@@ -975,6 +975,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     this.enabled,
     this.optionsBuilder,
     this.fromSwitch,
+    this.legacyTokens,
   }) : assert(
          defaultValueBuilder == null || storedChoice != null,
          '出厂默认随别的设置变的行必须声明 storedChoice：恢复默认要删掉自己的'
@@ -1022,6 +1023,9 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
   /// 从开关改成多选一的行声明它：旧的 true / false 写入（`config set`、控制接口）对应哪一项。
   /// 声明了它的行，选项 token 不能与布尔写法（on / off……）撞成别的意思。
   final T Function(bool value)? fromSwitch;
+
+  /// 选项改过名的行声明它：旧选项名（写在脚本 / 命令行里的 token）对应现在哪一项。
+  final Map<String, T>? legacyTokens;
 
   final bool controlBelow;
 

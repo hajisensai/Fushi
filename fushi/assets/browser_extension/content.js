@@ -401,6 +401,10 @@ function fushiHoverLeaveState() {
   if (!overPopup && !outside && fushiResizeGrip) {
     try { overPopup = fushiRectContains(fushiResizeGrip.getBoundingClientRect(), x, y); } catch (_) {}
   }
+  const rail = fushiNavRailHost();
+  if (!overPopup && !outside && rail) {
+    try { overPopup = fushiRectContains(rail.getBoundingClientRect(), x, y); } catch (_) {}
+  }
   let nested = false;
   try {
     nested = !!(window.fushiNestedPopups && typeof window.fushiNestedPopups.active === 'function' &&
@@ -2761,6 +2765,7 @@ function fushiRemoveContainer() {
   // BUG-688：移除 shadow 宿主即连带整个 shadow root（弹窗内容）；清 __fushiRoot 让 popup.js
   // 的 helper 回落到 document（下次开窗 fushiEnsureContainer 会重建）。host 引用即刻置空，
   // 让并发 re-lookup 重建新 host；旧节点与高亮/选区都立即撤掉。
+  if (window.fushiNavOutside) window.fushiNavOutside.remove();
   const dying = fushiHost;
   // popup.js 的尾部词条按宏任务逐条补建；关窗推进 generation，旧批次下一跳立即取消，
   // 避免在已脱离 DOM 的 ShadowRoot 上继续消耗主线程。
@@ -3660,8 +3665,46 @@ function fushiComputeResizedSize(start, delta, zoom, bounds) {
 // 路径写不出的越界值（app 侧仍会再 clamp 一次兜底）。这里不再复制这两个数字。
 const FUSHI_RESIZE_GRIP_SIZE = 18;
 
+// 跳转条画在弹窗外面（popup.js fushiNavOutside 算落点、画）：与把手同一时机跟着弹窗走，挂在同一个
+// 父节点上，不进弹窗的滚动区、不盖正文。四周没地方时 popup.js 自己改画进弹窗里单独一行。
+function fushiSyncNavRail() {
+  const nav = window.fushiNavOutside;
+  if (!fushiHost || !nav) return;
+  const r = fushiHost.getBoundingClientRect();
+  const word = fushiPlaceAnchor;
+  nav.sync({
+    parent: document.fullscreenElement || document.body,
+    fixed: true,
+    card: { left: r.left, top: r.top, width: r.width, height: r.height },
+    area: { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight },
+    avoid: word ? { left: word.x, top: word.y, width: word.width || 0, height: word.height || 0 } : null,
+    onChange: fushiSyncNavRail,
+  });
+  const rail = fushiNavRailHost();
+  if (!rail) return;
+  rail.style.visibility = fushiHost.style.visibility;
+  if (rail.__fushiRailHooked) return;
+  rail.__fushiRailHooked = true;
+  fushiMarkSessionHost(rail);
+  // 指针在跳转条上 = 还在用这个弹窗（悬停查词离开即续播不算离开）。
+  rail.addEventListener('mouseenter', () => {
+    fushiPointerOverPopup = true;
+    fushiPointerOutsideDocument = false;
+    fushiCancelHoverLeave();
+    fushiCancelScanDelay();
+  });
+  rail.addEventListener('mouseleave', () => {
+    fushiPointerOverPopup = false;
+    fushiScheduleHoverLeave();
+  });
+}
+function fushiNavRailHost() {
+  return window.fushiNavOutside ? window.fushiNavOutside.host() : null;
+}
+
 // 把拖拽把手移到弹窗当前渲染矩形的右下角（视口坐标；host 是 fixed，坐标即视口系）。
 function fushiPositionResizeGrip() {
+  fushiSyncNavRail();
   if (!fushiResizeGrip || !fushiHost) return;
   const r = fushiHost.getBoundingClientRect();
   const s = FUSHI_RESIZE_GRIP_SIZE;
@@ -4108,6 +4151,8 @@ function fushiSetPopupShown(c, shown) {
   if (c) c.style.visibility = v;
   if (fushiHost) fushiHost.style.visibility = v;
   if (fushiResizeGrip) fushiResizeGrip.style.visibility = v;
+  const rail = fushiNavRailHost();
+  if (rail) rail.style.visibility = v;
 }
 
 // 2026-10-04 22:56 录屏（子层同款，见 nested-popup-host.js reveal）：popup.js 首词条同步渲染、

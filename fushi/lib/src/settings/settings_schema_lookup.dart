@@ -1331,7 +1331,7 @@ SettingsSection _lookupPageSection() => SettingsSection(
   ],
 );
 
-/// 弹窗侧边的跳转按钮：上 / 下一本词典、词条，到顶 / 到底（反馈 MDu3nqGVHc）。只有一个词条且
+/// 弹窗外侧的跳转条：上 / 下一本词典、词条，到顶 / 到底（反馈 MDu3nqGVHc）。只有一个词条且
 /// 内容放得下时本来就不出现；选「不要」时其余几行收起。
 SettingsSection _popupNavSection() {
   bool shown(SettingsContext c) =>
@@ -1363,12 +1363,12 @@ SettingsSection _popupNavSection() {
         reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 8),
         options: <SettingsSegmentOption<PopupNavDisplay>>[
           SettingsSegmentOption<PopupNavDisplay>(
-            value: PopupNavDisplay.folded,
-            label: t.popup_nav_display_folded,
+            value: PopupNavDisplay.bar,
+            label: t.popup_nav_display_bar,
           ),
           SettingsSegmentOption<PopupNavDisplay>(
-            value: PopupNavDisplay.open,
-            label: t.popup_nav_display_open,
+            value: PopupNavDisplay.tabs,
+            label: t.popup_nav_display_tabs,
           ),
           SettingsSegmentOption<PopupNavDisplay>(
             value: PopupNavDisplay.off,
@@ -1378,12 +1378,13 @@ SettingsSection _popupNavSection() {
         selected: (SettingsContext c) => c.prefs.popupNavDisplay,
         // 这一行原来是开关：命令行 / 脚本里按 true / false 写的照旧能用。
         fromSwitch: (bool shown) =>
-            shown ? PopupNavDisplay.folded : PopupNavDisplay.off,
+            shown ? PopupNavDisplay.bar : PopupNavDisplay.off,
+        legacyTokens: kPopupNavLegacyDisplayTokens,
         onChanged: (SettingsContext c, PopupNavDisplay value) async {
           await c.prefs.setPopupNavDisplay(value);
           c.refresh();
         },
-        defaultValue: PopupNavDisplay.folded,
+        defaultValue: PopupNavDisplay.bar,
       ),
       SettingsSegmentedItem<bool>(
         id: 'lookup.popup_nav_left',
@@ -1409,7 +1410,7 @@ SettingsSection _popupNavSection() {
         },
         defaultValue: false,
       ),
-      // 弹窗里按住按钮上下拖改的也是它；这里给键盘与触屏一个不用拖把手的办法。
+      // 在弹窗旁按住跳转条上下拖改的也是它；这里给键盘与触屏一个不用拖的办法。
       SettingsSliderItem(
         id: kPopupNavPositionSettingId,
         title: t.popup_nav_position,

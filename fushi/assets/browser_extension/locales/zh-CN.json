@@ -672,5 +672,11 @@
   "dialog_cancel": "取消",
   "anki_note_open_failed": "无法在 Anki 中打开这张卡片。",
   "anki_open_no_card": "在 Anki 中没有找到这个词的卡片。",
-  "anki_card_action_failed": "卡片操作失败，请重试。"
+  "anki_card_action_failed": "卡片操作失败，请重试。",
+  "popup_nav_dictionary_count": "词典 {current}/{total}",
+  "popup_nav_entry_count": "词条 {current}/{total}",
+  "popup_nav_dictionary_filter": "搜词典名",
+  "popup_nav_choose_dictionary": "选择词典",
+  "popup_nav_next_dictionary_named": "下一本：{name}",
+  "popup_nav_prev_dictionary_named": "上一本：{name}"
 }

@@ -672,5 +672,11 @@
   "dialog_cancel": "ОТМЕНА",
   "anki_note_open_failed": "Не удалось открыть карточку в Anki.",
   "anki_open_no_card": "Карточка для этого слова в Anki не найдена.",
-  "anki_card_action_failed": "Действие с карточкой не удалось. Попробуйте ещё раз."
+  "anki_card_action_failed": "Действие с карточкой не удалось. Попробуйте ещё раз.",
+  "popup_nav_dictionary_count": "Dictionary {current}/{total}",
+  "popup_nav_entry_count": "Entry {current}/{total}",
+  "popup_nav_dictionary_filter": "Search dictionary names",
+  "popup_nav_choose_dictionary": "Choose dictionary",
+  "popup_nav_next_dictionary_named": "Next: {name}",
+  "popup_nav_prev_dictionary_named": "Previous: {name}"
 }

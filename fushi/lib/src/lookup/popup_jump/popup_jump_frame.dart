@@ -1,0 +1,183 @@
+/// 查词卡的外壳：卡片本身加外侧的跳转条。
+library;
+
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_bar.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_controller.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_geometry.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_state.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+
+/// 铺满宿主 [Stack] 的一层：[child]（自带 [Positioned] 的卡片）在下，跳转条在上。
+///
+/// 结构恒定：卡片永远是里层 Stack 的第一个孩子，跳转条的有无只改第二个，卡片里的平台视图
+/// 不会因此搬家（BUG-135 / 941 / 1692）。本层自己不接指针，卡片和跳转条以外的地方照旧落到
+/// 下面的关窗遮罩上。
+///
+/// 纯布局，与设计系统无关；跳转条的外观见 [PopupJumpBar]。
+class PopupJumpFrame extends StatefulWidget {
+  const PopupJumpFrame({
+    required this.card,
+    required this.safe,
+    required this.visible,
+    required this.child,
+    this.enabled = true,
+    this.selection,
+    this.wrapBar,
+    super.key,
+  });
+
+  /// 卡片的实际矩形（已让过软键盘）。
+  final Rect card;
+
+  /// 能画的区域（屏幕去掉安全区、宿主预留、软键盘）。
+  final Rect safe;
+
+  /// 被查的词，与 [card] 同一坐标系；跳转条不盖住它。
+  final Rect? selection;
+
+  /// 这一层此刻在屏上；停在屏外的层不画跳转条。
+  final bool visible;
+
+  /// false = 跳转条归更外面的外壳（卡片里又嵌了一摞弹窗层的独立查词窗）。
+  final bool enabled;
+
+  /// 与宿主给卡片内容套的是同一个包装（视频页的悬停探针）：指针移到条上不算离开弹窗。
+  final Widget Function(Widget child)? wrapBar;
+
+  final Widget child;
+
+  @override
+  State<PopupJumpFrame> createState() => _PopupJumpFrameState();
+}
+
+class _PopupJumpFrameState extends State<PopupJumpFrame>
+    with StateResourceScope<PopupJumpFrame> {
+  final PopupJumpController _controller = PopupJumpController();
+
+  /// 正在拖：0..1 的上下位置；null = 用偏好里的。
+  double? _dragPosition;
+  bool _rebuildScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// 网页在自己的 build 里登记 / 改状态时本层已经建过，只能排到帧后再重建。
+  void _onControllerChanged() {
+    if (SchedulerBinding.instance.schedulerPhase !=
+        SchedulerPhase.persistentCallbacks) {
+      if (mounted) setState(() {});
+      return;
+    }
+    if (_rebuildScheduled) return;
+    _rebuildScheduled = true;
+    schedulePostFrame((_) {
+      _rebuildScheduled = false;
+      if (mounted) setState(() {});
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  PopupJumpPlacement? _place(PopupJumpConfig config, PopupJumpState state) {
+    final List<PopupJumpSegment> segments = popupJumpSegments(config, state);
+    if (segments.isEmpty) return null;
+    final PopupJumpMetrics metrics = PopupJumpMetrics.of(config);
+    PopupJumpExtent extent({required bool vertical}) => metrics.extent(
+      display: config.display,
+      segments: segments,
+      tabs: state.dictionaries.length,
+      vertical: vertical,
+    );
+    return resolvePopupJumpPlacement(
+      card: widget.card,
+      safe: widget.safe,
+      selection: widget.selection,
+      left: config.left,
+      position: _dragPosition ?? config.position / 100,
+      vertical: extent(vertical: true),
+      horizontal: extent(vertical: false),
+    );
+  }
+
+  Widget? _buildBar() {
+    if (!widget.enabled) return null;
+    final PopupJumpConfig? config = _controller.config;
+    if (config == null) return null;
+    final PopupJumpSource? source = _controller.active;
+    final PopupJumpState state = source?.state ?? PopupJumpState.hidden;
+    if (!widget.visible) {
+      // 停在屏外时的几何不作数。没显示过的层先按「在外面」告诉网页，免得第一次查词先在正文
+      // 里画一行再撤掉；真正上屏时下面会按实际位置改正。
+      if (!_everPlaced) {
+        _controller.setOutside(
+          popupJumpSegments(config, PopupJumpState.nominal).isNotEmpty,
+        );
+      }
+      return null;
+    }
+    final PopupJumpPlacement? placement = _place(
+      config,
+      state.visible ? state : PopupJumpState.nominal,
+    );
+    _everPlaced = true;
+    _controller.setOutside(placement != null);
+    if (placement == null || source == null || !state.visible) return null;
+    Widget bar = PopupJumpBar(
+      state: state,
+      config: config,
+      side: placement.side,
+      onCommand: source.jump,
+      onDictionary: source.jumpToDictionary,
+      onDragStart: placement.travel > 0
+          ? () => setState(() => _dragPosition = config.position / 100)
+          : null,
+      onDragUpdate: (double delta) {
+        final double? from = _dragPosition;
+        if (from == null || placement.travel <= 0) return;
+        setState(
+          () =>
+              _dragPosition = (from + delta / placement.travel).clamp(0.0, 1.0),
+        );
+      },
+      onDragEnd: () {
+        final double? to = _dragPosition;
+        if (to == null) return;
+        setState(() => _dragPosition = null);
+        source.commitPosition((to * 100).round());
+      },
+    );
+    bar = widget.wrapBar?.call(bar) ?? bar;
+    return Positioned.fromRect(
+      rect: placement.rect,
+      // 自成一层：macOS 把「画在平台视图之上的矩形」划走弹窗的指针（BUG-1692），只该划走
+      // 跳转条自己这一块。
+      child: RepaintBoundary(child: bar),
+    );
+  }
+
+  bool _everPlaced = false;
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        if (widget.enabled)
+          PopupJumpScope(controller: _controller, child: widget.child)
+        else
+          widget.child,
+        ?_buildBar(),
+      ],
+    ),
+  );
+}

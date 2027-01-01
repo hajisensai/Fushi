@@ -110,7 +110,7 @@ window.fushiSettingsChanged = function (contentChanged) {
     } else {
         __fushiRerenderKeepingView();
     }
-    // 缩小图照弹窗此刻的列数、把手画；还有写入没回来的由 __fushiSettleSettings 一起画。
+    // 缩小图照弹窗此刻的列数、跳转条画；还有写入没回来的由 __fushiSettleSettings 一起画。
     if (__fushiSettings && !__fushiSettings.pending && !__fushiSettings.holds) __fushiRenderSettings();
 };
 
@@ -622,7 +622,7 @@ function __fushiSettingsDragSize(e, data, scaleOf, place) {
     window.addEventListener('pointercancel', end, true);
 }
 
-// 词头行、常驻按钮、列数、把手都照弹窗此刻的设置画。
+// 词头行、常驻按钮、列数、外侧的跳转条都照弹窗此刻的设置画。
 function __fushiSettingsMiniPopup(popup) {
     const head = el('div', { className: 'fushi-settings-mini-head' });
     head.appendChild(el('i', { className: 'is-word' }));
@@ -641,9 +641,10 @@ function __fushiSettingsMiniPopup(popup) {
     popup.appendChild(body);
     if (window.popupNavButtons === true) {
         const nav = el('span', { className: 'fushi-settings-mini-nav' });
-        if (window.popupNavAlwaysOpen === true) nav.classList.add('is-open');
+        if (window.popupNavTabs === true) nav.classList.add('is-tabs');
         if (window.popupNavLeft === true) nav.classList.add('is-left');
-        nav.style.top = 24 + __fushiNavRatio() * 60 + '%';
+        for (let i = 0; i < (window.popupNavTabs === true ? 5 : 1); i++) nav.appendChild(el('b'));
+        nav.style.top = 21 + __fushiNavRatio() * 58 + '%';
         popup.appendChild(nav);
     }
 }

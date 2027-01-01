@@ -21,6 +21,7 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
         resolveExternalPopupCardBounds,
         resolveExternalPopupCardHeight;
 import 'package:fushi/src/lookup/ocr_block_sentence.dart';
+import 'package:fushi/src/lookup/popup_jump/popup_jump_frame.dart';
 import 'package:fushi/src/lookup/source_line_sentence.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart'
     show withFallbackMiningSentence;
@@ -841,8 +842,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Rect? anchor = widget.anchorRect;
     final double? fitHeight = _cardFitHeight;
     if (anchor == null) {
-      return Align(
-        alignment: Alignment.topCenter,
+      return Positioned.fill(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final LookupSize bounds = resolveExternalPopupCardBounds(
@@ -855,17 +855,26 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
               maxHeight: bounds.height,
               fitHeight: fitHeight,
             );
-            return Padding(
-              padding: EdgeInsets.all(gap),
-              child: SizedBox(
-                width: bounds.width,
-                height: height,
-                child: _buildCard(
-                  tokens,
-                  fullCardHeight: bounds.height,
-                  webViewOverflowHeight: bounds.height - height,
+            // 贴顶居中。
+            return Stack(
+              children: <Widget>[
+                _framedCard(
+                  context,
+                  rect: Rect.fromLTWH(
+                    (constraints.maxWidth - bounds.width) / 2,
+                    gap,
+                    bounds.width,
+                    height,
+                  ),
+                  screen: constraints.biggest,
+                  selection: null,
+                  card: _buildCard(
+                    tokens,
+                    fullCardHeight: bounds.height,
+                    webViewOverflowHeight: bounds.height - height,
+                  ),
                 ),
-              ),
+              ],
             );
           },
         ),
@@ -910,11 +919,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
           );
           return Stack(
             children: <Widget>[
-              // 与 app 内弹窗同一落位原语（软键盘避让，见 [KeyboardAvoidingPositioned]）。
-              KeyboardAvoidingPositioned(
+              _framedCard(
+                context,
                 rect: rect,
                 screen: screen,
-                child: _buildCard(
+                selection: avoidRect,
+                card: _buildCard(
                   tokens,
                   fullCardHeight: fullRect.height,
                   webViewOverflowHeight: fullRect.height - rect.height,
@@ -926,6 +936,27 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       ),
     );
   }
+
+  /// 卡片加外侧的跳转条。卡片与 app 内弹窗同一落位原语（软键盘避让，见
+  /// [KeyboardAvoidingPositioned]）；里面那一摞弹窗层的网页都登记到这一个外壳。
+  Widget _framedCard(
+    BuildContext context, {
+    required Rect rect,
+    required Size screen,
+    required Rect? selection,
+    required Widget card,
+  }) => PopupJumpFrame(
+    card: avoidKeyboardInset(
+      rect: rect,
+      screen: screen,
+      keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+      minTop: MediaQuery.paddingOf(context).top + kPopupKeyboardGap,
+    ),
+    safe: popupJumpSafeArea(context, screen),
+    selection: selection,
+    visible: !lookupPopupHiddenByDialog,
+    child: KeyboardAvoidingPositioned(rect: rect, screen: screen, child: card),
+  );
 
   /// 整张查词卡的不透明底色：外层卡片与基础层盖板（[DictionaryPopupLayer.coverFillColor]）
   /// 共用这一个值。
@@ -1453,6 +1484,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 本层自己持有（守卫 test/pages/lookup_overlay_dialog_gate_guard_test.dart）。
       visible: entry.visible && !lookupPopupHiddenByDialog,
       screen: MediaQuery.sizeOf(context),
+      // 跳转条画在整张卡外侧，归卡片那一层（[_framedCard]）。
+      jumpBar: false,
       child: layer,
     );
   }

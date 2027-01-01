@@ -29,7 +29,7 @@ const EINK = '--background-color:#fff;--text-color:#000;--md-primary:#000;--md-o
 // 页面里的假宿主：一份设置、一份面板 JSON，形状与 lookup_popup_settings_service.dart 相同，文案照抄
 // 设置行的真标题（真宿主直接用设置行的，面板自己不起名字）。
 const HOST = `
-window.__host = { columns: 3, open: 'folded', left: false, pos: 50, width: 480, height: 420, avg: true, font: 16,
+window.__host = { columns: 3, open: 'bar', left: false, pos: 50, width: 480, height: 420, avg: true, font: 16,
   order: ['audio', 'mine', 'favorite', 'scheme:a', 'openAnki', 'copySentence', 'find', 'advanced', 'srs'],
   tier: { audio: 'pinned', mine: 'pinned', favorite: 'pinned', 'scheme:a': 'more', openAnki: 'more', copySentence: 'more', find: 'more', advanced: 'more', srs: 'hidden' } };
 const NAMES = { audio: '单词音频', mine: '制卡', favorite: '收藏', 'scheme:a': '+看动画', openAnki: '在 Anki 中打开', copySentence: '复制当前句', find: '在释义里搜索', advanced: '高级制卡', srs: '复习状态' };
@@ -46,7 +46,7 @@ window.__panel = (screen) => {
           tiers: slot === 'audio' || slot === 'mine' ? ['pinned'] : Object.keys(TIERS) })) })),
         items: [{ id: 'wrap', title: '常驻按钮放不下时', type: 'choice', value: 'more', options: [{ value: 'more', label: '进「更多」' }, { value: 'wrap', label: '换第二排' }] }] },
       { id: 'jump', label: '跳转', items: [
-        { id: 'nav', title: '跳转按钮', type: 'choice', value: h.open, options: [{ value: 'folded', label: '收起' }, { value: 'open', label: '一直展开' }, { value: 'off', label: '不要' }] },
+        { id: 'nav', title: '跳转按钮', type: 'choice', value: h.open, options: [{ value: 'bar', label: '竖条' }, { value: 'tabs', label: '词典书签' }, { value: 'off', label: '不要' }] },
         ...(h.open === 'off' ? [] : [{ id: 'side', title: '跳转按钮放在', type: 'choice', value: h.left ? 'left' : 'right', options: [{ value: 'left', label: '左边' }, { value: 'right', label: '右边' }] },
           slider('lookup.popup_nav_position', '跳转按钮的上下位置', h.pos, 0, 100, 5, '%', '0% 在最上面，100% 在最下面；也可以在弹窗里按住按钮上下拖'),
           { id: 'g1', title: '上、下一本词典', type: 'switch', value: true }])] },
@@ -65,7 +65,7 @@ window.__preview = (screen, w, h) => {
 window.__applyHost = () => {
   const h = window.__host;
   document.documentElement.style.setProperty('--dict-columns', String(h.columns));
-  window.popupNavButtons = h.open !== 'off'; window.popupNavAlwaysOpen = h.open === 'open';
+  window.popupNavButtons = h.open !== 'off'; window.popupNavTabs = h.open === 'tabs';
   window.popupNavLeft = h.left; window.popupNavPosition = h.pos;
   window.__fushiHeaderButtons = { order: h.order, hidden: h.order.filter((s) => h.tier[s] === 'hidden'),
     pinned: h.order.filter((s) => h.tier[s] === 'pinned'), schemes: h.order.includes('scheme:a') ? { 'scheme:a': { label: '看动画', overrides: { deck: 'A' } } } : {} };
@@ -175,7 +175,7 @@ const zone = (tier) => [...panel().querySelectorAll('.fushi-settings-zone[data-t
 const mid = (e) => { const r = e.getBoundingClientRect(); return [(r.left + r.right) / 2, (r.top + r.bottom) / 2]; };
 const drag = async (node, to) => {
   const [x, y] = mid(node);
-  const send = (t, type, cx, cy) => t.dispatchEvent(new PointerEvent(type, { pointerId: 3, button: 0, clientX: cx, clientY: cy, bubbles: true, composed: true, cancelable: true }));
+  const send = (t, type, cx, cy) => t.dispatchEvent(new PointerEvent(type, { pointerId: 3, button: 0, clientX: cx, clientY: cy, screenX: cx, screenY: cy, bubbles: true, composed: true, cancelable: true }));
   send(node, 'pointerdown', x, y); send(w, 'pointermove', (x + to[0]) / 2, (y + to[1]) / 2); send(w, 'pointermove', to[0], to[1]); await sleep(40);
   send(w, 'pointerup', to[0], to[1]); await sleep(120);
 };
@@ -221,8 +221,8 @@ r.words = entries().length; r.outside = w.__calls.filter((c) => c[0] === 'tapOut
 
 add('no-host-support', { kind: null }, `
 await ready(3); entries()[0].querySelector('.head-more').click(); await sleep(200);
-return { entry: !!top('.fushi-more-settings'), drag: !!root().querySelector('.fushi-nav.is-draggable') };`,
-(r) => eq(r, { entry: false, drag: false }, '改不了设置的宿主不给入口'));
+return { entry: !!top('.fushi-more-settings') };`,
+(r) => eq(r, { entry: false }, '改不了设置的宿主不给入口'));
 
 add('all-settings', {}, `
 await ready(3); await openPanel(); panel().querySelector('.fushi-more-settings').click(); await sleep(60);
@@ -349,11 +349,14 @@ w.renderPopup(); await ready(3); r.fresh = [groups()[1].open, !!root().querySele
   });
 }
 
-// 扩展里拖把手：弹窗滚到哪还在哪，网页一动不动——不论宿主那次要不要重画词条。
+// 扩展里拖卡片外的跳转条：弹窗滚到哪还在哪，网页一动不动——不论宿主那次要不要重画词条。
 for (const layoutOnly of [true, false]) {
   add(`shadow-drag-keeps-scroll-${layoutOnly ? 'relayout' : 'redraw'}`, { host: 'shadow', zoom: 1.25, width: 520, tallPage: true, setup: `window.__layoutOnly = ${layoutOnly};` }, `
-await ready(3); w.scrollTo(0, 700); scroller().scrollTop = 300; await sleep(100); const at = scroller().scrollTop; const first = entries()[0];
-const b = root().querySelector('.fushi-nav-btn[data-nav=expand]'); const [x, y] = mid(b); await drag(b, [x, y + 60]); await sleep(400); await ready(3);
+await ready(3); w.scrollTo(0, 700); scroller().style.width = '280px'; w.fushiRelayoutDictionaries();
+const sync = () => { const c = scroller().getBoundingClientRect(); return w.fushiNavOutside.sync({ parent: document.body, fixed: true,
+  card: { left: c.left, top: c.top, width: c.width, height: c.height }, area: { left: 0, top: 0, width: innerWidth, height: innerHeight }, avoid: null, onChange: sync }); };
+sync(); await sleep(200); scroller().scrollTop = 300; await sleep(100); const at = scroller().scrollTop; const first = entries()[0];
+const b = document.querySelector('.fushi-nav-rail').shadowRoot.querySelector('button[data-nav=dictnext]'); const [x, y] = mid(b); await drag(b, [x, y + 60]); await sleep(400); await ready(3);
 return { writes: writes().map((c) => c[0]), moved: Math.round(scroller().scrollTop - at), at, page: w.scrollY, redrawn: !first.isConnected, errors: w.__errors };`, (r) => {
     eq(r.writes, ['lookup.popup_nav_position'], '写了位置'); ok(r.at > 200, `先滚下去 ${r.at}`);
     eq([Math.abs(r.moved) <= 1, r.page, r.redrawn, r.errors], [true, 700, !layoutOnly, []], '弹窗与网页都没滚');
@@ -453,9 +456,9 @@ try {
       for (const [i, p] of ['buttons', 'jump', 'layout', 'size'].entries()) await shoot(`panel-${skin}-${p}`, opts, `await openPanel(); await tab(${i});`);
       const context = `${plus}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await until(() => w.__fushiTocDebug.menu(), 'menu');`;
       await shoot(`mine-menu-${skin}`, { ...opts, height: 520 }, context);
-      await shoot(`nav-left-open-${skin}`, { ...opts, height: 520, setup: "window.__host.left = true; window.__host.open = 'open';" }, '');
-      await shoot(`nav-right-open-${skin}`, { ...opts, height: 520, setup: "window.__host.open = 'open';" }, '');
-      await shoot(`nav-left-folded-${skin}`, { ...opts, height: 520, setup: 'window.__host.left = true;' }, '');
+      await shoot(`nav-left-tabs-${skin}`, { ...opts, height: 520, setup: "window.__host.left = true; window.__host.open = 'tabs';" }, '');
+      await shoot(`nav-right-tabs-${skin}`, { ...opts, height: 520, setup: "window.__host.open = 'tabs';" }, '');
+      await shoot(`nav-left-bar-${skin}`, { ...opts, height: 520, setup: 'window.__host.left = true;' }, '');
       await shoot(`second-row-${skin}`, { ...opts, width: 300, height: 420, setup: PIN }, '');
     }
     await shoot('panel-extension', { host: 'shadow', zoom: 1.1 }, 'await openPanel();');
