@@ -145,10 +145,10 @@ void main() {
   });
 
   test(
-    'Linux release cache stages only packaged libraries and routes partial hits',
+    'the release library store reuses crate by crate and stages a whole set',
     () {
       final ProcessResult r = runPython(repo, <String>[
-        p.join(repo, 'tool', 'linux', 'release_cache_test.py'),
+        p.join(repo, 'tool', 'native_release_store_test.py'),
       ]);
       expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
       expect(r.stderr.toString(), contains('OK'));
@@ -969,7 +969,8 @@ void main() {
           );
           expect(build['env']['CRATES'], r'${{ steps.plan.outputs.crates }}');
           expect(build['env']['PLATFORM'], r'${{ inputs.platform }}');
-          expect(build['env']['P2P_HIT'], r'${{ inputs.p2p-hit }}');
+          expect(plan['env']['P2P_HIT'], r'${{ inputs.p2p-hit }}');
+          expect(build['env']['REUSED'], r'${{ steps.plan.outputs.reused }}');
           for (final String command in <String>[
             r'for crate in $CRATES',
             r'get "$crate" "build.$PLATFORM"',

@@ -776,7 +776,10 @@ const int kSchedProtocol = 1;
 ///
 /// 114: `ci/run-named-itests.sh` is a known heavy script. Message fields
 /// unchanged.
-const int kSchedGeneration = 114;
+///
+/// 115: a measured time of a suite is the median of its last three green ones
+/// (suite_timings.dart). Message fields unchanged.
+const int kSchedGeneration = 115;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

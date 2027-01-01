@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/platform/posix_libc.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
 /// 把继承来的 `NO_PROXY` / `no_proxy` 从**进程环境**里移走，进程内的 native 网络库
@@ -34,15 +35,18 @@ void _setNativeEnvironment(String name, String? value) => using((Arena arena) {
     final Pointer<Utf16> assignment = '$name=${value ?? ''}'.toNativeUtf16(
       allocator: arena,
     );
-    for (final String crt in const <String>['ucrtbase.dll', 'msvcrt.dll']) {
-      DynamicLibrary.open(crt).lookupFunction<
+    for (final DynamicLibrary crt in <DynamicLibrary>[
+      DynamicLibrary.open('ucrtbase.dll'),
+      DynamicLibrary.open('msvcrt.dll'),
+    ]) {
+      crt.lookupFunction<
         Int32 Function(Pointer<Utf16>),
         int Function(Pointer<Utf16>)
       >('_wputenv')(assignment);
     }
     return;
   }
-  final DynamicLibrary libc = DynamicLibrary.process();
+  final DynamicLibrary libc = posixLibc;
   final Pointer<Utf8> key = name.toNativeUtf8(allocator: arena);
   if (value == null) {
     libc.lookupFunction<

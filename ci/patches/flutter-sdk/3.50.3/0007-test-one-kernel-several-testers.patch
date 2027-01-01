@@ -1,0 +1,217 @@
+--- a/packages/flutter_tools/lib/src/test/runner.dart
++++ b/packages/flutter_tools/lib/src/test/runner.dart
+@@ -34,6 +34,23 @@
+ import 'watcher.dart';
+ import 'web_test_compiler.dart';
+ 
++/// The environment variable that splits an `--experimental-faster-testing` run
++/// over several flutter_tester processes: the path of a JSON file
++/// `{"testers": 2, "groups": [["test/a_test.dart", ...], ...]}`, every test
++/// file of the run in exactly one group (Fushi SDK patch,
++/// ci/patches/flutter-sdk 0007).
++///
++/// All groups share the one kernel this run compiles. Each group runs in a
++/// flutter_tester of its own, `testers` of them at a time, in order. Engines of
++/// one process share its UI thread, so only more processes use more cores. A
++/// line of a group's output is printed as `[[group <i>]] <line>`, and its end
++/// as `[[group <i> exit <code>]]`. The first exit code that is not 0 is that of
++/// the run.
++const kTestGroupsVariable = 'FUSHI_FLUTTER_TEST_GROUPS';
++
++/// Tells a flutter_tester process which group of [kTestGroupsVariable] it runs.
++const kTestGroupVariable = 'FUSHI_FLUTTER_TEST_GROUP';
++
+ /// Launching the `flutter_tester` process from the test runner.
+ interface class FlutterTestRunner {
+   const FlutterTestRunner({required this._toolContext});
+@@ -413,12 +430,13 @@
+     required File childTestIsolateSpawnerSourceFile,
+     required Platform platform,
+     required File rootTestIsolateSpawnerSourceFile,
++    required List<List<Uri>>? groups,
+   }) {
+     final buffer = StringBuffer();
+     buffer.writeln('''
+ import 'dart:async';
+ import 'dart:ffi';
+-import 'dart:io' show exit, exitCode; // flutter_ignore: dart_io_import
++import 'dart:io' show Platform, exit, exitCode; // flutter_ignore: dart_io_import
+ import 'dart:isolate';
+ import 'dart:ui';
+ 
+@@ -437,6 +455,11 @@
+ late final List<String> packageTestArgs;
+ late final List<String> testPaths;
+ 
++/// The test files of each process, when there are several.
++const List<List<String>> testGroups = <List<String>>[
++${<String>[for (final List<Uri> group in groups ?? const <List<Uri>>[]) "  <String>[${group.map((Uri uri) => "'$uri'").join(', ')}],"].join('\n')}
++];
++
+ /// Runs on the main isolate.
+ Future<void> registerPluginAndRun() {
+   final SpawnPlugin platform = SpawnPlugin();
+@@ -478,7 +501,8 @@
+ 
+       commandPort = sendPort;
+       packageTestArgs = args;
+-      testPaths = paths;
++      final String? group = Platform.environment['$kTestGroupVariable'];
++      testPaths = group == null ? paths : testGroups[int.parse(group)];
+       readyToRun = true;
+       readyToRunSignal.complete();
+     });
+@@ -596,6 +620,9 @@
+       nativeAssetsYaml: nativeAssetsYaml,
+     );
+     residentCompiler.accept();
++    // Fushi SDK patch: nothing is compiled again, and the compiler would hold
++    // its gigabytes for as long as the tests run.
++    await residentCompiler.shutdown();
+ 
+     logger.printTrace(
+       'Compiling ${sourceFile.absolute.uri} took ${compilerTime.elapsedMilliseconds}ms',
+@@ -603,6 +630,38 @@
+     testTimeRecorder?.stop(TestTimePhases.Compile, testTimeRecorderStopwatch!);
+   }
+ 
++  /// What [kTestGroupsVariable] asks for; null when it is not set.
++  ({int testers, List<List<Uri>> groups})? _readTestGroups(List<Uri> testFiles) {
++    final ToolContext(:FileSystem fs, :Platform platform) = _toolContext;
++    final String? path = platform.environment[kTestGroupsVariable];
++    if (path == null) {
++      return null;
++    }
++    String key(String file) => fs.path.canonicalize(file);
++    final left = <String, Uri>{
++      for (final Uri uri in testFiles)
++        key(uri.replace(query: '').toFilePath(windows: platform.isWindows)): uri,
++    };
++    final spec = json.decode(fs.file(path).readAsStringSync()) as Map<String, Object?>;
++    final testers = spec['testers']! as int;
++    final lists = spec['groups']! as List<Object?>;
++    final groups = <List<Uri>>[
++      for (final Object? list in lists)
++        <Uri>[
++          for (final Object? file in list! as List<Object?>)
++            left.remove(key(file! as String)) ??
++                throwToolExit('$path: $file is not a test file of this run, or is there twice'),
++        ],
++    ];
++    if (left.isNotEmpty) {
++      throwToolExit('$path: no group has ${left.keys.join(', ')}');
++    }
++    if (testers < 1 || groups.any((List<Uri> group) => group.isEmpty)) {
++      throwToolExit('$path: needs a tester, and a test file in every group');
++    }
++    return (testers: testers, groups: groups);
++  }
++
+   /// Runs tests using the experimental strategy of spawning each test in a
+   /// separate lightweight Engine.
+   Future<int> runTestsBySpawningLightweightEngines(
+@@ -642,14 +701,25 @@
+     ) = _toolContext;
+ 
+     assert(testFiles.length > 1);
++    final ({int testers, List<List<Uri>> groups})? split = _readTestGroups(testFiles);
+ 
+     final Directory buildDirectory = fs.directory(
+       fs.path.join(flutterProject!.directory.path, getBuildDirectory()),
+     );
+-    final Directory isolateSpawningTesterDirectory = buildDirectory.childDirectory(
+-      'isolate_spawning_tester',
++    // Fushi SDK patch: a directory of its own for every run. Each group's process
++    // reads the kernel when it starts, and a test of the run may itself run
++    // `flutter test` here.
++    buildDirectory.createSync(recursive: true);
++    for (final Directory left in buildDirectory.listSync().whereType<Directory>()) {
++      // Of a run that was killed: no run takes this long.
++      if (left.basename.startsWith('isolate_spawning_tester') &&
++          DateTime.now().difference(left.statSync().modified) > const Duration(hours: 6)) {
++        _deleteSpawner(left);
++      }
++    }
++    final Directory isolateSpawningTesterDirectory = buildDirectory.createTempSync(
++      'isolate_spawning_tester.',
+     );
+-    isolateSpawningTesterDirectory.createSync();
+ 
+     final File isolateSpawningTesterPackageConfigFile = isolateSpawningTesterDirectory
+         .childDirectory('.dart_tool')
+@@ -712,6 +782,7 @@
+       childTestIsolateSpawnerDillFile: childTestIsolateSpawnerDillFile,
+       rootTestIsolateSpawnerSourceFile: rootTestIsolateSpawnerSourceFile,
+       platform: platform,
++      groups: split?.groups,
+     );
+ 
+     final BuildInfo buildInfo = debuggingOptions.buildInfo.copyWith(
+@@ -774,6 +845,12 @@
+       'Starting flutter_tester process with command=$command, environment=$environment',
+     );
+     final Stopwatch? testTimeRecorderStopwatch = testTimeRecorder?.start(TestTimePhases.Run);
++    if (split != null) {
++      final int exitCode = await _runTestGroups(split, command: command, environment: environment);
++      testTimeRecorder?.stop(TestTimePhases.Run, testTimeRecorderStopwatch!);
++      _deleteSpawner(isolateSpawningTesterDirectory);
++      return exitCode;
++    }
+     final Process process = await processManager.start(command, environment: environment);
+     logger.printTrace('Started flutter_tester process at pid ${process.pid}');
+ 
+@@ -783,9 +860,54 @@
+     }
+ 
+     return process.exitCode.then((int exitCode) {
++      _deleteSpawner(isolateSpawningTesterDirectory);
+       testTimeRecorder?.stop(TestTimePhases.Run, testTimeRecorderStopwatch!);
+       logger.printTrace('flutter_tester process at pid ${process.pid} exited with code=$exitCode');
+       return exitCode;
+     });
+   }
++
++  void _deleteSpawner(Directory directory) {
++    try {
++      directory.deleteSync(recursive: true);
++    } on FileSystemException catch (error) {
++      _toolContext.logger.printTrace('failed to delete the kernel of the run: $error');
++    }
++  }
++
++  /// See [kTestGroupsVariable].
++  Future<int> _runTestGroups(
++    ({int testers, List<List<Uri>> groups}) split, {
++    required List<String> command,
++    required Map<String, String> environment,
++  }) async {
++    final ToolContext(:Logger logger, :ProcessManager processManager, :Stdio stdio) = _toolContext;
++    var next = 0;
++    var firstFailure = 0;
++    Future<void> runGroups() async {
++      while (next < split.groups.length) {
++        final int group = next++;
++        final Process process = await processManager.start(
++          command,
++          environment: <String, String>{...environment, kTestGroupVariable: '$group'},
++        );
++        logger.printTrace('Started flutter_tester of group $group at pid ${process.pid}');
++        await Future.wait(<Future<void>>[
++          for (final stream in <Stream<List<int>>>[process.stderr, process.stdout])
++            stream
++                .transform<String>(utf8AllowMalformed.decoder)
++                .transform<String>(const LineSplitter())
++                .forEach((String line) => stdio.stdoutWrite('[[group $group]] $line\n')),
++        ]);
++        final int exitCode = await process.exitCode;
++        stdio.stdoutWrite('[[group $group exit $exitCode]]\n');
++        if (firstFailure == 0) {
++          firstFailure = exitCode;
++        }
++      }
++    }
++
++    await Future.wait(<Future<void>>[for (var i = 0; i < split.testers; i++) runGroups()]);
++    return firstFailure;
++  }
+ }

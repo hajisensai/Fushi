@@ -123,9 +123,12 @@ MIHON=(third_party/m_extension_server third_party/jogamp third_party/mihon_build
 GALGAME=($(crate_paths galgame_hook))
 ANKI_SYNC=($(crate_paths fushi_anki_sync))
 
-# The release job builds these plain libraries as one set. P2P has its
-# own entry. Resolve the other crates from the same registry as the build.
-PACKAGED_INPUTS=(native/crates.json tool/native_crates.py .cargo rust-toolchain.toml .github/actions/setup-fushi-rust .github/actions/setup-fushi-native .github/actions/host-test-libs)
+# The plain libraries of the release job are one entry; P2P has its own. What each of them was
+# built from is written inside it and compared one crate at a time (tool/native_release_store.py),
+# so the name only carries what they share. With the sources in the name, one edited crate
+# recompiled all of them (8 to 10 minutes on Windows and macOS). --inputs still lists the
+# sources: a pull request that touches one has to open the platform's job.
+PACKAGED_INPUTS=(native/crates.json tool/native_crates.py tool/native_release_store.py .cargo rust-toolchain.toml .github/actions/setup-fushi-rust .github/actions/setup-fushi-native .github/actions/host-test-libs)
 if [ "$platform" = windows ] || [ "$platform" = macos ]; then
   packaged_crates="$("$py" tool/native_crates.py list --host-build "$platform")"
   PACKAGED=()
@@ -135,6 +138,8 @@ if [ "$platform" = windows ] || [ "$platform" = macos ]; then
     while IFS= read -r path; do PACKAGED+=("$path"); done <<< "$paths"
   done
   [ "${#PACKAGED[@]}" -gt 0 ] || { echo 'Empty desktop library set' >&2; exit 1; }
+  # Not empty: bash 3.2 (macOS) takes an empty array for an unset variable.
+  [ "$inputs_only" = true ] || PACKAGED=(native/crates.json)
   desktop_env="$toolchain_env rust=$P2P_RUST rustflags=${RUSTFLAGS:-} encoded=${CARGO_ENCODED_RUSTFLAGS:-} cflags=${CFLAGS:-} cxxflags=${CXXFLAGS:-} sdk=${SDKROOT:-} deployment=${MACOSX_DEPLOYMENT_TARGET:-}"
 fi
 
@@ -149,7 +154,7 @@ case "$platform" in
     galgame_vendored="$(vendored_identity "${GALGAME[@]}")"
     names+=(
       "torrent=win-x64-fushi-torrent-dll-v2-$image-$(tree_hash "$toolchain_env" "${TORRENT[@]}")"
-      "packaged=windows-plain-v1-$arch-$image_os-$image-$(tree_hash "$desktop_env" "${PACKAGED_INPUTS[@]}" "${PACKAGED[@]}" tool/native_atomic.ps1)"
+      "packaged=windows-plain-v2-$arch-$image_os-$image-$(tree_hash "$desktop_env" "${PACKAGED_INPUTS[@]}" "${PACKAGED[@]}" tool/native_atomic.ps1)"
       "p2p=win-x64-fushi-p2p-dll-v2-rust$P2P_RUST-$image-$(tree_hash "$toolchain_env rust=$P2P_RUST" "${P2P[@]}")"
       "mihon=win-x64-mihon-runtime-v2-$(tree_hash "vendored=$mihon_vendored" "${MIHON[@]}")"
       "galgame=win-galgame-helper-dist-v2-$image-$(tree_hash "$toolchain_env vendored=$galgame_vendored" "${GALGAME[@]}")"
@@ -162,7 +167,7 @@ case "$platform" in
       # macOS ships Apple Silicon (arm64) only; Intel Macs are not supported. Release
       # dylib: the PR gate and the desktop release build the same bytes with the same
       # script, so they share one name.
-      "packaged=macos-plain-v1-$arch-$image_os-$image-$(tree_hash "$desktop_env" "${PACKAGED_INPUTS[@]}" "${PACKAGED[@]}")"
+      "packaged=macos-plain-v2-$arch-$image_os-$image-$(tree_hash "$desktop_env" "${PACKAGED_INPUTS[@]}" "${PACKAGED[@]}")"
       "p2p=macos-arm64-fushi-p2p-dylib-v1-rust$P2P_RUST-$image_os-$image-$(tree_hash "$toolchain_env rust=$P2P_RUST" "${P2P[@]}")"
       # arm64 static libtorrent bridge (build_macos_dylib.sh); same sharing rule as p2p.
       # The runner's vcpkg checkout is part of the image identity.
@@ -203,15 +208,16 @@ case "$platform" in
         paths="$(crate_paths "$crate")"
         while IFS= read -r path; do linux_sources+=("$path"); done <<< "$paths"
       done
+      [ "$inputs_only" = true ] || linux_sources=(native/crates.json)
       # Literal paths are hash inputs, not invocations of the bundle or
       # bootstrap scripts. Keep them separate from shell command text.
       container=('tool/linux/Dockerfile' 'tool/linux/build_image.sh' 'tool/linux/build_bundle.sh' '.github/workflows/_build-linux.yml')
-      build_scripts=('tool/native_libs.sh' 'tool/bootstrap.sh' 'tool/linux/release_cache.py')
+      build_scripts=('tool/native_libs.sh' 'tool/bootstrap.sh')
       packages="dpkg=${LINUX_BUILD_PACKAGES:-}"
       names+=(
         "torrent=trixie-x64-torrent-v1-$(tree_hash "$packages vcpkg=${LINUX_BUILD_VCPKG:-}" "${container[@]}" "${TORRENT[@]}")"
         "anki_sync_release=trixie-x64-anki-v1-$(tree_hash "$packages" "${container[@]}" .cargo "${ANKI_SYNC[@]}")"
-        "packaged=trixie-x64-rust-v1-$(tree_hash "$packages" "${container[@]}" "${PACKAGED_INPUTS[@]}" "${linux_sources[@]}" "${build_scripts[@]}")"
+        "packaged=trixie-x64-rust-v2-$(tree_hash "$packages" "${container[@]}" "${PACKAGED_INPUTS[@]}" "${linux_sources[@]}" "${build_scripts[@]}")"
       )
     fi
     # Flatpak BaseApp (WebKit, mpv, ...; release-desktop.yml flatpak-baseapp job). It is

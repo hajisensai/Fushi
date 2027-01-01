@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ci_package_selection import file_readers, runnable, select
+from ci_package_selection import GROUPS, file_readers, group, runnable, select
 
 
 class SelectionTest(unittest.TestCase):
@@ -52,6 +52,21 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual(file_readers(package, {"other"}), "test/scan_test.dart")
             (tests / "helper.dart").write_text("File('../engine/shared')", encoding="utf8")
             self.assertEqual(file_readers(package, {"engine"}), "*")
+
+    def test_groups_cover_every_package_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, tests in {"a": 1, "b": 3, "c": 2, "d": 1, "vendored": 9, "bare": 0}.items():
+                (root / name).mkdir()
+                for i in range(tests):
+                    (root / name / "test" / "deep").mkdir(parents=True, exist_ok=True)
+                    (root / name / "test" / "deep" / f"{i}_test.dart").touch()
+            found = {g: group(g, {"vendored"}, root) for g in GROUPS}
+            self.assertEqual(found, {"largest": ["b"], "second": ["c"], "rest": ["a", "d"]})
+            with self.assertRaises(SystemExit):
+                group("rest", {"vendored", "a", "d"}, root)
+            with self.assertRaises(SystemExit):
+                group("other", set(), root)
 
     def test_workspace_readers_of_engine_inputs(self):
         packages = Path(__file__).resolve().parents[2] / "packages"

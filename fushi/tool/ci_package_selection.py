@@ -57,7 +57,33 @@ def file_readers(package, changed):
     return "\n".join(readers)
 
 
+GROUPS = ("largest", "second", "rest")
+
+
+def group(wanted, skipped, root=Path("packages")):
+    """The packages of one of the three runners of a full run (release.yml).
+
+    The same split as main.yml's package-tests, which keeps its own copy: it
+    runs on the heads of older pull requests, which have no such function.
+    """
+    if wanted not in GROUPS:
+        raise SystemExit(f"Unknown package group: {wanted}")
+    sizes = {
+        pkg.name: sum(1 for _ in (pkg / "test").rglob("*_test.dart"))
+        for pkg in root.iterdir()
+        if (pkg / "test").is_dir() and pkg.name not in skipped
+    }
+    ranked = sorted(sizes, key=lambda name: (-sizes[name], name))
+    names = {"largest": ranked[:1], "second": ranked[1:2], "rest": sorted(ranked[2:])}[wanted]
+    if not names:
+        raise SystemExit(f"No package in group {wanted}: {len(ranked)} have tests")
+    return names
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--group"]:
+        print(" ".join(group(sys.argv[2], set(sys.argv[3].split()))))
+        sys.exit(0)
     try:
         if sys.argv[1] == "--readers":
             print(file_readers(Path(sys.argv[2]), set(sys.argv[3].split())))

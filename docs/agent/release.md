@@ -189,6 +189,9 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 
 手动发版不能跳测试（2026-12-30 删掉了 `skip_tests`，见上「发包门」）。要快就在已经过门的 `develop` 提交上 dispatch：测试直接复用，只剩编译。
 
+- **原生库逐个复用**（2027-01-01）：桌面三个平台的发布包用到的 Rust 库打成一份存进原生库存储，里面记着每个库自己的源码键（`tool/native_release_store.py`）。改一个 crate 只重编那一个，其余照用；以前整组源码算一个名字，改一行就整组重编 8～10 分钟。只收本仓库 `develop` push 的 `release-desktop.yml` 产出的那份，手动发版也用它（以前手动发版一律从源码编），每个库用之前照样核对导出表。同一轮里 iOS 红了也不影响 Windows 的库被后面用。
+- **随包标签** `fushi/assets/release/label.json`（2027-01-01）：仓库里是 `{}`。app 启动时读它（`build_version.dart`），写成 `{"built": 烘进代码的名字, "released": 发布名}` 且 `built` 等于代码里烘的那个名字时，app 自称 `released`。给「编好的包换个版本名再发」用；更新只换了一半文件时 `built` 对不上，仍报代码自己的版本（BUG-1786 / BUG-1836）。
+
 - **正式版发布后 main 自动同步成 develop**（2026-09-08 起）：`release.yml` 的 `publish-android` job（2026-10-17 前在 build job 里）在正式通道（`workflow_dispatch channel=formal` 或手动发非 prerelease 的 GitHub Release）写完更新清单后，在临时克隆里 `git merge --no-ff -X theirs origin/develop` 进 main 再推（提交信息沿用人工时代的 `Merge develop into main for <tag>`）。main 上只有两种提交——从 develop 合来的合并提交，和 2026-11-25 之前两条图表 workflow 的机器人提交（当时默认分支是 main，scheduled 只在默认分支跑，SVG 落 main；之后改落 develop），所以 main 永远不是 develop 的祖先、纯快进不可行；`-X theirs` 让图表 SVG 冲突取 develop 的，其它冲突（modify/delete）直接红、绝不 force-push。只在 `release.yml` 做一次（桌面 workflow 不做，两条并行时不会推两条合并提交）；GITHUB_TOKEN 的 push 不级联触发 main 的 push 构建。守卫 `fushi/test/build/release_workflow_main_sync_guard_test.dart`。
 - 平台并行：Android（`release.yml`）与桌面（`release-desktop.yml`）是两条独立 workflow，concurrency 组名含各自 workflow 名，同一 tag 同时 dispatch / 同一 `release: published` 事件点燃即真并行（2026-09-08 起；此前两条同名组会串行、后到的 pending 还会取消先到的 pending）。Windows、macOS、iOS 并行构建，Linux 等待 `flatpak-baseapp`。`publish` 汇总各平台成功的构建结果。
 

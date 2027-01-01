@@ -29,7 +29,20 @@
 /// 注入方式：构建期 `--dart-define=FUSHI_BUILD_VERSION=<build-name>`，与
 /// `flutter build --build-name` 同值、同一处传（守卫测试
 /// `test/build/build_version_define_guard_test.dart` 钉死这条配对，漏一处 CI 红）。
+///
+/// 转正（docs/agent/release.md「编一次，转正」）：发正式 / 测试版时不重编，直接拿同一提交
+/// 已经编好的包换标签，所以代码里烘的是 `3.5.0-debug.34000`，发出去的却是 `3.5.0`。发布名
+/// 写在随包资产 [kFushiReleaseLabelAsset] 里，并写明它是给哪个构建贴的；只有和 `app.so` 里
+/// 烘的那个对得上才认，所以「标签换了、`app.so` 没换」的半更新态照旧报旧代码的版本，
+/// 上面那条证据不打折。
 library;
+
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+
+/// 转正时写进包里的标签（`tool/release_relabel.py`）；自己编的包里是空对象。
+const String kFushiReleaseLabelAsset = 'assets/release/label.json';
 
 /// 构建期注入的完整 build-name，例如 `2.2.1-debug.12215`。
 ///
@@ -39,11 +52,43 @@ const String kFushiBuildVersionDefine = String.fromEnvironment(
   'FUSHI_BUILD_VERSION',
 );
 
+String _releasedVersion = kFushiBuildVersionDefine;
+
+/// [kFushiBuildVersionDefine] 对外的名字：没转正就是它自己，转正后是发布名。
+String get fushiReleasedBuildVersion => _releasedVersion;
+
+/// 读随包标签。启动时调一次，在任何人问版本号之前；没调过、读不出都按烘进去的值。
+Future<void> loadFushiReleaseLabel({AssetBundle? bundle}) async {
+  String label;
+  try {
+    label = await (bundle ?? rootBundle).loadString(kFushiReleaseLabelAsset);
+  } on Object catch (_) {
+    // 旧包的资源目录里没有这个文件（半更新态）：和空标签一样，没有发布名可用。
+    label = '';
+  }
+  _releasedVersion = releasedVersionOf(label, built: kFushiBuildVersionDefine);
+}
+
+/// 标签 [label] 给构建 [built] 起的发布名；不是给它贴的、写坏了，都是 [built] 自己。
+String releasedVersionOf(String label, {required String built}) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(label);
+  } on FormatException {
+    return built;
+  }
+  if (decoded is! Map<String, Object?> || built.isEmpty) return built;
+  final Object? released = decoded['released'];
+  return decoded['built'] == built && released is String && released.isNotEmpty
+      ? released
+      : built;
+}
+
 /// 运行中这份 Dart 代码的版本；未注入时返回 `null`（未知，不是 `0.0.0`）。
 ///
 /// 调用方必须把 `null` 当「拿不到这条证据」并退回旧判据，而不是当成「版本不符」。
 String? get fushiRunningCodeVersion =>
-    normalizeFushiBuildVersion(kFushiBuildVersionDefine);
+    normalizeFushiBuildVersion(fushiReleasedBuildVersion);
 
 /// 纯函数版本，供测试注入任意 define 值。
 ///
@@ -65,5 +110,9 @@ String? normalizeFushiBuildVersion(String rawDefine) {
 /// 包一致时（绝大多数情况）两者逐字相等，行为零变化。
 String resolveCurrentAppVersion(
   String executableVersion, {
-  String runningCodeVersionDefine = kFushiBuildVersionDefine,
-}) => normalizeFushiBuildVersion(runningCodeVersionDefine) ?? executableVersion;
+  String? runningCodeVersionDefine,
+}) =>
+    normalizeFushiBuildVersion(
+      runningCodeVersionDefine ?? fushiReleasedBuildVersion,
+    ) ??
+    executableVersion;
