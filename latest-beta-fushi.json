@@ -28,6 +28,36 @@
       "dbSchemaVersion": 195
     },
     {
+      "name": "fushi-3.5.0-beta.42323-ios.ipa",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42323/fushi-3.5.0-beta.42323-ios.ipa",
+      "releaseSequence": 42323,
+      "tag": "v3.5.0-beta.42323",
+      "version": "3.5.0-beta.42323",
+      "size": 112269291,
+      "sha256": "516226b7373f89fab3463f52d50316611fa13c219641dc517ce9941fcfbbb16b",
+      "dbSchemaVersion": 195
+    },
+    {
+      "name": "fushi-3.5.0-beta.42323-macos-arm64.dmg",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42323/fushi-3.5.0-beta.42323-macos-arm64.dmg",
+      "releaseSequence": 42323,
+      "tag": "v3.5.0-beta.42323",
+      "version": "3.5.0-beta.42323",
+      "size": 317023463,
+      "sha256": "1af524a0e8a87f614d318270ef5ab942e1e411cfaae22934c9d31413f4c3a760",
+      "dbSchemaVersion": 195
+    },
+    {
+      "name": "fushi-3.5.0-beta.42323-macos-arm64.zip",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42323/fushi-3.5.0-beta.42323-macos-arm64.zip",
+      "releaseSequence": 42323,
+      "tag": "v3.5.0-beta.42323",
+      "version": "3.5.0-beta.42323",
+      "size": 299984792,
+      "sha256": "206c484fd8adeb7a04183d4e3eaf2b2fe213152aee3faedc116050a72b041154",
+      "dbSchemaVersion": 195
+    },
+    {
       "name": "fushi-3.5.0-beta.42323-windows-setup.exe",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42323/fushi-3.5.0-beta.42323-windows-setup.exe",
       "releaseSequence": 42323,
