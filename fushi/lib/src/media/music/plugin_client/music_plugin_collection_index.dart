@@ -76,8 +76,9 @@ class MusicPluginCollectionIndex {
     final Map<String, Set<String>> idsByName = <String, Set<String>>{};
     for (final MusicPluginTrack t in tracks) {
       for (final MusicPluginArtistRef a in t.artists) {
-        if (a.id case final String id)
+        if (a.id case final String id) {
           (idsByName[a.name] ??= <String>{}).add(id);
+        }
       }
     }
     final Map<(String?, String), _ArtistTally> tallies =
