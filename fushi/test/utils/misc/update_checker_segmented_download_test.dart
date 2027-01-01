@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_engine/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 
 void main() {
   group('DownloadPlan.forConnections（自更新与推荐包共用的分片规划）', () {
@@ -85,6 +86,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -108,6 +110,38 @@ void main() {
       );
     });
 
+    test('默认 8 条连接、切 16 片：先下完的连接接着领片', () async {
+      final List<int> payload = _largePayload();
+      final UpdateAsset asset = _asset(payload);
+      final Set<String> ranges = <String>{};
+      final Completer<void> eightOpen = Completer<void>();
+      int inFlight = 0;
+      int maxInFlight = 0;
+
+      final File file = await downloadUpdateAsset(
+        asset: asset,
+        version: '1.2.0',
+        updatesDir: updatesDir,
+        candidateUrls: <String>[asset.url],
+        minSegmentBytes: _minSeg,
+        openUrl: (Uri _, Map<String, String> headers) async {
+          final String? range = headers[HttpHeaders.rangeHeader];
+          if (range == 'bytes=0-0') return _rangeResponse(payload, range);
+          ranges.add(range!);
+          inFlight += 1;
+          if (inFlight > maxInFlight) maxInFlight = inFlight;
+          if (inFlight == 8 && !eightOpen.isCompleted) eightOpen.complete();
+          await eightOpen.future;
+          inFlight -= 1;
+          return _rangeResponse(payload, range);
+        },
+      );
+
+      expect(await file.readAsBytes(), payload);
+      expect(ranges, hasLength(16));
+      expect(maxInFlight, 8);
+    });
+
     test('分片引擎随机写单个预分配文件，完成后不留分片半截 / 进度 / 旧式分段文件', () async {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
@@ -117,6 +151,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async =>
             _rangeResponse(payload, headers[HttpHeaders.rangeHeader]),
@@ -155,6 +190,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async =>
             _rangeResponse(payload, headers[HttpHeaders.rangeHeader]),
@@ -188,6 +224,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           requestCount += 1;
@@ -207,10 +244,11 @@ void main() {
       expect(requestCount, lessThanOrEqualTo(2));
     });
 
-    test('某段持续失败（有界重试耗尽）→ 整体退化单线程 → 仍成功无半成品', () async {
+    test('来源拒绝取某段（403）→ 退化单线程 → 仍成功，并如实报「从头重下」', () async {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
       var segmentedMode = true;
+      final List<DownloadResumeOutcome> outcomes = <DownloadResumeOutcome>[];
 
       final File file = await downloadUpdateAsset(
         asset: asset,
@@ -218,16 +256,22 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
-          // 分段阶段：探针成功（让它判定可分段），但某个非首段一律抛错。
+          // 分段阶段：探针成功（让它判定可分段），但非首段一律被拒绝。
           if (segmentedMode && range != null && range.startsWith('bytes=')) {
             final int start = int.parse(
               RegExp(r'bytes=(\d+)-').firstMatch(range)!.group(1)!,
             );
             if (start > 0) {
-              throw const SocketException('segment connection reset');
+              // 首段写完才答复，保证此刻确有会被作废的分片进度。
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+              return UpdateDownloadResponse.bytes(
+                statusCode: HttpStatus.forbidden,
+                body: const <int>[],
+              );
             }
             return _rangeResponse(payload, range);
           }
@@ -241,10 +285,72 @@ void main() {
             stream: Stream<List<int>>.value(payload),
           );
         },
+        onDiagnostics: (UpdateDownloadDiagnostics d) =>
+            outcomes.add(d.resumeOutcome),
       );
 
       // 整体退化单线程后仍拿到完整正确文件（无半成品 promote）
       expect(await file.readAsBytes(), payload);
+      expect(outcomes.last, DownloadResumeOutcome.restartedFromZero);
+    });
+
+    test('下到一半断网 → 报失败但保留已下的片，绝不退单流从零重下（BUG-7043）', () async {
+      final List<int> payload = _largePayload();
+      final UpdateAsset asset = _asset(payload);
+
+      Future<File> run(
+        Future<UpdateDownloadResponse> Function(String? range) respond, {
+        void Function(double)? onProgress,
+      }) => downloadUpdateAsset(
+        asset: asset,
+        version: '1.2.0',
+        updatesDir: updatesDir,
+        candidateUrls: <String>[asset.url],
+        connectionCount: 4,
+        partsPerConnection: 1,
+        minSegmentBytes: _minSeg,
+        onProgress: onProgress,
+        openUrl: (Uri _, Map<String, String> headers) =>
+            respond(headers[HttpHeaders.rangeHeader]),
+      );
+      bool isSingleStream(String? range) =>
+          range == null || range.endsWith('-');
+
+      // 第一次：首片下完，其余片一直连不上。
+      final List<String?> firstRun = <String?>[];
+      await expectLater(
+        run((String? range) async {
+          firstRun.add(range);
+          if (range == 'bytes=0-0' || range == 'bytes=0-7') {
+            return _rangeResponse(payload, range);
+          }
+          throw const SocketException('network unreachable');
+        }),
+        throwsA(isA<SocketException>()),
+      );
+      expect(firstRun.where(isSingleStream), isEmpty);
+
+      // 第二次：网还没好，连探针都不通。进度仍要留着。
+      final List<String?> secondRun = <String?>[];
+      await expectLater(
+        run((String? range) async {
+          secondRun.add(range);
+          throw const SocketException('network unreachable');
+        }),
+        throwsA(isA<SocketException>()),
+      );
+      expect(secondRun.where(isSingleStream), isEmpty);
+
+      // 第三次：网好了，从 25% 续上，只补没下完的片。
+      final List<String?> thirdRun = <String?>[];
+      final List<double> progress = <double>[];
+      final File file = await run((String? range) async {
+        thirdRun.add(range);
+        return _rangeResponse(payload, range);
+      }, onProgress: progress.add);
+      expect(await file.readAsBytes(), payload);
+      expect(thirdRun, isNot(contains('bytes=0-7')));
+      expect(progress.first, closeTo(8 / 32, 1e-9));
     });
 
     test('分段间 ETag 不一致（镜像共享 IP 轮换后端）→ 整体放弃分段回退单线程', () async {
@@ -259,6 +365,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -310,6 +417,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -344,6 +452,7 @@ void main() {
           updatesDir: updatesDir,
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
+          partsPerConnection: 1,
           minSegmentBytes: _minSeg,
           openUrl: (Uri _, Map<String, String> headers) async =>
               _rangeResponse(corrupted, headers[HttpHeaders.rangeHeader]),
@@ -372,6 +481,7 @@ void main() {
           updatesDir: updatesDir,
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
+          partsPerConnection: 1,
           minSegmentBytes: _minSeg,
           cancellation: cancellation,
           onProgress: (double value) {
@@ -408,6 +518,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         openUrl: (Uri _, Map<String, String> headers) async {
           final String? range = headers[HttpHeaders.rangeHeader];
@@ -482,6 +593,7 @@ void main() {
           updatesDir: updatesDir,
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
+          partsPerConnection: 1,
           minSegmentBytes: _minSeg,
           onProgress: progressValues.add,
           openUrl: (Uri _, Map<String, String> headers) async {
@@ -547,6 +659,7 @@ void main() {
         updatesDir: updatesDir,
         candidateUrls: <String>[asset.url],
         connectionCount: 4,
+        partsPerConnection: 1,
         minSegmentBytes: _minSeg,
         onProgress: progressValues.add,
         openUrl: (Uri _, Map<String, String> headers) async {
