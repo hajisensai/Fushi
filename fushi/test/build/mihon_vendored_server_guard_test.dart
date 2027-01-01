@@ -79,6 +79,8 @@ const List<String> _overlayNewFiles = <String>[
   'server/src/main/kotlin/eu/kanade/tachiyomi/animesource/host/AnimeVideoLoader.kt',
   // BUG-3520：宿主偏好快照规则（Drift 改了就写、扩展自己写的值在 Drift 再变之前保留）。
   'server/src/main/kotlin/mextensionserver/impl/HostPreferenceSnapshot.kt',
+  // 宿主没了就自己结束，不留孤儿 Java 进程。
+  'server/src/main/kotlin/mextensionserver/impl/HostLifeline.kt',
   // manga-28：APK 按摘要每进程传一次；BUG-5046：请求体不经 parseBody 落盘。
   'server/src/main/kotlin/mextensionserver/impl/ExtensionApkStore.kt',
   'server/src/main/kotlin/mextensionserver/controller/BridgeRequests.kt',
@@ -959,4 +961,27 @@ String _kotlinFunctionBody(String source, String anchor) {
   final int open = structural.indexOf('{', start);
   if (open < 0) return '';
   return balancedBlockFrom(readable, open, what: anchor);
+
+  test('宿主与 sidecar 用同一个变量名约定 stdin 生命线，且启动时就装上', () {
+    const String name = 'FUSHI_MIHON_STDIN_LIFELINE';
+    const String kotlin =
+        '$_vendorRoot/overlay/server/src/main/kotlin/mextensionserver';
+    expect(
+      _read('$kotlin/impl/HostLifeline.kt'),
+      contains('const val ENV = "$name"'),
+    );
+    expect(
+      _read('$kotlin/controller/MExtensionServerController.kt'),
+      contains('HostLifeline.installFromEnvironment()'),
+    );
+    final String host = _read(
+      'lib/src/media/manga/mihon/desktop_mihon_runtime.dart',
+    );
+    expect(host, contains("'$name': '1'"));
+    expect(
+      host,
+      isNot(contains('.stdin.')),
+      reason: '宿主一关 stdin，sidecar 就当宿主没了、自己退出',
+    );
+  });
 }

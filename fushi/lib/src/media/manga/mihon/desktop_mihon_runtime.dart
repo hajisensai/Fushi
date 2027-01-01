@@ -619,6 +619,10 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
         environment: <String, String>{
           'FUSHI_MIHON_TOKEN': token,
           'FUSHI_MIHON_PROXY_POLICY_PORT': '${proxyPolicy.port}',
+          // sidecar 盯着自己的 stdin：本进程无论怎么没的（退出、崩溃、强制退出），系统都会关掉
+          // 管道这一端，它读到结尾就自己结束。Windows 另有 Job Object 兜底，macOS / Linux 只靠这条。
+          // 所以这里不能往 process.stdin 写东西，更不能提前关它。
+          'FUSHI_MIHON_STDIN_LIFELINE': '1',
         },
         mode: ProcessStartMode.normal,
       );

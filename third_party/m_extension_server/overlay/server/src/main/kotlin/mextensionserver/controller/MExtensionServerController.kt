@@ -2,6 +2,7 @@ package mextensionserver.controller
 
 import fi.iki.elonen.NanoHTTPD
 import io.github.oshai.kotlinlogging.KotlinLogging
+import mextensionserver.impl.HostLifeline
 import mextensionserver.impl.HostProxyPolicy
 import mextensionserver.impl.MExtensionServerLoader
 import mextensionserver.impl.MihonImageProxy
@@ -13,6 +14,7 @@ class MExtensionServerController {
     private var server: WebServer? = null
 
     fun start(port: Int) {
+        HostLifeline.installFromEnvironment()
         try {
             if (!HostProxyPolicy.install()) {
                 // No host endpoint: standalone sidecar (runtime smoke test). Requests go DIRECT.
