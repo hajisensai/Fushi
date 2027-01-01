@@ -222,10 +222,10 @@ function hosted({
 test('验签：去掉签过的片，全签过就一片单测不剩', { skip: !posix }, () => {
   const one = hosted({ statuses: [status(signed(1))] });
   assert.equal(one.claims(), 'found=true\n');
-  assert.equal(one.verify(), `parts=["packages","0","2","checks"]\nartifact=${TABLE}\n`);
+  assert.equal(one.verify(), `parts=["packages-largest","packages-second","packages-rest","0","2","checks"]\nartifact=${TABLE}\n`);
   assert.equal(
     hosted({ statuses: [0, 1, 2].map((i) => status(signed(i))) }).verify(),
-    `parts=["packages","checks"]\nartifact=${TABLE}\nunits=none\n`,
+    `parts=["packages-largest","packages-second","packages-rest","checks"]\nartifact=${TABLE}\nunits=none\n`,
   );
 });
 
