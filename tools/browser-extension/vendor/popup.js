@@ -8022,6 +8022,7 @@ function createPitchGroup(pitchData, reading) {
     // data-details 仍用**真名**（选择器/样式按真名匹配），只有渲染出来的标签走显示名。
     const container = el('div', { className: 'pitch-group', 'data-details': dictionaries.join(', ') });
     const sourcePills = dictionaries.map((dictionary) => el('span', { className: 'pitch-dict-label', textContent: __fushiDictDisplayName(dictionary) }));
+    let countPill = null;
     if (sourcePills.length > 1) {
         // 合并行默认只挂**一枚**「音调 · N」药丸：五本音调词典同标 [3] 时一排五枚来源
         // 药丸把读音挤到下一行，读起来仍像重复。来源名单不丢——悬停看 title，点击
@@ -8030,7 +8031,7 @@ function createPitchGroup(pitchData, reading) {
         // Windows WebView2 的 title 提示是一个独立的 Win32 顶层弹窗，视频页查词浮层关闭 /
         // 热槽 WebView 被藏起时它不随文档消失，残留在画面上关不掉（用户 10-09 反馈）。
         const sourceNames = sourcePills.map((pill) => pill.textContent).join(', ');
-        const countPill = uiText(el('span', {
+        countPill = uiText(el('span', {
             className: 'pitch-dict-label pitch-dict-count',
             // 用户 10-09：「N 本辞典」看不出这是音调，改成「音调 · N」（标出是什么 + 保留来源数）。
             textContent: (window.i18nPitchSourceCount || '音调 · {count}')
@@ -8060,7 +8061,6 @@ function createPitchGroup(pitchData, reading) {
             countPill.setAttribute('aria-expanded', expand ? 'true' : 'false');
             sourcePills.forEach((pill) => { pill.style.display = expand ? '' : 'none'; });
         });
-        sourcePills.unshift(countPill);
     }
 
     const list = el('ul', { className: 'pitch-entries' });
@@ -8089,7 +8089,8 @@ function createPitchGroup(pitchData, reading) {
     if (transcriptions) {
         container.appendChild(transcriptions);
     }
-    // 读音在前，来源跟在后面。
+    // 读音在前，来源跟在后面。计数药丸是展开 / 收起的开关，不算来源：收起时只藏各来源。
+    if (countPill) container.appendChild(countPill);
     sourcePills.forEach((pill) => container.appendChild(pill));
 
     return container;
@@ -11357,6 +11358,7 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
     if (metaItems.length) {
         const meta = el('div', { className: 'entry-header-meta' }, metaItems);
         entryDiv.appendChild(meta);
+        meta.__fushiHeader = header;
         header.__fushiHead.meta = meta;
     }
     __fushiObserveEntryHead(header);
@@ -16225,12 +16227,12 @@ function __fushiHeadAnchorOf(button) {
     return head.more;
 }
 
-// 按钮所在词条的头：换到第二排的按钮不在 .entry-header 里面。
+// 节点所在词条的头：换到第二排的按钮、没并进第一行的第二行都不在 .entry-header 里面。
 function __fushiHeaderOf(node) {
     if (!node || typeof node.closest !== 'function') return null;
     const own = node.closest('.entry-header');
     if (own) return own;
-    const row = node.closest('.head-overflow');
+    const row = node.closest('.head-overflow, .entry-header-meta');
     return row ? row.__fushiHeader : null;
 }
 
@@ -16403,6 +16405,10 @@ function __fushiObserveEntryHead(header) {
     // 词头字体晚到会改它的宽度而不改这一行的宽。
     const expression = header.querySelector('.expression');
     if (expression) __fushiHeadObserver.observe(expression);
+    // 第二行的内容会就地变（词频平均值 ⇄ 各本、音调来源名单展开）：要的宽变了就重算它还放不放得进
+    // 第一行。量的是各分区而不是整行——整行在第二行时占满宽，内容变窄了它自己的尺寸不变。
+    const meta = header.__fushiHead.meta;
+    if (meta) for (const section of Array.from(meta.children)) __fushiHeadObserver.observe(section);
 }
 
 function __fushiResetEntryHeads() {

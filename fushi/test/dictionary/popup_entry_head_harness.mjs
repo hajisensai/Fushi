@@ -422,6 +422,36 @@ menu().querySelector('.clear-draft-button').click(); await sleep(60); r.cleared 
   eq(r.errors, [], '页面报错');
 });
 
+// 词条头第二行里点开 / 收起的东西（词频平均值 → 各本、音调来源名单）会改这一行要的宽：装得下才留在
+// 第一行，装不下就换到第二行折行，收起来再并回去；哪一步都不许伸到按钮底下。
+const META_MANY = `
+w.lookupEntries.forEach((e) => {
+  e.frequencies = Array.from({ length: 12 }, (_, i) => ({ dictionary: '頻度辞書' + i, frequencies: [{ value: 1200 + i, displayValue: String(1200 + i) }] }));
+  e.pitches = ['NHK日本語発音アクセント新辞典', '大辞泉アクセント', '三省堂国語辞典アクセント', '新明解アクセント辞典', '日本国語大辞典アクセント'].map((dictionary) => ({ dictionary, pitchPositions: [0] }));
+});
+w.harmonicFrequency = true; w.renderPopup(); await sleep(100); await until(() => w._renderInProgress === false, 'rerender'); await sleep(300);
+const snap = () => {
+  const h = active(), meta = h.parentNode.querySelector('.entry-header-meta'), pill = meta.querySelector('.pitch-dict-count');
+  const limit = meta.classList.contains('is-inline') ? box(h.querySelector('.header-buttons')).l : w.innerWidth;
+  const shown = [...meta.querySelectorAll('.frequency-group, .pitch-entries, .pitch-dict-label')].filter((n) => n.getBoundingClientRect().width > 0);
+  return { inline: meta.classList.contains('is-inline'), close: box(h.querySelector('.head-close')).r <= w.innerWidth, over: shown.filter((n) => box(n).r > limit || box(n).l < 0).length,
+    pill: seen(pill) && d.elementFromPoint((box(pill).l + box(pill).r) / 2, (box(pill).t + box(pill).b) / 2) === pill, groups: meta.querySelectorAll('.frequency-group').length };
+};
+`;
+for (const [what, open, close] of [
+  ['freq', '.harmonic-frequency', '.frequency-section .tag-row:not([style*="none"])'],
+  ['pitch', '.pitch-dict-count', '.pitch-dict-count'],
+]) for (const width of [1100, 420]) add(`meta-toggle-${what}-${width}`, { width, height: 700 }, `
+await ready(3); ${META_MANY}
+const click = async (sel) => { active().parentNode.querySelector('.entry-header-meta ' + sel).click(); await sleep(250); return snap(); };
+return { rest: snap(), open: await click('${open}'), closed: await click('${close}'), errors: w.__errors };`, (r) => {
+  const wide = width > 900;
+  eq([r.rest.inline, r.rest.over, r.rest.pill], [wide, 0, true], '静息');
+  eq([r.open.inline, r.open.close, r.open.over, r.open.pill], [false, true, 0, true], '展开后整份露出');
+  eq(r.closed, r.rest, '收起后回到原样');
+  eq(r.errors, [], '页面报错');
+});
+
 const driver = await launchChromeDriver({ budgetMs: 170000 });
 let failed = 0;
 const evalCase = async (opts, body) => {
