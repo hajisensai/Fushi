@@ -462,6 +462,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // 页签放不下时整排横滚，末段要先滚进可见区才点得到。
+    await tester.ensureVisible(tabLabel(3));
+    await tester.pumpAndSettle();
     await tester.tap(tabLabel(3));
     await tester.pumpAndSettle();
     final Finder off = find.text('Off for this title');
