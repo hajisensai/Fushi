@@ -202,7 +202,7 @@ void main() {
   );
 
   test(
-    'entriesForTmdbTv lists tv seasons by episode offset and skips movies',
+    'entriesForTmdbTv lists tv seasons by season then offset and skips movies',
     () async {
       final AnimeIdentityMapping mapping = _mapping(_fribbSample);
       final List<AnimeIdentityEntry> entries = await mapping.entriesForTmdbTv(
@@ -222,4 +222,32 @@ void main() {
       expect(() => mapping.entriesForTmdbTv(0), throwsArgumentError);
     },
   );
+
+  test('一季分成几段时按「先季后偏移」排，不把后半段排到后面几季之后', () async {
+    // 形状照 進撃の巨人（TMDB 1429）：第 3 季后半偏移 12、第 4 季后两段 16 / 28。
+    String row(int anidb, int season, [int offset = 0]) =>
+        '{"anidb_id":$anidb,"tvdb_id":267440,"themoviedb_id":{"tv":1429},'
+        '"season":{"tvdb":$season,"tmdb":$season},'
+        '"episode_offset":{"tvdb":$offset,"tmdb":$offset},"type":"TV"}';
+    final AnimeIdentityMapping mapping = _mapping(
+      '[${<String>[row(9541, 1), row(10944, 2), row(13241, 3), row(14444, 3, 12), row(14977, 4), row(16177, 4, 16), row(17303, 4, 28)].join(',')}]',
+    );
+    const List<int> expected = <int>[
+      9541,
+      10944,
+      13241,
+      14444,
+      14977,
+      16177,
+      17303,
+    ];
+    expect(<int>[
+      for (final AnimeIdentityEntry e in await mapping.entriesForTmdbTv(1429))
+        e.anidbId,
+    ], expected);
+    expect(<int>[
+      for (final AnimeIdentityEntry e in await mapping.entriesForTvdb(267440))
+        e.anidbId,
+    ], expected);
+  });
 }

@@ -53,6 +53,7 @@ void main() {
     _MalProvider mal, {
     required List<String> fileNames,
     bool withRelations = true,
+    String fribb = _fribb,
   }) async {
     final SourceLibraryRow source = await _source(db, directory, fileNames);
     final VideoSourceScrapeCoordinator coordinator =
@@ -64,7 +65,7 @@ void main() {
           registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[mal]),
           identityMapping: AnimeIdentityMapping(
             httpClient: VideoMetadataHttpClient(
-              client: MockClient((_) async => http.Response(_fribb, 200)),
+              client: MockClient((_) async => http.Response(fribb, 200)),
             ),
           ),
           episodeRelations: withRelations
@@ -175,6 +176,40 @@ void main() {
     expect(bound[(2, 2)], 'book-1', reason: '30 − 28 = S2E2（按季集数累加）');
   });
 
+  test('总集号按播出顺序往下折算：第 2 季后半段在第 3 季之前', () async {
+    // 第 1 季 28 集，第 2 季分两段（12 集、偏移 12 的 10 集），第 3 季 16 集。
+    String row(int anidb, int mal, int season, [int offset = 0]) =>
+        '{"anidb_id":$anidb,"mal_id":$mal,"themoviedb_id":{"tv":209867},'
+        '"season":{"tvdb":$season,"tmdb":$season},'
+        '"episode_offset":{"tvdb":$offset,"tmdb":$offset},"type":"TV"}';
+    final _MalProvider mal = _MalProvider(const <String, (String, int)>{
+      '52991': ('Sousou no Frieren', 28),
+      '60001': ('Sousou no Frieren 2nd Season', 12),
+      '60002': ('Sousou no Frieren 2nd Season Part 2', 10),
+      '60003': ('Sousou no Frieren 3rd Season', 16),
+    });
+    final SourceScrapeReport report = await scrape(
+      mal,
+      fileNames: <String>[
+        '[Sub] Frieren - 01.mkv',
+        '[Sub] Frieren - 41.mkv',
+        '[Sub] Frieren - 51.mkv',
+      ],
+      withRelations: false,
+      fribb:
+          '[${<String>[row(1, 52991, 1), row(2, 60001, 2), row(3, 60002, 2, 12), row(4, 60003, 3)].join(',')}]',
+    );
+    expect(report.succeededWorks, 1, reason: '${report.errors}');
+    final Map<(int, int), String?> bound = await boundEpisodes();
+    expect(bound[(3, 1)], 'book-1', reason: '41 − 28 − 12 = 第 2 季后半第 1 集');
+    expect(bound[(4, 1)], 'book-2', reason: '51 − 28 − 12 − 10 = 第 3 季第 1 集');
+    expect(
+      bound.keys.where(((int, int) key) => key.$1 == 3),
+      hasLength(10),
+      reason: '卡片第 3 季是只有 10 集的后半段，不是 16 集的第 3 季',
+    );
+  });
+
   test('an absolute number past every known season stays unverified', () async {
     final _MalProvider mal = _MalProvider();
     final SourceScrapeReport report = await scrape(
@@ -236,13 +271,17 @@ Future<SourceLibraryRow> _source(
 
 /// MAL 假源：52991 = 第一季 28 集、59978 = 第二季 10 集；标题搜索只回第一季。
 class _MalProvider implements VideoMetadataProvider {
+  _MalProvider([
+    this._entries = const <String, (String, int)>{
+      '52991': ('Sousou no Frieren', 28),
+      '59978': ('Sousou no Frieren 2nd Season', 10),
+    },
+  ]);
+
   final List<String> fetchedIds = <String>[];
   int searchCalls = 0;
 
-  static const Map<String, (String, int)> _entries = <String, (String, int)>{
-    '52991': ('Sousou no Frieren', 28),
-    '59978': ('Sousou no Frieren 2nd Season', 10),
-  };
+  final Map<String, (String, int)> _entries;
 
   @override
   VideoMetadataProviderKind get providerKind => VideoMetadataProviderKind.mal;
