@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show asksMiningDestination;
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
@@ -9,7 +11,7 @@ import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:flutter/gestures.dart';
 import 'package:fushi/src/models/app_model.dart'
     show dictionaryLookupProvider, preferencesRepositoryProvider;
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, nonVirtual;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
@@ -1419,7 +1421,17 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 closeAll: clearDictionaryResult,
               );
             },
+            settleOnSubmit: () =>
+                cardCreationEnabled &&
+                afterMiningPopupAction.closesPopup &&
+                minesWithoutPopup,
           ),
+          createMiningSubmission: () {
+            final int lookup = activeLookupGeneration;
+            return createMiningHandoff(
+              () => mounted && lookup == activeLookupGeneration,
+            );
+          },
           onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
           // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。
           showMiningTargetSwitch: cardCreationEnabled,
@@ -2016,7 +2028,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }
 
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) async {
-    return const MinePopupResult();
+    return MinePopupResult.error();
   }
 
   /// 「制卡」模块关闭时顶替 [onMineFromPopup] 挂进弹窗的 no-op：**不写任何卡、
@@ -2031,7 +2043,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     Map<String, String> fields,
   ) async {
     FushiToast.show(msg: t.module_disabled_hint, severity: ToastSeverity.info);
-    return const MinePopupResult();
+    return const MinePopupResult.told();
   }
 
   /// TODO-270 D：覆盖「最新制的那张卡」（基类无操作，只给不制卡的宿主兜底）。
@@ -2043,7 +2055,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
-    return const MinePopupResult();
+    return MinePopupResult.error();
   }
 
   /// TODO-1007/1008：点 ✓（卡已存在）的编排入口（reader/有声书车道，与
@@ -2099,7 +2111,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
-    return MinePopupResult(ankiConnect: r.ankiConnect, note: r.note);
+    // 没动卡也没失败 = 用户在操作单里取消了。
+    return r.ankiConnect
+        ? MinePopupResult.success(note: r.note)
+        : const MinePopupResult.cancelled();
   }
 
   /// TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮的 reader/有声书
@@ -2117,6 +2132,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// （[kStatSourceBook]）；视频走 [DictionaryPageMixin] 自己覆写，不经本基类。
   @protected
   String get dictionarySourceType => kStatSourceBook;
+
+  /// 点下「制卡」就可以先收起弹窗吗，口径见 `DictionaryPageMixin.minesWithoutPopup`。
+  @protected
+  @nonVirtual
+  bool get minesWithoutPopup =>
+      SourceReviewScope.read(context) == null &&
+      !asksMiningDestination(ref.read(ankiRepositoryProvider));
 
   /// 本宿主的「制卡后行为」（拍板台 8ldy3d8XFA）：按 [lookupHostModule] 那一行取
   /// [ReaderFushiSource.afterMiningPopupAction]，不属于任何一行的归查词那行。

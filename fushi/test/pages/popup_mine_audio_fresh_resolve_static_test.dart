@@ -35,7 +35,7 @@ void main() {
       'async function buildMinePayload(',
       lexicon: SourceLexicon.js,
     );
-    expect(mineBlock, contains('const audioRequest = wordAudioRequestOf('));
+    expect(mineBlock, contains('} = frozen;'));
     expect(mineBlock, contains('const payload = {'));
     expect(mineBlock, contains('return payload;'));
   });

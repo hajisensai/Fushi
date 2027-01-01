@@ -85,7 +85,17 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     MineNoticeAction? fallbackAction,
   }) {
     if (!MineNotices.shown(status)) return;
-    if (!mounted) return;
+    if (!mounted) {
+      // 后台制卡没成时页面可能已经关了：OSD 画不出来，改用全局提示说。
+      if (status == MineToastStatus.failed ||
+          status == MineToastStatus.duplicate) {
+        MineFailureNotice.reportUnseen(<String, Object?>{
+          'message': message,
+          'duplicate': status == MineToastStatus.duplicate,
+        });
+      }
+      return;
+    }
     _mineNotices.show(
       MineNotice(
         status: status,

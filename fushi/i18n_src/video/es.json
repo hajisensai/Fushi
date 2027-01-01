@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (vía Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "El vídeo se cerró o cambió; no se creó esta tarjeta",
   "video_mine_in_progress": "Creando $count tarjeta(s)…",
   "video_mine_overwrite_cancelled": "Tarjeta no guardada; sobrescritura cancelada",
   "video_mine_overwrite_cancelled_episode": "El episodio cambió; sobrescritura cancelada",

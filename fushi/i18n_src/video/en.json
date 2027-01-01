@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (via Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "The video was closed or changed, so this card wasn't made",
   "video_mine_in_progress": "Making $count card(s)…",
   "video_mine_overwrite_cancelled": "Card not saved; overwrite cancelled",
   "video_mine_overwrite_cancelled_episode": "Episode changed; overwrite cancelled",

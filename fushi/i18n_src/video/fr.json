@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (via Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "La vidéo a été fermée ou changée ; cette carte n'a pas été créée",
   "video_mine_in_progress": "Création de $count carte(s)…",
   "video_mine_overwrite_cancelled": "Carte non enregistrée ; écrasement annulé",
   "video_mine_overwrite_cancelled_episode": "Épisode changé ; écrasement annulé",

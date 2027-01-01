@@ -590,6 +590,19 @@ class AdvancedMiningSubmission {
   // 另一个入口可在交接完毕后立即使用同一个 WebView / 播放器，无须等写卡。
   Future<void> get readyForNextDialog => _captured.future;
 
+  Completer<void>? _dialog;
+
+  /// 「高级制卡」窗口已经关掉、它借走的东西也还清了。没有窗口（一键「+」）为 null。
+  /// 弹窗与播放跟在它后面收：先关底下的弹窗、先续播，窗口就孤零零地留在上面。
+  Future<void>? get dialogClosed => _dialog?.future;
+
+  void dialogOpened() => _dialog ??= Completer<void>();
+
+  void dialogFinished() {
+    final Completer<void>? dialog = _dialog;
+    if (dialog != null && !dialog.isCompleted) dialog.complete();
+  }
+
   bool _submitted = false;
   bool _reserved = false;
   bool _detached = false;

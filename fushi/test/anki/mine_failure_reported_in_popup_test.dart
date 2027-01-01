@@ -105,19 +105,13 @@ void main() {
       expect(duplicate['duplicate'], isTrue);
       expect(duplicate['message'], '已存在');
 
-      // 不传原因 = 弹窗退回通用文案，不带空串字段。
-      expect(
-        MinePopupResult.failed(
-          const MineOutcome(MineResult.error),
-        ).toJson().containsKey('message'),
-        isFalse,
-      );
+      // 原因是空串也不能变成「没说」：弹窗已关时它是唯一的提示。
       expect(
         MinePopupResult.failed(
           const MineOutcome(MineResult.error),
           message: '',
-        ).toJson().containsKey('message'),
-        isFalse,
+        ).toJson()['message'],
+        t.card_export_failed,
       );
     });
 

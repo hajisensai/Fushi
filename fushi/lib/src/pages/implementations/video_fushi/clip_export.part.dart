@@ -685,6 +685,11 @@ extension _VideoClipExport on _VideoFushiPageState {
     );
   }
 
+  /// 制卡说的「当前画面」是哪一刻：高级制卡开着时是它锁住的那一帧，否则是播放头。
+  int? _viewedFrameMs(VideoPlayerController controller) =>
+      _advancedMiningSessionFor(controller)?.lookupPositionMs ??
+      controller.positionMs;
+
   /// 排队前分别锁定当前画面与字幕起始帧对应的主副轨、时轴和样式。
   /// 渲染只发生在该帧被实际选作静态封面之后，回调里不再访问页面和控制器。
   MiningStillOverlay? _snapshotMiningSubtitles(
@@ -692,9 +697,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     int anchorMs,
   ) {
     if (!_prefs.videoMiningScreenshotSubtitles) return null;
-    final int? lookupMs =
-        _advancedMiningSessionFor(controller)?.lookupPositionMs ??
-        controller.positionMs;
+    final int? lookupMs = _viewedFrameMs(controller);
     List<ClipSubtitleCue> at(int ms) => _clipExportSubtitleCues(
       controller: controller,
       startMs: ms,

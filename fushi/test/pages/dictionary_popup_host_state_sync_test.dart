@@ -75,7 +75,7 @@ void main() {
     onDismiss: () {},
     onTextSelected: (_, _, _, _) {},
     onLinkClick: (_, _) {},
-    onMineEntry: (_) async => const MinePopupResult(),
+    onMineEntry: (_) async => const MinePopupResult.told(),
     onDuplicateCheck: (_, _, _) async => false,
   );
 

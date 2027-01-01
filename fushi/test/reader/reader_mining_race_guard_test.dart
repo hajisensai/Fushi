@@ -133,6 +133,11 @@ void main() {
           isTrue,
           reason: '$entry 必须经串行队列 enqueue 并原样传参。',
         );
+        expect(
+          hasStatement(method.body, '_showMinePending(fields);'),
+          isTrue,
+          reason: '$entry 排队、裁音频都要时间，入队前先说「制卡中」。',
+        );
       }
     });
   });

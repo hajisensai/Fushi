@@ -36,7 +36,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.d
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
     show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show AdvancedMineFields, MinePopupResult;
+    show AdvancedMineFields, MinePopupResult, PrepareMineFields;
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
@@ -664,14 +664,18 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 不补；判据是「基础层当前查询串**等于**最近一次出自这行的查询串」
   /// （[_sourceLineQuery]），后退回原词条时自然又成立。
   Map<String, String> _withSourceSentence(Map<String, String> fields) =>
-      (AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields) ??
-              _captureMiningInputs())
-          .apply(fields, layerIndex: 0);
+      AdvancedMineFields.preserve(
+        fields,
+        (AdvancedMineFields.inputsOf<SourceLineMiningInputs>(fields) ??
+                _captureMiningInputs())
+            .apply(fields, layerIndex: 0),
+      );
 
   SourceLineMiningInputs _captureMiningInputs() => SourceLineMiningInputs(
     baseTerm: _popup.entries.isEmpty ? '' : _popup.entries.first.searchTerm,
     sourceQuery: _sourceLineQuery,
     sentence: _sourceSentence,
+    cardImage: widget.cardImage,
   );
 
   @override
@@ -683,6 +687,14 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
 
   @override
   String? get popupBaseSentence => _sourceSentence;
+
+  PrepareMineFields _nestedSentenceFields(DictionaryPopupEntry entry) {
+    final String sentence = entry.contextSentence;
+    return (Map<String, String> fields) => AdvancedMineFields.preserve(
+      fields,
+      withFallbackMiningSentence(fields, sentence),
+    );
+  }
 
   Future<MinePopupResult> _mineBaseEntry(Map<String, String> fields) =>
       _reportMined(_editSentenceThen(_withSourceSentence(fields), onMineEntry));
@@ -701,7 +713,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
           mounted ? showPreMineSentenceEditor(context, sentence) : null,
     );
     if (edited == null) return const MinePopupResult.cancelled();
-    return mine(edited);
+    return mine(AdvancedMineFields.preserve(fields, edited));
   }
 
   Future<MinePopupResult> _reportMined(Future<MinePopupResult> pending) async {
@@ -1356,19 +1368,24 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 嵌套层的词从释义正文点出来：例句是被点处那一句（反馈 TnKWBi4C-9）。
       onMineEntry: isBase
           ? _mineBaseEntry
-          : (Map<String, String> fields) => _reportMined(
-              _editSentenceThen(
-                withFallbackMiningSentence(fields, entry.contextSentence),
-                onMineEntry,
-              ),
-            ),
+          : (Map<String, String> fields) =>
+                _reportMined(_editSentenceThen(fields, onMineEntry)),
       onUpdateEntry: isBase
           ? _updateBaseEntry
           : (AnkiNoteHandle note, Map<String, String> fields) =>
                 _editSentenceThen(
-                  withFallbackMiningSentence(fields, entry.contextSentence),
+                  fields,
                   (Map<String, String> edited) => onUpdateEntry(note, edited),
                 ),
+      // 嵌套层的词是从释义正文点出来的，例句就是被点处那一句；基础层按出自的那一行补
+      // （[_withSourceSentence]）。
+      prepareMiningFields: isBase ? null : () => _nestedSentenceFields(entry),
+      createMiningSubmission: () {
+        final DictionaryPopupLookup lookup = _popup.lookupOf(entry);
+        return createMiningHandoff(() => mounted && _popup.holdsLookup(lookup));
+      },
+      // 不在提交时就关（settleOnSubmit 留空）：本窗是应用外查词窗，关掉它 `:popup` 进程就
+      // 没有任何前台组件了，Android 随时可以冻结 / 回收它，卡会写到一半。等卡落地再关。
       // 「制卡后行为」听查词那一行（[lookupHostModule]）。伴屏里嵌着的是常驻面板，没有
       // 弹窗可关，收下后不动它。
       mineSettlement: MineSettlement(

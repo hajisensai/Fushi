@@ -537,6 +537,7 @@
   "video_metadata_provider_bangumi": "Bangumi",
   "video_metadata_provider_mal": "MAL (qua Jikan)",
   "video_metadata_provider_tmdb": "TMDB",
+  "video_mine_cancelled_media_changed": "Video đã đóng hoặc đã chuyển; thẻ này chưa được tạo",
   "video_mine_in_progress": "Đang tạo $count thẻ…",
   "video_mine_overwrite_cancelled": "Thẻ chưa được lưu; đã hủy ghi đè",
   "video_mine_overwrite_cancelled_episode": "Tập đã thay đổi; đã hủy ghi đè",

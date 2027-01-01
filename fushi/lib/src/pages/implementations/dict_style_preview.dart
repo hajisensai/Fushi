@@ -302,6 +302,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.popupSettings ||
     PopupBridge.minedCardAction ||
     PopupBridge.queueOverwrite ||
+    PopupBridge.mineSubmission ||
     PopupBridge.updateEntry ||
     PopupBridge.undoUpdateEntry ||
     PopupBridge.srsTermStatus ||

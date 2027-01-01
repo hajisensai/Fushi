@@ -299,13 +299,13 @@ void main() {
     await tester.pump();
     expect(state.controller.entries.single, same(entry), reason: '热槽复用同一层');
 
-    state.overwriteLanding!.complete(const MinePopupResult(ankiConnect: true));
+    state.overwriteLanding!.complete(const MinePopupResult.success());
     await pending;
     expect(state.popped, isEmpty, reason: '新弹窗不归上一张卡关');
 
     // 对照：发起它的查词还在屏上，照设置关整栈。
     final Future<MinePopupResult> second = overwrite();
-    state.overwriteLanding!.complete(const MinePopupResult(ankiConnect: true));
+    state.overwriteLanding!.complete(const MinePopupResult.success());
     await second;
     expect(state.popped, <int>[0]);
   });

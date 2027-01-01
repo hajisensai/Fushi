@@ -37,6 +37,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
     show DictionaryBrowseBridge;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layout_view.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
@@ -971,7 +973,7 @@ Widget parkedRealmPopupLayer({
           ) {},
       onLinkClick: (String query, Rect localRect) {},
       onMineEntry: (Map<String, String> fields) async =>
-          const MinePopupResult(),
+          MinePopupResult.error(),
       onDuplicateCheck: (String expression, String reading, _) async => false,
     ),
   );
@@ -1310,6 +1312,8 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onCopySentence,
     this.onUpdateEntry,
     this.mineSettlement,
+    this.createMiningSubmission,
+    this.prepareMiningFields,
     this.onFavoriteEntry,
     this.onFavoriteCheck,
     this.onAppendSentence,
@@ -1452,6 +1456,13 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 出口，宿主不逐个出口接。null = 挂载期间一直在屏上、也没有弹窗可关；构造点守卫见
   /// `close_popup_after_mining_test.dart`。
   final MineSettlement? mineSettlement;
+
+  /// 见 [PopupMiningBridge.createSubmission]：宿主给自己的 `createMiningHandoff`。app 里
+  /// 每个接了 [mineSettlement] 的构造点都要接（`close_popup_after_mining_test.dart`）。
+  final AdvancedMiningSubmission Function()? createMiningSubmission;
+
+  /// 见 [PopupMiningBridge.prepareFields]。
+  final PrepareMineFields Function()? prepareMiningFields;
 
   /// 查重（词条渲染时问 Anki「这张卡已经有了吗」）。**可空**：与 [onMineEntry] 同
   /// 进同退——制卡不可用时传 null，弹窗既不画 ✓ 也不发查重探测。
@@ -1752,24 +1763,6 @@ class DictionaryPopupLayer extends StatelessWidget {
           ),
         );
 
-  /// [onMineEntry] 包一层：收下的卡交给 [onLookupMined]（宿主没接查词事件时原样透传）。
-  Future<MinePopupResult> Function(Map<String, String> fields)?
-  _mineEntryReportingLookup() {
-    final Future<MinePopupResult> Function(Map<String, String> fields)? mine =
-        onMineEntry;
-    final void Function(Map<String, String> fields, MinePopupResult result)
-    Function()?
-    beginReport = onLookupMined;
-    if (mine == null || beginReport == null) return mine;
-    return (Map<String, String> fields) async {
-      final void Function(Map<String, String> fields, MinePopupResult result)
-      report = beginReport();
-      final MinePopupResult result = await mine(fields);
-      if (result.accepted) report(fields, result);
-      return result;
-    };
-  }
-
   @override
   Widget build(BuildContext context) => _PopupLayoutEngineScope(
     enabled: _wantsFushiLayout,
@@ -2038,7 +2031,7 @@ class DictionaryPopupLayer extends StatelessWidget {
       final PopupMiningBridge? mining = onMineEntry == null
           ? null
           : PopupMiningBridge(
-              onMineEntry: _mineEntryReportingLookup(),
+              onMineEntry: onMineEntry,
               onUpdateEntry: onUpdateEntry,
               settlement: mineSettlement,
               onDuplicateCheck: onDuplicateCheck,
@@ -2048,6 +2041,9 @@ class DictionaryPopupLayer extends StatelessWidget {
               onOpenInAnki: onOpenInAnki,
               onOpenAdvancedMining: onOpenAdvancedMining,
               deckChoice: miningDeckChoice,
+              createSubmission: createMiningSubmission,
+              prepareFields: prepareMiningFields,
+              onLookupMined: onLookupMined,
             );
       final Widget webViewWidget = popupWebViewOverflow(
         overflowHeight: webViewOverflowHeight,

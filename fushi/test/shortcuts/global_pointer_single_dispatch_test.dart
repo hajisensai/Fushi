@@ -345,7 +345,7 @@ void main() {
       onDismiss: () {},
       onTextSelected: (_, __, ___, ____) {},
       onLinkClick: (_, __) {},
-      onMineEntry: (_) async => const MinePopupResult(),
+      onMineEntry: (_) async => const MinePopupResult.told(),
       onDuplicateCheck: (_, __, _) async => false,
       inputSpec: spec,
       onHostInputToken: tokens.add,

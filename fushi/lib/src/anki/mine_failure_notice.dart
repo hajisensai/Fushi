@@ -32,15 +32,11 @@ typedef MineFailureToastSink =
 /// * 弹窗还在但发起的按钮已被换掉 → popup.js 不画提示、回 `mineFailureUnseen`，
 ///   由 [reportUnseen] toast 一次。
 abstract final class MineFailureNotice {
-  static MineFailureToastSink _toastSink = _showToast;
-
-  static void _showToast(String message, MineToastStatus status) =>
-      FushiToast.showMine(msg: message, status: status);
+  static MineFailureToastSink? _debugSink;
 
   /// 测试注入点；传 null 复原生产出口。
   @visibleForTesting
-  static set debugToastSink(MineFailureToastSink? sink) =>
-      _toastSink = sink ?? _showToast;
+  static set debugToastSink(MineFailureToastSink? sink) => _debugSink = sink;
 
   /// popup.js 回包里「宿主已经说过了，弹窗别再说」的标记。
   static const String hostReportedKey = 'hostReported';
@@ -67,12 +63,17 @@ abstract final class MineFailureNotice {
   static Map<String, Object?> settle(
     Map<String, Object?> reply, {
     required bool originOnScreen,
+    String? term,
   }) {
     // 不看有没有 message：宿主没带原因时 popup.js 会退回通用的「导出卡片失败」，
     // 被关掉的重复提示一样不能让它说。
     if (_isMutedDuplicate(reply)) return _withoutMessage(reply);
     if (originOnScreen || !isReportableFailure(reply)) return reply;
-    _toast(reply['message']! as String, duplicate: reply['duplicate'] == true);
+    _toast(
+      reply['message']! as String,
+      duplicate: reply['duplicate'] == true,
+      term: term,
+    );
     return _withoutMessage(reply);
   }
 
@@ -103,10 +104,16 @@ abstract final class MineFailureNotice {
     _toast(message, duplicate: args['duplicate'] == true);
   }
 
-  /// 同样先过开关：测试替换的 [_toastSink] 也只收到用户真会看见的提示。
-  static void _toast(String message, {required bool duplicate}) {
+  /// 同样先过开关：测试替换的出口也只收到用户真会看见的提示。
+  static void _toast(String message, {required bool duplicate, String? term}) {
     final MineToastStatus status = _statusOf(duplicate);
     if (!MineNotices.shown(status)) return;
-    _toastSink(message, status);
+    final MineFailureToastSink? sink = _debugSink;
+    if (sink != null) {
+      sink(message, status);
+      return;
+    }
+    // 带上词：结果卡顶替同一个词的「制卡中」，不会顶掉别的词的。
+    FushiToast.showMine(msg: message, status: status, term: term);
   }
 }
