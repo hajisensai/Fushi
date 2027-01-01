@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T04:21:24Z",
+ "generatedAt": "2027-01-01T04:58:20Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "1db1ce1ea287d78530b694b0cff826ace06dd820",
-  "seq": 41987
+  "sha": "0272a16f13f24ddde69dabefa0d701fb3f5dfa48",
+  "seq": 41995
  },
  "builds": [
   {
@@ -225,9 +225,11 @@
   }
  ],
  "pending": {
-  "headSha": "1db1ce1ea287d78530b694b0cff826ace06dd820",
-  "headSeq": 41987,
+  "headSha": "0272a16f13f24ddde69dabefa0d701fb3f5dfa48",
+  "headSeq": 41995,
   "prs": [
+   6216,
+   6215,
    6214,
    6213,
    6212,
@@ -595,20 +597,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920382"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177940"
    },
    "windows": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920437"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177893"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920437"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177893"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920437"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53090177893"
    }
   }
  },
@@ -2332,6 +2334,24 @@
    "mergedAt": "2027-01-01T04:03:34Z",
    "additions": 154,
    "deletions": 18,
+   "labels": []
+  },
+  "6215": {
+   "number": 6215,
+   "title": "feat(release): 云端会话能发测试版和正式版，发版不再等人批准",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T04:30:51Z",
+   "additions": 440,
+   "deletions": 104,
+   "labels": []
+  },
+  "6216": {
+   "number": 6216,
+   "title": "fix(ci): 修掉 3.5.0 集成后发包门剩下的红",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T04:44:59Z",
+   "additions": 148,
+   "deletions": 107,
    "labels": []
   }
  }
