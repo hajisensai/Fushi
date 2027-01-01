@@ -796,6 +796,49 @@ void main() {
     });
   });
 
+  testWidgets('页面硬拆栈（没走返回键）：站着的位置照样落库', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    final _MangaTestAppModel appModel = _MangaTestAppModel(db);
+    final Directory bookDir = Directory.systemTemp.createTempSync(
+      'manga_page_teardown_',
+    );
+    addTearDown(() {
+      if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
+    });
+    File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(_mangaJson());
+    Directory(p.join(bookDir.path, 'images')).createSync();
+    File(p.join(bookDir.path, 'images', 'p001.jpg')).writeAsBytesSync(<int>[1]);
+    File(p.join(bookDir.path, 'images', 'p002.jpg')).writeAsBytesSync(<int>[2]);
+    const String bookKey = 'teardown-manga';
+    await tester.runAsync(() async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: bookKey,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(bookDir.path),
+          chapterCount: 2,
+          chaptersJson: '[]',
+          importedAt: 1,
+          format: const Value<String>('manga'),
+        ),
+      );
+      final String uid = (await db.resolveEpubBookUid(bookKey))!;
+      final ReaderProgressStore store = ReaderProgressStore(db);
+      await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
+      await _untilContentReady(tester);
+      expect(await store.findByBookUid(uid), isNull, reason: '前提：还没写过');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await ExitFlushRegistry.instance.flushAll();
+      expect((await store.findByBookUid(uid))?.sectionIndex, 0);
+    });
+  });
+
   testWidgets(
     'card source opens the requested page without writing reading progress',
     (WidgetTester tester) async {

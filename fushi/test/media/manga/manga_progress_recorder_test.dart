@@ -120,6 +120,17 @@ void main() {
 
   // 双页展开、刚翻的页还压在防抖里时按命令跳到第 5 页（采用 Kavita 的进度）：旧页不能再落库，
   // 随后落进来的那一行就是它，不再跳一次，停着不动也不把它改成一屏的首页。
+  test('页面销毁：先交出最后一次位置再关会话，这一笔照样写进去', () async {
+    host.position = (4, 0.0);
+    final Future<void> last = recorder.flush();
+    recorder.dispose();
+    await last;
+    expect(
+      (await db.getMangaChapterState(bookUid: 'u', chapterKey: 'a'))?.lastPage,
+      4,
+    );
+  });
+
   test('按命令跳页：防抖里的旧页作废，停在落点不落库，翻走才落', () async {
     host.progressSpreads = const <MangaSpreadEntry>[
       MangaSpreadEntry(<int>[2, 3]),
