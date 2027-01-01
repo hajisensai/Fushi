@@ -95,6 +95,51 @@ void main() {
       expect(decodeStudyGoals(encodeStudyGoals(goals)), goals);
     });
 
+    test('book count is monthly or yearly with no active weekdays', () {
+      for (final StudyGoalPeriod period in <StudyGoalPeriod>[
+        StudyGoalPeriod.monthly,
+        StudyGoalPeriod.yearly,
+      ]) {
+        final StudyGoal books = goal(
+          'books',
+          StudyGoalId.booksCompleted,
+          period: period,
+          target: 30,
+          language: 'ja',
+          days: <int>{1},
+        );
+        expect(books.toJson(), <String, Object?>{
+          'id': 'books',
+          'metric': 'booksCompleted',
+          'period': period.wire,
+          'target': 30,
+          'language': 'ja',
+        });
+        expect(StudyGoal.fromJson(books.toJson()), books);
+      }
+      for (final StudyGoalId metric in StudyGoalId.values) {
+        final StudyGoal loaded = StudyGoal.fromJson(<String, Object?>{
+          'id': 'goal',
+          'metric': metric.wire,
+          'period': 'yearly',
+          'target': 10,
+        })!;
+        expect(
+          loaded.period,
+          metric == StudyGoalId.booksCompleted
+              ? StudyGoalPeriod.yearly
+              : StudyGoalPeriod.daily,
+        );
+      }
+      expect(
+        goal(
+          'g',
+          StudyGoalId.chars,
+        ).copyWith(metric: StudyGoalId.booksCompleted).period,
+        StudyGoalPeriod.yearly,
+      );
+    });
+
     test('missing / broken JSON → null (use the migration)', () {
       expect(decodeStudyGoals(''), isNull);
       expect(decodeStudyGoals('not json'), isNull);
@@ -189,14 +234,21 @@ void main() {
     );
   });
 
-  test('sortStudyGoalsByPeriod: daily → weekly → monthly, stable', () {
+  test('sortStudyGoalsByPeriod: daily → weekly → monthly → yearly, stable', () {
     final List<StudyGoal> sorted = sortStudyGoalsByPeriod(<StudyGoal>[
+      goal('y', StudyGoalId.booksCompleted, period: StudyGoalPeriod.yearly),
       goal('m', StudyGoalId.chars, period: StudyGoalPeriod.monthly),
       goal('d1', StudyGoalId.chars),
       goal('w', StudyGoalId.chars, period: StudyGoalPeriod.weekly),
       goal('d2', StudyGoalId.total),
     ]);
-    expect(sorted.map((StudyGoal g) => g.id), <String>['d1', 'd2', 'w', 'm']);
+    expect(sorted.map((StudyGoal g) => g.id), <String>[
+      'd1',
+      'd2',
+      'w',
+      'm',
+      'y',
+    ]);
   });
 
   test('StudyGoalSwipeScope wire falls back to daily', () {

@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "เป้าหมาย $count รายการ",
   "settings_study_goals_group_count_one": "เป้าหมาย $count รายการ",
   "settings_study_goals_group_expand": "แสดงเป้าหมาย$language",
-  "settings_study_goals_list_hint": "แต่ละเป้าหมายนับหนึ่งอย่างต่อวัน สัปดาห์ หรือเดือน สำหรับทุกภาษาหรือเพียงภาษาเดียว",
+  "settings_study_goals_list_hint": "ตั้งเป้าหมายอ่านหนังสือรายเดือนหรือรายปี เป้าหมายอื่นกำหนดเป็นรายวัน รายสัปดาห์ หรือรายเดือนได้",
   "settings_study_goals_main_first": "เป้าหมายแรก",
   "settings_study_goals_no_language": "ไม่ผูกกับภาษา",
   "settings_study_goals_row_active_days": "เฉพาะ $days",

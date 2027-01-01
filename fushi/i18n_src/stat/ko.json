@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "일간",
   "stat_goal_period_monthly": "월간",
   "stat_goal_period_weekly": "주간",
+  "stat_goal_period_yearly": "매년",
   "stat_goal_progress": "$read / $goal 글자",
   "stat_goal_progress_words": "$read / $goal단어",
   "stat_goal_set": "목표 설정",

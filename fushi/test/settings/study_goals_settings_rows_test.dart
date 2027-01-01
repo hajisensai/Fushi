@@ -130,6 +130,45 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'books completed refreshes the total and remaining count when marks change',
+    (WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: 'a',
+            title: 'Test book',
+            epubPath: '/books/a',
+            extractDir: StoredPath.external('/books/a'),
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1,
+          ),
+        );
+        await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+          StudyGoal(
+            id: 'books',
+            metric: StudyGoalId.booksCompleted,
+            period: StudyGoalPeriod.yearly,
+            target: 30,
+          ),
+        ]);
+      });
+      await pumpRows(tester);
+      expect(find.textContaining('0 / 30 books (0%)'), findsOneWidget);
+      await db.markEpubBookCompletedIfUnset('a', DateTime.now());
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('1 / 30 books (3%) · 29 books left'),
+        findsOneWidget,
+      );
+      await db.setEpubBooksCompleted(['a'], null);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('0 / 30 books (0%)'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('review goal waits for stats that went stale while unwatched', (
     WidgetTester tester,
   ) async {

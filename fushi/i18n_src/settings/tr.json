@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "$count hedef",
   "settings_study_goals_group_count_one": "$count hedef",
   "settings_study_goals_group_expand": "$language hedeflerini göster",
-  "settings_study_goals_list_hint": "Her hedef günde, haftada veya ayda bir şeyi sayar; tüm diller için ya da yalnızca bir dil için.",
+  "settings_study_goals_list_hint": "Kitap hedefini aylık veya yıllık belirleyin. Diğer hedefler günlük, haftalık veya aylık olabilir.",
   "settings_study_goals_main_first": "İlk hedef",
   "settings_study_goals_no_language": "Bir dile bağlı değil",
   "settings_study_goals_row_active_days": "Yalnızca: $days",

@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "Giornaliero",
   "stat_goal_period_monthly": "Mensile",
   "stat_goal_period_weekly": "Settimanale",
+  "stat_goal_period_yearly": "Annuale",
   "stat_goal_progress": "$read / $goal caratteri",
   "stat_goal_progress_words": "$read / $goal parole",
   "stat_goal_set": "Imposta obiettivo",

@@ -661,6 +661,63 @@ void main() {
 
   group('goals', () {
     test(
+      'books completed uses full-year progress, profile counts and January rollover',
+      () {
+        LocaleSettings.setLocale(AppLocale.en);
+        WidgetGoalsInput input(int count) => WidgetGoalsInput(
+          calendar: _kCal,
+          goals: <StudyGoal>[
+            sg(
+              StudyGoalId.booksCompleted,
+              30,
+              period: StudyGoalPeriod.yearly,
+              language: 'ja',
+            ),
+          ],
+          booksByDay: {
+            'ja': {'2026-01-02': count},
+          },
+          compactOf: (StudyGoalProgress g) =>
+              studyGoalCompactText(g, unitChoice: StudyGoalUnitChoice.auto),
+        );
+        final Map<String, Object?> s = build(
+          day: '2026-12-31',
+          nextDayAt: 2000,
+          goals: input(7),
+          multiProfile: true,
+          activeProfileId: 1,
+          otherProfiles: <WidgetProfileInput>[
+            WidgetProfileInput(
+              id: 2,
+              name: 'Other',
+              day: '2026-12-31',
+              goals: input(2),
+              srs: const WidgetSrsInput(provider: WidgetSrsProvider.anki),
+            ),
+          ],
+        );
+        final Map<String, Object?> g = listOf(s['goals']).single;
+        expect(g['id'], 'booksCompleted');
+        expect(g['caption'], 'Books completed · Year');
+        expect(g['period'], 'yearly');
+        expect(g['compact'], '7 / 30');
+        expect(g['pct'], 23);
+        expect(g['status'], contains('23 books left'));
+        expect(g['splits'], false);
+        expect(g['todayShare'], '');
+        expect(g['paceText'], isNotEmpty);
+        expect(
+          listOf(mapOf(s['rollover'])['goals']).single['compact'],
+          '0 / 30',
+        );
+        final Map<String, Object?> other = mapOf(
+          listOf(s['profiles'])[1]['blocks'],
+        );
+        expect(listOf(other['goals']).single['compact'], '2 / 30');
+      },
+    );
+
+    test(
       'one entry per record, in record order, with frac / done / format',
       () {
         final Map<String, Object?> s = build(

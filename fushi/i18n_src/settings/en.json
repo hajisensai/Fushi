@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "$count goals",
   "settings_study_goals_group_count_one": "$count goal",
   "settings_study_goals_group_expand": "Show $language goals",
-  "settings_study_goals_list_hint": "Each goal counts one thing per day, week or month, for all languages or just one.",
+  "settings_study_goals_list_hint": "Set a monthly or yearly book goal. Other goals can be daily, weekly or monthly.",
   "settings_study_goals_main_first": "First goal",
   "settings_study_goals_no_language": "Not tied to a language",
   "settings_study_goals_row_active_days": "Only on $days",

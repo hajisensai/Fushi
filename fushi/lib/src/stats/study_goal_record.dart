@@ -40,11 +40,12 @@ class StudyGoal {
   StudyGoal({
     required this.id,
     required this.metric,
-    required this.period,
+    required StudyGoalPeriod period,
     required int target,
     String? language,
     Set<int> activeWeekdays = const <int>{},
-  }) : target = target.clamp(
+  }) : period = metric.periodOrDefault(period),
+       target = target.clamp(
          1,
          metric.isTime ? kStudyGoalMaxMinutes : kStudyGoalMaxCount,
        ),
@@ -54,7 +55,9 @@ class StudyGoal {
            : null,
        // 全选 = 每天（存成空集，避免两种写法）。每日目标：不生效的日子是休息日；
        // 周 / 月目标：周期目标摊到这些日子上（「今日份额」，`computeStudyGoals`）。
-       activeWeekdays = _normalizeWeekdays(activeWeekdays);
+       activeWeekdays = metric.supportsActiveWeekdays
+           ? _normalizeWeekdays(activeWeekdays)
+           : const <int>{};
 
   /// 稳定 id（新建时 [newStudyGoalId]；迁移出来的是 `legacy-<metric>`）。首页「今日」
   /// 格的主目标偏好存它。
@@ -113,7 +116,7 @@ class StudyGoal {
   }
 
   /// 宽容解析：缺 id / 未知 metric / 目标 <= 0 的条目返回 null（调用方丢弃）；
-  /// 未知 period 回落每日；坏的 `days` 元素忽略。
+  /// 未知 / 不支持的 period 回落度量默认周期（旧目标每日、读完本数每年）；坏的 `days` 元素忽略。
   static StudyGoal? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? id = raw['id'];
@@ -357,7 +360,7 @@ enum StudyGoalTodayLayout {
       wire == overview.wire ? overview : focus;
 }
 
-/// 按语言的首页格 / 设置页里排序目标：每日 → 每周 → 每月，同周期保持列表顺序。
+/// 按语言的首页格 / 设置页里排序目标：每日 → 每周 → 每月 → 每年，同周期保持列表顺序。
 List<StudyGoal> sortStudyGoalsByPeriod(Iterable<StudyGoal> goals) {
   final List<StudyGoal> list = goals.toList();
   final List<int> order = <int>[for (int i = 0; i < list.length; i++) i]

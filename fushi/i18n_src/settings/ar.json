@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "الأهداف: $count",
   "settings_study_goals_group_count_one": "الأهداف: $count",
   "settings_study_goals_group_expand": "إظهار أهداف $language",
-  "settings_study_goals_list_hint": "يحسب كل هدف شيئًا واحدًا في اليوم أو الأسبوع أو الشهر، لكل اللغات أو للغة واحدة فقط.",
+  "settings_study_goals_list_hint": "حدّد هدفًا شهريًا أو سنويًا للكتب. يمكن تحديد الأهداف الأخرى يوميًا أو أسبوعيًا أو شهريًا.",
   "settings_study_goals_main_first": "الهدف الأول",
   "settings_study_goals_no_language": "غير مرتبط بلغة",
   "settings_study_goals_row_active_days": "فقط: $days",

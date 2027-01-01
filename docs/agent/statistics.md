@@ -79,6 +79,12 @@
 - **墓碑**：清空过这部作品之后补更早的时段会被墓碑压掉，直接告诉用户，不写。
 - **排行榜不上报**：`buildLocalShelf` 用 `loadStatFacts(includeManual: false)` 取字数 / 时长 / 每日字数 / 最后活跃；「作品归哪个 Profile」的判定仍把补记算进去。其它消费方（统计页、目标、日历、小组件）照常算补记。
 
+## 学习目标：读完本数
+
+- `booksCompleted` 沿用 `study_goals`，只支持自然月、自然年。设置、首页、Android 小组件（含钉住的其他配置）把 `StudyGoalBookSource` 的结果交给 `buildStudyGoalsInput`，按目标配置的内容语言、统计日界分桶，由 `computeStudyGoals` 算到今天。读完时间不受热力图窗口限制，其他度量不开放年度目标。剩余速度是参考值，不摊每日任务。
+- 只认 `EpubBooks.completedAt`，每个 bookKey 一次（EPUB、PDF、漫画单卷）。有声书配对只算正文的标记，独立音频不算。自动、手动、同步沿用现有读完标记。删书、清除标记或重置阅读进度会撤销计数，重读不会累计，改时间会改变归属周期。
+- 标记和同步记录都不含配置。单一可选配置收全部；多配置先看书的显式绑定，否则只归给全部历史中唯一有该书学习量的可选配置。多人读过或无记录且无绑定的不计。绑定、可选配置和历史变化会改变归属，各设备依本机现有数据判定。
+
 ## 改统计相关代码前
 
 1. 跑 `flutter test test/tools/statistics_write_convergence_guard_test.dart test/media/audiobook/study_clock_test.dart test/database/study_segments_test.dart test/database/study_segments_profile_isolation_test.dart test/sync/aggregate_study_segments_sync_test.dart test/sync/aggregate_study_segments_profile_sync_test.dart test/stats/read_unit_ledger_test.dart test/stats/interval_coverage_test.dart --no-pub`。

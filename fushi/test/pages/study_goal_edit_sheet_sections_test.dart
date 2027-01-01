@@ -160,6 +160,47 @@ void main() {
     expect(byKey('study-goal-days'), findsOneWidget);
   });
 
+  testWidgets('book goals use period counts without a daily quota', (
+    WidgetTester tester,
+  ) async {
+    await open(tester);
+    String target() => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: byKey('study-goal-target-field'),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .controller
+        .text;
+    expect(byKey('study-goal-period-yearly'), findsNothing);
+    await tapKey(tester, 'study-goal-metric-booksCompleted');
+    expect(find.text(t.study_goal_sheet_period_yearly_hint), findsOneWidget);
+    expect(byKey('study-goal-period-daily'), findsNothing);
+    expect(byKey('study-goal-period-weekly'), findsNothing);
+    expect(byKey('study-goal-days'), findsNothing);
+    expect(byKey('study-goal-recent'), findsNothing);
+    expect(target(), '30');
+    await tapKey(tester, 'study-goal-period-monthly');
+    expect(target(), '2');
+    await tapKey(tester, 'study-goal-period-yearly');
+    expect(target(), '30');
+    await tapKey(tester, 'study-goal-metric-reading');
+    expect(byKey('study-goal-period-yearly'), findsNothing);
+    expect(find.text(t.study_goal_sheet_period_daily_hint), findsOneWidget);
+    expect(byKey('study-goal-days'), findsOneWidget);
+    await tapKey(tester, 'study-goal-metric-booksCompleted');
+    await tapKey(tester, 'study-goal-language-ja');
+    await typeTarget(tester, '17');
+    await tapKey(tester, 'study-goal-save');
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
+    expect(saved.metric, StudyGoalId.booksCompleted);
+    expect(saved.target, 17);
+    expect(saved.period, StudyGoalPeriod.yearly);
+    expect(saved.language, 'ja');
+    expect(saved.activeWeekdays, isEmpty);
+  });
+
   testWidgets('language section hidden for mined; script row for Chinese', (
     WidgetTester tester,
   ) async {

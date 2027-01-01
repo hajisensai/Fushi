@@ -14,7 +14,10 @@ enum StudyGoalPeriod {
   weekly('weekly'),
 
   /// 每月：分子 = 本日历月 1 日至当天。
-  monthly('monthly');
+  monthly('monthly'),
+
+  /// 每年：分子 = 本日历年 1 月 1 日至当天。
+  yearly('yearly');
 
   const StudyGoalPeriod(this.wire);
 
@@ -41,6 +44,7 @@ String studyGoalWindowStart(
   StudyGoalPeriod.daily => dayKey,
   StudyGoalPeriod.weekly => calendar.weekStartOf(dayKey),
   StudyGoalPeriod.monthly => '${dayKey.substring(0, 8)}01',
+  StudyGoalPeriod.yearly => '${dayKey.substring(0, 4)}-01-01',
 };
 
 /// [key] 是否落在 [period] 包含 [dayKey] 的窗口里（[studyGoalWindowStart] 至 [dayKey]）。
@@ -55,7 +59,7 @@ bool studyGoalWindowContains(
     key.compareTo(dayKey) <= 0;
 
 /// [period] 下包含 [dayKey] 的窗口终点（含）：每日 = 当天；每周 = 本自然周最后一天
-/// （起始日 = [calendar] 的周起始日）；每月 = 当月最后一天。周 / 月目标的「今日
+/// （起始日 = [calendar] 的周起始日）；每月 / 每年 = 当月 / 当年最后一天。「今日
 /// 份额」按窗口里剩下的生效日摊。
 String studyGoalWindowEnd(
   StudyGoalPeriod period,
@@ -68,6 +72,7 @@ String studyGoalWindowEnd(
     6,
   ),
   StudyGoalPeriod.monthly => _lastDayOfMonthKey(dayKey),
+  StudyGoalPeriod.yearly => '${dayKey.substring(0, 4)}-12-31',
 };
 
 /// [period] 下包含 [dayKey] 的整个窗口（起点至终点，含今天之后的日子），按时间序。
