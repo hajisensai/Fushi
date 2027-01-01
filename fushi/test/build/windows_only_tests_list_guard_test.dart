@@ -35,10 +35,10 @@ void main() {
       "  test(\n    'x',\n    () {},\n    testOn: 'windows || mac-os',\n  );\n",
       "  test('x', () {\n  }, skip: !Platform.isWindows);\n",
       "  group('x', skip: !Platform.isWindows, () {});\n",
-      "  }, skip: !(Platform.isWindows || Platform.isMacOS));\n",
+      '  }, skip: !(Platform.isWindows || Platform.isMacOS));\n',
       "    skip: Platform.isWindows\n        ? false\n        : 'no',\n",
       "  }, skip: Platform.isWindows ? null : 'no');\n",
-      "    if (!Platform.isWindows) return;\n",
+      '    if (!Platform.isWindows) return;\n',
       "    if (!Platform.isWindows) {\n      markTestSkipped('no');\n",
     ]) {
       expect(await matches(source), isTrue, reason: source);
@@ -52,11 +52,11 @@ void main() {
       "  }, testOn: '!windows');\n",
       "  }, testOn: 'windows || linux || mac-os');\n",
       "  }, skip: Platform.isWindows ? 'no' : false);\n",
-      "  }, skip: !(Platform.isWindows || Platform.isLinux));\n",
+      '  }, skip: !(Platform.isWindows || Platform.isLinux));\n',
       "  // }, testOn: 'windows');\n",
       "  scan(\"test('x', () {}, testOn: 'windows');\");\n",
-      "    if (Platform.isWindows) return;\n",
-      "void main() {}\n",
+      '    if (Platform.isWindows) return;\n',
+      'void main() {}\n',
     ]) {
       expect(await matches(source), isFalse, reason: source);
     }
