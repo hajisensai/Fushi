@@ -18,14 +18,14 @@
       "dbSchemaVersion": 182
     },
     {
-      "name": "fushi-3.4.0-beta.33024-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.0-beta.33024/fushi-3.4.0-beta.33024-windows-setup.exe",
-      "releaseSequence": 33024,
-      "tag": "v3.4.0-beta.33024",
-      "version": "3.4.0-beta.33024",
-      "size": 306369624,
-      "sha256": "71f2b028b6f26fb707a3a0867b228b91d4288df7110889f479cc2c6546dfd8b0",
-      "dbSchemaVersion": 182
+      "name": "fushi-3.5.0-beta.42083-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.5.0-beta.42083/fushi-3.5.0-beta.42083-windows-setup.exe",
+      "releaseSequence": 42083,
+      "tag": "v3.5.0-beta.42083",
+      "version": "3.5.0-beta.42083",
+      "size": 318842832,
+      "sha256": "52ac4fa7050941d7efffddbd7a96388fa121d6f088f6cb7d201c17978cb04502",
+      "dbSchemaVersion": 195
     },
     {
       "name": "hibiki-1.2.0-beta.8024-arm64-v8a.apk",
