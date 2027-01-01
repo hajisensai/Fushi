@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6015 条。点号进各自文件。
+> 共 6017 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7074](bugs/BUG-7074-hidden-library-in-continue-row.md) | ✅ | ✅ | 关掉的 Jellyfin / Emby 媒体库，里面的节目还出现在首页「继续」 |
+| [BUG-7062](bugs/BUG-7062-screen-ocr-kept-session-late-frames.md) | ✅ | ✅ | screen-ocr-kept-session-late-frames |
 | [BUG-7057](bugs/BUG-7057-mihon-sidecar-login-session-header-overflow.md) | ✅ | ✅ | mihon-sidecar-login-session-header-overflow |
 | [BUG-7056](bugs/BUG-7056-android-permission-result-null-callback.md) | ✅ | ✅ | Android 从系统设置页返回时闪退：权限插件调用空回调 |
 | [BUG-7048](bugs/BUG-7048-popup-head-meta-toggle-layout.md) | ✅ | ✅ | 宽查词页里点开词频 / 音调来源后显示不全，音调药丸收起后整枚消失 |
