@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
+import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -149,7 +150,7 @@ ${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 
-const TOOLS = `
+const TOOLS = `${HARNESS_POPUP_SETTLED}
 const w = window; const d = document;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, what) => {
@@ -160,7 +161,7 @@ const root = () => w.__fushiRoot || d;
 const scroller = () => w.__fushiRoot ? w.__fushiRoot.host : d.scrollingElement;
 const container = () => root().querySelector('#entries-container');
 const entries = () => [...root().querySelectorAll('.entry')];
-const ready = async (n) => { await until(() => entries().length === n && w._renderInProgress === false, 'render'); await sleep(250); };
+const ready = async (n) => { await popupSettled(root, n); await sleep(250); };
 const panel = () => root().querySelector('.fushi-settings');
 const top = (sel) => (d.getElementById('fushi-audio-menu-host') || { shadowRoot: null }).shadowRoot?.querySelector(sel) || root().querySelector(sel);
 const openPanel = async () => {

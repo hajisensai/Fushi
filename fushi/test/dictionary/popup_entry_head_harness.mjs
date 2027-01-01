@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
+import { HARNESS_POPUP_SETTLED } from './popup_harness_settle.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -83,7 +84,7 @@ ${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 
-const TOOLS = `
+const TOOLS = `${HARNESS_POPUP_SETTLED}
 const w = window;
 const d = document;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -106,7 +107,7 @@ const tiles = () => [...menu().querySelectorAll('.fushi-more-tile')].map((t) => 
 const openMore = async () => { active().querySelector('.head-more').click(); await sleep(400); return menu(); };
 const scrollY = async (y) => { scroller().scrollTop = y; await sleep(120); };
 const hostActions = () => w.__calls.filter((c) => c[0] === 'popupHostAction').map((c) => c[1][0].action);
-const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(300); };
+const ready = async (n) => { await popupSettled(root, n); await sleep(300); };
 `;
 const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
 
@@ -411,7 +412,7 @@ const r = { added: counts() }; menu().dispatchEvent(new w.KeyboardEvent('keydown
 active().querySelector('.mine-button').click(); await until(() => w.__calls.some((c) => c[0] === 'mineEntry'), 'mine'); await sleep(200);
 await openMore(); r.failed = counts(); r.clear = !menu().querySelector('.clear-draft-button').hidden; r.draft = w.__draft;
 menu().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(260);
-w.renderPopup(); await sleep(100); await until(() => w._renderInProgress === false, 'rerender'); await sleep(300);
+w.renderPopup(); await sleep(100); await ready(3);
 await openMore(); r.repushed = counts(); w.__pushDraft({ prev: 1, next: 0 }); r.pushed = counts();
 menu().querySelector('.clear-draft-button').click(); await sleep(60); r.cleared = counts(); r.errors = w.__errors; return r;`, (r) => {
   eq(r.added, ['2', '1'], '加句');
