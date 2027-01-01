@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "Можно импортировать одно аудио: выберите для него файл субтитров, и при импорте из субтитров будет создана книга.",
   "book_import_no_book_transcribe_action": "Транскрибировать и создать книгу",
   "book_import_no_book_transcribe_hint": "Можно импортировать одно аудио: транскрибируйте его на устройстве, и при импорте из транскрипта будет создана книга.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Выберите файл или транскрибируйте его из аудио",
   "book_import_subtitle_row_hint_plain": "Синхронизирует текст с аудио для чтения под озвучку",
   "book_language_action": "Язык содержимого",

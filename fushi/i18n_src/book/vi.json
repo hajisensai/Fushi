@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "Bạn có thể nhập chỉ với âm thanh: chọn tệp phụ đề cho nó và một cuốn sách sẽ được tạo từ phụ đề khi bạn nhập.",
   "book_import_no_book_transcribe_action": "Phiên âm và tạo sách",
   "book_import_no_book_transcribe_hint": "Bạn có thể nhập chỉ với âm thanh: phiên âm trên thiết bị và một cuốn sách sẽ được tạo từ bản phiên âm khi bạn nhập.",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "Chọn tệp, hoặc phiên âm từ âm thanh",
   "book_import_subtitle_row_hint_plain": "Đồng bộ văn bản với âm thanh để vừa nghe vừa đọc",
   "book_language_action": "Ngôn ngữ nội dung",

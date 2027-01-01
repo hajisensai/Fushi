@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6007 条。点号进各自文件。
+> 共 6008 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7041](bugs/BUG-7041-pdf-manga-rollback-deletes-restored-book.md) | ✅ | ✅ | 就地恢复的同名书被后续步骤失败的回滚删掉 |
 | [BUG-7040](bugs/BUG-7040-nested-flutter-test-wipes-running-assets.md) | ✅ | ✅ | nested-flutter-test-wipes-running-assets |
 | [BUG-7039](bugs/BUG-7039-mine-lost-when-popup-changes.md) | ✅ | ✅ | 点制卡后马上关弹窗或查下一个词，这张卡没做成也没有提示 |
 | [BUG-7037](bugs/BUG-7037-native-player-no-proxy-bypasses-relay.md) | ✅ | ✅ | 用户环境设了 NO_PROXY 时，播放器绕开应用内中继直连 |

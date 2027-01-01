@@ -7419,6 +7419,60 @@ void main() {
       expect(p.statusLines().first, contains(kSchedPrivateRemoteWhy));
     });
 
+    test('a checkout that hands over jobs from an older scheduler is told '
+        'so, and what to do, with each of them', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1);
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      Future<Map<String, Object?>> first(int generation) async {
+        final SchedEndpoint ep = SchedEndpoint.read(
+          Directory('${tmp.path}/sched'),
+        )!;
+        final SchedWire w = SchedWire(
+          await Socket.connect(InternetAddress.loopbackIPv4, ep.port),
+        );
+        final StreamIterator<Map<String, Object?>> it =
+            StreamIterator<Map<String, Object?>>(w.messages);
+        w.send(
+          schedMessage('hello', <String, Object?>{
+            'proto': kSchedProtocol,
+            'token': ep.token,
+            'pid': pid,
+            'purpose': kSchedDelegatePurpose,
+            'generation': generation,
+            'delegate': kSchedDelegateProtocol,
+          }),
+        );
+        expect(await it.moveNext(), isTrue);
+        expect(it.current['t'], 'welcome');
+        w.send(
+          schedSubmitOf(
+            'j1',
+            jobReq(1, localAllowed: false),
+            generation: kSchedGeneration,
+          ).toJson(),
+        );
+        expect(await it.moveNext(), isTrue);
+        final Map<String, Object?> m = it.current;
+        await w.close();
+        return m;
+      }
+
+      expect(await first(kSchedGeneration - 1), <String, Object?>{
+        't': 'note',
+        'id': 'j1',
+        'text': schedBehindNote(kSchedGeneration - 1),
+      });
+      expect(
+        schedBehindNote(kSchedGeneration - 1),
+        contains('git merge origin/develop'),
+      );
+      expect(
+        (await first(kSchedGeneration))['text'],
+        isNot(contains('BEHIND')),
+      );
+      expect(d.statusLines(), isNotEmpty);
+    });
+
     test('a private checkout\'s client hands a job that may go elsewhere to '
         'the shared daemon (which runs it on another machine) and keeps its '
         'leases and its jobs pinned here with its own', () async {

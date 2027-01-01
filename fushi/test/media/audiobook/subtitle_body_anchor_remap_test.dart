@@ -279,6 +279,16 @@ void main() {
         normCharLength: _byId(before, 6).studyLength,
       );
 
+      // TTS 断点在第 7 句句首，口径是可匹配字符。
+      await db.setTtsResumePoint(
+        bookKey: key,
+        section: 0,
+        matchStart: _byId(before, 7).matchStart,
+        offsetMs: 1200,
+        audioKey: 'a',
+      );
+      final TtsResumePointRow heard = (await db.getTtsResumePoint(key))!;
+
       recorder.selects.clear();
       final SubtitleBodyAnchorRemapReport report = await remapBookBodyAnchors(
         db: db,
@@ -286,7 +296,7 @@ void main() {
         bookKey: key,
         remapper: SubtitleBodyAnchorRemapper(before, after),
       );
-      expect(report.moved.values.fold<int>(0, (int a, int b) => a + b), 5);
+      expect(report.moved.values.fold<int>(0, (int a, int b) => a + b), 6);
       expect(report.fellBack, isEmpty);
       final Iterable<String> minedReads = recorder.selects.where(
         (String s) => s.contains('mined_sentences'),
@@ -299,6 +309,10 @@ void main() {
       );
 
       final BodyCue n7 = _byId(after, 7);
+      final TtsResumePointRow resume = (await db.getTtsResumePoint(key))!;
+      expect((resume.section, resume.matchStart), (2, n7.matchStart));
+      expect(resume.offsetMs, 1200);
+      expect(resume.updatedAt, heard.updatedAt);
       final ReaderPosition pos = (await store.findByBookUid(uid))!;
       expect(pos.sectionIndex, 2);
       expect(pos.charOffset, n7.studyStart + 1);

@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "沒有書也能匯入：為這段音訊選一個字幕檔，匯入時會據此自動生成一本書。",
   "book_import_no_book_transcribe_action": "轉錄並生成書籍",
   "book_import_no_book_transcribe_hint": "沒有書也能匯入：直接用裝置端轉錄把音訊轉成字幕，匯入時會據此自動生成一本書。",
+  "book_import_positions_uncertain": "分章变了，阅读位置和书签可能不准。",
   "book_import_subtitle_row_hint": "選擇檔案，或用語音模型從音訊轉錄",
   "book_import_subtitle_row_hint_plain": "與音訊對齊，邊聽邊讀",
   "book_language_action": "內容語言",

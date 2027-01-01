@@ -78,11 +78,15 @@ class EpubImporter {
   /// Extracts the EPUB to disk, parses metadata, and inserts into EpubBooks.
   /// Returns the bookKey (the primary key = sanitized title) on success, or
   /// throws on failure (with cleanup).
+  ///
+  /// [onPositionsUncertain]：换进原条目的 TXT 书切法变了、又没有旧章字数可换算，已存的
+  /// 位置可能指到别处（[TextSplitUnmappable]）。
   static Future<String> import({
     required FushiDatabase db,
     required Uint8List bytes,
     required String fileName,
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
+    void Function()? onPositionsUncertain,
   }) async {
     final String tempDir = await createStagingDir(db);
 
@@ -103,6 +107,7 @@ class EpubImporter {
       fileName: fileName,
       tempDir: tempDir,
       policy: policy,
+      onPositionsUncertain: onPositionsUncertain,
     );
     return landing.bookKey;
   }
@@ -199,6 +204,7 @@ class EpubImporter {
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
     int? sourceId,
     BeforeBookInsert? beforeInsert,
+    void Function()? onPositionsUncertain,
   }) async {
     String? insertedKey;
     String extractDir = tempDir;
@@ -228,33 +234,63 @@ class EpubImporter {
         // 的章节元数据。暂存目录被搬走，回滚时删暂存目录是空操作；
         // 原书目录不记进 [extractDir]，后续失败也不会删到它。
         restore: (EpubBookRow existing) async {
-          // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
-          await deleteEpubImageIndexCache(
-            rootRegistry.localPathOrEmpty(existing.extractDir),
+          final String bookDir = rootRegistry.localPathOrEmpty(
+            existing.extractDir,
           );
-          await EpubStorage.moveDirIntoPlace(
-            srcDir: Directory(tempDir),
-            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
-            liveExtractDirs: const <String>[],
-          );
-          await writeRestoredBookMetadata(
-            db: db,
-            existing: existing,
-            chapterCount: book.chapters.length,
-            chaptersJson: buildChaptersJson(book, characterCounts),
-            coverPath: book.coverHref,
-            tocJson: Value(encodeEpubTocJson(book.toc)),
-            textChapterRule: Value(book.textChapterRule?.encode()),
-          );
-          if (book.textChapterRule case final TextChapterRule rule) {
-            await remapAnchorsAfterTextSplit(
-              db: db,
+          final TextSplitPlan split = switch (book.textChapterRule) {
+            final TextChapterRule rule => await planTextSplit(
               existing: existing,
-              extractDir: rootRegistry.localPathOrEmpty(existing.extractDir),
+              newTree: tempDir,
               rule: rule,
               characterCounts: characterCounts,
-            );
+            ),
+            null => const TextSplitUnchanged(),
+          };
+          // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
+          await deleteEpubImageIndexCache(bookDir);
+          // 章节元数据、各张位置表、cue 与书目录同进同退：旧章边界只在原行里有一份，
+          // 元数据先落了库、位置却没迁完，就再也算不回来。
+          bool placed = false;
+          try {
+            await db.transaction(() async {
+              await writeRestoredBookMetadata(
+                db: db,
+                existing: existing,
+                chapterCount: book.chapters.length,
+                chaptersJson: buildChaptersJson(book, characterCounts),
+                coverPath: book.coverHref,
+                tocJson: Value(encodeEpubTocJson(book.toc)),
+                textChapterRule: Value(book.textChapterRule?.encode()),
+                newTree: tempDir,
+              );
+              if (split case TextSplitMoved(
+                :final TextSplitRemapper remapper,
+              )) {
+                await applyTextSplit(
+                  db: db,
+                  existing: existing,
+                  remapper: remapper,
+                );
+              }
+              await EpubStorage.moveDirIntoPlace(
+                srcDir: Directory(tempDir),
+                targetDir: bookDir,
+                liveExtractDirs: const <String>[],
+              );
+              placed = true;
+            });
+          } catch (_) {
+            // 目录已经换上、提交却失败：搬回暂存，书回到「正文丢了、可恢复」。
+            if (placed) {
+              await EpubStorage.moveDirIntoPlace(
+                srcDir: Directory(bookDir),
+                targetDir: tempDir,
+                liveExtractDirs: const <String>[],
+              );
+            }
+            rethrow;
           }
+          if (split is TextSplitUnmappable) onPositionsUncertain?.call();
           return (
             storedTitle: existing.title,
             bookKey: existing.bookKey,

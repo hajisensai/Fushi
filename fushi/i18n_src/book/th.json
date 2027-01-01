@@ -123,6 +123,7 @@
   "book_import_no_book_subtitle_hint": "คุณนำเข้าด้วยไฟล์เสียงอย่างเดียวได้: เลือกไฟล์คำบรรยายให้ แล้วหนังสือจะถูกสร้างจากคำบรรยายเมื่อนำเข้า",
   "book_import_no_book_transcribe_action": "ถอดเสียงและสร้างหนังสือ",
   "book_import_no_book_transcribe_hint": "คุณนำเข้าด้วยไฟล์เสียงอย่างเดียวได้: ถอดเสียงบนอุปกรณ์ แล้วหนังสือจะถูกสร้างจากข้อความถอดเสียงเมื่อนำเข้า",
+  "book_import_positions_uncertain": "The chapters changed, so your reading position and bookmarks may be off.",
   "book_import_subtitle_row_hint": "เลือกไฟล์ หรือถอดเสียงจากไฟล์เสียง",
   "book_import_subtitle_row_hint_plain": "ซิงค์ข้อความกับเสียงเพื่ออ่านตามเสียง",
   "book_language_action": "ภาษาเนื้อหา",

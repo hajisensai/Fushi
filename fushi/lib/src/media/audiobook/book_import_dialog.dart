@@ -187,6 +187,9 @@ class _BookImportDialogState extends State<BookImportDialog>
   /// 这本书默认的章节写法（[textChapterRuleFor]）：恢复正文丢了的同名书时是它存着的那种。
   /// 用户没改选时 [TextChapterSection] 选中它、按它预览，导入也就按它切。
   TextChapterRule _defaultChapterRule = TextChapterRule.automatic;
+
+  /// 这次导入换了切法，但那本老书没有每章字数，已存的位置迁不过去。
+  bool _positionsUncertain = false;
   ({String? path, String title})? _defaultRuleQuery;
   Future<void> _defaultRuleLookup = Future<void>.value();
 
@@ -1464,6 +1467,7 @@ class _BookImportDialogState extends State<BookImportDialog>
       },
       action: () async {
         reportProgress(0, '');
+        _positionsUncertain = false;
         final String? authorText = _authorCtrl.text.trim().isEmpty
             ? null
             : _authorCtrl.text.trim();
@@ -1492,9 +1496,14 @@ class _BookImportDialogState extends State<BookImportDialog>
           final String msg = tail == null
               ? t.srt_import_success
               : '${t.srt_import_success} · $tail';
-          if (cuesNotSplit != null) {
+          final List<String> warnings = <String>[
+            if (cuesNotSplit case final CueFileSplitFailed failed)
+              summarizeCuesNotSplit(failed),
+            if (_positionsUncertain) t.book_import_positions_uncertain,
+          ];
+          if (warnings.isNotEmpty) {
             FushiToast.show(
-              msg: '$msg\n${summarizeCuesNotSplit(cuesNotSplit)}',
+              msg: <String>[msg, ...warnings].join('\n'),
               toastLength: Toast.LENGTH_LONG,
               severity: ToastSeverity.warning,
             );
@@ -1603,6 +1612,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         bytes: bytes,
         fileName: filename,
         policy: DuplicatePolicy.ask(_askOnDuplicate),
+        onPositionsUncertain: () => _positionsUncertain = true,
       );
     } else {
       reportProgress(0.5, t.import_step_importing_epub);
@@ -1665,6 +1675,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         bytes: importBytes,
         fileName: importFilename,
         policy: DuplicatePolicy.ask(_askOnDuplicate),
+        onPositionsUncertain: () => _positionsUncertain = true,
       );
     } else {
       reportProgress(0.2, t.import_step_importing_epub);
