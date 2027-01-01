@@ -669,25 +669,24 @@ impl<'t, 'c> Session<'t, 'c> {
 
     // ------------------------------------------------------------ 归一
 
-    /// 彻底清除实体 [entity] 的**整个别名类**（所有者拍板「清整个别名类」，设计 §10 第 19 条同源；`class.rs` 文件头
-    /// 「没有并起来的」）：规范 ID 那一条照常经 [Session::land]（回包的 `changed` / `purged` 记规范 ID），类里此刻已知的
-    /// 每个别的成员（带盐别名，`Index::class_of`）各落一条点名原值成员的 `Purge`。
+    /// 要彻底清除的实体 [entity] 的整个别名类，规范 ID 在前（class.rs 文件头）。先收尾：这条命令里前面写的可能刚改过
+    /// 别名表，成员按收好的表取（别名表是派生索引）。
+    fn purge_members_of(&mut self, entity: &str) -> Result<Vec<Key>, String> {
+        let ix = self.settled_derived()?;
+        Ok(ix.class_of(&ref_of(entity))?.iter().map(key_of).collect())
+    }
+
+    /// 彻底清除一个实体的**整个别名类** [members]（[Session::purge_members_of]；所有者拍板「清整个别名类」，设计 §10 第 19
+    /// 条同源；`class.rs` 文件头「没有并起来的」）：规范 ID 那一条照常经 [Session::land]（回包的 `changed` / `purged` 记规范
+    /// ID），类里此刻已知的每个别的成员（带盐别名，`Index::class_of`）各落一条点名原值成员的 `Purge`。
     ///
     /// 为什么是「每个成员一条」而不是让一条清除在读侧覆盖整类：清除在索引层与真相层都按原值实体生效（`weigh.rs`
     /// `purge_ix`、`truth.rs` `purge_covering`），语义摘要也按原值 ID 记、不过别名表（`digest.rs`）。让一条清除按类生效，
     /// 就把各设备各自的别名表（信任状态不同时可以不同，设计 §10 第 18 条）带进了清除结果与摘要，两台设备对同一批操作会
     /// 算出不同的摘要。每个成员一条清除是普通操作：同步到别的设备，它按同一条按原值实体的规则清掉同一批成员，不依赖它的
     /// 别名表。代价：写的那一刻本机还不知道的成员（之后才随别的设备的承袭段出现的带盐成员）不在这批里。
-    pub(super) fn purge_class(
-        &mut self,
-        kind: EntKind,
-        entity: &str,
-        now: i64,
-    ) -> Result<(), String> {
-        // 先收尾：同一批前面的操作可能刚改过别名表，成员按收好的表取（别名表是派生索引）。
-        let ix = self.settled_derived()?;
-        let members = ix.class_of(&ref_of(entity))?;
-        let canon = key_of(&members[0]);
+    fn purge_class(&mut self, kind: EntKind, members: Vec<Key>, now: i64) -> Result<(), String> {
+        let canon = members[0].clone();
         self.land(
             Body::Purge {
                 kind,
@@ -695,8 +694,7 @@ impl<'t, 'c> Session<'t, 'c> {
             },
             now,
         )?;
-        for m in &members[1..] {
-            let member = key_of(m);
+        for member in members {
             if member != canon {
                 self.append(
                     Body::Purge {
@@ -1578,6 +1576,10 @@ pub fn purge(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
     }
     write(t, col, |s| {
         let mut foreign: Vec<usize> = Vec::new();
+        // 先把整块的归属与别名类认完，再一口气写：每写一条清除，下一次读别名表就要整表重算一遍（被清除的修改不再算别名
+        // 的证据），边认边写就是每条笔记各重算一次全库（BUG-7077）。类按用户点清除那一刻的样子取，不受同一块里
+        // 前面那几条影响。
+        let mut landing: Vec<(Body, Option<(EntKind, Vec<Key>)>)> = Vec::new();
         for (at, pair) in bodies.into_iter().enumerate() {
             // 归属按归一后的实体判（清除操作体里那一条，删除与清除指向同一个实体）。
             let canon: Vec<Body> = pair
@@ -1596,11 +1598,20 @@ pub fn purge(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
                 continue;
             }
             for b in canon {
-                match b {
-                    Body::Purge { kind, entity } => s.purge_class(kind, &entity.text(), now)?,
-                    b => {
-                        s.land(b, now)?;
+                let class = match &b {
+                    Body::Purge { kind, entity } => {
+                        Some((*kind, s.purge_members_of(&entity.text())?))
                     }
+                    _ => None,
+                };
+                landing.push((b, class));
+            }
+        }
+        for (b, class) in landing {
+            match class {
+                Some((kind, members)) => s.purge_class(kind, members, now)?,
+                None => {
+                    s.land(b, now)?;
                 }
             }
         }
