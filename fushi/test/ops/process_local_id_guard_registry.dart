@@ -870,6 +870,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'Jellyfin item id (remote)',
   'lib/src/sync/lan_discovery_service.dart#LanDiscoveryService._discoveredDevices':
       'device endpoint (host + port) announced on the LAN',
+  'lib/src/sync/media_server_books/jellyfin_account_apis.dart#JellyfinAccountApis._apis':
+      'media server account id (Jellyfin user id, persisted setting)',
+  'lib/src/sync/media_server_books/media_server_book_progress_sync.dart#MediaServerBookProgressSync._openings':
+      'MediaServerBookLink.key (persisted link: host kind + book uid)',
+  'lib/src/sync/media_server_books/media_server_book_sync_service.dart#MediaServerBookSyncService._gateways':
+      'media server account id (Jellyfin user id, persisted setting)',
   'lib/src/sync/remote_dictionary_reachability.dart#RemoteDictionaryReachability._hosts':
       'paired host key',
   'lib/src/sync/remote_library_cache.dart#RemoteLibraryCache._itemSlots':
@@ -1215,6 +1221,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/video_library_intake.dart#_AdmissionBatch._fingerprints':
       'video file path',
+  '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._asking':
+      'absolute file path',
   '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._cache':
       'absolute file path',
   '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._inFlight':

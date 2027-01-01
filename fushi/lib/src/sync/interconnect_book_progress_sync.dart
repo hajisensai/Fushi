@@ -1,12 +1,9 @@
 import 'dart:async';
 
 import 'package:fushi_audio/fushi_audio_core.dart'
-    show
-        AdoptedProgressWrite,
-        DecidedAgainst,
-        ReaderCharAnchor,
-        ReaderProgressStore;
+    show DecidedAgainst, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
+import 'package:fushi/src/sync/external_progress_adoption.dart';
 import 'package:fushi/src/sync/interconnect_register_remote.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/progress_only_eligibility.dart';
@@ -282,17 +279,16 @@ final class _BookProgressLocal
         'has no book-level progress to sync with the interconnect host',
       );
     }
-    return (await ReaderProgressStore(_db).commit(
-      AdoptedProgressWrite(
-        bookUid: book.uid,
-        sectionIndex: p.sectionIndex,
-        normCharOffset: p.normCharOffset,
-        charAnchor: p.charOffset >= 0
-            ? ReaderCharAnchor.exact(p.charOffset)
-            : ReaderCharAnchor.none,
-        sourceStamp: p.updatedAtMs,
-        guard: DecidedAgainst(expected.updatedAtMs),
-      ),
+    return (await adoptExternalProgress(
+      _db,
+      bookUid: book.uid,
+      sectionIndex: p.sectionIndex,
+      normCharOffset: p.normCharOffset,
+      charAnchor: p.charOffset >= 0
+          ? ReaderCharAnchor.exact(p.charOffset)
+          : ReaderCharAnchor.none,
+      sourceStamp: p.updatedAtMs,
+      decidedAgainst: expected.updatedAtMs,
     )).written;
   }
 }

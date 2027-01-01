@@ -6,7 +6,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'git_changed_paths.dart';
 
@@ -29,15 +28,15 @@ bool heavyIntegrates(String? branch) =>
 /// none or has no such file. Starts no process.
 String? heavyBranchOf(String root) {
   try {
-    String git = '$root/.git';
-    if (FileSystemEntity.isFileSync(git)) {
+    String gitDir = '$root/.git';
+    if (FileSystemEntity.isFileSync(gitDir)) {
       final String to = File(
-        git,
+        gitDir,
       ).readAsStringSync().trim().replaceFirst('gitdir: ', '');
-      git = to.startsWith('/') || to.contains(':') ? to : '$root/$to';
+      gitDir = to.startsWith('/') || to.contains(':') ? to : '$root/$to';
     }
     const String ref = 'ref: refs/heads/';
-    final String head = File('$git/HEAD').readAsStringSync().trim();
+    final String head = File('$gitDir/HEAD').readAsStringSync().trim();
     return head.startsWith(ref) ? head.substring(ref.length) : null;
   } on FileSystemException {
     return null;
@@ -56,9 +55,7 @@ Future<String?> heavyOldClientRefusal(
   if (heavyIntegrates(branch)) return null;
   String what = 'an analyze of the whole app';
   if (!wholeAnalyze) {
-    final Set<String>? changed = await Isolate.run(
-      () => heavyChangedPaths(root),
-    );
+    final Set<String>? changed = await heavyChangedPaths(root);
     if (changed == null) return null;
     final int unrelated = suites
         .where((String s) => !changed.contains(s))
@@ -74,21 +71,30 @@ Future<String?> heavyOldClientRefusal(
 }
 
 /// What the checkout [dir] is in changed since it left develop, uncommitted and
-/// new files included; null when git cannot say.
-Set<String>? heavyChangedPaths(String dir) {
-  String? git(List<String> args) {
-    final ProcessResult r = Process.runSync('git', args, workingDirectory: dir);
+/// new files included; null when git cannot say. Holds up nothing while git
+/// runs: the scheduler asks too.
+Future<Set<String>?> heavyChangedPaths(String dir) async {
+  Future<String?> git(List<String> args) async {
+    final ProcessResult r = await Process.run(
+      'git',
+      args,
+      workingDirectory: dir,
+    );
     return r.exitCode == 0 ? '${r.stdout}'.trim() : null;
   }
 
   try {
     // Untracked files are listed from where git is asked: at the top, all.
-    final String? top = git(<String>['rev-parse', '--show-toplevel']);
-    final String? base = git(<String>['merge-base', 'origin/develop', 'HEAD']);
+    final String? top = await git(<String>['rev-parse', '--show-toplevel']);
+    final String? base = await git(<String>[
+      'merge-base',
+      'origin/develop',
+      'HEAD',
+    ]);
     if (top == null || base == null) return null;
     return <String>{
-      ...gitChangedPathsBetween(top, base),
-      ...gitUntrackedPaths(top),
+      ...await gitChangedPathsSince(top, base),
+      ...await gitUntrackedPathsLater(top),
     };
   } on ProcessException {
     return null;

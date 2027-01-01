@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/external_progress_adoption.dart';
 import 'package:fushi/src/sync/position_converter.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_round_abort.dart';
@@ -28,12 +29,7 @@ import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_audio/fushi_audio_core.dart'
-    show
-        AdoptedProgressWrite,
-        DecidedAgainst,
-        ReaderCharAnchor,
-        ReaderProgressStore;
+import 'package:fushi_audio/fushi_audio_core.dart' show ReaderCharAnchor;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -1334,23 +1330,22 @@ class SyncManager {
     // 远端只带 (章, 章内比例)，没有章内精确锚：文字书不留本地旧锚（恢复回退比例，否则重开书
     // 按旧锚恢复，TODO-1292 同一不变量）；页式书（PDF）锚记 0（页首）：-1 在页式书上是
     // 「重置阅读状态」的标记（`isPageBasedResetPosition`）。落地一律经书级进度仓
-    // [ReaderProgressStore]（BUG-5655；文字书的 `reader_positions` 行与单卷漫画那一章的章状态
+    // `ReaderProgressStore`（经 [adoptExternalProgress]，BUG-5655；文字书的 `reader_positions` 行与单卷漫画那一章的章状态
     // 由数据层按形态分派）。BUG-3367：远端文件名里的戳原样交出，进度仓截到未来余量内再落
     // 本端，毒戳不进本端；下面的基线照记远端原值。章节式漫画没有书级进度，不经文件箱进度
     // 文件同步。
     final bool landed =
         book.progressShape.hasBookLevel &&
-        (await ReaderProgressStore(_db).commit(
-          AdoptedProgressWrite(
-            bookUid: book.uid,
-            sectionIndex: pos.sectionIndex,
-            normCharOffset: pos.normCharOffset,
-            charAnchor: isPagedSyncBook(book)
-                ? const ReaderCharAnchor.exact(0)
-                : ReaderCharAnchor.none,
-            sourceStamp: remoteProgress.lastBookmarkModified,
-            guard: DecidedAgainst(expectedLocalUpdatedAt),
-          ),
+        (await adoptExternalProgress(
+          _db,
+          bookUid: book.uid,
+          sectionIndex: pos.sectionIndex,
+          normCharOffset: pos.normCharOffset,
+          charAnchor: isPagedSyncBook(book)
+              ? const ReaderCharAnchor.exact(0)
+              : ReaderCharAnchor.none,
+          sourceStamp: remoteProgress.lastBookmarkModified,
+          decidedAgainst: expectedLocalUpdatedAt,
         )).written;
     if (!landed) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);

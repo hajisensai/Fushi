@@ -35,6 +35,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/position_lww.dart';
 
+import 'package:fushi/src/sync/external_progress_adoption.dart';
 import 'package:fushi/src/sync/media_server_books/media_server_book_link.dart';
 import 'package:fushi/src/sync/media_server_books/media_server_book_position.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
@@ -577,21 +578,19 @@ final class MediaServerBookProgressSync {
         final ({int sectionIndex, int normCharOffset})? target =
             serverPositionToBook(remote.position, shape, link.unit);
         if (target == null) return null;
-        final ReaderProgressOutcome outcome = await ReaderProgressStore(_db)
-            .commit(
-              AdoptedProgressWrite(
-                bookUid: book.uid,
-                sectionIndex: target.sectionIndex,
-                normCharOffset: target.normCharOffset,
-                // 页式书的位置行恒带精确锚（缺席 = 「重置阅读状态」写回的开头）。
-                charAnchor: paged
-                    ? const ReaderCharAnchor.exact(0)
-                    : ReaderCharAnchor.none,
-                sourceStamp: remote.state.playedAtMs,
-                guard: DecidedAgainst(position?.updatedAt ?? 0),
-                raiseAboveLocal: true,
-              ),
-            );
+        final ReaderProgressOutcome outcome = await adoptExternalProgress(
+          _db,
+          bookUid: book.uid,
+          sectionIndex: target.sectionIndex,
+          normCharOffset: target.normCharOffset,
+          // 页式书的位置行恒带精确锚（缺席 = 「重置阅读状态」写回的开头）。
+          charAnchor: paged
+              ? const ReaderCharAnchor.exact(0)
+              : ReaderCharAnchor.none,
+          sourceStamp: remote.state.playedAtMs,
+          decidedAgainst: position?.updatedAt ?? 0,
+          raiseAboveLocal: true,
+        );
         return outcome is ReaderProgressWritten
             ? outcome.position.updatedAt
             : null;

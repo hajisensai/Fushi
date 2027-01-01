@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../sched/sched_model.dart' show schedPriorityStated;
+import 'bounded_log.dart' show appendBoundedLog;
 import 'heavy_analyze_split.dart' show kHeavyAnalyzePartEnv;
 import 'heavy_scope_rule.dart';
 import 'heavy_test_closure.dart' show kTestValueFlags;
@@ -45,8 +46,8 @@ class HeavyChange {
   final Set<String> changed;
 
   /// Null when git cannot say: nothing is refused then.
-  static HeavyChange? of(String root) {
-    final Set<String>? changed = heavyChangedPaths(root);
+  static Future<HeavyChange?> of(String root) async {
+    final Set<String>? changed = await heavyChangedPaths(root);
     return changed == null
         ? null
         : HeavyChange(branch: heavyBranchOf(root), changed: changed);
@@ -143,22 +144,22 @@ List<String> heavyTargets(List<String> argv, String verb) {
 
 /// Why this run is refused, or null. [suites]: those of a test run. [change] is
 /// asked only for a run that is big.
-String? heavyScopeRefusal({
+Future<String?> heavyScopeRefusal({
   required HeavyScopeKind kind,
   required Set<String> suites,
   required bool analyzesApp,
   required String? broad,
   required Map<String, String> environment,
-  required HeavyChange? Function() change,
+  required Future<HeavyChange?> Function() change,
   void Function(String branch, String what)? allowed,
-}) {
+}) async {
   if (heavyScopeFree(environment)) return null;
   if (kind == HeavyScopeKind.analyze
       ? !analyzesApp
       : suites.length <= kHeavyUnrelatedSuites) {
     return null;
   }
-  final HeavyChange? c = change();
+  final HeavyChange? c = await change();
   if (c == null) return null;
   final List<String> mine =
       c.changed
@@ -211,7 +212,7 @@ const int _named = 15;
 
 /// [heavyScopeRefusal] of a command about to run in [root]; what is let through
 /// with a reason is written down.
-String? heavyScopeCheck({
+Future<String?> heavyScopeCheck({
   required String root,
   required String cwd,
   required HeavyScopeKind kind,
@@ -219,7 +220,7 @@ String? heavyScopeCheck({
   required String? broad,
   required Map<String, String> environment,
   required Directory stateDir,
-}) {
+}) async {
   if (heavyScopeFree(environment)) return null;
   final bool analyze = kind == HeavyScopeKind.analyze;
   return heavyScopeRefusal(
@@ -232,12 +233,11 @@ String? heavyScopeCheck({
     allowed: (String branch, String what) {
       stderr.writeln('heavy: let through on $branch: $what ($broad)');
       try {
-        heavyBroadLog(stateDir)
-          ..parent.createSync(recursive: true)
-          ..writeAsStringSync(
-            '${jsonEncode(<String, Object?>{'at': DateTime.now().toIso8601String(), 'branch': branch, 'root': root, 'what': what, 'why': broad})}\n',
-            mode: FileMode.append,
-          );
+        stateDir.createSync(recursive: true);
+        appendBoundedLog(
+          heavyBroadLog(stateDir),
+          '${jsonEncode(<String, Object?>{'at': DateTime.now().toIso8601String(), 'branch': branch, 'root': root, 'what': what, 'why': broad})}\n',
+        );
       } on FileSystemException catch (e) {
         stderr.writeln('heavy: not written down: $e');
       }

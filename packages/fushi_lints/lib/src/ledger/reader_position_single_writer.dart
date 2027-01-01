@@ -103,16 +103,10 @@ abstract final class ReaderPositionWriters {
       '远程书架下载书后回填对端进度（来源更新才落）',
     ),
     Allowance(
-      'fushi/lib/src/sync/sync_manager.dart',
+      'fushi/lib/src/sync/external_progress_adoption.dart',
       commitKind,
       1,
-      '云同步收尾采用远端进度（比较后写入）',
-    ),
-    Allowance(
-      'fushi/lib/src/sync/interconnect_book_progress_sync.dart',
-      commitKind,
-      1,
-      '互联 client 落地对端书级进度（比较后写入，文字书 / 单卷漫画同一入口）',
+      '采用外部来源进度的唯一提交点 adoptExternalProgress（裁决后比较后写入）：云同步收尾、互联 client、Kavita 开书 / 后台对账、Jellyfin 共用',
     ),
     Allowance(
       'packages/fushi_engine/lib/sync/local_library_host_service/books.part.dart',
@@ -121,16 +115,10 @@ abstract final class ReaderPositionWriters {
       '本机作互联 host 时对端来源书级进度的唯一提交点 _commitHostBookProgress：对端 putBookProgress（寄存器裁决后比较后写入）与 progress-only 书记录收养（来源严格较新才落）共用',
     ),
     Allowance(
-      'fushi/lib/src/sync/media_server_books/media_server_book_progress_sync.dart',
-      commitKind,
-      1,
-      '媒体服务器（Jellyfin）书级进度采用：裁决后比较后写入',
-    ),
-    Allowance(
       'fushi/lib/src/media/kavita/kavita_book_binding_store.dart',
       commitKind,
-      2,
-      'Kavita 采用服务器进度（开书 / 后台对账共用）/ 服务器标已读未读后对齐本地，顺带记一致的页',
+      1,
+      'Kavita 服务器标已读未读后对齐本地，顺带记一致的页',
     ),
     Allowance(
       'packages/fushi_engine/lib/media/manga/manga_progress_store.dart',

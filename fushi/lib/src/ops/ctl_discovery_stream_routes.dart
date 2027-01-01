@@ -7,6 +7,8 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart' show discoveryHostProvider;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/sync/media_server_books/media_server_book_link.dart';
@@ -23,13 +25,15 @@ List<FushiOp> buildDiscoveryStreamOps(
   discovery: discovery,
   resultOf: resultOf,
   canStream: (DiscoveryResourceItem item) =>
-      context.appModel.discoveryHost.mediaDiscoveryService
+      context.ref
+          .read(discoveryHostProvider)
+          .mediaDiscoveryService
           .sourceById(item.sourceId)
           ?.canStream(item) ??
       false,
   // 声明目录时应用模型还没装配（快照 / 帮助只读声明），调用时才取。
   stream: (DiscoveryResourceItem item) =>
-      context.appModel.discoveryHost.streamAudiobook(item),
+      context.ref.read(discoveryHostProvider).streamAudiobook(item),
 );
 
 List<FushiOp> buildDiscoveryStreamOpsFor({
@@ -58,9 +62,12 @@ List<FushiOp> buildDiscoveryStreamOpsFor({
       }
       final ({SrtBook book, StandaloneSubtitleBookImport? created}) opened =
           await stream(item);
-      final EpubBookRow? body = await database().getEpubBook(
-        opened.book.bookKey,
-      );
+      final CtlLibraryLookup library = CtlLibraryLookup(database());
+      // 书架上已有、但上了锁的那本：不说出它在库里。
+      if (await library.srt(opened.book.uid) == null) {
+        throw CtlFailure.rejected('结果 $id 现在不能在线播放');
+      }
+      final EpubBookRow? body = await library.book(opened.book.bookKey);
       return <String, Object?>{
         'id': id,
         'key': 'book:${opened.book.bookKey}',
@@ -120,7 +127,7 @@ Future<bool> _undo(FushiDatabase db, Object? creation) async {
         )) {
       return false;
     }
-    await rollbackStandaloneSubtitleBook(
+    return rollbackStandaloneSubtitleBook(
       db: db,
       repo: SrtBookRepository(db),
       uid: srtUid,
@@ -128,7 +135,6 @@ Future<bool> _undo(FushiDatabase db, Object? creation) async {
       savedBook: true,
       persistDir: null,
     );
-    return await db.getSrtBookByUid(srtUid) == null;
   }
   return false;
 }

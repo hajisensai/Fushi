@@ -118,9 +118,8 @@ void main() {
     );
     final EpubBook old = await read();
     final String plain = old.chapterPlainText(section);
-    final int offset = countStudyChars(
-      plain.substring(0, plain.indexOf(marker)),
-    );
+    expect(plain, contains(marker));
+    final int offset = countStudyChars(plain.split(marker).first);
     expect(offset, greaterThan(1000));
 
     final ReaderProgressStore store = ReaderProgressStore(db);
