@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "目標 $count 件",
   "settings_study_goals_group_count_one": "目標 $count 件",
   "settings_study_goals_group_expand": "$languageの目標を開く",
-  "settings_study_goals_list_hint": "各目標は、1日・1週間・1か月ごとに1つの項目を数えます。すべての言語または1つの言語だけを対象にできます。",
+  "settings_study_goals_list_hint": "読了冊数の目標は月単位または年単位で、他の目標は日・週・月単位で設定できます。",
   "settings_study_goals_main_first": "最初の目標",
   "settings_study_goals_no_language": "言語を指定しない",
   "settings_study_goals_row_active_days": "$daysのみ",

@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "Целей: $count",
   "settings_study_goals_group_count_one": "Целей: $count",
   "settings_study_goals_group_expand": "Показать цели: $language",
-  "settings_study_goals_list_hint": "Каждая цель считает одно значение за день, неделю или месяц — для всех языков или только для одного.",
+  "settings_study_goals_list_hint": "Цель по книгам задаётся на месяц или год. Остальные цели можно задать на день, неделю или месяц.",
   "settings_study_goals_main_first": "Первая цель",
   "settings_study_goals_no_language": "Не привязана к языку",
   "settings_study_goals_row_active_days": "Только: $days",

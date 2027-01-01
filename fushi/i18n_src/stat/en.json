@@ -42,6 +42,7 @@
   "stat_goal_period_daily": "Daily",
   "stat_goal_period_monthly": "Monthly",
   "stat_goal_period_weekly": "Weekly",
+  "stat_goal_period_yearly": "Yearly",
   "stat_goal_progress": "$read / $goal chars",
   "stat_goal_progress_words": "$read / $goal words",
   "stat_goal_set": "Set goal",

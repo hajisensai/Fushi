@@ -141,6 +141,7 @@ class StudyGoalRing extends StatelessWidget {
     required this.track,
     this.size = 44,
     this.showPercent = true,
+    this.targetPercent,
     this.labelColor,
     this.state,
     this.detail,
@@ -163,6 +164,9 @@ class StudyGoalRing extends StatelessWidget {
          track: track,
          size: size,
          showPercent: showPercent,
+         targetPercent: progress.id == StudyGoalId.booksCompleted
+             ? progress.percent
+             : null,
          labelColor: labelColor,
          state: progress.state,
          detail: detail,
@@ -177,6 +181,9 @@ class StudyGoalRing extends StatelessWidget {
   /// 环心写百分数（环小于 36 时不写：放不下）。完成 / 超出时换成对勾（环不小于 18
   /// 就画，不受这个开关影响：完成状态要一眼看得出）。
   final bool showPercent;
+
+  /// 读完本数与小组件、读屏文案一致，使用整本计数算出的百分比。
+  final int? targetPercent;
   final Color? labelColor;
 
   /// null = 只按 [fraction] 画（满一圈也不画对勾），给没有目标记录、只作可视化的环。
@@ -228,7 +235,7 @@ class StudyGoalRing extends StatelessWidget {
           );
         } else if (label) {
           center = Text(
-            '${(value * 100).round()}%',
+            '${targetPercent ?? (value * 100).round()}%',
             maxLines: 1,
             style: percentStyle,
           );
@@ -542,6 +549,9 @@ class StudyGoalDayStrip extends StatelessWidget {
 /// 一条进度的读屏 / 提示文案：「日本語 · Chars · 3.7K / 10K · 6.3K left」——标签、
 /// 紧凑数值对、状态短句（「已完成」「+4.8K」「休息日」）。首页各格与设置行共用。
 String studyGoalSemanticsLabel(StudyGoalProgress g, String label) {
+  if (g.id == StudyGoalId.booksCompleted) {
+    return '$label · ${studyGoalBookProgressLabel(g)} · ${studyGoalStatusLabel(g)}';
+  }
   final ({String value, String target}) pair = studyGoalCompactPair(
     g.value,
     g.target,

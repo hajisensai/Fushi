@@ -73,6 +73,7 @@ import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi/src/stats/study_goal_book_completions.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart'
     show loadStudyGoalMediaLanguagesFor;
 import 'package:fushi/src/stats/study_goal_record.dart'
@@ -423,12 +424,14 @@ class WidgetSnapshotSource {
       window.lastDayKeys(kWidgetWeekDays),
     );
     final ProfileUiState profile = _ref.read(profileViewModelProvider);
+    final StudyGoalBookSource books = StudyGoalBookSource(db);
     final List<WidgetProfileInput> otherProfiles = profile.profiles.length > 1
         ? await _collectOtherProfiles(
             db: db,
             profile: profile,
             modules: modules,
             goalFacts: goalFacts,
+            books: books,
             now: now,
             srsFor: srsFor,
           )
@@ -451,6 +454,10 @@ class WidgetSnapshotSource {
         prefs: appModel.prefsRepo,
         goals: goals,
         mediaLanguages: goalMediaLanguages,
+        completedBooks: await books.forGoals(
+          goals,
+          profileId: profile.activeProfile?.id,
+        ),
         daily: goalFacts.daily,
         window: window,
         minedByDay: minedByDay,
@@ -505,6 +512,7 @@ class WidgetSnapshotSource {
     required ProfileUiState profile,
     required ModuleVisibility modules,
     required StatFacts goalFacts,
+    required StudyGoalBookSource books,
     required DateTime now,
     required Future<WidgetSrsInput> Function(
       WidgetSrsProvider provider, {
@@ -525,6 +533,7 @@ class WidgetSnapshotSource {
         prefs: prefs,
         goals: goals,
         mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
+        completedBooks: await books.forGoals(goals, profileId: row.id),
         daily: goalFacts.daily,
         window: window,
         minedByDay: await loadStudyMinedByDay(db, window),

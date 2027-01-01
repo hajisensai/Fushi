@@ -11,6 +11,8 @@
 //   的首页自己推迟重载、小组件自己防抖。
 import 'dart:async';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
+
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 
@@ -28,6 +30,17 @@ Stream<void> watchHomeDataChanges(FushiDatabase db) {
     onListen: () {
       subscriptions
         ..add(db.watchDashboardDataChanges().listen((_) => emit()))
+        // 多配置下，增删配置和修改作品绑定都可能改变读完标记的归属。
+        ..add(
+          db
+              .tableUpdates(TableUpdateQuery.onTable(db.bookProfiles))
+              .listen((_) => emit()),
+        )
+        ..add(
+          db
+              .tableUpdates(TableUpdateQuery.onTable(db.profiles))
+              .listen((_) => emit()),
+        )
         ..add(
           VideoLibraryProjection.of(
             db,

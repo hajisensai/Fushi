@@ -276,7 +276,7 @@
   "settings_study_goals_group_count": "$count objetivos",
   "settings_study_goals_group_count_one": "$count objetivo",
   "settings_study_goals_group_expand": "Mostrar objetivos: $language",
-  "settings_study_goals_list_hint": "Cada meta cuenta una cosa por día, semana o mes, para todos los idiomas o solo uno.",
+  "settings_study_goals_list_hint": "Define una meta mensual o anual de libros. Las demás metas pueden ser diarias, semanales o mensuales.",
   "settings_study_goals_main_first": "Primera meta",
   "settings_study_goals_no_language": "Sin idioma asociado",
   "settings_study_goals_row_active_days": "Solo: $days",

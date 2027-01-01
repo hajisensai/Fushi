@@ -24,6 +24,7 @@ const Map<String, String> _rawReads = <String, String>{
   'lib/src/pages/implementations/reading_statistics_page.dart': 'studyGoals',
   'lib/src/pages/implementations/study_goal_edit_sheet.dart': 'studyGoals',
   'lib/src/settings/settings_schema_study_goals.dart': 'studyGoals',
+  'lib/src/stats/study_goal_book_completions.dart': 'studyGoals',
   // 用户正开着的那一部作品。
   'lib/src/media/manga/reader/page/manga_statistics_controller.dart':
       'openedWork',
