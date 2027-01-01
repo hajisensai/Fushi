@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6001 条。点号进各自文件。
+> 共 6003 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7035](bugs/BUG-7035-windows-nvidia-d3d11-driver-null-critical-section.md) | 🚧 | 🚧 | Windows 上 NVIDIA D3D11 驱动里访问冲突闪退 |
+| [BUG-7034](bugs/BUG-7034-dict-browse-refresh-after-db-close.md) | ✅ | ✅ | 开过词典翻阅后退出 / 换库，抛「词典仓库还没建」未捕获异常 |
 | [BUG-7033](bugs/BUG-7033-music-ab-loop-crossfades-away.md) | ✅ | ✅ | 音乐 A-B 循环的区间靠近曲尾时，交叉淡入会切走下一首 |
 | [BUG-7032](bugs/BUG-7032-music-crossfade-completed-count.md) | ✅ | ✅ | 开了交叉淡入，音乐的「听完次数」漏记 |
 | [BUG-7031](bugs/BUG-7031-masthead-buttons-touch-target-40.md) | ✅ | ✅ | 手机页头的图标按钮只有 40 宽可点 |
@@ -126,7 +128,7 @@
 | [BUG-6960](bugs/BUG-6960-webtoon-touch-scroll-not-native.md) | ✅ | ✅ | 手机端条漫滚动不如原生列表顺滑 |
 | [BUG-6959](bugs/BUG-6959-continuous-page-viewport-gap.md) | ✅ | ✅ | 连续滚动整屏翻动时，相邻可见区间之间漏掉整行 |
 | [BUG-6958](bugs/BUG-6958-extension-sentence-tts-fallback.md) | ✅ | ✅ | 浏览器插件制卡忽略例句 TTS 兜底发音 |
-| [BUG-6957](bugs/BUG-6957-srs-card-frequency-placeholder.md) | 🚧 | 🚧 | 没有词频的词，复习卡上显示「9999999」 |
+| [BUG-6957](bugs/BUG-6957-srs-card-frequency-placeholder.md) | ✅ | ✅ | 没有词频的词，复习卡上显示「9999999」 |
 | [BUG-6956](bugs/BUG-6956-windows-reader-study-focus.md) | ✅ | ✅ | Windows 阅读时钟误把 WebView2 取得焦点当成切窗 |
 | [BUG-6955](bugs/BUG-6955-fushidicts-multi-path-deinflect-drops-glossaries.md) | ✅ | ✅ | 查词多变形路径同词头先到先得导致主力词典释义被丢弃 |
 | [BUG-6954](bugs/BUG-6954-video-mine-notice-hover.md) | ✅ | ✅ | 悬停视频制卡气泡时撤销按钮上下闪动，撤销后下一张卡停表 |
@@ -159,7 +161,7 @@
 | [BUG-6927](bugs/BUG-6927-reader-author-font-size-family-ignores-user-settings.md) | ✅ | ✅ | 书里写死字号 / 字体时，阅读设置落不到正文 |
 | [BUG-6926](bugs/BUG-6926-reader-author-dark-text-unreadable-on-dark-theme.md) | ✅ | ✅ | 深色主题下，书里写死的深色字看不见 |
 | [BUG-6925](bugs/BUG-6925-reader-docked-bar-covers-text.md) | ✅ | ✅ | 阅读器工具栏选「贴边」时，栏盖住正文底部几行 |
-| [BUG-6924](bugs/BUG-6924-video-profile-switch-remaining-startup-prefs.md) | 🚧 | 🚧 | 切换配置后，已打开的视频页有五项设置仍停在开片时的值 |
+| [BUG-6924](bugs/BUG-6924-video-profile-switch-remaining-startup-prefs.md) | ✅ | ✅ | 切换配置后，已打开的视频页有五项设置仍停在开片时的值 |
 | [BUG-6923](bugs/BUG-6923-cloud-push-promisor-lookup.md) | ✅ | ✅ | 推快照给云机前在部分克隆里问「有没有这个提交」，一问一分多钟，被当成推送卡住杀掉 |
 | [BUG-6922](bugs/BUG-6922-develop-guards-red-after-1230-merges.md) | 🚧 | ✅ | 12-30 几次合并后 develop 上 analyze 与四条守卫是红的 |
 | [BUG-6921](bugs/BUG-6921-sched-cloud-not-asked-while-overloaded.md) | ✅ | ✅ | 本机过载、排着一个多小时的测试，云端机器一台也没叫 |
