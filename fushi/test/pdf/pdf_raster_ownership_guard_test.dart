@@ -51,6 +51,8 @@ const Set<String> kViewerAllowlist = <String>{
   // viewer 的视口参数（锁定横向滚动），不渲染、不读文本层。
   'fushi/lib/src/pdf/pdf_horizontal_scroll_lock.dart',
   'fushi/lib/src/pdf/pdf_page_ready.dart',
+  // viewer 的视口参数（开书停在存着的那一页），不渲染、不读文本层。
+  'fushi/lib/src/pdf/pdf_restore_anchor.dart',
   'fushi/lib/src/pdf/pdf_text_search.dart',
 };
 

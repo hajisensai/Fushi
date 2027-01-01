@@ -698,6 +698,8 @@ void main() {
       expect(idsOf(destination), <String>[
         'interconnect.mine_to_server',
         'interconnect.mine_to_server_target',
+        // Fushi 复习自己的自动重排，与互联无关，只是同在「卡片去向」分区。
+        'card_creation.srs.auto_reposition',
       ]);
       final List<String> cardIds = card.sections
           .expand((SettingsSection s) => s.items)

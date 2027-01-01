@@ -1498,13 +1498,13 @@ void _directLandingInvariants(_Harness Function() harness) {
   });
 }
 
-/// 条目序号和 TMDB 季号对不上的映射表：首季拆成 0 / 1 两个条目，第 2 季没有收录，2 是第 3 季。
+/// 条目序号和 TMDB 季号对不上的映射表：0 是首季，第 2 季没有收录，第 3 季拆成 2（前半）/ 1（后半）两个条目。
 /// 排出来是 0、2、1（第 2 季的条目 3 收录后是 0、3、2、1）。
 String _fribbSplit([Set<int> listed = const <int>{0, 1, 2}]) =>
     jsonEncode(<Object?>[
       for (final (int index, int season, int offset) in <(int, int, int)>[
         (0, 1, 0),
-        (1, 1, 12),
+        (1, 3, 12),
         (2, 3, 0),
         (3, 2, 0),
       ])
@@ -1572,9 +1572,9 @@ void _renumberedInvariants(_Harness Function() harness) {
                 _tmdb,
                 '7',
                 seasons: <VideoMetadataSeason>[
-                  _season(1, episodes(1, 1, 24, 7000)),
+                  _season(1, episodes(1, 1, 12, 7000)),
                   _season(2, episodes(2, 1, 3, 7000)),
-                  _season(3, episodes(3, 1, 3, 7000)),
+                  _season(3, episodes(3, 1, 24, 7000)),
                 ],
               ),
             ],
@@ -1584,8 +1584,8 @@ void _renumberedInvariants(_Harness Function() harness) {
             primary,
             <VideoMetadataWork>[
               entry(0, episodes(1, 1, 12, 0)),
-              entry(1, episodes(1, 13, 24, 0)),
-              entry(2, episodes(3, 1, 3, 0)),
+              entry(1, episodes(3, 13, 24, 0)),
+              entry(2, episodes(3, 1, 12, 0)),
               entry(3, episodes(2, 1, 3, 0)),
             ],
             unlisted: <String>{for (int i = 1; i <= 3; i++) '${first + i}'},
@@ -1675,10 +1675,10 @@ void _renumberedInvariants(_Harness Function() harness) {
       });
       if (primary == _bangumi) continue;
 
-      /// 另外两个文件写明季号，卡片展开成条目编号：第 3 季在卡片第 2 季，首季后半在卡片第 3 季。
+      /// 另外两个文件写明季号，卡片展开成条目编号：第 3 季在卡片第 2 季，第 3 季后半在卡片第 3 季。
       Future<void> addOthers(_Harness h, SourceLibraryRow source) async {
         await h.addFile(source, 'book-2', 'Show/Show S03E02.mkv');
-        await h.addFile(source, 'book-3', 'Show/Show S01E13.mkv');
+        await h.addFile(source, 'book-3', 'Show/Show S03E13.mkv');
       }
 
       test('$label：别的文件让卡片展开，绑定换到新编号', () async {
@@ -1696,7 +1696,7 @@ void _renumberedInvariants(_Harness Function() harness) {
           await expectBound(h, 'S2E1', 'T3-1');
           expect(
             await h.bindings(),
-            containsAll(<String>['S2E2 T3-2 ← book-2', 'S3E1 T1-13 ← book-3']),
+            containsAll(<String>['S2E2 T3-2 ← book-2', 'S3E1 T3-13 ← book-3']),
           );
         }
       });
@@ -1726,7 +1726,7 @@ void _renumberedInvariants(_Harness Function() harness) {
             containsAll(<String>[
               'S1E2 T1-2 ← book-1',
               'S2E2 T3-2 ← book-2',
-              'S3E1 T1-13 ← book-3',
+              'S3E1 T3-13 ← book-3',
             ]),
           );
         }
@@ -1754,7 +1754,7 @@ void _renumberedInvariants(_Harness Function() harness) {
             containsAll(<String>[
               'S1E2 T1-2 ← book-1',
               'S2E2 T3-2 ← book-2',
-              pinned ? 'S3E2 T1-14 ← book-3' : 'S3E1 T1-13 ← book-3',
+              pinned ? 'S3E2 T3-14 ← book-3' : 'S3E1 T3-13 ← book-3',
             ]),
           );
           return h.log.length;
@@ -1772,7 +1772,7 @@ void _renumberedInvariants(_Harness Function() harness) {
         await scrape(h, source, primary, hashing: hashing);
         final SourceLibraryRow other = await h.addSource();
         await h.addFile(other, 'book-4', 'Show/Show S03E03.mkv');
-        await h.addFile(other, 'book-5', 'Show/Show S01E14.mkv');
+        await h.addFile(other, 'book-5', 'Show/Show S03E14.mkv');
         await scrape(
           h,
           source,
@@ -1787,8 +1787,8 @@ void _renumberedInvariants(_Harness Function() harness) {
           containsAll(<String>[
             'S2E2 T3-2 ← book-2',
             'S2E3 T3-3 ← book-4',
-            'S3E1 T1-13 ← book-3',
-            'S3E2 T1-14 ← book-5',
+            'S3E1 T3-13 ← book-3',
+            'S3E2 T3-14 ← book-5',
           ]),
         );
       });
@@ -1817,7 +1817,7 @@ void _renumberedInvariants(_Harness Function() harness) {
             _work(primary, primary == _anidb ? '100' : '42', seasons: seasons),
             const <String, (int, int)>{},
           );
-          // 对面按条目编号：第 3 季在它的第 2 季，它的第 3 季是首季后半。
+          // 对面按条目编号：第 3 季在它的第 2 季，它的第 3 季是第 3 季后半。
           await land(<VideoMetadataSeason>[
             bare(1, 'N1', 12),
             bare(2, 'N3', 3),
@@ -1890,7 +1890,7 @@ void _renumberedInvariants(_Harness Function() harness) {
           await scrape(h, source, primary, hashing: hashing);
           expect(
             await h.bindings(),
-            containsAll(<String>['S2E1 T3-1 ← null', 'S3E1 T1-13 ← book-3']),
+            containsAll(<String>['S2E1 T3-1 ← null', 'S3E1 T3-13 ← book-3']),
           );
           final VideoRegroupRevert back = await revertVideoRegroup(
             h.db,
@@ -1901,7 +1901,7 @@ void _renumberedInvariants(_Harness Function() harness) {
           expect(await h.bindings(), contains('S2E1 T3-1 ← book-0'));
           await scrape(h, source, primary, hashing: hashing);
           await expectBound(h, 'S2E1', 'T3-1');
-          expect(await h.bindings(), contains('S3E1 T1-13 ← book-3'));
+          expect(await h.bindings(), contains('S3E1 T3-13 ← book-3'));
         });
 
         test('$label：换编号的一轮途中改了指定，按新指定的那一集落', () async {
@@ -1976,7 +1976,7 @@ void _renumberedInvariants(_Harness Function() harness) {
       test('$label：展开的一轮 TMDB 取不到，别的集不盖上来', () async {
         final _Harness h = harness();
         final SourceLibraryRow source = await prepare(h, 3);
-        await h.addFile(source, 'book-3', 'Show/Show S01E13.mkv');
+        await h.addFile(source, 'book-3', 'Show/Show S03E13.mkv');
         await h.addFile(source, 'book-2', 'Show/Show S03E02.mkv');
         for (int round = 0; round < 2; round++) {
           await scrape(h, source, primary, hashing: hashing, tmdbDown: true);
@@ -1985,7 +1985,7 @@ void _renumberedInvariants(_Harness Function() harness) {
         }
         await scrape(h, source, primary, hashing: hashing);
         await expectBound(h, 'S2E1', 'T3-1');
-        expect(await h.bindings(), contains('S3E1 T1-13 ← book-3'));
+        expect(await h.bindings(), contains('S3E1 T3-13 ← book-3'));
       });
 
       test('$label：展开的一轮有条目取不到，旧集名不贴到别的集上', () async {
@@ -2000,7 +2000,7 @@ void _renumberedInvariants(_Harness Function() harness) {
           entriesDown: const <int>{1},
         );
         await expectBound(h, 'S2E1', 'T3-1');
-        expect(await h.bindings(), contains('S3E1 T1-13 ← book-3'));
+        expect(await h.bindings(), contains('S3E1 T3-13 ← book-3'));
       });
 
       test('$label：只有 TMDB 有的季在展开的卡片里没有位置，绑定留在原处', () async {

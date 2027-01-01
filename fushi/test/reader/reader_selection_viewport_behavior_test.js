@@ -144,7 +144,9 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
   }
   if (continuous) {
     for (const name of ['viewportScrollsNatively', 'noteViewportScroll',
-      'noteNativeScrollIntent', '_invalidateGeometryReanchor']) reader[name] = fn('continuous', name);
+      'noteNativeScrollIntent', '_invalidateGeometryReanchor',
+      // 视口滚动时用它判断换排版的阅读锚还作不作数。
+      '_geometryHoldValid']) reader[name] = fn('continuous', name);
   } else {
     useNonScrollingMode();
   }
