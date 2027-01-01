@@ -47,6 +47,14 @@ struct Node {
     children: Vec<usize>,
 }
 
+/// 一章的解析上限。章节来自用户导入的 EPUB，内容不可信：未闭合的格式元素在后面每个块里重开
+/// 一遍，深嵌套让每次作用域查找都变长，几 MB 的标签就能占几 GB 内存、跑几十分钟。正常的章是
+/// 标签数 × 几层到几十层，远够不到。超限报 [html5lib::LIMIT_REACHED]，按坏章节处理。
+const CHAPTER_LIMITS: html5lib::Limits = html5lib::Limits {
+    bytes: 1 << 29,
+    steps: 1 << 28,
+};
+
 struct Tree {
     nodes: Vec<Node>,
     /// 最深节点的祖先链长度（Document 为 0）：派生量的遍历是递归的，见 [scan_chapter]。
@@ -55,9 +63,9 @@ struct Tree {
 
 impl Tree {
     /// `EpubBook.parseChapterHtml` 的 `html_parser.parse(...)`：用 [html5lib]（`package:html`
-    /// 0.15.6 的逐行移植）建树，再拍平。Dart 侧会抛异常的输入返回 `Err`。
+    /// 0.15.6 的逐行移植）建树，再拍平。Dart 侧会抛异常的输入、超过 [CHAPTER_LIMITS] 的返回 `Err`。
     fn parse(html: &str) -> Result<Tree, html5lib::ParseFailure> {
-        let dom = html5lib::parse_document(html)?;
+        let dom = html5lib::parse_document_within(html, CHAPTER_LIMITS)?;
         let mut tree = Tree {
             nodes: Vec::with_capacity(dom.nodes.len()),
             depth: 0,
@@ -1053,6 +1061,22 @@ mod tests {
     fn text(html: &str) -> String {
         let tree = Tree::parse(html).unwrap();
         String::from_utf16(&plain_text(&tree, tree.body()).text).unwrap()
+    }
+
+    /// 未闭合的格式元素在后面每个块里重开一遍：带大属性的几十个 × 上万个段落，几百 KB 的标签
+    /// 展开成几 GB。超限当坏章节报错，不把内存吃光。
+    #[test]
+    fn hostile_chapter_hits_the_parse_limit() {
+        let mut html = String::from("<body><p>");
+        for i in 0..40 {
+            html.push_str(&format!("<font color='{}{i}'>", "x".repeat(2000)));
+        }
+        html.push_str("</p>");
+        html.push_str(&"<p>a</p>".repeat(20_000));
+        assert_eq!(Tree::parse(&html).err(), Some(html5lib::LIMIT_REACHED));
+        // 普通的长章（几万个段落、几层行内标签）不受影响。
+        let normal = "<p>本<b>文</b><i>で<ruby>す<rt>s</rt></ruby></i>。</p>".repeat(40_000);
+        assert!(Tree::parse(&format!("<body>{normal}</body>")).is_ok());
     }
 
     #[test]
