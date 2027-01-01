@@ -993,7 +993,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
           key: const ValueKey<String>('fushi_nav_favorites_segments'),
           width: double.infinity,
           child: ReaderPanelTabs<_ReaderFavoritesSegment>(
-            padding: EdgeInsets.zero,
+            // 列表行的底色比文字各外扩半格，页签对齐的是上面的色块。
+            padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap / 2),
             showIcons: false,
             tabs: <ReaderPanelTab<_ReaderFavoritesSegment>>[
               ReaderPanelTab<_ReaderFavoritesSegment>(
@@ -1168,16 +1169,20 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final bool canSearch =
         _cueSearchActive ||
         (widget.epubBook != null && widget.onSearchJump != null);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (canSearch) _buildSearchSection(theme),
-        if (widget.onJumpToCharOffset != null) ...<Widget>[
-          SizedBox(height: tokens.spacing.gap),
-          _buildCharJumpSection(theme),
+    return Padding(
+      // 与上面的色块同一条左右缘（页边距给列表行留了半格外扩）。
+      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap / 2),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (canSearch) _buildSearchSection(theme),
+          if (widget.onJumpToCharOffset != null) ...<Widget>[
+            SizedBox(height: tokens.spacing.gap),
+            _buildCharJumpSection(theme),
+          ],
         ],
-      ],
+      ),
     );
   }
 

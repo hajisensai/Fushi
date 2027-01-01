@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Standalone single-image chapters render inline in the adjacent text chapter instead of on their own page",
   "reader_mini_player_open": "Open audiobook panel",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "No favorite sentences in this book yet",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Ch. $current / $total",

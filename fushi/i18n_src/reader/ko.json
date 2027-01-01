@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "단독 이미지 챕터가 별도 페이지 대신 인접 텍스트 챕터 안에 인라인으로 표시됩니다",
   "reader_mini_player_open": "오디오북 패널 열기",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "이 책에는 아직 즐겨찾기한 문장이 없습니다",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "챕터 $current / $total",

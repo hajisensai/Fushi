@@ -366,7 +366,12 @@ class _MangaNavigationPanelState extends State<MangaNavigationPanel>
               ReaderPanelControlledTabs(
                 key: const ValueKey<String>('manga_nav_tabs'),
                 controller: _controller!,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(
+                  kReaderPanelInset,
+                  0,
+                  kReaderPanelInset,
+                  8,
+                ),
                 tabs: <({String label, Key? key})>[
                   for (final MangaNavigationTab tab in _tabs)
                     (

@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "把只含一张图的独立章节并入相邻正文章连续显示，不再单独占一页",
   "reader_mini_player_open": "打开有声书面板",
   "reader_nav_bookmark_add_here": "在这一页加书签",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total 字",
+  "reader_nav_chars_total": "/ $total 字",
   "reader_nav_favorites_empty": "这本书还没有收藏的句子",
   "reader_nav_progress_audio": "音频 $position / $duration",
   "reader_nav_progress_chapter": "第 $current / $total 章",

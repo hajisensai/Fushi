@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "บทที่มีรูปภาพเดียวจะแสดงแทรกในบทข้อความที่อยู่ติดกันแทนที่จะแสดงเป็นหน้าแยก",
   "reader_mini_player_open": "เปิดแผงหนังสือเสียง",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "ยังไม่มีประโยคโปรดในหนังสือเล่มนี้",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "บท $current / $total",

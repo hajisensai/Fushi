@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Los capítulos independientes de una sola imagen se renderizan en línea en el capítulo de texto adyacente en lugar de en su propia página",
   "reader_mini_player_open": "Abrir panel del audiolibro",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "Aún no hay oraciones favoritas en este libro",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Cap. $current / $total",

@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Отдельные главы с одним изображением отображаются внутри соседней текстовой главы, а не на отдельной странице",
   "reader_mini_player_open": "Открыть панель аудиокниги",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "В этой книге пока нет избранных предложений",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Гл. $current / $total",

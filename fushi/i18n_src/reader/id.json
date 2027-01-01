@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Bab gambar tunggal yang berdiri sendiri dirender di dalam bab teks yang berdekatan alih-alih di halaman sendiri",
   "reader_mini_player_open": "Buka panel buku audio",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "Belum ada kalimat favorit di buku ini",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Bab $current / $total",

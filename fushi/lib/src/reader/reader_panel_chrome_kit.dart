@@ -64,6 +64,9 @@ double readerPanelCardRadius(BuildContext context) =>
 double readerPanelSmallRadius(BuildContext context) =>
     ReaderPanelSkin.of(context).smallRadius;
 
+/// 面板内容的左右边距：标题、主色块、页签、卡片与输入框同一条左右缘。
+const double kReaderPanelInset = 20;
+
 /// 侧板页头高：侧板 56、底部 sheet 48（2027-01-01 起页头只有一行标题）。
 const double kReaderPanelHeaderHeight = 56;
 const double kReaderPanelHeaderCompactHeight = 48;
@@ -326,7 +329,12 @@ class ReaderPanelTabs<T> extends StatefulWidget {
     required this.tabs,
     required this.selected,
     required this.onChanged,
-    this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    this.padding = const EdgeInsets.fromLTRB(
+      kReaderPanelInset,
+      4,
+      kReaderPanelInset,
+      8,
+    ),
     this.showIcons,
   });
 
@@ -494,7 +502,12 @@ class ReaderPanelControlledTabs extends StatelessWidget {
     super.key,
     required this.controller,
     required this.tabs,
-    this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    this.padding = const EdgeInsets.fromLTRB(
+      kReaderPanelInset,
+      4,
+      kReaderPanelInset,
+      8,
+    ),
   });
 
   final TabController controller;

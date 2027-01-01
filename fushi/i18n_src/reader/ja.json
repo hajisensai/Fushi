@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "単独の画像のみの章を、独立ページではなく隣接するテキスト章にインラインで表示します",
   "reader_mini_player_open": "オーディオブックパネルを開く",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "この本にはまだお気に入りの文がありません",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "第 $current / $total 章",

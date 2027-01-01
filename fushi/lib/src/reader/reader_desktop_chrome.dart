@@ -628,7 +628,12 @@ class ReaderSideSheet extends StatelessWidget {
   });
 
   /// 内容区默认留白；自管滚动的调用方（[scrollable] = false）按它对齐。
-  static const EdgeInsets defaultPadding = EdgeInsets.fromLTRB(20, 4, 20, 24);
+  static const EdgeInsets defaultPadding = EdgeInsets.fromLTRB(
+    kReaderPanelInset,
+    4,
+    kReaderPanelInset,
+    24,
+  );
 
   final String title;
 

@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Các chương chỉ có một hình ảnh sẽ hiển thị nội tuyến trong chương văn bản liền kề thay vì trên trang riêng",
   "reader_mini_player_open": "Mở bảng sách nói",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "Chưa có câu yêu thích nào trong sách này",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Chương $current / $total",

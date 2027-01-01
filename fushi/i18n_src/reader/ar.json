@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "الفصول المكونة من صورة واحدة تُعرض ضمن الفصل النصي المجاور بدلاً من صفحة منفصلة",
   "reader_mini_player_open": "فتح لوحة الكتاب الصوتي",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "لا توجد جمل مفضّلة في هذا الكتاب بعد",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "الفصل $current / $total",

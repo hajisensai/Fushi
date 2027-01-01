@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Zelfstandige hoofdstukken met één afbeelding worden inline in het aangrenzende teksthoofdstuk weergegeven in plaats van op een eigen pagina",
   "reader_mini_player_open": "Luisterboekpaneel openen",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "Nog geen favoriete zinnen in dit boek",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Hfst. $current / $total",

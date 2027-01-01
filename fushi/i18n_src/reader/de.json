@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "Einzelne Bildkapitel werden inline im angrenzenden Textkapitel dargestellt, statt auf einer eigenen Seite",
   "reader_mini_player_open": "Hörbuch-Bereich öffnen",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "Noch keine Lieblingssätze in diesem Buch",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Kap. $current / $total",

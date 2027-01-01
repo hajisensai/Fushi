@@ -168,7 +168,7 @@
   "reader_merge_image_pages_subtitle": "I capitoli a immagine singola vengono renderizzati inline nel capitolo di testo adiacente invece che sulla propria pagina",
   "reader_mini_player_open": "Apri pannello audiolibro",
   "reader_nav_bookmark_add_here": "Bookmark this page",
-  "reader_nav_chars_total": "C:/Program Files/Git/ $total chars",
+  "reader_nav_chars_total": "/ $total chars",
   "reader_nav_favorites_empty": "Ancora nessuna frase preferita in questo libro",
   "reader_nav_progress_audio": "Audio $position / $duration",
   "reader_nav_progress_chapter": "Cap. $current / $total",
