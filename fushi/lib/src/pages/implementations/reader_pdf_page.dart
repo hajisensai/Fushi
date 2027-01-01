@@ -43,6 +43,7 @@ import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/pdf/pdf_horizontal_scroll_lock.dart';
+import 'package:fushi/src/pdf/pdf_restore_anchor.dart';
 import 'package:fushi/src/pdf/pdf_page_ocr.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
@@ -153,6 +154,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 书行缺失或旧行无 uid——相关读写跳过，不拿 bookKey 兜底写孤儿行。
   String? _bookUid;
   int _restorePageIndex = 0;
+  final PdfRestoreAnchor _restoreAnchor = PdfRestoreAnchor();
 
   /// 本页在进度仓里的写口（[_bookUid] 解析出来后开）。位置只经它落库；别的写者
   /// （互联 / 云同步）落进来时按同一条裁决决定要不要跟过去（[_onExternalLanding]）。
@@ -214,7 +216,6 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         _studyClock?.retractPages(readUnitsLength(retracted)),
   );
   Timer? _saveDebounce;
-  bool _restoreDone = false;
 
   /// v92：本页唯一的阅读时钟兼累计器（同 EPUB 侧 `_studyClock`）。页面不再持有
   /// 任何会话时长字段——旧的 `_sessionReadingMs` / `_sessionStartTime` 形态整个消失。
@@ -419,15 +420,18 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     return _PdfBookLoad(path: path, row: row);
   }
 
-  void _onViewerReady() {
+  void _onViewerReady(PdfDocument document, PdfViewerController controller) {
+    _restoreAnchor.placed(controller, _initialPageNumber(document, controller));
     // 会话可能先于文档就绪：文档到了再按当前句补画一次高亮。
     _syncCueHighlight(force: true);
-    if (_restoreDone) return;
-    _restoreDone = true;
-    if (_restorePageIndex <= 0) return;
-    // pdfrx 页码是 1-based。
-    unawaited(_pdfController.goToPage(pageNumber: _restorePageIndex + 1));
   }
+
+  /// 开书落在哪一页（pdfrx 页码是 1-based）。交给 viewer 当初始页，不在 ready 之后再翻过去：
+  /// 刚打开时后面各页的尺寸先按首页估，翻页动画的终点也就按估值算；动画途中真实尺寸到位，
+  /// 版面变了终点却不变，停在更靠前的一页，又被存成新的阅读位置。版面定下来之前由
+  /// [_restoreAnchor] 一直停在这一页。
+  int _initialPageNumber(PdfDocument document, PdfViewerController _) =>
+      (_restorePageIndex + 1).clamp(1, math.max(1, document.pages.length));
 
   // ── 页码进度 ──────────────────────────────────────────────────────────
 
@@ -1819,7 +1823,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             panAxis: scrollLock.panAxis,
             interactionDelegateProvider: scrollLock.interactionDelegateProvider,
             onKey: scrollLock.onKey,
-            onViewerReady: (_, __) => _onViewerReady(),
+            calculateInitialPageNumber: _initialPageNumber,
+            sizeDelegateProvider: _restoreAnchor,
+            onViewerReady: _onViewerReady,
             onPageChanged: _onPageChanged,
             // 有声书字幕句高亮画在页面上（随缩放 / 滚动由 pdfrx 一起重绘）。
             pagePaintCallbacks: _pagePaintCallbacks,
