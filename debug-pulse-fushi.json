@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T08:50:27Z",
+ "generatedAt": "2027-01-01T09:10:52Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "07bad95647939e68b756fd8e5956f4128f3584d3",
-  "seq": 42018
+  "sha": "25537e99654c1c74d5daf4462edf4779f0a41398",
+  "seq": 42024
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "07bad95647939e68b756fd8e5956f4128f3584d3",
-  "headSeq": 42018,
+  "headSha": "25537e99654c1c74d5daf4462edf4779f0a41398",
+  "headSeq": 42024,
   "prs": [
+   6225,
    6224,
    6223,
    6222,
@@ -416,6 +417,14 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "25537e99654c1c74d5daf4462edf4779f0a41398",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 49262bd0d [skip ci]"
+   },
+   {
+    "sha": "5b204053693fda8258df12e8be6d8a9dd24626f8",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 07bad9564 [skip ci]"
+   },
    {
     "sha": "4feae9bc5f523453bc21f64c4ef102c05940b047",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on eb4216862 [skip ci]"
@@ -609,19 +618,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311628"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423455"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311699"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423405"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311699"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423405"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53115311699"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53116423405"
    }
   }
  },
@@ -2426,6 +2435,15 @@
    "mergedAt": "2027-01-01T08:49:13Z",
    "additions": 3350,
    "deletions": 665,
+   "labels": []
+  },
+  "6225": {
+   "number": 6225,
+   "title": "fix(test): 测试里再起的 flutter test 不再删掉正在跑的那轮的资产（BUG-7040）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T09:00:26Z",
+   "additions": 293,
+   "deletions": 62,
    "labels": []
   }
  }
