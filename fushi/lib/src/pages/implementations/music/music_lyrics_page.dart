@@ -969,15 +969,32 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 动画里点中的字 → 与歌词行点字同一条查词链路。
-  void _onVisualizerLookup(LyricVisualizerTextHit hit) {
+  Future<void> _onVisualizerLookup(LyricVisualizerTextHit hit) async {
     final LyricTimeline? timeline = _timeline;
     if (timeline == null || hit.timelineIndex >= timeline.lines.length) return;
-    unawaited(
-      _onLookup(
-        musicVisualizerLookupHit(hit, timeline.lines[hit.timelineIndex]),
+    final KaraokeLookupHit at = musicVisualizerLookupHit(
+      hit,
+      timeline.lines[hit.timelineIndex],
+    );
+    _visualizerLookup.markLookup(null);
+    final int matched = await _onLookup(at);
+    if (!mounted || matched <= 0 || !dictionaryPopupShown) return;
+    // 查词起点换回气泡文字的下标（气泡文字去掉了行首空白）。
+    final int start =
+        musicLyricsLookupStart(at) - (at.charIndexInLine - hit.charIndex);
+    _visualizerLookup.markLookup(
+      LyricVisualizerTextMark(
+        timelineIndex: hit.timelineIndex,
+        start: start,
+        end:
+            start +
+            musicLyricsLookupTerm(at).characters.take(matched).string.length,
       ),
     );
   }
+
+  final LyricVisualizerLookupLink _visualizerLookup =
+      LyricVisualizerLookupLink();
 
   /// 页内有层可退时的返回（Esc / 系统返回 / 动画里的退出）：查词弹窗先逐层关，再退出
   /// 纯净 MV / 歌词动画。
@@ -1095,7 +1112,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       artist: item?.artist,
       album: item?.album,
       onExit: _backOut,
-      onLookup: _onVisualizerLookup,
+      onLookup: (LyricVisualizerTextHit hit) =>
+          unawaited(_onVisualizerLookup(hit)),
+      lookupLink: _visualizerLookup,
       onOpenSettings: () => unawaited(_openPanel(_kPanelVisualizer)),
       onSeek: (int ms) => unawaited(_engine.seek(Duration(milliseconds: ms))),
     );
@@ -1252,6 +1271,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _miningDraft.clear();
     // 副屏查词页上为本页打开的查词还开着时暂停归它，关它时再续播。
     _lookupHolds.release(PlaybackHoldReason.lookup);
+    _visualizerLookup.markLookup(null);
     super.onAllPopupsDismissed();
   }
 

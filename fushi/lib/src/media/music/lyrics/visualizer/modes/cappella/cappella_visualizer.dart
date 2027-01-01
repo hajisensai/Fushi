@@ -158,7 +158,8 @@ class CappellaVisualizer extends StatefulWidget {
   State<CappellaVisualizer> createState() => _CappellaVisualizerState();
 }
 
-class _CappellaVisualizerState extends State<CappellaVisualizer> {
+class _CappellaVisualizerState extends State<CappellaVisualizer>
+    implements LyricVisualizerLookupTarget {
   late CappellaScene _scene;
   int _revision = 0;
 
@@ -220,7 +221,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _loadPacks();
     _scene = CappellaScene(_buildConfig());
     _cover.load(widget.context.cover);
-    widget.context.lookupLink?.attach(_lookupAtGlobal);
+    widget.context.lookupLink?.attach(this);
     _ready = true;
   }
 
@@ -228,8 +229,8 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   void didUpdateWidget(covariant CappellaVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.context.lookupLink, widget.context.lookupLink)) {
-      oldWidget.context.lookupLink?.detach(_lookupAtGlobal);
-      widget.context.lookupLink?.attach(_lookupAtGlobal);
+      oldWidget.context.lookupLink?.detach(this);
+      widget.context.lookupLink?.attach(this);
     }
     _loadPacks();
     _scene.update(_buildConfig());
@@ -239,7 +240,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
 
   @override
   void dispose() {
-    widget.context.lookupLink?.detach(_lookupAtGlobal);
+    widget.context.lookupLink?.detach(this);
     _cover
       ..removeListener(_coverChanged)
       ..dispose();
@@ -333,12 +334,25 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     return true;
   }
 
-  /// 宿主转交的落点（[LyricVisualizerLookupLink]）。
-  bool _lookupAtGlobal(Offset globalPosition) {
+  @override
+  bool lookupAt(Offset globalPosition) {
     final RenderObject? box = context.findRenderObject();
     return box is RenderBox &&
         box.hasSize &&
         _lookupAt(box.globalToLocal(globalPosition));
+  }
+
+  @override
+  Rect? markLookup(LyricVisualizerTextMark? mark) {
+    if (_scene.lookupMark != mark) {
+      _scene.lookupMark = mark;
+      setState(() => _revision++);
+    }
+    final Rect? rect = _scene.lookupMarkRect();
+    final RenderObject? box = context.findRenderObject();
+    return rect == null || box == null
+        ? null
+        : MatrixUtils.transformRect(box.getTransformTo(null), rect);
   }
 
   /// [sender] 头像的大图：用户设的图 / 素材包里的图 / 整张封面给原图，程序画的头像按大尺寸重画。

@@ -883,17 +883,24 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     );
   }
 
+  /// 全局矩形换算到页面坐标（查词弹窗的定位坐标系）。
+  Rect _globalRectToPage(Rect global) {
+    final RenderObject? stack = _pageStackKey.currentContext
+        ?.findRenderObject();
+    return stack is RenderBox && stack.attached
+        ? MatrixUtils.transformRect(
+            Matrix4.tryInvert(stack.getTransformTo(null)) ?? Matrix4.identity(),
+            global,
+          )
+        : global;
+  }
+
   /// 动画里点中的字：走歌词点词同一条链路（暂停、副屏、制卡句子与音频都照旧），只是命中的
   /// 句子和位置由动画给出，不经歌词 WebView。
   Future<void> _lookupInVisualizer(LyricVisualizerTextHit hit, AudioCue cue) {
-    final RenderObject? stack = _pageStackKey.currentContext
-        ?.findRenderObject();
-    final Rect rect = stack is RenderBox && stack.attached
-        ? MatrixUtils.transformRect(
-            Matrix4.tryInvert(stack.getTransformTo(null)) ?? Matrix4.identity(),
-            hit.globalRect,
-          )
-        : hit.globalRect;
+    // 换词：上一个词的高亮先去掉，查到新词再标。
+    _lyrics.visualizerLookup.markLookup(null);
+    final Rect rect = _globalRectToPage(hit.globalRect);
     final int start =
         latinWordRangeAt(hit.text, hit.charIndex)?.start ?? hit.charIndex;
     return _handleTextSelected(
@@ -906,7 +913,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           'textFragmentId': cue.textFragmentId,
         },
       ),
-      visualizerTap: (cue: cue, pageRect: rect),
+      visualizerTap: (
+        cue: cue,
+        pageRect: rect,
+        timelineIndex: hit.timelineIndex,
+        start: start,
+      ),
     );
   }
 
