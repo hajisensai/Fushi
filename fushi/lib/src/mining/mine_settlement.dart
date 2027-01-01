@@ -1,9 +1,43 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 
-/// 从点下「+」到内容送到宿主手上的上限（查重 + 取音 + 组字段），应用内弹窗、应用外查词窗与
+/// 内容送到宿主手上的上限（查重 + 取音 + 组字段），怎么起算见 [MineDeliveryDeadline]，应用内弹窗、应用外查词窗与
 /// 「高级制卡」回点共用。到点还没送来就不会来了：如实报失败，并放开为它留着的页面。
 const Duration kMineDeliveryTimeout = Duration(seconds: 45);
+
+/// 一次提交还能等多久内容（[kMineDeliveryTimeout]），应用内弹窗与应用外查词窗共用。
+///
+/// 弹窗还开着时不判失败：用户看得到按钮在转，也可能正在选覆盖哪张。从确定制卡（`commit`）或
+/// 弹窗离开屏幕算起给足整段时限——从点下算的话，在弹窗上停得久了，剩下的几秒不够送，会误报。
+final class MineDeliveryDeadline {
+  /// [visible]：弹窗还开着、这一笔还没提前收起；[onExpired] 最多调一次。
+  MineDeliveryDeadline({required this.visible, required this.onExpired}) {
+    restart();
+  }
+
+  final bool Function() visible;
+  final VoidCallback onExpired;
+  Timer? _timer;
+  bool _leaving = false;
+
+  /// 从现在起重新给足时限。[gone]：已经确知弹窗离开了屏幕。
+  void restart({bool gone = false}) {
+    _leaving = gone || !visible();
+    _timer?.cancel();
+    _timer = Timer(kMineDeliveryTimeout, () {
+      // 这一段里才离开屏幕的，不知道离开了多久：再给一整段。
+      if (_leaving) {
+        onExpired();
+      } else {
+        restart();
+      }
+    });
+  }
+
+  void cancel() => _timer?.cancel();
+}
 
 /// 查词弹窗发起的一次制卡怎样收尾：发起它的是哪一次查词、卡被收下后弹窗怎么办。
 ///

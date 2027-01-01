@@ -42,7 +42,7 @@ final class OverlayMineTicket {
   /// 内容已经交到宿主手上。
   bool _claimed = false;
   bool _closedEarly = false;
-  Timer? _deadline;
+  MineDeliveryDeadline? _deadline;
   final Completer<MinePopupResult> _landing = Completer<MinePopupResult>();
 
   /// 窗口已经在提交时收起：结果没有按钮可画，得由主窗说。
@@ -112,10 +112,21 @@ final class OverlayMineTickets {
         if (_tickets.containsKey(id)) return;
         final OverlayMineTicket ticket = open(raw);
         _tickets[id] = ticket;
-        _armDeadline(id, ticket);
+        // 已经认领的到点只是收走登记（页面可能没来得及说 end 就被拆了）。
+        ticket._deadline = MineDeliveryDeadline(
+          visible: () =>
+              !ticket._claimed &&
+              !ticket._closedEarly &&
+              ticket.pending.originOnScreen(),
+          onExpired: () => _drop(id, failed: true),
+        );
       case 'commit':
         final OverlayMineTicket? ticket = _tickets[id];
-        if (ticket == null || !ticket.pending.settlesOnSubmit) return;
+        if (ticket == null) return;
+        if (!ticket.pending.settlesOnSubmit) {
+          ticket._deadline?.restart();
+          return;
+        }
         if (raw['overwrite'] != true) {
           ticket.onLookupMined?.call(
             MinePopupResult.queuedLanding(
@@ -125,12 +136,17 @@ final class OverlayMineTickets {
         }
         ticket._closedEarly = true;
         ticket.pending.settleAccepted();
+        ticket._deadline?.restart(gone: true);
         FushiToast.showMine(
           msg: t.card_mining_pending,
           status: MineToastStatus.pending,
           term: ticket.fields['expression'],
           reading: ticket.fields['reading'],
         );
+      // 卡片被关掉 / 换掉、页面藏起来接着送（global_lookup_host.js holdForDelivery）：那头也从
+      // 这一刻起算同一段时限。
+      case 'held':
+        _tickets[id]?._deadline?.restart(gone: true);
       case 'end':
         final OverlayMineTicket? ticket = _tickets[id];
         if (ticket == null) return;
@@ -138,20 +154,6 @@ final class OverlayMineTickets {
             raw['shown'] == true && ticket.pending.originOnScreen();
         _drop(id, failed: raw['failed'] == true && !told);
     }
-  }
-
-  /// 到点没送来就报失败；已经认领的只是收走登记（页面可能没来得及说 end 就被拆了）。
-  void _armDeadline(String id, OverlayMineTicket ticket) {
-    ticket._deadline = Timer(kMineDeliveryTimeout, () {
-      // 窗口还开着：用户看得到按钮在转，也可能正在页内面板里选覆盖哪张，不替他判失败。
-      if (!ticket._claimed &&
-          !ticket._closedEarly &&
-          ticket.pending.originOnScreen()) {
-        _armDeadline(id, ticket);
-        return;
-      }
-      _drop(id, failed: true);
-    });
   }
 
   void _drop(String id, {required bool failed}) {
@@ -172,12 +174,40 @@ final class OverlayMineTickets {
     ticket._finish(const MinePopupResult.told());
   }
 
-  /// 送来的制卡 / 覆写内容（[fields]）属于哪一次提交；不带标识或已经认领过的返回 null。
-  OverlayMineTicket? claim(Map<Object?, Object?> fields) {
-    final OverlayMineTicket? ticket = _tickets[fields[submissionIdKey]];
-    if (ticket == null || ticket._claimed) return null;
+  /// [message] 送来的制卡 / 覆写内容属于哪一次提交。不是这两根桥、或不带标识（没有登记这一步
+  /// 的页面）时 `ticket` 为 null，按普通消息走。
+  ///
+  /// `rejected`：带着标识、却没有还在等它的登记——已经报过失败，或同一份送了第二次。这里已经
+  /// 回包拒收，调用方不能再往下走：用户看到失败可能已经再制了一张，照写就重复了。与应用内弹窗
+  /// 的 `_ExpiredConfirmation` 同一口径，popup.js 收到后什么都不做，也不再提示一遍。
+  ({OverlayMineTicket? ticket, bool rejected}) claimFor(
+    PopupBridge? bridge,
+    Map<String, Object?> message, {
+    required Future<void> Function(int id, Object? value) resolveBridge,
+  }) {
+    final Object? args = message['args'];
+    final Object? raw = args is List && args.isNotEmpty ? args.first : null;
+    final Object? fields = switch (bridge) {
+      PopupBridge.mineEntry => raw,
+      PopupBridge.updateEntry => raw is Map ? raw['fields'] : null,
+      _ => null,
+    };
+    final Object? id = fields is Map ? fields[submissionIdKey] : null;
+    if (id == null) return (ticket: null, rejected: false);
+    final OverlayMineTicket? ticket = _tickets[id];
+    if (ticket == null || ticket._claimed) {
+      if (message['__bridgeId'] case final num bridgeId) {
+        unawaited(
+          resolveBridge(bridgeId.toInt(), const <String, Object?>{
+            'ankiConnect': false,
+            'staleConfirmation': true,
+          }),
+        );
+      }
+      return (ticket: null, rejected: true);
+    }
     ticket._claimed = true;
-    return ticket;
+    return (ticket: ticket, rejected: false);
   }
 
   /// payload 里的提交标识（popup.js `buildMinePayload`），不进卡片。

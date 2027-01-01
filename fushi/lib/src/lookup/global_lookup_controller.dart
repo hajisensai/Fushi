@@ -2022,24 +2022,6 @@ class GlobalLookupController {
       ? _editMineSentenceInMainWindow
       : null;
 
-  /// 这条消息送来的制卡内容属于哪一次提交。
-  OverlayMineTicket? _claimMineTicket(
-    PopupBridge? bridge,
-    Map<String, Object?> message,
-  ) {
-    if (bridge != PopupBridge.mineEntry && bridge != PopupBridge.updateEntry) {
-      return null;
-    }
-    final Object? args = message['args'];
-    final Object? raw = args is List && args.isNotEmpty ? args.first : null;
-    final Object? fields = bridge == PopupBridge.updateEntry && raw is Map
-        ? raw['fields']
-        : raw;
-    return fields is Map
-        ? _mineTickets.claim(fields.cast<Object?, Object?>())
-        : null;
-  }
-
   /// [origin]（某次制卡派发时捕获的查词 route）那张卡此刻还在不在屏上，判据同
   /// [_mineOriginProbe]。后台写卡落地时用（pr4413-mine-fail-closed-card）：卡已关
   /// 就把失败提示改报到别处（gal 台词浮窗），而不是推进一张没人看的卡。
@@ -2955,7 +2937,12 @@ class GlobalLookupController {
       _onMineSubmission(message);
       return;
     }
-    final OverlayMineTicket? ticket = _claimMineTicket(bridge, message);
+    final (:OverlayMineTicket? ticket, :bool rejected) = _mineTickets.claimFor(
+      bridge,
+      message,
+      resolveBridge: GlobalLookupChannel.resolveBridge,
+    );
+    if (rejected) return;
     // 由共享处理器回复原生层等候的异步请求，保留当前查词的路由和制卡上下文；点下「+」时登记过的
     // 制卡用登记时的那份（此刻可能已经是下一次查词）。
     if (maybeHandleOverlayDeferredBridge(

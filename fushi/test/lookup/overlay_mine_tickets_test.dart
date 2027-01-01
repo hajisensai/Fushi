@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/misc/toast_severity.dart';
 /// 应用外查词窗：点了「+」就关窗 / 换词，那张卡仍按点下时的例句与委托落地，没落成要说。
 void main() {
   late List<String> messages;
+  late List<Map<String, Object?>> replies;
   late OverlayMineTickets tickets;
   late int closed;
   late int lookups;
@@ -20,6 +21,7 @@ void main() {
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
     messages = <String>[];
+    replies = <Map<String, Object?>>[];
     tickets = OverlayMineTickets();
     closed = 0;
     lookups = 0;
@@ -56,14 +58,92 @@ void main() {
     OverlayMineTickets.submissionIdKey: 'a1',
   };
 
+  /// 送一次内容；返回 null 时看 [replies] 分清是不是被拒收。
+  OverlayMineTicket? claim({
+    PopupBridge bridge = PopupBridge.mineEntry,
+    Map<Object?, Object?>? fields,
+  }) => tickets.claimFor(
+    bridge,
+    <String, Object?>{
+      '__bridgeId': 7,
+      'args': <Object?>[
+        bridge == PopupBridge.updateEntry
+            ? <Object?, Object?>{'noteId': 1, 'fields': fields ?? payload()}
+            : fields ?? payload(),
+      ],
+    },
+    resolveBridge: (int id, Object? value) async =>
+        replies.add(value! as Map<String, Object?>),
+  ).ticket;
+
+  testWidgets('已经报过失败的内容迟到：拒收，不当普通制卡再写一张', (WidgetTester tester) async {
+    send('begin');
+    send('commit');
+    await tester.pump(kMineDeliveryTimeout);
+    expect(messages, hasLength(1));
+    for (final PopupBridge bridge in <PopupBridge>[
+      PopupBridge.mineEntry,
+      PopupBridge.updateEntry,
+    ]) {
+      final ({OverlayMineTicket? ticket, bool rejected}) stale = tickets
+          .claimFor(
+            bridge,
+            <String, Object?>{
+              '__bridgeId': 7,
+              'args': <Object?>[
+                bridge == PopupBridge.updateEntry
+                    ? <Object?, Object?>{'fields': payload()}
+                    : payload(),
+              ],
+            },
+            resolveBridge: (int id, Object? value) async =>
+                replies.add(value! as Map<String, Object?>),
+          );
+      expect(stale.rejected, isTrue);
+    }
+    expect(replies, hasLength(2));
+    for (final Map<String, Object?> reply in replies) {
+      expect(reply['staleConfirmation'], isTrue);
+      expect(reply['ankiConnect'], isFalse);
+    }
+    expect(messages, hasLength(1), reason: '不再提示一遍');
+
+    // 没有登记这一步的页面不带标识，照常制卡。
+    replies.clear();
+    expect(claim(fields: <Object?, Object?>{'expression': '語'}), isNull);
+    expect(replies, isEmpty);
+  });
+
+  testWidgets('窗口开了很久才提交：从提交起给足时限', (WidgetTester tester) async {
+    send('begin');
+    await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 2));
+    send('commit');
+    await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 1));
+    expect(messages, isEmpty);
+    expect(claim(), isNotNull);
+    send('end');
+  });
+
+  testWidgets('卡片被关、页面藏起来接着送：与页面那头同一起点，从那一刻算', (WidgetTester tester) async {
+    send('begin');
+    await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 2));
+    closed = 1;
+    send('held');
+    await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 1));
+    expect(messages, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    expect(messages, hasLength(1));
+  });
+
   testWidgets('提交时就关窗；换了词，内容仍认点下时的例句', (WidgetTester tester) async {
     send('begin');
     send('commit');
     expect((closed, lookups), (1, 1));
     sentence = '後の文。';
-    final OverlayMineTicket? ticket = tickets.claim(payload());
+    final OverlayMineTicket? ticket = claim();
     expect(ticket!.sentenceContext, '最初の文。');
-    expect(tickets.claim(payload()), isNull, reason: '一次提交只认领一次');
+    expect(claim(), isNull, reason: '一次提交只认领一次');
+    expect(replies, hasLength(1), reason: '第二份拒收，不当普通制卡写进去');
     ticket.pending.settleAccepted();
     ticket.settled(<String, Object?>{'ankiConnect': true});
     send('end');
@@ -100,7 +180,7 @@ void main() {
     send('begin');
     await tester.pump(kMineDeliveryTimeout * 2);
     expect(messages, isEmpty);
-    expect(tickets.claim(payload()), isNotNull);
+    expect(claim(), isNotNull);
     send('end');
   });
 

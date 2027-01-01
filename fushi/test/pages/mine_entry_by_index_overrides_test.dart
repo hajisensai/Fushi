@@ -304,6 +304,29 @@ void main() {
       expect(messages, hasLength(1));
     });
 
+    testWidgets('弹窗开了很久才提交：从提交起给足时限，不误报', (WidgetTester tester) async {
+      bool open = true;
+      await pumpPopup(
+        tester,
+        mined: [],
+        actions: [],
+        updated: [],
+        settlement: MineSettlement(
+          captureOrigin: () =>
+              () => open,
+          onAccepted: () => open = false,
+          settleOnSubmit: () => true,
+        ),
+      );
+      await submission(begin);
+      await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 2));
+      await submission(<String, Object?>{'phase': 'commit', 'id': 'tap-1'});
+      await tester.pump(kMineDeliveryTimeout - const Duration(seconds: 1));
+      expect(messages, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(messages, hasLength(1));
+    });
+
     testWidgets('弹窗还开着（可能正在选覆盖哪张）：过了时限也不替用户判失败', (WidgetTester tester) async {
       final DictionaryPopupWebViewState state = await pumpPopup(
         tester,
