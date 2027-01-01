@@ -188,7 +188,7 @@ class VideoSourceFingerprint {
       // 没并进去（查到缓存、文件没了、撤走了）：为本调用留着的计算可能没人要了。
       if (joined == null) await _stopUnwanted(absolutePath);
     }
-    return joined!;
+    return joined;
   }
 
   /// 还有没撤走的调用正要 [absolutePath] 的指纹、但还没并进计算。
