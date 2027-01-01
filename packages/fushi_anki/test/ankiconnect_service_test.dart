@@ -61,6 +61,18 @@ void main() {
     });
   });
 
+  // 反馈 19z7Akk2c0：Linux 上 Fushi / Anki 常是 Flatpak，沙盒各有自己的 /tmp，发路径
+  // Anki 读不到，整张卡做不成；所以 Linux 一律发内容。
+  test('sends local paths only where both sides surely see the same files', () {
+    AnkiConnectService at(String host) => AnkiConnectService(
+      host: host,
+      port: 8765,
+      client: MockClient((_) async => http.Response('{}', 200)),
+    );
+    expect(at('127.0.0.1').canReadLocalMediaPaths, !Platform.isLinux);
+    expect(at('192.0.2.10').canReadLocalMediaPaths, isFalse);
+  });
+
   group('request envelope', () {
     test('posts to the configured host/port over http', () async {
       final issued = <http.Request>[];

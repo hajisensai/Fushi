@@ -2717,20 +2717,22 @@ function pitchPositionEntries(pitches) {
         return [];
     }
 
-    const entries = [];
+    // 各词典的音调集合常常只是部分重叠（一本标 [2][0]、另一本只标 [2]），整组比对合不掉，
+    // 所以按条目去重：同一个音调只列一次，顺序取首次出现（反馈 g6FChvnRaz）。
+    const entries = new Set();
     const entry = text => `<span style="display:inline;"><span>[</span><span>${text}</span><span>]</span></span>`;
     pitches.forEach(pitchGroup => {
         pitchGroup.pitchPositions.forEach(pos => {
-            entries.push(entry(pos));
+            entries.add(entry(pos));
         });
         (pitchGroup.patterns || []).forEach(pattern => {
-            entries.push(entry(escapePitchText(pattern)));
+            entries.add(entry(escapePitchText(pattern)));
         });
         (pitchGroup.transcriptions || []).forEach(ipa => {
-            entries.push(entry(escapePitchText(ipa)));
+            entries.add(entry(escapePitchText(ipa)));
         });
     });
-    return entries;
+    return [...entries];
 }
 
 // Yomitan-named {phonetic-transcriptions}: ONLY the IPA transcriptions, for

@@ -128,7 +128,10 @@ void main() {
       });
 
       test('本机 Anki 先按 path 上传 GIF，确认成功后才 addNote', () async {
-        final service = _RecordingAnkiConnectService();
+        final service = _RecordingAnkiConnectService(
+          // Linux 上默认发内容（BUG-7067）；这里测的是 Anki 读得到本机路径的那条路。
+          sharesFilesystem: true,
+        );
         final repo = _ConfiguredAnkiConnectRepository(
           service: service,
           settings: settingsWithPicture('{card-image}'),
@@ -323,6 +326,7 @@ class _RecordingAnkiConnectService extends AnkiConnectService
   _RecordingAnkiConnectService({
     String host = 'localhost',
     Set<String>? existingMedia,
+    super.sharesFilesystem,
   }) : existingMedia = existingMedia ?? <String>{},
        super(host: host);
 
