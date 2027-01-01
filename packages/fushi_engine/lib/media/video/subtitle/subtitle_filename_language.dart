@@ -931,36 +931,63 @@ final RegExp _kLanguageInitialsWord = RegExp(
 
 final RegExp _kNonAscii = RegExp(r'[^\x00-\x7f]');
 
-/// 连写标记（`CHSJPN` / `JapaneseSubs`）里跟在语言旁边的非语言词。
+/// 连写标记（`CHSJPN` / `JapaneseSubs` / `JPNBD`）里跟在语言旁边的非语言词。
 const Set<String> _kGluedCaptionWords = <String>{
   'sub', 'subs', 'subtitle', 'subtitles', 'caption', 'captions', //
   'dual', 'simplified', 'traditional', 'brazilian', 'latin',
+  'bd', 'tv', 'cc', 'ass', 'srt', 'ssa', 'vtt',
 };
 
-/// 没有分隔符、把几个标记连写成一个词的（`CHSJPN` / `ENGSDH` / `JapaneseSubs`）里的语言，
-/// 按先后。整个词必须**恰好**由三字母以上的语言标记与字幕说明词拼成才算；片名里的词
-/// （`Nothing` / `Digital` / `Thailand`）拼不出来，不会因为含着 `hin` / `ita` 就认成语言。
+/// 连写标记里的短语言写法（`JPNSC` / `CHSBIG5` / `CHSJP`）。太短，不能自己当证据：同一个词里
+/// 得另有三字母以上的语言标记（[_gluedLanguageCodes]）。
+const Map<String, String> _kGluedShortLanguages = <String, String>{
+  'sc': 'zh', 'tc': 'zh', 'gb': 'zh', 'big5': 'zh', 'cn': 'zh', //
+  'jp': 'ja',
+};
+
+/// 连写标记末尾的序号 / 版本（`JPN1` / `EngSub01` / `CHSv2`）。
+final RegExp _kGluedTrailingIndex = RegExp(r'v?\d+$');
+
+/// 没有分隔符、把几个标记连写成一个词的（`CHSJPN` / `ENGSDH` / `JapaneseSubs` / `JPN1`）里的
+/// 语言，按先后。整个词去掉末尾序号后必须**恰好**由语言标记与字幕说明词拼成、且至少有一个
+/// 三字母以上的语言标记才算；片名里的词（`Nothing` / `Digital` / `Thailand`）拼不出来，不会
+/// 因为含着 `hin` / `ita` 就认成语言。
 List<String> _gluedLanguageCodes(String token) {
   final String lower = token.toLowerCase();
-  String? codeOf(String piece) => piece.length < 3
+  String? longCodeOf(String piece) => piece.length < 3
       ? null
       : _kFreeTextLanguageAliases[piece] ?? kSubtitleLanguageFullNames[piece];
   bool isWord(String piece) =>
       _kGluedCaptionWords.contains(piece) ||
-      (piece.length >= 3 && _kSubtitleFilenameModifiers.contains(piece));
-  List<String>? split(int from) {
-    if (from == lower.length) return const <String>[];
-    for (int end = lower.length; end >= from + 3; end--) {
-      final String piece = lower.substring(from, end);
-      final String? code = codeOf(piece);
-      if (code == null && !isWord(piece)) continue;
-      final List<String>? rest = split(end);
-      if (rest != null) return <String>[?code, ...rest];
+      (piece.length >= 3 &&
+          (_kSubtitleFilenameModifiers.contains(piece) ||
+              _kSubtitleReleaseTokens.contains(piece)));
+  List<String>? split(String word, int from) {
+    if (from == word.length) return const <String>[];
+    for (int end = word.length; end >= from + 2; end--) {
+      final String piece = word.substring(from, end);
+      if (longCodeOf(piece) == null &&
+          !_kGluedShortLanguages.containsKey(piece) &&
+          !isWord(piece)) {
+        continue;
+      }
+      final List<String>? rest = split(word, end);
+      if (rest != null) return <String>[piece, ...rest];
     }
     return null;
   }
 
-  return split(0) ?? const <String>[];
+  final List<String> pieces =
+      split(lower, 0) ??
+      split(lower.replaceFirst(_kGluedTrailingIndex, ''), 0) ??
+      const <String>[];
+  if (!pieces.any((String piece) => longCodeOf(piece) != null)) {
+    return const <String>[];
+  }
+  return <String>[
+    for (final String piece in pieces)
+      ?(longCodeOf(piece) ?? _kGluedShortLanguages[piece]),
+  ];
 }
 
 /// 轨标题 / 文件名里的一个词表明的语言，按出现先后；认不出是空。
