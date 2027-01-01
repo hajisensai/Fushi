@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T03:39:37Z",
+ "generatedAt": "2027-01-01T04:21:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "951dadaaf50b89326e7d1bfdcd50dbf8092edad2",
-  "seq": 41980
+  "sha": "1db1ce1ea287d78530b694b0cff826ace06dd820",
+  "seq": 41987
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "951dadaaf50b89326e7d1bfdcd50dbf8092edad2",
-  "headSeq": 41980,
+  "headSha": "1db1ce1ea287d78530b694b0cff826ace06dd820",
+  "headSeq": 41987,
   "prs": [
+   6214,
    6213,
    6212,
    6211,
@@ -407,6 +408,18 @@
   ],
   "direct": [
    {
+    "sha": "1db1ce1ea287d78530b694b0cff826ace06dd820",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on be4585c9c [skip ci]"
+   },
+   {
+    "sha": "3c50f05ae192ce13685907acbe4b686b9ab6002b",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "2dbd8b1d8c5cc6a633362c090ef5cc7eee0c2de3",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 951dadaaf [skip ci]"
+   },
+   {
     "sha": "6a7be9215d6655039245411536689b1a6569c294",
     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
    },
@@ -583,19 +596,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306016"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920382"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306015"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920437"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306015"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920437"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53083306015"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53085920437"
    }
   }
  },
@@ -2310,6 +2323,15 @@
    "mergedAt": "2027-01-01T03:38:02Z",
    "additions": 5046,
    "deletions": 1858,
+   "labels": []
+  },
+  "6214": {
+   "number": 6214,
+   "title": "fix(ci): 逐条加平台门的 Windows 用例也在 Windows job 里跑（BUG-7034）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T04:03:34Z",
+   "additions": 154,
+   "deletions": 18,
    "labels": []
   }
  }
