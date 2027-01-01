@@ -10,7 +10,7 @@ import '../../tool/test_flow/git_bash.dart' show resolveBash;
 /// `testOn:` / `skip:` 的用例在 CI 上零执行，还看着像通过了。
 void main() {
   final String repoRoot = Directory.current.parent.path;
-  const String script = '.github/scripts/run_windows_only_tests.sh';
+  const String script = '.github/scripts/windows_only_tests.sh';
 
   Future<bool> matches(String source) async {
     final Process p = await Process.start(resolveBash(), <String>[
@@ -78,6 +78,12 @@ void main() {
         'fushi/test/tools/heavy_step_job_test.dart',
         'fushi/test/ops/ctl_library_routes_test.dart',
       ]),
+    );
+    expect(
+      File(
+        '$repoRoot/.github/scripts/run_windows_only_tests.sh',
+      ).readAsStringSync(),
+      contains('bash $script --list'),
     );
     final String workflow = File(
       '$repoRoot/.github/workflows/build-multiplatform.yml',

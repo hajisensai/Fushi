@@ -627,6 +627,7 @@ void main() {
         'macos',
       },
       '.github/scripts/run_windows_only_tests.sh': <String>{'windows'},
+      '.github/scripts/windows_only_tests.sh': <String>{'windows'},
       for (final String platform in apps)
         '.github/workflows/_build-$platform.yml': <String>{platform},
       for (final String platform in <String>['macos', 'windows'])
