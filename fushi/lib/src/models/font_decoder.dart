@@ -1,3 +1,4 @@
+import 'dart:convert' show ByteConversionSink;
 import 'dart:io' show zlib;
 import 'dart:typed_data';
 
@@ -20,6 +21,26 @@ class FontDecoder {
   static const int _headerSize = 44;
   static const int _dirEntrySize = 20;
 
+  /// 解出来的整份 sfnt 的上限，与 WOFF2（原生 `font.rs` 的 `MAX_SFNT_SIZE`）、Google woff2
+  /// 参考实现同值；真实的 CJK 单字重字体在 20 MB 上下。
+  static const int maxSfntSize = 128 << 20;
+
+  /// 解一张 zlib 压缩表：正好解出 [origLength] 字节才算数，否则（流坏、长度不符）为 null。
+  /// 边解边数，超出声明的长度当场停手：几百 KB 的压缩流能展开上千倍，先整张解完再比长度
+  /// 就已经把内存吃光了。[origLength] 来自文件自己的声明，不先按它分配。
+  static Uint8List? inflateTable(Uint8List compressed, int origLength) {
+    if (origLength > maxSfntSize) return null;
+    final _BoundedBytes out = _BoundedBytes(origLength);
+    try {
+      zlib.decoder.startChunkedConversion(out)
+        ..add(compressed)
+        ..close();
+    } on FormatException {
+      return null;
+    }
+    return out.length == origLength ? out.take() : null;
+  }
+
   /// Decodes a WOFF 1.0 container to sfnt bytes, or `null` when [bytes] is not
   /// a valid/decodable WOFF (caller then skips this font).
   static Uint8List? woffToSfnt(Uint8List bytes) {
@@ -37,6 +58,8 @@ class FontDecoder {
     if (_headerSize + numTables * _dirEntrySize > bytes.length) return null;
 
     final List<_WoffTable> tables = <_WoffTable>[];
+    // 各表可以指向同一段压缩数据，单张不超限也能叠出几 GB：先按声明的总长拒掉。
+    int total = 12 + 16 * numTables;
     for (int i = 0; i < numTables; i++) {
       final int o = _headerSize + i * _dirEntrySize;
       tables.add(
@@ -48,6 +71,8 @@ class FontDecoder {
           origChecksum: bd.getUint32(o + 16),
         ),
       );
+      total += (tables.last.origLength + 3) & ~3;
+      if (total > maxSfntSize) return null;
     }
 
     for (final _WoffTable t in tables) {
@@ -61,9 +86,9 @@ class FontDecoder {
         // Stored uncompressed (spec: compLength == origLength).
         t.data = Uint8List.sublistView(comp, 0, t.origLength);
       } else {
-        final List<int> inflated = zlib.decode(comp);
-        if (inflated.length != t.origLength) return null;
-        t.data = Uint8List.fromList(inflated);
+        final Uint8List? inflated = inflateTable(comp, t.origLength);
+        if (inflated == null) return null;
+        t.data = inflated;
       }
     }
 
@@ -165,4 +190,27 @@ class _WoffTable {
   final int origLength;
   final int origChecksum;
   Uint8List? data;
+}
+
+/// 收 zlib 解出来的块，超过 [limit] 字节就抛 [FormatException]（[FontDecoder.inflateTable]）。
+final class _BoundedBytes extends ByteConversionSink {
+  _BoundedBytes(this.limit);
+
+  final int limit;
+  final BytesBuilder _bytes = BytesBuilder(copy: false);
+
+  int get length => _bytes.length;
+
+  Uint8List take() => _bytes.takeBytes();
+
+  @override
+  void add(List<int> chunk) {
+    if (_bytes.length + chunk.length > limit) {
+      throw const FormatException('WOFF table is larger than declared');
+    }
+    _bytes.add(chunk);
+  }
+
+  @override
+  void close() {}
 }

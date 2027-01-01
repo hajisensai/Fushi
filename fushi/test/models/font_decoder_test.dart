@@ -156,6 +156,40 @@ void main() {
       },
     );
 
+    test('a table that inflates past its declared length is rejected', () {
+      final Uint8List woff = _encodeWoff(0x00010000, <_Tbl>[
+        _Tbl(_tag('aaaa'), _filled(8 << 20, 0)),
+      ]);
+      final ByteData bd = ByteData.view(woff.buffer);
+      final int packed = bd.getUint32(44 + 8);
+      bd.setUint32(44 + 12, packed + 1); // 声明得很小，实际展开 8 MB
+      expect(FontDecoder.woffToSfnt(woff), isNull);
+      expect(
+        FontDecoder.inflateTable(
+          Uint8List.sublistView(
+            woff,
+            bd.getUint32(48),
+            bd.getUint32(48) + packed,
+          ),
+          8 << 20,
+        ),
+        hasLength(8 << 20),
+        reason: '声明正确时照常解出来',
+      );
+    });
+
+    test('tables that add up past the sfnt limit are rejected up front', () {
+      final Uint8List woff = _encodeWoff(0x00010000, <_Tbl>[
+        for (final String tag in <String>['aaaa', 'bbbb', 'cccc'])
+          _Tbl(_tag(tag), _filled(64, 1)),
+      ]);
+      final ByteData bd = ByteData.view(woff.buffer);
+      for (int i = 0; i < 3; i++) {
+        bd.setUint32(44 + i * 20 + 12, FontDecoder.maxSfntSize ~/ 2);
+      }
+      expect(FontDecoder.woffToSfnt(woff), isNull);
+    });
+
     test('rejects non-WOFF bytes', () {
       expect(
         FontDecoder.woffToSfnt(Uint8List.fromList(<int>[0, 1, 2, 3, 4, 5])),
