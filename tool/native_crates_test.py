@@ -338,6 +338,10 @@ class FixtureTest(unittest.TestCase):
         self.git("config", "user.email", "t@example.invalid")
         self.git("config", "user.name", "t")
         self.git("config", "core.autocrlf", "false")
+        # A commit would otherwise leave a detached `git maintenance run --auto` behind, and setUp's copytree of
+        # the seed could trip over its .git/objects/maintenance.lock coming and going.
+        self.git("config", "maintenance.auto", "false")
+        self.git("config", "gc.auto", "0")
         self.commit("init")
 
     def write_registry(self) -> None:
