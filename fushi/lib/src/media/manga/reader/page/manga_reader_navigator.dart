@@ -1,5 +1,5 @@
 /// 漫画阅读页的翻页导航（L4 拆漫画页 State 第三轮 2/2）：阅读模式与跨页排布、当前
-/// 位置、翻页队列、跳页、条漫滚动、换章，以及跳页 / 页面一览 / 章节目录三个入口。
+/// 位置、翻页队列、跳页、条漫滚动、换章，以及跳页对话框与导航面板（章节 / 页面 / 书签）的入口。
 ///
 /// 原先散在 `_MangaFushiPageState` 里：字段 `_mode`、`_spreads`、`_pageLayout`、
 /// `_spreadGutterPx`、`_spreadAnchorPage`、`_currentSpread` / `_currentPage` /
@@ -37,10 +37,11 @@ import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
-import 'package:fushi/src/media/manga/reader/manga_chapter_drawer.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
+import 'package:fushi/src/media/manga/reader/manga_navigation_panel.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_thumbnail_prefetcher.dart';
-import 'package:fushi/src/media/manga/reader/manga_reader_page_grid.dart';
+import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_bookmarks_controller.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_prefetcher.dart';
@@ -54,14 +55,15 @@ import 'package:fushi/src/media/manga/reader/page/manga_reader_settings_controll
 import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_window_document_loader.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/reader/reader_desktop_chrome.dart'
-    show ReaderSideSheetSide, showReaderSideSheet;
+import 'package:fushi/src/reader/reader_stats_position.dart'
+    show ReaderPositionSnapshot;
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
+import 'package:fushi_audio/fushi_audio.dart' show Bookmark;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
     show downloadedChapterKeys;
@@ -93,6 +95,15 @@ abstract interface class MangaReaderNavigatorHost {
 
   /// 「本章未下载」态（换章直读失败时退到这里，没有正文）。
   bool get navHostChapterNotDownloaded;
+
+  /// 本书的书签（导航面板的「书签」段）。
+  MangaBookmarksController get navHostBookmarks;
+
+  /// 本书封面（与书架同一张）；没有为 null。
+  ImageProvider? get navHostCover;
+
+  /// 读一页大约多少毫秒（与统计面板「预计读完」同一口径）；样本不够为 null。
+  Future<double?> navHostMsPerPage();
 
   /// 来源回看态（换章不写书架当前章）。
   bool get navHostSourceReviewActive;
@@ -988,57 +999,110 @@ class MangaReaderNavigator {
     await switchToChapter(target);
   }
 
-  /// 阅读器里的章节选择器。
-  ///
-  /// 列表复用作品页那一份 [MangaChapterDrawer]：两处对「已读怎么显示、当前章怎么
-  /// 高亮、排序默认哪个方向」的答案必须一致，各写一份必然漂移。
-  Future<void> showChapterPicker() => guardMangaChapterNavigation(
-    'chapterPicker',
-    _showChapterPickerUnguarded,
-    mounted: () => _host.navHostAlive,
-  );
+  // ── 导航面板（章节 / 页面 / 书签）──────────────────────────────────────
 
-  Future<void> _showChapterPickerUnguarded() async {
+  /// 打开导航面板并停在「章节」段；不是书架在线条目时没有章节，不打开。
+  Future<void> showChapterPicker() =>
+      _showNavigation(MangaNavigationTab.chapters);
+
+  /// 打开导航面板并停在「页面」段；正文没装好时没有页面，不打开。
+  Future<void> showPageGrid() => _showNavigation(MangaNavigationTab.pages);
+
+  /// 打开导航面板并停在「书签」段；书行没有 uid 时用不了书签，不打开。
+  Future<void> showBookmarks() => _showNavigation(MangaNavigationTab.bookmarks);
+
+  Future<void> _showNavigation(MangaNavigationTab tab) =>
+      guardMangaChapterNavigation(
+        'navigationPanel',
+        () => _showNavigationUnguarded(tab),
+        mounted: () => _host.navHostAlive,
+      );
+
+  Future<void> _showNavigationUnguarded(MangaNavigationTab tab) async {
+    if (!_host.navHostAlive) return;
     final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final EpubBookRow? row = _host.navHostBookRow;
-    if (entry == null || row == null) return;
-    final Map<String, MangaChapterStateRow> states = row.uid.isEmpty
-        ? const <String, MangaChapterStateRow>{}
-        : await _database.getMangaChapterStates(row.uid);
-    final Set<String> downloaded = await downloadedChapterKeys(
-      await onlineMangaBookDirectory(_database, row.bookKey),
-      entry.chapters.map((OnlineMangaChapter chapter) => chapter.key),
+    final MangaBookmarksController bookmarks = _host.navHostBookmarks;
+    final MangaNavigationTarget? target = await showMangaNavigationPanel(
+      context: _host.navHostContext,
+      initialTab: tab,
+      page: page,
+      title: _loader.chapterTitle,
+      cover: _host.navHostCover,
+      position: _position,
+      loadMsPerPage: _host.navHostMsPerPage,
+      chapters: entry == null || row == null
+          ? null
+          : MangaNavigationChapters(
+              entry: entry,
+              currentChapterKey: _loader.shelfChapterKey,
+              initialNewestFirst: _prefs.mangaChapterListNewestFirst,
+              onNewestFirstChanged: (bool value) =>
+                  unawaited(_prefs.setMangaChapterListNewestFirst(value)),
+              load: () => _loadChapterMarks(entry, row),
+            ),
+      pages: (_host.navHostPayload?.images.length ?? 0) <= 0
+          ? null
+          : MangaNavigationPages(
+              currentPages: _currentScreenPages,
+              thumbnail: pageThumbnail,
+              createPrefetcher: _createThumbnailPrefetcher,
+            ),
+      bookmarks: bookmarks.available ? bookmarks.paneActions : null,
     );
-    final BuildContext context = _host.navHostContext;
-    if (!context.mounted) return;
-    // 左侧侧栏（对齐 Mihon / Mangatan 的章节抽屉）；设置面板固定在右侧，两者
-    // 不抢同一条边。
-    final int? target = await showReaderSideSheet<int>(
-      context: context,
-      side: ReaderSideSheetSide.left,
-      builder: (BuildContext sheetContext) => MangaChapterDrawer(
-        entry: entry,
-        states: states,
-        currentChapterKey: _loader.shelfChapterKey,
-        downloadedChapterKeys: downloaded,
-        initialNewestFirst: _prefs.mangaChapterListNewestFirst,
-        onNewestFirstChanged: (bool value) =>
-            unawaited(_prefs.setMangaChapterListNewestFirst(value)),
-        onClose: () => Navigator.of(sheetContext).pop(),
-        onChapterTap: (OnlineMangaChapter chapter) => Navigator.of(
-          sheetContext,
-        ).pop(entry.indexOfChapterKey(chapter.key)),
-      ),
-    );
-    if (target != null && target >= 0) {
-      if (target != _loader.shelfChapterIndex) {
-        _host.navHostRecordJumpDeparture(source: JumpSource.chapter);
-      }
-      await switchToChapter(target);
+    if (target == null || !_host.navHostAlive) return;
+    switch (target) {
+      case MangaChapterTarget(:final int index):
+        if (index != _loader.shelfChapterIndex) {
+          _host.navHostRecordJumpDeparture(source: JumpSource.chapter);
+        }
+        await switchToChapter(index);
+      case MangaPageTarget(:final int page):
+        _host.navHostRecordJumpDeparture(
+          source: JumpSource.gallery,
+          targetPage: page,
+        );
+        await jumpToPage(page + 1);
+      case MangaBookmarkTarget(:final Bookmark bookmark):
+        await bookmarks.jumpTo(bookmark);
     }
   }
 
-  // ── 跳页入口（跳页对话框 / 页面一览）────────────────────────────────────
+  /// 现在第几页 / 第几章（与统计面板同一口径；拿不到的项为 null）。
+  ReaderPositionSnapshot _position() {
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
+    return mangaStatsPosition(
+      currentPage: _pageNotifier.value,
+      pageCount: _host.navHostPayload?.images.length ?? 0,
+      chapterIndex: entry == null ? -1 : _loader.shelfChapterIndex,
+      chapterCount: entry?.chapters.length ?? 0,
+    );
+  }
+
+  /// 各章的已读状态与已下载标记。
+  Future<MangaChapterMarks> _loadChapterMarks(
+    OnlineMangaLibraryEntry entry,
+    EpubBookRow row,
+  ) async => (
+    states: row.uid.isEmpty
+        ? const <String, MangaChapterStateRow>{}
+        : await _database.getMangaChapterStates(row.uid),
+    downloaded: await downloadedChapterKeys(
+      await onlineMangaBookDirectory(_database, row.bookKey),
+      entry.chapters.map((OnlineMangaChapter chapter) => chapter.key),
+    ),
+  );
+
+  /// 在线直读章：还没取到的页经阅读器自己的页会话预取（同一份缓存 / 管线 / 并发
+  /// 上限），整章都能预览；本地卷 / 已下载章页图本就在盘上，不需要。
+  OnlineMangaThumbnailPrefetcher? _createThumbnailPrefetcher() {
+    final MangaReaderSession? session = _host.navHostPageSession;
+    return session is OnlineMangaReaderSession && !session.isClosed
+        ? OnlineMangaThumbnailPrefetcher(session)
+        : null;
+  }
+
+  // ── 跳页对话框与缩略图 ────────────────────────────────────
 
   /// 页码跳转对话框（顶栏页码 / 右键菜单）。
   Future<void> showPageJumpDialog() async {
@@ -1058,9 +1122,9 @@ class MangaReaderNavigator {
     }
   }
 
-  /// 第 [pageIndex] 页的本地缩略图（拖动气泡 / 页面一览 / 书签面板）。只认已经在盘上
+  /// 第 [pageIndex] 页的本地缩略图（拖动气泡 / 导航面板的页面段与书签段）。只认已经在盘上
   /// 的页图（本地卷 / 已下载章 / 在线直读会话已缓存的页）：本函数同步、不发请求，
-  /// 取不到就返回 null，调用方画页码占位；页面一览要预览没取到的页另经
+  /// 取不到就返回 null，调用方画页码占位；页面段要预览没取到的页另经
   /// [OnlineMangaThumbnailPrefetcher] 走页会话预取，落盘后这里就能取到。
   ImageProvider? pageThumbnail(int pageIndex) {
     final MokuroPayload? payload = _host.navHostPayload;
@@ -1077,7 +1141,7 @@ class MangaReaderNavigator {
     return resizedFileImage(File(path), width: 240);
   }
 
-  /// 当前屏上的页（双页 spread 两页都算），页面一览里高亮它们。
+  /// 当前屏上的页（双页 spread 两页都算），导航面板的页面段里高亮它们。
   Set<int> _currentScreenPages() {
     final int page = _pageNotifier.value;
     final int spreadIndex = mangaSpreadIndexForPage(_spreads, page);
@@ -1085,40 +1149,6 @@ class MangaReaderNavigator {
       return _spreads[spreadIndex].pageIndices.toSet();
     }
     return <int>{page};
-  }
-
-  /// 页面一览。
-  Future<void> showPageGrid() async {
-    final int total = _host.navHostPayload?.images.length ?? 0;
-    if (total <= 0 || !_host.navHostAlive) return;
-    // 在线直读章：还没取到的页经阅读器自己的页会话预取（同一份缓存 / 管线 / 并发
-    // 上限），整章都能预览；本地卷 / 已下载章页图本就在盘上，不需要。
-    final MangaReaderSession? session = _host.navHostPageSession;
-    final OnlineMangaThumbnailPrefetcher? prefetcher =
-        session is OnlineMangaReaderSession && !session.isClosed
-        ? OnlineMangaThumbnailPrefetcher(session)
-        : null;
-    final int? page;
-    try {
-      page = await showMangaPageGridSheet(
-        context: _host.navHostContext,
-        pageCount: total,
-        currentPages: _currentScreenPages(),
-        thumbnail: pageThumbnail,
-        prefetcher: prefetcher,
-      );
-    } finally {
-      // 只停不 dispose：面板退场动画期间格子还挂着监听，卸载时自己摘；停了之后
-      // 不再发新请求，排队的已撤，留下的只有已在飞、落盘后照样给阅读用的页。
-      prefetcher?.stop();
-    }
-    if (page != null && _host.navHostAlive) {
-      _host.navHostRecordJumpDeparture(
-        source: JumpSource.gallery,
-        targetPage: page,
-      );
-      await jumpToPage(page + 1);
-    }
   }
 
   // ── 页图文件 ────────────────────────────────────────────────────────

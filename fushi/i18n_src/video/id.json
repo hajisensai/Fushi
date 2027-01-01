@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
   "video_mining_still_format": "Format tangkapan layar kartu video",
   "video_mining_still_format_hint": "Encoding yang digunakan saat gambar kartu adalah tangkapan layar diam. JPG jauh lebih kecil; PNG tanpa kehilangan tetapi beberapa kali lebih besar. Sampul animasi tidak terpengaruh — mengikuti pengaturan format animasi.",
+  "video_nav_episode": "Episode $current / $total",
+  "video_nav_time_left": "$time left",
   "video_next_episode": "Episode berikutnya",
   "video_ocr_frame_web_unsupported": "Pengenalan teks di layar tidak tersedia untuk video situs",
   "video_online_download_all": "Unduh semua",

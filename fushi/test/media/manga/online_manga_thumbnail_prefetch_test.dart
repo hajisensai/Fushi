@@ -341,7 +341,7 @@ void main() {
     });
   });
 
-  group('MangaPageGridSheet 接预取', () {
+  group('MangaPageGridPane 接预取', () {
     testWidgets('打开即按可见区请求（当前页所在行在前），滚动换区重发，关掉 stop', (
       WidgetTester tester,
     ) async {
@@ -352,13 +352,14 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: MangaPageGridSheet(
-              pageCount: 120,
-              currentPages: const <int>{60},
+            body: MangaPageGridPane(
+              pageCount: 300,
+              currentPages: const <int>{150},
               thumbnail: (int index) => landed.contains(index)
                   ? MemoryImage(_GatedFetcher.png)
                   : null,
-              prefetcher: prefetcher,
+              createPrefetcher: () => prefetcher,
+              onSelect: (_) {},
             ),
           ),
         ),
@@ -366,10 +367,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(prefetcher.requests, hasLength(1));
       final List<int> first = prefetcher.requests.single;
-      expect(first, contains(60), reason: '当前页附近的可见行在请求里');
-      expect(first.indexOf(60), lessThan(first.length ~/ 2));
+      expect(first, contains(150), reason: '当前页附近的可见行在请求里');
+      expect(first.indexOf(150), lessThan(first.length ~/ 2));
       expect(first, isNot(contains(0)));
-      expect(first, isNot(contains(119)));
+      expect(first, isNot(contains(299)));
 
       // 页到了：通知后格子换成页图。
       final int target = first.first;

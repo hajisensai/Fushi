@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
   "video_mining_still_format": "Videokaart-schermafbeeldingformaat",
   "video_mining_still_format_hint": "Codering wanneer de kaartafbeelding een stilstaande schermafbeelding is. JPG is veel kleiner; PNG is verliesvrij maar meerdere malen groter. Geanimeerde omslagen worden niet beïnvloed — zij volgen de animatieformaatinstelling.",
+  "video_nav_episode": "Episode $current / $total",
+  "video_nav_time_left": "$time left",
   "video_next_episode": "Volgende aflevering",
   "video_ocr_frame_web_unsupported": "Tekstherkenning op het scherm is niet beschikbaar voor websitevideo's",
   "video_online_download_all": "Alles downloaden",

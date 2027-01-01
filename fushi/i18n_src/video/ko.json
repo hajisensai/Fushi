@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
   "video_mining_still_format": "동영상 카드 스크린샷 형식",
   "video_mining_still_format_hint": "카드 이미지가 정지 스크린샷일 때 사용되는 인코딩. JPG가 훨씬 작고, PNG는 무손실이지만 몇 배 더 큽니다. 애니메이션 표지는 영향 없음 — 애니메이션 형식 설정을 따릅니다.",
+  "video_nav_episode": "Episode $current / $total",
+  "video_nav_time_left": "$time left",
   "video_next_episode": "다음 에피소드",
   "video_ocr_frame_web_unsupported": "사이트 비디오에서는 화면 텍스트 인식을 사용할 수 없습니다",
   "video_online_download_all": "모두 다운로드",

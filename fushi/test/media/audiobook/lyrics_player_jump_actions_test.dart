@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
-import 'package:fushi/src/reader/reader_navigation_widgets.dart';
+import 'package:fushi/src/reader/reader_navigation_hero.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import '../../helpers/shortcut_scope.dart';
@@ -223,10 +223,9 @@ void main() {
         withShortcutScope(
           MaterialApp(
             home: Scaffold(
-              body: ReaderNavProgressHero(
+              body: ReaderNavigationHero(
+                title: '第三章',
                 fraction: 0.4,
-                chapter: '第三章',
-                fallbackTitle: '阅读进度',
                 jumpMarks: m,
               ),
             ),

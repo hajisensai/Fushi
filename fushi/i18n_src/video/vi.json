@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
   "video_mining_still_format": "Định dạng ảnh chụp thẻ video",
   "video_mining_still_format_hint": "Mã hóa được sử dụng khi ảnh thẻ là ảnh chụp tĩnh. JPG nhỏ hơn nhiều; PNG không mất dữ liệu nhưng lớn gấp nhiều lần. Bìa hoạt hình không bị ảnh hưởng — chúng theo cài đặt định dạng hoạt hình.",
+  "video_nav_episode": "Episode $current / $total",
+  "video_nav_time_left": "$time left",
   "video_next_episode": "Tập sau",
   "video_ocr_frame_web_unsupported": "Không thể nhận dạng chữ trên màn hình với video trên trang web",
   "video_online_download_all": "Tải tất cả",

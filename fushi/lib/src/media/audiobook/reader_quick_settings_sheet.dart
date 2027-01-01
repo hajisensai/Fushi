@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fushi/src/settings/lookup_popup_preview_row.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
@@ -35,6 +36,7 @@ import 'package:fushi/src/reader/favorite_highlight_color_dot.dart';
 import 'package:fushi/src/reader/highlight_stroke_preview.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
+import 'package:fushi/src/reader/reader_navigation_hero.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
@@ -68,6 +70,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_color.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -122,6 +125,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.readerCharOffset,
     required this.ref,
     this.pageProgress,
+    this.chapterCharProgress,
     this.onThemeChanged,
     this.favoriteSentences = const [],
     this.favoritePositionLabel,
@@ -138,6 +142,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.onEditBookmark,
     this.onJumpToBookmark,
     this.bookmarkChapterLabel,
+    this.bookmarkPositionLabel,
     this.showMediaNotification = true,
     this.onToggleMediaNotification,
     this.showFloatingLyric = false,
@@ -200,6 +205,9 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   final int? readerCharOffset;
   final (int current, int total)? pageProgress;
 
+  /// 本章已读字数 / 总字数；目录当前章那一行的行尾百分比。null = 还没算出来。
+  final (int current, int total)? chapterCharProgress;
+
   /// 跳到目录条目。[fragment] 是该条目的章内锚（[TtuTocEntry.fragment]），
   /// 同一 spine 章下的多个目录项只有它能区分，为 null 时就是跳到章首。
   final Future<void> Function(int sectionIndex, String? fragment) onJumpSection;
@@ -255,6 +263,10 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
 
   /// 书签行标题（章节名，按阅读器的目录反查）；null 时用书签存的 [Bookmark.label]。
   final String Function(Bookmark bookmark)? bookmarkChapterLabel;
+
+  /// 书签行「在全书哪里」（如 `55.9%`），与 [favoritePositionLabel] 同一口径；返回
+  /// null 时该行不显示。
+  final String? Function(Bookmark bookmark)? bookmarkPositionLabel;
   final bool showMediaNotification;
   final VoidCallback? onToggleMediaNotification;
   final bool showFloatingLyric;
@@ -840,7 +852,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     _ReaderNavTab.search => t.reader_nav_tab_search,
   };
 
-  /// 「导航」侧板（宽窗贴左 / 窄窗底部 sheet）：页头下固定「阅读进度」卡 + 分页
+  /// 「导航」侧板（宽窗贴左 / 窄窗底部 sheet）：页头下固定色块 + 分页
   /// 标签（目录 / 收藏 / 搜索），每页各自滚动。目录打开即滚到当前章那一行；当前章
   /// 整行高亮（[_InBookTocRow]）；搜索结果带命中前后文（[_InBookSearchResultRow]）。
   Widget _buildNavigationSideSheet(BuildContext context, ThemeData theme) {
@@ -912,11 +924,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   duration: fushiMotionDuration(context, FushiMotion.medium),
                   curve: FushiMotion.release,
                   alignment: Alignment.topCenter,
-                  child: _buildNavProgressCard(
-                    context,
-                    theme,
-                    compact: compact,
-                  ),
+                  child: _buildNavProgressCard(context, compact: compact),
                 ),
               ),
               if (_buildJumpHistoryEntry(context) case final Widget entry)
@@ -990,23 +998,22 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         SizedBox(
           key: const ValueKey<String>('fushi_nav_favorites_segments'),
           width: double.infinity,
-          child: adaptiveSegmentedButton<_ReaderFavoritesSegment>(
-            context: context,
-            segments: <ButtonSegment<_ReaderFavoritesSegment>>[
-              ButtonSegment<_ReaderFavoritesSegment>(
+          child: ReaderPanelTabs<_ReaderFavoritesSegment>(
+            padding: EdgeInsets.zero,
+            showIcons: false,
+            tabs: <ReaderPanelTab<_ReaderFavoritesSegment>>[
+              ReaderPanelTab<_ReaderFavoritesSegment>(
                 value: _ReaderFavoritesSegment.bookmarks,
-                label: Text(t.reader_nav_segment_bookmarks),
+                label: t.reader_nav_segment_bookmarks,
               ),
-              ButtonSegment<_ReaderFavoritesSegment>(
+              ReaderPanelTab<_ReaderFavoritesSegment>(
                 value: _ReaderFavoritesSegment.favorites,
-                label: Text(t.reader_nav_segment_favorites),
+                label: t.reader_nav_segment_favorites,
               ),
             ],
-            selected: <_ReaderFavoritesSegment>{_favoritesSegment},
-            onSelectionChanged: (Set<_ReaderFavoritesSegment> v) {
-              if (v.isEmpty) return;
-              setState(() => _favoritesSegment = v.first);
-            },
+            selected: _favoritesSegment,
+            onChanged: (_ReaderFavoritesSegment v) =>
+                setState(() => _favoritesSegment = v),
           ),
         ),
         SizedBox(height: tokens.spacing.gap + tokens.spacing.gap / 2),
@@ -1058,18 +1065,21 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool onPage = _currentPageBookmark != null;
     final DateFormat fmt = DateFormat('MM/dd HH:mm');
-    final Widget toggle = FushiFilledButton.tonalIcon(
+    final Widget toggle = FushiListItem(
       key: const ValueKey<String>('fushi_nav_bookmark_toggle'),
-      onPressed: _bookmarkBusy
+      onTap: _bookmarkBusy
           ? null
           : () => unawaited(_toggleCurrentPageBookmark()),
-      icon: FushiIcon(
+      leading: FushiIcon(
         onPage
             ? FushiIcons.filled(FushiIcons.bookmark)
             : FushiIcons.bookmarkAdd,
-        size: 18,
+        size: 22,
       ),
-      label: Text(onPage ? t.reader_bookmark_remove : t.reader_bookmark_add),
+      title: Text(
+        onPage ? t.reader_bookmark_remove : t.reader_nav_bookmark_add_here,
+      ),
+      titleMaxLines: 2,
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1087,35 +1097,41 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             ),
           )
         else
-          for (final (int i, Bookmark bookmark) in _bookmarks.indexed)
-            Padding(
-              padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-              child: FushiStaggeredEntrance(
-                index: i + 1,
-                child: _InBookBookmarkRow(
-                  key: ValueKey<String>(
-                    'in_book_bookmark_${bookmark.id ?? bookmark.createdAt.millisecondsSinceEpoch}',
+          ReaderPanelCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final (int i, Bookmark bookmark) in _bookmarks.indexed)
+                  FushiStaggeredEntrance(
+                    index: i + 1,
+                    child: _InBookBookmarkRow(
+                      key: ValueKey<String>(
+                        'in_book_bookmark_${bookmark.id ?? bookmark.createdAt.millisecondsSinceEpoch}',
+                      ),
+                      title: _bookmarkTitle(bookmark),
+                      note: bookmark.note,
+                      meta: _bookmarkMetaLabel(bookmark, fmt),
+                      position: widget.bookmarkPositionLabel?.call(bookmark),
+                      // 正文批注不走书签编辑（它的内容整段在 label 里，见
+                      // [isReaderAnnotation]）。
+                      onEdit:
+                          widget.onEditBookmark == null ||
+                              isReaderAnnotation(bookmark.label)
+                          ? null
+                          : () => unawaited(_editBookmark(bookmark)),
+                      onJump: widget.onJumpToBookmark == null
+                          ? null
+                          : () async {
+                              Navigator.of(context).pop();
+                              await widget.onJumpToBookmark?.call(bookmark);
+                            },
+                      onDelete: () => unawaited(_deleteBookmark(bookmark)),
+                    ),
                   ),
-                  title: _bookmarkTitle(bookmark),
-                  note: bookmark.note,
-                  meta: _bookmarkMetaLabel(bookmark, fmt),
-                  // 正文批注不走书签编辑（它的内容整段在 label 里，见
-                  // [isReaderAnnotation]）。
-                  onEdit:
-                      widget.onEditBookmark == null ||
-                          isReaderAnnotation(bookmark.label)
-                      ? null
-                      : () => unawaited(_editBookmark(bookmark)),
-                  onJump: widget.onJumpToBookmark == null
-                      ? null
-                      : () async {
-                          Navigator.of(context).pop();
-                          await widget.onJumpToBookmark?.call(bookmark);
-                        },
-                  onDelete: () => unawaited(_deleteBookmark(bookmark)),
-                ),
-              ),
+              ],
             ),
+          ),
       ],
     );
   }
@@ -1151,34 +1167,20 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 歌词模式：搜索页搜的是字幕（音频 cue），不是正文。
   bool get _cueSearchActive => widget.lyricsCueSearch != null;
 
-  /// 搜索页：书内搜索（结果带上下文）+ 按字数跳转；歌词模式下是字幕搜索。还没搜
-  /// 过时给一句用法提示。
+  /// 搜索页：书内搜索（结果带上下文）+ 按字数跳转；歌词模式下是字幕搜索。用法
+  /// 写在输入框的提示里，不再另放空态图。
   Widget _buildNavSearchPage(ThemeData theme) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool canSearch =
         _cueSearchActive ||
         (widget.epubBook != null && widget.onSearchJump != null);
-    final bool hasResults = _cueSearchActive
-        ? _cueSearchResult.hits.isNotEmpty
-        : _searchResults.isNotEmpty;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (canSearch) _buildSearchSection(theme),
-        if (canSearch &&
-            !_isSearching &&
-            !hasResults &&
-            !_searchFailed &&
-            _searchController.text.trim().isEmpty)
-          ReaderPanelEmpty(
-            icon: FushiIcons.manageSearch,
-            message: _cueSearchActive
-                ? t.lyrics_search_empty_hint
-                : t.reader_nav_search_empty_hint,
-          ),
         if (widget.onJumpToCharOffset != null) ...<Widget>[
-          SizedBox(height: tokens.spacing.gap * 2),
+          SizedBox(height: tokens.spacing.gap),
           _buildCharJumpSection(theme),
         ],
       ],
@@ -1194,54 +1196,73 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     return ReaderPanelEmpty(icon: icon, message: message);
   }
 
-  /// 导航页头下的「阅读进度」hero（[ReaderNavProgressHero]）：当前章名 + 全书
-  /// 百分比 + 波浪全书进度条 + 章 / 页 / 字数读数（有声书在场时加一行音频进度）。
-  /// [compact] = 矮面板单行档。
-  Widget _buildNavProgressCard(
-    BuildContext context,
-    ThemeData theme, {
-    bool compact = false,
-  }) {
+  /// 导航页头下的色块：封面、章名、第几章 · 第几页、全书百分比，读数行是字数与音频
+  /// 时间。缺哪项就不画哪项；章名缺失时标题用「阅读进度」。[compact] = 矮面板单行档。
+  Widget _buildNavProgressCard(BuildContext context, {bool compact = false}) {
     final (int, int)? rp = widget.readerProgress;
     final (int, int)? cp = widget.charProgress;
     final (int, int)? pp = widget.pageProgress;
     final double? fraction = cp != null && cp.$2 > 0
-        ? (cp.$1 / cp.$2).clamp(0.0, 1.0)
+        ? cp.$1 / cp.$2
         : rp != null && rp.$2 > 0
-        ? ((rp.$1 + 1) / rp.$2).clamp(0.0, 1.0)
+        ? (rp.$1 + 1) / rp.$2
         : null;
-    final String? chapter = widget.chapterLabel?.trim();
-    final NumberFormat count = NumberFormat.decimalPattern();
-    // 百分比只出现一个（hero 大数字）；读数行只报位置，不再重复百分比。
-    final List<String> readouts = <String>[
+    final String chapter = widget.chapterLabel?.trim() ?? '';
+    final AudiobookPlayerController? ctrl = widget.controller;
+    final String position = <String>[
       if (rp != null && rp.$2 > 0)
         t.reader_nav_progress_chapter(current: rp.$1 + 1, total: rp.$2),
       if (pp != null && pp.$2 > 0)
         t.page_progress(current: pp.$1, total: pp.$2),
-      if (cp != null && cp.$2 > 0)
-        t.reader_nav_progress_chars(
-          current: count.format(cp.$1),
-          total: count.format(cp.$2),
-        ),
-    ];
-    final AudiobookPlayerController? ctrl = widget.controller;
+    ].join(' · ');
     if (fraction == null &&
-        (chapter == null || chapter.isEmpty) &&
-        readouts.isEmpty &&
+        chapter.isEmpty &&
+        position.isEmpty &&
         ctrl == null) {
       return const SizedBox.shrink();
     }
+    final NumberFormat count = NumberFormat.decimalPattern();
+    final String? cover = widget.coverPath;
     return widget._nsfwScope(
-      ReaderNavProgressHero(
+      ReaderNavigationHero(
+        title: chapter.isEmpty ? t.reading_progress : chapter,
+        subtitle: position,
+        cover: cover == null
+            ? null
+            : Image(
+                image: resizedFileImage(File(cover), width: 160),
+                fit: BoxFit.cover,
+                errorBuilder: (BuildContext context, _, __) => ColoredBox(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                ),
+              ),
         fraction: fraction,
-        chapter: chapter,
-        fallbackTitle: t.reading_progress,
-        caption: t.reader_nav_progress_book,
-        readouts: readouts,
-        coverPath: widget.coverPath,
-        compact: compact,
-        footer: ctrl == null ? null : _buildAudioProgressLine(theme, ctrl),
+        percentDecimals: 1,
         jumpMarks: widget.bookJumpMarks?.call(),
+        compact: compact,
+        footer: <Widget>[
+          if (cp != null && cp.$2 > 0)
+            Text(
+              t.reader_nav_progress_chars(
+                current: count.format(cp.$1),
+                total: count.format(cp.$2),
+              ),
+            ),
+          if (ctrl != null)
+            ListenableBuilder(
+              listenable: ctrl,
+              builder: (BuildContext context, _) => Text(
+                t.reader_nav_progress_audio(
+                  // 汇点：导航色块里的音频时间显示。
+                  position: FushiTimeFormat.clock(
+                    Duration(milliseconds: ctrl.globalPosition.sinkMs),
+                  ),
+                  duration: FushiTimeFormat.clock(ctrl.totalDuration),
+                ),
+                key: const ValueKey<String>('reader_nav_progress_audio'),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2024,57 +2045,85 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
             t.book_search,
             padding: EdgeInsets.only(bottom: tokens.spacing.gap),
           ),
-        Row(
-          children: [
-            Expanded(
-              child: FushiTextField(
-                controller: _searchController,
-                autofocus: widget.autofocusSearch,
-                hintText: t.book_search_hint,
-                prefixIcon: navPanel
-                    ? FushiIcon(
-                        FushiIcons.search,
-                        size: 20,
-                        color: fushiNeutralSecondaryForeground(context),
-                      )
-                    : null,
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: tokens.spacing.rowHorizontal,
-                  vertical: tokens.spacing.rowVertical,
-                ),
-                style: theme.textTheme.bodyLarge,
-                onSubmitted: (_) => _doSearch(),
-              ),
+        if (navPanel)
+          FushiTextField(
+            controller: _searchController,
+            autofocus: widget.autofocusSearch,
+            hintText: _cueSearchActive
+                ? t.lyrics_search_empty_hint
+                : t.reader_nav_search_hint,
+            textInputAction: TextInputAction.search,
+            prefixIcon: FushiIcon(
+              FushiIcons.search,
+              size: 20,
+              color: fushiNeutralSecondaryForeground(context),
             ),
-            SizedBox(width: tokens.spacing.gap),
-            SizedBox.square(
-              dimension: 48,
-              child: Center(
-                child: _isSearching
-                    ? SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: adaptiveIndicator(
-                          context: context,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : FushiIconButton(
-                        icon: FushiIcons.forward,
-                        size: 22,
-                        // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
-                        // Apple：强调色实心圆。
-                        backgroundColor: FushiRoleColors.of(context).accent,
-                        enabledColor: FushiRoleColors.of(context).onAccent,
-                        shapeBorder: fushiFieldActionShape(context),
-                        padding: EdgeInsets.all(tokens.spacing.gap + 4),
-                        tooltip: t.search,
-                        onTap: _doSearch,
+            suffixIcon: _isSearching
+                ? Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: SizedBox.square(
+                      dimension: 20,
+                      child: adaptiveIndicator(
+                        context: context,
+                        strokeWidth: 2,
                       ),
+                    ),
+                  )
+                : FushiIconButton(
+                    icon: FushiIcons.forward,
+                    size: 20,
+                    padTouchTarget: true,
+                    tooltip: t.search,
+                    onTap: _doSearch,
+                  ),
+            style: theme.textTheme.bodyLarge,
+            onSubmitted: (_) => _doSearch(),
+          )
+        else
+          Row(
+            children: [
+              Expanded(
+                child: FushiTextField(
+                  controller: _searchController,
+                  autofocus: widget.autofocusSearch,
+                  hintText: t.book_search_hint,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: tokens.spacing.rowHorizontal,
+                    vertical: tokens.spacing.rowVertical,
+                  ),
+                  style: theme.textTheme.bodyLarge,
+                  onSubmitted: (_) => _doSearch(),
+                ),
               ),
-            ),
-          ],
-        ),
+              SizedBox(width: tokens.spacing.gap),
+              SizedBox.square(
+                dimension: 48,
+                child: Center(
+                  child: _isSearching
+                      ? SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: adaptiveIndicator(
+                            context: context,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : FushiIconButton(
+                          icon: FushiIcons.forward,
+                          size: 22,
+                          // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
+                          // Apple：强调色实心圆。
+                          backgroundColor: FushiRoleColors.of(context).accent,
+                          enabledColor: FushiRoleColors.of(context).onAccent,
+                          shapeBorder: fushiFieldActionShape(context),
+                          padding: EdgeInsets.all(tokens.spacing.gap + 4),
+                          tooltip: t.search,
+                          onTap: _doSearch,
+                        ),
+                ),
+              ),
+            ],
+          ),
         if (_cueSearchActive && _cueSearchResult.hits.isNotEmpty)
           ..._buildCueSearchResults(theme, navPanel: navPanel)
         else if (!_cueSearchActive && _searchResults.isNotEmpty) ...[
@@ -2229,22 +2278,11 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         widget.presentation ==
         ReaderQuickSettingsPresentation.sideSheetNavigation;
     final NumberFormat count = NumberFormat.decimalPattern();
-
-    final Widget body = Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (navPanel)
-          ReaderPanelSectionLabel(
-            t.jump_to_char,
-            trailing: hasProgress
-                ? Text(
-                    t.reader_nav_progress_chars(
-                      current: count.format(current),
-                      total: count.format(total),
-                    ),
-                  )
-                : null,
-          )
+          ReaderPanelSectionLabel(t.jump_to_char)
         else ...[
           SettingsSectionHeader(
             t.jump_to_char,
@@ -2265,7 +2303,13 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
               child: FushiTextField(
                 controller: _charJumpController,
                 keyboardType: TextInputType.number,
-                hintText: t.jump_to_char_hint,
+                // 导航侧板：现在读到第几字写在框里，总字数写在框尾。
+                hintText: navPanel && hasProgress
+                    ? count.format(current)
+                    : t.jump_to_char_hint,
+                suffixIcon: navPanel && hasProgress
+                    ? _charJumpTotal(theme, count.format(total))
+                    : null,
                 contentPadding: EdgeInsets.symmetric(
                   horizontal: tokens.spacing.rowHorizontal,
                   vertical: tokens.spacing.rowVertical,
@@ -2283,7 +2327,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   size: 22,
                   backgroundColor: theme.colorScheme.secondaryContainer,
                   enabledColor: theme.colorScheme.onSecondaryContainer,
-                  shapeBorder: fushiFieldActionShape(context),
+                  shapeBorder: navPanel
+                      ? const CircleBorder()
+                      : fushiFieldActionShape(context),
                   padding: EdgeInsets.all(tokens.spacing.gap + 4),
                   tooltip: t.jump_to_char,
                   onTap: () => _doCharJump(context),
@@ -2294,19 +2340,26 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         ),
       ],
     );
-    if (!navPanel) return body;
-    // 导航侧板：按字数跳转收进一张内卡，和上面的搜索结果分开。
-    return ReaderPanelCard(
-      key: const ValueKey<String>('reader_nav_char_jump_card'),
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.gap + 4,
-        tokens.spacing.gap + 4,
-        tokens.spacing.gap,
-        tokens.spacing.gap + 4,
-      ),
-      child: body,
-    );
   }
+
+  /// 框尾的「/ 总字数」。不用 `suffixText`：输入框空着且没聚焦时 Material 会把它藏掉。
+  /// 系统大字号下缩进上限宽度，给输入留出位置。
+  Widget _charJumpTotal(ThemeData theme, String total) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 150),
+    child: Padding(
+      padding: const EdgeInsetsDirectional.only(start: 4, end: 14),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerEnd,
+        child: Text(
+          t.reader_nav_chars_total(total: total),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: fushiNeutralSecondaryForeground(context),
+          ),
+        ),
+      ),
+    ),
+  );
 
   void _doCharJump(BuildContext context) {
     final String text = _charJumpController.text.trim();
@@ -2430,6 +2483,19 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
+  /// 当前章读到哪（`92%`）：按本章字数，字数还没算出来时按章内页码；都没有就不显示。
+  String? get _currentChapterPercent {
+    for (final (int, int)? p in <(int, int)?>[
+      widget.chapterCharProgress,
+      widget.pageProgress,
+    ]) {
+      if (p != null && p.$2 > 0) {
+        return '${(p.$1 / p.$2 * 100).clamp(0, 100).round()}%';
+      }
+    }
+    return null;
+  }
+
   Widget _buildCurrentTocSection(BuildContext context, ThemeData theme) {
     final List<TtuTocEntry> toc = widget.toc;
     // BUG-2545：目录是 spine 的**稀疏**映射（同一章横跨多个 xhtml 只有头一个进
@@ -2492,6 +2558,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                 : i < currentRow
                 ? ReaderTocRowState.read
                 : ReaderTocRowState.unread,
+            progress: i == currentRow ? _currentChapterPercent : null,
             foldable: hasFoldableChildren(i),
             expanded: hasFoldableChildren(i) && isExpanded(i),
             onToggleExpanded: hasFoldableChildren(i)
@@ -3409,6 +3476,7 @@ class _InBookTocRow extends StatelessWidget {
     required this.entry,
     this.level = 0,
     this.state = ReaderTocRowState.unread,
+    this.progress,
     this.onTap,
     this.foldable = false,
     this.expanded = false,
@@ -3420,6 +3488,9 @@ class _InBookTocRow extends StatelessWidget {
   /// 层级（0 = 顶层），见 [readerTocHierarchy]。
   final int level;
   final ReaderTocRowState state;
+
+  /// 当前章的章内进度。
+  final String? progress;
   final VoidCallback? onTap;
 
   /// 有子节可折叠时，行尾给一个展开 / 收起箭头（旋转动画）。
@@ -3429,7 +3500,7 @@ class _InBookTocRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 视觉见 [ReaderTocRow]：层级缩进 + 引导线、当前章色块 + M3E 形状图标、
+    // 视觉见 [ReaderTocRow]：层级缩进 + 引导线、当前章整行色块 + 章内进度、
     // 已读淡化；章节名最多 [ReaderTocRow.titleMaxLines] 行（TODO-1055）。
     return ReaderTocRow(
       title: entry.label.isEmpty ? t.untitled_chapter : entry.label,
@@ -3439,6 +3510,7 @@ class _InBookTocRow extends StatelessWidget {
       foldable: foldable,
       expanded: expanded,
       onToggleExpanded: onToggleExpanded,
+      trailing: progress,
       foldKey: ValueKey<String>('fushi_toc_fold_${entry.label}'),
       onTap: onTap,
     );
@@ -3619,14 +3691,15 @@ class _InBookFavoriteRow extends StatelessWidget {
   }
 }
 
-/// 书签行：引文卡（正文 = 标题，下接备注，元信息 = 页码 · 时间）；整卡点击跳转，右下
-/// 编辑 / 删除。
+/// 书签行：标题，下接备注与「页码 · 时间」，行尾是全书位置与编辑 / 删除；整行点击
+/// 跳转。备注是用户写的内容，全文显示。
 class _InBookBookmarkRow extends StatelessWidget {
   const _InBookBookmarkRow({
     required this.title,
     required this.meta,
     required this.onDelete,
     this.note,
+    this.position,
     this.onEdit,
     this.onJump,
     super.key,
@@ -3635,37 +3708,52 @@ class _InBookBookmarkRow extends StatelessWidget {
   final String title;
   final String? note;
   final String meta;
+
+  /// 在全书哪里（`55.9%`）；null = 算不出来，不显示。
+  final String? position;
   final VoidCallback? onEdit;
   final VoidCallback? onJump;
   final VoidCallback onDelete;
 
+  /// 备注不截断：只是个不会碰到的上限（[Text] 的 null 会回落到行组件的两行）。
+  static const int _noteMaxLines = 1000;
+
   @override
   Widget build(BuildContext context) {
-    return ReaderQuoteCard(
-      text: title,
-      maxLines: isReaderAnnotation(title) ? null : 2,
-      note: note,
-      meta: meta,
+    final String noteText = note?.trim() ?? '';
+    return FushiListItem(
       onTap: onJump,
-      focusIdPrefix: 'reader-bookmark',
-      actions: <Widget>[
-        if (onEdit != null) ...<Widget>[
-          _InBookIconButton(
-            materialIcon: FushiIcons.edit,
-            cupertinoIcon: CupertinoIcons.pencil,
-            tooltip: t.reader_bookmark_edit,
-            onPressed: onEdit!,
-          ),
-          SizedBox(width: FushiDesignTokens.of(context).spacing.gap),
+      title: Text(title),
+      titleMaxLines: isReaderAnnotation(title) ? null : 2,
+      subtitle: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (noteText.isNotEmpty) Text(noteText, maxLines: _noteMaxLines),
+          Text(meta),
         ],
-        _InBookIconButton(
-          materialIcon: FushiIcons.delete,
-          cupertinoIcon: CupertinoIcons.delete,
-          tooltip: t.reader_bookmark_delete,
-          destructive: true,
-          onPressed: onDelete,
-        ),
-      ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (position case final String label)
+            Text(label, style: Theme.of(context).textTheme.labelMedium),
+          if (onEdit case final VoidCallback edit)
+            _InBookIconButton(
+              materialIcon: FushiIcons.edit,
+              cupertinoIcon: CupertinoIcons.pencil,
+              tooltip: t.reader_bookmark_edit,
+              onPressed: edit,
+            ),
+          _InBookIconButton(
+            materialIcon: FushiIcons.delete,
+            cupertinoIcon: CupertinoIcons.delete,
+            tooltip: t.reader_bookmark_delete,
+            destructive: true,
+            onPressed: onDelete,
+          ),
+        ],
+      ),
     );
   }
 }

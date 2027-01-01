@@ -43,7 +43,7 @@ void main() {
       expect(find.text('Chapter 01'), findsOneWidget);
       expect(find.text('Chapter 02'), findsOneWidget);
       expect(find.text('Chapter 03'), findsOneWidget);
-      // 时间戳子标题：第二章 5:00、第三章 10:00。
+      // 行尾时间：第二章 5:00、第三章 10:00。
       expect(find.text('5:00'), findsOneWidget);
       expect(find.text('10:00'), findsOneWidget);
 
@@ -53,51 +53,47 @@ void main() {
     },
   );
 
-  testWidgets('highlights the current chapter with a play_arrow trailing icon '
-      '(TODO-424)', (WidgetTester tester) async {
-    final VideoPlayerController controller = VideoPlayerController();
-    addTearDown(controller.dispose);
-    controller.debugSetChaptersForTesting(<VideoChapter>[
-      const VideoChapter(index: 0, title: 'Intro', start: Duration.zero),
-      const VideoChapter(
-        index: 1,
-        title: 'Body',
-        start: Duration(seconds: 120),
-      ),
-    ]);
-
-    await tester.pumpWidget(
-      wrap(
-        VideoChapterPanel(
-          controller: controller,
-          currentIndex: 1,
-          colorScheme: const ColorScheme.light(),
-          emptyHint: 'No chapters',
-          onTapChapter: (_) {},
+  testWidgets(
+    'highlights the current chapter row without icons or index badges '
+    '(TODO-424)',
+    (WidgetTester tester) async {
+      final VideoPlayerController controller = VideoPlayerController();
+      addTearDown(controller.dispose);
+      controller.debugSetChaptersForTesting(<VideoChapter>[
+        const VideoChapter(index: 0, title: 'Intro', start: Duration.zero),
+        const VideoChapter(
+          index: 1,
+          title: 'Body',
+          start: Duration(seconds: 120),
         ),
-      ),
-    );
+      ]);
 
-    // BUG-1425：行骨架已从裸 ListTile 收口到共享 FushiListItem，祖先按新组件找。
-    expect(find.byType(ListTile), findsNothing);
-    // 仅当前章（Body, index 1）有 play_arrow trailing 标记。
-    final Finder bodyTile = find.ancestor(
-      of: find.text('Body'),
-      matching: find.byType(FushiListItem),
-    );
-    expect(
-      find.descendant(of: bodyTile, matching: find.byIcon(Icons.play_arrow)),
-      findsOneWidget,
-    );
-    final Finder introTile = find.ancestor(
-      of: find.text('Intro'),
-      matching: find.byType(FushiListItem),
-    );
-    expect(
-      find.descendant(of: introTile, matching: find.byIcon(Icons.play_arrow)),
-      findsNothing,
-    );
-  });
+      await tester.pumpWidget(
+        wrap(
+          VideoChapterPanel(
+            controller: controller,
+            currentIndex: 1,
+            colorScheme: const ColorScheme.light(),
+            emptyHint: 'No chapters',
+            onTapChapter: (_) {},
+          ),
+        ),
+      );
+
+      // BUG-1425：行骨架已从裸 ListTile 收口到共享 FushiListItem，祖先按新组件找。
+      expect(find.byType(ListTile), findsNothing);
+      FushiListItem row(String title) => tester.widget<FushiListItem>(
+        find.ancestor(
+          of: find.text(title),
+          matching: find.byType(FushiListItem),
+        ),
+      );
+      expect(row('Body').selected, isTrue);
+      expect(row('Intro').selected, isFalse);
+      expect(row('Body').leading, isNull);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+    },
+  );
 
   testWidgets('blank chapter title falls back to localized 「章节 N」 (TODO-424)', (
     WidgetTester tester,

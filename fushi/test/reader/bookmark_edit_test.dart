@@ -155,23 +155,25 @@ void main() {
             theme: apple ? _appleTheme() : null,
             home: Scaffold(
               body: Builder(
-                builder: (BuildContext context) => MangaBookmarkPanel(
-                  load: () async => <Bookmark>[current],
-                  onScreen: (_) => null,
-                  toggleCurrent: (_) async {},
-                  onDelete: (_) async {},
-                  onEdit: (Bookmark b) async {
-                    final BookmarkTextEdit? edit = await showBookmarkEditDialog(
-                      context: context,
-                      bookmark: b,
-                      autoTitle: mangaBookmarkTitle(b),
-                    );
-                    if (edit != null) current = _applied(b, edit);
-                  },
+                builder: (BuildContext context) => MangaBookmarkPane(
+                  actions: MangaBookmarkPaneActions(
+                    load: () async => <Bookmark>[current],
+                    onScreen: (_) => null,
+                    toggleCurrent: (_) async {},
+                    onDelete: (_) async {},
+                    onEdit: (Bookmark b) async {
+                      final BookmarkTextEdit? edit =
+                          await showBookmarkEditDialog(
+                            context: context,
+                            bookmark: b,
+                            autoTitle: mangaBookmarkTitle(b),
+                          );
+                      if (edit != null) current = _applied(b, edit);
+                    },
+                    titleOf: mangaBookmarkTitle,
+                    thumbnailOf: (_) => null,
+                  ),
                   onSelect: (_) => selected++,
-                  onClose: () {},
-                  titleOf: mangaBookmarkTitle,
-                  thumbnailOf: (_) => null,
                 ),
               ),
             ),

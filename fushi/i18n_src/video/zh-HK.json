@@ -580,6 +580,8 @@
   "video_mining_screenshot_subtitles_hint": "在靜態截圖上疊加選中的主副字幕。圖形字幕僅支援製卡時的目前畫面，不影響動圖和影片片段。",
   "video_mining_still_format": "影片卡片截圖格式",
   "video_mining_still_format_hint": "選「製卡時截圖」或「字幕開頭截圖」時那張圖用什麼編碼。JPG 體積小得多；PNG 無損但大好幾倍。動圖封面不受影響，它跟隨「動圖格式」那一項。",
+  "video_nav_episode": "第 $current / $total 集",
+  "video_nav_time_left": "还剩 $time",
   "video_next_episode": "下一集",
   "video_ocr_frame_web_unsupported": "網頁站點影片不支援識別畫面文字",
   "video_online_download_all": "全部下載",

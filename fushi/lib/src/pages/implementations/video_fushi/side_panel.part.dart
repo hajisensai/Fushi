@@ -18,7 +18,7 @@ part of '../video_fushi_page.dart';
 ///
 /// The `_videoSidePanel` notifier, the `_VideoSidePanelState`/`_VideoSidePanelKind`
 /// types, the per-kind child builders (`_buildSpeedSidePanel`,
-/// `_buildVideoQuickSettingsSheet`, `_buildChapterSidePanel`), the controls/rail
+/// `_buildVideoQuickSettingsSheet`, `_buildNavigationSidePanel`), the controls/rail
 /// collaborators (`_clearRailHover`, `_hideVideoControlEditOverlay`,
 /// `_hideControlPopover`, `_markControlsVisible`, `_pokeControlsVisible`,
 /// `_focusOwnership`), the `_subtitleListVisible` /
@@ -91,7 +91,7 @@ extension _VideoSidePanel on _VideoFushiPageState {
       case _VideoSidePanelKind.audio:
         return t.video_settings_cat_audio;
       case _VideoSidePanelKind.chapters:
-        return t.video_chapters;
+        return t.section_navigation;
       case _VideoSidePanelKind.quality:
         return t.video_quality;
       case _VideoSidePanelKind.danmakuMatch:
@@ -170,7 +170,7 @@ extension _VideoSidePanel on _VideoFushiPageState {
           ],
         );
       case _VideoSidePanelKind.chapters:
-        return _buildChapterSidePanel(controller);
+        return _buildNavigationSidePanel(controller);
       case _VideoSidePanelKind.quality:
         return _buildQualitySidePanel(controller);
       case _VideoSidePanelKind.danmakuMatch:
@@ -295,7 +295,10 @@ extension _VideoSidePanel on _VideoFushiPageState {
     final Widget panel = VideoTranslucentSidePanel(
       key: member ? const ValueKey<String>('video-switchable-panel') : null,
       title: headerless ? null : _videoSidePanelTitle(kind),
-      icon: _videoSidePanelIcon(kind),
+      // 导航面板的标题不带图标徽标（与阅读器 / 音乐的导航面板一致）。
+      icon: kind == _VideoSidePanelKind.chapters
+          ? null
+          : _videoSidePanelIcon(kind),
       width: _videoSidePanelWidth(kind),
       alignment: panelState.alignment,
       // 切换条成员手机竖屏都改贴底面板（与阅读器设置面板同一判据）。

@@ -113,7 +113,7 @@ void main() {
     source: const MusicPlaySource.album('al', title: 'Blue Letter'),
   );
 
-  testWidgets('顶部：曲数 · 总时长 · 来源；当前曲高亮，后面是接下来的曲目', (WidgetTester tester) async {
+  testWidgets('色块是当前曲；曲数 · 总时长 · 来源；后面是接下来的曲目', (WidgetTester tester) async {
     await start('abcd', startIndex: 1);
     await engine.playNext(<MusicPlayItem>[_item('x')]);
     await pumpPanel(tester);
@@ -135,6 +135,24 @@ void main() {
       ),
       findsOneWidget,
     );
+    // 色块：歌手、进度条、两端时间；没有百分比，也不再另列「正在播放」一行。
+    final Finder hero = find.byKey(
+      const ValueKey<String>('music_queue_current'),
+    );
+    Finder inHero(Finder f) => find.descendant(of: hero, matching: f);
+    expect(inHero(find.text('Singer')), findsOneWidget);
+    expect(inHero(find.text('0:00')), findsOneWidget);
+    expect(inHero(find.text('-10:00')), findsOneWidget);
+    expect(
+      inHero(find.byKey(const ValueKey<String>('reader_nav_progress_bar'))),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('reader_nav_progress_percent')),
+      findsNothing,
+    );
+    expect(find.text(t.music_now_playing), findsNothing);
+    expect(find.text(t.music_queue_up_next), findsOneWidget);
     // 当前曲之前的（已播过的 a）不列出。
     expect(_row('a'), findsNothing);
     expect(_row('x'), findsOneWidget);
