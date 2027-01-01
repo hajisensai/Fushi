@@ -934,15 +934,16 @@ class SonnetPainter extends CustomPainter {
   /// 胶片颗粒：按帧换种子的稀疏亮 / 暗点。
   void _paintGrain(Canvas canvas, Size size, int timeMs) {
     final double g = settings.postProcessGrain;
-    final int count = math.min(
-      6000,
-      (size.width * size.height / 900 * g).round(),
+    // 亮点、暗点各多少个。drawRawPoints 收的是 (x, y) 交错的坐标，长度必须是偶数，所以先定点数再乘 2。
+    final int points = math.min(
+      3000,
+      (size.width * size.height / 1800 * g).round(),
     );
-    if (count <= 0) return;
+    if (points <= 0) return;
     final SonnetRng rng = SonnetRng(timeMs ~/ 42 + 0x6a1);
-    final Float32List light = Float32List(count);
-    final Float32List dark = Float32List(count);
-    for (int i = 0; i < count ~/ 2; i++) {
+    final Float32List light = Float32List(points * 2);
+    final Float32List dark = Float32List(points * 2);
+    for (int i = 0; i < points; i++) {
       light[i * 2] = rng.next() * size.width;
       light[i * 2 + 1] = rng.next() * size.height;
       dark[i * 2] = rng.next() * size.width;

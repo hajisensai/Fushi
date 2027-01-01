@@ -921,6 +921,32 @@ void main() {
       );
     });
 
+    // 颗粒点数随画面面积取整：旧代码把它直接当坐标数组长度，奇数时 drawRawPoints 抛错、整帧画不出来。
+    // 这几个尺寸在默认颗粒强度与最大强度下覆盖奇偶两种取整。
+    for (final Size size in const <Size>[
+      Size(1280, 721),
+      Size(1281, 721),
+      Size(390, 844),
+      Size(393, 852),
+    ]) {
+      testWidgets('胶片颗粒在 ${size.width}x${size.height} 下不抛错', (
+        WidgetTester tester,
+      ) async {
+        for (final double grain in <double>[0.35, 1.0]) {
+          await pumpVisualizerAcross(
+            tester,
+            sonnetVisualizerEntry,
+            size: size,
+            timesMs: const <int>[0, 2900],
+            tuning: <String, Object?>{
+              'postProcessEnabled': true,
+              'postProcessGrain': grain,
+            },
+          );
+        }
+      });
+    }
+
     testWidgets('只显示文字 + 无外框', (WidgetTester tester) async {
       await pumpVisualizerAcross(
         tester,
