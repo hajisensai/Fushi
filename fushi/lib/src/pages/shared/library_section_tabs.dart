@@ -28,7 +28,6 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadRole,
         FushiMastheadSegmentedTabs,
         FushiMastheadSwitch,
-        FushiMastheadSwitchHeadline,
         fushiMastheadCompact,
         fushiMastheadRoleOf;
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -296,17 +295,7 @@ class LibrarySectionTabs<T extends Object> extends StatelessWidget {
     ValueChanged<T> onSelect,
   ) {
     final FushiMastheadRole? role = fushiMastheadRoleOf(context);
-    if (role == null) {
-      // 墨水屏没有页头大字，并列标题（「浏览」的内容域）照样写成标题。
-      return FushiMastheadSwitchHeadline.peersOf(context)
-          ? FushiMastheadSwitch<T>(
-              tabs: shownTabs,
-              selected: selectedValue,
-              onChanged: onSelect,
-              selectedIsCurrent: selectedIsCurrent,
-            )
-          : null;
-    }
+    if (role == null) return null;
     return FushiSkinSwitch(
       // Apple（Cupertino）导航栏：一级「媒体库 | 在线」与二级视图都是分段控件
       // （设计稿 video_topbar_cupertino_design/v5.html）；窄窗二级铺满整行。
@@ -702,13 +691,13 @@ class _FushiSectionTabBarState<T extends Object>
     final LibrarySectionTab<T> tab = widget.tabs[i];
     final Key? labelKey = tab.labelKey;
     if (labelKey == null) {
-      return Tab(key: _tabKeyFor(i), text: tab.label, height: height);
+      return Tab(key: _tabKeyFor(i), text: tab.labelWithBadge, height: height);
     }
     return Tab(
       key: _tabKeyFor(i),
       height: height,
       child: Text(
-        tab.label,
+        tab.labelWithBadge,
         key: labelKey,
         softWrap: false,
         overflow: TextOverflow.fade,
@@ -885,7 +874,7 @@ class _FushiSectionTabBarState<T extends Object>
     // 下吗」，据此决定是否把动作收进 ⋯ 菜单。
     FushiHeaderCrampScope.maybeOf(context)?.reportTitleNaturalWidth(
       estimateSectionTabBarWidth(context, <String>[
-        for (final LibrarySectionTab<T> tab in widget.tabs) tab.label,
+        for (final LibrarySectionTab<T> tab in widget.tabs) tab.labelWithBadge,
       ], horizontalPaddingPerTab: _kSectionTabHorizontalPadding),
     );
 
@@ -1011,7 +1000,7 @@ class _FushiSectionTabBarState<T extends Object>
     final List<double> widths = <double>[];
     for (final LibrarySectionTab<T> tab in widget.tabs) {
       final TextPainter painter = TextPainter(
-        text: TextSpan(text: tab.label, style: style),
+        text: TextSpan(text: tab.labelWithBadge, style: style),
         textDirection: TextDirection.ltr,
         textScaler: scaler,
         maxLines: 1,
@@ -1234,7 +1223,10 @@ class _FushiSectionTabBarState<T extends Object>
       items: <PopupMenuEntry<int>>[
         for (int i = 0; i < widget.tabs.length; i++)
           if (!visible.contains(i))
-            PopupMenuItem<int>(value: i, child: Text(widget.tabs[i].label)),
+            PopupMenuItem<int>(
+              value: i,
+              child: Text(widget.tabs[i].labelWithBadge),
+            ),
       ],
     );
     if (picked == null || !mounted) return;

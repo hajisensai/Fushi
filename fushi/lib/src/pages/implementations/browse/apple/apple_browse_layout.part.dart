@@ -182,17 +182,11 @@ extension _AppleBrowseLayout on _BrowsePageState {
 
   /// 当前一级的二级分段（内容域 / 任务·订阅）；只有一段时不画。
   Widget? _appleScopeBar(BrowseTab current) {
-    final _BrowseTitleTabs? title = _titleTabs(current);
-    if (title == null || title.tabs.length < 2) return null;
+    final Widget? bar = _sectionBar(current);
+    if (bar == null) return null;
     return KeyedSubtree(
       key: const ValueKey<String>('browse-apple-scope-bar'),
-      child: LibrarySectionTabs<Object>(
-        key: title.key,
-        tabs: title.tabs,
-        selected: title.selected,
-        onChanged: title.onSelect,
-        focusIdPrefix: title.focusIdPrefix,
-      ),
+      child: bar,
     );
   }
 }

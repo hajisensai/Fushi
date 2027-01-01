@@ -313,7 +313,7 @@ class FocusDriver {
   }
 
   /// 在 [control] 子树里那枚「整排一个焦点停靠点」的分段（`FushiAdjustableSegmented`：
-  /// 页头大标题、右上页签分段、库页分区条）上，用左右方向键切到 [value] 那一段。
+  /// 页头大标题、库页分区条）上，用左右方向键切到 [value] 那一段。
   ///
   /// 只读公共外壳的 values / selected，不认里面画的是 [Tab]、大字标题还是实色分段。
   Future<bool> selectSegment(
