@@ -546,7 +546,11 @@ class ReaderPanelProgress extends StatelessWidget {
       material: (BuildContext context) {
         if (!isEinkTheme(context)) return _wavy(context);
         final ColorScheme scheme = Theme.of(context).colorScheme;
-        return _thinLine(fill: scheme.primary, track: scheme.outlineVariant);
+        return _einkBar(
+          fill: scheme.primary,
+          track: scheme.surface,
+          outline: scheme.outline,
+        );
       },
       apple: (BuildContext context) {
         final FushiAppleColors apple = appleColorsOf(context);
@@ -563,19 +567,28 @@ class ReaderPanelProgress extends StatelessWidget {
     );
   }
 
-  /// 墨水屏：4px 细线（取主题色，[color] 覆盖填色）。
-  Widget _thinLine({required Color fill, required Color track}) {
+  /// 墨水屏：空心描边槽 + 实心填充（[color] 覆盖填色）。墨水屏主题的各级描边色都是
+  /// 黑，轨道不能拿描边色铺底，否则与填充同色、看不出进度。
+  Widget _einkBar({
+    required Color fill,
+    required Color track,
+    required Color outline,
+  }) {
     final double? v = value?.clamp(0.0, 1.0);
     return Semantics(
       label: semanticsLabel,
       value: v == null ? null : '${(v * 100).round()}%',
-      child: SizedBox(
-        height: 4,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: outline),
+          borderRadius: const BorderRadius.all(Radius.circular(3)),
+        ),
         child: ClipRRect(
-          borderRadius: const BorderRadius.all(Radius.circular(2)),
+          borderRadius: const BorderRadius.all(Radius.circular(3)),
           child: LinearProgressIndicator(
             value: v,
-            minHeight: 4,
+            minHeight: 6,
             color: color ?? fill,
             backgroundColor: track,
           ),

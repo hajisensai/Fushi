@@ -1,20 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show buildEinkColorScheme;
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-Widget _host(Widget child, {bool apple = false}) => MaterialApp(
-  theme: ThemeData(
-    useMaterial3: true,
-    extensions: <ThemeExtension<dynamic>>[
-      FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
-    ],
-  ),
-  home: Scaffold(body: SingleChildScrollView(child: child)),
-);
+Widget _host(Widget child, {bool apple = false, bool eink = false}) =>
+    MaterialApp(
+      theme: ThemeData(
+        useMaterial3: true,
+        extensions: <ThemeExtension<dynamic>>[
+          FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+          if (eink) const FushiEinkTheme(true),
+        ],
+      ),
+      home: Scaffold(body: SingleChildScrollView(child: child)),
+    );
 
 void main() {
   testWidgets('header is one line: title and close, no icon badge', (
@@ -104,11 +108,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('material tabs scroll instead of truncating, selected revealed', (
-    WidgetTester tester,
-  ) async {
-    Widget host(String selected, double width, {String prefix = 'Category '}) =>
-        _host(
+  for (final bool eink in <bool>[false, true]) {
+    testWidgets(
+      'tabs scroll instead of truncating, selected revealed (eink=$eink)',
+      (WidgetTester tester) async {
+        Widget host(
+          String selected,
+          double width, {
+          String prefix = 'Category ',
+        }) => _host(
           SizedBox(
             width: width,
             child: ReaderPanelTabs<String>(
@@ -120,34 +128,42 @@ void main() {
               onChanged: (_) {},
             ),
           ),
+          eink: eink,
         );
-    await tester.pumpWidget(host('a', 300));
-    await tester.pumpAndSettle();
-    for (final String v in <String>['a', 'f']) {
-      final RenderParagraph p = tester.renderObject<RenderParagraph>(
-        find.text('Category $v'),
-      );
-      expect(
-        p.size.width,
-        greaterThanOrEqualTo(p.getMaxIntrinsicWidth(double.infinity) - 0.5),
-      );
-    }
-    expect(find.text('Category f').hitTestable(), findsNothing);
-    await tester.pumpWidget(host('f', 300));
-    await tester.pumpAndSettle();
-    expect(find.text('Category f').hitTestable(), findsOneWidget);
+        await tester.pumpWidget(host('a', 300));
+        await tester.pumpAndSettle();
+        for (final String v in <String>['a', 'f']) {
+          final RenderParagraph p = tester.renderObject<RenderParagraph>(
+            find.text('Category $v'),
+          );
+          expect(
+            p.size.width,
+            greaterThanOrEqualTo(p.getMaxIntrinsicWidth(double.infinity) - 0.5),
+          );
+        }
+        expect(find.text('Category f').hitTestable(), findsNothing);
+        await tester.pumpWidget(host('f', 300));
+        await tester.pumpAndSettle();
+        expect(find.text('Category f').hitTestable(), findsOneWidget);
 
-    // 放得下时恰好铺满，不留可滚余量。
-    await tester.pumpWidget(host('a', 780, prefix: ''));
-    await tester.pumpAndSettle();
-    final ScrollableState scroll = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byType(ReaderPanelTabs<String>),
-        matching: find.byType(Scrollable),
-      ),
+        // 放得下时恰好铺满，不留可滚余量。
+        await tester.pumpWidget(host('a', 780, prefix: ''));
+        await tester.pumpAndSettle();
+        // Fushi 分段放得下时根本没有滚动区；墨水屏的连接式按钮组恒有、但滚不动。
+        final Iterable<ScrollableState> scrolls = tester
+            .stateList<ScrollableState>(
+              find.descendant(
+                of: find.byType(ReaderPanelTabs<String>),
+                matching: find.byType(Scrollable),
+              ),
+            );
+        expect(scrolls.length, eink ? 1 : 0);
+        for (final ScrollableState scroll in scrolls) {
+          expect(scroll.position.maxScrollExtent, 0);
+        }
+      },
     );
-    expect(scroll.position.maxScrollExtent, 0);
-  });
+  }
 
   testWidgets('controlled tabs follow and drive the shared TabController', (
     WidgetTester tester,
@@ -207,6 +223,25 @@ void main() {
   ) async {
     await tester.pumpWidget(_host(const ReaderPanelProgress(value: 0.4)));
     expect(find.byType(FushiWavyLinearProgress), findsOneWidget);
+  });
+
+  testWidgets('e-ink progress: track differs from the fill', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFushiThemeData(
+          scheme: buildEinkColorScheme(Brightness.light),
+          textTheme: Typography.material2021().black,
+          eink: true,
+        ),
+        home: const Scaffold(body: ReaderPanelProgress(value: 0.4)),
+      ),
+    );
+    final LinearProgressIndicator bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.backgroundColor, isNot(bar.color));
   });
 
   testWidgets('quote card, list item current state and empty state', (
