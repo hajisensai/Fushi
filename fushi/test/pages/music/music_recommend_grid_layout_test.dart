@@ -412,7 +412,13 @@ void main() {
         epsilon: 0.5,
       ),
     );
-    expect(find.text('${DateTime.now().day}'), findsOneWidget);
+    // 按键找：每月 1～8 号，日期和歌曲序号是同一个字。
+    expect(
+      tester
+          .widget<Text>(key('music-plugin-daily-date-${_manifest().id}'))
+          .data,
+      '${DateTime.now().day}',
+    );
     expect(find.text('推荐歌单'), findsOneWidget);
     expect(find.text('每日推荐歌单'), findsNothing);
     // 并排的曲目段各 2 列 5 行。

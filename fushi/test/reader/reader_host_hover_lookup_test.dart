@@ -202,7 +202,8 @@ void main() {
           r'[\s\S]{0,200}?opaque:\s*false[\s\S]{0,200}?'
           r'onHover:\s*_handleWebViewHostHover[\s\S]{0,120}?'
           r'onExit:\s*_handleWebViewHostHoverExit[\s\S]{0,120}?'
-          r'\)\s*:\s*webView,',
+          r'child:\s*PageBodySurface\(child:\s*webView\),\s*'
+          r'\)\s*:\s*PageBodySurface\(child:\s*webView\),',
         ).hasMatch(src),
         isTrue,
         reason:

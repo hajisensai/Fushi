@@ -145,37 +145,55 @@ class _TextChapterSectionState extends State<TextChapterSection> {
       });
     }
     List<TextHeading>? headings;
-    _PreviewProblem? problem;
+    // 没走到结果就出去的（解码要用的原生库加载不了，照样上抛）也要落到「识别出错」，不能停在
+    // 「正在识别」。
+    _PreviewProblem? problem = _PreviewProblem.failed;
     try {
       final String content = await (_content ??= readTextWithEncoding(
         File(widget.path),
       ));
-      headings = await widget.preview(content, rule: rule);
+      (headings, problem) = await _headingsOf(content, rule);
     } on FormatException {
-      problem = rule.format == TextChapterFormat.custom
-          ? _PreviewProblem.invalidPattern
-          : _PreviewProblem.unreadable;
-    } on TimeoutException {
-      problem = rule.format == TextChapterFormat.custom
-          ? _PreviewProblem.slowPattern
-          : _PreviewProblem.unreadable;
+      problem = _PreviewProblem.unreadable;
     } on FileSystemException catch (e, stack) {
       // 只认读文件自己的失败：解码要用的原生库加载不了不当成「文件读不了」。
       ErrorLogService.instance.log('TextChapterSection.detect', e, stack);
       problem = _PreviewProblem.unreadable;
-    } catch (e, stack) {
-      // 别的失败（原生库加载不了、识别本身出错）不是文件的问题：记进错误日志，界面落到
-      // 「识别出错」，不能停在「正在识别」。正文可能没读出来，下次换写法时重读。
-      ErrorLogService.instance.log('TextChapterSection.detect', e, stack);
-      _content = null;
-      problem = _PreviewProblem.failed;
+    } finally {
+      // 正文可能没读出来，下次换写法时重读。
+      if (problem == _PreviewProblem.failed) _content = null;
+      if (mounted && generation == _generation) {
+        setState(() {
+          _headings = headings;
+          _problem = problem;
+        });
+      }
     }
-    if (!mounted || generation != _generation) return false;
-    setState(() {
-      _headings = headings;
-      _problem = problem;
-    });
-    return problem == null;
+    return mounted && generation == _generation && problem == null;
+  }
+
+  Future<(List<TextHeading>?, _PreviewProblem?)> _headingsOf(
+    String content,
+    TextChapterRule rule,
+  ) async {
+    final bool custom = rule.format == TextChapterFormat.custom;
+    try {
+      return (await widget.preview(content, rule: rule), null);
+    } on FormatException {
+      return (
+        null,
+        custom ? _PreviewProblem.invalidPattern : _PreviewProblem.unreadable,
+      );
+    } on TimeoutException {
+      return (
+        null,
+        custom ? _PreviewProblem.slowPattern : _PreviewProblem.unreadable,
+      );
+    } catch (e, stack) {
+      // 识别本身出错，不是文件的问题：记进错误日志，界面说明失败。
+      ErrorLogService.instance.log('TextChapterSection.detect', e, stack);
+      return (null, _PreviewProblem.failed);
+    }
   }
 
   String _formatLabel(TextChapterFormat format) => switch (format) {
