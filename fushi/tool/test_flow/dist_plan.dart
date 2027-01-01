@@ -425,6 +425,7 @@ class SuiteRequirement {
   const SuiteRequirement({
     this.platforms = const <DistPlatform>{},
     this.linuxForMac = false,
+    this.linuxLoads = true,
     this.capabilities = const <String>{},
     this.memHeavy = false,
   });
@@ -438,6 +439,10 @@ class SuiteRequirement {
   /// such a suite waited for the one Mac beside idle Linux machines, and a
   /// shard run in GitHub's place, which is Linux, was lost for it (BUG-6901).
   final bool linuxForMac;
+
+  /// The file's own `@TestOn` lets a Linux machine load it: CI's Linux shards
+  /// run it there, and the tests that need another platform skip.
+  final bool linuxLoads;
 
   /// Every one of these must be among the worker's capabilities.
   final Set<String> capabilities;
@@ -597,6 +602,7 @@ SuiteRequirement scanSuiteRequirement(
         platforms.contains(DistPlatform.macos) &&
         !platforms.contains(DistPlatform.linux) &&
         (admitted == null || admitted.contains(DistPlatform.linux)),
+    linuxLoads: admitted == null || admitted.contains(DistPlatform.linux),
     capabilities: capabilities,
     memHeavy: memHeavy,
   );
@@ -2394,6 +2400,7 @@ SuiteRequirement applyDistPin(
     ? scanned
     : SuiteRequirement(
         platforms: pin,
+        linuxLoads: scanned.linuxLoads,
         capabilities: scanned.capabilities,
         memHeavy: scanned.memHeavy,
       );
@@ -2429,6 +2436,7 @@ class DistUnit {
     required this.weightMs,
     this.platform,
     this.linuxToo = false,
+    this.linuxLoads = true,
     this.capabilities = const <String>{},
     this.memHeavy = false,
     this.guessed = false,
@@ -2444,6 +2452,24 @@ class DistUnit {
   /// A Linux machine may take it in [platform]'s place
   /// ([SuiteRequirement.linuxForMac]).
   final bool linuxToo;
+
+  /// [SuiteRequirement.linuxLoads].
+  final bool linuxLoads;
+
+  /// What is left of it for a Linux machine where no machine of [platform]
+  /// exists: its tests that need none. Null when a Linux machine may take it
+  /// anyway, or does not load the file.
+  DistUnit? get onLinuxInstead =>
+      !linuxLoads || (platforms?.contains(DistPlatform.linux) ?? true)
+      ? null
+      : DistUnit(
+          path: path,
+          weightMs: weightMs,
+          platform: DistPlatform.linux,
+          capabilities: capabilities.difference(kDistConfiguredCapabilities),
+          memHeavy: memHeavy,
+          guessed: guessed,
+        );
 
   /// Where it may run; null: anywhere.
   Set<DistPlatform>? get platforms => platform == null
@@ -2489,6 +2515,7 @@ List<DistUnit> distUnits({
         linuxToo:
             platform == DistPlatform.macos &&
             (requirements[path]?.linuxForMac ?? false),
+        linuxLoads: requirements[path]?.linuxLoads ?? true,
         capabilities: requirements[path]?.capabilities ?? const <String>{},
         memHeavy: requirements[path]?.memHeavy ?? false,
         guessed: guessed.contains(path),

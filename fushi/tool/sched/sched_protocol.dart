@@ -800,7 +800,11 @@ const int kSchedProtocol = 1;
 /// (`remoteDone.infra`, test_flow/hung_tests.dart); the journal says whose a
 /// task was and `--status` adds it up (sched_accounts.dart); a batch's compile
 /// is part of what it has to be worth (sched_policy.dart schedBatchStartMs).
-const int kSchedGeneration = 120;
+///
+/// 121: a suite no machine here can run whole because some of its tests need
+/// another system runs the rest of them on Linux, and still counts as not run
+/// (sched_dist_job.dart). Message fields unchanged.
+const int kSchedGeneration = 121;
 
 /// What the shared scheduler tells a checkout of an older [generation] that
 /// hands it jobs from a private scheduler: before 117 the tools there take

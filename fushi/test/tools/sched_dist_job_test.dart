@@ -1378,6 +1378,110 @@ void main() {
       expect(runLog(), contains('left to CI'));
     });
 
+    group('a suite with a Windows test and no Windows machine', () {
+      const String why = 'no windows node';
+      late List<SchedUnit> asked;
+
+      /// What the run comes to when Linux says [onLinux] of the suite: green,
+      /// red, or null, no machine either.
+      Future<int> run(
+        String source, {
+        required bool? onLinux,
+        bool noNode = true,
+      }) {
+        makeRepo();
+        File('$repo/packages/demo/test/w_test.dart').writeAsStringSync(source);
+        asked = <SchedUnit>[];
+        return runTest(
+          FakeClient((FakeHandle h) {
+            final int w = h.idOf('test/w_test.dart');
+            bool tried = false;
+            h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+              final List<int> ids = <int>[
+                for (final SchedUnit u in units) u.id,
+              ];
+              if (ids.isEmpty) return;
+              if (tried || onLinux == null) {
+                if (!tried) asked.addAll(units);
+                tried = true;
+                h.emit(
+                  SchedUnplaceable(units: ids, why: 'no linux', noNode: true),
+                );
+                return;
+              }
+              tried = true;
+              asked.addAll(units);
+              h.remoteBatch(
+                'r2',
+                'cloud-1',
+                ids,
+                red: <String>{if (!onLinux) 'test/w_test.dart'},
+              );
+            };
+            h.emit(SchedUnplaceable(units: <int>[w], why: why, noNode: noNode));
+            h.remoteBatch('r1', 'cloud-1', <int>[
+              for (final int id in h.unitIds)
+                if (id != w) id,
+            ]);
+            h.emit(const SchedJobDone());
+          }),
+          spec(),
+        );
+      }
+
+      const String mixed =
+          "import 'dart:io';\nvoid main() { if (Platform.isWindows) {} }\n";
+
+      test('runs on Linux for its others; green there is still not run on '
+          'Windows', () async {
+        expect(await run(mixed, onLinux: true), kSchedUnplaceableExit);
+        expect(asked.single.path, 'test/w_test.dart');
+        expect(asked.single.platforms, <DistPlatform>{DistPlatform.linux});
+        expect(
+          printed.last,
+          'DIST TEST VERDICT: NOT RUN - no node can run 1 of 6 suite(s) '
+          '(the other 5 passed): $why',
+        );
+        expect(
+          runLog(),
+          contains('NO WORKER CAN RUN: test/w_test.dart needs windows'),
+        );
+      });
+
+      test('a red there is a red', () async {
+        expect(await run(mixed, onLinux: false), 1);
+        expect(printed.last, contains('FAILED'));
+        expect(
+          File('$repo/run/summary.md').readAsStringSync(),
+          contains('boom in test/w_test.dart'),
+        );
+      });
+
+      test('no Linux machine either: as before, and the run ends', () async {
+        expect(await run(mixed, onLinux: null), kSchedUnplaceableExit);
+        expect(asked, hasLength(1));
+        expect(printed.last, contains('no node can run 1 of 5 suite(s)'));
+        expect(runLog(), isNot(contains('left to CI')));
+      });
+
+      test('not asked of Linux: a file Linux does not load, and one a Windows '
+          'machine exists for', () async {
+        expect(
+          await run(
+            "@TestOn('windows')\nlibrary;\nvoid main() {}\n",
+            onLinux: true,
+          ),
+          kSchedUnplaceableExit,
+        );
+        expect(asked, isEmpty);
+        expect(
+          await run(mixed, onLinux: true, noNode: false),
+          kSchedUnplaceableExit,
+        );
+        expect(asked, isEmpty);
+      });
+    });
+
     test('a Linux-only suite whose Linux node exists but was barred for '
         'this run (Flutter mismatch / no snapshot / --workers) is not run: '
         'red, never left to CI', () async {

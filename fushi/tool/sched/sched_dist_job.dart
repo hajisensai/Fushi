@@ -2024,7 +2024,15 @@ class _TestJob {
             for (final int id in ids)
               if (passed.contains(_path(id))) id,
           ]);
-          memory?.passedIn(r, passed, split.reads);
+          // A green on Linux in another platform's place is not that one's.
+          final Set<String> partly = <String>{
+            for (final int id in ids)
+              if (_instead.contains(_units[id]!.origin)) _path(id),
+          };
+          memory?.passedIn(r, <String>[
+            for (final String path in passed)
+              if (!partly.contains(path)) path,
+          ], split.reads);
         }
       }
     }
@@ -2158,10 +2166,39 @@ class _TestJob {
     _advance();
   }
 
+  /// First runs on Linux of suites that need a platform no machine has
+  /// ([DistUnit.onLinuxInstead]), and those of them nothing could run either.
+  final Set<int> _instead = <int>{};
+  final Set<int> _insteadNowhere = <int>{};
+
+  /// [u], which needs a platform the config has no machine of, runs on Linux
+  /// for its other tests, as on CI: a red there is a red. It stays "not run"
+  /// for what only its own platform says.
+  _Unit? _onLinuxInstead(DistUnit u) {
+    final DistUnit? instead = u.onLinuxInstead;
+    if (instead == null ||
+        _units.values.any(
+          (_Unit o) =>
+              o.unit.path == u.path &&
+              (o.unit.platforms?.contains(DistPlatform.linux) ?? true),
+        )) {
+      return null;
+    }
+    final _Unit unit = _add(instead, _Purpose.first);
+    _instead.add(unit.id);
+    return unit;
+  }
+
   void _unplaceable(SchedUnplaceable e) {
+    final List<_Unit> instead = <_Unit>[];
     for (final int id in e.units) {
       if (!_pending.remove(id)) continue;
       final _Unit u = _units[id]!;
+      if (_instead.contains(id)) {
+        _insteadNowhere.add(id);
+        log.say('  ${u.unit.path}: nor can a Linux machine run it (${e.why})');
+        continue;
+      }
       switch (u.purpose) {
         case _Purpose.first:
           final DistNoWorker n = DistNoWorker.forUnit(
@@ -2178,6 +2215,9 @@ class _TestJob {
             );
           } else {
             log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
+            if (e.noNode) {
+              if (_onLinuxInstead(u.unit) case final _Unit i) instead.add(i);
+            }
           }
         case _Purpose.retry:
           final _Held? held = _heldByRetry.remove(id);
@@ -2189,6 +2229,13 @@ class _TestJob {
         case _Purpose.rerun:
           _noRerunNode(u.red!, e.why);
       }
+    }
+    if (instead.isNotEmpty) {
+      log.say(
+        'running ${instead.length} of them on Linux for the tests that need '
+        'no other platform',
+      );
+      _handle.more(<SchedUnit>[for (final _Unit i in instead) i.sched]);
     }
     _advance();
   }
@@ -2509,6 +2556,7 @@ class _TestJob {
       requested: <String>[
         for (final _Unit u in _units.values)
           if (u.purpose == _Purpose.first &&
+              !_insteadNowhere.contains(u.id) &&
               !_noWorker.any(
                 (DistNoWorker n) => n.leftToCi && n.unit == u.unit,
               ))
