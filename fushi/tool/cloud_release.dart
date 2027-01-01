@@ -12,6 +12,47 @@ import 'dart:convert';
 /// The channels somebody has to start. Not `debug`: every merge publishes it.
 const Set<String> kCloudReleaseChannels = <String>{'beta', 'formal'};
 
+/// Lets merges publish debug builds again, once a formal release proved good.
+const String kCloudReleaseResumeDebug = 'resume-debug';
+
+/// What `fushi-handoff release` takes.
+const Set<String> kCloudReleaseAsks = <String>{
+  ...kCloudReleaseChannels,
+  kCloudReleaseResumeDebug,
+};
+
+/// The repository variable both workflows read: no debug builds while `true`
+/// (docs/agent/release.md). A beta sets it, so that debug users, who are offered
+/// the newest build of any channel, stay on that beta until the formal release.
+const String kPauseDebugVariable = 'FUSHI_PAUSE_DEBUG_RELEASE';
+
+Future<bool> _debugPaused(
+  String repo,
+  Future<String> Function(List<String> args) gh,
+) async {
+  // A list, not the one by its name: that one is an error when missing.
+  final Object? got = jsonDecode(
+    await gh(<String>['api', 'repos/$repo/actions/variables?per_page=30']),
+  );
+  return ((got! as Map<Object?, Object?>)['variables']! as List<Object?>).any(
+    (Object? v) =>
+        (v! as Map<Object?, Object?>)['name'] == kPauseDebugVariable &&
+        '${(v as Map<Object?, Object?>)['value']}'.toLowerCase() == 'true',
+  );
+}
+
+Future<void> _pauseDebug(
+  String repo,
+  Future<String> Function(List<String> args) gh, {
+  required bool paused,
+}) => gh(<String>[
+  'variable',
+  'set',
+  kPauseDebugVariable,
+  '--body=$paused',
+  '--repo=$repo',
+]);
+
 /// Android, and the desktop and Apple packages: one release is both.
 const List<String> kCloudReleaseWorkflows = <String>[
   'release.yml',
@@ -21,13 +62,23 @@ const List<String> kCloudReleaseWorkflows = <String>[
 typedef _Run = ({int id, String sha, String url, bool over});
 
 /// Dispatches [channel] of both workflows on `develop` of [repo] and says
-/// which runs came of it. [gh] throws when GitHub refuses.
+/// which runs came of it; a beta pauses the debug channel first. Or, for
+/// [kCloudReleaseResumeDebug], only ends that pause. [gh] throws when GitHub
+/// refuses.
 Future<({String state, String note})> cloudRelease({
   required String repo,
   required String channel,
   required Future<String> Function(List<String> args) gh,
   Future<void> Function(Duration d) sleep = Future<void>.delayed,
 }) async {
+  if (channel == kCloudReleaseResumeDebug) {
+    await _pauseDebug(repo, gh, paused: false);
+    return (
+      state: 'done',
+      note: 'debug builds are published again, from the next merge on',
+    );
+  }
+
   Future<Object?> api(String path) async =>
       jsonDecode(await gh(<String>['api', 'repos/$repo/$path']));
 
@@ -103,6 +154,10 @@ Future<({String state, String note})> cloudRelease({
     }
   }
 
+  // Before the builds: a merge meanwhile would publish a newer debug build.
+  final bool pauses = channel == 'beta' && !await _debugPaused(repo, gh);
+  if (pauses) await _pauseDebug(repo, gh, paused: true);
+
   final Map<String, _Run> started = <String, _Run>{};
   final List<String> asked = <String>[];
   String? wrong;
@@ -155,6 +210,20 @@ Future<({String state, String note})> cloudRelease({
         left.add(r.url);
       }
     }
+    // No beta, no pause; but one that goes on still needs it.
+    String? stillPaused;
+    if (pauses) {
+      stillPaused =
+          'debug builds stay paused (release $kCloudReleaseResumeDebug ends it)';
+      if (left.isEmpty && started.length == asked.length) {
+        try {
+          await _pauseDebug(repo, gh, paused: false);
+          stillPaused = null;
+        } on Object catch (_) {
+          // Said below.
+        }
+      }
+    }
     return (
       state: 'failed',
       note: <String>[
@@ -162,6 +231,7 @@ Future<({String state, String note})> cloudRelease({
             '${started.length - left.length} cancelled. Look at the Actions '
             'page before asking again: a run that goes on is published',
         for (final String url in left) 'NOT cancelled: $url',
+        ?stillPaused,
       ].join('\n'),
     );
   }
@@ -170,6 +240,8 @@ Future<({String state, String note})> cloudRelease({
     note: <String>[
       '$channel of $version is building from $sha and is published when its '
           'tests are green; nobody has to approve it',
+      if (channel == 'beta')
+        'debug builds are paused until: release $kCloudReleaseResumeDebug',
       for (final _Run r in started.values) r.url,
     ].join('\n'),
   );
