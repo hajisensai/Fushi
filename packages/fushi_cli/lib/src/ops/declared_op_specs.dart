@@ -4,6 +4,7 @@ import 'package:fushi_cli/src/ops/specs/anki_card_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
+import 'package:fushi_cli/src/ops/specs/discovery_stream_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_ops.dart';
 import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
@@ -64,6 +65,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'AnkiCardOps.update': AnkiCardOps.update,
   'AnkiCardOps.delete': AnkiCardOps.delete,
   'AnkiCardOps.mine': AnkiCardOps.mine,
+  'DiscoveryStreamOps.stream': DiscoveryStreamOps.stream,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,

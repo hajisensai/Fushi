@@ -72,6 +72,7 @@ import 'migrations/v191/runner.dart';
 import 'migrations/v192/runner.dart';
 import 'migrations/v193/runner.dart';
 import 'migrations/v194/runner.dart';
+import 'migrations/v195/runner.dart';
 import 'stat_calendar.dart';
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
@@ -1418,6 +1419,7 @@ void _requireOneVideoMetadataOwner({
     AiAgentSessions,
     AiAgentActions,
     RemoteAudioBindings,
+    MediaServerBookLinks,
     // ── 第 3 批（v183，batch3_tables.dart） ──
     SchemaMigrationSegments,
     ManagedFiles,
@@ -4440,6 +4442,11 @@ base class FushiDatabase extends _$FushiDatabase
           migrator: m,
           columnExists: _columnExists,
         );
+      }
+      if (due(195)) {
+        // v195：书架条目与媒体服务器条目的归属表 `media_server_book_links`。见
+        // migrations/v195/runner.dart；可重跑。
+        await runV195Upgrade(db: this, migrator: m, tableExists: _tableExists);
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

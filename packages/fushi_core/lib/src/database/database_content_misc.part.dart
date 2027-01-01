@@ -2582,6 +2582,13 @@ mixin _FushiDbContentMisc
       // v155：单本刮削资料 / 附加图是逻辑外键，随宿主同事务清（附属 SRT 行一并清；
       // 图片文件由删除路径之后的 ItemImageStore 回收扫）。
       await _purgeItemScrapeRows(this, MediaKind.srt, srtUids);
+      // v195：媒体服务器归属，书与附属有声书各一侧（逻辑外键）。
+      await (delete(mediaServerBookLinks)..where(
+            (t) =>
+                (t.hostKind.equals('epub') & t.hostUid.isInKeys(uids)) |
+                (t.hostKind.equals('srt') & t.hostUid.isInKeys(srtUids)),
+          ))
+          .go();
       await (delete(srtBooks)..where((t) => t.bookKey.isInKeys(keys))).go();
       // v77：标签映射是逻辑外键，随宿主显式清理（附属 SRT 行也一并清）。
       for (final (TagHostKind kind, List<String> hosts)

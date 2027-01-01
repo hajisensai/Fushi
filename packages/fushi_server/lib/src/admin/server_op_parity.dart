@@ -65,6 +65,9 @@ const String _mangaAnnotationTracking =
     '服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」）';
 const String _mangaOcrTextTracking =
     '服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作';
+
+/// 服务端的发现源只有它自己接的那几类，没有 Jellyfin 书籍库来源，也就没有可在线播放的结果。
+const String _discoveryStreamTracking = '服务端没有 Jellyfin 书籍库的发现源';
 const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
@@ -244,6 +247,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 网址导入 ──
   _notYetWired(UrlImportOps.probe, _urlImportTracking),
   _notYetWired(UrlImportOps.importVideo, _urlImportTracking),
+  // ── 服务器有声书在线播放 ──
+  _notYetWired(DiscoveryStreamOps.stream, _discoveryStreamTracking),
   // ── 视频发现 ──
   _notYetWired(VideoDiscoveryOps.search, _discoveryTracking),
   _notYetWired(VideoDiscoveryOps.resources, _discoveryTracking),

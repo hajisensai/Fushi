@@ -460,6 +460,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // v145：曲目 uid 别名，设备本地（见 _deviceLocalTables）。
   'music_track_uid_aliases': BackupTableRule.deviceLocal(),
   'remote_audio_bindings': BackupTableRule.deviceLocal(),
+  'media_server_book_links': BackupTableRule.deviceLocal(),
   // v187：互联 host 的 progress-only 记录，设备本地（见 _deviceLocalTables）。
   'progress_only_books': BackupTableRule.deviceLocal(),
   'progress_only_positions': BackupTableRule.deviceLocal(),

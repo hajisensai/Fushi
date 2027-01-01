@@ -49,6 +49,19 @@ final class ReaderProgressStore {
   /// 经本仓落地的每一次写入（写进去了才发；被裁决挡下的不发）。
   Stream<ReaderProgressLanding> get landings => _landings.stream;
 
+  /// 开书读存档之前等的一步（参数是书 uid）：属于媒体服务器的书先把别的设备读到的位置
+  /// 取回来。由进度同步服务登记；实现自己限时、自己收口错误，不得挡住开书。等不到的结果
+  /// 之后照常经 [landings] 到达。
+  Future<void> Function(String bookUid)? refreshBeforeOpening;
+
+  /// 阅读器开书恢复用的书级进度：先等 [refreshBeforeOpening]，再读库。恢复位置在开书那一刻
+  /// 就定了，读完才拉的话，阅读器从旧位置恢复、翻一页就把旧位置推回服务器。调用方点名了
+  /// 起始页、不按存档恢复时用 [findByBookUid]。
+  Future<ReaderPosition?> readForOpening(String bookUid) async {
+    await refreshBeforeOpening?.call(bookUid);
+    return findByBookUid(bookUid);
+  }
+
   /// 一本书的**书级进度**（[FushiDatabase.getBookPosition]）：文字书 / PDF / 字幕书是
   /// `reader_positions` 那一行；单章漫画是它那一章状态的投影；章节式漫画没有书级位置，
   /// 恒 null（设计 §3.9）。
@@ -139,13 +152,15 @@ final class ReaderProgressStore {
     required ReaderPosition? opened,
     required ReaderAnchorOf anchorOf,
     void Function(ReaderPosition landed)? onExternalLanding,
-  }) => ReaderProgressSession._(
-    this,
-    bookUid,
-    anchorOf,
-    ReaderProgressMark.of(opened),
-    onExternalLanding,
-  );
+  }) {
+    return ReaderProgressSession._(
+      this,
+      bookUid,
+      anchorOf,
+      ReaderProgressMark.of(opened),
+      onExternalLanding,
+    );
+  }
 
   /// 落库内核（一个事务 + 落地广播）。私有，但同样打 `@progressWriter`：进度仓文件里
   /// 对它的每个引用都登记在账（见 [ProgressWriter]）。
@@ -735,15 +750,15 @@ final class ReaderProgressSession {
     this.bookUid,
     this._anchorOf,
     this._base,
-    void Function(ReaderPosition landed)? onExternalLanding,
+    this._onExternalLanding,
   ) {
-    if (onExternalLanding != null) {
+    if (_onExternalLanding != null) {
       _landings = _store.landings
           .where(
             (ReaderProgressLanding l) =>
                 l.position.bookUid == bookUid && !l.fromSession(this),
           )
-          .listen((ReaderProgressLanding l) => onExternalLanding(l.position));
+          .listen((ReaderProgressLanding l) => _deliver(l.position));
     }
   }
 
@@ -754,11 +769,31 @@ final class ReaderProgressSession {
   final ReaderAnchorOf _anchorOf;
   ReaderProgressMark _base;
   StreamSubscription<ReaderProgressLanding>? _landings;
+  final void Function(ReaderPosition landed)? _onExternalLanding;
+
+  /// 页面位置还没定（恢复在飞 / 正文没装好）时到达、等着裁决的外部落地，见 [defer]。
+  ReaderPosition? _deferred;
+
+  void _deliver(ReaderPosition landed) {
+    _deferred = null;
+    _onExternalLanding?.call(landed);
+  }
+
+  /// 外部落地 [landed] 到达时页面还没有位置可裁决：留着，位置定下来时 [deliverDeferred]
+  /// 再交一次。更新的落地、会话自己写进去的位置都让它作废。
+  void defer(ReaderPosition landed) => _deferred = landed;
+
+  /// 页面的位置定下来了：把 [defer] 留下的外部落地再交给会话的回调裁决；没有就不做事。
+  void deliverDeferred() {
+    final ReaderPosition? landed = _deferred;
+    if (landed != null) _deliver(landed);
+  }
 
   /// 会话结束（页面销毁 / 换书重开）：不再收外部落地。
   Future<void> close() async {
     final StreamSubscription<ReaderProgressLanding>? landings = _landings;
     _landings = null;
+    _deferred = null;
     await landings?.cancel();
   }
 
@@ -790,6 +825,8 @@ final class ReaderProgressSession {
     // 让位给外部落地；用户真的挪了位置才会胜出。
     switch (outcome) {
       case ReaderProgressWritten(:final ReaderPosition position):
+        _deferred = null;
+        _base = ReaderProgressMark.of(position);
       case ReaderProgressAligned(current: final ReaderPosition position):
         _base = ReaderProgressMark.of(position);
       case ReaderProgressKept():

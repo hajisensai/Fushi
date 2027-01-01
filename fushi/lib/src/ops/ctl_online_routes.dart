@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
+import 'package:fushi/src/ops/ctl_discovery_stream_routes.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
@@ -315,6 +316,12 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
       ctl.acquireDiscovery,
       availability: allGates(<OpGate>[discovery, downloadsStore]),
     ),
+    for (final FushiOp op in buildDiscoveryStreamOps(
+      context,
+      discovery: discovery,
+      resultOf: (String id) => _discoveryResults[id],
+    ))
+      op.route,
   ];
 }
 
@@ -1681,6 +1688,8 @@ class _OnlineCtl {
           'note': entry.note,
           'downloadable': entry.isDownloadable,
           'canImportAsManga': entry.mangaOption == DiscoveryMangaOption.offered,
+          'canStream':
+              service.sourceById(entry.sourceId)?.canStream(entry) ?? false,
         });
       }
     }

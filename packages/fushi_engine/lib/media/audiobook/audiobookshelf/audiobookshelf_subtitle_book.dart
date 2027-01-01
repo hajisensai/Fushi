@@ -56,8 +56,8 @@ List<RemoteAudioTrack> remoteTracksOf(List<AudiobookshelfTrack> tracks) =>
         ),
     ];
 
-/// 导入一本远端字幕书：解析 [subtitlePath]（null = 不挂字幕，纯听书）、按 [tracks] 切时间轴、生成正文、落
-/// `SrtBook` 与绑定，返回落库的 [SrtBook]。
+/// 导入一本远端字幕书（音频留在 [provider] 的服务器上）：解析 [subtitlePath]（null = 不挂字幕，纯听书）、按 [tracks] 切时间轴、生成正文、落
+/// `SrtBook` 与绑定，返回落库的书与正文落点。
 ///
 /// - [adoptSubtitleFile]：[subtitlePath] 是临时下载的服务器字幕，持久化时搬走（见
 ///   `importStandaloneSubtitleBook`），调用方不再自己删。
@@ -67,10 +67,11 @@ List<RemoteAudioTrack> remoteTracksOf(List<AudiobookshelfTrack> tracks) =>
 ///   （[AudiobookshelfItem.language]），见 `importStandaloneSubtitleBook`。
 /// - 绑定写失败时回滚刚落的字幕书与正文 EPUB 再抛，不留下「书架有卡却没有音频来源」
 ///   的半成品（那样的书会被当成普通只有字幕的书，点播放什么也不会发生）。
-Future<SrtBook> importAudiobookshelfSubtitleBook({
+Future<StandaloneSubtitleBookImport> importAudiobookshelfSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
   required RemoteAudioBindingRepository bindings,
+  String provider = RemoteAudioBinding.providerAudiobookshelf,
   required String serverConfigId,
   required String itemId,
   String? episodeId,
@@ -116,7 +117,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
     await bindings.save(
       RemoteAudioBinding(
         srtBookUid: book.uid,
-        provider: RemoteAudioBinding.providerAudiobookshelf,
+        provider: provider,
         serverConfigId: serverConfigId,
         itemId: itemId,
         episodeId: episodeId,
@@ -138,7 +139,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
     );
     rethrow;
   }
-  return book;
+  return imported;
 }
 
 /// 服务器重扫后音轨表变了：按新偏移重切已存的字幕并更新绑定。

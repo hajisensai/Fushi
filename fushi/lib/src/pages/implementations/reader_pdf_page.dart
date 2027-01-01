@@ -372,6 +372,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     final ReaderProgressStore store = ReaderProgressStore(db);
     final ReaderPosition? saved = bookUid == null
         ? null
+        : widget.initialPageIndex == null
+        ? await store.readForOpening(bookUid)
         : await store.findByBookUid(bookUid);
     if (bookUid != null) {
       unawaited(_progressSession?.close());

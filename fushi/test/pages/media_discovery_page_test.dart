@@ -8,6 +8,10 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
+import 'package:fushi/src/media/audiobook/remote/jellyfin_audiobook_stream_service.dart'
+    show JellyfinNoAudioTracks;
+import 'package:fushi_audio/fushi_audio.dart' show SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -38,6 +42,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 
@@ -68,12 +73,17 @@ class _FakeSource extends MediaDiscoverySource {
     required DiscoveryCapabilities capabilities,
     this.searchEntries,
     this.hint,
+    this.streamable = false,
   }) : _capabilities = capabilities;
 
   /// 非 null 时 [search] 返回这些条目，而不是默认的单条 `$id-hit`。
   final List<DiscoveryEntry>? searchEntries;
 
   final String? hint;
+  final bool streamable;
+
+  @override
+  bool canStream(DiscoveryResourceItem item) => streamable;
 
   @override
   String? hintFor(Iterable<DiscoveryMediaKind> kinds) => hint;
@@ -136,6 +146,14 @@ class _FakeDiscovery extends DiscoveryHost {
   _FakeDiscovery(this._owner) : super(_owner);
 
   final _FakeAppModel _owner;
+  final List<String> streamed = <String>[];
+
+  @override
+  Future<({SrtBook book, StandaloneSubtitleBookImport? created})>
+  streamAudiobook(DiscoveryResourceItem item) async {
+    streamed.add(item.id);
+    throw const JellyfinNoAudioTracks('x');
+  }
 
   @override
   MediaDiscoveryService get mediaDiscoveryService => _owner._service;
@@ -292,12 +310,14 @@ void main() {
     List<DiscoveryMediaKind>? kinds,
     VoidCallback? onManageSources,
     DiscoveryShelfSnapshot? shelf,
+    GlobalKey<NavigatorState>? navigator,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => appModel)],
         child: TranslationProvider(
           child: MaterialApp(
+            navigatorKey: navigator,
             home: Scaffold(
               body: MediaDiscoveryPage(
                 kinds: kinds ?? <DiscoveryMediaKind>[kind],
@@ -718,6 +738,49 @@ void main() {
     expect(task.item.id, 'book-1.epub');
     expect(task.item.kind, DiscoveryMediaKind.manga);
     expect(task.item.mangaOption, DiscoveryMangaOption.chosen);
+  });
+
+  testWidgets('能在线播放的结果：行尾另有播放键；失败说得出原因', (WidgetTester tester) async {
+    final _FakeSource server = _FakeSource(
+      id: 'server',
+      displayName: 'Server',
+      priority: 1,
+      capabilities: DiscoveryCapabilities(
+        kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
+        supportsSearch: true,
+      ),
+      streamable: true,
+    );
+    service = MediaDiscoveryService(sources: <MediaDiscoverySource>[server]);
+    appModel = _FakeAppModel(service);
+    final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+    FushiToast.navigatorKey = navigator;
+    addTearDown(() => FushiToast.navigatorKey = GlobalKey<NavigatorState>());
+    await pumpPage(tester, navigator: navigator);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'server',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    final Finder play = find.byKey(const ValueKey<String>('discovery-stream'));
+    expect(play, findsOneWidget);
+    expect(
+      tester.widget<FushiIconButton>(play).tooltip,
+      t.discovery_stream_play,
+    );
+    tester.widget<FushiIconButton>(play).onTap!();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect((appModel.discoveryHost as _FakeDiscovery).streamed, <String>[
+      'server-1',
+    ]);
+    expect(
+      find.textContaining(t.discovery_stream_no_audio, findRichText: true),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 1));
   });
 
   testWidgets('宽屏 EPUB 与 TXT 混排：大小 / 日期列与表头逐行右对齐', (WidgetTester tester) async {

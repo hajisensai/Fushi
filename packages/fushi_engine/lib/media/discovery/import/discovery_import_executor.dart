@@ -88,11 +88,11 @@ class DiscoveryImportExecutor {
   ) => task.item.mangaOption == DiscoveryMangaOption.chosen
       ? _execute(classifyMangaDocument(file.path))
       : task.companionPaths.isEmpty
-      ? importFile(task.item.kind, file)
+      ? importFile(task.item.kind, file, download: task.item)
       : importPaths(task.item.kind, <String>[
           file.path,
           ...task.companionPaths,
-        ]);
+        ], download: task.item);
 
   /// torrent 整包入口：对一组已就位的绝对路径分类入库（下载管线的发现类任务
   /// 完成后调这里）。
@@ -106,9 +106,15 @@ class DiscoveryImportExecutor {
     DiscoveryMediaKind kind,
     List<String> filePaths, {
     DiscoveryPackItemListener? onPackItem,
+    DiscoveryResourceItem? download,
   }) async {
     if (filePaths.length == 1) {
-      return importFile(kind, File(filePaths.single), onPackItem: onPackItem);
+      return importFile(
+        kind,
+        File(filePaths.single),
+        onPackItem: onPackItem,
+        download: download,
+      );
     }
     final Map<String, int> sizes = <String, int>{
       for (final String path in filePaths)
@@ -154,7 +160,7 @@ class DiscoveryImportExecutor {
         );
       }
     }
-    return _execute(plan, onPackItem: onPackItem);
+    return _execute(plan, onPackItem: onPackItem, download: download);
   }
 
   /// 单个文件 / 压缩包入库；包里有多本时与 [importPaths] 同一套逐本语义。
@@ -162,6 +168,7 @@ class DiscoveryImportExecutor {
     DiscoveryMediaKind kind,
     File file, {
     DiscoveryPackItemListener? onPackItem,
+    DiscoveryResourceItem? download,
   }) async {
     DiscoveryImportPlan plan = classifyDiscoveryFile(
       kind,
@@ -189,12 +196,13 @@ class DiscoveryImportExecutor {
         subtitleLangCode: subtitleLangCode,
       );
     }
-    return _execute(plan, onPackItem: onPackItem);
+    return _execute(plan, onPackItem: onPackItem, download: download);
   }
 
   Future<DiscoveryImportOutcome> _execute(
     DiscoveryImportPlan plan, {
     DiscoveryPackItemListener? onPackItem,
+    DiscoveryResourceItem? download,
   }) async {
     switch (plan) {
       case ImportEpubPlan():
@@ -208,7 +216,7 @@ class DiscoveryImportExecutor {
       case SubtitleAudiobookPlan():
         return _single(await _importers.importSubtitleAudiobook(plan));
       case TranscribeAudiobookPlan():
-        return _importers.transcribeAudiobook(plan);
+        return _importers.transcribeAudiobook(plan.withDownload(download));
       case ImportMangaArchivePlan():
         return _single(await _importers.importMangaArchive(plan.archivePath));
       case ImportMangaPdfPlan():

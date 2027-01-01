@@ -121,6 +121,12 @@ abstract final class ReaderPositionWriters {
       '本机作互联 host 时对端来源书级进度的唯一提交点 _commitHostBookProgress：对端 putBookProgress（寄存器裁决后比较后写入）与 progress-only 书记录收养（来源严格较新才落）共用',
     ),
     Allowance(
+      'fushi/lib/src/sync/media_server_books/media_server_book_progress_sync.dart',
+      commitKind,
+      1,
+      '媒体服务器（Jellyfin）书级进度采用：裁决后比较后写入',
+    ),
+    Allowance(
       'fushi/lib/src/media/kavita/kavita_book_binding_store.dart',
       commitKind,
       2,
