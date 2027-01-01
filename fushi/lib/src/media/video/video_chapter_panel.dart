@@ -114,7 +114,7 @@ class _VideoChapterPanelState extends State<VideoChapterPanel>
     }
     // M3 Expressive（非 Apple、非墨水屏）：行是内缩的圆角选中块（pill），序号
     // 落在一枚小圆徽标里，当前章的徽标填主色并变形成四瓣饼干（形状即状态）；
-    // 选中行前景是 onSecondaryContainer（压在 secondaryContainer 色块上）。
+    // 选中行铺柔和的 secondaryContainer，前景由 [FushiListItem] 配（不自己写色）。
     // Apple / 墨水屏保持原来的平铺行 + 主色字。
     return FushiSkinSwitch(
       apple: (BuildContext context) =>
@@ -147,7 +147,8 @@ class _VideoChapterPanelState extends State<VideoChapterPanel>
       itemBuilder: (BuildContext _, int i) {
         final VideoChapter chapter = chapters[i];
         final bool selected = i == widget.currentIndex;
-        final Color selectedFg = pill ? cs.onSecondaryContainer : cs.primary;
+        // 选中块行的前景跟底色是一对，由行组件给；平铺行没有底，自己用主色字。
+        final Color? selectedFg = pill ? null : cs.primary;
         // BUG-1425：行骨架走共享 MD3 组件（[FushiListItem]），不再裸 ListTile。
         // 本文件的 reviewed 豁免只覆盖「行字号随 appUiScale 缩放」这一条内容理由，
         // 从不覆盖行骨架；它援引的同类 video_subtitle_jump_panel 也根本不用 ListTile。
@@ -155,7 +156,7 @@ class _VideoChapterPanelState extends State<VideoChapterPanel>
           density: FushiListDensity.compact,
           selected: selected,
           selectedShape: pill
-              ? FushiListItemSelectedShape.pill
+              ? FushiListItemSelectedShape.tonalPill
               : FushiListItemSelectedShape.fill,
           leading: pill
               ? _ChapterIndexBadge(
@@ -189,9 +190,7 @@ class _VideoChapterPanelState extends State<VideoChapterPanel>
           subtitle: Text(
             formatCueTimestamp(chapter.start.inMilliseconds),
             style: TextStyle(
-              color: selected && pill
-                  ? selectedFg.withValues(alpha: 0.78)
-                  : cs.onSurfaceVariant,
+              color: selected && pill ? null : cs.onSurfaceVariant,
               fontSize: widget.fontSize - 2,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),

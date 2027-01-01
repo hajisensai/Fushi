@@ -76,6 +76,7 @@ void main() {
         return MediaItemDialogFrame(
           title: "It's MyGO!!!!! 2",
           progressLabel: '12%',
+          launchInMenu: false,
           launchLabel: '继续阅读',
           onLaunch: () => fired.add('launch'),
           listActions: <DialogListAction>[
@@ -93,7 +94,6 @@ void main() {
               icon: Icons.headphones_outlined,
               subtitle: '把漫画做成有声版',
               loadStatus: () async => '已识别 128 句 · 配音 3/12 话',
-              emphasized: false,
               onPressed: () => fired.add('有声漫画工作台'),
             ),
             row('重命名', slot: ItemMenuSlot.edit),
@@ -119,12 +119,13 @@ void main() {
         return MediaItemDialogFrame(
           title: '本好きの下剋上 1',
           progressLabel: '香月美夜 · 41%',
+          launchInMenu: false,
           launchLabel: '继续阅读',
           onLaunch: () => fired.add('launch'),
           listActions: <DialogListAction>[
             row('详情', slot: ItemMenuSlot.primary),
             row('读完', slot: ItemMenuSlot.primary),
-            // 拍板 Ew0AxAgycu 方案 a：导入在上（主色）、制作紧随（同级、中性色）。
+            // 拍板 Ew0AxAgycu 方案 a：导入在上、制作紧随（同级）。
             DialogWorkbenchAction(
               label: '导入有声书',
               icon: Icons.headphones_outlined,
@@ -133,7 +134,6 @@ void main() {
             DialogWorkbenchAction(
               label: '制作有声书',
               icon: Icons.record_voice_over_outlined,
-              emphasized: false,
               onPressed: () => fired.add('制作有声书'),
             ),
             row('重命名', slot: ItemMenuSlot.edit),
@@ -328,14 +328,23 @@ void main() {
         find.byKey(const ValueKey<String>('item_menu_progress')),
         findsOne,
       );
-      final Rect launch = tester.getRect(
+      // 书 / 漫画的右键菜单不放主动作（旁边就是那张卡），合集与游戏放。
+      final bool launches =
+          media == _Media.videoCollection || media == _Media.game;
+      expect(
         find.byKey(const ValueKey<String>('item_menu_launch')),
+        launches ? findsOne : findsNothing,
+      );
+      final Rect launch = tester.getRect(
+        find.byKey(
+          ValueKey<String>(launches ? 'item_menu_launch' : 'item_menu_title'),
+        ),
       );
       final Rect workbench = tester.getRect(
         find.byKey(const ValueKey<String>('item_menu_workbench')).first,
       );
       final Rect organize = tester.getRect(
-        find.text(t.item_actions_group_organize),
+        find.byKey(const ValueKey<String>('item_menu_edit_group')),
       );
       final Rect more = tester.getRect(
         find.byKey(const ValueKey<String>('item_menu_more')),
@@ -350,6 +359,8 @@ void main() {
       expect(launch.bottom, lessThanOrEqualTo(workbench.top));
       expect(workbench.bottom, lessThanOrEqualTo(organize.top));
       expect(organize.bottom, lessThan(more.top));
+      // 不画分组小标题与收起项摘要（2027-01-01 设计稿）。
+      expect(find.textContaining('重命名'), findsNothing);
       expect(more.bottom, lessThan(danger.top));
       // 开关行看得出当前状态（私密开、NSFW 关）。
       final FushiSwitch privacy = tester.widget<FushiSwitch>(
@@ -413,7 +424,7 @@ void main() {
     });
   }
 
-  testWidgets('primary row: launch and labelled actions fire; workbench shows '
+  testWidgets('primary row: labelled actions fire; workbench tooltip shows '
       'the loaded status', (WidgetTester tester) async {
     await pumpHost(
       tester,
@@ -421,22 +432,24 @@ void main() {
       anchor: const Offset(400, 120),
       builder: (_) => frameFor(_Media.manga),
     );
-    expect(find.text('已识别 128 句 · 配音 3/12 话'), findsOne);
+    // 进度只进悬停提示，行上不画灰色小字。
+    expect(find.text('已识别 128 句 · 配音 3/12 话'), findsNothing);
+    expect(find.byTooltip('已识别 128 句 · 配音 3/12 话'), findsOne);
     expect(find.text('作品页'), findsOne);
     await tester.tap(find.text('作品页'));
     expect(fired, <String>['作品页']);
   });
 
-  testWidgets('编辑信息 / 排序 clusters list their children and open as '
-      'submenus', (WidgetTester tester) async {
+  testWidgets('编辑信息 / 排序 clusters open as submenus', (
+    WidgetTester tester,
+  ) async {
     await pumpHost(
       tester,
       screen: const Size(1280, 720),
       anchor: const Offset(400, 120),
       builder: (_) => frameFor(_Media.videoCollection),
     );
-    expect(find.textContaining('重命名合集 · 设置封面'), findsOne);
-    expect(find.textContaining('按名称排序 · 按导入时间排序'), findsOne);
+    expect(find.text('按名称排序'), findsNothing);
     await tester.tap(
       find.byKey(const ValueKey<String>('item_menu_sort_group')),
     );
@@ -497,7 +510,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the wide dialog still lists workbench children (nothing lost)', (
+  testWidgets('the wide panel keeps every collected action one page away', (
     WidgetTester tester,
   ) async {
     fired = <String>[];
@@ -509,9 +522,22 @@ void main() {
         home: Scaffold(body: Center(child: frameFor(_Media.videoCollection))),
       ),
     );
-    expect(find.text('为合集获取字幕'), findsOne);
-    expect(find.text('重新刮削资料与封面'), findsOne);
-    expect(find.text('全部标记为未看'), findsOne);
+    for (final (String row, List<String> labels) in <(String, List<String>)>[
+      ('item_menu_workbench', <String>['为合集获取字幕', '重新刮削资料与封面']),
+      ('item_menu_edit_group', <String>['重命名合集', '设置封面', '整理文件名']),
+      ('item_menu_sort_group', <String>['按名称排序', '按导入时间排序']),
+      ('item_menu_more', <String>['全部标记为未看', '查看统计']),
+    ]) {
+      await tester.ensureVisible(find.byKey(ValueKey<String>(row)));
+      await tester.tap(find.byKey(ValueKey<String>(row)));
+      await tester.pumpAndSettle();
+      for (final String label in labels) {
+        expect(find.text(label), findsOne, reason: '$row 缺 $label');
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('下载远端集'), findsOne, reason: '内容类动作补进内容卡');
   });
 
   testWidgets('batch menu: 已选 N, only enabled actions, delete in danger', (

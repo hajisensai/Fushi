@@ -33,6 +33,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 
+import '../helpers/item_menu.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/real_until.dart';
@@ -1346,6 +1347,7 @@ void main() {
 
     await tester.longPress(localCard);
     await tester.pumpAndSettle();
+    await revealItemMenuAction(tester, t.remote_book_audiobook_download);
     final Finder action = find.text(t.remote_book_audiobook_download);
     expect(
       action,
@@ -1361,6 +1363,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(localCard);
     await tester.pumpAndSettle();
+    await revealItemMenuAction(tester, t.remote_book_audiobook_download);
     expect(
       find.text(t.remote_book_audiobook_download),
       findsNothing,
@@ -1372,6 +1375,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(localCard);
     await tester.pumpAndSettle();
+    await revealItemMenuAction(tester, t.remote_book_audiobook_download);
     expect(action, findsOneWidget);
     // 1f2ddbc5d9 起条目菜单是可滚动的分组对话框（FushiDialogFrame 内
     // SingleChildScrollView，高度封顶屏高 82%）；800×600 测试窗里这一项排在
@@ -1475,6 +1479,7 @@ void main() {
       find.byKey(ValueKey<String>('book_entry_${localItem.mediaIdentifier}')),
     );
     await tester.pumpAndSettle();
+    await revealItemMenuAction(tester, t.remote_book_audiobook_download);
     expect(
       find.text(t.remote_book_audiobook_download),
       findsNothing,
@@ -1555,6 +1560,7 @@ void main() {
       find.byKey(ValueKey<String>('book_entry_${localItem.mediaIdentifier}')),
     );
     await tester.pumpAndSettle();
+    await revealItemMenuAction(tester, t.remote_book_audiobook_download);
     expect(
       find.text(t.remote_book_audiobook_download),
       findsOneWidget,

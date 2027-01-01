@@ -81,6 +81,7 @@ Future<void> showCollectionContextDialog({
   String? launchLabel,
   VoidCallback? onLaunch,
   String? progressLabel,
+  double? progress,
 }) async {
   assert(
     coverImage == null || resolveCoverImage == null,
@@ -116,7 +117,6 @@ Future<void> showCollectionContextDialog({
           icon: action.icon,
           subtitle: action.subtitle,
           loadStatus: action.loadStatus,
-          emphasized: action.emphasized,
           onPressed: () => closeThen(action.onPressed),
           children: <DialogListAction>[
             for (final DialogListAction child in action.children) wrap(child),
@@ -154,6 +154,7 @@ Future<void> showCollectionContextDialog({
           nsfw: MediaNsfwTarget.collection(collection.id),
           title: title ?? collection.name,
           progressLabel: progressLabel,
+          progress: progress,
           // 顶部主按钮：调用方给了「继续」（视频合集续播下一集）就用它，「全部集」
           // 降为主操作行的第一个常用操作；否则主按钮 = 打开详情（与行头/卡片单击
           // 同路径，键盘/手柄用户可达）。

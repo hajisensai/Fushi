@@ -2,7 +2,7 @@ part of 'music_plugin_pages.dart';
 
 // 在线插件的「更多」动作（菜单外观与选歌单流程在 music_track_actions.dart，与 Apple Music 共用）：
 // 曲目：喜欢 / 不喜欢（不再推荐）/ 加入歌单（含新建）/ 从当前歌单移除 / 以这首起电台 /
-// 去艺人 / 去专辑。专辑 / 歌单的收藏、删除自己的歌单与艺人的关注平铺在头部按钮行；
+// 去艺人 / 去专辑。专辑 / 歌单的收藏、删除自己的歌单与艺人的关注平铺在详情页封面下；
 // 「我的歌单」新建歌单；推荐页的个人电台。每项只在插件声明了对应能力时出现
 // （docs/specs/2026-10-28-music-plugins.md §4）。
 
@@ -443,10 +443,10 @@ MusicItemMenu? musicPluginEntityMenu(
   if (id.isEmpty) return null;
   final bool artist = type == MusicPluginCollectType.artist;
   // 自己建的歌单不出「收藏」（与歌单页按钮行一致）。
-  final bool own =
-      item is MusicPluginPlaylist &&
-      item.editable &&
-      manifest.can(MusicPluginCapability.playlistEdit);
+  final bool own = _isOwnPluginPlaylist(
+    manifest,
+    item is MusicPluginPlaylist ? item : null,
+  );
   final bool canCollect = !own && manifest.can(MusicPluginCapability.collect);
   Future<void> setCollected(bool on) =>
       _setPluginCollected(ref, manifest, type, id, on: on);
@@ -517,169 +517,72 @@ MusicItemMenu? musicPluginEntityMenu(
   );
 }
 
-/// 专辑 / 歌单 / 艺人头部按钮行里平铺的「收藏 / 关注」切换按钮（`collect`）。
+/// 专辑 / 歌单 / 艺人详情页上平铺的「收藏 / 关注」动作（`collect`）。
 ///
-/// 收藏是这类页面的主动作，直接摆在按钮行里，不收进「更多」（用户 2026-11-06）。
-/// 未收藏 = 描边「收藏 / 关注」，已收藏 = 色调「已收藏 / 已关注」、再点取消。
-/// 状态以本次运行里改过的为准（[_pluginCollectedProvider]，卡片右键改的也算），
-/// 没改过用页面加载时的 [collected]；未知（null）按未收藏显示：再收藏一次是幂等的。
-class _PluginCollectToggle extends ConsumerStatefulWidget {
-  const _PluginCollectToggle({
-    super.key,
-    required this.manifest,
-    required this.type,
-    required this.id,
-    required this.collected,
-  });
+/// 收藏是这类页面的主动作，直接摆出来，不收进「更多」（用户 2026-11-06）。未收藏写
+/// 「收藏 / 关注」，已收藏写「已收藏 / 已关注」、再点取消。状态以本次运行里改过的为准
+/// （[_pluginCollectedProvider]，卡片右键改的也算），没改过用页面加载时的快照；未知
+/// （null）按未收藏显示：再收藏一次是幂等的。
+mixin _PluginCollectAction<W extends ConsumerStatefulWidget>
+    on ConsumerState<W> {
+  bool _collectBusy = false;
 
-  final MusicPluginManifest manifest;
-  final MusicPluginCollectType type;
-  final String id;
-
-  /// 页面加载时插件给的状态快照。
-  final bool? collected;
-
-  @override
-  ConsumerState<_PluginCollectToggle> createState() =>
-      _PluginCollectToggleState();
-}
-
-class _PluginCollectToggleState extends ConsumerState<_PluginCollectToggle> {
-  bool _busy = false;
-
-  bool get _artist => widget.type == MusicPluginCollectType.artist;
-
-  Future<void> _set(bool on) async {
-    setState(() => _busy = true);
+  Future<void> _setCollected(
+    MusicPluginManifest manifest,
+    MusicPluginCollectType type,
+    String id, {
+    required bool on,
+  }) async {
+    setState(() => _collectBusy = true);
     try {
-      await _setPluginCollected(
-        ref,
-        widget.manifest,
-        widget.type,
-        widget.id,
-        on: on,
-      );
+      await _setPluginCollected(ref, manifest, type, id, on: on);
     } on Object catch (e) {
       FushiToast.show(
-        msg: _pluginActionError(widget.manifest, e),
+        msg: _pluginActionError(manifest, e),
         severity: ToastSeverity.error,
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _collectBusy = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  /// [overrides] 在页面自己的 build 里 watch（这里会在布局回调里被调到）。
+  MediaDetailMenuItem _collectItem(
+    Map<_PluginCollectKey, bool> overrides,
+    MusicPluginManifest manifest,
+    MusicPluginCollectType type,
+    String id, {
+    required Key key,
+    required bool? snapshot,
+  }) {
+    final bool artist = type == MusicPluginCollectType.artist;
     final bool on =
-        _pluginCollectedOf(
-          ref.watch(_pluginCollectedProvider),
-          widget.manifest,
-          widget.type,
-          widget.id,
-          widget.collected,
-        ) ??
-        false;
-    final VoidCallback? onPressed = _busy ? null : () => unawaited(_set(!on));
-    final Widget button = on
-        ? FushiFilledButton.tonalIcon(
-            onPressed: onPressed,
-            icon: FushiIcon(
-              _artist ? FushiIcons.personCheck : FushiIcons.check,
-            ),
-            label: Text(
-              _artist ? t.music_action_followed : t.music_action_collected,
-            ),
-          )
-        : FushiOutlinedButton.icon(
-            onPressed: onPressed,
-            icon: FushiIcon(
-              _artist ? FushiIcons.personAdd : FushiIcons.libraryAdd,
-            ),
-            label: Text(
-              _artist ? t.music_action_follow : t.music_action_collect,
-            ),
-          );
-    return FushiTooltip(
-      message: on
-          ? (_artist ? t.music_action_unfollow : t.music_action_uncollect)
-          : (_artist ? t.music_action_follow : t.music_action_collect),
-      child: FushiPressScale(child: button),
+        _pluginCollectedOf(overrides, manifest, type, id, snapshot) ?? false;
+    return MediaDetailMenuItem(
+      key: key,
+      icon: on
+          ? (artist ? FushiIcons.personCheck : FushiIcons.check)
+          : (artist ? FushiIcons.personAdd : FushiIcons.libraryAdd),
+      label: on
+          ? (artist ? t.music_action_followed : t.music_action_collected)
+          : (artist ? t.music_action_follow : t.music_action_collect),
+      tooltip: on
+          ? (artist ? t.music_action_unfollow : t.music_action_uncollect)
+          : null,
+      busy: _collectBusy,
+      onSelected: () => unawaited(_setCollected(manifest, type, id, on: !on)),
     );
   }
 }
 
-/// 艺人页按钮行里的「关注」切换；插件没有 `collect` 时为空。
-List<Widget> _pluginFollowActions(
+/// 自己建的歌单（能删，不需要「收藏」）。
+bool _isOwnPluginPlaylist(
   MusicPluginManifest manifest,
-  String artistId, {
-  required bool? followed,
-}) {
-  if (!manifest.can(MusicPluginCapability.collect)) return const <Widget>[];
-  return <Widget>[
-    _PluginCollectToggle(
-      key: const ValueKey<String>('music-plugin-artist-follow'),
-      manifest: manifest,
-      type: MusicPluginCollectType.artist,
-      id: artistId,
-      collected: followed,
-    ),
-  ];
-}
-
-/// 专辑 / 歌单页按钮行里平铺的动作：别人的专辑 / 歌单给「收藏」切换；自己的歌单给「删除歌单」
-/// （删完退出页面）。没有可做的动作时回空列表。
-List<Widget> _pluginCollectionActions(
-  BuildContext context,
-  WidgetRef ref,
-  MusicPluginManifest manifest, {
-  MusicPluginAlbum? album,
   MusicPluginPlaylist? playlist,
-  required bool? collected,
-  required List<MusicPluginTrack> tracks,
-}) {
-  final bool own =
-      playlist != null &&
-      playlist.editable &&
-      manifest.can(MusicPluginCapability.playlistEdit);
-  final Widget? downloadAll = _pluginDownloadAllButton(
-    ref,
-    manifest,
-    tracks,
-    album: album,
-    playlist: playlist,
-  );
-  if (own) {
-    return <Widget>[
-      ?downloadAll,
-      FushiPressScale(
-        child: FushiOutlinedButton.icon(
-          key: const ValueKey<String>('music-plugin-playlist-delete'),
-          onPressed: () =>
-              unawaited(_deleteOwnPlaylist(context, ref, manifest, playlist)),
-          icon: const FushiIcon(FushiIcons.delete),
-          label: Text(t.music_action_delete_playlist),
-        ),
-      ),
-    ];
-  }
-  // 自己建的歌单不需要「收藏」。
-  if (!manifest.can(MusicPluginCapability.collect)) {
-    return <Widget>[?downloadAll];
-  }
-  return <Widget>[
-    ?downloadAll,
-    _PluginCollectToggle(
-      key: const ValueKey<String>('music-plugin-collection-collect'),
-      manifest: manifest,
-      type: album != null
-          ? MusicPluginCollectType.album
-          : MusicPluginCollectType.playlist,
-      id: album?.id ?? playlist!.id,
-      collected: collected,
-    ),
-  ];
-}
+) =>
+    playlist != null &&
+    playlist.editable &&
+    manifest.can(MusicPluginCapability.playlistEdit);
 
 Future<void> _deleteOwnPlaylist(
   BuildContext context,
@@ -840,8 +743,8 @@ Future<void> _downloadPluginTrack(
   FushiToast.show(msg: toast.msg, severity: toast.severity);
 }
 
-/// 专辑 / 歌单页头部的「下载全部」；没有可下载的曲目（全部不可播放）或曲库没就绪时为 null。
-Widget? _pluginDownloadAllButton(
+/// 专辑 / 歌单页的「下载全部」；没有可下载的曲目（全部不可播放）或曲库没就绪时为 null。
+MediaDetailMenuItem? _pluginDownloadAllItem(
   WidgetRef ref,
   MusicPluginManifest manifest,
   List<MusicPluginTrack> tracks, {
@@ -857,20 +760,18 @@ Widget? _pluginDownloadAllButton(
       if (track.playable) track,
   ];
   if (playable.isEmpty) return null;
-  return FushiPressScale(
-    child: FushiOutlinedButton.icon(
-      key: const ValueKey<String>('music-plugin-collection-download'),
-      onPressed: () => unawaited(
-        _downloadPluginTracks(
-          ref,
-          manifest,
-          playable,
-          album: album,
-          playlist: playlist,
-        ),
+  return MediaDetailMenuItem(
+    key: const ValueKey<String>('music-plugin-collection-download'),
+    icon: FushiIcons.download,
+    label: t.music_download_all,
+    onSelected: () => unawaited(
+      _downloadPluginTracks(
+        ref,
+        manifest,
+        playable,
+        album: album,
+        playlist: playlist,
       ),
-      icon: const FushiIcon(FushiIcons.download),
-      label: Text(t.music_download_all),
     ),
   );
 }

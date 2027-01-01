@@ -6,7 +6,6 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_login_entry.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
@@ -25,7 +24,7 @@ import 'package:fushi_core/fushi_core.dart'
         SourceLibraryKind;
 import 'package:fushi_music/fushi_music.dart';
 import 'package:intl/intl.dart' show Intl, NumberFormat;
-import 'package:flutter/rendering.dart' show SliverConstraints;
+import 'package:flutter/rendering.dart' show RenderSliver, SliverConstraints;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
@@ -33,6 +32,12 @@ import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart'
     show MusicDiscArtIndex;
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/media_detail_kit.dart'
+    show MediaDetailMenuItem;
+import 'package:fushi/src/media/detail/work_detail_sections.dart'
+    show WorkDetailFacts, scrollToWorkItem;
+import 'package:fushi/src/pages/implementations/music/music_detail_layout.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_history.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -40,6 +45,7 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_queue_feed.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_collection_index.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_download.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_intro_text.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
@@ -92,7 +98,6 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -269,8 +274,11 @@ class _TrackRow extends StatelessWidget {
     this.menu,
     this.pluginId,
     this.block,
+    this.detail,
   });
 
+  /// 非 null = 详情页里的行，见 [_TrackRowDetail]。
+  final _TrackRowDetail? detail;
   final MusicPluginTrack track;
   final int index;
   final int count;
@@ -298,22 +306,23 @@ class _TrackRow extends StatelessWidget {
       key: ValueKey<String>('music-plugin-track-${track.id}'),
       title: track.title,
       subtitle: subtitle,
+      column: _column,
+      badges: _badges,
       coverPath: track.coverUrl,
       playing: playing,
       ordinal: leadingNumber ? '${track.trackNo ?? index + 1}' : null,
       leading: leadingNumber ? null : _thumb(track.coverUrl),
+      beforeDuration: _mvSlot(
+        (VoidCallback playMv, Key? key) => FushiIconButton(
+          key: key,
+          icon: FushiIcons.video,
+          tooltip: t.music_mv_play,
+          onTap: playMv,
+        ),
+      ),
       durationText: formatMusicDuration(track.durationMs),
       onTap: track.playable ? onTap : null,
-      trailing: <Widget>[
-        if (onPlayMv case final VoidCallback playMv)
-          FushiIconButton(
-            key: ValueKey<String>('music-plugin-track-mv-${track.id}'),
-            icon: FushiIcons.video,
-            tooltip: t.music_mv_play,
-            onTap: playMv,
-          ),
-        ?menu?.button(),
-      ],
+      trailing: <Widget>[?menu?.button()],
     );
     return _withPlaying(row);
   }
@@ -326,21 +335,22 @@ class _TrackRow extends StatelessWidget {
       child: AppleMusicSongRow(
         title: track.title,
         subtitle: subtitle,
+        column: _column,
+        badges: _badges,
         cover: track.coverUrl,
         playing: playing,
         separator: index < count - 1,
         ordinal: leadingNumber ? '${track.trackNo ?? index + 1}' : null,
+        beforeDuration: _mvSlot(
+          (VoidCallback playMv, Key? key) => AppleMusicMvBadge(
+            key: key,
+            onTap: playMv,
+            semanticLabel: t.music_mv_play,
+          ),
+        ),
         durationText: formatMusicDuration(track.durationMs),
         onTap: track.playable ? onTap : null,
-        trailing: <Widget>[
-          if (onPlayMv case final VoidCallback playMv)
-            AppleMusicMvBadge(
-              key: ValueKey<String>('music-plugin-track-mv-${track.id}'),
-              onTap: playMv,
-              semanticLabel: t.music_mv_play,
-            ),
-          ?menu?.button(),
-        ],
+        trailing: <Widget>[?menu?.button()],
       ),
     ),
   );
@@ -393,13 +403,58 @@ class _TrackRow extends StatelessWidget {
     );
   }
 
+  String? get _column =>
+      detail?.albumColumn ?? false ? track.albumTitle ?? '' : null;
+
+  /// 时长左边的 MV 键；这首没有 MV 但别的行有时，按同样大小空出来（各行的专辑列才对得齐）。
+  List<Widget> _mvSlot(Widget Function(VoidCallback playMv, Key? key) button) {
+    final VoidCallback? playMv = onPlayMv;
+    if (playMv != null) {
+      return <Widget>[
+        button(playMv, ValueKey<String>('music-plugin-track-mv-${track.id}')),
+      ];
+    }
+    if (!(detail?.reserveMv ?? false)) return const <Widget>[];
+    return <Widget>[
+      ExcludeFocus(
+        child: Visibility(
+          visible: false,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: button(() {}, null),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> get _badges => <Widget>[
+    if (detail != null && track.playable)
+      if (track.note case final String note) _TrackNoteBadge(note),
+  ];
+
+  /// [flat]：这一行没有单独的专辑列与小标（色块、墨水屏），都并进副行。
+  String _subtitle({required bool flat}) {
+    final _TrackRowDetail? detail = this.detail;
+    final String? albumArtist = detail?.albumArtist;
+    return <String>[
+      if (track.artists.isNotEmpty && track.artistText != albumArtist)
+        track.artistText,
+      if (albumArtist == null &&
+          (flat || detail == null || !(detail.albumColumn || detail.compact)))
+        ?track.albumTitle,
+      if (!track.playable)
+        t.music_plugin_unplayable
+      else if (flat || detail == null)
+        ?track.note,
+    ].join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
-    final String subtitle = <String>[
-      if (track.artists.isNotEmpty) track.artistText,
-      ?track.albumTitle,
-      if (!track.playable) t.music_plugin_unplayable else ?track.note,
-    ].join(' · ');
+    final String subtitle = _subtitle(
+      flat: block != null || !musicTrackRowSurfaceActive(context),
+    );
     Widget buildMaterial(BuildContext context) {
       if (musicTrackRowSurfaceActive(context)) {
         final FushiCoverBlockSize? size = block;
@@ -836,6 +891,78 @@ class _MusicPluginBrowsePageState
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 详情页里的曲目行怎么画：平台的备注（「VIP」）一律是曲名后的小标。
+@immutable
+class _TrackRowDetail {
+  const _TrackRowDetail({
+    this.albumArtist,
+    this.albumColumn = false,
+    this.compact = false,
+    this.reserveMv = false,
+  });
+
+  /// 歌单 / 艺人页里一行，按中栏宽 [width] 与列表里有没有带 MV 的决定排法。
+  factory _TrackRowDetail.forWidth(
+    BuildContext context,
+    double width, {
+    required bool hasMv,
+  }) {
+    final bool column =
+        width >= _kPluginAlbumColumnMinWidth &&
+        musicTrackRowSurfaceActive(context);
+    return _TrackRowDetail(
+      albumColumn: column,
+      compact: width < _kPluginCompactRowMaxWidth,
+      reserveMv: column && hasMv,
+    );
+  }
+
+  /// 非 null = 在专辑页里：同一张专辑名不再逐行写，歌手也只写与专辑不同的。
+  final String? albumArtist;
+
+  /// 专辑名单独成列。
+  final bool albumColumn;
+
+  /// 手机宽：副行只写歌手（去专辑在行菜单里），放得下完整的名字。
+  final bool compact;
+
+  /// 没有 MV 的行也空出 MV 键的位置。
+  final bool reserveMv;
+}
+
+/// 曲名后的平台备注（「VIP」「试听」）：描边小标。内容层，三种外观同一份。
+class _TrackNoteBadge extends StatelessWidget {
+  const _TrackNoteBadge(this.note);
+
+  final String note;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      // 备注是插件给的自由文字：再长也不能把曲名挤没。
+      constraints: const BoxConstraints(maxWidth: 72),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: cs.outlineVariant),
+          borderRadius: FushiBorderRadius.chip,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          child: Text(
+            note,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.fushiType.labelSmall.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
           ),
         ),
       ),

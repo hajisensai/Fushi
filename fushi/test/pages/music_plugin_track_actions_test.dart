@@ -346,8 +346,8 @@ void main() {
   Finder menuAction(String id) =>
       find.byKey(ValueKey<String>('music-menu-action-$id'));
 
-  /// 开曲目菜单：列表行点行尾「更多」；歌单详情默认的色块格（PR #3397 起歌单
-  /// 曲目默认排成色块，行尾没有「更多」）整块右键 = 同一份菜单。
+  /// 开曲目菜单：列表行点行尾「更多」；色块格行尾没有「更多」，整块右键 = 同一份
+  /// 菜单。
   Future<void> openTrackMenu(WidgetTester tester, String id) async {
     final Finder button = find.byKey(
       ValueKey<String>('music-plugin-track-menu-$id'),

@@ -799,7 +799,8 @@ class _TtsVoiceRow extends StatelessWidget {
     );
     return FushiListItem(
       selected: selected,
-      selectedShape: FushiListItemSelectedShape.pill,
+      // 行里有单选 / 勾选 / 状态色，压不住主色实底，用柔和底。
+      selectedShape: FushiListItemSelectedShape.tonalPill,
       onTap: onTap,
       leading: checked != null
           ? FushiCheckbox(
