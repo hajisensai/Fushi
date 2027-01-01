@@ -162,6 +162,7 @@ List<List<String>> workflowPathFilters(String file) {
       for (final YamlMap trigger in events.values.whereType<YamlMap>())
         if (trigger.containsKey('paths'))
           (trigger['paths'] as YamlList).cast<String>(),
+    if (file == 'release-desktop.yml') desktopReleasePaths(),
     ..._envPathFilters(workflow['jobs']),
   ];
 }

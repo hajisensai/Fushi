@@ -288,7 +288,9 @@ void main() {
         final String file = path.split('/').last;
         final String workflow = workflowRuns(file, 'windows');
         expect(
-          workflowYaml(file)['on']['push']['paths'],
+          file == 'release-desktop.yml'
+              ? desktopReleasePaths()
+              : workflowYaml(file)['on']['push']['paths'],
           contains('tools/build_magpie_slim.ps1'),
         );
         expect(workflow, contains('magpie_bundle'));

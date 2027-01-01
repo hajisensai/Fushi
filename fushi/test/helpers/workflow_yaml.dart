@@ -136,6 +136,23 @@ String workflowRuns(String file, [String? job]) =>
         .whereType<String>()
         .join('\n');
 
+/// 哪些改动要编桌面 / Apple 包，写法同 `on.push.paths`。release-desktop.yml 自己不写 paths，由
+/// release.yml 按这份清单开起来（tool/release_desktop_start.py）。
+List<String> desktopReleasePaths() {
+  final RegExpMatch inputs = RegExp(
+    r'^DESKTOP_INPUTS = \[\n(.*?)^\]',
+    multiLine: true,
+    dotAll: true,
+  ).firstMatch(File('../tool/release_desktop_start.py').readAsStringSync())!;
+  return <String>[
+    for (final RegExpMatch m in RegExp(
+      r'^    "([^"]+)",$',
+      multiLine: true,
+    ).allMatches(inputs.group(1)!))
+      m.group(1)!,
+  ];
+}
+
 extension WorkflowStepLookup on List<YamlMap> {
   YamlMap namedStep(String name) => singleWhere(
     (YamlMap s) => s['name'] == name,
