@@ -31,7 +31,9 @@ void main() {
     );
     // 新增地址后必须调用手动配对编排（探测 + 配对），否则手输 IP 只是死存地址。
     expect(
-      source.contains('await _attemptManualPair(normalizedResult);'),
+      source.contains(
+        'await _attemptManualPair(FushiClientUrl(url: normalizedResult));',
+      ),
       isTrue,
       reason: '_addOrEditUrl 新增地址后未触发 _attemptManualPair（探测+配对闭环断裂）',
     );
@@ -39,7 +41,9 @@ void main() {
 
   test('手动配对先跑 reachability 探测（scope ①：probeFushiPing）', () {
     expect(
-      source.contains('Future<void> _attemptManualPair(String rawUrl) async {'),
+      source.contains(
+        'Future<void> _attemptManualPair(FushiClientUrl row) async {',
+      ),
       isTrue,
       reason: '手动 IP 配对编排方法 _attemptManualPair 丢失',
     );
