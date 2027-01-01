@@ -283,7 +283,7 @@ sRGB 合成，>1.0 全被钳掉（实测：backing store 里 2.57，桌面上 1.
   模型上认色彩空间，composition 交换链就是 flip 模型），`CheckColorSpaceSupport` 确认可呈现后
   `SetColorSpace1(G10_P709)`；任何一步不行就让 surface 创建失败（引擎随之回退 8-bit），不做静默降级。
   该 visual 按不透明合成：它下面是窗口上一个 surface 的最后一帧。
-- **不在 HWND 上建 flip 交换链**（BUG-7058）。同一个 HWND 由 flip 交换链呈现过之后，再建 blt 交换链、
+- **不在 HWND 上建 flip 交换链**（BUG-7090）。同一个 HWND 由 flip 交换链呈现过之后，再建 blt 交换链、
   `Present` 都返回 `S_OK`，但 DWM 不再显示它：关 HDR 后窗口停在最后一帧 HDR 画面，改窗口尺寸也救不回来，
   日志没有任何报错。8-bit surface 也不能反过来改成 flip：HWND 上的 flip 交换链忽略 alpha，Mica 会丢。
 

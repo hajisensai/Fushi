@@ -1,4 +1,4 @@
-## BUG-7058 · Windows：关掉 HDR 输出（退出播放页）后画面停住，程序仍在正常运行
+## BUG-7090 · Windows：关掉 HDR 输出（退出播放页）后画面停住，程序仍在正常运行
 - **报告**：2027-01-01（用户：反馈 `lE-3BnPkM5`，在视频页面下反复点击导致画面卡死，连续切标签也卡）
 - **真实性**：✅ 真 bug。播放页 HDR 输出时窗口 surface 是 flip 模型的 FP16 scRGB 交换链，退出播放页经 `FlutterWindowsView::EnsureSurfaceFormat` 换回 8-bit，ANGLE `NativeWindow11Win32::createSwapChain` 又在同一个 HWND 上建 blt 模型（`DXGI_SWAP_EFFECT_SEQUENTIAL`）交换链。DXGI 不支持 HWND 在 flip 之后退回 blt：建链与 Present 全部返回 `S_OK`，DWM 却不再显示新内容，屏幕停在最后一帧 HDR 画面，日志里没有任何错误。最小 D3D11 程序（RTX 5090）：blt→flip→blt 必现，改窗口尺寸不恢复；flip16↔flip8 来回 20 轮正常。录像里每次退出播放页画面都停在退场动画最后一帧、再进播放页恢复，与此一致。反馈人片源像 SDR，推断 HDR 输出设成了「总是」，日志没有直接记录。
 - **[ ] ① 补丁已写、未生效** — `ci/patches/flutter-engine/3.50.3/angle-scrgb-swapchain.patch`：scRGB surface 不再占用 HWND，改为呈现到 DirectComposition visual（underlay 已在用的路径），关 HDR 时随 surface 一起消失；窗口自己的 8-bit blt 交换链始终有效，Mica 透明不受影响。曾试过「用过 flip 的窗口一直走 flip」，因 HWND flip 交换链忽略 alpha、会丢 Mica 而放弃。要等引擎 `hdr-output-2` 发布、`artifacts.json` 指向它之后才进包，届时再勾选本条。

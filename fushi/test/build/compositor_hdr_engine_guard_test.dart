@@ -79,7 +79,7 @@ void main() {
     expect(angle, contains('DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709'));
   });
 
-  test('ANGLE：scRGB 只走 DirectComposition，不在窗口上建 flip 交换链（BUG-7058）', () {
+  test('ANGLE：scRGB 只走 DirectComposition，不在窗口上建 flip 交换链（BUG-7090）', () {
     // 同一个 HWND 由 flip 交换链呈现过之后，8-bit 的 blt 交换链再也不上屏（Present 照样
     // 成功），关 HDR 后画面停住。
     final String angle = _read('$patchDir/angle-scrgb-swapchain.patch');

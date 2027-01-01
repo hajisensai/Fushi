@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6057 条。点号进各自文件。
+> 共 6058 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7090](bugs/BUG-7090-windows-hdr-off-screen-stale.md) | 🚧 | ✅ | Windows：关掉 HDR 输出（退出播放页）后画面停住，程序仍在正常运行 |
 | [BUG-7089](bugs/BUG-7089-srs-trash-select-all-dead-button.md) | ✅ | ✅ | 已删除的笔记：点全选后马上点恢复或永久删除没反应 |
 | [BUG-7088](bugs/BUG-7088-develop-guards-red-after-0101-merges.md) | 🚧 | 🚧 | 2027-01-01 合并后 develop 上 4 个守卫和 2 处 analyze 是红的 |
 | [BUG-7087](bugs/BUG-7087-update-segment-timeout-drops-progress.md) | ✅ | ✅ | 更新下载中途网络卡一下，进度归零从头重下 |
