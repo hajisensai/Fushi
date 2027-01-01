@@ -2481,7 +2481,6 @@ class _AlbumGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final EdgeInsets padding = musicBrowsePagePadding(context);
     // 专辑一律是方形「唱片」材质（用户 2026-10-26 拍板）；封面网格布局下行高按
     // 新卡算（[musicAlbumGridDelegate]：方形封面 + ShelfCardMeta 文字块），色块布局
