@@ -37,8 +37,13 @@ void main() {
   });
 
   test('交出中继之前 NO_PROXY 已从进程环境移走，用户的绕过规则仍生效', () async {
-    exportNative('NO_PROXY', '127.0.0.1,bypass.example');
-    exportNative('HTTP_PROXY', 'http://127.0.0.1:9');
+    // Linux / macOS 区分大小写，跑测试的机器自己可能设过小写的那个，它优先。
+    for (final String name in <String>['NO_PROXY', 'no_proxy']) {
+      exportNative(name, '127.0.0.1,bypass.example');
+    }
+    for (final String name in <String>['HTTP_PROXY', 'http_proxy']) {
+      exportNative(name, 'http://127.0.0.1:9');
+    }
     expect((await _freshIsolate()).noProxy, isNotNull);
     // 测试绑定已经读过本 isolate 的环境快照，所以产品函数放到新 isolate 里跑：它第一次
     // 读到的就是上面设好的环境，和 app 启动时就有一样。改的是整个进程的环境。
