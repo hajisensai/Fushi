@@ -197,87 +197,170 @@ void main() {
   });
 
   group('one bad run does not become the time of a suite', () {
-    test('a suite with a failed test keeps what it had', () {
-      List<Map<String, Object?>> ran(String path, int ms, String result) =>
-          <Map<String, Object?>>[
-            <String, Object?>{'type': 'start', 'time': 0},
-            <String, Object?>{
-              'type': 'suite',
-              'suite': <String, Object?>{'id': 0, 'path': path},
-            },
-            <String, Object?>{
-              'type': 'testStart',
-              'test': <String, Object?>{'id': 1, 'suiteID': 0, 'name': 'x'},
-              'time': 0,
-            },
-            <String, Object?>{
-              'type': 'testDone',
-              'testID': 1,
-              'result': result,
-              'time': ms,
-            },
-          ];
-      final List<Map<String, Object?>> events = <Map<String, Object?>>[
-        ...ran('/w/fushi/test/hung_test.dart', 2460000, 'error'),
-        ...ran('/w/fushi/test/new_test.dart', 5000, 'failure'),
-        ...ran('/w/fushi/test/good_test.dart', 7000, 'success'),
-      ];
+    /// One process: [results] of [tests] tests of a suite; [ended]: it says so.
+    List<Map<String, Object?>> ran(
+      String name,
+      List<String> results, {
+      int ms = 1000,
+      int? tests,
+      bool ended = true,
+    }) => <Map<String, Object?>>[
+      <String, Object?>{'type': 'start', 'time': 0},
+      <String, Object?>{
+        'type': 'suite',
+        'suite': <String, Object?>{'id': 0, 'path': '/w/fushi/test/$name'},
+      },
+      <String, Object?>{
+        'type': 'group',
+        'group': <String, Object?>{
+          'id': 1,
+          'suiteID': 0,
+          'parentID': null,
+          'name': '',
+          'testCount': tests ?? results.length,
+        },
+      },
+      for (final (int i, String result) in <String>[
+        'success', // the hidden loading test
+        ...results,
+      ].indexed) ...<Map<String, Object?>>[
+        <String, Object?>{
+          'type': 'testStart',
+          'test': <String, Object?>{'id': i + 2, 'suiteID': 0, 'name': 'x'},
+          'time': 0,
+        },
+        <String, Object?>{
+          'type': 'testDone',
+          'testID': i + 2,
+          'result': result,
+          'hidden': i == 0,
+          'time': ms,
+        },
+      ],
+      if (ended)
+        <String, Object?>{
+          'type': 'done',
+          'success': !results.contains('error'),
+        },
+    ];
+
+    /// The table after one more run.
+    void add(
+      Map<String, int> timings,
+      Map<String, List<int>> green,
+      List<Map<String, Object?>> events,
+    ) {
       const Set<String> known = <String>{
-        'test/hung_test.dart',
-        'test/new_test.dart',
-        'test/good_test.dart',
-      };
-      final Set<String> green = greenSuitesFromEvents(events, known);
-      expect(green, <String>{'test/good_test.dart'});
-      final Map<String, List<int>> recent = <String, List<int>>{
-        'test/hung_test.dart': <int>[52000],
-        'test/good_test.dart': <int>[6000],
+        'test/a_test.dart',
+        'test/b_test.dart',
       };
       addSuiteTimings(
-        recent,
+        timings,
+        green,
         suiteDurationsFromEvents(events, known),
-        green: green,
+        green: greenSuitesFromEvents(events, known),
       );
-      expect(recent, <String, List<int>>{
-        'test/hung_test.dart': <int>[52000],
-        'test/new_test.dart': <int>[5000], // nothing better is known of it
-        'test/good_test.dart': <int>[6000, 7000],
+    }
+
+    test('a red run of a suite with a time changes nothing', () {
+      final Map<String, int> timings = <String, int>{'test/a_test.dart': 52000};
+      final Map<String, List<int>> green = <String, List<int>>{
+        'test/a_test.dart': <int>[52000],
+      };
+      add(timings, green, <Map<String, Object?>>[
+        ...ran('a_test.dart', <String>['error'], ms: 2460000),
+        ...ran('b_test.dart', <String>['success'], ms: 7000),
+      ]);
+      expect(timings, <String, int>{
+        'test/a_test.dart': 52000,
+        'test/b_test.dart': 7000,
+      });
+      expect(green, <String, List<int>>{
+        'test/a_test.dart': <int>[52000],
+        'test/b_test.dart': <int>[7000],
       });
     });
 
+    test('a new suite that hangs at first has its time with its first green '
+        'run, and so has one of a table that does not say', () {
+      final Map<String, int> timings = <String, int>{};
+      final Map<String, List<int>> green = <String, List<int>>{};
+      add(timings, green, ran('a_test.dart', <String>['error'], ms: 600000));
+      expect(timings, <String, int>{'test/a_test.dart': 600000});
+      expect(green, isEmpty);
+
+      final Directory dir = Directory.systemTemp.createTempSync('suite_old');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File old = File('${dir.path}/suite_timings.json')
+        ..writeAsStringSync('{"suites": {"test/b_test.dart": 2460000}}');
+      timings.addAll(readSuiteTimings(old));
+      green.addAll(readGreenTimings(old));
+      add(timings, green, <Map<String, Object?>>[
+        ...ran('a_test.dart', <String>['success'], ms: 3000),
+        ...ran('b_test.dart', <String>['success'], ms: 52000),
+      ]);
+      expect(timings, <String, int>{
+        'test/a_test.dart': 3000,
+        'test/b_test.dart': 52000,
+      });
+    });
+
+    test('a suite its process died in is not short', () {
+      final Map<String, int> timings = <String, int>{'test/a_test.dart': 90000};
+      final Map<String, List<int>> green = <String, List<int>>{
+        'test/a_test.dart': <int>[90000],
+      };
+      List<Map<String, Object?>> died(int done) => ran(
+        'a_test.dart',
+        List<String>.filled(done, 'success'),
+        tests: 5,
+        ended: false,
+      );
+      add(timings, green, died(2));
+      add(timings, green, died(0));
+      expect(green['test/a_test.dart'], <int>[90000]);
+      // All of it was over before the process died in another one.
+      add(timings, green, died(5));
+      expect(green['test/a_test.dart'], <int>[90000, 1000]);
+      // Cut off, the reporter has no verdict.
+      expect(
+        greenSuitesFromEvents(
+          <Map<String, Object?>>[
+            ...died(2),
+            <String, Object?>{'type': 'done', 'success': null},
+          ],
+          const <String>{'test/a_test.dart'},
+        ),
+        isEmpty,
+      );
+    });
+
     test('one slow run of three changes nothing, two do', () {
-      final Map<String, List<int>> recent = <String, List<int>>{};
-      int after(int ms) {
-        addSuiteTimings(
-          recent,
-          <String, int>{'test/a_test.dart': ms},
-          green: <String>{'test/a_test.dart'},
-        );
-        return medianSuiteTiming(recent['test/a_test.dart']!);
+      final Map<String, int> timings = <String, int>{};
+      final Map<String, List<int>> green = <String, List<int>>{};
+      int? after(int ms) {
+        add(timings, green, ran('a_test.dart', <String>['success'], ms: ms));
+        return timings['test/a_test.dart'];
       }
 
       expect(after(140000), 140000);
       after(160000);
       expect(after(696000), 160000);
-      expect(recent['test/a_test.dart'], hasLength(kSuiteTimingRuns));
+      expect(green['test/a_test.dart'], hasLength(kSuiteTimingRuns));
       expect(after(700000), 696000);
     });
 
-    test('the runs are kept in the table, and one without them has one', () {
+    test('the green runs are kept in the table, and a red time is none', () {
       final Directory dir = Directory.systemTemp.createTempSync('suite_runs');
       addTearDown(() => dir.deleteSync(recursive: true));
       final File file = File('${dir.path}/suite_timings.json');
-      expect(readRecentTimings(file), isEmpty);
+      expect(readGreenTimings(file), isEmpty);
       const Map<String, int> timings = <String, int>{
         'test/a_test.dart': 200,
         'test/b_test.dart': 300,
+        'test/red_test.dart': 600000,
       };
-      writeSuiteTimings(file, timings);
-      expect(readRecentTimings(file), <String, List<int>>{
-        'test/a_test.dart': <int>[200],
-        'test/b_test.dart': <int>[300],
-      });
-      const Map<String, List<int>> recent = <String, List<int>>{
+      const Map<String, List<int>> green = <String, List<int>>{
         'test/a_test.dart': <int>[100, 200, 900],
         'test/b_test.dart': <int>[300],
       };
@@ -287,9 +370,9 @@ void main() {
         hostedSkips: const <String, Set<String>>{
           'test/a_test.dart': <String>{'x'},
         },
-        recent: recent,
+        greenTimings: green,
       );
-      expect(readRecentTimings(file), recent);
+      expect(readGreenTimings(file), green);
       expect(readSuiteTimings(file), timings);
       expect(readHostedSkips(file), <String, Set<String>>{
         'test/a_test.dart': <String>{'x'},

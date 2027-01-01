@@ -179,7 +179,8 @@ Future<void> main(List<String> args) async {
 
   final bool oneCompile =
       batches.length > 1 && testArgs.contains('--experimental-faster-testing');
-  final IOSink logSink = jsonLog.openWrite();
+  // The groups write it themselves.
+  final IOSink? logSink = oneCompile ? null : jsonLog.openWrite();
   final IOSink stderrSink = stderrLog.openWrite();
   final List<FlutterTestRunSummary> summaries = <FlutterTestRunSummary>[];
   int exitCode = 0;
@@ -188,7 +189,7 @@ Future<void> main(List<String> args) async {
     writeTestGroups(groupsFile, batches, testers: options.testers);
     final TestGroupOutput groups = TestGroupOutput(
       batches,
-      log: logSink.writeln,
+      logFile: jsonLog,
       say: stdout.writeln,
     );
     final _TestRun run = await _runFlutterTest(
@@ -233,7 +234,7 @@ Future<void> main(List<String> args) async {
     summaries.add(run.summary);
     if (exitCode == 0) exitCode = run.exitCode;
   }
-  await logSink.close();
+  await logSink?.close();
   await stderrSink.close();
   final int? peak = _peakMb;
   await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
@@ -324,7 +325,7 @@ typedef _TestRun = ({
 /// lines go there instead.
 Future<_TestRun> _runFlutterTest(
   List<String> flutterArgs, {
-  required IOSink logSink,
+  required IOSink? logSink,
   required IOSink stderrSink,
   required bool verbose,
   TestGroupOutput? groups,
@@ -385,7 +386,7 @@ Future<_TestRun> _runFlutterTest(
             }
             jsonLines.add(line);
             guard.watch.addLine(line);
-            logSink.writeln(line);
+            logSink!.writeln(line);
             if (verbose) {
               stdout.writeln(line);
             }
@@ -438,7 +439,7 @@ Future<_TestRun> _runFlutterTest(
 Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   List<String> baseArgs,
   List<String> files, {
-  required IOSink logSink,
+  required IOSink? logSink,
   required IOSink stderrSink,
   required bool verbose,
 }) async {
