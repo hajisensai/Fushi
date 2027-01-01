@@ -1971,7 +1971,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       duration: fushiMotionDuration(context, FushiMotion.short),
       // renderer 死亡后换代重建（[_lyrics.deathGuard.rebuildKey]），挂在
       // WebView 之上，不动 `fushi_lyrics_webview` 这个 finder 锚点。
-      child: KeyedSubtree(key: _lyrics.deathGuard.rebuildKey, child: webView),
+      child: KeyedSubtree(
+        key: _lyrics.deathGuard.rebuildKey,
+        child: PageBodySurface(child: webView),
+      ),
     );
     // 与正文同款：宿主腿悬停查词平台（macOS）紧包 MouseRegion。
     final Widget keyed = KeyedSubtree(

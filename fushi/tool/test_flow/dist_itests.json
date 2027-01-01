@@ -22,7 +22,8 @@
     "integration_test/card_source_return_test.dart": {
       "platforms": [
         "windows",
-        "macos"
+        "macos",
+        "linux"
       ]
     },
     "integration_test/comprehensive_imports_test.dart": {
