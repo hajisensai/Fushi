@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1052,
+ "count": 1054,
  "settings": [
   {
    "key": "appearance.language",
@@ -388,12 +388,12 @@
    "fields": [
     {
      "name": "metric",
-     "help": "算什么：total / reading / listening / watching / reviews / mined / chars（add 必填）",
+     "help": "算什么：total / reading / listening / watching / reviews / mined / chars / booksCompleted（add 必填）",
      "required": false
     },
     {
      "name": "period",
-     "help": "daily / weekly / monthly（缺省 daily）",
+     "help": "booksCompleted 用 monthly / yearly（缺省 yearly），其余 daily / weekly / monthly（缺省 daily）",
      "required": false
     },
     {
@@ -408,7 +408,7 @@
     },
     {
      "name": "days",
-     "help": "生效日：逗号分隔的 1–7（1 = 周一）；all = 每天（缺省）",
+     "help": "生效日：逗号分隔的 1–7（1 = 周一）；all = 每天（缺省，booksCompleted 只能用 all）",
      "required": false
     },
     {
@@ -13022,24 +13022,57 @@
    "default": "longTracks"
   },
   {
-   "key": "music.crossfade",
+   "key": "music.transition",
    "kind": "value",
-   "type": "number",
+   "type": "choice",
    "title": {
-    "en": "Crossfade",
-    "zh-CN": "交叉淡入"
+    "en": "Between songs",
+    "zh-CN": "歌曲衔接"
    },
    "path": {
     "en": "Music › Playback",
     "zh-CN": "音乐 › 播放"
    },
-   "description": {
-    "en": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
-    "zh-CN": "曲目之间平滑淡入淡出；开启后不再原声直出（Bit-perfect），独占输出时自动停用。"
+   "options": [
+    {
+     "value": "off",
+     "label": {
+      "en": "Off",
+      "zh-CN": "关"
+     }
+    },
+    {
+     "value": "crossfade",
+     "label": {
+      "en": "Crossfade",
+      "zh-CN": "交叉淡入"
+     }
+    },
+    {
+     "value": "smart",
+     "label": {
+      "en": "Smart transition",
+      "zh-CN": "智能衔接"
+     }
+    }
+   ],
+   "default": "off"
+  },
+  {
+   "key": "music.crossfade_length",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Crossfade length",
+    "zh-CN": "交叉淡入时长"
    },
-   "min": 0.0,
+   "path": {
+    "en": "Music › Playback",
+    "zh-CN": "音乐 › 播放"
+   },
+   "min": 1.0,
    "max": 12.0,
-   "default": 0.0
+   "default": 4.0
   },
   {
    "key": "music.crossfade_continuous",
@@ -13052,6 +13085,10 @@
    "path": {
     "en": "Music › Playback",
     "zh-CN": "音乐 › 播放"
+   },
+   "description": {
+    "en": "Also crossfade consecutive album tracks and CUE splits, which normally stay gapless.",
+    "zh-CN": "专辑相邻曲目与 CUE 拆轨默认保持无缝，打开后也交叉淡入。"
    },
    "default": false
   },
@@ -17144,6 +17181,24 @@
      "required": false
     }
    ]
+  },
+  {
+   "key": "card_creation.srs.auto_reposition",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Auto-reorder new cards by frequency after mining",
+    "zh-CN": "制卡后自动按词频重排新卡"
+   },
+   "path": {
+    "en": "Card creation",
+    "zh-CN": "制卡"
+   },
+   "description": {
+    "en": "Only affects review decks whose new card order is \"By position\". About 30 seconds after the last card is mined, the deck's new cards are reordered by frequency using the same frequency source as \"Reorder new cards by frequency\"; positions you set by hand are overwritten. Separate from Anki's auto-reposition switch.",
+    "zh-CN": "只对「新卡顺序」为「按位置」的复习牌组生效：最后一张卡制好约 30 秒后，按词频重排该牌组的新卡，词频来源与「按词频重排新卡」相同，手动排好的位置会被改掉。与 Anki 的自动重排开关互不影响。"
+   },
+   "default": false
   },
   {
    "key": "card_creation.anki.rows",

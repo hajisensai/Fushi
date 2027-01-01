@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.5.0), generated from the app's own settings schema on each change. 1052 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.5.0), generated from the app's own settings schema on each change. 1054 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -530,8 +530,9 @@ How to read this:
 | `music.gapless` | Gapless playback | 无缝播放 | Playback | bool |  | `true` | Preload the next track so albums play without gaps |
 | `music.play_opens_player` | Open the player when playing | 点播放直接进播放页 | Playback | bool |  | `false` | Tapping a song or a play button goes straight to the player page. When off, music plays in the bottom bar. |
 | `music.resume_mode` | Resume playback | 断点续播 | Playback | choice | `off`, `longTracks`, `all` | `longTracks` | Reopen a track where you left off. Long tracks are 8 minutes or more. Apple Music tracks always start from the beginning. |
-| `music.crossfade` | Crossfade | 交叉淡入 | Playback | number | 0.0 – 12.0 | `0.0` | Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output. |
-| `music.crossfade_continuous` | Crossfade gapless tracks too | 连续曲目也淡入 | Playback | bool |  | `false` |  |
+| `music.transition` | Between songs | 歌曲衔接 | Playback | choice | `off`, `crossfade`, `smart` | `off` |  |
+| `music.crossfade_length` | Crossfade length | 交叉淡入时长 | Playback | number | 1.0 – 12.0 | `4.0` |  |
+| `music.crossfade_continuous` | Crossfade gapless tracks too | 连续曲目也淡入 | Playback | bool |  | `false` | Also crossfade consecutive album tracks and CUE splits, which normally stay gapless. |
 | `music.plugin_quality` | Online plugin quality | 在线插件默认音质 | Playback | choice | `standard`, `high`, `lossless`, `hires` | `lossless` | Can also be switched per track in the player |
 | `music.adopt_discovered` | Music found in video folders | 视频文件夹里发现音乐时 | Adding music | choice | `ask`, `always`, `never` | `ask` | CDs and soundtracks that come with anime releases. Music already in your library stays. |
 | `music.replaygain` | ReplayGain | ReplayGain 响度均衡 | Loudness | bool |  | `true` | Album gain when playing an album in order, track gain otherwise |
@@ -746,6 +747,7 @@ How to read this:
 |---|---|---|---|---|---|---|---|
 | `interconnect.mine_to_server` | Mine to Fushi Interconnect server | 制卡到 Fushi 互联服务端 |  | bool |  | `false` | Send mined cards to the paired Fushi device (its Anki or Fushi review) instead of this device. Requires an interconnect pairing. If the device is offline, cards wait here and are sent once it's back. |
 | `interconnect.mine_to_server_target` | Save to | 保存到 |  | action |  |  |  |
+| `card_creation.srs.auto_reposition` | Auto-reorder new cards by frequency after mining | 制卡后自动按词频重排新卡 |  | bool |  | `false` | Only affects review decks whose new card order is "By position". About 30 seconds after the last card is mined, the deck's new cards are reordered by frequency using the same frequency source as "Reorder new cards by frequency"; positions you set by hand are overwritten. Separate from Anki's auto-reposition switch. |
 | `card_creation.anki.rows` | card_creation.anki.rows | card_creation.anki.rows | Anki | action |  |  |  |
 | `card_creation.anki.configured_rows` | card_creation.anki.configured_rows | card_creation.anki.configured_rows | Anki | action |  |  |  |
 | `card_creation.anki.delivery_rows` | card_creation.anki.delivery_rows | card_creation.anki.delivery_rows | Sending & pending cards | action |  |  |  |
