@@ -132,6 +132,12 @@ class AppCachedHttpImage extends CachedNetworkImageProvider {
   }) : super(cacheManager: AppImageCacheManager());
 }
 
+/// 磁盘上最多留多少张网络图片，超出后先删最久没用的。
+///
+/// 库的默认值是 200：一个媒体服务器 / 漫画源的书架就不止 200 张封面，来回翻几屏前面的就被删掉、
+/// 每次进页面都重新下载。30 天没用到的仍按库的默认规则删，用户也可以在存储管理里清掉。
+const int kAppImageCacheMaxObjects = 3000;
+
 /// 与原默认缓存共享磁盘命名空间，已有封面无需重新下载。
 ///
 /// 元数据仓库（`repo`）默认交给 flutter_cache_manager 按**宿主平台**选：
@@ -144,20 +150,22 @@ class AppCachedHttpImage extends CachedNetworkImageProvider {
 /// initialized」）。所以单例首次构造前可经 [debugRepositoryOverride] 注入仓库，
 /// 由测试装配（`test/flutter_test_config.dart`）统一换成与宿主无关的实现。
 class AppImageCacheManager extends CacheManager with ImageCacheManager {
-  AppImageCacheManager._(CacheInfoRepository? repo)
-    : super(
-        // Config 的 repo 形参不可空（缺省才走平台默认），所以按有无注入分两种构造。
-        repo == null
-            ? Config(
-                DefaultCacheManager.key,
-                fileService: AppImageFileService(),
-              )
-            : Config(
-                DefaultCacheManager.key,
-                repo: repo,
-                fileService: AppImageFileService(),
-              ),
-      );
+  AppImageCacheManager._(CacheInfoRepository? repo) : super(configFor(repo));
+
+  /// 缓存配置。Config 的 repo 形参不可空（缺省才走平台默认），所以按有无注入分两种构造。
+  @visibleForTesting
+  static Config configFor(CacheInfoRepository? repo) => repo == null
+      ? Config(
+          DefaultCacheManager.key,
+          maxNrOfCacheObjects: kAppImageCacheMaxObjects,
+          fileService: AppImageFileService(),
+        )
+      : Config(
+          DefaultCacheManager.key,
+          maxNrOfCacheObjects: kAppImageCacheMaxObjects,
+          repo: repo,
+          fileService: AppImageFileService(),
+        );
 
   static AppImageCacheManager? _instance;
 
