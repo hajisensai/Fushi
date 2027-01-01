@@ -195,6 +195,16 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 - **正式版发布后 main 自动同步成 develop**（2026-09-08 起）：`release.yml` 的 `publish-android` job（2026-10-17 前在 build job 里）在正式通道（`workflow_dispatch channel=formal` 或手动发非 prerelease 的 GitHub Release）写完更新清单后，在临时克隆里 `git merge --no-ff -X theirs origin/develop` 进 main 再推（提交信息沿用人工时代的 `Merge develop into main for <tag>`）。main 上只有两种提交——从 develop 合来的合并提交，和 2026-11-25 之前两条图表 workflow 的机器人提交（当时默认分支是 main，scheduled 只在默认分支跑，SVG 落 main；之后改落 develop），所以 main 永远不是 develop 的祖先、纯快进不可行；`-X theirs` 让图表 SVG 冲突取 develop 的，其它冲突（modify/delete）直接红、绝不 force-push。只在 `release.yml` 做一次（桌面 workflow 不做，两条并行时不会推两条合并提交）；GITHUB_TOKEN 的 push 不级联触发 main 的 push 构建。守卫 `fushi/test/build/release_workflow_main_sync_guard_test.dart`。
 - 平台并行：Android（`release.yml`）与桌面（`release-desktop.yml`）是两条独立 workflow，concurrency 组名含各自 workflow 名，同一 tag 同时 dispatch / 同一 `release: published` 事件点燃即真并行（2026-09-08 起；此前两条同名组会串行、后到的 pending 还会取消先到的 pending）。Windows、macOS、iOS 并行构建，Linux 等待 `flatpak-baseapp`。`publish` 汇总各平台成功的构建结果。
 
+### 发版顺序
+
+2027-01-01 用户定的固定流程，每个版本都照做：
+
+1. **准备发版**：这一版要的需求做完、合进 `develop`，版本号和更新公告就位。
+2. **出测试版，同时暂停调试版**：`fushi-handoff release beta` 两件一起做（手动触发测试版的，自己设[暂停开关](#暂停调试版自动发布2026-11-27)）。调试版通道按发布序号取最新的包、也收测试版，所以暂停后调试版用户全都用上这个测试版；不暂停的话，下一次合并就把他们带走了。
+3. **试用一段时间**：要修的照常合进 `develop`，再发一个测试版；调试版一直停着。
+4. **用户说没问题，才发正式版**：`fushi-handoff release formal`。不自己判断试用够了。
+5. **用户确认正式版没问题，才恢复调试版**：`fushi-handoff release resume-debug`。正式版刚发出时不自动恢复。
+
 ### 手动发版
 
 **触发就是发版**（2027-01-01 用户：「为什么总要我审批，直接弄不就行了」，取代 2026-10-17 的审批门）：正式版和测试版构建完、过了[发包门](#发包门)就直接发给用户，没有人工批准这一步，也没有反悔的机会。所以只在用户当轮明说发哪个通道时才触发。代价是不能再提前构建好等一句话秒发；想先拿包试，用 `build_only=true`。

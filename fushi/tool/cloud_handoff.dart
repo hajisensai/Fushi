@@ -9,9 +9,10 @@
 //   fushi-handoff itest <PR> <file...> desktop integration tests of it, on the
 //                                      owner's Windows and Mac (cloud_itest.dart)
 //   fushi-handoff delete-branch <name> a claude/ branch that was merged
-//   fushi-handoff release <beta|formal>
+//   fushi-handoff release <beta|formal|resume-debug>
 //                                      builds and publishes that release of
-//                                      develop (cloud_release.dart)
+//                                      develop; a beta pauses debug builds,
+//                                      resume-debug ends it (cloud_release.dart)
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
 //   fushi-handoff result <id>          all that one of them printed
@@ -260,9 +261,9 @@ String? handoffRefusal(String op, List<String> args) {
   if (op == 'release') {
     return args.length == 2 &&
             args[0] == kCloudUnitsRepo &&
-            kCloudReleaseChannels.contains(args[1])
+            kCloudReleaseAsks.contains(args[1])
         ? null
-        : 'release takes one of ${kCloudReleaseChannels.join(', ')}, of '
+        : 'release takes one of ${kCloudReleaseAsks.join(', ')}, of '
               '$kCloudUnitsRepo';
   }
   if (op == 'gate' || op == 'delete-branch') {
@@ -1066,7 +1067,7 @@ Never _usage(String why) {
     '$why\n'
     'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
     'itest <PR> <integration_test/..._test.dart...> | '
-    'delete-branch <claude/...> | release <beta|formal> | '
+    'delete-branch <claude/...> | release <beta|formal|resume-debug> | '
     'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
     'serve\n'
     'or one of these, a text given as a file:\n'

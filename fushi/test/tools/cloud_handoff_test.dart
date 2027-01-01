@@ -570,7 +570,7 @@ void main() {
       expect(handoffOff(other, _fushi, one), contains('"${other}s"'));
     }
     expect(handoffOff('delete-branch', _fushi, null), isNull);
-    for (final String channel in <String>['beta', 'formal']) {
+    for (final String channel in <String>['beta', 'formal', 'resume-debug']) {
       expect(handoffRefusal('release', <String>[_fushi, channel]), isNull);
     }
   });

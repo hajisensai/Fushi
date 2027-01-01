@@ -21,6 +21,7 @@ class _GitHub {
     this.movesOn = false,
     this.refuses,
     this.silent = false,
+    this.paused = false,
   });
   final List<String> tags;
   final List<String> notes;
@@ -28,6 +29,10 @@ class _GitHub {
   final bool movesOn;
   final String? refuses;
   final bool silent;
+  bool paused;
+
+  /// The value of the pause switch each time a build was started.
+  final List<bool> pausedAtStart = <bool>[];
   final List<String> done = <String>[];
   final Map<String, List<Map<String, Object?>>> runs =
       <String, List<Map<String, Object?>>>{};
@@ -44,6 +49,7 @@ class _GitHub {
     if (args.first == 'workflow') {
       final String w = args[2];
       if (w == refuses) throw StateError('HTTP 403');
+      pausedAtStart.add(paused);
       done.add(args.join(' '));
       if (!silent) {
         (runs[w] ??= <Map<String, Object?>>[]).insert(
@@ -55,6 +61,11 @@ class _GitHub {
           ),
         );
       }
+      return '';
+    }
+    if (args.first == 'variable') {
+      expect(args[2], kPauseDebugVariable);
+      paused = args[3] == '--body=true';
       return '';
     }
     if (args.first == 'run') {
@@ -77,6 +88,14 @@ class _GitHub {
       return jsonEncode(<Object?>[
         for (final String n in notes) <String, String>{'name': n},
       ]);
+    }
+    if (path == 'actions/variables?per_page=30') {
+      return jsonEncode(<String, Object?>{
+        'variables': <Object?>[
+          if (paused)
+            <String, String>{'name': kPauseDebugVariable, 'value': 'true'},
+        ],
+      });
     }
     final String w = path.split('/')[2];
     return jsonEncode(<String, Object?>{
@@ -110,6 +129,38 @@ void main() {
       expect(o.note, contains('https://github.com/run/102'));
     });
   }
+
+  test('测试版先暂停调试版再开始；正式版不碰开关；恢复只关开关', () async {
+    final _GitHub github = _GitHub();
+    expect((await github.ask('beta')).note, contains('resume-debug'));
+    expect(github.pausedAtStart, <bool>[true, true]);
+    github.runs.clear();
+    await github.ask('formal');
+    expect(github.paused, isTrue, reason: '正式版还没确认没问题');
+    github.done.clear();
+    expect((await github.ask(kCloudReleaseResumeDebug)).state, 'done');
+    expect(github.paused, isFalse);
+    expect(github.done, isEmpty);
+
+    final _GitHub formal = _GitHub();
+    await formal.ask('formal');
+    expect(formal.pausedAtStart, <bool>[false, false]);
+  });
+
+  test('测试版没发成：暂停跟着撤；本来就暂停的、撤不干净的照旧暂停', () async {
+    final _GitHub moved = _GitHub(movesOn: true);
+    await moved.ask('beta');
+    expect(moved.paused, isFalse);
+    final _GitHub was = _GitHub(movesOn: true, paused: true);
+    await was.ask('beta');
+    expect(was.paused, isTrue);
+    final _GitHub unseen = _GitHub(silent: true);
+    expect((await unseen.ask('beta')).note, contains('stay paused'));
+    expect(unseen.paused, isTrue);
+    final _GitHub refused = _GitHub(busy: true);
+    await refused.ask('beta');
+    expect(refused.paused, isFalse, reason: '没开始就没暂停');
+  });
 
   test('正式版：已发过的版本、没写公告的版本不开始；测试版不看这两样', () async {
     for (final _GitHub github in <_GitHub>[
