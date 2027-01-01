@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Нет переключаемых аудиодорожек",
   "video_audio_track_fallback_muxed": "Аудиопоток отклонён; переключено на совместимый поток со звуком (ниже качество)",
   "video_audio_track_load_failed": "Не удалось загрузить аудиопоток — звука нет. Источник отказал в доступе; попробуйте позже.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Аудиодорожка: $label",
   "video_auto_play_next_cancel": "Отмена",
   "video_auto_play_next_countdown": "Следующая серия через ${seconds} с",

@@ -76,6 +76,7 @@
   "video_audio_track_empty": "沒有可切換的音頻軌",
   "video_audio_track_fallback_muxed": "音訊流被拒絕，已切換到帶聲音的相容流（畫質較低）",
   "video_audio_track_load_failed": "音訊流載入失敗，目前沒有聲音（來源拒絕訪問），請稍後重試",
+  "video_audio_track_switch_failed": "音轨没切换成功：$label",
   "video_audio_track_switched": "音軌：$label",
   "video_auto_play_next_cancel": "取消",
   "video_auto_play_next_countdown": "${seconds} 秒後播放下一集",

@@ -470,6 +470,7 @@ import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_script_manager.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
+import 'package:fushi/src/media/video/audio_track_choice_commit.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
     show
@@ -4398,6 +4399,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 多集换集时复用同一值（用户选了日语音轨，每集都用日语）。
   String? _currentAudioTrackId;
 
+  /// 在途的选音轨：切上了才落库（[_selectAudioTrack]）。
+  final AudioTrackChoiceCommit _audioChoiceCommit = AudioTrackChoiceCommit();
+
   /// HLS 画质（TODO-1158）：当前视频若是 HLS master playlist（m3u8 直链，含多档码率
   /// variant），[_episode.hlsMasterUri] 记 master URL、[_episode.hlsVariants] 是解析出的档位（高到低
   /// 排序）、[_episode.selectedHlsVariantIndex] 是当前选中档（-1=自动/master ABR）。非 HLS /
@@ -5301,6 +5305,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _flushAllForProcessExit() async {
     await _flushPersistedVideoSpeed();
     await _flushPersistedVideoVolume();
+    await _audioChoiceCommit.flush();
     await _controller?.flushPosition();
     await _watchTracker?.stop();
   }
@@ -6883,11 +6888,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           collectionId: widget.playlistCollectionId,
         ) ??
         100.0;
-    // 上限随 mpv 配置的「音量上限」；controller 开片时还会按同一上限再 clamp 一次。
-    final double max = VideoMpvConfig.decode(
-      appModel.prefsRepo.videoMpvConfig,
-    ).volumeMax.toDouble();
-    return v.clamp(0.0, max).toDouble();
+    // 不按当前 mpv 配置的音量上限收：那是播放器输出的事（[VideoPlayerController.maxVolume]），
+    // 在这里收会让上限低的配置改掉用户存的音量。
+    return clampVideoVolumeToCeiling(v);
   }
 
   /// 远端视频起播字幕调轴：host 下发值（[info].delayMs@delayUpdatedAtMs）与本地
@@ -9501,6 +9504,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _cancelHoverLeaveResume();
     _volumePersistDebounce?.cancel();
     unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoVolume()));
+    unawaited(ExitFlushRegistry.instance.track(_audioChoiceCommit.flush()));
     _speedPersistDebounce?.cancel();
     unawaited(ExitFlushRegistry.instance.track(_flushPersistedVideoSpeed()));
     // 先把根 Overlay 浮层 entry 摘除/释放，再 clear 浮层栈：entry 一旦移除就不会再被
@@ -14527,13 +14531,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoMpvConfig cfg = VideoMpvConfig.decode(_prefs.videoMpvConfig);
     await controller.applyMpvConfig(cfg);
     if (!mounted || !identical(controller, _controller)) return;
-    // 「音量上限」调低时 controller 已把音量收进新上限：显示与持久化跟上。
-    final double target = controller.requestedVolume;
-    if (_playbackVolume > target) {
-      _playbackVolume = target;
-      _queuePersistVideoVolume(target);
-    }
-    _syncVolumeDisplay(controller.muted ? 0.0 : target);
+    // 音量上限变了，实际音量跟着变：显示跟上。用户存的音量不动（上限不是他调的音量）。
+    _syncVolumeDisplay(controller.muted ? 0.0 : controller.requestedVolume);
     final List<String> paths = cfg.highQuality
         ? await resolveEnabledShaderPaths(
             decodeEnabledShaders(_prefs.videoShadersEnabled),

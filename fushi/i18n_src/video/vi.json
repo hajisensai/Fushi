@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Không có bản âm thanh có thể chuyển đổi",
   "video_audio_track_fallback_muxed": "Luồng âm thanh bị từ chối; đã chuyển sang luồng tương thích có tiếng (chất lượng thấp hơn)",
   "video_audio_track_load_failed": "Không tải được luồng âm thanh — không có tiếng. Nguồn đã từ chối truy cập; hãy thử lại sau.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Bản âm thanh: $label",
   "video_auto_play_next_cancel": "Hủy",
   "video_auto_play_next_countdown": "Phát tập sau sau ${seconds} giây",

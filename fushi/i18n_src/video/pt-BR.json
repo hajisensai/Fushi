@@ -76,6 +76,7 @@
   "video_audio_track_empty": "Nenhuma faixa de áudio alternável",
   "video_audio_track_fallback_muxed": "O fluxo de áudio foi recusado; mudamos para um fluxo compatível com som (qualidade inferior)",
   "video_audio_track_load_failed": "Não foi possível carregar o fluxo de áudio — não há som. A fonte recusou o acesso; tente novamente mais tarde.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Faixa de áudio: $label",
   "video_auto_play_next_cancel": "Cancelar",
   "video_auto_play_next_countdown": "Próximo episódio em ${seconds}s",

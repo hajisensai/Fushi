@@ -1291,6 +1291,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       _state._rebuild(() => _state._currentAudioTrackId = current);
     }
     if (_webAudioUserChosen ||
+        _state._audioChoiceCommit.isChoosing ||
         state.siteAudioTracks.isEmpty ||
         _webAudioAutoVideoKey == state.videoKey) {
       return;
@@ -2936,7 +2937,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   Future<void> rememberAudioTrack(
     AudioTrack track, {
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   }) async {
     _webAudioUserChosen = true;
   }

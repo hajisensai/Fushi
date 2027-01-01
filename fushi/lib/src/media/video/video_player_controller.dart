@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
@@ -526,15 +527,21 @@ class VideoPlayerController extends ChangeNotifier
   /// 最近一次 [setSpeed] / [load] 之倍速；player 未实例化时供 [speed] getter 回退。
   double _lastSpeed = 1.0;
 
-  /// 最近一次 [setVolume] 请求的「可听音量」（0..[maxVolume]）；player 未实例化时供 [volume]
-  /// getter 回退。**这是音量目标的单一语义**：调音量就写它，与「静音前音量」无关。
-  double _lastVolume = 100.0;
+  /// 用户想要的音量（0..[kVideoVolumeMaxCeiling]），**不随上限变**：上限属于 mpv 配置，换一套
+  /// 上限更低的配置只压低实际输出（[_lastVolume]），这里原样留着，上限调回来就恢复。页面
+  /// 存盘的也是它（[wantedVolume]）。
+  double _wantedVolume = 100.0;
 
-  /// 进入静音那一刻捕获的「静音前音量」（0..[maxVolume]），取消静音时恢复到它。
+  /// 音量目标：想要的音量收进当前上限（0..[maxVolume]），下发给播放器、显示都用它。**这是
+  /// 音量目标的单一语义**，与「静音前音量」无关；派生值，没有单独的存储可以与上限脱节。
+  double get _lastVolume => math.min(_wantedVolume, maxVolume);
+
+  /// 进入静音那一刻捕获的「静音前音量」（与 [_wantedVolume] 同一口径，不随上限变），取消
+  /// 静音时恢复到它。
   ///
-  /// 与 [_lastVolume] 分离是 TODO-433 的根因修复：旧实现让 [_lastVolume] 同时承担
+  /// 与 [_wantedVolume] 分离是 TODO-433 的根因修复：旧实现让同一个字段同时承担
   /// 「音量目标」和「静音前音量」两种语义——静音期间任何调音量都会改写它，导致
-  /// ① 静音被无意解除（[setVolume] 的 `if(_lastVolume>0)_muted=false`）、
+  /// ① 静音被无意解除（[setVolume] 的 `_muted=false`）、
   /// ② 取消静音恢复到被污染后的值。本字段**只在进入静音那一刻写一次**，静音期间的
   /// [setVolume] / [adjustVolume] 一律不碰它，确保取消静音必回到确定的静音前音量。
   double _volumeBeforeMute = 100.0;
@@ -1934,6 +1941,9 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 最近一次请求的可听音量目标（不含静音），不读 libmpv 异步滞后的 `state.volume`。
   double get requestedVolume => _lastVolume;
+
+  /// 用户想要的音量（不收进上限），存盘用它：上限低的配置下打开 / 切过去都不改它。
+  double get wantedVolume => _wantedVolume;
 
   bool get muted => _muted;
 
@@ -3898,13 +3908,11 @@ class VideoPlayerController extends ChangeNotifier
   /// 运行时应用 mpv 配置（设置面板改动即时生效）。未 [load] 时只记下，下次 [load]
   /// 应用。五平台 libmpv 后端均生效；仅非 libmpv 后端 / 不支持的属性静默 no-op。
   Future<void> applyMpvConfig(VideoMpvConfig config) async {
+    final double volumeBefore = _lastVolume;
     _mpvConfig = config;
-    // 音量上限调低：音量目标与静音前音量一起收进新上限（mpv 收到更低的 `volume-max`
-    // 不会替我们改 `volume`，播放器会停在旧的放大值上）。
-    final double max = maxVolume;
-    final bool volumeClamped = _lastVolume > max;
-    if (volumeClamped) _lastVolume = max;
-    if (_volumeBeforeMute > max) _volumeBeforeMute = max;
+    // 上限变了，音量目标跟着变（调低压下来、调回来恢复）：mpv 收到新的 `volume-max` 不会
+    // 替我们改 `volume`，由这里下发。
+    final bool volumeChanged = _lastVolume != volumeBefore;
     final Player? player = _player;
     if (player == null) return;
     final VideoMpvConfig effective = _mpvConfigForCurrentSource(config);
@@ -3920,7 +3928,7 @@ class VideoPlayerController extends ChangeNotifier
       playbackSpeed: _lastSpeed,
       outputVolume: _outputVolume,
     );
-    if (volumeClamped && !_muted) await player.setVolume(_lastVolume);
+    if (volumeChanged && !_muted) await player.setVolume(_lastVolume);
   }
 
   /// BUG-2691：Android 上服务器元数据已知是 DV P5 的片源，本次开片强制软解
@@ -4532,10 +4540,9 @@ class VideoPlayerController extends ChangeNotifier
     if (!_isCurrentLoad(player, loadToken)) return; // mpv 配置下发后换片/销毁。
 
     _setDiscLoadStage('playback-properties');
-    initialVolume = initialVolume.clamp(0.0, maxVolume).toDouble();
-    _lastVolume = initialVolume;
+    _wantedVolume = clampVideoVolumeToCeiling(initialVolume);
     if (initialVolume > 0) _muted = false;
-    await player.setVolume(initialVolume);
+    await player.setVolume(_lastVolume);
     if (!_isCurrentLoad(player, loadToken)) return; // 设音量后换片/销毁。
 
     _lastSpeed = initialSpeed;
@@ -5376,7 +5383,7 @@ class VideoPlayerController extends ChangeNotifier
     _sourceIsNetwork = true;
     _mediaOpened = false;
     _lastSpeed = initialSpeed;
-    _lastVolume = initialVolume;
+    _wantedVolume = clampVideoVolumeToCeiling(initialVolume);
     final Player player = Player(platformPlayer: platform);
     _player = player;
     _bindSeekEvents(player);
@@ -7236,10 +7243,19 @@ class VideoPlayerController extends ChangeNotifier
   }
 
   /// 设置可听音量（0..[maxVolume]）。写非零音量即解除静音（「从静音加音量 = 从 0 起音」
-  /// 的合理语义）。**只写音量目标 [_lastVolume]，绝不碰 [_volumeBeforeMute]**——
+  /// 的合理语义）。**只写想要的音量 [_wantedVolume]，绝不碰 [_volumeBeforeMute]**——
   /// 静音期间调音量不污染「静音前音量」，取消静音仍回到确定值。
-  Future<void> setVolume(double value) async {
-    _lastVolume = value.clamp(0.0, maxVolume).toDouble();
+  ///
+  /// 已经被上限压着、又调到上限（在顶上再按一次音量加），等于没动：想要的音量不因此降下来。
+  Future<void> setVolume(double value) {
+    final double next = value.clamp(0.0, maxVolume).toDouble();
+    return _applyWantedVolume(
+      next == maxVolume ? math.max(next, _wantedVolume) : next,
+    );
+  }
+
+  Future<void> _applyWantedVolume(double wanted) async {
+    _wantedVolume = wanted;
     if (_lastVolume > 0) _muted = false;
     await _syncAudioSpdif();
     await _player?.setVolume(_lastVolume);
@@ -7261,21 +7277,22 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 进入静音：把当前真实可听音量快照进 [_volumeBeforeMute]（优先用 player 已生效的
   /// `state.volume>0`，否则回退最近请求的 [_lastVolume]），置 [_muted]，把 player 音量
-  /// 压 0。**直接 `_player.setVolume(0)` 而非走 [setVolume(0)]**——后者会把音量目标
-  /// [_lastVolume] 也改成 0，污染取消静音的恢复值。
-  /// 取消静音：把 player 音量恢复到 [_volumeBeforeMute]，并经 [setVolume] 让音量目标
+  /// 压 0。**直接 `_player.setVolume(0)` 而非走 [setVolume(0)]**——后者会把想要的音量
+  /// [_wantedVolume] 也改成 0，污染取消静音的恢复值。
+  /// 取消静音：把 player 音量恢复到 [_volumeBeforeMute]，并经 [_applyWantedVolume] 让音量目标
   /// 与静音态一致回到该值。
   Future<double> toggleMute() async {
     if (_muted) {
-      // 取消静音：恢复到静音前音量（setVolume 内部会清 _muted）。
-      await setVolume(_volumeBeforeMute);
-      return _volumeBeforeMute;
+      // 取消静音：恢复到静音前音量（_applyWantedVolume 内部会清 _muted）。
+      await _applyWantedVolume(_volumeBeforeMute);
+      return _lastVolume;
     }
     // 进入静音：先快照当前可听音量，再压 0。
     final double live = _player?.state.volume ?? _lastVolume;
-    _volumeBeforeMute = (live > 0 ? live : _lastVolume)
-        .clamp(0.0, maxVolume)
-        .toDouble();
+    // 播放器报的是收进上限之后的值：与音量目标一致时记想要的那个，不把上限记进去。
+    _volumeBeforeMute = live > 0 && live != _lastVolume
+        ? live.clamp(0.0, maxVolume).toDouble()
+        : _wantedVolume;
     _muted = true;
     await _syncAudioSpdif();
     await _player?.setVolume(0.0);

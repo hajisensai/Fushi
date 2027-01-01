@@ -197,12 +197,13 @@ abstract class _VideoPlaybackDriver {
 
   // ── 音轨 ──
 
-  /// 选中音轨之后的记忆与提示（本机播放器：落库 / 上报 host；网页档：音轨 id 是站点的，
+  /// 音轨切上之后的记忆，[bookUid] / [progressKey] 是选的当时那一集的（本机播放器：落库 /
+  /// 上报 host；网页档：音轨 id 是站点的，
   /// 只记「用户亲手选过」）。
   Future<void> rememberAudioTrack(
     AudioTrack track, {
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   });
 
   // ── 制卡 ──
@@ -584,11 +585,12 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   Future<void> rememberAudioTrack(
     AudioTrack track, {
     required String bookUid,
-    required VideoEpisodeSession generation,
+    required EpisodeProgressKey progressKey,
   }) => _state._persistAudioTrackChoice(
     track,
+    driver: this,
     bookUid: bookUid,
-    generation: generation,
+    progressKey: progressKey,
   );
 
   @override

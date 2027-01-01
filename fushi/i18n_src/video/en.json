@@ -76,6 +76,7 @@
   "video_audio_track_empty": "No switchable audio tracks",
   "video_audio_track_fallback_muxed": "The audio stream was refused; switched to a compatible stream with sound (lower quality)",
   "video_audio_track_load_failed": "Couldn't load the audio stream — there is no sound. The source refused access; try again later.",
+  "video_audio_track_switch_failed": "Couldn't switch the audio track: $label",
   "video_audio_track_switched": "Audio track: $label",
   "video_auto_play_next_cancel": "Cancel",
   "video_auto_play_next_countdown": "Next episode in ${seconds}s",
