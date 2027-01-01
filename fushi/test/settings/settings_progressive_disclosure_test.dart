@@ -13,6 +13,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_subtitle_mask_config.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/music/music_preferences.dart';
+import 'package:fushi/src/media/music/music_transition.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -610,18 +611,33 @@ void main() {
         music,
         'music.replaygain_preamp',
       );
+      final SettingsItem crossfadeLength = item(
+        music,
+        'music.crossfade_length',
+      );
       expect(crossfadeContinuous.isVisible(c), isFalse);
+      expect(crossfadeLength.isVisible(c), isFalse);
       expect(replayGainPreamp.isVisible(c), isTrue);
 
       await tester.runAsync(() async {
         final MusicPreferences musicPrefs = MusicPreferences(
           appModel.prefsRepo,
         );
-        await musicPrefs.setMusicCrossfadeMs(2000);
+        await musicPrefs.setMusicTransitionMode(MusicTransitionMode.crossfade);
         await musicPrefs.setMusicReplayGain(false);
       });
       expect(crossfadeContinuous.isVisible(c), isTrue);
+      expect(crossfadeLength.isVisible(c), isTrue);
       expect(replayGainPreamp.isVisible(c), isFalse);
+
+      // 智能衔接：专辑相邻曲目一律保持原样，两个子项都不适用。
+      await tester.runAsync(
+        () => MusicPreferences(
+          appModel.prefsRepo,
+        ).setMusicTransitionMode(MusicTransitionMode.smart),
+      );
+      expect(crossfadeContinuous.isVisible(c), isFalse);
+      expect(crossfadeLength.isVisible(c), isFalse);
 
       await tester.runAsync(
         () => MusicPreferences(appModel.prefsRepo).setMusicReplayGain(true),
