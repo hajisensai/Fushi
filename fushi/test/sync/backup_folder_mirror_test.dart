@@ -763,6 +763,7 @@ void main() {
       'DetailedApiRequestError(status: 403, message: User Rate Limit Exceeded)',
       '403 {"reason": "rateLimitExceeded"}',
       'HTTP 429 Too Many Requests',
+      'OneDrive upload failed: HTTP 429 {"error":{"code":"activityLimitReached"}}',
       'Dropbox upload session finish failed: 409 too_many_write_operations',
     ]) {
       expect(

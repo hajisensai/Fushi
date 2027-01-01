@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "L'appareil associé a refusé les identifiants de cet appareil — associez-le à nouveau pour reprendre la synchronisation.",
   "sync_err_peer_unreachable": "Impossible de joindre l'appareil apparié — il est peut-être hors ligne ou Fushi n'y est pas lancé.",
   "sync_err_quota": "Le stockage cloud est plein (quota atteint).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Les permissions de synchronisation ont changé — veuillez vous reconnecter à Google pour continuer la synchronisation.",
   "sync_err_sign_in_cancelled": "Connexion annulée.",
   "sync_err_timeout": "Délai de connexion dépassé — le serveur n'a pas répondu à temps.",

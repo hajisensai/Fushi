@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "对方设备已拒绝本机的配对凭据，请重新配对后再同步。",
   "sync_err_peer_unreachable": "无法连接 Fushi 互联服务端——对方可能不在线，或未运行 Fushi。",
   "sync_err_quota": "云端存储空间已满（配额已用尽）。",
+  "sync_err_rate_limited": "云端服务请求太频繁，过几分钟再试。",
   "sync_err_scope_upgrade": "同步权限已更新，请重新登录 Google 账号以继续同步。",
   "sync_err_sign_in_cancelled": "已取消登录。",
   "sync_err_timeout": "连接超时——服务器未在限定时间内响应。请检查网络或代理设置。",

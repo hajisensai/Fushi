@@ -4,8 +4,10 @@ import 'package:fushi_engine/srs/srs_backup_bundle.dart'
     show SrsBackupTooNewException;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart'
     show InterconnectProfileDenial, InterconnectProfileRejected;
+import 'package:fushi/src/sync/cloud_error_text.dart';
 import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -70,6 +72,20 @@ String? _friendlyClause(Object error) {
       : _rawMessage(error);
   final String l = msg.toLowerCase();
 
+  // 限流和空间满先认：响应正文里什么字都可能有，下面的字样判断会误捕。有状态码就信状态码，
+  // 限流的正文常带 quota（请求配额），不能说成空间满。
+  if (error is SyncTransientHttpError && error.statusCode == 429) {
+    return t.sync_err_rate_limited;
+  }
+  switch (classifyCloudErrorText(msg)) {
+    case CloudErrorTextKind.rateLimited:
+      return t.sync_err_rate_limited;
+    case CloudErrorTextKind.storageFull:
+      return t.sync_err_quota;
+    case null:
+      break;
+  }
+
   // This build has no real OAuth credentials baked in (the placeholder secret
   // shipped instead of a real one) — caught fail-fast before the browser flow.
   // Tell the user to get a properly configured build, not "sign in again".
@@ -90,9 +106,6 @@ String? _friendlyClause(Object error) {
     return null;
   }
 
-  if (l.contains('507') || l.contains('quota')) {
-    return t.sync_err_quota;
-  }
   // invalid_client = the OAuth client_id/secret baked into this build is wrong
   // (e.g. CI shipped the placeholder secret). It surfaces as a 401 from the
   // token endpoint, but "sign-in expired" is the wrong fix — the user must
