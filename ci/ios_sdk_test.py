@@ -64,7 +64,11 @@ class IosSdkTest(unittest.TestCase):
         steps = build.split("\n      - ")[1:]
         self.assertIn("actions/checkout@", steps[0])
         self.assertIn("./.github/actions/fetch-vendored-binaries", steps[1])
-        self.assertIn("python3 ci/ios_sdk.py", steps[2])
+        # Only channel resolution and taking an already built package may come before the
+        # toolchain check: nothing is compiled until the check has passed.
+        check = next(i for i, step in enumerate(steps) if "python3 ci/ios_sdk.py" in step)
+        for step in steps[2:check]:
+            self.assertRegex(step, r"resolve-desktop-channel|tool/release_promote\.py ios")
         self.assertLess(build.index("python3 ci/ios_sdk.py"), build.index("setup-fushi-flutter"))
         self.assertLess(ffmpeg.index("python3 ci/ios_sdk.py"), ffmpeg.index("build_ios.sh"))
         for packaging, delivery in [("zip -qry", "Upload iOS IPA artifact"),
