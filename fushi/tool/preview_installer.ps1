@@ -25,11 +25,8 @@
     显式保留安装器原有的应用关闭和安装流程，允许安装占位 payload；不受外观预览保护。
 
 .PARAMETER ForceFreshInstall
-    让 IsFreshInstall 恒真，好让「选择数据存储位置」页出现 —— 那页只在全新安装时
-    显示，本机 %APPDATA%\Fushi 存在就会被 ShouldSkipPage 跳过。
-
-.PARAMETER SkipDirPage
-    禁掉「选择目标位置」页，让它后面的自定义页成为第一页。用于单独盯某一页。
+    让 IsFreshInstall 恒真，好让首页出现「书库和数据」一行 —— 它只在全新安装时
+    显示，本机 %APPDATA%\Fushi 存在就不会有。
 
 .PARAMETER StyleOverride
     覆盖 [Setup] 的 WizardStyle 整行，用来对比 Inno 内置样式
@@ -40,8 +37,10 @@
     以 /LANG=<名字> 启动安装器，跳过系统语言检测，直接看某种语言的页面
     （名字取 fushi.iss [Languages] 的 Name，如 english / japanese / arabic）。
     不传时按本机 Windows 显示语言自动选，正好用来验语言检测本身。
-    翻页只认「下一步 / Next」两种按钮文字；其它语言要看第二页，配 -SkipDirPage
-    让数据目录页成为第一页。
+    首页就是安装前的全部内容；之后的页面要 -Install 才会走到。
+
+.PARAMETER Iscc
+    ISCC.exe 的路径，用便携安装的 Inno Setup 时传；不传则找两个标准安装位置。
 
 .PARAMETER RealScreen
     改用「置顶 + CopyFromScreen」抓真实屏幕，而不是离屏 PrintWindow。
@@ -62,11 +61,11 @@ param(
   [string]$Iss,
   [string]$StyleOverride = '',
   [switch]$ForceFreshInstall,
-  [switch]$SkipDirPage,
   [switch]$Install,
   [switch]$CompileOnly,
   [switch]$RealScreen,
-  [string]$Language = ''
+  [string]$Language = '',
+  [string]$Iscc = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -78,14 +77,15 @@ if (-not (Test-Path -LiteralPath $Iss)) { throw "找不到 iss：$Iss" }
 # 管理员安装落在 Program Files (x86)（CI 也是这里）；Inno 6.7 的「仅为我安装」落在
 # %LOCALAPPDATA%\Programs。两处都认，先认 CI 同款。
 $iscc = @(
+  $Iscc,
   "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
   "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 if (-not $iscc) {
   $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
   throw @"
 找不到 ISCC：$iscc
-安装器外观要 Inno Setup 6.6+（StyleElements / IsDarkInstallMode 是 6.6 加的）。
+安装器要 Inno Setup 6.7.x。
 CI 钉的是 6.7.3，本地装同一版即可：
   https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
   SHA-256 9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732
@@ -190,7 +190,7 @@ if (-not $Install) {
     },
     @{
       Signature = 'function NextButtonClick(CurPageID: Integer): Boolean;'
-      Body = "  { Appearance preview: the payload contains placeholders only. }`r`n  if CurPageID = wpReady then`r`n  begin`r`n    Result := False;`r`n    MsgBox('这是外观预览，不包含安装文件。', mbInformation, MB_OK);`r`n    Exit;`r`n  end;"
+      Body = "  { Appearance preview: the payload contains placeholders only. }`r`n  if CurPageID = wpSelectDir then`r`n  begin`r`n    Result := False;`r`n    MsgBox('这是外观预览，不包含安装文件。', mbInformation, MB_OK);`r`n    Exit;`r`n  end;"
     }
   )
   foreach ($guard in $previewGuards) {
@@ -203,9 +203,6 @@ if (-not $Install) {
   }
 }
 
-if ($SkipDirPage) {
-  $text = $text -replace '(?m)^PrivilegesRequired=lowest\r?$', "PrivilegesRequired=lowest`r`nDisableDirPage=yes"
-}
 if ($ForceFreshInstall) {
   # 文件是 CRLF，pattern 里必须 \r?\n；写字面换行会匹配不到（踩过：补丁静默不生效，
   # 但编译照样成功，白截了好几轮图）。
@@ -220,7 +217,6 @@ Set-Content -LiteralPath $stagedIss -Value $text -Encoding UTF8 -NoNewline
 # 每个补丁都当场核对，杜绝「开关没生效但一路编译成功」。
 if ($text -notmatch [regex]::Escape($appIdSetting)) { throw 'AppId 隔离补丁未命中' }
 if ($text -notmatch [regex]::Escape($defaultDirSetting)) { throw 'DefaultDirName 隔离补丁未命中' }
-if ($SkipDirPage -and ($text -notmatch 'DisableDirPage=yes')) { throw 'SkipDirPage 补丁未命中' }
 if ($ForceFreshInstall -and ($text -notmatch 'Result := True;')) { throw 'ForceFreshInstall 补丁未命中' }
 if ($StyleOverride -and ($text -notmatch [regex]::Escape($StyleOverride))) { throw 'StyleOverride 补丁未命中' }
 

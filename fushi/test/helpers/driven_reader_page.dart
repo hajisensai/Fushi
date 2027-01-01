@@ -61,6 +61,9 @@ class DrivenReaderPage {
   /// 页面对正文 WebView 求值过的脚本。
   final List<String> evaluated = <String>[];
 
+  /// 正文 WebView 装过几次文档（整章重载也算）。
+  int documentLoads = 0;
+
   static const int chapterCount = 5;
 
   /// 每章正文字数（学习字数口径），五章等长。
@@ -414,9 +417,9 @@ class _DrivenController extends PlatformInAppWebViewController {
     @Deprecated('unused') Uri? iosAllowingReadAccessTo,
     WebUri? allowingReadAccessTo,
   }) async {
-    if (identical(driver._body, this) && driver.restoresBeforeLoadReturns) {
-      driver._emit('onRestoreComplete');
-    }
+    if (!identical(driver._body, this)) return;
+    driver.documentLoads++;
+    if (driver.restoresBeforeLoadReturns) driver._emit('onRestoreComplete');
   }
 
   @override

@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/interconnect_role.dart'
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
+import 'package:fushi/src/reader/reader_panel_inset.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/card_source_open_feedback.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
@@ -574,10 +575,12 @@ Future<void> _openCardSource({
                 sourceReview: link,
               )
             : LyricsThemeHost(
-                child: ReaderFushiPage(
-                  item: item,
-                  bookKey: row.bookKey,
-                  initialBookmarkJump: bookmark,
+                child: ReaderPanelInsetHost(
+                  child: ReaderFushiPage(
+                    item: item,
+                    bookKey: row.bookKey,
+                    initialBookmarkJump: bookmark,
+                  ),
                 ),
               ),
       ),

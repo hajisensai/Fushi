@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show gamepadSeekableSlider;
 
-/// 有声书音量拖动条：有声书快捷设置的音量行（`AudiobookVolumeRow`）与漫画有声
-/// 播放条的音量弹层共用的**唯一口径**。
+/// 有声书音量拖动条：阅读器的有声书音量控件与漫画有声播放条的音量弹层共用的
+/// **唯一口径**。
 ///
 /// 范围 / 吸附 / 键盘步进只在这里写一次：0–200%（与
 /// `AudiobookPlayerController.setVolume` 的 clamp 一致），拖动 1% 一档（200 档），

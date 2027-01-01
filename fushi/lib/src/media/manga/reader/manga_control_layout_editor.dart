@@ -369,7 +369,6 @@ Future<void> showMangaControlLayoutEditorSheet({
   bottomSheetWhenCompact: true,
   builder: (BuildContext sheetContext) => ReaderSideSheet(
     title: t.manga_reader_control_layout,
-    icon: FushiIcons.dashboardCustomize,
     onClose: () => Navigator.of(sheetContext).maybePop(),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -76,14 +76,26 @@ void main() {
               'builder 必须先调 _viewport.noteLayoutConstraints 再返回原 reader 子树（零几何变换）',
         );
         expect(
-          src.indexOf(
-            'return WindowFullscreenHost(child: page);',
-            idxReturnActions,
-          ),
+          src.indexOf('return WindowFullscreenHost(', idxReturnActions),
           greaterThan(idxReturnActions),
-          reason:
-              'build 的返回树根只允许是零布局的 WindowFullscreenHost，'
-              '它的独生子必须就是上面那棵 LayoutBuilder（resize 通道不得被隔开）',
+          reason: 'build 的返回树根只允许是零布局的 WindowFullscreenHost',
+        );
+        // LayoutBuilder 外面只许有「侧板让位」这一层 Padding：它与页面看到的 MediaQuery
+        // 同取自 ReaderPanelInsetHost，LayoutBuilder 量到的就是让位后的正文区，两条
+        // resize 通道仍是同一个尺寸。
+        final String tail = src
+            .substring(
+              src.indexOf('return WindowFullscreenHost(', idxReturnActions),
+            )
+            .split(';')
+            .first
+            .replaceAll(RegExp(r'\s+'), ' ');
+        expect(
+          tail,
+          'return WindowFullscreenHost( child: ColoredBox( color: bgColor, '
+          'child: Padding( padding: ReaderPanelInsetHost.insetOf(context), '
+          'child: page, ), ), )',
+          reason: '让位边距与 LayoutBuilder 之间、之外都不得再塞会改几何的层',
         );
       },
     );

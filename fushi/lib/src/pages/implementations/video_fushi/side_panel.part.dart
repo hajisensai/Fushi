@@ -18,7 +18,7 @@ part of '../video_fushi_page.dart';
 ///
 /// The `_videoSidePanel` notifier, the `_VideoSidePanelState`/`_VideoSidePanelKind`
 /// types, the per-kind child builders (`_buildSpeedSidePanel`,
-/// `_buildVideoQuickSettingsSheet`, `_buildChapterSidePanel`), the controls/rail
+/// `_buildVideoQuickSettingsSheet`, `_buildNavigationSidePanel`), the controls/rail
 /// collaborators (`_clearRailHover`, `_hideVideoControlEditOverlay`,
 /// `_hideControlPopover`, `_markControlsVisible`, `_pokeControlsVisible`,
 /// `_focusOwnership`), the `_subtitleListVisible` /
@@ -91,13 +91,13 @@ extension _VideoSidePanel on _VideoFushiPageState {
       case _VideoSidePanelKind.audio:
         return t.video_settings_cat_audio;
       case _VideoSidePanelKind.chapters:
-        return t.video_chapters;
+        return t.section_navigation;
       case _VideoSidePanelKind.quality:
         return t.video_quality;
       case _VideoSidePanelKind.danmakuMatch:
         return t.video_danmaku_manual_match_title;
       case _VideoSidePanelKind.statistics:
-        return t.video_stats_title;
+        return t.media_stats_title;
     }
   }
 
@@ -170,7 +170,7 @@ extension _VideoSidePanel on _VideoFushiPageState {
           ],
         );
       case _VideoSidePanelKind.chapters:
-        return _buildChapterSidePanel(controller);
+        return _buildNavigationSidePanel(controller);
       case _VideoSidePanelKind.quality:
         return _buildQualitySidePanel(controller);
       case _VideoSidePanelKind.danmakuMatch:
@@ -284,10 +284,11 @@ extension _VideoSidePanel on _VideoFushiPageState {
     final ReaderPanelSwitcher? switcher = _videoPanelSwitcher(kind);
     final bool member = switcher != null;
     // 设置面板顶上就是分类页签，不画大标题页头（反馈 nGxUGtYot9）；字幕 / 音频
-    // 只有一个分组、统计面板首卡就是本次会话秒表，同样不画——切换条本身已经标明
-    // 当前面板。
+    // 只有一个分组，同样不画——切换条本身已经标明当前面板。导航与统计面板自带
+    // 与阅读器同一个页头（[ReaderSideSheet]），外壳不再画第二份。
     final bool headerless =
         kind == _VideoSidePanelKind.settings ||
+        kind == _VideoSidePanelKind.chapters ||
         kind == _VideoSidePanelKind.statistics ||
         kind == _VideoSidePanelKind.subtitle ||
         kind == _VideoSidePanelKind.audio;

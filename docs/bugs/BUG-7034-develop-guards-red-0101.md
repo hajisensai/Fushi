@@ -1,0 +1,18 @@
+## BUG-7034 · develop 上 11 个守卫套件与 analyze 既有红
+- **报告**：2027-01-01（PR #6210 的 CI 转回，run 53026187354）
+- **真实性**：✅ develop 既有。在 #6210 之前的基线 a71dc0a3399 上本机跑同样 11 个套件，11 个全红；红所指的文件 #6210 都没有改动。
+  - `floating_top_scrim_guard_test`：`user_media_servers_view.dart` 新的竖排退回
+  - `initstate_resource_rollback_guard_test`：`web_browser_feeds_page.dart:74` 裸挂订阅
+  - `native_always_no_fallback_guard_test`：`srs_import_entry.dart:567` catch 罩住 `exportSrsTableInBackground`
+  - `db_commit_durability_guard_test`：豁免 `importDictionaryArchive` 已不再命中
+  - `preference_keys_guard_test`：`server_external_anki_enabled` / `server_external_anki_settings` 未登记
+  - `settings_single_declaration_ratchet_test`：设置页条目数与登记不符
+  - `host_identity_guard_test`：`music_session.dart:831`、`interconnect_music_client.dart:1659,1788` 直接比 hostId
+  - `disk_products_guard_test`：`release_shard_sign.mjs` 的临时目录未登记
+  - `dist_host_exe_guard_test`：`linux_gamepad_filter_test.dart` 用的 `c++` 未登记；模拟云机能力列表多出 `node`
+  - `sched_daemon_cwd_guard_test`：`tool/test_flow/suite_timings.dart` 新增按脚本路径找文件
+  - `fushi_dialog_manual_scroll_guard_test`：`music_adopt_prompt.dart` 手包 SingleChildScrollView
+  - analyze：多余 / 未用 import、偏好入口、`Isolate.run` 等 warning，清单见该 run 的 `build (combined) / build`
+- **[ ] ① 未修复** — 各自按守卫提示从根因修。
+- **[ ] ② 未加自动化测试** — 守卫本身就是测试。
+- **备注**：只登记，不在 #6210 里修。#6210 自己带进的一条 analyze warning（集成测试多余 import）已在该 PR 修掉。

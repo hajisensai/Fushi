@@ -161,6 +161,8 @@ class FushiThemePresetCard extends StatelessWidget {
           Radius.circular(FushiPreviewFrame.radius),
         ),
         padding: EdgeInsets.zero,
+        // 名称排在圆角范围内、与卡同宽：不裁，否则首尾字的下角被圆角切掉。
+        clipBehavior: Clip.none,
         onTap: onTap,
         onLongPress: onLongPress,
         child: SizedBox(

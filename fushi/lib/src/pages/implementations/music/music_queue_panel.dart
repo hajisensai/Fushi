@@ -28,6 +28,10 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi/src/reader/reader_navigation_hero.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
+    show ReaderPanelHero, kReaderPanelInset;
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_card.dart'
@@ -152,7 +156,18 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) => _build(
+      context,
+      compact:
+          box.maxHeight.isFinite && box.maxHeight < kReaderNavCompactHeroBelow,
+    ),
+  );
+
+  Widget _build(
+    BuildContext context, {
+    required bool compact,
+  }) => ListenableBuilder(
     listenable: _engine,
     builder: (BuildContext context, _) {
       final List<MusicPlayItem> queue = _engine.queue;
@@ -165,6 +180,21 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (playing != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    kReaderPanelInset,
+                    4,
+                    kReaderPanelInset,
+                    8,
+                  ),
+                  child: FushiAnimatedSize(
+                    duration: fushiMotionDuration(context, FushiMotion.medium),
+                    curve: FushiMotion.release,
+                    alignment: Alignment.topCenter,
+                    child: _hero(playing, compact: compact),
+                  ),
+                ),
               _summary(context, queue),
               _modeRow(context, editable, queue.length),
               if (!editable && queue.isNotEmpty)
@@ -185,16 +215,8 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
                           key: _viewportKey,
                           controller: _scroll,
                           slivers: <Widget>[
-                            if (playing != null) ...<Widget>[
-                              _sectionLabel(context, t.music_now_playing),
-                              SliverToBoxAdapter(
-                                child: FushiStaggeredEntrance(
-                                  index: 0,
-                                  child: _CurrentRow(item: playing),
-                                ),
-                              ),
+                            if (playing != null)
                               _sectionLabel(context, t.music_queue_up_next),
-                            ],
                             if (current + 1 >= queue.length)
                               SliverToBoxAdapter(
                                 child: Padding(
@@ -287,6 +309,39 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
       );
     },
   );
+
+  /// 正在播放的这首：方封面、曲名、歌手 · 专辑、进度条与两端时间。总时长未知（直播流
+  /// 等）时不画进度条与剩余时间。
+  Widget _hero(MusicPlayItem item, {required bool compact}) {
+    final int position = _engine.position.inMilliseconds;
+    final int duration =
+        _engine.duration?.inMilliseconds ?? item.durationMs ?? 0;
+    return KeyedSubtree(
+      key: const ValueKey<String>('music_queue_current'),
+      child: ReaderNavigationHero(
+        title: item.title,
+        subtitle: <String>[
+          if (item.artist case final String a when a.isNotEmpty) a,
+          if (item.album case final String a when a.isNotEmpty) a,
+        ].join(' · '),
+        cover: MusicCover(
+          coverPath: item.coverPath,
+          embeddedFromPath: item.embeddedCoverPath,
+          size: ReaderPanelHero.coverHeight,
+          borderRadius: BorderRadius.zero,
+        ),
+        coverAspectRatio: 1,
+        fraction: duration > 0 ? position / duration : null,
+        showPercent: false,
+        compact: compact,
+        footer: <Widget>[
+          Text(_mmss(position)),
+          if (duration > 0)
+            Text('-${_mmss((duration - position).clamp(0, duration))}'),
+        ],
+      ),
+    );
+  }
 
   Widget _summary(BuildContext context, List<MusicPlayItem> queue) {
     final ColorScheme cs = Theme.of(context).colorScheme;
@@ -592,58 +647,10 @@ class _DragHandle extends StatelessWidget {
   );
 }
 
-/// 「正在播放」那一行：高亮底色。
-class _CurrentRow extends StatelessWidget {
-  const _CurrentRow({required this.item});
-
-  final MusicPlayItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return Container(
-      key: const ValueKey<String>('music_queue_current'),
-      margin: const EdgeInsets.symmetric(horizontal: 12),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: cs.secondaryContainer,
-        borderRadius: const BorderRadius.all(
-          Radius.circular(FushiM3eShape.listActive),
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          MusicCover(
-            coverPath: item.coverPath,
-            embeddedFromPath: item.embeddedCoverPath,
-            size: 48,
-            borderRadius: FushiM3eShape.smallRadius,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _RowText(
-              item: item,
-              color: cs.onSecondaryContainer,
-              emphasized: true,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _RowText extends StatelessWidget {
-  const _RowText({
-    required this.item,
-    this.color,
-    this.emphasized = false,
-    this.tag,
-  });
+  const _RowText({required this.item, this.tag});
 
   final MusicPlayItem item;
-  final Color? color;
-  final bool emphasized;
   final Widget? tag;
 
   @override
@@ -664,11 +671,7 @@ class _RowText extends StatelessWidget {
                 item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style:
-                    (emphasized
-                            ? context.fushiType.titleSmallEmphasized
-                            : context.fushiType.bodyLarge)
-                        .copyWith(color: color),
+                style: context.fushiType.bodyLarge,
               ),
             ),
             if (tag != null) ...<Widget>[const SizedBox(width: 6), tag!],
@@ -680,7 +683,7 @@ class _RowText extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: context.fushiType.bodySmall.copyWith(
-              color: color?.withValues(alpha: 0.8) ?? cs.onSurfaceVariant,
+              color: cs.onSurfaceVariant,
             ),
           ),
       ],

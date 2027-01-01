@@ -160,7 +160,7 @@ void main() {
         r'_BrowseSwipeSections\s*<\s*BrowseDomain\s*>\s*\(',
       ).allMatches(downloadsStructural),
       hasLength(2),
-      reason: '发现、在线源各一处内容域页面，切换控件只有页头大标题那一排',
+      reason: '发现、在线源各一处内容域页面，切换控件只有页头二级那一排',
     );
     expect(
       code,

@@ -99,7 +99,6 @@ class MusicPlayerSettingsPanel extends StatelessWidget {
       key: const ValueKey<String>('music_player_settings_panel'),
       title: t.settings,
       subtitle: subtitle,
-      icon: FushiIcons.settings,
       tabs: <MusicPanelTab>[
         if (hasLyrics)
           MusicPanelTab(
@@ -297,7 +296,6 @@ class _MusicVisualizerPanelState extends ConsumerState<MusicVisualizerPanel>
       key: const ValueKey<String>('music_visualizer_panel'),
       title: t.music_visualizer_open,
       subtitle: widget.subtitle,
-      icon: FushiIcons.animation,
       headerActions: widget.headerActions,
       tabs: <MusicPanelTab>[
         MusicPanelTab(

@@ -895,7 +895,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         builder: (BuildContext _) => MusicPanelSheet.single(
           title: t.music_lyrics_title,
           subtitle: _engine.current?.title,
-          icon: FushiIcons.subtitles,
           builder: (BuildContext _) => MusicLyricsSourceBody(
             changes: Listenable.merge(<Listenable>[_engine, _lyricsExtras]),
             options: _sourceActionOptions,
@@ -911,7 +910,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           builder: (BuildContext _) => MusicPanelSheet.single(
             title: t.music_lyrics_search_in_track,
             subtitle: _engine.current?.title,
-            icon: FushiIcons.search,
             // 面板开着时可能切了歌：搜的永远是切到这块时正在显示的歌词。
             builder: (BuildContext _) => MusicLyricsSearchSheet(
               timeline: _lyrics?.timeline ?? timeline,

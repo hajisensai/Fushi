@@ -10,10 +10,8 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
 import 'package:fushi/src/reader/reader_audiobook_panel.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 
-const Key _chaptersKey = ValueKey<String>('fushi_audiobook_chapters');
-const Key _revealKey = ValueKey<String>(
-  'fushi_audiobook_reveal_current_chapter',
-);
+const Key _listKey = ValueKey<String>('fushi_audiobook_list');
+const Key _revealKey = ValueKey<String>('fushi_audiobook_reveal_current');
 
 Future<void> _pumpPanel(
   WidgetTester tester, {
@@ -75,9 +73,11 @@ void main() {
         textScale: 2,
         reduceMotion: true,
       );
-      final ListView list = tester.widget<ListView>(find.byKey(_chaptersKey));
+      final CustomScrollView list = tester.widget<CustomScrollView>(
+        find.byKey(_listKey),
+      );
       // Opening keeps the list at the top (2026-10-07: the user must see the
-      // overview / alignment actions first); revealing is an explicit action.
+      // top first); revealing is an explicit action.
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       expect(list.controller!.offset, 0);
@@ -91,9 +91,13 @@ void main() {
             'The current chapter must be built and exposed after reveal; '
             'offset=${list.controller!.offset}, max=${list.controller!.position.maxScrollExtent}',
       );
-      final Rect viewport = tester.getRect(find.byKey(_chaptersKey));
+      final Rect viewport = tester.getRect(find.byKey(_listKey));
       final Rect row = tester.getRect(rowText);
-      expect(row.top, greaterThanOrEqualTo(viewport.top));
+      expect(
+        row.top,
+        greaterThanOrEqualTo(tester.getRect(find.byKey(_revealKey)).bottom),
+        reason: 'not hidden under the pinned header',
+      );
       expect(row.bottom, lessThanOrEqualTo(viewport.bottom));
       // Repeating the same explicit request after manual scrolling must work.
       list.controller!.jumpTo(0);
@@ -112,7 +116,9 @@ void main() {
     'ticker does not undo manual chapter scroll in the same chapter',
     (WidgetTester tester) async {
       await _pumpPanel(tester, reduceMotion: true);
-      final ListView list = tester.widget<ListView>(find.byKey(_chaptersKey));
+      final CustomScrollView list = tester.widget<CustomScrollView>(
+        find.byKey(_listKey),
+      );
       list.controller!.jumpTo(800);
       await tester.pump();
       final double before = list.controller!.offset;

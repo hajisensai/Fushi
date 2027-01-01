@@ -1563,36 +1563,13 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
         key: const ValueKey<String>('manga_settings_tab_label_3'),
       ),
     ];
-    // M3E 四段带图标至少要这么宽；更窄（小屏手机竖屏）就整排横滑，不压扁文字。
-    // Apple 的分段只有文字，放不下时控件自己滚，不再套一层。
-    const double minWidth = 384;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          // 页签按值受控：选中段跟随 TabController（横滑翻页回写），点段 animateTo。
-          // 四段都带图标——放不下时整排横滑（下方），所以强制 showIcons。
-          final Widget bar = ListenableBuilder(
-            listenable: _tabs,
-            builder: (BuildContext context, _) => ReaderPanelTabs<int>(
-              tabs: tabs,
-              selected: _tabs.index,
-              onChanged: _tabs.animateTo,
-              padding: EdgeInsets.zero,
-              showIcons: true,
-            ),
-          );
-          if (constraints.maxWidth >= minWidth) return bar;
-          return FushiSkinSwitch(
-            apple: (_) => bar,
-            material: (_) => HorizontalDragScrollable(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(width: minWidth, child: bar),
-              ),
-            ),
-          );
-        },
+    // 页签按值受控：选中段跟随 TabController（横滑翻页回写），点段 animateTo。
+    return ListenableBuilder(
+      listenable: _tabs,
+      builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+        tabs: tabs,
+        selected: _tabs.index,
+        onChanged: _tabs.animateTo,
       ),
     );
   }
@@ -1689,7 +1666,6 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
     final double safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     return ReaderSideSheet(
       title: t.manga_reader_settings,
-      icon: FushiIcons.manga,
       subtitle: _globalScope
           ? t.manga_reader_scope_hint
           : (_overrides.isEmpty

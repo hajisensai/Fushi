@@ -114,6 +114,25 @@ void main() {
     expect(p.screenshotBytes, isNull);
   });
 
+  test('YouTube：页面已缓冲的音画随载荷带上，缺一份就当没有', () {
+    ImmersionMinePayload payload(Map<String, Object?> page) =>
+        _payload(<String, Object?>{
+          'ok': true,
+          'body': <String, Object?>{'clipStartMs': 800, 'clipEndMs': 3200},
+          'clip': <String, Object?>{'kind': 'youtube', 'id': 'yt1'},
+          'pageClip': page,
+        })!;
+    final ImmersionMinePayload p = payload(<String, Object?>{
+      'audioBase64': 'AQ==',
+      'videoBase64': 'Ag==',
+      'mediaStartMs': 500,
+    });
+    expect(p.pageClip?.audio, <int>[1]);
+    expect(p.pageClip?.video, <int>[2]);
+    expect(p.pageClip?.mediaStartMs, 500);
+    expect(payload(<String, Object?>{'audioBase64': 'AQ=='}).pageClip, isNull);
+  });
+
   test('弹窗字段里的例句优先于页面算的那句', () {
     final ImmersionMinePayload p = _payload(
       _reply(body: <String, Object?>{'screenshotBase64': 'SU1H'}),

@@ -1260,11 +1260,17 @@ class _GroupHeader extends StatelessWidget {
 }
 
 class _ModifiedDot extends StatelessWidget {
-  const _ModifiedDot();
+  const _ModifiedDot({this.onSelected = false});
+
+  /// 点落在选中行上：跟随行组件给的前景色（主色点压在主色底上看不见）。
+  final bool onSelected;
 
   @override
   Widget build(BuildContext context) {
-    final Color color = FushiRoleColors.of(context).accent;
+    final Color accent = FushiRoleColors.of(context).accent;
+    final Color color = onSelected
+        ? IconTheme.of(context).color ?? accent
+        : accent;
     return FushiTooltip(
       message: t.shortcut_modified,
       child: Container(
@@ -1276,8 +1282,8 @@ class _ModifiedDot extends StatelessWidget {
   }
 }
 
-/// 宽屏左栏的一项：图标 + 名称 + 计数。选中态 M3E = secondaryContainer 全圆角
-/// 药丸（形状随选中 morph），Apple = 强调色淡底圆角块。
+/// 宽屏左栏的一项：图标 + 名称 + 计数。选中底与其上的前景都由
+/// [FushiListItem] 给。
 class _DomainNavItem extends StatelessWidget {
   const _DomainNavItem({
     required this.label,
@@ -1299,7 +1305,6 @@ class _DomainNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final _ShortcutSkin skin = _ShortcutSkin.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color muted = roles.secondaryLabel;
     return Padding(
@@ -1312,23 +1317,30 @@ class _DomainNavItem extends StatelessWidget {
         leading: FushiIcon(
           icon,
           size: 20,
-          color: selected ? skin.selectedIcon(context) : muted,
+          // 选中行的前景跟选中底是一对，由行组件给。
+          color: selected ? null : muted,
         ),
         title: Text(label),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             if (modified) ...<Widget>[
-              const _ModifiedDot(),
+              _ModifiedDot(onSelected: selected),
               SizedBox(width: tokens.spacing.gap / 2),
             ],
             AnimatedSwitcher(
               duration: fushiMotionDuration(context, FushiMotion.short),
-              child: Text(
-                '$count',
+              child: Builder(
                 key: ValueKey<int>(count),
-                style: tokens.type.metadata.copyWith(
-                  color: count == 0 ? muted.withValues(alpha: 0.5) : muted,
+                builder: (BuildContext context) => Text(
+                  '$count',
+                  style: tokens.type.metadata.copyWith(
+                    color: selected
+                        ? DefaultTextStyle.of(context).style.color
+                        : count == 0
+                        ? muted.withValues(alpha: 0.5)
+                        : muted,
+                  ),
                 ),
               ),
             ),
@@ -1960,9 +1972,6 @@ sealed class _ShortcutSkin implements FushiSkinStyle {
         apple: () => const _ShortcutAppleSkin(),
       );
 
-  /// 选中分类的图标色。
-  Color selectedIcon(BuildContext context);
-
   /// 中性色调块（按键搜索结果条、键帽面）：底色 / 主文字 / 次要图标。
   ({Color fill, Color foreground, Color secondary}) chip(BuildContext context);
 
@@ -1983,10 +1992,6 @@ sealed class _ShortcutSkin implements FushiSkinStyle {
 
 final class _ShortcutMaterialSkin extends _ShortcutSkin {
   const _ShortcutMaterialSkin();
-
-  @override
-  Color selectedIcon(BuildContext context) =>
-      Theme.of(context).colorScheme.onSecondaryContainer;
 
   @override
   ({Color fill, Color foreground, Color secondary}) chip(BuildContext context) {
@@ -2042,9 +2047,6 @@ final class _ShortcutMaterialSkin extends _ShortcutSkin {
 
 final class _ShortcutAppleSkin extends _ShortcutSkin {
   const _ShortcutAppleSkin();
-
-  @override
-  Color selectedIcon(BuildContext context) => appleColorsOf(context).accent;
 
   @override
   ({Color fill, Color foreground, Color secondary}) chip(BuildContext context) {

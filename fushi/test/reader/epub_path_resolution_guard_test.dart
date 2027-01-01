@@ -767,7 +767,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(_ReaderNavTab.search)',
     ], _listIndex),
     '_ReaderQuickSettingsSheetState._ensureSideSheetTabController': _Use(
-      <String>[r'indexOf(initial)'],
+      <String>[r'indexOf(landing.tab)'],
       _listIndex,
     ),
     '_ReaderQuickSettingsSheetState._recolorFavorite': _Use(<String>[
@@ -801,6 +801,11 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   'lib/src/media/manga/reader/manga_control_layout_editor.dart': <String, _Use>{
     'MangaControlLayoutEditor._showMoveMenu': _Use(<String>[
       r'indexOf(item)',
+    ], _listIndex),
+  },
+  'lib/src/media/manga/reader/manga_navigation_panel.dart': <String, _Use>{
+    '_MangaNavigationPanelState.didChangeDependencies': _Use(<String>[
+      r'indexOf(widget.initialTab)',
     ], _listIndex),
   },
   'lib/src/media/manga/reader/manga_reader_bookmarks.dart': <String, _Use>{
@@ -960,12 +965,9 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
     ], _keyPrefix),
   },
   'lib/src/reader/reader_settings_ia.dart': <String, _Use>{
-    'ReaderSettingsSectionSpec.claims': _Use(<String>[
+    'ReaderSettingsItemFamily.claims': _Use(<String>[
       r'startsWith(prefix)',
     ], _keyPrefix),
-    'ReaderSettingsSectionSpec.rankOf': _Use(<String>[
-      r'indexOf(itemId)',
-    ], _listIndex),
   },
   'lib/src/sync/backup_service.dart': <String, _Use>{
     'BackupService._addFileRelativeToRoot': _Use(<String>[

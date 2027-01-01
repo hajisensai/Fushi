@@ -189,17 +189,20 @@ void main() {
       reason: '分页 hint 必须使用重排后的页距，不能把旧像素位当新页位',
     );
     expect(
-      js.contains('this.scrollToCharOffset(anchor.charOffset, hint);'),
+      js.contains('this._landOnHeldAnchor(anchor.charOffset, hint);') &&
+          js.contains('this.scrollToCharOffset(charOffset, hint);'),
       isTrue,
       reason: '分页 setChromeInsets 必须透传换算后的 page-stable hint',
     );
     // 连续三条重锚透传 raw scroll（第 3 参 hintScroll）。
     expect(
       js.contains(
-        'self.scrollToCharOffset(charOffset, undefined, scrollBefore);',
+        'this.scrollToCharOffset(hold.charOffset, undefined, hold.scroll);',
       ),
       isTrue,
-      reason: '连续 setChromeInsets 必须把 scrollBefore 作第 3 参 hint 传入',
+      reason:
+          '连续几何重锚（setChromeInsets / updatePageSize 共用 _landHeldAnchor）必须把'
+          '采锚时的滚动位作第 3 参 hint 传入',
     );
     // BUG-2652：第 2 参是恢复重锚带入的句尾锚（缩放入口为 undefined），第 3 参仍是 hint。
     expect(

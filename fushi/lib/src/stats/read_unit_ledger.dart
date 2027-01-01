@@ -92,6 +92,20 @@ class ReadUnitLedger {
     _reconcile(start);
   }
 
+  /// 还在读同一处，只是排版换了（窗口 / 正文区变宽窄、改字号），可见区间变成
+  /// `[start, end)`：不是翻走，当前单元不结算，只把本来看不到、现在露出来的尾部接上。
+  /// 结算的话，窄下来那一刻整页就会被当成读过，往返几次还会来回撤回。
+  ///
+  /// 返回是否按换排版处理；没有当前单元或 [start] 不在其中时返回 false，由调用方照常
+  /// [arrive]。[end] 探不到（<= [start]）时保持原边界。
+  bool reflow(int start, int end) {
+    final (int, int)? cur = _current;
+    if (cur == null || start < cur.$1 || start >= cur.$2) return false;
+    _rebasePending = false;
+    if (end > cur.$2) _current = (cur.$1, end);
+    return true;
+  }
+
   /// 跳走（导航 / 同章跳转 / 显式跳句）：离开当前单元且不进入新单元——并入并集、
   /// 按单元终点重算（你确实在这页）并清空当前。**关书不调它**（见类文档）。
   void leave() {

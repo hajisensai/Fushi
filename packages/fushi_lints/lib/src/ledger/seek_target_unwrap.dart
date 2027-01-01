@@ -62,8 +62,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/media/audiobook/reader_quick_settings_sheet.dart',
         bestKnownSink,
-        1,
-        '快捷设置里的播放进度行显示',
+        2,
+        '快捷设置里的播放进度行、导航色块里的音频时间（显示）',
       ),
       Allowance(
         'fushi/lib/src/media/audiobook/remote/audiobookshelf_progress_sync.dart',
@@ -224,8 +224,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/reader/reader_audiobook_panel.dart',
         bestKnownSink,
-        2,
-        '有声书面板整书进度条与大号时间、概览卡剩余时长（显示）',
+        1,
+        '有声书面板整书进度条、时间与剩余时长共用的一个读口（显示）',
       ),
       Allowance(
         'fushi/test/helpers/best_known_position.dart',

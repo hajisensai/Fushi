@@ -3934,6 +3934,174 @@ class AdaptiveSettingsStepperRow extends StatelessWidget
   }
 }
 
+/// [AdaptiveSettingsStepperGridRow] 的一格。
+class SettingsStepperCell {
+  const SettingsStepperCell({
+    required this.id,
+    required this.label,
+    required this.semanticLabel,
+    required this.value,
+    required this.step,
+    required this.min,
+    required this.max,
+    required this.format,
+    required this.onChanged,
+  });
+
+  /// 格子的稳定身份（Widget key）。
+  final String id;
+
+  /// 格内短标题（「上」）。
+  final String label;
+
+  /// 读屏用的完整名字（「上边距」）。
+  final String semanticLabel;
+  final double value;
+  final double step;
+  final double min;
+  final double max;
+  final String Function(double) format;
+  final ValueChanged<double> onChanged;
+}
+
+/// 几个同类数值并成一行（阅读设置的四边距）：短标题 + 窄步进器，两列排开；标题
+/// 或字号大到半宽放不下时退成一列。控件外观（Fushi 胶囊 / Apple 玻璃步进器 /
+/// 墨水屏按钮）由 [_KeyboardStepper] 按设计系统给出。
+///
+/// 左右键留给调值，所以格与格之间的上下移动按格子顺序走（上 → 下 → 左 → 右），
+/// 否则手柄按几何找落点时永远到不了右列。
+class AdaptiveSettingsStepperGridRow extends StatefulWidget
+    implements SettingsGroupRow {
+  const AdaptiveSettingsStepperGridRow({required this.cells, super.key});
+
+  final List<SettingsStepperCell> cells;
+
+  @override
+  State<AdaptiveSettingsStepperGridRow> createState() =>
+      _AdaptiveSettingsStepperGridRowState();
+}
+
+class _AdaptiveSettingsStepperGridRowState
+    extends State<AdaptiveSettingsStepperGridRow> {
+  FushiFocusId _focusIdOf(SettingsStepperCell cell) => FushiFocusId(
+    'settings-stepper-grid-${identityHashCode(this)}-${cell.id}',
+  );
+
+  Widget _cell(BuildContext context, int index, TextStyle? labelStyle) {
+    final List<SettingsStepperCell> cells = widget.cells;
+    final SettingsStepperCell cell = cells[index];
+    final FushiFocusId focusId = _focusIdOf(cell);
+    return FushiFocusDirectionalAnchor(
+      key: ValueKey<String>('stepper-cell-${cell.id}'),
+      source: focusId,
+      anchors: <FushiFocusDirection, FushiFocusId>{
+        if (index > 0) FushiFocusDirection.up: _focusIdOf(cells[index - 1]),
+        if (index < cells.length - 1)
+          FushiFocusDirection.down: _focusIdOf(cells[index + 1]),
+      },
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: ExcludeSemantics(
+              child: Text(
+                cell.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: labelStyle,
+              ),
+            ),
+          ),
+          _KeyboardStepper(
+            compact: true,
+            focusId: focusId,
+            semanticLabel: cell.semanticLabel,
+            value: cell.value,
+            step: cell.step,
+            min: cell.min,
+            max: cell.max,
+            format: cell.format,
+            onChanged: cell.onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+
+  double _widestLabel(BuildContext context, TextStyle? style) {
+    double widest = 0;
+    for (final SettingsStepperCell cell in widget.cells) {
+      final TextPainter painter = TextPainter(
+        text: TextSpan(text: cell.label, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    return widest;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final TextStyle? labelStyle = isGlassDesign(context)
+        ? appleTextStyle(context, size: FushiAppleMetrics.of(context).titleSize)
+        : Theme.of(context).textTheme.bodyLarge;
+    final double columnGap = tokens.spacing.gap * 2;
+    final EdgeInsets padding = EdgeInsets.symmetric(
+      horizontal:
+          settingsAppleRowInset(context) ?? tokens.spacing.rowHorizontal,
+      vertical: tokens.spacing.gap / 2,
+    );
+    final double cellNeed =
+        _widestLabel(
+          context,
+          DefaultTextStyle.of(context).style.merge(labelStyle),
+        ) +
+        4 +
+        _KeyboardStepper.widthOf(context, compact: true);
+    // 列数按约束选（LayoutBuilder），固有尺寸在外层替它回答：舒展 = 两列，最窄 = 一列。
+    return FushiIntrinsicSize(
+      width: padding.horizontal + 2 * cellNeed + columnGap,
+      minWidth: padding.horizontal + cellNeed,
+      height:
+          padding.vertical +
+          ((widget.cells.length + 1) ~/ 2) * tokens.density.controlHeight,
+      answersDryLayout: false,
+      child: Padding(
+        padding: padding,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final int columns = constraints.maxWidth >= 2 * cellNeed + columnGap
+                ? 2
+                : 1;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (int i = 0; i < widget.cells.length; i += columns)
+                  Row(
+                    children: <Widget>[
+                      Expanded(child: _cell(context, i, labelStyle)),
+                      if (columns == 2) ...<Widget>[
+                        SizedBox(width: columnGap),
+                        Expanded(
+                          child: i + 1 < widget.cells.length
+                              ? _cell(context, i + 1, labelStyle)
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ],
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
 /// 步进行里可点开输入的读数：带填充底的小胶囊，看得出能点。M3E 用
 /// surfaceContainerHighest 圆角块，Apple 用 tertiaryFill 胶囊。
 class _StepperValueButton extends StatelessWidget {
@@ -4134,6 +4302,9 @@ class _KeyboardStepper extends StatelessWidget {
     required this.format,
     required this.onChanged,
     this.onEditValue,
+    this.compact = false,
+    this.focusId,
+    this.semanticLabel,
   });
 
   final double value;
@@ -4142,6 +4313,28 @@ class _KeyboardStepper extends StatelessWidget {
   final double max;
   final String Function(double) format;
   final ValueChanged<double> onChanged;
+
+  /// 并排网格（[AdaptiveSettingsStepperGridRow]）里的窄档：读数槽与按钮都收窄，
+  /// 总宽见 [widthOf]。
+  final bool compact;
+
+  /// 焦点目标的 id；null = 按实例生成。
+  final FushiFocusId? focusId;
+
+  /// 读屏名字：单行步进的标题由行给出，网格里的短标题（「上」）要靠它补全。
+  final String? semanticLabel;
+
+  static const double _compactValueWidth = 36;
+  static const double _compactPillWidth = 34;
+
+  /// 控件占宽（读数走 FittedBox，不随文字缩放变宽）。
+  static double widthOf(BuildContext context, {required bool compact}) {
+    if (!compact) return kSettingsStepperTrailingWidth;
+    if (!isGlassDesign(context) && isEinkTheme(context)) {
+      return _compactValueWidth + 2 * (kSettingsStepperButtonWidth + 4);
+    }
+    return _compactValueWidth + 4 + 2 * _compactPillWidth + 2;
+  }
 
   /// 点读数 / 按确认键打开数值输入；null = 读数只读。
   final VoidCallback? onEditValue;
@@ -4166,7 +4359,7 @@ class _KeyboardStepper extends StatelessWidget {
   }) {
     final VoidCallback? edit = onEditValue;
     return SizedBox(
-      width: kSettingsStepperValueWidth,
+      width: compact ? _compactValueWidth : kSettingsStepperValueWidth,
       child: edit == null
           ? _StepperValueText(format(value), style: style, alignment: alignment)
           : Align(
@@ -4217,12 +4410,14 @@ class _KeyboardStepper extends StatelessWidget {
       // 左右调值与读屏语义仍由同一个 _GamepadAdjustableValue + Semantics 提供。
       return _GamepadAdjustableValue(
         focusIdPrefix: 'settings-stepper',
+        focusId: focusId,
         onIncrement: _increment,
         onDecrement: _decrement,
         onActivate: onEditValue,
         child: Semantics(
           container: true,
           slider: true,
+          label: semanticLabel,
           value: format(value),
           onTap: onEditValue,
           onTapHint: onEditValue == null ? null : t.settings_number_input_edit,
@@ -4251,10 +4446,11 @@ class _KeyboardStepper extends StatelessWidget {
                   min: _canDecrement ? min : value,
                   max: max,
                   step: step,
-                  width:
-                      kSettingsStepperTrailingWidth -
-                      kSettingsStepperValueWidth -
-                      4,
+                  width: compact
+                      ? 2 * _compactPillWidth + 2
+                      : kSettingsStepperTrailingWidth -
+                            kSettingsStepperValueWidth -
+                            4,
                   quality: fushiGlassQuality(context),
                   settings: _stepperFill(context),
                   onChanged: (double next) => onChanged(next.clamp(min, max)),
@@ -4272,12 +4468,14 @@ class _KeyboardStepper extends StatelessWidget {
     // excludeSemantics collapses the inner buttons/label into this one node.
     return _GamepadAdjustableValue(
       focusIdPrefix: 'settings-stepper',
+      focusId: focusId,
       onIncrement: _increment,
       onDecrement: _decrement,
       onActivate: onEditValue,
       child: Semantics(
         container: true,
         slider: true,
+        label: semanticLabel,
         value: format(value),
         onTap: onEditValue,
         onTapHint: onEditValue == null ? null : t.settings_number_input_edit,
@@ -4291,10 +4489,11 @@ class _KeyboardStepper extends StatelessWidget {
             ? Wrap(
                 alignment: WrapAlignment.end,
                 crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
+                spacing: compact ? 4 : 10,
                 children: <Widget>[
                   _valueSlot(alignment: AlignmentDirectional.centerEnd),
                   _StepperPills(
+                    width: compact ? _compactPillWidth : null,
                     onDecrement: _canDecrement ? _decrement : null,
                     onIncrement: _canIncrement ? _increment : null,
                   ),
@@ -4333,7 +4532,14 @@ class _KeyboardStepper extends StatelessWidget {
 /// 尺寸与连发节奏取自 mochi-compose（Apache-2.0）的 basic/MochiStepper.kt。只属于
 /// Fushi 设计：Apple 用 [GlassStepper]，墨水屏用 [_SettingsStepButton]。
 class _StepperPills extends StatelessWidget {
-  const _StepperPills({required this.onDecrement, required this.onIncrement});
+  const _StepperPills({
+    required this.onDecrement,
+    required this.onIncrement,
+    this.width,
+  });
+
+  /// 每颗胶囊的宽；null = 标准宽。
+  final double? width;
 
   final VoidCallback? onDecrement;
   final VoidCallback? onIncrement;
@@ -4345,12 +4551,14 @@ class _StepperPills extends StatelessWidget {
       _StepperPill(
         icon: FushiIcons.remove,
         tooltip: t.decrease,
+        width: width,
         onStep: onDecrement,
       ),
       const SizedBox(width: 2),
       _StepperPill(
         icon: FushiIcons.add,
         tooltip: t.increase,
+        width: width,
         onStep: onIncrement,
       ),
     ],
@@ -4362,11 +4570,13 @@ class _StepperPill extends StatefulWidget {
     required this.icon,
     required this.tooltip,
     required this.onStep,
+    this.width,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onStep;
+  final double? width;
 
   @override
   State<_StepperPill> createState() => _StepperPillState();
@@ -4455,7 +4665,7 @@ class _StepperPillState extends State<_StepperPill>
                 maxGrow: 3,
                 child: AnimatedContainer(
                   duration: fushiMotionDuration(context, FushiMotion.short),
-                  width: _size.width,
+                  width: widget.width ?? _size.width,
                   height: _size.height,
                   decoration: ShapeDecoration(
                     shape: const StadiumBorder(),

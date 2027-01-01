@@ -462,6 +462,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // 页签行可横滚：靠后的页签在窄面板里落在屏外，先滚进来再点。
+    await tester.ensureVisible(tabLabel(3));
+    await tester.pumpAndSettle();
     await tester.tap(tabLabel(3));
     await tester.pumpAndSettle();
     final Finder off = find.text('Off for this title');

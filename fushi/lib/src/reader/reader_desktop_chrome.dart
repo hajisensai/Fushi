@@ -25,6 +25,7 @@ import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
+import 'package:fushi/src/reader/reader_panel_inset.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -607,13 +608,12 @@ class ReaderPanelScope extends InheritedWidget {
       presentation != oldWidget.presentation;
 }
 
-/// 阅读器面板外壳（导航 / 设置 / 统计 / 有声书共用）：页头（可选图标徽标 +
-/// 标题 + 副标题 + 动作 + 关闭 ×）+ 可选固定页头 [bottom] + 内容。
+/// 阅读器面板外壳（导航 / 设置 / 统计 / 有声书共用，漫画、视频、音乐同一份）：
+/// 页头（一行标题 + 动作 + 关闭 ×）+ 可选固定页头 [bottom] + 内容。
 ///
-/// 页头是共享的 [ReaderPanelHeader]（reader_panel_chrome_kit.dart）：M3 Expressive 下
-/// 图标落在 primaryContainer 的 cookie 形底上、标题加粗 titleLarge，副标题给
-/// 上下文（书名 / 当前章）；Apple 下是强调色字形 + iOS 灰底关闭键。底部 sheet 形态在页头上方多一条拖动把手
-/// （向下拖动关闭）。颜色全部取 context 主题，歌词模式注入的封面取色主题照常生效。
+/// 页头是共享的 [ReaderPanelHeader]（reader_panel_chrome_kit.dart）。底部 sheet 形态
+/// 在页头上方多一条拖动把手（向下拖动关闭）。颜色全部取 context 主题，歌词模式注入的
+/// 封面取色主题照常生效。
 class ReaderSideSheet extends StatelessWidget {
   const ReaderSideSheet({
     super.key,
@@ -621,7 +621,6 @@ class ReaderSideSheet extends StatelessWidget {
     required this.child,
     required this.onClose,
     this.subtitle,
-    this.icon,
     this.padding = defaultPadding,
     this.headerActions = const <Widget>[],
     this.bottom,
@@ -629,15 +628,18 @@ class ReaderSideSheet extends StatelessWidget {
   });
 
   /// 内容区默认留白；自管滚动的调用方（[scrollable] = false）按它对齐。
-  static const EdgeInsets defaultPadding = EdgeInsets.fromLTRB(20, 4, 20, 24);
+  static const EdgeInsets defaultPadding = EdgeInsets.fromLTRB(
+    kReaderPanelInset,
+    4,
+    kReaderPanelInset,
+    24,
+  );
 
   final String title;
 
-  /// 标题下一行的上下文（书名、当前章）；null / 空串不画。
+  /// 标题下一行的状态（如漫画设置的作用域）；null / 空串不画。书名 / 章名不放这里，
+  /// 由面板主色块 [ReaderPanelHero] 说。
   final String? subtitle;
-
-  /// 页头左侧的中性图标徽标；null 不画。
-  final IconData? icon;
   final Widget child;
   final VoidCallback onClose;
   final EdgeInsets padding;
@@ -654,9 +656,7 @@ class ReaderSideSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool bottomSheet =
         ReaderPanelScope.of(context) == ReaderPanelPresentation.bottom;
-    // 页头是四类面板共用的 [ReaderPanelHeader]（M3E：cookie 图标底 + 加粗
-    // titleLarge；Apple：强调色字形 + 灰底关闭键）。侧板原地换内容时标题在
-    // 页头里交叉淡入。
+    // 侧板原地换内容时标题在页头里交叉淡入。
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -664,7 +664,6 @@ class ReaderSideSheet extends StatelessWidget {
         ReaderPanelHeader(
           title: title,
           subtitle: subtitle,
-          icon: icon,
           compact: bottomSheet,
           actions: headerActions,
           onClose: onClose,
@@ -826,6 +825,10 @@ Curve readerPanelEnterCurve(
 /// [dismissOnTapOutside]：点面板外关掉。面板里有没提交的编辑、而旁边的画面又看得见时传
 /// false（视频的「高级制卡」）——点一下画面不该把编辑丢了，关闭只走面板自己的按钮与返回。
 ///
+/// [occupancy]：面板占了窗口哪一侧的多少，布局后写进去（底部 sheet 为 null），供要给
+/// 正文让位的页面（小说阅读器）用；不传就是纯浮层。关闭时机由返回的 Future 表达，调用方
+/// 自己收回让位。
+///
 /// 动效：进场 [FushiMotion.long] + [readerPanelEnterCurve] 滑入并淡入，
 /// 退场 emphasized accelerate；墨水屏 / 系统「减弱动态效果」下瞬时开合。
 Future<T?> showReaderSideSheet<T>({
@@ -839,6 +842,7 @@ Future<T?> showReaderSideSheet<T>({
   String switcherKeyPrefix = kReaderPanelSwitcherKeyPrefix,
   ValueListenable<bool>? studyClockTransparentWhen,
   bool dismissOnTapOutside = true,
+  ValueNotifier<ReaderPanelOccupancy?>? occupancy,
 }) {
   // showGeneralDialog 不像 showDialog 那样捕获主题：抽屉只会拿到 Navigator 层
   // 的根主题。歌词模式把整页换成封面取色主题（LyricsThemeHost），从页面 context
@@ -848,7 +852,10 @@ Future<T?> showReaderSideSheet<T>({
     to: Navigator.of(context).context,
   );
   final LyricsThemeHostState? themeHost = LyricsThemeHost.maybeOf(context);
-  final Size window = MediaQuery.sizeOf(context);
+  // 量路由所在的窗口，不量 [context]：打开方的页面可能正让着位，看到的是收窄后的宽。
+  final Size window = MediaQuery.sizeOf(
+    Navigator.of(context, rootNavigator: true).context,
+  );
   final ReaderPanelPresentation openedAs = readerPanelPresentationFor(
     window,
     bottomSheetWhenCompact: bottomSheetWhenCompact,
@@ -883,6 +890,7 @@ Future<T?> showReaderSideSheet<T>({
               return _ReaderBottomPanel(
                 builder: builder,
                 startsHalf: bottomSheetStartsHalf,
+                occupancy: occupancy,
               );
             }
             if (sideController == null) {
@@ -891,6 +899,7 @@ Future<T?> showReaderSideSheet<T>({
                 builder: builder,
                 switcher: switcher,
                 switcherKeyPrefix: switcherKeyPrefix,
+                occupancy: occupancy,
               );
             }
             return ValueListenableBuilder<ReaderSideSheetSide>(
@@ -907,6 +916,7 @@ Future<T?> showReaderSideSheet<T>({
                       animateSide: true,
                       switcher: switcher,
                       switcherKeyPrefix: switcherKeyPrefix,
+                      occupancy: occupancy,
                     );
                   },
             );
@@ -1101,6 +1111,7 @@ class _ReaderSidePanel extends StatelessWidget {
     this.animateSide = false,
     this.switcher,
     this.switcherKeyPrefix = kReaderPanelSwitcherKeyPrefix,
+    this.occupancy,
   });
 
   final ReaderSideSheetSide side;
@@ -1108,6 +1119,7 @@ class _ReaderSidePanel extends StatelessWidget {
   final bool animateSide;
   final ReaderPanelSwitcher? switcher;
   final String switcherKeyPrefix;
+  final ValueNotifier<ReaderPanelOccupancy?>? occupancy;
 
   @override
   Widget build(BuildContext ctx) {
@@ -1165,6 +1177,7 @@ class _ReaderSidePanel extends StatelessWidget {
         children: left ? <Widget>[panel, rail] : <Widget>[rail, panel],
       );
     }
+    panel = _reportOccupancy(ctx, occupancy, side, panel);
     final Alignment alignment = left
         ? Alignment.centerLeft
         : Alignment.centerRight;
@@ -1184,14 +1197,35 @@ class _ReaderSidePanel extends StatelessWidget {
   }
 }
 
+/// 有人要占位（[occupancy]）时给 [panel] 套上测量层；[side] 为 null 表示不占左右。
+Widget _reportOccupancy(
+  BuildContext context,
+  ValueNotifier<ReaderPanelOccupancy?>? occupancy,
+  ReaderSideSheetSide? side,
+  Widget panel,
+) {
+  if (occupancy == null) return panel;
+  return ReaderPanelOccupancyReporter(
+    report: occupancy,
+    side: side,
+    windowWidth: MediaQuery.sizeOf(context).width,
+    child: panel,
+  );
+}
+
 /// 底部 sheet：上两角 [FushiRadii.sheetValue] 圆角，两档高度——满高
 /// [readerPanelBottomSheetHeight]（86%，键盘弹起时整块抬到键盘上方并收矮）与半屏
 /// [kReaderPanelBottomSheetHalfFraction]。打开在满高（[startsHalf] 时在半屏）；页头区向下拖：满高 → 半屏 →
 /// 关闭，向上拖回满高（内容区的纵向拖动仍归内部滚动视图）。
 class _ReaderBottomPanel extends StatefulWidget {
-  const _ReaderBottomPanel({required this.builder, this.startsHalf = false});
+  const _ReaderBottomPanel({
+    required this.builder,
+    this.startsHalf = false,
+    this.occupancy,
+  });
 
   final WidgetBuilder builder;
+  final ValueNotifier<ReaderPanelOccupancy?>? occupancy;
 
   /// 打开时先停在半屏档。
   final bool startsHalf;
@@ -1313,7 +1347,7 @@ class _ReaderBottomPanelState extends State<_ReaderBottomPanel>
             behavior: HitTestBehavior.deferToChild,
             onVerticalDragUpdate: _onDragUpdate,
             onVerticalDragEnd: _onDragEnd,
-            child: panel,
+            child: _reportOccupancy(ctx, widget.occupancy, null, panel),
           ),
           builder: (BuildContext context, Widget? child) =>
               Transform.translate(offset: Offset(0, _drag.value), child: child),

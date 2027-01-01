@@ -1115,11 +1115,15 @@ class MediaDetailMenuItem {
     required this.onSelected,
     this.enabled = true,
     this.busy = false,
+    this.tooltip,
     this.key,
   });
 
   final IconData icon;
   final String label;
+
+  /// 平铺时的提示：标签写的是现状（「已收藏」）而点了做的是另一件事时给。
+  final String? tooltip;
   final VoidCallback onSelected;
   final bool enabled;
 

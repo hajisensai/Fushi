@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,8 +20,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/pages/shared/library_section_tabs.dart';
-import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 /// 视频设置面板是否走手机紧凑档（窗口最短边 < 600：手机竖屏与横屏）。紧凑档左右
@@ -64,7 +63,7 @@ ThemeData videoQuickSettingsCompactTheme(ThemeData base) {
 /// 同款）；控制器绑定行经 [VideoQuickSettingsHost] 门控只在此出现。
 ///
 /// 外壳（2026-10 重设计，对齐阅读器「阅读设置」面板）：顶部一排分类页签
-/// （[LibrarySectionTabs]，与阅读器 / 库页同一个分区导航组件）+ 下方当前分类内容，
+/// （[ReaderPanelControlledTabs]，与小说 / 漫画 / 音乐面板同一个分段组件）+ 下方当前分类内容，
 /// 手机与桌面同一结构——不再有窄窗「分类列表 → push 子页」两级，也不再有带徽标的
 /// 大标题页头。手机（[videoQuickSettingsCompact]）收紧留白与字号；面板外壳在手机
 /// 竖屏是贴底面板、其余是侧板（[VideoTranslucentSidePanel]）。
@@ -249,36 +248,27 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
     final Widget body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // 顶部分类页签：与阅读器「阅读设置」面板、库页同一个分区导航组件
-        // （[LibrarySectionTabs]）——整排是单个焦点停靠点（方向键 / 手柄左右切页），
-        // 按文案取宽、放不下横向滚动（选中段自动滚入可见区）；与下方 TabBarView
-        // 共用同一个 controller，左右横滑内容区切页、指示条跟手。
+        // 顶部分类页签：与小说 / 漫画 / 音乐面板同一个分段组件
+        // （[ReaderPanelControlledTabs]）；与下方 TabBarView 共用 controller，左右横滑
+        // 内容区切页、选中段跟随。段宽按文案分配，放不下时控件自己横滚。
         if (tabController != null)
-          Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: tabsInset,
-              end: tabsInset,
-              top: compact ? 0 : tokens.spacing.gap,
+          ReaderPanelControlledTabs(
+            key: const ValueKey<String>('video-settings-tabs'),
+            controller: tabController,
+            padding: EdgeInsets.fromLTRB(
+              tabsInset,
+              compact ? 0 : tokens.spacing.gap,
+              tabsInset,
+              0,
             ),
-            child: LibrarySectionTabs<String>.controlled(
-              key: const ValueKey<String>('video-settings-tabs'),
-              tabs: <LibrarySectionTab<String>>[
-                for (final ({String id, String label}) cat in _categories())
-                  LibrarySectionTab<String>(
-                    value: cat.id,
-                    label: cat.label,
-                    // 稳定 key：测试 / 焦点驱动靠 id 命中分类（不依赖标签文案）。
-                    labelKey: ValueKey<String>('video-settings-cat-${cat.id}'),
-                  ),
-              ],
-              controller: tabController,
-              focusIdPrefix: 'video-settings-tab',
-              // 摆得下时铺满面板宽度、各段等分（2026-10-30 用户「顶部栏改为全宽」）；
-              // 放不下时退回横向滚动（选中段自动滚入可见区），不收进「更多」菜单：
-              // 七个分类都是一级入口，横滑一下就能看到。
-              fill: true,
-              overflowMenu: false,
-            ),
+            tabs: <({String label, Key? key})>[
+              for (final ({String id, String label}) cat in _categories())
+                (
+                  label: cat.label,
+                  // 稳定 key：测试 / 焦点驱动靠 id 命中分类（不依赖标签文案）。
+                  key: ValueKey<String>('video-settings-cat-${cat.id}'),
+                ),
+            ],
           ),
         if (isEinkTheme(context))
           FushiDividerControl(

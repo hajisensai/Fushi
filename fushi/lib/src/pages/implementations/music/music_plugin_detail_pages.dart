@@ -22,8 +22,8 @@ String formatMusicCompactCount(BuildContext context, int n) {
   return NumberFormat.compact(locale: locale).format(n);
 }
 
-/// 艺人统计一行（单曲 / 专辑 / MV / 粉丝；0 与缺失不显示）。
-String musicPluginArtistStatsText(
+/// 艺人统计（单曲 / 专辑 / MV / 粉丝；0 与缺失不显示）。
+List<String> _pluginArtistStats(
   BuildContext context,
   MusicPluginArtistStats s,
 ) {
@@ -37,8 +37,14 @@ String musicPluginArtistStatsText(
       t.music_plugin_stat_mvs(count: n(c)),
     if (s.fanCount case final int c when c > 0)
       t.music_plugin_stat_fans(count: n(c)),
-  ].join(' · ');
+  ];
 }
+
+/// 艺人统计一行。
+String musicPluginArtistStatsText(
+  BuildContext context,
+  MusicPluginArtistStats s,
+) => _pluginArtistStats(context, s).join(' · ');
 
 /// 曲目行上的「播放 MV」：曲目有 MV 且插件声明了 `mvStream` 才有。
 VoidCallback? _mvAction(
@@ -63,6 +69,11 @@ VoidCallback? _mvAction(
     ),
   );
 }
+
+/// [tracks] 里有没有能看 MV 的（[_mvAction] 不为 null 的）。
+bool _anyMv(MusicPluginManifest manifest, List<MusicPluginTrack> tracks) =>
+    manifest.can(MusicPluginCapability.mvStream) &&
+    tracks.any((MusicPluginTrack t) => t.mvId != null);
 
 /// 在线 MV 交给视频播放页播放（[openMusicOnlineMvPage]，进入时暂停音乐）；
 /// 进页时才取流（地址有时效）。
@@ -156,93 +167,62 @@ List<({String? title, List<int> indices})> _pluginTrackGroups(
   ];
 }
 
-/// 可点的艺人名（进艺人页）；插件不支持 artist 或没有 id 时是普通文字。
-/// [linkColor] 缺省主题 primary；详情页色块里传色块强调色——浅色主题下强调色与
-/// 前景同色，再给可点的名字加下划线（[underlineLinks]）以示可点。
+/// 打开 [artist] 的艺人页；插件不支持 artist 或没有 id 时为 null（不可点）。
+VoidCallback? _openArtist(
+  BuildContext context,
+  MusicPluginManifest manifest,
+  MusicPluginArtistRef artist, {
+  String? coverUrl,
+}) {
+  final String? id = artist.id;
+  if (id == null || !manifest.can(MusicPluginCapability.artist)) return null;
+  return () => unawaited(
+    _push(
+      context,
+      MusicPluginArtistPage(
+        manifest: manifest,
+        artist: MusicPluginArtist(
+          id: id,
+          name: artist.name,
+          coverUrl: coverUrl,
+        ),
+      ),
+    ),
+  );
+}
+
+/// 各自可点的艺人名（进艺人页）；不可点的是普通文字。
 Widget _artistLinks(
   BuildContext context,
   MusicPluginManifest manifest,
   List<MusicPluginArtistRef> artists,
-  TextStyle style, {
-  Color? linkColor,
-  bool underlineLinks = false,
-}) {
-  final bool linkable = manifest.can(MusicPluginCapability.artist);
-  return Wrap(
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: <Widget>[
-      for (int i = 0; i < artists.length; i++) ...<Widget>[
-        if (i > 0) Text(' / ', style: style),
-        if (linkable && artists[i].id != null)
-          FushiPressScale(
-            child: FushiSkinSwitch(
-              material: (BuildContext context) => InkWell(
-                key: ValueKey<String>(
-                  'music-plugin-artist-link-${artists[i].id}',
-                ),
-                borderRadius: FushiBorderRadius.chip,
-                onTap: () => unawaited(
-                  _push(
-                    context,
-                    MusicPluginArtistPage(
-                      manifest: manifest,
-                      artist: MusicPluginArtist(
-                        id: artists[i].id!,
-                        name: artists[i].name,
-                      ),
-                    ),
-                  ),
-                ),
-                child: Text(
-                  artists[i].name,
-                  style: style.copyWith(
-                    color: linkColor ?? Theme.of(context).colorScheme.primary,
-                    decoration: underlineLinks
-                        ? TextDecoration.underline
-                        : null,
-                    decorationColor: underlineLinks ? linkColor : null,
-                  ),
-                ),
-              ),
-              apple: (BuildContext context) => FushiAppleRow(
-                key: ValueKey<String>(
-                  'music-plugin-artist-link-${artists[i].id}',
-                ),
-                borderRadius: FushiAppleRadii.of(context).badgeRadius,
-                onTap: () => unawaited(
-                  _push(
-                    context,
-                    MusicPluginArtistPage(
-                      manifest: manifest,
-                      artist: MusicPluginArtist(
-                        id: artists[i].id!,
-                        name: artists[i].name,
-                      ),
-                    ),
-                  ),
-                ),
-                child: Text(
-                  artists[i].name,
-                  style: style.copyWith(
-                    color: linkColor ?? Theme.of(context).colorScheme.primary,
-                    decoration: underlineLinks
-                        ? TextDecoration.underline
-                        : null,
-                    decorationColor: underlineLinks ? linkColor : null,
-                  ),
-                ),
-              ),
-            ),
-          )
-        else
-          Text(artists[i].name, style: style),
-      ],
+  TextStyle style,
+) => Wrap(
+  crossAxisAlignment: WrapCrossAlignment.center,
+  children: <Widget>[
+    for (final (int i, MusicPluginArtistRef a) in artists.indexed) ...<Widget>[
+      if (i > 0) Text(' / ', style: style),
+      if (_openArtist(context, manifest, a) case final VoidCallback open)
+        BookDetailTap(
+          key: ValueKey<String>('music-plugin-artist-link-${a.id}'),
+          onTap: open,
+          child: Text(a.name, style: style),
+        )
+      else
+        Text(a.name, style: style),
     ],
-  );
-}
+  ],
+);
 
-/// 专辑 / 歌单详情：封面、标题、艺人（可点）/ 创建者、发行信息 / 播放数、简介（可展开）、
-/// 整组播放 / 随机、曲目表（多碟时按碟分组；有 MV 的曲目可直接看 MV）。
+/// 详情页的曲目行够宽才把专辑名单独成列，不够时并进副行。
+const double _kPluginAlbumColumnMinWidth = 640;
+
+/// 窄于它（手机）时副行只写歌手。
+const double _kPluginCompactRowMaxWidth = 480;
+
+/// 专辑 / 歌单详情，与本地专辑 / 歌单同一套三栏（[BookDetailLayout]）：封面与动作 |
+/// 标题与曲目表（多碟 / 有分组时分段，有 MV 的曲目可直接看 MV）| 简介、资料、常听的歌手
+/// 或关联作品。
 class MusicPluginCollectionPage extends ConsumerWidget {
   const MusicPluginCollectionPage.album({
     super.key,
@@ -295,7 +275,22 @@ String? _collectionCover(_Collection c) =>
 
 class _MusicPluginCollectionPageState
     extends ConsumerState<_MusicPluginCollectionPageBody>
-    with StateResourceScope<_MusicPluginCollectionPageBody> {
+    with
+        StateResourceScope<_MusicPluginCollectionPageBody>,
+        _PluginCollectAction<_MusicPluginCollectionPageBody> {
+  /// 「在歌单里找」。过滤只影响列表显示：点一首仍以整张歌单为队列。
+  final TextEditingController _find = TextEditingController();
+  final FocusNode _findFocus = FocusNode(debugLabel: 'music-plugin-find');
+
+  /// 歌单曲目那个懒列表（「定位到正在播」按它滚）；色块排法时 [_blocks] 是画它的组件。
+  final GlobalKey _rows = GlobalKey();
+  SliverFushiCoverBlocks? _blocks;
+
+  /// 引擎此刻播的曲目（不管是不是这一页的）。
+  String? _playingUid;
+
+  MusicPluginCollectionIndex? _index;
+
   late Future<_Collection> _data = _load(useCache: true);
 
   /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
@@ -311,7 +306,19 @@ class _MusicPluginCollectionPageState
   @override
   void initState() {
     super.initState();
+    onTeardown(_findFocus.dispose);
+    onTeardown(_find.dispose);
     if (widget.page.playlist == null) return;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
+    _playingUid = engine.current?.trackUid;
+    listenTo(engine, () {
+      final String? uid = engine.current?.trackUid;
+      if (!mounted || uid == _playingUid) return;
+      setState(() => _playingUid = uid);
+    });
     final MusicPluginFavorites? favorites = ref
         .read(musicHostProvider)
         .musicSession
@@ -416,397 +423,505 @@ class _MusicPluginCollectionPageState
     });
   }
 
-  /// 曲目行（多碟专辑按碟分组，组内序号与圆角按组算）。
-  List<Widget> _trackRows(
-    _Collection c,
-    void Function({int start, bool shuffle}) play,
-  ) {
-    final List<MusicPluginTrack> tracks = c.tracks;
-    final bool isAlbum = c.album != null;
-    final List<({String? title, List<int> indices})> groups =
-        _pluginTrackGroups(tracks, isAlbum: isAlbum);
-    return <Widget>[
-      for (final ({String? title, List<int> indices}) group
-          in groups) ...<Widget>[
-        if (group.title case final String title)
-          FushiSectionTitle.group(
-            title,
-            key: ValueKey<String>('music-plugin-track-group-$title'),
-          ),
-        for (int j = 0; j < group.indices.length; j++)
-          _TrackRow(
-            track: tracks[group.indices[j]],
-            index: j,
-            count: group.indices.length,
-            leadingNumber: isAlbum,
-            pluginId: widget.page.manifest.id,
-            onPlayMv: _mvAction(
-              context,
-              ref,
-              widget.page.manifest,
-              tracks[group.indices[j]],
-            ),
-            menu: musicPluginTrackMenu(
-              context,
-              ref,
-              widget.page.manifest,
-              tracks[group.indices[j]],
-              inPlaylist: c.playlist,
-              inAlbum: c.album,
-              onChanged: _reloadTracks,
-            ),
-            onTap: () => play(start: group.indices[j]),
-          ),
-      ],
-    ];
+  MusicPluginCollectionIndex _indexOf(_Collection c) {
+    final MusicPluginCollectionIndex? index = _index;
+    if (index != null && identical(index.tracks, c.tracks)) return index;
+    return _index = MusicPluginCollectionIndex(
+      c.tracks,
+      declaredCount: c.playlist?.trackCount,
+    );
   }
 
-  /// 专辑的关联作品（原版 / 译制版 / 同系列……）：段标题 + 每部一行（副行是关系说明）。
-  List<Widget> _relatedRows(BuildContext context, _Collection c) {
-    final List<MusicPluginRelatedAlbum> related =
-        c.album?.related ?? const <MusicPluginRelatedAlbum>[];
-    if (related.isEmpty) return const <Widget>[];
-    return <Widget>[
-      FushiSectionTitle.group(
-        t.music_plugin_album_related,
-        key: const ValueKey<String>('music-plugin-album-related'),
-      ),
-      for (int i = 0; i < related.length; i++)
-        _EntityRow(
-          key: ValueKey<String>('music-plugin-related-${related[i].album.id}'),
-          index: i,
-          count: related.length,
-          cover: related[i].album.coverUrl,
-          title: related[i].album.title,
-          subtitle: <String>[
-            ?related[i].label,
-            _pluginAlbumSubtitle(related[i].album),
-          ].where((String x) => x.isNotEmpty).join(' · '),
-          onTap: () => unawaited(
-            _push(
-              context,
-              MusicPluginCollectionPage.album(
-                manifest: widget.page.manifest,
-                album: related[i].album,
-              ),
-            ),
-          ),
-        ),
-    ];
-  }
-
-  Widget _header(
-    BuildContext context,
+  /// 第 [i] 首的行；[detail] 见 [_TrackRow.detail]。
+  Widget _trackRow(
     _Collection c,
-    void Function({int start, bool shuffle}) play,
-  ) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    int i,
+    void Function({int? start, bool shuffle}) play, {
+    required int index,
+    required int count,
+    FushiCoverBlockSize? block,
+    _TrackRowDetail detail = const _TrackRowDetail(),
+  }) {
+    final MusicPluginTrack track = c.tracks[i];
     final MusicPluginAlbum? album = c.album;
-    final MusicPluginPlaylist? playlist = c.playlist;
-    final String title = album?.title ?? playlist!.title;
-    final String? cover = _collectionCover(c);
-    final String? description = album?.description ?? playlist?.description;
-    final TextStyle body = context.fushiType.bodyMedium;
-    final String meta = <String>[
-      if (album != null) ...<String>[
-        ?album.code,
-        if (album.releaseDate != null)
-          t.music_plugin_released_on(date: album.releaseDate!)
-        else if (album.year != null)
-          '${album.year}',
-        ?album.company,
-        ?album.language,
-        if (album.durationMs case final int ms when ms > 0)
-          _pluginAlbumDurationLabel(ms),
-        if (album.hasSubtitles case final bool subs)
-          subs
-              ? t.music_plugin_album_subtitles_yes
-              : t.music_plugin_album_subtitles_no,
-      ],
-      if (playlist?.playCount case final int plays)
-        t.music_plugin_play_count(
-          count: formatMusicCompactCount(context, plays),
-        ),
-      t.music_tracks_count(count: c.tracks.length),
-      widget.page.manifest.name,
-    ].join(' · ');
-    final List<Widget> actions = <Widget>[
-      FushiPressScale(
-        child: FushiFilledButton.icon(
-          key: const ValueKey<String>('music_plugin_collection_play'),
-          onPressed: c.tracks.isEmpty ? null : play,
-          icon: const FushiIcon(FushiIcons.play),
-          label: Text(t.music_play_all),
-        ),
-      ),
-      FushiPressScale(
-        child: FushiOutlinedButton.icon(
-          onPressed: c.tracks.isEmpty ? null : () => play(shuffle: true),
-          icon: const FushiIcon(FushiIcons.shuffle),
-          label: Text(t.music_shuffle_play),
-        ),
-      ),
-      ..._pluginCollectionActions(
+    return _TrackRow(
+      track: track,
+      index: index,
+      count: count,
+      leadingNumber: album != null,
+      pluginId: widget.page.manifest.id,
+      block: block,
+      detail: album == null
+          ? detail
+          : _TrackRowDetail(
+              albumArtist: album.artists
+                  .map((MusicPluginArtistRef a) => a.name)
+                  .join(' / '),
+            ),
+      onPlayMv: _mvAction(context, ref, widget.page.manifest, track),
+      menu: musicPluginTrackMenu(
         context,
         ref,
         widget.page.manifest,
-        album: album,
-        playlist: playlist,
-        collected: album?.collected ?? playlist?.collected,
-        tracks: c.tracks,
+        track,
+        inPlaylist: c.playlist,
+        inAlbum: album,
+        onChanged: _reloadTracks,
       ),
-      if (album?.sourceUrl case final String url)
-        FushiPressScale(
-          child: FushiOutlinedButton.icon(
-            key: const ValueKey<String>('music_plugin_album_open_source'),
-            // 插件给的链接只收 https（解析时已核），用户点了才外部打开。
-            onPressed: () => unawaited(
-              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+      onTap: () => play(start: i),
+    );
+  }
+
+  /// 一段曲目（[shown] 是曲目下标）的 sliver：色块或懒建的行。
+  Widget _trackSliver(
+    _Collection c,
+    List<int> shown,
+    void Function({int? start, bool shuffle}) play, {
+    required bool blocks,
+    Key? listKey,
+  }) {
+    if (blocks) {
+      final SliverFushiCoverBlocks sliver = SliverFushiCoverBlocks(
+        listKey: listKey,
+        itemCount: shown.length,
+        itemBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
+            _trackRow(
+              c,
+              shown[i],
+              play,
+              index: i,
+              count: shown.length,
+              block: size,
             ),
-            icon: const FushiIcon(FushiIcons.openInNew),
-            label: Text(t.music_plugin_album_open_source),
+      );
+      if (listKey != null) _blocks = sliver;
+      return sliver;
+    }
+    if (listKey != null) _blocks = null;
+    final bool hasMv = _anyMv(widget.page.manifest, c.tracks);
+    return MusicDetailRows(
+      child: FushiSliverWidthBuilder(
+        builder: (BuildContext context, double width) => SliverList(
+          key: listKey,
+          delegate: SliverChildBuilderDelegate(
+            fushiStaggeredItemBuilder(
+              (BuildContext context, int i) => _trackRow(
+                c,
+                shown[i],
+                play,
+                index: i,
+                count: shown.length,
+                detail: _TrackRowDetail.forWidth(context, width, hasMv: hasMv),
+              ),
+            ),
+            childCount: shown.length,
           ),
         ),
-    ];
-    final String? owner = playlist?.owner;
-    final String? tags = playlist != null && playlist.tags.isNotEmpty
-        ? playlist.tags.map((String tag) => '#$tag').join('  ')
-        : null;
-    // 专辑的可点标签（标签 / 声优 / 社团……）：先露一部分，可展开全部。
-    final Widget? albumTags = album != null && album.tags.isNotEmpty
-        ? MusicPluginTagChips(
-            key: const ValueKey<String>('music-plugin-collection-tags'),
-            manifest: widget.page.manifest,
-            tags: album.tags,
-            maxCollapsed: 12,
-          )
-        : null;
+      ),
+    );
+  }
+
+  /// 滚到正在播的那首；被「在歌单里找」滤掉时先清掉过滤。
+  void _locate(MusicPluginCollectionIndex index, int track) {
+    int at = index.find(_find.text).indexOf(track);
+    if (at >= 0) {
+      _scrollTo(at);
+      return;
+    }
+    at = track;
+    _find.clear();
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scrollTo(at);
+    });
+  }
+
+  void _scrollTo(int item) {
+    final SliverFushiCoverBlocks? blocks = _blocks;
+    final RenderObject? list = _rows.currentContext?.findRenderObject();
+    if (list is! RenderSliver) return;
+    scrollToWorkItem(
+      rowsKey: _rows,
+      index: blocks?.rowOf(item, list.constraints.crossAxisExtent) ?? item,
+      duration: FushiMotion.medium,
+    );
+  }
+
+  /// 专辑的关联作品（原版 / 译制版 / 同系列……），副行是关系说明。
+  Widget? _related(BuildContext context, MusicPluginAlbum? album) {
+    final List<MusicPluginRelatedAlbum> related =
+        album?.related ?? const <MusicPluginRelatedAlbum>[];
+    if (related.isEmpty) return null;
+    final MusicPluginManifest manifest = widget.page.manifest;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      spacing: tokens.spacing.gap,
       children: <Widget>[
-        MusicDetailHero(
-          title: title,
-          coverPath: cover,
-          eyebrow: album != null
-              ? t.music_section_albums
-              : t.music_section_playlists,
-          byline: album != null && album.artists.isNotEmpty
-              ? (BuildContext context, TextStyle style, Color accent) =>
-                    _artistLinks(
-                      context,
-                      widget.page.manifest,
-                      album.artists,
-                      style,
-                      linkColor: accent,
-                      underlineLinks: true,
-                    )
-              : owner == null
-              ? null
-              : (BuildContext context, TextStyle style, Color _) =>
-                    Text(t.music_plugin_playlist_by(name: owner), style: style),
-          meta: meta,
-          note: tags == null
-              ? null
-              : (BuildContext context, TextStyle style, Color _) =>
-                    Text(tags, style: style),
-          actions: actions,
-          legacy: Wrap(
-            spacing: tokens.spacing.section,
-            runSpacing: tokens.spacing.gap,
-            crossAxisAlignment: WrapCrossAlignment.end,
-            children: <Widget>[
-              musicAlbumDetailCover(
-                MusicCover(coverPath: cover, size: kMusicAlbumDetailCoverSize),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: tokens.spacing.gap * 0.5,
-                  children: <Widget>[
-                    Text(title, style: context.fushiType.headlineSmall),
-                    if (album != null && album.artists.isNotEmpty)
-                      _artistLinks(
-                        context,
-                        widget.page.manifest,
-                        album.artists,
-                        context.fushiType.titleMedium,
-                      ),
-                    if (owner != null)
-                      Text(
-                        t.music_plugin_playlist_by(name: owner),
-                        style: context.fushiType.titleMedium,
-                      ),
-                    Text(meta, style: body),
-                    if (tags != null)
-                      Text(tags, style: context.fushiType.bodySmall),
-                    Wrap(
-                      spacing: tokens.spacing.gap,
-                      runSpacing: tokens.spacing.gap,
-                      children: actions,
-                    ),
-                  ],
+        BookDetailSectionTitle(
+          t.music_plugin_album_related,
+          key: const ValueKey<String>('music-plugin-album-related'),
+          top: 0,
+        ),
+        for (final MusicPluginRelatedAlbum r in related)
+          musicWithContextMenu(
+            musicPluginEntityMenu(context, ref, manifest, r.album),
+            MusicDetailLinkRow(
+              key: ValueKey<String>('music-plugin-related-${r.album.id}'),
+              coverPath: r.album.coverUrl,
+              title: r.album.title,
+              subtitle: <String>[
+                ?r.label,
+                _pluginAlbumSubtitle(r.album),
+              ].where((String x) => x.isNotEmpty).join(' · '),
+              onTap: () => unawaited(
+                _push(
+                  context,
+                  MusicPluginCollectionPage.album(
+                    manifest: manifest,
+                    album: r.album,
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
-        ?albumTags,
-        if (description != null)
-          FushiExpandableText(
-            musicIntroPlainText(description),
-            key: const ValueKey<String>('music-plugin-collection-description'),
-            style: context.fushiType.bodyMedium.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            expandLabel: t.music_plugin_description_more,
-            collapseLabel: t.music_plugin_description_less,
-            toggleKey: const ValueKey<String>(
-              'music-plugin-description-toggle',
             ),
           ),
       ],
     );
+  }
+
+  /// 「常听的歌手」：按这张歌单已加载的曲目数统计。
+  Widget? _topArtists(BuildContext context, MusicPluginCollectionIndex index) {
+    if (index.topArtists.isEmpty) return null;
+    return Column(
+      key: const ValueKey<String>('music-plugin-top-artists'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        BookDetailSectionTitle(t.music_detail_top_artists, top: 0),
+        for (final MusicPluginTopArtist a in index.topArtists)
+          MusicDetailLinkRow(
+            key: ValueKey<String>(
+              'music-plugin-top-artist-${a.artist.id ?? a.artist.name}',
+            ),
+            coverPath: a.coverUrl,
+            round: true,
+            title: a.artist.name,
+            trailing: t.music_tracks_count(count: a.count),
+            onTap: _openArtist(context, widget.page.manifest, a.artist),
+          ),
+        if (index.partial)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              t.music_detail_top_artists_partial(count: index.tracks.length),
+              style: context.fushiType.bodySmall.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  List<BookDetailMeta> _meta(
+    BuildContext context,
+    _Collection c,
+    MusicPluginCollectionIndex index,
+  ) => <BookDetailMeta>[
+    if (c.album != null) BookDetailMeta(t.music_detail_kind_album),
+    BookDetailMeta(t.music_tracks_count(count: index.total)),
+    if (c.album?.durationMs case final int ms when ms > 0)
+      BookDetailMeta(_pluginAlbumDurationLabel(ms)),
+    if (c.album?.hasSubtitles case final bool subtitles)
+      BookDetailMeta(
+        subtitles
+            ? t.music_plugin_album_subtitles_yes
+            : t.music_plugin_album_subtitles_no,
+      ),
+    if (c.playlist?.playCount case final int plays)
+      BookDetailMeta(
+        t.music_plugin_play_count(
+          count: formatMusicCompactCount(context, plays),
+        ),
+      ),
+    BookDetailMeta(widget.page.manifest.name),
+    for (final String tag in c.playlist?.tags ?? const <String>[])
+      BookDetailMeta('#$tag'),
+  ];
+
+  List<(String, String)> _facts(BuildContext context, _Collection c) {
+    final MusicPluginAlbum? album = c.album;
+    return <(String, String)>[
+      if (album?.releaseDate ?? album?.year?.toString() case final String date)
+        (t.music_detail_info_released, date),
+      if (album?.company case final String company)
+        (t.music_detail_info_publisher, company),
+      if (album?.code case final String code) (t.music_detail_info_code, code),
+      if (album?.language case final String language)
+        (t.music_detail_info_language, language),
+      if (c.playlist?.owner case final String owner)
+        (t.music_detail_info_owner, owner),
+      (t.music_detail_info_source, widget.page.manifest.name),
+      if (c.playlist?.playCount case final int plays)
+        (
+          t.music_detail_info_plays,
+          NumberFormat.decimalPattern('en').format(plays),
+        ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
-    // 原有画法：歌单是多列色块，专辑（各曲同一张封面、曲序有意义）是单列曲目行。
-    fallback: widget.page.album != null
-        ? MusicViewStyle.list
-        : MusicViewStyle.blocks,
+    fallback: MusicViewStyle.list,
     builder: _buildPage,
   );
 
-  Widget _buildPage(BuildContext context, MusicViewStyle layout) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool isAlbum = widget.page.album != null;
-    // 曲目区可在色块 / 列表之间切换（墨水屏恒为列表）。
-    final bool switchable = musicTrackRowSurfaceActive(context);
-    return musicBrowseScaffold(
-      context,
-      title: widget.page.album?.title ?? widget.page.playlist!.title,
-      titleInBody: true,
-      actions: <FushiToolbarItem>[
-        if (switchable) musicViewStyleToggle(MusicViewKind.tracks, layout),
-      ],
-      body: (BuildContext context) => FutureBuilder<_Collection>(
-        future: _data,
-        builder: (BuildContext context, AsyncSnapshot<_Collection> snap) {
-          if (snap.hasError) {
-            return musicBrowseErrorView(
-              context,
-              musicPluginErrorText(snap.error!),
-              () => setState(() {
-                _data = _load();
-              }),
-            );
-          }
-          final _Collection? c = snap.data;
-          if (c == null) return const FushiLoadingView();
-          final String title = c.album?.title ?? c.playlist!.title;
-          final String? cover = _collectionCover(c);
-          void play({int? start, bool shuffle = false}) => _playTracks(
-            ref,
-            widget.page.manifest.id,
-            c.tracks,
-            start: start,
-            shuffle: shuffle,
-            context: isAlbum
-                ? MusicQueueContext.album
-                : MusicQueueContext.mixed,
-            albumTitle: isAlbum ? title : null,
-            coverUrl: isAlbum ? cover : null,
-            source: isAlbum
-                ? MusicPlaySource.pluginAlbum(
-                    widget.page.manifest.id,
-                    widget.page.album!.id,
-                    title: title,
-                    cover: cover,
-                  )
-                : MusicPlaySource.pluginPlaylist(
-                    widget.page.manifest.id,
-                    widget.page.playlist!.id,
-                    title: title,
-                    cover: cover,
-                  ),
-          );
-          final double heroGap = musicDetailHeroGap(
-            context,
-            tokens.spacing.gap,
-          );
-          // 重设计外壳、色块样式：曲目排成多列封面色块，按行惰性构建。
-          if (musicCoverBlocksActive(context, layout)) {
-            return FushiEntranceScope(
-              child: CustomScrollView(
-                slivers: <Widget>[
-                  SliverPadding(
-                    padding: musicBrowsePagePadding(context),
-                    sliver: SliverMainAxisGroup(
-                      slivers: <Widget>[
-                        SliverToBoxAdapter(
-                          child: FushiStaggeredEntrance(
-                            index: 0,
-                            child: _header(context, c, play),
-                          ),
-                        ),
-                        SliverToBoxAdapter(child: SizedBox(height: heroGap)),
-                        SliverFushiCoverBlocks(
-                          itemCount: c.tracks.length,
-                          itemBuilder:
-                              (
-                                BuildContext context,
-                                int i,
-                                FushiCoverBlockSize size,
-                              ) => _TrackRow(
-                                track: c.tracks[i],
-                                index: i,
-                                count: c.tracks.length,
-                                pluginId: widget.page.manifest.id,
-                                block: size,
-                                menu: musicPluginTrackMenu(
-                                  context,
-                                  ref,
-                                  widget.page.manifest,
-                                  c.tracks[i],
-                                  inPlaylist: c.playlist,
-                                  onChanged: _reloadTracks,
-                                ),
-                                onTap: () => play(start: i),
-                              ),
-                        ),
-                        for (final Widget w in _relatedRows(context, c))
-                          SliverToBoxAdapter(child: w),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-          final List<Widget> children = <Widget>[
-            _header(context, c, play),
-            ..._trackRows(c, play),
-            ..._relatedRows(context, c),
-          ];
-          return FushiEntranceScope(
-            child: ListView.separated(
-              padding: musicBrowsePagePadding(context),
-              itemCount: children.length,
-              separatorBuilder: (_, int i) =>
-                  SizedBox(height: i == 0 ? heroGap : 0),
-              itemBuilder: fushiStaggeredItemBuilder(
-                (BuildContext context, int i) => children[i],
-              ),
+  Widget _buildPage(BuildContext context, MusicViewStyle style) {
+    final Map<_PluginCollectKey, bool> collected = ref.watch(
+      _pluginCollectedProvider,
+    );
+    return FutureBuilder<_Collection>(
+      future: _data,
+      builder: (BuildContext context, AsyncSnapshot<_Collection> snap) {
+        final _Collection? c = snap.hasError ? null : snap.data;
+        return MusicDetailScaffold(
+          title:
+              c?.album?.title ??
+              c?.playlist?.title ??
+              widget.page.album?.title ??
+              widget.page.playlist!.title,
+          coverPath: c == null
+              ? widget.page.album?.coverUrl ?? widget.page.playlist?.coverUrl
+              : _collectionCover(c),
+          body: (BuildContext context) {
+            if (snap.hasError) {
+              return musicBrowseErrorView(
+                context,
+                musicPluginErrorText(snap.error!),
+                () => setState(() {
+                  _data = _load();
+                }),
+              );
+            }
+            return c == null
+                ? const FushiLoadingView()
+                : _layout(context, style, c, collected);
+          },
+        );
+      },
+    );
+  }
+
+  Widget _layout(
+    BuildContext context,
+    MusicViewStyle style,
+    _Collection c,
+    Map<_PluginCollectKey, bool> collected,
+  ) {
+    final MusicPluginManifest manifest = widget.page.manifest;
+    final MusicPluginAlbum? album = c.album;
+    final MusicPluginPlaylist? playlist = c.playlist;
+    final String title = album?.title ?? playlist!.title;
+    final String? cover = _collectionCover(c);
+    final MusicPluginCollectionIndex index = _indexOf(c);
+    void play({int? start, bool shuffle = false}) => _playTracks(
+      ref,
+      manifest.id,
+      c.tracks,
+      start: start,
+      shuffle: shuffle,
+      context: album != null
+          ? MusicQueueContext.album
+          : MusicQueueContext.mixed,
+      albumTitle: album == null ? null : title,
+      coverUrl: album == null ? null : cover,
+      source: album != null
+          ? MusicPlaySource.pluginAlbum(
+              manifest.id,
+              widget.page.album!.id,
+              title: title,
+              cover: cover,
+            )
+          : MusicPlaySource.pluginPlaylist(
+              manifest.id,
+              widget.page.playlist!.id,
+              title: title,
+              cover: cover,
             ),
+    );
+    final String? uid = _playingUid;
+    final int playing = playlist == null || uid == null
+        ? -1
+        : c.tracks.indexWhere(
+            (MusicPluginTrack x) =>
+                musicPluginTrackUid(manifest.id, x.id) == uid,
           );
-        },
+    final String? description = album?.description ?? playlist?.description;
+    return BookDetailLayout(
+      title: title,
+      coverShape: BookDetailCoverShape.album,
+      coverImage: null,
+      cover: MusicCover(
+        coverPath: cover,
+        title: title,
+        borderRadius: FushiM3eShape.cardRadius,
+      ),
+      byline: album == null || album.artists.isEmpty
+          ? null
+          : (BuildContext context, TextStyle style) =>
+                _artistLinks(context, manifest, album.artists, style),
+      meta: _meta(context, c, index),
+      primaryAction: MusicDetailPlayButtons(
+        playKey: const ValueKey<String>('music_plugin_collection_play'),
+        onPlay: c.tracks.isEmpty ? null : play,
+        shuffleKey: const ValueKey<String>('music_plugin_collection_shuffle'),
+        onShuffle: c.tracks.isEmpty ? null : () => play(shuffle: true),
+      ),
+      actions: <MediaDetailMenuItem>[
+        ?_pluginDownloadAllItem(
+          ref,
+          manifest,
+          c.tracks,
+          album: album,
+          playlist: playlist,
+        ),
+        if (playlist != null && _isOwnPluginPlaylist(manifest, playlist))
+          MediaDetailMenuItem(
+            key: const ValueKey<String>('music-plugin-playlist-delete'),
+            icon: FushiIcons.delete,
+            label: t.music_action_delete_playlist,
+            onSelected: () =>
+                unawaited(_deleteOwnPlaylist(context, ref, manifest, playlist)),
+          )
+        else if (manifest.can(MusicPluginCapability.collect))
+          _collectItem(
+            collected,
+            manifest,
+            album != null
+                ? MusicPluginCollectType.album
+                : MusicPluginCollectType.playlist,
+            album?.id ?? playlist!.id,
+            key: const ValueKey<String>('music-plugin-collection-collect'),
+            snapshot: album?.collected ?? playlist?.collected,
+          ),
+        if (album?.sourceUrl case final String url)
+          MediaDetailMenuItem(
+            key: const ValueKey<String>('music_plugin_album_open_source'),
+            icon: FushiIcons.openInNew,
+            label: t.music_plugin_album_open_source,
+            // 插件给的链接只收 https（解析时已核），用户点了才外部打开。
+            onSelected: () => unawaited(
+              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+            ),
+          ),
+        if (playing >= 0)
+          MediaDetailMenuItem(
+            key: const ValueKey<String>('music-plugin-collection-locate'),
+            icon: FushiIcons.myLocation,
+            label: t.music_detail_locate_playing,
+            onSelected: () => _locate(index, playing),
+          ),
+      ],
+      synopsis: description == null ? null : musicIntroPlainText(description),
+      synopsisKey: const ValueKey<String>(
+        'music-plugin-collection-description',
+      ),
+      synopsisHeading: t.music_plugin_artist_bio,
+      notices: <Widget>[
+        // 专辑的可点标签（标签 / 声优 / 社团……）：先露一部分，可展开全部。
+        if (album != null && album.tags.isNotEmpty)
+          MusicPluginTagChips(
+            key: const ValueKey<String>('music-plugin-collection-tags'),
+            manifest: manifest,
+            tags: album.tags,
+            maxCollapsed: 12,
+          ),
+      ],
+      sections: _sections(context, style, c, index, play),
+      asideUnderActions: true,
+      aside: <Widget>[
+        if (playlist != null) ?_topArtists(context, index),
+        WorkDetailFacts(facts: _facts(context, c)),
+        ?_related(context, album),
+      ],
+    );
+  }
+
+  List<Widget> _sections(
+    BuildContext context,
+    MusicViewStyle style,
+    _Collection c,
+    MusicPluginCollectionIndex index,
+    void Function({int? start, bool shuffle}) play,
+  ) {
+    final bool blocks = musicCoverBlocksActive(context, style);
+    final bool isPlaylist = c.playlist != null;
+    final String query = isPlaylist ? _find.text.trim() : '';
+    final List<int> shown = index.find(query);
+    final Widget heading = SliverToBoxAdapter(
+      child: MusicDetailTracksHeading(
+        count: c.tracks.length,
+        summary: query.isEmpty && !index.partial
+            ? null
+            : <String>[
+                if (query.isNotEmpty)
+                  t.music_detail_tracks_found(count: shown.length),
+                if (index.partial)
+                  t.music_detail_tracks_loaded(
+                    loaded: c.tracks.length,
+                    total: index.total,
+                  ),
+              ].join(' · '),
+        kind: MusicViewKind.tracks,
+        current: style,
+        styles: <MusicViewStyle>[
+          if (c.tracks.isNotEmpty &&
+              musicViewStyleSwitchable(context)) ...<MusicViewStyle>[
+            MusicViewStyle.list,
+            MusicViewStyle.blocks,
+          ],
+        ],
+        find: isPlaylist && c.tracks.isNotEmpty
+            ? MusicDetailFind(
+                controller: _find,
+                focusNode: _findFocus,
+                hintText: t.music_detail_find_in_playlist,
+                onChanged: (_) => setState(() {}),
+              )
+            : null,
       ),
     );
+    if (shown.isEmpty) {
+      return <Widget>[
+        heading,
+        SliverToBoxAdapter(
+          child: FushiPlaceholderMessage(
+            icon: query.isEmpty ? FushiIcons.playlist : FushiIcons.search,
+            message: query.isEmpty
+                ? t.music_server_playlist_empty
+                : t.music_detail_find_empty(query: query),
+          ),
+        ),
+      ];
+    }
+    if (isPlaylist) {
+      return <Widget>[
+        heading,
+        _trackSliver(c, shown, play, blocks: blocks, listKey: _rows),
+      ];
+    }
+    return <Widget>[
+      heading,
+      for (final ({String? title, List<int> indices}) group
+          in _pluginTrackGroups(c.tracks, isAlbum: true)) ...<Widget>[
+        if (group.title case final String title)
+          SliverToBoxAdapter(
+            child: FushiSectionTitle.group(
+              title,
+              key: ValueKey<String>('music-plugin-track-group-$title'),
+            ),
+          ),
+        _trackSliver(c, group.indices, play, blocks: blocks),
+      ],
+    ];
   }
 }
 
@@ -830,8 +945,8 @@ typedef _ArtistData = ({
   List<MusicPluginTrack> tracks,
 });
 
-/// 一位艺人：头部（头像 / 名字 / 别名 / 统计 / 播放热门）+ 分段页签：热门歌曲 / 专辑
-/// （分页网格）/ MV（分页网格）/ 详情（简介与分段介绍）。
+/// 一位艺人，与专辑 / 歌单同一套三栏：圆形头像与播放热门 / 关注 | 名字、统计与页签
+/// （热门歌曲及其下的专辑横排 / 专辑 / MV / 相似艺人 / 详情）| 简介与相似艺人。
 class MusicPluginArtistPage extends ConsumerWidget {
   const MusicPluginArtistPage({
     super.key,
@@ -860,8 +975,15 @@ class _MusicPluginArtistPageBody extends ConsumerStatefulWidget {
 }
 
 class _MusicPluginArtistPageState
-    extends ConsumerState<_MusicPluginArtistPageBody> {
+    extends ConsumerState<_MusicPluginArtistPageBody>
+    with _PluginCollectAction<_MusicPluginArtistPageBody> {
   static const int _pageSize = 30;
+
+  /// 右栏露几位相似艺人；更多的进「相似艺人」页签。
+  static const int _similarAsideCount = 6;
+
+  /// 热门歌曲下面那排专辑最多几张。
+  static const int _albumStripCount = 12;
 
   /// 离底部不到这么多就取下一页。
   static const double _loadMoreExtent = 600;
@@ -870,7 +992,9 @@ class _MusicPluginArtistPageState
 
   /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
   int _loadGen = 0;
-  final ScrollController _scroll = ScrollController();
+
+  /// 页签行（常驻滚动视图里），用来取整页的滚动位置。
+  final GlobalKey _tabRow = GlobalKey();
   _ArtistTab? _tab;
   List<_ArtistTab> _tabs = const <_ArtistTab>[];
   final _PagedFeed<MusicPluginAlbum> _albums = _PagedFeed<MusicPluginAlbum>();
@@ -882,18 +1006,6 @@ class _MusicPluginArtistPageState
       .source(widget.page.manifest.id);
 
   bool _can(MusicPluginCapability c) => widget.page.manifest.can(c);
-
-  @override
-  void initState() {
-    super.initState();
-    _scroll.addListener(_maybeLoadMore);
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
 
   /// [useCache]：首次打开先显示上次的内容（[musicPluginStaleThenFresh]），新的到了再换上；
   /// 出错重试要的是新内容，不用缓存。
@@ -934,6 +1046,10 @@ class _MusicPluginArtistPageState
       _tabs = _tabsFor(d);
       final _ArtistTab? first = _tab ?? _tabs.firstOrNull;
       if (first != null) _ensureLoaded(first);
+      // 热门歌曲下面那排专辑：插件没随艺人一起给时用专辑页签的第一页。
+      if (first == _ArtistTab.popular && d.albums.isEmpty) {
+        _ensureLoaded(_ArtistTab.albums);
+      }
       if (fresh) unawaited(_loadSimilar(d));
     }
     return d;
@@ -945,10 +1061,21 @@ class _MusicPluginArtistPageState
       _ArtistTab.albums,
     if (_can(MusicPluginCapability.artistMvs)) _ArtistTab.mvs,
     // 相似艺人取到才出页签（网易云要登录，取不到不报错、不占位）。
-    if (_similar case final List<MusicPluginArtist> s when s.isNotEmpty)
+    // 右栏放得下就不另出页签。
+    if (_similar case final List<MusicPluginArtist> s
+        when s.length > _similarAsideCount)
       _ArtistTab.similar,
-    if (d.artist.hasDetails) _ArtistTab.details,
+    if (_hasDetailsTab(d.artist)) _ArtistTab.details,
   ];
+
+  /// 有分段介绍，或简介本身带小标题（百科式，右栏只放得下摘要）才另出「详情」页签；
+  /// 一段普通简介右栏就是全文。
+  static bool _hasDetailsTab(MusicPluginArtist a) =>
+      a.intro.isNotEmpty || _introHasHeadings(a.description);
+
+  static bool _introHasHeadings(String? raw) =>
+      raw != null &&
+      parseMusicIntro(raw).any((MusicIntroBlock b) => b is MusicIntroHeading);
 
   /// 相似艺人（`artistSimilar`）；null = 没取到 / 没有该能力。
   List<MusicPluginArtist>? _similar;
@@ -986,8 +1113,12 @@ class _MusicPluginArtistPageState
     final _PagedFeed<Object>? feed = _feedOf(tab);
     if (feed == null || tab == null) return;
     if (feed.loading || !feed.hasMore || feed.error != null) return;
-    if (!_scroll.hasClients) return;
-    if (_scroll.position.extentAfter < _loadMoreExtent) {
+    final BuildContext? row = _tabRow.currentContext;
+    final ScrollPosition? position = row == null
+        ? null
+        : Scrollable.maybeOf(row)?.position;
+    if (position == null || !position.hasContentDimensions) return;
+    if (position.extentAfter < _loadMoreExtent) {
       unawaited(_loadMore(tab));
     }
   }
@@ -1046,208 +1177,6 @@ class _MusicPluginArtistPageState
     _ArtistTab.details => t.music_plugin_artist_tab_details,
   };
 
-  Widget _header(BuildContext context, _ArtistData d) {
-    final MusicPluginArtist a = d.artist;
-    final String stats = musicPluginArtistStatsText(context, a.stats);
-    final String? bioSummary = switch (a.description) {
-      final String d => musicIntroSummary(d),
-      null => null,
-    };
-    void play({bool shuffle = false}) =>
-        _playTracks(ref, widget.page.manifest.id, d.tracks, shuffle: shuffle);
-    final String meta = <String>[
-      if (stats.isNotEmpty) stats,
-      widget.page.manifest.name,
-    ].join(' · ');
-    final List<Widget> actions = <Widget>[
-      if (d.tracks.isNotEmpty) ...<Widget>[
-        FushiPressScale(
-          child: FushiFilledButton.icon(
-            key: const ValueKey<String>('music-plugin-artist-play-popular'),
-            onPressed: play,
-            icon: const FushiIcon(FushiIcons.play),
-            label: Text(t.music_plugin_artist_play_popular),
-          ),
-        ),
-        FushiPressScale(
-          child: FushiOutlinedButton.icon(
-            onPressed: () => play(shuffle: true),
-            icon: const FushiIcon(FushiIcons.shuffle),
-            label: Text(t.music_shuffle_play),
-          ),
-        ),
-      ],
-      ..._followAction(a),
-    ];
-    final String? avatarPath = a.coverUrl ?? widget.page.artist.coverUrl;
-    // 重设计外壳：头像（正圆）压在取色色块上，艺人名做水印大字；别名 / 简介摘要
-    // 进色块文字区（简介摘要照旧可点、跳「详情」页签）。
-    return MusicDetailHero(
-      title: a.name,
-      coverPath: avatarPath,
-      roundCover: true,
-      eyebrow: t.music_section_artists,
-      byline: a.aliases.isEmpty
-          ? null
-          : (BuildContext context, TextStyle style, Color _) => Text(
-              a.aliases.join(' / '),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: style,
-            ),
-      meta: meta,
-      note: switch (bioSummary) {
-        final String bio =>
-          (BuildContext context, TextStyle style, Color _) => FushiPressScale(
-            child: FushiSkinSwitch(
-              material: (BuildContext context) => InkWell(
-                key: const ValueKey<String>('music-plugin-artist-bio'),
-                borderRadius: FushiBorderRadius.card,
-                onTap: () => _select(_ArtistTab.details),
-                child: Text(
-                  bio,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: style,
-                ),
-              ),
-              apple: (BuildContext context) => FushiAppleRow(
-                key: const ValueKey<String>('music-plugin-artist-bio'),
-                borderRadius: FushiAppleRadii.of(context).highlightRadius,
-                onTap: () => _select(_ArtistTab.details),
-                child: Text(
-                  bio,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: style,
-                ),
-              ),
-            ),
-          ),
-        null => null,
-      },
-      actions: actions,
-      legacy: _legacyHeader(context, d, play),
-    );
-  }
-
-  /// 墨水屏下的原版头部（头像 + 名字 + 别名 / 统计 / 简介 + 按钮）。
-  Widget _legacyHeader(
-    BuildContext context,
-    _ArtistData d,
-    void Function({bool shuffle}) play,
-  ) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final MusicPluginArtist a = d.artist;
-    const double avatar = 144;
-    final String stats = musicPluginArtistStatsText(context, a.stats);
-    final String? bioSummary = switch (a.description) {
-      final String d => musicIntroSummary(d),
-      null => null,
-    };
-    final TextStyle muted = context.fushiType.bodyMedium.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
-    return Wrap(
-      spacing: tokens.spacing.section,
-      runSpacing: tokens.spacing.gap,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        // 艺人头像是圆的，不是唱片，不套专辑材质（与列表行 / 搜索卡一致）。
-        SizedBox.square(
-          dimension: avatar,
-          child: MusicCover(
-            coverPath: a.coverUrl ?? widget.page.artist.coverUrl,
-            size: avatar,
-            // 艺人头像是正圆：半径随头像尺寸走，是几何而非圆角档位。
-            borderRadius: BorderRadius.all(Radius.circular(avatar / 2)),
-          ),
-        ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            spacing: tokens.spacing.gap * 0.5,
-            children: <Widget>[
-              Text(
-                a.name,
-                style: context.fushiType.headlineMedium.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              if (a.aliases.isNotEmpty)
-                Text(
-                  a.aliases.join(' / '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: muted,
-                ),
-              Text(
-                <String>[
-                  if (stats.isNotEmpty) stats,
-                  widget.page.manifest.name,
-                ].join(' · '),
-                style: context.fushiType.bodyMedium,
-              ),
-              // 简介摘要：第一行正文（跳过百科信息框）三行截断，点一下跳到「详情」页签看全文。
-              if (bioSummary case final String bio)
-                FushiPressScale(
-                  child: InkWell(
-                    key: const ValueKey<String>('music-plugin-artist-bio'),
-                    borderRadius: FushiBorderRadius.card,
-                    onTap: () => _select(_ArtistTab.details),
-                    child: Text(
-                      bio,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: muted,
-                    ),
-                  ),
-                ),
-              if (d.tracks.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(top: tokens.spacing.gap * 0.5),
-                  child: Wrap(
-                    spacing: tokens.spacing.gap,
-                    runSpacing: tokens.spacing.gap,
-                    children: <Widget>[
-                      FushiPressScale(
-                        child: FushiFilledButton.icon(
-                          key: const ValueKey<String>(
-                            'music-plugin-artist-play-popular',
-                          ),
-                          onPressed: play,
-                          icon: const FushiIcon(FushiIcons.play),
-                          label: Text(t.music_plugin_artist_play_popular),
-                        ),
-                      ),
-                      FushiPressScale(
-                        child: FushiOutlinedButton.icon(
-                          onPressed: () => play(shuffle: true),
-                          icon: const FushiIcon(FushiIcons.shuffle),
-                          label: Text(t.music_shuffle_play),
-                        ),
-                      ),
-                      ..._followAction(a),
-                    ],
-                  ),
-                ),
-              if (d.tracks.isEmpty) ..._followAction(a),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 「关注」切换按钮；插件不支持时为空。
-  List<Widget> _followAction(MusicPluginArtist a) => _pluginFollowActions(
-    widget.page.manifest,
-    widget.page.artist.id,
-    followed: a.collected,
-  );
-
   /// 分页列表尾部：加载中 / 出错重试 / 空。
   Widget _feedFooter(_ArtistTab tab, _PagedFeed<Object> feed) {
     if (feed.error != null || feed.loading || feed.hasMore) {
@@ -1275,7 +1204,7 @@ class _MusicPluginArtistPageState
     const double maxExtent = 280;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double spacing = tokens.spacing.gap * 1.5;
-    final double available = math.max(1, width - tokens.spacing.page * 2);
+    final double available = math.max(1, width);
     final int columns = (available / (maxExtent + spacing)).ceil().clamp(
       1,
       1 << 10,
@@ -1298,11 +1227,6 @@ class _MusicPluginArtistPageState
       if (s.title case final String title) FushiSectionTitle(title),
       ..._introBlocks(context, s.text),
     ],
-    if (!a.hasDetails)
-      FushiPlaceholderMessage(
-        icon: FushiIcons.info,
-        message: t.music_plugin_artist_no_details,
-      ),
   ];
 
   /// 页签记样式的视图种类与原有画法；MV / 详情没有。
@@ -1322,7 +1246,7 @@ class _MusicPluginArtistPageState
         : musicViewStyleOf(context, view.$1, view.$2);
   }
 
-  /// 当前页签的内容（sliver）。
+  /// 当前页签的内容（sliver）；[width] 是中栏宽。
   List<Widget> _content(
     BuildContext context,
     _ArtistData d,
@@ -1332,56 +1256,64 @@ class _MusicPluginArtistPageState
     final MusicViewStyle style = _tabStyle(context, tab);
     final bool blocks = musicCoverBlocksActive(context, style);
     switch (tab) {
-      case _ArtistTab.popular when blocks:
-        return <Widget>[
-          SliverFushiCoverBlocks(
-            layout: shellContentLayoutOf(context),
-            itemCount: d.tracks.length,
-            itemBuilder:
-                (BuildContext context, int i, FushiCoverBlockSize size) =>
-                    musicPluginItemBlock(
-                      context,
-                      ref,
-                      widget.page.manifest,
-                      d.tracks,
-                      i,
-                      size,
-                    ),
-          ),
-        ];
       case _ArtistTab.popular:
         return <Widget>[
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              fushiStaggeredItemBuilder(
-                (BuildContext context, int i) => _TrackRow(
-                  track: d.tracks[i],
-                  index: i,
-                  count: d.tracks.length,
-                  pluginId: widget.page.manifest.id,
-                  onPlayMv: _mvAction(
-                    context,
-                    ref,
-                    widget.page.manifest,
-                    d.tracks[i],
+          if (blocks)
+            SliverFushiCoverBlocks(
+              layout: shellContentLayoutOf(context),
+              itemCount: d.tracks.length,
+              itemBuilder:
+                  (BuildContext context, int i, FushiCoverBlockSize size) =>
+                      musicPluginItemBlock(
+                        context,
+                        ref,
+                        widget.page.manifest,
+                        d.tracks,
+                        i,
+                        size,
+                      ),
+            )
+          else
+            MusicDetailRows(
+              child: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  fushiStaggeredItemBuilder(
+                    (BuildContext context, int i) => _TrackRow(
+                      track: d.tracks[i],
+                      index: i,
+                      count: d.tracks.length,
+                      pluginId: widget.page.manifest.id,
+                      detail: _TrackRowDetail.forWidth(
+                        context,
+                        width,
+                        hasMv: _anyMv(widget.page.manifest, d.tracks),
+                      ),
+                      onPlayMv: _mvAction(
+                        context,
+                        ref,
+                        widget.page.manifest,
+                        d.tracks[i],
+                      ),
+                      menu: musicPluginTrackMenu(
+                        context,
+                        ref,
+                        widget.page.manifest,
+                        d.tracks[i],
+                      ),
+                      onTap: () => _playTracks(
+                        ref,
+                        widget.page.manifest.id,
+                        d.tracks,
+                        start: i,
+                      ),
+                    ),
                   ),
-                  menu: musicPluginTrackMenu(
-                    context,
-                    ref,
-                    widget.page.manifest,
-                    d.tracks[i],
-                  ),
-                  onTap: () => _playTracks(
-                    ref,
-                    widget.page.manifest.id,
-                    d.tracks,
-                    start: i,
-                  ),
+                  childCount: d.tracks.length,
                 ),
               ),
-              childCount: d.tracks.length,
             ),
-          ),
+          if (_albumStrip(context, d) case final Widget strip)
+            SliverToBoxAdapter(child: strip),
         ];
       case _ArtistTab.albums:
         final bool paged = _can(MusicPluginCapability.artistAlbums);
@@ -1429,7 +1361,11 @@ class _MusicPluginArtistPageState
         }
         return <Widget>[
           SliverGrid(
-            gridDelegate: musicAlbumGridDelegate(context, width),
+            // 网格委托按整页宽算列数（自己扣页边距），中栏两侧没有页边距。
+            gridDelegate: musicAlbumGridDelegate(
+              context,
+              width + FushiDesignTokens.of(context).spacing.page * 2,
+            ),
             delegate: SliverChildBuilderDelegate(
               fushiStaggeredItemBuilder(
                 (BuildContext context, int i) => _PluginAlbumCard(
@@ -1526,6 +1462,127 @@ class _MusicPluginArtistPageState
     }
   }
 
+  /// 热门歌曲下面的一横排专辑；还没取到 / 没有为 null。
+  Widget? _albumStrip(BuildContext context, _ArtistData d) {
+    final List<MusicPluginAlbum> albums = d.albums.isNotEmpty
+        ? d.albums
+        : _albums.items;
+    if (albums.isEmpty) return null;
+    final MusicPluginManifest manifest = widget.page.manifest;
+    return MusicDetailAlbumStrip(
+      title: t.music_section_albums,
+      trailingKey: const ValueKey<String>('music-plugin-artist-albums-all'),
+      onViewAll: () => _select(_ArtistTab.albums),
+      albums: <MusicDetailAlbumCard>[
+        for (final MusicPluginAlbum a in albums.take(_albumStripCount))
+          MusicDetailAlbumCard(
+            key: ValueKey<String>('music-plugin-artist-strip-${a.id}'),
+            title: a.title,
+            caption: a.year?.toString() ?? a.releaseDate,
+            coverPath: a.coverUrl,
+            wrap: (Widget card) => musicWithContextMenu(
+              musicPluginEntityMenu(context, ref, manifest, a),
+              card,
+            ),
+            onTap: () => unawaited(
+              _push(
+                context,
+                MusicPluginCollectionPage.album(manifest: manifest, album: a),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 右栏的相似艺人；没取到为 null。
+  Widget? _similarAside(BuildContext context) {
+    final List<MusicPluginArtist> similar =
+        _similar ?? const <MusicPluginArtist>[];
+    if (similar.isEmpty) return null;
+    final bool more = _tabs.contains(_ArtistTab.similar);
+    final MusicPluginManifest manifest = widget.page.manifest;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        BookDetailSectionTitle(
+          t.music_artist_similar,
+          key: const ValueKey<String>('music-plugin-artist-similar'),
+          top: 0,
+          trailing: more ? t.music_sources_view_all : null,
+          trailingKey: const ValueKey<String>('music-plugin-similar-all'),
+          onTrailing: more ? () => _select(_ArtistTab.similar) : null,
+        ),
+        for (final MusicPluginArtist a in similar.take(_similarAsideCount))
+          musicWithContextMenu(
+            musicPluginEntityMenu(context, ref, manifest, a),
+            MusicDetailLinkRow(
+              key: ValueKey<String>('music-plugin-similar-${a.id}'),
+              coverPath: a.coverUrl,
+              round: true,
+              title: a.name,
+              onTap: () => unawaited(
+                _push(
+                  context,
+                  MusicPluginArtistPage(manifest: manifest, artist: a),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 页签 + 右侧的排法切换。只有一个页签时写成区块标题。
+  Widget _tabHeader(BuildContext context, _ArtistTab tab) {
+    final (MusicViewKind, MusicViewStyle)? view =
+        musicViewStyleSwitchable(context) ? _tabViewKind(tab) : null;
+    return Padding(
+      key: _tabRow,
+      padding: const EdgeInsets.only(top: 28, bottom: 12),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) => Row(
+          children: <Widget>[
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: _tabs.length > 1
+                    ? LibrarySectionTabs<_ArtistTab>(
+                        tabs: <LibrarySectionTab<_ArtistTab>>[
+                          for (final _ArtistTab x in _tabs)
+                            LibrarySectionTab<_ArtistTab>(
+                              value: x,
+                              label: _tabLabel(x),
+                            ),
+                        ],
+                        selected: tab,
+                        onChanged: _select,
+                        focusIdPrefix: 'music-plugin-artist',
+                        secondary: true,
+                        fill: false,
+                        overflowMenu: false,
+                      )
+                    : BookDetailSectionTitle(_tabLabel(tab), top: 0),
+              ),
+            ),
+            if (view != null) ...<Widget>[
+              const SizedBox(width: 12),
+              MusicDetailStylePicker(
+                kind: view.$1,
+                current: _tabStyle(context, tab),
+                styles: const <MusicViewStyle>[
+                  MusicViewStyle.list,
+                  MusicViewStyle.blocks,
+                ],
+                compact: box.maxWidth < kMusicDetailHeadingNarrowWidth,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: MusicViewStyleStore.instance,
@@ -1533,103 +1590,126 @@ class _MusicPluginArtistPageState
   );
 
   Widget _buildPage(BuildContext context) {
-    final _ArtistTab? shownTab = _tabs.contains(_tab)
-        ? _tab
-        : _tabs.firstOrNull;
-    final (MusicViewKind, MusicViewStyle)? view =
-        musicViewStyleSwitchable(context) ? _tabViewKind(shownTab) : null;
-    return musicBrowseScaffold(
-      context,
-      title: widget.page.artist.name,
-      titleInBody: true,
-      // 当前页签（热门歌曲 / 专辑 / 相似艺人）的「色块 / 列表」切换键。
-      actions: <FushiToolbarItem>[
-        if (view != null)
-          musicViewStyleToggle(view.$1, _tabStyle(context, shownTab)),
+    final Map<_PluginCollectKey, bool> collected = ref.watch(
+      _pluginCollectedProvider,
+    );
+    return FutureBuilder<_ArtistData>(
+      future: _data,
+      builder: (BuildContext context, AsyncSnapshot<_ArtistData> snap) {
+        final _ArtistData? d = snap.hasError ? null : snap.data;
+        final _ArtistTab? tab = _tabs.contains(_tab) ? _tab : _tabs.firstOrNull;
+        return MusicDetailScaffold(
+          title: d?.artist.name ?? widget.page.artist.name,
+          coverPath: d?.artist.coverUrl ?? widget.page.artist.coverUrl,
+          replayKey: tab,
+          body: (BuildContext context) {
+            if (snap.hasError) {
+              return musicBrowseErrorView(
+                context,
+                musicPluginErrorText(snap.error!),
+                () => setState(() {
+                  _data = _load();
+                }),
+              );
+            }
+            return d == null
+                ? const FushiLoadingView()
+                : NotificationListener<Notification>(
+                    onNotification: (Notification n) {
+                      if (n is ScrollNotification ||
+                          n is ScrollMetricsNotification) {
+                        _maybeLoadMore();
+                      }
+                      return false;
+                    },
+                    child: _layout(context, d, tab, collected),
+                  );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _layout(
+    BuildContext context,
+    _ArtistData d,
+    _ArtistTab? tab,
+    Map<_PluginCollectKey, bool> collected,
+  ) {
+    final MusicPluginArtist a = d.artist;
+    final MusicPluginManifest manifest = widget.page.manifest;
+    final String? avatar = a.coverUrl ?? widget.page.artist.coverUrl;
+    void play({bool shuffle = false}) =>
+        _playTracks(ref, manifest.id, d.tracks, shuffle: shuffle);
+    final String? description = a.description;
+    return BookDetailLayout(
+      key: const ValueKey<String>('music-plugin-artist-layout'),
+      title: a.name,
+      coverShape: BookDetailCoverShape.artist,
+      coverImage: null,
+      cover: MusicAvatar(coverPath: avatar),
+      originalTitle: a.aliases.isEmpty ? null : a.aliases.join(' / '),
+      meta: <BookDetailMeta>[
+        for (final String s in _pluginArtistStats(context, a.stats))
+          BookDetailMeta(s),
+        BookDetailMeta(manifest.name),
       ],
-      body: (BuildContext context) => FutureBuilder<_ArtistData>(
-        future: _data,
-        builder: (BuildContext context, AsyncSnapshot<_ArtistData> snap) {
-          if (snap.hasError) {
-            return musicBrowseErrorView(
-              context,
-              musicPluginErrorText(snap.error!),
-              () => setState(() {
-                _data = _load();
-              }),
-            );
-          }
-          final _ArtistData? d = snap.data;
-          if (d == null) return const FushiLoadingView();
-          final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-          final List<_ArtistTab> tabs = _tabs;
-          final _ArtistTab? tab = tabs.contains(_tab) ? _tab : tabs.firstOrNull;
-          final EdgeInsets pad = musicBrowsePagePadding(context);
-          return LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints c) =>
-                ShelfCoverMaterialScope(
-                  material: ShelfCoverMaterial.glossyAlbum,
-                  child: FushiEntranceScope(
-                    replayKey: tab,
-                    child: CustomScrollView(
-                      key: const ValueKey<String>('music-plugin-artist-scroll'),
-                      controller: _scroll,
-                      slivers: <Widget>[
-                        SliverPadding(
-                          padding: pad.copyWith(bottom: 0),
-                          sliver: SliverList.list(
-                            children: <Widget>[
-                              FushiStaggeredEntrance(
-                                index: 0,
-                                child: _header(context, d),
-                              ),
-                              SizedBox(height: tokens.spacing.section),
-                              if (tabs.length > 1 && tab != null) ...<Widget>[
-                                FushiStaggeredEntrance(
-                                  index: 1,
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: adaptiveSegmentedButton<_ArtistTab>(
-                                      context: context,
-                                      segments: <ButtonSegment<_ArtistTab>>[
-                                        for (final _ArtistTab x in tabs)
-                                          ButtonSegment<_ArtistTab>(
-                                            value: x,
-                                            label: Text(_tabLabel(x)),
-                                          ),
-                                      ],
-                                      selected: <_ArtistTab>{tab},
-                                      onSelectionChanged: (Set<_ArtistTab> s) =>
-                                          _select(s.first),
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(height: tokens.spacing.section),
-                              ],
-                            ],
-                          ),
-                        ),
-                        if (tab == null)
-                          SliverToBoxAdapter(
-                            child: FushiPlaceholderMessage(
-                              icon: FushiIcons.music,
-                              message: t.music_server_search_empty,
-                            ),
-                          )
-                        else
-                          SliverPadding(
-                            padding: pad.copyWith(top: 0),
-                            sliver: SliverMainAxisGroup(
-                              slivers: _content(context, d, tab, c.maxWidth),
-                            ),
-                          ),
-                      ],
-                    ),
+      primaryAction: d.tracks.isEmpty
+          ? const SizedBox.shrink()
+          : MusicDetailPlayButtons(
+              label: t.music_plugin_artist_play_popular,
+              playKey: const ValueKey<String>(
+                'music-plugin-artist-play-popular',
+              ),
+              onPlay: play,
+              shuffleKey: const ValueKey<String>(
+                'music-plugin-artist-shuffle-popular',
+              ),
+              onShuffle: () => play(shuffle: true),
+            ),
+      actions: <MediaDetailMenuItem>[
+        if (manifest.can(MusicPluginCapability.collect))
+          _collectItem(
+            collected,
+            manifest,
+            MusicPluginCollectType.artist,
+            widget.page.artist.id,
+            key: const ValueKey<String>('music-plugin-artist-follow'),
+            snapshot: a.collected,
+          ),
+      ],
+      // 百科式简介（带小标题 / 信息框）只放摘要，全文在「详情」页签。
+      synopsis: description == null
+          ? null
+          : (_introHasHeadings(description)
+                    ? musicIntroSummary(description)
+                    : null) ??
+                musicIntroPlainText(description),
+      synopsisKey: const ValueKey<String>('music-plugin-artist-bio'),
+      synopsisHeading: t.music_plugin_artist_bio,
+      sections: <Widget>[
+        if (tab == null)
+          SliverToBoxAdapter(
+            child: FushiPlaceholderMessage(
+              icon: FushiIcons.music,
+              message: t.music_server_search_empty,
+            ),
+          )
+        else ...<Widget>[
+          SliverToBoxAdapter(child: _tabHeader(context, tab)),
+          ShelfCoverMaterialScope(
+            material: ShelfCoverMaterial.glossyAlbum,
+            child: FushiSliverWidthBuilder(
+              builder: (BuildContext context, double width) =>
+                  SliverMainAxisGroup(
+                    slivers: _content(context, d, tab, width),
                   ),
-                ),
-          );
-        },
-      ),
+            ),
+          ),
+        ],
+      ],
+      asideUnderActions: true,
+      aside: <Widget>[?_similarAside(context)],
     );
   }
 }

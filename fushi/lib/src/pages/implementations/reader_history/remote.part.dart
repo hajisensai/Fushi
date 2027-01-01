@@ -741,6 +741,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 DialogQuickAction(
                   label: t.remote_book_download,
                   icon: Icons.download_outlined,
+                  slot: ItemMenuSlot.primary,
                   onPressed: () {
                     Navigator.pop(dialogContext);
                     _downloadRemoteBook(book);
@@ -752,6 +753,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                   DialogQuickAction(
                     label: t.remote_book_info,
                     icon: Icons.info_outline,
+                    slot: ItemMenuSlot.primary,
                     onPressed: () {
                       Navigator.pop(dialogContext);
                       _showRemoteBookInfo(book);
@@ -1734,6 +1736,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 DialogQuickAction(
                   label: t.remote_book_download,
                   icon: Icons.download_outlined,
+                  slot: ItemMenuSlot.primary,
                   onPressed: () {
                     Navigator.pop(dialogContext);
                     _downloadRemoteSrtAudiobook(book);

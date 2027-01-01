@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_extension_api_core.dart';
@@ -13,6 +14,8 @@ import 'package:fushi/src/web_browser/features/extension_host/web_browser_video_
 import 'package:fushi/src/web_browser/features/study/web_study_session.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+
+import '../../../helpers/source_guard.dart';
 
 class _MemoryPrefs implements PrefStore {
   final Map<String, dynamic> values = <String, dynamic>{};
@@ -408,9 +411,57 @@ void main() {
     });
 
     test('整栈脚本带上本会话密钥，document-start 注入', () async {
-      final String? bundle = await feature.bundleReady;
-      expect(bundle, contains('var __fushiExtSecret = "sek";'));
-      expect(feature.userScripts(), hasLength(1));
+      await feature.ready;
+      expect(
+        feature.userScripts().single.source,
+        contains('var __fushiExtSecret = "sek";'),
+      );
+    });
+
+    // BUG-7028：第一个标签页曾在整栈读完前就建 WebView，主世界桥只能等 onLoadStop 补装，
+    // YouTube 播放器那时早已建好 SourceBuffer，页面音画一片都留不到。
+    test('整栈没读完就不算就绪；标签页等就绪才建 WebView', () async {
+      final Completer<WebBrowserExtensionBundleParts> parts =
+          Completer<WebBrowserExtensionBundleParts>();
+      final WebBrowserExtensionHostFeature slow =
+          WebBrowserExtensionHostFeature(
+            storage: WebBrowserExtensionStorage(prefs: prefs),
+            api: (String _, Map<String, dynamic> _) async =>
+                const FushiExtensionApiResponse.json(<String, dynamic>{}),
+            lookup: null,
+            videoActivity: activity,
+            loadParts: () => parts.future,
+          );
+      addTearDown(slow.dispose);
+      bool ready = false;
+      final Future<void> waiting = slow.ready.then((_) => ready = true);
+      await pumpEventQueue();
+      expect(ready, isFalse);
+      parts.complete(
+        const WebBrowserExtensionBundleParts(
+          runtime: '',
+          scripts: <({String path, String source})>[],
+          bridges: <({List<String> matches, String source})>[],
+          contentCss: '',
+          iconDataUrl: '',
+        ),
+      );
+      await waiting;
+      expect(slow.userScripts(), hasLength(1));
+
+      final String prepare = maskComments(
+        methodBody(
+          File(
+            'lib/src/web_browser/tab_view/web_browser_tab_view.dart',
+          ).readAsStringSync(),
+          'Future<void> _prepareEnvironment(',
+        ),
+      );
+      expect(prepare.indexOf('f.ready'), greaterThan(0));
+      expect(
+        prepare.indexOf('f.ready'),
+        lessThan(prepare.indexOf('_environmentReady = true')),
+      );
     });
 
     test('存储往返', () async {

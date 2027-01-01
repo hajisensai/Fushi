@@ -3363,7 +3363,7 @@ class JellyfinVideoClient
       mergeSort<MediaServerItem>(
         merged,
         compare: (MediaServerItem a, MediaServerItem b) =>
-            (b.lastPlayedAtMs ?? 0).compareTo(a.lastPlayedAtMs ?? 0),
+            b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs),
       );
     }
     return merged.take(limit).toList();

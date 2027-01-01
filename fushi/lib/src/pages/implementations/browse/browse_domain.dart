@@ -15,7 +15,7 @@ import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
     show visibleOnlineSourceKinds;
 
-/// 内容域。声明顺序就是页面大标题的顺序。
+/// 内容域。声明顺序就是页头二级按钮的顺序。
 enum BrowseDomain {
   video(module: ModuleId.video, onlineKind: OnlineSourceKind.anime),
   manga(module: ModuleId.manga, onlineKind: OnlineSourceKind.manga),
@@ -36,7 +36,7 @@ enum BrowseDomain {
       values.firstWhere((BrowseDomain domain) => domain.onlineKind == kind);
 }
 
-/// 内容域的显示名（页面大标题）。
+/// 内容域的显示名（页头二级按钮）。
 String browseDomainLabel(BrowseDomain domain) => switch (domain) {
   BrowseDomain.video => t.nav_video,
   BrowseDomain.manga => t.manga_library,

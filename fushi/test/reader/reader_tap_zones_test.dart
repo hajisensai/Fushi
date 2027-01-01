@@ -164,7 +164,7 @@ void main() {
       }
     });
 
-    test('设置项进了阅读器设置面板的「翻页与手势」', () {
+    test('设置项进了阅读器设置面板的「操作」', () {
       final bool listed = kReaderSettingsSections.any(
         (ReaderSettingsSectionSpec s) =>
             s.itemIds.contains('reading_controls.tap_zone_layout'),

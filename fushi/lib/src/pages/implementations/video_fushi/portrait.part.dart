@@ -209,15 +209,8 @@ extension _VideoPortrait on _VideoFushiPageState {
           tab: VideoPortraitTab.chapters,
           icon: FushiIcons.numberedList,
           label: t.video_chapters,
-          builder: (BuildContext context, EdgeInsets insets) => Padding(
-            padding: insets,
-            // 当前章随播放位置变，跟着播放器重建。
-            child: ListenableBuilder(
-              listenable: controller,
-              builder: (BuildContext _, Widget? __) =>
-                  _buildChapterSidePanel(controller),
-            ),
-          ),
+          builder: (BuildContext context, EdgeInsets insets) =>
+              Padding(padding: insets, child: _buildChapterList(controller)),
         ),
       // YouTube 直播回放有聊天回放才出（拍板台 zTedU_pOQF）。
       if (_liveChat case final VideoLiveChatReplay chat)

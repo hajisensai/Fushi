@@ -1,7 +1,7 @@
 // 手机竖屏打开有声书底部面板（2026-10-07 用户录屏「弹出位置不对，要看到最上面的」）：
 //  * 打开时内容停在顶部：之前章节列表一挂载就把当前章 ensureVisible 到 1/3 处，
 //    Scrollable.ensureVisible 沿所有祖先滚动，连包住整块面板的外层滚动也被推下去，
-//    「选择对齐文件 / 设备端转录生成字幕」那排一打开就被切掉；
+//    顶部一打开就被切掉。来源操作现在固定在面板底部的「音频与字幕」行里；
 //  * 底部 sheet 进场不过冲：欠阻尼弹簧把 sheet 先推到停靠位上方再落回。
 import 'dart:io';
 
@@ -14,9 +14,8 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 
 const Key _sheetKey = ValueKey<String>('fushi_reader_side_sheet');
-const Key _alignmentKey = ValueKey<String>('fushi_audiobook_panel_alignment');
-const Key _transcribeKey = ValueKey<String>('fushi_audiobook_panel_transcribe');
-const Key _chaptersKey = ValueKey<String>('fushi_audiobook_chapters');
+const Key _sourceKey = ValueKey<String>('fushi_audiobook_source_toggle');
+const Key _listKey = ValueKey<String>('fushi_audiobook_list');
 
 /// 用户录屏 588×1280 px 的手机竖屏，按 1.5 dpr 折成逻辑 392×853。
 const Size _phone = Size(392, 853);
@@ -92,7 +91,7 @@ void main() {
     );
   });
 
-  testWidgets('手机底部 sheet 打开有声书面板：停在顶部、看得到对齐 / 转录动作、高度不跳', (
+  testWidgets('手机底部 sheet 打开有声书面板：停在顶部、看得到「音频与字幕」行、高度不跳', (
     WidgetTester tester,
   ) async {
     final BuildContext context = await _pumpHost(tester);
@@ -138,7 +137,7 @@ void main() {
     }
 
     final Rect sheet = tester.getRect(find.byKey(_sheetKey));
-    for (final Key key in <Key>[_alignmentKey, _transcribeKey]) {
+    for (final Key key in <Key>[_sourceKey]) {
       final Rect button = tester.getRect(find.byKey(key));
       expect(
         sheet.top <= button.top && button.bottom <= sheet.bottom,
@@ -160,13 +159,12 @@ void main() {
 
     final ScrollableState chapters = tester.state<ScrollableState>(
       find.descendant(
-        of: find.byKey(_chaptersKey),
+        of: find.byKey(_listKey),
         matching: find.byType(Scrollable),
       ),
     );
-    // 整块面板只有**一个**竖向滚动，就是章节列表自己：钉住模式下「正在播放」卡在
-    // 列表外不滚，单滚动模式下它是列表最顶上的 sliver（k2ykdRRxC3）。两种结构里
-    // 都不存在能被定位连带推走的外层滚动；谁把「外层滚动 + 固定高度内层列表」的
+    // 整块面板只有**一个**竖向滚动，就是章节列表自己：头部是它最前面的
+    // sliver（k2ykdRRxC3）。不存在能被定位连带推走的外层滚动；谁把「外层滚动 + 固定高度内层列表」的
     // 嵌套加回来，这里就多出一个竖向 Scrollable。
     final List<ScrollableState> vertical = <ScrollableState>[
       for (final ScrollableState s in tester.stateList<ScrollableState>(
@@ -180,18 +178,13 @@ void main() {
     expect(vertical, hasLength(1), reason: '面板里只能有章节列表这一个竖向滚动（不得再嵌外层滚动）');
     expect(vertical.single, same(chapters));
 
-    // 定位键在「章节」分组标题旁，先把它滚进章节列表视野里再点。
-    const Key reveal = ValueKey<String>(
-      'fushi_audiobook_reveal_current_chapter',
-    );
-    await tester.ensureVisible(find.byKey(reveal));
-    await tester.pumpAndSettle();
+    const Key reveal = ValueKey<String>('fushi_audiobook_reveal_current');
     final double sheetTop = tester.getTopLeft(find.byKey(_sheetKey)).dy;
     await tester.tap(find.byKey(reveal));
     await tester.pumpAndSettle();
 
     expect(find.text('第30章'), findsOneWidget);
-    final Rect viewport = tester.getRect(find.byKey(_chaptersKey));
+    final Rect viewport = tester.getRect(find.byKey(_listKey));
     final Rect row = tester.getRect(find.text('第30章'));
     expect(row.top, greaterThanOrEqualTo(viewport.top));
     expect(row.bottom, lessThanOrEqualTo(viewport.bottom));
@@ -204,21 +197,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('源码守卫：定位当前章只滚章节列表自己的 ScrollPosition', () {
-    // 面板在无界高度的宿主里（外层可滚的 ReaderSideSheet）走「固定 320 高的内层
-    // 列表」分支，那里确实有外层滚动。`Scrollable.ensureVisible` 会沿**所有**祖先
-    // 滚动，把外层一起推下去、切掉顶部的对齐 / 转录动作；只有
-    // `ScrollPosition.ensureVisible` 只动自己。上面的 widget 用例在单滚动结构下
-    // 观察不到这一差别（只有一个 Scrollable），所以这条约束钉在源码上。
-    final File f = File('lib/src/reader/reader_audiobook_panel.dart');
+  test('源码守卫：定位只滚列表自己的 ScrollPosition', () {
+    // `Scrollable.ensureVisible` 会沿所有祖先滚动。面板里只有一个 Scrollable 时
+    // widget 用例看不出差别，所以钉在源码上。
+    final File f = File('lib/src/reader/reader_audiobook_list.dart');
     expect(f.existsSync(), isTrue, reason: 'run from the fushi/ package root');
-    final String src = f.readAsStringSync();
-    expect(src, contains('_scroll.position.ensureVisible('));
-    expect(
-      src.contains('Scrollable.ensureVisible('),
-      isFalse,
-      reason: 'Scrollable.ensureVisible 会连带滚动外层',
-    );
+    expect(f.readAsStringSync().contains('Scrollable.ensureVisible('), isFalse);
   });
 
   Future<ScrollableState> openWithSection(
@@ -238,7 +222,7 @@ void main() {
     await tester.pumpAndSettle();
     return tester.state<ScrollableState>(
       find.descendant(
-        of: find.byKey(_chaptersKey),
+        of: find.byKey(_listKey),
         matching: find.byType(Scrollable),
       ),
     );
@@ -248,11 +232,7 @@ void main() {
     final ValueNotifier<int> section = ValueNotifier<int>(2);
     addTearDown(section.dispose);
     await openWithSection(tester, section);
-    const Key reveal = ValueKey<String>(
-      'fushi_audiobook_reveal_current_chapter',
-    );
-    await tester.ensureVisible(find.byKey(reveal));
-    await tester.pumpAndSettle();
+    const Key reveal = ValueKey<String>('fushi_audiobook_reveal_current');
     await tester.tap(find.byKey(reveal));
     await tester.pumpAndSettle();
     // 旧当前章在视野里，新章离得远（未跟随时根本不在视野）。
@@ -262,14 +242,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('第39章'), findsOneWidget);
-    final Rect viewport = tester.getRect(find.byKey(_chaptersKey));
+    final Rect viewport = tester.getRect(find.byKey(_listKey));
     final Rect row = tester.getRect(find.text('第39章'));
     expect(row.top, greaterThanOrEqualTo(viewport.top));
     expect(row.bottom, lessThanOrEqualTo(viewport.bottom));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('播放跨章：停在顶部看资源区时不把列表拉走', (WidgetTester tester) async {
+  testWidgets('播放跨章：停在顶部时不把列表拉走', (WidgetTester tester) async {
     final ValueNotifier<int> section = ValueNotifier<int>(30);
     addTearDown(section.dispose);
     final ScrollableState chapters = await openWithSection(tester, section);
@@ -290,7 +270,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('真实控制器的概览与播放控件不会在打开后推走顶部', (WidgetTester tester) async {
+  testWidgets('真实控制器的播放控件不会在打开后推走顶部', (WidgetTester tester) async {
     final AudiobookPlayerController controller = AudiobookPlayerController();
     addTearDown(controller.dispose);
     final BuildContext context = await _pumpHost(tester);

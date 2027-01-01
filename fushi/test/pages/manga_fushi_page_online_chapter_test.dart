@@ -133,6 +133,11 @@ class _MangaTestAppModel extends AppModel {
   @override
   Directory get databaseDirectory => _temp;
 
+  /// 导航面板的封面与书架同一条解析（先看用户换过的封面），要这个目录；真实 AppModel
+  /// 启动时一定设好。
+  @override
+  Directory get thumbnailsDirectory => _temp;
+
   @override
   FushiDatabase get database => _db;
 
@@ -517,7 +522,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    // 点开是左侧侧栏，不是底部弹层。
+    // 点开是右侧导航面板，停在章节段，不是底部弹层。
     await tester.runAsync(() async {
       await tester.tap(chapters);
       await _pumpUntil(
@@ -528,7 +533,7 @@ void main() {
       await tester.pump();
     });
     // 侧栏进场是 M3E 弹簧（[FushiMotion.long]，落位前有轻微过冲）：推满整段
-    // 转场再量位置，否则读到的是过冲中的瞬时 left。
+    // 转场再量位置，否则读到的是过冲中的瞬时位置。
     await tester.pump(FushiMotion.long + const Duration(milliseconds: 50));
     expect(
       find.byKey(const ValueKey<String>('manga_reader_chapter_drawer')),
@@ -539,9 +544,9 @@ void main() {
           .getRect(
             find.byKey(const ValueKey<String>('fushi_reader_side_sheet')),
           )
-          .left,
-      0,
-      reason: '章节目录从左侧打开',
+          .right,
+      closeTo(600, 24),
+      reason: '导航面板从右侧打开',
     );
     expect(find.byType(BottomSheet), findsNothing);
     // 打开即记「选了这一章」。

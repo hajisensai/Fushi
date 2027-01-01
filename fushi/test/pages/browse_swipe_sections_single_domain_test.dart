@@ -5,7 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 
-/// 浏览页二级页面（`_BrowseSwipeSections`）：切换控件在页头大标题（2026-12-25
+/// 浏览页二级页面（`_BrowseSwipeSections`）：切换控件在页头二级一排（2026-12-25
 /// 重设计），正文里不再有标签条；选中值的真相在宿主；越过首 / 末段接力一次。
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));

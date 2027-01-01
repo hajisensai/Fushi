@@ -66,6 +66,10 @@ const String kWebVideoNetflixBridgeAsset =
     'assets/browser_extension/netflix-bridge.js';
 const String kWebVideoStreamBridgeAsset =
     'assets/browser_extension/stream-bridge.js';
+
+/// YouTube 页面媒体的留存（制卡素材），须在站点播放器建 SourceBuffer 之前装上。
+const String kWebVideoYoutubeMediaTapAsset =
+    'assets/browser_extension/youtube-media-tap.js';
 const String kWebVideoYoutubeBridgeAsset =
     'assets/browser_extension/youtube-bridge.js';
 const String kWebVideoGlueAsset = 'assets/web_video/web_video_glue.js';
@@ -100,6 +104,7 @@ bool _hostMatches(String host, String pattern) {
 const List<(String asset, List<String> hosts)> kWebVideoSiteBridges =
     <(String, List<String>)>[
       (kWebVideoNetflixBridgeAsset, kWebVideoNetflixHosts),
+      (kWebVideoYoutubeMediaTapAsset, kWebVideoYoutubeHosts),
       (kWebVideoYoutubeBridgeAsset, kWebVideoYoutubeHosts),
       (kWebVideoStreamBridgeAsset, kWebVideoStreamBridgeHosts),
     ];
@@ -134,17 +139,10 @@ const String kWebVideoHideNativeSubtitlesPrelude =
 /// 之前（bridge 必须先注册 `replayCues` 监听，providers 装载时才会请求重放）。不命中任何
 /// 站点时为空（通用 textTracks 收割 + DOM 采样仍由 providers 提供）。
 List<String> webVideoBridgeAssetsForHost(String host) {
-  final List<String> out = <String>[];
-  if (kWebVideoNetflixHosts.any((String h) => _hostMatches(host, h))) {
-    out.add(kWebVideoNetflixBridgeAsset);
-  }
-  if (kWebVideoYoutubeHosts.any((String h) => _hostMatches(host, h))) {
-    out.add(kWebVideoYoutubeBridgeAsset);
-  }
-  if (kWebVideoStreamBridgeHosts.any((String h) => _hostMatches(host, h))) {
-    out.add(kWebVideoStreamBridgeAsset);
-  }
-  return out;
+  return <String>[
+    for (final (String asset, List<String> hosts) in kWebVideoSiteBridges)
+      if (hosts.any((String h) => _hostMatches(host, h))) asset,
+  ];
 }
 
 /// 一条字幕轨：store key（`videoKey|lang`）+ 已转成 [AudioCue] 的整轨（按 startMs 升序，

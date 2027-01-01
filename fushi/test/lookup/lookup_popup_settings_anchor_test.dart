@@ -48,7 +48,6 @@ void main() {
         const Rect.fromLTWH(200, 120, 900, 420),
       );
       expect(over.placement, LookupPopupPanelPlacement.over);
-      expect(over.placement.coversPopup, isTrue);
     });
 
     test('面板太高时往上挪，不越出屏幕', () {

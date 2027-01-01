@@ -357,6 +357,25 @@ final List<_Control> _controls = <_Control>[
     ),
   ),
   _Control(
+    'AdaptiveSettingsStepperGridRow',
+    (_) => AdaptiveSettingsStepperGridRow(
+      cells: <SettingsStepperCell>[
+        for (final String side in <String>['Top', 'Bottom', 'Left', 'Right'])
+          SettingsStepperCell(
+            id: side,
+            label: side,
+            semanticLabel: '$side margin',
+            value: 4,
+            step: 1,
+            min: 0,
+            max: 50,
+            format: (double v) => v.toStringAsFixed(0),
+            onChanged: _noop,
+          ),
+      ],
+    ),
+  ),
+  _Control(
     'AdaptiveSettingsSliderRow',
     (_) => AdaptiveSettingsSliderRow(
       title: 'Volume',
@@ -502,10 +521,9 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_download_progress.dart': 1,
   // 「浏览」页正文的左栏外壳：按正文宽判左栏 / chip，整页组件，不进对话框。
   'lib/src/utils/components/browse_rail.dart': 1,
-  // 第二处是页头 tier 版式：按页宽判标题与页签分段同一行还是各占一行。
   // 「在线源」工具行：按正文宽把筛选摆成下拉还是收进搜索框尾，整页组件，不进对话框。
   'lib/src/utils/components/fushi_flat_list.dart': 1,
-  'lib/src/utils/components/fushi_floating_chrome.dart': 2,
+  'lib/src/utils/components/fushi_floating_chrome.dart': 1,
   'lib/src/utils/components/fushi_floating_toolbar.dart': 1,
   'lib/src/utils/components/fushi_logo_title.dart': 2,
   'lib/src/utils/components/fushi_m3e_player.dart': 4,
@@ -518,9 +536,7 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_mine_notice_card.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar_apple.part.dart': 1,
-  // 其中一处是「浏览」的并列标题按可用宽缩字号 / 折行，只由页头
-  // （FushiFloatingChromeBar）画。
-  'lib/src/utils/components/fushi_page_masthead.dart': 4,
+  'lib/src/utils/components/fushi_page_masthead.dart': 3,
   'lib/src/utils/components/fushi_poster_block.dart': 1,
   'lib/src/utils/components/fushi_reorderable_grid.dart': 1,
   'lib/src/utils/components/fushi_search.dart': 1,
@@ -559,10 +575,10 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   // Apple 滑条（竖直时按列宽缩圆钮）/ 区间滑条、Apple 分段
   // 主形态与分段控件本体（FushiIntrinsicSize）。
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': 5,
-  // 设置行、分段行、分段条、Apple 选择行（FushiIntrinsicSize /
+  // 设置行、分段行、分段条、Apple 选择行、步进网格行（FushiIntrinsicSize /
   // settingsRowIntrinsicSize）；MD3 选择行的下拉、滑条行的 trailing 与紧凑档
   // 标题都在 AdaptiveSettingsRow 之内。
-  'lib/src/utils/components/settings_shared.dart': 7,
+  'lib/src/utils/components/settings_shared.dart': 8,
 };
 
 final RegExp _layoutBuilderCall = RegExp(r'\bLayoutBuilder\(');

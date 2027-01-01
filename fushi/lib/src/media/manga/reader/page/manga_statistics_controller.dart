@@ -109,7 +109,7 @@ class MangaStatisticsController {
   }
 
   /// 控制条「统计」：右侧侧栏（窄屏底部升起）——实时秒表 + 暂停键 / 本次页数与页时 /
-  /// 本章页与章序 / 今日 / 本书累计 / 预计读完 / 打开完整记录。
+  /// 本章页（含还需时间）与章序 / 今日 / 近 7 天 / 本书累计 / 打开完整记录。
   ///
   /// 侧栏不遮正文（小说同款），路由构造时就声明豁免学习计时，开着照常计时；其余
   /// 侧板 / 对话框仍由 `StudyCoverTracker` 判成「被盖住」停表。全页的统计中心压住
@@ -126,10 +126,6 @@ class MangaStatisticsController {
         studyClockTransparentWhen: transparent,
         builder: (BuildContext sheetContext) => ReaderStatisticsSheet(
           media: ReaderStatsMedia.manga,
-          bookTitle:
-              _loader.shelfEntry?.series.title ??
-              _host.statsHostBookTitle ??
-              '',
           sessionTotals: _study.sessionTotals,
           sessionPages: () => _study.sessionPages,
           loadBookTotals: loadBookTotals,

@@ -490,6 +490,10 @@ void main() {
           ),
         );
         expect(searchTab, findsOneWidget);
+        // 测试字体比真字体宽，页签排不下时横滚。
+        await tester.ensureVisible(searchTab);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(searchTab);
         await tester.tap(searchTab);
         await tester.pumpAndSettle();
         expect(find.text("Search this audiobook's subtitles"), findsOneWidget);
@@ -546,12 +550,13 @@ void main() {
           onSearchJump: (BookSearchResult _, String __) async {},
         );
         expect(searchTab, findsOneWidget);
+        // 测试字体比真字体宽，页签排不下时横滚。
+        await tester.ensureVisible(searchTab);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(searchTab);
         await tester.tap(searchTab);
         await tester.pumpAndSettle();
-        expect(
-          find.text('Search the whole book, or jump to a character position'),
-          findsOneWidget,
-        );
+        expect(find.text('Search the whole book'), findsOneWidget);
         expect(find.text("Search this audiobook's subtitles"), findsNothing);
       },
     );
@@ -584,6 +589,10 @@ void main() {
           onJump: (AudioCue _) async {},
         ),
       );
+      // 测试字体比真字体宽，页签排不下时横滚。
+      await tester.ensureVisible(searchTab);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(searchTab);
       await tester.tap(searchTab);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), 'しまむら');

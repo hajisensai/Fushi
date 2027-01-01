@@ -28,6 +28,7 @@ import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/item_menu.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
@@ -222,6 +223,7 @@ void main() {
     final String taskId = InterconnectDownloadManager.srtAudiobookTaskId(_uid);
     // 菜单动作多于一屏时（整理组多了「NSFW」一项后，内容组的「从对端更新字幕」
     // 落到 800×600 测试视口之外）先滚到可见再点，否则 tap 打空、什么都不触发。
+    expect(await revealItemMenuAction(tester, label), isTrue);
     await tester.ensureVisible(find.text(label));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
@@ -310,8 +312,8 @@ void main() {
     final Finder download = find.text(t.remote_book_audiobook_update_download);
     expect(download, findsOneWidget);
     expect(
-      find.text(t.remote_book_audiobook_redownload),
-      findsNothing,
+      await revealItemMenuAction(tester, t.remote_book_audiobook_redownload),
+      isFalse,
       reason: '有更新时同一项改叫「下载更新」，不并列两个整本下载',
     );
 

@@ -9,7 +9,7 @@
 (function (root, factory) {
   const api = factory();
   try { if (typeof module !== 'undefined' && module.exports) module.exports = api; } catch (_) { /* 页面自带 module */ }
-  if (root && root.MediaSource && root.SourceBuffer && !root.__fushiYoutubeMediaTap) {
+  if (root && (root.MediaSource || root.ManagedMediaSource) && !root.__fushiYoutubeMediaTap) {
     root.__fushiYoutubeMediaTap = true;
     api.install(root);
   }
@@ -334,9 +334,23 @@
       return stores.get(v.srcObject) || stores.get(urls.get(v.currentSrc || v.src)) || null;
     };
     const quiet = (fn) => { try { fn(); } catch (_) { /* 旁路失败不影响播放 */ } };
-    const wrap = (proto, name, before, after) => {
-      const orig = proto && proto[name];
-      if (typeof orig !== 'function') return;
+    // 方法包在真正定义它的那层原型上，每层只包一次。WebKit 的 ManagedMediaSource /
+    // ManagedSourceBuffer 继承 MediaSource / SourceBuffer：各包各的会包两层，同一块数据喂两遍、
+    // 切片错位；iPhone 上父类又不暴露给页面，只能从子类的原型链找到它。
+    const wrapped = new Map(); // 原型 → 已包的方法名
+    const ownerOf = (start, name) => {
+      let proto = start;
+      while (proto && !Object.hasOwn(proto, name)) proto = Object.getPrototypeOf(proto);
+      if (!proto || typeof proto[name] !== 'function') return null;
+      const names = wrapped.get(proto) || new Set();
+      if (names.has(name)) return null;
+      wrapped.set(proto, names.add(name));
+      return proto;
+    };
+    const wrap = (start, name, before, after) => {
+      const proto = ownerOf(start, name);
+      if (!proto) return;
+      const orig = proto[name];
       proto[name] = function (...args) {
         if (before) quiet(() => before(this, args));
         const r = orig.apply(this, args);
@@ -380,9 +394,10 @@
     });
     for (const SB of [win.SourceBuffer, win.ManagedSourceBuffer]) {
       if (!SB) continue;
+      const appendOwner = ownerOf(SB.prototype, 'appendBuffer');
       // 取字节要在调用前：页面可能随后复用这块内存。append 抛错（缓冲满）时播放器会重喂，不算数。
-      const orig = SB.prototype.appendBuffer;
-      SB.prototype.appendBuffer = function (data) {
+      const orig = appendOwner && appendOwner.appendBuffer;
+      if (appendOwner) appendOwner.appendBuffer = function (data) {
         const r = orig.apply(this, arguments);
         quiet(() => {
           const e = cutters.get(this);
@@ -406,7 +421,8 @@
       try { return (p && p.getVideoData && p.getVideoData().video_id) || ''; } catch (_) { return ''; }
     };
     win.addEventListener('message', (ev) => {
-      const m = ev.source === win && ev.data;
+      if (ev.origin !== win.location.origin || ev.source !== win) return;
+      const m = ev.data;
       if (!m || m.__fushiYoutubeMedia !== 'request') return;
       const reply = { __fushiYoutubeMedia: 'response', id: m.id, clips: [] };
       const transfer = [];
