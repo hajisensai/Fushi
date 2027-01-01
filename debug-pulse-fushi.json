@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T10:48:43Z",
+ "generatedAt": "2027-01-01T10:56:43Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "26fec745f3d998ff435d925b20915ec5edabc7ac",
-  "seq": 42056
+  "sha": "f963007dab91f0d721517329c47d96954257ba9a",
+  "seq": 42066
  },
  "builds": [
   {
@@ -225,9 +225,11 @@
   }
  ],
  "pending": {
-  "headSha": "26fec745f3d998ff435d925b20915ec5edabc7ac",
-  "headSeq": 42056,
+  "headSha": "f963007dab91f0d721517329c47d96954257ba9a",
+  "headSeq": 42066,
   "prs": [
+   6237,
+   6236,
    6233,
    6227,
    6231,
@@ -635,20 +637,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943529"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918937"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943582"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918865"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943582"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918865"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53124943582"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53127918865"
    }
   }
  },
@@ -2516,6 +2518,24 @@
    "mergedAt": "2027-01-01T10:21:18Z",
    "additions": 788,
    "deletions": 390,
+   "labels": []
+  },
+  "6236": {
+   "number": 6236,
+   "title": "tool: 开发分支超范围的测试与全量 analyze 直接拒绝",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T10:49:25Z",
+   "additions": 940,
+   "deletions": 28,
+   "labels": []
+  },
+  "6237": {
+   "number": 6237,
+   "title": "fix: 修全量测试的 4 处红（关库时的数据库错误、坏 EPUB 原因码等）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T10:49:50Z",
+   "additions": 134,
+   "deletions": 51,
    "labels": []
   }
  }
