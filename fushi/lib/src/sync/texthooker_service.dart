@@ -499,6 +499,10 @@ class TexthookerLineEntry {
     int? sourceSequence,
     int? hookTimestampMs,
     bool? eventOwnedVoice,
+    String? textThreadKey,
+    String? textThreadLabel,
+    String? textHookCode,
+    int? nativeTextThreadId,
     TexthookerLineAudioStatus? audioStatus,
     String? audioBackend,
     String? audioResourceId,
@@ -520,10 +524,10 @@ class TexthookerLineEntry {
       sourceSequence: sourceSequence ?? this.sourceSequence,
       hookTimestampMs: hookTimestampMs ?? this.hookTimestampMs,
       eventOwnedVoice: eventOwnedVoice ?? this.eventOwnedVoice,
-      textThreadKey: textThreadKey,
-      textThreadLabel: textThreadLabel,
-      textHookCode: textHookCode,
-      nativeTextThreadId: nativeTextThreadId,
+      textThreadKey: textThreadKey ?? this.textThreadKey,
+      textThreadLabel: textThreadLabel ?? this.textThreadLabel,
+      textHookCode: textHookCode ?? this.textHookCode,
+      nativeTextThreadId: nativeTextThreadId ?? this.nativeTextThreadId,
       receivedAt: receivedAt,
       audioStatus: audioStatus ?? this.audioStatus,
       audioBackend: audioBackend ?? this.audioBackend,
@@ -956,8 +960,12 @@ class TexthookerService extends ChangeNotifier {
     return -1;
   }
 
+  /// [sameMomentEntryId] 非空时，本次入参是那一行的**另一份**（同一 hook 面的另一个调用点
+  /// 同时送来的同一句，由调用方判定）：不追加新行，就地并入那一行，事件身份与线程身份改为
+  /// 本次事件的，与渐进折叠走同一套合并。
   TexthookerLineEntry? appendLine(
     String line, {
+    String? sameMomentEntryId,
     TexthookerLineSource source = TexthookerLineSource.unknown,
     String? sourceLabel,
     int? sourceSequence,
@@ -995,6 +1003,32 @@ class TexthookerService extends ChangeNotifier {
     final List<TexthookerLineEntry> absorbed = <TexthookerLineEntry>[];
     String mergedText = trimmed;
     List<RubySpan> mergedSpans = parsed.spans;
+    void absorbAt(int index) {
+      final TexthookerLineEntry old = _entries.removeAt(index);
+      // 前/后缀折叠保留信息量更大的那一份。排版刷新不需要在这里额外分支：
+      // 它的两侧去空白后逐字符相同、长度必然相等，`>` 是严格比较，天然不会
+      // 回退，**后到的那份排版**因此自动胜出。
+      if (normalizeForFold(old.text).length >
+          normalizeForFold(mergedText).length) {
+        mergedText = old.text;
+        mergedSpans = old.rubySpans;
+        _lastAppendTextDonorId = old.id;
+      }
+      absorbed.add(old);
+    }
+
+    // 同时送来的另一份就地合并：换线程回捞历史时，那一行后面可能已经有更新的台词，
+    // 挪到尾部会让 `lines.last` 变成旧句。
+    int? mergedIndex;
+    if (sameMomentEntryId != null) {
+      final int index = _entries.indexWhere(
+        (TexthookerLineEntry e) => e.id == sameMomentEntryId,
+      );
+      if (index >= 0) {
+        absorbAt(index);
+        mergedIndex = index;
+      }
+    }
     // 折叠只对**引擎 hook 行**成立：逐段重绘是 galgame 引擎的行为；Textractor /
     // mpv / 浏览器扩展经 WebSocket 送来的行是外部工具已经成句的输出，那边的前缀
     // 关系就是两句不同的话。
@@ -1039,16 +1073,8 @@ class TexthookerService extends ChangeNotifier {
         if (!layoutRefresh && !isProgressiveTextUpdate(tail.text, mergedText)) {
           break;
         }
-        // 前/后缀折叠保留信息量更大的那一份。排版刷新不需要在这里额外分支：
-        // 它的两侧去空白后逐字符相同、长度必然相等，`>` 是严格比较，天然不会
-        // 回退，**后到的那份排版**因此自动胜出。
-        if (normalizeForFold(tail.text).length >
-            normalizeForFold(mergedText).length) {
-          mergedText = tail.text;
-          mergedSpans = tail.rubySpans;
-          _lastAppendTextDonorId = tail.id;
-        }
-        absorbed.add(_entries.removeAt(tailIndex));
+        absorbAt(tailIndex);
+        if (mergedIndex != null && tailIndex < mergedIndex) mergedIndex--;
       }
     }
 
@@ -1099,6 +1125,11 @@ class TexthookerService extends ChangeNotifier {
         sourceSequence: sourceSequence,
         hookTimestampMs: hookTimestampMs,
         eventOwnedVoice: eventOwnedVoice,
+        // 渐进折叠两侧同线程，这四项只在并入另一个调用点的那份时才真的变化。
+        textThreadKey: textThreadKey,
+        textThreadLabel: textThreadLabel,
+        textHookCode: textHookCode,
+        nativeTextThreadId: nativeTextThreadId,
         audioStatus: inheritsAudio ? audioDonor.audioStatus : audioStatus,
         audioBackend: audioDonor.audioBackend,
         audioResourceId: audioDonor.audioResourceId,
@@ -1129,7 +1160,7 @@ class TexthookerService extends ChangeNotifier {
       lastAppendedDelta = uncoveredEnd > coveredPrefix
           ? mergedText.substring(coveredPrefix, uncoveredEnd).trim()
           : '';
-      _entries.add(merged);
+      _entries.insert(mergedIndex ?? _entries.length, merged);
       notifyListeners();
       return merged;
     }
@@ -1293,47 +1324,3 @@ bool lineMatchesFilter(
   TexthookerLineFilter.mined => entry.mined,
   TexthookerLineFilter.favorited => entry.favorited,
 };
-
-/// 「全部文本线程」的展示投影：折叠同一渲染瞬间被不同 Luna 线程各回传一次的同文行。
-///
-/// 原始 buffer 不删，线程选择、逐行音频和稳定 id 仍消费完整数据；这里只处理 UI 投影。
-/// 仅当来源都是 engine hook、线程不同、文本相同，且 hook/接收时间都紧邻时才视为并行
-/// 双写。同线程稍后重说同一句、外部来源重复、缺时间戳的行一律保留。
-List<TexthookerLineEntry> collapseParallelTextThreadDuplicates(
-  Iterable<TexthookerLineEntry> entries, {
-  Duration hookWindow = const Duration(milliseconds: 100),
-  Duration receiveWindow = const Duration(milliseconds: 500),
-}) {
-  final List<TexthookerLineEntry> result = <TexthookerLineEntry>[];
-  for (final TexthookerLineEntry entry in entries) {
-    if (result.isEmpty) {
-      result.add(entry);
-      continue;
-    }
-    final TexthookerLineEntry previous = result.last;
-    final int? previousHookAt = previous.hookTimestampMs;
-    final int? currentHookAt = entry.hookTimestampMs;
-    final String? previousThread = previous.textThreadKey;
-    final String? currentThread = entry.textThreadKey;
-    final bool parallelDuplicate =
-        previous.source == TexthookerLineSource.engineHook &&
-        entry.source == TexthookerLineSource.engineHook &&
-        previousThread != null &&
-        currentThread != null &&
-        previousThread != currentThread &&
-        previous.text == entry.text &&
-        previousHookAt != null &&
-        currentHookAt != null &&
-        (currentHookAt - previousHookAt).abs() <= hookWindow.inMilliseconds &&
-        entry.receivedAt.difference(previous.receivedAt).abs() <= receiveWindow;
-    if (!parallelDuplicate) {
-      result.add(entry);
-      continue;
-    }
-    // 两份里若只有一份已经配到音频，展示那份，避免折叠后把播放/制卡能力藏掉。
-    if (!previous.hasAudio && entry.hasAudio) {
-      result[result.length - 1] = entry;
-    }
-  }
-  return List<TexthookerLineEntry>.unmodifiable(result);
-}

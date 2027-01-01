@@ -526,48 +526,6 @@ void main() {
     },
   );
 
-  test(
-    'all-thread projection folds only simultaneous cross-thread duplicates',
-    () {
-      final DateTime at = DateTime(2026, 7, 27, 10);
-      final TexthookerLineEntry first = TexthookerService.instance.appendLine(
-        '同一句台词',
-        source: TexthookerLineSource.engineHook,
-        hookTimestampMs: 123000,
-        textThreadKey: 'luna:kiri-a',
-        receivedAt: at,
-      )!;
-      TexthookerService.instance.appendLine(
-        '同一句台词',
-        source: TexthookerLineSource.engineHook,
-        hookTimestampMs: 123008,
-        textThreadKey: 'luna:kiri-b',
-        receivedAt: at.add(const Duration(milliseconds: 8)),
-      );
-      final TexthookerLineEntry legitimateRepeat = TexthookerService.instance
-          .appendLine(
-            '同一句台词',
-            source: TexthookerLineSource.engineHook,
-            hookTimestampMs: 125000,
-            textThreadKey: 'luna:kiri-a',
-            receivedAt: at.add(const Duration(seconds: 2)),
-          )!;
-
-      expect(
-        TexthookerService.instance.entries,
-        hasLength(3),
-        reason: '底层逐行身份不能丢，线程选择和音频状态仍需各自的原始行',
-      );
-      expect(
-        collapseParallelTextThreadDuplicates(
-          TexthookerService.instance.entries,
-        ).map((TexthookerLineEntry entry) => entry.id),
-        <String>[first.id, legitimateRepeat.id],
-        reason: '只折叠同一渲染瞬间、不同 Hook 线程双写的那一份',
-      );
-    },
-  );
-
   test('同标签文本线程补可区分后缀，唯一标签保持原样', () {
     // 用户实拍：下拉里 6 条线程全叫 `CodeX · 0x459f50`——同一 hook 的并行线程只在
     // ctx/ctx2 上不同，而 ctx 没透出到 Dart，标签完全撞车，只能靠行数猜。
