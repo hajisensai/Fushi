@@ -485,6 +485,10 @@ void main() {
       ('gate', <String>['12']),
       ('itest', <String>[_fushi, '12']),
       ('itest', <String>[_fushi, '12', 'test/x_test.dart']),
+      ('release', <String>[_fushi, 'debug']),
+      ('release', <String>[_fushi, 'beta', 'v9.9.9']),
+      ('release', <String>['hajisensai/fushi-layout', 'beta']),
+      ('release', <String>['beta']),
       ('delete-branch', <String>[_fushi, 'develop']),
       ('delete-branch', <String>[_fushi, 'claude/../develop']),
       ('feedback', <String>['bug', '', 'x']),
@@ -538,7 +542,7 @@ void main() {
     }
   });
 
-  test('代跑门和真 app 测试各要主人点名，默认谁也不跑，点了一样不带出另一样', () {
+  test('代跑门、真 app 测试和发版各要主人点名，默认谁也不做，点了一样不带出另一样', () {
     for (final Object? none in <Object?>[
       null,
       <String, Object?>{},
@@ -548,14 +552,15 @@ void main() {
         'repos': <String, String>{'fushi-layout': 'D:/x'},
       },
     ]) {
-      for (final String op in kHandoffRunsCode.keys) {
+      for (final String op in kHandoffOwnerAllows.keys) {
         expect(handoffOff(op, _fushi, none), isNotNull, reason: '$op $none');
       }
     }
     for (final (String op, String key, String other)
         in <(String, String, String)>[
           ('gate', 'gates', 'itest'),
-          ('itest', 'itests', 'gate'),
+          ('itest', 'itests', 'release'),
+          ('release', 'releases', 'gate'),
         ]) {
       final Map<String, Object?> one = <String, Object?>{
         key: <String>[_fushi],
@@ -565,6 +570,9 @@ void main() {
       expect(handoffOff(other, _fushi, one), contains('"${other}s"'));
     }
     expect(handoffOff('delete-branch', _fushi, null), isNull);
+    for (final String channel in <String>['beta', 'formal']) {
+      expect(handoffRefusal('release', <String>[_fushi, channel]), isNull);
+    }
   });
 
   test('跑 PR 代码前先看它是谁的：fork、名单外、已关的都不跑；放行的只有看过的那个提交', () async {

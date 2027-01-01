@@ -586,11 +586,11 @@ jobs:
           cmake --build fushi\build\windows\x64 --config Debug --target fushi_windows_game_stream_input_gate
           if ($LASTEXITCODE -ne 0) { throw "game-stream input regression failed ($LASTEXITCODE)" }
 
-      # 文件头 `@TestOn(...windows...)` 的测试在 Linux 上的快门 / 全量里整份跳过，只有这里
+      # 只许在 Windows 上跑的用例（文件头或逐条加的平台门）在 Linux 上的快门 / 全量里跳过，只有这里
       # 会执行（BUG-5651 返修：fushi_engine 的原子写 / POSIX 改名测试此前在 CI 上零执行）。
-      # 清单由脚本从文件头现推，新加的 Windows 专属测试文件自动纳入；放在原生 DLL 都编好、
+      # 清单由脚本从源码现推，新加的 Windows 专属用例自动纳入；放在原生 DLL 都编好、
       # FUSHI_COMPUTE_LIB 已写进环境之后。
-      - name: Run Windows-only Dart / Flutter tests (@TestOn windows)
+      - name: Run Windows-only Dart / Flutter tests
         if: ${{ !cancelled() && steps.native_store.outcome == 'success' && env.FUSHI_COMPUTE_LIB != '' && env.FUSHI_RWKV_LIB != '' && env.FUSHI_MUSIC_LIB != '' && env.FUSHI_CORPUS_LIB != '' && inputs.mode == 'pr' }}
         shell: bash
         run: bash .github/scripts/run_windows_only_tests.sh
@@ -1330,8 +1330,8 @@ jobs:
           path: |
             fushi/build/release-artifacts/fushi-*-windows-setup.exe
           if-no-files-found: ignore
-          # 正式 / 测试版 dispatch 的 publish job 要等人工审批（环境 release-publish，待审批
-          # job 最长挂 30 天）才下载这些 artifact：三个平台的保留期都要盖住审批窗口。
+          # publish job 下载这些 artifact。正式 / 测试版留 30 天：某个平台红了，修好后重跑
+          # 失败的 job（GitHub 允许 30 天内）时，别的平台的包还取得到。
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
 
       # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
