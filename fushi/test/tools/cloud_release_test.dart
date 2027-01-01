@@ -184,9 +184,14 @@ void main() {
       Map<int, CloudReleaseState> states, {
       int chosen = -1,
       String channel = beta,
+      int? broken,
     }) {
       github.tip = _c(chosen);
-      return github.ask(channel, needs: needs, develop: _Develop(states));
+      return github.ask(
+        channel,
+        needs: needs,
+        develop: _Develop(states, broken: broken),
+      );
     }
 
     const CloudReleaseState ready = (gate: 'passed', packages: '');
@@ -233,6 +238,21 @@ void main() {
       expect(faster, contains('2 more merge(s)'));
       expect(faster, allOf(contains('merge 5'), contains('merge 6')));
       expect(faster, isNot(contains('merge 4')));
+    });
+
+    test('选好之后找更快的那个时出错：只丢提示，照发；还没选好就失败', () async {
+      final ({String state, String note}) o = await ask(
+        <String>['3'],
+        <int, CloudReleaseState>{3: red, 4: open, 6: ready},
+        chosen: 4,
+        broken: 5,
+      );
+      expect(o.state, 'done', reason: o.note);
+      expect(o.note, isNot(contains('faster')));
+      await expectLater(
+        ask(<String>['3'], <int, CloudReleaseState>{3: red}, broken: 4),
+        throwsStateError,
+      );
     });
 
     test('看多少个提交有上限', () async {
@@ -306,7 +326,10 @@ Map<String, Object?> _tag(String name, int n) => <String, Object?>{
 };
 
 class _Develop implements CloudReleaseGit {
-  _Develop(this.states, {this.tip = 7});
+  _Develop(this.states, {this.tip = 7, this.broken});
+
+  /// The commit whose state GitHub does not tell.
+  final int? broken;
   final Map<int, CloudReleaseState> states;
   final int tip;
 
@@ -322,6 +345,7 @@ class _Develop implements CloudReleaseGit {
 
   Future<CloudReleaseState> state(String sha) async {
     asked++;
+    if (broken != null && _n(sha) == broken) throw StateError('HTTP 502');
     return states[_n(sha)] ?? (gate: 'open', packages: 'no run');
   }
 

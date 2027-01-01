@@ -36,8 +36,8 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 
 - **凭证**：提交上的 commit status `release-gate`=success。只有 `release.yml` 的 `mark-publishable` job 会写，且只在同一轮 Android 构建与 `tests`（analyze + 全量单测 + 各 package）都绿后写（单测分片可以由验过签名的自有机器结果代替，要主人提交公钥才启用，见 [ci.md](ci.md#发包全量的签名分片)）；红的、取消的、跳过的都不写，也没有手动开关。
 - **谁要它**：Android（`publish-android` 直接要求 `tests` 成功）；桌面 / iOS / TestFlight（`release-desktop.yml` 的 `release-gate` job 跑 `tool/release_gate.py` 等同一提交的 `mark-publishable` 出结果，`testflight` 与 `publish` 都要它通过）；服务端（`tool/server_release_plan.py` 只挑带凭证、且到它为止最近一次 `server-gate.yml` 也绿的提交，缺记录不算绿，debug 取最新一个绿的、不往回退，显式指定通道而提交没过就拒绝）。
-- **没过时**：push 的那一轮桌面构建照跑、但不发布，job 是绿的并带一条警告；手动触发的 beta / formal 直接红，并写明怎么补。修好 `develop`、新提交过门后自动恢复发包。
-- **被顶掉的提交**：短时间内连续合并时，正在跑的那轮 `release.yml` 会跑完，还在排队的会被更新的 push 顶掉；被顶掉的提交没有凭证，它的桌面包也不发，由后面的提交发。
+- **没过时**：push 的提交不编桌面包；手动触发的 beta / formal 直接红，并写明怎么补。修好 `develop`、新提交过门后自动恢复发包。
+- **被顶掉的提交**：短时间内连续合并时，正在跑的那轮 `release.yml` 会跑完，还在排队的会被更新的 push 顶掉；被顶掉的提交没有凭证，也不编桌面包，由后面的提交发。
 - **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。
 - 守卫：`fushi/test/build/release_gate_guard_test.dart`、`tool/release_gate_test.py`、`tool/server_release_plan_test.py`。
 
@@ -192,12 +192,12 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 - **原生库逐个复用**（2027-01-01）：桌面三个平台的发布包用到的 Rust 库打成一份存进原生库存储，里面记着每个库自己的源码键（`tool/native_release_store.py`）。改一个 crate 只重编那一个，其余照用；以前整组源码算一个名字，改一行就整组重编 8～10 分钟。只收本仓库 `develop` push 的 `release-desktop.yml` 产出的那份，手动发版也用它（以前手动发版一律从源码编），每个库用之前照样核对导出表。同一轮里 iOS 红了也不影响 Windows 的库被后面用。
 - **桌面跟着 `release.yml` 走，但自己排队**（2027-01-01）：两条 workflow 以前各听各的 push、各排各的队，会落在不同提交上：桌面编完一小时却拿不到发包门，过了门的提交又没有桌面包。现在：
   - push 建出来的那条 `release-desktop.yml` run，第一次（`github.run_attempt` 为 1）每个 job 都跳过，几秒结束，不占机器。
-  - `release.yml` 轮到这个提交、真正开跑时，它的 `host-test-libs` 里有一步把那条 run 重跑一次，这次才编（`tool/release_desktop_start.py`）。所以桌面只编有测试在跑的提交。
+  - 这个提交过了发包门，`release.yml` 的 `mark-publishable` 紧接着把那条 run 重跑一次，这次才编（`tool/release_desktop_start.py`）。所以桌面只编发得出去的提交，红的不占机器；代价是调试版的桌面包晚一轮测试的时间。手动发版不走这里：缺包照旧和测试并行现编。
   - 桌面 run 有自己的并发组：正在编的编完，排队的只留最新一个。`release.yml` 的组不含桌面，测试和安卓一完就轮到下一个提交。
   - 重跑沿用那次 push 的 event、`github.sha`、`github.ref`，所以调试通道、TestFlight 自动传、转正的来源核对都不用改。不用 `workflow_dispatch`：它只收分支或标签，事件也不再是 push。不用 `workflow_run`：它的 `github.sha` 和 run 的 `head_sha` 都是默认分支顶端，转正就没法靠 GitHub 的记录核对产物属于哪个提交。
-  - 只动了测试、调度工具的 push 不编桌面，清单也在那个脚本里（以前是路径过滤）。比的是上一个开过桌面构建的提交以来的全部改动；问不清楚就编。
-  - 开不起来只在 `release.yml` 那轮上报错，不拦测试。补救：在 Actions 页面对那条 `release-desktop.yml` run 点「Re-run all jobs」。
-  - `supersede-develop-releases.yml` 只按 `release.yml` 判年轻；撤它时连带撤同一提交的桌面轮，因为那个提交不会再有发包门。
+  - 只动了测试、调度工具的 push 不编桌面，清单也在那个脚本里（以前是路径过滤）。比的是上一个桌面包真发出去了的提交以来的全部改动；编过但没过门的、还在编的、失败的都不算数，否则「改产品代码红了、下一个只修测试」会没有包。问不清楚就编。
+  - 开不起来时 `mark-publishable` 变红，和别的 CI 红一样会被自动转交；门在它之前已经写好，不受影响。补救：在 `release.yml` 那轮点「Re-run failed jobs」。
+  - `supersede-develop-releases.yml` 只撤 `release.yml` 的年轻旧轮，不撤桌面的：桌面开始编时门已经过了。
 - **手动发版不被旧构建挤住**（2027-01-01）：正式 / 测试版有 job 一分钟还领不到机器时，`tool/ci_queue.mjs` 撤掉三种 run：更旧提交的 `develop` push 轮；同通道更旧提交、发包门已经红了的手动轮；发包门已经红了的那个提交的手动桌面轮（编出来也发不了）。机器够就一条都不撤。正在发布或传 TestFlight 的、已经排队等着发的、更新提交的、`release` 事件的、问不清楚的都不撤。它在主人的电脑上跑（`fushi-handoff release` 触发一分半后一次，之后每 10 分钟一次），不用托管机器，排队时照样有效。两条 workflow 的 `run-name` 给手动发版的那轮起名 `Release beta` / `Release formal`，它靠这个认通道。
 
 - **正式版发布后，发的那个提交自动合进 main**（2026-09-08 起；2027-01-01 起合的是被发的提交，不是 `develop` 顶端）：`release.yml` 的 `publish-android` job（2026-10-17 前在 build job 里）在正式通道（`workflow_dispatch channel=formal` 或手动发非 prerelease 的 GitHub Release）写完更新清单后，在临时克隆里 `git merge --no-ff -X theirs <被发的提交>` 进 main 再推（提交信息沿用人工时代的 `Merge develop into main for <tag>`）。main 上只有两种提交——从 develop 合来的合并提交，和 2026-11-25 之前两条图表 workflow 的机器人提交（当时默认分支是 main，scheduled 只在默认分支跑，SVG 落 main；之后改落 develop），所以 main 永远不是 develop 的祖先、纯快进不可行；`-X theirs` 让图表 SVG 冲突取 develop 的，其它冲突（modify/delete）直接红、绝不 force-push。只在 `release.yml` 做一次（桌面 workflow 不做，两条并行时不会推两条合并提交）；GITHUB_TOKEN 的 push 不级联触发 main 的 push 构建。守卫 `fushi/test/build/release_workflow_main_sync_guard_test.dart`。

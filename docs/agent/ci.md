@@ -207,8 +207,8 @@ Linux 静态 torrent bridge。规则：
 **不饿死**：
 
 - 普通 push workflow：占着组的那次不会被新 push 打断，必定跑到底；它结束时等着的就是当时最新的提交。任一提交最多等「正在跑的剩余时间 + 自己一轮」就有一个不旧于它的结果，与合入频率无关。
-- **桌面发布轮跟着 `release.yml`**（2027-01-01）：push 建的那条 `release-desktop.yml` run 第一次全部跳过，`release.yml` 真正轮到这个提交时才把它重跑起来编。桌面自己排队，不占 `release.yml` 的组，见 [release.md](release.md#发版速度与-main-同步)。
-- 发布（`release.yml`，同一提交的桌面轮跟着撤）另有一条「很年轻的旧 run 让位给新提交」（开跑不足 8 分钟，`tool/cancel_superseded_runs.sh`）。只有这一条时，合入间隔一直短于 8 分钟就会一直取消下去。所以加了上限：距上一次真正跑完的 push run 超过 30 分钟就不再取消任何一条，之后占着组的那条跑到底。两次跑完之间最多是「30 分钟 + 一整轮（含它自己等机器）」。
+- **桌面发布轮跟着 `release.yml`**（2027-01-01）：push 建的那条 `release-desktop.yml` run 第一次全部跳过，这个提交过了发包门，`release.yml` 的 `mark-publishable` 才把它重跑起来编。桌面自己排队，不占 `release.yml` 的组，见 [release.md](release.md#发版速度与-main-同步)。
+- 发布（`release.yml`；桌面那轮不撤）另有一条「很年轻的旧 run 让位给新提交」（开跑不足 8 分钟，`tool/cancel_superseded_runs.sh`）。只有这一条时，合入间隔一直短于 8 分钟就会一直取消下去。所以加了上限：距上一次真正跑完的 push run 超过 30 分钟就不再取消任何一条，之后占着组的那条跑到底。两次跑完之间最多是「30 分钟 + 一整轮（含它自己等机器）」。
 - 发包门没变：只认 `release-gate`=success，被取代的提交没有这个状态，也就不发包。
 
 **PR 上谁默认跑**（守卫 `workflow_queue_policy_guard_test.dart` 里的表，新增 PR workflow 不登记就红）：

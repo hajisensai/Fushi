@@ -26,10 +26,7 @@ void main() {
         reason: job,
       );
     }
-    final YamlMap seal = workflowSteps(
-      'release.yml',
-      'mark-publishable',
-    ).single;
+    final YamlMap seal = workflowSteps('release.yml', 'mark-publishable').first;
     expect(seal['run'], contains('-f state=success -f context=release-gate'));
     expect(seal['run'], contains(r'/statuses/$GITHUB_SHA"'));
   });

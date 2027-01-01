@@ -5,9 +5,9 @@ name: Build Desktop and Apple Release Artifacts
 run-name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.channel != 'debug' && github.event.inputs.build_only != 'true' && github.event.inputs.testflight_only != 'true' && format('Release {0}', github.event.inputs.channel) || '' }}
 
 on:
-  # push 建出来的第一次（run_attempt 1）每个 job 都跳过，不占机器；release.yml 轮到这个提交时，由它的
-  # host-test-libs 把本 run 重跑一次，那才真的编（tool/release_desktop_start.py）。这样桌面只编 release.yml
-  # 真正开跑的提交，不会编完一小时才发现没有发包门；它有自己的队，安卓和测试不用等它；重跑沿用那次 push 的
+  # push 建出来的第一次（run_attempt 1）每个 job 都跳过，不占机器；这个提交过了发包门，release.yml 的
+  # mark-publishable 才把本 run 重跑一次，那才真的编（tool/release_desktop_start.py）。这样桌面只编发得出去的
+  # 提交；它有自己的队，安卓和测试不用等它；重跑沿用那次 push 的
   # event / sha / ref，调试通道、TestFlight、转正认的都还是这次 push。
   # 哪些改动要编桌面也由那个脚本判断，所以这里不写 paths：被顶掉的提交里的改动要算到下一个提交头上。
   # 分支清单与 release.yml 一致（守卫 release_workflow_push_branches_guard_test.dart）：少一个，那个分支的桌面包就停更。

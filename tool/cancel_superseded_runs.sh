@@ -34,12 +34,6 @@
 # run that holds the group keeps it to the end, whatever is pushed, and the one waiting
 # behind it is always the newest push. An unknown last finish counts as too long ago.
 #
-# Followers. release-desktop.yml publishes only what passed the gate that release.yml
-# writes at its end, and its run may be a second attempt or have waited for a machine, so
-# its own age says nothing. It is never judged by itself: when the release.yml run of a
-# commit is cancelled here, the desktop push run of the same commit goes with it. That
-# one cannot be publishing: the run it needs the gate from was not finished.
-#
 # Queries filter only by status and compare branch / event / sha in bash: with
 # `branch=` the runs API has served stale result sets (09-07 data on 09-30).
 # A plain cancel does not stop `if: always()` jobs / steps (desktop publish, macOS
@@ -48,8 +42,6 @@
 #
 # Env: GH_TOKEN (actions: write), REPO (owner/name), HEAD_SHA (this push),
 #      BRANCH (develop/main), WORKFLOWS (space-separated workflow file names),
-#      FOLLOWERS (workflows whose run of a commit is worth nothing without that
-#      commit's WORKFLOWS run),
 #      SUPERSEDE_WINDOW_MINUTES (8), SUPERSEDE_MAX_ELAPSED_MINUTES (10),
 #      SUPERSEDE_MAX_GAP_MINUTES (30),
 #      SUPERSEDE_FORCE_AFTER_SECONDS (90), SUPERSEDE_WAIT_FOR_RUN_SECONDS (90).
@@ -60,7 +52,6 @@ set -euo pipefail
 : "${HEAD_SHA:?HEAD_SHA is required}"
 : "${BRANCH:?BRANCH is required}"
 : "${WORKFLOWS:?WORKFLOWS is required}"
-followers="${FOLLOWERS:-}"
 window="${SUPERSEDE_WINDOW_MINUTES:-8}"
 max_elapsed="${SUPERSEDE_MAX_ELAPSED_MINUTES:-10}"
 max_gap="${SUPERSEDE_MAX_GAP_MINUTES:-30}"
@@ -78,18 +69,6 @@ active_runs() {
 }
 
 requested=""
-# cancel_run <workflow> <id> <why>. A run can finish between the listing and the cancel
-# (409); that is fine.
-cancel_run() {
-  local wf="$1" id="$2" why="$3"
-  if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null; then
-    echo "::notice title=Superseded run cancelled::$wf run $id: $why"
-    requested="$requested $id"
-  else
-    echo "::warning title=Cancel skipped::run $id could not be cancelled (probably already finished)"
-  fi
-}
-
 for wf in $WORKFLOWS; do
   # 1. The run this push created (it may appear a few seconds after the push).
   new_id=""; new_created=""
@@ -145,14 +124,13 @@ for wf in $WORKFLOWS; do
       echo "  run $id: $verdict -> [dry run] would cancel"
       continue
     fi
-    cancel_run "$wf" "$id" "$verdict; newer push run $new_id"
-    for follower in $followers; do
-      while IFS=$'\t' read -r fid fsha fbr fev _; do
-        if [ "$fsha" = "$sha" ] && [ "$fbr" = "$BRANCH" ] && [ "$fev" = "push" ]; then
-          cancel_run "$follower" "$fid" "its commit's $wf run $id was superseded"
-        fi
-      done < <(active_runs "$follower")
-    done
+    # A run can finish between the listing and the cancel (409); that is fine.
+    if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null; then
+      echo "::notice title=Superseded run cancelled::$wf run $id: $verdict; newer push run $new_id"
+      requested="$requested $id"
+    else
+      echo "::warning title=Cancel skipped::run $id could not be cancelled (probably already finished)"
+    fi
   done < <(active_runs "$wf")
 done
 [ -n "$requested" ] || exit 0

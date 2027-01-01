@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Starts the Windows, macOS, iOS and Linux builds of the commit release.yml has taken up.
+"""Starts the Windows, macOS, iOS and Linux builds of a commit that passed the release gate.
 
 A push creates a run of release-desktop.yml as well, whose jobs are all skipped the first
-time. release.yml runs this once it is under way for that commit, and it runs that run again:
-now the jobs do build. So only commits whose tests run get desktop packages, they queue among
-themselves (the newest waits, the one that builds is left alone), and the next commit's tests
-do not wait for them. A run that is run again keeps the event, the commit and the ref of its
-push.
+time. Once release.yml has written `release-gate` for the commit it runs this, and this runs
+that run again: now the jobs do build. So only commits whose packages may go out are built,
+they queue among themselves (the newest waits, the one that builds is left alone), and the next
+commit's tests do not wait for them. A run that is run again keeps the event, the commit and
+the ref of its push. A release that someone asks for does not come this way: it builds at once.
 
-Nothing is started when no change since the last commit that was built goes into those
-packages: only tests, say. A run of release.yml can stand for several pushes (a waiting one is
-replaced by the next), so it is everything since then that counts, not this push alone. Any
-doubt about it builds.
+Nothing is started when no change since the last commit whose packages went out belongs in
+them: only tests, say. Not since the last push, nor since the last commit that was built: a
+change whose own commit published nothing still has to get into some package. Any doubt builds.
 
-Whatever goes wrong is an error on the run and no reason to stop the tests: exit code 0.
+Exit code 1 when the builds were wanted and not started. The gate is written by then, so this
+only turns the job red: run it again.
 
 Environment: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF_NAME, GH_TOKEN (gh, actions: write).
 Tests: tool/release_desktop_start_test.py; the list is held against what release-desktop.yml
@@ -98,8 +98,8 @@ DESKTOP_INPUTS = [
     "!fushi/tool/dist_test.dart",
     "!fushi/tool/test_flow/hosted_queue.dart",
 ]
-# How long the run of the push may take to appear and to skip its jobs.
-WAIT_SECONDS = 180
+# The run of the push is as old as the one this is part of: no more than a late answer.
+WAIT_SECONDS = 60
 POLL_SECONDS = 5
 # One compare answer lists this many files at most.
 COMPARE_FILES = 300
@@ -128,17 +128,25 @@ def pushes(api: Api, repo: str, branch: str) -> List[Dict[str, Any]]:
                   key=lambda r: r["id"], reverse=True)
 
 
-def started(run: Dict[str, Any]) -> bool:
-    """It builds, waits to build, or has built to an end."""
-    if run["status"] != "completed":
-        return run["run_attempt"] > 1
-    return run["conclusion"] in ("success", "failure", "timed_out")
+def building(run: Dict[str, Any]) -> bool:
+    return run["status"] != "completed" and run["run_attempt"] > 1
+
+
+def shipped(api: Api, repo: str, run: Dict[str, Any]) -> bool:
+    """Every platform was built and `publish` ran, which it does for a commit with the gate only.
+
+    The run alone does not say so: on a push without the gate it ends green and publishes nothing.
+    """
+    if run["status"] != "completed" or run["conclusion"] != "success":
+        return False
+    jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    return any(j["name"] == "publish" and j["conclusion"] == "success" for j in jobs)
 
 
 def due(api: Api, repo: str, sha: str, earlier: List[Dict[str, Any]]) -> bool:
-    base = next((r["head_sha"] for r in earlier if started(r)), None)
+    base = next((r["head_sha"] for r in earlier if shipped(api, repo, r)), None)
     if base is None:
-        print("no recent push built the desktop packages")
+        print("no recent push published desktop packages")
         return True
     change = api(f"repos/{repo}/compare/{base}...{sha}?per_page=1")
     files = change["files"]
@@ -151,19 +159,24 @@ def due(api: Api, repo: str, sha: str, earlier: List[Dict[str, Any]]) -> bool:
     return hit is not None
 
 
-def start(api: Api, rerun: Callable[[str], Any], repo: str, branch: str, sha: str,
+def launch(repo: str, run: Dict[str, Any]) -> None:
+    """The one place that knows how the builds of a push are started."""
+    gh_api(f"repos/{repo}/actions/runs/{run['id']}/rerun", "POST")
+
+
+def start(api: Api, go: Callable[[str, Dict[str, Any]], None], repo: str, branch: str, sha: str,
           clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> bool:
     """True when this started the builds of [sha]."""
     deadline = clock() + WAIT_SECONDS
     while True:
         runs = pushes(api, repo, branch)
         mine = next((r for r in runs if r["head_sha"] == sha), None)
-        if mine is not None and (started(mine) or mine["status"] == "completed"):
+        if mine is not None and (mine["status"] == "completed" or building(mine)):
             break
         if clock() >= deadline:
             raise RuntimeError("the run of this push " + ("does not end" if mine else "did not appear"))
         sleep(POLL_SECONDS)
-    if started(mine) and mine["conclusion"] in (None, "success"):
+    if building(mine) or shipped(api, repo, mine):
         print(f"run {mine['id']} is at it already: {mine['status']}")
         return False
     try:
@@ -172,7 +185,7 @@ def start(api: Api, rerun: Callable[[str], Any], repo: str, branch: str, sha: st
         print(f"cannot tell what changed: {error!r}")
         wanted = True
     if wanted:
-        rerun(f"repos/{repo}/actions/runs/{mine['id']}/rerun")
+        go(repo, mine)
         print(f"started run {mine['id']}")
     return wanted
 
@@ -180,10 +193,11 @@ def start(api: Api, rerun: Callable[[str], Any], repo: str, branch: str, sha: st
 def main() -> int:
     env = os.environ
     try:
-        start(gh_api, lambda path: gh_api(path, "POST"), env["GITHUB_REPOSITORY"], env["GITHUB_REF_NAME"], env["GITHUB_SHA"])
+        start(gh_api, launch, env["GITHUB_REPOSITORY"], env["GITHUB_REF_NAME"], env["GITHUB_SHA"])
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         said = (getattr(error, "stderr", None) or b"").decode("utf-8", "replace").strip()
         print(f"::error title=Desktop builds::not started for {env.get('GITHUB_SHA')}: {error!r} {said}")
+        return 1
     return 0
 
 

@@ -52,9 +52,8 @@ void main() {
     expect(workflow, contains('actions: write'));
     // 进了发布组必然被 pending 住。自己的组只让排队中的旧一次被新一次取代。
     expect(workflow, isNot(contains('fushi-release-')));
+    // 桌面那轮过了发包门才开始编，再年轻也不撤。
     expect(workflow, matches(r'\n +WORKFLOWS: release\.yml\n'));
-    // 桌面按自己的时间判会误判：它常是重开的第二次，或先排了很久的机器。
-    expect(workflow, contains('FOLLOWERS: release-desktop.yml'));
     expect(workflow, contains("SUPERSEDE_WINDOW_MINUTES: '8'"));
     expect(workflow, contains("SUPERSEDE_MAX_ELAPSED_MINUTES: '10'"));
     expect(workflow, contains("SUPERSEDE_MAX_GAP_MINUTES: '30'"));
@@ -126,20 +125,11 @@ void main() {
     tearDown(() => tmp.deleteSync(recursive: true));
 
     /// 现在 12:00。run 1 占着组、11:58 起第一个 job；run 2 是最新 push。返回是否取消了 run 1。
-    bool cancels({
-      required String finished,
-      String newSha = 'new',
-      bool followed = false,
-    }) {
+    bool cancels({required String finished, String newSha = 'new'}) {
       File('${tmp.path}/log').writeAsStringSync('');
       File('${tmp.path}/gh').writeAsStringSync('''
 #!/usr/bin/env bash
 case "\$*" in
-  *"workflows/desktop.yml/"*"status=in_progress"*)
-    printf '11\\told\\tdevelop\\tpush\\tin_progress\\t2026-12-31T11:00:00Z\\n'
-    printf '12\\tolder\\tdevelop\\tpush\\tin_progress\\t2026-12-31T11:00:00Z\\n'
-    printf '13\\told\\tdevelop\\tworkflow_dispatch\\tin_progress\\t2026-12-31T11:00:00Z\\n' ;;
-  *"workflows/desktop.yml/"*) ;;
   *"-X POST"*) echo "\$*" >> "\$(dirname "\$0")/log" ;;
   *"status=completed"*) printf '%b' '$finished' ;;
   *"status=pending"*) printf '2\\tnew\\tdevelop\\tpush\\tpending\\t2026-12-31T11:59:00Z\\n' ;;
@@ -164,7 +154,6 @@ esac
           'HEAD_SHA': newSha,
           'BRANCH': 'develop',
           'WORKFLOWS': 'release.yml',
-          if (followed) 'FOLLOWERS': 'desktop.yml',
           'SUPERSEDE_NOW': '2026-12-31T12:00:00Z',
           'SUPERSEDE_WAIT_FOR_RUN_SECONDS': '0',
           'SUPERSEDE_FORCE_AFTER_SECONDS': '0',
@@ -181,22 +170,6 @@ esac
 
     test('刚有一轮跑完：年轻的旧 run 让位给最新提交', () {
       expect(cancels(finished: done('2026-12-31T11:45:00Z')), isTrue);
-    });
-    test('同一提交的桌面 push 轮跟着撤，别的提交和手动发版不动', () {
-      final String log = '${tmp.path}/log';
-      expect(
-        cancels(finished: done('2026-12-31T11:45:00Z'), followed: true),
-        isTrue,
-      );
-      expect(
-        RegExp(
-          r'runs/(\d+)/cancel',
-        ).allMatches(File(log).readAsStringSync()).map((RegExpMatch m) => m[1]),
-        <String>['1', '11'],
-      );
-      // 没撤 release.yml，就不碰桌面的。
-      cancels(finished: '', followed: true);
-      expect(File(log).readAsStringSync(), isEmpty);
     });
     test('超过 30 分钟没有一轮跑完：谁占着组谁跑到底', () {
       expect(cancels(finished: done('2026-12-31T11:29:00Z')), isFalse);

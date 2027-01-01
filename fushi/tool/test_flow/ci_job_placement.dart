@@ -191,7 +191,7 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
   'release.yml/publish-android': CiPlacement.hosted(CiHosted.publish, '发布 APK'),
   'release.yml/mark-publishable': CiPlacement.hosted(
     CiHosted.publish,
-    '写 release-gate',
+    '写 release-gate，再开桌面构建',
   ),
   'release.yml/publish-settings-catalog': CiPlacement.hosted(
     CiHosted.publish,

@@ -143,7 +143,7 @@ void main() {
     );
   });
 
-  test('桌面 push 那轮第一次什么都不做，release.yml 开跑后才由它重跑起来', () {
+  test('桌面 push 那轮第一次什么都不做，过了发包门才由 release.yml 重跑起来', () {
     (workflowYaml(desktopWorkflow)['jobs'] as YamlMap).forEach((
       dynamic job,
       dynamic body,
@@ -161,14 +161,24 @@ void main() {
         r"${{ github.event_name == 'push' && github.run_attempt == 1 && format('-{0}', github.sha) || '' }}",
       ),
     );
-    final YamlMap starter =
-        (workflowYaml(androidWorkflow)['jobs'] as YamlMap)['host-test-libs']
-            as YamlMap;
-    expect(starter['permissions']['actions'], 'write');
-    final YamlMap step = workflowSteps(androidWorkflow, 'host-test-libs')
-        .singleWhere(
-          (YamlMap s) => s['run'] == 'python3 tool/release_desktop_start.py',
-        );
-    expect(step['if'], contains("github.event_name == 'push'"));
+    // 写门在前：桌面开不起来只红这个 job，不影响门。会编译的 job 拿不到能开它的 token。
+    final List<YamlMap> steps = workflowSteps(
+      androidWorkflow,
+      'mark-publishable',
+    );
+    expect(steps.first['run'], contains('context=release-gate'));
+    expect(steps.last['run'], 'python3 tool/release_desktop_start.py');
+    expect(steps.last['if'], contains("github.event_name == 'push'"));
+    expect(steps.last['continue-on-error'], isNull);
+    final YamlMap jobs = workflowYaml(androidWorkflow)['jobs'] as YamlMap;
+    expect(jobs['mark-publishable']['permissions']['actions'], 'write');
+    for (final String job in <String>['build', 'host-test-libs', 'tests']) {
+      final Object? permissions = (jobs[job] as YamlMap)['permissions'];
+      expect(
+        permissions is YamlMap ? permissions['actions'] : permissions,
+        isNot(anyOf('write', 'write-all')),
+        reason: '$job 会编译、跑第三方构建脚本',
+      );
+    }
   });
 }

@@ -65,8 +65,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
           WORKFLOWS: release.yml
-          # 桌面那轮自己不判年龄，同一提交的 release.yml 被撤时跟着撤。
-          FOLLOWERS: release-desktop.yml
+          # 不判 release-desktop.yml：它过了发包门才开始编，撤了那个提交就没有包可发。
           SUPERSEDE_WINDOW_MINUTES: '8'
           SUPERSEDE_MAX_ELAPSED_MINUTES: '10'
           SUPERSEDE_MAX_GAP_MINUTES: '30'

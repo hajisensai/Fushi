@@ -116,7 +116,13 @@ Future<_Pick> _pick({
     i < line.length && i < first + kCloudReleaseLook && quick == null;
     i++
   ) {
-    states.add(await stateOf(line[i]));
+    try {
+      states.add(await stateOf(line[i]));
+    } on Object {
+      // Past the choice this only looks for a hint; a release is not worth it.
+      if (at == null) rethrow;
+      break;
+    }
     if (states.last.gate != 'red') at ??= i;
     if (states.last.gate == 'passed' && states.last.packages.isEmpty) quick = i;
   }
