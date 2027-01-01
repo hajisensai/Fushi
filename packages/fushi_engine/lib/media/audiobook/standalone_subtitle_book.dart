@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/keyed_serial.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_chapter_probe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 import 'package:fushi_engine/epub/book_import_landing.dart';
@@ -437,6 +438,8 @@ Future<EpubBookRow?> generatedSubtitleBodyRow(
 /// 字幕、重新下载、互联收包重建都经本函数，迁移只有这一个入口。迁移失败只记日志，正文
 /// 照常算重建成功（锚点留在旧坐标，与没有迁移时一样）。
 ///
+/// 同一本书的重建逐趟排队（[_bodyRebuilds]），后到的一趟看到的旧正文是前一趟写好的那份。
+///
 /// 正文语言沿用这本字幕书已定的语言（`SrtBooks.language`：导入时定的或用户在卡菜单里
 /// 改过的；没有时退 [row] 的语言列），新正文的 `dc:language` / `lang` 与它一致；重建不改
 /// 语言列。
@@ -446,6 +449,31 @@ Future<bool> rebuildGeneratedSubtitleBody({
   required String uid,
   required String title,
   String? author,
+  required List<AudioCue> cues,
+  required List<String> audioPaths,
+}) => _bodyRebuilds.run(
+  row.uid.isEmpty ? row.bookKey : row.uid,
+  () => _rebuildGeneratedSubtitleBody(
+    db: db,
+    row: row,
+    uid: uid,
+    title: title,
+    author: author,
+    cues: cues,
+    audioPaths: audioPaths,
+  ),
+);
+
+/// 「读旧正文 → 原子替换 → 按旧正文迁锚点」中间不能插进同一本书的另一趟：两趟都拿同一份
+/// 旧正文迁，锚点会被搬两次，落到别的句子上（BUG-7063）。
+final KeyedSerial<String> _bodyRebuilds = KeyedSerial<String>();
+
+Future<bool> _rebuildGeneratedSubtitleBody({
+  required FushiDatabase db,
+  required EpubBookRow row,
+  required String uid,
+  required String title,
+  required String? author,
   required List<AudioCue> cues,
   required List<String> audioPaths,
 }) async {
