@@ -281,6 +281,7 @@
   "popup_toc_source_anchors": "Cấu trúc có sẵn",
   "popup_toc_source_layout": "Suy ra từ bố cục",
   "popup_toc_source_tags": "Thẻ từ điển",
+  "popup_webview_unavailable": "Can't show this entry: the system couldn't create the web view. Update your graphics driver and Microsoft Edge WebView2 Runtime, then restart the app.",
   "popup_wheel_speed": "Tốc độ cuộn popup",
   "popup_wheel_speed_hint": "Tốc độ cuộn chuột cho popup từ điển (cũng áp dụng cho tiện ích mở rộng trình duyệt).",
   "popup_window_drag": "Drag to move this window",

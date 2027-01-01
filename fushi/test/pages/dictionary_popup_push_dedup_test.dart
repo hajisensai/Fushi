@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 // ignore: depend_on_referenced_packages  — 测试桩需直接实现该平台接口（flutter_inappwebview 的传递依赖）
 import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    show InAppWebView, InAppWebViewController;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -12,6 +14,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
+    show kReaderWebViewCreationFailedSentinel;
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
@@ -86,6 +90,84 @@ void main() {
 
   // 归还套件级哑桩（flutter_test_config 装的），不让本文件的记录桩泄漏语义。
   tearDownAll(installFakeInAppWebViewPlatform);
+
+  testWidgets('BUG-7076：平台视图建不起来时就地说明原因，并放行挂起的弹窗层', (
+    WidgetTester tester,
+  ) async {
+    final PushDedupAppModel model = PushDedupAppModel();
+    await ensureMemoryDictionaries(model, tester: tester);
+    wireTempAppDirectory(model);
+    int revealed = 0;
+    final AppPopupBridgeHost host = AppPopupBridgeHost(
+      shortcutRouting: DictionaryPopupShortcutRouting.webView,
+      mining: null,
+      favorites: null,
+      selection: null,
+      sentences: null,
+      input: null,
+      reading: null,
+      browse: null,
+      crossAppAudio: null,
+      layout: PopupLayoutBridge(
+        onRendered: null,
+        onRenderError: () => revealed++,
+        onTapOutside: null,
+        onScrolledToBottom: null,
+        forwardScrollToHost: false,
+        onTopPullReleased: null,
+        onSideSwipeReleased: null,
+        onContentMetrics: null,
+      ),
+    );
+    Future<void> mount(DictionarySearchResult result) async {
+      await tester.pumpWidget(
+        wrapPopup(
+          appModel: model,
+          popup: DictionaryPopupWebView(result: result, host: host),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await mount(makeResult('語'));
+    final InAppWebView webView = tester.widget<InAppWebView>(
+      find.byType(InAppWebView),
+    );
+    webView.platform.params.onReceivedError!(
+      InAppWebViewController.fromPlatform(
+        platform: _RecordingPlatformController(harness),
+      ),
+      WebResourceRequest(url: WebUri('about:blank')),
+      WebResourceError(
+        type: WebResourceErrorType.UNKNOWN,
+        description:
+            '$kReaderWebViewCreationFailedSentinel: Graphics Context is not valid!',
+      ),
+    );
+    await tester.pump();
+    expect(revealed, 1);
+    expect(find.byType(InAppWebView), findsNothing);
+    expect(
+      find.textContaining(t.popup_webview_unavailable, findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Graphics Context is not valid!', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        kReaderWebViewCreationFailedSentinel,
+        findRichText: true,
+      ),
+      findsNothing,
+    );
+
+    // 下一次查词重新创建。
+    await mount(makeResult('猫'));
+    expect(find.byType(InAppWebView), findsOneWidget);
+  });
 
   testWidgets('清单全注册，热槽只在实际能力改变时刷新按钮和能力表', (WidgetTester tester) async {
     final PushDedupAppModel model = PushDedupAppModel();

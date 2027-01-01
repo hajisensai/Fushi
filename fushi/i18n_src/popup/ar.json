@@ -281,6 +281,7 @@
   "popup_toc_source_anchors": "بنية مدمجة",
   "popup_toc_source_layout": "مستنتج من التخطيط",
   "popup_toc_source_tags": "وسوم القاموس",
+  "popup_webview_unavailable": "Can't show this entry: the system couldn't create the web view. Update your graphics driver and Microsoft Edge WebView2 Runtime, then restart the app.",
   "popup_wheel_speed": "سرعة التمرير في النافذة المنبثقة",
   "popup_wheel_speed_hint": "سرعة تمرير عجلة الماوس في نافذة القاموس المنبثقة (ينطبق أيضاً على إضافة المتصفح).",
   "popup_window_drag": "Drag to move this window",
