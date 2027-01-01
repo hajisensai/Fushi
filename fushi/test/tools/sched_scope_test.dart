@@ -24,6 +24,7 @@ void main() {
     String? toolDir = r'D:\wt\fushi\tool',
     SchedReleased? released,
     SchedReleased? deployed,
+    List<SchedReleased> formerly = const <SchedReleased>[],
     String mine = 'h-mine',
   }) => schedScope(
     environment: env,
@@ -32,6 +33,7 @@ void main() {
       if (released != null) (record: released, toolDir: toolDir),
       if (deployed != null) (record: deployed, toolDir: '/deployed'),
     ],
+    formerly: (String _) => formerly,
     behaviourHash: (String _) => mine,
   );
 
@@ -70,6 +72,113 @@ void main() {
       isNot(a),
       reason: 'each checkout its own',
     );
+  });
+
+  test('a checkout that develop has left behind is a client of the shared '
+      'scheduler, whatever changed there since: another generation, or the '
+      'same one with other behaviour (2027-01-01: seven private schedulers in '
+      'an hour)', () {
+    const SchedReleased mine = (
+      generation: kSchedGeneration,
+      behaviourHash: 'h-mine',
+    );
+    for (final SchedReleased now in <SchedReleased>[
+      (generation: kSchedGeneration, behaviourHash: 'h-develop'),
+      (generation: kSchedGeneration + 1, behaviourHash: 'h-develop'),
+    ]) {
+      final SchedScope s = scope(
+        released: now,
+        formerly: <SchedReleased>[
+          now,
+          mine,
+          (generation: kSchedGeneration - 1, behaviourHash: 'h-old'),
+        ],
+      );
+      expect(
+        (s.shared, s.leads),
+        (true, false),
+        reason: 'served by the released one, never in its place',
+      );
+      expect(s.stateDir.path, '$heavy/sched');
+      expect(s.why, contains('since then followed by'));
+    }
+    // Its own changes were never released, whatever number they took.
+    final SchedScope own = scope(
+      released: (generation: kSchedGeneration + 1, behaviourHash: 'h-develop'),
+      formerly: <SchedReleased>[
+        (generation: kSchedGeneration, behaviourHash: 'h-other'),
+      ],
+    );
+    expect(own.shared, isFalse);
+    expect(own.why, contains('git merge origin/develop'));
+  });
+
+  test('what was released is read from the history of origin/develop: this '
+      'repository\'s own, and as git prints it', () {
+    expect(
+      schedReleasedOfLog('''
+diff --git a/x/sched_generation.json b/x/sched_generation.json
+index 1..2 100644
+--- a/x/sched_generation.json
++++ b/x/sched_generation.json
+@@ -1,4 +1,4 @@
+ {
+   "generation": 7,
+-  "behaviourHash": "b"
++  "behaviourHash": "c"
+ }
+diff --git a/x/sched_generation.json b/x/sched_generation.json
+new file mode 100644
+--- /dev/null
++++ b/x/sched_generation.json
+@@ -0,0 +1,4 @@
++{
++  "generation": 6,
++  "behaviourHash": "a"
++}
+'''),
+      <SchedReleased>[
+        (generation: 7, behaviourHash: 'c'),
+        (generation: 6, behaviourHash: 'a'),
+      ],
+    );
+    final Directory repo = Directory.systemTemp.createTempSync('sched-was-');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final Map<String, String> env = <String, String>{
+      for (final MapEntry<String, String> e in Platform.environment.entries)
+        if (!e.key.startsWith('GIT_')) e.key: e.value,
+    };
+    void git(List<String> args) {
+      final ProcessResult r = Process.runSync(
+        'git',
+        <String>['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        workingDirectory: repo.path,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+
+    git(<String>['init', '-q', '-b', 'develop']);
+    final File record = File('${repo.path}/tool/$kSchedGenerationFile')
+      ..parent.createSync(recursive: true);
+    for (final (int g, String h) in <(int, String)>[
+      (6, 'a'),
+      (7, 'b'),
+      (7, 'c'),
+    ]) {
+      record.writeAsStringSync(
+        '{\n  "generation": $g,\n  "behaviourHash": "$h"\n}\n',
+      );
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-q', '-m', h]);
+    }
+    git(<String>['update-ref', 'refs/remotes/origin/develop', 'HEAD']);
+    expect(schedFormerlyReleased('${repo.path}/tool'), <SchedReleased>[
+      (generation: 7, behaviourHash: 'c'),
+      (generation: 7, behaviourHash: 'b'),
+      (generation: 6, behaviourHash: 'a'),
+    ]);
   });
 
   test(

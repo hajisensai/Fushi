@@ -2770,6 +2770,11 @@ class SchedDaemon {
       compile: _compileOf(r.kind, r.work),
     );
     if (j.projectRoot != null) _mayUploadGuest(j);
+    if (s.delegated && s.generation < kSchedGeneration) {
+      _send(j, 'note', <String, Object?>{
+        'text': schedBehindNote(s.generation),
+      });
+    }
     _admit(s, j);
     _expectNodes();
     final SchedSnapshot? snap = j.snapshot;
