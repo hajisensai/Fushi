@@ -107,6 +107,8 @@ const List<String> _srsEntries = <String>[
   'card_creation.srs.note_type',
   // 反馈 Rl00Di264R：复习目标的「后台制卡」。
   'card_creation.srs.background_mining',
+  // 复习自己的「制卡后自动按词频重排新卡」，与 Anki 的开关互相独立。
+  'card_creation.srs.auto_reposition',
 ];
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
@@ -198,7 +200,7 @@ void main() {
     // 卡型：两种挖词目标都生效（复习按内置 / 自建类型的开关字段设）。它是 schema 声明项
     // （cardCreationCardTypeItem），不是正文搜索条目，按分组里的项判可见。
     expect(navVisible(ctx, 'card_creation.anki.card_type'), isTrue);
-    // 复习没有「制卡后自动重排」：出卡直接按卡上的词频名次排（牌组「新卡顺序」）。
+    // Anki 的「制卡后自动重排」不管复习的卡：复习有自己的开关（_srsEntries 里的 auto_reposition）。
     expect(entry('card_creation.anki.reposition_auto').isVisible(ctx), isFalse);
     expect(navVisible(ctx, 'card_creation.media.open'), isTrue);
 

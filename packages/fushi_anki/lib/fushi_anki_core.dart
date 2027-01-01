@@ -37,6 +37,7 @@ export 'src/frequency_rank_field.dart';
 export 'src/lapis_blocks.dart';
 export 'src/lapis_note_type.dart';
 export 'src/lapis_preset.dart';
+export 'src/new_card_reposition_target.dart';
 export 'src/note_type_preset.dart';
 export 'src/senren_preset.dart';
 export 'src/note_type_default_mappings.dart';

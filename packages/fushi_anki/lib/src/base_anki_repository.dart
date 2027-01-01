@@ -22,6 +22,7 @@ import 'mined_note_meta.dart';
 import 'mined_note_overwrite.dart';
 import 'mining_field_mappings.dart';
 import 'mining_request_overrides.dart';
+import 'new_card_reposition_target.dart';
 
 export 'anki_settings_store.dart';
 export 'anki_note_composer.dart'
@@ -36,7 +37,9 @@ export 'anki_note_composer.dart'
         isAnkiInlineVideoCover,
         synchronizedVideoReplayHtml;
 
-abstract class BaseAnkiRepository with AnkiNoteComposer {
+abstract class BaseAnkiRepository
+    with AnkiNoteComposer
+    implements NewCardRepositionTarget {
   /// [settingsStore] 为 null 时用进程（isolate）级装配点 [defaultSettingsStore]。
   BaseAnkiRepository({AnkiSettingsStore? settingsStore})
     : _settingsStore = settingsStore;
@@ -899,6 +902,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   ///
   /// 这是**静态**能力（后端类型）。后端类型支持、但连着的那一端此刻能不能真写，
   /// 由 [probeDeckReposition] 探测。
+  @override
   bool get supportsDeckReposition => false;
 
   /// 探测重排此刻真能不能用（一次网络往返的后端会真问一次）。
@@ -909,17 +913,23 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// 默认 = 静态能力 [supportsDeckReposition]。AnkiConnect 覆盖成问
   /// `api.describe` 有没有原生 `scheduling.repositionNewCards`：新版 AnkiConnect
   /// 不再允许直接写 `due`，没有原生接口就不能重排。
+  @override
   Future<bool> probeDeckReposition() async => supportsDeckReposition;
 
-  /// 制卡后要不要自动重排新卡（「制卡后自动按词频重排」开关与调度器只对它为 true 的后端生效）。
+  @override
+  bool get repositionCanOverwriteProgress => true;
+
+  /// 制卡后要不要由仓库装饰链自动重排新卡（[AnkiSettings.autoRepositionEnabled] 与
+  /// `AutoRepositionAnkiRepository` 只对它为 true 的后端生效）。
   ///
   /// 缺省 = 能重排就要：Anki 出卡只看队列位置，新卡按词频出只能事后改写位置。Fushi 复习
-  /// 覆盖成 false——它出卡时直接按卡上的词频名次排（牌组「新卡顺序」），不需要事后改写。
+  /// 覆盖成 false——它有自己的开关（偏好 `srs_auto_reposition`），挂在复习笔记的写入执行方上。
   bool get supportsAutoReposition => supportsDeckReposition;
 
   /// 列出 [deckName]（含子卡组、排除筛选牌组）里的全部**新卡**。
   /// 默认实现 = 不支持，抛 [UnsupportedError]；调用前先看
   /// [supportsDeckReposition]。
+  @override
   Future<List<AnkiCardInfo>> listNewCards(String deckName) async =>
       throw UnsupportedError('This Anki backend cannot list deck cards.');
 
@@ -927,6 +937,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   ///
   /// 默认取 [listNewCards] 的 id；读字段代价高的后端（Fushi 复习要物化笔记）覆盖成
   /// 只读卡片 id 的轻查询——写回前的重校验不需要字段，不该再把整个牌组读一遍。
+  @override
   Future<Set<int>> newCardIdsIn(String deckName) async => <int>{
     for (final AnkiCardInfo c in await listNewCards(deckName)) c.cardId,
   };
@@ -936,11 +947,13 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// 默认 = 从 1 起连续编号，与 Anki 自己的「重新定位」一致（AnkiConnect 走这条）。
   /// 后端可以覆盖成「只移动必须移动的卡」的稀疏方案（Fushi 复习：位置只是排序键、
   /// 每改一张卡就是一条要同步的修改记录）。
+  @override
   List<int> assignNewCardPositions(List<AnkiCardInfo> ordered) => <int>[
     for (int i = 0; i < ordered.length; i++) i + 1,
   ];
 
   /// 批量写回新卡位置。默认实现 = 不支持。
+  @override
   Future<AnkiCardDueWriteResult> setNewCardPositions(
     List<AnkiCardDueUpdate> updates,
   ) async =>

@@ -879,14 +879,27 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
       ((String, String) d) => d.$1 == choices.resolved.deckId,
     );
     return <Widget>[
-      // 没有「制卡后自动重排」：复习出卡直接按卡上的词频名次排（牌组设置「新卡顺序」），
-      // 手动重排只为「按位置」的牌组与没有名次的卡写位置。
       SettingsSearchTarget(
         id: 'card_creation.anki.reposition',
         child: _buildDeckRepositionRow(
           vm,
           decks: decks,
           initialDeckId: initial < 0 ? null : initial,
+        ),
+      ),
+      // 复习自己的自动重排（与 Anki 的开关互相独立）：只对「新卡顺序 = 按位置」的牌组起作用。
+      SettingsSearchTarget(
+        id: 'card_creation.srs.auto_reposition',
+        child: AdaptiveSettingsSwitchRow(
+          icon: FushiIcons.sync,
+          showIcon: true,
+          title: t.srs_auto_reposition_title,
+          subtitle: t.srs_auto_reposition_hint,
+          value: _prefs.srsAutoReposition,
+          onChanged: (bool v) async {
+            await _prefs.setSrsAutoReposition(value: v);
+            if (mounted) setState(() {});
+          },
         ),
       ),
     ];

@@ -149,6 +149,16 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
           c.prefs.setSrsMiningBackground(value: v),
       requiresModules: const <ModuleId>[ModuleId.srs],
     ),
+    // 复习自己的「制卡后自动按词频重排新卡」；Anki 的是 `reposition_auto`，两个开关互不影响。
+    SettingsSwitchItem(
+      id: _id('srs_auto_reposition'),
+      title: t.srs_auto_reposition_title,
+      subtitle: t.srs_auto_reposition_hint,
+      value: (SettingsContext c) => c.prefs.srsAutoReposition,
+      onChanged: (SettingsContext c, bool v) =>
+          c.prefs.setSrsAutoReposition(value: v),
+      requiresModules: const <ModuleId>[ModuleId.srs],
+    ),
   ],
 );
 

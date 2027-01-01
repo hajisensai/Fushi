@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "Some folders couldn't be read: $paths",
   "srs_ankiconnect_hint": "With the review module on, AnkiConnect tools (Yomitan, asbplayer and others) can use http://127.0.0.1:$port as their AnkiConnect address to add cards straight to Fushi review.",
   "srs_ankiconnect_title": "AnkiConnect for Fushi review",
+  "srs_auto_reposition_hint": "Only affects review decks whose new card order is \"By position\". About 30 seconds after the last card is mined, the deck's new cards are reordered by frequency using the same frequency source as \"Reorder new cards by frequency\"; positions you set by hand are overwritten. Separate from Anki's auto-reposition switch.",
+  "srs_auto_reposition_title": "Auto-reorder new cards by frequency after mining",
   "srs_browse_batch_actions": "Actions",
   "srs_browse_bury_toggle": "Bury / unbury",
   "srs_browse_card_type_set": "Set card type",

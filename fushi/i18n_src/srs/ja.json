@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "読み込めなかったフォルダがあります: $paths",
   "srs_ankiconnect_hint": "復習モジュールがオンのとき、AnkiConnect 対応ツール（Yomitan、asbplayer など）は http://127.0.0.1:$port を AnkiConnect のアドレスとして使うと、Fushi の復習に直接カードを追加できます。",
   "srs_ankiconnect_title": "Fushi 復習用 AnkiConnect",
+  "srs_auto_reposition_hint": "新規カードの順序が「位置順」の復習デッキだけが対象です。最後のカード作成から約30秒後に、そのデッキの新規カードを頻度順に並べ替えます。頻度の取得元は手動の並べ替えと同じで、手動で決めた位置は上書きされます。Anki の自動並べ替えとは別の設定です。",
+  "srs_auto_reposition_title": "カード作成後に新規カードを頻度順へ自動で並べ替え",
   "srs_browse_batch_actions": "操作",
   "srs_browse_bury_toggle": "延期 / 延期解除",
   "srs_browse_card_type_set": "カードの種類を設定",

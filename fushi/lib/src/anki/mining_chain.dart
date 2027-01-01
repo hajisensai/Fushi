@@ -64,7 +64,7 @@ enum MiningChainLayer {
   pendingQueue,
 
   /// Fushi 复习层：复习是本机写入，不该因为 Anki 连不上被冻进队列；外面也不套自动
-  /// 重排（复习出卡直接按词频名次排）。
+  /// 重排（复习的自动重排是独立开关，挂在写入执行方上，见 `srs_auto_reposition.dart`）。
   review,
 
   /// 制卡去向选择层（最外，拍板台 pr5045a）：只在本机制卡链、去向待选

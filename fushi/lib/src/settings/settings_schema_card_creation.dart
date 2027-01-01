@@ -244,6 +244,13 @@ SettingsDestination buildCardCreationDestination() {
         hasRevealTarget: true,
       ),
       SettingsBodySearchEntry(
+        id: 'card_creation.srs.auto_reposition',
+        visible: _toReview,
+        title: t.srs_auto_reposition_title,
+        subtitle: t.srs_auto_reposition_hint,
+        hasRevealTarget: true,
+      ),
+      SettingsBodySearchEntry(
         id: 'card_creation.anki.batch_mining',
         visible: _ankiOnly(),
         title: t.anki_batch_mining_title,
@@ -288,7 +295,7 @@ SettingsDestination buildCardCreationDestination() {
         id: 'card_creation.anki.reposition_auto',
         title: t.anki_reposition_auto_title,
         hasRevealTarget: true,
-        // 只有 Anki 目标有：Fushi 复习出卡直接按词频名次排，不需要制卡后改写位置。
+        // 只有 Anki 目标有：Fushi 复习用自己的开关（card_creation.srs.auto_reposition）。
         visible: _ankiOnly(
           (SettingsContext c) =>
               c.ref.watch(ankiViewModelProvider).isConfigured,

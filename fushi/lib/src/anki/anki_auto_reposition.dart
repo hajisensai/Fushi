@@ -10,7 +10,11 @@
 /// 电脑把它当新卡改位置，同步后手机上的学习进度就被覆盖成新卡。刚制的卡只存在于
 /// 本机，改它不会和任何设备冲突。
 ///
-/// 触发点接在 `AutoRepositionAnkiRepository`（`auto_reposition_anki_repository.dart`）
+/// Fushi 复习没有这个冲突（位置是单独一条字段修改记录，不碰复习记录），而且它的卡可以从没排过位置——
+/// 只给新卡写位置反而会让它排到所有没排过的卡前面。所以那一端走整组重排，由
+/// `assignNewCardPositions` 只移动必须移动的卡（见 `srs_auto_reposition.dart`）。两边的开关各自独立。
+///
+/// Anki 的触发点接在 `AutoRepositionAnkiRepository`（`auto_reposition_anki_repository.dart`）
 /// 上，它包在 `ankiRepositoryProvider` 最外层，因此查词/阅读器/视频/漫画所有制卡
 /// 入口都自动经过，无需逐个调用点改动。
 library;
@@ -89,10 +93,16 @@ class AnkiAutoRepositionScheduler {
     required AnkiDeckRepositionRunner runner,
     required Future<AnkiSettings> Function() loadSettings,
     AnkiAutoRepositionFailureReporter? onFailure,
+    bool Function(AnkiSettings settings)? isEnabled,
+    Future<bool> Function(String deckName)? includesDeck,
     Duration debounce = kDefaultDebounce,
     int keepSnapshots = AnkiDeckRepositionRunner.kDefaultAutoSnapshots,
   }) : _runner = runner,
        _loadSettings = loadSettings,
+       _isEnabled =
+           isEnabled ??
+           ((AnkiSettings settings) => settings.autoRepositionEnabled),
+       _includesDeck = includesDeck,
        _onFailure = onFailure,
        _debounce = debounce,
        _keepSnapshots = keepSnapshots;
@@ -104,6 +114,12 @@ class AnkiAutoRepositionScheduler {
   final AnkiDeckRepositionRunner _runner;
   final Future<AnkiSettings> Function() _loadSettings;
   final AnkiAutoRepositionFailureReporter? _onFailure;
+
+  /// 开关（每轮现读）。缺省 = Anki 的 [AnkiSettings.autoRepositionEnabled]；Fushi 复习给自己的偏好。
+  final bool Function(AnkiSettings settings) _isEnabled;
+
+  /// 这个牌组要不要自动重排；null = 都要。
+  final Future<bool> Function(String deckName)? _includesDeck;
   final Duration _debounce;
   final int _keepSnapshots;
 
@@ -121,14 +137,15 @@ class AnkiAutoRepositionScheduler {
   bool get isIdle => _timer == null && !_running && _pending.isEmpty;
 
   /// 制卡成功后调用。[deckName] 是**后端实际落卡**的牌组名，[noteId] 是新卡所属
-  /// note——重排只会写这些 note 的卡。
+  /// note——重排只会写这些 note 的卡。整组重排的那一端（Fushi 复习）用不到它，给 null。
   ///
   /// 这里不查开关也不查后端支持：那两项要读设置（异步），而本方法在制卡的
   /// 返回路径上，必须是同步且极廉价的。真正的判据在 [_flush] 里、防抖窗口
   /// 到期后统一查一次——顺带让「制卡途中把开关关掉」立即生效。
-  void notifyMined(String deckName, int noteId) {
+  void notifyMined(String deckName, int? noteId) {
     if (_disposed || deckName.isEmpty) return;
-    _pending.putIfAbsent(deckName, () => <int>{}).add(noteId);
+    final Set<int> notes = _pending.putIfAbsent(deckName, () => <int>{});
+    if (noteId != null) notes.add(noteId);
     _timer?.cancel();
     _timer = Timer(_debounce, () {
       _timer = null;
@@ -159,7 +176,7 @@ class AnkiAutoRepositionScheduler {
         final AnkiSettings settings = await _loadSettings();
         // 开关与后端支持每轮都重新判：用户可能在防抖窗口里关掉开关，或者
         // 「制卡到已配对设备」把仓库换成了没有卡片级读写的那种。
-        if (!settings.autoRepositionEnabled) return;
+        if (!_isEnabled(settings)) return;
         if (!_runner.isSupported) return;
         final AnkiRepositionRankOptions options =
             AnkiRepositionRankOptions.fromSettings(settings);
@@ -180,12 +197,14 @@ class AnkiAutoRepositionScheduler {
     AnkiRepositionRankOptions options,
   ) async {
     try {
+      if (await _includesDeck?.call(deckName) == false) return;
+      final bool freshOnly = _runner.autoOnlyFreshCards;
       final AnkiRepositionPlan? plan = await _runner.plan(
         deckName: deckName,
         settings: settings,
         options: options,
         shouldCancel: () => _disposed,
-        onlyNoteIds: minedNoteIds,
+        onlyNoteIds: freshOnly ? minedNoteIds : null,
       );
       // plan == null：后端不支持（已在 _flush 里挡过，这里是兜底）。
       if (plan == null) return;
@@ -203,8 +222,9 @@ class AnkiAutoRepositionScheduler {
       // 选择与已装载求交，`fromSettings` 不会），或这个 entry point 的词典引擎
       // 没初始化（`defaultAnkiFrequencyLookup` 返回空）。手动路径有预览给用户
       // 看，自动路径没有，只能在这里挡掉。
-      if (options.source == AnkiRepositionSource.dictionaries &&
-          plan.ranked == 0) {
+      // 整组重排时来源是笔记字段也一样：一张都没有名次，就没有可排的依据。
+      if (plan.ranked == 0 &&
+          (!freshOnly || options.source == AnkiRepositionSource.dictionaries)) {
         return;
       }
 

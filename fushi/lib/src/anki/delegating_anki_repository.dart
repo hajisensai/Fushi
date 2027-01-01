@@ -331,6 +331,10 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   Future<bool> probeDeckReposition() => inner.probeDeckReposition();
 
   @override
+  bool get repositionCanOverwriteProgress =>
+      inner.repositionCanOverwriteProgress;
+
+  @override
   bool get supportsAutoReposition => inner.supportsAutoReposition;
 
   @override

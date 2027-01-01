@@ -50,6 +50,8 @@
   "srs_anki_migrate_unreadable": "تعذرت قراءة بعض المجلدات: $paths",
   "srs_ankiconnect_hint": "مع تشغيل وحدة المراجعة، يمكن لأدوات AnkiConnect (Yomitan وasbplayer وغيرها) استخدام http://127.0.0.1:$port كعنوان AnkiConnect لإضافة البطاقات مباشرة إلى مراجعة Fushi.",
   "srs_ankiconnect_title": "AnkiConnect لمراجعة Fushi",
+  "srs_auto_reposition_hint": "ينطبق فقط على مجموعات المراجعة التي تُرتَّب بطاقاتها الجديدة حسب الموضع. بعد نحو 30 ثانية من إنشاء آخر بطاقة، يُعاد ترتيب البطاقات الجديدة في المجموعة حسب التكرار باستخدام مصدر التكرار نفسه المستخدم في الترتيب اليدوي، وتُستبدل المواضع التي حددتها يدويًا. وهو مستقل عن الإعداد المماثل الخاص بـ Anki.",
+  "srs_auto_reposition_title": "إعادة ترتيب البطاقات الجديدة حسب التكرار تلقائيًا بعد إنشائها",
   "srs_browse_batch_actions": "الإجراءات",
   "srs_browse_bury_toggle": "دفن / إلغاء الدفن",
   "srs_browse_card_type_set": "تعيين نوع البطاقة",
