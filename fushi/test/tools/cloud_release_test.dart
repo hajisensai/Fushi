@@ -32,6 +32,16 @@ class _GitHub {
   final bool silent;
   bool paused;
 
+  /// How many variables come before the switch.
+  int otherVariables = 0;
+
+  /// The notes at the tip of develop; those of the commit are `notes`.
+  String? notesOfDevelop = 'notes';
+
+  /// The runs of the beta: their title, and whether the desktop half is out.
+  String betaTitle = 'Release beta';
+  bool desktopOut = true;
+
   /// GitHub does not create the tag of a release.
   final bool noTag;
 
@@ -110,14 +120,47 @@ class _GitHub {
     }
     if (path == 'contents/docs/release-notes?ref=$tip') {
       return jsonEncode(<Object?>[
-        for (final String n in notes) <String, String>{'name': n},
+        for (final String n in notes)
+          <String, String>{'name': n, 'sha': 'notes'},
       ]);
     }
-    if (path == 'actions/variables?per_page=30') {
+    if (path == 'contents/docs/release-notes?ref=develop') {
+      return jsonEncode(<Object?>[
+        if (notesOfDevelop case final String n)
+          <String, String>{'name': '3.5.0.md', 'sha': n},
+      ]);
+    }
+    if (path.startsWith('actions/variables?per_page=30&page=')) {
+      final int page = int.parse(path.split('=').last);
+      final List<Object?> all = <Object?>[
+        for (int i = 0; i < otherVariables; i++)
+          <String, String>{'name': 'V$i', 'value': 'true'},
+        if (paused)
+          <String, String>{'name': kPauseDebugVariable, 'value': 'true'},
+      ];
       return jsonEncode(<String, Object?>{
-        'variables': <Object?>[
-          if (paused)
-            <String, String>{'name': kPauseDebugVariable, 'value': 'true'},
+        'variables': all.skip((page - 1) * 30).take(30).toList(),
+      });
+    }
+    if (path.contains('&head_sha=')) {
+      return jsonEncode(<String, Object?>{
+        'workflow_runs': <Object?>[
+          <String, Object?>{
+            'id': path.contains('/release.yml/') ? 7 : 8,
+            'head_sha': tip,
+            'display_title': betaTitle,
+          },
+        ],
+      });
+    }
+    if (RegExp(r'^actions/runs/\d+/jobs').hasMatch(path)) {
+      final bool android = path.contains('/7/');
+      return jsonEncode(<String, Object?>{
+        'jobs': <Object?>[
+          <String, String>{
+            'name': android ? 'publish-android' : 'publish',
+            'conclusion': android || desktopOut ? 'success' : 'failure',
+          },
         ],
       });
     }
@@ -263,6 +306,58 @@ void main() {
       expect(github.switched, isEmpty);
     });
 
+    test('只发成一半的测试版不算试用过：不发，要求点名', () async {
+      final _Develop develop = _Develop(const <int, CloudReleaseState>{});
+      final _GitHub half = after(<Object?>[
+        _tag('v3.5.0-beta.90', 3),
+        _tag('v3.5.0-beta.100', 4),
+      ])..desktopOut = false;
+      final ({String state, String note}) o = await half.ask(
+        'formal',
+        develop: develop,
+      );
+      expect(o.state, 'refused');
+      expect(o.note, contains('release-desktop.yml did not publish it'));
+      expect(half.done, isEmpty);
+      for (final (String title, String state) in <(String, String)>[
+        ('Build Release APK', 'done'),
+        ('Release formal', 'refused'),
+      ]) {
+        final _GitHub github = after(<Object?>[_tag('v3.5.0-beta.100', 4)])
+          ..betaTitle = title;
+        expect((await github.ask('formal', develop: develop)).state, state);
+      }
+    });
+
+    test('develop 上的公告不是那个提交里的：不发，点名的也查', () async {
+      for (final List<String> needs in <List<String>>[
+        <String>[],
+        <String>[_c(4)],
+      ]) {
+        for (final (String? develop, List<String> own, String state)
+            in <(String?, List<String>, String)>[
+              ('other', <String>['3.5.0.md'], 'refused'),
+              ('notes', <String>[], 'refused'),
+              (null, <String>['3.5.0.md'], 'done'),
+            ]) {
+          final _GitHub github = _GitHub(notes: own)
+            ..tip = _c(4)
+            ..notesOfDevelop = develop
+            ..facts.addAll(<String, Object?>{
+              'git/matching-refs/tags/v': <Object?>[_tag('v3.5.0-beta.100', 4)],
+              'git/matching-refs/tags/ship-': const <Object?>[],
+            });
+          final ({String state, String note}) o = await github.ask(
+            'formal',
+            needs: needs,
+            develop: _Develop(const <int, CloudReleaseState>{}),
+          );
+          expect(o.state, state, reason: o.note);
+          if (state == 'refused') expect(o.note, contains('another beta'));
+        }
+      }
+    });
+
     test('那个测试版已经转成正式版，或有更新的正式版：照旧发顶端', () async {
       for (final String formal in <String>['v3.5.0', 'v3.5.1', 'v4.0.0']) {
         final _GitHub github = after(<Object?>[
@@ -294,14 +389,31 @@ void main() {
     });
   });
 
-  test('正式版：已发过的版本、没写公告的版本不开始；测试版不看这两样', () async {
+  test('已发过的版本不开始正式版；没写公告的，测试版和正式版都不开始', () async {
     for (final _GitHub github in <_GitHub>[
       _GitHub(tags: <String>['v3.5.0']),
       _GitHub(notes: <String>['3.4.2.md']),
     ]) {
       expect((await github.ask('formal')).state, 'refused');
       expect(github.done, isEmpty);
-      expect((await github.ask('beta')).state, 'done');
+    }
+    expect((await _GitHub(tags: <String>['v3.5.0']).ask('beta')).state, 'done');
+    final _GitHub bare = _GitHub(notes: <String>['3.4.2.md']);
+    final ({String state, String note}) o = await bare.ask('beta');
+    expect(o.state, 'refused');
+    expect(o.note, contains('docs/release-notes/3.5.0.md'));
+    expect(<Object>[...bare.done, ...bare.switched], isEmpty);
+  });
+
+  test('暂停开关排在第一页之后也看得见，不会把别人设的暂停撤掉', () async {
+    for (final int others in <int>[29, 30, 61]) {
+      final _GitHub github = _GitHub(movesOn: true, paused: true)
+        ..otherVariables = others;
+      await github.ask('beta');
+      expect(github.switched, isEmpty, reason: '$others');
+      final _GitHub off = _GitHub()..otherVariables = others;
+      await off.ask('beta');
+      expect(off.switched, <bool>[true], reason: '$others');
     }
   });
 

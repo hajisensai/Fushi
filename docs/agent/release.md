@@ -55,8 +55,8 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 默认 push 只发 debug 通道；beta/test 和 formal 都必须手动触发。任何 push 触发的 GitHub Release 都必须是 prerelease 且 `make_latest: false`，不得创建或更新 Latest/正式 release。
 
 - debug（push 自动）：`develop` 与 `main` 的 push 走 `.github/workflows/release.yml` 发 Android debug GitHub prerelease，走 `.github/workflows/release-desktop.yml` 发 Windows debug installer、macOS app zip、iOS no-codesign IPA；后者由前者开跑时带起来（2027-01-01 起，见「发版速度与 main 同步」）。两个分支缺一不可：2026-09-03 摘掉过桌面的 `develop`，那批平台的调试包就停更了。Artifact 名称为 `fushi-debug-apk-${{ github.sha }}`，Actions artifact APK 文件名为 `fushi-<version>-<short-sha>-debug.apk`，保留 14 天；Android debug GitHub Release 使用 release-signed debug-channel APK，文件名为 `fushi-<version>-debug.<seq>-<short-sha>-debug.apk`；Windows debug GitHub Release 使用 Inno Setup installer，文件名为 `fushi-<version>-debug.<seq>-windows-setup.exe`；macOS 为 `fushi-<version>-debug.<seq>-macos-arm64.zip`（更新器只吃它），另出同名 `.dmg` 供手动下载安装（挂载后拖进 Applications；未签名的 ad-hoc 包在 dmg 里附 Gatekeeper 放行说明 `打开说明 How to open.txt`）；iOS 为 `fushi-<version>-debug.<seq>-ios.ipa`。Windows/macOS/iOS 都用同一个 `0.x.y-debug.<seq>` 作为 Flutter `--build-name`，保证安装后的 `PackageInfo.version` 能停止同一 debug release 的重复提示/自动安装。GitHub Release 的 git tag 固定为滚动的 `debug-rolling`（TODO-1049，见上「滚动 debug release」）；客户端版本比较用的版本化 tag 仍为 `v<version>-debug.<seq>+<short-sha>`（写进 manifest `tag` 字段）。同一 commit 的 Android/Windows/macOS/iOS 自动 debug 必须落到同一个 GitHub Release（即同一个 `debug-rolling` 滚动 release），且必须是 prerelease / non-Latest；各客户端必须按本平台资产后缀过滤，不能互相吃错平台资产，也不能等 beta/test 或 formal installer。
-- beta/test（手动）：通过 `.github/workflows/release.yml` 或 `.github/workflows/release-desktop.yml` 的 `workflow_dispatch` 选择 `beta`，或手动发布一个勾选 prerelease 且非 Latest 的 GitHub Release。Android 默认 tag 为 `v<version>-beta.<seq>`，产物包含 `fushi-<version>-beta.<seq>-<short-sha>-debug.apk` 与 split ABI release APK `fushi-<version>-beta.<seq>-<abi>.apk`；Windows 产物为 `fushi-<version>-beta.<seq>-windows-setup.exe`；macOS 产物为 `fushi-<version>-beta.<seq>-macos-arm64.zip`；iOS 产物为 `fushi-<version>-beta.<seq>-ios.ipa`。**版本名对所有版本 tag 从 tag 派生**（BUG-1836）：beta 包此前用 pubspec 的裸 `<version>`，导致「运行中代码版本」这条更新落地判据在 beta 通道退化成常量。唯一例外是 iOS 的 `--build-name`——Apple 只接受至多三段非负整数的 `CFBundleShortVersionString`，故传剥掉预发布段的 `apple_build_version_name`；`--dart-define=FUSHI_BUILD_VERSION` 仍注入完整版本名。如需 Android、Windows、macOS、iOS 合并到同一 beta/test Release，两个手动 workflow 使用同一个 `tag_name`；未指定时，同一 commit 上两条 workflow 的默认 `<seq>` 相同，也会合并到同一 Release。
-- formal（手动）：通过手动 GitHub Release 或 `workflow_dispatch` 选择 `formal`。默认 tag 为 `v<version>`；Android 产物包含 debug APK 与 split ABI release APK，Windows 产物为 installer，macOS 为 app zip，iOS 为 no-codesign IPA。formal 是唯一允许成为 Latest 的通道。**`workflow_dispatch` 的 formal / beta 构建完、过了发包门就直接发布**，不等人批准，见下「手动发版」。
+- beta/test（手动）：通过 `.github/workflows/release.yml` 或 `.github/workflows/release-desktop.yml` 的 `workflow_dispatch` 选择 `beta`，或手动发布一个勾选 prerelease 且非 Latest 的 GitHub Release。Android 默认 tag 为 `v<version>-beta.<seq>`，产物为三个 split ABI release APK `fushi-<version>-beta.<seq>-<abi>.apk`；Windows 产物为 `fushi-<version>-beta.<seq>-windows-setup.exe`；macOS 产物为 `fushi-<version>-beta.<seq>-macos-arm64.zip`；iOS 产物为 `fushi-<version>-beta.<seq>-ios.ipa`。**版本名对所有版本 tag 从 tag 派生**（BUG-1836）：beta 包此前用 pubspec 的裸 `<version>`，导致「运行中代码版本」这条更新落地判据在 beta 通道退化成常量。唯一例外是 iOS 的 `--build-name`——Apple 只接受至多三段非负整数的 `CFBundleShortVersionString`，故传剥掉预发布段的 `apple_build_version_name`；`--dart-define=FUSHI_BUILD_VERSION` 仍注入完整版本名。如需 Android、Windows、macOS、iOS 合并到同一 beta/test Release，两个手动 workflow 使用同一个 `tag_name`；未指定时，同一 commit 上两条 workflow 的默认 `<seq>` 相同，也会合并到同一 Release。
+- formal（手动）：通过手动 GitHub Release 或 `workflow_dispatch` 选择 `formal`。默认 tag 为 `v<version>`；Android 产物为三个 split ABI release APK，Windows 产物为 installer，macOS 为 app zip，iOS 为 no-codesign IPA。formal 是唯一允许成为 Latest 的通道。**`workflow_dispatch` 的 formal / beta 构建完、过了发包门就直接发布**，不等人批准，见下「手动发版」。
 - 禁止事项：不要把 push、debug tag、debug APK 或 beta/test workflow 接到 formal/Latest；不要让 push 上传正式 release APK 或发布 formal/Latest；不要把 beta/test 发布成 non-prerelease 或 Latest。
 
 ### 暂停调试版自动发布（2026-11-27）
@@ -210,9 +210,13 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 
 1. **准备发版**：这一版要的需求做完、合进 `develop`，版本号和更新公告就位。
 2. **出测试版，同时暂停调试版**：`fushi-handoff release beta` 两件一起做（手动触发测试版的，自己设[暂停开关](#暂停调试版自动发布2026-11-27)）。调试版通道按发布序号取最新的包、也收测试版，所以暂停后调试版用户全都用上这个测试版；不暂停的话，下一次合并就把他们带走了。
-3. **试用一段时间**：要修的照常合进 `develop`，再发一个测试版；调试版一直停着。
+3. **试用一段时间**：要修的照常合进 `develop`，再发一个测试版；调试版一直停着。触发成功之后测试才红、没发出来的，暂停不会自动撤：修好再发一个测试版，或不发了就 `release resume-debug`。
 4. **用户说没问题，才发正式版**：`fushi-handoff release formal`。不自己判断试用够了。发的就是试用过的那个测试版的提交，各平台的包[直接转正](#编一次转正2027-01-01)，不重新编译；试用期间又合的改动不在里面，要带上就先再发一个测试版。
 5. **用户确认正式版没问题，才恢复调试版**：`fushi-handoff release resume-debug`。正式版刚发出时不自动恢复。
+
+正式版和它转正的那个测试版是同一提交、同一发布序号，更新检查按序号比，所以已经装了那个测试版的人不会收到正式版的更新提示，版本名也停在测试版；两个包内容相同。要不要改，在拍板台 `formal-over-same-beta`。
+
+更新公告跟着提交走：发测试版时 `docs/release-notes/<版本>.md` 就得在那个提交里，缺了拒绝。之后在 `develop` 上又改了公告，正式版也拒绝，不拿旧公告发：再发一个测试版，或点名 `develop` 最新的提交（发的就是没试用过的）。
 
 ### 编一次，转正（2027-01-01）
 
@@ -252,7 +256,7 @@ fushi-handoff release beta                   # 测试版不点名：develop 顶�
 fushi-handoff release formal                 # 正式版不点名：最新那个测试版的提交
 ```
 
-正式版不点名，发的是最新那个还没转正的测试版的提交，结果里列出那之后 `develop` 又合了哪些（不在里面）；没有这样的测试版才是 `develop` 顶端。`develop` 的版本号已经换了、或那个测试版不在 `develop` 上时不猜，拒绝并要求点名。
+正式版不点名，发的是最新那个还没转正的测试版的提交（安卓和桌面两条都发布成功才算，只成一半就拒绝，补完或点名），结果里列出那之后 `develop` 又合了哪些（不在里面）；没有这样的测试版才是 `develop` 顶端。`develop` 的版本号已经换了、或那个测试版不在 `develop` 上时不猜，拒绝并要求点名。
 
 点名时取 `develop` 上包含它们全部、发包门没红的最早一个提交：包都能转正就直接转正，缺就现编。不为了更快往后跳，那样会顺带没要求的改动；后面若有一个已经过门、包也编好的，只在结果里列出它和它会多带的合并，要发它就撤掉这一轮、点名那个提交再触发。最多往后看 20 个提交。结果里写明选了哪个提交、比要求的多带了哪些合并（从同通道上一个版本算起）。PR 没合并、提交不在 `develop` 上、已经随同通道的某个版本发过、看过的全红，都拒绝并说明。
 

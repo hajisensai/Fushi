@@ -99,6 +99,8 @@ void main() {
       File('tool/cloud_release.dart').readAsStringSync(),
       allOf(
         contains("const String _kShip = 'ship-';"),
+        contains("'release.yml': 'publish-android',"),
+        contains("'release-desktop.yml': 'publish',"),
         contains(r"'$_kShip${sha.substring(0, 12)}'"),
       ),
     );

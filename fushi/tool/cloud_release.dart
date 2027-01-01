@@ -33,15 +33,25 @@ Future<bool> _debugPaused(
   String repo,
   Future<String> Function(List<String> args) gh,
 ) async {
-  // A list, not the one by its name: that one is an error when missing.
-  final Object? got = jsonDecode(
-    await gh(<String>['api', 'repos/$repo/actions/variables?per_page=30']),
-  );
-  return ((got! as Map<Object?, Object?>)['variables']! as List<Object?>).any(
-    (Object? v) =>
-        (v! as Map<Object?, Object?>)['name'] == kPauseDebugVariable &&
-        '${(v as Map<Object?, Object?>)['value']}'.toLowerCase() == 'true',
-  );
+  // A list, not the one by its name: that one is an error when missing. GitHub
+  // gives 30 at most at a time.
+  for (int page = 1; ; page++) {
+    final Object? got = jsonDecode(
+      await gh(<String>[
+        'api',
+        'repos/$repo/actions/variables?per_page=30&page=$page',
+      ]),
+    );
+    final List<Object?> some =
+        (got! as Map<Object?, Object?>)['variables']! as List<Object?>;
+    for (final Object? v in some) {
+      if ((v! as Map<Object?, Object?>)['name'] == kPauseDebugVariable) {
+        return '${(v as Map<Object?, Object?>)['value']}'.toLowerCase() ==
+            'true';
+      }
+    }
+    if (some.length < 30) return false;
+  }
 }
 
 Future<void> _pauseDebug(
@@ -56,11 +66,14 @@ Future<void> _pauseDebug(
   '--repo=$repo',
 ]);
 
-/// Android, and the desktop and Apple packages: one release is both.
-const List<String> kCloudReleaseWorkflows = <String>[
-  'release.yml',
-  'release-desktop.yml',
-];
+/// Android, and the desktop and Apple packages: one release is both. Each with
+/// its job that publishes.
+const Map<String, String> _kPublishes = <String, String>{
+  'release.yml': 'publish-android',
+  'release-desktop.yml': 'publish',
+};
+
+final List<String> kCloudReleaseWorkflows = _kPublishes.keys.toList();
 
 /// A pull request number or a commit of the repository.
 final RegExp kCloudReleaseNeed = RegExp(r'^(#?[1-9]\d{0,6}|[0-9a-f]{7,40})$');
@@ -140,6 +153,43 @@ Future<List<_Out>> _released(
 String _brief(String l) =>
     '  ${l.substring(0, 9)} ${l.substring(l.indexOf(' ') + 1)}';
 
+/// The workflows that did not publish a beta of [sha], which has the tag of one.
+/// The tag alone says that one of them did.
+Future<List<String>> _unpublished(
+  String sha,
+  Future<Object?> Function(String path) api,
+) async {
+  Future<bool> published(String workflow) async {
+    final Object? got = await api(
+      'actions/workflows/$workflow/runs'
+      '?event=workflow_dispatch&head_sha=$sha&per_page=30',
+    );
+    for (final Object? r in (got! as Map)['workflow_runs']! as List<Object?>) {
+      // Betas from before the runs had such titles count as well.
+      if ((r! as Map)['head_sha'] != sha ||
+          (r as Map)['display_title'] == 'Release formal') {
+        continue;
+      }
+      final Object? jobs = await api(
+        'actions/runs/${r['id']}/jobs?per_page=100',
+      );
+      if (((jobs! as Map)['jobs']! as List<Object?>).any(
+        (Object? j) =>
+            (j! as Map)['name'] == _kPublishes[workflow] &&
+            (j as Map)['conclusion'] == 'success',
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return <String>[
+    for (final String w in kCloudReleaseWorkflows)
+      if (!await published(w)) w,
+  ];
+}
+
 /// The commit of the newest beta, for the formal release that follows it: that
 /// is what people tried out. Null when a formal release followed it already.
 Future<_Pick?> _tried({
@@ -170,6 +220,16 @@ Future<_Pick?> _tried({
       note:
           'the newest beta is ${beta.tag}, but develop is at $version: name '
           'the commit to release',
+    );
+  }
+  final List<String> missing = await _unpublished(beta.sha, api);
+  if (missing.isNotEmpty) {
+    return (
+      sha: null,
+      note:
+          '${beta.tag} is not out on every platform: ${missing.join(' and ')} '
+          'did not publish it. Finish it (re-run its failed jobs) or name the '
+          'commit to release',
     );
   }
   final CloudReleaseState state = await stateOf!(beta.sha);
@@ -404,16 +464,40 @@ Future<({String state, String note})> cloudRelease({
             'fushi/pubspec.yaml on develop first',
       );
     }
-    final List<Object?> notes =
-        (await api('contents/docs/release-notes?ref=$sha'))! as List<Object?>;
-    if (!notes.any((Object? f) => (f! as Map)['name'] == '$version.md')) {
-      return (
-        state: 'refused',
-        note:
-            'docs/release-notes/$version.md is not in $sha: the notes are '
-            'read when the build starts',
-      );
+  }
+  // The notes are read from the commit that is built, and the formal release
+  // is the commit of a beta: a beta without them would leave it without.
+  final String file = 'docs/release-notes/$version.md';
+  Future<Object?> notesAt(String ref) async {
+    for (final Object? f
+        in (await api('contents/docs/release-notes?ref=$ref'))!
+            as List<Object?>) {
+      if ((f! as Map)['name'] == '$version.md') return (f as Map)['sha'];
     }
+    return null;
+  }
+
+  final Object? notes = await notesAt(sha);
+  final Object? newer = channel == 'formal' && pick != null
+      ? await notesAt('develop')
+      : null;
+  if (newer != null && newer != notes) {
+    return (
+      state: 'refused',
+      note:
+          '$file ${notes == null ? 'is not in' : 'on develop is not the one in'} '
+          '$sha, and a release shows the one it is built from. Release another '
+          'beta and then that one, or name the newest commit of develop to '
+          'release what nobody tried out',
+    );
+  }
+  if (notes == null) {
+    return (
+      state: 'refused',
+      note:
+          '$file is not in $sha: the notes are read when the build starts'
+          '${channel == 'beta' ? ', and the formal release is the commit of this beta' : ''}',
+    );
   }
 
   final Map<String, Set<int>> before = <String, Set<int>>{};
