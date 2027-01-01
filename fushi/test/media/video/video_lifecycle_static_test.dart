@@ -422,7 +422,7 @@ void main() {
         // #3722 video-19：与片源无关的 mpv 配置 / 音量 / 倍速也排在 open 之前。
         // BUG-2691：实参包了一层 _mpvConfigForCurrentSource(...)，锚点用调用头。
         'await applyMpvConfigToPlayer(',
-        'await player.setVolume(initialVolume);',
+        'await player.setVolume(_lastVolume);',
         'await player.setRate(initialSpeed);',
         // BUG-528：open 现随 Media(httpHeaders:) 多行下发，锚点用唯一的 `await player.open(`。
         'await player.open(',

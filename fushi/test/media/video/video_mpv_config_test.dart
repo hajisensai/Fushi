@@ -175,6 +175,10 @@ keep-open=yes
           );
           expect(
             DartSource(src).declarationCode('setVolume'),
+            contains('_applyWantedVolume('),
+          );
+          expect(
+            DartSource(src).declarationCode('_applyWantedVolume'),
             contains('_syncAudioSpdif()'),
           );
           expect(
