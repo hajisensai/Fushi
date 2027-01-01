@@ -552,10 +552,10 @@ class MediaItemActionsHost extends InheritedWidget {
 /// 全应用唯一的条目菜单入口：书 / 漫画 / 有声书 / 视频 / 游戏 / 合集卡的长按、
 /// 右键与键盘 / 手柄长按确认都走这里。
 ///
-/// * Fushi 外观且知道是哪张卡片（[source]，缺省读 [activeContextMenuSource]）→ 卡片抬起、
-///   周围变糊变暗，菜单摆在卡片旁边；长按与右键同一种；
-/// * [anchor] 非空（鼠标右键的全局坐标）→ 在指针处弹右键菜单；
-/// * 否则窄屏（< [kFushiSheetWideBreakpoint]）→ 底部抽屉；
+/// * [anchor] 非空（鼠标右键的全局坐标）→ 右键菜单：Fushi 外观且知道是哪张卡片
+///   （[source]，缺省读 [activeContextMenuSource]）时卡片抬起、周围变糊变暗，菜单摆在
+///   卡片旁边；否则在指针处弹出；
+/// * 否则（长按、键盘、手柄）窄屏（< [kFushiSheetWideBreakpoint]）→ 底部抽屉；
 /// * 否则 → 居中对话框。
 ///
 /// [builder] 返回 [MediaItemDialogPage] / [MediaItemDialogFrame]，三种容器共用
@@ -581,7 +581,10 @@ Future<T?> showMediaItemActions<T>({
           child: child,
         ),
       );
-  final RenderRepaintBoundary? card = source ?? activeContextMenuSource;
+  // 抬起卡片只归右键菜单；长按 / 键盘 / 手柄走下面的抽屉或面板（BUG-7044）。
+  final RenderRepaintBoundary? card = globalAnchor == null
+      ? null
+      : source ?? activeContextMenuSource;
   final PopupRoute<T>? overCard = card == null || !card.attached
       ? null
       : _ItemMenuStyle.of(context).routeOverCard<T>(
@@ -1766,7 +1769,7 @@ class _LiftedItemMenuStyle extends _ItemMenuStyle {
   );
 }
 
-/// 长按 / 右键一张卡片（Fushi 外观；mochi 的 MochiContextMenu，Apache-2.0）：卡片的画面抬到
+/// 右键一张卡片（Fushi 外观；mochi 的 MochiContextMenu，Apache-2.0）：卡片的画面抬到
 /// 遮罩上面、弹到 102%，周围变糊变暗，菜单在它旁边，不盖住它。
 class _LiftedItemMenuRoute<T> extends PopupRoute<T> {
   _LiftedItemMenuRoute({
@@ -1864,6 +1867,7 @@ class _LiftedItemMenuRoute<T> extends PopupRoute<T> {
                   trigger: rect.inflate(_lift),
                   width: _ItemMenuPanel.width,
                   padding: MediaQuery.paddingOf(context) + _margin,
+                  preferWhole: true,
                 ),
                 child: FadeTransition(
                   opacity: fade,
