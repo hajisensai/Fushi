@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T05:19:49Z",
+ "generatedAt": "2027-01-01T05:42:34Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "4feae9bc5f523453bc21f64c4ef102c05940b047",
-  "seq": 42002
+  "sha": "02f3c12049b7a2d6cf0773eae593ded8ef79005b",
+  "seq": 42004
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "4feae9bc5f523453bc21f64c4ef102c05940b047",
-  "headSeq": 42002,
+  "headSha": "02f3c12049b7a2d6cf0773eae593ded8ef79005b",
+  "headSeq": 42004,
   "prs": [
+   6219,
    6217,
    6216,
    6215,
@@ -603,18 +604,18 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766962"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53094934504"
    },
    "windows": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/53091766924"
    }
   }
@@ -2366,6 +2367,15 @@
    "mergedAt": "2027-01-01T05:01:04Z",
    "additions": 276,
    "deletions": 10,
+   "labels": []
+  },
+  "6219": {
+   "number": 6219,
+   "title": "fix(test): 资源检查拆成一种一条，慢机器不再撞 30 秒上限",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T05:31:49Z",
+   "additions": 36,
+   "deletions": 28,
    "labels": []
   }
  }
