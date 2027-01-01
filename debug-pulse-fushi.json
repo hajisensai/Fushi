@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T09:43:59Z",
+ "generatedAt": "2027-01-01T09:54:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "33d1cab03daca787fb8f20d46ece5b410d996807",
-  "seq": 42026
+  "sha": "ecba4c2a45c78197782e68e60d3cd11ee0460dfe",
+  "seq": 42032
  },
  "builds": [
   {
@@ -225,9 +225,11 @@
   }
  ],
  "pending": {
-  "headSha": "33d1cab03daca787fb8f20d46ece5b410d996807",
-  "headSeq": 42026,
+  "headSha": "ecba4c2a45c78197782e68e60d3cd11ee0460dfe",
+  "headSeq": 42032,
   "prs": [
+   6230,
+   6229,
    6226,
    6225,
    6224,
@@ -618,20 +620,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "failed",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713217"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067411"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713212"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067511"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713212"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067511"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53117713212"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53122067511"
    }
   }
  },
@@ -2454,6 +2456,24 @@
    "mergedAt": "2027-01-01T09:12:41Z",
    "additions": 239,
    "deletions": 60,
+   "labels": []
+  },
+  "6229": {
+   "number": 6229,
+   "title": "fix: 修发包门全量测试的 8 条红",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T09:51:00Z",
+   "additions": 156,
+   "deletions": 10,
+   "labels": []
+  },
+  "6230": {
+   "number": 6230,
+   "title": "feat(discovery): 从服务器下载的 EPUB / PDF 可当漫画导入，导入失败不再删原书（BUG-7041）",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T09:54:10Z",
+   "additions": 1826,
+   "deletions": 254,
    "labels": []
   }
  }
