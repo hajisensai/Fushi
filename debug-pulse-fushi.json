@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2027-01-01T06:57:42Z",
+ "generatedAt": "2027-01-01T07:22:03Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "653bf2719f289e6e4e179fd165d2bb3bad09784f",
-  "seq": 42012
+  "sha": "7b5a2a1c5058ebee7fcb867813cd85e9b4c52944",
+  "seq": 42014
  },
  "builds": [
   {
@@ -225,9 +225,10 @@
   }
  ],
  "pending": {
-  "headSha": "653bf2719f289e6e4e179fd165d2bb3bad09784f",
-  "headSeq": 42012,
+  "headSha": "7b5a2a1c5058ebee7fcb867813cd85e9b4c52944",
+  "headSeq": 42014,
   "prs": [
+   6223,
    6222,
    6221,
    6220,
@@ -607,19 +608,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587807"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198939"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587851"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198881"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587851"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198881"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53103587851"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53106198881"
    }
   }
  },
@@ -2406,6 +2407,15 @@
    "mergedAt": "2027-01-01T06:56:07Z",
    "additions": 1310,
    "deletions": 206,
+   "labels": []
+  },
+  "6223": {
+   "number": 6223,
+   "title": "fix(ci): 全量测试中途被杀也留得下日志，耗时表一次绿就恢复",
+   "author": "hajisensai",
+   "mergedAt": "2027-01-01T07:20:55Z",
+   "additions": 369,
+   "deletions": 161,
    "labels": []
   }
  }
