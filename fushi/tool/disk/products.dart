@@ -227,6 +227,7 @@ const List<DiskProduct> _made = <DiskProduct>[
         'fushi-vendored-verify-',
         'fushi_db_bench_',
         'fushi_greedy_',
+        'fushi_promote_',
         'git_objects_',
       ],
       TempMaker.powershell: <String>[
