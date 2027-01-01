@@ -165,7 +165,6 @@ MangaCropSuggestions screenOcrCropSuggestions(
   );
   final Rect text = _normalized(source.textBlock, image);
   return MangaCropSuggestions(
-    pageIndex: kScreenOcrCardCropPageIndex,
     pageSize: image,
     textRect: text.isEmpty ? null : text,
     textAreaRect: _normalized(crop, image),
@@ -194,6 +193,7 @@ AdvancedMiningMangaImageSection screenOcrAdvancedMiningImageSection(
   }
 
   return AdvancedMiningMangaImageSection(
+    pageIndex: kScreenOcrCardCropPageIndex,
     loadPage: loadPage,
     loadSuggestions: loadSuggestions,
     panelModelAvailable: false,

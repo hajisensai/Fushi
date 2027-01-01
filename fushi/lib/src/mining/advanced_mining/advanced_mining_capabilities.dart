@@ -434,16 +434,12 @@ class AdvancedMiningVideoImageSection {
 /// 漫画裁切的预选建议（相对原页图的 0..1 归一化坐标）。
 class MangaCropSuggestions {
   const MangaCropSuggestions({
-    required this.pageIndex,
     required this.pageSize,
     this.panels = const <Rect>[],
     this.containingPanel,
     this.textRect,
     this.textAreaRect,
   });
-
-  /// 被裁的那一页（查词命中的那一页）。
-  final int pageIndex;
 
   /// 原页图像素尺寸（`bakeOrientation` 之后）。
   final Size pageSize;
@@ -473,6 +469,7 @@ enum AdvancedMiningCropSource {
 /// 漫画图片分区（截屏识字的截图也走这一块，见 [source]）。
 class AdvancedMiningMangaImageSection {
   const AdvancedMiningMangaImageSection({
+    required this.pageIndex,
     required this.loadPage,
     required this.loadSuggestions,
     required this.panelModelAvailable,
@@ -480,6 +477,9 @@ class AdvancedMiningMangaImageSection {
     this.panelModelSizeBytes,
     this.source = AdvancedMiningCropSource.mangaPage,
   });
+
+  /// 被裁的那一页（查词命中的那一页）。预选建议可能算不出来，框仍要知道落在哪一页。
+  final int pageIndex;
 
   /// 框的是哪种图；[AdvancedMiningCropSource.screenshot] 时不提分镜。
   final AdvancedMiningCropSource source;
