@@ -369,6 +369,18 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       ((isActive && _book?.bookKey == sessionBookKey) ||
           _transitioning.containsKey(sessionBookKey));
 
+  /// 正在放 [sessionBookKey]（且已装载完）时跳到全书 [globalMs]：起播时没等到、随后才到的
+  /// 别的设备的位置。不算用户挪的。没在放它返回 false。
+  Future<bool> followAudiobookPosition(
+    String sessionBookKey,
+    int globalMs,
+  ) async {
+    final AudiobookPlayerController? controller = _controller;
+    if (controller == null || _book?.bookKey != sessionBookKey) return false;
+    await controller.seekGlobalMs(globalMs, automatic: true);
+    return identical(controller, _controller);
+  }
+
   @override
   Future<void> releaseAudiobook(String sessionBookKey) =>
       stopIfPlayingAny(<String>[sessionBookKey]);

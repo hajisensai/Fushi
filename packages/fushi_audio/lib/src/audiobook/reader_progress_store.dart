@@ -49,12 +49,18 @@ final class ReaderProgressStore {
   /// 经本仓落地的每一次写入（写进去了才发；被裁决挡下的不发）。
   Stream<ReaderProgressLanding> get landings => _landings.stream;
 
-  final StreamController<String> _sessionsOpened =
-      StreamController<String>.broadcast();
+  /// 开书读存档之前等的一步（参数是书 uid）：属于媒体服务器的书先把别的设备读到的位置
+  /// 取回来。由进度同步服务登记；实现自己限时、自己收口错误，不得挡住开书。等不到的结果
+  /// 之后照常经 [landings] 到达。
+  Future<void> Function(String bookUid)? refreshBeforeOpening;
 
-  /// 有阅读器为哪本书开了会话（书 uid）：媒体服务器进度同步据此只拉这一本，落进来之后
-  /// 会话照 [landings] 决定跟不跟。
-  Stream<String> get sessionsOpened => _sessionsOpened.stream;
+  /// 阅读器开书恢复用的书级进度：先等 [refreshBeforeOpening]，再读库。恢复位置在开书那一刻
+  /// 就定了，读完才拉的话，阅读器从旧位置恢复、翻一页就把旧位置推回服务器。调用方点名了
+  /// 起始页、不按存档恢复时用 [findByBookUid]。
+  Future<ReaderPosition?> readForOpening(String bookUid) async {
+    await refreshBeforeOpening?.call(bookUid);
+    return findByBookUid(bookUid);
+  }
 
   /// 一本书的**书级进度**（[FushiDatabase.getBookPosition]）：文字书 / PDF / 字幕书是
   /// `reader_positions` 那一行；单章漫画是它那一章状态的投影；章节式漫画没有书级位置，
@@ -147,7 +153,6 @@ final class ReaderProgressStore {
     required ReaderAnchorOf anchorOf,
     void Function(ReaderPosition landed)? onExternalLanding,
   }) {
-    _sessionsOpened.add(bookUid);
     return ReaderProgressSession._(
       this,
       bookUid,

@@ -92,7 +92,10 @@ final class MediaServerBookLink {
   final String? syncedServerMark;
 
   /// 进程内唯一键（锁、去重用）。
-  String get key => '${host.dbValue}:$hostUid';
+  String get key => keyOf(host, hostUid);
+
+  static String keyOf(MediaServerLinkHost host, String hostUid) =>
+      '${host.dbValue}:$hostUid';
 
   MediaServerBookLink withTracks(List<RemoteAudioTrack> tracks) =>
       MediaServerBookLink(

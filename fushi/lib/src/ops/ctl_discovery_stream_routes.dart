@@ -26,7 +26,9 @@ List<FushiOp> buildDiscoveryStreamOps(
           .sourceById(item.sourceId)
           ?.canStream(item) ??
       false,
-  stream: context.appModel.discoveryHost.streamAudiobook,
+  // 声明目录时应用模型还没装配（快照 / 帮助只读声明），调用时才取。
+  stream: (DiscoveryResourceItem item) =>
+      context.appModel.discoveryHost.streamAudiobook(item),
 );
 
 List<FushiOp> buildDiscoveryStreamOpsFor({

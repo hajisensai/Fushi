@@ -6083,6 +6083,7 @@ class AppModel
 
   /// 从 Jellyfin 来的书、漫画、有声书与服务器双向同步阅读 / 收听位置。随这一代数据库
   /// 建、随它关。
+  @override
   MediaServerBookSyncService get mediaServerBookSync =>
       _mediaServerBookSyncSlot.obtain(
         _ownerScope,
@@ -6092,6 +6093,9 @@ class AppModel
           jellyfin: JellyfinAccountApis(prefsRepo.core),
           isPlaying: (String progressKey) =>
               audiobookHost.audiobookSession.holdsAudiobook(progressKey),
+          seekPlaying: (String progressKey, int positionMs) => audiobookHost
+              .audiobookSession
+              .followAudiobookPosition(progressKey, positionMs),
         )..start(),
       );
   late final OwnedSlot<MediaServerBookSyncService> _mediaServerBookSyncSlot =

@@ -101,6 +101,9 @@ final class MangaProgressRecorder {
   /// 同生同灭。
   String? _volumeChapterKey;
 
+  /// 正文还没装好时到达的外部落地：那时屏上没有位置可裁决，装好后（[restoreSaved]）再来。
+  ReaderPosition? _deferredVolumeLanding;
+
   /// 章节式作品开着的那一章在章状态仓里的写口：每次开章按那一章现行状态重开。单章
   /// 作品为 null。
   MangaChapterSession? _chapterSession;
@@ -172,6 +175,7 @@ final class MangaProgressRecorder {
     required ReaderPosition? opened,
   }) {
     _debounce?.cancel();
+    _deferredVolumeLanding = null;
     unawaited(_volumeSession?.close());
     if (bookUid == null || shape is! MangaVolumeProgress) {
       _volumeSession = null;
@@ -238,6 +242,10 @@ final class MangaProgressRecorder {
   void restoreSaved({int? page, double? fraction}) {
     _lastSavedPage = page ?? -1;
     _lastSavedFraction = fraction ?? -1;
+    final ReaderPosition? deferred = _deferredVolumeLanding;
+    _deferredVolumeLanding = null;
+    // 调用方正在 setState 里换载荷，跳页等它收尾。
+    if (deferred != null) scheduleMicrotask(() => _onVolumeLanding(deferred));
   }
 
   /// 卡片来源回看转正常阅读：作废回看期间的 debounce，下一次 flush 必写。
@@ -442,6 +450,10 @@ final class MangaProgressRecorder {
   void _onVolumeLanding(ReaderPosition landed) {
     final ReaderProgressSession? session = _volumeSession;
     if (session == null || !_host.progressAlive || _host.progressSuspended) {
+      return;
+    }
+    if (!_host.progressHasContent) {
+      _deferredVolumeLanding = landed;
       return;
     }
     final (int page, double fraction) = _host.progressCurrentPosition;

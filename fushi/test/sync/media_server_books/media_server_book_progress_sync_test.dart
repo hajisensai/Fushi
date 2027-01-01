@@ -77,12 +77,17 @@ void main() {
   late List<Object> errors;
   bool signedIn = true;
   bool playing = false;
+  late List<(String, int)> seeks;
   int now = _t0;
 
   MediaServerBookProgressSync newSync() => MediaServerBookProgressSync(
     db: db,
     gatewayFor: (MediaServerBookLink link) => signedIn ? server : null,
     isPlaying: (String key) => playing,
+    seekPlaying: (String key, int ms) async {
+      seeks.add((key, ms));
+      return playing;
+    },
     onError: (Object e, StackTrace s) => errors.add(e),
     nowMs: () => now,
   );
@@ -94,6 +99,7 @@ void main() {
     errors = <Object>[];
     signedIn = true;
     playing = false;
+    seeks = <(String, int)>[];
     now = _t0;
     sync = newSync();
   });
@@ -238,6 +244,66 @@ void main() {
       expect(await pageOf(other), 9);
     });
 
+    test('从没对过、本机停在开头（开书时服务器没答上来）→ 一律采用服务器的位置', () async {
+      final String uid = await addBook('m');
+      server.put('item-m', 60 * 10000, _t0 - 9000);
+      await read(uid, 0, _t0 - 10);
+      final MediaServerBookSyncReport report = await cycle();
+      expect(server.writes, isEmpty, reason: '不能把服务器的 60 页清成开头');
+      expect(report.adopted, 1);
+      expect(await pageOf(uid), 60);
+    });
+
+    test('对过之后用户翻回开头 → 照常推', () async {
+      final String uid = await addBook('m');
+      server.put('item-m', 60 * 10000, _t0 - 9000);
+      await cycle();
+      await read(uid, 0, _t0 - 10);
+      expect((await cycle()).pushed, 1);
+      expect(await pageOf(uid), 0);
+    });
+
+    test('恢复了旧备份（本机的戳比上次对齐还旧）→ 基线作废，不把旧位置推上去', () async {
+      final String uid = await addBook('m');
+      await read(uid, 60, _t0 - 5000);
+      await cycle();
+      await db.customStatement(
+        'UPDATE reader_positions SET section_index = 41, updated_at = ? '
+        'WHERE book_uid = ?',
+        <Object?>[_t0 - 90000, uid],
+      );
+      await cycle();
+      expect(server.states['item-m']!.ticks, 60 * 10000);
+      expect(await pageOf(uid), 60);
+    });
+
+    test('恢复的备份里这本书还没读过 → 服务器的位置取回来', () async {
+      final String uid = await addBook('m');
+      await read(uid, 60, _t0 - 5000);
+      await cycle();
+      await db.customStatement(
+        'DELETE FROM reader_positions WHERE book_uid = ?',
+        <Object?>[uid],
+      );
+      await cycle();
+      expect(await pageOf(uid), 60);
+    });
+
+    test('本机重置成未读（位置换算不了）→ 服务器没动就不把旧位置捡回来', () async {
+      final String uid = await addBook('m');
+      await read(uid, 60, _t0 - 5000);
+      await cycle();
+      await db.customStatement(
+        'UPDATE reader_positions SET section_index = -1, '
+        'norm_char_offset = 0, char_offset = -1, updated_at = ? '
+        'WHERE book_uid = ?',
+        <Object?>[_t0 - 10, uid],
+      );
+      await cycle();
+      expect(await pageOf(uid), -1);
+      expect(server.states['item-m']!.ticks, 60 * 10000);
+    });
+
     test('写回的时刻晚于服务器原有的那条', () async {
       final String uid = await addBook('m');
       server.put('item-m', 10000, _t0 - 1000);
@@ -352,6 +418,85 @@ void main() {
       playing = false;
       expect((await cycle()).adopted, 1);
       expect((await AudiobookStateStore(db).position(key)).positionMs, 65000);
+    });
+
+    group('起播时服务器没答上来', () {
+      late String key;
+      late AudiobookStateStore store;
+
+      Future<void> hear(int ms) => store.recordLocalPosition(key, ms);
+
+      /// 对齐在 20 秒处；之后别的设备听到 2 分钟，服务器此刻连不上，本机起播。
+      Future<void> openOffline() async {
+        key = await addAudiobook();
+        store = AudiobookStateStore(db);
+        await hear(20000);
+        now = DateTime.now().millisecondsSinceEpoch + 1000;
+        await cycle();
+        server.writes.clear();
+        // 服务器那条的时刻只在打开时写：比本机起播后自动存的档早。
+        server
+          ..put('t2', 60000 * 10000, now - 1000)
+          ..offline = true;
+        await sync.noteOpening('srt1');
+        expect((await cycle()).pending, isTrue);
+        playing = true;
+      }
+
+      test('随后才到：正在播的跳过去，旧位置不推', () async {
+        await openOffline();
+        await hear(25000);
+        server.offline = false;
+        now += 5000;
+        expect((await cycle()).adopted, 1);
+        expect(seeks, <(String, int)>[(key, 120000)]);
+        expect(server.writes, isEmpty);
+        expect((await store.position(key)).positionMs, 120000);
+      });
+
+      test('还在装载、跳不过去：不推旧位置，下一轮再跳', () async {
+        await openOffline();
+        server.offline = false;
+        sync = MediaServerBookProgressSync(
+          db: db,
+          gatewayFor: (_) => server,
+          isPlaying: (_) => true,
+          seekPlaying: (_, int ms) async {
+            seeks.add((key, ms));
+            return seeks.length > 1;
+          },
+          onError: (Object e, StackTrace _) => errors.add(e),
+          nowMs: () => now,
+        );
+        await sync.noteOpening('srt1');
+        await hear(21000);
+        expect((await cycle()).pending, isTrue);
+        expect(server.writes, isEmpty);
+        expect((await cycle()).adopted, 1);
+      });
+
+      test('用户已经自己挪到别处：按此刻的位置判，不拽走', () async {
+        await openOffline();
+        await hear(140000);
+        server.offline = false;
+        now += 5000;
+        final MediaServerBookSyncReport report = await cycle();
+        expect(seeks, isEmpty);
+        expect(report.pushed, 1);
+      });
+
+      test('从没对过又从开头起播：放了一阵也照样跳到服务器的位置', () async {
+        key = await addAudiobook();
+        store = AudiobookStateStore(db);
+        server.put('t2', 60000 * 10000, _t0 - 10);
+        await sync.noteOpening('srt1');
+        playing = true;
+        await hear(100000);
+        now = DateTime.now().millisecondsSinceEpoch + 1000;
+        expect((await cycle()).adopted, 1);
+        expect(seeks.single.$2, 120000);
+        expect(server.writes, isEmpty);
+      });
     });
   });
 

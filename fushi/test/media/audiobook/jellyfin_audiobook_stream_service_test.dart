@@ -49,6 +49,7 @@ void main() {
   late JellyfinApi api;
   late JellyfinAudiobookStreamService service;
   late MediaServerBookRegistrar registrar;
+  late List<String> claimed;
   late List<http.Request> requests;
   late bool coverOk;
   late int momoSeconds;
@@ -123,7 +124,12 @@ void main() {
       accessToken: 'tok',
       client: MockClient(handle),
     );
-    registrar = MediaServerBookRegistrar(db, accountSignedIn: (_) => true);
+    claimed = <String>[];
+    registrar = MediaServerBookRegistrar(
+      db,
+      accountSignedIn: (_) => true,
+      onClaimed: (MediaServerBookLink link) => claimed.add(link.hostUid),
+    );
     service = JellyfinAudiobookStreamService(
       db: db,
       api: api,
@@ -259,7 +265,24 @@ void main() {
       return (await db.resolveEpubBookUid(key))!;
     }
 
-    test('PDF 当漫画导入：单位仍看服务器上的文件；同名跳过时记到已有的那本', () async {
+    Future<MediaServerBookLink?> linkOf(String uid) =>
+        MediaServerBookLinkRepository(db).get(MediaServerLinkHost.book, uid);
+
+    test('PDF 当漫画导入：单位仍看服务器上的文件；记下就通知单本对账', () async {
+      final String uid = await insert('Vol 01');
+      await registrar.registerDownload(
+        origin,
+        kind: DiscoveryMediaKind.manga,
+        filePath: '/d/Vol 01.pdf',
+        key: 'Vol 01',
+      );
+      final MediaServerBookLink link = (await linkOf(uid))!;
+      expect(link.unit, MediaServerPositionUnit.page);
+      expect(link.itemId, 'item');
+      expect(claimed, <String>[uid]);
+    });
+
+    test('同名书已在库、导入被跳过：不把归属挂到那本上（一套书各卷常写同一个书名）', () async {
       final String uid = await insert('Vol 01');
       await registrar.registerDownload(
         origin,
@@ -267,11 +290,58 @@ void main() {
         filePath: '/d/Vol 01.pdf',
         key: null,
       );
-      final MediaServerBookLink link = (await MediaServerBookLinkRepository(
+      expect(await linkOf(uid), isNull);
+      expect(claimed, isEmpty);
+    });
+
+    test('跳过、但那本原本就归这个条目、账号登出过 → 接到新登录上', () async {
+      final String uid = await insert('Vol 01');
+      await MediaServerBookLinkRepository(db).claim(
+        MediaServerBookLink(
+          host: MediaServerLinkHost.book,
+          hostUid: uid,
+          provider: origin.provider,
+          accountId: 'gone',
+          itemId: origin.itemId,
+          unit: MediaServerPositionUnit.page,
+          createdAt: 1,
+        ),
+        accountAvailable: (_) => true,
+      );
+      await MediaServerBookRegistrar(
         db,
-      ).get(MediaServerLinkHost.book, uid))!;
-      expect(link.unit, MediaServerPositionUnit.page);
-      expect(link.itemId, 'item');
+        accountSignedIn: (String id) => id == 'u1',
+        onClaimed: (_) {},
+      ).registerDownload(
+        origin,
+        kind: DiscoveryMediaKind.manga,
+        filePath: '/d/Vol 01.pdf',
+        key: null,
+      );
+      expect((await linkOf(uid))!.accountId, 'u1');
+    });
+
+    test('内容换进了原有的行：归属跟着正文走，不留旧条目的', () async {
+      final String uid = await insert('Vol 01');
+      await MediaServerBookLinkRepository(db).claim(
+        MediaServerBookLink(
+          host: MediaServerLinkHost.book,
+          hostUid: uid,
+          provider: origin.provider,
+          accountId: 'u1',
+          itemId: 'old-item',
+          unit: MediaServerPositionUnit.page,
+          createdAt: 1,
+        ),
+        accountAvailable: (_) => true,
+      );
+      await registrar.registerDownload(
+        origin,
+        kind: DiscoveryMediaKind.manga,
+        filePath: '/d/Vol 01.pdf',
+        key: 'Vol 01',
+      );
+      expect((await linkOf(uid))!.itemId, 'item');
     });
 
     test('认不出是哪本就不记', () async {

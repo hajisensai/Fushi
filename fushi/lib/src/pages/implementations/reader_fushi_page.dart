@@ -3017,10 +3017,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       }
       // Kavita 绑定书：恢复位置前先与服务器对账（可能改写本地位置）。
       // 非 Kavita 书直接返回；离线 / 超时放行，永不抛错、不卡开书。
-      if (widget.initialBookmarkJump == null) {
-        await _attachKavitaSync(db, located.bookRow!);
-      }
-      return ReaderProgressStore(db).findByBookUid(uid);
+      final ReaderProgressStore store = ReaderProgressStore(db);
+      if (widget.initialBookmarkJump != null) return store.findByBookUid(uid);
+      await _attachKavitaSync(db, located.bookRow!);
+      return store.readForOpening(uid);
     });
     savedPositionFuture.ignore();
     await profileSettingsFuture;
@@ -4765,6 +4765,9 @@ $liveConfigJs
   // ── Restore Complete ──────────────────────────────────────────────
 
   Completer<bool>? _restoreCompleter;
+
+  /// 恢复在飞 / 正文没就绪时到达的外部落地，落定后再裁决（`_replayDeferredLanding`）。
+  ReaderPosition? _deferredLanding;
 
   // ── Audiobook Cue Wiring ──────────────────────────────────────────
 

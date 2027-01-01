@@ -1,8 +1,10 @@
 /// 什么时候跑书类进度同步（[MediaServerBookProgressSync]）：
 ///
 /// - 本机位置变了（阅读器翻页、有声书存档、别的同步落地）：攒 [kMediaServerBookPushDelay] 推一次；
-/// - 打开一本书：只拉这一本，落进来后阅读器按外部落地的规则跟过去；有声书在读取续播点
-///   之前等它（[refreshBeforePlayback]）；
+/// - 打开一本书：读存档 / 续播点之前先拉这一本，最多等 [kMediaServerBookOpenTimeout]
+///   （[ReaderProgressStore.refreshBeforeOpening]、[refreshBeforePlayback]）；来晚的结果照样
+///   落地，阅读器按外部落地的规则跟过去，播放器跳过去；
+/// - 一本书刚记下归属：当场单本对一次（[refreshClaimed]）；
 /// - 启动、回到前台、登录 / 修改服务器：全部对一遍；
 /// - 上一轮有没推上去的：按 [_kRetryDelays] 逐次拉长再试，补传断网期间读到的位置。
 library;
@@ -24,7 +26,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// 本机位置变动后攒多久推一次：播放中每几秒就存一次档，不逐次发请求。
 const Duration kMediaServerBookPushDelay = Duration(seconds: 15);
 
-/// 有声书起播前最多等服务器多久；超过就从本机位置开始（结果照样落库，下次生效）。
+/// 开书 / 起播前最多等服务器多久；超过就从本机位置开始，来晚的结果再跟过去。
 const Duration kMediaServerBookOpenTimeout = Duration(seconds: 3);
 
 /// 回前台对账的最短间隔。
@@ -43,6 +45,8 @@ class MediaServerBookSyncService {
     required PrefsCore prefs,
     required JellyfinAccountApis jellyfin,
     required bool Function(String progressKey) isPlaying,
+    required Future<bool> Function(String progressKey, int positionMs)
+    seekPlaying,
     MediaServerBookGateway? Function(MediaServerBookLink link)? gatewayFor,
   }) : _db = db,
        _prefs = prefs,
@@ -51,6 +55,7 @@ class MediaServerBookSyncService {
       db: db,
       gatewayFor: gatewayFor ?? _gatewayFor,
       isPlaying: isPlaying,
+      seekPlaying: seekPlaying,
       onError: (Object error, StackTrace stack) =>
           ErrorLogService.instance.log('MediaServerBookSync', error, stack),
     );
@@ -66,7 +71,6 @@ class MediaServerBookSyncService {
       <String, JellyfinBookGateway>{};
 
   StreamSubscription<void>? _tables;
-  StreamSubscription<String>? _opened;
   AppLifecycleListener? _lifecycle;
   Timer? _push;
   Timer? _retry;
@@ -81,11 +85,7 @@ class MediaServerBookSyncService {
     _tables = _db.mediaServerBookProgressChanges().listen(
       (_) => _schedulePush(),
     );
-    _opened = ReaderProgressStore(_db).sessionsOpened.listen(
-      (String bookUid) => unawaited(
-        _run(<String>{'${MediaServerLinkHost.book.dbValue}:$bookUid'}),
-      ),
-    );
+    ReaderProgressStore(_db).refreshBeforeOpening = _refreshBeforeOpening;
     _lifecycle = AppLifecycleListener(onResume: _onResume);
     _prefs.addKeyListener(SyncRepository.mediaServersPrefKey, _onServers);
     unawaited(sweep());
@@ -96,7 +96,7 @@ class MediaServerBookSyncService {
     _closed = true;
     _prefs.removeKeyListener(SyncRepository.mediaServersPrefKey, _onServers);
     unawaited(_tables?.cancel());
-    unawaited(_opened?.cancel());
+    ReaderProgressStore(_db).refreshBeforeOpening = null;
     _lifecycle?.dispose();
     _push?.cancel();
     _retry?.cancel();
@@ -111,10 +111,27 @@ class MediaServerBookSyncService {
     return _run(null);
   }
 
+  Future<void> _refreshBeforeOpening(String bookUid) =>
+      _waitFor(MediaServerBookLink.keyOf(MediaServerLinkHost.book, bookUid));
+
   /// 有声书起播前把服务器上更新的位置取回来；没有归属、断网、太慢都直接放行。
-  Future<void> refreshBeforePlayback(String srtBookUid) => _run(<String>{
-    '${MediaServerLinkHost.audiobook.dbValue}:$srtBookUid',
+  Future<void> refreshBeforePlayback(String srtBookUid) async {
+    if (_closed) return;
+    await _sync.noteOpening(srtBookUid);
+    await _waitFor(
+      MediaServerBookLink.keyOf(MediaServerLinkHost.audiobook, srtBookUid),
+    );
+  }
+
+  /// 单本对一次，最多等 [kMediaServerBookOpenTimeout]；来晚的结果照样落地。
+  Future<void> _waitFor(String linkKey) => _run(<String>{
+    linkKey,
   }).timeout(kMediaServerBookOpenTimeout, onTimeout: () {});
+
+  /// 刚记下归属的书当场对一次。不看本机有没有动过：没读过的书本机没有位置，等用户打开它
+  /// 才对，本机的戳就已经是新的了。没连上由重试的整轮对账接手。
+  void refreshClaimed(MediaServerBookLink link) =>
+      unawaited(_run(<String>{link.key}));
 
   void _onResume() {
     final DateTime? last = _sweptAt;
@@ -131,18 +148,19 @@ class MediaServerBookSyncService {
     if (_closed || _push != null) return;
     _push = Timer(kMediaServerBookPushDelay, () {
       _push = null;
-      unawaited(_pushDirty());
+      unawaited(_track(_pushDirty()));
     });
   }
 
   Future<void> _pushDirty() async {
     if (_closed) return;
     final Set<String> dirty = await _sync.dirtyKeys();
-    if (dirty.isNotEmpty) await _run(dirty);
+    if (dirty.isNotEmpty) await _reconcile(dirty);
   }
 
-  Future<void> _run(Set<String>? onlyKeys) {
-    final Future<void> run = _reconcile(onlyKeys);
+  Future<void> _run(Set<String>? onlyKeys) => _track(_reconcile(onlyKeys));
+
+  Future<void> _track(Future<void> run) {
     _running.add(run);
     return run.whenComplete(() => _running.remove(run));
   }

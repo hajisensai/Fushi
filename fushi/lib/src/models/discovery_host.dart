@@ -58,6 +58,7 @@ import 'package:fushi/src/sync/jellyfin_video_client.dart'
 import 'package:fushi/src/sync/media_server_books/jellyfin_account_apis.dart';
 import 'package:fushi/src/sync/media_server_books/media_server_book_link.dart';
 import 'package:fushi/src/sync/media_server_books/media_server_book_registrar.dart';
+import 'package:fushi/src/sync/media_server_books/media_server_book_sync_service.dart';
 
 /// [DiscoveryHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代（不在构造时绑定）。
 abstract interface class DiscoveryContext {
@@ -87,6 +88,9 @@ abstract interface class DiscoveryContext {
 
   /// 下载中心（BT 站变更要重建它的流水线运行时；发现下载落点与它同根）。
   DownloadCenter get downloadCenter;
+
+  /// 书类进度同步（入库的书记下归属后立刻单本对一次）。
+  MediaServerBookSyncService get mediaServerBookSync;
 }
 
 /// 发现域服务本体；见文件头。通知接到宿主的全局广播（与拆分前的重建时机一致）。
@@ -186,6 +190,8 @@ class DiscoveryHost extends ChangeNotifier {
         _context.database,
         accountSignedIn: (String accountId) =>
             jellyfinAccounts.configOf(accountId) != null,
+        onClaimed: (MediaServerBookLink link) =>
+            _context.mediaServerBookSync.refreshClaimed(link),
       );
 
   /// 下载条目来自哪台 Jellyfin 的哪个条目；别的来源为 null。

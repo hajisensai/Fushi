@@ -101,19 +101,17 @@ void main() {
   });
 
   test('撤销：没听过就删掉；听过就留着；本来就有的不动', () async {
+    final Map<String, Object?> fresh = await call('r1');
+    expect((await undo(fresh)).status, OpUndoStatus.done);
+    expect(await db.getSrtBookByUid('srt1'), isNull);
+    expect(await db.getEpubBook('Momo'), isNull);
+
     final Map<String, Object?> result = await call('r1');
     await AudiobookStateStore(
       db,
     ).recordLocalPosition(await SrtBookRepository(db).stateKeyOf('srt1'), 500);
     expect((await undo(result)).status, OpUndoStatus.superseded);
     expect(await db.getSrtBookByUid('srt1'), isNotNull);
-
-    await db.deleteSrtBookByUid('srt1');
-    await db.deleteEpubBook('Momo');
-    final Map<String, Object?> fresh = await call('r1');
-    expect((await undo(fresh)).status, OpUndoStatus.done);
-    expect(await db.getSrtBookByUid('srt1'), isNull);
-    expect(await db.getEpubBook('Momo'), isNull);
 
     created = false;
     final Map<String, Object?> held = await call('r1');
