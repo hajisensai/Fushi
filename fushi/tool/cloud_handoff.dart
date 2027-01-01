@@ -9,6 +9,9 @@
 //   fushi-handoff itest <PR> <file...> desktop integration tests of it, on the
 //                                      owner's Windows and Mac (cloud_itest.dart)
 //   fushi-handoff delete-branch <name> a claude/ branch that was merged
+//   fushi-handoff release <beta|formal>
+//                                      builds and publishes that release of
+//                                      develop (cloud_release.dart)
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
 //   fushi-handoff result <id>          all that one of them printed
@@ -18,8 +21,8 @@
 //                                      waits for it and prints what it said
 //
 // (tool/cloud_session/setup.sh puts it on the PATH: this file, with the
-// environment's own Dart.) The first three are about the repository they are
-// typed in, one of [kHandoffRepos], or --repo=owner/name (itest: this one).
+// environment's own Dart.) The first four are about the repository they are
+// typed in, one of [kHandoffRepos], or --repo=owner/name (itest, release: this one).
 //
 // On the owner's machine, every two minutes (tool/cloud_session/
 // install_handoff_task.ps1):
@@ -37,6 +40,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'cloud_itest.dart';
+import 'cloud_release.dart';
 import 'cloud_units.dart' show cloudUnitsRefusal, kCloudUnitsRepo;
 import 'sched/sched_cloud_box.dart';
 import 'sched/sched_client.dart';
@@ -253,6 +257,14 @@ String? handoffRefusal(String op, List<String> args) {
         ? 'itest takes a pull request number of $kCloudUnitsRepo and test files'
         : cloudItestFilesRefusal(args.sublist(2));
   }
+  if (op == 'release') {
+    return args.length == 2 &&
+            args[0] == kCloudUnitsRepo &&
+            kCloudReleaseChannels.contains(args[1])
+        ? null
+        : 'release takes one of ${kCloudReleaseChannels.join(', ')}, of '
+              '$kCloudUnitsRepo';
+  }
   if (op == 'gate' || op == 'delete-branch') {
     if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
       return '$op takes one of ${kHandoffRepos.keys.join(', ')} and what of it';
@@ -290,7 +302,7 @@ String? handoffRefusal(String op, List<String> args) {
 /// wrote, and of a run of tests its verdict without the log.
 String handoffLine(String op, HandoffOutcome o) => kHandoffDesk.containsKey(op)
     ? o.state
-    : '${o.state} ${op == 'itest' ? o.note.split('\n').first : o.note}';
+    : '${o.state} ${op == 'itest' || op == 'release' ? o.note.split('\n').first : o.note}';
 
 /// How an ask stands: `running`, `done`, `refused` or `failed`, and why.
 typedef HandoffOutcome = ({String state, String note});
@@ -684,20 +696,22 @@ Future<String> _gh(List<String> args) async {
   return '${r.stdout}';
 }
 
-/// The operations that execute the pull request's code as the owner -> the
-/// key of the cloud config that lists the repositories whose sessions may ask
-/// for it. The session that asks wrote that code, so each is off until the
-/// owner says so, and none comes with another: a gate runs unit tests, an
-/// itest starts the app on the desktop.
-const Map<String, String> kHandoffRunsCode = <String, String>{
+/// The operations the owner has to allow -> the key of the cloud config that
+/// lists the repositories whose sessions may ask for it. `gate` and `itest`
+/// execute the pull request's code as the owner, and the session that asks
+/// wrote that code; `release` publishes to every user. Each is off until the owner
+/// says so, and none comes with another: a gate runs unit tests, an itest
+/// starts the app on the desktop.
+const Map<String, String> kHandoffOwnerAllows = <String, String>{
   'gate': 'gates',
   'itest': 'itests',
+  'release': 'releases',
 };
 
 /// Why no [op] of [repo] runs here by the cloud config [config]; null: it is
-/// none of [kHandoffRunsCode], or the owner listed the repository.
+/// none of [kHandoffOwnerAllows], or the owner listed the repository.
 String? handoffOff(String op, String repo, Object? config) {
-  final String? key = kHandoffRunsCode[op];
+  final String? key = kHandoffOwnerAllows[op];
   if (key == null) return null;
   final Object? listed = config is Map ? config[key] : null;
   return listed is List &&
@@ -879,6 +893,8 @@ Future<HandoffOutcome> _act(
         run: handoffProcess,
         step: kHandoffCommandMost,
       );
+    case 'release':
+      return cloudRelease(repo: repo, channel: ask.args[1], gh: _gh);
     case 'delete-branch':
       final String branch = ask.args[1];
       final Object? ref = jsonDecode(
@@ -1050,7 +1066,7 @@ Never _usage(String why) {
     '$why\n'
     'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
     'itest <PR> <integration_test/..._test.dart...> | '
-    'delete-branch <claude/...> | '
+    'delete-branch <claude/...> | release <beta|formal> | '
     'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
     'serve\n'
     'or one of these, a text given as a file:\n'
@@ -1188,7 +1204,12 @@ Future<void> main(List<String> argv) async {
       return;
     }
     final List<String> rest = args.skip(1).toList();
-    if (const <String>{'gate', 'itest', 'delete-branch'}.contains(args.first)) {
+    if (const <String>{
+      'gate',
+      'itest',
+      'delete-branch',
+      'release',
+    }.contains(args.first)) {
       repo ??= handoffRepoOf(
         '${Process.runSync('git', <String>['remote', 'get-url', 'origin']).stdout}',
       );

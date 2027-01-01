@@ -1,18 +1,11 @@
-// 正式版云端预构建 + 审批发布门（2026-10-17 用户要求：正式版必须提前在云端构建好，
-// 说「发版」时秒发、不重新构建）。
-//
-// 结构：两条发布 workflow 都拆成「构建 job（只构建 / 签名 / 上传 run artifact）」+
-// 「发布 job（所有对外动作）」。发布 job 挂环境：workflow_dispatch 的 formal / beta 走
-// `release-publish`（必需审批人 hajisensai），其余（push 滚动 debug、`release` 事件、
-// testflight_only 补传）走无保护规则的 `release-auto`。
-//
-// 这条边界失效是静默的：把一个上传步骤塞回构建 job，CI 照样全绿，只是下次正式版
-// dispatch 不再等审批就直接发出去了。所以这里钉三件事：
+// 发布 workflow 的结构：两条都拆成「构建 job（只构建 / 签名 / 上传 run artifact）」+
+// 「发布 job（所有对外动作）」。发布不等人批准（2027-01-01 用户要求去掉 2026-10-17 的
+// 审批门），所以没有人在最后看一眼，挡在前面的必须写在 workflow 里：
 //   1. 对外动作（GitHub Release、更新清单、反馈回填、main 同步、TestFlight、打 tag）
-//      只能出现在挂了审批门的 job 里；
-//   2. 发布 job 的环境表达式逐字相同（两条 workflow 同 tag 都停在门口，批两次 = 一次完整发版）；
-//   3. 发布 job 取包的 artifact 保留期盖住 30 天审批窗口。
-// 流程文档：docs/agent/release.md「正式版预构建与审批发布」。
+//      只能出现在等齐构建与发包门的发布 job 里；
+//   2. 手动发的正式 / 测试版缺一个桌面平台就不发；
+//   3. 发布 job 取包的 artifact 保留期盖住 30 天的重跑窗口。
+// 流程文档：docs/agent/release.md「手动发版」。
 
 import 'package:test/test.dart';
 
@@ -23,10 +16,10 @@ const String _gate =
     "(github.event.inputs.channel == 'formal' || "
     "github.event.inputs.channel == 'beta')";
 
-const String _environment =
-    "\${{ ($_gate) && 'release-publish' || 'release-auto' }}";
+/// 无保护规则的环境：不等人。
+const String _environment = 'release-auto';
 
-/// 对外动作的特征串：出现在哪个 job，哪个 job 就必须挂审批门。
+/// 对外动作的特征串：出现在哪个 job，哪个 job 就必须是发布 job。
 final Map<String, RegExp> _outwardActions = <String, RegExp>{
   'GitHub Release 上传 / 创建': RegExp(r'softprops/action-gh-release'),
   'gh release 改写': RegExp(
@@ -46,7 +39,7 @@ String _executable(YamlMap step) => step.span.text
     .join('\n');
 
 void main() {
-  // 每条 workflow：哪些 job 是发布 job（必须挂门）、哪些是构建 job（绝不外发）、
+  // 每条 workflow：哪些 job 是发布 job、哪些是构建 job（绝不外发）、
   // 发布 job 必须等哪些构建 job。
   const Map<String, Map<String, Object>> publishJobs =
       <String, Map<String, Object>>{
@@ -98,7 +91,7 @@ void main() {
     group(wf, () {
       final YamlMap jobs = workflowYaml(wf)['jobs'] as YamlMap;
 
-      test('发布 job 存在、挂审批门、等齐构建 job', () {
+      test('发布 job 存在、不等人批准、等齐构建 job', () {
         for (final MapEntry<String, Object> e in publishJobs[wf]!.entries) {
           final YamlMap job = jobs[e.key] as YamlMap;
           expect(job['environment'], _environment, reason: e.key);
@@ -118,7 +111,7 @@ void main() {
         }
       });
 
-      test('对外动作只出现在挂了审批门的 job 里', () {
+      test('对外动作只出现在发布 job 里', () {
         final List<String> leaks = <String>[];
         int seen = 0;
         for (final String id in jobs.keys.cast<String>()) {
@@ -135,13 +128,24 @@ void main() {
             }
           }
         }
-        expect(leaks, isEmpty, reason: '这些对外动作绕过了审批门：$leaks');
+        expect(leaks, isEmpty, reason: '这些对外动作不在发布 job 里：$leaks');
         expect(seen, greaterThanOrEqualTo(3), reason: '对外动作特征串过期了');
       });
     });
   }
 
-  test('发布 job 取包的 artifact 保留期盖住 30 天审批窗口', () {
+  test('手动发的正式 / 测试版：桌面四个平台缺一个就不发', () {
+    final String when =
+        workflowYaml('release-desktop.yml')['jobs']['publish']['if'] as String;
+    const String all =
+        "needs.windows.result == 'success' && "
+        "needs.macos.result == 'success' && "
+        "needs.ios.result == 'success' && "
+        "needs.linux.result == 'success'";
+    expect(when, contains('&& (!($_gate) || ($all)) &&'));
+  });
+
+  test('发布 job 取包的 artifact 保留期盖住 30 天重跑窗口', () {
     const String gated30 = '\${{ ($_gate) && 30 || ';
     const Map<String, String> artifacts = <String, String>{
       'Upload APK artifacts to workflow run': 'build',

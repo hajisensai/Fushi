@@ -239,7 +239,7 @@ void main() {
       isTrue,
       reason: 'Release 资产必须来自 release-artifacts/（未签名打包路径）',
     );
-    // 2026-10-17 起签名 IPA 经 run artifact 交给独立的 `testflight` job（审批门），
+    // 2026-10-17 起签名 IPA 经 run artifact 交给独立的 `testflight` job（先过发包门），
     // 所以 `fushi/build/ios/ipa` 会出现在 artifact 上传 / 下载里。守住的不变式不变：
     // 签名 IPA 只能进 `ios-testflight-signed-ipa` 这一个 artifact，它不带
     // publish job 收 Release 资产的 `desktop-artifacts-` 前缀，且 publish 只按平台名逐个收

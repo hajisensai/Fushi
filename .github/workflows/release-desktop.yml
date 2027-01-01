@@ -375,14 +375,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tool/release_gate.py
 
-  # TestFlight 上传（2026-10-17 从 ios job 拆出）：与 publish 同一个审批门。正式 / 测试版
-  # dispatch 走环境 `release-publish`，ios job 签好的 IPA 停在这里等批准；push 的
-  # debug 与 testflight_only 补传走无保护规则的 `release-auto`，照旧直传。
+  # TestFlight 上传（2026-10-17 从 ios job 拆出）：过了发包门就传，不等人批准。
   # 门本身（传不传）仍是 ios job「Resolve Apple signing mode」那一处判定，这里只认它的输出。
   testflight:
     needs: [ios, release-gate]
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.release-gate.outputs.passed == 'true' && needs.ios.outputs.testflight == 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
-    environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
+    environment: release-auto
     runs-on: xcode-27
     timeout-minutes: 45
     permissions:
@@ -469,12 +467,11 @@ jobs:
     # 按平台分别发布：哪个平台 job 绿了就发哪个平台的资产（平台 job 只在本 job 全部检查绿了
     # 之后才上传 desktop-artifacts-*，见各平台「Upload … artifact」步骤的 success()），四个
     # needs 逐个写进 if（ci_step_independence 规则 7）：一个都没绿就整个跳过。
-    # 审批门（2026-10-17）：正式 / 测试版 dispatch 走环境 `release-publish`（必需审批人
-    # hajisensai），三个平台构建完后停在这里等「发版」批准；push / `release` 事件走无
-    # 保护规则的 `release-auto`。build_only 什么都不发，整个 job 跳过、不弹审批。理由与
-    # 流程见 release.yml publish-android job 头注释与 docs/agent/release.md「正式版预构建与审批发布」。
-    if: ${{ always() && !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.release-gate.result == 'success' && needs.release-gate.outputs.passed == 'true' && (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.ios.result == 'success' || needs.linux.result == 'success') && github.event.inputs.testflight_only != 'true' && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
-    environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
+    # 不等人批准（2027-01-01，见 release.yml publish-android job 头注释）。以前批准的人要先看
+    # 四个平台都构建成功；现在由 if 自己挡：手动发的正式 / 测试版缺一个平台就整个不发，
+    # 修好后重跑失败的 job 即可。push 的 debug 与 release 事件仍是哪个平台绿了就发哪个。
+    if: ${{ always() && !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.release-gate.result == 'success' && needs.release-gate.outputs.passed == 'true' && (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.ios.result == 'success' || needs.linux.result == 'success') && (!(github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) || (needs.windows.result == 'success' && needs.macos.result == 'success' && needs.ios.result == 'success' && needs.linux.result == 'success')) && github.event.inputs.testflight_only != 'true' && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    environment: release-auto
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

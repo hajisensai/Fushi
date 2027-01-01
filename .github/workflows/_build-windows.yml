@@ -1330,8 +1330,8 @@ jobs:
           path: |
             fushi/build/release-artifacts/fushi-*-windows-setup.exe
           if-no-files-found: ignore
-          # 正式 / 测试版 dispatch 的 publish job 要等人工审批（环境 release-publish，待审批
-          # job 最长挂 30 天）才下载这些 artifact：三个平台的保留期都要盖住审批窗口。
+          # publish job 下载这些 artifact。正式 / 测试版留 30 天：某个平台红了，修好后重跑
+          # 失败的 job（GitHub 允许 30 天内）时，别的平台的包还取得到。
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
 
       # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，

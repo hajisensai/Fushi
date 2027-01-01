@@ -836,10 +836,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-      # TestFlight 上传是不可回收的外发，搬到下面的 `testflight` job：正式 / 测试版
-      # dispatch 在那里等审批，这里只把签名 IPA 交给它。artifact 名刻意不叫
+      # TestFlight 上传是不可回收的外发，搬到下面的 `testflight` job：它先过
+      # 发包门，这里只把签名 IPA 交给它。artifact 名刻意不叫
       # desktop-artifacts-*：publish job 按那个前缀收 Release 资产，App Store 签名包
-      # 绝不能混进 Release（侧载用户只吃未签名 IPA）。非审批 run 当天就传完，保留 1 天。
+      # 绝不能混进 Release（侧载用户只吃未签名 IPA）。push 的当天就传完，保留 1 天。
       # build_only 的 run 也产出这份 artifact（signed=true、testflight=false），但下面
       # `testflight` job 只认 testflight 输出，不会把它传出去。
       - name: Upload signed TestFlight IPA artifact
