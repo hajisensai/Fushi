@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6022 条。点号进各自文件。
+> 共 6024 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7076](bugs/BUG-7076-popup-webview-creation-failure.md) | ✅ | ✅ | Windows 上网页视图建不起来时查词一片空白，没有任何提示 |
 | [BUG-7075](bugs/BUG-7075-mihon-sidecar-orphan-after-exit.md) | ✅ | ✅ | macOS / Linux 上 Fushi 退出后，漫画源的 Java 进程还留在后台占满 CPU |
 | [BUG-7074](bugs/BUG-7074-hidden-library-in-continue-row.md) | ✅ | ✅ | 关掉的 Jellyfin / Emby 媒体库，里面的节目还出现在首页「继续」 |
 | [BUG-7073](bugs/BUG-7073-lnreader-plugin-error-module-missing.md) | ✅ | ✅ | LNReader 官方索引里 46 个插件装上就报「Module not available」，完全不能用 |
@@ -62,6 +63,7 @@
 | [BUG-7048](bugs/BUG-7048-popup-head-meta-toggle-layout.md) | ✅ | ✅ | 宽查词页里点开词频 / 音调来源后显示不全，音调药丸收起后整枚消失 |
 | [BUG-7046](bugs/BUG-7046-shared-dir-movies-extras-unowned.md) | ✅ | ✅ | shared-dir-movies-extras-unowned |
 | [BUG-7045](bugs/BUG-7045-music-library-masthead-never-collapses.md) | ✅ | ✅ | music-library-masthead-never-collapses |
+| [BUG-7043](bugs/BUG-7043-gal-same-moment-callsite-duplicate-lines.md) | ✅ | ✅ | 同一系统绘字函数的两个调用点同时送来同一句，工作台每句出现两遍 |
 | [BUG-7042](bugs/BUG-7042-fingerprint-stop-before-join.md) | ✅ | ✅ | 互联 host 停机恰逢本机制卡查文件状态：制卡要的指纹计算被打断，停机还等它停下 |
 | [BUG-7041](bugs/BUG-7041-pdf-manga-rollback-deletes-restored-book.md) | ✅ | ✅ | 就地恢复的同名书被后续步骤失败的回滚删掉 |
 | [BUG-7040](bugs/BUG-7040-nested-flutter-test-wipes-running-assets.md) | ✅ | ✅ | nested-flutter-test-wipes-running-assets |
