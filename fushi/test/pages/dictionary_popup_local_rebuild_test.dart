@@ -210,7 +210,8 @@ Positioned _layerBox(WidgetTester tester) => tester.widget<Positioned>(
         of: find.byType(DictionaryPopupEntryBinding),
         matching: find.byType(Positioned),
       )
-      .first,
+      // 第 0 个是铺满宿主的 PopupJumpFrame，卡片是它里面的第一个。
+      .at(1),
 );
 
 void main() {

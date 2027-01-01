@@ -1369,7 +1369,10 @@ class _PushDedupAppModelPrefs extends PreferencesRepository {
 }
 
 /// [PushDedupAppModel] 覆写的 [ThemeNotifier] 成员。
-class _PushDedupAppModelTheme extends Fake implements ThemeNotifier {
+/// 弹窗经 `themeProvider` 读它，那边要监听。
+class _PushDedupAppModelTheme extends Fake
+    with ChangeNotifier
+    implements ThemeNotifier {
   @override
   double get appUiScale => 1.0;
 }
