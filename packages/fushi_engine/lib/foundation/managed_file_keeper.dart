@@ -34,6 +34,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -109,8 +110,11 @@ const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
   ),
 ];
 
-/// 回收器一页的条数（一页一个持写锁的事务：页小一点，前台写库等锁的时间就短）。
+/// 回收器一页的条数。
 const int _kReclaimPage = 50;
+
+/// 对账一次拿锁登记的孤儿文件数。目录要在锁里走整棵树，一次只登记一个。
+const int _kSweepFilesPerLock = 50;
 
 /// 测量一块的条数：一块在一个后台 isolate 里量完；停机（[ManagedFileKeeper.stop]）最多
 /// 等一块。
@@ -185,6 +189,7 @@ final class ManagedFileKeeper {
     this.reconcileEvery = const Duration(hours: 12),
     this.firstReconcileAfter = const Duration(seconds: 30),
     this.orphanMinAge = const Duration(hours: 1),
+    this.lockBudget = const Duration(milliseconds: 500),
     this.replacedLibraryAt,
     int Function()? now,
   }) : _now = now ?? _wallClockMs,
@@ -212,6 +217,10 @@ final class ManagedFileKeeper {
 
   /// 启动后第一次对账的延迟（不和启动抢 IO）。
   final Duration firstReconcileAfter;
+
+  /// 回收一次持写锁的时长：超过就放锁，剩下的下一把锁接着做（至少做完一条）。目录要在锁里
+  /// 走整棵树核对，一页几十个大目录不分开的话，别的进程写库会等到报 locked。
+  final Duration lockBudget;
 
   /// 孤儿扫描只收比这更旧的文件：刚写下、库里还没指过去的新封面不算孤儿。
   final Duration orphanMinAge;
@@ -415,21 +424,35 @@ final class ManagedFileKeeper {
     return report;
   }
 
-  /// 一页待删：一个先拿写锁的事务里做权威核对、删文件 / 改名墓碑、删账本行；墓碑里的内容在
-  /// 事务外递归删。新墓碑的键记进 [seen]（本轮不再看它）。
-  ///
-  /// 会刷新别的受管目录修改时刻的动作（删文件、改名、删掉墓碑本身）全在写锁里、核对过没有
-  /// 待删目录罩着之后才做：释放时刻也在写锁里取，所以回收器自己的动作一定早于罩着它的目录
-  /// 的释放，「修改时刻晚于释放时刻」只可能是别人写的。
+  /// 一页待删，按 [lockBudget] 分成几把锁做完。
   Future<void> _reclaimPage(
     List<ManagedFileRow> rows,
     ManagedReclaimReport report,
     Set<ManagedFileKey> seen,
   ) async {
+    List<ManagedFileRow> rest = rows;
+    while (rest.isNotEmpty && !_stopped) {
+      rest = rest.sublist(await _reclaimBatch(rest, report, seen));
+    }
+  }
+
+  /// [rows] 开头的若干条待删（返回做了几条）：一个先拿写锁的事务里做权威核对、删文件 / 改名
+  /// 墓碑、删账本行；墓碑里的内容在事务外递归删。新墓碑的键记进 [seen]（本轮不再看它）。
+  ///
+  /// 会刷新别的受管目录修改时刻的动作（删文件、改名、删掉墓碑本身）全在写锁里、核对过没有
+  /// 待删目录罩着之后才做：释放时刻也在写锁里取，所以回收器自己的动作一定早于罩着它的目录
+  /// 的释放，「修改时刻晚于释放时刻」只可能是别人写的。
+  Future<int> _reclaimBatch(
+    List<ManagedFileRow> rows,
+    ManagedReclaimReport report,
+    Set<ManagedFileKey> seen,
+  ) async {
+    int handled = 0;
     final List<({String path, ManagedFileKey tomb, ManagedFileKey key})>
     tombstones = <({String path, ManagedFileKey tomb, ManagedFileKey key})>[];
     final Set<ManagedFileKey> done = <ManagedFileKey>{};
     await _db.writeLockedTransaction(() async {
+      final Stopwatch held = Stopwatch()..start();
       final Set<ManagedFileKey> referenced = await _ledger
           .referencedAnywhere(<(ManagedFileKey, bool)>[
             for (final ManagedFileRow row in rows)
@@ -457,6 +480,8 @@ final class ManagedFileKeeper {
         rows.map(_keyOf).nonNulls,
       );
       for (final ManagedFileRow row in rows) {
+        if (handled > 0 && held.elapsed >= lockBudget) break;
+        handled++;
         final ManagedFileKey? key = _keyOf(row);
         if (key == null || referenced.contains(key) || inside.contains(key)) {
           continue;
@@ -500,6 +525,7 @@ final class ManagedFileKeeper {
       _failedThisSession.remove(key);
       report.reclaimed++;
     }
+    return handled;
   }
 
   /// 同步安装的版本目录（墓碑 [tomb]，本机 [path]）删掉后，书目录空了就收掉。不递归：里面
@@ -563,8 +589,11 @@ final class ManagedFileKeeper {
           !await File(p.join(path, kInboxBatchImportedMarker)).exists()) {
         return;
       }
-      final FileStat stat = await FileStat.stat(path);
-      if (stat.modified.millisecondsSinceEpoch > row.stateSince) {
+      // 目录看整棵树：写进更深的子目录、对已有文件原地续写都不刷新顶层目录的修改时刻。
+      final int modified = type == FileSystemEntityType.directory
+          ? await _newestInTree(path)
+          : (await FileStat.stat(path)).modified.millisecondsSinceEpoch;
+      if (modified > row.stateSince) {
         // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，
         // 这条待删作废——删账本行、不删文件。释放时刻不改写（改写成「现在」只挡得住一轮：
         // 下一轮 mtime 就早于新时刻、照删不误）。新内容的属主行落库时经待分类队列重新
@@ -836,14 +865,20 @@ final class ManagedFileKeeper {
         final Map<ManagedFileKey, _Orphan> judged = <ManagedFileKey, _Orphan>{
           for (final _Orphan orphan in orphans) orphan.key: orphan,
         };
-        adopted += await _ledger.adoptOrphans(
-          judged.keys.map((ManagedFileKey key) => (key, area.id)),
-          isDir: isDir,
-          unchanged: (ManagedFileKey key) async {
-            final _Orphan orphan = judged[key]!;
-            return await orphan.measure() == orphan.modified;
-          },
-        );
+        // 登记时在写锁里重新量盘面：分开拿锁，别的进程写库不用等整个区域量完。
+        for (final List<ManagedFileKey> chunk in judged.keys.slices(
+          isDir ? 1 : _kSweepFilesPerLock,
+        )) {
+          if (_stopped) return adopted;
+          adopted += await _ledger.adoptOrphans(
+            chunk.map((ManagedFileKey key) => (key, area.id)),
+            isDir: isDir,
+            unchanged: (ManagedFileKey key) async {
+              final _Orphan orphan = judged[key]!;
+              return await orphan.measure() == orphan.modified;
+            },
+          );
+        }
       }
     }
     return adopted;
@@ -874,25 +909,21 @@ final class ManagedFileKeeper {
     return out;
   }
 
-  /// [dir] 整棵树里最新的修改时间（目录自身与全部子项）。有子项读不到（列目录失败 /
-  /// stat 失败）就返回「现在」：看不到的子项可能正是刚写的，按已看到的算会把目录判得
-  /// 比实际更旧、当成孤儿收走；当作刚写过，这一轮不收、下一轮再看。
+  /// [dir] 整棵树里最新的修改时间（[newestModifiedInTreeSync]）。有子项读不到就返回「现在」：
+  /// 看不到的子项可能正是刚写的，按已看到的算会把目录判得比实际更旧、当成孤儿收走；当作
+  /// 刚写过，这一轮不收、下一轮再看。
   Future<int> _newestModifiedMs(Directory dir) async {
     try {
-      final FileStat self = await dir.stat();
-      if (self.type == FileSystemEntityType.notFound) return _now();
-      int newest = self.modified.millisecondsSinceEpoch;
-      await for (final FileSystemEntity e in listTree(dir.path)) {
-        final FileStat stat = await e.stat();
-        if (stat.type == FileSystemEntityType.notFound) return _now();
-        final int at = stat.modified.millisecondsSinceEpoch;
-        if (at > newest) newest = at;
-      }
-      return newest;
+      return await _newestInTree(dir.path);
     } on FileSystemException {
       return _now();
     }
   }
+
+  static Future<int> _newestInTree(String path) => runIsolateWithRoots(
+    () => newestModifiedInTreeSync(path),
+    debugName: 'newest-in-tree',
+  );
 
   static ManagedFileKey? _keyOf(ManagedFileRow row) {
     for (final StorageRootId root in StorageRootId.values) {
@@ -900,6 +931,34 @@ final class ManagedFileKeeper {
     }
     return null;
   }
+}
+
+/// [root] 这棵树（目录自身与全部子项，毫秒）里最新的修改时刻；有子项读不到就抛
+/// [FileSystemException]，由调用方决定怎么算。同步 IO，放后台 isolate 跑。
+///
+/// 回收器改名出来的墓碑不算：里面在事务外递归删，修改时刻会被删除动作刷新，那不是新内容
+/// （[root] 自己是墓碑时照量）。符号链接不跟、本身也不量：新建链接会刷新所在目录。
+int newestModifiedInTreeSync(String root) {
+  int modifiedOf(String path) {
+    final FileStat stat = FileStat.statSync(path);
+    if (stat.type == FileSystemEntityType.notFound) {
+      throw FileSystemException('cannot stat while checking the tree', path);
+    }
+    return stat.modified.millisecondsSinceEpoch;
+  }
+
+  int newest = modifiedOf(root);
+  for (final FileSystemEntity e in listTreeSync(root)) {
+    if (e is Link ||
+        p
+            .relative(e.path, from: root)
+            .contains(kManagedReclaimTombstoneMarker)) {
+      continue;
+    }
+    final int at = modifiedOf(e.path);
+    if (at > newest) newest = at;
+  }
+  return newest;
 }
 
 /// 把受管区域里一个**没登记**的本机路径交给回收器删（[ManagedFileLedger.discard]）：导入
@@ -911,13 +970,16 @@ final class ManagedFileKeeper {
 ///
 /// 交回的是调用这一刻盘上的内容：等库的写锁期间又写进来的（同一路径重新导入、库行还没
 /// 提交）不在内，拿到锁后逐个文件比对，多了或变了就不登记。只是少了东西不算：那是回收器在
-/// 锁里收走了里面先释放的条目。
+/// 锁里收走了里面先释放的条目。调用方已经拿着写锁时（换版的写库事务）没有这段等待，不走树：
+/// 走两遍大目录会让锁多占几秒。
 Future<bool> discardIntoManagedReclaim(
   FushiDatabase db,
   String path, {
   required bool isDir,
 }) async {
-  final Map<String, (int, int)> before = await _contentOf(path, isDir: isDir);
+  final Map<String, (int, int)>? before = db.holdsWriteLock
+      ? null
+      : await _contentOf(path, isDir: isDir);
   return ManagedFileLedger(
     db,
     rootRegistry.hostRoots.managedAreas,
@@ -929,6 +991,7 @@ Future<bool> discardIntoManagedReclaim(
     ).classify(path),
     isDir: isDir,
     unchanged: () async {
+      if (before == null) return true;
       final Map<String, (int, int)> now = await _contentOf(path, isDir: isDir);
       return now.entries.every(
         (MapEntry<String, (int, int)> e) => before[e.key] == e.value,
