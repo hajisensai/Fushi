@@ -1366,26 +1366,12 @@ void main() {
       'lib/src/reader/highlight_stroke_preview.dart':
           'Highlight-style live preview paints sample BOOK TEXT (with ruby) '
           'glyph by glyph under the stroke shapes — reader content, not page '
-          'chrome; same reviewed exception class as reader_settings_preview.',
+          'chrome; same reviewed exception class as '
+          'reader_fushi/chrome.part.dart.',
       'lib/src/pages/implementations/highlight_style_page.dart':
           'Only passes the sample book-text glyph size to '
           'HighlightStrokePreviewPainter (fontSize: is the painter\'s content '
           'size, not a TextStyle); page chrome uses FushiM3eShape tokens.',
-      'lib/src/reader/reader_settings_preview.dart':
-          'Reading-settings live preview renders sample BOOK TEXT at the '
-          "reader's own (scaled) font size — reader content, not page chrome; "
-          'same reviewed exception class as reader_fushi/chrome.part.dart.',
-      // 2026-10 阅读器侧板整合（M3 Expressive）：导航侧板专用件（共享侧板件
-      // 原在 reader_panel_kit.dart，BUG-5874 并入 reader_panel_chrome_kit.dart 后
-      // 走皮肤 token、不再需要豁免）。
-      // 原先 reader_quick_settings_sheet.dart 唯一的豁免 token（目录行折叠钮的
-      // VisualDensity.compact）随目录行迁到 ReaderTocRow 后已不再命中，按「不留
-      // 死豁免」纪律删除。
-      'lib/src/reader/reader_navigation_widgets.dart':
-          'Navigation panel parts (progress hero, TOC row, cover thumb) draw '
-          'the M3 Expressive shape contrast (28 hero / 20 current-row pill / '
-          '10 cover) on the reading surface — same reviewed exception class as '
-          'reader_audiobook_panel.',
       // Apple 玻璃设计系统 + MD3 Expressive 重设计（PR glass-material）。
       // 1) 设计系统实现层：glass/ 下的 Fushi* 组件与新增 / 改写的共享组件——
       //    与 fushi_design_tokens / fushi_material_components 同一「共享原语本身」类，
@@ -1824,14 +1810,10 @@ void main() {
       'lib/src/reader/reader_desktop_chrome.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_status_bar.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_status_footer.dart': <String>{'fontSize:'},
-      'lib/src/reader/reader_navigation_widgets.dart': <String>{
-        'BorderRadius.circular(',
-      },
       'lib/src/reader/highlight_stroke_preview.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/highlight_style_page.dart': <String>{
         'fontSize:',
       },
-      'lib/src/reader/reader_settings_preview.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': <String>{
         'fontSize:',
       },

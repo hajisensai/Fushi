@@ -245,7 +245,6 @@
   "settings_section_modified_count": "Изменено: ${n}",
   "settings_section_modules": "Функциональные модули",
   "settings_section_page_turn_input": "Перелистывание и взаимодействие",
-  "settings_section_reader_chrome": "Интерфейс ридера",
   "settings_section_update_channel": "Канал обновлений",
   "settings_service_builtin": "Встроенная конфигурация",
   "settings_service_configured": "Настроено",

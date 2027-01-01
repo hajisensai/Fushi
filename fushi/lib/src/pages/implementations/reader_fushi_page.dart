@@ -233,6 +233,7 @@ import 'package:fushi/src/reader/reader_chrome_scaler.dart';
 import 'package:fushi/src/reader/reader_lyrics_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
+import 'package:fushi/src/reader/reader_panel_inset.dart';
 import 'package:fushi/src/reader/image_reveal_key.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi/src/reader/reader_exit_flush.dart';
@@ -1311,6 +1312,7 @@ typedef ReaderStableProgressDetails = ({
   double progress,
   int charOffset,
   int charOffsetEnd,
+  bool geometryHeld,
 });
 
 /// Parses `window.fushiProgressDetails()` after the JS-side settled gate.
@@ -1323,6 +1325,9 @@ typedef ReaderStableProgressDetails = ({
 /// （视口首字符，落库恢复锚），第四段 = 当前可见区间**终点**的章内偏移（只喂
 /// `ReadUnitLedger`，不落库）。三段输入（旧 shell / 未实现终点探测）向后兼容，
 /// 第四段缺省 -1 → 调用方不 arrive（宁可不计）。
+///
+/// 可选第五段 `1`（[ReaderStableProgressDetails.geometryHeld]）= 引擎正持着阅读锚：自上次
+/// 翻页 / 滚动以来只是排版换了，读的还是同一处。
 ReaderStableProgressDetails? parseReaderStableProgressDetails(dynamic result) {
   if (result == null) return null;
   final String str = result.toString().replaceAll('"', '').trim();
@@ -1346,6 +1351,7 @@ ReaderStableProgressDetails? parseReaderStableProgressDetails(dynamic result) {
     progress: (current / total).clamp(0.0, 1.0).toDouble(),
     charOffset: charOffset,
     charOffsetEnd: charOffsetEnd,
+    geometryHeld: parts.length >= 5 && parts[4].trim() == '1',
   );
 }
 
@@ -2223,6 +2229,15 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     kindHoldsClock: (String kind) => kind != _kReaderPanelStatistics,
     holdModal: _studyClock.holdModal,
   );
+
+  /// 侧板占着窗口的哪一侧、多少（null = 没有侧板 / 底部 sheet）。是否据此让位见
+  /// [_applyPanelInset]。
+  ReaderPanelOccupancy? _panelOccupancy;
+  late final CoalescedAsyncRunner<void> _panelInsetRunner =
+      CoalescedAsyncRunner<void>(_applyPanelInset);
+
+  /// 视口变化引起的单双页整章重载在途：新文档本就按新视口排，期间不再原地重排旧文档。
+  bool _viewportReloading = false;
 
   /// 本页登记在 [ReaderFushiSource] 持有者栈里的实时 hook（BUG-3001）。
   ReaderLiveHooks? _liveHooks;
@@ -3856,7 +3871,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   Future<void> _syncPageSize() async {
     // 覆盖层架构：正文在歌词层下面照常存活，窗口尺寸变化照常重排。
-    if (_controller == null || !_readerContentReady) return;
+    if (_controller == null || !_readerContentReady || _viewportReloading) {
+      return;
+    }
     final Size screen = MediaQuery.of(context).size;
     // BUG-210 / TODO-146: 宽、高共用 1px 容差判定（见 readerViewportNeedsRepaginate）。
     // 旧代码宽度用零容差精确不等，Windows sub-pixel 宽抖动会误触发整章重载 + 粗粒度
@@ -3865,38 +3882,39 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final ({bool width, bool height}) repaginate = _viewport.takeViewportResize(
       screen,
     );
-    final bool widthChanged = repaginate.width;
-    final bool heightChanged = repaginate.height;
-    if (!widthChanged && !heightChanged) return;
+    if (!repaginate.width && !repaginate.height) return;
 
-    if (widthChanged) {
-      final dynamic result = await _controller!.evaluateJavascript(
-        source: ReaderPaginationScripts.stableProgressInvocation(),
-      );
-      if (!mounted || _controller == null) return;
-      final ReaderStableProgressDetails? snapshot =
-          parseReaderStableProgressDetails(result);
-      final ReadingAnchor? cached =
-          _position.state.committed?.section == _currentChapter
-          ? _position.state.committed
-          : null;
-      final double progress = snapshot?.progress ?? cached?.progress ?? 0.0;
-      final int? charOffset = snapshot?.charOffset ?? cached?.charOffset;
-      await _navigateToChapter(
-        _currentChapter,
-        progress: progress,
-        charOffset: charOffset,
-      );
-    } else {
-      await _controller!.evaluateJavascript(
-        source: ReaderPaginationScripts.updatePageSizeInvocation(
-          screen.width,
-          screen.height,
+    // 宽变、高变同一条路：引擎原地重排并落回它持有的阅读锚。整章重载会丢掉那个锚，改从
+    // 新排版的页首重新取位置，来回拖几次窗口、开合几次侧板就一点点往回漂。
+    await _controller!.evaluateJavascript(
+      source: ReaderPaginationScripts.updatePageSizeInvocation(
+        screen.width,
+        screen.height,
+        chromeInsets: EdgeInsets.fromLTRB(
+          _viewport.leftInset,
+          _readerTopOffset,
+          _viewport.rightInset,
+          _readerBottomReserve,
         ),
-      );
-      if (!mounted || _controller == null) return;
-      await _caretRefresh();
+      ),
+    );
+    if (!mounted || _controller == null) return;
+    // 预留已随尺寸生效（同值在引擎里直接返回），这里只让光标的可见区跟上。
+    await _applyChromeInsets();
+  }
+
+  /// 单双页随视口换了：整章重载，期间由新文档按新视口排版。
+  Future<void> _reloadForViewport() async {
+    _viewportReloading = true;
+    try {
+      await _reloadWithCurrentSettings(forViewport: true);
+    } catch (e, s) {
+      ErrorLogService.instance.log('ReaderFushi.foldPostureReload', e, s);
+    } finally {
+      _viewportReloading = false;
     }
+    // 重载没走成（文档正在换 / 取不到快照）时旧文档还在，按新视口补排。
+    if (mounted) await _syncPageSize();
   }
 
   @override
@@ -3934,7 +3952,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _lastChromeTextScaler = currentTextScaler;
     final bool insetChanged =
         systemInsetChanged || bannerChanged || textScalerChanged;
-    if (insetChanged) {
+    // 让位途中四边预留随尺寸一次下发（[_syncPageSize]），这里再单独下发就是多重排一次。
+    if (insetChanged && !_panelInsetRunner.isRunning) {
       unawaited(_applyChromeInsets());
     }
     // 系统「减弱动态效果」/ 墨水屏切换：正文 CSS 里的高亮落笔开关跟着变，必须重下发样式表
@@ -3955,11 +3974,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       spreadDocumentLoaded: _spreadDocumentLoaded,
     );
     if (foldNeedsReload && _controller != null) {
-      unawaited(
-        _reloadWithCurrentSettings().catchError((Object e, StackTrace s) {
-          ErrorLogService.instance.log('ReaderFushi.foldPostureReload', e, s);
-        }),
-      );
+      unawaited(_reloadForViewport());
     }
     // 系统「减弱动态效果」/ 墨水屏主题切换：翻页效果按 [effectivePageTurnAnimation]
     // 降级成「无」或恢复，必须立即热下发——否则已加载的正文仍按旧效果播动画。
@@ -4362,7 +4377,17 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         );
       },
     );
-    return WindowFullscreenHost(child: page);
+    // 侧板打开时正文区往旁边让：页面看到的 MediaQuery 已由 [ReaderPanelInsetHost] 收窄到
+    // 正文区，这里把页面摆进去；让出的那条在面板后面，铺纸色，面板滑进滑出时不露底。
+    return WindowFullscreenHost(
+      child: ColoredBox(
+        color: bgColor,
+        child: Padding(
+          padding: ReaderPanelInsetHost.insetOf(context),
+          child: page,
+        ),
+      ),
+    );
   }
 
   Widget _buildBody() {

@@ -617,8 +617,24 @@ Widget buildReaderPaperSelector(
         icon: dark ? FushiIcons.darkMode : FushiIcons.lightMode,
         // 纸色只有四张小卡：与同组「深色模式」等行一样放行尾（2026-12-15 用户：
         // 堆在标题下靠左一小撮、右边大片空着，看着奇怪）。窄到放不下时行本身
-        // 按 [trailingWidth] 折到标题下面。
-        trailingWidth: _kPaperCardWidth * 4 + tokens.spacing.gap * 3,
+        // 按 [trailingWidth] 折到标题下面；标签比卡宽（译名长、字号大）时按标签算。
+        trailingWidth:
+            <String>[
+              t.reader_paper_follow,
+              for (final String key in ThemeNotifier.readerPaperKeysFor(
+                dark: dark,
+              ))
+                readerPaperLabel(key),
+            ].fold<double>(
+              tokens.spacing.gap * 3,
+              (double sum, String label) =>
+                  sum +
+                  FushiColorSwatch.widthWithLabel(
+                    context,
+                    width: _kPaperCardWidth,
+                    label: label,
+                  ),
+            ),
         trailing: Wrap(
           spacing: tokens.spacing.gap,
           runSpacing: tokens.spacing.gap,

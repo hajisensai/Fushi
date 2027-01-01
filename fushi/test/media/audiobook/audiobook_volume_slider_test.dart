@@ -1,16 +1,12 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
-import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 
-import '../../helpers/dart_decl_ast.dart';
 import '../../widgets/widget_test_helpers.dart';
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
@@ -18,7 +14,7 @@ import '../../helpers/shortcut_scope.dart';
 /// 有声书音量粒度（飞书 row50「音量调整要更细一点」）：
 /// 旧实现 divisions: 20（0–200% 共 20 档）= 拖动和方向键都是 10% 一跳。
 /// 新契约：拖动 1% 一档（divisions 200），键盘/手柄左右键 5% 一步
-/// （经 step 与档位解耦），标题带实时百分比读数。
+/// （经 step 与档位解耦）。
 /// 持久化链路（setVolume → onVolumePersist → repo.updateVolume）由
 /// audio_persist_wiring_static_test + audiobook_volume_persist_test 兜底，
 /// 这里验证 UI 行为层的粒度契约。
@@ -31,13 +27,14 @@ void main() {
     double value = initial;
     final Widget body = FushiFocusRoot(
       child: StatefulBuilder(
-        builder: (BuildContext c, StateSetter setState) => AudiobookVolumeRow(
-          volume: value,
-          onChanged: (double v) {
-            onValue(v);
-            setState(() => value = v);
-          },
-        ),
+        builder: (BuildContext c, StateSetter setState) =>
+            AudiobookVolumeSlider(
+              volume: value,
+              onChanged: (double v) {
+                onValue(v);
+                setState(() => value = v);
+              },
+            ),
       ),
     );
     if (navKey == null) return buildTestApp(body);
@@ -80,7 +77,7 @@ void main() {
     expect(find.text('95%'), findsOneWidget);
   });
 
-  group('AudiobookVolumeRow granularity', () {
+  group('AudiobookVolumeSlider granularity', () {
     testWidgets('slider snaps drags to 1% of the 0–200% range', (
       WidgetTester tester,
     ) async {
@@ -93,10 +90,10 @@ void main() {
       final Slider slider = tester.widget<Slider>(
         glassUnwrap<Slider>(find.byType(Slider)),
       );
-      expect(slider.max, AudiobookVolumeRow.maxVolume);
+      expect(slider.max, AudiobookVolumeSlider.maxVolume);
       expect(
         slider.divisions,
-        AudiobookVolumeRow.sliderDivisions,
+        AudiobookVolumeSlider.sliderDivisions,
         reason: '0–2.0 共 200 档 = 1% 一档（旧 20 档 = 10% 太粗）',
       );
 
@@ -127,7 +124,7 @@ void main() {
       );
       controller.ensureFocus();
       await tester.pump();
-      expect(controller.activeId, isNotNull, reason: '音量行注册为单一焦点停靠点');
+      expect(controller.activeId, isNotNull, reason: '音量滑条注册为单一焦点停靠点');
 
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
@@ -138,9 +135,6 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
       expect(value, closeTo(0.95, 1e-9));
-
-      // 标题实时读数跟随细粒度值（没有读数细步进等于白调）。
-      expect(find.textContaining('(95%)'), findsOneWidget);
     });
 
     testWidgets('D-pad right/left adjusts by the same 5% step', (
@@ -164,7 +158,7 @@ void main() {
           const GamepadButtonIntent(GamepadButton.dpadRight),
         ),
         isTrue,
-        reason: 'D-pad 左右被音量行消费（不移动焦点）',
+        reason: 'D-pad 左右被音量滑条消费（不移动焦点）',
       );
       await tester.pump();
       expect(value, closeTo(1.05, 1e-9));
@@ -198,31 +192,6 @@ void main() {
       );
       await tester.pump();
       expect(value, closeTo(2.0, 1e-9), reason: '1.98 + 0.05 钳到上限 2.0');
-    });
-  });
-
-  group('sheet wiring source guard', () {
-    test('volume section routes through AudiobookVolumeRow into setVolume', () {
-      final String source = File(
-        'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-      ).readAsStringSync();
-      final String section = DartSource(source).bodyCode('_buildVolumeSection');
-
-      expect(
-        section,
-        contains('AudiobookVolumeRow('),
-        reason: 'sheet 的音量行必须走共享的细粒度音量 widget',
-      );
-      expect(
-        section,
-        contains('ctrl.setVolume(v)'),
-        reason: '回调必须写穿控制器（setVolume → onVolumePersist 持久化）',
-      );
-      expect(
-        section,
-        isNot(contains('divisions: 20')),
-        reason: '旧的 10% 粗粒度档位不得回潮',
-      );
     });
   });
 }

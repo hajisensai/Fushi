@@ -136,7 +136,10 @@ void main() {
         reason: 'setChromeInsets must write all four inset variables',
       );
       expect(
-        shell.contains('this.refitScreensToCurrentViewport();'),
+        shell.contains('this._refitForGeometry();') &&
+            shell.contains(
+              'this.refitScreensToCurrentViewport(undefined, false, hold.charOffset);',
+            ),
         isTrue,
         reason:
             'an inset change resizes the usable box, so the screens must '
@@ -146,7 +149,7 @@ void main() {
 
     test('updatePageSize consumes its arguments', () {
       expect(
-        shell.contains('updatePageSize: function(width, height)'),
+        shell.contains('updatePageSize: function(width, height, '),
         isTrue,
         reason: 'VN must keep the host-compat updatePageSize shim',
       );

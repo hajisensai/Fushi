@@ -527,6 +527,7 @@ import 'package:fushi/src/media/video/video_foreground_layers.dart'
 import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/media/video/video_chapter_panel.dart';
+import 'package:fushi/src/media/video/video_navigation_panel.dart';
 import 'package:fushi/src/media/video/audio_energy_probe.dart';
 import 'package:fushi/src/media/video/waveform_envelope_cache.dart';
 import 'package:fushi/src/media/video/subtitle_auto_align.dart';
@@ -11404,7 +11405,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       toggleAbLoop: () => _runWhenImmersiveAllowsShortcuts(_toggleAbLoop),
       // 内封章节上/下一章（TODO-424，默认 PageUp/PageDown）：seek 到相邻章起点，
       // 无章节时 controller no-op。与跳句同范式（BUG-2030）：只续命、不唤起；章节**面板**
-      // 里点条目仍 poke（那是指针交互，见 [_buildChapterSidePanel]）。直播频道没有章节，
+      // 里点条目仍 poke（那是指针交互，见 [_buildChapterList]）。直播频道没有章节，
       // 同一对键换上一台 / 下一台。
       previousChapter: sourceGated(
         ShortcutAction.videoPreviousChapter,
@@ -13256,7 +13257,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.ocrFrame:
         return t.video_control_ocr_frame;
       case VideoControlItem.statistics:
-        return t.video_stats_title;
+        return t.media_stats_title;
       // 文案是「按下去会怎样」（同小说计时键）。
       case VideoControlItem.studyTimer:
         return _studyClockManualPaused.value

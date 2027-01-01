@@ -62,6 +62,16 @@ void main() {
       expect(snapshot.charOffsetEnd, 812);
     });
 
+    test('第五段 1 = 引擎持着阅读锚（只换了排版）；没有这段时不是', () {
+      final held = parseReaderStableProgressDetails('"250,1000,345,-1,1"')!;
+      expect(held.geometryHeld, isTrue);
+      expect(held.charOffset, 345);
+      expect(
+        parseReaderStableProgressDetails('250,1000,345,812')!.geometryHeld,
+        isFalse,
+      );
+    });
+
     test('三段输入向后兼容：终点缺省 -1（调用方不 arrive）', () {
       expect(
         parseReaderStableProgressDetails('250,1000,345')!.charOffsetEnd,

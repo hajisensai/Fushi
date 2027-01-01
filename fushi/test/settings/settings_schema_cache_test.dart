@@ -316,7 +316,7 @@ void main() {
 
     test('这 13 个分类构建函数的定义签名也是零参', () {
       // 只钉 `_buildDestinations()` 真正调用的那批，不搞「凡 build*Destination
-      // 都得零参」的宽扫描——`buildReaderGroupDestination` /
+      // 都得零参」的宽扫描——
       // `buildVideoGroupDestination` / `buildReaderQuickSettingsDestination` 是
       // 读缓存的投影包装器，收参数是对的，它们不参与构造期求值。
       final String body = methodBody(

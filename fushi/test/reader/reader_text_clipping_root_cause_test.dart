@@ -408,23 +408,12 @@ void main() {
         );
 
         expect(
-          audiobookMiniPlayerScaledExtent(
-            baseExtent: kAudiobookMiniPlayerExpressiveMinHeight,
-            textScaler: s1,
-          ),
-          greaterThanOrEqualTo(74),
+          audiobookMiniPlayerScaledExtent(textScaler: s1),
+          kAudiobookMiniPlayerHeight,
         );
         expect(
-          audiobookMiniPlayerScaledExtent(
-            baseExtent: kAudiobookMiniPlayerExpressiveMinHeight,
-            textScaler: s2,
-          ),
-          greaterThan(
-            audiobookMiniPlayerScaledExtent(
-              baseExtent: kAudiobookMiniPlayerExpressiveMinHeight,
-              textScaler: s1,
-            ),
-          ),
+          audiobookMiniPlayerScaledExtent(textScaler: s2),
+          greaterThan(audiobookMiniPlayerScaledExtent(textScaler: s1)),
         );
       },
     );

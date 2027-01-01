@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
-import 'package:fushi/src/media/manga/reader/manga_chapter_drawer.dart';
+import 'package:fushi/src/media/manga/reader/manga_chapter_pane.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -43,7 +43,7 @@ void main() {
 
   Future<List<bool>> pumpDrawer(
     WidgetTester tester, {
-    double width = 312,
+    double width = 400,
     bool newestFirst = true,
     TargetPlatform platform = TargetPlatform.android,
   }) async {
@@ -55,14 +55,13 @@ void main() {
       MaterialApp(
         theme: ThemeData(platform: platform),
         home: Scaffold(
-          body: MangaChapterDrawer(
+          body: MangaChapterPane(
             entry: entry,
             states: const <String, MangaChapterStateRow>{},
             currentChapterKey: '/c/20',
             initialNewestFirst: newestFirst,
             onNewestFirstChanged: sortChanges.add,
             onChapterTap: (_) {},
-            onClose: () {},
           ),
         ),
       ),
@@ -147,8 +146,8 @@ void main() {
     expect(visible(tester, row(20)), isTrue);
   });
 
-  testWidgets('窄抽屉：排序与跳到当前平铺，顶部 / 底部收进「⋯」并可用', (WidgetTester tester) async {
-    await pumpDrawer(tester);
+  testWidgets('窄到放不下：排序与跳到当前平铺，顶部 / 底部收进「⋯」并可用', (WidgetTester tester) async {
+    await pumpDrawer(tester, width: 280);
     expect(
       find.byKey(const ValueKey<String>('manga_chapter_drawer_sort')),
       findsOneWidget,
@@ -187,8 +186,8 @@ void main() {
     expect(visible(tester, row(20)), isTrue);
   });
 
-  testWidgets('宽抽屉：四个动作全部平铺，不画「⋯」', (WidgetTester tester) async {
-    await pumpDrawer(tester, width: 600);
+  testWidgets('侧板宽度下四个动作全部平铺，不画「⋯」', (WidgetTester tester) async {
+    await pumpDrawer(tester);
     for (final String key in <String>[
       'manga_chapter_drawer_sort',
       'manga_chapter_drawer_jump_current',

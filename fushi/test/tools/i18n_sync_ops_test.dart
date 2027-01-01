@@ -155,6 +155,27 @@ void main() {
   });
 
   group('没有任何参数可以被静默忽略', () {
+    test('rejects values Git Bash rewrote into its install path', () {
+      expect(
+        () => parseI18nCommand(<String>[
+          '--add',
+          'a_key',
+          r'C:/Program Files/Git/ $total chars',
+          r'C:/Program Files/Git/ $total 字',
+        ]),
+        throwsA(isA<I18nUsageError>()),
+      );
+      expect(
+        parseI18nCommand(<String>[
+          '--add',
+          'a_key',
+          r'/ $n chars',
+          r'/ $n 字',
+        ]).ops,
+        hasLength(1),
+      );
+    });
+
     test('未知参数报 usage error', () {
       expect(
         () => parseI18nCommand(<String>['--remove', 'alpha', 'stray']),

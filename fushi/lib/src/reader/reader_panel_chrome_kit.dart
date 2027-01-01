@@ -12,7 +12,7 @@
 ///  * Material 一律 **M3 Expressive**（用户 2026-10-05：不再区分 MD3 / M3E）：
 ///    形状对比（大容器 28 / 内卡 20 / 小件 12）、饱和的 container 色块、
 ///    Emphasized 字阶（页头 titleLarge 加粗、指标用 display 级大数字）、波浪进度、
-///    连接式按钮组页签、cookie 形图标底、spring 动效。
+///    连接式按钮组页签、spring 动效。每个面板最多一块主色块 [ReaderPanelHero]。
 ///  * Apple 保持 iOS 26 分组列表语汇：卡片圆角 14、分段控件、细线进度、
 ///    secondaryGroupedBackground 卡面。
 ///
@@ -20,7 +20,12 @@
 /// 按压用 [FushiPressScale]；墨水屏 / 减弱动态效果下全部瞬时（共享判据）。
 library;
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_stat_figure.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
@@ -59,9 +64,16 @@ double readerPanelCardRadius(BuildContext context) =>
 double readerPanelSmallRadius(BuildContext context) =>
     ReaderPanelSkin.of(context).smallRadius;
 
-/// 侧板页头高：侧板 64、底部 sheet 56（约定「页头 56/64」）。
-const double kReaderPanelHeaderHeight = 64;
-const double kReaderPanelHeaderCompactHeight = 56;
+/// 面板内容的左右边距：标题、主色块、页签、卡片与输入框同一条左右缘。
+const double kReaderPanelInset = 20;
+
+/// 侧板页头高：侧板 56、底部 sheet 48（2027-01-01 起页头只有一行标题）。
+const double kReaderPanelHeaderHeight = 56;
+const double kReaderPanelHeaderCompactHeight = 48;
+
+/// 面板主色块 [ReaderPanelHero] 的最小高：导航 / 有声书 / 统计三类面板同一规格，
+/// 互相切换时下面的内容不上下跳。大字号下按内容长高。
+const double kReaderPanelHeroMinHeight = 150;
 
 /// 列表项最小高：手机 48、桌面 40（约定）。
 double readerPanelRowMinHeight(BuildContext context) =>
@@ -74,19 +86,19 @@ Widget readerPanelStagger(int index, Widget child) =>
 
 // ── 页头 ─────────────────────────────────────────────────────────────────
 
-/// 面板页头：`[cookie 图标底] 标题 / 副标题 … [动作] [×]`。
+/// 面板页头：`标题 … [动作] [×]`，只有一行。
 ///
-/// M3E：图标落在 primaryContainer 的 9 瓣 cookie 形底上（[ReaderPanelIconBadge]），
-/// 标题 titleLarge w800（Emphasized）。Apple：图标是强调色字形、无底，标题
-/// title2 粗体，关闭键是灰色圆底 xmark（iOS sheet 关闭键）。
+/// 2027-01-01 重设计：不再画 cookie 图标底——旁边的面板切换条已经用同一枚图标标明
+/// 当前面板；书名 / 章名这类上下文由下面的 [ReaderPanelHero] 说，页头不重复。
+/// [subtitle] 只留给「当前作用域」这种页头独有的状态（漫画设置）。
 ///
+/// 标题 titleLarge（M3E w800 / Apple w700）；Apple 的关闭键是灰色圆底 xmark。
 /// [title] 变化时（侧板原地换内容）标题交叉淡入（[AnimatedSwitcher]）。
 class ReaderPanelHeader extends StatelessWidget {
   const ReaderPanelHeader({
     super.key,
     required this.title,
     this.subtitle,
-    this.icon,
     this.onClose,
     this.actions = const <Widget>[],
     this.compact = false,
@@ -94,11 +106,10 @@ class ReaderPanelHeader extends StatelessWidget {
 
   final String title;
   final String? subtitle;
-  final IconData? icon;
   final VoidCallback? onClose;
   final List<Widget> actions;
 
-  /// 底部 sheet 形态（56 高、上边距收窄）。
+  /// 底部 sheet 形态（48 高、上边距收窄）。
   final bool compact;
 
   @override
@@ -150,16 +161,9 @@ class ReaderPanelHeader extends StatelessWidget {
             : kReaderPanelHeaderHeight,
       ),
       child: Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(20, compact ? 2 : 10, 8, 6),
+        padding: EdgeInsetsDirectional.fromSTEB(20, compact ? 0 : 8, 8, 4),
         child: Row(
           children: <Widget>[
-            if (icon != null) ...<Widget>[
-              ReaderPanelIconBadge(
-                key: const ValueKey<String>('fushi_side_sheet_icon'),
-                icon: icon!,
-              ),
-              const SizedBox(width: 14),
-            ],
             Expanded(child: titleBlock),
             ...actions,
             if (onClose != null)
@@ -204,7 +208,7 @@ enum ReaderBadgeShape {
   /// 4 瓣饼干（Cookie 4）。
   cookie4,
 
-  /// 9 瓣饼干（Cookie 9，边缘细碎起伏；页头 / 空状态图标底）。
+  /// 9 瓣饼干（Cookie 9，边缘细碎起伏；空状态图标底）。
   cookie9,
 
   /// 花瓣（Flower，深起伏 8 瓣）。
@@ -269,7 +273,7 @@ class ReaderShapeBadge extends StatelessWidget {
   }
 }
 
-/// 页头 / 空状态的图标底：9 瓣饼干形 [ReaderShapeBadge]，底与字形取
+/// 空状态 / 资源行的图标底：9 瓣饼干形 [ReaderShapeBadge]，底与字形取
 /// [ReaderPanelSkin.badgeIconFill] / [ReaderPanelSkin.badgeIconForeground]
 /// （M3E primaryContainer；Apple 强调色淡底圆角方 + 强调色字形）。
 class ReaderPanelIconBadge extends StatelessWidget {
@@ -316,13 +320,21 @@ class ReaderPanelTab<T> {
 /// 按值受控（[selected] / [onChanged]），不持有也不绑定 [TabController]：带横滑
 /// 翻页（[TabBarView]）的调用方自己持有控制器，用 [ListenableBuilder] 把
 /// `controller.index` 映射成 [selected]，[onChanged] 里 `animateTo`。
-class ReaderPanelTabs<T> extends StatelessWidget {
+///
+/// 先按文案分宽铺满整行；连文字都放不下时整排横滚、选中段自动滚进可见区，任何一段
+/// 都不截断（Apple / Fushi 的分段控件自己会滚，M3E 连接式按钮组在这里补上）。
+class ReaderPanelTabs<T> extends StatefulWidget {
   const ReaderPanelTabs({
     super.key,
     required this.tabs,
     required this.selected,
     required this.onChanged,
-    this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    this.padding = const EdgeInsets.fromLTRB(
+      kReaderPanelInset,
+      4,
+      kReaderPanelInset,
+      8,
+    ),
     this.showIcons,
   });
 
@@ -331,44 +343,192 @@ class ReaderPanelTabs<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
   final EdgeInsets padding;
 
-  /// 段内是否带图标；null = 自动（不多于 3 段才带，窄侧板放不下更多）。调用方自己
-  /// 保证宽度（如放进可横滑容器）时可强制 true。
+  /// 段内是否带图标；null = 自动（不多于 3 段才带）。
   final bool? showIcons;
 
   @override
-  Widget build(BuildContext context) {
-    if (tabs.length < 2) return const SizedBox.shrink();
-    final bool icons = showIcons ?? tabs.length <= 3;
-    return Padding(
-      padding: padding,
-      child: FushiSegmentedButton<T>(
-        key: const ValueKey<String>('reader_panel_tabs'),
-        expandedInsets: EdgeInsets.zero,
-        showSelectedIcon: false,
-        segments: <ButtonSegment<T>>[
-          for (final ReaderPanelTab<T> tab in tabs)
-            ButtonSegment<T>(
-              value: tab.value,
-              icon: icons && tab.icon != null
-                  ? FushiIcon(tab.icon!, size: 18)
-                  : null,
-              label: Text(
-                tab.label,
-                key: tab.key,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-        selected: <T>{selected},
-        onSelectionChanged: (Set<T> values) {
-          if (values.isEmpty) return;
-          final T next = values.first;
-          if (next != selected) onChanged(next);
-        },
+  State<ReaderPanelTabs<T>> createState() => _ReaderPanelTabsState<T>();
+}
+
+class _ReaderPanelTabsState<T> extends State<ReaderPanelTabs<T>>
+    with StateResourceScope<ReaderPanelTabs<T>> {
+  /// 挂在选中段的文字上，用来把它滚进可见区。
+  final GlobalKey _selectedLabel = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    schedulePostFrame((_) => _revealSelected(animate: false));
+  }
+
+  @override
+  void didUpdateWidget(ReaderPanelTabs<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected) {
+      schedulePostFrame((_) => _revealSelected(animate: true));
+    }
+  }
+
+  void _revealSelected({required bool animate}) {
+    final BuildContext? label = _selectedLabel.currentContext;
+    if (label == null || !label.mounted) return;
+    final ScrollableState? scroll = Scrollable.maybeOf(
+      label,
+      axis: Axis.horizontal,
+    );
+    final RenderObject? box = label.findRenderObject();
+    if (scroll == null || box == null) return;
+    unawaited(
+      scroll.position.ensureVisible(
+        box,
+        alignment: 0.5,
+        duration: animate
+            ? fushiMotionDuration(context, FushiMotion.short)
+            : Duration.zero,
+        curve: FushiMotion.standard,
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<ReaderPanelTab<T>> tabs = widget.tabs;
+    if (tabs.length < 2) return const SizedBox.shrink();
+    final bool icons = widget.showIcons ?? tabs.length <= 3;
+    final bool scrollsItself = usesAppleControls(context);
+    Widget labelOf(ReaderPanelTab<T> tab) {
+      final Widget text = Text(
+        tab.label,
+        key: tab.key,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+      // Apple 分段只收纯 Text。
+      if (scrollsItself || tab.value != widget.selected) return text;
+      return KeyedSubtree(key: _selectedLabel, child: text);
+    }
+
+    final Widget bar = FushiSegmentedButton<T>(
+      key: const ValueKey<String>('reader_panel_tabs'),
+      expandedInsets: EdgeInsets.zero,
+      showSelectedIcon: false,
+      segments: <ButtonSegment<T>>[
+        for (final ReaderPanelTab<T> tab in tabs)
+          ButtonSegment<T>(
+            value: tab.value,
+            icon: icons && tab.icon != null
+                ? FushiIcon(tab.icon!, size: 18)
+                : null,
+            label: labelOf(tab),
+          ),
+      ],
+      selected: <T>{widget.selected},
+      onSelectionChanged: (Set<T> values) {
+        if (values.isEmpty) return;
+        final T next = values.first;
+        if (next != widget.selected) widget.onChanged(next);
+      },
+    );
+    return Padding(
+      padding: widget.padding,
+      child: scrollsItself
+          ? bar
+          : LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) =>
+                  HorizontalDragScrollable(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: _FillOrNatural(
+                        viewport: constraints.maxWidth,
+                        child: bar,
+                      ),
+                    ),
+                  ),
+            ),
+    );
+  }
+}
+
+/// 横滚区里的一排：放得下就恰好铺满 [viewport]，放不下取 child 的最小固有宽
+/// （[FushiSegmentRow] = 文字都不截断的宽）。
+class _FillOrNatural extends SingleChildRenderObjectWidget {
+  const _FillOrNatural({required this.viewport, required super.child});
+
+  final double viewport;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFillOrNatural(viewport);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderFillOrNatural renderObject,
+  ) => renderObject.viewport = viewport;
+}
+
+class _RenderFillOrNatural extends RenderProxyBox {
+  _RenderFillOrNatural(this._viewport);
+
+  double _viewport;
+  set viewport(double value) {
+    if (value == _viewport) return;
+    _viewport = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _inner(BoxConstraints constraints) {
+    final double natural = child!.getMinIntrinsicWidth(double.infinity);
+    return constraints.tighten(
+      width: _viewport.isFinite ? math.max(_viewport, natural) : natural,
+    );
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      child!.getDryLayout(_inner(constraints));
+
+  @override
+  void performLayout() {
+    child!.layout(_inner(constraints), parentUsesSize: true);
+    size = child!.size;
+  }
+}
+
+/// 与 [TabBarView] 共用一个 [TabController] 的 [ReaderPanelTabs]：选中段跟随控制器
+/// （横滑翻页回写），点段 `animateTo`。四类面板的带横滑页签都走这里。
+class ReaderPanelControlledTabs extends StatelessWidget {
+  const ReaderPanelControlledTabs({
+    super.key,
+    required this.controller,
+    required this.tabs,
+    this.padding = const EdgeInsets.fromLTRB(
+      kReaderPanelInset,
+      4,
+      kReaderPanelInset,
+      8,
+    ),
+  });
+
+  final TabController controller;
+
+  /// 第 i 项对应控制器的第 i 页。
+  final List<({String label, Key? key})> tabs;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+      padding: padding,
+      selected: controller.index,
+      onChanged: controller.animateTo,
+      tabs: <ReaderPanelTab<int>>[
+        for (final (int i, ({String label, Key? key}) tab) in tabs.indexed)
+          ReaderPanelTab<int>(value: i, label: tab.label, key: tab.key),
+      ],
+    ),
+  );
 }
 
 // ── 进度 ─────────────────────────────────────────────────────────────────
@@ -399,7 +559,11 @@ class ReaderPanelProgress extends StatelessWidget {
       material: (BuildContext context) {
         if (!isEinkTheme(context)) return _wavy(context);
         final ColorScheme scheme = Theme.of(context).colorScheme;
-        return _thinLine(fill: scheme.primary, track: scheme.outlineVariant);
+        return _einkBar(
+          fill: scheme.primary,
+          track: scheme.surface,
+          outline: scheme.outline,
+        );
       },
       apple: (BuildContext context) {
         final FushiAppleColors apple = appleColorsOf(context);
@@ -416,19 +580,28 @@ class ReaderPanelProgress extends StatelessWidget {
     );
   }
 
-  /// 墨水屏：4px 细线（取主题色，[color] 覆盖填色）。
-  Widget _thinLine({required Color fill, required Color track}) {
+  /// 墨水屏：空心描边槽 + 实心填充（[color] 覆盖填色）。墨水屏主题的各级描边色都是
+  /// 黑，轨道不能拿描边色铺底，否则与填充同色、看不出进度。
+  Widget _einkBar({
+    required Color fill,
+    required Color track,
+    required Color outline,
+  }) {
     final double? v = value?.clamp(0.0, 1.0);
     return Semantics(
       label: semanticsLabel,
       value: v == null ? null : '${(v * 100).round()}%',
-      child: SizedBox(
-        height: 4,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: outline),
+          borderRadius: const BorderRadius.all(Radius.circular(3)),
+        ),
         child: ClipRRect(
-          borderRadius: const BorderRadius.all(Radius.circular(2)),
+          borderRadius: const BorderRadius.all(Radius.circular(3)),
           child: LinearProgressIndicator(
             value: v,
-            minHeight: 4,
+            minHeight: 6,
             color: color ?? fill,
             backgroundColor: track,
           ),
@@ -447,6 +620,211 @@ class ReaderPanelProgress extends StatelessWidget {
       trackColor: trackColor ?? scheme.secondaryContainer,
       semanticsLabel: semanticsLabel,
       semanticsValue: v == null ? null : '${(v * 100).round()}%',
+    );
+  }
+}
+
+// ── 主色块 ────────────────────────────────────────────────────────────────
+
+/// 面板主色块：导航 / 有声书 / 统计每个面板**最多一块**，小说、漫画、视频、音乐
+/// 共用（2027-01-01 拍板：色块保留但做小，各模块同一规格）。
+///
+/// 三段自上而下、撑满 [kReaderPanelHeroMinHeight]：
+///  1. 首行：可选封面（[cover]，按 [coverAspectRatio] 定宽）+ [headline] + 可选
+///     [trailing]（大号百分比 / 计时键）；
+///  2. 可选进度（[progress]：[ReaderPanelHeroBar] 或可拖滑条）；
+///  3. 可选读数行（[footer]，各项两端对齐，最多三项）。
+///
+/// 底色走 [ReaderPanelCard] 的 emphasis：M3E 是 primaryContainer，Apple 与墨水屏
+/// 不铺彩色（Apple 分组卡面、墨水屏描边）。控件与播放键不放进来，放在色块下面。
+class ReaderPanelHero extends StatelessWidget {
+  const ReaderPanelHero({
+    super.key,
+    required this.headline,
+    this.cover,
+    this.coverAspectRatio = 45 / 64,
+    this.trailing,
+    this.progress,
+    this.footer = const <Widget>[],
+    this.onTap,
+  });
+
+  /// 封面高；宽由 [coverAspectRatio] 定（书 / 漫画 / 视频竖封面、唱片方封面）。
+  static const double coverHeight = 64;
+
+  /// 主文字：一般是 [ReaderPanelHeroTitle]。
+  final Widget headline;
+  final Widget? cover;
+  final double coverAspectRatio;
+  final Widget? trailing;
+  final Widget? progress;
+  final List<Widget> footer;
+  final VoidCallback? onTap;
+
+  /// 色块上的主要前景。
+  static Color foregroundOf(BuildContext context) =>
+      ReaderPanelCard.foregroundFor(context, ReaderPanelCardTone.emphasis);
+
+  /// 色块上的次要前景（副标题、读数行）。
+  static Color secondaryOf(BuildContext context) =>
+      ReaderPanelSkin.of(context).toneSecondary(foregroundOf(context));
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle? footerStyle = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(
+          color: secondaryOf(context),
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+        );
+    return ReaderPanelCard(
+      tone: ReaderPanelCardTone.emphasis,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: kReaderPanelHeroMinHeight - 28,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                if (cover != null) ...<Widget>[
+                  ClipRRect(
+                    borderRadius: const BorderRadius.all(Radius.circular(8)),
+                    child: SizedBox(
+                      width: coverHeight * coverAspectRatio,
+                      height: coverHeight,
+                      child: cover,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(child: headline),
+                if (trailing != null) ...<Widget>[
+                  const SizedBox(width: 12),
+                  trailing!,
+                ],
+              ],
+            ),
+            if (progress != null)
+              Padding(padding: const EdgeInsets.only(top: 10), child: progress),
+            if (footer.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: DefaultTextStyle.merge(
+                  style: footerStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      for (final (int i, Widget item)
+                          in footer.indexed) ...<Widget>[
+                        if (i > 0) const SizedBox(width: 12),
+                        Flexible(child: item),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// [ReaderPanelHero] 的两行文字：主标题（默认最多两行）+ 次要说明。
+class ReaderPanelHeroTitle extends StatelessWidget {
+  const ReaderPanelHeroTitle({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.maxLines = 2,
+  });
+
+  final String title;
+  final String? subtitle;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+    final String sub = subtitle?.trim() ?? '';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          title,
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+          style: text.titleSmall?.copyWith(
+            color: ReaderPanelHero.foregroundOf(context),
+            fontWeight: FontWeight.w700,
+            height: 1.35,
+          ),
+        ),
+        if (sub.isNotEmpty)
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodySmall?.copyWith(
+              color: ReaderPanelHero.secondaryOf(context),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// [ReaderPanelHero] 里的只读进度条：5 高的平直圆头条（色块里不用波浪——高度要与
+/// 可拖滑条版对齐）。
+class ReaderPanelHeroBar extends StatelessWidget {
+  const ReaderPanelHeroBar({
+    super.key,
+    required this.value,
+    this.semanticsLabel,
+  });
+
+  /// 0..1。
+  final double value;
+  final String? semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color fg = ReaderPanelHero.foregroundOf(context);
+    final double v = value.clamp(0.0, 1.0);
+    return FushiSkinSwitch(
+      material: (BuildContext context) => Semantics(
+        label: semanticsLabel,
+        value: '${(v * 100).round()}%',
+        child: ClipRRect(
+          borderRadius: const BorderRadius.all(Radius.circular(3)),
+          child: SizedBox(
+            height: 5,
+            child: ColoredBox(
+              color: fg.withValues(alpha: 0.22),
+              child: FractionallySizedBox(
+                alignment: AlignmentDirectional.centerStart,
+                widthFactor: v,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: fg,
+                    borderRadius: const BorderRadius.all(Radius.circular(3)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      apple: (BuildContext context) =>
+          ReaderPanelProgress(value: v, semanticsLabel: semanticsLabel),
     );
   }
 }

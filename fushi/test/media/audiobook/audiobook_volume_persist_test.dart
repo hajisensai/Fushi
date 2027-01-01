@@ -63,7 +63,7 @@ void main() {
   });
 
   test('fine-grained (1%) volume values round-trip unchanged', () async {
-    // 音量滑条细化到 1% 一档（AudiobookVolumeRow.sliderDivisions = 200）后，
+    // 音量滑条细化到 1% 一档（AudiobookVolumeSlider.sliderDivisions = 200）后，
     // 0.87 这类非 10% 网格值也要原样写穿/读回；存储本就是裸 double 字符串，
     // 旧的 10% 网格存量值（如 0.4）同样继续有效 —— 双向兼容。
     final FushiDatabase db = await _openDb();

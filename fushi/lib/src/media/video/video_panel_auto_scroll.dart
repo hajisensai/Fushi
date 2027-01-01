@@ -16,7 +16,7 @@ class VideoPanelAutoScroller {
   int _lastScrolledIndex = -1;
 
   /// 估算行高（dense ListTile：标题最多两行 / 标题 + 时间戳行）约 56。
-  static const double _rowExtent = 56;
+  static const double rowExtent = 56;
 
   /// 把第 [index] 项滚到视口中部偏上；下标越界、与上次滚过的项相同、或列表
   /// 尚无 viewport（未挂载）时 no-op。
@@ -30,7 +30,7 @@ class VideoPanelAutoScroller {
     if (!controller.hasClients) return;
     _lastScrolledIndex = index;
     final double viewport = controller.position.viewportDimension;
-    final double target = (index * _rowExtent) - (viewport / 2) + _rowExtent;
+    final double target = (index * rowExtent) - (viewport / 2) + rowExtent;
     final double clamped = target.clamp(
       0.0,
       controller.position.maxScrollExtent,

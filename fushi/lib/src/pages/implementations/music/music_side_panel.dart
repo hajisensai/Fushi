@@ -151,11 +151,10 @@ class MusicPanelTab {
   builder;
 }
 
-/// 一块面板的外壳：页头（图标 + 标题 + 副标题 + 关闭）+ 页签 + 当前页。
+/// 一块面板的外壳：页头（标题 + 关闭）+ 页签 + 当前页。
 class MusicPanelSheet extends StatefulWidget {
   const MusicPanelSheet({
     required this.title,
-    required this.icon,
     required this.tabs,
     this.subtitle,
     this.initialTab,
@@ -166,7 +165,6 @@ class MusicPanelSheet extends StatefulWidget {
   /// 只有一页内容的面板。
   MusicPanelSheet.single({
     required this.title,
-    required this.icon,
     required WidgetBuilder builder,
     this.subtitle,
     this.headerActions = const <Widget>[],
@@ -182,7 +180,6 @@ class MusicPanelSheet extends StatefulWidget {
        ];
 
   final String title;
-  final IconData icon;
 
   /// 标题下的上下文（正在播的歌名）。
   final String? subtitle;
@@ -212,7 +209,6 @@ class _MusicPanelSheetState extends State<MusicPanelSheet> {
     return ReaderSideSheet(
       title: widget.title,
       subtitle: widget.subtitle,
-      icon: widget.icon,
       headerActions: widget.headerActions,
       onClose: () => unawaited(Navigator.of(context).maybePop()),
       scrollable: false,

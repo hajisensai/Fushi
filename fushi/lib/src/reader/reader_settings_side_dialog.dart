@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
+import 'package:fushi/src/reader/reader_panel_inset.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -21,6 +22,7 @@ Future<T?> showReaderSettingsSideDialog<T>({
   bool bottomSheetStartsHalf = false,
   ReaderPanelSwitcher? switcher,
   ValueListenable<bool>? studyClockTransparentWhen,
+  ValueNotifier<ReaderPanelOccupancy?>? occupancy,
 }) {
   final ReaderSideSheetSide side =
       preferences.getPref(kReaderSettingsPanelSidePref) == 'left'
@@ -40,6 +42,7 @@ Future<T?> showReaderSettingsSideDialog<T>({
     bottomSheetStartsHalf: bottomSheetStartsHalf,
     switcher: switcher,
     studyClockTransparentWhen: studyClockTransparentWhen,
+    occupancy: occupancy,
     builder: (BuildContext context) => _ReaderSettingsSideSession(
       key: sessionKey,
       controller: controller,

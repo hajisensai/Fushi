@@ -365,7 +365,7 @@ void main() {
 
             // ── E. 阅读设置页：VN 设置组随 view_mode 出现 / 消失 ──────────
             final List<String> vnLabels = <String>[
-              t.reader_vn_settings,
+              t.settings_reading_section_visual_novel,
               t.reader_vn_reveal_speed,
               t.reader_vn_screen_mode,
               t.reader_vn_click_advance,

@@ -18,7 +18,7 @@ part of '../video_fushi_page.dart';
 /// ([_attachControllerChapterListener] / [_detachControllerChapterListener] /
 /// [_onControllerChaptersChanged] / [_syncControllerChapterAvailability]) and
 /// the chapter UI surfaces ([_buildChapterMarkersOverlay] /
-/// [_buildChapterSidePanel] / [_showChapterPanel]).
+/// [_buildNavigationSidePanel] / [_buildChapterList] / [_showChapterPanel]).
 ///
 /// The instance fields (`_chapterListenerController` / `_chapterListener` /
 /// `_hasChapters`), the `debugShowChapterPanel` / `debugChapterCount`
@@ -221,16 +221,35 @@ extension _VideoChapter on _VideoFushiPageState {
     );
   }
 
-  /// 内封章节面板（TODO-424）：列出 [controller] 的章节，点击跳转，高亮当前章。
-  /// 当前章由 [controller] 的播放位置对照各章起点同步算出（[VideoPlayerController
-  /// .chapterIndexForPosition]），无需异步轮询 libmpv `chapter`。
-  Widget _buildChapterSidePanel(VideoPlayerController controller) {
-    final int current = controller.chapterIndexForPosition(
-      controller.positionMs ?? 0,
+  /// 导航侧板：色块（封面、集名、第几集、进度）+ 章节列表。封面可能在网络盘上，不在
+  /// 这里查它在不在，读不出来时色块自己退成底色。
+  Widget _buildNavigationSidePanel(VideoPlayerController controller) {
+    // 频道列表不是「第 N 集 / 共 M 集」。
+    final int episodes = _liveChannel ? 0 : _episodes.length;
+    final String? cover = rootRegistry.tryResolveNullable(_bookRow?.coverPath);
+    return VideoNavigationPanel(
+      controller: controller,
+      title: _title ?? _playlistTitle ?? t.video_chapters,
+      episode: episodes > 1 ? _currentEpisode + 1 : null,
+      episodeCount: episodes > 1 ? episodes : null,
+      cover: cover == null || cover.isEmpty
+          ? null
+          : resizedFileImage(File(cover), width: 160),
+      chapters: _buildChapterList(controller),
+      onClose: _hideVideoSidePanel,
     );
-    // 配色读侧栏表面**内部**的主题（M3E = 面板中性深色主题），不是页面主题。
-    return Builder(
-      builder: (BuildContext panelContext) => VideoChapterPanel(
+  }
+
+  /// 内封章节列表（TODO-424）：点击跳转，高亮当前章。当前章由 [controller] 的播放位置
+  /// 对照各章起点同步算出（[VideoPlayerController.chapterIndexForPosition]），播过章界
+  /// 时跟着换。
+  Widget _buildChapterList(VideoPlayerController controller) {
+    return VideoPlaybackSelector<int>(
+      controller: controller,
+      select: (VideoPlayerController c) =>
+          c.chapterIndexForPosition(c.positionMs ?? 0),
+      // 配色读侧栏表面**内部**的主题（M3E = 面板中性深色主题），不是页面主题。
+      builder: (BuildContext panelContext, int current) => VideoChapterPanel(
         controller: controller,
         currentIndex: current,
         colorScheme: Theme.of(panelContext).colorScheme,

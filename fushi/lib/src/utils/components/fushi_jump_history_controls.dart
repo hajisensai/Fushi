@@ -422,7 +422,6 @@ class FushiJumpHistoryPanel<T> extends StatelessWidget {
     final bool empty = rows.length <= 1;
     return ReaderSideSheet(
       title: t.media_jump_history_title,
-      icon: FushiIcons.history,
       onClose: onClose,
       headerActions: <Widget>[
         if (!empty)

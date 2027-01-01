@@ -53,9 +53,9 @@ class ReaderChromeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 设置侧板上次打开的分页 id（会话内记忆）。
-  /// 空串 = 本次会话还没切过页：书籍模式落「主题与字体」、歌词模式落「歌词模式」
-  /// （readerSettingsInitialTab）。
+  /// 设置面板上次停留的标签页或子页 id（会话内记忆）。
+  /// 空串 = 本次会话还没切过页：书籍模式落「外观」、歌词模式落歌词子页
+  /// （readerSettingsInitialLanding）。
   String lastSettingsTab = '';
 
   /// 导航抽屉目录里手动展开的父节（按 label；会话内记忆）。

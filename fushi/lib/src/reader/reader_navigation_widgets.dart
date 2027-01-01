@@ -1,14 +1,9 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
-import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
-    show FushiJumpProgressMarks;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -16,7 +11,6 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/reader/reader_panel_skin.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -61,15 +55,12 @@ enum ReaderTocRowState {
   /// 当前位置之前（已读）：文字淡化。
   read,
 
-  /// 当前章：强调色块 + 形状底图标。
+  /// 当前章：整行强调色块 + 加粗。
   current,
 
   /// 还没读到。
   unread,
 }
-
-/// 面板可用高度低于它时进度 hero 收成单行（底部 sheet 半屏档）。
-const double kReaderNavCompactHeroBelow = 560;
 
 /// 目录行最小高：触屏 48 / 桌面 44。
 double readerTocRowMinHeight() => isDesktopPlatform ? 44 : 48;
@@ -77,7 +68,7 @@ double readerTocRowMinHeight() => isDesktopPlatform ? 44 : 48;
 /// 每级缩进。
 const double kReaderTocIndent = 18;
 
-/// 目录一行：层级缩进 + 引导线、当前章色块 + 形状图标、已读淡化、可折叠父项
+/// 目录一行：层级缩进 + 引导线、当前章整行色块 + 章内进度、已读淡化、可折叠父项
 /// 的旋转箭头。标题最多 4 行再省略（长章节名在手机上要能读全，TODO-1055）。
 class ReaderTocRow extends StatelessWidget {
   const ReaderTocRow({
@@ -89,11 +80,15 @@ class ReaderTocRow extends StatelessWidget {
     this.expanded = false,
     this.onToggleExpanded,
     this.foldKey,
+    this.trailing,
     this.onTap,
     super.key,
   });
 
   final String title;
+
+  /// 行尾小字：当前章的章内进度（`92%`）。
+  final String? trailing;
   final int level;
   final bool header;
   final ReaderTocRowState state;
@@ -167,23 +162,6 @@ class ReaderTocRow extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            if (current) ...<Widget>[
-              TweenAnimationBuilder<double>(
-                key: const ValueKey<String>('reader_toc_current_badge'),
-                tween: Tween<double>(begin: 0.4, end: 1),
-                duration: fushiMotionDuration(context, FushiMotion.long),
-                curve: FushiMotion.release,
-                builder: (BuildContext context, double s, Widget? child) =>
-                    Transform.scale(scale: s, child: child),
-                child: ReaderShapeBadge(
-                  icon: style.currentIcon,
-                  size: style.currentBadgeSize,
-                  shape: ReaderBadgeShape.cookie4,
-                  iconSize: style.currentBadgeIconSize,
-                ),
-              ),
-              const SizedBox(width: 12),
-            ],
             Expanded(
               child: Text(
                 title,
@@ -192,6 +170,20 @@ class ReaderTocRow extends StatelessWidget {
                 style: titleStyle,
               ),
             ),
+            if (trailing case final String label)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8),
+                child: Text(
+                  label,
+                  key: const ValueKey<String>('reader_toc_current_progress'),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: titleColor,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ),
             if (foldable)
               AnimatedRotation(
                 turns: expanded ? 0.5 : 0,
@@ -297,312 +289,6 @@ class _TocGuidePainter extends CustomPainter {
       old.textDirection != textDirection;
 }
 
-/// 导航页头下的阅读进度 hero：
-/// - M3E：饱和 primaryContainer 大色块，Display 级全书百分比 + 波浪全书进度条，
-///   左上封面缩略（有封面时）、当前章名、章 / 页 / 字读数。
-/// - Apple：分组卡 + 大号圆体百分比 + 细线进度。
-/// [compact] 用于矮面板（底部 sheet 半屏档）：单行「百分比 + 章名 + 进度条」，
-/// 把高度让给下面的列表。
-class ReaderNavProgressHero extends StatelessWidget {
-  const ReaderNavProgressHero({
-    required this.fraction,
-    required this.chapter,
-    required this.fallbackTitle,
-    this.readouts = const <String>[],
-    this.coverPath,
-    this.caption,
-    this.compact = false,
-    this.footer,
-    this.jumpMarks,
-    super.key,
-  });
-
-  /// 「跳转记录」在全书进度上的落点（0~1，返回点 / 前进点），画在全书进度条上、
-  /// 只看不点。null = 不画。
-  final ({List<double> back, List<double> forward})? jumpMarks;
-
-  final double? fraction;
-  final String? chapter;
-
-  /// 没有章名时的标题（「阅读进度」）。
-  final String fallbackTitle;
-
-  /// 「全书」之类的百分比说明。
-  final String? caption;
-  final List<String> readouts;
-  final String? coverPath;
-  final bool compact;
-
-  /// 额外的一行（有声书音频进度）。
-  final Widget? footer;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool eink = isEinkTheme(context);
-    final ColorScheme cs = theme.colorScheme;
-    final _NavProgressStyle style = _NavProgressStyle.of(context);
-    final Color bg = style.background;
-    final Color fg = style.foreground;
-    final Color fgSoft = style.softForeground;
-    final String title = chapter == null || chapter!.isEmpty
-        ? fallbackTitle
-        : chapter!;
-    final double? f = fraction?.clamp(0.0, 1.0);
-    final String? pct = f == null ? null : (f * 100).toStringAsFixed(1);
-    const List<FontFeature> tabular = <FontFeature>[
-      FontFeature.tabularFigures(),
-    ];
-
-    Widget percent(TextStyle? big, TextStyle? small) => pct == null
-        ? const SizedBox.shrink()
-        : Text.rich(
-            key: const ValueKey<String>('reader_nav_progress_percent'),
-            TextSpan(
-              children: <InlineSpan>[
-                TextSpan(text: pct),
-                TextSpan(
-                  text: '%',
-                  style: small?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0,
-                    height: 1.0,
-                  ),
-                ),
-              ],
-            ),
-            style: big?.copyWith(
-              color: fg,
-              fontWeight: style.percentWeight,
-              height: 1.0,
-              letterSpacing: style.percentLetterSpacing,
-              fontFeatures: tabular,
-            ),
-          );
-
-    final Widget? progressBar = f == null
-        ? null
-        : ReaderPanelProgress(
-            key: const ValueKey<String>('reader_nav_progress_bar'),
-            value: f,
-            color: style.barColor,
-            trackColor: style.barTrack,
-          );
-    final ({List<double> back, List<double> forward})? marks = jumpMarks;
-    // 跳转刻度比 4dp 的进度条高：上下溢出画（Clip.none），不改进度条占的高度，
-    // 刻度出现 / 消失不推挤下方内容。
-    final Widget? bar =
-        progressBar == null ||
-            marks == null ||
-            (marks.back.isEmpty && marks.forward.isEmpty)
-        ? progressBar
-        : Stack(
-            clipBehavior: Clip.none,
-            children: <Widget>[
-              progressBar,
-              Positioned(
-                left: 0,
-                right: 0,
-                top: -5,
-                bottom: -5,
-                child: FushiJumpProgressMarks(
-                  back: marks.back,
-                  forward: marks.forward,
-                  tickHeight: 14,
-                ),
-              ),
-            ],
-          );
-
-    final Widget chapterText = Text(
-      title,
-      maxLines: compact ? 1 : 2,
-      overflow: TextOverflow.ellipsis,
-      style:
-          (compact ? theme.textTheme.titleSmall : theme.textTheme.titleMedium)
-              ?.copyWith(color: fg, fontWeight: FontWeight.w700, height: 1.3),
-    );
-
-    final Widget content;
-    if (compact) {
-      content = Row(
-        children: <Widget>[
-          if (pct != null) ...<Widget>[
-            percent(style.compactPercent, style.compactPercentUnit),
-            const SizedBox(width: 14),
-          ],
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                chapterText,
-                if (bar != null) ...<Widget>[const SizedBox(height: 8), bar],
-              ],
-            ),
-          ),
-        ],
-      );
-    } else {
-      final String? cover = coverPath;
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              if (cover != null) ...<Widget>[
-                _HeroCover(path: cover),
-                const SizedBox(width: 14),
-              ],
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    chapterText,
-                    if (readouts.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: <Widget>[
-                          for (final String r in readouts)
-                            _ReadoutChip(label: r),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (pct != null) ...<Widget>[
-            const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                percent(style.percent, style.percentUnit),
-                if (caption != null) ...<Widget>[
-                  const SizedBox(width: 8),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Text(
-                      caption!,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: fgSoft,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-          if (bar != null) ...<Widget>[const SizedBox(height: 10), bar],
-        ],
-      );
-    }
-
-    return DecoratedBox(
-      key: const ValueKey<String>('reader_nav_progress_card'),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(
-          compact ? style.compactRadius : style.radius,
-        ),
-        border: eink ? Border.all(color: cs.outline) : null,
-      ),
-      child: Padding(
-        padding: compact
-            ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
-            : const EdgeInsets.fromLTRB(18, 18, 18, 16),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(color: fg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              content,
-              if (footer != null && !compact) footer!,
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 进度卡里的一条读数：M3E 是 onPrimaryContainer 10% 底的小胶囊；Apple 是
-/// secondaryLabel 纯文字。
-class _ReadoutChip extends StatelessWidget {
-  const _ReadoutChip({required this.label});
-
-  final String label;
-
-  TextStyle? _style(BuildContext context, Color color) =>
-      Theme.of(context).textTheme.labelMedium?.copyWith(
-        color: color,
-        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-      );
-
-  @override
-  Widget build(BuildContext context) => FushiSkinSwitch(
-    material: _buildMaterial,
-    apple: (BuildContext context) => Text(
-      label,
-      style: _style(context, appleColorsOf(context).secondaryLabel),
-    ),
-  );
-
-  Widget _buildMaterial(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final TextStyle? style = _style(context, cs.onPrimaryContainer);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: cs.onPrimaryContainer.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: Text(label, style: style),
-      ),
-    );
-  }
-}
-
-/// 目录面板书头的小封面：光面书皮材质简化档（用户 2026-10-26：圆角 + 内
-/// 描边 + 轻光泽，不画投影），墨水屏退回描边框。
-class _HeroCover extends StatelessWidget {
-  const _HeroCover({required this.path});
-
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 52,
-      height: 74,
-      child: ShelfCoverMaterialScope(
-        material: ShelfCoverMaterial.glossyBook,
-        child: ShelfCoverFrame(
-          density: ShelfCoverDensity.compact,
-          backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-          child: Image.file(
-            File(path),
-            fit: BoxFit.cover,
-            cacheWidth: 156,
-            errorBuilder: (BuildContext context, Object _, StackTrace? __) =>
-                ColoredBox(
-                  color: Theme.of(context).colorScheme.secondaryContainer,
-                ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 目录行在两套设计系统下的取值（O2）。
 @immutable
 class _TocRowStyle implements FushiSkinStyle {
@@ -610,9 +296,6 @@ class _TocRowStyle implements FushiSkinStyle {
     required this.headerColor,
     required this.currentTitle,
     required this.currentRadius,
-    required this.currentIcon,
-    required this.currentBadgeSize,
-    required this.currentBadgeIconSize,
   });
 
   static _TocRowStyle of(BuildContext context) =>
@@ -624,9 +307,6 @@ class _TocRowStyle implements FushiSkinStyle {
             headerColor: cs.primary,
             currentTitle: cs.onSecondaryContainer,
             currentRadius: 20,
-            currentIcon: FushiIcons.readingMode,
-            currentBadgeSize: 32,
-            currentBadgeIconSize: 17,
           );
         },
         apple: () {
@@ -635,9 +315,6 @@ class _TocRowStyle implements FushiSkinStyle {
             headerColor: apple.secondaryLabel,
             currentTitle: apple.label,
             currentRadius: 10,
-            currentIcon: FushiIcons.play,
-            currentBadgeSize: 26,
-            currentBadgeIconSize: 18,
           );
         },
       );
@@ -650,98 +327,4 @@ class _TocRowStyle implements FushiSkinStyle {
 
   /// 当前章高亮圆角（M3E 20 / Apple 10）。
   final double currentRadius;
-
-  /// 当前章徽标：M3E 阅读字形 32 / 17；Apple 播放字形 26 / 18。
-  final IconData currentIcon;
-  final double currentBadgeSize;
-  final double currentBadgeIconSize;
-}
-
-/// 导航面板进度卡在两套设计系统下的取值（O2）。M3E 是 primaryContainer 饱和
-/// 色块（墨水屏纸色 + 描边），Apple 是分组卡。
-@immutable
-class _NavProgressStyle implements FushiSkinStyle {
-  const _NavProgressStyle({
-    required this.background,
-    required this.foreground,
-    required this.softForeground,
-    required this.percentWeight,
-    required this.percentLetterSpacing,
-    required this.barColor,
-    required this.barTrack,
-    required this.compactPercent,
-    required this.compactPercentUnit,
-    required this.percent,
-    required this.percentUnit,
-    required this.compactRadius,
-    required this.radius,
-  });
-
-  static _NavProgressStyle of(BuildContext context) =>
-      fushiStyleBySkin<_NavProgressStyle>(
-        context,
-        material: () {
-          final ThemeData theme = Theme.of(context);
-          final ColorScheme cs = theme.colorScheme;
-          final bool eink = isEinkTheme(context);
-          return _NavProgressStyle(
-            background: eink ? cs.surface : cs.primaryContainer,
-            foreground: cs.onPrimaryContainer,
-            softForeground: cs.onPrimaryContainer.withValues(alpha: 0.78),
-            percentWeight: FontWeight.w800,
-            percentLetterSpacing: -1,
-            barColor: eink ? cs.onSurface : cs.primary,
-            barTrack: eink
-                ? cs.outlineVariant
-                : cs.onPrimaryContainer.withValues(alpha: 0.16),
-            compactPercent: theme.textTheme.headlineMedium,
-            compactPercentUnit: theme.textTheme.titleMedium,
-            percent: theme.textTheme.displaySmall,
-            percentUnit: theme.textTheme.titleLarge,
-            compactRadius: 20,
-            radius: 28,
-          );
-        },
-        apple: () {
-          final ThemeData theme = Theme.of(context);
-          final FushiAppleColors apple = appleColorsOf(context);
-          return _NavProgressStyle(
-            background: apple.secondaryGroupedBackground,
-            foreground: apple.label,
-            softForeground: apple.secondaryLabel,
-            percentWeight: FontWeight.w700,
-            percentLetterSpacing: 0,
-            barColor: apple.accent,
-            barTrack: apple.fill,
-            compactPercent: theme.textTheme.headlineSmall,
-            compactPercentUnit: theme.textTheme.titleSmall,
-            percent: theme.textTheme.headlineLarge,
-            percentUnit: theme.textTheme.titleMedium,
-            compactRadius: 14,
-            radius: 14,
-          );
-        },
-      );
-
-  final Color background;
-  final Color foreground;
-  final Color softForeground;
-
-  /// 大号百分比的字重与字距（M3E Emphasized w800 / -1；Apple w700 / 0）。
-  final FontWeight percentWeight;
-  final double percentLetterSpacing;
-
-  /// 进度条填充与轨道。
-  final Color barColor;
-  final Color barTrack;
-
-  /// 百分比数字 / 「%」单位的字阶：紧凑形态与完整形态各一组。
-  final TextStyle? compactPercent;
-  final TextStyle? compactPercentUnit;
-  final TextStyle? percent;
-  final TextStyle? percentUnit;
-
-  /// 卡片圆角：紧凑 / 完整（M3E 20 / 28；Apple 都是 14）。
-  final double compactRadius;
-  final double radius;
 }
