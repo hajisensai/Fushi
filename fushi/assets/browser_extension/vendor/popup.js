@@ -17140,8 +17140,8 @@ function __fushiRenderSettings() {
     __fushiSettingsArrowKeys(tabs);
     node.appendChild(tabs);
 
-    // 面板盖住了弹窗，改了什么看不见：每一页都带缩小图。
-    node.appendChild(__fushiSettingsPreview(data));
+    // 缩小图只在调大小的那一页出现，不在每一页常驻。
+    if (page.items.some((item) => item.id === data.size.widthId)) node.appendChild(__fushiSettingsPreview(data));
     if (page.zones) node.appendChild(__fushiSettingsZones(page.zones));
     for (const item of page.items) node.appendChild(__fushiSettingsRow(item));
 

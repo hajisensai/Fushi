@@ -92,8 +92,8 @@ class _LookupPopupSettingsPanelState
     final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final bool full = widget.placement == LookupPopupPanelPlacement.full;
     final bool over = widget.placement == LookupPopupPanelPlacement.over;
-    final bool preview =
-        widget.placement.coversPopup || _page == LookupPopupPanelPage.size;
+    // 缩小图只在调大小时出现，不在每一页常驻（2027-01-01 用户）。
+    final bool preview = _page == LookupPopupPanelPage.size;
     final List<SettingsItem> items = _items(settingsContext);
     return Semantics(
       scopesRoute: true,
@@ -138,9 +138,9 @@ class _LookupPopupSettingsPanelState
                   ),
                 ),
               ),
-              // 弹窗被盖住时只有这张图看得到改动的结果，不跟着设置行滚走；整页打开时地方小，
+              // 弹窗被盖住时只有这张图看得到大小的结果，不跟着设置行滚走；整页打开时地方小，
               // 让它随内容滚。
-              if (over)
+              if (over && preview)
                 buildLookupPopupPreview(
                   settingsContext,
                   module: widget.host.module,
