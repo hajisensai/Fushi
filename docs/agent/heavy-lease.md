@@ -188,6 +188,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 | `fushi/integration_test/support/fake_ankimobile/run_sim_itest.sh` | 自己进 | an integration test on a simulator |
 | `tool/run_game_stream_android_qa.ps1` | 自己进 | builds and installs an Android test app |
 | `ci/comprehensive-test.ps1` | 自己进 | every test of the app |
+| `tool/mihon/build_desktop_runtime.*` | 自己进 | Gradle: the desktop Mihon server, its tests and its JVM image |
 | `tool/remote_adapt/build_packages.ps1` | 自己进 | calls heavy.dart |
 | `ci/*integration-test.sh` | 自己进 | its flutter build; the emulator it starts stays |
 | `ci/run-named-itests.sh` | 自己进 | integration tests by name on a CI runner or an emulator |

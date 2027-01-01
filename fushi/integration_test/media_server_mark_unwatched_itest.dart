@@ -139,7 +139,7 @@ void main() {
         );
         await driver.activate();
 
-        final Finder libraryCards = _keyPrefix('media-server-library-');
+        final Finder libraryCards = _keyPrefix('media-server-rail-library-');
         final bool libsShown = await _waitFor(
           tester,
           () => libraryCards.evaluate().isNotEmpty,

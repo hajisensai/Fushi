@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "ペアリング済みの端末がこの端末の認証情報を拒否しました。同期を再開するには再度ペアリングしてください。",
   "sync_err_peer_unreachable": "ペアリングされたデバイスに接続できません。オフラインかFushiが実行されていない可能性があります。",
   "sync_err_quota": "クラウドストレージの容量がいっぱいです（上限に達しました）。",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "同期の権限が変更されました — 同期を続行するにはGoogleに再ログインしてください。",
   "sync_err_sign_in_cancelled": "ログインをキャンセルしました。",
   "sync_err_timeout": "接続がタイムアウトしました — サーバーが時間内に応答しませんでした。",

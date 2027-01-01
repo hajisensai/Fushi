@@ -46,6 +46,7 @@ class _Harness {
     PopupNavDisplay display = PopupNavDisplay.bar,
     Set<PopupNavGroup>? groups,
     bool touch = false,
+    double size = 1,
     PopupJumpState? state,
   }) {
     source
@@ -54,6 +55,7 @@ class _Harness {
         PopupJumpConfig(
           display: display,
           touch: touch,
+          size: size,
           groups: groups ?? PopupNavGroup.values.toSet(),
         ),
       );
@@ -197,6 +199,32 @@ void main() {
     expect(_key('bar'), findsNothing);
     expect(h.mounts, 1);
     expect(h.js, hasLength(1), reason: '一直在外面，只告诉网页一次');
+  });
+
+  testWidgets('大小：按比例画；调大到放不下时缩到放得下，不退回正文里', (WidgetTester tester) async {
+    for (final PopupNavDisplay display in <PopupNavDisplay>[
+      PopupNavDisplay.bar,
+      PopupNavDisplay.tabs,
+    ]) {
+      for (final double size in <double>[0.7, 1, 1.5]) {
+        final _Harness h = _Harness(display: display, size: size);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(h.build());
+        await tester.pumpAndSettle();
+        final double base = display == PopupNavDisplay.bar ? 44 : 84;
+        expect(tester.getRect(_key('bar')).width, closeTo(base * size, 0.01));
+        expect(tester.takeException(), isNull);
+      }
+    }
+    final _Harness h = _Harness(size: 2);
+    await tester.pumpWidget(const SizedBox());
+    // 右侧只剩 60：200% 的 88 放不下，100% 的 44 放得下。
+    await tester.pumpWidget(h.build(card: const Rect.fromLTWH(8, 8, 724, 584)));
+    await tester.pumpAndSettle();
+    final Rect bar = tester.getRect(_key('bar'));
+    expect(bar.left, 740);
+    expect(bar.right, lessThanOrEqualTo(800));
+    expect(h.js.last, contains("'outside'"));
   });
 
   testWidgets('四面没空间：告诉网页画在正文上方', (WidgetTester tester) async {

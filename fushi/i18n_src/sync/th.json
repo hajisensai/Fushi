@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "อุปกรณ์ที่จับคู่ไว้ปฏิเสธข้อมูลรับรองของเครื่องนี้ — โปรดจับคู่ใหม่เพื่อซิงค์ต่อ",
   "sync_err_peer_unreachable": "ไม่สามารถเข้าถึงอุปกรณ์ที่จับคู่ได้ อาจออฟไลน์หรือไม่ได้เปิด Fushi",
   "sync_err_quota": "พื้นที่จัดเก็บบนคลาวด์เต็ม (ถึงโควตาแล้ว)",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "สิทธิ์การซิงค์เปลี่ยนแปลง — กรุณาลงชื่อเข้าใช้ Google อีกครั้งเพื่อซิงค์ต่อ",
   "sync_err_sign_in_cancelled": "ยกเลิกการเข้าสู่ระบบแล้ว",
   "sync_err_timeout": "การเชื่อมต่อหมดเวลา — เซิร์ฟเวอร์ไม่ตอบสนองทันเวลา",

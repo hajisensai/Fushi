@@ -3,6 +3,7 @@
 // 浏览器扩展共用这一份的状态与动作；四个动作（dictprev / dictnext / top / bottom）也是快捷键的执行体，
 // 不依赖跳转条开着。设置（window.popupNav*，扩展经 theme 的 --fushi-popup-nav*）：
 //   · popupNavButtons：要不要；popupNavTabs：竖条（默认）还是词典书签；
+//   · popupNavSize：大小，百分比，默认 100；触屏点按区不小于默认，放不下时缩回放得下的大小；
 //   · popupNavLeft：先放左边；popupNavPosition：上下位置，0（最上）～ 100（最下），按住拖着改，松手经
 //     popupSettings 桥存回去；
 //   · popupNavHiddenGroups：不要的组（dictionary / entry / end）。只管按钮，快捷键照常。
@@ -271,6 +272,8 @@ window.fushiPopupJump = function (action) {
 //     宿主文档里、卡片旁边；
 //   · 外面没地方、或整页查词没有「外面」：画在网页里，在正文上方单独占一行，正文往下让。
 // 样式两种：竖条（默认）与词典书签（popupNavTabs）。
+const NAV_SIZE_MIN = 70;
+const NAV_SIZE_MAX = 200;
 const RAIL_GAP = 8;
 const RAIL_EDGE = 4;
 const RAIL_PAD = 4;
@@ -338,6 +341,22 @@ window.fushiPopupJumpToDictionary = function (index) {
 };
 
 // ---------- 跳转条：多大、放哪 ----------
+// 大小倍率（popupNavSize，百分比）；宿主没给（旧 app 配新扩展）按默认。触屏的点按区不跟着缩。
+function __fushiNavScale(touch) {
+    const value = Number(window.popupNavSize);
+    const scale = Number.isFinite(value) && value > 0
+        ? Math.min(NAV_SIZE_MAX, Math.max(NAV_SIZE_MIN, value)) / 100 : 1;
+    return touch ? Math.max(1, scale) : scale;
+}
+
+// 按 [scale] 排；调大到哪面都放不下就逐档缩回 100%，再放不下才是 null。
+function __fushiRailFit(touch, place) {
+    for (let scale = __fushiNavScale(touch); ; scale = Math.max(1, scale - 0.1)) {
+        const placed = place(scale);
+        if (placed || scale <= 1) return placed;
+    }
+}
+
 function __fushiNavTouch() {
     return document.documentElement.classList.contains('fushi-touch') || isCoarsePointerType();
 }
@@ -353,7 +372,13 @@ function __fushiRailParts(state) {
 }
 
 // 一种样式在一个方向上、最长 [max] 时的尺寸；放不下返回 null。
-function __fushiRailPlan(style, vertical, max, parts, count, touch) {
+function __fushiRailPlan(style, vertical, max, parts, count, touch, scale) {
+    // 尺寸表都是 100% 时的：先按它排，画的时候整条缩放。
+    const plan = __fushiRailPlanBase(style, vertical, max / scale, parts, count, touch);
+    return plan && Object.assign(plan, { width: plan.width * scale, height: plan.height * scale, scale });
+}
+
+function __fushiRailPlanBase(style, vertical, max, parts, count, touch) {
     const size = touch ? RAIL_SIZES.touch : RAIL_SIZES.mouse;
     if (style === 'tabs' && parts.dictionary) {
         const entry = parts.entry ? (vertical ? size.entry : 116) + 4 : 0;
@@ -521,8 +546,9 @@ function __fushiRailColors(skin) {
     };
 }
 
-function __fushiRailCount(name, fallback, current, total) {
-    return __fushiTocText(name, fallback, { current, total });
+function __fushiRailCount(dict, current, total) {
+    return dict ? __fushiTocText('NavDictionaryCount', 'Dict. {current}/{total}', { current, total })
+        : __fushiTocText('NavEntryCount', 'Entry {current}/{total}', { current, total });
 }
 
 // 一根跳转条。[doc] 是它落在的文档。
@@ -775,8 +801,9 @@ function __fushiRailUpdate(rail, state, box) {
     for (const name of Object.keys(colors)) rail.host.style.setProperty('--r-' + name, colors[name]);
     const px = { btn: plan.button, label: size.label, tab: size.tab, entry: size.entry };
     for (const name of Object.keys(px)) rail.host.style.setProperty('--r-' + name, px[name] + 'px');
-    rail.host.style.width = box.width + 'px';
-    rail.host.style.height = box.height + 'px';
+    rail.host.style.zoom = String(plan.scale);
+    rail.host.style.width = box.width / plan.scale + 'px';
+    rail.host.style.height = box.height / plan.scale + 'px';
     rail.host.setAttribute('aria-label', __fushiTocText('NavButtons', 'Jump buttons'));
     __fushiRailPaint(rail);
 }
@@ -835,8 +862,7 @@ function __fushiRailPaint(rail) {
             const dict = action === 'dictionaries';
             const index = dict ? (rail.pending >= 0 ? rail.pending : state.dictIndex) : state.entryIndex;
             const total = dict ? state.dictTotal : state.entryTotal;
-            const text = __fushiRailCount(dict ? 'NavDictionaryCount' : 'NavEntryCount',
-                dict ? 'Dict. {current}/{total}' : 'Entry {current}/{total}', index + 1, total);
+            const text = __fushiRailCount(dict, index + 1, total);
             // 「词典 2/8」竖着分两行：数字前面是名字，后面是数。
             const split = text.search(/\s*\d/);
             const [name, number] = button.children;
@@ -936,11 +962,11 @@ window.fushiNavOutside = {
         const parts = __fushiRailParts(state);
         const touch = __fushiNavTouch();
         const style = window.popupNavTabs === true ? 'tabs' : 'bar';
-        const box = __fushiRailPlace({
+        const box = __fushiRailFit(touch, (scale) => __fushiRailPlace({
             card: ctx.card, area: ctx.area, avoid: ctx.avoid,
             left: window.popupNavLeft === true, ratio: __fushiNavRatio(),
-            plan: (vertical, max) => __fushiRailPlan(style, vertical, max, parts, state.dictTotal, touch),
-        });
+            plan: (vertical, max) => __fushiRailPlan(style, vertical, max, parts, state.dictTotal, touch, scale),
+        }));
         window.fushiNavSetPlacement(box ? 'outside' : 'inline');
         if (!box) {
             __fushiRailRemove(__fushiNavOuter);
@@ -956,10 +982,11 @@ window.fushiNavOutside = {
         __fushiRailUpdate(rail, state, box);
         const s = rail.host.style;
         s.position = ctx.fixed ? 'fixed' : 'absolute';
-        s.left = box.left + 'px';
-        s.top = box.top + 'px';
+        // zoom 也乘自己的 left / top。
+        s.left = box.left / box.plan.scale + 'px';
+        s.top = box.top / box.plan.scale + 'px';
         s.zIndex = '2147483647';
-        if (ctx.radius) { s.setProperty('--r-radius', ctx.radius); s.setProperty('--r-shadow', 'none'); }
+        if (ctx.radius) { s.setProperty('--r-radius', `calc(${ctx.radius} / ${box.plan.scale})`); s.setProperty('--r-shadow', 'none'); }
         if (rail.host.parentNode !== ctx.parent) ctx.parent.appendChild(rail.host);
         return { left: box.left, top: box.top, width: box.width, height: box.height };
     },
@@ -975,7 +1002,7 @@ window.fushiNavOutside = {
 // 决定跳转条多大的几样：变了要宿主重摆。
 function __fushiNavKeyOf(state) {
     return state.visible ? JSON.stringify([state.dictTotal, state.entryTotal, window.popupNavTabs === true,
-        window.popupNavLeft === true, __fushiNavGroups().map(([name]) => name), window.popupNavPosition]) : '';
+        window.popupNavLeft === true, __fushiNavGroups().map(([name]) => name), window.popupNavPosition, window.popupNavSize]) : '';
 }
 
 // ---------- 画在网页里 ----------
@@ -989,7 +1016,9 @@ function __fushiNavLayoutInline(scroller, state) {
     const zoom = __fushiPopupContentZoom();
     const width = (__fushiIsDocScroller(scroller) ? document.documentElement.clientWidth : scroller.clientWidth * zoom);
     const style = window.popupNavTabs === true ? 'tabs' : 'bar';
-    const plan = __fushiRailPlan(style, false, width - 16, __fushiRailParts(state), state.dictTotal, __fushiNavTouch());
+    const touch = __fushiNavTouch();
+    const plan = __fushiRailFit(touch, (scale) =>
+        __fushiRailPlan(style, false, width - 16, __fushiRailParts(state), state.dictTotal, touch, scale));
     if (!plan) return false;
     if (!__fushiNavBar) {
         __fushiNavBar = el('div', {});
@@ -1002,7 +1031,7 @@ function __fushiNavLayoutInline(scroller, state) {
     __fushiRailUpdate(__fushiNavInner, state,
         { left: 0, top: 0, width: plan.width, height: plan.height, side: 'top', slack: 0, plan });
     // 按钮大小按视觉 px 定，不随弹窗缩放。
-    __fushiNavInner.host.style.zoom = String(1 / zoom);
+    __fushiNavInner.host.style.zoom = String(plan.scale / zoom);
     bar.style.height = (plan.height + 8) / zoom + 'px';
     __fushiMountTopBar(bar);
     __fushiNavSetRow(container, (plan.height + 8) / zoom + 'px');

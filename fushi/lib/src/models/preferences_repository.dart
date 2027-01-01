@@ -2241,6 +2241,18 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 跳转按钮的大小，百分比（默认 100）。
+  int get popupNavSize =>
+      get(kPopupNavSizePref).clamp(kPopupNavSizeMin, kPopupNavSizeMax);
+
+  Future<void> setPopupNavSize(int percent) async {
+    await set(
+      kPopupNavSizePref,
+      percent.clamp(kPopupNavSizeMin, kPopupNavSizeMax),
+    );
+    notifyListeners();
+  }
+
   /// 跳转按钮的某一组要不要。
   bool popupNavGroupEnabled(PopupNavGroup group) => get(group.pref);
 

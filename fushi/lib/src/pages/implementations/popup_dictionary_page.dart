@@ -868,7 +868,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                   ),
                   screen: constraints.biggest,
                   selection: null,
-                  card: _buildCard(
+                  content: _buildCard(
                     tokens,
                     fullCardHeight: bounds.height,
                     webViewOverflowHeight: bounds.height - height,
@@ -924,7 +924,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                 rect: rect,
                 screen: screen,
                 selection: avoidRect,
-                card: _buildCard(
+                content: _buildCard(
                   tokens,
                   fullCardHeight: fullRect.height,
                   webViewOverflowHeight: fullRect.height - rect.height,
@@ -944,7 +944,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     required Rect rect,
     required Size screen,
     required Rect? selection,
-    required Widget card,
+    required Widget content,
   }) => PopupJumpFrame(
     card: avoidKeyboardInset(
       rect: rect,
@@ -955,7 +955,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     safe: popupJumpSafeArea(context, screen),
     selection: selection,
     visible: !lookupPopupHiddenByDialog,
-    child: KeyboardAvoidingPositioned(rect: rect, screen: screen, child: card),
+    child: KeyboardAvoidingPositioned(
+      rect: rect,
+      screen: screen,
+      child: content,
+    ),
   );
 
   /// 整张查词卡的不透明底色：外层卡片与基础层盖板（[DictionaryPopupLayer.coverFillColor]）

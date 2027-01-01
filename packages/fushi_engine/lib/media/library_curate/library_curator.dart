@@ -31,9 +31,10 @@ import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart'
-    show AiChatFailure, aiFailureStopsBatch;
+    show AiChatFailure, aiFailureStopsBatch, kAiCancelledCode;
 import 'package:fushi_engine/ai/ai_media_identity_assistant.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart'
     show
         PendingIdentityAiOutcome,
@@ -362,7 +363,7 @@ class LibraryCurator {
       return _runLocked(
         trigger: LibraryCurateTrigger.manual,
         full: false,
-        isCancelled: null,
+        cancel: null,
         onProgress: null,
         onStarted: null,
         stages: <LibraryCurateStage>[stage],
@@ -379,7 +380,7 @@ class LibraryCurator {
   Future<LibraryCurateRun> run({
     required LibraryCurateTrigger trigger,
     bool full = false,
-    bool Function()? isCancelled,
+    WorkCancelToken? cancel,
     LibraryCurateProgress? onProgress,
     void Function(LibraryCurateRun run)? onStarted,
   }) async {
@@ -387,11 +388,11 @@ class LibraryCurator {
       return _runLocked(
         trigger: trigger,
         full: full,
-        isCancelled: isCancelled,
+        cancel: cancel,
         onProgress: onProgress,
         onStarted: onStarted,
       );
-    }, isCancelled: isCancelled);
+    }, cancel: cancel);
   }
 
   /// 正在跑的那一趟结束的信号（值 = 是否被用户取消）；null = 空闲。
@@ -414,18 +415,18 @@ class LibraryCurator {
   /// 占住「同一时刻只跑一趟」跑 [body]；已有一趟在跑抛 [LibraryCurateBusy]。占位在第一个
   /// await 之前：两个调用方同一帧进来时第二个立刻得到 busy。
   ///
-  /// 被取消看 [isCancelled] 而不是那一趟的状态：最后一个阶段里才取消的那趟照样算做完。
+  /// 被取消看 [cancel] 而不是那一趟的状态：最后一个阶段里才取消的那趟照样算做完。
   Future<T> _exclusive<T>(
     Future<T> Function() body, {
-    bool Function()? isCancelled,
+    WorkCancelToken? cancel,
   }) async {
     if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
     final Completer<bool> running = _running = Completer<bool>();
     try {
-      return await body();
+      return await runCancellableWork(cancel?.whenCancelled, body);
     } finally {
       _running = null;
-      running.complete(isCancelled?.call() ?? false);
+      running.complete(cancel?.isCancelled ?? false);
     }
   }
 
@@ -472,7 +473,7 @@ class LibraryCurator {
   /// [newContentOnly]：上一趟刚跑完的补跑。只看戳变没变；上一趟没做完的活（单趟上限
   /// 没轮到的、退避到期的）不接着做，免得一次触发连着花两份额度，留给下一次触发。
   Future<LibraryCurateRun?> runAuto({
-    bool Function()? isCancelled,
+    WorkCancelToken? cancel,
     bool newContentOnly = false,
   }) async {
     return _exclusive(() async {
@@ -492,7 +493,7 @@ class LibraryCurator {
       return _runLocked(
         trigger: LibraryCurateTrigger.auto,
         full: false,
-        isCancelled: isCancelled,
+        cancel: cancel,
         onProgress: null,
         onStarted: null,
         autoStamp: stamp,
@@ -685,7 +686,7 @@ class LibraryCurator {
   Future<LibraryCurateRun> _runLocked({
     required LibraryCurateTrigger trigger,
     required bool full,
-    required bool Function()? isCancelled,
+    required WorkCancelToken? cancel,
     required LibraryCurateProgress? onProgress,
     required void Function(LibraryCurateRun run)? onStarted,
     List<LibraryCurateStage> stages = LibraryCurateStage.values,
@@ -729,7 +730,7 @@ class LibraryCurator {
       budget: trigger == LibraryCurateTrigger.auto
           ? limits.autoMaxRequests
           : null,
-      isCancelled: isCancelled ?? () => false,
+      isCancelled: () => cancel?.isCancelled ?? false,
       nowMs: now,
       target: target,
     );
@@ -2640,6 +2641,11 @@ class LibraryCurator {
         incomplete = true;
         break;
       }
+      // 取消时放弃了在途的裁决：这一批没有结论，不记进度。
+      if (data['aiError'] == kAiCancelledCode) {
+        incomplete = true;
+        break;
+      }
       final Set<String> failed = <String>{
         for (final Object? f in (data['failed'] as List?) ?? const <Object?>[])
           '$f',
@@ -2723,6 +2729,16 @@ class LibraryCurator {
     ctx.stopAiOnCode(data['aiError']);
     final bool aiSkipped = ctx.ai.mediaLinks && (!useAi || !ctx.aiOn);
     final bool handedOver = _strings(data['handedOver']).isNotEmpty;
+    if (data['aiError'] == kAiCancelledCode) {
+      return LibraryCurateStageResult(
+        stage: stage,
+        status: LibraryCurateStageStatus.cancelled,
+        changes: _int(data['applied']),
+        pending: _int(data['suggested']),
+        requests: _int(data['requests']),
+        error: kAiCancelledCode,
+      );
+    }
     return LibraryCurateStageResult(
       stage: stage,
       status: aiSkipped || handedOver
@@ -3236,7 +3252,12 @@ class _RunContext {
 
   /// [key] 的 AI 调用抛了 [error]：配置类致命失败 = 停掉这一趟后面的全部 AI 调用、
   /// 单元搁下等 AI 恢复，返回 true；其余失败算在单元头上，记退避，返回 false。
+  ///
+  /// 取消时放弃的那一问不算单元的失败：不记退避，返回 true（这一阶段到此为止）。
   bool aiFailed(String key, Object error) {
+    if (error is AiChatFailure && error.message == kAiCancelledCode) {
+      return true;
+    }
     if (stopAiOn(error)) {
       waitForAi(key);
       return true;

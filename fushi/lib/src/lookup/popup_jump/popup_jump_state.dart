@@ -156,6 +156,7 @@ class PopupJumpConfig {
       PopupNavGroup.end,
     },
     this.scale = 1,
+    this.size = 1,
   });
 
   final PopupNavDisplay display;
@@ -171,15 +172,23 @@ class PopupJumpConfig {
   /// 界面大小。
   final double scale;
 
+  /// 用户调的大小倍率，叠在 [scale] 上；触屏的点按区不小于 1 时的大小。
+  final double size;
+
   bool get showsEnds => groups.contains(PopupNavGroup.end);
 
-  PopupJumpConfig withPosition(int value) => PopupJumpConfig(
+  PopupJumpConfig withPosition(int value) => _copy(position: value);
+
+  PopupJumpConfig withSize(double value) => _copy(size: value);
+
+  PopupJumpConfig _copy({int? position, double? size}) => PopupJumpConfig(
     display: display,
     touch: touch,
     left: left,
-    position: value,
+    position: position ?? this.position,
     groups: groups,
     scale: scale,
+    size: size ?? this.size,
   );
 
   @override
@@ -190,7 +199,8 @@ class PopupJumpConfig {
       other.left == left &&
       other.position == position &&
       setEquals(other.groups, groups) &&
-      other.scale == scale;
+      other.scale == scale &&
+      other.size == size;
 
   @override
   int get hashCode => Object.hash(
@@ -200,6 +210,7 @@ class PopupJumpConfig {
     position,
     Object.hashAllUnordered(groups),
     scale,
+    size,
   );
 }
 

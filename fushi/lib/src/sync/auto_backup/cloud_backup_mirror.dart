@@ -17,6 +17,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:fushi/src/sync/cloud_error_text.dart';
 import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
@@ -74,34 +75,12 @@ const BackupRetentionPolicy kServerBackupRetention =
 /// `rateLimitExceeded` / 「Quota exceeded for quota metric」、HTTP 429、Dropbox `too_many_*`）是瞬时的，
 /// 归「连不上」（稍后再试）；只有空间满了（Drive `storageQuotaExceeded`、Dropbox `insufficient_space`、
 /// WebDAV 507、FTP 552……）才是「空间不够」。只看小写后的字样，原文不往外传。
-String classifyCloudBackupErrorText(String text) {
-  final String l = text.toLowerCase();
-  const List<String> rateLimited = <String>[
-    'ratelimitexceeded',
-    'rate limit',
-    'rate_limit',
-    'quota exceeded for quota metric',
-    'too_many_requests',
-    'too many requests',
-    'too_many_write_operations',
-    'http 429',
-    'status: 429',
-  ];
-  if (rateLimited.any(l.contains)) return kBackupMirrorErrorCloudUnreachable;
-  const List<String> storageFull = <String>[
-    'storagequotaexceeded',
-    'storage quota',
-    'insufficient_space',
-    'insufficient storage',
-    'quotalimitreached',
-    'exceeded storage allocation',
-    'http 507',
-    'status: 507',
-    'quota',
-  ];
-  if (storageFull.any(l.contains)) return kBackupMirrorErrorCloudQuota;
-  return kBackupMirrorErrorCloudFailed;
-}
+String classifyCloudBackupErrorText(String text) =>
+    switch (classifyCloudErrorText(text)) {
+      CloudErrorTextKind.rateLimited => kBackupMirrorErrorCloudUnreachable,
+      CloudErrorTextKind.storageFull => kBackupMirrorErrorCloudQuota,
+      null => kBackupMirrorErrorCloudFailed,
+    };
 
 /// 包住每一次后端调用：宿主在这里拿同步通道的资源锁（后端是带可变状态的进程级单例，不能和同步并发用），
 /// [idempotent] 的调用（列、读、建目录、删）按同步层的瞬时错误规则重试；上传不重试（失败由控制器清掉

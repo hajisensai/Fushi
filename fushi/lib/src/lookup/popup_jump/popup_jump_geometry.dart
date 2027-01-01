@@ -42,43 +42,58 @@ class PopupJumpExtent {
   final double minLength;
 }
 
-/// 各部件的尺寸（已乘界面大小）；画的时候和算位置的时候读同一份。
+/// 各部件的尺寸（已乘界面大小和用户调的大小）；画的时候和算位置的时候读同一份。
 @immutable
 class PopupJumpMetrics {
-  const PopupJumpMetrics({required this.touch, this.scale = 1});
+  const PopupJumpMetrics({
+    required this.touch,
+    this.scale = 1,
+    double? touchScale,
+  }) : touchScale = touchScale ?? scale;
 
-  factory PopupJumpMetrics.of(PopupJumpConfig config) => PopupJumpMetrics(
-    touch: config.touch,
-    scale: config.scale.isFinite && config.scale > 0 ? config.scale : 1,
-  );
+  factory PopupJumpMetrics.of(PopupJumpConfig config) {
+    final double ui = config.scale.isFinite && config.scale > 0
+        ? config.scale
+        : 1;
+    return PopupJumpMetrics(
+      touch: config.touch,
+      scale: ui * config.size,
+      touchScale: ui * math.max(1, config.size),
+    );
+  }
 
   final bool touch;
   final double scale;
+
+  /// 触屏点按区的倍率：字和图标调小时它不跟着缩。
+  final double touchScale;
+
+  double _hit(double mouse) => touch ? 48 * touchScale : mouse * scale;
 
   /// 底板四周的留白。
   double get padding => 4 * scale;
 
   // ── 竖条 ──
-  double get barThickness => (touch ? 48 : 44) * scale;
-  double get barArrow => (touch ? 48 : 36) * scale;
-  double get barLabel => (touch ? 48 : 40) * scale;
+  double get barThickness => _hit(44);
+  double get barArrow => _hit(36);
+  double get barLabel => _hit(40);
 
   /// 两段之间：1 线 + 上下各 4。
   double get barSeparator => 9 * scale;
 
   // ── 书签 ──
   double get tabsThickness => 84 * scale;
-  double get tabsRowHeight => (touch ? 48 : 36) * scale;
+  double get tabsRowHeight => _hit(36);
 
   /// 竖排时一张书签占的高（含 2 的间隔）；书签本身在桌面上约 30 高。
-  double get tabExtent => (touch ? 48 : 32) * scale;
+  double get tabExtent => _hit(32);
 
   /// 横排时一张书签占的宽。
   double get tabWidth => 84 * scale;
-  double get tabsArrow => (touch ? 48 : 26) * scale;
-  double get tabsLabel => (touch ? 48 : 44) * scale;
-  double get tabsLabelVertical => (touch ? 48 : 26) * scale;
-  double get tabsMore => (touch ? 48 : 30) * scale;
+  double get tabsArrow => _hit(26);
+  double get tabsLabel => _hit(44);
+  double get tabsLabelVertical => _hit(26);
+  double get tabsMore => _hit(30);
 
   /// 书签里一段的长度。
   double tabsSegmentLength(
@@ -157,6 +172,20 @@ class PopupJumpPlacement {
 
   @override
   String toString() => 'PopupJumpPlacement($side, $rect, travel: $travel)';
+}
+
+/// 按用户调的大小摆；调大到哪面都放不下就逐档缩回 100%，再放不下才是 null。画的时候要用
+/// 返回的 config 画，尺寸才和位置对得上。
+({PopupJumpConfig config, PopupJumpPlacement placement})? fitPopupJump(
+  PopupJumpConfig config,
+  PopupJumpPlacement? Function(PopupJumpConfig config) place,
+) {
+  for (double size = config.size; ; size = math.max(1, size - 0.1)) {
+    final PopupJumpConfig fitted = config.withSize(size);
+    final PopupJumpPlacement? placement = place(fitted);
+    if (placement != null) return (config: fitted, placement: placement);
+    if (size <= 1) return null;
+  }
 }
 
 /// [segments] 为空或四面都放不下时返回 null，由网页在正文上方自己留一行。

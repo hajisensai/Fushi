@@ -25,6 +25,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:fushi/src/settings/settings_schema_floating_ball.dart';
 import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
@@ -1094,6 +1095,18 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/floating_ball/app_floating_ball_host_test.dart: 只显示为当前场景勾选的按钮 / 各场景的勾选互不影响',
   'floatingBall/Look up clipboard':
       'test/floating_ball/app_floating_ball_host_test.dart: 剪贴板查词把剪贴板文字交给应用内查词弹窗 + 场景勾选',
+  // 「拍照查词」按钮与截屏会话、点球动作等只在部分平台显示；下面「各平台的行
+  // 都要登记」的用例按声明逐行核对，不看此刻跑在哪个平台。
+  'floatingBall/App-external lookup':
+      'test/floating_ball/app_floating_ball_host_test.dart: 查词模块关着时应用外查词照常下发 + 点「应用外查词」按钮的用例（popup_lookup）',
+  'floatingBall/Photo lookup':
+      'test/floating_ball/app_floating_ball_host_test.dart（勾选后出现在球上）+ test/floating_ball/camera_ocr_photo_test.dart',
+  'floatingBall/Open Fushi':
+      'test/floating_ball/round8_system_ball_motion_test.dart: open-Fushi switch resyncs the native ball (BUG-3678)',
+  'floatingBall/Tap the ball to':
+      'test/floating_ball/round8_system_ball_motion_test.dart: tap-action setting resyncs the native ball with the action id',
+  'floatingBall/Keep screen capture session':
+      'test/floating_ball/screen_ocr_session_and_card_image_guard_test.dart: 截完帧保持时不停投屏 / 关掉选项会停会话（真机投屏需设备）',
   'floatingBall/Sync now':
       'test/floating_ball/app_floating_ball_host_test.dart: 立即同步走与设置页同一个手动同步入口 / 唤起主窗再走手动同步入口 / Android openSync',
   'floatingBall/Feedback':
@@ -1115,6 +1128,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 悬浮球页时三组都被藏掉，于是从没进过账；导航模块改成自绘的拖拽排序列表后不再被
   // 翻关，三组如实露出。勾选 → 场景里出现 / 不出现、各场景互不影响、页面没提供的
   // 专属按钮跳过，由宿主测试按场景咬住。
+  'floatingBall/Screen OCR': _kFloatingBallSceneButtons,
   'floatingBall/Back': _kFloatingBallSceneButtons,
   'floatingBall/Lyrics mode': _kFloatingBallSceneButtons,
   'floatingBall/Navigation': _kFloatingBallSceneButtons,
@@ -1227,6 +1241,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump buttons on the': 'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Jump button position': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump button size': 'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Previous / next dictionary':
       'test/dictionary/popup_nav_buttons_test.dart',
   'lookup/Previous / next entry': 'test/dictionary/popup_nav_buttons_test.dart',
@@ -2345,6 +2360,25 @@ void main() {
 
     expect(source, contains("id: 'reading_controls.reverse_arrow_page_turn'"));
     expect(source, contains('title: t.reverse_arrow_page_turn'));
+  });
+
+  // 遍历用例只看得见当前平台显示的行：「截屏识字」按钮在 Linux 上不显示，漏登记时 CI 全绿、
+  // 到 Mac 上才红。悬浮球这一页没有行为探针，行又按平台出现得最多，所以按声明核对每一行。
+  test('悬浮球设置：各平台的行都要登记，不只当前平台显示的', () {
+    final List<String> missing = <String>[
+      for (final SettingsSection section
+          in buildFloatingBallDestination().sections)
+        for (final SettingsItem item in section.items)
+          if (item is SettingsSwitchItem ||
+              item is SettingsSegmentedItem ||
+              item is SettingsSliderItem ||
+              item is SettingsStepperItem)
+            if (!kCoveredElsewhere.containsKey(
+              '${SettingsDestinationId.floatingBall.name}/${item.title}',
+            ))
+              item.title,
+    ];
+    expect(missing.toSet(), isEmpty, reason: '写明由哪个用例守着，登记到 kCoveredElsewhere');
   });
 
   testWidgets(

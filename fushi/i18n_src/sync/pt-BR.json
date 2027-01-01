@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "O dispositivo pareado rejeitou as credenciais deste dispositivo — pareie novamente para retomar a sincronização.",
   "sync_err_peer_unreachable": "Não é possível alcançar o dispositivo pareado - pode estar offline ou sem o Fushi aberto.",
   "sync_err_quota": "O armazenamento na nuvem está cheio (cota atingida).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "As permissões de sincronização mudaram — faça login no Google novamente para continuar sincronizando.",
   "sync_err_sign_in_cancelled": "Login cancelado.",
   "sync_err_timeout": "A conexão expirou — o servidor não respondeu a tempo.",

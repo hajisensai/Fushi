@@ -7,61 +7,63 @@ import '../helpers/dart_decl_ast.dart';
 /// TODO-872 源码守卫：app 外查词窗的卡片定位分流。
 ///
 /// 红线（用户需求②）——只有悬浮字幕条入口（带 anchorRect）才贴被查字旁定位，其它入口
-/// （系统 PROCESS_TEXT / fushi://lookup → anchorRect == null）必须保持原 [Alignment]
-/// .topCenter 贴顶，零变化。Native Kotlin/Java + 全屏弹窗坐标系无法在 Dart host 跑真
+/// （系统 PROCESS_TEXT / fushi://lookup → anchorRect == null）必须保持水平居中、
+/// 贴顶。Native Kotlin/Java + 全屏弹窗坐标系无法在 Dart host 跑真
 /// 渲染，故在源码层钉死这条分流契约：
-///   * 仍存在 anchorRect == null → Alignment.topCenter 分支；
+///   * 仍存在 anchorRect == null → 居中贴顶的矩形分支（跳转条要按卡片矩形摆，所以不用 Align）；
 ///   * anchorRect 非空走 computeFloatingLyricPopupRect + Positioned；
 ///   * anchorRect 纳入 didUpdateWidget 的复用判定（常驻热页连续点不同字位置要更新）。
 void main() {
   String read(String relative) => File(relative).readAsStringSync();
 
   group('TODO-872 popup card placement routing', () {
-    test(
-      'PopupDictionaryPage keeps topCenter for null anchor and only positions '
-      'by glyph rect when an anchor is supplied',
-      () {
-        final String src = read(
-          'lib/src/pages/implementations/popup_dictionary_page.dart',
-        );
+    test('PopupDictionaryPage keeps topCenter for null anchor and only positions '
+        'by glyph rect when an anchor is supplied', () {
+      final String src = read(
+        'lib/src/pages/implementations/popup_dictionary_page.dart',
+      );
 
-        expect(
-          src,
-          contains('final Rect? anchorRect;'),
-          reason: 'anchorRect 是可空锚点字段（null = 非悬浮字幕入口）',
-        );
+      expect(
+        src,
+        contains('final Rect? anchorRect;'),
+        reason: 'anchorRect 是可空锚点字段（null = 非悬浮字幕入口）',
+      );
 
-        final DartSource page = DartSource(src);
-        final String wrapper = page.bodyCode('_buildPositionedCard');
-        expect(
-          wrapper,
-          contains('_buildPositionedCardFor('),
-          reason: '_buildPositionedCard 必须委托给 _buildPositionedCardFor',
-        );
-        final String method = page.bodyCode('_buildPositionedCardFor');
+      final DartSource page = DartSource(src);
+      final String wrapper = page.bodyCode('_buildPositionedCard');
+      expect(
+        wrapper,
+        contains('_buildPositionedCardFor('),
+        reason: '_buildPositionedCard 必须委托给 _buildPositionedCardFor',
+      );
+      final String method = page.bodyCode('_buildPositionedCardFor');
 
-        expect(
-          method,
-          contains('if (anchor == null)'),
-          reason: 'anchorRect 为 null 必须走默认贴顶分支',
-        );
-        expect(
-          method,
-          contains('alignment: Alignment.topCenter'),
-          reason: '默认分支必须保持原 topCenter 贴顶（零变化）',
-        );
-        expect(
-          method,
-          contains('computeFloatingLyricPopupRect'),
-          reason: '非空 anchor 必须用纯函数算贴字旁位置',
-        );
-        expect(
-          method,
-          contains('Positioned('),
-          reason: '非空 anchor 用 Positioned(left/top) 定位',
-        );
-      },
-    );
+      expect(
+        method,
+        contains('if (anchor == null)'),
+        reason: 'anchorRect 为 null 必须走默认贴顶分支',
+      );
+      expect(
+        method,
+        matches(
+          RegExp(
+            r'Rect\.fromLTWH\(\s*\(constraints\.maxWidth - bounds\.width\) / 2,'
+            r'\s*gap,\s*bounds\.width,\s*height,',
+          ),
+        ),
+        reason: '默认分支必须保持水平居中、贴顶',
+      );
+      expect(
+        method,
+        contains('computeFloatingLyricPopupRect'),
+        reason: '非空 anchor 必须用纯函数算贴字旁位置',
+      );
+      expect(
+        method,
+        contains('Positioned('),
+        reason: '非空 anchor 用 Positioned(left/top) 定位',
+      );
+    });
 
     test('anchorRect changes participate in the warm-page reuse decision', () {
       final String src = read(

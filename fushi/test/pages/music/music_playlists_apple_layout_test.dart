@@ -1,8 +1,8 @@
 // 音乐曲库「歌单」页签的 Cupertino 版（用户 2026-11-24「歌单页布局有问题」）：
 // Apple 下是 Apple Music 资料库式分组列表——没有色块胶囊按钮，「新建歌单…」只出现
 // 一次（本地段首行），「导入歌单文件…」是紧随其后的同几何动作行（焦点 + Enter 可达），
-// 空段不叠空态插画与大按钮；列表不再自留顶部内边距（页头那档间距由大字页头统一给），
-// 段头自带 FushiAppleMetrics.groupSpacing（iOS 档 22、macOS 档 20 × 缩放）。M3E 不变。
+// 空段不叠空态插画与大按钮；列表铺到大字页头底下（BUG-7045），首行排在页头下方一档
+// 间距处，不再叠第二份；段头自带 FushiAppleMetrics.groupSpacing（iOS 档 22、macOS 档 20 × 缩放）。M3E 不变。
 
 import 'dart:io';
 
@@ -18,6 +18,7 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_w
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiFilledButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -128,7 +129,7 @@ const ValueKey<String> _importRow = ValueKey<String>(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Apple：无色块胶囊、「新建歌单…」只一行、导入是同几何次行、列表不自留顶距', (
+  testWidgets('Apple：无色块胶囊、「新建歌单…」只一行、导入是同几何次行、首行离页头只一档间距', (
     WidgetTester tester,
   ) async {
     await _pumpLibrary(tester, glass: true, playlists: <String>['Mix A', 'B']);
@@ -171,9 +172,15 @@ void main() {
           .height,
       cover,
     );
-    // 列表首行贴着列表视口顶：页签行到首段的间距只有大字页头统一给的那一档，
-    // 不再有分区自己的 page padding + 段头 section 间距叠出来的空白。
-    expect(newRect.top, tester.getRect(find.byKey(_appleList)).top);
+    // 首行离页头只有一档间距，不再有分区自己的 page padding + 段头 section 间距
+    // 叠出来的空白。列表视口铺到页头底下，页头高度经 MediaQuery 顶部内边距让出。
+    final BuildContext list = tester.element(find.byKey(_appleList));
+    final double masthead = MediaQuery.paddingOf(list).top;
+    expect(masthead, greaterThan(0));
+    expect(
+      newRect.top - tester.getRect(find.byKey(_appleList)).top,
+      moreOrLessEquals(masthead + FushiDesignTokens.of(list).spacing.gap),
+    );
     await _unmount(tester);
   });
 

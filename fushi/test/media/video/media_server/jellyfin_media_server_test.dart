@@ -74,10 +74,12 @@ JellyfinVideoClient _client(
   http.Client mock, {
   String? serverName,
   String serverUrl = kServer,
+  List<String> libraryIds = const <String>[],
 }) => JellyfinVideoClient(
   api: JellyfinApi(serverUrl: serverUrl, accessToken: 'tok', client: mock),
   userId: 'u1',
   serverName: serverName,
+  libraryIds: libraryIds,
 );
 
 /// 记录全部请求，按路径分派响应。
@@ -688,6 +690,79 @@ void main() {
         MockClient((_) async => http.Response('', 500)),
       );
       expect(await c.listResume(), isEmpty);
+    });
+  });
+
+  group('只看用户启用的库（libraryIds）', () {
+    // 服务器有三个库，用户只启用了 lib-a / lib-b；每个库各有两条。
+    http.Response byLibrary(http.Request req) {
+      final String? parent = req.url.queryParameters['ParentId'];
+      Map<String, Object?> item(String id, String playedAt) => _item(
+        id,
+        'Movie',
+        extra: <String, Object?>{
+          'UserData': <String, Object?>{
+            'PlaybackPositionTicks': 60000 * kTicksPerMs,
+            'LastPlayedDate': playedAt,
+          },
+        },
+      );
+      return _page(switch (parent) {
+        'lib-a' => <Map<String, Object?>>[
+          item('a1', '2026-12-04T00:00:00Z'),
+          item('a2', '2026-12-01T00:00:00Z'),
+        ],
+        'lib-b' => <Map<String, Object?>>[
+          item('b1', '2026-12-03T00:00:00Z'),
+          item('b2', '2026-12-02T00:00:00Z'),
+        ],
+        _ => <Map<String, Object?>>[item('hidden', '2026-12-05T00:00:00Z')],
+      });
+    }
+
+    List<String> idsOf(List<MediaServerItem> row) => <String>[
+      for (final MediaServerItem item in row) item.id,
+    ];
+
+    test('继续观看：逐库带 ParentId，合起来按最近播放排，关掉的库不出现', () async {
+      final _Router r = _Router(byLibrary);
+      final List<MediaServerItem> row = await _client(
+        r.client,
+        libraryIds: <String>['lib-a', 'lib-b'],
+      ).listResume(limit: 3);
+      expect(
+        r.seen.map((http.Request q) => q.url.queryParameters['ParentId']),
+        unorderedEquals(<String>['lib-a', 'lib-b']),
+      );
+      expect(idsOf(row), <String>['a1', 'b1', 'b2']);
+    });
+
+    test('接下来看：逐库带 ParentId，截断时两个库都有', () async {
+      final _Router r = _Router(byLibrary);
+      final List<MediaServerItem> row = await _client(
+        r.client,
+        libraryIds: <String>['lib-a', 'lib-b'],
+      ).listNextUp(limit: 2);
+      expect(idsOf(row), <String>['a1', 'b1']);
+    });
+
+    test('一个库拿不到不连累另一个', () async {
+      final _Router r = _Router(
+        (http.Request q) => q.url.queryParameters['ParentId'] == 'lib-a'
+            ? http.Response('', 500)
+            : byLibrary(q),
+      );
+      final List<MediaServerItem> row = await _client(
+        r.client,
+        libraryIds: <String>['lib-a', 'lib-b'],
+      ).listResume();
+      expect(idsOf(row), <String>['b1', 'b2']);
+    });
+
+    test('没点名库：只问一次整台服务器，不带 ParentId', () async {
+      final _Router r = _Router(byLibrary);
+      await _client(r.client).listResume();
+      expect(r.singleQuery.containsKey('ParentId'), isFalse);
     });
   });
 

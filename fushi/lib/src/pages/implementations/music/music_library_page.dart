@@ -505,13 +505,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   final FushiShellActionsSlot _actionsSlot = FushiShellActionsSlot();
 
   /// 重设计外壳下页头大字的显隐 / 收缩（滚动驱动，与书架 / 视频 / 游戏库同一个
-  /// [FushiFloatingChromeController]）。只有内容会滚到大字底下的分区（推荐页，
-  /// [_chromeFloats]）把滚动喂给它；其余分区的列表自己不让位页头，照旧
-  /// 排在大字下面、大字不收。
+  /// [FushiFloatingChromeController]）。每个分区的内容都滚到大字底下、都把滚动喂给
+  /// 它：分区的滚动视图一律按 `MediaQuery` 顶部内边距让位
+  /// （[musicBrowsePagePadding]），没有「页头固定」的分区（BUG-7045）。
   final FushiFloatingChromeController _chrome = FushiFloatingChromeController();
-
-  /// 本帧的当前分区是否浮在页头大字底下（[_chromeFloats] 的快照，滚动回调里用）。
-  bool _floatingNow = false;
 
   /// 推荐页选中的来源 key（null = 全部）。重设计外壳下来源页签画在页头大字行里，
   /// 选中值由本页持有（[musicRecommendSourceTabs]）。
@@ -522,13 +519,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   final MusicRecommendRefreshHandle _recommendRefresh =
       MusicRecommendRefreshHandle();
 
-  /// 当前分区的内容是否滚到页头大字底下（大字随滚动收缩、底板模糊渐入）：重设计
-  /// 外壳下的推荐页。只看外壳、不看库页布局——拼贴与封面网格共用同一套页头 / 页签
-  /// （来源页签都在大字行里），布局只换卡片（2026-11-12 用户：「这两套布局顶部栏
-  /// 和侧边栏和底部栏都应该是公用的」）。推荐页两种卡片版式的滚动视图都按
-  /// `MediaQuery` 顶部内边距让位（[musicBrowsePagePadding]），能接住页头的让位；曲库
-  /// 各分区的列表顶部只留固定间距（`music_track_list.dart` 等），接不住，保持排在
-  /// 大字下面。
   /// 停在「在线 › 来源 / 插件」这两个管理视图：它们自挂 `.fushiplug` 落点，也不带
   /// 「继续收听」卡。
   bool get _inOnlineManageView =>
@@ -536,13 +526,13 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       (_section == MusicLibrarySection.sources ||
           _section == MusicLibrarySection.plugins);
 
-  bool _chromeFloats(BuildContext context) =>
+  /// 推荐页的来源选中值由本页持有、来源页签画在页头大字行里（重设计外壳）。
+  bool _hostsRecommendSources(BuildContext context) =>
       shellRedesignActive(context) &&
       !_importOpen &&
       _section == MusicLibrarySection.recommend;
 
   bool _onChromeScroll(ScrollNotification notification) {
-    if (!_floatingNow) return false;
     // 隐藏的保活分区 / 横滚卡片行发来的通知不算（后者 controller 内按轴过滤）。
     if (!fushiNotificationDrivesPageChrome(notification)) return false;
     return _chrome.handleScrollNotification(notification);
@@ -1690,8 +1680,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     // 首页的悬浮条宿主不给各 tab 加底部留白（会截短别的 tab 的列表），音乐页自己让位。
     _claimHeaderActions();
     final bool redesign = shellRedesignActive(context);
-    final bool floats = _chromeFloats(context);
-    _floatingNow = floats;
     // 「继续收听」属于曲库与推荐：「在线 › 来源 / 插件」是管理页，不带播放卡。
     final Widget? hero = snap == null || _importOpen || _inOnlineManageView
         ? null
@@ -1732,11 +1720,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             child: SafeArea(
               bottom: false,
               child: redesign
-                  ? _buildMastheadPage(
-                      tokens: tokens,
-                      sections: sections,
-                      floats: floats,
-                    )
+                  ? _buildMastheadPage(tokens: tokens, sections: sections)
                   : _buildClassicPage(tokens: tokens, sections: sections),
             ),
           ),
@@ -1750,62 +1734,44 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   /// 组是歌曲 / 专辑 / 艺人 / 歌单 / 作品，推荐页是来源页签
   /// （[musicRecommendSourceTabs]）。
   ///
-  /// 只有 [floats] 的分区（[_chromeFloats]）把内容铺到大字底下、把滚动喂给
-  /// [_chrome]；其余分区整体排在大字下面（顶部让出 `MediaQuery` 里的让位 + 一档
-  /// 间距，与改前的固定页头同一版面），滚动与版面通知都不往上报，大字不收。
+  /// 所有分区与导入视图的内容都铺到大字底下、把滚动喂给 [_chrome]。
   Widget _buildMastheadPage({
     required FushiDesignTokens tokens,
     required Widget sections,
-    required bool floats,
   }) {
+    final bool recommend = _hostsRecommendSources(context);
     // 推荐页内容浮在大字底下时，分区行下面再跟一行推荐的来源页签（三级，只属于
     // 推荐页）。
-    final Widget? recommendTabs = floats
+    final Widget? recommendTabs = recommend
         ? musicRecommendSourceTabs(
             sources: _recommendSources,
             selected: _recommendSource,
             onSelect: _selectRecommendSource,
           )
         : null;
-    final Widget body = NotificationListener<ScrollMetricsNotification>(
-      // 不浮的分区：它的列表不是页头的主滚动区，版面通知（列表长度变了）不能
-      // 拿去改大字的收缩进度。
-      onNotification: (ScrollMetricsNotification _) => !_floatingNow,
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _onChromeScroll,
-        // 页头让位并进 `MediaQuery` 顶部内边距：推荐页的滚动视图
-        // （[musicBrowsePagePadding]）据此从大字下方起排、往下滚时滚到大字
-        // 底下。树形恒定（只换内边距），切分区不重挂分区导航。
-        child: FushiFloatingChromeScrollInset(
-          child: Builder(
-            builder: (BuildContext context) {
-              final double top = MediaQuery.paddingOf(context).top;
-              return Stack(
-                children: <Widget>[
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      SizedBox(height: floats ? 0 : top + tokens.spacing.gap),
-                      Expanded(
-                        child: MediaQuery.removePadding(
-                          context: context,
-                          removeTop: !floats,
-                          child: sections,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_scanning)
-                    Positioned(
-                      top: top,
-                      left: 0,
-                      right: 0,
-                      child: const FushiLinearProgressIndicator(),
-                    ),
-                ],
-              );
-            },
-          ),
+    final Widget body = NotificationListener<ScrollNotification>(
+      onNotification: _onChromeScroll,
+      child: Builder(
+        builder: (BuildContext context) => Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            // 页头让位并进 `MediaQuery` 顶部内边距：各分区的滚动视图据此从大字
+            // 下方起排、往下滚时滚到大字底下。导入视图（[ImportPageLayout]）与其它
+            // 库页共用，直接认 [FushiFloatingChromeInset]，不换算。
+            if (_importOpen)
+              sections
+            else
+              FushiFloatingChromeScrollInset(child: sections),
+            if (_scanning)
+              Positioned(
+                top:
+                    MediaQuery.paddingOf(context).top +
+                    FushiFloatingChromeInset.of(context),
+                left: 0,
+                right: 0,
+                child: const FushiLinearProgressIndicator(),
+              ),
+          ],
         ),
       ),
     );
@@ -1824,7 +1790,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 LibrarySectionGroup.online &&
             !musicRecommendPosterMode(context);
         final Widget? secondary = inline
-            ? _inlineOnlineTabs(groupTabs, sourceMenu: floats)
+            ? _inlineOnlineTabs(groupTabs, sourceMenu: recommend)
             : groupTabs != null && recommendTabs != null
             ? Column(
                 mainAxisSize: MainAxisSize.min,
@@ -2054,14 +2020,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   /// [leading]：当前分区滚动视图的首块（「继续收听」，自带与下方内容的间距），随
   /// 内容一起滚；没有滚动视图的空态排在占位语上方。推荐页内容浮在页头大字底下时
-  /// （[_chromeFloats]）来源选中值也由本页持有、页签画在大字行里。
+  /// （[_hostsRecommendSources]）来源选中值也由本页持有、页签画在大字行里。
   Widget _buildSection(
     BuildContext context,
     MusicLibrarySnapshot snap, {
     Widget? leading,
   }) {
     if (_section == MusicLibrarySection.recommend) {
-      final bool hosted = _chromeFloats(context);
+      final bool hosted = _hostsRecommendSources(context);
       return MusicSourcesRecommendView(
         sources: _recommendSources,
         onSourcesChanged: () => unawaited(_reloadOnlineSources()),
@@ -2275,31 +2241,29 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     };
   }
 
-  /// 没有滚动视图的空态：[leading]（「继续收听」）排在顶上、与列表首块同一处，
-  /// 占位语在余下空间里居中。
+  /// 空态：[leading]（「继续收听」）排在顶上、与列表首块同一处，占位语在余下空间里
+  /// 居中。同样是滚动视图、同一份内边距：列表被清空换成空态时，版面通知会把已收起的
+  /// 页头弹回来；窗口矮到放不下时也能滚。
   Widget _aboveEmptyState(
     BuildContext context,
     Widget? leading,
     Widget placeholder,
-  ) {
-    if (leading == null) return Center(child: placeholder);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            tokens.spacing.page,
-            tokens.spacing.gap,
-            tokens.spacing.page,
-            0,
-          ),
-          child: leading,
+  ) => CustomScrollView(
+    slivers: <Widget>[
+      SliverPadding(
+        padding: musicBrowsePagePadding(context),
+        sliver: SliverMainAxisGroup(
+          slivers: <Widget>[
+            if (leading != null) SliverToBoxAdapter(child: leading),
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: placeholder),
+            ),
+          ],
         ),
-        Expanded(child: Center(child: placeholder)),
-      ],
-    );
-  }
+      ),
+    ],
+  );
 
   /// 「光盘」分区：从光盘添加的专辑 + 有盘面扫描图的 CD 专辑，与专辑分区同一套
   /// 卡片 / 样式；已配对设备上的光盘排在本机的后面。
@@ -2518,15 +2482,7 @@ class _AlbumGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final EdgeInsets padding = withBottomSafeInset(
-      context,
-      EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.gap,
-        tokens.spacing.page,
-        tokens.spacing.section,
-      ),
-    );
+    final EdgeInsets padding = musicBrowsePagePadding(context);
     // 专辑一律是方形「唱片」材质（用户 2026-10-26 拍板）；封面网格布局下行高按
     // 新卡算（[musicAlbumGridDelegate]：方形封面 + ShelfCardMeta 文字块），色块布局
     // （拼贴 / 规整色块）按目标块宽自动定列。
@@ -2781,15 +2737,7 @@ class _ArtistList extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget? leading = this.leading;
-    final EdgeInsets padding = withBottomSafeInset(
-      context,
-      EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.gap,
-        tokens.spacing.page,
-        tokens.spacing.section,
-      ),
-    );
+    final EdgeInsets padding = musicBrowsePagePadding(context);
     ValueKey<String> keyOf(MusicArtistRow a) =>
         ValueKey<String>('music-artist-${a.artistUid}');
     if (musicViewStyleSwitchable(context)) {
@@ -3043,15 +2991,7 @@ class _PlaylistList extends StatelessWidget {
     final Widget? leading = shrinkWrap ? null : this.leading;
     final EdgeInsets padding = shrinkWrap
         ? EdgeInsets.zero
-        : withBottomSafeInset(
-            context,
-            EdgeInsets.fromLTRB(
-              tokens.spacing.page,
-              tokens.spacing.gap,
-              tokens.spacing.page,
-              tokens.spacing.section,
-            ),
-          );
+        : musicBrowsePagePadding(context);
     ValueKey<String> keyOf(MusicPlaylistRow p) =>
         ValueKey<String>('music-playlist-${p.playlistUid}');
     String countOf(MusicPlaylistRow p) =>
@@ -3316,7 +3256,7 @@ class _ApplePlaylists extends ConsumerWidget {
     return FushiEntranceScope(
       child: ListView.builder(
         key: const ValueKey<String>('music-library-playlists-apple'),
-        padding: appleMusicListPagePadding(context),
+        padding: musicBrowsePagePadding(context),
         itemCount: head.length + rowCount,
         itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
           if (i < head.length) return head[i];

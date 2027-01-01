@@ -510,6 +510,7 @@ void main() {
       'op': 'read',
     }))!;
     expect(ids(panel, 1), contains('lookup.popup_nav_left'));
+    expect(ids(panel, 1), contains(kPopupNavSizeSettingId));
     expect(
       ids(panel, 3).where((String id) => id.contains('docked')),
       isEmpty,

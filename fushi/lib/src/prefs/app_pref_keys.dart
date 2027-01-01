@@ -429,6 +429,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kPopupNavTabsPref,
   kPopupNavLeftPref,
   kPopupNavPositionPref,
+  kPopupNavSizePref,
   kPopupNavDictionariesPref,
   kPopupNavEntriesPref,
   kPopupNavEndsPref,

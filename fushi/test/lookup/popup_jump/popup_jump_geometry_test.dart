@@ -160,6 +160,22 @@ void main() {
     }
   });
 
+  test('大小：鼠标按比例缩放，触屏调小时点按区仍是 48', () {
+    PopupJumpMetrics at(double size, {required bool touch}) =>
+        PopupJumpMetrics.of(
+          PopupJumpConfig(
+            display: PopupNavDisplay.bar,
+            touch: touch,
+            size: size,
+          ),
+        );
+    expect(at(0.7, touch: false).barArrow, closeTo(25.2, 0.01));
+    expect(at(2, touch: false).barThickness, 88);
+    expect(at(0.7, touch: true).barArrow, 48);
+    expect(at(0.7, touch: true).scale, 0.7);
+    expect(at(1.5, touch: true).barArrow, 72);
+  });
+
   test('触屏每一格至少 48；只有一个词条时不留词条段', () {
     const PopupJumpMetrics touch = PopupJumpMetrics(touch: true);
     for (final double size in <double>[

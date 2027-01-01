@@ -26,7 +26,9 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_server
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
 import 'package:fushi/src/sync/remote_cover_cache.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 
+import '../../../helpers/fushi_icon_fonts.dart';
 import '../fake_media_server_browser.dart';
 
 const String _fontFamily = 'PreviewCJK';
@@ -505,6 +507,7 @@ Future<void> _loadFont() async {
     final FontLoader loader = FontLoader(_fontFamily)
       ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
     await loader.load();
+    await loadFushiIconFonts();
     return;
   }
   throw StateError('no preview font found: $_fontCandidates');
@@ -543,19 +546,23 @@ Widget _harness(
   GlobalKey key,
   Widget body, {
   Size size = const Size(1600, 900),
+  List<ThemeExtension<dynamic>> extensions = const <ThemeExtension<dynamic>>[],
+  Brightness brightness = Brightness.dark,
 }) {
-  return TranslationProvider(
-    child: MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFF6750A4),
-        fontFamily: _fontFamily,
-      ),
-      home: RepaintBoundary(
-        key: key,
-        child: SizedBox.fromSize(
+  // 截图边界包在 MaterialApp 外面：菜单等浮层也要进图。
+  return RepaintBoundary(
+    key: key,
+    child: TranslationProvider(
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          useMaterial3: true,
+          brightness: brightness,
+          colorSchemeSeed: const Color(0xFF6750A4),
+          fontFamily: _fontFamily,
+          extensions: extensions,
+        ),
+        home: SizedBox.fromSize(
           size: size,
           child: Scaffold(body: body),
         ),
@@ -624,21 +631,39 @@ void main() {
       _setView(tester, size, dpr);
       await tester.runAsync(_loadFont);
       final GlobalKey key = GlobalKey();
+      final _PreviewBrowser browser = _emby();
       await tester.pumpWidget(
         _harness(
           key,
           MediaServerHomeView(
             session: MediaServerSession(
-              browser: _emby(),
+              browser: browser,
               play: (BuildContext _, MediaServerPlayRequest __) {},
             ),
             showBackButton: true,
+            servers: <MediaServerBrowser>[browser, _homeJellyfin()],
+            onSwitchServer: (MediaServerBrowser _) {},
+            routeUrls: <String>[browser.serverUrl, 'https://v2.uhdnow.com'],
+            onSwitchRoute: (BuildContext _, String __) {},
+            onManageServers: () {},
           ),
           size: size,
         ),
       );
       await _settleWithImages(tester);
       await _capture(tester, key, '02_home_$tag');
+      await tester.tap(find.byTooltip(t.media_server_servers_title));
+      await tester.pumpAndSettle();
+      await _capture(tester, key, '02_home_${tag}_menu');
+      await tester.tapAt(const Offset(4, 400));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('media-server-rail-library-lib-cn-movies'),
+        ),
+      );
+      await _settleWithImages(tester);
+      await _capture(tester, key, '02_home_${tag}_library');
     }, skip: skip);
 
     testWidgets('03 库网格 · $tag', (WidgetTester tester) async {
@@ -713,6 +738,45 @@ void main() {
       );
       await _settleWithImages(tester);
       await _capture(tester, key, '05_movie_detail_$tag');
+    }, skip: skip);
+  }
+
+  for (final (String tag, List<ThemeExtension<dynamic>> extensions)
+      in <(String, List<ThemeExtension<dynamic>>)>[
+        (
+          'apple',
+          <ThemeExtension<dynamic>>[
+            const FushiGlassTheme(FushiGlassMaterial.off, glassDesign: true),
+          ],
+        ),
+        ('eink', <ThemeExtension<dynamic>>[const FushiEinkTheme(true)]),
+      ]) {
+    testWidgets('02 服务器首页 · $tag', (WidgetTester tester) async {
+      const Size size = Size(1600, 900);
+      _setView(tester, size, 1);
+      await tester.runAsync(_loadFont);
+      final GlobalKey key = GlobalKey();
+      final _PreviewBrowser browser = _emby();
+      await tester.pumpWidget(
+        _harness(
+          key,
+          MediaServerHomeView(
+            session: MediaServerSession(
+              browser: browser,
+              play: (BuildContext _, MediaServerPlayRequest __) {},
+            ),
+            showBackButton: true,
+            servers: <MediaServerBrowser>[browser, _homeJellyfin()],
+            onSwitchServer: (MediaServerBrowser _) {},
+            onManageServers: () {},
+          ),
+          size: size,
+          extensions: extensions,
+          brightness: Brightness.light,
+        ),
+      );
+      await _settleWithImages(tester);
+      await _capture(tester, key, '02_home_$tag');
     }, skip: skip);
   }
 }

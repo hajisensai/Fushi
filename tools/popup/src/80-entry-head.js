@@ -233,12 +233,12 @@ function __fushiHeadAnchorOf(button) {
     return head.more;
 }
 
-// 按钮所在词条的头：换到第二排的按钮不在 .entry-header 里面。
+// 节点所在词条的头：换到第二排的按钮、没并进第一行的第二行都不在 .entry-header 里面。
 function __fushiHeaderOf(node) {
     if (!node || typeof node.closest !== 'function') return null;
     const own = node.closest('.entry-header');
     if (own) return own;
-    const row = node.closest('.head-overflow');
+    const row = node.closest('.head-overflow, .entry-header-meta');
     return row ? row.__fushiHeader : null;
 }
 
@@ -411,6 +411,10 @@ function __fushiObserveEntryHead(header) {
     // 词头字体晚到会改它的宽度而不改这一行的宽。
     const expression = header.querySelector('.expression');
     if (expression) __fushiHeadObserver.observe(expression);
+    // 第二行的内容会就地变（词频平均值 ⇄ 各本、音调来源名单展开）：要的宽变了就重算它还放不放得进
+    // 第一行。量的是各分区而不是整行——整行在第二行时占满宽，内容变窄了它自己的尺寸不变。
+    const meta = header.__fushiHead.meta;
+    if (meta) for (const section of Array.from(meta.children)) __fushiHeadObserver.observe(section);
 }
 
 function __fushiResetEntryHeads() {

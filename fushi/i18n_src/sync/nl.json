@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Het gekoppelde apparaat heeft de inloggegevens van dit apparaat geweigerd — koppel opnieuw om te blijven synchroniseren.",
   "sync_err_peer_unreachable": "Kan het gekoppelde apparaat niet bereiken — het is mogelijk offline of Fushi draait er niet.",
   "sync_err_quota": "Cloudopslag is vol (quotum bereikt).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Synchronisatietoestemmingen gewijzigd — meld je opnieuw aan bij Google om te blijven synchroniseren.",
   "sync_err_sign_in_cancelled": "Aanmelden geannuleerd.",
   "sync_err_timeout": "Time-out bij verbinden — de server reageerde niet op tijd.",

@@ -80,6 +80,7 @@ class LookupPopupPreviewLook {
     required this.nav,
     required this.navLeft,
     required this.navPosition,
+    required this.navSize,
     required this.navGroups,
     required this.pinned,
     required this.wrap,
@@ -95,6 +96,7 @@ class LookupPopupPreviewLook {
     nav: prefs.popupNavDisplay,
     navLeft: prefs.popupNavLeft,
     navPosition: prefs.popupNavPosition / 100,
+    navSize: prefs.popupNavSize / 100,
     navGroups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).toSet(),
     pinned: prefs.popupHeaderButtons.zone(PopupHeaderButtonTier.pinned).length,
     wrap: prefs.popupHeaderOverflowWrap,
@@ -108,6 +110,9 @@ class LookupPopupPreviewLook {
 
   /// 跳转条的上下位置，0 = 最上，1 = 最下。
   final double navPosition;
+
+  /// 跳转条的大小倍率，1 = 默认。
+  final double navSize;
 
   /// 跳转条留着哪几组；空 = 没有跳转条。
   final Set<PopupNavGroup> navGroups;
@@ -128,6 +133,7 @@ class LookupPopupPreviewLook {
       other.nav == nav &&
       other.navLeft == navLeft &&
       other.navPosition == navPosition &&
+      other.navSize == navSize &&
       setEquals(other.navGroups, navGroups) &&
       other.pinned == pinned &&
       other.wrap == wrap &&
@@ -139,6 +145,8 @@ class LookupPopupPreviewLook {
     nav,
     navLeft,
     navPosition,
+    navSize,
+    navSize,
     navGroups,
     pinned,
     wrap,
@@ -578,6 +586,7 @@ class _ImmediatePan extends PanGestureRecognizer {
     left: look.navLeft,
     groups: look.navGroups,
     scale: uiScale,
+    size: look.navSize,
   );
   final List<PopupJumpSegment> segments = popupJumpSegments(
     config,
@@ -586,15 +595,15 @@ class _ImmediatePan extends PanGestureRecognizer {
   final bool tabs = look.nav == PopupNavDisplay.tabs;
   if (segments.isEmpty) return (placement: null, tabs: tabs, parts: 0);
   final int dictionaries = PopupJumpState.nominal.dictionaries.length;
-  final PopupJumpMetrics metrics = PopupJumpMetrics.of(config);
-  PopupJumpExtent extent({required bool vertical}) => metrics.extent(
-    display: look.nav,
-    segments: segments,
-    tabs: dictionaries,
-    vertical: vertical,
-  );
-  return (
-    placement: resolvePopupJumpPlacement(
+  PopupJumpPlacement? place(PopupJumpConfig fitted) {
+    final PopupJumpMetrics metrics = PopupJumpMetrics.of(fitted);
+    PopupJumpExtent extent({required bool vertical}) => metrics.extent(
+      display: look.nav,
+      segments: segments,
+      tabs: dictionaries,
+      vertical: vertical,
+    );
+    return resolvePopupJumpPlacement(
       card: popup,
       safe: Rect.fromLTRB(
         0,
@@ -607,7 +616,11 @@ class _ImmediatePan extends PanGestureRecognizer {
       position: look.navPosition,
       vertical: extent(vertical: true),
       horizontal: extent(vertical: false),
-    ),
+    );
+  }
+
+  return (
+    placement: fitPopupJump(config, place)?.placement,
     tabs: tabs,
     parts: tabs
         ? segments.contains(PopupJumpSegment.dictionaries)

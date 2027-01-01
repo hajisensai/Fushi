@@ -105,6 +105,7 @@ const LookupPopupPreviewLook _look = LookupPopupPreviewLook(
   nav: PopupNavDisplay.bar,
   navLeft: false,
   navPosition: 0.5,
+  navSize: 1,
   navGroups: <PopupNavGroup>{
     PopupNavGroup.dictionary,
     PopupNavGroup.entry,
@@ -147,6 +148,7 @@ void main() {
         'lookup.dictionary_font_size',
         'lookup.popup_nav_buttons',
         'lookup.popup_nav_left',
+        'lookup.popup_nav_size',
         'lookup.scan_non_japanese',
         'lookup.collapse_dictionaries',
         'lookup.popup_auto_expand_dictionaries',

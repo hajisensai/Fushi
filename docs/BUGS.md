@@ -46,10 +46,22 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 6010 条。点号进各自文件。
+> 共 6022 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7075](bugs/BUG-7075-mihon-sidecar-orphan-after-exit.md) | ✅ | ✅ | macOS / Linux 上 Fushi 退出后，漫画源的 Java 进程还留在后台占满 CPU |
+| [BUG-7074](bugs/BUG-7074-hidden-library-in-continue-row.md) | ✅ | ✅ | 关掉的 Jellyfin / Emby 媒体库，里面的节目还出现在首页「继续」 |
+| [BUG-7073](bugs/BUG-7073-lnreader-plugin-error-module-missing.md) | ✅ | ✅ | LNReader 官方索引里 46 个插件装上就报「Module not available」，完全不能用 |
+| [BUG-7071](bugs/BUG-7071-rate-limit-shown-as-storage-full.md) | ✅ | ✅ | 云盘请求太频繁被限流，界面却说云端空间已满 |
+| [BUG-7070](bugs/BUG-7070-network-image-cache-200-cap.md) | ✅ | ✅ | 远程封面磁盘缓存只留 200 张，封面多的书架每次进去都重新下载 |
+| [BUG-7062](bugs/BUG-7062-screen-ocr-kept-session-late-frames.md) | ✅ | ✅ | screen-ocr-kept-session-late-frames |
+| [BUG-7058](bugs/BUG-7058-db-create-not-atomic.md) | ✅ | ✅ | 首次建库半路被杀，之后再也打不开 |
+| [BUG-7057](bugs/BUG-7057-mihon-sidecar-login-session-header-overflow.md) | ✅ | ✅ | mihon-sidecar-login-session-header-overflow |
+| [BUG-7056](bugs/BUG-7056-android-permission-result-null-callback.md) | ✅ | ✅ | Android 从系统设置页返回时闪退：权限插件调用空回调 |
+| [BUG-7048](bugs/BUG-7048-popup-head-meta-toggle-layout.md) | ✅ | ✅ | 宽查词页里点开词频 / 音调来源后显示不全，音调药丸收起后整枚消失 |
+| [BUG-7046](bugs/BUG-7046-shared-dir-movies-extras-unowned.md) | ✅ | ✅ | shared-dir-movies-extras-unowned |
+| [BUG-7045](bugs/BUG-7045-music-library-masthead-never-collapses.md) | ✅ | ✅ | music-library-masthead-never-collapses |
 | [BUG-7042](bugs/BUG-7042-fingerprint-stop-before-join.md) | ✅ | ✅ | 互联 host 停机恰逢本机制卡查文件状态：制卡要的指纹计算被打断，停机还等它停下 |
 | [BUG-7041](bugs/BUG-7041-pdf-manga-rollback-deletes-restored-book.md) | ✅ | ✅ | 就地恢复的同名书被后续步骤失败的回滚删掉 |
 | [BUG-7040](bugs/BUG-7040-nested-flutter-test-wipes-running-assets.md) | ✅ | ✅ | nested-flutter-test-wipes-running-assets |

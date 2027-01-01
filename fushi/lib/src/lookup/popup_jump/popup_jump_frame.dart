@@ -125,16 +125,20 @@ class _PopupJumpFrameState extends State<PopupJumpFrame>
       }
       return null;
     }
-    final PopupJumpPlacement? placement = _place(
-      config,
-      state.visible ? state : PopupJumpState.nominal,
-    );
+    final ({PopupJumpConfig config, PopupJumpPlacement placement})? fitted =
+        fitPopupJump(
+          config,
+          (PopupJumpConfig c) =>
+              _place(c, state.visible ? state : PopupJumpState.nominal),
+        );
+    final PopupJumpPlacement? placement = fitted?.placement;
     _everPlaced = true;
     _controller.setOutside(placement != null);
-    if (placement == null || source == null || !state.visible) return null;
+    if (fitted == null || placement == null) return null;
+    if (source == null || !state.visible) return null;
     Widget bar = PopupJumpBar(
       state: state,
-      config: config,
+      config: fitted.config,
       side: placement.side,
       onCommand: source.jump,
       onDictionary: source.jumpToDictionary,

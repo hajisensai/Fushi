@@ -86,7 +86,7 @@ String? _heavyIn(String code) {
               // An argument list kept in a variable may be anything.
               '''|['"]? +['"]?(?:\\\$\\{\\w+\\[@\\]|@\\w)''';
     final String? m = RegExp(
-      '''(?:^|[\\s;&|(\\['"/\\\\\${])(?:$exe)(?:Exe|Bin)?(?:\\.bat|\\.exe|\\.cmd)?\\}?(?:$tail)''',
+      '''(?:^|[\\s;&|(\\['"/\\\\\${])(?:$exe)(?:Exe|Bin|_?Launcher)?(?:\\.bat|\\.exe|\\.cmd)?\\}?(?:$tail)''',
       multiLine: true,
       caseSensitive: false,
     ).stringMatch(code);
@@ -173,6 +173,8 @@ void main() {
       'ctest --test-dir build',
       'flutter --no-color test a_test.dart',
       'cargo "\${cargo_args[@]}"',
+      r'sh "$gradle_launcher" -p "$source_root" :server:test',
+      r'Invoke-Checked -Executable $gradleLauncher -Arguments $a',
     ]) {
       expect(_heavyIn(line), isNotNull, reason: line);
     }

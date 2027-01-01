@@ -10,6 +10,7 @@ import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 
 import 'package:fushi/src/mining/adts_duration.dart';
 import 'package:fushi/src/mining/gal_game_exit_watch.dart';
+import 'package:fushi/src/mining/gal_same_moment_fold.dart';
 import 'package:fushi/src/mining/galgame_process_group.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/gal_hook_session_accounting.dart';
@@ -1540,10 +1541,21 @@ class GalHookSessionController extends ChangeNotifier {
   /// `_settleLineUtterance` 捕获的是折叠前那个 `entry` 对象，最长要跑几秒。
   /// 那些闭包写缓存 / 判可否收敛之前必须过 [_liveLineId]。
   ///
-  /// 链不会形成：合并结果永远复用尾巴上**最老**那条的 id，它自己不会再被指走。
+  /// 渐进折叠的合并结果复用尾巴上**最老**那条的 id；它之后仍可能作为「同时送来的另一份」
+  /// 并入别的行，所以查找一律经 [_liveLineId] 沿链走到头。
   final Map<String, String> _foldedLineRedirect = <String, String>{};
 
-  String _liveLineId(String id) => _foldedLineRedirect[id] ?? id;
+  String _liveLineId(String id) {
+    String live = id;
+    String? next;
+    while ((next = _foldedLineRedirect[live]) != null) {
+      live = next!;
+    }
+    return live;
+  }
+
+  /// 同一 hook 面的多个调用点同时送来同一句时只留一行，见 [GalSameMomentFold]。
+  final GalSameMomentFold _sameMomentFold = GalSameMomentFold();
 
   /// 折叠把 [absorbedIds] 这几行吞进了 [mergedId]：把以 lineId 为键的会话态搬过去。
   ///
@@ -3619,6 +3631,61 @@ class GalHookSessionController extends ChangeNotifier {
     }
   }
 
+  /// 把选定线程的一行送进工作台，返回承载它的行；没有新内容可记（管线处理成空、或只是
+  /// 已有那一行的另一份）返回 null。轮询与历史回捞共用，两边必须过同一条管线、同一套
+  /// 折叠：只处理一半会让回捞行（原文）与后续 poll 行（已处理）在 appendLine 的前后缀
+  /// 折叠判据上对不上，同一句台词在工作台里留两条。
+  ///
+  /// 返回后调用方写本次事件的时间戳 / seq；折叠吞掉的行 id 已在这里先迁走。
+  TexthookerLineEntry? _appendSelectedThreadLine(
+    GalHookedLine line, {
+    required TexthookerLineAudioStatus audioStatus,
+  }) {
+    final GalSameMomentLine? twin = _sameMomentFold.claimTwin(line);
+    final TexthookerLineEntry? kept = twin == null
+        ? null
+        : _textService.entryById(_liveLineId(twin.entryId));
+    // 另一个调用点同时送来的同一句。那一行已经属于用户选定的线程就不动它：游戏内的语音
+    // 配对只认选定线程的事件 seq，让给兄弟调用点会配不上。已有句音的也不动。
+    if (kept != null &&
+        (twin!.ownerThreadId == _selectedNativeTextThreadId || kept.hasAudio)) {
+      final String? key = kept.textThreadKey;
+      if (key != null && key.isNotEmpty) _selectedThreadClaimedKeys.add(key);
+      return null;
+    }
+    // 用户编排的文本处理管线（LunaTranslator 同款：逐字重绘去重 / 去整块重复 /
+    // 花括号注音 / 正则替换……）。位置有两条硬约束，不能挪：
+    //   ① 必须在 [_acceptsLineFromSelectedThread] **之后** —— 管线是给「所选线程的
+    //      正文」配的，线程目录/预览仍然要看引擎原样吐出来的串，否则用户在选择器里
+    //      看到的和他为之写规则的东西对不上；
+    //   ② 必须在 appendLine **之前** —— 注音剥离（parseRubyMarkup）与渐进折叠都在
+    //      appendLine 内部按入参文本建坐标系，管线放到后面跑就等于让 rubySpans 的
+    //      下标指向一份已经不存在的文本，振假名会整片错位。
+    final String? processedText = _processSelectedThreadText(line.text);
+    if (processedText == null) return null;
+    final TexthookerLineEntry? entry = _textService.appendLine(
+      processedText,
+      sameMomentEntryId: kept?.id,
+      source: TexthookerLineSource.engineHook,
+      sourceLabel: 'engine_hook',
+      sourceSequence: line.seq,
+      hookTimestampMs: line.timestampMs,
+      eventOwnedVoice: line.eventOwnedVoice,
+      textThreadKey: line.textThreadKey,
+      textThreadLabel: line.textThreadLabel,
+      textHookCode: line.hookCode.isEmpty ? null : line.hookCode,
+      nativeTextThreadId: line.threadId == 0 ? null : line.threadId,
+      audioStatus: audioStatus,
+    );
+    if (entry == null) return null;
+    _sameMomentFold.keep(line, entry.id, twin: twin);
+    _recordLineProcessInput(entry.id, line.text);
+    // 折叠吞掉的那几条行的 id 在会话侧一整批 map/timer 里还是活键，必须**先**
+    // 迁走再写本次事件（本次的时间戳 / seq 会覆盖掉搬来的旧值，那正是想要的）。
+    _redirectFoldedLines(_textService.lastFoldedLineIds, entry.id);
+    return entry;
+  }
+
   /// 换线程后，把该线程留在**自己那条道**里的历史行补进工作台（v13 分道的直接收益）。
   ///
   /// v12 之前非选定线程的行在采集期就被丢了，选错线程 = 那段台词永远追不回来，只能重打
@@ -3638,27 +3705,11 @@ class GalHookSessionController extends ChangeNotifier {
         !_acceptsLineFromSelectedThread(line)) {
       return false;
     }
-    // 回捞的是**同一条线程的正文**，与 poll 路径必须同样过管线：只处理一半会让
-    // 回捞行（原文）与后续 poll 行（已处理）在 appendLine 的前后缀折叠判据上对不上，
-    // 同一句台词在工作台里留两条。
-    final String? processedText = _processSelectedThreadText(line.text);
-    if (processedText == null) return false;
-    final TexthookerLineEntry? entry = _textService.appendLine(
-      processedText,
-      source: TexthookerLineSource.engineHook,
-      sourceLabel: 'engine_hook',
-      sourceSequence: line.seq,
-      hookTimestampMs: line.timestampMs,
-      eventOwnedVoice: line.eventOwnedVoice,
-      textThreadKey: line.textThreadKey,
-      textThreadLabel: line.textThreadLabel,
-      textHookCode: line.hookCode.isEmpty ? null : line.hookCode,
-      nativeTextThreadId: line.threadId == 0 ? null : line.threadId,
+    final TexthookerLineEntry? entry = _appendSelectedThreadLine(
+      line,
       audioStatus: TexthookerLineAudioStatus.unavailable,
     );
     if (entry == null) return false;
-    _recordLineProcessInput(entry.id, line.text);
-    _redirectFoldedLines(_textService.lastFoldedLineIds, entry.id);
     _lineTimestampCache[entry.id] = line.timestampMs;
     _lineTextEventIdCache[entry.id] = line.seq;
     if (_isWindows &&
@@ -5805,6 +5856,7 @@ class GalHookSessionController extends ChangeNotifier {
     _lastReadinessRefreshAt = null;
     _lineVoiceCache.clear();
     _foldedLineRedirect.clear();
+    _sameMomentFold.clear();
     _manualRecaptureLines.clear();
     _lineVoiceSourcePtr.clear();
     _lineTimestampCache.clear();
@@ -6147,6 +6199,7 @@ class GalHookSessionController extends ChangeNotifier {
     _lastTextSeq = 0;
     _lineVoiceCache.clear();
     _foldedLineRedirect.clear();
+    _sameMomentFold.clear();
     _manualRecaptureLines.clear();
     _lineVoiceSourcePtr.clear();
     _lineTimestampCache.clear();
@@ -6352,30 +6405,8 @@ class GalHookSessionController extends ChangeNotifier {
           cursor = line.seq;
           continue;
         }
-        // 用户编排的文本处理管线（LunaTranslator 同款：逐字重绘去重 / 去整块重复 /
-        // 花括号注音 / 正则替换……）。位置有两条硬约束，不能挪：
-        //   ① 必须在 [_acceptsLineFromSelectedThread] **之后** —— 管线是给「所选线程的
-        //      正文」配的，线程目录/预览仍然要看引擎原样吐出来的串，否则用户在选择器里
-        //      看到的和他为之写规则的东西对不上；
-        //   ② 必须在 appendLine **之前** —— 注音剥离（parseRubyMarkup）与渐进折叠都在
-        //      appendLine 内部按入参文本建坐标系，管线放到后面跑就等于让 rubySpans 的
-        //      下标指向一份已经不存在的文本，振假名会整片错位。
-        final String? processedText = _processSelectedThreadText(line.text);
-        if (processedText == null) {
-          cursor = line.seq;
-          continue;
-        }
-        final TexthookerLineEntry? entry = _textService.appendLine(
-          processedText,
-          source: TexthookerLineSource.engineHook,
-          sourceLabel: 'engine_hook',
-          sourceSequence: line.seq,
-          hookTimestampMs: line.timestampMs,
-          eventOwnedVoice: line.eventOwnedVoice,
-          textThreadKey: line.textThreadKey,
-          textThreadLabel: line.textThreadLabel,
-          textHookCode: line.hookCode.isEmpty ? null : line.hookCode,
-          nativeTextThreadId: line.threadId == 0 ? null : line.threadId,
+        final TexthookerLineEntry? entry = _appendSelectedThreadLine(
+          line,
           audioStatus: TexthookerLineAudioStatus.pending,
         );
         if (entry == null) {
@@ -6383,10 +6414,6 @@ class GalHookSessionController extends ChangeNotifier {
           continue;
         }
         receivedTextLine = true;
-        _recordLineProcessInput(entry.id, line.text);
-        // 折叠吞掉的那几条行的 id 在下面这一整批 map/timer 里还是活键，必须**先**
-        // 迁走再写本次事件（本次的时间戳 / seq 会覆盖掉搬来的旧值，那正是想要的）。
-        _redirectFoldedLines(_textService.lastFoldedLineIds, entry.id);
         // A folded row has a new event owner, even when its next resource is
         // already available. Retire the preceding event's pending request.
         _pendingResourceMatches.remove(entry.id);

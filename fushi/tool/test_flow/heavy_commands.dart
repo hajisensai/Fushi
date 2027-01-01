@@ -333,6 +333,12 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
     kind: HeavyKind.build,
   ),
   HeavyScript(
+    'tool/mihon/build_desktop_runtime.*',
+    HeavyScriptEntry.self,
+    'Gradle: the desktop Mihon server, its tests and its JVM image',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
     'tool/remote_adapt/build_packages.ps1',
     HeavyScriptEntry.self,
     'calls heavy.dart',

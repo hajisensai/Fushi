@@ -231,6 +231,28 @@ for (const host of ['doc', 'shadow']) {
 add('position', { host: 'shadow', card: CARD, prefs: { popupNavPosition: 0 } }, `
 await ready(3); const top = box()[1]; w.popupNavPosition = 100; w.fushiSettingsChanged(false); await sleep(60); return { top, bottom: box()[3] };`,
 (r) => eq(r, { top: 100, bottom: 620 }, '两端对齐卡片'));
+// ── 大小 ──
+const SIZE = `
+await ready(3); await settle(); const dims = (r) => [r.width, r.height].map(Math.round);
+const b = btn('dictprev').getBoundingClientRect(); const r = rail().getBoundingClientRect();
+return { rail: dims(r), button: dims(b), left: Math.round(r.left), inside: b.left >= r.left - 1 && b.right <= r.right + 1, errors: w.__errors };`;
+for (const host of ['doc', 'shadow']) {
+  let base = null;
+  for (const size of [100, 70, 150]) {
+    add(`size-${size}-${host}`, { host, card: CARD, prefs: { popupNavSize: size } }, SIZE, (r) => {
+      eq([r.inside, r.errors], [true, []], '按钮在条里');
+      if (size === 100) base = r;
+      if (base) ok(Math.abs(r.rail[0] - base.rail[0] * size / 100) <= 1 && Math.abs(r.button[1] - base.button[1] * size / 100) <= 1 && r.left === base.left,
+        `按比例缩放、离卡片的距离不变 ${JSON.stringify([base, r])}`);
+      ok(Math.abs(r.rail[0] - 44 * size / 100) <= 1, `条宽 ${r.rail}`);
+    });
+  }
+}
+add('size-small-touch', { card: CARD, cls: 'fushi-m3e fushi-touch', prefs: { popupNavSize: 70 } }, SIZE,
+  (r) => ok(r.button[0] >= 47 && r.button[1] >= 47, `触屏点按区不缩 ${r.button}`));
+add('size-live', { card: CARD }, `
+await ready(3); await settle(); const a = rail().getBoundingClientRect().width; w.popupNavSize = 200; w.fushiSettingsChanged(false); await sleep(80); return rail().getBoundingClientRect().width / a;`,
+(r) => ok(r > 1.5, `改了立刻生效 ${r}`));
 add('groups-hidden', { card: CARD, prefs: { popupNavHiddenGroups: ['entry', 'end'] } }, 'await ready(3); btn("dictionaries").click(); await sleep(50); return { a: acts(), n: menuRows().length };',
   (r) => eq(r, { a: ['dictprev', 'dictionaries', 'dictnext'], n: 3 }, '只留词典一组'));
 
@@ -245,7 +267,7 @@ const cur = list.querySelector('.is-current').getBoundingClientRect(); r.seen = 
 r.columns = new Set([...list.children].map((e) => Math.round(e.getBoundingClientRect().left))).size;
 const f = menu().querySelector('.fushi-nav-filter'); f.value = '第3'; f.dispatchEvent(new w.Event('input', { bubbles: true })); r.left = [...list.children].filter((e) => !e.hidden).length;
 f.value = '第31'; f.dispatchEvent(new w.Event('input', { bubbles: true })); f.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-await sleep(260); await settle(); r.after = label('dictionaries'); r.menu = !!menu(); 
+await sleep(260); await settle(); r.after = label('dictionaries'); r.menu = !!menu();
 btn('dictionaries').click(); await sleep(60); btn('dictionaries').click(); await sleep(260); r.toggled = !menu();
 r.errors = w.__errors; return r;`, (r) => {
     eq(r.count, 'Dict. 21/36', '第几本'); eq(r.seen, true, '打开时当前那本在视野里'); eq(r.rows, 36, '每本一行'); ok(r.columns >= 2, `分列 ${r.columns}`);

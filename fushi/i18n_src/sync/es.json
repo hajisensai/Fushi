@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "El dispositivo emparejado rechazó las credenciales de este dispositivo: vuelve a emparejarlo para reanudar la sincronización.",
   "sync_err_peer_unreachable": "No se puede alcanzar el dispositivo emparejado — puede estar desconectado o sin Fushi en ejecución.",
   "sync_err_quota": "El almacenamiento en la nube está lleno (cuota alcanzada).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "Los permisos de sincronización cambiaron — inicie sesión en Google de nuevo para continuar sincronizando.",
   "sync_err_sign_in_cancelled": "Inicio de sesión cancelado.",
   "sync_err_timeout": "Se agotó el tiempo de conexión: el servidor no respondió a tiempo.",

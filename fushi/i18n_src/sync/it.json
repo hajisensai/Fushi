@@ -85,6 +85,7 @@
   "sync_err_pairing_rejected": "Il dispositivo associato ha rifiutato le credenziali di questo dispositivo: esegui di nuovo l'associazione per riprendere la sincronizzazione.",
   "sync_err_peer_unreachable": "Impossibile raggiungere il dispositivo accoppiato — potrebbe essere offline o non eseguire Fushi.",
   "sync_err_quota": "Lo spazio di archiviazione cloud è pieno (quota raggiunta).",
+  "sync_err_rate_limited": "The cloud service is receiving too many requests. Wait a few minutes and try again.",
   "sync_err_scope_upgrade": "I permessi di sincronizzazione sono cambiati — accedi nuovamente a Google per continuare la sincronizzazione.",
   "sync_err_sign_in_cancelled": "Accesso annullato.",
   "sync_err_timeout": "Connessione scaduta — il server non ha risposto in tempo.",

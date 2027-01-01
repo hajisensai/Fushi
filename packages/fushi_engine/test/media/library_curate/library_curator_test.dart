@@ -23,9 +23,10 @@ import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart'
-    show AiChatFailure, AiChatMessage;
+    show AiChatFailure, AiChatMessage, kAiCancelledCode;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_media_identity_assistant.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
@@ -1050,11 +1051,20 @@ void main() {
 
   test('取消：之后的阶段一律 cancelled，不再调任何操作', () async {
     int organizeCalls = 0;
+    final WorkCancelToken cancel = WorkCancelToken();
+    final _Op organize = toolbox.ops[LibraryCurateOps.organizeRun]!;
+    toolbox.op(
+      LibraryCurateOps.organizeRun,
+      (Map<String, Object?> a) async {
+        cancel.cancel();
+        return organize.handler(a);
+      },
+      payload: organize.payload,
+      undo: organize.undo,
+    );
     final LibraryCurateRun run = await curator().run(
       trigger: LibraryCurateTrigger.manual,
-      isCancelled: () => toolbox.calls.where((String c) {
-        return c == LibraryCurateOps.organizeRun;
-      }).isNotEmpty,
+      cancel: cancel,
       onProgress: (LibraryCurateStage s, int i, int total) {
         if (s == LibraryCurateStage.organizeBooks) organizeCalls++;
       },
@@ -1066,6 +1076,36 @@ void main() {
       run.stages.skip(1).map((LibraryCurateStageResult s) => s.status).toSet(),
       <LibraryCurateStageStatus>{LibraryCurateStageStatus.cancelled},
     );
+  });
+
+  test('身份请求进行中取消：整趟按取消收尾，不记单元退避', () async {
+    final WorkCancelToken cancel = WorkCancelToken();
+    final LibraryCurator c = LibraryCurator(
+      db: db,
+      toolbox: toolbox,
+      store: store,
+      facts: facts,
+      ai: () => ai,
+      aiConfig: () => aiConfig,
+      clock: () => DateTime.fromMillisecondsSinceEpoch(now += 1000),
+      videoDecider: () => (AiVideoIdentityQuery q) async {
+        asked.add(q);
+        expect(currentWorkCancelled, isNotNull);
+        cancel.cancel();
+        throw const AiChatFailure(kAiCancelledCode);
+      },
+      placementJudge: () => null,
+      mediaDecider: () => null,
+    );
+    final LibraryCurateRun run = await c.run(
+      trigger: LibraryCurateTrigger.manual,
+      cancel: cancel,
+    );
+    expect(asked, hasLength(1));
+    expect(run.status, LibraryCurateRunStatus.cancelled);
+    final LibraryCurateState state = await store.load();
+    expect(state.deferred, isEmpty);
+    expect(state.aiBlock, isNull);
   });
 
   test('单阶段失败只记下失败码，后面的阶段照跑；水位只推进做完的阶段', () async {

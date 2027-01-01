@@ -1677,11 +1677,19 @@ void main() {
       d.debugProbeAll();
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(one.expected, greaterThan(before));
+      final Stopwatch lull = Stopwatch()..start();
       one.finish(0, exitCode: 0);
       await _until(() => one.running.isNotEmpty);
+      lull.stop();
       one.finish(0, exitCode: 0);
       await _until(
         () => d.debugWorld().running.isEmpty && d.debugWorld().jobs.isEmpty,
+      );
+      // It had nothing to do between the two, and is kept for a quarter longer
+      // than that (sched_keep.dart): on a busy machine, longer than until the
+      // next look.
+      await Future<void>.delayed(
+        lull.elapsed * 1.25 + const Duration(milliseconds: 1),
       );
       final int idle = one.expected;
       d.debugProbeAll();

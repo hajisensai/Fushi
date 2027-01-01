@@ -7,6 +7,8 @@ import 'dart:math' show min;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_engine/foundation/isolating_commit.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show naturalCompare;
 import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
@@ -23,6 +25,9 @@ import 'package:fushi_engine/media/video/metadata/video_sidecar_artifact_store.d
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show parseVideoFilename;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -569,10 +574,11 @@ class VideoSourceMetadataIndexer {
   /// 作品里唯一的一部；那一层有好几部时，其中**唯一的剧集作品**（多集合集）认领。
   ///
   /// 反馈 yMd0aT-fLN：BD 发布目录里正片 26 集旁并排着 `[OVA01]`～`[OVA06]`。OVA 解不出
-  /// 集号，计划器把它们各自立成单部作品（它们在资料源上本就常是独立条目），作品根与
-  /// 正片相同；修前同根即判二义、一个都不绑，`SPs\` 里的 NCOP / NCED / Menu 于是在系列
-  /// 墙上各自成卡。发布目录的特典属于那部剧集：同一层只有一部剧集作品时由它认领；
-  /// 有两部以上剧集作品（或一部都没有、只有几部单片）仍判二义不绑，不随便挑一个。
+  /// 集号，计划器把它们各自立成单部作品，作品根与正片相同；发布目录的特典属于那部剧集。
+  ///
+  /// 没有剧集作品、或有两部以上时（两部剧场版的合集盘放在一个目录里，BUG-7046）看文件名与
+  /// 目录名的证据（[_ownerByName]）；都没有证据的（互不相干的影片堆在一个目录里）不绑，
+  /// 不随便挑一个。
   static _IndexedWorkRoot? _ownerByDirectory(
     Iterable<_IndexedWorkRoot> indexed,
     String videoPath,
@@ -598,7 +604,44 @@ class VideoSourceMetadataIndexer {
       for (final _IndexedWorkRoot value in tier)
         if (value.episodic) value,
     ];
-    return series.length == 1 ? series.single : null;
+    if (series.length == 1) return series.single;
+    return _ownerByName(series.isEmpty ? tier : series, videoPath);
+  }
+
+  /// 同一层并排的几部作品 [candidates] 里，特典 [videoPath] 归哪一部：
+  ///
+  /// 1. 特典文件名与作品文件名开头相同的词最多的那部（[_ReleaseName.sharedWith]）；
+  /// 2. 并列、或谁的名字都对不上时，文件名就是目录名的那部——目录以它命名
+  ///    （`片名 (2024)/片名 (2024).mkv`），是这个目录的正片；
+  /// 3. 名字对得上却仍并列：特典本来就是这几部共用的，归文件名自然序最前的一部，每次
+  ///    索引结果一致。删掉那一部时特典留下、改挂给其余的（`videoWorkDeletionPlan`）。
+  static _IndexedWorkRoot? _ownerByName(
+    List<_IndexedWorkRoot> candidates,
+    String videoPath,
+  ) {
+    final _ReleaseName extra = _ReleaseName.ofPath(videoPath);
+    int best = 0;
+    List<_IndexedWorkRoot> named = <_IndexedWorkRoot>[];
+    for (final _IndexedWorkRoot value in candidates) {
+      final int shared = value.releaseNames
+          .map((_ReleaseName name) => name.sharedWith(extra))
+          .reduce((int a, int b) => a > b ? a : b);
+      if (shared == 0 || shared < best) continue;
+      if (shared > best) named = <_IndexedWorkRoot>[];
+      best = shared;
+      named.add(value);
+    }
+    if (named.length == 1) return named.single;
+    final List<_IndexedWorkRoot> titled = <_IndexedWorkRoot>[
+      for (final _IndexedWorkRoot value in named.isEmpty ? candidates : named)
+        if (value.namesItsDirectory) value,
+    ];
+    if (titled.length == 1) return titled.single;
+    if (named.isEmpty) return null;
+    return named.reduce(
+      (_IndexedWorkRoot a, _IndexedWorkRoot b) =>
+          naturalCompare(a.memberPaths.first, b.memberPaths.first) <= 0 ? a : b,
+    );
   }
 
   static String _workRoot(List<VideoBookRow> members, String sourceRoot) {
@@ -674,8 +717,51 @@ class _WorkToSettle {
   final VideoMetadataWork? nfoMetadata;
 }
 
+/// 发布文件名拆成归一化的词，用来比较两个文件是不是同一部作品的。
+class _ReleaseName {
+  _ReleaseName._(this.words, this._titleLength);
+
+  factory _ReleaseName.ofPath(String path) {
+    final String stem = p.basenameWithoutExtension(path);
+    final String titled = stem.replaceFirst(_leadingGroup, '');
+    return _ReleaseName._(
+      wordsOf(titled),
+      wordsOf(parseVideoFilename(p.basename(path)).series).join().length,
+    );
+  }
+
+  final List<String> words;
+
+  /// 作品名部分（去掉发布组 / 画质 / 集号）的字数。
+  final int _titleLength;
+
+  /// 行首的发布组标签（`[VCB-Studio] `）：同组的不同作品都带它，不算证据。整个名字都写在
+  /// 方括号里时后面还有别的块，同样只去掉第一个。
+  static final RegExp _leadingGroup = RegExp(r'^\s*\[[^\]]*\]\s*(?=\S)');
+  static final RegExp _separators = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+  static List<String> wordsOf(String text) => TitleNormalizer.normalize(text)
+      .split(_separators)
+      .where((String word) => word.isNotEmpty)
+      .toList(growable: false);
+
+  /// 与 [extra] 开头连续相同的词数。相同的部分不到这部作品名的一半时为 0：只有一个 `The`
+  /// 相同不说明是同一部。
+  int sharedWith(_ReleaseName extra) {
+    int count = 0;
+    int length = 0;
+    while (count < words.length &&
+        count < extra.words.length &&
+        words[count] == extra.words[count]) {
+      length += words[count].length;
+      count++;
+    }
+    return length * 2 >= _titleLength ? count : 0;
+  }
+}
+
 class _IndexedWorkRoot {
-  const _IndexedWorkRoot({
+  _IndexedWorkRoot({
     required this.workId,
     required this.root,
     required this.memberPaths,
@@ -690,4 +776,19 @@ class _IndexedWorkRoot {
 
   /// 作品成员的归一路径（蓝光特典按「含同盘正片」认父作品）。
   final Set<String> memberPaths;
+
+  /// 各成员的文件名；只在同一层并排着几部作品时才用得上。
+  late final List<_ReleaseName> releaseNames = <_ReleaseName>[
+    for (final String path in memberPaths) _ReleaseName.ofPath(path),
+  ];
+
+  /// 单片作品的文件名就是所在目录的名字。
+  late final bool namesItsDirectory =
+      memberPaths.length == 1 &&
+      _ReleaseName.wordsOf(
+            p.basenameWithoutExtension(memberPaths.single),
+          ).join(' ') ==
+          _ReleaseName.wordsOf(
+            p.basename(p.dirname(memberPaths.single)),
+          ).join(' ');
 }
