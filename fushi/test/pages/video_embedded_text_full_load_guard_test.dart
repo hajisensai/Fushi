@@ -175,6 +175,17 @@ void main() {
       expect(callsNamed(match, 'choiceMark'), hasLength(2));
     });
 
+    test('音轨：占槽同时开始记忆，不等原生切轨', () {
+      final FunctionBody select = page.body(
+        '_selectAudioTrack',
+        owner: '_VideoAudioTrack',
+      );
+      expect(
+        callsNamed(select, 'rememberAudioTrack').single.offset,
+        lessThan(callsNamed(select, 'selectAudioTrack').single.offset),
+      );
+    });
+
     test('页面接上自动加载的读取通知', () {
       expect(
         hasAssignment(
