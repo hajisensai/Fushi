@@ -175,20 +175,6 @@ const Map<String, String> _notCancellable = <String, String>{
 
 /// 能取消、还没接上 `AiChatClient(cancelled:)` 的存量 → 现状。只减不增。
 const Map<String, String> _pendingBinding = <String, String>{
-  'fushi/lib/src/media/library_curate/library_curate_link_ops.dart::libraryCurateLinkDeps':
-      '库管家（LibraryCurator）的取消是贯穿各阶段的 `bool Function() isCancelled`，'
-      '要先把它换成信号才能接；现状：只在请求之间生效',
-  'packages/fushi_engine/lib/media/collections/library_organize/library_organize_service.dart::LibraryOrganizeService.new':
-      '整理的取消是 `isCancelled` 轮询，且由库管家传入（同上）；现状：只在块之间生效',
-  'packages/fushi_engine/lib/ai/ai_media_identity_assistant.dart::PreferencesAiMediaIdentityAdvisor.decide':
-      '由库管家 / 刮削协调器调用，两边的取消都是轮询，没有信号传到这里；现状：只在请求之间生效',
-  'packages/fushi_engine/lib/ai/ai_video_identity_assistant.dart::PreferencesAiVideoIdentityAdvisor._ask':
-      '同上（库管家与视频刮削协调器）；现状：只在请求之间生效',
-  'packages/fushi_engine/lib/ai/ai_video_placement_assistant.dart::PreferencesAiVideoPlacementAdvisor.judge':
-      '由库管家调用（同上）；现状：只在请求之间生效',
-  'packages/fushi_engine/lib/media/video/subtitle/video_subtitle_backfill.dart::aiSubtitleBackfillReorder':
-      '补字幕任务可取消，但重排闭包的签名不带取消；现状：关库时即时（经后台库工作的'
-      '取消信号 close()），任务自己的取消仍要等重排请求跑完',
   'packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart::MangaAiOcrRefiner.new':
       '已即时：实例自己的 cancel() 关掉共享客户端；待改成同一机制（工厂换成 '
       'AiCancellableClientFactory，测试里约 27 处注入点要跟着改）',

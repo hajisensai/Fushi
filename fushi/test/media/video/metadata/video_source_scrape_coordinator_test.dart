@@ -9,9 +9,10 @@ import 'package:fushi_cli/fushi_cli.dart'
     show AiCallContext, AiRoute, CtlCallOrigin;
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart'
-    show AiChatFailure, AiChatMessage;
+    show AiChatFailure, AiChatMessage, kAiCancelledCode;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/media_image_user_store.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
@@ -2008,6 +2009,36 @@ void main() {
                 case final VideoScrapeAiIdentityNote note)
               note,
         ];
+
+    test('AI 身份请求进行中取消刮削：按取消停下，不记成 AI 失败', () async {
+      final SourceLibraryRow source = await _createMovieSource(
+        db,
+        root,
+        provider: VideoMetadataProviderKind.anidb,
+      );
+      final VideoSourceScrapeCancellationToken token =
+          VideoSourceScrapeCancellationToken();
+      int asked = 0;
+      final VideoSourceScrapeCoordinator coordinator = await buildCoordinator(
+        _CatalogConfirmationAniDbProvider(),
+        decider: (AiVideoIdentityQuery query) async {
+          asked++;
+          final Future<void> cancelled = currentWorkCancelled!;
+          token.cancel();
+          await cancelled;
+          throw const AiChatFailure(kAiCancelledCode);
+        },
+      );
+      await expectLater(
+        coordinator.scrapeSource(
+          source,
+          cancellationToken: token,
+          onProgress: (_) {},
+        ),
+        throwsA(isA<VideoSourceScrapeCancelled>()),
+      );
+      expect(asked, 1);
+    });
 
     test('外部 AI 说「不用认」：运行记录改成 AI 没认出来，同一问不再发给提供商', () async {
       final SourceLibraryRow source = await _createMovieSource(

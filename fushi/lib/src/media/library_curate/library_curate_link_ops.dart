@@ -20,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/foundation/work_cancel.dart';
 import 'package:fushi_engine/media/links/media_link_inference.dart';
 import 'package:fushi_engine/media/links/music_link_inference.dart';
 import 'package:fushi_engine/media/links/work_graph.dart';
@@ -241,7 +242,13 @@ Future<LibraryCurateLinkResult> runLibraryCurateLinkInference({
       judge: judge,
       workOf: workOf,
     );
-  } on AiChatFailure {
+  } on AiChatFailure catch (e) {
+    if (e.message == kAiCancelledCode) {
+      // 用户取消：不退回确定性证据，这一批留给下一趟。
+      return out
+        ..requests = judge?.requests ?? 0
+        ..aiError = e.message;
+    }
     // AI 第一批就失败（提供商不可用）：这一批只落确定性证据（与详情页按钮同一
     // 退路），不算失败。中途失败不走这里——已拿到的结论照常落库。
     outcome = await applyMediaLinkCandidates(
@@ -278,7 +285,12 @@ Future<LibraryCurateLinkResult> runLibraryCurateMusicInference({
       trigger: trigger,
       judge: counting,
     );
-  } on AiChatFailure {
+  } on AiChatFailure catch (e) {
+    if (e.message == kAiCancelledCode) {
+      return LibraryCurateLinkResult()
+        ..requests = counting?.requests ?? 0
+        ..aiError = e.message;
+    }
     batch = await runMusicMediaLinkBatchInference(db: db, trigger: trigger);
   }
   final LibraryCurateLinkResult out = LibraryCurateLinkResult()
@@ -309,7 +321,10 @@ Future<LibraryCurateLinkResult> runLibraryCurateMusicInference({
   );
   final AiChatClient? client = provider == null
       ? null
-      : AiChatClient(feature: AiFeature.mediaLinks);
+      : AiChatClient(
+          feature: AiFeature.mediaLinks,
+          cancelled: currentWorkCancelled,
+        );
   return (
     deps: LibraryCurateLinkDeps(
       fetchMalSourceMaterial: mal.fetchSourceMaterial,
